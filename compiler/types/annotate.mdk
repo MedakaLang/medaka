@@ -279,11 +279,11 @@ annotateDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffec
 
 annotateIfaceMethod : IfaceMethod -> IfaceMethod
 annotateIfaceMethod (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
-annotateIfaceMethod (IfaceMethod nm ty (Some (MethodDefault pats body)) mloc) =
+annotateIfaceMethod (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
   IfaceMethod
     nm
     ty
-    (Some (MethodDefault pats (annotateExpr (paramFrames pats) body)))
+    (Some (MethodDefault (map (annotateClause []) clauses)))
     mloc
 
 annotateImplMethod : ImplMethod -> ImplMethod

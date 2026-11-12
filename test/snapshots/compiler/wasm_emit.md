@@ -1,5 +1,5 @@
 # META
-source_lines=10972
+source_lines=10980
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{IdentityPlan(..), packSite}
@@ -5216,6 +5216,7 @@ wasmNonexhTrap emit site = [
 failSiteW : WasmEmit -> FailSite -> Int
 failSiteW emit (NoArm l) = sitePackedW emit l
 failSiteW emit (LetRefuted l) = sitePackedW emit l
+failSiteW emit (VariantMiss l _) = sitePackedW emit l
 
 -- the trap a decision tree's miss raises: no arm matched, or a `let` pattern
 -- did not match.
@@ -5223,6 +5224,13 @@ wasmFailTrap : WasmEmit -> FailSite -> List String
 wasmFailTrap emit (LetRefuted l) =
   let site = sitePackedW emit l
   siteLocInstrs emit site ++ wasmTrap emit ELetRefute "let pattern match failed"
+wasmFailTrap emit (VariantMiss l con) =
+  let site = sitePackedW emit l
+  siteLocInstrs emit site
+    ++ wasmTrap
+      emit
+      EVariantUpdateMiss
+      ("variant update expects a value built by constructor " ++ con)
 wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
 
 -- ── B5: coded runtime-trap helpers (RUNTIME-TRAP-UNIFY-DESIGN §3 (5), §7 forks 1-2) ──
@@ -11833,8 +11841,10 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "failSiteW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "FailSite") (TyCon "Int"))))
 (DFunDef false "failSiteW" ((PVar "emit") (PCon "NoArm" (PVar "l"))) (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l")))
 (DFunDef false "failSiteW" ((PVar "emit") (PCon "LetRefuted" (PVar "l"))) (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l")))
+(DFunDef false "failSiteW" ((PVar "emit") (PCon "VariantMiss" (PVar "l") PWild)) (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l")))
 (DTypeSig false "wasmFailTrap" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "FailSite") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "wasmFailTrap" ((PVar "emit") (PCon "LetRefuted" (PVar "l"))) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "siteLocInstrs") (EVar "emit")) (EVar "site")) (EApp (EApp (EApp (EVar "wasmTrap") (EVar "emit")) (EVar "ELetRefute")) (ELit (LString "let pattern match failed")))))))
+(DFunDef false "wasmFailTrap" ((PVar "emit") (PCon "VariantMiss" (PVar "l") (PVar "con"))) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "siteLocInstrs") (EVar "emit")) (EVar "site")) (EApp (EApp (EApp (EVar "wasmTrap") (EVar "emit")) (EVar "EVariantUpdateMiss")) (EBinOp "++" (ELit (LString "variant update expects a value built by constructor ")) (EVar "con")))))))
 (DFunDef false "wasmFailTrap" ((PVar "emit") (PVar "fs")) (EApp (EApp (EVar "wasmNonexhTrap") (EVar "emit")) (EApp (EApp (EVar "failSiteW") (EVar "emit")) (EVar "fs"))))
 (DTypeSig false "trapByteInstr" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "trapByteInstr" ((PVar "emit") (PVar "b")) (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "b"))) (EApp (EApp (EApp (EVar "trapCallW") (EVar "emit")) (ELit (LString "mdk_write_err_byte"))) (ELit (LInt 1)))))
@@ -13589,8 +13599,10 @@ hasFamilyW prog symbol tag =
 (DTypeSig false "failSiteW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "FailSite") (TyCon "Int"))))
 (DFunDef false "failSiteW" ((PVar "emit") (PCon "NoArm" (PVar "l"))) (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l")))
 (DFunDef false "failSiteW" ((PVar "emit") (PCon "LetRefuted" (PVar "l"))) (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l")))
+(DFunDef false "failSiteW" ((PVar "emit") (PCon "VariantMiss" (PVar "l") PWild)) (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l")))
 (DTypeSig false "wasmFailTrap" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "FailSite") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "wasmFailTrap" ((PVar "emit") (PCon "LetRefuted" (PVar "l"))) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "siteLocInstrs") (EVar "emit")) (EVar "site")) (EApp (EApp (EApp (EVar "wasmTrap") (EVar "emit")) (EVar "ELetRefute")) (ELit (LString "let pattern match failed")))))))
+(DFunDef false "wasmFailTrap" ((PVar "emit") (PCon "VariantMiss" (PVar "l") (PVar "con"))) (EBlock (DoLet false false (PVar "site") (EApp (EApp (EVar "sitePackedW") (EVar "emit")) (EVar "l"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "siteLocInstrs") (EVar "emit")) (EVar "site")) (EApp (EApp (EApp (EVar "wasmTrap") (EVar "emit")) (EVar "EVariantUpdateMiss")) (EBinOp "++" (ELit (LString "variant update expects a value built by constructor ")) (EVar "con")))))))
 (DFunDef false "wasmFailTrap" ((PVar "emit") (PVar "fs")) (EApp (EApp (EVar "wasmNonexhTrap") (EVar "emit")) (EApp (EApp (EVar "failSiteW") (EVar "emit")) (EVar "fs"))))
 (DTypeSig false "trapByteInstr" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "trapByteInstr" ((PVar "emit") (PVar "b")) (EListLit (EBinOp "++" (ELit (LString "i32.const ")) (EApp (EVar "intToString") (EVar "b"))) (EApp (EApp (EApp (EVar "trapCallW") (EVar "emit")) (ELit (LString "mdk_write_err_byte"))) (ELit (LInt 1)))))

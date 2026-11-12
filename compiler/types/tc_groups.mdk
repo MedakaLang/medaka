@@ -2209,5 +2209,9 @@ implMethodEVars (ImplMethod _ _ body) = allEVars body
 
 ifaceMethodEVars : IfaceMethod -> List String
 ifaceMethodEVars (IfaceMethod _ _ d _) = match d
-  Some (MethodDefault _ body) => allEVars body
+  Some (MethodDefault clauses) =>
+    flatMap
+      (c => match c
+        FunClause _ body => allEVars body)
+      clauses
   None => []

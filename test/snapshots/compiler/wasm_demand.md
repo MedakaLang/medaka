@@ -1,5 +1,5 @@
 # META
-source_lines=3001
+source_lines=3002
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{sitePackable}
@@ -1638,6 +1638,7 @@ hGuards ctx refMode str env acc pat guards =
 
 hTree : Bool -> HelperAcc -> CTree -> HelperAcc
 hTree True acc (CTFail (LetRefuted loc)) = locatedTrap acc loc
+hTree True acc (CTFail (VariantMiss loc _)) = locatedTrap acc loc
 hTree True acc (CTFail (NoArm loc)) = locatedNonexh acc loc
 hTree refMode acc (CTGuard _ t) = hTree refMode acc t
 hTree refMode acc (CTDrop t) = hTree refMode acc t
@@ -3427,6 +3428,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "hGuards" ((PVar "ctx") (PVar "refMode") (PVar "str") (PVar "env") (PVar "acc") (PVar "pat") (PVar "guards")) (EApp (EApp (EApp (EVar "fold") (ELam ((PTuple (PVar "a") (PVar "scope")) (PVar "g")) (EMatch (EVar "g") (arm (PCon "CGBool" (PVar "x")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hExpr") (EVar "ctx")) (EVar "refMode")) (EVar "str")) (EVar "a")) (EVar "scope")) (EVar "x")) (EVar "scope"))) (arm (PCon "CGBind" (PVar "p") (PVar "x")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hExpr") (EVar "ctx")) (EVar "refMode")) (EVar "str")) (EApp (EApp (EApp (EVar "hPat") (EVar "refMode")) (EVar "a")) (EVar "p"))) (EVar "scope")) (EVar "x")) (EApp (EApp (EVar "envBindPat") (EVar "p")) (EVar "scope"))))))) (ETuple (EApp (EApp (EApp (EVar "hPat") (EVar "refMode")) (EVar "acc")) (EVar "pat")) (EApp (EApp (EVar "envBindPat") (EVar "pat")) (EVar "env")))) (EVar "guards")))
 (DTypeSig false "hTree" (TyFun (TyCon "Bool") (TyFun (TyCon "HelperAcc") (TyFun (TyCon "CTree") (TyCon "HelperAcc")))))
 (DFunDef false "hTree" ((PCon "True") (PVar "acc") (PCon "CTFail" (PCon "LetRefuted" (PVar "loc")))) (EApp (EApp (EVar "locatedTrap") (EVar "acc")) (EVar "loc")))
+(DFunDef false "hTree" ((PCon "True") (PVar "acc") (PCon "CTFail" (PCon "VariantMiss" (PVar "loc") PWild))) (EApp (EApp (EVar "locatedTrap") (EVar "acc")) (EVar "loc")))
 (DFunDef false "hTree" ((PCon "True") (PVar "acc") (PCon "CTFail" (PCon "NoArm" (PVar "loc")))) (EApp (EApp (EVar "locatedNonexh") (EVar "acc")) (EVar "loc")))
 (DFunDef false "hTree" ((PVar "refMode") (PVar "acc") (PCon "CTGuard" PWild (PVar "t"))) (EApp (EApp (EApp (EVar "hTree") (EVar "refMode")) (EVar "acc")) (EVar "t")))
 (DFunDef false "hTree" ((PVar "refMode") (PVar "acc") (PCon "CTDrop" (PVar "t"))) (EApp (EApp (EApp (EVar "hTree") (EVar "refMode")) (EVar "acc")) (EVar "t")))
@@ -4348,6 +4350,7 @@ stmtHasFallthrough (CSAssign _ e) = exprHasFallthrough e
 (DFunDef false "hGuards" ((PVar "ctx") (PVar "refMode") (PVar "str") (PVar "env") (PVar "acc") (PVar "pat") (PVar "guards")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PTuple (PVar "a") (PVar "scope")) (PVar "g")) (EMatch (EVar "g") (arm (PCon "CGBool" (PVar "x")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hExpr") (EVar "ctx")) (EVar "refMode")) (EVar "str")) (EVar "a")) (EVar "scope")) (EVar "x")) (EVar "scope"))) (arm (PCon "CGBind" (PVar "p") (PVar "x")) () (ETuple (EApp (EApp (EApp (EApp (EApp (EApp (EVar "hExpr") (EVar "ctx")) (EVar "refMode")) (EVar "str")) (EApp (EApp (EApp (EVar "hPat") (EVar "refMode")) (EVar "a")) (EVar "p"))) (EVar "scope")) (EVar "x")) (EApp (EApp (EVar "envBindPat") (EVar "p")) (EVar "scope"))))))) (ETuple (EApp (EApp (EApp (EVar "hPat") (EVar "refMode")) (EVar "acc")) (EVar "pat")) (EApp (EApp (EVar "envBindPat") (EVar "pat")) (EVar "env")))) (EVar "guards")))
 (DTypeSig false "hTree" (TyFun (TyCon "Bool") (TyFun (TyCon "HelperAcc") (TyFun (TyCon "CTree") (TyCon "HelperAcc")))))
 (DFunDef false "hTree" ((PCon "True") (PVar "acc") (PCon "CTFail" (PCon "LetRefuted" (PVar "loc")))) (EApp (EApp (EVar "locatedTrap") (EVar "acc")) (EVar "loc")))
+(DFunDef false "hTree" ((PCon "True") (PVar "acc") (PCon "CTFail" (PCon "VariantMiss" (PVar "loc") PWild))) (EApp (EApp (EVar "locatedTrap") (EVar "acc")) (EVar "loc")))
 (DFunDef false "hTree" ((PCon "True") (PVar "acc") (PCon "CTFail" (PCon "NoArm" (PVar "loc")))) (EApp (EApp (EVar "locatedNonexh") (EVar "acc")) (EVar "loc")))
 (DFunDef false "hTree" ((PVar "refMode") (PVar "acc") (PCon "CTGuard" PWild (PVar "t"))) (EApp (EApp (EApp (EVar "hTree") (EVar "refMode")) (EVar "acc")) (EVar "t")))
 (DFunDef false "hTree" ((PVar "refMode") (PVar "acc") (PCon "CTDrop" (PVar "t"))) (EApp (EApp (EApp (EVar "hTree") (EVar "refMode")) (EVar "acc")) (EVar "t")))

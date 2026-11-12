@@ -3647,7 +3647,11 @@ ifaceMemberRest name nameLoc pats TEqual = defer
   advance
   body <- parseBody
   deferPure
-    (IfaceMethod name (TyVar "_") (Some (MethodDefault pats body)) nameLoc)
+    (IfaceMethod
+      name
+      (TyVar "_")
+      (Some (MethodDefault [FunClause pats body]))
+      nameLoc)
 ifaceMemberRest _ _ _ _ =
   failP "expected `:` or `=` after the interface member name"
 

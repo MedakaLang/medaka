@@ -1634,6 +1634,7 @@ hGuards ctx refMode str env acc pat guards =
 
 hTree : Bool -> HelperAcc -> CTree -> HelperAcc
 hTree True acc (CTFail (LetRefuted loc)) = locatedTrap acc loc
+hTree True acc (CTFail (VariantMiss loc _)) = locatedTrap acc loc
 hTree True acc (CTFail (NoArm loc)) = locatedNonexh acc loc
 hTree refMode acc (CTGuard _ t) = hTree refMode acc t
 hTree refMode acc (CTDrop t) = hTree refMode acc t

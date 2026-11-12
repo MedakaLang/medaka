@@ -408,7 +408,10 @@ declRows = [
   ("DFunDef parameter", paramOf boundVar),
   ("DLetGroup id", DLetGroup False [letBind minted []]),
   ("DLetGroup clause", DLetGroup False [letBind noBinderId [boundVar]]),
-  ("DInterface default", interfaceWith (Some (MethodDefault [boundVar] var))),
+  (
+    "DInterface default",
+    interfaceWith (Some (MethodDefault [FunClause [boundVar] var])),
+  ),
   (
     "DImpl method",
     DImpl {

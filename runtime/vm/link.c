@@ -490,7 +490,7 @@ static int operands(const mdk_vm_program *p, uint32_t owner, uint32_t at,
         } else if (args[1] != arity) reason = "call arity disagrees with target";
       }
       break;
-    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED:
+    case MDK_BC_MATCH_FAIL: case MDK_BC_LET_REFUTED: case MDK_BC_VARIANT_MISS:
       if (args[0] >= p->site_count) reason = "source site out of bounds";
       break;
     case MDK_BC_ADD: case MDK_BC_SUB: case MDK_BC_MUL: case MDK_BC_DIV:

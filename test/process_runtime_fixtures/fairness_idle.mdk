@@ -1,6 +1,6 @@
 import async.{runAsync}
 import process.{
-  SpawnOptions(..), PipeChoice(..), OutputStream(..), ExitStatus(..),
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ExitStatus(..),
   closeStdin, dispose
 }
 import process_async.{
@@ -17,6 +17,7 @@ options = SpawnOptions {
   stdin = Piped,
   stdout = Piped,
   stderr = Null,
+  group = SameGroup,
 }
 
 sessions n =

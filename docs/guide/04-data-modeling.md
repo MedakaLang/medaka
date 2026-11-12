@@ -367,7 +367,7 @@ Portland
 
 `m` is unchanged, and still names the original value. When a type has several
 constructors, write the constructor in front, `Pt { p | y = 9 }`, and `p` has to be
-that constructor.
+that constructor; on a value built by another constructor the update stops with `E-VARIANT-UPDATE`.
 
 ## `newtype`
 

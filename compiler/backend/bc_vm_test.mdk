@@ -1112,8 +1112,11 @@ userConstructorSuite opt dir = match buildProbe dir opt
       dir
       "data Event = Click { ex : Int, ey : Int } | Scroll { dx : Int, dy : Int }\nbump e = Click { e | ex = 20 }\nmain = match bump (Scroll { dx = 0, dy = 22 })\n  Click { ex = x, ey = y } => x + y\n  Scroll { dx = x, dy = y } => x + y\n")
       Ok (status, _, err) => expectAll [
-        expectEqual 67 status,
-        expectTrue (contains "variant update constructor mismatch" err),
+        expectEqual 1 status,
+        expectTrue
+          (contains
+            "runtime error [E-VARIANT-UPDATE]: variant update expects a value built by constructor Click"
+            err),
       ]
       Err e => fail e,
     checkBoundedSourceWith

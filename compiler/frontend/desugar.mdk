@@ -16,6 +16,7 @@ import frontend.ast.{
   noDeclLoc,
   stripLocE,
   noBinderId,
+  mapFunClause,
   unminted,
   EvId,
   BinderId(..),
@@ -185,9 +186,6 @@ mapLetBind : (Expr -> Expr) -> LetBind -> LetBind
 mapLetBind g (LetBind n clauses site bid) =
   LetBind n (map (mapFunClause g) clauses) site bid
 
-mapFunClause : (Expr -> Expr) -> FunClause -> FunClause
-mapFunClause g (FunClause ps b) = FunClause ps (g b)
-
 mapFieldAssign : (Expr -> Expr) -> FieldAssign -> FieldAssign
 mapFieldAssign g (FieldAssign n v) = FieldAssign n (g v)
 
@@ -222,8 +220,12 @@ mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _
 
 mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
 mapIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
-  IfaceMethod n ty (Some (MethodDefault ps (mapExpr f e))) mloc
+mapIfaceMethod f (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod
+    n
+    ty
+    (Some (MethodDefault (map (mapFunClause (mapExpr f)) cs)))
+    mloc
 
 mapImplMethod : (Expr -> Expr) -> ImplMethod -> ImplMethod
 mapImplMethod f (ImplMethod n ps e) = ImplMethod n ps (mapExpr f e)
@@ -1304,7 +1306,9 @@ mergedType prevTy _ = prevTy
 mergedDefault : Option MethodDefault ->
   Option MethodDefault ->
   Option MethodDefault
-mergedDefault (Some d) _ = Some d
+mergedDefault (Some (MethodDefault prev)) (Some (MethodDefault more)) =
+  Some (MethodDefault (prev ++ more))
+mergedDefault (Some d) None = Some d
 mergedDefault None mDef = mDef
 
 -- #1499 / D2: the method-NAME span, merged under the same "first concrete value
@@ -1566,12 +1570,8 @@ stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect
 
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
-stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault ps e)) mloc) =
-  IfaceMethod
-    n
-    ty
-    (Some (MethodDefault (map (stampPat mid) ps) (stampExpr mid e)))
-    mloc
+stampIfaceMethod mid (IfaceMethod n ty (Some (MethodDefault cs)) mloc) =
+  IfaceMethod n ty (Some (MethodDefault (map (stampFunClause mid) cs))) mloc
 
 stampImplMethod : String -> ImplMethod -> ImplMethod
 stampImplMethod mid (ImplMethod n ps e) =
@@ -1596,14 +1596,11 @@ stampNode _ e = e
 -- already `mapExpr` children of the group, so `stampNode` mints only the heads.
 stampLetBind : String -> LetBind -> LetBind
 stampLetBind mid (LetBind n clauses site _) =
-  LetBind
-    n
-    (map
-      (c => match c
-        FunClause ps b => FunClause (map (stampPat mid) ps) (stampExpr mid b))
-      clauses)
-    site
-    (freshBinderId mid)
+  LetBind n (map (stampFunClause mid) clauses) site (freshBinderId mid)
+
+stampFunClause : String -> FunClause -> FunClause
+stampFunClause mid (FunClause ps b) =
+  FunClause (map (stampPat mid) ps) (stampExpr mid b)
 
 stampLetBindHead : String -> LetBind -> LetBind
 stampLetBindHead mid (LetBind n clauses site _) =

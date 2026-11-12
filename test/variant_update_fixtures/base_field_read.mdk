@@ -1,0 +1,10 @@
+data T = A { x : Int, y : Int } | B { x : Int }
+data W = W { inner : T }
+
+getW : Int -> W
+getW n = W { inner = B { x = n } }
+
+main : <IO> Unit
+main =
+  let r = A { (getW 5).inner | y = 4 }
+  println "unreached"

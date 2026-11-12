@@ -1,6 +1,6 @@
 import async.{runAsync}
 import process.{
-  SpawnOptions(..), PipeChoice(..), ProcessError(..), LaunchProgress(..),
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), ProcessError(..), LaunchProgress(..),
   abortStart
 }
 import process_async.{
@@ -16,6 +16,7 @@ options = SpawnOptions {
   stdin = Null,
   stdout = Null,
   stderr = Null,
+  group = SameGroup,
 }
 
 drain : LaunchTicket p -> Int -> <Exec p, Clock> Bool

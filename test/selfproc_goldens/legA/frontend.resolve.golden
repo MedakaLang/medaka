@@ -50,8 +50,10 @@ checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
 checkArmGuards : Option Loc -> Env -> Scope -> List Guard -> (List ResError, Scope)
 checkAuthorityName : List String -> Option Loc -> String -> List ResError
 checkBinderLabels : Env -> List (String, KindAnn) -> List ResError
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
 checkConstraint : Option Loc -> Env -> Constraint -> List ResError
 checkDecl : Env -> Decl -> List ResError
+checkDefaultClause : Env -> FunClause -> List ResError
 checkEffAtoms : List String -> Option Loc -> Env -> List EffAtomTy -> List ResError
 checkEffect : Option Loc -> Env -> String -> List ResError
 checkExpr : Option Loc -> Env -> Scope -> Expr -> List ResError
@@ -91,6 +93,7 @@ checkTypesGo : List String -> Option Loc -> Env -> List Ty -> (List ResError, Li
 checkVar : Option Loc -> Env -> Scope -> String -> List ResError
 checkVariant : Env -> List String -> Variant -> List ResError
 checkVariants : Env -> List String -> List Variant -> List (List (String, KindAnn)) -> List ResError
+clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
 closeMissing : List String -> List String -> Map String Unit -> Map String Unit
 collectImports : Map String ModuleExports -> List Decl -> ImportAdds
 contigGo : Map String Unit -> List String -> List Decl -> List ResError
@@ -112,6 +115,7 @@ ctorOccurrenceContested : Env -> String -> Bool
 ctorOwnedBy : (String, List String) -> List (String, String)
 ctorOwnerKey : String -> String
 dbName : ResError -> String
+declClauseArityErrors : Decl -> List ResError
 declDeclaresCtorIn : Map String Unit -> Decl -> Bool
 declKey : (String, String) -> String
 declLoc : Decl -> Option Loc
@@ -165,6 +169,7 @@ foldEffectProvenance : Map String ModuleExports -> Map String (List String) -> L
 foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
 foldMergedProvenance : (UsePath -> String -> String) -> (Map String (List String), Map String Unit) -> List (UsePath, List (String, String, List String)) -> (Map String (List String), Map String Unit)
 foreignKeywordNotes : List (String, String)
+funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
 hasNullaryClause : List FunClause -> Bool
 haskellCtorAliases : List (String, String)
 haskellNote : String -> String -> String
@@ -176,10 +181,14 @@ hintableUnboundNames : List ResError -> List String
 ifaceAmbigMods : Env -> String -> List String
 ifaceAmbiguousSet : Map String ModuleExports -> List Decl -> List (String, List String)
 ifaceDeclaredIn : String -> String -> (String, String)
+ifaceDefaultArityErrors : IfaceMethod -> List ResError
 ifaceKey : String -> String
 ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisionsGo : Map String String -> List (String, List String) -> List ResError
 ifaceMethodErrs : String -> Map String String -> List String -> List ResError
+implArityErrors : List ImplMethod -> List ResError
+implClauseArities : String -> List ImplMethod -> List (Int, Option Loc)
+implClauseArity : String -> ImplMethod -> Option (Int, Option Loc)
 importChoices : String -> List String -> String
 importNameOrigins : (ModuleExports -> Map String Unit) -> ExpNs (String, String) -> Map String ModuleExports -> UsePath -> List (String, String, List String)
 importNamesIn : (ModuleExports -> Map String Unit) -> Map String ModuleExports -> UsePath -> List String
@@ -222,6 +231,7 @@ keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keepBoundMethods : Env -> List String -> List String
 keepTypeOrigins : List (String, String) -> List (String, String) -> List (String, String)
 lastOf : List String -> String
+letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
 letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
 locKey : Option Loc -> String
 localBinding : Env -> Scope -> String -> Bool
@@ -326,6 +336,7 @@ scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
 setOriginTrace : Bool -> Unit
 sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
+siteOrBody : Loc -> Expr -> Option Loc
 stampArm : Map String Int -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
 stampBindingIds : List Decl -> (List Decl, List (String, Int))
@@ -383,7 +394,11 @@ suggestTypeFuzzy : Env -> String -> Option String
 surfaceOfModule : PreludeScope -> Map String ModuleExports -> String -> Option ModuleExports
 taggedOriginBaseNames : List (String, String) -> List String
 takeOriginTrace : Unit -> List (String, List Decl)
+topArityClauses : Decl -> List (String, (Int, Option Loc))
+topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option Loc)) -> List Decl -> List ResError
+topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
+topClauseArityErrors : List Decl -> List ResError
 tupleCtorTyNames : List String
 tyOriginScope : List (String, String) -> Map String (List (String, String)) -> String -> List Decl -> Map String TyConOrigin
 typeAmbigMods : Env -> String -> List String

@@ -107,6 +107,17 @@ Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First 
   leaves `<work>/<arm>/medaka_emitter` as the stage-A copy emitted by the live emitter, so `emit` and the emitter half
   of `build` measure an unpatched emitter until it is rebuilt by hand. `base` is unstamped (stale prelude every
   run, single-module link, no 128 MiB heap object): use `cmt_emit` as the `check` reference.
+- **A native owner API that signals, kills or reaps is tested against kernel state, not cached state.** The packet
+  lists "the owner's state already changed behind its back" (reaped by a foreign waiter, ECHILD, EPERM, a leader that
+  moved out of its group) as numbered acceptance lines, each with a mutant. Sighting: `mcp-runtime-06-owned-group`
+  (#5226, PR #5240, 2026-11-11): `mdk_process_signal` trusted `state == RUNNING` and sent `kill(-pgid)` to a reused
+  pid's group (review F1, S0), while every mutant of the slice was green.
+- **A fix packet that edits a function a sed-based mutant anchors on re-runs the mutant row and names the anchor.**
+  Same sprint: the `runtime_c_abi` mutant deleted the old 7-argument forward, which the catalog no longer used, so
+  it stopped testing the live path and the merge tier would have reddened (review F2). A later fix moved the
+  `kill_leader` line a row anchored on, which failed with "did not apply".
+- **A resync in this family repins the stdio-lease record twice if a runtime edit follows it.** Repin last, after the
+  final `runtime/` or `stdlib/core.mdk` edit (#5274 tracks a one-command tool).
 
 ## Scope and registry keying (prelude identity)
 

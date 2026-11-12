@@ -374,8 +374,12 @@ propParamSexp (PropParam n _ t) = node "pp" [escStr n, tySexp t]
 
 methodDefaultSexp : Option MethodDefault -> String
 methodDefaultSexp None = "None"
-methodDefaultSexp (Some (MethodDefault pats body)) =
-  node "mdef" [slist (map patSexp pats), exprSexp body]
+methodDefaultSexp (Some (MethodDefault clauses)) =
+  node "mdef" (flatMap defaultClauseParts clauses)
+
+defaultClauseParts : FunClause -> List String
+defaultClauseParts (FunClause pats body) =
+  [slist (map patSexp pats), exprSexp body]
 
 ifaceMethodSexp : IfaceMethod -> String
 ifaceMethodSexp (IfaceMethod name ty def _) =

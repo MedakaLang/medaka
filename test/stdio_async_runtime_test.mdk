@@ -10,7 +10,7 @@ import bytes.{
 import list.{reverse}
 import bytes as B
 import process.{
-  SpawnOptions(..), PipeChoice(..), OutputStream(..), ExitStatus(..),
+  SpawnOptions(..), PipeChoice(..), GroupChoice(..), OutputStream(..), ExitStatus(..),
   closeStdin, dispose
 }
 import process_async.{
@@ -51,6 +51,7 @@ options argv = SpawnOptions {
   stdin = Piped,
   stdout = Piped,
   stderr = Piped,
+  group = SameGroup,
 }
 
 -- # The client

@@ -1,5 +1,5 @@
 # META
-source_lines=358
+source_lines=359
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Loc(..), Lit(..)}
@@ -123,6 +123,7 @@ stmtFiles files (CSAssign _ e) = exprFiles files e
 treeFiles : OrdMap Int -> CTree -> OrdMap Int
 treeFiles files (CTFail (NoArm loc)) = fileOf loc files
 treeFiles files (CTFail (LetRefuted loc)) = fileOf loc files
+treeFiles files (CTFail (VariantMiss loc _)) = fileOf loc files
 treeFiles files (CTLeaf _) = files
 treeFiles files (CTGuard _ tree) = treeFiles files tree
 treeFiles files (CTSwitch branches fallback) =
@@ -417,6 +418,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DTypeSig false "treeFiles" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CTree") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTFail" (PCon "NoArm" (PVar "loc")))) (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files")))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTFail" (PCon "LetRefuted" (PVar "loc")))) (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files")))
+(DFunDef false "treeFiles" ((PVar "files") (PCon "CTFail" (PCon "VariantMiss" (PVar "loc") PWild))) (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files")))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTLeaf" PWild)) (EVar "files"))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTGuard" PWild (PVar "tree"))) (EApp (EApp (EVar "treeFiles") (EVar "files")) (EVar "tree")))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTSwitch" (PVar "branches") (PVar "fallback"))) (EApp (EApp (EVar "treeFiles") (EApp (EApp (EApp (EVar "fold") (EVar "branchFiles")) (EVar "files")) (EVar "branches"))) (EVar "fallback")))
@@ -537,6 +539,7 @@ packSite plan (loc@(Loc f line col _ _)) =
 (DTypeSig false "treeFiles" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "CTree") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTFail" (PCon "NoArm" (PVar "loc")))) (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files")))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTFail" (PCon "LetRefuted" (PVar "loc")))) (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files")))
+(DFunDef false "treeFiles" ((PVar "files") (PCon "CTFail" (PCon "VariantMiss" (PVar "loc") PWild))) (EApp (EApp (EVar "fileOf") (EVar "loc")) (EVar "files")))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTLeaf" PWild)) (EVar "files"))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTGuard" PWild (PVar "tree"))) (EApp (EApp (EVar "treeFiles") (EVar "files")) (EVar "tree")))
 (DFunDef false "treeFiles" ((PVar "files") (PCon "CTSwitch" (PVar "branches") (PVar "fallback"))) (EApp (EApp (EVar "treeFiles") (EApp (EApp (EApp (EMethodRef "fold") (EVar "branchFiles")) (EVar "files")) (EVar "branches"))) (EVar "fallback")))
