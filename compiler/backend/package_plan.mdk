@@ -3,9 +3,12 @@ import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
 import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
+import frontend.ast.{Route(..)}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), DeclFacts, implOwner, entryKey
+  CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts,
+  MethodEvidence(..), implOwner, entryKey, entryMethod, entryParts, originModule
 }
+import ir.core_walk.{foldExpr}
 import types.symbol_origins.{SymbolOrigin(..)}
 import support.ordmap.{omLookup}
 import list.{lookup, nub}
@@ -195,6 +198,58 @@ importedInstanceKeys libs plan (CProgram _ _ _ impls _ facts) =
   match missing
     [] => Ok imported
     key :: _ => Err "library instance \{key} has no native instance row"
+
+-- The library items of the native half `libs` that name an impl key owned by
+-- no library module (a user module, or no module at all): each hit is the item
+-- (a bind's Core name, or `impl <key> <method>` for a method body of a
+-- library-owned impl) and the user-owned key. The native half carries its own
+-- copy of such an impl and runs it without the user module's globals, so the
+-- split must refuse rather than run. Syntactic over the bodies in `libs`: an
+-- unused library function that names one is a hit as well. Evidence routes
+-- (`RKey`, at any depth of a `CMethod` or `CDict`) are the only Core nodes
+-- that name an impl key.
+export
+libraryUserImplRefs : List String -> CProgram -> List (String, String)
+libraryUserImplRefs libs (CProgram binds _ _ impls _ facts) =
+  let userOwned =
+    key => match implOwner facts key
+      Some owner => not (elem owner libs)
+      None => True
+  let hits =
+    item body =>
+      map
+        (key => (item, key))
+        (nub (filter userOwned (foldExpr (acc e => acc ++ nodeKeys e) [] body)))
+  flatMap
+      ((CBind name clauses _ _) =>
+        if elem (originModule facts name) libs then
+          flatMap ((CClause _ body) => hits name body) clauses
+        else
+          [])
+      binds
+    ++ flatMap
+      (entry => match implOwner facts (entryKey entry)
+        Some owner =>
+          if elem owner libs then
+            hits
+              "impl \{entryKey entry} \{entryMethod entry}"
+              (snd (entryParts entry))
+          else
+            []
+        None => [])
+      impls
+
+-- The impl keys the node itself names; foldExpr visits the children.
+nodeKeys : CExpr -> List String
+nodeKeys (CMethod _ ev) =
+  flatMap routeKeys (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+nodeKeys (CDict _ routes) = flatMap routeKeys routes
+nodeKeys _ = []
+
+routeKeys : Route -> List String
+routeKeys (RKey key reqs sups) = key :: flatMap routeKeys (reqs ++ sups)
+routeKeys (RProj r _) = routeKeys r
+routeKeys _ = []
 
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String

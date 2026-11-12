@@ -13,7 +13,8 @@
 import test_process.{underRoot, boundedVerbSeconds}
 import test.{fail, pass, Expectation}
 import string.{
-  lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join
+  lines, words, trim, stripSuffix, stripPrefix, startsWith, toInt, join,
+  contains
 }
 import list.{sort, lookup, last}
 
@@ -27,7 +28,7 @@ splitFixturePrefix : String
 splitFixturePrefix = "vm_split_fixtures/"
 
 ledgerClasses : List String
-ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6"]
+ledgerClasses = ["C1", "C2", "C3", "C4", "C5", "C6", "C7"]
 
 parseLedger : String -> List (String, String)
 parseLedger text =
@@ -174,6 +175,15 @@ linkProblem name run =
   else
     []
 
+-- A ledgered C7 program must fail with the oracle's refusal, which names a
+-- user-owned impl; a crash or a wrong value is the silent failure it replaces.
+refusalProblem : String -> String -> String -> List String
+refusalProblem name class reason =
+  if class == "C7" && not (contains "user-owned" reason) then
+    ["\{name}: ledgered C7 but fails without the refusal: \{reason}"]
+  else
+    []
+
 -- The problems of one corpus: a ledger row with an unknown class or an absent
 -- fixture, a ledgered fixture that passes, an unledgered one that fails, and a
 -- passing split that linked nothing it could.
@@ -201,6 +211,7 @@ corpusProblems fixtures ledger outcomes =
         (Ok run, Some class) =>
           ["\{name}: ledgered \{class} but passes"] ++ linkProblem name run
         (Err reason, None) => ["\{name}: fails unledgered: \{reason}"]
+        (Err reason, Some class) => refusalProblem name class reason
         (Ok run, None) => linkProblem name run
         _ => [])
       outcomes

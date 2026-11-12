@@ -1,7 +1,7 @@
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
   PackageInstance(..), planPackage, validatePackagePlan, exportRowsFor,
-  instanceRowsFor
+  instanceRowsFor, libraryUserImplRefs
 }
 import backend.emit_plan.{EmitPlan, ReachUnits(..), buildEmitPlan}
 import backend.package_identity.{IdentityPlan, PackageIdentity}
@@ -18,9 +18,11 @@ import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
   CImplBody(..), ImplSym(..), DeclFacts, MethodResultFact(..), noDeclFacts,
-  CallMode(..), CallSite(..)
+  CallMode(..), CallSite(..), MethodEvidence(..)
 }
-import frontend.ast.{Lit(..), Pat(..), Addr(..), noDeclLoc, noBinderId}
+import frontend.ast.{
+  Lit(..), Pat(..), Addr(..), Route(..), noDeclLoc, noBinderId
+}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
 import support.ordmap.{omEmpty, omInsert, omFromPairs}
 import list.{reverse}
@@ -472,3 +474,90 @@ test "package validation rejects a tampered instance row" =
         ("slots", altered ((r : PackageInstance) => { r | slots = 3 })),
         ("iface", altered ((r : PackageInstance) => { r | iface = "J" })),
       ])
+
+-- A library bind `lib_f` and an entry bind `user_main`, over the instances
+-- `lib@T` (library-owned) and `user@T` (user-owned). The user impl is the one
+-- the library bind's body names when `viaLibrary`, else the entry's.
+userImplProgram : Bool -> CProgram
+userImplProgram viaLibrary =
+  let named key = CMethod "m" (MethodEvidence "I" 0 (RKey key [] []) [] [])
+  let implFor key =
+    CImplEntry
+      "m"
+      0
+      1
+      (CImplTagged
+        "T"
+        key
+        "I"
+        (ImplSym key "" "")
+        []
+        [PVar "x" noDeclLoc noBinderId]
+        (literal 1))
+  let facts = { noDeclFacts |
+    factSymbolOrigins = Some CoreSymbolOrigins {
+      functions =
+        omFromPairs
+          [
+            ("lib_f", ModuleOrigin "lib" "f"),
+            ("user_main", ModuleOrigin "user" "main"),
+          ]
+          omEmpty,
+      constructors = omEmpty,
+      impls = omFromPairs [("lib@T", "lib"), ("user@T", "user")] omEmpty,
+    },
+  }
+  CProgram
+    [
+      binding "lib_f" 0 (named (if viaLibrary then "user@T" else "lib@T")),
+      binding "user_main" 0 (named (if viaLibrary then "lib@T" else "user@T")),
+    ]
+    []
+    []
+    [implFor "lib@T", implFor "user@T"]
+    []
+    facts
+
+test "a library bind that names a user-owned impl is a hit naming both" =
+  expectEqual
+    [("lib_f", "user@T")]
+    (libraryUserImplRefs ["lib"] (userImplProgram True))
+
+test "a user-owned impl named only by the entry module is no hit" =
+  expectEqual [] (libraryUserImplRefs ["lib"] (userImplProgram False))
+
+test "an impl without an owner counts as user-owned" =
+  let (CProgram binds cs ts impls ms facts) = userImplProgram True
+  let noOwners = { facts |
+    factSymbolOrigins = Some CoreSymbolOrigins {
+      functions = omFromPairs [("lib_f", ModuleOrigin "lib" "f")] omEmpty,
+      constructors = omEmpty,
+      impls = omEmpty,
+    },
+  }
+  expectEqual
+    [("lib_f", "user@T")]
+    (libraryUserImplRefs ["lib"] (CProgram binds cs ts impls ms noOwners))
+
+test "a method body of a library-owned impl that names an overlapping user impl is a hit" =
+  let (CProgram binds cs ts _ ms facts) = userImplProgram False
+  let body =
+    CMethod
+      "m"
+      (MethodEvidence "I" 0 (RKey "lib@T" [RKey "user@T" [] []] []) [] [])
+  let entry =
+    CImplEntry
+      "m"
+      0
+      1
+      (CImplTagged
+        "T"
+        "lib@T"
+        "I"
+        (ImplSym "lib@T" "" "")
+        []
+        [PVar "x" noDeclLoc noBinderId]
+        body)
+  expectEqual
+    [("impl lib@T m", "user@T")]
+    (libraryUserImplRefs ["lib"] (CProgram binds cs ts [entry] ms facts))

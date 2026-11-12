@@ -159,6 +159,15 @@ frame and their dictionaries are dictionary references (kind 5). A call of such 
 method loads the slot of a cell built by `make_dictionary`; its super fields are
 null unless the call's evidence supplies them.
 
+The split harness (`runVmSplit`) lowers one program, so its native half carries the
+entry module's own impls and runs them without that module's globals. Library code
+that names an impl owned by a non-library module (an orphan impl, or a more specific
+overlapping instance, reached through an `RKey` evidence route) is therefore refused
+with an error naming the library item and the user-owned key, instead of running
+wrongly. The check is syntactic over the library's bodies, so an unused library
+function that names such an impl is refused too (`libraryUserImplRefs`,
+`compiler/backend/package_plan.mdk`).
+
 `emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
 captureless, single-clause functions with plain parameters. Its initial subset
 supports parameter values, Int arithmetic/comparisons, Bool and Unit constants,
