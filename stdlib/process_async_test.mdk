@@ -7,7 +7,8 @@ import process.{
 import process_async.{
   newCancelToken, cancel, cancelled, after, deadlineWait, startUntil, waitUntil,
   Deadline, WaitResult(..), readUntil, ReadResult(..), writeUntil,
-  WriteResult(..), StartResult(..), LaunchStop(..)
+  WriteResult(..), StartResult(..), LaunchStop(..), terminateUntil,
+  StopResult(..)
 }
 import bytes.{encodeUtf8, decodeUtf8}
 import string.{repeat, trim}
@@ -336,3 +337,46 @@ test "a backpressured worker does not prevent another worker or status progress"
       let _ = cleanupStart second cleanupDeadline
       False
   expectTrue result
+
+sleeper : SpawnOptions
+sleeper = SpawnOptions {
+  argv = ["30"],
+  cwd = "/tmp",
+  env = [],
+  stdin = Null,
+  stdout = Null,
+  stderr = Null,
+  group = SameGroup,
+}
+
+stopSleeper : Int -> <Clock, Exec "/bin/sleep"> Option StopResult
+stopSleeper graceMs =
+  let deadline = runAsync (after (millis 5000))
+  match runAsync (startUntil "/bin/sleep" sleeper deadline (newCancelToken ()))
+    Ok (Started p) =>
+      let stopped = runAsync (terminateUntil p (millis graceMs) deadline)
+      match (stopped, dispose p)
+        (Ok result, Ok _) => Some result
+        _ => None
+    _ => None
+
+test "terminate on a disposed handle is ProcessClosed" =
+  let deadline = runAsync (after (millis 5000))
+  match runAsync (startUntil "/bin/true" options deadline (newCancelToken ()))
+    Ok (Started p) =>
+      let exited = runAsync (waitUntil p deadline (newCancelToken ()))
+      let disposed = dispose p
+      let stopped = runAsync (terminateUntil p (millis 100) deadline)
+      expectTrue (match (exited, disposed, stopped)
+        (Ok (ChildExited _), Ok _, Err ProcessClosed) => True
+        _ => False)
+    _ => expectTrue False
+
+test "a child that honours Terminate within grace is Stopped" = expectTrue
+  (match stopSleeper 2000
+    Some (Stopped (Signalled _ _)) => True
+    _ => False)
+
+test "zero grace goes straight to Kill" = expectTrue (match stopSleeper 0
+  Some (Killed _) => True
+  _ => False)
