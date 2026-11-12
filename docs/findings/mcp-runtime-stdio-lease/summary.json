@@ -1,26 +1,26 @@
 {
   "schema": 1,
   "source_pins": {
-    "runtime/medaka_rt.c": "500a080fb6883777bfa96b4dd022d1e67573de870d0cc6ebcde0d2d6caa3d18d",
-    "runtime/medaka_process.c": "63f394aabd70597d8a343620b80da1731ad91d382061fec541f07647b1558242",
-    "stdlib/core.mdk": "1287a1e1f41d960f8328f2dde3d999aefb3edd216bc5f64e03a5c697374841db",
+    "runtime/medaka_rt.c": "17eb350cac7689db7a8fbf6e74966ce40b7afab8e7c3d0ac9fd3d3e49472ed94",
+    "runtime/medaka_process.c": "fc185f1988beb7fe36d76939f465e7f0c0ae5278a1c0dddbd1b0b21e09589988",
+    "stdlib/core.mdk": "b564de274c2b92a95e303ed051bacbf3f28b85b8c472514bd13c346f6a5fd08c",
     "compiler/medaka.toml": "71e3b0f835a66dbbbd249d91241c006a978d0e5f0f9b760b4eff9f98cf31a5e1",
-    "runtime/medaka_runtime.h": "ba247ac2ee795ab257abcb51662d14a4633aa792f6060e395b120e87488f16ed",
-    "runtime/medaka_process.h": "26c92d0355c48a996d20f7d43549100561b55fa50ed05a096b2d84316f1e2c09",
-    "runtime/medaka_abi.h": "f7f95d06f011bfcb5091468da5ccab5e9093351debb968b3ed88d1a55cfdc68a",
+    "runtime/medaka_runtime.h": "38a0786ab4c5acf39fdf0453eb9a321bb40a3197bc589a16e7824416c9147e02",
+    "runtime/medaka_process.h": "c22ade34cf30e6f707cf2307eb1c060214db2d9bad5bdbaefd3216873f755834",
+    "runtime/medaka_abi.h": "cae89e026f26eb7fe179ef272c8fd813bce78b1d94697ee2483534b96cd46c37",
     "scripts/mcp_bench/prototypes/stdio_lease_fixture.c": "a99872a781484c00e719d27c57bd30c4d04d04d1161b4fc682ec04391105fa68",
-    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "27e9c71de053679e0330da120ed890ed47c74345005085fa447855441c37e14a",
+    "scripts/mcp_bench/prototypes/stdio_lease_probe.py": "5efc014f65d3a12e462850176b58d2bcf8b20779aed381cdc2a6de92bd81261e",
     "scripts/mcp_bench/prototypes/stdio_descriptor_census.py": "dc0d9c2a8b6b37d224f95695772d25cdb0c8eef4889113ba046fdc2fab69ccac",
     "scripts/mcp_bench/prototypes/stdio_lease_cases/legacy_read.mdk": "69be3f31c63621884395553167019b810e39ad5bffbf0a7c62aaa60f714752b7"
   },
   "patches": {
     "stdio_lease_runtime.c": {
-      "source": "337ac640eec1f17b4c3a0ff2bdd4804dbb79fddfddc458037b4ea860d2364ec5",
-      "patch": "4445065747ff4049fbabe3a1f08edcd76809ebdd8bbb3c5341abadf12d0cce28"
+      "source": "b5f9eeae017f7a26c2f934cca7d69e0036f648dfb13b22260ea48e487bfaaa08",
+      "patch": "86f7280371a05abbc2e3e218c8f8ac8ef2ebe372b6be54911c8e39ef142deb1d"
     },
     "stdio_lease_process.c": {
-      "source": "edbf6be3a35185c0e046ea20dbb56ae5757cc535192c466d9cdd8367fa2c9a0b",
-      "patch": "7164f760f587db460b81a4f98d4405b12d00e43069126bd948b0d7be5ed3d944"
+      "source": "a97a6101a99b882346e87798a3d5199e6210ebce5d916c60850bbb71a861605a",
+      "patch": "4d0c6e8f1032af8e9924a4bdbd3d6c722d6b52368d7fb4731a162eabcc904cba"
     }
   },
   "qualification": {
@@ -107,5 +107,5 @@
     },
     "inventory_sha256": "14a08ebe431d36bc044b31fda40edbba5eeb35a89e46f64f63e2e0b0d3a39b8a"
   },
-  "record_sha256": "c8eddc87fae250a568be26097f3da44331bc09e2b477eedf6bd6b4355dbea793"
+  "record_sha256": "899ce259cf379bf8b9d7eefd18469d28e13add93ffbc9ff83f8eb4d7f0cb9f93"
 }
