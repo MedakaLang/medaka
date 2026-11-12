@@ -149,3 +149,12 @@ contiguity, defaults, variant update). First sighting: `tc-s0-2-accepted-means-r
   an or-pattern parameter trapped on every compiled engine (F2, S1).
 - **The report names the tests that encode the old behaviour** (`rg` the old expected string or exit status across
   `*_test.mdk`): `bc_vm_test` expected the VM's old private trap and nobody ran it; the unnarrowed CI found it.
+
+## A per-module cost (count-linear) sprint
+
+Family: a sprint that removes work repeated per module (rebuilt tables, whole-pool scans) and is judged by whole-process instructions at two module counts. First sighting: `check-cost-follows-the-module` (#5252, PR #5279, 2026-11-12).
+
+- **A packet for a transform on a repeated cost names a measured count first**: calls per module at two module counts, from the census, for the exact function the transform touches. A census "excess" column is not a count term. S-acc-tables-a assumed the prelude was the repeated part of `buildEnvMM` (+777M "excess") and the real cause was each module's own import fan-in, so the transform cut 9.4M against a ~390M floor, and S-acc-tables-c assumed the front rows were small and cut 48.8% against a required 50%. Both were refusals with measurements, so the ship rule worked and the waste was the packet. This resembles the `tc-s0-1` "verb X follows stage Y cites a probe" candidate; merge at the next sighting.
+- **Judge the ship floor on whole-process totals from one in-tree binary**, never a row delta whose base came from a copied binary. S-once-per-prelude's row delta (214M) read "cleared by a hair" while the sprint's own whole-process totals said -1,175M; the review caught it by arithmetic (REVIEW F2).
+- **Run `test/typecheck_compiler_source.sh` last**, after the final import edit. A slice that is clean when it runs it can still add the line that grows `typecheck.mdk` (S-acc-rule F1, red at the unnarrowed run).
+- **The report agent returns the REPORT text and the orchestrator writes `archive/perf/.../REPORT.md`**: the subagent Write tool refuses report files ("subagents should return findings as text").
