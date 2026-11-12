@@ -1,0 +1,10 @@
+-- a clause-group default whose first clause has an or-pattern parameter: a miss tries the next clause
+interface G a where
+  g : a -> Int -> Int
+  g _ (1 | 2) = 10
+  g _ n = n
+data T = T
+data U = U
+impl G T where
+impl G U where
+main = (g T 1, g T 2, g T 5, g U 5)

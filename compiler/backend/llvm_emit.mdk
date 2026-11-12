@@ -5313,17 +5313,16 @@ emitSiteTrapCall : Emit -> String -> List String -> String -> Unit
 emitSiteTrapCall e fn args site = match siteTrapDecl fn
   None => gapU e ("unknown located trap: " ++ fn)
   Some decl =>
-    let _ =
-      if contains fn !e.siteTraps then
-        ()
-      else
-        registerL
-          e
-          (declareSymbol
-            (Foreign (fn ++ "_at"))
-            (runtimePrototype decl)
-            !e.symOrigin)
-        e.siteTraps := fn :: !e.siteTraps
+    if contains fn !e.siteTraps then
+      ()
+    else
+      registerL
+        e
+        (declareSymbol
+          (Foreign (fn ++ "_at"))
+          (runtimePrototype decl)
+          !e.symOrigin)
+      e.siteTraps := fn :: !e.siteTraps
     emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [site])))
 
 -- The `declare` of each `_at` twin the program calls.  They go ahead of the

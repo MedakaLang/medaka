@@ -1,5 +1,5 @@
 # META
-source_lines=5536
+source_lines=5530
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1847,10 +1847,7 @@ variantUpdateMiss site con =
 -- The base of an update `Con {..}`, checked before the replacements are evaluated, as the
 -- Core decision does.
 variantReceiver : Loc -> String -> Value e -> Value e
-variantReceiver site con (v@(VCon con' _))
-  | con /= con' = variantUpdateMiss site con
-  | otherwise = v
-variantReceiver site con (v@(VRecord con' _))
+variantReceiver site con (v@(VCon con' _ | VRecord con' _))
   | con /= con' = variantUpdateMiss site con
   | otherwise = v
 variantReceiver _ _ v = v
@@ -1860,17 +1857,14 @@ variantReceiver _ _ v = v
 -- positional values for the named fields in `updates`, keeping the rest.
 export
 evalVariantUpdate : String -> Value e -> List (String, Value e) -> Value e
-evalVariantUpdate con (VCon con' vals) updates
-  | con == con' =
-    VCon con (applyVariantUpdates updates (ctorFieldOrderFor con) vals)
-  | otherwise = panic "evalVariantUpdate: expected \{con} got \{con'}"
+evalVariantUpdate con (VCon _ vals) updates =
+  VCon con (applyVariantUpdates updates (ctorFieldOrderFor con) vals)
 -- The tree-walking `run` path (compiler/eval/eval.mdk's own `ERecordCreate` arm)
 -- never populates `ctorFieldOrdersRef` (only the Core-IR lowering/eval drivers
 -- do), so a named-field constructor value on this path is a `VRecord`, never a
 -- `VCon`. Mirror `evalRecordUpdate`'s merge, keeping the constructor tag.
-evalVariantUpdate con (VRecord con' fields) updates
-  | con == con' = VRecord con' (map (mergeField updates) fields)
-  | otherwise = panic "evalVariantUpdate: expected \{con} got \{con'}"
+evalVariantUpdate _ (VRecord con' fields) updates =
+  VRecord con' (map (mergeField updates) fields)
 evalVariantUpdate con v _ =
   panic "evalVariantUpdate: not a constructor: \{con} got \{ppValue v}"
 
@@ -6171,12 +6165,11 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "variantUpdateMiss" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyVar "a"))))
 (DFunDef false "variantUpdateMiss" ((PVar "site") (PVar "con")) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "site"))) (DoExpr (EApp (EApp (EVar "runtimePanic") (EVar "EVariantUpdateMiss")) (EBinOp "++" (EBinOp "++" (ELit (LString "variant update expects a value built by constructor ")) (EApp (EVar "$core.display") (EApp (EVar "displayCtorName") (EVar "con")))) (ELit (LString "")))))))
 (DTypeSig false "variantReceiver" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "variantReceiver" ((PVar "site") (PVar "con") (PAs "v" (PCon "VCon" (PVar "con'") PWild))) (EIf (EBinOp "/=" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "variantUpdateMiss") (EVar "site")) (EVar "con")) (EIf (EVar "otherwise") (EVar "v") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "variantReceiver" ((PVar "site") (PVar "con") (PAs "v" (PCon "VRecord" (PVar "con'") PWild))) (EIf (EBinOp "/=" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "variantUpdateMiss") (EVar "site")) (EVar "con")) (EIf (EVar "otherwise") (EVar "v") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "variantReceiver" ((PVar "site") (PVar "con") (PAs "v" (POr (PCon "VCon" (PVar "con'") PWild) (PCon "VRecord" (PVar "con'") PWild)))) (EIf (EBinOp "/=" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "variantUpdateMiss") (EVar "site")) (EVar "con")) (EIf (EVar "otherwise") (EVar "v") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "variantReceiver" (PWild PWild (PVar "v")) (EVar "v"))
 (DTypeSig true "evalVariantUpdate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "evalVariantUpdate" ((PVar "con") (PCon "VCon" (PVar "con'") (PVar "vals")) (PVar "updates")) (EIf (EBinOp "==" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "VCon") (EVar "con")) (EApp (EApp (EApp (EVar "applyVariantUpdates") (EVar "updates")) (EApp (EVar "ctorFieldOrderFor") (EVar "con"))) (EVar "vals"))) (EIf (EVar "otherwise") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evalVariantUpdate: expected ")) (EApp (EVar "$core.display") (EVar "con"))) (ELit (LString " got "))) (EApp (EVar "$core.display") (EVar "con'"))) (ELit (LString "")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "evalVariantUpdate" ((PVar "con") (PCon "VRecord" (PVar "con'") (PVar "fields")) (PVar "updates")) (EIf (EBinOp "==" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "VRecord") (EVar "con'")) (EApp (EApp (EVar "map") (EApp (EVar "mergeField") (EVar "updates"))) (EVar "fields"))) (EIf (EVar "otherwise") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evalVariantUpdate: expected ")) (EApp (EVar "$core.display") (EVar "con"))) (ELit (LString " got "))) (EApp (EVar "$core.display") (EVar "con'"))) (ELit (LString "")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "evalVariantUpdate" ((PVar "con") (PCon "VCon" PWild (PVar "vals")) (PVar "updates")) (EApp (EApp (EVar "VCon") (EVar "con")) (EApp (EApp (EApp (EVar "applyVariantUpdates") (EVar "updates")) (EApp (EVar "ctorFieldOrderFor") (EVar "con"))) (EVar "vals"))))
+(DFunDef false "evalVariantUpdate" (PWild (PCon "VRecord" (PVar "con'") (PVar "fields")) (PVar "updates")) (EApp (EApp (EVar "VRecord") (EVar "con'")) (EApp (EApp (EVar "map") (EApp (EVar "mergeField") (EVar "updates"))) (EVar "fields"))))
 (DFunDef false "evalVariantUpdate" ((PVar "con") (PVar "v") PWild) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evalVariantUpdate: not a constructor: ")) (EApp (EVar "$core.display") (EVar "con"))) (ELit (LString " got "))) (EApp (EVar "$core.display") (EApp (EVar "ppValue") (EVar "v")))) (ELit (LString "")))))
 (DTypeSig false "ctorFieldOrderFor" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ctorFieldOrderFor" ((PVar "con")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "con")) (EUnOp "!" (EVar "ctorFieldOrdersRef"))) (arm (PCon "Some" (PVar "fs")) () (EVar "fs")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "evalVariantUpdate: unknown constructor ")) (EVar "con"))))))
@@ -7952,12 +7945,11 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DTypeSig true "variantUpdateMiss" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyVar "a"))))
 (DFunDef false "variantUpdateMiss" ((PVar "site") (PVar "con")) (EBlock (DoExpr (EApp (EVar "updateEvalLoc") (EVar "site"))) (DoExpr (EApp (EApp (EVar "runtimePanic") (EVar "EVariantUpdateMiss")) (EBinOp "++" (EBinOp "++" (ELit (LString "variant update expects a value built by constructor ")) (EApp (EVar "$core.display") (EApp (EVar "displayCtorName") (EVar "con")))) (ELit (LString "")))))))
 (DTypeSig false "variantReceiver" (TyFun (TyCon "Loc") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "variantReceiver" ((PVar "site") (PVar "con") (PAs "v" (PCon "VCon" (PVar "con'") PWild))) (EIf (EBinOp "/=" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "variantUpdateMiss") (EVar "site")) (EVar "con")) (EIf (EVar "otherwise") (EVar "v") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "variantReceiver" ((PVar "site") (PVar "con") (PAs "v" (PCon "VRecord" (PVar "con'") PWild))) (EIf (EBinOp "/=" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "variantUpdateMiss") (EVar "site")) (EVar "con")) (EIf (EVar "otherwise") (EVar "v") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "variantReceiver" ((PVar "site") (PVar "con") (PAs "v" (POr (PCon "VCon" (PVar "con'") PWild) (PCon "VRecord" (PVar "con'") PWild)))) (EIf (EBinOp "/=" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "variantUpdateMiss") (EVar "site")) (EVar "con")) (EIf (EVar "otherwise") (EVar "v") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "variantReceiver" (PWild PWild (PVar "v")) (EVar "v"))
 (DTypeSig true "evalVariantUpdate" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))) (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "evalVariantUpdate" ((PVar "con") (PCon "VCon" (PVar "con'") (PVar "vals")) (PVar "updates")) (EIf (EBinOp "==" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "VCon") (EVar "con")) (EApp (EApp (EApp (EVar "applyVariantUpdates") (EVar "updates")) (EApp (EVar "ctorFieldOrderFor") (EVar "con"))) (EVar "vals"))) (EIf (EVar "otherwise") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evalVariantUpdate: expected ")) (EApp (EVar "$core.display") (EVar "con"))) (ELit (LString " got "))) (EApp (EVar "$core.display") (EVar "con'"))) (ELit (LString "")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DFunDef false "evalVariantUpdate" ((PVar "con") (PCon "VRecord" (PVar "con'") (PVar "fields")) (PVar "updates")) (EIf (EBinOp "==" (EVar "con") (EVar "con'")) (EApp (EApp (EVar "VRecord") (EVar "con'")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mergeField") (EVar "updates"))) (EVar "fields"))) (EIf (EVar "otherwise") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evalVariantUpdate: expected ")) (EApp (EVar "$core.display") (EVar "con"))) (ELit (LString " got "))) (EApp (EVar "$core.display") (EVar "con'"))) (ELit (LString "")))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
+(DFunDef false "evalVariantUpdate" ((PVar "con") (PCon "VCon" PWild (PVar "vals")) (PVar "updates")) (EApp (EApp (EVar "VCon") (EVar "con")) (EApp (EApp (EApp (EVar "applyVariantUpdates") (EVar "updates")) (EApp (EVar "ctorFieldOrderFor") (EVar "con"))) (EVar "vals"))))
+(DFunDef false "evalVariantUpdate" (PWild (PCon "VRecord" (PVar "con'") (PVar "fields")) (PVar "updates")) (EApp (EApp (EVar "VRecord") (EVar "con'")) (EApp (EApp (EMethodRef "map") (EApp (EVar "mergeField") (EVar "updates"))) (EVar "fields"))))
 (DFunDef false "evalVariantUpdate" ((PVar "con") (PVar "v") PWild) (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evalVariantUpdate: not a constructor: ")) (EApp (EVar "$core.display") (EVar "con"))) (ELit (LString " got "))) (EApp (EVar "$core.display") (EApp (EVar "ppValue") (EVar "v")))) (ELit (LString "")))))
 (DTypeSig false "ctorFieldOrderFor" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ctorFieldOrderFor" ((PVar "con")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "con")) (EUnOp "!" (EVar "ctorFieldOrdersRef"))) (arm (PCon "Some" (PVar "fs")) () (EVar "fs")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "evalVariantUpdate: unknown constructor ")) (EVar "con"))))))

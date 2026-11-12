@@ -747,8 +747,8 @@ unitName = "__unit__"
 
 -- A byte literal pattern is its `U8` word, like the expression `lower` gives the
 -- same literal, so no matrix, decision tree or engine sees `LByte`.  A pattern
--- enters Core IR through `lowerOrClause` (clauses, impl methods), `orDefaultParams`
--- (lambdas, interface defaults), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
+-- enters Core IR through `lowerOrClause` (clauses, impl methods), `lowerErasedClause`
+-- (interface defaults), `orDefaultParams` (lambdas), `letDecision`/`CLet`, `lowerArm` or `lowerGuard`;
 -- each of those erases through here, and a new entry must too.
 eraseBytePat : Pat -> Pat
 eraseBytePat (PLit (LByte n)) = PLit (LInt n)
@@ -2448,8 +2448,7 @@ ifaceMethodBinders : IfaceMethod -> List String
 ifaceMethodBinders (IfaceMethod n _ (Some (MethodDefault clauses)) _) =
   flatMap
     (c => match c
-      FunClause ps body =>
-        declBinders (DFunDef False n ps body noDeclLoc noBinderId))
+      FunClause ps body => implMethodBinders (ImplMethod n ps body))
     clauses
 ifaceMethodBinders _ = []
 
@@ -3306,15 +3305,11 @@ lowerDefaultClause facts disp reqCounts arities dt o ifaceName mname pats body =
   let positions = positionsOf disp (ifaceIdentity o ifaceName) ifaceName mname
   let nMethodDicts = leadingDictParams pats
   let receiver = "$dict_\{mname}_\{intToString nMethodDicts}"
-  let (valueParams, lowered) =
-    orDefaultParams
+  let clauses =
+    lowerErasedClause
       facts
-      (drop nMethodDicts pats ++ lamParams body)
+      (map eraseBytePat (drop nMethodDicts pats ++ lamParams body))
       (underLam body)
-  let params =
-    take nMethodDicts pats
-      ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
-      ++ valueParams
   let spec =
     shape => DefaultRow {
       drSelf = defaultReceiverDict mname,
@@ -3328,24 +3323,32 @@ lowerDefaultClause facts disp reqCounts arities dt o ifaceName mname pats body =
           (ifaceSuperCount ifaceWord dt)
           (optionOr 0 (omLookup shape.isWord reqCounts)),
     }
-  map
-    (shape =>
-      CImplEntry
-        mname
-        (tyvarsInArgs shape.isTys)
-        (declaredArityOr arities ifaceWord mname params)
-        (CImplDefault
-          ifaceWord
-          (optionOr noneHeadTag (headTyconHead shape.isTys))
-          shape.isWord
-          noImplSym
-          positions
-          params
-          (specializeRow (spec shape) lowered)))
-    (inheritorsOf ifaceWord mname dt)
+  flatMap
+    (clause =>
+      let params =
+        take nMethodDicts pats
+          ++ [PVar receiver (Loc "" 0 0 0 0) noBinderId]
+          ++ fst clause
+      map
+        (shape =>
+          CImplEntry
+            mname
+            (tyvarsInArgs shape.isTys)
+            (declaredArityOr arities ifaceWord mname params)
+            (CImplDefault
+              ifaceWord
+              (optionOr noneHeadTag (headTyconHead shape.isTys))
+              shape.isWord
+              noImplSym
+              positions
+              params
+              (specializeRow (spec shape) (snd clause))))
+        (inheritorsOf ifaceWord mname dt))
+    clauses
 
--- A default clause's value parameters and lowered body.  Its parameters holding
--- or-patterns are tested by a decision whose miss is a non-exhaustive match.
+-- A lambda's value parameters and lowered body.  Its parameters holding
+-- or-patterns are tested by a decision whose miss is a non-exhaustive match: a
+-- lambda is one clause, so no next clause exists to fall to.
 orDefaultParams : ProgramFacts -> List Pat -> Expr -> (List Pat, CExpr)
 orDefaultParams facts rawPats body =
   let pats = map eraseBytePat rawPats

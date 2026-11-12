@@ -2,7 +2,7 @@
 -- through its fields, which `expectEqual` can print.
 
 import test.{expectEqual, expectAll, expectTrue, expectFalse}
-import frontend.ast.{Expr(..), Loc(..), Lit(..)}
+import frontend.ast.{Expr(..), Loc(..), Lit(..), unminted}
 import types.expr_loc.{exprStartLoc, noTrapLoc, isNoLoc}
 
 here : Loc
@@ -33,3 +33,15 @@ test "an application starts at its head, or at its argument when the head is unl
 
 test "an expression with no located node has no start" =
   expectEqual (fields noTrapLoc) (startOf (EApp (EVar "f") (EVar "x")))
+
+test "a field access, infix call, index or slice starts at its first located operand" = expectAll
+  [
+    expectEqual
+      (fields here)
+      (startOf (EFieldAccess (EApp located (ELit (LInt 2))) "f" unminted)),
+    expectEqual (fields here) (startOf (EInfix "op" (EVar "f") located)),
+    expectEqual (fields here) (startOf (EIndex (EVar "xs") located)),
+    expectEqual
+      (fields here)
+      (startOf (ESlice (EVar "xs") (EVar "lo") located False)),
+  ]
