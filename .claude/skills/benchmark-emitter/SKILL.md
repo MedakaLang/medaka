@@ -6,9 +6,7 @@ description: Benchmark or validate a compiler/backend/* (emitter) change without
 # Benchmarking / validating an EMITTER change
 
 **Read this BEFORE you take a measurement.** Getting it wrong makes you measure the
-exact opposite of reality. It cost an agent ~40 minutes and nearly produced a false
-"structurally hard, abandoned" report on a change that turned out to be a **2.2× win**
-(2026-07-13). That agent measured its own optimization as a 2.5× SLOWDOWN.
+exact opposite of reality (story: `.claude/dossier/traps.md` [T-EMITTER-BENCH]).
 
 ## The one idea
 

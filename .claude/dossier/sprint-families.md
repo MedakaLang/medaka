@@ -77,6 +77,16 @@ and bless the closure goldens there (`ARCH_PINS_WRITE=1`, trailers `Arch-Growth-
 `Arch-Pin-Raise`, one per added line of a closure golden; the tool should print them: #5247). Archive scripts under `archive/perf/` are listed in `test/CI-COVERAGE-TOOLS.txt`
 in the commit that adds them.
 
+**A slice that widens an inliner's size or shape budget runs the backend-shape gates in its own
+checks:** `diff_compiler_tmc_parity`, `engines_part1`, `wasm_edge_corpus` and
+`diff_compiler_llvm_typed_ir`. (`core-known-monad`: counting `CLam`/`CDecision`/`CList` in `coreSize`
+exposed a latent wasm tail-call limit at base, an entry at a non-root group member; no slice ran
+those gates, so the unnarrowed CI run found it.)
+
+**An IR-pinning fixture must survive the inliner, and its golden is blessed only after reading that
+the subject is still in it.** (`core-known-monad`: `dict_clamp` and `disp_arg_prim_compare` were
+blessed with the call or dictionary capture they exist to pin already erased, and needed a rewrite.)
+
 ## Runtime-edit and pinned-hash sprints
 
 Family: a sprint that edits `runtime/medaka_rt.c` (allocator, GC, stdio). First sighting:
