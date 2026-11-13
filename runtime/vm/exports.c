@@ -18,11 +18,15 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index,
     uint32_t arity;
     if (!exports[i].module || !*exports[i].module || !exports[i].name ||
         !*exports[i].name ||
-        !!exports[i].entry + !!exports[i].closure + !!exports[i].global != 1 ||
+        !!exports[i].entry + !!exports[i].closure + !!exports[i].global +
+                !!exports[i].slots != 1 ||
         (exports[i].closure && !mdk_vm_native_closure(exports[i].closure, &arity)))
       return "invalid native export";
-    if (exports[i].global && exports[i].arity)
+    if ((exports[i].global || exports[i].slots) && exports[i].arity)
       return "native export global has an arity";
+    if (!exports[i].slots && (exports[i].supers || exports[i].requirements ||
+                              exports[i].slot_count))
+      return "invalid native export instance counts";
     if (exports[i].closure && arity != exports[i].arity)
       return "native export closure arity mismatch";
   }
@@ -42,6 +46,18 @@ const char *mdk_vm_exports_init(mdk_vm_export_index *index,
 void mdk_vm_exports_destroy(mdk_vm_export_index *index) {
   free(index->entries);
   *index = (mdk_vm_export_index){0};
+}
+
+/* A linear scan: the index is sorted by (module, name), not by key. The caller
+   asks once per kind-5 reference at load, so the cost is references times rows. */
+const mdk_vm_native_export *mdk_vm_exports_find_instance(const mdk_vm_export_index *index,
+  const unsigned char *key, size_t key_size) {
+  for (size_t i = 0; i < index->count; ++i) {
+    const mdk_vm_native_export *entry = index->entries + i;
+    if (entry->slots && strlen(entry->name) == key_size && !memcmp(entry->name, key, key_size))
+      return entry;
+  }
+  return NULL;
 }
 
 static int compare_name(const unsigned char *bytes, size_t length, const char *name) {

@@ -1,0 +1,16 @@
+export interface Nm a where
+  nm : a -> Int
+  nm2 : a -> Int
+
+public export data NY = NY Int
+
+export impl Nm NY where
+  nm (NY n) = n
+  nm2 (NY n) = n * 2
+
+export interface Holder f where
+  total : Nm b => f b -> Int
+
+export
+totalOf : Holder f => f NY -> Int
+totalOf bag = total bag

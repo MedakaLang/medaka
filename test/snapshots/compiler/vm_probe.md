@@ -1,22 +1,29 @@
 # META
-source_lines=321
+source_lines=424
 stages=DESUGAR,MARK
 # SOURCE
 import tools.vm_run.{
   compilePreparedVm, runScalarObject, lowerPreparedVm, entryIndex
 }
 import backend.bc_emit.{emitProgramObjectWithNatives}
+import backend.bc_emit_impls.{libraryImplFrames}
 import backend.bc_native_exports.{nativeNamesOwnedBy, splitCensus}
 import backend.emit_plan.{buildEmitPlan}
-import backend.package_plan.{planPackage, exportRowsFor}
+import backend.package_plan.{
+  planPackage, exportRowsFor, importedInstanceKeys, libraryUserImplRefs
+}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..), runtimeDomain}
-import backend.llvm_emit.{emitProgramForVmExports, makeEmitInput}
+import backend.llvm_emit.{
+  emitProgramForVmExports, makeEmitInput, withNoInlineFns
+}
 import ir.core_ir.{CProgram(..)}
+import ir.core_ir_lower.{ctorFieldTypeNames, noInlineFnNames}
+import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}
 import support.path.{dirOf}
-import test_process.{medakaRoot, scratchDir, boundedVerbSeconds, buildWithGc}
+import test_process.{medakaRoot, scratchDir, boundedVerb, buildWithGc}
 import backend.bc_object.{BytecodeObject, encodeObject}
 import bytes as B
 import frontend.ast.{Decl, TyConOrigin(..)}
@@ -34,7 +41,7 @@ import types.capability_manifest.{
 import driver.loader.{
   loadProgramFilesLocatedE, loadErrorMessage, dropPathTriple
 }
-import list.{last}
+import list.{last, init}
 import string.{join, lines, startsWith, replace}
 import map as M
 
@@ -54,14 +61,18 @@ scalarKinds = M.fromList [
   ("Unit", 11),
 ]
 
+unitKind : Int
+unitKind = 11
+
 scalarKind : Mono -> Option Int
 scalarKind ty = match normalize ty
   TCon name OriginBuiltin => M.get name scalarKinds
   TQual inner _ => scalarKind inner
   _ => None
 
-checkEntry : Option Int -> String -> CheckedProgram -> Result String Int
-checkEntry expected owner checked =
+-- [anyMain] accepts a `main` of any type, as kind Unit: nothing prints for it.
+checkEntry : Option Int -> Bool -> String -> CheckedProgram -> Result String Int
+checkEntry expected anyMain owner checked =
   let schemes = M.fromList checked.cpSchemes
   let found = do
     moduleSchemes <- M.get owner schemes
@@ -72,7 +83,11 @@ checkEntry expected owner checked =
     Err "VM probe requires main : Int"
   else match found
     Some kind => Ok kind
-    None => Err "VM value probe requires a builtin scalar main result"
+    None =>
+      if anyMain then
+        Ok unitKind
+      else
+        Err "VM value probe requires a builtin scalar main result"
 
 export
 compileVmInt : List Decl ->
@@ -96,7 +111,7 @@ compileVm : Option Int ->
   List (String, List Decl) ->
   Result String (BytecodeObject, Int, Int)
 compileVm expected runtime core modules = do
-  (elab, owner, entryKey, kind) <- checkVm expected runtime core modules
+  (elab, owner, entryKey, kind) <- checkVm expected False runtime core modules
   (object, entry) <- compilePreparedVm
     (CheckedEntry entryKey HostInvocation)
     owner
@@ -107,11 +122,12 @@ compileVm expected runtime core modules = do
   Ok (object, entry, kind)
 
 checkVm : Option Int ->
+  Bool ->
   List Decl ->
   List Decl ->
   List (String, List Decl) ->
   Result String (ElabResult, String, EntryKey, Int)
-checkVm expected runtime core modules = do
+checkVm expected anyMain runtime core modules = do
   (owner, _) <- match last modules
     Some entry => Ok entry
     None => Err "VM probe has no entry module"
@@ -129,7 +145,7 @@ checkVm expected runtime core modules = do
   checked <- match report.trChecked
     Some checked => Ok checked
     None => Err "VM probe requires a checked program"
-  kind <- checkEntry expected owner checked
+  kind <- checkEntry expected anyMain owner checked
   Ok (elab, owner, entryKey, kind)
 
 export
@@ -189,58 +205,113 @@ printVmResult (Err reason) =
   ePutStrLn reason
   exit 1
 
--- What a split run produced: the program's stdout, the rows the export table
--- holds, and the library items (functions and values, classes C1 and C2) the
--- census says could cross. A split that links no row ran as bytecode alone.
+-- What a split run produced: the program's stdout and stderr, its exit code,
+-- the rows the export table holds, the library items (functions and values,
+-- classes C1 and C2) the census says could cross, and the impl and slot frames
+-- of library-owned instances the bytecode holds (zero when the native half's
+-- dictionaries are imported). A split that links no row ran as bytecode alone.
 public export data SplitRun = SplitRun {
   output : String,
+  errorOutput : String,
+  exitCode : Int,
   linkedRows : Int,
   crossable : Int,
+  libraryFrames : Int,
 }
 
--- Runs the program at `entryPath` split: the modules `libs` are the native
--- half (the one lowered program, emitted with an export table) and the entry
--- module is bytecode linked against that table. A library that is not a module
--- of the program is refused.
--- The fixtures are prelude-free, so the core module is the catalog of
--- `extern data` heads (what `test/diff_compiler_llvm_modules.sh` passes).
+-- `PreludeFree` splits a program that imports nothing from the prelude: the
+-- core module is the catalog of `extern data` heads and the native half is
+-- emitted without a runtime source. `WithPrelude` splits a program built on
+-- the real `core.mdk`, as `medaka build` emits it; `core` and every non-entry
+-- module of the program are then the native half.
+public export data SplitMode = PreludeFree | WithPrelude
+
+-- Runs the program at `entryPath` split with `arguments` as its program
+-- arguments: the modules `libs` are the native half (the one lowered program,
+-- emitted with an export table) and the entry module is bytecode linked
+-- against that table. A library that is not a module of the program is
+-- refused. The native half is compiled at `-O0` unless MEDAKA_SPLIT_OPT names
+-- another clang level.
 export
-runVmSplit : List String ->
+runVmSplit : SplitMode ->
+  List String ->
   String ->
+  List String ->
   <Exec, IO, FileRead, FileWrite> Result String SplitRun
-runVmSplit libs entryPath = do
+runVmSplit mode libs entryPath arguments = do
   runtimeSource <- readFile (medakaRoot () ++ "/stdlib/runtime.mdk")
   coreSource <- readFile (medakaRoot () ++ "/stdlib/core.mdk")
   let catalog =
     join "\n" (filter (startsWith "export extern data ") (lines coreSource))
   loaded <- mapErr
     loadErrorMessage
-    (loadProgramFilesLocatedE (_ => None) entryPath [dirOf entryPath])
+    (loadProgramFilesLocatedE
+      (_ => None)
+      entryPath
+      (match mode
+        PreludeFree => [dirOf entryPath]
+        WithPrelude => [dirOf entryPath, medakaRoot () ++ "/stdlib"]))
   let unknown =
     filter (lib => not (any ((name, _, _) => name == lib) loaded)) libs
   _ <- match unknown
     [] => Ok ()
     lib :: _ => Err "library \{lib} is not a module of the program"
   let runtime = parseLocated runtimeSource
+  let core = match mode
+    PreludeFree => desugar (parseLocated catalog)
+    WithPrelude => desugar (parseLocated coreSource)
+  let nativeLibs = match mode
+    PreludeFree => libs
+    WithPrelude =>
+      "core" :: flatMap ((name, _, _) => [name]) (optionOr [] (init loaded))
   (elab, owner, _, kind) <- checkVm
     None
+    True
     runtime
-    (desugar (parseLocated catalog))
+    core
     (map
       (dropPathTriple >> ((name, decls) => (name, desugarIn name decls)))
       loaded)
   let program =
-    lowerPreparedVm owner (factsOfElab elab) elab.erCore elab.erModules
+    lowerPreparedVm
+      defaultPassConfig
+      owner
+      (factsOfElab elab)
+      elab.erCore
+      elab.erModules
   let (CProgram binds _ _ _ _ declared) = program
-  let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
-  let plan = buildEmitPlan LlvmBackend PreludeFreeRuntime program
+  let domain = match mode
+    PreludeFree => PreludeFreeRuntime
+    WithPrelude => runtimeDomain (externDecls runtime)
+  let allDecls = elab.erCore ++ flatMap snd elab.erModules
+  let input = match mode
+    PreludeFree => makeEmitInput RawUnchecked domain [] 0 [] [] ""
+    WithPrelude =>
+      withNoInlineFns
+        (noInlineFnNames allDecls)
+        (makeEmitInput
+          RawUnchecked
+          domain
+          (ctorFieldTypeNames allDecls)
+          0
+          []
+          []
+          entryPath)
+  let plan = buildEmitPlan LlvmBackend domain program
   package <- mapErr (join "; ") (planPackage plan program)
-  let rows = length (exportRowsFor libs package)
-  nativeText <- emitProgramForVmExports libs input plan program
+  _ <- match libraryUserImplRefs nativeLibs program
+    [] => Ok ()
+    (item, key) :: _ =>
+      Err
+        "split refused: library item `\{item}` reaches the user-owned impl `\{key}`; the native half would run it without the user module's globals"
+  let rows = length (exportRowsFor nativeLibs package)
+  importedKeys <- importedInstanceKeys nativeLibs package program
+  nativeText <- emitProgramForVmExports nativeLibs input plan program
   object <- mapErr
     display
     (emitProgramObjectWithNatives
-      (nativeNamesOwnedBy libs declared binds)
+      (nativeNamesOwnedBy nativeLibs declared binds)
+      importedKeys
       RawUnchecked
       owner
       program
@@ -252,27 +323,64 @@ runVmSplit libs entryPath = do
     buildAndRunSplit
       (medakaRoot ())
       dir
+      (splitOptLevel ())
       (replace "@mdk_program_main(" "@unused_program_main(" nativeText)
       bytes
       entry
       kind
-  _ <- boundedVerbSeconds 60 "rm" ["-rf", dir]
-  output <- result
-  let census = splitCensus libs program
+      arguments
+  _ <- releaseScratch (splitKeep ()) dir entry kind
+  (code, output, errorOutput) <- result
+  let census = splitCensus nativeLibs program
   Ok
     (SplitRun
       output
+      errorOutput
+      code
       rows
-      (sum (map snd (filter (c => elem (fst c) ["C1", "C2"]) census))))
+      (sum (map snd (filter (c => elem (fst c) ["C1", "C2"]) census)))
+      (libraryImplFrames nativeLibs program object))
 
+-- The clang level of the split build: the gate's default is the cheap `-O0`;
+-- timing a split run against `medaka build` sets MEDAKA_SPLIT_OPT=-O2.
+splitOptLevel : Unit -> <IO> String
+splitOptLevel () = match getEnv "MEDAKA_SPLIT_OPT"
+  Some level => if level == "" then "-O0" else level
+  None => "-O0"
+
+-- Timing a split run needs the linked binary without the compile and link
+-- time around it. MEDAKA_SPLIT_KEEP=1 leaves the scratch directory in place
+-- and prints the command that reruns it, minus the program arguments, on
+-- stderr; the caller removes the directory.
+splitKeep : Unit -> <IO> Bool
+splitKeep () = match getEnv "MEDAKA_SPLIT_KEEP"
+  Some flag => flag /= ""
+  None => False
+
+-- Removes the scratch directory, or under `keep` leaves it for the rerun
+-- command it prints: the directory holds the linked split binary that a timing
+-- run needs and the caller of a kept run is the one who removes it.
+releaseScratch : Bool -> String -> Int -> Int -> <Exec, IO> Result String Unit
+releaseScratch keep dir entry kind =
+  if keep then
+    ePutStrLn "split command: \{dir}/split \{dir}/sample.bco \{entry} \{kind}"
+    Ok ()
+  else do
+    _ <- boundedVerb "rm" ["-rf", dir]
+    Ok ()
+
+-- Builds the split binary and runs it: the program's exit code, stdout and
+-- stderr. A non-zero exit code is a result, not an error.
 buildAndRunSplit : String ->
+  String ->
   String ->
   String ->
   B.Bytes ->
   Int ->
   Int ->
-  <Exec, IO, FileRead, FileWrite> Result String String
-buildAndRunSplit root dir nativeText bytes entry kind = do
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Result String (Int, String, String)
+buildAndRunSplit root dir optLevel nativeText bytes entry kind arguments = do
   _ <- writeFile (dir ++ "/native.ll") nativeText
   _ <- writeFileBytes (dir ++ "/sample.bco") (B.toArray bytes)
   built <- buildWithGc
@@ -280,7 +388,7 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
     "vm-split"
     ([
         "-std=c11",
-        "-O0",
+        optLevel,
         "-pthread",
         "-Wno-override-module",
         "-I" ++ root ++ "/runtime",
@@ -315,29 +423,27 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
   _ <- match built
     (0, _, _) => Ok ()
     (code, out, err) => Err "split build failed (\{code}): \{out}\{err}"
-  ran <- boundedVerbSeconds 60 (dir ++ "/split") [
-    dir ++ "/sample.bco",
-    display entry,
-    display kind,
-  ]
-  match ran
-    (0, out, _) => Ok out
-    (code, out, err) => Err "split run exited \{code}: \{err}\{out}"
+  boundedVerb
+    (dir ++ "/split")
+    ([dir ++ "/sample.bco", display entry, display kind] ++ arguments)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "compilePreparedVm" false) (mem "runScalarObject" false) (mem "lowerPreparedVm" false) (mem "entryIndex" false))))
 (DUse false (UseGroup ("backend" "bc_emit") ((mem "emitProgramObjectWithNatives" false))))
+(DUse false (UseGroup ("backend" "bc_emit_impls") ((mem "libraryImplFrames" false))))
 (DUse false (UseGroup ("backend" "bc_native_exports") ((mem "nativeNamesOwnedBy" false) (mem "splitCensus" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
-(DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "exportRowsFor" false))))
+(DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "exportRowsFor" false) (mem "importedInstanceKeys" false) (mem "libraryUserImplRefs" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" true) (mem "runtimeDomain" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramForVmExports" false) (mem "makeEmitInput" false))))
+(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramForVmExports" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "core_pass") ((mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ElabResult" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("test_process") ((mem "medakaRoot" false) (mem "scratchDir" false) (mem "boundedVerbSeconds" false) (mem "buildWithGc" false))))
+(DUse false (UseGroup ("test_process") ((mem "medakaRoot" false) (mem "scratchDir" false) (mem "boundedVerb" false) (mem "buildWithGc" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "encodeObject" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "TyConOrigin" true))))
@@ -350,23 +456,25 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequirement" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "dropPathTriple" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "init" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "lines" false) (mem "startsWith" false) (mem "replace" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeSig false "scalarKinds" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "scalarKinds" () (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LString "Int")) (ELit (LInt 0))) (ETuple (ELit (LString "Float")) (ELit (LInt 1))) (ETuple (ELit (LString "U8")) (ELit (LInt 2))) (ETuple (ELit (LString "U16")) (ELit (LInt 3))) (ETuple (ELit (LString "U32")) (ELit (LInt 4))) (ETuple (ELit (LString "U64")) (ELit (LInt 5))) (ETuple (ELit (LString "I32")) (ELit (LInt 6))) (ETuple (ELit (LString "I64")) (ELit (LInt 7))) (ETuple (ELit (LString "Char")) (ELit (LInt 8))) (ETuple (ELit (LString "Bool")) (ELit (LInt 9))) (ETuple (ELit (LString "String")) (ELit (LInt 10))) (ETuple (ELit (LString "Unit")) (ELit (LInt 11))))))
+(DTypeSig false "unitKind" (TyCon "Int"))
+(DFunDef false "unitKind" () (ELit (LInt 11)))
 (DTypeSig false "scalarKind" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "scalarKind" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TCon" (PVar "name") (PCon "OriginBuiltin")) () (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "scalarKinds"))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "scalarKind") (EVar "inner"))) (arm PWild () (EVar "None"))))
-(DTypeSig false "checkEntry" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DFunDef false "checkEntry" ((PVar "expected") (PVar "owner") (PVar "checked")) (EBlock (DoLet false false (PVar "schemes") (EApp (EVar "M.fromList") (EFieldAccess (EVar "checked") "cpSchemes"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "owner")) (EVar "schemes"))) (ELam ((PVar "moduleSchemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (ELit (LString "main"))) (EApp (EVar "M.fromList") (EVar "moduleSchemes")))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" PWild PWild PWild PWild PWild (PVar "ty")) (EFieldAccess (EAnnot (EVar "scheme") (TyCon "PubScheme")) "psScheme") (EApp (EVar "scalarKind") (EVar "ty")))))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "expected") (EApp (EVar "Some") (ELit (LInt 0)))) (EBinOp "/=" (EVar "found") (EApp (EVar "Some") (ELit (LInt 0))))) (EApp (EVar "Err") (ELit (LString "VM probe requires main : Int"))) (EMatch (EVar "found") (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM value probe requires a builtin scalar main result")))))))))
+(DTypeSig false "checkEntry" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))))
+(DFunDef false "checkEntry" ((PVar "expected") (PVar "anyMain") (PVar "owner") (PVar "checked")) (EBlock (DoLet false false (PVar "schemes") (EApp (EVar "M.fromList") (EFieldAccess (EVar "checked") "cpSchemes"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "owner")) (EVar "schemes"))) (ELam ((PVar "moduleSchemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (ELit (LString "main"))) (EApp (EVar "M.fromList") (EVar "moduleSchemes")))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" PWild PWild PWild PWild PWild (PVar "ty")) (EFieldAccess (EAnnot (EVar "scheme") (TyCon "PubScheme")) "psScheme") (EApp (EVar "scalarKind") (EVar "ty")))))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "expected") (EApp (EVar "Some") (ELit (LInt 0)))) (EBinOp "/=" (EVar "found") (EApp (EVar "Some") (ELit (LInt 0))))) (EApp (EVar "Err") (ELit (LString "VM probe requires main : Int"))) (EMatch (EVar "found") (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EIf (EVar "anyMain") (EApp (EVar "Ok") (EVar "unitKind")) (EApp (EVar "Err") (ELit (LString "VM value probe requires a builtin scalar main result"))))))))))
 (DTypeSig true "compileVmInt" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int")))))))
 (DFunDef false "compileVmInt" ((PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "compileVm") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "runtime")) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry") PWild) () (EApp (EVar "Ok") (ETuple (EVar "object") (EVar "entry"))))))))
 (DTypeSig true "compileVmScalar" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")))))))
 (DFunDef false "compileVmScalar" () (EApp (EVar "compileVm") (EVar "None")))
 (DTypeSig false "compileVm" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "compileVm" ((PVar "expected") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "expected")) (EVar "runtime")) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") (PVar "entryKey") (PVar "kind")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EApp (EVar "CheckedEntry") (EVar "entryKey")) (EVar "HostInvocation"))) (EVar "owner")) (EVar "runtime")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EApp (EVar "Ok") (ETuple (EVar "object") (EVar "entry") (EVar "kind"))))))))))))
-(DTypeSig false "checkVm" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElabResult") (TyCon "String") (TyCon "EntryKey") (TyCon "Int"))))))))
-(DFunDef false "checkVm" ((PVar "expected") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "Some" (PVar "entry")) () (EApp (EVar "Ok") (EVar "entry"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe has no entry module")))))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") PWild) () (ELet false (PVar "entryKey") (EApp (EApp (EVar "EntryKey") (EVar "owner")) (ELit (LString "main"))) (ELet false (PVar "inputs") (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diManifestRequests" (EListLit (EApp (EApp (EVar "ExactEntry") (EVar "entryKey")) (EVar "HostInvocation")))))) (ELet false (PTuple (PVar "elab") (PVar "report") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtime")) (EVar "core")) (EVar "modules")) (ELet false (PVar "errors") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EAnnot (EVar "report") (TyCon "TcReport")) "trDiagnostics")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "Some" (PVar "checked")) () (EApp (EVar "Ok") (EVar "checked"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe requires a checked program")))))) (ELam ((PVar "checked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkEntry") (EVar "expected")) (EVar "owner")) (EVar "checked"))) (ELam ((PVar "kind")) (EApp (EVar "Ok") (ETuple (EVar "elab") (EVar "owner") (EVar "entryKey") (EVar "kind"))))))))))))))))))
+(DFunDef false "compileVm" ((PVar "expected") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "expected")) (EVar "False")) (EVar "runtime")) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") (PVar "entryKey") (PVar "kind")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EApp (EVar "CheckedEntry") (EVar "entryKey")) (EVar "HostInvocation"))) (EVar "owner")) (EVar "runtime")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EApp (EVar "Ok") (ETuple (EVar "object") (EVar "entry") (EVar "kind"))))))))))))
+(DTypeSig false "checkVm" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElabResult") (TyCon "String") (TyCon "EntryKey") (TyCon "Int")))))))))
+(DFunDef false "checkVm" ((PVar "expected") (PVar "anyMain") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "Some" (PVar "entry")) () (EApp (EVar "Ok") (EVar "entry"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe has no entry module")))))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") PWild) () (ELet false (PVar "entryKey") (EApp (EApp (EVar "EntryKey") (EVar "owner")) (ELit (LString "main"))) (ELet false (PVar "inputs") (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diManifestRequests" (EListLit (EApp (EApp (EVar "ExactEntry") (EVar "entryKey")) (EVar "HostInvocation")))))) (ELet false (PTuple (PVar "elab") (PVar "report") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtime")) (EVar "core")) (EVar "modules")) (ELet false (PVar "errors") (EApp (EApp (EVar "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EVar "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EAnnot (EVar "report") (TyCon "TcReport")) "trDiagnostics")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EVar "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "Some" (PVar "checked")) () (EApp (EVar "Ok") (EVar "checked"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe requires a checked program")))))) (ELam ((PVar "checked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkEntry") (EVar "expected")) (EVar "anyMain")) (EVar "owner")) (EVar "checked"))) (ELam ((PVar "kind")) (EApp (EVar "Ok") (ETuple (EVar "elab") (EVar "owner") (EVar "entryKey") (EVar "kind"))))))))))))))))))
 (DTypeSig true "runVmModules" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "runVmModules" ((PVar "runtimePath") (PVar "corePath") (PVar "entry") (PVar "roots")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entry")) (EVar "roots")))) (ELam ((PVar "loaded")) (ELet false (PVar "modules") (EApp (EApp (EVar "map") (EVar "dropPathTriple")) (EVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compileVmScalar") (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "owner") (PVar "decls"))) (ETuple (EVar "owner") (EApp (EApp (EVar "desugarIn") (EVar "owner")) (EVar "decls"))))) (EVar "modules")))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object"))))))))))))
 (DTypeSig true "runVmSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
@@ -378,26 +486,36 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
 (DTypeSig true "printVmResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printVmResult" ((PCon "Ok" (PVar "value"))) (EApp (EVar "println") (EVar "value")))
 (DFunDef false "printVmResult" ((PCon "Err" (PVar "reason"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "reason"))) (DoExpr (EApp (EVar "exit") (ELit (LInt 1))))))
-(DData Public "SplitRun" () ((variant "SplitRun" (ConNamed (field "output" (TyCon "String")) (field "linkedRows" (TyCon "Int")) (field "crossable" (TyCon "Int"))))) ())
-(DTypeSig true "runVmSplit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SplitRun"))))))
-(DFunDef false "runVmSplit" ((PVar "libs") (PVar "entryPath")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSource")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/core.mdk"))))) (ELam ((PVar "coreSource")) (ELet false (PVar "catalog") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "filter") (EApp (EVar "startsWith") (ELit (LString "export extern data ")))) (EApp (EVar "lines") (EVar "coreSource")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entryPath")) (EListLit (EApp (EVar "dirOf") (EVar "entryPath")))))) (ELam ((PVar "loaded")) (ELet false (PVar "unknown") (EApp (EApp (EVar "filter") (ELam ((PVar "lib")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "name") PWild PWild)) (EBinOp "==" (EVar "name") (EVar "lib")))) (EVar "loaded"))))) (EVar "libs")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "unknown") (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons (PVar "lib") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "library ")) (EApp (EVar "$core.display") (EVar "lib"))) (ELit (LString " is not a module of the program"))))))) (ELam (PWild) (ELet false (PVar "runtime") (EApp (EVar "parseLocated") (EVar "runtimeSource")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "None")) (EVar "runtime")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "catalog")))) (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "dropPathTriple") (ELam ((PTuple (PVar "name") (PVar "decls"))) (ETuple (EVar "name") (EApp (EApp (EVar "desugarIn") (EVar "name")) (EVar "decls")))))) (EVar "loaded")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") PWild (PVar "kind")) () (ELet false (PVar "program") (EApp (EApp (EApp (EApp (EVar "lowerPreparedVm") (EVar "owner")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules")) (ELet false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "declared")) (EVar "program") (ELet false (PVar "input") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "PreludeFreeRuntime")) (EListLit)) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString ""))) (ELet false (PVar "plan") (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "PreludeFreeRuntime")) (EVar "program")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "join") (ELit (LString "; ")))) (EApp (EApp (EVar "planPackage") (EVar "plan")) (EVar "program")))) (ELam ((PVar "package")) (ELet false (PVar "rows") (EApp (EVar "length") (EApp (EApp (EVar "exportRowsFor") (EVar "libs")) (EVar "package"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitProgramForVmExports") (EVar "libs")) (EVar "input")) (EVar "plan")) (EVar "program"))) (ELam ((PVar "nativeText")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EApp (EApp (EApp (EApp (EVar "emitProgramObjectWithNatives") (EApp (EApp (EApp (EVar "nativeNamesOwnedBy") (EVar "libs")) (EVar "declared")) (EVar "binds"))) (EVar "RawUnchecked")) (EVar "owner")) (EVar "program")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "VmBackend")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime")))) (EVar "program"))))) (ELam ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "entryIndex") (EVar "owner")) (EVar "declared")) (EFieldAccess (EVar "object") "functions"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scratchDir") (ELit LUnit))) (ELam ((PVar "dir")) (ELet false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunSplit") (EApp (EVar "medakaRoot") (ELit LUnit))) (EVar "dir")) (EApp (EApp (EApp (EVar "replace") (ELit (LString "@mdk_program_main("))) (ELit (LString "@unused_program_main("))) (EVar "nativeText"))) (EVar "bytes")) (EVar "entry")) (EVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundedVerbSeconds") (ELit (LInt 60))) (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EVar "result")) (ELam ((PVar "output")) (ELet false (PVar "census") (EApp (EApp (EVar "splitCensus") (EVar "libs")) (EVar "program")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "SplitRun") (EVar "output")) (EVar "rows")) (EApp (EVar "sum") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EApp (EApp (EVar "elem") (EApp (EVar "fst") (EVar "c"))) (EListLit (ELit (LString "C1")) (ELit (LString "C2")))))) (EVar "census")))))))))))))))))))))))))))))))))))))))))))))
-(DTypeSig false "buildAndRunSplit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "B.Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))
-(DFunDef false "buildAndRunSplit" ((PVar "root") (PVar "dir") (PVar "nativeText") (PVar "bytes") (PVar "entry") (PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EVar "nativeText"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco")))) (EApp (EVar "B.toArray") (EVar "bytes")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "buildWithGc") (ELit (LInt 300))) (ELit (LString "vm-split"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-std=c11")) (ELit (LString "-O0")) (ELit (LString "-pthread")) (ELit (LString "-Wno-override-module")) (EBinOp "++" (EBinOp "++" (ELit (LString "-I")) (EVar "root")) (ELit (LString "/runtime"))) (EBinOp "++" (EVar "root") (ELit (LString "/test/vm/split_run.c"))) (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EApp (EApp (EVar "map") (ELam ((PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/runtime/vm/"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ".c"))))) (EListLit (ELit (LString "interp")) (ELit (LString "link")) (ELit (LString "stack")) (ELit (LString "value")) (ELit (LString "integer")) (ELit (LString "closure")) (ELit (LString "native")) (ELit (LString "exports")) (ELit (LString "budget")) (ELit (LString "apply")) (ELit (LString "number")) (ELit (LString "dictionary")) (ELit (LString "constructor")) (ELit (LString "externs")) (ELit (LString "enter"))))) (EListLit (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_rt.c"))) (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_process.c"))) (ELit (LString "-o")) (EBinOp "++" (EVar "dir") (ELit (LString "/split"))))))) (ELam ((PVar "built")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "built") (arm (PTuple (PLit (LInt 0)) PWild PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split build failed (")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundedVerbSeconds") (ELit (LInt 60))) (EBinOp "++" (EVar "dir") (ELit (LString "/split")))) (EListLit (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco"))) (EApp (EVar "display") (EVar "entry")) (EApp (EVar "display") (EVar "kind"))))) (ELam ((PVar "ran")) (EMatch (EVar "ran") (arm (PTuple (PLit (LInt 0)) (PVar "out") PWild) () (EApp (EVar "Ok") (EVar "out"))) (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split run exited ")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "")))))))))))))))))
+(DData Public "SplitRun" () ((variant "SplitRun" (ConNamed (field "output" (TyCon "String")) (field "errorOutput" (TyCon "String")) (field "exitCode" (TyCon "Int")) (field "linkedRows" (TyCon "Int")) (field "crossable" (TyCon "Int")) (field "libraryFrames" (TyCon "Int"))))) ())
+(DData Public "SplitMode" () ((variant "PreludeFree" (ConPos)) (variant "WithPrelude" (ConPos))) ())
+(DTypeSig true "runVmSplit" (TyFun (TyCon "SplitMode") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SplitRun"))))))))
+(DFunDef false "runVmSplit" ((PVar "mode") (PVar "libs") (PVar "entryPath") (PVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSource")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/core.mdk"))))) (ELam ((PVar "coreSource")) (ELet false (PVar "catalog") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "filter") (EApp (EVar "startsWith") (ELit (LString "export extern data ")))) (EApp (EVar "lines") (EVar "coreSource")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entryPath")) (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EListLit (EApp (EVar "dirOf") (EVar "entryPath")))) (arm (PCon "WithPrelude") () (EListLit (EApp (EVar "dirOf") (EVar "entryPath")) (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib"))))))))) (ELam ((PVar "loaded")) (ELet false (PVar "unknown") (EApp (EApp (EVar "filter") (ELam ((PVar "lib")) (EApp (EVar "not") (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "name") PWild PWild)) (EBinOp "==" (EVar "name") (EVar "lib")))) (EVar "loaded"))))) (EVar "libs")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "unknown") (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons (PVar "lib") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "library ")) (EApp (EVar "$core.display") (EVar "lib"))) (ELit (LString " is not a module of the program"))))))) (ELam (PWild) (ELet false (PVar "runtime") (EApp (EVar "parseLocated") (EVar "runtimeSource")) (ELet false (PVar "core") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "catalog")))) (arm (PCon "WithPrelude") () (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "coreSource"))))) (ELet false (PVar "nativeLibs") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EVar "libs")) (arm (PCon "WithPrelude") () (EBinOp "::" (ELit (LString "core")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "name") PWild PWild)) (EListLit (EVar "name")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "init") (EVar "loaded"))))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "None")) (EVar "True")) (EVar "runtime")) (EVar "core")) (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "dropPathTriple") (ELam ((PTuple (PVar "name") (PVar "decls"))) (ETuple (EVar "name") (EApp (EApp (EVar "desugarIn") (EVar "name")) (EVar "decls")))))) (EVar "loaded")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") PWild (PVar "kind")) () (ELet false (PVar "program") (EApp (EApp (EApp (EApp (EApp (EVar "lowerPreparedVm") (EVar "defaultPassConfig")) (EVar "owner")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules")) (ELet false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "declared")) (EVar "program") (ELet false (PVar "domain") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EVar "PreludeFreeRuntime")) (arm (PCon "WithPrelude") () (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime"))))) (ELet false (PVar "allDecls") (EBinOp "++" (EFieldAccess (EVar "elab") "erCore") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EFieldAccess (EVar "elab") "erModules"))) (ELet false (PVar "input") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "domain")) (EListLit)) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString "")))) (arm (PCon "WithPrelude") () (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "allDecls"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "domain")) (EApp (EVar "ctorFieldTypeNames") (EVar "allDecls"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EVar "entryPath"))))) (ELet false (PVar "plan") (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "domain")) (EVar "program")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "join") (ELit (LString "; ")))) (EApp (EApp (EVar "planPackage") (EVar "plan")) (EVar "program")))) (ELam ((PVar "package")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "libraryUserImplRefs") (EVar "nativeLibs")) (EVar "program")) (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons (PTuple (PVar "item") (PVar "key")) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split refused: library item `")) (EApp (EVar "$core.display") (EVar "item"))) (ELit (LString "` reaches the user-owned impl `"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "`; the native half would run it without the user module's globals"))))))) (ELam (PWild) (ELet false (PVar "rows") (EApp (EVar "length") (EApp (EApp (EVar "exportRowsFor") (EVar "nativeLibs")) (EVar "package"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedInstanceKeys") (EVar "nativeLibs")) (EVar "package")) (EVar "program"))) (ELam ((PVar "importedKeys")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitProgramForVmExports") (EVar "nativeLibs")) (EVar "input")) (EVar "plan")) (EVar "program"))) (ELam ((PVar "nativeText")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitProgramObjectWithNatives") (EApp (EApp (EApp (EVar "nativeNamesOwnedBy") (EVar "nativeLibs")) (EVar "declared")) (EVar "binds"))) (EVar "importedKeys")) (EVar "RawUnchecked")) (EVar "owner")) (EVar "program")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "VmBackend")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime")))) (EVar "program"))))) (ELam ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "entryIndex") (EVar "owner")) (EVar "declared")) (EFieldAccess (EVar "object") "functions"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scratchDir") (ELit LUnit))) (ELam ((PVar "dir")) (ELet false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunSplit") (EApp (EVar "medakaRoot") (ELit LUnit))) (EVar "dir")) (EApp (EVar "splitOptLevel") (ELit LUnit))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "@mdk_program_main("))) (ELit (LString "@unused_program_main("))) (EVar "nativeText"))) (EVar "bytes")) (EVar "entry")) (EVar "kind")) (EVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "releaseScratch") (EApp (EVar "splitKeep") (ELit LUnit))) (EVar "dir")) (EVar "entry")) (EVar "kind"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EVar "result")) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "code") (PVar "output") (PVar "errorOutput")) () (ELet false (PVar "census") (EApp (EApp (EVar "splitCensus") (EVar "nativeLibs")) (EVar "program")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SplitRun") (EVar "output")) (EVar "errorOutput")) (EVar "code")) (EVar "rows")) (EApp (EVar "sum") (EApp (EApp (EVar "map") (EVar "snd")) (EApp (EApp (EVar "filter") (ELam ((PVar "c")) (EApp (EApp (EVar "elem") (EApp (EVar "fst") (EVar "c"))) (EListLit (ELit (LString "C1")) (ELit (LString "C2")))))) (EVar "census"))))) (EApp (EApp (EApp (EVar "libraryImplFrames") (EVar "nativeLibs")) (EVar "program")) (EVar "object")))))))))))))))))))))))))))))))))))))))))))))))))))))
+(DTypeSig false "splitOptLevel" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "splitOptLevel" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SPLIT_OPT"))) (arm (PCon "Some" (PVar "level")) () (EIf (EBinOp "==" (EVar "level") (ELit (LString ""))) (ELit (LString "-O0")) (EVar "level"))) (arm (PCon "None") () (ELit (LString "-O0")))))
+(DTypeSig false "splitKeep" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "splitKeep" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SPLIT_KEEP"))) (arm (PCon "Some" (PVar "flag")) () (EBinOp "/=" (EVar "flag") (ELit (LString "")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "releaseScratch" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Exec" "IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))
+(DFunDef false "releaseScratch" ((PVar "keep") (PVar "dir") (PVar "entry") (PVar "kind")) (EIf (EVar "keep") (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split command: ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/split "))) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/sample.bco "))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "boundedVerb") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit))))))
+(DTypeSig false "buildAndRunSplit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "B.Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))))))
+(DFunDef false "buildAndRunSplit" ((PVar "root") (PVar "dir") (PVar "optLevel") (PVar "nativeText") (PVar "bytes") (PVar "entry") (PVar "kind") (PVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EVar "nativeText"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco")))) (EApp (EVar "B.toArray") (EVar "bytes")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "buildWithGc") (ELit (LInt 300))) (ELit (LString "vm-split"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-std=c11")) (EVar "optLevel") (ELit (LString "-pthread")) (ELit (LString "-Wno-override-module")) (EBinOp "++" (EBinOp "++" (ELit (LString "-I")) (EVar "root")) (ELit (LString "/runtime"))) (EBinOp "++" (EVar "root") (ELit (LString "/test/vm/split_run.c"))) (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EApp (EApp (EVar "map") (ELam ((PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/runtime/vm/"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ".c"))))) (EListLit (ELit (LString "interp")) (ELit (LString "link")) (ELit (LString "stack")) (ELit (LString "value")) (ELit (LString "integer")) (ELit (LString "closure")) (ELit (LString "native")) (ELit (LString "exports")) (ELit (LString "budget")) (ELit (LString "apply")) (ELit (LString "number")) (ELit (LString "dictionary")) (ELit (LString "constructor")) (ELit (LString "externs")) (ELit (LString "enter"))))) (EListLit (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_rt.c"))) (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_process.c"))) (ELit (LString "-o")) (EBinOp "++" (EVar "dir") (ELit (LString "/split"))))))) (ELam ((PVar "built")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "built") (arm (PTuple (PLit (LInt 0)) PWild PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split build failed (")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))) (ELam (PWild) (EApp (EApp (EVar "boundedVerb") (EBinOp "++" (EVar "dir") (ELit (LString "/split")))) (EBinOp "++" (EListLit (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco"))) (EApp (EVar "display") (EVar "entry")) (EApp (EVar "display") (EVar "kind"))) (EVar "arguments"))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "vm_run") ((mem "compilePreparedVm" false) (mem "runScalarObject" false) (mem "lowerPreparedVm" false) (mem "entryIndex" false))))
 (DUse false (UseGroup ("backend" "bc_emit") ((mem "emitProgramObjectWithNatives" false))))
+(DUse false (UseGroup ("backend" "bc_emit_impls") ((mem "libraryImplFrames" false))))
 (DUse false (UseGroup ("backend" "bc_native_exports") ((mem "nativeNamesOwnedBy" false) (mem "splitCensus" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
-(DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "exportRowsFor" false))))
+(DUse false (UseGroup ("backend" "package_plan") ((mem "planPackage" false) (mem "exportRowsFor" false) (mem "importedInstanceKeys" false) (mem "libraryUserImplRefs" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "RuntimeExternDomain" true) (mem "runtimeDomain" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramForVmExports" false) (mem "makeEmitInput" false))))
+(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitProgramForVmExports" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "core_pass") ((mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "ElabResult" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "externDecls" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false))))
-(DUse false (UseGroup ("test_process") ((mem "medakaRoot" false) (mem "scratchDir" false) (mem "boundedVerbSeconds" false) (mem "buildWithGc" false))))
+(DUse false (UseGroup ("test_process") ((mem "medakaRoot" false) (mem "scratchDir" false) (mem "boundedVerb" false) (mem "buildWithGc" false))))
 (DUse false (UseGroup ("backend" "bc_object") ((mem "BytecodeObject" false) (mem "encodeObject" false))))
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "TyConOrigin" true))))
@@ -410,23 +528,25 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Scheme" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" true) (mem "ManifestRequirement" true) (mem "ManifestSelector" true) (mem "InvocationProtocol" true))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "dropPathTriple" false))))
-(DUse false (UseGroup ("list") ((mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "last" false) (mem "init" false))))
 (DUse false (UseGroup ("string") ((mem "join" false) (mem "lines" false) (mem "startsWith" false) (mem "replace" false))))
 (DUse false (UseAlias ("map") "M"))
 (DTypeSig false "scalarKinds" (TyApp (TyApp (TyCon "M.Map") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "scalarKinds" () (EApp (EVar "M.fromList") (EListLit (ETuple (ELit (LString "Int")) (ELit (LInt 0))) (ETuple (ELit (LString "Float")) (ELit (LInt 1))) (ETuple (ELit (LString "U8")) (ELit (LInt 2))) (ETuple (ELit (LString "U16")) (ELit (LInt 3))) (ETuple (ELit (LString "U32")) (ELit (LInt 4))) (ETuple (ELit (LString "U64")) (ELit (LInt 5))) (ETuple (ELit (LString "I32")) (ELit (LInt 6))) (ETuple (ELit (LString "I64")) (ELit (LInt 7))) (ETuple (ELit (LString "Char")) (ELit (LInt 8))) (ETuple (ELit (LString "Bool")) (ELit (LInt 9))) (ETuple (ELit (LString "String")) (ELit (LInt 10))) (ETuple (ELit (LString "Unit")) (ELit (LInt 11))))))
+(DTypeSig false "unitKind" (TyCon "Int"))
+(DFunDef false "unitKind" () (ELit (LInt 11)))
 (DTypeSig false "scalarKind" (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "scalarKind" ((PVar "ty")) (EMatch (EApp (EVar "normalize") (EVar "ty")) (arm (PCon "TCon" (PVar "name") (PCon "OriginBuiltin")) () (EApp (EApp (EVar "M.get") (EVar "name")) (EVar "scalarKinds"))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EVar "scalarKind") (EVar "inner"))) (arm PWild () (EVar "None"))))
-(DTypeSig false "checkEntry" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
-(DFunDef false "checkEntry" ((PVar "expected") (PVar "owner") (PVar "checked")) (EBlock (DoLet false false (PVar "schemes") (EApp (EVar "M.fromList") (EFieldAccess (EVar "checked") "cpSchemes"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "owner")) (EVar "schemes"))) (ELam ((PVar "moduleSchemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (ELit (LString "main"))) (EApp (EVar "M.fromList") (EVar "moduleSchemes")))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" PWild PWild PWild PWild PWild (PVar "ty")) (EFieldAccess (EAnnot (EVar "scheme") (TyCon "PubScheme")) "psScheme") (EApp (EVar "scalarKind") (EVar "ty")))))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "expected") (EApp (EVar "Some") (ELit (LInt 0)))) (EBinOp "/=" (EVar "found") (EApp (EVar "Some") (ELit (LInt 0))))) (EApp (EVar "Err") (ELit (LString "VM probe requires main : Int"))) (EMatch (EVar "found") (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM value probe requires a builtin scalar main result")))))))))
+(DTypeSig false "checkEntry" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "CheckedProgram") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))))
+(DFunDef false "checkEntry" ((PVar "expected") (PVar "anyMain") (PVar "owner") (PVar "checked")) (EBlock (DoLet false false (PVar "schemes") (EApp (EVar "M.fromList") (EFieldAccess (EVar "checked") "cpSchemes"))) (DoLet false false (PVar "found") (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (EVar "owner")) (EVar "schemes"))) (ELam ((PVar "moduleSchemes")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "M.get") (ELit (LString "main"))) (EApp (EVar "M.fromList") (EVar "moduleSchemes")))) (ELam ((PVar "scheme")) (ELet false (PCon "Forall" PWild PWild PWild PWild PWild (PVar "ty")) (EFieldAccess (EAnnot (EVar "scheme") (TyCon "PubScheme")) "psScheme") (EApp (EVar "scalarKind") (EVar "ty")))))))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EVar "expected") (EApp (EVar "Some") (ELit (LInt 0)))) (EBinOp "/=" (EVar "found") (EApp (EVar "Some") (ELit (LInt 0))))) (EApp (EVar "Err") (ELit (LString "VM probe requires main : Int"))) (EMatch (EVar "found") (arm (PCon "Some" (PVar "kind")) () (EApp (EVar "Ok") (EVar "kind"))) (arm (PCon "None") () (EIf (EVar "anyMain") (EApp (EVar "Ok") (EVar "unitKind")) (EApp (EVar "Err") (ELit (LString "VM value probe requires a builtin scalar main result"))))))))))
 (DTypeSig true "compileVmInt" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int")))))))
 (DFunDef false "compileVmInt" ((PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "compileVm") (EApp (EVar "Some") (ELit (LInt 0)))) (EVar "runtime")) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry") PWild) () (EApp (EVar "Ok") (ETuple (EVar "object") (EVar "entry"))))))))
 (DTypeSig true "compileVmScalar" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int")))))))
 (DFunDef false "compileVmScalar" () (EApp (EVar "compileVm") (EVar "None")))
 (DTypeSig false "compileVm" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "BytecodeObject") (TyCon "Int") (TyCon "Int"))))))))
-(DFunDef false "compileVm" ((PVar "expected") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "expected")) (EVar "runtime")) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") (PVar "entryKey") (PVar "kind")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EApp (EVar "CheckedEntry") (EVar "entryKey")) (EVar "HostInvocation"))) (EVar "owner")) (EVar "runtime")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EApp (EVar "Ok") (ETuple (EVar "object") (EVar "entry") (EVar "kind"))))))))))))
-(DTypeSig false "checkVm" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElabResult") (TyCon "String") (TyCon "EntryKey") (TyCon "Int"))))))))
-(DFunDef false "checkVm" ((PVar "expected") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "Some" (PVar "entry")) () (EApp (EVar "Ok") (EVar "entry"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe has no entry module")))))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") PWild) () (ELet false (PVar "entryKey") (EApp (EApp (EVar "EntryKey") (EVar "owner")) (ELit (LString "main"))) (ELet false (PVar "inputs") (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diManifestRequests" (EListLit (EApp (EApp (EVar "ExactEntry") (EVar "entryKey")) (EVar "HostInvocation")))))) (ELet false (PTuple (PVar "elab") (PVar "report") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtime")) (EVar "core")) (EVar "modules")) (ELet false (PVar "errors") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EAnnot (EVar "report") (TyCon "TcReport")) "trDiagnostics")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EMethodRef "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "Some" (PVar "checked")) () (EApp (EVar "Ok") (EVar "checked"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe requires a checked program")))))) (ELam ((PVar "checked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "checkEntry") (EVar "expected")) (EVar "owner")) (EVar "checked"))) (ELam ((PVar "kind")) (EApp (EVar "Ok") (ETuple (EVar "elab") (EVar "owner") (EVar "entryKey") (EVar "kind"))))))))))))))))))
+(DFunDef false "compileVm" ((PVar "expected") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "expected")) (EVar "False")) (EVar "runtime")) (EVar "core")) (EVar "modules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") (PVar "entryKey") (PVar "kind")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "compilePreparedVm") (EApp (EApp (EVar "CheckedEntry") (EVar "entryKey")) (EVar "HostInvocation"))) (EVar "owner")) (EVar "runtime")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules"))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "object") (PVar "entry")) () (EApp (EVar "Ok") (ETuple (EVar "object") (EVar "entry") (EVar "kind"))))))))))))
+(DTypeSig false "checkVm" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "ElabResult") (TyCon "String") (TyCon "EntryKey") (TyCon "Int")))))))))
+(DFunDef false "checkVm" ((PVar "expected") (PVar "anyMain") (PVar "runtime") (PVar "core") (PVar "modules")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EVar "last") (EVar "modules")) (arm (PCon "Some" (PVar "entry")) () (EApp (EVar "Ok") (EVar "entry"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe has no entry module")))))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "owner") PWild) () (ELet false (PVar "entryKey") (EApp (EApp (EVar "EntryKey") (EVar "owner")) (ELit (LString "main"))) (ELet false (PVar "inputs") (ERecordUpdate (EVar "defaultDriveInputs") ((fa "diManifestRequests" (EListLit (EApp (EApp (EVar "ExactEntry") (EVar "entryKey")) (EVar "HostInvocation")))))) (ELet false (PTuple (PVar "elab") (PVar "report") PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "runtime")) (EVar "core")) (EVar "modules")) (ELet false (PVar "errors") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple PWild (PTuple PWild (PVar "errors") PWild))) (EApp (EApp (EMethodRef "map") (EVar "tcMsg")) (EVar "errors")))) (EFieldAccess (EAnnot (EVar "report") (TyCon "TcReport")) "trDiagnostics")) (EApp (EApp (EVar "$core.andThen") (EIf (EApp (EMethodRef "isEmpty") (EVar "errors")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EVar "errors"))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EMatch (EFieldAccess (EVar "report") "trChecked") (arm (PCon "Some" (PVar "checked")) () (EApp (EVar "Ok") (EVar "checked"))) (arm (PCon "None") () (EApp (EVar "Err") (ELit (LString "VM probe requires a checked program")))))) (ELam ((PVar "checked")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkEntry") (EVar "expected")) (EVar "anyMain")) (EVar "owner")) (EVar "checked"))) (ELam ((PVar "kind")) (EApp (EVar "Ok") (ETuple (EVar "elab") (EVar "owner") (EVar "entryKey") (EVar "kind"))))))))))))))))))
 (DTypeSig true "runVmModules" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))
 (DFunDef false "runVmModules" ((PVar "runtimePath") (PVar "corePath") (PVar "entry") (PVar "roots")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "runtimePath"))) (ELam ((PVar "runtime")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "corePath"))) (ELam ((PVar "core")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entry")) (EVar "roots")))) (ELam ((PVar "loaded")) (ELet false (PVar "modules") (EApp (EApp (EMethodRef "map") (EVar "dropPathTriple")) (EVar "loaded")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "compileVmScalar") (EApp (EVar "parseLocated") (EVar "runtime"))) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "core")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "owner") (PVar "decls"))) (ETuple (EVar "owner") (EApp (EApp (EVar "desugarIn") (EVar "owner")) (EVar "decls"))))) (EVar "modules")))) (ELam ((PVar "object")) (EApp (EVar "runScalarObject") (EVar "object"))))))))))))
 (DTypeSig true "runVmSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))))
@@ -438,8 +558,15 @@ buildAndRunSplit root dir nativeText bytes entry kind = do
 (DTypeSig true "printVmResult" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "printVmResult" ((PCon "Ok" (PVar "value"))) (EApp (EDictApp "println") (EVar "value")))
 (DFunDef false "printVmResult" ((PCon "Err" (PVar "reason"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "reason"))) (DoExpr (EApp (EVar "exit") (ELit (LInt 1))))))
-(DData Public "SplitRun" () ((variant "SplitRun" (ConNamed (field "output" (TyCon "String")) (field "linkedRows" (TyCon "Int")) (field "crossable" (TyCon "Int"))))) ())
-(DTypeSig true "runVmSplit" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SplitRun"))))))
-(DFunDef false "runVmSplit" ((PVar "libs") (PVar "entryPath")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSource")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/core.mdk"))))) (ELam ((PVar "coreSource")) (ELet false (PVar "catalog") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "filter") (EApp (EVar "startsWith") (ELit (LString "export extern data ")))) (EApp (EVar "lines") (EVar "coreSource")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entryPath")) (EListLit (EApp (EVar "dirOf") (EVar "entryPath")))))) (ELam ((PVar "loaded")) (ELet false (PVar "unknown") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "lib")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "name") PWild PWild)) (EBinOp "==" (EVar "name") (EVar "lib")))) (EVar "loaded"))))) (EVar "libs")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "unknown") (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons (PVar "lib") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "library ")) (EApp (EVar "$core.display") (EVar "lib"))) (ELit (LString " is not a module of the program"))))))) (ELam (PWild) (ELet false (PVar "runtime") (EApp (EVar "parseLocated") (EVar "runtimeSource")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "None")) (EVar "runtime")) (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "catalog")))) (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "dropPathTriple") (ELam ((PTuple (PVar "name") (PVar "decls"))) (ETuple (EVar "name") (EApp (EApp (EVar "desugarIn") (EVar "name")) (EVar "decls")))))) (EVar "loaded")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") PWild (PVar "kind")) () (ELet false (PVar "program") (EApp (EApp (EApp (EApp (EVar "lowerPreparedVm") (EVar "owner")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules")) (ELet false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "declared")) (EVar "program") (ELet false (PVar "input") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "PreludeFreeRuntime")) (EListLit)) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString ""))) (ELet false (PVar "plan") (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "PreludeFreeRuntime")) (EVar "program")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "join") (ELit (LString "; ")))) (EApp (EApp (EVar "planPackage") (EVar "plan")) (EVar "program")))) (ELam ((PVar "package")) (ELet false (PVar "rows") (EApp (EMethodRef "length") (EApp (EApp (EVar "exportRowsFor") (EVar "libs")) (EVar "package"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitProgramForVmExports") (EVar "libs")) (EVar "input")) (EVar "plan")) (EVar "program"))) (ELam ((PVar "nativeText")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EApp (EApp (EApp (EApp (EVar "emitProgramObjectWithNatives") (EApp (EApp (EApp (EVar "nativeNamesOwnedBy") (EVar "libs")) (EVar "declared")) (EVar "binds"))) (EVar "RawUnchecked")) (EVar "owner")) (EVar "program")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "VmBackend")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime")))) (EVar "program"))))) (ELam ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "entryIndex") (EVar "owner")) (EVar "declared")) (EFieldAccess (EVar "object") "functions"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scratchDir") (ELit LUnit))) (ELam ((PVar "dir")) (ELet false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunSplit") (EApp (EVar "medakaRoot") (ELit LUnit))) (EVar "dir")) (EApp (EApp (EApp (EVar "replace") (ELit (LString "@mdk_program_main("))) (ELit (LString "@unused_program_main("))) (EVar "nativeText"))) (EVar "bytes")) (EVar "entry")) (EVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundedVerbSeconds") (ELit (LInt 60))) (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EVar "result")) (ELam ((PVar "output")) (ELet false (PVar "census") (EApp (EApp (EVar "splitCensus") (EVar "libs")) (EVar "program")) (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "SplitRun") (EVar "output")) (EVar "rows")) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EApp (EApp (EDictApp "elem") (EApp (EVar "fst") (EVar "c"))) (EListLit (ELit (LString "C1")) (ELit (LString "C2")))))) (EVar "census")))))))))))))))))))))))))))))))))))))))))))))
-(DTypeSig false "buildAndRunSplit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "B.Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))))))
-(DFunDef false "buildAndRunSplit" ((PVar "root") (PVar "dir") (PVar "nativeText") (PVar "bytes") (PVar "entry") (PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EVar "nativeText"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco")))) (EApp (EVar "B.toArray") (EVar "bytes")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "buildWithGc") (ELit (LInt 300))) (ELit (LString "vm-split"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-std=c11")) (ELit (LString "-O0")) (ELit (LString "-pthread")) (ELit (LString "-Wno-override-module")) (EBinOp "++" (EBinOp "++" (ELit (LString "-I")) (EVar "root")) (ELit (LString "/runtime"))) (EBinOp "++" (EVar "root") (ELit (LString "/test/vm/split_run.c"))) (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/runtime/vm/"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ".c"))))) (EListLit (ELit (LString "interp")) (ELit (LString "link")) (ELit (LString "stack")) (ELit (LString "value")) (ELit (LString "integer")) (ELit (LString "closure")) (ELit (LString "native")) (ELit (LString "exports")) (ELit (LString "budget")) (ELit (LString "apply")) (ELit (LString "number")) (ELit (LString "dictionary")) (ELit (LString "constructor")) (ELit (LString "externs")) (ELit (LString "enter"))))) (EListLit (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_rt.c"))) (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_process.c"))) (ELit (LString "-o")) (EBinOp "++" (EVar "dir") (ELit (LString "/split"))))))) (ELam ((PVar "built")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "built") (arm (PTuple (PLit (LInt 0)) PWild PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split build failed (")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "boundedVerbSeconds") (ELit (LInt 60))) (EBinOp "++" (EVar "dir") (ELit (LString "/split")))) (EListLit (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco"))) (EApp (EMethodRef "display") (EVar "entry")) (EApp (EMethodRef "display") (EVar "kind"))))) (ELam ((PVar "ran")) (EMatch (EVar "ran") (arm (PTuple (PLit (LInt 0)) (PVar "out") PWild) () (EApp (EVar "Ok") (EVar "out"))) (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split run exited ")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString "")))))))))))))))))
+(DData Public "SplitRun" () ((variant "SplitRun" (ConNamed (field "output" (TyCon "String")) (field "errorOutput" (TyCon "String")) (field "exitCode" (TyCon "Int")) (field "linkedRows" (TyCon "Int")) (field "crossable" (TyCon "Int")) (field "libraryFrames" (TyCon "Int"))))) ())
+(DData Public "SplitMode" () ((variant "PreludeFree" (ConPos)) (variant "WithPrelude" (ConPos))) ())
+(DTypeSig true "runVmSplit" (TyFun (TyCon "SplitMode") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "SplitRun"))))))))
+(DFunDef false "runVmSplit" ((PVar "mode") (PVar "libs") (PVar "entryPath") (PVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/runtime.mdk"))))) (ELam ((PVar "runtimeSource")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib/core.mdk"))))) (ELam ((PVar "coreSource")) (ELet false (PVar "catalog") (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "filter") (EApp (EVar "startsWith") (ELit (LString "export extern data ")))) (EApp (EVar "lines") (EVar "coreSource")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "loadErrorMessage")) (EApp (EApp (EApp (EVar "loadProgramFilesLocatedE") (ELam (PWild) (EVar "None"))) (EVar "entryPath")) (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EListLit (EApp (EVar "dirOf") (EVar "entryPath")))) (arm (PCon "WithPrelude") () (EListLit (EApp (EVar "dirOf") (EVar "entryPath")) (EBinOp "++" (EApp (EVar "medakaRoot") (ELit LUnit)) (ELit (LString "/stdlib"))))))))) (ELam ((PVar "loaded")) (ELet false (PVar "unknown") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "lib")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "name") PWild PWild)) (EBinOp "==" (EVar "name") (EVar "lib")))) (EVar "loaded"))))) (EVar "libs")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "unknown") (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons (PVar "lib") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "library ")) (EApp (EVar "$core.display") (EVar "lib"))) (ELit (LString " is not a module of the program"))))))) (ELam (PWild) (ELet false (PVar "runtime") (EApp (EVar "parseLocated") (EVar "runtimeSource")) (ELet false (PVar "core") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "catalog")))) (arm (PCon "WithPrelude") () (EApp (EVar "desugar") (EApp (EVar "parseLocated") (EVar "coreSource"))))) (ELet false (PVar "nativeLibs") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EVar "libs")) (arm (PCon "WithPrelude") () (EBinOp "::" (ELit (LString "core")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "name") PWild PWild)) (EListLit (EVar "name")))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EVar "init") (EVar "loaded"))))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EApp (EVar "checkVm") (EVar "None")) (EVar "True")) (EVar "runtime")) (EVar "core")) (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "dropPathTriple") (ELam ((PTuple (PVar "name") (PVar "decls"))) (ETuple (EVar "name") (EApp (EApp (EVar "desugarIn") (EVar "name")) (EVar "decls")))))) (EVar "loaded")))) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "elab") (PVar "owner") PWild (PVar "kind")) () (ELet false (PVar "program") (EApp (EApp (EApp (EApp (EApp (EVar "lowerPreparedVm") (EVar "defaultPassConfig")) (EVar "owner")) (EApp (EVar "factsOfElab") (EVar "elab"))) (EFieldAccess (EVar "elab") "erCore")) (EFieldAccess (EVar "elab") "erModules")) (ELet false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "declared")) (EVar "program") (ELet false (PVar "domain") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EVar "PreludeFreeRuntime")) (arm (PCon "WithPrelude") () (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime"))))) (ELet false (PVar "allDecls") (EBinOp "++" (EFieldAccess (EVar "elab") "erCore") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EFieldAccess (EVar "elab") "erModules"))) (ELet false (PVar "input") (EMatch (EVar "mode") (arm (PCon "PreludeFree") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "domain")) (EListLit)) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString "")))) (arm (PCon "WithPrelude") () (EApp (EApp (EVar "withNoInlineFns") (EApp (EVar "noInlineFnNames") (EVar "allDecls"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EVar "domain")) (EApp (EVar "ctorFieldTypeNames") (EVar "allDecls"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (EVar "entryPath"))))) (ELet false (PVar "plan") (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EVar "domain")) (EVar "program")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EApp (EVar "join") (ELit (LString "; ")))) (EApp (EApp (EVar "planPackage") (EVar "plan")) (EVar "program")))) (ELam ((PVar "package")) (EApp (EApp (EVar "$core.andThen") (EMatch (EApp (EApp (EVar "libraryUserImplRefs") (EVar "nativeLibs")) (EVar "program")) (arm (PList) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCons (PTuple (PVar "item") (PVar "key")) PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split refused: library item `")) (EApp (EVar "$core.display") (EVar "item"))) (ELit (LString "` reaches the user-owned impl `"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString "`; the native half would run it without the user module's globals"))))))) (ELam (PWild) (ELet false (PVar "rows") (EApp (EMethodRef "length") (EApp (EApp (EVar "exportRowsFor") (EVar "nativeLibs")) (EVar "package"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "importedInstanceKeys") (EVar "nativeLibs")) (EVar "package")) (EVar "program"))) (ELam ((PVar "importedKeys")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "emitProgramForVmExports") (EVar "nativeLibs")) (EVar "input")) (EVar "plan")) (EVar "program"))) (ELam ((PVar "nativeText")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "emitProgramObjectWithNatives") (EApp (EApp (EApp (EVar "nativeNamesOwnedBy") (EVar "nativeLibs")) (EVar "declared")) (EVar "binds"))) (EVar "importedKeys")) (EVar "RawUnchecked")) (EVar "owner")) (EVar "program")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "VmBackend")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtime")))) (EVar "program"))))) (ELam ((PVar "object")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "entryIndex") (EVar "owner")) (EVar "declared")) (EFieldAccess (EVar "object") "functions"))) (ELam ((PVar "entry")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EMethodRef "display")) (EApp (EVar "encodeObject") (EVar "object")))) (ELam ((PVar "bytes")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "scratchDir") (ELit LUnit))) (ELam ((PVar "dir")) (ELet false (PVar "result") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "buildAndRunSplit") (EApp (EVar "medakaRoot") (ELit LUnit))) (EVar "dir")) (EApp (EVar "splitOptLevel") (ELit LUnit))) (EApp (EApp (EApp (EVar "replace") (ELit (LString "@mdk_program_main("))) (ELit (LString "@unused_program_main("))) (EVar "nativeText"))) (EVar "bytes")) (EVar "entry")) (EVar "kind")) (EVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "releaseScratch") (EApp (EVar "splitKeep") (ELit LUnit))) (EVar "dir")) (EVar "entry")) (EVar "kind"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EVar "result")) (ELam ((PVar "__do_x")) (EMatch (EVar "__do_x") (arm (PTuple (PVar "code") (PVar "output") (PVar "errorOutput")) () (ELet false (PVar "census") (EApp (EApp (EVar "splitCensus") (EVar "nativeLibs")) (EVar "program")) (EApp (EVar "Ok") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "SplitRun") (EVar "output")) (EVar "errorOutput")) (EVar "code")) (EVar "rows")) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "c")) (EApp (EApp (EDictApp "elem") (EApp (EVar "fst") (EVar "c"))) (EListLit (ELit (LString "C1")) (ELit (LString "C2")))))) (EVar "census"))))) (EApp (EApp (EApp (EVar "libraryImplFrames") (EVar "nativeLibs")) (EVar "program")) (EVar "object")))))))))))))))))))))))))))))))))))))))))))))))))))))
+(DTypeSig false "splitOptLevel" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
+(DFunDef false "splitOptLevel" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SPLIT_OPT"))) (arm (PCon "Some" (PVar "level")) () (EIf (EBinOp "==" (EVar "level") (ELit (LString ""))) (ELit (LString "-O0")) (EVar "level"))) (arm (PCon "None") () (ELit (LString "-O0")))))
+(DTypeSig false "splitKeep" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "splitKeep" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_SPLIT_KEEP"))) (arm (PCon "Some" (PVar "flag")) () (EBinOp "/=" (EVar "flag") (ELit (LString "")))) (arm (PCon "None") () (EVar "False"))))
+(DTypeSig false "releaseScratch" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyEffect ("Exec" "IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))
+(DFunDef false "releaseScratch" ((PVar "keep") (PVar "dir") (PVar "entry") (PVar "kind")) (EIf (EVar "keep") (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split command: ")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/split "))) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/sample.bco "))) (EApp (EVar "$core.display") (EVar "entry"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "kind"))) (ELit (LString ""))))) (DoExpr (EApp (EVar "Ok") (ELit LUnit)))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "boundedVerb") (ELit (LString "rm"))) (EListLit (ELit (LString "-rf")) (EVar "dir")))) (ELam (PWild) (EApp (EVar "Ok") (ELit LUnit))))))
+(DTypeSig false "buildAndRunSplit" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "B.Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("Exec" "IO" "FileRead" "FileWrite") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")))))))))))))
+(DFunDef false "buildAndRunSplit" ((PVar "root") (PVar "dir") (PVar "optLevel") (PVar "nativeText") (PVar "bytes") (PVar "entry") (PVar "kind") (PVar "arguments")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFile") (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EVar "nativeText"))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "writeFileBytes") (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco")))) (EApp (EVar "B.toArray") (EVar "bytes")))) (ELam (PWild) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "buildWithGc") (ELit (LInt 300))) (ELit (LString "vm-split"))) (EBinOp "++" (EBinOp "++" (EListLit (ELit (LString "-std=c11")) (EVar "optLevel") (ELit (LString "-pthread")) (ELit (LString "-Wno-override-module")) (EBinOp "++" (EBinOp "++" (ELit (LString "-I")) (EVar "root")) (ELit (LString "/runtime"))) (EBinOp "++" (EVar "root") (ELit (LString "/test/vm/split_run.c"))) (EBinOp "++" (EVar "dir") (ELit (LString "/native.ll")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "file")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/runtime/vm/"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ".c"))))) (EListLit (ELit (LString "interp")) (ELit (LString "link")) (ELit (LString "stack")) (ELit (LString "value")) (ELit (LString "integer")) (ELit (LString "closure")) (ELit (LString "native")) (ELit (LString "exports")) (ELit (LString "budget")) (ELit (LString "apply")) (ELit (LString "number")) (ELit (LString "dictionary")) (ELit (LString "constructor")) (ELit (LString "externs")) (ELit (LString "enter"))))) (EListLit (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_rt.c"))) (EBinOp "++" (EVar "root") (ELit (LString "/runtime/medaka_process.c"))) (ELit (LString "-o")) (EBinOp "++" (EVar "dir") (ELit (LString "/split"))))))) (ELam ((PVar "built")) (EApp (EApp (EVar "$core.andThen") (EMatch (EVar "built") (arm (PTuple (PLit (LInt 0)) PWild PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PTuple (PVar "code") (PVar "out") (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "split build failed (")) (EApp (EVar "$core.display") (EVar "code"))) (ELit (LString "): "))) (EApp (EVar "$core.display") (EVar "out"))) (ELit (LString ""))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))))) (ELam (PWild) (EApp (EApp (EVar "boundedVerb") (EBinOp "++" (EVar "dir") (ELit (LString "/split")))) (EBinOp "++" (EListLit (EBinOp "++" (EVar "dir") (ELit (LString "/sample.bco"))) (EApp (EMethodRef "display") (EVar "entry")) (EApp (EMethodRef "display") (EVar "kind"))) (EVar "arguments"))))))))))))

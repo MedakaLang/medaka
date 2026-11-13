@@ -1,13 +1,13 @@
 import test.{expectAll, expectEqual, expectNotEqual}
 import frontend.parser.{parse}
 import frontend.ast.{
-  Decl(..), LetBind(..), FunClause(..), Expr(..), Lit(..), Attr(..), noDeclLoc,
-  noBinderId
+  Decl(..), Ty(..), TyConOrigin(..), LetBind(..), FunClause(..), Expr(..),
+  Lit(..), Attr(..), noDeclLoc, noBinderId
 }
-import support.ordmap.{omEmpty, omLookup}
+import support.ordmap.{omEmpty, omLookup, omSize}
 import types.symbol_origins.{
   SymbolOrigin(..), SymbolOrigins(..), unitOrigins, mergeOrigins,
-  functionOrigin, originKey
+  functionOrigin, originKey, singleProgramOrigins
 }
 
 test "unit definitions retain owner-qualified constructor origins" =
@@ -68,3 +68,42 @@ test "attributes and let groups preserve no-ID definitions" =
       (ModuleOrigin "unit" "other")
       (functionOrigin origins noBinderId "other"),
   ]
+
+implDecl : String -> TyConOrigin -> String -> TyConOrigin -> Decl
+implDecl iface ifaceOrigin ty tyOrigin = DImpl {
+  pub = False,
+  iface = iface,
+  tys = [TyCon { tyConName = ty, tyConLoc = None, tyConOrigin = tyOrigin }],
+  reqs = [],
+  methods = [],
+  implOrigin = ifaceOrigin,
+  implIfaceLoc = None,
+}
+
+test "an orphan impl is owned by the module that writes it" =
+  let orphan =
+    implDecl "Display" (OriginModule "core") "Box" (OriginModule "other")
+  let origins = unitOrigins "main" omEmpty [orphan]
+  expectEqual (Some "main") (omLookup "core::Display|other.Box|" origins.impls)
+
+test "a library impl is owned by the library module" =
+  let decl =
+    implDecl "Display" (OriginModule "core") "Int" (OriginModule "core")
+  let origins = unitOrigins "core" omEmpty [DAttrib [AttrNoInline] decl]
+  expectEqual (Some "core") (omLookup "core::Display|Int|" origins.impls)
+
+test "same-named types in two modules key distinct impls" =
+  let first = implDecl "Sh" (OriginModule "i") "T" (OriginModule "a")
+  let second = implDecl "Sh" (OriginModule "i") "T" (OriginModule "b")
+  let origins =
+    mergeOrigins
+      (unitOrigins "a" omEmpty [first])
+      (unitOrigins "b" omEmpty [second])
+  expectAll [
+    expectEqual (Some "a") (omLookup "i::Sh|a.T|" origins.impls),
+    expectEqual (Some "b") (omLookup "i::Sh|b.T|" origins.impls),
+  ]
+
+test "the single-program path records no impl owner" =
+  let decl = implDecl "Sh" (OriginModule "i") "T" (OriginModule "a")
+  expectEqual 0 (omSize (singleProgramOrigins [decl]).impls)

@@ -1,5 +1,5 @@
 import frontend.ast.{BinderId(..), Decl(..), LetBind(..), variantName}
-import types.route_key.{typeTagOf}
+import types.route_key.{typeTagOf, implRouteKeyWord}
 import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{joinWith}
@@ -19,15 +19,18 @@ public export data OriginRow = OriginRow {
 public export data SymbolOrigins = SymbolOrigins {
   functions : Map Int (OrdMap OriginRow),
   constructors : OrdMap (OrdMap SymbolOrigin),
+  impls : OrdMap String,
 }
 public export data CoreSymbolOrigins = CoreSymbolOrigins {
   functions : OrdMap SymbolOrigin,
   constructors : OrdMap (OrdMap SymbolOrigin),
+  impls : OrdMap String,
 }
 
 export
 emptyOrigins : SymbolOrigins
-emptyOrigins = SymbolOrigins { functions = Tip, constructors = omEmpty }
+emptyOrigins =
+  SymbolOrigins { functions = Tip, constructors = omEmpty, impls = omEmpty }
 
 export
 originKey : SymbolOrigin -> String
@@ -93,15 +96,28 @@ addConstructor owner name origin origins =
         omInsert owner (omInsert name origin rows) origins.constructors,
     }
 
+-- Instance key -> id of the module whose source declares the impl.
+addImpl : String -> String -> SymbolOrigins -> SymbolOrigins
+addImpl key mid origins = match omLookup key origins.impls
+  Some old =>
+    if old == mid then
+      origins
+    else
+      panic "symbol origin: conflicting impl owner for \{key}"
+  None => { origins | impls = omInsert key mid origins.impls }
+
 renamed : OrdMap String -> String -> String
 renamed rm name = optionOr name (omLookup name rm)
 
-unitDecl : (String -> SymbolOrigin) ->
+-- [owner] is the unit's module id; the untyped single-program path has none, so
+-- it records no impls.
+unitDecl : Option String ->
+  (String -> SymbolOrigin) ->
   OrdMap String ->
   SymbolOrigins ->
   Decl ->
   SymbolOrigins
-unitDecl origin rm acc x0 = go x0
+unitDecl owner origin rm acc x0 = go x0
   where
     go (DFunDef _ n _ _ _ bid) = addFunction (renamed rm n) bid (origin n) acc
     go (DLetGroup _ binds) = fold (unitBind origin rm) acc binds
@@ -117,6 +133,9 @@ unitDecl origin rm acc x0 = go x0
         variants
     go (DNewtype { newtypeName = n, newtypeOrigin = o, newtypeCtor = c }) =
       addConstructor (typeTagOf o n) (renamed rm c) (origin c) acc
+    go (DImpl { iface = i, tys = ts, implOrigin = o }) = match owner
+      Some mid => addImpl (implRouteKeyWord o i ts None) mid acc
+      None => acc
     go (DAttrib _ d) = go d
     go _ = acc
 
@@ -131,12 +150,12 @@ unitBind origin rm acc (LetBind n _ _ bid) =
 export
 unitOrigins : String -> OrdMap String -> List Decl -> SymbolOrigins
 unitOrigins mid rm decls =
-  fold (unitDecl (ModuleOrigin mid) rm) emptyOrigins decls
+  fold (unitDecl (Some mid) (ModuleOrigin mid) rm) emptyOrigins decls
 
 export
 singleProgramOrigins : List Decl -> SymbolOrigins
 singleProgramOrigins decls =
-  fold (unitDecl SingleOrigin omEmpty) emptyOrigins decls
+  fold (unitDecl None SingleOrigin omEmpty) emptyOrigins decls
 
 export
 mergeOrigins : SymbolOrigins -> SymbolOrigins -> SymbolOrigins
@@ -150,11 +169,13 @@ mergeOrigins a b =
           rows)
       a
       b.functions
-  foldlWithKey
-    (acc owner rows =>
-      foldlWithKey
-        (next name origin => addConstructor owner name origin next)
-        acc
-        rows)
-    withFunctions
-    b.constructors
+  let withConstructors =
+    foldlWithKey
+      (acc owner rows =>
+        foldlWithKey
+          (next name origin => addConstructor owner name origin next)
+          acc
+          rows)
+      withFunctions
+      b.constructors
+  foldlWithKey (acc key mid => addImpl key mid acc) withConstructors b.impls

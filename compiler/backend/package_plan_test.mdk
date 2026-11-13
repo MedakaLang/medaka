@@ -1,6 +1,7 @@
 import backend.package_plan.{
-  PackagePlan(..), PackageBinding(..), PackageBindingKind(..), planPackage,
-  validatePackagePlan, exportRowsFor
+  PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
+  PackageInstance(..), planPackage, validatePackagePlan, exportRowsFor,
+  instanceRowsFor, libraryUserImplRefs
 }
 import backend.emit_plan.{EmitPlan, ReachUnits(..), buildEmitPlan}
 import backend.package_identity.{IdentityPlan, PackageIdentity}
@@ -16,11 +17,14 @@ import backend.extern_catalog.{RuntimeExternDomain(..)}
 import backend.global_plan.{GlobalInitPlan(..), ModuleInit(..)}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..),
-  CImplBody(..), ImplSym(..), DeclFacts, noDeclFacts, CallMode(..), CallSite(..)
+  CImplBody(..), ImplSym(..), DeclFacts, MethodResultFact(..), noDeclFacts,
+  CallMode(..), CallSite(..), MethodEvidence(..)
 }
-import frontend.ast.{Lit(..), Pat(..), Addr(..), noDeclLoc, noBinderId}
+import frontend.ast.{
+  Lit(..), Pat(..), Addr(..), Route(..), noDeclLoc, noBinderId
+}
 import types.symbol_origins.{CoreSymbolOrigins(..), SymbolOrigin(..)}
-import support.ordmap.{omEmpty, omInsert}
+import support.ordmap.{omEmpty, omInsert, omFromPairs}
 import list.{reverse}
 import string.{contains}
 import test.{
@@ -49,6 +53,7 @@ withOrigins rows facts = { facts |
     functions =
       fold (table (name, origin) => omInsert name origin table) omEmpty rows,
     constructors = omEmpty,
+    impls = omEmpty,
   },
 }
 
@@ -95,6 +100,7 @@ expected =
     ]
     []
     ["a", "b"]
+    []
 
 test "package bindings preserve module identities and ordered initialization" =
   expectOkThen
@@ -313,7 +319,7 @@ test "empty packages and modules containing only main have no exports or initial
       (cp => (
         "empty package",
         expectOkThen
-          (plan => expectEqual (PackagePlan [] [] []) plan)
+          (plan => expectEqual (PackagePlan [] [] [] []) plan)
           (planPackage (emission cp) cp),
       ))
       [empty, onlyMain])
@@ -335,6 +341,7 @@ test "qualified function main is exported while generated lifted functions stay 
         expectEqual
           (PackagePlan
             [PackageBinding "m" "main" "m_main" (PackageFunction 1)]
+            []
             []
             [])
           plan)
@@ -360,3 +367,197 @@ test "export rows select the functions and globals of the named modules only" = 
     expectEqual [] (exportRowsFor ["c"] expected),
     expectEqual [] (exportRowsFor [] expected),
   ]
+
+-- Interface `I` has methods `m` and `n` and one super. `lib` owns `I@A` and
+-- `I@W` (which requires one dictionary); `app` owns `I@U`.
+instanceProgram : CProgram
+instanceProgram =
+  let supplied key method =
+    CImplEntry
+      method
+      0
+      1
+      (CImplTagged
+        "T"
+        key
+        "I"
+        (ImplSym key "" "")
+        []
+        [PVar "x" noDeclLoc noBinderId]
+        (literal 1))
+  let fact method = MethodResultFact {
+    iface = "I",
+    method = method,
+    returnsHead = False,
+    callbackPositions = [],
+    valueArity = 1,
+  }
+  let facts = { noDeclFacts |
+    factSymbolOrigins = Some CoreSymbolOrigins {
+      functions = omEmpty,
+      constructors = omEmpty,
+      impls =
+        omFromPairs [("I@A", "lib"), ("I@W", "lib"), ("I@U", "app")] omEmpty,
+    },
+    factMethodResults = [fact "m", fact "n"],
+    factSupers = [("I", 1)],
+    factRequires = [("I@W", 1)],
+  }
+  CProgram
+    []
+    []
+    []
+    [
+      supplied "I@A" "m",
+      supplied "I@A" "n",
+      supplied "I@W" "m",
+      supplied "I@W" "n",
+      supplied "I@U" "m",
+      supplied "I@U" "n",
+    ]
+    []
+    facts
+
+instanceFixture : PackagePlan
+instanceFixture = PackagePlan [] (flatMap
+  (m => map (k => (m, "I@" ++ k)) ["A", "U", "W"])
+  ["m", "n"]) [] [
+  PackageInstance "lib" "I@A" "I" 1 0 2,
+  PackageInstance "app" "I@U" "I" 1 0 2,
+  PackageInstance "lib" "I@W" "I" 1 1 2,
+]
+
+test "instance rows carry owner, interface and the table's counts" =
+  let cp = instanceProgram
+  expectOkThen
+    (plan => expectAll [
+      expectEqual instanceFixture plan,
+      expectEqual [] (validatePackagePlan (emission cp) cp plan),
+    ])
+    (planPackage (emission cp) cp)
+
+test "instance rows select the library instances only" = expectAll [
+  expectEqual
+    ["I@A", "I@W"]
+    (map
+      (row => (row : PackageInstance).key)
+      (instanceRowsFor ["lib"] instanceFixture)),
+  expectEqual
+    ["I@U"]
+    (map
+      (row => (row : PackageInstance).key)
+      (instanceRowsFor ["app"] instanceFixture)),
+  expectEqual 3 (length (instanceRowsFor ["lib", "app"] instanceFixture)),
+  expectEqual [] (instanceRowsFor [] instanceFixture),
+]
+
+test "package validation rejects a tampered instance row" =
+  let cp = instanceProgram
+  let altered f = match instanceFixture.instances
+    first :: rest => { instanceFixture | instances = f first :: rest }
+    [] => instanceFixture
+  expectEach
+    (map
+      ((label, candidate) => (
+        label,
+        expectTrue
+          (not (isEmpty (validatePackagePlan (emission cp) cp candidate))),
+      ))
+      [
+        ("missing", { instanceFixture | instances = [] }),
+        ("owner", altered ((r : PackageInstance) => { r | owner = "app" })),
+        ("supers", altered ((r : PackageInstance) => { r | supers = 0 })),
+        (
+          "requirements",
+          altered ((r : PackageInstance) => { r | requirements = 1 }),
+        ),
+        ("slots", altered ((r : PackageInstance) => { r | slots = 3 })),
+        ("iface", altered ((r : PackageInstance) => { r | iface = "J" })),
+      ])
+
+-- A library bind `lib_f` and an entry bind `user_main`, over the instances
+-- `lib@T` (library-owned) and `user@T` (user-owned). The user impl is the one
+-- the library bind's body names when `viaLibrary`, else the entry's.
+userImplProgram : Bool -> CProgram
+userImplProgram viaLibrary =
+  let named key = CMethod "m" (MethodEvidence "I" 0 (RKey key [] []) [] [])
+  let implFor key =
+    CImplEntry
+      "m"
+      0
+      1
+      (CImplTagged
+        "T"
+        key
+        "I"
+        (ImplSym key "" "")
+        []
+        [PVar "x" noDeclLoc noBinderId]
+        (literal 1))
+  let facts = { noDeclFacts |
+    factSymbolOrigins = Some CoreSymbolOrigins {
+      functions =
+        omFromPairs
+          [
+            ("lib_f", ModuleOrigin "lib" "f"),
+            ("user_main", ModuleOrigin "user" "main"),
+          ]
+          omEmpty,
+      constructors = omEmpty,
+      impls = omFromPairs [("lib@T", "lib"), ("user@T", "user")] omEmpty,
+    },
+  }
+  CProgram
+    [
+      binding "lib_f" 0 (named (if viaLibrary then "user@T" else "lib@T")),
+      binding "user_main" 0 (named (if viaLibrary then "lib@T" else "user@T")),
+    ]
+    []
+    []
+    [implFor "lib@T", implFor "user@T"]
+    []
+    facts
+
+test "a library bind that names a user-owned impl is a hit naming both" =
+  expectEqual
+    [("lib_f", "user@T")]
+    (libraryUserImplRefs ["lib"] (userImplProgram True))
+
+test "a user-owned impl named only by the entry module is no hit" =
+  expectEqual [] (libraryUserImplRefs ["lib"] (userImplProgram False))
+
+test "an impl without an owner counts as user-owned" =
+  let (CProgram binds cs ts impls ms facts) = userImplProgram True
+  let noOwners = { facts |
+    factSymbolOrigins = Some CoreSymbolOrigins {
+      functions = omFromPairs [("lib_f", ModuleOrigin "lib" "f")] omEmpty,
+      constructors = omEmpty,
+      impls = omEmpty,
+    },
+  }
+  expectEqual
+    [("lib_f", "user@T")]
+    (libraryUserImplRefs ["lib"] (CProgram binds cs ts impls ms noOwners))
+
+test "a method body of a library-owned impl that names an overlapping user impl is a hit" =
+  let (CProgram binds cs ts _ ms facts) = userImplProgram False
+  let body =
+    CMethod
+      "m"
+      (MethodEvidence "I" 0 (RKey "lib@T" [RKey "user@T" [] []] []) [] [])
+  let entry =
+    CImplEntry
+      "m"
+      0
+      1
+      (CImplTagged
+        "T"
+        "lib@T"
+        "I"
+        (ImplSym "lib@T" "" "")
+        []
+        [PVar "x" noDeclLoc noBinderId]
+        body)
+  expectEqual
+    [("impl lib@T m", "user@T")]
+    (libraryUserImplRefs ["lib"] (CProgram binds cs ts [entry] ms facts))

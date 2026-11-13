@@ -135,6 +135,15 @@ before executing code. The loader copies the export index for sorting and retain
 program-bound closures rather than the caller's table. Native closures, exact and
 tail calls, partial application and overapplication use the shared dispatcher.
 The default `mdk_vm_load` entry remains closed to native function references.
+A row may instead be a dictionary instance: its name is the instance key, its module
+the owner of the impl, and it carries the instance's super, `requires` and slot counts
+and a pointer to the slot closure words. Function references refuse an instance row.
+A dictionary reference (kind 5) names an instance key with its interface and the
+super, `requires` and slot counts the bytecode expects. The loader finds the instance row
+by key, whatever module owns it, and refuses an unknown key or any count that differs
+from the row, with the key in the message. A resolved reference becomes a dictionary
+template whose slot words are the row's closures, so `make_dictionary` builds a cell
+for it like any other; it is counted once with the row in the instance table.
 During initialization, a native callback may re-enter its owning program only
 when that program has an active execution on the current thread. It still cannot
 call the initializer directly or read an unwritten global. Calls from outside the
@@ -145,6 +154,19 @@ checked Core program. It derives owners and physical arities from existing facts
 and frame plans, emits native references, and omits the selected bytecode bodies.
 Unknown selections, duplicates and nullary global values are refused. Selection
 is explicit; the ordinary emission and CLI paths keep their existing behavior.
+A second list names instance keys the native half owns: their impl groups get no
+frame and their dictionaries are dictionary references (kind 5). A call of such a
+method loads the slot of a cell built by `make_dictionary`; its super fields are
+null unless the call's evidence supplies them.
+
+The split harness (`runVmSplit`) lowers one program, so its native half carries the
+entry module's own impls and runs them without that module's globals. Library code
+that names an impl owned by a non-library module (an orphan impl, or a more specific
+overlapping instance, reached through an `RKey` evidence route) is therefore refused
+with an error naming the library item and the user-owned key, instead of running
+wrongly. The check is syntactic over the library's bodies, so an unused library
+function that names such an impl is refused too (`libraryUserImplRefs`,
+`compiler/backend/package_plan.mdk`).
 
 `emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
 captureless, single-clause functions with plain parameters. Its initial subset
@@ -190,11 +212,36 @@ native `[header, supers..., methods..., requirements...]` field layout with a
 private two-word allocation prefix holding a discriminator and template pointer.
 Boehm displacement registration keeps the exposed interior pointer live even
 when arbitrary interior pointers are disabled. The template retains its owning
-program and method closures. Projections validate logical field partitions;
-header hashes alone never identify a dictionary. Null witnesses dispatch through
-the existing missing-implementation trap, and cannot be returned as public values.
-This is object-local structural validation; cross-module canonical interface and
-instance identity validation remains part of the future linker.
+program and method closures. Projections validate logical field partitions.
+Null witnesses dispatch through the existing missing-implementation trap, and
+cannot be returned as public values.
+
+A dictionary built by compiled code has no prefix. The VM accepts one at
+`MAKE_DICT` (as a witness), `DICT_SLOT` and `FIELD_GET` when the word is nonzero,
+untagged, a GC allocation base or a registered static cell, its first word equals
+`mdk_vm_dictionary_hash` of an instance key in the program's instance table, and
+the collector's size for the cell is at least that instance's
+`1 + supers + slots + requires` words (the collector rounds a cell's size up to a
+16-byte granule, so a cell up to one granule short can pass). The index is
+then range-checked against the instance's counts as for a VM dictionary. The
+instance table is built at load: the program's own templates plus every instance
+row of the export table, sorted by header. Row keys are copied, since the export
+index does not outlive loading. Keys sharing a header (hash collisions are legal)
+with equal counts merge into one entry. Keys sharing a header with differing counts
+mark that header ambiguous: the load succeeds, VM cells keep their layout path, and
+a native cell with that header is refused, since counts cannot be guessed. One key
+with two sets of counts refuses the load, wherever the key sits among the keys of its
+header. A program loaded without exports knows
+only its own templates. Refused: tagged words, interior pointers, unregistered
+static memory, cells with an unknown header, cells shorter than their instance, a
+slot index used as a projection and a projection index used as a slot.
+`FIELD_GET` tries tuple, cons and constructor cells first, so their reads are
+unchanged. Trusted to typing: that a cell whose first word equals a known 63-bit
+instance header is that instance's dictionary. A slot word read from either kind
+of dictionary is checked again when it is called. Compiled code reads a VM
+dictionary's fields at the native offsets and calls its slots through
+`__mdk_apply`, so that direction needs no VM check. Cross-module canonical
+interface and instance identity validation remains part of the future linker.
 
 `arrayMakeWith` retains its array and callback in scanned continuation slots and
 applies the callback to ascending indices through the VM application path. Nested

@@ -11,7 +11,8 @@ facts owner name origin = { noDeclFacts |
     Some
       (CoreSymbolOrigins
         empty
-        (M.fromList [(owner, M.fromList [(name, origin)])])),
+        (M.fromList [(owner, M.fromList [(name, origin)])])
+        empty),
 }
 
 test "constructor identities remove only the known module prefix" = expectAll [

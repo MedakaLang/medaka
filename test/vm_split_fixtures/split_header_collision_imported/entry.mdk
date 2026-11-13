@@ -1,0 +1,21 @@
+-- `entry` and `entsX`, `Mz` and `NY` hash alike under djb2, so the two `Nm` instance keys
+-- share one header with differing method counts. The bytecode half never reads a native `Nm`
+-- cell: a native cell of that header is refused at use.
+import entsX as X
+
+interface Nm a where
+  mine : a -> Int
+
+data Mz = Mz Int
+
+impl Nm Mz where
+  mine (Mz n) = n + 100
+
+data Bag a = Bag (List a)
+
+impl X.Holder Bag where
+  total (Bag xs) = length xs
+
+main =
+  println (mine (Mz 1))
+  println (X.totalOf (Bag [X.NY 1, X.NY 2]))

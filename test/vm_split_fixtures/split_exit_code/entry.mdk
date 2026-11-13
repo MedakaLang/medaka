@@ -1,0 +1,6 @@
+import lib.{finish}
+
+main =
+  println "before"
+  finish 3
+  println "after"

@@ -103,7 +103,7 @@ dictionaryRef : Tables -> Int -> Result ValidationFault Unit
 dictionaryRef tables index = do
   reference <- referenceAt tables (-1) index index
   match reference
-    DictionaryReference _ _ _ => Ok ()
+    DictionaryReference _ _ _ _ _ => Ok ()
     DictionaryDefinition _ _ _ _ _ => Ok ()
     _ => Err (ValidationFault (-1) index "reference is not a dictionary")
 
@@ -177,10 +177,17 @@ checkReference moduleOwner tables index reference =
       match target
         TypeReference _ _ | TypeDefinition _ _ _ => Ok ()
         _ => Err (ValidationFault (-1) index "constructor owner is not a type")
-    DictionaryReference iface instance prerequisites => do
+    DictionaryReference iface instance supers prerequisites slots => do
       named iface
       named instance
-      walk (_ => dictionaryRef tables) prerequisites
+      require
+        (-1)
+        index
+        (unsigned supers
+          && unsigned prerequisites
+          && unsigned slots
+          && supers + prerequisites + slots <= 4294967295)
+        "invalid dictionary witness counts"
     DictionaryDefinition iface instance methods supers prerequisites => do
       named iface
       named instance
@@ -389,6 +396,7 @@ checkOperand tables entry owner at kind value =
       reference <- referenceAt tables owner at value
       match reference
         DictionaryTemplate _ _ _ _ _ => Ok ()
+        DictionaryReference _ _ _ _ _ => Ok ()
         _ =>
           Err (ValidationFault owner at "dictionary operand is not a template")
     Constant => bound (length tables.constants)
@@ -444,13 +452,18 @@ checkNode tables entry owner nodes checkedSwitches node = do
   match node.row.name
     "MAKE_DICT" => do
       reference <- referenceAt tables owner node.at node.operands[0]
-      match reference
-        DictionaryTemplate _ _ _ supers prerequisites =>
+      let witnessCount =
+        supers prerequisites =>
           require
             owner
             node.at
             (node.operands[1] == supers + prerequisites)
             "dictionary witness count disagrees with template"
+      match reference
+        DictionaryTemplate _ _ _ supers prerequisites =>
+          witnessCount supers prerequisites
+        DictionaryReference _ _ supers prerequisites _ =>
+          witnessCount supers prerequisites
         _ => Err (ValidationFault owner node.at "invalid dictionary template")
     "CLOSURE" => do
       reference <- referenceAt tables owner node.at node.operands[0]

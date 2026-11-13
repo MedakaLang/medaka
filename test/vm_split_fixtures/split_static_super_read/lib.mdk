@@ -1,0 +1,21 @@
+-- The native half: library instances whose default method reads the super
+-- through its receiver, and a function that takes the dictionary.
+export interface Named a where
+  nameOf : a -> String
+
+export interface Show2 a requires Named a where
+  render : a -> String
+  tag : a -> String
+  tag x = "<\{nameOf x}>"
+
+public export data Pt = Pt Int
+
+export impl Named Pt where
+  nameOf (Pt n) = "pt\{n}"
+
+export impl Show2 Pt where
+  render (Pt n) = "P\{n}"
+
+export
+describe : Show2 a => a -> String
+describe x = "\{render x}\{tag x}"

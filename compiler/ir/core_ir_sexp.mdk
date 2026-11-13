@@ -420,28 +420,53 @@ originSexp (GeneratedOrigin family parts) =
 originSexp (BuiltinOrigin tag) = node "builtin" [escStr tag]
 
 originsSexp : CoreSymbolOrigins -> String
-originsSexp origins = node "origins" [
-  slist
-    (map
-      (name => node "function" [
-        escStr name,
-        originSexp (originAt name origins.functions),
-      ])
-      (omKeys origins.functions)),
-  slist
-    (map
-      (owner => node "owner" [
-        escStr owner,
+originsSexp origins =
+  node
+    "origins"
+    ([
         slist
           (map
-            (name => node "constructor" [
+            (name => node "function" [
               escStr name,
-              originSexp (originAt name (ownerAt owner origins.constructors)),
+              originSexp (originAt name origins.functions),
             ])
-            (omKeys (ownerAt owner origins.constructors))),
-      ])
-      (omKeys origins.constructors)),
-]
+            (omKeys origins.functions)),
+        slist
+          (map
+            (owner => node "owner" [
+              escStr owner,
+              slist
+                (map
+                  (name => node "constructor" [
+                    escStr name,
+                    originSexp
+                      (originAt name (ownerAt owner origins.constructors)),
+                  ])
+                  (omKeys (ownerAt owner origins.constructors))),
+            ])
+            (omKeys origins.constructors)),
+      ]
+      ++ implsSexp origins.impls)
+
+-- A trailing node, printed only when there is an impl to record so a program
+-- with none serializes as it did before the node existed.
+implsSexp : OrdMap String -> List String
+implsSexp impls = match omKeys impls
+  [] => []
+  keys => [
+    node "impls" [
+      slist
+        (map
+          (key => node "impl" [
+            escStr key,
+            escStr
+              (optionOrPanic
+                "symbol origin: missing serialized impl"
+                (omLookup key impls)),
+          ])
+          keys),
+    ],
+  ]
 
 originAt : String -> OrdMap SymbolOrigin -> SymbolOrigin
 originAt name rows =

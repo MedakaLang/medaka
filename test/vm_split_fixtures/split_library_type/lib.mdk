@@ -1,0 +1,16 @@
+import map as M
+
+-- The native half: builds a library Map and queries one.
+export
+buildMap : Int -> M.Map Int String
+buildMap n = M.fromList (map (i => (i, "v\{i}")) [1..=n])
+
+export
+lookupIn : Int -> M.Map Int String -> String
+lookupIn k m = match M.get k m
+  Some v => "found \{v}"
+  None => "missing \{k}"
+
+export
+sizeOf : M.Map Int String -> Int
+sizeOf = M.size

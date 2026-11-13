@@ -40,7 +40,7 @@ sampleObject = BytecodeObject {
     TypeReference "pkg.model" "Tree",
     TypeDefinition "pkg.local" "Leaf" 17,
     ConstructorReference 3 "Leaf" 0 1,
-    DictionaryReference "pkg.iface::Show" "pkg.model.Tree" [],
+    DictionaryReference "pkg.iface::Show" "pkg.model.Tree" 1 2 3,
     GlobalDefinition "answer",
     GlobalImport "core" "unit",
     DictionaryDefinition "pkg.iface::Show" "pkg.model.Tree" [0, 1] [6] [],
@@ -68,7 +68,7 @@ test "empty bytecode object has a fixed little-endian envelope" =
     (encoded =>
       expectEqual
         [|
-          77, 68, 75, 66, 4, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          77, 68, 75, 66, 5, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0,
           0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
         |]
         (B.toArray encoded))
@@ -127,7 +127,7 @@ test "object decoder refuses magic, version, huge lengths, invalid UTF-8 and tra
       refuses (replaceByte 4 1 encoded),
       refuses (replaceByte 4 2 encoded),
       refuses (replaceByte 4 3 encoded),
-      refuses (replaceByte 4 5 encoded),
+      refuses (replaceByte 4 4 encoded),
       refuses (replaceByte 19 255 encoded),
       refuses (replaceByte 20 255 encoded),
       refuses (B.concat [encoded, B.fromArrayAssumeByteDomain [|0|]]),

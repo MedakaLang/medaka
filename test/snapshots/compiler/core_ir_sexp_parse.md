@@ -1,5 +1,5 @@
 # META
-source_lines=848
+source_lines=865
 stages=DESUGAR,MARK
 # SOURCE
 import types.symbol_origins.{SymbolOrigin(..), CoreSymbolOrigins(..)}
@@ -587,6 +587,16 @@ toOriginRow tag (SList [SAtom actual, name, origin]) =
     panic "core_ir_sexp_parse: bad origin row"
 toOriginRow _ _ = panic "core_ir_sexp_parse: bad origin row"
 
+toImplRow : OrdMap String -> SExp -> OrdMap String
+toImplRow acc (SList [SAtom "impl", key, mid]) = match omLookup (toStr key) acc
+  None => omInsert (toStr key) (toStr mid) acc
+  Some prior =>
+    if prior == toStr mid then
+      acc
+    else
+      panic "core_ir_sexp_parse: conflicting impl owner for \{toStr key}"
+toImplRow _ _ = panic "core_ir_sexp_parse: bad impl row"
+
 toOriginOwner : SExp -> (String, OrdMap SymbolOrigin)
 toOriginOwner (SList [SAtom "owner", owner, SList rows]) =
   (toStr owner, originRows (map (toOriginRow "constructor") rows))
@@ -627,11 +637,18 @@ originOwners rows =
     rows
 
 toOrigins : SExp -> CoreSymbolOrigins
-toOrigins (SList [SAtom "origins", SList functions, SList constructors]) = CoreSymbolOrigins {
+toOrigins (SList [SAtom "origins", SList functions, SList constructors]) =
+  originsOf functions constructors omEmpty
+toOrigins (SList [SAtom "origins", SList functions, SList constructors, SList [SAtom "impls", SList impls]]) =
+  originsOf functions constructors (fold toImplRow omEmpty impls)
+toOrigins _ = panic "core_ir_sexp_parse: bad origins"
+
+originsOf : List SExp -> List SExp -> OrdMap String -> CoreSymbolOrigins
+originsOf functions constructors impls = CoreSymbolOrigins {
   functions = originRows (map (toOriginRow "function") functions),
   constructors = originOwners (map toOriginOwner constructors),
+  impls = impls,
 }
-toOrigins _ = panic "core_ir_sexp_parse: bad origins"
 
 toInitModule : SExp -> (String, List String)
 toInitModule (SList [SAtom "module", mid, SList names]) =
@@ -1085,6 +1102,9 @@ toManifestString other =
 (DTypeSig false "toOriginRow" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyTuple (TyCon "String") (TyCon "SymbolOrigin")))))
 (DFunDef false "toOriginRow" ((PVar "tag") (PCon "SList" (PList (PCon "SAtom" (PVar "actual")) (PVar "name") (PVar "origin")))) (EIf (EBinOp "==" (EVar "tag") (EVar "actual")) (ETuple (EApp (EVar "toStr") (EVar "name")) (EApp (EVar "toOrigin") (EVar "origin"))) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origin row")))))
 (DFunDef false "toOriginRow" (PWild PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origin row"))))
+(DTypeSig false "toImplRow" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SExp") (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "toImplRow" ((PVar "acc") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "impl"))) (PVar "key") (PVar "mid")))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "toStr") (EVar "key"))) (EVar "acc")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "toStr") (EVar "key"))) (EApp (EVar "toStr") (EVar "mid"))) (EVar "acc"))) (arm (PCon "Some" (PVar "prior")) () (EIf (EBinOp "==" (EVar "prior") (EApp (EVar "toStr") (EVar "mid"))) (EVar "acc") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "core_ir_sexp_parse: conflicting impl owner for ")) (EApp (EVar "$core.display") (EApp (EVar "toStr") (EVar "key")))) (ELit (LString ""))))))))
+(DFunDef false "toImplRow" (PWild PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad impl row"))))
 (DTypeSig false "toOriginOwner" (TyFun (TyCon "SExp") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))))
 (DFunDef false "toOriginOwner" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "owner"))) (PVar "owner") (PCon "SList" (PVar "rows"))))) (ETuple (EApp (EVar "toStr") (EVar "owner")) (EApp (EVar "originRows") (EApp (EApp (EVar "map") (EApp (EVar "toOriginRow") (ELit (LString "constructor")))) (EVar "rows")))))
 (DFunDef false "toOriginOwner" (PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origin owner"))))
@@ -1093,8 +1113,11 @@ toManifestString other =
 (DTypeSig false "originOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))))
 (DFunDef false "originOwners" ((PVar "rows")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "owner") (PVar "names"))) (EBlock (DoLet false false (PVar "old") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EVar "acc")))) (DoLet false false (PVar "merged") (EApp (EApp (EApp (EVar "BM.foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "origin")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "next")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "origin")) (EVar "next"))) (arm (PCon "Some" (PVar "prior")) () (EIf (EBinOp "==" (EVar "prior") (EVar "origin")) (EVar "next") (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: conflicting origin")))))))) (EVar "old")) (EVar "names"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (EVar "merged")) (EVar "acc")))))) (EVar "omEmpty")) (EVar "rows")))
 (DTypeSig false "toOrigins" (TyFun (TyCon "SExp") (TyCon "CoreSymbolOrigins")))
-(DFunDef false "toOrigins" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "origins"))) (PCon "SList" (PVar "functions")) (PCon "SList" (PVar "constructors"))))) (ERecordCreate "CoreSymbolOrigins" ((fa "functions" (EApp (EVar "originRows") (EApp (EApp (EVar "map") (EApp (EVar "toOriginRow") (ELit (LString "function")))) (EVar "functions")))) (fa "constructors" (EApp (EVar "originOwners") (EApp (EApp (EVar "map") (EVar "toOriginOwner")) (EVar "constructors")))))))
+(DFunDef false "toOrigins" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "origins"))) (PCon "SList" (PVar "functions")) (PCon "SList" (PVar "constructors"))))) (EApp (EApp (EApp (EVar "originsOf") (EVar "functions")) (EVar "constructors")) (EVar "omEmpty")))
+(DFunDef false "toOrigins" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "origins"))) (PCon "SList" (PVar "functions")) (PCon "SList" (PVar "constructors")) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "impls"))) (PCon "SList" (PVar "impls"))))))) (EApp (EApp (EApp (EVar "originsOf") (EVar "functions")) (EVar "constructors")) (EApp (EApp (EApp (EVar "fold") (EVar "toImplRow")) (EVar "omEmpty")) (EVar "impls"))))
 (DFunDef false "toOrigins" (PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origins"))))
+(DTypeSig false "originsOf" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "CoreSymbolOrigins")))))
+(DFunDef false "originsOf" ((PVar "functions") (PVar "constructors") (PVar "impls")) (ERecordCreate "CoreSymbolOrigins" ((fa "functions" (EApp (EVar "originRows") (EApp (EApp (EVar "map") (EApp (EVar "toOriginRow") (ELit (LString "function")))) (EVar "functions")))) (fa "constructors" (EApp (EVar "originOwners") (EApp (EApp (EVar "map") (EVar "toOriginOwner")) (EVar "constructors")))) (fa "impls" (EVar "impls")))))
 (DTypeSig false "toInitModule" (TyFun (TyCon "SExp") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "toInitModule" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "mid") (PCon "SList" (PVar "names"))))) (ETuple (EApp (EVar "toStr") (EVar "mid")) (EApp (EApp (EVar "map") (EVar "toStr")) (EVar "names"))))
 (DFunDef false "toInitModule" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad init-order module: ")) (EApp (EVar "sexprToStr") (EVar "other")))))
@@ -1395,6 +1418,9 @@ toManifestString other =
 (DTypeSig false "toOriginRow" (TyFun (TyCon "String") (TyFun (TyCon "SExp") (TyTuple (TyCon "String") (TyCon "SymbolOrigin")))))
 (DFunDef false "toOriginRow" ((PVar "tag") (PCon "SList" (PList (PCon "SAtom" (PVar "actual")) (PVar "name") (PVar "origin")))) (EIf (EBinOp "==" (EVar "tag") (EVar "actual")) (ETuple (EApp (EVar "toStr") (EVar "name")) (EApp (EVar "toOrigin") (EVar "origin"))) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origin row")))))
 (DFunDef false "toOriginRow" (PWild PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origin row"))))
+(DTypeSig false "toImplRow" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "SExp") (TyApp (TyCon "OrdMap") (TyCon "String")))))
+(DFunDef false "toImplRow" ((PVar "acc") (PCon "SList" (PList (PCon "SAtom" (PLit (LString "impl"))) (PVar "key") (PVar "mid")))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "toStr") (EVar "key"))) (EVar "acc")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "toStr") (EVar "key"))) (EApp (EVar "toStr") (EVar "mid"))) (EVar "acc"))) (arm (PCon "Some" (PVar "prior")) () (EIf (EBinOp "==" (EVar "prior") (EApp (EVar "toStr") (EVar "mid"))) (EVar "acc") (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (ELit (LString "core_ir_sexp_parse: conflicting impl owner for ")) (EApp (EVar "$core.display") (EApp (EVar "toStr") (EVar "key")))) (ELit (LString ""))))))))
+(DFunDef false "toImplRow" (PWild PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad impl row"))))
 (DTypeSig false "toOriginOwner" (TyFun (TyCon "SExp") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))))
 (DFunDef false "toOriginOwner" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "owner"))) (PVar "owner") (PCon "SList" (PVar "rows"))))) (ETuple (EApp (EVar "toStr") (EVar "owner")) (EApp (EVar "originRows") (EApp (EApp (EMethodRef "map") (EApp (EVar "toOriginRow") (ELit (LString "constructor")))) (EVar "rows")))))
 (DFunDef false "toOriginOwner" (PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origin owner"))))
@@ -1403,8 +1429,11 @@ toManifestString other =
 (DTypeSig false "originOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")))))
 (DFunDef false "originOwners" ((PVar "rows")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "owner") (PVar "names"))) (EBlock (DoLet false false (PVar "old") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "owner")) (EVar "acc")))) (DoLet false false (PVar "merged") (EApp (EApp (EApp (EVar "BM.foldlWithKey") (ELam ((PVar "next") (PVar "name") (PVar "origin")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EVar "next")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EVar "origin")) (EVar "next"))) (arm (PCon "Some" (PVar "prior")) () (EIf (EBinOp "==" (EVar "prior") (EVar "origin")) (EVar "next") (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: conflicting origin")))))))) (EVar "old")) (EVar "names"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "owner")) (EVar "merged")) (EVar "acc")))))) (EVar "omEmpty")) (EVar "rows")))
 (DTypeSig false "toOrigins" (TyFun (TyCon "SExp") (TyCon "CoreSymbolOrigins")))
-(DFunDef false "toOrigins" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "origins"))) (PCon "SList" (PVar "functions")) (PCon "SList" (PVar "constructors"))))) (ERecordCreate "CoreSymbolOrigins" ((fa "functions" (EApp (EVar "originRows") (EApp (EApp (EMethodRef "map") (EApp (EVar "toOriginRow") (ELit (LString "function")))) (EVar "functions")))) (fa "constructors" (EApp (EVar "originOwners") (EApp (EApp (EMethodRef "map") (EVar "toOriginOwner")) (EVar "constructors")))))))
+(DFunDef false "toOrigins" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "origins"))) (PCon "SList" (PVar "functions")) (PCon "SList" (PVar "constructors"))))) (EApp (EApp (EApp (EVar "originsOf") (EVar "functions")) (EVar "constructors")) (EVar "omEmpty")))
+(DFunDef false "toOrigins" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "origins"))) (PCon "SList" (PVar "functions")) (PCon "SList" (PVar "constructors")) (PCon "SList" (PList (PCon "SAtom" (PLit (LString "impls"))) (PCon "SList" (PVar "impls"))))))) (EApp (EApp (EApp (EVar "originsOf") (EVar "functions")) (EVar "constructors")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "toImplRow")) (EVar "omEmpty")) (EVar "impls"))))
 (DFunDef false "toOrigins" (PWild) (EApp (EVar "panic") (ELit (LString "core_ir_sexp_parse: bad origins"))))
+(DTypeSig false "originsOf" (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "List") (TyCon "SExp")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "CoreSymbolOrigins")))))
+(DFunDef false "originsOf" ((PVar "functions") (PVar "constructors") (PVar "impls")) (ERecordCreate "CoreSymbolOrigins" ((fa "functions" (EApp (EVar "originRows") (EApp (EApp (EMethodRef "map") (EApp (EVar "toOriginRow") (ELit (LString "function")))) (EVar "functions")))) (fa "constructors" (EApp (EVar "originOwners") (EApp (EApp (EMethodRef "map") (EVar "toOriginOwner")) (EVar "constructors")))) (fa "impls" (EVar "impls")))))
 (DTypeSig false "toInitModule" (TyFun (TyCon "SExp") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "toInitModule" ((PCon "SList" (PList (PCon "SAtom" (PLit (LString "module"))) (PVar "mid") (PCon "SList" (PVar "names"))))) (ETuple (EApp (EVar "toStr") (EVar "mid")) (EApp (EApp (EMethodRef "map") (EVar "toStr")) (EVar "names"))))
 (DFunDef false "toInitModule" ((PVar "other")) (EApp (EVar "panic") (EBinOp "++" (ELit (LString "core_ir_sexp_parse: bad init-order module: ")) (EApp (EVar "sexprToStr") (EVar "other")))))

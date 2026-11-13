@@ -1,0 +1,10 @@
+import lib.{Named, Show2, Pt(..), nameOf, render, tag, describe}
+
+viaGeneric : Show2 a => a -> String
+viaGeneric x = "\{tag x}\{render x}"
+
+main =
+  println (tag (Pt 1))
+  println (render (Pt 2))
+  println (describe (Pt 3))
+  println (viaGeneric (Pt 4))

@@ -127,7 +127,7 @@ test "bytecode validator rejects malformed scalar and symbolic metadata" = expec
     refuses { sample | references = [BytecodeFunction 5] },
     refuses { sample | references = [ConstructorReference 0 "C" 0 0] },
     refuses { sample |
-      references = [DictionaryReference "I" "T" [1], RuntimeExtern "x"],
+      references = [DictionaryReference "I" "T" (-1) 0 0, RuntimeExtern "x"],
     },
     refuses { sample | sites = [SourceSite "x" 0 0 0 0] },
   ]
@@ -510,7 +510,7 @@ test "dictionary construction refuses wrong reference kinds, counts and stack in
       references = [DictionaryDefinition "I" "T" [] [] []],
     },
     refuses { program [Instruction 97 [0, 0], Instruction 35 []] |
-      references = [DictionaryReference "I" "T" []],
+      references = [DictionaryReference "I" "T" 1 0 0],
     },
     refuses { sample |
       references = [
@@ -519,7 +519,9 @@ test "dictionary construction refuses wrong reference kinds, counts and stack in
       ],
     },
     refuses { sample |
-      references =
-        [DictionaryTemplate "I" "T" [] 0 0, DictionaryReference "I" "U" [0]],
+      references = [
+        DictionaryTemplate "I" "T" [] 0 0,
+        DictionaryReference "I" "U" 4294967295 1 0,
+      ],
     },
   ]

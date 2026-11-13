@@ -1,0 +1,23 @@
+export interface Holder f where
+  countEq : Ord b => b -> f b -> Int
+  maxOf : Ord b => f b -> Option b
+
+export
+countInts : Holder f => f Int -> Int
+countInts bag = countEq 3 bag
+
+export
+countLists : Holder f => f (List Int) -> Int
+countLists bag = countEq [1, 2] bag
+
+export
+countPairs : Holder f => f (Int, String) -> Int
+countPairs bag = countEq (1, "a") bag
+
+export
+maxLists : Holder f => f (List Int) -> Option (List Int)
+maxLists bag = maxOf bag
+
+export
+countGeneric : (Holder f, Ord b) => b -> f b -> Int
+countGeneric x bag = countEq x bag + countEq x bag

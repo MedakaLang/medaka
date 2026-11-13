@@ -52,6 +52,7 @@ withOrigins rows facts = match facts.factSymbolOrigins
       factSymbolOrigins = Some CoreSymbolOrigins {
         functions = functions,
         constructors = symbols.constructors,
+        impls = symbols.impls,
       },
     }
 

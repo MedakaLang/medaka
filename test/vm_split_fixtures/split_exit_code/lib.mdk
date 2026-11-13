@@ -1,0 +1,4 @@
+-- The native half: leaves the process with the code it is given.
+export
+finish : Int -> Unit
+finish code = exit code

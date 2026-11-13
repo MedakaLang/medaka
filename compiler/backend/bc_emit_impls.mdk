@@ -1,18 +1,20 @@
 import backend.bc_emit_state.*
 import backend.bc_frames.{layoutFunction}
-import backend.bc_object.{Reference(..), FunctionCode(..)}
+import backend.bc_object.{BytecodeObject, Reference(..), FunctionCode(..)}
 import backend.bc_asm.{AsmItem(..), AsmOperand(..), assemble}
 import backend.emit_plan.{EmitPlan, MethodSlot, SlotCallee, InstanceTable}
 import backend.impl_groups.{ImplClauseGroup}
 import ir.core_ir.{
-  CImplEntry(..), CImplBody(..), CClause(..), DeclFacts, entryParts, entryIface,
-  entryKey, entryMethod, leadingDictParams
+  CProgram(..), implOwner, CImplEntry(..), CImplBody(..), CClause(..),
+  DeclFacts, entryParts, entryIface, entryKey, entryMethod, leadingDictParams
 }
 import frontend.ast.{Pat(..)}
 import support.symbol_encoding.{encodePair}
 import array as A
 import map as M
+import support.ordmap.{OrdMap, omHasKey, omFromNames, omKeys, omEmpty}
 import list.{reverse, zip}
+import string.{startsWith}
 
 public export data ImplFrame = ImplFrame {
   target : Int,
@@ -63,18 +65,50 @@ reserveGroup state entries group = start ()
         else
           collect rest (CClause patterns body :: acc)
 
+-- The array is indexed by `EmitPlan.implGroups` position. A group of an
+-- imported instance gets no frame: its slot (and the inherited defaults it
+-- owns) is native, so its position holds None.
 export
 reserveImplFrames : EmitState ->
+  OrdMap Unit ->
   List CImplEntry ->
   EmitPlan ->
-  Result EmitFault (Array ImplFrame)
-reserveImplFrames state entries plan = go plan.implGroups []
+  Result EmitFault (Array (Option ImplFrame))
+reserveImplFrames state imported entries plan = go plan.implGroups []
   where
     indexed = A.fromList entries
     go [] acc = Ok (A.fromList (reverse acc))
-    go (group :: rest) acc = do
-      info <- reserveGroup state indexed group
-      go rest (info :: acc)
+    go (group :: rest) acc =
+      if omHasKey group.key imported then
+        go rest (None :: acc)
+      else do
+        info <- reserveGroup state indexed group
+        go rest (Some info :: acc)
+
+-- The names of the impl and slot frames the object holds for the instance
+-- `key`.
+export
+instanceFrames : String -> BytecodeObject -> List String
+instanceFrames key object =
+  let part = encodePair key ""
+  filter
+    (name =>
+      startsWith ("<impl:" ++ part) name || startsWith ("<slot:" ++ part) name)
+    (map (code => (code : FunctionCode).name) object.functions)
+
+-- How many impl and slot frames the object holds for instances the modules
+-- `libs` own; a bytecode half that imports its library's instances holds none.
+export
+libraryImplFrames : List String -> CProgram -> BytecodeObject -> Int
+libraryImplFrames libs (CProgram _ _ _ impls _ facts) object =
+  let owners = omFromNames libs omEmpty
+  let owned =
+    filter
+      (key => match implOwner facts key
+        Some owner => omHasKey owner owners
+        None => False)
+      (omKeys (omFromNames (map entryKey impls) omEmpty))
+  sum (map (key => length (instanceFrames key object)) owned)
 
 inherited : CImplEntry -> Bool
 inherited (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ _)) = True
@@ -98,7 +132,7 @@ receiver state info contexts supers slots = start ()
     getAt n (_ :: rest) = getAt (n - 1) rest
 
 slotWrapper : EmitState ->
-  Array ImplFrame ->
+  Array (Option ImplFrame) ->
   String ->
   String ->
   Int ->
@@ -110,68 +144,82 @@ slotWrapper : EmitState ->
 slotWrapper state groups key iface supers requirements slots slot callee =
   if callee.group < 0 || callee.group >= length groups then
     fault key "method slot has no implementation group"
-  else
-    let info = groups[callee.group]
-    let cells = if callee.inherited then 1 else info.leading - slot.contextDicts
-    let values = info.arity - slot.contextDicts - cells
-    if entryKey info.entry /= key
-      || entryIface info.entry /= iface
-      || entryMethod info.entry /= slot.method
-      || inherited info.entry /= callee.inherited then
-      fault key "method slot disagrees with implementation identity"
-    else if cells < 0
-      || values < 0
-      || slot.contextDicts > info.leading
-      || callee.inherited && info.leading < slot.contextDicts + 1
-      || not callee.inherited && cells > requirements then
-      fault key "method implementation has an incompatible dictionary prefix"
-    else do
-      if callee.inherited then
-        receiver state info slot.contextDicts supers slots
-      else if M.has (key, slot.method) !state.staticMethods then
-        fault key "duplicate static method implementation"
-      else
-        Ok
-          (state.staticMethods :=
-            M.set
-              (key, slot.method)
-              (StaticMethod
-                iface
-                slot.valueArity
-                info.target
-                slot.contextDicts
-                cells)
-              !state.staticMethods)
-      let arity = 1 + slot.contextDicts + values
-      let cellLoads =
-        if callee.inherited then
-          loads 0 1
-        else
-          flatMap
-            (index => [Emit 1 [Immediate 0], Emit 16 [Immediate index]])
-            [supers + slots..supers + slots + cells]
-      let code =
-        loads 1 slot.contextDicts
-          ++ cellLoads
-          ++ loads (1 + slot.contextDicts) values
-          ++ [Emit 33 [Immediate info.target, Immediate info.arity]]
-      assembled <- match assemble code []
-        Err error => fault key (display error)
-        Ok result => Ok result
-      let index = !state.nextFunction
-      let _ = state.nextFunction := index + 1
-      let _ =
-        state.functions :=
+  else match groups[callee.group]
+    None => fault key "method slot names an imported implementation group"
+    Some info =>
+      slotFrame state key iface supers requirements slots slot callee info
+
+slotFrame : EmitState ->
+  String ->
+  String ->
+  Int ->
+  Int ->
+  Int ->
+  MethodSlot ->
+  SlotCallee ->
+  ImplFrame ->
+  Result EmitFault Int
+slotFrame state key iface supers requirements slots slot callee info =
+  let cells = if callee.inherited then 1 else info.leading - slot.contextDicts
+  let values = info.arity - slot.contextDicts - cells
+  if entryKey info.entry /= key
+    || entryIface info.entry /= iface
+    || entryMethod info.entry /= slot.method
+    || inherited info.entry /= callee.inherited then
+    fault key "method slot disagrees with implementation identity"
+  else if cells < 0
+    || values < 0
+    || slot.contextDicts > info.leading
+    || callee.inherited && info.leading < slot.contextDicts + 1
+    || not callee.inherited && cells > requirements then
+    fault key "method implementation has an incompatible dictionary prefix"
+  else do
+    if callee.inherited then
+      receiver state info slot.contextDicts supers slots
+    else if M.has (key, slot.method) !state.staticMethods then
+      fault key "duplicate static method implementation"
+    else
+      Ok
+        (state.staticMethods :=
           M.set
-            index
-            (FunctionCode
-              ("<slot:" ++ encodePair key slot.method ++ ">")
-              arity
-              arity
-              0
-              assembled.code)
-            !state.functions
-      Ok (reference state (BytecodeFunction index))
+            (key, slot.method)
+            (StaticMethod
+              iface
+              slot.valueArity
+              info.target
+              slot.contextDicts
+              cells)
+            !state.staticMethods)
+    let arity = 1 + slot.contextDicts + values
+    let cellLoads =
+      if callee.inherited then
+        loads 0 1
+      else
+        flatMap
+          (index => [Emit 1 [Immediate 0], Emit 16 [Immediate index]])
+          [supers + slots..supers + slots + cells]
+    let code =
+      loads 1 slot.contextDicts
+        ++ cellLoads
+        ++ loads (1 + slot.contextDicts) values
+        ++ [Emit 33 [Immediate info.target, Immediate info.arity]]
+    assembled <- match assemble code []
+      Err error => fault key (display error)
+      Ok result => Ok result
+    let index = !state.nextFunction
+    let _ = state.nextFunction := index + 1
+    let _ =
+      state.functions :=
+        M.set
+          index
+          (FunctionCode
+            ("<slot:" ++ encodePair key slot.method ++ ">")
+            arity
+            arity
+            0
+            assembled.code)
+          !state.functions
+    Ok (reference state (BytecodeFunction index))
 
 reserveSlots : EmitState ->
   String ->
@@ -193,7 +241,7 @@ reserveSlots state iface supers slots = go 0 slots
         go (index + 1) rest
 
 fillSlots : EmitState ->
-  Array ImplFrame ->
+  Array (Option ImplFrame) ->
   String ->
   String ->
   Int ->
@@ -224,13 +272,16 @@ fillSlots state groups key iface supers requirements slots fills = start ()
       go rest (index :: acc)
     go _ _ = fault key "method slot does not have one implementation"
 
+-- An imported instance becomes a dictionary reference: the linker supplies the
+-- native slot words, so no slot wrapper or template is built here.
 export
 reserveDictionaryTables : EmitState ->
+  OrdMap Unit ->
   DeclFacts ->
   EmitPlan ->
-  Array ImplFrame ->
+  Array (Option ImplFrame) ->
   Result EmitFault Unit
-reserveDictionaryTables state facts plan groups = start ()
+reserveDictionaryTables state imported facts plan groups = start ()
   where
     start () = do
       slots (M.entries plan.methodTables.slots)
@@ -253,23 +304,34 @@ reserveDictionaryTables state facts plan groups = start ()
       let supers = count superCounts iface
       let requirements = count requireCounts key
       let methods = optionOr [] (M.get iface plan.methodTables.slots)
-      filled <- fillSlots
-        state
-        groups
-        key
-        iface
-        supers
-        requirements
-        methods
-        table.fills
-      let index =
-        reference
+      index <- if omHasKey key imported then
+        Ok
+          (reference
+            state
+            (DictionaryReference
+              iface
+              key
+              supers
+              requirements
+              (length methods)))
+      else do
+        filled <- fillSlots
           state
-          (DictionaryTemplate iface key filled supers requirements)
+          groups
+          key
+          iface
+          supers
+          requirements
+          methods
+          table.fills
+        Ok
+          (reference
+            state
+            (DictionaryTemplate iface key filled supers requirements))
       let _ =
         state.dictionaries :=
           M.set
             key
-            (DictionaryLayout index supers requirements)
+            (DictionaryLayout index supers requirements (omHasKey key imported))
             !state.dictionaries
       instances rest

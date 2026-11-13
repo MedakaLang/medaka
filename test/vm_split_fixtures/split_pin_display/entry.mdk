@@ -1,0 +1,17 @@
+data Cat = Cat Int
+data Rock = Rock String
+
+impl Display Cat where
+  display (Cat n) = "cat#\{n}"
+
+impl Display Rock where
+  display (Rock s) = "rock:" ++ s
+
+main =
+  println (Cat 1)
+  println (Rock "gray")
+  println [Cat 1, Cat 2]
+  println (Some (Rock "a"))
+  println [Rock "x", Rock "y"]
+  let line = display (Cat 3) ++ "/" ++ display (Rock "b")
+  println line

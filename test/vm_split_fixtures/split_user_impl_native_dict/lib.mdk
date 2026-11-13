@@ -1,0 +1,21 @@
+-- The native half: an interface with a super and a default method, and a
+-- function that takes its dictionary. Every impl of it lives in the entry.
+export interface Named a where
+  nameOf : a -> String
+
+export interface Show2 a requires Named a where
+  render : a -> String
+  tag : a -> String
+  tag x = "<\{nameOf x}>"
+
+export
+describe : Show2 a => a -> String
+describe x = "\{render x}\{tag x}"
+
+-- An interface with exactly one impl in the whole program.
+export interface Tick a where
+  tick : a -> Int
+
+export
+ticks : Tick a => a -> Int
+ticks x = tick x + tick x * 10

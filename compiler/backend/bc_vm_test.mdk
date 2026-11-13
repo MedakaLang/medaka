@@ -6,6 +6,8 @@ import backend.llvm_emit.{
 }
 import backend.llvm_vm_bridge.{planVmBridges}
 import ir.core_ir.{CProgram}
+import backend.package_plan.{PackagePlan, planPackage, importedInstanceKeys}
+import backend.bc_emit_impls.{instanceFrames, libraryImplFrames}
 import backend.llvm_symbol_names as LN
 import backend.bc_object.{
   BytecodeObject, FunctionCode, Reference(..), encodeObject
@@ -32,6 +34,7 @@ import test.{
 import test_process.{medakaRoot, boundedVerb, buildWithGc, withScratchDir}
 import bytes as B
 import string.{words, toInt, join, contains, replace}
+import list.{drop}
 
 runtimeTypeDecl : Decl -> Bool
 runtimeTypeDecl (DData { dataName = name }) =
@@ -81,7 +84,7 @@ compileObjectWithNatives nativeNames source = do
     if isEmpty nativeNames then
       emitObject
     else
-      emitProgramObjectWithNatives nativeNames
+      emitProgramObjectWithNatives nativeNames []
   match (emit
     RawUnchecked
     "sample"
@@ -1636,6 +1639,7 @@ test "compiler generated VM bridges transfer on a bounded C stack" = withScratch
         display
         (emitProgramObjectWithNatives
           names
+          []
           RawUnchecked
           "sample"
           cp
@@ -1782,6 +1786,24 @@ staticCellRegistry opt dir =
 test "static cell descriptors bound reads and preserve mutable heap provenance" = withScratchDir
   (dir => expectAll (map (opt => staticCellRegistry opt dir) ["-O0", "-O2"]))
 
+dictionaryBoundary : String -> String -> <Exec, IO> Expectation
+dictionaryBoundary opt dir =
+  match (buildProbeSources
+    dir
+    opt
+    (medakaRoot () ++ "/test/vm/dictionary_boundary_test.c")
+    [])
+    Err message => fail message
+    Ok () =>
+      expectEqual
+        (Ok (0, "dictionary boundary passed\n", ""))
+        (boundedVerb (dir ++ "/probe") [])
+
+test "the VM reads native dictionaries and refuses words that are not dictionaries at O0" =
+  withScratchDir (dictionaryBoundary "-O0")
+test "the VM reads native dictionaries and refuses words that are not dictionaries at O2" =
+  withScratchDir (dictionaryBoundary "-O2")
+
 exportTableLibrary : String
 exportTableLibrary =
   """
@@ -1795,6 +1817,12 @@ export scale : Int -> Int -> Int
 scale k n = k * n
 export applyTwice : (Int -> Int) -> Int -> Int
 applyTwice f n = f (f n)
+interface Triple a where
+  triple : a -> Int
+  tripleTwice : a -> Int
+  tripleTwice x = triple x + triple x
+impl Triple Int where
+  triple n = n * 3
 """
 
 exportTableUser : String
@@ -1804,6 +1832,28 @@ import lib.{addBase, scale, applyTwice}
 main = addBase 2 + scale 6 7 + applyTwice (x => x + 1) 40
 """
 
+-- Emits `cp`'s native half, the module `lib` as the library, to `dir`/native.ll
+-- and builds the C probe `driver` against it at `opt`.
+buildNativeHalf : String ->
+  String ->
+  String ->
+  CProgram ->
+  <Exec, IO, FileRead, FileWrite> Result String Unit
+buildNativeHalf opt dir driver cp = do
+  let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
+  text <- emitProgramForVmExports
+    ["lib"]
+    input
+    (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
+    cp
+  _ <- writeFile
+    (dir ++ "/native.ll")
+    (replace "@mdk_program_main(" "@unused_program_main(" text)
+  buildProbeSources dir opt "\{medakaRoot ()}/test/vm/\{driver}" [
+    "-Wno-override-module",
+    dir ++ "/native.ll",
+  ]
+
 exportTableAt : String -> String -> <Exec, IO, FileRead, FileWrite> Expectation
 exportTableAt opt dir =
   let names = map (mangledName "lib") ["addBase", "scale", "applyTwice", "base"]
@@ -1812,29 +1862,17 @@ exportTableAt opt dir =
       ("lib", exportTableLibrary),
       ("sample", exportTableUser),
     ]
-    let input = makeEmitInput RawUnchecked PreludeFreeRuntime [] 0 [] [] ""
-    text <- emitProgramForVmExports
-      ["lib"]
-      input
-      (buildEmitPlan LlvmBackend PreludeFreeRuntime cp)
-      cp
     object <- mapErr
       display
       (emitProgramObjectWithNatives
         names
+        []
         RawUnchecked
         "sample"
         cp
         (buildEmitPlan VmBackend PreludeFreeRuntime cp))
     entry <- writeProbeObject dir object
-    _ <- writeFile
-      (dir ++ "/native.ll")
-      (replace "@mdk_program_main(" "@unused_program_main(" text)
-    _ <- buildProbeSources dir opt (medakaRoot ()
-      ++ "/test/vm/native_export_table_test.c") [
-      "-Wno-override-module",
-      dir ++ "/native.ll",
-    ]
+    _ <- buildNativeHalf opt dir "native_export_table_test.c" cp
     Ok entry
   match prepared
     Err message => fail message
@@ -1857,6 +1895,7 @@ test "a bytecode half imports a library global value and defines no copy of it" 
       display
       (emitProgramObjectWithNatives
         names
+        []
         RawUnchecked
         "sample"
         cp
@@ -1881,3 +1920,174 @@ test "a bytecode half calls compiled library functions through the emitted expor
   withScratchDir (exportTableAt "-O0")
 test "a bytecode half calls compiled library functions through the emitted export table at O2" =
   withScratchDir (exportTableAt "-O2")
+
+-- A library instance with a super (`Pt2 Int` requires `Pt Int`), one with
+-- `requires` (`Pt (Box a)`) and an inherited default (`ptTwice`).
+importLibrary : String
+importLibrary =
+  """
+export interface Pt a where
+  pt : a -> Int
+  ptTwice : a -> Int
+  ptTwice x = pt x + pt x
+export interface Pt2 a requires Pt a where
+  pt2 : a -> Int
+public export data Box a = Box a
+impl Pt Int where
+  pt n = n
+impl Pt (Box a) requires Pt a where
+  pt (Box x) = pt x + 100
+impl Pt2 Int where
+  pt2 n = pt n * 2
+export usePt : Int -> Int
+usePt n = pt n + ptTwice n
+"""
+
+-- A user instance whose `requires` is the imported library dictionary, and
+-- calls of the library's own instances, static and through a default.
+importUser : String
+importUser =
+  """
+import lib.{Pt(..), Pt2(..), Box(..), pt, ptTwice, pt2, usePt}
+data Wrap a = Wrap a
+impl Pt (Wrap a) requires Pt a where
+  pt (Wrap x) = pt x + 1000
+main = pt (Wrap 3) + ptTwice (Wrap 4) + usePt 5 + pt (Box 7) + ptTwice (Box 1) + pt2 9
+"""
+
+importExpected : Int
+importExpected = 3353
+
+-- The import program and its package plan.
+importPlan : Unit -> <IO, FileRead> Result String (CProgram, PackagePlan)
+importPlan () = do
+  cp <- compileCheckedModules [
+    ("lib", importLibrary),
+    ("sample", importUser),
+  ]
+  package <- mapErr
+    (join "; ")
+    (planPackage (buildEmitPlan LlvmBackend PreludeFreeRuntime cp) cp)
+  Ok (cp, package)
+
+-- The object of the import program with `keys` imported, or the reason it did
+-- not emit.
+importObject : (List String -> List String) ->
+  <IO, FileRead> Result String (CProgram, List String, BytecodeObject)
+importObject chooseKeys = do
+  (cp, package) <- importPlan ()
+  keys <- importedInstanceKeys ["lib"] package cp
+  object <- mapErr
+    display
+    (emitProgramObjectWithNatives
+      [mangledName "lib" "usePt"]
+      (chooseKeys keys)
+      RawUnchecked
+      "sample"
+      cp
+      (buildEmitPlan VmBackend PreludeFreeRuntime cp))
+  Ok (cp, keys, object)
+
+test "library instances are imported by reference and leave no impl or slot frame in the object" =
+  match (importObject (keys => keys), importObject (_ => []))
+    (Ok (cp, keys, imported), Ok (_, _, copied)) => expectAll [
+      expectEqual 3 (length keys),
+      expectEqual 0 (libraryImplFrames ["lib"] cp imported),
+      expectTrue (all (key => not (isEmpty (instanceFrames key copied))) keys),
+      expectEqual
+        3
+        (count
+          (ref => match ref
+            DictionaryReference _ _ _ _ _ => True
+            _ => False)
+          imported.references),
+    ]
+    (Err message, _) => fail ("imported: " ++ message)
+    (_, Err message) => fail ("copied: " ++ message)
+
+-- The imported keys when the package plan has lost its first instance row.
+rowlessKeys : Unit -> <IO, FileRead> Result String (List String)
+rowlessKeys () = do
+  (cp, package) <- importPlan ()
+  importedInstanceKeys
+    ["lib"]
+    { package | instances = drop 1 package.instances }
+    cp
+
+test "an impl owned by the library without an instance row is refused, not copied" =
+  match rowlessKeys ()
+    Err message => expectTextContainsAll ["has no native instance row"] message
+    Ok _ => fail "a library impl without a row was accepted"
+
+-- Rewrites the first dictionary reference of the object.
+mapFirstReference : (Reference -> Reference) -> BytecodeObject -> BytecodeObject
+mapFirstReference change object = { object | references = go object.references }
+  where
+    go [] = []
+    go ((ref@(DictionaryReference _ _ _ _ _)) :: rest) = change ref :: rest
+    go (ref :: rest) = ref :: go rest
+
+-- The object with its first dictionary reference's key and slot count rewritten.
+reshapeFirstReference : (String -> String) ->
+  (Int -> Int) ->
+  BytecodeObject ->
+  BytecodeObject
+reshapeFirstReference changeKey changeSlots = mapFirstReference
+  (ref => match ref
+    DictionaryReference iface key supers requirements slots =>
+      DictionaryReference
+        iface
+        (changeKey key)
+        supers
+        requirements
+        (changeSlots slots)
+    other => other)
+
+writeObjectBytes : String ->
+  BytecodeObject ->
+  <IO, FileWrite> Result String Unit
+writeObjectBytes path object = do
+  bytes <- mapErr display (encodeObject object)
+  writeFileBytes path (B.toArray bytes)
+
+firstReferenceKey : BytecodeObject -> String
+firstReferenceKey object = go object.references
+  where
+    go [] = ""
+    go ((DictionaryReference _ key _ _ _) :: _) = key
+    go (_ :: rest) = go rest
+
+instanceImportAt : String ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+instanceImportAt opt dir =
+  let prepared = do
+    (cp, _, object) <- importObject (keys => keys)
+    let known = firstReferenceKey object
+    let unknown = known ++ "!"
+    let broken = reshapeFirstReference identity (+ 1) object
+    let stray = reshapeFirstReference (++ "!") identity object
+    entry <- writeProbeObject dir object
+    _ <- writeObjectBytes (dir ++ "/unknown.bco") stray
+    _ <- writeObjectBytes (dir ++ "/mismatch.bco") broken
+    _ <- buildNativeHalf opt dir "instance_import_test.c" cp
+    Ok (entry, unknown, known)
+  match prepared
+    Err message => fail message
+    Ok (entry, unknown, known) =>
+      expectEqual
+        (Ok (0, "instance import passed\n", ""))
+        (boundedVerb (dir ++ "/probe") [
+          dir ++ "/sample.bco",
+          display entry,
+          dir ++ "/unknown.bco",
+          dir ++ "/mismatch.bco",
+          unknown,
+          known,
+          display importExpected,
+        ])
+
+test "a bytecode half builds library instances from the export table and refuses unknown or miscounted ones at O0" =
+  withScratchDir (instanceImportAt "-O0")
+test "a bytecode half builds library instances from the export table and refuses unknown or miscounted ones at O2" =
+  withScratchDir (instanceImportAt "-O2")

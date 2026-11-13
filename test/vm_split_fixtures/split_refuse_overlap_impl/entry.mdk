@@ -1,0 +1,11 @@
+import lib.{Pretty, pretty, prettyInts}
+
+offset : Int
+offset = fold (a b => a + b) 0 [10, 30]
+
+impl Pretty (List Int) where
+  pretty xs = "user-ints+" ++ display (offset + 0)
+
+main =
+  println (prettyInts ())
+  println (pretty [3])

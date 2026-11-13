@@ -86,8 +86,8 @@ static void *create(void *arg) {
     if (mdk_vm_run(p, 0, (mdk_vm_limits){100, 32, 1000}, t->result, &fault)) {
       mdk_vm_word *tuple = (void *)(uintptr_t)t->result->value;
       mdk_vm_word dict = tuple[1], method = 0, child = 0;
-      if (mdk_vm_dictionary_field(dict, 1, 1, &method) &&
-          mdk_vm_dictionary_field(dict, 0, 0, &child)) {
+      if (mdk_vm_dictionary_field(NULL, dict, 1, 1, &method) &&
+          mdk_vm_dictionary_field(NULL, dict, 0, 0, &child)) {
         t->weak[0] = GC_base((void *)(uintptr_t)dict);
         t->weak[1] = p;
         t->weak[2] = (void *)(uintptr_t)method;
@@ -111,16 +111,16 @@ static void *verify(void *arg) {
   size_t array_length;
   mdk_vm_result result = {0}; mdk_vm_fault fault;
   t->ok = t->weak[0] && t->weak[1] && t->weak[2] && t->weak[3] &&
-      tuple[0] == MDK_TUPLE_TAG && mdk_vm_dictionary(dict) &&
-      !mdk_vm_dictionary(t->result->value) && !mdk_vm_array(dict, &array_length) &&
+      tuple[0] == MDK_TUPLE_TAG && mdk_vm_dictionary(NULL, dict) &&
+      !mdk_vm_dictionary(NULL, t->result->value) && !mdk_vm_array(dict, &array_length) &&
       ((mdk_vm_word *)(uintptr_t)dict)[0] == 177806 && /* djb2 of U+00E9 */
-      mdk_vm_dictionary_field(dict, 0, 0, &super) &&
-      mdk_vm_dictionary_field(dict, 2, 0, &required) && super == required &&
-      mdk_vm_dictionary_field(dict, 1, 1, &method) &&
-      !mdk_vm_dictionary_field(dict, 1, 0, &method) &&
-      !mdk_vm_dictionary_field(dict, 0, 1, &method) &&
-      !mdk_vm_dictionary_field(dict, 3, 0, &method) &&
-      mdk_vm_dictionary_field(dict, 1, 1, &method) &&
+      mdk_vm_dictionary_field(NULL, dict, 0, 0, &super) &&
+      mdk_vm_dictionary_field(NULL, dict, 2, 0, &required) && super == required &&
+      mdk_vm_dictionary_field(NULL, dict, 1, 1, &method) &&
+      !mdk_vm_dictionary_field(NULL, dict, 1, 0, &method) &&
+      !mdk_vm_dictionary_field(NULL, dict, 0, 1, &method) &&
+      !mdk_vm_dictionary_field(NULL, dict, 3, 0, &method) &&
+      mdk_vm_dictionary_field(NULL, dict, 1, 1, &method) &&
       mdk_vm_apply(method, &dict, 1, (mdk_vm_limits){100, 32, 1000}, &result, &fault) && result.value == 85;
   mdk_vm_result_destroy(&result);
   for (uint32_t index = 2; t->ok && index <= 4; ++index) {

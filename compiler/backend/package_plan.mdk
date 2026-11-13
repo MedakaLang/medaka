@@ -1,11 +1,17 @@
-import backend.emit_plan.{EmitPlan}
+import backend.emit_plan.{EmitPlan, InstanceTable(..)}
 import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules, validateGlobalInit}
 import backend.impl_groups.{ImplClauseGroup, validateImplGroups}
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
-import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts}
+import frontend.ast.{Route(..)}
+import ir.core_ir.{
+  CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts,
+  MethodEvidence(..), implOwner, entryKey, entryMethod, entryParts, originModule
+}
+import ir.core_walk.{foldExpr}
 import types.symbol_origins.{SymbolOrigin(..)}
-import support.ordmap.{omLookup}
+import support.ordmap.{omLookup, omHasKey, omFromNames, omKeys, omEmpty}
+import list.{lookup, nub}
 import map as M
 
 -- Export kinds distinguish callable code from storage; neither is an absent export.
@@ -22,12 +28,25 @@ public export data PackageBinding = PackageBinding {
   kind : PackageBindingKind,
 } deriving (Eq, Debug)
 
+-- One dictionary instance: the module that owns its impl, its instance key,
+-- its interface, and the field counts of its dictionary
+-- `[hash | supers | slots | requires]`.
+public export data PackageInstance = PackageInstance {
+  owner : String,
+  key : String,
+  iface : String,
+  supers : Int,
+  requirements : Int,
+  slots : Int,
+} deriving (Eq, Debug)
+
 -- Method pairs reference EmitPlan.implGroups; initializer names reference
 -- EmitPlan.globalInit. Identity assignments remain owned by EmitPlan.identity.
 public export data PackagePlan = PackagePlan {
   bindings : List PackageBinding,
   methods : List (String, String),
   initializers : List String,
+  instances : List PackageInstance,
 } deriving (Eq, Debug)
 
 -- This inventories source declarations in the supplied Core graph, including
@@ -61,7 +80,28 @@ planPackage emission program =
       methods = methods,
       initializers =
         map (row => row.module) (initialisedModules emission.globalInit),
+      instances = instanceRows emission facts,
     }
+
+-- One row per instance of `EmitPlan.methodTables` whose impl has a recorded
+-- owner, in key order. An instance with no owner (untyped Core) has no row.
+instanceRows : EmitPlan -> DeclFacts -> List PackageInstance
+instanceRows emission facts =
+  flatMap
+    ((key, table) => match implOwner facts key
+      None => []
+      Some owner => [
+        PackageInstance {
+          owner = owner,
+          key = key,
+          iface = (table : InstanceTable).iface,
+          supers = optionOr 0 (lookup table.iface facts.factSupers),
+          requirements = optionOr 0 (lookup key facts.factRequires),
+          slots =
+            length (optionOr [] (M.get table.iface emission.methodTables.slots)),
+        },
+      ])
+    (M.entries emission.methodTables.instances)
 
 targetDefects : EmitPlan -> List String
 targetDefects emission = match emission.target
@@ -130,7 +170,90 @@ bindingKind name ((CClause parameters _) :: rest) =
 export
 exportRowsFor : List String -> PackagePlan -> List PackageBinding
 exportRowsFor libs plan =
-  filter ((row : PackageBinding) => elem row.owner libs) plan.bindings
+  let owners = omFromNames libs omEmpty
+  filter ((row : PackageBinding) => omHasKey row.owner owners) plan.bindings
+
+-- The instance rows a native half exports for the library modules `libs`.
+export
+instanceRowsFor : List String -> PackagePlan -> List PackageInstance
+instanceRowsFor libs plan =
+  let owners = omFromNames libs omEmpty
+  filter ((row : PackageInstance) => omHasKey row.owner owners) plan.instances
+
+-- The instance keys a bytecode half imports from the native half `libs`: the
+-- instances a library module owns, each with a row. A library-owned impl with
+-- no row has no native dictionary to link, so it is an error, not a copy.
+export
+importedInstanceKeys : List String ->
+  PackagePlan ->
+  CProgram ->
+  Result String (List String)
+importedInstanceKeys libs plan (CProgram _ _ _ impls _ facts) =
+  let imported =
+    map (row => (row : PackageInstance).key) (instanceRowsFor libs plan)
+  let owners = omFromNames libs omEmpty
+  let importedSet = omFromNames imported omEmpty
+  let missing =
+    filter
+      (key => match implOwner facts key
+        Some owner => omHasKey owner owners && not (omHasKey key importedSet)
+        None => False)
+      (omKeys (omFromNames (map entryKey impls) omEmpty))
+  match missing
+    [] => Ok imported
+    key :: _ => Err "library instance \{key} has no native instance row"
+
+-- The library items of the native half `libs` that name an impl key owned by
+-- no library module (a user module, or no module at all): each hit is the item
+-- (a bind's Core name, or `impl <key> <method>` for a method body of a
+-- library-owned impl) and the user-owned key. The native half carries its own
+-- copy of such an impl and runs it without the user module's globals, so the
+-- split must refuse rather than run. Syntactic over the bodies in `libs`: an
+-- unused library function that names one is a hit as well. Evidence routes
+-- (`RKey`, at any depth of a `CMethod` or `CDict`) are the only Core nodes
+-- that name an impl key.
+export
+libraryUserImplRefs : List String -> CProgram -> List (String, String)
+libraryUserImplRefs libs (CProgram binds _ _ impls _ facts) =
+  let userOwned =
+    key => match implOwner facts key
+      Some owner => not (elem owner libs)
+      None => True
+  let hits =
+    item body =>
+      map
+        (key => (item, key))
+        (nub (filter userOwned (foldExpr (acc e => acc ++ nodeKeys e) [] body)))
+  flatMap
+      ((CBind name clauses _ _) =>
+        if elem (originModule facts name) libs then
+          flatMap ((CClause _ body) => hits name body) clauses
+        else
+          [])
+      binds
+    ++ flatMap
+      (entry => match implOwner facts (entryKey entry)
+        Some owner =>
+          if elem owner libs then
+            hits
+              "impl \{entryKey entry} \{entryMethod entry}"
+              (snd (entryParts entry))
+          else
+            []
+        None => [])
+      impls
+
+-- The impl keys the node itself names; foldExpr visits the children.
+nodeKeys : CExpr -> List String
+nodeKeys (CMethod _ ev) =
+  flatMap routeKeys (ev.meDispatch :: ev.mePrereqs ++ ev.meContext)
+nodeKeys (CDict _ routes) = flatMap routeKeys routes
+nodeKeys _ = []
+
+routeKeys : Route -> List String
+routeKeys (RKey key reqs sups) = key :: flatMap routeKeys (reqs ++ sups)
+routeKeys (RProj r _) = routeKeys r
+routeKeys _ = []
 
 export
 validatePackagePlan : EmitPlan -> CProgram -> PackagePlan -> List String
@@ -150,3 +273,7 @@ validatePackagePlan emission program candidate =
           []
         else
           ["package: initializer order disagrees with the global plan"])
+        ++ (if candidate.instances == expected.instances then
+          []
+        else
+          ["package: instance exports disagree with method tables"])

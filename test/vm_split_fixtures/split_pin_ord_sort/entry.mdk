@@ -1,0 +1,32 @@
+import list.{sort, sortBy}
+
+data Up = Up Int
+data Down = Down Int
+
+impl Eq Up where
+  eq (Up a) (Up b) = a == b
+
+impl Ord Up where
+  compare (Up a) (Up b) = compare a b
+
+impl Eq Down where
+  eq (Down a) (Down b) = a == b
+
+impl Ord Down where
+  compare (Down a) (Down b) = compare b a
+
+upInts : List Up -> List Int
+upInts xs = map (x => match x
+  Up n => n) xs
+
+downInts : List Down -> List Int
+downInts xs = map (x => match x
+  Down n => n) xs
+
+main =
+  println (upInts (sort [Up 3, Up 1, Up 2]))
+  println (downInts (sort [Down 1, Down 3, Down 2]))
+  println (upInts (sortBy (a b => compare b a) [Up 3, Up 1, Up 2]))
+  println (downInts (sortBy (a b => compare b a) [Down 1, Down 3, Down 2]))
+  println (map upInts (maximum [Up 5, Up 2, Up 9] |> map (x => [x])))
+  println (map downInts (maximum [Down 5, Down 2, Down 9] |> map (x => [x])))

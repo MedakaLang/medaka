@@ -1,0 +1,44 @@
+import string.{join, lines, startsWith, trim, fromChar}
+import regex as R
+import set as S
+
+pyStr : String -> String
+pyStr s = "'" ++ s ++ "'"
+
+pyList : List String -> String
+pyList xs = "[" ++ join ", " (map pyStr xs) ++ "]"
+
+matchTexts : R.Regex -> String -> List String
+matchTexts re doc = map (m => (m : R.Match).text) (R.findAll re doc)
+
+-- group 1 of every match
+group1 : R.Regex -> String -> List String
+group1 re doc = filterMap (m => match (m : R.Match).groups
+  Some g :: _ => Some g.text
+  _ => None) (R.findAll re doc)
+
+main =
+  let a = args ()
+  match a
+    [root, codes] =>
+      let doc = resultOrPanic "read doc" (readFile (root ++ "/compiler/DIAGNOSTIC-CODES-DESIGN.md"))
+      let tickRe = R.mustCompile "`([A-Z]+-[A-Z0-9-]+)`"
+      let anyRe = R.mustCompile "\\b([LPRTWE]-[A-Z][A-Z0-9-]*[A-Z0-9])\\b"
+      let tick = S.fromList (group1 tickRe doc)
+      let anyw = S.fromList (group1 anyRe doc)
+      let prod = S.fromList (filter (l => l /= "") (map trim (lines (resultOrPanic "read codes" (readFile codes)))))
+      println ("doc backticked codes " ++ display (S.size tick) ++ " doc any-mention " ++ display (S.size anyw) ++ " prod " ++ display (S.size prod))
+      println ("prod not backticked in doc: " ++ pyList (toList (S.difference prod tick)))
+      println ("prod not mentioned at all in doc: " ++ pyList (toList (S.difference prod anyw)))
+      println ("doc backticked not in prod code: " ++ pyList (toList (S.difference tick prod)))
+      each (p =>
+        let np = count (c => startsWith (p ++ "-") c) (toList prod)
+        let nd = count (c => startsWith (p ++ "-") c) (toList tick)
+        println (p ++ " prod " ++ display np ++ " doc " ++ display nd)) ["L", "P", "R", "T", "W", "E"]
+      let rowRe = R.mustCompile "`[LPRTWE]-[A-Z0-9-]+`"
+      let rows = filter (l => startsWith "|" l && R.isMatch rowRe l) (lines doc)
+      println ("table rows with a code " ++ display (length rows))
+      let tabcodes = S.fromList (flatMap (group1 (R.mustCompile "`([LPRTWE]-[A-Z0-9-]+)`")) rows)
+      println ("codes in table rows " ++ display (S.size tabcodes))
+      println ("prod not in any table row: " ++ pyList (toList (S.difference prod tabcodes)))
+    _ => println "usage: root codes"

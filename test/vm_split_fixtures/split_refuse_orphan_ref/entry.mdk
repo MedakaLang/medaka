@@ -1,0 +1,15 @@
+import lib.{Pretty, pretty, prettySome}
+
+hits : Ref Int
+hits = Ref 100
+
+impl Pretty (Option a) requires Pretty a where
+  pretty None = "none"
+  pretty (Some x) =
+    hits := hits.value + 1
+    "some(" ++ pretty x ++ ")#\{hits.value}"
+
+main =
+  println (prettySome 3)
+  println (prettySome 4)
+  println "hits \{hits.value}"

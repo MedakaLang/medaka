@@ -568,6 +568,7 @@ test "closed program emission accepts foreign definitions while module emission 
             ("main", ModuleOrigin "sample" "main"),
           ])
           empty
+          empty
       CProgram binds ctors owners impls contexts { facts |
         factSymbolOrigins = Some origins,
       }

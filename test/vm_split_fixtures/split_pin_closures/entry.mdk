@@ -1,0 +1,35 @@
+import list.{zipWith}
+import array as A
+import map as M
+
+add3 : Int -> Int -> Int -> Int
+add3 a b c = a * 100 + b * 10 + c
+
+sub2 : Int -> Int -> Int
+sub2 a b = a - b
+
+wide : Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int -> Int
+wide a b c d e f g h i j k l = a + b * 2 + c * 3 + d * 4 + e * 5 + f * 6 + g * 7 + h * 8 + i * 9 + j * 10 + k * 11 + l * 12
+
+main =
+  let k = 10
+  println (map (x => x * 2) [1, 2, 3])
+  println (map (x => x + k) [1, 2, 3])
+  println (fold (acc x => acc + x * k) 0 [1, 2, 3])
+  println (toList (A.sortBy (a b => compare b a) (A.fromList [3, 1, 2])))
+  println (toList (A.sortBy (a b => compare (a + k) (b + k)) (A.fromList [3, 1, 2])))
+  let m = M.fromList [(1, 2), (3, 4)]
+  println (M.foldlWithKey (acc key v => acc + key * v + k) 0 m)
+  println (M.foldrWithKey (key v acc => acc * 2 + key + v) 0 m)
+  -- a closure made by native `>>`, called by the VM
+  let g = (x => x + 1) >> (x => x * k)
+  println (g 4)
+  -- VM functions partially applied by native `flip`, called by native `map`
+  println (map (flip sub2 1) [10, 20])
+  println (zipWith sub2 [10, 20] [1, 2])
+  -- PAPs made in the VM, completed by native code
+  println (map (add3 1 2) [3, 4])
+  println (map (add3 1) [5, 6] |> map (f => f 9))
+  -- arity 12 VM function, completed in two steps by native `map`
+  println (map (wide 1 2 3 4 5 6 7 8 9 10 11) [0, 1])
+  println (wide 1 2 3 4 5 6 7 8 9 10 11 12)
