@@ -1,5 +1,8 @@
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
-import frontend.ast.{Addr(..), BinderId(..), Lit(..), Pat(..), noDeclLoc}
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue}
+import string.{contains}
+import frontend.ast.{
+  Addr(..), BinderId(..), Lit(..), Pat(..), noBinderId, noDeclLoc
+}
 import types.runtime_types.{
   BinderRow(..),
   BinderTypeTable,
@@ -8,12 +11,15 @@ import types.runtime_types.{
   emptyBinderTypes,
 }
 import ir.constructor_facts.{planConstructors}
-import ir.core_ir.{CExpr(..), CProgram(..), mkApp, noDeclFacts}
+import ir.core_ir.{
+  CArm(..), CExpr(..), CProgram(..), CTree(..), mkApp, noDeclFacts
+}
 import ir.core_ir_lower.{noInlineFnNames}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{
   Callee(..),
   coreOtherwise,
+  coreSize,
   fallsThrough,
   inlineSmallCalls,
   readsFallthrough,
@@ -27,6 +33,7 @@ import ir.core_opt_unfold.{
   renameCapturingLocals,
 }
 import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import support.ordmap.{omEmpty}
 -- Sibling test module for `compiler/ir/core_opt_inline.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` typechecks a source program, lowers it with the interpreter-safe
@@ -298,6 +305,7 @@ shiftWith body = Callee {
   ceSigned = None,
   ceBranches = True,
   ceFallsThrough = readsFallthrough body,
+  ceEntry = False,
 }
 
 intRows : Option BinderTypeTable
@@ -325,7 +333,10 @@ amountThree = [CVar "y" AGlobal, CLit (LInt 3)]
 
 intFacts : SimplifyFacts
 intFacts =
-  SimplifyFacts intRows (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
+  SimplifyFacts
+    intRows
+    (planConstructors (CProgram [] [] [] [] [] noDeclFacts))
+    omEmpty
 
 test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectEqual
@@ -334,10 +345,11 @@ test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
   expectTrue
     (settledByLiterals
       intFacts
+      omEmpty
       (shiftWith (skipOtherwise shiftBody))
       amountThree),
   expectFalse
-    (settledByLiterals intFacts (shiftWith (skipOtherwise shiftBody)) [
+    (settledByLiterals intFacts omEmpty (shiftWith (skipOtherwise shiftBody)) [
       CVar "y" AGlobal,
       CVar "j" AGlobal,
     ]),
@@ -346,9 +358,13 @@ test "an otherwise arm is decided, so a literal settles the guard" = expectAll [
 -- Without the otherwise arm decided, the settled body still reaches the
 -- sentinel, which at a call site would resume the caller's next clause.
 test "a body that can still fall through is not inlined" = expectAll [
-  expectTrue (fallsThrough intFacts (shiftWith shiftBody) amountThree),
+  expectTrue (fallsThrough intFacts omEmpty (shiftWith shiftBody) amountThree),
   expectFalse
-    (fallsThrough intFacts (shiftWith (skipOtherwise shiftBody)) amountThree),
+    (fallsThrough
+      intFacts
+      omEmpty
+      (shiftWith (skipOtherwise shiftBody))
+      amountThree),
 ]
 
 -- `h 3` fails `h`'s only guard; inlined, the sentinel would resume `g`'s second
@@ -519,3 +535,255 @@ useDiv a b = match safeDiv a b
   _ => 0
 main = useDiv 7 2
 """)
+
+-- ── impl entries as callees ─────────────────────────────────────────────────
+
+-- The programs below define `P`, a parser over a position alone, and `Chain`, the
+-- interface whose `thenP` and `pureP` stand in for `defer`'s `deferThen` and
+-- `deferPure`; the prelude of this sibling has no `defer`.  Each case gives the
+-- target binding before and after `inline-small-calls` and `simplify`, with the
+-- interpreter's answer on each side.
+
+chainPreamble : String
+chainPreamble =
+  """
+data PR = POk Int Int | PErr Int
+data P = P (Int -> PR)
+interface Chain a where
+  thenP : a -> (Int -> a) -> a
+  pureP : Int -> a
+runP : P -> Int -> PR
+runP (P f) pos = f pos
+bindPR : P -> (Int -> P) -> Int -> PR
+bindPR pa k pos = match runP pa pos
+  POk a pos1 => runP (k a) pos1
+  PErr p => PErr p
+impl Chain P where
+  thenP pa k = P (pos => bindPR pa k pos)
+  pureP x = P (pos => POk x pos)
+tok : P
+tok = P (pos => POk pos (pos + 1))
+"""
+
+srcKnown : String
+srcKnown =
+  chainPreamble
+    ++ """
+
+two : P
+two = thenP tok (a => thenP tok (b => pureP (a + b)))
+main = match runP two 10
+  POk v _ => v
+  PErr p => 0 - p
+"""
+
+test "a known-instance bind is inlined and the chain becomes one closure" =
+  expectCase
+    "(CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"tok\" AGlobal) (CLam ((PVar \"a\")) (CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"tok\" AGlobal) (CLam ((PVar \"b\")) (CApp (CMethod \"pureP\" \"passcase::Chain\" 1 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\")) CallExact true))) CallExact true))) CallExact false)"
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl5\")) (CBlock (CSLet false (PVar \"pos1$inl6\") (CBinPrim \"+\" (CVar \"pos$inl5\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSLet false (PVar \"pos1$inl2\") (CBinPrim \"+\" (CVar \"pos1$inl6\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSLet false (PVar \"x$inl0\") (CBinPrim \"+\" (CVar \"pos$inl5\" AGlobal) (CVar \"pos1$inl6\" AGlobal) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CVar \"x$inl0\" AGlobal) (CVar \"pos1$inl2\" AGlobal)) CallExact true))))))))) CallExact true)"
+    "21"
+    (passCase inlineThenSimplify "two" srcKnown)
+
+srcDict : String
+srcDict =
+  """
+interface Size a where
+  size : a -> Int
+impl Size Int where
+  size n = n
+data Box a = Box a
+impl Size (Box a) requires Size a where
+  size (Box x) = size x + 1
+f : Int -> Int
+f n = size (Box n)
+main = f 4
+"""
+
+test "an entry that takes a dictionary keeps its call" =
+  expectKept
+    "(CApp (CMethod \"size\" \"passcase::Size\" 1 (RKey \"passcase::Size|(passcase.Box a)|\") ((RKey \"passcase::Size|Int|\")) ()) ((CApp (CVar \"Box\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) CallExact true)"
+    "5"
+    (passCase inlineThenSimplify "f" srcDict)
+
+srcBig : String
+srcBig =
+  """
+interface Big a where
+  big : a -> Int
+impl Big Int where
+  big n = n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n + n
+f : Int -> Int
+f n = big n
+main = f 2
+"""
+
+test "an entry over the node budget keeps its call" =
+  expectKept
+    "(CApp (CMethod \"big\" \"passcase::Big\" 1 (RKey \"passcase::Big|Int|\") () ()) ((CVar \"n\" AGlobal)) CallExact true)"
+    "80"
+    (passCase inlineThenSimplify "f" srcBig)
+
+srcParam : String
+srcParam =
+  """
+data W = W Int
+unW : W -> Int -> Int
+unW (W a) b = a + b
+f : Int -> Int
+f n = unW (W n) 3
+main = f 4
+"""
+
+-- P5 tries impl entries only, so a plain function no other rule pays for keeps
+-- its call even where its constructor parameter is passed a constructor.
+test "a function with a single-constructor parameter is not tried by P5" =
+  expectKept
+    "(CApp (CVar \"unW\" AGlobal) ((CApp (CVar \"W\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) (CLit (LInt 3))) CallExact true)"
+    "7"
+    (passCase inlineThenSimplify "f" srcParam)
+
+srcT5081 : String
+srcT5081 =
+  """
+data T = C | A Int | B Int Int
+toT : Int -> T
+toT n = match n
+  0 => C
+  1 => A 1
+  _ => B n n
+useT : Int -> Int
+useT n = match toT n
+  C => 0
+  A x => x
+  B x y => x + y
+main = useT 5
+"""
+
+test "P4: a callee whose leaves sit under a decision is inlined (#5081)" =
+  expectCase
+    "(CDecision (CApp (CVar \"toT\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) ((arm (PCon \"C\") () (CLit (LInt 0))) (arm (PCon \"A\" (PVar \"x\")) () (CVar \"x\" AGlobal)) (arm (PCon \"B\" (PVar \"x\") (PVar \"y\")) () (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\"))) (CTSwitch ((CTBranch (HCon \"C\" 0) (CTLeaf 0)) (CTBranch (HCon \"A\" 1) (CTLeaf 1)) (CTBranch (HCon \"B\" 2) (CTLeaf 2))) CTFail))"
+    "(CDecision (CVar \"n\" AGlobal) ((arm (PLit (LInt 0)) () (CBlock (CSExpr (CLit (LInt 0))))) (arm (PLit (LInt 1)) () (CBlock (CSExpr (CLit (LInt 1))))) (arm PWild () (CBlock (CSExpr (CBinPrim \"+\" (CVar \"n\" AGlobal) (CVar \"n\" AGlobal) \"Int\"))))) (CTSwitch ((CTBranch (HLit (LInt 0)) (CTLeaf 0)) (CTBranch (HLit (LInt 1)) (CTLeaf 1))) (CTLeaf 2)))"
+    "10"
+    (passCase inlineThenSimplify "useT" srcT5081)
+
+srcRec : String
+srcRec =
+  """
+interface Down a where
+  down : a -> Int
+impl Down Int where
+  down n = if n == 0 then 0 else down (n - 1) + 1
+f : Int -> Int
+f n = down n
+main = f 3
+"""
+
+test "an entry that calls its own method at its own instance keeps its call" =
+  expectKept
+    "(CApp (CMethod \"down\" \"passcase::Down\" 1 (RKey \"passcase::Down|Int|\") () ()) ((CVar \"n\" AGlobal)) CallExact true)"
+    "3"
+    (passCase inlineThenSimplify "f" srcRec)
+
+srcRebind : String
+srcRebind =
+  chainPreamble
+    ++ """
+
+shadowed : Int -> P
+shadowed pos = thenP tok (a => P (q => POk (a + pos) q))
+main = match runP (shadowed 100) 10
+  POk v _ => v
+  PErr p => 0 - p
+"""
+
+test "an argument naming a name the entry body rebinds is not captured" =
+  expectCase
+    "(CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"tok\" AGlobal) (CLam ((PVar \"a\")) (CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"q\")) (CApp (CVar \"POk\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CVar \"pos\" AGlobal) \"Int\") (CVar \"q\" AGlobal)) CallExact true))) CallExact true))) CallExact true)"
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl0\")) (CBlock (CSLet false (PVar \"pos1$inl1\") (CBinPrim \"+\" (CVar \"pos$inl0\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CBinPrim \"+\" (CVar \"pos$inl0\" AGlobal) (CVar \"pos\" AGlobal) \"Int\") (CVar \"pos1$inl1\" AGlobal)) CallExact true))))) CallExact true)"
+    "110"
+    (passCase inlineThenSimplify "shadowed" srcRebind)
+
+srcTen : String
+srcTen =
+  chainPreamble
+    ++ """
+
+ten : P
+ten = thenP tok (a1 => thenP tok (a2 => thenP tok (a3 => thenP tok (a4 => thenP tok (a5 => thenP tok (a6 => thenP tok (a7 => thenP tok (a8 => thenP tok (a9 => thenP tok (a10 => pureP (a1 + a2 + a3 + a4 + a5 + a6 + a7 + a8 + a9 + a10)))))))))))
+main = match runP ten 1
+  POk v _ => v
+  PErr p => 0 - p
+"""
+
+test "a ten-bind chain unfolds to the last bind" =
+  match passCase inlineThenSimplify "ten" srcTen
+    (_, after, outBefore, outAfter) =>
+      chainGone "thenP" "55" after outBefore outAfter
+
+srcEffects : String
+srcEffects =
+  chainPreamble
+    ++ """
+
+mk : Ref Int -> Int -> P
+mk r d =
+  r := !r * 10 + d
+  tok
+f : Int -> Int
+f n =
+  let r = Ref 0
+  let p = thenP (mk r 1) (a => mk r 2)
+  let q = mk r 3
+  let o = runP p 10
+  !r + n
+main = f 0
+"""
+
+test "a bind whose argument has an effect evaluates it once, in order" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"p\") (CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CApp (CVar \"mk\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false) (CLam ((PVar \"a\")) (CApp (CVar \"mk\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact true))) CallExact false)) (CSLet false (PVar \"q\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 3))) CallExact false)) (CSLet false (PVar \"o\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CLit (LInt 10))) CallExact false)) (CSExpr (CBinPrim \"+\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CVar \"n\" AGlobal) \"Int\")))"
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"p\") (CBlock (CSLet false (PVar \"pa$inl0\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSExpr (CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl0\")) (CBlock (CSLet false (PVar \"p$inl1$same\") (CApp (CVar \"runP\" AGlobal) ((CVar \"pa$inl0\" AGlobal) (CVar \"pos$inl0\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$inl1$same\" AGlobal) ((arm (PCon \"POk\" (PVar \"a$inl1\") (PVar \"pos1$inl1\")) () (CApp (CVar \"runP\" AGlobal) ((CApp (CVar \"mk\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact true) (CVar \"pos1$inl1\" AGlobal)) CallExact true)) (arm (PCon \"PErr\" PWild) () (CVar \"p$inl1$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"POk\" 2) (CTLeaf 0)) (CTBranch (HCon \"PErr\" 1) (CTLeaf 1))) CTFail)))))) CallExact true)))) (CSLet false (PVar \"q\") (CApp (CVar \"mk\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 3))) CallExact false)) (CSLet false (PVar \"o\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CLit (LInt 10))) CallExact false)) (CSExpr (CBinPrim \"+\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CVar \"n\" AGlobal) \"Int\")))"
+    "132"
+    (passCase inlineThenSimplify "f" srcEffects)
+
+srcOpaque : String
+srcOpaque =
+  chainPreamble
+    ++ """
+
+wrap : P -> P
+wrap p = thenP p (a => pureP (a + 1))
+main = match runP (wrap tok) 10
+  POk v _ => v
+  PErr p => 0 - p
+"""
+
+test "a bind on a parser the site does not know keeps that parser's run a call" =
+  expectCase
+    "(CApp (CMethod \"thenP\" \"passcase::Chain\" 2 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CVar \"p\" AGlobal) (CLam ((PVar \"a\")) (CApp (CMethod \"pureP\" \"passcase::Chain\" 1 (RKey \"passcase::Chain|passcase.P|\") () ()) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))) CallExact true)"
+    "(CApp (CVar \"P\" AGlobal) ((CLam ((PVar \"pos$inl1\")) (CBlock (CSLet false (PVar \"p$inl2$same\") (CApp (CVar \"runP\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"pos$inl1\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$inl2$same\" AGlobal) ((arm (PCon \"POk\" (PVar \"a$inl2\") (PVar \"pos1$inl2\")) () (CBlock (CSLet false (PVar \"x$inl0\") (CBinPrim \"+\" (CVar \"a$inl2\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CApp (CVar \"POk\" AGlobal) ((CVar \"x$inl0\" AGlobal) (CVar \"pos1$inl2\" AGlobal)) CallExact true)))) (arm (PCon \"PErr\" PWild) () (CVar \"p$inl2$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"POk\" 2) (CTLeaf 0)) (CTBranch (HCon \"PErr\" 1) (CTLeaf 1))) CTFail)))))) CallExact true)"
+    "11"
+    (passCase inlineThenSimplify "wrap" srcOpaque)
+
+-- No call of [method] is left in [after], and the interpreter answers [out]
+-- before and after the pass.
+chainGone : String -> String -> String -> String -> String -> Expectation
+chainGone method out after outBefore outAfter = expectAll [
+  expectFalse (contains method after),
+  expectEqual out outBefore,
+  expectEqual out outAfter,
+]
+
+test "S0: a lambda, a decision and a list count their nodes" = expectAll [
+  expectEqual
+    2
+    (coreSize (CLam [PVar "x" noDeclLoc noBinderId] (CVar "x" AGlobal))),
+  expectEqual
+    3
+    (coreSize
+      (CDecision
+        (CVar "x" AGlobal)
+        [CArm PWild [] (CVar "y" AGlobal)]
+        (CTLeaf 0))),
+  expectEqual 3 (coreSize (CList [CVar "x" AGlobal, CVar "y" AGlobal])),
+]

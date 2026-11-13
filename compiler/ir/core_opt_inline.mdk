@@ -1,31 +1,52 @@
-import frontend.ast.{Pat(..)}
+import frontend.ast.{
+  Addr(..), Loc(..), Pat(..), Route(..), noBinderId, noDeclLoc
+}
 import ir.core_ir.{
   CArm(..),
   CBind(..),
   CClause(..),
   CExpr(..),
+  CGuard(..),
+  CHead(..),
+  CImplEntry,
   CProgram(..),
   CStmt(..),
+  CTBranch(..),
   CTree(..),
+  FailSite(..),
+  MethodEvidence(..),
+  entryKey,
+  entryMethod,
+  entryParts,
+  instanceWord,
   leadingDictParams,
 }
 import ir.core_walk.{
+  armChildren,
   bindPats,
+  clauseBody,
   foldExpr,
+  freeNames,
+  patBinders,
   renameBinders,
   rewriteExpr,
   rewriteExprScoped,
   rewriteProgramScoped,
 }
-import ir.core_opt_unfold.{varNames}
-import ir.constructor_facts.{declaredCtorArity, planConstructors}
-import ir.core_opt_simplify.{SimplifyFacts(..), simpleComponent, simplifyExpr}
-import list.{last, zipWith}
+import ir.constructor_facts.{declaredCtorArity, declaredCtorOwner}
+import ir.core_opt_simplify.{
+  SimplifyFacts(..),
+  programFacts,
+  simpleComponent,
+  simplifyExpr,
+}
+import list.{last}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }
 import support.symbol_encoding.{encodePair}
-import support.util.{fallthroughName}
+import string.{indexOf}
+import support.util.{fallthroughName, lenKey, reverseL, startsWith}
 import types.runtime_types.{
   BinderRow(..),
   BinderTypeTable,
@@ -33,25 +54,33 @@ import types.runtime_types.{
   binderRowIn,
 }
 -- Core IR inlining of small functions: a saturated call of a small top-level
--- function becomes a block that binds each argument, in order, and then runs the
--- function's body, as GHC's simplifier inlines an unfolding at a call site.
+-- function, or of a method occurrence whose evidence is a constant `RKey` and
+-- supplies no dictionary (the call then names one impl entry), becomes a block
+-- that binds each argument, in order, and then runs the callee's body, as GHC's
+-- simplifier inlines an unfolding at a call site.
 --
--- A callee has one clause, at least one parameter, every parameter a variable and
--- none a dictionary, is not marked `@noinline`, does not name itself, and has a
--- body of at most `inlineBudget` nodes.  A call is inlined only where
--- `profitable` says so, and the block it becomes is simplified on the spot.
+-- A callee is a top-level function with one clause, or an impl entry that is
+-- its method's only entry at its instance (`entryTable`).  It has at least one
+-- parameter, none a dictionary, each a variable or the one constructor of its
+-- type applied to variables and wildcards (`admitsParam`).  It is not marked
+-- `@noinline`, does not name itself (an entry: its own method at its own
+-- instance), binds no dictionary, and has a body of at most `inlineBudget`
+-- nodes.  A call is inlined only where `profitable` (P1 to P4) or, for an impl
+-- entry, the P5 trial (`trialled`) says so, and the block it becomes is
+-- simplified on the spot; a call met inside a trial's block is judged with the
+-- whole block.
 --
--- Each argument is bound by a `let` that takes the callee parameter's binder id,
--- so it keeps the parameter's representation, and every binder the body brings is
--- renamed to a name no other site uses.  So an argument is evaluated exactly
--- once, before the body, in order, and no name changes what it refers to:
+-- A variable parameter's argument is bound by a `let` that takes the
+-- parameter's binder id, so it keeps the parameter's representation.  A
+-- constructor parameter's argument is bound to a `$arg` temporary with no binder
+-- id, and a decision on the temporary, which cannot fail, binds the fields
+-- before the body (`callBlock`).  Every binder the body brings is renamed to a
+-- name no other site uses.  So an argument is evaluated exactly once, before the
+-- body, in order, and no name changes what it refers to:
 -- `renameCapturingLocals` runs first, but it renames only a local binder that
 -- spells a top-level binding, an impl method or a name an unfolding head reads,
 -- so a local may still spell an extern no unfolding forwards to.  A call whose
 -- callee reads a name a binder at the site rebinds is therefore left alone.
---
--- A call that is the scrutinee of a decision is inlined when the constructor the
--- body builds is then selected by `simplify`, not allocated.
 --
 -- A guard chain that fails reads the fall-through sentinel, which resumes the
 -- enclosing function's next clause; at a call site that is the caller's.  So a
@@ -78,7 +107,8 @@ inlineSiteBudget = 64
 -- A function the pass may inline: its body with the `| otherwise` arms decided
 -- (`skipOtherwise`).  [free] holds the names the body reads that its own binders
 -- do not bind, parameters excepted; [branches] and [fallsThrough] say whether
--- the body has an `if` and reads the fall-through sentinel.
+-- the body has an `if` and reads the fall-through sentinel; [entry] says the
+-- callee is an impl entry, the one kind P5 tries.
 data Callee = Callee {
   ceParams : List Pat,
   ceBody : CExpr,
@@ -86,14 +116,25 @@ data Callee = Callee {
   ceSigned : Option RuntimeType,
   ceBranches : Bool,
   ceFallsThrough : Bool,
+  ceEntry : Bool,
 }
 
 -- What the pass reads at every site.  [fresh] numbers the inlinings, so each
--- one's binders get their own suffix.
+-- one's binders get their own suffix; [trial] is set while a P5 trial builds its
+-- block, and a call nested in that block is then inlined without being judged on
+-- its own, since the trial judges the whole.  Inside a trial, [path] keys the
+-- body being walked and [ordinal] counts the calls met in it, so each nested
+-- call has a key that names the same call in every run of the trial; [refused]
+-- holds the keys a run refuses (`trialCall`).
 data Inliner = Inliner {
   inCallees : OrdMap Callee,
+  inEntries : OrdMap Callee,
   inFacts : SimplifyFacts,
   inFresh : Ref Int,
+  inTrial : Ref Bool,
+  inPath : String,
+  inOrdinal : Ref Int,
+  inRefused : Ref (OrdMap Unit),
 }
 
 -- Inline the profitable calls of [prog].  [noInline] names the top-level
@@ -102,10 +143,16 @@ data Inliner = Inliner {
 export
 inlineSmallCalls : List String -> Option BinderTypeTable -> CProgram -> CProgram
 inlineSmallCalls noInline table prog =
+  let facts = programFacts table prog
   let inliner = Inliner {
-    inCallees = calleeTable noInline table prog,
-    inFacts = SimplifyFacts table (planConstructors prog),
+    inCallees = calleeTable noInline table facts prog,
+    inEntries = entryTable facts prog,
+    inFacts = facts,
     inFresh = Ref 0,
+    inTrial = Ref False,
+    inPath = "",
+    inOrdinal = Ref 0,
+    inRefused = Ref omEmpty,
   }
   rewriteProgramScoped (visit inliner 0 (Ref 0)) prog
 
@@ -124,13 +171,21 @@ data Site = SiteTuple Int | SiteScrutinee (List CArm) CTree | SitePlain
 -- - P3: the body branches, and a literal argument lets `simplifyExpr` decide
 --   every branch, as a guard refusing a negative literal amount does;
 -- - P4: the call is the scrutinee of a decision and `simplify` then selects the
---   arm, so the constructor the body builds is never allocated.
-profitable : SimplifyFacts -> Site -> Callee -> List CExpr -> Bool
-profitable facts site callee args =
+--   arm, so the constructor the body builds is never allocated;
+-- - P5 (`trialled`, at any site): the block the call expands to, with its own
+--   calls inlined and then simplified, allocates fewer closures and constructor
+--   cells than the call's arguments and body did.
+profitable : SimplifyFacts ->
+  OrdMap Unit ->
+  Site ->
+  Callee ->
+  List CExpr ->
+  Bool
+profitable facts scope site callee args =
   returnsRaw32 callee
     || isTupleSite site callee
-    || settledByLiterals facts callee args
-    || settlesDecision facts site callee args
+    || settledByLiterals facts scope callee args
+    || settlesDecision facts scope site callee args
 
 isTupleSite : Site -> Callee -> Bool
 isTupleSite (SiteTuple n) callee = tupleArity callee.ceBody == Some n
@@ -139,13 +194,75 @@ isTupleSite _ _ = False
 -- The decision the call scrutinizes no longer tests it once the body is bound to
 -- the arguments and simplified.  The trial is run only for a body that branches
 -- or is itself a constructor, the two shapes that can hand a constructor over.
-settlesDecision : SimplifyFacts -> Site -> Callee -> List CExpr -> Bool
-settlesDecision facts (SiteScrutinee arms tree) callee args =
+settlesDecision : SimplifyFacts ->
+  OrdMap Unit ->
+  Site ->
+  Callee ->
+  List CExpr ->
+  Bool
+settlesDecision facts scope (SiteScrutinee arms tree) callee args =
   (callee.ceBranches || buildsConstructor facts callee.ceBody)
-    && (match simplifyExpr facts (CDecision (trialBlock callee args) arms tree)
-      CDecision _ arms2 _ => length arms2 /= length arms
-      _ => True)
-settlesDecision _ _ _ _ = False
+    && outerGone
+      arms
+      tree
+      (simplifyExpr
+        facts
+        scope
+        (CDecision (trialBlock callee args) arms (markFails tree)))
+settlesDecision _ _ _ _ _ = False
+
+-- The outer decision no longer tests the call's result.  Its tree is marked in
+-- the trial (every failure leaf names `markLoc`), so a mark left in a decision of
+-- the result is the outer decision itself, not a decision the callee brought.  A
+-- tree with no failure leaf has no mark to leave, and the arm count stands in.
+outerGone : List CArm -> CTree -> CExpr -> Bool
+outerGone arms tree result =
+  if treeMarked (markFails tree) then
+    not (foldExpr (acc n => acc || carriesMark n) False result)
+  else match result
+    CDecision _ arms2 _ => length arms2 /= length arms
+    _ => True
+
+carriesMark : CExpr -> Bool
+carriesMark (CDecision _ _ tree) = treeMarked tree
+carriesMark _ = False
+
+markLoc : Loc
+markLoc = Loc "$inl-outer" 0 0 0 0
+
+markFails : CTree -> CTree
+markFails = mapFails (_ => NoArm markLoc)
+
+-- [tree] with [f] applied to every failure leaf.
+mapFails : (FailSite -> FailSite) -> CTree -> CTree
+mapFails f (CTFail site) = CTFail (f site)
+mapFails f (CTGuard i t) = CTGuard i (mapFails f t)
+mapFails f (CTSwitch branches dflt) =
+  CTSwitch (map (mapBranchFails f) branches) (mapFails f dflt)
+mapFails f (CTDrop t) = CTDrop (mapFails f t)
+mapFails _ (t@(CTLeaf _)) = t
+
+mapBranchFails : (FailSite -> FailSite) -> CTBranch -> CTBranch
+mapBranchFails f (CTBranch h t) = CTBranch h (mapFails f t)
+
+-- Every failure leaf of [tree], branches first and the default last.
+treeFails : CTree -> List FailSite
+treeFails (CTFail site) = [site]
+treeFails (CTGuard _ t) = treeFails t
+treeFails (CTSwitch branches dflt) =
+  flatMap branchFails branches ++ treeFails dflt
+treeFails (CTDrop t) = treeFails t
+treeFails (CTLeaf _) = []
+
+branchFails : CTBranch -> List FailSite
+branchFails (CTBranch _ t) = treeFails t
+
+treeMarked : CTree -> Bool
+treeMarked tree = any isMark (treeFails tree)
+
+isMark : FailSite -> Bool
+isMark (NoArm l) = l == markLoc
+isMark _ = False
 
 buildsConstructor : SimplifyFacts -> CExpr -> Bool
 buildsConstructor facts (CVar c _) = isSome (declaredCtorArity facts.ctors c)
@@ -169,16 +286,17 @@ tupleArity _ = None
 
 -- The callee's body, bound to [args], has no `if` left once simplified.  The trial
 -- block is examined only, so its binders take one fixed suffix.
-settledByLiterals : SimplifyFacts -> Callee -> List CExpr -> Bool
-settledByLiterals facts callee args =
+settledByLiterals : SimplifyFacts -> OrdMap Unit -> Callee -> List CExpr -> Bool
+settledByLiterals facts scope callee args =
   callee.ceBranches
+    && hasIf callee.ceBody
     && any isLiteral args
-    && not (hasIf (simplifyExpr facts (trialBlock callee args)))
+    && not (hasIf (simplifyExpr facts scope (trialBlock callee args)))
 
 trialBlock : Callee -> List CExpr -> CExpr
 trialBlock callee args =
   let (params, body) = expansion "$inl" callee
-  callBlock params args body
+  callBlock "$inl" noDeclLoc params args body
 
 isLiteral : CExpr -> Bool
 isLiteral (CLit _) = True
@@ -191,13 +309,54 @@ isIf : CExpr -> Bool
 isIf (CIf _ _ _) = True
 isIf _ = False
 
+-- The body has an `if` or a decision, so its result may be chosen by a test.
+hasBranch : CExpr -> Bool
+hasBranch e = foldExpr (acc n => acc || isIf n || isDecision n) False e
+
+isDecision : CExpr -> Bool
+isDecision (CDecision _ _ _) = True
+isDecision _ = False
+
+-- The closures and constructor cells [e] builds: a lambda, a saturated
+-- constructor application, a tuple and a record.
+allocations : SimplifyFacts -> CExpr -> Int
+allocations facts e = foldExpr (n x => n + allocates facts x) 0 e
+
+allocates : SimplifyFacts -> CExpr -> Int
+allocates _ (CLam _ _) = 1
+allocates _ (CTuple _) = 1
+allocates _ (CRecord _ _) = 1
+allocates facts (CApp (CVar c _) args _) =
+  if declaredCtorArity facts.ctors c == Some (length args) then 1 else 0
+allocates _ _ = 0
+
 -- ── sites ─────────────────────────────────────────────────────────────────
 
 -- One node of the walk at nesting [depth]; [spent] counts the inlinings the
 -- enclosing outermost site has opened.
 visit : Inliner -> Int -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
 visit inliner depth spent scope (e@(CApp (CVar f _) args _)) =
-  optionOr e (inlineAt inliner depth spent scope SitePlain f args)
+  optionOr
+    e
+    (inlineAt
+      inliner
+      depth
+      spent
+      scope
+      SitePlain
+      (lookupFunction inliner scope f)
+      args)
+visit inliner depth spent scope (e@(CApp (CMethod name ev) args _)) =
+  optionOr
+    e
+    (inlineAt
+      inliner
+      depth
+      spent
+      scope
+      SitePlain
+      (lookupEntry inliner name ev)
+      args)
 visit inliner depth spent scope (e@(CBlock stmts)) =
   if any destructuresCall stmts then
     CBlock (destructuredStmts inliner depth spent scope stmts)
@@ -205,11 +364,29 @@ visit inliner depth spent scope (e@(CBlock stmts)) =
     e
 visit inliner depth spent scope (CLet False pat rhs body) =
   CLet False pat (destructured inliner depth spent scope pat rhs) body
-visit inliner depth spent scope (e@(CDecision (CApp (CVar f _) args _) arms tree)) =
-  match inlineAt inliner depth spent scope (SiteScrutinee arms tree) f args
-    Some block => CDecision block arms tree
-    None => e
+visit inliner depth spent scope (e@(CDecision (CApp (CVar f _) args _) _ _)) =
+  scrutinized inliner depth spent scope (lookupFunction inliner scope f) args e
+visit inliner depth spent scope (e@(CDecision (CApp (CMethod name ev) args _) _ _)) =
+  scrutinized inliner depth spent scope (lookupEntry inliner name ev) args e
 visit _ _ _ _ e = e
+
+-- The decision [e] with its scrutinee call, a call of [found] on [args], inlined
+-- where that pays.
+scrutinized : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Option Callee ->
+  List CExpr ->
+  CExpr ->
+  CExpr
+scrutinized inliner depth spent scope found args (e@(CDecision _ arms tree)) =
+  optionOr
+    e
+    (map
+      (block => CDecision block arms tree)
+      (inlineAt inliner depth spent scope (SiteScrutinee arms tree) found args))
+scrutinized _ _ _ _ _ _ e = e
 
 -- The statements of a block with each tuple `let` of a call inlined where that
 -- pays; each statement sees the binders of the ones before it.
@@ -241,33 +418,205 @@ destructured inliner depth spent scope (PTuple pats) (rhs@(CApp (CVar f _) args 
   | all simpleComponent pats =
     optionOr
       rhs
-      (inlineAt inliner depth spent scope (SiteTuple (length pats)) f args)
+      (inlineAt
+        inliner
+        depth
+        spent
+        scope
+        (SiteTuple (length pats))
+        (lookupFunction inliner scope f)
+        args)
 destructured _ _ _ _ _ rhs = rhs
 
--- The block a call of [f] on [args] becomes, when [f] is a callee no binder in
--- [scope] rebinds, the call is saturated, the callee reads no name [scope]
--- rebinds, there is room for another inlining, and the call pays.  The body's own
--- calls are inlined one level deeper, against the enclosing site's budget.
+-- The callee a top-level function [f] names, unless a binder in [scope] rebinds it.
+lookupFunction : Inliner -> OrdMap Unit -> String -> Option Callee
+lookupFunction inliner scope f =
+  if omHasKey f scope then None else omLookup f inliner.inCallees
+
+-- The entry a method occurrence names: its evidence is a constant `RKey` and
+-- supplies no dictionary.
+lookupEntry : Inliner -> String -> MethodEvidence -> Option Callee
+lookupEntry inliner method ev = match ev.meDispatch
+  RKey word _ _ =>
+    if isEmpty ev.mePrereqs && isEmpty ev.meContext then
+      omLookup (entryRowKey method word) inliner.inEntries
+    else
+      None
+  _ => None
+
+-- The block a call of [found] on [args] becomes, when the call is `admitted` and
+-- pays.  The body's own calls are inlined one level deeper, against the
+-- enclosing site's budget.  Only an impl entry is tried by P5.
 inlineAt : Inliner ->
   Int ->
   Ref Int ->
   OrdMap Unit ->
   Site ->
-  String ->
+  Option Callee ->
   List CExpr ->
   Option CExpr
-inlineAt inliner depth spent scope site f args = do
-  callee <- if omHasKey f scope || not (hasRoom depth spent) then
-    None
-  else
-    omLookup f inliner.inCallees
+inlineAt inliner depth spent scope site found args =
+  if !inliner.inTrial then
+    trialCall inliner depth spent scope site found args
+  else do
+    callee <- admitted inliner depth spent scope found args
+    if profitable inliner.inFacts scope site callee args then
+      Some (expand inliner depth spent scope callee args)
+    else if callee.ceEntry then
+      trialled inliner depth spent scope callee args
+    else
+      None
+
+-- [found] when the call on [args] is saturated, the callee reads no name [scope]
+-- rebinds, its body cannot fall through, and there is room for another inlining.
+admitted : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Option Callee ->
+  List CExpr ->
+  Option Callee
+admitted inliner depth spent scope found args = do
+  callee <- if hasRoom depth spent then found else None
   if length callee.ceParams == length args
     && not (any (x => omHasKey x scope) callee.ceFree)
-    && profitable inliner.inFacts site callee args
-    && not (fallsThrough inliner.inFacts callee args) then
-    Some (expand inliner depth spent scope callee args)
+    && not (fallsThrough inliner.inFacts scope callee args) then
+    Some callee
   else
     None
+
+-- A call met while a trial builds its block, which is judged as a whole: inlined
+-- unless a run of the trial refused its key.  The decision that takes a
+-- constructor parameter apart carries the key (`paramMark`), so a run whose
+-- settled block still holds that decision names the call: its argument was not
+-- a known constructor there, and the copy would remove nothing.  A call
+-- scrutinized or taken apart by a tuple was met first as a plain call.
+trialCall : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Site ->
+  Option Callee ->
+  List CExpr ->
+  Option CExpr
+trialCall inliner depth spent scope SitePlain found args =
+  let key = "\{inliner.inPath}.\{intToString !inliner.inOrdinal}"
+  inliner.inOrdinal := !inliner.inOrdinal + 1
+  if omHasKey key !inliner.inRefused then
+    None
+  else
+    map
+      (callee =>
+        settle
+          inliner.inFacts
+          scope
+          (unsettled
+            { inliner | inPath = key }
+            depth
+            spent
+            scope
+            (paramMark key)
+            callee
+            args))
+      (admitted inliner depth spent scope found args)
+trialCall _ _ _ _ _ _ _ = None
+
+-- P5: the expansion of the call, built as `expand` builds it, when simplifying
+-- the block removes a closure or a cell: the block binds the arguments to the
+-- body with its own calls inlined, and `settle` leaves it with fewer allocations
+-- (`paysOff`).  A run that leaves a nested call's constructor parameter
+-- undecided is run again with that call refused, up to `trialRuns` runs.
+-- Each run starts from the site's budget and numbers as the trial found them; a
+-- trial that fails gives the numbers back, which no kept binder carries.
+trialled : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Callee ->
+  List CExpr ->
+  Option CExpr
+trialled inliner depth spent scope callee args
+  | allocations inliner.inFacts (trialBlock callee args) == 0
+    && not (hasCall callee.ceBody) = None
+  | otherwise = run omEmpty trialRuns
+  where
+    numbered = !inliner.inFresh
+    opened = !spent
+    run refused runs =
+      inliner.inFresh := numbered
+      spent := opened
+      inliner.inRefused := refused
+      inliner.inTrial := True
+      let raw =
+        unsettled
+          { inliner | inPath = trialRoot }
+          depth
+          spent
+          scope
+          noDeclLoc
+          callee
+          args
+      inliner.inTrial := False
+      let out = settle inliner.inFacts scope raw
+      match paramMarks out
+        [] =>
+          if paysOff
+            inliner.inFacts
+            callee
+            (allocations inliner.inFacts raw)
+            (allocations inliner.inFacts out) then
+            Some out
+          else
+            inliner.inFresh := numbered
+            None
+        marks =>
+          if runs > 1 then
+            run (omFromNames marks refused) (runs - 1)
+          else
+            inliner.inFresh := numbered
+            None
+
+-- How many times one trial may be run.
+trialRuns : Int
+trialRuns = 4
+
+trialRoot : String
+trialRoot = "$inl-param:t"
+
+-- The failure site of the decision a call nested in a trial uses to take a
+-- constructor parameter apart: it names the call's key.
+paramMark : String -> Loc
+paramMark key = Loc key 0 0 0 0
+
+-- The keys of the nested calls whose constructor parameter [e] still decides.
+paramMarks : CExpr -> List String
+paramMarks e = foldExpr (acc n => decisionMarks n ++ acc) [] e
+
+decisionMarks : CExpr -> List String
+decisionMarks (CDecision _ _ tree) = treeMarks tree
+decisionMarks _ = []
+
+treeMarks : CTree -> List String
+treeMarks tree = flatMap failKey (treeFails tree)
+
+failKey : FailSite -> List String
+failKey (LetRefuted (Loc key _ _ _ _)) =
+  if startsWith trialRoot key then [key] else []
+failKey _ = []
+
+-- The block allocates fewer closures and cells than before simplification, or as
+-- many and the callee is a constructor application: the call is then replaced by
+-- a value the rules around it can read.
+paysOff : SimplifyFacts -> Callee -> Int -> Int -> Bool
+paysOff facts callee before after =
+  after < before || after == before && buildsConstructor facts callee.ceBody
+
+hasCall : CExpr -> Bool
+hasCall body = foldExpr (acc n => acc || isCall n) False body
+
+isCall : CExpr -> Bool
+isCall (CApp _ _ _) = True
+isCall _ = False
 
 -- An outermost site always has room; a nested one while it is less than
 -- `inlineDepth` deep and its site has opened fewer than `inlineSiteBudget`.
@@ -283,27 +632,98 @@ expand : Inliner ->
   List CExpr ->
   CExpr
 expand inliner depth spent scope callee args =
+  settle
+    inliner.inFacts
+    scope
+    (unsettled inliner depth spent scope noDeclLoc callee args)
+
+-- The block a call becomes before it is simplified: the arguments bound, then the
+-- body with its own calls inlined.  [fail] is the failure site of the decisions
+-- that take constructor parameters apart.
+unsettled : Inliner ->
+  Int ->
+  Ref Int ->
+  OrdMap Unit ->
+  Loc ->
+  Callee ->
+  List CExpr ->
+  CExpr
+unsettled inliner depth spent scope fail callee args =
   let budget = if depth == 0 then Ref 0 else spent
   budget := !budget + 1
   let n = !inliner.inFresh
   inliner.inFresh := n + 1
   let (params, body) = expansion "$inl\{intToString n}" callee
   let inner = bindPats params scope
-  settle
-    inliner.inFacts
-    (callBlock
-      params
-      args
-      (rewriteExprScoped (visit inliner (depth + 1) budget) inner body))
+  callBlock
+    "$inl\{intToString n}"
+    fail
+    params
+    args
+    (rewriteExprScoped
+      (visit { inliner | inOrdinal = Ref 0 } (depth + 1) budget)
+      inner
+      body)
 
 -- [block] simplified, and a block left holding one expression replaced by it.
 -- The LLVM emitter keeps a raw `U32`, `I32` or `U64` value in a register through
 -- operators and branches, but computes a block's value as a word, which boxes a
--- `U64`.
-settle : SimplifyFacts -> CExpr -> CExpr
-settle facts block = match simplifyExpr facts block
-  CBlock [CSExpr only] => only
-  other => other
+-- `U64`.  Reduction leaves two shapes that hide a constructor from the rules that
+-- read a binding's value: a block of one expression, and a `let` of a block that
+-- ends in the value.  `tidy` rewrites both, and the block is simplified once more
+-- when it did.
+settle : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+settle facts scope block =
+  let once = simplifyExpr facts scope block
+  let moved = Ref 0
+  let flat = rewriteExpr (tidy moved) once
+  let settled = if !moved == 0 then once else simplifyExpr facts scope flat
+  match rewriteExpr (tidy (Ref 0)) settled
+    CBlock [CSExpr only] => only
+    other => other
+
+-- A block of one expression is that expression.  A `let` of a block whose other
+-- statements bind only names an inlining renamed (each carries `inlineMarker`, so
+-- no other binder in the block can be captured or shadowed) is the block's
+-- statements and a `let` of its last expression.
+tidy : Ref Int -> CExpr -> CExpr
+tidy moved (CBlock [CSExpr e]) =
+  moved := !moved + 1
+  e
+tidy moved (CBlock stmts) =
+  if any floats stmts then
+    moved := !moved + 1
+    CBlock (flatMap floated stmts)
+  else
+    CBlock stmts
+tidy _ e = e
+
+floats : CStmt -> Bool
+floats (CSLet False _ (CBlock inner)) = isSome (floatable inner)
+floats _ = False
+
+floated : CStmt -> List CStmt
+floated (stmt@(CSLet False pat (CBlock inner))) = match floatable inner
+  Some (lead, e) => lead ++ [CSLet False pat e]
+  None => [stmt]
+floated stmt = [stmt]
+
+-- The statements before the last expression of a block, and that expression,
+-- when there is at least one statement before it and each binds renamed names.
+floatable : List CStmt -> Option (List CStmt, CExpr)
+floatable inner = match reverseL inner
+  (CSExpr e) :: rest@(_ :: _) =>
+    if all renamedStmt rest then Some (reverseL rest, e) else None
+  _ => None
+
+renamedStmt : CStmt -> Bool
+renamedStmt (CSLet _ pat _) =
+  all (x => isSome (indexOf inlineMarker x)) (patBinders pat)
+renamedStmt (CSExpr _) = True
+renamedStmt (CSAssign _ _) = False
+
+inlineMarker : String
+inlineMarker = "$inl"
 
 -- The callee's parameters and body with every binder suffixed by [suffix].
 expansion : String -> Callee -> (List Pat, CExpr)
@@ -314,10 +734,39 @@ expansion suffix callee =
     CLam params body => (params, body)
     _ => panic "inline: renaming a lambda gave another node (internal error)"
 
--- The block a call becomes: one `let` per argument, in order, then the body.
-callBlock : List Pat -> List CExpr -> CExpr -> CExpr
-callBlock params args body =
-  CBlock (zipWith (CSLet False) params args ++ statements body)
+-- The block a call becomes: one `let` per argument, in order, then the body.  A
+-- parameter that is a constructor pattern takes its argument through a variable
+-- named by [suffix], and a decision on it, before the body, selects the fields;
+-- [fail] is that decision's failure site.
+callBlock : String -> Loc -> List Pat -> List CExpr -> CExpr -> CExpr
+callBlock suffix fail params args body =
+  let (lets, wrap) = bindParams suffix fail params args
+  CBlock (lets ++ statements (wrap body))
+
+bindParams : String ->
+  Loc ->
+  List Pat ->
+  List CExpr ->
+  (List CStmt, CExpr -> CExpr)
+bindParams suffix fail = go 0
+  where
+    go i (pat :: pats) (arg :: args) =
+      let (lets, wrap) = go (i + 1) pats args
+      match pat
+        PCon c subs =>
+          let tmp = "$arg\{intToString i}\{suffix}"
+          (
+            CSLet False (PVar tmp noDeclLoc noBinderId) arg :: lets,
+            body =>
+              CDecision
+                (CVar tmp AGlobal)
+                [CArm pat [] (wrap body)]
+                (CTSwitch
+                  [CTBranch (HCon c (length subs)) (CTLeaf 0)]
+                  (CTFail (LetRefuted fail))),
+          )
+        _ => (CSLet False pat arg :: lets, wrap)
+    go _ _ _ = ([], body => body)
 
 statements : CExpr -> List CStmt
 statements (CBlock stmts) = stmts
@@ -325,10 +774,10 @@ statements e = [CSExpr e]
 
 -- The inlined block could read the fall-through sentinel: the callee's body
 -- reads it, and its arguments do not decide every branch that leads there.
-fallsThrough : SimplifyFacts -> Callee -> List CExpr -> Bool
-fallsThrough facts callee args =
+fallsThrough : SimplifyFacts -> OrdMap Unit -> Callee -> List CExpr -> Bool
+fallsThrough facts scope callee args =
   callee.ceFallsThrough
-    && readsFallthrough (simplifyExpr facts (trialBlock callee args))
+    && readsFallthrough (simplifyExpr facts scope (trialBlock callee args))
 
 readsFallthrough : CExpr -> Bool
 readsFallthrough e = foldExpr (acc n => acc || isFallthrough n) False e
@@ -354,68 +803,157 @@ coreOtherwise = encodePair "core" "otherwise"
 
 -- ── the callee table ──────────────────────────────────────────────────────
 
-calleeTable : List String -> Option BinderTypeTable -> CProgram -> OrdMap Callee
-calleeTable noInline table (CProgram binds _ _ _ _ _) =
+calleeTable : List String ->
+  Option BinderTypeTable ->
+  SimplifyFacts ->
+  CProgram ->
+  OrdMap Callee
+calleeTable noInline table facts (CProgram binds _ _ _ _ _) =
   let excluded = omFromNames noInline omEmpty
-  fold (acc b => calleeRow excluded table b acc) omEmpty binds
+  fold (acc b => calleeRow excluded table facts b acc) omEmpty binds
 
 calleeRow : OrdMap Unit ->
   Option BinderTypeTable ->
+  SimplifyFacts ->
   CBind ->
   OrdMap Callee ->
   OrdMap Callee
-calleeRow excluded table (CBind name [CClause pats body] _ bid) acc
-  | not (omHasKey name excluded)
-    && leadingDictParams pats == 0 = match varNames pats
-    Some (params@(_ :: _)) if coreSize body <= inlineBudget =>
-      let guarded = skipOtherwise body
-      let free = freeNames params guarded
-      if elem name free then
+calleeRow excluded table facts (CBind name [CClause pats body] _ bid) acc
+  | not (omHasKey name excluded) = match candidate facts pats body
+    Some callee =>
+      if elem name callee.ceFree then
         acc
       else
         omInsert
           name
-          Callee {
-            ceParams = pats,
-            ceBody = guarded,
-            ceFree = free,
-            ceSigned = signedReturn (binderRowIn table bid),
-            ceBranches = hasIf guarded,
-            ceFallsThrough = readsFallthrough guarded,
-          }
+          { callee | ceSigned = signedReturn (binderRowIn table bid) }
           acc
-    _ => acc
-calleeRow _ _ _ acc = acc
+    None => acc
+calleeRow _ _ _ _ acc = acc
+
+-- A clause of [pats] and [body] the pass may inline: it has parameters, none a
+-- dictionary, each a variable or a constructor pattern a decision can take
+-- apart, and a body within the budget.  Its body has the `| otherwise` arms
+-- decided.
+candidate : SimplifyFacts -> List Pat -> CExpr -> Option Callee
+candidate facts pats body =
+  if leadingDictParams pats == 0
+    && not (isEmpty pats)
+    && all (admitsParam facts) pats
+    && coreSize body <= inlineBudget
+    && not (bindsDictionary body) then
+    let guarded = skipOtherwise body
+    Some Callee {
+      ceParams = pats,
+      ceBody = guarded,
+      ceFree = freeNames (flatMap patBinders pats) guarded,
+      ceSigned = None,
+      ceBranches = hasBranch guarded,
+      ceFallsThrough = readsFallthrough guarded,
+      ceEntry = False,
+    }
+  else
+    None
+
+-- The body binds a dictionary parameter, which a local function or lambda takes.
+-- A dictionary is read by its binder's spelling from the evidence of a method
+-- occurrence, which renaming does not follow.
+bindsDictionary : CExpr -> Bool
+bindsDictionary body =
+  foldExpr (acc n => acc || bindsDictionaryHere n) False body
+
+bindsDictionaryHere : CExpr -> Bool
+bindsDictionaryHere (CLam pats _) = any namesDictionary pats
+bindsDictionaryHere (CLetGroup binds _) = any bindTakesDictionary binds
+bindsDictionaryHere _ = False
+
+bindTakesDictionary : CBind -> Bool
+bindTakesDictionary (CBind _ clauses _ _) = any clauseTakesDictionary clauses
+
+clauseTakesDictionary : CClause -> Bool
+clauseTakesDictionary (CClause pats _) = any namesDictionary pats
+
+namesDictionary : Pat -> Bool
+namesDictionary pat = any (startsWith "$dict") (patBinders pat)
+
+-- A parameter the call block can bind: a variable, or the one constructor of its
+-- type applied to variables and wildcards, which cannot fail to match.
+admitsParam : SimplifyFacts -> Pat -> Bool
+admitsParam _ (PVar _ _ _) = True
+admitsParam facts (PCon c subs) =
+  all simpleComponent subs
+    && declaredCtorArity facts.ctors c == Some (length subs)
+    && onlyConstructor facts c
+admitsParam _ _ = False
+
+onlyConstructor : SimplifyFacts -> String -> Bool
+onlyConstructor facts c = match declaredCtorOwner facts.ctors c
+  Some owner => match omLookup owner facts.ctors.rosters
+    Some [_] => True
+    _ => False
+  None => False
+
+-- The impl entries the pass may unfold, by the instance and method they define.
+-- A method with more than one entry at an instance (one per clause) has no row.
+entryTable : SimplifyFacts -> CProgram -> OrdMap Callee
+entryTable facts (CProgram _ _ _ impls _ _) =
+  let repeated = repeatedKeys (map entryRowOf impls)
+  fold (acc ent => entryRow facts repeated ent acc) omEmpty impls
+
+-- The row key of an entry: the instance's route word, which `RKey` evidence
+-- names, and the method, so two methods of one instance never share a row.
+entryRowKey : String -> String -> String
+entryRowKey method word = "\{lenKey word}\{method}"
+
+entryRowOf : CImplEntry -> String
+entryRowOf ent = entryRowKey (entryMethod ent) (entryKey ent)
+
+-- The keys that occur more than once in [keys].
+repeatedKeys : List String -> OrdMap Unit
+repeatedKeys keys = snd (fold noteKey (omEmpty, omEmpty) keys)
+
+noteKey : (OrdMap Unit, OrdMap Unit) -> String -> (OrdMap Unit, OrdMap Unit)
+noteKey (seen, repeated) key =
+  if omHasKey key seen then
+    (seen, omInsert key () repeated)
+  else
+    (omInsert key () seen, repeated)
+
+entryRow : SimplifyFacts ->
+  OrdMap Unit ->
+  CImplEntry ->
+  OrdMap Callee ->
+  OrdMap Callee
+entryRow facts repeated ent acc =
+  let key = entryRowOf ent
+  if not (omHasKey key repeated) then match entryParts ent
+    (pats, body) => match candidate facts pats body
+      Some callee =>
+        if callsOwnMethod ent callee.ceBody then
+          acc
+        else
+          omInsert key { callee | ceEntry = True } acc
+      None => acc
+  else
+    acc
+
+-- The body names the method it defines at the instance it defines it for.
+callsOwnMethod : CImplEntry -> CExpr -> Bool
+callsOwnMethod ent body = foldExpr (acc n => acc || namesEntry ent n) False body
+
+namesEntry : CImplEntry -> CExpr -> Bool
+namesEntry ent (CMethod m ev) =
+  m == entryMethod ent && instanceWord ev.meDispatch == Some (entryKey ent)
+namesEntry _ _ = False
 
 -- What a function declared with a type signature returns.
 signedReturn : Option BinderRow -> Option RuntimeType
 signedReturn (Some row) = if row.brSigned then row.brReturns else None
 signedReturn None = None
 
--- The names [body] reads that no binder of its own binds, [params] excepted.  A
--- method or constrained-function occurrence reads its name too.
-freeNames : List String -> CExpr -> List String
-freeNames params body =
-  let seen = Ref []
-  let _ = rewriteExprScoped (noteFree seen) (omFromNames params omEmpty) body
-  !seen
-
-noteFree : Ref (List String) -> OrdMap Unit -> CExpr -> CExpr
-noteFree seen scope e = match readName e
-  Some x if not (omHasKey x scope) =>
-    seen := x :: !seen
-    e
-  _ => e
-
-readName : CExpr -> Option String
-readName (CVar x _) = Some x
-readName (CMethod x _) = Some x
-readName (CDict x _) = Some x
-readName _ = None
-
 -- The number of Core IR nodes in an expression, counted up to one past the
--- budget.  A node of any shape `coreChildren` does not list (a match, a lambda,
--- a record) counts as over the budget, so its function is never inlined.
+-- budget.  A node of any shape `coreChildren` does not list (an unlowered
+-- match, a record) counts as over the budget, so its function is never inlined.
 export
 coreSize : CExpr -> Int
 coreSize ex = coreSizeGo [ex] 0
@@ -442,7 +980,15 @@ coreChildren (CTuple es) = Some es
 coreChildren (CMethod _ _) = Some []
 coreChildren (CDict _ _) = Some []
 coreChildren (CStatic e) = Some [e]
+coreChildren (CLam _ body) = Some [body]
+coreChildren (CDecision scrut arms _) = Some (scrut :: flatMap armChildren arms)
+coreChildren (CLetGroup binds body) = Some (flatMap bindExprs binds ++ [body])
+coreChildren (CFieldAccess e _ _ _) = Some [e]
+coreChildren (CList es) = Some es
 coreChildren _ = None
+
+bindExprs : CBind -> List CExpr
+bindExprs (CBind _ clauses _ _) = map clauseBody clauses
 
 stmtExprs : List CStmt -> List CExpr
 stmtExprs [] = []

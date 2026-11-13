@@ -19,6 +19,7 @@ import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_simplify.{SimplifyFacts(..), simplifyExpr, simplifyProgram}
 import ir.core_opt_unfold.{inlineTrivialCalls}
 import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import support.ordmap.{omEmpty}
 -- Sibling test module for `compiler/ir/core_opt_simplify.mdk` ([P-TEST-SIBLING]).
 --
 -- `passCase` typechecks a source program, lowers it with the interpreter-safe
@@ -335,7 +336,7 @@ sexpOf : CExpr -> String
 sexpOf = cexprSexp defaultSexpMode
 
 simplified : CExpr -> String
-simplified e = sexpOf (simplifyExpr testFacts e)
+simplified e = sexpOf (simplifyExpr testFacts omEmpty e)
 
 -- Facts over a program that declares `Some`, `None`, `Pair` and `Lo`/`Mid`/`Hi`.
 testFacts : SimplifyFacts
@@ -364,6 +365,7 @@ testFacts =
         []
         []
         noDeclFacts))
+    omEmpty
 
 test "R1: a read under a rebinding of the name is another variable" =
   expectEqual
@@ -1004,4 +1006,402 @@ f n =
     Two _ _ => !r * 10 + 4
     Zero => 0
 main = f 4
+""")
+
+-- ── R6: beta reduction ─────────────────────────────────────────────────────
+
+test "R6 source: a lambda applied to its arguments becomes their lets and its body" =
+  expectCase
+    "(CApp (CLam ((PVar \"x\") (PVar \"y\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"y\" AGlobal) \"Int\")) ((CVar \"n\" AGlobal) (CLit (LInt 2))) CallDynamic true)"
+    "(CBlock (CSExpr (CBinPrim \"+\" (CVar \"n\" AGlobal) (CLit (LInt 2)) \"Int\")))"
+    "6"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n = (x y => x + y) n 2
+main = f 4
+""")
+
+test "R6 source: a let of a lambda applied once is reduced there and dropped" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CBinPrim \"*\" (CVar \"x\" AGlobal) (CLit (LInt 2)) \"Int\"))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
+    "(CBlock (CSExpr (CBinPrim \"+\" (CBlock (CSExpr (CBinPrim \"*\" (CVar \"n\" AGlobal) (CLit (LInt 2)) \"Int\"))) (CLit (LInt 1)) \"Int\")))"
+    "9"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let g : Int -> Int = x => x * 2
+  g n + 1
+main = f 4
+""")
+
+-- Each argument appends its digit to a counter before the body reads it, so an
+-- argument evaluated twice or out of order would not read 1212.
+test "R6 source: effectful arguments are evaluated once, in order" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"k$passcase$0$lb\") (CLam ((PVar \"a\") (PVar \"b\")) (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CLit (LInt 10)) \"Int\") \"Int\") (CVar \"b\" AGlobal) \"Int\"))) (CSExpr (CApp (CVar \"k$passcase$0$lb\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false) (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact false)) CallExact true)))"
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSExpr (CBlock (CSLet false (PVar \"a\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) (CSLet false (PVar \"b\") (CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 2))) CallExact false)) (CSExpr (CBinPrim \"+\" (CBinPrim \"+\" (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 100)) \"Int\") (CBinPrim \"*\" (CVar \"a\" AGlobal) (CLit (LInt 10)) \"Int\") \"Int\") (CVar \"b\" AGlobal) \"Int\")))))"
+    "1212"
+    (passCase
+      simplify
+      "f"
+      """
+tick : Ref Int -> Int -> Int
+tick r d =
+  r := !r * 10 + d
+  d
+f : Int -> Int
+f n =
+  let r = Ref 0
+  let k : Int -> Int -> Int = a b => !r * 100 + a * 10 + b
+  k (tick r 1) (tick r 2)
+main = f 4
+""")
+
+test "R6 source: a lambda applied twice keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CBinPrim \"*\" (CVar \"x\" AGlobal) (CLit (LInt 2)) \"Int\"))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CLit (LInt 1))) CallExact false) \"Int\")))"
+    "10"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let g : Int -> Int = x => x * 2
+  g n + g 1
+main = f 4
+""")
+
+test "R6 source: a lambda read other than as a call head keeps its let" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\"))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"twice\" AGlobal) ((CVar \"g$passcase$0$lb\" AGlobal) (CVar \"n\" AGlobal)) CallExact false) (CLit (LInt 1)) \"Int\")))"
+    "7"
+    (passCase
+      simplify
+      "f"
+      """
+twice : (Int -> Int) -> Int -> Int
+twice h x = h (h x)
+f : Int -> Int
+f n =
+  let g : Int -> Int = x => x + 1
+  twice g n + 1
+main = f 4
+""")
+
+test "R6 source: a recursive let of a lambda keeps its let" =
+  expectKept
+    "(CBlock (CSLet true (PVar \"g$passcase$0$lb\") (CLam ((PVar \"x\")) (CLet false PWild (CVar \"x\" AGlobal) (CIf (CBinPrim \"<=\" (CVar \"x\" AGlobal) (CLit (LInt 0)) \"Int\") (CLit (LInt 0)) (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CBinPrim \"-\" (CVar \"x\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))))) (CSExpr (CApp (CVar \"g$passcase$0$lb\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true)))"
+    "0"
+    (passCase
+      simplify
+      "f"
+      """
+f : Int -> Int
+f n =
+  let rec g = (x : Int) => if x <= 0 then 0 else g (x - 1)
+  g n
+main = f 4
+""")
+
+test "R6: a lambda reading a name rebound at its one call keeps its let" =
+  let e =
+    letVar
+      "g"
+      (CLam [pvar "x"] (name "y"))
+      (CLam [pvar "y"] (mkApp (name "g") [name "y"]))
+  expectEqual (sexpOf e) (simplified e)
+
+-- ── R8: case of a value known through its binding ─────────────────────────
+
+test "R8 source: a match on a let of a constructor reads the lambda field at its call" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"b$passcase$0$lb\") (CApp (CVar \"Box\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\"))) CallExact false)) (CSExpr (CDecision (CVar \"b$passcase$0$lb\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CLit (LInt 10))) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSExpr (CBlock (CSExpr (CBlock (CSExpr (CBinPrim \"+\" (CLit (LInt 10)) (CVar \"n\" AGlobal) \"Int\")))))))"
+    "14"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+f : Int -> Int
+f n =
+  let b = Box (x => x + n)
+  match b
+    Box g => g 10
+main = f 4
+""")
+
+test "R8 source: a match on a let of a constructor binds its variable fields" =
+  expectCase
+    "(CBlock (CSLet false (PVar \"m\") (CBinPrim \"+\" (CVar \"n\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSLet false (PVar \"p$passcase$0$lb\") (CApp (CVar \"Pair\" AGlobal) ((CVar \"n\" AGlobal) (CVar \"m\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"p$passcase$0$lb\" AGlobal) ((arm (PCon \"Pair\" (PVar \"a\") (PVar \"b\")) () (CBinPrim \"*\" (CVar \"a\" AGlobal) (CVar \"b\" AGlobal) \"Int\"))) (CTSwitch ((CTBranch (HCon \"Pair\" 2) (CTLeaf 0))) CTFail))))"
+    "(CBlock (CSLet false (PVar \"m\") (CBinPrim \"+\" (CVar \"n\" AGlobal) (CLit (LInt 1)) \"Int\")) (CSExpr (CBlock (CSExpr (CBinPrim \"*\" (CVar \"n\" AGlobal) (CVar \"m\" AGlobal) \"Int\")))))"
+    "20"
+    (passCase
+      simplify
+      "f"
+      """
+data Pair = Pair Int Int
+f : Int -> Int
+f n =
+  let m = n + 1
+  let p = Pair n m
+  match p
+    Pair a b => a * b
+main = f 4
+""")
+
+test "R8 source: a match on a top-level value reads its lambda field at the call" =
+  expectCase
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "(CBlock (CSExpr (CBlock (CSExpr (CBinPrim \"*\" (CVar \"n\" AGlobal) (CLit (LInt 3)) \"Int\")))))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+top : Box
+top = Box (x => x * 3)
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+test "R8 source: a parameter spelling a top-level value keeps the decision" =
+  expectKept
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CLit (LInt 4))) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "5"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+top : Box
+top = Box (x => x * 3)
+f : Box -> Int
+f top = match top
+  Box g => g 4
+main = f (Box (x => x + 1))
+""")
+
+-- `top` reaches `helper`, which reaches no value, so reading `top` through cuts
+-- no cycle.
+test "R8 source: a top-level value naming a binding off its cycle is read through" =
+  expectCase
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "(CBlock (CSExpr (CBlock (CSExpr (CApp (CVar \"helper\" AGlobal) ((CVar \"n\" AGlobal)) CallExact true)))))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+helper : Int -> Int
+helper x = x * 3
+top : Box
+top = Box (x => helper x)
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+-- `top` reaches `f` through `helper`, and `f` reads `top`: reading it through in
+-- `f` would take `top` off the cycle the initialisation order relies on.
+test "R8 source: a top-level value on a cycle through a binding is not read through" =
+  expectKept
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+helper : Int -> Int
+helper x = if x > 100 then f 0 else x * 3
+top : Box
+top = Box (x => helper x)
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+-- A method reaches every impl entry of it, in any module: `top` reaches `f`
+-- through `tri`'s entry, and `f` reads `top`.
+test "R8 source: a top-level value on a cycle through a method is not read through" =
+  expectKept
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "12"
+    (passCase
+      simplify
+      "f"
+      """
+interface Tri a where
+  tri : a -> Int
+impl Tri Int where
+  tri x = if x > 100 then f 0 else x * 3
+data Box = Box (Int -> Int)
+top : Box
+top = Box (x => tri x)
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+-- The field is evaluated where `b` is bound; an arm that read it again would
+-- tick the counter twice and not read 15.
+test "R8 source: an arm reading a field that is not an atom keeps the decision" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"r\") (CApp (CVar \"Ref\" AGlobal) ((CLit (LInt 0))) CallDynamic false)) (CSLet false (PVar \"b\") (CApp (CVar \"Cell\" AGlobal) ((CApp (CVar \"tick\" AGlobal) ((CVar \"r\" AGlobal) (CLit (LInt 1))) CallExact false)) CallExact false)) (CSExpr (CDecision (CVar \"b\" AGlobal) ((arm (PCon \"Cell\" (PVar \"v\")) () (CBinPrim \"+\" (CBinPrim \"*\" (CVar \"v\" AGlobal) (CLit (LInt 5)) \"Int\") (CBinPrim \"*\" (CFieldAccess (CVar \"r\" AGlobal) \"value\" \"\" -1) (CLit (LInt 10)) \"Int\") \"Int\"))) (CTSwitch ((CTBranch (HCon \"Cell\" 1) (CTLeaf 0))) CTFail))))"
+    "15"
+    (passCase
+      simplify
+      "f"
+      """
+data Cell = Cell Int
+tick : Ref Int -> Int -> Int
+tick r d =
+  r := !r * 10 + d
+  d
+f : Int -> Int
+f n =
+  let r = Ref 0
+  let b = Cell (tick r 1)
+  match b
+    Cell v => v * 5 + !r * 10
+main = f 4
+""")
+
+-- `h` runs twice, so the `Box` and its lambda are allocated once outside it;
+-- reading the lambda into `h` and returning it would allocate it per call.
+test "R8 source: a lambda field returned rather than called keeps the decision" =
+  expectKept
+    "(CBlock (CSLet false (PVar \"b$passcase$0$lb\") (CApp (CVar \"Box\" AGlobal) ((CLam ((PVar \"x\")) (CBinPrim \"+\" (CVar \"x\" AGlobal) (CVar \"n\" AGlobal) \"Int\"))) CallExact false)) (CSLet false (PVar \"h$passcase$1$lb\") (CLam ((PVar \"y\")) (CDecision (CVar \"b$passcase$0$lb\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CVar \"g\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail)))) (CSExpr (CBinPrim \"+\" (CApp (CVar \"h$passcase$1$lb\" AGlobal) ((CLit (LInt 1)) (CLit (LInt 2))) (CallOver 1) false) (CApp (CVar \"h$passcase$1$lb\" AGlobal) ((CLit (LInt 3)) (CLit (LInt 4))) (CallOver 1) false) \"Int\")))"
+    "14"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+f : Int -> Int
+f n =
+  let b = Box (x => x + n)
+  let h = y => match b
+    Box g => g
+  (h 1) 2 + (h 3) 4
+main = f 4
+""")
+
+-- The lambda is over `copyBudget` nodes, and `top` keeps it for any other
+-- reader, so the arm would carry a second copy of its code.
+test "R8 source: a top-level lambda over the copy budget keeps the decision" =
+  expectKept
+    "(CDecision (CVar \"top\" AGlobal) ((arm (PCon \"Box\" (PVar \"g\")) () (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallDynamic true))) (CTSwitch ((CTBranch (HCon \"Box\" 1) (CTLeaf 0))) CTFail))"
+    "120"
+    (passCase
+      simplify
+      "f"
+      """
+data Box = Box (Int -> Int)
+top : Box
+top = Box (x =>
+  x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x
+    + x + x + x + x + x + x + x + x + x + x)
+f : Int -> Int
+f n = match top
+  Box g => g n
+main = f 4
+""")
+
+test "R9 source: an arm rebuilding a call's constructor returns the call's value" =
+  expectCase
+    "(CDecision (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" (PVar \"e\") (PVar \"p\")) () (CApp (CVar \"Err\" AGlobal) ((CVar \"e\" AGlobal) (CVar \"p\" AGlobal)) CallExact true))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "(CBlock (CSLet false (PVar \"e$same\") (CApp (CVar \"g\" AGlobal) ((CVar \"n\" AGlobal)) CallExact false)) (CSExpr (CDecision (CVar \"e$same\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" PWild PWild) () (CVar \"e$same\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))))"
+    "-2"
+    (passCase
+      simplify
+      "h"
+      """
+data R = Ok Int | Err Int Int
+g : Int -> R
+g n = if n > 0 then Ok n else Err n 7
+h : Int -> R
+h n = match g n
+  Ok a => Ok (a + 1)
+  Err e p => Err e p
+main = match h (0 - 9)
+  Ok a => a
+  Err e p => e + p
+""")
+
+test "R9 source: an arm rebuilding a parameter's constructor returns the parameter" =
+  expectCase
+    "(CDecision (CVar \"r\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" (PVar \"e\") (PVar \"p\")) () (CApp (CVar \"Err\" AGlobal) ((CVar \"e\" AGlobal) (CVar \"p\" AGlobal)) CallExact true))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "(CDecision (CVar \"r\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" PWild PWild) () (CVar \"r\" AGlobal))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "-2"
+    (passCase
+      simplify
+      "h"
+      """
+data R = Ok Int | Err Int Int
+g : Int -> R
+g n = if n > 0 then Ok n else Err n 7
+h : R -> R
+h r = match r
+  Ok a => Ok (a + 1)
+  Err e p => Err e p
+main = match h (g (0 - 9))
+  Ok a => a
+  Err e p => e + p
+""")
+
+test "R9 source: an arm that reorders the fields keeps its constructor" =
+  expectKept
+    "(CDecision (CVar \"r\" AGlobal) ((arm (PCon \"Ok\" (PVar \"a\")) () (CApp (CVar \"Ok\" AGlobal) ((CBinPrim \"+\" (CVar \"a\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true)) (arm (PCon \"Err\" (PVar \"e\") (PVar \"p\")) () (CApp (CVar \"Err\" AGlobal) ((CVar \"p\" AGlobal) (CVar \"e\" AGlobal)) CallExact true))) (CTSwitch ((CTBranch (HCon \"Ok\" 1) (CTLeaf 0)) (CTBranch (HCon \"Err\" 2) (CTLeaf 1))) CTFail))"
+    "16"
+    (passCase
+      simplify
+      "h"
+      """
+data R = Ok Int | Err Int Int
+g : Int -> R
+g n = if n > 0 then Ok n else Err n 7
+h : R -> R
+h r = match r
+  Ok a => Ok (a + 1)
+  Err e p => Err p e
+main = match h (g (0 - 9))
+  Ok a => a
+  Err e p => e - p
+""")
+
+-- `B x` shares the body of the `A x` arm, so the body rebuilds `A` from a `B`
+-- scrutinee; returning the scrutinee there would answer `B 5`, read as -5.
+test "R9 source: an arm an or-pattern alternative shares keeps its constructor" =
+  expectKept
+    "(CDecision (CVar \"t\" AGlobal) ((arm (PCon \"A\" (PVar \"x\")) () (CApp (CVar \"A\" AGlobal) ((CVar \"x\" AGlobal)) CallExact true)) (armalt (PCon \"B\" (PVar \"x\")) () 0) (arm (PCon \"C\") () (CVar \"C\" AGlobal))) (CTSwitch ((CTBranch (HCon \"A\" 1) (CTLeaf 0)) (CTBranch (HCon \"B\" 1) (CTLeaf 1)) (CTBranch (HCon \"C\" 0) (CTLeaf 2))) CTFail))"
+    "5"
+    (passCase
+      simplify
+      "f"
+      """
+data T = A Int | B Int | C
+f : T -> T
+f t = match t
+  A x | B x => A x
+  C => C
+main = match f (B 5)
+  A n => n
+  B n => 0 - n
+  C => 0
 """)

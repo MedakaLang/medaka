@@ -1,4 +1,6 @@
-import frontend.ast.{Addr(..), BinderId, Lit(..), Pat(..)}
+import frontend.ast.{
+  Addr(..), BinderId, Lit(..), Pat(..), noBinderId, noDeclLoc
+}
 import ir.constructor_facts.{
   ConstructorFacts,
   declaredCtorArity,
@@ -6,52 +8,103 @@ import ir.constructor_facts.{
 }
 import ir.core_ir.{
   CArm(..),
+  CBind(..),
+  CClause(..),
   CExpr(..),
   CHead(..),
-  CProgram,
+  CProgram(..),
   CStmt(..),
   CTBranch(..),
   CTree(..),
+  entryMethod,
+  entryParts,
   litRuntimeType,
 }
 import ir.core_walk.{
+  bindPats,
   foldExpr,
+  freeNames,
   guardBinders,
+  nodeCount,
   patBinders,
-  rewriteExpr,
   rewriteExprScoped,
   rewriteProgram,
+  rewriteProgramScoped,
 }
-import list.{findMap, get, group, sort, zipWith}
+import list.{findMap, get, group, indexed, mapWithIndex, sort, zipWith}
 import support.ordmap.{
   OrdMap,
   omEmpty,
+  omFromNames,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
   omSize,
 }
-import support.util.{reverseL}
+import support.scc.{tarjanSCCs}
+import support.symbol_encoding.{encodePair}
+import support.util.{preludeModuleId, reverseL}
 import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
--- Core IR simplification: the local rewrites GHC's simplifier makes that move,
--- duplicate and drop no evaluation of anything but an atom.
+-- Core IR simplification: the local rewrites GHC's simplifier makes that
+-- duplicate no work, and drop and reorder no evaluation of anything but an atom
+-- or a value.
 --
--- - a non-recursive `let` of one variable to an atom is substituted into its
---   continuation and dropped, as GHC's simplifier does for a trivial
+-- - (R1) a non-recursive `let` of one variable to an atom is substituted into
+--   its continuation and dropped, as GHC's simplifier does for a trivial
 --   right-hand side;
--- - a comparison of two `Int` literals folds to a `Bool` literal;
--- - an `if` on a `Bool` literal, or on the lowered constructor `True`/`False`, becomes the branch it takes;
--- - a non-recursive `let` of a tuple of variables and wildcards to a tuple
+-- - (R2) a comparison of two `Int` literals folds to a `Bool` literal;
+-- - (R3) an `if` on a `Bool` literal, or on the lowered constructor
+--   `True`/`False`, becomes the branch it takes;
+-- - (R4) a non-recursive `let` of a tuple of variables and wildcards to a tuple
 --   becomes one `let` per component, as GHC's case-of-known-constructor does;
--- - a `match` on a saturated constructor application, or a nullary constructor,
---   becomes the arm its decision tree selects, the fields bound by one `let` each
---   in order, when that arm binds them by variables and wildcards alone;
--- - a `match` on an `if`, a `match` or a block whose every result is such a
+-- - (R5) a `match` on a saturated constructor application, or a nullary
+--   constructor, becomes the arm its decision tree selects, the fields bound by
+--   one `let` each in order, when that arm binds them by variables and wildcards
+--   alone;
+-- - (R6) an application of a lambda to exactly its parameters' count of
+--   arguments becomes the block that binds each parameter, a variable or a
+--   wildcard, to its argument by one `let` in order and ends in the lambda's
+--   body; a non-recursive `let` of a lambda is reduced the same way at its one
+--   read, when that read is the head of such an application, and dropped;
+-- - (R7) a `match` on an `if`, a `match` or a block whose every result is such a
 --   constructor is pushed into those results, each becoming the arm it selects,
 --   when no arm is selected twice and no selected arm reads a name bound on the
 --   way to its result (GHC's case-of-case, without the join points that copying
 --   an arm would need).  A `let` of such an `if` that the `match` then reads is
---   not rewritten: only the `if` written as the scrutinee is.
+--   not rewritten: only the `if` written as the scrutinee is;
+-- - (R8) a `match` on a name that a non-recursive `let`, or a top-level value,
+--   binds to a saturated constructor application becomes the arm its decision
+--   tree selects, with the fields read through the binding, as GHC's
+--   exprIsConApp_maybe reads an unfolding: a variable or a literal field is
+--   bound by a `let`, a lambda field is reduced by R6 at the arm's one
+--   application of it, and an arm that reads any other field keeps the
+--   decision.  A top-level value that may reach itself is not read through
+--   (`valueTable`).  A `let` whose last read R8 removes is dropped when its
+--   right-hand side is a value: a lambda, an atom, or a constructor applied to
+--   values;
+-- - (R9) an arm that rebuilds the constructor it matched from its own fields,
+--   in order and unchanged, returns the scrutinee instead, as GHC's case
+--   binder does: the scrutinee is a name, or is bound to one by a `let`
+--   before the `match`, and the arm's fields become wildcards.  An arm whose
+--   body an or-pattern alternative shares is kept, since the alternative's
+--   scrutinee has another constructor.  Only the arm's own pattern reaches the
+--   body, so the value is the one the arm would build, field for field: only
+--   a type argument no field carries can differ, and no engine represents
+--   one.  R9 runs once, over the whole program after the other rules settle,
+--   and not in `simplifyExpr`: an arm it rewrites no longer ends in a
+--   constructor, which R7 reads.
+--
+-- Work duplication.  A bound value is substituted only where it is consumed on
+-- the spot.  A lambda lands only as the head of an application R6 reduces in the
+-- same step, so no closure is allocated where it lands, under a lambda or not.
+-- A constructor application is never substituted: a field that is not an atom
+-- was evaluated where the value was bound, and an arm may not evaluate it again.
+-- A lambda moves when that application is its binding's one read, and the
+-- binding is then dropped.  A lambda that the binding keeps for other reads (a
+-- top-level value's, or a local read more than once) is copied only when it has
+-- at most `copyBudget` nodes: the copy duplicates code, not an allocation.  A
+-- recursive `let` is neither substituted nor read through.
 --
 -- The rules run to a fixpoint, bounded at `maxRounds` rounds.  Arithmetic is not
 -- folded: a fixed-width wrap and an `Int` overflow are obligations of the
@@ -61,26 +114,172 @@ import types.runtime_types.{BinderRow(..), BinderTypeTable, binderRowIn}
 maxRounds : Int
 maxRounds = 4
 
+-- The node count of a lambda R8 may copy into an arm while its binding stays.
+copyBudget : Int
+copyBudget = 48
+
 -- What the rules read: [binders] is the binder table of the program's facts
 -- (`pfBinders`), with none no literal is substituted; [ctors] answers a
--- constructor's declared arity.
+-- constructor's declared arity; [values] holds the top-level values R8 reads
+-- through (`valueTable`).  A top-level name is read through only where no
+-- enclosing binder rebinds it, so a walk over a fragment takes the fragment's
+-- enclosing scope (`simplifyExpr`), or takes no values.
 public export data SimplifyFacts = SimplifyFacts {
   binders : Option BinderTypeTable,
   ctors : ConstructorFacts,
+  values : OrdMap Bound,
 }
+
+-- A value R8 reads through its binding: its constructor and each field.
+data Bound = Bound String (List FieldRead)
+
+-- How an arm may read one field of a bound value.
+data FieldRead =
+  -- a variable or a literal, bound by a `let` in the arm
+  | ReadAtom CExpr
+  -- a lambda, reduced at the arm's one application of it, when the flag allows
+  -- it to land there
+  | ReadLam CExpr Bool
+  -- anything else, which the arm may not read
+  | ReadNone
 
 -- [prog] simplified; [table] is the binder table of the program's facts.
 export
 simplifyProgram : Option BinderTypeTable -> CProgram -> CProgram
 simplifyProgram table prog =
-  let facts = SimplifyFacts table (planConstructors prog)
-  settle (fires => rewriteProgram (step facts fires)) maxRounds prog
+  let facts = programFacts table prog
+  rewriteProgram
+    (sameScrutinee facts.ctors)
+    (settle (fires => rewriteProgramScoped (step facts fires)) maxRounds prog)
+
+-- The facts the rules read about [prog]: its constructors and its top-level
+-- values.
+export
+programFacts : Option BinderTypeTable -> CProgram -> SimplifyFacts
+programFacts table prog =
+  let ctors = planConstructors prog
+  SimplifyFacts table ctors (valueTable ctors prog)
 
 -- [e] simplified, for a pass that instantiates a body and wants it settled.
+-- [scope] holds the binders that enclose [e]: a top-level value is read through
+-- only where none of them rebinds its name.
 export
-simplifyExpr : SimplifyFacts -> CExpr -> CExpr
-simplifyExpr facts e =
-  settle (fires => rewriteExpr (step facts fires)) maxRounds e
+simplifyExpr : SimplifyFacts -> OrdMap Unit -> CExpr -> CExpr
+simplifyExpr facts scope e =
+  settle (fires => rewriteExprScoped (step facts fires) scope) maxRounds e
+
+-- Each top-level value with no parameters whose body is a saturated
+-- constructor application, `CStatic` or not, by name, unless it may reach
+-- itself.  A lambda field may be copied when it is within `copyBudget`.
+--
+-- The initialisation order holds a value after what it may reach unless both
+-- are on one cycle.  Once every read of a value on a cycle is replaced by its
+-- fields, nothing on the cycle reaches the value, and the order would no longer
+-- hold.  A value on no cycle stays on none: a read through it replaces an edge
+-- to it by edges to what it already reaches.
+valueTable : ConstructorFacts -> CProgram -> OrdMap Bound
+valueTable ctors prog =
+  let rows = filterMap (valueRow ctors) (progBinds prog)
+  let cyclic = cyclicValues prog (map fst rows)
+  fold
+    (acc (name, row) =>
+      if omHasKey name cyclic then acc else omInsert name row acc)
+    omEmpty
+    rows
+
+valueRow : ConstructorFacts -> CBind -> Option (String, Bound)
+valueRow ctors (CBind name [CClause [] body] _ _) =
+  map
+    ((ctor, args) => (name, Bound ctor (map (fieldRead False) args)))
+    (knownCtor ctors (unStatic body))
+valueRow _ _ = None
+
+progBinds : CProgram -> List CBind
+progBinds (CProgram binds _ _ _ _ _) = binds
+
+-- The values of [roots] that may reach themselves in the graph
+-- `global_plan.mayReachGraph` builds: a binding or an impl entry reaches each
+-- top-level binding its body names and each method it calls, and a method
+-- reaches each impl entry of it, in any module.
+cyclicValues : CProgram -> List String -> OrdMap Unit
+cyclicValues (CProgram binds _ _ impls _ _) roots =
+  let bindIndex = fold (m b => omInsert (topName b) b m) omEmpty binds
+  let entries = mapWithIndex (i e => ("impl " ++ intToString i, e)) impls
+  let entryIndex = fold (m (key, e) => omInsert key e m) omEmpty entries
+  let methods =
+    fold
+      (m (key, e) =>
+        let node = "method " ++ entryMethod e
+        omInsert node (key :: optionOr [] (omLookup node m)) m)
+      omEmpty
+      entries
+  let successors node = match omLookup node bindIndex
+    Some (CBind _ clauses _ _) => flatMap (clauseReach bindIndex) clauses
+    None => match omLookup node entryIndex
+      Some e =>
+        let (params, body) = entryParts e
+        bodyReach bindIndex params body
+      None => optionOr [] (omLookup node methods)
+  let adj = reachAll successors roots omEmpty
+  fold
+    (acc comp => match comp
+      [n] =>
+        if elem n (optionOr [] (omLookup n adj)) then omInsert n () acc else acc
+      _ => omFromNames comp acc)
+    omEmpty
+    (tarjanSCCs (omKeys adj) adj)
+
+-- The top-level bindings and the method nodes [body] may reach, [params]
+-- bound.  A bare name the backend resolves to its `core` definition reaches it
+-- (`global_plan.mentionTarget`).
+bodyReach : OrdMap CBind -> List Pat -> CExpr -> List String
+bodyReach bindIndex params body =
+  filterMap (topTarget bindIndex) (freeNames (flatMap patBinders params) body)
+    ++ foldExpr (acc e => methodNode e ++ acc) [] body
+
+clauseReach : OrdMap CBind -> CClause -> List String
+clauseReach bindIndex (CClause params body) = bodyReach bindIndex params body
+
+topTarget : OrdMap CBind -> String -> Option String
+topTarget bindIndex x =
+  if omHasKey x bindIndex then
+    Some x
+  else
+    let mangled = encodePair preludeModuleId x
+    if omHasKey mangled bindIndex then Some mangled else None
+
+methodNode : CExpr -> List String
+methodNode (CMethod m _) = ["method " ++ m]
+methodNode _ = []
+
+-- The successors of every node reachable from [todo], by node.
+reachAll : (String -> List String) ->
+  List String ->
+  OrdMap (List String) ->
+  OrdMap (List String)
+reachAll _ [] adj = adj
+reachAll successors (n :: todo) adj =
+  if omHasKey n adj then
+    reachAll successors todo adj
+  else
+    let out = successors n
+    reachAll successors (out ++ todo) (omInsert n out adj)
+
+topName : CBind -> String
+topName (CBind name _ _ _) = name
+
+unStatic : CExpr -> CExpr
+unStatic (CStatic e) = e
+unStatic e = e
+
+-- How a field may be read; [moved] says the binding is dropped once it is read,
+-- so a lambda moves rather than being copied.
+fieldRead : Bool -> CExpr -> FieldRead
+fieldRead _ (a@(CVar _ _)) = ReadAtom a
+fieldRead _ (a@(CLit l)) = if sharedLit l then ReadAtom a else ReadNone
+fieldRead moved (lam@(CLam _ _)) =
+  ReadLam lam (moved || nodeCount lam <= copyBudget)
+fieldRead _ _ = ReadNone
 
 -- [x] rewritten by [rewrite] until a round fires no rule, or [rounds] run out.
 settle : (Ref Int -> a -> a) -> Int -> a -> a
@@ -98,33 +297,44 @@ fired fires x =
   fires := !fires + 1
   x
 
--- One rule at the root of [e].
-step : SimplifyFacts -> Ref Int -> CExpr -> CExpr
-step _ fires (CIf cond yes no)
+-- One rule at the root of [e]; [scope] holds the binders enclosing it.
+step : SimplifyFacts -> Ref Int -> OrdMap Unit -> CExpr -> CExpr
+step _ fires _ (CIf cond yes no)
   | (Some taken) <- knownBool cond = fired fires (if taken then yes else no)
-step _ fires (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
+step _ fires _ (e@(CBinPrim op (CLit (LInt a)) (CLit (LInt b)) "Int" _)) =
   optionOr
     e
     (map (answer => fired fires (CLit (LBool answer))) (compareInts op a b))
-step facts fires (e@(CLet False (PVar y _ bid) rhs body)) = optionOr e (do
-  atom <- atomFor facts.binders bid rhs
-  body2 <- substitute y atom body
-  Some (fired fires body2))
-step _ fires (e@(CLet False (PTuple pats) rhs body)) =
+step _ fires _ (e@(CApp (CLam pats body) args _)) =
+  optionOr e (map (out => fired fires out) (boundBlock pats args body))
+step facts fires _ (e@(CLet False (pat@(PVar y _ bid)) rhs body)) =
+  match atomFor facts.binders bid rhs
+    Some atom =>
+      optionOr e (map (out => fired fires out) (substitute y atom body))
+    None => match bindingRule facts.ctors y rhs body
+      Some (Rebound True body2) => fired fires (CLet False pat rhs body2)
+      Some (Rebound False body2) => fired fires body2
+      None => e
+step _ fires _ (e@(CLet False (PTuple pats) rhs body)) =
   optionOr
     e
     (map
       (stmts => fired fires (CBlock (stmts ++ [CSExpr body])))
       (splitTuple pats rhs body))
-step facts fires (CBlock stmts) = CBlock (stepStmts facts.binders fires stmts)
-step facts fires (e@(CDecision scrut arms tree)) =
+step facts fires _ (CBlock stmts) =
+  CBlock (bindStmts facts.ctors fires (stepStmts facts.binders fires stmts))
+step facts fires scope (e@(CDecision scrut arms tree)) =
   match knownDecision facts scrut arms tree
     Some known => fired fires known
-    None =>
-      optionOr
-        e
-        (map (out => fired fires out) (caseOfCase facts arms tree scrut))
-step _ _ e = e
+    None => match caseOfCase facts arms tree scrut
+      Some out => fired fires out
+      None =>
+        optionOr
+          e
+          (map
+            (out => fired fires out)
+            (topLevelDecision facts scope scrut arms tree))
+step _ _ _ e = e
 
 -- The Bool a condition is known to be: a literal, or the lowered constructor
 -- `True`/`False`.  Typed lowering stamps every `CVar` `AGlobal`, locals included,
@@ -135,6 +345,71 @@ knownBool (CLit (LBool b)) = Some b
 knownBool (CVar "True" AGlobal) = Some True
 knownBool (CVar "False" AGlobal) = Some False
 knownBool _ = None
+
+-- ── an arm that rebuilds its scrutinee ────────────────────────────────────
+
+-- [e] with R9 applied when it is a decision with an arm that rebuilds its
+-- scrutinee.
+sameScrutinee : ConstructorFacts -> CExpr -> CExpr
+sameScrutinee ctors (e@(CDecision scrut arms tree)) =
+  optionOr e (sameArms ctors scrut arms tree)
+sameScrutinee _ e = e
+
+-- The decision with each arm that rebuilds its scrutinee returning it (R9).  A
+-- scrutinee that is not a name is bound first, to a name made from the first
+-- field of the first such arm, which no other arm reads.  An arm whose body an
+-- or-pattern alternative shares is kept: the alternative reaches the body with
+-- a scrutinee of another constructor.
+sameArms : ConstructorFacts -> CExpr -> List CArm -> CTree -> Option CExpr
+sameArms ctors scrut arms tree =
+  let rebuilt = rebuiltAt ctors (flatMap altOwner arms)
+  let numbered = indexed arms
+  do
+    field <- findMap rebuilt numbered
+    match scrut
+      CVar _ _ =>
+        Some (CDecision scrut (map (sameArm rebuilt scrut) numbered) tree)
+      _ =>
+        let named = CVar "\{field}$same" AGlobal
+        Some
+          (CBlock [
+            CSLet False (PVar "\{field}$same" noDeclLoc noBinderId) scrut,
+            CSExpr (CDecision named (map (sameArm rebuilt named) numbered) tree),
+          ])
+
+-- `rebuiltField` of an arm numbered in its decision, none for an arm whose
+-- index is in [shared].
+rebuiltAt : ConstructorFacts -> List Int -> (Int, CArm) -> Option String
+rebuiltAt ctors shared (i, arm) =
+  if elem i shared then None else rebuiltField ctors arm
+
+-- The index of the arm an or-pattern alternative shares the body of.
+altOwner : CArm -> List Int
+altOwner (CArmAlt _ _ owner) = [owner]
+altOwner _ = []
+
+-- [arm] returning [named] when [rebuilt] says it rebuilds its scrutinee.
+sameArm : ((Int, CArm) -> Option String) -> CExpr -> (Int, CArm) -> CArm
+sameArm rebuilt named (i, arm@(CArm (PCon c pats) _ _)) =
+  if isSome (rebuilt (i, arm)) then
+    CArm (PCon c (map (_ => PWild) pats)) [] named
+  else
+    arm
+sameArm _ _ (_, arm) = arm
+
+-- The first field binder of an arm with no guard whose body applies the
+-- constructor it matched, saturated, to the arm's field binders in order.
+rebuiltField : ConstructorFacts -> CArm -> Option String
+rebuiltField ctors (CArm (PCon c (pats@((PVar x _ _) :: _))) [] (CApp (CVar c2 _) args _))
+  | c2 == c
+    && declaredCtorArity ctors c == Some (length pats)
+    && length args == length pats
+    && all sameField (zipWith (p a => (p, a)) pats args) = Some x
+rebuiltField _ _ = None
+
+sameField : (Pat, CExpr) -> Bool
+sameField (PVar x _ _, CVar y _) = x == y
+sameField _ = False
 
 -- ── case of a known constructor ───────────────────────────────────────────
 
@@ -148,7 +423,7 @@ knownDecision facts scrut arms tree = map snd (knownArm facts scrut arms tree)
 -- The index of the arm `knownDecision` selects, with its block.
 knownArm : SimplifyFacts -> CExpr -> List CArm -> CTree -> Option (Int, CExpr)
 knownArm facts scrut arms tree = do
-  (ctor, args) <- knownCtor facts scrut
+  (ctor, args) <- knownCtor facts.ctors scrut
   i <- selectedLeaf ctor tree
   arm <- get i arms
   out <- fieldsBlock ctor args arm
@@ -157,12 +432,12 @@ knownArm facts scrut arms tree = do
 -- The constructor of a scrutinee and its arguments, when it is applied to exactly
 -- its declared arity.  A local cannot spell a capitalised name, so the stamp on the
 -- `CVar` is not consulted (see `knownBool`).
-knownCtor : SimplifyFacts -> CExpr -> Option (String, List CExpr)
-knownCtor facts (CVar c _) = match declaredCtorArity facts.ctors c
+knownCtor : ConstructorFacts -> CExpr -> Option (String, List CExpr)
+knownCtor ctors (CVar c _) = match declaredCtorArity ctors c
   Some 0 => Some (c, [])
   _ => None
-knownCtor facts (CApp (CVar c _) args _)
-  | declaredCtorArity facts.ctors c == Some (length args)
+knownCtor ctors (CApp (CVar c _) args _)
+  | declaredCtorArity ctors c == Some (length args)
     && not (isEmpty args) = Some (c, args)
 knownCtor _ _ = None
 
@@ -196,12 +471,198 @@ branchFor _ _ = None
 -- The block that binds the fields of [arm] to [args] in order and ends in its body.
 fieldsBlock : String -> List CExpr -> CArm -> Option CExpr
 fieldsBlock ctor args (CArm (PCon c pats) [] body)
-  | c == ctor
-    && length pats == length args
-    && all simpleComponent pats
-    && laterFree pats args =
-    Some (CBlock (zipWith (CSLet False) pats args ++ [CSExpr body]))
+  | c == ctor = boundBlock pats args body
 fieldsBlock _ _ _ = None
+
+-- The block that binds each of [pats], a variable or a wildcard, to its
+-- argument in order and ends in [body].  `None` when the counts differ or an
+-- argument reads the name an earlier pattern binds.
+boundBlock : List Pat -> List CExpr -> CExpr -> Option CExpr
+boundBlock pats args body =
+  if length pats == length args
+    && all simpleComponent pats
+    && laterFree pats args then
+    Some (CBlock (zipWith (CSLet False) pats args ++ [CSExpr body]))
+  else
+    None
+
+-- ── values read through a binding ─────────────────────────────────────────
+
+-- What a rule at a `let` leaves: whether the `let` stays, and its new
+-- continuation.
+data Rebound = Rebound { keepsLet : Bool, continuation : CExpr }
+
+-- R6 and R8 at a non-recursive `let` of [x] to [rhs] before [body].  `None`
+-- when nothing changes.
+bindingRule : ConstructorFacts -> String -> CExpr -> CExpr -> Option Rebound
+bindingRule _ x (rhs@(CLam _ _)) body =
+  map (Rebound False) (applyOnce x rhs omEmpty body)
+bindingRule ctors x rhs body = do
+  (ctor, args) <- knownCtor ctors rhs
+  let moved = isValue ctors rhs && readCount x body == 1
+  body2 <- throughBinding x (Bound ctor (map (fieldRead moved) args)) body
+  Some (Rebound (not (isValue ctors rhs) || mentions [x] body2) body2)
+
+-- The block rules of `bindingRule`, each `let` before the statements after it.
+bindStmts : ConstructorFacts -> Ref Int -> List CStmt -> List CStmt
+bindStmts ctors fires stmts = go stmts
+  where
+    go ((s@(CSLet False (PVar x _ _) rhs)) :: rest@(_ :: _)) =
+      match bindingRule ctors x rhs (CBlock rest)
+        Some (Rebound True (CBlock rest2)) => fired fires (s :: go rest2)
+        Some (Rebound False (CBlock rest2)) => fired fires (go rest2)
+        _ => s :: go rest
+    go (s :: rest) = s :: go rest
+    go [] = []
+
+-- An expression whose evaluation has no effect and does no work but allocate.
+isValue : ConstructorFacts -> CExpr -> Bool
+isValue _ (CLam _ _) = True
+isValue _ (CVar _ _) = True
+isValue _ (CLit _) = True
+isValue ctors (CStatic e) = isValue ctors e
+isValue ctors e = match knownCtor ctors e
+  Some (_, args) => all (isValue ctors) args
+  None => False
+
+-- [body] with each decision on [x], where no binder in [body] rebinds it, read
+-- through [bound].  `None` when none is, or [body] assigns [x] or a name a
+-- field reads.
+throughBinding : String -> Bound -> CExpr -> Option CExpr
+throughBinding x bound body =
+  if assignsAny (x :: boundNames bound) body then
+    None
+  else
+    rewriteOnce (readThrough x bound) body
+
+-- [body] rewritten by the scoped rule [f], which sets its flag when it fires.
+-- `None` when it never did.
+rewriteOnce : (Ref Bool -> OrdMap Unit -> CExpr -> CExpr) ->
+  CExpr ->
+  Option CExpr
+rewriteOnce f body =
+  let done = Ref False
+  let out = rewriteExprScoped (f done) omEmpty body
+  if !done then Some out else None
+
+readThrough : String -> Bound -> Ref Bool -> OrdMap Unit -> CExpr -> CExpr
+readThrough x bound done scope (e@(CDecision (CVar y _) arms tree))
+  | y == x
+    && not
+      (omHasKey
+        x
+        scope) = match selectThrough bound (omInsert x () scope) arms tree
+    Some out => block done out
+    None => e
+readThrough _ _ _ _ e = e
+
+-- The names a bound value's fields read.
+boundNames : Bound -> List String
+boundNames (Bound _ reads) = flatMap readNames reads
+
+readNames : FieldRead -> List String
+readNames (ReadAtom a) = atomNames a
+readNames (ReadLam lam _) = freeNames [] lam
+readNames ReadNone = []
+
+-- R8 at a decision on a top-level value no binder in [scope] rebinds.
+topLevelDecision : SimplifyFacts ->
+  OrdMap Unit ->
+  CExpr ->
+  List CArm ->
+  CTree ->
+  Option CExpr
+topLevelDecision facts scope (CVar x _) arms tree
+  | not (omHasKey x scope) = do
+    bound <- omLookup x facts.values
+    selectThrough bound scope arms tree
+topLevelDecision _ _ _ _ _ = None
+
+-- The arm a decision on [bound] selects, as a block that binds each atom field
+-- by a `let` and reduces the arm's application of each lambda field.  [outer]
+-- holds the names that a binder between the value's binding and the decision
+-- gives another meaning; a field reading one of them is captured.
+selectThrough : Bound -> OrdMap Unit -> List CArm -> CTree -> Option CExpr
+selectThrough (Bound ctor reads) outer arms tree = do
+  i <- selectedLeaf ctor tree
+  arm <- get i arms
+  readArm ctor reads outer arm
+
+readArm : String -> List FieldRead -> OrdMap Unit -> CArm -> Option CExpr
+readArm ctor reads outer (CArm (PCon c pats) [] body)
+  | c == ctor && length pats == length reads && all simpleComponent pats = do
+    (lets, body2) <- readFields (bindPats pats outer) pats reads body
+    Some (CBlock (lets ++ [CSExpr body2]))
+readArm _ _ _ _ = None
+
+-- The `let`s that bind the atom fields in order, and [body] with each lambda
+-- field reduced; [inner] adds the arm's own binders to the captured names.
+readFields : OrdMap Unit ->
+  List Pat ->
+  List FieldRead ->
+  CExpr ->
+  Option (List CStmt, CExpr)
+readFields inner pats0 reads0 body = go pats0 reads0
+  where
+    go (pat :: pats) (read :: reads) = do
+      (lets, body2) <- go pats reads
+      readField inner pat read lets body2
+    go _ _ = Some ([], body)
+
+readField : OrdMap Unit ->
+  Pat ->
+  FieldRead ->
+  List CStmt ->
+  CExpr ->
+  Option (List CStmt, CExpr)
+readField _ PWild _ lets body = Some (lets, body)
+readField inner (pat@(PVar _ _ _)) (ReadAtom a) lets body =
+  if capturedIn inner a then None else Some (CSLet False pat a :: lets, body)
+readField _ (PVar p _ _) _ lets body
+  | not (mentions [p] body) = Some (lets, body)
+readField inner (PVar p _ _) (ReadLam lam True) lets body =
+  map (body2 => (lets, body2)) (applyOnce p lam inner body)
+readField _ _ _ _ _ = None
+
+-- [body] with its one read of [x], the head of an application R6 reduces,
+-- replaced by that reduction of [lam].  `None` when [x] is read anywhere else or
+-- assigned, the body assigns a name [lam] reads, or a binder at the read or a
+-- name in [outer] gives such a name another meaning.
+applyOnce : String -> CExpr -> OrdMap Unit -> CExpr -> Option CExpr
+applyOnce x (lam@(CLam pats lamBody)) outer body =
+  let free = freeNames [] lam
+  if readCount x body /= 1
+    || any (n => omHasKey n outer) free
+    || assignsAny free body then
+    None
+  else
+    rewriteOnce (applyAt x pats lamBody free) body
+applyOnce _ _ _ _ = None
+
+applyAt : String ->
+  List Pat ->
+  CExpr ->
+  List String ->
+  Ref Bool ->
+  OrdMap Unit ->
+  CExpr ->
+  CExpr
+applyAt x pats lamBody free done scope (e@(CApp (CVar f _) args _))
+  | f == x && not (omHasKey x scope) && not (any (n => omHasKey n scope) free) =
+    optionOr e (map (out => block done out) (boundBlock pats args lamBody))
+applyAt _ _ _ _ _ _ e = e
+
+-- How many nodes of [e] read or assign [x], shadowed or not.
+readCount : String -> CExpr -> Int
+readCount x e = foldExpr (n node => if touches [x] node then n + 1 else n) 0 e
+
+-- [e] assigns one of [names] somewhere.
+assignsAny : List String -> CExpr -> Bool
+assignsAny names e = foldExpr (acc node => acc || assignsIn names node) False e
+
+assignsIn : List String -> CExpr -> Bool
+assignsIn names (CBlock stmts) = any (assignsTo names) stmts
+assignsIn _ _ = False
 
 -- ── case of case ───────────────────────────────────────────────────────────
 

@@ -1,0 +1,9 @@
+base instr=107897953513 cpu_user_sys=39.24 0.99
+head instr=114586434728 cpu_user_sys=43.83 1.24
+head instr=114772323272 cpu_user_sys=41.31 1.19
+base instr=107433864526 cpu_user_sys=36.13 1.11
+base instr=106286308780 cpu_user_sys=35.62 1.03
+head instr=114704097828 cpu_user_sys=35.72 1.18
+head instr=113281368765 cpu_user_sys=33.11 1.01
+base instr=106124858084 cpu_user_sys=34.18 0.92
+stdout identical

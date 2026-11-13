@@ -1,0 +1,15 @@
+base1 make rc=0
+base1 make user=576.11 sys=55.78 wall=243.06
+base1 instr(M): emit=320074 clang=1264447 other=81838 total=1666359
+head1 make rc=0
+head1 make user=595.22 sys=56.85 wall=255.24
+head1 instr(M): emit=348708 clang=1260453 other=82535 total=1691696
+head2 make rc=0
+head2 make user=669.62 sys=68.57 wall=298.70
+head2 instr(M): emit=371764 clang=1263656 other=86497 total=1721917
+base2 make rc=0
+base2 make user=653.54 sys=62.51 wall=274.87
+base2 instr(M): emit=329756 clang=1268809 other=83899 total=1682464
+COLDDONE
+
+[exited with code 0]
