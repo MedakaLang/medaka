@@ -1,0 +1,22 @@
+-- A top-level cell kept monomorphic by the value restriction has one callback
+-- row for the whole module; two helpers cannot view it at different rows.
+-- Expected diagnostic: `effect row mismatch inside a non-covariant type argument`.
+-- No signature: the cell's row is the one the module's uses decide.
+-- lint-disable-next-line rule-missing-signature
+cell = Ref (_ => ())
+
+writeNoisy : Ref (Unit -> <Stdout> Unit) -> Unit
+writeNoisy r = r := _ => putStr "LEAK\n"
+
+runQuiet : Ref (Unit -> Unit) -> Unit
+runQuiet r = r.value ()
+
+poke : Unit -> Unit
+poke () = writeNoisy cell
+
+fire : Unit -> Unit
+fire () = runQuiet cell
+
+main =
+  poke ()
+  fire ()

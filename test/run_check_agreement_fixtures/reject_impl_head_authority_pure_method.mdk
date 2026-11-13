@@ -1,0 +1,13 @@
+-- A method body reads at the impl head's authority index under a method
+-- signature that declares no effect.
+-- Expected diagnostic: `performs <FileRead p> where only <> is allowed`.
+data Handle (p : Authority FileRead) = Handle (String @p)
+
+interface Reader h where
+  readIt : h -> Result String String
+
+impl Reader (Handle p) where
+  readIt h = match h
+    Handle s => readFile s
+
+main = ()

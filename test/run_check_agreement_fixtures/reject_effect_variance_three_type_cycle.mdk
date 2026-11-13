@@ -1,0 +1,14 @@
+-- `a` reaches a contravariant position only through two other types of a
+-- three-type cycle; the variance fixpoint must carry it back to `First`.
+-- Expected diagnostic: `effect row mismatch inside a non-covariant type argument`.
+data First a = First Int (Second a) | Stop
+data Second a = Second Int (Third a)
+data Third a = Third (a -> Unit) (First a)
+
+widen : First (Unit -> Unit) -> First (Unit -> <Stdout> Unit)
+widen x = x
+
+main : <> Unit
+main = match widen (First 0 (Second 0 (Third (g => g ()) Stop)))
+  First _ (Second _ (Third k _)) => k (_ => putStr "LEAK\n")
+  Stop => ()

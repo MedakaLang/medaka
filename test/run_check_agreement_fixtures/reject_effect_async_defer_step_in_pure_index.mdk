@@ -1,0 +1,15 @@
+-- A `defer` block's steps share the block's `Effect` index: a printing step
+-- does not fit an `Async <> Int`.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+import async.{Async, liftIO, runAsync}
+
+prog : Async <> Int
+prog = defer
+  x <- liftIO (_ => 1)
+  y <- liftIO (_ => let _ = putStr "LEAK\n" in 2)
+  deferPure (x + y)
+
+pureCaller : Unit -> Int
+pureCaller () = runAsync prog
+
+main = println (pureCaller ())

@@ -1,0 +1,16 @@
+-- The other argument order: the consumer's closed parameter row fixes the
+-- type variable first, and the printing function arrives second.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+callsIt : (Unit -> Unit) -> Unit
+callsIt g = g ()
+
+applyTo : (a -> b) -> a -> b
+applyTo f x = f x
+
+shout : Unit -> <Stdout> Unit
+shout () = putStr "LEAK\n"
+
+pureCaller : Unit -> Unit
+pureCaller () = applyTo callsIt shout
+
+main = pureCaller ()

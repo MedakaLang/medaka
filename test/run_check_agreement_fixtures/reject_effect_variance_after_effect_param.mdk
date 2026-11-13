@@ -1,0 +1,11 @@
+-- The polarity of a type parameter is read at its own position when an
+-- `Effect` parameter sits between two type parameters: `b` is contravariant.
+-- Expected diagnostic: `effect row mismatch inside a non-covariant type argument`.
+data Sink a (e : Effect) b = Sink a (b -> Unit)
+
+widen : Sink Int <> (Unit -> Unit) -> Sink Int <> (Unit -> <Stdout> Unit)
+widen x = x
+
+main : <> Unit
+main = match widen (Sink 1 (g => g ()))
+  Sink _ k => k (_ => putStr "LEAK\n")

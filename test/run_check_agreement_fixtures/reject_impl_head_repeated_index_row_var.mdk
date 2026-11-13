@@ -1,0 +1,18 @@
+-- A row variable an impl head repeats in two `Effect` indices is one row: the
+-- goal's two indices differ, so the instance does not apply.
+-- Expected diagnostic: `no impl of Conv for (Later <Stdout> Int) (Later <> Int)`.
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+interface Conv a b where
+  conv : a -> b
+
+impl Conv (Later e Int) (Later e Int) where
+  conv x = x
+
+runPure : Later <> Int -> Int
+runPure (Later t) = t ()
+
+pureCaller : Unit -> Int
+pureCaller () = runPure (conv (Later (_ => let _ = putStr "LEAK\n" in 1)))
+
+main = println (pureCaller ())

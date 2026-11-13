@@ -1,0 +1,15 @@
+-- A method written with fewer patterns than its signature has arrows still
+-- owes the signature's rows on the arrows it returns.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+interface Greeter a where
+  greet : a -> String -> Unit
+
+data Quiet = Quiet
+
+impl Greeter Quiet where
+  greet _ = putStr
+
+pureCaller : Unit -> Unit
+pureCaller () = greet Quiet "LEAK\n"
+
+main = pureCaller ()

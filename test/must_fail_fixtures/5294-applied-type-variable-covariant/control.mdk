@@ -1,0 +1,15 @@
+-- Both cells at one row.
+keep : f a -> f a -> f a
+keep x y = x
+
+pureCaller : Unit -> Unit
+pureCaller u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let w : Ref (Unit -> Unit) = Ref (v => ())
+  let both = keep r w
+  both := (v => ())
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

@@ -1,0 +1,15 @@
+-- An impl head's row variable is the caller's: a method that returns a
+-- printing closure at `Unit -> <e> Unit` has chosen `e` itself.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+interface Mk f where
+  mk : Unit -> f
+
+impl Mk (Unit -> <e> Unit) where
+  mk () = _ => putStr "LEAK\n"
+
+pureCaller : Unit -> Unit
+pureCaller () =
+  let f : Unit -> Unit = mk ()
+  f ()
+
+main = pureCaller ()

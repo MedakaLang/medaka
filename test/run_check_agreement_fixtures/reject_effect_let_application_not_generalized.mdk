@@ -1,0 +1,18 @@
+-- A let bound to an application is not generalized, so the cell it names has
+-- one callback row: after a printing callback is written, a read is not pure.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+quiet : Unit -> Unit
+quiet () = ()
+
+-- No signature: the row of the cell `mkCell` returns is the inferred one.
+-- lint-disable-next-line rule-missing-signature
+mkCell () = Ref quiet
+
+pureCaller : Unit -> Unit
+pureCaller () =
+  let r = mkCell ()
+  r := _ => putStr "LEAK\n"
+  let g : Unit -> Unit = r.value
+  g ()
+
+main = pureCaller ()

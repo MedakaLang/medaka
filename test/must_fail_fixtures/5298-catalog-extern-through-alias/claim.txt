@@ -1,0 +1,19 @@
+issue: 5298
+what: `type Reader = (path : String) -> <FileRead path> ...; extern readFile : Reader`
+what: checks clean with the alias's named binder dropped (the row prints as the bare
+what: `<FileRead>`), and `run`, the vm and `build` then each die with an internal
+what: panic because the file extern has no grant argument. Correct verdict: the alias
+what: expands with its binder, or the redeclaration is refused with a diagnostic.
+cmd: check main.mdk
+exit: 0
+stdout-line: readFile : String -> <FileRead> Result String String
+stdout-line: main : <FileRead, Stdout> Unit
+control: check control.mdk
+why-verb: `check`, because the accepted signature is the defect and it is stable text.
+why-verb: The three panics that follow carry compiler source positions
+why-verb: (`eval.mdk:1046:16`, `llvm_emit.mdk:2454:7`) that any edit above them moves.
+why-stdout: two whole lines: the binder-less signature, and `main`'s to show the
+why-stdout: command ran to the end. Either fix changes the first: a kept binder prints
+why-stdout: `(path : String) -> <FileRead path> ...`, a refusal exits 1.
+why-control: control.mdk writes the catalog's own signature inline and must check
+why-control: clean. If it breaks, catalog redeclaration broke, not the alias.

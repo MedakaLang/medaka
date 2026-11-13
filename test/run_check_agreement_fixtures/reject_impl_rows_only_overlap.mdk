@@ -1,0 +1,13 @@
+-- Instance selection cannot tell two arrow rows apart, so two impls whose
+-- heads differ only in a row overlap.
+-- Expected diagnostic: `overlapping impls of Runner`.
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner (Unit -> Unit) where
+  runIt f = f ()
+
+impl Runner (Unit -> <Stdout> Unit) where
+  runIt _ = ()
+
+main = ()

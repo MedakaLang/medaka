@@ -1,0 +1,16 @@
+-- The head is a newtype over a pure arrow, so the row is checked where the
+-- newtype is built, before any instance is selected.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+newtype Thunk = Thunk (Unit -> Unit)
+
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner Thunk where
+  runIt f = match f
+    Thunk g => g ()
+
+pureCaller : Unit -> Unit
+pureCaller () = runIt (Thunk (_ => putStr "LEAK\n"))
+
+main = pureCaller ()

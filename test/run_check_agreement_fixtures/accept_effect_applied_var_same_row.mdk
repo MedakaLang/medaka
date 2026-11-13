@@ -1,0 +1,16 @@
+-- Two cells at one callback row meet at an applied type variable.
+-- Expected value from the source: `pureCaller` prints nothing, then `done`.
+keep : f a -> f a -> f a
+keep x _ = x
+
+pureCaller : Unit -> Unit
+pureCaller () =
+  let r : Ref (Unit -> Unit) = Ref (_ => ())
+  let w : Ref (Unit -> Unit) = Ref (_ => ())
+  let both = keep r w
+  both := _ => ()
+  r.value ()
+
+main =
+  pureCaller ()
+  println "done"

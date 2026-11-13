@@ -1,0 +1,21 @@
+-- The same flow with the list supplied before the constructor, so the element
+-- variable is shaped by the printing callbacks first and meets the
+-- constructor's closed field row second.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+data Box = Box (Unit -> Unit)
+
+shout : Unit -> <Stdout> Unit
+shout () = putStr "LEAK\n"
+
+runBox : Box -> Unit
+runBox (Box f) = f ()
+
+each2 : List a -> (a -> b) -> List b
+each2 xs f = map f xs
+
+pureCaller : Unit -> Unit
+pureCaller () = match each2 [shout] Box
+  [b] => runBox b
+  _ => ()
+
+main = pureCaller ()
