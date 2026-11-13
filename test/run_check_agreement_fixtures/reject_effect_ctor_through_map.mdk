@@ -1,0 +1,17 @@
+-- A constructor used as a function keeps its field's closed row: mapping it
+-- over printing callbacks would store them in a field typed pure.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+data Box = Box (Unit -> Unit)
+
+shout : Unit -> <Stdout> Unit
+shout () = putStr "LEAK\n"
+
+runBox : Box -> Unit
+runBox (Box f) = f ()
+
+pureCaller : Unit -> Unit
+pureCaller () = match map Box [shout]
+  [b] => runBox b
+  _ => ()
+
+main = pureCaller ()

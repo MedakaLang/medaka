@@ -1,0 +1,15 @@
+-- Two cells whose callback rows differ cannot meet at one type variable: `Ref`
+-- is invariant, so `both` would alias the pure cell at `<Stdout>`.
+-- Expected diagnostic: `effect row mismatch inside a non-covariant type argument`.
+keep : a -> a -> a
+keep x _ = x
+
+pureCaller : Unit -> Unit
+pureCaller () =
+  let r : Ref (Unit -> Unit) = Ref (_ => ())
+  let w : Ref (Unit -> <Stdout> Unit) = Ref (_ => ())
+  let both = keep r w
+  both := _ => putStr "LEAK\n"
+  r.value ()
+
+main = pureCaller ()

@@ -1,0 +1,19 @@
+-- The method declares `<FileRead "cfg/*">` and the impl covers every index of
+-- `Handle`, so its body reads at an index the bound does not admit.
+-- Expected diagnostic: `reaches p where its declared bound admits only "cfg/*"`.
+data Handle (p : Authority FileRead) = Handle (String @p)
+
+interface Reader h where
+  readIt : h -> <FileRead "cfg/*"> Result String String
+
+impl Reader (Handle p) where
+  readIt h = match h
+    Handle s => readFile s
+
+open : (path : String) -> Handle path
+open path = Handle path
+
+viaHandle : String -> <FileRead "cfg/*"> Result String String
+viaHandle dyn = readIt (open dyn)
+
+main = println (debug (viaHandle "notes/today.txt"))

@@ -1,0 +1,14 @@
+-- The same impl applied at the row its head states.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+quiet : Unit -> Int
+quiet u = 1
+
+pureCaller : Unit -> Int
+pureCaller u = runIt quiet
+
+main = println (pureCaller ())

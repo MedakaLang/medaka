@@ -1,0 +1,17 @@
+-- `Wrap f a` holds `f a` for a caller-chosen `f`, whose variance is unknown, so
+-- `a` is invariant in `Wrap` even while `f` stays a variable of the signature.
+-- Expected diagnostic: `effect row mismatch inside a non-covariant type argument`.
+data Wrap f a = Wrap (f a)
+
+widen : Wrap f (Unit -> Unit) -> Wrap f (Unit -> <Stdout> Unit)
+widen x = x
+
+pureCaller : Unit -> Unit
+pureCaller () =
+  let r : Ref (Unit -> Unit) = Ref (_ => ())
+  match widen (Wrap r)
+    Wrap w =>
+      w := _ => putStr "LEAK\n"
+      r.value ()
+
+main = pureCaller ()

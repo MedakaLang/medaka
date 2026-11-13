@@ -1,0 +1,15 @@
+-- `Vector` is declared over `Ref` in another module and inherits its
+-- invariance there: a pushed printing callback would be read back as pure.
+-- Expected diagnostic: `effect row mismatch inside a non-covariant type argument`.
+import vector.{Vector, new, push, get}
+
+pureCaller : Unit -> Unit
+pureCaller () =
+  let v : Vector (Unit -> Unit) = new ()
+  let w : Vector (Unit -> <Stdout> Unit) = v
+  push (_ => putStr "LEAK\n") w
+  match get 0 v
+    Some f => f ()
+    None => ()
+
+main = pureCaller ()

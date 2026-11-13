@@ -1,0 +1,22 @@
+-- The join of two parameters is decided after later uses shape them. Shaped
+-- as cells of different callback rows they have no join: a cell is invariant.
+-- Expected diagnostic: `effect rows <> and <Stdout> cannot be made equal`.
+usePure : Ref (Unit -> Unit) -> Unit
+usePure r = r.value ()
+
+writeNoisy : Ref (Unit -> <Stdout> Unit) -> Unit
+writeNoisy r = r := _ => putStr "LEAK\n"
+
+-- No signature: the join is the inferred one.
+-- lint-disable-next-line rule-missing-signature
+sel c f g =
+  let h = if c then f else g
+  usePure f
+  writeNoisy g
+  h
+
+main =
+  let quiet = Ref (_ => ())
+  let h = sel True quiet (Ref (_ => ()))
+  h.value ()
+  quiet.value ()

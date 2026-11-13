@@ -1,0 +1,12 @@
+-- An applied type variable `f a` may not narrow its argument's arrow row: at
+-- `f := Option` the result would hand out a printing function typed pure.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+coerceF : f (Unit -> <Stdout> Unit) -> f (Unit -> Unit)
+coerceF x = x
+
+pureCaller : Unit -> Unit
+pureCaller () = match coerceF (Some (_ => putStr "LEAK\n"))
+  Some g => g ()
+  None => ()
+
+main = pureCaller ()

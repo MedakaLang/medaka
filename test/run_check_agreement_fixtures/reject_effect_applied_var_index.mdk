@@ -1,0 +1,14 @@
+-- An effect index under an applied type variable is invariant like any other
+-- index: `f (Later <Stdout> Int)` is not an `f (Later <> Int)`.
+-- Expected diagnostic: `effect index mismatch: <> vs <Stdout>`.
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+coerceL : f (Later <Stdout> Int) -> f (Later <> Int)
+coerceL x = x
+
+pureCaller : Unit -> Int
+pureCaller () = match coerceL (Some (Later (_ => let _ = putStr "LEAK\n" in 1)))
+  Some (Later t) => t ()
+  None => 0
+
+main = println (pureCaller ())

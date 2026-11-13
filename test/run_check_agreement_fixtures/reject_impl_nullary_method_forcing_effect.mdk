@@ -1,0 +1,17 @@
+-- A nullary method with no forcing annotation promises pure forcing; its
+-- instance value may not print when forced.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+interface HasVal a where
+  val : a
+
+data K = K deriving (Debug)
+
+impl HasVal K where
+  val =
+    putStr "LEAK\n"
+    K
+
+pureCaller : Unit -> K
+pureCaller () = val
+
+main = println (debug (pureCaller ()))

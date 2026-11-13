@@ -1,0 +1,25 @@
+-- Consing a printing callback onto a list of pure ones gives a new list at
+-- the joined row; the original list keeps its pure row and stays callable
+-- from a pure function.
+-- Expected value from the source: `runQuiet` prints nothing and returns 1;
+-- `main` then calls the consed list's head, which prints `shout`.
+quiet : Unit -> Unit
+quiet () = ()
+
+shout : Unit -> <Stdout> Unit
+shout () = putStr "shout\n"
+
+runQuiet : List (Unit -> Unit) -> Int
+runQuiet xs = match xs
+  f :: _ =>
+    f ()
+    1
+  [] => 0
+
+main =
+  let xs = [quiet]
+  let ys = shout :: xs
+  println (runQuiet xs)
+  match ys
+    f :: _ => f ()
+    [] => ()

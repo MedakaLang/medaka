@@ -1,0 +1,16 @@
+-- A type variable shaped by a printing function receives an allowance above
+-- that function's row; a consumer whose parameter row is closed cannot meet it.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+callsIt : (Unit -> Unit) -> Unit
+callsIt g = g ()
+
+pipeTo : a -> (a -> b) -> b
+pipeTo x f = f x
+
+shout : Unit -> <Stdout> Unit
+shout () = putStr "LEAK\n"
+
+pureCaller : Unit -> Unit
+pureCaller () = pipeTo shout callsIt
+
+main = pureCaller ()

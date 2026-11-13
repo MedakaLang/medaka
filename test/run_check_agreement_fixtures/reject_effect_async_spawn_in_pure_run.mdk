@@ -1,0 +1,12 @@
+-- `runAsync` performs its program's index, and a spawned child carries the
+-- same index: a pure caller cannot drive a printing child.
+-- Expected diagnostic: `performs <Stdout> where only <> is allowed`.
+import async.{Async, liftIO, runAsync, spawn}
+
+child : Async <Stdout> Unit
+child = liftIO (_ => putStr "LEAK\n")
+
+pureCaller : Unit -> Unit
+pureCaller () = runAsync (spawn child)
+
+main = pureCaller ()
