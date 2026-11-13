@@ -75,7 +75,7 @@ created; each had one recorded incident behind it.
   Would land in: `sprint-orchestrator` standing rules. Expires: 2026-12-23.
 - **A packet that adds or deletes a refusal runs the rule over the whole corpus and probes the deleted refusal's victims.**
   First sighting: interp-v3-2-shared-dictionaries, 2026-11-12, twice: the "any header collision is a load refusal" rule
-  broke corpus `dict_tag_collision_ok`, and deleting `takesDictionary` was called harmless before probing p11/p16 (two
+  broke corpus `dict_tag_collision_ok`, and deleting the dictionary-taking refusal was called harmless before probing p11/p16 (two
   S0s at review). Held: relevance. It overlaps "a packet's refusal list is that run's output" and the spike-unproven-list
   candidate, so the next retro decides whether they merge. Would land in: `sprint-plan` step 4, next to the census rule.
   Expires: 2026-12-24.
