@@ -68,12 +68,14 @@ created; each had one recorded incident behind it.
   gate (which requires every backticked name to resolve on the page) went red in `gates_2` after the queue
   started, and no implementer check listed it. Held: relevance. It may belong in a preflight derivation for
   `stdlib/` doc edits instead; check that first. Would land in: `sprint-packet` §4. Expires: 2026-12-23.
-- **A harness slice's report states how many fixtures exercise the new boundary beside its pass count.** First
-  sighting: interp-v3-1-split-program, 2026-11-12: "89 of 90 pass split" was reported while only 36 (later 59
-  of 92) fixtures made any call across the boundary; the rest passed trivially. Held: relevance. Unclear
-  outside a corpus-differential slice. Would land in: `sprint-packet` §5 report format. Expires: 2026-12-23.
 - **A `gh` body file gets a unique name (`mktemp`), never a fixed scratch path.** First sighting:
   mcp-runtime-06-owned-group, 2026-11-11: `Write` refused a fixed `pr-body.md` that an earlier sprint left in the
   shared scratch dir, and the following `gh api -X PATCH -F body=@pr-body.md` published that other sprint's body
   on the PR until a read-back caught it. Held: relevance. One slip, corrected by [W-GH-WRITE-VERIFY]'s read-back.
   Would land in: `sprint-orchestrator` standing rules. Expires: 2026-12-23.
+- **A packet that adds or deletes a refusal runs the rule over the whole corpus and probes the deleted refusal's victims.**
+  First sighting: interp-v3-2-shared-dictionaries, 2026-11-12, twice: the "any header collision is a load refusal" rule
+  broke corpus `dict_tag_collision_ok`, and deleting `takesDictionary` was called harmless before probing p11/p16 (two
+  S0s at review). Held: relevance. It overlaps "a packet's refusal list is that run's output" and the spike-unproven-list
+  candidate, so the next retro decides whether they merge. Would land in: `sprint-plan` step 4, next to the census rule.
+  Expires: 2026-12-24.

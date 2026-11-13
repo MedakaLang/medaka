@@ -186,6 +186,10 @@ plus the report path.
 - **Notes** — anything the next reader needs: findings (bugs seen, sites not
   covered, suspicious neighbors), deviations, declined mid-task messages.
   `NONE` is valid; absence is not.
+- **A boundary, harness or gate slice also reports how many fixtures cross
+  the new boundary, beside its pass count, and one mutation (the boundary
+  removed or made wrong) that turns the gate red.** A pass count alone has
+  hidden gates that stayed green with nothing crossing.
 
 ### The author self-check — five questions, answered inside Notes
 
