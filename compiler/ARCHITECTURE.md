@@ -215,6 +215,28 @@ does in this tree. A design document is a proposal; once landed it is history.
   list: nine directory maps, the destinations, this file, the playbook and `AGENTS.md`;
   47 landed or open designs moved to `archive/design/` and `docs/design/`.
 
+### A11. A name is resolved once
+
+Resolve decides what every name occurrence denotes and records the answer on the tree as
+an identity: a `BinderId` for a local, an `Ident` for a declaration. No stage after
+resolve reads an import declaration, keeps a scope of spellings, or compares two
+spellings to decide whether they are the same thing. A reference a pass generates is
+built with its identity. An identity becomes a string once, by one specified and
+decodable encoding, in the backend. This is A4 applied to names; the contract is
+`docs/design/NAME-IDENTITY-DESIGN.md`.
+
+- *Today (2026-11-12):* a variable is a string from the parser to the symbol table.
+  Resolve returns errors and no tree; its stamps are called from the typechecker and
+  give a local occurrence no identity. Core IR's `CVar` does not distinguish a local from
+  a global, so the mangler, five optimiser passes, both evaluators, the VM and both
+  backends each keep a scope of spellings. Thirty-seven modules outside `frontend/` match
+  on an import declaration. Six front doors reach the typechecker without a resolve pass.
+- *Check:* the three censuses of #5258 (generated names a user can spell, readers of
+  import declarations outside `frontend/`, functions that cut or compare a spelling),
+  pinned and falling; the resolved-tree validator on every verb (milestone
+  `Names: NM3`); `core_validate`'s scope clause (milestone `Names: NM4`); the renderer's
+  injectivity and round-trip properties in `make test` (milestone `Names: NM5`).
+
 ---
 
 ## 3. The component map

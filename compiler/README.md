@@ -11,7 +11,7 @@ LLVM emitter turns it into text IR, `clang` links that with the C runtime (`runt
 and Boehm GC, and the result is the `medaka` binary that compiles this tree again.
 
 For the pipeline, the layers and the laws that bind them, read `ARCHITECTURE.md` section 1 and
-its laws A1 to A10. For the plan that closes the gaps, `ARCHITECTURE-PLAYBOOK.md`. For rules an
+its laws A1 to A11. For the plan that closes the gaps, `ARCHITECTURE-PLAYBOOK.md`. For rules an
 agent must follow while editing here, `AGENTS.md` in this directory and the repository root.
 
 ## The directory maps

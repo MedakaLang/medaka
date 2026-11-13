@@ -196,6 +196,7 @@ The tree arm (`GOutTrees`; `run`, the emitter child, `medaka test`'s eval drives
 - **A6** — `support.hooks` is never imported inside inference; `test/arch_boundaries_test.mdk` holds an allowlist.
 - **A8 and D1** — a new concern is a new module here. `typecheck.mdk` may not grow in any PR, unless a commit carries the trailer `Arch-Growth-Override:`. The current floor is informational, read from the ratchet, not a law.
 - **A4** — route words come from `route_key.mdk` only.
+- **A11** — types reads identities and mints none for a source name. Its tables are keyed by the `Ident` on the occurrence, and a binder it synthesizes gets a fresh `BinderId`. Today it re-reads import declarations (`tc_scope`, `tc_env`, `tc_module`, `tc_decls`, `tc_init`, `tc_unify`, `typecheck`), the mark pass and the dependency graph keep their own sets of bound names, and `TabKey` falls back to a bare name; the M-IDENTITY milestone removes those.
 
 ## Boundaries and checks
 - `test/arch_boundaries_test.mdk`: layering, cells, hooks allowlist, import closures.
