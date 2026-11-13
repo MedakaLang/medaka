@@ -414,7 +414,7 @@ heapSuite opt dir = match buildProbe dir opt
       3,
     checkSource
       dir
-      "build : Int -> List Int\nbuild n = let build = x => [99] in n :: build (n - 1)\nmain = match build 3\n  [a, b] => a * 100 + b\n  _ => 0\n"
+      "build : Int -> List Int\nbuild n = let build = x => [99] in n :: (match build 0\n  _ :: _ => build (n - 1)\n  [] => [])\nmain = match build 3\n  [a, b] => a * 100 + b\n  _ => 0\n"
       399
       3,
     checkSource

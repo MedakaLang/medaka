@@ -69,6 +69,11 @@ export
 foldExpr : (a -> CExpr -> a) -> a -> CExpr -> a
 foldExpr f acc e = fold (foldExpr f) (f acc e) (children e)
 
+-- The number of nodes `foldExpr` visits in [e].
+export
+nodeCount : CExpr -> Int
+nodeCount e = foldExpr (n _ => n + 1) 0 e
+
 -- Every name a pattern binds, in source order: `PRec` puns included, an or-pattern
 -- by its first alternative.  Total over `Pat`: `ast.patBindings` names every
 -- constructor.
@@ -221,6 +226,7 @@ export
 implName : CImplEntry -> String
 implName (CImplEntry n _ _ _) = n
 
+export
 armChildren : CArm -> List CExpr
 armChildren (CArm _ guards body) = map guardExpr guards ++ [body]
 armChildren (CArmAlt _ guards _) = map guardExpr guards
@@ -242,6 +248,28 @@ fieldExpr (CField _ _ e) = e
 export
 bindPats : List Pat -> OrdMap Unit -> OrdMap Unit
 bindPats pats scope = omFromNames (flatMap patBinders pats) scope
+
+-- The names [body] reads that no binder of its own binds, [params] excepted.  A
+-- method or constrained-function occurrence reads its name too.
+export
+freeNames : List String -> CExpr -> List String
+freeNames params body =
+  let seen = Ref []
+  let _ = rewriteExprScoped (noteFree seen) (omFromNames params omEmpty) body
+  !seen
+
+noteFree : Ref (List String) -> OrdMap Unit -> CExpr -> CExpr
+noteFree seen scope e = match readName e
+  Some x if not (omHasKey x scope) =>
+    seen := x :: !seen
+    e
+  _ => e
+
+readName : CExpr -> Option String
+readName (CVar x _) = Some x
+readName (CMethod x _) = Some x
+readName (CDict x _) = Some x
+readName _ = None
 
 scopedBind : (OrdMap Unit -> CExpr -> CExpr) -> OrdMap Unit -> CBind -> CBind
 scopedBind f s = mapBindClauses (scopedClause f s)

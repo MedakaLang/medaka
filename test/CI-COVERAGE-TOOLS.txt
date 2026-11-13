@@ -639,3 +639,11 @@ test/visitor_battery/tools/run_battery  the first-visitor program battery driver
                                a green run proves nothing about the compiler. The proposal to
                                turn the corpus into a native gate-test plus a nightly browser arm
                                is #3699; until then this is a tool.
+
+# ── perf measurement scripts ──
+archive/perf/2026-11-12-known-monad.q7Kd2w/scripts/pm       measurement: builds the pm.mdk probe and counts deferThen after simplify. Grades nothing.
+archive/perf/2026-11-12-known-monad.q7Kd2w/scripts/cells   measurement: allocation-histogram arm of one tree. Grades nothing.
+archive/perf/2026-11-12-known-monad.q7Kd2w/scripts/check_cpu   measurement: interleaved two-arm instructions of `medaka check`. Grades nothing.
+archive/perf/2026-11-12-known-monad.q7Kd2w/scripts/emit_size   measurement: LLVM text bytes and emit instructions of one tree. Grades nothing.
+archive/perf/2026-11-12-known-monad.q7Kd2w/scripts/emit_prof   measurement: instruction profile of the stage-B emit by symbol. Grades nothing.
+archive/perf/2026-11-12-known-monad.q7Kd2w/scripts/build_cold   measurement: cold forced self-build instructions split by process. Grades nothing.

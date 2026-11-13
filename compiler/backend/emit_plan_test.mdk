@@ -87,7 +87,9 @@ import backend.emit_plan.{
   interfaceSlots,
 }
 
-import backend.trmc_analysis.{ctorTailIsCons, dispMembersOf, dispRootOf}
+import backend.trmc_analysis.{
+  ctorTailIsCons, dispEntriesOf, dispMembersOf, dispRootOf
+}
 import backend.wasm_preamble.{jsImportField}
 import backend.global_plan.{ModuleInit(..), validateGlobalInit}
 import ir.core_walk.{implName}
@@ -1017,6 +1019,19 @@ test "a mutually tail-calling cons family is one dispatch group" =
     (map
       (g => (dispRootOf g, dispMembersOf g))
       (trmcPlan [] consFamily).dispGroups)
+
+-- The same family with a value outside it calling `c0` directly, as a caller
+-- does once the inliner has unfolded `c1` into it: the group stays whole, and
+-- `c0` is recorded as an entry, so each emitter gives it a definition that
+-- starts its own destination.
+test "a member called from outside its dispatch group is an entry of the group" =
+  expectEqual
+    [("c1", ["c1", "c0"], ["c0"])]
+    (map
+      (g => (dispRootOf g, dispMembersOf g, dispEntriesOf g))
+      (trmcPlan
+        []
+        (consFamily ++ [val "early" (call "c0" [int 3])])).dispGroups)
 
 -- impl Upto Int where
 --   upto lo hi = if lo > hi then [] else lo :: upto (lo + 1) hi

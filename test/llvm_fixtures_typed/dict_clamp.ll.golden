@@ -243,16 +243,78 @@ define i32 @mdk_program_main(i32 %argc, ptr %argv) {
 entry:
   %t0 = load volatile i64, ptr @mdk_runtime_abi_4
   notail call void @mdk_set_args(i32 %argc, ptr %argv)
-  %t1 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 1, i64 21, i64 199)
-  %t2 = ashr i64 %t1, 1
-  notail call void @mdk_print_int(i64 %t2)
+  %t1 = notail call i64 @mdk_args(i64 1)
+  %t2 = alloca i64
+  %t4 = icmp eq i64 %t1, 562949953421315
+  %t5 = and i64 %t1, 1
+  %t6 = icmp eq i64 %t5, 0
+  %t7 = inttoptr i64 %t1 to ptr
+  %t8 = select i1 %t6, ptr %t7, ptr @mdk_disc_none
+  %t9 = load i64, ptr %t8
+  %t10 = select i1 %t4, i64 281474976710657, i64 %t9
+  %t11 = icmp eq i64 %t10, 281474976710657
+  br i1 %t11, label %conyes12, label %connext12
+conyes12:
+  store i64 199, ptr %t2
+  br label %decend3
+connext12:
+  store i64 1, ptr %t2
+  br label %decend3
+decend3:
+  %t13 = load i64, ptr %t2
+  %t14 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..0 to i64), i64 1, i64 21, i64 %t13)
+  %t15 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..3 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..2 to i64), i64 ptrtoint (ptr @mdk.gen.dictcell.70726f6772616d..1 to i64))
+  %t16 = notail call tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e57(i64 %t15)
+  %t17 = sub i64 %t16, 1
+  %t18 = notail call { i64, i1 } @llvm.sadd.with.overflow.i64(i64 %t14, i64 %t17)
+  %t19 = extractvalue { i64, i1 } %t18, 0
+  %t20 = extractvalue { i64, i1 } %t18, 1
+  br i1 %t20, label %intovf21, label %intok21
+intovf21:
+  %t22 = ashr i64 %t14, 1
+  %t23 = ashr i64 %t16, 1
+  notail call void @mdk_int_overflow(i64 0, i64 %t22, i64 %t23)
+  unreachable
+intok21:
+  %t24 = ashr i64 %t19, 1
+  notail call void @mdk_print_int(i64 %t24)
   ret i32 0
 }
 ; mdk-module module.5f5f757365725f5f
+define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f756e57(i64 %arg0) {
+entry:
+  %t0 = alloca i64
+  %t2 = and i64 %arg0, 1
+  %t3 = icmp eq i64 %t2, 0
+  %t4 = inttoptr i64 %arg0 to ptr
+  %t5 = select i1 %t3, ptr %t4, ptr @mdk_disc_none
+  %t6 = load i64, ptr %t5
+  %t7 = icmp eq i64 %t6, 4294967296
+  br i1 %t7, label %conyes8, label %connext8
+conyes8:
+  %t9 = inttoptr i64 %arg0 to ptr
+  %t10 = getelementptr i8, ptr %t9, i64 8
+  %t11 = load i64, ptr %t10
+  %t12 = inttoptr i64 %arg0 to ptr
+  %t13 = getelementptr i8, ptr %t12, i64 8
+  %t14 = load i64, ptr %t13
+  store i64 %t14, ptr %t0
+  br label %decend1
+connext8:
+  notail call void @mdk_nonexhaustive_match()
+  unreachable
+decend1:
+  %t15 = load i64, ptr %t0
+  ret i64 %t15
+}
+
+; mdk-module module.5f5f757365725f5f
 define internal tailcc i64 @mdk.user.6d356635663735373336353732356635665f5f6d79436c616d70(i64 %arg0, i64 %arg1, i64 %arg2, i64 %arg3) {
 entry:
-  %t20 = alloca i64, i64 1
-  %t0 = notail call ptr @mdk_alloc(i64 40)
+  %t16 = alloca i64
+  %t22 = alloca i64, i64 1
+  %t40 = alloca i64, i64 1
+  %t0 = notail call ptr @mdk_alloc(i64 48)
   store i64 1, ptr %t0
   %t1 = getelementptr i8, ptr %t0, i64 8
   store i64 ptrtoint (ptr @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0 to i64), ptr %t1
@@ -261,29 +323,56 @@ entry:
   %t3 = getelementptr i8, ptr %t0, i64 24
   store i64 %arg1, ptr %t3
   %t4 = getelementptr i8, ptr %t0, i64 32
-  store i64 %arg2, ptr %t4
-  %t5 = ptrtoint ptr %t0 to i64
-  %t6 = inttoptr i64 %t5 to ptr
-  %t7 = load i64, ptr %t6
-  %t8 = icmp eq i64 %t7, 1
-  %t9 = inttoptr i64 %t5 to ptr
-  %t10 = getelementptr i8, ptr %t9, i64 8
-  %t11 = load i64, ptr %t10
-  %t12 = icmp ne i64 %t11, 0
-  %t13 = and i1 %t8, %t12
-  br i1 %t13, label %apfast14, label %apslow14
-apfast14:
-  %t15 = inttoptr i64 %t5 to ptr
-  %t16 = getelementptr i8, ptr %t15, i64 8
-  %t17 = load i64, ptr %t16
-  %t18 = inttoptr i64 %t17 to ptr
-  %t19 = musttail call tailcc i64 %t18(i64 %t5, i64 %arg3)
-  ret i64 %t19
-apslow14:
-  %t21 = getelementptr i64, ptr %t20, i64 0
-  store i64 %arg3, ptr %t21
-  %t22 = notail call i64 @__mdk_apply(i64 %t5, i64 1, ptr %t20)
-  ret i64 %t22
+  store i64 %arg0, ptr %t4
+  %t5 = getelementptr i8, ptr %t0, i64 40
+  store i64 %arg2, ptr %t5
+  %t6 = ptrtoint ptr %t0 to i64
+  %t7 = inttoptr i64 %t6 to ptr
+  %t8 = load i64, ptr %t7
+  %t9 = icmp eq i64 %t8, 1
+  %t10 = inttoptr i64 %t6 to ptr
+  %t11 = getelementptr i8, ptr %t10, i64 8
+  %t12 = load i64, ptr %t11
+  %t13 = icmp ne i64 %t12, 0
+  %t14 = and i1 %t9, %t13
+  br i1 %t14, label %apfast15, label %apslow15
+apfast15:
+  %t17 = inttoptr i64 %t6 to ptr
+  %t18 = getelementptr i8, ptr %t17, i64 8
+  %t19 = load i64, ptr %t18
+  %t20 = inttoptr i64 %t19 to ptr
+  %t21 = notail call tailcc i64 %t20(i64 %t6, i64 %arg3)
+  store i64 %t21, ptr %t16
+  br label %apend15
+apslow15:
+  %t23 = getelementptr i64, ptr %t22, i64 0
+  store i64 %arg3, ptr %t23
+  %t24 = notail call i64 @__mdk_apply(i64 %t6, i64 1, ptr %t22)
+  store i64 %t24, ptr %t16
+  br label %apend15
+apend15:
+  %t25 = load i64, ptr %t16
+  %t26 = inttoptr i64 %t6 to ptr
+  %t27 = load i64, ptr %t26
+  %t28 = icmp eq i64 %t27, 1
+  %t29 = inttoptr i64 %t6 to ptr
+  %t30 = getelementptr i8, ptr %t29, i64 8
+  %t31 = load i64, ptr %t30
+  %t32 = icmp ne i64 %t31, 0
+  %t33 = and i1 %t28, %t32
+  br i1 %t33, label %apfast34, label %apslow34
+apfast34:
+  %t35 = inttoptr i64 %t6 to ptr
+  %t36 = getelementptr i8, ptr %t35, i64 8
+  %t37 = load i64, ptr %t36
+  %t38 = inttoptr i64 %t37 to ptr
+  %t39 = musttail call tailcc i64 %t38(i64 %t6, i64 %t25)
+  ret i64 %t39
+apslow34:
+  %t41 = getelementptr i64, ptr %t40, i64 0
+  store i64 %t25, ptr %t41
+  %t42 = notail call i64 @__mdk_apply(i64 %t6, i64 1, ptr %t40)
+  ret i64 %t42
 }
 
 ; mdk-module impl.5f5f757365725f5f3a3a4f72647c496e747c.6c74
@@ -294,6 +383,55 @@ entry:
   %t2 = shl i64 %t1, 1
   %t3 = or i64 %t2, 1
   ret i64 %t3
+}
+
+; mdk-module impl.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e577c.6c74
+define internal tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f57.6c74(i64 %arg0, i64 %arg1) {
+entry:
+  %t0 = alloca i64
+  %t2 = and i64 %arg0, 1
+  %t3 = icmp eq i64 %t2, 0
+  %t4 = inttoptr i64 %arg0 to ptr
+  %t5 = select i1 %t3, ptr %t4, ptr @mdk_disc_none
+  %t6 = load i64, ptr %t5
+  %t7 = icmp eq i64 %t6, 4294967296
+  br i1 %t7, label %conyes8, label %connext8
+conyes8:
+  %t9 = inttoptr i64 %arg0 to ptr
+  %t10 = getelementptr i8, ptr %t9, i64 8
+  %t11 = load i64, ptr %t10
+  %t12 = and i64 %arg1, 1
+  %t13 = icmp eq i64 %t12, 0
+  %t14 = inttoptr i64 %arg1 to ptr
+  %t15 = select i1 %t13, ptr %t14, ptr @mdk_disc_none
+  %t16 = load i64, ptr %t15
+  %t17 = icmp eq i64 %t16, 4294967296
+  br i1 %t17, label %conyes18, label %connext18
+conyes18:
+  %t19 = inttoptr i64 %arg1 to ptr
+  %t20 = getelementptr i8, ptr %t19, i64 8
+  %t21 = load i64, ptr %t20
+  %t22 = inttoptr i64 %arg0 to ptr
+  %t23 = getelementptr i8, ptr %t22, i64 8
+  %t24 = load i64, ptr %t23
+  %t25 = inttoptr i64 %arg1 to ptr
+  %t26 = getelementptr i8, ptr %t25, i64 8
+  %t27 = load i64, ptr %t26
+  %t28 = icmp slt i64 %t24, %t27
+  %t29 = zext i1 %t28 to i64
+  %t30 = shl i64 %t29, 1
+  %t31 = or i64 %t30, 1
+  store i64 %t31, ptr %t0
+  br label %decend1
+connext18:
+  notail call void @mdk_nonexhaustive_match()
+  unreachable
+connext8:
+  notail call void @mdk_nonexhaustive_match()
+  unreachable
+decend1:
+  %t32 = load i64, ptr %t0
+  ret i64 %t32
 }
 
 ; mdk-module program
@@ -330,6 +468,69 @@ entry:
 @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
 ; mdk-module program
 @mdk.gen.dictcell.70726f6772616d..0 = internal constant [2 x i64] [i64 -54051695436414980, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c496e747c.6c74 to i64)]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..1 = internal constant [2 x i64] [i64 4294967296, i64 1]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..2 = internal constant [2 x i64] [i64 4294967296, i64 11]
+; mdk-module program
+define internal tailcc i64 @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e577c.6c74(i64 %clos, i64 %dict, i64 %arg0, i64 %arg1) {
+entry:
+  %t0 = musttail call tailcc i64 @mdk.impl.7a5a5f35665f5f35665f757365725f35665f5f35665f5f32655f57.6c74(i64 %arg0, i64 %arg1)
+  ret i64 %t0
+}
+
+; mdk-module program
+@mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e577c.6c74 = internal constant [3 x i64] [i64 3, i64 ptrtoint (ptr @mdk.slot.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e577c.6c74 to i64), i64 ptrtoint (ptr @mdk.vectorcall.3 to i64)]
+; mdk-module program
+@mdk.gen.dictcell.70726f6772616d..3 = internal constant [2 x i64] [i64 1413684506697204561, i64 ptrtoint (ptr @mdk.slotclosure.5f5f757365725f5f3a3a4f72647c5f5f757365725f5f2e577c.6c74 to i64)]
+; mdk-module program
+define internal tailcc i64 @mdk.slotcall.3(i64 %dict, i64 %field, i64 %arg0, i64 %arg1) alwaysinline {
+entry:
+  %t14 = alloca i64
+  %t20 = alloca i64, i64 3
+  %isnull = icmp eq i64 %dict, 0
+  br i1 %isnull, label %slotnull, label %slotok
+slotnull:
+  notail call void @mdk_dispatch_no_impl()
+  unreachable
+slotok:
+  %t0 = inttoptr i64 %dict to ptr
+  %t1 = add i64 %field, 1
+  %t2 = mul i64 %t1, 8
+  %t3 = getelementptr i8, ptr %t0, i64 %t2
+  %t4 = load i64, ptr %t3
+  %t5 = inttoptr i64 %t4 to ptr
+  %t6 = load i64, ptr %t5
+  %t7 = icmp eq i64 %t6, 3
+  %t8 = inttoptr i64 %t4 to ptr
+  %t9 = getelementptr i8, ptr %t8, i64 8
+  %t10 = load i64, ptr %t9
+  %t11 = icmp ne i64 %t10, 0
+  %t12 = and i1 %t7, %t11
+  br i1 %t12, label %apfast13, label %apslow13
+apfast13:
+  %t15 = inttoptr i64 %t4 to ptr
+  %t16 = getelementptr i8, ptr %t15, i64 8
+  %t17 = load i64, ptr %t16
+  %t18 = inttoptr i64 %t17 to ptr
+  %t19 = call tailcc i64 %t18(i64 %t4, i64 %dict, i64 %arg0, i64 %arg1)
+  store i64 %t19, ptr %t14
+  br label %apend13
+apslow13:
+  %t21 = getelementptr i64, ptr %t20, i64 0
+  store i64 %dict, ptr %t21
+  %t22 = getelementptr i64, ptr %t20, i64 1
+  store i64 %arg0, ptr %t22
+  %t23 = getelementptr i64, ptr %t20, i64 2
+  store i64 %arg1, ptr %t23
+  %t24 = notail call i64 @__mdk_apply(i64 %t4, i64 3, ptr %t20)
+  store i64 %t24, ptr %t14
+  br label %apend13
+apend13:
+  %t25 = load i64, ptr %t14
+  ret i64 %t25
+}
+
 ; mdk-module module.5f5f757365725f5f
 define internal tailcc i64 @mdk.gen.lambda.6d6f64756c652e35663566373537333635373235663566..0(i64 %clos, i64 %arg0) {
 entry:
@@ -339,20 +540,23 @@ entry:
   %t3 = inttoptr i64 %clos to ptr
   %t4 = getelementptr i8, ptr %t3, i64 32
   %t5 = load i64, ptr %t4
-  %t6 = notail call tailcc i64 @mdk.impl.496e74.6c74(i64 %arg0, i64 %t2)
-  %t7 = ashr i64 %t6, 1
-  %t8 = icmp ne i64 %t7, 0
-  br i1 %t8, label %then9, label %else9
-then9:
+  %t6 = inttoptr i64 %clos to ptr
+  %t7 = getelementptr i8, ptr %t6, i64 40
+  %t8 = load i64, ptr %t7
+  %t9 = notail call tailcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %arg0, i64 %t2) ; slot __user__::Ord.lt
+  %t10 = ashr i64 %t9, 1
+  %t11 = icmp ne i64 %t10, 0
+  br i1 %t11, label %then12, label %else12
+then12:
   ret i64 %t2
-else9:
-  %t10 = notail call tailcc i64 @mdk.impl.496e74.6c74(i64 %t5, i64 %arg0)
-  %t11 = ashr i64 %t10, 1
-  %t12 = icmp ne i64 %t11, 0
-  br i1 %t12, label %then13, label %else13
-then13:
-  ret i64 %t5
-else13:
+else12:
+  %t13 = notail call tailcc i64 @mdk.slotcall.3(i64 %t5, i64 0, i64 %t8, i64 %arg0) ; slot __user__::Ord.lt
+  %t14 = ashr i64 %t13, 1
+  %t15 = icmp ne i64 %t14, 0
+  br i1 %t15, label %then16, label %else16
+then16:
+  ret i64 %t8
+else16:
   ret i64 %arg0
 }
 

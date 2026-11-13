@@ -1,0 +1,41 @@
+data PR a = POk a Int | PErr Int
+
+data P (e : Effect) a = P (Array Int -> Int -> <e> PR a)
+
+runP : Array Int -> P e a -> Int -> <e> PR a
+runP toks (P f) pos = f toks pos
+
+bindPR : P e a -> (a -> <e> P e b) -> Array Int -> Int -> <e> PR b
+bindPR pa k toks pos = match runP toks pa pos
+  POk a pos1 => runP toks (k a) pos1
+  PErr p => PErr p
+
+impl DeferredMappable P where
+  deferMap f pa = P (toks pos => match runP toks pa pos
+    POk a p1 => POk (f a) p1
+    PErr p => PErr p)
+
+impl DeferredApplicative P where
+  deferPure x = P (_t pos => POk x pos)
+  deferAp pf pa = P (toks pos => match runP toks pf pos
+    POk f p1 => match runP toks pa p1
+      POk a p2 => POk (f a) p2
+      PErr p => PErr p
+    PErr p => PErr p)
+
+impl DeferredThenable P where
+  deferThen pa k = P (toks pos => bindPR pa k toks pos)
+
+tok : P e Int
+tok = P (toks pos =>
+  if pos < arrayLength toks then POk toks[pos] (pos + 1) else PErr pos)
+
+two : P e Int
+two = defer
+  a <- tok
+  b <- tok
+  deferPure (a + b)
+
+main = match runP (arrayFromList [1, 2, 3]) two 0
+  POk v _ => println (debug v)
+  PErr p => println "err \{debug p}"
