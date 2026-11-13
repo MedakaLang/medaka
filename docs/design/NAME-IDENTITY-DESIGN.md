@@ -97,7 +97,7 @@ producer of that fact (law A4).
 
 ### 3.2 A resolved occurrence
 
-```medaka
+```medaka-nocheck: a proposed type, not yet declared in frontend/ast.mdk
 data NameRef =
   | Local BinderId
   | Global Ident
@@ -213,7 +213,7 @@ neither is one:
 
 Resolve's output is a value of a type only resolve can construct:
 
-```medaka
+```medaka-nocheck: a proposed boundary type and its accessors, not yet declared
 export data ResolvedModule   -- constructor private to frontend/resolve.mdk
 resolvedDecls : ResolvedModule -> List Decl
 resolveErrors : ResolvedModule -> List ResError
