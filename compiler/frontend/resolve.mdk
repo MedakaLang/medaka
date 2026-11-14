@@ -1781,7 +1781,26 @@ checkLetGroup : Option Loc ->
   List ResError
 checkLetGroup cur env scope binds body =
   let scope2 = scopeExtend (map letBindName binds) scope
-  flatMap (checkLetBind cur env scope2) binds ++ checkExpr cur env scope2 body
+  splitFunctionGroupErrors cur binds
+    ++ flatMap (checkLetBind cur env scope2) binds
+    ++ checkExpr cur env scope2 body
+
+-- coalesceClauses merges only adjacent clauses, so a function whose clauses a
+-- sibling binding interrupts reaches here as two LetBinds of one name.  Flags
+-- each later function LetBind of a name already seen in the group (value
+-- bindings are letBindDupErrors' concern).
+splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
+splitFunctionGroupErrors cur binds = go omEmpty binds
+  where
+    go _ [] = []
+    go seen ((LetBind n clauses _ _) :: rest)
+      | hasNullaryClause clauses = go seen rest
+      | omHasKey n seen =
+        DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
+          :: go seen rest
+      | otherwise = go (omInsert n () seen) rest
+    firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
+    firstClauseLoc [] = None
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind n clauses _ _) =

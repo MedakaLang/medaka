@@ -282,6 +282,30 @@ test "a second signature for one name is located at its name" =
       "R-DUPLICATE-SIGNATURE"
       "f : a -> a\nf x = x\nf : b -> b\nmain = 1\n")
 
+splitGroupMessages : String -> List String
+splitGroupMessages src =
+  map ppResError (resolveProgram [] [] (desugar (parse src)))
+
+test "a where group whose function clauses are split by another binding is a duplicate" = expectEach
+  [
+    (
+      "where",
+      expectEqual
+        [
+          "clauses of `go` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          "h = go 0 5\n  where\n    go 0 y = y\n    k = 3\n    go x y = 99\n"),
+    ),
+    (
+      "contiguous",
+      expectEqual
+        []
+        (splitGroupMessages
+          "h = go 0 5\n  where\n    go 0 y = y\n    go x y = 99\n    k = 3\n"),
+    ),
+  ]
+
 -- ── or-patterns ──────────────────────────────────────────────────────────
 
 orPatternMessages : String -> List String

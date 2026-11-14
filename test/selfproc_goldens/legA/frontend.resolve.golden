@@ -341,6 +341,7 @@ setOriginTrace : Bool -> Unit
 sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
+splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 stampArm : Map String NameRef -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
 stampClause : Map String NameRef -> FunClause -> FunClause
