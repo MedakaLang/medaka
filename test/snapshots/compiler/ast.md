@@ -165,7 +165,7 @@ ifaceIdentity OriginBuiltin _ = ""
 -- matches, not even itself.  A bare `==` would make two unstamped interfaces
 -- compare EQUAL, which is exactly the cross-module confusion the carrier exists
 -- to prevent (and which the flat/loader-less drivers would hit immediately,
--- since they deliberately stamp nothing — see `stampFlatTyOrigins`).
+-- since they deliberately stamp nothing — see `flatTyOriginScope`).
 --
 -- ⚠️ `sameTyConHead` BELOW IS THE OPPOSITE RULE ON THE SAME ABSENCE, and the
 -- two are meant to be read together: this one answers a LOOKUP (a miss is
@@ -558,7 +558,7 @@ tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
 -- FURTHER EDIT — that is the property that makes the transitional shape
 -- acceptable rather than a second sentinel.  ONE population has no identity
 -- today: the FLAT/loader-less driver's own user module (#1115 / E-1 —
--- `stampFlatTyOrigins` deliberately claims nothing there).  When a producer starts
+-- `flatTyOriginScope` has no term for it).  When a producer starts
 -- supplying an origin, `identOriginOf` stops answering `None` for it and this
 -- predicate becomes strict equality on that population automatically.  At total
 -- supply it IS strict equality, which is I6.3's target state.
@@ -1800,8 +1800,8 @@ public export data Expr =
   -- Unconsumed today (no eval arm, no sexp/astdump clause), so every dump stays
   -- byte-identical: this node only ever lives in resolve's annotated output.
   | EVarAt String Addr
-  -- Resolve-only (#837): a variable occurrence stamped by resolve's `stampBindingIds`
-  -- pass with the monotonic id of the binding it resolves to.  0 = unidentified —
+  -- Resolve-only (#837): a variable occurrence stamped by resolve's `stampExpr`
+  -- walk (ids minted by `stampTopScope`) with the monotonic id of the binding it resolves to.  0 = unidentified —
   -- resolved to a local/pattern/where binder whose id is deferred (increment 1 mints
   -- only TOP-LEVEL binders), or a cross-module/global/unbound name — read as the
   -- bare-name fallback (today's behaviour).  Transparent: sexp/printer render as bare
@@ -2879,7 +2879,7 @@ mapTyInExpr _ (EVarAt n a) = (EVarAt n a, False)
 -- #837's resolve-stamped variable occurrence.  It carries no Ty and no Expr
 -- child, so this is a passthrough — but the arm is NOT optional: without it the
 -- match is non-exhaustive, and `frontend.resolve`'s #1110 origin stamper walks
--- trees that a later `stampBindingIds` can have rewritten.  (It was genuinely
+-- trees that `stampExpr` can have rewritten.  (It was genuinely
 -- missing while this traversal lived in `tools/codemod.mdk`, where only
 -- freshly-PARSED trees — which never hold an `EVarId` — ever reached it.)
 mapTyInExpr _ (EVarId n i) = (EVarId n i, False)

@@ -1,5 +1,5 @@
 # META
-source_lines=6532
+source_lines=6434
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -4728,7 +4728,7 @@ fileOfModuleErrors modPaths (mid, errs) =
   let file = optionOr "" (lookupAssoc mid modPaths)
   (file, errs)
 
--- ── #837: binding-id minting (stampBindingIds) ──────────────────────────────
+-- ── #837: binding-id minting (stampTopScope, stampExpr) ─────────────────────
 -- Mints a monotonic unique Int per TOP-LEVEL value binder and stamps every
 -- surviving plain `EVar x` occurrence with the id of the binding it resolves to
 -- (`EVarId x id`), so typecheck's `schemeObligationsRef` can key by (name, id)
@@ -4744,8 +4744,9 @@ fileOfModuleErrors modPaths (mid, errs) =
 -- the fallback is provably sound (substMonos can only drop, never mis-attribute)
 -- and the change is byte-identical — pure precision, see #837.
 --
--- Runs AFTER mark, BEFORE typecheck.  The walk is a pure deterministic
--- left-to-right traversal, so ids are stable run-to-run and NEVER reach the
+-- Runs inside typecheck's module driver (`tc_module.mdk`), per binding group, after
+-- that group is marked (`stampGroupClauses`, `stampTailDecls`).  The walk is a pure
+-- deterministic left-to-right traversal, so ids are stable run-to-run and NEVER reach the
 -- emitter (the EVarId node is stripped by core_ir_lower).  See #907/#1031 below
 -- for how top-level ids and local sentinel-0 shadowing are actually represented.
 
@@ -4951,25 +4952,16 @@ stampImplMethod : OrdMap Int -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
   ImplMethod nm pats (stampExpr (insertParams pats top) body)
 
--- Mint per-top-level-binder ids and stamp all occurrences.  Returns the stamped
--- program AND the defIds list (each minted top-level binder → its id), which typecheck's
--- `registerSchemeObligations` reads to key a top-level member's obligations.
+-- Mints the top-level binder ids: the scope (name → id) and the defIds pair list,
+-- which typecheck's `registerSchemeObligations` reads to key a top-level member's
+-- obligations.  The walks over that scope are `stampDecl` and `stampClauseWith`,
+-- called per binding group by typecheck's module driver (`tc_module.mdk`).
 -- #907/#1031: the whole scope env — top-level AND every local nesting depth — is
 -- ONE threaded OrdMap, so `lookupBindId` is O(log n) regardless of decl count OR
--- local-scope depth; `top` (deduped) is still RETURNED as the pair list its
--- typecheck consumers expect.
-export
-stampBindingIds : List Decl -> (List Decl, List (String, Int))
-stampBindingIds decls =
-  let (top, ids) = stampTopScope decls
-  (map (stampDecl top) decls, ids)
-
--- The two halves of `stampBindingIds`, for a driver that stamps one binding group
--- at a time: the top-level scope (name → minted id) plus the defIds pair list,
--- and the per-declaration / per-clause walks over that scope.  A clause is stamped
--- under its own params shadow-inserted over `top`, exactly as `stampDecl`'s
--- `DFunDef` arm does; the id table is a pure function of the declaration heads, so
--- stamping the groups in any order yields the same ids `stampBindingIds` mints.
+-- local-scope depth; `top` (deduped) is the pair list its typecheck consumers expect.
+-- A clause is stamped under its own params shadow-inserted over `top`, exactly as
+-- `stampDecl`'s `DFunDef` arm does; the id table is a pure function of the declaration
+-- heads, so stamping the groups in any order yields the same ids.
 export
 stampTopScope : List Decl -> (OrdMap Int, List (String, Int))
 stampTopScope decls =
@@ -5034,7 +5026,7 @@ stampClauseWith top (pats, body) =
 --   1. the name is in no scope at all (`checkType` reports it as `UnknownType`;
 --      errors accumulate, so the tree still reaches typecheck);
 --   2. the driver had no module graph, so it had no module id to attribute the
---      user's own declarations to — see `stampFlatTyOrigins`.
+--      user's own declarations to — see `stampGraphTyOrigins`.
 --
 -- ⚠️ An earlier draft of this comment claimed `OriginUnresolved ⟺ the name is
 -- unbound`.  That was FALSE IN BOTH DIRECTIONS — case (2) is bound-but-unstamped,
@@ -5597,7 +5589,7 @@ stampEffAtoms scope (a :: rest) =
 -- (`rewriteAliasQual`) sits: before this walk there is no module identity to pair
 -- the shortened name with.  Neither, because an unattributed prefix is a name this
 -- pass could not verify: the flat (module-graph-less) drivers attribute no import
--- at all (`stampFlatTyOrigins`), and rewriting there would silently answer a
+-- at all (`flatTyOriginScope` has no import term), and rewriting there would silently answer a
 -- question they cannot ask.  `checkType` reports the unknown name, spelled as the
 -- author wrote it, from its own walk over the pre-stamp decls.
 aliasStampHead : List String -> Ty -> String -> TyConOrigin -> (Ty, Bool)
@@ -5642,7 +5634,7 @@ stampHeadWith t o = (TyCon { t | tyConOrigin = o }, True)
 -- `D.Nope` — which that module does not export — becomes a bare `Nope` that some
 -- other import may well bind, and the program is accepted at exit 0.  That is the
 -- failure mode `aliasStampHead` guards against on the type side, and the flat
--- drivers get the same protection for free: `stampFlatTyOrigins` attributes no
+-- drivers get the same protection for free: `flatTyOriginScope` attributes no
 -- import, so its scope carries no alias row and nothing is stripped there.
 unqualAliasDecl : List String -> OrdMap TyConOrigin -> Decl -> Decl
 unqualAliasDecl [] _ d = d
@@ -5897,13 +5889,7 @@ unqualSection ctx (SecLeft e op) = SecLeft (unqualExpr ctx e) op
 -- spellings of a claim being narrowed one file over — which is the procedure a
 -- "nothing reads this" negative always needs, because nothing else expires it.)
 --
--- Flat (loader-less) drivers get nothing here, with ONE exception: the flat
--- call site that has a real module id in hand, the flat driver's prelude half,
--- which already knows its core program argument is the prelude — the same fact
--- `stampFlatTyOrigins coreProg0 coreProg0` relies on for the OCCURRENCE layer — so
--- it also calls `stampDeclOrigins "core" coreProgTy` here (the occurrence-
--- stamped prelude, as returned by that call), stamping
--- the prelude's OWN `DData`/`DNewtype`/`DTypeAlias`/`DInterface` declarations.
+-- Flat (loader-less) drivers get nothing here.
 --
 -- What holds without a loader-derived id:
 -- the flat driver's USER half has no module id and gets no call to
@@ -6248,9 +6234,9 @@ interfaceNamesOf (_ :: rest) = interfaceNamesOf rest
 -- ── the resolve → typecheck channel ─────────────────────────────────────────
 -- Resolve's other entries return `List ResError` and nothing else, so the drivers
 -- have always typechecked the ORIGINAL tree; there was no channel for resolve to
--- hand anything BACK.  These two are it: a pure `decls -> decls` transform the
--- typecheck module drivers call in their preamble, exactly as `stampBindingIds`
--- (#837, above) is called from `checkBodyImpl`.
+-- hand anything BACK.  This is it: a pure `decls -> decls` transform the
+-- typecheck module drivers call in their preamble.  The binder-id mint
+-- (`stampTopScope`, #837, above) is called from typecheck's module driver the same way.
 --
 -- ⚠️ Why a CALL-THROUGH and not decls threaded through the drivers: `medaka build`
 -- shells out to a separate emitter process whose pipeline
@@ -6307,100 +6293,17 @@ stampOneModule coreTypes known mid prog =
     (tyOriginScope coreTypes known mid prog)
     (stampDeclOrigins mid prog)
 
--- The FLAT (loader-less) analogue, for the entries that typecheck a program with
--- no module graph.  `check`, `doc` and the repl take the Module arm; what reaches
--- FLAT is the LSP's completion pass,
--- `check-policy`/`manifest` (deliberately parked — `--fn <name>` is arbitrary user
--- input looked up directly in the effect table, so it needs prelude schemes), the
--- playground buffer, and the probe entries (`typecheck_main`, `check_batch`,
--- `check_match_main`, `selfproc_tc_probe`,
--- and the like).  Do not trust this sentence over
--- `test/CHECK-WRAPPER-CALLERS.txt`, which is the gated ledger.
---
--- 🚨 IT STAMPS ONLY WHAT A DRIVER WITH NO LOADER ACTUALLY KNOWS: builtin heads, and
--- the PRELUDE's own types when the caller passed the prelude separately.  It does
--- NOT stamp the user program's own declarations, and the omission is the whole
--- point of the function.  ⚠️ It stamps only what is reachable from `coreDecls` — the
--- PRELUDE's own type names plus the builtins — so nothing the USER PROGRAM imports
--- is stamped either, and that half is not said by the line above.  `prog` is not
--- even in scope when the stamping set is built: `flatTyOriginScope` takes ONLY
--- `coreDecls`, so there is no `DUse`/`usePathsOf` term over the user program here at
--- all.  Contrast the GRAPH path's `tyOriginScope`, which does walk `prog`'s real
--- imports (`flatMap (importedTypeOrigins known) (usePathsOf prog)`) — that machinery
--- is exactly what is absent here, which is why flat's claims are a strict subset of
--- graph's.  It matters because the flat schemes driver serves the LSP,
--- `check-policy`/`manifest`, and the playground on buffers that may well have
--- imports (`doc` moved OFF it 2026-08-26 — see the consumer note at the top of
--- this comment), so what this function leaves unstamped reaches further than
--- "the user's own declarations."
---
--- A module id is a fact about a FILE IN A PROJECT, produced by the loader.  These
--- drivers do not have one — `runCheck` receives SOURCE TEXT, the playground has a
--- buffer, the repl has no file at all — so any id minted here would be invented.
--- Minting `"__user__"` here would be exactly the
--- failure the design forbids: `stampTyHead`'s immunity rule (fill in only an
--- `OriginUnresolved` head) is what makes re-stamping impossible, and it makes a
--- wrong first stamp permanent.  One process can reach both arms over the same
--- declarations, the flat arm and the graph arm for elaboration
--- (`elaborateModules`, module id from the loader), so the two claims would be
--- about the same declarations, and only one of them could be true.
---
--- ⚠️ UNDER-supplying identity is correctable by a later graph pass; OVER-supplying a
--- wrong one is not.  That asymmetry, not convenience, is why this claims less.
---
--- The absence costs nothing to a single-file program: module identity only
--- disambiguates names that meet ACROSS modules, and a flat program has exactly one
--- user module.  Its one genuine second module is the prelude, and that IS stamped
--- (`core`) whenever its boundary is given.  ⚠️ When it is NOT given (`coreDecls =
--- []` while the caller has flattened the prelude into `prog` — the internal
--- internal discovery passes), the boundary is unknown, so the prelude's
--- types are left unstamped rather than being claimed by the user's module.
--- Claiming them instead attributes `Option`/`Result`/
--- `Ordering` to the user module.
---
--- ⚠️ RESIDUAL, greppable as `#1110 flat-identity`: giving the flat path REAL
--- identity needs a loader-derived module id threaded into the `check`/LSP/doc
--- entries, or the single-file path routed through the 1-module graph driver
--- (`checkModulesEntryFull`).  Both are DRIVER changes that move the `check` dump,
--- so neither belongs in a byte-identical stamping PR.
---
--- ⚠️ THE SUBSET PROPERTY ABOVE HAS A PRECONDITION THIS SIGNATURE DOES NOT ENFORCE.
--- Which of the two `List Decl` arguments IS the prelude is POSITIONAL CONVENTION,
--- not a type — `List Decl -> List Decl -> List Decl` cannot distinguish `coreDecls`
--- from `prog`.  A future caller that passes a non-prelude list as `coreDecls`
--- stamps THAT list's types `core`, PERMANENTLY: the immunity rule (`stampTyHead`
--- fills only an `OriginUnresolved` head) means a head that already carries an
--- origin is never re-stamped, so nothing would notice.  This is the SAME CLASS of
--- defect the module-id parameter's removal made unrepresentable (see the
--- `"__user__"` paragraph above) — displaced one argument to the left instead of
--- eliminated.  The subset property holds only while every caller passes the real
--- prelude as `coreDecls`; that is a fact about the CALL SITES, re-verify it there,
--- do not assume it from this signature.
---
--- ⚠️ #1110 PR C ADDED THE INTERFACE-OCCURRENCE LAYER HERE, ON EXACTLY THE SAME
--- TERMS AND WITH NO NEW MACHINERY: `flatTyOriginScope` now also carries the
--- PRELUDE's own interfaces (tagged `iface:<Name>`), and nothing else.  No
--- `interfaceNamesOf prog` term (the buffer has no module id), no `usePathsOf prog`
--- term (there is no `known` map to resolve an import against).  So the flat arm's
--- interface claims are a strict SUBSET of the graph arm's and agree with it on that
--- subset — the graph path stamps the prelude's own interfaces `core` too.
---
--- ⚠️ The one shape that could break the subset property is a buffer that
--- RE-DECLARES a prelude interface name: flat would say `core` where graph says the
--- buffer's module.  It is unreachable in an accepted program — resolve rejects it
--- outright (a prelude interface's name is refused, located at the declaration)
--- — so the only way
--- to reach it is a program that is already being rejected on other grounds.  Stated
--- rather than silently relied on, because it is that property, and not the
--- diagnostic's wording, that the subset claim rests on.
-export
-stampFlatTyOrigins : List Decl -> List Decl -> List Decl
-stampFlatTyOrigins coreDecls prog =
-  stampTyOrigins (flatTyOriginScope coreDecls) prog
-
 -- Builtins, plus the prelude's own types AND interfaces when the caller told us
 -- where the prelude is.  No `dataRecordNames prog` / `interfaceNamesOf prog` term:
--- see `stampFlatTyOrigins`, that omission is the point.  There is no builtins term
+-- the buffer has no module id, so nothing here claims the user program's own
+-- declarations, and that omission is the point.  An unknown boundary (`coreDecls =
+-- []`) leaves the prelude unclaimed rather than attributing it to the user module.
+-- Under-supplying identity is correctable by a later graph pass; over-supplying a
+-- wrong one is not.  Residual, greppable as `#1110 flat-identity`: a real module id
+-- for the flat path needs a loader-derived id threaded into the check/LSP/doc entries,
+-- or the single-file path routed through `checkModulesEntryFull`; both are driver
+-- changes that move the `check` dump.
+-- There is no builtins term
 -- for the interface namespace and its absence is a fact rather than an oversight —
 -- an interface is always DECLARED by some module, so §8 I6.2's "one program-global
 -- identity for a language-provided head" has no interface instance; `Eq`/`Ord`/
@@ -6452,13 +6355,12 @@ flatTyOriginScope coreDecls =
 -- labels are language builtins, supplied by `runtimeExternTyOriginScope`.
 -- The GRAPH arm agrees with both populations in `tyOriginScope`'s builtin and
 -- prelude layers.
--- So this is deliberately NOT `stampFlatTyOrigins`' "flat drivers claim less"
--- asymmetry; on this population there is nothing more for the graph arm to claim.
+-- On this population there is nothing more for the graph arm to claim.
 --
 -- ⚠️ It is a SCOPE and not a stamper because its consumer must be the ONE that
 -- also builds the schemes — see `externSchemes`, which takes this rather than a
 -- `List Decl` prelude so that no caller can hand it two `List Decl`s the wrong way
--- round (`stampFlatTyOrigins`' own comment records that positional hazard).
+-- round.
 export
 externTyOriginScope : List Decl -> OrdMap TyConOrigin
 externTyOriginScope coreDecls = flatTyOriginScope coreDecls
@@ -6478,7 +6380,7 @@ runtimeExternTyOriginScope coreDecls =
 -- had in common.  Both (F1: a hardcoded `"__user__"` at one of three call sites;
 -- F2: a caller handing this file's flat stamper an EMPTY prelude) were *correct for
 -- the arguments they were given*, so a probe that picks its own arguments and calls
--- `stampFlatTyOrigins`/`stampGraphTyOrigins` directly re-encodes the assumption it
+-- `stampGraphTyOrigins` directly re-encodes the assumption it
 -- is meant to test and reports green.  The claim has to be read off the driver.
 --
 -- The GRAPH drivers need no tap: `elaborateModules` RETURNS the stamped trees, so a
@@ -7732,8 +7634,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampIfaceMethod" ((PVar "top") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EVar "map") (EApp (EVar "stampClause") (EVar "top"))) (EVar "clauses"))))) (EVar "mloc")))
 (DTypeSig false "stampImplMethod" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "top") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "top"))) (EVar "body"))))
-(DTypeSig true "stampBindingIds" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "stampBindingIds" ((PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") (PVar "ids")) (EApp (EVar "stampTopScope") (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EVar "map") (EApp (EVar "stampDecl") (EVar "top"))) (EVar "decls")) (EVar "ids")))))
 (DTypeSig true "stampTopScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
 (DFunDef false "stampTopScope" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.module")))) (DoLet false false (PVar "top") (EApp (EApp (EVar "numberFrom") (ELit (LInt 1))) (EApp (EVar "dedup") (EApp (EVar "topBinderNames") (EVar "decls"))))) (DoExpr (ETuple (EApp (EApp (EVar "omFromPairs") (EVar "top")) (EVar "omEmpty")) (EVar "top")))))
 (DTypeSig true "stampDeclWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -8035,8 +7935,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampGraphTyOrigins" ((PVar "sibling") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false false (PVar "coreTypes") (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))) (EApp (EApp (EVar "map") (EApp (EVar "effectDeclaredIn") (ELit (LString "core")))) (EApp (EVar "effectNames") (EVar "coreDecls"))))) (DoLet false false (PVar "coreS") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "omEmpty")) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "subjectOf") (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modules"))) (DoLet false true (PVar "go") (ELam ((PVar "known")) (ELam ((PVar "ms")) (EMatch (EVar "ms") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) () (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EVar "subjectOf") (EVar "mid")) (arm (PCon "None") () (EVar "known")) (arm (PCon "Some" (PTuple (PVar "subject") (PVar "sprog"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "subject")) (EApp (EApp (EApp (EApp (EVar "originsUnder") (EVar "FullView")) (EVar "known")) (EVar "subject")) (EVar "sprog"))) (EVar "known"))))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "seen")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "typeOriginExports") (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest")))))))))) (DoExpr (ETuple (EVar "coreS") (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "modules"))))))
 (DTypeSig false "stampOneModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "stampOneModule" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "stampTyOrigins") (EApp (EApp (EApp (EApp (EVar "tyOriginScope") (EVar "coreTypes")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
-(DTypeSig true "stampFlatTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "stampFlatTyOrigins" ((PVar "coreDecls") (PVar "prog")) (EApp (EApp (EVar "stampTyOrigins") (EApp (EVar "flatTyOriginScope") (EVar "coreDecls"))) (EVar "prog")))
 (DTypeSig false "flatTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))
 (DFunDef false "flatTyOriginScope" ((PVar "coreDecls")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (EVar "importedTyOrigin")) (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EVar "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))))) (EApp (EApp (EVar "omFromPairs") (EVar "builtinTyOrigins")) (EVar "omEmpty"))))
 (DTypeSig true "externTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))
@@ -9253,8 +9151,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampIfaceMethod" ((PVar "top") (PCon "IfaceMethod" (PVar "nm") (PVar "ty") (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) (PVar "mloc"))) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (EVar "nm")) (EVar "ty")) (EApp (EVar "Some") (EApp (EVar "MethodDefault") (EApp (EApp (EMethodRef "map") (EApp (EVar "stampClause") (EVar "top"))) (EVar "clauses"))))) (EVar "mloc")))
 (DTypeSig false "stampImplMethod" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "ImplMethod") (TyCon "ImplMethod"))))
 (DFunDef false "stampImplMethod" ((PVar "top") (PCon "ImplMethod" (PVar "nm") (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "ImplMethod") (EVar "nm")) (EVar "pats")) (EApp (EApp (EVar "stampExpr") (EApp (EApp (EVar "insertParams") (EVar "pats")) (EVar "top"))) (EVar "body"))))
-(DTypeSig true "stampBindingIds" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
-(DFunDef false "stampBindingIds" ((PVar "decls")) (EBlock (DoLet false false (PTuple (PVar "top") (PVar "ids")) (EApp (EVar "stampTopScope") (EVar "decls"))) (DoExpr (ETuple (EApp (EApp (EMethodRef "map") (EApp (EVar "stampDecl") (EVar "top"))) (EVar "decls")) (EVar "ids")))))
 (DTypeSig true "stampTopScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))
 (DFunDef false "stampTopScope" ((PVar "decls")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.module")))) (DoLet false false (PVar "top") (EApp (EApp (EVar "numberFrom") (ELit (LInt 1))) (EApp (EVar "dedup") (EApp (EVar "topBinderNames") (EVar "decls"))))) (DoExpr (ETuple (EApp (EApp (EVar "omFromPairs") (EVar "top")) (EVar "omEmpty")) (EVar "top")))))
 (DTypeSig true "stampDeclWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -9556,8 +9452,6 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "stampGraphTyOrigins" ((PVar "sibling") (PVar "coreDecls") (PVar "modules")) (EBlock (DoExpr (EApp (EVar "stageBump") (ELit (LString "typecheck.drive")))) (DoLet false false (PVar "coreTypes") (EBinOp "++" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "effectDeclaredIn") (ELit (LString "core")))) (EApp (EVar "effectNames") (EVar "coreDecls"))))) (DoLet false false (PVar "coreS") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "omEmpty")) (ELit (LString "core"))) (EVar "coreDecls"))) (DoLet false false (PVar "subjectOf") (EApp (EApp (EVar "importerSubject") (EVar "sibling")) (EVar "modules"))) (DoLet false true (PVar "go") (ELam ((PVar "known")) (ELam ((PVar "ms")) (EMatch (EVar "ms") (arm (PList) () (EListLit)) (arm (PCons (PTuple (PVar "mid") (PVar "prog")) (PVar "rest")) () (EBlock (DoLet false false (PVar "seen") (EMatch (EApp (EVar "subjectOf") (EVar "mid")) (arm (PCon "None") () (EVar "known")) (arm (PCon "Some" (PTuple (PVar "subject") (PVar "sprog"))) () (EApp (EApp (EApp (EVar "omInsert") (EVar "subject")) (EApp (EApp (EApp (EApp (EVar "originsUnder") (EVar "FullView")) (EVar "known")) (EVar "subject")) (EVar "sprog"))) (EVar "known"))))) (DoExpr (EBinOp "::" (ETuple (EVar "mid") (EApp (EApp (EApp (EApp (EVar "stampOneModule") (EVar "coreTypes")) (EVar "seen")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "mid")) (EApp (EApp (EApp (EVar "typeOriginExports") (EVar "known")) (EVar "mid")) (EVar "prog"))) (EVar "known"))) (EVar "rest")))))))))) (DoExpr (ETuple (EVar "coreS") (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "modules"))))))
 (DTypeSig false "stampOneModule" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "stampOneModule" ((PVar "coreTypes") (PVar "known") (PVar "mid") (PVar "prog")) (EApp (EApp (EVar "stampTyOrigins") (EApp (EApp (EApp (EApp (EVar "tyOriginScope") (EVar "coreTypes")) (EVar "known")) (EVar "mid")) (EVar "prog"))) (EApp (EApp (EVar "stampDeclOrigins") (EVar "mid")) (EVar "prog"))))
-(DTypeSig true "stampFlatTyOrigins" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "stampFlatTyOrigins" ((PVar "coreDecls") (PVar "prog")) (EApp (EApp (EVar "stampTyOrigins") (EApp (EVar "flatTyOriginScope") (EVar "coreDecls"))) (EVar "prog")))
 (DTypeSig false "flatTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))
 (DFunDef false "flatTyOriginScope" ((PVar "coreDecls")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (EVar "importedTyOrigin")) (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "typeDeclaredIn") (ELit (LString "core")))) (EApp (EVar "dataRecordNames") (EVar "coreDecls"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ifaceDeclaredIn") (ELit (LString "core")))) (EApp (EVar "interfaceNamesOf") (EVar "coreDecls")))))) (EApp (EApp (EVar "omFromPairs") (EVar "builtinTyOrigins")) (EVar "omEmpty"))))
 (DTypeSig true "externTyOriginScope" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "TyConOrigin"))))

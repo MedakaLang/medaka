@@ -3354,9 +3354,9 @@ insertUnivImpl univ (iface, tys, reqs) =
 -- is NOT:
 --   * The compatibility leg's OWN worked example above (`main = println 1`,
 --     `check stdlib/core.mdk`, …) is CLOSED as of #1227 for the ordinary "user program
---     imports the prelude" shape: `stampFlatTyOrigins`'s occurrence layer stamps a
---     prelude interface occurrence `core` even in flat/no-module-graph mode
---     (`flatTyOriginScope` carries the prelude's own interfaces), and
+--     imports the prelude" shape: a prelude interface occurrence is `core` even in
+--     flat/no-module-graph mode (`flatTyOriginScope` carries the prelude's own
+--     interfaces), and
 --     the former single-program checker additionally stamped core declarations
 --     — so goal and impl agree on identity `core` and no bare goal is minted at all.
 --     MEASURED on this branch (post-U1c): `check` of `main = println 1` and of

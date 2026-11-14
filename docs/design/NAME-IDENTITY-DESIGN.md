@@ -61,7 +61,6 @@ Five facts change how the epic's issues should be read.
    lowering copies the address into `CVar`, and the evaluator's reader for it is dormant
    (`eval/eval.mdk:684`). A frame-relative address is what the VM derives for itself
    (`backend/bc_frames.mdk`); the identity it should derive it from is the `BinderId`.
-   Separately, `stampBindingIds` and `stampFlatTyOrigins` have no caller.
 5. **One binder form carries no `BinderId`:** a property's parameter (`PropParam`). A
    local identity needs it to have one. `DoAssign`, which the stamp walk also treats as
    a binder, is not one: resolve rejects every bare reassignment (`ReassignImmutable`,
@@ -460,8 +459,7 @@ Adopted under decision-triage, 2026-11-12. Val can overturn any of them on the e
 ## 10. What this changes in the epic
 
 - #5260: the sketch's `Method` arm is dropped (N2); the measurement is §4.
-- #5261: also covers the `PropParam` binder, and deletes `stampBindingIds` and
-  `stampFlatTyOrigins`. `EVarAt`, `annotateProgram` and `Addr` leave under `Names: NM4`
+- #5261: also covers the `PropParam` binder. `EVarAt`, `annotateProgram` and `Addr` leave under `Names: NM4`
   with #5266 (Core IR carries the identity).
 - #5262: `name_scope` is told its module's `ModuleId`, so it depends on #5259 for the
   type and can start on the dotted string.

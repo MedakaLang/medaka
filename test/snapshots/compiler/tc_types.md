@@ -2281,10 +2281,10 @@ public export data ModuleCells = ModuleCells {
   obls : Windowed UObligation,  -- #838 I1: the call channel (pendingCallObligations/N), ported onto Windowed
   absorptions : Windowed AbsorptionEvent,  -- #839 2a: row-unifier atom-discard trail (write-only in 2a); windowed per body by the existing obls brackets
   -- #837: keyed by (binding-name, binding-id) — the id from resolve's
-  -- stampBindingIds, so a where-helper `g`'s obligations can no longer leak onto
+  -- stampTopScope, so a where-helper `g`'s obligations can no longer leak onto
   -- an unrelated top-level `g` (retires the three snapshot/restore windows).
   schemeObligationsRef : Ref (List ((String, Int), List VecObl)),
-  -- #837: each TOP-LEVEL value binder → its stampBindingIds id, set once per
+  -- #837: each TOP-LEVEL value binder → its stampTopScope id, set once per
   -- module (checkBodyImpl) right after stamping.  registerSchemeObligations reads
   -- it to tag a top-level member's obligations with its binding id.
   schemeDefIdsRef : Ref (OrdMap Int),

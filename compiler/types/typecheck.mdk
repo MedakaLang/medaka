@@ -770,9 +770,8 @@ declBodyVarsOf _ _ = []
 --
 -- The scope is a parameter and not a `List Decl` prelude on purpose: two
 -- `List Decl` arguments are positionally interchangeable and `stampTyHead`'s
--- immunity rule makes a wrong first stamp PERMANENT (`stampFlatTyOrigins`'
--- comment in `frontend/resolve.mdk` records that hazard costing a defect once
--- already).  Build it with `externTyOriginScope`, which owns the derivation of
+-- immunity rule makes a wrong first stamp PERMANENT.  Build it with
+-- `externTyOriginScope`, which owns the derivation of
 -- WHY one scope is right for this population on both arms.
 --
 -- ⚠️ `externTyOriginScope []` at a call site is not a shrug: it is the same
