@@ -1256,9 +1256,16 @@ stripResolved (VTypedImpl t k p s inner) =
 stripResolved v = v
 
 stripBody : Value e -> Value e -> <e> Value e
-stripBody wrapper (VThunk f) = stripBody wrapper (f ())
+stripBody _ (VThunk f) = forceThunks (f ())
 stripBody wrapper (VTypedImpl _ _ _ _ inner) = stripBody wrapper inner
 stripBody wrapper v = if awaitsArgs v then wrapper else v
+
+-- A nullary body is evaluated once per occurrence and the occurrence is the
+-- value, even when that value is a function: keeping the wrapper around the
+-- thunk would hand a later application a suspended body.
+forceThunks : Value e -> <e> Value e
+forceThunks (VThunk f) = forceThunks (f ())
+forceThunks v = v
 
 awaitsArgs : Value e -> Bool
 awaitsArgs (VClosure _ _ _ _) = True

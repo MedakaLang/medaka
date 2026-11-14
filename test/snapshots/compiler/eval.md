@@ -1,5 +1,5 @@
 # META
-source_lines=5530
+source_lines=5537
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -1260,9 +1260,16 @@ stripResolved (VTypedImpl t k p s inner) =
 stripResolved v = v
 
 stripBody : Value e -> Value e -> <e> Value e
-stripBody wrapper (VThunk f) = stripBody wrapper (f ())
+stripBody _ (VThunk f) = forceThunks (f ())
 stripBody wrapper (VTypedImpl _ _ _ _ inner) = stripBody wrapper inner
 stripBody wrapper v = if awaitsArgs v then wrapper else v
+
+-- A nullary body is evaluated once per occurrence and the occurrence is the
+-- value, even when that value is a function: keeping the wrapper around the
+-- thunk would hand a later application a suspended body.
+forceThunks : Value e -> <e> Value e
+forceThunks (VThunk f) = forceThunks (f ())
+forceThunks v = v
 
 awaitsArgs : Value e -> Bool
 awaitsArgs (VClosure _ _ _ _) = True
@@ -5967,9 +5974,12 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "stripResolved" ((PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))) (EVar "inner")))
 (DFunDef false "stripResolved" ((PVar "v")) (EVar "v"))
 (DTypeSig false "stripBody" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "stripBody" ((PVar "wrapper") (PCon "VThunk" (PVar "f"))) (EApp (EApp (EVar "stripBody") (EVar "wrapper")) (EApp (EVar "f") (ELit LUnit))))
+(DFunDef false "stripBody" (PWild (PCon "VThunk" (PVar "f"))) (EApp (EVar "forceThunks") (EApp (EVar "f") (ELit LUnit))))
 (DFunDef false "stripBody" ((PVar "wrapper") (PCon "VTypedImpl" PWild PWild PWild PWild (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EVar "wrapper")) (EVar "inner")))
 (DFunDef false "stripBody" ((PVar "wrapper") (PVar "v")) (EIf (EApp (EVar "awaitsArgs") (EVar "v")) (EVar "wrapper") (EVar "v")))
+(DTypeSig false "forceThunks" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
+(DFunDef false "forceThunks" ((PCon "VThunk" (PVar "f"))) (EApp (EVar "forceThunks") (EApp (EVar "f") (ELit LUnit))))
+(DFunDef false "forceThunks" ((PVar "v")) (EVar "v"))
 (DTypeSig false "awaitsArgs" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "awaitsArgs" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "awaitsArgs" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
@@ -7747,9 +7757,12 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "stripResolved" ((PCon "VTypedImpl" (PVar "t") (PVar "k") (PVar "p") (PVar "s") (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EVar "t")) (EVar "k")) (EVar "p")) (EVar "s")) (EVar "inner"))) (EVar "inner")))
 (DFunDef false "stripResolved" ((PVar "v")) (EVar "v"))
 (DTypeSig false "stripBody" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))
-(DFunDef false "stripBody" ((PVar "wrapper") (PCon "VThunk" (PVar "f"))) (EApp (EApp (EVar "stripBody") (EVar "wrapper")) (EApp (EVar "f") (ELit LUnit))))
+(DFunDef false "stripBody" (PWild (PCon "VThunk" (PVar "f"))) (EApp (EVar "forceThunks") (EApp (EVar "f") (ELit LUnit))))
 (DFunDef false "stripBody" ((PVar "wrapper") (PCon "VTypedImpl" PWild PWild PWild PWild (PVar "inner"))) (EApp (EApp (EVar "stripBody") (EVar "wrapper")) (EVar "inner")))
 (DFunDef false "stripBody" ((PVar "wrapper") (PVar "v")) (EIf (EApp (EVar "awaitsArgs") (EVar "v")) (EVar "wrapper") (EVar "v")))
+(DTypeSig false "forceThunks" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))
+(DFunDef false "forceThunks" ((PCon "VThunk" (PVar "f"))) (EApp (EVar "forceThunks") (EApp (EVar "f") (ELit LUnit))))
+(DFunDef false "forceThunks" ((PVar "v")) (EVar "v"))
 (DTypeSig false "awaitsArgs" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "awaitsArgs" ((PCon "VClosure" PWild PWild PWild PWild)) (EVar "True"))
 (DFunDef false "awaitsArgs" ((PCon "VClosureF" PWild PWild PWild)) (EVar "True"))
