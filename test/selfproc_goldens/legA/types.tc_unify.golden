@@ -16,6 +16,7 @@ binderIn : Ref (Map Int Unit) -> Authority -> Bool
 binderLabel : ModuleCtx -> String -> String -> Option String -> Option String
 binderLabelIn : ModuleCtx -> String -> Ty -> Option String
 boundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> Option Authority -> String
+builtinSlotPolarities : TabKey -> Mono -> Int -> Option (List Polarity)
 calleeArrow : DynCtx -> Mono -> (Mono, EffRow, Mono)
 captureScope : ModuleCtx -> Unit -> ScopeId
 clampPrefix : List CSlot -> Option CDeclaredPrefix -> CDeclaredPrefix
@@ -115,6 +116,7 @@ occursAdjustUnbound : ModuleCtx -> Int -> Int -> Ref Tyvar -> Int -> Int -> Unit
 occursAdjustVar : ModuleCtx -> Int -> Int -> Ref Tyvar -> Unit
 openRow : ModuleCtx -> Unit -> EffRow
 openScope : ModuleCtx -> ScopeId -> Unit
+openSlotPolarities : ModuleCtx -> Mono -> Option (List Polarity)
 optionOrFresh : ModuleCtx -> Option Mono -> Mono
 ordinaryBoundFailureMsg : ModuleCtx -> String -> Option String -> Authority -> String -> String -> Authority -> String
 paramPolaritiesOf : ModuleCtx -> TabKey -> Option (List Polarity)
@@ -154,6 +156,7 @@ settlePending : DynCtx -> Int -> List PendingJoin -> List PendingJoin
 settlePendingJoins : DynCtx -> Int -> Unit
 settleShapedJoins : DynCtx -> List PendingJoin -> Unit
 slotLabelsNaming : String -> List Kind -> List Ty -> List String
+slotVariance : ModuleCtx -> Mono -> SlotVariance
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 solvedUpper : ModuleCtx -> Option Authority -> Bool
 substVecOblArgs : VecObl -> List (Int, Mono) -> Option (List Mono)
@@ -181,6 +184,7 @@ unifyInto : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyIntoN : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoOrd : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
 unifyIntoStep : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
+unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
 unifyJoinRows : ModuleCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyN : DynCtx -> Mono -> Mono -> Unit
 unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
@@ -190,6 +194,7 @@ unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowPlain : DynCtx -> EffRow -> EffRow -> Unit
 unifySourceDomains : DynCtx -> Int -> Mono -> Mono -> Unit
 unifyStruct : DynCtx -> Mono -> Mono -> Unit
+unifyStructOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
 unifyValue : DynCtx -> Mono -> Mono -> Unit
 unifyVars : DynCtx -> Ref Tyvar -> Ref Tyvar -> Unit
 valueJoinOps : DynCtx -> JoinContext -> (DynCtx -> List EffRow -> EffRow) -> ValueJoinOps (Option Loc)

@@ -1,0 +1,13 @@
+-- A given at a pure arrow does not answer a goal at an effectful one.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner (Unit -> Unit) where
+  runIt f = f ()
+
+useIt : Runner (Unit -> Unit) => (Unit -> <Stdout> Unit) -> Unit
+useIt g = runIt g
+
+main : <> Unit
+main = useIt (u => putStr "LEAK\n")

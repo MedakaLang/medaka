@@ -1,5 +1,5 @@
 # META
-source_lines=1591
+source_lines=1603
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -479,6 +479,18 @@ export
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 paramVarianceMismatchMsg l1 l2 =
   "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"
+
+-- A selected instance whose head writes another effect row than the type it
+-- was selected for.  Both are rendered under one naming, so a variable the two
+-- share prints once.
+export
+instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+instanceRowsDifferMsg iface heads goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"
 
 export
 elselessIfHelp : String
@@ -1722,6 +1734,8 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "starSpelling" ((PVar "n") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `@L*` or `Authority L*`"))))
 (DTypeSig true "paramVarianceMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
 (DFunDef false "paramVarianceMismatchMsg" ((PVar "l1") (PVar "l2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect row mismatch inside a non-covariant type argument: <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l1")))) (ELit (LString "> vs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l2")))) (ELit (LString ">; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"))))
+(DTypeSig true "instanceRowsDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "instanceRowsDifferMsg" ((PVar "iface") (PVar "heads") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "head") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "heads")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is the instance for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"))))))
 (DTypeSig true "elselessIfHelp" (TyCon "String"))
 (DFunDef false "elselessIfHelp" () (ELit (LString "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit")))
 (DTypeSig true "constrainedApplicationText" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2211,6 +2225,8 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "starSpelling" ((PVar "n") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `@L*` or `Authority L*`"))))
 (DTypeSig true "paramVarianceMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
 (DFunDef false "paramVarianceMismatchMsg" ((PVar "l1") (PVar "l2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect row mismatch inside a non-covariant type argument: <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l1")))) (ELit (LString "> vs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l2")))) (ELit (LString ">; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"))))
+(DTypeSig true "instanceRowsDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "instanceRowsDifferMsg" ((PVar "iface") (PVar "heads") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "head") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "heads")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is the instance for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"))))))
 (DTypeSig true "elselessIfHelp" (TyCon "String"))
 (DFunDef false "elselessIfHelp" () (ELit (LString "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit")))
 (DTypeSig true "constrainedApplicationText" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))

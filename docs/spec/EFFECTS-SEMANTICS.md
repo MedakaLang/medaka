@@ -1204,6 +1204,15 @@ invariant and unknown parameters require equality. Effect-kind indices remain
 invariant. A checker that cannot establish a join must report a type error, not
 erase an effect or assume unknown variance is covariant.
 
+A slot has an unknown variance when nothing declares it: the argument of an
+applied type variable (`f a`, for a rigid `f` or one inference has not solved),
+and a parameter of an `extern data`, whose values are built and consumed by
+externs and so has no constructor field to derive a variance from. A flexible
+`f` that a use solves to a declared constructor takes that constructor's
+variance from then on: `pick : f a -> f a -> f a` joins two lists of callbacks
+in either argument order and refuses two `Ref` cells at different rows in
+either order.
+
 When no alternative has a shape yet (two parameters, `if c then f else g`),
 the join is recorded and decided at the end of the binding scope that owns
 it, not by equating the alternatives: a later use may shape one of them
@@ -1299,6 +1308,22 @@ same full type, including effect rows, qualifiers and invariant indices.
 Candidate-shape equality cannot establish that proof; unresolved obligations
 remain pending and must be discharged before successful publication. Failure
 of an effect obligation does not rank or select another instance.
+
+An instance head is a declaration (§5.1): the type, row and authority variables
+it writes are quantified, and its methods are checked with them rigid (§6). A
+row the head writes out is part of the type the instance is declared at. So
+`impl Runner (Unit -> Int)` is the instance selection finds for every
+`Unit -> <r> Int`, and it holds only at `r = <>`; at any other row the use is
+an error, reported at the use, whatever other instances are in scope. A head
+row variable takes the goal's row, one row wherever the head repeats it, and
+a `requires` clause that names it poses its goal at that row. The rule reads
+the same in both directions: a method that returns a value of the head's type
+returns it at the head's rows.
+
+A given is evidence built at one type. It answers a goal only when the goal is
+that type, rows included: `Runner (Unit -> Unit) =>` does not answer
+`Runner (Unit -> <Stdout> Unit)`. A goal a given answers is not also reduced
+through an instance.
 
 Historical design alternatives and dated implementation observations are in
 [the design history](archive/EFFECTS-DESIGN-HISTORY.md); they are not additional

@@ -3164,8 +3164,20 @@ public export data ScopedImplMethod = ScopedImplMethod {
 -- lint-disable-next-line rule-clone-type
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 
+-- What an instance head settles for the goal it was selected for.  [HeadHolds]
+-- carries the head's variables as the goal gives them, type and row variables
+-- alike.  [HeadRowsDiffer] is a head that has the goal's shape and writes
+-- another effect row.
+public export data HeadScope =
+  | HeadHolds (List (String, Mono))
+  | HeadShapeDiffers
+  | HeadRowsDiffer
+
+-- An impl body's site.  [ibImplTvMap] and [ibHeadSig] are the head's scope: its
+-- type variables, and its row variables and authority binders.
 public export data ImplBodySite = ImplBodySite {
   ibImplTvMap : List (String, Mono),
+  ibHeadSig : SigVars,
   ibHeadMonos : List Mono,
   ibRequires : List Require,
   ibScope : ScopeId,

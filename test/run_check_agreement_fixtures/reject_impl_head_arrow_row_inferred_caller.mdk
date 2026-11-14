@@ -1,0 +1,21 @@
+-- The constraint is inferred, and the caller's argument row is the caller's.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+-- Unsigned on purpose: the constraint is the one inference gives.
+-- lint-disable-next-line rule-missing-signature
+viaLambda f = runIt (u => f u)
+
+noisy : Unit -> <Stdout> Int
+noisy _u =
+  putStr "LEAK\n"
+  1
+
+pureCaller : Unit -> Int
+pureCaller _u = viaLambda noisy
+
+main = println (pureCaller ())

@@ -1,5 +1,5 @@
 # META
-source_lines=2242
+source_lines=2243
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve: one solving judgment over one goal store, above the entailment core: the exact-return
@@ -689,9 +689,10 @@ noteWalkGoalFollowed walk iface args =
       memo.wmFollowed.value
 
 -- Two goals are one entry of a solving walk's memo when they are one predicate
--- (`monoVecSameGiven`) with the same effect rows and authorities as well.  A recorded
--- residual is built from its goal's own types, and `monoSameGiven` equates every row,
--- so a goal that differs only in a row must not be answered by another's entry.
+-- (`monoVecSameGiven`) with the same authorities as well.  A recorded residual is
+-- built from its goal's own types, and `monoSameGiven` equates every authority
+-- index, so a goal that differs only in one must not be answered by another's
+-- entry.
 walkGoalSame : IfaceRef -> List Mono -> IfaceRef -> List Mono -> Bool
 walkGoalSame iface args otherIface otherArgs =
   sameIfaceDecl iface otherIface && walkMonosSame args otherArgs

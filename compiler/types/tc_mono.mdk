@@ -2041,8 +2041,12 @@ monoSameGiven a b = match peelQual a
   TApp a1 b1 => match peelQual b
     TApp a2 b2 => monoSameGiven a1 a2 && monoSameGiven b1 b2
     _ => False
-  TFun a1 _ b1 => match peelQual b
-    TFun a2 _ b2 => monoSameGiven a1 a2 && monoSameGiven b1 b2
+  -- A row is part of the type a given was built at.  Selection cannot tell two
+  -- rows apart, but the instance behind the given was checked at its own
+  -- (EFFECTS-SEMANTICS §6.9), so a given answers a goal only at the same rows.
+  TFun a1 r1 b1 => match peelQual b
+    TFun a2 r2 b2 =>
+      monoSameGiven a1 a2 && matchEqRow r1 r2 && monoSameGiven b1 b2
     _ => False
   -- an authority index is erased at dispatch: one instance covers every
   -- index of its head (`checkImplHeadIndices`), as coherence's `cohEqR`
@@ -2050,11 +2054,8 @@ monoSameGiven a b = match peelQual a
   TAuth _ => match peelQual b
     TAuth _ => True
     _ => False
-  -- an effect row is erased the same way: coherence equates every row
-  -- (`cohEqR`, `cohStep`), so instance resolution cannot tell two rows apart
-  -- and a given must not either
-  TEff _ => match peelQual b
-    TEff _ => True
+  TEff r1 => match peelQual b
+    TEff r2 => matchEqRow r1 r2
     _ => False
   TQual _ _ => False
 

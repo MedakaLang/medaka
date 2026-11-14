@@ -27,7 +27,7 @@ entryCovers : KeyEntry -> KeyEntry -> Bool
 entryCoversAllOthers : KeyEntry -> List KeyEntry -> Bool
 findMatchingImplReqsU : SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
 findMostSpecificEntry : List KeyEntry -> List KeyEntry -> Option KeyEntry
-firstReqMatch : ModuleCtx -> List (List Ty, List Require) -> List Mono -> Option (List (String, Mono), List Require)
+firstReqMatch : SiteCtx -> IfaceRef -> List (List Ty, List Require) -> List Mono -> Option (List (String, Mono), List Require)
 freshRowHeads : ModuleCtx -> ImplRow -> List Mono
 freshRowHeadsTvs : ModuleCtx -> ImplRow -> (List (String, Mono), List Mono)
 goalCandidates : ModuleCtx -> Map String Unit -> List Mono -> List ImplRow -> List (ImplRow, List (Int, Mono))
@@ -44,7 +44,10 @@ goalRequests : ModuleCtx -> Obligation -> List SelectionRequest
 goalRows : ModuleCtx -> IfaceRef -> List Mono -> List ImplRow
 goalsClosed : ModuleCtx -> List Mono -> Bool
 headIn : String -> List Ty -> Bool
+headRowTakes : GraphCtx -> List Int -> EffRow -> EffRow -> Bool
+headScopeAt : ModuleCtx -> List Ty -> List Mono -> HeadScope
 headSubstWithParams : ModuleCtx -> Ty -> List Ty -> Mono -> List Mono -> Option (List (String, Mono))
+heldRowReqs : SiteCtx -> IfaceRef -> List Ty -> List Require -> List Mono -> Option (List (String, Mono), List Require)
 ieSelectRowByIface : SiteCtx -> ImplEnv -> IfaceRef -> List Mono -> Option ImplRow
 ieSelectRowByMethod : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow
 ifaceParamMonos : ModuleCtx -> String -> Mono -> Option (List Mono)
@@ -81,6 +84,7 @@ predicateScalarRoute : String -> Mono -> Option Route
 quietPick : ImplEnv -> List KeyEntry -> List ImplRow
 repeatedBindings : List (String, Mono) -> List (String, Mono) -> List (Mono, Mono)
 reportAmbiguousOverlap : SiteCtx -> List Mono -> List KeyEntry -> Unit
+reportHeadRowsDiffer : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
 reqWalkEnter : ReqWalk -> IfaceRef -> List Mono -> ReqStep
 reqWalkMemo : ReqWalk -> WalkMemo
@@ -100,6 +104,7 @@ rowHeadMatches : ModuleCtx -> List Mono -> ImplRow -> Bool
 rowHeadName : ImplRow -> Option String
 rowPrefixSubstRigid : ModuleCtx -> Map String Unit -> List Mono -> ImplRow -> Option (List (Int, Mono))
 rowRouteKey : ImplRow -> String
+rowsAgree : GraphCtx -> List Int -> Mono -> Mono -> Bool
 sameWalkGoal : IfaceRef -> List Mono -> Int -> (IfaceRef, List Mono, Int) -> Bool
 selectReturnRow : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow
 selectedCallSupers : SiteCtx -> String -> Option ImplRow -> String -> ScopeId -> List Mono -> List Route
@@ -119,6 +124,7 @@ superParamsOf : Super -> List String
 superRouteAt : SiteCtx -> String -> ScopeId -> ReqWalk -> (IfaceRef, Option (List Mono)) -> Route
 superRoutesAt : SiteCtx -> IfaceRef -> String -> ScopeId -> List Mono -> ReqWalk -> List Route
 tyIsQualified : Ty -> Bool
+tyWritesRow : Ty -> Bool
 undeterminedRoute : SiteCtx -> String -> ScopeId -> IfaceRef -> Undetermined -> ReqWalk -> List Mono -> Route
 undeterminedRowRoute : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> ImplRow -> Route
 unimportedSelections : ModuleCtx -> String -> List ImplRow -> List Obligation -> List (String, ImplRow)
