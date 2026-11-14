@@ -1,0 +1,8 @@
+-- A record pun in a lambda parameter binds its field (#4677); the top-level `k` is a bystander.
+data B2 = B2 { k : Int }
+
+k = 100
+
+viaLam b = ((B2 { k }) => k + 1) b
+
+main = viaLam B2 { k = 5 }
