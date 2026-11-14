@@ -74,7 +74,7 @@ public export data ExprKind =
   | KMethodRef
   | KDictApp
   | KVarAt
-  | KVarId
+  | KRef
   | KMethodAt
   | KDictAt
   | KLoc
@@ -121,7 +121,7 @@ exprKind (EOrPat _) = KOrPat
 exprKind (EMethodRef _) = KMethodRef
 exprKind (EDictApp _) = KDictApp
 exprKind (EVarAt _ _) = KVarAt
-exprKind (EVarId _ _) = KVarId
+exprKind (ERef _ _) = KRef
 exprKind (EMethodAt _ _) = KMethodAt
 exprKind (EDictAt _ _) = KDictAt
 exprKind (ELoc _ _) = KLoc
@@ -168,7 +168,7 @@ childExprs (EOrPat es) = es
 childExprs (EMethodRef _) = []
 childExprs (EDictApp _) = []
 childExprs (EVarAt _ _) = []
-childExprs (EVarId _ _) = []
+childExprs (ERef _ _) = []
 childExprs (EMethodAt _ _) = []
 childExprs (EDictAt _ _) = []
 childExprs (ELoc _ e) = [e]
@@ -256,7 +256,7 @@ mapChildExprs g (EOrPat es) = EOrPat (map g es)
 mapChildExprs _ (EMethodRef n) = EMethodRef n
 mapChildExprs _ (EDictApp n) = EDictApp n
 mapChildExprs _ (EVarAt n a) = EVarAt n a
-mapChildExprs _ (EVarId n i) = EVarId n i
+mapChildExprs _ (ERef n i) = ERef n i
 mapChildExprs _ (EMethodAt n ev) = EMethodAt n ev
 mapChildExprs _ (EDictAt n ev) = EDictAt n ev
 mapChildExprs g (ELoc l e) = ELoc l (g e)

@@ -236,6 +236,24 @@ roundTrips s =
         ],
     ])
 
+ownIdent : Ident
+ownIdent = Ident NsValue (identOriginOfModule "m") "g"
+
+builtinIdent : Ident
+builtinIdent = Ident NsValue identOriginBuiltin "p"
+
+identOriginOfModule : String -> IdentOrigin
+identOriginOfModule m =
+  optionOr identOriginBuiltin (identOriginOf (OriginModule m))
+
+nsCode : Ns -> Int
+nsCode NsType = 0
+nsCode NsIface = 1
+nsCode NsMethod = 2
+nsCode NsCtor = 3
+nsCode NsField = 4
+nsCode NsValue = 5
+
 ctorTag : String
 ctorTag = "ctor:"
 
@@ -282,20 +300,21 @@ allCtors = [
   "Expr.EIndex", "Expr.EAnnot", "Expr.EHeadAnnot", "Expr.EBlock", "Expr.EDo",
   "Expr.EStringInterp", "Expr.EGuards", "Expr.ERecordCreate",
   "Expr.ERecordUpdate", "Expr.EVariantUpdate", "Expr.EMapLit", "Expr.ESetLit",
-  "Expr.EAsPat", "Expr.EMethodRef", "Expr.EDictApp", "Expr.EVarAt",
-  "Expr.EVarId", "Expr.EMethodAt", "Expr.EDictAt", "Expr.ELoc",
-  "Expr.EDoOrigin", "Expr.ENumLit", "Expr.EWideLit", "UseMember.UseMember",
-  "UsePath.UseName", "UsePath.UseGroup", "UsePath.UseWild", "UsePath.UseAlias",
-  "PropParam.PropParam", "MethodDefault.MethodDefault",
-  "IfaceMethod.IfaceMethod", "Super.Super", "Require.Require",
-  "ImplMethod.ImplMethod", "DataVis.VisPrivate", "DataVis.VisAbstract",
-  "DataVis.VisPublic", "Field.Field", "ConPayload.ConPos",
-  "ConPayload.ConNamed", "Variant.Variant", "Attr.AttrDeprecated",
-  "Attr.AttrInline", "Attr.AttrMustUse", "Attr.AttrNoInline",
-  "DeriveRef.DeriveRef", "ExternDecl.ExternDecl", "ExternBind.ExternBind",
-  "Decl.DTypeSig", "Decl.DExtern", "Decl.DFunDef", "Decl.DData", "Decl.DUse",
-  "Decl.DEffect", "Decl.DProp", "Decl.DTest", "Decl.DInterface", "Decl.DImpl",
-  "Decl.DTypeAlias", "Decl.DNewtype", "Decl.DLetGroup", "Decl.DAttrib"
+  "Expr.EAsPat", "Expr.EMethodRef", "Expr.EDictApp", "Expr.EVarAt", "Expr.ERef",
+  "NameRef.Local", "NameRef.Global", "Expr.EMethodAt", "Expr.EDictAt",
+  "Expr.ELoc", "Expr.EDoOrigin", "Expr.ENumLit", "Expr.EWideLit",
+  "UseMember.UseMember", "UsePath.UseName", "UsePath.UseGroup",
+  "UsePath.UseWild", "UsePath.UseAlias", "PropParam.PropParam",
+  "MethodDefault.MethodDefault", "IfaceMethod.IfaceMethod", "Super.Super",
+  "Require.Require", "ImplMethod.ImplMethod", "DataVis.VisPrivate",
+  "DataVis.VisAbstract", "DataVis.VisPublic", "Field.Field",
+  "ConPayload.ConPos", "ConPayload.ConNamed", "Variant.Variant",
+  "Attr.AttrDeprecated", "Attr.AttrInline", "Attr.AttrMustUse",
+  "Attr.AttrNoInline", "DeriveRef.DeriveRef", "ExternDecl.ExternDecl",
+  "ExternBind.ExternBind", "Decl.DTypeSig", "Decl.DExtern", "Decl.DFunDef",
+  "Decl.DData", "Decl.DUse", "Decl.DEffect", "Decl.DProp", "Decl.DTest",
+  "Decl.DInterface", "Decl.DImpl", "Decl.DTypeAlias", "Decl.DNewtype",
+  "Decl.DLetGroup", "Decl.DAttrib"
 ]
 
 -- Syntax the fixture directories do not happen to spell, parsed and desugared.
@@ -349,7 +368,9 @@ handBody =
     EDictApp "d",
     EVarAt "v" (ALocal 0 1),
     EVarAt "w" AGlobal,
-    EVarId "z" 3,
+    ERef "z" (Local (BinderId "m" 3)),
+    ERef "g" (Global ownIdent),
+    ERef "p" (Global builtinIdent),
     EDo False [DoAssign "x" e, DoFieldAssign "r" ["f"] e],
   ]
 
@@ -562,6 +583,15 @@ dumpLoc (Loc f a b c d) =
 
 dumpEvId : EvId -> SExp
 dumpEvId (EvId m n) = SList [SAtom m, dumpInt n]
+
+dumpNameRef : NameRef -> SExp
+dumpNameRef (Local b) = SList [SAtom "ctor:NameRef.Local", dumpBinderId b]
+dumpNameRef (Global (Ident ns o n)) = SList [
+  SAtom "ctor:NameRef.Global",
+  dumpInt (nsCode ns),
+  dumpString (identOriginFold "" (m => m) o),
+  dumpString n,
+]
 
 dumpBinderId : BinderId -> SExp
 dumpBinderId (BinderId m n) = SList [SAtom m, dumpInt n]
@@ -906,8 +936,8 @@ dumpExpr (EMethodRef a0) = SList [SAtom "ctor:Expr.EMethodRef", dumpString a0]
 dumpExpr (EDictApp a0) = SList [SAtom "ctor:Expr.EDictApp", dumpString a0]
 dumpExpr (EVarAt a0 a1) =
   SList [SAtom "ctor:Expr.EVarAt", dumpString a0, dumpAddr a1]
-dumpExpr (EVarId a0 a1) =
-  SList [SAtom "ctor:Expr.EVarId", dumpString a0, dumpInt a1]
+dumpExpr (ERef a0 a1) =
+  SList [SAtom "ctor:Expr.ERef", dumpString a0, dumpNameRef a1]
 dumpExpr (EMethodAt a0 a1) =
   SList [SAtom "ctor:Expr.EMethodAt", dumpString a0, dumpEvId a1]
 dumpExpr (EDictAt a0 a1) =

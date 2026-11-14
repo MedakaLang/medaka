@@ -266,22 +266,11 @@ public export data Ns =
 -- at the boundary, and a site holding an `OriginUnresolved` cannot construct
 -- an `Ident` to smuggle past it.
 --
--- ⚠️ CONSEQUENCE FOR STAGE A-2, stated because it bounds what the arc
--- delivers: on the FLAT / single-file driver path every user declaration
--- still carries `OriginUnresolved` (`stampDeclOrigins`' comment below; this was
--- covered by the retired origin-agreement control), so
--- `identOriginOf` returns `None` there and no `Ident` can be built.  A-2's
--- re-keying is therefore **Module-path-only**: the flat path keeps its
--- bare-name tables until #1115 (E-1) gives it module ids.  That residual is
--- real and must not be overstated — what it does NOT cost is the eight
--- tracked defects A-2 exists to drain (S0: #1047, #1069, #1092, #1256;
--- S1: #1257, #1258, #1259; S2: #1090 — read off the tracker 2026-08-03, not
--- all "S0" as an earlier draft of this line said).  Every one of the eight
--- is a TWO-UNRELATED-MODULES collision, i.e. a multi-module shape, and
--- therefore on the module path.  A-1 deferred this type saying it "needs the distinct
--- pre-resolve type §8 I6.3 really asks for (A-1's option 1), which is not
--- reachable from a byte-identical PR"; A-2's bar is explicitly not
--- byte-identical, so A-2 is where it belongs.
+-- The single-file driver is a one-module graph with a real module id, so a
+-- declaration there carries `OriginModule <id>` like any other.  `identOriginOf`
+-- answers `None` only for a head nothing declared (`OriginUnresolved`) and for
+-- the empty module id the core/prelude pass and bare test drivers pass; a
+-- consumer that needs an identity for that pass names the module `core`.
 --
 -- `IdentBuiltin` mirrors `OriginBuiltin`: the reserved origin of something
 -- the LANGUAGE provides rather than a module (§8 I6.2 (a)).  `IdentModule
@@ -830,6 +819,35 @@ recPatNamesOnto ((RecPatField _ _ _ (Some p)) :: rest) names =
 recPatFieldNames : RecPatField -> List String
 recPatFieldNames (RecPatField label _ _ None) = [label]
 recPatFieldNames (RecPatField _ _ _ (Some p)) = patBoundNames p
+
+-- The names a pattern binds with the `BinderId` each carries, in `patBoundNames`
+-- order.  An or-pattern contributes its first alternative's binders, whose ids
+-- every later alternative shares.
+export
+patBinders : Pat -> List (String, BinderId)
+patBinders p = bindersOnto p []
+
+bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
+bindersOnto (PVar x _ b) acc = (x, b) :: acc
+bindersOnto (PCon _ ps | PTuple ps | PList ps) acc = bindersListOnto ps acc
+bindersOnto (PCons h t) acc = bindersOnto h (bindersOnto t acc)
+bindersOnto (PAs x _ b p) acc = (x, b) :: bindersOnto p acc
+bindersOnto (POr (p :: _) | PAnn p _) acc = bindersOnto p acc
+bindersOnto (PRec _ fields _) acc = recBindersOnto fields acc
+bindersOnto (PWild | PLit _ | PRng _ _ _ | POr []) acc = acc
+
+bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
+bindersListOnto [] acc = acc
+bindersListOnto (p :: rest) acc = bindersOnto p (bindersListOnto rest acc)
+
+recBindersOnto : List RecPatField ->
+  List (String, BinderId) ->
+  List (String, BinderId)
+recBindersOnto [] acc = acc
+recBindersOnto ((RecPatField label _ b None) :: rest) acc =
+  (label, b) :: recBindersOnto rest acc
+recBindersOnto ((RecPatField _ _ _ (Some p)) :: rest) acc =
+  bindersOnto p (recBindersOnto rest acc)
 
 -- The names a pattern binds, in source order (`PRec` puns included).
 export
@@ -1559,7 +1577,12 @@ isUnminted (EvId _ n) = n < 0
 -- build them with `noBinderId`; `stampBinderIds` (`compiler/frontend/desugar.mdk`)
 -- mints the real ones as the last step of desugar, and every later pass that
 -- rebuilds a binder carries its id across unchanged.
-public export data BinderId = BinderId String Int
+public export data BinderId = BinderId String Int deriving (Eq, Debug)
+
+-- What a stamped variable occurrence names: a local binder by its `BinderId`, or a
+-- top-level binder of the module being checked by its `Ident`.
+-- lint-disable-next-line rule-clone-type
+public export data NameRef = Local BinderId | Global Ident deriving (Eq, Debug)
 
 -- The id of a binder no minting pass has visited.  Its ordinal is negative, so no
 -- table row can ever answer it.
@@ -1796,14 +1819,13 @@ public export data Expr =
   -- Unconsumed today (no eval arm, no sexp/astdump clause), so every dump stays
   -- byte-identical: this node only ever lives in resolve's annotated output.
   | EVarAt String Addr
-  -- Resolve-only (#837): a variable occurrence stamped by resolve's `stampExpr`
-  -- walk (ids minted by `stampTopScope`) with the monotonic id of the binding it resolves to.  0 = unidentified —
-  -- resolved to a local/pattern/where binder whose id is deferred (increment 1 mints
-  -- only TOP-LEVEL binders), or a cross-module/global/unbound name — read as the
-  -- bare-name fallback (today's behaviour).  Transparent: sexp/printer render as bare
-  -- `n`, lower/mangle strip it to `EVar n`, so all dump/IR gates stay byte-identical.
-  -- Only ever lives in the transient tree typecheck infers; never reaches emit/eval.
-  | EVarId String Int
+  -- Resolve-only: a variable occurrence stamped by resolve's `stampExpr` walk with
+  -- the binder it names: `Local` the BinderId of a local binder, `Global` the
+  -- identity of a top-level binder of the module being checked.  A name the walk
+  -- does not hold (imported, prelude, constructor) stays a plain `EVar`.
+  -- Transparent: sexp/printer render as bare `n`, lower/mangle strip it to
+  -- `EVar n`.  Only ever lives in the transient tree typecheck infers.
+  | ERef String NameRef
   -- Method occurrence (return-position `pure`/`empty`/… or arg-position dispatch)
   -- rewritten by the self-hosted typecheck's pre-pass:
   -- the method name and the identity under which the solver
@@ -2506,7 +2528,7 @@ declNameLoc _ = None
 -- copy is how the two drift.  Two consumers today:
 --
 --   * `tools/codemod.mdk` — the `medaka codemod` source-rewriting framework, its
---     original home (moved here by #1110, unchanged apart from the `EVarId` arm
+--     original home (moved here by #1110, unchanged apart from the `ERef` arm
 --     noted below).
 --   * `frontend/resolve.mdk` — the #1110 type-constructor origin stamper, which
 --     cannot import `tools/` at all (a frontend stage importing a tool would
@@ -2873,13 +2895,13 @@ mapTyInExpr f (EOrPat es) =
 mapTyInExpr _ (EMethodRef n) = (EMethodRef n, False)
 mapTyInExpr _ (EDictApp n) = (EDictApp n, False)
 mapTyInExpr _ (EVarAt n a) = (EVarAt n a, False)
--- #837's resolve-stamped variable occurrence.  It carries no Ty and no Expr
+-- A resolve-stamped variable occurrence.  It carries no Ty and no Expr
 -- child, so this is a passthrough — but the arm is NOT optional: without it the
 -- match is non-exhaustive, and `frontend.resolve`'s #1110 origin stamper walks
 -- trees that `stampExpr` can have rewritten.  (It was genuinely
 -- missing while this traversal lived in `tools/codemod.mdk`, where only
--- freshly-PARSED trees — which never hold an `EVarId` — ever reached it.)
-mapTyInExpr _ (EVarId n i) = (EVarId n i, False)
+-- freshly-PARSED trees — which never hold an `ERef` — ever reached it.)
+mapTyInExpr _ (ERef n r) = (ERef n r, False)
 mapTyInExpr _ (EMethodAt n ev) = (EMethodAt n ev, False)
 mapTyInExpr _ (EDictAt n r) = (EDictAt n r, False)
 mapTyInExpr f (ELoc l e) =

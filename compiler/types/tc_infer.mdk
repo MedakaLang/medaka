@@ -15,6 +15,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  refBindingId,
   BuiltinClass(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -364,9 +365,9 @@ infer _env (ELit l) = litType l
 infer env (ENumLit n ev _) = inferNumLit env n ev
 infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
--- #837: EVarId carries the resolve-minted binding id; thread it to
--- instantiateVarTrackedId so obligation lookup keys by (name, id).
-infer env (EVarId x id) = inferVarId env x id
+-- A stamped reference threads its binding id to instantiateVarTrackedId so
+-- obligation lookup keys by (name, id).
+infer env (ERef x r) = inferVarId env x (refBindingId env.teDyn.dcModule x r)
 infer env (EApp f x) = inferAppExpr env f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env isFun pat e1 e2
@@ -435,7 +436,7 @@ doChainIsDeferred : Expr -> Bool
 doChainIsDeferred (EApp f _) = doChainIsDeferred f
 doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
 doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EVarId x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (ERef x _)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EMethodAt x _)) =
   isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EDictAt x _)) = isPreludeSpelling "deferThen" x
@@ -679,7 +680,7 @@ stmtCalleeName (EDoOrigin _ e) = stmtCalleeName e
 stmtCalleeName (EAnnot e _) = stmtCalleeName e
 stmtCalleeName (EApp f _) = stmtCalleeName f
 stmtCalleeName (EVar n) = Some n
-stmtCalleeName (EVarId n _) = Some n
+stmtCalleeName (ERef n _) = Some n
 stmtCalleeName (EVarAt n _) = Some n
 stmtCalleeName (EMethodRef n) = Some n
 stmtCalleeName (EMethodAt n _) = Some n
@@ -1368,7 +1369,7 @@ inferInfix env op l r =
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
 
--- #837: the id-carrying entry point.  id 0 (every non-EVarId caller, e.g.
+-- #837: the id-carrying entry point.  id 0 (every non-ERef caller, e.g.
 -- inferInfix) is the bare-name fallback — byte-identical to the pre-#837 path.
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarId env x id = match maybeStandaloneValueMono env x
@@ -1499,7 +1500,7 @@ appSpineExprGo e args = (e, args)
 plainAppHead : Expr -> Bool
 plainAppHead (ELoc _ inner) = plainAppHead inner
 plainAppHead (EVar _) = True
-plainAppHead (EVarId _ _) = True
+plainAppHead (ERef _ _) = True
 plainAppHead (EDictAt _ _) = True
 plainAppHead _ = False
 
@@ -1639,13 +1640,9 @@ isDoLoweredAndThenCalleeExpr (ELoc _ e) = isDoLoweredAndThenCalleeExpr e
 -- until it is done.  `defer` blocks (#824) lower through the same `callAndThen`
 -- with `deferThen` as the bind method, so they get the same tailored reframing.
 isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVar x)) = isDoBindMethod x
--- `resolve` rewrites every surviving `EVar` to `EVarId name id` (a stable
--- per-binding identity) — by the time `inferApp` runs, the callee `lowerDo`
--- tagged is an `EVarId`, not the raw `EVar` it started as. Debugged
--- with `medaka check` + a one-off shape dump: the untagged-`EVar` arm above
--- never actually fires post-resolve; keep it anyway as the honest pre-resolve
--- shape (harmless — it just never matches here).
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVarId x _)) = isDoBindMethod x
+-- A stamped callee is an `ERef`; one the stamp does not hold stays the `EVar`
+-- `lowerDo` spelled.  Both arms are live.
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (ERef x _)) = isDoBindMethod x
 -- #2705: the mark pass runs on every driver before inference, and `andThen` /
 -- `deferThen` are interface methods, so `lowerDo`'s callee reaches `inferApp` as
 -- the marked occurrence shape; the wrapper is the same.

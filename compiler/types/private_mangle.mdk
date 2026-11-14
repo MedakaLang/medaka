@@ -1717,7 +1717,7 @@ renameScoped rm bound (EVar n)
     None => EVar n
   | otherwise = EVar (renameLocalName rm n)
 -- #837: strip the resolve-only binding-id tag, renaming exactly as bare EVar.
-renameScoped rm bound (EVarId n _)
+renameScoped rm bound (ERef n _)
   | not (omHasKey n bound) = match omLookup n rm.globals
     Some n2 => EVar n2
     None => EVar n

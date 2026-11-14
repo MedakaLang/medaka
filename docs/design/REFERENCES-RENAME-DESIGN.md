@@ -90,7 +90,7 @@ Four disqualifiers for cross-file references, each proven:
    constructors, record fields, interface methods are never minted.
 3. **Discarded AST.** The only caller is `checkBodyImpl` (`typecheck.mdk:11741`): `progS`
    is a `let`-local fed to inference; the function returns `List (String, Scheme)`. The
-   `EVarId`-stamped tree is thrown away. `ast.mdk:247`: "Only ever lives in the transient
+   `ERef`-stamped (formerly `EVarId`) tree is thrown away. `ast.mdk:247`: "Only ever lives in the transient
    tree typecheck infers; never reaches emit/eval." Nothing indexes it.
 4. **Does not cross modules.** On the multi-file path `prog = prog0`
    (`typecheck.mdk:11731-11733`), so the top frame is this module's binders only; an imported

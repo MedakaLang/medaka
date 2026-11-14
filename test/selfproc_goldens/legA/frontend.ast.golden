@@ -4,6 +4,8 @@ authTermNames : List EffParamTy -> List String
 authTermSurface : (String -> String) -> EffParamTy -> String
 authTermsSurface : (String -> String) -> List EffParamTy -> String
 binderDomainSurface : Option EffAtomTy -> String
+bindersListOnto : List Pat -> List (String, BinderId) -> List (String, BinderId)
+bindersOnto : Pat -> List (String, BinderId) -> List (String, BinderId)
 constraintUnresolved : String -> List Ty -> Constraint
 ctorBindersSource : List (String, KindAnn) -> String
 ctorBindersSurface : List (String, KindAnn) -> String
@@ -110,6 +112,7 @@ orExpand : Pat -> List Pat
 orProduct : List Pat -> List (List Pat)
 paramCandidates : List Pat -> List (List Pat)
 patAnnotTys : Pat -> List Ty
+patBinders : Pat -> List (String, BinderId)
 patBindings : Pat -> List String
 patBoundNames : Pat -> List String
 patHasAnnot : Pat -> Bool
@@ -123,6 +126,7 @@ programIsCore : List Decl -> Bool
 propParamName : PropParam -> String
 qualifiedLocal : String -> String -> String
 qualifierSource : (String -> String) -> List EffParamTy -> String
+recBindersOnto : List RecPatField -> List (String, BinderId) -> List (String, BinderId)
 recFieldAnnotTys : RecPatField -> List Ty
 recFieldBindings : RecPatField -> List String
 recFieldCandidates : RecPatField -> List RecPatField

@@ -919,7 +919,7 @@ renderCallArg (ELit (LString s)) = Some ("\"" ++ s ++ "\"")
 renderCallArg (ELit (LChar c)) = Some ("'" ++ c ++ "'")
 renderCallArg (ELit (LByte n)) = Some (intToString n)
 renderCallArg (EVar n) = Some n
-renderCallArg (EVarId n _) = Some n
+renderCallArg (ERef n _) = Some n
 renderCallArg (EMethodAt n _) = Some n
 renderCallArg (EDictAt n _) = Some n
 renderCallArg (EUnOp "-" e _) = map ("-" ++ _) (renderCallArg e)
@@ -1448,7 +1448,7 @@ appSpineName (EDoOrigin _ e) = appSpineName e
 appSpineName (EAnnot e _) = appSpineName e
 appSpineName (EApp f _) = appSpineName f
 appSpineName (EVar n) = Some n
-appSpineName (EVarId n _) = Some n
+appSpineName (ERef n _) = Some n
 appSpineName (EVarAt n _) = Some n
 -- #2705: every driver marks now, so a callee can arrive as the marked occurrence
 -- shape; it still has the name a message wants.
@@ -1864,7 +1864,7 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "renderCallArg" ((PCon "ELit" (PCon "LChar" (PVar "c")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EVar "c")) (ELit (LString "'")))))
 (DFunDef false "renderCallArg" ((PCon "ELit" (PCon "LByte" (PVar "n")))) (EApp (EVar "Some") (EApp (EVar "intToString") (EVar "n"))))
 (DFunDef false "renderCallArg" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "renderCallArg" ((PCon "EVarId" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "renderCallArg" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EUnOp" (PLit (LString "-")) (PVar "e") PWild)) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "++" (ELit (LString "-")) (EVar "_s")))) (EApp (EVar "renderCallArg") (EVar "e"))))
@@ -2029,7 +2029,7 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "appSpineName" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "appSpineName") (EVar "e")))
 (DFunDef false "appSpineName" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "appSpineName") (EVar "f")))
 (DFunDef false "appSpineName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "appSpineName" ((PCon "EVarId" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "appSpineName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
@@ -2353,7 +2353,7 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "renderCallArg" ((PCon "ELit" (PCon "LChar" (PVar "c")))) (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "'")) (EVar "c")) (ELit (LString "'")))))
 (DFunDef false "renderCallArg" ((PCon "ELit" (PCon "LByte" (PVar "n")))) (EApp (EVar "Some") (EApp (EVar "intToString") (EVar "n"))))
 (DFunDef false "renderCallArg" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "renderCallArg" ((PCon "EVarId" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "renderCallArg" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "renderCallArg" ((PCon "EUnOp" (PLit (LString "-")) (PVar "e") PWild)) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "++" (ELit (LString "-")) (EVar "_s")))) (EApp (EVar "renderCallArg") (EVar "e"))))
@@ -2518,7 +2518,7 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "appSpineName" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "appSpineName") (EVar "e")))
 (DFunDef false "appSpineName" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "appSpineName") (EVar "f")))
 (DFunDef false "appSpineName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "appSpineName" ((PCon "EVarId" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "appSpineName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "appSpineName" ((PCon "EDictAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))

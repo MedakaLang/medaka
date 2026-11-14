@@ -1,5 +1,5 @@
 # META
-source_lines=2947
+source_lines=2944
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer: the expression inference recursion (variables, application, lambda, let and rec-let,
@@ -19,6 +19,7 @@ stages=DESUGAR,MARK
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  refBindingId,
   BuiltinClass(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -368,9 +369,9 @@ infer _env (ELit l) = litType l
 infer env (ENumLit n ev _) = inferNumLit env n ev
 infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
--- #837: EVarId carries the resolve-minted binding id; thread it to
--- instantiateVarTrackedId so obligation lookup keys by (name, id).
-infer env (EVarId x id) = inferVarId env x id
+-- A stamped reference threads its binding id to instantiateVarTrackedId so
+-- obligation lookup keys by (name, id).
+infer env (ERef x r) = inferVarId env x (refBindingId env.teDyn.dcModule x r)
 infer env (EApp f x) = inferAppExpr env f x
 infer env (ELam pats body) = inferLam env pats body
 infer env (ELet _ isFun pat e1 e2) = inferLet env isFun pat e1 e2
@@ -439,7 +440,7 @@ doChainIsDeferred : Expr -> Bool
 doChainIsDeferred (EApp f _) = doChainIsDeferred f
 doChainIsDeferred (ELoc _ e) = doChainIsDeferred e
 doChainIsDeferred (EDoOrigin _ (EVar x)) = isPreludeSpelling "deferThen" x
-doChainIsDeferred (EDoOrigin _ (EVarId x _)) = isPreludeSpelling "deferThen" x
+doChainIsDeferred (EDoOrigin _ (ERef x _)) = isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EMethodAt x _)) =
   isPreludeSpelling "deferThen" x
 doChainIsDeferred (EDoOrigin _ (EDictAt x _)) = isPreludeSpelling "deferThen" x
@@ -683,7 +684,7 @@ stmtCalleeName (EDoOrigin _ e) = stmtCalleeName e
 stmtCalleeName (EAnnot e _) = stmtCalleeName e
 stmtCalleeName (EApp f _) = stmtCalleeName f
 stmtCalleeName (EVar n) = Some n
-stmtCalleeName (EVarId n _) = Some n
+stmtCalleeName (ERef n _) = Some n
 stmtCalleeName (EVarAt n _) = Some n
 stmtCalleeName (EMethodRef n) = Some n
 stmtCalleeName (EMethodAt n _) = Some n
@@ -1372,7 +1373,7 @@ inferInfix env op l r =
 inferVar : TcEnv -> String -> Mono
 inferVar env x = inferVarId env x 0
 
--- #837: the id-carrying entry point.  id 0 (every non-EVarId caller, e.g.
+-- #837: the id-carrying entry point.  id 0 (every non-ERef caller, e.g.
 -- inferInfix) is the bare-name fallback — byte-identical to the pre-#837 path.
 inferVarId : TcEnv -> String -> Int -> Mono
 inferVarId env x id = match maybeStandaloneValueMono env x
@@ -1503,7 +1504,7 @@ appSpineExprGo e args = (e, args)
 plainAppHead : Expr -> Bool
 plainAppHead (ELoc _ inner) = plainAppHead inner
 plainAppHead (EVar _) = True
-plainAppHead (EVarId _ _) = True
+plainAppHead (ERef _ _) = True
 plainAppHead (EDictAt _ _) = True
 plainAppHead _ = False
 
@@ -1643,13 +1644,9 @@ isDoLoweredAndThenCalleeExpr (ELoc _ e) = isDoLoweredAndThenCalleeExpr e
 -- until it is done.  `defer` blocks (#824) lower through the same `callAndThen`
 -- with `deferThen` as the bind method, so they get the same tailored reframing.
 isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVar x)) = isDoBindMethod x
--- `resolve` rewrites every surviving `EVar` to `EVarId name id` (a stable
--- per-binding identity) — by the time `inferApp` runs, the callee `lowerDo`
--- tagged is an `EVarId`, not the raw `EVar` it started as. Debugged
--- with `medaka check` + a one-off shape dump: the untagged-`EVar` arm above
--- never actually fires post-resolve; keep it anyway as the honest pre-resolve
--- shape (harmless — it just never matches here).
-isDoLoweredAndThenCalleeExpr (EDoOrigin _ (EVarId x _)) = isDoBindMethod x
+-- A stamped callee is an `ERef`; one the stamp does not hold stays the `EVar`
+-- `lowerDo` spelled.  Both arms are live.
+isDoLoweredAndThenCalleeExpr (EDoOrigin _ (ERef x _)) = isDoBindMethod x
 -- #2705: the mark pass runs on every driver before inference, and `andThen` /
 -- `deferThen` are interface methods, so `lowerDo`'s callee reaches `inferApp` as
 -- the marked occurrence shape; the wrapper is the same.
@@ -2952,7 +2949,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unboundVarMsg" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
@@ -2994,7 +2991,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "infer" ((PVar "env") (PCon "ENumLit" (PVar "n") (PVar "ev") PWild)) (EApp (EApp (EApp (EVar "inferNumLit") (EVar "env")) (EVar "n")) (EVar "ev")))
 (DFunDef false "infer" ((PVar "env") (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lx"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferWideLit") (EVar "env")) (EVar "hi")) (EVar "lo")) (EVar "ev")) (EVar "lx")))
 (DFunDef false "infer" ((PVar "env") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "inferVar") (EVar "env")) (EVar "x")))
-(DFunDef false "infer" ((PVar "env") (PCon "EVarId" (PVar "x") (PVar "id"))) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EVar "id")))
+(DFunDef false "infer" ((PVar "env") (PCon "ERef" (PVar "x") (PVar "r"))) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
 (DFunDef false "infer" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EApp (EVar "inferAppExpr") (EVar "env")) (EVar "f")) (EVar "x")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "inferLam") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELet" PWild (PVar "isFun") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferLet") (EVar "env")) (EVar "isFun")) (EVar "pat")) (EVar "e1")) (EVar "e2")))
@@ -3025,7 +3022,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "doChainIsDeferred" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "doChainIsDeferred") (EVar "f")))
 (DFunDef false "doChainIsDeferred" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "doChainIsDeferred") (EVar "e")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVar" (PVar "x")))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
-(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVarId" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
+(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "ERef" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EMethodAt" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EDictAt" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" (PWild) (EVar "False"))
@@ -3082,7 +3079,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "stmtCalleeName" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "stmtCalleeName") (EVar "e")))
 (DFunDef false "stmtCalleeName" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "stmtCalleeName") (EVar "f")))
 (DFunDef false "stmtCalleeName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EVarId" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "stmtCalleeName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "stmtCalleeName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "stmtCalleeName" ((PCon "EMethodRef" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "stmtCalleeName" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
@@ -3213,7 +3210,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "plainAppHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "plainAppHead" ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "plainAppHead") (EVar "inner")))
 (DFunDef false "plainAppHead" ((PCon "EVar" PWild)) (EVar "True"))
-(DFunDef false "plainAppHead" ((PCon "EVarId" PWild PWild)) (EVar "True"))
+(DFunDef false "plainAppHead" ((PCon "ERef" PWild PWild)) (EVar "True"))
 (DFunDef false "plainAppHead" ((PCon "EDictAt" PWild PWild)) (EVar "True"))
 (DFunDef false "plainAppHead" (PWild) (EVar "False"))
 (DTypeSig false "inferAppResultFirst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Mono"))))))
@@ -3240,7 +3237,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "isDoLoweredAndThenCalleeExpr" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EVar "e")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EVar" (PVar "x")))) (EApp (EVar "isDoBindMethod") (EVar "x")))
-(DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EVarId" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
+(DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "ERef" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EMethodAt" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EDictAt" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" (PWild) (EVar "False"))
@@ -3429,7 +3426,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "refBindingId" false) (mem "BuiltinClass" true) (mem "CDeclared" true) (mem "CDeclaredPrefix" true) (mem "ConstraintReg" true) (mem "DeclaringBinder" true) (mem "DoCtx" true) (mem "DynCtx" true) (mem "EnvBinding" true) (mem "GoalKind" true) (mem "JoinContext" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "SiteKind" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "ValueScheme" true) (mem "dynFor" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" false) (mem "RecordSubst" false) (mem "ScopedMember" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authRoots" false) (mem "authRowRoots" false) (mem "containerParamScalarArg" false) (mem "monoUnboundIds" false) (mem "containsI" false) (mem "domainIsTupleOfArity" false) (mem "effectRoots" false) (mem "effectRowRoots" false) (mem "expectedParamTypes" false) (mem "funArity" false) (mem "headTyconNameMono" false) (mem "joinCellOf" false) (mem "litType" false) (mem "matchCol0Type" false) (mem "monoHasArrowInSlot" false) (mem "monoIsBool" false) (mem "monoScheme" false) (mem "peelArrows" false) (mem "peelQual" false) (mem "resultAfterArrows" false) (mem "schemeIds" false) (mem "schemeMono" false) (mem "tconBuiltin" false) (mem "tupleMono" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "appSpineName" false) (mem "bangOnBoolHelp" false) (mem "bangOnBoolMsg" false) (mem "binderNonExhaustiveMsg" false) (mem "bindOutsideDoMsg" false) (mem "containerArgHint" false) (mem "containerArgMsg" false) (mem "discardedValueFix" false) (mem "discardedValueMsg" false) (mem "doBindArgHint" false) (mem "doBindArgMsg" false) (mem "thenableArgHint" false) (mem "thenableArgMsg" false) (mem "i64RangeText" false) (mem "locKey" false) (mem "nonExhaustiveMatchWarning" false) (mem "notAFunctionHint" false) (mem "notAFunctionMsg" false) (mem "notAFunctionMsgFor" false) (mem "overAppliedMsg" false) (mem "renderCallArgs" false) (mem "tyOfMsg" false) (mem "u64RangeText" false) (mem "unboundVarMsg" false) (mem "unknownFieldMsg" false) (mem "unreachableAltWarning" false) (mem "unreachableArmWarning" false) (mem "wideAnnotateHelp" false) (mem "writtenDiag" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "dynAtIfSome" false) (mem "envAt" false) (mem "envAtIfSome" false) (mem "mctxAt" false) (mem "wMark" false) (mem "wWindow" false))))
@@ -3471,7 +3468,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "infer" ((PVar "env") (PCon "ENumLit" (PVar "n") (PVar "ev") PWild)) (EApp (EApp (EApp (EVar "inferNumLit") (EVar "env")) (EVar "n")) (EVar "ev")))
 (DFunDef false "infer" ((PVar "env") (PCon "EWideLit" (PVar "hi") (PVar "lo") (PVar "ev") (PVar "lx"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferWideLit") (EVar "env")) (EVar "hi")) (EVar "lo")) (EVar "ev")) (EVar "lx")))
 (DFunDef false "infer" ((PVar "env") (PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "inferVar") (EVar "env")) (EVar "x")))
-(DFunDef false "infer" ((PVar "env") (PCon "EVarId" (PVar "x") (PVar "id"))) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EVar "id")))
+(DFunDef false "infer" ((PVar "env") (PCon "ERef" (PVar "x") (PVar "r"))) (EApp (EApp (EApp (EVar "inferVarId") (EVar "env")) (EVar "x")) (EApp (EApp (EApp (EVar "refBindingId") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "r"))))
 (DFunDef false "infer" ((PVar "env") (PCon "EApp" (PVar "f") (PVar "x"))) (EApp (EApp (EApp (EVar "inferAppExpr") (EVar "env")) (EVar "f")) (EVar "x")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELam" (PVar "pats") (PVar "body"))) (EApp (EApp (EApp (EVar "inferLam") (EVar "env")) (EVar "pats")) (EVar "body")))
 (DFunDef false "infer" ((PVar "env") (PCon "ELet" PWild (PVar "isFun") (PVar "pat") (PVar "e1") (PVar "e2"))) (EApp (EApp (EApp (EApp (EApp (EVar "inferLet") (EVar "env")) (EVar "isFun")) (EVar "pat")) (EVar "e1")) (EVar "e2")))
@@ -3502,7 +3499,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "doChainIsDeferred" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "doChainIsDeferred") (EVar "f")))
 (DFunDef false "doChainIsDeferred" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "doChainIsDeferred") (EVar "e")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVar" (PVar "x")))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
-(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EVarId" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
+(DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "ERef" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EMethodAt" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" ((PCon "EDoOrigin" PWild (PCon "EDictAt" (PVar "x") PWild))) (EApp (EApp (EVar "isPreludeSpelling") (ELit (LString "deferThen"))) (EVar "x")))
 (DFunDef false "doChainIsDeferred" (PWild) (EVar "False"))
@@ -3559,7 +3556,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DFunDef false "stmtCalleeName" ((PCon "EAnnot" (PVar "e") PWild)) (EApp (EVar "stmtCalleeName") (EVar "e")))
 (DFunDef false "stmtCalleeName" ((PCon "EApp" (PVar "f") PWild)) (EApp (EVar "stmtCalleeName") (EVar "f")))
 (DFunDef false "stmtCalleeName" ((PCon "EVar" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
-(DFunDef false "stmtCalleeName" ((PCon "EVarId" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
+(DFunDef false "stmtCalleeName" ((PCon "ERef" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "stmtCalleeName" ((PCon "EVarAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "stmtCalleeName" ((PCon "EMethodRef" (PVar "n"))) (EApp (EVar "Some") (EVar "n")))
 (DFunDef false "stmtCalleeName" ((PCon "EMethodAt" (PVar "n") PWild)) (EApp (EVar "Some") (EVar "n")))
@@ -3690,7 +3687,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "plainAppHead" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "plainAppHead" ((PCon "ELoc" PWild (PVar "inner"))) (EApp (EVar "plainAppHead") (EVar "inner")))
 (DFunDef false "plainAppHead" ((PCon "EVar" PWild)) (EVar "True"))
-(DFunDef false "plainAppHead" ((PCon "EVarId" PWild PWild)) (EVar "True"))
+(DFunDef false "plainAppHead" ((PCon "ERef" PWild PWild)) (EVar "True"))
 (DFunDef false "plainAppHead" ((PCon "EDictAt" PWild PWild)) (EVar "True"))
 (DFunDef false "plainAppHead" (PWild) (EVar "False"))
 (DTypeSig false "inferAppResultFirst" (TyFun (TyCon "TcEnv") (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyFun (TyCon "Mono") (TyCon "Mono"))))))
@@ -3717,7 +3714,7 @@ peelOntoParams dyn (Some src) patTypes pats =
 (DTypeSig false "isDoLoweredAndThenCalleeExpr" (TyFun (TyCon "Expr") (TyCon "Bool")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "isDoLoweredAndThenCalleeExpr") (EVar "e")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EVar" (PVar "x")))) (EApp (EVar "isDoBindMethod") (EVar "x")))
-(DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EVarId" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
+(DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "ERef" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EMethodAt" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" ((PCon "EDoOrigin" PWild (PCon "EDictAt" (PVar "x") PWild))) (EApp (EVar "isDoBindMethod") (EVar "x")))
 (DFunDef false "isDoLoweredAndThenCalleeExpr" (PWild) (EVar "False"))

@@ -22,6 +22,7 @@ predicateSlotIndexOwnRows : PredicateSlotIndex -> Int
 predicateSlotRowWithoutArgs : (a, List PredicateSlot) -> (a, List PredicateSlot)
 predicateSlotSeed : List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> PredicateSlotSeed
 predicateSlotsWithoutArgs : List PredicateSlot -> List PredicateSlot
+refBindingId : ModuleCtx -> String -> NameRef -> Int
 setGrantIds : Ref (Map String (List Int)) -> (String, List Int) -> Unit
 siteFor : ModuleCtx -> SiteCtx
 slotCarriesArgs : PredicateSlot -> Bool

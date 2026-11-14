@@ -10,9 +10,10 @@ import test_process.{underRoot}
 import frontend.ast.{
   Addr(..), Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..),
   EvVal(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..), Lit(..),
-  MethodDefault(..), Pat(..), RecPatField(..), Section(..), TyConOrigin(..),
-  Ty(..), UsePath(..), noBinderId, noDeclLoc
+  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
+  Lit(..), MethodDefault(..), Pat(..), RecPatField(..), Section(..),
+  TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
+  noBinderId, noDeclLoc
 }
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
@@ -491,6 +492,7 @@ exprRows =
       ("EMapLit", EMapLit "M" [(var, binding)]),
       ("ESetLit", ESetLit "S" [binding]),
       ("EAsPat", EAsPat "x" binding),
+      ("ERef local", ERef "x" (Local minted)),
     ]
 
 -- Nodes that hold no binder.  The expression and pattern leaves sit beside one
@@ -506,7 +508,10 @@ leafRows =
         ("EMethodRef", EMethodRef "m"),
         ("EDictApp", EDictApp "d"),
         ("EVarAt", EVarAt "x" AGlobal),
-        ("EVarId", EVarId "x" 3),
+        (
+          "ERef global",
+          ERef "x" (Global (Ident NsValue identOriginBuiltin "x")),
+        ),
         ("EMethodAt", EMethodAt "m" ev),
         ("EDictAt", EDictAt "d" ev),
         ("ENumLit", ENumLit 1 ev "Int"),

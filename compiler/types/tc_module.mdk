@@ -20,10 +20,10 @@ import types.tc_mark.{
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
-  BinderId(..), ConPayload(..), Decl(..), Expr(..), FunClause(..), Ident(..),
-  LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..), Ty(..),
-  TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), identOriginFold,
-  mkIdent
+  BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
+  Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
+  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
+  identOriginFold, mkIdent
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -612,7 +612,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- #837: stamp binding ids on the program the bodies are INFERRED from.  `prog`
   -- itself stays unstamped for the pre-inference analyses (shadows/key table/…),
   -- which do not need ids; only the inferred bodies (defs + impl/default/prop/test)
-  -- carry EVarId, and schemeDefIdsRef feeds registerSchemeObligations the top-level
+  -- carry `ERef`, and schemeDefIdsRef feeds registerSchemeObligations the top-level
   -- members' ids.  Flat: a single walk (top-level frame built over the whole `prog`,
   -- so a user body referencing a prelude fn gets the prelude fn's id), then split
   -- back into core/user slices for the two-phase Flat inference.  Module: the
@@ -621,7 +621,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `progS` is the module's UNMARKED, unstamped tree and `progT` below its inferred
   -- twin.  The Flat callers marked their whole program before this call.
   let stampRes =
-    let (top, ids) = stampTopScope prog
+    let (top, ids) = stampTopScope mid prog
     beginModuleMarking mctx mid prog top moduleSeed
     (prog, ids)
   let progS = fst stampRes
@@ -3358,10 +3358,10 @@ stampGroupClauses mm members grouped =
 
 -- The stamped twin of the tail declarations, for their inference; binding groups
 -- were stamped as the schedule reached them and are not walked again.
-stampTailDecls : OrdMap Int -> List Decl -> List Decl
+stampTailDecls : OrdMap NameRef -> List Decl -> List Decl
 stampTailDecls top decls = map (stampTailDecl top) decls
 
-stampTailDecl : OrdMap Int -> Decl -> Decl
+stampTailDecl : OrdMap NameRef -> Decl -> Decl
 stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d
 stampTailDecl _ (d@(DLetGroup _ _)) = d
 stampTailDecl top (DAttrib attrs d) = DAttrib attrs (stampTailDecl top d)

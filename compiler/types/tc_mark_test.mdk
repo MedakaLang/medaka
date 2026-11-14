@@ -246,7 +246,7 @@ g n = c
 
 varName : Expr -> String
 varName (EVar x) = x
-varName (EVarId x _) = x
+varName (ERef x _) = x
 varName (ELoc _ e) = varName e
 varName _ = panic "varName: not a variable"
 
