@@ -1,5 +1,5 @@
 # META
-source_lines=6452
+source_lines=6471
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted resolve stage (single-file
@@ -1785,7 +1785,26 @@ checkLetGroup : Option Loc ->
   List ResError
 checkLetGroup cur env scope binds body =
   let scope2 = scopeExtend (map letBindName binds) scope
-  flatMap (checkLetBind cur env scope2) binds ++ checkExpr cur env scope2 body
+  splitFunctionGroupErrors cur binds
+    ++ flatMap (checkLetBind cur env scope2) binds
+    ++ checkExpr cur env scope2 body
+
+-- coalesceClauses merges only adjacent clauses, so a function whose clauses a
+-- sibling binding interrupts reaches here as two LetBinds of one name.  Flags
+-- each later function LetBind of a name already seen in the group (value
+-- bindings are letBindDupErrors' concern).
+splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
+splitFunctionGroupErrors cur binds = go omEmpty binds
+  where
+    go _ [] = []
+    go seen ((LetBind n clauses _ _) :: rest)
+      | hasNullaryClause clauses = go seen rest
+      | omHasKey n seen =
+        DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
+          :: go seen rest
+      | otherwise = go (omInsert n () seen) rest
+    firstClauseLoc ((FunClause _ body) :: _) = firstExprLoc body
+    firstClauseLoc [] = None
 
 checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
 checkLetBind cur env scope (LetBind n clauses _ _) =
@@ -6802,7 +6821,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "rewriteNonRec" ((PVar "bound") (PCon "UnboundVariable" (PVar "n") (PVar "l") (PVar "s"))) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "NonRecursiveValueLet") (EVar "n")) (EVar "l")) (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))))
 (DFunDef false "rewriteNonRec" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "checkLetGroup" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "checkLetGroup" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "scope2") (EApp (EApp (EVar "scopeExtend") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "binds"))) (EVar "scope"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "cur")) (EVar "env")) (EVar "scope2"))) (EVar "binds")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope2")) (EVar "body"))))))
+(DFunDef false "checkLetGroup" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "scope2") (EApp (EApp (EVar "scopeExtend") (EApp (EApp (EVar "map") (EVar "letBindName")) (EVar "binds"))) (EVar "scope"))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "splitFunctionGroupErrors") (EVar "cur")) (EVar "binds")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "cur")) (EVar "env")) (EVar "scope2"))) (EVar "binds"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope2")) (EVar "body"))))))
+(DTypeSig false "splitFunctionGroupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyCon "ResError")))))
+(DFunDef false "splitFunctionGroupErrors" ((PVar "cur") (PVar "binds")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest"))) (EIf (EApp (EVar "hasNullaryClause") (EVar "clauses")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstClauseLoc") (EVar "clauses"))) (EVar "cur"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (lgb "firstClauseLoc" (clause ((PCons (PCon "FunClause" PWild (PVar "body")) PWild)) (EApp (EVar "firstExprLoc") (EVar "body"))) (clause ((PList)) (EVar "None")))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "binds"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "letBindDupErrors") (EVar "cur")) (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EVar "map") (EApp (EVar "funClauseArity") (EVar "cur"))) (EVar "clauses")))) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "clauses"))))
 (DTypeSig false "letBindDupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "List") (TyCon "ResError"))))))
@@ -8330,7 +8351,9 @@ addOriginsProvenance acc0 n base xs0 = go acc0 xs0
 (DFunDef false "rewriteNonRec" ((PVar "bound") (PCon "UnboundVariable" (PVar "n") (PVar "l") (PVar "s"))) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EVar "bound")) (EApp (EApp (EVar "NonRecursiveValueLet") (EVar "n")) (EVar "l")) (EApp (EApp (EApp (EVar "UnboundVariable") (EVar "n")) (EVar "l")) (EVar "s"))))
 (DFunDef false "rewriteNonRec" (PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "checkLetGroup" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "ResError"))))))))
-(DFunDef false "checkLetGroup" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "scope2") (EApp (EApp (EVar "scopeExtend") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "binds"))) (EVar "scope"))) (DoExpr (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "cur")) (EVar "env")) (EVar "scope2"))) (EVar "binds")) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope2")) (EVar "body"))))))
+(DFunDef false "checkLetGroup" ((PVar "cur") (PVar "env") (PVar "scope") (PVar "binds") (PVar "body")) (EBlock (DoLet false false (PVar "scope2") (EApp (EApp (EVar "scopeExtend") (EApp (EApp (EMethodRef "map") (EVar "letBindName")) (EVar "binds"))) (EVar "scope"))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "splitFunctionGroupErrors") (EVar "cur")) (EVar "binds")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkLetBind") (EVar "cur")) (EVar "env")) (EVar "scope2"))) (EVar "binds"))) (EApp (EApp (EApp (EApp (EVar "checkExpr") (EVar "cur")) (EVar "env")) (EVar "scope2")) (EVar "body"))))))
+(DTypeSig false "splitFunctionGroupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyCon "ResError")))))
+(DFunDef false "splitFunctionGroupErrors" ((PVar "cur") (PVar "binds")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "seen") (PCons (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild) (PVar "rest"))) (EIf (EApp (EVar "hasNullaryClause") (EVar "clauses")) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen")) (EBinOp "::" (EApp (EApp (EVar "DuplicateBinding") (EVar "n")) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstClauseLoc") (EVar "clauses"))) (EVar "cur"))) (EApp (EApp (EVar "go") (EVar "seen")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen"))) (EVar "rest")) (EApp (EVar "__fallthrough__") (ELit LUnit))))))) (lgb "firstClauseLoc" (clause ((PCons (PCon "FunClause" PWild (PVar "body")) PWild)) (EApp (EVar "firstExprLoc") (EVar "body"))) (clause ((PList)) (EVar "None")))) (EApp (EApp (EVar "go") (EVar "omEmpty")) (EVar "binds"))))
 (DTypeSig false "checkLetBind" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Env") (TyFun (TyCon "Scope") (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "ResError")))))))
 (DFunDef false "checkLetBind" ((PVar "cur") (PVar "env") (PVar "scope") (PCon "LetBind" (PVar "n") (PVar "clauses") PWild PWild)) (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "letBindDupErrors") (EVar "cur")) (EVar "n")) (EVar "clauses")) (EApp (EApp (EVar "clauseArityErrors") (EVar "n")) (EApp (EApp (EMethodRef "map") (EApp (EVar "funClauseArity") (EVar "cur"))) (EVar "clauses")))) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "checkFunClause") (EVar "cur")) (EVar "env")) (EVar "scope"))) (EVar "clauses"))))
 (DTypeSig false "letBindDupErrors" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FunClause")) (TyApp (TyCon "List") (TyCon "ResError"))))))
