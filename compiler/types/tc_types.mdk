@@ -2198,6 +2198,10 @@ public export data ModuleCells = ModuleCells {
   pendingJoinsRef : Ref (List PendingJoin),
   fileValueFlows : Windowed (Option Loc, Mono, Mono),
   fileValueScopes : Ref (List (List (Option Loc, Mono, Mono), Int)),
+  -- file bounds whose row was still open when their expression was met,
+  -- newest first; held until the outermost effect scope closes
+  -- (`finishFileValueScope`)
+  fileBoundCandidates : Ref (List FileBoundCandidate),
   rigidEffvarsRef : Ref (Map Int Unit),
   rigidAuthvarsRef : Ref (Map Int Unit),
   -- Effect provenance: for each (binding, label key), the first site in that
@@ -3163,6 +3167,14 @@ public export data ScopedImplMethod = ScopedImplMethod {
 -- optional site: each differing step names the case it serves.
 -- lint-disable-next-line rule-clone-type
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
+
+-- An expression whose file bound waits for a row to be settled, with the scope
+-- it was met in.  [FunctionInSlot] is a function-valued expression and the type
+-- of the slot it flows into; [ForcedBody] is the body of a top-level value and
+-- the row forcing it performs.
+public export data FileBoundCandidate =
+  | FunctionInSlot Expr Mono ScopeId
+  | ForcedBody Expr EffRow ScopeId
 
 -- What an instance head settles for the goal it was selected for.  [HeadHolds]
 -- carries the head's variables as the goal gives them, type and row variables

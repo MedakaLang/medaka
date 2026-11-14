@@ -137,7 +137,8 @@ import types.tc_effects.{
   reportEffectSummaryFailures,
 }
 import types.tc_grants.{
-  clausesOf, recordFileBound, recordMethodGrants, recordTopGrants
+  clausesOf, recordFileBound, recordForcedFileBound, recordMethodGrants,
+  recordTopGrants
 }
 import types.tc_state.{
   callUOblsWindow, checkRunResidue, currentScopeStore, dynAtIfSome, envAtIfSome,
@@ -2014,7 +2015,13 @@ inferMembers outer sigs grouped xs0 = go xs0
             True
             (effrowNorm bound)
             (effrowNorm (optionOr pureRow member.smForce))
-        None => ()
+        None => match member.smForce
+          Some force =>
+            fold
+              (_ cl => recordForcedFileBound env.teDyn.dcModule (snd cl) force)
+              ()
+              (clausesOf m grouped)
+          None => ()
       env.teDyn.dcModule.mcCells.currentFn := ""
       closeScope env.teDyn.dcModule ()
       -- A value signature constrains the returned value, not the cost of forcing

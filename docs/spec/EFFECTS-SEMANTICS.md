@@ -332,6 +332,19 @@ helpers and callbacks; a function value checked against a bounded arrow retains
 that bound when it is applied later. A row with an open tail does not impose a
 closed file bound, since the tail can admit additional authority.
 
+The arrow a function is checked against is the arrow its slot ends with, not
+the one it has when the function is first met. A constructor field typed
+`Unit -> <e> a` takes its row from the `Effect` index the value is declared at,
+so a function stored in `Box <FileRead "cfg/*">`, or lifted into
+`Async <FileRead "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run,
+whoever runs it. A row still open when its scope closes is one a declaration
+quantifies, and the bound belongs to whoever instantiates it.
+
+The row a top-level value is published at bounds the forcing of that value,
+whether the row is declared or inferred. For `main` this is the row a manifest
+reports (§7), so every file a run reaches lies within its manifest's file
+elements, including through a callee whose own row has an open tail.
+
 A function already stored inside a container cannot acquire a different narrowed
 file bound through covariance. For example, changing
 `Option (Unit -> <FileWrite "data/link/*"> Result String Unit)` into

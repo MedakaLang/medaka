@@ -325,6 +325,21 @@ write under write: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
 write under read: Ok
 3
 restored: Ok"
+# A bound written in an `Effect` index holds of the function stored at it, as a
+# bound on a declared arrow does: a lambda at the constructor, a function bound
+# first and packed afterwards, one passed through a generic helper, a record
+# field, a combinator over the index, and the standard library's `Async`.  An
+# unsigned `main` is bounded by the row it is inferred at, so a row with an open
+# tail, which states no closed bound of its own, is held to the manifest's.
+confine_case effect_index_bound . "boxed: Err cfg/link/a.txt $outside [\"cfg/*\"]
+boxed later: Err cfg/link/a.txt $outside [\"cfg/*\"]
+stored: Err cfg/link/a.txt $outside [\"cfg/*\"]
+held: Err cfg/link/a.txt $outside [\"cfg/*\"]
+async: Err cfg/link/a.txt $outside [\"cfg/*\"]
+combined: Err cfg/link/a.txt $outside [\"cfg/*\"]
+open arrow: Err cfg/link/a.txt $outside [\"cfg/*\"]
+open index: Err cfg/link/a.txt $outside [\"cfg/*\"]
+inside: Ok"
 confine_case declared_bound . "direct: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
 dotdot: Err cfg/link/../stolen.txt $outside [\"cfg/link/*\"]
 helper: Err cfg/link/stolen.txt $outside [\"cfg/*\"]

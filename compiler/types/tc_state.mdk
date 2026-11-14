@@ -797,6 +797,7 @@ freshModuleCells seed mid = ModuleCells {
   pendingJoinsRef = Ref [],
   fileValueFlows = wNew (),
   fileValueScopes = Ref [],
+  fileBoundCandidates = Ref [],
   rigidEffvarsRef = Ref Tip,
   rigidAuthvarsRef = Ref Tip,
   effectSitesRef = Ref omEmpty,
