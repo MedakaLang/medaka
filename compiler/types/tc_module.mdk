@@ -19,6 +19,9 @@ import types.tc_mark.{
   markRecursiveOccurrences, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
+import frontend.resolved_check.{
+  RefFault, clauseRefFaults, localRefFaults, refFaultLoc, refFaultMessage
+}
 import frontend.ast.{
   BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
   Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
@@ -1033,6 +1036,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let progT = match mctx.mcCells.markingRef.value
     Some mm => stampTailDecls mm.mmTop progOut
     None => progS
+  reportRefFaults mctx (tailRefFaults mctx.mcCells.markingRef.value progT)
   -- The module path runs a single inference pass; core is checked as its own
   -- invocation, which isolates the prelude's method bodies from a user binding
   -- that shadows an interface method (List Int vs Int).
@@ -1687,6 +1691,9 @@ processSCC outer sigs grouped0 members =
   let groupedStamped = match marking
     Some mm => stampGroupClauses mm members grouped
     None => grouped
+  reportRefFaults
+    env.teDyn.dcModule
+    (groupRefFaults marking members groupedStamped)
   enterLevel env.teDyn.dcModule ()
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -3360,6 +3367,39 @@ stampGroupClauses mm members grouped =
 -- were stamped as the schedule reached them and are not walked again.
 stampTailDecls : OrdMap NameRef -> List Decl -> List Decl
 stampTailDecls top decls = map (stampTailDecl top) decls
+
+-- The scope invariants of the bodies stamping produced, reported as internal errors.
+-- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
+-- `DLetGroup` in the tail list were stamped with their group and pass through
+-- `stampTailDecl` unchanged, so they are not read here.
+groupRefFaults : Option ModuleMarking ->
+  List String ->
+  OrdMap (List (List Pat, Expr)) ->
+  List RefFault
+groupRefFaults None _ _ = []
+groupRefFaults (Some _) members grouped =
+  flatMap (m => memberRefFaults (omLookup m grouped)) members
+
+memberRefFaults : Option (List (List Pat, Expr)) -> List RefFault
+memberRefFaults None = []
+memberRefFaults (Some clauses) =
+  flatMap ((ps, body) => clauseRefFaults ps body) clauses
+
+tailRefFaults : Option ModuleMarking -> List Decl -> List RefFault
+tailRefFaults None _ = []
+tailRefFaults (Some _) decls = flatMap tailDeclFaults decls
+
+tailDeclFaults : Decl -> List RefFault
+tailDeclFaults (DFunDef _ _ _ _ _ _) = []
+tailDeclFaults (DLetGroup _ _) = []
+tailDeclFaults (DAttrib _ d) = tailDeclFaults d
+tailDeclFaults d = localRefFaults d
+
+reportRefFaults : ModuleCtx -> List RefFault -> Unit
+reportRefFaults _ [] = ()
+reportRefFaults mctx (f :: rest) =
+  pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f)
+  reportRefFaults mctx rest
 
 stampTailDecl : OrdMap NameRef -> Decl -> Decl
 stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d

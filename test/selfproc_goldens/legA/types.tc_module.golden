@@ -29,6 +29,7 @@ externSchemesGo : ModuleCtx -> List Decl -> List (String, Scheme)
 failureMentions : Map Int Unit -> SummaryFailure ObligationSite -> Bool
 findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
 graphMarksNow : GraphCtx -> Unit -> GraphMarks
+groupRefFaults : Option ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> List RefFault
 ifaceDfsCycle : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> CeRow -> List String
 ifaceDfsCycleOneSuper : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> TyConOrigin -> String -> List String
 ifaceDfsCycleSupers : ClassEnv -> Int -> Ref (Map String Unit) -> List CeRow -> List Super -> List String
@@ -53,6 +54,7 @@ memberDefinerRow : String -> List (String, (String, String)) -> (String, String)
 memberOfIds : ModuleCtx -> List Mono -> Map Int Int
 memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -> List Decl
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
+memberRefFaults : Option (List (List Pat, Expr)) -> List RefFault
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
 moduleUnimportedSelections : GraphCtx -> String -> ModuleCtx -> List (String, ImplRow)
@@ -85,6 +87,7 @@ registerCachedRecord : ModuleCtx -> String -> RecordInfo -> Unit
 registerCachedRows : TcEnv -> (List (String, Scheme), List (String, RecordInfo)) -> TcEnv
 registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
 reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
+reportRefFaults : ModuleCtx -> List RefFault -> Unit
 reportUnsolvedExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> Map Int Unit -> (String, Map Int Unit) -> Map Int Unit
 rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
 runFinalChecks : ModuleCtx -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
@@ -99,6 +102,8 @@ sigsOf : List Decl -> List (String, Ty)
 stampGroupClauses : ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
 stampTailDecl : Map String NameRef -> Decl -> Decl
 stampTailDecls : Map String NameRef -> List Decl -> List Decl
+tailDeclFaults : Decl -> List RefFault
+tailRefFaults : Option ModuleMarking -> List Decl -> List RefFault
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)
