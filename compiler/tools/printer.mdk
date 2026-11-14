@@ -1284,7 +1284,7 @@ exprPrec (ELit l) = if isNegLit l then precUnary else precAtom
 exprPrec (ENumLit n _ _) = if n < 0 then precUnary else precAtom
 exprPrec (EWideLit _ _ _ _) = precAtom
 exprPrec (EVar _) = precAtom
-exprPrec (EVarId _ _) = precAtom
+exprPrec (ERef _ _) = precAtom
 exprPrec (EMethodRef _) = precAtom
 exprPrec (EDictApp _) = precAtom
 exprPrec (ETuple _) = precAtom
@@ -1411,7 +1411,7 @@ isFillAtom e = match stripLocE e
   EWideLit _ _ _ _ => True
   ELit _ => True
   EVar _ => True
-  EVarId _ _ => True
+  ERef _ _ => True
   EMethodRef _ => True
   EDictApp _ => True
   EUnOp op inner _ => op == "-" && isFillAtom inner
@@ -1461,7 +1461,7 @@ printExprRaw _ (ENumLit n _ lx) = text (if lx == "" then intToString n else lx)
 printExprRaw _ (EWideLit hi lo _ lx) =
   text (if lx == "" then "0x" ++ u64HalvesHex hi lo else lx)
 printExprRaw _ (EVar n) = text n
-printExprRaw _ (EVarId n _) = text n
+printExprRaw _ (ERef n _) = text n
 printExprRaw _ (EMethodRef n) = text n
 printExprRaw _ (EDictApp n) = text n
 printExprRaw _ (EApp f x) = printAppSpine (EApp f x)
@@ -2043,7 +2043,7 @@ endsInLayoutBlock e = match stripLocE e
   EAnnot body _ => endsInLayoutBlock body
   EHeadAnnot body _ => endsInLayoutBlock body
   EBinOp ":=" _ r _ => endsInLayoutBlock r
-  ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
+  ELit _ | EVar _ | EApp _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ESection _ | EIndex _ _ | EStringInterp _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ELoc _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EBinOp _ _ _ _ =>
     False
 
 isMultiBindGroup : List LetBind -> Bool

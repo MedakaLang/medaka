@@ -45,7 +45,7 @@
 -- `Ref`-list push (NEVER `xs ++ [x]`).  The one NON-hash step is the innermost-
 -- first scope-frame walk (`lookupScope`/`assocFind`): resolving a local occurrence
 -- costs O(D), the lexical nesting depth of its site — bounded by nesting, NOT by
--- project size, exactly the bound `resolve.mdk`'s own `lookupBindId` lives with.
+-- project size, exactly the bound `resolve.mdk`'s stamp walk lives with.
 -- That walk IS `bump`-counted, so a regression that let a frame grow to O(project)
 -- (e.g. one flat frame accumulating every binder) shows up in the ratio.  A
 -- `usesOf` query is O(1)+O(#uses) and `defsOf` is O(1)+O(#def sites) (both reverse
@@ -603,7 +603,7 @@ walkExpr w scope curLoc (ESetLit _ es) = walkEach w scope curLoc es
 walkExpr w scope curLoc (EAsPat _ e0) = walkExpr w scope curLoc e0
 walkExpr w scope curLoc (EOrPat es) = walkEach w scope curLoc es
 walkExpr w scope curLoc (ESection s) = walkSection w scope curLoc s
-walkExpr _ _ _ (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+walkExpr _ _ _ (ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   ()
 
 -- alias-qualified `A.f` vs a genuine record field access `record.field`.

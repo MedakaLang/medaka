@@ -97,8 +97,8 @@ sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit
 signedTopNames : List Decl -> Map String Unit -> Map String Unit
 sigsOf : List Decl -> List (String, Ty)
 stampGroupClauses : ModuleMarking -> List String -> Map String (List (List Pat, Expr)) -> Map String (List (List Pat, Expr))
-stampTailDecl : Map String Int -> Decl -> Decl
-stampTailDecls : Map String Int -> List Decl -> List Decl
+stampTailDecl : Map String NameRef -> Decl -> Decl
+stampTailDecls : Map String NameRef -> List Decl -> List Decl
 useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
 useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
 userExternSchemes : ModuleCtx -> Map String TyConOrigin -> List Decl -> List (String, Scheme)

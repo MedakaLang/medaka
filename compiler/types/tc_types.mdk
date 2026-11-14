@@ -7,6 +7,7 @@
 
 import frontend.ast.{
   BinderId(..),
+  NameRef(..),
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -3649,7 +3650,7 @@ public export data PreludeMarkFacts = PreludeMarkFacts {
 -- `markRecursiveOccurrences`) plus this module's import aliases of those names.
 public export data ModuleMarking = ModuleMarking {
   mmCtx : MarkCtx,
-  mmTop : OrdMap Int,
+  mmTop : OrdMap NameRef,
   mmDictSet : Ref (OrdMap Unit),
   -- the value names the module defines at top level or imports: a use of one is
   -- that binding, never a catalog extern of the same spelling
@@ -3657,6 +3658,15 @@ public export data ModuleMarking = ModuleMarking {
   -- the externs among the names the module declares or imports
   mmExterns : OrdMap Unit,
 }
+
+-- The integer binding id typecheck keys a stamped reference's obligations by: the id
+-- its module's top-level table holds for a `Global` name, the bare-name fallback 0
+-- for a `Local`.
+export
+refBindingId : ModuleCtx -> String -> NameRef -> Int
+refBindingId mctx x (Global _) =
+  optionOr 0 (omLookup x mctx.mcCells.schemeDefIdsRef.value)
+refBindingId _ _ (Local _) = 0
 
 -- What one `dictPass` call reads a method occurrence's published entry from: the
 -- drive's index, and then, by ordinal, the occurrences the call itself mints

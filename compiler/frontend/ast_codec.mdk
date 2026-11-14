@@ -22,7 +22,8 @@ import list.{splitAt}
 import support.sexp_value.{
   SExp(..), SexpCursor, SexpError(..), cursorAdvance, cursorAtEnd, cursorAtom,
   cursorClose, cursorFail, cursorFailed, cursorInt, cursorList, cursorOf,
-  cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte, isOpenByte
+  cursorOpen, cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte,
+  isOpenByte
 }
 
 -- ── entry points ────────────────────────────────────────────────────────────
@@ -114,6 +115,33 @@ export
 sexpBinderId : BinderId -> SExp
 sexpBinderId (BinderId "" n) = sexpInt n
 sexpBinderId (BinderId m n) = SList [SAtom m, sexpInt n]
+
+-- A `NameRef` is `(0 binderId)`, `(1 ns 0 name)` for a name of the language's own
+-- builtin origin, or `(1 ns 1 module name)`.  No field is the empty string, which
+-- an atom cannot spell.
+sexpNameRef : NameRef -> SExp
+sexpNameRef (Local b) = SList [sexpInt 0, sexpBinderId b]
+sexpNameRef (Global (Ident ns o n)) =
+  SList
+    ([sexpInt 1, sexpInt (nsCode ns)]
+      ++ identOriginFold [sexpInt 0] (m => [sexpInt 1, sexpString m]) o
+      ++ [sexpString n])
+
+nsCode : Ns -> Int
+nsCode NsType = 0
+nsCode NsIface = 1
+nsCode NsMethod = 2
+nsCode NsCtor = 3
+nsCode NsField = 4
+nsCode NsValue = 5
+
+nsOfCode : Int -> Ns
+nsOfCode 0 = NsType
+nsOfCode 1 = NsIface
+nsOfCode 2 = NsMethod
+nsOfCode 3 = NsCtor
+nsOfCode 4 = NsField
+nsOfCode _ = NsValue
 
 -- The bare atoms `t`, `f` and `z`.
 isTrueChar : Int -> Bool
@@ -218,6 +246,27 @@ readBinderId cur =
     BinderId m n
   else
     BinderId "" (readInt cur)
+
+readNameRef : SexpCursor -> NameRef
+readNameRef cur =
+  cursorOpen cur
+  let k = readInt cur
+  if k == 0 then
+    let b = readBinderId cur
+    cursorClose cur
+    Local b
+  else
+    let ns = nsOfCode (readInt cur)
+    let origin =
+      if readInt cur == 0 then
+        identOriginBuiltin
+      else
+        optionOr
+          identOriginBuiltin
+          (identOriginOf (OriginModule (readString cur)))
+    let n = readString cur
+    cursorClose cur
+    Global (Ident ns origin n)
 
 -- A value of a type with several constructors is `(k field...)` or the bare
 -- `k`; [tagged] reads the first, [bare] the second. `readExpr` and `readPat`
@@ -481,8 +530,8 @@ tagEDictApp : Unit -> Int
 tagEDictApp () = 33
 tagEVarAt : Unit -> Int
 tagEVarAt () = 34
-tagEVarId : Unit -> Int
-tagEVarId () = 35
+tagERef : Unit -> Int
+tagERef () = 35
 tagEMethodAt : Unit -> Int
 tagEMethodAt () = 36
 tagEDictAt : Unit -> Int
@@ -872,8 +921,8 @@ sexpExpr (EMethodRef a0) = SList [tagAtom (tagEMethodRef ()), sexpString a0]
 sexpExpr (EDictApp a0) = SList [tagAtom (tagEDictApp ()), sexpString a0]
 sexpExpr (EVarAt a0 a1) =
   SList [tagAtom (tagEVarAt ()), sexpString a0, sexpAddr a1]
-sexpExpr (EVarId a0 a1) =
-  SList [tagAtom (tagEVarId ()), sexpString a0, sexpInt a1]
+sexpExpr (ERef a0 a1) =
+  SList [tagAtom (tagERef ()), sexpString a0, sexpNameRef a1]
 sexpExpr (EMethodAt a0 a1) =
   SList [tagAtom (tagEMethodAt ()), sexpString a0, sexpEvId a1]
 sexpExpr (EDictAt a0 a1) =
@@ -1762,10 +1811,10 @@ readExprTagged t cur
     let a0 = readString cur
     let a1 = readAddr cur
     EVarAt a0 a1
-  | t == tagEVarId () =
+  | t == tagERef () =
     let a0 = readString cur
-    let a1 = readInt cur
-    EVarId a0 a1
+    let a1 = readNameRef cur
+    ERef a0 a1
   | t == tagEMethodAt () =
     let a0 = readString cur
     let a1 = readEvId cur

@@ -1646,10 +1646,10 @@ taintAndDrop mctx id ((v, l) :: rest)
 -- to this call's fresh mono, recorded as a call obligation checked after inference.
 -- A binding with no recorded obligations takes the plain instantiate path (identical
 -- mono).  Re-checks inferred constraints at every use.
--- #837: [id] is the occurrence's binding id (from EVarId).  When id /= 0 the
+-- #837: [id] is the occurrence's binding id (from a `Global` ERef).  When id /= 0 the
 -- lookup keys EXACTLY (x, id) — so a top-level `g`'s use can never pick up a
--- where-helper `g`'s obligations.  id == 0 (local/where/cross-module/global, or
--- any non-EVarId caller) falls to the bare-name scan — byte-identical to today.
+-- where-helper `g`'s obligations.  id == 0 (a `Local` ERef, an imported EVar, or
+-- any non-ERef caller) falls to the bare-name scan — byte-identical to today.
 export
 instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
 instantiateVarTrackedId env x id s =

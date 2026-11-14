@@ -1418,7 +1418,7 @@ walk w ctx bound (EOrPat es) acc = walkAll w (evalCtx ctx) bound es acc
 walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n acc
 walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n acc
 walk w ctx bound (EVarAt n _) acc = nameRef w ctx bound n acc
-walk w ctx bound (EVarId n _) acc = nameRef w ctx bound n acc
+walk w ctx bound (ERef n _) acc = nameRef w ctx bound n acc
 walk w ctx bound (EMethodAt m _) acc = methodRef w ctx bound m acc
 walk w ctx bound (EDictAt n _) acc = dictRef w ctx bound n acc
 walk w ctx bound (ELoc _ e0) acc = walk w ctx bound e0 acc
@@ -1609,7 +1609,7 @@ directLambda _ = None
 
 appShape : InitWalk -> WalkCtx -> OrdMap Unit -> Expr -> Int -> AppShape
 appShape w ctx bound (EVar n) nargs = nameShape w ctx bound n nargs
-appShape w ctx bound (EVarId n _) nargs = nameShape w ctx bound n nargs
+appShape w ctx bound (ERef n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EVarAt n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EDictAt n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EMethodAt m _) _ =
@@ -2288,7 +2288,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EMethodRef" (PVar "n")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "methodRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EDictApp" (PVar "n")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "dictRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarAt" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "nameRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
-(DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarId" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "nameRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
+(DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "ERef" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "nameRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EMethodAt" (PVar "m") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "methodRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "m")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EDictAt" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "dictRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "ELoc" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "walk") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "e0")) (EVar "acc")))
@@ -2332,7 +2332,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "directLambda" (PWild) (EVar "None"))
 (DTypeSig false "appShape" (TyFun (TyCon "InitWalk") (TyFun (TyCon "WalkCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyCon "AppShape")))))))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVar" (PVar "n")) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
-(DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarId" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
+(DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "ERef" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarAt" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EDictAt" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EMethodAt" (PVar "m") PWild) PWild) (EIf (EBinOp "&&" (EApp (EVar "isGuarded") (EVar "ctx")) (EApp (EApp (EApp (EVar "isPreludeDefer") (EVar "w")) (EVar "bound")) (EVar "m"))) (EVar "ShapeDefer") (EVar "ShapeCall")))
@@ -2688,7 +2688,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EMethodRef" (PVar "n")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "methodRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EDictApp" (PVar "n")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "dictRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarAt" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "nameRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
-(DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarId" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "nameRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
+(DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "ERef" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "nameRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EMethodAt" (PVar "m") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "methodRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "m")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EDictAt" (PVar "n") PWild) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "dictRef") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "ELoc" PWild (PVar "e0")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "walk") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "e0")) (EVar "acc")))
@@ -2732,7 +2732,7 @@ kahn g members dependents indegree ready out = match M.minView ready
 (DFunDef false "directLambda" (PWild) (EVar "None"))
 (DTypeSig false "appShape" (TyFun (TyCon "InitWalk") (TyFun (TyCon "WalkCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "Expr") (TyFun (TyCon "Int") (TyCon "AppShape")))))))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVar" (PVar "n")) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
-(DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarId" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
+(DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "ERef" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EVarAt" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EDictAt" (PVar "n") PWild) (PVar "nargs")) (EApp (EApp (EApp (EApp (EApp (EVar "nameShape") (EVar "w")) (EVar "ctx")) (EVar "bound")) (EVar "n")) (EVar "nargs")))
 (DFunDef false "appShape" ((PVar "w") (PVar "ctx") (PVar "bound") (PCon "EMethodAt" (PVar "m") PWild) PWild) (EIf (EBinOp "&&" (EApp (EVar "isGuarded") (EVar "ctx")) (EApp (EApp (EApp (EVar "isPreludeDefer") (EVar "w")) (EVar "bound")) (EVar "m"))) (EVar "ShapeDefer") (EVar "ShapeCall")))

@@ -1249,7 +1249,7 @@ renameMethodVar : List (String, String) -> List (String, String) -> Expr -> Expr
 renameMethodVar qualified _ (e@(EVar x)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
-renameMethodVar qualified _ (e@(EVarId x _)) = match lookupAssoc x qualified
+renameMethodVar qualified _ (e@(ERef x _)) = match lookupAssoc x qualified
   Some origin => EVar origin
   None => e
 -- A marked occurrence: `resolveAliasMethodSpellings` runs after inference, on a tree

@@ -55,6 +55,7 @@ import types.tc_solve.{
 }
 import types.tc_grants.{clausesOf, evOrdinal, grantNameIn}
 import frontend.ast.{
+  NameRef(..),
   Section(..),
   Arm(..),
   Decl(..),
@@ -304,7 +305,7 @@ localAbsCandidate (EAnnot e _) = localAbsCandidate e
 localAbsCandidate (EHeadAnnot e _) = localAbsCandidate e
 localAbsCandidate (ELit _) = True
 localAbsCandidate (EVar _) = True
-localAbsCandidate (EVarId _ _) = True
+localAbsCandidate (ERef _ _) = True
 localAbsCandidate (EMethodAt _ _) = True
 localAbsCandidate (EDictAt _ _) = True
 localAbsCandidate (EMethodRef _) = True
@@ -325,7 +326,7 @@ localAbsCtorSpine (ELoc _ e) = localAbsCtorSpine e
 localAbsCtorSpine (EDoOrigin _ e) = localAbsCtorSpine e
 localAbsCtorSpine (EApp f x) = localAbsCtorSpine f && localAbsCandidate x
 localAbsCtorSpine (EVar name) = ctorHeadShaped name
-localAbsCtorSpine (EVarId name _) = ctorHeadShaped name
+localAbsCtorSpine (ERef name _) = ctorHeadShaped name
 localAbsCtorSpine (ELit _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   False
 
@@ -394,7 +395,7 @@ rewriteArgScoped mctx (ArgRw _ dn _ onDict _) _ (EDictAt n ev)
     onDict n ev
     EDictAt n ev
   | otherwise = EDictAt n ev
--- No `EVarId` arm: every marker runs BEFORE resolve's binding-id stamp (the Flat
+-- No `ERef` arm: every marker runs BEFORE resolve's binding-id stamp (the Flat
 -- arm's whole-program pre-pass, and the schedule's per-group `markGroupClauses` →
 -- `stampGroupClauses`), so a stamped occurrence never reaches this rewrite.
 -- binders
@@ -515,7 +516,7 @@ rewriteArgScoped mctx _ _ (ENumLit n ev lx) =
 rewriteArgScoped mctx _ _ (EWideLit hi lo ev lx) =
   EWideLit hi lo (mintedOr (mintOpSite mctx) ev) lx
 -- leaves (ELit / EMethodRef / EDictApp / EVarAt / EMethodAt / EDictAt / SecBare)
-rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _)) =
+rewriteArgScoped _mctx _ _ (e@(ESection _ | ELit _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _)) =
   e
 
 rewriteArgField : ModuleCtx ->
@@ -1099,7 +1100,7 @@ export
 beginModuleMarking : ModuleCtx ->
   String ->
   List Decl ->
-  OrdMap Int ->
+  OrdMap NameRef ->
   ModuleSeed ->
   Unit
 beginModuleMarking mctx mid prog top seed =
