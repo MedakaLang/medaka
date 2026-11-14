@@ -339,7 +339,6 @@ singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
 stampArm : Map String Int -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
-stampBindingIds : List Decl -> (List Decl, List (String, Int))
 stampClause : Map String Int -> FunClause -> FunClause
 stampClauseWith : Map String Int -> (List Pat, Expr) -> (List Pat, Expr)
 stampDecl : Map String Int -> Decl -> Decl
@@ -351,7 +350,6 @@ stampDeclWith : Map String Int -> Decl -> Decl
 stampEffAtoms : Map String TyConOrigin -> List EffAtomTy -> (List EffAtomTy, Bool)
 stampExpr : Map String Int -> Expr -> Expr
 stampFieldAssign : Map String Int -> FieldAssign -> FieldAssign
-stampFlatTyOrigins : List Decl -> List Decl -> List Decl
 stampGraphTyOrigins : List SiblingPair -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
 stampGuardArm : Map String Int -> GuardArm -> GuardArm
 stampGuards : Map String Int -> List Guard -> (List Guard, Map String Int)

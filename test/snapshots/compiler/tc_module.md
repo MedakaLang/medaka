@@ -3352,7 +3352,7 @@ checkGraphFinish mctx =
 
 -- The stamped twin of the group's marked clauses — what inference reads.  Binding
 -- ids are minted over the module's declaration heads (`stampTopScope`), so stamping
--- one group at a time yields the ids `stampBindingIds` would have.
+-- one group at a time yields the ids the module-wide table assigns.
 stampGroupClauses : ModuleMarking ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->

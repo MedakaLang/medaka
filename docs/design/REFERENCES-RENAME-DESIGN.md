@@ -23,7 +23,7 @@ Hard constraint (Val): the analysis is **linear** — see §3d (big-O) and §7 (
 
 - **Does the linear substrate already exist? NO — it must be built, but cheaply, by
   reusing existing machinery.** The #837 "binding identity minted at resolve"
-  (`stampBindingIds`, `resolve.mdk:2789`) is **not** the substrate references needs:
+  (the binder-id mint, `stampTopScope` in `resolve.mdk`) is **not** the substrate references needs:
   its ids are **module-local** (`numberFrom 1` restarts per call, `resolve.mdk:2791`),
   cover **only top-level *value* binders** (locals/params/where get sentinel id 0,
   `resolve.mdk:2581-2586`; types/ctors/fields/methods get nothing), the stamped AST is a
@@ -68,7 +68,7 @@ Hard constraint (Val): the analysis is **linear** — see §3d (big-O) and §7 (
 
 ## 1. Make-or-break: the binder-identity substrate (grep-proven)
 
-### 1a. #837 `stampBindingIds` — what it actually is
+### 1a. #837 binder-id mint (`stampTopScope`) — what it actually is
 
 `resolve.mdk:2575-2792`. Header (verbatim, 2576-2586): mints "a monotonic unique Int per
 **TOP-LEVEL value binder**"; "INCREMENT 1 mints only top-level binders. Local / lambda /
@@ -76,9 +76,9 @@ pattern / where binders are pushed into scope as a frame of `(name, 0)`… their
 carry the sentinel id 0". Signature + body:
 
 ```
-export stampBindingIds : List Decl -> (List Decl, List (String, Int))   -- resolve.mdk:2789
-stampBindingIds decls = let top = numberFrom 1 (dedup (topBinderNames decls))
-                        (map (stampDecl top) decls, top)                 -- resolve.mdk:2790-2792
+export stampTopScope : List Decl -> (OrdMap Int, List (String, Int))
+stampTopScope decls = let top = numberFrom 1 (dedup (topBinderNames decls))
+                        (omFromPairs top omEmpty, top)                 -- resolve.mdk (stampTopScope)
 ```
 
 Four disqualifiers for cross-file references, each proven:

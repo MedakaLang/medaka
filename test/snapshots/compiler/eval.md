@@ -2472,7 +2472,7 @@ clausesForName name ((n, c) :: rest)
 --
 --  2. SPELLING, plain `==` on the bare names.  Identity SUPPLY is partial: the
 --     flat/loader-less drivers (`medaka check` on a no-import file, `lsp`, `repl`,
---     `doc`, the playground) stamp nothing (`stampFlatTyOrigins`), so on those
+--     `doc`, the playground) stamp nothing (only `stampGraphTyOrigins` stamps user declarations), so on those
 --     paths every row and every query carries `""` and tier 1 answers None for
 --     ALL of them.  Without this tier they would fall through to the miss default
 --     and dispatch would change on the single-file path — the failure mode is
