@@ -312,8 +312,16 @@ its last `/` normalized and a popping `..` kept as written (`"a/../data/*"` for
 `"./a//../data/" ++ leaf`), which a host that resolves it physically reads
 correctly, and a manifest grants an element that climbs above the working
 directory as the bare label. Every other `Prefix` label keeps the textual order
-above, the built-in ones without path confinement (`Net`, `Exec`, `FFI`) and
-every user label (`effect Store Prefix`): there `..` is two characters.
+above, the built-in ones whose element is not a path (`Net`, `FFI`) and every
+user label (`effect Store Prefix`): there `..` is two characters.
+
+`Exec` is a path label in the checker. Its element is the path of the program
+run, compared in the normal form above, so `"/usr/bin/../sbin/x"` is not within
+`"/usr/bin/*"` and `"/usr/bin/./env"` is. The runtime checks no `Exec` grant: a
+`..` in a part of the program's path the abstraction cannot see
+(`"/usr/bin/" ++ name`), a symbolic link, and the `PATH` search a bare program
+name stands for (`"git"`) are outside what an `Exec` bound holds of. A manifest
+entry `Exec = "git"` names a search, not a file.
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty

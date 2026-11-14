@@ -202,9 +202,11 @@ export import types.tc_env.{kindsEq}
 
 -- The effect-label domain registry maps a label's identity key (`labelKey`) to the
 -- top param of its declared domain.  A `PPrefix None` entry means "Prefix domain
--- (carries a pattern)"; a `PPath None` entry is a Prefix domain whose runtime confines
--- by canonical path, so its order compares canonical paths (`FileRead`, `FileWrite`:
--- the labels of the file externs that take a grant); absence means atomic (Unit).
+-- (carries a pattern)"; a `PPath None` entry is a Prefix domain whose elements are
+-- file-system paths, so its order compares lexically normalized paths: `FileRead` and
+-- `FileWrite`, whose externs also take a grant the runtime checks against the
+-- canonical path, and `Exec`, whose element is the path of the program run.  Absence
+-- means atomic (Unit).
 -- Seeded with the builtin labels and extended per program from `effect Net Prefix`
 -- decls, each under its declaration's own identity, so two modules' same-spelled
 -- labels own separate schemas.  An assoc-list Ref (the label set is tiny).
@@ -215,7 +217,7 @@ seedEffectDomains gctx _ =
     ("FileRead", PPath None),
     ("FileWrite", PPath None),
     ("Env", PSet None),
-    ("Exec", PPrefix None),
+    ("Exec", PPath None),
     ("FFI", PPrefix None),
   ]
   gctx.effectDomains := builtins
