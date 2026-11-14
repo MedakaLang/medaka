@@ -1,5 +1,5 @@
 # META
-source_lines=3047
+source_lines=3048
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1039,7 +1039,7 @@ ifaceMethodName (IfaceMethod n _ _ _) = n
 
 export
 propParamName : PropParam -> String
-propParamName (PropParam x _ _) = x
+propParamName (PropParam x _ _ _) = x
 
 -- Peel transparent `ELoc` wrappers.
 export
@@ -1558,11 +1558,11 @@ isUnminted (EvId _ n) = n < 0
 -- table compares on every hit.
 --
 -- Every binder node carries one: `PVar`, `PAs`, a record-pattern field (whose id
--- names a binder only when the field is a pun), a `LetBind`, and each `DFunDef`
--- clause.  The parser and every synthesizing pass build them with `noBinderId`;
--- `stampBinderIds` (`compiler/frontend/desugar.mdk`) mints the real ones as the
--- last step of desugar, and every later pass that rebuilds a binder carries its id
--- across unchanged.
+-- names a binder only when the field is a pun), a `LetBind`, each `DFunDef`
+-- clause, and each property parameter.  The parser and every synthesizing pass
+-- build them with `noBinderId`; `stampBinderIds` (`compiler/frontend/desugar.mdk`)
+-- mints the real ones as the last step of desugar, and every later pass that
+-- rebuilds a binder carries its id across unchanged.
 public export data BinderId = BinderId String Int
 
 -- The id of a binder no minting pass has visited.  Its ordinal is negative, so no
@@ -1967,8 +1967,9 @@ isPreludeSpelling name spelling =
 
 -- a property-test parameter `(name : ty)`.
 -- The Loc is the param-NAME token (#913 Inc 2b: renaming a prop param must
--- land on its own token, not the prop's name string).
-public export data PropParam = PropParam String Loc Ty
+-- land on its own token, not the prop's name string).  The BinderId is
+-- `noBinderId` until `stampBinderIds` mints it, as for `PVar`.
+public export data PropParam = PropParam String Loc BinderId Ty
 
 -- interface / impl pieces
 -- an interface default: one `FunClause` per source clause line, in source order
@@ -2686,10 +2687,10 @@ mapFieldsB f ((Field n t) :: rest) =
 
 mapPropParamsB : (Ty -> (Ty, Bool)) -> List PropParam -> (List PropParam, Bool)
 mapPropParamsB _ [] = ([], False)
-mapPropParamsB f ((PropParam n l t) :: rest) =
+mapPropParamsB f ((PropParam n l b t) :: rest) =
   let (t2, c1) = mapTyFull f t
   let (rest2, c2) = mapPropParamsB f rest
-  (PropParam n l t2 :: rest2, c1 || c2)
+  (PropParam n l b t2 :: rest2, c1 || c2)
 
 mapIfaceMethodsB : (Ty -> (Ty, Bool)) ->
   List IfaceMethod ->
@@ -3260,7 +3261,7 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "ifaceMethodName" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "ifaceMethodName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "propParamName" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamName" ((PCon "PropParam" (PVar "x") PWild PWild)) (EVar "x"))
+(DFunDef false "propParamName" ((PCon "PropParam" (PVar "x") PWild PWild PWild)) (EVar "x"))
 (DTypeSig true "stripLocE" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "stripLocE" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stripLocE") (EVar "e")))
 (DFunDef false "stripLocE" ((PVar "e")) (EVar "e"))
@@ -3434,7 +3435,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "preludeQualified" ((PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "preludeAlias")) (EVar "n")))
 (DTypeSig true "isPreludeSpelling" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isPreludeSpelling" ((PVar "name") (PVar "spelling")) (EBinOp "||" (EBinOp "==" (EVar "spelling") (EVar "name")) (EBinOp "==" (EVar "spelling") (EApp (EVar "preludeQualified") (EVar "name")))))
-(DData Public "PropParam" () ((variant "PropParam" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "Ty")))) ())
+(DData Public "PropParam" () ((variant "PropParam" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "BinderId") (TyCon "Ty")))) ())
 (DData Public "MethodDefault" () ((variant "MethodDefault" (ConPos (TyApp (TyCon "List") (TyCon "FunClause"))))) ())
 (DData Public "IfaceMethod" () ((variant "IfaceMethod" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "Super" () ((variant "Super" (ConNamed (field "superHead" (TyCon "String")) (field "superParams" (TyApp (TyCon "List") (TyCon "String"))) (field "superOrigin" (TyCon "TyConOrigin"))))) ())
@@ -3553,7 +3554,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapFieldsB" ((PVar "f") (PCons (PCon "Field" (PVar "n") (PVar "t")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "c1")) (EApp (EApp (EVar "mapTyFull") (EVar "f")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapFieldsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "Field") (EVar "n")) (EVar "t2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
 (DTypeSig false "mapPropParamsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyTuple (TyApp (TyCon "List") (TyCon "PropParam")) (TyCon "Bool")))))
 (DFunDef false "mapPropParamsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
-(DFunDef false "mapPropParamsB" ((PVar "f") (PCons (PCon "PropParam" (PVar "n") (PVar "l") (PVar "t")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "c1")) (EApp (EApp (EVar "mapTyFull") (EVar "f")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapPropParamsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "PropParam") (EVar "n")) (EVar "l")) (EVar "t2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
+(DFunDef false "mapPropParamsB" ((PVar "f") (PCons (PCon "PropParam" (PVar "n") (PVar "l") (PVar "b") (PVar "t")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "c1")) (EApp (EApp (EVar "mapTyFull") (EVar "f")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapPropParamsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PropParam") (EVar "n")) (EVar "l")) (EVar "b")) (EVar "t2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
 (DTypeSig false "mapIfaceMethodsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyTuple (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Bool")))))
 (DFunDef false "mapIfaceMethodsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapIfaceMethodsB" ((PVar "f") (PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PTuple (PVar "m2") (PVar "c1")) (EApp (EApp (EVar "mapIfaceMethodB") (EVar "f")) (EVar "m"))) (DoLet false false (PTuple (PVar "ms2") (PVar "c2")) (EApp (EApp (EVar "mapIfaceMethodsB") (EVar "f")) (EVar "ms"))) (DoExpr (ETuple (EBinOp "::" (EVar "m2") (EVar "ms2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
@@ -3885,7 +3886,7 @@ public export data SiblingPair = SiblingPair {
 (DTypeSig true "ifaceMethodName" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "ifaceMethodName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "propParamName" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamName" ((PCon "PropParam" (PVar "x") PWild PWild)) (EVar "x"))
+(DFunDef false "propParamName" ((PCon "PropParam" (PVar "x") PWild PWild PWild)) (EVar "x"))
 (DTypeSig true "stripLocE" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "stripLocE" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "stripLocE") (EVar "e")))
 (DFunDef false "stripLocE" ((PVar "e")) (EVar "e"))
@@ -4059,7 +4060,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "preludeQualified" ((PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "preludeAlias")) (EVar "n")))
 (DTypeSig true "isPreludeSpelling" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isPreludeSpelling" ((PVar "name") (PVar "spelling")) (EBinOp "||" (EBinOp "==" (EVar "spelling") (EVar "name")) (EBinOp "==" (EVar "spelling") (EApp (EVar "preludeQualified") (EVar "name")))))
-(DData Public "PropParam" () ((variant "PropParam" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "Ty")))) ())
+(DData Public "PropParam" () ((variant "PropParam" (ConPos (TyCon "String") (TyCon "Loc") (TyCon "BinderId") (TyCon "Ty")))) ())
 (DData Public "MethodDefault" () ((variant "MethodDefault" (ConPos (TyApp (TyCon "List") (TyCon "FunClause"))))) ())
 (DData Public "IfaceMethod" () ((variant "IfaceMethod" (ConPos (TyCon "String") (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "Super" () ((variant "Super" (ConNamed (field "superHead" (TyCon "String")) (field "superParams" (TyApp (TyCon "List") (TyCon "String"))) (field "superOrigin" (TyCon "TyConOrigin"))))) ())
@@ -4178,7 +4179,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "mapFieldsB" ((PVar "f") (PCons (PCon "Field" (PVar "n") (PVar "t")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "c1")) (EApp (EApp (EVar "mapTyFull") (EVar "f")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapFieldsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "Field") (EVar "n")) (EVar "t2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
 (DTypeSig false "mapPropParamsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyTuple (TyApp (TyCon "List") (TyCon "PropParam")) (TyCon "Bool")))))
 (DFunDef false "mapPropParamsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
-(DFunDef false "mapPropParamsB" ((PVar "f") (PCons (PCon "PropParam" (PVar "n") (PVar "l") (PVar "t")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "c1")) (EApp (EApp (EVar "mapTyFull") (EVar "f")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapPropParamsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EVar "PropParam") (EVar "n")) (EVar "l")) (EVar "t2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
+(DFunDef false "mapPropParamsB" ((PVar "f") (PCons (PCon "PropParam" (PVar "n") (PVar "l") (PVar "b") (PVar "t")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "c1")) (EApp (EApp (EVar "mapTyFull") (EVar "f")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "c2")) (EApp (EApp (EVar "mapPropParamsB") (EVar "f")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "PropParam") (EVar "n")) (EVar "l")) (EVar "b")) (EVar "t2")) (EVar "rest2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))
 (DTypeSig false "mapIfaceMethodsB" (TyFun (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyTuple (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Bool")))))
 (DFunDef false "mapIfaceMethodsB" (PWild (PList)) (ETuple (EListLit) (EVar "False")))
 (DFunDef false "mapIfaceMethodsB" ((PVar "f") (PCons (PVar "m") (PVar "ms"))) (EBlock (DoLet false false (PTuple (PVar "m2") (PVar "c1")) (EApp (EApp (EVar "mapIfaceMethodB") (EVar "f")) (EVar "m"))) (DoLet false false (PTuple (PVar "ms2") (PVar "c2")) (EApp (EApp (EVar "mapIfaceMethodsB") (EVar "f")) (EVar "ms"))) (DoExpr (ETuple (EBinOp "::" (EVar "m2") (EVar "ms2")) (EBinOp "||" (EVar "c1") (EVar "c2"))))))

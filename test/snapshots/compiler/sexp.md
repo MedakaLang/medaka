@@ -374,7 +374,7 @@ attrSexp AttrMustUse = "AttrMustUse"
 attrSexp AttrNoInline = "AttrNoInline"
 
 propParamSexp : PropParam -> String
-propParamSexp (PropParam n _ t) = node "pp" [escStr n, tySexp t]
+propParamSexp (PropParam n _ _ t) = node "pp" [escStr n, tySexp t]
 
 methodDefaultSexp : Option MethodDefault -> String
 methodDefaultSexp None = "None"
@@ -611,7 +611,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "attrSexp" ((PCon "AttrMustUse")) (ELit (LString "AttrMustUse")))
 (DFunDef false "attrSexp" ((PCon "AttrNoInline")) (ELit (LString "AttrNoInline")))
 (DTypeSig false "propParamSexp" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
+(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
 (DTypeSig false "methodDefaultSexp" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyCon "String")))
 (DFunDef false "methodDefaultSexp" ((PCon "None")) (ELit (LString "None")))
 (DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "clauses")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EApp (EApp (EVar "flatMap") (EVar "defaultClauseParts")) (EVar "clauses"))))
@@ -820,7 +820,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "attrSexp" ((PCon "AttrMustUse")) (ELit (LString "AttrMustUse")))
 (DFunDef false "attrSexp" ((PCon "AttrNoInline")) (ELit (LString "AttrNoInline")))
 (DTypeSig false "propParamSexp" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
+(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
 (DTypeSig false "methodDefaultSexp" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyCon "String")))
 (DFunDef false "methodDefaultSexp" ((PCon "None")) (ELit (LString "None")))
 (DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "clauses")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EApp (EApp (EDictApp "flatMap") (EVar "defaultClauseParts")) (EVar "clauses"))))

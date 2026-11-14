@@ -49,6 +49,7 @@ relocIfaceMethod : (BinderId -> BinderId) -> IfaceMethod -> IfaceMethod
 relocImplMethod : (BinderId -> BinderId) -> ImplMethod -> ImplMethod
 relocInterp : (BinderId -> BinderId) -> InterpPart -> InterpPart
 relocPat : (BinderId -> BinderId) -> Pat -> Pat
+relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
 relocStmt : (BinderId -> BinderId) -> DoStmt -> DoStmt
 relocated : Int -> PreludeElab -> PreludeElab
 renderElabFault : InterfaceFault -> String

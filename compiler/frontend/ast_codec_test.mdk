@@ -948,8 +948,13 @@ dumpUsePath (UseAlias a0 a1) =
   SList [SAtom "ctor:UsePath.UseAlias", dumpList dumpString a0, dumpString a1]
 
 dumpPropParam : PropParam -> SExp
-dumpPropParam (PropParam a0 a1 a2) =
-  SList [SAtom "ctor:PropParam.PropParam", dumpString a0, dumpLoc a1, dumpTy a2]
+dumpPropParam (PropParam a0 a1 a2 a3) = SList [
+  SAtom "ctor:PropParam.PropParam",
+  dumpString a0,
+  dumpLoc a1,
+  dumpBinderId a2,
+  dumpTy a3,
+]
 
 dumpMethodDefault : MethodDefault -> SExp
 dumpMethodDefault (MethodDefault a0) =

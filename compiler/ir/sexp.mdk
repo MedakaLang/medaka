@@ -370,7 +370,7 @@ attrSexp AttrMustUse = "AttrMustUse"
 attrSexp AttrNoInline = "AttrNoInline"
 
 propParamSexp : PropParam -> String
-propParamSexp (PropParam n _ t) = node "pp" [escStr n, tySexp t]
+propParamSexp (PropParam n _ _ t) = node "pp" [escStr n, tySexp t]
 
 methodDefaultSexp : Option MethodDefault -> String
 methodDefaultSexp None = "None"

@@ -2045,7 +2045,7 @@ checkProp env params body =
     ++ checkExpr None env (mkScope (map propParamName params)) body
 
 checkPropParamTy : Env -> PropParam -> List ResError
-checkPropParamTy env (PropParam _ _ t) = checkType None env t
+checkPropParamTy env (PropParam _ _ _ t) = checkType None env t
 
 checkInterfaceDecl : Env -> List Super -> List IfaceMethod -> List ResError
 checkInterfaceDecl env supers methods =

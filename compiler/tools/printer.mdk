@@ -2756,7 +2756,7 @@ methodsBlock ps = indentBlock (joinHard (pieceDocsHard ps))
 
 -- prop param: ` (name : ppTy ty)`.
 propParamDoc : PropParam -> Doc
-propParamDoc (PropParam x _ ty) = text " (\{x} : \{ppTy ty})"
+propParamDoc (PropParam x _ _ ty) = text " (\{x} : \{ppTy ty})"
 
 attrDoc : Attr -> Doc
 attrDoc (AttrDeprecated None) = Cat (text "@deprecated") Hardline

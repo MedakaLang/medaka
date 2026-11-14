@@ -1595,8 +1595,8 @@ renameUseName plan bound name =
     renameDefName plan name
 
 renamePropParam : RenamePlan -> PropParam -> PropParam
-renamePropParam plan (PropParam name site ty) =
-  PropParam (renameLocalName plan name) site ty
+renamePropParam plan (PropParam name site bid ty) =
+  PropParam (renameLocalName plan name) site bid ty
 
 renameDecl : RenamePlan -> Decl -> Decl
 renameDecl rm (DFunDef pub n ps e site bid) =
@@ -1698,7 +1698,7 @@ propParamNamesPM : List PropParam -> List String
 propParamNamesPM ps = map propParamNamePM ps
 
 propParamNamePM : PropParam -> String
-propParamNamePM (PropParam n _ _) = n
+propParamNamePM (PropParam n _ _ _) = n
 
 -- #1031: `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
 -- scanned by `contains` — see typecheck.mdk's `boundInsert`/`boundOfList`, which
@@ -2291,7 +2291,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "renameUseName" (TyFun (TyCon "RenamePlan") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "renameUseName" ((PVar "plan") (PVar "bound") (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "bound")) (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name")) (EApp (EApp (EVar "renameDefName") (EVar "plan")) (EVar "name"))))
 (DTypeSig false "renamePropParam" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "PropParam") (TyCon "PropParam"))))
-(DFunDef false "renamePropParam" ((PVar "plan") (PCon "PropParam" (PVar "name") (PVar "site") (PVar "ty"))) (EApp (EApp (EApp (EVar "PropParam") (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name"))) (EVar "site")) (EVar "ty")))
+(DFunDef false "renamePropParam" ((PVar "plan") (PCon "PropParam" (PVar "name") (PVar "site") (PVar "bid") (PVar "ty"))) (EApp (EApp (EApp (EApp (EVar "PropParam") (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name"))) (EVar "site")) (EVar "bid")) (EVar "ty")))
 (DTypeSig false "renameDecl" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "renameDecl" ((PVar "rm") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EApp (EApp (EVar "renamePatsPM") (EVar "rm")) (EVar "ps"))) (EApp (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EApp (EVar "boundOfListPM") (EApp (EVar "patVarsListPM") (EVar "ps")))) (EVar "e"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "renameDecl" ((PVar "rm") (PCon "DTypeSig" (PVar "pub") (PVar "n") (PVar "ty") (PVar "site"))) (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "pub")) (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EVar "ty")) (EVar "site")))
@@ -2321,7 +2321,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "propParamNamesPM" (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propParamNamesPM" ((PVar "ps")) (EApp (EApp (EVar "map") (EVar "propParamNamePM")) (EVar "ps")))
 (DTypeSig false "propParamNamePM" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamNamePM" ((PCon "PropParam" (PVar "n") PWild PWild)) (EVar "n"))
+(DFunDef false "propParamNamePM" ((PCon "PropParam" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "boundInsertPM" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "boundInsertPM" ((PList) (PVar "b")) (EVar "b"))
 (DFunDef false "boundInsertPM" ((PCons (PVar "n") (PVar "rest")) (PVar "b")) (EApp (EApp (EVar "boundInsertPM") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "b"))))
@@ -2707,7 +2707,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "renameUseName" (TyFun (TyCon "RenamePlan") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "renameUseName" ((PVar "plan") (PVar "bound") (PVar "name")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "bound")) (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name")) (EApp (EApp (EVar "renameDefName") (EVar "plan")) (EVar "name"))))
 (DTypeSig false "renamePropParam" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "PropParam") (TyCon "PropParam"))))
-(DFunDef false "renamePropParam" ((PVar "plan") (PCon "PropParam" (PVar "name") (PVar "site") (PVar "ty"))) (EApp (EApp (EApp (EVar "PropParam") (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name"))) (EVar "site")) (EVar "ty")))
+(DFunDef false "renamePropParam" ((PVar "plan") (PCon "PropParam" (PVar "name") (PVar "site") (PVar "bid") (PVar "ty"))) (EApp (EApp (EApp (EApp (EVar "PropParam") (EApp (EApp (EVar "renameLocalName") (EVar "plan")) (EVar "name"))) (EVar "site")) (EVar "bid")) (EVar "ty")))
 (DTypeSig false "renameDecl" (TyFun (TyCon "RenamePlan") (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "renameDecl" ((PVar "rm") (PCon "DFunDef" (PVar "pub") (PVar "n") (PVar "ps") (PVar "e") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "pub")) (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EApp (EApp (EVar "renamePatsPM") (EVar "rm")) (EVar "ps"))) (EApp (EApp (EApp (EVar "renameScoped") (EVar "rm")) (EApp (EVar "boundOfListPM") (EApp (EVar "patVarsListPM") (EVar "ps")))) (EVar "e"))) (EVar "site")) (EVar "bid")))
 (DFunDef false "renameDecl" ((PVar "rm") (PCon "DTypeSig" (PVar "pub") (PVar "n") (PVar "ty") (PVar "site"))) (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "pub")) (EApp (EApp (EVar "renameDefName") (EVar "rm")) (EVar "n"))) (EVar "ty")) (EVar "site")))
@@ -2737,7 +2737,7 @@ stripModPrefix n = match stringIndexOf "__" n
 (DTypeSig false "propParamNamesPM" (TyFun (TyApp (TyCon "List") (TyCon "PropParam")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "propParamNamesPM" ((PVar "ps")) (EApp (EApp (EMethodRef "map") (EVar "propParamNamePM")) (EVar "ps")))
 (DTypeSig false "propParamNamePM" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamNamePM" ((PCon "PropParam" (PVar "n") PWild PWild)) (EVar "n"))
+(DFunDef false "propParamNamePM" ((PCon "PropParam" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig false "boundInsertPM" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "boundInsertPM" ((PList) (PVar "b")) (EVar "b"))
 (DFunDef false "boundInsertPM" ((PCons (PVar "n") (PVar "rest")) (PVar "b")) (EApp (EApp (EVar "boundInsertPM") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "b"))))

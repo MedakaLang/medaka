@@ -32,7 +32,7 @@ import frontend.ast.{
   Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..), EvTable,
   Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
   IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
-  MethodDefault(..), Pat(..), RecPatField(..), Section(..)
+  MethodDefault(..), Pat(..), PropParam(..), RecPatField(..), Section(..)
 }
 import frontend.ast_codec.{
   declsSExp, evEntriesSExp, readBinderId, readBool, readDecls, readEvEntries,
@@ -132,7 +132,7 @@ localSuffix s
 -- ── the file ────────────────────────────────────────────────────────────────
 
 formatVersion : Int
-formatVersion = 8
+formatVersion = 9
 
 -- The key an elaborated-trees file is validated against: the interface file's
 -- key with this file's own format version.
@@ -409,7 +409,7 @@ relocDecl o (d@(DInterface { methods, ... })) =
 relocDecl o (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (relocImplMethod o) methods }
 relocDecl o (DProp pub name params body) =
-  DProp pub name params (relocExpr o body)
+  DProp pub name (map (relocPropParam o) params) (relocExpr o body)
 relocDecl o (DTest pub name body) = DTest pub name (relocExpr o body)
 relocDecl o (DAttrib attrs d) = DAttrib attrs (relocDecl o d)
 relocDecl _ (d@(DTypeSig _ _ _ _)) = d
@@ -419,6 +419,9 @@ relocDecl _ (d@(DUse _ _ _)) = d
 relocDecl _ (d@(DEffect _ _ _ _ _ _)) = d
 relocDecl _ (d@(DTypeAlias {  })) = d
 relocDecl _ (d@(DNewtype {  })) = d
+
+relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
+relocPropParam o (PropParam x l b ty) = PropParam x l (o b) ty
 
 relocIfaceMethod : (BinderId -> BinderId) -> IfaceMethod -> IfaceMethod
 relocIfaceMethod o (IfaceMethod n ty (Some (MethodDefault clauses)) mloc) =
