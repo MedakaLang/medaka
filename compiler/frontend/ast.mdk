@@ -1035,7 +1035,7 @@ ifaceMethodName (IfaceMethod n _ _ _) = n
 
 export
 propParamName : PropParam -> String
-propParamName (PropParam x _ _) = x
+propParamName (PropParam x _ _ _) = x
 
 -- Peel transparent `ELoc` wrappers.
 export
@@ -1554,11 +1554,11 @@ isUnminted (EvId _ n) = n < 0
 -- table compares on every hit.
 --
 -- Every binder node carries one: `PVar`, `PAs`, a record-pattern field (whose id
--- names a binder only when the field is a pun), a `LetBind`, and each `DFunDef`
--- clause.  The parser and every synthesizing pass build them with `noBinderId`;
--- `stampBinderIds` (`compiler/frontend/desugar.mdk`) mints the real ones as the
--- last step of desugar, and every later pass that rebuilds a binder carries its id
--- across unchanged.
+-- names a binder only when the field is a pun), a `LetBind`, each `DFunDef`
+-- clause, and each property parameter.  The parser and every synthesizing pass
+-- build them with `noBinderId`; `stampBinderIds` (`compiler/frontend/desugar.mdk`)
+-- mints the real ones as the last step of desugar, and every later pass that
+-- rebuilds a binder carries its id across unchanged.
 public export data BinderId = BinderId String Int
 
 -- The id of a binder no minting pass has visited.  Its ordinal is negative, so no
@@ -1963,8 +1963,9 @@ isPreludeSpelling name spelling =
 
 -- a property-test parameter `(name : ty)`.
 -- The Loc is the param-NAME token (#913 Inc 2b: renaming a prop param must
--- land on its own token, not the prop's name string).
-public export data PropParam = PropParam String Loc Ty
+-- land on its own token, not the prop's name string).  The BinderId is
+-- `noBinderId` until `stampBinderIds` mints it, as for `PVar`.
+public export data PropParam = PropParam String Loc BinderId Ty
 
 -- interface / impl pieces
 -- an interface default: one `FunClause` per source clause line, in source order
@@ -2682,10 +2683,10 @@ mapFieldsB f ((Field n t) :: rest) =
 
 mapPropParamsB : (Ty -> (Ty, Bool)) -> List PropParam -> (List PropParam, Bool)
 mapPropParamsB _ [] = ([], False)
-mapPropParamsB f ((PropParam n l t) :: rest) =
+mapPropParamsB f ((PropParam n l b t) :: rest) =
   let (t2, c1) = mapTyFull f t
   let (rest2, c2) = mapPropParamsB f rest
-  (PropParam n l t2 :: rest2, c1 || c2)
+  (PropParam n l b t2 :: rest2, c1 || c2)
 
 mapIfaceMethodsB : (Ty -> (Ty, Bool)) ->
   List IfaceMethod ->

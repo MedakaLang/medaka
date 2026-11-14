@@ -845,7 +845,7 @@ locWithUriOf w l = withUri (uriOf w) l
 -- a prop param paired with its OWN name-token `Loc` (#913 Inc 2b): renaming a
 -- prop param must land on its token, not the prop's DProp decl loc.
 ppNameLoc : PropParam -> (String, Loc)
-ppNameLoc (PropParam n l _) = (n, l)
+ppNameLoc (PropParam n l _ _) = (n, l)
 
 ifName : IfaceMethod -> String
 ifName (IfaceMethod n _ _ _) = n

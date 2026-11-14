@@ -1307,7 +1307,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
 -- for any free type variable in ty; props are normally concrete, e.g. `List Int`).
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 extendPropParams env [] = env
-extendPropParams env ((PropParam x _ ty) :: rest) =
+extendPropParams env ((PropParam x _ _ ty) :: rest) =
   let scheme =
     monoScheme
       (fromAstType

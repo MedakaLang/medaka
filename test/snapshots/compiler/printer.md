@@ -2760,7 +2760,7 @@ methodsBlock ps = indentBlock (joinHard (pieceDocsHard ps))
 
 -- prop param: ` (name : ppTy ty)`.
 propParamDoc : PropParam -> Doc
-propParamDoc (PropParam x _ ty) = text " (\{x} : \{ppTy ty})"
+propParamDoc (PropParam x _ _ ty) = text " (\{x} : \{ppTy ty})"
 
 attrDoc : Attr -> Doc
 attrDoc (AttrDeprecated None) = Cat (text "@deprecated") Hardline
@@ -3872,7 +3872,7 @@ effAxesDoc axes =
 (DTypeSig false "methodsBlock" (TyFun (TyApp (TyCon "List") (TyCon "Piece")) (TyCon "Doc")))
 (DFunDef false "methodsBlock" ((PVar "ps")) (EApp (EVar "indentBlock") (EApp (EVar "joinHard") (EApp (EVar "pieceDocsHard") (EVar "ps")))))
 (DTypeSig false "propParamDoc" (TyFun (TyCon "PropParam") (TyCon "Doc")))
-(DFunDef false "propParamDoc" ((PCon "PropParam" (PVar "x") PWild (PVar "ty"))) (EApp (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString ")")))))
+(DFunDef false "propParamDoc" ((PCon "PropParam" (PVar "x") PWild PWild (PVar "ty"))) (EApp (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString ")")))))
 (DTypeSig false "attrDoc" (TyFun (TyCon "Attr") (TyCon "Doc")))
 (DFunDef false "attrDoc" ((PCon "AttrDeprecated" (PCon "None"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "@deprecated")))) (EVar "Hardline")))
 (DFunDef false "attrDoc" ((PCon "AttrDeprecated" (PCon "Some" (PVar "msg")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (ELit (LString "@deprecated ")) (EApp (EVar "escStringLit") (EVar "msg"))))) (EVar "Hardline")))
@@ -4881,7 +4881,7 @@ effAxesDoc axes =
 (DTypeSig false "methodsBlock" (TyFun (TyApp (TyCon "List") (TyCon "Piece")) (TyCon "Doc")))
 (DFunDef false "methodsBlock" ((PVar "ps")) (EApp (EVar "indentBlock") (EApp (EVar "joinHard") (EApp (EVar "pieceDocsHard") (EVar "ps")))))
 (DTypeSig false "propParamDoc" (TyFun (TyCon "PropParam") (TyCon "Doc")))
-(DFunDef false "propParamDoc" ((PCon "PropParam" (PVar "x") PWild (PVar "ty"))) (EApp (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString ")")))))
+(DFunDef false "propParamDoc" ((PCon "PropParam" (PVar "x") PWild PWild (PVar "ty"))) (EApp (EVar "text") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " : "))) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "ty")))) (ELit (LString ")")))))
 (DTypeSig false "attrDoc" (TyFun (TyCon "Attr") (TyCon "Doc")))
 (DFunDef false "attrDoc" ((PCon "AttrDeprecated" (PCon "None"))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (ELit (LString "@deprecated")))) (EVar "Hardline")))
 (DFunDef false "attrDoc" ((PCon "AttrDeprecated" (PCon "Some" (PVar "msg")))) (EApp (EApp (EVar "Cat") (EApp (EVar "text") (EBinOp "++" (ELit (LString "@deprecated ")) (EApp (EVar "escStringLit") (EVar "msg"))))) (EVar "Hardline")))

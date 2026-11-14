@@ -243,9 +243,10 @@ planParameters : PlanEnv ->
 planParameters env property xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverseL acc)
-    go ((PropParam name _ ty) :: rest) acc = match planFor env property name ty
-      Ok p => go rest (p :: acc)
-      Err e => Err e
+    go ((PropParam name _ _ ty) :: rest) acc =
+      match planFor env property name ty
+        Ok p => go rest (p :: acc)
+        Err e => Err e
 
 plannedRunnable : List NativePlanOutcome -> List NativePlanOutcome
 plannedRunnable [] = []
@@ -1981,7 +1982,7 @@ plannedBindings : String ->
   List String
 plannedBindings nonce graph i xs0 xs1 j0 = go xs0 xs1 j0
   where
-    go ((PropParam _ _ _) :: rest) (plan :: plans) j =
+    go ((PropParam _ _ _ _) :: rest) (plan :: plans) j =
       [
           "    let \{slotName nonce i j} = \{graphRef graph (genNodePrefix nonce) plan "0"}",
         ]
@@ -2140,7 +2141,7 @@ plannedDetailSlotsGo : String ->
   Int ->
   String
 plannedDetailSlotsGo _ _ _ [] _ _ = "\"counterexample\""
-plannedDetailSlotsGo nonce graph i ((PropParam name _ _) :: rest) (plan :: plans) j =
+plannedDetailSlotsGo nonce graph i ((PropParam name _ _ _) :: rest) (plan :: plans) j =
   "\"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{plannedDetailSlotsTail nonce graph i rest plans (j + 1)}"
 plannedDetailSlotsGo _ _ _ _ _ _ = "\"counterexample\""
 
@@ -2154,7 +2155,7 @@ plannedDetailSlotsTail : String ->
 plannedDetailSlotsTail nonce graph i p0 pl0 j0 = go p0 pl0 j0
   where
     go [] _ _ = ""
-    go ((PropParam name _ _) :: rest) (plan :: plans) j =
+    go ((PropParam name _ _ _) :: rest) (plan :: plans) j =
       " ++ \"\\n\" ++ \"\{name} = \" ++ \{graphDisplayRef graph (genNodePrefix nonce) plan (slotName nonce i j)}\{go rest plans (j + 1)}"
     go _ _ _ = ""
 
@@ -2227,4 +2228,4 @@ probeCoreRef nonce (e@(EVar n)) = match stripPrefix (preludeQualified "") n
 probeCoreRef _ e = e
 
 paramName : PropParam -> String
-paramName (PropParam n _ _) = n
+paramName (PropParam n _ _ _) = n

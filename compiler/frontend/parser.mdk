@@ -3388,7 +3388,7 @@ propParam = defer
   expectTok TColon
   ty <- parseTy
   expectTok TRParen
-  deferPure (PropParam name (locOfSpan ctx s (s + 1)) ty)
+  deferPure (PropParam name (locOfSpan ctx s (s + 1)) noBinderId ty)
 
 -- `TTest` at a decl head is ambiguous between the two things `test` can mean:
 -- the start of a `test "…" = …` block, or an ordinary (but reserved, so

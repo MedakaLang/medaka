@@ -909,8 +909,8 @@ sexpUsePath (UseAlias a0 a1) =
   SList [tagAtom (tagUseAlias ()), sexpList sexpString a0, sexpString a1]
 
 sexpPropParam : PropParam -> SExp
-sexpPropParam (PropParam a0 a1 a2) =
-  SList [sexpString a0, sexpLoc a1, sexpTy a2]
+sexpPropParam (PropParam a0 a1 a2 a3) =
+  SList [sexpString a0, sexpLoc a1, sexpBinderId a2, sexpTy a3]
 
 sexpMethodDefault : MethodDefault -> SExp
 sexpMethodDefault (MethodDefault a0) = SList [sexpList sexpFunClause a0]
@@ -1831,9 +1831,10 @@ readPropParam cur =
   cursorOpen cur
   let a0 = readString cur
   let a1 = readLoc cur
-  let a2 = readTy cur
+  let a2 = readBinderId cur
+  let a3 = readTy cur
   cursorClose cur
-  PropParam a0 a1 a2
+  PropParam a0 a1 a2 a3
 
 readMethodDefault : SexpCursor -> MethodDefault
 readMethodDefault cur =

@@ -849,7 +849,7 @@ locWithUriOf w l = withUri (uriOf w) l
 -- a prop param paired with its OWN name-token `Loc` (#913 Inc 2b): renaming a
 -- prop param must land on its token, not the prop's DProp decl loc.
 ppNameLoc : PropParam -> (String, Loc)
-ppNameLoc (PropParam n l _) = (n, l)
+ppNameLoc (PropParam n l _ _) = (n, l)
 
 ifName : IfaceMethod -> String
 ifName (IfaceMethod n _ _ _) = n
@@ -2308,7 +2308,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "locWithUriOf" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyCon "Loc"))))
 (DFunDef false "locWithUriOf" ((PVar "w") (PVar "l")) (EApp (EApp (EVar "withUri") (EApp (EVar "uriOf") (EVar "w"))) (EVar "l")))
 (DTypeSig false "ppNameLoc" (TyFun (TyCon "PropParam") (TyTuple (TyCon "String") (TyCon "Loc"))))
-(DFunDef false "ppNameLoc" ((PCon "PropParam" (PVar "n") (PVar "l") PWild)) (ETuple (EVar "n") (EVar "l")))
+(DFunDef false "ppNameLoc" ((PCon "PropParam" (PVar "n") (PVar "l") PWild PWild)) (ETuple (EVar "n") (EVar "l")))
 (DTypeSig false "ifName" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "ifName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DData Private "DefEntry" () ((variant "DefEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Loc") (TyCon "Bool")))) ())
@@ -2782,7 +2782,7 @@ splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)
 (DTypeSig false "locWithUriOf" (TyFun (TyCon "W") (TyFun (TyCon "Loc") (TyCon "Loc"))))
 (DFunDef false "locWithUriOf" ((PVar "w") (PVar "l")) (EApp (EApp (EVar "withUri") (EApp (EVar "uriOf") (EVar "w"))) (EVar "l")))
 (DTypeSig false "ppNameLoc" (TyFun (TyCon "PropParam") (TyTuple (TyCon "String") (TyCon "Loc"))))
-(DFunDef false "ppNameLoc" ((PCon "PropParam" (PVar "n") (PVar "l") PWild)) (ETuple (EVar "n") (EVar "l")))
+(DFunDef false "ppNameLoc" ((PCon "PropParam" (PVar "n") (PVar "l") PWild PWild)) (ETuple (EVar "n") (EVar "l")))
 (DTypeSig false "ifName" (TyFun (TyCon "IfaceMethod") (TyCon "String")))
 (DFunDef false "ifName" ((PCon "IfaceMethod" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DData Private "DefEntry" () ((variant "DefEntry" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Loc") (TyCon "Bool")))) ())

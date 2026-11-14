@@ -1562,11 +1562,15 @@ stampDecl mid (d@(DInterface { methods, ... })) =
 stampDecl mid (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (stampImplMethod mid) methods }
 stampDecl mid (DProp pub name params body) =
-  DProp pub name params (stampExpr mid body)
+  DProp pub name (map (stampPropParam mid) params) (stampExpr mid body)
 stampDecl mid (DTest pub name body) = DTest pub name (stampExpr mid body)
 stampDecl mid (DAttrib attrs d) = DAttrib attrs (stampDecl mid d)
 stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
   d
+
+-- A property parameter is a binder: one fresh id per parameter, in order.
+stampPropParam : String -> PropParam -> PropParam
+stampPropParam mid (PropParam x l _ ty) = PropParam x l (freshBinderId mid) ty
 
 stampIfaceMethod : String -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod n ty None mloc) = IfaceMethod n ty None mloc
