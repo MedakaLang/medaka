@@ -1,0 +1,38 @@
+-- A path with an embedded NUL names the file the operating system reaches by
+-- stopping at the NUL, so the grant check judges that same prefix.  The names
+-- below end in a NUL, or carry text after it: a dangling link, a link out and a
+-- parent climb are refused as they are without the NUL, and a name inside the
+-- grant is admitted as its prefix.  run.sh builds the tree and runs it under
+-- `run` and as a built binary; confine_untouched checks that nothing outside
+-- cfg/ was created.
+import string.{contains}
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) =
+  if contains "is outside the granted authority" e then
+    "Refused"
+  else
+    "Err (host)"
+
+writeCfg : String -> <FileWrite "cfg/*"> Result String Unit
+writeCfg name = writeFile ("cfg/" ++ name) "ESCAPED"
+
+appendCfg : String -> <FileWrite "cfg/*"> Result String Unit
+appendCfg name = appendFile ("cfg/" ++ name) "ESCAPED"
+
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg name = readFile ("cfg/" ++ name)
+
+main =
+  println "dangling: \{said (writeCfg "dangling")}"
+  println "dangling nul: \{said (writeCfg "dangling\u{0}")}"
+  println "dangling nul text: \{said (writeCfg "dangling\u{0}x")}"
+  println "dangling append: \{said (appendCfg "dangling\u{0}")}"
+  println "link out nul: \{said (writeCfg "out\u{0}")}"
+  println "up nul: \{said (writeCfg "../new.txt\u{0}")}"
+  println "up after nul: \{said (writeCfg "a.txt\u{0}/../../new.txt")}"
+  println "read link out nul: \{said (readCfg "out\u{0}")}"
+  println "inside nul: \{said (writeCfg "b.txt\u{0}junk")}"
+  println "read inside nul: \{said (readCfg "a.txt\u{0}junk")}"
+  println "read back: \{said (readCfg "b.txt")}"

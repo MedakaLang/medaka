@@ -504,6 +504,20 @@ element symlink in: Ok
 element symlink out: Err link/../secret.txt $outside [\"link/*\"]
 element dotdot in: Ok
 element dotdot out: Err cfg/sub/../../secret.txt $outside [\"cfg/sub/../*\"]"
+# A path with an embedded NUL is judged as the prefix the operating system opens:
+# a dangling link named before the NUL is refused, never written through, so
+# newsecret.txt (cfg/dangling's absent target) stays absent.
+confine_case nul_names . "dangling: Refused
+dangling nul: Refused
+dangling nul text: Refused
+dangling append: Refused
+link out nul: Refused
+up nul: Refused
+up after nul: Ok
+read link out nul: Refused
+inside nul: Ok
+read inside nul: Ok
+read back: Ok"
 confine_case shapes . "handle: Err cfg/../secret.txt $outside [\"cfg/*\"]
 wrapper: Err cfg/../secret.txt $outside [\"cfg/*\"]
 isDir: Err cfg/../outdir $outside [\"cfg/*\"]
