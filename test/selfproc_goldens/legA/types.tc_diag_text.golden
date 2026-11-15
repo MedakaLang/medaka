@@ -85,6 +85,7 @@ fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> St
 findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List (String, Mono))
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
+givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 groundedSigVarMsg : String -> String -> Mono -> String
 headL : List String -> String
 i64RangeText : String
@@ -96,12 +97,14 @@ implGoalFixesHeadMsg : String -> String -> List String -> String
 implHeadIndexMsg : String -> String -> String
 implHeadKindClause : String -> Int -> List Kind -> String
 implHeadLabel : String -> KeyEntry -> String
+implHeadQualifierMsg : String -> String
 implKindMismatchFix : String -> String -> Int -> String
 implKindMismatchMsg : String -> String -> Int -> List Kind -> List Kind -> String
 implSubject : String -> String -> String
 implTupleHeadKindMsg : String -> Int -> List Kind -> String
 indexEagerMsg : String -> String -> String
 indexRowMismatchMsg : List Atom -> List Atom -> String
+instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
 instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
 isTupleTyName : String -> Bool
 joinAnd : List String -> String

@@ -40,6 +40,7 @@ import types.tc_mono.{
   declaredOblArgOk,
   headTyconNameMono,
   monoClosed,
+  monoHasQualifier,
   monoSameGiven,
   monoUnboundIds,
   monoTyvarIds,
@@ -49,6 +50,8 @@ import types.tc_mono.{
   nthFunDomain,
   oblArgKey,
   peelArrows,
+  qualifierDebtHolds,
+  qualifierDebtsOf,
   resultAfterArrows,
   stripArrows,
   substMono,
@@ -598,3 +601,72 @@ test "variable collectors keep zero allocation for closed types and one cell per
 
 test "effect index collection adds no per-call closure allocation" =
   smallCollectorAllocation (t => length (monoIndexEffvarIds t)) (TRigid "Int") 0
+
+-- A `Prefix` element and its domain's top.
+prefixAuth : String -> Authority
+prefixAuth p = AConst (PPrefix (Some p))
+
+topAuth : Authority
+topAuth = AConst (PPrefix None)
+
+-- `List t`.
+listOf : Mono -> Mono
+listOf t = TApp (tconBuiltin "List") t
+
+-- How many of the debts [goal] owes [evidence] are unpaid as written.
+unpaidDebts : Mono -> Mono -> Int
+unpaidDebts evidence goal =
+  count (d => not (qualifierDebtHolds d)) (qualifierDebtsOf [evidence] [goal])
+
+debtCount : Mono -> Mono -> Int
+debtCount evidence goal = length (qualifierDebtsOf [evidence] [goal])
+
+test "a qualifier facing an unqualified evidence type must be the top" =
+  let plain = listOf (tconBuiltin "String")
+  let bounded = listOf (TQual (tconBuiltin "String") (prefixAuth "a.com/*"))
+  let whole = listOf (TQual (tconBuiltin "String") topAuth)
+  expectAll
+    [
+      expectEqual 1 (debtCount plain bounded),
+      expectEqual 1 (unpaidDebts plain bounded),
+      expectEqual 0 (unpaidDebts plain whole),
+      -- the same debt whichever side writes the qualifier
+      expectEqual 1 (unpaidDebts bounded plain),
+      expectEqual 0 (unpaidDebts whole plain),
+    ]
+
+test "two qualifiers at one position must be the same authority" =
+  let a = TQual (tconBuiltin "String") (prefixAuth "a.com/*")
+  let b = TQual (tconBuiltin "String") (prefixAuth "b.com/*")
+  expectAll [
+    expectEqual 0 (unpaidDebts a a),
+    expectEqual 1 (unpaidDebts a b),
+    expectEqual 1 (unpaidDebts b a),
+  ]
+
+test "a variable of the evidence and a difference in shape owe nothing" =
+  let bounded = TQual (tconBuiltin "String") (prefixAuth "a.com/*")
+  let headVar = TVar (Ref (Unbound 11 0))
+  expectAll
+    [
+      expectEqual 0 (debtCount headVar bounded),
+      expectEqual 0 (debtCount (listOf headVar) (listOf bounded)),
+      expectEqual 0 (debtCount (tconBuiltin "Int") (listOf bounded)),
+      -- an arrow is read on both sides of it
+      expectEqual
+        2
+        (debtCount
+          (TFun (tconBuiltin "String") pureRow (tconBuiltin "String"))
+          (TFun bounded pureRow bounded)),
+    ]
+
+test "monoHasQualifier finds a qualifier at any depth and none in a plain type" =
+  let bounded = TQual (tconBuiltin "String") (prefixAuth "a.com/*")
+  expectAll [
+    expectTrue (monoHasQualifier bounded),
+    expectTrue (monoHasQualifier (listOf (listOf bounded))),
+    expectTrue
+      (monoHasQualifier (TFun (tconBuiltin "Int") pureRow (listOf bounded))),
+    expectFalse (monoHasQualifier (listOf (tconBuiltin "String"))),
+    expectFalse (monoHasQualifier (TVar (Ref (Unbound 12 0)))),
+  ]

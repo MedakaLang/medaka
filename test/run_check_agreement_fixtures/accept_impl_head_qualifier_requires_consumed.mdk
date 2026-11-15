@@ -1,0 +1,12 @@
+-- A sub-goal reached through `requires` consumes the qualified element: the
+-- prelude's `Debug` over a list, a tuple and an `Option` of a binder's value,
+-- and a constrained function at a binder's value.
+-- Expected value from the source, the `debug` renderings in order.
+same : Eq a => a -> a -> Bool
+same x y = x == y
+
+shown : (p : String) -> <FileRead p> String
+shown p =
+  "\{debug [p]} \{debug (p, 1)} \{debug (Some p)} \{same p "cfg/a"} \{same [p] []}"
+
+main = println (shown "cfg/a")

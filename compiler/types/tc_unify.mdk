@@ -60,6 +60,7 @@ import types.tc_mono.{
   joinCellOf,
   minLevelOf,
   monoHasArrowInSlot,
+  monoHasQualifier,
   monoIsApp,
   monoSpineDepth,
   monoUnboundIds,
@@ -2797,6 +2798,26 @@ argumentIntoTyped dyn dom xt = match normalize dom
     unifyInto dyn True d xt
     wantAuthority dyn.dcModule (typeAuthority (authDomainTop q) xt) q
   _ => unifyInto dyn True dom xt
+
+-- The type of the slot an operator's operands flow into, the type its
+-- interface goal is recorded at and, for an operator that returns its
+-- operands' type, its result.  An operand is an argument of the operator's
+-- method, so a qualified one flows into the method's parameter as an argument
+-- does (`unifyInto`): the slot keeps or forgets a qualifier by its position,
+-- and the goal is at the type the method receives, not at an operand's
+-- written qualifier.  Operands that carry no qualifier are equated; the flow
+-- adds nothing a qualifier does not bring.
+export
+operandSlot : DynCtx -> Mono -> Mono -> Mono
+operandSlot dyn lt rt =
+  if monoHasQualifier lt || monoHasQualifier rt then
+    let slot = freshVar dyn.dcModule ()
+    unifyInto dyn True slot lt
+    unifyInto dyn True slot rt
+    slot
+  else
+    unifyIn dyn lt rt
+    lt
 
 -- Inference owns source locations and variance metadata; effect_values owns
 -- the structural join. Unknown constructor slots remain exact.

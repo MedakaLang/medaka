@@ -1,5 +1,5 @@
 # META
-source_lines=2273
+source_lines=2333
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -75,7 +75,7 @@ import types.effect_rows.{
 import types.tc_types.{
   AbsorptionEvent(..), GoalPayload(..), GraphCtx(..), HeadVarRoot(..),
   MethodReturnRequest(..), MStep(..), Obligation(..), Predicate(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
+  QualifierDebt(..), RecordInfo(..), SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map(..)}
@@ -1413,6 +1413,66 @@ matchEqR _ _ _ = False
 matchEqAuth : Authority -> Authority -> Bool
 matchEqAuth a b = authSub a b && authSub b a
 
+-- Whether a type carries a qualifier anywhere.
+export
+monoHasQualifier : Mono -> Bool
+monoHasQualifier m = match normalize m
+  TQual _ _ => True
+  TApp a b => monoHasQualifier a || monoHasQualifier b
+  TFun a _ b => monoHasQualifier a || monoHasQualifier b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
+
+-- What a goal vector's qualifiers owe the vector its evidence was built at
+-- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
+-- full type, so wherever either side is qualified the other is the same
+-- authority, an unqualified type being the type at its domain's top.  A
+-- position where the two differ in shape owes nothing: shape is selection's
+-- question.
+export
+qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
+qualifierDebtsOf evidence goals = qualifierDebtsThrough (Ref []) evidence goals
+
+-- The same with both vectors read through [subst], the substitution that
+-- unifies an instance's freshened heads with the goal (`headsUnifier`): a head
+-- variable then reads as the goal's own type at its position, qualifier
+-- included, and owes nothing there, while a type the head writes faces the
+-- goal's qualifier.
+export
+qualifierDebtsThrough : Ref (List (Int, Mono)) ->
+  List Mono ->
+  List Mono ->
+  List QualifierDebt
+qualifierDebtsThrough subst (e :: es) (g :: gs) =
+  qualifierDebtsOnto subst e g (qualifierDebtsThrough subst es gs)
+qualifierDebtsThrough _ _ _ = []
+
+qualifierDebtsOnto : Ref (List (Int, Mono)) ->
+  Mono ->
+  Mono ->
+  List QualifierDebt ->
+  List QualifierDebt
+qualifierDebtsOnto subst evidence goal acc = match (
+  cohResolve subst evidence,
+  cohResolve subst goal,
+)
+  -- a variable of the evidence takes the goal's type whole
+  (TVar _, _) => acc
+  (TQual e qe, TQual g qg) =>
+    qualifierDebtsOnto subst e g (QualifierSame qe qg :: acc)
+  (TQual e qe, g) => qualifierDebtsOnto subst e g (QualifierTop qe :: acc)
+  (e, TQual g qg) => qualifierDebtsOnto subst e g (QualifierTop qg :: acc)
+  (TApp e1 e2, TApp g1 g2) =>
+    qualifierDebtsOnto subst e1 g1 (qualifierDebtsOnto subst e2 g2 acc)
+  (TFun e1 _ e2, TFun g1 _ g2) =>
+    qualifierDebtsOnto subst e1 g1 (qualifierDebtsOnto subst e2 g2 acc)
+  _ => acc
+
+-- Whether a debt is paid as the authorities now stand.
+export
+qualifierDebtHolds : QualifierDebt -> Bool
+qualifierDebtHolds (QualifierTop q) = authIsTop q
+qualifierDebtHolds (QualifierSame a b) = matchEqAuth a b
+
 matchEqRow : EffRow -> EffRow -> Bool
 matchEqRow a b =
   let (atomsA, tailsA) = rowFlat a
@@ -2281,7 +2341,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
@@ -2681,6 +2741,18 @@ implDeclWithReqs _ = []
 (DFunDef false "matchEqR" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "matchEqAuth" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "matchEqAuth" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "authSub") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "authSub") (EVar "b")) (EVar "a"))))
+(DTypeSig true "monoHasQualifier" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "monoHasQualifier" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TQual" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig true "qualifierDebtsOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
+(DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")))
+(DTypeSig true "qualifierDebtsThrough" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt"))))))
+(DFunDef false "qualifierDebtsThrough" ((PVar "subst") (PCons (PVar "e") (PVar "es")) (PCons (PVar "g") (PVar "gs"))) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EVar "subst")) (EVar "es")) (EVar "gs"))))
+(DFunDef false "qualifierDebtsThrough" (PWild PWild PWild) (EListLit))
+(DTypeSig false "qualifierDebtsOnto" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "QualifierDebt")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))))
+(DFunDef false "qualifierDebtsOnto" ((PVar "subst") (PVar "evidence") (PVar "goal") (PVar "acc")) (EMatch (ETuple (EApp (EApp (EVar "cohResolve") (EVar "subst")) (EVar "evidence")) (EApp (EApp (EVar "cohResolve") (EVar "subst")) (EVar "goal"))) (arm (PTuple (PCon "TVar" PWild) PWild) () (EVar "acc")) (arm (PTuple (PCon "TQual" (PVar "e") (PVar "qe")) (PCon "TQual" (PVar "g") (PVar "qg"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EBinOp "::" (EApp (EApp (EVar "QualifierSame") (EVar "qe")) (EVar "qg")) (EVar "acc")))) (arm (PTuple (PCon "TQual" (PVar "e") (PVar "qe")) (PVar "g")) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EBinOp "::" (EApp (EVar "QualifierTop") (EVar "qe")) (EVar "acc")))) (arm (PTuple (PVar "e") (PCon "TQual" (PVar "g") (PVar "qg"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EBinOp "::" (EApp (EVar "QualifierTop") (EVar "qg")) (EVar "acc")))) (arm (PTuple (PCon "TApp" (PVar "e1") (PVar "e2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e1")) (EVar "g1")) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e2")) (EVar "g2")) (EVar "acc")))) (arm (PTuple (PCon "TFun" (PVar "e1") PWild (PVar "e2")) (PCon "TFun" (PVar "g1") PWild (PVar "g2"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e1")) (EVar "g1")) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e2")) (EVar "g2")) (EVar "acc")))) (arm PWild () (EVar "acc"))))
+(DTypeSig true "qualifierDebtHolds" (TyFun (TyCon "QualifierDebt") (TyCon "Bool")))
+(DFunDef false "qualifierDebtHolds" ((PCon "QualifierTop" (PVar "q"))) (EApp (EVar "authIsTop") (EVar "q")))
+(DFunDef false "qualifierDebtHolds" ((PCon "QualifierSame" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "matchEqAuth") (EVar "a")) (EVar "b")))
 (DTypeSig false "matchEqRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "matchEqRow" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "atomsA") (PVar "tailsA")) (EApp (EVar "rowFlat") (EVar "a"))) (DoLet false false (PTuple (PVar "atomsB") (PVar "tailsB")) (EApp (EVar "rowFlat") (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "atomsA")) (EApp (EVar "listLen") (EVar "atomsB"))) (EBinOp "==" (EApp (EVar "listLen") (EVar "tailsA")) (EApp (EVar "listLen") (EVar "tailsB")))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "atomsB")) (arm (PCon "Some" (PVar "y")) () (EApp (EApp (EVar "matchEqAuth") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (arm (PCon "None") () (EVar "False"))))) (EVar "atomsA"))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EApp (EApp (EVar "anyList") (ELam ((PVar "y")) (EBinOp "==" (EApp (EVar "effvarId") (EVar "x")) (EApp (EVar "effvarId") (EVar "y"))))) (EVar "tailsB")))) (EVar "tailsA"))))))
 (DTypeSig true "cohPpPair" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "String") (TyCon "String")))))
@@ -2884,7 +2956,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
@@ -3284,6 +3356,18 @@ implDeclWithReqs _ = []
 (DFunDef false "matchEqR" (PWild PWild PWild) (EVar "False"))
 (DTypeSig false "matchEqAuth" (TyFun (TyCon "Authority") (TyFun (TyCon "Authority") (TyCon "Bool"))))
 (DFunDef false "matchEqAuth" ((PVar "a") (PVar "b")) (EBinOp "&&" (EApp (EApp (EVar "authSub") (EVar "a")) (EVar "b")) (EApp (EApp (EVar "authSub") (EVar "b")) (EVar "a"))))
+(DTypeSig true "monoHasQualifier" (TyFun (TyCon "Mono") (TyCon "Bool")))
+(DFunDef false "monoHasQualifier" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TQual" PWild PWild) () (EVar "True")) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (PCon "TFun" (PVar "a") PWild (PVar "b")) () (EBinOp "||" (EApp (EVar "monoHasQualifier") (EVar "a")) (EApp (EVar "monoHasQualifier") (EVar "b")))) (arm (POr (PCon "TVar" PWild) (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
+(DTypeSig true "qualifierDebtsOf" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))
+(DFunDef false "qualifierDebtsOf" ((PVar "evidence") (PVar "goals")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EApp (EVar "Ref") (EListLit))) (EVar "evidence")) (EVar "goals")))
+(DTypeSig true "qualifierDebtsThrough" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "QualifierDebt"))))))
+(DFunDef false "qualifierDebtsThrough" ((PVar "subst") (PCons (PVar "e") (PVar "es")) (PCons (PVar "g") (PVar "gs"))) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EApp (EApp (EApp (EVar "qualifierDebtsThrough") (EVar "subst")) (EVar "es")) (EVar "gs"))))
+(DFunDef false "qualifierDebtsThrough" (PWild PWild PWild) (EListLit))
+(DTypeSig false "qualifierDebtsOnto" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))) (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "QualifierDebt")) (TyApp (TyCon "List") (TyCon "QualifierDebt")))))))
+(DFunDef false "qualifierDebtsOnto" ((PVar "subst") (PVar "evidence") (PVar "goal") (PVar "acc")) (EMatch (ETuple (EApp (EApp (EVar "cohResolve") (EVar "subst")) (EVar "evidence")) (EApp (EApp (EVar "cohResolve") (EVar "subst")) (EVar "goal"))) (arm (PTuple (PCon "TVar" PWild) PWild) () (EVar "acc")) (arm (PTuple (PCon "TQual" (PVar "e") (PVar "qe")) (PCon "TQual" (PVar "g") (PVar "qg"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EBinOp "::" (EApp (EApp (EVar "QualifierSame") (EVar "qe")) (EVar "qg")) (EVar "acc")))) (arm (PTuple (PCon "TQual" (PVar "e") (PVar "qe")) (PVar "g")) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EBinOp "::" (EApp (EVar "QualifierTop") (EVar "qe")) (EVar "acc")))) (arm (PTuple (PVar "e") (PCon "TQual" (PVar "g") (PVar "qg"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e")) (EVar "g")) (EBinOp "::" (EApp (EVar "QualifierTop") (EVar "qg")) (EVar "acc")))) (arm (PTuple (PCon "TApp" (PVar "e1") (PVar "e2")) (PCon "TApp" (PVar "g1") (PVar "g2"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e1")) (EVar "g1")) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e2")) (EVar "g2")) (EVar "acc")))) (arm (PTuple (PCon "TFun" (PVar "e1") PWild (PVar "e2")) (PCon "TFun" (PVar "g1") PWild (PVar "g2"))) () (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e1")) (EVar "g1")) (EApp (EApp (EApp (EApp (EVar "qualifierDebtsOnto") (EVar "subst")) (EVar "e2")) (EVar "g2")) (EVar "acc")))) (arm PWild () (EVar "acc"))))
+(DTypeSig true "qualifierDebtHolds" (TyFun (TyCon "QualifierDebt") (TyCon "Bool")))
+(DFunDef false "qualifierDebtHolds" ((PCon "QualifierTop" (PVar "q"))) (EApp (EVar "authIsTop") (EVar "q")))
+(DFunDef false "qualifierDebtHolds" ((PCon "QualifierSame" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "matchEqAuth") (EVar "a")) (EVar "b")))
 (DTypeSig false "matchEqRow" (TyFun (TyCon "EffRow") (TyFun (TyCon "EffRow") (TyCon "Bool"))))
 (DFunDef false "matchEqRow" ((PVar "a") (PVar "b")) (EBlock (DoLet false false (PTuple (PVar "atomsA") (PVar "tailsA")) (EApp (EVar "rowFlat") (EVar "a"))) (DoLet false false (PTuple (PVar "atomsB") (PVar "tailsB")) (EApp (EVar "rowFlat") (EVar "b"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "atomsA")) (EApp (EVar "listLen") (EVar "atomsB"))) (EBinOp "==" (EApp (EVar "listLen") (EVar "tailsA")) (EApp (EVar "listLen") (EVar "tailsB")))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EMatch (EApp (EApp (EVar "findAtom") (EApp (EVar "atomKey") (EVar "x"))) (EVar "atomsB")) (arm (PCon "Some" (PVar "y")) () (EApp (EApp (EVar "matchEqAuth") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y")))) (arm (PCon "None") () (EVar "False"))))) (EVar "atomsA"))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EApp (EApp (EVar "anyList") (ELam ((PVar "y")) (EBinOp "==" (EApp (EVar "effvarId") (EVar "x")) (EApp (EVar "effvarId") (EVar "y"))))) (EVar "tailsB")))) (EVar "tailsA"))))))
 (DTypeSig true "cohPpPair" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyTuple (TyCon "String") (TyCon "String")))))

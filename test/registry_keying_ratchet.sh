@@ -1262,7 +1262,6 @@ fieldOwnerReachRef W -- OrdMap Unit keyed by module id: the modules this module 
 fieldOwnersRef W -- OrdMap keyed by field name to owning registry keys; this module`s own scope, seeded per module (deOwnersBefore)
 fileBoundCandidates W -- list of values awaiting the row their slot ends with; not keyed
 fileValueFlows - -- windowed list of value flows; not keyed
-fileValueScopes W -- list of open flow windows; not keyed
 funConstraintDeclaredRef W -- assoc list keyed by bare function name, same scope as funPredicateSlotsRef
 funPredicateSlotsIdxRef W -- first-wins index over funPredicateSlotsRef (the module`s own rows over the cross-module table`s index), same key and scope
 funPredicateSlotsRef W -- assoc list keyed by bare function name: this module`s own constrained functions; the cross-module snapshots are the CrossRun rows pinned in check 1, module-qualified
@@ -1295,6 +1294,7 @@ numlitUntainted W -- list; not keyed
 numlitVarLocs W -- list; not keyed
 obls - -- windowed list of call obligations; not keyed
 occursCheckFailed W -- one Bool; not a table
+openEffectScopes W -- list of open effect scopes (flow window and obligation marks); not keyed
 openedAuthvarsRef W -- Map keyed by authority-variable id; ids are run-unique
 openedExistentialsRef W -- list of cells; not keyed
 openedExistentialsStackRef W -- stack of lists of cells; not keyed

@@ -1,0 +1,23 @@
+-- A head variable takes the goal's type whole, so an instance over `List a`
+-- hands back the elements it was given with their qualifier.
+-- Expected value from the source: `visited a.com/x`.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List a) where
+  idf xs = xs
+
+first : List (String @"a.com/*") -> <Web "a.com/*"> String
+first xs = match idf xs
+  h :: _ => visit h
+  [] => "none"
+
+host : String @"a.com/*"
+host = "a.com/x"
+
+main = println (first [host])

@@ -86,6 +86,7 @@ import types.tc_diag_text.{
   derivableIface,
   implGoalFixesHeadMsg,
   implHeadIndexMsg,
+  implHeadQualifierMsg,
   implKindMismatchMsg,
   implTupleHeadKindMsg,
   methodBodyLaunderMsg,
@@ -561,6 +562,7 @@ implHeadMonos : ModuleCtx ->
   (List (String, Mono), SigVars, List Mono)
 implHeadMonos mctx tys =
   each (checkImplHeadIndices mctx) tys
+  each (checkImplHeadQualifiers mctx) tys
   implHeadScope mctx tys
 
 -- An instance is chosen by its head's type constructor and the index is
@@ -585,6 +587,30 @@ checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
       _ => ()
   _ => ()
 checkImplHeadIndices _mctx _ = ()
+
+-- An instance head states no authority (EFFECTS-SEMANTICS §6.9): selection
+-- reads through a qualifier, and the instance holds at the unqualified type,
+-- so a qualifier a head writes could select nothing and bound nothing.
+checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
+checkImplHeadQualifiers mctx (TyQual inner terms loc) =
+  pushTypeErrorOncePerSite
+    mctx
+    TAuthorityKind
+    loc
+    (implHeadQualifierMsg (ppTy (TyQual inner terms loc)))
+  checkImplHeadQualifiers mctx inner
+checkImplHeadQualifiers mctx (TyApp a b) =
+  checkImplHeadQualifiers mctx a
+  checkImplHeadQualifiers mctx b
+checkImplHeadQualifiers mctx (TyFun a b) =
+  checkImplHeadQualifiers mctx a
+  checkImplHeadQualifiers mctx b
+checkImplHeadQualifiers mctx (TyTuple ts) =
+  each (checkImplHeadQualifiers mctx) ts
+checkImplHeadQualifiers mctx (TyEffect _ _ t | TyConstrained _ t | TyNamed _ t _) =
+  checkImplHeadQualifiers mctx t
+checkImplHeadQualifiers _mctx (TyVar _ | TyCon { tyConName = _ } | TyAuth _ _ | TyRow _ _ _) =
+  ()
 
 -- The `IE` row to `CohImpl` adapter: coherence's input.  Every one of the four
 -- things coherence judges on comes out of the row:

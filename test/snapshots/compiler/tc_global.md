@@ -1,5 +1,5 @@
 # META
-source_lines=3033
+source_lines=3059
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
@@ -90,6 +90,7 @@ import types.tc_diag_text.{
   derivableIface,
   implGoalFixesHeadMsg,
   implHeadIndexMsg,
+  implHeadQualifierMsg,
   implKindMismatchMsg,
   implTupleHeadKindMsg,
   methodBodyLaunderMsg,
@@ -565,6 +566,7 @@ implHeadMonos : ModuleCtx ->
   (List (String, Mono), SigVars, List Mono)
 implHeadMonos mctx tys =
   each (checkImplHeadIndices mctx) tys
+  each (checkImplHeadQualifiers mctx) tys
   implHeadScope mctx tys
 
 -- An instance is chosen by its head's type constructor and the index is
@@ -589,6 +591,30 @@ checkImplHeadIndices mctx (TyApp a b) = match tyAppSpine (TyApp a b)
       _ => ()
   _ => ()
 checkImplHeadIndices _mctx _ = ()
+
+-- An instance head states no authority (EFFECTS-SEMANTICS §6.9): selection
+-- reads through a qualifier, and the instance holds at the unqualified type,
+-- so a qualifier a head writes could select nothing and bound nothing.
+checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
+checkImplHeadQualifiers mctx (TyQual inner terms loc) =
+  pushTypeErrorOncePerSite
+    mctx
+    TAuthorityKind
+    loc
+    (implHeadQualifierMsg (ppTy (TyQual inner terms loc)))
+  checkImplHeadQualifiers mctx inner
+checkImplHeadQualifiers mctx (TyApp a b) =
+  checkImplHeadQualifiers mctx a
+  checkImplHeadQualifiers mctx b
+checkImplHeadQualifiers mctx (TyFun a b) =
+  checkImplHeadQualifiers mctx a
+  checkImplHeadQualifiers mctx b
+checkImplHeadQualifiers mctx (TyTuple ts) =
+  each (checkImplHeadQualifiers mctx) ts
+checkImplHeadQualifiers mctx (TyEffect _ _ t | TyConstrained _ t | TyNamed _ t _) =
+  checkImplHeadQualifiers mctx t
+checkImplHeadQualifiers _mctx (TyVar _ | TyCon { tyConName = _ } | TyAuth _ _ | TyRow _ _ _) =
+  ()
 
 -- The `IE` row to `CohImpl` adapter: coherence's input.  Every one of the four
 -- things coherence judges on comes out of the row:
@@ -3040,7 +3066,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "SigVars" true) (mem "BuiltinClass" true) (mem "CohSweep" true) (mem "DeclaringBinder" true) (mem "GrantBinder" true) (mem "HeadVarRoot" true) (mem "ImplBodySite" true) (mem "Kind" true) (mem "MethodBodyCheck" true) (mem "MethodBodyInstance" true) (mem "MethodBodyKind" true) (mem "MStep" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "ScopedImplMethod" true) (mem "SiteCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "CeRow" false) (mem "ClassEnv" false) (mem "CohImpl" false) (mem "CohScan" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "ModuleCtx" false) (mem "PendingDictApp" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "allArrowEffs" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyContainsI" false) (mem "anyMember" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "cohEqMono" false) (mem "cohOverlap" false) (mem "cohPpPair" false) (mem "containsI" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headVarRootOf" false) (mem "instantiateNamedMonos" false) (mem "isUnboundTvar" false) (mem "matchOneSided" false) (mem "monoRootIdSet" false) (mem "monoTyvarId" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "peelQual" false) (mem "sigTvarIds" false) (mem "stripTyWrap" false) (mem "tyAppSpine" false) (mem "tyStep" false) (mem "tyStructEq" false) (mem "tyvarId" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "qualifiedIfaceLabel" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implHeadQualifierMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "qualifiedIfaceLabel" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "dynAtIfSome" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false) (mem "wMark" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wSnapshot" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "anyKRow" false) (mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false) (mem "kindOfParams" false) (mem "constraintSlotDispatchVar" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "extendVars" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowsVisibleAt" false) (mem "ieRowTriple" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "methodLevelConstraintVarNames" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false))))
@@ -3103,10 +3129,17 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohFreshTys" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "cohFreshTys" ((PVar "mctx") (PVar "tys")) (EMatch (EApp (EApp (EVar "implHeadMonos") (EVar "mctx")) (EVar "tys")) (arm (PTuple PWild PWild (PVar "heads")) () (EVar "heads"))))
 (DTypeSig false "implHeadMonos" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "SigVars") (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "implHeadMonos" ((PVar "mctx") (PVar "tys")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadIndices") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EVar "tys")))))
+(DFunDef false "implHeadMonos" ((PVar "mctx") (PVar "tys")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadIndices") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EVar "tys")))))
 (DTypeSig false "checkImplHeadIndices" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
 (DFunDef false "checkImplHeadIndices" ((PVar "mctx") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EMatch (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "kinds")) (EApp (EVar "listLen") (EVar "args"))))) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "ka")) (EMatch (EVar "ka") (arm (PTuple (PCon "KAuth" PWild PWild) (PCon "TyAuth" (PVar "ps") (PVar "loc"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EApp (EApp (EVar "implHeadIndexMsg") (EVar "n")) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyAuth") (EVar "ps")) (EVar "loc")))))) (arm PWild () (ELit LUnit))))) (ELit LUnit)) (EApp (EApp (EVar "zip") (EVar "kinds")) (EVar "args")))) (arm PWild () (ELit LUnit)))) (arm PWild () (ELit LUnit))))
 (DFunDef false "checkImplHeadIndices" ((PVar "_mctx") PWild) (ELit LUnit))
+(DTypeSig false "checkImplHeadQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyQual" (PVar "inner") (PVar "terms") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EApp (EVar "implHeadQualifierMsg") (EApp (EVar "ppTy") (EApp (EApp (EApp (EVar "TyQual") (EVar "inner")) (EVar "terms")) (EVar "loc")))))) (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "inner")))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyApp" (PVar "a") (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "b")))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "b")))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx"))) (EVar "ts")))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyConstrained" PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild))) (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "t")))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "_mctx") (POr (PCon "TyVar" PWild) (PRec "TyCon" ((rf "tyConName" PWild)) false) (PCon "TyAuth" PWild PWild) (PCon "TyRow" PWild PWild PWild))) (ELit LUnit))
 (DTypeSig false "cohImplOfRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyCon "CohImpl"))))
 (DFunDef false "cohImplOfRow" ((PVar "mctx") (PVar "r")) (EMatch (EApp (EVar "ieRowTriple") (EVar "r")) (arm (PTuple (PVar "ir") (PVar "tys") PWild) () (EApp (EApp (EApp (EApp (EVar "CohImpl") (EVar "ir")) (EApp (EApp (EVar "cohFreshTys") (EVar "mctx")) (EVar "tys"))) (EApp (EVar "instRefMid") (EApp (EVar "ieRowInst") (EVar "r")))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLocList") (EVar "tys"))) (EApp (EVar "ieRowLoc") (EVar "r")))))))
 (DTypeSig false "cohPreludeOrd" (TyCon "Int"))
@@ -3368,7 +3401,7 @@ numDictObls gctx (app :: rest) =
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "SigVars" true) (mem "BuiltinClass" true) (mem "CohSweep" true) (mem "DeclaringBinder" true) (mem "GrantBinder" true) (mem "HeadVarRoot" true) (mem "ImplBodySite" true) (mem "Kind" true) (mem "MethodBodyCheck" true) (mem "MethodBodyInstance" true) (mem "MethodBodyKind" true) (mem "MStep" true) (mem "NumBoundary" true) (mem "NumBoundaryDisposition" true) (mem "NumGuard" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "ScopedImplMethod" true) (mem "SiteCtx" true) (mem "TcEnv" true) (mem "UObligation" true) (mem "CeRow" false) (mem "ClassEnv" false) (mem "CohImpl" false) (mem "CohScan" false) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "ModuleCtx" false) (mem "PendingDictApp" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "allArrowEffs" false) (mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyContainsI" false) (mem "anyMember" false) (mem "authCellsIn" false) (mem "authOrderIn" false) (mem "authOrderRow" false) (mem "cohEqMono" false) (mem "cohOverlap" false) (mem "cohPpPair" false) (mem "containsI" false) (mem "dedupI" false) (mem "hasDupI" false) (mem "headVarRootOf" false) (mem "instantiateNamedMonos" false) (mem "isUnboundTvar" false) (mem "matchOneSided" false) (mem "monoRootIdSet" false) (mem "monoTyvarId" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "peelQual" false) (mem "sigTvarIds" false) (mem "stripTyWrap" false) (mem "tyAppSpine" false) (mem "tyStep" false) (mem "tyStructEq" false) (mem "tyvarId" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "qualifiedIfaceLabel" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "backticked" false) (mem "cohCrossModuleMsg" false) (mem "cohIncomparableHelp" false) (mem "cohOverlapMsg" false) (mem "cohPreludeOverlapMsg" false) (mem "collapsesTyvarsMsg" false) (mem "derivableIface" false) (mem "implGoalFixesHeadMsg" false) (mem "implHeadIndexMsg" false) (mem "implHeadQualifierMsg" false) (mem "implKindMismatchMsg" false) (mem "implTupleHeadKindMsg" false) (mem "methodBodyLaunderMsg" false) (mem "methodBodySubject" false) (mem "missingImplMethodMsg" false) (mem "narrowsImplHeadMsg" false) (mem "pinsTyvarMsg" false) (mem "qualifiedIfaceLabel" false) (mem "superContextNoImplMsg" false) (mem "superContextUndeclaredMsg" false) (mem "undeclaredImplPredicateMsg" false) (mem "undeclaredImplPrerequisiteMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "currentScopeStore" false) (mem "defaultReceiverOrdinal" false) (mem "dynAtIfSome" false) (mem "envAtIfSome" false) (mem "mctxAtIfSome" false) (mem "wMark" false) (mem "wPushAll" false) (mem "wRestore" false) (mem "wSnapshot" false) (mem "wWindow" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "tabNameLookup" false) (mem "anyKRow" false) (mem "builtinIfaceRef" false) (mem "ceLookupAt" false) (mem "ceMethodTyAt" false) (mem "ceRequiredAt" false) (mem "ceRowIfaceName" false) (mem "ceRowLoc" false) (mem "ceRowMethods" false) (mem "ceRowsOwnedBy" false) (mem "ceRowSupers" false) (mem "ceRowTyparams" false) (mem "ceSlotKindsAt" false) (mem "kindOfParams" false) (mem "constraintSlotDispatchVar" false) (mem "declGradedScope" false) (mem "effTailNames" false) (mem "extendVars" false) (mem "ieRowInst" false) (mem "ieRowLoc" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowsOwnedBy" false) (mem "ieRowsVisibleAt" false) (mem "ieRowTriple" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "methodLevelConstraintVarNames" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "erredDuring" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorOncePerSite" false))))
@@ -3431,10 +3464,17 @@ numDictObls gctx (app :: rest) =
 (DTypeSig false "cohFreshTys" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Mono")))))
 (DFunDef false "cohFreshTys" ((PVar "mctx") (PVar "tys")) (EMatch (EApp (EApp (EVar "implHeadMonos") (EVar "mctx")) (EVar "tys")) (arm (PTuple PWild PWild (PVar "heads")) () (EVar "heads"))))
 (DTypeSig false "implHeadMonos" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "SigVars") (TyApp (TyCon "List") (TyCon "Mono"))))))
-(DFunDef false "implHeadMonos" ((PVar "mctx") (PVar "tys")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadIndices") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EVar "tys")))))
+(DFunDef false "implHeadMonos" ((PVar "mctx") (PVar "tys")) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadIndices") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "implHeadScope") (EVar "mctx")) (EVar "tys")))))
 (DTypeSig false "checkImplHeadIndices" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
 (DFunDef false "checkImplHeadIndices" ((PVar "mctx") (PCon "TyApp" (PVar "a") (PVar "b"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "a")) (EVar "b"))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EMatch (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "kinds")) (EApp (EVar "listLen") (EVar "args"))))) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "ka")) (EMatch (EVar "ka") (arm (PTuple (PCon "KAuth" PWild PWild) (PCon "TyAuth" (PVar "ps") (PVar "loc"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EApp (EApp (EVar "implHeadIndexMsg") (EVar "n")) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyAuth") (EVar "ps")) (EVar "loc")))))) (arm PWild () (ELit LUnit))))) (ELit LUnit)) (EApp (EApp (EVar "zip") (EVar "kinds")) (EVar "args")))) (arm PWild () (ELit LUnit)))) (arm PWild () (ELit LUnit))))
 (DFunDef false "checkImplHeadIndices" ((PVar "_mctx") PWild) (ELit LUnit))
+(DTypeSig false "checkImplHeadQualifiers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyQual" (PVar "inner") (PVar "terms") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TAuthorityKind")) (EVar "loc")) (EApp (EVar "implHeadQualifierMsg") (EApp (EVar "ppTy") (EApp (EApp (EApp (EVar "TyQual") (EVar "inner")) (EVar "terms")) (EVar "loc")))))) (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "inner")))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyApp" (PVar "a") (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "b")))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBlock (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "a"))) (DoExpr (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "b")))))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "each") (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx"))) (EVar "ts")))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "mctx") (POr (PCon "TyEffect" PWild PWild (PVar "t")) (PCon "TyConstrained" PWild (PVar "t")) (PCon "TyNamed" PWild (PVar "t") PWild))) (EApp (EApp (EVar "checkImplHeadQualifiers") (EVar "mctx")) (EVar "t")))
+(DFunDef false "checkImplHeadQualifiers" ((PVar "_mctx") (POr (PCon "TyVar" PWild) (PRec "TyCon" ((rf "tyConName" PWild)) false) (PCon "TyAuth" PWild PWild) (PCon "TyRow" PWild PWild PWild))) (ELit LUnit))
 (DTypeSig false "cohImplOfRow" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplRow") (TyCon "CohImpl"))))
 (DFunDef false "cohImplOfRow" ((PVar "mctx") (PVar "r")) (EMatch (EApp (EVar "ieRowTriple") (EVar "r")) (arm (PTuple (PVar "ir") (PVar "tys") PWild) () (EApp (EApp (EApp (EApp (EVar "CohImpl") (EVar "ir")) (EApp (EApp (EVar "cohFreshTys") (EVar "mctx")) (EVar "tys"))) (EApp (EVar "instRefMid") (EApp (EVar "ieRowInst") (EVar "r")))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLocList") (EVar "tys"))) (EApp (EVar "ieRowLoc") (EVar "r")))))))
 (DTypeSig false "cohPreludeOrd" (TyCon "Int"))

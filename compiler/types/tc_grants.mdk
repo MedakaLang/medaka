@@ -435,9 +435,10 @@ fileValueShape _ = "value"
 
 export
 finishFileValueScope : ModuleCtx -> Unit -> Unit
-finishFileValueScope mctx _ = match mctx.mcCells.fileValueScopes.value
-  saved :: rest =>
-    mctx.mcCells.fileValueScopes := rest
+finishFileValueScope mctx _ = match mctx.mcCells.openEffectScopes.value
+  scope :: rest =>
+    let saved = scope.oesFlows
+    mctx.mcCells.openEffectScopes := rest
     let flows = wWindow mctx.mcCells.fileValueFlows (snd saved)
     wRestore mctx.mcCells.fileValueFlows saved
     each
@@ -564,7 +565,7 @@ hasFileBoundValue t = match normalize t
 -- solve and the slot is read now.
 export
 recordValueFileBound : ModuleCtx -> Expr -> Mono -> Unit
-recordValueFileBound mctx e ty = match mctx.mcCells.fileValueScopes.value
+recordValueFileBound mctx e ty = match mctx.mcCells.openEffectScopes.value
   [] =>
     if hasFileBoundValue ty then
       recordValueBoundAt mctx (captureScope mctx ()) e ty
@@ -625,7 +626,7 @@ recordFileBoundAt mctx scope body row =
 export
 recordForcedFileBound : ModuleCtx -> Expr -> EffRow -> Unit
 recordForcedFileBound mctx body row =
-  if isEmptyL mctx.mcCells.fileValueScopes.value then
+  if isEmptyL mctx.mcCells.openEffectScopes.value then
     recordFileBound mctx body row
   else
     mctx.mcCells.fileBoundCandidates :=

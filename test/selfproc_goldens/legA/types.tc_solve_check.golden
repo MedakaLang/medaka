@@ -16,6 +16,7 @@ checkSigVarGoals : ModuleCtx -> DeclaringBinder -> Map String Unit -> List (Stri
 checkSurvivorDispatchMonos : ModuleCtx -> String -> String -> List String -> Ty -> List (String, Mono) -> String -> List Mono -> Option Loc -> Unit
 checkSurvivorObligations : ModuleCtx -> String -> String -> List String -> Ty -> List (String, Mono) -> List UObligation -> Option Loc -> Unit
 checkUndeterminedObligations : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
+checkUngivenReq : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 connectClosure : Map Int Unit -> List (List Int) -> Map Int Unit
 connectedIds : GraphCtx -> Map Int Unit -> List UObligation -> Map Int Unit
 connectedTiedIds : GraphCtx -> List Int -> List Mono -> List UObligation -> List Int
@@ -114,6 +115,7 @@ registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int
 registersElementDict : ModuleCtx -> String -> List String -> Bool
 rejectUndeterminedVectors : ModuleCtx -> Map String Unit -> Map String Unit -> List UObligation -> List UObligation -> Unit
 rejectWithheldAmbiguity : ModuleCtx -> Map String Unit -> List Mono -> List UObligation -> Unit
+reportGivenAnswerQualifiers : SiteCtx -> Option Loc -> ScopeId -> ClassPredicate -> Unit
 reportMixedGoalAmbiguity : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportNumOrNoImpl : ModuleCtx -> String -> List Mono -> Option Loc -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
@@ -133,6 +135,8 @@ residualRefutableNow : ModuleCtx -> IfaceRef -> List Mono -> Bool
 setFunConstraintEntry : ModuleCtx -> String -> List PredicateSlot -> Unit
 setFunPredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Unit
 setModulePredicateSlots : ModuleCtx -> List (String, List PredicateSlot) -> Map String Unit -> FunSlotTable -> Unit
+settleObligationQualifiers : ModuleCtx -> UObligation -> Unit
+settleScopeQualifiers : ModuleCtx -> Int -> Int -> Unit
 stripFront : Int -> List (String, List PredicateSlot) -> List (String, List PredicateSlot)
 superCarriedResiduals : GraphCtx -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono) -> List (IfaceRef, List Mono)
 superGoalEntered : ModuleCtx -> ImplUniverse -> ReqWalk -> Option Loc -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> List SuperGoalEntry

@@ -17,6 +17,7 @@ enclSlot : ModuleCtx -> String -> Mono -> Option Int
 enclSlotIds : ModuleCtx -> String -> List Int
 enclSlotIndex : ModuleCtx -> Option PredicateRequest -> Int -> String -> Option Int
 firstDictForEncl : GraphCtx -> Int -> ScopeId -> List (Int, EvidenceBinderId) -> Option EvidenceBinderId
+firstGivenVector : PredicateRequest -> List Int -> List GivenEntry -> Option (List Mono)
 firstPredAtOnChain : GivenScope -> Int -> PredicateRequest -> List Int -> List GivenEntry -> Option AssumAnswer
 firstPredForEncl : GraphCtx -> PredicateRequest -> ScopeId -> List GivenEntry -> Option AssumAnswer
 firstPredForEnclAt : GraphCtx -> GivenScope -> Int -> PredicateRequest -> ScopeId -> List GivenEntry -> Option AssumAnswer
@@ -29,6 +30,7 @@ givenAnswers : IfaceRef -> List Mono -> PredicateSlot -> Bool
 givenEvidenceBinder : SolverEvidence -> EvidenceBinderId
 givenInScope : GivenScope -> GivenEntry -> Bool
 givenRoute : GraphCtx -> Bool -> EvidenceBinderId -> Route
+givenVectorAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Option (List Mono)
 givensForScope : GraphCtx -> ScopeId -> List GivenEntry
 goalGivenAt : GraphCtx -> IfaceRef -> List Mono -> ScopeId -> Bool
 goalMatchesGiven : GraphCtx -> ScopeId -> IfaceRef -> List Mono -> Bool

@@ -488,6 +488,27 @@ instanceRowsDifferMsg iface heads goals =
   let goal = joinWith " " (ppEach ctx cnt 3 goals)
   "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"
 
+-- The report for a selected instance whose head is unqualified where the goal
+-- carries a qualifier that is not its domain's top.
+export
+instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+instanceQualifiersDifferMsg iface heads goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `\{head}`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
+
+-- The same report for a goal a constraint in scope answers.
+export
+givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+givenQualifiersDifferMsg iface given goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let held = joinWith " " (ppEach ctx cnt 3 given)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "the constraint `\{iface} \{held}` answers `\{iface} \{goal}`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `\{held}` or write the constraint at this type"
+
 export
 elselessIfHelp : String
 elselessIfHelp =
@@ -1028,6 +1049,11 @@ export
 implHeadIndexMsg : String -> String -> String
 implHeadIndexMsg head written =
   "impl head `\{head} \{written}` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `\{written}`"
+
+export
+implHeadQualifierMsg : String -> String
+implHeadQualifierMsg written =
+  "impl head writes `\{written}`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"
 
 -- the coherence error string for one conflicting pair (OverlappingImpls).  Reached
 -- ONLY by the HARD class since F-3d — two mutually-⊑ (α-equal up to renaming) heads,

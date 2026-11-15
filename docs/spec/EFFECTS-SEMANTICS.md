@@ -1341,10 +1341,44 @@ a `requires` clause that names it poses its goal at that row. The rule reads
 the same in both directions: a method that returns a value of the head's type
 returns it at the head's rows.
 
+An instance head states no authority. A type it writes is unqualified, which is
+the type at its domain's top (§4.1: an unqualified type forgets authority), and
+a qualifier or an authority literal in a head is refused at the declaration; a
+variable it writes takes the goal's type whole, qualifier included. So
+`impl Mk (List String)` is the instance selection finds for every
+`List (String @q)`, and it holds only at `q = ⊤`. Where `q` is an allowance
+the use chose, a value passed to a method of the instance, the allowance rises
+to the top: the argument is used at `List String`, its qualifier forgotten, as
+it would be by a function over `List String`. Where `q` is written, or is a
+binder's authority, the use is an error: the instance was checked at
+`List String`, and a string it returns is bounded by nothing. The consequence
+runs in the direction a function's does. `sz : f -> Int` at
+`impl Sz (List String)` accepts a list of qualified strings; `mk : Unit -> f`
+at `impl Mk (List String)` produces a `List String` and never a
+`List (String @"a.com/*")`; `idf : f -> f` at `impl Id String` returns an
+unqualified `String` whatever it was given, where at `impl Id (List a)` the
+elements keep their qualifier, because the head's variable carries it. An
+instance reached through another's `requires`, or through a constrained
+function's dictionary, is held the same way: the dictionary is built at the
+instance's head and passed anywhere, so no use of it can be at another type.
+
+An operator's operands are arguments of its method. `p == q` and `xs < ys`
+pose their goal at the slot the operands flow into, not at an operand's
+written qualifier, so comparing qualified values needs nothing of them, and
+two operands need not share a qualifier. `xs ++ ys` over a
+`List (String @a)` and a `List (String @b)` is a list qualified by the join
+`a ⊔ b`, and unqualified when either operand is; at the top of a type the
+result of `++` remains `α`'s business (§4).
+
+Precision, not soundness, is what the rule costs: `sort [a, b]` at
+`Ord String` returns unqualified strings, since nothing in `Ord`'s type says
+its methods return only what they were given.
+
 A given is evidence built at one type. It answers a goal only when the goal is
-that type, rows included: `Runner (Unit -> Unit) =>` does not answer
-`Runner (Unit -> <Stdout> Unit)`. A goal a given answers is not also reduced
-through an instance.
+that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
+answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
+at `List (String @q)` is the use at `List String` an instance at that head
+gives. A goal a given answers is not also reduced through an instance.
 
 Historical design alternatives and dated implementation observations are in
 [the design history](archive/EFFECTS-DESIGN-HISTORY.md); they are not additional

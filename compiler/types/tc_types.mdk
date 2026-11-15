@@ -2197,7 +2197,8 @@ public export data ModuleCells = ModuleCells {
   -- the binding scope they were recorded in closes (`resolvePendingJoins`)
   pendingJoinsRef : Ref (List PendingJoin),
   fileValueFlows : Windowed (Option Loc, Mono, Mono),
-  fileValueScopes : Ref (List (List (Option Loc, Mono, Mono), Int)),
+  -- the effect scopes now open, innermost first
+  openEffectScopes : Ref (List OpenEffectScope),
   -- file bounds whose row was still open when their expression was met,
   -- newest first; held until the outermost effect scope closes
   -- (`finishFileValueScope`)
@@ -3184,6 +3185,23 @@ public export data HeadScope =
   | HeadHolds (List (String, Mono))
   | HeadShapeDiffers
   | HeadRowsDiffer
+
+-- What a goal's qualifiers owe the type its evidence was built at, one per
+-- position where either side is qualified.  [QualifierTop] is a qualifier
+-- facing an unqualified type, which is the type at its domain's top;
+-- [QualifierSame] is two qualifiers at one position.
+public export data QualifierDebt =
+  | QualifierTop Authority
+  | QualifierSame Authority Authority
+
+-- One open effect scope: the file-value channel as it stood at the open, and
+-- the length of each obligation channel then, so the close reads the goals the
+-- scope recorded.
+public export data OpenEffectScope = OpenEffectScope {
+  oesFlows : (List (Option Loc, Mono, Mono), Int),
+  oesImplObls : Int,
+  oesObls : Int,
+}
 
 -- An impl body's site.  [ibImplTvMap] and [ibHeadSig] are the head's scope: its
 -- type variables, and its row variables and authority binders.

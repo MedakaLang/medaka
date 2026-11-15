@@ -42,6 +42,7 @@ import types.tc_types.{
   NumericPredicateTraceEntry(..),
   NumericPredicateTraceStage(..),
   PredicateRequest(..),
+  QualifierDebt(..),
   ReqStep(..),
   RouteWalkEntry(..),
   SigVars(..),
@@ -74,11 +75,15 @@ import types.tc_mono.{
   matchTyMono,
   mergeOne,
   mergeSubstPreferConcrete,
+  monoHasQualifier,
   monoSizes,
   monoUnboundIds,
   monoVecSameGiven,
   monoVectorClosed,
   peelQual,
+  qualifierDebtHolds,
+  qualifierDebtsOf,
+  qualifierDebtsThrough,
   rigidSigPairs,
   rowOfMembers,
   tyHeadEqV,
@@ -86,7 +91,21 @@ import types.tc_mono.{
   tySubsumesV,
   tyvarId,
 }
-import types.tc_diag_text.{ambiguousOverlapMsg, instanceRowsDifferMsg}
+import types.tc_diag_text.{
+  ambiguousOverlapMsg,
+  givenQualifiersDifferMsg,
+  instanceQualifiersDifferMsg,
+  instanceRowsDifferMsg,
+}
+import types.tc_state.{mctxAt}
+import types.effect_authority.{
+  Authority,
+  authDomainTop,
+  authNorm,
+  authTop,
+  authvarId,
+  authVars,
+}
 import types.tc_env.{
   ieCandidatesForIface,
   ieCandidatesForMethod,
@@ -116,7 +135,7 @@ import types.tc_diag.{
   typeErrorsArmed,
 }
 import types.tc_scope.{methodAdmissionHere, methodEntryHere, methodIfaceHere}
-import types.tc_unify.{atomsEscape}
+import types.tc_unify.{atomsEscape, wantAuthority}
 import types.tc_decls_types.{fromAstType}
 import types.tc_decls.{implHeadScope}
 import types.tc_solve_givens.{
@@ -128,6 +147,7 @@ import types.tc_solve_givens.{
   activeFunDictPredOfResidual,
   assumAnswerRoute,
   enclDictVarOf,
+  givenVectorAt,
   implReqDictVarOf,
   noteAssumption,
   scalarGivenAnswers,
@@ -1413,6 +1433,133 @@ reportHeadRowsDiffer sx iface tys goals = match implHeadScope sx.sxModule tys
       TEffectLeak
       sx.sxSite
       (instanceRowsDifferMsg iface.irName heads goals)
+
+-- The qualifier half of the same obligation.  An instance head states no
+-- authority: a type it writes is unqualified, which is the type at its
+-- domain's top, and a variable it writes takes the goal's type whole.  The
+-- head at [subst] is therefore the type the instance's dictionary was built
+-- at, and the goal owes it `qualifierDebtsOf`.  A goal with no qualifier owes
+-- nothing, so the head is not elaborated for it.
+headQualifierDebts : ModuleCtx ->
+  List Ty ->
+  List (String, Mono) ->
+  List Mono ->
+  List QualifierDebt
+headQualifierDebts mctx tys subst goals =
+  if anyList monoHasQualifier goals then
+    qualifierDebtsOf (map (fromAstType mctx subst) tys) goals
+  else
+    []
+
+-- A selected instance's qualifier debts, judged where the checker holds its
+-- head.  Every authority is solved by then, so a debt still unpaid is an error
+-- at the use: the instance was checked at its head's type, and a value it
+-- returns is bounded by nothing.
+export
+reportHeadQualifiers : SiteCtx ->
+  IfaceRef ->
+  List Ty ->
+  List (String, Mono) ->
+  List Mono ->
+  Unit
+reportHeadQualifiers sx iface tys subst goals =
+  let debts = headQualifierDebts sx.sxModule tys subst goals
+  if not (allList qualifierDebtHolds debts) then
+    let (_, _, heads) = implHeadScope sx.sxModule tys
+    pushTypeErrorOnceAt
+      sx.sxModule
+      TAuthority
+      sx.sxSite
+      (instanceQualifiersDifferMsg iface.irName heads goals)
+
+-- The same judgment for a goal a given answers: the given's dictionary was
+-- built at the given's own vector.
+export
+reportGivenQualifiers : SiteCtx -> IfaceRef -> List Mono -> List Mono -> Unit
+reportGivenQualifiers sx iface given goals =
+  if not (allList qualifierDebtHolds (qualifierDebtsOf given goals)) then
+    pushTypeErrorOnceAt
+      sx.sxModule
+      TAuthority
+      sx.sxSite
+      (givenQualifiersDifferMsg iface.irName given goals)
+
+-- Before a scope takes the least solution of its authorities, a goal it
+-- recorded gives each of its still-open qualifiers the bound its evidence
+-- requires.  A value that reaches a method through an argument has a qualifier
+-- the scope chose (an allowance above the value's authority), and the evidence
+-- holds only at its own type: so the allowance rises to the top where an
+-- instance head writes a type, and to the given's qualifier where a given
+-- answers.  That is the forgetting a function over the unqualified type does
+-- to its argument, and a result of the method then carries no qualifier.
+-- Nothing is selected and nothing reported here: a debt over a written or
+-- rigid authority is the checker's to judge (`reportHeadQualifiers`).
+export
+settleGoalQualifiers : SiteCtx -> ScopeId -> IfaceRef -> List Mono -> Unit
+settleGoalQualifiers sx scope iface goals =
+  settleQualifiersWithin sx scope selectionDepth iface goals
+
+settleQualifiersWithin : SiteCtx ->
+  ScopeId ->
+  Int ->
+  IfaceRef ->
+  List Mono ->
+  Unit
+settleQualifiersWithin sx scope depth iface goals
+  | depth <= 0 || not (anyList monoHasQualifier goals) = ()
+  | otherwise = match givenVectorAt sx.sxModule.mcGraph iface goals scope
+    Some given => wantQualifierDebts sx (qualifierDebtsOf given goals)
+    None =>
+      each
+        (settleRowQualifiers sx scope depth goals)
+        (goalRows sx.sxModule iface goals)
+
+-- One instance the goal can still come to select.  A goal is settled while
+-- some of its variables are open (a numeric literal is defaulted after its
+-- scope closes), so the instances that count are those whose heads unify with
+-- it, not the one a finished goal would match; each such head is owed its
+-- debts, which can only raise an allowance further.  The row's `requires` and
+-- supers are followed where the goal already matches its head.
+settleRowQualifiers : SiteCtx -> ScopeId -> Int -> List Mono -> ImplRow -> Unit
+settleRowQualifiers sx scope depth goals row =
+  let mctx = sx.sxModule
+  let heads = freshRowHeads mctx row
+  let rigidIds = mctx.mcCells.declaredSigVarIds.value
+  match headsUnifier mctx.mcGraph rigidIds goals heads
+    Some unifier =>
+      wantQualifierDebts sx (qualifierDebtsThrough unifier heads goals)
+      each
+        (req => match req
+          ByIface iface vec =>
+            settleQualifiersWithin sx scope (depth - 1) iface vec
+          ByMethod _ _ => ())
+        (rowFollowUps sx row goals)
+    None => ()
+
+-- Each debt not yet paid that names an authority the open scopes can still
+-- solve, as obligations of the innermost one.
+wantQualifierDebts : SiteCtx -> List QualifierDebt -> Unit
+wantQualifierDebts sx debts =
+  let mctx = mctxAt sx.sxSite sx.sxModule
+  each
+    (debt =>
+      if not (qualifierDebtHolds debt) then match debt
+        QualifierTop q =>
+          if authorityOpen mctx q then
+            wantAuthority mctx (authTop (authDomainTop q)) q
+        QualifierSame a b =>
+          if authorityOpen mctx a || authorityOpen mctx b then
+            wantAuthority mctx a b
+            wantAuthority mctx b a)
+    debts
+
+-- Whether an authority still names a variable inference may solve.
+authorityOpen : ModuleCtx -> Authority -> Bool
+authorityOpen mctx q =
+  anyList
+    (cell =>
+      not (IdMap.has (authvarId cell) mctx.mcCells.rigidAuthvarsRef.value))
+    (authVars (authNorm q))
 
 -- Exact prerequisite routing consumes the complete predicate vector and the row
 -- already selected for the route word.  The checker uses the same row matcher.
@@ -2718,7 +2865,8 @@ concreteReqMatchByIface sx iface args = do
 -- An instance whose head writes another row than the goal is reported here, at
 -- the walk's site, and answers with no prerequisites: the use is already an
 -- error, and the walk does not go on to pose goals under a scope that does not
--- exist.
+-- exist.  A head the goal differs from in a qualifier is reported here too;
+-- its scope exists, so the walk goes on.
 heldRowReqs : SiteCtx ->
   IfaceRef ->
   List Ty ->
@@ -2726,7 +2874,9 @@ heldRowReqs : SiteCtx ->
   List Mono ->
   Option (List (String, Mono), List Require)
 heldRowReqs sx iface tys reqs args = match headScopeAt sx.sxModule tys args
-  HeadHolds subst => Some (subst, reqs)
+  HeadHolds subst =>
+    reportHeadQualifiers sx iface tys subst args
+    Some (subst, reqs)
   HeadShapeDiffers => None
   HeadRowsDiffer =>
     reportHeadRowsDiffer sx iface tys args

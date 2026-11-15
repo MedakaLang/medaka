@@ -71,7 +71,7 @@ import types.effect_rows.{
 import types.tc_types.{
   AbsorptionEvent(..), GoalPayload(..), GraphCtx(..), HeadVarRoot(..),
   MethodReturnRequest(..), MStep(..), Obligation(..), Predicate(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
+  QualifierDebt(..), RecordInfo(..), SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map(..)}
@@ -1408,6 +1408,66 @@ matchEqR _ _ _ = False
 
 matchEqAuth : Authority -> Authority -> Bool
 matchEqAuth a b = authSub a b && authSub b a
+
+-- Whether a type carries a qualifier anywhere.
+export
+monoHasQualifier : Mono -> Bool
+monoHasQualifier m = match normalize m
+  TQual _ _ => True
+  TApp a b => monoHasQualifier a || monoHasQualifier b
+  TFun a _ b => monoHasQualifier a || monoHasQualifier b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
+
+-- What a goal vector's qualifiers owe the vector its evidence was built at
+-- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
+-- full type, so wherever either side is qualified the other is the same
+-- authority, an unqualified type being the type at its domain's top.  A
+-- position where the two differ in shape owes nothing: shape is selection's
+-- question.
+export
+qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
+qualifierDebtsOf evidence goals = qualifierDebtsThrough (Ref []) evidence goals
+
+-- The same with both vectors read through [subst], the substitution that
+-- unifies an instance's freshened heads with the goal (`headsUnifier`): a head
+-- variable then reads as the goal's own type at its position, qualifier
+-- included, and owes nothing there, while a type the head writes faces the
+-- goal's qualifier.
+export
+qualifierDebtsThrough : Ref (List (Int, Mono)) ->
+  List Mono ->
+  List Mono ->
+  List QualifierDebt
+qualifierDebtsThrough subst (e :: es) (g :: gs) =
+  qualifierDebtsOnto subst e g (qualifierDebtsThrough subst es gs)
+qualifierDebtsThrough _ _ _ = []
+
+qualifierDebtsOnto : Ref (List (Int, Mono)) ->
+  Mono ->
+  Mono ->
+  List QualifierDebt ->
+  List QualifierDebt
+qualifierDebtsOnto subst evidence goal acc = match (
+  cohResolve subst evidence,
+  cohResolve subst goal,
+)
+  -- a variable of the evidence takes the goal's type whole
+  (TVar _, _) => acc
+  (TQual e qe, TQual g qg) =>
+    qualifierDebtsOnto subst e g (QualifierSame qe qg :: acc)
+  (TQual e qe, g) => qualifierDebtsOnto subst e g (QualifierTop qe :: acc)
+  (e, TQual g qg) => qualifierDebtsOnto subst e g (QualifierTop qg :: acc)
+  (TApp e1 e2, TApp g1 g2) =>
+    qualifierDebtsOnto subst e1 g1 (qualifierDebtsOnto subst e2 g2 acc)
+  (TFun e1 _ e2, TFun g1 _ g2) =>
+    qualifierDebtsOnto subst e1 g1 (qualifierDebtsOnto subst e2 g2 acc)
+  _ => acc
+
+-- Whether a debt is paid as the authorities now stand.
+export
+qualifierDebtHolds : QualifierDebt -> Bool
+qualifierDebtHolds (QualifierTop q) = authIsTop q
+qualifierDebtHolds (QualifierSame a b) = matchEqAuth a b
 
 matchEqRow : EffRow -> EffRow -> Bool
 matchEqRow a b =
