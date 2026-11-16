@@ -1,0 +1,14 @@
+-- The interface and its function-headed instances of
+-- `nullary_method_arrow_head_xmod.mdk`.
+export interface Default a where
+  def : a
+
+export
+inc : Int -> Int
+inc n = n + 1
+
+export impl Default (Int -> Int) where
+  def = inc
+
+export impl Default (String -> String) where
+  def = (s => s ++ "!")
