@@ -14,6 +14,7 @@ import testkit.boundary.{
   implFindings,
   importFindings,
   interfaceNames,
+  ownFileFindings,
   rowLabels,
   shadowFindings,
   spellingFindings,
@@ -328,3 +329,25 @@ test "fenceFindings: a shell module may load anything but a fenced directory" =
     (fenceFindings reach.fenced "m.mdk" [
       "/p/x/ext/a.mdk", "/p/x/vartime/f.mdk", "/r/stdlib/io.mdk"
     ])
+
+-- # ownFileFindings
+
+test "ownFileFindings: a list that holds the module, among others, is clean" =
+  expectEqual
+    []
+    (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" [
+      "/r/stdlib/string.mdk", "/p/x/lib/m.mdk"
+    ])
+
+test "ownFileFindings: a list without the module is a finding, empty or not" = expectAll
+  [
+    expectEqual
+      ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
+      (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" ["/r/stdlib/string.mdk"]),
+    expectEqual
+      ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
+      (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" []),
+    expectEqual
+      ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
+      (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" ["/p/x/lib/other_m.mdk"]),
+  ]

@@ -6,8 +6,9 @@
    covers what the others cannot see. A test sibling (`*_test.mdk`) under a
    pure directory is not read: no other module can import it.
 
-   - R0: a module whose parse or loaded files the compiler cannot show is a
-     finding.
+   - R0 (`ownFileFindings`): a module whose parse or loaded files the compiler
+     cannot show is a finding, and so is a loaded-files list that does not
+     name the module itself, which no rule over those files could judge.
    - R1 (`declFindings`): every row written anywhere in the module's parse
      names only labels its directory allows. That covers a signature, a data
      or newtype field, an alias, an extern, an interface method, an impl
@@ -510,6 +511,18 @@ fenceFinding fenced path f = match find (d => isUnder d.canonical f) fenced
   None => []
   Some d => ["\{path}: loads \{f}, which is fenced off by \{d.name}"]
 
+{- | One finding when `files`, the canonical files the loader opened for the
+   module at `path`, does not hold `canonical`, the module's own canonical
+   path. An empty or partial list would otherwise leave every rule over the
+   loaded files with nothing to judge. -}
+export
+ownFileFindings : String -> String -> List String -> List String
+ownFileFindings path canonical files =
+  if elem canonical files then
+    []
+  else
+    ["\{path}: the loaded files do not list the module itself, \{canonical}"]
+
 -- # Walking a tree
 
 {- | A directory of the project and what its modules may do. `allowed` names
@@ -643,6 +656,12 @@ scanModule ctx z v =
     findings = checkFindings z.labels v ++ parsed ++ loaded,
   }
 
+-- | The own-file finding for one module, when its loaded files could be read.
+ownFileOf : View -> <FileRead> List String
+ownFileOf v = match v.files
+  Err _ => []
+  Ok files => ownFileFindings v.modulePath (canonicalizePath v.modulePath) files
+
 -- | A zone and what the compiler shows of each of its modules.
 data Viewed = Viewed { zone : Zone, views : List View }
 
@@ -714,10 +733,11 @@ checkTreeWith bin root b = do
         (namedDirs b),
     vetted = b.pureIfaces ++ pureInterfaces viewed,
   }
+  let ownFile = flatMap (zv => flatMap ownFileOf zv.views) viewed
   Ok
     (mergeReports
       (flatMap (zv => map (scanModule ctx zv.zone) zv.views) viewed
-        ++ [Report { scanned = 0, findings = shadowed }]))
+        ++ [Report { scanned = 0, findings = ownFile ++ shadowed }]))
 
 {- | `checkTree` over the repo root, `MEDAKA_ROOT` or the working directory.
 

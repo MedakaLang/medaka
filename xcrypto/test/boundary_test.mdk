@@ -2,7 +2,7 @@
 
    Each control builds its modules in a scratch `xcrypto/` tree and runs
    `checkTree` over it, so the real tree is never written. K1 to K11, K15,
-   K17 to K29, K34 to K38, K42 to K51, K53 to K54, K57, K58 and K60 to K63,
+   K17 to K29, K34 to K38, K42 to K51, K53 to K54, K57, K58, K60 to K63 and K65,
    and the disallowed arm of K41, must yield a finding; K12 to K14, K16, K31
    to K33, K39, K52 and K59, and the allowed arm of K41, must not; K30 holds
    one arm of each, and K40 must be an `Err`. K17 onward run
@@ -15,8 +15,8 @@
    nothing cannot pass a clean control.
 
    K55 and K56 hold the two compiler outputs the checker reads, so neither
-   can go empty unseen, and K64 that the parse's scratch directory is
-   removed. The two pins hold what the checker assumes of the stdlib.
+   can go empty unseen, K64 that the parse's scratch directory is removed,
+   and K65 that a files list without the module itself is a finding. The two pins hold what the checker assumes of the stdlib.
 
    Runs natively: the controls spawn `medaka`, and the interpreter binds no
    subprocess extern. -}
@@ -1390,7 +1390,7 @@ twice x = helper (helper x)
     ]
     (dir => clean 2 (checkTree dir xcryptoBoundary))
 
--- # K60 to K64: shapes each rule must still reach
+-- # K60 to K65: shapes each rule must still reach
 
 test "K60: a row nested in another row's result type, in a data field" =
   withTree
@@ -1509,6 +1509,24 @@ test "K64: the parse's scratch directory is removed" =
             expectEqual (Ok True) (map isOk parsed),
             expectFalse (fileExists out),
           ])
+
+test "K65: a check --json that lists other files but not the module is a finding" =
+  withTree
+    [
+      ("xcrypto/lib/p.mdk", viewedModule),
+      (
+        "bin/medaka",
+        stubCompiler
+          "{\"files\":[{\"file\":\"\{canonicalizePath (underRoot "stdlib/core.mdk")}\"}]}",
+      ),
+    ]
+    (dir => match boundedVerb "chmod" ["+x", "\{dir}/bin/medaka"]
+      Ok (0, _, _) =>
+        oneFinding
+          1
+          ["p.mdk: the loaded files do not list the module itself"]
+          (checkTreeWith "\{dir}/bin/medaka" dir xcryptoBoundary)
+      _ => Fail "could not make the stub executable" "chmod exit 0" "other")
 
 -- # The walk
 
