@@ -150,6 +150,19 @@ listedCids bytes = match map (get "cids") (jsonBody bytes)
   Some (Some (JArray entries)) => stringEntries (toList entries)
   _ => []
 
+-- | The `did` of each row of a listRepos response's `repos`, or `[]` when
+-- there is none.
+export
+listedRepoDids : Bytes -> List String
+listedRepoDids bytes = match map (get "repos") (jsonBody bytes)
+  Some (Some (JArray rows)) => flatMap rowDid (toList rows)
+  _ => []
+
+rowDid : Json -> List String
+rowDid row = match get "did" row
+  Some (JString did) => [did]
+  _ => []
+
 stringEntries : List Json -> List String
 stringEntries [] = []
 stringEntries ((JString value) :: rest) = value :: stringEntries rest
