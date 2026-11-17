@@ -45,7 +45,7 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, last, sort, nub}
+import list.{replicate, indexed, lookup, last, sort, nub, zip, drop}
 import string.{contains, join, replaceAll, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
@@ -68,6 +68,14 @@ import test.ddl_shapes.{
   censusShapes,
   keywordNames,
   writtenShapes,
+}
+import test.sql_corpus.{
+  Case(..),
+  CorpusClass(..),
+  corpus,
+  kwPositions,
+  seedNames,
+  seedScript,
 }
 import test_process.{underRoot}
 
@@ -1789,6 +1797,68 @@ test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns
 
 test "create: the keyword list is SQLite's 147 words, each once" =
   expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
+
+-- # The statement corpus (`test.sql_corpus`)
+
+corpusClasses : List (String, CorpusClass)
+corpusClasses = [
+  ("Cmp", Cmp),
+  ("Rid", Rid),
+  ("Name", Name),
+  ("Kw", Kw),
+  ("ResultRef", ResultRef),
+]
+
+-- How many neighbours of a sorted list are equal.
+adjacentEqual : List String -> Int
+adjacentEqual ks = count ((a, b) => a == b) (zip ks (drop 1 ks))
+
+caseSeed : Case -> String
+caseSeed k = k.seed
+
+corpusKey : Case -> String
+corpusKey k = "\{k.seed}\t\{k.statement}"
+
+-- One class: non-empty, only its own cases, no `(seed, statement)` twice, every
+-- seed declared and built by a non-empty script (the `empty` seed excepted).
+corpusClassRow : (String, CorpusClass) -> Expectation
+corpusClassRow (label, c) =
+  let cases = corpus c
+  labelFail
+    label
+    (expectAll [
+      expectSatisfies "cases" (> 0) (length cases),
+      expectEqual 0 (count (k => k.cls /= c) cases),
+      expectEqual 0 (adjacentEqual (sort (map corpusKey cases))),
+      expectEqual
+        []
+        (nub (filter (s => not (any (== s) seedNames)) (map caseSeed cases))),
+      expectEqual
+        []
+        (filter (s => s /= "empty" && seedScript s == "") seedNames),
+    ])
+
+-- The `Kw` class is every keyword in every position: the statements are exactly
+-- the position templates with each word substituted.
+kwCoverageRow : Expectation
+kwCoverageRow =
+  let want =
+    sort
+      (flatMap
+        ((_, seed, tmpl) =>
+          map (w => "\{seed}\t\{replaceAll "@" w tmpl}") keywordNames)
+        kwPositions)
+  labelFail
+    "Kw"
+    (expectAll [
+      expectEqual (147, 20) (length keywordNames, length kwPositions),
+      expectEqual 0 (count (k => k.cls /= Kw) (corpus Kw)),
+      expectEqual 0 (adjacentEqual want),
+      expectEqual want (sort (map corpusKey (corpus Kw))),
+    ])
+
+test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers 147 words in 20 positions" =
+  expectAll (map corpusClassRow corpusClasses ++ [kwCoverageRow])
 
 -- The expectation of a row that ran, or the failure of one that did not.
 rowTest : Result String Expectation -> Expectation

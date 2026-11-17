@@ -1,0 +1,743 @@
+{- | The statements the SQL-fidelity differential rows and census run, as data.
+
+   A `Case` is one statement, the name of the seed database it runs against, and
+   the class it belongs to.  `seedScript` is the `sqlite3` script that builds a
+   seed; a case that writes runs on a copy.  Nothing here knows the library
+   under test: the corpus is the oracle's side, so it imports `string`, `list`
+   and the shape list only.
+
+   Five classes:
+
+     * `Cmp`: comparisons (affinity, storage-class order, collation, index and
+       rowid seeks, the `WHERE` of a write).
+     * `Rid`: `rowid`, `_rowid_` and `oid` on every census shape with no rowid
+       alias, on a table with gaps and on tables declaring such a column.
+     * `Name`: quoted, bracketed, backtick and string names in every DML name
+       position.
+     * `Kw`: each of SQLite's keywords, bare, in each identifier position.
+     * `ResultRef`: `ORDER BY` and `GROUP BY` terms that are result-column numbers or
+       aliases.
+
+   A statement never projects a BLOB column: the CLI prints a blob as `<blob>`
+   where `sqlite3` prints its bytes, a divergence this corpus does not grade. -}
+
+import list.{indexed, lookup, replicate}
+import string.{join, replaceAll}
+import test.ddl_shapes.{censusShapes, keywordNames}
+
+public export data CorpusClass =
+  | Cmp
+  | Rid
+  | Name
+  | Kw
+  | ResultRef
+  deriving (Eq, Debug)
+
+public export data Case = Case {
+  cls : CorpusClass,
+  seed : String,
+  statement : String,
+} deriving (Eq, Debug)
+
+mkCase : CorpusClass -> String -> String -> Case
+mkCase c s st = Case { cls = c, seed = s, statement = st }
+
+-- All pairs, the first list's element varying slowest.
+cross : List a -> List b -> List (a, b)
+cross xs ys = flatMap (x => map (y => (x, y)) ys) xs
+
+-- Ordered pairs of distinct elements.
+distinctPairs : List String -> List (String, String)
+distinctPairs xs = filter ((a, b) => a /= b) (cross xs xs)
+
+-- | The cases of one class, in a fixed order, no `(seed, statement)` twice.
+export
+corpus : CorpusClass -> List Case
+corpus Cmp = cmpCases
+corpus Rid = ridCases
+corpus Name = nameCases
+corpus Kw = kwCases
+corpus ResultRef = refCases
+
+-- | Every seed the corpus uses, by name.
+export
+seedNames : List String
+seedNames = map ((n, _) => n) seedTable
+
+-- | The `sqlite3` script that builds the named seed; empty for an unknown name.
+export
+seedScript : String -> String
+seedScript n = optionOr "" (lookup n seedTable)
+
+-- # Seeds
+
+seedTable : List (String, String)
+seedTable =
+  [
+      ("empty", ""),
+      ("f3", f3Seed),
+      (
+        "f3del",
+        "CREATE TABLE t(id TEXT, v INT); INSERT INTO t VALUES('9',1),('10',2);",
+      ),
+      (
+        "f3join",
+        "CREATE TABLE a(k TEXT, v TEXT); CREATE TABLE b(k INTEGER, w TEXT); INSERT INTO a VALUES('1','x'); INSERT INTO b VALUES(1,'y');",
+      ),
+      ("f3idx", f3IdxSeed),
+      ("coll", collSeed),
+      ("collidx", collSeed ++ " CREATE INDEX ni ON t(name);"),
+      ("aff", affSeed),
+      ("cmp", cmpSeed False),
+      ("cmpidx", cmpSeed True),
+      (
+        "cmpw",
+        replaceAll
+          " COLLATE NOCASE"
+          ""
+          (replaceAll " COLLATE RTRIM" "" (cmpSeed False)),
+      ),
+      ("r2", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
+      (
+        "r2def",
+        "CREATE TABLE t(id INTEGER PRIMARY KEY, b TEXT); INSERT INTO t VALUES(7,'x'); ALTER TABLE t ADD COLUMN c INT DEFAULT -0x8000000000000000;",
+      ),
+      ("ridgap", ridSeed "CREATE TABLE t(a TEXT, b INT)" ridTextRows),
+      ("ridcol", ridSeed "CREATE TABLE t(a TEXT, rowid TEXT)" ridColRows),
+      ("ridoid", ridSeed "CREATE TABLE t(a TEXT, OID TEXT)" ridColRows),
+      ("names", namesSeed),
+      ("kwcols", kwColsSeed),
+      ("kwtabs", kwTabsSeed),
+    ]
+    ++ map (n => (shapeSeedName n, shapeSeed n)) ridShapeNumbers
+
+f3Seed : String
+f3Seed =
+  "CREATE TABLE t(id TEXT PRIMARY KEY, name TEXT, n INTEGER, r REAL, nu NUMERIC, b BLOB, x); INSERT INTO t VALUES('9','bob',9,9.0,9,x'39','9'); INSERT INTO t VALUES('10','ann',10,10.5,'10','10',10); INSERT INTO t VALUES('abc','cy',NULL,NULL,'abc',NULL,'abc');"
+
+f3IdxSeed : String
+f3IdxSeed =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, s TEXT, n INTEGER); CREATE INDEX ts ON t(s); CREATE INDEX tn ON t(n); INSERT INTO t VALUES(1,'9',9),(2,'10',10);"
+
+collSeed : String
+collSeed =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE, r TEXT COLLATE RTRIM); INSERT INTO t VALUES(7,'ada','x '),(8,'Bob','y');"
+
+affSeed : String
+affSeed =
+  "CREATE TABLE t(a TEXT, b BLOB, c INT, d); INSERT INTO t VALUES('1',1,1,1); CREATE TABLE u(a TEXT COLLATE NOCASE, b TEXT); INSERT INTO u VALUES('x','X'),('Y','y'),('x ','x');"
+
+-- A table `t` of two columns holding four rows, the second row deleted (a gap in
+-- the rowids), and a join partner `u`.
+ridSeed : String -> List String -> String
+ridSeed ddl rows =
+  "\{ddl}; INSERT INTO t VALUES \{valueTuples rows}; DELETE FROM t WHERE _rowid_ = 2; CREATE TABLE u(k INTEGER); INSERT INTO u VALUES (3),(7),(8);"
+
+ridTextRows : List String
+ridTextRows = ["'x',1", "'y',2", "'z',3", "'w',4"]
+
+ridColRows : List String
+ridColRows = ["'x','r1'", "'y','r2'", "'z','r3'", "'w','r4'"]
+
+-- The census shapes with no rowid alias (D10, D14 to D17, D37, D42).
+ridShapeNumbers : List Int
+ridShapeNumbers = [10, 14, 15, 16, 17, 37, 42]
+
+shapeSeedName : Int -> String
+shapeSeedName n = "rid\{intToString n}"
+
+shapeSeed : Int -> String
+shapeSeed n = match lookup (n - 1) (indexed censusShapes)
+  Some f => ridSeed (f "t") ["3,'cy'", "5,'bob'", "7,'ada'", "9,'dee'"]
+  None => ""
+
+-- # Cmp
+
+cmpColumns : List String
+cmpColumns = ["ti", "it", "re", "nu", "bl", "no", "tn", "tr"]
+
+-- Columns that never hold a blob, so a statement may project them.
+cmpPrintable : List String
+cmpPrintable = ["ti", "it", "re", "nu", "no", "tn", "tr"]
+
+cmpLiterals : List String
+cmpLiterals = [
+  "9",
+  "'9'",
+  "' 9 '",
+  "'9.0'",
+  "'1e1'",
+  "'0x10'",
+  "'-0'",
+  "9.0",
+  "9.5",
+  "10",
+  "1e1",
+  "NULL",
+  "x'39'",
+  "'abc'",
+  "'ABC'",
+  "'x'",
+  "'x '",
+  "9007199254740993",
+  "9223372036854775807",
+  "9.223372036854775808e18",
+  "9007199254740992.0",
+  "-0.0",
+  "''",
+]
+
+cmpOps : List String
+cmpOps = ["=", "<", ">=", "<>"]
+
+cmpInLists : List String
+cmpInLists = [
+  "(9, 10)",
+  "('9', '10')",
+  "(9.0, '1e1')",
+  "('abc', 'ABC')",
+  "(NULL, 9)",
+  "(x'39')",
+  "(' 9 ', '9')",
+  "(9223372036854775807, 9.223372036854775808e18)",
+]
+
+cmpRanges : List (String, String)
+cmpRanges = [
+  ("9", "10"),
+  ("'9'", "'10'"),
+  ("' 9 '", "'abc'"),
+  ("9.0", "'1e1'"),
+  ("'a'", "'b'"),
+  ("NULL", "9"),
+]
+
+cmpHaving : List String
+cmpHaving = ["9", "'9'", "9.0", "'abc'", "'ABC'", "'x'"]
+
+negations : List String
+negations = ["", "NOT "]
+
+-- `m` holds a value of every storage class in each column that can; `o` is a
+-- small join partner of the same shape.  `bl` is the only column with blobs.
+cmpSeed : Bool -> String
+cmpSeed withIndexes =
+  "CREATE TABLE m(id INTEGER PRIMARY KEY, ti TEXT, it INTEGER, re REAL, nu NUMERIC, bl BLOB, no, tn TEXT COLLATE NOCASE, tr TEXT COLLATE RTRIM); CREATE TABLE o(ok INTEGER PRIMARY KEY, ti TEXT, it INTEGER, re REAL, nu NUMERIC, bl BLOB, no, tn TEXT COLLATE NOCASE, tr TEXT COLLATE RTRIM); \{indexScript withIndexes}INSERT INTO m VALUES \{valueTuples cmpRows}; INSERT INTO o VALUES \{valueTuples cmpPartnerRows};"
+
+indexScript : Bool -> String
+indexScript True =
+  "CREATE INDEX mti ON m(ti); CREATE INDEX mit ON m(it); CREATE INDEX mtn ON m(tn); "
+indexScript False = ""
+
+valueTuples : List String -> String
+valueTuples rows = join ", " (map (r => "(\{r})") rows)
+
+cmpRows : List String
+cmpRows = [
+  "1,'9',9,9.0,9,x'39',9,'Abc','x '",
+  "2,'10',10,10.5,'10',x'3130','10','abc','x'",
+  "3,'abc',NULL,NULL,'abc',NULL,'abc','ABC','x  '",
+  "4,' 9 ',' 9 ',' 9 ',' 9 ',x'203920',' 9 ','b',' x'",
+  "5,'9.0','9.0','9.0','9.0',x'392e30','9.0','B','y'",
+  "6,'1e1','1e1','1e1','1e1',x'316531','1e1','a','y '",
+  "7,'0x10','0x10','0x10','0x10',x'30783130','0x10','Z','z'",
+  "8,'-0','-0','-0','-0',x'2d30','-0','z','z '",
+  "9,'9007199254740993',9007199254740993,9007199254740993.0,9007199254740993,x'',9007199254740992.0,'é','e'",
+  "10,'9223372036854775807',9223372036854775807,9223372036854775807.0,9223372036854775807,x'00',9223372036854775807,'É',''",
+  "11,'9223372036854775808',9223372036854775808,9223372036854775808,9223372036854775808,x'ff',9223372036854775808,'é',' '",
+  "12,'',-1,-0.0,-5,x'',-1.5,'',''",
+  "13,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL",
+  "14,'9',9.5,9,9.5,'9',9.0,'x','x'",
+  "15,'abc',-9,-9.5,-9,9,-9,'abc ','abc '",
+  "16,'ABC','abc','abc','abc','abc','abc','ABC ','abc'",
+]
+
+cmpPartnerRows : List String
+cmpPartnerRows = [
+  "1,'9','9','9','9','9',9,'abc','x'",
+  "2,'10',10,10.0,10,x'3130','10','ABC','x '",
+  "3,'9.0',9,9,9.0,9,'9.0','Abc','x   '",
+  "4,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL",
+  "5,'abc','abc','abc','abc',x'616263','abc','b','y'",
+]
+
+sel : String -> String
+sel w = "SELECT id FROM m WHERE \{w}"
+
+cmpCases : List Case
+cmpCases =
+  map (mkCase Cmp "cmp") cmpReads
+    ++ map (mkCase Cmp "cmpw") (cmpWritesOn cmpColumns)
+    ++ map (mkCase Cmp "cmp") (cmpWritesOn ["tn", "tr"])
+    ++ map (mkCase Cmp "cmpidx") cmpIndexedReads
+    ++ map (mkCase Cmp "cmpidx") cmpIndexedWrites
+    ++ cmpContract
+    ++ cmpResidual2
+
+-- Each column against each literal kind under each operator, both operand
+-- orders; column against column; the other predicate forms; joins; the sorting
+-- and grouping forms.
+cmpReads : List String
+cmpReads =
+  map
+      ((c, (l, op)) => sel "\{c} \{op} \{l}")
+      (cross cmpColumns (cross cmpLiterals cmpOps))
+    ++ map
+      ((c, (l, op)) => sel "\{l} \{op} \{c}")
+      (cross cmpColumns (cross cmpLiterals cmpOps))
+    ++ map
+      (((a, b), op) => sel "\{a} \{op} \{b}")
+      (cross (distinctPairs ("id" :: cmpColumns)) cmpOps)
+    ++ flatMap
+      (c => [
+        sel "\{c} + 0 = 9",
+        sel "(\{c}) = 9",
+        sel "\{c} = 9 + 0",
+        sel "\{c} = ('9')",
+      ])
+      cmpColumns
+    ++ map
+      ((c, (l, neg)) => sel "\{c} \{neg}IN \{l}")
+      (cross cmpColumns (cross cmpInLists negations))
+    ++ map
+      ((c, ((lo, hi), neg)) => sel "\{c} \{neg}BETWEEN \{lo} AND \{hi}")
+      (cross cmpColumns (cross cmpRanges negations))
+    ++ map
+      ((a, (b, neg)) => sel "\{a} \{neg}IN (SELECT \{b} FROM m)")
+      (cross cmpColumns (cross cmpColumns negations))
+    ++ map
+      ((a, b) => "SELECT m.id, o.ok FROM m JOIN o ON m.\{a} = o.\{b}")
+      (cross cmpColumns cmpColumns)
+    ++ map
+      ((a, b) => "SELECT m.id, o.ok FROM m JOIN o ON o.\{b} = m.\{a}")
+      (cross cmpColumns cmpColumns)
+    ++ map
+      ((a, b) => "SELECT m.id, o.ok FROM m LEFT JOIN o ON m.\{a} = o.\{b}")
+      (cross cmpColumns cmpColumns)
+    ++ map
+      ((c, l) => "SELECT count(*) FROM m GROUP BY \{c} HAVING \{c} = \{l}")
+      (cross cmpColumns cmpHaving)
+    ++ map
+      ((c, l) =>
+        "SELECT \{c}, count(*) FROM m GROUP BY \{c} HAVING \{c} = \{l}")
+      (cross cmpPrintable cmpHaving)
+    ++ flatMap
+      (c => [
+        "SELECT id FROM m ORDER BY \{c}, id",
+        "SELECT id FROM m ORDER BY \{c} DESC, id",
+        "SELECT count(*) FROM m GROUP BY \{c}",
+      ])
+      cmpColumns
+    ++ flatMap
+      (c => [
+        "SELECT \{c}, count(*) FROM m GROUP BY \{c}",
+        "SELECT DISTINCT \{c} FROM m ORDER BY \{c}",
+        "SELECT min(\{c}) FROM m",
+        "SELECT max(\{c}) FROM m",
+      ])
+      cmpPrintable
+
+cmpWriteLiterals : List String
+cmpWriteLiterals = [
+  "9",
+  "'9'",
+  "9.0",
+  "'abc'",
+  "'ABC'",
+  "'x'",
+  "' 9 '",
+  "9.223372036854775808e18",
+]
+
+-- The `WHERE` of a write over the given columns.
+cmpWritesOn : List String -> List String
+cmpWritesOn cols =
+  map
+      ((c, (l, op)) => "DELETE FROM m WHERE \{c} \{op} \{l}")
+      (cross cols (cross cmpWriteLiterals ["=", "<"]))
+    ++ map
+      ((c, (l, op)) => "UPDATE m SET no = 'upd' WHERE \{c} \{op} \{l}")
+      (cross cols (cross cmpWriteLiterals ["=", "<"]))
+
+-- The seek-relevant columns on the database with plain indexes on `ti`, `it`
+-- and `tn`, and the rowid alias.
+cmpIndexedColumns : List String
+cmpIndexedColumns = ["id", "ti", "it", "tn"]
+
+cmpIndexedReads : List String
+cmpIndexedReads =
+  map
+      ((c, (l, op)) => sel "\{c} \{op} \{l}")
+      (cross cmpIndexedColumns (cross cmpLiterals ["=", "<", ">="]))
+    ++ map ((c, l) => sel "\{c} IN \{l}") (cross cmpIndexedColumns cmpInLists)
+
+cmpIndexedWrites : List String
+cmpIndexedWrites =
+  map
+      ((c, l) => "DELETE FROM m WHERE \{c} = \{l}")
+      (cross cmpIndexedColumns cmpHaving)
+    ++ map
+      ((c, l) => "UPDATE m SET no = 'upd' WHERE \{c} = \{l}")
+      (cross cmpIndexedColumns cmpHaving)
+
+-- The statements the measurements of the sprint's contract name, as written.
+cmpContract : List Case
+cmpContract =
+  map (mkCase Cmp "f3") (map f3Name f3Wheres ++ f3Extra)
+    ++ [
+      mkCase Cmp "f3del" "DELETE FROM t WHERE id = 9",
+      mkCase Cmp "f3join" "SELECT v, w FROM a JOIN b ON a.k = b.k",
+      mkCase Cmp "f3join" "SELECT v, w FROM a JOIN b ON b.k = a.k",
+    ]
+    ++ map (mkCase Cmp "f3idx") [
+      "SELECT id FROM t WHERE s = 9",
+      "SELECT id FROM t WHERE n = '9'",
+      "SELECT id FROM t WHERE n = 9.0",
+      "SELECT id FROM t WHERE id = '1'",
+    ]
+    ++ map (mkCase Cmp "coll") collStatements
+    ++ map (mkCase Cmp "collidx") collStatements
+    ++ map (mkCase Cmp "aff") affStatements
+
+f3Name : String -> String
+f3Name w = "SELECT name FROM t WHERE \{w}"
+
+f3Wheres : List String
+f3Wheres = [
+  "id = 9",
+  "9 = id",
+  "id < 10",
+  "id > 9",
+  "id IN (9, 10)",
+  "id BETWEEN 9 AND 10",
+  "n = '9'",
+  "r = '9'",
+  "nu = '10'",
+  "x = '9'",
+  "x = 9",
+  "x = 10",
+  "b = '10'",
+  "n = id",
+  "id = n",
+  "x <> 'zzz'",
+  "n < 'a'",
+  "1 <> '1'",
+  "1 < 'a'",
+  "(id) = 9",
+  "id + 0 = 9",
+  "id = 9 + 0",
+  "id IN (SELECT n FROM t)",
+  "n IN (SELECT id FROM t)",
+]
+
+f3Extra : List String
+f3Extra = [
+  "SELECT name FROM t ORDER BY x",
+  "SELECT name FROM t ORDER BY nu",
+  "SELECT x FROM t ORDER BY x DESC",
+  "SELECT DISTINCT x FROM t",
+  "SELECT DISTINCT x FROM t ORDER BY x",
+  "SELECT DISTINCT x FROM t ORDER BY 1",
+  "SELECT x FROM t GROUP BY x",
+  "SELECT min(x), max(x) FROM t",
+  "SELECT min(nu), max(nu) FROM t",
+]
+
+collStatements : List String
+collStatements = [
+  "SELECT id FROM t WHERE name = 'ADA'",
+  "SELECT id FROM t WHERE name = 'ada'",
+  "SELECT id FROM t WHERE r = 'x'",
+  "SELECT name FROM t ORDER BY name",
+  "SELECT id FROM t WHERE name = 'ADA' COLLATE BINARY",
+]
+
+affStatements : List String
+affStatements = [
+  "SELECT a FROM t WHERE a = b",
+  "SELECT a FROM t WHERE b = a",
+  "SELECT a FROM t WHERE a = d",
+  "SELECT a FROM t WHERE a = 1",
+  "SELECT a FROM t WHERE b = '1'",
+  "SELECT a FROM t WHERE d = '1'",
+  "SELECT a FROM t WHERE c = '1'",
+  "SELECT a FROM t WHERE b = c",
+  "SELECT a FROM t WHERE c = b",
+  "SELECT a FROM t WHERE d = c",
+  "SELECT a FROM t WHERE a + 0 = b",
+  "SELECT a FROM t WHERE (a) = 1",
+  "SELECT a FROM t WHERE +a = 1",
+  "SELECT a FROM t WHERE a IN (1)",
+  "SELECT a FROM t WHERE 1 IN (a)",
+  "SELECT a FROM t WHERE b IN ('1')",
+  "SELECT a FROM t WHERE a IN (SELECT c FROM t)",
+  "SELECT a FROM t WHERE c IN (SELECT a FROM t)",
+  "SELECT a FROM t WHERE a + 0 IN (SELECT a FROM t)",
+  "SELECT a FROM t GROUP BY a HAVING a = 1",
+  "SELECT a FROM u WHERE a = 'X'",
+  "SELECT a FROM u WHERE 'X' = a",
+  "SELECT a FROM u WHERE b = a",
+  "SELECT a FROM u WHERE a = b",
+  "SELECT a FROM u ORDER BY a",
+  "SELECT DISTINCT a FROM u ORDER BY a",
+  "SELECT count(*) FROM u GROUP BY a",
+  "SELECT a FROM u WHERE a IN ('X', 'y')",
+  "SELECT min(a), max(a) FROM u",
+]
+
+-- Sprint-1 residual 2: REAL to INTEGER within int64, and a negated hexadecimal
+-- default at the int64 edge.
+cmpResidual2 : List Case
+cmpResidual2 =
+  map
+      (v => mkCase Cmp "r2" "INSERT INTO t VALUES (1, \{v})")
+      [
+        "1e16", "1e17", "1e18", "5e17", "9.2e18", "'1e16'", "-1e16",
+        "9007199254740993.0"
+      ]
+    ++ [mkCase Cmp "r2def" "SELECT * FROM t"]
+
+-- # Rid
+
+ridSpellings : List String
+ridSpellings =
+  ["rowid", "_rowid_", "oid", "ROWID", "RowId", "_ROWID_", "OID", "Oid"]
+
+ridCanonical : List String
+ridCanonical = ["rowid", "_rowid_", "oid"]
+
+-- Statements over the table `t` whose text column is `c` and whose join partner
+-- is `u(k)`.
+ridStatements : String -> List String
+ridStatements c =
+  flatMap
+      (s => [
+        "SELECT \{s}, \{c} FROM t",
+        "SELECT \{c} FROM t WHERE \{s} = 3",
+        "SELECT \{c} FROM t ORDER BY \{s} DESC",
+        "SELECT max(\{s}), min(\{s}), count(\{s}) FROM t",
+        "SELECT t.\{s} FROM t",
+        "SELECT x.\{s}, x.\{c} FROM t AS x",
+        "SELECT \{c} FROM t WHERE \{s} > 3 AND \{s} <= 7",
+        "SELECT count(*) FROM t GROUP BY \{s}",
+      ])
+      ridSpellings
+    ++ flatMap
+      (s => [
+        "DELETE FROM t WHERE \{s} = 3",
+        "DELETE FROM t WHERE \{s} > 3",
+        "UPDATE t SET \{c} = \{s}",
+        "UPDATE t SET \{c} = 'z' WHERE \{s} = 7",
+        "UPDATE t SET \{c} = \{s} + 1 WHERE \{s} < 9",
+        "SELECT t.\{c}, u.k FROM t JOIN u ON t.\{s} = u.k",
+        "SELECT t.\{c}, u.k FROM t LEFT JOIN u ON t.\{s} = u.k ORDER BY t.\{s}",
+        "SELECT u.k, t.\{s} FROM u LEFT JOIN t ON u.k = t.\{s} ORDER BY u.k",
+        "SELECT u.k, t.\{c} FROM u LEFT JOIN t ON t.\{s} = u.k ORDER BY u.k",
+        "SELECT \{c} FROM t WHERE \{s} IN (3, 7)",
+        "SELECT \{c} FROM t WHERE \{s} IN (SELECT k FROM u)",
+        "SELECT \{c} FROM t WHERE \{s} = '3'",
+        "SELECT \{c} FROM t WHERE \{s} = 3.0",
+        "SELECT \{c} FROM t WHERE 3 = \{s}",
+      ])
+      ridCanonical
+    ++ [
+      "SELECT * FROM t",
+      "SELECT * FROM t WHERE rowid = 3",
+      "SELECT rowid, * FROM t",
+      "SELECT * FROM t JOIN u ON t.rowid = u.k",
+      "SELECT * FROM u LEFT JOIN t ON u.k = t.rowid ORDER BY u.k",
+    ]
+
+ridCases : List Case
+ridCases =
+  flatMap
+      (n => map (mkCase Rid (shapeSeedName n)) (ridStatements "name"))
+      ridShapeNumbers
+    ++ flatMap
+      (s => map (mkCase Rid s) (ridStatements "a"))
+      ["ridgap", "ridcol", "ridoid"]
+
+-- # Name
+
+-- Names that are not plain identifiers.  None holds a `]`, so the bracketed form
+-- applies to each.
+oddNames : List String
+oddNames = [
+  "select",
+  "a b",
+  "a.b",
+  "d\"q",
+  "",
+  "été",
+  "$x",
+  "x$y",
+  "名前",
+  "0",
+  "end",
+]
+
+doubled : String -> String -> String
+doubled q n = replaceAll q "\{q}\{q}" n
+
+-- A name double-quoted.
+dquote : String -> String
+dquote n = "\"" ++ doubled "\"" n ++ "\""
+
+-- A name spelled each way a statement may quote it.
+spellings : String -> List String
+spellings n = [
+  dquote n,
+  "[\{n}]",
+  "`" ++ doubled "`" n ++ "`",
+  "'" ++ doubled "'" n ++ "'",
+]
+
+-- Tables named by an odd name, each `(k INT, v TEXT)` with two rows, a table
+-- `c` with one column per odd name, and a partner `u2`.
+namesSeed : String
+namesSeed =
+  "\{join " " (map oddTableScript oddNames)} CREATE TABLE c(\{oddColumnList}); INSERT INTO c VALUES \{oddRows}; CREATE TABLE u2(k INT); INSERT INTO u2 VALUES (1),(2);"
+
+oddTableScript : String -> String
+oddTableScript n =
+  "CREATE TABLE \{dquote n}(k INT, v TEXT); INSERT INTO \{dquote n} VALUES (1,'x'),(2,'y');"
+
+oddColumnList : String
+oddColumnList = join ", " (map (n => "\{dquote n} INT") oddNames)
+
+oddRows : String
+oddRows =
+  valueTuples
+    (map (i => join "," (replicate (length oddNames) (intToString i))) [1, 2])
+
+nameTableStatements : String -> List String
+nameTableStatements q = [
+  "INSERT INTO \{q} VALUES (3, 'z')",
+  "INSERT INTO \{q}(k, v) VALUES (3, 'z')",
+  "INSERT INTO \{q}(v) VALUES ('z')",
+  "UPDATE \{q} SET v = 'q' WHERE k = 1",
+  "DELETE FROM \{q} WHERE k = 1",
+  "SELECT k, v FROM \{q}",
+  "SELECT \{q}.k FROM \{q}",
+  "SELECT x.k FROM \{q} AS x",
+  "SELECT \{q}.k, u2.k FROM \{q} JOIN u2 ON \{q}.k = u2.k",
+  "SELECT * FROM \{q} ORDER BY k",
+  "SELECT count(*) FROM \{q}",
+]
+
+nameColumnStatements : String -> List String
+nameColumnStatements q = [
+  "SELECT \{q} FROM c",
+  "SELECT c.\{q} FROM c",
+  "SELECT x.\{q} FROM c AS x",
+  "SELECT * FROM c WHERE \{q} = 1",
+  "SELECT * FROM c ORDER BY \{q}",
+  "SELECT count(*) FROM c GROUP BY \{q}",
+  "INSERT INTO c(\{q}) VALUES (99)",
+  "UPDATE c SET \{q} = 99",
+  "UPDATE c SET \{q} = 99 WHERE \{q} = 1",
+  "DELETE FROM c WHERE \{q} = 1",
+  "SELECT 1 AS \{q} FROM c",
+  "SELECT 1 FROM c AS \{q}",
+  "SELECT 1 FROM c \{q}",
+]
+
+nameCases : List Case
+nameCases =
+  map
+    (mkCase Name "names")
+    (flatMap nameTableStatements (flatMap spellings oddNames)
+      ++ flatMap nameColumnStatements (flatMap spellings oddNames))
+
+-- # Kw
+
+-- The identifier positions of SQLite's keyword measurement, as complete
+-- statements (`@` is the word).  A table position runs on `kwtabs`, one table
+-- per keyword; a column position on `kwcols`, whose table `t` has one column
+-- per keyword; a position that creates a table runs on `empty`.
+export
+kwPositions : List (String, String, String)
+kwPositions = [
+  ("create_col", "empty", "CREATE TABLE t(x INT, @ INT)"),
+  ("create_tbl", "empty", "CREATE TABLE @(x INT)"),
+  ("select_term", "kwcols", "SELECT @ FROM t"),
+  ("where_term", "kwcols", "SELECT x FROM t WHERE @ = 1"),
+  ("where_rhs", "kwcols", "SELECT x FROM t WHERE x = @"),
+  ("qual_col", "kwcols", "SELECT t.@ FROM t"),
+  ("qual_tbl", "kwcols", "SELECT @.x FROM t AS \"@\""),
+  ("from_tbl", "kwtabs", "SELECT x FROM @"),
+  ("insert_tbl", "kwtabs", "INSERT INTO @ VALUES(1)"),
+  ("insert_col", "kwcols", "INSERT INTO t(@) VALUES(1)"),
+  ("update_set", "kwcols", "UPDATE t SET @ = 1"),
+  ("update_tbl", "kwtabs", "UPDATE @ SET x = 1"),
+  ("delete_tbl", "kwtabs", "DELETE FROM @"),
+  ("order_term", "kwcols", "SELECT x FROM t ORDER BY @"),
+  ("group_term", "kwcols", "SELECT x FROM t GROUP BY @"),
+  ("sel_alias", "kwcols", "SELECT x @ FROM t"),
+  ("sel_as", "kwcols", "SELECT x AS @ FROM t"),
+  ("tbl_alias", "kwcols", "SELECT x FROM t @"),
+  ("tbl_as", "kwcols", "SELECT x FROM t AS @"),
+  ("join_on", "kwcols", "SELECT x FROM t JOIN u ON @ = y"),
+]
+
+kwQuoted : String -> String
+kwQuoted w = "\"\{w}\""
+
+kwColsSeed : String
+kwColsSeed =
+  "CREATE TABLE t(x, "
+    ++ join ", " (map kwQuoted keywordNames)
+    ++ "); INSERT INTO t(x) VALUES (1); CREATE TABLE u(y); INSERT INTO u VALUES (1);"
+
+kwTabsSeed : String
+kwTabsSeed =
+  join
+    " "
+    (map
+      (w =>
+        "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
+      keywordNames)
+
+kwCases : List Case
+kwCases =
+  flatMap
+    ((_, seed, tmpl) =>
+      map (w => mkCase Kw seed (replaceAll "@" w tmpl)) keywordNames)
+    kwPositions
+
+-- # Ref
+
+refTerms : List String
+refTerms = ["0", "1", "2", "3", "4", "-1", "-2"]
+
+refCases : List Case
+refCases =
+  map
+    (mkCase ResultRef "f3")
+    (flatMap
+        (k => [
+          "SELECT name FROM t ORDER BY \{k}",
+          "SELECT name, id FROM t ORDER BY \{k}",
+          "SELECT id, name FROM t ORDER BY \{k} DESC",
+          "SELECT name, n FROM t ORDER BY \{k}, 1",
+          "SELECT n, count(*) FROM t GROUP BY \{k}",
+          "SELECT name FROM t GROUP BY \{k}",
+          "SELECT id, name FROM t GROUP BY \{k} ORDER BY 1",
+          "SELECT name AS z FROM t ORDER BY \{k}",
+        ])
+        refTerms
+      ++ [
+        "SELECT name AS z FROM t ORDER BY z",
+        "SELECT name AS z, id FROM t ORDER BY z DESC",
+        "SELECT name AS z, id AS w FROM t ORDER BY w, z",
+        "SELECT name AS z FROM t GROUP BY z",
+        "SELECT n AS z, count(*) FROM t GROUP BY z",
+        "SELECT n AS z, count(*) AS c FROM t GROUP BY z ORDER BY c, z",
+        "SELECT id AS name FROM t ORDER BY name",
+        "SELECT id AS id FROM t ORDER BY id",
+        "SELECT name, id FROM t ORDER BY 2 DESC",
+        "SELECT name, id FROM t ORDER BY 1 DESC, 2",
+        "SELECT name, id FROM t ORDER BY name, 2",
+        "SELECT name FROM t ORDER BY 1 + 0",
+        "SELECT name FROM t ORDER BY zzz",
+      ])
