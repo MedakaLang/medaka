@@ -1,0 +1,52 @@
+{- | Little-endian `U32` words to and from bytes, for secret data.
+
+   `loadLE bytes offset` is the word whose four bytes start at `offset`, least
+   significant first. `storeLE words` is the words written one after another,
+   four bytes each, least significant first. The offset, the number of words
+   and the length of `bytes` are public; the bytes and the words are secret.
+
+   The stdlib's `U32.toBytesLE` is not used for the store direction: it builds
+   its bytes through `Bytes.fromArray`, which range-checks every byte with a
+   branch, and the audit of `lib.chacha20` reported that branch on a tainted
+   word (the harness finding: "Conditional jump or move depends on
+   uninitialised value(s) in audited u32.toBytesLE"). `storeLE` masks every
+   byte with `U32.bitAnd` and a literal, so each element is in `0` to `255` by
+   construction and `fromArrayAssumeByteDomain` is exact for it. The load
+   direction does not use `U32.fromBytesLE` either: its `U16.fromTwo` and
+   `U32.fromHalves` match on `Option` values built from the secret bytes, and
+   the audit reported both as conditional jumps. `loadLE` is `U32.fromU8`,
+   `U32.shiftLeft` by literals and `U32.bitOr`, with the index checked
+   against the public length only.
+
+   # Constant time
+
+   Nothing here branches on a byte or a word. `xcrypto/test/constant_time_test.mdk`
+   runs the audit over `xcrypto/test/ct/words_probe.mdk`, which loads tainted
+   bytes into words, adds to them and stores them back. -}
+import bytes.{Bytes}
+import bytes as B
+import u32 as U32
+
+-- The byte `k` (0 for least significant) of `w`, masked into 0 to 255.
+byteOf : U32 -> Int -> Int
+byteOf w k = U32.toInt (U32.bitAnd (U32.shiftRight w (8 * k)) 255)
+
+{- | The word at bytes `offset` to `offset + 3` of `bytes`, least significant
+   byte first; the index panics outside the length, as `bytes[i]` does. -}
+@noinline
+export
+loadLE : Bytes -> Int -> U32
+loadLE bytes offset =
+  let byte k = U32.fromU8 bytes[offset + k]
+  U32.bitOr
+    (U32.bitOr (byte 0) (U32.shiftLeft (byte 1) 8))
+    (U32.bitOr (U32.shiftLeft (byte 2) 16) (U32.shiftLeft (byte 3) 24))
+
+{- | The words as `4 * length words` bytes, each word least significant byte
+   first. -}
+@noinline
+export
+storeLE : List U32 -> Bytes
+storeLE words =
+  B.fromArrayAssumeByteDomain
+    (arrayFromList (flatMap (w => map (byteOf w) [0, 1, 2, 3]) words))

@@ -1841,7 +1841,7 @@ test "pin: no stdlib data, newtype or type declaration writes a host label in a 
 -- what the real-tree arm judges. A slice that adds a module to `lib/` adds
 -- its row here, and the arm is red until it does.
 expectedLib : List String
-expectedLib = ["lib/hkdf.mdk"]
+expectedLib = ["lib/chacha20.mdk", "lib/hkdf.mdk", "lib/words.mdk"]
 
 -- | The `.mdk` files under `xcrypto/lib`, relative to `xcrypto/`, sorted.
 libModules : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List String)

@@ -1,0 +1,72 @@
+{- | The constant-time probe for `lib.chacha20`, run by `xcrypto/test/constant_time_test.mdk`
+   under `testkit.ct_audit`.
+
+   The key and every message are public patterns computed here and tainted
+   byte by byte with `ctTaint`; the nonce and the counters are public. It
+   runs the keystream block 0 from the tainted key, and `encrypt` from
+   counter 1 over tainted messages of 0, 1, 63, 64, 65 and 130 bytes (the
+   public length classes the module's block loop and byte index branch on:
+   empty, inside a block, one byte short of it, exactly one block, one byte
+   past it, and two blocks and a part). For each non-empty output it prints
+   `taint <label> <vbits>` for the first and the last byte, then
+   `out <label> <hex>` of a declassified copy; the empty output has no byte
+   to carry taint, so it prints its `out` line alone. At the end it prints
+   `gc <n>`. The test computes the same outputs in its own process and
+   compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (i * 29 + seed * 53 + 7) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes n seed =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes n seed` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes n seed =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes n seed)
+
+declassifyByte : U8 -> <FFI "c"> U8
+declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
+
+declassify : Bytes -> <FFI "c"> Bytes
+declassify out = B.map declassifyByte out
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
+-- its tag is public.
+unwrap : Result String a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "chacha20_probe: \{e}"
+
+-- | The taint of the first and last byte of a non-empty `out`, then its hex.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label out =
+  if B.length out > 0 then
+    println "taint \{label}.first \{ctVbits (U8.toInt out[0])}"
+    println "taint \{label}.last \{ctVbits (U8.toInt out[B.length out - 1])}"
+  println "out \{label} \{encode (declassify out)}"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let key = unwrap (keyFromBytes (secretBytes 32 1))
+  let nonce = unwrap (nonceFromBytes (publicBytes 12 2))
+  report "block0" (block key nonce 0)
+  report "msg0" (unwrap (encrypt key nonce 1 (secretBytes 0 3)))
+  report "msg1" (unwrap (encrypt key nonce 1 (secretBytes 1 4)))
+  report "msg63" (unwrap (encrypt key nonce 1 (secretBytes 63 5)))
+  report "msg64" (unwrap (encrypt key nonce 1 (secretBytes 64 6)))
+  report "msg65" (unwrap (encrypt key nonce 1 (secretBytes 65 7)))
+  report "msg130" (unwrap (encrypt key nonce 1 (secretBytes 130 8)))
+  println "gc \{ctGcCount 0 - gc0}"

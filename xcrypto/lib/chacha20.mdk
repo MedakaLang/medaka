@@ -1,0 +1,200 @@
+{- | ChaCha20 (RFC 8439 § 2.3 and § 2.4) on `U32` words.
+
+   `block key nonce counter` is the 64-byte keystream block for a 32-bit
+   block counter; the Poly1305 one-time key is the first 32 bytes of block 0.
+   `encrypt key nonce counter message` xors `message` with the keystream
+   that starts at block `counter`, and is its own inverse, so it decrypts
+   as well; the AEAD of RFC 8439 § 2.8 starts at counter 1. It is an `Err`
+   when the message needs more blocks than remain before the counter
+   passes 2^32 - 1. `keyFromBytes` and `nonceFromBytes` accept exactly 32
+   and 12 bytes and are the only constructors; `Key` and `Nonce` have no
+   `impl`, so `==`, `debug` and string interpolation of one do not type
+   check. The keystream and the ciphertext are plain `Bytes`: this module
+   does not keep them from being compared, shown or hashed by the caller.
+
+   The state is four columns of four words, `Quad`s, `c0` to `c3`: column
+   `j` holds the state words `j`, `4 + j`, `8 + j` and `12 + j` of RFC 8439
+   § 2.3, in the fields `a`, `b`, `c` and `d`. A column round is the quarter
+   round on each column, and a diagonal round is the quarter round on the
+   four diagonals `(c0.a, c1.b, c2.c, c3.d)`, `(c1.a, c2.b, c3.c, c0.d)`,
+   `(c2.a, c3.b, c0.c, c1.d)` and `(c3.a, c0.b, c1.c, c2.d)`.
+
+   # Constant time
+
+   The key and the message are secret. The nonce, the counter and the
+   lengths of all three are public. All of the arithmetic on a word is `U32`
+   `+`, `bitXor` and `rotateLeft`, with literal rotation amounts, so the
+   keystream is straight-line code for every key. Words are read from and
+   written to bytes by `lib.words`, which masks every byte (the stdlib's
+   `U32.toBytesLE` range-checks them with a branch). The only branches are on
+   public values: the key and nonce lengths, the byte index when a word is
+   read or a byte written, and the loop over the message's blocks, whose
+   count is `(length + 63) / 64`, a division by a literal of a public
+   length. Nothing indexes, sizes or divides by a secret. Each secret-bearing
+   entry carries `@noinline`, so an audit finds its frame.
+   `xcrypto/test/constant_time_test.mdk` runs the audit over
+   `xcrypto/test/ct/chacha20_probe.mdk`, which taints the key and the
+   message and calls `keyFromBytes`, `nonceFromBytes`, `block` and `encrypt`. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.words.{loadLE, storeLE}
+import u32 as U32
+import u8 as U8
+
+{- | The secret key: 32 bytes. -}
+export data Key = Key Bytes
+
+{- | The nonce: 12 bytes. -}
+export data Nonce = Nonce Bytes
+
+-- A column of the state, or a quarter round's four words.
+data Quad = Quad { a : U32, b : U32, c : U32, d : U32 }
+
+-- The state: its four columns.
+data State = State { c0 : Quad, c1 : Quad, c2 : Quad, c3 : Quad }
+
+keyLength : Int
+keyLength = 32
+
+nonceLength : Int
+nonceLength = 12
+
+blockLength : Int
+blockLength = 64
+
+{- | A `Key` from exactly 32 bytes, an `Err` for any other length. -}
+@noinline
+export
+keyFromBytes : Bytes -> Result String Key
+keyFromBytes secret =
+  if B.length secret == keyLength then
+    Ok (Key secret)
+  else
+    Err "chacha20: a key holds 32 bytes, not \{B.length secret}"
+
+{- | A `Nonce` from exactly 12 bytes, an `Err` for any other length. -}
+@noinline
+export
+nonceFromBytes : Bytes -> Result String Nonce
+nonceFromBytes bytes =
+  if B.length bytes == nonceLength then
+    Ok (Nonce bytes)
+  else
+    Err "chacha20: a nonce holds 12 bytes, not \{B.length bytes}"
+
+-- The little-endian word at byte `4 * i` of `bytes`.
+wordAt : Bytes -> Int -> U32
+wordAt bytes i = loadLE bytes (4 * i)
+
+-- One quarter round (RFC 8439 § 2.1).
+quarter : Quad -> Quad
+quarter q =
+  let a1 = q.a + q.b
+  let d1 = U32.rotateLeft (U32.bitXor q.d a1) 16
+  let c1 = q.c + d1
+  let b1 = U32.rotateLeft (U32.bitXor q.b c1) 12
+  let a2 = a1 + b1
+  let d2 = U32.rotateLeft (U32.bitXor d1 a2) 8
+  let c2 = c1 + d2
+  let b2 = U32.rotateLeft (U32.bitXor b1 c2) 7
+  Quad { a = a2, b = b2, c = c2, d = d2 }
+
+-- A column round then a diagonal round (RFC 8439 § 2.3).
+doubleRound : State -> State
+doubleRound s =
+  let k0 = quarter s.c0
+  let k1 = quarter s.c1
+  let k2 = quarter s.c2
+  let k3 = quarter s.c3
+  let g0 = quarter Quad { a = k0.a, b = k1.b, c = k2.c, d = k3.d }
+  let g1 = quarter Quad { a = k1.a, b = k2.b, c = k3.c, d = k0.d }
+  let g2 = quarter Quad { a = k2.a, b = k3.b, c = k0.c, d = k1.d }
+  let g3 = quarter Quad { a = k3.a, b = k0.b, c = k1.c, d = k2.d }
+  State {
+    c0 = Quad { a = g0.a, b = g3.b, c = g2.c, d = g1.d },
+    c1 = Quad { a = g1.a, b = g0.b, c = g3.c, d = g2.d },
+    c2 = Quad { a = g2.a, b = g1.b, c = g0.c, d = g3.d },
+    c3 = Quad { a = g3.a, b = g2.b, c = g1.c, d = g0.d },
+  }
+
+-- Ten double rounds: the 20 rounds of ChaCha20.
+twentyRounds : State -> State
+twentyRounds s0 = go 10 s0
+  where
+    go n s = if n == 0 then s else go (n - 1) (doubleRound s)
+
+-- The words that add into the state on input: constants, key, counter, nonce.
+initial : Key -> Nonce -> U32 -> State
+initial (Key key) (Nonce nonce) counter = State {
+  c0 = Quad { a = 0x61707865, b = wordAt key 0, c = wordAt key 4, d = counter },
+  c1 = Quad {
+    a = 0x3320646e,
+    b = wordAt key 1,
+    c = wordAt key 5,
+    d = wordAt nonce 0,
+  },
+  c2 = Quad {
+    a = 0x79622d32,
+    b = wordAt key 2,
+    c = wordAt key 6,
+    d = wordAt nonce 1,
+  },
+  c3 = Quad {
+    a = 0x6b206574,
+    b = wordAt key 3,
+    c = wordAt key 7,
+    d = wordAt nonce 2,
+  },
+}
+
+addQuad : Quad -> Quad -> Quad
+addQuad p q =
+  Quad { a = p.a + q.a, b = p.b + q.b, c = p.c + q.c, d = p.d + q.d }
+
+addState : State -> State -> State
+addState s t = State {
+  c0 = addQuad s.c0 t.c0,
+  c1 = addQuad s.c1 t.c1,
+  c2 = addQuad s.c2 t.c2,
+  c3 = addQuad s.c3 t.c3,
+}
+
+-- The 16 state words in RFC 8439 order, row by row, each little-endian.
+serialize : State -> Bytes
+serialize s =
+  let row pick = map pick [s.c0, s.c1, s.c2, s.c3]
+  storeLE (row (q => q.a) ++ row (q => q.b) ++ row (q => q.c) ++ row (q => q.d))
+
+{- | The 64-byte keystream block for `counter` (RFC 8439 § 2.3). -}
+@noinline
+export
+block : Key -> Nonce -> U32 -> Bytes
+block key nonce counter =
+  let start = initial key nonce counter
+  serialize (addState (twentyRounds start) start)
+
+-- `message` xor the first bytes of `stream`, which is at least as long.
+xorPrefix : Bytes -> Bytes -> Bytes
+xorPrefix message stream =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length message) (i =>
+      U8.toInt (U8.bitXor message[i] stream[i])))
+
+{- | `message` xored with the keystream from block `counter` on (RFC 8439
+   § 2.4); an `Err` when the message needs a block numbered past 2^32 - 1. -}
+@noinline
+export
+encrypt : Key -> Nonce -> U32 -> Bytes -> Result String Bytes
+encrypt key nonce counter message =
+  let count = (B.length message + blockLength - 1) / blockLength
+  if U32.toInt counter + count > 4294967296 then
+    Err "chacha20: the message needs blocks past the 32-bit counter"
+  else
+    Ok
+      (B.concat
+        (map
+          (j =>
+            xorPrefix
+              (B.take blockLength (B.drop (j * blockLength) message))
+              (block key nonce (counter + U32.truncate j)))
+          [0..=count - 1]))

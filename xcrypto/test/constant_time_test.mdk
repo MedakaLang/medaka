@@ -19,13 +19,18 @@
    The primitive rows follow the controls: `lib.hkdf` over
    `xcrypto/test/ct/hkdf_probe.mdk`, whose salts, input keying material and
    PRK are tainted, at `O0` and `O2`, audited as `lib.hkdf`, `crypto.hmac`
-   and `crypto.sha256`.
+   and `crypto.sha256`. `lib.words` follows over `xcrypto/test/ct/words_probe.mdk`
+   (tainted bytes loaded into words and stored back), then `lib.chacha20` over
+   `xcrypto/test/ct/chacha20_probe.mdk` (a tainted key and tainted messages of
+   0, 1, 63, 64, 65 and 130 bytes), each at `O0` and `O2`.
 
    Runs natively: the controls spawn `medaka`, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
 import bytes as B
 import hex.{encode}
+import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.hkdf.{Prk, expand, extract, prkFromBytes}
+import lib.words.{loadLE, storeLE}
 import string.{lines, startsWith, unlines}
 import test.{
   Expectation(..),
@@ -388,4 +393,112 @@ test "HKDF: extract and expand over tainted salt, IKM and PRK are clean at O0 an
       expectEqual hkdfOut (stdoutLines "out " o2),
       expectEqual (Ok 18) (map length (stdoutLines "taint " o0)),
       expectEqual (Ok 18) (map length (stdoutLines "taint " o2)),
+    ])
+
+-- # Words
+
+-- | The public pattern the words probe taints, written again here.
+wordsInput : B.Bytes
+wordsInput =
+  B.fromArrayAssumeByteDomain (arrayMakeWith 16 (i => (19 + 41 * i) % 256))
+
+{- | The words probe's `out` lines computed in this process: the four words
+   loaded and each increased by one, stored in order, reversed, and one alone. -}
+wordsOut : List String
+wordsOut =
+  let w k = loadLE wordsInput (4 * k) + 1
+  map
+    (row => "out \{fst row} \{encode (storeLE (snd row))}")
+    [
+      ("forward", [w 0, w 1, w 2, w 3]),
+      ("reverse", [w 3, w 2, w 1, w 0]),
+      ("single", [w 2]),
+    ]
+
+wordsProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+wordsProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/words_probe.mdk",
+  audited = ["lib.words", "u32"],
+}
+
+{- | The probe tainted 16 bytes, loaded them as four words and stored them
+   back in three shapes: three outputs, each with a `taint` line for its first
+   and last byte. Both levels are clean, and the declassified outputs equal
+   the library's over the same public input. -}
+test "Words: loadLE and storeLE over tainted bytes are clean at O0 and O2" = withToolchain
+  (tc =>
+    let audit = runAudit tc (wordsProbe ())
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "Words at O0" o0,
+      clean "Words at O2" o2,
+      expectEqual (Ok wordsOut) (stdoutLines "out " o0),
+      expectEqual (Ok wordsOut) (stdoutLines "out " o2),
+      expectEqual (Ok 6) (map length (stdoutLines "taint " o0)),
+      expectEqual (Ok 6) (map length (stdoutLines "taint " o2)),
+    ])
+
+-- # ChaCha20
+
+-- | Byte `i` of the public pattern for `seed` that the ChaCha20 probe
+-- computes, written again here: the probe shares no code with a test.
+chachaPattern : Int -> Int -> Int
+chachaPattern seed i = (7 + 53 * seed + 29 * i) % 256
+
+chachaBytes : Int -> Int -> B.Bytes
+chachaBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (chachaPattern seed))
+
+chachaLine : String -> B.Bytes -> String
+chachaLine label out = "out \{label} \{encode out}"
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified outputs of the tainted run must equal. -}
+chachaOut : Result String (List String)
+chachaOut = do
+  key <- keyFromBytes (chachaBytes 1 32)
+  nonce <- nonceFromBytes (chachaBytes 2 12)
+  messages <- traverse
+    (row =>
+      map
+        (chachaLine (fst row))
+        (encrypt key nonce 1 (chachaBytes (snd (snd row)) (fst (snd row)))))
+    [
+      ("msg0", (0, 3)),
+      ("msg1", (1, 4)),
+      ("msg63", (63, 5)),
+      ("msg64", (64, 6)),
+      ("msg65", (65, 7)),
+      ("msg130", (130, 8)),
+    ]
+  Ok (chachaLine "block0" (block key nonce 0) :: messages)
+
+chachaProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+chachaProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/chacha20_probe.mdk",
+  audited = ["lib.chacha20", "lib.words", "u32"],
+}
+
+{- | The probe tainted the key and the messages of 0, 1, 63, 64, 65 and 130
+   bytes, and ran the keystream block 0 and `encrypt` from counter 1: seven
+   outputs, six with bytes to carry taint, each with a `taint` line for its
+   first and its last byte (the harness fails the audit when one is zero).
+   Both levels are clean, and the declassified outputs equal the library's
+   over the same public inputs. -}
+test "ChaCha20: block and encrypt over a tainted key and tainted messages are clean at O0 and O2" = withToolchain
+  (tc =>
+    let audit = runAudit tc (chachaProbe ())
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "ChaCha20 at O0" o0,
+      clean "ChaCha20 at O2" o2,
+      expectEqual (Ok 7) (map length chachaOut),
+      expectEqual chachaOut (stdoutLines "out " o0),
+      expectEqual chachaOut (stdoutLines "out " o2),
+      expectEqual (Ok 12) (map length (stdoutLines "taint " o0)),
+      expectEqual (Ok 12) (map length (stdoutLines "taint " o2)),
     ])
