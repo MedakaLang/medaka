@@ -862,7 +862,7 @@ substTyRaw subst (TyEffect es tail t) = TyEffect es tail (substTyRaw subst t)
 substTyRaw subst (TyNamed n t dom) = TyNamed n (substTyRaw subst t) dom
 substTyRaw subst (TyQual t qs loc) = TyQual (substTyRaw subst t) qs loc
 substTyRaw subst (TyConstrained cs t) = TyConstrained cs (substTyRaw subst t)
-substTyRaw _ (t@(TyCon {  } | TyRow _ _ _ | TyAuth _ _)) = t
+substTyRaw _ (t@(TyCon {} | TyRow _ _ _ | TyAuth _ _)) = t
 
 export
 planTy : GenPlan -> Ty

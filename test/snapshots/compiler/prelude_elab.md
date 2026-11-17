@@ -434,11 +434,11 @@ relocDecl o (DTest pub name body) = DTest pub name (relocExpr o body)
 relocDecl o (DAttrib attrs d) = DAttrib attrs (relocDecl o d)
 relocDecl _ (d@(DTypeSig _ _ _ _)) = d
 relocDecl _ (d@(DExtern _)) = d
-relocDecl _ (d@(DData {  })) = d
+relocDecl _ (d@(DData {})) = d
 relocDecl _ (d@(DUse _ _ _)) = d
 relocDecl _ (d@(DEffect _ _ _ _ _ _)) = d
-relocDecl _ (d@(DTypeAlias {  })) = d
-relocDecl _ (d@(DNewtype {  })) = d
+relocDecl _ (d@(DTypeAlias {})) = d
+relocDecl _ (d@(DNewtype {})) = d
 
 relocPropParam : (BinderId -> BinderId) -> PropParam -> PropParam
 relocPropParam o (PropParam x l b ty) = PropParam x l (o b) ty

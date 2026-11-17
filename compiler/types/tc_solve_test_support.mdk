@@ -222,8 +222,8 @@ export
 dispositionText : MethodDisposition -> String
 dispositionText d =
   let kind = match d
-    Supplied {  } => "supplied"
-    InheritedDefault {  } => "inherited"
+    Supplied {} => "supplied"
+    InheritedDefault {} => "inherited"
   let key = dispositionKey (dispositionInstance d) (dispositionMethod d)
   "disp \{kind} \{(dispositionIface d).irName} \{key}"
 

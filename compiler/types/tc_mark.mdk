@@ -257,7 +257,7 @@ prePassDeclScoped mctx rw x20 = go x20
     -- in, exactly like the DFunDef arm.
     go (DLetGroup pub binds) =
       DLetGroup pub (map (prePassLetBindScoped mctx rw) binds)
-    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
 prePassLetBindScoped : ModuleCtx -> ArgRw -> LetBind -> LetBind
