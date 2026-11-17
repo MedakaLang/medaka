@@ -3368,7 +3368,7 @@ run_until_exit "$RUN" "$DATALOCK" "$WORK/serve61.out" "$WORK/serve61.err" \
 SERVER_PID="$LOCK_HOLDER_PID"
 [ "$RC" -ne 0 ] \
   || fail 'case 61: a second process over a live data directory was accepted'
-grep -Fq 'is already locked by a running server' "$WORK/serve61.err" \
+grep -Fq 'is already locked by another process' "$WORK/serve61.err" \
   || fail 'case 61: the refusal did not name the lock'
 grep -Fq -e '--force-lock' "$WORK/serve61.err" \
   || fail 'case 61: the refusal did not name the remedy'
@@ -4097,11 +4097,11 @@ ma_pass "first start: the firehose from cursor 0 holds eight events, seq 1..8 co
 MA_DID_R4='did:web:r4.two.test'
 ma_keygen "$MA" "$MA_DID_R4" r4.two.test
 ma_password "$MA" "$MA_DID_R4" "$MA_PW_A"
-ma_refused ma_ref_lock 'is already locked by a running server' "$MA_DID_R4" r4.two.test
+ma_refused ma_ref_lock 'is already locked by another process' "$MA_DID_R4" r4.two.test
 [ ! -e "$MA/data/accounts/$MA_DID_R4" ] || fail 'two accounts: the add under a live lock created the account'
 kill -0 "$SERVER_PID" 2>/dev/null || fail 'two accounts: the refused add stopped the running server'
 rm -rf "$MA/secrets/accounts/$MA_DID_R4"
-ma_pass "refused while the server runs: the data lock names the running server, the server is still up, data/ and secrets/ unchanged"
+ma_pass "refused while the server runs: the data lock names the holder, the server is still up, data/ and secrets/ unchanged"
 
 # Logins, by handle and by DID. Each token must name its own account.
 TOKEN_A=''

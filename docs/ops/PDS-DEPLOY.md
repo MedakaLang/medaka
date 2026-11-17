@@ -534,8 +534,9 @@ else under `data/`, and a second start over a held directory exits nonzero
 naming the lock, having swept nothing, bound nothing, and generated nothing.
 
 ```
-serve: data directory data/ is already locked by a running server
-(data/.lock/gen.4, last heartbeat 0s ago). …
+serve: data directory data/ is already locked by another process
+(data/.lock/gen.4, last heartbeat 0s ago): a running server, or another
+account add or upgrade-layout. …
 ```
 
 `<data>/.lock` is a directory, and it is a container rather than the lock
@@ -1101,7 +1102,7 @@ byte as it was.
 | `refusing to start: <data>/ hosts no account yet; create the first with --init …` | A fresh directory started without `--init`. | Create the account as "Procedure" step 5 says. |
 | `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
 | `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
-| `upgrade-layout: data directory <data>/ is already locked by a running server` | A server holds the lock. | Stop it (`systemctl stop pds`). |
+| `upgrade-layout: data directory <data>/ is already locked by another process` | A server, or another `upgrade-layout` or `account add`, holds the lock. | Stop the server (`systemctl stop pds`), or wait for the other run to finish. |
 | `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the layout-1 server once and stop it, so its recovery settles the entry, then run the verb. |
 | `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
 | `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
@@ -1329,7 +1330,7 @@ shortened to `<did>` and `<path>`.
 
 | `account add` says | What it means | What to do |
 |---|---|---|
-| `data directory data/ is already locked by a running server (…)` | A server holds the lock. | `systemctl stop pds` (step 4). |
+| `data directory data/ is already locked by another process (…): a running server, or another account add or upgrade-layout. …` | A server, or another `account add` or `upgrade-layout`, holds the lock. | `systemctl stop pds` (step 4), or wait for the other run to finish. `--force-lock` only if no live process holds it. |
 | `<did> is already hosted (data/accounts/<did>/ exists) and secrets/accounts/<did>/password is not there to finish an interrupted add; there is nothing to add, and nothing was written` | The account exists and was finished. | Nothing; this is the answer to a second run. |
 | `<did> is already hosted with the handle <stored>, not <handle>, and secrets/accounts/<did>/password is left from an add of it that did not finish. Run again with --handle <stored> to finish it; this verb does not change a hosted account's handle. Nothing was written` | A re-run over an interrupted add gave another `--handle` than the first run. | Run it again with the first run's `--handle`. |
 | `<did> differs only by case from <other>, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written` | A hosted DID spelled with other capitals. | Choose another DID. |
