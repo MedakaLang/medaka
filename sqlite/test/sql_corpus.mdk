@@ -59,15 +59,16 @@ corpus Name = nameCases
 corpus Kw = kwCases
 corpus ResultRef = refCases
 
--- | Every seed the corpus uses, by name.
+-- | Every seed the corpus declares: its name and the `sqlite3` script that
+--   builds it.
 export
-seedNames : List String
-seedNames = map ((n, _) => n) seedTable
+corpusSeeds : List (String, String)
+corpusSeeds = seedTable
 
--- | The `sqlite3` script that builds the named seed; empty for an unknown name.
+-- | The script that builds the named seed; `None` for a name no seed has.
 export
-seedScript : String -> String
-seedScript n = optionOr "" (lookup n seedTable)
+seedScript : String -> Option String
+seedScript n = lookup n seedTable
 
 -- # Seeds
 
@@ -108,7 +109,7 @@ seedTable =
     ++ map (c => (kwTabsSeedName c, kwTabsSeed c)) [0..=kwTabsChunks - 1]
     ++ map ((n, d) => (n, addDefaultSeed d)) addDefaults
     ++ ridJoinSeeds
-    ++ map (n => (shapeSeedName n, shapeSeed n)) ridShapeNumbers
+    ++ flatMap shapeSeedEntry ridShapeNumbers
 
 mixedSeed : String
 mixedSeed =
@@ -146,10 +147,17 @@ ridShapeNumbers = [10, 14, 15, 16, 17, 37, 42]
 shapeSeedName : Int -> String
 shapeSeedName n = "rid\{intToString n}"
 
-shapeSeed : Int -> String
-shapeSeed n = match lookup (n - 1) (indexed censusShapes)
-  Some f => ridSeed (f "t") ["3,'cy'", "5,'bob'", "7,'ada'", "9,'dee'"]
-  None => ""
+-- `None` when the census has no shape of that number.
+shapeSeed : Int -> Option String
+shapeSeed n =
+  map
+    (f => ridSeed (f "t") ["3,'cy'", "5,'bob'", "7,'ada'", "9,'dee'"])
+    (lookup (n - 1) (indexed censusShapes))
+
+shapeSeedEntry : Int -> List (String, String)
+shapeSeedEntry n = match shapeSeed n
+  Some script => [(shapeSeedName n, script)]
+  None => []
 
 -- # Cmp
 

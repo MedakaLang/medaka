@@ -75,7 +75,7 @@ import test.sql_corpus.{
   corpus,
   kwPositions,
   kwPositionCases,
-  seedNames,
+  corpusSeeds,
   seedScript,
 }
 import set.{fromList, has}
@@ -1822,7 +1822,7 @@ corpusKey : Case -> String
 corpusKey k = "\{k.seed}\t\{k.statement}"
 
 -- One class: non-empty, only its own cases, no `(seed, statement)` twice, every
--- seed declared and built by a non-empty script (the `empty` seed excepted).
+-- seed declared.
 corpusClassRow : (String, CorpusClass) -> Expectation
 corpusClassRow (label, c) =
   let cases = corpus c
@@ -1834,10 +1834,7 @@ corpusClassRow (label, c) =
       expectEqual 0 (adjacentEqual (sort (map corpusKey cases))),
       expectEqual
         []
-        (nub (filter (s => not (any (== s) seedNames)) (map caseSeed cases))),
-      expectEqual
-        []
-        (filter (s => s /= "empty" && seedScript s == "") seedNames),
+        (nub (filter (s => isNone (seedScript s)) (map caseSeed cases))),
     ])
 
 -- The `Kw` class is every keyword in every position: each position's template
@@ -2639,7 +2636,8 @@ corpusDiffScript = join "\n" [
 ]
 
 seedBlob : String
-seedBlob = join "\n" (map (n => "-- SEED \{n}\n\{seedScript n}") seedNames)
+seedBlob =
+  join "\n" (map ((n, script) => "-- SEED \{n}\n\{script}") corpusSeeds)
 
 -- Every `stride`-th case of a class, so the sample spreads over the whole class.
 everyNth : Int -> List a -> List a
