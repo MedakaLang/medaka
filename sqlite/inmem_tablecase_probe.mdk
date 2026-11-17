@@ -1,11 +1,9 @@
 -- | In-memory probe for case-insensitive TABLE-name lookup (F4 residual).
 --
--- `findTable`/`findTableGo` in `lib.sqlite` used to compare table names with
--- `==` (case-SENSITIVE), while `columnIndex` right below it already folded
--- ASCII case for column names — a real asymmetry (findings/sql-parser-select.md
--- F4). SQLite folds identifier case for both tables and columns, so
--- `SELECT name FROM USERS`, `FROM Users`, and `FROM users` must all resolve
--- to the same table and return the same rows.
+-- SQLite folds ASCII identifier case for both tables and columns
+-- (findings/sql-parser-select.md F4), so `SELECT name FROM USERS`,
+-- `FROM Users`, and `FROM users` must all resolve to the same table and
+-- return the same rows.
 --
 -- Builds one table in memory and runs the same query varying only the
 -- table-name casing in `FROM`, and separately (as a regression guard) varying
