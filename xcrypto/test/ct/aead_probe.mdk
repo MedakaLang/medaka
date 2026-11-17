@@ -20,6 +20,7 @@ import hex.{encode}
 import lib.chacha20_poly1305.{
   aeadKeyFromBytes, aeadNonceFromBytes, seal, tagCheck
 }
+import lib.refusal.{Refusal}
 import u8 as U8
 
 extern ctTaint : Int -> <FFI "c"> Int
@@ -49,7 +50,7 @@ flipLast bytes =
       if i == last then bitXor (U8.toInt bytes[i]) 1 else U8.toInt bytes[i]))
 
 -- | The value of an `Ok`; an `Err` here would be the probe's own bug.
-unwrap : Result String a -> a
+unwrap : Result Refusal a -> a
 unwrap (Ok v) = v
 unwrap (Err e) = panic "aead_probe: \{e}"
 
@@ -83,16 +84,10 @@ runCase (m, a) =
   reportBit "ok.\{label}" (tagCheck key nonce aad received)
   reportBit "bad.\{label}" (tagCheck key nonce aad (flipLast received))
 
--- | `runCase` for each class in turn.
-runAll : List (Int, Int) -> <IO, FFI "c"> Unit
-runAll [] = ()
-runAll (c :: rest) =
-  runCase c
-  runAll rest
-
 main : <IO, FFI "c*"> Unit
 main =
   let gc0 = ctGcCount 0
-  runAll
+  each
+    runCase
     (flatMap (m => map (a => (m, a)) [0, 1, 16, 17]) [0, 1, 63, 64, 65, 130])
   println "gc \{ctGcCount 0 - gc0}"
