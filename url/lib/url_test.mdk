@@ -20,6 +20,7 @@ import lib.url.{
   scheme,
   toString,
   userinfo,
+  withQuery,
 }
 import list.{range}
 import string.{concat, fromChar, repeat, split, toChars}
@@ -916,3 +917,85 @@ test "the normalize properties see accepted URLs with escapes and dot segments" 
     expectTrue (length ok > 100),
     expectTrue (length moved > 20),
   ]
+
+-- # withQuery
+
+-- The URL `input` with its query replaced, printed, or the error's component
+-- and byte offset in the new query.
+replaced : Option String -> String -> Result (Component, Int) String
+replaced q input = match parse input
+  Err _ => Err (SchemePart, -1)
+  Ok u => match withQuery q u
+    Ok v => Ok (toString v)
+    Err (UrlError c o _) => Err (c, o)
+
+test "withQuery refuses what the query production refuses, at the offset in the new query" = expectEach
+  [
+    (
+      "a space (G1)",
+      expectEqual (Err (QueryPart, 1)) (replaced (Some "a b") "http://h/p"),
+    ),
+    (
+      "a hash (G2)",
+      expectEqual (Err (QueryPart, 0)) (replaced (Some "#") "http://h/p"),
+    ),
+    (
+      "a late hash",
+      expectEqual (Err (QueryPart, 2)) (replaced (Some "ab#c") "http://h/p"),
+    ),
+    (
+      "a bad escape (G3)",
+      expectEqual (Err (QueryPart, 0)) (replaced (Some "%zz") "http://h/p"),
+    ),
+    (
+      "a truncated escape",
+      expectEqual (Err (QueryPart, 1)) (replaced (Some "a%4") "http://h/p"),
+    ),
+    (
+      "a non-ASCII byte",
+      expectEqual (Err (QueryPart, 1)) (replaced (Some "aé") "http://h/p"),
+    ),
+  ]
+
+test "withQuery sets the text as written, removes it, or sets an empty one" = expectEach
+  [
+    (
+      "sets",
+      expectEqual (Ok "http://h/p?a=1") (replaced (Some "a=1") "http://h/p"),
+    ),
+    (
+      "replaces",
+      expectEqual (Ok "http://h/p?b") (replaced (Some "b") "http://h/p?a=1"),
+    ),
+    (
+      "none removes",
+      expectEqual (Ok "http://h/p") (replaced None "http://h/p?a=1"),
+    ),
+    (
+      "none on none",
+      expectEqual (Ok "http://h/p") (replaced None "http://h/p"),
+    ),
+    (
+      "empty is set",
+      expectEqual (Ok "http://h/?") (replaced (Some "") "http://h/"),
+    ),
+    (
+      "pchar, slash and question mark are kept",
+      expectEqual
+        (Ok "http://h/?a:b@c/d?e=%41&f+g")
+        (replaced (Some "a:b@c/d?e=%41&f+g") "http://h/"),
+    ),
+  ]
+
+test "withQuery touches only the query" = expectEach [
+  (
+    "scheme, authority, path, fragment",
+    expectEqual
+      (Ok "https://u:p@example.com:8443/a/b%2Fc?new#frag")
+      (replaced (Some "new") "HTTPS://u:p@Example.com:8443/a/b%2Fc?old=1#frag"),
+  ),
+  (
+    "a non-network URL",
+    expectEqual (Ok "foo:x?q#f") (replaced (Some "q") "foo:x?z#f"),
+  ),
+]
