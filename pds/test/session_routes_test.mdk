@@ -37,7 +37,7 @@ import lib.credential.{
   passwordFromText,
 }
 import lib.handlers.{refreshTokenSeconds, sessionFamilyLifetimeSeconds}
-import lib.server_core.{RequestContext(..), Server, classifyLogin}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   storeCredential,
@@ -45,11 +45,13 @@ import lib.store.{
   storeWithCredential,
 }
 import test.fixture_support.{
+  fixtureClassifyLogin,
+  FixtureServer,
+  fixtureKeyedWith,
   altTestKey,
   contextAt,
   fixtureHandleBytes,
   fixtureServer,
-  fixtureStoreWithSecret,
 }
 import test.request_support.{authOf, loginJson, postJson}
 import test.response_support.{
@@ -71,8 +73,11 @@ accountHostText = "pds.test"
 password : String
 password = "s-sessions-test-password"
 
-server : Server <Mint {"access", "refresh"}, Sign "commit">
-server = fixtureServer accountDidText accountHandleText accountHostText
+server : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+server =
+  fixtureKeyedWith
+    altTestKey
+    (fixtureServer accountDidText accountHandleText accountHostText)
 
 -- A fixed session secret. The seam only ever compares a MAC against it, so a
 -- fixture value is as good as an entropy-drawn one here; the real server
@@ -109,7 +114,7 @@ configuredStore () = match !configuredStoreCell
   Some v => v
   None =>
     let v =
-      let withSecret = fixtureStoreWithSecret altTestKey storeEmpty
+      let withSecret = storeEmpty
       storeWithCredential (credential ()) withSecret
     configuredStoreCell := Some v
     v
@@ -156,7 +161,7 @@ verdictFor salt bytes store = verdictAgainst salt store bytes
 -- | The same store with no credential at all, which is what a server that was
 -- never given a password would hold.
 credentiallessStore : Store
-credentiallessStore = fixtureStoreWithSecret altTestKey storeEmpty
+credentiallessStore = storeEmpty
 
 testInstant : Int
 testInstant = 1700000000
@@ -226,7 +231,7 @@ noUpgradeSalt = empty
 verdictAgainst : Bytes -> Store -> Bytes -> <Kdf> Option LoginVerdict
 verdictAgainst salt store packed = match parseRequestClassified packed
   Err _ => None
-  Ok request => map settled (classifyLogin server salt store request)
+  Ok request => map settled (fixtureClassifyLogin server salt store request)
 
 -- | One request against `store`, carrying a verdict computed elsewhere rather
 -- than against `store` itself.
@@ -421,11 +426,12 @@ test "a login verdict computed against a replaced credential is refused" =
 {- | A login naming some other account, with this account's password, against
    a record below the shipped count.
 
-   The handler refuses any identifier that does not name the account whatever
-   its verdict carries, so neither the refusal nor the untouched record can
-   show whether an upgrade was derived. The verdict can: it was graded with no
-   upgrade offered, so against the record it was computed from it reads as
-   accepted and not as accepted-upgrading. -}
+   The seam grades an identifier that names nobody against the decoy record
+   (`lib.credential`'s `decoyCredential`), never against this account's, and
+   offers no upgrade. The refusal and the untouched record cannot show that.
+   The verdict can: it names the decoy, so against this account's record it
+   reads as refused, where graded against the account's own record the right
+   password would read as accepted. -}
 test "a login naming another identifier is offered no upgrade" =
   let loginBytes =
     postJson
@@ -447,8 +453,8 @@ test "a login naming another identifier is offered no upgrade" =
         (map credentialIterations (storeCredential after)),
     ),
     (
-      "the verdict carries no upgrade",
-      expectEqual "accepted" (verdictReading verdict (outdatedStore ())),
+      "the verdict was graded against a record that is not the account's",
+      expectEqual "refused" (verdictReading verdict (outdatedStore ())),
     ),
   ]
 

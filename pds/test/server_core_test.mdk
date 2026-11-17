@@ -34,12 +34,9 @@ import lib.server_core.{
   PdsHost,
   ProxyDecision(..),
   RequestContext(..),
-  Handler,
-  Server,
+  AccountHandler,
   UpgradeDecision(..),
   accessAudience,
-  classifyProxy,
-  classifyUpgrade,
   makeServer,
   serverDid,
 }
@@ -53,17 +50,21 @@ import lib.store.{
   storeSize,
 }
 import test.fixture_support.{
+  FixtureServer,
+  fixtureWrap,
+  fixtureClassifyProxy,
+  fixtureClassifyUpgrade,
   fixtureAccount,
   fixtureHost,
   fixtureHandle,
   fixtureHandleBytes,
-  fixtureStoreWithSecret,
   testKey,
   testNonce,
 }
 import test.request_support.{resourceRequest}
 import test.response_support.{expectedError, expectedTextResponse}
 import lib.xrpc.{
+  Addressing(..),
   AuthPolicy(..),
   Endpoint,
   InputPolicy(..),
@@ -106,20 +107,25 @@ registry : Registry
 registry =
   mustRegistry
     (makeRegistry [
-      mustEndpoint (queryEndpoint "com.example.query.fixed" PublicRoute),
       mustEndpoint
-        (procedureEndpoint "com.example.block.put" RawInput PublicRoute),
+        (queryEndpoint "com.example.query.fixed" PublicRoute ByRepoParam),
+      mustEndpoint
+        (procedureEndpoint
+          "com.example.block.put"
+          RawInput
+          PublicRoute
+          ByRepoParam),
     ])
 
-handler : Handler <>
-handler _ _ store (QueryCall "com.example.query.fixed" _) =
+handler : AccountHandler <>
+handler _ _ _ _ store (QueryCall "com.example.query.fixed" _) =
   (store, mustResponse 200 "OK" "fixed")
-handler _ _ store (ProcedureRawCall "com.example.block.put" [] _ bytes) =
+handler _ _ _ _ store (ProcedureRawCall "com.example.block.put" _ _ bytes) =
   match storePut (cidForRaw bytes) bytes store
     Err message =>
       panic "server_core_test: verified store update failed: \{message}"
     Ok next => (next, mustResponse 201 "Created" "stored")
-handler _ _ _ _ = panic "server_core_test: unexpected routed call"
+handler _ _ _ _ _ _ = panic "server_core_test: unexpected routed call"
 
 account : Account
 account =
@@ -137,8 +143,13 @@ testContext : RequestContext
 testContext =
   RequestContext { nowSeconds = 1700000000, nonce = testNonce, login = None }
 
-server : Server <>
-server = makeServer host account registry handler
+server : FixtureServer <>
+server =
+  fixtureWrap (makeServer host registry handler (_ _ => unhandled)) account
+
+unhandled : Response
+unhandled =
+  mustResponse 501 "Not Implemented" "server-wide routes are not served here"
 
 seedBytes : Bytes
 seedBytes = encodeUtf8 "seed"
@@ -158,22 +169,22 @@ seedPreserved store = expectAll [
 fixedQuery : Bytes
 fixedQuery =
   encodeUtf8
-    "GET /xrpc/com.example.query.fixed?one=1&one=2 HTTP/1.1\r\nHost: pds.example\r\n\r\n"
+    "GET /xrpc/com.example.query.fixed?one=1&one=2&repo=did:plc:medakaservertest HTTP/1.1\r\nHost: pds.example\r\n\r\n"
 
 fixedPut : Bytes
 fixedPut =
   encodeUtf8
-    "POST /xrpc/com.example.block.put HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc"
+    "POST /xrpc/com.example.block.put?repo=did:plc:medakaservertest HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\nabc"
 
 chunkedPut : Bytes
 chunkedPut =
   encodeUtf8
-    "POST /xrpc/com.example.block.put HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n"
+    "POST /xrpc/com.example.block.put?repo=did:plc:medakaservertest HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n"
 
 malformedRequest : Bytes
 malformedRequest =
   encodeUtf8
-    "POST /xrpc/com.example.block.put HTTP/1.1\r\nHost: pds.example\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
+    "POST /xrpc/com.example.block.put?repo=did:plc:medakaservertest HTTP/1.1\r\nHost: pds.example\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n"
 
 unknownRequest : Bytes
 unknownRequest =
@@ -354,17 +365,19 @@ test "resource excess returns exact 413 and preserves Store" =
 
 -- `server` with a subscription route to upgrade to. Neither registry holds
 -- an `app.bsky.*` method, so a request for one is the proxy's to classify.
-seamServer : Server <>
+seamServer : FixtureServer <>
 seamServer =
-  makeServer
-    host
-    account
-    (mustRegistry
+  fixtureWrap
+    (makeServer host (mustRegistry
       (makeRegistry [
         mustEndpoint
-          (subscriptionEndpoint "com.atproto.sync.subscribeRepos" PublicRoute),
-      ]))
-    handler
+          (subscriptionEndpoint
+            "com.atproto.sync.subscribeRepos"
+            PublicRoute
+            ServerWide),
+      ])) handler (_ _ =>
+      unhandled))
+    account
 
 raw : List Int -> Bytes
 raw xs = fromU8Array (arrayFromList (map U8.truncate xs))
@@ -409,7 +422,8 @@ upgradeWith version key =
     headerLine "sec-websocket-version" version,
     headerLine "sec-websocket-key" key,
   ]
-  upgradeOutcome (classifyUpgrade seamServer testContext storeEmpty request)
+  upgradeOutcome
+    (fixtureClassifyUpgrade seamServer testContext storeEmpty request)
 
 test "a WebSocket key whose first character is an overlong is refused 400" = expectEach
   [
@@ -449,7 +463,7 @@ sessionStore () =
     (sessionFingerprint (liveToken ()))
     (sessionFingerprint "server_core_test-refresh")
     1700090000
-    (fixtureStoreWithSecret testKey storeEmpty)
+    storeEmpty
 
 appviewTable : Option AppviewTable
 appviewTable =
@@ -475,7 +489,7 @@ proxiedWith header =
     headerLine "atproto-proxy" header,
   ]
   proxyOutcome
-    (classifyProxy
+    (fixtureClassifyProxy
       seamServer
       testContext
       appviewTable
