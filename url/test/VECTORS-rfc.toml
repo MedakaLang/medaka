@@ -1,0 +1,10 @@
+[source]
+repo = "https://www.rfc-editor.org/rfc/rfc3986.txt"
+commit = "RFC 3986, January 2005"
+licence = "IETF Trust; see the RFC's Copyright Notice (Full Copyright Statement)"
+
+[[file]]
+path = "rfc3986.txt"
+upstream = "rfc3986.txt"
+sha256 = "3102dae4b68cebe40337730312fcb612297b8928547267e8b3d1ee6002b2d683"
+bytes = 141811

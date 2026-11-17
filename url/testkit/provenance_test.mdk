@@ -1,0 +1,112 @@
+{- | The ledger checker over tiny scratch trees: the clean case and the inputs
+   that must be an `Err` rather than an empty list of findings.
+
+   Each tree is a scratch directory holding `ledger.toml` and a `vectors`
+   directory, so the ledger sits outside the directory it describes, as the
+   real ones do. The finding classes have their controls in
+   `url/test/vector_provenance_test.mdk`, over a copy of a real file. -}
+import fs.{mkdirAll}
+import path.{dirname}
+import string.{join, unlines}
+import test.{Expectation(..), expectEqual, expectErrContains}
+import test_process.{withScratchDir}
+import testkit.provenance.{checkLedger}
+
+-- | Writes each `(path under dir, content)` pair, creating directories.
+writeTree : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+writeTree dir files = forEach (writeOne dir) files
+  where
+    writeOne base (rel, content) = do
+      let path = "\{base}/\{rel}"
+      () <- mkdirAll (dirname path)
+      writeFile path content
+
+-- | Builds `files` in a scratch directory and grades `checkLedger` over it.
+withLedger : List (String, String) ->
+  (Result String (List String) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withLedger files grade = withScratchDir (dir => match writeTree dir files
+  Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+  Ok _ => grade (checkLedger "\{dir}/ledger.toml" "\{dir}/vectors"))
+
+-- | The SHA-256 of `abc`.
+abcDigest : String
+abcDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+-- | The `[source]` table of a ledger, without the key `lacking`.
+sourceTable : String -> String
+sourceTable lacking =
+  "[source]\n"
+    ++ join
+      ""
+      (map
+        (key => "\{key} = \"x\"\n")
+        (filter (/= lacking) ["repo", "commit", "licence"]))
+
+-- | The one `[[file]]` row of the happy path, less the field `lacking`.
+fileRow : String -> String
+fileRow lacking =
+  "[[file]]\n"
+    ++ join
+      ""
+      (map
+        (kv => "\{fst kv} = \{snd kv}\n")
+        (filter
+          (kv => fst kv /= lacking)
+          [
+            ("path", "\"a.txt\""),
+            ("upstream", "\"up/a.txt\""),
+            ("sha256", "\"\{abcDigest}\""),
+            ("bytes", "3"),
+          ]))
+
+ledger : String -> String -> String
+ledger lackingKey lackingField =
+  unlines [sourceTable lackingKey, fileRow lackingField]
+
+test "clean: one file that matches its row" =
+  withLedger
+    [("ledger.toml", ledger "" ""), ("vectors/a.txt", "abc")]
+    (expectEqual (Ok []))
+
+test "a ledger without [source] repo is an Err naming the key" =
+  withLedger
+    [("ledger.toml", ledger "repo" ""), ("vectors/a.txt", "abc")]
+    (expectErrContains "no `repo` under [source]")
+
+test "a ledger without [source] commit is an Err naming the key" =
+  withLedger
+    [("ledger.toml", ledger "commit" ""), ("vectors/a.txt", "abc")]
+    (expectErrContains "no `commit` under [source]")
+
+test "a ledger without [source] licence is an Err naming the key" =
+  withLedger
+    [("ledger.toml", ledger "licence" ""), ("vectors/a.txt", "abc")]
+    (expectErrContains "no `licence` under [source]")
+
+test "a row without bytes is an Err" =
+  withLedger
+    [("ledger.toml", ledger "" "bytes"), ("vectors/a.txt", "abc")]
+    (expectErrContains "needs path, upstream, sha256 and bytes")
+
+test "a row without a sha256 is an Err" =
+  withLedger
+    [("ledger.toml", ledger "" "sha256"), ("vectors/a.txt", "abc")]
+    (expectErrContains "needs path, upstream, sha256 and bytes")
+
+test "a missing ledger is an Err" =
+  withLedger
+    [("vectors/a.txt", "abc")]
+    (expectErrContains "could not read the ledger")
+
+test "a ledger that does not parse is an Err" =
+  withLedger
+    [("ledger.toml", "[[file\npath = \n"), ("vectors/a.txt", "abc")]
+    (expectErrContains "could not parse the ledger")
+
+test "a directory that does not exist is an Err" =
+  withLedger
+    [("ledger.toml", ledger "" "")]
+    (expectErrContains "could not walk")

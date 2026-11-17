@@ -1,0 +1,261 @@
+{- | The corpus module over the vendored files and over small inline inputs.
+
+   The real-file arms pin the counts of the answer key: 904 cases (270 where
+   the WHATWG parser fails, 634 where it parses, 562 with a null base, 9 with
+   `searchParams`) and the 23 and 19 examples of RFC 3986 sections 5.4.1 and
+   5.4.2 with their base. The inline arms are the controls: a case without
+   `input` or without `base` is an `Err`, a comment is dropped, and a key the
+   module does not read is kept. -}
+import list.{head, last, range}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErr,
+  expectErrContains,
+  expectOkThen,
+}
+import test_process.{underRoot}
+import testkit.corpus.{
+  Case(..),
+  Expected(..),
+  abnormalHeading,
+  loadCases,
+  loadResolutionExamples,
+  normalHeading,
+  nextHeading,
+  parseCases,
+  parseResolutionExamples,
+  sectionExamples,
+}
+import string.{lines, unlines}
+
+-- # The WHATWG corpus, vendored
+
+withCases : (List Case -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withCases k = expectOkThen k (loadCases ())
+
+countWhere : (Case -> Bool) -> List Case -> Int
+countWhere p cs = count p cs
+
+test "real corpus: 904 cases, numbered 0 to 903 in file order" = withCases
+  (cs => expectAll [
+    expectEqual 904 (length cs),
+    expectEqual (range 0 904) (map (c => c.index) cs),
+  ])
+
+test "real corpus: 270 cases fail in the WHATWG parser and 634 parse" = withCases
+  (cs => expectAll [
+    expectEqual 270 (countWhere (c => isNone c.expected) cs),
+    expectEqual 634 (countWhere (c => isSome c.expected) cs),
+  ])
+
+test "real corpus: 562 null bases, 342 string bases" = withCases
+  (cs => expectAll [
+    expectEqual 562 (countWhere (c => isNone c.base) cs),
+    expectEqual 342 (countWhere (c => isSome c.base) cs),
+  ])
+
+test "real corpus: 9 cases carry searchParams" = withCases (cs =>
+  expectEqual
+    9
+    (countWhere
+      (c => match c.expected
+        Some e => isSome e.searchParams
+        None => False)
+      cs))
+
+test "real corpus: the first case, by value" = withCases (cs =>
+  expectEqual
+    (Some Case {
+      index = 0,
+      input = "http://example\t.\norg",
+      base = Some "http://example.org/foo/bar",
+      expected = Some Expected {
+        href = "http://example.org/",
+        protocol = "http:",
+        username = "",
+        password = "",
+        hostname = "example.org",
+        port = "",
+        pathname = "/",
+        search = "",
+        hash = "",
+        searchParams = None,
+      },
+    })
+    (head cs))
+
+test "real corpus: the last case, by value" = withCases (cs =>
+  expectEqual
+    (Some Case {
+      index = 903,
+      input = "#h",
+      base = Some "git:/.//a?q#r",
+      expected = Some Expected {
+        href = "git:/.//a?q#h",
+        protocol = "git:",
+        username = "",
+        password = "",
+        hostname = "",
+        port = "",
+        pathname = "//a",
+        search = "?q",
+        hash = "#h",
+        searchParams = None,
+      },
+    })
+    (last cs))
+
+-- # Inline controls
+
+failingCase : String
+failingCase = "{\"input\": \"x\", \"base\": null, \"failure\": true}"
+
+test "a string entry is a comment and is dropped" =
+  expectEqual
+    (Ok [Case { index = 0, input = "x", base = None, expected = None }])
+    (parseCases "[\"a comment\", \{failingCase}, \"another\"]")
+
+test "a key the module does not read is kept, not an error" =
+  expectEqual
+    (Ok [Case { index = 0, input = "x", base = Some "y", expected = None }])
+    (parseCases
+      "[{\"input\": \"x\", \"base\": \"y\", \"failure\": true, \"relativeTo\": \"z\"}]")
+
+test "a case missing input is an Err naming the case and the key" =
+  expectErrContains
+    "case 1: missing `input`"
+    (parseCases "[\{failingCase}, {\"base\": null, \"failure\": true}]")
+
+test "a case missing base is an Err naming the case and the key" =
+  expectErrContains
+    "case 0: missing `base`"
+    (parseCases "[{\"input\": \"x\", \"failure\": true}]")
+
+test "a base that is neither a string nor null is an Err" =
+  expectErrContains
+    "`base` is neither a string nor null"
+    (parseCases "[{\"input\": \"x\", \"base\": 3, \"failure\": true}]")
+
+test "a case that parses and lacks an expected value is an Err" =
+  expectErrContains
+    "case 0: missing `href`"
+    (parseCases "[{\"input\": \"x\", \"base\": null}]")
+
+test "a corpus that is not an array is an Err" =
+  expectErrContains "not a JSON array" (parseCases "{\"input\": \"x\"}")
+
+test "a corpus that is not JSON is an Err" = expectErr (parseCases "[{")
+
+test "a comment between cases does not move the numbering" =
+  expectEqual
+    (Ok [0, 1])
+    (map
+      (cs => map (c => c.index) cs)
+      (parseCases "[\{failingCase}, \"c\", \{failingCase}]"))
+
+-- # The RFC 3986 examples, vendored
+
+rfcText : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+rfcText () =
+  let path = underRoot "url/test/vectors/rfc/rfc3986.txt"
+  mapErr (e => "could not read \{path}: \{e}") (readFile path)
+
+-- | The examples between two headings of the vendored RFC text.
+sectionOf : String ->
+  String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (String, String))
+sectionOf from to = do
+  text <- rfcText ()
+  sectionExamples from to (lines text)
+
+test "real RFC: the base of section 5.4 is http://a/b/c/d;p?q" =
+  expectOkThen
+    (be => expectEqual "http://a/b/c/d;p?q" (fst be))
+    (loadResolutionExamples ())
+
+test "real RFC: 23 examples in 5.4.1 and 19 in 5.4.2" = expectAll [
+  expectEqual (Ok 23) (map length (sectionOf normalHeading abnormalHeading)),
+  expectEqual (Ok 19) (map length (sectionOf abnormalHeading nextHeading)),
+]
+
+test "real RFC: the two sections together are the 42 examples" =
+  expectOkThen
+    (be => expectEqual 42 (length (snd be)))
+    (loadResolutionExamples ())
+
+test "real RFC: 5.4.1 starts at g:h and ends at ../../g" =
+  expectOkThen
+    (normal => expectAll [
+      expectEqual (Some ("g:h", "g:h")) (head normal),
+      expectEqual (Some ("../../g", "http://a/g")) (last normal),
+    ])
+    (sectionOf normalHeading abnormalHeading)
+
+test "real RFC: 5.4.2 starts at ../../../g and ends at the strict http:g" =
+  expectOkThen
+    (abnormal => expectAll [
+      expectEqual (Some ("../../../g", "http://a/g")) (head abnormal),
+      expectEqual (Some ("http:g", "http:g")) (last abnormal),
+    ])
+    (sectionOf abnormalHeading nextHeading)
+
+test "real RFC: the empty reference is read, with its target" =
+  expectOkThen
+    (be =>
+      expectEqual
+        (Some ("", "http://a/b/c/d;p?q"))
+        (find (ex => fst ex == "") (snd be)))
+    (loadResolutionExamples ())
+
+-- # Inline controls
+
+sample : String
+sample = unlines [
+  "   Within a representation with a well defined base URI of",
+  "",
+  "      http://a/b",
+  "",
+  "5.4.1.  Normal Examples",
+  "",
+  "      \"g\"  =  \"http://a/g\"",
+  "      \"h\"  =  \"http://a/h\" ; trailing text",
+  "                /  \"http://a/other\"",
+  "",
+  "5.4.2.  Abnormal Examples",
+  "",
+  "      \"i\"  =  \"http://a/i\"",
+  "",
+  "6.  Normalization and Comparison",
+]
+
+test "an example with trailing text is read, and a continuation line is not an example" =
+  expectEqual
+    (Ok (
+      "http://a/b",
+      [
+        ("g", "http://a/g"),
+        ("h", "http://a/h"),
+        ("i", "http://a/i"),
+      ],
+    ))
+    (parseResolutionExamples sample)
+
+test "a text that does not introduce a base is an Err" =
+  expectErrContains
+    "base is not introduced"
+    (parseResolutionExamples "5.4.1.  Normal Examples\n")
+
+test "a text without the 5.4.1 heading is an Err" =
+  expectErrContains
+    "no heading"
+    (parseResolutionExamples
+      "   Within a representation with a well defined base URI of\n\n      http://a/b\n")
+
+test "an example line that is not quoted twice is an Err" =
+  expectErrContains
+    "cannot read the example"
+    (parseResolutionExamples
+      "   Within a representation with a well defined base URI of\n\n      http://a/b\n\n5.4.1.  Normal Examples\n\n      \"g\"  =  http://a/g\n\n5.4.2.  Abnormal Examples\n\n6.  Normalization and Comparison\n")
