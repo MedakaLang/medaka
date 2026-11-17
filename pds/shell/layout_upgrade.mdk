@@ -101,6 +101,7 @@ public export data LayoutRefusal =
   | NoSigningKey
   | EventStaged
   | PointerLost Int
+  | LegacyLogRefused String
   | RepositoryUnloadable String String
   | UpgradeUsage String
   | UpgradeAccountInvalid String
@@ -152,14 +153,20 @@ residueNames = [
 presentIn : List String -> List String -> List String
 presentIn wanted names = filter (name => elem name names) wanted
 
--- The steps a directory still needs, once nothing refuses it.
-remainingSteps : Account -> Observation -> List UpgradeStep
-remainingSteps account o =
-  (if o.legacyKey then [MoveKey] else [])
-    ++ (if elem (accountDid account) o.hostedNames then [] else [MakeDirs])
-    ++ map MoveEntry (presentIn entryNames o.topNames)
-    ++ map RemoveResidue (presentIn residueNames o.topNames)
-    ++ [WriteHandle, WriteGenesis (genesisFromLegacyLog o.nextSeq), WriteLayout]
+-- The steps a directory still needs, once nothing refuses it. The `genesis`
+-- step is the one that can still refuse: a log whose next sequence is below
+-- the first has no progress to carry over.
+remainingSteps : Account ->
+  Observation ->
+  Result LayoutRefusal (List UpgradeStep)
+remainingSteps account o = do
+  progress <- mapErr LegacyLogRefused (genesisFromLegacyLog o.nextSeq)
+  Ok
+    ((if o.legacyKey then [MoveKey] else [])
+      ++ (if elem (accountDid account) o.hostedNames then [] else [MakeDirs])
+      ++ map MoveEntry (presentIn entryNames o.topNames)
+      ++ map RemoveResidue (presentIn residueNames o.topNames)
+      ++ [WriteHandle, WriteGenesis progress, WriteLayout])
 
 -- Whether `name` holds in exactly one of the two places an entry can be.
 inExactlyOne : Observation -> String -> Bool
@@ -183,7 +190,7 @@ planLayoutUpgrade account o = match o.layout
     () <- refuseStaged o
     () <- refuseLostPointer o
     () <- mapErr (RepositoryUnloadable (accountDid account)) o.repository
-    Ok (UpgradeSteps (remainingSteps account o))
+    map UpgradeSteps (remainingSteps account o)
 
 -- A directory under `accounts/` or `secrets/accounts/` named for another DID
 -- is an earlier run's, and a second account cannot be upgraded beside it.
@@ -250,6 +257,8 @@ layoutRefusalMessage EventStaged =
   "events/.staged holds an entry that recovery has not settled. Start the layout-1 server once and stop it, then upgrade"
 layoutRefusalMessage (PointerLost next) =
   "the event log holds an entry numbered \{intToString next} or later that events/.last does not count: the pointer was lost or rolled back. Restore it before upgrading"
+layoutRefusalMessage (LegacyLogRefused message) =
+  "the event log's progress cannot be carried over: \{message}. Restore events/.last before upgrading"
 layoutRefusalMessage (RepositoryUnloadable did message) =
   "the repository does not load under \{did} and its signing key: \{message}"
 layoutRefusalMessage (UpgradeUsage message) = message

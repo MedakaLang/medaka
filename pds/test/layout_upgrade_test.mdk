@@ -69,6 +69,7 @@ import test.{
   expectAll,
   expectEach,
   expectEqual,
+  expectSatisfies,
   expectTrue,
   fail,
 }
@@ -250,6 +251,22 @@ test "D-e: the genesis step the plan writes is the log's next sequence, complete
     expectEqual [WriteGenesis genesisComplete] (genesisFor 1000),
   ]
 
+isLegacyLogRefused : Result LayoutRefusal UpgradePlan -> Bool
+isLegacyLogRefused (Err (LegacyLogRefused _)) = True
+isLegacyLogRefused _ = False
+
+test "D-e: a log whose next sequence is below the first is refused, not planned from the first" =
+  expectEach
+    (map
+      (n => (
+        "next sequence \{intToString n}",
+        expectSatisfies
+          "a refusal of the log's progress"
+          isLegacyLogRefused
+          (planOf { layoutOne | nextSeq = n }),
+      ))
+      [0, -1])
+
 test "the plan always ends with the layout write, and writes nothing after it" =
   let lastOf =
     observation => match planOf observation
@@ -402,6 +419,12 @@ test "each plan refusal renders to the text the operator reads" = expectEach [
     expectEqual
       "the repository does not load under \{didOf} and its signing key: the loader said so"
       (layoutRefusalMessage (RepositoryUnloadable didOf "the loader said so")),
+  ),
+  (
+    "LegacyLogRefused",
+    expectEqual
+      "the event log's progress cannot be carried over: the log is damaged. Restore events/.last before upgrading"
+      (layoutRefusalMessage (LegacyLogRefused "the log is damaged")),
   ),
 ]
 

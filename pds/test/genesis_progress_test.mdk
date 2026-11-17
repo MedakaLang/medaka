@@ -169,13 +169,19 @@ test "G-D2: a plan refused for one account refuses the whole start" =
 -- # A layout-1 log's progress (D-e)
 
 test "a layout-1 log's next sequence is its genesis step" = expectEach [
-  ("n = 1", expectEqual (planned 1 1) (genesisFromLegacyLog 1)),
-  ("n = 2", expectEqual (planned 2 2) (genesisFromLegacyLog 2)),
-  ("n = 3", expectEqual (planned 3 3) (genesisFromLegacyLog 3)),
-  ("n = 4", expectEqual (planned 4 4) (genesisFromLegacyLog 4)),
-  ("n = 5", expectEqual genesisComplete (genesisFromLegacyLog 5)),
-  ("n = 1000", expectEqual genesisComplete (genesisFromLegacyLog 1000)),
+  ("n = 1", expectEqual (Ok (planned 1 1)) (genesisFromLegacyLog 1)),
+  ("n = 2", expectEqual (Ok (planned 2 2)) (genesisFromLegacyLog 2)),
+  ("n = 3", expectEqual (Ok (planned 3 3)) (genesisFromLegacyLog 3)),
+  ("n = 4", expectEqual (Ok (planned 4 4)) (genesisFromLegacyLog 4)),
+  ("n = 5", expectEqual (Ok genesisComplete) (genesisFromLegacyLog 5)),
+  ("n = 1000", expectEqual (Ok genesisComplete) (genesisFromLegacyLog 1000)),
 ]
+
+test "a next sequence below the log's first is refused, not read as the first" = expectEach
+  [
+    ("n = 0", expectErr (genesisFromLegacyLog 0)),
+    ("n = -1", expectErr (genesisFromLegacyLog (-1))),
+  ]
 
 -- # The `genesis` file
 
