@@ -7,9 +7,9 @@ trap 'rm -rf "$tmp"' EXIT
 # `grep -F` is silent on a miss; name the missing line and show the log so a CI failure is diagnosable.
 need() {
   grep -F -- "$1" "$2" >/dev/null && return 0
-  echo "MISSING expected line: $1" >&2
   echo "--- $2 ---" >&2
   cat "$2" >&2
+  echo "MISSING expected line: $1" >&2
   return 1
 }
 python3 "$root/scripts/mcp_bench/prototypes/protocol_test.py"
