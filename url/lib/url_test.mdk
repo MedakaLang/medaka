@@ -10,16 +10,19 @@ import lib.url.{
   host,
   hostKind,
   hostText,
+  join,
+  normalize,
   parse,
   path,
   port,
   query,
+  removeDotSegments,
   scheme,
   toString,
   userinfo,
 }
 import list.{range}
-import string.{concat, fromChar, repeat, toChars}
+import string.{concat, fromChar, repeat, split, toChars}
 import test.{Expectation(..), expectAll, expectEach, expectEqual, expectTrue}
 
 -- The error's component and byte offset; the text is never matched.
@@ -417,3 +420,398 @@ test "a 1 MB path parses" =
   match parse big
     Ok u => expectEqual 1000001 (stringByteLength (path u))
     Err _ => Fail "refused a long path" "an Ok" "an Err"
+
+-- # join: RFC 3986 § 5.2
+
+-- `ref` resolved against `baseText`, printed; a refusal is printed with its
+-- component and offset.
+joined : String -> String -> String
+joined baseText ref = match parse baseText
+  Err e => "the base was refused: \{debug e}"
+  Ok b => match join b ref
+    Ok u => toString u
+    Err (UrlError c o _) => "refused: \{debug c} at \{intToString o}"
+
+rfcBase : String
+rfcBase = "http://a/b/c/d;p?q"
+
+test "join: the five branches of § 5.2.2, one reference each" = expectEach [
+  (
+    "R.scheme defined: the reference is the target",
+    expectEqual "g:h" (joined rfcBase "g:h"),
+  ),
+  (
+    "R.authority defined: its authority, a cleaned path, its query",
+    expectEqual "http://g/x?y" (joined rfcBase "//g/./x?y"),
+  ),
+  (
+    "an empty path keeps the base path and query",
+    expectEqual "http://a/b/c/d;p?q" (joined rfcBase ""),
+  ),
+  (
+    "an empty path with a query replaces the query",
+    expectEqual "http://a/b/c/d;p?y" (joined rfcBase "?y"),
+  ),
+  (
+    "the fragment is the reference's alone",
+    expectEqual "http://a/b/c/d;p?q#s" (joined rfcBase "#s"),
+  ),
+  (
+    "a base fragment is dropped",
+    expectEqual "http://a/g" (joined "http://a/b#frag" "/g"),
+  ),
+  (
+    "a rooted path replaces the base path",
+    expectEqual "http://a/g" (joined rfcBase "/g"),
+  ),
+  (
+    "any other path is merged after the base path's last slash",
+    expectEqual "http://a/b/c/g" (joined rfcBase "g"),
+  ),
+  (
+    "a base with an authority and an empty path merges as /",
+    expectEqual "http://a/g" (joined "http://a" "g"),
+  ),
+  (
+    "a base path with no slash is replaced",
+    expectEqual "foo:y" (joined "foo:x" "y"),
+  ),
+  (
+    "an empty authority is the reference's authority, so a network host is refused",
+    expectEqual "refused: HostPart at 7" (joined rfcBase "//"),
+  ),
+]
+
+test "join: dot segments" = expectEach [
+  (
+    "§ 5.2.4: /a/b/c/./../../g",
+    expectEqual "http://a/a/g" (joined rfcBase "/a/b/c/./../../g"),
+  ),
+  (
+    "§ 5.2.4: mid/content=5/../6 merged after the base path",
+    expectEqual "http://a/b/c/mid/6" (joined rfcBase "mid/content=5/../6"),
+  ),
+  (
+    "a trailing dot keeps the slash",
+    expectEqual "http://a/b/c/" (joined rfcBase "."),
+  ),
+  (
+    "a trailing double dot keeps the slash",
+    expectEqual "http://a/b/" (joined rfcBase ".."),
+  ),
+  (
+    "double dots above the root stop at the root",
+    expectEqual "http://a/g" (joined rfcBase "../../../../g"),
+  ),
+  (
+    "double dots above the root in a rooted path",
+    expectEqual "http://a/g" (joined rfcBase "/../../g"),
+  ),
+  (
+    "a dot in a longer segment is not a dot segment",
+    expectEqual "http://a/b/c/g." (joined rfcBase "g."),
+  ),
+  (
+    "three dots are a segment",
+    expectEqual "http://a/b/c/..." (joined rfcBase "..."),
+  ),
+]
+
+test "removeDotSegments: the two examples of § 5.2.4, and the edges" = expectEach
+  [
+    (
+      "/a/b/c/./../../g",
+      expectEqual "/a/g" (removeDotSegments "/a/b/c/./../../g"),
+    ),
+    (
+      "mid/content=5/../6",
+      expectEqual "mid/6" (removeDotSegments "mid/content=5/../6"),
+    ),
+    ("empty", expectEqual "" (removeDotSegments "")),
+    ("a leading ../", expectEqual "a" (removeDotSegments "../a")),
+    ("a leading ./", expectEqual "a" (removeDotSegments "./a")),
+    ("a lone dot", expectEqual "" (removeDotSegments ".")),
+    ("a lone double dot", expectEqual "" (removeDotSegments "..")),
+    ("empty segments stay", expectEqual "/a//b/" (removeDotSegments "/a//b/")),
+  ]
+
+test "join: an absolute reference is cleaned of dot segments, and keeps its own parts" = expectEach
+  [
+    (
+      "dots in an absolute reference",
+      expectEqual "http://h/a/c" (joined rfcBase "HTTP://h/a/./b/../c"),
+    ),
+    (
+      "its query and fragment",
+      expectEqual "http://h/a/?x#y" (joined rfcBase "http://h/a/b/..?x#y"),
+    ),
+    (
+      "a rootless path in a URI",
+      expectEqual "mailto:a/c" (joined rfcBase "mailto:a/b/../c"),
+    ),
+  ]
+
+test "join: a path that would print as an authority is refused" = expectEach [
+  (
+    "a merged path",
+    expectEqual "refused: PathPart at 0" (joined "foo:/a" "..//x"),
+  ),
+  (
+    "an absolute reference",
+    expectEqual "refused: PathPart at 0" (joined rfcBase "foo:/..//x"),
+  ),
+  (
+    "a rooted reference",
+    expectEqual "refused: PathPart at 0" (joined "foo:/a" "/.//x"),
+  ),
+  (
+    "with an authority the same path is fine",
+    expectEqual "http://h//x" (joined rfcBase "http://h/..//x"),
+  ),
+]
+
+test "join: the target is parsed, so the rules apply to it, at offsets of the printed string" = expectEach
+  [
+    (
+      "N1, a network scheme and no host",
+      expectEqual "refused: HostPart at 7" (joined rfcBase "http://"),
+    ),
+    (
+      "N4, a port over 65535 from the reference",
+      expectEqual "refused: PortPart at 9" (joined rfcBase "//h:70000/"),
+    ),
+    (
+      "G1, a space in the merged path",
+      expectEqual "refused: PathPart at 14" (joined rfcBase "a b"),
+    ),
+    (
+      "G2, a backslash is not a separator",
+      expectEqual "refused: PathPart at 14" (joined rfcBase "a\\b"),
+    ),
+  ]
+
+-- Whether any segment of the path is `.` or `..`.
+hasDotSegment : String -> Bool
+hasDotSegment p = any (s => s == "." || s == "..") (split "/" p)
+
+prop "join base (toString u) is u, for an absolute u whose path has no dot segment" (ns : List Int) =
+  match parse (candidate ns)
+    Err _ => True
+    Ok u =>
+      hasDotSegment (path u)
+        || (match parse rfcBase
+          Ok b => join b (toString u) == Ok u
+          Err _ => False)
+
+-- # normalize: RFC 3986 § 6.2.2 and § 6.2.3
+
+printedNormal : String -> String
+printedNormal input = match parse input
+  Err (UrlError c o _) => "refused: \{debug c} at \{intToString o}"
+  Ok u => toString (normalize u)
+
+test "normalize, § 6.2.2.1: the hex digits of an escape are uppercase; scheme and host lowercase" = expectEach
+  [
+    (
+      "the hex digits",
+      expectEqual
+        "http://h/%3A%2F%FF?%3A=%7C#%C3"
+        (printedNormal "http://h/%3a%2f%ff?%3A=%7c#%c3"),
+    ),
+    ("scheme and host", expectEqual "http://h/P" (printedNormal "HTTP://H/P")),
+    (
+      "a non-network host",
+      expectEqual "foo://host/X" (printedNormal "foo://HoSt/X"),
+    ),
+    (
+      "an escape in a non-network host keeps its hex digits uppercase",
+      expectEqual "foo://h%2Fst" (printedNormal "foo://H%2fST"),
+    ),
+  ]
+
+test "normalize, § 6.2.2.2: an escape of an unreserved byte is decoded" = expectEach
+  [
+    (
+      "a tilde, a letter, a hyphen, a dot and an underscore",
+      expectEqual
+        "http://h/~userA-._"
+        (printedNormal "http://h/%7euser%41%2d%2E%5f"),
+    ),
+    ("digits", expectEqual "http://h/09" (printedNormal "http://h/%30%39")),
+    (
+      "a reserved byte stays escaped",
+      expectEqual
+        "http://h/%2F%3F%23%25"
+        (printedNormal "http://h/%2f%3f%23%25"),
+    ),
+    (
+      "in userinfo, query and fragment",
+      expectEqual
+        "http://U~@h/?a=b-#c"
+        (printedNormal "http://U%7e@h/?a=b%2D#c"),
+    ),
+    (
+      "in a non-network host, then lowercased",
+      expectEqual "foo://ab" (printedNormal "foo://%41%62"),
+    ),
+  ]
+
+test "normalize, § 6.2.2.3: dot segments are removed after the escapes are decoded" = expectEach
+  [
+    (
+      "plain",
+      expectEqual "http://h/a/c" (printedNormal "http://h/a/./b/../c"),
+    ),
+    (
+      "F13: %2e is a dot",
+      expectEqual "http://h/foo/" (printedNormal "http://h/foo/%2e"),
+    ),
+    (
+      "F13: %2E%2e is a double dot",
+      expectEqual "http://h/b" (printedNormal "http://h/a/%2E%2e/b"),
+    ),
+    (
+      "above the root",
+      expectEqual "http://h/b" (printedNormal "http://h/../../b"),
+    ),
+    (
+      "a query is not a path",
+      expectEqual "http://h/?/../x" (printedNormal "http://h/?/../x"),
+    ),
+    (
+      "no authority: a rootless path",
+      expectEqual "foo:/b" (printedNormal "foo:a/../b"),
+    ),
+    (
+      "no authority: a result that would print as an authority is left alone",
+      expectEqual "foo:/..//x" (printedNormal "foo:/..//x"),
+    ),
+  ]
+
+test "normalize, § 6.2.3: a default or empty port is dropped and an empty path is /, for network schemes only" = expectEach
+  [
+    ("http", expectEqual "http://h/" (printedNormal "http://h:80/")),
+    ("https", expectEqual "https://h/" (printedNormal "https://h:443")),
+    ("ws", expectEqual "ws://h/" (printedNormal "ws://h:80/")),
+    ("wss", expectEqual "wss://h/x" (printedNormal "wss://h:443/x")),
+    ("an empty port", expectEqual "http://h/" (printedNormal "http://h:/")),
+    (
+      "a default port with zeros",
+      expectEqual "http://h/" (printedNormal "http://h:0080/"),
+    ),
+    (
+      "another port stays",
+      expectEqual "http://h:8080/" (printedNormal "http://h:8080"),
+    ),
+    (
+      "the other scheme's default stays",
+      expectEqual "https://h:80/" (printedNormal "https://h:80/"),
+    ),
+    (
+      "an empty path before a query",
+      expectEqual "http://h/?q" (printedNormal "http://h?q"),
+    ),
+    (
+      "ftp keeps its default port",
+      expectEqual "ftp://h:21/" (printedNormal "ftp://h:21/"),
+    ),
+    (
+      "ftp keeps an empty path",
+      expectEqual "ftp://h" (printedNormal "ftp://h"),
+    ),
+    (
+      "a non-network empty port stays",
+      expectEqual "foo://h:" (printedNormal "foo://h:"),
+    ),
+  ]
+
+test "normalize: an IPv6 host is bracketed in its RFC 5952 form, for every scheme" = expectEach
+  [
+    (
+      "network",
+      expectEqual
+        "http://[::1]:81/"
+        (printedNormal "http://[0:0:0:0:0:0:0:1]:81/"),
+    ),
+    (
+      "network, uppercase and the longest run",
+      expectEqual
+        "http://[2001:db8::1:0:0:1]/"
+        (printedNormal "http://[2001:DB8:0:0:1:0:0:1]/"),
+    ),
+    (
+      "not a network scheme",
+      expectEqual "foo://[::1]/" (printedNormal "foo://[0::0:1]/"),
+    ),
+    (
+      "the host text stays unbracketed",
+      expectEqual (Some (Some "::1")) (normalizedHostText "foo://[0:0::1]/"),
+    ),
+  ]
+
+normalizedHostText : String -> Option (Option String)
+normalizedHostText input =
+  map (u => map hostText (host (normalize u))) (okOf (parse input))
+
+test "normalize leaves userinfo, query and fragment otherwise unchanged and is total" = expectEach
+  [
+    (
+      "case and structure kept",
+      expectEqual
+        "http://User:Pw@h/P?Q=1&r#F"
+        (printedNormal "HTTP://User:Pw@H:80/P?Q=1&r#F"),
+    ),
+    (
+      "an opaque URI",
+      expectEqual "mailto:A@B.c" (printedNormal "mailto:A@B.c"),
+    ),
+    ("file", expectEqual "file:///etc/x" (printedNormal "file:///etc/./x")),
+  ]
+
+-- Generated URLs for the normalize properties: a prefix picked by the first
+-- number, then characters that make escapes, dots and slashes likely.
+prefixes : List String
+prefixes = [
+  "http://H:80",
+  "https://h:443",
+  "http://[0:0::1]:",
+  "foo://U@HoSt",
+  "foo:",
+  "foo:/x",
+]
+
+normPool : Array Char
+normPool = toChars "aAeEfF2147.%/?#:@-~"
+
+pickN : Int -> String
+pickN n =
+  fromChar normPool[(n % length normPool + length normPool) % length normPool]
+
+candidateN : List Int -> String
+candidateN [] = "http://h/"
+candidateN (n :: ns) =
+  let p = prefixes[(n % length prefixes + length prefixes) % length prefixes]
+  "\{p}/\{concat (map pickN ns)}"
+
+prop "normalize twice is normalize once" (ns : List Int) =
+  match parse (candidateN ns)
+    Err _ => True
+    Ok u => normalize (normalize u) == normalize u
+
+prop "a normalized URL parses back to itself" (ns : List Int) =
+  match parse (candidateN ns)
+    Err _ => True
+    Ok u => parse (toString (normalize u)) == Ok (normalize u)
+
+test "the normalize properties see accepted URLs with escapes and dot segments" =
+  let inputs =
+    map
+      (i => candidateN (map (j => i * 7 + j * 13) (range 0 (i % 12))))
+      (range 0 600)
+  let ok = filter (s => isOk (parse s)) inputs
+  let moved =
+    filter (s => map (u => toString (normalize u)) (parse s) /= Ok s) ok
+  expectAll [
+    expectTrue (length ok > 100),
+    expectTrue (length moved > 20),
+  ]

@@ -648,14 +648,18 @@ toString u = concat [
 
 -- `//`, the userinfo, the host and the port, as written; empty without an authority.
 authorityText : Url -> String
-authorityText u = match u.urlHost
-  None => ""
-  Some h => concat [
-    "//",
-    option "" (++ "@") u.urlUserinfo,
-    h.written,
-    option "" (":" ++ _) u.urlPortText,
-  ]
+authorityText u = option "" ("//" ++ _) (authorityOf u)
+
+-- The userinfo, the host and the port as written, or `None` without an authority.
+authorityOf : Url -> Option String
+authorityOf u =
+  map
+    (h => concat [
+      option "" (++ "@") u.urlUserinfo,
+      h.written,
+      option "" (":" ++ _) u.urlPortText,
+    ])
+    u.urlHost
 
 -- | The scheme, lowercase.
 export
@@ -711,3 +715,243 @@ hostKind h = h.kind
 export
 hostText : Host -> String
 hostText h = h.dial
+
+-- # Resolving a reference (RFC 3986 § 5)
+
+-- The five parts of a resolved reference, as § 5.2.2 builds them and § 5.3
+-- prints them.
+data Target = Target {
+  tScheme : String,
+  tAuthority : Option String,
+  tPath : String,
+  tQuery : Option String,
+  tFragment : Option String,
+}
+
+{- | `ref` resolved against `base` by RFC 3986 § 5.2 in strict mode.
+
+   A reference with a `:` before its first `/`, `?` or `#` is a URI: it is
+   parsed and its path loses its dot segments. Any other reference is split
+   textually and takes the five branches of § 5.2.2. The target is printed
+   (§ 5.3) and parsed, so rules G1 to G3 and N1 to N4 apply to it, and a
+   `UrlError` offset is an offset in that printed string, not in `ref`. The
+   fragment is the reference's alone.
+
+   A target with no authority whose path begins with `//` is refused with
+   `PathPart` at offset 0: printed, it would read as an authority.
+
+   > map toString (flatMap (b => join b "../g") (parse "http://a/b/c/d;p?q"))
+   Ok "http://a/b/g" -}
+export
+join : Url -> String -> Result UrlError Url
+join base ref = do
+  let b = encodeUtf8 ref
+  target <- if isUriReference b then uriTarget b else Ok (relativeTarget base b)
+  () <- refuseSlashPath target
+  parse (recompose target)
+
+-- A `:` comes before any `/`, `?` or `#`.
+isUriReference : Bytes -> Bool
+isUriReference b =
+  let n = B.length b
+  let stop = findFrom (c => c == 58 || c == 47 || c == 63 || c == 35) b 0 n
+  stop < n && byteAt b stop == 58
+
+uriTarget : Bytes -> Result UrlError Target
+uriTarget b = do
+  u <- parseBytes b
+  Ok Target {
+    tScheme = u.urlScheme,
+    tAuthority = authorityOf u,
+    tPath = removeDotSegments u.urlPath,
+    tQuery = u.urlQuery,
+    tFragment = u.urlFragment,
+  }
+
+-- § 5.2.2 for a reference with no scheme: the authority, path and query come
+-- from the reference or the base, and the fragment from the reference.
+relativeTarget : Url -> Bytes -> Target
+relativeTarget base b =
+  let n = B.length b
+  let hasAuthority = n >= 2 && byteAt b 0 == 47 && byteAt b 1 == 47
+  let authHi = if hasAuthority then findFrom isAuthorityEnd b 2 n else 0
+  let pathHi = findFrom isPathEnd b authHi n
+  let hasQuery = pathHi < n && byteAt b pathHi == 63
+  let queryHi = if hasQuery then findFrom isHash b (pathHi + 1) n else pathHi
+  let refPath = byteSlice b authHi pathHi
+  let refQuery =
+    if hasQuery then Some (byteSlice b (pathHi + 1) queryHi) else None
+  let frag = if queryHi < n then Some (byteSlice b (queryHi + 1) n) else None
+  let (authority, path, query) =
+    if hasAuthority then
+      (Some (byteSlice b 2 authHi), removeDotSegments refPath, refQuery)
+    else if refPath == "" then
+      (authorityOf base, base.urlPath, orBase refQuery base.urlQuery)
+    else
+      (authorityOf base, removeDotSegments (merge base refPath), refQuery)
+  Target {
+    tScheme = base.urlScheme,
+    tAuthority = authority,
+    tPath = path,
+    tQuery = query,
+    tFragment = frag,
+  }
+
+orBase : Option String -> Option String -> Option String
+orBase (Some q) _ = Some q
+orBase None baseQuery = baseQuery
+
+-- § 5.2.3: a rooted reference path stands alone; any other follows the
+-- base path up to its last `/`, or `/` when the base has an authority and no path.
+merge : Url -> String -> String
+merge base refPath =
+  if S.startsWith "/" refPath then
+    refPath
+  else if isSome base.urlHost && base.urlPath == "" then
+    "/" ++ refPath
+  else match S.lastIndexOf "/" base.urlPath
+    Some i => S.sliceClamped 0 (i + 1) base.urlPath ++ refPath
+    None => refPath
+
+refuseSlashPath : Target -> Result UrlError Unit
+refuseSlashPath t =
+  if t.tAuthority == None && S.startsWith "//" t.tPath then
+    Err
+      (UrlError
+        PathPart
+        0
+        "a path that starts with `//` and has no authority would print as an authority")
+  else
+    Ok ()
+
+-- § 5.3.
+recompose : Target -> String
+recompose t = concat [
+  t.tScheme,
+  ":",
+  option "" ("//" ++ _) t.tAuthority,
+  t.tPath,
+  option "" ("?" ++ _) t.tQuery,
+  option "" ("#" ++ _) t.tFragment,
+]
+
+{- | § 5.2.4 in one pass: each segment goes onto a stack of output pieces and
+   `..` pops one, so the cost is linear in the path. -}
+removeDotSegments : String -> String
+removeDotSegments p = concat (reverse (go 0 []))
+  where
+    b = encodeUtf8 p
+    n = B.length b
+    at i lit = byteSlice b i (i + stringByteLength lit) == lit
+    go i out =
+      if i >= n then
+        out
+      else if at i "../" then
+        go (i + 3) out
+      else if at i "./" then
+        go (i + 2) out
+      else if at i "/./" then
+        go (i + 2) out
+      else if n - i == 2 && at i "/." then
+        "/" :: out
+      else if at i "/../" then
+        go (i + 3) (drop 1 out)
+      else if n - i == 3 && at i "/.." then
+        "/" :: drop 1 out
+      else if n - i == 1 && at i "." || n - i == 2 && at i ".." then
+        out
+      else
+        let j = findFrom (== 47) b (if byteAt b i == 47 then i + 1 else i) n
+        go j (byteSlice b i j :: out)
+
+-- # Normalizing (RFC 3986 § 6.2.2 and § 6.2.3)
+
+{- | `u` in normal form: escapes of unreserved bytes decoded, the hex digits of
+   the other escapes uppercase, then dot segments removed from the path (so
+   `%2e` is a dot segment); the host lowercase, an IPv6 host in brackets in
+   its RFC 5952 form; and, for a network scheme only, a port equal to the
+   scheme's default or empty dropped and an empty path made `/`. A path that
+   would begin with `//` once cleaned, in a URL with no authority, is left
+   with its dots, since printed it would read as an authority.
+
+   > map (u => toString (normalize u)) (parse "HTTP://h:80/a/./b/%7euser")
+   Ok "http://h/a/b/~user" -}
+export
+normalize : Url -> Url
+normalize u = Url {
+  urlScheme = u.urlScheme,
+  urlUserinfo = map (normalizeEscapes False) u.urlUserinfo,
+  urlHost = map (normalizeHost u.urlScheme) u.urlHost,
+  urlPortText = normalizePort u.urlScheme u.urlPortText,
+  urlPath = normalizePath u,
+  urlQuery = map (normalizeEscapes False) u.urlQuery,
+  urlFragment = map (normalizeEscapes False) u.urlFragment,
+}
+
+normalizePath : Url -> String
+normalizePath u =
+  let escaped = normalizeEscapes False u.urlPath
+  let cleaned = removeDotSegments escaped
+  let kept =
+    if u.urlHost == None && S.startsWith "//" cleaned then escaped else cleaned
+  if isNetworkScheme u.urlScheme && kept == "" then "/" else kept
+
+normalizeHost : String -> Host -> Host
+normalizeHost scheme h =
+  if h.kind == Ipv6Literal then
+    Host { written = "[" ++ h.dial ++ "]", kind = Ipv6Literal, dial = h.dial }
+  else if isNetworkScheme scheme then
+    h
+  else
+    let text = normalizeEscapes True h.written
+    let bytes = encodeUtf8 text
+    Host {
+      written = text,
+      kind =
+        if isDottedQuad bytes 0 (B.length bytes) then
+          Ipv4Literal
+        else
+          RegisteredName,
+      dial = text,
+    }
+
+normalizePort : String -> Option String -> Option String
+normalizePort scheme portText =
+  if isNetworkScheme scheme then do
+    digits <- portText
+    if digits == "" || stringToInt digits == defaultPort scheme then
+      None
+    else
+      Some digits
+  else
+    portText
+
+-- Decodes each `%XX` that stands for an unreserved byte, writes the hex
+-- digits of the other escapes in uppercase, and, with `lower`, lowercases
+-- every other byte.
+normalizeEscapes : Bool -> String -> String
+normalizeEscapes lower s = concat (reverse (go 0 0 []))
+  where
+    b = encodeUtf8 s
+    n = B.length b
+    run lo hi = if lower then lowerSub b lo hi else byteSlice b lo hi
+    hexAt i = hexValue (byteAt b i)
+    escapeAt i =
+      byteAt b i == 37 && i + 2 < n && hexAt (i + 1) >= 0 && hexAt (i + 2) >= 0
+    escapeText i =
+      let v = hexAt (i + 1) * 16 + hexAt (i + 2)
+      if isUnreserved v then
+        byteString (if lower then lowerByte v else v)
+      else
+        S.toUpper (byteSlice b i (i + 3))
+    go from i acc =
+      if i >= n then
+        run from n :: acc
+      else if escapeAt i then
+        go (i + 3) (i + 3) (escapeText i :: run from i :: acc)
+      else
+        go from (i + 1) acc
+
+byteString : Int -> String
+byteString v =
+  B.decodeUtf8Lossy (B.fromArrayAssumeByteDomain (arrayFromList [v]))
