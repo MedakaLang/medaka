@@ -1,0 +1,80 @@
+{- | Byte scripts fed to the exchange engine, for tests.
+
+   A script is the bytes a peer sends, cut into pieces. `feedAll` feeds them
+   in order and `describe` names the step it reached without its diagnostic
+   text, so a test can ask that every split of the same bytes ends the same
+   way. -}
+
+import bytes as B
+import bytes.{Bytes, sliceClamped}
+import lib.engine.{Engine, Step(..), feed, peerClosed}
+import lib.error.{HttpError(..), RedirectRefusal(..)}
+import lib.response.{body, status}
+
+{- | `bytes` cut into pieces of `size` bytes, the last one shorter when the
+   size does not divide the length. A size below 1 gives the bytes whole.
+
+   > map B.length (pieces 3 (B.encodeUtf8 "abcdefg"))
+   [3, 3, 1] -}
+export
+pieces : Int -> Bytes -> List Bytes
+pieces size bytes = if size < 1 then [bytes] else go 0
+  where
+    go at =
+      if at >= B.length bytes then
+        []
+      else
+        sliceClamped at (at + size) bytes :: go (at + size)
+
+{- | The step after feeding every piece in order.
+
+   Feeding stops at the first step that is not `NeedMore`. When a response
+   ends before the last piece, the pieces not fed are counted in its excess,
+   as if they had arrived together with the piece that ended it, so every
+   split of the same bytes gives the same step. -}
+export
+feedAll : List Bytes -> Engine -> Step
+feedAll [] engine = NeedMore engine
+feedAll (piece :: rest) engine = afterPiece rest (feed piece engine)
+
+afterPiece : List Bytes -> Step -> Step
+afterPiece rest (NeedMore engine) = feedAll rest engine
+afterPiece rest (Done response excess) =
+  Done response (excess + sum (map B.length rest))
+afterPiece _ failed = failed
+
+-- | `feedAll`, then `peerClosed` when the engine still needs more.
+export
+feedAllThenClose : List Bytes -> Engine -> Step
+feedAllThenClose ps engine = closeIfOpen (feedAll ps engine)
+
+closeIfOpen : Step -> Step
+closeIfOpen (NeedMore engine) = peerClosed engine
+closeIfOpen settled = settled
+
+{- | The step as text without any diagnostic: `NeedMore`, `Done` with the
+   status, the body length and the excess, or `Failed` with the error's
+   constructor and, for a ceiling, budget or redirect refusal, which one. -}
+export
+describe : Step -> String
+describe (NeedMore _) = "NeedMore"
+describe (Done response excess) =
+  "Done \{intToString (status response)} body=\{intToString (B.length (body response))} bytes excess=\{intToString excess}"
+describe (Failed e) = "Failed \{errorName e}"
+
+errorName : HttpError -> String
+errorName (RequestRefused _) = "RequestRefused"
+errorName (ConnectFailed _) = "ConnectFailed"
+errorName (TransportFailed _) = "TransportFailed"
+errorName (BudgetSpent budget) = "BudgetSpent \{debug budget}"
+errorName NoResponse = "NoResponse"
+errorName (ResponseMalformed _) = "ResponseMalformed"
+errorName (CeilingExceeded ceiling _) = "CeilingExceeded \{debug ceiling}"
+errorName (RedirectRefused refusal) = "RedirectRefused \{refusalName refusal}"
+
+refusalName : RedirectRefusal -> String
+refusalName TooManyHops = "TooManyHops"
+refusalName Downgrade = "Downgrade"
+refusalName UserinfoInLocation = "UserinfoInLocation"
+refusalName (BadLocation _) = "BadLocation"
+refusalName (UnsupportedScheme _) = "UnsupportedScheme"
