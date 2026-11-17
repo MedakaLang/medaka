@@ -31,7 +31,6 @@ import io.{readLines}
 import string.{split}
 import lib.cid.{cidToString}
 import lib.dagcbor.{dagCborDecode}
-import lib.handlers.{recordServer}
 import lib.lexjson.{dagCborToLexJson}
 import lib.repo.{
   Repo,
@@ -41,27 +40,23 @@ import lib.repo.{
   repoInitFromKeyBytes,
   repoLatestCommit,
 }
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   sessionFingerprint,
-  storeFromRepo,
   storeRepo,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.tid.{Tid, tidParse, tidToString}
 import test.response_support.{bodyText}
 import test.fixture_support.{
+  FixtureServer,
   commitField,
   field,
   fieldText,
+  fixtureHandleBytes,
+  fixtureRecordServer,
+  fixtureStore,
   lastHex,
   meaningful,
   storeFingerprint,
@@ -109,16 +104,6 @@ mustRecordJson text = match dagCborDecode (mustHex text)
   Ok value => dagCborToLexJson value
   Err message => panic "batch_handlers: malformed record: \{message}"
 
-mustAccount : String -> Account
-mustAccount did =
-  resultOrPanic
-    "batch_handlers: account setup failed"
-    (makeAccount did accountHandleText accountHostText)
-
-mustServer : Account -> Server <Sign "commit">
-mustServer account =
-  resultOrPanic "batch_handlers: server setup failed" (recordServer account)
-
 mustRepo : String -> String -> Tid -> <Sign "commit"> Repo
 mustRepo did secretHex rev =
   match repoInitFromKeyBytes did (mustHex secretHex) rev
@@ -149,7 +134,7 @@ testToken did =
 
 authorizedStore : String -> Store -> <Mint "access"> Store
 authorizedStore did store =
-  let next = storeWithServerSecret testKey store
+  let next = store
   storeSessionOpen
     (sessionFingerprint (testToken did))
     (sessionFingerprint "batch_handlers: no refresh token in this fixture")
@@ -286,14 +271,14 @@ check label ok detail =
 rejectCell : String ->
   String ->
   String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   String ->
   <IO, Mint "access" | e> Int
 rejectCell label expectedCode did server store body =
   let before = storeFingerprint store
   let (next, responseBytes) =
-    handleBytes server testContext store (procedureRequest did body)
+    fixtureHandleBytes server testContext store (procedureRequest did body)
   let value = responseJson responseBytes
   let after = storeFingerprint next
   let code = fieldText "error" value
@@ -339,12 +324,12 @@ runBatch lines =
   let firstRecord = match ops
     row :: _ => mustRecordJson (field 2 row)
     _ => panic "batch_handlers: corpus has no BATCHOP rows"
-  let server = mustServer (mustAccount did)
+  let server = fixtureRecordServer did accountHandleText accountHostText
   let store =
-    authorizedStore did (storeFromRepo (mustRepo did (field 1 meta) initialRev))
+    authorizedStore did (fixtureStore (mustRepo did (field 1 meta) initialRev))
   let before = storeFingerprint store
   let (applied, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -405,13 +390,13 @@ runBatch lines =
     exit 1
 
 emptyBatchCell : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   String ->
   <IO, Mint "access" | e> Int
 emptyBatchCell did server store before =
   let (after, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -459,13 +444,13 @@ createRecordBody did record =
    already consumed -- refused as a duplicate create, and refused on every
    retry until the clock passes it. The commit revision has to clear them. -}
 autoRkeyCell : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   Json ->
   <IO, Mint "access" | e> Int
 autoRkeyCell did server store record =
   let (afterBatch, batchBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -474,7 +459,7 @@ autoRkeyCell did server store record =
         (batchBody did [autoCreateElement record, autoCreateElement record]))
   let batchValue = responseJson batchBytes
   let (_, createBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       afterBatch
@@ -494,13 +479,13 @@ autoRkeyCell did server store record =
    is unchanged, no commit is signed, and the response carries the CURRENT
    commit. -}
 absentDeleteCell : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   String ->
   <IO, Mint "access" | e> Int
 absentDeleteCell did server store before =
   let (after, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store

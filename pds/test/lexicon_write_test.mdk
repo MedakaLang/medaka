@@ -18,27 +18,24 @@ import http.{parseRequest, responseStatus, serializeResponse}
 import json.{Json(..), get, jArray, jObject, parse, stringify}
 import string.{repeat, startsWith}
 import test.{expectEach, expectEqual, expectTrue}
-import lib.handlers.{pdsServer, recordServer, serverLinksEmpty}
+import lib.handlers.{serverLinksEmpty}
 import lib.jwt.{Mint, mintAccessToken}
 import lib.repo.{repoInitFromKeyBytes}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleAnnouncing,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   sessionFingerprint,
-  storeFromRepo,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.tid.{tidParse}
 import test.fixture_support.{
+  FixtureServer,
   fieldText,
+  fixtureHandleAnnouncing,
+  fixtureHandleBytes,
+  fixtureRecordServer,
+  fixtureServerWith,
+  fixtureStore,
   storeFingerprint,
   testKey,
   testNonce,
@@ -65,15 +62,8 @@ testContext : RequestContext
 testContext =
   RequestContext { nowSeconds = testInstant, nonce = testNonce, login = None }
 
-account : Account
-account =
-  resultOrPanic
-    "lexicon_write_test: account setup failed"
-    (makeAccount accountDidText "medaka.example" hostText)
-
-server : Server <Sign "commit">
-server =
-  resultOrPanic "lexicon_write_test: server setup failed" (recordServer account)
+server : FixtureServer <Sign "commit">
+server = fixtureRecordServer accountDidText "medaka.example" hostText
 
 token : Unit -> <Mint "access"> String
 token () =
@@ -96,7 +86,7 @@ initialStore () =
     resultOrPanic
       "lexicon_write_test: repository init failed"
       (repoInitFromKeyBytes accountDidText secret rev)
-  let store = storeWithServerSecret testKey (storeFromRepo repo)
+  let store = fixtureStore repo
   storeSessionOpen
     (sessionFingerprint (token ()))
     (sessionFingerprint "lexicon_write_test: no refresh token")
@@ -113,7 +103,7 @@ send : Store ->
   <Mint "access", Sign "commit"> Answer
 send store nsid fields =
   let (next, bytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -699,20 +689,19 @@ test "a __proto__ key in the request body outside the record is refused under va
 
 -- ── updateHandle ────────────────────────────────────────────────────────────
 
--- `account`'s handle is under `.example`, a TLD `updateHandle` refuses, so
+-- `server`'s handle is under `.example`, a TLD `updateHandle` refuses, so
 -- the handle cells run as the same DID under a handle it accepts.
 currentHandle : String
 currentHandle = "medaka.dev"
 
-fullServer : Server <Mint {"access", "refresh"}, Sign "commit">
+fullServer : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
 fullServer =
-  let handleAccount =
-    resultOrPanic
-      "lexicon_write_test: handle account setup failed"
-      (makeAccount accountDidText currentHandle hostText)
-  resultOrPanic
-    "lexicon_write_test: full server setup failed"
-    (pdsServer handleAccount serverLinksEmpty "lexicon_write_test")
+  fixtureServerWith
+    serverLinksEmpty
+    "lexicon_write_test"
+    accountDidText
+    currentHandle
+    hostText
 
 -- The status an `updateHandle` call is answered, its error name, and whether
 -- it asked the shell to announce an `#identity` event.
@@ -729,7 +718,7 @@ updateHandleOutcome fields =
           "com.atproto.identity.updateHandle"
           (stringify (jObject fields))))
   let (_, response, announced, _) =
-    handleAnnouncing fullServer testContext (initialStore ()) request
+    fixtureHandleAnnouncing fullServer testContext (initialStore ()) request
   let error = match parse (bodyText (serializeResponse response))
     Ok body => fieldText "error" body
     Err _ => ""
@@ -797,7 +786,7 @@ updateHandleCharge bearer bodyJson =
       (parseRequest
         (postJson hostText bearer "com.atproto.identity.updateHandle" bodyJson))
   let (_, _, _, charge) =
-    handleAnnouncing fullServer testContext (initialStore ()) request
+    fixtureHandleAnnouncing fullServer testContext (initialStore ()) request
   charge
 
 handleBody : String -> String

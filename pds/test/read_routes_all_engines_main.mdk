@@ -23,7 +23,7 @@
    `storeEmpty` and asserts the successor is still that empty, unconfigured
    store.
 
-   The second group of cells grades the APPVIEW-PROXY seam (`classifyProxy`),
+   The second group of cells grades the APPVIEW-PROXY seam (`fixtureClassifyProxy`),
    which belongs here for the same reason: it reads the route registry, the
    account and the open sessions, and no repository, so the question "may a
    service credential be minted for this client's `atproto-proxy` header" is
@@ -31,8 +31,9 @@
    assert is the decision itself, including that a refused request carries no
    claim set for anything to sign.
 
-   They run against a store holding a session secret and one open session
-   (`proxySessionStore`) rather than `storeEmpty`, because a forward is made on
+   They run against a store holding one open session
+   (`proxySessionStore`; the session secret is the server's, carried by the
+   fixture server) rather than `storeEmpty`, because a forward is made on
    behalf of the logged-in account and the seam resolves the caller's credential
    before admitting one. That is still repository-free, which is what the eval
    arm's cost turns on: a session is an HMAC over a short string, and `repoInit`
@@ -52,7 +53,6 @@ import http.{Request, parseRequest, serializeResponse}
 import io.{readLines}
 import json.{Json(..), get}
 import string.{contains, join, split, startsWith, toLower, trim}
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.jwt.{
   Mint,
   ServiceAuthRequest,
@@ -71,16 +71,11 @@ import lib.proxy.{
   protectedMethods,
 }
 import lib.server_core.{
-  Account,
+  PdsHost,
   ProxyDecision(..),
   RequestContext(..),
-  Server,
   ServiceAuthDecision(..),
   accessAudience,
-  classifyProxy,
-  classifyServiceAuth,
-  handleBytes,
-  makeAccount,
 }
 import lib.store.{
   Store,
@@ -89,9 +84,17 @@ import lib.store.{
   storeRepo,
   storeSessionOpen,
   storeSize,
-  storeWithServerSecret,
 }
-import test.fixture_support.{testNonce}
+import test.fixture_support.{
+  fixtureClassifyProxy,
+  fixtureClassifyServiceAuth,
+  FixtureServer,
+  fixtureKeyedWith,
+  fixtureHost,
+  fixtureHandleBytes,
+  fixtureServer,
+  testNonce,
+}
 import test.request_support.{pathRequest}
 import test.response_support.{
   bodyText, hasContentType, headText, jsonBody, textOrHex
@@ -111,17 +114,14 @@ expectedDidDocument : String
 expectedDidDocument =
   "{\"@context\":[\"https://www.w3.org/ns/did/v1\"],\"id\":\"did:web:pds.example\",\"service\":[{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\",\"serviceEndpoint\":\"https://pds.example\"}]}"
 
-mustAccount : Account
-mustAccount =
-  resultOrPanic
-    "read_routes: account setup failed"
-    (makeAccount accountDidText accountHandleText accountHostText)
+mustHost : PdsHost
+mustHost = fixtureHost accountHostText
 
-mustServer : Server <Mint {"access", "refresh"}, Sign "commit">
+mustServer : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
 mustServer =
-  resultOrPanic
-    "read_routes: server setup failed"
-    (pdsServer mustAccount serverLinksEmpty "test-driver")
+  fixtureKeyedWith
+    proxySessionKey
+    (fixtureServer accountDidText accountHandleText accountHostText)
 
 {- | The instant every request in this file is placed at. `lib.server_core`
    reads no clock, so each of its callers supplies one. -}
@@ -146,7 +146,7 @@ getWithBody target =
 getWithZeroLengthFraming : String -> Bytes
 getWithZeroLengthFraming target =
   encodeUtf8
-    "GET \{target} HTTP/1.1\r\nHost: \{accountHostText}\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n"
+    "GET \{target} HTTP/1.1\r\nHost: \{accountHandleText}\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n"
 
 postRequest : String -> Bytes
 postRequest target =
@@ -216,7 +216,8 @@ okCell : String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 okCell label request contentType expectedBody =
-  let (next, response) = handleBytes mustServer testContext storeEmpty request
+  let (next, response) =
+    fixtureHandleBytes mustServer testContext storeEmpty request
   let status = statusText response
   let ok =
     status == "200"
@@ -234,7 +235,8 @@ failCell : String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 failCell label request expectedStatus expectedCode =
-  let (next, response) = handleBytes mustServer testContext storeEmpty request
+  let (next, response) =
+    fixtureHandleBytes mustServer testContext storeEmpty request
   let status = statusText response
   let code = errorCode response
   let ok = status == expectedStatus && code == expectedCode && storeIsEmpty next
@@ -249,7 +251,7 @@ preflightCell : String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 preflightCell label target requestedHeaders =
   let (next, response) =
-    handleBytes
+    fixtureHandleBytes
       mustServer
       testContext
       storeEmpty
@@ -284,7 +286,11 @@ preflightDroppedCell : String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 preflightDroppedCell label target =
   let (next, response) =
-    handleBytes mustServer testContext storeEmpty (optionsRequest target "a\tb")
+    fixtureHandleBytes
+      mustServer
+      testContext
+      storeEmpty
+      (optionsRequest target "a\tb")
   let status = statusText response
   let head = headText response
   let ok =
@@ -308,7 +314,7 @@ preflightRepeatedCell : String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 preflightRepeatedCell label target =
   let (next, response) =
-    handleBytes
+    fixtureHandleBytes
       mustServer
       testContext
       storeEmpty
@@ -334,7 +340,8 @@ originOnlyCell : String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 originOnlyCell label request expectedStatus =
-  let (next, response) = handleBytes mustServer testContext storeEmpty request
+  let (next, response) =
+    fixtureHandleBytes mustServer testContext storeEmpty request
   let status = statusText response
   let head = headText response
   let ok =
@@ -413,10 +420,10 @@ videoConfiguredAudiences =
 
 {- | The session every proxy cell below calls as.
 
-   A proxied read is made on behalf of the logged-in account, so `classifyProxy`
+   A proxied read is made on behalf of the logged-in account, so `fixtureClassifyProxy`
    refuses one whose caller presented no access token of its own — which means
-   these cells need a real minted token and a store that has the secret it was
-   minted with and an open session for it. The values are fixed rather than
+   these cells need a real minted token and a store that holds an open session
+   for it, under the secret the fixture server carries. The values are fixed rather than
    drawn from anywhere: what the cells grade is the DECISION, and a token is
    only an input to it.
 
@@ -439,14 +446,14 @@ proxyAccessToken () =
   mintAccessToken
     proxySessionKey
     accountDidText
-    (accessAudience mustAccount)
+    (accessAudience mustHost)
     "read-routes-proxy-cells"
     1699999000
     1700003600
 
 proxySessionStore : Unit -> <Mint "access"> Store
 proxySessionStore () =
-  let store = storeWithServerSecret proxySessionKey storeEmpty
+  let store = storeEmpty
   storeSessionOpen
     (sessionFingerprint (proxyAccessToken ()))
     (sessionFingerprint "read-routes-proxy-refresh")
@@ -578,7 +585,7 @@ proxyCell : String ->
   <IO, Mint "access"> Int
 proxyCell label policy bytes expected =
   let decision =
-    classifyProxy
+    fixtureClassifyProxy
       mustServer
       testContext
       policy
@@ -682,7 +689,7 @@ mixedCaseNsidTarget = xrpc "App.Bsky.Feed.getTimeline?limit=2"
    signed for them.
 
    It lives here rather than in a gate of its own because every cell is
-   repository-free — `classifyProxy` reads the registry and the account, never
+   repository-free — `fixtureClassifyProxy` reads the registry and the account, never
    the store — so all three engines can run it for the price of the cells
    themselves. -}
 runProxyCells : Unit -> <IO, Mint "access"> Int
@@ -982,7 +989,7 @@ serviceAuthOutcome NotServiceAuth = "decision=not-service-auth signed=none"
 serviceAuthOutcome (ServiceAuthRefused response) =
   let bytes = serializeResponse response
   "decision=refused status=\{statusText bytes} error=\{errorCode bytes} message=\{errorMessage bytes} signed=none"
-serviceAuthOutcome (ServiceAuthMinted claims) =
+serviceAuthOutcome (ServiceAuthMinted _ claims) =
   "decision=minted \{serviceClaimText claims}"
 
 serviceAuthCell : String ->
@@ -992,7 +999,7 @@ serviceAuthCell : String ->
   <IO, Mint "access"> Int
 serviceAuthCell label policy bytes expected =
   let decision =
-    classifyServiceAuth
+    fixtureClassifyServiceAuth
       mustServer
       testContext
       policy
@@ -1056,7 +1063,7 @@ protectedMethodsCell rows =
    identity over to a service, and on what terms.
 
    They belong beside the proxy cells for the same reason those belong here —
-   `classifyServiceAuth` reads the registry, the account and the open sessions
+   `fixtureClassifyServiceAuth` reads the registry, the account and the open sessions
    and no repository, so all three engines can grade it for the price of the
    cells. The socket half, where a real client spends a real token on the chat
    stub, is `pds/test/serve_e2e.sh`'s. -}
@@ -1302,7 +1309,7 @@ runCells corpus =
   let atprotoDid =
     okCell
       "wellknown-atproto-did"
-      (pathRequest accountHostText "/.well-known/atproto-did")
+      (pathRequest accountHandleText "/.well-known/atproto-did")
       "text/plain; charset=utf-8"
       accountDidText
   let wellKnownPost =
@@ -1368,7 +1375,7 @@ runCells corpus =
       "describe-server"
       (pathRequest accountHostText (xrpc "com.atproto.server.describeServer"))
       "application/json"
-      "{\"did\":\"\{accountDidText}\",\"availableUserDomains\":[],\"inviteCodeRequired\":false,\"blobUploadLimit\":5242880}"
+      "{\"did\":\"did:web:\{accountHostText}\",\"availableUserDomains\":[],\"inviteCodeRequired\":false,\"blobUploadLimit\":5242880}"
   let getRecord =
     failCell
       "get-record-unconfigured"
@@ -1471,7 +1478,7 @@ runCells corpus =
   let originOnly200 =
     originOnlyCell
       "origin-only-on-200"
-      (pathRequest accountHostText "/.well-known/atproto-did")
+      (pathRequest accountHandleText "/.well-known/atproto-did")
       "200"
   let originOnly401 =
     originOnlyCell

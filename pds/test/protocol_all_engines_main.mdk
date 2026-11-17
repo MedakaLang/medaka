@@ -24,17 +24,16 @@ import lib.resource_limits.{
   maxHttpClientHeaderFields,
   maxHttpClientStatusLineBytes,
 }
+import lib.hosting.{Account}
 import lib.server_core.{
-  Account,
+  PdsHost,
   RequestContext(..),
-  Handler,
-  Server,
-  handleBytes,
-  makeAccount,
+  AccountHandler,
   makeServer,
 }
 import lib.store.{Store, storeEmpty, storeGet, storePut, storeSize}
 import lib.xrpc.{
+  Addressing(..),
   AuthPolicy(..),
   Endpoint,
   InputPolicy(..),
@@ -44,7 +43,14 @@ import lib.xrpc.{
   procedureEndpoint,
   queryEndpoint,
 }
-import test.fixture_support.{testNonce}
+import test.fixture_support.{
+  FixtureServer,
+  fixtureWrap,
+  fixtureAccount,
+  fixtureHandleBytes,
+  fixtureHost,
+  testNonce,
+}
 import test.request_support.{resourceRequest}
 import test.response_support.{expectedError, expectedTextResponse}
 
@@ -79,22 +85,36 @@ registry : Registry
 registry =
   mustRegistry
     (makeRegistry [
-      mustEndpoint (queryEndpoint "com.example.query.fixed" PublicRoute),
-      mustEndpoint (queryEndpoint "Com.Example.query.caseFixed" PublicRoute),
       mustEndpoint
-        (procedureEndpoint "com.example.params.check" NoInput PublicRoute),
+        (queryEndpoint "com.example.query.fixed" PublicRoute ByRepoParam),
       mustEndpoint
-        (procedureEndpoint "com.example.raw.echo" RawInput PublicRoute),
+        (queryEndpoint "Com.Example.query.caseFixed" PublicRoute ByRepoParam),
       mustEndpoint
-        (procedureEndpoint "com.example.block.put" RawInput PublicRoute),
+        (procedureEndpoint
+          "com.example.params.check"
+          NoInput
+          PublicRoute
+          ByRepoParam),
+      mustEndpoint
+        (procedureEndpoint
+          "com.example.raw.echo"
+          RawInput
+          PublicRoute
+          ByRepoParam),
+      mustEndpoint
+        (procedureEndpoint
+          "com.example.block.put"
+          RawInput
+          PublicRoute
+          ByRepoParam),
     ])
 
-handler : Handler <>
-handler _ _ store (QueryCall "com.example.query.fixed" _) =
+handler : AccountHandler <>
+handler _ _ _ _ store (QueryCall "com.example.query.fixed" _) =
   (store, mustResponse 200 "OK" "fixed")
-handler _ _ store (QueryCall "Com.Example.query.caseFixed" _) =
+handler _ _ _ _ store (QueryCall "Com.Example.query.caseFixed" _) =
   (store, mustResponse 200 "OK" "authority-case")
-handler _ _ store (ProcedureNoInputCall "com.example.params.check" [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue]) =
+handler _ _ _ _ store (ProcedureNoInputCall "com.example.params.check" [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue, QueryParam _ _]) =
   if firstName == "dryRun"
     && firstValue == "true"
     && secondName == "dryRun"
@@ -104,7 +124,7 @@ handler _ _ store (ProcedureNoInputCall "com.example.params.check" [QueryParam f
     (store, mustResponse 200 "OK" "params-ordered")
   else
     panic "protocol_all_engines: procedure parameter order mismatch"
-handler _ _ store (ProcedureRawCall "com.example.raw.echo" [] media bytes) =
+handler _ _ _ _ store (ProcedureRawCall "com.example.raw.echo" _ media bytes) =
   let mediaType = mediaTypeType media
   let mediaSubtype = mediaTypeSubtype media
   if mediaType == "text"
@@ -121,22 +141,19 @@ handler _ _ store (ProcedureRawCall "com.example.raw.echo" [] media bytes) =
     (store, mustResponse 200 "OK" "raw-opaque")
   else
     panic "protocol_all_engines: raw media/body preservation mismatch"
-handler _ _ store (ProcedureRawCall "com.example.block.put" [] _ bytes) =
+handler _ _ _ _ store (ProcedureRawCall "com.example.block.put" _ _ bytes) =
   match storePut (cidForRaw bytes) bytes store
     Err message =>
       panic "protocol_all_engines: verified store update failed: \{message}"
     Ok next => (next, mustResponse 201 "Created" "stored")
-handler _ _ _ _ = panic "protocol_all_engines: unexpected routed call"
+handler _ _ _ _ _ _ = panic "protocol_all_engines: unexpected routed call"
 
 account : Account
 account =
-  match (makeAccount
-    "did:plc:medakaprotocoltest"
-    "protocol.example"
-    "pds.example")
-    Ok value => value
-    Err message =>
-      panic "protocol_all_engines: account setup failed: \{message}"
+  fixtureAccount "did:plc:medakaprotocoltest" "protocol.example" "pds.example"
+
+host : PdsHost
+host = fixtureHost "pds.example"
 
 {- | The instant every request in this file is placed at. `lib.server_core`
    reads no clock, so each of its callers supplies one. -}
@@ -147,8 +164,14 @@ testContext : RequestContext
 testContext =
   RequestContext { nowSeconds = 1700000000, nonce = testNonce, login = None }
 
-server : Server <>
-server = makeServer account registry handler
+server : FixtureServer <>
+server =
+  fixtureWrap
+    (makeServer host registry handler (_ _ => serverWideAnswer))
+    account
+
+serverWideAnswer : Response
+serverWideAnswer = mustResponse 501 "Not Implemented" "no server-wide routes"
 
 seedBytes : Bytes
 seedBytes = encodeUtf8 "seed"
@@ -165,12 +188,12 @@ seedPreserved store = storeGet (cidForRaw seedBytes) store == Some seedBytes
 fixedQuery : Bytes
 fixedQuery =
   encodeUtf8
-    "GET /xrpc/com.example.query.fixed?one=1&one=2 HTTP/1.1\r\nHost: pds.example\r\n\r\n"
+    "GET /xrpc/com.example.query.fixed?one=1&one=2&repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\n\r\n"
 
 chunkedPut : Bytes
 chunkedPut =
   encodeUtf8
-    "POST /xrpc/com.example.block.put HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n"
+    "POST /xrpc/com.example.block.put?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nTransfer-Encoding: chunked\r\n\r\n1\r\na\r\n2\r\nbc\r\n0\r\n\r\n"
 
 malformedRequest : Bytes
 malformedRequest =
@@ -195,38 +218,38 @@ invalidTargetRequest =
 rawTextRequest : Bytes
 rawTextRequest =
   encodeUtf8
-    "POST /xrpc/com.example.raw.echo HTTP/1.1\r\nHost: pds.example\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello"
+    "POST /xrpc/com.example.raw.echo?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\nContent-Type: text/plain\r\nContent-Length: 5\r\n\r\nhello"
 
 rawJsonRequest : Bytes
 rawJsonRequest =
   encodeUtf8
-    "POST /xrpc/com.example.raw.echo HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/json\r\nContent-Length: 6\r\n\r\n{nope}"
+    "POST /xrpc/com.example.raw.echo?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/json\r\nContent-Length: 6\r\n\r\n{nope}"
 
 rawOpaqueRequest : Bytes
 rawOpaqueRequest =
   encodeUtf8
-      "POST /xrpc/com.example.raw.echo HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\n"
+      "POST /xrpc/com.example.raw.echo?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\nContent-Type: application/octet-stream\r\nContent-Length: 3\r\n\r\n"
     ++ fromU8Array [|0, 128, 255|]
 
 procedureParamsRequest : Bytes
 procedureParamsRequest =
   encodeUtf8
-    "POST /xrpc/com.example.params.check?dryRun=true&dryRun=&flag HTTP/1.1\r\nHost: pds.example\r\n\r\n"
+    "POST /xrpc/com.example.params.check?dryRun=true&dryRun=&flag&repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\n\r\n"
 
 uppercaseAuthorityRequest : Bytes
 uppercaseAuthorityRequest =
   encodeUtf8
-    "GET /xrpc/com.example.query.caseFixed HTTP/1.1\r\nHost: pds.example\r\n\r\n"
+    "GET /xrpc/com.example.query.caseFixed?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: pds.example\r\n\r\n"
 
 emptyRegPortRequest : Bytes
 emptyRegPortRequest =
   encodeUtf8
-    "GET /xrpc/com.example.query.fixed HTTP/1.1\r\nHost: example.com:\r\n\r\n"
+    "GET /xrpc/com.example.query.fixed?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: example.com:\r\n\r\n"
 
 emptyIpPortRequest : Bytes
 emptyIpPortRequest =
   encodeUtf8
-    "GET /xrpc/com.example.query.fixed HTTP/1.1\r\nHost: [::1]:\r\n\r\n"
+    "GET /xrpc/com.example.query.fixed?repo=did:plc:medakaprotocoltest HTTP/1.1\r\nHost: [::1]:\r\n\r\n"
 
 unknownRequest : Bytes
 unknownRequest =
@@ -235,7 +258,8 @@ unknownRequest =
 
 checkFixedQuery : Unit -> <IO> Unit
 checkFixedQuery () =
-  let (next, response) = handleBytes server testContext seededStore fixedQuery
+  let (next, response) =
+    fixtureHandleBytes server testContext seededStore fixedQuery
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "fixed" then
@@ -246,7 +270,8 @@ checkFixedQuery () =
 checkChunkedUpdate : Unit -> <IO> Unit
 checkChunkedUpdate () =
   let expectedBody = encodeUtf8 "abc"
-  let (next, response) = handleBytes server testContext seededStore chunkedPut
+  let (next, response) =
+    fixtureHandleBytes server testContext seededStore chunkedPut
   if storeSize next == 2
     && seedPreserved next
     && storeGet (cidForRaw expectedBody) next == Some expectedBody
@@ -258,7 +283,7 @@ checkChunkedUpdate () =
 checkMalformed : Unit -> <IO> Unit
 checkMalformed () =
   let (next, response) =
-    handleBytes server testContext seededStore malformedRequest
+    fixtureHandleBytes server testContext seededStore malformedRequest
   if storeSize next == 1
     && seedPreserved next
     && response
@@ -273,7 +298,8 @@ checkMalformed () =
 
 malformedIsUnchanged : Bytes -> Bool
 malformedIsUnchanged request =
-  let (next, response) = handleBytes server testContext seededStore request
+  let (next, response) =
+    fixtureHandleBytes server testContext seededStore request
   storeSize next == 1
     && seedPreserved next
     && response
@@ -308,7 +334,7 @@ checkInvalidTarget () =
 checkRawText : Unit -> <IO> Unit
 checkRawText () =
   let (next, response) =
-    handleBytes server testContext seededStore rawTextRequest
+    fixtureHandleBytes server testContext seededStore rawTextRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "raw-text" then
@@ -319,7 +345,7 @@ checkRawText () =
 checkRawJson : Unit -> <IO> Unit
 checkRawJson () =
   let (next, response) =
-    handleBytes server testContext seededStore rawJsonRequest
+    fixtureHandleBytes server testContext seededStore rawJsonRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "raw-json" then
@@ -331,7 +357,7 @@ checkRawJson () =
 checkRawOpaque : Unit -> <IO> Unit
 checkRawOpaque () =
   let (next, response) =
-    handleBytes server testContext seededStore rawOpaqueRequest
+    fixtureHandleBytes server testContext seededStore rawOpaqueRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "raw-opaque" then
@@ -343,7 +369,7 @@ checkRawOpaque () =
 checkProcedureParams : Unit -> <IO> Unit
 checkProcedureParams () =
   let (next, response) =
-    handleBytes server testContext seededStore procedureParamsRequest
+    fixtureHandleBytes server testContext seededStore procedureParamsRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "params-ordered" then
@@ -355,7 +381,7 @@ checkProcedureParams () =
 checkUppercaseAuthority : Unit -> <IO> Unit
 checkUppercaseAuthority () =
   let (next, response) =
-    handleBytes server testContext seededStore uppercaseAuthorityRequest
+    fixtureHandleBytes server testContext seededStore uppercaseAuthorityRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "authority-case" then
@@ -367,11 +393,14 @@ checkUppercaseAuthority () =
 checkAuthorityDuplicateIdentity : Unit -> <IO> Unit
 checkAuthorityDuplicateIdentity () =
   let lower =
-    mustEndpoint (queryEndpoint "com.example.identity.echo" PublicRoute)
+    mustEndpoint
+      (queryEndpoint "com.example.identity.echo" PublicRoute ByRepoParam)
   let upperAuthority =
-    mustEndpoint (queryEndpoint "Com.Example.identity.echo" PublicRoute)
+    mustEndpoint
+      (queryEndpoint "Com.Example.identity.echo" PublicRoute ByRepoParam)
   let upperMethod =
-    mustEndpoint (queryEndpoint "com.example.identity.Echo" PublicRoute)
+    mustEndpoint
+      (queryEndpoint "com.example.identity.Echo" PublicRoute ByRepoParam)
   match (
     makeRegistry [lower, upperAuthority],
     makeRegistry [lower, upperMethod],
@@ -384,7 +413,7 @@ checkAuthorityDuplicateIdentity () =
 checkEmptyRegPort : Unit -> <IO> Unit
 checkEmptyRegPort () =
   let (next, response) =
-    handleBytes server testContext seededStore emptyRegPortRequest
+    fixtureHandleBytes server testContext seededStore emptyRegPortRequest
   if response == expectedTextResponse 200 "OK" "fixed"
     && storeSize next == 1
     && seedPreserved next then
@@ -395,7 +424,7 @@ checkEmptyRegPort () =
 checkEmptyIpPort : Unit -> <IO> Unit
 checkEmptyIpPort () =
   let (next, response) =
-    handleBytes server testContext seededStore emptyIpPortRequest
+    fixtureHandleBytes server testContext seededStore emptyIpPortRequest
   if seedPreserved next
     && response == expectedTextResponse 200 "OK" "fixed"
     && storeSize next == 1 then
@@ -406,7 +435,7 @@ checkEmptyIpPort () =
 checkUnknown : Unit -> <IO> Unit
 checkUnknown () =
   let (next, response) =
-    handleBytes server testContext seededStore unknownRequest
+    fixtureHandleBytes server testContext seededStore unknownRequest
   if storeSize next == 1
     && seedPreserved next
     && response
@@ -422,7 +451,7 @@ checkUnknown () =
 checkResource : Unit -> <IO> Unit
 checkResource () =
   let (next, response) =
-    handleBytes server testContext seededStore resourceRequest
+    fixtureHandleBytes server testContext seededStore resourceRequest
   if storeSize next == 1
     && seedPreserved next
     && response

@@ -1,26 +1,49 @@
-{- | The one holder of the account key for service-auth signing.
+{- | The one holder of the account keys for service-auth signing.
 
-   The key enters through `makeServiceSigner` and leaves only as a signature
+   Each key enters through `makeServiceSigners` and leaves only as a signature
    over a `ServiceAuthRequest`, which `lib.server_core` produces after grading
    the audience, the method and the expiry. There is no accessor, so no other
-   module can sign anything with the key or render it. An `Err` carries
-   `lib.jwt`'s message and never the token or the key. -}
+   module can sign anything with a key or render one. A token is signed by the
+   signer of the account the request was ADDRESSED to, looked up by DID: a
+   caller that names an account with no row gets an `Err` and nothing is
+   signed, rather than a token signed by some other account's key. An `Err`
+   carries `lib.jwt`'s message or the missing-row message and never the token,
+   a key or a DID. -}
 
+import map as M
+import lib.hosting.{Account, accountDid}
 import lib.jwt.{ServiceAuthRequest, mintServiceToken}
 import lib.sign.{SecretKey, Sign}
 
-export data ServiceSigner = ServiceSigner SecretKey
+-- The DID-keyed rows. The representation is private so that nothing can read a
+-- key back out of the table.
+export data ServiceSigners = ServiceSigners (M.Map String SecretKey)
 
+{- | The signers for the accounts this server hosts, one row per account.
+
+   A DID listed twice is refused, as `hostingAdmit` refuses it, rather than
+   keeping one of its two keys; the refusal names no key and no DID. -}
 export
-makeServiceSigner : SecretKey -> ServiceSigner
-makeServiceSigner key = ServiceSigner key
+makeServiceSigners : List (Account, SecretKey) -> Result String ServiceSigners
+makeServiceSigners rows =
+  let table =
+    M.fromList (map ((account, key) => (accountDid account, key)) rows)
+  if M.size table == length rows then
+    Ok (ServiceSigners table)
+  else
+    Err "service_signer: DID listed twice"
 
-{- | Sign one classifier-produced claim set and hand the credential back.
+{- | Sign one classifier-produced claim set with the key of `account` and hand
+   the credential back.
 
-   `Err` is reachable only when the RFC 6979 nonce schedule exhausts its retry
-   bound, which no input chooses and no caller can provoke. -}
+   `Err` is the missing-row refusal, or the RFC 6979 nonce schedule exhausting
+   its retry bound, which no input chooses and no caller can provoke. -}
 export
-signServiceAuth : ServiceSigner ->
+signServiceAuth : ServiceSigners ->
+  Account ->
   ServiceAuthRequest ->
   <Sign "service-auth"> Result String String
-signServiceAuth (ServiceSigner key) claims = mintServiceToken key claims
+signServiceAuth (ServiceSigners rows) account claims =
+  match M.get (accountDid account) rows
+    None => Err "no service signer for this account"
+    Some key => mintServiceToken key claims

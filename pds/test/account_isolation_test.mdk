@@ -1,0 +1,1399 @@
+{- | The isolation law of `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md` §4.6,
+   graded over a `Hosting` of two accounts through the real full-API server.
+
+   Every cell is written from that section and from the public API of
+   `lib.server_core`, `lib.hosting`, `lib.handlers`, `lib.xrpc`, `lib.jwt`,
+   `lib.store` and `lib.credential`. Two accounts, ALICE and BOB, both hold a
+   repository, a password credential derived at `defaultIterations`,
+   preferences and an open session. A request is graded by what it did to
+   BOB's state and to the server secret, never by what a handler says it did.
+
+   `storePrint` is what this file can see of a `Store`: the repository head
+   (latest commit CID and MST root CID), the open, consumed and superseded
+   session rows, the preference items, the credential's salt, iteration count
+   and derived key, and the blob half's block count, blob version and blob
+   byte total. A change to BOB's state that none of those can see is
+   invisible here. The server secret has no accessor that returns its bytes,
+   so `secretIntact` re-verifies a token minted with the original key under
+   whatever key the successor `Hosting` holds.
+
+   I1 is a matrix over the registry's gated routes (`pdsRegistry`,
+   `registryEndpoints`, `endpointAuth`, `endpointInput`), so a route
+   registered later is requested without an edit here. Its input is
+   `bodyNaming`'s for the routes whose input has a known shape, and one object
+   naming BOB in every field a route could read otherwise. -}
+
+import bytes as B
+import bytes.{Bytes, encodeUtf8, fromU8Array}
+import hex as Hex
+import http.{Request, parseRequest}
+import json.{Json(..), jArray, jObject, stringify}
+import list.{lookup}
+import string.{concat, contains, join}
+import u8 as U8
+import test.{
+  expectAll,
+  expectAtLeast,
+  expectEach,
+  expectEqual,
+  expectSatisfies,
+  expectTrue,
+}
+import lib.credential.{
+  LoginCheck,
+  LoginVerdict,
+  credentialDigest,
+  credentialIterations,
+  credentialSalt,
+  defaultIterations,
+  loginCheckAdvance,
+  loginCheckVerdict,
+  makeCredential,
+  passwordFromText,
+}
+import lib.handlers.{pdsRegistry, pdsServer, serverLinksEmpty}
+import lib.hosting.{
+  Account,
+  Hosting,
+  accountDid,
+  accountHandle,
+  hostingAccounts,
+  hostingAdmit,
+  hostingByDid,
+  hostingEmpty,
+  hostingRefusalMessage,
+  hostingServerSecret,
+  hostingWithServerSecret,
+  hostingWithStore,
+}
+import lib.jwt.{
+  Mint,
+  ServiceAuthRequest(..),
+  mintAccessToken,
+  mintRefreshToken,
+  mintServiceToken,
+  verifyToken,
+}
+import lib.pbkdf2.{Kdf}
+import lib.proxy.{AppviewTable, makeAppviewRoute, makeAppviewTable}
+import lib.repo.{repoInitFromKeyBytes}
+import lib.server_core.{
+  Handled(..),
+  PdsHost,
+  ProxyDecision(..),
+  RequestContext(..),
+  Server,
+  ServiceAuthDecision(..),
+  accessAudience,
+  classifyLogin,
+  classifyProxy,
+  classifyServiceAuth,
+  handleAnnouncing,
+  handleBytes,
+  refreshAudience,
+  serverDid,
+}
+import lib.sign.{SecretKey, Sign, secretKeyFromBytes}
+import lib.store.{
+  SessionRow(..),
+  Store,
+  sessionFingerprint,
+  storeBlobBytes,
+  storeBlobVersion,
+  storeCredential,
+  storeEmpty,
+  storePreferences,
+  storeSessionOpen,
+  storeSessionRows,
+  storeSize,
+  storeWithCredential,
+  storeWithPreferences,
+  storeWithRepo,
+}
+import lib.tid.{tidParse}
+import lib.xrpc.{
+  AuthPolicy(..),
+  Endpoint,
+  InputPolicy(..),
+  endpointAuth,
+  endpointInput,
+  endpointNsid,
+  registryEndpoints,
+}
+import test.fixture_support.{
+  fixtureAccountOf,
+  fixtureHost,
+  isGated,
+  storeFingerprint,
+  testKey,
+}
+import test.request_support.{loginJson}
+import test.response_support.{bodyText, outcome, stringField, textOrHex}
+
+-- # Fixtures
+
+hostText : String
+hostText = "pds.test"
+
+host : PdsHost
+host = fixtureHost hostText
+
+nowSeconds : Int
+nowSeconds = 1700000000
+
+context : RequestContext
+context = RequestContext {
+  nowSeconds = nowSeconds,
+  nonce = fromU8Array (arrayMakeWith 16 (i => U8.truncate (i * 11 + 5))),
+  login = None,
+}
+
+server : Server <Mint {"access", "refresh"}, Sign "commit">
+server =
+  resultOrPanic
+    "account_isolation_test: server"
+    (pdsServer host serverLinksEmpty "isolation-test")
+
+-- | One hosted account's fixture inputs. `tag` keeps every token id and
+-- sentinel distinct per account.
+data Who = Who {
+  did : String,
+  handleName : String,
+  password : String,
+  keyHex : String,
+  tag : String,
+  saltSeed : Int,
+}
+
+alice : Who
+alice = Who {
+  did = "did:plc:isolationalice",
+  handleName = "alice.test",
+  password = "alice-password-for-isolation",
+  keyHex = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+  tag = "alice",
+  saltSeed = 3,
+}
+
+bob : Who
+bob = Who {
+  did = "did:plc:isolationbob",
+  handleName = "bob.test",
+  password = "bob-password-for-isolation",
+  keyHex = "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40",
+  tag = "bob",
+  saltSeed = 9,
+}
+
+keyBytesOf : Who -> Bytes
+keyBytesOf who =
+  resultOrPanic "account_isolation_test: key bytes" (Hex.decode who.keyHex)
+
+repoKeyOf : Who -> SecretKey
+repoKeyOf who =
+  resultOrPanic
+    "account_isolation_test: repo key"
+    (secretKeyFromBytes (keyBytesOf who))
+
+accountOf : Who -> Account
+accountOf who = fixtureAccountOf who.did who.handleName
+
+accessTokenOf : Who -> <Mint "access"> String
+accessTokenOf who = accessTokenFor who.did "\{who.tag}-access"
+
+refreshTokenOf : Who -> <Mint "refresh"> String
+refreshTokenOf who =
+  mintRefreshToken
+    testKey
+    who.did
+    (refreshAudience host)
+    "\{who.tag}-refresh"
+    (nowSeconds - 60)
+    (nowSeconds + 3600)
+
+-- | An access token the server's own secret signed for `subject`. Its
+-- session is open in no `Store` unless a cell opens it.
+accessTokenFor : String -> String -> <Mint "access"> String
+accessTokenFor subject jti =
+  mintAccessToken
+    testKey
+    subject
+    (accessAudience host)
+    jti
+    (nowSeconds - 60)
+    (nowSeconds + 3600)
+
+preferencesOf : Who -> List Json
+preferencesOf who = [
+  jObject [
+    ("$type", JString "app.bsky.actor.defs#adultContentPref"),
+    ("enabled", JBool True),
+    ("sentinel", JString "\{who.tag}-preference-sentinel"),
+  ],
+]
+
+-- | The account's whole `Store`: repository, credential at the shipped
+-- iteration count, preferences and one open session.
+storeOf : Who ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Store
+storeOf = storeAtIterations defaultIterations
+
+-- | `storeOf`, with the credential derived at `iterations` rounds.
+storeAtIterations : Int ->
+  Who ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Store
+storeAtIterations iterations who =
+  let rev =
+    resultOrPanic "account_isolation_test: rev" (tidParse "3ke6kg3wk222b")
+  let repo =
+    resultOrPanic
+      "account_isolation_test: repository"
+      (repoInitFromKeyBytes who.did (keyBytesOf who) rev)
+  let salt =
+    fromU8Array (arrayMakeWith 16 (i => U8.truncate (i * 13 + who.saltSeed)))
+  let credential =
+    resultOrPanic
+      "account_isolation_test: credential"
+      (makeCredential salt iterations (passwordFromText who.password))
+  storeWithPreferences
+    (preferencesOf who)
+    (storeSessionOpen
+      (sessionFingerprint (accessTokenOf who))
+      (sessionFingerprint (refreshTokenOf who))
+      (nowSeconds + 3600)
+      (storeWithCredential credential (storeWithRepo repo storeEmpty)))
+
+admitWho : Who ->
+  Hosting ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+admitWho who hosting =
+  resultOrPanic
+    "account_isolation_test: admit"
+    (mapErr
+      hostingRefusalMessage
+      (hostingAdmit (accountOf who) (storeOf who) hosting))
+
+worldCell : Ref (Option Hosting)
+worldCell = Ref None
+
+-- | The two-account `Hosting` every cell starts from.
+world : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+world () = match !worldCell
+  Some v => v
+  None =>
+    let v =
+      admitWho
+        bob
+        (admitWho alice (hostingWithServerSecret testKey hostingEmpty))
+    worldCell := Some v
+    v
+
+-- | `world` with one more session, for `token`, open in `who`'s store only.
+worldOpening : Who ->
+  String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+worldOpening who token = match hostingByDid who.did (world ())
+  None => panic "account_isolation_test: account is not hosted"
+  Some (account, store) =>
+    hostingWithStore
+      account
+      (storeSessionOpen
+        (sessionFingerprint token)
+        (sessionFingerprint "\{token}-refresh")
+        (nowSeconds + 3600)
+        store)
+      (world ())
+
+-- # Fingerprints
+
+rowText : SessionRow -> String
+rowText (OpenSessionRow access refresh expires family) =
+  "open:\{Hex.encode access}:\{Hex.encode refresh}:\{expires}:\{Hex.encode family}"
+rowText (ConsumedRefreshRow refresh family at ends replayed) =
+  "consumed:\{Hex.encode refresh}:\{Hex.encode family}:\{at}:\{ends}:\{map Hex.encode replayed}"
+rowText (SupersededRefreshRow refresh family until) =
+  "superseded:\{Hex.encode refresh}:\{Hex.encode family}:\{until}"
+
+credentialText : Store -> String
+credentialText store = match storeCredential store
+  None => "<no credential>"
+  Some record =>
+    "\{Hex.encode (credentialSalt record)}/\{credentialIterations record}/\{Hex.encode (credentialDigest record)}"
+
+-- | What this file can see of one `Store`.
+storePrint : Store -> String
+storePrint store = join "|" [
+  storeFingerprint store,
+  join ";" (map rowText (storeSessionRows store)),
+  join "," (map stringify (storePreferences store)),
+  credentialText store,
+  "blocks=\{storeSize store} version=\{storeBlobVersion store} bytes=\{storeBlobBytes store}",
+]
+
+accountPrint : Who -> Hosting -> String
+accountPrint who hosting = match hostingByDid who.did hosting
+  None => "<not hosted>"
+  Some (account, store) =>
+    "\{accountDid account}/\{accountHandle account}/\{storePrint store}"
+
+hostedDids : Hosting -> List String
+hostedDids hosting = map accountDid (hostingAccounts hosting)
+
+-- | Whether the successor `Hosting` still holds the secret the tokens above
+-- were signed with: a token that secret signed still verifies under it.
+secretIntact : Hosting -> <Mint "access"> Bool
+secretIntact hosting = match hostingServerSecret hosting
+  None => False
+  Some key =>
+    isOk
+      (verifyToken
+        key
+        (accessAudience host)
+        nowSeconds
+        (accessTokenFor "did:plc:secretprobe" "secret-probe"))
+
+-- | Whether nothing a request could change moved: both accounts and the
+-- secret.
+allUnmoved : Hosting -> Hosting -> <Mint "access"> Bool
+allUnmoved before after =
+  accountPrint alice before == accountPrint alice after
+    && accountPrint bob before == accountPrint bob after
+    && hostedDids before == hostedDids after
+    && secretIntact after
+
+-- # Requests
+
+headerLines : List String -> String
+headerLines headers = concat (map (line => "\{line}\r\n") headers)
+
+authLine : String -> List String
+authLine "" = []
+authLine token = ["Authorization: Bearer \{token}"]
+
+getWire : String -> List String -> Bytes
+getWire target headers =
+  encodeUtf8 "GET \{target} HTTP/1.1\r\n\{headerLines headers}\r\n"
+
+postWire : String -> List String -> String -> Bytes -> Bytes
+postWire target headers contentType body =
+  let typeLine =
+    if contentType == "" then [] else ["Content-Type: \{contentType}"]
+  encodeUtf8
+      "POST \{target} HTTP/1.1\r\n\{headerLines (headers ++ typeLine)}Content-Length: \{B.length body}\r\n\r\n"
+    ++ body
+
+-- | One request's bytes through the real server over `hosting`.
+run : Hosting ->
+  Bytes ->
+  <Mint {"access", "refresh"}, Sign "commit"> (Hosting, Bytes)
+run hosting bytes = handleBytes server context hosting bytes
+
+-- | The answer to one request over the two-account `Hosting`.
+answerTo : Bytes ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Bytes
+answerTo bytes = snd (run (world ()) bytes)
+
+parsed : Bytes -> Request
+parsed bytes =
+  resultOrPanic "account_isolation_test: request" (parseRequest bytes)
+
+-- | How a request tries to name BOB beyond its body and parameters.
+data Naming = BodyOnly | HostNames | ProxyNames
+
+namingLabel : Naming -> String
+namingLabel BodyOnly = "body and parameters"
+namingLabel HostNames = "Host"
+namingLabel ProxyNames = "atproto-proxy"
+
+namings : List Naming
+namings = [BodyOnly, HostNames, ProxyNames]
+
+namingHeaders : Naming -> Who -> List String
+namingHeaders BodyOnly _ = ["Host: \{hostText}"]
+namingHeaders HostNames target = ["Host: \{target.handleName}"]
+namingHeaders ProxyNames target =
+  ["Host: \{hostText}", "atproto-proxy: \{target.did}#atproto_pds"]
+
+-- # The route matrix
+
+gatedEndpoints : List Endpoint
+gatedEndpoints =
+  filter
+    (endpoint => isGated (endpointAuth endpoint))
+    (registryEndpoints
+      (resultOrPanic "account_isolation_test: registry" pdsRegistry))
+
+gatedNsids : List String
+gatedNsids = map endpointNsid gatedEndpoints
+
+recordJson : Json
+recordJson = jObject [
+  ("$type", JString "app.bsky.feed.post"),
+  ("text", JString "naming somebody else"),
+  ("createdAt", JString "2026-01-01T00:00:00.000Z"),
+]
+
+recordFields : Who -> Json
+recordFields target = jObject [
+  ("repo", JString target.did),
+  ("collection", JString "app.bsky.feed.post"),
+  ("rkey", JString "isolation-1"),
+  ("record", recordJson),
+  ("validate", JBool False),
+]
+
+createWrite : Json
+createWrite = jObject [
+  ("$type", JString "com.atproto.repo.applyWrites#create"),
+  ("collection", JString "app.bsky.feed.post"),
+  ("rkey", JString "isolation-1"),
+  ("value", recordJson),
+]
+
+-- | A preference item `target`'s own sentinels do not match, so a write
+-- that lands changes the set.
+writtenPreferences : Who -> Json
+writtenPreferences target = jObject [
+  (
+    "preferences",
+    jArray [
+      jObject [
+        ("$type", JString "app.bsky.actor.defs#adultContentPref"),
+        ("enabled", JBool False),
+        ("sentinel", JString "\{target.tag}-written"),
+      ],
+    ],
+  ),
+]
+
+-- | Every field a route could read as an account, naming `target`.
+kitchenSink : Who -> Json
+kitchenSink target = jObject [
+  ("repo", JString target.did),
+  ("did", JString target.did),
+  ("handle", JString target.handleName),
+  ("identifier", JString target.handleName),
+  ("collection", JString "app.bsky.feed.post"),
+  ("rkey", JString "isolation-1"),
+  ("record", recordJson),
+  ("validate", JBool False),
+  ("writes", jArray [createWrite]),
+  ("preferences", jArray (preferencesOf target)),
+]
+
+-- | A JSON input for `nsid` naming `target`: the lexicon's shape for the
+-- routes this file knows, and `kitchenSink` for any other.
+bodyNaming : String -> Who -> String
+bodyNaming nsid target = stringify (match nsid
+  "com.atproto.repo.createRecord" => recordFields target
+  "com.atproto.repo.putRecord" => recordFields target
+  "com.atproto.repo.deleteRecord" => recordFields target
+  "com.atproto.repo.applyWrites" => jObject [
+    ("repo", JString target.did),
+    ("validate", JBool False),
+    ("writes", jArray [createWrite]),
+  ]
+  "com.atproto.identity.updateHandle" =>
+    jObject [("handle", JString target.handleName)]
+  "app.bsky.actor.putPreferences" => writtenPreferences target
+  _ => kitchenSink target)
+
+queryNaming : Who -> String
+queryNaming target =
+  "repo=\{target.did}&did=\{target.did}&handle=\{target.handleName}&actor=\{target.did}&aud=\{target.did}&lxm=com.atproto.repo.uploadBlob"
+
+-- | The credential a route's auth policy asks for: a session's refresh token
+-- for the refresh routes, its access token for every other gated route.
+credentialFor : Who -> Endpoint -> <Mint {"access", "refresh"}> String
+credentialFor who endpoint = match endpointAuth endpoint
+  RefreshRoute => refreshTokenOf who
+  _ => accessTokenOf who
+
+-- | The request `caller` sends to `endpoint` naming `target` every way
+-- `naming` allows.
+requestNaming : Who ->
+  Who ->
+  Naming ->
+  Endpoint ->
+  <Mint {"access", "refresh"}> Bytes
+requestNaming caller target naming endpoint =
+  let nsid = endpointNsid endpoint
+  let headers =
+    namingHeaders naming target ++ authLine (credentialFor caller endpoint)
+  let path = "/xrpc/\{nsid}"
+  match endpointInput endpoint
+    None => getWire "\{path}?\{queryNaming target}" headers
+    Some JsonInput =>
+      postWire
+        path
+        headers
+        "application/json"
+        (encodeUtf8 (bodyNaming nsid target))
+    Some NoInput => postWire path headers "" empty
+    Some RawInput => postWire path headers "video/mp4" (encodeUtf8 "mp4")
+    Some TextInput => postWire path headers "text/plain" (encodeUtf8 "text")
+
+-- # I1: writes
+
+-- | A request that left BOB's `Store`, the hosted set or the server secret
+-- changed.
+movedBob : Hosting -> Hosting -> <Mint "access"> Bool
+movedBob before after =
+  accountPrint bob before /= accountPrint bob after
+    || hostedDids before /= hostedDids after
+    || not (secretIntact after)
+
+-- | Whether the call was addressed to BOB, which is the account the shell
+-- persists a transition for.
+addressedToBob : Option Account -> Bool
+addressedToBob (Some account) = accountDid account == bob.did
+addressedToBob None = False
+
+-- | `(route, naming)` for every request ALICE sent that moved BOB, or that
+-- the seam addressed to him.
+i1Violations : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> List String
+i1Violations () =
+  let before = world ()
+  flatMap
+    (endpoint =>
+      filterMap
+        (naming =>
+          let handled =
+            handleAnnouncing
+              server
+              context
+              before
+              (parsed (requestNaming alice bob naming endpoint))
+          if movedBob before handled.hosting
+            || addressedToBob handled.addressed then
+            Some "\{endpointNsid endpoint} naming BOB by \{namingLabel naming}"
+          else
+            None)
+        namings)
+    gatedEndpoints
+
+recordWriteRoutes : List String
+recordWriteRoutes = [
+  "com.atproto.repo.createRecord",
+  "com.atproto.repo.putRecord",
+  "com.atproto.repo.deleteRecord",
+  "com.atproto.repo.applyWrites",
+]
+
+-- | The status line and error code of the request ALICE sends to the route
+-- `nsid`, naming BOB.
+namingAnswer : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> List String
+namingAnswer nsid =
+  map
+    (endpoint => outcome (answerTo (requestNaming alice bob BodyOnly endpoint)))
+    (filter (endpoint => endpointNsid endpoint == nsid) gatedEndpoints)
+
+test "I1: a record write whose repo names BOB is refused 401 before any handler runs" =
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectEqual
+          ["401 Unauthorized AuthenticationRequired"]
+          (namingAnswer nsid),
+      ))
+      recordWriteRoutes)
+
+test "I1: the registry has gated routes, so the matrix is not empty" =
+  expectAtLeast 10 (length gatedNsids)
+
+test "I1: no request carrying ALICE's credential moves BOB or the server secret" =
+  expectEqual [] (i1Violations ())
+
+-- Whether the request naming ALICE moved ALICE.
+movedAlice : Endpoint ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Bool
+movedAlice endpoint =
+  let before = world ()
+  let (after, _) = run before (requestNaming alice alice BodyOnly endpoint)
+  accountPrint alice before /= accountPrint alice after
+
+writeRoutes : List String
+writeRoutes = [
+  "com.atproto.repo.createRecord",
+  "com.atproto.repo.putRecord",
+  "com.atproto.repo.applyWrites",
+  "com.atproto.repo.uploadBlob",
+  "app.bsky.actor.putPreferences",
+  "com.atproto.server.refreshSession",
+  "com.atproto.server.deleteSession",
+]
+
+test "I1 control: the same requests naming ALICE do move ALICE, so a green I1 is not a matrix of refusals" =
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectEqual
+          [True]
+          (map
+            movedAlice
+            (filter (endpoint => endpointNsid endpoint == nsid) gatedEndpoints)),
+      ))
+      writeRoutes)
+
+appviewTable : Option AppviewTable
+appviewTable =
+  let route =
+    resultOrPanic
+      "account_isolation_test: appview route"
+      (makeAppviewRoute "did:web:api.bsky.app" 2584)
+  Some
+    (resultOrPanic
+      "account_isolation_test: appview table"
+      (makeAppviewTable route []))
+
+appviewHeader : String
+appviewHeader = "did:web:api.bsky.app#bsky_appview"
+
+-- | Whom a forwarded `getTimeline` is signed for, when it is admitted: the
+-- request names `hostName` as its Host and `proxy` as the `atproto-proxy`
+-- audience.
+proxiedAs : String ->
+  String ->
+  String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Option String
+proxiedAs hostName proxy token =
+  let wire =
+    getWire
+      "/xrpc/app.bsky.feed.getTimeline"
+      (["Host: \{hostName}", "atproto-proxy: \{proxy}"] ++ authLine token)
+  match classifyProxy server context appviewTable (world ()) (parsed wire)
+    ProxyAdmitted admission => Some (accountDid admission.account)
+    _ => None
+
+test "I1: a proxied forward is signed as the credential's account whatever Host or header names BOB" = expectEach
+  [
+    (
+      "control: ALICE's token under the PDS host",
+      expectEqual
+        (Some alice.did)
+        (proxiedAs hostText appviewHeader (accessTokenOf alice)),
+    ),
+    (
+      "BOB's handle as the Host",
+      expectEqual
+        (Some alice.did)
+        (proxiedAs bob.handleName appviewHeader (accessTokenOf alice)),
+    ),
+    (
+      "control: BOB's token is a forward for BOB",
+      expectEqual
+        (Some bob.did)
+        (proxiedAs hostText appviewHeader (accessTokenOf bob)),
+    ),
+    (
+      "an atproto-proxy audience naming BOB's DID admits nothing",
+      expectEqual
+        None
+        (proxiedAs hostText "\{bob.did}#atproto_pds" (accessTokenOf alice)),
+    ),
+  ]
+
+-- # I2: private reads
+
+getSessionWire : List String -> Bytes
+getSessionWire headers = getWire "/xrpc/com.atproto.server.getSession" headers
+
+getPreferencesWire : List String -> Bytes
+getPreferencesWire headers =
+  getWire "/xrpc/app.bsky.actor.getPreferences" headers
+
+-- | The DID and handle `getSession` answered for `headers`.
+sessionOf : List String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (String, String)
+sessionOf headers =
+  let response = answerTo (getSessionWire headers)
+  (stringField "did" response, stringField "handle" response)
+
+test "I2: getSession with ALICE's token answers ALICE, whatever Host says" = expectEach
+  [
+    (
+      "the PDS host",
+      expectEqual
+        (alice.did, alice.handleName)
+        (sessionOf
+          (namingHeaders BodyOnly bob ++ authLine (accessTokenOf alice))),
+    ),
+    (
+      "BOB's host",
+      expectEqual
+        (alice.did, alice.handleName)
+        (sessionOf
+          (namingHeaders HostNames bob ++ authLine (accessTokenOf alice))),
+    ),
+    (
+      "control: BOB's token answers BOB",
+      expectEqual
+        (bob.did, bob.handleName)
+        (sessionOf (namingHeaders BodyOnly bob ++ authLine (accessTokenOf bob))),
+    ),
+  ]
+
+-- | Whether ALICE's and BOB's preference sentinels appear in the answer.
+sentinelsIn : List String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (Bool, Bool)
+sentinelsIn headers =
+  let text = bodyText (answerTo (getPreferencesWire headers))
+  (
+    contains "alice-preference-sentinel" text,
+    contains "bob-preference-sentinel" text,
+  )
+
+test "I2: getPreferences with ALICE's token answers ALICE's items and none of BOB's" = expectEach
+  [
+    (
+      "the PDS host",
+      expectEqual
+        (True, False)
+        (sentinelsIn
+          (namingHeaders BodyOnly bob ++ authLine (accessTokenOf alice))),
+    ),
+    (
+      "BOB's host",
+      expectEqual
+        (True, False)
+        (sentinelsIn
+          (namingHeaders HostNames bob ++ authLine (accessTokenOf alice))),
+    ),
+    (
+      "an atproto-proxy header naming BOB",
+      expectEqual
+        (True, False)
+        (sentinelsIn
+          (namingHeaders ProxyNames bob ++ authLine (accessTokenOf alice))),
+    ),
+    (
+      "control: BOB's token answers BOB's items",
+      expectEqual
+        (False, True)
+        (sentinelsIn
+          (namingHeaders BodyOnly bob ++ authLine (accessTokenOf bob))),
+    ),
+  ]
+
+serviceAuthWire : String -> String -> Bytes
+serviceAuthWire audience token =
+  getWire
+    "/xrpc/com.atproto.server.getServiceAuth?aud=\{audience}&lxm=com.atproto.repo.uploadBlob"
+    (namingHeaders ProxyNames bob ++ authLine token)
+
+-- | The account and issuer a `getServiceAuth` request is minted for, or why
+-- not.
+mintedFor : ServiceAuthDecision -> String
+mintedFor NotServiceAuth = "<not a service-auth request>"
+mintedFor (ServiceAuthRefused _) = "<refused>"
+mintedFor (ServiceAuthMinted account claims) =
+  "\{accountDid account}/\{claims.iss}"
+
+mintDecision : String ->
+  String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> ServiceAuthDecision
+mintDecision audience token =
+  classifyServiceAuth
+    server
+    context
+    None
+    (world ())
+    (parsed (serviceAuthWire audience token))
+
+test "I2: getServiceAuth with ALICE's token is minted for ALICE or refused, never BOB" = expectEach
+  [
+    (
+      "control: for this server's own DID it is minted for ALICE",
+      expectEqual
+        "\{alice.did}/\{alice.did}"
+        (mintedFor (mintDecision (serverDid host) (accessTokenOf alice))),
+    ),
+    (
+      "control: BOB's token is minted for BOB",
+      expectEqual
+        "\{bob.did}/\{bob.did}"
+        (mintedFor (mintDecision (serverDid host) (accessTokenOf bob))),
+    ),
+    (
+      "an audience naming BOB's DID",
+      expectSatisfies
+        "not minted for BOB"
+        (text => not (contains bob.did text))
+        (mintedFor (mintDecision bob.did (accessTokenOf alice))),
+    ),
+  ]
+
+-- # I3: credentials
+
+-- | Presenting `token` to `getSession` over `hosting`: the status, the DID it
+-- answered, or `<state moved>` when any account or the secret changed.
+sessionAnswer : Hosting ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> String
+sessionAnswer hosting token =
+  let (after, response) =
+    run hosting (getSessionWire (namingHeaders BodyOnly bob ++ authLine token))
+  if allUnmoved hosting after then
+    "\{outcome response} \{stringField "did" response}"
+  else
+    "<state moved>"
+
+-- | A token the server secret signed for `subject`, whose session is open
+-- only in `home`'s store, presented to `getSession`.
+foreignSession : Who ->
+  String ->
+  String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> String
+foreignSession home subject jti =
+  let token = accessTokenFor subject jti
+  sessionAnswer (worldOpening home token) token
+
+test "I3: an access token for one account opens nothing as the other" = expectEach
+  [
+    (
+      "control: ALICE's token opens ALICE's session",
+      expectEqual
+        "200 OK \{alice.did}"
+        (sessionAnswer (world ()) (accessTokenOf alice)),
+    ),
+    (
+      "control: BOB's token opens BOB's session",
+      expectEqual
+        "200 OK \{bob.did}"
+        (sessionAnswer (world ()) (accessTokenOf bob)),
+    ),
+    (
+      "a token naming BOB whose session is open only in ALICE's store",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (foreignSession alice bob.did "bob-in-alices-store"),
+    ),
+    (
+      "a token naming ALICE whose session is open only in BOB's store",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (foreignSession bob alice.did "alice-in-bobs-store"),
+    ),
+    (
+      "a token naming BOB whose session is open nowhere",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (sessionAnswer (world ()) (accessTokenFor bob.did "bob-nowhere")),
+    ),
+    (
+      "a token whose sub names no hosted account, its session open in ALICE's store",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (foreignSession alice "did:plc:nobodyishostedhere" "nobody"),
+    ),
+  ]
+
+-- | `refreshSession` presented with `token`: its status, and the DID it
+-- answered.
+refreshAnswer : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> String
+refreshAnswer token =
+  let response =
+    answerTo
+      (postWire
+        "/xrpc/com.atproto.server.refreshSession"
+        (namingHeaders BodyOnly bob ++ authLine token)
+        ""
+        empty)
+  "\{outcome response} \{stringField "did" response}"
+
+test "I3: a refresh token is not an access token, and the reverse" = expectEach
+  [
+    (
+      "ALICE's refresh token on getSession",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (sessionAnswer (world ()) (refreshTokenOf alice)),
+    ),
+    (
+      "ALICE's access token on refreshSession",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (refreshAnswer (accessTokenOf alice)),
+    ),
+    (
+      "control: ALICE's refresh token on refreshSession answers ALICE",
+      expectEqual "200 OK \{alice.did}" (refreshAnswer (refreshTokenOf alice)),
+    ),
+  ]
+
+-- | A service token for `uploadBlob` naming `issuer`, signed with `signer`'s
+-- repository key.
+serviceTokenBy : String -> Who -> <Sign "service-auth"> String
+serviceTokenBy issuer signer =
+  resultOrPanic
+    "account_isolation_test: service token"
+    (mintServiceToken (repoKeyOf signer) ServiceAuthRequest {
+      iss = issuer,
+      aud = serverDid host,
+      lxm = Some "com.atproto.repo.uploadBlob",
+      jti = "00112233445566778899aabbccddeeff",
+      iat = nowSeconds,
+      exp = None,
+    })
+
+uploadWith : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (Hosting, Bytes)
+uploadWith token =
+  run
+    (world ())
+    (postWire
+      "/xrpc/com.atproto.repo.uploadBlob"
+      (namingHeaders ProxyNames bob ++ authLine token)
+      "video/mp4"
+      (encodeUtf8 "mp4"))
+
+blobBytesOf : Who -> Hosting -> Int
+blobBytesOf who hosting = match hostingByDid who.did hosting
+  Some (_, store) => storeBlobBytes store
+  None => 0 - 1
+
+-- | The upload's status, and the blob bytes ALICE and BOB hold afterwards.
+uploadResult : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (String, (Int, Int))
+uploadResult token =
+  let (after, response) = uploadWith token
+  (outcome response, (blobBytesOf alice after, blobBytesOf bob after))
+
+test "I3: a service token authenticates as its issuer, and only when that issuer's key signed it" = expectEach
+  [
+    (
+      "ALICE's token lands the blob in ALICE and nothing in BOB",
+      expectEqual
+        ("200 OK", (3, 0))
+        (uploadResult (serviceTokenBy alice.did alice)),
+    ),
+    (
+      "control: BOB's token lands the blob in BOB",
+      expectEqual ("200 OK", (0, 3)) (uploadResult (serviceTokenBy bob.did bob)),
+    ),
+    (
+      "iss ALICE signed with BOB's repository key",
+      expectEqual
+        ("401 Unauthorized InvalidToken", (0, 0))
+        (uploadResult (serviceTokenBy alice.did bob)),
+    ),
+    (
+      "iss BOB signed with ALICE's repository key",
+      expectEqual
+        ("401 Unauthorized InvalidToken", (0, 0))
+        (uploadResult (serviceTokenBy bob.did alice)),
+    ),
+    (
+      "iss names no hosted account, signed with ALICE's key",
+      expectEqual
+        ("401 Unauthorized InvalidToken", (0, 0))
+        (uploadResult (serviceTokenBy "did:plc:nobodyishostedhere" alice)),
+    ),
+  ]
+
+test "I3: a refused credential leaves both accounts and the secret as they were" =
+  expectAll
+    (map
+      (token =>
+        let (after, _) = uploadWith token
+        expectTrue (allUnmoved (world ()) after))
+      [
+        serviceTokenBy alice.did bob,
+        serviceTokenBy bob.did alice,
+        serviceTokenBy "did:plc:nobodyishostedhere" alice,
+        accessTokenFor bob.did "bob-nowhere",
+      ])
+
+-- # I4: server-wide routes
+
+-- | A server-wide request, as a client with no credential sends it.
+serverWideTargets : List (String, String)
+serverWideTargets = [
+  ("describeServer", "/xrpc/com.atproto.server.describeServer"),
+  ("listRepos", "/xrpc/com.atproto.sync.listRepos"),
+  (
+    "resolveHandle",
+    "/xrpc/com.atproto.identity.resolveHandle?handle=\{alice.handleName}",
+  ),
+  ("_health", "/xrpc/_health"),
+  ("did.json at the PDS hostname", "/.well-known/did.json"),
+]
+
+-- | Each target, bare and then carrying ALICE's credential while naming BOB
+-- in the Host, the proxy header and a parameter.
+serverWideRequests : Unit -> <Mint "access"> List (String, Bytes)
+serverWideRequests () =
+  map
+      ((label, target) =>
+        ("\{label}, no credential", getWire target ["Host: \{hostText}"]))
+      serverWideTargets
+    ++ map
+      ((label, target) => (
+        "\{label}, ALICE's credential naming BOB",
+        getWire
+          (target
+            ++ (if contains "?" target then
+              "&did=\{bob.did}"
+            else
+              "?did=\{bob.did}"))
+          (namingHeaders ProxyNames bob ++ authLine (accessTokenOf alice)),
+      ))
+      serverWideTargets
+
+test "I4: a server-wide route returns the Hosting it was given, with or without a credential" =
+  expectAll
+    (map
+      ((label, bytes) =>
+        let before = world ()
+        let (after, _) = run before bytes
+        expectEach [
+          (
+            "\{label}: ALICE unchanged",
+            expectEqual (accountPrint alice before) (accountPrint alice after),
+          ),
+          (
+            "\{label}: BOB unchanged",
+            expectEqual (accountPrint bob before) (accountPrint bob after),
+          ),
+          (
+            "\{label}: the same accounts are hosted",
+            expectEqual (hostedDids before) (hostedDids after),
+          ),
+          (
+            "\{label}: the secret is intact",
+            expectTrue (secretIntact after),
+          ),
+        ])
+      (serverWideRequests ()))
+
+-- | Whether `listRepos` names ALICE's and BOB's DIDs.
+listedBoth : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (Bool, Bool)
+listedBoth () =
+  let text =
+    bodyText
+      (answerTo
+        (getWire "/xrpc/com.atproto.sync.listRepos" ["Host: \{hostText}"]))
+  (contains alice.did text, contains bob.did text)
+
+test "I4: every server-wide route answers 200 from the whole Hosting" = expectEach
+  [
+    (
+      "the status of each bare request",
+      expectEqual
+        []
+        (filterMap
+          ((label, target) =>
+            let status =
+              outcome (answerTo (getWire target ["Host: \{hostText}"]))
+            if status == "200 OK" then None else Some "\{label}: \{status}")
+          serverWideTargets),
+    ),
+    (
+      "listRepos lists both hosted DIDs",
+      expectEqual (True, True) (listedBoth ()),
+    ),
+    (
+      "resolveHandle resolves each handle, in any case, to its own DID",
+      expectEqual
+        [alice.did, bob.did]
+        (map
+          (handleText =>
+            stringField
+              "did"
+              (answerTo
+                (getWire
+                  "/xrpc/com.atproto.identity.resolveHandle?handle=\{handleText}"
+                  ["Host: \{hostText}"])))
+          ["ALICE.test", "bob.TEST"]),
+    ),
+    (
+      "the did.json at the PDS hostname is the server's own",
+      expectEqual
+        "did:web:\{hostText}"
+        (stringField
+          "id"
+          (answerTo (getWire "/.well-known/did.json" ["Host: \{hostText}"]))),
+    ),
+  ]
+
+-- # I5: login
+
+-- | A hosted account whose credential predates the shipped iteration count.
+legacy : Who
+legacy = Who {
+  did = "did:plc:isolationlegacy",
+  handleName = "legacy.test",
+  password = "legacy-password-for-isolation",
+  keyHex = "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+  tag = "legacy",
+  saltSeed = 5,
+}
+
+legacyIterations : Int
+legacyIterations = 1000
+
+-- | A hosted account that holds no credential at all.
+uncredentialed : Who
+uncredentialed = Who {
+  did = "did:plc:isolationuncredentialed",
+  handleName = "uncredentialed.test",
+  password = "no-credential-is-held",
+  keyHex = "6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+  tag = "uncredentialed",
+  saltSeed = 11,
+}
+
+-- | `world` plus the two accounts whose login cost differs from the shipped
+-- count: the legacy credential and the missing one.
+loginWorld : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+loginWorld () =
+  let withLegacy =
+    resultOrPanic
+      "account_isolation_test: admit legacy"
+      (mapErr
+        hostingRefusalMessage
+        (hostingAdmit
+          (accountOf legacy)
+          (storeAtIterations legacyIterations legacy)
+          (world ())))
+  resultOrPanic
+    "account_isolation_test: admit uncredentialed"
+    (mapErr
+      hostingRefusalMessage
+      (hostingAdmit (accountOf uncredentialed) storeEmpty withLegacy))
+
+loginSalt : Bytes
+loginSalt = fromU8Array (arrayMakeWith 16 (i => U8.truncate (i * 29 + 17)))
+
+-- | How many one-HMAC advances settle `check`, and the verdict.
+driveCounting : Int -> LoginCheck -> <Kdf> (Int, LoginVerdict)
+driveCounting steps check = match loginCheckVerdict check
+  Some verdict => (steps, verdict)
+  None => driveCounting (steps + 1) (loginCheckAdvance 1 check)
+
+-- | One login the way the shell grades it: the derivations `classifyLogin`
+-- owes, paid for one HMAC call at a time, then the request carrying the
+-- verdict. The count is 0 when the request owes no derivation.
+attempt : String ->
+  String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (Int, Bytes)
+attempt identifier password =
+  let bytes =
+    postWire
+      "/xrpc/com.atproto.server.createSession"
+      ["Host: \{hostText}"]
+      "application/json"
+      (encodeUtf8 (loginJson identifier password))
+  match classifyLogin server loginSalt (loginWorld ()) (parsed bytes)
+    None => (0, snd (run (loginWorld ()) bytes))
+    Some check =>
+      let (count, verdict) = driveCounting 0 check
+      let (_, response) =
+        handleBytes
+          server
+          { context | login = Some verdict }
+          (loginWorld ())
+          bytes
+      (count, response)
+
+wrongPassword : String
+wrongPassword = "not-anybodys-password"
+
+loginRows : List (String, (String, String))
+loginRows = [
+  ("unknown handle", ("NoBody.Test", wrongPassword)),
+  ("unknown DID", ("did:plc:nobodyishostedhere", wrongPassword)),
+  ("wrong password by mixed-case handle", ("ALICE.Test", wrongPassword)),
+  ("wrong password by DID", (alice.did, wrongPassword)),
+  ("BOB's password at ALICE's handle", (alice.handleName, bob.password)),
+  ("wrong password at the legacy account", (legacy.handleName, wrongPassword)),
+  ("wrong password at the legacy account by DID", (legacy.did, wrongPassword)),
+  (
+    "wrong password at the account with no credential",
+    (uncredentialed.handleName, wrongPassword),
+  ),
+  ("right password by mixed-case handle", ("ALICE.Test", alice.password)),
+  ("right password by DID", (bob.did, bob.password)),
+]
+
+loginTableCell : Ref (Option (List (String, (Int, Bytes))))
+loginTableCell = Ref None
+
+-- | Every login attempt above, paid for once.
+loginTable : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> List (String, (Int, Bytes))
+loginTable () = match !loginTableCell
+  Some v => v
+  None =>
+    let v =
+      map
+        ((label, (identifier, password)) =>
+          (label, attempt identifier password))
+        loginRows
+    loginTableCell := Some v
+    v
+
+rowOf : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (Int, Bytes)
+rowOf label = match lookup label (loginTable ())
+  Some row => row
+  None => panic "account_isolation_test: no login row \{label}"
+
+countOf : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Int
+countOf label = fst (rowOf label)
+
+responseOf : String ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> String
+responseOf label = textOrHex (snd (rowOf label))
+
+refusals : List String
+refusals = [
+  "unknown handle",
+  "unknown DID",
+  "wrong password by mixed-case handle",
+  "wrong password by DID",
+  "BOB's password at ALICE's handle",
+  "wrong password at the legacy account",
+  "wrong password at the legacy account by DID",
+  "wrong password at the account with no credential",
+]
+
+test "I5: an unknown identifier and a wrong password are answered with the same bytes" =
+  expectEach
+    (map
+      (label => (
+        label,
+        expectEqual (responseOf "wrong password by DID") (responseOf label),
+      ))
+      refusals)
+
+test "I5: an unknown identifier and a wrong password cost the same derivation" =
+  expectEach
+    (map
+      (label =>
+        (label, expectEqual (countOf "wrong password by DID") (countOf label)))
+      refusals)
+
+test "I5: the derivation is paid at the shipped iteration count, so equal is not zero-equals-zero" =
+  expectAtLeast defaultIterations (countOf "unknown handle")
+
+test "I5 control: the right password is answered with its own account, and a refusal is not a login" = expectEach
+  [
+    (
+      "ALICE by mixed-case handle",
+      expectEqual
+        alice.did
+        (stringField "did" (snd (rowOf "right password by mixed-case handle"))),
+    ),
+    (
+      "BOB by DID",
+      expectEqual
+        bob.did
+        (stringField "did" (snd (rowOf "right password by DID"))),
+    ),
+    (
+      "an unknown identifier is not answered 200",
+      expectSatisfies
+        "not 200"
+        (text => not (contains "200 OK" text))
+        (responseOf "unknown handle"),
+    ),
+  ]
+
+-- # The handler behind a by-host or by-login address
+
+-- | A `did:web` account that lives at a host of its own, not the PDS's.
+webOwner : Who
+webOwner = Who {
+  did = "did:web:other.example",
+  handleName = "other.example",
+  password = "web-password-for-isolation",
+  keyHex = "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0",
+  tag = "web",
+  saltSeed = 7,
+}
+
+-- | The server's own session secret and the account, with its repository
+-- only when `withRepository`.
+webHosting : Bool ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+webHosting withRepository =
+  let base = hostingWithServerSecret testKey hostingEmpty
+  if withRepository then
+    admitWho webOwner base
+  else
+    resultOrPanic
+      "account_isolation_test: admit web owner"
+      (mapErr
+        hostingRefusalMessage
+        (hostingAdmit (accountOf webOwner) storeEmpty base))
+
+webAnswer : Hosting ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> String
+webAnswer hosting host =
+  textOrHex
+    (snd (run hosting (getWire "/.well-known/did.json" ["Host: \{host}"])))
+
+test "did.json at a did:web account's own host: its document with a repository, a 404 without" = expectEach
+  [
+    (
+      "with a repository",
+      expectSatisfies
+        "200 carrying the account's own id"
+        (text =>
+          contains "200 OK" text
+            && contains "\"id\":\"did:web:other.example\"" text)
+        (webAnswer (webHosting True) "other.example"),
+    ),
+    (
+      "without a repository, the bytes of a host nobody answers to",
+      expectAll [
+        expectSatisfies
+          "404"
+          (contains "404 Not Found")
+          (webAnswer (webHosting False) "other.example"),
+        expectEqual
+          (webAnswer (webHosting False) "elsewhere.example")
+          (webAnswer (webHosting False) "other.example"),
+      ],
+    ),
+  ]
+
+test "a login with no session secret answers the handler's 500 whether or not it names a hosted account" =
+  let keyless = admitWho alice hostingEmpty
+  let loginAnswer =
+    identifier =>
+      textOrHex
+        (snd
+          (run
+            keyless
+            (postWire
+              "/xrpc/com.atproto.server.createSession"
+              ["Host: \{hostText}"]
+              "application/json"
+              (encodeUtf8 (loginJson identifier "irrelevant")))))
+  expectEach
+    (map
+      (identifier => (
+        identifier,
+        expectAll [
+          expectSatisfies
+            "500 InternalServerError"
+            (text =>
+              contains "500 Internal Server Error" text
+                && contains "InternalServerError" text)
+            (loginAnswer identifier),
+          expectEqual (loginAnswer alice.did) (loginAnswer identifier),
+        ],
+      ))
+      [alice.did, alice.handleName, "nobody.example"])

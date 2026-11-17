@@ -5,7 +5,8 @@
 
    The blob routes' cells configure no repository: the blob half is
    independent of it (`pds/lib/store.mdk`), so they run against a store with
-   a session secret and credential but no repository, the same shape
+   a credential but no repository (the session secret is the server's, carried
+   by the fixture server), the same shape
    `pds/test/session_routes_test.mdk` already uses. The record-write cells at
    the end, which check that a record names only blobs this server holds,
    add one. -}
@@ -26,27 +27,23 @@ import lib.credential.{
   makeCredential,
   passwordFromText,
 }
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.repo.{repoInitFromKeyBytes}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  classifyLogin,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   storeEmpty,
-  storeFromRepo,
   storeWithCredential,
-  storeWithServerSecret,
 }
 import lib.tid.{tidParse}
 import test.fixture_support.{
+  fixtureClassifyLogin,
+  FixtureServer,
+  fixtureKeyedWith,
   altTestKey,
   contextAt,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStore,
   storeFingerprint,
 }
 import test.request_support.{authOf, loginJson, postJson}
@@ -76,17 +73,11 @@ accountHostText = "pds.test"
 password : String
 password = "s-blob-routes-test-password"
 
-account : Account
-account =
-  resultOrPanic
-    "blob_routes_test: account"
-    (makeAccount accountDidText accountHandleText accountHostText)
-
-server : Server <Mint {"access", "refresh"}, Sign "commit">
+server : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
 server =
-  resultOrPanic
-    "blob_routes_test: server"
-    (pdsServer account serverLinksEmpty "test-driver")
+  fixtureKeyedWith
+    altTestKey
+    (fixtureServer accountDidText accountHandleText accountHostText)
 
 -- | The account credential, derived at a small fixed count rather than
 -- `defaultIterations`, so this file's cost does not grow when the shipped
@@ -102,11 +93,10 @@ credential () =
     Ok made => made
     Err message => panic "blob_routes_test: credential: \{message}"
 
--- | A configured server's store: session secret and account credential, no
--- repository. No blob route touches the repository.
+-- | A configured server's store: the account credential, no repository. No blob route touches the repository.
 configuredStore : Unit -> <Kdf> Store
 configuredStore () =
-  let withSecret = storeWithServerSecret altTestKey storeEmpty
+  let withSecret = storeEmpty
   storeWithCredential (credential ()) withSecret
 
 testInstant : Int
@@ -166,7 +156,7 @@ send : RequestContext ->
   Bytes ->
   <Kdf, Mint {"access", "refresh"}, Sign "commit"> (Store, Bytes)
 send context store bytes =
-  handleBytes
+  fixtureHandleBytes
     server
     { context | login = verdictAgainst store bytes }
     store
@@ -175,7 +165,7 @@ send context store bytes =
 verdictAgainst : Store -> Bytes -> <Kdf> Option LoginVerdict
 verdictAgainst store packed = match parseRequestClassified packed
   Err _ => None
-  Ok request => map settled (classifyLogin server empty store request)
+  Ok request => map settled (fixtureClassifyLogin server empty store request)
 
 createSessionNsid : String
 createSessionNsid = "com.atproto.server.createSession"
@@ -449,7 +439,7 @@ test "listBlobs cursor pagination returns every uploaded blob exactly once" =
 
 -- # record writes name only blobs this server holds
 
--- | `configuredStore` with a repository for `account`, so the record writes
+-- | `configuredStore` with a repository for the account, so the record writes
 -- have somewhere to commit.
 repoStore : Unit -> <Kdf, Sign "commit"> Store
 repoStore () =
@@ -466,7 +456,7 @@ repoStore () =
     resultOrPanic
       "blob_routes_test: repository"
       (repoInitFromKeyBytes accountDidText secret rev)
-  let withSecret = storeWithServerSecret altTestKey (storeFromRepo repo)
+  let withSecret = fixtureStore repo
   storeWithCredential (credential ()) withSecret
 
 repoLoggedIn : Unit ->

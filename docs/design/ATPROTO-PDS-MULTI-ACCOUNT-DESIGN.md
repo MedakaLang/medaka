@@ -1,6 +1,6 @@
 # atproto PDS: hosting more than one account
 
-**Status:** DESIGN (2026-11-16). Nothing is built. Work lands on the long-running
+**Status:** DESIGN (2026-11-16). MA1 (`pds-a-request-names-its-account`) is built on `pds-multi-account`; MA2 onward are not. Work lands on the long-running
 branch `pds-multi-account` (cut from `1a46b2288`) until CI is available again. The
 first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below.
 
@@ -135,7 +135,9 @@ never selects the `Store`.
 addressing parameter, an identifier no account holds, and a host no account answers
 to are refused by the addressing function itself, with today's responses, and no
 handler runs. This preserves today's order of checks, because the hosted-account
-check is already the first parameter check in every read (§3).
+check is already the first parameter check in every read (§3), except on a hosted
+account that holds no repository, where a refusal for the addressing parameter now
+precedes `RepoNotFound` for the missing repository (only tests construct that state).
 
 The by-host rule: `/.well-known/did.json` answers the document of the account whose
 DID is `did:web:<host>`; failing that, the server's own document when `<host>` is
@@ -308,7 +310,7 @@ Each is one sprint. An account is hostable end to end after MA3.
 
 | | Question | What lands | On-disk change |
 |---|---|---|---|
-| **MA1** | Does every request name its account before a handler runs? | `Hosting`, `PdsHost`, addressing, the two-handler seam, cross-account credential resolution, the login decoy, by-host well-knowns, the isolation tests. The shell threads a `Hosting` that holds the one account it loads today. | none |
+| **MA1** | Does every request name its account before a handler runs? | `Hosting`, `PdsHost`, addressing, the two-handler seam, cross-account credential resolution, the login decoy, by-host well-knowns, the isolation tests. The shell threads a `Hosting` that holds the one account it loads today. Landed 2026-11-17. | none |
 | **MA2** | Is an account one directory? | The §6 layout, per-account keys and signers, event-log recovery over many heads, per-account genesis progress, the upgrade procedure and its rehearsal, the server-wide blob budget. | yes |
 | **MA3** | Can the operator add an account? | `pds account add` (offline, takes the data lock), `keygen` per account, `listRepos` paging, the deploy and Caddy documentation, a two-account end-to-end gate. | additive |
 | **MA4** | Can an account stop being hosted? | Deactivate and delete, `#account` events with status, `getRepoStatus` states, backup and restore per account. | additive |

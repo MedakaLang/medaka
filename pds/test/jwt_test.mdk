@@ -154,7 +154,7 @@ expectedClaims = Claims {
 }
 
 check : String -> Result JwtError Claims
-check token = verifyToken rfcSessionKey subject audience 1500 token
+check token = verifyToken rfcSessionKey audience 1500 token
 
 goodToken : Unit -> <Mint "access"> String
 goodToken () =
@@ -222,42 +222,41 @@ test "a token signed under a different secret is rejected" =
 
 test "an expired token is rejected" =
   expectEqual
-    (verifyToken rfcSessionKey subject audience expiresAt (goodToken ()))
+    (verifyToken rfcSessionKey audience expiresAt (goodToken ()))
     (Err JwtExpired)
 
 test "exp is exclusive: the last second before it still verifies" =
   expectEqual
-    (verifyToken rfcSessionKey subject audience (expiresAt - 1) (goodToken ()))
+    (verifyToken rfcSessionKey audience (expiresAt - 1) (goodToken ()))
     (Ok expectedClaims)
 
 test "a not-yet-valid token is rejected" =
   expectEqual
-    (verifyToken rfcSessionKey subject audience (issuedAt - 1) (goodToken ()))
+    (verifyToken rfcSessionKey audience (issuedAt - 1) (goodToken ()))
     (Err JwtNotYetValid)
 
 test "nbf is inclusive: the issuing second itself verifies" =
   expectEqual
-    (verifyToken rfcSessionKey subject audience issuedAt (goodToken ()))
+    (verifyToken rfcSessionKey audience issuedAt (goodToken ()))
     (Ok expectedClaims)
 
-test "a token for another subject is rejected" =
+test "the subject is an output: a token for another subject verifies and names it" =
   expectEqual
-    (verifyToken
-      rfcSessionKey
-      "did:plc:somebody-else"
-      audience
-      1500
-      (goodToken ()))
-    (Err JwtWrongSubject)
+    (map
+      (claims => claims.sub)
+      (check
+        (mintAccessToken
+          rfcSessionKey
+          "did:plc:somebody-else"
+          audience
+          tokenId
+          issuedAt
+          expiresAt)))
+    (Ok "did:plc:somebody-else")
 
 test "a token for another audience is rejected" =
   expectEqual
-    (verifyToken
-      rfcSessionKey
-      subject
-      "did:web:other.example"
-      1500
-      (goodToken ()))
+    (verifyToken rfcSessionKey "did:web:other.example" 1500 (goodToken ()))
     (Err JwtWrongAudience)
 
 test "a two-segment token is rejected as malformed" =
@@ -318,8 +317,8 @@ test "two tokens minted a second apart differ only if their jti does" =
 
 test "verification reads no clock: the same token verifies at any instant in its window" =
   expectEqual
-    (verifyToken rfcSessionKey subject audience 1001 (goodToken ()))
-    (verifyToken rfcSessionKey subject audience 1999 (goodToken ()))
+    (verifyToken rfcSessionKey audience 1001 (goodToken ()))
+    (verifyToken rfcSessionKey audience 1999 (goodToken ()))
 
 -- ── service auth (S-service-jwt, #2608) ─────────────────────────────────────
 --

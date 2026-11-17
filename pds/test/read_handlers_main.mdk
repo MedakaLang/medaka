@@ -42,31 +42,26 @@ import io.{readLines}
 import string.{join, split, stripPrefix}
 import lib.cid.{cidForDagCbor}
 import lib.dagcbor.{DagCbor(..), dagCborDecode, dagCborEncode}
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.lexjson.{dagCborToLexJson}
 import lib.mst.{mstFromEntries, mstNodeBlocks, mstRootCid}
 import lib.repo.{Repo, repoExportCar, repoFromBlocks, repoInitFromKeyBytes}
 import lib.sign.{Sign, secretKeyFromBytes, signCommitDigest, signatureCompact}
 import lib.jwt.{Mint, mintAccessToken}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   sessionFingerprint,
   storeEmpty,
-  storeFromRepo,
   storeRepo,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.tid.{Tid, tidParse, tidToString}
 import test.fixture_support.{
+  FixtureServer,
   fieldText,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStore,
   lastHex,
   meaningful,
   testKey,
@@ -101,17 +96,8 @@ mustRecordJson text = match dagCborDecode (mustHex text)
   Ok value => dagCborToLexJson value
   Err message => panic "read_handlers: malformed record: \{message}"
 
-mustAccount : String -> Account
-mustAccount did =
-  resultOrPanic
-    "read_handlers: account setup failed"
-    (makeAccount did accountHandleText accountHostText)
-
-mustServer : Account -> Server <Mint {"access", "refresh"}, Sign "commit">
-mustServer account =
-  resultOrPanic
-    "read_handlers: server setup failed"
-    (pdsServer account serverLinksEmpty "test-driver")
+mustServer : String -> FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+mustServer did = fixtureServer did accountHandleText accountHostText
 
 mustRepo : String -> String -> Tid -> <Sign "commit"> Repo
 mustRepo did secretHex rev =
@@ -143,7 +129,7 @@ testContext =
    present it. -}
 authorizedStore : String -> Store -> <Mint "access"> Store
 authorizedStore did store =
-  let next = storeWithServerSecret testKey store
+  let next = store
   storeSessionOpen
     (sessionFingerprint (testToken did))
     (sessionFingerprint "read_handlers: no refresh token in this fixture")
@@ -204,7 +190,11 @@ splitPath text = match split "/" text
   [collection, rkey] => (collection, rkey)
   _ => panic "read_handlers: malformed corpus path"
 
-runStep : String -> Server e -> Store -> String -> <IO, Mint "access" | e> Store
+runStep : String ->
+  FixtureServer e ->
+  Store ->
+  String ->
+  <IO, Mint "access" | e> Store
 runStep did server store opLine = match split "\t" opLine
   ["OP", kind, pathHex, recordHex, _, _] =>
     let (collection, rkey) = splitPath (corpusPath pathHex)
@@ -221,7 +211,7 @@ runStep did server store opLine = match split "\t" opLine
         ("com.atproto.repo.deleteRecord", deleteBody did collection rkey)
       _ => panic "read_handlers: unknown transcript operation \{kind}"
     let (next, responseBytes) =
-      handleBytes
+      fixtureHandleBytes
         server
         testContext
         store
@@ -245,16 +235,24 @@ check label ok detail =
     let () = println "READ \{label} FAIL \{detail}"
     0
 
-readJson : Server e -> Store -> String -> <e> Json
+readJson : FixtureServer e -> Store -> String -> <e> Json
 readJson server store target =
   let (_, responseBytes) =
-    handleBytes server testContext store (queryRequest accountHostText target)
+    fixtureHandleBytes
+      server
+      testContext
+      store
+      (queryRequest accountHostText target)
   responseJson responseBytes
 
-readError : Server e -> Store -> String -> <e> String
+readError : FixtureServer e -> Store -> String -> <e> String
 readError server store target =
   let (_, responseBytes) =
-    handleBytes server testContext store (queryRequest accountHostText target)
+    fixtureHandleBytes
+      server
+      testContext
+      store
+      (queryRequest accountHostText target)
   errorCode responseBytes
 
 recordRoute : String -> String -> String
@@ -268,10 +266,10 @@ listRoute did suffix =
 {- | The three-way CAR equality: response bytes == `repoExportCar` == corpus.
    Printed as lengths plus the first and last 32 hex digits so the evidence is
    the bytes themselves rather than a boolean. -}
-carCell : Server e -> Store -> String -> String -> <IO | e> Int
+carCell : FixtureServer e -> Store -> String -> String -> <IO | e> Int
 carCell server store did corpusHex =
   let (_, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -320,10 +318,10 @@ firstEntry name value = match get name value
 responseStatus : Bytes -> String
 responseStatus bytes = stringSlice 0 3 (statusLine bytes)
 
-wellKnownDidJsonBytes : Server e -> Store -> <e> Bytes
+wellKnownDidJsonBytes : FixtureServer e -> Store -> <e> Bytes
 wellKnownDidJsonBytes server store =
   let (_, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -352,11 +350,11 @@ wellKnownDidJsonBytes server store =
    server whose repository is not configured yet has no key to publish and
    must still answer `200` rather than fail. -}
 wellKnownCells : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   <IO, Mint {"access", "refresh"}, Sign "commit" | e> Int
 wellKnownCells did keyServer store =
-  let webServer = mustServer (mustAccount didWebAccountDid)
+  let webServer = mustServer didWebAccountDid
   let served = responseJson (wellKnownDidJsonBytes webServer store)
   let method = firstEntry "verificationMethod" served
   let alsoKnownAs = textOf (firstEntry "alsoKnownAs" served)
@@ -457,7 +455,7 @@ unrepresentableStore did secretHex =
       :: mstNodeBlocks tree
         ++ map ((_, bytes) => (cidForDagCbor bytes, bytes)) records
   match repoFromBlocks did secret commit blocks
-    Ok repo => storeFromRepo repo
+    Ok repo => fixtureStore repo
     Err message => panic "read_handlers: repository rebuild failed: \{message}"
 
 {- | A listing window that holds a stored path with no UTF-8 `collection/rkey`
@@ -469,12 +467,12 @@ unrepresentableStore did secretHex =
    collection with a valid path is reached. -}
 unrepresentablePathCell : String ->
   String ->
-  Server e ->
+  FixtureServer e ->
   <IO, Sign "commit" | e> Int
 unrepresentablePathCell did secretHex server =
   let store = unrepresentableStore did secretHex
   let (_, pageBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -495,7 +493,7 @@ unrepresentablePathCell did secretHex server =
     "status=\{status} error=\{code} cursor=\{cursor} collections=\{collections}"
 
 runReads : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   Store ->
   String ->
@@ -692,12 +690,11 @@ runTranscript : List String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 runTranscript ["META", did, secretHex] t0 op1 op2 op3 op4 commit4 carRow =
-  let account = mustAccount did
-  let server = mustServer account
+  let server = mustServer did
   let store =
     authorizedStore
       did
-      (storeFromRepo (mustRepo did secretHex (initialTidFrom t0)))
+      (fixtureStore (mustRepo did secretHex (initialTidFrom t0)))
   let s1 = runStep did server store op1
   let s2 = runStep did server s1 op2
   let s3 = runStep did server s2 op3

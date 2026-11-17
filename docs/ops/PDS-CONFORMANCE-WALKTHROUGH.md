@@ -89,11 +89,11 @@ reports "invalid handle" for at least four distinct upstream causes.
 | # | Check | Expected observation |
 |---|---|---|
 | **A1** | `curl -sS https://<hostname>/xrpc/_health` | `{"version":"pdsd 0.1.0 (<commit>, built <date>)"}` — the **same** string `pdsd --version` prints and the same one the startup banner logged. A bare `pdsd 0.1.0` with no parenthesis means the binary was built without `--stamp-build` and breaks the runbook's provenance match. |
-| **A2** | `curl -sS https://<hostname>/.well-known/atproto-did` | The account's DID as bare `text/plain`, no JSON, no trailing structure. This is what handle resolution returns when the handle and the hostname are the same string. |
-| **A3** | `curl -sS https://<hostname>/.well-known/did.json` | See the note below. **Read this one before running it.** |
+| **A2** | `curl -sS https://<hostname>/.well-known/atproto-did` | The account's DID as bare `text/plain`, no JSON, no trailing structure. This is what handle resolution returns when the handle and the hostname are the same string. The server answers by `Host`: the request's host must be the account's handle (here, the hostname). With a handle that is not the hostname, ask from the box with `curl -sS -H 'Host: <handle>' http://127.0.0.1:<port>/.well-known/atproto-did`, as `PDS-DEPLOY.md` step 9 does; at any other host it is `404 Not served here`. |
+| **A3** | `curl -sS https://<hostname>/.well-known/did.json` | See the note below. **Read this one before running it.** Asked at the PDS hostname; a host that names no hosted account is 404. |
 | **A4** | `curl -sS https://<hostname>/xrpc/com.atproto.server.describeServer` | JSON naming this server's DID and the account's availability. The app reads this during login to decide whether the host is a PDS at all. |
 | **A5** | `curl -sS 'https://<hostname>/xrpc/com.atproto.identity.resolveHandle?handle=<handle>'` | The account's DID, as JSON this time. A 400 here and a correct A2 together mean the handle string the app will send differs from the one the account was created with. |
-| **A6** | Re-read terminal 1 | Six access-log lines, one per check above, each `status=200`. A2 and A3 log `path=/.well-known/...`; A1 logs `path=/xrpc/_health`. |
+| **A6** | Re-read terminal 1 | Six access-log lines, one per check above. A2 and A3 log `path=/.well-known/...`; A1 logs `path=/xrpc/_health`. Each is `status=200` when asked at the right `Host`; a well-known asked at a host that names no hosted account logs `status=404`. |
 
 > **A3 was the open question in the first draft of this document. It has since
 > been measured, and the answer was "broken" — #3087.**

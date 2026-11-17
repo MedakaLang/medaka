@@ -10,7 +10,7 @@ import lib.blockstore.{blockStoreFromBlocks}
 import lib.car.{carDecode, carEncode}
 import lib.cid.{Cid, cidEqual, cidForDagCbor, cidForRaw, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborEncode}
-import lib.handlers.{pdsServer, serverLinksEmpty}
+import lib.handlers.{serverLinksEmpty}
 import lib.mst.{
   Mst,
   mstEmpty,
@@ -48,24 +48,27 @@ import lib.resource_limits.{
   maxMstNodeEntries,
   maxMstTraversalDepth,
 }
-import lib.server_core.{
-  Account, RequestContext(..), Server, handleBytes, makeAccount
-}
+import lib.server_core.{RequestContext(..)}
 import lib.sign.{
   SecretKey, secretKeyFromBytes, signCommitDigest, signatureCompact
 }
 import lib.store.{
   Store,
   sessionFingerprint,
-  storeFromRepo,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.tid.{Tid, tidParse, tidToString}
 import list.{reverse}
 import crypto.sha256.{sha256}
 import string.{contains, toInt}
-import test.fixture_support.{testKey, testNonce}
+import test.fixture_support.{
+  FixtureServer,
+  fixtureHandleBytes,
+  fixtureServerWith,
+  fixtureStore,
+  testKey,
+  testNonce,
+}
 import test.response_support.{firstLineText}
 import lib.jwt.{mintAccessToken}
 
@@ -528,20 +531,14 @@ fillA mb i =
     let () = MB.setInPlace i 0x41 mb
     fillA mb (i + 1)
 
-mustInboundAccount : Unit -> Account
-mustInboundAccount _ = match makeAccount perfDid inboundHandle inboundHost
-  Ok account => account
-  Err message =>
-    panic "performance_resource: inbound account setup failed: \{message}"
-
 mustInboundStore : Unit -> <Mint "access", Sign "commit"> Store
 mustInboundStore _ =
   let repo = match repoInit perfDid perfSecret perfRev
     Ok value => value
     Err message =>
       panic "performance_resource: inbound repo init failed: \{message}"
-  let base = storeFromRepo repo
-  let next = storeWithServerSecret testKey base
+  let base = fixtureStore repo
+  let next = base
   storeSessionOpen
     (sessionFingerprint (inboundToken ()))
     (sessionFingerprint "performance_resource: no refresh token in this probe")
@@ -551,14 +548,15 @@ mustInboundStore _ =
 -- Answers the SAME request `n` times against the SAME store, discarding the
 -- store a write returns each time (mirrors `cost_curve_main.mdk`'s
 -- `repeatRequest` — a repetition must not grow the state it measures).
-repeatInbound : Server e -> Store -> Bytes -> Int -> Int -> <e> Int
+repeatInbound : FixtureServer e -> Store -> Bytes -> Int -> Int -> <e> Int
 repeatInbound server store request n0 acc0 = go n0 acc0
   where
     go n acc =
       if n <= 0 then
         acc
       else
-        let (_, responseBytes) = handleBytes server inboundContext store request
+        let (_, responseBytes) =
+          fixtureHandleBytes server inboundContext store request
         go (n - 1) (acc + B.length responseBytes)
 
 {- | A retained-bytes figure is not printed: this tree has no GC-forcing extern to
@@ -570,13 +568,15 @@ runInboundAlloc : Int ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 runInboundAlloc n bodyBytes =
   let request = inboundRequest bodyBytes
-  let account = mustInboundAccount ()
-  let server = match pdsServer account serverLinksEmpty "inbound-alloc-probe"
-    Ok value => value
-    Err message =>
-      panic "performance_resource: inbound server setup failed: \{message}"
+  let server =
+    fixtureServerWith
+      serverLinksEmpty
+      "inbound-alloc-probe"
+      perfDid
+      inboundHandle
+      inboundHost
   let store = mustInboundStore ()
-  let (_, first) = handleBytes server inboundContext store request
+  let (_, first) = fixtureHandleBytes server inboundContext store request
   let a0 = allocBytes ()
   let checksum = repeatInbound server store request n 0
   let a1 = allocBytes ()

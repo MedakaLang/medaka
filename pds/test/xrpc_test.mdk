@@ -28,6 +28,7 @@ import test.{
 import lib.nsid.{validateNsid}
 import lib.handlers.{pdsRegistry}
 import lib.xrpc.{
+  Addressing(..),
   AuthPolicy(..),
   Endpoint,
   InputPolicy(..),
@@ -80,20 +81,39 @@ registry =
   mustRegistry
     (makeRegistry [
       mustEndpoint
-        (queryEndpoint "com.atproto.server.describeServer" PublicRoute),
+        (queryEndpoint
+          "com.atproto.server.describeServer"
+          PublicRoute
+          ServerWide),
       mustEndpoint
-        (procedureEndpoint "com.example.nobody.ping" NoInput PublicRoute),
+        (procedureEndpoint
+          "com.example.nobody.ping"
+          NoInput
+          PublicRoute
+          ServerWide),
       mustEndpoint
         (procedureEndpoint
           "com.atproto.repo.applyWrites"
           JsonInput
-          PublicRoute),
+          PublicRoute
+          ServerWide),
       mustEndpoint
-        (procedureEndpoint "com.example.text.echo" TextInput PublicRoute),
+        (procedureEndpoint
+          "com.example.text.echo"
+          TextInput
+          PublicRoute
+          ServerWide),
       mustEndpoint
-        (procedureEndpoint "com.atproto.repo.uploadBlob" RawInput PublicRoute),
+        (procedureEndpoint
+          "com.atproto.repo.uploadBlob"
+          RawInput
+          PublicRoute
+          ServerWide),
       mustEndpoint
-        (subscriptionEndpoint "com.atproto.sync.subscribeRepos" PublicRoute),
+        (subscriptionEndpoint
+          "com.atproto.sync.subscribeRepos"
+          PublicRoute
+          ServerWide),
     ])
 
 reasonFor : Int -> String
@@ -126,7 +146,7 @@ failureValueMatches status code message failed = expectAll [
 
 failureMatches : Int -> String -> String -> Request -> Expectation
 failureMatches status code message request = match routeRequest registry request
-  RouteCall _ _ =>
+  RouteCall _ _ _ =>
     fail "expected a route failure but the request routed to a call"
   RouteFailure failed => failureValueMatches status code message failed
 
@@ -175,31 +195,37 @@ test "shared NSID authority accepts ASCII case and rejects structural boundaries
 test "endpoint smart constructors reject invalid NSIDs" = expectEach [
   (
     "a query endpoint rejects a malformed NSID",
-    expectTrue (isErr (queryEndpoint "com.atproto.bad-name" PublicRoute)),
+    expectTrue
+      (isErr (queryEndpoint "com.atproto.bad-name" PublicRoute ServerWide)),
   ),
   (
     "a procedure endpoint rejects a malformed NSID",
-    expectTrue (isErr (procedureEndpoint "not-an-nsid" JsonInput PublicRoute)),
+    expectTrue
+      (isErr (procedureEndpoint "not-an-nsid" JsonInput PublicRoute ServerWide)),
   ),
   (
     "a subscription endpoint rejects a malformed NSID",
     expectTrue
       (isErr
-        (subscriptionEndpoint "com.atproto.sync.subscribe-Repos" PublicRoute)),
+        (subscriptionEndpoint
+          "com.atproto.sync.subscribe-Repos"
+          PublicRoute
+          ServerWide)),
   ),
 ]
 
 test "registry admission rejects duplicate endpoint NSIDs" =
   let endpoint =
-    mustEndpoint (queryEndpoint "com.example.test.echo" PublicRoute)
+    mustEndpoint (queryEndpoint "com.example.test.echo" PublicRoute ServerWide)
   expectTrue (isErr (makeRegistry [endpoint, endpoint]))
 
 test "registry identity folds authority case but preserves method-name case" =
-  let lower = mustEndpoint (queryEndpoint "com.example.test.echo" PublicRoute)
+  let lower =
+    mustEndpoint (queryEndpoint "com.example.test.echo" PublicRoute ServerWide)
   let upperAuthority =
-    mustEndpoint (queryEndpoint "Com.Example.test.echo" PublicRoute)
+    mustEndpoint (queryEndpoint "Com.Example.test.echo" PublicRoute ServerWide)
   let upperMethod =
-    mustEndpoint (queryEndpoint "com.example.test.Echo" PublicRoute)
+    mustEndpoint (queryEndpoint "com.example.test.Echo" PublicRoute ServerWide)
   expectEach [
     (
       "two endpoints differing only in authority case collide",
@@ -217,7 +243,7 @@ test "GET query routing preserves repeated decoded values and order" =
       "GET"
       "/xrpc/com.atproto.server.describeServer?detail=one&detail=&flag"
   match routeRequest registry request
-    RouteCall _ (QueryCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue]) => expectEach
+    RouteCall _ _ (QueryCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue]) => expectEach
       [
         (
           "the call names the queried method",
@@ -268,7 +294,7 @@ test "routing matches authority case-insensitively and returns registered spelli
   match (routeRequest
     registry
     (noBodyRequest "GET" "/xrpc/Com.AtProto.server.describeServer"))
-    RouteCall _ (QueryCall "com.atproto.server.describeServer" []) => pass
+    RouteCall _ _ (QueryCall "com.atproto.server.describeServer" []) => pass
     _ => fail "expected a RouteCall to a QueryCall with no query params"
 
 test "empty XRPC method path is rejected without producing a call" =
@@ -332,14 +358,14 @@ test "query admits zero-length framing and Content-Type" =
       "/xrpc/com.atproto.server.describeServer"
       "Content-Type: application/json\r\n"
       empty))
-    RouteCall _ (QueryCall "com.atproto.server.describeServer" []) => pass
+    RouteCall _ _ (QueryCall "com.atproto.server.describeServer" []) => pass
     _ => fail "expected a RouteCall to a QueryCall with no query params"
 
 test "no-input procedure produces a typed call" =
   match (routeRequest
     registry
     (noBodyRequest "POST" "/xrpc/com.example.nobody.ping"))
-    RouteCall _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
+    RouteCall _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
     _ => fail "expected a RouteCall to a ProcedureNoInputCall"
 
 -- The shape nearly every HTTP client gives a bodiless POST, and so the one
@@ -348,7 +374,7 @@ test "no-input procedure admits a zero-length Content-Length" =
   match (routeRequest
     registry
     (bodyRequest "POST" "/xrpc/com.example.nobody.ping" "" empty))
-    RouteCall _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
+    RouteCall _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
     _ => fail "expected a RouteCall to a ProcedureNoInputCall"
 
 test "no-input procedure admits a Content-Type over a zero-length body" =
@@ -359,7 +385,7 @@ test "no-input procedure admits a Content-Type over a zero-length body" =
       "/xrpc/com.example.nobody.ping"
       "Content-Type: application/json\r\n"
       empty))
-    RouteCall _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
+    RouteCall _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
     _ => fail "expected a RouteCall to a ProcedureNoInputCall"
 
 test "no-input procedure rejects a body that carries bytes" =
@@ -386,7 +412,7 @@ test "JSON procedure produces a typed parsed call" =
       "Content-Type: application/json; charset=utf-8\r\n"
       (encodeUtf8 "{\"ok\":true}")
   match routeRequest registry request
-    RouteCall _ (ProcedureJsonCall nsid [] value) => expectEach [
+    RouteCall _ _ (ProcedureJsonCall nsid [] value) => expectEach [
       (
         "the call names the posted method",
         expectEqual "com.atproto.repo.applyWrites" nsid,
@@ -406,7 +432,7 @@ test "text procedure produces a typed UTF-8 call" =
       "Content-Type: text/plain; charset=utf-8\r\n"
       (encodeUtf8 "héllo")
   match routeRequest registry request
-    RouteCall _ (ProcedureTextCall nsid [] media text) => expectEach [
+    RouteCall _ _ (ProcedureTextCall nsid [] media text) => expectEach [
       (
         "the call names the posted method",
         expectEqual "com.example.text.echo" nsid,
@@ -444,7 +470,7 @@ test "wildcard raw procedure preserves text JSON and opaque media with exact byt
     routeRequest registry jsonRequest,
     routeRequest registry opaqueRequest,
   )
-    (RouteCall _ (ProcedureRawCall textNsid [] textMedia textBytes), RouteCall _ (ProcedureRawCall jsonNsid [] jsonMedia jsonBytes), RouteCall _ (ProcedureRawCall opaqueNsid [] opaqueMedia opaqueBytes)) => expectEach
+    (RouteCall _ _ (ProcedureRawCall textNsid [] textMedia textBytes), RouteCall _ _ (ProcedureRawCall jsonNsid [] jsonMedia jsonBytes), RouteCall _ _ (ProcedureRawCall opaqueNsid [] opaqueMedia opaqueBytes)) => expectEach
       [
         (
           "the text request names the blob method",
@@ -505,7 +531,7 @@ test "procedure query parameters preserve repeated names empty values and order"
       "Content-Type: application/json\r\n"
       (encodeUtf8 "{}")
   match routeRequest registry request
-    RouteCall _ (ProcedureJsonCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue] _) => expectEach
+    RouteCall _ _ (ProcedureJsonCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue] _) => expectEach
       [
         (
           "the call names the posted method",
@@ -685,6 +711,6 @@ test "a registry with no AccessOrServiceRoute names no service-credential route"
         (makeRegistry [
           resultOrPanic
             "xrpc_test: endpoint setup failed"
-            (queryEndpoint "com.example.q" AuthenticatedRoute),
+            (queryEndpoint "com.example.q" AuthenticatedRoute BySubject),
         ])))
     []

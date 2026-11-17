@@ -3,11 +3,15 @@
 -- from it is not a `Server <>`. Twin: `server_labelled.mdk`, whose body is
 -- identical: only the signatures differ.
 
-import lib.handlers.{ServerLinks, pdsHandler}
-import lib.server_core.{Account, Server, makeServer}
+import lib.handlers.{ServerLinks, pdsHandler, pdsServerHandler}
+import lib.server_core.{PdsHost, Server, makeServer}
 import lib.xrpc.{Registry}
 
 export
-serverOf : Account -> Registry -> ServerLinks -> Server <>
-serverOf account registry links =
-  makeServer account registry (pdsHandler account links "0.0.0")
+serverOf : PdsHost -> Registry -> ServerLinks -> Server <>
+serverOf host registry links =
+  makeServer
+    host
+    registry
+    (pdsHandler host)
+    (pdsServerHandler host links "0.0.0")

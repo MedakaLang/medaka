@@ -1,0 +1,158 @@
+{- | Who is hosted here, and each one's state.
+
+   An `Account` is one hosted identity: a DID and a handle that have passed
+   atproto identifier admission. `Hosting` is the set of accounts a server
+   hosts, each paired with its own `Store`, and the one session secret the
+   server signs tokens with. The PDS's own hostname is not part of an account;
+   it belongs to the host (`lib.server_core`'s `PdsHost`).
+
+   `Hosting` keeps two invariants that `hostingAdmit` enforces and nothing else
+   can break, because its representation is private: no two accounts share a
+   DID (compared exactly, since a DID's method-specific identifier is
+   case-sensitive), and no two share a handle (compared case-insensitively,
+   since a handle is a domain name). -}
+
+import map as M
+import string.{toLower}
+import lib.atsyntax.{validateDid, validateHandle}
+import lib.jwt.{SessionKey}
+import lib.store.{Store}
+
+{- | One hosted identity: the repository owner's DID and handle. Its
+   constructor is private so every value has passed atproto identifier
+   admission (`lib.atsyntax`). -}
+export data Account = Account String String
+
+{- | Admit one account. The DID and the handle are graded by the shared
+   `lib.atsyntax` validators (NOT by `lib.repo`'s own divergent `validateDid`,
+   which wrongly accepts digits in a DID method). -}
+export
+makeAccount : String -> String -> Result String Account
+makeAccount did handle = do
+  () <- validateDid did
+  () <- match validateHandle handle
+    Err message => Err "hosting: account handle: \{message}"
+    Ok () => Ok ()
+  Ok (Account did handle)
+
+-- | The repository owner's DID.
+export
+accountDid : Account -> String
+accountDid (Account did _) = did
+
+-- | The repository owner's handle.
+export
+accountHandle : Account -> String
+accountHandle (Account _ handle) = handle
+
+{- | Whether the identifier a login presented names this account.
+
+   atproto lets a client log in with either its handle or its DID. A handle is
+   compared case-insensitively (atproto handles are domain names, which are);
+   a DID is compared exactly, because DID method-specific identifiers are
+   case-sensitive. -}
+export
+identifiesAccount : Account -> String -> Bool
+identifiesAccount account identifier =
+  toLower identifier == toLower (accountHandle account)
+    || identifier == accountDid account
+
+{- | The accounts a server hosts, each with its `Store`, and the server's
+   session secret. `byDid` holds the state; `byHandle` maps a lowercased handle
+   to its DID so a lookup by handle is a map lookup, not a scan. -}
+export data Hosting =
+  Hosting (M.Map String (Account, Store)) (M.Map String String) (Option SessionKey)
+
+-- | A server that hosts nobody and holds no session secret.
+export
+hostingEmpty : Hosting
+hostingEmpty = Hosting M.Tip M.Tip None
+
+-- | The server's session secret, which every hosted account's tokens are
+-- signed with.
+export
+hostingWithServerSecret : SessionKey -> Hosting -> Hosting
+hostingWithServerSecret secret (Hosting byDid byHandle _) =
+  Hosting byDid byHandle (Some secret)
+
+-- | The session secret, `None` until one is configured.
+export
+hostingServerSecret : Hosting -> Option SessionKey
+hostingServerSecret (Hosting _ _ secret) = secret
+
+-- Why `hostingAdmit` refused an account, carrying the DID or handle that
+-- was already hosted.
+-- Two String-carrying constructors, but not a `Result`: both arms are the
+-- refusal, and which one it is is the payload.
+-- lint-disable-next-line rule-clone-type
+public export data HostingRefusal =
+  | DidAlreadyHosted String
+  | HandleAlreadyHosted String
+  deriving (Eq, Debug)
+
+-- | The operator-facing text of a refusal.
+export
+hostingRefusalMessage : HostingRefusal -> String
+hostingRefusalMessage (DidAlreadyHosted did) =
+  "hosting: DID already hosted: \{did}"
+hostingRefusalMessage (HandleAlreadyHosted handle) =
+  "hosting: handle already hosted: \{handle}"
+
+{- | Host `account` with `store`. Refused when its DID is already hosted
+   (exact comparison) or its handle is (case-insensitive comparison). -}
+export
+hostingAdmit : Account -> Store -> Hosting -> Result HostingRefusal Hosting
+hostingAdmit account store (Hosting byDid byHandle secret) =
+  let did = accountDid account
+  let handleKey = toLower (accountHandle account)
+  if M.has did byDid then
+    Err (DidAlreadyHosted did)
+  else if M.has handleKey byHandle then
+    Err (HandleAlreadyHosted (accountHandle account))
+  else
+    Ok
+      (Hosting
+        (M.set did (account, store) byDid)
+        (M.set handleKey did byHandle)
+        secret)
+
+-- | The account hosted under exactly this DID, with its `Store`.
+export
+hostingByDid : String -> Hosting -> Option (Account, Store)
+hostingByDid did (Hosting byDid _ _) = M.get did byDid
+
+-- | The account whose handle is `handle`, compared case-insensitively.
+export
+hostingByHandle : String -> Hosting -> Option (Account, Store)
+hostingByHandle handle (hosting@(Hosting _ byHandle _)) = do
+  did <- M.get (toLower handle) byHandle
+  hostingByDid did hosting
+
+{- | The account `identifier` names: a DID when it is exactly a hosted DID,
+   otherwise a handle. -}
+export
+hostingByIdentifier : String -> Hosting -> Option (Account, Store)
+hostingByIdentifier identifier hosting = match hostingByDid identifier hosting
+  Some found => Some found
+  None => hostingByHandle identifier hosting
+
+{- | Replace the `Store` of an account that is already hosted. An account that
+   is not hosted is not admitted by this: the result is unchanged. -}
+export
+hostingWithStore : Account -> Store -> Hosting -> Hosting
+hostingWithStore account store (Hosting byDid byHandle secret) =
+  let did = accountDid account
+  match M.get did byDid
+    Some (hosted, _) =>
+      Hosting (M.set did (hosted, store) byDid) byHandle secret
+    None => Hosting byDid byHandle secret
+
+-- | Every hosted account, ascending by DID.
+export
+hostingAccounts : Hosting -> List Account
+hostingAccounts (Hosting byDid _ _) = map fst (M.values byDid)
+
+-- | How many accounts are hosted.
+export
+hostingSize : Hosting -> Int
+hostingSize (Hosting byDid _ _) = M.size byDid

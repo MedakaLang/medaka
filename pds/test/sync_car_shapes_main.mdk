@@ -62,7 +62,6 @@ import string.{contains, join, split, startsWith, toLower}
 import lib.car.{carBlocks, carDecode, carRoots}
 import lib.cid.{Cid, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborDecode}
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.repo.{
   Repo,
   RepoWrite(..),
@@ -72,14 +71,11 @@ import lib.repo.{
   repoLatestCommit,
   repoMutationState,
 }
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
+import lib.server_core.{RequestContext(..)}
+import lib.store.{Store}
+import test.fixture_support.{
+  FixtureServer, fixtureHandleBytes, fixtureServer, fixtureStore
 }
-import lib.store.{Store, storeFromRepo}
 import lib.tid.{Tid, tidClockId, tidEncode, tidMicros, tidParse}
 import test.request_support.{queryRequest}
 import test.response_support.{bodyText, headText, rawBodyOf}
@@ -196,18 +192,6 @@ gradeWord False = "FAIL"
 
 -- ── the fixture repository ──────────────────────────────────────────────────
 
-mustAccount : String -> Account
-mustAccount did =
-  resultOrPanic
-    "sync_car_shapes: account setup failed"
-    (makeAccount did accountHandleText accountHostText)
-
-mustServer : Account -> Server <Mint {"access", "refresh"}, Sign "commit">
-mustServer account =
-  resultOrPanic
-    "sync_car_shapes: server setup failed"
-    (pdsServer account serverLinksEmpty "test-driver")
-
 {- | The repository the corpus was computed over: its four records, written at
    the corpus's own revision.
 
@@ -246,10 +230,14 @@ responseStatus bytes = match split " " (headText bytes)
 
 -- | One route call against the fixture store. No route here can transition
 -- it, so the successor store is discarded rather than threaded.
-call : Server e -> Store -> String -> <e> Bytes
+call : FixtureServer e -> Store -> String -> <e> Bytes
 call server store target =
   let (_, bytes) =
-    handleBytes server testContext store (queryRequest accountHostText target)
+    fixtureHandleBytes
+      server
+      testContext
+      store
+      (queryRequest accountHostText target)
   bytes
 
 hasCarMediaType : Bytes -> Bool
@@ -286,7 +274,7 @@ emittedRootCount bytes =
 
 -- | Every probe in `recordProbeTags`, all of them graded even after one fails,
 -- so one divergence does not hide the rest.
-gradeRecordProbes : Server e ->
+gradeRecordProbes : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -307,7 +295,7 @@ gradeRecordProbes server store did rows tags0 = go tags0
    beside it but not claimed here, because whether each holds depends on where
    the key sits in the tree — `pds/test/repo_vectors_test.mdk` asserts the ones that
    actually hold, per probe. -}
-gradeRecordShape : Server e ->
+gradeRecordShape : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -381,7 +369,7 @@ blocksTarget did cids =
 
 {- | The present block set: exactly the CIDs the corpus names, requested in
    the corpus's own order, answered in a CAR that names no root. -}
-gradeBlocksPresent : Server e ->
+gradeBlocksPresent : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -408,7 +396,7 @@ gradeBlocksPresent server store did rows =
    the pinned message naming every missing CID. A partial CAR would be the
    silent wrong answer here, so the body is graded as text rather than
    searched for a substring. -}
-gradeBlocksMissing : Server e ->
+gradeBlocksMissing : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -485,8 +473,8 @@ main = match args ()
       if not fixtureOk then
         println "TOTAL: FAIL"
       else
-        let store = storeFromRepo repo
-        let server = mustServer (mustAccount did)
+        let store = fixtureStore repo
+        let server = fixtureServer did accountHandleText accountHostText
         let records = gradeRecordProbes server store did rows recordProbeTags
         let blocks = gradeBlocksPresent server store did rows
         let missing = gradeBlocksMissing server store did rows

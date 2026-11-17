@@ -11,10 +11,43 @@ import u8 as U8
 import json.{Json(..), get}
 import string.{startsWith}
 import lib.cid.{cidToString}
-import lib.jwt.{SessionKey, sessionKeyFromBytes}
-import lib.repo.{repoCommitCid, repoLatestCommit, repoRootCid}
-import lib.server_core.{RequestContext(..)}
-import lib.store.{Store, storeRepo}
+import http.{Request, Response}
+import lib.credential.{LoginCheck}
+import lib.handlers.{ServerLinks, pdsServer, recordServer, serverLinksEmpty}
+import lib.jwt.{Mint, SessionKey, sessionKeyFromBytes}
+import lib.proxy.{AppviewTable}
+import lib.repo.{Repo, repoCommitCid, repoLatestCommit, repoRootCid}
+import lib.hosting.{
+  Account,
+  Hosting,
+  accountDid,
+  hostingAdmit,
+  hostingByDid,
+  hostingEmpty,
+  hostingRefusalMessage,
+  hostingWithServerSecret,
+  makeAccount,
+}
+import lib.server_core.{
+  Handled(..),
+  PdsHost,
+  ProxyDecision,
+  RequestContext(..),
+  Server,
+  ServiceAuthDecision,
+  UpgradeDecision,
+  classifyLogin,
+  classifyProxy,
+  classifyServiceAuth,
+  classifyUpgrade,
+  handle,
+  handleAnnouncing,
+  handleBytes,
+  makeHost,
+}
+import lib.sign.{Sign}
+import lib.store.{Store, storeEmpty, storeFromRepo, storeRepo}
+import lib.xrpc.{AuthPolicy(..)}
 
 export
 testSecret : Bytes
@@ -116,3 +149,237 @@ decBytes bs =
   let out = MB.thaw bs
   let () = decGo out 31
   MB.freeze out
+
+-- ── server, account and store construction ──────────────────────────────────
+-- Every test that stands up an account, a server or a store does it here, so
+-- a change to how a server is built or what `handle` returns edits this
+-- section and not each test.
+--
+-- A `FixtureServer` is a `Server` with the one account it serves and the
+-- session-token secret it is configured with: the `Hosting` a request runs
+-- against is built from those and the `Store` the test threads, and the
+-- account's `Store` is read back out of the successor `Hosting`.
+
+-- | The PDS's own hostname, admitted.
+export
+fixtureHost : String -> PdsHost
+fixtureHost host =
+  resultOrPanic "fixture_support: host setup failed" (makeHost host)
+
+-- | The account for a DID and a handle, with no PDS hostname.
+export
+fixtureAccountOf : String -> String -> Account
+fixtureAccountOf did handleText =
+  resultOrPanic
+    "fixture_support: account setup failed"
+    (makeAccount did handleText)
+
+-- | The account for a DID and a handle, set up beside the PDS hostname it is
+-- served under: a hostname `makeHost` refuses fails the fixture here, as it
+-- does in `fixtureServer`.
+export
+fixtureAccount : String -> String -> String -> Account
+fixtureAccount did handleText host = match makeHost host
+  Err message => panic "fixture_support: host setup failed: \{message}"
+  Ok _ => fixtureAccountOf did handleText
+
+-- | A server, the one account it serves and the session-token secret it was
+-- started with (`None` is a server started without one).
+export data FixtureServer (e : Effect) =
+  FixtureServer (Server e) Account (Option SessionKey)
+
+-- | The pure `Server` inside, for the seam functions a test drives directly.
+export
+fixtureServerCore : FixtureServer e -> Server e
+fixtureServerCore (FixtureServer server _ _) = server
+
+-- | `server`, started with no session-token secret.
+export
+fixtureKeyless : FixtureServer e -> FixtureServer e
+fixtureKeyless (FixtureServer server account _) =
+  FixtureServer server account None
+
+-- | `server`, started with `key` as its session-token secret.
+export
+fixtureKeyedWith : SessionKey -> FixtureServer e -> FixtureServer e
+fixtureKeyedWith key (FixtureServer server account _) =
+  FixtureServer server account (Some key)
+
+-- | Wrap a hand-built `Server` for the one account it is to serve, started
+-- with `testKey`.
+export
+fixtureWrap : Server e -> Account -> FixtureServer e
+fixtureWrap server account = FixtureServer server account (Some testKey)
+
+-- | The full-API server for one account, with the operator's server-description
+-- links and the driver's own version stamp for `_health`. Its session-token
+-- secret is `testKey`.
+export
+fixtureServerWith : ServerLinks ->
+  String ->
+  String ->
+  String ->
+  String ->
+  FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+fixtureServerWith links label did handleText host =
+  let server =
+    resultOrPanic
+      "fixture_support: server setup failed"
+      (pdsServer (fixtureHost host) links label)
+  FixtureServer server (fixtureAccount did handleText host) (Some testKey)
+
+-- | The full-API server for one account with no operator links.
+export
+fixtureServer : String ->
+  String ->
+  String ->
+  FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+fixtureServer did handleText host =
+  fixtureServerWith serverLinksEmpty "test-driver" did handleText host
+
+-- | The record-write server for one account.
+export
+fixtureRecordServer : String ->
+  String ->
+  String ->
+  FixtureServer <Sign "commit">
+fixtureRecordServer did handleText host =
+  let server =
+    resultOrPanic
+      "fixture_support: record server setup failed"
+      (recordServer (fixtureHost host))
+  FixtureServer server (fixtureAccount did handleText host) (Some testKey)
+
+-- | Whether a route's policy requires a credential.
+export
+isGated : AuthPolicy -> Bool
+isGated PublicRoute = False
+isGated AuthenticatedRoute = True
+isGated RefreshRoute = True
+isGated AccessOrServiceRoute = True
+
+-- | The protocol store for one account repository.
+export
+fixtureStore : Repo -> Store
+fixtureStore repo = storeFromRepo repo
+
+-- | The `Hosting` a request to `server` runs against: its one account with
+-- `store`, and its session-token secret.
+export
+fixtureHosting : FixtureServer e -> Store -> Hosting
+fixtureHosting (FixtureServer _ account secret) store =
+  let base = match secret
+    Some key => hostingWithServerSecret key hostingEmpty
+    None => hostingEmpty
+  resultOrPanic
+    "fixture_support: hosting setup failed"
+    (mapErr hostingRefusalMessage (hostingAdmit account store base))
+
+-- The account's `Store` out of a `Hosting`.
+storeOf : Account -> Hosting -> Store
+storeOf account hosting = match hostingByDid (accountDid account) hosting
+  Some (_, store) => store
+  None => storeEmpty
+
+-- | One parsed request through the server.
+export
+fixtureHandle : FixtureServer e ->
+  RequestContext ->
+  Store ->
+  Request ->
+  <e> (Store, Response)
+fixtureHandle (fixture@(FixtureServer server account _)) context store request =
+  let hosting = fixtureHosting fixture store
+  let (next, response) = handle server context hosting request
+  (storeOf account next, response)
+
+-- | One request's bytes through the server.
+export
+fixtureHandleBytes : FixtureServer e ->
+  RequestContext ->
+  Store ->
+  Bytes ->
+  <e> (Store, Bytes)
+fixtureHandleBytes (fixture@(FixtureServer server account _)) context store bytes =
+  let hosting = fixtureHosting fixture store
+  let (next, response) = handleBytes server context hosting bytes
+  (storeOf account next, response)
+
+-- | `fixtureHandle`, also answering whether the handler asked for the
+-- account's identity to be announced and which DID owes a handle-update
+-- charge.
+export
+fixtureHandleAnnouncing : FixtureServer e ->
+  RequestContext ->
+  Store ->
+  Request ->
+  <e> (Store, Response, Bool, Option String)
+fixtureHandleAnnouncing (fixture@(FixtureServer server account _)) context store request =
+  let hosting = fixtureHosting fixture store
+  let handled = handleAnnouncing server context hosting request
+  (
+    storeOf account handled.hosting,
+    handled.reply,
+    handled.announce,
+    handled.charge,
+  )
+
+-- | The password derivation a request owes, if any.
+export
+fixtureClassifyLogin : FixtureServer e ->
+  Bytes ->
+  Store ->
+  Request ->
+  Option LoginCheck
+fixtureClassifyLogin fixture salt store request =
+  classifyLogin
+    (fixtureServerCore fixture)
+    salt
+    (fixtureHosting fixture store)
+    request
+
+-- | Whether a request is a proxied forward, and its admission.
+export
+fixtureClassifyProxy : FixtureServer e ->
+  RequestContext ->
+  Option AppviewTable ->
+  Store ->
+  Request ->
+  ProxyDecision
+fixtureClassifyProxy fixture context table store request =
+  classifyProxy
+    (fixtureServerCore fixture)
+    context
+    table
+    (fixtureHosting fixture store)
+    request
+
+-- | Whether a request asks for a service credential, and the claim set.
+export
+fixtureClassifyServiceAuth : FixtureServer e ->
+  RequestContext ->
+  Option AppviewTable ->
+  Store ->
+  Request ->
+  ServiceAuthDecision
+fixtureClassifyServiceAuth fixture context table store request =
+  classifyServiceAuth
+    (fixtureServerCore fixture)
+    context
+    table
+    (fixtureHosting fixture store)
+    request
+
+-- | Whether a request is a subscription upgrade, and its admission.
+export
+fixtureClassifyUpgrade : FixtureServer e ->
+  RequestContext ->
+  Store ->
+  Request ->
+  UpgradeDecision
+fixtureClassifyUpgrade fixture context store request =
+  classifyUpgrade
+    (fixtureServerCore fixture)
+    context
+    (fixtureHosting fixture store)
+    request

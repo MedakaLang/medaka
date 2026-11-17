@@ -98,7 +98,7 @@ sets it against anything but Caddy on the same box.
    account's `--did` is `did:web:<hostname>`, and `--hostname` is what
    serves `/.well-known/did.json` for it.
 
-   ⚠️ **The hostname cannot carry a port.** `makeAccount` grades it with
+   ⚠️ **The hostname cannot carry a port.** `makeHost` grades it with
    `validateHandle` (ASCII domain labels, `[a-zA-Z0-9-]` plus dots), so a
    `host:port` value is refused before the bind and the percent-encoded
    `did:web` form the spec describes for that case cannot arise here.
@@ -224,9 +224,17 @@ sets it against anything but Caddy on the same box.
    (`[WEB-PREVIEW-SILENT]`, `AGENTS.md`):
 
    ```sh
-   curl -sS https://<hostname>/.well-known/atproto-did
+   curl -sS -H 'Host: <handle>' http://127.0.0.1:<port>/.well-known/atproto-did
    curl -sS https://<hostname>/xrpc/com.atproto.server.describeServer
    ```
+
+   `/.well-known/atproto-did` answers by `Host`: it names the account whose
+   **handle** is the host, and any other host is `404 Not served here`. The
+   first line asks from the box, so it works whatever the handle is.
+   `https://<handle>/.well-known/atproto-did` answers publicly only if the
+   handle's own host is routed to this server (a Caddy site for it); a handle
+   that differs from `<hostname>` and has no such site resolves by DNS TXT
+   instead, and the public URL is not the check.
 
 ## Versioned releases and rollback
 
