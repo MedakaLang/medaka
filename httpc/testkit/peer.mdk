@@ -21,11 +21,14 @@
 import async.{
   Async,
   Wait,
+  await,
   awaitAny,
   deadlineAfter,
   expired,
   liftIO,
+  runAsync,
   sleep,
+  spawnTask,
   waitRead,
 }
 import bytes as B
@@ -43,6 +46,7 @@ import net as N
 import net.{Connection, Listener}
 import net_async as A
 import list.{reverse}
+import test.{Expectation, pass}
 import time.{Duration, elapsedSince, millis, monotonic, seconds, toMillis}
 
 -- | One step of a script.
@@ -290,6 +294,19 @@ closedAfter lis r =
     (N.closeListener lis)
   r
 
+{- | What `client` gives, dialling the port of a peer that serves `scripts`
+   on loopback, and the requests each script read. `Err` when no listener
+   opens. -}
+export
+againstPeer : List (List Act) ->
+  (Int -> Async <Clock, Net "127.0.0.1"> a) ->
+  <Clock, Net "127.0.0.1"> Result String (a, List (List H.Request))
+againstPeer scripts client = onLoopback (lis port => runAsync (defer
+  peer <- spawnTask (serveScripts lis scripts)
+  got <- client port
+  seen <- await peer
+  deferPure (got, seen)))
+
 {- | What `f` gives and the milliseconds it took, read off the monotonic
    clock. -}
 export
@@ -298,3 +315,21 @@ elapsedMillis f =
   let t0 = monotonic ()
   let r = f ()
   (r, floatToInt (elapsedSince t0 * 1000.0))
+
+-- | A value a test needs, or a loud failure of the test's setup itself.
+export
+need : Debug e => Result e a -> a
+need r = resultOrPanic "a fixture of the test did not build" (mapErr debug r)
+
+-- | The count of descriptors this process holds, or why they cannot be
+-- listed.
+export
+openDescriptors : Unit -> <FileRead "/proc/self/fd"> Result String Int
+openDescriptors () = map length (listDir "/proc/self/fd")
+
+-- | A row that cannot run on this platform says why and passes.
+export
+skipped : String -> <Stdout> Expectation
+skipped why =
+  println "skipped: \{why}"
+  pass
