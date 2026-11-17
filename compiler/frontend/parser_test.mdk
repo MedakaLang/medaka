@@ -1033,3 +1033,19 @@ h = do
     expectEqual src (formatSource src),
     expectTextContainsAll ["(B2 { k }) =>"] (formatSource src),
   ]
+
+-- A wildcard would print as `_`, so a formatted empty record pattern shows it was kept.
+test "empty record patterns in lambda and do-bind positions are kept" =
+  let src =
+    """data B2 = B2 { k : Int }
+
+f = (B2 {}) => 1
+
+h = do
+  B2 {} <- pure B2 { k = 5 }
+  pure 1
+"""
+  expectAll [
+    expectEqual src (formatSource src),
+    expectTextContainsAll ["(B2 {}) =>", "B2 {} <-"] (formatSource src),
+  ]
