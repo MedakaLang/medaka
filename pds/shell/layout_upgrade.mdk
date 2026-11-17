@@ -39,13 +39,11 @@
    can run the whole upgrade over a scratch directory; the server passes the
    literals, and the rows of its verb name exactly those. -}
 
-import hex.{decode}
-import io.{isPrivateMode}
 import lib.cid.{cidFromString}
 import lib.genesis_progress.{GenesisProgress, genesisFromLegacyLog}
 import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
-import lib.sign.{SecretKey, secretKeyFromBytes}
+import lib.sign.{SecretKey}
 import shell.blockfile.{blockFileRead}
 import shell.datadir.{DataDir(..), ensureDirIn}
 import shell.dirlock.{acquireDataLock, requireDataLock}
@@ -55,14 +53,18 @@ import shell.eventlog.{
 import shell.layout.{
   Layout(..),
   accountDataDir,
+  accountKeyIn,
+  accountSecretsIn,
   layoutNames,
+  readAccountKey,
   readLayout,
+  readSigningKeyAt,
   stagingName,
   writeGenesisProgress,
   writeHandle,
   writeLayout,
 }
-import string.{join, trim}
+import string.{join}
 
 -- | One thing the upgrade does, in the order it does them.
 public export data UpgradeStep =
@@ -258,34 +260,6 @@ namesIn path =
   else
     Ok []
 
--- `account`'s secrets directory under `accounts`, and its key.
-homeSecrets : DataDir a -> Account -> String @a
-homeSecrets (DataDir root) account = "\{root}\{accountDid account}"
-
-accountKeyAt : DataDir a -> Account -> String @a
-accountKeyAt (DataDir root) account = "\{root}\{accountDid account}/key.hex"
-
--- A signing key read from `path`, refused unless owner-only, and admitted by
--- the same `secretKeyFromBytes` that `serve` admits it with. Nothing of it
--- reaches a message.
-readKey : (path : String) -> <FileRead path> Result String SecretKey
-readKey path = do
-  mode <- mapErr
-    (message => "unreadable signing key \{path}: \{message}")
-    (fileMode path)
-  () <- if isPrivateMode mode then
-    Ok ()
-  else
-    Err
-      "signing key \{path} is readable by accounts other than its owner; chmod 0600 it first"
-  text <- mapErr
-    (message => "unreadable signing key \{path}: \{message}")
-    (readFile path)
-  bytes <- mapErr
-    (message => "signing key \{path} is not hex: \{message}")
-    (decode (trim text))
-  secretKeyFromBytes bytes
-
 -- The repository loaded and verified under `key`, what `serve` does with it
 -- after the upgrade. `head` and `blocks` are read from wherever each is, since
 -- an interrupted run can have moved the one and not yet the other.
@@ -340,7 +314,7 @@ observeLegacy (dir@(DataDir root)) secrets oldKey (keys@(DataDir keysRoot)) acco
     staged <- eventLogStaged dir
     lost <- eventLogHasEntryFrom dir next
     let legacyKey = fileExists oldKey
-    let accountKey = fileExists (accountKeyAt keys account)
+    let accountKey = fileExists (accountKeyIn keys account)
     let repository =
       observeRepository
         dir
@@ -387,9 +361,9 @@ observeRepository dir home oldKey keys account topNames homeNames legacyKey acco
     let headDir = if headAtTop then dir else home
     let blocksDir = if elem "blocks" topNames then dir else home
     secret <- if legacyKey then
-      readKey oldKey
+      readSigningKeyAt oldKey
     else
-      readKey (accountKeyAt keys account)
+      readAccountKey keys account
     checkRepository headDir blocksDir (accountDid account) secret
 
 -- # Applying
@@ -449,11 +423,12 @@ moveKey : (secrets : String) ->
   <FileRead secrets, FileWrite secrets, FileWrite oldKey, FileRead a, FileWrite a> Result String Unit
 moveKey secrets oldKey (keys@(DataDir keysRoot)) account = do
   () <- ensureDirIn secrets keysRoot
-  let home = homeSecrets keys account
-  () <- ensureDirIn keysRoot home
-  () <- rename oldKey (accountKeyAt keys account)
-  () <- fsync home
-  fsync secrets
+  match accountSecretsIn keys account
+    DataDir home => do
+      () <- ensureDirIn keysRoot home
+      () <- rename oldKey (accountKeyIn keys account)
+      () <- fsync home
+      fsync secrets
 
 -- # The verb
 

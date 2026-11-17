@@ -4,10 +4,9 @@
    Every configuration value arrives as a command-line flag or as a file at a
    fixed path, and is admitted before anything is bound: a bad DID,
    handle is rejected by `lib.hosting`'s `makeAccount`, a bad hostname by
-   `lib.server_core`'s `makeHost`, an
-   unreadable or non-hex signing key by `readHexBytes`, a data directory that
-   is not a directory by `requireDir`,
-   and a repository whose head does not verify under the configured key by
+   `lib.server_core`'s `makeHost`, an unreadable or non-hex signing key by
+   `shell.layout`'s `readAccountKey`, a data directory that is not a
+   directory by `requireDir`, and a repository whose head does not verify under the configured key by
    `lib.repo`'s `repoFromBlocks`. Every one of those exits nonzero. There is no
    default for any of them, so a misconfigured server never starts serving
    something other than what was asked for.
@@ -52,10 +51,10 @@
    literally at the call that reads it. So the rows of the functions that
    read them name `secrets/accounts/*` and that one file.
 
-   Every hosted account's signing key is required. It is read here, admitted
-   as a `lib.sign.SecretKey` by the same function that reads it, and handed to
-   `lib.repo`, which is the only thing that needs it, and to nothing else. No
-   binding in this file or in `pds/shell` holds the key's bytes past that read.
+   Every hosted account's signing key is required. It is read here, through
+   `shell.layout`'s `readAccountKey`, admitted as a `lib.sign.SecretKey` by
+   the same function that reads it, and handed to `lib.repo`, which is the
+   only thing that needs it, and to nothing else. No binding in this file or in `pds/shell` holds the key's bytes past that read.
    It is never printed, and neither is the `Store` that transitively holds it.
 
    The session-token secret is the SECOND secret this entry point holds: the
@@ -117,7 +116,6 @@ import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir}
 import hex.{decode, encode}
-import io.{isPrivateMode}
 import lib.blob.{validMimeShape}
 import lib.credential.{
   CredentialRecord,
@@ -157,7 +155,7 @@ import lib.hosting.{
 }
 import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
-import lib.sign.{SecretKey, secretKeyFromBytes}
+import lib.sign.{SecretKey}
 import lib.cid.{Cid, cidToString}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
@@ -208,7 +206,10 @@ import shell.layout.{
   createAccount,
   hostedAccounts,
   layoutNames,
+  readAccountKey,
+  readHexBytes,
   readLayout,
+  requirePrivateMode,
   secretsAccountsDir,
   writeLayout,
 }
@@ -513,51 +514,6 @@ configureRelay parsed = match flagValue "--relay-port" parsed
   Some portText => do
     port <- relayPortOf portText
     Ok (Some (makeRelayTarget port))
-
--- The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
--- rejection to the `0600` its remedy names without converting anything.
-octalMode : Int -> String
-octalMode mode =
-  let digit = shift => intToString (bitAnd (shiftRight mode shift) 7)
-  "0\{digit 6}\{digit 3}\{digit 0}"
-
-{- | Refuse a secret file any account but its owner can read.
-
-   This is a startup check, not a warning: a group- or world-readable signing
-   key has already been exposed to every other account on the box for as long
-   as it has been there, and a server that serves anyway hides that. -}
-requirePrivateMode : String ->
-  (path : String) ->
-  <FileRead path> Result String Unit
-requirePrivateMode label path = do
-  mode <- match fileMode path
-    Err message => Err "unreadable \{label} \{path}: \{message}"
-    Ok given => Ok given
-  if isPrivateMode mode then
-    Ok ()
-  else
-    Err
-      "refusing to start: \{label} \{path} is mode \{octalMode mode}, readable by accounts other than its owner; restrict it (chmod 0600 \{path}) and restart"
-
--- Neither key reaches a diagnostic: the mode and read errors name the path,
--- and `hex.decode`'s own messages do not echo what they were given.
-readHexBytes : String -> (path : String) -> <FileRead path> Result String Bytes
-readHexBytes label path = do
-  () <- requirePrivateMode label path
-  text <- match readFile path
-    Err message => Err "unreadable \{label} \{path}: \{message}"
-    Ok given => Ok given
-  match decode (trim text)
-    Err message => Err "\{label} \{path} is not hex: \{message}"
-    Ok bytes => Ok bytes
-
--- An account's signing key, which every run needs, admitted where it is read:
--- what leaves this function is a `SecretKey`, which exposes no bytes.
-readSigningKey : Account ->
-  <FileRead "secrets/accounts/*"> Result String SecretKey
-readSigningKey account = do
-  bytes <- readHexBytes "signing key" (accountKeyPath account)
-  secretKeyFromBytes bytes
 
 sessionSecretPath : DataDir d -> String @d
 sessionSecretPath (DataDir root) = "\{root}session-secret"
@@ -1271,7 +1227,8 @@ configure parsed = do
     (account => requireDidHostnameCase (accountDid account) (hostName host))
     accounts
   keyed <- traverse
-    (account => map (key => (account, key)) (readSigningKey account))
+    (account =>
+      map (key => (account, key)) (readAccountKey secretsAccountsDir account))
     accounts
   -- Admitted here, beside the other supplied configuration and ahead of
   -- every generated secret: a run refused for a malformed appview DID must
