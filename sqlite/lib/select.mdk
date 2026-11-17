@@ -2234,10 +2234,10 @@ applyCompoundOrder names types ob rows = do
 
 outLookup : List String -> List (Option C.ColumnType) -> Resolver
 outLookup names types =
-  name =>
-    map
-      (i => C.ColumnRef { slot = i, columnType = optionOr None (get i types) })
-      (indexOfString (columnText name) names)
+  name => do
+    c <- unqualified name
+    i <- indexOfString c names
+    Some C.ColumnRef { slot = i, columnType = optionOr None (get i types) }
 
 -- ---------------------------------------------------------------------------
 -- Result-column references
@@ -2344,9 +2344,12 @@ aliasTarget RefGroupBy lookup name e = match lookup name
   Some _ => ECol name
   None => e
 
+-- Only a reference without a qualifier can name an output alias: `t.x` is the
+-- column `x` of `t`, even beside an alias spelled `"t.x"`.
 aliasIs : ColumnName -> (SqlExpr, Option String) -> Bool
-aliasIs name (_, Some a) = toLower a == toLower (columnText name)
-aliasIs _ (_, None) = False
+aliasIs (ColumnName { qualifier = None, column = c }) (_, Some a) =
+  toLower a == toLower c
+aliasIs _ _ = False
 
 -- | The number of result columns a `Select` produces — for the cross-arm
 --   agreement check.  Explicit projection ⇒ its length; `SELECT *` ⇒ the source

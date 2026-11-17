@@ -312,6 +312,44 @@ test "compound: UNION ALL keeps every row and sorts under NOCASE" =
     (Ok ["A", "a", "a", "b", "B", "C"])
     (compoundTexts "SELECT a FROM t UNION ALL SELECT c FROM u ORDER BY 1")
 
+-- A table with a column spelled `t.x`, so a qualified `t.x` and the output name
+-- `"t.x"` are two different references.
+dottedDb : Result String Db
+dottedDb = do
+  img <- buildDatabaseMulti [
+    (
+      "t",
+      "CREATE TABLE t(x, y, \"t.x\")",
+      None,
+      map (r => map CInt r) [[1, 30, 200], [2, 20, 100], [3, 10, 300]],
+    ),
+  ]
+  fromBytes img
+
+dottedInts : String -> Result String (List Int)
+dottedInts sql = do
+  db <- dottedDb
+  rows <- queryString db sql tCells
+  Ok (flatMap intsOfRow rows)
+
+intsOfRow : List Cell -> List Int
+intsOfRow [CInt n] = [n]
+intsOfRow _ = [-1]
+
+test "compound: a qualified ORDER BY term never names an output column spelled like it" =
+  expectErrContains
+    "t.x"
+    (map
+      (_ => ())
+      (dottedInts
+        "SELECT y AS \"t.x\" FROM t UNION SELECT y FROM t ORDER BY t.x"))
+
+test "compound: a quoted ORDER BY name matches the output column spelled so" =
+  expectEqual
+    (Ok [1, 2, 3, 10, 20, 30])
+    (dottedInts
+      "SELECT y AS \"t.x\" FROM t UNION SELECT x FROM t ORDER BY \"t.x\"")
+
 -- The cell-level function the compound path folds with: the texts it keeps, folded
 -- to lower case and sorted.
 setTexts : SetOp ->
