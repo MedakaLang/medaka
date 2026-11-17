@@ -26,7 +26,7 @@ export
 makeServiceSigners : List (Account, SecretKey) -> ServiceSigners
 makeServiceSigners rows =
   ServiceSigners
-    (M.fromList (map (row => (accountDid (fst row), snd row)) rows))
+    (M.fromList (map ((account, key) => (accountDid account, key)) rows))
 
 {- | Sign one classifier-produced claim set with the key of `account` and hand
    the credential back.

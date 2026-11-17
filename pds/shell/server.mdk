@@ -157,7 +157,6 @@ import lib.server_core.{
 }
 import lib.store.{
   Store,
-  storeEmpty,
   storeBlobCids,
   storeBlobMimeType,
   storeBlobVersion,
@@ -624,17 +623,12 @@ persistAddressed dir nowSeconds before handled = match handled.addressed
     _ => Err "the addressed account is not hosted"
 
 -- | The one account this shell loads and persists, and its `Store`; `None`
--- while it holds none or more than one (more than one is MA2).
+-- while it holds none or more than one (until the shell loads several
+-- accounts).
 soleAccount : Hosting -> Option (Account, Store)
 soleAccount hosting = match hostingAccounts hosting
   [account] => hostingByDid (accountDid account) hosting
   _ => None
-
--- | `soleAccount`'s `Store`, or an empty one.
-soleStore : Hosting -> Store
-soleStore hosting = match soleAccount hosting
-  Some (_, store) => store
-  None => storeEmpty
 
 {- | Charge the per-DID updateHandle limit a handler's answer owes, if it
    owes one. `None` keeps the handler's answer; `Some` is the 429 to send in
@@ -2020,19 +2014,24 @@ emitStats : DataDir d ->
   Ref Int ->
   <FileRead d, Stdout> Unit
 emitStats dir hostingRef active unframed subs =
-  let store = soleStore !hostingRef
-  let (rev, blocks) = match storeRepo store
-    -- `storeSize`/the blob half's `BlockStore` counts BLOBS loaded into
-    -- memory, not this repository's commit/MST blocks — those live in the
-    -- `Repo`'s OWN `BlockStore` (`repoStore`), a distinct value despite the
-    -- shared type. Measured directly: a freshly `--init`ed repo reads
-    -- `storeSize store == 0` (no blob uploaded yet) while its genesis commit
-    -- already holds blocks, which `blockStoreSize (repoStore repo)` reports.
+  let (rev, blocks) = match soleAccount !hostingRef
+    -- The sample describes the one account the shell serves; a hosting that
+    -- is not exactly one account has no revision to report, and stats are
+    -- advisory, so that prints the same placeholder an uninitialised
+    -- repository does.
     None => ("-", 0)
-    Some repo => (
-      tidToString (repoCommitTid (repoLatestCommit repo)),
-      blockStoreSize (repoStore repo),
-    )
+    Some (_, store) => match storeRepo store
+      -- `storeSize`/the blob half's `BlockStore` counts BLOBS loaded into
+      -- memory, not this repository's commit/MST blocks — those live in the
+      -- `Repo`'s OWN `BlockStore` (`repoStore`), a distinct value despite the
+      -- shared type. Measured directly: a freshly `--init`ed repo reads
+      -- `storeSize store == 0` (no blob uploaded yet) while its genesis commit
+      -- already holds blocks, which `blockStoreSize (repoStore repo)` reports.
+      None => ("-", 0)
+      Some repo => (
+        tidToString (repoCommitTid (repoLatestCommit repo)),
+        blockStoreSize (repoStore repo),
+      )
   match blobFileCount dir
     Err _ => ()
     Ok blobs =>

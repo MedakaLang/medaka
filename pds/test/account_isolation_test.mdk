@@ -61,10 +61,10 @@ import lib.hosting.{
   hostingAdmit,
   hostingByDid,
   hostingEmpty,
+  hostingRefusalMessage,
   hostingServerSecret,
   hostingWithServerSecret,
   hostingWithStore,
-  makeAccount,
 }
 import lib.jwt.{
   Mint,
@@ -120,7 +120,13 @@ import lib.xrpc.{
   endpointNsid,
   registryEndpoints,
 }
-import test.fixture_support.{fixtureHost, storeFingerprint, testKey}
+import test.fixture_support.{
+  fixtureAccountOf,
+  fixtureHost,
+  isGated,
+  storeFingerprint,
+  testKey,
+}
 import test.request_support.{loginJson}
 import test.response_support.{bodyText, outcome, stringField, textOrHex}
 
@@ -190,10 +196,7 @@ repoKeyOf who =
     (secretKeyFromBytes (keyBytesOf who))
 
 accountOf : Who -> Account
-accountOf who =
-  resultOrPanic
-    "account_isolation_test: account"
-    (makeAccount who.did who.handleName)
+accountOf who = fixtureAccountOf who.did who.handleName
 
 accessTokenOf : Who -> <Mint "access"> String
 accessTokenOf who = accessTokenFor who.did "\{who.tag}-access"
@@ -260,7 +263,9 @@ admitWho : Who ->
 admitWho who hosting =
   resultOrPanic
     "account_isolation_test: admit"
-    (hostingAdmit (accountOf who) (storeOf who) hosting)
+    (mapErr
+      hostingRefusalMessage
+      (hostingAdmit (accountOf who) (storeOf who) hosting))
 
 worldCell : Ref (Option Hosting)
 worldCell = Ref None
@@ -406,19 +411,12 @@ namingHeaders ProxyNames target =
 
 -- # The route matrix
 
-isGated : AuthPolicy -> Bool
-isGated PublicRoute = False
-isGated AuthenticatedRoute = True
-isGated RefreshRoute = True
-isGated AccessOrServiceRoute = True
-
 gatedEndpoints : List Endpoint
-gatedEndpoints = match pdsRegistry
-  Ok registry =>
-    filter
-      (endpoint => isGated (endpointAuth endpoint))
-      (registryEndpoints registry)
-  Err message => panic "account_isolation_test: registry: \{message}"
+gatedEndpoints =
+  filter
+    (endpoint => isGated (endpointAuth endpoint))
+    (registryEndpoints
+      (resultOrPanic "account_isolation_test: registry" pdsRegistry))
 
 gatedNsids : List String
 gatedNsids = map endpointNsid gatedEndpoints
@@ -599,10 +597,7 @@ test "I1: a record write whose repo names BOB is refused 401 before any handler 
       recordWriteRoutes)
 
 test "I1: the registry has gated routes, so the matrix is not empty" =
-  expectSatisfies
-    "at least ten gated routes: \{join ", " gatedNsids}"
-    (names => length names >= 10)
-    gatedNsids
+  expectAtLeast 10 (length gatedNsids)
 
 test "I1: no request carrying ALICE's credential moves BOB or the server secret" =
   expectEqual [] (i1Violations ())

@@ -325,6 +325,7 @@ libExempt = [
   ("query_params", "0 assertions"),
   ("ratelimit", "0 assertions"),
   ("repo", "0 assertions"),
+  ("request_fields", "0 assertions"),
   ("secp256k1", "0 assertions"),
   ("server_core", "0 assertions"),
   ("sha1", "0 assertions"),

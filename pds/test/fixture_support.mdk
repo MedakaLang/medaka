@@ -24,6 +24,7 @@ import lib.hosting.{
   hostingAdmit,
   hostingByDid,
   hostingEmpty,
+  hostingRefusalMessage,
   hostingWithServerSecret,
   makeAccount,
 }
@@ -46,6 +47,7 @@ import lib.server_core.{
 }
 import lib.sign.{Sign}
 import lib.store.{Store, storeEmpty, storeFromRepo, storeRepo}
+import lib.xrpc.{AuthPolicy(..)}
 
 export
 testSecret : Bytes
@@ -164,6 +166,14 @@ fixtureHost : String -> PdsHost
 fixtureHost host =
   resultOrPanic "fixture_support: host setup failed" (makeHost host)
 
+-- | The account for a DID and a handle, with no PDS hostname.
+export
+fixtureAccountOf : String -> String -> Account
+fixtureAccountOf did handleText =
+  resultOrPanic
+    "fixture_support: account setup failed"
+    (makeAccount did handleText)
+
 -- | The account for a DID and a handle, set up beside the PDS hostname it is
 -- served under: a hostname `makeHost` refuses fails the fixture here, as it
 -- does in `fixtureServer`.
@@ -171,10 +181,7 @@ export
 fixtureAccount : String -> String -> String -> Account
 fixtureAccount did handleText host = match makeHost host
   Err message => panic "fixture_support: host setup failed: \{message}"
-  Ok _ =>
-    resultOrPanic
-      "fixture_support: account setup failed"
-      (makeAccount did handleText)
+  Ok _ => fixtureAccountOf did handleText
 
 -- | A server, the one account it serves and the session-token secret it was
 -- started with (`None` is a server started without one).
@@ -185,11 +192,6 @@ export data FixtureServer (e : Effect) =
 export
 fixtureServerCore : FixtureServer e -> Server e
 fixtureServerCore (FixtureServer server _ _) = server
-
--- | The one account a `FixtureServer` serves.
-export
-fixtureServerAccount : FixtureServer e -> Account
-fixtureServerAccount (FixtureServer _ account _) = account
 
 -- | `server`, started with no session-token secret.
 export
@@ -248,6 +250,14 @@ fixtureRecordServer did handleText host =
       (recordServer (fixtureHost host))
   FixtureServer server (fixtureAccount did handleText host) (Some testKey)
 
+-- | Whether a route's policy requires a credential.
+export
+isGated : AuthPolicy -> Bool
+isGated PublicRoute = False
+isGated AuthenticatedRoute = True
+isGated RefreshRoute = True
+isGated AccessOrServiceRoute = True
+
 -- | The protocol store for one account repository.
 export
 fixtureStore : Repo -> Store
@@ -263,7 +273,7 @@ fixtureHosting (FixtureServer _ account secret) store =
     None => hostingEmpty
   resultOrPanic
     "fixture_support: hosting setup failed"
-    (hostingAdmit account store base)
+    (mapErr hostingRefusalMessage (hostingAdmit account store base))
 
 -- The account's `Store` out of a `Hosting`.
 storeOf : Account -> Hosting -> Store
@@ -278,8 +288,8 @@ fixtureHandle : FixtureServer e ->
   Store ->
   Request ->
   <e> (Store, Response)
-fixtureHandle (FixtureServer server account secret) context store request =
-  let hosting = fixtureHosting (FixtureServer server account secret) store
+fixtureHandle (fixture@(FixtureServer server account _)) context store request =
+  let hosting = fixtureHosting fixture store
   let (next, response) = handle server context hosting request
   (storeOf account next, response)
 
@@ -290,8 +300,8 @@ fixtureHandleBytes : FixtureServer e ->
   Store ->
   Bytes ->
   <e> (Store, Bytes)
-fixtureHandleBytes (FixtureServer server account secret) context store bytes =
-  let hosting = fixtureHosting (FixtureServer server account secret) store
+fixtureHandleBytes (fixture@(FixtureServer server account _)) context store bytes =
+  let hosting = fixtureHosting fixture store
   let (next, response) = handleBytes server context hosting bytes
   (storeOf account next, response)
 
@@ -304,8 +314,8 @@ fixtureHandleAnnouncing : FixtureServer e ->
   Store ->
   Request ->
   <e> (Store, Response, Bool, Option String)
-fixtureHandleAnnouncing (FixtureServer server account secret) context store request =
-  let hosting = fixtureHosting (FixtureServer server account secret) store
+fixtureHandleAnnouncing (fixture@(FixtureServer server account _)) context store request =
+  let hosting = fixtureHosting fixture store
   let handled = handleAnnouncing server context hosting request
   (
     storeOf account handled.hosting,

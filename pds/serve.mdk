@@ -131,6 +131,7 @@ import lib.hosting.{
   accountDid,
   hostingAdmit,
   hostingEmpty,
+  hostingRefusalMessage,
   hostingWithServerSecret,
   makeAccount,
 }
@@ -983,10 +984,12 @@ configure parsed = do
       (storeWithSessionRows
         sessionRows
         (storeWithPreferences prefs withCredential))
-  hosting <- hostingAdmit
-    account
-    accountStore
-    (hostingWithServerSecret sessionSecret hostingEmpty)
+  hosting <- mapErr
+    hostingRefusalMessage
+    (hostingAdmit
+      account
+      accountStore
+      (hostingWithServerSecret sessionSecret hostingEmpty))
   Ok (
     server,
     hosting,
