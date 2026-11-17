@@ -1,7 +1,9 @@
 {- | Pure configured PDS protocol composition.
 
-   A Server joins an admitted account configuration and a validated XRPC
-   registry to an injected handler. Raw bytes flow through strict HTTP framing,
+   A Server joins a PDS host and a validated XRPC registry to two injected
+   handlers: one for routes that name an account, one for server-wide routes.
+   The account a request is for is decided per request by `lib.addressing`.
+   Raw bytes flow through strict HTTP framing,
    structural routing, an explicit immutable Store transition, and
    deterministic response serialization. No filesystem, socket, clock, async,
    or other effect is available in this module. -}
@@ -1076,8 +1078,8 @@ namedService raw = do
    this server to lend its identity to an anonymous request, and is owed the
    401 every other gated route owes one. `AuthenticatedRoute` is the policy and
    no nsid-keyed lookup is involved: a forwardable method is by construction one
-   this server's `Registry` does not hold, and there is exactly one account this
-   server ever serves. -}
+   this server's `Registry` does not hold, and the forward is made for whichever
+   hosted account the caller's credential names. -}
 proxyCaller : PdsHost ->
   RequestContext ->
   Hosting ->

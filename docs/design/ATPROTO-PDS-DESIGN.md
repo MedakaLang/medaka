@@ -1241,8 +1241,10 @@ construction) and stays that shape through 0.1.0 — no slice implemented
 multi-repository either way, and no note since has overturned it. The
 redesign that lifts it is
 [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
-(2026-11-16, nothing built); this paragraph describes every binary built
-before its milestone MA3.
+(2026-11-16). Milestone MA1 is built on the long-running branch
+`pds-multi-account`: the pure core hosts any number of accounts and addresses
+each request to one, and the shell still loads one; this paragraph describes
+every binary built before milestone MA3.
 
 Still owed: deployment behind Caddy under systemd. **That is the first point
 with a running, useful, externally reachable artifact.**

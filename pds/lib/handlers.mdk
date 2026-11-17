@@ -1042,8 +1042,9 @@ finishWrite store (Ok (repo, output)) =
 {- | `com.atproto.repo.uploadBlob`: admit the raw body against `pds/lib/blob.
    mdk`'s `admitBlob` — the ONE place size/MIME admission happens — then
    record the admitted bytes and declared MIME type in the Store's blob half.
-   No request field names an account; this server hosts exactly one, and the
-   auth layer has already required a credential before this handler ever runs:
+   No request field names an account: the seam addressed the caller's account
+   by its credential, and the auth layer has already required a credential
+   before this handler ever runs:
    the route is `AccessOrServiceRoute`, so that credential is either an open
    session's access token or a service-auth token the account signed for this
    method, and the handler treats the two alike. -}
@@ -1097,8 +1098,8 @@ recordHandled _ _ _ (ProcedureTextCall _ _ _ _) = None
 recordHandled _ _ _ (WellKnownCall _) = None
 recordHandled _ _ _ HealthCall = None
 
-{- | The record-write handler for one configured account. Any routed call that
-   is not one of the five record-write procedures is answered 501 with the
+{- | The record-write handler, given the account the seam addressed to the
+   call. Any routed call that is not one of the five record-write procedures is answered 501 with the
    input `Store` intact. -}
 export
 recordHandler : AccountHandler <Sign "commit">
@@ -1168,7 +1169,7 @@ recordEndpoints = do
     BySubject
   Ok [create, put, remove, batch, upload]
 
--- | A configured record-write server for one account.
+-- | A record-write server: each call is handed the account the seam addressed.
 export
 recordServer : PdsHost -> Result String (Server <Sign "commit">)
 recordServer host = do
@@ -1712,15 +1713,15 @@ applyListBlobs store params = do
 
 -- ── com.atproto.sync.listRepos ──────────────────────────────────────────────
 
-{- | This server hosts exactly one repository, so the listing is at most one
-   row: the hosted account's own, when a repository is configured, or none.
+{- | This server lists one row per hosted account that has a repository, in DID
+   order: each account's own, and none for an account with no repository.
    `active` is always `true` and `status` always absent — this server has no
    deactivation/takedown state to report, unlike a multi-tenant relay's own
    implementation of this same route.
 
    `cursor` is never emitted in the response: a real relay's cursor paginates
-   PAST the last row returned, and with never more than one row here there is
-   never a next page to point at. A caller-supplied `cursor` is refused
+   PAST the last row returned, and this response carries every row there is, so
+   there is never a next page to point at. A caller-supplied `cursor` is refused
    outright (`applyListRepos`'s `rejectUnimplementedParam`), not silently
    accepted and ignored. -}
 repoListingRow : Account -> Repo -> Json
@@ -1755,7 +1756,7 @@ listingRows hosting account = match hostingByDid (accountDid account) hosting
 
 -- ── com.atproto.sync.getRepoStatus ──────────────────────────────────────────
 
-{- | The one-account analogue of a relay's per-repo hosting status: `did` must
+{- | The per-account analogue of a relay's per-repo hosting status: `did` must
    name the hosted account and a repository must be configured, or this
    refuses `RepoNotFound` exactly as `getRepo`/`getLatestCommit` do — there is
    no partial state (deactivated, taken down) this server can be in, so
@@ -1910,7 +1911,7 @@ applySyncGetBlocks store params = do
 
 -- ── com.atproto.identity.resolveHandle ──────────────────────────────────────
 
-{- | This server resolves exactly the one handle it hosts. It needs no
+{- | This server resolves any hosted handle to that account's DID. It needs no
    repository, so it answers on an unconfigured `Store` too. -}
 applyResolveHandle : Hosting -> List QueryParam -> Result Response Json
 applyResolveHandle hosting params = do
@@ -1979,8 +1980,7 @@ announceIdentityResponse =
     "handlers: internal response construction error"
     (makeResponse 200 "OK" [announceIdentityHeader] empty)
 
-{- | `com.atproto.identity.updateHandle` for the one account this server
-   hosts.
+{- | `com.atproto.identity.updateHandle` for the account the seam addressed.
 
    The handle is configuration (`--handle`), and the DID document this server
    publishes names it, so the only handle the reference would accept for this
@@ -2005,7 +2005,8 @@ announceIdentityResponse =
      DID, with "External handle did not resolve to DID", before it reads the
      DID document; here every valid handle but the current one gets the DID
      document refusal.
-   - With one account, "Handle already taken" cannot arise.
+   - A handle can only be re-asserted, never changed, so "Handle already taken"
+     cannot arise.
 
    The rate limit is the reference's: 10 per 5 minutes and 50 per day for the
    authenticated `did`, charged where the reference charges it, once the body
@@ -2151,7 +2152,7 @@ didWebDocument host = jObject [
 
 {- | The document `/.well-known/did.json` serves.
 
-   When the configured account DID is this host's own `did:web`, the server and
+   When an account's DID is this host's own `did:web`, the server and
    the hosted account are the SAME DID subject, and this URL is where every
    resolver of that DID looks. The document it reads there has to be the
    account's: a `did:web` document carrying no verification method hands a
@@ -2171,8 +2172,8 @@ didWebDocument host = jObject [
    sees the fallback exactly as often as before — for every non-`did:web`
    method, and for a `did:web` naming a genuinely different host.
 
-   A server with no configured repository has no signing key to publish and
-   serves the server document whatever its DID says. This route answers `200`
+   An account with no repository has no signing key to publish and gets the
+   server document whatever its DID says. This route answers `200`
    before a repository exists and must keep doing so. -}
 wellKnownDidJson : PdsHost -> Account -> Store -> Json
 wellKnownDidJson host account store = match storeRepo store
@@ -2816,7 +2817,7 @@ concatEndpoints : List Endpoint -> List Endpoint -> List Endpoint
 concatEndpoints [] rest = rest
 concatEndpoints (endpoint :: more) rest = endpoint :: concatEndpoints more rest
 
--- | A configured full-API server for one account, with the operator's
+-- | A configured full-API server, with the operator's
 -- `describeServer` links and its own version stamp for `_health`.
 export
 pdsServer : PdsHost ->

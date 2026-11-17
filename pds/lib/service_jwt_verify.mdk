@@ -1,9 +1,9 @@
-{- | Verify one inbound ES256K service-auth JWT against this server's own
-     account key, for one route, at one instant.
+{- | Verify one inbound ES256K service-auth JWT against the account key it is
+     given, for one route, at one instant.
 
-     Pure: no I/O, no DID resolution, no replay state. This server hosts one
-     account and holds its key, so the issuer's key is an input and not a
-     lookup, and a token from any other issuer is refused rather than resolved.
+     Pure: no I/O, no DID resolution, no replay state. The issuer's key is an
+     input and not a lookup, and a token from any other issuer is refused rather
+     than resolved.
      Every input is public (the token, the key, the two DIDs, the method, the
      instant), so this module sits outside the constant-time perimeter the
      signing path keeps, and it names nothing that can sign: it imports
@@ -21,7 +21,7 @@
      never takes:
 
      - `iss` must be the account DID exactly, so a `#fragment` on it is
-       refused: there is one account, and its DID has no fragment.
+       refused: an account's own DID has no fragment.
      - The signature must be the canonical 64-byte low-S `r || s`, base64url
        encoded. A high-S twin, a DER encoding, and a character outside the
        base64url alphabet are refused. Trailing `=` padding is accepted, as the

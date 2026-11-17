@@ -6,7 +6,7 @@ server a Bluesky account lives on: signed repository commits, the record, blob,
 sync, identity, and session endpoints, and the well-known paths.
 
 It is **live at `pds.medaka-lang.dev`**, hosting the language's own Bluesky
-account. It serves one account, loopback-only behind a reverse proxy, and it is
+account. It serves one account today (the pure core hosts several; the shell loads one until the layout change in docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9, MA2), loopback-only behind a reverse proxy, and it is
 experimental: read the two caveat lists below before relying on any of it. The
 write-up of how it was built is [docs/blog/pds.md](../docs/blog/pds.md).
 
@@ -518,13 +518,14 @@ addressing.
   exactly, so one over its bound is refused; other strings are not segmented). A collection outside the
   twenty is stored and reported `"unknown"`, where the reference refuses it.
   `validate: false` stores the record as given and reports `"unknown"`.
-- **One account per server.** `Server` carries exactly one `Account` and
-  `Store` exactly one `Repo`. A `repo` field naming anything but that account's
-  DID or handle is `RepoNotFound`. `resolveHandle` resolves exactly the one
-  handle that server hosts and nothing else, and `describeRepo`'s
-  `handleIsCorrect` is `true` by that same construction — `makeAccount`
-  admitted the DID/handle pair and `resolveHandle` answers from it — not by a
-  bidirectional resolution this core cannot perform.
+- **One account loaded per server.** The pure core addresses each request to
+  one hosted account (`Hosting`, `lib.addressing`) and hands a handler that
+  account's `Store` alone; the shell loads and persists one. A write whose
+  `repo` names another hosted account is refused 401, one naming no hosted
+  account `RepoNotFound`. `resolveHandle` resolves any hosted handle, and
+  `describeRepo`'s `handleIsCorrect` is `true` because `makeAccount` admitted
+  the DID/handle pair, not by a bidirectional resolution this core cannot
+  perform.
 - **`describeRepo`'s `didDoc` is synthesized, not resolved.** There is no DID
   resolver in the pure core, so the document is built from state this server
   actually holds: `id`/`alsoKnownAs`/`serviceEndpoint` from configuration, and
