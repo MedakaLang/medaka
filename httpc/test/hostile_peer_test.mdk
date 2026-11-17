@@ -417,6 +417,55 @@ test "framing guard: a 100 with content-length, a good 200, then an evil 200 is 
     "HTTP/1.1 100 Continue\r\ncontent-length: 42\r\n\r\n\{final200}HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nEVIL"
     malformed
 
+-- The stdlib frames a `content-length: 0` response as its head alone, which
+-- is what RFC 9112 section 6.3 says for these statuses, so the guard does not
+-- fire and the response is delivered.
+test "framing guard: content-length 0 on a 100 or a 103 is dropped, and the final response is delivered" =
+  expectEach
+    (map
+      (statusLine => (
+        statusLine,
+        fed
+          "\{statusLine}\r\ncontent-length: 0\r\n\r\n\{final200}"
+          (done 200 "hi" 0),
+      ))
+      ["HTTP/1.1 100 Continue", "HTTP/1.1 103 Early Hints"])
+
+test "framing guard: content-length 0 on a 204 or a 304 is delivered" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        fed "\{fst row}\r\ncontent-length: 0\r\n\r\nabc" (done (snd row) "" 3),
+      ))
+      [
+        ("HTTP/1.1 204 No Content", 204),
+        ("HTTP/1.1 304 Not Modified", 304),
+      ])
+
+test "framing guard: content-length 0 is matched in any case" =
+  expectEach
+    (map
+      (field => (
+        field,
+        fed "HTTP/1.1 204 No Content\r\n\{field}\r\n\r\n" (done 204 "" 0),
+      ))
+      ["Content-Length: 0", "CONTENT-LENGTH: 0", "x: y\r\ncontent-length: 0"])
+
+-- The guard's message does not say the stdlib frames the response by the
+-- field: it also fires on heads the stdlib rejects for another reason.
+test "framing guard: a head the stdlib rejects for another reason is ResponseMalformed" =
+  expectEach
+    (map
+      (head => (head, fed "\{head}\r\n\r\nEVIL" malformed))
+      [
+        "HTTP/1.1 204\r\ncontent-length: 4",
+        "http/1.1 204 X\r\ncontent-length: 4",
+        "HTTP/1.2 204 X\r\ncontent-length: 4",
+        "HTTP/1.1 1000 X\r\ncontent-length: 4",
+        "HTTP/1.1 204 X\r\ncontent-length: 4\r\ntransfer-encoding: chunked",
+      ])
+
 -- # Framing forms the stdlib refuses beyond the table
 
 test "a status line with no space after its code is NeedMore, and malformed at the close" =
@@ -555,6 +604,11 @@ wireOf (Sent code why fields text) =
     "test setup: the response builds"
     (responseBytes code why fields text)
 
+-- The text of `sent`'s bytes, for a script that follows them with more.
+bytesText : Sent -> String
+bytesText sent =
+  optionOrPanic "test setup: the response is text" (B.decodeUtf8 (wireOf sent))
+
 -- Fed in `size`-byte pieces, `sent` comes back as it was sent.
 backAs : Sent -> Int -> Expectation
 backAs (Sent code why fields text) size =
@@ -604,6 +658,20 @@ roundTrips = [
     Sent 200 "" [] "no reason",
   ),
 ]
+
+-- The bodiless statuses, built with an empty body: the stdlib writes
+-- `content-length: 0` for them, and the engine delivers them.
+test "round trip: an empty 204 or 304 from makeResponse comes back in every split" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        fed (bytesText (Sent (snd row) (fst row) [] "")) (done (snd row) "" 0),
+      ))
+      [("No Content", 204), ("Not Modified", 304)])
+
+test "round trip: an empty 100 from makeResponse, then a 200, delivers the 200" =
+  fed (bytesText (Sent 100 "Continue" [] "") ++ final200) (done 200 "hi" 0)
 
 test "round trip: a response from makeResponse and serializeResponse comes back in every split" =
   expectEach

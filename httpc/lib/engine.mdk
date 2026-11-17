@@ -50,13 +50,16 @@
    or `transfer-encoding` field, as the stdlib frames it, where RFC 9112
    section 6.3 rule 1 ends it at its head. The engine refuses such a head
    as `ResponseMalformed`, on the first head of the exchange and on each
-   interim response's, since the stdlib would read the bytes that follow as
-   the response's body and the engine cannot correct that without
-   rewriting the peer's head. It reads the head's field names for this
-   refusal only, never a value or a chunk size; where a response ends is
-   still the stdlib's alone. The refusal is deleted when the stdlib frames
-   those statuses by the status alone, and a 304 with a `content-length`
-   (RFC 9110 section 8.6) is then deliverable. -}
+   interim response's, unless the stdlib, given exactly the head, frames
+   the response as the head alone (`content-length: 0`), which is delivered.
+   Otherwise the stdlib would read the bytes that follow as the response's
+   body and the engine cannot correct that without rewriting the peer's
+   head. It reads the head's status code and field names for this refusal,
+   never a value or a chunk size; where a response ends is still the
+   stdlib's alone. The refusal also fires on a head the stdlib rejects for
+   another reason, which the close would refuse anyway. It is deleted when
+   the stdlib frames those statuses by the status alone, and a 304 with a
+   nonzero `content-length` (RFC 9110 section 8.6) is then deliverable. -}
 
 import bytebuilder.{Builder, buildBytes, builderParts, emitBytes, newBuilder}
 import bytes as B
@@ -252,24 +255,29 @@ checkHead headEnd visible engine =
       Failed (CeilingExceeded ParserCeiling message)
     _ =>
       let (block, _) = builderParts engine.buffer
-      if framedBodiless block headEnd then
+      if framedBodiless block headEnd && not (endsAtHead block headEnd) then
         Failed (ResponseMalformed framedBodilessMessage)
       else
         boundary visible engine
 
 framedBodilessMessage : String
 framedBodilessMessage =
-  "httpc: a 1xx, 204 or 304 response carries a content-length or transfer-encoding field; RFC 9112 section 6.3 ends it at its head, but the stdlib frames it by the field"
+  "httpc: a 1xx, 204 or 304 response carries a content-length or transfer-encoding field that the stdlib does not frame as an empty body; RFC 9112 section 6.3 ends such a response at its head"
 
 -- Whether the head, which ends at `headEnd`, has a status of 1xx, 204 or 304
 -- and a field named `content-length` or `transfer-encoding`. Only the status
--- code and the field names are read, never a value; a status line that does
--- not read as `HTTP/` then a version, a space and three digits is left to
--- the stdlib.
+-- code and the field names are read, never a value; a status line that
+-- `statusCode` does not read is left to the stdlib.
 framedBodiless : MutBytes -> Int -> Bool
 framedBodiless block headEnd = match statusCode block headEnd
   Some code => bodilessStatus code && hasFramingField block headEnd
   None => False
+
+-- Whether the stdlib, given exactly the head, frames the response as the head
+-- alone, as it does for `content-length: 0`.
+endsAtHead : MutBytes -> Int -> Bool
+endsAtHead block headEnd =
+  H.responseBoundaryWithin block headEnd == Some headEnd
 
 bodilessStatus : Int -> Bool
 bodilessStatus code = code >= 100 && code < 200 || code == 204 || code == 304
@@ -277,8 +285,11 @@ bodilessStatus code = code >= 100 && code < 200 || code == 204 || code == 304
 byteAt : MutBytes -> Int -> Int
 byteAt block i = U8.toInt block[i]
 
--- The status code of a head's first line: the three digits after the first
--- space, which `HTTP/` (in any case) must open the line before.
+-- The status code of a head's first line, read without checking the line as
+-- the stdlib does: the first five bytes spell `http/` in any ASCII case, the
+-- first space after them is followed by three digits, and no CR comes
+-- between. The version digits, the byte after the code and the rest of the
+-- line are not read, so a line the stdlib rejects can still give a code.
 statusCode : MutBytes -> Int -> Option Int
 statusCode block headEnd = if notHttp then None else flatMap digits (spaceFrom 5)
   where
