@@ -1,0 +1,294 @@
+{- | Tests for `testkit/peer.mdk`, against a raw `net_async` client.
+
+   Every test lists a script, dials the peer it serves and reads what the
+   peer did on the wire and what it recorded. The timed rows derive their
+   bounds from `peerHoldLimit`, `budgetSlack` and `testClient`.
+
+   Runs natively: the interpreter binds no socket extern. -}
+
+import async.{Async, await, runAsync, spawnTask}
+import bytes as B
+import bytes.{Bytes, concat, encodeUtf8}
+import http as H
+import lib.client.{silenceBudget}
+import net.{Connection, Listener}
+import net_async as A
+import list.{replicate, reverse}
+import string.{repeat}
+import test.{
+  Expectation,
+  expectAll,
+  expectAtLeast,
+  expectAtMost,
+  expectEqual,
+  expectTrue,
+  fail,
+  pass,
+}
+import testkit.peer.{
+  Act(..),
+  budgetSlack,
+  elapsedMillis,
+  onLoopback,
+  peerHoldLimit,
+  serveScripts,
+  testClient,
+}
+import testkit.script.{headerTexts, responseBytes}
+import time.{addDuration, millis, seconds, toMillis}
+
+-- # Helpers
+
+-- A value the fixture needs, or a loud failure of the test setup itself.
+need : Debug e => Result e a -> a
+need r = resultOrPanic "peer_test: a fixture did not build" (mapErr debug r)
+
+-- How a client's reads ended: the peer closed, or a read failed (the silence
+-- budget ran out).
+data Ending = Closed | Errored deriving (Eq, Debug)
+
+-- Everything a client reads from the connection, and how the reads ended.
+readToEnd : Connection h -> Async <Clock, Net h | e> (Bytes, Ending)
+readToEnd conn = go []
+  where
+    go chunks = defer
+      read <- A.recvWithin (silenceBudget testClient) conn 65536
+      match read
+        Err _ => deferPure (concat (reverse chunks), Errored)
+        Ok bytes =>
+          if B.length bytes == 0 then
+            deferPure (concat (reverse chunks), Closed)
+          else
+            go (bytes :: chunks)
+
+-- `use` given a connection to the peer at `port`, which is closed after it.
+dialed : Int ->
+  (Connection "127.0.0.1" -> Async <Clock, Net "127.0.0.1" | e> a) ->
+  Async <Clock, Net "127.0.0.1" | e> (Result String a)
+dialed port use = defer
+  connected <- A.connectWithin (seconds 2) "127.0.0.1" port
+  match connected
+    Err e => deferPure (Err e)
+    Ok conn => defer
+      result <- use conn
+      _ <- A.close conn
+      deferPure (Ok result)
+
+-- What `client` gave against a peer serving `scripts`, the requests each
+-- script read, and how many milliseconds all of it took.
+served : List (List Act) ->
+  (Int -> Async <Clock, Net "127.0.0.1"> a) ->
+  <Clock, Net "127.0.0.1"> (a, List (List H.Request), Int)
+served scripts client =
+  let (result, took) = elapsedMillis
+    (u => onLoopback (lis port => runAsync (defer
+      peer <- spawnTask (serveScripts lis scripts)
+      got <- client port
+      seen <- await peer
+      deferPure (got, seen))))
+  let (got, seen) = need result
+  (got, seen, took)
+
+-- A request as the stdlib parsed it: method, target, fields and body.
+summary : H.Request ->
+  (String, String, List (String, Option String), Option String)
+summary r = (
+  H.requestMethod r,
+  H.requestTarget r,
+  headerTexts (H.requestHeaders r),
+  B.decodeUtf8 (H.requestBody r),
+)
+
+-- A row that cannot run on this platform says so and passes.
+skipped : String -> <Stdout> Expectation
+skipped why =
+  println "skipped: \{why}"
+  pass
+
+text : String -> Bytes
+text = encodeUtf8
+
+-- # Tests
+
+test "a request the client writes is recorded as the stdlib parsed it" =
+  let reply = need (responseBytes 200 "OK" [("x-seen", "1")] "hi")
+  let sent =
+    text
+      "POST /submit?x=1 HTTP/1.1\r\nhost: h\r\ncontent-type: text/plain\r\ncontent-length: 4\r\n\r\nbody"
+  let (got, seen, _) =
+    served
+      [[ReadRequest, Write reply, Close]]
+      (port => dialed port (conn => defer
+        _ <- A.sendAll conn sent
+        readToEnd conn))
+  expectAll [
+    expectEqual (Ok (reply, Closed)) got,
+    expectEqual
+      [
+        [
+          (
+            "POST",
+            "/submit?x=1",
+            [
+              ("host", Some "h"),
+              ("content-type", Some "text/plain"),
+              ("content-length", Some "4"),
+            ],
+            Some "body",
+          ),
+        ],
+      ]
+      (map (map summary) seen),
+  ]
+
+test "a request that arrives in pieces is framed once and the bytes after it are kept for the next" =
+  let first = "GET /one HTTP/1.1\r\nhost: h\r\n\r\n"
+  let (got, seen, _) =
+    served
+      [[ReadRequest, ReadRequest, Close]]
+      (port => dialed port (conn => defer
+        _ <- A.sendAll conn (text (first ++ "GET /tw"))
+        _ <- A.sendAll conn (text "o HTTP/1.1\r\nhost: h\r\n\r\n")
+        readToEnd conn))
+  expectAll [
+    expectEqual (Ok (empty, Closed)) got,
+    expectEqual [["/one", "/two"]] (map (map H.requestTarget) seen),
+  ]
+
+test "bytes the peer writes arrive as written" =
+  let (got, seen, _) =
+    served
+      [[Write (text "ab"), Write (text "\r\ncd"), Close]]
+      (port => dialed port readToEnd)
+  expectAll [
+    expectEqual (Ok (text "ab\r\ncd", Closed)) got,
+    expectEqual [[]] (map (map summary) seen),
+  ]
+
+test "a pause delays the next act by at least its length" =
+  let pause = millis 200
+  let (got, _, took) =
+    served
+      [[Pause pause, Write (text "x"), Close]]
+      (port => dialed port readToEnd)
+  expectAll [
+    expectEqual (Ok (text "x", Closed)) got,
+    expectAtLeast (toMillis pause) took,
+  ]
+
+test "a drip writes one byte at a time with the pause after each" =
+  let gap = millis 40
+  let (got, _, took) =
+    served [[Drip gap (text "abcd"), Close]] (port => dialed port readToEnd)
+  expectAll [
+    expectEqual (Ok (text "abcd", Closed)) got,
+    expectAtLeast (4 * toMillis gap) took,
+  ]
+
+test "a connection awaiting its close stays open until the client closes, then the script ends" =
+  let (got, seen, took) = served [[AwaitClose]] (port => dialed port readToEnd)
+  expectAll [
+    expectEqual (Ok (empty, Errored)) got,
+    expectEqual [[]] (map (map summary) seen),
+    expectAtMost
+      (toMillis (addDuration (silenceBudget testClient) budgetSlack)
+        + toMillis (seconds 1))
+      took,
+  ]
+
+test "a script whose write fails because the client closed ends before the hold limit" =
+  let big = text (repeat 8388608 "x")
+  let (got, seen, took) =
+    served
+      [[Pause (millis 200), Write big]]
+      (port => dialed port (conn => deferPure ()))
+  expectAll [
+    expectEqual (Ok ()) got,
+    expectEqual [[]] (map (map summary) seen),
+    expectTrue (took < toMillis peerHoldLimit),
+  ]
+
+-- A peer on `held` whose one client waits for it past the hold limit, and a
+-- peer on `idle` that nobody dials: what the client read and what each peer
+-- recorded.
+holdAndIdle : Listener "127.0.0.1" ->
+  Int ->
+  Listener "127.0.0.1" ->
+  <Clock, Net "127.0.0.1"> (Result String (Result String Bytes), List (List H.Request), List (List H.Request))
+holdAndIdle held port idle = runAsync (defer
+  heldTask <- spawnTask (serveScripts held [[AwaitClose]])
+  idleTask <- spawnTask (serveScripts idle [[ReadRequest]])
+  client <- dialed port (conn =>
+    A.recvWithin (addDuration peerHoldLimit (seconds 2)) conn 16)
+  seenHeld <- await heldTask
+  seenIdle <- await idleTask
+  deferPure (client, seenHeld, seenIdle))
+
+test "a script nobody finishes and a script nobody dials each end at the hold limit" =
+  let (outcome, took) = elapsedMillis
+    (u => onLoopback (held port => onLoopback (idle _ =>
+      holdAndIdle held port idle)))
+  let (client, seenHeld, seenIdle) = need (need outcome)
+  expectAll [
+    expectEqual (Ok (Ok empty)) client,
+    expectEqual [[]] (map (map summary) seenHeld),
+    expectEqual [[]] (map (map summary) seenIdle),
+    expectAtLeast (toMillis peerHoldLimit) took,
+    expectAtMost (toMillis peerHoldLimit + toMillis budgetSlack) took,
+  ]
+
+-- The descriptors this process holds, or the reason they cannot be listed.
+openDescriptors : Unit -> <FileRead "/proc/self/fd"> Result String Int
+openDescriptors () = map length (listDir "/proc/self/fd")
+
+-- Scripts that end in each way, each with a client that behaves to match.
+rounds : List (List (List Act), Int -> Async <Clock, Net "127.0.0.1"> Unit)
+rounds = [
+  (
+    [[ReadRequest, Write (text "ok"), Close]],
+    port =>
+      deferMap
+        (_ => ())
+        (dialed port (conn => defer
+          _ <- A.sendAll conn (text "GET / HTTP/1.1\r\nhost: h\r\n\r\n")
+          readToEnd conn)),
+  ),
+  (
+    [[AwaitClose]],
+    port => deferMap (_ => ()) (dialed port (conn => readToEnd conn)),
+  ),
+  (
+    [[Pause (millis 50), Write (text (repeat 8388608 "x"))]],
+    port => deferMap (_ => ()) (dialed port (conn => deferPure ())),
+  ),
+  (
+    [[Drip (millis 20) (text "abcdef")]],
+    port => deferMap (_ => ()) (dialed port (conn => deferPure ())),
+  ),
+  (
+    [[ReadRequest]],
+    port =>
+      deferMap
+        (_ => ())
+        (dialed port (conn => defer
+          _ <- A.sendAll conn (text "GET / HT")
+          deferPure ())),
+  ),
+]
+
+runRound : (List (List Act), Int -> Async <Clock, Net "127.0.0.1"> Unit) ->
+  <Clock, Net "127.0.0.1"> Unit
+runRound (scripts, client) =
+  let (_, _, _) = served scripts client
+  ()
+
+test "scripts that end in every way leave no descriptor open" =
+  match openDescriptors ()
+    Err why =>
+      skipped "the descriptors of this process cannot be listed: \{why}"
+    Ok before =>
+      each (_ => each runRound rounds) (replicate 10 ())
+      match openDescriptors ()
+        Err why =>
+          fail "the descriptors could not be listed after the batch: \{why}"
+        Ok after => expectEqual before after

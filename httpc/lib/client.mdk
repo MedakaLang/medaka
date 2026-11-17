@@ -1,0 +1,75 @@
+{- | What a call may spend: three time budgets and a ceiling on bytes.
+
+   The connect budget bounds the dial. The silence budget bounds each wait
+   for the peer's next bytes, and any byte restarts it. The deadline bounds
+   the whole call, every redirect hop and the write of the request included;
+   a wait is never longer than what is left of it. The wire ceiling is the
+   most a response may hold before the call gives up. A `Client` may lower
+   it and may not raise it past the engine's own ceiling.
+
+   The type is abstract so a field can be added without breaking a caller.
+   `defaultClient` is the one way to begin. -}
+
+import lib.engine.{maxWireBytes}
+import time.{Duration, seconds}
+
+-- | The budgets and the wire ceiling of a call.
+export data Client = Client {
+  connectLimit : Duration,
+  silenceLimit : Duration,
+  deadlineLimit : Duration,
+  ceilingLimit : Int,
+}
+
+{- | Connect within 10 seconds, wait 30 seconds for the next bytes, finish
+   the call within 120 seconds, and take a response up to `maxWireBytes`. -}
+export
+defaultClient : Client
+defaultClient = Client {
+  connectLimit = seconds 10,
+  silenceLimit = seconds 30,
+  deadlineLimit = seconds 120,
+  ceilingLimit = maxWireBytes,
+}
+
+-- | The client with the longest a dial may take.
+export
+withConnectBudget : Duration -> Client -> Client
+withConnectBudget d client = { client | connectLimit = d }
+
+-- | The client with the longest a wait for the peer's next bytes may take.
+export
+withSilenceBudget : Duration -> Client -> Client
+withSilenceBudget d client = { client | silenceLimit = d }
+
+-- | The client with the longest a whole call may take.
+export
+withDeadline : Duration -> Client -> Client
+withDeadline d client = { client | deadlineLimit = d }
+
+-- | The client with a ceiling of `n` bytes on the wire, clamped to
+-- `[0, maxWireBytes]`.
+export
+withWireCeiling : Int -> Client -> Client
+withWireCeiling n client =
+  { client | ceilingLimit = max 0 (min maxWireBytes n) }
+
+-- | The longest a dial may take.
+export
+connectBudget : Client -> Duration
+connectBudget client = client.connectLimit
+
+-- | The longest a wait for the peer's next bytes may take.
+export
+silenceBudget : Client -> Duration
+silenceBudget client = client.silenceLimit
+
+-- | The longest a whole call may take.
+export
+deadline : Client -> Duration
+deadline client = client.deadlineLimit
+
+-- | The most bytes a response may hold on the wire.
+export
+wireCeiling : Client -> Int
+wireCeiling client = client.ceilingLimit

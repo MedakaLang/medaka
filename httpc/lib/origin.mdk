@@ -1,0 +1,83 @@
+{- | Where a pinned call goes, with the host in its type.
+
+   An `Origin h` is a host to dial and a port. The host is the type's
+   authority index, so a function that dials it carries `Net h` in its row
+   and no other host: the compiler refuses a call whose origin names another
+   host than the row allows. The type does not carry the port; `hopUrl` is
+   where the port is held.
+
+   `http` and `httpAt` check nothing. A pinned call builds its URL with
+   `hopUrl`, which refuses a target that could move the call to another host
+   or port, and an origin whose host the URL parser reads differently from
+   how it was written (a `/`, an `@`, a second `:`). `Origin` is abstract, so
+   no other module can build one without them. An origin for a host known
+   only at run time is `Origin *`, from `originOf`. -}
+
+import lib.error.{HttpError(..)}
+import lib.request.{Destination, destinationHost, destinationPort}
+import string.{contains, startsWith, toLower}
+import url.lib.url.{Url, effectivePort, fragment, host, hostText, parse}
+
+-- | The host to dial, at the type's index, and a port.
+export data Origin (h : Authority Net) = Origin (String @h) Int
+
+-- | The origin on port 80 of `host`.
+export
+http : (host : String) -> Origin host
+http h = Origin h 80
+
+-- | The origin on `port` of `host`.
+export
+httpAt : (host : String) -> Int -> Origin host
+httpAt h port = Origin h port
+
+-- | The host to dial, as the string a connect takes.
+export
+originHost : Origin h -> String @h
+originHost (Origin h _) = h
+
+-- | The port to dial.
+export
+originPort : Origin h -> Int
+originPort (Origin _ p) = p
+
+-- | The origin of an unpinned hop, whose host is known only at run time.
+export
+originOf : Destination -> Origin *
+originOf d = Origin (destinationHost d) (destinationPort d)
+
+{- | The URL a pinned call requests: `http`, the origin's host (in brackets
+   when it holds a `:`), its port when that is not 80, then `target`, parsed
+   by `url`.
+
+   Refused as `RequestRefused` unless `target` starts with `/` and has no
+   fragment, and the parse gives back the origin's host, compared without
+   case, and its port. -}
+export
+hopUrl : Origin h -> String -> Result HttpError Url
+hopUrl (Origin h port) target = do
+  () <- refuseUnless (startsWith "/" target) "the target is not origin-form"
+  u <- mapErr
+    (e => RequestRefused (debug e))
+    (parse (originPrefix h port ++ target))
+  () <- refuseUnless (isNone (fragment u)) "the target carries a fragment"
+  () <- refuseUnless (sameHost h u) "the URL names another host than the origin"
+  refuseUnless
+    (effectivePort u == Some port)
+    "the URL names another port than the origin"
+  Ok u
+
+originPrefix : String -> Int -> String
+originPrefix h port = "http://\{hostPart h}\{portPart port}"
+
+hostPart : String -> String
+hostPart h = if contains ":" h then "[\{h}]" else h
+
+portPart : Int -> String
+portPart port = if port == 80 then "" else ":\{port}"
+
+sameHost : String -> Url -> Bool
+sameHost h u = option False (found => hostText found == toLower h) (host u)
+
+refuseUnless : Bool -> String -> Result HttpError Unit
+refuseUnless ok why = if ok then Ok () else Err (RequestRefused why)

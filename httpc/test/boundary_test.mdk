@@ -192,13 +192,14 @@ scanLib dir = do
 libDir : Unit -> <Env "MEDAKA_ROOT"> String
 libDir () = underRoot "httpc/lib"
 
--- The scan reads one file per module under `httpc/lib`: `engine`, `error`,
--- `redirect`, `request`, `response`. A module added there raises this pin.
+-- The scan reads one file per module under `httpc/lib`: `client`, `engine`,
+-- `error`, `origin`, `redirect`, `request`, `response`. A module added there
+-- raises this pin.
 test "real tree: every module is scanned, binding lines are read, and there are no findings" =
   match scanLib (libDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
     Ok report => expectAll [
-      expectEqual 5 report.scanned,
+      expectEqual 7 report.scanned,
       expectTrue (report.rows > 0),
       expectEqual [] report.findings,
     ]

@@ -1,0 +1,88 @@
+-- Tests for `lib/origin.mdk`: the URL a pinned call requests, built from an
+-- origin and a target, and what it refuses. Every refusal is held by its
+-- constructor, never its text.
+
+import lib.origin.{
+  http,
+  httpAt,
+  hopUrl,
+  originHost,
+  originOf,
+  originPort,
+}
+import lib.request.{destination}
+import lib.error.{HttpError(..)}
+import test.{expectAll, expectEach, expectEqual}
+import testkit.script.{errorName}
+import url.lib.url as U
+import url.lib.url.{Url, host, hostText, path, toString}
+
+-- A value the fixture needs, or a loud failure of the test setup itself.
+need : Debug e => Result e a -> a
+need r = resultOrPanic "origin_test: a fixture did not build" (mapErr debug r)
+
+-- What a call to `hopUrl` gives: the URL as text, or the refusal's constructor.
+printed : Result HttpError Url -> Result String String
+printed r = mapErr errorName (map toString r)
+
+hostOf : Url -> Option String
+hostOf u = map hostText (host u)
+
+refused : Result String String
+refused = Err "RequestRefused"
+
+test "a default-port origin gives a URL without a port" =
+  expectEqual (Ok "http://h/") (printed (hopUrl (http "h") "/"))
+
+test "another port is written, with the target's path and query" =
+  expectEqual
+    (Ok "http://h:8080/a?b")
+    (printed (hopUrl (httpAt "h" 8080) "/a?b"))
+
+test "an IPv6 origin is bracketed in the URL" =
+  expectEqual
+    (Ok "http://[::1]:8080/")
+    (printed (hopUrl (httpAt "::1" 8080) "/"))
+
+test "an origin written in upper case is accepted, and the URL's host is lower case" =
+  match hopUrl (http "H") "/"
+    Err e => expectEqual (Ok ()) (Err (errorName e))
+    Ok u => expectEqual (Some "h") (hostOf u)
+
+test "a target that starts with two slashes is a path and does not move the host" =
+  match hopUrl (http "h") "//x/"
+    Err e => expectEqual (Ok ()) (Err (errorName e))
+    Ok u => expectAll [
+      expectEqual (Some "h") (hostOf u),
+      expectEqual "//x/" (path u),
+    ]
+
+test "a target that is not an origin-form path, or that the URL parser refuses, is refused" =
+  expectEach
+    (map
+      (target =>
+        (target, expectEqual refused (printed (hopUrl (http "h") target))))
+      ["", "a", "http://h/", "/a#f", "/a b", "/a%zz", "/a\\b", "?x", ":80"])
+
+test "an origin host the URL parser reads as something else is refused" =
+  expectEach
+    (map
+      (name => (name, expectEqual refused (printed (hopUrl (http name) "/"))))
+      ["evil.com/x", "a@b", "h:1", "0:0::1", ""])
+
+test "a port outside 0 to 65535 is refused" =
+  expectEach
+    (map
+      (port => (
+        intToString port,
+        expectEqual refused (printed (hopUrl (httpAt "h" port) "/")),
+      ))
+      [70000, -1])
+
+test "the origin of an unpinned hop holds the destination's host and port" =
+  let origin =
+    originOf (need (destination (need (U.parse "http://127.0.0.1:9/p"))))
+  expectAll [
+    expectEqual "127.0.0.1" (originHost origin),
+    expectEqual 9 (originPort origin),
+  ]
