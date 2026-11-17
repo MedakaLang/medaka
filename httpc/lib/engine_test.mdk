@@ -172,6 +172,25 @@ test "framing guard: a 200 with content-length, and a 204 with a field that only
     ),
   ]
 
+test "framing guard: content-length 0 on a 204 is delivered, and on a 100 the final response is" = expectEach
+  [
+    (
+      "a 204",
+      fed "HTTP/1.1 204 No Content\r\ncontent-length: 0\r\n\r\n" (done 204 "" 0),
+    ),
+    (
+      "a 100",
+      fed
+        "HTTP/1.1 100 Continue\r\ncontent-length: 0\r\n\r\n\{final200}"
+        (done 200 "hi" 0),
+    ),
+  ]
+
+test "framing guard: a head the stdlib rejects for another reason is refused" =
+  fed
+    "HTTP/1.1 204\r\ncontent-length: 4\r\n\r\nEVIL"
+    (failed "ResponseMalformed")
+
 -- # Ceilings
 
 test "early ceiling: content-length 5242881 fails with only the head fed" =
