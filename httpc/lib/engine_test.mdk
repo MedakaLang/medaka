@@ -173,6 +173,41 @@ test "interim: a 101 is ResponseMalformed" =
     "HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\n\r\n"
     (failed "ResponseMalformed")
 
+-- # The framing-field refusal
+
+test "framing guard: an interim response's head with content-length is refused before the next response" =
+  fed
+    "HTTP/1.1 100 Continue\r\ncontent-length: 42\r\n\r\nGOOD\{final200}EVIL"
+    (failed "ResponseMalformed")
+
+test "framing guard: a head the guard refuses is refused with only its head fed, and after an interim response" = expectEach
+  [
+    (
+      "first head",
+      fed
+        "HTTP/1.1 204 No Content\r\ntransfer-encoding: chunked\r\n\r\n"
+        (failed "ResponseMalformed"),
+    ),
+    (
+      "after an interim response",
+      fed
+        "\{continue100}HTTP/1.1 304 Not Modified\r\nContent-Length: 4\r\n\r\n"
+        (failed "ResponseMalformed"),
+    ),
+  ]
+
+test "framing guard: a 200 with content-length, and a 204 with a field that only contains the name, are not refused" = expectEach
+  [
+    ("a 200", fed final200 ("Done 200 body=2 bytes excess=0", Some "hi")),
+    (
+      "a 204",
+      fed "HTTP/1.1 204 No Content\r\nx-content-length-hint: 1\r\n\r\n" (
+        "Done 204 body=0 bytes excess=0",
+        Some "",
+      ),
+    ),
+  ]
+
 -- # Ceilings
 
 test "early ceiling: content-length 5242881 fails with only the head fed" =
