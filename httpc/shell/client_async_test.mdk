@@ -1,0 +1,225 @@
+{- | Tests for `shell/client_async.mdk`, against loopback peers.
+
+   Each row serves scripts on one or two ports and runs a call with
+   `testClient`'s budgets. It asserts the error's constructor, never its
+   text, and what each peer saw: the requests its scripts read, and whether
+   a connection was left in its queue that no script accepted. A timed row
+   asserts that the call took at least the bound that ended it and at most
+   `budgetSlack` more.
+
+   Runs natively: the interpreter binds no socket extern. -}
+
+import async.{Async, liftIO}
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import http as H
+import lib.client.{deadline, silenceBudget}
+import lib.origin.{httpAt}
+import lib.redirect.{maxHops}
+import lib.request.{
+  Method(..),
+  Request,
+  request,
+  withBody,
+  withHeader,
+}
+import list.{replicate}
+import shell.client_async.{get, getUrl, send, sendUrl}
+import test.{expectAll, expectEqual, expectTrue}
+import testkit.peer.{
+  Act(..),
+  againstPeer,
+  againstTwoPeers,
+  expectSpentOnTime,
+  need,
+  reply,
+  Side,
+  testClient,
+}
+import testkit.script.{headerTexts, responseBytes}
+import time.{Duration, elapsedSince, millis, monotonic, subDuration, toMillis}
+import url.lib.url.{Url, parse}
+
+-- # Helpers
+
+-- The URL of `/` on the loopback `port`, in `scheme`.
+rootUrl : String -> Int -> Url
+rootUrl scheme port = need (parse "\{scheme}://127.0.0.1:\{port}/")
+
+-- A `302` to `location`.
+redirectTo : String -> Bytes
+redirectTo location =
+  need (responseBytes 302 "Found" [("location", location)] "")
+
+-- A `302` to `/` on the loopback `port`.
+redirectToPort : Int -> Bytes
+redirectToPort port = redirectTo "http://127.0.0.1:\{port}/"
+
+-- A `200` with the body `hi`.
+hiResponse : Bytes
+hiResponse = need (responseBytes 200 "OK" [] "hi")
+
+-- A script that reads one request and answers with `response`.
+answers : Bytes -> List Act
+answers response = [ReadRequest, Write response]
+
+-- The request targets a peer's scripts read, in order.
+targets : List (List H.Request) -> List String
+targets seen = map H.requestTarget (flatMap (r => r) seen)
+
+-- The targets a peer's scripts read, and whether a connection was left that
+-- no script accepted.
+saw : Side -> (List String, Bool)
+saw (seen, waiting) = (targets seen, waiting)
+
+-- # Pinned calls
+
+test "a redirect on the pinned origin is followed on a new connection" =
+  let (got, seen) =
+    need
+      (againstPeer
+        [answers (redirectTo "/b"), answers hiResponse]
+        (port => get testClient (httpAt "127.0.0.1" port) "/"))
+  expectAll [
+    expectEqual (Ok (200, Some "hi")) (reply got),
+    expectEqual ["/", "/b"] (targets seen),
+  ]
+
+test "a redirect to another port of the pinned host is delivered, not followed" =
+  let (got, sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => ([answers (redirectToPort b)], []))
+        (a b => get testClient (httpAt "127.0.0.1" a) "/"))
+  expectAll [
+    expectEqual (Ok (302, Some "")) (reply got),
+    expectEqual (["/"], False) (saw sideA),
+    expectEqual ([], False) (saw sideB),
+  ]
+
+test "a target that is not origin-form is refused before anything is dialled" =
+  let refused target port = defer
+    got <- send testClient (httpAt "127.0.0.1" port) target (request Get)
+    deferPure (reply got)
+  let (outcomes, sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => ([], []))
+        (a b => defer
+          first <- refused "a" a
+          second <- refused "/a#f" a
+          third <- refused "/a b" a
+          deferPure [first, second, third]))
+  expectAll [
+    expectEqual (replicate 3 (Err "RequestRefused")) outcomes,
+    expectEqual ([], False) (saw sideA),
+    expectEqual ([], False) (saw sideB),
+  ]
+
+-- # Unpinned calls
+
+-- A `Post` that carries credentials and a body.
+credentialed : Request
+credentialed = need (do
+  authorized <- withHeader "authorization" "Bearer secret" (request Post)
+  withBody "text/plain" (encodeUtf8 "payload") authorized)
+
+-- The field names of a request, in order.
+fieldNames : H.Request -> List String
+fieldNames r = map fst (headerTexts (H.requestHeaders r))
+
+test "a redirect to another origin is followed as a GET with no credentials and no body" =
+  let (got, sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => ([answers (redirectToPort b)], [answers hiResponse]))
+        (a b => sendUrl testClient (rootUrl "http" a) credentialed))
+  let sent = flatMap (r => r) (fst sideA)
+  let followed = flatMap (r => r) (fst sideB)
+  expectAll [
+    expectEqual (Ok (200, Some "hi")) (reply got),
+    expectEqual ["POST"] (map H.requestMethod sent),
+    expectTrue (all (r => elem "authorization" (fieldNames r)) sent),
+    expectEqual
+      (["GET"], [Some ""])
+      (
+        map H.requestMethod followed,
+        map (r => B.decodeUtf8 (H.requestBody r)) followed,
+      ),
+    expectEqual
+      [False]
+      (map (r => elem "authorization" (fieldNames r)) followed),
+    expectEqual [False] (map (r => elem "content-type" (fieldNames r)) followed),
+  ]
+
+test "a redirect that never ends is refused after the hop limit" =
+  let toB = replicate ((maxHops + 2) / 2)
+  let toA = replicate ((maxHops + 1) / 2)
+  let (got, sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => (
+          toB (answers (redirectToPort b)),
+          toA (answers (redirectToPort a)),
+        ))
+        (a b => getUrl testClient (rootUrl "http" a)))
+  expectAll [
+    expectEqual (Err "RedirectRefused TooManyHops") (reply got),
+    expectEqual (maxHops + 1) (length (targets (fst sideA ++ fst sideB))),
+    expectEqual (False, False) (snd sideA, snd sideB),
+  ]
+
+-- How long each hop of the slow chain holds its answer: a little under the
+-- silence budget, so that no single wait runs out.
+holdPerHop : Duration
+holdPerHop = subDuration (silenceBudget testClient) (millis 20)
+
+-- What `call` gave and the milliseconds it took.
+timedCall : Async <Clock | e> a -> Async <Clock | e> (a, Int)
+timedCall call = defer
+  started <- liftIO (u => monotonic ())
+  got <- call
+  took <- liftIO (u => floatToInt (elapsedSince started * 1000.0))
+  deferPure (got, took)
+
+test "one deadline spans the hops of a call" =
+  let hop next = [ReadRequest, Pause holdPerHop, Write (redirectToPort next)]
+  let hopMillis = toMillis holdPerHop
+  let ((got, took), sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => ([hop b, hop b], [hop a, hop a]))
+        (a b => timedCall (getUrl testClient (rootUrl "http" a))))
+  let limit = toMillis (deadline testClient)
+  expectAll [
+    expectTrue (3 * hopMillis < limit && limit < 4 * hopMillis),
+    expectEqual (Err "BudgetSpent Deadline") (reply got),
+    expectSpentOnTime (deadline testClient) took,
+    expectEqual 4 (length (targets (fst sideA ++ fst sideB))),
+  ]
+
+-- # Refused URLs
+
+test "an https URL is refused before anything is dialled" =
+  let (got, sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => ([], []))
+        (a b => getUrl testClient (rootUrl "https" a)))
+  expectAll [
+    expectEqual (Err "RequestRefused") (reply got),
+    expectEqual ([], False) (saw sideA),
+    expectEqual ([], False) (saw sideB),
+  ]
+
+test "a redirect to an https URL is refused and not dialled" =
+  let (got, sideA, sideB) =
+    need
+      (againstTwoPeers
+        (a b => ([answers (redirectTo "https://127.0.0.1:\{b}/")], []))
+        (a b => getUrl testClient (rootUrl "http" a)))
+  expectAll [
+    expectEqual (Err "RedirectRefused UnsupportedScheme") (reply got),
+    expectEqual (["/"], False) (saw sideA),
+    expectEqual ([], False) (saw sideB),
+  ]

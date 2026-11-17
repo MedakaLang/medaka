@@ -45,9 +45,20 @@ import lib.client.{
 import net as N
 import net.{Connection, Listener}
 import net_async as A
+import lib.error.{HttpError}
+import lib.response.{Response, body, status}
 import list.{reverse}
-import test.{Expectation, pass}
-import time.{Duration, elapsedSince, millis, monotonic, seconds, toMillis}
+import test.{Expectation, expectAll, expectAtLeast, expectAtMost, pass}
+import testkit.script.{errorName}
+import time.{
+  Duration,
+  addDuration,
+  elapsedSince,
+  millis,
+  monotonic,
+  seconds,
+  toMillis,
+}
 
 -- | One step of a script.
 public export data Act =
@@ -294,6 +305,19 @@ closedAfter lis r =
     (N.closeListener lis)
   r
 
+-- `onLoopback` for a function whose row may reach more than the loopback,
+-- as a call to any host does.
+listening : (Listener "127.0.0.1" -> Int -> <Clock, Net | e> a) ->
+  <Clock, Net | e> Result String a
+listening f = do
+  lis <- N.listen "127.0.0.1" 0
+  let result = map (port => f lis port) (N.listenPort lis)
+  let () =
+    bestEffort
+      "the listener of a test is gone with its process"
+      (N.closeListener lis)
+  result
+
 {- | What `client` gives, dialling the port of a peer that serves `scripts`
    on loopback, and the requests each script read. `Err` when no listener
    opens. -}
@@ -306,6 +330,55 @@ againstPeer scripts client = onLoopback (lis port => runAsync (defer
   got <- client port
   seen <- await peer
   deferPure (got, seen)))
+
+{- | What `client` gave, dialling the ports of two peers on loopback, one
+   serving the scripts each names. Each peer's side is the requests its
+   scripts read, in order, and whether a connection was left in its queue
+   that no script accepted. `scripts` is given the two ports, so a script
+   can name the other peer. `Err` when no listener opens. -}
+export
+againstTwoPeers : (Int -> Int -> (List (List Act), List (List Act))) ->
+  (Int -> Int -> Async <Clock, Net | e> a) ->
+  <Clock, Net | e> Result String (a, Side, Side)
+againstTwoPeers scripts client =
+  flatMap
+    (r => r)
+    (listening (lisA portA => listening (lisB portB =>
+      let (scriptsA, scriptsB) = scripts portA portB
+      let (got, seenA, seenB) = runAsync (defer
+        peerA <- spawnTask (serveScripts lisA scriptsA)
+        peerB <- spawnTask (serveScripts lisB scriptsB)
+        got <- client portA portB
+        seenA <- await peerA
+        seenB <- await peerB
+        deferPure (got, seenA, seenB))
+      (got, (seenA, connectionWaiting lisA), (seenB, connectionWaiting lisB)))))
+
+-- | What a peer saw over a run: the requests each script read, and whether a
+-- connection was left that no script accepted.
+export type Side = (List (List H.Request), Bool)
+
+-- Whether a connection is queued on `lis`, which is closed if so.
+connectionWaiting : Listener a -> <Net a> Bool
+connectionWaiting lis = match tryAccept lis
+  Ok (Some conn) =>
+    bestEffort "a queued connection is gone with its process" (N.close conn)
+    True
+  _ => False
+
+-- | What a call gave, as a test compares it: the status and body text of the
+-- response, or the constructor of the error.
+export
+reply : Result HttpError Response -> Result String (Int, Option String)
+reply got = mapErr errorName (map (r => (status r, B.decodeUtf8 (body r))) got)
+
+-- | `took` is at least `bound` and at most `budgetSlack` past it.
+export
+expectSpentOnTime : Duration -> Int -> Expectation
+expectSpentOnTime bound took = expectAll [
+  expectAtLeast (toMillis bound) took,
+  expectAtMost (toMillis (addDuration bound budgetSlack)) took,
+]
 
 {- | What `f` gives and the milliseconds it took, read off the monotonic
    clock. -}

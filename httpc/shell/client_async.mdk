@@ -1,0 +1,101 @@
+{- | The calls, over async sockets.
+
+   A call is a request, a first URL and the redirect loop that follows it.
+   Each hop is one `exchange` on a new connection, every hop under the one
+   deadline that `time.monotonic` read before the first. `redirect.decide`
+   says what each response means.
+
+   A pinned call (`send`, `get`) takes the host to dial from an `Origin h`, so
+   its row carries `Net h` and no other host. Its first URL is `hopUrl`'s, it
+   dials the caller's origin on every hop, and it delivers a redirect to
+   another origin or port instead of following it: the type holds the host
+   and this check holds the port. An unpinned call (`sendUrl`, `getUrl`) dials
+   each hop's own host, so its row is `Net` for the whole domain.
+
+   `https` is not spoken yet. A URL that names it is refused before anything
+   is dialled, and so is a redirect to it. -}
+
+import async.{Async, liftIO}
+import lib.client.{Client}
+import lib.error.{HttpError(..), RedirectRefusal(..)}
+import lib.origin.{Origin, hopUrl, originOf}
+import lib.redirect.{Decision(..), Pinning(..), decide, sameOrigin}
+import lib.request.{
+  Destination,
+  Method(..),
+  Request,
+  destination,
+  request,
+}
+import lib.response.{Response}
+import shell.exchange.{exchange}
+import time.{monotonic}
+import url.lib.url.{Url, scheme}
+
+-- | `req` sent to `target` on `origin`, and the redirects that stay on it. A
+-- target that is not origin-form for the origin is `RequestRefused`.
+export
+send : Client ->
+  Origin h ->
+  String ->
+  Request ->
+  Async <Clock, Net h | e> (Result HttpError Response)
+send client origin target req = match hopUrl origin target
+  Err e => deferPure (Err e)
+  Ok first => hops Pinned first req (started dest r =>
+    exchange client started origin dest r)
+
+-- | A `Get` of `target` on `origin`.
+export
+get : Client ->
+  Origin h ->
+  String ->
+  Async <Clock, Net h | e> (Result HttpError Response)
+get client origin target = send client origin target (request Get)
+
+-- | `req` sent to `url`, and every redirect it meets, to any host.
+export
+sendUrl : Client ->
+  Url ->
+  Request ->
+  Async <Clock, Net | e> (Result HttpError Response)
+sendUrl client url req =
+  if scheme url == "https" then
+    deferPure (Err (RequestRefused "https is not supported"))
+  else
+    hops Unpinned url req (started dest r =>
+      exchange client started (originOf dest) dest r)
+
+-- | A `Get` of `url`.
+export
+getUrl : Client -> Url -> Async <Clock, Net | e> (Result HttpError Response)
+getUrl client url = sendUrl client url (request Get)
+
+{- | The hops of one call, from `first`: each one `dial`ed with the call's
+   start, its destination and its request. -}
+hops : Pinning ->
+  Url ->
+  Request ->
+  (Float -> Destination -> Request -> Async <Clock | e> (Result HttpError Response)) ->
+  Async <Clock | e> (Result HttpError Response)
+hops pinning first req dial = begin ()
+  where
+    begin () = defer
+      started <- liftIO (u => monotonic ())
+      go started 0 first req
+    go started followed url sent = match destination url
+      Err e => deferPure (Err e)
+      Ok dest => defer
+        got <- dial started dest sent
+        match got
+          Err e => deferPure (Err e)
+          Ok response => match decide pinning followed url sent response
+            Deliver => deferPure (Ok response)
+            Refuse why => deferPure (Err (RedirectRefused why))
+            Follow next nextReq =>
+              if pinning == Pinned && not (sameOrigin next first) then
+                deferPure (Ok response)
+              else if scheme next == "https" then
+                deferPure (Err (RedirectRefused (UnsupportedScheme "https")))
+              else
+                go started (followed + 1) next nextReq
