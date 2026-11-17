@@ -195,6 +195,16 @@ changeOneByte vectors = do
 test "control (a): one byte changed in the copy" =
   withCopy changeOneByte oneRow (oneFinding [smallest, "sha256 is"])
 
+-- | The real row with a byte count one too large.
+withWrongSize : Row -> List Row
+withWrongSize row = [{ row | size = row.size + 1 }]
+
+test "control (d): the right digest and a byte count off by one" =
+  withCopy
+    untouched
+    withWrongSize
+    (oneFinding [smallest, "1500 bytes, the ledger says 1501"])
+
 -- | A second file beside the first, under another name.
 addExtraFile : String -> <FileRead, FileWrite> Result String Unit
 addExtraFile vectors = copyFile "\{vectors}/\{smallest}" "\{vectors}/extra.md"

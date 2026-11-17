@@ -120,6 +120,18 @@ test "encodePairs: name=value joined by &, a space is +, a plus is %2B" = expect
     ("delimiters", expectEqual "%26%3D=%26%3D" (encodePairs [("&=", "&=")])),
     ("literal %20", expectEqual "%2520=%2520" (encodePairs [("%20", "%20")])),
     ("empty name and value", expectEqual "=" (encodePairs [("", "")])),
+    (
+      "the form byte set: * is kept, ~ is escaped",
+      expectEqual "a*b=c%7Ed" (encodePairs [("a*b", "c~d")]),
+    ),
+    (
+      "the form byte set: - . _ are kept",
+      expectEqual "a-b.c_d=-._" (encodePairs [("a-b.c_d", "-._")]),
+    ),
+    (
+      "the form byte set: other ASCII is escaped",
+      expectEqual "%21%27%28%29=%2C%3B" (encodePairs [("!'()", ",;")]),
+    ),
     ("non-ASCII", expectEqual "%C3%A9=%E6%97%A5" (encodePairs [("é", "日")])),
   ]
 

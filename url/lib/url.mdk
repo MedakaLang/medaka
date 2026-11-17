@@ -860,9 +860,20 @@ merge base refPath =
     refPath
   else if isSome base.urlHost && base.urlPath == "" then
     "/" ++ refPath
-  else match S.lastIndexOf "/" base.urlPath
-    Some i => S.sliceClamped 0 (i + 1) base.urlPath ++ refPath
-    None => refPath
+  else
+    let basePath = baseDotFree base
+    match S.lastIndexOf "/" basePath
+      Some i => S.sliceClamped 0 (i + 1) basePath ++ refPath
+      None => refPath
+
+-- The base path with its dot segments removed, as a browser holds it, when the
+-- path is rooted or the base has an authority; a rootless path stays as written.
+baseDotFree : Url -> String
+baseDotFree base =
+  if S.startsWith "/" base.urlPath || isSome base.urlHost then
+    removeDotSegments base.urlPath
+  else
+    base.urlPath
 
 -- A path with no authority that begins with `//` is written `/.` first, which
 -- is the same path with a dot segment, and which `removeDotSegments` takes off again.
@@ -882,33 +893,43 @@ recompose t = concat [
 ]
 
 {- | § 5.2.4 in one pass: each segment goes onto a stack of output pieces and
-   `..` pops one, so the cost is linear in the path. -}
+   `..` pops one, so the cost is linear in the path. A segment is a dot
+   segment when it percent-decodes to `.` or `..` (§ 6.2.2.2), in any case. -}
 removeDotSegments : String -> String
 removeDotSegments p = concat (reverse (go 0 []))
   where
     b = encodeUtf8 p
     n = B.length b
-    at i lit = byteSlice b i (i + stringByteLength lit) == lit
+    dots s e = if e - s > 6 then 0 else dotKind (lowerSub b s e)
     go i out =
       if i >= n then
         out
-      else if at i "../" then
-        go (i + 3) out
-      else if at i "./" then
-        go (i + 2) out
-      else if at i "/./" then
-        go (i + 2) out
-      else if n - i == 2 && at i "/." then
-        "/" :: out
-      else if at i "/../" then
-        go (i + 3) (drop 1 out)
-      else if n - i == 3 && at i "/.." then
-        "/" :: drop 1 out
-      else if n - i == 1 && at i "." || n - i == 2 && at i ".." then
-        out
       else
-        let j = findFrom (== 47) b (if byteAt b i == 47 then i + 1 else i) n
-        go j (byteSlice b i j :: out)
+        let rooted = byteAt b i == 47
+        let s = if rooted then i + 1 else i
+        let e = findFrom (== 47) b s n
+        let k = dots s e
+        if k == 0 then
+          go e (byteSlice b i e :: out)
+        else if not rooted then
+          if e >= n then out else go (e + 1) out
+        else if k == 1 then
+          if e >= n then "/" :: out else go e out
+        else if e >= n then
+          "/" :: drop 1 out
+        else
+          go e (drop 1 out)
+
+-- 1 for a segment that reads as `.`, 2 for one that reads as `..`, else 0;
+-- the argument is lowercase.
+dotKind : String -> Int
+dotKind "." = 1
+dotKind "%2e" = 1
+dotKind ".." = 2
+dotKind ".%2e" = 2
+dotKind "%2e." = 2
+dotKind "%2e%2e" = 2
+dotKind _ = 0
 
 -- # Normalizing (RFC 3986 § 6.2.2 and § 6.2.3)
 
@@ -925,19 +946,41 @@ removeDotSegments p = concat (reverse (go 0 []))
    WHATWG's query percent-encode set, not an equivalence of RFC 3986: `'` is
    a sub-delim, so the RFC allows it raw and gives no rule to rewrite it.
 
+   For a network scheme only, `;`, `=` and every `:` after the first in the
+   userinfo are written `%3B`, `%3D` and `%3A`. That is WHATWG's userinfo
+   percent-encode set, likewise not an RFC equivalence.
+
    > map (u => toString (normalize u)) (parse "HTTP://h:80/a/./b/%7euser")
    Ok "http://h/a/b/~user" -}
 export
 normalize : Url -> Url
 normalize u = Url {
   urlScheme = u.urlScheme,
-  urlUserinfo = map (normalizeEscapes False) u.urlUserinfo,
+  urlUserinfo = map (normalizeUserinfo u.urlScheme) u.urlUserinfo,
   urlHost = map (normalizeHost u.urlScheme) u.urlHost,
   urlPortText = normalizePort u.urlScheme u.urlPortText,
   urlPath = normalizePath u,
   urlQuery = map (normalizeQuery u.urlScheme) u.urlQuery,
   urlFragment = map (normalizeEscapes False) u.urlFragment,
 }
+
+-- A userinfo is ASCII (G1), so a character index is a byte index. The first
+-- `:` separates the user from the password and stays.
+normalizeUserinfo : String -> String -> String
+normalizeUserinfo scheme u =
+  let escaped = normalizeEscapes False u
+  if not (isNetworkScheme scheme) then
+    escaped
+  else match S.indexOf ":" escaped
+    None => userinfoEncode escaped
+    Some i =>
+      let user = userinfoEncode (S.sliceClamped 0 i escaped)
+      let rest = S.sliceClamped (i + 1) (stringByteLength escaped) escaped
+      let password = S.replaceAll ":" "%3A" (userinfoEncode rest)
+      "\{user}:\{password}"
+
+userinfoEncode : String -> String
+userinfoEncode s = S.replaceAll ";" "%3B" (S.replaceAll "=" "%3D" s)
 
 normalizeQuery : String -> String -> String
 normalizeQuery scheme q =

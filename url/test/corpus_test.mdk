@@ -13,16 +13,14 @@
    - Classes (design § 4.5): each of the 904 cases is A (WHATWG fails, ours
      refuses), B (both accept and agree on scheme, host, port and the
      normalized URL), S (WHATWG parses, ours refuses), L (WHATWG fails, ours
-     accepts) or D (both accept and differ). Ours refuses the schemes `ftp`
+     accepts) or D (both accept and differ, or ours accepts an input whose own
+     `href` it refuses). Ours refuses the schemes `ftp`
      and `file` (U1) and an empty userinfo or password (U2). Ours is `parse input`, or for a
      base-relative case (a base, and an input with no scheme) `join` of the
      parse of the base. S and L are claimed by the numbered predicates below,
      which read the input text and the base and never call the parser. An S or
      L case no predicate claims is a failure, so is any L case of a network
-     scheme, and so is any D case.
-
-   The H predicate is the one exception: it asks whether `parse` refuses the
-   expected `href`, which is a statement about the answer key, not the input. -}
+     scheme, and so is any D case. -}
 
 import lib.url.{
   Component(..),
@@ -289,12 +287,6 @@ emptyUserinfo user = match indexOf ":" user
   Some i => i + 1 == stringByteLength user
   None => user == ""
 
--- H: the expected `href` is itself refused by `parse`.
-hRefused : Case -> Bool
-hRefused c = match c.expected
-  Some e => isErr (parse e.href)
-  None => False
-
 -- # Base-relative cases
 
 -- A case with a base whose input has no scheme is a reference, and is
@@ -360,13 +352,13 @@ afterBaseScheme c = option "" afterScheme c.base
 
 -- The S predicates in the order they claim: U1 on the input and on the base
 -- (U1 reads the input's own scheme, which a reference does not have), then the
--- reference, then the base (named `base:<rule>`), then R1 and H.
+-- reference, then the base (named `base:<rule>`), then R1.
 sPredicates : List (String, Case -> Bool)
 sPredicates =
   [("U1", c => u1 c.input), ("base:U1", onBase u1)]
     ++ map (p => (fst p, onReference (fst p) (snd p))) textPredicates
     ++ map (p => ("base:" ++ fst p, onBase (snd p))) textPredicates
-    ++ [("R1", r1), ("H", hRefused)]
+    ++ [("R1", r1)]
 
 -- L4 (RFC 3986 § 5.2, against WHATWG's opaque path): a reference with no scheme
 -- against a base whose path is rootless and has no authority, unless the
@@ -423,11 +415,11 @@ firstFailing : List (String, Bool) -> Option String
 firstFailing [] = None
 firstFailing ((name, ok) :: rest) = if ok then firstFailing rest else Some name
 
--- B when ours and `parse e.href` agree under `normalize`; D otherwise; S under H
--- when the key's own href is one `parse` refuses.
+-- B when ours and `parse e.href` agree under `normalize`; D otherwise, and D
+-- when ours accepts the input but refuses the key's own href.
 bothAccept : Expected -> Url -> Class
 bothAccept e u = match parse e.href
-  Err _ => ClassS "H"
+  Err _ => ClassD "href refused"
   Ok key => match firstDisagreement e (normalize u) (normalize key)
     None => ClassB
     Some cause => ClassD cause
@@ -556,7 +548,6 @@ expectedReport = join "\n" [
   "S base:N3: 0",
   "S base:N4: 0",
   "S R1: 8",
-  "S H: 0",
   "L L1: 9",
   "L L4: 10",
   "D: 0",
