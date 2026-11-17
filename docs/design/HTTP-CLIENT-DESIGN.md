@@ -195,12 +195,21 @@ as the argument of `join`, which resolves it against a base by the algorithm
 of § 5.2. This is the shape of Rust's `url`.
 
 Parsing preserves what was written. Two things are folded, because RFC 3986
-§ 6.2.2.1 makes them case-insensitive: the scheme and the host are lowercased.
-Everything else in `toString (parse s)` is `s`, byte for byte. A path that is
-signed, or that a server compares literally, goes onto the wire as the caller
-wrote it. `normalize` is the explicit step: it applies § 6.2.2 (uppercase the
-hex digits of an escape, decode an escaped unreserved character, remove dot
-segments) and § 6.2.3 (drop a default port, give an empty path its `/`).
+§ 6.2.2.1 makes them case-insensitive: the scheme is lowercased, and so is the
+host of a network scheme (another scheme's host is kept as written, as the
+WHATWG opaque host is). Everything else in `toString (parse s)` is `s`, byte
+for byte. A path that is signed, or that a server compares literally, goes onto
+the wire as the caller wrote it. `normalize` is the explicit step: it applies
+§ 6.2.2 (uppercase the hex digits of an escape, decode an escaped unreserved
+character, remove dot segments) and § 6.2.3 (drop a default port and an empty
+one, give an empty path its `/`). It also does four things the RFC does not
+license, to agree with the WHATWG serialization wherever this parser accepts: a
+port is written as its integer (`:0080` is `:80`); a path with no authority that
+would begin with `//` is written `/.` first; the query of a network scheme
+writes `'` as `%27`; and the userinfo of a network scheme writes `;`, `=` and
+every `:` after the first as an escape. `join` cleans the dot segments of the
+base path before it merges, as a browser does, so `join` and `normalize`
+never disagree about a dot.
 
 ### 4.2 Strict, and never a repair
 
@@ -217,6 +226,14 @@ This parser refuses instead of repairing. For all schemes:
 - G2. Each component holds the characters the RFC's grammar gives it and no
   others. `\` is not a separator.
 - G3. `%` is followed by two hex digits.
+- U1. The schemes `ftp` and `file` are refused: WHATWG gives them semantics
+  (authority repair, a default port, drive letters, `localhost`) that this
+  package implements neither of, and a loud refusal beats a guess.
+- U2. An empty userinfo and an empty password (`http://@h/`, `http://u:@h/`)
+  are refused: the grammar allows them, WHATWG drops them, and no RFC rule
+  licenses removing the delimiter.
+- A port is at most 65535 for every scheme, and its leading zeros are read as
+  a value.
 
 For the four network schemes (`http`, `https`, `ws`, `wss`):
 
@@ -224,19 +241,19 @@ For the four network schemes (`http`, `https`, `ws`, `wss`):
 - N2. The host is an IPv6 address in brackets, a dotted-decimal IPv4 address
   of four octets, or a DNS name: labels of ASCII letters, digits, hyphen and
   underscore, at most 63 bytes each and 253 in all. A DNS name holds no
-  percent-escape.
+  percent-escape and no empty label, so a trailing dot is refused.
 - N3. A DNS name whose last label is a number, in decimal or in `0x` hex, is
   refused. The WHATWG algorithm and `inet_aton` both read such a name as an
   address.
-- N4. The port is at most 65535.
+- N4. The port is at most 65535 (as stated above, for every scheme).
 
 An IPv6 literal has no zone identifier, and the `IPvFuture` form is refused.
 A non-ASCII host is refused, so a caller with an internationalised name
 passes its A-label (`xn--…`). Userinfo is parsed, since the grammar has it;
 `httpc` refuses a URL that carries any (RFC 9110 § 4.2.4 deprecates it).
 
-For every other scheme the host is the RFC's `reg-name` and is kept as
-written.
+For every other scheme except `ftp` and `file` the host is the RFC's `reg-name`
+and is kept as written.
 
 ### 4.3 Interface
 
@@ -301,7 +318,7 @@ value is typed by hand.
 
 | What | Source |
 |---|---|
-| reference resolution | the 42 examples of RFC 3986 § 5.4, read out of the RFC's own text by the test |
+| reference resolution | the 42 examples of RFC 3986 § 5.4, read out of the RFC's own text by the test: 41 resolve to their targets, and `http:g` is refused by N1 |
 | the top-level split | the regular expression of RFC 3986 Appendix B, run through `stdlib/regex.mdk` over every input the parser accepts |
 | accept, reject and component values | `urltestdata.json` from `web-platform-tests/wpt`: 904 cases, 270 of them expected failures |
 
@@ -321,6 +338,13 @@ test, so a row is strict because of what its input contains, not because the
 parser happened to refuse it. The test prints the count of each class and
 rule, and a case no rule claims is a failure. The rules of § 4.2 are the
 starting set; a rule the corpus forces beyond them is recorded and reviewed.
+Phase 0 as built (`url/README.md` has the counts): all 904 cases are classified
+with D empty; the rules added beyond § 4.2 are U1 and U2 (refusals), a
+reference whose first segment holds a colon (R1), an empty-host authority with a
+userinfo or port (L1) and a relative reference against an opaque base (L4).
+A reviewer found, by differential against Node, that agreement on the corpus
+is not agreement everywhere: `join` against a base with dot segments, and the
+userinfo encode set, were class D beyond the corpus and are fixed in § 4.1.
 
 ## 5. The `httpc` package
 
