@@ -161,7 +161,7 @@ interfaceSlots tables iface = optionOr [] (omLookup iface tables.slots)
 planMethodTables : CProgram -> List ImplClauseGroup -> MethodTables
 planMethodTables (CProgram _ _ _ impls mctx facts) groups =
   let contexts = omFromPairs mctx omEmpty
-  let slots = fold (addSlot contexts) omEmpty facts.factMethodResults
+  let slots = planSlots contexts facts.factMethodResults
   let entries = indexImplEntries impls 0 omEmpty
   let byKey = fillsByKey entries groups 0 omEmpty
   MethodTables {
@@ -180,29 +180,32 @@ instanceTable slots (iface, byMethod) = InstanceTable {
       (optionOr [] (omLookup iface slots)),
 }
 
+-- Slots accumulate newest-first alongside a set of the (interface, method) keys
+-- already seen, so a wide interface costs O(log n) per fact, not a rescan of its
+-- slots; `omMapValues reverseL` restores declaration order.
+planSlots : OrdMap Int -> List MethodResultFact -> OrdMap (List MethodSlot)
+planSlots contexts rows =
+  let (_, acc) = fold (addSlot contexts) (omEmpty, omEmpty) rows
+  omMapValues reverseL acc
+
 addSlot : OrdMap Int ->
-  OrdMap (List MethodSlot) ->
+  (OrdMap Unit, OrdMap (List MethodSlot)) ->
   MethodResultFact ->
-  OrdMap (List MethodSlot)
-addSlot contexts acc row =
-  let have = optionOr [] (omLookup row.iface acc)
-  if any (s => (s : MethodSlot).method == row.method) have then
-    acc
+  (OrdMap Unit, OrdMap (List MethodSlot))
+addSlot contexts (seen, acc) row =
+  let key = ifaceMethodArityKey row.iface row.method
+  if omHasKey key seen then
+    (seen, acc)
   else
-    omInsert
-      row.iface
-      (have
-        ++ [
-          MethodSlot {
-            method = row.method,
-            contextDicts =
-              optionOr
-                0
-                (omLookup (ifaceMethodArityKey row.iface row.method) contexts),
-            valueArity = row.valueArity,
-          },
-        ])
-      acc
+    let slot = MethodSlot {
+      method = row.method,
+      contextDicts = optionOr 0 (omLookup key contexts),
+      valueArity = row.valueArity,
+    }
+    (
+      omInsert key () seen,
+      omInsert row.iface (slot :: optionOr [] (omLookup row.iface acc)) acc,
+    )
 
 -- per instance key: its interface word and the callees of each method
 fillsByKey : OrdMap CImplEntry ->
