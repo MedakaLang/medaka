@@ -1,0 +1,206 @@
+{- | The pure scans of `boundary`, each over one synthetic input.
+
+   The scans that spawn the compiler and walk a tree are graded in
+   `xcrypto/test/boundary_test.mdk`, over scratch trees. -}
+import test.{expectAll, expectEqual}
+import testkit.boundary.{
+  bindingFindings,
+  blankSource,
+  declFindings,
+  implFindings,
+  importFindings,
+  interfaceNames,
+  rowLabels,
+}
+
+-- # rowLabels
+
+test "rowLabels: a label in a row" =
+  expectEqual ["Clock"] (rowLabels "f : Unit -> <Clock> Int")
+
+test "rowLabels: a label's parameter is not part of it" =
+  expectEqual
+    ["Sign"]
+    (rowLabels "signIt : Key -> <Sign {\"commit\", \"service-auth\"}> Sig")
+
+test "rowLabels: a row variable is not a label" = expectAll [
+  expectEqual [] (rowLabels "generic : (Unit -> <a> Int) -> <a> Int"),
+  expectEqual ["Clock"] (rowLabels "f : Unit -> <Clock | e> Int"),
+  expectEqual ["Clock"] (rowLabels "f : Unit -> <e | Clock> Int"),
+]
+
+test "rowLabels: every row of the line, each label once, in order" =
+  expectEqual
+    ["Stdout", "FileRead", "FileWrite"]
+    (rowLabels
+      "f : (Unit -> <Stdout> Unit) -> <FileRead d, FileWrite d, Stdout> Int")
+
+test "rowLabels: a row nested in a label's argument" =
+  expectEqual
+    ["Clock", "Mint"]
+    (rowLabels "f : <Mint (Unit -> <Clock> Int)> Int")
+
+test "rowLabels: an arrow and a constraint arrow close no row" = expectAll [
+  expectEqual [] (rowLabels "f : Eq a => a -> a -> Bool"),
+  expectEqual ["IO"] (rowLabels "f : Eq a => a -> <IO> Bool"),
+]
+
+test "rowLabels: a label with a string argument, and a string holding an angle" = expectAll
+  [
+    expectEqual ["FFI"] (rowLabels "cfoo : Int -> <FFI \"c\"> Int"),
+    expectEqual ["FFI"] (rowLabels "cfoo : Int -> <FFI \"c>d\"> Int"),
+  ]
+
+test "rowLabels: a label applied to a variable, and an empty row" = expectAll [
+  expectEqual ["FileRead"] (rowLabels "f : DataDir d -> <FileRead d> Int"),
+  expectEqual [] (rowLabels "f : Int -> <> Int"),
+]
+
+-- # bindingFindings
+
+checkOut : String
+checkOut =
+  "viaAlias : Unit -> <Clock> DateTime\ngeneric : (Unit -> <a> Int) -> <a> Int\n-- m.mdk: ok (2 declaration(s) checked, 0 errors)\n"
+
+test "bindingFindings: a host label in a binding is a finding" =
+  expectEqual
+    ["m.mdk: names Clock in viaAlias : Unit -> <Clock> DateTime"]
+    (bindingFindings [] "m.mdk" checkOut)
+
+test "bindingFindings: an allowed label is not" =
+  expectEqual [] (bindingFindings ["Clock"] "m.mdk" checkOut)
+
+test "bindingFindings: the summary line is not a binding" =
+  expectEqual
+    []
+    (bindingFindings
+      []
+      "m.mdk"
+      "-- m.mdk: ok (1 declaration(s) checked, <Clock>)")
+
+-- # declFindings
+
+test "declFindings: a row in a data field" =
+  expectEqual
+    [
+      "m.mdk:2: declaration names Clock: data Ops = Ops (Unit -> <Clock> DateTime)",
+    ]
+    (declFindings
+      []
+      "m.mdk"
+      "import time\ndata Ops = Ops (Unit -> <Clock> DateTime)\n")
+
+test "declFindings: a row in a record field on a later line" =
+  expectEqual
+    [
+      "m.mdk:1: declaration names Stdout: data R = R {   f : Unit -> <Stdout> Unit,",
+    ]
+    (declFindings [] "m.mdk" "data R = R {\n  f : Unit -> <Stdout> Unit,\n}\n")
+
+test "declFindings: aliases, signatures and externs" = expectAll [
+  expectEqual
+    ["m.mdk:1: declaration names Clock: type Reader = Unit -> <Clock> Int"]
+    (declFindings [] "m.mdk" "type Reader = Unit -> <Clock> Int\n"),
+  expectEqual
+    ["m.mdk:2: declaration names IO: f : Unit -> <IO> Unit"]
+    (declFindings [] "m.mdk" "export\nf : Unit -> <IO> Unit\n"),
+  expectEqual
+    ["m.mdk:1: declaration names FFI: extern cfoo : Int -> <FFI \" \"> Int"]
+    (declFindings [] "m.mdk" "extern cfoo : Int -> <FFI \"c\"> Int\n"),
+]
+
+test "declFindings: a label in a comment or a string is not a use" =
+  expectEqual
+    []
+    (declFindings
+      []
+      "m.mdk"
+      "-- reads <Clock> here\n{- | and <IO>, {- nested <Net> -} -}\nmsg : String\nmsg = \"a <Stdout> b\"\n")
+
+test "declFindings: a comparison in code is not a row" =
+  expectEqual
+    []
+    (declFindings [] "m.mdk" "f : Int -> Int -> Bool\nf a b = a < b && b > a\n")
+
+test "declFindings: an allowed label, and a row variable" =
+  expectEqual
+    []
+    (declFindings
+      ["Trust"]
+      "m.mdk"
+      "f : Unit -> <Trust \"x\" | e> Int\ng : (Unit -> <e> Int) -> <e> Int\n")
+
+-- # implFindings
+
+test "implFindings: an impl of an interface that is not vetted" =
+  expectEqual
+    ["m.mdk:2: impl of Tick, which is not a vetted interface"]
+    (implFindings
+      ["Eq"]
+      "m.mdk"
+      "import iface.{Tick}\nimpl Tick Int where\n  tick x = x\n")
+
+test "implFindings: vetted impls, with and without a context" =
+  expectEqual
+    []
+    (implFindings
+      ["Eq", "Show"]
+      "m.mdk"
+      "impl Eq Foo where\n  eq _ _ = True\nimpl Show a => Eq (Box a) where\n  eq _ _ = True\n")
+
+test "implFindings: the name after a context is the interface" =
+  expectEqual
+    ["m.mdk:1: impl of Tick, which is not a vetted interface"]
+    (implFindings ["Eq"] "m.mdk" "impl Eq a => Tick (Box a) where\n")
+
+test "implFindings: an impl in a comment is not one" =
+  expectEqual
+    []
+    (implFindings [] "m.mdk" "-- impl Tick Int where\n{- impl Tick Int -}\n")
+
+test "interfaceNames: declared interfaces, exported or not" =
+  expectEqual
+    ["Tick", "Tock"]
+    (interfaceNames
+      "export interface Tick a where\n  tick : a -> Int\ninterface Ord a => Tock a where\n  tock : a -> Int\n")
+
+-- # importFindings
+
+test "importFindings: a fenced module, its submodules, and each import form" =
+  expectEqual
+    [
+      "m.mdk:1: imports vartime.fast, which is fenced off by vartime",
+      "m.mdk:2: imports vartime, which is fenced off by vartime",
+      "m.mdk:3: imports xcrypto.vartime.slow, which is fenced off by xcrypto.vartime",
+      "m.mdk:4: imports vartime.x, which is fenced off by vartime",
+    ]
+    (importFindings
+      ["vartime", "xcrypto.vartime"]
+      "m.mdk"
+      "import vartime.fast.{go}\nimport vartime as V\nimport xcrypto.vartime.slow.*\nexport import vartime.x\n")
+
+test "importFindings: a sibling name that only starts the same is not fenced" =
+  expectEqual
+    []
+    (importFindings
+      ["vartime"]
+      "m.mdk"
+      "import vartimeish.x\nimport string.{trim}\n")
+
+test "importFindings: an import in a comment or a string is not one" =
+  expectEqual
+    []
+    (importFindings
+      ["vartime"]
+      "m.mdk"
+      "-- import vartime.x\nmsg = \"import vartime.x\"\n")
+
+-- # blankSource
+
+test "blankSource: comments and string contents go, newlines stay" =
+  expectEqual
+    "a     \n       \n \"  \" b\n"
+    (blankSource "a -- x\n{- y -}\n \"zz\" b\n")
+
+test "blankSource: a quote in a char literal opens no string" =
+  expectEqual "c = '\"' <Clock>\n" (blankSource "c = '\"' <Clock>\n")
