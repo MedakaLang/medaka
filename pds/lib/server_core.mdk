@@ -195,8 +195,9 @@ serverViewOf hosting = ServerView {
    against, and the same request's nonce.
 
    The handler of a route that names an account (`AccountHandler`) receives
-   exactly that account and its `Store`, and a `ServerView` of the server. `e` is exactly what it performs, so a read-only handler is
-   `AccountHandler <>` and one that signs commits says so in its type. -}
+   exactly that account and its `Store`, and a `ServerView` of the server. `e`
+   is exactly what it performs, so a read-only handler is `AccountHandler <>`
+   and one that signs commits says so in its type. -}
 export type AccountHandler (e : Effect) = RequestContext -> AuthOutcome -> Account -> ServerView -> Store -> XrpcCall -> <e> (Store, Response)
 
 {- | What answers a server-wide route: the whole `Hosting`, read-only, and no

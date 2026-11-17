@@ -1434,6 +1434,8 @@ refused_unchanged() {
     || fail "$label: the refused start changed $rdata"
 }
 
+# (D-a, D-b, D-f and D-l below are decisions listed in
+# docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md.)
 # 10b. --did and --handle without --init are refused over the layout-2
 #    directory case 10 created (D-a): the server hosts what data/accounts/
 #    lists, and the refusal names where accounts live and the upgrade.

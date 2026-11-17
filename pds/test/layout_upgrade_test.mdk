@@ -5,13 +5,17 @@
    crash can leave the directory in (each of the steps done), one per refusal,
    each stated over an `Observation` the case builds. The apply half runs over
    scratch copies of `fixtures/layout1/`, a data directory and `secrets/` built
-   by the BASE server binary (the last layout-1 build) with test-only secrets after a
-   record, a blob, a preference and an open session were written. That copy is
-   upgraded straight through and again with an interruption after EACH step
-   followed by a re-run, and every run must reach the same tree, which is also
+   by the layout-1 server binary (the last layout-1 build) with test-only
+   secrets after a record, a blob, a preference and an open session were
+   written. That copy is upgraded straight through and again with an
+   interruption after EACH step followed by a re-run, and every run must reach
+   the same tree, which is also
    the tree `serve`'s `configure` path loads: `hostedAccounts`, the account's
    key, `persistLoad` and `repoFromBlocks`, the genesis progress and the
    sessions.
+
+   Rows X1-X10 and UP0-UP14 and the letters D-c, D-e and D-o are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`.
 
    A refusal is graded by the tree as well as the message: the directory's
    digest before and after must be equal, with the lock directory counted, so
@@ -346,7 +350,7 @@ run cmd args = match boundedVerb cmd args
     Err "\{cmd} \{unwords args} exited \{intToString code}: \{out}\{err}"
 
 -- A scratch copy of the fixture: `data/` and `secrets/` under `scratch`,
--- with every file owner-only, as the BASE server left them (git keeps no
+-- with every file owner-only, as the layout-1 server left them (git keeps no
 -- modes, so a checkout does not).
 copyFixture : String -> <Exec, Env "MEDAKA_ROOT"> Result String Unit
 copyFixture scratch = do

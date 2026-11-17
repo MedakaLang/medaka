@@ -20,8 +20,8 @@
 
    Each step is written down before it is taken: the account's file says
    `planned k S` before step `k` is staged at sequence `S`, and
-   `genesisComplete` after step 4. A crash between any two writes leaves a state the next
-   plan reads back (`lib.genesis_progress` gives the rule).
+   `genesisComplete` after step 4. A crash between any two writes leaves a
+   state the next plan reads back (`lib.genesis_progress` gives the rule).
 
    Nothing can interleave: this runs inside `configure`, before the listener
    is bound. -}

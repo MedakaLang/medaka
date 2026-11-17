@@ -1391,7 +1391,8 @@ runGenesisInit dir =
 
 -- ── a start over every hosted account ───────────────────────────────────────
 
-{- | The deciding half of a start, in the order the crash matrix fixes: plan
+{- | The deciding half of a start, in the order the crash matrix fixes
+   (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §1): plan
    recovery against every head, then every account's genesis against the
    log's next sequence as recovery will leave it. Nothing is written. What
    it returns is recovery, that next sequence, and what every account's
@@ -1416,7 +1417,7 @@ applyStart dir (recovery, next, plan) nowSeconds = do
   () <- eventLogApplyRecovery log recovery eventLogRetentionSeconds nowSeconds
   completeAccountsGenesis log next plan nowSeconds
 
--- ── many accounts over one log (the crash matrix, sequence 1) ──────────────
+-- ── many accounts over one log (crash matrix sequence 1, section 2) ────────
 
 {- | The accounts these routes host, by index. Their DIDs sort in index
    order, which is the order a start resolves unplanned accounts in. -}
@@ -1489,8 +1490,8 @@ loadAccount dir did = do
 headOf : GenesisAccount -> String
 headOf account = cidToString (repoCommitCid (repoLatestCommit account.repo))
 
-{- | A start over every hosted account, in the order the crash matrix fixes:
-   load every account, plan recovery against every head, plan every
+{- | A start over every hosted account, in the order the crash matrix fixes
+   (§1): load every account, plan recovery against every head, plan every
    account's genesis against the log's next sequence as recovery will leave
    it, and only then write: recovery, then genesis.
 
@@ -1607,7 +1608,7 @@ stageAnchor dir kind index = match toInt index
       "root" => Ok (Some (cidToString (repoRootCid account.repo)))
       _ => Err "stage takes head, root or none: \{kind}"
 
--- ── account directories (the crash matrix, sequence 2) ─────────────────────
+-- ── account directories (crash matrix sequence 2, section 3) ───────────────
 
 -- Account `n` of the crash-matrix routes, admitted.
 crashAccount : Int -> Account

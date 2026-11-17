@@ -912,10 +912,15 @@ automatically. With the server stopped (`systemctl stop pds`), from
 
 2. **Delete `secrets/password` once the credential exists.** The old
    procedure said only to stop passing `--password-file`, so the file is
-   usually still there. The new server refuses to start with it beside
+   usually still there. The layout-1 server refuses to start with it beside
    `data/credential` (`serve: refusing to start: data/credential already
-   exists and secrets/password is still present; …`), because the password is
-   never stored and a plaintext copy left on disk would be:
+   exists and secrets/password is still present; …`), and `pds upgrade-layout`
+   refuses a directory that still has it (`upgrade-layout: secrets/password is
+   still present beside the credential: delete it before upgrading …`). A
+   server that has already been upgraded says the same about the account's
+   own files (`serve: refusing to start: data/accounts/<did>/credential
+   already exists and secrets/accounts/<did>/password is still present; …`).
+   The password is never stored, and a plaintext copy left on disk would be:
 
    ```sh
    test -f data/credential && rm -f secrets/password

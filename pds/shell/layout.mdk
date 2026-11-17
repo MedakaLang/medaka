@@ -6,10 +6,10 @@
    `data/accounts/`, each named by its account's DID and holding that
    account's `handle`, its `genesis` progress, and the six entries one
    account's state is: head, blocks/, blobs/, credential, preferences and
-   sessions. The event log, the lock and the session
-   secret stay at the top of `data/`, because the server has one of each.
-   Each account's signing key is `secrets/accounts/<did>/key.hex`, and a
-   password to bootstrap its credential from is `secrets/accounts/<did>/password`.
+   sessions. The event log, the lock and the session secret stay at the top
+   of `data/`, because the server has one of each. Each account's signing key
+   is `secrets/accounts/<did>/key.hex`, and a password to bootstrap its
+   credential from is `secrets/accounts/<did>/password`.
 
    A data directory with no `layout` file is fresh only when it holds
    nothing but the lock and the residue of a `layout` write; anything else
@@ -21,8 +21,9 @@
    atproto admission (`lib.hosting`'s `makeAccount`). A DID admits no `/`,
    so an account's directory is always one component under `accounts/`.
 
-   `--init` creates an account the way MA3's account creation will: built
-   under `accounts/.staging/<did>/` and published by one directory
+   `--init` creates an account the way a later account-creating command
+   (milestone MA3 of `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`) will:
+   built under `accounts/.staging/<did>/` and published by one directory
    `rename`, so a crash leaves either no account or a whole one
    (`createAccount`). -}
 
