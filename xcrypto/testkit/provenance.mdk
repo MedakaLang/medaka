@@ -1,8 +1,9 @@
 {- | Decides whether a vendored vector directory is what its ledger says.
 
-   The ledger is a TOML file of `[[file]]` rows, each with a `path` (relative
-   to the vector directory), a `sha256` in lowercase hex and a `bytes` count.
-   A finding is a file whose digest or size differs from its row, a file under
+   The ledger is a TOML file with a `[source]` table (`repo`, `commit` and
+   `licence`) and `[[file]]` rows, each with a `path` (relative to the vector
+   directory), the `upstream` path it has in the source repository, a `sha256`
+   in lowercase hex and a `bytes` count. A finding is a file whose digest or size differs from its row, a file under
    the directory with no row, and a row with no file. A ledger that cannot be
    read or parsed, a row missing a field, and a directory that cannot be
    walked are an `Err`, never an empty report. -}
@@ -16,19 +17,29 @@ import testkit.boundary.{Report(..)}
 import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
 
 -- | One `[[file]]` row of the ledger.
-data Row = Row { path : String, digest : String, size : Int }
+public export data Row = Row {
+  path : String,
+  upstream : String,
+  digest : String,
+  size : Int,
+}
 
 rowAt : Toml -> Int -> Result String Row
 rowAt doc i = match tableEntry "file" i doc
   None => Err "ledger row \{intToString i} is missing"
   Some entry => match (
     getString "path" entry,
+    getString "upstream" entry,
     getString "sha256" entry,
     getInt "bytes" entry,
   )
-    (Some p, Some d, Some n) => Ok Row { path = p, digest = d, size = n }
-    _ => Err "ledger row \{intToString i} needs path, sha256 and bytes"
+    (Some p, Some u, Some d, Some n) =>
+      Ok Row { path = p, upstream = u, digest = d, size = n }
+    _ =>
+      Err "ledger row \{intToString i} needs path, upstream, sha256 and bytes"
 
+-- | The rows of `doc`, in order.
+export
 rowsFrom : Toml -> Result String (List Row)
 rowsFrom doc = go 0
   where
@@ -39,6 +50,15 @@ rowsFrom doc = go 0
         row <- rowAt doc i
         rest <- go (i + 1)
         Ok (row :: rest)
+
+-- | The first `[source]` key `doc` lacks, as an `Err`; `Ok` when all are there.
+sourceKeys : Toml -> Result String Unit
+sourceKeys doc = go ["repo", "commit", "licence"]
+  where
+    go [] = Ok ()
+    go (key :: rest) = match getString "source.\{key}" doc
+      None => Err "the ledger has no `\{key}` under [source]"
+      Some _ => go rest
 
 -- | The findings for one row whose file is present at `full`.
 rowFindings : String -> Row -> <FileRead> Result String (List String)
@@ -89,19 +109,21 @@ checkLedger ledger dir = match readFile ledger
   Err e => Err "could not read the ledger \{ledger}: \{e}"
   Ok src => match parse src
     Err e => Err "could not parse the ledger \{ledger}: \{e}"
-    Ok doc => match rowsFrom doc
+    Ok doc => match sourceKeys doc
       Err e => Err "\{ledger}: \{e}"
-      Ok rows => match walkFiles dir
-        Err e => Err "could not walk \{dir}: \{e}"
-        Ok present =>
-          let named = map (row => joinPath dir row.path) rows
-          let orphans =
+      Ok _ => match rowsFrom doc
+        Err e => Err "\{ledger}: \{e}"
+        Ok rows => match walkFiles dir
+          Err e => Err "could not walk \{dir}: \{e}"
+          Ok present =>
+            let named = map (row => joinPath dir row.path) rows
+            let orphans =
+              map
+                (p => "\{p}: no row in the ledger")
+                (filter (p => not (elem p named)) present)
             map
-              (p => "\{p}: no row in the ledger")
-              (filter (p => not (elem p named)) present)
-          map
-            (found => Report {
-              scanned = length rows,
-              findings = found ++ orphans,
-            })
-            (checkRows dir present rows)
+              (found => Report {
+                scanned = length rows,
+                findings = found ++ orphans,
+              })
+              (checkRows dir present rows)

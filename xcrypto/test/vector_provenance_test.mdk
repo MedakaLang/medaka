@@ -1,7 +1,8 @@
 {- | The vendored Wycheproof vectors against their ledger, `VECTORS.toml`.
 
-   The real-tree arm hashes every vendored file and expects the ledger's 21
-   rows to hold. Three controls then show that the check can fail: each
+   The real-tree arms hash every vendored file, expect the ledger's 21 rows
+   to hold, and expect the ledger to pin the upstream commit and name each
+   file's upstream path. Three controls then show that the check can fail: each
    works over a scratch copy of the smallest real vector file with a ledger
    row taken from the real ledger, and raises exactly one finding.
 
@@ -18,8 +19,9 @@ import test.{
 }
 import test_process.{underRoot, withScratchDir}
 import testkit.boundary.{Report(..)}
-import testkit.provenance.{checkLedger}
-import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
+import path.{basename}
+import testkit.provenance.{Row(..), checkLedger, rowsFrom}
+import toml.{Toml, getString, parse}
 
 ledgerPath : Unit -> <Env "MEDAKA_ROOT"> String
 ledgerPath () = underRoot "xcrypto/test/VECTORS.toml"
@@ -35,60 +37,70 @@ scannedOf r = map (rep => rep.scanned) r
 
 -- # The real tree
 
-test "real tree: every vendored file is its ledger row, scanned = 21" =
-  match checkLedger (ledgerPath ()) (vectorsDir ())
-    Err e => Fail "the real-tree check could not run: \{e}" "a report" "an Err"
-    Ok r =>
-      if r.scanned == 21 && isEmpty r.findings then
-        Pass "scanned = 21, no findings" "scanned = 21, no findings"
-      else
-        Fail
-          "expected 21 clean rows: scanned = \{intToString r.scanned}, findings \{debug r.findings}"
-          "scanned = 21, no findings"
-          "scanned = \{intToString r.scanned}, \{intToString (length r.findings)} findings"
+test "real tree: every vendored file is its ledger row, scanned = 21, no findings" =
+  let r = checkLedger (ledgerPath ()) (vectorsDir ())
+  expectAll [
+    expectNoFindings "the vendored vectors" (findingsOf r),
+    expectEqual (Ok 21) (scannedOf r),
+  ]
+
+-- | The ledger's own claims: the pinned upstream commit, and for each row the
+-- path it has in the source repository.
+test "real tree: the ledger pins the upstream commit and each row's upstream path" =
+  match ledgerRows ()
+    Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
+    Ok (doc, rows) => expectAll [
+      expectEqual
+        (Some "65ca494727a52944c204441c860b039e6786b99b")
+        (getString "source.commit" doc),
+      expectEqual 21 (length rows),
+      expectEqual
+        (map (r => upstreamOf r.path) rows)
+        (map (r => r.upstream) rows),
+    ]
+
+-- | `testvectors_v1/` and the file's name; the licence sits at the repo root.
+upstreamOf : String -> String
+upstreamOf path = match basename path
+  "LICENSE" => "LICENSE"
+  name => "testvectors_v1/\{name}"
+
+ledgerRows : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (Toml, List Row)
+ledgerRows () = match readFile (ledgerPath ())
+  Err e => Err "could not read \{ledgerPath ()}: \{e}"
+  Ok src => match parse src
+    Err e => Err "could not parse the ledger: \{e}"
+    Ok doc => map (rows => (doc, rows)) (rowsFrom doc)
 
 -- # Controls over a copy of the smallest real vector file
 
 smallest : String
 smallest = "wycheproof/rsa_pss_2048_sha256_mgf1_32_test.json"
 
--- | The `sha256` and `bytes` of the ledger row for `path`.
-realRow : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (String, Int)
-realRow path = match readFile (ledgerPath ())
-  Err e => Err "could not read the ledger: \{e}"
-  Ok src => match parse src
-    Err e => Err "could not parse the ledger: \{e}"
-    Ok doc => findRow path doc
+-- | The ledger row for `path`.
+realRow : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Row
+realRow path = do
+  (_, rows) <- ledgerRows ()
+  match filter (r => r.path == path) rows
+    [] => Err "the ledger has no row for \{path}"
+    r :: _ => Ok r
 
-findRow : String -> Toml -> Result String (String, Int)
-findRow path doc = go 0
-  where
-    n = tableCount "file" doc
-    go i
-      | i >= n = Err "the ledger has no row for \{path}"
-      | otherwise = match tableEntry "file" i doc
-        None => Err "ledger row \{intToString i} is missing"
-        Some entry => match (
-          getString "path" entry,
-          getString "sha256" entry,
-          getInt "bytes" entry,
-        )
-          (Some p, Some d, Some b) if p == path => Ok (d, b)
-          _ => go (i + 1)
-
-ledgerText : List (String, String, Int) -> String
+-- | A ledger holding `rows` and a `[source]` table.
+ledgerText : List Row -> String
 ledgerText rows =
   unlines
-    (map
-      ((p, d, b) =>
-        "[[file]]\npath = \"\{p}\"\nsha256 = \"\{d}\"\nbytes = \{intToString b}\n")
-      rows)
+    ("[source]\nrepo = \"x\"\ncommit = \"x\"\nlicence = \"x\"\n"
+      :: map
+        (r =>
+          "[[file]]\npath = \"\{r.path}\"\nupstream = \"\{r.upstream}\"\nsha256 = \"\{r.digest}\"\nbytes = \{intToString r.size}\n")
+        rows)
 
 {- | Builds a scratch tree holding a copy of the smallest file under
    `vectors/` and the ledger `rows`, lets `mutate` change it, and grades the
    check over it. -}
 withCopy : (String -> String -> <FileRead, FileWrite> Result String Unit) ->
-  (String -> (String, Int) -> List (String, String, Int)) ->
+  (Row -> List Row) ->
   (Result String Report -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation
 withCopy mutate rowsOf grade = withScratchDir (dir =>
@@ -100,7 +112,7 @@ withCopy mutate rowsOf grade = withScratchDir (dir =>
         () <- mkdirAll "\{vectors}/wycheproof"
         () <- copyFile "\{vectorsDir ()}/\{smallest}" "\{vectors}/\{smallest}"
         () <- mutate dir vectors
-        writeFile "\{dir}/VECTORS.toml" (ledgerText (rowsOf smallest row))
+        writeFile "\{dir}/VECTORS.toml" (ledgerText (rowsOf row))
       match copied
         Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
         Ok _ => grade (checkLedger "\{dir}/VECTORS.toml" vectors))
@@ -108,8 +120,8 @@ withCopy mutate rowsOf grade = withScratchDir (dir =>
 untouched : String -> String -> <FileRead, FileWrite> Result String Unit
 untouched _ _ = Ok ()
 
-oneRow : String -> (String, Int) -> List (String, String, Int)
-oneRow path (digest, size) = [(path, digest, size)]
+oneRow : Row -> List Row
+oneRow row = [row]
 
 test "control: the unchanged copy with its real row is clean" = withCopy
   untouched
@@ -157,11 +169,8 @@ test "control (b): an extra file with no row" = withCopy
     ])
 
 -- | A second row, for a file the copy does not have.
-withGhostRow : String -> (String, Int) -> List (String, String, Int)
-withGhostRow path (digest, size) = [
-  (path, digest, size),
-  ("wycheproof/ghost.json", digest, size),
-]
+withGhostRow : Row -> List Row
+withGhostRow row = [row, { row | path = "wycheproof/ghost.json" }]
 
 test "control (c): a row with no file" = withCopy
   untouched

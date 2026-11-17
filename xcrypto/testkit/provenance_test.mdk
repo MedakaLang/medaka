@@ -8,12 +8,12 @@
    there are, so a control cannot pass by raising a different one. -}
 import fs.{mkdirAll}
 import path.{dirname}
-import string.{unlines}
+import string.{join, unlines}
 import test.{
   Expectation(..),
   expectAll,
   expectEqual,
-  expectErr,
+  expectErrContains,
   expectLineContainsAll,
   expectNoFindings,
 }
@@ -27,6 +27,8 @@ writeTree : String ->
   List (String, String) ->
   <FileRead, FileWrite> Result String Unit
 writeTree _ [] = Ok ()
+-- A `*_test` module cannot be imported, so each sibling keeps its own copy.
+-- lint-disable-next-line rule-duplicate-body
 writeTree dir ((rel, content) :: rest) =
   let path = "\{dir}/\{rel}"
   match mkdirAll (dirname path)
@@ -52,10 +54,20 @@ abdDigest = "a52d159f262b2c6ddb724a61840befc36eb30c88877a4030b65cbe86298449c9"
 
 row : String -> String -> Int -> String
 row path digest size =
-  "[[file]]\npath = \"\{path}\"\nsha256 = \"\{digest}\"\nbytes = \{intToString size}\n"
+  "[[file]]\npath = \"\{path}\"\nupstream = \"up/\{path}\"\nsha256 = \"\{digest}\"\nbytes = \{intToString size}\n"
+
+-- | The `[source]` table, without the key `lacking` when it names one.
+sourceTable : String -> String
+sourceTable lacking =
+  "[source]\n"
+    ++ join
+      ""
+      (map
+        (key => if key == lacking then "" else "\{key} = \"x\"\n")
+        ["repo", "commit", "licence"])
 
 ledgerOf : List String -> (String, String)
-ledgerOf rows = ("ledger.toml", unlines rows)
+ledgerOf rows = ("ledger.toml", unlines (sourceTable "" :: rows))
 
 findingsOf : Result String Report -> Result String (List String)
 findingsOf r = map (rep => rep.findings) r
@@ -134,20 +146,56 @@ test "a row with no file" =
 -- # Inputs that cannot be checked
 
 test "a missing ledger is an Err" =
-  withLedger [("vectors/a.txt", "abc")] expectErr
+  withLedger
+    [("vectors/a.txt", "abc")]
+    (expectErrContains "could not read the ledger")
 
 test "a ledger that does not parse is an Err" =
   withLedger
     [("ledger.toml", "[[file\npath = \n"), ("vectors/a.txt", "abc")]
-    expectErr
+    (expectErrContains "could not parse the ledger")
 
 test "a row without a sha256 is an Err" =
   withLedger
     [
-      ("ledger.toml", "[[file]]\npath = \"a.txt\"\nbytes = 3\n"),
+      ledgerOf ["[[file]]\npath = \"a.txt\"\nupstream = \"u\"\nbytes = 3\n"],
       ("vectors/a.txt", "abc"),
     ]
-    expectErr
+    (expectErrContains "needs path, upstream, sha256 and bytes")
+
+test "a row without an upstream is an Err naming the field" =
+  withLedger
+    [
+      ledgerOf [
+        "[[file]]\npath = \"a.txt\"\nsha256 = \"\{abcDigest}\"\nbytes = 3\n",
+      ],
+      ("vectors/a.txt", "abc"),
+    ]
+    (expectErrContains "upstream")
+
+-- | A ledger whose `[source]` table lacks `key`, over a file that matches.
+withoutSourceKey : String -> <Exec, IO, FileRead, FileWrite> Expectation
+withoutSourceKey key =
+  withLedger
+    [
+      (
+        "ledger.toml",
+        unlines [sourceTable key, row "a.txt" abcDigest 3],
+      ),
+      ("vectors/a.txt", "abc"),
+    ]
+    (expectErrContains "no `\{key}` under [source]")
+
+test "a ledger without [source] repo is an Err naming the key" =
+  withoutSourceKey "repo"
+
+test "a ledger without [source] commit is an Err naming the key" =
+  withoutSourceKey "commit"
+
+test "a ledger without [source] licence is an Err naming the key" =
+  withoutSourceKey "licence"
 
 test "a directory that does not exist is an Err" =
-  withLedger [ledgerOf [row "a.txt" abcDigest 3]] expectErr
+  withLedger
+    [ledgerOf [row "a.txt" abcDigest 3]]
+    (expectErrContains "could not walk")

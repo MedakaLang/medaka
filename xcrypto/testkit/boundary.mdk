@@ -848,8 +848,17 @@ checkTree root b = do
     flatMap (zs => flatMap (m => interfaceNames (snd m)) (snd zs)) pureLoaded
   scanZones b stdlib (b.pureIfaces ++ local) loaded
 
--- | `checkTree` over the repo root, `MEDAKA_ROOT` or the working directory.
+{- | `checkTree` over the repo root, `MEDAKA_ROOT` or the working directory.
+
+   `Err` when `<root>/<project>/medaka.toml` is absent: a wrong root would
+   otherwise read as a project whose pure directories are all absent. -}
 export
 checkBoundary : Boundary ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-checkBoundary b = checkTree (medakaRoot ()) b
+checkBoundary b =
+  let root = medakaRoot ()
+  let manifest = "\{root}/\{b.project}/medaka.toml"
+  if fileExists manifest then
+    checkTree root b
+  else
+    Err "the project \{b.project} has no manifest at \{manifest}"

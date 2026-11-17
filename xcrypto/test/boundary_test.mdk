@@ -1,10 +1,11 @@
 {- | The boundary checker over scratch trees, and over the real `xcrypto/`.
 
    Each control builds its modules in a scratch `xcrypto/` tree and runs
-   `checkTree` over it, so the real tree is never written. K1 to K11, K15
-   and K17 to K29 must yield a finding; K12 to K14, K16 and K31 to K33 must
-   not, and K30 holds one arm of each. K17 onward run `xcryptoBoundary`
-   itself. A control asserts the
+   `checkTree` over it, so the real tree is never written. K1 to K11, K15,
+   K17 to K29, K34 to K38 and the disallowed arm of K41 must yield a finding;
+   K12 to K14, K16, K31 to K33, K39 and the allowed arm of K41 must not, K30
+   holds one arm of each, and K40 must be an `Err`. K17 onward run
+   `xcryptoBoundary` itself, except K41. A control asserts the
    text of the finding it exists for, not only that there is one: a module
    that fails to typecheck is itself a finding, and would otherwise satisfy
    any control by accident. Every control also asserts how many modules were
@@ -19,6 +20,8 @@ import test.{
   Expectation(..),
   expectAll,
   expectEqual,
+  expectErrContains,
+  expectFalse,
   expectFindings,
   expectLineContainsAll,
   expectNoFindings,
@@ -40,6 +43,8 @@ writeTree : String ->
   List (String, String) ->
   <FileRead, FileWrite> Result String Unit
 writeTree _ [] = Ok ()
+-- A `*_test` module cannot be imported, so each sibling keeps its own copy.
+-- lint-disable-next-line rule-duplicate-body
 writeTree dir ((rel, content) :: rest) =
   let path = "\{dir}/\{rel}"
   match mkdirAll (dirname path)
@@ -100,6 +105,17 @@ clean n r = expectAll [
   expectNoFindings "the control raised a finding" (findingsOf r),
   expectEqual (Ok n) (scannedOf r),
 ]
+
+{- | The tree raised exactly one finding, holding every needle, over `n`
+   modules. -}
+oneFinding : Int -> List String -> Result String Report -> Expectation
+oneFinding n needles r = match findingsOf r
+  Err e => Fail "the check could not run: \{e}" "one finding" "an Err"
+  Ok found => expectAll [
+    expectEqual 1 (length found),
+    expectLineContainsAll needles (unlines found),
+    expectEqual (Ok n) (scannedOf r),
+  ]
 
 -- # K1 to K11: each must yield a finding
 
@@ -211,7 +227,7 @@ shellScratch = Boundary {
   pureLabels = [],
   shellDirs = [("shell", ["Stdout"])],
   pureIfaces = ["Eq"],
-  imports = xcryptoBoundary.imports,
+  imports = [("lib", ["vartime"])],
   fences = [("lib", "shell")],
 }
 
@@ -222,14 +238,14 @@ test "K11: lib imports vartime, and a pure module imports a shell directory" =
         "xcrypto/medaka.toml",
         "[package]\nname = \"xcrypto\"\nversion = \"0.1.0\"\n",
       ),
-      ("xcrypto/vartime/fast.mdk", "fast : Int -> Int\nfast x = x\n"),
+      ("xcrypto/vartime/fast.mdk", "export\nfast : Int -> Int\nfast x = x\n"),
       (
         "xcrypto/lib/uses_vartime.mdk",
         "import vartime.fast.{fast}\n\nslow : Int -> Int\nslow x = fast x\n",
       ),
       (
         "xcrypto/shell/out.mdk",
-        "emit : String -> <Stdout> Unit\nemit s = println s\n",
+        "export\nemit : String -> <Stdout> Unit\nemit s = println s\n",
       ),
       (
         "xcrypto/lib/uses_shell.mdk",
@@ -241,7 +257,7 @@ test "K11: lib imports vartime, and a pure module imports a shell directory" =
         3
         ["imports vartime.fast", "fenced off by vartime"]
         (checkTree dir scratch),
-      flagged
+      oneFinding
         3
         ["imports shell.out", "fenced off by shell"]
         (checkTree dir shellScratch),
@@ -662,6 +678,109 @@ twice x = helper (helper x)
     ]
     (dir => clean 2 (checkTree dir xcryptoBoundary))
 
+-- # K34 to K41: the real instance holds its fences, its vetted list and its pure directories
+
+-- | `lib/p.mdk` importing `m`, with a module at `file` under the project for
+-- it to resolve to.
+libImporting : String -> String -> List (String, String)
+libImporting m file = [
+  manifest,
+  (file, "export\nx : Int -> Int\nx n = n\n"),
+  (
+    "xcrypto/lib/p.mdk",
+    """import \{m}.{x}
+
+use : Int -> Int
+use n = x n
+""",
+  ),
+]
+
+test "K34: lib imports vartime" = withTree (libImporting
+  "vartime.x"
+  "xcrypto/vartime/x.mdk") (dir =>
+  flagged
+    2
+    ["p.mdk:1: imports vartime.x, which is fenced off by vartime"]
+    (checkTree dir xcryptoBoundary))
+
+test "K35: lib imports vartime under the project's own name" = withTree
+  (libImporting "xcrypto.vartime.x" "xcrypto/vartime/x.mdk")
+  (dir =>
+    flagged
+      2
+      [
+        "p.mdk:1: imports xcrypto.vartime.x, which is fenced off by xcrypto.vartime",
+      ]
+      (checkTree dir xcryptoBoundary))
+
+test "K36: lib imports the test kit" = withTree (libImporting
+  "testkit.x"
+  "xcrypto/testkit/x.mdk") (dir =>
+  flagged
+    1
+    ["p.mdk:1: imports testkit.x, which is fenced off by testkit"]
+    (checkTree dir xcryptoBoundary))
+
+test "K37: an impl of Arbitrary, whose method performs <Rand>, in lib" =
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        """data Foo = Foo
+
+impl Arbitrary Foo where
+  arbitrary _ = Foo
+""",
+      ),
+    ]
+    (dir =>
+      flagged
+        1
+        ["impl of Arbitrary, which is not a vetted interface"]
+        (checkTree dir xcryptoBoundary))
+
+test "K38: a host row under vartime" =
+  withTree
+    [("xcrypto/vartime/p.mdk", hostRow)]
+    (dir => flagged 1 ["names Clock in stamp"] (checkTree dir xcryptoBoundary))
+
+test "K39: a lib module and a vartime module that imports it" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/a.mdk", "export\nhelper : Int -> Int\nhelper x = x\n"),
+      (
+        "xcrypto/vartime/b.mdk",
+        """import lib.a.{helper}
+
+twice : Int -> Int
+twice x = helper (helper x)
+""",
+      ),
+    ]
+    (dir => clean 2 (checkTree dir xcryptoBoundary))
+
+test "K40: a project that has no manifest under the root is an Err naming it" =
+  expectErrContains
+    "no-such-project"
+    (checkBoundary { xcryptoBoundary | project = "no-such-project" })
+
+test "K41: a shell module's allowed label is read clean, and a disallowed one is not" = expectAll
+  [
+    withTree
+      [
+        (
+          "xcrypto/shell/out.mdk",
+          "emit : String -> <Stdout> Unit\nemit s = println s\n",
+        ),
+      ]
+      (dir => clean 1 (checkTree dir shellScratch)),
+    withTree
+      [("xcrypto/shell/clock.mdk", hostRow)]
+      (dir => flagged 1 ["names Clock in stamp"] (checkTree dir shellScratch)),
+  ]
+
 -- # The walk
 
 test "a pure directory that exists and holds no files is an Err, not a clean pass" = withScratchDir
@@ -678,18 +797,10 @@ test "a pure directory that exists and holds no files is an Err, not a clean pas
    appears, `scanned` rises and this arm must be rewritten to the count it
    then holds. -}
 test "real tree: xcrypto/lib and xcrypto/vartime are absent, scanned = 0, no findings" =
-  match checkBoundary xcryptoBoundary
-    Err e => Fail "the real-tree check could not run: \{e}" "a report" "an Err"
-    Ok r =>
-      if r.scanned == 0
-        && isEmpty r.findings
-        && not (fileExists (underRoot "xcrypto/lib"))
-        && not (fileExists (underRoot "xcrypto/vartime")) then
-        Pass
-          "scanned = 0, no findings, xcrypto/lib and xcrypto/vartime absent"
-          "scanned = 0, no findings, xcrypto/lib and xcrypto/vartime absent"
-      else
-        Fail
-          "expected an empty tree: scanned = \{intToString r.scanned}, findings \{debug r.findings}"
-          "scanned = 0, no findings, both directories absent"
-          "scanned = \{intToString r.scanned}"
+  let r = checkBoundary xcryptoBoundary
+  expectAll [
+    expectNoFindings "the real xcrypto tree" (findingsOf r),
+    expectEqual (Ok 0) (scannedOf r),
+    expectFalse (fileExists (underRoot "xcrypto/lib")),
+    expectFalse (fileExists (underRoot "xcrypto/vartime")),
+  ]
