@@ -37,6 +37,7 @@ import lib.rowtype.{RowType, rtDecode}
 import list.{reverse, take, drop, sortBy, nub, get}
 import string.{
   join,
+  split,
   fromChars,
   fromUtf8,
   replaceAll,
@@ -127,12 +128,11 @@ unqualified (ColumnName { qualifier = (Some _) }) = None
 
 -- | The reference a typed builder's dotted string denotes: `"t.c"` (exactly
 --   one `.`) is `qualifiedColumn "t" "c"`; any other string is one unqualified
---   column name, as a lookup treated it when the name was a string.
+--   column name.
 export
 columnNamed : String -> ColumnName
-columnNamed s = match countDots (stringToChars s) 0 (stringLength s) 0
-  1 => match splitOnDot s
-    (t, c) => qualifiedColumn t c
+columnNamed s = match split "." s
+  [t, c] => qualifiedColumn t c
   _ => bareColumn s
 
 -- | `ECol` over a typed builder's dotted string (`columnNamed`).
@@ -1164,29 +1164,6 @@ validColumnName : ColumnName -> Bool
 validColumnName (ColumnName { qualifier = None, column = c }) = isPlainName c
 validColumnName (ColumnName { qualifier = (Some t), column = c }) =
   isPlainName t && isPlainName c
-
-countDots : Array Char -> Int -> Int -> Int -> Int
-countDots chars i0 n acc0 = go i0 acc0
-  where
-    go i acc =
-      if i >= n then
-        acc
-      else
-        go (i + 1) (if charCode chars[i] == 46 then acc + 1 else acc)
-
--- Split on the first '.' (caller guarantees exactly one).  Returns (before, after).
-splitOnDot : String -> (String, String)
-splitOnDot s =
-  let chars = stringToChars s
-  let n = arrayLength chars
-  let di = dotIndex chars 0 n
-  (stringSlice 0 di s, stringSlice (di + 1) n s)
-
-dotIndex : Array Char -> Int -> Int -> Int
-dotIndex chars i0 n = go i0
-  where
-    go i =
-      if i >= n then n else if charCode chars[i] == 46 then i else go (i + 1)
 
 -- ---------------------------------------------------------------------------
 -- compilePred : SqlExpr -> (List Cell -> Bool)

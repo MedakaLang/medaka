@@ -70,8 +70,8 @@ import parsec.lib.parser.{
 import lib.sqltoken.{
   keyword,
   NamePosition(..),
-  nameStart,
   nameChar,
+  word,
   quotedTail,
   bracketTail,
   quoteName,
@@ -512,10 +512,7 @@ tokenBodyP = choice [
 ]
 
 wordP : Parser Tok
-wordP = defer
-  c <- satisfy nameStart
-  cs <- many (satisfy nameChar)
-  deferPure (plainTok TWord (fromChars (c :: cs)))
+wordP = deferMap (plainTok TWord) word
 
 -- One numeric literal, cut where `sqlite3`'s tokenizer cuts it (measured on
 -- 3.46.1): `0x` and hexadecimal digits, or decimal digits with an optional `.`
