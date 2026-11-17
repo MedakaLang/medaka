@@ -39,9 +39,9 @@ MEDAKA_ROOT="$PWD" ./medaka test xcrypto/test/boundary_test.mdk
 ```
 
 The same form runs each test file in the ledger below. The boundary tests spawn
-`medaka check` and `medaka snapshot`, so they need the built `./medaka`. The 70
-tests of `xcrypto/test/boundary_test.mdk` take 50 to 65 seconds (three runs on
-one box took 51, 60 and 63); each of the other five files takes one to four
+`medaka check` and `medaka snapshot`, so they need the built `./medaka`. The 76
+tests of `xcrypto/test/boundary_test.mdk` take 40 to 65 seconds (three runs on
+one box took 64, 42 and 47); each of the other five files takes one to four
 seconds.
 
 ## What the checker is
@@ -62,9 +62,11 @@ for source of its own:
 - the files the loader opened for the module, as `medaka check --json` lists
   them.
 
-Two rules read more than one module. The spelling rule compares each import a
-pure module writes with the stdlib's module paths, and the shadow rule compares
-every `.mdk` path of the project, `test/` and `testkit/` included, with them.
+Three rules read more than one module. The spelling rule compares each import a
+pure module writes with the stdlib's module paths. The root rule compares the
+file each allowed-directory import names under the project root with the files
+the loader opened. The shadow rule compares every `.mdk` path of the project,
+`test/` and `testkit/` included, with the stdlib's module paths.
 
 The rules are numbered as in the module doc of `boundary.mdk`, which has no R4:
 
@@ -76,11 +78,15 @@ The rules are numbered as in the module doc of `boundary.mdk`, which has no R4:
 - **R3.** No `test` or `prop` declaration outside a `*_test.mdk` sibling.
 - **R5.** Every file the loader opened is in the stdlib, in the module's own
   directory or in one its `imports` row names, and in no directory its fences
-  name. The loader resolves an import against the entry's directory, then the
-  project root, then the stdlib, so this holds for the module as its own entry
-  only if two more things hold. Every import a pure module writes names a stdlib
-  module or is spelled `dir.module`, with `dir` a directory its `imports` row
-  allows. And no `.mdk` file of the project has the path of a stdlib module.
+  name. The loader resolves a module's imports against its owning root first,
+  then the roots it inherits (the entry's directory, the project root, the
+  stdlib), so the checker's view of a module alone and a consumer's view of the
+  same module differ. This holds for every importer only if three more things
+  hold. Every import a pure module writes names a stdlib module or is spelled
+  `dir.module`, with `dir` a directory its `imports` row allows. The file
+  `<project>/dir/module.mdk` exists, and is the file the checker's loader
+  opened for that import. And no `.mdk` file of the project has the path of a
+  stdlib module.
 - **R6.** A module that fails `medaka check` is a finding.
 - **R7.** Every top-level binding's checked type names only allowed labels. This
   is the one rule that sees an inferred row.
@@ -93,7 +99,7 @@ One row per claim that holds now. The test file is where it is checked. The
 control is a change, made to a copy of the code or to the data, that turns the
 test red; each was run red and reverted when this ledger was written. A claim
 with no row below is not made. `K<n>` is the title prefix of a test in
-`xcrypto/test/boundary_test.mdk`, which holds 70 tests: K1 to K65, two pins, a
+`xcrypto/test/boundary_test.mdk`, which holds 76 tests: K1 to K71, two pins, a
 pin-reader test, a walk test and the real-tree test.
 
 | Claim | Test file | Control that reds |
@@ -108,6 +114,8 @@ pin-reader test, a walk test and the real-tree test.
 | R5, the closed import world: a pure module loads only stdlib files, its own directory and its `imports` directories. The file loaded is judged: a project module named like a stdlib module, a blank or a comment inside a dotted path and a dependency named like a stdlib directory are each found. K23 to K28, K44, K45, K46. | `xcrypto/test/boundary_test.mdk`, `xcrypto/testkit/boundary_test.mdk` | no file counts as outside: K23 to K28, K44, K45, K46 and K62 go red, and two tests of the sibling. |
 | R5, the spelling: every import a pure module writes names a stdlib module or is spelled `dir.module` with `dir` a directory its `imports` row allows. A bare sibling (`import helper`) is a finding, with a decoy of that name at the project root or in `test/`, because an entry in another directory loads the decoy. K57 holds the finding arms. K59 holds that `lib.helper` is clean with decoys at the root, in `test/` and in `test/lib/`. K11 and K51 hold that a directory the zone does not allow is a finding. Three tests of the sibling hold the arms over synthetic parses. | `xcrypto/test/boundary_test.mdk`, `xcrypto/testkit/boundary_test.mdk` | every spelling accepted: K11, K51, K57 and one test of the sibling go red. Any `dir.module` accepted: K11, K51 and the same sibling test go red. An allowed `dir.module` not accepted: K59 goes red. |
 | R5, the shadow: a `.mdk` file of the project, `test/` and `testkit/` included, whose path ends with the path of a stdlib module, at a segment boundary, is a finding, because an importer in its directory loads it in place of the stdlib module. K58, and one test of the sibling. | `xcrypto/test/boundary_test.mdk`, `xcrypto/testkit/boundary_test.mdk` | the shadow findings dropped from the report: K58 goes red. No file matches: K58 and the sibling test go red. A match at any string suffix, not a segment boundary: the sibling test goes red. |
+| R5, the project-root file: an import spelled from an allowed directory is a finding unless the file at that path under the project root exists and is a file the loader opened for the module. That makes the spelling name one file for every importer: it is a finding when an entry-directory file captures it (`lib/lib/x.mdk` for `lib.x`, `lib/sub/lib/y.mdk` one level down, `vartime/lib/x.mdk` for a `vartime` module that reaches `lib/p`), and when the root file exists but a second file at the entry-directory path was read instead. K66, K67, K68 and K70, and two tests of the sibling. K59 and K69 hold that `lib.helper` and `lib.sub.y` are clean with decoys elsewhere. | `xcrypto/test/boundary_test.mdk`, `xcrypto/testkit/boundary_test.mdk` | the rule's findings dropped from the report: K66, K67, K68 and K70 go red. The rule returning no finding: those four and two tests of the sibling go red. |
+| A root given relative to the working directory, such as the default `MEDAKA_ROOT=.`, is read as its absolute path. K71 builds its tree under the working directory and passes the path relative to it. | `xcrypto/test/boundary_test.mdk` | `checkTreeWith` not canonicalising its root: K71 goes red. |
 | R5, the fences: a pure module loads nothing under a directory its fence names. K11, K21, K34, K36, K49, K51. | `xcrypto/test/boundary_test.mdk`, `xcrypto/testkit/boundary_test.mdk` | the fences never match: K11, K21, K34, K36, K49 and K51 go red, and two tests of the sibling. |
 | R6: a module that fails `medaka check` is a finding. K9, K35 (a pure module importing a path that does not resolve inside the project). | `xcrypto/test/boundary_test.mdk` | a failing `check` gives no finding: K9 and K35 go red. |
 | R7: the checked type of a top-level binding names no host label, for a written row, an inferred row, a private binding, an alias that holds a row, a parameter, the `IO` label, a module one directory down and a module under `vartime/`. K1 to K4, K6, K7, K10, K22, K38. | `xcrypto/test/boundary_test.mdk`, `xcrypto/testkit/boundary_test.mdk` | `bindingFindings` returns `[]`: K1 to K4, K6, K7, K10, K13, K22, K30, K38, K41 and K48 go red, and one test of the sibling. |
@@ -115,14 +123,14 @@ pin-reader test, a walk test and the real-tree test.
 | R1: a row nested in another row's result type, in a data field, is read. K60. | `xcrypto/test/boundary_test.mdk` | the descent into a node's children stops at a matched node: K60 goes red. |
 | R2 and R3: an impl and a prop under an attribute are read. K61. | `xcrypto/test/boundary_test.mdk` | only top-level impls read: K61 goes red. Only top-level props read: K61 goes red. |
 | R5: a pure module that loads a file outside its allowed directories is a finding when the project tree sits inside `MEDAKA_ROOT`, where a stdlib prefix of `MEDAKA_ROOT` would cover the file. K62. | `xcrypto/test/boundary_test.mdk` | the stdlib prefix widened to `MEDAKA_ROOT`: K62 goes red. |
-| The scratch directory a module's parse is rendered into is removed once the parse is read. K64. | `xcrypto/test/boundary_test.mdk` | the directory kept: K64 goes red. |
+| The scratch directory a module's parse is rendered into is removed once the parse is read, and when the snapshot rendered nothing (a compiler that does not exist, which exits 127). K64. | `xcrypto/test/boundary_test.mdk` | the directory kept: K64 goes red. |
 | A directory the boundary names whose canonical path is empty or relative is a finding, because such a prefix would admit or fence nothing, or everything. One test of the sibling, over `importFindings` and `fenceFindings`. | `xcrypto/testkit/boundary_test.mdk` | the finding dropped: that test goes red. An empty prefix matching every file: that test goes red. |
 | `xcryptoBoundary` fences `lib/` from `vartime/` and `testkit/`, and `vartime/` from `testkit/`. | `xcrypto/test/boundary_test.mdk` | `fences` emptied: K21, K34, K36 and K51 go red. |
 | `xcryptoBoundary` lets `vartime/` load `lib/`. K39, K51, K52. | `xcrypto/test/boundary_test.mdk` | `lib` dropped from `vartime`'s `imports` row: K39, K51 and K52 go red. |
 | `xcryptoBoundary` leaves `Arbitrary` off its vetted list, because its `arbitrary` is `Unit -> <Rand> a`. K37. | `xcrypto/test/boundary_test.mdk` | `"Arbitrary"` added to `pureIfaces`: K37 and pin 1 go red. |
 | Pin 1: only `stdlib/core.mdk` declares an interface, its interfaces are exactly `pureIfaces` plus `Arbitrary`, and only `Arbitrary`'s declaration names a host label, which is `Rand`. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | `"Generic"` dropped from `pureIfaces`: pin 1 goes red. A stdlib module added that declares an interface: pin 1 goes red. `display : a -> <Stdout> String` in a copy of `core.mdk`: pin 1 goes red. |
 | Pin 2: no stdlib `data`, `newtype` or `type` declaration writes a host label in a row, and exactly five of them write a row at all. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | a stdlib module added that holds `type Probe = Unit -> <Clock> Int`: pin 2 goes red. `@deprecated "x"` over `export type Hidden = Unit -> <Clock> Float` added to a copy of a stdlib module: pin 2 goes red. |
-| The pins' own readers see an interface and a type declaration under an attribute. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. |
+| The pins' own readers see an interface and a type declaration under an attribute, and under two stacked attributes. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. The reader stripping one level only: "pin readers" goes red. |
 | `checkBoundary` is an `Err` when the project has no `medaka.toml` under the root, so a wrong root cannot read as absent pure directories. K40. | `xcrypto/test/boundary_test.mdk` | the manifest test replaced by a test that the project directory exists: K40 goes red. |
 | The real tree has no pure code yet: `xcrypto/lib` and `xcrypto/vartime` are absent, `scanned = 0`, no findings. This arm states a fact about the present and must be rewritten when `lib/` appears. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree" | a module added under `xcrypto/lib/`: the real-tree arm goes red. |
 | Every vendored file is the file its ledger row names: same SHA-256 and byte count, no file without a row, no row without a file. The ledger pins the upstream commit and each row's upstream path. 21 files: 20 suites and the `LICENSE`. | `xcrypto/test/vector_provenance_test.mdk`, `xcrypto/testkit/provenance_test.mdk` | one byte of `hkdf_sha256_test.json` changed, a file `extra_test.json` added, `x25519_test.json` removed: each reds "every vendored file is its ledger row". The ledger's `commit` changed: "the ledger pins the upstream commit and each row's upstream path" goes red. |
@@ -162,12 +170,29 @@ pin-reader test, a walk test and the real-tree test.
   process, `args`, which reads the argv, and `buildCommit`, `buildDate` and
   `buildFingerprint`, which read the running binary's stamp. The checker does
   not judge by name, so it does not see them.
-- **A dependent project's own file.** A module's imports resolve against the
-  directories of the entry, so a project that depends on `xcrypto` and has a
+- **A dependent project's own file, or a dependency's name.** The loader
+  resolves a module's imports against a dependency named like the import's first
+  segment, then the module's owning root, then the entry's directory, the
+  project root and the stdlib. So a project that depends on `xcrypto` and has a
   file named like a module a pure module imports loads that file in its place
-  when it is the entry. `xcrypto` walks only its own tree and cannot see that
-  file. The cause is the loader, not the checker: it resolves a dependency's
-  imports against the consumer's directories.
+  when it is the entry. A dependency of that project named like an allowed
+  directory (`lib`) or like a stdlib directory (`crypto`) replaces such an import
+  too: in a probe, `medaka run` of a dependent whose manifest names
+  `lib = "../evil"` exited 7, and `check --json` of one that names
+  `crypto = "../evil"` listed the dependency's `sha256.mdk` in place of the
+  stdlib's. `xcrypto` walks only its own tree and cannot see either. The cause
+  is the loader, not the checker.
+- **A case-insensitive filesystem.** The shadow rule compares paths
+  case-sensitively. On a case-insensitive filesystem, such as the macOS default,
+  a project file whose name differs from a stdlib module's only in case, such as
+  `List` for `list`, may satisfy the loader's lookup of the module and capture
+  `import list`. Not tested: this rests on reading the loader, the box
+  is Linux, and required CI is Linux-only.
+- **A snapshot that cannot be started.** `parseInto` removes its scratch
+  directory in that case too, but no test reaches it. The runtime reports a
+  program that is missing or fails as an exit code, and an `Err` only when a
+  fork or a temp file fails, which a test cannot force. K64 holds the removal
+  after a parse and after a snapshot that exits 127.
 - **A test helper named like a stdlib module.** The shadow rule reads every
   `.mdk` file of the project, `test/` and `testkit/` included, so a phase 1 test
   helper in a file named like a stdlib module, such as `hex.mdk`, is a finding.

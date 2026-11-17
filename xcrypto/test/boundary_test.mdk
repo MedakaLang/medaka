@@ -2,9 +2,10 @@
 
    Each control builds its modules in a scratch `xcrypto/` tree and runs
    `checkTree` over it, so the real tree is never written. K1 to K11, K15,
-   K17 to K29, K34 to K38, K42 to K51, K53 to K54, K57, K58, K60 to K63 and K65,
-   and the disallowed arm of K41, must yield a finding; K12 to K14, K16, K31
-   to K33, K39, K52 and K59, and the allowed arm of K41, must not; K30 holds
+   K17 to K29, K34 to K38, K42 to K51, K53 to K54, K57, K58, K60 to K63, K65
+   to K68 and K70, and the disallowed arm of K41, must yield a finding; K12 to
+   K14, K16, K31 to K33, K39, K52, K59, K69 and K71, and the allowed arm of K41,
+   must not; K30 holds
    one arm of each, and K40 must be an `Err`. K17 onward run
    `xcryptoBoundary` itself, except K41, K49 and K50. K62 builds its tree
    inside `MEDAKA_ROOT`, where the real `xcrypto/` lives; every other
@@ -16,12 +17,17 @@
 
    K55 and K56 hold the two compiler outputs the checker reads, so neither
    can go empty unseen, K64 that the parse's scratch directory is removed,
-   and K65 that a files list without the module itself is a finding. The two pins hold what the checker assumes of the stdlib.
+   and K65 that a files list without the module itself is a finding. K66 to
+   K70 hold that an import spelled from an allowed directory is the file at
+   that path under the project root for every importer, and K71 that a
+   relative root reads as its absolute one. The two pins hold what the
+   checker assumes of the stdlib.
 
    Runs natively: the controls spawn `medaka`, and the interpreter binds no
    subprocess extern. -}
 import fs.{fixtureFiles, mkdirAll}
 import list.{sort}
+import path.{isAbsolute, stripPrefix}
 import string.{endsWith, unlines}
 import test.{
   Expectation(..),
@@ -30,6 +36,7 @@ import test.{
   expectErrContains,
   expectFalse,
   expectNoFindings,
+  expectTrue,
 }
 import test_process.{
   boundedVerb,
@@ -1496,19 +1503,27 @@ test "K63: a check --json that prints no files list is a finding" =
           (checkTreeWith "\{dir}/bin/medaka" dir xcryptoBoundary)
       _ => Fail "could not make the stub executable" "chmod exit 0" "other")
 
-test "K64: the parse's scratch directory is removed" =
+test "K64: the parse's scratch directory is removed, whether or not the snapshot ran" =
   withTree
     [("xcrypto/lib/p.mdk", viewedModule)]
     (dir =>
       let out = "\{dir}/snapshot"
+      let src = "\{dir}/xcrypto/lib/p.mdk"
       match mkdirAll out
         Err e => Fail "could not make \{out}: \{e}" "a directory" "none"
         Ok _ =>
-          let parsed = parseInto (medakaBin ()) out "\{dir}/xcrypto/lib/p.mdk"
-          expectAll [
-            expectEqual (Ok True) (map isOk parsed),
-            expectFalse (fileExists out),
-          ])
+          let parsed = parseInto (medakaBin ()) out src
+          let removed = not (fileExists out)
+          match mkdirAll out
+            Err e => Fail "could not make \{out}: \{e}" "a directory" "none"
+            Ok _ =>
+              let missing = parseInto "\{dir}/no-such-medaka" out src
+              expectAll [
+                expectEqual (Ok True) (map isOk parsed),
+                expectTrue removed,
+                expectEqual (Ok False) (map isOk missing),
+                expectFalse (fileExists out),
+              ])
 
 test "K65: a check --json that lists other files but not the module is a finding" =
   withTree
@@ -1527,6 +1542,145 @@ test "K65: a check --json that lists other files but not the module is a finding
           ["p.mdk: the loaded files do not list the module itself"]
           (checkTreeWith "\{dir}/bin/medaka" dir xcryptoBoundary)
       _ => Fail "could not make the stub executable" "chmod exit 0" "other")
+
+-- # K66 to K71: an import spelled from an allowed directory is one file for every importer
+
+-- | An exported module of one binding, `h`, that reads the clock, unsigned so
+-- that it checks.
+decoyH : String
+decoyH =
+  """import time.{now}
+
+export
+h x = x + 1000 + floatToInt (now ()) * 0
+"""
+
+-- | An exported module of one signed binding, `h`.
+goodH : String
+goodH = """export
+h : Int -> Int
+h x = x
+"""
+
+-- | A consumer of `lib.p` that prints `f 1`.
+useP : String -> String
+useP spelling = """import \{spelling}.{f}
+
+main = println (intToString (f 1))
+"""
+
+-- | `p`'s source, which imports `h` from `spelling`, with `f` unsigned so that
+-- the decoy's row would flow into a consumer.
+importsH : String -> String
+importsH spelling = """import \{spelling}.{h}
+
+export
+f x = h x
+"""
+
+test "K66: lib/p imports lib.x, found at lib/lib/x.mdk beside a decoy in test/lib/" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/p.mdk", importsH "lib.x"),
+      ("xcrypto/lib/lib/x.mdk", goodH),
+      ("xcrypto/test/lib/x.mdk", decoyH),
+      ("xcrypto/test/main.mdk", useP "lib.p"),
+    ]
+    (dir =>
+      oneFinding
+        2
+        [
+          "lib/p.mdk: imports lib.x",
+          "xcrypto/lib/x.mdk does not exist",
+        ]
+        (checkTree dir xcryptoBoundary))
+
+test "K67: lib/sub/p imports lib.y, found at lib/sub/lib/y.mdk beside a decoy in tools/lib/" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/sub/p.mdk", importsH "lib.y"),
+      ("xcrypto/lib/sub/lib/y.mdk", goodH),
+      ("xcrypto/tools/lib/y.mdk", decoyH),
+      ("xcrypto/tools/main.mdk", useP "lib.sub.p"),
+    ]
+    (dir =>
+      oneFinding
+        2
+        [
+          "lib/sub/p.mdk: imports lib.y",
+          "xcrypto/lib/y.mdk does not exist",
+        ]
+        (checkTree dir xcryptoBoundary))
+
+test "K68: a vartime module reaches lib/p, which imports lib.x from lib/lib/ and from vartime/lib/" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/p.mdk", importsH "lib.x"),
+      ("xcrypto/lib/lib/x.mdk", goodH),
+      ("xcrypto/vartime/lib/x.mdk", goodH),
+      (
+        "xcrypto/vartime/v.mdk",
+        """import lib.p.{f}
+
+export
+v : Int -> Int
+v x = f x
+""",
+      ),
+    ]
+    (dir =>
+      oneFinding
+        4
+        [
+          "lib/p.mdk: imports lib.x",
+          "xcrypto/lib/x.mdk does not exist",
+        ]
+        (checkTree dir xcryptoBoundary))
+
+test "K69: lib/p imports lib.sub.y, which is at lib/sub/y.mdk, with decoys in test/" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/p.mdk", importsH "lib.sub.y"),
+      ("xcrypto/lib/sub/y.mdk", goodH),
+      ("xcrypto/test/lib/sub/y.mdk", decoyH),
+      ("xcrypto/test/sub/y.mdk", decoyH),
+      ("xcrypto/test/main.mdk", useP "lib.p"),
+    ]
+    (dir => clean 2 (checkTree dir xcryptoBoundary))
+
+test "K70: lib/sub/p imports lib.sub.q, with lib/sub/q.mdk and a second q.mdk at lib/sub/lib/sub/" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/sub/p.mdk", importsH "lib.sub.q"),
+      ("xcrypto/lib/sub/q.mdk", goodH),
+      ("xcrypto/lib/sub/lib/sub/q.mdk", goodH),
+    ]
+    (dir =>
+      oneFinding
+        3
+        [
+          "lib/sub/p.mdk: imports lib.sub.q",
+          "the loader did not read",
+          "xcrypto/lib/sub/q.mdk",
+        ]
+        (checkTree dir xcryptoBoundary))
+
+test "K71: a root given relative to the working directory reads as its absolute path" =
+  let cwd = canonicalizePath "."
+  withTreeIn
+    cwd
+    [manifest, ("xcrypto/lib/p.mdk", viewedModule)]
+    (dir =>
+      let rel = optionOr dir (stripPrefix cwd dir)
+      if isAbsolute rel then
+        Fail "the scratch directory is not under \{cwd}" "a relative path" rel
+      else
+        clean 1 (checkTree rel xcryptoBoundary))
 
 -- # The walk
 
@@ -1585,20 +1739,21 @@ isInterfaceDecl d = declTagged ["DInterface"] d
 isTypeDecl : Sexp -> Bool
 isTypeDecl d = declTagged ["DData", "DNewtype", "DTypeAlias"] d
 
--- | An attributed alias, an attributed interface and a plain signature, as
--- the compiler's parse writes them.
+-- | An attributed alias, an attributed interface, an alias under two stacked
+-- attributes and a plain signature, as the compiler's parse writes them.
 attributedParse : String
 attributedParse =
   """(DAttrib ((AttrDeprecated "x")) (DTypeAlias true "Hidden" () (TyEffect ("Clock") None (TyCon "Float"))))
 (DAttrib ((AttrDeprecated "x")) (DInterface true false "Probe" ("a") () ()))
+(DAttrib ((AttrDeprecated "y")) (DAttrib (AttrInline) (DTypeAlias true "Stacked" () (TyCon "Int"))))
 (DTypeSig false "f" (TyCon "Int"))"""
 
-test "pin readers: an interface and a type declaration under an attribute are read" =
+test "pin readers: an interface and a type declaration under one or stacked attributes are read" =
   match readSexps attributedParse
     Err e => Fail "the synthetic parse did not read: \{e}" "a parse" "an Err"
     Ok decls => expectAll [
-      expectEqual [True, False, False] (map isTypeDecl decls),
-      expectEqual [False, True, False] (map isInterfaceDecl decls),
+      expectEqual [True, False, True, False] (map isTypeDecl decls),
+      expectEqual [False, True, False, False] (map isInterfaceDecl decls),
     ]
 
 {- | An impl in a pure directory is vetted by its interface's bare name, so

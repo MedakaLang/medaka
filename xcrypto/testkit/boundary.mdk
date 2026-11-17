@@ -25,12 +25,17 @@
      in the module's own directory or in one its `imports` row names, and in
      no directory its fences name. So every alias and interface a pure module
      names is declared in the stdlib or in a module these rules read.
-   - R5 holds only for the module as its own entry: the loader resolves an
-     import against the entry's directory first, then the project root,
-     then the stdlib. So every import a pure module writes names a stdlib
-     module or is spelled from the project root under an allowed directory
-     (`spellingFindings`), and no project file has a stdlib module's path
-     (`shadowFindings`). A dependent project's own files are not seen.
+   - R5 holds only for the module as its own entry. The loader resolves an
+     import against a dependency's name first, then the importing module's
+     owning root, then the entry's directory, the project root and the
+     stdlib. The owning root is the entry's directory when the checker views
+     a module alone, and the project root for an importer elsewhere in the
+     project. So every import a pure module writes names a stdlib module or
+     is spelled from the project root under an allowed directory
+     (`spellingFindings`), its file under the project root exists and is the
+     one the checker loaded (`rootFindings`), and no project file has a
+     stdlib module's path (`shadowFindings`). A dependent project's own files
+     and dependency names are not seen.
    - R6: a module that fails `medaka check` is a finding, never a skip.
    - R7 (`bindingFindings`): every top-level binding's checked type, read
      from `medaka check`, names only allowed labels. This is the only rule
@@ -421,15 +426,67 @@ spellingFinding : List String ->
 spellingFinding stdlib allowed path items = match importedModule items
   None => ["\{path}: an import whose module the reader cannot name"]
   Some segs =>
-    let fromAllowed = match segs
-      dir :: _ :: _ => elem dir allowed
-      _ => False
-    if elem (join "/" segs) stdlib || fromAllowed then
+    if elem (join "/" segs) stdlib || spelledFrom allowed segs then
       []
     else
       [
         "\{path}: imports \{join "." segs}, which is neither a stdlib module nor spelled from one of [\{join ", " allowed}]",
       ]
+
+{- | One finding per import in `decls`, the parse of the pure module at
+   `path`, spelled from an allowed directory whose project-root file is not
+   the file the loader read for `path`.
+
+   A module's own imports resolve against its owning root first, which is
+   the entry's directory when the checker views it alone, and an importer
+   elsewhere in the project resolves against the project root first. So
+   `dir.m` is one file for every importer only when `<projectDir>/dir/m.mdk`
+   exists and is among `files`, the canonical files the loader opened for
+   `path`. -}
+export
+rootFindings : List String ->
+  String ->
+  List ProjectFile ->
+  String ->
+  List String ->
+  List Sexp ->
+  List String
+rootFindings allowed projectDir projectFiles path files decls =
+  flatMap
+    (items => match importedModule items
+      Some segs =>
+        if spelledFrom allowed segs then
+          atProjectRoot projectDir projectFiles path files segs
+        else
+          []
+      None => [])
+    (nodesTagged "DUse" decls)
+
+-- | Whether `segs` is a module path of a directory and a module in it, the
+-- directory one of `allowed`.
+spelledFrom : List String -> List String -> Bool
+spelledFrom allowed (dir :: _ :: _) = elem dir allowed
+spelledFrom _ _ = False
+
+atProjectRoot : String ->
+  List ProjectFile ->
+  String ->
+  List String ->
+  List String ->
+  List String
+atProjectRoot projectDir projectFiles path files segs =
+  let rel = "\{join "/" segs}.mdk"
+  match find (f => f.relative == rel) projectFiles
+    None => [
+      "\{path}: imports \{join "." segs}, but \{projectDir}/\{rel} does not exist, so an importer elsewhere in the project resolves it to another file",
+    ]
+    Some f =>
+      if elem f.resolved files then
+        []
+      else
+        [
+          "\{path}: imports \{join "." segs}, but the loader did not read \{f.resolved} for it, which an importer elsewhere in the project reads",
+        ]
 
 {- | One finding per file of `files`, the `.mdk` files of the project at
    `projectDir` relative to it, whose path ends with the path of one of
@@ -447,6 +504,13 @@ shadowFindings stdlib projectDir files =
     files
 
 -- # Loaded files
+
+-- | A `.mdk` file of the project: its path relative to the project, and its
+-- canonical absolute path.
+public export data ProjectFile = ProjectFile {
+  relative : String,
+  resolved : String,
+}
 
 -- | A directory the boundary names, and its canonical absolute path.
 public export data Dir = Dir { name : String, canonical : String }
@@ -598,12 +662,14 @@ addReports a b = Report {
 }
 
 {- | What every module rule reads besides the module: the boundary, the
-   canonical stdlib, its module paths and the named directories, and the
-   interfaces an impl may be for. -}
+   canonical stdlib, its module paths, the project's directory and files and
+   the named directories, and the interfaces an impl may be for. -}
 data Context = Context {
   boundary : Boundary,
   stdlib : String,
   modules : List String,
+  projectDir : String,
+  projectFiles : List ProjectFile,
   dirs : List Dir,
   vetted : List String,
 }
@@ -637,6 +703,19 @@ scanModule ctx z v =
             ++ spellingFindings ctx.modules (nub z.allowed) v.modulePath decls
         else
           [])
+  let rooted = match (v.decls, v.files)
+    (Ok decls, Ok files) =>
+      if z.isPure then
+        rootFindings
+          (nub z.allowed)
+          ctx.projectDir
+          ctx.projectFiles
+          v.modulePath
+          files
+          decls
+      else
+        []
+    _ => []
   let loaded = match v.files
     Err e => [unavailable v.modulePath "loaded files" e]
     Ok files =>
@@ -653,7 +732,7 @@ scanModule ctx z v =
         fenceFindings fenced v.modulePath files
   Report {
     scanned = 1,
-    findings = checkFindings z.labels v ++ parsed ++ loaded,
+    findings = checkFindings z.labels v ++ parsed ++ rooted ++ loaded,
   }
 
 -- | The own-file finding for one module, when its loaded files could be read.
@@ -709,21 +788,28 @@ checkTreeWith : String ->
   String ->
   Boundary ->
   <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Report
-checkTreeWith bin root b = do
+checkTreeWith bin given b = do
+  let root = canonicalizePath given
   viewed <- traverse (viewZone bin root b) (zonesOf b)
   let stdlib = canonicalizePath (underRoot "stdlib")
   modules <- stdlibModules stdlib
   let projectDir = "\{root}/\{b.project}"
-  projectFiles <- modulesIn projectDir
+  paths <- modulesIn projectDir
+  let projectFiles =
+    map
+      (f => ProjectFile {
+        relative = optionOr f (stripPrefix projectDir f),
+        resolved = canonicalizePath f,
+      })
+      paths
   let shadowed =
-    shadowFindings
-      modules
-      projectDir
-      (map (f => optionOr f (stripPrefix projectDir f)) projectFiles)
+    shadowFindings modules projectDir (map (f => f.relative) projectFiles)
   let ctx = Context {
     boundary = b,
     stdlib = stdlib,
     modules = modules,
+    projectDir = projectDir,
+    projectFiles = projectFiles,
     dirs =
       map
         (n => Dir {

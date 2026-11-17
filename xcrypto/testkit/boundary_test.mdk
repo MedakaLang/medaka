@@ -7,6 +7,7 @@
 import test.{Expectation(..), expectAll, expectEqual}
 import testkit.boundary.{
   Dir(..),
+  ProjectFile(..),
   Reach(..),
   bindingFindings,
   declFindings,
@@ -15,6 +16,7 @@ import testkit.boundary.{
   importFindings,
   interfaceNames,
   ownFileFindings,
+  rootFindings,
   rowLabels,
   shadowFindings,
   spellingFindings,
@@ -245,6 +247,58 @@ test "spellingFindings: a bare sibling, a directory not allowed, and a bare dire
 test "spellingFindings: an import of a shape the compiler does not write is a finding" = spelled
   """(DUse false (UseOther ("lib" "helper")))"""
   ["m.mdk: an import whose module the reader cannot name"]
+
+-- | `rootFindings` over the parse `text`, with `lib` the one allowed directory,
+-- the project at `/p/x`, and the files `lib/helper.mdk` and `lib/sub/y.mdk`
+-- in it. The loader opened `files`.
+rooted : String -> List String -> List String -> Expectation
+rooted text files want = withDecls text (decls =>
+  expectEqual
+    want
+    (rootFindings
+      ["lib"]
+      "/p/x"
+      [
+        ProjectFile {
+          relative = "lib/helper.mdk",
+          resolved = "/p/x/lib/helper.mdk",
+        },
+        ProjectFile {
+          relative = "lib/sub/y.mdk",
+          resolved = "/p/x/lib/sub/y.mdk",
+        },
+      ]
+      "m.mdk"
+      files
+      decls))
+
+test "rootFindings: an import whose project-root file the loader read is clean" =
+  rooted
+    """(DUse false (UseGroup ("lib" "helper") ((mem "h" false))))
+(DUse false (UseWild ("lib" "sub" "y")))
+(DUse false (UseName ("lib" "helper" "h")))
+(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseGroup ("helper") ((mem "h" false))))"""
+    ["/p/x/lib/helper.mdk", "/p/x/lib/sub/y.mdk", "/r/stdlib/list.mdk"]
+    []
+
+test "rootFindings: an import whose file is absent at the project root is a finding, whatever the loader read" =
+  rooted
+    """(DUse false (UseGroup ("lib" "x") ((mem "h" false))))
+(DAttrib ((AttrDeprecated "x")) (DUse false (UseAlias ("lib" "sub" "z") "Z")))"""
+    ["/p/x/lib/lib/x.mdk", "/p/x/lib/sub/lib/z.mdk"]
+    [
+      "m.mdk: imports lib.x, but /p/x/lib/x.mdk does not exist, so an importer elsewhere in the project resolves it to another file",
+      "m.mdk: imports lib.sub.z, but /p/x/lib/sub/z.mdk does not exist, so an importer elsewhere in the project resolves it to another file",
+    ]
+
+test "rootFindings: an import whose project-root file exists but was not the one read is a finding" =
+  rooted
+    """(DUse false (UseGroup ("lib" "helper") ((mem "h" false))))"""
+    ["/p/x/lib/lib/helper.mdk"]
+    [
+      "m.mdk: imports lib.helper, but the loader did not read /p/x/lib/helper.mdk for it, which an importer elsewhere in the project reads",
+    ]
 
 test "shadowFindings: a file whose path ends with a stdlib module's path, at a segment boundary" =
   expectEqual
