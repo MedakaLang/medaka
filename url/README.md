@@ -15,7 +15,7 @@ will dial.
 |---|---|
 | `url/medaka.toml` | the package manifest |
 | `url/lib/url.mdk` | `Url`, `Host`, `parse`, `toString`, the accessors, `join`, `normalize`, `withQuery` |
-| `url/lib/percent.mdk` | percent-coding, and `Component` and `UrlError`, the error type; it also exports `byteSlice` and `isUnreserved`, which `url/lib/url.mdk` shares and which are not for callers outside the package |
+| `url/lib/percent.mdk` | percent-coding, and `Component` and `UrlError`, the error type; it also exports `byteSlice`, `hexDigit` and `isUnreserved`, which `url/lib/url.mdk` shares and which are not for callers outside the package |
 | `url/lib/query.mdk` | `pairs`, `encodePairs`, `withPairs`: a query as `application/x-www-form-urlencoded` pairs |
 | `url/lib/url_test.mdk`, `url/lib/percent_test.mdk`, `url/lib/query_test.mdk` | the tests of the three modules |
 | `url/testkit/corpus.mdk` | the loader: reads the vendored answer key into typed cases |

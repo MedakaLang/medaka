@@ -8,13 +8,12 @@
    `Component` and `UrlError` are declared here, the leaf, and re-exported
    by `lib.url`, so a caller imports them from one place.
 
-   `byteSlice` and `isUnreserved` are exported only because `lib.url` shares
+   `byteSlice`, `hexDigit` and `isUnreserved` are exported only because `lib.url` shares
    them and the leaf is the one module it may import below itself; they are
    package-internal helpers that callers outside `url/` do not use. -}
 
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain}
-import http.{hexDigit}
 import list.{reverse}
 import string.{concat, sliceClamped}
 import u8 as U8
@@ -45,6 +44,18 @@ isUnreserved c =
     || c == 46
     || c == 95
     || c == 126
+
+-- The value of one ASCII hex digit, either case, or `None`. This module and
+-- `lib.url` read bytes with it; importing `http` for its twin would make the
+-- URL leaf depend on the HTTP server module that is meant to depend on it.
+export
+hexDigit : Int -> Option Int
+-- lint-disable-next-line rule-stdlib-reimpl
+hexDigit c
+  | c >= 48 && c <= 57 = Some (c - 48)
+  | otherwise = letterDigit (bitOr c 32)
+  where
+    letterDigit l = if l >= 97 && l <= 102 then Some (l - 87) else None
 
 hexDigits : String
 hexDigits = "0123456789ABCDEF"

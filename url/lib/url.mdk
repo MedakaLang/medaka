@@ -29,8 +29,13 @@
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import list.{drop, replicate, reverse, take}
-import http.{hexDigit}
-import lib.percent.{Component(..), UrlError(..), byteSlice, isUnreserved}
+import lib.percent.{
+  Component(..),
+  UrlError(..),
+  byteSlice,
+  hexDigit,
+  isUnreserved,
+}
 import string as S
 import string.{concat}
 import u8 as U8
