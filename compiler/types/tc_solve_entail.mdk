@@ -38,6 +38,7 @@ import types.tc_types.{
   EntailKind(..),
   GoalReach(..),
   HeadScope(..),
+  HeadUse(..),
   ImplUniverse(..),
   NumericPredicateTraceEntry(..),
   NumericPredicateTraceStage(..),
@@ -2788,13 +2789,14 @@ bucketArgsMatch mctx xs0 args = go xs0
 -- test/typecheck_error_fixtures/overlap_specific_req_wins.mdk (concrete-vs-headless) and
 -- overlap_same_head_req_wins{,_swapped}.mdk (#326 within-bucket min⊑).
 export
-findMatchingImplReqsU : SiteCtx ->
+findMatchingImplReqsU : HeadUse ->
+  SiteCtx ->
   ImplUniverse ->
   IfaceRef ->
   List Mono ->
   Option (List (String, Mono), List Require)
-findMatchingImplReqsU sx univ iface [] =
-  firstReqMatch sx iface (univHeadless univ iface) []
+findMatchingImplReqsU use sx univ iface [] =
+  firstReqMatch use sx iface (univHeadless univ iface) []
 -- B-4b-ii supplies the identity here — B-4b-i's `ifaceRefBare iface.irName`
 -- wrapper is DELETED, and this is the behaviour change that bite deferred.
 --
@@ -2827,10 +2829,10 @@ findMatchingImplReqsU sx univ iface [] =
 -- identities and they differ, so a single-file `check`/lsp/repl/doc run — which stamps
 -- nothing — is unaffected, term for term.  This is NOT `ifaceIdMatches`; see
 -- `ieRowIfaceMatches`.
-findMatchingImplReqsU sx univ iface (a0 :: rest) =
-  match concreteReqMatchByIface sx iface (a0 :: rest)
+findMatchingImplReqsU use sx univ iface (a0 :: rest) =
+  match concreteReqMatchByIface use sx iface (a0 :: rest)
     Some r => Some r
-    None => firstReqMatch sx iface (univHeadless univ iface) (a0 :: rest)
+    None => firstReqMatch use sx iface (univHeadless univ iface) (a0 :: rest)
 
 -- #326: the concrete-receiver-head requires match, routed through the shared min⊑
 -- selector over the all-impls KeyBuckets registry (the router's `ieSelectRowByIface`
@@ -2844,7 +2846,8 @@ findMatchingImplReqsU sx univ iface (a0 :: rest) =
 -- substituting against the whole vector was the same split #609 names: the checker
 -- saw the vector, the selector saw arg 0.  With one goal for both, a selected entry
 -- can no longer fail the subst for a reason the selector could have seen.
-concreteReqMatchByIface : SiteCtx ->
+concreteReqMatchByIface : HeadUse ->
+  SiteCtx ->
   IfaceRef ->
   List Mono ->
   Option (List (String, Mono), List Require)
@@ -2852,45 +2855,57 @@ concreteReqMatchByIface : SiteCtx ->
 -- so an impl in a later module contributes no `requires` and the goal reads as
 -- unroutable. The checker and the two element-dict route sites read this one registry;
 -- repointing this function alone produces an S0.
-concreteReqMatchByIface sx iface args = do
+concreteReqMatchByIface use sx iface args = do
   row <- ieSelectRowByIface
     sx
     sx.sxModule.mcCells.bodyImplEnvRef.value
     iface
     args
   match row
-    ImplRow _ _ _ itys reqs _ _ => heldRowReqs sx iface itys reqs args
+    ImplRow _ _ _ itys reqs _ _ => heldRowReqs use sx iface itys reqs args
 
 -- The scope and prerequisites of the instance a walk has selected for [args].
--- An instance whose head writes another row than the goal is reported here, at
--- the walk's site, and answers with no prerequisites: the use is already an
--- error, and the walk does not go on to pose goals under a scope that does not
--- exist.  A head the goal differs from in a qualifier is reported here too;
--- its scope exists, so the walk goes on.
-heldRowReqs : SiteCtx ->
+-- The checker's walk (`JudgesHead`) holds the instance to the goal.  An
+-- instance whose head writes another row than the goal is reported here, at the
+-- walk's site, and answers with no prerequisites: the use is already an error,
+-- and the walk does not go on to pose goals under a scope that does not exist.
+-- A head the goal differs from in a qualifier is reported here too; its scope
+-- exists, so the walk goes on.
+-- A walk run for a residual (`ReadsHead`) reports nothing.  Its goal's rows
+-- are its binder's, not yet quantified or solved, and a goal the binder ends up
+-- carrying selects again at each use; so a head that differs in a row answers
+-- with its prerequisites under the shape match, as selection found it.
+heldRowReqs : HeadUse ->
+  SiteCtx ->
   IfaceRef ->
   List Ty ->
   List Require ->
   List Mono ->
   Option (List (String, Mono), List Require)
-heldRowReqs sx iface tys reqs args = match headScopeAt sx.sxModule tys args
+heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
   HeadHolds subst =>
-    reportHeadQualifiers sx iface tys subst args
+    match use
+      JudgesHead => reportHeadQualifiers sx iface tys subst args
+      ReadsHead => ()
     Some (subst, reqs)
   HeadShapeDiffers => None
-  HeadRowsDiffer =>
-    reportHeadRowsDiffer sx iface tys args
-    Some ([], [])
+  HeadRowsDiffer => match use
+    JudgesHead =>
+      reportHeadRowsDiffer sx iface tys args
+      Some ([], [])
+    ReadsHead =>
+      map (subst => (subst, reqs)) (implHeadSubst sx.sxModule tys args)
 
-firstReqMatch : SiteCtx ->
+firstReqMatch : HeadUse ->
+  SiteCtx ->
   IfaceRef ->
   List (List Ty, List Require) ->
   List Mono ->
   Option (List (String, Mono), List Require)
-firstReqMatch sx iface xs0 args = go xs0
+firstReqMatch use sx iface xs0 args = go xs0
   where
     go [] = None
-    go ((tys, reqs) :: rest) = match heldRowReqs sx iface tys reqs args
+    go ((tys, reqs) :: rest) = match heldRowReqs use sx iface tys reqs args
       Some held => Some held
       None => go rest
 

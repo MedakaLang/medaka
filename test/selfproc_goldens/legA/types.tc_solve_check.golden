@@ -121,7 +121,7 @@ reportNumOrNoImpl : ModuleCtx -> String -> List Mono -> Option Loc -> Unit
 reportSelectedHeadRows : SiteCtx -> Option Loc -> ClassPredicate -> Option ImplRow -> Unit
 reportUndeterminedGoal : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef -> List Mono -> Option Loc -> Unit
 reportUndeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
-reqObligationsFor : SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
+reqObligationsFor : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 reqWalkReported : ModuleCtx -> Option Loc -> ReqStep -> Option ReqWalk
 requiresCycleMsg : ModuleCtx -> IfaceRef -> List Mono -> IfaceRef -> List Mono -> String
 requiresDepthMsg : IfaceRef -> List Mono -> String

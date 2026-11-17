@@ -1036,7 +1036,7 @@ require_signature_scope() {
     exit 1
   fi
 }
-require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> List (String, Mono) -> Int -> List Require -> Unit'
+require_signature_flat 'registerReqSlots : ModuleCtx -> ScopeId -> SigVars -> List (String, Mono) -> Int -> List Require -> Unit'
 require_signature_flat 'recordCallObligations : ModuleCtx -> List CSlot -> List Mono -> List (List Mono) -> Unit'
 require_signature_flat 'dedupPredicateSlotEntry : (String, List PredicateSlot) -> (String, List PredicateSlot)'
 require_signature_flat 'pushGiven : GraphCtx -> GivenMatch -> GivenProvenance -> PredicateSlot -> EvidenceBinderId -> Unit'

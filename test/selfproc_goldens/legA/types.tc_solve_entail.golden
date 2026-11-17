@@ -10,7 +10,7 @@ bucketArgsMatch : ModuleCtx -> List (List Ty, List Require) -> List Mono -> Bool
 bucketArgsMatchReqs : ModuleCtx -> List (List Ty, List Require) -> List Mono -> Bool
 candsOneIface : List KeyEntry -> Option String
 committedSuperRoute : SiteCtx -> String -> ScopeId -> IfaceRef -> ReqWalk -> List Mono -> Route
-concreteReqMatchByIface : SiteCtx -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
+concreteReqMatchByIface : HeadUse -> SiteCtx -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
 determinedEntryAnswers : IfaceRef -> List Mono -> (ImplRow, List Mono) -> Bool
 determinedGoalInstance : ModuleCtx -> IfaceRef -> List Mono -> Option ImplRow
 directSuperGoals : GraphCtx -> IfaceRef -> List Mono -> List (IfaceRef, Option (List Mono))
@@ -26,9 +26,9 @@ entailRigidLead : SiteCtx -> Mono -> String -> ScopeId -> EntailKind -> Option (
 enteredGoalKey : ReqWalk -> String
 entryCovers : KeyEntry -> KeyEntry -> Bool
 entryCoversAllOthers : KeyEntry -> List KeyEntry -> Bool
-findMatchingImplReqsU : SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
+findMatchingImplReqsU : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
 findMostSpecificEntry : List KeyEntry -> List KeyEntry -> Option KeyEntry
-firstReqMatch : SiteCtx -> IfaceRef -> List (List Ty, List Require) -> List Mono -> Option (List (String, Mono), List Require)
+firstReqMatch : HeadUse -> SiteCtx -> IfaceRef -> List (List Ty, List Require) -> List Mono -> Option (List (String, Mono), List Require)
 freshRowHeads : ModuleCtx -> ImplRow -> List Mono
 freshRowHeadsTvs : ModuleCtx -> ImplRow -> (List (String, Mono), List Mono)
 goalCandidates : ModuleCtx -> Map String Unit -> List Mono -> List ImplRow -> List (ImplRow, List (Int, Mono))
@@ -49,7 +49,7 @@ headQualifierDebts : ModuleCtx -> List Ty -> List (String, Mono) -> List Mono ->
 headRowTakes : GraphCtx -> List Int -> EffRow -> EffRow -> Bool
 headScopeAt : ModuleCtx -> List Ty -> List Mono -> HeadScope
 headSubstWithParams : ModuleCtx -> Ty -> List Ty -> Mono -> List Mono -> Option (List (String, Mono))
-heldRowReqs : SiteCtx -> IfaceRef -> List Ty -> List Require -> List Mono -> Option (List (String, Mono), List Require)
+heldRowReqs : HeadUse -> SiteCtx -> IfaceRef -> List Ty -> List Require -> List Mono -> Option (List (String, Mono), List Require)
 ieSelectRowByIface : SiteCtx -> ImplEnv -> IfaceRef -> List Mono -> Option ImplRow
 ieSelectRowByMethod : SiteCtx -> ImplEnv -> String -> List Mono -> Option ImplRow
 ifaceParamMonos : ModuleCtx -> String -> Mono -> Option (List Mono)

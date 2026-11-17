@@ -181,8 +181,8 @@ substAuth : List (Int, Authority) -> Authority -> Authority
 substMember : List (Int, Ref Effvar) -> Ref Effvar -> Ref Effvar
 substMono : GraphCtx -> List (Int, Mono) -> List (Int, Ref Effvar) -> List (Int, Authority) -> Mono -> Mono
 substMonos : List Int -> List (Int, Mono) -> Option (List Mono)
-substOblArg : List Int -> Mono -> List (Int, Mono) -> Option Mono
-substOblArgs : List Int -> List Mono -> List (Int, Mono) -> Option (List Mono)
+substOblArg : GraphCtx -> List Int -> Mono -> MethodInstantiationSubst -> Option Mono
+substOblArgs : GraphCtx -> List Int -> List Mono -> MethodInstantiationSubst -> Option (List Mono)
 substRow : GraphCtx -> List (Int, Ref Effvar) -> List (Int, Authority) -> EffRow -> EffRow
 tconBuiltin : String -> Mono
 tconFrom : TyConOrigin -> String -> Mono

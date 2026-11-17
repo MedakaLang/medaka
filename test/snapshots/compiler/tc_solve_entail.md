@@ -1,5 +1,5 @@
 # META
-source_lines=2959
+source_lines=2974
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_entail: entailment as routes: the judgment `P ⊢ π ⇝ e` at a site (`entail` and its
@@ -42,6 +42,7 @@ import types.tc_types.{
   EntailKind(..),
   GoalReach(..),
   HeadScope(..),
+  HeadUse(..),
   ImplUniverse(..),
   NumericPredicateTraceEntry(..),
   NumericPredicateTraceStage(..),
@@ -2792,13 +2793,14 @@ bucketArgsMatch mctx xs0 args = go xs0
 -- test/typecheck_error_fixtures/overlap_specific_req_wins.mdk (concrete-vs-headless) and
 -- overlap_same_head_req_wins{,_swapped}.mdk (#326 within-bucket min⊑).
 export
-findMatchingImplReqsU : SiteCtx ->
+findMatchingImplReqsU : HeadUse ->
+  SiteCtx ->
   ImplUniverse ->
   IfaceRef ->
   List Mono ->
   Option (List (String, Mono), List Require)
-findMatchingImplReqsU sx univ iface [] =
-  firstReqMatch sx iface (univHeadless univ iface) []
+findMatchingImplReqsU use sx univ iface [] =
+  firstReqMatch use sx iface (univHeadless univ iface) []
 -- B-4b-ii supplies the identity here — B-4b-i's `ifaceRefBare iface.irName`
 -- wrapper is DELETED, and this is the behaviour change that bite deferred.
 --
@@ -2831,10 +2833,10 @@ findMatchingImplReqsU sx univ iface [] =
 -- identities and they differ, so a single-file `check`/lsp/repl/doc run — which stamps
 -- nothing — is unaffected, term for term.  This is NOT `ifaceIdMatches`; see
 -- `ieRowIfaceMatches`.
-findMatchingImplReqsU sx univ iface (a0 :: rest) =
-  match concreteReqMatchByIface sx iface (a0 :: rest)
+findMatchingImplReqsU use sx univ iface (a0 :: rest) =
+  match concreteReqMatchByIface use sx iface (a0 :: rest)
     Some r => Some r
-    None => firstReqMatch sx iface (univHeadless univ iface) (a0 :: rest)
+    None => firstReqMatch use sx iface (univHeadless univ iface) (a0 :: rest)
 
 -- #326: the concrete-receiver-head requires match, routed through the shared min⊑
 -- selector over the all-impls KeyBuckets registry (the router's `ieSelectRowByIface`
@@ -2848,7 +2850,8 @@ findMatchingImplReqsU sx univ iface (a0 :: rest) =
 -- substituting against the whole vector was the same split #609 names: the checker
 -- saw the vector, the selector saw arg 0.  With one goal for both, a selected entry
 -- can no longer fail the subst for a reason the selector could have seen.
-concreteReqMatchByIface : SiteCtx ->
+concreteReqMatchByIface : HeadUse ->
+  SiteCtx ->
   IfaceRef ->
   List Mono ->
   Option (List (String, Mono), List Require)
@@ -2856,45 +2859,57 @@ concreteReqMatchByIface : SiteCtx ->
 -- so an impl in a later module contributes no `requires` and the goal reads as
 -- unroutable. The checker and the two element-dict route sites read this one registry;
 -- repointing this function alone produces an S0.
-concreteReqMatchByIface sx iface args = do
+concreteReqMatchByIface use sx iface args = do
   row <- ieSelectRowByIface
     sx
     sx.sxModule.mcCells.bodyImplEnvRef.value
     iface
     args
   match row
-    ImplRow _ _ _ itys reqs _ _ => heldRowReqs sx iface itys reqs args
+    ImplRow _ _ _ itys reqs _ _ => heldRowReqs use sx iface itys reqs args
 
 -- The scope and prerequisites of the instance a walk has selected for [args].
--- An instance whose head writes another row than the goal is reported here, at
--- the walk's site, and answers with no prerequisites: the use is already an
--- error, and the walk does not go on to pose goals under a scope that does not
--- exist.  A head the goal differs from in a qualifier is reported here too;
--- its scope exists, so the walk goes on.
-heldRowReqs : SiteCtx ->
+-- The checker's walk (`JudgesHead`) holds the instance to the goal.  An
+-- instance whose head writes another row than the goal is reported here, at the
+-- walk's site, and answers with no prerequisites: the use is already an error,
+-- and the walk does not go on to pose goals under a scope that does not exist.
+-- A head the goal differs from in a qualifier is reported here too; its scope
+-- exists, so the walk goes on.
+-- A walk run for a residual (`ReadsHead`) reports nothing.  Its goal's rows
+-- are its binder's, not yet quantified or solved, and a goal the binder ends up
+-- carrying selects again at each use; so a head that differs in a row answers
+-- with its prerequisites under the shape match, as selection found it.
+heldRowReqs : HeadUse ->
+  SiteCtx ->
   IfaceRef ->
   List Ty ->
   List Require ->
   List Mono ->
   Option (List (String, Mono), List Require)
-heldRowReqs sx iface tys reqs args = match headScopeAt sx.sxModule tys args
+heldRowReqs use sx iface tys reqs args = match headScopeAt sx.sxModule tys args
   HeadHolds subst =>
-    reportHeadQualifiers sx iface tys subst args
+    match use
+      JudgesHead => reportHeadQualifiers sx iface tys subst args
+      ReadsHead => ()
     Some (subst, reqs)
   HeadShapeDiffers => None
-  HeadRowsDiffer =>
-    reportHeadRowsDiffer sx iface tys args
-    Some ([], [])
+  HeadRowsDiffer => match use
+    JudgesHead =>
+      reportHeadRowsDiffer sx iface tys args
+      Some ([], [])
+    ReadsHead =>
+      map (subst => (subst, reqs)) (implHeadSubst sx.sxModule tys args)
 
-firstReqMatch : SiteCtx ->
+firstReqMatch : HeadUse ->
+  SiteCtx ->
   IfaceRef ->
   List (List Ty, List Require) ->
   List Mono ->
   Option (List (String, Mono), List Require)
-firstReqMatch sx iface xs0 args = go xs0
+firstReqMatch use sx iface xs0 args = go xs0
   where
     go [] = None
-    go ((tys, reqs) :: rest) = match heldRowReqs sx iface tys reqs args
+    go ((tys, reqs) :: rest) = match heldRowReqs use sx iface tys reqs args
       Some held => Some held
       None => go rest
 
@@ -2963,7 +2978,7 @@ implHeadMatchesArgs : ModuleCtx -> List Ty -> List Mono -> Bool
 implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "GoalPayload" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "SiteKind" true) (mem "PredicateSlotArgs" true) (mem "AssumAnswer" true) (mem "EntailKind" true) (mem "GoalReach" true) (mem "HeadScope" true) (mem "ImplUniverse" true) (mem "NumericPredicateTraceEntry" true) (mem "NumericPredicateTraceStage" true) (mem "PredicateRequest" true) (mem "QualifierDebt" true) (mem "ReqStep" true) (mem "RouteWalkEntry" true) (mem "SigVars" true) (mem "SiteCtx" true) (mem "Undetermined" true) (mem "WalkMemo" true) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "KeyEntry" false) (mem "ModuleCtx" false) (mem "ReqWalk" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "GoalPayload" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "SiteKind" true) (mem "PredicateSlotArgs" true) (mem "AssumAnswer" true) (mem "EntailKind" true) (mem "GoalReach" true) (mem "HeadScope" true) (mem "HeadUse" true) (mem "ImplUniverse" true) (mem "NumericPredicateTraceEntry" true) (mem "NumericPredicateTraceStage" true) (mem "PredicateRequest" true) (mem "QualifierDebt" true) (mem "ReqStep" true) (mem "RouteWalkEntry" true) (mem "SigVars" true) (mem "SiteCtx" true) (mem "Undetermined" true) (mem "WalkMemo" true) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "KeyEntry" false) (mem "ModuleCtx" false) (mem "ReqWalk" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyListM" false) (mem "cohEqMono" false) (mem "cohOverlapGo" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarIdOf" false) (mem "headsUnifier" false) (mem "headTyconMono" false) (mem "headTyconTy" false) (mem "headTySpineNode" false) (mem "isBareTyvarMono" false) (mem "matchEqMono" false) (mem "matchTyMono" false) (mem "mergeOne" false) (mem "mergeSubstPreferConcrete" false) (mem "monoHasQualifier" false) (mem "monoSizes" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVectorClosed" false) (mem "peelQual" false) (mem "qualifierDebtHolds" false) (mem "qualifierDebtsOf" false) (mem "qualifierDebtsThrough" false) (mem "rigidSigPairs" false) (mem "rowOfMembers" false) (mem "tyHeadEqV" false) (mem "tyStrictlyMoreSpecificV" false) (mem "tySubsumesV" false) (mem "tyvarId" false))))
@@ -3342,15 +3357,15 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "implMatchesU" ((PVar "mctx") (PVar "univ") (PVar "iface") (PCons (PVar "a0") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "bucketArgsMatch") (EVar "mctx")) (EApp (EApp (EApp (EVar "univConcreteBucket") (EVar "univ")) (EVar "iface")) (EApp (EVar "headTyconMono") (EVar "a0")))) (EBinOp "::" (EVar "a0") (EVar "rest"))) (EApp (EApp (EApp (EVar "bucketArgsMatch") (EVar "mctx")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EBinOp "::" (EVar "a0") (EVar "rest")))))
 (DTypeSig false "bucketArgsMatch" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
 (DFunDef false "bucketArgsMatch" ((PVar "mctx") (PVar "xs0") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "tys") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "implHeadMatchesArgs") (EVar "mctx")) (EVar "tys")) (EVar "args")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "findMatchingImplReqsU" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))
-(DFunDef false "findMatchingImplReqsU" ((PVar "sx") (PVar "univ") (PVar "iface") (PList)) (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EListLit)))
-(DFunDef false "findMatchingImplReqsU" ((PVar "sx") (PVar "univ") (PVar "iface") (PCons (PVar "a0") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "concreteReqMatchByIface") (EVar "sx")) (EVar "iface")) (EBinOp "::" (EVar "a0") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EBinOp "::" (EVar "a0") (EVar "rest"))))))
-(DTypeSig false "concreteReqMatchByIface" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))
-(DFunDef false "concreteReqMatchByIface" ((PVar "sx") (PVar "iface") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcCells") "bodyImplEnvRef") "value")) (EVar "iface")) (EVar "args"))) (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PCon "ImplRow" PWild PWild PWild (PVar "itys") (PVar "reqs") PWild PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "sx")) (EVar "iface")) (EVar "itys")) (EVar "reqs")) (EVar "args")))))))
-(DTypeSig false "heldRowReqs" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))))
-(DFunDef false "heldRowReqs" ((PVar "sx") (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "headScopeAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "tys")) (EVar "args")) (arm (PCon "HeadHolds" (PVar "subst")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportHeadQualifiers") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "subst")) (EVar "args"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "subst") (EVar "reqs")))))) (arm (PCon "HeadShapeDiffers") () (EVar "None")) (arm (PCon "HeadRowsDiffer") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportHeadRowsDiffer") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "args"))) (DoExpr (EApp (EVar "Some") (ETuple (EListLit) (EListLit))))))))
-(DTypeSig false "firstReqMatch" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))
-(DFunDef false "firstReqMatch" ((PVar "sx") (PVar "iface") (PVar "xs0") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "tys") (PVar "reqs")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "args")) (arm (PCon "Some" (PVar "held")) () (EApp (EVar "Some") (EVar "held"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "findMatchingImplReqsU" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))))
+(DFunDef false "findMatchingImplReqsU" ((PVar "use") (PVar "sx") (PVar "univ") (PVar "iface") (PList)) (EApp (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "use")) (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EListLit)))
+(DFunDef false "findMatchingImplReqsU" ((PVar "use") (PVar "sx") (PVar "univ") (PVar "iface") (PCons (PVar "a0") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "concreteReqMatchByIface") (EVar "use")) (EVar "sx")) (EVar "iface")) (EBinOp "::" (EVar "a0") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "use")) (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EBinOp "::" (EVar "a0") (EVar "rest"))))))
+(DTypeSig false "concreteReqMatchByIface" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))
+(DFunDef false "concreteReqMatchByIface" ((PVar "use") (PVar "sx") (PVar "iface") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcCells") "bodyImplEnvRef") "value")) (EVar "iface")) (EVar "args"))) (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PCon "ImplRow" PWild PWild PWild (PVar "itys") (PVar "reqs") PWild PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "use")) (EVar "sx")) (EVar "iface")) (EVar "itys")) (EVar "reqs")) (EVar "args")))))))
+(DTypeSig false "heldRowReqs" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))))
+(DFunDef false "heldRowReqs" ((PVar "use") (PVar "sx") (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "headScopeAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "tys")) (EVar "args")) (arm (PCon "HeadHolds" (PVar "subst")) () (EBlock (DoExpr (EMatch (EVar "use") (arm (PCon "JudgesHead") () (EApp (EApp (EApp (EApp (EApp (EVar "reportHeadQualifiers") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "subst")) (EVar "args"))) (arm (PCon "ReadsHead") () (ELit LUnit)))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "subst") (EVar "reqs")))))) (arm (PCon "HeadShapeDiffers") () (EVar "None")) (arm (PCon "HeadRowsDiffer") () (EMatch (EVar "use") (arm (PCon "JudgesHead") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportHeadRowsDiffer") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "args"))) (DoExpr (EApp (EVar "Some") (ETuple (EListLit) (EListLit)))))) (arm (PCon "ReadsHead") () (EApp (EApp (EVar "map") (ELam ((PVar "subst")) (ETuple (EVar "subst") (EVar "reqs")))) (EApp (EApp (EApp (EVar "implHeadSubst") (EFieldAccess (EVar "sx") "sxModule")) (EVar "tys")) (EVar "args"))))))))
+(DTypeSig false "firstReqMatch" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))))
+(DFunDef false "firstReqMatch" ((PVar "use") (PVar "sx") (PVar "iface") (PVar "xs0") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "tys") (PVar "reqs")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "use")) (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "args")) (arm (PCon "Some" (PVar "held")) () (EApp (EVar "Some") (EVar "held"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "univConcreteBucket" (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))))
 (DFunDef false "univConcreteBucket" ((PCon "ImplUniverse" (PVar "conc") PWild) (PVar "iface") (PCon "Some" (PVar "hk"))) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "regKeyNTab") (EListLit (EApp (EVar "oblIfaceKey") (EVar "iface")) (EApp (EVar "dispHeadTab") (EVar "hk"))))) (EVar "conc")))
 (DFunDef false "univConcreteBucket" (PWild PWild (PCon "None")) (EListLit))
@@ -3365,7 +3380,7 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "implHeadMatchesArgs" ((PVar "mctx") (PVar "tys") (PVar "args")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "implHeadSubst") (EVar "mctx")) (EVar "tys")) (EVar "args"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "GoalPayload" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "SiteKind" true) (mem "PredicateSlotArgs" true) (mem "AssumAnswer" true) (mem "EntailKind" true) (mem "GoalReach" true) (mem "HeadScope" true) (mem "ImplUniverse" true) (mem "NumericPredicateTraceEntry" true) (mem "NumericPredicateTraceStage" true) (mem "PredicateRequest" true) (mem "QualifierDebt" true) (mem "ReqStep" true) (mem "RouteWalkEntry" true) (mem "SigVars" true) (mem "SiteCtx" true) (mem "Undetermined" true) (mem "WalkMemo" true) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "KeyEntry" false) (mem "ModuleCtx" false) (mem "ReqWalk" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "GoalPayload" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "PredicateSlot" true) (mem "SiteKind" true) (mem "PredicateSlotArgs" true) (mem "AssumAnswer" true) (mem "EntailKind" true) (mem "GoalReach" true) (mem "HeadScope" true) (mem "HeadUse" true) (mem "ImplUniverse" true) (mem "NumericPredicateTraceEntry" true) (mem "NumericPredicateTraceStage" true) (mem "PredicateRequest" true) (mem "QualifierDebt" true) (mem "ReqStep" true) (mem "RouteWalkEntry" true) (mem "SigVars" true) (mem "SiteCtx" true) (mem "Undetermined" true) (mem "WalkMemo" true) (mem "GraphCtx" false) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "KeyEntry" false) (mem "ModuleCtx" false) (mem "ReqWalk" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false) (mem "rowFlat" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "anyListM" false) (mem "cohEqMono" false) (mem "cohOverlapGo" false) (mem "containsI" false) (mem "dedupI" false) (mem "effvarIdOf" false) (mem "headsUnifier" false) (mem "headTyconMono" false) (mem "headTyconTy" false) (mem "headTySpineNode" false) (mem "isBareTyvarMono" false) (mem "matchEqMono" false) (mem "matchTyMono" false) (mem "mergeOne" false) (mem "mergeSubstPreferConcrete" false) (mem "monoHasQualifier" false) (mem "monoSizes" false) (mem "monoUnboundIds" false) (mem "monoVecSameGiven" false) (mem "monoVectorClosed" false) (mem "peelQual" false) (mem "qualifierDebtHolds" false) (mem "qualifierDebtsOf" false) (mem "qualifierDebtsThrough" false) (mem "rigidSigPairs" false) (mem "rowOfMembers" false) (mem "tyHeadEqV" false) (mem "tyStrictlyMoreSpecificV" false) (mem "tySubsumesV" false) (mem "tyvarId" false))))
@@ -3744,15 +3759,15 @@ implHeadMatchesArgs mctx tys args = isSome (implHeadSubst mctx tys args)
 (DFunDef false "implMatchesU" ((PVar "mctx") (PVar "univ") (PVar "iface") (PCons (PVar "a0") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "bucketArgsMatch") (EVar "mctx")) (EApp (EApp (EApp (EVar "univConcreteBucket") (EVar "univ")) (EVar "iface")) (EApp (EVar "headTyconMono") (EVar "a0")))) (EBinOp "::" (EVar "a0") (EVar "rest"))) (EApp (EApp (EApp (EVar "bucketArgsMatch") (EVar "mctx")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EBinOp "::" (EVar "a0") (EVar "rest")))))
 (DTypeSig false "bucketArgsMatch" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool")))))
 (DFunDef false "bucketArgsMatch" ((PVar "mctx") (PVar "xs0") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "tys") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "implHeadMatchesArgs") (EVar "mctx")) (EVar "tys")) (EVar "args")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "findMatchingImplReqsU" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))
-(DFunDef false "findMatchingImplReqsU" ((PVar "sx") (PVar "univ") (PVar "iface") (PList)) (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EListLit)))
-(DFunDef false "findMatchingImplReqsU" ((PVar "sx") (PVar "univ") (PVar "iface") (PCons (PVar "a0") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EVar "concreteReqMatchByIface") (EVar "sx")) (EVar "iface")) (EBinOp "::" (EVar "a0") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EBinOp "::" (EVar "a0") (EVar "rest"))))))
-(DTypeSig false "concreteReqMatchByIface" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))
-(DFunDef false "concreteReqMatchByIface" ((PVar "sx") (PVar "iface") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcCells") "bodyImplEnvRef") "value")) (EVar "iface")) (EVar "args"))) (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PCon "ImplRow" PWild PWild PWild (PVar "itys") (PVar "reqs") PWild PWild) () (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "sx")) (EVar "iface")) (EVar "itys")) (EVar "reqs")) (EVar "args")))))))
-(DTypeSig false "heldRowReqs" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))))
-(DFunDef false "heldRowReqs" ((PVar "sx") (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "headScopeAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "tys")) (EVar "args")) (arm (PCon "HeadHolds" (PVar "subst")) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportHeadQualifiers") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "subst")) (EVar "args"))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "subst") (EVar "reqs")))))) (arm (PCon "HeadShapeDiffers") () (EVar "None")) (arm (PCon "HeadRowsDiffer") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportHeadRowsDiffer") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "args"))) (DoExpr (EApp (EVar "Some") (ETuple (EListLit) (EListLit))))))))
-(DTypeSig false "firstReqMatch" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))
-(DFunDef false "firstReqMatch" ((PVar "sx") (PVar "iface") (PVar "xs0") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "tys") (PVar "reqs")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "args")) (arm (PCon "Some" (PVar "held")) () (EApp (EVar "Some") (EVar "held"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig true "findMatchingImplReqsU" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))))
+(DFunDef false "findMatchingImplReqsU" ((PVar "use") (PVar "sx") (PVar "univ") (PVar "iface") (PList)) (EApp (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "use")) (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EListLit)))
+(DFunDef false "findMatchingImplReqsU" ((PVar "use") (PVar "sx") (PVar "univ") (PVar "iface") (PCons (PVar "a0") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "concreteReqMatchByIface") (EVar "use")) (EVar "sx")) (EVar "iface")) (EBinOp "::" (EVar "a0") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "firstReqMatch") (EVar "use")) (EVar "sx")) (EVar "iface")) (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (EBinOp "::" (EVar "a0") (EVar "rest"))))))
+(DTypeSig false "concreteReqMatchByIface" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))
+(DFunDef false "concreteReqMatchByIface" ((PVar "use") (PVar "sx") (PVar "iface") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "ieSelectRowByIface") (EVar "sx")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "sx") "sxModule") "mcCells") "bodyImplEnvRef") "value")) (EVar "iface")) (EVar "args"))) (ELam ((PVar "row")) (EMatch (EVar "row") (arm (PCon "ImplRow" PWild PWild PWild (PVar "itys") (PVar "reqs") PWild PWild) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "use")) (EVar "sx")) (EVar "iface")) (EVar "itys")) (EVar "reqs")) (EVar "args")))))))
+(DTypeSig false "heldRowReqs" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require")))))))))))
+(DFunDef false "heldRowReqs" ((PVar "use") (PVar "sx") (PVar "iface") (PVar "tys") (PVar "reqs") (PVar "args")) (EMatch (EApp (EApp (EApp (EVar "headScopeAt") (EFieldAccess (EVar "sx") "sxModule")) (EVar "tys")) (EVar "args")) (arm (PCon "HeadHolds" (PVar "subst")) () (EBlock (DoExpr (EMatch (EVar "use") (arm (PCon "JudgesHead") () (EApp (EApp (EApp (EApp (EApp (EVar "reportHeadQualifiers") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "subst")) (EVar "args"))) (arm (PCon "ReadsHead") () (ELit LUnit)))) (DoExpr (EApp (EVar "Some") (ETuple (EVar "subst") (EVar "reqs")))))) (arm (PCon "HeadShapeDiffers") () (EVar "None")) (arm (PCon "HeadRowsDiffer") () (EMatch (EVar "use") (arm (PCon "JudgesHead") () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportHeadRowsDiffer") (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "args"))) (DoExpr (EApp (EVar "Some") (ETuple (EListLit) (EListLit)))))) (arm (PCon "ReadsHead") () (EApp (EApp (EMethodRef "map") (ELam ((PVar "subst")) (ETuple (EVar "subst") (EVar "reqs")))) (EApp (EApp (EApp (EVar "implHeadSubst") (EFieldAccess (EVar "sx") "sxModule")) (EVar "tys")) (EVar "args"))))))))
+(DTypeSig false "firstReqMatch" (TyFun (TyCon "HeadUse") (TyFun (TyCon "SiteCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyCon "Require"))))))))))
+(DFunDef false "firstReqMatch" ((PVar "use") (PVar "sx") (PVar "iface") (PVar "xs0") (PVar "args")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PVar "tys") (PVar "reqs")) (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "heldRowReqs") (EVar "use")) (EVar "sx")) (EVar "iface")) (EVar "tys")) (EVar "reqs")) (EVar "args")) (arm (PCon "Some" (PVar "held")) () (EApp (EVar "Some") (EVar "held"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "univConcreteBucket" (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))))
 (DFunDef false "univConcreteBucket" ((PCon "ImplUniverse" (PVar "conc") PWild) (PVar "iface") (PCon "Some" (PVar "hk"))) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "regKeyNTab") (EListLit (EApp (EVar "oblIfaceKey") (EVar "iface")) (EApp (EVar "dispHeadTab") (EVar "hk"))))) (EVar "conc")))
 (DFunDef false "univConcreteBucket" (PWild PWild (PCon "None")) (EListLit))

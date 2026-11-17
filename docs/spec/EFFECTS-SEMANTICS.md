@@ -1341,6 +1341,15 @@ a `requires` clause that names it poses its goal at that row. The rule reads
 the same in both directions: a method that returns a value of the head's type
 returns it at the head's rows.
 
+A context a scheme carries is part of the scheme, so a use instantiates it
+with the type: the goal `h inc` poses from `h : Runner (a -> <b> c) => …` is
+at this use's `a`, `b` and `c`, rows and authorities as well as types. The
+obligation is judged where the instance is selected and the goal's rows are
+settled. A binder that keeps a goal as written selects nothing, so nothing is
+judged there, and each use is judged at its own row; a binder that selects an
+instance for a goal over a row it would quantify is held to the head's row
+where it stands.
+
 An instance head states no authority. A type it writes is unqualified, which is
 the type at its domain's top (§4.1: an unqualified type forgets authority), and
 a qualifier or an authority literal in a head is refused at the declaration; a

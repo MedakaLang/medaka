@@ -88,29 +88,34 @@ methodCellLookup gctx (EvId m n) =
     Some c => Ok c
     None => Err "method cell \{m}#\{intToString n} was never minted"
 
--- Slot projection below applies the type substitution after superclass expansion;
--- effect-index arguments use the same occurrence's row substitution here.
+-- A declared context at one occurrence.  Its vectors take the occurrence's rows
+-- and authorities here; the slot projection below applies the type substitution
+-- after superclass expansion.  The three share one instantiation
+-- (EFFECTS-SEMANTICS §6.9), so every reader of a callee's context goes through
+-- this: a vector left at the scheme's own row is a goal no use can solve.
+export
+declaredRowsAt : GraphCtx ->
+  MethodTrackedInstantiation ->
+  CDeclared ->
+  CDeclared
+declaredRowsAt gctx inst dc =
+  let esub = inst.mtiSubstitution.misEffectSubst
+  let asub = inst.mtiSubstitution.misAuthSubst
+  if isEmptyL esub && isEmptyL asub then
+    dc
+  else
+    CDeclared {
+      cdSlots = dc.cdSlots,
+      cdPrefix = dc.cdPrefix,
+      cdArgs = map (map (substMono gctx [] esub asub)) dc.cdArgs,
+    }
+
 export
 declaredEffectsAt : GraphCtx ->
   MethodTrackedInstantiation ->
   Option CDeclared ->
   Option CDeclared
-declaredEffectsAt gctx inst declared =
-  map
-    (dc => CDeclared {
-      cdSlots = dc.cdSlots,
-      cdPrefix = dc.cdPrefix,
-      cdArgs =
-        map
-          (map
-            (substMono
-              gctx
-              []
-              inst.mtiSubstitution.misEffectSubst
-              inst.mtiSubstitution.misAuthSubst))
-          dc.cdArgs,
-    })
-    declared
+declaredEffectsAt gctx inst declared = map (declaredRowsAt gctx inst) declared
 
 -- The ONE resolution for a constrained callee: its declared dict slots AND how many of
 -- them its own `=>` context declared (the rest being super slots the super expansion

@@ -1,5 +1,5 @@
 # META
-source_lines=370
+source_lines=375
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_shadow: the standalone value a method-spelled name denotes, the declared-constraint
@@ -92,29 +92,34 @@ methodCellLookup gctx (EvId m n) =
     Some c => Ok c
     None => Err "method cell \{m}#\{intToString n} was never minted"
 
--- Slot projection below applies the type substitution after superclass expansion;
--- effect-index arguments use the same occurrence's row substitution here.
+-- A declared context at one occurrence.  Its vectors take the occurrence's rows
+-- and authorities here; the slot projection below applies the type substitution
+-- after superclass expansion.  The three share one instantiation
+-- (EFFECTS-SEMANTICS §6.9), so every reader of a callee's context goes through
+-- this: a vector left at the scheme's own row is a goal no use can solve.
+export
+declaredRowsAt : GraphCtx ->
+  MethodTrackedInstantiation ->
+  CDeclared ->
+  CDeclared
+declaredRowsAt gctx inst dc =
+  let esub = inst.mtiSubstitution.misEffectSubst
+  let asub = inst.mtiSubstitution.misAuthSubst
+  if isEmptyL esub && isEmptyL asub then
+    dc
+  else
+    CDeclared {
+      cdSlots = dc.cdSlots,
+      cdPrefix = dc.cdPrefix,
+      cdArgs = map (map (substMono gctx [] esub asub)) dc.cdArgs,
+    }
+
 export
 declaredEffectsAt : GraphCtx ->
   MethodTrackedInstantiation ->
   Option CDeclared ->
   Option CDeclared
-declaredEffectsAt gctx inst declared =
-  map
-    (dc => CDeclared {
-      cdSlots = dc.cdSlots,
-      cdPrefix = dc.cdPrefix,
-      cdArgs =
-        map
-          (map
-            (substMono
-              gctx
-              []
-              inst.mtiSubstitution.misEffectSubst
-              inst.mtiSubstitution.misAuthSubst))
-          dc.cdArgs,
-    })
-    declared
+declaredEffectsAt gctx inst declared = map (declaredRowsAt gctx inst) declared
 
 -- The ONE resolution for a constrained callee: its declared dict slots AND how many of
 -- them its own `=>` context declared (the rest being super slots the super expansion
@@ -394,8 +399,10 @@ pushUnroutableAdmitted mctx name ifs sel loc =
 (DFunDef false "methodCellOf" ((PVar "gctx") (PVar "ev")) (EMatch (EApp (EApp (EVar "methodCellLookup") (EVar "gctx")) (EVar "ev")) (arm (PCon "Ok" (PVar "c")) () (EVar "c")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
 (DTypeSig true "methodCellLookup" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EvCell")))))
 (DFunDef false "methodCellLookup" ((PVar "gctx") (PCon "EvId" (PVar "m") (PVar "n"))) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoLet false false (PVar "i") (EBinOp "-" (EVar "n") (EFieldAccess (EVar "g") "evBase"))) (DoLet false false (PVar "arr") (EFieldAccess (EFieldAccess (EVar "g") "evCells") "value")) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method cell ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " is from an earlier graph")))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method cell ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " was never minted")))) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "Ok") (EVar "c"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method cell ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " was never minted")))))))))))
+(DTypeSig true "declaredRowsAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodTrackedInstantiation") (TyFun (TyCon "CDeclared") (TyCon "CDeclared")))))
+(DFunDef false "declaredRowsAt" ((PVar "gctx") (PVar "inst") (PVar "dc")) (EBlock (DoLet false false (PVar "esub") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misEffectSubst")) (DoLet false false (PVar "asub") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst")) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "esub")) (EApp (EVar "isEmptyL") (EVar "asub"))) (EVar "dc") (ERecordCreate "CDeclared" ((fa "cdSlots" (EFieldAccess (EVar "dc") "cdSlots")) (fa "cdPrefix" (EFieldAccess (EVar "dc") "cdPrefix")) (fa "cdArgs" (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EListLit)) (EVar "esub")) (EVar "asub")))) (EFieldAccess (EVar "dc") "cdArgs")))))))))
 (DTypeSig true "declaredEffectsAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodTrackedInstantiation") (TyFun (TyApp (TyCon "Option") (TyCon "CDeclared")) (TyApp (TyCon "Option") (TyCon "CDeclared"))))))
-(DFunDef false "declaredEffectsAt" ((PVar "gctx") (PVar "inst") (PVar "declared")) (EApp (EApp (EVar "map") (ELam ((PVar "dc")) (ERecordCreate "CDeclared" ((fa "cdSlots" (EFieldAccess (EVar "dc") "cdSlots")) (fa "cdPrefix" (EFieldAccess (EVar "dc") "cdPrefix")) (fa "cdArgs" (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EListLit)) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misEffectSubst")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst")))) (EFieldAccess (EVar "dc") "cdArgs"))))))) (EVar "declared")))
+(DFunDef false "declaredEffectsAt" ((PVar "gctx") (PVar "inst") (PVar "declared")) (EApp (EApp (EVar "map") (EApp (EApp (EVar "declaredRowsAt") (EVar "gctx")) (EVar "inst"))) (EVar "declared")))
 (DTypeSig true "declaredConstraintFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "CDeclared"))))
 (DFunDef false "declaredConstraintFor" ((PVar "mctx") (PVar "name")) (EMatch (EApp (EApp (EVar "qualConstraintDecl") (EVar "mctx")) (EVar "name")) (arm (PCon "Some" (PVar "d")) () (EVar "d")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "hasImportDefiner") (EVar "mctx")) (EVar "name")) (ERecordCreate "CDeclared" ((fa "cdSlots" (EListLit)) (fa "cdPrefix" (EApp (EVar "CDPLen") (ELit (LInt 0)))) (fa "cdArgs" (EListLit)))) (EApp (EApp (EVar "localDeclaredConstraintFor") (EVar "mctx")) (EVar "name"))))))
 (DTypeSig false "localDeclaredConstraintFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "CDeclared"))))
@@ -448,8 +455,10 @@ pushUnroutableAdmitted mctx name ifs sel loc =
 (DFunDef false "methodCellOf" ((PVar "gctx") (PVar "ev")) (EMatch (EApp (EApp (EVar "methodCellLookup") (EVar "gctx")) (EVar "ev")) (arm (PCon "Ok" (PVar "c")) () (EVar "c")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
 (DTypeSig true "methodCellLookup" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "EvCell")))))
 (DFunDef false "methodCellLookup" ((PVar "gctx") (PCon "EvId" (PVar "m") (PVar "n"))) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EVar "gctx") "graphRun")) (DoLet false false (PVar "i") (EBinOp "-" (EVar "n") (EFieldAccess (EVar "g") "evBase"))) (DoLet false false (PVar "arr") (EFieldAccess (EFieldAccess (EVar "g") "evCells") "value")) (DoExpr (EIf (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method cell ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " is from an earlier graph")))) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method cell ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " was never minted")))) (EMatch (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "Ok") (EVar "c"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "method cell ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " was never minted")))))))))))
+(DTypeSig true "declaredRowsAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodTrackedInstantiation") (TyFun (TyCon "CDeclared") (TyCon "CDeclared")))))
+(DFunDef false "declaredRowsAt" ((PVar "gctx") (PVar "inst") (PVar "dc")) (EBlock (DoLet false false (PVar "esub") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misEffectSubst")) (DoLet false false (PVar "asub") (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst")) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EVar "esub")) (EApp (EVar "isEmptyL") (EVar "asub"))) (EVar "dc") (ERecordCreate "CDeclared" ((fa "cdSlots" (EFieldAccess (EVar "dc") "cdSlots")) (fa "cdPrefix" (EFieldAccess (EVar "dc") "cdPrefix")) (fa "cdArgs" (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EListLit)) (EVar "esub")) (EVar "asub")))) (EFieldAccess (EVar "dc") "cdArgs")))))))))
 (DTypeSig true "declaredEffectsAt" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "MethodTrackedInstantiation") (TyFun (TyApp (TyCon "Option") (TyCon "CDeclared")) (TyApp (TyCon "Option") (TyCon "CDeclared"))))))
-(DFunDef false "declaredEffectsAt" ((PVar "gctx") (PVar "inst") (PVar "declared")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "dc")) (ERecordCreate "CDeclared" ((fa "cdSlots" (EFieldAccess (EVar "dc") "cdSlots")) (fa "cdPrefix" (EFieldAccess (EVar "dc") "cdPrefix")) (fa "cdArgs" (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EApp (EApp (EApp (EVar "substMono") (EVar "gctx")) (EListLit)) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misEffectSubst")) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misAuthSubst")))) (EFieldAccess (EVar "dc") "cdArgs"))))))) (EVar "declared")))
+(DFunDef false "declaredEffectsAt" ((PVar "gctx") (PVar "inst") (PVar "declared")) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "declaredRowsAt") (EVar "gctx")) (EVar "inst"))) (EVar "declared")))
 (DTypeSig true "declaredConstraintFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "CDeclared"))))
 (DFunDef false "declaredConstraintFor" ((PVar "mctx") (PVar "name")) (EMatch (EApp (EApp (EVar "qualConstraintDecl") (EVar "mctx")) (EVar "name")) (arm (PCon "Some" (PVar "d")) () (EVar "d")) (arm (PCon "None") () (EIf (EApp (EApp (EVar "hasImportDefiner") (EVar "mctx")) (EVar "name")) (ERecordCreate "CDeclared" ((fa "cdSlots" (EListLit)) (fa "cdPrefix" (EApp (EVar "CDPLen") (ELit (LInt 0)))) (fa "cdArgs" (EListLit)))) (EApp (EApp (EVar "localDeclaredConstraintFor") (EVar "mctx")) (EVar "name"))))))
 (DTypeSig false "localDeclaredConstraintFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyCon "CDeclared"))))

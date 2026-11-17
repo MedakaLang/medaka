@@ -23,7 +23,7 @@ import frontend.ast.{
 }
 import types.tc_test_support.{at, pvar}
 import types.effect_rows.{EffRow(..), Effvar(..), pureRow}
-import types.effect_authority.{Authority(..)}
+import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
 import types.repr.{Mono(..), Tyvar(..), ppMono, tupleSpine}
 import types.tc_mono.{
@@ -55,6 +55,7 @@ import types.tc_mono.{
   resultAfterArrows,
   stripArrows,
   substMono,
+  substOblArgs,
   tconBuiltin,
   tconFrom,
   tconUnresolved,
@@ -63,6 +64,7 @@ import types.tc_mono.{
   anyContainsI,
 }
 import types.tc_state.{probeGraphCtx}
+import types.tc_types.{MethodInstantiationSubst(..)}
 
 -- The model: a constructor leaf, a numbered variable leaf, an application, an arrow.
 -- A term with no `MVar` is closed.
@@ -669,4 +671,56 @@ test "monoHasQualifier finds a qualifier at any depth and none in a plain type" 
       (monoHasQualifier (TFun (tconBuiltin "Int") pureRow (listOf bounded))),
     expectFalse (monoHasQualifier (listOf (tconBuiltin "String"))),
     expectFalse (monoHasQualifier (TVar (Ref (Unbound 12 0)))),
+  ]
+
+-- A one-argument arrow vector's domain, as printed, and the row variable its
+-- arrow ends in.
+arrowVectorAt : Option (List Mono) -> Option (String, Int)
+arrowVectorAt (Some [TFun dom (EffRow _ (Some cell)) _]) = match !cell
+  EUnbound id _ => Some (ppMono dom, id)
+  _ => None
+arrowVectorAt _ = None
+
+test "a context vector takes the use's rows and authorities with its types" =
+  let schemeRow = Ref (EUnbound 42 0)
+  let useRow = Ref (EUnbound 43 0)
+  let schemeAuth = Ref (AUnbound 44 0 (PPrefix None) False None)
+  let arrow =
+    TFun (toMono (MVar 41)) (EffRow [] (Some schemeRow)) (tconBuiltin "Int")
+  let qualified = TQual (tconBuiltin "String") (AVar schemeAuth)
+  let at =
+    typeSubst => MethodInstantiationSubst {
+      misTypeSubst = typeSubst,
+      misEffectSubst = [(42, useRow)],
+      misAuthSubst = [(44, prefixAuth "a.com/*")],
+    }
+  let whole = at [(41, tconBuiltin "Bool")]
+  let gctx = probeGraphCtx ()
+  let qualifiedAt = match substOblArgs gctx [41] [qualified] whole
+    Some [m] => m
+    _ => tconBuiltin "Unit"
+  expectEach [
+    (
+      "the arrow's row is the use's",
+      expectEqual
+        (Some ("Bool", 43))
+        (arrowVectorAt (substOblArgs gctx [41] [arrow] whole)),
+    ),
+    (
+      "the qualifier is the use's",
+      expectEqual
+        (0, 1)
+        (
+          unpaidDebts
+            (TQual (tconBuiltin "String") (prefixAuth "a.com/*"))
+            qualifiedAt,
+          unpaidDebts
+            (TQual (tconBuiltin "String") (prefixAuth "b.com/*"))
+            qualifiedAt,
+        ),
+    ),
+    (
+      "a quantified variable the use does not map fails closed",
+      expectTrue (isNone (substOblArgs gctx [41] [arrow] (at []))),
+    ),
   ]

@@ -1,5 +1,5 @@
 # META
-source_lines=3764
+source_lines=3772
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -3190,6 +3190,14 @@ public export data HeadScope =
   | HeadShapeDiffers
   | HeadRowsDiffer
 
+-- What a walk over a selected instance is for.  [JudgesHead] is the checker's
+-- walk: every row and authority of its goal is settled, so it holds the
+-- instance to them and reports a difference.  [ReadsHead] is a walk run for a
+-- residual (a binder's context, an impl head's): the goal's rows are the
+-- binder's still, to be quantified or solved, so it reads the instance's
+-- prerequisites under the shape match and leaves the verdict to the checker.
+public export data HeadUse = JudgesHead | ReadsHead
+
 -- What a goal's qualifiers owe the type its evidence was built at, one per
 -- position where either side is qualified.  [QualifierTop] is a qualifier
 -- facing an unqualified type, which is the type at its domain's top;
@@ -4009,6 +4017,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
 (DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "ScopeId"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
 (DData Public "HeadScope" () ((variant "HeadHolds" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "HeadShapeDiffers" (ConPos)) (variant "HeadRowsDiffer" (ConPos))) ())
+(DData Public "HeadUse" () ((variant "JudgesHead" (ConPos)) (variant "ReadsHead" (ConPos))) ())
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
 (DData Public "OpenEffectScope" () ((variant "OpenEffectScope" (ConNamed (field "oesFlows" (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono"))) (TyCon "Int"))) (field "oesImplObls" (TyCon "Int")) (field "oesObls" (TyCon "Int"))))) ())
 (DData Public "ImplBodySite" () ((variant "ImplBodySite" (ConNamed (field "ibImplTvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "ibHeadSig" (TyCon "SigVars")) (field "ibHeadMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "ibRequires" (TyApp (TyCon "List") (TyCon "Require"))) (field "ibScope" (TyCon "ScopeId"))))) ())
@@ -4291,6 +4300,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodBodyKind" () ((variant "ImplBody" (ConPos (TyCon "ImplBodySite"))) (variant "DefaultBody" (ConPos))) ())
 (DData Public "FileBoundCandidate" () ((variant "FunctionInSlot" (ConPos (TyCon "Expr") (TyCon "Mono") (TyCon "ScopeId"))) (variant "ForcedBody" (ConPos (TyCon "Expr") (TyCon "EffRow") (TyCon "ScopeId")))) ())
 (DData Public "HeadScope" () ((variant "HeadHolds" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "HeadShapeDiffers" (ConPos)) (variant "HeadRowsDiffer" (ConPos))) ())
+(DData Public "HeadUse" () ((variant "JudgesHead" (ConPos)) (variant "ReadsHead" (ConPos))) ())
 (DData Public "QualifierDebt" () ((variant "QualifierTop" (ConPos (TyCon "Authority"))) (variant "QualifierSame" (ConPos (TyCon "Authority") (TyCon "Authority")))) ())
 (DData Public "OpenEffectScope" () ((variant "OpenEffectScope" (ConNamed (field "oesFlows" (TyTuple (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Mono") (TyCon "Mono"))) (TyCon "Int"))) (field "oesImplObls" (TyCon "Int")) (field "oesObls" (TyCon "Int"))))) ())
 (DData Public "ImplBodySite" () ((variant "ImplBodySite" (ConNamed (field "ibImplTvMap" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))) (field "ibHeadSig" (TyCon "SigVars")) (field "ibHeadMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "ibRequires" (TyApp (TyCon "List") (TyCon "Require"))) (field "ibScope" (TyCon "ScopeId"))))) ())

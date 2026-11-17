@@ -24,6 +24,7 @@ import types.tc_types.{
   OblProjection(..),
   GoalReach(..),
   GoalPayload(..),
+  HeadUse(..),
   GivenScope(..),
   GivenProvenance(..),
   GivenMatch(..),
@@ -1018,6 +1019,7 @@ rigidHeadInstanceContext sx headIds iface args =
           (ri, rargs) => (ri, map (unrigidSig cells) rargs))
         (snd m))
     (findMatchingImplReqsU
+      ReadsHead
       sx
       sx.sxModule.mcCells.residualUnivRef.value
       iface

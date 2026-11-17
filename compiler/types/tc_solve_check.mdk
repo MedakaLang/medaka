@@ -27,6 +27,7 @@
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   HeadScope(..),
+  HeadUse(..),
   SigVars,
   Provenance(..),
   PredicateSlotArgs(..),
@@ -2174,7 +2175,7 @@ checkEnteredReqs sx univ walk iface args loc scope =
   -- the ambiguity reject lands on the use site; outside the drains no construct
   -- is live.
   let sx = { sx | sxSite = loc }
-  let reqs = reqObligationsFor sx univ iface args
+  let reqs = reqObligationsFor JudgesHead sx univ iface args
   checkReqObligations sx univ walk loc scope reqs
 
 -- The substituted requirement obligations of the impl of [iface] whose head
@@ -2184,13 +2185,14 @@ checkEnteredReqs sx univ walk iface args loc scope =
 -- headless fallback), not a flat scan over every impl.
 -- THE `None` arm is not "nothing to check" — it is Door 4's `None` arm, one
 -- consumer over.  See `unroutedGroundReqs` directly below for why it rejects.
-reqObligationsFor : SiteCtx ->
+reqObligationsFor : HeadUse ->
+  SiteCtx ->
   ImplUniverse ->
   IfaceRef ->
   List Mono ->
   List (IfaceRef, List Mono)
-reqObligationsFor sx univ iface args =
-  match findMatchingImplReqsU sx univ iface args
+reqObligationsFor use sx univ iface args =
+  match findMatchingImplReqsU use sx univ iface args
     None => unroutedGroundReqs sx univ iface args
     Some (subst, reqs) => map (reqToObligation sx.sxModule subst) reqs
 
@@ -2503,6 +2505,7 @@ implGoalResiduals sx walk0 headIds givens iface0 args0 = go walk0 iface0 args0
             let cells = sigCellsOf headIds (flatMap monoVarCells args)
             let toRigid = sigRigidBindings headIds cells
             match (findMatchingImplReqsU
+              ReadsHead
               sx
               univ
               iface
@@ -3080,7 +3083,7 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
           None => []
           Some next => solvedOnWalk sx.sxModule next iface args (_ =>
             let univ = sx.sxModule.mcCells.residualUnivRef.value
-            match findMatchingImplReqsU sx univ iface args
+            match findMatchingImplReqsU ReadsHead sx univ iface args
               None => unroutedResidual sx iface args
               Some (subst, reqs) =>
                 if not
@@ -3103,7 +3106,12 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
                       (e =>
                         flatMap
                           (r => go e.sgWalk (fst r) (snd r))
-                          (reqObligationsFor sx univ e.sgIface e.sgArgs))
+                          (reqObligationsFor
+                            ReadsHead
+                            sx
+                            univ
+                            e.sgIface
+                            e.sgArgs))
                       (superGoalsEntered
                         sx.sxModule
                         univ

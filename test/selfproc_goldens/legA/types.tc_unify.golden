@@ -77,7 +77,7 @@ indexRowEquate : ModuleCtx -> List Atom -> List Atom -> Unit
 instantiate : ModuleCtx -> Scheme -> Mono
 instantiateLegacyVarTracked : ModuleCtx -> String -> Int -> Scheme -> MethodTrackedInstantiation
 instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
-instantiateTracked : ModuleCtx -> Scheme -> (Mono, List (Int, Mono))
+instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
 instantiateValueTracked : ModuleCtx -> String -> Scheme -> MethodTrackedInstantiation
 ioJoinClause : GraphCtx -> List Atom -> String
 ioLabel : EffLabel
@@ -142,7 +142,7 @@ recordEffectSites : ModuleCtx -> EffRow -> Unit
 recordFileValueFlow : ModuleCtx -> Option Loc -> Mono -> Mono -> Unit
 recordObl : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> Unit
 recordOblAt : ModuleCtx -> Predicate -> Int -> Provenance -> Option Loc -> ScopeId -> Unit
-recordSchemeCallObligations : ModuleCtx -> Int -> List VecObl -> List (Int, Mono) -> Unit
+recordSchemeCallObligations : ModuleCtx -> Int -> List VecObl -> MethodInstantiationSubst -> Unit
 refStored : DynCtx -> Mono -> Mono
 reportAuthorityFailure : ModuleCtx -> Option Loc -> Option String -> Authority -> Authority -> Unit
 reportIndexFailure : ModuleCtx -> Bool -> Option Loc -> Authority -> Authority -> Unit
@@ -160,7 +160,7 @@ slotLabelsNaming : String -> List Kind -> List Ty -> List String
 slotVariance : ModuleCtx -> Mono -> SlotVariance
 solveFlexibleUpper : ModuleCtx -> Authority -> Authority -> Bool
 solvedUpper : ModuleCtx -> Option Authority -> Bool
-substVecOblArgs : VecObl -> List (Int, Mono) -> Option (List Mono)
+substVecOblArgs : GraphCtx -> VecObl -> MethodInstantiationSubst -> Option (List Mono)
 substituteIndex : ModuleCtx -> Ref Authvar -> Authority -> Unit
 substituteIndexLinked : ModuleCtx -> Ref Authvar -> Authority -> Unit
 tagAllLitLocs : ModuleCtx -> Mono -> JoinContext -> Unit

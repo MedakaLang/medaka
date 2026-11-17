@@ -1,5 +1,5 @@
 # META
-source_lines=2333
+source_lines=2351
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
@@ -74,8 +74,9 @@ import types.effect_rows.{
 }
 import types.tc_types.{
   AbsorptionEvent(..), GoalPayload(..), GraphCtx(..), HeadVarRoot(..),
-  MethodReturnRequest(..), MStep(..), Obligation(..), Predicate(..),
-  QualifierDebt(..), RecordInfo(..), SiteKind(..), Windowed(..)
+  MethodInstantiationSubst(..), MethodReturnRequest(..), MStep(..),
+  Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
+  SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map(..)}
@@ -335,30 +336,47 @@ xmodOblArgId m = match normalize m
 -- exactly as the top-level arm always did.  A leaf outside [ids] is a variable the
 -- scheme does not quantify (`residualMixedPred`), the same at every use, so it is
 -- kept as itself.
+--
+-- The vector takes the whole instantiation, as the scheme's type does
+-- (EFFECTS-SEMANTICS §6.9): a row or an authority the scheme quantifies is this
+-- use's own in the goal.  Left as the scheme's cell, the goal's row is one no
+-- use can solve, and an instance that writes a row is refused at every use.
 export
-substOblArgs : List Int -> List Mono -> List (Int, Mono) -> Option (List Mono)
-substOblArgs ids xs0 subst = go xs0
+substOblArgs : GraphCtx ->
+  List Int ->
+  List Mono ->
+  MethodInstantiationSubst ->
+  Option (List Mono)
+substOblArgs gctx ids xs0 subst = go xs0
   where
     go [] = Some []
     go (m :: rest) = do
-      m2 <- substOblArg ids m subst
+      m2 <- substOblArg gctx ids m subst
       map (m2 :: _) (go rest)
 
--- ONE predicate argument under [subst]: every tyvar leaf mapped, structure preserved.
-substOblArg : List Int -> Mono -> List (Int, Mono) -> Option Mono
-substOblArg ids m0 subst = go m0
+-- ONE predicate argument under [subst]: every tyvar leaf mapped, every row and
+-- authority instantiated, structure preserved.
+substOblArg : GraphCtx ->
+  List Int ->
+  Mono ->
+  MethodInstantiationSubst ->
+  Option Mono
+substOblArg gctx ids m0 subst = go m0
   where
+    row r = substRow gctx subst.misEffectSubst subst.misAuthSubst r
     go m = match normalize m
-      TVar cell => match lookupAssocI (tyvarId cell) subst
+      TVar cell => match lookupAssocI (tyvarId cell) subst.misTypeSubst
         Some m2 => Some m2
         None => if containsI (tyvarId cell) ids then None else Some (TVar cell)
-      TQual a q => map (a2 => TQual a2 q) (go a)
+      TQual a q => map (a2 => TQual a2 (substAuth subst.misAuthSubst q)) (go a)
       TApp a b => do
         a2 <- go a
         map (b2 => TApp a2 b2) (go b)
       TFun a eff b => do
         a2 <- go a
-        map (b2 => TFun a2 eff b2) (go b)
+        map (b2 => TFun a2 (row eff) b2) (go b)
+      TEff r => Some (TEff (row r))
+      TAuth q => Some (TAuth (substAuth subst.misAuthSubst q))
       other => Some other
 
 -- the monos [ids] map to under [subst], in order; None if any id is unmapped.
@@ -2341,7 +2359,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
@@ -2422,10 +2440,10 @@ implDeclWithReqs _ = []
 (DFunDef false "authOrderTerm" ((PVar "q") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "cell")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "authvarId") (EVar "cell"))) (DoExpr (EIf (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "a")) (EVar "a") (EBinOp "::" (EVar "i") (EVar "a"))))))) (EVar "acc")) (EApp (EVar "authVars") (EVar "q"))))
 (DTypeSig true "xmodOblArgId" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "xmodOblArgId" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EApp (EVar "tyvarId") (EVar "cell")))) (arm PWild () (EApp (EVar "monoTyvarIds") (EVar "m")))))
-(DTypeSig true "substOblArgs" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "substOblArgs" ((PVar "ids") (PVar "xs0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Some") (EListLit))) (clause ((PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substOblArg") (EVar "ids")) (EVar "m")) (EVar "subst"))) (ELam ((PVar "m2")) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "m2") (EVar "_s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "substOblArg" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "Mono"))))))
-(DFunDef false "substOblArg" ((PVar "ids") (PVar "m0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "subst")) (arm (PCon "Some" (PVar "m2")) () (EApp (EVar "Some") (EVar "m2"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "ids")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TVar") (EVar "cell"))))))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EVar "map") (ELam ((PVar "a2")) (EApp (EApp (EVar "TQual") (EVar "a2")) (EVar "q")))) (EApp (EVar "go") (EVar "a")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EVar "map") (ELam ((PVar "b2")) (EApp (EApp (EVar "TApp") (EVar "a2")) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EVar "map") (ELam ((PVar "b2")) (EApp (EApp (EApp (EVar "TFun") (EVar "a2")) (EVar "eff")) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PVar "other") () (EApp (EVar "Some") (EVar "other"))))))) (EApp (EVar "go") (EVar "m0"))))
+(DTypeSig true "substOblArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "MethodInstantiationSubst") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "substOblArgs" ((PVar "gctx") (PVar "ids") (PVar "xs0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Some") (EListLit))) (clause ((PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "substOblArg") (EVar "gctx")) (EVar "ids")) (EVar "m")) (EVar "subst"))) (ELam ((PVar "m2")) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "m2") (EVar "_s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "substOblArg" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyApp (TyCon "Option") (TyCon "Mono")))))))
+(DFunDef false "substOblArg" ((PVar "gctx") (PVar "ids") (PVar "m0") (PVar "subst")) (ELetGroup ((lgb "row" (clause ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "substRow") (EVar "gctx")) (EFieldAccess (EVar "subst") "misEffectSubst")) (EFieldAccess (EVar "subst") "misAuthSubst")) (EVar "r")))) (lgb "go" (clause ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EFieldAccess (EVar "subst") "misTypeSubst")) (arm (PCon "Some" (PVar "m2")) () (EApp (EVar "Some") (EVar "m2"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "ids")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TVar") (EVar "cell"))))))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EVar "map") (ELam ((PVar "a2")) (EApp (EApp (EVar "TQual") (EVar "a2")) (EApp (EApp (EVar "substAuth") (EFieldAccess (EVar "subst") "misAuthSubst")) (EVar "q"))))) (EApp (EVar "go") (EVar "a")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EVar "map") (ELam ((PVar "b2")) (EApp (EApp (EVar "TApp") (EVar "a2")) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EVar "map") (ELam ((PVar "b2")) (EApp (EApp (EApp (EVar "TFun") (EVar "a2")) (EApp (EVar "row") (EVar "eff"))) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PCon "TEff" (PVar "r")) () (EApp (EVar "Some") (EApp (EVar "TEff") (EApp (EVar "row") (EVar "r"))))) (arm (PCon "TAuth" (PVar "q")) () (EApp (EVar "Some") (EApp (EVar "TAuth") (EApp (EApp (EVar "substAuth") (EFieldAccess (EVar "subst") "misAuthSubst")) (EVar "q"))))) (arm (PVar "other") () (EApp (EVar "Some") (EVar "other"))))))) (EApp (EVar "go") (EVar "m0"))))
 (DTypeSig true "substMonos" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
 (DFunDef false "substMonos" ((PList) PWild) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "substMonos" ((PCons (PVar "id") (PVar "rest")) (PVar "subst")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EVar "subst"))) (ELam ((PVar "mono")) (EApp (EApp (EVar "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "mono") (EVar "_s")))) (EApp (EApp (EVar "substMonos") (EVar "rest")) (EVar "subst"))))))
@@ -2956,7 +2974,7 @@ implDeclWithReqs _ = []
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "Tyvar" true) (mem "lookupAssocI" false) (mem "normalize" false) (mem "normalizeLink" false) (mem "ppGo" false) (mem "tupleHeadTagTc" false) (mem "tupleSpine" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authJoinAll" false) (mem "authNorm" false) (mem "authSub" false) (mem "authvarId" false) (mem "authVars" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomAuth" false) (mem "atomKey" false) (mem "atomsNorm" false) (mem "effrowNorm" false) (mem "effvarId" false) (mem "findAtom" false) (mem "pureRow" false) (mem "rowFlat" false) (mem "isJoinCell" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AbsorptionEvent" true) (mem "GoalPayload" true) (mem "GraphCtx" true) (mem "HeadVarRoot" true) (mem "MethodInstantiationSubst" true) (mem "MethodReturnRequest" true) (mem "MStep" true) (mem "Obligation" true) (mem "Predicate" true) (mem "QualifierDebt" true) (mem "RecordInfo" true) (mem "SiteKind" true) (mem "Windowed" true))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "OrdMap" false))))
@@ -3037,10 +3055,10 @@ implDeclWithReqs _ = []
 (DFunDef false "authOrderTerm" ((PVar "q") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "cell")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "authvarId") (EVar "cell"))) (DoExpr (EIf (EApp (EApp (EVar "containsI") (EVar "i")) (EVar "a")) (EVar "a") (EBinOp "::" (EVar "i") (EVar "a"))))))) (EVar "acc")) (EApp (EVar "authVars") (EVar "q"))))
 (DTypeSig true "xmodOblArgId" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Int"))))
 (DFunDef false "xmodOblArgId" ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EListLit (EApp (EVar "tyvarId") (EVar "cell")))) (arm PWild () (EApp (EVar "monoTyvarIds") (EVar "m")))))
-(DTypeSig true "substOblArgs" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono")))))))
-(DFunDef false "substOblArgs" ((PVar "ids") (PVar "xs0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Some") (EListLit))) (clause ((PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "substOblArg") (EVar "ids")) (EVar "m")) (EVar "subst"))) (ELam ((PVar "m2")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "m2") (EVar "_s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "substOblArg" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "Mono"))))))
-(DFunDef false "substOblArg" ((PVar "ids") (PVar "m0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "subst")) (arm (PCon "Some" (PVar "m2")) () (EApp (EVar "Some") (EVar "m2"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "ids")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TVar") (EVar "cell"))))))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "a2")) (EApp (EApp (EVar "TQual") (EVar "a2")) (EVar "q")))) (EApp (EVar "go") (EVar "a")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b2")) (EApp (EApp (EVar "TApp") (EVar "a2")) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b2")) (EApp (EApp (EApp (EVar "TFun") (EVar "a2")) (EVar "eff")) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PVar "other") () (EApp (EVar "Some") (EVar "other"))))))) (EApp (EVar "go") (EVar "m0"))))
+(DTypeSig true "substOblArgs" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "MethodInstantiationSubst") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))))
+(DFunDef false "substOblArgs" ((PVar "gctx") (PVar "ids") (PVar "xs0") (PVar "subst")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "Some") (EListLit))) (clause ((PCons (PVar "m") (PVar "rest"))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "substOblArg") (EVar "gctx")) (EVar "ids")) (EVar "m")) (EVar "subst"))) (ELam ((PVar "m2")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "m2") (EVar "_s")))) (EApp (EVar "go") (EVar "rest")))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "substOblArg" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyApp (TyCon "Option") (TyCon "Mono")))))))
+(DFunDef false "substOblArg" ((PVar "gctx") (PVar "ids") (PVar "m0") (PVar "subst")) (ELetGroup ((lgb "row" (clause ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "substRow") (EVar "gctx")) (EFieldAccess (EVar "subst") "misEffectSubst")) (EFieldAccess (EVar "subst") "misAuthSubst")) (EVar "r")))) (lgb "go" (clause ((PVar "m")) (EMatch (EApp (EVar "normalize") (EVar "m")) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EApp (EApp (EVar "lookupAssocI") (EApp (EVar "tyvarId") (EVar "cell"))) (EFieldAccess (EVar "subst") "misTypeSubst")) (arm (PCon "Some" (PVar "m2")) () (EApp (EVar "Some") (EVar "m2"))) (arm (PCon "None") () (EIf (EApp (EApp (EVar "containsI") (EApp (EVar "tyvarId") (EVar "cell"))) (EVar "ids")) (EVar "None") (EApp (EVar "Some") (EApp (EVar "TVar") (EVar "cell"))))))) (arm (PCon "TQual" (PVar "a") (PVar "q")) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "a2")) (EApp (EApp (EVar "TQual") (EVar "a2")) (EApp (EApp (EVar "substAuth") (EFieldAccess (EVar "subst") "misAuthSubst")) (EVar "q"))))) (EApp (EVar "go") (EVar "a")))) (arm (PCon "TApp" (PVar "a") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b2")) (EApp (EApp (EVar "TApp") (EVar "a2")) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PCon "TFun" (PVar "a") (PVar "eff") (PVar "b")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "go") (EVar "a"))) (ELam ((PVar "a2")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "b2")) (EApp (EApp (EApp (EVar "TFun") (EVar "a2")) (EApp (EVar "row") (EVar "eff"))) (EVar "b2")))) (EApp (EVar "go") (EVar "b")))))) (arm (PCon "TEff" (PVar "r")) () (EApp (EVar "Some") (EApp (EVar "TEff") (EApp (EVar "row") (EVar "r"))))) (arm (PCon "TAuth" (PVar "q")) () (EApp (EVar "Some") (EApp (EVar "TAuth") (EApp (EApp (EVar "substAuth") (EFieldAccess (EVar "subst") "misAuthSubst")) (EVar "q"))))) (arm (PVar "other") () (EApp (EVar "Some") (EVar "other"))))))) (EApp (EVar "go") (EVar "m0"))))
 (DTypeSig true "substMonos" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Mono"))))))
 (DFunDef false "substMonos" ((PList) PWild) (EApp (EVar "Some") (EListLit)))
 (DFunDef false "substMonos" ((PCons (PVar "id") (PVar "rest")) (PVar "subst")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EVar "subst"))) (ELam ((PVar "mono")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "_s")) (EBinOp "::" (EVar "mono") (EVar "_s")))) (EApp (EApp (EVar "substMonos") (EVar "rest")) (EVar "subst"))))))

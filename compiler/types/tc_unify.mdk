@@ -2192,13 +2192,14 @@ clampPrefix _ None = CDPUnknown
 clampPrefix _ (Some CDPUnknown) = CDPUnknown
 clampPrefix slots (Some (CDPLen k)) = CDPLen (minI k (listLen slots))
 
--- instantiate a scheme, returning both the mono and the (quantified id → fresh
--- var) substitution, so a caller can recover specific quantified variables
+-- instantiate a scheme, returning both the mono and the instantiation's
+-- substitution, so a caller can recover specific quantified variables and pose
+-- the scheme's context at this instance
 export
-instantiateTracked : ModuleCtx -> Scheme -> (Mono, List (Int, Mono))
+instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
 instantiateTracked mctx scheme =
   let inst = instantiateMethodTracked mctx scheme
-  (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
+  (inst.mtiBody, inst.mtiSubstitution)
 
 export
 instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
@@ -2329,7 +2330,7 @@ instantiateLegacyVarTracked mctx x id s =
   match lookupSchemeObls x id mctx.mcCells.schemeObligationsRef.value
     Some obs =>
       let inst = instantiateValueTracked mctx x s
-      recordSchemeCallObligations mctx id obs inst.mtiSubstitution.misTypeSubst
+      recordSchemeCallObligations mctx id obs inst.mtiSubstitution
       inst
     -- #673: schemeObligationsRef is a PER-MODULE ref (reset per module), so a CROSS-MODULE
     -- constrained binding used as a plain EVar has NO entry here.  For a PRELUDE binding
@@ -2339,11 +2340,7 @@ instantiateLegacyVarTracked mctx x id s =
     None => match declaredCrossModuleObls mctx x
       Some obs =>
         let inst = instantiateValueTracked mctx x s
-        recordSchemeCallObligations
-          mctx
-          id
-          obs
-          inst.mtiSubstitution.misTypeSubst
+        recordSchemeCallObligations mctx id obs inst.mtiSubstitution
         inst
       None => instantiateValueTracked mctx x s
 
@@ -2475,17 +2472,18 @@ xmodVecObl s v
 -- was deferred by; 0 = anchorless), stored on the record so a later increment (I2) can
 -- read it without a second migration.  If ANY id is absent from the subst (shouldn't
 -- happen for a quantified var) the whole predicate is skipped — a partial vector would
--- be a different predicate (#607).
+-- be a different predicate (#607).  [subst] is the whole instantiation: the goal's
+-- rows and authorities are this use's, as its types are.
 export
 recordSchemeCallObligations : ModuleCtx ->
   Int ->
   List VecObl ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   Unit
 recordSchemeCallObligations mctx originId xs0 subst = go xs0
   where
     go [] = ()
-    go (o :: rest) = match substVecOblArgs o subst
+    go (o :: rest) = match substVecOblArgs mctx.mcGraph o subst
       Some monos =>
         -- `schemeObligationsRef` and its cross-module mirrors
         -- store `VecObl`, whose interface half is an identity-carrying `IfaceRef`, so this
@@ -2507,10 +2505,13 @@ recordSchemeCallObligations mctx originId xs0 subst = go xs0
 -- entry maps its tyvar LEAVES through [subst] and keeps everything else as written.
 -- `None` (an unmapped quantified id) still skips the whole predicate: a partial vector
 -- is a different predicate (#607).
-substVecOblArgs : VecObl -> List (Int, Mono) -> Option (List Mono)
-substVecOblArgs o subst
-  | isEmptyL o.voArgs = substMonos o.voIds subst
-  | otherwise = substOblArgs o.voIds o.voArgs subst
+substVecOblArgs : GraphCtx ->
+  VecObl ->
+  MethodInstantiationSubst ->
+  Option (List Mono)
+substVecOblArgs gctx o subst
+  | isEmptyL o.voArgs = substMonos o.voIds subst.misTypeSubst
+  | otherwise = substOblArgs gctx o.voIds o.voArgs subst
 
 -- #837: (name, id)-keyed lookup over schemeObligationsRef.  id /= 0 keys the
 -- occurrence's binding EXACTLY; id == 0 falls to the bare-name scan (today's path).
