@@ -1840,8 +1840,8 @@ test "pin: no stdlib data, newtype or type declaration writes a host label in a 
 -- makes the arm red.
 expectedLib : List String
 expectedLib = [
-  "lib/chacha20.mdk", "lib/chacha20_poly1305.mdk", "lib/hkdf.mdk",
-  "lib/poly1305.mdk", "lib/refusal.mdk", "lib/words.mdk"
+  "lib/chacha20.mdk", "lib/chacha20_poly1305.mdk", "lib/field25519.mdk",
+  "lib/hkdf.mdk", "lib/poly1305.mdk", "lib/refusal.mdk", "lib/words.mdk"
 ]
 
 -- | The `.mdk` files under `xcrypto/lib`, relative to `xcrypto/`, sorted.

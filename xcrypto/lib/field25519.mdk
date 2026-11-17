@@ -1,0 +1,558 @@
+{- | Arithmetic modulo `p = 2^255 - 19` on ten limbs held in `U64`.
+
+   An `Fe` is an element of the field: `fromBytes` reads one from 32
+   little-endian bytes, `toBytes` writes its canonical encoding, and `add`,
+   `sub`, `mul`, `square`, `mulSmall` and `invert` compute in the field.
+   `cswap` exchanges two elements or not, by a mask. `Fe` has no `impl`, so
+   `==`, `debug`, string interpolation and arithmetic operators do not type
+   check on one; nothing here returns a `Bool`, an `Int` or a limb.
+
+   `fromBytes` reads the first 32 bytes, ignores bit 255 and accepts a value
+   in `[p, 2^255)` as itself (RFC 7748 § 5); `toBytes` reduces it. `invert`
+   is `x^(p - 2)`, so it inverts every element but zero and gives zero for
+   zero. `mulSmall f n` takes a public `n` in `[0, 2^17)`, such as RFC 7748's
+   `121665`, and panics outside it.
+
+   # Representation
+
+   The limbs `l0` to `l9` hold 26, 25, 26, 25, ... bits: limb `i` starts at
+   bit `ceil(25.5 i)` (0, 26, 51, 77, 102, 128, 153, 179, 204, 230), and the
+   element is `V = l0 + 2^26 l1 + 2^51 l2 + ... + 2^230 l9`, taken modulo p.
+   A product of limbs `i` and `j` lands at bit `ceil(25.5 i) + ceil(25.5 j)`,
+   which is the start of limb `i + j`, or one bit past it when `i` and `j`
+   are both odd (the factor 2 below). A product past limb 9 wraps, by
+   `2^255 = 19 (mod p)`, onto limb `i + j - 10` times 19 (38 when both are
+   odd).
+
+   Every `Fe` this module returns is tight: limbs 0, 2, 4, 6 and 8 below
+   2^26, limbs 1, 3, 5, 7 and 9 below 2^25 + 2^18. Every operation admits
+   tight operands and nothing else, so any composition of the exports stays
+   inside the table below. A tight element's value is below
+   `2^255 + 2^18 (2^26 + 2^77 + 2^128 + 2^179 + 2^230) < 2^255 + 2^249`,
+   which is below `2p`. Loose limbs exist only inside an operation: the sums
+   `add` and `sub` hand their carry chain (below 2^28), `mulSmall`'s
+   products (below 2^43) and `mul`'s product rows (below 2^62).
+
+   One carry chain, `carry`, ends every arithmetic operation: from limb 0
+   up, each limb keeps its low 26 or 25 bits and adds the rest to the next
+   limb; the bits of limb 9 above 25 fold into limb 0 times 19; and that
+   limb's own bits above 26 go into limb 1, which is why limb 1 alone may end
+   above its width.
+
+   # Bounds
+
+   Every limb is a `U64`, so a sum or a product wraps only past 2^64. Each
+   row is a strict upper bound, derived from the rows above it and from
+   tight operands. The widest value anywhere is a product row `h`, below
+   2^62, so nothing wraps and no step depends on a wrap.
+
+   The multiply, `mul` (and `square`, which is `mul f f`):
+
+   | value | bound | from |
+   |---|---|---|
+   | a limb of `f` or `g` | < 2^26 | tight: 2^25 + 2^18 < 2^26 |
+   | `g_j * c`, `c` one of 2, 19, 38 | < 38 * 2^26 < 2^32 | |
+   | a term, `f_i * g_j` or `f_i * (g_j * c)` | < 2^26 * 2^32 = 2^58 | |
+   | `h0` to `h9`, ten terms each | < 10 * 2^58 < 2^62 | |
+
+   The sums the other operations hand `carry`:
+
+   | value | bound | from |
+   |---|---|---|
+   | `add`: `f_i + g_i` | < 2^27 | |
+   | `sub`: `2p`'s limbs `twoP0`, `twoPEven`, `twoPOdd` | 2^27 - 38, 2^27 - 2, 2^26 - 2 | `2p = 2^256 - 38` |
+   | `sub`: `f_i + 2p_i` | >= 2p_i > `g_i` | `g_0`, an even `g_i` <= 2^26 - 1; an odd one < 2^25 + 2^18 |
+   | `sub`: `f_i + 2p_i - g_i` | < 2^26 + 2^27 < 2^28 | never below zero, by the row above |
+   | `mulSmall`: `f_i * n` | < 2^26 * 2^17 = 2^43 | `n` < 2^17, checked |
+
+   `p` itself would not do for `sub`: its limb 0 is 2^26 - 19 and its odd
+   limbs 2^25 - 1, below the tight bounds of `g`'s limbs, so `f_i + p_i -
+   g_i` could go below zero and wrap. `2p` is the smallest multiple of `p`
+   whose every limb is above the tight bound of the same limb.
+
+   The carry chain, `carry`, from ten limbs `s` below 2^62:
+
+   | value | bound | from |
+   |---|---|---|
+   | `c0` = `s0` | < 2^62 | |
+   | a carry, `c >> 26` or `c >> 25` of a `c` below 2^63 | < 2^38 | |
+   | `c1` to `c9` = `s_k` + the carry out of `c_(k-1)` | < 2^62 + 2^38 < 2^63 | by induction |
+   | `19 * (c9 >> 25)`, the fold into limb 0 | < 19 * 2^38 < 2^43 | |
+   | `r0` = `low26 c0 + 19 * (c9 >> 25)` | < 2^26 + 2^43 < 2^44 | |
+   | `r0 >> 26`, the carry into limb 1 | < 2^18 | |
+   | result limbs 0, 2, 4, 6, 8 | < 2^26 | `low26` |
+   | result limb 1 = `low25 c1 + (r0 >> 26)` | < 2^25 + 2^18 | |
+   | result limbs 3, 5, 7, 9 | < 2^25 | `low25` |
+
+   So `carry` returns tight limbs, and every operation does: `add`, `sub`,
+   `mul`, `square` and `mulSmall` end with it, `fromBytes` masks every limb
+   to its width, `invert` is a chain of `square` and `mul`, and `cswap`
+   returns, limb by limb, a limb of one of its operands.
+
+   # The freeze
+
+   `toBytes` writes `V mod p` for a tight `V`. It first computes the carry
+   out of `V + 19` through all ten limbs, `q` (from `q0 = (l0 + 19) >> 26`,
+   each `q_k = (l_k + q_(k-1)) >> w_k`), which is `floor((V + 19) / 2^255)`:
+   a chain of floors of a sum of non-negative limbs is the floor of the
+   whole. Each `l_k + q_(k-1)` is below 2^26 + 1 (2^25 + 2^18 + 1 for an
+   odd limb), so each `q_k` is 0 or 1, and since `V < 2^255 + 2^249`, `q`
+   is 1 exactly when `V >= p`. It then adds `19 q` to limb 0 and carries
+   once more, each limb plus a carry of at most 1 staying below 2^26 + 20,
+   and keeps each limb's low 26 or 25 bits. The carry out of limb 9, bit
+   255 of `V + 19 q`, is `q` and is dropped, so the limbs hold
+   `V + 19 q - 2^255 q = V - q p`: `V` when `V < p`, and `V - p`, which is
+   below `p` since `V < 2p`, otherwise. The limbs are then at their widths
+   and pack into eight 32-bit words with no overlap.
+
+   # Inversion
+
+   `invert z` is `z^(p - 2) = z^(2^255 - 21)` by a fixed chain of 254
+   squarings and 11 multiplications (the chain of ref10's fe_invert):
+   `z^11`, then `z^(2^5 - 1)`, `z^(2^10 - 1)`, `z^(2^20 - 1)`,
+   `z^(2^40 - 1)`, `z^(2^50 - 1)`, `z^(2^100 - 1)`, `z^(2^200 - 1)`,
+   `z^(2^250 - 1)`, and last `z^(2^255 - 32) * z^11`. The chain is the
+   same for every `z`. `invert zero` is zero, since every power of zero is.
+
+   # Constant time
+
+   Every element is secret. Every operation on a limb is `U64` `+`, `-`,
+   `*`, `bitAnd`, `bitOr`, `bitXor` or `shiftRight` and `shiftLeft` by a
+   literal, so each operation runs the same instructions for every element;
+   no `U64.addCarry` or `subBorrow`, whose carry is a `Bool`. `toBytes`
+   reduces by the arithmetic `q` above, not by a comparison, and `cswap`
+   blends by its mask. Bytes enter and leave through `lib.words`, which
+   masks them. The only branches are on public values: the byte index when
+   a word is read, `mulSmall`'s public `n`, and the count of squarings in
+   `invert`'s chain. Nothing indexes, sizes or divides by a secret. Each
+   exported function carries `@noinline`, so an audit finds its frame.
+   `xcrypto/test/constant_time_x25519_test.mdk` runs the audit over
+   `xcrypto/test/ct/field25519_probe.mdk`, which taints the encodings and the
+   swap masks and calls every exported function. -}
+import bytes.{Bytes}
+import lib.words.{loadLE, storeLE}
+import u32 as U32
+import u64 as U64
+
+{- | An element of the field modulo `2^255 - 19`. -}
+export data Fe = Fe {
+  l0 : U64,
+  l1 : U64,
+  l2 : U64,
+  l3 : U64,
+  l4 : U64,
+  l5 : U64,
+  l6 : U64,
+  l7 : U64,
+  l8 : U64,
+  l9 : U64,
+}
+
+{- | Zero. -}
+export
+zero : Fe
+zero = Fe {
+  l0 = 0,
+  l1 = 0,
+  l2 = 0,
+  l3 = 0,
+  l4 = 0,
+  l5 = 0,
+  l6 = 0,
+  l7 = 0,
+  l8 = 0,
+  l9 = 0,
+}
+
+{- | One. -}
+export
+one : Fe
+one = { zero | l0 = 1 }
+
+-- The limbs of `2p`: limb 0, the other even limbs, the odd limbs.
+twoP0 : U64
+twoP0 = 0x7ffffda
+
+twoPEven : U64
+twoPEven = 0x7fffffe
+
+twoPOdd : U64
+twoPOdd = 0x3fffffe
+
+-- `mulSmall`'s factor must be below this, 2^17.
+smallBound : Int
+smallBound = 131072
+
+-- The low 26 bits, the width of an even limb.
+low26 : U64 -> U64
+low26 x = U64.bitAnd x 0x3ffffff
+
+-- The low 25 bits, the width of an odd limb.
+low25 : U64 -> U64
+low25 x = U64.bitAnd x 0x1ffffff
+
+-- Everything above the low 26 bits.
+high26 : U64 -> U64
+high26 x = U64.shiftRight x 26
+
+-- Everything above the low 25 bits.
+high25 : U64 -> U64
+high25 x = U64.shiftRight x 25
+
+-- The ten limbs `s`, each below 2^62, as a tight element of the same value
+-- modulo p: one carry chain, limb 9's carry folded into limb 0 times 19,
+-- and limb 0's carry after that into limb 1.
+carry : Fe -> Fe
+carry s =
+  let c0 = s.l0
+  let c1 = s.l1 + high26 c0
+  let c2 = s.l2 + high25 c1
+  let c3 = s.l3 + high26 c2
+  let c4 = s.l4 + high25 c3
+  let c5 = s.l5 + high26 c4
+  let c6 = s.l6 + high25 c5
+  let c7 = s.l7 + high26 c6
+  let c8 = s.l8 + high25 c7
+  let c9 = s.l9 + high26 c8
+  let r0 = low26 c0 + high25 c9 * 19
+  Fe {
+    l0 = low26 r0,
+    l1 = low25 c1 + high26 r0,
+    l2 = low26 c2,
+    l3 = low25 c3,
+    l4 = low26 c4,
+    l5 = low25 c5,
+    l6 = low26 c6,
+    l7 = low25 c7,
+    l8 = low26 c8,
+    l9 = low25 c9,
+  }
+
+-- The 32-bit little-endian word `k` (bytes `4k` to `4k + 3`), as a `U64`.
+wordAt : Bytes -> Int -> U64
+wordAt bytes k = U64.fromU32 (loadLE bytes (4 * k))
+
+{- | The element whose encoding is the first 32 bytes of `bytes`, little-endian,
+   with bit 255 ignored; a value in `[p, 2^255)` is accepted as itself. The
+   index panics when `bytes` is shorter than 32, as `bytes[i]` does. -}
+@noinline
+export
+fromBytes : Bytes -> Fe
+fromBytes bytes =
+  let w0 = wordAt bytes 0
+  let w1 = wordAt bytes 1
+  let w2 = wordAt bytes 2
+  let w3 = wordAt bytes 3
+  let w4 = wordAt bytes 4
+  let w5 = wordAt bytes 5
+  let w6 = wordAt bytes 6
+  let w7 = wordAt bytes 7
+  Fe {
+    l0 = low26 w0,
+    l1 = low25 (U64.bitOr (U64.shiftRight w0 26) (U64.shiftLeft w1 6)),
+    l2 = low26 (U64.bitOr (U64.shiftRight w1 19) (U64.shiftLeft w2 13)),
+    l3 = low25 (U64.bitOr (U64.shiftRight w2 13) (U64.shiftLeft w3 19)),
+    l4 = low26 (U64.shiftRight w3 6),
+    l5 = low25 w4,
+    l6 = low26 (U64.bitOr (U64.shiftRight w4 25) (U64.shiftLeft w5 7)),
+    l7 = low25 (U64.bitOr (U64.shiftRight w5 19) (U64.shiftLeft w6 13)),
+    l8 = low26 (U64.bitOr (U64.shiftRight w6 12) (U64.shiftLeft w7 20)),
+    l9 = low25 (U64.shiftRight w7 6),
+  }
+
+{- | The canonical encoding of `f`: 32 bytes, little-endian, of its value
+   reduced below p. -}
+@noinline
+export
+toBytes : Fe -> Bytes
+toBytes f =
+  let q0 = high26 (f.l0 + 19)
+  let q1 = high25 (f.l1 + q0)
+  let q2 = high26 (f.l2 + q1)
+  let q3 = high25 (f.l3 + q2)
+  let q4 = high26 (f.l4 + q3)
+  let q5 = high25 (f.l5 + q4)
+  let q6 = high26 (f.l6 + q5)
+  let q7 = high25 (f.l7 + q6)
+  let q8 = high26 (f.l8 + q7)
+  let q = high25 (f.l9 + q8)
+  let c0 = f.l0 + q * 19
+  let c1 = f.l1 + high26 c0
+  let c2 = f.l2 + high25 c1
+  let c3 = f.l3 + high26 c2
+  let c4 = f.l4 + high25 c3
+  let c5 = f.l5 + high26 c4
+  let c6 = f.l6 + high25 c5
+  let c7 = f.l7 + high26 c6
+  let c8 = f.l8 + high25 c7
+  let c9 = f.l9 + high26 c8
+  let h0 = low26 c0
+  let h1 = low25 c1
+  let h2 = low26 c2
+  let h3 = low25 c3
+  let h4 = low26 c4
+  let h5 = low25 c5
+  let h6 = low26 c6
+  let h7 = low25 c7
+  let h8 = low26 c8
+  let h9 = low25 c9
+  storeLE
+    (map U32.truncateU64 [
+      U64.bitOr h0 (U64.shiftLeft h1 26),
+      U64.bitOr (U64.shiftRight h1 6) (U64.shiftLeft h2 19),
+      U64.bitOr (U64.shiftRight h2 13) (U64.shiftLeft h3 13),
+      U64.bitOr (U64.shiftRight h3 19) (U64.shiftLeft h4 6),
+      U64.bitOr h5 (U64.shiftLeft h6 25),
+      U64.bitOr (U64.shiftRight h6 7) (U64.shiftLeft h7 19),
+      U64.bitOr (U64.shiftRight h7 13) (U64.shiftLeft h8 12),
+      U64.bitOr (U64.shiftRight h8 20) (U64.shiftLeft h9 6),
+    ])
+
+{- | `f + g`. -}
+@noinline
+export
+add : Fe -> Fe -> Fe
+add f g = carry Fe {
+  l0 = f.l0 + g.l0,
+  l1 = f.l1 + g.l1,
+  l2 = f.l2 + g.l2,
+  l3 = f.l3 + g.l3,
+  l4 = f.l4 + g.l4,
+  l5 = f.l5 + g.l5,
+  l6 = f.l6 + g.l6,
+  l7 = f.l7 + g.l7,
+  l8 = f.l8 + g.l8,
+  l9 = f.l9 + g.l9,
+}
+
+{- | `f - g`, computed as `f + 2p - g`. -}
+@noinline
+export
+sub : Fe -> Fe -> Fe
+sub f g = carry Fe {
+  l0 = f.l0 + twoP0 - g.l0,
+  l1 = f.l1 + twoPOdd - g.l1,
+  l2 = f.l2 + twoPEven - g.l2,
+  l3 = f.l3 + twoPOdd - g.l3,
+  l4 = f.l4 + twoPEven - g.l4,
+  l5 = f.l5 + twoPOdd - g.l5,
+  l6 = f.l6 + twoPEven - g.l6,
+  l7 = f.l7 + twoPOdd - g.l7,
+  l8 = f.l8 + twoPEven - g.l8,
+  l9 = f.l9 + twoPOdd - g.l9,
+}
+
+{- | `f * g`: the hundred limb products, folded by 19 past limb 9, then one
+   carry chain. -}
+@noinline
+export
+mul : Fe -> Fe -> Fe
+mul f g =
+  let h0 =
+    f.l0 * g.l0
+      + f.l1 * (g.l9 * 38)
+      + f.l2 * (g.l8 * 19)
+      + f.l3 * (g.l7 * 38)
+      + f.l4 * (g.l6 * 19)
+      + f.l5 * (g.l5 * 38)
+      + f.l6 * (g.l4 * 19)
+      + f.l7 * (g.l3 * 38)
+      + f.l8 * (g.l2 * 19)
+      + f.l9 * (g.l1 * 38)
+  let h1 =
+    f.l0 * g.l1
+      + f.l1 * g.l0
+      + f.l2 * (g.l9 * 19)
+      + f.l3 * (g.l8 * 19)
+      + f.l4 * (g.l7 * 19)
+      + f.l5 * (g.l6 * 19)
+      + f.l6 * (g.l5 * 19)
+      + f.l7 * (g.l4 * 19)
+      + f.l8 * (g.l3 * 19)
+      + f.l9 * (g.l2 * 19)
+  let h2 =
+    f.l0 * g.l2
+      + f.l1 * (g.l1 * 2)
+      + f.l2 * g.l0
+      + f.l3 * (g.l9 * 38)
+      + f.l4 * (g.l8 * 19)
+      + f.l5 * (g.l7 * 38)
+      + f.l6 * (g.l6 * 19)
+      + f.l7 * (g.l5 * 38)
+      + f.l8 * (g.l4 * 19)
+      + f.l9 * (g.l3 * 38)
+  let h3 =
+    f.l0 * g.l3
+      + f.l1 * g.l2
+      + f.l2 * g.l1
+      + f.l3 * g.l0
+      + f.l4 * (g.l9 * 19)
+      + f.l5 * (g.l8 * 19)
+      + f.l6 * (g.l7 * 19)
+      + f.l7 * (g.l6 * 19)
+      + f.l8 * (g.l5 * 19)
+      + f.l9 * (g.l4 * 19)
+  let h4 =
+    f.l0 * g.l4
+      + f.l1 * (g.l3 * 2)
+      + f.l2 * g.l2
+      + f.l3 * (g.l1 * 2)
+      + f.l4 * g.l0
+      + f.l5 * (g.l9 * 38)
+      + f.l6 * (g.l8 * 19)
+      + f.l7 * (g.l7 * 38)
+      + f.l8 * (g.l6 * 19)
+      + f.l9 * (g.l5 * 38)
+  let h5 =
+    f.l0 * g.l5
+      + f.l1 * g.l4
+      + f.l2 * g.l3
+      + f.l3 * g.l2
+      + f.l4 * g.l1
+      + f.l5 * g.l0
+      + f.l6 * (g.l9 * 19)
+      + f.l7 * (g.l8 * 19)
+      + f.l8 * (g.l7 * 19)
+      + f.l9 * (g.l6 * 19)
+  let h6 =
+    f.l0 * g.l6
+      + f.l1 * (g.l5 * 2)
+      + f.l2 * g.l4
+      + f.l3 * (g.l3 * 2)
+      + f.l4 * g.l2
+      + f.l5 * (g.l1 * 2)
+      + f.l6 * g.l0
+      + f.l7 * (g.l9 * 38)
+      + f.l8 * (g.l8 * 19)
+      + f.l9 * (g.l7 * 38)
+  let h7 =
+    f.l0 * g.l7
+      + f.l1 * g.l6
+      + f.l2 * g.l5
+      + f.l3 * g.l4
+      + f.l4 * g.l3
+      + f.l5 * g.l2
+      + f.l6 * g.l1
+      + f.l7 * g.l0
+      + f.l8 * (g.l9 * 19)
+      + f.l9 * (g.l8 * 19)
+  let h8 =
+    f.l0 * g.l8
+      + f.l1 * (g.l7 * 2)
+      + f.l2 * g.l6
+      + f.l3 * (g.l5 * 2)
+      + f.l4 * g.l4
+      + f.l5 * (g.l3 * 2)
+      + f.l6 * g.l2
+      + f.l7 * (g.l1 * 2)
+      + f.l8 * g.l0
+      + f.l9 * (g.l9 * 38)
+  let h9 =
+    f.l0 * g.l9
+      + f.l1 * g.l8
+      + f.l2 * g.l7
+      + f.l3 * g.l6
+      + f.l4 * g.l5
+      + f.l5 * g.l4
+      + f.l6 * g.l3
+      + f.l7 * g.l2
+      + f.l8 * g.l1
+      + f.l9 * g.l0
+  carry Fe {
+    l0 = h0,
+    l1 = h1,
+    l2 = h2,
+    l3 = h3,
+    l4 = h4,
+    l5 = h5,
+    l6 = h6,
+    l7 = h7,
+    l8 = h8,
+    l9 = h9,
+  }
+
+{- | `f * f`. -}
+@noinline
+export
+square : Fe -> Fe
+square f = mul f f
+
+{- | `f * n` for a public `n` in `[0, 2^17)`; panics for any other `n`. -}
+@noinline
+export
+mulSmall : Fe -> Int -> Fe
+mulSmall f n =
+  if n < 0 || n >= smallBound then
+    panic "field25519.mulSmall: \{intToString n} is outside [0, 2^17)"
+  else
+    let k = U64.truncate n
+    carry Fe {
+      l0 = f.l0 * k,
+      l1 = f.l1 * k,
+      l2 = f.l2 * k,
+      l3 = f.l3 * k,
+      l4 = f.l4 * k,
+      l5 = f.l5 * k,
+      l6 = f.l6 * k,
+      l7 = f.l7 * k,
+      l8 = f.l8 * k,
+      l9 = f.l9 * k,
+    }
+
+-- `f` squared `n` times, for a public `n`.
+squareTimes : Fe -> Int -> Fe
+squareTimes f n = fold (acc _ => square acc) f [1..=n]
+
+{- | `z^(p - 2)`: the inverse of a non-zero `z`, and zero for zero. -}
+@noinline
+export
+invert : Fe -> Fe
+invert z =
+  let z2 = square z
+  let z9 = mul (squareTimes z2 2) z
+  let z11 = mul z9 z2
+  let x5 = mul (square z11) z9
+  let x10 = mul (squareTimes x5 5) x5
+  let x20 = mul (squareTimes x10 10) x10
+  let x40 = mul (squareTimes x20 20) x20
+  let x50 = mul (squareTimes x40 10) x10
+  let x100 = mul (squareTimes x50 50) x50
+  let x200 = mul (squareTimes x100 100) x100
+  let x250 = mul (squareTimes x200 50) x50
+  mul (squareTimes x250 5) z11
+
+-- Each limb of `f` xored with the same limb of `t`.
+xorLimbs : Fe -> Fe -> Fe
+xorLimbs f t = Fe {
+  l0 = U64.bitXor f.l0 t.l0,
+  l1 = U64.bitXor f.l1 t.l1,
+  l2 = U64.bitXor f.l2 t.l2,
+  l3 = U64.bitXor f.l3 t.l3,
+  l4 = U64.bitXor f.l4 t.l4,
+  l5 = U64.bitXor f.l5 t.l5,
+  l6 = U64.bitXor f.l6 t.l6,
+  l7 = U64.bitXor f.l7 t.l7,
+  l8 = U64.bitXor f.l8 t.l8,
+  l9 = U64.bitXor f.l9 t.l9,
+}
+
+{- | `(f, g)` when `mask` is 0 and `(g, f)` when it is all ones (`0 - 1`);
+   no other mask is admitted. -}
+@noinline
+export
+cswap : U64 -> Fe -> Fe -> (Fe, Fe)
+cswap mask f g =
+  let t = xorLimbs f g
+  let m = Fe {
+    l0 = U64.bitAnd mask t.l0,
+    l1 = U64.bitAnd mask t.l1,
+    l2 = U64.bitAnd mask t.l2,
+    l3 = U64.bitAnd mask t.l3,
+    l4 = U64.bitAnd mask t.l4,
+    l5 = U64.bitAnd mask t.l5,
+    l6 = U64.bitAnd mask t.l6,
+    l7 = U64.bitAnd mask t.l7,
+    l8 = U64.bitAnd mask t.l8,
+    l9 = U64.bitAnd mask t.l9,
+  }
+  (xorLimbs f m, xorLimbs g m)
