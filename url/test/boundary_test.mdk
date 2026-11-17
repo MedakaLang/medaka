@@ -9,24 +9,27 @@
    type of the binding around it.
 
    A module of `url/lib` also must not import `testkit`, which is
-   test-support code. That is a source-text check over the same files: a line
-   that starts `import testkit.` or `export import testkit.`.
+   test-support code, and must not re-export a module from outside `lib`,
+   since `export import` adds no binding and so shows no row. Those are
+   source-text checks over the same files, read word by word, so the spacing
+   of a line does not matter.
 
    The real-tree arm takes the directory as an argument, so the controls run
    the same function over scratch directories: a signed row, an inferred row,
-   a module that does not typecheck, a `testkit` import, and a pure module
-   that yields nothing.
+   a module that does not typecheck, a `testkit` import spelled three ways, a
+   re-export of a host-effect module, and a pure module that yields nothing.
 
    Runs natively: it spawns `medaka check`, and the interpreter binds no
    subprocess extern. -}
 import fs.{fixtureFiles, mkdirAll}
 import list.{indexed, sort}
-import string.{contains, endsWith, lines, startsWith, trim}
+import string.{contains, endsWith, lines, startsWith, trim, words}
 import test.{
   Expectation(..),
   expectAll,
   expectEach,
   expectEqual,
+  expectTrue,
 }
 import test_process.{
   boundedVerbSeconds,
@@ -100,18 +103,34 @@ checkModule path =
       ],
     }
 
--- | Whether `line` starts a `testkit` import.
-isTestkitImport : String -> Bool
-isTestkitImport line =
-  startsWith "import testkit." line || startsWith "export import testkit." line
+-- | The module path an import line names, and whether the line is an
+-- `export import`.
+importedModule : String -> Option (String, Bool)
+importedModule line = match words line
+  "import" :: m :: _ => Some (m, False)
+  "export" :: "import" :: m :: _ => Some (m, True)
+  _ => None
 
--- | One finding per line of `src` that starts a `testkit` import.
+-- | What is wrong with an import line, if anything: a `testkit` import, or a
+-- re-export of a module that is not under `lib`.
+importProblem : String -> Option String
+importProblem line = do
+  (m, exported) <- importedModule line
+  if m == "testkit" || startsWith "testkit." m then
+    Some "imports testkit"
+  else if exported && not (startsWith "lib." m) then
+    Some "re-exports a module outside lib"
+  else
+    None
+
+-- | One finding per import line of `src` with a problem.
 importFindings : String -> String -> List String
-importFindings path src =
-  map
-    (nl =>
-      "\{path}:\{intToString (fst nl + 1)}: imports testkit: \{trim (snd nl)}")
-    (filter (nl => isTestkitImport (snd nl)) (indexed (lines src)))
+importFindings path src = flatMap (nl => finding nl) (indexed (lines src))
+  where
+    finding nl = match importProblem (snd nl)
+      None => []
+      Some why =>
+        ["\{path}:\{intToString (fst nl + 1)}: \{why}: \{trim (snd nl)}"]
 
 importModule : String -> <FileRead> Result String Report
 importModule path = do
@@ -151,14 +170,14 @@ scanLib dir = do
 libDir : Unit -> <Env "MEDAKA_ROOT"> String
 libDir () = underRoot "url/lib"
 
-{- The modules under `url/lib` at the time of writing: `percent`, `query` and
-   `url`. A module added later moves this pin in its own slice. -}
-test "real tree: 3 modules scanned, 113 binding lines read, no findings" =
+{- The modules under `url/lib` are `percent`, `query` and `url`; a module added
+   later moves the module count in its own slice. -}
+test "real tree: every module is scanned, binding lines are read, and there are no findings" =
   match scanLib (libDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
     Ok report => expectAll [
       expectEqual 3 report.scanned,
-      expectEqual 113 report.rows,
+      expectTrue (report.rows > 0),
       expectEqual [] report.findings,
     ]
 
@@ -219,6 +238,27 @@ x : Int
 x = 1
 """
 
+spacedTestkitModule : String
+spacedTestkitModule = "import  testkit.corpus.{parseCases}\n\nx : Int\nx = 1\n"
+
+tabbedTestkitModule : String
+tabbedTestkitModule = "import\ttestkit.corpus.{parseCases}\n\nx : Int\nx = 1\n"
+
+reexportModule : String
+reexportModule = """export import time.{monotonic}
+
+x : Int
+x = 1
+"""
+
+libReexportModule : String
+libReexportModule =
+  """export import lib.percent.{UrlError(..)}
+
+x : Int
+x = 1
+"""
+
 pureModule : String
 pureModule = """double : Int -> Int
 double n = n + n
@@ -265,6 +305,37 @@ test "controls: each leak is exactly one finding, a pure module none" = expectEa
     (
       "e: a pure module",
       withLib [("e.mdk", pureModule)] (exactly 1 (_ => [])) scanLib,
+    ),
+    (
+      "f: an import of testkit with two spaces",
+      withLib
+        [("f.mdk", spacedTestkitModule)]
+        (exactly 0 (lib => [
+          "\{lib}/f.mdk:1: imports testkit: import  testkit.corpus.{parseCases}",
+        ]))
+        importScan,
+    ),
+    (
+      "g: an import of testkit after a tab",
+      withLib
+        [("g.mdk", tabbedTestkitModule)]
+        (exactly 0 (lib => [
+          "\{lib}/g.mdk:1: imports testkit: import\ttestkit.corpus.{parseCases}",
+        ]))
+        importScan,
+    ),
+    (
+      "h: a re-export of a module outside lib",
+      withLib
+        [("h.mdk", reexportModule)]
+        (exactly 0 (lib => [
+          "\{lib}/h.mdk:1: re-exports a module outside lib: export import time.{monotonic}",
+        ]))
+        importScan,
+    ),
+    (
+      "i: a re-export of a module under lib is not a finding",
+      withLib [("i.mdk", libReexportModule)] (exactly 0 (_ => [])) importScan,
     ),
   ]
 

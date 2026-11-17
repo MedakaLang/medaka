@@ -22,9 +22,16 @@ import lib.url.{
   userinfo,
   withQuery,
 }
-import list.{range}
-import string.{concat, fromChar, repeat, split, toChars}
-import test.{Expectation(..), expectAll, expectEach, expectEqual, expectTrue}
+import list.{drop, range, take}
+import string.{concat, fromChar, repeat, split, toChars, toLower}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectAtLeast,
+  expectEach,
+  expectEqual,
+  expectTrue,
+}
 
 -- The error's component and byte offset; the text is never matched.
 refusedAt : Component -> Int -> String -> Expectation
@@ -195,6 +202,7 @@ test "G3: a % is followed by two hex digits" = expectEach [
   ("in a query", refusedAt QueryPart 12 "http://h/?a=%4"),
   ("in a fragment", refusedAt FragmentPart 10 "http://h/#%"),
   ("in userinfo", refusedAt UserinfoPart 7 "http://%g@h/"),
+  ("a bad second digit", refusedAt PathPart 9 "http://h/%1g"),
   (
     "well formed escapes pass",
     accepted "http://h/%00%ff%AB" "http://h/%00%ff%AB",
@@ -376,21 +384,56 @@ test "an IPv6 literal is read by the grammar and printed in RFC 5952 form" = exp
 
 -- # The properties
 
--- A URL that is built from generated characters, so that most are refused
--- and a share is accepted; the test says how many of each.
+-- A URL built from generated characters, so that most are refused and a share
+-- is accepted; the sweep says how many of each. The first number sizes the
+-- userinfo, the host and the port, the next ones are their characters, and the
+-- rest is the path.
 pool : String
 pool = "abcxyz019-._~!$&'()*+,;=:@/?#%[]\\ {}<>^|\"éHT"
 
-poolChars : Array Char
-poolChars = toChars pool
+userPool : String
+userPool = "aB1-._~!$&'()*+,;=:"
 
-pick : Int -> String
-pick n =
-  fromChar
-    poolChars[(n % length poolChars + length poolChars) % length poolChars]
+hostPool : String
+hostPool = "abHT19.-[]:"
+
+portPool : String
+portPool = "0189a"
+
+pickFrom : String -> Int -> String
+pickFrom chars n =
+  let cs = toChars chars
+  fromChar cs[(n % length cs + length cs) % length cs]
+
+spell : String -> List Int -> String
+spell chars ns = concat (map (pickFrom chars) ns)
+
+-- The candidate for `ns`, with `onHost` applied to its host.
+render : (String -> String) -> List Int -> String
+render _ [] = "http://h/"
+render onHost (k :: ns) =
+  let size = (k % 100 + 100) % 100
+  let nu = size % 4
+  let nh = 1 + size / 4 % 5
+  let np = size / 20 % 4
+  let user = spell userPool (take nu ns)
+  let host = spell hostPool (take nh (drop nu ns))
+  let port = spell portPool (take np (drop (nu + nh) ns))
+  let rest = spell pool (drop (nu + nh + np) ns)
+  concat [
+    "http://",
+    if user == "" then "" else user ++ "@",
+    onHost host,
+    if port == "" then "" else ":" ++ port,
+    "/",
+    rest,
+  ]
 
 candidate : List Int -> String
-candidate ns = "http://h/" ++ concat (map pick ns)
+candidate = render (h => h)
+
+hostLowered : List Int -> String
+hostLowered = render toLower
 
 prop "a printed URL parses back to itself" (ns : List Int) =
   match parse (candidate ns)
@@ -400,19 +443,29 @@ prop "a printed URL parses back to itself" (ns : List Int) =
 prop "a printed URL is the input, with the host lowercased" (ns : List Int) =
   match parse (candidate ns)
     Err _ => True
-    Ok u => toString u == candidate ns
+    Ok u => toString u == hostLowered ns
+
+sweepInputs : List (List Int)
+sweepInputs =
+  map (i => map (j => i * 7 + j * 13) (range 0 (i % 24))) (range 0 3000)
 
 test "the sweep accepts and refuses a share of the generated inputs" =
-  let inputs =
-    map
-      (i => candidate (map (j => i * 7 + j * 13) (range 0 (i % 9))))
-      (range 0 400)
-  let ok = count (s => isOk (parse s)) inputs
-  let printed = filter (s => map toString (parse s) == Ok s) inputs
+  let accepted = filter (ns => isOk (parse (candidate ns))) sweepInputs
+  let printed =
+    filter
+      (ns => map toString (parse (candidate ns)) == Ok (hostLowered ns))
+      accepted
+  let folded = filter (ns => candidate ns /= hostLowered ns) accepted
+  let withUser =
+    filter
+      (ns => map userinfo (okOf (parse (candidate ns))) /= Some None)
+      accepted
   expectAll [
-    expectTrue (ok > 20),
-    expectTrue (ok < 400),
-    expectEqual ok (length printed),
+    expectAtLeast 250 (length accepted),
+    expectTrue (length accepted < length sweepInputs),
+    expectEqual (length accepted) (length printed),
+    expectAtLeast 80 (length folded),
+    expectAtLeast 100 (length withUser),
   ]
 
 test "a 1 MB path parses" =
@@ -517,6 +570,71 @@ test "join: dot segments" = expectEach [
   ),
 ]
 
+-- `join` and `normalize` of its result name one dot-free path.
+agreesOnDots : String -> String -> Expectation
+agreesOnDots baseText ref =
+  expectEqual (joined baseText ref) (printedNormal (joined baseText ref))
+
+test "join: the base path is cleaned of dot segments before the reference is merged" = expectEach
+  [
+    (
+      "a trailing ..",
+      expectEqual "https://h/g" (joined "https://h/a/.." "g"),
+    ),
+    (
+      "a trailing %2e%2e",
+      expectEqual "https://h/g" (joined "https://h/a/%2e%2e" "g"),
+    ),
+    (
+      "a trailing .. and a dotted reference",
+      expectEqual "http://h/a/x" (joined "http://h/a/b/.." "./x"),
+    ),
+    (
+      "dots inside the base path",
+      expectEqual "http://h/a/c/g" (joined "http://h/a/./b/../c/d" "g"),
+    ),
+    (
+      "the result agrees with the normalized base",
+      expectEqual (joined "http://h/a/" "g") (joined "http://h/a/b/.." "g"),
+    ),
+    (
+      "a rootless base path with no authority is merged as written",
+      expectEqual "foo:a/b/g" (joined "foo:a/b/.." "g"),
+    ),
+    ("agree: ..", agreesOnDots "https://h/a/.." "g"),
+    ("agree: %2e%2e", agreesOnDots "https://h/a/%2e%2e" "g"),
+  ]
+
+test "join: a segment that decodes to . or .. is a dot segment" = expectEach [
+  (
+    "%2e%2e then ..",
+    expectEqual "http://h/" (joined "http://h/" "a/%2e%2e/.."),
+  ),
+  (
+    "%2E then ..",
+    expectEqual "http://h/x/y/" (joined "http://h/x/y/" "z/%2E/.."),
+  ),
+  (
+    "a leading %2e%2e then ..",
+    expectEqual "http://h/" (joined "http://h/b/" "%2e%2e/.."),
+  ),
+  (
+    ".%2E and %2e. are double dots",
+    expectEqual "http://h/z" (joined "http://h/a/b/c" ".%2E/%2e./z"),
+  ),
+  (
+    "a trailing %2E keeps the slash",
+    expectEqual "http://h/a/b/" (joined "http://h/a/b/c" "%2E"),
+  ),
+  (
+    "%2e2e is not a dot segment",
+    expectEqual "http://h/a/%2e2e/x" (joined "http://h/a/" "%2e2e/x"),
+  ),
+  ("agree: %2e%2e then ..", agreesOnDots "http://h/" "a/%2e%2e/.."),
+  ("agree: %2E then ..", agreesOnDots "http://h/x/y/" "z/%2E/.."),
+  ("agree: .%2E", agreesOnDots "http://h/a/b/c" ".%2E/%2e./z"),
+]
+
 test "removeDotSegments: the two examples of § 5.2.4, and the edges" = expectEach
   [
     (
@@ -532,6 +650,15 @@ test "removeDotSegments: the two examples of § 5.2.4, and the edges" = expectEa
     ("a leading ./", expectEqual "a" (removeDotSegments "./a")),
     ("a lone dot", expectEqual "" (removeDotSegments ".")),
     ("a lone double dot", expectEqual "" (removeDotSegments "..")),
+    (
+      "an escaped dot, in any case",
+      expectEqual "/b" (removeDotSegments "/a/%2e%2E/b"),
+    ),
+    (
+      "an escaped dot is a dot segment at the start",
+      expectEqual "a" (removeDotSegments "%2E/%2e%2E/a"),
+    ),
+    ("a lone escaped dot", expectEqual "" (removeDotSegments "%2e")),
     ("empty segments stay", expectEqual "/a//b/" (removeDotSegments "/a//b/")),
   ]
 
@@ -870,6 +997,46 @@ test "D5: normalize writes ' as %27 in the query of a network scheme only" = exp
     ),
   ]
 
+test "F4: normalize writes ; = and every : after the first in the userinfo of a network scheme as %3B %3D %3A" = expectEach
+  [
+    (
+      "semicolon and equals",
+      expectEqual "http://a%3Bb%3Dc@h/" (printedNormal "http://a;b=c@h/"),
+    ),
+    (
+      "the first colon stays, the others are escaped",
+      expectEqual
+        "http://a%3Bb%3Dc:d%3Ae@h/"
+        (printedNormal "http://a;b=c:d:e@h/"),
+    ),
+    (
+      "in a password",
+      expectEqual "http://u:%3B%3D%3A@h/" (printedNormal "http://u:;=:@h/"),
+    ),
+    (
+      "an escape already there is not escaped twice",
+      expectEqual "http://a%3B:%3A@h/" (printedNormal "http://a%3b:%3a@h/"),
+    ),
+    (
+      "another scheme keeps its userinfo",
+      expectEqual "foo://a;b=c:d:e@h/" (printedNormal "foo://a;b=c:d:e@h/"),
+    ),
+    (
+      "idempotent",
+      expectEqual
+        (printedNormal "wss://a;b=c:d:e@h/")
+        (printedNormal (printedNormal "wss://a;b=c:d:e@h/")),
+    ),
+    (
+      "the printed form parses back to itself",
+      expectEqual
+        (Some "http://a%3Bb%3Dc:d%3Ae@h/")
+        (map
+          (u => toString (normalize u))
+          (okOf (parse (printedNormal "http://a;b=c:d:e@h/")))),
+    ),
+  ]
+
 -- Generated URLs for the normalize properties: a prefix picked by the first
 -- number, then characters that make escapes, dots and slashes likely.
 prefixes : List String
@@ -878,6 +1045,7 @@ prefixes = [
   "https://h:443",
   "http://[0:0::1]:",
   "foo://U@HoSt",
+  "http://U;x=:p:q@H",
   "foo:",
   "foo:/x",
 ]

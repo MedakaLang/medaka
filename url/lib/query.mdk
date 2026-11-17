@@ -3,8 +3,9 @@
    `pairs` splits the query on `&`, skips an empty segment, splits a segment
    on its first `=` (without one the value is empty), reads `+` as a space
    and then percent-decodes, so `%2B` is a plus. `encodePairs` is its
-   inverse: each name and value is percent-encoded with a space written `+`,
-   so a plus is `%2B`. -}
+   inverse: each name and value is written with the form byte set, which keeps
+   letters, digits and `*-._`, writes a space `+` and every other byte `%XX`,
+   so a plus is `%2B` and `~` is `%7E`. -}
 
 import lib.percent.{
   Component(..), UrlError(..), decodeComponent, encodeComponent
@@ -65,15 +66,21 @@ encodePairs ps = join "&" (map encodePair ps)
 encodePair : (String, String) -> String
 encodePair (name, value) = "\{formEncode name}=\{formEncode value}"
 
--- `encodeComponent` writes a space `%20`; a `%` is always `%25`, so no other
--- `%20` can occur in its output.
+-- The form byte set keeps ASCII letters, digits and `*-._`, writes a space `+`
+-- and every other byte `%XX`. `encodeComponent` keeps `~` and writes `*` and a
+-- space as `%2A` and `%20`; a `%` is always `%25`, so no other `%2A` or `%20`
+-- can occur in its output.
 formEncode : String -> String
-formEncode s = replaceAll "%20" "+" (encodeComponent s)
+formEncode s =
+  replaceAll
+    "%20"
+    "+"
+    (replaceAll "%2A" "*" (replaceAll "~" "%7E" (encodeComponent s)))
 
 {- | `u` with its query replaced by the pairs; none removes the query.
 
    `withQuery` cannot refuse the text of `encodePairs`: it holds only
-   unreserved bytes, `+`, `=`, `&` and `%` before two hex digits, so the
+   letters, digits, `*-._`, `+`, `=`, `&` and `%` before two hex digits, so the
    `resultOr` default is never taken. -}
 export
 withPairs : List (String, String) -> Url -> Url
