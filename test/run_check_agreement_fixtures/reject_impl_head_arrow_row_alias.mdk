@@ -1,0 +1,12 @@
+-- The head is an alias of an arrow.
+-- Expected diagnostic: the instance and the goal differ in a row.
+type Thunk = Unit -> Unit
+
+interface Runner f where
+  runIt : f -> Unit
+
+impl Runner Thunk where
+  runIt f = f ()
+
+main : <> Unit
+main = runIt (u => putStr "LEAK\n")

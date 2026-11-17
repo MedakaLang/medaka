@@ -1,0 +1,17 @@
+-- The other direction: the instance returns a function at its head's row and
+-- the use takes it at a pure arrow.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Mk f where
+  mk : Unit -> f
+
+impl Mk (Unit -> <Stdout> Unit) where
+  mk _u = v => putStr "LEAK\n"
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let f : Unit -> Unit = mk ()
+  f ()
+
+main =
+  pureCaller ()
+  println "done"

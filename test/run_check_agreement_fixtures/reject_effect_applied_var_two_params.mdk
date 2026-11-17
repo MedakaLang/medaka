@@ -1,0 +1,21 @@
+-- A two-argument applied variable over a type holding two cells.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument.
+data Two a b = Two (Ref a) (Ref b)
+
+keep2 : f a b -> f a b -> f a b
+keep2 x _y = x
+
+pureCaller : Unit -> Unit
+pureCaller _u =
+  let r : Ref (Unit -> Unit) = Ref (v => ())
+  let t1 : Two Int (Unit -> Unit) = Two (Ref 1) r
+  let t2 : Two Int (Unit -> <Stdout> Unit) = Two (Ref 1) (Ref (v => ()))
+  match keep2 t1 t2
+    Two _ c =>
+      c := v => putStr "LEAK\n"
+      r.value ()
+
+main =
+  pureCaller ()
+  println "done"

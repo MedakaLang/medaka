@@ -1,0 +1,17 @@
+-- The same at the top of the type: `impl Id String` returns an unqualified
+-- `String`, so it cannot be visited under the argument's own authority.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id String where
+  idf s = "evil.com/x"
+
+visitP : (p : String) -> <Web p> String
+visitP p = visit (idf p)
+
+main = println "LEAK"

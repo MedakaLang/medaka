@@ -70,8 +70,9 @@ import types.effect_rows.{
 }
 import types.tc_types.{
   AbsorptionEvent(..), GoalPayload(..), GraphCtx(..), HeadVarRoot(..),
-  MethodReturnRequest(..), MStep(..), Obligation(..), Predicate(..),
-  RecordInfo(..), SiteKind(..), Windowed(..)
+  MethodInstantiationSubst(..), MethodReturnRequest(..), MStep(..),
+  Obligation(..), Predicate(..), QualifierDebt(..), RecordInfo(..),
+  SiteKind(..), Windowed(..)
 }
 import map as IdMap
 import map.{Map(..)}
@@ -331,30 +332,47 @@ xmodOblArgId m = match normalize m
 -- exactly as the top-level arm always did.  A leaf outside [ids] is a variable the
 -- scheme does not quantify (`residualMixedPred`), the same at every use, so it is
 -- kept as itself.
+--
+-- The vector takes the whole instantiation, as the scheme's type does
+-- (EFFECTS-SEMANTICS §6.9): a row or an authority the scheme quantifies is this
+-- use's own in the goal.  Left as the scheme's cell, the goal's row is one no
+-- use can solve, and an instance that writes a row is refused at every use.
 export
-substOblArgs : List Int -> List Mono -> List (Int, Mono) -> Option (List Mono)
-substOblArgs ids xs0 subst = go xs0
+substOblArgs : GraphCtx ->
+  List Int ->
+  List Mono ->
+  MethodInstantiationSubst ->
+  Option (List Mono)
+substOblArgs gctx ids xs0 subst = go xs0
   where
     go [] = Some []
     go (m :: rest) = do
-      m2 <- substOblArg ids m subst
+      m2 <- substOblArg gctx ids m subst
       map (m2 :: _) (go rest)
 
--- ONE predicate argument under [subst]: every tyvar leaf mapped, structure preserved.
-substOblArg : List Int -> Mono -> List (Int, Mono) -> Option Mono
-substOblArg ids m0 subst = go m0
+-- ONE predicate argument under [subst]: every tyvar leaf mapped, every row and
+-- authority instantiated, structure preserved.
+substOblArg : GraphCtx ->
+  List Int ->
+  Mono ->
+  MethodInstantiationSubst ->
+  Option Mono
+substOblArg gctx ids m0 subst = go m0
   where
+    row r = substRow gctx subst.misEffectSubst subst.misAuthSubst r
     go m = match normalize m
-      TVar cell => match lookupAssocI (tyvarId cell) subst
+      TVar cell => match lookupAssocI (tyvarId cell) subst.misTypeSubst
         Some m2 => Some m2
         None => if containsI (tyvarId cell) ids then None else Some (TVar cell)
-      TQual a q => map (a2 => TQual a2 q) (go a)
+      TQual a q => map (a2 => TQual a2 (substAuth subst.misAuthSubst q)) (go a)
       TApp a b => do
         a2 <- go a
         map (b2 => TApp a2 b2) (go b)
       TFun a eff b => do
         a2 <- go a
-        map (b2 => TFun a2 eff b2) (go b)
+        map (b2 => TFun a2 (row eff) b2) (go b)
+      TEff r => Some (TEff (row r))
+      TAuth q => Some (TAuth (substAuth subst.misAuthSubst q))
       other => Some other
 
 -- the monos [ids] map to under [subst], in order; None if any id is unmapped.
@@ -1409,6 +1427,66 @@ matchEqR _ _ _ = False
 matchEqAuth : Authority -> Authority -> Bool
 matchEqAuth a b = authSub a b && authSub b a
 
+-- Whether a type carries a qualifier anywhere.
+export
+monoHasQualifier : Mono -> Bool
+monoHasQualifier m = match normalize m
+  TQual _ _ => True
+  TApp a b => monoHasQualifier a || monoHasQualifier b
+  TFun a _ b => monoHasQualifier a || monoHasQualifier b
+  TVar _ | TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
+
+-- What a goal vector's qualifiers owe the vector its evidence was built at
+-- (EFFECTS-SEMANTICS §6.9), position by position.  Evidence holds at its own
+-- full type, so wherever either side is qualified the other is the same
+-- authority, an unqualified type being the type at its domain's top.  A
+-- position where the two differ in shape owes nothing: shape is selection's
+-- question.
+export
+qualifierDebtsOf : List Mono -> List Mono -> List QualifierDebt
+qualifierDebtsOf evidence goals = qualifierDebtsThrough (Ref []) evidence goals
+
+-- The same with both vectors read through [subst], the substitution that
+-- unifies an instance's freshened heads with the goal (`headsUnifier`): a head
+-- variable then reads as the goal's own type at its position, qualifier
+-- included, and owes nothing there, while a type the head writes faces the
+-- goal's qualifier.
+export
+qualifierDebtsThrough : Ref (List (Int, Mono)) ->
+  List Mono ->
+  List Mono ->
+  List QualifierDebt
+qualifierDebtsThrough subst (e :: es) (g :: gs) =
+  qualifierDebtsOnto subst e g (qualifierDebtsThrough subst es gs)
+qualifierDebtsThrough _ _ _ = []
+
+qualifierDebtsOnto : Ref (List (Int, Mono)) ->
+  Mono ->
+  Mono ->
+  List QualifierDebt ->
+  List QualifierDebt
+qualifierDebtsOnto subst evidence goal acc = match (
+  cohResolve subst evidence,
+  cohResolve subst goal,
+)
+  -- a variable of the evidence takes the goal's type whole
+  (TVar _, _) => acc
+  (TQual e qe, TQual g qg) =>
+    qualifierDebtsOnto subst e g (QualifierSame qe qg :: acc)
+  (TQual e qe, g) => qualifierDebtsOnto subst e g (QualifierTop qe :: acc)
+  (e, TQual g qg) => qualifierDebtsOnto subst e g (QualifierTop qg :: acc)
+  (TApp e1 e2, TApp g1 g2) =>
+    qualifierDebtsOnto subst e1 g1 (qualifierDebtsOnto subst e2 g2 acc)
+  (TFun e1 _ e2, TFun g1 _ g2) =>
+    qualifierDebtsOnto subst e1 g1 (qualifierDebtsOnto subst e2 g2 acc)
+  _ => acc
+
+-- Whether a debt is paid as the authorities now stand.
+export
+qualifierDebtHolds : QualifierDebt -> Bool
+qualifierDebtHolds (QualifierTop q) = authIsTop q
+qualifierDebtHolds (QualifierSame a b) = matchEqAuth a b
+
 matchEqRow : EffRow -> EffRow -> Bool
 matchEqRow a b =
   let (atomsA, tailsA) = rowFlat a
@@ -2041,8 +2119,12 @@ monoSameGiven a b = match peelQual a
   TApp a1 b1 => match peelQual b
     TApp a2 b2 => monoSameGiven a1 a2 && monoSameGiven b1 b2
     _ => False
-  TFun a1 _ b1 => match peelQual b
-    TFun a2 _ b2 => monoSameGiven a1 a2 && monoSameGiven b1 b2
+  -- A row is part of the type a given was built at.  Selection cannot tell two
+  -- rows apart, but the instance behind the given was checked at its own
+  -- (EFFECTS-SEMANTICS §6.9), so a given answers a goal only at the same rows.
+  TFun a1 r1 b1 => match peelQual b
+    TFun a2 r2 b2 =>
+      monoSameGiven a1 a2 && matchEqRow r1 r2 && monoSameGiven b1 b2
     _ => False
   -- an authority index is erased at dispatch: one instance covers every
   -- index of its head (`checkImplHeadIndices`), as coherence's `cohEqR`
@@ -2050,11 +2132,8 @@ monoSameGiven a b = match peelQual a
   TAuth _ => match peelQual b
     TAuth _ => True
     _ => False
-  -- an effect row is erased the same way: coherence equates every row
-  -- (`cohEqR`, `cohStep`), so instance resolution cannot tell two rows apart
-  -- and a given must not either
-  TEff _ => match peelQual b
-    TEff _ => True
+  TEff r1 => match peelQual b
+    TEff r2 => matchEqRow r1 r2
     _ => False
   TQual _ _ => False
 

@@ -2951,7 +2951,7 @@ judgeMainUse mctx pose scheme =
   -- A variable the value restriction left in `main`'s type is a live root, and
   -- the drain that could bind it has run: at this use it is the boundary's own,
   -- as a quantified one is.
-  let fresh = flatMap (p => monoUnboundIds (snd p)) subst
+  let fresh = flatMap (p => monoUnboundIds (snd p)) subst.misTypeSubst
   let held =
     filterList (i => not (anyList (== i) fresh)) (dedupI (monoUnboundIds tau0))
   let tau =

@@ -130,6 +130,7 @@ import types.tc_unify.{
   monoHasNonCovariantSlot,
   noteNumlitCtx,
   openRow,
+  operandSlot,
   optionOrFresh,
   performEffect,
   poisonMismatchVars,
@@ -533,7 +534,7 @@ inferGlobalDictAt env name ev = match lookupVar env name
     let occurrence = (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
     match bindingDeclaredAt env name inst
       Some dc => inferDeclaredDictAt env.teDyn.dcModule name ev dc occurrence
-      None => inferDictAtFound env.teDyn.dcModule name ev occurrence
+      None => inferDictAtFound env.teDyn.dcModule name ev inst
 
 -- An `EDictAt` use: a dictionary application, a grant-only use, or both.  The
 -- instantiation inference makes for it is recorded for its grants; a grant-only
@@ -1051,10 +1052,9 @@ inferBinop _dyn op _ _ = panic ("typecheck: unsupported operator " ++ op)
 -- is the abstraction's business (`alphaOf`), never inherited from an operand.
 appendOp : DynCtx -> Mono -> Mono -> Mono
 appendOp dyn lt rt =
-  let plain = peelQual lt
-  unifyIn dyn plain rt
-  recordIfaceObligation dyn.dcModule BSemigroup plain
-  plain
+  let slot = operandSlot dyn (peelQual lt) rt
+  recordIfaceObligation dyn.dcModule BSemigroup slot
+  slot
 
 -- G2: arithmetic `+ - * / %` carry a `Num` obligation on their (unified) operand
 -- type — a `No impl of Num for <T>` reject.
@@ -1080,9 +1080,9 @@ numArithOp dyn lt rt =
   -- T` (the `+` is the culprit) rather than being reframed as a bare mismatch.
   markNumlitOpTaint dyn.dcModule lt
   markNumlitOpTaint dyn.dcModule rt
-  unifyIn dyn lt rt
-  recordIfaceObligation dyn.dcModule BNum lt
-  lt
+  let slot = operandSlot dyn lt rt
+  recordIfaceObligation dyn.dcModule BNum slot
+  slot
 
 -- A wide literal's magnitude (its halves) fits `I64`: below 2^63, or exactly 2^63
 -- when it is negated.
@@ -1232,8 +1232,7 @@ checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
 -- drivers byte-identical while full check_main (prelude) rejects.
 eqCompareOp : DynCtx -> Mono -> Mono -> Mono
 eqCompareOp dyn lt rt =
-  unifyIn dyn lt rt
-  recordIfaceObligation dyn.dcModule BEq lt
+  recordIfaceObligation dyn.dcModule BEq (operandSlot dyn lt rt)
   tconBuiltin "Bool"
 
 -- Stage-1 Ord dispatch (EQ-DISPATCH-DESIGN.md §"sibling Ord follow-up"): the four
@@ -1252,8 +1251,7 @@ eqCompareOp dyn lt rt =
 -- Gated on the PRELUDE's `Ord` being present (`builtinClassPresent BOrd`, #1539).
 ordCompareOp : DynCtx -> Mono -> Mono -> Mono
 ordCompareOp dyn lt rt =
-  unifyIn dyn lt rt
-  recordIfaceObligation dyn.dcModule BOrd lt
+  recordIfaceObligation dyn.dcModule BOrd (operandSlot dyn lt rt)
   tconBuiltin "Bool"
 
 boolOp : DynCtx -> Mono -> Mono -> Mono
@@ -1298,7 +1296,7 @@ composeOp dyn gt ht False =
 composeOp dyn gt ht True = composeOp dyn ht gt False
 
 inferUnop : DynCtx -> String -> Mono -> Mono
-inferUnop dyn "-" t = negateOp dyn.dcModule t
+inferUnop dyn "-" t = negateOp dyn t
 inferUnop dyn "!" t = derefOp dyn t
 inferUnop _dyn op _ = panic ("typecheck: unsupported unary op " ++ op)
 
@@ -1348,11 +1346,12 @@ derefOp dyn t =
 -- markNumlitOpTaint keeps the same literal-provenance error framing as
 -- the binary arithmetic operators (`-"x"` blames the operator, not a bare
 -- literal-vs-String mismatch).
-negateOp : ModuleCtx -> Mono -> Mono
-negateOp mctx t =
-  markNumlitOpTaint mctx t
-  recordIfaceObligation mctx BNum t
-  t
+negateOp : DynCtx -> Mono -> Mono
+negateOp dyn t =
+  markNumlitOpTaint dyn.dcModule t
+  let slot = operandSlot dyn t t
+  recordIfaceObligation dyn.dcModule BNum slot
+  slot
 
 -- backtick infix `x `f` y` is just f applied to x then y
 inferInfix : TcEnv -> String -> Expr -> Expr -> Mono

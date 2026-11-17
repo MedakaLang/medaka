@@ -1,0 +1,16 @@
+-- `h`'s scheme carries `Runner (a -> <b> c)`, and a use instantiates the
+-- context with the type: the goal at `h inc` is at this use's row, which is
+-- empty, the row `impl Runner (Int -> Int)` writes.
+-- Expected value from the source: `run` applies its function to 1.
+interface Runner f where
+  run : f -> Int
+
+impl Runner (Int -> Int) where
+  run f = f 1
+
+h f = run (y => f y)
+
+inc : Int -> Int
+inc x = x + 1
+
+main = println (h inc)

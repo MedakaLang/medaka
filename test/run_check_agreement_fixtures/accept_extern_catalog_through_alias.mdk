@@ -1,0 +1,11 @@
+-- A catalog extern redeclared through an alias of its own signature is the
+-- catalog's declaration: it checks, and every engine passes the grant.
+-- Expected value from the source: the file does not exist, so `missing`.
+type Reader = (path : String) -> <FileRead path> Result String String
+
+extern readFile : Reader
+
+main : <FileRead, Stdout> Unit
+main = match readFile "no-such-dir-5298/a.txt"
+  Ok _ => println "read"
+  Err _ => println "missing"

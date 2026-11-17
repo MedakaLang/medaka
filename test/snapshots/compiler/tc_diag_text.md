@@ -1,5 +1,5 @@
 # META
-source_lines=1591
+source_lines=1629
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_diag_text: the context-free message text of the typechecker: every message, help and fix
@@ -479,6 +479,39 @@ export
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 paramVarianceMismatchMsg l1 l2 =
   "effect row mismatch inside a non-covariant type argument: <\{renderAtoms l1}> vs <\{renderAtoms l2}>; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"
+
+-- A selected instance whose head writes another effect row than the type it
+-- was selected for.  Both are rendered under one naming, so a variable the two
+-- share prints once.
+export
+instanceRowsDifferMsg : String -> List Mono -> List Mono -> String
+instanceRowsDifferMsg iface heads goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"
+
+-- The report for a selected instance whose head is unqualified where the goal
+-- carries a qualifier that is not its domain's top.
+export
+instanceQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+instanceQualifiersDifferMsg iface heads goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let head = joinWith " " (ppEach ctx cnt 3 heads)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "`impl \{iface} \{head}` is the instance for `\{iface} \{goal}`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `\{head}`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"
+
+-- The same report for a goal a constraint in scope answers.
+export
+givenQualifiersDifferMsg : String -> List Mono -> List Mono -> String
+givenQualifiersDifferMsg iface given goals =
+  let ctx = Ref []
+  let cnt = Ref 0
+  let held = joinWith " " (ppEach ctx cnt 3 given)
+  let goal = joinWith " " (ppEach ctx cnt 3 goals)
+  "the constraint `\{iface} \{held}` answers `\{iface} \{goal}`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `\{held}` or write the constraint at this type"
 
 export
 elselessIfHelp : String
@@ -1020,6 +1053,11 @@ export
 implHeadIndexMsg : String -> String -> String
 implHeadIndexMsg head written =
   "impl head `\{head} \{written}` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `\{written}`"
+
+export
+implHeadQualifierMsg : String -> String
+implHeadQualifierMsg written =
+  "impl head writes `\{written}`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"
 
 -- the coherence error string for one conflicting pair (OverlappingImpls).  Reached
 -- ONLY by the HARD class since F-3d — two mutually-⊑ (α-equal up to renaming) heads,
@@ -1722,6 +1760,12 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "starSpelling" ((PVar "n") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `@L*` or `Authority L*`"))))
 (DTypeSig true "paramVarianceMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
 (DFunDef false "paramVarianceMismatchMsg" ((PVar "l1") (PVar "l2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect row mismatch inside a non-covariant type argument: <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l1")))) (ELit (LString "> vs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l2")))) (ELit (LString ">; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"))))
+(DTypeSig true "instanceRowsDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "instanceRowsDifferMsg" ((PVar "iface") (PVar "heads") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "head") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "heads")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is the instance for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"))))))
+(DTypeSig true "instanceQualifiersDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "instanceQualifiersDifferMsg" ((PVar "iface") (PVar "heads") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "head") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "heads")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is the instance for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"))))))
+(DTypeSig true "givenQualifiersDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "givenQualifiersDifferMsg" ((PVar "iface") (PVar "given") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "held") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "given")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the constraint `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` answers `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `"))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` or write the constraint at this type"))))))
 (DTypeSig true "elselessIfHelp" (TyCon "String"))
 (DFunDef false "elselessIfHelp" () (ELit (LString "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit")))
 (DTypeSig true "constrainedApplicationText" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -1897,6 +1941,8 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "shadowIfaceLabel" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "` (from `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`)")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "`"))))))
 (DTypeSig true "implHeadIndexMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implHeadIndexMsg" ((PVar "head") (PVar "written")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl head `")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`"))))
+(DTypeSig true "implHeadQualifierMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "implHeadQualifierMsg" ((PVar "written")) (EBinOp "++" (EBinOp "++" (ELit (LString "impl head writes `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"))))
 (DTypeSig true "cohOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
 (DFunDef false "cohOverlapMsg" ((PVar "iface") (PVar "xs") (PVar "ys")) (EMatch (EApp (EApp (EVar "cohPpPair") (EVar "xs")) (EVar "ys")) (arm (PTuple (PVar "s1") (PVar "s2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "overlapping impls of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "s1"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "s2"))) (ELit (LString " can match the same type; make them disjoint or wrap one type in a newtype"))))))
 (DTypeSig true "cohPreludeOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
@@ -2211,6 +2257,12 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "starSpelling" ((PVar "n") (PCon "None")) (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` pattern-ranging, `@L*` or `Authority L*`"))))
 (DTypeSig true "paramVarianceMismatchMsg" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyCon "String"))))
 (DFunDef false "paramVarianceMismatchMsg" ((PVar "l1") (PVar "l2")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "effect row mismatch inside a non-covariant type argument: <")) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l1")))) (ELit (LString "> vs <"))) (EApp (EVar "$core.display") (EApp (EVar "renderAtoms") (EVar "l2")))) (ELit (LString ">; the two rows must be equal here, so write the same row on both sides, or eta-expand a freshly built function, `(s => f s)`"))))
+(DTypeSig true "instanceRowsDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "instanceRowsDifferMsg" ((PVar "iface") (PVar "heads") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "head") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "heads")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is the instance for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and an instance holds only at the effect rows its head writes; the two differ in a row, so give this use the head's own type (an annotation fixes a row that is inferred) or declare the instance at this row"))))))
+(DTypeSig true "instanceQualifiersDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "instanceQualifiersDifferMsg" ((PVar "iface") (PVar "heads") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "head") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "heads")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`impl ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "` is the instance for `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and an instance holds only at the type its head writes, which carries no authority; a value it returns is bounded by nothing, so use it at `"))) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString "`, or declare the instance over a type variable where the qualifier sits so the qualifier travels with it"))))))
+(DTypeSig true "givenQualifiersDifferMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
+(DFunDef false "givenQualifiersDifferMsg" ((PVar "iface") (PVar "given") (PVar "goals")) (EBlock (DoLet false false (PVar "ctx") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "cnt") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "held") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "given")))) (DoLet false false (PVar "goal") (EApp (EApp (EVar "joinWith") (ELit (LString " "))) (EApp (EApp (EApp (EApp (EVar "ppEach") (EVar "ctx")) (EVar "cnt")) (ELit (LInt 3))) (EVar "goals")))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the constraint `")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` answers `"))) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "goal"))) (ELit (LString "`, and its dictionary holds only at the type the constraint writes; the two differ in an authority qualifier, so use it at `"))) (EApp (EVar "$core.display") (EVar "held"))) (ELit (LString "` or write the constraint at this type"))))))
 (DTypeSig true "elselessIfHelp" (TyCon "String"))
 (DFunDef false "elselessIfHelp" () (ELit (LString "an `if` without `else` has type Unit, so add an `else` branch or make the `then` branch Unit")))
 (DTypeSig true "constrainedApplicationText" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -2386,6 +2438,8 @@ unimportedImplMsg mid name foreign path =
 (DFunDef false "shadowIfaceLabel" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginModule" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "` (from `"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "`)")))) (arm PWild () (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "ir") "irName"))) (ELit (LString "`"))))))
 (DTypeSig true "implHeadIndexMsg" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implHeadIndexMsg" ((PVar "head") (PVar "written")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl head `")) (EApp (EVar "$core.display") (EVar "head"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` writes an `Authority` index, but an instance is chosen by the type's head and covers every index; write a name in the slot instead of `"))) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`"))))
+(DTypeSig true "implHeadQualifierMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "implHeadQualifierMsg" ((PVar "written")) (EBinOp "++" (EBinOp "++" (ELit (LString "impl head writes `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"))))
 (DTypeSig true "cohOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))
 (DFunDef false "cohOverlapMsg" ((PVar "iface") (PVar "xs") (PVar "ys")) (EMatch (EApp (EApp (EVar "cohPpPair") (EVar "xs")) (EVar "ys")) (arm (PTuple (PVar "s1") (PVar "s2")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "overlapping impls of ")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "s1"))) (ELit (LString " and "))) (EApp (EVar "$core.display") (EVar "s2"))) (ELit (LString " can match the same type; make them disjoint or wrap one type in a newtype"))))))
 (DTypeSig true "cohPreludeOverlapMsg" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String")))))

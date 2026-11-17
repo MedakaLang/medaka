@@ -1,0 +1,18 @@
+-- `++` over two lists of differently qualified strings is a list qualified by
+-- the join of the two: every element is used at one of the two authorities.
+-- Expected value from the source: the three visits, in list order.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+visitBoth : List (String @"a.com/*") -> List (String @"b.com/*") -> <Web "a.com/*", Web "b.com/*"> List String
+visitBoth xs ys = map visit (xs ++ ys)
+
+hostA : String @"a.com/*"
+hostA = "a.com/a"
+
+hostB : String @"b.com/*"
+hostB = "b.com/b"
+
+main = println (debug (visitBoth [hostA, hostA] [hostB]))

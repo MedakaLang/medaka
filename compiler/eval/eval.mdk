@@ -1256,9 +1256,16 @@ stripResolved (VTypedImpl t k p s inner) =
 stripResolved v = v
 
 stripBody : Value e -> Value e -> <e> Value e
-stripBody wrapper (VThunk f) = stripBody wrapper (f ())
+stripBody _ (VThunk f) = forceThunks (f ())
 stripBody wrapper (VTypedImpl _ _ _ _ inner) = stripBody wrapper inner
 stripBody wrapper v = if awaitsArgs v then wrapper else v
+
+-- A nullary body is evaluated once per occurrence and the occurrence is the
+-- value, even when that value is a function: keeping the wrapper around the
+-- thunk would hand a later application a suspended body.
+forceThunks : Value e -> <e> Value e
+forceThunks (VThunk f) = forceThunks (f ())
+forceThunks v = v
 
 awaitsArgs : Value e -> Bool
 awaitsArgs (VClosure _ _ _ _) = True
@@ -2944,10 +2951,19 @@ resolvePath p =
   else
     None
 
+-- The path the operating system sees: a C string ends at its first NUL, so the
+-- checker must judge that prefix, as `mdk_canon_path` does, and not the whole
+-- Medaka string.
+cPathText : String -> String
+cPathText p = match splitOnChar '\0' p
+  first :: _ => first
+  [] => p
+
 -- The canonical form of a path, or None when it has none.  In entry mode the
 -- last component is appended to its directory's canonical form unresolved.
 canonPath : Bool -> String -> <FileRead | e> Option String
-canonPath entry p =
+canonPath entry whole =
+  let p = cPathText whole
   if p == "" then
     None
   else

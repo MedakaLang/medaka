@@ -2197,7 +2197,12 @@ public export data ModuleCells = ModuleCells {
   -- the binding scope they were recorded in closes (`resolvePendingJoins`)
   pendingJoinsRef : Ref (List PendingJoin),
   fileValueFlows : Windowed (Option Loc, Mono, Mono),
-  fileValueScopes : Ref (List (List (Option Loc, Mono, Mono), Int)),
+  -- the effect scopes now open, innermost first
+  openEffectScopes : Ref (List OpenEffectScope),
+  -- file bounds whose row was still open when their expression was met,
+  -- newest first; held until the outermost effect scope closes
+  -- (`finishFileValueScope`)
+  fileBoundCandidates : Ref (List FileBoundCandidate),
   rigidEffvarsRef : Ref (Map Int Unit),
   rigidAuthvarsRef : Ref (Map Int Unit),
   -- Effect provenance: for each (binding, label key), the first site in that
@@ -3164,8 +3169,53 @@ public export data ScopedImplMethod = ScopedImplMethod {
 -- lint-disable-next-line rule-clone-type
 public export data MethodBodyKind = ImplBody ImplBodySite | DefaultBody
 
+-- An expression whose file bound waits for a row to be settled, with the scope
+-- it was met in.  [FunctionInSlot] is a function-valued expression and the type
+-- of the slot it flows into; [ForcedBody] is the body of a top-level value and
+-- the row forcing it performs.
+public export data FileBoundCandidate =
+  | FunctionInSlot Expr Mono ScopeId
+  | ForcedBody Expr EffRow ScopeId
+
+-- What an instance head settles for the goal it was selected for.  [HeadHolds]
+-- carries the head's variables as the goal gives them, type and row variables
+-- alike.  [HeadRowsDiffer] is a head that has the goal's shape and writes
+-- another effect row.
+public export data HeadScope =
+  | HeadHolds (List (String, Mono))
+  | HeadShapeDiffers
+  | HeadRowsDiffer
+
+-- What a walk over a selected instance is for.  [JudgesHead] is the checker's
+-- walk: every row and authority of its goal is settled, so it holds the
+-- instance to them and reports a difference.  [ReadsHead] is a walk run for a
+-- residual (a binder's context, an impl head's): the goal's rows are the
+-- binder's still, to be quantified or solved, so it reads the instance's
+-- prerequisites under the shape match and leaves the verdict to the checker.
+public export data HeadUse = JudgesHead | ReadsHead
+
+-- What a goal's qualifiers owe the type its evidence was built at, one per
+-- position where either side is qualified.  [QualifierTop] is a qualifier
+-- facing an unqualified type, which is the type at its domain's top;
+-- [QualifierSame] is two qualifiers at one position.
+public export data QualifierDebt =
+  | QualifierTop Authority
+  | QualifierSame Authority Authority
+
+-- One open effect scope: the file-value channel as it stood at the open, and
+-- the length of each obligation channel then, so the close reads the goals the
+-- scope recorded.
+public export data OpenEffectScope = OpenEffectScope {
+  oesFlows : (List (Option Loc, Mono, Mono), Int),
+  oesImplObls : Int,
+  oesObls : Int,
+}
+
+-- An impl body's site.  [ibImplTvMap] and [ibHeadSig] are the head's scope: its
+-- type variables, and its row variables and authority binders.
 public export data ImplBodySite = ImplBodySite {
   ibImplTvMap : List (String, Mono),
+  ibHeadSig : SigVars,
   ibHeadMonos : List Mono,
   ibRequires : List Require,
   ibScope : ScopeId,

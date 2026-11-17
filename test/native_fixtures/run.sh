@@ -325,6 +325,21 @@ write under write: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
 write under read: Ok
 3
 restored: Ok"
+# A bound written in an `Effect` index holds of the function stored at it, as a
+# bound on a declared arrow does: a lambda at the constructor, a function bound
+# first and packed afterwards, one passed through a generic helper, a record
+# field, a combinator over the index, and the standard library's `Async`.  An
+# unsigned `main` is bounded by the row it is inferred at, so a row with an open
+# tail, which states no closed bound of its own, is held to the manifest's.
+confine_case effect_index_bound . "boxed: Err cfg/link/a.txt $outside [\"cfg/*\"]
+boxed later: Err cfg/link/a.txt $outside [\"cfg/*\"]
+stored: Err cfg/link/a.txt $outside [\"cfg/*\"]
+held: Err cfg/link/a.txt $outside [\"cfg/*\"]
+async: Err cfg/link/a.txt $outside [\"cfg/*\"]
+combined: Err cfg/link/a.txt $outside [\"cfg/*\"]
+open arrow: Err cfg/link/a.txt $outside [\"cfg/*\"]
+open index: Err cfg/link/a.txt $outside [\"cfg/*\"]
+inside: Ok"
 confine_case declared_bound . "direct: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
 dotdot: Err cfg/link/../stolen.txt $outside [\"cfg/link/*\"]
 helper: Err cfg/link/stolen.txt $outside [\"cfg/*\"]
@@ -504,6 +519,20 @@ element symlink in: Ok
 element symlink out: Err link/../secret.txt $outside [\"link/*\"]
 element dotdot in: Ok
 element dotdot out: Err cfg/sub/../../secret.txt $outside [\"cfg/sub/../*\"]"
+# A path with an embedded NUL is judged as the prefix the operating system opens:
+# a dangling link named before the NUL is refused, never written through, so
+# newsecret.txt (cfg/dangling's absent target) stays absent.
+confine_case nul_names . "dangling: Refused
+dangling nul: Refused
+dangling nul text: Refused
+dangling append: Refused
+link out nul: Refused
+up nul: Refused
+up after nul: Ok
+read link out nul: Refused
+inside nul: Ok
+read inside nul: Ok
+read back: Ok"
 confine_case shapes . "handle: Err cfg/../secret.txt $outside [\"cfg/*\"]
 wrapper: Err cfg/../secret.txt $outside [\"cfg/*\"]
 isDir: Err cfg/../outdir $outside [\"cfg/*\"]

@@ -70,9 +70,11 @@ have paid out repeatedly (non-exhaustive — re-derive each time):
 is the reference semantics; native/wasm `build` must *observationally refine* it. Any
 `run` ≠ `build` divergence is a contract violation regardless of design debates.
 
-Effects/capabilities was probed and found **robust** (undeclared IO, higher-order
-threading, laundering through a pure-arrow slot all correctly rejected) — a cleared vein,
-worth re-confirming but not the richest.
+Effects/capabilities is **not** a cleared vein. Declared arrows hold (undeclared IO,
+higher-order threading, laundering through a pure-arrow slot are all rejected), and so do
+the authority abstraction and module boundaries. A 2026-11 probe found the leaks where
+something other than a declared arrow carries a row or an authority: an instance head, an
+applied type variable, an effect index, a qualifier under a constructor. Start there.
 
 ## Step 2 — fan out one isolated-worktree subagent per vein
 

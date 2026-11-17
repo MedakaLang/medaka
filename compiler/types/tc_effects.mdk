@@ -25,6 +25,7 @@ import types.tc_types.{
   Kind,
   ModuleCtx,
   ObligationSite,
+  OpenEffectScope(..),
   ScopedMember,
   TcEnv,
 }
@@ -63,7 +64,7 @@ import types.tc_diag_text.{
   effVarLaunderMsg,
   indexEagerMsg,
 }
-import types.tc_state.{mctxAt, wSnapshot}
+import types.tc_state.{mctxAt, wMark, wSnapshot}
 import types.tc_env.{
   tabNameLookup,
   declGradedScope,
@@ -100,7 +101,7 @@ import types.tc_decls_types.{
   rowArgNamesIn,
 }
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
-import types.tc_solve_check.{registerLocalAbs}
+import types.tc_solve_check.{registerLocalAbs, settleScopeQualifiers}
 import types.effect_authority.{
   Authority(..),
   Authvar(..),
@@ -188,8 +189,13 @@ effectSiteOf mctx fn (Some label) bound = do
 export
 beginEffectSummaryScope : ModuleCtx -> Unit -> Unit
 beginEffectSummaryScope mctx _ =
-  mctx.mcCells.fileValueScopes :=
-    wSnapshot mctx.mcCells.fileValueFlows :: mctx.mcCells.fileValueScopes.value
+  mctx.mcCells.openEffectScopes :=
+    OpenEffectScope {
+        oesFlows = wSnapshot mctx.mcCells.fileValueFlows,
+        oesImplObls = wMark mctx.mcCells.implObls,
+        oesObls = wMark mctx.mcCells.obls,
+      }
+      :: mctx.mcCells.openEffectScopes.value
   EffectSolver.openSummaryScope
     mctx.mcCells.effectSummaries
     (newEffvarId mctx.mcGraph ())
@@ -219,6 +225,17 @@ finishEffectSummaryScope mctx retained borrowed =
   let _ = finishEffectSummaryScopeKeeping mctx noScopeRoles retained borrowed
   ()
 
+-- A goal the closing scope recorded holds its qualifiers to the evidence
+-- selected for it before the scope takes the least solution of its
+-- authorities (`settleScopeQualifiers`).  A scope that holds no authority
+-- obligation has no qualifier to settle.
+settleOpenScopeQualifiers : ModuleCtx -> Unit -> Unit
+settleOpenScopeQualifiers mctx _ = match mctx.mcCells.openEffectScopes.value
+  scope :: _ =>
+    if EffectSolver.scopeHasAuthorities mctx.mcCells.effectSummaries then
+      settleScopeQualifiers mctx scope.oesImplObls scope.oesObls
+  [] => ()
+
 -- Close the scope, keeping as residuals the unproven obligations over the
 -- authorities [roles] quantifies at a member (`rlQuantified`, see
 -- `closeSummaryScope`); each comes back with its member index.
@@ -229,6 +246,7 @@ finishEffectSummaryScopeKeeping : ModuleCtx ->
   Map Int (Ref Effvar) ->
   List (Int, AuthResidual)
 finishEffectSummaryScopeKeeping mctx roles retained borrowed =
+  settleOpenScopeQualifiers mctx ()
   let outcome =
     EffectSolver.closeSummaryScope
       mctx.mcCells.effectSummaries

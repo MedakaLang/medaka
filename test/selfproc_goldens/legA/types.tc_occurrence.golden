@@ -27,7 +27,7 @@ hasMethodLevelConstraint : List String -> Ty -> Bool
 hasPredicateSlots : String -> PredicateSlotIndex -> Bool
 indexWithSlot : Ref (Array (Option a)) -> Int -> Array (Option a)
 inferDeclaredDictAt : ModuleCtx -> String -> EvId -> CDeclared -> (Mono, List (Int, Mono)) -> Mono
-inferDictAtFound : ModuleCtx -> String -> EvId -> (Mono, List (Int, Mono)) -> Mono
+inferDictAtFound : ModuleCtx -> String -> EvId -> MethodTrackedInstantiation -> Mono
 inferMethodAt : TcEnv -> String -> Ref String -> Ref (Option Int) -> Ref Route -> Ref (List Route) -> Ref (List Route) -> Ref Inner -> Mono
 inferMethodAtCell : TcEnv -> String -> EvCell -> Mono
 inferNumLit : TcEnv -> Int -> EvId -> Mono

@@ -1,0 +1,15 @@
+-- The repeated row variable at one row on both arrows.
+-- Expected value from the source: `loud`, then `done`.
+interface Conv a b where
+  conv : a -> b
+
+impl Conv (Unit -> <e> Unit) (Unit -> <e> Unit) where
+  conv x = x
+
+loud : Unit -> <Stdout> Unit
+loud _u = putStr "loud\n"
+
+main =
+  let f : Unit -> <Stdout> Unit = conv loud
+  f ()
+  println "done"

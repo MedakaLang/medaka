@@ -1387,7 +1387,7 @@ test "arch_boundaries: the module-field partition classifies every ModuleCtx fie
       expectAtLeast 91 (length fields),
       -- A new ModuleCells field is `run` by default in moduleCellsFrom's update: bump this
       -- count only after naming the field in the update or deciding it is a run cell.
-      expectEqual 91 (length (filter (startsWith "ModuleCells.") fields)),
+      expectEqual 92 (length (filter (startsWith "ModuleCells.") fields)),
       expectEqual
         []
         (symmetricDifference

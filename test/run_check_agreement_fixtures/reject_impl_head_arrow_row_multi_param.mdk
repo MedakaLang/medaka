@@ -1,0 +1,17 @@
+-- A generic arrow head on a three-parameter interface, used at an effectful
+-- arrow.  Expected diagnostic: the instance and the goal differ in a row.
+interface App f a b where
+  app : f -> a -> b
+
+impl App (a -> b) a b where
+  app f x = f x
+
+noisy : Int -> <Stdout> Int
+noisy n =
+  putStr "LEAK\n"
+  n
+
+pureCaller : Int -> Int
+pureCaller n = app noisy n
+
+main = println (pureCaller 1)

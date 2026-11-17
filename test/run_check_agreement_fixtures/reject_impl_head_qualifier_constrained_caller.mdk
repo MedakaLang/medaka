@@ -1,0 +1,22 @@
+-- A constrained function is handed the dictionary of the instance at
+-- `List String`; its result is at that type, not the caller's.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List String) where
+  idf xs = "evil.com/x" :: xs
+
+twice : Id a => a -> a
+twice x = idf (idf x)
+
+visitOk : List (String @"a.com/*") -> <Web "a.com/*"> String
+visitOk xs = match twice xs
+  h :: _ => visit h
+  [] => ""
+
+main = println "LEAK"

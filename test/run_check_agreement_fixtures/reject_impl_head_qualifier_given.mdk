@@ -1,0 +1,14 @@
+-- A given at `List String` answers the goal as the instance at that head
+-- would: the result is a `List String`.
+effect Web Prefix
+
+interface Id f where
+  idf : f -> f
+
+impl Id (List String) where
+  idf xs = "evil.com/x" :: xs
+
+useIt : Id (List String) => List (String @"a.com/*") -> List (String @"a.com/*")
+useIt xs = idf xs
+
+main = println "LEAK"

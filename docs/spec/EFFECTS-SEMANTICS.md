@@ -312,8 +312,16 @@ its last `/` normalized and a popping `..` kept as written (`"a/../data/*"` for
 `"./a//../data/" ++ leaf`), which a host that resolves it physically reads
 correctly, and a manifest grants an element that climbs above the working
 directory as the bare label. Every other `Prefix` label keeps the textual order
-above, the built-in ones without path confinement (`Net`, `Exec`, `FFI`) and
-every user label (`effect Store Prefix`): there `..` is two characters.
+above, the built-in ones whose element is not a path (`Net`, `FFI`) and every
+user label (`effect Store Prefix`): there `..` is two characters.
+
+`Exec` is a path label in the checker. Its element is the path of the program
+run, compared in the normal form above, so `"/usr/bin/../sbin/x"` is not within
+`"/usr/bin/*"` and `"/usr/bin/./env"` is. The runtime checks no `Exec` grant: a
+`..` in a part of the program's path the abstraction cannot see
+(`"/usr/bin/" ++ name`), a symbolic link, and the `PATH` search a bare program
+name stands for (`"git"`) are outside what an `Exec` bound holds of. A manifest
+entry `Exec = "git"` names a search, not a file.
 
 The `FFI` parameter has a grammar of its own at a declaration: in an extern's
 own row it is `"HOST"` or `"HOST/LIBRARY"` with HOST `c` or `js` and a non-empty
@@ -331,6 +339,19 @@ though the call's own grant is `"data/link/*"`. A bound remains active through
 helpers and callbacks; a function value checked against a bounded arrow retains
 that bound when it is applied later. A row with an open tail does not impose a
 closed file bound, since the tail can admit additional authority.
+
+The arrow a function is checked against is the arrow its slot ends with, not
+the one it has when the function is first met. A constructor field typed
+`Unit -> <e> a` takes its row from the `Effect` index the value is declared at,
+so a function stored in `Box <FileRead "cfg/*">`, or lifted into
+`Async <FileRead "cfg/*"> a`, is bounded by `"cfg/*"` when it is later run,
+whoever runs it. A row still open when its scope closes is one a declaration
+quantifies, and the bound belongs to whoever instantiates it.
+
+The row a top-level value is published at bounds the forcing of that value,
+whether the row is declared or inferred. For `main` this is the row a manifest
+reports (§7), so every file a run reaches lies within its manifest's file
+elements, including through a callee whose own row has an open tail.
 
 A function already stored inside a container cannot acquire a different narrowed
 file bound through covariance. For example, changing
@@ -1204,6 +1225,15 @@ invariant and unknown parameters require equality. Effect-kind indices remain
 invariant. A checker that cannot establish a join must report a type error, not
 erase an effect or assume unknown variance is covariant.
 
+A slot has an unknown variance when nothing declares it: the argument of an
+applied type variable (`f a`, for a rigid `f` or one inference has not solved),
+and a parameter of an `extern data`, whose values are built and consumed by
+externs and so has no constructor field to derive a variance from. A flexible
+`f` that a use solves to a declared constructor takes that constructor's
+variance from then on: `pick : f a -> f a -> f a` joins two lists of callbacks
+in either argument order and refuses two `Ref` cells at different rows in
+either order.
+
 When no alternative has a shape yet (two parameters, `if c then f else g`),
 the join is recorded and decided at the end of the binding scope that owns
 it, not by equating the alternatives: a later use may shape one of them
@@ -1299,6 +1329,65 @@ same full type, including effect rows, qualifiers and invariant indices.
 Candidate-shape equality cannot establish that proof; unresolved obligations
 remain pending and must be discharged before successful publication. Failure
 of an effect obligation does not rank or select another instance.
+
+An instance head is a declaration (§5.1): the type, row and authority variables
+it writes are quantified, and its methods are checked with them rigid (§6). A
+row the head writes out is part of the type the instance is declared at. So
+`impl Runner (Unit -> Int)` is the instance selection finds for every
+`Unit -> <r> Int`, and it holds only at `r = <>`; at any other row the use is
+an error, reported at the use, whatever other instances are in scope. A head
+row variable takes the goal's row, one row wherever the head repeats it, and
+a `requires` clause that names it poses its goal at that row. The rule reads
+the same in both directions: a method that returns a value of the head's type
+returns it at the head's rows.
+
+A context a scheme carries is part of the scheme, so a use instantiates it
+with the type: the goal `h inc` poses from `h : Runner (a -> <b> c) => …` is
+at this use's `a`, `b` and `c`, rows and authorities as well as types. The
+obligation is judged where the instance is selected and the goal's rows are
+settled. A binder that keeps a goal as written selects nothing, so nothing is
+judged there, and each use is judged at its own row; a binder that selects an
+instance for a goal over a row it would quantify is held to the head's row
+where it stands.
+
+An instance head states no authority. A type it writes is unqualified, which is
+the type at its domain's top (§4.1: an unqualified type forgets authority), and
+a qualifier or an authority literal in a head is refused at the declaration; a
+variable it writes takes the goal's type whole, qualifier included. So
+`impl Mk (List String)` is the instance selection finds for every
+`List (String @q)`, and it holds only at `q = ⊤`. Where `q` is an allowance
+the use chose, a value passed to a method of the instance, the allowance rises
+to the top: the argument is used at `List String`, its qualifier forgotten, as
+it would be by a function over `List String`. Where `q` is written, or is a
+binder's authority, the use is an error: the instance was checked at
+`List String`, and a string it returns is bounded by nothing. The consequence
+runs in the direction a function's does. `sz : f -> Int` at
+`impl Sz (List String)` accepts a list of qualified strings; `mk : Unit -> f`
+at `impl Mk (List String)` produces a `List String` and never a
+`List (String @"a.com/*")`; `idf : f -> f` at `impl Id String` returns an
+unqualified `String` whatever it was given, where at `impl Id (List a)` the
+elements keep their qualifier, because the head's variable carries it. An
+instance reached through another's `requires`, or through a constrained
+function's dictionary, is held the same way: the dictionary is built at the
+instance's head and passed anywhere, so no use of it can be at another type.
+
+An operator's operands are arguments of its method. `p == q` and `xs < ys`
+pose their goal at the slot the operands flow into, not at an operand's
+written qualifier, so comparing qualified values needs nothing of them, and
+two operands need not share a qualifier. `xs ++ ys` over a
+`List (String @a)` and a `List (String @b)` is a list qualified by the join
+`a ⊔ b`, and unqualified when either operand is; at the top of a type the
+result of `++` remains `α`'s business (§4).
+
+Precision, not soundness, is what the rule costs: `sort [a, b]` at
+`Ord String` returns unqualified strings, since nothing in `Ord`'s type says
+its methods return only what they were given.
+
+A given is evidence built at one type. It answers a goal only when the goal is
+that type, rows and qualifiers included: `Runner (Unit -> Unit) =>` does not
+answer `Runner (Unit -> <Stdout> Unit)`, and under `Id (List String) =>` a use
+at `List (String @q)` is the use at `List String` an instance at that head
+gives. A goal a given answers is not also reduced through an instance.
 
 Historical design alternatives and dated implementation observations are in
 [the design history](archive/EFFECTS-DESIGN-HISTORY.md); they are not additional

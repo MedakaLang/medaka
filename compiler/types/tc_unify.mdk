@@ -60,6 +60,7 @@ import types.tc_mono.{
   joinCellOf,
   minLevelOf,
   monoHasArrowInSlot,
+  monoHasQualifier,
   monoIsApp,
   monoSpineDepth,
   monoUnboundIds,
@@ -2191,13 +2192,14 @@ clampPrefix _ None = CDPUnknown
 clampPrefix _ (Some CDPUnknown) = CDPUnknown
 clampPrefix slots (Some (CDPLen k)) = CDPLen (minI k (listLen slots))
 
--- instantiate a scheme, returning both the mono and the (quantified id → fresh
--- var) substitution, so a caller can recover specific quantified variables
+-- instantiate a scheme, returning both the mono and the instantiation's
+-- substitution, so a caller can recover specific quantified variables and pose
+-- the scheme's context at this instance
 export
-instantiateTracked : ModuleCtx -> Scheme -> (Mono, List (Int, Mono))
+instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
 instantiateTracked mctx scheme =
   let inst = instantiateMethodTracked mctx scheme
-  (inst.mtiBody, inst.mtiSubstitution.misTypeSubst)
+  (inst.mtiBody, inst.mtiSubstitution)
 
 export
 instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
@@ -2328,7 +2330,7 @@ instantiateLegacyVarTracked mctx x id s =
   match lookupSchemeObls x id mctx.mcCells.schemeObligationsRef.value
     Some obs =>
       let inst = instantiateValueTracked mctx x s
-      recordSchemeCallObligations mctx id obs inst.mtiSubstitution.misTypeSubst
+      recordSchemeCallObligations mctx id obs inst.mtiSubstitution
       inst
     -- #673: schemeObligationsRef is a PER-MODULE ref (reset per module), so a CROSS-MODULE
     -- constrained binding used as a plain EVar has NO entry here.  For a PRELUDE binding
@@ -2338,11 +2340,7 @@ instantiateLegacyVarTracked mctx x id s =
     None => match declaredCrossModuleObls mctx x
       Some obs =>
         let inst = instantiateValueTracked mctx x s
-        recordSchemeCallObligations
-          mctx
-          id
-          obs
-          inst.mtiSubstitution.misTypeSubst
+        recordSchemeCallObligations mctx id obs inst.mtiSubstitution
         inst
       None => instantiateValueTracked mctx x s
 
@@ -2474,17 +2472,18 @@ xmodVecObl s v
 -- was deferred by; 0 = anchorless), stored on the record so a later increment (I2) can
 -- read it without a second migration.  If ANY id is absent from the subst (shouldn't
 -- happen for a quantified var) the whole predicate is skipped — a partial vector would
--- be a different predicate (#607).
+-- be a different predicate (#607).  [subst] is the whole instantiation: the goal's
+-- rows and authorities are this use's, as its types are.
 export
 recordSchemeCallObligations : ModuleCtx ->
   Int ->
   List VecObl ->
-  List (Int, Mono) ->
+  MethodInstantiationSubst ->
   Unit
 recordSchemeCallObligations mctx originId xs0 subst = go xs0
   where
     go [] = ()
-    go (o :: rest) = match substVecOblArgs o subst
+    go (o :: rest) = match substVecOblArgs mctx.mcGraph o subst
       Some monos =>
         -- `schemeObligationsRef` and its cross-module mirrors
         -- store `VecObl`, whose interface half is an identity-carrying `IfaceRef`, so this
@@ -2506,10 +2505,13 @@ recordSchemeCallObligations mctx originId xs0 subst = go xs0
 -- entry maps its tyvar LEAVES through [subst] and keeps everything else as written.
 -- `None` (an unmapped quantified id) still skips the whole predicate: a partial vector
 -- is a different predicate (#607).
-substVecOblArgs : VecObl -> List (Int, Mono) -> Option (List Mono)
-substVecOblArgs o subst
-  | isEmptyL o.voArgs = substMonos o.voIds subst
-  | otherwise = substOblArgs o.voIds o.voArgs subst
+substVecOblArgs : GraphCtx ->
+  VecObl ->
+  MethodInstantiationSubst ->
+  Option (List Mono)
+substVecOblArgs gctx o subst
+  | isEmptyL o.voArgs = substMonos o.voIds subst.misTypeSubst
+  | otherwise = substOblArgs gctx o.voIds o.voArgs subst
 
 -- #837: (name, id)-keyed lookup over schemeObligationsRef.  id /= 0 keys the
 -- occurrence's binding EXACTLY; id == 0 falls to the bare-name scan (today's path).
@@ -2612,12 +2614,34 @@ unifyIntoN dyn vf pos (TFun e1 er e2) (TFun a1 ar a2) =
   rowInto dyn pos (effrowNorm er) (effrowNorm ar)
   unifyIntoStep dyn vf pos e2 a2
 unifyIntoN dyn vf pos (e@(TApp e1 e2)) (a@(TApp a1 a2))
-  | tupleUnifyClash e a || monoSlotNonCovariant dyn.dcModule e1 =
-    unifyOrdered dyn vf e a
-  | otherwise =
-    unifyIntoStep dyn vf pos e1 a1
-    unifyIntoStep dyn vf pos e2 a2
+  | tupleUnifyClash e a = unifyOrdered dyn vf e a
+  | otherwise = match slotVariance dyn.dcModule e1
+    SlotCovariant =>
+      unifyIntoStep dyn vf pos e1 a1
+      unifyIntoStep dyn vf pos e2 a2
+    SlotFixed => unifyOrdered dyn vf e a
+    SlotUnseen => unifyIntoUnseen dyn vf pos e1 e2 a1 a2
 unifyIntoN dyn vf _ e a = unifyOrdered dyn vf e a
+
+-- The receiving application's head is one the checker cannot read a variance
+-- from: a variable, or a declaration with none recorded.  The two spines are
+-- made equal first, which is all an unread head admits, and the slot is read
+-- again: a variable the value's own head has just solved (`?f := List`) now
+-- has a variance and the argument flows by it; a head still unread (a rigid
+-- `f`, two variables) holds the argument by equality (EFFECTS-SEMANTICS §7).
+unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
+unifyIntoUnseen dyn vf pos e1 e2 a1 a2 =
+  unifyStructOrdered dyn vf e1 a1
+  match slotVariance dyn.dcModule e1
+    SlotCovariant => unifyIntoStep dyn vf pos e2 a2
+    SlotFixed | SlotUnseen =>
+      unifyStructOrdered { dyn | dcNonCovariant = True } vf e2 a2
+
+-- `unifyOrdered` below an application node, where a qualifier is part of the
+-- type (`unifyStruct`).
+unifyStructOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
+unifyStructOrdered dyn True e a = unifyStruct dyn a e
+unifyStructOrdered dyn False e a = unifyStruct dyn e a
 
 -- A flexible receiving slot acquires the value's shape, not its first closed
 -- row. Positive arrows get inference allowances with directed lower bounds;
@@ -2697,17 +2721,55 @@ monoHasNonCovariantSlot mctx t = match normalize t
   TFun a _ b => monoHasNonCovariantSlot mctx a || monoHasNonCovariantSlot mctx b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
 
--- is the slot applied at the node above [hd] (positional index = the depth of
--- [hd]'s own spine) recorded as non-covariant for [hd]'s head?  The same read
+-- Whether the slot applied at the node above [hd] must hold its argument by
+-- equality: every slot but one the checker reads as covariant.  The same read
 -- `paramVarianceGuard` makes, so the two agree on which slots count.
 monoSlotNonCovariant : ModuleCtx -> Mono -> Bool
-monoSlotNonCovariant mctx hd = match headTyconMono hd
-  Some (HkDecl key) => match paramPolaritiesOf mctx key
-    Some pols => match polarityAt pols (monoSpineDepth hd)
-      PCo => False
-      _ => True
-    None => False
-  _ => False
+monoSlotNonCovariant mctx hd = match slotVariance mctx hd
+  SlotCovariant => False
+  SlotFixed | SlotUnseen => True
+
+-- What the checker can say of the slot applied at the node above [hd].
+-- [SlotUnseen] is a slot with no variance to read (`openSlotPolarities`); it
+-- is held by equality like a fixed one, and differs only in that solving a
+-- variable head can still give it a variance.
+data SlotVariance = SlotCovariant | SlotFixed | SlotUnseen
+
+slotVariance : ModuleCtx -> Mono -> SlotVariance
+slotVariance mctx hd = match openSlotPolarities mctx hd
+  Some (PCo :: _) => SlotCovariant
+  Some (_ :: _) => SlotFixed
+  Some [] | None => SlotUnseen
+
+-- The polarities of the slots still open above [head], the next one applied
+-- first, or None when the head has no variance the checker can read: a type
+-- variable, flexible or rigid, stands for any constructor, and a declaration
+-- with no recorded row (an `extern data`, which has no constructor fields to
+-- derive one from) says nothing about its parameters.  `List` and the tuples
+-- are the language's own and covariant.  This is the one reader of a slot's
+-- variance: a directed flow, a join and an equality all ask it, so none of them
+-- can read an unseen slot as covariant while another holds it fixed.
+openSlotPolarities : ModuleCtx -> Mono -> Option (List Polarity)
+openSlotPolarities mctx head = match headTyconMono head
+  Some (HkDecl key) =>
+    let slot = monoSpineDepth head
+    match paramPolaritiesOf mctx key
+      Some polarities => Some (drop slot polarities)
+      None => builtinSlotPolarities key head slot
+  _ => None
+
+-- `List` and the tuples have no declaration to record a polarity row for.
+builtinSlotPolarities : TabKey -> Mono -> Int -> Option (List Polarity)
+builtinSlotPolarities key head slot =
+  if tabKeyEq key (tyTabKey OriginBuiltin "List") then
+    Some (if slot == 0 then [PCo] else [])
+  else do
+    name <- headTyconNameMono head
+    arity <- tupleTagArity name
+    if tabKeyEq key (tyTabKey OriginBuiltin name) then
+      Some (replicate (arity - slot) PCo)
+    else
+      None
 
 -- unify each param type with its expected type, for the prefix both lists cover.
 export
@@ -2737,6 +2799,26 @@ argumentIntoTyped dyn dom xt = match normalize dom
     unifyInto dyn True d xt
     wantAuthority dyn.dcModule (typeAuthority (authDomainTop q) xt) q
   _ => unifyInto dyn True dom xt
+
+-- The type of the slot an operator's operands flow into, the type its
+-- interface goal is recorded at and, for an operator that returns its
+-- operands' type, its result.  An operand is an argument of the operator's
+-- method, so a qualified one flows into the method's parameter as an argument
+-- does (`unifyInto`): the slot keeps or forgets a qualifier by its position,
+-- and the goal is at the type the method receives, not at an operand's
+-- written qualifier.  Operands that carry no qualifier are equated; the flow
+-- adds nothing a qualifier does not bring.
+export
+operandSlot : DynCtx -> Mono -> Mono -> Mono
+operandSlot dyn lt rt =
+  if monoHasQualifier lt || monoHasQualifier rt then
+    let slot = freshVar dyn.dcModule ()
+    unifyInto dyn True slot lt
+    unifyInto dyn True slot rt
+    slot
+  else
+    unifyIn dyn lt rt
+    lt
 
 -- Inference owns source locations and variance metadata; effect_values owns
 -- the structural join. Unknown constructor slots remain exact.
@@ -2940,24 +3022,9 @@ joinValueEqual outer context loc left right =
 
 export
 producedSlotCovariants : ModuleCtx -> Mono -> List Bool
-producedSlotCovariants mctx head = match headTyconMono head
-  Some (HkDecl key) =>
-    let slot = monoSpineDepth head
-    match paramPolaritiesOf mctx key
-      Some polarities => map isCovariantPolarity (drop slot polarities)
-      None =>
-        if tabKeyEq key (tyTabKey OriginBuiltin "List") then
-          if slot == 0 then [True] else []
-        else match headTyconNameMono head
-          Some name => match tupleTagArity name
-            Some arity =>
-              if tabKeyEq key (tyTabKey OriginBuiltin name) then
-                replicate (arity - slot) True
-              else
-                []
-            None => []
-          None => []
-  _ => []
+producedSlotCovariants mctx head = match openSlotPolarities mctx head
+  Some polarities => map isCovariantPolarity polarities
+  None => []
 
 isCovariantPolarity : Polarity -> Bool
 isCovariantPolarity PCo = True

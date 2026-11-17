@@ -1,0 +1,11 @@
+-- An `extern data` has no constructor fields to read a variance from, so its
+-- parameter is invariant.
+-- Expected diagnostic: effect row mismatch inside a non-covariant type
+-- argument: <> vs <Stdout>.
+extern data Chan a
+
+export
+widen : Chan (Unit -> Unit) -> Chan (Unit -> <Stdout> Unit)
+widen c = c
+
+main = println "x"

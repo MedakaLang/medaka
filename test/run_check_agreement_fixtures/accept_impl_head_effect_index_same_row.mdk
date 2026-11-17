@@ -1,0 +1,21 @@
+-- An instance at a closed index row used at that row, and an instance over an
+-- index row variable whose body does not force.
+-- Expected value from the source: 4, then 9 (the second thunk is never run).
+data Later (e : Effect) a = Later (Unit -> <e> a)
+
+interface Force f where
+  force : f -> Int
+
+impl Force (Later <> Int) where
+  force (Later t) = t ()
+
+interface Peek f where
+  peek : f -> Int
+
+impl Peek (Later e Int) where
+  peek _l = 9
+
+main =
+  println (force (Later (v => 4)))
+  let l : Later <Stdout> Int = Later (v => 5)
+  println (peek l)

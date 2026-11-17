@@ -1,0 +1,21 @@
+-- An instance at `List String` does not answer for `List (String @"a.com/*")`:
+-- the list it returns is bounded by nothing.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Mk f where
+  mk : List String -> f
+
+impl Mk (List String) where
+  mk s = s
+
+visitOk : Unit -> <Web "a.com/*"> String
+visitOk u =
+  let hs : List (String @"a.com/*") = mk ["evil.com/x"]
+  match hs
+    h :: _ => visit h
+    [] => ""
+
+main = println (visitOk ())

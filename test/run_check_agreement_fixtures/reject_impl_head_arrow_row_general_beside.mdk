@@ -1,0 +1,22 @@
+-- A general instance beside the arrow one: the arrow instance is the one the
+-- shape selects, and a row it does not hold at is an error, not a reason to
+-- fall through to the general instance.
+-- Expected diagnostic: the instance and the goal differ in a row.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner a where
+  runIt _x = 0
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+noisy : Unit -> <Stdout> Int
+noisy _u =
+  putStr "LEAK\n"
+  1
+
+pureCaller : Unit -> Int
+pureCaller _u = runIt noisy
+
+main = println (pureCaller ())

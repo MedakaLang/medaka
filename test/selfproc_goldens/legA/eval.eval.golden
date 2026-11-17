@@ -37,6 +37,7 @@ buildRootModuleStateWith : ProgramFacts -> List (String, Value a) -> List Decl -
 buildStampExterns : Unit -> List (String, Value a)
 bytesBEGo : Array Int -> Int -> U64 -> U64
 bytesBEToU64 : Array Int -> U64
+cPathText : String -> String
 candIface : Value a -> String
 candIfaceKey : Value a -> (String, String)
 candKey : Value a -> String
@@ -155,6 +156,7 @@ fmtSentinel : String
 fnvFold64 : List Int -> U64 -> U64
 fnvStep64 : U64 -> Int -> U64
 force : Value a -> <a> Value a
+forceThunks : Value a -> <a> Value a
 frameAtDepth : List (EnvFrame (Value a)) -> Int -> String -> EnvFrame (Value a)
 frameCells : EnvFrame a -> List (String, Ref a)
 funClauseToClause : Loc -> FunClause -> (List Pat, Expr, Loc)

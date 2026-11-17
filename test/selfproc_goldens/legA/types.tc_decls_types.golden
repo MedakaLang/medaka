@@ -137,10 +137,13 @@ sigConstraintsOf : Ty -> List Constraint
 sigVarsUnion : SigVars -> SigVars -> SigVars
 sigVarsWithAuths : List (String, Ref Authvar) -> SigVars -> SigVars
 sigVarsWithRows : List (String, Ref Effvar) -> SigVars -> SigVars
+signatureSpine : ModuleCtx -> Ty -> Ty
+signatureSpineWith : List (TabKey, (List String, Ty)) -> Ty -> Ty
 spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
 spliceRowTails : List (String, Ty) -> List String -> (List EffAtomTy, List String)
 substAliasArgs : List (String, Ty) -> Ty -> Ty
 substRowTailsAt : List (String, Ty) -> Ty -> (Ty, Bool)
+substRowVars : GraphCtx -> List (String, Mono) -> SigVars
 substTyVars : List (String, Ty) -> Ty -> Ty
 tailCell : GraphCtx -> SigVars -> List String -> Option (Ref Effvar)
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)

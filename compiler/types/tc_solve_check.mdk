@@ -26,6 +26,9 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  HeadScope(..),
+  HeadUse(..),
+  SigVars,
   Provenance(..),
   PredicateSlotArgs(..),
   OblProjection(..),
@@ -159,11 +162,12 @@ import types.tc_scope.{argDispatchOf}
 import types.tc_unify.{
   lowerOwnedRoot, monoUnboundVarLevels, recordOblAt, unifyIn
 }
-import types.tc_decls_types.{fromAstType}
+import types.tc_decls_types.{fromAstTypeE}
 import types.tc_decls.{constraintIface, constraintVarNames, methodDictArityOf}
 import types.tc_solve_givens.{
   activeDictVarOf,
   givenAnswers,
+  givenVectorAt,
   goalGivenAt,
   predicateSlotKnownSupers,
   pushGiven,
@@ -187,6 +191,11 @@ import types.tc_solve_entail.{
   rowCountsFor,
   rowHeadMatches,
   findMatchingImplReqsU,
+  headScopeAt,
+  reportGivenQualifiers,
+  reportHeadQualifiers,
+  reportHeadRowsDiffer,
+  settleGoalQualifiers,
   implMatchesU,
   implMatchesWithReqsU,
   univConcreteBucket,
@@ -1340,8 +1349,18 @@ consumeExactReturnOutcome mctx univ request resolution =
   if not (methodReturnResolutionValid mctx request resolution) then
     panic "ordinary return solver outcome failed validation"
   else match resolution.mrrOutcome
-    Solved (GivenEvidence _) => ()
+    Solved (GivenEvidence _) =>
+      reportGivenAnswerQualifiers
+        (siteFor mctx)
+        request.mrrLoc
+        request.mrrScope
+        resolution.mrrWanted.predicate
     Solved (InstanceEvidence _ _ prerequisites _) =>
+      reportSelectedHeadRows
+        (siteFor mctx)
+        request.mrrLoc
+        resolution.mrrWanted.predicate
+        resolution.mrrSelectedRow
       checkReqObligations
         (siteFor mctx)
         univ
@@ -1363,6 +1382,70 @@ consumeExactReturnOutcome mctx univ request resolution =
       panic "ordinary return solver produced an unrendered ambiguity"
     Insoluble _ (ResolutionCycle _) =>
       panic "ordinary return solver produced an unrendered cycle"
+
+-- A return-position goal's instance is selected by the solver, outside the
+-- `requires` walk that holds every other selected head to the goal's rows and
+-- qualifiers, so its head is held here (EFFECTS-SEMANTICS §6.9).
+reportSelectedHeadRows : SiteCtx ->
+  Option Loc ->
+  ClassPredicate ->
+  Option ImplRow ->
+  Unit
+reportSelectedHeadRows _sx _ _ None = ()
+reportSelectedHeadRows sx loc wanted (Some row) =
+  let args = map normalize wanted.predicateArguments
+  match headScopeAt sx.sxModule (ieRowTys row) args
+    HeadRowsDiffer =>
+      reportHeadRowsDiffer
+        { sx | sxSite = loc }
+        wanted.predicateInterface
+        (ieRowTys row)
+        args
+    HeadHolds subst =>
+      reportHeadQualifiers
+        { sx | sxSite = loc }
+        wanted.predicateInterface
+        (ieRowTys row)
+        subst
+        args
+    HeadShapeDiffers => ()
+
+-- A return-position goal a given answers holds its qualifiers to the given's
+-- vector, as a goal the checker's own given test answers does.
+reportGivenAnswerQualifiers : SiteCtx ->
+  Option Loc ->
+  ScopeId ->
+  ClassPredicate ->
+  Unit
+reportGivenAnswerQualifiers sx loc scope wanted =
+  let args = map normalize wanted.predicateArguments
+  match givenVectorAt sx.sxModule.mcGraph wanted.predicateInterface args scope
+    Some given =>
+      reportGivenQualifiers
+        { sx | sxSite = loc }
+        wanted.predicateInterface
+        given
+        args
+    None => ()
+
+-- The goals a scope recorded, read from the two obligation channels since the
+-- marks taken when it opened, settle their qualifiers against the evidence
+-- selected for them (`settleGoalQualifiers`), each at its own site and scope.
+export
+settleScopeQualifiers : ModuleCtx -> Int -> Int -> Unit
+settleScopeQualifiers mctx implMark oblMark =
+  each
+    (settleObligationQualifiers mctx)
+    (wWindow mctx.mcCells.implObls implMark)
+  each (settleObligationQualifiers mctx) (wWindow mctx.mcCells.obls oblMark)
+
+settleObligationQualifiers : ModuleCtx -> UObligation -> Unit
+settleObligationQualifiers mctx o =
+  settleGoalQualifiers
+    { siteFor mctx | sxSite = o.loc }
+    o.uoScope
+    o.pred.iface
+    (map normalize (uOblArgs mctx.mcGraph o))
 
 prerequisiteObligation : PrerequisiteEvidence -> (IfaceRef, List Mono)
 prerequisiteObligation prerequisite = (
@@ -1506,8 +1589,21 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
     -- requires Display a, Display b`) so an unsatisfied element constraint surfaces
     -- (`main = (Red, 5)` → `No impl of Display for Color`) instead of the head-only
     -- match silently accepting (→ null element dict → SIGSEGV at runtime).
-    Some True =>
-      checkNestedReqs (siteFor mctx) univ (reqWalkStart ()) iface args loc scope
+    -- A goal a given in scope answers is not reduced through an instance: a
+    -- given strictly precedes instance selection (DICT-SEMANTICS §3), and it
+    -- is the only evidence for a goal at a row the binder's caller chooses.
+    Some True => match givenVectorAt mctx.mcGraph iface args scope
+      Some given =>
+        reportGivenQualifiers { siteFor mctx | sxSite = loc } iface given args
+      None =>
+        checkNestedReqs
+          (siteFor mctx)
+          univ
+          (reqWalkStart ())
+          iface
+          args
+          loc
+          scope
     Some False => checkOneCallObligationNoImpl mctx iface args loc scope
 
 -- the no-impl tail of `checkOneCallObligation` — reached when the goal is neither a
@@ -2079,7 +2175,7 @@ checkEnteredReqs sx univ walk iface args loc scope =
   -- the ambiguity reject lands on the use site; outside the drains no construct
   -- is live.
   let sx = { sx | sxSite = loc }
-  let reqs = reqObligationsFor sx univ iface args
+  let reqs = reqObligationsFor JudgesHead sx univ iface args
   checkReqObligations sx univ walk loc scope reqs
 
 -- The substituted requirement obligations of the impl of [iface] whose head
@@ -2089,13 +2185,14 @@ checkEnteredReqs sx univ walk iface args loc scope =
 -- headless fallback), not a flat scan over every impl.
 -- THE `None` arm is not "nothing to check" — it is Door 4's `None` arm, one
 -- consumer over.  See `unroutedGroundReqs` directly below for why it rejects.
-reqObligationsFor : SiteCtx ->
+reqObligationsFor : HeadUse ->
+  SiteCtx ->
   ImplUniverse ->
   IfaceRef ->
   List Mono ->
   List (IfaceRef, List Mono)
-reqObligationsFor sx univ iface args =
-  match findMatchingImplReqsU sx univ iface args
+reqObligationsFor use sx univ iface args =
+  match findMatchingImplReqsU use sx univ iface args
     None => unroutedGroundReqs sx univ iface args
     Some (subst, reqs) => map (reqToObligation sx.sxModule subst) reqs
 
@@ -2199,6 +2296,20 @@ checkReqOne sx univ walk iface args loc scope
   -- An open prerequisite is judged at its boundary (`nestedRequireGoals`), where the
   -- impl-head and signature variables it may mention are known to be rigid.
   | not (allConcreteHeads args) = ()
+  | otherwise = match givenVectorAt sx.sxModule.mcGraph iface args scope
+    Some given => reportGivenQualifiers { sx | sxSite = loc } iface given args
+    None => checkUngivenReq sx univ walk iface args loc scope
+
+-- [checkReqOne] for a goal no given answers.
+checkUngivenReq : SiteCtx ->
+  ImplUniverse ->
+  ReqWalk ->
+  IfaceRef ->
+  List Mono ->
+  Option Loc ->
+  ScopeId ->
+  Unit
+checkUngivenReq sx univ walk iface args loc scope
   | implMatchesU sx.sxModule univ iface args =
     checkNestedReqs sx univ walk iface args loc scope
   -- #1939 / #1938 (OPEN WORLD): the nested-`requires` twin of
@@ -2394,6 +2505,7 @@ implGoalResiduals sx walk0 headIds givens iface0 args0 = go walk0 iface0 args0
             let cells = sigCellsOf headIds (flatMap monoVarCells args)
             let toRigid = sigRigidBindings headIds cells
             match (findMatchingImplReqsU
+              ReadsHead
               sx
               univ
               iface
@@ -2526,19 +2638,20 @@ registerImplRequires : ModuleCtx ->
   ClassEnv ->
   Int ->
   IfaceRef ->
+  SigVars ->
   List (String, Mono) ->
   List String ->
   List Require ->
   List ScopedImplMethod ->
   Unit
-registerImplRequires mctx ce cur iface implTvMap rpNames reqs l0 = go l0
+registerImplRequires mctx ce cur iface headSig implTvMap rpNames reqs l0 = go l0
   where
     go [] = ()
     go (scoped :: rest) =
       let mname = implMethodName scoped.simMethod
       if registersElementDict mctx mname rpNames then
         let methodArity = methodDictArityInClassEnv mctx ce cur iface mname
-        registerReqSlots mctx scoped.simScope implTvMap methodArity reqs
+        registerReqSlots mctx scoped.simScope headSig implTvMap methodArity reqs
       go rest
 
 methodDictArityInClassEnv : ModuleCtx ->
@@ -2565,15 +2678,16 @@ registersElementDict mctx mname rpNames =
 -- signature slot's are (`registerFunPredGivenSlots`).
 registerReqSlots : ModuleCtx ->
   ScopeId ->
+  SigVars ->
   List (String, Mono) ->
   Int ->
   List Require ->
   Unit
-registerReqSlots mctx scope implTvMap slot0 xs0 = go slot0 xs0
+registerReqSlots mctx scope headSig implTvMap slot0 xs0 = go slot0 xs0
   where
     go _ [] = ()
     go slot ((Require { requireHead = iface, requireArgs = rargs, requireOrigin = ro }) :: rest) =
-      let argMonos = map (a => fromAstType mctx implTvMap a) rargs
+      let argMonos = map (a => fromAstTypeE mctx headSig implTvMap a) rargs
       let ids = flatMap monoTyvarIds argMonos
       let binder = Scopes.binderAt scope slot
       let reqIface = IfaceRef { irName = iface, irOrigin = ro }
@@ -2969,7 +3083,7 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
           None => []
           Some next => solvedOnWalk sx.sxModule next iface args (_ =>
             let univ = sx.sxModule.mcCells.residualUnivRef.value
-            match findMatchingImplReqsU sx univ iface args
+            match findMatchingImplReqsU ReadsHead sx univ iface args
               None => unroutedResidual sx iface args
               Some (subst, reqs) =>
                 if not
@@ -2992,7 +3106,12 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
                       (e =>
                         flatMap
                           (r => go e.sgWalk (fst r) (snd r))
-                          (reqObligationsFor sx univ e.sgIface e.sgArgs))
+                          (reqObligationsFor
+                            ReadsHead
+                            sx
+                            univ
+                            e.sgIface
+                            e.sgArgs))
                       (superGoalsEntered
                         sx.sxModule
                         univ

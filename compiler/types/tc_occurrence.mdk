@@ -141,6 +141,7 @@ import types.tc_shadow.{
   constraintMonosOf,
   declaredConstraintFor,
   declaredEffectsAt,
+  declaredRowsAt,
   shadowStandaloneDictSlots,
   standaloneValueBinding,
 }
@@ -1035,15 +1036,17 @@ export
 inferDictAtFound : ModuleCtx ->
   String ->
   EvId ->
-  (Mono, List (Int, Mono)) ->
+  MethodTrackedInstantiation ->
   Mono
-inferDictAtFound mctx name ev inst =
+inferDictAtFound mctx name ev occurrence =
+  let inst = (occurrence.mtiBody, occurrence.mtiSubstitution.misTypeSubst)
   let q = qualConstraintFor mctx name
   -- S-xmod-vector-supply (#1868/#1867): ONE resolution, two projections.  The slots and
   -- the argument vectors `zipSlotVecs` pairs them with below MUST come from the same
   -- entry decision — reading the slots qual-resolved and the vectors off the bare-name
   -- table is precisely the cross-module gap this slice closes.
-  let dc = declaredConstraintFor mctx name
+  let dc =
+    declaredRowsAt mctx.mcGraph occurrence (declaredConstraintFor mctx name)
   -- UNTRUNCATED on purpose — `map (s => s.csId) slots` is NOT the same list when the
   -- arity table hits and the iface table misses.  See `declaredConstraintIds`.
   let declaredIds = declaredConstraintIds mctx name
@@ -1540,7 +1543,7 @@ inferNumLitMethod mctx anchor tagRef =
     anchor.msrMethodSlots
     (Ref [])
     (Ref innerNone)
-    (snd inst)
+    (snd inst).misTypeSubst
   let _ =
     recordNumLitObligationGuarded mctx anchor predicate occurrence origin scope
   recordNumLitSite mctx predicate tagRef occurrence origin scope
@@ -2013,7 +2016,13 @@ instantiateStandaloneOccurrence outer name sym origin value =
     None => ()
   let key = if sym == "" then name else sym
   let dc =
-    optionOrElse (_ => declaredConstraintFor env.teDyn.dcModule key) declared
+    optionOrElse
+      (_ =>
+        declaredRowsAt
+          env.teDyn.dcModule.mcGraph
+          inst
+          (declaredConstraintFor env.teDyn.dcModule key))
+      declared
   SelectedValueOccurrence {
     svoScheme = value.vsScheme,
     svoInstance = inst,
