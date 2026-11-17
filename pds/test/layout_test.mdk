@@ -66,15 +66,13 @@ inScratch body = match freshScratch ()
 -- other a file holding `text`.
 plant : String -> List (String, String) -> <FileWrite> Result String Unit
 plant root entries =
-  map
-    (_ => ())
-    (traverse
-      ((name, text) =>
-        if endsWith "/" name then
-          mkdirAll "\{root}/\{name}"
-        else
-          writeFile "\{root}/\{name}" text)
-      entries)
+  forEach
+    ((name, text) =>
+      if endsWith "/" name then
+        mkdirAll "\{root}/\{name}"
+      else
+        writeFile "\{root}/\{name}" text)
+    entries
 
 -- `read` of a fresh scratch directory holding `entries`, which is removed
 -- afterwards.

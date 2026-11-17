@@ -1099,7 +1099,7 @@ startHosted lock dir token keyed nowSeconds = do
   -- a stale entry left by a PRIOR crash can never be mistaken for output
   -- this start is about to produce.
   () <- requireDataLock lock
-  _ <- traverse
+  () <- forEach
     (account => do
       () <- persistSweepStagedBlocks (accountDataDir dir account)
       blobFileSweepStaging (accountDataDir dir account))
@@ -1242,7 +1242,7 @@ configure parsed = do
   -- generation.
   hosted <- admitLayout mode dir
   let accounts = startAccounts mode hosted
-  _ <- traverse
+  () <- forEach
     (account => requireDidHostnameCase (accountDid account) (hostName host))
     accounts
   keyed <- traverse

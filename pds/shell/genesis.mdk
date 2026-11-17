@@ -211,17 +211,15 @@ completeAccountsGenesis log next planned nowSeconds = do
       "\{eventLogDir log}: genesis was planned against next sequence \{intToString next}, but the log's next sequence is \{intToString actual}. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
   else
     Ok ()
-  map
-    (_ => ())
-    (traverse
-      (row =>
-        completeAccountGenesis
-          log
-          (fst (fst row))
-          (snd (fst row))
-          (snd row)
-          nowSeconds)
-      planned)
+  forEach
+    (row =>
+      completeAccountGenesis
+        log
+        (fst (fst row))
+        (snd (fst row))
+        (snd row)
+        nowSeconds)
+    planned
 
 {- | Discharge what one account's quartet is owed, writing its `genesis` file
    around every step: `planned k S` before step `k` is staged at `S`, and

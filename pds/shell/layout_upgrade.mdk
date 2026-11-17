@@ -408,7 +408,7 @@ applyLayoutUpgrade : DataDir d ->
   List UpgradeStep ->
   <FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result String Unit
 applyLayoutUpgrade dir secrets oldKey keys account steps =
-  map (_ => ()) (traverse (applyStep dir secrets oldKey keys account) steps)
+  forEach (applyStep dir secrets oldKey keys account) steps
 
 applyStep : DataDir d ->
   (secrets : String) ->
@@ -489,7 +489,7 @@ runLayoutUpgrade force dir secrets oldKey keys account = do
       match under
         UpgradeDone => Ok AlreadyUpgraded
         UpgradeSteps steps => do
-          _ <- traverse
+          () <- forEach
             (step => do
               () <- requireDataLock lock
               applyStep dir secrets oldKey keys account step)
