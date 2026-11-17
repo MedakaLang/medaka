@@ -426,3 +426,108 @@ test "narrowing: a rowid seek on a lower-case alias presents one candidate row" 
 
 test "narrowing: a plain scan presents every row" =
   expectEqual (Ok 6) (candidateCount peopleDb (selectFrom "people"))
+
+-- ---------------------------------------------------------------------------
+-- A seek answers as the scan does
+--
+-- A plan narrows the candidate rows and the filter then runs unchanged, so the
+-- rows a planned query returns must equal the full scan's for every equality,
+-- whatever storage class the column holds and whatever the literal's class and
+-- spelling: the seek target takes the affinity the filter gives the literal.
+-- ---------------------------------------------------------------------------
+
+affinitySchema : TableSchema
+affinitySchema = TableSchema {
+  schemaTableName = "m",
+  columns = [
+    Column { colName = "id", colType = TInteger, isPrimaryKey = True },
+    Column { colName = "ti", colType = TText, isPrimaryKey = False },
+    Column { colName = "it", colType = TInteger, isPrimaryKey = False },
+    Column { colName = "re", colType = TReal, isPrimaryKey = False },
+  ],
+}
+
+affinityRows : List (List Cell)
+affinityRows = [
+  [CInt 1, CText "9", CInt 9, CFloat 9.0],
+  [CInt 2, CText "10", CInt 10, CFloat 9.5],
+  [CInt 3, CText "09", CInt 0, CFloat 10.0],
+  [CInt 4, CText " 9 ", CInt (-9), CFloat 0.5],
+  [CInt 5, CText "9.0", CInt 9, CFloat 9.0],
+  [CInt 6, CText "abc", CInt 90, CFloat 90.0],
+  [CInt 7, CText "", CInt 1, CFloat 1.0],
+]
+
+affinityDb : Result String Db
+affinityDb = buildDb affinitySchema affinityRows [
+  ("idx_ti", "ti"),
+  ("idx_it", "it"),
+  ("idx_re", "re"),
+]
+
+seekTargets : List Literal
+seekTargets = [
+  LInt 9,
+  LInt 10,
+  LInt 0,
+  LInt 4,
+  LText "9",
+  LText "09",
+  LText " 9 ",
+  LText "9.0",
+  LText "abc",
+  LText "",
+  LFloat 9.0,
+  LFloat 9.5,
+  LFloat 0.5,
+  LFloat 4.0,
+  LNull,
+]
+
+seekColumns : List String
+seekColumns = ["id", "rowid", "ti", "it", "re"]
+
+seekSelect : String -> Literal -> Select
+seekSelect col lit = whereRaw (EBin OpEq (ECol col) (ELit lit)) (selectFrom "m")
+
+-- The planned rows and the scan's rows of `col = lit`, or the error that stopped either.
+seekVersusScan : String ->
+  Literal ->
+  Result String (List (List Cell), List (List Cell))
+seekVersusScan col lit = do
+  db <- affinityDb
+  let sel = seekSelect col lit
+  planned <- runPipelineWithPlan db (planFor db sel) sel
+  scanned <- runPipelineWithPlan db PlanScan sel
+  Ok (planned, scanned)
+
+seekCasesOf : String -> List (String, Literal)
+seekCasesOf col = map (lit => (col, lit)) seekTargets
+
+seekDisagreement : (String, Literal) -> Option String
+seekDisagreement (col, lit) = match seekVersusScan col lit
+  Err e => Some "\{col} = \{debug lit}: \{e}"
+  Ok (planned, scanned) =>
+    if planned == scanned then
+      None
+    else
+      Some
+        "\{col} = \{debug lit}: planned \{debug planned}, scan \{debug scanned}"
+
+seekDisagreements : List String
+seekDisagreements = filterMap seekDisagreement (flatMap seekCasesOf seekColumns)
+
+test "plan: a seek equals the scan for every equality over every affinity and literal class" =
+  expectEqual [] seekDisagreements
+
+planOf : String -> Literal -> Result String Plan
+planOf col lit = map (db => planFor db (seekSelect col lit)) affinityDb
+
+test "plan: the seek property exercises real seeks, not only scans" =
+  expectEqual
+    [
+      Ok (PlanSeekIndex "ti" (CText "9")),
+      Ok (PlanSeekIndex "it" (CInt 9)),
+      Ok (PlanSeekRowid 9),
+    ]
+    [planOf "ti" (LInt 9), planOf "it" (LText "9"), planOf "id" (LText "9")]

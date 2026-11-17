@@ -2210,7 +2210,8 @@ columnNames t = map columnName t.columns
 --   columns, and `sqlite3` reads each missing one as its column's `DEFAULT`, or
 --   NULL when it has none.  A missing column whose `DEFAULT` this reader does not
 --   evaluate (`OpaqueDefault`) makes the row an `Err`: the cell is not guessed,
---   and nothing written back from it can carry a wrong value.
+--   and nothing written back from it can carry a wrong value.  A REAL column's
+--   whole number reads as a real, as `sqlite3` reads it.
 --
 -- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a, b INT DEFAULT 5, c TEXT)")
 -- Ok (Ok [CInt 7, CInt 5, CNull])
@@ -2220,13 +2221,30 @@ columnNames t = map columnName t.columns
 -- Ok (Err "row of table t has fewer fields than its columns and the DEFAULT of column 'b' cannot be evaluated")
 -- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a, b DEFAULT (1 + 2))")
 -- Ok (Ok [CInt 7, CInt 8])
+-- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a REAL, b INT)")
+-- Ok (Ok [CFloat 7.0, CInt 8])
 export
 padCells : Table -> List Cell -> Result String (List Cell)
 padCells t cells = do
   missing <- traverse
     (columnDefault (tableName t))
     (drop (length cells) t.columns)
-  Ok (cells ++ missing)
+  Ok (readAsColumns t.columns (cells ++ missing))
+
+-- A REAL column stores a whole number as an integer on disk and reads it back as
+-- the real it is; every other column's cell is what the record holds.
+readAsColumns : List Column -> List Cell -> List Cell
+readAsColumns (c :: cols) (cell :: rest) =
+  readAs c cell :: readAsColumns cols rest
+readAsColumns _ cells = cells
+
+readAs : Column -> Cell -> Cell
+readAs c cell = if c.affinity == AffReal then toRealCell cell else cell
+
+toRealCell : Cell -> Cell
+toRealCell (CInt n) = CFloat (intToFloat n)
+toRealCell (CInt64 x) = CFloat (W.toFloat x)
+toRealCell c = c
 
 columnDefault : String -> Column -> Result String Cell
 columnDefault tbl c = match c.defaultValue

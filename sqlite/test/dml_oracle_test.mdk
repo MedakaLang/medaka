@@ -45,7 +45,7 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, last, sort, nub, zip, drop}
+import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take}
 import string.{contains, join, replaceAll, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
@@ -2576,3 +2576,94 @@ guardNotUtf8Script =
 test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is refused, not skipped" = scriptTest
   guardNotUtf8Script
   ["error:", "not UTF-8", "exit=1", "bytes-unchanged"]
+
+-- # The corpus against `sqlite3`
+--
+-- One shell run per class: it builds each seed's database with `sqlite3`, then
+-- for every sampled statement runs `sqlite3` on one copy and the CLI on another
+-- and prints a `FAIL` line unless the two agree (both refusing is agreement,
+-- and the messages are not compared).  Stdout is compared as sorted lines unless
+-- the statement orders; a statement that wrote is graded by dumping every table
+-- of both files with `sqlite3` (`typeof` shows in the literals) and checking
+-- `integrity_check` on the CLI's file, never by reading it back with the library.
+-- The CLI refuses with an `error:` line and exit status 0, so that line is its
+-- refusal.
+-- The library refuses a write to a table with a `COLLATE` column or to a
+-- database that holds an index, by design, and leaves the file as it was: that
+-- loud refusal counts as agreement.
+
+corpusTimeoutSeconds : Int
+corpusTimeoutSeconds = 1500
+
+corpusDiffScript : String
+corpusDiffScript =
+  "cli=$1; seeds=$2; awkprog=$3; shift 3; norm() { awk \"$awkprog\"; }; d=$(mktemp -d /tmp/mdk-corpus.XXXXXX); trap 'rm -rf \"$d\"' EXIT; printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'; for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done; n=0; while [ $# -ge 2 ]; do seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"; [ -f \"$b\" ] || : > \"$b\"; cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"; sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?; \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?; if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi; v=AGREE; if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then v=BOTH-REFUSE; elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then v=LOUD; if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi; elif [ $sr -ne 0 ]; then v=CLI-ACCEPTS; else if printf '%s' \"$stmt\" | grep -qi 'order by'; then norm < \"$d/s.out\" > \"$d/s.cmp\"; norm < \"$d/m.out\" > \"$d/m.cmp\"; else norm < \"$d/s.out\" | sort > \"$d/s.cmp\"; norm < \"$d/m.out\" | sort > \"$d/m.cmp\"; fi; cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT; sqlite3 \"$d/s.db\" .dump 2>&1 | norm > \"$d/s.dump\"; sqlite3 \"$d/m.db\" .dump 2>&1 | norm > \"$d/m.dump\"; cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE; [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT; fi; case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac; done; echo \"ran $n\""
+
+-- Rewrites every float written with an exponent to fifteen significant digits,
+-- the form `sqlite3` prints: this library prints the shortest text that reads
+-- back, so the two spell a float past fifteen digits differently.
+floatNormalizer : String
+floatNormalizer =
+  "{ out = \"\"; s = $0; while (match(s, /-?[0-9]+(\\.[0-9]+)?e[+-][0-9]+/)) { t = substr(s, RSTART, RLENGTH); out = out substr(s, 1, RSTART - 1) sprintf(\"%.14e\", t + 0); s = substr(s, RSTART + RLENGTH) } print out s }"
+
+seedBlob : String
+seedBlob = join "\n" (map (n => "-- SEED \{n}\n\{seedScript n}") seedNames)
+
+-- Every `stride`-th case of a class, so the sample spreads over the whole class.
+everyNth : Int -> List a -> List a
+everyNth stride xs = map snd (filter ((i, _) => i % stride == 0) (indexed xs))
+
+-- Statements the library refuses on purpose and `sqlite3` answers: the `COLLATE`
+-- operator and unary `+` are SQL features this library does not have (design
+-- section 7).  They stay out of the sample, and each is a kept divergence.
+keptRefusals : List String
+keptRefusals = [
+  "SELECT id FROM t WHERE name = 'ADA' COLLATE BINARY",
+  "SELECT a FROM t WHERE +a = 1",
+]
+
+-- Seeds whose rows belong to a later slice of the sprint (REAL to INTEGER
+-- conversion, result-column references); that slice puts them back.
+laterSeeds : List String
+laterSeeds = ["r2", "r2def", "f3"]
+
+inSample : Case -> Bool
+inSample k =
+  not (any (== k.statement) keptRefusals) && not (any (== k.seed) laterSeeds)
+
+caseWords : Case -> List String
+caseWords k = [k.seed, k.statement]
+
+caseArgs : List Case -> List String
+caseArgs = flatMap caseWords
+
+corpusDiffFacts : CorpusClass ->
+  Int ->
+  <Exec, FileRead, IO> Result String String
+corpusDiffFacts c stride = do
+  cli <- mainBin ()
+  spawnOut
+    corpusTimeoutSeconds
+    "sh"
+    (["-c", corpusDiffScript, "sh", cli, seedBlob, floatNormalizer]
+      ++ caseArgs (everyNth stride (filter inSample (corpus c))))
+
+-- A class row passes when the run printed no `FAIL` line and reached its end.
+gradeCorpusRun : Result String String -> Expectation
+gradeCorpusRun (Err e) =
+  Fail e "the corpus run finished" "the corpus run did not finish"
+gradeCorpusRun (Ok out) =
+  let fails = filter (startsWith "FAIL") (outLines out)
+  expectAll [
+    expectEqual [] (take 8 fails),
+    expectSatisfies
+      "the run reached its end"
+      (any (startsWith "ran "))
+      (outLines out),
+  ]
+
+corpusDiffRow : CorpusClass -> Int -> <Exec, FileRead, IO> Expectation
+corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
+
+test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
+  corpusDiffRow Cmp 6
