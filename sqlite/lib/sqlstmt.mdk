@@ -12,7 +12,7 @@
 --       |> execStmt "emp.db"           -- lib.sqlexec
 --
 -- It is built ON TOP of `lib.sqlparse`'s exported sub-parsers (`sqlExpr`,
--- `sqlIdent`, `keyword`, `symbol`, `lexeme`) and `lib.schemadef`'s
+-- `sqlIdent`, `keyword`, `symbol`, `lexeme`) and `lib.catalog`'s
 -- `createTableP` — neither the expression grammar nor the DDL grammar is forked.
 --
 -- ## Grammar
@@ -46,7 +46,7 @@
 -- row     := '(' expr (',' expr)* ')'
 -- update  := UPDATE ident SET ident '=' expr (',' ident '=' expr)* [WHERE expr]
 -- delete  := DELETE FROM ident [WHERE expr]
--- create  := CREATE TABLE ident '(' colDef (',' colDef)* ')'      -- lib.schemadef
+-- create  := CREATE TABLE ident '(' colDef (',' colDef)* ')'      -- lib.catalog
 -- ```
 --
 -- Every statement tolerates a trailing `;`.
@@ -77,7 +77,8 @@
 --     `RETURNING`, `INSERT … DEFAULT VALUES`
 --   * `UPDATE … FROM`, `ORDER BY` / `LIMIT` on an UPDATE or DELETE
 --   * every DDL that is not `CREATE TABLE` (`CREATE INDEX`, `ALTER`, `DROP`, …),
---     and the `CREATE TABLE` constraint forms `lib.schemadef` refuses
+--     and a `CREATE TABLE` whose table has a `writeBlocker` (a constraint the
+--     write path does not enforce, such as `DEFAULT`, `UNIQUE`, `CHECK`)
 --
 -- ## Committed loops
 --
@@ -87,7 +88,7 @@
 -- swallow a broken WHERE whole and blame the failure on a far-away "expected end
 -- of input" (parsec's F5 limitation — a SUCCEEDING alternative discards the
 -- deeper failure explored beneath it).  `afterKeyword` / `commaSep1` (both from
--- `lib.schemadef`) / `joinClauses` / `groupByClause` / `orderByClause` all follow
+-- `lib.sqltoken`) / `joinClauses` / `groupByClause` / `orderByClause` all follow
 -- this shape.
 
 import parsec.lib.parser.{
@@ -111,14 +112,17 @@ import lib.sqlparse.{
   setSubqueryParser,
   setSubqueryRenderer,
 }
-import lib.sqltoken.{sqlIdent, keyword, symbol, lexeme, word, isReserved}
-import lib.schemadef.{
-  CreateTable,
-  createTableP,
-  renderCreate,
+import lib.sqltoken.{
+  sqlIdent,
+  keyword,
+  symbol,
+  lexeme,
+  word,
+  isReserved,
   afterKeyword,
   commaSep1,
 }
+import lib.catalog.{Table, createTableP, renderCreate}
 import lib.select.{
   Select,
   SqlExpr(..),
@@ -1000,7 +1004,8 @@ runSelect db sel rt =
 --     `2 * 3` is folded by the executor; a column reference is an error there).
 --   * `SUpdate tbl assigns where_` — "assigns" is the `SET` list in source order.
 --   * `SDelete tbl where_`.
---   * `SCreate ct` — `lib.schemadef`'s parsed `CREATE TABLE`.
+--   * `SCreate t` — the catalog's `Table` read from a `CREATE TABLE`, one this
+--     library may write.
 --
 --   Positional, not records: three of these carry a bare `String` table name and
 --   a `List SqlExpr`, and giving them record fields would put same-named fields
@@ -1011,7 +1016,7 @@ public export data Stmt =
   | SInsert String (Option (List String)) (List (List SqlExpr))
   | SUpdate String (List (String, SqlExpr)) (Option SqlExpr)
   | SDelete String (Option SqlExpr)
-  | SCreate CreateTable
+  | SCreate Table
 
 -- | Parse ANY supported statement.  A trailing `;` is tolerated; anything left
 --   over is an error, never a silently dropped clause.
@@ -1075,8 +1080,16 @@ selectBranch = defer
 
 createBranch : Parser Stmt
 createBranch = defer
-  ct <- createTableP
-  deferPure (SCreate ct)
+  t <- createTableP
+  _ <- refuseBlocked t.writeBlocker
+  deferPure (SCreate t)
+
+-- The reader accepts a table with a constraint this library does not enforce;
+-- as a statement it is refused, so a parsed `SCreate` is always writable and
+-- `renderStmt` never drops a clause.
+refuseBlocked : Option String -> Parser Unit
+refuseBlocked None = deferPure ()
+refuseBlocked (Some why) = failWith why
 
 -- ---------------------------------------------------------------------------
 -- INSERT
@@ -1156,7 +1169,7 @@ renderStmt st =
 
 renderStmtGo : Stmt -> String
 renderStmtGo (SSelect sel) = renderSelect sel
-renderStmtGo (SCreate ct) = renderCreate ct
+renderStmtGo (SCreate t) = renderCreate t
 renderStmtGo (SInsert tbl cols rows) =
   "INSERT INTO \{tbl}\{renderInsertCols cols} VALUES \{join ", " (map renderValuesRow rows)}"
 renderStmtGo (SUpdate tbl asgs w) =

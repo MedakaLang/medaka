@@ -89,7 +89,7 @@ toFloat x =
 
 -- 2^63, the first `Float` past every `I64`, built from `intMinBound`: a
 -- `Float` literal this large does not survive `medaka fmt` (see `intIfExact` in
--- `lib.schemadef`).
+-- `lib.catalog`).
 twoTo63 : Float
 twoTo63 = 0.0 - intToFloat intMinBound * 2.0
 

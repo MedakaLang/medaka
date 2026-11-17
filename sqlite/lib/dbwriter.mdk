@@ -64,8 +64,8 @@
 -- this writer emitted before overflow support existed.
 --
 -- ### IPK handling (mandatory; mirrors `rowCellsWithIpk` on the read side)
--- If the table has an `INTEGER PRIMARY KEY` column (located by
--- `pkColumnIndex`), that column is stored as `CNull` in the record and its
+-- If the table has a rowid-alias column (the catalog's
+-- `rowidAlias`), that column is stored as `CNull` in the record and its
 -- integer value becomes the cell's **rowid**.  Otherwise the rowid
 -- auto-increments 1..N in row order.
 --

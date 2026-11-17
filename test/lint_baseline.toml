@@ -827,11 +827,6 @@ rule = "rule-comment-shout"
 count = 1
 
 [[entry]]
-file = "sqlite/inmem_tablecase_probe.mdk"
-rule = "rule-comment-history"
-count = 1
-
-[[entry]]
 file = "sqlite/lib/aggregate.mdk"
 rule = "rule-comment-history"
 count = 2
@@ -857,11 +852,6 @@ rule = "rule-comment-shout"
 count = 1
 
 [[entry]]
-file = "sqlite/lib/mutate.mdk"
-rule = "rule-comment-shout"
-count = 5
-
-[[entry]]
 file = "sqlite/lib/query.mdk"
 rule = "rule-comment-shout"
 count = 1
@@ -870,16 +860,6 @@ count = 1
 file = "sqlite/lib/rowtype.mdk"
 rule = "rule-comment-emoji"
 count = 1
-
-[[entry]]
-file = "sqlite/lib/schemadef.mdk"
-rule = "rule-comment-emoji"
-count = 1
-
-[[entry]]
-file = "sqlite/lib/schemadef.mdk"
-rule = "rule-comment-shout"
-count = 14
 
 [[entry]]
 file = "sqlite/lib/select.mdk"
@@ -895,11 +875,6 @@ count = 4
 file = "sqlite/lib/select.mdk"
 rule = "rule-comment-shout"
 count = 14
-
-[[entry]]
-file = "sqlite/lib/sqlite.mdk"
-rule = "rule-comment-shout"
-count = 5
 
 [[entry]]
 file = "sqlite/lib/sqlparse.mdk"

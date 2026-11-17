@@ -6,7 +6,7 @@
 -- AST-free by design: this module imports only `parsec` and `string`, never
 -- `lib.select`, so it can sit BELOW `lib.select` in the import graph.
 -- `lib.sqlparse` (the expression parser, which does depend on `lib.select`)
--- and `lib.schemadef` (the `CREATE TABLE` model) both build on these
+-- and `lib.catalog` (the `CREATE TABLE` reader) both build on these
 -- primitives without needing each other's AST.
 import parsec.lib.parser.{
   Parser,
@@ -222,3 +222,54 @@ identCheck w =
     failWith "'\{w}' is a reserved word and cannot be a column name"
   else
     deferPure w
+
+-- ---------------------------------------------------------------------------
+-- Committed combinators (shared by the expression and statement grammars)
+-- ---------------------------------------------------------------------------
+
+-- | `optional (keyword kw)` followed by a MANDATORY `p`.  Once the keyword has
+--   matched, a failure in `p` propagates instead of being swallowed by the
+--   `optional` and re-surfacing far away as "expected end of input".
+--
+-- > runParser (afterKeyword "WHERE" word) "WHERE abc"
+-- Ok (Some "abc")
+-- > runParser (afterKeyword "WHERE" word) ""
+-- Ok None
+-- > runParser (afterKeyword "WHERE" word) "WHERE 4"
+-- Err "unexpected character at 6"
+export
+afterKeyword : String -> Parser a -> Parser (Option a)
+afterKeyword kw p = defer
+  k <- optional (keyword kw)
+  afterKeywordStep k p
+
+afterKeywordStep : Option Unit -> Parser a -> Parser (Option a)
+afterKeywordStep None _ = deferPure None
+afterKeywordStep (Some _) p = deferMap Some p
+
+-- | One-or-more `p`, comma separated, COMMITTED: a `,` obliges another `p`.
+--   (parsec's `sepBy1` uses `many`, which swallows the failure after a trailing
+--   comma and leaves the `,` to surface far away as "expected end of input".)
+--
+-- > runParser (commaSep1 (lexeme word)) "a, b,c"
+-- Ok ["a", "b", "c"]
+-- > runParser (commaSep1 (lexeme word)) "a,"
+-- Err "unexpected end of input at 2"
+export
+commaSep1 : Parser a -> Parser (List a)
+commaSep1 p = defer
+  x <- p
+  xs <- commaSepRest p
+  deferPure (x :: xs)
+
+commaSepRest : Parser a -> Parser (List a)
+commaSepRest p = defer
+  c <- optional (symbol ",")
+  commaSepStep p c
+
+commaSepStep : Parser a -> Option String -> Parser (List a)
+commaSepStep _ None = deferPure []
+commaSepStep p (Some _) = defer
+  x <- p
+  xs <- commaSepRest p
+  deferPure (x :: xs)

@@ -76,6 +76,12 @@ renderCorpus = [
     "CREATE TABLE t(a VARCHAR(20), b BLOB)",
   ),
   ("CREATE TABLE t(a)", "CREATE TABLE t(a)"),
+  -- an existence guard and the `main` schema qualifier are read, not stored
+  (
+    "CREATE TABLE IF NOT EXISTS t(a INTEGER)",
+    "CREATE TABLE t(a INTEGER)",
+  ),
+  ("CREATE TABLE main.t(a INTEGER)", "CREATE TABLE t(a INTEGER)"),
   -- SELECT still routes through the same entry point
   ("SELECT * FROM t", "SELECT * FROM t"),
   ("select a from t where a = 1", "SELECT a FROM t WHERE (a = 1)"),
@@ -92,7 +98,6 @@ rejectCorpus = [
   "ALTER TABLE t ADD COLUMN x INTEGER",
   "CREATE INDEX i ON t(a)",
   "CREATE VIEW v AS SELECT 1",
-  "CREATE TABLE IF NOT EXISTS t(a INTEGER)",
   "REPLACE INTO t VALUES (1)",
   "BEGIN",
   "VACUUM",
@@ -137,7 +142,10 @@ rejectCorpus = [
   "CREATE TABLE t()",
   "CREATE TABLE t",
   "CREATE TABLE t(a INTEGER) WITHOUT ROWID",
-  "CREATE TABLE main.t(a INTEGER)",
+  "CREATE TABLE temp.t(a INTEGER)",
+  "CREATE TEMP TABLE t(a INTEGER)",
+  "CREATE TABLE t AS SELECT 1",
+  "CREATE TABLE t(a INTEGER GENERATED ALWAYS AS (1) STORED)",
   -- an aggregate is not a per-row value
   "DELETE FROM t WHERE count(*) > 1",
   "UPDATE t SET a = 1 WHERE sum(b) > 2",

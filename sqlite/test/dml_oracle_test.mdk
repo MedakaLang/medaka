@@ -43,7 +43,7 @@
 -- `rowScratch` and the batched build (`buildBatch`) are `test.oracle_support`'s
 -- shared helpers too.
 import io.{runVerb}
-import list.{replicate}
+import list.{replicate, indexed, lookup, sort}
 import string.{contains, join, startsWith, trim}
 import test.{
   Expectation(..),
@@ -58,6 +58,7 @@ import test.oracle_support.{
   finishScratch, Seed(..), buildBatch, buildFor, flatLines, outLines,
   rowScratch, seedDb, spawnOut, spawnRaw
 }
+import test.ddl_shapes.{censusShapes}
 import test_process.{underRoot}
 
 -- # Spawning
@@ -878,6 +879,7 @@ dmlRejects = [
   "DELETE FROM t WHERE nosuch = 1",
   "INSERT INTO t VALUES (3, name, 1)",
   "CREATE TABLE t (a INTEGER)",
+  "CREATE TABLE T (a INTEGER)",
   "DROP TABLE t",
   "ALTER TABLE t ADD COLUMN x INTEGER",
   "CREATE INDEX i ON t(name)",
@@ -885,6 +887,16 @@ dmlRejects = [
   "CREATE TABLE u (k TEXT PRIMARY KEY)",
   "CREATE TABLE u (a INTEGER DEFAULT 1)",
   "CREATE TABLE u (a INTEGER, UNIQUE(a))",
+  "CREATE TABLE u (a INTEGER CHECK (a > 0))",
+  "CREATE TABLE u (a TEXT COLLATE NOCASE)",
+  "CREATE TABLE u (a INTEGER PRIMARY KEY AUTOINCREMENT)",
+  "CREATE TABLE u (a INTEGER, b INTEGER, PRIMARY KEY (a, b))",
+  "CREATE TABLE u (a INTEGER, FOREIGN KEY (a) REFERENCES t(id))",
+  "CREATE TABLE u (a INTEGER, a TEXT)",
+  "CREATE TABLE u (a INTEGER) STRICT",
+  "CREATE TEMP TABLE u (a INTEGER)",
+  "CREATE TABLE temp.u (a INTEGER)",
+  "CREATE TABLE u AS SELECT * FROM t",
   "INSERT INTO t SELECT * FROM t",
   "INSERT OR REPLACE INTO t VALUES (1, 'x', 1)",
   "UPDATE t SET n = 1 LIMIT 1",
@@ -925,17 +937,28 @@ runRejections cli db = do
       expectEqual "ok" (trim ic),
     ])
 
+-- A rowid alias `sqlite3` wrote in lower case: the catalog finds it, so every
+-- statement writes it as `sqlite3` does, `rowid` and `oid` included.
 dmlLowercaseIpkSeedSql : String
 dmlLowercaseIpkSeedSql =
-  "CREATE TABLE t (id integer primary key, v TEXT); INSERT INTO t VALUES (1,'a');"
+  "CREATE TABLE t (id integer primary key, v TEXT); INSERT INTO t VALUES (1,'a'),(5,'e');"
+
+dmlLowercaseIpk : List String
+dmlLowercaseIpk = [
+  "INSERT INTO t VALUES (2, 'b')",
+  "INSERT INTO t (v) VALUES ('auto')",
+  "INSERT INTO t VALUES (NULL, 'nul')",
+  "UPDATE t SET v = 'z' WHERE rowid = 5",
+  "UPDATE t SET v = v || '!' WHERE id = 1",
+  "DELETE FROM t WHERE oid = 2",
+]
 
 dmlIndexedSeedSql : String
 dmlIndexedSeedSql =
   "CREATE TABLE t (a INTEGER, b TEXT); CREATE INDEX ib ON t(b); INSERT INTO t VALUES (1,'x');"
 
--- A database sqlite3 wrote with a construct the reader cannot round-trip
--- (a lowercase `integer primary key`, a secondary index) must be REFUSED, not
--- silently rewritten without it.
+-- A database sqlite3 wrote with a construct the rewrite cannot carry (a
+-- secondary index) must be REFUSED, not silently rewritten without it.
 checkSchemaRefusal : String ->
   String ->
   String ->
@@ -994,6 +1017,7 @@ runDmlOutcome prefix = do
   let s3 = "\{prefix}-s3.db"
   let m5 = "\{prefix}-m5.db"
   let m6 = "\{prefix}-m6.db"
+  let s6 = "\{prefix}-s6.db"
   let m7 = "\{prefix}-m7.db"
   let big = join "" (replicate 5000 "x")
   let big2 = join "" (replicate 9000 "y")
@@ -1025,12 +1049,6 @@ runDmlOutcome prefix = do
   eSelect <- cliSelectExpectation cli m1 s1
   _ <- seedDb m5 [SeedSql dmlRejectSeedSql]
   eReject <- runRejections cli m5
-  _ <- seedDb m6 [SeedSql dmlLowercaseIpkSeedSql]
-  eM6 <- checkSchemaRefusal
-    "lowercase IPK schema"
-    cli
-    m6
-    "INSERT INTO t VALUES (2, 'b')"
   _ <- seedDb m7 [SeedSql dmlIndexedSeedSql]
   eM7 <- checkSchemaRefusal
     "secondary-indexed schema"
@@ -1038,11 +1056,19 @@ runDmlOutcome prefix = do
     m7
     "INSERT INTO t VALUES (2, 'y')"
   eProbe <- parseProbeExpectation probe
-  let _ = runVerb "rm" ["-rf", m1, s1, m2, s2, m3, s3, m5, m6, m7]
+  _ <- seedDb m6 [SeedSql dmlLowercaseIpkSeedSql]
+  _ <- seedDb s6 [SeedSql dmlLowercaseIpkSeedSql]
+  e6 <- runCorpusSection
+    cli
+    "lowercase rowid alias, Medaka-mutated"
+    m6
+    s6
+    dmlLowercaseIpk
+  let _ = runVerb "rm" ["-rf", m1, s1, m2, s2, m3, s3, m5, m6, s6, m7]
   Ok DmlOutcome {
-    corpusAuthoredOverflow = expectAll [e1, e2, e3, e3b],
+    corpusAuthoredOverflow = expectAll [e1, e2, e3, e3b, e6],
     cliSelect = eSelect,
-    rejections = expectAll [eReject, eM6, eM7],
+    rejections = expectAll [eReject, eM7],
     parseProbe = eProbe,
   }
 
@@ -1065,3 +1091,191 @@ test "dml: parse probe (native binary) renders and rejects the DML/DDL grammar c
   match dmlOutcome ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok o => o.parseProbe
+
+-- # INSERT over the census DDL (rule R-write)
+--
+-- Every `CREATE TABLE` shape of the DDL census (`test.ddl_shapes`, D1 to D42) is
+-- created by `sqlite3` as table `t` holding (7,'ada') and (9,'bob'), and the CLI
+-- then runs `INSERT INTO t VALUES (11, 'eve')`.  The rule: the row is written,
+-- and `sqlite3` reads the file back with `integrity_check` ok and the same
+-- rows as when `sqlite3` made the insert itself, exactly when the table has no
+-- `writeBlocker` and the database has no index; otherwise the CLI prints an
+-- `error:` line naming the reason and the file is byte-identical.
+
+writeInsertSql : String
+writeInsertSql = "INSERT INTO t VALUES (11, 'eve')"
+
+writeReadBackSql : String
+writeReadBackSql =
+  "SELECT rowid, id, typeof(id), name, typeof(name) FROM t ORDER BY rowid;"
+
+-- The census shapes the rule says are written.
+writtenShapes : List Int
+writtenShapes =
+  [1, 2, 3, 4, 5, 6, 7, 9, 11, 12, 13] ++ [17..=27] ++ [34, 40, 41]
+
+-- The other shapes, each with the words its refusal must carry: the blocker
+-- (D8, D28 to D33, D36, D39, D42), the index `sqlite3` made for a primary key
+-- that is not the rowid or for `UNIQUE` (D10, D14 to D16, D30, D35, D37), or the
+-- table the catalog cannot read (D38).
+refusedShapes : List (Int, String)
+refusedShapes = [
+  (8, "AUTOINCREMENT"),
+  (10, "database has indexes"),
+  (14, "database has indexes"),
+  (15, "database has indexes"),
+  (16, "database has indexes"),
+  (28, "DEFAULT"),
+  (29, "DEFAULT"),
+  (30, "database has indexes"),
+  (31, "CHECK"),
+  (32, "COLLATE"),
+  (33, "REFERENCES"),
+  (35, "database has indexes"),
+  (36, "CHECK"),
+  (37, "database has indexes"),
+  (38, "WITHOUT ROWID"),
+  (39, "STRICT"),
+  (42, "DEFAULT"),
+]
+
+writeSeedSql : (String -> String) -> String
+writeSeedSql ddl = "\{ddl "t"}; INSERT INTO t VALUES (7, 'ada'), (9, 'bob');"
+
+writeShape : String ->
+  String ->
+  (Int, String -> String) ->
+  <Exec, FileRead, IO> Result String Expectation
+writeShape cli prefix (i, ddl) = do
+  let n = i + 1
+  let mdb = "\{prefix}-m\{intToString n}.db"
+  let sdb = "\{prefix}-s\{intToString n}.db"
+  _ <- seedDb mdb [SeedSql (writeSeedSql ddl)]
+  before <- readFileBytes mdb
+  (_, out, err) <- spawnRaw queryTimeoutSeconds cli [mdb, writeInsertSql]
+  after <- readFileBytes mdb
+  let said = trim (out ++ err)
+  let label = "D\{intToString n}"
+  if elem n writtenShapes then do
+    _ <- seedDb sdb [SeedSql (writeSeedSql ddl)]
+    _ <- sqlite3Query sdb "\{writeInsertSql};"
+    ic <- sqlite3Query mdb "PRAGMA integrity_check;"
+    mine <- sqlite3Query mdb writeReadBackSql
+    theirs <- sqlite3Query sdb writeReadBackSql
+    Ok
+      (labelFail
+        label
+        (expectAll [
+          expectEqual "" said,
+          expectEqual "ok" (trim ic),
+          expectEqualLines
+            (join "\n" (outLines theirs))
+            (join "\n" (outLines mine)),
+        ]))
+  else
+    Ok
+      (labelFail
+        label
+        (expectAll [
+          expectTextContainsAll
+            ["error:", optionOr "no reason pinned" (lookup n refusedShapes)]
+            said,
+          expectSatisfies unchangedProperty (u => u) (before == after),
+        ]))
+
+writeScratchFiles : String -> List String
+writeScratchFiles prefix =
+  flatMap
+    (n => [
+      "\{prefix}-m\{intToString n}.db",
+      "\{prefix}-s\{intToString n}.db",
+    ])
+    [1..=42]
+
+writeShapesResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+writeShapesResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-write-census"
+  let out = traverse (writeShape cli prefix) (indexed censusShapes)
+  results <- finishScratch (writeScratchFiles prefix) out
+  Ok (expectAll results)
+
+test "write: INSERT writes exactly the census tables the catalog may write, and refuses the rest byte-identically" =
+  match writeShapesResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+test "write: every census shape is graded as written or refused, once" =
+  expectEqual [1..=42] (sort (writtenShapes ++ map fst refusedShapes))
+
+-- # A view or a trigger refuses a write
+--
+-- The rewrite does not carry a view or a trigger (`integrity_check` still says
+-- ok afterwards), so a database holding one is refused for every statement that
+-- writes, with a message naming the entry, and the file is byte-identical.
+
+viewSeedSql : String
+viewSeedSql =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (1, 'ada'); CREATE VIEW v AS SELECT name FROM t;"
+
+triggerSeedSql : String
+triggerSeedSql =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (1, 'ada'); CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; END;"
+
+nonTableWrites : List String
+nonTableWrites = [
+  writeInsertSql,
+  "UPDATE t SET name = 'x'",
+  "DELETE FROM t",
+  "CREATE TABLE u (a INTEGER)",
+]
+
+refuseNonTable : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+refuseNonTable cli db seed kind entry = do
+  _ <- seedDb db [SeedSql seed]
+  before <- readFileBytes db
+  said <- traverse
+    (sql => spawnOut queryTimeoutSeconds cli [db, sql])
+    nonTableWrites
+  after <- readFileBytes db
+  ic <- sqlite3Query db "PRAGMA integrity_check;"
+  Ok
+    (expectAll [
+      expectEqualLines
+        (join
+          "\n"
+          (map
+            (_ =>
+              "error: cannot mutate: database has a \{kind} named \{entry} (would be silently dropped)")
+            nonTableWrites))
+        (join "\n" (flatMap outLines said)),
+      expectSatisfies unchangedProperty (u => u) (before == after),
+      expectEqual "ok" (trim ic),
+    ])
+
+nonTableResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+nonTableResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-non-table"
+  let vdb = "\{prefix}-view.db"
+  let tdb = "\{prefix}-trigger.db"
+  finishScratch [vdb, tdb] (nonTableBoth cli vdb tdb)
+
+nonTableBoth : String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+nonTableBoth cli vdb tdb = do
+  ev <- refuseNonTable cli vdb viewSeedSql "view" "v"
+  et <- refuseNonTable cli tdb triggerSeedSql "trigger" "tr"
+  Ok (expectAll [labelFail "view" ev, labelFail "trigger" et])
+
+test "write: a view or a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE and leaves the file byte-identical" =
+  match nonTableResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e

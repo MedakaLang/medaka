@@ -3,14 +3,12 @@
 --
 -- All three DML statements share ONE engine, `rewriteTable`:
 --
---   1. Open the database; read the schema.
---   2. Refusal guard: if ANY schema entry is a secondary index (`type='index'`)
---      or any table's CREATE SQL contains "WITHOUT ROWID", return a clean `Err`.
---      Indexes are silently dropped by the rewrite (and `integrity_check` still
---      says ok — the only protection is this guard).
+--   1. Open the database; take its `lib.catalog.Catalog`.
+--   2. Refusal guard (below): a database the whole-file rewrite would damage
+--      is refused with a clean `Err`, and the file is left byte-identical.
 --   3. Read ALL tables' rows with their original rowids via `scanTableRowsIpk`.
---   4. Hand the TARGET table's stored `CREATE` text and its `(rowid, cells)` rows
---      to a caller-supplied pure transform, which returns the new row list and a
+--   4. Hand the TARGET `Table` and its `(rowid, cells)` rows to a
+--      caller-supplied pure transform, which returns the new row list and a
 --      changed-row count.  DELETE filters, UPDATE maps, INSERT appends.
 --   5. Rewrite the WHOLE file via the EXPLICIT-ROWID writer
 --      (`buildDatabaseMultiExplicit`) — preserving every surviving row's original
@@ -21,85 +19,77 @@
 -- existing one) rather than transforming an existing table's rows, so it drives
 -- the same writer directly.
 --
+-- ## Where the schema comes from
+--
+-- Every question about a table — its columns, which one is the rowid, whether
+-- this library may write it — is answered by the catalog's `Table`, read once
+-- when the `Db` was made.  Nothing here looks at `CREATE` text.
+--
 -- ## Constraint enforcement (INSERT and UPDATE)
 --
--- Both re-parse the target table's stored `CREATE` text with `lib.schemadef` and
--- then, for every cell they are about to store:
+-- Both refuse a target table whose `writeBlocker` is set (a `DEFAULT`, `UNIQUE`,
+-- `CHECK`, `AUTOINCREMENT`, a key that is not the rowid alias, …: a constraint a
+-- blind rewrite would silently violate) and, for every cell they are about to
+-- store:
 --
 --   * apply the column's TYPE AFFINITY (`INSERT INTO t(n) VALUES('5')` stores the
 --     INTEGER 5 when `n` is INTEGER — skipping this is a silent wrong answer);
 --   * enforce `NOT NULL`;
---   * for the `INTEGER PRIMARY KEY` column, enforce integer-or-NULL, auto-assign
+--   * for the rowid-alias column, enforce integer-or-NULL, auto-assign
 --     `max(rowid)+1` on NULL, and reject a duplicate rowid.
---
--- A stored `CREATE` text `lib.schemadef` cannot parse is a REFUSAL, not a
--- best-effort write: a schema we do not understand may carry a constraint
--- (`DEFAULT`, `UNIQUE`, `CHECK`) that a blind rewrite would silently violate.
---
--- ## The IPK cross-check
---
--- The READ path finds the rowid-alias column with `lib.sqlite.pkColumnIndex`, a
--- case-SENSITIVE scan for the literal `"INTEGER PRIMARY KEY"`.  `lib.schemadef`
--- finds it by parsing.  If the two disagree — a sqlite3-authored
--- `id integer primary key` in lowercase does exactly that — the writer would put
--- the value in the record while the reader looks for it in the rowid field, i.e.
--- CORRUPT the table.  Every write path calls `ipkAgrees` and refuses on a
--- mismatch.
 --
 -- ## Refusal cases (clean `Err`, never silent corruption)
 --
---   * Any schema entry with `type='index'` (a secondary index would be silently
---     dropped; `integrity_check` cannot detect the loss).
---   * Any table CREATE SQL containing "WITHOUT ROWID".
---   * A target table whose stored CREATE text `lib.schemadef` cannot parse, or
---     whose IPK column the two finders disagree about.
+-- In the order a rewrite checks them:
+--
+--   * A schema entry whose name or CREATE text is not UTF-8 (rewriting would
+--     rename it; the CLI exits 1).
+--   * Any schema entry with `type='index'` (it would be silently dropped;
+--     `integrity_check` cannot detect the loss).
+--   * Any other entry that is not a table — a view or a trigger — for the same
+--     reason.
+--   * A table whose `CREATE` text the catalog cannot read (`WITHOUT ROWID`, a
+--     virtual generated column), named with the catalog's reason.
+--   * An INSERT or UPDATE target with a `writeBlocker`; a `CREATE TABLE` whose
+--     table has one.
 --   * Unknown target table name; unknown column in a WHERE, a SET, or an INSERT
 --     column list; a duplicate column in an INSERT column list.
---   * `UPDATE` targeting the INTEGER PRIMARY KEY column (it would move the rowid).
+--   * `UPDATE` targeting the rowid-alias column (it would move the rowid).
 --   * Arity mismatch between an INSERT's values and the table's columns.
---   * A NOT NULL violation, a non-integer IPK value, a duplicate rowid.
+--   * A NOT NULL violation, a non-integer rowid-alias value, a duplicate rowid.
 --   * Write-path errors (sqlite_master overflow, etc.) propagate.
 --
--- NOTE: because every statement rewrites the WHOLE file, a table containing a
--- row too large for one page USED to make every mutation on it fail — even one
--- matching no rows.  The write path now emits overflow pages (`lib.overflow` /
--- `lib.dbwriter`), so multi-KB TEXT/BLOB rows round-trip through a mutation
--- unharmed; `sqlite/test/overflow_oracle.sh` and `sqlite/test/dml_oracle_test.mdk`
--- gate it.
+-- NOTE: the write path emits overflow pages (`lib.overflow` / `lib.dbwriter`), so
+-- multi-KB TEXT/BLOB rows round-trip through a mutation unharmed;
+-- `sqlite/test/overflow_oracle.sh` and `sqlite/test/dml_oracle_test.mdk` gate it.
 
 import lib.sqlite.{
   Db,
   openDb,
-  readSchema,
+  dbCatalog,
   schemaNotUtf8,
   scanTableRowsIpk,
-  schemaSql,
-  schemaName,
-  schemaType,
-  pkColumnIndex,
   rowCellsWithIpk,
-  columnIndex,
 }
-import lib.catalog.{SchemaEntry}
+import lib.catalog.{
+  Catalog,
+  Column,
+  SchemaEntry,
+  Table,
+  applyAffinity,
+  columnIndex,
+  entries,
+  hasIndexes,
+  renderCreate,
+  resolveColumn,
+  tableNamed,
+  tables,
+  unreadableTables,
+}
 import lib.btree.{rowRowid}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
-import lib.schemadef.{
-  CreateTable,
-  ColDef,
-  parseCreateTable,
-  renderCreate,
-  ctTable,
-  ctCols,
-  ctIpkIndex,
-  ctColIndex,
-  cdName,
-  cdNotNull,
-  cdAffinity,
-  ipkAgrees,
-}
-import lib.catalog.{applyAffinity}
 import lib.select.{
   Expr,
   SqlExpr,
@@ -110,25 +100,41 @@ import lib.select.{
 }
 import list.{reverse, get, sortBy, zip}
 import set as S
-import string.{contains, startsWith}
+import string.{startsWith, toUpper}
 import bytes.{fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
+
+-- ---------------------------------------------------------------------------
+-- Names (signed helpers: three records share the field `name`)
+-- ---------------------------------------------------------------------------
+
+tableName : Table -> String
+tableName t = t.name
+
+columnName : Column -> String
+columnName c = c.name
+
+tableColumns : Table -> List Column
+tableColumns t = t.columns
+
+tableAlias : Table -> Option Int
+tableAlias t = t.rowidAlias
 
 -- ---------------------------------------------------------------------------
 -- Refusal guard
 -- ---------------------------------------------------------------------------
 
--- The schema a whole-file rewrite writes back, or the reason it cannot.  A
+-- The tables a whole-file rewrite writes back, or the reason it cannot.  A
 -- schema entry whose name or CREATE text is not UTF-8 is refused before
 -- anything else: the rewrite writes entries back from `SchemaEntry` strings,
 -- which would rename it.
-schemaForRewrite : Db -> Result String (List SchemaEntry)
+schemaForRewrite : Db -> Result String (List Table)
 schemaForRewrite db = do
   notUtf8 <- schemaNotUtf8 db
   _ <- refuseNotUtf8Schema notUtf8
-  schema <- readSchema db
-  _ <- refuseIfUnsupported schema
-  Ok schema
+  let cat = dbCatalog db
+  _ <- refuseIfUnsupported cat
+  Ok (tables cat)
 
 refuseNotUtf8Schema : List (Array Int) -> Result String Unit
 refuseNotUtf8Schema [] = Ok ()
@@ -146,62 +152,48 @@ export
 isSchemaNotUtf8Refusal : String -> Bool
 isSchemaNotUtf8Refusal e = startsWith schemaNotUtf8Refusal e
 
--- | Scan every schema entry; return `Err` if any entry is a secondary index
---   or a WITHOUT ROWID table.
-refuseIfUnsupported : List SchemaEntry -> Result String Unit
-refuseIfUnsupported [] = Ok ()
-refuseIfUnsupported (e :: rest) =
-  if schemaType e == "index" then
+-- Refuse a database the rewrite would damage: an index or any other entry that
+-- is not a table is not carried through it, and a table the catalog could not
+-- read cannot be written back.
+refuseIfUnsupported : Catalog -> Result String Unit
+refuseIfUnsupported cat =
+  if hasIndexes cat then
     Err "cannot mutate: database has indexes (would be silently dropped)"
-  else if schemaType e == "table" && containsWithoutRowid (schemaSql e) then
-    Err "cannot mutate: database has WITHOUT ROWID table (not supported)"
+  else do
+    _ <- refuseNonTables (entries cat)
+    refuseUnreadable (unreadableTables cat)
+
+refuseNonTables : List SchemaEntry -> Result String Unit
+refuseNonTables [] = Ok ()
+refuseNonTables (e :: rest) =
+  if e.etype == "table" then
+    refuseNonTables rest
   else
-    refuseIfUnsupported rest
+    Err
+      "cannot mutate: database has a \{e.etype} named \{e.ename} (would be silently dropped)"
 
-containsWithoutRowid : String -> Bool
-containsWithoutRowid sql = contains "WITHOUT ROWID" (upperString sql)
-
-upperString : String -> String
-upperString s =
-  let chars = stringToChars s
-  let n = arrayLength chars
-  stringFromChars (arrayFromList (upperCharsGo chars 0 n []))
-
-upperCharsGo : Array Char -> Int -> Int -> List Char -> List Char
-upperCharsGo arr i0 n acc0 = go i0 acc0
-  where
-    go i acc =
-      if i >= n then
-        reverse acc
-      else
-        let c = charCode arr[i]
-        let uc = if c >= 97 && c <= 122 then c - 32 else c
-        let ch = match charFromCode uc
-          Some x => x
-          None => arr[i]
-        go (i + 1) (ch :: acc)
+refuseUnreadable : List String -> Result String Unit
+refuseUnreadable [] = Ok ()
+refuseUnreadable (why :: _) = Err "cannot mutate: \{why}"
 
 -- ---------------------------------------------------------------------------
 -- Spec helpers
 -- ---------------------------------------------------------------------------
 
--- Collect an explicit-rowid spec for every `type='table'` schema entry.
+-- Collect an explicit-rowid spec for every table of the catalog.
 collectTableSpecs : Db ->
-  List SchemaEntry ->
+  List Table ->
   List (String, String, Option Int, List (Int, List Cell)) ->
   Result String (List (String, String, Option Int, List (Int, List Cell)))
 collectTableSpecs _ [] acc = Ok (reverse acc)
-collectTableSpecs db (e :: rest) acc =
-  if schemaType e /= "table" then
-    collectTableSpecs db rest acc
-  else
-    let name = schemaName e
-    let sql = schemaSql e
-    match scanTableRowsIpk db name
-      Err err => Err err
-      Ok (pkIdx, rows) =>
-        let explicitRows = map (r => (rowRowid r, rowCellsWithIpk pkIdx r)) rows
-        collectTableSpecs db rest ((name, sql, pkIdx, explicitRows) :: acc)
+collectTableSpecs db (t :: rest) acc = match scanTableRowsIpk db (tableName t)
+  Err err => Err err
+  Ok (pkIdx, rows) =>
+    let explicitRows = map (r => (rowRowid r, rowCellsWithIpk pkIdx r)) rows
+    collectTableSpecs
+      db
+      rest
+      ((tableName t, t.createSql, pkIdx, explicitRows) :: acc)
 
 findSpecByName : List (String, String, Option Int, List (Int, List Cell)) ->
   String ->
@@ -228,10 +220,10 @@ requireSome msg None = Err msg
 -- The shared read-transform-rewrite engine
 -- ---------------------------------------------------------------------------
 
--- | Read the whole database, hand the target table's stored `CREATE` text and
---   its `(rowid, cells)` rows to the pure transform `f`, and rewrite the file
---   with `f`'s result.  `verb` only names the statement in an error message.
---   Returns `f`'s changed-row count.
+-- | Read the whole database, hand the target `Table` and its `(rowid, cells)`
+--   rows to the pure transform `f`, and rewrite the file with `f`'s result.
+--   `verb` only names the statement in an error message.  Returns `f`'s
+--   changed-row count.
 --
 --   Exported because it is the reusable half of every DML statement: a new
 --   row-level statement is a new `f`, not a new storage engine.
@@ -242,7 +234,7 @@ export
 rewriteTable : String ->
   String ->
   String ->
-  (String -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
+  (Table -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
   <FileRead, FileWrite> Result String Int
 rewriteTable verb path table f = do
   db <- openDb path
@@ -255,45 +247,38 @@ rewriteTable verb path table f = do
 rewriteImage : String ->
   Db ->
   String ->
-  (String -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
+  (Table -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
   Result String (Array Int, Int)
 rewriteImage verb db table f = do
-  schema <- schemaForRewrite db
-  specs <- collectTableSpecs db schema []
+  tbls <- schemaForRewrite db
+  specs <- collectTableSpecs db tbls []
+  target <- targetOf verb db table
+  let stored = tableName target
   (_, sql, pkIdx, rows) <- requireSome
     "\{verb}: table not found: \{table}"
-    (findSpecByName specs table)
-  (newRows, cnt) <- f sql rows
-  let newSpecs = replaceSpec specs table (table, sql, pkIdx, newRows)
+    (findSpecByName specs stored)
+  (newRows, cnt) <- f target rows
+  let newSpecs = replaceSpec specs stored (stored, sql, pkIdx, newRows)
   img <- buildDatabaseMultiExplicit newSpecs
   Ok (img, cnt)
 
+-- The catalog's table of that name (ASCII case folded), its error prefixed
+-- with the statement's verb.
+targetOf : String -> Db -> String -> Result String Table
+targetOf verb db table = match tableNamed (dbCatalog db) table
+  Ok t => Ok t
+  Err e => Err "\{verb}: \{e}"
+
 -- ---------------------------------------------------------------------------
--- Schema of the target table (the constraint oracle)
+-- The target table (the constraint oracle)
 -- ---------------------------------------------------------------------------
 
--- Parse the table's stored `CREATE` text and cross-check its IPK against the
--- READ path's `pkColumnIndex`.  Any disagreement, or any CREATE text we cannot
--- parse, is a refusal — see the header.
-targetSchema : String -> Result String CreateTable
-targetSchema sql = do
-  ct <- schemaOf sql
-  ipkCheck ct sql
-
-schemaOf : String -> Result String CreateTable
-schemaOf sql = match parseCreateTable sql
-  Ok ct => Ok ct
-  Err e =>
-    Err
-      "cannot write to a table whose stored schema this library cannot parse (\{e}): \{sql}"
-
-ipkCheck : CreateTable -> String -> Result String CreateTable
-ipkCheck ct sql =
-  if ipkAgrees ct (pkColumnIndex sql) then
-    Ok ct
-  else
-    Err
-      "refusing to write: the parsed schema and the reader's INTEGER PRIMARY KEY scan disagree about the rowid column (parsed \{renderCreate ct}, stored \{sql}) — writing would corrupt the table"
+-- A table with a `writeBlocker` carries a constraint this library does not
+-- enforce, so a write to it is refused, naming the reason.
+writableTable : Table -> Result String Table
+writableTable t = match t.writeBlocker
+  None => Ok t
+  Some why => Err "cannot write to table \{tableName t}: \{why}"
 
 -- ---------------------------------------------------------------------------
 -- Per-cell constraint enforcement
@@ -303,36 +288,36 @@ isNullCell : Cell -> Bool
 isNullCell c = c == CNull
 
 -- Coerce a value toward column `idx`'s affinity, then enforce its NOT NULL.
-coerceAt : CreateTable -> Int -> Cell -> Result String Cell
-coerceAt ct idx c = match get idx (ctCols ct)
+coerceAt : Table -> Int -> Cell -> Result String Cell
+coerceAt t idx c = match get idx (tableColumns t)
   None =>
     Err
-      "internal: column index \{intToString idx} out of range for \{ctTable ct}"
-  Some cd => coerceCell (ctTable ct) cd c
+      "internal: column index \{intToString idx} out of range for \{tableName t}"
+  Some col => coerceCell (tableName t) col c
 
-coerceCell : String -> ColDef -> Cell -> Result String Cell
-coerceCell tbl cd c = nullCheck tbl cd (applyAffinity (cdAffinity cd) c)
+coerceCell : String -> Column -> Cell -> Result String Cell
+coerceCell tbl col c = nullCheck tbl col (applyAffinity col.affinity c)
 
-nullCheck : String -> ColDef -> Cell -> Result String Cell
-nullCheck tbl cd v =
-  if cdNotNull cd && isNullCell v then
-    Err "NOT NULL constraint failed: \{tbl}.\{cdName cd}"
+nullCheck : String -> Column -> Cell -> Result String Cell
+nullCheck tbl col v =
+  if col.notNull && isNullCell v then
+    Err "NOT NULL constraint failed: \{tbl}.\{columnName col}"
   else
     Ok v
 
 -- Coerce a whole row, cell by cell, left to right.
-coerceRow : CreateTable -> List Cell -> Result String (List Cell)
-coerceRow ct cells = coerceRowGo ct cells 0 []
+coerceRow : Table -> List Cell -> Result String (List Cell)
+coerceRow t cells = coerceRowGo t cells 0 []
 
-coerceRowGo : CreateTable ->
+coerceRowGo : Table ->
   List Cell ->
   Int ->
   List Cell ->
   Result String (List Cell)
 coerceRowGo _ [] _ acc = Ok (reverse acc)
-coerceRowGo ct (c :: rest) i acc = do
-  v <- coerceAt ct i c
-  coerceRowGo ct rest (i + 1) (v :: acc)
+coerceRowGo t (c :: rest) i acc = do
+  v <- coerceAt t i c
+  coerceRowGo t rest (i + 1) (v :: acc)
 
 -- ---------------------------------------------------------------------------
 -- DELETE
@@ -345,16 +330,16 @@ delete : String ->
   String ->
   Expr Bool ->
   <FileRead, FileWrite> Result String Int
-delete path table where_ = rewriteTable "delete" path table (sql rows =>
-  deleteRows sql rows (unExpr where_))
+delete path table where_ =
+  rewriteTable "delete" path table (t rows => deleteRows t rows (unExpr where_))
 
-deleteRows : String ->
+deleteRows : Table ->
   List (Int, List Cell) ->
   SqlExpr ->
   Result String (List (Int, List Cell), Int)
-deleteRows sql rows whereExpr = do
+deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
-  pred <- compilePred (columnIndex sql) whereExpr
+  pred <- compilePred (resolveColumn t) whereExpr
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -422,75 +407,84 @@ update : String ->
   List Assign ->
   Expr Bool ->
   <FileRead, FileWrite> Result String Int
-update path table assigns where_ = rewriteTable "update" path table (sql rows =>
-  updateRows sql rows assigns (unExpr where_))
+update path table assigns where_ = rewriteTable "update" path table (t rows =>
+  updateRows t rows assigns (unExpr where_))
 
-updateRows : String ->
+updateRows : Table ->
   List (Int, List Cell) ->
   List Assign ->
   SqlExpr ->
   Result String (List (Int, List Cell), Int)
-updateRows sql rows assigns whereExpr = do
+updateRows t rows assigns whereExpr = do
   _ <- refuseSubquery whereExpr
-  ct <- targetSchema sql
-  let lookup = columnIndex sql
-  _ <- refuseIpkAssign (ctIpkIndex ct) ct assigns
-  idxedAssign <- resolveAssigns lookup assigns []
+  _ <- writableTable t
+  -- A SET target is a declared column; an expression may also say `rowid`.
+  let target = columnIndex t
+  let lookup = resolveColumn t
+  _ <- refuseIpkAssign t assigns
+  idxedAssign <- resolveAssigns target lookup assigns []
   pred <- compilePred lookup whereExpr
-  applyUpdate ct pred idxedAssign rows
+  applyUpdate t pred idxedAssign rows
 
--- Refuse if any Assign targets the IPK column: it is the rowid, and moving a
--- rowid is a delete+insert, not an update.
-refuseIpkAssign : Option Int -> CreateTable -> List Assign -> Result String Unit
-refuseIpkAssign None _ _ = Ok ()
-refuseIpkAssign _ _ [] = Ok ()
-refuseIpkAssign (Some idx) ct ((Assign col _) :: rest) = match ctColIndex ct col
-  None => refuseIpkAssign (Some idx) ct rest
-  Some colIdx =>
-    if colIdx == idx then
-      Err "cannot UPDATE the INTEGER PRIMARY KEY column"
-    else
-      refuseIpkAssign (Some idx) ct rest
+-- Refuse if any Assign targets the rowid-alias column: it is the rowid, and
+-- moving a rowid is a delete+insert, not an update.
+refuseIpkAssign : Table -> List Assign -> Result String Unit
+refuseIpkAssign t assigns = refuseIpkAssignAt (tableAlias t) t assigns
+
+refuseIpkAssignAt : Option Int -> Table -> List Assign -> Result String Unit
+refuseIpkAssignAt None _ _ = Ok ()
+refuseIpkAssignAt _ _ [] = Ok ()
+refuseIpkAssignAt (Some idx) t ((Assign col _) :: rest) =
+  match columnIndex t col
+    None => refuseIpkAssignAt (Some idx) t rest
+    Some colIdx =>
+      if colIdx == idx then
+        Err "cannot UPDATE the INTEGER PRIMARY KEY column"
+      else
+        refuseIpkAssignAt (Some idx) t rest
 
 -- Resolve each Assign's column name to an index AND compile its RHS `SqlExpr`
 -- to a per-row `List Cell -> Cell` accessor (via the exported `compileValue`).
 -- Unknown SET column → Err; a bad column INSIDE the RHS expression → Err too.
 resolveAssigns : (String -> Option Int) ->
+  (String -> Option Int) ->
   List Assign ->
   List (Int, List Cell -> Cell) ->
   Result String (List (Int, List Cell -> Cell))
-resolveAssigns _ [] acc = Ok (reverse acc)
-resolveAssigns lookup ((Assign col rhs) :: rest) acc = match lookup col
-  None => Err "update: unknown column: \{col}"
-  Some idx => match compileValue lookup rhs
-    Err e => Err e
-    Ok g => resolveAssigns lookup rest ((idx, g) :: acc)
+resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
+  where
+    go [] acc = Ok (reverse acc)
+    go ((Assign col rhs) :: rest) acc = match target col
+      None => Err "update: unknown column: \{col}"
+      Some idx => match compileValue lookup rhs
+        Err e => Err e
+        Ok g => go rest ((idx, g) :: acc)
 
 -- Apply the resolved assignments to all rows matching the predicate.
 -- Returns the (possibly-modified) row list and the count of rows changed.
 -- Each RHS accessor is evaluated against the row's ORIGINAL (pre-update) cells,
 -- so a `SET a = b, b = a` swap reads both originals before any assignment lands.
-applyUpdate : CreateTable ->
+applyUpdate : Table ->
   (List Cell -> Bool) ->
   List (Int, List Cell -> Cell) ->
   List (Int, List Cell) ->
   Result String (List (Int, List Cell), Int)
-applyUpdate ct pred assigns rows = applyUpdateGo ct pred assigns rows [] 0
+applyUpdate t pred assigns rows = applyUpdateGo t pred assigns rows [] 0
 
-applyUpdateGo : CreateTable ->
+applyUpdateGo : Table ->
   (List Cell -> Bool) ->
   List (Int, List Cell -> Cell) ->
   List (Int, List Cell) ->
   List (Int, List Cell) ->
   Int ->
   Result String (List (Int, List Cell), Int)
-applyUpdateGo ct pred assigns xs0 acc0 n0 = go xs0 acc0 n0
+applyUpdateGo t pred assigns xs0 acc0 n0 = go xs0 acc0 n0
   where
     go [] acc n = Ok (reverse acc, n)
     go ((rowid, cells) :: rest) acc n =
       if pred cells then do
         -- Evaluate every RHS against the ORIGINAL cells first, then apply.
-        resolved <- evalAssignsAt ct assigns cells []
+        resolved <- evalAssignsAt t assigns cells []
         let newCells = applyCellAssigns resolved cells
         go rest ((rowid, newCells) :: acc) (n + 1)
       else
@@ -499,16 +493,16 @@ applyUpdateGo ct pred assigns xs0 acc0 n0 = go xs0 acc0 n0
 -- Evaluate each (idx, accessor) against the given (original) cells, coerce the
 -- result to the column's affinity and enforce its NOT NULL, yielding the
 -- constant (idx, Cell) replacements to apply.
-evalAssignsAt : CreateTable ->
+evalAssignsAt : Table ->
   List (Int, List Cell -> Cell) ->
   List Cell ->
   List (Int, Cell) ->
   Result String (List (Int, Cell))
-evalAssignsAt ct xs0 cells acc0 = go xs0 acc0
+evalAssignsAt t xs0 cells acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
     go ((idx, g) :: rest) acc = do
-      v <- coerceAt ct idx (g cells)
+      v <- coerceAt t idx (g cells)
       go rest ((idx, v) :: acc)
 
 -- Apply a list of (index, Cell) replacements to a cell list.
@@ -541,12 +535,12 @@ findAssign xs0 idx orig = go xs0
 --   `cols` is `None` for the column-list-less form — each row's values map
 --   POSITIONALLY against the schema and must be exactly as wide as the table.
 --   `Some names` maps BY NAME; every column not named gets NULL (which is then
---   subject to that column's NOT NULL check, and, for the IPK column, to rowid
---   auto-assignment).
+--   subject to that column's NOT NULL check, and, for the rowid-alias column,
+--   to rowid auto-assignment).
 --
---   Rowid handling follows sqlite3 exactly: for an `INTEGER PRIMARY KEY` table
---   the IPK cell IS the rowid — supplied ⇒ used verbatim (duplicate ⇒ `Err`),
---   NULL or omitted ⇒ `max(rowid) + 1`.  A table without an IPK auto-assigns
+--   Rowid handling follows sqlite3 exactly: for a table with a rowid alias the
+--   alias cell IS the rowid — supplied ⇒ used verbatim (duplicate ⇒ `Err`),
+--   NULL or omitted ⇒ `max(rowid) + 1`.  A table without an alias auto-assigns
 --   `max(rowid) + 1` too.  The surviving rows are re-sorted into rowid order, so
 --   an explicit rowid that lands BEFORE existing rows is written in the right
 --   place rather than corrupting the b-tree's key ordering.
@@ -561,20 +555,20 @@ insert : String ->
   Option (List String) ->
   List (List Cell) ->
   <FileRead, FileWrite> Result String Int
-insert path table cols rows = rewriteTable "insert" path table (sql existing =>
-  insertRows sql existing cols rows)
+insert path table cols rows = rewriteTable "insert" path table (t existing =>
+  insertRows t existing cols rows)
 
-insertRows : String ->
+insertRows : Table ->
   List (Int, List Cell) ->
   Option (List String) ->
   List (List Cell) ->
   Result String (List (Int, List Cell), Int)
-insertRows sql existing cols rows = do
-  ct <- targetSchema sql
-  positional <- mapRows ct cols rows []
+insertRows t existing cols rows = do
+  _ <- writableTable t
+  positional <- mapRows t cols rows []
   built <- assignRowids
-    ct
-    (ctIpkIndex ct)
+    t
+    (tableAlias t)
     (nextRowid existing)
     (S.fromList (rowidsOf existing))
     positional
@@ -596,66 +590,56 @@ nextRowid rows = fold (best r => max best (rowidOf r)) 0 rows + 1
 
 -- ---- values → full positional row -----------------------------------------
 
-mapRows : CreateTable ->
+mapRows : Table ->
   Option (List String) ->
   List (List Cell) ->
   List (List Cell) ->
   Result String (List (List Cell))
-mapRows ct cols xs0 acc0 = go xs0 acc0
+mapRows t cols xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
     go (r :: rest) acc = do
-      row <- mapRow ct cols r
+      row <- mapRow t cols r
       go rest (row :: acc)
 
-mapRow : CreateTable ->
-  Option (List String) ->
-  List Cell ->
-  Result String (List Cell)
-mapRow ct None vals = positionalRow ct vals (length (ctCols ct)) (length vals)
-mapRow ct (Some names) vals =
-  namedRow ct names vals (length names) (length vals)
+mapRow : Table -> Option (List String) -> List Cell -> Result String (List Cell)
+mapRow t None vals =
+  positionalRow t vals (length (tableColumns t)) (length vals)
+mapRow t (Some names) vals = namedRow t names vals (length names) (length vals)
 
-positionalRow : CreateTable ->
-  List Cell ->
-  Int ->
-  Int ->
-  Result String (List Cell)
-positionalRow ct vals want got =
+positionalRow : Table -> List Cell -> Int -> Int -> Result String (List Cell)
+positionalRow t vals want got =
   if want == got then
     Ok vals
   else
     Err
-      "table \{ctTable ct} has \{intToString want} columns but \{intToString got} values were supplied"
+      "table \{tableName t} has \{intToString want} columns but \{intToString got} values were supplied"
 
-namedRow : CreateTable ->
+namedRow : Table ->
   List String ->
   List Cell ->
   Int ->
   Int ->
   Result String (List Cell)
-namedRow ct names vals want got =
+namedRow t names vals want got =
   if want /= got then
     Err
       "\{intToString want} columns named but \{intToString got} values supplied"
   else do
-    idxs <- resolveColNames ct names []
-    Ok (scatter (length (ctCols ct)) idxs vals)
+    idxs <- resolveColNames t names []
+    Ok (scatter (length (tableColumns t)) idxs vals)
 
-resolveColNames : CreateTable ->
-  List String ->
-  List Int ->
-  Result String (List Int)
+resolveColNames : Table -> List String -> List Int -> Result String (List Int)
 resolveColNames _ [] acc = Ok (reverse acc)
-resolveColNames ct (n :: rest) acc = match ctColIndex ct n
-  None => Err "table \{ctTable ct} has no column named '\{n}'"
+resolveColNames t (n :: rest) acc = match columnIndex t n
+  None => Err "table \{tableName t} has no column named '\{n}'"
   Some i =>
     -- Bound: `acc` holds distinct column indexes of one table, so at most its column count.
     -- lint-disable-next-line rule-list-as-set
     if elem i acc then
       Err "column '\{n}' named more than once"
     else
-      resolveColNames ct rest (i :: acc)
+      resolveColNames t rest (i :: acc)
 
 -- Place each value at its column index; every unnamed column gets NULL.
 scatter : Int -> List Int -> List Cell -> List Cell
@@ -672,67 +656,65 @@ scatterGo width pairs i0 acc0 = go i0 acc0
 
 -- ---- rowid assignment ------------------------------------------------------
 
--- Walk the new rows left to right, giving each its rowid (explicit IPK value or
+-- Walk the new rows left to right, giving each its rowid (explicit alias value or
 -- the running auto-increment), coercing every cell, and rejecting a duplicate.
-assignRowids : CreateTable ->
+assignRowids : Table ->
   Option Int ->
   Int ->
   S.Set Int ->
   List (List Cell) ->
   List (Int, List Cell) ->
   Result String (List (Int, List Cell))
-assignRowids ct ipk next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
+assignRowids t ipk next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
   where
     go _ _ [] acc = Ok (reverse acc)
     go next taken (row :: rest) acc = do
-      coerced <- coerceRow ct row
-      (rid, cells) <- rowWithRowid ct ipk next coerced
-      _ <- refuseDuplicate ct ipk rid taken
+      coerced <- coerceRow t row
+      (rid, cells) <- rowWithRowid t ipk next coerced
+      _ <- refuseDuplicate t ipk rid taken
       go (max next rid + 1) (S.insert rid taken) rest ((rid, cells) :: acc)
 
--- For an IPK table the rowid IS the IPK cell (auto-assigned when NULL, and
--- written back into the cell so the reader's `rowCellsWithIpk` sees it).  For a
--- table without an IPK the rowid is the running auto-increment.
-rowWithRowid : CreateTable ->
+-- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
+-- when NULL, and written back into the cell so the reader's `rowCellsWithIpk`
+-- sees it).  For a table without one the rowid is the running auto-increment.
+rowWithRowid : Table ->
   Option Int ->
   Int ->
   List Cell ->
   Result String (Int, List Cell)
 rowWithRowid _ None next cells = Ok (next, cells)
-rowWithRowid ct (Some i) next cells = match get i cells
+rowWithRowid t (Some i) next cells = match get i cells
   None => Err "internal: IPK column \{intToString i} missing from row"
   Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
   Some (CInt v) => Ok (v, cells)
   Some (CInt64 x) => Err (W.rowidRangeMessage x)
   Some _ =>
     Err
-      "datatype mismatch: the INTEGER PRIMARY KEY column '\{ipkName ct i}' of \{ctTable ct} must be an integer or NULL"
+      "datatype mismatch: the INTEGER PRIMARY KEY column '\{ipkName t i}' of \{tableName t} must be an integer or NULL"
 
-ipkName : CreateTable -> Int -> String
-ipkName ct i = match get i (ctCols ct)
+ipkName : Table -> Int -> String
+ipkName t i = match get i (tableColumns t)
   None => "?"
-  Some cd => cdName cd
+  Some col => columnName col
 
-refuseDuplicate : CreateTable ->
-  Option Int ->
-  Int ->
-  S.Set Int ->
-  Result String Unit
-refuseDuplicate ct ipk rid taken =
+refuseDuplicate : Table -> Option Int -> Int -> S.Set Int -> Result String Unit
+refuseDuplicate t ipk rid taken =
   if S.has rid taken then
-    Err "UNIQUE constraint failed: \{ctTable ct}.\{dupKeyName ct ipk}"
+    Err "UNIQUE constraint failed: \{tableName t}.\{dupKeyName t ipk}"
   else
     Ok ()
 
-dupKeyName : CreateTable -> Option Int -> String
+dupKeyName : Table -> Option Int -> String
 dupKeyName _ None = "rowid"
-dupKeyName ct (Some i) = ipkName ct i
+dupKeyName t (Some i) = ipkName t i
 
 -- ---------------------------------------------------------------------------
 -- CREATE TABLE
 -- ---------------------------------------------------------------------------
 
--- | Create `ct` in the SQLite file at `path`, which may or may not exist yet.
+-- | Create `t` in the SQLite file at `path`, which may or may not exist yet.
+--   A table with a `writeBlocker` is an `Err` naming it: the constraint it
+--   carries would not be enforced by the writes that follow.
 --
 --   * The file does not exist ⇒ a fresh single-table database.
 --   * The file exists ⇒ the whole database is read and rewritten with the new
@@ -740,48 +722,40 @@ dupKeyName ct (Some i) = ipkName ct i
 --     of the same name is an `Err` (sqlite3 says `table t already exists`), never
 --     a silent replacement.
 --
---   The stored `CREATE` text is `renderCreate ct`, NOT the user's verbatim SQL:
---   the read path's `pkColumnIndex` scans for the literal, case-sensitive
---   `"INTEGER PRIMARY KEY"`, so a normalized rendering is what keeps the rowid
---   alias findable.  The column names, order, types and constraints are exactly
---   as written.
+--   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL:
+--   the catalog reads it back to the same columns and rowid alias.  The column
+--   names, order, types and constraints are exactly as written.
 --
 --   (No doctest: it needs a live database file.  Gated end-to-end against the
 --   real `sqlite3` CLI by `sqlite/test/dml_oracle_test.mdk`.)
 export
-createTableIn : String ->
-  CreateTable ->
-  <FileRead, FileWrite> Result String Unit
-createTableIn path ct = createWith path ct (fileExists path)
+createTableIn : String -> Table -> <FileRead, FileWrite> Result String Unit
+createTableIn path t = match writableTable t
+  Err why => Err "cannot create table \{tableName t}: \{why}"
+  Ok _ => createWith path t (fileExists path)
 
 -- (`fileExists` yields a bare `Bool`, not a `Result`, so it cannot be `<-`-bound
 -- inside the Result `do` below — it is threaded in as a parameter instead.)
-createWith : String ->
-  CreateTable ->
-  Bool ->
-  <FileRead, FileWrite> Result String Unit
-createWith path ct exists = do
-  img <- createImage path ct exists
+createWith : String -> Table -> Bool -> <FileRead, FileWrite> Result String Unit
+createWith path t exists = do
+  img <- createImage path t exists
   writeFileBytes path img
 
-createImage : String ->
-  CreateTable ->
-  Bool ->
-  <FileRead> Result String (Array Int)
-createImage _ ct False = buildDatabaseMultiExplicit [newSpec ct]
-createImage path ct True = do
+createImage : String -> Table -> Bool -> <FileRead> Result String (Array Int)
+createImage _ t False = buildDatabaseMultiExplicit [newSpec t]
+createImage path t True = do
   db <- openDb path
-  schema <- schemaForRewrite db
-  _ <- refuseExisting ct schema
-  specs <- collectTableSpecs db schema []
-  buildDatabaseMultiExplicit (specs ++ [newSpec ct])
+  tbls <- schemaForRewrite db
+  _ <- refuseExisting t (entries (dbCatalog db))
+  specs <- collectTableSpecs db tbls []
+  buildDatabaseMultiExplicit (specs ++ [newSpec t])
 
-newSpec : CreateTable -> (String, String, Option Int, List (Int, List Cell))
-newSpec ct = (ctTable ct, renderCreate ct, ctIpkIndex ct, [])
+newSpec : Table -> (String, String, Option Int, List (Int, List Cell))
+newSpec t = (tableName t, renderCreate t, tableAlias t, [])
 
-refuseExisting : CreateTable -> List SchemaEntry -> Result String Unit
-refuseExisting ct entries =
-  if elem (ctTable ct) (map (e => schemaName e) entries) then
-    Err "table \{ctTable ct} already exists"
+refuseExisting : Table -> List SchemaEntry -> Result String Unit
+refuseExisting t es =
+  if elem (toUpper (tableName t)) (map (e => toUpper e.ename) es) then
+    Err "table \{tableName t} already exists"
   else
     Ok ()
