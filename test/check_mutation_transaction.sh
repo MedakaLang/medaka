@@ -219,7 +219,7 @@ signal_status=$?
 set -e
 signal_elapsed=$(($(date +%s) - signal_start))
 [ "$signal_status" -eq 143 ] || fail "TERM status was $signal_status, expected 143"
-# Ceiling only, below the leaf's 30s sleep: proves the helper did not wait it out. Speed is not asserted.
+# Ceiling only, below the leaf's 30s sleep: proves the helper did not wait it out. Only this loose ceiling is asserted, not a tight bound.
 [ "$signal_elapsed" -lt 20 ] || fail "TERM restoration took ${signal_elapsed}s"
 check_pid=$(cat "$WORK/check.pid")
 process_alive "$check_pid" && fail "check process survived TERM"
