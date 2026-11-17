@@ -1,0 +1,343 @@
+{- | What the compiler refuses of a program that uses `httpc`, and the
+   capability manifests of the two example programs.
+
+   A pinned call carries its host in its effect row and a caller cannot make
+   an `Origin` for a host the row does not name. Each refusal is a program
+   written into a scratch project that depends on `httpc` and `url` by
+   absolute path. `medaka check` must exit 1 with the stated diagnostic on
+   the stated line of it, and its twin, the same program with one change that
+   removes the refusal, must exit 0. A fixture that failed for an unrelated
+   reason could not pass beside a twin that typechecks. The diagnostic is
+   matched by a substring of its line, never whole, so a change to the
+   suggestion that follows it does not turn a row red.
+
+   The manifest rows compare `capabilities/*.toml` with a fresh
+   `medaka manifest` of the example it describes, byte for byte, so a change
+   to what an example may do shows up as a diff to a file a reviewer reads.
+
+   Runs natively: it spawns `medaka`, and the interpreter binds no
+   subprocess extern. -}
+
+import list.{indexed}
+import string.{contains, lines, replaceOnce, unlines}
+import test.{Expectation(..), expectAll, expectEqualLines}
+import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
+
+-- # A refused program and its twin
+
+{- | A program the compiler refuses. `at` is a piece of the line the
+   diagnostic names, `text` a piece of the diagnostic, and the twin is the
+   program with `from` replaced by `to`. -}
+data Refused = Refused {
+  fixture : String,
+  at : String,
+  text : String,
+  from : String,
+  to : String,
+}
+
+-- | The seconds one `medaka check` may run before it is cut off.
+checkSeconds : Int
+checkSeconds = 120
+
+-- | The manifest of a scratch project that depends on the real `httpc` and
+-- `url`, by absolute path.
+scratchManifest : Unit -> <Env "MEDAKA_ROOT"> String
+scratchManifest () =
+  """[package]
+name = "scratch"
+version = "0.0.1"
+
+[dependencies]
+httpc = "\{underRoot "httpc"}"
+url = "\{underRoot "url"}"
+"""
+
+-- | The exit code and every line `medaka check` printed for `path`.
+check : String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, List String)
+check path =
+  map
+    ((code, out, err) => (code, lines out ++ lines err))
+    (boundedVerbSeconds checkSeconds (medakaBin ()) ["check", path])
+
+-- | The 1-based number of the first line of `src` that contains `piece`.
+lineOf : String -> String -> Option Int
+lineOf piece src =
+  map
+    (nl => fst nl + 1)
+    (find (nl => contains piece (snd nl)) (indexed (lines src)))
+
+-- | Whether some line is the diagnostic on line `n` of `path` that contains
+-- `text`.
+diagnosed : String -> Int -> String -> List String -> Bool
+diagnosed path n text =
+  any (l => contains "\{path}:\{intToString n}:" l && contains text l)
+
+-- | Passes when `medaka check` of the fixture at `path` exits 1 with the
+-- row's diagnostic on the line it names.
+expectRefused : String ->
+  Refused ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+expectRefused path row = match lineOf row.at row.fixture
+  None => Fail "no line of the fixture contains \{debug row.at}" "a line" "none"
+  Some n => match check path
+    Err e => Fail "could not run medaka check: \{e}" "an exit" "an Err"
+    Ok (code, ls) =>
+      if code == 1 && diagnosed path n row.text ls then
+        Pass row.text row.text
+      else
+        Fail
+          "expected exit 1 and \{debug row.text} on line \{intToString n}, got exit \{intToString code}"
+          row.text
+          (unlines ls)
+
+-- | Passes when `medaka check` of the twin at `path` exits 0.
+expectAccepted : String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+expectAccepted path = match check path
+  Err e => Fail "could not run medaka check: \{e}" "an exit" "an Err"
+  Ok (code, ls) => match code
+    0 => Pass "exit 0" "exit 0"
+    _ => Fail "the twin was refused" "exit 0" (unlines ls)
+
+-- | The fixture and its twin in a scratch project, each checked.
+expectRefusedWithTwin : Refused ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+expectRefusedWithTwin row = match replaceOnce row.from row.to row.fixture
+  Err e => Fail "the twin does not apply to the fixture: \{e}" "a twin" "none"
+  Ok twin => withScratchDir
+    (dir =>
+      match writeProject dir [("fixture.mdk", row.fixture), ("twin.mdk", twin)]
+        Err e => Fail "could not write the project: \{e}" "a project" "none"
+        Ok _ => expectAll [
+          expectRefused "\{dir}/fixture.mdk" row,
+          expectAccepted "\{dir}/twin.mdk",
+        ])
+
+writeProject : String ->
+  List (String, String) ->
+  <FileWrite, Env "MEDAKA_ROOT"> Result String Unit
+writeProject dir files = do
+  () <- writeFile "\{dir}/medaka.toml" (scratchManifest ())
+  () <- forEach (writeModule dir) files
+  Ok ()
+
+writeModule : String -> (String, String) -> <FileWrite> Result String Unit
+writeModule dir (name, text) = writeFile "\{dir}/\{name}" text
+
+-- # The fixtures
+
+blockingImports : String
+blockingImports =
+  """import httpc.lib.client.{defaultClient}
+import httpc.lib.error.{HttpError}
+import httpc.lib.origin.{http}
+import httpc.lib.response.{Response}
+import httpc.shell.client.{get, getUrl}
+import url.lib.url.{Url}
+
+"""
+
+asyncImports : String
+asyncImports =
+  """import async.{Async}
+import httpc.lib.client.{defaultClient}
+import httpc.lib.error.{HttpError}
+import httpc.lib.origin.{http}
+import httpc.lib.response.{Response}
+import httpc.shell.client_async.{get, getUrl}
+import url.lib.url.{Url}
+
+"""
+
+pinnedLiteral : Refused
+pinnedLiteral = Refused {
+  fixture =
+    blockingImports
+      ++ """otherHost : Unit -> <Clock, Net "api.example.com"> Result HttpError Response
+otherHost () = get defaultClient (http "evil.example.net") "/"
+""",
+  at = "http \"evil.example.net\"",
+  text =
+    "performs <Net \"evil.example.net\"> where only <Clock, Net \"api.example.com\"> is allowed",
+  from = "http \"evil.example.net\"",
+  to = "http \"api.example.com\"",
+}
+
+computedHost : Refused
+computedHost = Refused {
+  fixture =
+    blockingImports
+      ++ """fromLocation : String -> <Clock, Net "api.example.com"> Result HttpError Response
+fromLocation location = get defaultClient (http location) "/"
+""",
+  at = "http location",
+  text =
+    "performs <Net> where only <Clock, Net \"api.example.com\"> is allowed",
+  from = "(http location)",
+  to = "(http \"api.example.com\")",
+}
+
+anyUrl : Refused
+anyUrl = Refused {
+  fixture =
+    blockingImports
+      ++ """fromUrl : Url -> <Clock, Net "api.example.com"> Result HttpError Response
+fromUrl u = getUrl defaultClient u
+""",
+  at = "getUrl defaultClient u",
+  text =
+    "performs <Net> where only <Clock, Net \"api.example.com\"> is allowed",
+  from = "<Clock, Net \"api.example.com\">",
+  to = "<Clock, Net>",
+}
+
+asyncLiteral : Refused
+asyncLiteral = Refused {
+  fixture =
+    asyncImports
+      ++ """otherHost : Unit -> Async <Clock, Net "api.example.com"> (Result HttpError Response)
+otherHost () = get defaultClient (http "evil.example.net") "/"
+""",
+  at = "http \"evil.example.net\"",
+  text =
+    "authority index mismatch: \"evil.example.net\" is not covered by \"api.example.com\"",
+  from = "http \"evil.example.net\"",
+  to = "http \"api.example.com\"",
+}
+
+asyncAnyUrl : Refused
+asyncAnyUrl = Refused {
+  fixture =
+    asyncImports
+      ++ """fromUrl : Url -> Async <Clock, Net "api.example.com"> (Result HttpError Response)
+fromUrl u = getUrl defaultClient u
+""",
+  at = "getUrl defaultClient u",
+  text =
+    "authority index mismatch: the whole domain is not covered by \"api.example.com\"",
+  from = "Async <Clock, Net \"api.example.com\">",
+  to = "Async <Clock, Net>",
+}
+
+forgedOrigin : Refused
+forgedOrigin = Refused {
+  fixture =
+    """import httpc.lib.origin.{Origin, httpAt}
+
+forged : (other : String) -> Origin other
+forged other = Origin other 80
+""",
+  at = "Origin other 80",
+  text = "unbound variable `Origin`",
+  from = "Origin other 80",
+  to = "httpAt other 80",
+}
+
+openedOrigin : Refused
+openedOrigin = Refused {
+  fixture = """import httpc.lib.origin.{Origin(..)}
+
+x : Int
+x = 1
+""",
+  at = "Origin(..)",
+  text = "exports it abstractly",
+  from = "Origin(..)",
+  to = "Origin",
+}
+
+widenedToPinned : Refused
+widenedToPinned = Refused {
+  fixture =
+    """import httpc.lib.origin.{Origin}
+
+narrowed : Origin * -> Origin "api.example.com"
+narrowed o = o
+""",
+  at = "narrowed o = o",
+  text = "authority index mismatch: \"api.example.com\" vs the whole domain",
+  from = "-> Origin \"api.example.com\"",
+  to = "-> Origin *",
+}
+
+otherPinned : Refused
+otherPinned = Refused {
+  fixture =
+    """import httpc.lib.origin.{Origin}
+
+other : Origin "evil.example.net" -> Origin "api.example.com"
+other o = o
+""",
+  at = "other o = o",
+  text =
+    "authority index mismatch: \"api.example.com\" vs \"evil.example.net\"",
+  from = "Origin \"evil.example.net\" ->",
+  to = "Origin \"api.example.com\" ->",
+}
+
+-- # The refusals
+
+test "a blocking call pinned to one host cannot dial a literal other host" =
+  expectRefusedWithTwin pinnedLiteral
+
+test "a blocking call pinned to one host cannot dial a host computed at run time" =
+  expectRefusedWithTwin computedHost
+
+test "a blocking call pinned to one host cannot take a URL of any host" =
+  expectRefusedWithTwin anyUrl
+
+test "an async call pinned to one host cannot dial a literal other host" =
+  expectRefusedWithTwin asyncLiteral
+
+test "an async call pinned to one host cannot take a URL of any host" =
+  expectRefusedWithTwin asyncAnyUrl
+
+test "an origin cannot be built from outside its module" =
+  expectRefusedWithTwin forgedOrigin
+
+test "the constructor of an origin cannot be imported" =
+  expectRefusedWithTwin openedOrigin
+
+test "an origin of any host cannot be returned as an origin of one host" =
+  expectRefusedWithTwin widenedToPinned
+
+test "an origin of one host cannot be returned as an origin of another" =
+  expectRefusedWithTwin otherPinned
+
+-- # The checked-in manifests
+
+-- | What `medaka manifest` prints for `src`, with `extra`
+-- arguments, or why it printed nothing.
+manifestOf : String ->
+  List String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String String
+manifestOf src extra = match manifestRun (["manifest", underRoot src] ++ extra)
+  Err e => Err "could not run medaka manifest: \{e}"
+  Ok (0, out, _) => Ok out
+  Ok (code, out, err) =>
+    Err "medaka manifest exited \{intToString code}: \{out}\{err}"
+
+manifestRun : List String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String, String)
+manifestRun args = boundedVerbSeconds checkSeconds (medakaBin ()) args
+
+-- | Passes when the file at `rel` is byte for byte what `medaka manifest`
+-- prints for `src` with `extra`.
+expectCheckedIn : String ->
+  String ->
+  List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+expectCheckedIn rel src extra = match readFile (underRoot rel)
+  Err e => Fail "could not read \{rel}: \{e}" "the checked-in manifest" "none"
+  Ok want => match manifestOf src extra
+    Err e => Fail e want "no manifest"
+    Ok got => expectEqualLines want got
+
+test "the pinned example's manifest is the checked-in one" = expectCheckedIn
+  "httpc/capabilities/pinned.toml"
+  "httpc/examples/pinned.mdk"
+  ["--fn", "pinnedGet"]
+
+test "the fetch example's manifest is the checked-in one" =
+  expectCheckedIn "httpc/capabilities/fetch.toml" "httpc/examples/fetch.mdk" []

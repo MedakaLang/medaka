@@ -1,0 +1,21 @@
+{- | A program whose one call is pinned to a host, so its effect row names
+   that host and no other.
+
+   `capabilities/pinned.toml` is `medaka manifest --fn pinnedGet` of this
+   file, and `test/refused_test.mdk` compares the two. The program is read by
+   the compiler and never run. -}
+
+import lib.client.{defaultClient}
+import lib.error.{HttpError}
+import lib.origin.{http}
+import lib.response.{Response}
+import shell.client.{get}
+
+-- | `/` from `example.com`, and from no other host.
+pinnedGet : Unit -> <Clock, Net "example.com"> Result HttpError Response
+pinnedGet () = get defaultClient (http "example.com") "/"
+
+main : <Clock, Net "example.com", Stdout> Unit
+main = match pinnedGet ()
+  Ok _ => println "reached example.com"
+  Err e => println (debug e)

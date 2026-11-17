@@ -1,4 +1,4 @@
-{- | `httpc/lib` is pure.
+{- | `httpc/lib` is pure, and `httpc/shell` is where the host effects live.
 
    Origin: a copy of `url/test/boundary_test.mdk`, adapted to `httpc`. It is
    deleted, with that file, when `feat/tls-client` merges and the shared
@@ -29,11 +29,31 @@
    a `url` module outside `url.lib` (a finding), a `Net` row, and a pure
    module that yields nothing.
 
+   `httpc/shell` is fenced the other way. A module of it must not import a
+   test kit, and no binding of it may name a label other than `Clock` or
+   `Net`, in a row at any index and behind `Async` or not. A module of
+   `httpc/lib` must not import a module of `shell`. The label check reads
+   the same `name : type` lines, so it has the same holes as the purity
+   check, and a `Clock` or `Net` row it allows is not checked against the
+   host it names: that is the compiler's refusal, which `refused_test`
+   covers.
+
    Runs natively: it spawns `medaka check`, and the interpreter binds no
    subprocess extern. -}
 import fs.{fixtureFiles, mkdirAll}
-import list.{indexed, sort}
-import string.{contains, endsWith, lines, startsWith, trim, words}
+import list.{drop, head, indexed, sort}
+import string.{
+  contains,
+  endsWith,
+  indexOf,
+  lines,
+  replaceAll,
+  split,
+  startsWith,
+  take,
+  trim,
+  words,
+}
 import test.{
   Expectation(..),
   expectAll,
@@ -93,17 +113,50 @@ rowFindings path out =
     (line => "\{path}: names a host row in \{line}")
     (filter (contains "<") (lines out))
 
+-- | The part of `s` before the first `sep`, or all of it.
+before : String -> String -> String
+before sep s = option s (i => take i s) (indexOf sep s)
+
+-- | The labels of every row in a `name : type` line: each `<...>`, without
+-- its `| tail`, split at commas, and each piece cut to its first word.
+-- `->` is hidden first so that its `>` does not close a row.
+rowLabels : String -> List String
+rowLabels line =
+  flatMap groupLabels (drop 1 (split "<" (replaceAll "->" "to" line)))
+
+groupLabels : String -> List String
+groupLabels group =
+  filterMap
+    (piece => head (words piece))
+    (split "," (before "|" (before ">" group)))
+
+-- | The labels a `shell` binding may name.
+shellLabels : List String
+shellLabels = ["Clock", "Net"]
+
+-- | One finding per line of `check` output whose rows name a label that is
+-- not in `shellLabels`.
+shellRowFindings : String -> String -> List String
+shellRowFindings path out =
+  map
+    (line => "\{path}: names a label other than Clock or Net in \{line}")
+    (filter foreignLabel (lines out))
+
+foreignLabel : String -> Bool
+foreignLabel line = any (label => not (elem label shellLabels)) (rowLabels line)
+
 {- | What `medaka check` says of one module: its binding lines, or the fact
    that it did not typecheck. `Err` only when the compiler could not be run. -}
-checkModule : String ->
+checkModule : (String -> String -> List String) ->
+  String ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-checkModule path =
+checkModule rowCheck path =
   match boundedVerbSeconds checkSeconds (medakaBin ()) ["check", path]
     Err e => Err "could not run medaka check on \{path}: \{e}"
     Ok (0, out, _) => Ok Report {
       scanned = 1,
       rows = count isRow (lines out),
-      findings = rowFindings path out,
+      findings = rowCheck path out,
     }
     Ok (code, out, err) => Ok Report {
       scanned = 1,
@@ -129,57 +182,93 @@ isTestkit m =
     || m == "url.testkit"
     || startsWith "url.testkit." m
 
+-- | Whether `m` is a module of `shell`.
+isShell : String -> Bool
+isShell m = m == "shell" || startsWith "shell." m
+
 -- | Whether a re-export of `m` is allowed: a module under `lib` or `url.lib`.
 isLibPath : String -> Bool
 isLibPath m = startsWith "lib." m || startsWith "url.lib." m
 
--- | What is wrong with an import line, if anything: a test-kit import, or a
--- re-export of a module that is not under `lib` or `url.lib`.
+-- | What is wrong with an import line of a `lib` module, if anything: a
+-- test-kit import, a `shell` import, or a re-export of a module that is not
+-- under `lib` or `url.lib`.
 importProblem : String -> Option String
 importProblem line = do
   (m, exported) <- importedModule line
   if isTestkit m then
     Some "imports a test kit"
+  else if isShell m then
+    Some "imports a shell module"
   else if exported && not (isLibPath m) then
     Some "re-exports a module outside lib"
   else
     None
 
--- | One finding per import line of `src` with a problem.
-importFindings : String -> String -> List String
-importFindings path src = flatMap (nl => finding nl) (indexed (lines src))
+-- | What is wrong with an import line of a `shell` module, if anything: a
+-- test-kit import.
+shellImportProblem : String -> Option String
+shellImportProblem line = do
+  (m, _) <- importedModule line
+  if isTestkit m then Some "imports a test kit" else None
+
+-- | One finding per import line of `src` that `problem` names.
+importFindings : (String -> Option String) -> String -> String -> List String
+importFindings problem path src = flatMap (nl => finding nl) (indexed (lines src))
   where
-    finding nl = match importProblem (snd nl)
+    finding nl = match problem (snd nl)
       None => []
       Some why =>
         ["\{path}:\{intToString (fst nl + 1)}: \{why}: \{trim (snd nl)}"]
 
-importModule : String -> <FileRead> Result String Report
-importModule path = do
+importModule : (String -> Option String) ->
+  String ->
+  <FileRead> Result String Report
+importModule problem path = do
   src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
   Ok Report {
     scanned = 0,
     rows = 0,
-    findings = importFindings path src,
+    findings = importFindings problem path src,
   }
 
--- | The `testkit` import scan over every module under `dir`.
+-- | The `lib` import scan over every module under `dir`.
 importScan : String -> <FileRead> Result String Report
-importScan dir = do
+importScan = importScanWith importProblem
+
+-- | The `shell` import scan over every module under `dir`.
+shellImportScan : String -> <FileRead> Result String Report
+shellImportScan = importScanWith shellImportProblem
+
+importScanWith : (String -> Option String) ->
+  String ->
+  <FileRead> Result String Report
+importScanWith problem dir = do
   paths <- libModules dir
-  reports <- traverse importModule paths
+  reports <- traverse (importModule problem) paths
   Ok (fold addReports emptyReport reports)
 
--- | The `medaka check` scan over every module under `dir`.
+-- | The `medaka check` scan over every module under `dir`, naming every row.
 checkScan : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-checkScan dir = do
+checkScan = checkScanWith rowFindings
+
+-- | The `medaka check` scan over every module under `dir`, naming a row
+-- with a label that is not `Clock` or `Net`.
+shellCheckScan : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+shellCheckScan = checkScanWith shellRowFindings
+
+checkScanWith : (String -> String -> List String) ->
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+checkScanWith rowCheck dir = do
   paths <- libModules dir
-  reports <- traverse checkModule paths
+  reports <- traverse (checkModule rowCheck) paths
   Ok (fold addReports emptyReport reports)
 
--- | Both scans over `dir`: the one function the real tree and the scratch
--- trees share.
+-- | Both scans over the modules of `lib` under `dir`: the one function the
+-- real tree and the scratch trees share.
 scanLib : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
 scanLib dir = do
@@ -187,10 +276,21 @@ scanLib dir = do
   imported <- importScan dir
   Ok (addReports checked imported)
 
+-- | Both scans over the modules of `shell` under `dir`.
+scanShell : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+scanShell dir = do
+  checked <- shellCheckScan dir
+  imported <- shellImportScan dir
+  Ok (addReports checked imported)
+
 -- # The real tree
 
 libDir : Unit -> <Env "MEDAKA_ROOT"> String
 libDir () = underRoot "httpc/lib"
+
+shellDir : Unit -> <Env "MEDAKA_ROOT"> String
+shellDir () = underRoot "httpc/shell"
 
 -- The scan reads one file per module under `httpc/lib`: `client`, `engine`,
 -- `error`, `origin`, `redirect`, `request`, `response`. A module added there
@@ -204,21 +304,45 @@ test "real tree: every module is scanned, binding lines are read, and there are 
       expectEqual [] report.findings,
     ]
 
+-- The scan reads one file per module under `httpc/shell`: `client`,
+-- `client_async`, `exchange`. A module added there raises this pin.
+test "real tree: every shell module is scanned and none imports a test kit or names a label beyond Clock and Net" =
+  match scanShell (shellDir ())
+    Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
+    Ok report => expectAll [
+      expectEqual 3 report.scanned,
+      expectTrue (report.rows > 0),
+      expectEqual [] report.findings,
+    ]
+
 -- # Scratch controls
 
--- | `grade` over a scan of the modules `files` (name under `lib`, text) in a
--- scratch directory, given the path of the directory.
+-- | `grade` over a scan of the modules `files` (name under `tree`, text) in a
+-- scratch directory, given the path of the directory `tree`.
+withTree : String ->
+  List (String, String) ->
+  (String -> Result String Report -> Expectation) ->
+  (String -> <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withTree tree files grade scan = withScratchDir (dir =>
+  let root = "\{dir}/\{tree}"
+  match mkdirAll root
+    Err e => Fail "could not make \{root}: \{e}" "a directory" "none"
+    Ok _ => match forEach (writeModule root) files
+      Err e => Fail "could not write a module: \{e}" "a tree" "none"
+      Ok _ => grade root (scan root))
+
 withLib : List (String, String) ->
   (String -> Result String Report -> Expectation) ->
   (String -> <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-withLib files grade scan = withScratchDir (dir =>
-  let lib = "\{dir}/lib"
-  match mkdirAll lib
-    Err e => Fail "could not make \{lib}: \{e}" "a directory" "none"
-    Ok _ => match forEach (writeModule lib) files
-      Err e => Fail "could not write a module: \{e}" "a tree" "none"
-      Ok _ => grade lib (scan lib))
+withLib = withTree "lib"
+
+withShell : List (String, String) ->
+  (String -> Result String Report -> Expectation) ->
+  (String -> <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withShell = withTree "shell"
 
 writeModule : String -> (String, String) -> <FileWrite> Result String Unit
 writeModule lib (name, text) = writeFile "\{lib}/\{name}" text
@@ -334,6 +458,46 @@ pureModule = """double : Int -> Int
 double n = n + n
 """
 
+shellImportModule : String
+shellImportModule = """import shell.client.{get}
+
+x : Int
+x = 1
+"""
+
+shellTestkitModule : String
+shellTestkitModule = """import testkit.peer.{testClient}
+
+x : Int
+x = 1
+"""
+
+shellUrlTestkitModule : String
+shellUrlTestkitModule =
+  """import url.testkit.corpus.{loadCases}
+
+x : Int
+x = 1
+"""
+
+shellStdoutModule : String
+shellStdoutModule = """say : Unit -> <Stdout> Unit
+say () = println "x"
+"""
+
+shellPinnedModule : String
+shellPinnedModule = """dial : Unit -> <Clock, Net "x"> Unit
+dial () = ()
+"""
+
+shellAsyncModule : String
+shellAsyncModule =
+  """import async.{Async, liftIO}
+
+later : Unit -> Async <Clock, Net | e> Unit
+later () = liftIO (_ => ())
+"""
+
 test "controls: each leak is exactly one finding, a pure module none" = expectEach
   [
     (
@@ -446,6 +610,60 @@ test "controls: each leak is exactly one finding, a pure module none" = expectEa
           "\{lib}/n.mdk:1: re-exports a module outside lib: export import url.test.boundary_test.{x}",
         ]))
         importScan,
+    ),
+  ]
+
+test "controls: the shell fence names an import of a shell module from lib, a test kit in shell and a label beyond Clock and Net, and lets Clock and Net through" = expectEach
+  [
+    (
+      "a lib module importing a shell module",
+      withLib
+        [("o.mdk", shellImportModule)]
+        (exactly 0 (lib => [
+          "\{lib}/o.mdk:1: imports a shell module: import shell.client.{get}",
+        ]))
+        importScan,
+    ),
+    (
+      "a shell module importing the test kit",
+      withShell
+        [("p.mdk", shellTestkitModule)]
+        (exactly 0 (shell => [
+          "\{shell}/p.mdk:1: imports a test kit: import testkit.peer.{testClient}",
+        ]))
+        shellImportScan,
+    ),
+    (
+      "a shell module importing the test kit of url",
+      withShell
+        [("q.mdk", shellUrlTestkitModule)]
+        (exactly 0 (shell => [
+          "\{shell}/q.mdk:1: imports a test kit: import url.testkit.corpus.{loadCases}",
+        ]))
+        shellImportScan,
+    ),
+    (
+      "a shell binding with a <Stdout> row",
+      withShell
+        [("r.mdk", shellStdoutModule)]
+        (exactly 1 (shell => [
+          "\{shell}/r.mdk: names a label other than Clock or Net in say : Unit -> <Stdout> Unit",
+        ]))
+        shellCheckScan,
+    ),
+    (
+      "a shell binding with a <Clock, Net \"x\"> row",
+      withShell
+        [("s.mdk", shellPinnedModule)]
+        (exactly 1 (_ => []))
+        shellCheckScan,
+    ),
+    (
+      "a shell binding with an Async <Clock, Net | e> row",
+      withShell
+        [("t.mdk", shellAsyncModule)]
+        (exactly 1 (_ => []))
+        shellCheckScan,
     ),
   ]
 
