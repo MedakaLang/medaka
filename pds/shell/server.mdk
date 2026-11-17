@@ -52,6 +52,7 @@ import async.{
 import lib.accesslog.{
   AccessEvent(..),
   AccountStatsEvent(..),
+  StatsEvent(..),
   StatsReport(..),
   accessLogLine,
   responseStatusCode,
@@ -1866,12 +1867,14 @@ emitStats : DataDir d ->
   <FileRead d, Stderr, Stdout> Unit
 emitStats dir hostingRef active unframed subs =
   let hosting = !hostingRef
-  let report =
-    statsReport
-      !active
-      !unframed
-      !subs
-      (accountStatsSamples dir hosting (hostingAccounts hosting))
+  let accounts = hostingAccounts hosting
+  let server = StatsEvent {
+    active = !active,
+    unframed = !unframed,
+    subscriptions = !subs,
+    accounts = length accounts,
+  }
+  let report = statsReport server (accountStatsSamples dir hosting accounts)
   let () = each ePutStrLn report.failures
   let () = each putStrLn report.lines
   flushStdout ()
