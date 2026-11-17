@@ -749,15 +749,15 @@ planCredential : DataDir d ->
   <FileRead d, FileRead "secrets/accounts/*"> Result String CredentialSource
 planCredential dir account =
   let exists = fileExists (credentialPath dir)
-  let password = accountPasswordPath account
-  match (exists, fileExists password)
+  let path = accountPasswordPath account
+  match (exists, fileExists path)
     (True, False) => map Kept (loadCredential dir)
     (True, True) =>
       Err
-        "refusing to start: \{credentialPath dir} already exists and \{password} is still present; the password is never stored, so delete \{password} now that the credential holds it (to replace the password instead, remove \{credentialPath dir} as well and start once with the new password in \{password})"
+        "refusing to start: \{credentialPath dir} already exists and \{path} is still present; the password is never stored, so delete \{path} now that the credential holds it (to replace the password instead, remove \{credentialPath dir} as well and start once with the new password in \{path})"
     (False, False) =>
       Err
-        "no account credential in \{credentialPath dir}: write the account password to \{password} (mode 0600) and start once to bootstrap one, then delete \{password} (the password is never taken from an argument value, and there is no terminal prompt)"
+        "no account credential in \{credentialPath dir}: write the account password to \{path} (mode 0600) and start once to bootstrap one, then delete \{path} (the password is never taken from an argument value, and there is no terminal prompt)"
     (False, True) => map Bootstrap (readPassword account)
 
 -- The password `account`'s file supplies, admitted: unreadable or empty is a
