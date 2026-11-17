@@ -335,7 +335,7 @@ inScratch body = match freshScratch ()
     result
 
 fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
-fixtureRoot () = underRoot "pds/test/fixtures/layout1"
+fixtureRoot () = underRoot "pds/fixtures/layout1"
 
 -- Run `cmd` and turn a nonzero exit into an `Err`.
 run : String -> List String -> <Exec> Result String Unit

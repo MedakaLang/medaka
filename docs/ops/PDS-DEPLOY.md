@@ -979,7 +979,7 @@ emits no second set of them at the next start. The verb prints the DID and the
 number of steps, and no secret.
 
 **What has and has not been run.** The verb is graded by `pds/test/layout_upgrade_test.mdk`
-over a copy of `pds/test/fixtures/layout1/`, a layout-1 directory written by the
+over a copy of `pds/fixtures/layout1/`, a layout-1 directory written by the
 layout-1 binary with test-only secrets: straight through, and interrupted after
 every step and re-run, both reaching the same tree. It has **not** been run against
 a live box's data directory; the first live run is the operator's, and a rehearsal
