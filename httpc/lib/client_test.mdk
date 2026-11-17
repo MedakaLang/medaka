@@ -1,0 +1,78 @@
+-- Tests for `lib/client.mdk`: the default budgets, that each setter changes
+-- its own value and no other, and the clamp on the wire ceiling.
+
+import lib.client.{
+  Client,
+  connectBudget,
+  deadline,
+  defaultClient,
+  silenceBudget,
+  wireCeiling,
+  withConnectBudget,
+  withDeadline,
+  withSilenceBudget,
+  withWireCeiling,
+}
+import lib.engine.{maxWireBytes}
+import test.{expectAll, expectEach, expectEqual}
+import time.{Duration, millis, seconds}
+
+-- The four values of a client, in the order the accessors are named.
+values : Client -> (Duration, Duration, Duration, Int)
+values client = (
+  connectBudget client,
+  silenceBudget client,
+  deadline client,
+  wireCeiling client,
+)
+
+test "the default client connects within 10 seconds, waits 30 for silence and 120 in all" =
+  expectEqual
+    (seconds 10, seconds 30, seconds 120, maxWireBytes)
+    (values defaultClient)
+
+test "each setter changes its own value and no other" = expectEach [
+  (
+    "connect budget",
+    expectEqual
+      (millis 7, seconds 30, seconds 120, maxWireBytes)
+      (values (withConnectBudget (millis 7) defaultClient)),
+  ),
+  (
+    "silence budget",
+    expectEqual
+      (seconds 10, millis 7, seconds 120, maxWireBytes)
+      (values (withSilenceBudget (millis 7) defaultClient)),
+  ),
+  (
+    "deadline",
+    expectEqual
+      (seconds 10, seconds 30, millis 7, maxWireBytes)
+      (values (withDeadline (millis 7) defaultClient)),
+  ),
+  (
+    "wire ceiling",
+    expectEqual
+      (seconds 10, seconds 30, seconds 120, 7)
+      (values (withWireCeiling 7 defaultClient)),
+  ),
+]
+
+test "setters compose in any order" =
+  let first =
+    withDeadline (millis 3) (withSilenceBudget (millis 2) defaultClient)
+  let second =
+    withSilenceBudget (millis 2) (withDeadline (millis 3) defaultClient)
+  expectEqual (values first) (values second)
+
+test "the wire ceiling is clamped to zero and to the engine's ceiling" = expectAll
+  [
+    expectEqual
+      maxWireBytes
+      (wireCeiling (withWireCeiling (maxWireBytes + 1) defaultClient)),
+    expectEqual 0 (wireCeiling (withWireCeiling (-1) defaultClient)),
+    expectEqual
+      maxWireBytes
+      (wireCeiling (withWireCeiling maxWireBytes defaultClient)),
+    expectEqual 0 (wireCeiling (withWireCeiling 0 defaultClient)),
+  ]

@@ -1,0 +1,300 @@
+{- | A scripted loopback server, one connection per script, for tests of a
+   driver that dials it.
+
+   A script is a list of acts. The peer accepts one connection for each
+   script, in order, performs the acts in order, and closes the connection.
+   It reads a request the way the stdlib's own server does
+   (`http.scanRequestBoundaryWithin` to frame it, `http.parseRequestAt` to
+   read it), so what a test sees recorded is what the stdlib parsed from the
+   driver's bytes.
+
+   The peer always ends. Every script has `peerHoldLimit` from the moment its
+   connection is accepted, and so does the wait for that connection: a wait,
+   a pause, a write and a read are each capped by what is left of it, a write
+   the client has closed under fails and ends the script, and the connection
+   is closed on every path. Nothing here leaks a listener or a connection.
+
+   This module imports `net`, so a test of the pure `lib` modules does not
+   use it; `testkit.script` stays free of sockets for them. It runs
+   natively only: the interpreter binds none of the socket externs. -}
+
+import async.{
+  Async,
+  Wait,
+  awaitAny,
+  deadlineAfter,
+  expired,
+  liftIO,
+  sleep,
+  waitRead,
+}
+import bytes as B
+import bytebuilder.{Builder, buildBytes, builderParts, emitBytes, newBuilder}
+import bytes.{Bytes}
+import http as H
+import lib.client.{
+  Client,
+  defaultClient,
+  withConnectBudget,
+  withDeadline,
+  withSilenceBudget,
+}
+import net as N
+import net.{Connection, Listener}
+import net_async as A
+import list.{reverse}
+import time.{Duration, elapsedSince, millis, monotonic, seconds, toMillis}
+
+-- | One step of a script.
+public export data Act =
+  | ReadRequest
+  | Write Bytes
+  | Drip Duration Bytes
+  | Pause Duration
+  | AwaitClose
+  | Close
+
+-- | The longest a script, or the wait for its connection, may take.
+export
+peerHoldLimit : Duration
+peerHoldLimit = seconds 10
+
+-- | How far past its budget a timed wait may end on a loaded box.
+export
+budgetSlack : Duration
+budgetSlack = millis 500
+
+-- | Budgets short enough for a test to see them fire: connect 300 ms,
+-- silence 300 ms, deadline 1 s.
+export
+testClient : Client
+testClient =
+  withDeadline
+    (seconds 1)
+    (withSilenceBudget
+      (millis 300)
+      (withConnectBudget (millis 300) defaultClient))
+
+-- The bytes read past the last request framed, in a builder the next read
+-- appends to, and the requests framed, newest first.
+data PeerState = PeerState Builder (List H.Request)
+
+-- The milliseconds of `peerHoldLimit` a script that started at `t0` has left.
+remaining : Float -> <Clock> Int
+remaining t0 =
+  max 0 (toMillis peerHoldLimit - floatToInt (elapsedSince t0 * 1000.0))
+
+{- | One accepted connection per script, in order. The requests each script
+   read, in the order it read them. A script whose connection never comes
+   within `peerHoldLimit` gives no requests and the next script waits for its
+   own connection. -}
+export
+serveScripts : Listener a ->
+  List (List Act) ->
+  Async <Clock, Net a | e> (List (List H.Request))
+serveScripts _ [] = deferPure []
+serveScripts lis (script :: rest) = defer
+  mine <- serveOne lis script
+  others <- serveScripts lis rest
+  deferPure (mine :: others)
+
+serveOne : Listener a -> List Act -> Async <Clock, Net a | e> (List H.Request)
+serveOne lis script = defer
+  accepted <- acceptWithin peerHoldLimit lis
+  match accepted
+    Err _ => deferPure []
+    Ok conn => defer
+      t0 <- liftIO (u => monotonic ())
+      (PeerState _ seen) <- perform
+        conn
+        t0
+        (PeerState (newBuilder ()) [])
+        script
+      _ <- A.close conn
+      deferPure (reverse seen)
+
+-- The acts in order, until one ends the script or the hold limit is spent.
+perform : Connection a ->
+  Float ->
+  PeerState ->
+  List Act ->
+  Async <Clock, Net a | e> PeerState
+perform conn t0 start script = go start script
+  where
+    go state [] = deferPure state
+    go state (act :: rest) = defer
+      left <- liftIO (u => remaining t0)
+      if left <= 0 then
+        deferPure state
+      else defer
+        next <- step conn t0 left state act
+        match next
+          None => deferPure state
+          Some state2 => go state2 rest
+
+-- One act. `None` ends the script.
+step : Connection a ->
+  Float ->
+  Int ->
+  PeerState ->
+  Act ->
+  Async <Clock, Net a | e> (Option PeerState)
+step conn t0 _ state ReadRequest = readRequest conn t0 state
+step conn _ left state (Write bytes) = defer
+  sent <- A.sendAllWithin (millis left) conn bytes
+  deferPure (map (_ => state) (fromResult sent))
+step conn t0 _ state (Drip gap bytes) = defer
+  completed <- drip conn t0 gap bytes
+  deferPure (if completed then Some state else None)
+step _ _ left state (Pause d) = defer
+  _ <- sleep (min d (millis left))
+  deferPure (Some state)
+step conn t0 _ _ AwaitClose = defer
+  _ <- awaitClose conn t0
+  deferPure None
+step _ _ _ _ Close = deferPure None
+
+-- Whether every byte went out: one byte, then the pause, for each byte.
+drip : Connection a ->
+  Float ->
+  Duration ->
+  Bytes ->
+  Async <Clock, Net a | e> Bool
+drip conn t0 gap bytes = go 0
+  where
+    go i =
+      if i >= B.length bytes then
+        deferPure True
+      else defer
+        left <- liftIO (u => remaining t0)
+        if left <= 0 then
+          deferPure False
+        else defer
+          sent <- A.sendAllWithin
+            (millis left)
+            conn
+            (B.sliceClamped i (i + 1) bytes)
+          match sent
+            Err _ => deferPure False
+            Ok _ => defer
+              _ <- sleep (min gap (millis left))
+              go (i + 1)
+
+-- Reads and discards until the client closes, a read fails or the hold limit
+-- is spent.
+awaitClose : Connection a -> Float -> Async <Clock, Net a | e> Unit
+awaitClose conn t0 = go ()
+  where
+    go () = defer
+      left <- liftIO (u => remaining t0)
+      if left <= 0 then
+        deferPure ()
+      else defer
+        got <- A.recvWithin (millis left) conn 65536
+        match got
+          Err _ => deferPure ()
+          Ok bytes => if B.length bytes == 0 then deferPure () else go ()
+
+-- One request, framed and parsed by the stdlib, added to the record. `None`
+-- when the client closes, a read fails, the hold limit is spent or the bytes
+-- are not a request.
+readRequest : Connection a ->
+  Float ->
+  PeerState ->
+  Async <Clock, Net a | e> (Option PeerState)
+readRequest conn t0 (PeerState pending seen) = go pending H.httpScanStart
+  where
+    go buffer scan =
+      let (backing, avail) = builderParts buffer
+      match H.scanRequestBoundaryWithin backing avail 0 scan
+        (H.HttpFramedAt n, _) =>
+          deferPure
+            (map
+              (req => PeerState (leftover n buffer) (req :: seen))
+              (fromResult (H.parseRequestAt backing 0 n)))
+        (H.HttpNeedMore, scanned) => defer
+          left <- liftIO (u => remaining t0)
+          if left <= 0 then
+            deferPure None
+          else defer
+            got <- A.recvWithin (millis left) conn 65536
+            match got
+              Err _ => deferPure None
+              Ok bytes =>
+                if B.length bytes == 0 then
+                  deferPure None
+                else defer
+                  _ <- liftIO (u => emitBytes bytes buffer)
+                  go buffer scanned
+        (H.HttpFrameFailed _, _) => deferPure None
+
+-- The bytes of `buffer` after its first `n`, in a builder of their own.
+leftover : Int -> Builder -> Builder
+leftover n buffer =
+  let held = buildBytes buffer
+  let fresh = newBuilder ()
+  let () = emitBytes (B.sliceClamped n (B.length held) held) fresh
+  fresh
+
+-- `accept`, given up after `d` with `Err`. The stdlib's accept parks until a
+-- connection comes, so a peer that nobody dials would hold its scheduler for
+-- good.
+acceptWithin : Duration ->
+  Listener a ->
+  Async <Clock, Net a | e> (Result String (Connection a))
+acceptWithin d lis = defer
+  dl <- deadlineAfter d
+  acceptUntil lis dl
+
+acceptUntil : Listener a ->
+  Wait <Clock, Net a | e> ->
+  Async <Clock, Net a | e> (Result String (Connection a))
+acceptUntil lis dl = go ()
+  where
+    go () = defer
+      tried <- liftIO (u => tryAccept lis)
+      match tried
+        Ok None => defer
+          late <- expired dl
+          if late then
+            deferPure (Err "no connection came")
+          else defer
+            _ <- awaitAny [waitRead (listenSocketFd lis), dl]
+            go ()
+        Ok (Some conn) => deferPure (Ok conn)
+        Err e => deferPure (Err e)
+
+tryAccept : Listener a -> <Net a> Result String (Option (Connection a))
+tryAccept lis = do
+  _ <- netSetNonblockListener lis True
+  match netTryAccept lis
+    Ok (Some conn) => map (_ => Some conn) (netSetNonblock conn True)
+    Ok None => Ok None
+    Err e => Err e
+
+{- | `f` given a listener on `127.0.0.1` at a port the system chose, and that
+   port; the listener is closed after it. `Err` when no listener opens. -}
+export
+onLoopback : (Listener "127.0.0.1" -> Int -> <Clock, Net "127.0.0.1"> a) ->
+  <Clock, Net "127.0.0.1"> Result String a
+onLoopback f = do
+  lis <- N.listen "127.0.0.1" 0
+  closedAfter lis (map (port => f lis port) (N.listenPort lis))
+
+closedAfter : Listener "127.0.0.1" ->
+  Result String a ->
+  <Net "127.0.0.1"> Result String a
+closedAfter lis r =
+  bestEffort
+    "the listener of a test is gone with its process"
+    (N.closeListener lis)
+  r
+
+{- | What `f` gives and the milliseconds it took, read off the monotonic
+   clock. -}
+export
+elapsedMillis : (Unit -> <Clock | e> a) -> <Clock | e> (a, Int)
+elapsedMillis f =
+  let t0 = monotonic ()
+  let r = f ()
+  (r, floatToInt (elapsedSince t0 * 1000.0))
