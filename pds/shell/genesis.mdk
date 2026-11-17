@@ -36,6 +36,7 @@ import lib.genesis_progress.{
   genesisIsOpen,
   genesisPlan,
   genesisPlanned,
+  lastStep,
 }
 import lib.repo.{
   Repo,
@@ -247,7 +248,7 @@ emitStepsFrom : Int ->
 emitStepsFrom first log account owner nowSeconds = go first
   where
     go step =
-      if step > 4 then
+      if step > lastStep then
         writeGenesisProgress account genesisComplete
       else do
         seq <- eventLogNextSequence log

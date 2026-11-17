@@ -32,9 +32,10 @@ import lib.event_log_record.{eventLogFirstSeq, eventLogNextSeq}
 {- | One account's genesis progress: nothing emitted yet, step `k` planned at
    sequence `S`, or all four emitted.
 
-   The constructors are private. A `planned` value is made only by
-   `genesisPlanned`, which range-checks it, so every value has an encoding
-   `genesisDecode` reads back. -}
+   `GenesisPlanned` holds the step, then the sequence. The constructors are
+   private. A `planned` value is made only by `genesisPlanned`, which
+   range-checks it, so every value has an encoding `genesisDecode` reads
+   back. -}
 export data GenesisProgress =
   | GenesisUnplanned
   | GenesisPlanned Int Int
@@ -55,6 +56,9 @@ genesisComplete = GenesisComplete
 firstStep : Int
 firstStep = 1
 
+-- | The quartet's last step: the account's `#sync`, after which its file
+-- says `complete`.
+export
 lastStep : Int
 lastStep = 4
 
