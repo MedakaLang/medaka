@@ -689,7 +689,7 @@ argPerformableOccs mctx scope perf0 x0 = go perf0 x0
     go perf (TyConstrained _ t) = go perf t
     go perf (TyNamed _ t _) = go perf t
     go perf (TyQual t _ _) = go perf t
-    go _ (TyCon {  } | TyVar _ | TyAuth _ _) = []
+    go _ (TyCon {} | TyVar _ | TyAuth _ _) = []
 
 -- one ctor node: its bare row-kinded slots (if performable) + recurse the args
 --
@@ -1426,7 +1426,7 @@ effVarChargedOccs gctx (TyTuple ts) = flatMap (effVarChargedOccs gctx) ts
 effVarChargedOccs gctx (TyConstrained _ t) = effVarChargedOccs gctx t
 effVarChargedOccs gctx (TyNamed _ t _) = effVarChargedOccs gctx t
 effVarChargedOccs gctx (TyQual t _ _) = effVarChargedOccs gctx t
-effVarChargedOccs _gctx (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+effVarChargedOccs _gctx (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 checkEffVarAtoms : ModuleCtx ->
   String ->
@@ -1491,7 +1491,7 @@ effVarOccAtoms gctx (TyTuple ts) = flatMap (effVarOccAtoms gctx) ts
 effVarOccAtoms gctx (TyConstrained _ t) = effVarOccAtoms gctx t
 effVarOccAtoms gctx (TyNamed _ t _) = effVarOccAtoms gctx t
 effVarOccAtoms gctx (TyQual t _ _) = effVarOccAtoms gctx t
-effVarOccAtoms _gctx (TyCon {  } | TyVar _ | TyAuth _ _) = []
+effVarOccAtoms _gctx (TyCon {} | TyVar _ | TyAuth _ _) = []
 
 export
 memberEffectRoots : ScopedMember -> Map Int Unit -> Map Int Unit

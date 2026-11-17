@@ -684,7 +684,7 @@ declBodyFix tests excl rw d0 = go d0
       | tests = bodyFix (DTest pub name) rw body
     go (DProp pub name ps body)
       | tests = bodyFix (DProp pub name ps) rw body
-    go (DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _ | DTest _ _ _ | DProp _ _ _ _) =
+    go (DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DInterface {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _ | DTest _ _ _ | DProp _ _ _ _) =
       None
 
 fixImplMethodWith : (String -> Bool) ->

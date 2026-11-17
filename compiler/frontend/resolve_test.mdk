@@ -34,6 +34,7 @@ import frontend.resolve.{
   filterNsInSetFor,
   findExports,
   importNamesIn,
+  ownModuleOrigin,
   importedNamesMM,
   usePathsOf,
   ppResError,
@@ -930,6 +931,16 @@ test "a top-level reference holds the module's own identity, and a local binder 
           Local _ => True
           Global _ => False)
         (refsOf "g" (stampedWith "m" "g = 1\nf g = g\n"))),
+  ]
+
+ownModuleName : TyConOrigin -> Option String
+ownModuleName (OriginModule m) = Some m
+ownModuleName _ = None
+
+test "the empty module id is minted as core, any other id as itself" = expectAll
+  [
+    expectEqual (Some "core") (ownModuleName (ownModuleOrigin "")),
+    expectEqual (Some "m") (ownModuleName (ownModuleOrigin "m")),
   ]
 
 test "an imported or prelude name stays a bare EVar" =

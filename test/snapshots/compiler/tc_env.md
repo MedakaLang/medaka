@@ -2213,7 +2213,7 @@ constraintHeadsIn (TyTuple ts) = flatMap constraintHeadsIn ts
 constraintHeadsIn (TyEffect _ _ t) = constraintHeadsIn t
 constraintHeadsIn (TyNamed _ t _) = constraintHeadsIn t
 constraintHeadsIn (TyQual t _ _) = constraintHeadsIn t
-constraintHeadsIn (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+constraintHeadsIn (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- A constructor kind: an arrow over `Type`.
 export
@@ -2658,7 +2658,7 @@ varHeadApps p (TyEffect _ _ t) = varHeadApps p t
 varHeadApps p (TyConstrained _ t) = varHeadApps p t
 varHeadApps p (TyNamed _ t _) = varHeadApps p t
 varHeadApps p (TyQual t _ _) = varHeadApps p t
-varHeadApps _ (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+varHeadApps _ (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 varHeadHere : String -> Ty -> List Ty -> List (List Ty)
 varHeadHere p (TyVar h) args

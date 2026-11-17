@@ -219,7 +219,7 @@ mapDecl f (DTest pub name body) = DTest pub name (mapExpr f body)
 mapDecl f (DAttrib attrs d) = DAttrib attrs (mapDecl f d)
 mapDecl f (DLetGroup pub binds) =
   DLetGroup pub (map (mapLetBind (mapExpr f)) binds)
-mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+mapDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
 
 mapIfaceMethod : (Expr -> Expr) -> IfaceMethod -> IfaceMethod
@@ -1258,7 +1258,7 @@ mergeIfaceDecl : Decl -> Decl
 mergeIfaceDecl (d@(DInterface { methods, ... })) =
   DInterface { d | methods = mergeIfaceMethods methods }
 mergeIfaceDecl (DAttrib attrs d) = DAttrib attrs (mergeIfaceDecl d)
-mergeIfaceDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {  } | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
+mergeIfaceDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 -- `OrdMap` iterates key-sorted, not insertion order, so "first-seen position"
@@ -1569,7 +1569,7 @@ stampDecl mid (DProp pub name params body) =
   DProp pub name (map (stampPropParam mid) params) (stampExpr mid body)
 stampDecl mid (DTest pub name body) = DTest pub name (stampExpr mid body)
 stampDecl mid (DAttrib attrs d) = DAttrib attrs (stampDecl mid d)
-stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
 
 -- A property parameter is a binder: one fresh id per parameter, in order.

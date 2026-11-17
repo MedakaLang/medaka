@@ -4963,7 +4963,7 @@ stampDecl top (d@(DInterface { methods, ... })) =
 stampDecl top (d@(DImpl { methods, ... })) =
   DImpl { d | methods = map (stampImplMethod top) methods }
 stampDecl top (DAttrib attrs inner) = DAttrib attrs (stampDecl top inner)
-stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
 
 stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
@@ -5565,7 +5565,7 @@ stampDeclKinds scope (d@(DInterface { typaramKinds, ... })) = DInterface { d |
 }
 stampDeclKinds scope (DAttrib attrs inner) =
   DAttrib attrs (stampDeclKinds scope inner)
-stampDeclKinds _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {  } | DLetGroup _ _)) =
+stampDeclKinds _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DLetGroup _ _)) =
   d
 
 stampBinders : OrdMap TyConOrigin ->
@@ -5767,7 +5767,7 @@ unqualDecl ctx (d@(DImpl { iface = n, reqs, methods, ... })) = DImpl { d |
   methods = map (unqualImplMethod ctx) methods,
 }
 unqualDecl ctx (DAttrib attrs inner) = DAttrib attrs (unqualDecl ctx inner)
-unqualDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+unqualDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
 
 unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
@@ -5977,7 +5977,7 @@ stampDeclOrigin mid (d@(DInterface { ifaceOrigin = o })) =
 stampDeclOrigin mid (DEffect pub n dom axes o l) =
   DEffect pub n dom axes (fillDeclOrigin mid o) l
 stampDeclOrigin mid (DAttrib attrs d) = DAttrib attrs (stampDeclOrigin mid d)
-stampDeclOrigin _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {  } | DLetGroup _ _)) =
+stampDeclOrigin _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DUse _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DImpl {} | DLetGroup _ _)) =
   d
 
 -- The decl-layer peer of `stampHeadWith`'s immunity rule: fill in ONLY a
@@ -6185,7 +6185,7 @@ mapIfaceOccDeclLocal f (d@(DImpl { implOrigin = o, iface = n, reqs })) = DImpl {
 }
 mapIfaceOccDeclLocal f (DAttrib attrs d) =
   DAttrib attrs (mapIfaceOccDeclLocal f d)
-mapIfaceOccDeclLocal _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {  } | DNewtype {  } | DLetGroup _ _)) =
+mapIfaceOccDeclLocal _ (d@(DTypeSig _ _ _ _ | DExtern _ | DFunDef _ _ _ _ _ _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {} | DNewtype {} | DLetGroup _ _)) =
   d
 
 -- The interface peer of `stampHeadWith`/`fillDeclOrigin`: fill in ONLY a

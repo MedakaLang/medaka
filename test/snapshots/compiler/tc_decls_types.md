@@ -699,7 +699,7 @@ tyCarries gctx seen p x0 = go x0
       (TyCon { tyConName = n, tyConOrigin = o }, args) =>
         argsCarry gctx seen p (tyTabKey o n) 0 args
       _ => False
-    go (TyCon {  } | TyFun _ _ | TyEffect _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+    go (TyCon {} | TyFun _ _ | TyEffect _ _ _ | TyRow _ _ _ | TyAuth _ _) =
       False
 
 -- Argument [i] of head [key] carries [p] when the head's parameter [i]
@@ -826,7 +826,7 @@ tyVarTypeOcc mctx p x0 = go x0
             tyVarTypeOccSlots mctx p kinds args
           _ => anyList (tyVarTypeOcc mctx p) args
       (hd, args) => go hd || anyList (tyVarTypeOcc mctx p) args
-    go (TyCon {  } | TyAuth _ _) = False
+    go (TyCon {} | TyAuth _ _) = False
 
 -- per slot: a bare `p` at a KRow slot is a ROW occurrence (skipped); anything
 -- else is walked as a type.
@@ -960,7 +960,7 @@ checkEffectParamsTy mctx (TyRow labels _ _) = checkEffectAtoms mctx labels
 checkEffectParamsTy mctx (TyConstrained _ t) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyNamed _ t _) = checkEffectParamsTy mctx t
 checkEffectParamsTy mctx (TyQual t _ _) = checkEffectParamsTy mctx t
-checkEffectParamsTy _mctx (TyCon {  } | TyVar _) = ()
+checkEffectParamsTy _mctx (TyCon {} | TyVar _) = ()
 
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
 checkEffectParamsTys _mctx [] = ()
@@ -1210,7 +1210,7 @@ writtenQualifiers (TyFun a b) = writtenQualifiers a ++ writtenQualifiers b
 writtenQualifiers (TyTuple ts) = flatMap writtenQualifiers ts
 writtenQualifiers (TyConstrained _ t) = writtenQualifiers t
 writtenQualifiers (TyNamed _ t _) = writtenQualifiers t
-writtenQualifiers (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+writtenQualifiers (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The names written in authority position, atom parameters and qualifiers,
 -- each with the span of the atom or qualifier that writes it.
@@ -1229,7 +1229,7 @@ authorityNamesWritten gctx (TyTuple ts) =
   flatMap (authorityNamesWritten gctx) ts
 authorityNamesWritten gctx (TyConstrained _ t) = authorityNamesWritten gctx t
 authorityNamesWritten gctx (TyNamed _ t _) = authorityNamesWritten gctx t
-authorityNamesWritten _gctx (TyCon {  } | TyVar _ | TyAuth _ _) = []
+authorityNamesWritten _gctx (TyCon {} | TyVar _ | TyAuth _ _) = []
 
 atomAuthorityName : GraphCtx -> EffAtomTy -> List (String, Option Loc)
 atomAuthorityName gctx a = map (b => (fst b, a.eatLoc)) (namedAtomBinder gctx a)
@@ -1272,7 +1272,7 @@ binderDomainsIn gctx (TyTuple ts) = flatMap (binderDomainsIn gctx) ts
 binderDomainsIn gctx (TyEffect _ _ t) = binderDomainsIn gctx t
 binderDomainsIn gctx (TyConstrained _ t) = binderDomainsIn gctx t
 binderDomainsIn gctx (TyQual t _ _) = binderDomainsIn gctx t
-binderDomainsIn _gctx (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+binderDomainsIn _gctx (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 -- The bare names sitting in `Authority`-kinded argument slots of registered
 -- heads, with the slot's domain: the twin of `rowArgNamesIn` for authorities.
@@ -2101,7 +2101,7 @@ rowArgNamesIn mctx scope x0 = go x0
     go (TyConstrained _ t) = go t
     go (TyNamed _ t _) = go t
     go (TyQual t _ _) = go t
-    go (TyCon {  } | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
+    go (TyCon {} | TyVar _ | TyRow _ _ _ | TyAuth _ _) = []
 
 rowArgNamesApp : ModuleCtx ->
   List (String, List Kind) ->
@@ -2276,7 +2276,7 @@ expandAliasHeadTyWith _ (t@(TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | T
 -- byte-identical change; preserving `tyConOrigin` is.
 substTyVars : List (String, Ty) -> Ty -> Ty
 substTyVars sub (TyVar n) = optionOr (TyVar n) (lookupAssoc n sub)
-substTyVars _ (t@(TyCon {  })) = TyCon { t | tyConLoc = None }
+substTyVars _ (t@(TyCon {})) = TyCon { t | tyConLoc = None }
 substTyVars sub (TyApp a b) = TyApp (substTyVars sub a) (substTyVars sub b)
 substTyVars sub (TyFun a b) = TyFun (substTyVars sub a) (substTyVars sub b)
 substTyVars sub (TyTuple ts) = TyTuple (map (substTyVars sub) ts)

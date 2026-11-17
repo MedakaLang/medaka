@@ -2291,7 +2291,7 @@ foldGraphPart chainFull outputs mods count pool =
     None
 
 declaresInterface : Decl -> Bool
-declaresInterface (DInterface {  }) = True
+declaresInterface (DInterface {}) = True
 declaresInterface (DAttrib _ d) = declaresInterface d
 declaresInterface _ = False
 

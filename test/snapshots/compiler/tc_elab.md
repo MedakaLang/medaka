@@ -324,7 +324,7 @@ mapDeclBodies f (DProp pub name params body) = DProp pub name params (f body)
 mapDeclBodies f (DTest pub name body) = DTest pub name (f body)
 mapDeclBodies f (DAttrib attrs d) = DAttrib attrs (mapDeclBodies f d)
 -- a declaration with no expression body (data, signatures, imports, externs)
-mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+mapDeclBodies _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
 
 isSourceless : GraphCtx -> Int -> Bool
@@ -752,7 +752,7 @@ grantDecl gctx pe mid decl0 = go decl0
     go (DTest pub name body) = DTest pub name (grantExpr gctx pe body)
     go (DAttrib attrs d) = DAttrib attrs (go d)
     -- a declaration with no expression body (data, signatures, imports, externs)
-    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
 -- A method that takes grants declares them after its value arguments, so the
@@ -1436,7 +1436,7 @@ dictPassDecl mctx pe names decl0 = go decl0
     go (d@(DInterface { typarams, methods, ... })) =
       DInterface { d | methods = map (ifaceDictPassMethod typarams) methods }
     go (DAttrib attrs d) = DAttrib attrs (go d)
-    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+    go (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DProp _ _ _ _ | DTest _ _ _ | DTypeAlias {} | DNewtype {})) =
       d
 
 -- DLetGroup binding dict-pass: prepend the member's dict params to every clause.

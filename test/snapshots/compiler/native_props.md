@@ -726,7 +726,7 @@ planImportOwner _ owners = owners
 carrierImportOwners : Ty -> OrdMap Unit -> OrdMap Unit
 carrierImportOwners (TyCon { tyConOrigin = (OriginModule owner) }) owners =
   omInsert owner () owners
-carrierImportOwners (TyCon {  }) owners = owners
+carrierImportOwners (TyCon {}) owners = owners
 carrierImportOwners (TyVar _) owners = owners
 carrierImportOwners (TyApp left right) owners =
   carrierImportOwners right (carrierImportOwners left owners)
