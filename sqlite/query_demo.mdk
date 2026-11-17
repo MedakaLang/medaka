@@ -3,12 +3,12 @@
 -- Reads a real sqlite3-created DB, runs a typed SELECT via `RowType`, and prints
 -- the typed rows.  Compared against `sqlite3` output by sqlite/test/oracle_test.mdk.
 --
--- Usage (build path — readFileBytes works only when compiled):
+-- Usage (build path — `load` reads the file only when compiled):
 --   medaka build sqlite/query_demo.mdk -o /tmp/qdemo && /tmp/qdemo <db-path>
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{openDb}
+import lib.dbfile.{load}
 import lib.query.{scanTable, fetchAll}
 import lib.rowtype.{RowType, tInt, tText, tOption, t3, tCustom}
 
@@ -36,16 +36,16 @@ ageOver25 (User { age = a }) = match a
   Some n => n > 25
   None => False
 
-printUsers : List User -> <IO> Unit
+printUsers : List User -> <Stdout> Unit
 printUsers [] = ()
 printUsers (u :: rest) =
   println (showUser u)
   printUsers rest
 
-main : <IO> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [] => println "usage: qdemo <db-path>"
-  path :: _ => match openDb path
+  path :: _ => match load path
     Err e => println "open error: \{e}"
     Ok db =>
       println "-- fetchAll users --"

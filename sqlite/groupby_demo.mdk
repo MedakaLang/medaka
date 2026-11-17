@@ -13,7 +13,8 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{Db, openDb}
+import lib.sqlite.{Db}
+import lib.dbfile.{load}
 import lib.select.{
   Select,
   selectFrom,
@@ -51,7 +52,7 @@ showOptF None = ""
 showOptF (Some f) = floatToString f
 
 -- ── generic per-query runner ────────────────────────────────────────────────
-runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <IO> Unit
+runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runQ db label sel rt shw =
@@ -70,10 +71,10 @@ joined =
     (eEq (eColInt "users.id") (eColInt "orders.uid"))
     (selectFrom "users")
 
-main : <IO> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [] => println "usage: gdem <db-path>"
-  path :: _ => match openDb path
+  path :: _ => match load path
     Err e => println "open error: \{e}"
     Ok db =>
       -- A. AGGREGATE OVER A JOIN — count(*) and sum() grouped by a joined

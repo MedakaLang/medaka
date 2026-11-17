@@ -14,7 +14,8 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{Db, openDb}
+import lib.sqlite.{Db}
+import lib.dbfile.{load}
 import lib.select.{
   Select,
   selectFrom,
@@ -54,13 +55,13 @@ showUO (UO { uid = i, uname = n, orow = None }) = "\{i}|\{n}|NULL|NULL|NULL"
 showUO (UO { uid = i, uname = n, orow = (Some (o, u, a)) }) =
   "\{i}|\{n}|\{o}|\{u}|\{a}"
 
-printUO : List UO -> <IO> Unit
+printUO : List UO -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 printUO [] = ()
 printUO (r :: rest) = let _ = println (showUO r) in printUO rest
 
-runUO : Db -> String -> Select -> <IO> Unit
+runUO : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runUO db label sel =
@@ -98,13 +99,13 @@ showABC (ABC { aid = a1, av = a2, bid = b1, aref = b2, crow = None }) =
 showABC (ABC { aid = a1, av = a2, bid = b1, aref = b2, crow = (Some (c1, c2)) }) =
   "\{a1}|\{a2}|\{b1}|\{b2}|\{c1}|\{c2}"
 
-printABC : List ABC -> <IO> Unit
+printABC : List ABC -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 printABC [] = ()
 printABC (r :: rest) = let _ = println (showABC r) in printABC rest
 
-runABC : Db -> String -> Select -> <IO> Unit
+runABC : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runABC db label sel =
@@ -113,10 +114,10 @@ runABC db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printABC rows
 
-main : <IO> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [] => println "usage: ljdemo <db-path>"
-  path :: _ => match openDb path
+  path :: _ => match load path
     Err e => println "open error: \{e}"
     Ok db =>
       -- Plain LEFT JOIN, unmatched left rows -> NULLs on the right side.

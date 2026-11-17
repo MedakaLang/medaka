@@ -83,7 +83,7 @@ showOptF : Option Float -> String
 showOptF None = ""
 showOptF (Some f) = floatToString f
 
-runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <IO> Unit
+runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runQ db label sel rt shw =
@@ -101,7 +101,7 @@ joined =
     (eEq (eColInt "users.id") (eColInt "orders.uid"))
     (selectFrom "users")
 
-runAll : Db -> <IO> Unit
+runAll : Db -> <Stdout> Unit
 runAll db =
   -- A. aggregate + GROUP BY over a JOIN
   runQ
@@ -207,7 +207,7 @@ specs = [
   ("orders", ordersSql, Some 0, ordersRows),
 ]
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println "-- CREATE users + orders (in-memory) --"
   match buildDatabaseMulti specs

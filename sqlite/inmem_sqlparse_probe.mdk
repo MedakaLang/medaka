@@ -60,14 +60,14 @@ ordersRows = [
 
 -- Echo the SQL, then its rows (or its error).  The SQL text is part of the
 -- output, so a divergence names the query that caused it.
-runSql : Db -> String -> <IO> Unit
+runSql : Db -> String -> <Stdout> Unit
 runSql db sql =
   println "-- \{sql}"
   match queryStringDistinct db sql tCells
     Err e => println "error: \{e}"
     Ok rows => printRows showCellRow rows
 
-runAll : Db -> List String -> <IO> Unit
+runAll : Db -> List String -> <Stdout> Unit
 runAll _ [] = ()
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
@@ -162,7 +162,7 @@ specs = [
   ("orders", ordersSql, Some 0, ordersRows),
 ]
 
-main : <IO> Unit
+main : <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 main =

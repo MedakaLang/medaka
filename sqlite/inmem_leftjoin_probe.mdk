@@ -71,13 +71,13 @@ showUO (UO { uid = i, uname = n, orow = None }) = "\{i}|\{n}|NULL|NULL|NULL"
 showUO (UO { uid = i, uname = n, orow = (Some (o, u, a)) }) =
   "\{i}|\{n}|\{o}|\{u}|\{a}"
 
-printUO : List UO -> <IO> Unit
+printUO : List UO -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 printUO [] = ()
 printUO (r :: rest) = let _ = println (showUO r) in printUO rest
 
-runUO : Db -> String -> Select -> <IO> Unit
+runUO : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runUO db label sel =
@@ -86,7 +86,7 @@ runUO db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printUO rows
 
-runAll : Db -> <IO> Unit
+runAll : Db -> <Stdout> Unit
 runAll db =
   runUO
     db
@@ -120,7 +120,7 @@ specs = [
   ("orders", ordersSql, Some 0, ordersRows),
 ]
 
-main : <IO> Unit
+main : <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 main =

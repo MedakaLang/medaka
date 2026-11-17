@@ -37,13 +37,13 @@ runOne : String ->
   List Assign ->
   Expr Bool ->
   String ->
-  <IO, FileRead, FileWrite> Unit
+  <Stdout, FileRead, FileWrite> Unit
 runOne path table asgns where_ label =
   match transact path (db => update db table asgns where_)
     Err e => println "\{label}: Error: \{e}"
     Ok n => println "\{label}: updated \{n} rows"
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path] =>
     runOne

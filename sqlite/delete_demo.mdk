@@ -20,7 +20,7 @@ runDelete : String ->
   String ->
   String ->
   Int ->
-  <IO, FileRead, FileWrite> Unit
+  <Stdout, FileRead, FileWrite> Unit
 runDelete path table col op val =
   let expr = match op
     "eq" => eEq (eColInt col) (eLitI val)
@@ -34,7 +34,7 @@ runDelete path table col op val =
     Err e => println "Error: \{e}"
     Ok n => println "deleted \{n} rows"
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path, table, col, op, val] => match toInt val
     None => println "Error: invalid integer: \{val}"

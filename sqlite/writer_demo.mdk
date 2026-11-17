@@ -5,9 +5,10 @@
 -- Builds a 2-page SQLite database with a single table
 --   CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)
 -- and a handful of rows (incl. a NULL age, varied integer widths, and the
--- mandatory INTEGER PRIMARY KEY → rowid mapping), then writeFileBytes it.
+-- mandatory integer primary key → rowid mapping), then writes it with `commit`.
 
-import lib.dbwriter.{writeDatabase}
+import lib.dbwriter.{buildDatabase}
+import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import i64
 
@@ -41,12 +42,16 @@ rows = [
   [CInt 44, CText "Gus", CInt64 (-9223372036854775808)],
 ]
 
-main : <IO> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [out] => run out
   _ => println "usage: writer_demo <out.db>"
 
-run : String -> <IO> Unit
-run out = match writeDatabase out tableName createSql 3 ipkIdx rows
-  Err e => println "Error: \{e}"
-  Ok _ => println "wrote \{out}"
+run : String -> <Stdout, FileRead, FileWrite> Unit
+run out =
+  let res = do
+    img <- buildDatabase tableName createSql 3 ipkIdx rows
+    commit out img
+  match res
+    Err e => println "Error: \{e}"
+    Ok _ => println "wrote \{out}"

@@ -14,8 +14,9 @@ import lib.writer.{
   ColType(..),
   Column,
   TableSchema,
-  writeTable,
+  buildTable,
 }
+import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 
 -- ---------------------------------------------------------------------------
@@ -107,19 +108,26 @@ realsRows = [
 -- Dispatch
 -- ---------------------------------------------------------------------------
 
-main : <IO> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [cmd, out] => dispatch cmd out
   _ => println "usage: writer_api_demo <users|kv|blob|reals> <out.db>"
 
-dispatch : String -> String -> <IO> Unit
+dispatch : String -> String -> <Stdout, FileRead, FileWrite> Unit
 dispatch "users" out = run usersSchema usersRows out
 dispatch "kv" out = run kvSchema kvRows out
 dispatch "blob" out = run blobSchema blobRows out
 dispatch "reals" out = run realsSchema realsRows out
 dispatch cmd _ = println "unknown command: \{cmd}"
 
-run : TableSchema -> List (List Cell) -> String -> <IO> Unit
-run schema rows out = match writeTable out schema rows
-  Err e => println "Error: \{e}"
-  Ok _ => println "wrote \{out}"
+run : TableSchema ->
+  List (List Cell) ->
+  String ->
+  <Stdout, FileRead, FileWrite> Unit
+run schema rows out =
+  let res = do
+    img <- buildTable schema rows
+    commit out img
+  match res
+    Err e => println "Error: \{e}"
+    Ok _ => println "wrote \{out}"

@@ -15,7 +15,8 @@
 --
 -- Graded by Gate 9b of `sqlite/test/index_write_oracle.sh`.
 
-import lib.writer.{TableSchema, Column, ColType(..), writeTableWithIndexes}
+import lib.writer.{TableSchema, Column, ColType(..), buildTableWithIndexes}
+import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import i64
 
@@ -38,9 +39,13 @@ wideRows = [
   [CInt 6, CInt 9007199254740992],
 ]
 
-main : <IO> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
-  [out] => match writeTableWithIndexes out wideSchema wideRows [("tx", "x")]
-    Err e => println "Error: \{e}"
-    Ok _ => println "wrote \{out} (t=6, index tx)"
+  [out] =>
+    let res = do
+      img <- buildTableWithIndexes wideSchema wideRows [("tx", "x")]
+      commit out img
+    match res
+      Err e => println "Error: \{e}"
+      Ok _ => println "wrote \{out} (t=6, index tx)"
   _ => println "usage: index_wide_demo <out.db>"

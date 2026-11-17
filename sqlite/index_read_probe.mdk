@@ -12,26 +12,27 @@
 -- rowid"`, so the two listings can be diffed byte-for-byte
 -- (`sqlite/test/index_write_oracle.sh`).
 
-import lib.sqlite.{Db, openDb, scanIndexRows}
+import lib.sqlite.{Db, scanIndexRows}
+import lib.dbfile.{load}
 import lib.recordfmt.{Cell, cellToString}
 import string.{join}
 
-main : <IO, FileRead> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [db, idx] => run db idx
   _ => println "usage: index_read_probe <db> <index-name>"
 
-run : String -> String -> <IO, FileRead> Unit
-run db idx = match openDb db
+run : String -> String -> <Stdout, FileRead> Unit
+run db idx = match load db
   Err e => println "Error opening \{db}: \{e}"
   Ok d => runOpened d idx
 
-runOpened : Db -> String -> <IO> Unit
+runOpened : Db -> String -> <Stdout> Unit
 runOpened d idx = match scanIndexRows d idx
   Err e => println "Error: \{e}"
   Ok entries => printEntries entries
 
-printEntries : List (List Cell, Int) -> <IO> Unit
+printEntries : List (List Cell, Int) -> <Stdout> Unit
 printEntries [] = ()
 printEntries ((keyCells, rowid) :: rest) =
   println "\{join "|" (map cellToString keyCells)}|\{intToString rowid}"

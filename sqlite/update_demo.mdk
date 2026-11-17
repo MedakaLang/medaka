@@ -27,7 +27,7 @@ runUpdate : String ->
   String ->
   String ->
   Int ->
-  <IO, FileRead, FileWrite> Unit
+  <Stdout, FileRead, FileWrite> Unit
 runUpdate path table asgn whereCol op whereVal =
   let expr = match op
     "eq" => eEq (eColInt whereCol) (eLitI whereVal)
@@ -41,7 +41,7 @@ runUpdate path table asgn whereCol op whereVal =
     Err e => println "Error: \{e}"
     Ok n => println "updated \{n} rows"
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path, table, setCol, setType, setVal, whereCol, op, whereIntVal] =>
     match toInt whereIntVal

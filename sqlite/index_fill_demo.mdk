@@ -20,8 +20,9 @@ import lib.writer.{
   TableSchema,
   Column,
   ColType(..),
-  writeTableWithIndexes,
+  buildTableWithIndexes,
 }
+import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import list.{reverse}
 import demo_support.{parseN}
@@ -39,14 +40,17 @@ numsRows : Int -> Int -> List (List Cell) -> List (List Cell)
 numsRows i n acc =
   if i > n then reverse acc else numsRows (i + 1) n ([CInt i, CInt i] :: acc)
 
-main : <IO> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [nStr, out] => run (parseN nStr) out
   _ => println "usage: index_fill_demo <n> <out.db>"
 
-run : Int -> String -> <IO> Unit
+run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let rows = numsRows 1 n []
-  match writeTableWithIndexes out numsSchema rows [("idx_v", "v")]
+  let res = do
+    img <- buildTableWithIndexes numsSchema rows [("idx_v", "v")]
+    commit out img
+  match res
     Err e => println "Error: \{e}"
     Ok _ => println "wrote \{out} (nums=\{intToString n}, index idx_v)"

@@ -46,7 +46,7 @@ pairsRows = [
 noIpk : Option Int
 noIpk = None
 
-runAll : Db -> <IO> Unit
+runAll : Db -> <Stdout> Unit
 runAll db =
   println "-- distinct n from nums order by n --"
   let _ =
@@ -75,7 +75,7 @@ runAll db =
     Err e => println "query error: \{e}"
     Ok rows => printInts rows
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println "-- CREATE nums, pairs (in-memory) --"
   match buildDatabaseMulti [
