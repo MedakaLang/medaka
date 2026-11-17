@@ -437,9 +437,12 @@ native only, so the drivers are too. A request to a real site is a manual
 probe and never a gate.
 
 The boundary test for `url` is the strictest form: no top-level binding of
-`url/lib` has a row in its checked type, read from `medaka check`. When this
-branch meets `feat/tls-client`, both packages take the general checker from
-`xcrypto/testkit` and the local test is deleted.
+`url/lib` has a row in its checked type, read from `medaka check`. The
+vendored answer key has a ledger in the format `xcrypto` uses for its
+vectors, and a test that every file is the file its row names. When this
+branch meets `feat/tls-client`, both packages take the general boundary
+checker and the ledger check from `xcrypto/testkit`, and the local copies are
+deleted.
 
 ## 7. Phases
 
