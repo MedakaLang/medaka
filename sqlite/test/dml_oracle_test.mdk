@@ -2615,21 +2615,20 @@ everyNth stride xs = map snd (filter ((i, _) => i % stride == 0) (indexed xs))
 
 -- Statements the library refuses on purpose and `sqlite3` answers: the `COLLATE`
 -- operator and unary `+` are SQL features this library does not have (design
--- section 7).  They stay out of the sample, and each is a kept divergence.
+-- section 7).  They stay out of the sample, and each is a kept divergence.  So
+-- is a grouped query that selects a column the grouping does not name: `sqlite3`
+-- answers with an arbitrary row of the group, this library refuses it (the
+-- grouped path's "must appear in the GROUP BY clause" rule).
 keptRefusals : List String
 keptRefusals = [
   "SELECT id FROM t WHERE name = 'ADA' COLLATE BINARY",
   "SELECT a FROM t WHERE +a = 1",
+  "SELECT id, name FROM t GROUP BY 1 ORDER BY 1",
+  "SELECT id, name FROM t GROUP BY 2 ORDER BY 1",
 ]
 
--- Seeds whose rows belong to a later slice of the sprint (REAL to INTEGER
--- conversion, result-column references); that slice puts them back.
-laterSeeds : List String
-laterSeeds = ["r2", "r2def", "f3"]
-
 inSample : Case -> Bool
-inSample k =
-  not (any (== k.statement) keptRefusals) && not (any (== k.seed) laterSeeds)
+inSample k = not (any (== k.statement) keptRefusals)
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -2667,3 +2666,6 @@ corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
 
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
   corpusDiffRow Cmp 6
+
+test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
+  corpusDiffRow ResultRef 1

@@ -118,8 +118,6 @@ import lib.sqltoken.{lexeme, symbol, word, keyword, sqlIdent}
 import lib.select.{
   SqlExpr(..),
   Compound,
-  asciiFold,
-  asciiLowerChar,
   AggFn(..),
   aggFnSql,
   Literal(..),
@@ -128,6 +126,7 @@ import lib.select.{
 }
 import string.{
   toUpper,
+  toLower,
   toInt,
   toFloat,
   fromChars,
@@ -1028,7 +1027,7 @@ renderSqlExpr (ECoalesce es) = "coalesce(\{join ", " (map renderSqlExpr es)})"
 -- re-implemented (a first draft hand-rolled a second copy here; `medaka
 -- lint`'s cross-file `rule-duplicate-body` caught it).
 renderSqlExpr (EFn name args) =
-  "\{asciiFold asciiLowerChar name}(\{join ", " (map renderSqlExpr args)})"
+  "\{toLower name}(\{join ", " (map renderSqlExpr args)})"
 
 renderCaseWhensText : List (SqlExpr, SqlExpr) -> String
 renderCaseWhensText [] = ""
