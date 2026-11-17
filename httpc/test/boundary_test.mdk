@@ -1,0 +1,454 @@
+{- | `httpc/lib` is pure.
+
+   Origin: a copy of `url/test/boundary_test.mdk`, adapted to `httpc`. It is
+   deleted, with that file, when `feat/tls-client` merges and the shared
+   checker in `xcrypto/testkit` is available to both projects (design
+   `docs/design/HTTP-CLIENT-DESIGN.md` § 6).
+
+   A module is pure when no top-level binding of it, private ones included,
+   has a row in its checked type. `medaka check` prints one `name : type`
+   line per top-level binding with the row it inferred, so a row shows as a
+   `<` in the line. This catches an inferred row as well as a written one.
+   Not seen: the type of an impl method, which `check` does not print, `exit`,
+   which has no effect row, a row inside a data field, a `let` or `where`
+   signature inside a body (it shows only through the type of the binding
+   around it), and a re-export of a host function from a module under an
+   allowed prefix.
+
+   A module of `httpc/lib` also must not import a test kit (`testkit` of
+   `httpc` or `url.testkit` of `url`), which is test-support code, and must
+   not re-export a module other than one under `lib` or `url.lib`, since
+   `export import` adds no binding and so shows no row. Those are
+   source-text checks over the same files, read word by word, so the spacing
+   of a line does not matter.
+
+   The real-tree arm takes the directory as an argument, so the controls run
+   the same function over scratch directories: a signed row, an inferred row,
+   a module that does not typecheck, a test-kit import spelled five ways, a
+   re-export of a host-effect module and of a `url.lib` module, a `Net` row,
+   and a pure module that yields nothing.
+
+   Runs natively: it spawns `medaka check`, and the interpreter binds no
+   subprocess extern. -}
+import fs.{fixtureFiles, mkdirAll}
+import list.{indexed, sort}
+import string.{contains, endsWith, lines, startsWith, trim, words}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectTrue,
+}
+import test_process.{
+  boundedVerbSeconds,
+  medakaBin,
+  underRoot,
+  withScratchDir,
+}
+
+-- # The scan
+
+-- | How many modules a scan read, how many `name : type` lines `check`
+-- printed for them, and what it found wrong.
+data Report = Report { scanned : Int, rows : Int, findings : List String }
+
+emptyReport : Report
+emptyReport = Report { scanned = 0, rows = 0, findings = [] }
+
+addReports : Report -> Report -> Report
+addReports a b = Report {
+  scanned = a.scanned + b.scanned,
+  rows = a.rows + b.rows,
+  findings = a.findings ++ b.findings,
+}
+
+-- | The seconds one `medaka check` may run before it is cut off.
+checkSeconds : Int
+checkSeconds = 120
+
+-- | Every non-test module under `dir`, in path order.
+libModules : String -> <FileRead> Result String (List String)
+libModules dir =
+  map (paths => sort (filter isLibModule paths)) (fixtureFiles dir)
+
+isLibModule : String -> Bool
+isLibModule path = endsWith ".mdk" path && not (endsWith "_test.mdk" path)
+
+-- | The first non-empty line of `ls`. A type error is printed on stdout and a
+-- resolve error on stderr, so the caller passes both.
+firstLine : List String -> String
+firstLine ls = match filter (l => trim l /= "") ls
+  [] => "no diagnostic printed"
+  l :: _ => l
+
+isRow : String -> Bool
+isRow line = trim line /= ""
+
+-- | One finding per line of `check` output with a row in it.
+rowFindings : String -> String -> List String
+rowFindings path out =
+  map
+    (line => "\{path}: names a host row in \{line}")
+    (filter (contains "<") (lines out))
+
+{- | What `medaka check` says of one module: its binding lines, or the fact
+   that it did not typecheck. `Err` only when the compiler could not be run. -}
+checkModule : String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+checkModule path =
+  match boundedVerbSeconds checkSeconds (medakaBin ()) ["check", path]
+    Err e => Err "could not run medaka check on \{path}: \{e}"
+    Ok (0, out, _) => Ok Report {
+      scanned = 1,
+      rows = count isRow (lines out),
+      findings = rowFindings path out,
+    }
+    Ok (code, out, err) => Ok Report {
+      scanned = 1,
+      rows = 0,
+      findings = [
+        "\{path}: does not typecheck (exit \{intToString code}): \{firstLine (lines out ++ lines err)}",
+      ],
+    }
+
+-- | The module path an import line names, and whether the line is an
+-- `export import`.
+importedModule : String -> Option (String, Bool)
+importedModule line = match words line
+  "import" :: m :: _ => Some (m, False)
+  "export" :: "import" :: m :: _ => Some (m, True)
+  _ => None
+
+-- | Whether `m` is the test kit of `httpc` or of `url`, or a module in one.
+isTestkit : String -> Bool
+isTestkit m =
+  m == "testkit"
+    || startsWith "testkit." m
+    || m == "url.testkit"
+    || startsWith "url.testkit." m
+
+-- | Whether a re-export of `m` is allowed: a module under `lib` or `url.lib`.
+isLibPath : String -> Bool
+isLibPath m = startsWith "lib." m || startsWith "url.lib." m
+
+-- | What is wrong with an import line, if anything: a test-kit import, or a
+-- re-export of a module that is not under `lib` or `url.lib`.
+importProblem : String -> Option String
+importProblem line = do
+  (m, exported) <- importedModule line
+  if isTestkit m then
+    Some "imports a test kit"
+  else if exported && not (isLibPath m) then
+    Some "re-exports a module outside lib"
+  else
+    None
+
+-- | One finding per import line of `src` with a problem.
+importFindings : String -> String -> List String
+importFindings path src = flatMap (nl => finding nl) (indexed (lines src))
+  where
+    finding nl = match importProblem (snd nl)
+      None => []
+      Some why =>
+        ["\{path}:\{intToString (fst nl + 1)}: \{why}: \{trim (snd nl)}"]
+
+importModule : String -> <FileRead> Result String Report
+importModule path = do
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  Ok Report {
+    scanned = 0,
+    rows = 0,
+    findings = importFindings path src,
+  }
+
+-- | The `testkit` import scan over every module under `dir`.
+importScan : String -> <FileRead> Result String Report
+importScan dir = do
+  paths <- libModules dir
+  reports <- traverse importModule paths
+  Ok (fold addReports emptyReport reports)
+
+-- | The `medaka check` scan over every module under `dir`.
+checkScan : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+checkScan dir = do
+  paths <- libModules dir
+  reports <- traverse checkModule paths
+  Ok (fold addReports emptyReport reports)
+
+-- | Both scans over `dir`: the one function the real tree and the scratch
+-- trees share.
+scanLib : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+scanLib dir = do
+  checked <- checkScan dir
+  imported <- importScan dir
+  Ok (addReports checked imported)
+
+-- # The real tree
+
+libDir : Unit -> <Env "MEDAKA_ROOT"> String
+libDir () = underRoot "httpc/lib"
+
+-- The scan reads one file per module under `httpc/lib`: `error`, `request`,
+-- `response`. A module added there raises this pin.
+test "real tree: every module is scanned, binding lines are read, and there are no findings" =
+  match scanLib (libDir ())
+    Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
+    Ok report => expectAll [
+      expectEqual 3 report.scanned,
+      expectTrue (report.rows > 0),
+      expectEqual [] report.findings,
+    ]
+
+-- # Scratch controls
+
+-- | `grade` over a scan of the modules `files` (name under `lib`, text) in a
+-- scratch directory, given the path of the directory.
+withLib : List (String, String) ->
+  (String -> Result String Report -> Expectation) ->
+  (String -> <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withLib files grade scan = withScratchDir (dir =>
+  let lib = "\{dir}/lib"
+  match mkdirAll lib
+    Err e => Fail "could not make \{lib}: \{e}" "a directory" "none"
+    Ok _ => match forEach (writeModule lib) files
+      Err e => Fail "could not write a module: \{e}" "a tree" "none"
+      Ok _ => grade lib (scan lib))
+
+writeModule : String -> (String, String) -> <FileWrite> Result String Unit
+writeModule lib (name, text) = writeFile "\{lib}/\{name}" text
+
+-- | The scan found exactly the findings `want lib` over `n` modules.
+exactly : Int ->
+  (String -> List String) ->
+  String ->
+  Result String Report ->
+  Expectation
+exactly _ _ _ (Err e) = Fail "the scan could not run: \{e}" "a report" "an Err"
+exactly n want lib (Ok report) = expectAll [
+  expectEqual n report.scanned,
+  expectEqual (want lib) report.findings,
+]
+
+signedModule : String
+signedModule =
+  """import time.{monotonic}
+
+now : Unit -> <Clock> Float
+now () = monotonic ()
+"""
+
+inferredModule : String
+inferredModule = """import time.{monotonic}
+
+t () = monotonic ()
+"""
+
+brokenModule : String
+brokenModule = """x : Int
+x = nope
+"""
+
+testkitModule : String
+testkitModule = """import testkit.script.{pieces}
+
+x : Int
+x = 1
+"""
+
+urlTestkitModule : String
+urlTestkitModule = """import url.testkit.corpus.{loadCases}
+
+x : Int
+x = 1
+"""
+
+urlLibReexportModule : String
+urlLibReexportModule = """export import url.lib.url.{Url}
+
+x : Int
+x = 1
+"""
+
+netModule : String
+netModule =
+  """import net.{resolve}
+
+lookup : Unit -> <Net "example.org"> Result String (List String)
+lookup () = resolve "example.org"
+"""
+
+spacedTestkitModule : String
+spacedTestkitModule = "import  testkit.script.{pieces}\n\nx : Int\nx = 1\n"
+
+tabbedTestkitModule : String
+tabbedTestkitModule = "import\ttestkit.script.{pieces}\n\nx : Int\nx = 1\n"
+
+reexportModule : String
+reexportModule = """export import time.{monotonic}
+
+x : Int
+x = 1
+"""
+
+libReexportModule : String
+libReexportModule =
+  """export import lib.error.{HttpError(..)}
+
+x : Int
+x = 1
+"""
+
+pureModule : String
+pureModule = """double : Int -> Int
+double n = n + n
+"""
+
+test "controls: each leak is exactly one finding, a pure module none" = expectEach
+  [
+    (
+      "a: a signed binding with <Clock>",
+      withLib
+        [("a.mdk", signedModule)]
+        (exactly 1 (lib => [
+          "\{lib}/a.mdk: names a host row in now : Unit -> <Clock> Float",
+        ]))
+        checkScan,
+    ),
+    (
+      "b: an unsigned binding that reads the clock",
+      withLib
+        [("b.mdk", inferredModule)]
+        (exactly 1 (lib => [
+          "\{lib}/b.mdk: names a host row in t : Unit -> <Clock> Float",
+        ]))
+        checkScan,
+    ),
+    (
+      "c: a module that does not typecheck",
+      withLib
+        [("c.mdk", brokenModule)]
+        (exactly 1 (lib => [
+          "\{lib}/c.mdk: does not typecheck (exit 1): error: \{lib}/c.mdk:2:4: unbound variable `nope`",
+        ]))
+        checkScan,
+    ),
+    (
+      "d: an import of testkit",
+      withLib
+        [("d.mdk", testkitModule)]
+        (exactly 0 (lib => [
+          "\{lib}/d.mdk:1: imports a test kit: import testkit.script.{pieces}",
+        ]))
+        importScan,
+    ),
+    (
+      "e: a pure module",
+      withLib [("e.mdk", pureModule)] (exactly 1 (_ => [])) scanLib,
+    ),
+    (
+      "f: an import of testkit with two spaces",
+      withLib
+        [("f.mdk", spacedTestkitModule)]
+        (exactly 0 (lib => [
+          "\{lib}/f.mdk:1: imports a test kit: import  testkit.script.{pieces}",
+        ]))
+        importScan,
+    ),
+    (
+      "g: an import of testkit after a tab",
+      withLib
+        [("g.mdk", tabbedTestkitModule)]
+        (exactly 0 (lib => [
+          "\{lib}/g.mdk:1: imports a test kit: import\ttestkit.script.{pieces}",
+        ]))
+        importScan,
+    ),
+    (
+      "h: a re-export of a module outside lib",
+      withLib
+        [("h.mdk", reexportModule)]
+        (exactly 0 (lib => [
+          "\{lib}/h.mdk:1: re-exports a module outside lib: export import time.{monotonic}",
+        ]))
+        importScan,
+    ),
+    (
+      "i: a re-export of a module under lib is not a finding",
+      withLib [("i.mdk", libReexportModule)] (exactly 0 (_ => [])) importScan,
+    ),
+    (
+      "j: an import of the test kit of url",
+      withLib
+        [("j.mdk", urlTestkitModule)]
+        (exactly 0 (lib => [
+          "\{lib}/j.mdk:1: imports a test kit: import url.testkit.corpus.{loadCases}",
+        ]))
+        importScan,
+    ),
+    (
+      "k: a re-export of a module under url.lib is not a finding",
+      withLib [("k.mdk", urlLibReexportModule)] (exactly 0 (_ => [])) importScan,
+    ),
+    (
+      "l: a binding with a <Net> row",
+      withLib
+        [("l.mdk", netModule)]
+        (exactly 1 (lib => [
+          "\{lib}/l.mdk: names a host row in lookup : Unit -> <Net \"example.org\"> Result String (List String)",
+        ]))
+        checkScan,
+    ),
+  ]
+
+-- # Vacuity
+
+-- | `leak` is a `<Clock>` binding laid over the real `request.mdk`.
+leak : String
+leak = """
+
+leakedNow : Unit -> <Clock> Float
+leakedNow () = monotonic ()
+"""
+
+readReal : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+readReal name = readFile (underRoot "httpc/lib/\{name}")
+
+-- | The manifest of a scratch project named `httpc`, with `url` read from the
+-- real `url/` by absolute path.
+scratchManifest : Unit -> <Env "MEDAKA_ROOT"> String
+scratchManifest () =
+  "[package]\nname = \"httpc\"\nversion = \"0.1.0\"\n\n[dependencies]\nurl = \"\{underRoot "url"}\"\n"
+
+-- | The scan of a scratch project holding the real `error.mdk` and a
+-- `request.mdk` with one `<Clock>` binding added.
+leakedScan : String ->
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
+leakedScan dir = do
+  let lib = "\{dir}/lib"
+  error <- readReal "error.mdk"
+  request <- readReal "request.mdk"
+  () <- mkdirAll lib
+  () <- writeFile "\{dir}/medaka.toml" (scratchManifest ())
+  () <- forEach (writeModule lib) [
+    ("error.mdk", error),
+    ("request.mdk", "import time.{monotonic}\n\{request}\{leak}"),
+  ]
+  scanLib lib
+
+{- The scan of the real tree is not vacuous when the same function reports the
+   added binding here. -}
+test "vacuity: the scan of a copy of the real lib names an added <Clock> binding" = withScratchDir
+  (dir => match leakedScan dir
+    Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
+    Ok report => expectAll [
+      expectEqual 2 report.scanned,
+      expectEqual
+        [
+          "\{dir}/lib/request.mdk: names a host row in leakedNow : Unit -> <Clock> Float",
+        ]
+        report.findings,
+    ])
