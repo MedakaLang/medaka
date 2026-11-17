@@ -42,7 +42,9 @@
 -- is graded via the importing gate rather than invisible to it.
 -- `rowScratch` and the batched build (`buildBatch`) are `test.oracle_support`'s
 -- shared helpers too.
+import bytes.{toArray}
 import io.{runVerb}
+import lib.sqlite.{dbBytes, emptyDb}
 import list.{replicate, indexed, lookup, sort, nub}
 import string.{contains, join, replaceAll, startsWith, trim}
 import test.{
@@ -1786,3 +1788,24 @@ test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns
 
 test "create: the keyword list is SQLite's 147 words, each once" =
   expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
+
+emptyDbResult : Unit ->
+  <Exec, FileRead, FileWrite, IO> Result String (List String)
+emptyDbResult () = do
+  prefix <- rowScratch "dml-empty-db"
+  let db = "\{prefix}.db"
+  let out = checkEmptyDb db
+  finishScratch [db] out
+
+checkEmptyDb : String ->
+  <Exec, FileRead, FileWrite, IO> Result String (List String)
+checkEmptyDb db = do
+  _ <- writeFileBytes db (toArray (dbBytes emptyDb))
+  checked <- sqlite3Query db "PRAGMA integrity_check;"
+  tables <- sqlite3Query db "SELECT count(*) FROM sqlite_master;"
+  Ok (outLines checked ++ outLines tables)
+
+test "empty database: sqlite3 opens `dbBytes emptyDb` with integrity_check ok and no tables" =
+  match emptyDbResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok lines => expectEqual ["ok", "0"] lines

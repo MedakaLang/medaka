@@ -19,11 +19,14 @@
 
 import io.{readLines}
 import list.{lookup, zipWith}
-import test.{Expectation(..)}
+import string.{contains, lines, split, startsWith, trim}
+import test.{Expectation(..), expectAll, expectEqual, expectTrue}
 import test_process.{
+  boundedVerb,
   disagreeingFloorBlocks,
   expectFloor,
   mdkModuleStem,
+  medakaBin,
   missingTestFiles,
   missingUnits,
   testAssertionCounts,
@@ -50,6 +53,7 @@ suites = [
   ("plan_test", 27),
   ("blob_compare_test", 3),
   ("catalog_test", 164),
+  ("db_value_test", 6),
 ]
 
 rosterNames : List String
@@ -337,6 +341,9 @@ test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
 test "sqlite/test/catalog_test.mdk executed >= 164 assertions" =
   floorExpectation "catalog_test"
 
+test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
+  floorExpectation "db_value_test"
+
 -- # Non-vacuity
 
 ranCountOf : (String, (Int, Result String Int)) -> Int
@@ -443,3 +450,67 @@ test "every `libSuites` floor assertion grades the module its title names" =
         "floor assertion block(s) whose title and `libFloorExpectation` argument name different modules: \{debug bad} — the titled row's floor is never applied and the graded row's is applied twice, while the row reads as covered"
         "no title/argument disagreements"
         "\{debug bad}"
+
+{- # The database value is `Bytes` at the exported edge
+
+   `medaka check` prints the signature of every top-level binding of a
+   module, private ones included, so the exported ones are named from the
+   source: a binding is exported when its signature follows a bare `export`
+   line. No exported signature of `sqlite`, `dbwriter` or `writer` may carry
+   an `Array Int` except `schemaNotUtf8`, whose values are cell payloads. -}
+
+valueModules : List String
+valueModules = ["sqlite", "dbwriter", "writer"]
+
+-- The names a module exports as bindings, in source order.
+exportedBindings : List String -> List String
+exportedBindings (a :: b :: rest) =
+  let more = exportedBindings (b :: rest)
+  if trim a == "export" then match split " : " b
+    name :: _ :: _ => if contains " " name then more else name :: more
+    _ => more
+  else
+    more
+exportedBindings _ = []
+
+-- `(module, exported name, printed signature)` for every export of one
+-- module; the signature is empty when `medaka check` did not print the name.
+exportedSignatures : String ->
+  <Exec, IO> Result String (List (String, String, String))
+exportedSignatures m = do
+  src <- readLines (underRoot "sqlite/lib/\{m}.mdk")
+  (code, out, err) <- boundedVerb (medakaBin ()) [
+    "check",
+    underRoot "sqlite/lib/\{m}.mdk",
+  ]
+  if code /= 0 then
+    Err "medaka check sqlite/lib/\{m}.mdk exited \{intToString code}: \{err}"
+  else
+    let printed = lines "\{out}\n\{err}"
+    Ok
+      (map
+        (name =>
+          (m, name, optionOr "" (find (startsWith "\{name} : ") printed)))
+        (exportedBindings src))
+
+allExportedSignatures : Unit ->
+  <Exec, IO> Result String (List (String, String, String))
+allExportedSignatures () =
+  map (flatMap (xs => xs)) (traverse exportedSignatures valueModules)
+
+test "no exported signature of sqlite, dbwriter or writer carries Array Int except schemaNotUtf8" =
+  match allExportedSignatures ()
+    Err e => Fail e "every module checked" "a spawn failed"
+    Ok rows => expectAll [
+      expectEqual
+        [("sqlite", "schemaNotUtf8")]
+        (map
+          ((m, name, _) => (m, name))
+          (filter ((_, _, sig) => contains "Array Int" sig) rows)),
+      expectEqual
+        []
+        (map
+          ((m, name, _) => (m, name))
+          (filter ((_, _, sig) => sig == "") rows)),
+      expectTrue (length rows >= 30),
+    ]

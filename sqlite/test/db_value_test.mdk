@@ -1,0 +1,130 @@
+-- | In-language test for the database VALUE: `Db` is built from `Bytes`, the
+--   empty `Bytes` and `emptyDb` are the same database, and every builder
+--   answers `Result String Bytes`.
+--
+-- `emptyDb`'s bytes are checked against the real `sqlite3` by the
+-- `empty database` row of `dml_oracle_test.mdk`; the exported-signature check
+-- is a section of `inlang_test_oracle_test.mdk`, since it spawns the compiler.
+--
+-- Run: `medaka test test/db_value_test.mdk` from the sqlite root.
+
+import test.{expectAll, expectEqual, expectErrContains, expectNotEqual}
+import bytes.{Bytes, encodeUtf8, fromArray, toArray}
+import bytes as B
+import lib.dbwriter.{buildDatabase, buildDatabaseMultiExplicit, emptyImage}
+import lib.header.{DbHeader}
+import lib.recordfmt.{Cell(..)}
+import lib.rowtype.{tCells}
+import lib.sqlite.{Db, dbBytes, dbHeader, emptyDb, fromBytes, readSchema}
+import lib.sqlstmt.{queryString}
+
+-- The header fields a `Db` carries, in declaration order, as one list.
+headerFields : DbHeader -> List Int
+headerFields h = [
+  h.pageSize,
+  h.pageCount,
+  h.encoding,
+  h.reserved,
+  h.schemaCookie,
+  h.readVersion,
+]
+
+dbFields : Db -> List Int
+dbFields db = headerFields (dbHeader db)
+
+entryCount : Db -> Result String Int
+entryCount db = map length (readSchema db)
+
+-- The refusal text of `fromBytes`, with the `Db` dropped (it has no `Debug`).
+refusal : Bytes -> Result String Unit
+refusal img = map (_ => ()) (fromBytes img)
+
+entriesOfImage : Bytes -> Result String Int
+entriesOfImage img = do
+  d <- fromBytes img
+  entryCount d
+
+noBytes : Bytes
+noBytes = encodeUtf8 ""
+
+createSql : String
+createSql = "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+
+tableRows : List (List Cell)
+tableRows = [
+  [CInt 1, CText "ada"],
+  [CInt 2, CText "bob"],
+  [CInt 3, CText "cy"],
+]
+
+builtImage : Result String Bytes
+builtImage = buildDatabase "t" createSql 2 (Some 0) tableRows
+
+-- The image with the byte at `offset` replaced by `v`, or `None`.
+patched : Int -> Int -> Bytes -> Option Bytes
+patched offset v b =
+  let a = toArray b
+  a[offset] := v
+  fromArray a
+
+test "emptyDb has no schema entries" = expectAll [
+  expectEqual (Ok 0) (entryCount emptyDb),
+  expectEqual [4096, 1, 1, 0, 1, 1] (dbFields emptyDb),
+  expectEqual 4096 (B.length (dbBytes emptyDb)),
+]
+
+test "the bytes of emptyDb read back to the header fields of emptyDb" = expectAll
+  [
+    expectEqual
+      (Ok (dbFields emptyDb))
+      (map dbFields (fromBytes (dbBytes emptyDb))),
+    expectEqual (Ok 0) (entriesOfImage (dbBytes emptyDb)),
+    expectEqual
+      (Ok (dbBytes emptyDb))
+      (map dbBytes (fromBytes (dbBytes emptyDb))),
+  ]
+
+test "fromBytes of the empty Bytes answers like emptyDb" = expectAll [
+  expectEqual (Ok (dbFields emptyDb)) (map dbFields (fromBytes noBytes)),
+  expectEqual (Ok 0) (entriesOfImage noBytes),
+  expectEqual (Ok (dbBytes emptyDb)) (map dbBytes (fromBytes noBytes)),
+]
+
+test "emptyImage is the image the builder assembles for no tables" = expectAll [
+  expectEqual (Ok emptyImage) (buildDatabaseMultiExplicit []),
+  expectEqual (dbBytes emptyDb) emptyImage,
+]
+
+test "a builder image of one table round-trips through fromBytes and the catalog" = expectAll
+  [
+    expectNotEqual builtImage (Ok emptyImage),
+    expectEqual (Ok [
+      [CInt 1, CText "ada"],
+      [CInt 2, CText "bob"],
+      [CInt 3, CText "cy"],
+    ]) (do
+      img <- builtImage
+      d <- fromBytes img
+      queryString d "SELECT id, name FROM t ORDER BY id" tCells),
+    expectEqual (Ok 1) (do
+      img <- builtImage
+      entriesOfImage img),
+    expectEqual builtImage (do
+      img <- builtImage
+      d <- fromBytes img
+      Ok (dbBytes d)),
+  ]
+
+test "fromBytes keeps its refusals" = expectAll [
+  expectErrContains
+    "header:"
+    (refusal (encodeUtf8 "this is not a SQLite database file at all")),
+  expectErrContains
+    "WAL-mode databases are not supported"
+    (match patched 19 2 (dbBytes emptyDb)
+      None => Err "the image did not patch"
+      Some b => refusal b),
+  expectErrContains "UTF-16 text encoding" (match patched 59 2 (dbBytes emptyDb)
+    None => Err "the image did not patch"
+    Some b => refusal b),
+]

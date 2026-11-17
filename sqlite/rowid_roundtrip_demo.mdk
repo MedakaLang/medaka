@@ -30,6 +30,7 @@ import lib.catalog.{SchemaEntry}
 import lib.btree.{rowRowid}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell}
+import bytes.{toArray}
 import list.{reverse, zip}
 
 -- One low-level explicit-rowid spec: (name, createSql, ipkColIdx, rows).
@@ -71,7 +72,7 @@ writeOut : String ->
   <IO, FileWrite> Unit
 writeOut outPath specs = match buildDatabaseMultiExplicit specs
   Err e => println "Error building: \{e}"
-  Ok img => match writeFileBytes outPath img
+  Ok img => match writeFileBytes outPath (toArray img)
     Err e => println "Error writing \{outPath}: \{e}"
     Ok _ => println "wrote \{outPath}"
 
