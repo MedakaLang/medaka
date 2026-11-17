@@ -31,6 +31,14 @@ export
 maxAccountBlobBytes : Int
 maxAccountBlobBytes = 104857600
 
+{- | The ceiling on the blob bytes the whole server holds, summed over every
+   hosted account: 256 MiB, half of the 512M `MemoryMax` of `pds/pds.service`,
+   because the blob half of every `Store` is held in memory and the other half
+   of the budget is the working set the rest of the server needs. -}
+export
+maxServerBlobBytes : Int
+maxServerBlobBytes = 268435456
+
 export
 checkBlobBytes : Int -> Result String Unit
 checkBlobBytes size =
@@ -44,6 +52,15 @@ checkAccountBlobBytes : Int -> Result String Unit
 checkAccountBlobBytes size =
   if size > maxAccountBlobBytes then
     Err "blob: account blob usage exceeds 104857600-byte resource limit"
+  else
+    Ok ()
+
+-- | `size` is the server's blob usage after the upload under test.
+export
+checkServerBlobBytes : Int -> Result String Unit
+checkServerBlobBytes size =
+  if size > maxServerBlobBytes then
+    Err "blob: server blob usage exceeds 268435456-byte resource limit"
   else
     Ok ()
 

@@ -215,6 +215,7 @@ import lib.server_core.{
   PdsHost,
   RequestContext(..),
   Server,
+  ServerView(..),
   ServerHandler,
   accessAudience,
   announceIdentityHeader,
@@ -1046,8 +1047,12 @@ finishWrite store (Ok (repo, output)) =
    the route is `AccessOrServiceRoute`, so that credential is either an open
    session's access token or a service-auth token the account signed for this
    method, and the handler treats the two alike. -}
-applyUploadBlob : Store -> MediaType -> Bytes -> Result Response (Store, Json)
-applyUploadBlob store media bytes = do
+applyUploadBlob : Store ->
+  Int ->
+  MediaType ->
+  Bytes ->
+  Result Response (Store, Json)
+applyUploadBlob store serverUsedBytes media bytes = do
   let declared = "\{mediaTypeType media}/\{mediaTypeSubtype media}"
   let mimeType =
     if declared == "*/*" then
@@ -1055,7 +1060,8 @@ applyUploadBlob store media bytes = do
     else
       declared
   let accountUsedBytes = storeBlobBytes store
-  ref <- admitBlobRef (admitBlob accountUsedBytes mimeType bytes)
+  ref <- admitBlobRef
+    (admitBlob accountUsedBytes serverUsedBytes mimeType bytes)
   next <- match storePutBlob (blobRefCid ref) mimeType bytes store
     Err message =>
       Err
@@ -1074,10 +1080,11 @@ finishUploadBlob _ (Ok (next, output)) = (next, jsonOkResponse output)
    successor `Store`. -}
 recordHandled : Account ->
   RequestContext ->
+  ServerView ->
   Store ->
   XrpcCall ->
   <Sign "commit"> Option (Store, Response)
-recordHandled account context store (ProcedureJsonCall nsid _ body)
+recordHandled account context _ store (ProcedureJsonCall nsid _ body)
   | nsid == createRecordNsid =
     Some (finishWrite store (applyCreateRecord account context store body))
   | nsid == putRecordNsid =
@@ -1087,23 +1094,26 @@ recordHandled account context store (ProcedureJsonCall nsid _ body)
   | nsid == applyWritesNsid =
     Some (finishWrite store (applyBatchWrites account context store body))
   | otherwise = None
-recordHandled _ _ store (ProcedureRawCall nsid _ media bytes)
+recordHandled _ _ view store (ProcedureRawCall nsid _ media bytes)
   | nsid == uploadBlobNsid =
-    Some (finishUploadBlob store (applyUploadBlob store media bytes))
+    Some
+      (finishUploadBlob
+        store
+        (applyUploadBlob store view.serverBlobBytes media bytes))
   | otherwise = None
-recordHandled _ _ _ (QueryCall _ _) = None
-recordHandled _ _ _ (ProcedureNoInputCall _ _) = None
-recordHandled _ _ _ (ProcedureTextCall _ _ _ _) = None
-recordHandled _ _ _ (WellKnownCall _) = None
-recordHandled _ _ _ HealthCall = None
+recordHandled _ _ _ _ (QueryCall _ _) = None
+recordHandled _ _ _ _ (ProcedureNoInputCall _ _) = None
+recordHandled _ _ _ _ (ProcedureTextCall _ _ _ _) = None
+recordHandled _ _ _ _ (WellKnownCall _) = None
+recordHandled _ _ _ _ HealthCall = None
 
 {- | The record-write handler, given the account the seam addressed to the
    call. Any routed call that is not one of the five record-write procedures
    is answered 501 with the input `Store` intact. -}
 export
 recordHandler : AccountHandler <Sign "commit">
-recordHandler context _ account _ store call =
-  match recordHandled account context store call
+recordHandler context _ account view store call =
+  match recordHandled account context view store call
     Some result => result
     None => (store, unhandledRoute call)
 
@@ -2692,21 +2702,29 @@ preferencesHandled _ _ _ = None
 export
 pdsHandler : PdsHost ->
   AccountHandler <Mint {"access", "refresh"}, Sign "commit">
-pdsHandler host context outcome account secret store call =
-  let recorded = recordHandled account context store call
+pdsHandler host context outcome account view store call =
+  let recorded = recordHandled account context view store call
   -- Each probe is a whole endpoint handler (store update, Mint/Sign effects); only the first match may run.
   -- lint-disable-next-line rule-orelse-staircase
   match recorded
     Some result => result
-    None => match sessionHandled host account secret context outcome store call
-      Some result => result
-      None => match preferencesHandled outcome store call
+    None =>
+      match (sessionHandled
+        host
+        account
+        view.sessionSecret
+        context
+        outcome
+        store
+        call)
         Some result => result
-        None => match identityHandled account outcome store call
+        None => match preferencesHandled outcome store call
           Some result => result
-          None => match readHandled host account store call
-            Some response => (store, response)
-            None => (store, unhandledRoute call)
+          None => match identityHandled account outcome store call
+            Some result => result
+            None => match readHandled host account store call
+              Some response => (store, response)
+              None => (store, unhandledRoute call)
 
 {- | The complete handler for the routes that name no account. -}
 export

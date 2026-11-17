@@ -130,11 +130,13 @@ import lib.hosting.{
   Hosting,
   accountDid,
   hostingAdmit,
+  hostingBlobBytes,
   hostingEmpty,
   hostingRefusalMessage,
   hostingWithServerSecret,
   makeAccount,
 }
+import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.cid.{Cid, cidToString}
@@ -1004,8 +1006,16 @@ configure parsed = do
       "serve: data directory lock: \{lockOutcome}",
       "serve: event log recovery: \{recoveryOutcome recovery}",
       sessionSecretLine dir secretSource,
+      blobUsageLine hosting,
     ],
   )
+
+{- | The startup line giving the blob bytes the server already holds against
+   its budget. A server past the budget still serves, and refuses every
+   upload: quotas grade new writes, not data already stored. -}
+blobUsageLine : Hosting -> String
+blobUsageLine hosting =
+  "serve: blob usage: \{hostingBlobBytes hosting} of \{maxServerBlobBytes} bytes"
 
 -- The data directory's path, for the startup line.
 dataRoot : DataDir d -> String

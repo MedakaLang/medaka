@@ -651,6 +651,9 @@ grep -Eq '^serve: config did=.* handle=.* hostname=.* data=.* bind=127\.0\.0\.1 
 grep -Eq '^serve: event log recovery: (settled|promoted|discarded)$' \
   "$WORK/serve1.out" \
   || fail '7b: startup logged no event-log recovery outcome'
+grep -Eq '^serve: blob usage: [0-9]+ of 268435456 bytes$' "$WORK/serve1.out" \
+  || fail '7b: startup logged no blob usage against the server budget'
+echo "BLOBUSAGE: PASS $(grep -E '^serve: blob usage: ' "$WORK/serve1.out")"
 # Which session-token secret signs this run's tokens. A token verifies only
 # under the secret that signed it, so a change of source logs every session
 # out, and this line is the trace that change leaves.

@@ -13,13 +13,13 @@
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8, fromU8Array}
-import http.{parseRequestClassified}
+import http.{Response, makeResponse, parseRequestClassified}
 import hex.{decode}
 import json.{Json(..), get, jArray, jObject, stringify}
 import list.{sort}
 import test.{expectEqual, expectTrue}
 import u8 as U8
-import lib.blob.{blobCid}
+import lib.blob.{admitBlob, blobCid}
 import lib.cid.{cidToString}
 import lib.credential.{
   CredentialRecord,
@@ -28,10 +28,39 @@ import lib.credential.{
   passwordFromText,
 }
 import lib.repo.{repoInitFromKeyBytes}
-import lib.server_core.{RequestContext(..)}
+import lib.handlers.{recordHandler}
+import lib.hosting.{
+  Account,
+  Hosting,
+  accountDid,
+  hostingAdmit,
+  hostingBlobBytes,
+  hostingEmpty,
+  hostingRefusalMessage,
+  hostingWithServerSecret,
+}
+import lib.resource_limits.{maxAccountBlobBytes, maxServerBlobBytes}
+import lib.server_core.{
+  AccountHandler,
+  PdsHost,
+  RequestContext(..),
+  ServerView(..),
+  handleBytes,
+  makeServer,
+}
+import lib.xrpc.{
+  Addressing(..),
+  AuthPolicy(..),
+  InputPolicy(..),
+  Registry,
+  makeRegistry,
+  procedureEndpoint,
+}
+import string.{contains}
 import lib.store.{
   Store,
   storeEmpty,
+  storePutBlob,
   storeWithCredential,
 }
 import lib.tid.{tidParse}
@@ -41,7 +70,9 @@ import test.fixture_support.{
   fixtureKeyedWith,
   altTestKey,
   contextAt,
+  fixtureAccountOf,
   fixtureHandleBytes,
+  fixtureHost,
   fixtureServer,
   fixtureStore,
   storeFingerprint,
@@ -52,6 +83,7 @@ import test.response_support.{
   jsonBody,
   listedCids,
   outcome,
+  bodyText,
   rawBodyOf,
   settled,
   statusLine,
@@ -717,3 +749,162 @@ test "a blob-shaped map with an extra key is not a blob ref" =
   ]
   let (_, response) = createOf (holderWith lookalike)
   expectEqual (answer response) "200 OK"
+
+-- ── the byte caps, at their boundaries ──────────────────────────────────────
+-- `admitBlob` takes the usage as numbers, so a boundary is graded by handing it
+-- the used-bytes figure that puts the upload exactly on, or one byte over, a
+-- cap; nothing near a cap is allocated.
+
+capBytes : Bytes
+capBytes = encodeUtf8 "capped"
+
+admission : Int -> Int -> String
+admission accountUsed serverUsed =
+  let verdict =
+    admitBlob accountUsed serverUsed "application/octet-stream" capBytes
+  match verdict
+    Ok _ => "admitted"
+    Err message => message
+
+test "an upload that lands exactly on the per-account cap is admitted" =
+  expectEqual "admitted" (admission (maxAccountBlobBytes - B.length capBytes) 0)
+
+test "an upload one byte over the per-account cap is refused" =
+  expectEqual
+    "blob: account blob usage exceeds 104857600-byte resource limit"
+    (admission (maxAccountBlobBytes - B.length capBytes + 1) 0)
+
+test "an upload that lands exactly on the server cap is admitted" =
+  expectEqual "admitted" (admission 0 (maxServerBlobBytes - B.length capBytes))
+
+test "an upload one byte over the server cap is refused" =
+  expectEqual
+    "blob: server blob usage exceeds 268435456-byte resource limit"
+    (admission 0 (maxServerBlobBytes - B.length capBytes + 1))
+
+-- ── the server budget through the seam ──────────────────────────────────────
+-- Two accounts on one `Hosting`. BOB holds a few real bytes; the blob bytes
+-- the rest of a full server would hold cannot be allocated in a test, so
+-- `nearBudget` adds them to what the seam handed over. What the seam hands
+-- over, the sum over BOTH accounts, is the thing under test: handed ALICE's
+-- own total, the same upload is admitted.
+
+budgetHost : PdsHost
+budgetHost = fixtureHost accountHostText
+
+uploaderAccount : Account
+uploaderAccount = fixtureAccountOf "did:plc:budgetuploader" "uploader.test"
+
+holderAccount : Account
+holderAccount = fixtureAccountOf "did:plc:budgetholder" "holder.test"
+
+heldBytes : Bytes
+heldBytes = encodeUtf8 "held-by-b"
+
+holderStore : Store
+holderStore =
+  resultOrPanic
+    "blob_routes_test: holder store"
+    (storePutBlob
+      (blobCid heldBytes)
+      "application/octet-stream"
+      heldBytes
+      storeEmpty)
+
+admitBudgetAccount : Account -> Store -> Hosting -> Hosting
+admitBudgetAccount account store hosting =
+  resultOrPanic
+    "blob_routes_test: budget hosting"
+    (mapErr hostingRefusalMessage (hostingAdmit account store hosting))
+
+budgetHosting : Hosting
+budgetHosting =
+  admitBudgetAccount
+    holderAccount
+    holderStore
+    (admitBudgetAccount
+      uploaderAccount
+      storeEmpty
+      (hostingWithServerSecret altTestKey hostingEmpty))
+
+budgetRegistry : Registry
+budgetRegistry = resultOrPanic "blob_routes_test: budget registry" (do
+  upload <- procedureEndpoint
+    "com.atproto.repo.uploadBlob"
+    RawInput
+    PublicRoute
+    ByRepoParam
+  makeRegistry [upload])
+
+noServerRoutes : Response
+noServerRoutes =
+  resultOrPanic
+    "blob_routes_test: response"
+    (makeResponse 501 "Not Implemented" [] (encodeUtf8 "none"))
+
+-- | The real record handler, told the server holds `elsewhere` more blob bytes
+-- than the `Hosting` accounts for.
+nearBudget : Int -> AccountHandler <Sign "commit">
+nearBudget elsewhere context outcome account view store call =
+  recordHandler
+    context
+    outcome
+    account
+    ServerView {
+      sessionSecret = view.sessionSecret,
+      serverBlobBytes = view.serverBlobBytes + elsewhere,
+    }
+    store
+    call
+
+-- | Answers every routed call with the blob total the seam handed it.
+echoTotal : AccountHandler <>
+echoTotal _ _ _ view store _ = (
+  store,
+  resultOrPanic
+    "blob_routes_test: response"
+    (makeResponse 200 "OK" [] (encodeUtf8 (intToString view.serverBlobBytes))),
+)
+
+uploadTo : Account -> Bytes -> Bytes
+uploadTo account body =
+  encodeUtf8
+      "POST /xrpc/com.atproto.repo.uploadBlob?repo=\{accountDid account} HTTP/1.1\r\nHost: \{accountHostText}\r\nContent-Type: application/octet-stream\r\nContent-Length: \{intToString (B.length body)}\r\n\r\n"
+    ++ body
+
+-- | ALICE's upload through `handler`: the answer's bytes and the blob total
+-- of the successor `Hosting`.
+uploadThrough : AccountHandler e -> Bytes -> <e> (Bytes, Int)
+uploadThrough handler body =
+  let server =
+    makeServer budgetHost budgetRegistry handler (_ _ => noServerRoutes)
+  let (after, answer) =
+    handleBytes
+      server
+      (contextAt testInstant 1)
+      budgetHosting
+      (uploadTo uploaderAccount body)
+  (answer, hostingBlobBytes after)
+
+-- | The blob bytes besides BOB's 9 that leave room for exactly 11 more.
+roomFor11 : Int
+roomFor11 = maxServerBlobBytes - 20
+
+test "an upload that lands exactly on the server budget is admitted and counted" =
+  let (answer, total) =
+    uploadThrough (nearBudget roomFor11) (encodeUtf8 "eleven-byte")
+  expectEqual ("200 OK", 20) (outcome answer, total)
+
+test "an upload one byte past the server budget is refused and counted nowhere" =
+  let (answer, total) =
+    uploadThrough (nearBudget roomFor11) (encodeUtf8 "twelve-bytes")
+  expectEqual ("400 Bad Request InvalidRequest", 9) (outcome answer, total)
+
+test "the refusal names the server budget" =
+  let (answer, _) =
+    uploadThrough (nearBudget roomFor11) (encodeUtf8 "twelve-bytes")
+  expectTrue (contains "server blob usage exceeds 268435456" (bodyText answer))
+
+test "the seam hands a handler the blob total over every account, not the addressed account's" =
+  let (answer, _) = uploadThrough echoTotal (encodeUtf8 "x")
+  expectEqual "9" (bodyText answer)

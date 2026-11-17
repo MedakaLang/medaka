@@ -46,11 +46,13 @@ import string.{
   startsWith,
   stripPrefix,
   stripSuffix,
+  toInt,
   trim,
   unlines,
   words,
 }
 import test.{Expectation(..), expectFindings, expectNoFindings}
+import lib.resource_limits.{maxServerBlobBytes}
 import test_process.{scratchDir, underRoot}
 
 -- # The files
@@ -1297,6 +1299,58 @@ test "mutation control: a healthping probe that ignores HTTP errors is caught" =
         (substitutingAll "curl -fsS" "curl -sS"))
       healthpingServiceDirectives)
 
+-- ## The server blob budget against the memory ceiling
+
+{- | A systemd byte size such as `512M` in bytes, or `None` for a spelling this
+   gate does not read (it reads only the `K`, `M` and `G` suffixes). -}
+systemdBytes : String -> Option Int
+systemdBytes value =
+  bytesBySuffix [("G", 1073741824), ("M", 1048576), ("K", 1024)] value
+
+bytesBySuffix : List (String, Int) -> String -> Option Int
+bytesBySuffix [] _ = None
+bytesBySuffix ((suffix, unit) :: rest) value = match stripSuffix suffix value
+  Some n => map (unit * _) (toInt n)
+  None => bytesBySuffix rest value
+
+{- | One violation line unless the unit text's `MemoryMax=` is at least twice
+   `maxServerBlobBytes`: the blob half of every `Store` is resident, so the
+   server blob budget may take at most half of the ceiling the kernel kills
+   the unit at. -}
+blobBudgetFindings : String -> String -> List String
+blobBudgetFindings path text =
+  match filter (startsWith "MemoryMax=") (lines text)
+    [line] => match option None systemdBytes (stripPrefix "MemoryMax=" line)
+      Some ceiling =>
+        if 2 * maxServerBlobBytes <= ceiling then
+          []
+        else
+          [
+            "\{path}: 2 * maxServerBlobBytes (\{2 * maxServerBlobBytes}) exceeds \{line}",
+          ]
+      None => ["\{path}: cannot read the byte size in `\{line}`"]
+    rows =>
+      ["\{path}: expected exactly one MemoryMax= line, found \{length rows}"]
+
+blobBudgetIn : String -> <FileRead> Result String (List String)
+blobBudgetIn path = map (blobBudgetFindings path) (readFile path)
+
+test "pds.service MemoryMax holds twice the server blob budget" =
+  expectNoFindings
+    "pds/pds.service MemoryMax is under twice maxServerBlobBytes"
+    (blobBudgetIn (service ()))
+
+-- The unit text is rewritten in the string, so no file in the tree is touched.
+test "mutation control: a MemoryMax under twice the blob budget is caught" =
+  expectFindings
+    "pds.service with MemoryMax=256M"
+    (map
+      (text =>
+        blobBudgetFindings
+          "pds.service"
+          (replaceAll "MemoryMax=512M" "MemoryMax=256M" text))
+      (readFile (service ())))
+
 -- # Non-vacuity
 
 {- | Every roster entry and forbidden pattern this module grades, counted.
@@ -1360,9 +1414,9 @@ declaredAssertions () =
     (readFile (underRoot "pds/test/deploy_config_lint_test.mdk"))
 
 assertionFloor : Int
-assertionFloor = 69
+assertionFloor = 73
 
-test "deploy_config_lint declares at least ASSERTION_FLOOR=69 `test` blocks" =
+test "deploy_config_lint declares at least ASSERTION_FLOOR=73 `test` blocks" =
   let want = ">= \{intToString assertionFloor} `test` blocks"
   match declaredAssertions ()
     Err e =>
