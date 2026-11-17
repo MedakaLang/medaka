@@ -1,0 +1,23 @@
+-- | NEGATIVE effect fixture for `lib.dbfile.transact`.
+--
+-- This file MUST be REJECTED by `medaka check`, with one error: `transact`'s
+-- step runs between the read of the file and the write of it, so a step that
+-- prints would make a failed transaction observable.  The step parameter's type
+-- carries no effect row, so passing `step` below to `transact` is refused with
+-- `performs <Stdout> where only <> is allowed`.
+--
+-- The print is a bare statement, so the row error is the ONLY error.
+--
+-- Run:  medaka check sqlite/test/transact_step_io.mdk   => expect FAILURE.
+
+import lib.dbfile.{transact}
+import lib.sqlite.{Db}
+
+-- ERROR: the step prints.
+step : Db -> <Stdout> Result String (Db, Unit)
+step db =
+  println "stepping"
+  Ok (db, ())
+
+main : <FileRead "notes.db*", FileWrite "notes.db*"> Result String Unit
+main = transact "notes.db" step

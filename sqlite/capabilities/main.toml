@@ -1,0 +1,4 @@
+[package.capabilities]
+FileRead = true
+FileWrite = true
+Stdout = true

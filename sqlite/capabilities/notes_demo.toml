@@ -1,0 +1,4 @@
+[package.capabilities]
+FileRead = "notes.db*"
+FileWrite = "notes.db*"
+Stdout = true
