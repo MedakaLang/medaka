@@ -74,6 +74,7 @@ import test.sql_corpus.{
   CorpusClass(..),
   corpus,
   kwPositions,
+  kwSeedFor,
   seedNames,
   seedScript,
 }
@@ -1846,7 +1847,9 @@ kwCoverageRow =
     sort
       (flatMap
         ((_, seed, tmpl) =>
-          map (w => "\{seed}\t\{replaceAll "@" w tmpl}") keywordNames)
+          map
+            ((i, w) => "\{kwSeedFor seed i}\t\{replaceAll "@" w tmpl}")
+            (indexed keywordNames))
         kwPositions)
   labelFail
     "Kw"
@@ -2629,8 +2632,21 @@ keptRefusals = [
   "SELECT id, name FROM t GROUP BY 2 ORDER BY 1",
 ]
 
+-- A statement whose answer is the clock: `sqlite3` reads a bare `CURRENT_DATE`,
+-- `CURRENT_TIME` or `CURRENT_TIMESTAMP` as the time of the run, and this library
+-- has no date and time values, so the two cannot agree and the statement is not
+-- sampled.  (Where such a word is no result column its answer does not show the
+-- clock, and the statement stays in.)
+clockStatements : List String
+clockStatements =
+  map
+    (w => "SELECT \{w} FROM t")
+    ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"]
+
 inSample : Case -> Bool
-inSample k = not (any (== k.statement) keptRefusals)
+inSample k =
+  not (any (== k.statement) keptRefusals)
+    && not (any (== k.statement) clockStatements)
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -2669,6 +2685,38 @@ gradeCorpusRun (Ok out) =
 
 corpusDiffRow : CorpusClass -> Int -> <Exec, FileRead, IO> Expectation
 corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
+
+test "corpus: quoted, bracketed, backtick and string names in every DML name position answer as sqlite3" =
+  corpusDiffRow Name 2
+
+-- The keyword rule is graded in one position of each family of the measurement:
+-- a result column (an expression term), an INSERT column list (the other
+-- names), a table (a name read from the schema) and a table alias.  The census
+-- runs all twenty positions.
+kwFamilies : List String
+kwFamilies = ["select_term", "insert_col", "from_tbl", "tbl_alias"]
+
+kwFamilyCases : List Case
+kwFamilyCases =
+  flatMap
+    ((name, seed, tmpl) =>
+      if any (== name) kwFamilies then
+        map
+          ((i, w) => Case {
+            cls = Kw,
+            seed = kwSeedFor seed i,
+            statement = replaceAll "@" w tmpl,
+          })
+          (indexed keywordNames)
+      else
+        [])
+    kwPositions
+
+test "corpus: each keyword bare as a result column, an INSERT column, a table and a table alias answers as sqlite3" = expectAll
+  [
+    expectEqual (4 * 147) (length kwFamilyCases),
+    gradeCorpusRun (corpusDiffCases (filter inSample kwFamilyCases)),
+  ]
 
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
   corpusDiffRow Cmp 6

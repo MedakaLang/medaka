@@ -1,10 +1,12 @@
--- | sqlite.lib.sqltoken — lexeme-level parsers shared by every stage of the
---   SQL front end: whitespace-eating tokens (`lexeme`, `symbol`), identifier
---   and keyword parsing (`word`, `keyword`, `sqlIdent`), and the reserved-word
---   table (`isReserved`).
+-- | sqlite.lib.sqltoken — the lexeme level of the SQL front end, shared by every
+--   stage: whitespace-eating tokens (`lexeme`, `symbol`), identifier and keyword
+--   words (`word`, `keyword`), and the one lexer of SQLite's NAMES: the
+--   characters a bare name holds (`nameStart`, `nameChar`), the quoted forms
+--   (`quotedName`), the keywords a bare name may not be at each position
+--   (`refusedBare`) and the renderer that quotes a name back (`quoteName`).
 --
--- AST-free by design: this module imports only `parsec` and `string`, never
--- `lib.select`, so it can sit BELOW `lib.select` in the import graph.
+-- AST-free by design: this module imports only `parsec`, `string` and `list`,
+-- never `lib.select`, so it can sit BELOW `lib.select` in the import graph.
 -- `lib.sqlparse` (the expression parser, which does depend on `lib.select`)
 -- and `lib.catalog` (the `CREATE TABLE` reader) both build on these
 -- primitives without needing each other's AST.
@@ -16,12 +18,14 @@ import parsec.lib.parser.{
   string,
   many,
   optional,
+  choice,
   spaces,
   failWith,
   attempt,
   label,
+  orElse,
 }
-import string.{toUpper, fromChars, isAlpha, isAlphaNum}
+import string.{toUpper, fromChars, isAlpha, isAlphaNum, toChars, replaceAll}
 
 -- ---------------------------------------------------------------------------
 -- Token helpers (a `lexeme` discipline: every token eats its TRAILING space,
@@ -55,109 +59,629 @@ export
 symbol : String -> Parser String
 symbol s = label "expected '\{s}'" (attempt (lexeme (string s)))
 
--- Characters that may START an identifier: a letter or `_`.
-identStart : Char -> Bool
-identStart c = isAlpha c || c == '_'
+-- ---------------------------------------------------------------------------
+-- Names
+-- ---------------------------------------------------------------------------
 
--- Characters that may CONTINUE an identifier: alphanumeric or `_`.
-identChar : Char -> Bool
-identChar c = isAlphaNum c || c == '_'
+-- | Whether `c` may open a bare name: an ASCII letter, `_`, or any character
+--   from U+0080 up (`sqlite3` reads every byte >= 0x80 as a letter).
+--
+-- > nameStart 'a'
+-- True
+-- > nameStart '$'
+-- False
+export
+nameStart : Char -> Bool
+nameStart c = isAlpha c || c == '_' || charCode c >= 128
 
--- | One identifier-shaped word: no trailing-space consumption, no reserved-word
---   check.  Exported for the statement parser, which uses it to NAME whatever
---   unconsumed SQL is left over ("unsupported SQL: 'UNION'") instead of reporting
---   a bare "expected end of input".
+-- | Whether `c` may continue a bare name: `nameStart`, a digit or `$`.
+--
+-- > nameChar '$'
+-- True
+-- > nameChar '-'
+-- False
+export
+nameChar : Char -> Bool
+nameChar c = isAlphaNum c || c == '_' || c == '$' || charCode c >= 128
+
+-- | One bare word: no trailing-space consumption, no keyword check.  Exported
+--   for the statement parser, which uses it to NAME whatever unconsumed SQL is
+--   left over ("unsupported SQL: 'UNION'") instead of reporting a bare
+--   "expected end of input".
 --
 -- (`runParser` does NOT demand end-of-input, so a `word` stops at the first
--- non-identifier character and the rest is simply left unconsumed.)
+-- non-name character and the rest is simply left unconsumed.)
 --
 -- > runParser word "users.age"
 -- Ok "users"
 -- > runParser (lexeme word) "SELECT  "
 -- Ok "SELECT"
+-- > runParser word "x$y"
+-- Ok "x$y"
 export
 word : Parser String
 word = defer
-  c <- satisfy identStart
-  cs <- many (satisfy identChar)
+  c <- satisfy nameStart
+  cs <- many (satisfy nameChar)
   deferPure (fromChars (c :: cs))
+
+-- The text after an opening quote `q`, up to the closing `q`; a doubled `q`
+-- inside stands for one `q`.  `None` when the text ends before the closing
+-- quote.
+--
+-- > runParser (quotedTail '"') "a\"\"b\" x"
+-- Ok (Some "a\"b")
+-- > runParser (quotedTail '"') "abc"
+-- Ok None
+export
+quotedTail : Char -> Parser (Option String)
+quotedTail q = defer
+  cs <- many (quotedChar q)
+  close <- optional (char q)
+  deferPure (closedText cs close)
+
+quotedChar : Char -> Parser Char
+quotedChar q = orElse (satisfy (/= q)) (doubledQuote q)
+
+doubledQuote : Char -> Parser Char
+doubledQuote q = attempt (defer
+  _ <- char q
+  char q)
+
+closedText : List Char -> Option Char -> Option String
+closedText cs (Some _) = Some (fromChars cs)
+closedText _ None = None
+
+-- | The text after a `[`, up to the first `]`.  A bracketed name has no escape,
+--   so a name holding `]` cannot be written this way.  `None` when the text ends
+--   first.
+export
+bracketTail : Parser (Option String)
+bracketTail = defer
+  cs <- many (satisfy (/= ']'))
+  close <- optional (char ']')
+  deferPure (closedText cs close)
+
+-- | A quoted name, no trailing space: `"…"`, `` `…` `` (a doubled closing quote
+--   is one quote) or `[…]` (no escape).  The result is the name itself, so
+--   `"a.b"` is the one name `a.b`, never split.
+--
+-- > runParser quotedName "\"a\"\"b\" x"
+-- Ok "a\"b"
+-- > runParser quotedName "[a b]"
+-- Ok "a b"
+-- > runParser quotedName "`a``b`"
+-- Ok "a`b"
+-- > runParser quotedName "\"\""
+-- Ok ""
+-- > runParser quotedName "\"open"
+-- Err "unterminated quoted name at 5"
+export
+quotedName : Parser String
+quotedName = choice [quotedBy '"', quotedBy '`', bracketedName]
+
+-- | A string literal read as a name, no trailing space: `'…'` with `''` for a
+--   quote.  `sqlite3` takes one wherever a name follows an `AS`, a `.`, an
+--   `INSERT INTO` and the like; as an expression it is a text value instead.
+--
+-- > runParser stringName "'it''s'"
+-- Ok "it's"
+export
+stringName : Parser String
+stringName = quotedBy '\''
+
+quotedBy : Char -> Parser String
+quotedBy q = defer
+  _ <- char q
+  t <- quotedTail q
+  closedOr t
+
+bracketedName : Parser String
+bracketedName = defer
+  _ <- char '['
+  t <- bracketTail
+  closedOr t
+
+closedOr : Option String -> Parser String
+closedOr (Some s) = deferPure s
+closedOr None = failWith "unterminated quoted name"
+
+-- | Whether `s` is a name that needs no quotes: it opens with a `nameStart`, holds
+--   only `nameChar`s, and is not empty.  A keyword is plain here; `quoteName` is
+--   the one that also looks at the keyword list.
+--
+-- > isPlainName "été"
+-- True
+-- > isPlainName "a b"
+-- False
+-- > isPlainName "1a"
+-- False
+export
+isPlainName : String -> Bool
+isPlainName n =
+  let cs = toChars n
+  arrayLength cs > 0 && nameStart cs[0] && all nameChar cs
+
+-- | A name as a statement spells it: bare when it is a plain name that is not a
+--   keyword, otherwise double-quoted with `"` doubled.
+--
+-- > quoteName "users"
+-- "users"
+-- > quoteName "a b"
+-- "\"a b\""
+-- > quoteName "end"
+-- "\"end\""
+-- > quoteName "d\"q"
+-- "\"d\"\"q\""
+export
+quoteName : String -> String
+quoteName n =
+  if isPlainName n && not (elem (toUpper n) sqliteKeywords) then
+    n
+  else
+    "\"\{replaceAll "\"" "\"\"" n}\""
+
+-- ---------------------------------------------------------------------------
+-- The keyword rule, per position
+-- ---------------------------------------------------------------------------
+
+-- Every keyword of SQLite 3.46.  Most are a syntax error where a name is
+-- expected, and a few that are not (`INDEXED`, `CROSS`) are still no safe
+-- bare name, so a name on this list is quoted whether or not `sqlite3` would
+-- take it bare.
+sqliteKeywords : List String
+sqliteKeywords = [
+  "ABORT",
+  "ACTION",
+  "ADD",
+  "AFTER",
+  "ALL",
+  "ALTER",
+  "ALWAYS",
+  "ANALYZE",
+  "AND",
+  "AS",
+  "ASC",
+  "ATTACH",
+  "AUTOINCREMENT",
+  "BEFORE",
+  "BEGIN",
+  "BETWEEN",
+  "BY",
+  "CASCADE",
+  "CASE",
+  "CAST",
+  "CHECK",
+  "COLLATE",
+  "COLUMN",
+  "COMMIT",
+  "CONFLICT",
+  "CONSTRAINT",
+  "CREATE",
+  "CROSS",
+  "CURRENT",
+  "CURRENT_DATE",
+  "CURRENT_TIME",
+  "CURRENT_TIMESTAMP",
+  "DATABASE",
+  "DEFAULT",
+  "DEFERRABLE",
+  "DEFERRED",
+  "DELETE",
+  "DESC",
+  "DETACH",
+  "DISTINCT",
+  "DO",
+  "DROP",
+  "EACH",
+  "ELSE",
+  "END",
+  "ESCAPE",
+  "EXCEPT",
+  "EXCLUDE",
+  "EXCLUSIVE",
+  "EXISTS",
+  "EXPLAIN",
+  "FAIL",
+  "FILTER",
+  "FIRST",
+  "FOLLOWING",
+  "FOR",
+  "FOREIGN",
+  "FROM",
+  "FULL",
+  "GENERATED",
+  "GLOB",
+  "GROUP",
+  "GROUPS",
+  "HAVING",
+  "IF",
+  "IGNORE",
+  "IMMEDIATE",
+  "IN",
+  "INDEX",
+  "INDEXED",
+  "INITIALLY",
+  "INNER",
+  "INSERT",
+  "INSTEAD",
+  "INTERSECT",
+  "INTO",
+  "IS",
+  "ISNULL",
+  "JOIN",
+  "KEY",
+  "LAST",
+  "LEFT",
+  "LIKE",
+  "LIMIT",
+  "MATCH",
+  "MATERIALIZED",
+  "NATURAL",
+  "NO",
+  "NOT",
+  "NOTHING",
+  "NOTNULL",
+  "NULL",
+  "NULLS",
+  "OF",
+  "OFFSET",
+  "ON",
+  "OR",
+  "ORDER",
+  "OTHERS",
+  "OUTER",
+  "OVER",
+  "PARTITION",
+  "PLAN",
+  "PRAGMA",
+  "PRECEDING",
+  "PRIMARY",
+  "QUERY",
+  "RAISE",
+  "RANGE",
+  "RECURSIVE",
+  "REFERENCES",
+  "REGEXP",
+  "REINDEX",
+  "RELEASE",
+  "RENAME",
+  "REPLACE",
+  "RESTRICT",
+  "RETURNING",
+  "RIGHT",
+  "ROLLBACK",
+  "ROW",
+  "ROWS",
+  "SAVEPOINT",
+  "SELECT",
+  "SET",
+  "TABLE",
+  "TEMP",
+  "TEMPORARY",
+  "THEN",
+  "TIES",
+  "TO",
+  "TRANSACTION",
+  "TRIGGER",
+  "UNBOUNDED",
+  "UNION",
+  "UNIQUE",
+  "UPDATE",
+  "USING",
+  "VACUUM",
+  "VALUES",
+  "VIEW",
+  "VIRTUAL",
+  "WHEN",
+  "WHERE",
+  "WINDOW",
+  "WITH",
+  "WITHOUT",
+]
+
+-- | Where a bare name stands.  `sqlite3` refuses a different set of keywords at
+--   each (measured on 3.46.1 over all 147, one probe per position):
+--
+--   * `PosColumnDef` — the name of a column in `CREATE TABLE`;
+--   * `PosTableDef` — the name of the table in `CREATE TABLE`;
+--   * `PosTerm` — an expression term (`SELECT`, `WHERE`, `ON`, `ORDER BY`,
+--     `GROUP BY`), where `NULL` is a literal instead;
+--   * `PosQualifier` — the `t` of `t.c`;
+--   * `PosName` — every other name: the column after a `.`, a table, the
+--     `INSERT` column list, the `SET` target, an alias after `AS`;
+--   * `PosSelectAlias` — a bare alias after a result column (`SELECT x y`);
+--   * `PosTableAlias` — a bare alias after a table (`FROM t u`).
+public export data NamePosition =
+  | PosColumnDef
+  | PosTableDef
+  | PosTerm
+  | PosQualifier
+  | PosName
+  | PosSelectAlias
+  | PosTableAlias
+
+-- The words refused at the column-definition position; every other position
+-- refuses these too, give or take the entries `refusedWords` lists.
+baseRefused : List String
+baseRefused = [
+  "ADD",
+  "ALL",
+  "ALTER",
+  "AND",
+  "AS",
+  "AUTOINCREMENT",
+  "BETWEEN",
+  "CASE",
+  "CHECK",
+  "COLLATE",
+  "COMMIT",
+  "CREATE",
+  "DEFAULT",
+  "DEFERRABLE",
+  "DELETE",
+  "DISTINCT",
+  "DROP",
+  "ELSE",
+  "ESCAPE",
+  "EXCEPT",
+  "EXISTS",
+  "FOREIGN",
+  "FROM",
+  "GROUP",
+  "HAVING",
+  "IN",
+  "INDEX",
+  "INSERT",
+  "INTERSECT",
+  "INTO",
+  "IS",
+  "ISNULL",
+  "JOIN",
+  "LIMIT",
+  "NOT",
+  "NOTHING",
+  "NOTNULL",
+  "NULL",
+  "ON",
+  "OR",
+  "ORDER",
+  "PRIMARY",
+  "REFERENCES",
+  "RETURNING",
+  "SELECT",
+  "SET",
+  "TABLE",
+  "THEN",
+  "TO",
+  "TRANSACTION",
+  "UNION",
+  "UNIQUE",
+  "UPDATE",
+  "USING",
+  "VALUES",
+  "WHEN",
+  "WHERE",
+]
+
+-- `NULL` is a literal where a term is read.
+termRefused : List String
+termRefused = ["CAST", "CONSTRAINT", "RAISE"] ++ filter (/= "NULL") baseRefused
+
+-- A bare `CURRENT_DATE` is a clock value in a term and no name before a `.`.
+qualifierRefused : List String
+qualifierRefused =
+  [
+      "CAST",
+      "CONSTRAINT",
+      "CURRENT_DATE",
+      "CURRENT_TIME",
+      "CURRENT_TIMESTAMP",
+      "RAISE",
+    ]
+    ++ baseRefused
+
+-- `x ISNULL` and `x NOTNULL` are the postfix tests, which the expression parser
+-- takes before an alias is read, so neither word is refused here.
+selectAliasRefused : List String
+selectAliasRefused =
+  [
+      "CONSTRAINT",
+      "CROSS",
+      "FULL",
+      "GLOB",
+      "INDEXED",
+      "INNER",
+      "LEFT",
+      "LIKE",
+      "MATCH",
+      "NATURAL",
+      "OUTER",
+      "REGEXP",
+      "RIGHT",
+    ]
+    ++ filter (w => w /= "ISNULL" && w /= "NOTNULL") baseRefused
+
+tableAliasRefused : List String
+tableAliasRefused =
+  [
+      "CONSTRAINT",
+      "CROSS",
+      "FULL",
+      "INDEXED",
+      "INNER",
+      "LEFT",
+      "NATURAL",
+      "OUTER",
+      "RIGHT",
+    ]
+    ++ baseRefused
+
+refusedWords : NamePosition -> List String
+refusedWords PosColumnDef = baseRefused
+refusedWords PosTableDef = "CONSTRAINT" :: "IF" :: baseRefused
+refusedWords PosTerm = termRefused
+refusedWords PosQualifier = qualifierRefused
+refusedWords PosName = "CONSTRAINT" :: baseRefused
+refusedWords PosSelectAlias = selectAliasRefused
+refusedWords PosTableAlias = tableAliasRefused
+
+-- | Whether `sqlite3` reads the bare word `w` as a keyword, not a name, at `pos`
+--   (case-insensitive).  A quoted name is never refused, so this is asked of a
+--   bare word only.
+--
+-- > refusedBare PosColumnDef "select"
+-- True
+-- > refusedBare PosColumnDef "end"
+-- False
+-- > refusedBare PosTerm "NULL"
+-- False
+-- > refusedBare PosTerm "raise"
+-- True
+-- > refusedBare PosQualifier "current_date"
+-- True
+-- > refusedBare PosName "Constraint"
+-- True
+-- > refusedBare PosSelectAlias "left"
+-- True
+-- > refusedBare PosTableAlias "like"
+-- False
+-- > refusedBare PosTableDef "if"
+-- True
+export
+refusedBare : NamePosition -> String -> Bool
+refusedBare pos w = elem (toUpper w) (refusedWords pos)
+
+-- ---------------------------------------------------------------------------
+-- Reading a name
+-- ---------------------------------------------------------------------------
+
+-- A name as written, before the position says whether it stands: a string is a
+-- name only where `stringIsName` holds, and a bare word only when the position
+-- does not refuse it.
+data RawName = RawBare String | RawQuoted String | RawString String
+
+rawName : Parser RawName
+rawName = choice [
+  deferMap RawQuoted quotedName,
+  deferMap RawString stringName,
+  deferMap RawBare word,
+]
+
+-- In a term a string is a text value, so it is no name there.
+stringIsName : NamePosition -> Bool
+stringIsName PosTerm = False
+stringIsName _ = True
+
+nameAtPos : NamePosition -> RawName -> Parser String
+nameAtPos _ (RawQuoted s) = deferPure s
+nameAtPos pos (RawString s) =
+  if stringIsName pos then
+    deferPure s
+  else
+    failWith "a string is not a name here"
+nameAtPos pos (RawBare w) =
+  if refusedBare pos w then
+    failWith "'\{w}' is a keyword and cannot be a name here"
+  else
+    deferPure w
+
+-- | One name at `pos` (a bare word the position allows, or a quoted name or
+--   string where the position takes one), then trailing space, `msg` as the
+--   failure when no name stands there.
+--
+-- > runParser (nameAtLabelled "expected a name" PosName) "\"a b\"  x"
+-- Ok "a b"
+-- > runParser (nameAtLabelled "expected a name" PosTerm) "'x'"
+-- Err "expected a name at 0"
+-- > runParser (nameAtLabelled "expected a name" PosTerm) "end"
+-- Ok "end"
+-- > runParser (nameAtLabelled "expected a name" PosTerm) "from"
+-- Err "expected a name at 0"
+export
+nameAtLabelled : String -> NamePosition -> Parser String
+nameAtLabelled msg pos =
+  label
+    msg
+    (attempt
+      (lexeme (defer
+        r <- rawName
+        nameAtPos pos r)))
+
+-- | `nameAtLabelled` with the standing message `expected a column name`.
+export
+nameAt : NamePosition -> Parser String
+nameAt = nameAtLabelled "expected a column name"
+
+-- | A name with an optional qualifier: `c` or `q.c`, no space around the `.`.
+--   The three positions are those of the bare name, of the qualifier and of the
+--   name after the `.`.  A quoted name is ONE name whatever it holds, so `"a.b"`
+--   is the column `a.b`, never `a` and `b`.
+--
+-- > runParser (qualifiedName PosTerm PosQualifier PosName) "\"t\".\"a.b\" x"
+-- Ok (Some "t", "a.b")
+-- > runParser (qualifiedName PosTerm PosQualifier PosName) "\"t.c\""
+-- Ok (None, "t.c")
+-- > runParser (qualifiedName PosTerm PosQualifier PosName) "'t'.c"
+-- Ok (Some "t", "c")
+-- > runParser (qualifiedName PosTerm PosQualifier PosName) "t.from"
+-- Err "expected a column name at 0"
+export
+qualifiedName : NamePosition ->
+  NamePosition ->
+  NamePosition ->
+  Parser (Option String, String)
+qualifiedName bare qual after =
+  label
+    "expected a column name"
+    (attempt
+      (lexeme (defer
+        r <- rawName
+        dot <- optional (char '.')
+        qualifiedRest bare qual after r dot)))
+
+qualifiedRest : NamePosition ->
+  NamePosition ->
+  NamePosition ->
+  RawName ->
+  Option Char ->
+  Parser (Option String, String)
+qualifiedRest bare _ _ r None = deferMap (c => (None, c)) (nameAtPos bare r)
+qualifiedRest _ qual after r (Some _) = defer
+  q <- nameAtPos qual r
+  r2 <- rawName
+  c <- nameAtPos after r2
+  deferPure (Some q, c)
+
+-- | A string read as the qualifier of a name (`'t'.c`), which has to be tried
+--   before the string LITERAL `'t'`.
+--
+-- > runParser stringQualified "'t'.\"c\""
+-- Ok (Some "t", "c")
+export
+stringQualified : Parser (Option String, String)
+stringQualified =
+  label
+    "expected a column name"
+    (attempt
+      (lexeme (defer
+        q <- stringName
+        _ <- char '.'
+        r <- rawName
+        c <- nameAtPos PosName r
+        deferPure (Some q, c))))
 
 -- ---------------------------------------------------------------------------
 -- Keywords
 -- ---------------------------------------------------------------------------
 
--- | The reserved words.  These may not be used as BARE column names, so that a
---   keyword is never swallowed by the identifier parser.  The list intentionally
---   covers the statement keywords stage 2 needs (`SELECT`/`FROM`/…) as well as
---   the expression keywords stage 1 uses (`AND`/`OR`/`NOT`/`IS`/`NULL`).
---
---   `TRUE`/`FALSE` are reserved even though `literal` now parses them directly
---   (as `LInt 1`/`LInt 0`) — reserving them still matters so that a column
---   literally named `true` is a clean "reserved word" error rather than a
---   silent ambiguity between "the literal" and "a column of that name".
---
---   `LIKE`/`IN`/`BETWEEN`/`CASE`/`WHEN`/`THEN`/`ELSE`/`END` are reserved for
---   the same reason `AND`/`OR`/`NOT`/`IS` are: each is consumed as a KEYWORD
---   by the expression grammar (`cmpSuffixHead`, `caseExpr`), so a bare column
---   of that name would otherwise be ambiguous.  Scalar function names
---   (`LENGTH`/`UPPER`/…/`COALESCE`/`IFNULL`) are deliberately NOT reserved —
---   same rationale as `COUNT`/`SUM`/…: a bare `length` with no `(` after it is
---   still an ordinary column, exactly as in SQLite.
-export
-reservedWords : List String
-reservedWords = [
-  "AND",
-  "OR",
-  "NOT",
-  "IS",
-  "NULL",
-  "TRUE",
-  "FALSE",
-  "LIKE",
-  "IN",
-  "BETWEEN",
-  "CASE",
-  "WHEN",
-  "THEN",
-  "ELSE",
-  "END",
-  "SELECT",
-  "DISTINCT",
-  "FROM",
-  "WHERE",
-  "GROUP",
-  "HAVING",
-  "ORDER",
-  "BY",
-  "ASC",
-  "DESC",
-  "LIMIT",
-  "OFFSET",
-  "JOIN",
-  "INNER",
-  "LEFT",
-  "OUTER",
-  "ON",
-  "AS",
-]
-
--- | Is `w` a reserved word?  Case-insensitive.
---
--- > isReserved "and"
--- True
--- > isReserved "notes"
--- False
-export
-isReserved : String -> Bool
-isReserved w = elem (toUpper w) reservedWords
-
 -- | Match the given keyword (which MUST be written uppercase) case-insensitively
 --   at WORD granularity, then trailing space.
 --
 --   Word granularity is what keeps `NOTES` a column rather than `NOT` + `ES`:
---   this parses a whole identifier-shaped word and only then compares, so a
---   keyword can never match a proper prefix of a longer word.  `attempt` rewinds
---   the reported failure position to the keyword's start on a mismatch.
+--   this parses a whole word and only then compares, so a keyword can never
+--   match a proper prefix of a longer word.  `attempt` rewinds the reported
+--   failure position to the keyword's start on a mismatch.
 --
 -- > runParser (keyword "NOT") "not "
 -- Ok ()
@@ -175,53 +699,6 @@ keyword kw =
 keywordCheck : String -> String -> Parser Unit
 keywordCheck kw w =
   deferUnless (toUpper w == kw) (failWith "expected keyword '\{kw}'")
-
--- ---------------------------------------------------------------------------
--- Identifiers
--- ---------------------------------------------------------------------------
-
--- | A (possibly qualified) SQL identifier: `age` or `users.age`.  Rejects
---   reserved words, so `sqlExpr` stops cleanly at `AND`/`FROM`/… instead of
---   eating them as a column.  No whitespace is allowed around the `.`.
---
--- > runParser sqlIdent "users.age"
--- Ok "users.age"
--- > runParser sqlIdent "NOTES"
--- Ok "NOTES"
--- > runParser sqlIdent "and"
--- Err "expected a column name at 0"
-export
-sqlIdent : Parser String
-sqlIdent =
-  label
-    "expected a column name"
-    (attempt
-      (lexeme (defer
-        w <- qualWord
-        identCheck w)))
-
--- `word` optionally followed by `.word`, rejoined with the dot.
-qualWord : Parser String
-qualWord = defer
-  a <- word
-  rest <- optional dotWord
-  deferPure (joinQual a rest)
-
-dotWord : Parser String
-dotWord = defer
-  _ <- char '.'
-  word
-
-joinQual : String -> Option String -> String
-joinQual a None = a
-joinQual a (Some b) = "\{a}.\{b}"
-
-identCheck : String -> Parser String
-identCheck w =
-  if isReserved w then
-    failWith "'\{w}' is a reserved word and cannot be a column name"
-  else
-    deferPure w
 
 -- ---------------------------------------------------------------------------
 -- Committed combinators (shared by the expression and statement grammars)

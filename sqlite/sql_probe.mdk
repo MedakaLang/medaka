@@ -153,6 +153,17 @@ corpus = [
   "SELECT name FROM users WHERE city = 'pdx' AND id IN (SELECT uid FROM orders)",
   "SELECT name FROM users WHERE id IN (SELECT DISTINCT uid FROM orders WHERE amount > 100)",
   "SELECT name FROM users WHERE id IN (SELECT uid FROM orders WHERE amount > 200 UNION SELECT id FROM users WHERE city = 'nyc')",
+  -- quoted, bracketed, backtick and string names; one name whatever it holds;
+  -- a keyword `sqlite3` takes as a name (`end`, `desc`, a table alias `OFFSET`)
+  "SELECT \"name\" FROM users",
+  "SELECT [name], `age` FROM users",
+  "SELECT u.name FROM users AS \"u\" WHERE \"u\".age > 1",
+  "SELECT 'u'.name FROM users 'u'",
+  "SELECT \"a b\", \"a.b\", \"\", \"d\"\"q\" FROM \"my t\"",
+  "SELECT t.\"a.b\", \"t.c\" FROM t",
+  "SELECT end, desc FROM t ORDER BY desc",
+  "SELECT * FROM users OFFSET",
+  "SELECT name AS \"select\", age 'x y' FROM users",
 ]
 
 -- The probe's own PASS/FAIL report line, not a `Result` the caller unwraps --
@@ -216,7 +227,6 @@ rejects = [
   "SELECT name FROM users WHERE age > 25 COLLATE NOCASE",
   "SELECT json_col -> 'x' FROM t",
   "SELECT foo(name) FROM users",
-  "SELECT \"name\" FROM users",
   "SELECT CASE END FROM users",
   "SELECT age IN () FROM users",
   -- unsupported joins (NATURAL and USING remain unsupported; INNER/LEFT/RIGHT/
@@ -241,7 +251,6 @@ rejects = [
   "SELECT * FROM users GROUP BY",
   "SELECT * FROM users LIMIT",
   "SELECT * FROM users LIMIT 'x'",
-  "SELECT * FROM users OFFSET",
   "SELECT *, name FROM users",
   "SELECT * FROM main.users",
   "SELECT count(name FROM users",
