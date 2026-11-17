@@ -1,12 +1,14 @@
 -- | sqlite.lib.sqlite — the read-path entry points.
 --
 -- `fromBytes` is the PURE core: it takes a whole-file byte image and produces a
--- `Db` (the parsed header + the raw bytes).  `openDb` is the thin native
--- wrapper that slurps the file via `readFileBytes` and calls `fromBytes`.
+-- `Db` (the parsed header, the raw bytes and the catalog of the schema).
+-- `openDb` is the thin native wrapper that slurps the file via `readFileBytes`
+-- and calls `fromBytes`.
 --
 -- Schema discovery: page 1 holds the `sqlite_master` table B-tree.  Its rows
--- have columns (type, name, tbl_name, rootpage, sql).  We scan them to find a
--- user table's rootpage, then full-table-scan that page's rows.
+-- have columns (type, name, tbl_name, rootpage, sql).  `fromBytes` decodes them
+-- once into a `lib.catalog.Catalog`; every table, column, rowid-alias and index
+-- question afterwards is answered from that catalog, never from `CREATE` text.
 --
 -- Multi-page B-trees (interior root page 0x05 pointing to leaf children 0x0D)
 -- are supported via `scanTablePage` in btree.mdk.  So are OVERFLOW PAGES: a
@@ -35,27 +37,33 @@ import lib.btree.{
   scanIndexPage,
 }
 import lib.recordfmt.{Cell(..), cellTextBytes, cellToString}
+import lib.catalog.{
+  Catalog, SchemaEntry(..), Table, catalogOf, entries, tableNamed
+}
+import lib.catalog as C
 import list.{reverse}
 
--- | An open database: the parsed header plus the whole-file bytes.
-public export data Db = Db DbHeader Bytes
+-- | An open database: the parsed header, the whole-file bytes, the catalog of
+--   its `sqlite_master` and the stored names that are not UTF-8.  Abstract:
+--   only `fromBytes` builds one, so a `Db`'s catalog is always the catalog of
+--   its own bytes.
+export data Db = Db DbHeader Bytes Catalog (List (Array Int))
 
 export
 dbHeader : Db -> DbHeader
-dbHeader (Db h _) = h
+dbHeader (Db h _ _ _) = h
 
 export
 dbBytes : Db -> Bytes
-dbBytes (Db _ b) = b
+dbBytes (Db _ b _ _) = b
 
--- | A schema-table entry (one row of sqlite_master).
-public export data SchemaEntry = SchemaEntry {
-  etype : String,  -- "table", "index", ...
-  ename : String,  -- object name
-  tblName : String,  -- the table it belongs to
-  rootPage : Int,  -- 1-indexed B-tree root page
-  sql : String,  -- the original CREATE statement
-}
+-- | The schema of the database, read once when the `Db` was made.
+export
+dbCatalog : Db -> Catalog
+dbCatalog (Db _ _ c _) = c
+
+dbNotUtf8 : Db -> List (Array Int)
+dbNotUtf8 (Db _ _ _ n) = n
 
 export
 schemaName : SchemaEntry -> String
@@ -79,6 +87,8 @@ schemaSql e = e.sql
 -- test/demo builder hands it; the packed `Bytes` conversion happens once
 -- here, not once per page or per cell downstream. An element outside 0..255
 -- panics rather than being masked into a different, well-formed database.
+-- A `sqlite_master` page that does not decode fails here, as
+-- `Err "sqlite_master: ..."`.
 export
 fromBytes : Array Int -> Result String Db
 fromBytes rawBytes =
@@ -91,8 +101,10 @@ fromBytes rawBytes =
     Ok h =>
       if headerReadVersion h == 2 then
         Err "WAL-mode databases are not supported (read version 2)"
-      else
-        Ok (Db h bytes)
+      else do
+        rows <- schemaRows h bytes
+        es <- traverse schemaOfRow rows
+        Ok (Db h bytes (catalogOf es) (flatMap notUtf8Entry rows))
 
 -- | Open a database file: read its bytes, then parse.  Carries <FileRead>.
 export
@@ -120,22 +132,22 @@ export
 usableOf : Db -> Int
 usableOf db = headerPageSize (dbHeader db) - headerReserved (dbHeader db)
 
--- | Read the full schema (all rows of sqlite_master on page 1).
+-- | The schema entries (all rows of sqlite_master on page 1), as `fromBytes`
+--   read them.
 export
 readSchema : Db -> Result String (List SchemaEntry)
-readSchema db = flatMap (rows => traverse schemaOfRow rows) (schemaRows db)
+readSchema db = Ok (entries (dbCatalog db))
 
--- The rows of sqlite_master (page 1).
-schemaRows : Db -> Result String (List Row)
-schemaRows db =
-  let bytes = dbBytes db
-  let ps = headerPageSize (dbHeader db)
+-- The rows of sqlite_master: page 1 is decoded as one leaf, its B-tree header
+-- after the 100-byte file header.
+schemaRows : DbHeader -> Bytes -> Result String (List Row)
+schemaRows h bytes =
   match (decodeLeafPage
     bytes
-    ps
-    (usableOf db)
-    (pageBaseOf db 1)
-    (hdrOffsetOf db 1))
+    (headerPageSize h)
+    (headerPageSize h - headerReserved h)
+    0
+    100)
     Err e => Err "sqlite_master: \{e}"
     Ok rows => Ok rows
 
@@ -145,7 +157,7 @@ schemaRows db =
 --   from its `SchemaEntry` without being renamed.
 export
 schemaNotUtf8 : Db -> Result String (List (Array Int))
-schemaNotUtf8 db = map (rows => flatMap notUtf8Entry rows) (schemaRows db)
+schemaNotUtf8 db = Ok (dbNotUtf8 db)
 
 notUtf8Entry : Row -> List (Array Int)
 notUtf8Entry row = match rowCells row
@@ -181,25 +193,21 @@ cellInt : Cell -> Int
 cellInt (CInt n) = n
 cellInt _ = 0
 
--- | Find a user table by name in the schema.  Table names fold ASCII case
---   like real SQLite identifiers — the same `lowerChars` fold `columnIndex`
---   below already uses for column names, so `SELECT name FROM USERS` and
---   `SELECT name FROM users` resolve to the same table.  Only the lookup
---   comparison folds; the entry's `ename` keeps its stored/original case,
---   and the not-found error still echoes the name as the caller wrote it.
+-- | Find a user table by name in the catalog.  Table names fold ASCII case
+--   like real SQLite identifiers, so `SELECT name FROM USERS` and
+--   `SELECT name FROM users` resolve to the same table.  The table keeps its
+--   stored name, and the not-found error echoes the name as the caller wrote
+--   it.  A table whose `CREATE` text the catalog could not read answers `Err`
+--   naming the table and the reason.
 export
-findTable : Db -> String -> Result String SchemaEntry
-findTable db name = flatMap (findTableGo name) (readSchema db)
+findTable : Db -> String -> Result String Table
+findTable db name = tableNamed (dbCatalog db) name
 
-findTableGo : String -> List SchemaEntry -> Result String SchemaEntry
-findTableGo name [] = Err "table not found: \{name}"
-findTableGo name (e :: rest) =
-  if e.etype == "table"
-    && lowerChars (stringToChars e.ename)
-      == lowerChars (stringToChars name) then
-    Ok e
-  else
-    findTableGo name rest
+tableRoot : Table -> Int
+tableRoot t = t.rootPage
+
+tableAlias : Table -> Option Int
+tableAlias t = t.rowidAlias
 
 -- | Scan all rows of a table B-tree, handling both single-leaf and multi-page
 --   (interior + leaf) B-trees recursively.
@@ -210,10 +218,10 @@ findTableGo name (e :: rest) =
 export
 scanTableRows : Db -> String -> Result String (List Row)
 scanTableRows db name = do
-  entry <- findTable db name
+  table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = entry.rootPage
+  let n = tableRoot table
   let hdrOff = hdrOffsetOf db n
   scanTablePage bytes ps (usableOf db) n hdrOff
 
@@ -224,10 +232,10 @@ scanTableRows db name = do
 export
 seekTableRow : Db -> String -> Int -> Result String (Option Row)
 seekTableRow db name target = do
-  entry <- findTable db name
+  table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = entry.rootPage
+  let n = tableRoot table
   let hdrOff = hdrOffsetOf db n
   seekTablePage bytes ps (usableOf db) n hdrOff target
 
@@ -236,7 +244,7 @@ seekTableRow db name target = do
 --   so there is no user-facing case-fold to honour here.
 export
 findIndex : Db -> String -> Result String SchemaEntry
-findIndex db name = flatMap (findIndexGo name) (readSchema db)
+findIndex db name = findIndexGo name (entries (dbCatalog db))
 
 findIndexGo : String -> List SchemaEntry -> Result String SchemaEntry
 findIndexGo name [] = Err "index not found: \{name}"
@@ -253,23 +261,24 @@ scanIndexRows db name = do
   entry <- findIndex db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = entry.rootPage
+  let n = schemaRootPage entry
   let hdrOff = hdrOffsetOf db n
   scanIndexPage bytes ps (usableOf db) n hdrOff
 
--- | Like `scanTableRows` but also returns the INTEGER PRIMARY KEY column index
---   (if any) parsed from the schema's CREATE TABLE SQL.  Both the dump path and
---   the typed query path should use this so the IPK substitution is shared.
+-- | Like `scanTableRows` but also returns the rowid-alias column index (if
+--   any) the catalog read from the table's CREATE TABLE text.  Both the dump
+--   path and the typed query path should use this so the IPK substitution is
+--   shared.
 export
 scanTableRowsIpk : Db -> String -> Result String (Option Int, List Row)
 scanTableRowsIpk db name = do
-  entry <- findTable db name
+  table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = entry.rootPage
+  let n = tableRoot table
   let hdrOff = hdrOffsetOf db n
   rows <- scanTablePage bytes ps (usableOf db) n hdrOff
-  Ok (pkColumnIndex (schemaSql entry), rows)
+  Ok (tableAlias table, rows)
 
 -- ---------------------------------------------------------------------------
 -- INTEGER PRIMARY KEY detection and rowid substitution (shared by dump + typed)
@@ -431,92 +440,7 @@ lowerCode c = if c >= 65 && c <= 90 then c + 32 else c
 -- | All column names of a table, in declaration order.
 export
 columnNames : Db -> String -> Result String (List String)
-columnNames db name =
-  map (entry => colNamesOf (schemaSql entry)) (findTable db name)
-
-colNamesOf : String -> List String
-colNamesOf sql =
-  cnGather
-    (stringToChars sql)
-    0
-    (arrayLength (stringToChars sql))
-    (-1)
-    0
-    False
-    True
-    []
-
-cnGather : Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Int ->
-  Bool ->
-  Bool ->
-  List String ->
-  List String
-cnGather arr i n col depth started atColStart acc
-  | i >= n = reverse acc
-  | otherwise = cnStep arr i n col depth started atColStart acc arr[i]
-
-cnStep : Array Char ->
-  Int ->
-  Int ->
-  Int ->
-  Int ->
-  Bool ->
-  Bool ->
-  List String ->
-  Char ->
-  List String
-cnStep arr i n col depth started atColStart acc c
-  | charCode c == 40 && started =
-    cnGather arr (i + 1) n col (depth + 1) started False acc
-  | charCode c == 40 = cnGather arr (i + 1) n 0 (depth + 1) True True acc
-  | charCode c == 41 = cnGather arr (i + 1) n col (depth - 1) started False acc
-  | charCode c == 44 && depth == 1 =
-    cnGather arr (i + 1) n (col + 1) depth started True acc
-  | atColStart && depth == 1 && isSpaceChar c =
-    cnGather arr (i + 1) n col depth started True acc
-  | atColStart && depth == 1 =
-    cnGather
-      arr
-      (i + identLen arr i)
-      n
-      col
-      depth
-      started
-      False
-      (readIdent arr i :: acc)
-  | otherwise = cnGather arr (i + 1) n col depth started False acc
-
-identLen : Array Char -> Int -> Int
-identLen arr i = identLenGo arr i 0
-identLenGo : Array Char -> Int -> Int -> Int
-identLenGo arr i j0 = go j0
-  where
-    go j =
-      if i + j >= arrayLength arr then
-        j
-      else
-        let c = charCode arr[i + j]
-        if c >= 48 && c <= 57
-          || c >= 65 && c <= 90
-          || c >= 97 && c <= 122
-          || c == 95 then
-          go (j + 1)
-        else if j == 0 then
-          1
-        else
-          j
-
-readIdent : Array Char -> Int -> String
-readIdent arr i =
-  stringFromChars (arrayFromList (readIdentTake arr i 0 (identLen arr i) []))
-readIdentTake : Array Char -> Int -> Int -> Int -> List Char -> List Char
-readIdentTake arr i j0 len acc0 = go j0 acc0
-  where
-    go j acc = if j >= len then reverse acc else go (j + 1) (arr[i + j] :: acc)
+columnNames db name = map C.columnNames (findTable db name)
 
 -- | Given the IPK column index (if any), a row's rowid, and its raw cells,
 --   return the cells with the IPK column replaced by the rowid.

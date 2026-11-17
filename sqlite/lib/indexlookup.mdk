@@ -25,24 +25,14 @@
 --     explicitly, rather than left to the comparison — which resolves the
 --     other way.
 --
--- v1 secondary indexes are single-column (`lib.schemadef.parseCreateIndex`
--- refuses any other form), so an index entry carries exactly one key cell.
+-- v1 secondary indexes are single-column (`lib.catalog.indexServing` only
+-- answers one), so an index entry carries exactly one key cell.
 
 import lib.btree.{Row}
 import lib.dbwriter.{compareCellsSqlite}
 import lib.recordfmt.{Cell(..)}
-import lib.schemadef.{parseCreateIndex, ixTable, ixColumn}
-import lib.sqlite.{
-  Db,
-  SchemaEntry,
-  lowerChars,
-  readSchema,
-  scanIndexRows,
-  schemaName,
-  schemaSql,
-  schemaType,
-  seekTableRow,
-}
+import lib.catalog.{Index, indexServing}
+import lib.sqlite.{Db, dbCatalog, scanIndexRows, seekTableRow}
 import list.{reverse}
 
 -- | The rows of `table` whose `column` equals `target`, found through the
@@ -54,11 +44,11 @@ import list.{reverse}
 export
 seekByIndex : Db -> String -> String -> Cell -> Result String (List Row)
 seekByIndex db table column target = do
-  entry <- findServingIndex db table column
+  ix <- servingIndex db table column
   if isNullTarget target then
     Ok []
   else do
-    indexed <- scanIndexRows db (schemaName entry)
+    indexed <- scanIndexRows db (indexName ix)
     rowids <- matchingRowids target indexed []
     fetchRows db table rowids []
 
@@ -67,33 +57,17 @@ isNullTarget : Cell -> Bool
 isNullTarget CNull = True
 isNullTarget _ = False
 
--- | The `sqlite_master` entry of the index covering `table`.`column`, if any.
---   Both names fold ASCII case, as `lib.sqlite.findTable` folds a table name.
-export
-findServingIndex : Db -> String -> String -> Result String SchemaEntry
-findServingIndex db table column =
-  flatMap (servingGo table column) (readSchema db)
+-- The index covering `table`.`column`, if any.  Both names fold ASCII case, as
+-- `lib.sqlite.findTable` folds a table name.  An index the catalog could not
+-- read (a form v1 does not model, e.g. multi-column or partial) does not serve:
+-- better a scan than a seek down an index we misunderstand.
+servingIndex : Db -> String -> String -> Result String Index
+servingIndex db table column = match indexServing (dbCatalog db) table column
+  Some ix => Ok ix
+  None => Err "no index on \{table}.\{column}"
 
-servingGo : String -> String -> List SchemaEntry -> Result String SchemaEntry
-servingGo table column xs0 = go xs0
-  where
-    go [] = Err "no index on \{table}.\{column}"
-    go (e :: rest) = if servesColumn table column e then Ok e else go rest
-
--- A schema entry serves the column if it is an index whose stored CREATE INDEX
--- text names that table and that column.  An index whose `sql` this library
--- cannot parse (a form v1 does not model, e.g. multi-column or partial) is not
--- a candidate — better a scan than a seek down an index we misunderstand.
-servesColumn : String -> String -> SchemaEntry -> Bool
-servesColumn table column e =
-  if schemaType e /= "index" then
-    False
-  else match parseCreateIndex (schemaSql e)
-    Err _ => False
-    Ok ix => identEq (ixTable ix) table && identEq (ixColumn ix) column
-
-identEq : String -> String -> Bool
-identEq a b = lowerChars (stringToChars a) == lowerChars (stringToChars b)
+indexName : Index -> String
+indexName ix = ix.name
 
 -- Keep the rowid of every index entry whose key equals the target, in index
 -- order.  The WHOLE entry list is filtered, so duplicate keys all survive.

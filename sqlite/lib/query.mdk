@@ -24,7 +24,7 @@ import list.{reverse}
 --   * returns `Ok rows` (typed) or the first decode/scan error.
 --
 -- INTEGER PRIMARY KEY columns are stored as NULL in the B-tree record;
--- we substitute the rowid at that position (identified from the schema SQL)
+-- we substitute the rowid at that position (the rowid alias the catalog read from the schema)
 -- so `tInt` sees the real key value rather than NULL.
 export
 scanTable : Db -> String -> (r -> Bool) -> RowType r -> Result String (List r)

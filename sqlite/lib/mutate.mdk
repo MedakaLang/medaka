@@ -76,11 +76,11 @@ import lib.sqlite.{
   schemaSql,
   schemaName,
   schemaType,
-  SchemaEntry,
   pkColumnIndex,
   rowCellsWithIpk,
   columnIndex,
 }
+import lib.catalog.{SchemaEntry}
 import lib.btree.{rowRowid}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell(..)}
