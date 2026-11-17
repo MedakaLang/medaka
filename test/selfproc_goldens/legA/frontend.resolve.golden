@@ -207,9 +207,9 @@ importedTypeOrigins : Map String (List (String, String)) -> UsePath -> List (Str
 importedTypeOriginsFrom : UsePath -> List (String, String) -> List (String, String)
 importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
 indexOwners : List (String, String) -> Map String (List String) -> Map String (List String)
-insertBinders : List (String, BinderId) -> Map String NameRef -> Map String NameRef
-insertParams : List Pat -> Map String NameRef -> Map String NameRef
-insertPat : Pat -> Map String NameRef -> Map String NameRef
+insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
+insertParams : List Pat -> StampEnv -> StampEnv
+insertPat : Pat -> StampEnv -> StampEnv
 interfaceNamesOf : List Decl -> List String
 internalExterns : List String
 internalGuardFor : Bool -> List String
@@ -249,6 +249,7 @@ mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
 matchesExport : String -> (String, List String) -> List String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 methodValueCollisions : List Decl -> List ResError
+mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
 mkScope : List String -> Scope
 moduleAliasNames : List Decl -> List String
 moduleTrusted : Bool -> List String -> String -> Bool
@@ -256,7 +257,6 @@ modulesExportingName : Env -> String -> List String
 namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 newlyDuplicated : Option Loc -> Map String Unit -> List String -> List ResError
 noteOriginTrace : String -> List Decl -> Unit
-numberFrom : Int -> List String -> List (String, Int)
 oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
 oneImportEffects : Map String ModuleExports -> UsePath -> List String
 oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)
@@ -342,35 +342,36 @@ sigEntryOf : Decl -> List (String, Option Loc)
 singleFileImportErrors : List Decl -> List ResError
 siteOrBody : Loc -> Expr -> Option Loc
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
-stampArm : Map String NameRef -> Arm -> Arm
+stampArm : StampEnv -> Arm -> Arm
 stampBinders : Map String TyConOrigin -> List (String, KindAnn) -> List (String, KindAnn)
-stampClause : Map String NameRef -> FunClause -> FunClause
+stampClause : StampEnv -> FunClause -> FunClause
 stampClauseWith : Map String NameRef -> (List Pat, Expr) -> (List Pat, Expr)
-stampDecl : Map String NameRef -> Decl -> Decl
+stampDecl : StampEnv -> Decl -> Decl
 stampDeclKinds : Map String TyConOrigin -> Decl -> Decl
 stampDeclOrigin : String -> Decl -> Decl
 stampDeclOrigins : String -> List Decl -> List Decl
 stampDeclTyOrigins : List String -> Map String TyConOrigin -> Decl -> Decl
 stampDeclWith : Map String NameRef -> Decl -> Decl
 stampEffAtoms : Map String TyConOrigin -> List EffAtomTy -> (List EffAtomTy, Bool)
-stampExpr : Map String NameRef -> Expr -> Expr
-stampFieldAssign : Map String NameRef -> FieldAssign -> FieldAssign
+stampExpr : StampEnv -> Expr -> Expr
+stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign
 stampGraphTyOrigins : List SiblingPair -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
-stampGuardArm : Map String NameRef -> GuardArm -> GuardArm
-stampGuards : Map String NameRef -> List Guard -> (List Guard, Map String NameRef)
+stampGuardArm : StampEnv -> GuardArm -> GuardArm
+stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
 stampHeadWith : Ty -> TyConOrigin -> (Ty, Bool)
-stampIfaceMethod : Map String NameRef -> IfaceMethod -> IfaceMethod
-stampImplMethod : Map String NameRef -> ImplMethod -> ImplMethod
-stampInterp : Map String NameRef -> InterpPart -> InterpPart
+stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
+stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
+stampInterp : StampEnv -> InterpPart -> InterpPart
 stampKind : Map String TyConOrigin -> KindAnn -> KindAnn
 stampKindOpt : Map String TyConOrigin -> Option KindAnn -> Option KindAnn
-stampKv : Map String NameRef -> (Expr, Expr) -> (Expr, Expr)
-stampLet : Map String NameRef -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
-stampLetBind : Map String NameRef -> LetBind -> LetBind
-stampLetGroup : Map String NameRef -> List LetBind -> Expr -> Expr
+stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
+stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
+stampLetBind : StampEnv -> LetBind -> LetBind
+stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
+stampLookup : String -> StampEnv -> Option NameRef
 stampOneModule : List (String, String) -> Map String (List (String, String)) -> String -> List Decl -> List Decl
-stampSection : Map String NameRef -> Section -> Section
-stampStmts : Map String NameRef -> List DoStmt -> List DoStmt
+stampSection : StampEnv -> Section -> Section
+stampStmts : StampEnv -> List DoStmt -> List DoStmt
 stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))
 stampTyHead : List String -> Map String TyConOrigin -> Ty -> (Ty, Bool)
 stampTyOrigins : Map String TyConOrigin -> List Decl -> List Decl
@@ -402,7 +403,6 @@ topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option
 topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
 topBinderNames : List Decl -> List String
 topClauseArityErrors : List Decl -> List ResError
-topRef : String -> (String, Int) -> Option (String, NameRef)
 tupleCtorTyNames : List String
 tyOriginScope : List (String, String) -> Map String (List (String, String)) -> String -> List Decl -> Map String TyConOrigin
 typeAmbigMods : Env -> String -> List String

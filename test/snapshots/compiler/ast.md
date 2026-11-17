@@ -1,5 +1,5 @@
 # META
-source_lines=3070
+source_lines=3067
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -1073,10 +1073,7 @@ isWildPat _ = False
 -- A hint name is one that starts with `@`.
 export
 isHint : String -> Bool
-isHint n = startsWithAt (stringToChars n)
-
-startsWithAt : Array Char -> Bool
-startsWithAt cs = arrayLength cs > 0 && arrayGetUnsafe 0 cs == '@'
+isHint n = stringStartsWith "@" n
 
 -- An effect declaration as the parser produces it: the resolver stamps its
 -- declaring origin, so before resolve it carries none.
@@ -3308,9 +3305,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "isWildPat" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "isWildPat" (PWild) (EVar "False"))
 (DTypeSig true "isHint" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHint" ((PVar "n")) (EApp (EVar "startsWithAt") (EApp (EVar "stringToChars") (EVar "n"))))
-(DTypeSig false "startsWithAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool")))
-(DFunDef false "startsWithAt" ((PVar "cs")) (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "@")))))
+(DFunDef false "isHint" ((PVar "n")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "n")))
 (DTypeSig true "effectDeclUnstamped" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Decl")))))))
 (DFunDef false "effectDeclUnstamped" ((PVar "pub") (PVar "name") (PVar "dom") (PVar "axes") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "pub")) (EVar "name")) (EVar "dom")) (EVar "axes")) (EVar "OriginUnresolved")) (EVar "loc")))
 (DTypeSig true "effAtomWith" (TyFun (TyCon "String") (TyFun (TyCon "EffParamTy") (TyCon "EffAtomTy"))))
@@ -3955,9 +3950,7 @@ public export data SiblingPair = SiblingPair {
 (DFunDef false "isWildPat" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "isWildPat" (PWild) (EVar "False"))
 (DTypeSig true "isHint" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "isHint" ((PVar "n")) (EApp (EVar "startsWithAt") (EApp (EVar "stringToChars") (EVar "n"))))
-(DTypeSig false "startsWithAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyCon "Bool")))
-(DFunDef false "startsWithAt" ((PVar "cs")) (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar "@")))))
+(DFunDef false "isHint" ((PVar "n")) (EApp (EApp (EVar "stringStartsWith") (ELit (LString "@"))) (EVar "n")))
 (DTypeSig true "effectDeclUnstamped" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "Decl")))))))
 (DFunDef false "effectDeclUnstamped" ((PVar "pub") (PVar "name") (PVar "dom") (PVar "axes") (PVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DEffect") (EVar "pub")) (EVar "name")) (EVar "dom")) (EVar "axes")) (EVar "OriginUnresolved")) (EVar "loc")))
 (DTypeSig true "effAtomWith" (TyFun (TyCon "String") (TyFun (TyCon "EffParamTy") (TyCon "EffAtomTy"))))

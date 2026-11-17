@@ -4771,19 +4771,30 @@ fileOfModuleErrors modPaths (mid, errs) =
 -- scope makes N sequential lets an O(depth) walk per EVar, O(depth^2) over the
 -- body (the scoperefs shape, #1031).
 
+-- The scope: the module's top-level table, and the locals shadow-inserted over it.
+-- Keeping them apart keeps every local insert O(log locals) instead of
+-- O(log module size) allocation; a lookup tries the locals first, so a local still
+-- hides a top-level name.
+data StampEnv = StampEnv (OrdMap NameRef) (OrdMap NameRef)
+
+stampLookup : String -> StampEnv -> Option NameRef
+stampLookup n (StampEnv top locals) = match omLookup n locals
+  Some r => Some r
+  None => omLookup n top
+
 -- shadow-insert every binder of [binders] as a `Local`.  Binders insert
 -- left-to-right so a later name in the same list wins a same-name collision.
-insertBinders : List (String, BinderId) -> OrdMap NameRef -> OrdMap NameRef
+insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
 insertBinders [] env = env
-insertBinders ((n, b) :: rest) env =
-  insertBinders rest (omInsert n (Local b) env)
+insertBinders ((n, b) :: rest) (StampEnv top locals) =
+  insertBinders rest (StampEnv top (omInsert n (Local b) locals))
 
-insertPat : Pat -> OrdMap NameRef -> OrdMap NameRef
+insertPat : Pat -> StampEnv -> StampEnv
 insertPat p env = insertBinders (patBinders p) env
 
 -- per-parameter shadow-insert, in signature order — a LATER param's name wins a
 -- same-name collision.
-insertParams : List Pat -> OrdMap NameRef -> OrdMap NameRef
+insertParams : List Pat -> StampEnv -> StampEnv
 insertParams [] env = env
 insertParams (p :: rest) env = insertParams rest (insertPat p env)
 
@@ -4805,27 +4816,15 @@ topBinderNames ((DLetGroup _ binds) :: rest) =
 topBinderNames ((DAttrib _ d) :: rest) = topBinderNames (d :: rest)
 topBinderNames (_ :: rest) = topBinderNames rest
 
--- number distinct names monotonically from `i` (ids are 1-based; 0 is sentinel).
-numberFrom : Int -> List String -> List (String, Int)
-numberFrom _ [] = []
-numberFrom i (n :: rest) = (n, i) :: numberFrom (i + 1) rest
-
 -- ── the walk ────────────────────────────────────────────────────────────────
-stampExpr : OrdMap NameRef -> Expr -> Expr
-stampExpr _ (ELit l) = ELit l
-stampExpr _ (ENumLit n d lx) = ENumLit n d lx
-stampExpr _ (EWideLit hi lo d lx) = EWideLit hi lo d lx
-stampExpr _ (EMethodRef m) = EMethodRef m
-stampExpr _ (EDictApp d) = EDictApp d
-stampExpr _ (EMethodAt name ev) = EMethodAt name ev
-stampExpr _ (EDictAt name r) = EDictAt name r
-stampExpr _ (EVarAt n a) = EVarAt n a
-stampExpr _ (ERef n r) = ERef n r
-stampExpr env (EVar n)
-  | isHint n = EVar n
-  | otherwise = match omLookup n env
+stampExpr : StampEnv -> Expr -> Expr
+stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ | EDictAt _ _ | EVarAt _ _ | ERef _ _)) =
+  e
+stampExpr env (e@(EVar n))
+  | isHint n = e
+  | otherwise = match stampLookup n env
     Some r => ERef n r
-    None => EVar n
+    None => e
 stampExpr env (EApp f x) = EApp (stampExpr env f) (stampExpr env x)
 stampExpr env (ELam pats body) =
   ELam pats (stampExpr (insertParams pats env) body)
@@ -4871,33 +4870,33 @@ stampExpr env (ESection s) = ESection (stampSection env s)
 stampExpr env (ELoc l e) = ELoc l (stampExpr env e)
 stampExpr env (EDoOrigin l e) = EDoOrigin l (stampExpr env e)
 
-stampLet : OrdMap NameRef -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
+stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
 stampLet env m True (PVar f fl bid) e1 e2 =
   let inner = insertBinders [(f, bid)] env
   ELet m True (PVar f fl bid) (stampExpr inner e1) (stampExpr inner e2)
 stampLet env m isRec pat e1 e2 =
   ELet m isRec pat (stampExpr env e1) (stampExpr (insertPat pat env) e2)
 
-stampLetGroup : OrdMap NameRef -> List LetBind -> Expr -> Expr
+stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
 stampLetGroup env binds body =
   let groupScope = insertBinders (letBinders binds) env
   ELetGroup (map (stampLetBind groupScope) binds) (stampExpr groupScope body)
 
-stampLetBind : OrdMap NameRef -> LetBind -> LetBind
+stampLetBind : StampEnv -> LetBind -> LetBind
 stampLetBind groupScope (LetBind name clauses site bid) =
   LetBind name (map (stampClause groupScope) clauses) site bid
 
-stampClause : OrdMap NameRef -> FunClause -> FunClause
+stampClause : StampEnv -> FunClause -> FunClause
 stampClause groupScope (FunClause pats body) =
   FunClause pats (stampExpr (insertParams pats groupScope) body)
 
-stampArm : OrdMap NameRef -> Arm -> Arm
+stampArm : StampEnv -> Arm -> Arm
 stampArm env (Arm pat gs body) =
   let scope0 = insertPat pat env
   let (gs2, scope2) = stampGuards scope0 gs
   Arm pat gs2 (stampExpr scope2 body)
 
-stampGuards : OrdMap NameRef -> List Guard -> (List Guard, OrdMap NameRef)
+stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
 stampGuards scope [] = ([], scope)
 stampGuards scope ((GBool e) :: rest) =
   let (rest2, scope2) = stampGuards scope rest
@@ -4907,12 +4906,12 @@ stampGuards scope ((GBind p e) :: rest) =
   let (rest2, scope2) = stampGuards (insertPat p scope) rest
   (GBind p e2 :: rest2, scope2)
 
-stampGuardArm : OrdMap NameRef -> GuardArm -> GuardArm
+stampGuardArm : StampEnv -> GuardArm -> GuardArm
 stampGuardArm env (GuardArm gs body) =
   let (gs2, scope2) = stampGuards env gs
   GuardArm gs2 (stampExpr scope2 body)
 
-stampStmts : OrdMap NameRef -> List DoStmt -> List DoStmt
+stampStmts : StampEnv -> List DoStmt -> List DoStmt
 stampStmts _ [] = []
 stampStmts env ((DoExpr e) :: rest) =
   DoExpr (stampExpr env e) :: stampStmts env rest
@@ -4927,25 +4926,25 @@ stampStmts env ((DoAssign x e) :: rest) =
 stampStmts env ((DoFieldAssign x fs e) :: rest) =
   DoFieldAssign x fs (stampExpr env e) :: stampStmts env rest
 
-stampInterp : OrdMap NameRef -> InterpPart -> InterpPart
-stampInterp _ (InterpStr s) = InterpStr s
+stampInterp : StampEnv -> InterpPart -> InterpPart
+stampInterp _ (p@(InterpStr _)) = p
 stampInterp env (InterpExpr e) = InterpExpr (stampExpr env e)
 
-stampFieldAssign : OrdMap NameRef -> FieldAssign -> FieldAssign
+stampFieldAssign : StampEnv -> FieldAssign -> FieldAssign
 stampFieldAssign env (FieldAssign n e) = FieldAssign n (stampExpr env e)
 
-stampKv : OrdMap NameRef -> (Expr, Expr) -> (Expr, Expr)
+stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
 stampKv env (k, v) = (stampExpr env k, stampExpr env v)
 
-stampSection : OrdMap NameRef -> Section -> Section
-stampSection _ (SecBare op) = SecBare op
+stampSection : StampEnv -> Section -> Section
+stampSection _ (sec@(SecBare _)) = sec
 stampSection env (SecRight op e) = SecRight op (stampExpr env e)
 stampSection env (SecLeft e op) = SecLeft (stampExpr env e) op
 
 -- ── decl-level walk ─────────────────────────────────────────────────────────
 -- Each top-level fn's params shadow-insert (id 0) over `top`; sibling top-level
 -- names resolve through `top` to their minted id.
-stampDecl : OrdMap NameRef -> Decl -> Decl
+stampDecl : StampEnv -> Decl -> Decl
 stampDecl top (DFunDef p n pats body site bid) =
   DFunDef p n pats (stampExpr (insertParams pats top) body) site bid
 stampDecl top (DProp p n params body) =
@@ -4964,12 +4963,12 @@ stampDecl top (DAttrib attrs inner) = DAttrib attrs (stampDecl top inner)
 stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
   d
 
-stampIfaceMethod : OrdMap NameRef -> IfaceMethod -> IfaceMethod
+stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
 stampIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
 stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
   IfaceMethod nm ty (Some (MethodDefault (map (stampClause top) clauses))) mloc
 
-stampImplMethod : OrdMap NameRef -> ImplMethod -> ImplMethod
+stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
 stampImplMethod top (ImplMethod nm pats body) =
   ImplMethod nm pats (stampExpr (insertParams pats top) body)
 
@@ -4989,8 +4988,9 @@ stampTopScope : String -> List Decl -> (OrdMap NameRef, List (String, Int))
 stampTopScope mid decls =
   -- Counted as the typechecker's per-module entry: valid only while checkBodyImpl is the sole caller, once per module (user modules + prelude); a second caller must not bump.
   stageBump "typecheck.module"
-  let top = numberFrom 1 (dedup (topBinderNames decls))
-  (omFromPairs (filterMap (topRef mid) top) omEmpty, top)
+  let (ids, scope) =
+    mintTop (ownModuleOrigin mid) 1 (topBinderNames decls) [] omEmpty
+  (scope, reverseL ids)
 
 -- The core/prelude pass and bare test drivers check a module whose id is `""`,
 -- which `mkIdent` refuses as an identity; the prelude's identity key everywhere
@@ -4999,18 +4999,36 @@ ownModuleOrigin : String -> TyConOrigin
 ownModuleOrigin "" = OriginModule "core"
 ownModuleOrigin mid = OriginModule mid
 
-topRef : String -> (String, Int) -> Option (String, NameRef)
-topRef mid (n, _) =
-  map (i => (n, Global i)) (mkIdent NsValue (ownModuleOrigin mid) n)
+-- Numbers the distinct names from `i` (ids are 1-based; 0 is sentinel) and mints
+-- each one's `Global` identity in one pass; a repeated name keeps its first id.
+-- `ids` accumulates reversed.
+mintTop : TyConOrigin ->
+  Int ->
+  List String ->
+  List (String, Int) ->
+  OrdMap NameRef ->
+  (List (String, Int), OrdMap NameRef)
+mintTop _ _ [] ids scope = (ids, scope)
+mintTop origin i (n :: rest) ids scope = match omLookup n scope
+  Some _ => mintTop origin i rest ids scope
+  None => match mkIdent NsValue origin n
+    Some ident =>
+      mintTop
+        origin
+        (i + 1)
+        rest
+        ((n, i) :: ids)
+        (omInsert n (Global ident) scope)
+    None => mintTop origin i rest ids scope
 
 export
 stampDeclWith : OrdMap NameRef -> Decl -> Decl
-stampDeclWith top d = stampDecl top d
+stampDeclWith top d = stampDecl (StampEnv top omEmpty) d
 
 export
 stampClauseWith : OrdMap NameRef -> (List Pat, Expr) -> (List Pat, Expr)
 stampClauseWith top (pats, body) =
-  (pats, stampExpr (insertParams pats top) body)
+  (pats, stampExpr (insertParams pats (StampEnv top omEmpty)) body)
 
 -- ── #1110: type-constructor ORIGIN acquisition ──────────────────────────────
 -- `ast.mdk`'s `TyCon.tyConOrigin` (the A-1 carrier, PR #1211) says WHERE a

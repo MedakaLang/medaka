@@ -1069,10 +1069,7 @@ isWildPat _ = False
 -- A hint name is one that starts with `@`.
 export
 isHint : String -> Bool
-isHint n = startsWithAt (stringToChars n)
-
-startsWithAt : Array Char -> Bool
-startsWithAt cs = arrayLength cs > 0 && arrayGetUnsafe 0 cs == '@'
+isHint n = stringStartsWith "@" n
 
 -- An effect declaration as the parser produces it: the resolver stamps its
 -- declaring origin, so before resolve it carries none.

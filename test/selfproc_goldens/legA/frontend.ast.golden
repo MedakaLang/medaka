@@ -141,7 +141,6 @@ sameTyConHead : String -> TyConOrigin -> String -> TyConOrigin -> Bool
 satAdd : Int -> Int -> Int
 satMul : Int -> Int -> Int
 setDeclNameLoc : Loc -> Decl -> Decl
-startsWithAt : Array Char -> Bool
 stripLocE : Expr -> Expr
 superUnresolved : String -> List String -> Super
 tabHasName : String -> List (TabKey, a) -> Bool
