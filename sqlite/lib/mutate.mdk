@@ -722,9 +722,13 @@ dupKeyName t (Some i) = ipkName t i
 --     of the same name is an `Err` (sqlite3 says `table t already exists`), never
 --     a silent replacement.
 --
---   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL:
---   the catalog reads it back to the same columns and rowid alias.  The column
---   names, order, types and constraints are exactly as written.
+--   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL.
+--   `sqlite3` reads it back to the same column names and order, the same NOT
+--   NULL flags and rowid alias, and the same declared types (bare type words
+--   upper-cased, quoted words and strings as written).  What the statement said
+--   beyond that is not kept: a `CONSTRAINT` name, a table-level primary key
+--   (rendered as a column key on the alias), comments and white space.  A table
+--   with any other constraint has a write blocker and is refused.
 --
 --   (No doctest: it needs a live database file.  Gated end-to-end against the
 --   real `sqlite3` CLI by `sqlite/test/dml_oracle_test.mdk`.)

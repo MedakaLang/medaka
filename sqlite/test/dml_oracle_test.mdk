@@ -43,8 +43,8 @@
 -- `rowScratch` and the batched build (`buildBatch`) are `test.oracle_support`'s
 -- shared helpers too.
 import io.{runVerb}
-import list.{replicate, indexed, lookup, sort}
-import string.{contains, join, startsWith, trim}
+import list.{replicate, indexed, lookup, sort, nub}
+import string.{contains, join, replaceAll, startsWith, trim}
 import test.{
   Expectation(..),
   expectAll,
@@ -58,7 +58,7 @@ import test.oracle_support.{
   finishScratch, Seed(..), buildBatch, buildFor, flatLines, outLines,
   rowScratch, seedDb, spawnOut, spawnRaw
 }
-import test.ddl_shapes.{censusShapes}
+import test.ddl_shapes.{censusShapes, keywordNames}
 import test_process.{underRoot}
 
 -- # Spawning
@@ -1279,3 +1279,175 @@ test "write: a view or a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE
   match nonTableResult ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
+
+-- # CREATE TABLE writes what sqlite3 reads
+--
+-- `catalog_test` grades a rendering with the library's own reader, which is
+-- how a bare `order` and a bare `NOT NULL` type once passed.  Here the CLI
+-- creates each table in a fresh file and `sqlite3` reads that file back:
+-- `integrity_check` is ok, `PRAGMA table_xinfo` (name, type with its quotes
+-- removed, spaces dropped and upper-cased, NOT NULL, key) equals that of a
+-- file `sqlite3` made from the same statement, and after the same `INSERT`
+-- the `typeof` of every column agrees.  A statement the CLI refuses must print
+-- `error:` and leave no file.  Each case says which of the two it must be, so
+-- a CLI that refused everything would fail.
+
+-- A statement, the table and columns it makes, and whether the CLI writes it.
+data CreateCase = CreateCase String String (List String) Bool
+
+createsOk : String -> String -> List String -> CreateCase
+createsOk ddl tbl cols = CreateCase ddl tbl cols True
+
+createsNothing : String -> CreateCase
+createsNothing ddl = CreateCase ddl "" [] False
+
+createShapes : List CreateCase
+createShapes = [
+  createsOk "CREATE TABLE t(a \"NOT NULL\", b TEXT)" "t" ["a", "b"],
+  createsOk "CREATE TABLE t(a \"DEFAULT\" INT, b TEXT)" "t" ["a", "b"],
+  createsOk "CREATE TABLE t(a \"PRIMARY KEY\", b TEXT)" "t" ["a", "b"],
+  createsOk "CREATE TABLE t(a \"NULL\", b TEXT)" "t" ["a", "b"],
+  createsOk "CREATE TABLE t(a \"x\" CHAR, b TEXT)" "t" ["a", "b"],
+  createsOk "CREATE TABLE t(a \"x(\", b \"AS\", c \"a\"\"b\")" "t" [
+    "a", "b", "c"
+  ],
+  createsOk "CREATE TABLE t(a 'x y', b [z], c `INT`)" "t" ["a", "b", "c"],
+  createsOk "CREATE TABLE t(id INTEGER PRIMARY KEY, a GENERATED)" "t" [
+    "id", "a"
+  ],
+  createsOk "CREATE TABLE t(id 'INTEGER' PRIMARY KEY, name TEXT)" "t" [
+    "id", "name"
+  ],
+  createsOk
+    "CREATE TABLE t(a \"INTEGER\" PRIMARY KEY, b \"INTEGER\" \"x\")"
+    "t"
+    ["a", "b"],
+  createsOk
+    "CREATE TABLE t(a VARCHAR(+1), b DECIMAL(1, -2), c X(.5), d Y(1e+5), e Z(0x1F))"
+    "t"
+    ["a", "b", "c", "d", "e"],
+  createsOk
+    "create table t(id integer primary key, name varchar(20), n unsigned big int)"
+    "t"
+    ["id", "name", "n"],
+  createsOk
+    "CREATE TABLE \"my t\"(\"a b\" TEXT, \"q\"\"q\" INTEGER NOT NULL)"
+    "my t"
+    ["a b", "q\"q"],
+  createsOk "CREATE TABLE t(a KEY, b ROW(3), c TEMP)" "t" ["a", "b", "c"],
+  -- sqlite3 accepts these; the CLI cannot write them, and says so.
+  createsNothing "CREATE TABLE t(id INTEGER 'x' PRIMARY KEY, name TEXT)",
+  createsNothing
+    "CREATE TABLE t(id INTEGER REFERENCES u ON DELETE SET DEFAULT PRIMARY KEY, name TEXT)",
+  createsNothing
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, a VARCHAR /* INT */ X)",
+  createsNothing "CREATE TABLE t(id INTEGER PRIMARY KEY, a FOO -- TEXT\n BAR)",
+  createsNothing "CREATE TABLE t(a INT GENERATED ALWAYS)",
+  -- sqlite3 rejects these.
+  createsNothing "CREATE TABLE sqlite_x(a INTEGER)",
+  createsNothing "CREATE TABLE t(a INTEGER PRIMARY KEY PRIMARY KEY, b TEXT)",
+  createsNothing "CREATE TABLE t(a VARCHAR(abc))",
+  createsNothing "CREATE TABLE t(a VARCHAR())",
+  createsNothing "CREATE TABLE t(a VARCHAR('x'))",
+  createsNothing "CREATE TABLE t(a VARCHAR(1,2,3))",
+  createsNothing "CREATE TABLE t(a INT ORDER)",
+]
+
+-- Every SQLite keyword as a table name, and as a column name that is the rowid
+-- alias and a column type.
+keywordCases : List CreateCase
+keywordCases = flatMap keywordCase keywordNames
+
+keywordCase : String -> List CreateCase
+keywordCase k = [
+  createsOk "CREATE TABLE \"\{k}\"(id INTEGER PRIMARY KEY, v TEXT)" k [
+    "id", "v"
+  ],
+  createsOk "CREATE TABLE t(\"\{k}\" INTEGER PRIMARY KEY, v \"\{k}\")" "t" [
+    k, "v"
+  ],
+]
+
+typeofOf : String -> String
+typeofOf c = "typeof(\"\{replaceAll "\"" "\"\"" c}\")"
+
+createProbeSql : String -> List String -> String
+createProbeSql tbl cols = join " " [
+  "PRAGMA integrity_check;",
+  "SELECT name, replace(upper(type), ' ', ''), \"notnull\", pk FROM pragma_table_xinfo('\{tbl}');",
+  "INSERT INTO \"\{tbl}\" VALUES (\{join ", " (map (_ => "'5'") cols)});",
+  "SELECT \{join ", " (map typeofOf cols)} FROM \"\{tbl}\";",
+]
+
+-- What `sqlite3` printed, or why it could not; a failure here is graded by the
+-- comparison, not raised, so one bad file does not hide the other cases.
+sqlite3Said : String -> String -> <Exec, IO> String
+sqlite3Said db sql = match sqlite3Query db sql
+  Ok out => out
+  Err e => "sqlite3 failed: \{e}"
+
+firstLine : String -> String
+firstLine text = match outLines text
+  l :: _ => l
+  [] => ""
+
+createCase : String ->
+  String ->
+  (Int, CreateCase) ->
+  <Exec, FileRead, IO> Result String Expectation
+createCase cli prefix (i, CreateCase ddl tbl cols written) = do
+  let mdb = "\{prefix}-m\{intToString i}.db"
+  let sdb = "\{prefix}-s\{intToString i}.db"
+  (_, out, err) <- spawnRaw queryTimeoutSeconds cli [mdb, ddl]
+  (code, _, _) <- spawnRaw queryTimeoutSeconds "sqlite3" [sdb, ddl]
+  let said = trim (out ++ err)
+  let made = isOk (readFileBytes mdb)
+  if written then do
+    let mine = sqlite3Said mdb (createProbeSql tbl cols)
+    let theirs = sqlite3Said sdb (createProbeSql tbl cols)
+    Ok
+      (labelFail
+        ddl
+        (expectAll [
+          expectEqual "" said,
+          expectSatisfies "sqlite3 accepts the statement" (u => u) (code == 0),
+          expectSatisfies "the CLI made the file" (u => u) made,
+          expectEqual "ok" (firstLine mine),
+          expectEqualLines
+            (join "\n" (outLines theirs))
+            (join "\n" (outLines mine)),
+        ]))
+  else
+    Ok
+      (labelFail
+        ddl
+        (expectAll [
+          expectTextContainsAll ["error:"] said,
+          expectSatisfies "the CLI left no file" (u => u) (not made),
+        ]))
+
+createScratchFiles : String -> Int -> List String
+createScratchFiles prefix n =
+  flatMap
+    (i => [
+      "\{prefix}-m\{intToString i}.db",
+      "\{prefix}-s\{intToString i}.db",
+    ])
+    [0..n]
+
+createResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+createResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-create"
+  let cases = createShapes ++ keywordCases
+  let out = traverse (createCase cli prefix) (indexed cases)
+  results <- finishScratch (createScratchFiles prefix (length cases)) out
+  Ok (expectAll results)
+
+test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns and types, or is refused with no file" =
+  match createResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+test "create: the keyword list is SQLite's 147 words, each once" =
+  expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
