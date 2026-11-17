@@ -32,8 +32,9 @@
      a module alone, and the project root for an importer elsewhere in the
      project. So every import a pure module writes names a stdlib module or
      is spelled from the project root under an allowed directory
-     (`spellingFindings`), its file under the project root exists and is the
-     one the checker loaded (`rootFindings`), and no project file has a
+     (`spellingFindings`), its file under the project root exists and is
+     among the files the checker's loader opened for the module
+     (`rootFindings`: a set, not a file per import), and no project file has a
      stdlib module's path (`shadowFindings`). A dependent project's own files
      and dependency names are not seen.
    - R6: a module that fails `medaka check` is a finding, never a skip.
@@ -435,14 +436,15 @@ spellingFinding stdlib allowed path items = match importedModule items
 
 {- | One finding per import in `decls`, the parse of the pure module at
    `path`, spelled from an allowed directory whose project-root file is not
-   the file the loader read for `path`.
+   among the files the loader opened for `path`.
 
    A module's own imports resolve against its owning root first, which is
    the entry's directory when the checker views it alone, and an importer
    elsewhere in the project resolves against the project root first. So
-   `dir.m` is one file for every importer only when `<projectDir>/dir/m.mdk`
-   exists and is among `files`, the canonical files the loader opened for
-   `path`. -}
+   `dir.m` names that one file for every importer only when
+   `<projectDir>/dir/m.mdk` exists and is among `files`, the canonical files
+   the loader opened for `path`. `files` is a set: it does not say which file
+   each import read, so two imports whose reads swap are not seen. -}
 export
 rootFindings : List String ->
   String ->
