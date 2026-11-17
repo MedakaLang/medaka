@@ -52,13 +52,8 @@ export
 load : (path : String) -> <FileRead path> Result String Db
 load path = do
   raw <- mapErr (e => "readFileBytes: \{e}") (readFileBytes path)
-  bytes <- imageOf raw
+  bytes <- toResult "readFileBytes: an element outside 0..255" (fromArray raw)
   fromBytes bytes
-
-imageOf : Array Int -> Result String Bytes
-imageOf raw = match fromArray raw
-  None => Err "readFileBytes: an element outside 0..255"
-  Some b => Ok b
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches
@@ -131,10 +126,7 @@ checkNotLink path =
 -- the write that follows reports a staging name it cannot use.
 dropLeftover : (path : String @FileWrite*) ->
   <FileWrite path> Result String Unit
-dropLeftover path =
-  let staged = "\{path}.medaka-staged"
-  match removeFile staged
-    _ => Ok ()
+dropLeftover path = removeStagedThen path (Ok ())
 
 -- Write the image to the staged file at the target's mode and flush it; a
 -- failure removes the staged file.
@@ -144,7 +136,7 @@ stageImage : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result String Unit
 stageImage path mode img = match fillStaged path mode img
   Ok _ => Ok ()
-  Err e => discard path (Err "cannot commit \{path}: \{e}")
+  Err e => removeStagedThen path (Err "cannot commit \{path}: \{e}")
 
 fillStaged : (path : String @FileWrite*) ->
   Int ->
@@ -168,20 +160,22 @@ swapIn path =
   let resolvedPath = canonicalizePath path
   let resolvedStaged = canonicalizePath staged
   if not (startsWith "/" resolvedPath && startsWith "/" resolvedStaged) then
-    discard
+    removeStagedThen
       path
       (Err "cannot commit: \{path} cannot be resolved to an absolute path")
   else if resolvedStaged /= "\{resolvedPath}.medaka-staged" then
-    discard path (Err "cannot commit: \{path} is a symbolic link")
+    removeStagedThen path (Err "cannot commit: \{path} is a symbolic link")
   else match rename staged path
     Ok _ => Ok ()
-    Err e => discard path (Err "cannot commit \{path}: \{e}")
+    Err e => removeStagedThen path (Err "cannot commit \{path}: \{e}")
 
 -- Remove the staged file, then answer `r` (a failed removal does not hide `r`).
-discard : (path : String @FileWrite*) ->
+-- The one-arm match is the sequencing: `removeFile`'s result is dropped on
+-- purpose, and no stdlib combinator runs an effect and keeps another value.
+removeStagedThen : (path : String @FileWrite*) ->
   Result String Unit ->
   <FileWrite path> Result String Unit
-discard path r =
+removeStagedThen path r =
   let staged = "\{path}.medaka-staged"
   match removeFile staged
     _ => r

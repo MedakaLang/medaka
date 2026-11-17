@@ -12,8 +12,9 @@
 --     SELECT … | INSERT INTO … VALUES … | UPDATE … SET … | DELETE FROM …
 --     | CREATE TABLE …
 --
--- — against the file at `<db>`, creating it if a `CREATE TABLE` names a file that
--- does not exist yet.  Rows print in `sqlite3`'s default `-list` mode (one row per
+-- — against the file at `<db>` (`lib.dbfile.transact`, which treats a file that
+-- does not exist yet, or is empty, as an empty database, so a `CREATE TABLE`
+-- creates it).  Rows print in `sqlite3`'s default `-list` mode (one row per
 -- line, columns joined by `|`, NULL as the empty string), so the output can be
 -- diffed BYTE-FOR-BYTE against `sqlite3 <db> "<same SQL>"`; that diff IS the gate
 -- (`sqlite/test/dml_oracle_test.mdk`).  INSERT / UPDATE / DELETE / CREATE print nothing
@@ -39,8 +40,9 @@
 -- `error: <message>` line and exits 0 — never a panic, never a partial write.
 -- The one exception exits 1: a write refused because a schema entry's name or
 -- CREATE text is not UTF-8, which leaves the file byte-identical.
--- (`lib.mutate` builds the whole new image in memory and only then writes it, so
--- a refused statement cannot leave a half-written database behind.)
+-- (`lib.mutate` builds the whole new image in memory and writes nothing;
+-- `lib.dbfile.transact` commits it once, by rename, so a refused statement
+-- cannot leave a half-written database behind.)
 --
 -- Rows go to stdout as bytes, not through a `String`: a TEXT value whose stored
 -- bytes are not UTF-8 (`CTextRaw`) prints as those bytes, as sqlite3 prints it.

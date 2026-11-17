@@ -51,10 +51,7 @@ fetchNotes () = do
   queryString db selectNotes tCells
 
 printNotes : List (List Cell) -> <Stdout> Unit
-printNotes [] = ()
-printNotes (row :: rest) =
-  println (showCellRow row)
-  printNotes rest
+printNotes rows = each (row => println (showCellRow row)) rows
 
 export
 listNotes : Unit -> <FileRead "notes.db", Stdout> Unit

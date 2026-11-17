@@ -1401,19 +1401,18 @@ notAsSelect toks =
 tableHeader : List Tok -> Result String (String, List Tok)
 tableHeader toks = nameAndRest (stripIfNotExists toks)
 
+-- The existence guard leads the tokens: the one test both readers below use.
+startsIfNotExists : List Tok -> Bool
+startsIfNotExists (a :: b :: c :: _) =
+  isKw "IF" a && isKw "NOT" b && isKw "EXISTS" c
+startsIfNotExists _ = False
+
 stripIfNotExists : List Tok -> List Tok
-stripIfNotExists (toks@(a :: b :: c :: rest)) =
-  if isKw "IF" a && isKw "NOT" b && isKw "EXISTS" c then rest else toks
-stripIfNotExists toks = toks
+stripIfNotExists toks = if startsIfNotExists toks then drop 3 toks else toks
 
 -- The guard `stripIfNotExists` drops, read from the same tokens.
 guardOf : List Tok -> CreateGuard
-guardOf (a :: b :: c :: _) =
-  if isKw "IF" a && isKw "NOT" b && isKw "EXISTS" c then
-    SkipIfExists
-  else
-    FailIfExists
-guardOf _ = FailIfExists
+guardOf toks = if startsIfNotExists toks then SkipIfExists else FailIfExists
 
 nameAndRest : List Tok -> Result String (String, List Tok)
 nameAndRest (toks@(n1 :: dot :: n2 :: rest)) =
@@ -2143,14 +2142,29 @@ columnDefault tbl c = match c.defaultValue
 -- Ok "CREATE TABLE \"my t\"(\"a b\", v REAL)"
 export
 renderCreate : Table -> String
-renderCreate t = renderTable t.name t.columns t.rowidAlias
+renderCreate t = renderTable createPrefix t.name t.columns t.rowidAlias
+
+-- | `renderCreate` with the existence guard after `TABLE`: the text of a
+--   guarded create statement.  (No doctest here:
+--   `renderStmt`'s doctest in `lib.sqlstmt` and the guard rows of
+--   `sqlite/test/dml_oracle_test.mdk` read this text.)
+export
+renderCreateIfNotExists : Table -> String
+renderCreateIfNotExists t =
+  renderTable createGuardedPrefix t.name t.columns t.rowidAlias
+
+createPrefix : String
+createPrefix = "CREATE TABLE "
+
+createGuardedPrefix : String
+createGuardedPrefix = "CREATE TABLE IF NOT EXISTS "
 
 renderParsed : Parsed -> String
-renderParsed p = renderTable p.pName p.pColumns p.pAlias
+renderParsed p = renderTable createPrefix p.pName p.pColumns p.pAlias
 
-renderTable : String -> List Column -> Option Int -> String
-renderTable name cols alias =
-  "CREATE TABLE \{quoteName name}(\{join ", " (mapWithIndex (renderAt alias) cols)})"
+renderTable : String -> String -> List Column -> Option Int -> String
+renderTable prefix name cols alias =
+  "\{prefix}\{quoteName name}(\{join ", " (mapWithIndex (renderAt alias) cols)})"
 
 renderAt : Option Int -> Int -> Column -> String
 renderAt alias i c = renderColumn c (alias == Some i)

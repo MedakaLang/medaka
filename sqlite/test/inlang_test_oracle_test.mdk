@@ -502,10 +502,21 @@ exportedBindings (a :: b :: rest) =
     more
 exportedBindings _ = []
 
--- `(module, exported name, printed signature)` for every export of one
--- module; the signature is empty when `medaka check` did not print the name.
-exportedSignatures : String ->
-  <Exec, IO> Result String (List (String, String, String))
+-- A row graded on what its spawns gave; a spawn that did not run fails it.
+whenSpawned : Result String a -> (a -> Expectation) -> Expectation
+whenSpawned (Err e) _ = Fail e "every module checked" "a spawn failed"
+whenSpawned (Ok x) grade = grade x
+
+-- One export of a value module, with the signature `medaka check` printed for
+-- it: empty when it printed none.
+data Export = Export {
+  exModule : String,
+  exName : String,
+  exSignature : String,
+}
+
+-- Every export of one module.
+exportedSignatures : String -> <Exec, IO> Result String (List Export)
 exportedSignatures m = do
   src <- readLines (underRoot "sqlite/lib/\{m}.mdk")
   (code, out, err) <- boundedVerb (medakaBin ()) [
@@ -515,34 +526,35 @@ exportedSignatures m = do
   if code /= 0 then
     Err "medaka check sqlite/lib/\{m}.mdk exited \{intToString code}: \{err}"
   else
-    let printed = lines "\{out}\n\{err}"
+    let printed = outErrLines out err
     Ok
       (map
         (name =>
-          (m, name, optionOr "" (find (startsWith "\{name} : ") printed)))
+          Export m name (optionOr "" (find (startsWith "\{name} : ") printed)))
         (exportedBindings src))
 
-allExportedSignatures : Unit ->
-  <Exec, IO> Result String (List (String, String, String))
+allExportedSignatures : Unit -> <Exec, IO> Result String (List Export)
 allExportedSignatures () =
   map (flatMap (xs => xs)) (traverse exportedSignatures valueModules)
 
-test "no exported signature of sqlite, dbwriter or writer carries Array Int except schemaNotUtf8" =
-  match allExportedSignatures ()
-    Err e => Fail e "every module checked" "a spawn failed"
-    Ok rows => expectAll [
-      expectEqual
-        [("sqlite", "schemaNotUtf8")]
-        (map
-          ((m, name, _) => (m, name))
-          (filter ((_, _, sig) => contains "Array Int" sig) rows)),
-      expectEqual
-        []
-        (map
-          ((m, name, _) => (m, name))
-          (filter ((_, _, sig) => sig == "") rows)),
-      expectTrue (length rows >= 30),
-    ]
+-- The lines a spawn printed, stdout then stderr.
+outErrLines : String -> String -> List String
+outErrLines out err = lines "\{out}\n\{err}"
+
+test "no exported signature of sqlite, dbwriter or writer carries Array Int except schemaNotUtf8" = whenSpawned
+  (allExportedSignatures ())
+  (rows => expectAll [
+    expectEqual
+      [("sqlite", "schemaNotUtf8")]
+      (map
+        qualifiedName
+        (filter (x => contains "Array Int" x.exSignature) rows)),
+    expectEqual [] (map qualifiedName (filter (x => x.exSignature == "") rows)),
+    expectTrue (length rows >= 30),
+  ])
+
+qualifiedName : Export -> (String, String)
+qualifiedName x = (x.exModule, x.exName)
 
 {- # Effects stop at `dbfile`, and the manifests are checked in
 
@@ -607,24 +619,32 @@ effectSpawns () = do
         ),
       ])
 
+-- What a spawn exited with and printed.
+data SpawnOut = SpawnOut { spCode : Int, spOut : String, spErr : String }
+
+toSpawnOut : (Int, String, String) -> SpawnOut
+toSpawnOut (code, out, err) = SpawnOut code out err
+
 -- Each spawn's key with its exit code and output, or why it did not run.
 spawnAll : List (String, List String) ->
-  <Exec, IO> List (String, Result String (Int, String, String))
+  <Exec, IO> List (String, Result String SpawnOut)
 spawnAll spawns =
   let bin = medakaBin ()
   zip
     (map fst spawns)
-    (runCommandBatch
-      "perl"
-      (testJobs ())
-      (map ((_, args) => boundedArgv bin args) spawns))
+    (map
+      (map toSpawnOut)
+      (runCommandBatch
+        "perl"
+        (testJobs ())
+        (map ((_, args) => boundedArgv bin args) spawns)))
 
-effectRunsCell : Ref (Option (Result String (List (String, Result String (Int, String, String)))))
+effectRunsCell : Ref (Option (Result String (List (String, Result String SpawnOut))))
 effectRunsCell = Ref None
 
 -- The whole batch, run once and shared by every test below.
 effectRuns : Unit ->
-  <Exec, IO> Result String (List (String, Result String (Int, String, String)))
+  <Exec, IO> Result String (List (String, Result String SpawnOut))
 effectRuns () = match !effectRunsCell
   Some v => v
   None =>
@@ -633,7 +653,7 @@ effectRuns () = match !effectRunsCell
     v
 
 -- The exit code, stdout and stderr of the spawn `key`.
-spawnResult : String -> <Exec, IO> Result String (Int, String, String)
+spawnResult : String -> <Exec, IO> Result String SpawnOut
 spawnResult key = do
   runs <- effectRuns ()
   match lookup key runs
@@ -644,11 +664,12 @@ spawnResult key = do
 -- The signature lines `medaka check` printed for the module spawned as `key`.
 printedSignatures : String -> <Exec, IO> Result String (List String)
 printedSignatures key = do
-  (code, out, err) <- spawnResult key
-  if code == 0 then
-    Ok (filter (contains " : ") (lines "\{out}\n\{err}"))
+  r <- spawnResult key
+  if r.spCode == 0 then
+    Ok (filter (contains " : ") (outErrLines r.spOut r.spErr))
   else
-    Err "\{key}: medaka check exited \{intToString code}: \{out}\{err}"
+    Err
+      "\{key}: medaka check exited \{intToString r.spCode}: \{r.spOut}\{r.spErr}"
 
 -- `(module, printed signature)` for every module of `kind` (`lib` or `top`).
 signaturesOfKind : String ->
@@ -683,77 +704,79 @@ labelName label = match words label
   w :: _ => w
   [] => ""
 
-test "no sqlite/lib module but dbfile has a binding with an effect row" =
-  match signaturesOfKind "lib"
-    Err e => Fail e "every module checked" "a spawn failed"
-    Ok rows =>
-      let others = filter ((m, _) => m /= "dbfile") rows
-      expectAll [
-        expectEqual [] (filter hasRow (map snd others)),
-        expectTrue (length (nub (map fst others)) >= 20),
-        expectTrue (length others >= 250),
-      ]
+test "no sqlite/lib module but dbfile has a binding with an effect row" = whenSpawned
+  (signaturesOfKind "lib")
+  (rows =>
+    let others = filter ((m, _) => m /= "dbfile") rows
+    expectAll [
+      expectEqual [] (filter hasRow (map snd others)),
+      expectTrue (length (nub (map fst others)) >= 20),
+      expectTrue (length others >= 250),
+    ])
 
-test "the effect-row detector finds rows in dbfile" =
-  match signaturesOfKind "lib"
-    Err e => Fail e "every module checked" "a spawn failed"
-    Ok rows =>
-      let dbfile = filter ((m, _) => m == "dbfile") rows
-      expectTrue (count hasRow (map snd dbfile) >= 8)
+test "the effect-row detector finds rows in dbfile" = whenSpawned
+  (signaturesOfKind "lib")
+  (rows =>
+    let dbfile = filter ((m, _) => m == "dbfile") rows
+    expectTrue (count hasRow (map snd dbfile) >= 8))
 
-test "every FileRead and FileWrite label in dbfile names its path" =
-  match signaturesOfKind "lib"
-    Err e => Fail e "every module checked" "a spawn failed"
-    Ok rows =>
-      let labels =
-        filter
-          (l => elem (labelName l) ["FileRead", "FileWrite"])
-          (flatMap
-            (sig => labelsOf sig)
-            (map snd (filter ((m, _) => m == "dbfile") rows)))
-      expectAll [
-        expectEqual [] (filter (l => words l == [labelName l]) labels),
-        expectTrue (length labels >= 16),
-      ]
+test "every FileRead and FileWrite label in dbfile names its path" = whenSpawned
+  (signaturesOfKind "lib")
+  (rows =>
+    let labels =
+      filter
+        (l => elem (labelName l) ["FileRead", "FileWrite"])
+        (flatMap
+          (sig => labelsOf sig)
+          (map snd (filter ((m, _) => m == "dbfile") rows)))
+    expectAll [
+      expectEqual [] (filter (l => words l == [labelName l]) labels),
+      expectTrue (length labels >= 16),
+    ])
 
-test "no IO label appears in a printed binding of sqlite/lib or sqlite/*.mdk" =
-  match (signaturesOfKind "lib", signaturesOfKind "top")
-    (Ok libs, Ok tops) =>
-      let labels = flatMap labelsOf (map snd (libs ++ tops))
-      expectAll [
-        expectEqual [] (filter (l => labelName l == "IO") labels),
-        expectTrue (length (nub (map fst tops)) >= 44),
-        expectTrue (elem "Stdout" (map labelName labels)),
-      ]
-    (Err e, _) => Fail e "every module checked" "a spawn failed"
-    (_, Err e) => Fail e "every module checked" "a spawn failed"
+-- The printed signatures of the library modules and of the top-level programs.
+libAndTopSignatures : Unit ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", IO> Result String (List (String, String), List (String, String))
+libAndTopSignatures () = do
+  libs <- signaturesOfKind "lib"
+  tops <- signaturesOfKind "top"
+  Ok (libs, tops)
 
-test "transact's step parameter prints with no effect row" =
-  match signaturesOfKind "lib"
-    Err e => Fail e "every module checked" "a spawn failed"
-    Ok rows => match filter (startsWith "transact : ") (map snd rows)
-      [sig] => expectAll [
-        expectTrue (contains "(Db -> Result String (Db, a)) ->" sig),
-        expectEqual [["FileRead path", "FileWrite path"]] (rowsOf sig),
-      ]
-      other =>
-        Fail
-          "expected one printed `transact` signature"
-          "1"
-          (intToString (length other))
+test "no IO label appears in a printed binding of sqlite/lib or sqlite/*.mdk" = whenSpawned
+  (libAndTopSignatures ())
+  ((libs, tops) =>
+    let labels = flatMap labelsOf (map snd (libs ++ tops))
+    expectAll [
+      expectEqual [] (filter (l => labelName l == "IO") labels),
+      expectTrue (length (nub (map fst tops)) >= 44),
+      expectTrue (elem "Stdout" (map labelName labels)),
+    ])
+
+test "transact's step parameter prints with no effect row" = whenSpawned
+  (signaturesOfKind "lib")
+  (rows => match filter (startsWith "transact : ") (map snd rows)
+    [sig] => expectAll [
+      expectTrue (contains "(Db -> Result String (Db, a)) ->" sig),
+      expectEqual [["FileRead path", "FileWrite path"]] (rowsOf sig),
+    ]
+    other =>
+      Fail
+        "expected one printed `transact` signature"
+        "1"
+        (intToString (length other)))
 
 -- The `error:` lines `medaka check` printed for the fixture spawned as `key`,
 -- each without its `error: <path>` prefix; an error when it was accepted.
 refusalsOf : String -> String -> <Exec, IO> Result String (List String)
 refusalsOf key rel = do
-  (code, out, err) <- spawnResult key
-  if code == 0 then
+  r <- spawnResult key
+  if r.spCode == 0 then
     Err "\{rel} was accepted: it must be refused"
   else
     Ok
       (filterMap
         (stripPrefix "error: \{underRoot rel}")
-        (lines "\{out}\n\{err}"))
+        (outErrLines r.spOut r.spErr))
 
 test "a step that prints is refused by transact, as its only error" =
   match refusalsOf "fixture/transact_step_io" "sqlite/test/transact_step_io.mdk"
@@ -775,11 +798,12 @@ test "the phantom Expr layer refuses a mistyped query with both its errors" =
 -- What the manifest spawn `key` printed on stdout.
 manifestOf : String -> <Exec, IO> Result String String
 manifestOf key = do
-  (code, out, err) <- spawnResult key
-  if code == 0 then
-    Ok out
+  r <- spawnResult key
+  if r.spCode == 0 then
+    Ok r.spOut
   else
-    Err "\{key}: medaka manifest exited \{intToString code}: \{out}\{err}"
+    Err
+      "\{key}: medaka manifest exited \{intToString r.spCode}: \{r.spOut}\{r.spErr}"
 
 -- Passes when the file at `rel` is byte for byte what the manifest spawn `key`
 -- printed.

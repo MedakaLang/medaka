@@ -1,7 +1,8 @@
--- | sqlite.lib.sqlexec — the statement EXECUTOR: `Db -> Stmt -> (Db, ExecOut)`.
+-- | sqlite.lib.sqlexec — the statement EXECUTOR:
+-- `Db -> Stmt -> Result String (Db, ExecOut)`.
 --
 -- Stage 3 of the SQL front end, and the last one.  `lib.sqlstmt` turns SQL text
--- into a `Stmt`; this module runs a `Stmt` on a database value by
+-- into a `Stmt`; this module runs a `Stmt` on a database value, in memory, by
 -- dispatching it to the engine that already exists:
 --
 --   `SSelect` → `lib.sqlstmt.runSelect` (the query engine, `lib.select`)
