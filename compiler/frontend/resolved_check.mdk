@@ -33,7 +33,6 @@ import frontend.ast.{
   patBinders,
 }
 import frontend.ast_walk.{BodyOwner(..), DeclBody(..), childExprs, declBodies}
-import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import support.util.{reverseL}
 
 -- A violated scope invariant, with the span of the nearest enclosing `ELoc`
@@ -68,10 +67,22 @@ localRefFaults d = reverseL (bodiesFaults (declBodies d) [])
 -- The faults of one clause: its parameters bind over its body.
 export
 clauseRefFaults : List Pat -> Expr -> List RefFault
-clauseRefFaults ps body = reverseL (paramsFaults ps omEmpty None body [])
+clauseRefFaults ps body = reverseL (paramsFaults ps [] None body [])
 
--- Name -> every binder of that name in scope, innermost first.
-type Scope = OrdMap (List BinderId)
+-- Every binder in scope, innermost first.  A body's scope holds a handful of
+-- binders, so a cons per binder and a scan per reference allocate less than a
+-- persistent map keyed by name.
+type Scope = List (String, BinderId)
+
+holdsName : String -> Scope -> Bool
+holdsName _ [] = False
+holdsName n ((m, _) :: rest) = n == m || holdsName n rest
+
+holdsBinder : String -> BinderId -> Scope -> Bool
+holdsBinder n b sc = go sc
+  where
+    go [] = False
+    go ((m, c) :: rest) = n == m && b == c || go rest
 
 bodiesFaults : List DeclBody -> List RefFault -> List RefFault
 bodiesFaults [] acc = acc
@@ -79,21 +90,14 @@ bodiesFaults ((DeclBody owner body) :: rest) acc =
   bodiesFaults rest (ownerFaults owner body acc)
 
 ownerFaults : BodyOwner -> Expr -> List RefFault -> List RefFault
-ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps omEmpty None body acc
-ownerFaults (OwnerImplMethod _ _ ps) body acc =
-  paramsFaults ps omEmpty None body acc
+ownerFaults (OwnerClause _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerImplMethod _ _ ps) body acc = paramsFaults ps [] None body acc
 ownerFaults (OwnerIfaceDefault _ _ ps) body acc =
-  paramsFaults ps omEmpty None body acc
-ownerFaults (OwnerLetGroup _ ps) body acc =
-  paramsFaults ps omEmpty None body acc
-ownerFaults (OwnerTest _) body acc = walk omEmpty None body acc
+  paramsFaults ps [] None body acc
+ownerFaults (OwnerLetGroup _ ps) body acc = paramsFaults ps [] None body acc
+ownerFaults (OwnerTest _) body acc = walk [] None body acc
 ownerFaults (OwnerProp _ params) body acc =
-  scopedFaults
-    (map ((PropParam x _ b _) => (x, b)) params)
-    omEmpty
-    None
-    body
-    acc
+  scopedFaults (map ((PropParam x _ b _) => (x, b)) params) [] None body acc
 
 paramsFaults : List Pat ->
   Scope ->
@@ -116,18 +120,15 @@ scopedFaults binders sc loc body acc =
 
 insertBinders : List (String, BinderId) -> Scope -> Scope
 insertBinders [] sc = sc
-insertBinders ((n, b) :: rest) sc = insertBinders rest (insertBinder n b sc)
-
-insertBinder : String -> BinderId -> Scope -> Scope
-insertBinder n b sc = match omLookup n sc
-  Some bs => omInsert n (b :: bs) sc
-  None => omInsert n [b] sc
+insertBinders (nb :: rest) sc = insertBinders rest (nb :: sc)
 
 -- One fault per binder that repeats an earlier binder's id.
 sharedFaults : List (String, BinderId) ->
   Option Loc ->
   List RefFault ->
   List RefFault
+sharedFaults [] _ acc = acc
+sharedFaults [_] _ acc = acc
 sharedFaults binders loc acc = sharedGo binders [] loc acc
 
 sharedGo : List (String, BinderId) ->
@@ -146,12 +147,10 @@ sharedGo ((n, b) :: rest) seen loc acc =
 walk : Scope -> Option Loc -> Expr -> List RefFault -> List RefFault
 walk sc loc (EVar n) acc
   | isHint n = acc
-  | otherwise = match omLookup n sc
-    Some (_ :: _) => UnstampedLocal n loc :: acc
-    _ => acc
-walk sc loc (ERef n (Local b)) acc = match omLookup n sc
-  Some bs => if any (== b) bs then acc else DanglingLocal n b loc :: acc
-  None => DanglingLocal n b loc :: acc
+  | holdsName n sc = UnstampedLocal n loc :: acc
+  | otherwise = acc
+walk sc loc (ERef n (Local b)) acc =
+  if holdsBinder n b sc then acc else DanglingLocal n b loc :: acc
 walk _ _ (ERef _ (Global _)) acc = acc
 walk sc _ (ELoc l e) acc = walk sc (Some l) e acc
 walk sc loc (EApp f x) acc = walk sc loc x (walk sc loc f acc)
@@ -165,18 +164,59 @@ walk sc loc (ELetGroup binds body) acc =
   let binders = map letBinder binds
   let groupScope = insertBinders binders sc
   let acc1 = sharedFaults binders loc acc
-  walk
-    groupScope
-    loc
-    body
-    (fold (a lb => letBindFaults groupScope loc lb a) acc1 binds)
+  walk groupScope loc body (letBindsFaults groupScope loc binds acc1)
 walk sc loc (EMatch scrut arms) acc =
-  fold (a arm => armFaults sc loc arm a) (walk sc loc scrut acc) arms
-walk sc loc (EGuards arms) acc =
-  fold (a arm => guardArmFaults sc loc arm a) acc arms
+  armsFaults sc loc arms (walk sc loc scrut acc)
+walk sc loc (EGuards arms) acc = guardArmsFaults sc loc arms acc
 walk sc loc (EBlock stmts) acc = stmtsFaults sc loc stmts acc
 walk sc loc (EDo _ stmts) acc = stmtsFaults sc loc stmts acc
-walk sc loc e acc = fold (a x => walk sc loc x a) acc (childExprs e)
+walk sc loc e acc = walkAll sc loc (childExprs e) acc
+
+walkAll : Scope -> Option Loc -> List Expr -> List RefFault -> List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+walkAll _ _ [] acc = acc
+walkAll sc loc (x :: rest) acc = walkAll sc loc rest (walk sc loc x acc)
+
+letBindsFaults : Scope ->
+  Option Loc ->
+  List LetBind ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+letBindsFaults _ _ [] acc = acc
+letBindsFaults sc loc (lb :: rest) acc =
+  letBindsFaults sc loc rest (letBindFaults sc loc lb acc)
+
+armsFaults : Scope -> Option Loc -> List Arm -> List RefFault -> List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+armsFaults _ _ [] acc = acc
+armsFaults sc loc (arm :: rest) acc =
+  armsFaults sc loc rest (armFaults sc loc arm acc)
+
+guardArmsFaults : Scope ->
+  Option Loc ->
+  List GuardArm ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+guardArmsFaults _ _ [] acc = acc
+guardArmsFaults sc loc (arm :: rest) acc =
+  guardArmsFaults sc loc rest (guardArmFaults sc loc arm acc)
+
+clausesFaults : Scope ->
+  Option Loc ->
+  List FunClause ->
+  List RefFault ->
+  List RefFault
+-- Bound: hot compiler path: the where-go form allocates one closure per call until the lambda-lift pass (#4878); convert then.
+-- lint-disable-next-line rule-threaded-invariant
+clausesFaults _ _ [] acc = acc
+clausesFaults sc loc ((FunClause ps body) :: rest) acc =
+  clausesFaults sc loc rest (paramsFaults ps sc loc body acc)
 
 isPVar : Pat -> Bool
 isPVar (PVar _ _ _) = True
@@ -187,7 +227,7 @@ letBinder (LetBind n _ _ b) = (n, b)
 
 letBindFaults : Scope -> Option Loc -> LetBind -> List RefFault -> List RefFault
 letBindFaults sc loc (LetBind _ clauses _ _) acc =
-  fold (a (FunClause ps body) => paramsFaults ps sc loc body a) acc clauses
+  clausesFaults sc loc clauses acc
 
 armFaults : Scope -> Option Loc -> Arm -> List RefFault -> List RefFault
 armFaults sc loc (Arm pat gs body) acc =
