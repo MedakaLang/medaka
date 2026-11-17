@@ -2051,12 +2051,15 @@ query db sel rt = do
 -- | Execute a `Select` with DISTINCT semantics: identical to `query` through
 --   ORDER BY, but dedups on the DECODED, PROJECTED rows and applies LIMIT/OFFSET
 --   AFTER the dedup (SQL: DISTINCT collapses the result set, LIMIT slices what's
---   left).  `nub` is stable, so the ORDER BY ordering survives the dedup.
+--   left).  Rows that compare equal under their columns' collations collapse
+--   first, as cells; `nub` then collapses what decodes alike.  Both are stable, so
+--   the ORDER BY ordering survives the dedup.
 export
 queryDistinct : Eq a => Db -> Select -> RowType a -> Result String (List a)
 queryDistinct db sel rt = do
   rows <- runPipeline db sel
-  decoded <- decodeCells rt rows []
+  colls <- armCollations db sel
+  decoded <- decodeCells rt (distinctKeys colls rows) []
   Ok (dropTakeList (selOffset sel) (selLimit sel) (nub decoded))
 
 -- ---------------------------------------------------------------------------

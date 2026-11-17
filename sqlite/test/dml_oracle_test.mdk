@@ -2636,16 +2636,20 @@ caseWords k = [k.seed, k.statement]
 caseArgs : List Case -> List String
 caseArgs = flatMap caseWords
 
-corpusDiffFacts : CorpusClass ->
-  Int ->
-  <Exec, FileRead, IO> Result String String
-corpusDiffFacts c stride = do
+corpusDiffCases : List Case -> <Exec, FileRead, IO> Result String String
+corpusDiffCases cases = do
   cli <- mainBin ()
   spawnOut
     corpusTimeoutSeconds
     "sh"
     (["-c", corpusDiffScript, "sh", cli, seedBlob, floatNormalizer]
-      ++ caseArgs (everyNth stride (filter inSample (corpus c))))
+      ++ caseArgs cases)
+
+corpusDiffFacts : CorpusClass ->
+  Int ->
+  <Exec, FileRead, IO> Result String String
+corpusDiffFacts c stride =
+  corpusDiffCases (everyNth stride (filter inSample (corpus c)))
 
 -- A class row passes when the run printed no `FAIL` line and reached its end.
 gradeCorpusRun : Result String String -> Expectation
@@ -2669,3 +2673,14 @@ test "corpus: comparisons, affinity, storage-class order, collation, seeks and w
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
+
+-- Sorting, grouping, DISTINCT and min/max under a collation are not sampled by
+-- the stride above, and a dedup that ignores the collation shows only on values
+-- that differ by case or by trailing spaces: every such statement runs.
+collatedAggregates : Case -> Bool
+collatedAggregates k =
+  any (w => contains w k.statement) ["DISTINCT", "GROUP BY", "min(", "max("]
+
+test "corpus: DISTINCT, GROUP BY and min/max over every column answer as sqlite3" =
+  gradeCorpusRun
+    (corpusDiffCases (filter collatedAggregates (filter inSample (corpus Cmp))))
