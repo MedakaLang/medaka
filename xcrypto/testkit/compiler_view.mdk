@@ -202,8 +202,9 @@ diagnostic r = match filter (l => trim l /= "") (lines r.out ++ lines r.err)
 verbSeconds : Int
 verbSeconds = 120
 
-spawn : List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Ran
-spawn args = match boundedVerbSeconds verbSeconds (medakaBin ()) args
+-- | The compiler at `bin` run on `args`.
+spawn : String -> List String -> <Exec> Result String Ran
+spawn bin args = match boundedVerbSeconds verbSeconds bin args
   Err e => Err "could not run medaka \{unwords args}: \{e}"
   Ok (code, out, err) => Ok Ran { code = code, out = out, err = err }
 
@@ -240,7 +241,17 @@ moduleDecls : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
 moduleDecls path = do
   dir <- scratchDir ()
-  ran <- spawn [
+  parseInto (medakaBin ()) dir path
+
+{- | `moduleDecls` with the compiler at `bin`, rendering into the existing
+   directory `dir`, which is removed whether or not the snapshot ran. -}
+export
+parseInto : String ->
+  String ->
+  String ->
+  <Exec, FileRead> Result String (Result String (List Sexp))
+parseInto bin dir path = do
+  let args = [
     "snapshot",
     "--new",
     "--out",
@@ -249,19 +260,22 @@ moduleDecls path = do
     "parse,comments",
     path,
   ]
-  let decls = renderedParse dir path ran
+  let decls = map (renderedParse dir path) (spawn bin args)
   () <- removeDir dir
-  Ok decls
+  decls
 
-{- | What the compiler shows of the module at `path`. `Err` only when a verb
-   could not be run or its scratch directory could not be made or removed. -}
+{- | What the compiler at `bin` shows of the module at `path`. `Err` only
+   when a verb could not be run or its scratch directory could not be made
+   or removed. -}
 export
 viewModule : String ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String View
-viewModule path = do
-  checked <- spawn ["check", path]
-  listed <- spawn ["check", "--json", path]
-  decls <- moduleDecls path
+  String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String View
+viewModule bin path = do
+  checked <- spawn bin ["check", path]
+  listed <- spawn bin ["check", "--json", path]
+  dir <- scratchDir ()
+  decls <- parseInto bin dir path
   let files =
     map (fs => map canonicalizePath fs) (loadedFiles (medakaRoot ()) listed.out)
   Ok View { modulePath = path, check = checked, files = files, decls = decls }

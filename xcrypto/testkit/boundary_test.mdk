@@ -15,6 +15,8 @@ import testkit.boundary.{
   importFindings,
   interfaceNames,
   rowLabels,
+  shadowFindings,
+  spellingFindings,
   testFindings,
 }
 import testkit.compiler_view.{Sexp, readSexps}
@@ -211,6 +213,57 @@ test "testFindings: a test and a prop, and nothing else" = expectAll [
     (decls => expectEqual [] (testFindings "m.mdk" decls)),
 ]
 
+-- # spellingFindings and shadowFindings
+
+-- | `spellingFindings` over the parse `text`, with `list` and `crypto/sha256`
+-- as the stdlib and `lib` as the one allowed directory.
+spelled : String -> List String -> Expectation
+spelled text want = withDecls text (decls =>
+  expectEqual
+    want
+    (spellingFindings ["list", "crypto/sha256"] ["lib"] "m.mdk" decls))
+
+test "spellingFindings: a stdlib module, and a module spelled from an allowed directory" =
+  spelled
+    """(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseName ("crypto" "sha256" "digest")))
+(DUse false (UseWild ("lib" "helper")))
+(DUse true (UseAlias ("lib" "sub" "h") "H"))"""
+    []
+
+test "spellingFindings: a bare sibling, a directory not allowed, and a bare directory" = spelled
+  """(DUse false (UseGroup ("helper") ((mem "h" false))))
+(DAttrib ((AttrDeprecated "x")) (DUse false (UseWild ("vartime" "fast"))))
+(DUse false (UseName ("lib" "helper")))"""
+  [
+    "m.mdk: imports helper, which is neither a stdlib module nor spelled from one of [lib]",
+    "m.mdk: imports vartime.fast, which is neither a stdlib module nor spelled from one of [lib]",
+    "m.mdk: imports lib, which is neither a stdlib module nor spelled from one of [lib]",
+  ]
+
+test "spellingFindings: an import of a shape the compiler does not write is a finding" = spelled
+  """(DUse false (UseOther ("lib" "helper")))"""
+  ["m.mdk: an import whose module the reader cannot name"]
+
+test "shadowFindings: a file whose path ends with a stdlib module's path, at a segment boundary" =
+  expectEqual
+    [
+      "x/test/list.mdk: has the path of the stdlib module list, which it replaces for an importer in its directory",
+      "x/list.mdk: has the path of the stdlib module list, which it replaces for an importer in its directory",
+      "x/a/crypto/sha256.mdk: has the path of the stdlib module crypto.sha256, which it replaces for an importer in its directory",
+    ]
+    (shadowFindings
+      ["list", "crypto/sha256"]
+      "x"
+      [
+        "test/list.mdk",
+        "list.mdk",
+        "a/crypto/sha256.mdk",
+        "lib/mylist.mdk",
+        "sha256.mdk",
+        "test/list_test.mdk",
+      ])
+
 -- # importFindings and fenceFindings
 
 reach : Reach
@@ -243,6 +296,31 @@ test "importFindings: a file outside, and one whose directory only starts the sa
     (importFindings reach "m.mdk" [
       "/p/x/time.mdk", "/p/x/library/a.mdk", "/r/stdlibx/a.mdk"
     ])
+
+test "importFindings and fenceFindings: an empty or relative directory path admits and fences nothing, and is a finding" = expectAll
+  [
+    expectEqual
+      [
+        "m.mdk: the directory stdlib has no absolute canonical path: \"\"",
+        "m.mdk: the directory lib has no absolute canonical path: \"\"",
+        "m.mdk: the directory vartime has no absolute canonical path: \"p/x/vartime\"",
+        "m.mdk: loads /p/x/lib/a.mdk, which is neither in the stdlib nor under one of [lib]",
+      ]
+      (importFindings
+        Reach {
+          stdlib = "",
+          allowed = [Dir { name = "lib", canonical = "" }],
+          fenced = [Dir { name = "vartime", canonical = "p/x/vartime" }],
+        }
+        "m.mdk"
+        ["/p/x/lib/a.mdk"]),
+    expectEqual
+      ["m.mdk: the directory vartime has no absolute canonical path: \"\""]
+      (fenceFindings
+        [Dir { name = "vartime", canonical = "" }]
+        "m.mdk"
+        ["/p/x/vartime/f.mdk"]),
+  ]
 
 test "fenceFindings: a shell module may load anything but a fenced directory" =
   expectEqual

@@ -3,12 +3,13 @@
 
    Test-support code, imported by the `*_test` modules of all three, which
    cannot import each other. `withTree` builds a tree of files in a scratch
-   directory; `oneFinding`, `flagged` and `clean` grade a `Result String
+   directory, and `withTreeIn` in one inside a given directory; `oneFinding`,
+   `flagged` and `clean` grade a `Result String
    Report` by what it holds; `ledgerText` renders a provenance ledger. -}
 
 import fs.{mkdirAll}
-import path.{dirname}
-import string.{join, unlines}
+import path.{dirname, isAbsolute}
+import string.{join, trim, unlines}
 import test.{
   Expectation(..),
   expectAll,
@@ -17,7 +18,7 @@ import test.{
   expectLineContainsAll,
   expectNoFindings,
 }
-import test_process.{withScratchDir}
+import test_process.{boundedVerb, expectSpawnOk, withScratchDir}
 import testkit.boundary.{Report(..)}
 
 -- # Scratch trees
@@ -44,9 +45,39 @@ export
 withTree : List (String, String) ->
   (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
-withTree files grade = withScratchDir (dir => match writeTree dir files
+withTree files grade = withScratchDir (dir => buildAndGrade files grade dir)
+
+buildAndGrade : List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+buildAndGrade files grade dir = match writeTree dir files
   Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
-  Ok _ => grade dir)
+  Ok _ => grade dir
+
+{- | `withTree`, with the scratch directory made inside `parent`, which must
+   be absolute, and removed after grading. A directory that cannot be
+   removed fails the test. -}
+export
+withTreeIn : String ->
+  List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withTreeIn parent files grade =
+  match boundedVerb "mktemp" ["-d", "\{parent}/.boundary-scratch.XXXXXX"]
+    Ok (0, out, _) =>
+      let dir = trim out
+      if not (isAbsolute dir) || dirname dir /= parent then
+        Fail "mktemp made \{debug dir}" "a directory in \{parent}" dir
+      else
+        let graded = buildAndGrade files grade dir
+        expectAll [graded, expectSpawnOk "rm" ["-rf", dir]]
+    Ok (code, _, err) =>
+      Fail
+        "mktemp exited \{intToString code}: \{err}"
+        "a directory in \{parent}"
+        "none"
+    Err e => Fail "could not run mktemp: \{e}" "a directory in \{parent}" "none"
 
 -- # Reports
 

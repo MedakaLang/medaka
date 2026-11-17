@@ -2,19 +2,21 @@
 
    Each control builds its modules in a scratch `xcrypto/` tree and runs
    `checkTree` over it, so the real tree is never written. K1 to K11, K15,
-   K17 to K29, K34 to K38, K42 to K51 and K53 to K54, and the disallowed arm
-   of K41, must yield a finding; K12 to K14, K16, K31 to K33, K39 and K52,
-   and the allowed arm of K41, must not; K30 holds one arm of each, and K40
-   must be an `Err`. K17 onward run `xcryptoBoundary` itself, except K41,
-   K49 and K50. A control asserts the text of the finding it exists for, not
+   K17 to K29, K34 to K38, K42 to K51, K53 to K54, K57, K58 and K60 to K63,
+   and the disallowed arm of K41, must yield a finding; K12 to K14, K16, K31
+   to K33, K39, K52 and K59, and the allowed arm of K41, must not; K30 holds
+   one arm of each, and K40 must be an `Err`. K17 onward run
+   `xcryptoBoundary` itself, except K41, K49 and K50. K62 builds its tree
+   inside `MEDAKA_ROOT`, where the real `xcrypto/` lives; every other
+   control builds outside it. A control asserts the text of the finding it exists for, not
    only that there is one: a module that fails to typecheck is itself a
    finding, and would otherwise satisfy any control by accident. Every
    control also asserts how many modules were scanned, so a walk that read
    nothing cannot pass a clean control.
 
    K55 and K56 hold the two compiler outputs the checker reads, so neither
-   can go empty unseen. The two pins hold what the checker assumes of the
-   stdlib.
+   can go empty unseen, and K64 that the parse's scratch directory is
+   removed. The two pins hold what the checker assumes of the stdlib.
 
    Runs natively: the controls spawn `medaka`, and the interpreter binds no
    subprocess extern. -}
@@ -29,17 +31,31 @@ import test.{
   expectFalse,
   expectNoFindings,
 }
-import test_process.{underRoot, withScratchDir}
+import test_process.{
+  boundedVerb,
+  medakaBin,
+  medakaRoot,
+  underRoot,
+  withScratchDir,
+}
 import testkit.boundary.{
   Boundary(..),
   checkBoundary,
   checkTree,
+  checkTreeWith,
   declFindings,
   interfaceNames,
   nodesTagged,
   xcryptoBoundary,
 }
-import testkit.compiler_view.{Sexp(..), View(..), moduleDecls, viewModule}
+import testkit.compiler_view.{
+  Sexp(..),
+  View(..),
+  moduleDecls,
+  parseInto,
+  readSexps,
+  viewModule,
+}
 import testkit.scratch.{
   clean,
   findingsOf,
@@ -47,6 +63,7 @@ import testkit.scratch.{
   oneFinding,
   scannedOf,
   withTree,
+  withTreeIn,
 }
 
 -- # Scratch trees
@@ -276,16 +293,22 @@ relay s = 1
 """,
       ),
     ]
-    (dir => expectAll [
-      flagged
-        3
-        ["vartime/fast.mdk, which is fenced off by vartime"]
-        (checkTree dir scratch),
-      oneFinding
-        3
-        ["shell/out.mdk, which is fenced off by shell"]
-        (checkTree dir shellScratch),
-    ])
+    (dir =>
+      let shelled = checkTree dir shellScratch
+      expectAll [
+        flagged
+          3
+          ["vartime/fast.mdk, which is fenced off by vartime"]
+          (checkTree dir scratch),
+        flagged 3 ["shell/out.mdk, which is fenced off by shell"] shelled,
+        flagged
+          3
+          [
+            "uses_shell.mdk: imports shell.out, which is neither a stdlib module nor spelled from one of [lib, vartime]",
+          ]
+          shelled,
+        expectEqual (Ok 2) (map length (findingsOf shelled)),
+      ])
 
 -- # K12 to K14 and K16: each must pass
 
@@ -961,7 +984,7 @@ impl Tick Int where
   ]
 
 -- | `lib/p.mdk` importing `ClockFn` through the import line `line`, with the
--- alias at `xcrypto/time/evil.mdk`.
+-- alias in the scratch project's `time/evil.mdk`.
 spacedImport : String -> List (String, String)
 spacedImport line = [
   manifest,
@@ -1139,10 +1162,20 @@ both x = helper (fast x)
       ),
     ]
     (dir =>
-      oneFinding
-        2
-        ["b.mdk: loads", "testkit/kit.mdk, which is fenced off by testkit"]
-        (checkTree dir xcryptoBoundary))
+      let r = checkTree dir xcryptoBoundary
+      expectAll [
+        flagged
+          2
+          ["b.mdk: loads", "testkit/kit.mdk, which is fenced off by testkit"]
+          r,
+        flagged
+          2
+          [
+            "b.mdk: imports testkit.kit, which is neither a stdlib module nor spelled from one of [vartime, lib]",
+          ]
+          r,
+        expectEqual (Ok 2) (map length (findingsOf r)),
+      ])
 
 test "K52: a row variable, host labels in text, a comparison in an impl, a local interface, and vartime loading lib" =
   withTree
@@ -1236,13 +1269,14 @@ tidy : String -> String
 tidy s = trim s
 """
 
--- | `grade` over the view of `xcrypto/lib/p.mdk`, holding `viewedModule`.
+-- | `grade` over the view of the scratch project's `lib/p.mdk`, holding
+-- `viewedModule`.
 withView : (String -> View -> <Exec, IO, FileRead, FileWrite> Expectation) ->
   <Exec, IO, FileRead, FileWrite> Expectation
 withView grade =
   withTree
     [("xcrypto/lib/p.mdk", viewedModule)]
-    (dir => match viewModule "\{dir}/xcrypto/lib/p.mdk"
+    (dir => match viewModule (medakaBin ()) "\{dir}/xcrypto/lib/p.mdk"
       Err e => Fail "the compiler could not be run: \{e}" "a view" "an Err"
       Ok v => grade dir v)
 
@@ -1263,6 +1297,218 @@ test "K56: the parse holds the module's declarations" = withView (_ v =>
   expectEqual
     (Ok ["DUse", "DTypeSig", "DFunDef"])
     (map (decls => map headOf decls) (v : View).decls))
+
+-- # K57 to K59: an import resolves the same from every consumer
+
+-- | A module named `helper` that reads the clock, unsigned so that it checks.
+decoyHelper : String
+decoyHelper =
+  """import time.{now}
+
+export
+helper x = x + floatToInt (now ()) * 0
+"""
+
+{- | `lib/p.mdk` importing `lib/helper.mdk` by the bare spelling `helper`,
+   with a decoy at `decoy`. `check` of `p` loads `lib/helper.mdk`; an entry
+   beside the decoy, or at the project root, loads the decoy. -}
+bareSibling : String -> List (String, String)
+bareSibling decoy = [
+  manifest,
+  ("xcrypto/lib/helper.mdk", helperModule),
+  (
+    "xcrypto/lib/p.mdk",
+    """import helper.{helper}
+
+export
+twice : Int -> Int
+twice x = helper (helper x)
+""",
+  ),
+  (decoy, decoyHelper),
+]
+
+test "K57: a bare import of a sibling, with a decoy at the project root or in test/" = expectAll
+  [
+    withTree (bareSibling "xcrypto/helper.mdk") (dir =>
+      oneFinding
+        2
+        [
+          "p.mdk: imports helper, which is neither a stdlib module nor spelled from one of [lib]",
+        ]
+        (checkTree dir xcryptoBoundary)),
+    withTree (bareSibling "xcrypto/test/helper.mdk") (dir =>
+      oneFinding
+        2
+        [
+          "p.mdk: imports helper, which is neither a stdlib module nor spelled from one of [lib]",
+        ]
+        (checkTree dir xcryptoBoundary)),
+  ]
+
+test "K58: a project file with the path of a stdlib module a pure module imports" =
+  withTree
+    [
+      manifest,
+      (
+        "xcrypto/lib/p.mdk",
+        """import list.{sort}
+
+export
+sorted : List Int -> List Int
+sorted xs = sort xs
+""",
+      ),
+      (
+        "xcrypto/test/list.mdk",
+        "export\nsort : List Int -> List Int\nsort xs = xs\n",
+      ),
+    ]
+    (dir =>
+      oneFinding
+        1
+        ["xcrypto/test/list.mdk: has the path of the stdlib module list"]
+        (checkTree dir xcryptoBoundary))
+
+test "K59: an import spelled from the project root, with decoys at the root, in test/ and in test/lib/" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/helper.mdk", helperModule),
+      (
+        "xcrypto/lib/p.mdk",
+        """import lib.helper.{helper}
+
+export
+twice : Int -> Int
+twice x = helper (helper x)
+""",
+      ),
+      ("xcrypto/helper.mdk", decoyHelper),
+      ("xcrypto/test/helper.mdk", decoyHelper),
+      ("xcrypto/test/lib/helper.mdk", decoyHelper),
+    ]
+    (dir => clean 2 (checkTree dir xcryptoBoundary))
+
+-- # K60 to K64: shapes each rule must still reach
+
+test "K60: a row nested in another row's result type, in a data field" =
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        """import time.{now}
+
+export data Ops (e : Effect) = Ops (Unit -> <e> (Unit -> <Clock> Float))
+
+export
+mk : Unit -> Ops <>
+mk _ = Ops (u => now)
+""",
+      ),
+    ]
+    (dir =>
+      oneFinding
+        1
+        ["p.mdk: declaration names Clock: DData Ops"]
+        (checkTree dir xcryptoBoundary))
+
+test "K61: an impl and a prop under an attribute" = expectAll [
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        """data Foo = Foo
+
+@inline
+impl Arbitrary Foo where
+  arbitrary _ = Foo
+""",
+      ),
+    ]
+    (dir =>
+      oneFinding
+        1
+        ["p.mdk: impl of Arbitrary, which is not a vetted interface"]
+        (checkTree dir xcryptoBoundary)),
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        """export
+plain : Int -> Int
+plain x = x
+
+@inline
+prop "plain" (n : Int) = plain n == n
+""",
+      ),
+    ]
+    (dir =>
+      oneFinding
+        1
+        ["p.mdk: prop declaration \"plain\""]
+        (checkTree dir xcryptoBoundary)),
+]
+
+test "K62: a file outside lib, in a tree inside MEDAKA_ROOT" =
+  withTreeIn
+    (canonicalizePath (medakaRoot ()))
+    [
+      manifest,
+      (
+        "xcrypto/ext/alias.mdk",
+        "export type ClockFn = Unit -> <Clock> Float\n",
+      ),
+      (
+        "xcrypto/lib/p.mdk",
+        """import ext.alias.{ClockFn}
+
+export data Ops = Ops ClockFn
+""",
+      ),
+    ]
+    (dir =>
+      flagged
+        1
+        ["p.mdk: loads", outside "ext/alias.mdk"]
+        (checkTree dir xcryptoBoundary))
+
+{- | A compiler that prints `text` for `check --json` and runs the real
+   compiler for every other verb. -}
+stubCompiler : String -> <FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> String
+stubCompiler text =
+  """#!/bin/sh
+if [ "$1" = check ] && [ "$2" = --json ]; then printf '%s' '\{text}'; exit 0; fi
+exec '\{canonicalizePath (medakaBin ())}' "$@"
+"""
+
+test "K63: a check --json that prints no files list is a finding" =
+  withTree
+    [("xcrypto/lib/p.mdk", viewedModule), ("bin/medaka", stubCompiler "{}")]
+    (dir => match boundedVerb "chmod" ["+x", "\{dir}/bin/medaka"]
+      Ok (0, _, _) =>
+        oneFinding
+          1
+          [
+            "p.mdk: the compiler shows no loaded files: check --json printed no files array",
+          ]
+          (checkTreeWith "\{dir}/bin/medaka" dir xcryptoBoundary)
+      _ => Fail "could not make the stub executable" "chmod exit 0" "other")
+
+test "K64: the parse's scratch directory is removed" =
+  withTree
+    [("xcrypto/lib/p.mdk", viewedModule)]
+    (dir =>
+      let out = "\{dir}/snapshot"
+      match mkdirAll out
+        Err e => Fail "could not make \{out}: \{e}" "a directory" "none"
+        Ok _ =>
+          let parsed = parseInto (medakaBin ()) out "\{dir}/xcrypto/lib/p.mdk"
+          expectAll [
+            expectEqual (Ok True) (map isOk parsed),
+            expectFalse (fileExists out),
+          ])
 
 -- # The walk
 
@@ -1304,29 +1550,68 @@ withStdlib grade = match stdlibParsed ()
 isCore : Parsed -> Bool
 isCore m = endsWith "/stdlib/core.mdk" m.file
 
-{- | An impl in a pure directory is vetted by its interface's bare name, so
-   an interface a stdlib module other than the prelude declared could share
-   a name with one a pure directory declares. -}
-test "pin: only stdlib/core.mdk declares interfaces, and they are pureIfaces and Arbitrary" = withStdlib
-  (mods => expectAll [
-    expectEqual
-      []
-      (flatMap
-        (m =>
-          if isCore m then
-            []
-          else
-            map (n => "\{m.file}: \{n}") (interfaceNames m.tree))
-        mods),
-    expectEqual
-      (sort ("Arbitrary" :: xcryptoBoundary.pureIfaces))
-      (sort (flatMap (m => interfaceNames m.tree) (filter isCore mods))),
-  ])
+-- | A declaration with the attributes around it removed.
+unattributed : Sexp -> Sexp
+unattributed (Node [Atom "DAttrib", _, inner]) = unattributed inner
+unattributed d = d
+
+-- | Whether `d`, under any attributes, is tagged one of `tags`.
+declTagged : List String -> Sexp -> Bool
+declTagged tags d = match unattributed d
+  Node ((Atom tag) :: _) => elem tag tags
+  _ => False
+
+isInterfaceDecl : Sexp -> Bool
+isInterfaceDecl d = declTagged ["DInterface"] d
 
 isTypeDecl : Sexp -> Bool
-isTypeDecl (Node ((Atom tag) :: _)) =
-  elem tag ["DData", "DNewtype", "DTypeAlias"]
-isTypeDecl _ = False
+isTypeDecl d = declTagged ["DData", "DNewtype", "DTypeAlias"] d
+
+-- | An attributed alias, an attributed interface and a plain signature, as
+-- the compiler's parse writes them.
+attributedParse : String
+attributedParse =
+  """(DAttrib ((AttrDeprecated "x")) (DTypeAlias true "Hidden" () (TyEffect ("Clock") None (TyCon "Float"))))
+(DAttrib ((AttrDeprecated "x")) (DInterface true false "Probe" ("a") () ()))
+(DTypeSig false "f" (TyCon "Int"))"""
+
+test "pin readers: an interface and a type declaration under an attribute are read" =
+  match readSexps attributedParse
+    Err e => Fail "the synthetic parse did not read: \{e}" "a parse" "an Err"
+    Ok decls => expectAll [
+      expectEqual [True, False, False] (map isTypeDecl decls),
+      expectEqual [False, True, False] (map isInterfaceDecl decls),
+    ]
+
+{- | An impl in a pure directory is vetted by its interface's bare name, so
+   an interface a stdlib module other than the prelude declared could share
+   a name with one a pure directory declares. R2 trusts a vetted interface
+   because its methods name no host label, so each one's declaration is read
+   too: Arbitrary's alone names one. -}
+test "pin: only stdlib/core.mdk declares interfaces, they are pureIfaces and Arbitrary, and only Arbitrary names a host label" = withStdlib
+  (mods =>
+    let core = filter isCore mods
+    expectAll [
+      expectEqual
+        []
+        (flatMap
+          (m =>
+            if isCore m then
+              []
+            else
+              map (n => "\{m.file}: \{n}") (interfaceNames m.tree))
+          mods),
+      expectEqual
+        (sort ("Arbitrary" :: xcryptoBoundary.pureIfaces))
+        (sort (flatMap (m => interfaceNames m.tree) core)),
+      expectEqual
+        (map
+          (m => "\{m.file}: declaration names Rand: DInterface Arbitrary")
+          core)
+        (flatMap
+          (m => declFindings [] m.file (filter isInterfaceDecl m.tree))
+          core),
+    ])
 
 hasRow : Sexp -> Bool
 hasRow d = not (isEmpty (nodesTagged "TyEffect" [d] ++ nodesTagged "TyRow" [d]))

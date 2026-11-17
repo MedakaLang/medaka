@@ -24,6 +24,12 @@
      in the module's own directory or in one its `imports` row names, and in
      no directory its fences name. So every alias and interface a pure module
      names is declared in the stdlib or in a module these rules read.
+   - R5 holds only for the module as its own entry: the loader resolves an
+     import against the entry's directory first, then the project root,
+     then the stdlib. So every import a pure module writes names a stdlib
+     module or is spelled from the project root under an allowed directory
+     (`spellingFindings`), and no project file has a stdlib module's path
+     (`shadowFindings`). A dependent project's own files are not seen.
    - R6: a module that fails `medaka check` is a finding, never a skip.
    - R7 (`bindingFindings`): every top-level binding's checked type, read
      from `medaka check`, names only allowed labels. This is the only rule
@@ -36,8 +42,8 @@
    is trusted. -}
 
 import fs.{fixtureFiles}
-import list.{nub, reverse, takeWhile}
-import path.{stripPrefix}
+import list.{init, nub, reverse, takeWhile}
+import path.{isAbsolute, segments, stripPrefix}
 import string.{
   endsWith,
   fromChars,
@@ -50,7 +56,7 @@ import string.{
   toChars,
   trim,
 }
-import test_process.{medakaRoot, underRoot}
+import test_process.{medakaBin, medakaRoot, underRoot}
 import testkit.compiler_view.{
   Ran(..), Sexp(..), View(..), diagnostic, viewModule
 }
@@ -376,6 +382,69 @@ testFinding path kind items =
     _ => ""
   "\{path}: \{kind} declaration\{name} in a module that is not a *_test.mdk sibling"
 
+-- # Import spellings
+
+{- | The module one `DUse` node's items import, as path segments. A
+   `UseName` of more than one segment imports its last segment from the
+   module the others name. -}
+importedModule : List Sexp -> Option (List String)
+importedModule [_, Node ((Atom shape) :: (Node ids) :: _)] = do
+  segs <- traverse strOf ids
+  if shape == "UseName" && length segs > 1 then
+    init segs
+  else if elem shape ["UseName", "UseGroup", "UseWild", "UseAlias"] then
+    Some segs
+  else
+    None
+importedModule _ = None
+
+{- | One finding per import in `decls`, the parse of the pure module at
+   `path`, of a module that is neither one of `stdlib`, the stdlib's module
+   paths, nor spelled `dir.module` with `dir` one of `allowed`. A spelling
+   without a directory resolves against the directory of whichever module
+   is the entry, so it can load a different file for each consumer. -}
+export
+spellingFindings : List String ->
+  List String ->
+  String ->
+  List Sexp ->
+  List String
+spellingFindings stdlib allowed path decls =
+  flatMap (spellingFinding stdlib allowed path) (nodesTagged "DUse" decls)
+
+spellingFinding : List String ->
+  List String ->
+  String ->
+  List Sexp ->
+  List String
+spellingFinding stdlib allowed path items = match importedModule items
+  None => ["\{path}: an import whose module the reader cannot name"]
+  Some segs =>
+    let fromAllowed = match segs
+      dir :: _ :: _ => elem dir allowed
+      _ => False
+    if elem (join "/" segs) stdlib || fromAllowed then
+      []
+    else
+      [
+        "\{path}: imports \{join "." segs}, which is neither a stdlib module nor spelled from one of [\{join ", " allowed}]",
+      ]
+
+{- | One finding per file of `files`, the `.mdk` files of the project at
+   `projectDir` relative to it, whose path ends with the path of one of
+   `stdlib`. An importer in that file's directory loads it in place of the
+   stdlib module. -}
+export
+shadowFindings : List String -> String -> List String -> List String
+shadowFindings stdlib projectDir files =
+  flatMap
+    (f =>
+      map
+        (m =>
+          "\{projectDir}/\{f}: has the path of the stdlib module \{join "." (segments m)}, which it replaces for an importer in its directory")
+        (filter (m => f == "\{m}.mdk" || endsWith "/\{m}.mdk" f) stdlib))
+    files
+
 -- # Loaded files
 
 -- | A directory the boundary names, and its canonical absolute path.
@@ -390,32 +459,51 @@ public export data Reach = Reach {
   fenced : List Dir,
 }
 
+-- | Whether `file` is under `dir`. Nothing is under a path that is not
+-- absolute: the empty prefix would hold every file.
 isUnder : String -> String -> Bool
-isUnder dir file = isSome (stripPrefix dir file)
+isUnder dir file = isAbsolute dir && isSome (stripPrefix dir file)
+
+{- | One finding per directory of `dirs` whose canonical path is not
+   absolute, which `isUnder` never matches: an allowed one would admit
+   nothing, and a fenced one would fence nothing. -}
+dirFindings : String -> List Dir -> List String
+dirFindings path dirs =
+  map
+    (d =>
+      "\{path}: the directory \{d.name} has no absolute canonical path: \{debug d.canonical}")
+    (filter (d => not (isAbsolute d.canonical)) dirs)
 
 {- | One finding per file of `files`, the canonical files the loader opened
    for the module at `path`, that is under a fenced directory, or under
-   neither the stdlib nor an allowed directory. -}
+   neither the stdlib nor an allowed directory, and one per directory of
+   `reach` whose canonical path is not absolute. -}
 export
 importFindings : Reach -> String -> List String -> List String
 importFindings reach path files =
-  flatMap
-    (f => match fenceFinding reach.fenced path f
-      [] =>
-        if isUnder reach.stdlib f
-          || any (d => isUnder d.canonical f) reach.allowed then
-          []
-        else
-          [
-            "\{path}: loads \{f}, which is neither in the stdlib nor under one of [\{join ", " (map (d => d.name) reach.allowed)}]",
-          ]
-      found => found)
-    files
+  dirFindings
+      path
+      (Dir { name = "stdlib", canonical = reach.stdlib }
+        :: reach.allowed ++ reach.fenced)
+    ++ flatMap
+      (f => match fenceFinding reach.fenced path f
+        [] =>
+          if isUnder reach.stdlib f
+            || any (d => isUnder d.canonical f) reach.allowed then
+            []
+          else
+            [
+              "\{path}: loads \{f}, which is neither in the stdlib nor under one of [\{join ", " (map (d => d.name) reach.allowed)}]",
+            ]
+        found => found)
+      files
 
--- | One finding per file of `files` under a `fenced` directory.
+{- | One finding per file of `files` under a `fenced` directory, and one per
+   directory of `fenced` whose canonical path is not absolute. -}
 export
 fenceFindings : List Dir -> String -> List String -> List String
-fenceFindings fenced path files = flatMap (fenceFinding fenced path) files
+fenceFindings fenced path files =
+  dirFindings path fenced ++ flatMap (fenceFinding fenced path) files
 
 fenceFinding : List Dir -> String -> String -> List String
 fenceFinding fenced path f = match find (d => isUnder d.canonical f) fenced
@@ -475,6 +563,16 @@ modulesIn dir =
     Err e => Err "could not walk \{dir}: \{e}"
     Ok paths => Ok (filter (endsWith ".mdk") paths)
 
+{- | The path of every module of the stdlib at `dir`, relative to it and
+   without `.mdk`, as `crypto/sha256`. A test sibling is not a module. -}
+stdlibModules : String -> <FileRead> Result String (List String)
+stdlibModules dir = do
+  paths <- modulesIn dir
+  Ok
+    (filterMap
+      (p => stripPrefix dir p |> flatMap (stripSuffix ".mdk"))
+      (filter (p => not (endsWith "_test.mdk" p)) paths))
+
 -- | The reports added up, their findings in order.
 mergeReports : List Report -> Report
 mergeReports reports =
@@ -487,11 +585,12 @@ addReports a b = Report {
 }
 
 {- | What every module rule reads besides the module: the boundary, the
-   canonical stdlib and named directories, and the interfaces an impl may
-   be for. -}
+   canonical stdlib, its module paths and the named directories, and the
+   interfaces an impl may be for. -}
 data Context = Context {
   boundary : Boundary,
   stdlib : String,
+  modules : List String,
   dirs : List Dir,
   vetted : List String,
 }
@@ -522,6 +621,7 @@ scanModule ctx z v =
         ++ (if z.isPure then
           implFindings ctx.vetted v.modulePath decls
             ++ testFindings v.modulePath decls
+            ++ spellingFindings ctx.modules (nub z.allowed) v.modulePath decls
         else
           [])
   let loaded = match v.files
@@ -546,17 +646,18 @@ scanModule ctx z v =
 -- | A zone and what the compiler shows of each of its modules.
 data Viewed = Viewed { zone : Zone, views : List View }
 
--- | The modules of `z` under the project, as the compiler shows them. A pure
--- zone's test siblings are left out.
+-- | The modules of `z` under the project, as the compiler `bin` shows them.
+-- A pure zone's test siblings are left out.
 viewZone : String ->
+  String ->
   Boundary ->
   Zone ->
-  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Viewed
-viewZone root b z = do
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Viewed
+viewZone bin root b z = do
   paths <- modulesIn "\{root}/\{b.project}/\{z.dir}"
   let kept =
     if z.isPure then filter (p => not (endsWith "_test.mdk" p)) paths else paths
-  views <- traverse viewModule kept
+  views <- traverse (viewModule bin) kept
   Ok Viewed { zone = z, views = views }
 
 -- | The interfaces the pure zones' modules declare.
@@ -581,11 +682,29 @@ export
 checkTree : String ->
   Boundary ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-checkTree root b = do
-  viewed <- traverse (viewZone root b) (zonesOf b)
+checkTree root b = checkTreeWith (medakaBin ()) root b
+
+-- | `checkTree`, with the compiler at `bin`.
+export
+checkTreeWith : String ->
+  String ->
+  Boundary ->
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Report
+checkTreeWith bin root b = do
+  viewed <- traverse (viewZone bin root b) (zonesOf b)
+  let stdlib = canonicalizePath (underRoot "stdlib")
+  modules <- stdlibModules stdlib
+  let projectDir = "\{root}/\{b.project}"
+  projectFiles <- modulesIn projectDir
+  let shadowed =
+    shadowFindings
+      modules
+      projectDir
+      (map (f => optionOr f (stripPrefix projectDir f)) projectFiles)
   let ctx = Context {
     boundary = b,
-    stdlib = canonicalizePath (underRoot "stdlib"),
+    stdlib = stdlib,
+    modules = modules,
     dirs =
       map
         (n => Dir {
@@ -597,7 +716,8 @@ checkTree root b = do
   }
   Ok
     (mergeReports
-      (flatMap (zv => map (scanModule ctx zv.zone) zv.views) viewed))
+      (flatMap (zv => map (scanModule ctx zv.zone) zv.views) viewed
+        ++ [Report { scanned = 0, findings = shadowed }]))
 
 {- | `checkTree` over the repo root, `MEDAKA_ROOT` or the working directory.
 
