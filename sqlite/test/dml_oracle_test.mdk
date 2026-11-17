@@ -2610,7 +2610,7 @@ seedBlob = join "\n" (map (n => "-- SEED \{n}\n\{seedScript n}") seedNames)
 
 -- Every `stride`-th case of a class, so the sample spreads over the whole class.
 everyNth : Int -> List a -> List a
-everyNth stride xs = map snd (filter ((i, _) => i % stride == 0) (indexed xs))
+everyNth stride xs = indexed xs |> filter ((i, _) => i % stride == 0) |> map snd
 
 -- Statements the library refuses on purpose and `sqlite3` answers: the `COLLATE`
 -- operator and unary `+` are SQL features this library does not have.  They stay
@@ -2701,7 +2701,7 @@ corpusDiffFacts : CorpusClass ->
   Int ->
   <Exec, FileRead, IO> Result String String
 corpusDiffFacts c stride =
-  corpusDiffCases (everyNth stride (filter inSample (corpus c)))
+  corpus c |> filter inSample |> everyNth stride |> corpusDiffCases
 
 -- A class row passes when the run printed no `FAIL` line and reached its end.
 gradeCorpusRun : Result String String -> Expectation
@@ -2762,7 +2762,10 @@ collatedAggregates k =
 
 test "corpus: DISTINCT, GROUP BY and min/max over every column answer as sqlite3" =
   gradeCorpusRun
-    (corpusDiffCases (filter collatedAggregates (filter inSample (corpus Cmp))))
+    (corpus Cmp
+      |> filter inSample
+      |> filter collatedAggregates
+      |> corpusDiffCases)
 
 -- A TEXT column against a REAL, a compound inside `IN (SELECT ...)` and an
 -- `IN (SELECT ...)` over a REAL column are rare in the stride sample: every such
@@ -2775,4 +2778,4 @@ inFidelitySeeds k = any (== k.seed) fidelitySeeds
 
 test "corpus: a REAL as TEXT, a compound under IN and IN over a REAL column answer as sqlite3" =
   gradeCorpusRun
-    (corpusDiffCases (filter inFidelitySeeds (filter inSample (corpus Cmp))))
+    (corpus Cmp |> filter inSample |> filter inFidelitySeeds |> corpusDiffCases)

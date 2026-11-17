@@ -1006,12 +1006,11 @@ kwTabsSeedName c = "kwtabs\{intToString c}"
 
 kwTabsSeed : Int -> String
 kwTabsSeed c =
-  join
-    " "
-    (map
-      (w =>
-        "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
-      (take kwTabsChunk (drop (c * kwTabsChunk) keywordNames)))
+  drop (c * kwTabsChunk) keywordNames
+    |> take kwTabsChunk
+    |> map (w =>
+      "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
+    |> join " "
 
 -- The seed a position's template runs on, for the word at index `i` of
 -- `keywordNames`.

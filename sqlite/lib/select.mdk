@@ -2200,7 +2200,7 @@ applyCompoundOrder names types ob rows = do
   let results = map (n => (ECol (bareColumn n), Some n)) names
   keys <- resolveTerms RefOrderBy lookup results (map fst ob)
   sortKeys <- compileSortKeys lookup (zipKeys keys (map snd ob))
-  Ok (map fst (sortPairs sortKeys (map (r => (r, r)) rows)))
+  Ok (map (r => (r, r)) rows |> sortPairs sortKeys |> map fst)
 
 outLookup : List String -> List (Option C.ColumnType) -> Resolver
 outLookup names types =
@@ -2870,7 +2870,7 @@ runFlat : List Bool ->
 runFlat mask lookup ob cols kept = do
   projEvals <- compileProjections lookup cols
   sortKeys <- compileSortKeys lookup ob
-  Ok (map fst (sortPairs sortKeys (flatPairs mask cols projEvals kept)))
+  Ok (flatPairs mask cols projEvals kept |> sortPairs sortKeys |> map fst)
 
 -- ---------------------------------------------------------------------------
 -- The grouped path
@@ -2919,7 +2919,7 @@ runGrouped lookup gb h ob cols kept = do
   let survivors = filter hpred synths
   projEvals <- compileProjections slookup colsR
   sortKeys <- compileSortKeys slookup (zipKeys obR (map snd ob))
-  Ok (map fst (sortPairs sortKeys (pairRows colsR projEvals survivors)))
+  Ok (pairRows colsR projEvals survivors |> sortPairs sortKeys |> map fst)
 
 -- Bucket rows by their group key.  NO group-by keys ⇒ exactly ONE group over the
 -- whole (possibly empty) input, which is what makes `SELECT count(*) FROM t`
