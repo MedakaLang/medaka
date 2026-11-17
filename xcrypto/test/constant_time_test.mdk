@@ -24,13 +24,19 @@
    `xcrypto/test/ct/chacha20_probe.mdk` (a tainted key and tainted messages of
    0, 1, 63, 64, 65 and 130 bytes) and `lib.poly1305` over
    `xcrypto/test/ct/poly1305_probe.mdk` (a tainted one-time key and tainted
-   messages of 0, 1, 15, 16, 17 and 64 bytes), each at `O0` and `O2`.
+   messages of 0, 1, 15, 16, 17 and 64 bytes), each at `O0` and `O2`. The
+   `AEAD` row audits `lib.chacha20_poly1305` over
+   `xcrypto/test/ct/aead_probe.mdk`: `seal` over a tainted key and a tainted
+   plaintext, and the tag-check entry `tagCheck` over a tainted key, for
+   plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17,
+   at `O0` and `O2`; `open`, which branches on the verdict, is not audited.
 
    Runs natively: the controls spawn `medaka`, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
 import bytes as B
 import hex.{encode}
 import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
+import lib.chacha20_poly1305.{aeadKeyFromBytes, aeadNonceFromBytes, seal}
 import lib.hkdf.{Prk, expand, extract, prkFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.words.{loadLE, storeLE}
@@ -557,4 +563,72 @@ test "Poly1305: mac over a tainted one-time key and tainted messages is clean at
       expectEqual polyOut (stdoutLines "out " o2),
       expectEqual (Ok 12) (map length (stdoutLines "taint " o0)),
       expectEqual (Ok 12) (map length (stdoutLines "taint " o2)),
+    ])
+
+-- # AEAD
+
+-- | Byte `i` of the public pattern for `seed` that the AEAD probe computes,
+-- written again here: the probe shares no code with a test.
+aeadPattern : Int -> Int -> Int
+aeadPattern seed i = (61 * seed + 17 * i + 3) % 256
+
+aeadBytes : Int -> Int -> B.Bytes
+aeadBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (aeadPattern seed))
+
+-- | The plaintext and `aad` lengths the probe runs, as pairs.
+aeadClasses : List (Int, Int)
+aeadClasses =
+  flatMap (m => map (a => (m, a)) [0, 1, 16, 17]) [0, 1, 63, 64, 65, 130]
+
+{- | The `out` lines the probe prints for one plaintext length and `aad`
+   length, computed in this process: the sealed bytes, then the bit 1 for the
+   unchanged sealed input and 0 for the one with its last byte changed. -}
+aeadLines : (Int, Int) -> Result String (List String)
+aeadLines (m, a) = do
+  key <- aeadKeyFromBytes (aeadBytes 1 32)
+  nonce <- aeadNonceFromBytes (aeadBytes 2 12)
+  sealed <- seal key nonce (aeadBytes (a + 5) a) (aeadBytes (m + 7) m)
+  Ok [
+    "out seal.\{intToString m}.\{intToString a} \{encode sealed}",
+    "out ok.\{intToString m}.\{intToString a} 1",
+    "out bad.\{intToString m}.\{intToString a} 0",
+  ]
+
+aeadOut : Result String (List String)
+aeadOut = map (flatMap identity) (traverse aeadLines aeadClasses)
+
+aeadProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+aeadProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/aead_probe.mdk",
+  audited = [
+    "lib.chacha20_poly1305",
+    "lib.chacha20",
+    "lib.poly1305",
+    "lib.words",
+    "u32",
+  ],
+}
+
+{- | The probe ran 24 classes (six plaintext lengths by four `aad` lengths):
+   `seal` over a tainted key and plaintext, and `tagCheck` over a tainted key
+   for a good and a changed tag. Each class prints 4 `taint` lines (the
+   sealed output's first and last byte, and the two bits), which the harness
+   fails the audit on when one is zero, and 3 `out` lines. Both levels are
+   clean, and the declassified outputs equal the library's over the same
+   public inputs, the verdict bits being 1 and 0. -}
+test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted key are clean at O0 and O2" = withToolchain
+  (tc =>
+    let audit = runAudit tc (aeadProbe ())
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "AEAD at O0" o0,
+      clean "AEAD at O2" o2,
+      expectEqual (Ok 72) (map length aeadOut),
+      expectEqual aeadOut (stdoutLines "out " o0),
+      expectEqual aeadOut (stdoutLines "out " o2),
+      expectEqual (Ok 96) (map length (stdoutLines "taint " o0)),
+      expectEqual (Ok 96) (map length (stdoutLines "taint " o2)),
     ])

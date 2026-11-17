@@ -1,0 +1,174 @@
+{- | The ChaCha20-Poly1305 AEAD of RFC 8439 § 2.8, the one cipher suite of TLS 1.3.
+
+   `seal key nonce aad plaintext` is the ciphertext followed by the 16-byte
+   tag. `open key nonce aad sealed` is `Some plaintext` when `sealed` is a
+   ciphertext and a tag that `seal` could have made under the same `key`,
+   `nonce` and `aad`, and `None` for every other input: one failure value
+   for a sealed input shorter than 16 bytes, a wrong tag, a wrong `aad`, a
+   wrong key or a wrong nonce. No plaintext leaves this module before the tag
+   is verified, and nothing exported returns unverified plaintext.
+
+   `AeadKey` holds exactly 32 bytes and `AeadNonce` exactly 12, and
+   `aeadKeyFromBytes` and `aeadNonceFromBytes`, which return an `Err` for any
+   other length, are their only constructors. Each wraps the `lib.chacha20`
+   type of the same size, so a cipher key is not an AEAD key without passing
+   through the constructor. Neither has an `impl` or a `deriving`: `==`,
+   `debug` and string interpolation of an `AeadKey` or an `AeadNonce` do not
+   type check. The nonce is public in TLS; it is opaque here so that a length
+   other than 12 cannot reach the cipher, not to hide it.
+
+   The one-time key is the first 32 bytes of ChaCha20 block 0, the cipher
+   starts at block 1, and the tag is Poly1305 over `aad`, zeros to a multiple
+   of 16, the ciphertext, zeros to a multiple of 16, then the 8-byte
+   little-endian length of `aad` and of the ciphertext.
+
+   # What this module does not protect
+
+   Nonce uniqueness is the caller's: two `seal`s under one key and nonce leak
+   the xor of their plaintexts and let a forger recover the Poly1305 key, and
+   nothing here can tell the caller it happened. The key is plain `Bytes`
+   before `aeadKeyFromBytes` and the plaintext and ciphertext are plain
+   `Bytes` throughout: this module does not keep them from being compared,
+   shown or hashed by the caller. `seal` is an `Err` only for a plaintext of
+   more than 2^32 - 1 blocks of 64 bytes.
+
+   # Constant time
+
+   The key and the plaintext are secret. The nonce, `aad`, the ciphertext, the
+   received tag and every length are public. `seal` is `encrypt` and `mac` of
+   the two lower modules over public lengths, and branches on nothing secret.
+
+   `tagCheck` is the audited verdict entry: it recomputes the tag over `aad`
+   and the ciphertext part of `sealed`, xors it with the received tag byte by
+   byte into an accumulator that is zero exactly when the 16 bytes agree, and
+   reduces the accumulator to a bit with `U32` subtraction, a shift and a
+   mask. That bit is 1 for a match and 0 otherwise. It has no `if`, `match`
+   or `&&` on a byte of either tag, reads all 16 bytes of both whatever they
+   hold, and branches only on the public length of `sealed`.
+
+   `open` is the one place the bit is branched on, the declassification point,
+   in the exported wrapper that the audit does not enter. This is the shape of
+   `pds/lib/sign.mdk`, whose signing wrapper branches once on its validity bit
+   after an audited producer. An attacker learns whether the tag was valid from
+   the result of `open`; the audit shows that nothing earlier in the
+   computation takes a different path or address for a tag that is nearly
+   right. `open` decrypts only after the bit is 1. The probe calls `seal` and
+   `tagCheck`, never `open`: `xcrypto/test/constant_time_test.mdk` runs the
+   audit over `xcrypto/test/ct/aead_probe.mdk`, which taints the key and the
+   plaintext for `seal` and the key for `tagCheck`. Each secret-bearing entry
+   carries `@noinline`, so an audit finds its frame. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.chacha20.{Key, Nonce, block, encrypt, keyFromBytes, nonceFromBytes}
+import lib.poly1305.{mac, oneTimeKeyFromBytes}
+import lib.words.{storeLE}
+import u32 as U32
+import u8 as U8
+
+{- | The AEAD key: 32 bytes. -}
+export data AeadKey = AeadKey Key
+
+{- | The AEAD nonce: 12 bytes. -}
+export data AeadNonce = AeadNonce Nonce
+
+-- Length of the Poly1305 tag that ends a sealed input.
+tagLength : Int
+tagLength = 16
+
+{- | An `AeadKey` from exactly 32 bytes, an `Err` for any other length. -}
+@noinline
+export
+aeadKeyFromBytes : Bytes -> Result String AeadKey
+aeadKeyFromBytes secret = match keyFromBytes secret
+  Ok key => Ok (AeadKey key)
+  Err _ => Err "chacha20_poly1305: a key holds 32 bytes, not \{B.length secret}"
+
+{- | An `AeadNonce` from exactly 12 bytes, an `Err` for any other length. -}
+@noinline
+export
+aeadNonceFromBytes : Bytes -> Result String AeadNonce
+aeadNonceFromBytes bytes = match nonceFromBytes bytes
+  Ok nonce => Ok (AeadNonce nonce)
+  Err _ =>
+    Err "chacha20_poly1305: a nonce holds 12 bytes, not \{B.length bytes}"
+
+-- Zeros up to the next multiple of 16; none when the length is already one.
+padding : Bytes -> Bytes
+padding bytes =
+  B.fromArrayAssumeByteDomain (arrayMake ((16 - B.length bytes % 16) % 16) 0)
+
+-- The length as 8 little-endian bytes (RFC 8439 § 2.8).
+lengthBlock : Int -> Bytes
+lengthBlock n = storeLE [U32.truncate n, U32.truncate (shiftRight n 32)]
+
+-- What Poly1305 authenticates: RFC 8439 § 2.8.
+macInput : Bytes -> Bytes -> Bytes
+macInput aad ct = B.concat [
+  aad,
+  padding aad,
+  ct,
+  padding ct,
+  lengthBlock (B.length aad),
+  lengthBlock (B.length ct),
+]
+
+-- The tag over `aad` and `ct`, under the one-time key that block 0 yields.
+tagOver : Key -> Nonce -> Bytes -> Bytes -> Result String Bytes
+tagOver key nonce aad ct = do
+  oneTime <- oneTimeKeyFromBytes (B.take 32 (block key nonce 0))
+  Ok (mac oneTime (macInput aad ct))
+
+{- | `plaintext` encrypted under `key` and `nonce`, followed by the tag over
+   `aad` and the ciphertext. An `Err` only for a plaintext of more than
+   2^32 - 1 blocks. -}
+@noinline
+export
+seal : AeadKey -> AeadNonce -> Bytes -> Bytes -> Result String Bytes
+seal (AeadKey key) (AeadNonce nonce) aad plaintext = do
+  ct <- encrypt key nonce 1 plaintext
+  tag <- tagOver key nonce aad ct
+  Ok (B.concat [ct, tag])
+
+-- The bit that is 1 exactly when `acc` is 0: `acc - 1` wraps to 2^32 - 1 for
+-- zero, and for 1 to 255 stays below 256, so bit 8 of it is 1 only for zero.
+isZero : U32 -> U32
+isZero acc = U32.bitAnd (U32.shiftRight (acc - 1) 8) 1
+
+-- Every bit that differs between the two 16-byte tags, as one byte value.
+differences : Bytes -> Bytes -> U32
+differences expected received =
+  fold
+    (acc i => U32.bitOr acc (U32.fromU8 (U8.bitXor expected[i] received[i])))
+    0
+    [0..=tagLength - 1]
+
+{- | The audited verdict of `open`: 1 when the last 16 bytes of `sealed` are the
+   tag over `aad` and the rest of `sealed`, 0 otherwise, and 0 when `sealed` is
+   shorter than 16 bytes. It decrypts nothing and returns no byte. -}
+@noinline
+export
+tagCheck : AeadKey -> AeadNonce -> Bytes -> Bytes -> Int
+tagCheck (AeadKey key) (AeadNonce nonce) aad sealed =
+  let size = B.length sealed
+  if size < tagLength then
+    0
+  else match tagOver key nonce aad (B.take (size - tagLength) sealed)
+    Ok expected =>
+      U32.toInt
+        (isZero (differences expected (B.drop (size - tagLength) sealed)))
+    Err _ => 0
+
+-- The ciphertext part of `sealed` decrypted; only called once its tag has verified.
+decrypt : AeadKey -> AeadNonce -> Bytes -> Option Bytes
+decrypt (AeadKey key) (AeadNonce nonce) sealed =
+  match encrypt key nonce 1 (B.take (B.length sealed - tagLength) sealed)
+    Ok plaintext => Some plaintext
+    Err _ => None
+
+{- | The plaintext of `sealed` (the output of `seal`), or `None` when the tag
+   does not verify for any reason. The branch on the bit `tagCheck` returns is
+   the declassification point of this module. -}
+export
+open : AeadKey -> AeadNonce -> Bytes -> Bytes -> Option Bytes
+open key nonce aad sealed =
+  if tagCheck key nonce aad sealed == 1 then decrypt key nonce sealed else None

@@ -1,0 +1,98 @@
+{- | The constant-time probe for `lib.chacha20_poly1305`, run by
+   `xcrypto/test/constant_time_test.mdk` under `testkit.ct_audit`.
+
+   The key and every plaintext are public patterns computed here and tainted
+   byte by byte with `ctTaint`; the nonce and `aad` stay public. For each
+   plaintext length in 0, 1, 63, 64, 65 and 130 and each `aad` length in 0,
+   1, 16 and 17 (the lengths the cipher's block loop and the § 2.8 padding
+   branch on) it runs two things. `seal` under a tainted key over a tainted
+   plaintext prints `taint seal.<m>.<a>.first` and `.last` for the sealed
+   output, then `out` of a declassified copy. `tagCheck` under the same
+   tainted key over a public sealed input, made by `seal` under the public
+   key of the same pattern, prints `taint ok.<m>.<a>` and `out` of the bit
+   (1); over the same input with its last byte changed it prints `bad`
+   (0). It never calls `open`, whose branch on the bit is the declassification
+   point (the module doc). At the end it prints `gc <n>`. The test computes
+   the same outputs in its own process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.chacha20_poly1305.{
+  aeadKeyFromBytes, aeadNonceFromBytes, seal, tagCheck
+}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (3 + 61 * seed + 17 * i) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes seed n` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes seed n =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes seed n)
+
+-- | `bytes` with its last byte xored with 1.
+flipLast : Bytes -> Bytes
+flipLast bytes =
+  let last = B.length bytes - 1
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (B.length bytes) (i =>
+      if i == last then bitXor (U8.toInt bytes[i]) 1 else U8.toInt bytes[i]))
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug.
+unwrap : Result String a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "aead_probe: \{e}"
+
+-- | The taint of the first and last byte of `sealed`, then its hex declassified.
+reportSealed : String -> Bytes -> <IO, FFI "c"> Unit
+reportSealed label sealed =
+  println "taint \{label}.first \{ctVbits (U8.toInt sealed[0])}"
+  println
+    "taint \{label}.last \{ctVbits (U8.toInt sealed[B.length sealed - 1])}"
+  println
+    "out \{label} \{encode (B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) sealed)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> Int -> <IO, FFI "c"> Unit
+reportBit label bit =
+  println "taint \{label} \{ctVbits bit}"
+  println "out \{label} \{ctDeclassify bit}"
+
+-- | `seal` and `tagCheck` for a plaintext of `m` bytes and an `aad` of `a`.
+runCase : (Int, Int) -> <IO, FFI "c"> Unit
+runCase (m, a) =
+  let label = "\{m}.\{a}"
+  let nonce = unwrap (aeadNonceFromBytes (publicBytes 2 12))
+  let aad = publicBytes (a + 5) a
+  let key = unwrap (aeadKeyFromBytes (secretBytes 1 32))
+  let publicKey = unwrap (aeadKeyFromBytes (publicBytes 1 32))
+  reportSealed
+    "seal.\{label}"
+    (unwrap (seal key nonce aad (secretBytes (m + 7) m)))
+  let received = unwrap (seal publicKey nonce aad (publicBytes (m + 7) m))
+  reportBit "ok.\{label}" (tagCheck key nonce aad received)
+  reportBit "bad.\{label}" (tagCheck key nonce aad (flipLast received))
+
+-- | `runCase` for each class in turn.
+runAll : List (Int, Int) -> <IO, FFI "c"> Unit
+runAll [] = ()
+runAll (c :: rest) =
+  runCase c
+  runAll rest
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  runAll
+    (flatMap (m => map (a => (m, a)) [0, 1, 16, 17]) [0, 1, 63, 64, 65, 130])
+  println "gc \{ctGcCount 0 - gc0}"
