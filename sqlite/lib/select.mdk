@@ -17,7 +17,7 @@
 -- collide with `Ord`/`Eq`/`Bool` methods (`gt`/`eq`/`and`/...).
 
 import lib.recordfmt.{
-  Cell(..), Collation(..), nthCell, intCell, cellI64, compareValues
+  Cell(..), Collation(..), nthCell, intCell, cellI64, compareValues, realText
 }
 import lib.wideint as W
 import i64
@@ -1536,7 +1536,7 @@ cellToTextOp : Cell -> Option String
 cellToTextOp CNull = None
 cellToTextOp (CInt n) = Some "\{n}"
 cellToTextOp (CInt64 x) = Some (display x)
-cellToTextOp (CFloat f) = Some "\{f}"
+cellToTextOp (CFloat f) = Some (realText f)
 cellToTextOp (CText s) = Some s
 cellToTextOp (CTextRaw b) = Some (fromUtf8 b)
 cellToTextOp (CBlob b) = Some (blobToText b)
