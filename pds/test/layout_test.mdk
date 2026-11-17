@@ -1,0 +1,312 @@
+{- | `shell.layout`: which layout a data directory holds, and where each hosted
+   account's directory and secrets are.
+
+   Each `Layout` case is read off a scratch directory built for it: fresh
+   (nothing but the lock, or the residue of a `layout` write), legacy (a
+   layout-1 entry, an empty `accounts/` an upgrade left, a mount's
+   `lost+found`), and layout 2, whose file must say exactly `2\n`. Every
+   `hostedAccounts` refusal has its own directory, and `createAccount` is
+   checked to publish a whole account whatever a crashed earlier attempt left
+   under `.staging`.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, and creating an account builds a repository through
+   `buildCommit`, neither of which the interpreter binds. -}
+
+import fs.{mkdirAll}
+import hex.{decode}
+import list.{sort}
+import string.{endsWith}
+import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
+import lib.hosting.{Account, accountDid, makeAccount}
+import lib.pbkdf2.{Kdf}
+import lib.repo.{
+  Repo,
+  repoCommitCid,
+  repoExportBlocks,
+  repoInitFromKeyBytes,
+  repoLatestCommit,
+}
+import lib.sign.{Sign}
+import lib.tid.{tidParse}
+import shell.datadir.{DataDir(..), dataDirAt}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  accountKeyPath,
+  accountPasswordPath,
+  accountSecretsDir,
+  createAccount,
+  hostedAccounts,
+  readLayout,
+  writeLayout,
+}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErrContains,
+}
+import test.vector_runner.{expectInScratch, inScratch}
+
+-- # Scratch directories
+
+-- Make each path under `root`: a name ending in `/` is a directory, any
+-- other a file holding `text`.
+plant : String -> List (String, String) -> <FileWrite> Result String Unit
+plant root entries =
+  forEach
+    ((name, text) =>
+      if endsWith "/" name then
+        mkdirAll "\{root}/\{name}"
+      else
+        writeFile "\{root}/\{name}" text)
+    entries
+
+-- `read` of a fresh scratch directory holding `entries`, which is removed
+-- afterwards.
+readPlanted : (String -> <FileRead> Result String a) ->
+  List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String a
+readPlanted read entries = do
+  result <- inScratch (dir => do
+    () <- plant dir entries
+    read dir)
+  result
+
+-- The layout of a scratch directory holding `entries`.
+layoutOf : List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String Layout
+layoutOf entries = readPlanted (dir => readLayout (dataDirAt dir)) entries
+
+-- The accounts a scratch directory holding `entries` hosts, as DIDs.
+hostedOf : List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String (List String)
+hostedOf entries =
+  readPlanted
+    (dir => map (map accountDid) (hostedAccounts (dataDirAt dir)))
+    entries
+
+-- # Fixture accounts
+
+didA : String
+didA = "did:plc:layoutaccount000000000001"
+
+didB : String
+didB = "did:plc:layoutaccount000000000002"
+
+-- The files of one account directory under `accounts/`, with `genesis`
+-- holding `progress`.
+accountFiles : String -> String -> String -> List (String, String)
+accountFiles did handle progress = [
+  ("accounts/\{did}/", ""),
+  ("accounts/\{did}/handle", "\{handle}\n"),
+  ("accounts/\{did}/genesis", progress),
+]
+
+mustAccount : String -> String -> Account
+mustAccount did handle =
+  resultOrPanic "layout_test: fixture account" (makeAccount did handle)
+
+-- # Layout
+
+test "a directory holding nothing, or only the lock and a layout write's residue, is fresh" = expectAll
+  [
+    expectEqual (Ok LayoutFresh) (layoutOf []),
+    expectEqual (Ok LayoutFresh) (layoutOf [(".lock/", "")]),
+    expectEqual
+      (Ok LayoutFresh)
+      (layoutOf [(".lock/", ""), ("layout.tmp", "2\n")]),
+  ]
+
+test "a directory with no layout file that holds anything else is legacy: layout 1, a partial upgrade, a mount root" = expectAll
+  [
+    expectEqual (Ok LayoutLegacy) (layoutOf [("head", "bafy")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [(".lock/", ""), ("events/", "")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [("accounts/", "")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [("lost+found/", "")]),
+    expectEqual (Ok LayoutLegacy) (layoutOf [("session-secret", "00")]),
+  ]
+
+test "a layout file saying exactly 2 is layout 2; any other content is refused" = expectAll
+  [
+    expectEqual (Ok LayoutAccounts) (layoutOf [("layout", "2\n")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "2")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "1\n")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "2\r\n")]),
+    expectErrContains "not layout 2" (layoutOf [("layout", "")]),
+  ]
+
+test "writeLayout writes exactly 2 and a newline, and leaves a layout-2 directory alone" = expectInScratch
+  (dir =>
+    let first = do
+      () <- writeLayout (dataDirAt dir)
+      () <- writeLayout (dataDirAt dir)
+      text <- readFile "\{dir}/layout"
+      names <- listDir dir
+      layout <- readLayout (dataDirAt dir)
+      Ok (text, sort names, layout)
+    expectEqual (Ok ("2\n", ["layout"], LayoutAccounts)) first)
+
+-- # Hosted accounts
+
+test "the hosted accounts are the account directories, ascending by DID, with .staging skipped" = expectAll
+  [
+    expectEqual (Ok []) (hostedOf []),
+    expectEqual (Ok []) (hostedOf [("accounts/", "")]),
+    expectEqual
+      (Ok [didA, didB])
+      (hostedOf
+        (accountFiles didB "b.layout.test" "complete\n"
+          ++ accountFiles didA "a.layout.test" "unplanned\n"
+          ++ [("accounts/.staging/did:plc:staged/", "")])),
+  ]
+
+test "a directory whose name is not a DID is refused" =
+  expectErrContains
+    "is not an account directory"
+    (hostedOf (accountFiles "not-a-did" "a.layout.test" "complete\n"))
+
+test "a directory with no handle file, or a handle that is not one line, is refused" = expectAll
+  [
+    expectErrContains
+      "has no `handle` file"
+      (hostedOf [
+        ("accounts/\{didA}/", ""),
+        ("accounts/\{didA}/genesis", "complete\n"),
+      ]),
+    expectErrContains
+      "not one line"
+      (hostedOf
+        (accountFiles didA "a.layout.test\nb.layout.test" "complete\n")),
+    expectErrContains
+      "not one line"
+      (hostedOf [
+        ("accounts/\{didA}/", ""),
+        ("accounts/\{didA}/handle", "a.layout.test"),
+        ("accounts/\{didA}/genesis", "complete\n"),
+      ]),
+    expectErrContains
+      "account handle"
+      (hostedOf (accountFiles didA "not a handle" "complete\n")),
+  ]
+
+test "a missing or undecodable genesis file is refused (G-D6, G-D7)" = expectAll
+  [
+    expectErrContains
+      "genesis is missing"
+      (hostedOf [
+        ("accounts/\{didA}/", ""),
+        ("accounts/\{didA}/handle", "a.layout.test\n"),
+      ]),
+    expectErrContains
+      "planned 2 2"
+      (hostedOf (accountFiles didA "a.layout.test" "planned 2 2")),
+  ]
+
+test "two DIDs differing only by case are refused: one directory on a case-insensitive filesystem" =
+  expectErrContains
+    "differ only by case"
+    (hostedOf
+      (accountFiles "did:web:Layout.example" "a.layout.test" "complete\n"
+        ++ accountFiles "did:web:layout.example" "b.layout.test" "complete\n"))
+
+test "two accounts whose handles are equal ignoring case are refused, whichever spelling the second uses" = expectAll
+  [
+    expectErrContains
+      "handle a.layout.test"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ accountFiles didB "a.layout.test" "unplanned\n")),
+    expectErrContains
+      "handle a.layout.test"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ accountFiles didB "A.LAYOUT.TEST" "unplanned\n")),
+  ]
+
+-- # Paths
+
+test "each account's directory and secrets are one component named by its DID" =
+  let account = mustAccount didA "a.layout.test"
+  let dirOf = (DataDir root) => root
+  expectAll [
+    expectEqual
+      "data/accounts/\{didA}/"
+      (dirOf (accountDataDir (DataDir "data/") account)),
+    expectEqual "secrets/accounts/\{didA}/" (dirOf (accountSecretsDir account)),
+    expectEqual "secrets/accounts/\{didA}/key.hex" (accountKeyPath account),
+    expectEqual
+      "secrets/accounts/\{didA}/password"
+      (accountPasswordPath account),
+  ]
+
+-- # Creating an account
+
+secretHex : String
+secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+
+fixtureRepo : String -> <Sign "commit"> Repo
+fixtureRepo did =
+  resultOrPanic
+    "layout_test: fixture repository"
+    (repoInitFromKeyBytes
+      did
+      (resultOrPanic "layout_test: hex" (decode secretHex))
+      (resultOrPanic "layout_test: tid" (tidParse "3lba2s5ykxs2a")))
+
+fixtureCredential : Unit -> <Kdf> CredentialRecord
+fixtureCredential () =
+  resultOrPanic
+    "layout_test: credential"
+    (makeCredential
+      (resultOrPanic
+        "layout_test: hex"
+        (decode "000102030405060708090a0b0c0d0e0f"))
+      4
+      (passwordFromText "correct horse battery staple"))
+
+-- `createAccount` for account A over `dir`, then what `dir` holds.
+createdIn : String ->
+  <FileRead, FileWrite, Kdf, Sign "commit"> Result String (List String, List String, List String, String)
+createdIn dir = do
+  let account = mustAccount didA "a.layout.test"
+  let repo = fixtureRepo didA
+  blocks <- repoExportBlocks repo
+  () <- createAccount
+    (dataDirAt dir)
+    account
+    (repoCommitCid (repoLatestCommit repo))
+    blocks
+    (fixtureCredential ())
+  home <- listDir "\{dir}/accounts/\{didA}"
+  staging <- listDir "\{dir}/accounts/.staging"
+  hosted <- hostedAccounts (dataDirAt dir)
+  genesis <- readFile "\{dir}/accounts/\{didA}/genesis"
+  Ok (sort home, staging, map accountDid hosted, genesis)
+
+test "createAccount publishes the whole account in one rename, leaving .staging empty" = expectInScratch
+  (dir =>
+    expectEqual
+      (Ok (
+        ["blocks", "credential", "genesis", "handle", "head"],
+        [],
+        [didA],
+        "unplanned\n",
+      ))
+      (createdIn dir))
+
+test "createAccount finishes over what a crashed attempt left under .staging" = expectInScratch
+  (dir => expectEqual (Ok (
+    ["blocks", "credential", "genesis", "handle", "head"],
+    [],
+    [didA],
+    "unplanned\n",
+  )) (do
+    () <- plant dir [
+      ("accounts/.staging/\{didA}/", ""),
+      ("accounts/.staging/\{didA}/handle", "a.layout.test\n"),
+      ("accounts/.staging/\{didA}/head.tmp", "torn"),
+      ("accounts/.staging/\{didA}/genesis", "complete\n"),
+    ]
+    createdIn dir))

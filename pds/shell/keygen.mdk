@@ -6,10 +6,13 @@
    own is the flag vocabulary — `pds/serve.mdk` holds `keygen`'s roster beside
    `serve`'s.
 
-   Both secrets live at fixed paths relative to the working directory,
-   `secrets/key.hex` and `secrets/token.hex`, the same paths `serve` reads
-   them back from. Each path is written out literally at every call that
-   touches it, so the rows below name exactly the files they read and write.
+   Both secrets live at fixed paths relative to the working directory, the
+   same paths `serve` reads them back from: an account's signing key at
+   `secrets/accounts/<did>/key.hex` (`shell.layout`'s `accountKeyPath`,
+   built from an admitted `Account`), and the session-token secret at
+   `secrets/token.hex`. The token path is written out literally at every
+   call that touches it, so the rows below name exactly the files they read
+   and write.
 
    Nothing here renders a secret. A generated scalar reaches its file and the
    two public values derived from it, and no other output; the failure paths
@@ -20,8 +23,11 @@ import fs.{isDir}
 import hex.{encode}
 import io.{writeFilePrivate}
 import lib.did_key.{didKeyFromPublicKey}
+import lib.hosting.{Account}
 import lib.jwt.{serverSecretBytes}
 import lib.sign.{publicKeyCompressed, publicKeyForSecret, secretKeyFromBytes}
+import shell.datadir.{DataDir(..)}
+import shell.layout.{accountKeyPath, accountSecretsDir, secretsAccountsDir}
 
 {- | How many candidate scalars `keygen` will draw before giving up.
 
@@ -47,7 +53,7 @@ secretKeyDoor raw =
     Err "sign.secretKeyFromBytes: expected a 32-byte scalar in 1..n-1"
 
 -- A candidate admitted as a key, through `secretKeyDoor` and then the same
--- `secretKeyFromBytes` the server admits `secrets/key.hex` with.
+-- `secretKeyFromBytes` the server admits `secrets/accounts/<did>/key.hex` with.
 admitCandidate : Array Int -> Result String Bytes
 admitCandidate raw = do
   bytes <- secretKeyDoor raw
@@ -64,7 +70,8 @@ outOfByteRange raw i acc =
     outOfByteRange raw (i + 1) (bitOr acc (shiftRight raw[i] 8))
 
 {- | A fresh secp256k1 secret scalar, admitted by the same
-   `lib.sign.secretKeyFromBytes` the server admits `secrets/key.hex` with — so
+   `lib.sign.secretKeyFromBytes` the server admits
+   `secrets/accounts/<did>/key.hex` with — so
    `keygen` can produce no value `serve` would later refuse, and admits `d`
    only in `[1, n)`.
 
@@ -148,14 +155,29 @@ keygenRefusePath label path =
 export
 keygenSecretsDir : Unit ->
   <FileRead "secrets", FileWrite "secrets"> Result String Unit
-keygenSecretsDir () =
-  if fileExists "secrets" then match isDir "secrets"
+keygenSecretsDir () = keygenDir "secrets"
+
+-- | Create `secrets/accounts/` and `account`'s directory under it, each the
+-- way `keygenSecretsDir` creates `secrets/`, which must already exist.
+export
+keygenAccountDir : Account ->
+  <FileRead "secrets/accounts/*", FileWrite "secrets/accounts/*"> Result String Unit
+keygenAccountDir account = do
+  () <- match secretsAccountsDir
+    DataDir root => keygenDir root
+  match accountSecretsDir account
+    DataDir root => keygenDir root
+
+keygenDir : (path : String) ->
+  <FileRead path, FileWrite path> Result String Unit
+keygenDir path =
+  if fileExists path then match isDir path
     Ok True => Ok ()
-    Ok False => Err "refusing secrets: it exists and is not a directory"
-    Err message => Err "unreadable secrets: \{message}"
-  else match makeDir "secrets"
+    Ok False => Err "refusing \{path}: it exists and is not a directory"
+    Err message => Err "unreadable \{path}: \{message}"
+  else match makeDir path
     Ok () => Ok ()
-    Err message => Err "cannot create secrets: \{message}"
+    Err message => Err "cannot create \{path}: \{message}"
 
 -- | Write one generated secret to `path` at mode 0600. The existence refusal
 -- is re-applied here so no write path can bypass it, whatever the caller did.
@@ -169,20 +191,27 @@ keygenWrite label path bytes = do
     Err message => Err "unwritable \{label} \{path}: \{message}"
     Ok () => Ok ()
 
--- | Generate the signing key at `secrets/key.hex`, and report the two public
--- values that identify it. The scalar itself goes to the file and nowhere
--- else.
+-- | Generate `account`'s signing key at `secrets/accounts/<did>/key.hex`,
+-- and report the two public values that identify it. The scalar itself goes
+-- to the file and nowhere else.
 export
-keygenSigningKey : Unit ->
-  <FileRead "secrets/key.hex", FileWrite "secrets/key.hex", Rand, Stdout> Result String Unit
-keygenSigningKey () = do
+keygenSigningKey : Account ->
+  <FileRead "secrets/accounts/*", FileWrite "secrets/accounts/*", Rand, Stdout> Result String Unit
+keygenSigningKey account = do
   bytes <- keygenSecretBytes keygenAttempts
-  (publicHex, did) <- keygenSummary bytes
-  () <- keygenWrite "signing key" "secrets/key.hex" bytes
-  let () = putStrLn "keygen: wrote signing key secrets/key.hex (mode 0600)"
-  let () = putStrLn "keygen: public key \{publicHex}"
-  let () = putStrLn "keygen: did:key \{did}"
+  (publicHex, didKey) <- keygenSummary bytes
+  () <- keygenWrite "signing key" (accountKeyPath account) bytes
+  let () = keygenKeyLines account publicHex didKey
   Ok ()
+
+-- What a successful key write reports: where the key went and the two
+-- public values that identify it.
+keygenKeyLines : Account -> String -> String -> <Stdout> Unit
+keygenKeyLines account publicHex didKey =
+  let () =
+    putStrLn "keygen: wrote signing key \{accountKeyPath account} (mode 0600)"
+  let () = putStrLn "keygen: public key \{publicHex}"
+  putStrLn "keygen: did:key \{didKey}"
 
 -- | Generate the session-token secret at `secrets/token.hex`.
 export
@@ -204,23 +233,22 @@ keygenTokenSecret () = do
    cleanup failure preserves the original write error and also names the
    signing-key residue that may remain. -}
 export
-keygenSigningKeyAndTokenSecret : Unit ->
-  <FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Rand, Stdout> Result String Unit
-keygenSigningKeyAndTokenSecret () = do
+keygenSigningKeyAndTokenSecret : Account ->
+  <FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "secrets/accounts/*", FileWrite "secrets/token.hex", Rand, Stdout> Result String Unit
+keygenSigningKeyAndTokenSecret account = do
   keyBytes <- keygenSecretBytes keygenAttempts
-  (publicHex, did) <- keygenSummary keyBytes
+  (publicHex, didKey) <- keygenSummary keyBytes
   let secretBytes = tokenSecretBytes ()
-  () <- keygenWrite "signing key" "secrets/key.hex" keyBytes
+  let keyPath = accountKeyPath account
+  () <- keygenWrite "signing key" keyPath keyBytes
   match keygenWrite "session-token secret" "secrets/token.hex" secretBytes
-    Err message => match removeFile "secrets/key.hex"
+    Err message => match removeFile keyPath
       Ok () => Err message
       Err cleanup =>
         Err
-          "\{message}; cleanup of signing key secrets/key.hex also failed: \{cleanup}; the signing key may remain"
+          "\{message}; cleanup of signing key \{keyPath} also failed: \{cleanup}; the signing key may remain"
     Ok () =>
-      let () = putStrLn "keygen: wrote signing key secrets/key.hex (mode 0600)"
-      let () = putStrLn "keygen: public key \{publicHex}"
-      let () = putStrLn "keygen: did:key \{did}"
+      let () = keygenKeyLines account publicHex didKey
       let () =
         putStrLn
           "keygen: wrote session-token secret secrets/token.hex (mode 0600)"

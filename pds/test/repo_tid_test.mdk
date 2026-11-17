@@ -43,7 +43,7 @@ import lib.repo.{
   repoUpdate,
 }
 import lib.hosting.{Account}
-import lib.server_core.{AuthOutcome(..)}
+import lib.server_core.{AuthOutcome(..), ServerView(..)}
 import lib.store.{Store, storeRepo}
 import lib.xrpc.{XrpcCall(..)}
 import test.fixture_support.{contextAt, fixtureAccount, fixtureStore}
@@ -254,7 +254,7 @@ writeAt seconds nsid body store =
       (contextAt seconds 1)
       Unauthenticated
       revisionAccount
-      None
+      ServerView { sessionSecret = None, serverBlobBytes = 0 }
       store
       (ProcedureJsonCall nsid [] body)
   next

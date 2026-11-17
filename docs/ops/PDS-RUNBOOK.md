@@ -263,6 +263,17 @@ ln -sfn /opt/pds/releases/<previous-stamp> /opt/pds/current
 systemctl restart pds
 ```
 
+**A binary from before account directories cannot be rolled back to by this
+command alone.** The data directory it served is layout 1 (the account at the
+top of `data/`, its key at `secrets/key.hex`); once `pdsd upgrade-layout` has
+run, that binary does not find them. Rolling back across the upgrade means
+restoring the backup `PDS-DEPLOY.md`'s ["Upgrading to account
+directories"](PDS-DEPLOY.md#upgrading-to-account-directories) takes first, and
+the unit that passes `--did` and `--handle`; writes made since are not in it.
+The reverse also holds: the current binary refuses a layout-1 directory and
+changes nothing, so a symlink repointed forward onto an un-upgraded box fails
+at startup without damage.
+
 **Wait for readiness before step 2.** `systemctl is-active` goes green the
 instant systemd forks; this server needs ~4–5 s more before it is listening,
 and probing in that window reports a working rollback as a failed one — which
@@ -329,7 +340,7 @@ here, the service may be running perfectly and the question is what an
 attacker now holds.
 
 **What is on the box, and what holding it means.** The signing key
-(`/opt/pds/secrets/key.hex`), the session-token secret, and the account
+(`/opt/pds/secrets/accounts/<did>/key.hex`), the session-token secret, and the account
 credential. An attacker with all three can sign commits as this DID, mint
 sessions, and answer as this server. The backup *recipient* public key is
 there too and is not a secret; the age private key is not on the box, so

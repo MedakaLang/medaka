@@ -83,7 +83,7 @@ systemctl stop "$PDS_UNIT"
 
 # `tar -p` preserves the 0600 modes on the signing key, the session-token
 # secret and the credential. A backup that widened one restores into a server
-# that refuses to start (`requirePrivateMode`, pds/serve.mdk).
+# that refuses to start (`requirePrivateMode`, pds/shell/layout.mdk).
 #
 # The left side of a pipe runs in a subshell, and `set -o pipefail` is not
 # POSIX, so tar reports its own failure through a file. Without this, a tar

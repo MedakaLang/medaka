@@ -181,7 +181,9 @@ prepare_workload() {
 
   # One corpus, built once and copied: the loaded server and the idle control
   # server must be reading identical repositories, or their latencies are not
-  # comparable and the control proves nothing.
+  # comparable and the control proves nothing. The builder writes one
+  # account's repository; each server's `data/` wraps it as the single account
+  # directory of a layout-2 data directory.
   CORPUS_START=$(now_seconds)
   mkdir -p "$WORK/corpus"
   "$WORK/synth" build "$SHAPE" "$WORK/corpus" "$RECORDS" "$BLOBS" 1 \
@@ -190,10 +192,18 @@ prepare_workload() {
     fail 'corpus build failed'
   }
   cat "$WORK/corpus.out"
-  # Each server serves `data/` under its own working directory.
+  # Each server serves `data/` under its own working directory. The account
+  # directory is named by its DID and holds the corpus, its `handle` and an
+  # unplanned `genesis`; `layout` saying 2 makes the directory one `serve`
+  # hosts rather than refuses.
   mkdir -p "$WORK/root-loaded" "$WORK/root-control"
-  cp -R "$WORK/corpus" "$WORK/root-loaded/data"
-  cp -R "$WORK/corpus" "$WORK/root-control/data"
+  for root in "$WORK/root-loaded" "$WORK/root-control"; do
+    mkdir -p "$root/data/accounts"
+    cp -R "$WORK/corpus" "$root/data/accounts/$DID"
+    printf '%s\n' "$HANDLE" > "$root/data/accounts/$DID/handle"
+    printf 'unplanned\n' > "$root/data/accounts/$DID/genesis"
+    printf '2\n' > "$root/data/layout"
+  done
   printf 'phase corpus seconds=%s\n' "$(($(now_seconds) - CORPUS_START))"
 
   printf '%s\n' "$SECRET_HEX" > "$WORK/key.hex"
@@ -203,12 +213,13 @@ prepare_workload() {
   # secret or password file before it binds.
   chmod 600 "$WORK/key.hex" "$WORK/token.hex" "$WORK/password"
   # The server reads its secrets from fixed paths under its working
-  # directory; `cp -p` keeps the modes it grades.
+  # directory, each account's under `secrets/accounts/<did>/`; `cp -p` keeps
+  # the modes it grades.
   for root in "$WORK/root-loaded" "$WORK/root-control"; do
-    mkdir -p "$root/secrets"
-    cp -p "$WORK/key.hex" "$root/secrets/key.hex"
+    mkdir -p "$root/secrets/accounts/$DID"
+    cp -p "$WORK/key.hex" "$root/secrets/accounts/$DID/key.hex"
     cp -p "$WORK/token.hex" "$root/secrets/token.hex"
-    cp -p "$WORK/password" "$root/secrets/password"
+    cp -p "$WORK/password" "$root/secrets/accounts/$DID/password"
   done
 }
 
@@ -220,13 +231,16 @@ prepare_workload() {
 # repository — a rate-limited run measures the limiter instead of the read
 # path. It is also how this server is deployed (`pds/Caddyfile`).
 #
-# `secrets/password` present and no `--init`: the data directory already
-# holds the repository the corpus builder wrote, and it holds no credential
-# yet, so this start derives one. Each data directory is started exactly once.
+# The account's password file present and no `--init`: the account directory
+# already holds the repository the corpus builder wrote, and it holds no
+# credential yet, so this start derives one. `--init` would create a new
+# account and is refused over one the directory already hosts; `--did` and
+# `--handle` are refused without it, since the accounts are the directory's
+# listing. Each data directory is started exactly once.
 start_server() {
   tag=$1
   (cd "$WORK/root-$tag" && exec "$WORK/pdsd" \
-    --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+    --hostname "$HOSTNAME" \
     --port 0 --trusted-proxy) \
     > "$WORK/$tag.out" 2> "$WORK/$tag.err" &
   echo $! > "$WORK/$tag.pid"

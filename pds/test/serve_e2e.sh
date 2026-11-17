@@ -166,7 +166,8 @@ TOKEN_SECRET_HEX='7f1c0a6d2b93e45880ac31f6d5e27b04913ca8e6f27d4b51a03c8e19d6b472
 
 # The account password. It reaches the server in a FILE and never as an
 # argument value: an argument is visible in `ps` output to every user on the
-# box, which is why `pds/serve.mdk` reads `secrets/password` and takes no
+# box, which is why `pds/serve.mdk` reads `secrets/accounts/<did>/password`
+# and takes no
 # `--password`. The trailing newline is deliberate — it is what every editor
 # and `printf %s\n` leaves, and the server strips exactly one.
 PASSWORD='s-sessions e2e gate password'
@@ -203,21 +204,28 @@ chmod 600 "$WORK/key.hex" "$WORK/token.hex" "$WORK/password"
 
 # secrets_root <dir> <key file> <token file> <password file>: make <dir> a
 # working directory the server can run in, holding copies of the given files
-# at the fixed paths it reads (`secrets/key.hex`, `secrets/token.hex`,
-# `secrets/password`). `-` leaves that file out. `cp -p` keeps each file's
-# mode, which is what the private-mode cases below grade.
+# at the fixed paths it reads ($DID's `secrets/accounts/$DID/key.hex` and
+# `secrets/accounts/$DID/password`, and `secrets/token.hex`). `-` leaves that
+# file out. `cp -p` keeps each file's mode, which is what the private-mode
+# cases below grade.
 secrets_root() {
-  mkdir -p "$1/secrets"
-  [ "$2" = - ] || cp -p "$2" "$1/secrets/key.hex"
+  mkdir -p "$1/secrets/accounts/$DID"
+  [ "$2" = - ] || cp -p "$2" "$1/secrets/accounts/$DID/key.hex"
   [ "$3" = - ] || cp -p "$3" "$1/secrets/token.hex"
-  [ "$4" = - ] || cp -p "$4" "$1/secrets/password"
+  [ "$4" = - ] || cp -p "$4" "$1/secrets/accounts/$DID/password"
 }
 
 # Two working directories carry almost every case. RUN is the steady-state
 # layout: a signing key and a session-token secret, and no password, because
-# a server that finds `secrets/password` beside an existing credential refuses
-# to start. BOOT adds the password, for a run over a data directory that holds
-# no credential yet. The gate runs from RUN unless a case says otherwise.
+# a server that finds the password file beside an existing credential refuses
+# to start. BOOT adds the password, for the `--init` run that creates the
+# account, which derives its credential from it. The gate runs from RUN unless
+# a case says otherwise.
+#
+# Every data directory's first start is `--init --did "$DID" --handle
+# "$HANDLE"`, which creates layout 2 with that one account; every later start
+# passes neither flag, since the server hosts the accounts `data/accounts/`
+# lists and refuses both without `--init`.
 RUN="$WORK/run"
 BOOT="$WORK/boot"
 secrets_root "$RUN" "$WORK/key.hex" "$WORK/token.hex" -
@@ -317,40 +325,25 @@ start_server() {
   extra=$1
   outfile=$2
   errfile=$3
-  # The password is only present on a genesis (--init) run over a directory
-  # that holds no credential yet: a resumed run, or a genesis run over a
-  # directory `seed_credential` already wrote one into, finds an existing
-  # credential, and a `secrets/password` beside one gets refused (F1, #2604)
+  # The password is only present on the genesis (--init) run, which derives
+  # the account's credential from it: a resumed run finds an existing
+  # credential, and a password file beside one gets refused (F1, #2604)
   # rather than silently keeping the old password.
-  cwd="$RUN"
-  if [ "$extra" = "--init" ] && [ ! -e "$DATA/credential" ]; then
-    cwd="$BOOT"
+  if [ "$extra" = "--init" ]; then
+    (enter_root "$BOOT" "$DATA" && exec "$WORK/pdsd" \
+      --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+      --port 0) \
+      >"$outfile" 2>"$errfile" &
+  else
+    (enter_root "$RUN" "$DATA" && exec "$WORK/pdsd" \
+      --hostname "$HOSTNAME" --port 0) \
+      >"$outfile" 2>"$errfile" &
   fi
-  # shellcheck disable=SC2086 # $extra is a single optional flag, no quoting needed
-  (enter_root "$cwd" "$DATA" && exec "$WORK/pdsd" \
-    --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
-    --port 0 $extra) \
-    >"$outfile" 2>"$errfile" &
   SERVER_PID=$!
 }
 
 client() {
   "$WORK/client" "$@"
-}
-
-# seed_credential <data dir>: write a credential for $PASSWORD, derived at a
-# count of 4, into that directory, in the three lines the server keeps there.
-# A server started over it loads that record instead of deriving one at the
-# shipped count, which is a cost this gate would otherwise pay once per data
-# directory and pay more of with every raise of `defaultIterations`. The first
-# successful login still re-derives the record at the shipped count, once.
-# Only the cases about the bootstrap itself start without one: they run in a
-# working directory holding secrets/password, and a server given both refuses
-# to start.
-seed_credential() {
-  client credential-at 4 "$PASSWORD" > "$1/credential" \
-    || fail "could not seed a credential into $1"
-  chmod 600 "$1/credential"
 }
 
 # The event-stream driver. A separate binary rather than more subcommands on
@@ -362,7 +355,6 @@ subclient() {
 
 # ── first instance: genesis, then cases 1-8 ─────────────────────────────────
 
-seed_credential "$DATA"
 start_server --init "$WORK/serve1.out" "$WORK/serve1.err"
 PORT1=$(wait_for_port "$WORK/serve1.out") || {
   cat "$WORK/serve1.err" >&2
@@ -486,8 +478,7 @@ client get-preferences "$PORT1" "$TOKEN" fixture \
 MAIN_SERVER_PID="$SERVER_PID"
 DATACORS="$WORK/data-cors/data"
 mkdir -p "$DATACORS"
-seed_credential "$DATACORS"
-(enter_root "$RUN" "$DATACORS" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATACORS" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/servecors.out" 2>"$WORK/servecors.err" &
@@ -500,7 +491,7 @@ require_empty "$WORK/servecors.err" 'case 4f startup'
 CORSLOGIN=$(client login "$PORTCORS" "$HANDLE" "$PASSWORD") \
   || fail 'case 4f: could not log in to the dedicated CORS server'
 CORSTOKEN=${CORSLOGIN%% *}
-mkdir "$DATACORS/preferences.tmp"
+mkdir "$DATACORS/accounts/$DID/preferences.tmp"
 client put-preferences-cors "$PORTCORS" "$CORSTOKEN" 500 \
   || fail 'case 4f: a persist failure did not answer 500 with the allow-origin header'
 grep -F -q 'persist failed, state not advanced: Is a directory' "$WORK/servecors.err" \
@@ -645,12 +636,15 @@ done
 #    Finally the startup lines, which say what this process was configured to
 #    do and what it found in the event log — the two facts an operator reading
 #    an incident cannot reconstruct from the request lines.
-grep -Eq '^serve: config did=.* handle=.* hostname=.* data=.* bind=127\.0\.0\.1 trusted-proxy=no appview=no relay=no$' \
+grep -Eq '^serve: config accounts=1 hostname=.* data=.* bind=127\.0\.0\.1 trusted-proxy=no appview=no relay=no$' \
   "$WORK/serve1.out" \
   || fail '7b: startup logged no configuration summary'
 grep -Eq '^serve: event log recovery: (settled|promoted|discarded)$' \
   "$WORK/serve1.out" \
   || fail '7b: startup logged no event-log recovery outcome'
+grep -Eq '^serve: blob usage: [0-9]+ of 268435456 bytes$' "$WORK/serve1.out" \
+  || fail '7b: startup logged no blob usage against the server budget'
+echo "BLOBUSAGE: PASS $(grep -E '^serve: blob usage: ' "$WORK/serve1.out")"
 # Which session-token secret signs this run's tokens. A token verifies only
 # under the secret that signed it, so a change of source logs every session
 # out, and this line is the trace that change leaves.
@@ -852,7 +846,7 @@ client get-blob "$PORT2" "$DID" "$BLOB2_CID" "$BLOB2_MIME" "$BLOB2_TEXT" \
 
 # The blob is on disk beside the repository's blocks, not inside them: a blob
 # is not part of the signed block graph and must never reach `repoFromBlocks`.
-[ -d "$DATA/blobs" ] || fail 'case 14: no blobs directory beneath data/'
+[ -d "$DATA/accounts/$DID/blobs" ] || fail 'case 14: no blobs directory beneath data/'
 
 # 33a. the ONLINE half of the backup/restore rehearsal (#2613), taken while this
 #    server is still up: the repository serialized through the server's own
@@ -877,7 +871,7 @@ require_empty "$WORK/serve2.err" 'resumed server (post-run)'
 # The first fixture's MIME sidecar on disk, found by its declared type (the
 # two fixtures declare different ones) rather than by its CID-hex file name.
 blob1_sidecar() {
-  grep -l -F -x "$BLOB_MIME" "$1"/blobs/*/*.mime 2>/dev/null | head -1
+  grep -l -F -x "$BLOB_MIME" "$1/accounts/$DID"/blobs/*/*.mime 2>/dev/null | head -1
 }
 
 # start_resume_with <data> <working dir> <out> <err>: a resumed run (no
@@ -886,7 +880,7 @@ blob1_sidecar() {
 # so neither secret can be the original by default.
 start_resume_with() {
   (enter_root "$2" "$1" && exec "$WORK/pdsd" \
-    --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+    --hostname "$HOSTNAME" \
     --port 0) \
     >"$3" 2>"$4" &
   SERVER_PID=$!
@@ -936,7 +930,7 @@ residue_case() {
 DATA15="$WORK/data15/data"
 mkdir -p "$(dirname "$DATA15")"
 cp -R "$DATA" "$DATA15"
-touch "$DATA15/blobs/.DS_Store"
+touch "$DATA15/accounts/$DID/blobs/.DS_Store"
 residue_case case15 "$DATA15" served
 
 # 16. the REVERSE torn write: a blob's bytes were promoted and its sidecar was
@@ -981,7 +975,7 @@ residue_case case18 "$DATA18" skipped
 DATA15B="$WORK/data15b/data"
 mkdir -p "$(dirname "$DATA15B")"
 cp -R "$DATA" "$DATA15B"
-touch "$DATA15B/blocks/.DS_Store"
+touch "$DATA15B/accounts/$DID/blocks/.DS_Store"
 start_resume_at "$DATA15B" "$WORK/case15b.out" "$WORK/case15b.err"
 PORT15B=$(wait_for_port "$WORK/case15b.out") || {
   cat "$WORK/case15b.err" >&2
@@ -1014,7 +1008,7 @@ echo 'case 15b: started over stray blocks/ residue, repository and blob intact'
 BACKUP="$WORK/backup"
 mkdir -p "$BACKUP"
 cp -R "$DATA" "$BACKUP/data"
-cp "$RUN/secrets/key.hex" "$BACKUP/key.hex"
+cp "$RUN/secrets/accounts/$DID/key.hex" "$BACKUP/key.hex"
 cp "$RUN/secrets/token.hex" "$BACKUP/token.hex"
 
 # The restore is a THIRD location, not the backup read in place: restoring over
@@ -1022,11 +1016,11 @@ cp "$RUN/secrets/token.hex" "$BACKUP/token.hex"
 # the restored copy's own files this case grades.
 RESTORED="$WORK/restored/data"
 RESTORED_ROOT="$WORK/restored-root"
-RESTORED_KEY="$RESTORED_ROOT/secrets/key.hex"
+RESTORED_KEY="$RESTORED_ROOT/secrets/accounts/$DID/key.hex"
 RESTORED_TOKEN="$RESTORED_ROOT/secrets/token.hex"
 mkdir -p "$(dirname "$RESTORED")"
 cp -R "$BACKUP/data" "$RESTORED"
-mkdir -p "$RESTORED_ROOT/secrets"
+mkdir -p "$RESTORED_ROOT/secrets/accounts/$DID"
 cp "$BACKUP/key.hex" "$RESTORED_KEY"
 cp "$BACKUP/token.hex" "$RESTORED_TOKEN"
 # A restore has to reproduce the MODES as well as the bytes: `pds serve` refuses
@@ -1034,8 +1028,8 @@ cp "$BACKUP/token.hex" "$RESTORED_TOKEN"
 # does not start at all. `cp -R` is not `cp -a`; the procedure in the ops doc
 # preserves modes, and this re-asserts them rather than assuming the copy did.
 chmod 600 "$RESTORED_KEY" "$RESTORED_TOKEN"
-if [ -f "$RESTORED/credential" ]; then
-  chmod 600 "$RESTORED/credential"
+if [ -f "$RESTORED/accounts/$DID/credential" ]; then
+  chmod 600 "$RESTORED/accounts/$DID/credential"
 fi
 if [ -f "$RESTORED/session-secret" ]; then
   chmod 600 "$RESTORED/session-secret"
@@ -1043,7 +1037,7 @@ fi
 
 # The original directory must come out of this untouched — the restored server
 # is a second server over its own files, not a second handle on these.
-ORIGINAL_HEAD=$(cksum "$DATA/head")
+ORIGINAL_HEAD=$(cksum "$DATA/accounts/$DID/head")
 
 start_resume_with "$RESTORED" "$RESTORED_ROOT" \
   "$WORK/serve33.out" "$WORK/serve33.err"
@@ -1086,7 +1080,7 @@ wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
 require_empty "$WORK/serve33.err" 'case 33 restored server (post-run)'
 
-[ "$(cksum "$DATA/head")" = "$ORIGINAL_HEAD" ] \
+[ "$(cksum "$DATA/accounts/$DID/head")" = "$ORIGINAL_HEAD" ] \
   || fail 'case 33: the restored server wrote into the ORIGINAL data directory'
 echo "case 33: restored from backup, getRepo export byte-identical ($RESTORED_REPO), both blobs intact, restored copy writable"
 
@@ -1134,10 +1128,10 @@ SERVER_PID=""
 #    not be able to widen either of them.
 [ -f "$DATA10/session-secret" ] \
   || fail 'case 13: first run did not generate a session secret'
-[ -f "$DATA10/credential" ] \
+[ -f "$DATA10/accounts/$DID/credential" ] \
   || fail 'case 13: first run did not store an account credential'
 require_owner_only "$DATA10/session-secret" 'case 13: generated session secret'
-require_owner_only "$DATA10/credential" 'case 13: stored credential'
+require_owner_only "$DATA10/accounts/$DID/credential" 'case 13: stored credential'
 grep -Fqx 'serve: session-token secret: data/session-secret (generated by this run)' \
   "$WORK/serve10a.out" \
   || fail 'case 13: startup did not name the generated data/session-secret'
@@ -1157,8 +1151,8 @@ fi
 [ "$GENERATED_SECRET" != "$TOKEN_SECRET_HEX" ] \
   || fail 'case 13: the generated session secret is a hardcoded constant'
 
-[ -f "$DATA10/head" ] || fail 'case 10: genesis did not persist a head file'
-HEAD_BEFORE=$(cksum "$DATA10/head")
+[ -f "$DATA10/accounts/$DID/head" ] || fail 'case 10: genesis did not persist a head file'
+HEAD_BEFORE=$(cksum "$DATA10/accounts/$DID/head")
 
 # A pre-fix binary does not error out here at all: it silently treats the
 # unreadable-under-this-key head as "no repo yet" and starts a second,
@@ -1188,7 +1182,7 @@ wait "$SERVER_PID" 2>/dev/null || RC10B=$?
 SERVER_PID=""
 [ "$RC10B" -ne 0 ] || fail 'case 10: second --init with a different key exited 0'
 
-HEAD_AFTER=$(cksum "$DATA10/head")
+HEAD_AFTER=$(cksum "$DATA10/accounts/$DID/head")
 [ "$HEAD_BEFORE" = "$HEAD_AFTER" ] \
   || fail 'case 10: second --init with a different key modified the existing head file'
 
@@ -1225,7 +1219,7 @@ run_until_exit() {
   SERVER_PID=""
 }
 
-# 25. a secrets/key.hex any other account on the box can read is refused
+# 25. a signing key any other account on the box can read is refused
 #    BEFORE the listener binds. The exit status alone would also be produced
 #    by a malformed DID or an unreadable file, so this asserts the refusal's
 #    own identity — its message — and that the readiness line never appeared.
@@ -1238,7 +1232,7 @@ run_until_exit "$WORK/root25" "$DATA25" "$WORK/serve25.out" "$WORK/serve25.err" 
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25: a 0644 signing key was accepted'
-grep -F "signing key secrets/key.hex is mode 0644, readable by accounts other than its owner" \
+grep -F "signing key secrets/accounts/$DID/key.hex is mode 0644, readable by accounts other than its owner" \
   "$WORK/serve25.err" >/dev/null \
   || fail 'case 25: the refusal did not name the mode and the path'
 if grep -F 'serve: listening on' "$WORK/serve25.out" >/dev/null 2>&1; then
@@ -1248,7 +1242,7 @@ if grep -F "$SECRET_HEX" "$WORK/serve25.err" >/dev/null 2>&1; then
   fail 'case 25: the refusal printed the signing key itself'
 fi
 
-# 25a. a secrets/password any other account on the box can read is refused
+# 25a. a password file any other account on the box can read is refused
 #    BEFORE the listener binds, the same way case 25's signing key is.
 DATA25A="$WORK/data25a/data"
 mkdir -p "$DATA25A"
@@ -1259,17 +1253,17 @@ run_until_exit "$WORK/root25a" "$DATA25A" "$WORK/serve25a.out" "$WORK/serve25a.e
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25a: a 0644 password file was accepted'
-grep -F "password file secrets/password is mode 0644, readable by accounts other than its owner" \
+grep -F "password file secrets/accounts/$DID/password is mode 0644, readable by accounts other than its owner" \
   "$WORK/serve25a.err" >/dev/null \
   || fail 'case 25a: the refusal did not name the mode and the path'
 if grep -F 'serve: listening on' "$WORK/serve25a.out" >/dev/null 2>&1; then
   fail 'case 25a: the listener bound before the password file was graded'
 fi
-[ ! -e "$DATA25A/credential" ] \
+[ ! -e "$DATA25A/accounts/$DID/credential" ] \
   || fail 'case 25a: a refused password file still produced a credential'
 
-# 25b. a data/credential any other account on the box can read is refused
-#    BEFORE the listener binds, on a RESUME (no secrets/password): first
+# 25b. an account credential any other account on the box can read is
+#    refused BEFORE the listener binds, on a RESUME (no password file): first
 #    bootstrap a real credential, then widen its mode and start again.
 DATA25B="$WORK/data25b/data"
 mkdir -p "$DATA25B"
@@ -1285,39 +1279,39 @@ wait_for_port "$WORK/serve25b_bootstrap.out" >/dev/null \
 kill "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
-chmod 644 "$DATA25B/credential"
+chmod 644 "$DATA25B/accounts/$DID/credential"
 run_until_exit "$WORK/root25b" "$DATA25B" "$WORK/serve25b.out" "$WORK/serve25b.err" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0
 [ "$RC" -ne 0 ] || fail 'case 25b: a 0644 credential file was accepted'
-grep -F "credential data/credential is mode 0644, readable by accounts other than its owner" \
+grep -F "credential data/accounts/$DID/credential is mode 0644, readable by accounts other than its owner" \
   "$WORK/serve25b.err" >/dev/null \
   || fail 'case 25b: the refusal did not name the mode and the path'
 if grep -F 'serve: listening on' "$WORK/serve25b.out" >/dev/null 2>&1; then
   fail 'case 25b: the listener bound before the credential file was graded'
 fi
 
-# 25d. a secrets/password left beside an existing data/credential is refused
+# 25d. a password file left beside an existing credential is refused
 #    BEFORE the listener binds, and the credential is left as it was. This is
 #    the state a box deployed before the password had to be deleted is in, so
 #    the refusal must say what to do. Case 25b's credential, back at 0600, so
 #    the leftover password is the only thing wrong.
-chmod 600 "$DATA25B/credential"
-CREDENTIAL_BEFORE=$(cksum < "$DATA25B/credential")
+chmod 600 "$DATA25B/accounts/$DID/credential"
+CREDENTIAL_BEFORE=$(cksum < "$DATA25B/accounts/$DID/credential")
 run_until_exit "$WORK/root25b-boot" "$DATA25B" "$WORK/serve25d.out" "$WORK/serve25d.err" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0
-[ "$RC" -ne 0 ] || fail 'case 25d: secrets/password beside a credential was accepted'
-grep -F "data/credential already exists and secrets/password is still present" \
+[ "$RC" -ne 0 ] || fail 'case 25d: a password file beside a credential was accepted'
+grep -F "data/accounts/$DID/credential already exists and secrets/accounts/$DID/password is still present" \
   "$WORK/serve25d.err" >/dev/null \
   || fail 'case 25d: the refusal did not name the leftover password file'
-grep -F "delete secrets/password" "$WORK/serve25d.err" >/dev/null \
+grep -F "delete secrets/accounts/$DID/password" "$WORK/serve25d.err" >/dev/null \
   || fail 'case 25d: the refusal did not name the remedy'
 if grep -F 'serve: listening on' "$WORK/serve25d.out" >/dev/null 2>&1; then
-  fail 'case 25d: the listener bound with secrets/password beside a credential'
+  fail 'case 25d: the listener bound with a password file beside a credential'
 fi
-[ "$(cksum < "$DATA25B/credential")" = "$CREDENTIAL_BEFORE" ] \
-  || fail 'case 25d: the refused run changed data/credential'
+[ "$(cksum < "$DATA25B/accounts/$DID/credential")" = "$CREDENTIAL_BEFORE" ] \
+  || fail 'case 25d: the refused run changed the credential'
 
 # 25c. a --did did:web that names this server's own --hostname in different
 #    case is refused BEFORE the listener binds (#3091): `wellKnownDidJson`'s
@@ -1355,7 +1349,7 @@ run_until_exit "$WORK/root26" "$DATA26" "$WORK/serve26.out" "$WORK/serve26.err" 
 [ "$RC" -ne 0 ] || fail 'case 26: an empty password file was accepted'
 [ ! -e "$DATA26/session-secret" ] \
   || fail 'case 26: a failed configuration left a generated session secret behind'
-[ ! -e "$DATA26/credential" ] \
+[ ! -e "$DATA26/accounts/$DID/credential" ] \
   || fail 'case 26: a failed configuration left a credential behind'
 
 # 27. a secrets/token.hex with no entropy in it is refused before the bind.
@@ -1400,9 +1394,186 @@ for OLDFLAG in --key --token-secret --password-file --data; do
   if grep -F 'serve: listening on' "$WORK/serve27b.out" >/dev/null 2>&1; then
     fail "case 27b: the listener bound despite $OLDFLAG"
   fi
-  [ ! -e "$DATA27B/head" ] \
+  [ ! -e "$DATA27B/accounts/$DID/head" ] \
     || fail "case 27b: a run refused for $OLDFLAG still created a repository"
 done
+
+# ── the layout: what a start refuses, writing nothing ───────────────────────
+
+# tree_digest <dir>: every path under <dir>, its mode, and each file's
+# checksum, sorted: equal before and after a run exactly when the run left
+# every byte under <dir> as it found it.
+tree_digest() {
+  (cd "$1" && find . -print | LC_ALL=C sort | while IFS= read -r entry; do
+    if [ -f "$entry" ]; then
+      printf '%s %s %s\n' "$entry" "$(file_mode "$entry")" "$(cksum < "$entry")"
+    else
+      printf '%s %s\n' "$entry" "$(file_mode "$entry")"
+    fi
+  done)
+}
+
+# refused_unchanged <label> <secrets dir> <data dir> <needle> <flags...>: a
+# start over <data dir> must exit nonzero without binding, name <needle> on
+# stderr, and leave the directory byte-identical (no lock generation either).
+refused_unchanged() {
+  label=$1
+  rsecrets=$2
+  rdata=$3
+  needle=$4
+  shift 4
+  before=$(tree_digest "$rdata")
+  run_until_exit "$rsecrets" "$rdata" "$WORK/$label.out" "$WORK/$label.err" "$@"
+  [ "$RC" -ne 0 ] || fail "$label: the start was accepted"
+  grep -F -e "$needle" "$WORK/$label.err" >/dev/null \
+    || fail "$label: the refusal does not say $needle: $(cat "$WORK/$label.err")"
+  if grep -F 'serve: listening on' "$WORK/$label.out" >/dev/null 2>&1; then
+    fail "$label: the listener bound"
+  fi
+  [ "$(tree_digest "$rdata")" = "$before" ] \
+    || fail "$label: the refused start changed $rdata"
+}
+
+# (D-a, D-b, D-f and D-l below are decisions listed in
+# docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md.)
+# 10b. --did and --handle without --init are refused over the layout-2
+#    directory case 10 created (D-a): the server hosts what data/accounts/
+#    lists, and the refusal names where accounts live and the upgrade.
+refused_unchanged case10b "$WORK/root10a" "$DATA10" \
+  'are taken only with --init' \
+  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+grep -F 'data/accounts/<did>/' "$WORK/case10b.err" >/dev/null \
+  || fail 'case 10b: the refusal does not name the account directory'
+grep -F 'Upgrading to account directories' "$WORK/case10b.err" >/dev/null \
+  || fail 'case 10b: the refusal does not name the upgrade'
+
+# 10c. --init over a directory that already hosts an account is refused before
+#    the lock, naming the account it hosts.
+refused_unchanged case10c "$WORK/root10a" "$DATA10" 'already hosts 1 account' \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+
+# 10d. a layout-1 directory (its account's entries at the top, no `layout`) is
+#    refused with and without --init, naming the upgrade (D-l).
+DATA10D="$WORK/data10d/data"
+mkdir -p "$DATA10D/.lock" "$DATA10D/blocks" "$DATA10D/events/entries"
+cp -p "$DATA10/accounts/$DID/head" "$DATA10/accounts/$DID/credential" "$DATA10D/"
+refused_unchanged case10d "$RUN" "$DATA10D" 'Upgrading to account directories' \
+  --hostname "$HOSTNAME" --port 0
+refused_unchanged case10d-init "$BOOT" "$DATA10D" 'is not fresh' \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+
+# 10e. an upgrade that did not finish (an empty data/accounts/ beside the log,
+#    no `layout`) is not fresh either, and is refused the same way (D-l).
+DATA10E="$WORK/data10e/data"
+mkdir -p "$DATA10E/accounts" "$DATA10E/events/entries"
+refused_unchanged case10e "$BOOT" "$DATA10E" 'is not fresh' \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+
+# 10f. layout 2 hosting nobody is refused without --init, naming it (D-f); a
+#    fresh directory likewise.
+DATA10F="$WORK/data10f/data"
+mkdir -p "$DATA10F"
+printf '2\n' > "$DATA10F/layout"
+refused_unchanged case10f "$RUN" "$DATA10F" 'hosts no account; create one with --init' \
+  --hostname "$HOSTNAME" --port 0
+DATA10G="$WORK/data10g/data"
+mkdir -p "$DATA10G"
+refused_unchanged case10g "$RUN" "$DATA10G" 'hosts no account yet' \
+  --hostname "$HOSTNAME" --port 0
+
+# ── two hosted accounts: a refusal for one writes nothing for the other ─────
+
+# serve_once <root> <label> <flags...>: start pdsd in <root> (which holds its
+# own secrets/ and data/), wait until it binds, and stop it.
+serve_once() {
+  sroot=$1
+  slabel=$2
+  shift 2
+  (cd "$sroot" && exec "$WORK/pdsd" "$@") \
+    >"$WORK/$slabel.out" 2>"$WORK/$slabel.err" &
+  SERVER_PID=$!
+  wait_for_port "$WORK/$slabel.out" >/dev/null || {
+    cat "$WORK/$slabel.err" >&2
+    fail "$slabel: the start did not bind"
+  }
+  kill "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+
+# Every path under <dir> but the lock, for a refusal that is planned under
+# the lock: what it must leave unchanged is everything the start would write.
+tree_digest_but_lock() {
+  (cd "$1" && find . -path ./.lock -prune -o -print | LC_ALL=C sort \
+    | while IFS= read -r entry; do
+      if [ -f "$entry" ]; then
+        printf '%s %s %s\n' "$entry" "$(file_mode "$entry")" "$(cksum < "$entry")"
+      else
+        printf '%s %s\n' "$entry" "$(file_mode "$entry")"
+      fi
+    done)
+}
+
+# The second account, created by `--init` in a directory of its own and moved
+# into $DID's data directory with its genesis reset to `unplanned`, the way
+# docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §8 composes two accounts.
+DID2='did:plc:servee2egatefixture00002'
+HANDLE2='bob.test'
+mkdir -p "$WORK/two1/data" "$WORK/two2/data" \
+  "$WORK/two1/secrets/accounts/$DID" "$WORK/two2/secrets/accounts/$DID2"
+cp -p "$WORK/key.hex" "$WORK/password" "$WORK/two1/secrets/accounts/$DID/"
+cp -p "$WORK/key10b.hex" "$WORK/two2/secrets/accounts/$DID2/key.hex"
+cp -p "$WORK/password" "$WORK/two2/secrets/accounts/$DID2/password"
+cp -p "$WORK/token.hex" "$WORK/two1/secrets/token.hex"
+cp -p "$WORK/token.hex" "$WORK/two2/secrets/token.hex"
+serve_once "$WORK/two1" two1 \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+serve_once "$WORK/two2" two2 \
+  --init --did "$DID2" --handle "$HANDLE2" --hostname "$HOSTNAME" --port 0
+rm "$WORK/two1/secrets/accounts/$DID/password"
+cp -Rp "$WORK/two2/data/accounts/$DID2" "$WORK/two1/data/accounts/$DID2"
+cp -Rp "$WORK/two2/secrets/accounts/$DID2" "$WORK/two1/secrets/accounts/$DID2"
+rm "$WORK/two1/secrets/accounts/$DID2/password"
+printf 'unplanned\n' > "$WORK/two1/data/accounts/$DID2/genesis"
+
+# 10h. two accounts whose handles are equal ignoring case are refused before
+#    the lock, in either spelling, and the second account's genesis quartet is
+#    not published under the handle the first one owns.
+for SPELLING in "$HANDLE" "$(printf '%s' "$HANDLE" | tr '[:lower:]' '[:upper:]')"; do
+  rm -rf "$WORK/two10h"
+  cp -Rp "$WORK/two1" "$WORK/two10h"
+  printf '%s\n' "$SPELLING" > "$WORK/two10h/data/accounts/$DID2/handle"
+  refused_unchanged case10h "$WORK/two10h" "$WORK/two10h/data" \
+    "answer to the handle $HANDLE" --hostname "$HOSTNAME" --port 0
+done
+
+# 10i. every refusal a start can read off the disk comes before its first
+#    write for any account. $DID has a pending password replacement (its
+#    credential removed, a new password file) and $DID2's sessions file is
+#    world-readable: the start refuses $DID2 and leaves $DID's credential
+#    unwritten, so once $DID2 is fixed the next start is not refused for a
+#    state the refused one left.
+cp -Rp "$WORK/two1" "$WORK/two10i"
+serve_once "$WORK/two10i" two10i-compose --hostname "$HOSTNAME" --port 0 \
+  --force-lock
+rm "$WORK/two10i/data/accounts/$DID/credential"
+cp -p "$WORK/password" "$WORK/two10i/secrets/accounts/$DID/password"
+printf '' > "$WORK/two10i/data/accounts/$DID2/sessions"
+chmod 644 "$WORK/two10i/data/accounts/$DID2/sessions"
+BEFORE10I=$(tree_digest_but_lock "$WORK/two10i/data")
+run_until_exit "$WORK/two10i" "$WORK/two10i/data" "$WORK/case10i.out" \
+  "$WORK/case10i.err" --hostname "$HOSTNAME" --port 0 --force-lock
+[ "$RC" -ne 0 ] || fail 'case 10i: a world-readable sessions file was accepted'
+grep -F "sessions file data/accounts/$DID2/sessions is mode 0644" \
+  "$WORK/case10i.err" >/dev/null \
+  || fail "case 10i: the refusal does not name the sessions file: $(cat "$WORK/case10i.err")"
+[ "$(tree_digest_but_lock "$WORK/two10i/data")" = "$BEFORE10I" ] \
+  || fail "case 10i: the start refused for $DID2 wrote under data/"
+chmod 600 "$WORK/two10i/data/accounts/$DID2/sessions"
+serve_once "$WORK/two10i" case10i-fixed --hostname "$HOSTNAME" --port 0 \
+  --force-lock
+require_owner_only "$WORK/two10i/data/accounts/$DID/credential" \
+  'case 10i: the credential the fixed start derived'
 
 # 28. `pds keygen` writes the secrets `serve` will not generate, at a mode
 #    `serve` will read back. A key written any wider would be refused by case
@@ -1410,7 +1581,7 @@ done
 #    It runs in a working directory with no `secrets/` yet, which it creates.
 KEYGEN_DIR="$WORK/keygen"
 mkdir -p "$KEYGEN_DIR"
-(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key --token-secret) \
+(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key --did "$DID" --handle "$HANDLE" --token-secret) \
   > "$WORK/keygen.out" 2> "$WORK/keygen.err" \
   || {
     cat "$WORK/keygen.err" >&2
@@ -1418,7 +1589,7 @@ mkdir -p "$KEYGEN_DIR"
   }
 require_empty "$WORK/keygen.err" 'case 28 keygen'
 [ -d "$KEYGEN_DIR/secrets" ] || fail 'case 28: keygen did not create secrets/'
-require_owner_only "$KEYGEN_DIR/secrets/key.hex" 'case 28: generated signing key'
+require_owner_only "$KEYGEN_DIR/secrets/accounts/$DID/key.hex" 'case 28: generated signing key'
 require_owner_only "$KEYGEN_DIR/secrets/token.hex" 'case 28: generated session-token secret'
 grep -E -q '^keygen: did:key did:key:zQ3s[1-9A-HJ-NP-Za-km-z]+$' "$WORK/keygen.out" \
   || fail 'case 28: keygen did not report a secp256k1 did:key'
@@ -1426,7 +1597,7 @@ grep -E -q '^keygen: public key 0[23][0-9a-f]{64}$' "$WORK/keygen.out" \
   || fail 'case 28: keygen did not report a compressed public key'
 # The scalar reaches its file and nothing else: what keygen printed must not
 # contain the bytes it wrote.
-KEYGEN_SECRET=$(tr -d '\n' < "$KEYGEN_DIR/secrets/key.hex")
+KEYGEN_SECRET=$(tr -d '\n' < "$KEYGEN_DIR/secrets/accounts/$DID/key.hex")
 KEYGEN_TOKEN_SECRET=$(tr -d '\n' < "$KEYGEN_DIR/secrets/token.hex")
 if grep -F "$KEYGEN_SECRET" "$WORK/keygen.out" "$WORK/keygen.err" >/dev/null 2>&1 \
   || grep -F "$KEYGEN_TOKEN_SECRET" "$WORK/keygen.out" "$WORK/keygen.err" >/dev/null 2>&1
@@ -1434,16 +1605,16 @@ then
   fail 'case 28: keygen printed a secret it generated'
 fi
 # A second run over the same path must refuse rather than destroy the key.
-(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key) \
+(cd "$KEYGEN_DIR" && exec "$WORK/pdsd" keygen --key --did "$DID" --handle "$HANDLE") \
   > "$WORK/keygen2.out" 2> "$WORK/keygen2.err" \
   && fail 'case 28: keygen overwrote an existing signing key'
 # Exactly one `keygen:` prefix: the wrapper in `pds/serve.mdk` adds it, so a
 # message that also carries its own reads `keygen: keygen refuses ...`.
-grep -F "keygen: refusing secrets/key.hex" "$WORK/keygen2.err" >/dev/null \
+grep -F "keygen: refusing secrets/accounts/$DID/key.hex" "$WORK/keygen2.err" >/dev/null \
   || fail 'case 28: the overwrite refusal did not name the path'
 grep -E -q '^keygen: keygen' "$WORK/keygen2.err" \
   && fail 'case 28: the refusal carries a doubled keygen: prefix'
-[ "$(tr -d '\n' < "$KEYGEN_DIR/secrets/key.hex")" = "$KEYGEN_SECRET" ] \
+[ "$(tr -d '\n' < "$KEYGEN_DIR/secrets/accounts/$DID/key.hex")" = "$KEYGEN_SECRET" ] \
   || fail 'case 28: the refused second keygen changed the key on disk'
 # A run that names one new destination and one that already exists must write
 # NEITHER. Refusing after the first write would leave a valid 0600 signing key
@@ -1451,10 +1622,10 @@ grep -E -q '^keygen: keygen' "$WORK/keygen2.err" \
 # half-finished state from a run that wrote nothing.
 KEYGEN3_DIR="$WORK/keygen3"
 secrets_root "$KEYGEN3_DIR" - "$KEYGEN_DIR/secrets/token.hex" -
-(cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen --key --token-secret) \
+(cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen --key --did "$DID" --handle "$HANDLE" --token-secret) \
   > "$WORK/keygen3.out" 2> "$WORK/keygen3.err" \
   && fail 'case 28: keygen accepted an existing secrets/token.hex destination'
-[ ! -e "$KEYGEN3_DIR/secrets/key.hex" ] \
+[ ! -e "$KEYGEN3_DIR/secrets/accounts/$DID/key.hex" ] \
   || fail 'case 28: keygen left a signing key behind after refusing the run'
 # Neither switch is an error rather than a run that generates nothing.
 (cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen) \
@@ -1472,14 +1643,25 @@ grep -F "keygen: name at least one secret to generate" "$WORK/keygen5.err" \
 grep -F "keygen: unexpected argument $KEYGEN3_DIR/key.hex" "$WORK/keygen6.err" \
   >/dev/null \
   || fail 'case 28: keygen given a path after --key did not name the stray argument'
-[ ! -e "$KEYGEN3_DIR/key.hex" ] && [ ! -e "$KEYGEN3_DIR/secrets/key.hex" ] \
+[ ! -e "$KEYGEN3_DIR/key.hex" ] && [ ! -e "$KEYGEN3_DIR/secrets/accounts/$DID/key.hex" ] \
   || fail 'case 28: keygen given a path after --key still wrote a key'
+# 28a. a key is an account's key: `--key` without the account it is for is
+#    refused, and writes nothing (D-b).
+(cd "$KEYGEN3_DIR" && exec "$WORK/pdsd" keygen --key) \
+  > "$WORK/keygen7.out" 2> "$WORK/keygen7.err" \
+  && fail 'case 28a: keygen --key without --did and --handle exited 0'
+grep -F "keygen: --key needs --did and --handle" "$WORK/keygen7.err" >/dev/null \
+  || fail 'case 28a: keygen --key without an account did not say what to name'
+[ -z "$(ls -A "$KEYGEN3_DIR/secrets/accounts/$DID")" ] \
+  || fail 'case 28a: keygen --key without an account still wrote a key'
 # 28b. and what keygen wrote is what serve accepts: a whole genesis server
 #    stands up on the generated key and the generated token secret, which is
 #    the only proof that keygen and serve agree on the file format and mode.
+#    The password `--init` derives the account's credential from is the one
+#    secret keygen does not write.
 DATA28="$WORK/data28/data"
 mkdir -p "$DATA28"
-seed_credential "$DATA28"
+cp -p "$WORK/password" "$KEYGEN_DIR/secrets/accounts/$DID/password"
 (enter_root "$KEYGEN_DIR" "$DATA28" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
@@ -1515,16 +1697,16 @@ wait_for_port "$WORK/serve29a.out" >/dev/null \
 kill "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
-SHIPPED_ITERATIONS=$(head -1 "$DATA29/credential")
+SHIPPED_ITERATIONS=$(head -1 "$DATA29/accounts/$DID/credential")
 OLD_ITERATIONS=$((SHIPPED_ITERATIONS / 2))
 [ "$OLD_ITERATIONS" -ge 1 ] || fail 'case 29: the shipped iteration count is too low to halve'
 client credential-at "$OLD_ITERATIONS" "$PASSWORD" > "$WORK/credential29.old" \
   || fail 'case 29: the client could not derive an old-count credential'
 [ "$(head -1 "$WORK/credential29.old")" = "$OLD_ITERATIONS" ] \
   || fail 'case 29: the derived credential does not name the old count'
-cp "$WORK/credential29.old" "$DATA29/credential"
-chmod 600 "$DATA29/credential"
-(enter_root "$RUN" "$DATA29" && exec "$WORK/pdsd" --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+cp "$WORK/credential29.old" "$DATA29/accounts/$DID/credential"
+chmod 600 "$DATA29/accounts/$DID/credential"
+(enter_root "$RUN" "$DATA29" && exec "$WORK/pdsd" --hostname "$HOSTNAME" \
   --port 0) \
   > "$WORK/serve29b.out" 2> "$WORK/serve29b.err" &
 SERVER_PID=$!
@@ -1532,13 +1714,13 @@ PORT29B=$(wait_for_port "$WORK/serve29b.out") \
   || fail 'case 29: the resumed server did not report readiness'
 client login-refused "$PORT29B" "$HANDLE" 'not the account password' \
   || fail 'case 29: a wrong password was not refused'
-cmp "$WORK/credential29.old" "$DATA29/credential" \
+cmp "$WORK/credential29.old" "$DATA29/accounts/$DID/credential" \
   || fail 'case 29: a FAILED login rewrote the stored credential'
 client login "$PORT29B" "$HANDLE" "$PASSWORD" >/dev/null \
   || fail 'case 29: the login that should migrate the credential failed'
-[ "$(head -1 "$DATA29/credential")" = "$SHIPPED_ITERATIONS" ] \
+[ "$(head -1 "$DATA29/accounts/$DID/credential")" = "$SHIPPED_ITERATIONS" ] \
   || fail 'case 29: one successful login did not re-derive at the shipped count'
-require_owner_only "$DATA29/credential" 'case 29: the re-derived credential'
+require_owner_only "$DATA29/accounts/$DID/credential" 'case 29: the re-derived credential'
 client login "$PORT29B" "$HANDLE" "$PASSWORD" >/dev/null \
   || fail 'case 29: the migrated credential does not verify the same password'
 kill "$SERVER_PID" 2>/dev/null
@@ -1550,7 +1732,7 @@ require_empty "$WORK/serve29b.err" 'case 29 resumed server'
 # 30. the server listens on loopback and nowhere else, and no flag chooses the
 #    address: an old invocation that still passes `--bind` is refused by the
 #    argument parser before anything is read or written, rather than having
-#    the address it named silently ignored. A secrets/password is present so
+#    the address it named silently ignored. A password file is present so
 #    that the missing-credential refusal cannot be the one that fires.
 DATA30="$WORK/data30/data"
 mkdir -p "$DATA30"
@@ -1565,7 +1747,7 @@ if grep -F 'serve: listening on' "$WORK/serve30.out" >/dev/null 2>&1; then
 fi
 [ ! -e "$DATA30/session-secret" ] \
   || fail 'case 30: a run refused for --bind left a generated session secret behind'
-[ ! -e "$DATA30/head" ] \
+[ ! -e "$DATA30/accounts/$DID/head" ] \
   || fail 'case 30: a run refused for --bind still created a repository'
 
 # ── a dedicated data dir: the event stream (#2891, #1697) ───────────────
@@ -1578,8 +1760,7 @@ fi
 
 DATASUB="$WORK/data-subscribe/data"
 mkdir -p "$DATASUB"
-seed_credential "$DATASUB"
-(enter_root "$RUN" "$DATASUB" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATASUB" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/servesub.out" 2>"$WORK/servesub.err" &
@@ -1753,8 +1934,7 @@ require_empty "$WORK/servesub.err" 'subscription server (post-run)'
 
 DATARL="$WORK/data-ratelimit/data"
 mkdir -p "$DATARL"
-seed_credential "$DATARL"
-(enter_root "$RUN" "$DATARL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATARL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --trusted-proxy) \
   >"$WORK/serverl.out" 2>"$WORK/serverl.err" &
@@ -1934,8 +2114,7 @@ require_empty "$WORK/serverl.err" 'rate-limit server (post-run)'
 # rather than wedging on the oversized value.
 DATAXFF="$WORK/data-xff/data"
 mkdir -p "$DATAXFF"
-seed_credential "$DATAXFF"
-(enter_root "$RUN" "$DATAXFF" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAXFF" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --trusted-proxy) \
   >"$WORK/servexff.out" 2>"$WORK/servexff.err" &
@@ -2070,12 +2249,11 @@ grep -F "$APPVIEW_DID is configured as an audience twice" "$WORK/serve58c.err" \
 
 DATAPX="$WORK/data-proxy/data"
 mkdir -p "$DATAPX"
-seed_credential "$DATAPX"
 # `--trusted-proxy` is on for case 47 alone, which needs two distinct client
 # identities to show the proxied-read ceiling refuses one without refusing the
 # other. Cases 44-46 send no `X-Forwarded-For` and so share the one `direct`
 # bucket, exactly as they would on a server without the flag.
-(enter_root "$RUN" "$DATAPX" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAPX" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --trusted-proxy \
   --appview-did "$APPVIEW_DID" --egress-port "$STUBPORT" \
@@ -2513,8 +2691,7 @@ STALLPORT=$(wait_for_stub_port "$WORK/stall.out" "$STUB_STALL_PID") || {
 
 DATAHOL="$WORK/data-proxy-stall/data"
 mkdir -p "$DATAHOL"
-seed_credential "$DATAHOL"
-(enter_root "$RUN" "$DATAHOL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAHOL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$STALLPORT") \
@@ -2581,8 +2758,7 @@ LINGERPORT=$(wait_for_stub_port "$WORK/linger.out" "$STUB_LINGER_PID") || {
 
 DATALNG="$WORK/data-proxy-linger/data"
 mkdir -p "$DATALNG"
-seed_credential "$DATALNG"
-(enter_root "$RUN" "$DATALNG" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATALNG" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$LINGERPORT") \
@@ -2653,8 +2829,7 @@ grep -F -q 'appview-stub: accept queue full' "$WORK/deaf.out" || {
 
 DATADEAF="$WORK/data-proxy-deaf/data"
 mkdir -p "$DATADEAF"
-seed_credential "$DATADEAF"
-(enter_root "$RUN" "$DATADEAF" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATADEAF" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$DEAFPORT") \
@@ -2810,8 +2985,7 @@ BULKPORT=$(wait_for_stub_port "$WORK/bulk.out" "$STUB_BULK_PID") || {
 
 DATABULK="$WORK/data-proxy-bulk/data"
 mkdir -p "$DATABULK"
-seed_credential "$DATABULK"
-(enter_root "$RUN" "$DATABULK" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATABULK" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$BULKPORT") \
@@ -2913,8 +3087,7 @@ QUEUEPORT=$(wait_for_stub_port "$WORK/queue.out" "$STUB_QUEUE_PID") || {
 
 DATAQUEUE="$WORK/data-proxy-queue/data"
 mkdir -p "$DATAQUEUE"
-seed_credential "$DATAQUEUE"
-(enter_root "$RUN" "$DATAQUEUE" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATAQUEUE" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init \
   --appview-did "$APPVIEW_DID" --egress-port "$QUEUEPORT") \
@@ -2970,8 +3143,7 @@ CRAWLPORT=$(wait_for_crawl_stub_port "$WORK/crawl.out" "$CRAWL_STUB_PID") || {
 
 DATACRAWL="$WORK/data-crawl/data"
 mkdir -p "$DATACRAWL"
-seed_credential "$DATACRAWL"
-(enter_root "$RUN" "$DATACRAWL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATACRAWL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --relay-port "$CRAWLPORT") \
   >"$WORK/servecrawl.out" 2>"$WORK/servecrawl.err" &
@@ -3029,8 +3201,7 @@ wait "$DEAD_STUB_PID" 2>/dev/null || true
 
 DATANOCRAWL="$WORK/data-crawl-unreachable/data"
 mkdir -p "$DATANOCRAWL"
-seed_credential "$DATANOCRAWL"
-(enter_root "$RUN" "$DATANOCRAWL" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATANOCRAWL" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --relay-port "$DEADPORT") \
   >"$WORK/servenocrawl.out" 2>"$WORK/servenocrawl.err" &
@@ -3075,8 +3246,7 @@ fi
 #    interval so this case does not wait the 60s default.
 DATASTATS="$WORK/data-stats/data"
 mkdir -p "$DATASTATS"
-seed_credential "$DATASTATS"
-(enter_root "$RUN" "$DATASTATS" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATASTATS" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --stats-interval-ms 200) \
   >"$WORK/servestats.out" 2>"$WORK/servestats.err" &
@@ -3108,13 +3278,13 @@ STATS_BLOB2_CID=$(
 [ -n "$STATS_BLOB2_CID" ] \
   || fail 'case 60: second uploadBlob on the stats-line server returned an empty CID'
 
-# Waits for a line with a NONZERO blobs field specifically, not merely a
-# well-shaped one: the very first tick fires before the two uploads above
+# Waits for an account line with a NONZERO blobs field specifically, not merely
+# a well-shaped one: the very first tick fires before the two uploads above
 # necessarily land, so a shape-only wait can break on that earlier line and
 # read it back as "no stats line yet" instead of "blobs not caught up yet".
 i=0
 while [ "$i" -lt 100 ]; do
-  if grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ rev=\S+ blocks=[0-9]+ blobs=[1-9][0-9]*$' \
+  if grep -Eq '^serve: stats account did=\S+ rev=\S+ blocks=[0-9]+ blobs=[1-9][0-9]*$' \
     "$WORK/servestats.out"
   then
     break
@@ -3122,20 +3292,32 @@ while [ "$i" -lt 100 ]; do
   i=$((i + 1))
   sleep 0.1
 done
-STATS_LINE=$(grep -E '^serve: stats ' "$WORK/servestats.out" | tail -1)
+STATS_LINE=$(grep -E '^serve: stats active=' "$WORK/servestats.out" | tail -1)
 [ -n "$STATS_LINE" ] || {
   cat "$WORK/servestats.out" >&2
   fail 'case 60: no stats line was emitted within 10s'
 }
 printf '%s\n' "$STATS_LINE" \
-  | grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ rev=\S+ blocks=[0-9]+ blobs=[0-9]+$' \
+  | grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=1$' \
   || fail "case 60: stats line missing an expected field: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Fq ' rev=- ' \
-  && fail "case 60: a configured account repo's stats line carries no revision: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Eq ' blocks=0 ' \
-  && fail "case 60: a freshly initialized repository's stats line reports zero blocks: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Eq ' blobs=0$' \
-  && fail "case 60: a repo with two uploaded blobs on disk reports zero blobs: $STATS_LINE"
+# One account line per hosted account, naming its DID; the server line carries
+# no per-repository field.
+ACCOUNT_LINE=$(grep -E '^serve: stats account ' "$WORK/servestats.out" | tail -1)
+[ -n "$ACCOUNT_LINE" ] || {
+  cat "$WORK/servestats.out" >&2
+  fail 'case 60: no per-account stats line was emitted within 10s'
+}
+printf '%s\n' "$ACCOUNT_LINE" \
+  | grep -Eq '^serve: stats account did=\S+ rev=\S+ blocks=[0-9]+ blobs=[0-9]+$' \
+  || fail "case 60: account stats line missing an expected field: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Fq " did=$DID " \
+  || fail "case 60: account stats line does not name the account $DID: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Fq ' rev=- ' \
+  && fail "case 60: a configured account repo's stats line carries no revision: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Eq ' blocks=0 ' \
+  && fail "case 60: a freshly initialized repository's stats line reports zero blocks: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Eq ' blobs=0$' \
+  && fail "case 60: a repo with two uploaded blobs on disk reports zero blobs: $ACCOUNT_LINE"
 
 kill "$SERVER_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true
@@ -3152,8 +3334,7 @@ require_empty "$WORK/servestats.err" 'case 60 (post-run)'
 
 DATALOCK="$WORK/data-lock/data"
 mkdir -p "$DATALOCK"
-seed_credential "$DATALOCK"
-(enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$DATALOCK" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/servelock.out" 2>"$WORK/servelock.err" &
@@ -3173,13 +3354,13 @@ client query "$PORTLOCK" "$DID" \
 #    planted below is what a promotion the live server has in flight looks
 #    like on disk; that it is STILL THERE afterwards is the ordering claim,
 #    which the exit status on its own would not make.
-mkdir -p "$DATALOCK/blocks/.staging"
-printf 'in-flight\n' > "$DATALOCK/blocks/.staging/inflight"
+mkdir -p "$DATALOCK/accounts/$DID/blocks/.staging"
+printf 'in-flight\n' > "$DATALOCK/accounts/$DID/blocks/.staging/inflight"
 # `run_until_exit` binds $SERVER_PID to the process it runs, so the live
 # holder's pid is saved across it the way case 4f saves the main instance's.
 LOCK_HOLDER_PID="$SERVER_PID"
 run_until_exit "$RUN" "$DATALOCK" "$WORK/serve61.out" "$WORK/serve61.err" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0
 SERVER_PID="$LOCK_HOLDER_PID"
 [ "$RC" -ne 0 ] \
@@ -3188,7 +3369,7 @@ grep -Fq 'is already locked by a running server' "$WORK/serve61.err" \
   || fail 'case 61: the refusal did not name the lock'
 grep -Fq -e '--force-lock' "$WORK/serve61.err" \
   || fail 'case 61: the refusal did not name the remedy'
-[ -f "$DATALOCK/blocks/.staging/inflight" ] \
+[ -f "$DATALOCK/accounts/$DID/blocks/.staging/inflight" ] \
   || fail "case 61: the refused process swept the live holder's staged file"
 if grep -F 'serve: listening on' "$WORK/serve61.out" >/dev/null 2>&1; then
   fail 'case 61: the refused process bound a listener'
@@ -3211,7 +3392,7 @@ require_empty "$WORK/servelock.err" 'case 61 (post-run)'
 [ -d "$DATALOCK/.lock" ] \
   || fail 'case 62: a killed holder released its lock, so nothing is being tested'
 (enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --force-lock) \
   >"$WORK/serve62.out" 2>"$WORK/serve62.err" &
 SERVER_PID=$!
@@ -3222,7 +3403,7 @@ PORT62=$(wait_for_port "$WORK/serve62.out") || {
 require_empty "$WORK/serve62.err" 'case 62 startup'
 grep -Fq 'serve: data directory lock: taken with --force-lock' "$WORK/serve62.out" \
   || fail 'case 62: the run did not report forcing the lock'
-[ ! -e "$DATALOCK/blocks/.staging/inflight" ] \
+[ ! -e "$DATALOCK/accounts/$DID/blocks/.staging/inflight" ] \
   || fail 'case 62: the run that took the lock never reached the sweep'
 client query "$PORT62" "$DID" \
   || fail 'case 62: the server that forced the lock did not answer a request'
@@ -3236,7 +3417,7 @@ require_empty "$WORK/serve62.err" 'case 62 (post-run)'
 #    a flag after every kill would be an operator trained to always pass it,
 #    which is a lock nobody has.
 (enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0) \
   >"$WORK/serve63.out" 2>"$WORK/serve63.err" &
 SERVER_PID=$!
@@ -3258,11 +3439,13 @@ require_empty "$WORK/serve63.err" 'case 63 (post-run)'
 #    documented (F5). A process that died between promoting an event's own
 #    file and moving the last-promoted pointer leaves the staged copy behind
 #    and the pointer where it stood — here, reconstructed by hand from the log
-#    this directory already holds. `configure` applies the event-log recovery
-#    BEFORE it completes the genesis quartet, and only in that order is this a
-#    start rather than a refusal: read first, the pointer says nothing was
-#    ever promoted over an entry directory that is not empty, which
-#    `refuseLostPointer` refuses. Swap those two calls and this case reds.
+#    this directory already holds. `configure` plans the genesis events
+#    against the log's next sequence as recovery WILL leave it, and applies the
+#    recovery BEFORE it emits any of them; only so is this a start rather than
+#    a refusal. Planned against the pointer as it stands, the log holds an
+#    entry numbered at or past the next sequence, which the genesis plan's
+#    lost-pointer refusal (`planAccountsGenesis`) refuses; emitted before the
+#    recovery, the staged entry is refused outright.
 LOCK_LAST_ENTRY=$(ls -1 "$DATALOCK/events/entries" | tail -1)
 [ -n "$LOCK_LAST_ENTRY" ] \
   || fail 'case 64: the event log holds no promoted entry to interrupt'
@@ -3270,7 +3453,7 @@ LOCK_ENTRIES_BEFORE=$(ls -1 "$DATALOCK/events/entries" | wc -l)
 cp "$DATALOCK/events/entries/$LOCK_LAST_ENTRY" "$DATALOCK/events/.staged"
 rm -f "$DATALOCK/events/.last"
 (enter_root "$RUN" "$DATALOCK" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --force-lock) \
   >"$WORK/serve64.out" 2>"$WORK/serve64.err" &
 SERVER_PID=$!
@@ -3286,7 +3469,7 @@ grep -Fq 'serve: event log recovery: promoted' "$WORK/serve64.out" \
 [ ! -e "$DATALOCK/events/.staged" ] \
   || fail 'case 64: the pending entry survived its own recovery'
 # The quartet was NOT re-minted over the history that already holds it, which
-# is the damage `refuseLostPointer` exists to prevent and which a recovery run
+# is the damage the lost-pointer refusal exists to prevent and which a recovery run
 # in the wrong order would either cause or falsely refuse.
 [ "$(ls -1 "$DATALOCK/events/entries" | wc -l)" = "$LOCK_ENTRIES_BEFORE" ] \
   || fail 'case 64: the genesis quartet was emitted a second time'
@@ -3349,8 +3532,7 @@ done
 WEDGE="$WORK/data-wedge-dir/data"
 mkdir -p "$WEDGE/.lock"
 printf 'left by something that is not a server\n' > "$WEDGE/.lock/README"
-seed_credential "$WEDGE"
-(enter_root "$RUN" "$WEDGE" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$WEDGE" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/serve66a.out" 2>"$WORK/serve66a.err" &
@@ -3385,8 +3567,7 @@ grep -Fq -e '--force-lock' "$WORK/serve66b.err" \
   || fail 'case 66: the refusal did not name the remedy'
 [ -f "$FWEDGE/.lock" ] \
   || fail 'case 66: the refused run removed the file it refused over'
-seed_credential "$FWEDGE"
-(enter_root "$RUN" "$FWEDGE" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$FWEDGE" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init --force-lock) \
   >"$WORK/serve66c.out" 2>"$WORK/serve66c.err" &
@@ -3413,8 +3594,7 @@ SERVER_PID=""
 #    at its next beat instead of being written through.
 LOSER="$WORK/data-loser/data"
 mkdir -p "$LOSER"
-seed_credential "$LOSER"
-(enter_root "$RUN" "$LOSER" && exec "$WORK/pdsd" \
+(enter_root "$BOOT" "$LOSER" && exec "$WORK/pdsd" \
   --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
   --port 0 --init) \
   >"$WORK/serve67a.out" 2>"$WORK/serve67a.err" &
@@ -3428,7 +3608,7 @@ wait_for_port "$WORK/serve67a.out" >/dev/null || {
 # that needs reaping from here on.
 LOSER_PID="$SERVER_PID"
 (enter_root "$RUN" "$LOSER" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --force-lock) \
   >"$WORK/serve67b.out" 2>"$WORK/serve67b.err" &
 SERVER_PID=$!
@@ -3463,7 +3643,6 @@ require_empty "$WORK/serve67b.err" 'case 67 (post-run)'
 # clean stop from a restart made safe by an earlier case's crash recovery.
 DATA="$WORK/data-term-idle/data"
 mkdir -p "$DATA"
-seed_credential "$DATA"
 start_server --init "$WORK/serve68.out" "$WORK/serve68.err"
 PORT68=$(wait_for_port "$WORK/serve68.out") || fail 'case 68: idle server did not start'
 kill -TERM "$SERVER_PID" || fail 'case 68: SIGTERM could not be sent'
@@ -3488,7 +3667,6 @@ require_empty "$WORK/serve68.err" 'case 68 idle shutdown'
 # contains the acknowledged record together rule out dropping work on stop.
 DATA="$WORK/data-term-active/data"
 mkdir -p "$DATA"
-seed_credential "$DATA"
 start_server --init "$WORK/serve69.out" "$WORK/serve69.err"
 PORT69=$(wait_for_port "$WORK/serve69.out") || fail 'case 69: active server did not start'
 LOGIN69=$(client login "$PORT69" "$HANDLE" "$PASSWORD") \
@@ -3616,12 +3794,12 @@ kill "$SERVER_PID" 2>/dev/null
 wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
 require_empty "$WORK/serve71a.err" 'case 71 bootstrap server'
-SHIPPED71=$(head -1 "$DATA/credential")
+SHIPPED71=$(head -1 "$DATA/accounts/$DID/credential")
 SLOW_ITERATIONS=100000
 client credential-at "$SLOW_ITERATIONS" "$PASSWORD" > "$WORK/credential71.slow" \
   || fail 'case 71: the client could not derive a high-count credential'
-cp "$WORK/credential71.slow" "$DATA/credential"
-chmod 600 "$DATA/credential"
+cp "$WORK/credential71.slow" "$DATA/accounts/$DID/credential"
+chmod 600 "$DATA/accounts/$DID/credential"
 start_server '' "$WORK/serve71.out" "$WORK/serve71.err"
 PORT71=$(wait_for_port "$WORK/serve71.out") \
   || fail 'case 71: the high-count server did not start'
@@ -3646,7 +3824,7 @@ client kdf-flood "$PORT71" "$HANDLE" 'not the account password' 8 \
 #    neither would have derived.
 client login-race "$PORT71" "$HANDLE" "$PASSWORD" \
   || fail 'case 73: two logins graded against one record'
-[ "$(head -1 "$DATA/credential")" = "$SHIPPED71" ] \
+[ "$(head -1 "$DATA/accounts/$DID/credential")" = "$SHIPPED71" ] \
   || fail 'case 73: the winning login did not re-derive at the shipped count'
 client login "$PORT71" "$HANDLE" "$PASSWORD" >/dev/null \
   || fail 'case 73: the re-derived credential does not verify the password'
@@ -3673,10 +3851,10 @@ SERVER_PID=""
 require_empty "$WORK/serve74a.err" 'case 74 bootstrap server'
 client credential-at "$SLOW_ITERATIONS" "$PASSWORD" > "$WORK/credential74.slow" \
   || fail 'case 74: the client could not derive a high-count credential'
-cp "$WORK/credential74.slow" "$DATA74/credential"
-chmod 600 "$DATA74/credential"
+cp "$WORK/credential74.slow" "$DATA74/accounts/$DID/credential"
+chmod 600 "$DATA74/accounts/$DID/credential"
 (enter_root "$RUN" "$DATA74" && exec "$WORK/pdsd" \
-  --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --hostname "$HOSTNAME" \
   --port 0 --trusted-proxy) \
   >"$WORK/serve74.out" 2>"$WORK/serve74.err" &
 SERVER_PID=$!

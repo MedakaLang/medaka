@@ -6,7 +6,7 @@ server a Bluesky account lives on: signed repository commits, the record, blob,
 sync, identity, and session endpoints, and the well-known paths.
 
 It is **live at `pds.medaka-lang.dev`**, hosting the language's own Bluesky
-account. It serves one account today (the pure core hosts several; the shell loads one until the layout change in docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9, MA2), loopback-only behind a reverse proxy, and it is
+account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` creates the first, and a command to add another is milestone MA3 of docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9. One operator runs it, behind a same-box reverse proxy, for every account it hosts. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
 experimental: read the two caveat lists below before relying on any of it. The
 write-up of how it was built is [docs/blog/pds.md](../docs/blog/pds.md).
 
@@ -19,9 +19,12 @@ Build the compiler first (see the [README](../README.md#install)), then:
 ./pdsd --version
 ```
 
-Serving needs a data directory, secrets, and the account's DID and handle;
+Serving needs a data directory and secrets; the first run also needs the DID
+and handle of the account to create (`--init --did D --handle H`, once).
 `docs/ops/PDS-DEPLOY.md` walks through generating the secrets with `pdsd keygen`
-and every `serve` flag, and is the operator's document. `serve` binds loopback
+and every `serve` flag, and is the operator's document; a data directory
+written before account directories is upgraded with `pdsd upgrade-layout`, as
+its "Upgrading to account directories" section says. `serve` binds loopback
 only, with no flag to change that, and terminates no TLS: a reverse proxy on the
 same machine does that.
 
@@ -228,7 +231,7 @@ manifest, and is not called `pds/main.mdk` for that reason.
 
 ```text
 serve : List String ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 ```
 
 `medaka manifest pds/serve.mdk --fn serve` prints that row as
@@ -237,7 +240,7 @@ serve : List String ->
 ```toml
 [package.capabilities]
 Clock = true
-FileRead = ["data/*", "secrets/key.hex", "secrets/password", "secrets/token.hex"]
+FileRead = ["data/*", "secrets/accounts/*", "secrets/token.hex"]
 FileWrite = "data/*"
 Kdf = true
 Mint = ["access", "refresh"]
@@ -511,8 +514,9 @@ addressing.
   per-client rate limiting (#2612, see "Rate
   limiting and `--trusted-proxy`"), the read-path cost bound (#2478), and the
   quadratic framing rescan (#2571). What is not claimed is a hardened
-  multi-tenant service: this is a single-account server run by one operator
-  behind a same-box reverse proxy, and the two caveat lists in the introduction
+  multi-tenant service: this is a server run by one operator behind a
+  same-box reverse proxy that hosts every account in `data/accounts/`, and
+  the two caveat lists in the introduction
   are the honest limits of what has been checked. The remaining launch criteria
   are tracked in `docs/ops/PDS-LAUNCH-PLAN.md`.
 - **Lexicon validation covers the reference's twenty collections.** With
@@ -536,7 +540,7 @@ addressing.
   actually holds: `id`/`alsoKnownAs`/`serviceEndpoint` from configuration, and
   a `#atproto` `Multikey` verification method whose `publicKeyMultibase` is
   `repoPublicKey`'s — the key that signed the commits this server serves, so a
-  verifier can check a commit signature against it. When `--did` names a
+  verifier can check a commit signature against it. When an account's DID is a
   `did:plc:` or `did:web:` whose real document lives elsewhere, this one
   restates the operator's own configuration rather than that document.
 - **No `since` on `sync.getRepo`.** Incremental sync is not implemented, so the

@@ -244,6 +244,7 @@ repeatPersist dir store n0 = go n0
         ()
       else match (persistTransition
         (dataDirAt dir)
+        (dataDirAt dir)
         corpusDid
         benchInstant
         store

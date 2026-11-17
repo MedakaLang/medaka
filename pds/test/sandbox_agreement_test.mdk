@@ -37,7 +37,9 @@
    must turn the verdict to `rejected.`, so the accepted row cannot pass by
    the derivation allowing everything. The third checks `runKeygen`, which
    writes under `secrets/`, with every read allowed: it must be rejected for
-   its writes alone.
+   its writes alone. The fourth allows every one of those writes but the
+   per-account signing key's, `secrets/accounts/*`, which must be rejected on
+   its own.
 
    Runs under `medaka test --native`: every assertion but the derivation's
    own spawns `medaka`, and the interpreter binds no subprocess extern. -}
@@ -198,6 +200,15 @@ policyRuns () = [
   ("mutation: ReadWritePaths narrowed", ("serve", narrowedReadWritePolicy ())),
   ("mutation: IPAddressAllow", ("serve", narrowedNetPolicy ())),
   ("runKeygen", ("runKeygen", everyReadPolicy ())),
+  (
+    "runKeygen: per-account key rows",
+    ("runKeygen", keygenOtherWritesPolicy ()),
+  ),
+  ("upgradeLayout", ("upgradeLayout", everyReadPolicy ())),
+  (
+    "upgradeLayout: layout-1 key row",
+    ("upgradeLayout", upgradeOtherWritesPolicy ()),
+  ),
 ]
 
 -- The unit's own policy, and the three variants the controls grade.
@@ -217,6 +228,22 @@ narrowedNetPolicy () =
 
 everyReadPolicy : Unit -> <FileRead, IO> Result String (List String)
 everyReadPolicy () = everyReadAllowed (servePolicy ())
+
+-- Every read, and every write `runKeygen` makes but the per-account key's:
+-- what is left to reject is the `secrets/accounts/*` row alone.
+keygenOtherWritesPolicy : Unit -> <FileRead, IO> Result String (List String)
+keygenOtherWritesPolicy () =
+  map
+    (++ ["FileWrite=secrets", "FileWrite=secrets/token.hex"])
+    (everyReadPolicy ())
+
+-- Every read, and every write `upgradeLayout` makes but the layout-1 key's:
+-- what is left to reject is the `secrets/key.hex` row alone.
+upgradeOtherWritesPolicy : Unit -> <FileRead, IO> Result String (List String)
+upgradeOtherWritesPolicy () =
+  map
+    (++ ["FileWrite=secrets", "FileWrite=secrets/accounts/*"])
+    (everyReadPolicy ())
 
 {- | The verdict of every `policyRuns` row, in order, each as `verdictOf`
    would report it. The checks run side by side, at most `testJobs ()` at once. -}
@@ -302,8 +329,30 @@ test "mutation control: ReadWritePaths narrowed to data/blocks is rejected" =
 test "mutation control: IPAddressAllow=10.0.0.1 is rejected" =
   expectEqual (Ok (1, "rejected.")) (verdictNamed "mutation: IPAddressAllow")
 
--- `runKeygen` writes `secrets/key.hex` and `secrets/token.hex`, outside the
--- one directory the unit lets the process write. With every read allowed,
--- the writes are the only thing left to reject it for.
+-- `runKeygen` writes `secrets/accounts/<did>/key.hex` and
+-- `secrets/token.hex`, outside the one directory the unit lets the process
+-- write. With every read allowed, the writes are the only thing left to
+-- reject it for.
 test "control: runKeygen, which writes under secrets/, is rejected with every read allowed" =
   expectEqual (Ok (1, "rejected.")) (verdictNamed "runKeygen")
+
+-- The same, with every write but the per-account key's allowed: the
+-- `secrets/accounts/*` row alone is outside the sandbox.
+test "control: runKeygen's per-account key rows alone are rejected" =
+  expectEqual
+    (Ok (1, "rejected."))
+    (verdictNamed "runKeygen: per-account key rows")
+
+-- `upgradeLayout` moves `secrets/key.hex` into `secrets/accounts/<did>/` and
+-- flushes `secrets/`, all outside the one directory the unit lets the process
+-- write. With every read allowed, the writes are the only thing left to
+-- reject it for, so `serve`'s sandbox admits no such verb.
+test "control: upgradeLayout, which moves a key under secrets/, is rejected with every read allowed" =
+  expectEqual (Ok (1, "rejected.")) (verdictNamed "upgradeLayout")
+
+-- The same, with every write but the layout-1 key's allowed: the
+-- `secrets/key.hex` row alone is outside the sandbox.
+test "control: upgradeLayout's layout-1 key row alone is rejected" =
+  expectEqual
+    (Ok (1, "rejected."))
+    (verdictNamed "upgradeLayout: layout-1 key row")

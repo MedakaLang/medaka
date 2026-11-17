@@ -1,0 +1,272 @@
+{- | One account's genesis progress over a shared event log
+   (`pds/lib/genesis_progress.mdk`): what a start owes it, in which order the
+   accounts are resolved, and the `genesis` file's bytes.
+
+   Each case names the crash-matrix row it grades. The rows are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §2 (G1-G8, M2-M3,
+   damage rows G-D1 to G-D3) and §5 (the file format); the on-disk rows are
+   `store_persistence_test.mdk`'s. -}
+
+import string as S
+import test.{expectEach, expectEqual, expectErr}
+import lib.event_log_record.{EventLogEntry(..), eventLogNextAfterRecovery}
+import lib.genesis_progress.{
+  GenesisOwed(..),
+  GenesisProgress,
+  genesisComplete,
+  genesisDecode,
+  genesisEncode,
+  genesisFromLegacyLog,
+  genesisOwed,
+  genesisPlan,
+  genesisPlanned,
+  genesisResumeOrder,
+  genesisUnplanned,
+}
+
+planned : Int -> Int -> GenesisProgress
+planned k s =
+  resultOrPanic "genesis_progress_test: planned" (genesisPlanned k s)
+
+-- # What a start owes, given the log's next sequence after recovery
+
+test "G1u: an unplanned account owes its whole quartet whatever the log holds" = expectEach
+  [
+    (
+      "against an empty log",
+      expectEqual (Ok (GenesisOwesFrom 1)) (genesisOwed genesisUnplanned 1),
+    ),
+    (
+      "against a long log",
+      expectEqual (Ok (GenesisOwesFrom 1)) (genesisOwed genesisUnplanned 900),
+    ),
+  ]
+
+test "G1: a crash before the next plan was written finds the previous step emitted" =
+  expectEqual (Ok (GenesisOwesFrom 3)) (genesisOwed (planned 2 41) 42)
+
+test "G2: a plan whose sequence the log has not reached owes that step" = expectEach
+  [
+    (
+      "step 1",
+      expectEqual (Ok (GenesisOwesFrom 1)) (genesisOwed (planned 1 9) 9),
+    ),
+    (
+      "step 4",
+      expectEqual (Ok (GenesisOwesFrom 4)) (genesisOwed (planned 4 9) 9),
+    ),
+  ]
+
+stagedAt : Int -> EventLogEntry
+stagedAt seq = EventLogEntry {
+  seq = seq,
+  timeSeconds = 1700000000,
+  anchorCommitCid = None,
+  frameHex = "a1",
+}
+
+{- | G3, G4 and G5 all leave the step staged at `S`, with the log's pointer at
+   `S - 1` (G3, G4) or already at `S` (G5). Recovery promotes it, so the
+   number the plan is compared with is the staged entry's successor, not the
+   pointer's. -}
+test "G3/G4/G5: a step staged at S is emitted once recovery promotes it" =
+  let plan = planned 2 10
+  expectEach [
+    (
+      "G3/G4: pointer at S - 1",
+      expectEqual
+        (Ok (GenesisOwesFrom 3))
+        (genesisOwed plan (eventLogNextAfterRecovery 10 (Some (stagedAt 10)))),
+    ),
+    (
+      "G5: pointer already at S",
+      expectEqual
+        (Ok (GenesisOwesFrom 3))
+        (genesisOwed plan (eventLogNextAfterRecovery 11 (Some (stagedAt 10)))),
+    ),
+  ]
+
+test "G6: a step promoted before its staged copy was unlinked is emitted" =
+  expectEqual (Ok (GenesisOwesFrom 4)) (genesisOwed (planned 3 20) 21)
+
+test "G7: step 4 emitted with the file still open owes the write of complete" =
+  expectEqual (Ok GenesisOwesClose) (genesisOwed (planned 4 20) 21)
+
+test "G8: a complete account owes nothing" = expectEach [
+  (
+    "against an empty log",
+    expectEqual (Ok GenesisOwesNothing) (genesisOwed genesisComplete 1),
+  ),
+  (
+    "against a long log",
+    expectEqual (Ok GenesisOwesNothing) (genesisOwed genesisComplete 5000),
+  ),
+]
+
+{- | The "past S" control. Nothing crash-reachable moves the log two past a
+   plan, so every crash row is green under "past S means emitted"; only this
+   damage row tells the two rules apart. -}
+test "G-D2: a plan the log has moved two or more past is refused, not read as emitted" = expectEach
+  [
+    ("S + 2", expectErr (genesisOwed (planned 2 10) 12)),
+    ("S + 4", expectErr (genesisOwed (planned 2 10) 14)),
+    ("S + 2 at step 4", expectErr (genesisOwed (planned 4 10) 12)),
+  ]
+
+test "G-D3: a plan the log has fallen behind is refused" =
+  expectErr (genesisOwed (planned 2 10) 9)
+
+-- # The order a start resolves accounts in
+
+test "M3: the open plan is resolved first, whatever the order it was handed in" =
+  let open = ("B", planned 2 5)
+  let fresh = ("A", genesisUnplanned)
+  let done = ("C", genesisComplete)
+  expectEach [
+    (
+      "after an unplanned account",
+      expectEqual (Ok [open, fresh]) (genesisResumeOrder [fresh, open]),
+    ),
+    (
+      "already first",
+      expectEqual (Ok [open, fresh]) (genesisResumeOrder [open, fresh]),
+    ),
+    (
+      "last of three",
+      expectEqual
+        (Ok [open, fresh, done])
+        (genesisResumeOrder [fresh, done, open]),
+    ),
+  ]
+
+test "M2: with no open plan the order is the one given" =
+  let rows = [
+    ("A", genesisComplete),
+    ("B", genesisUnplanned),
+    ("C", genesisUnplanned),
+  ]
+  expectEqual (Ok rows) (genesisResumeOrder rows)
+
+test "G-D1: two open plans are refused" =
+  expectErr
+    (genesisResumeOrder [
+      ("A", planned 1 3),
+      ("B", genesisUnplanned),
+      ("C", planned 2 7),
+    ])
+
+{- | The open-plan-first rule (D-d), planned whole: B crashed with step 2
+   planned at the log's next number, and A, earlier in DID order, was added
+   while the server was stopped. B's steps come first. -}
+test "M3: the plan for a start resolves B's open step before A's quartet" =
+  expectEqual
+    (Ok [("B", GenesisOwesFrom 2), ("A", GenesisOwesFrom 1)])
+    (genesisPlan 5 [("A", genesisUnplanned), ("B", planned 2 5)])
+
+test "G-D2: a plan refused for one account refuses the whole start" =
+  expectErr (genesisPlan 9 [("A", genesisUnplanned), ("B", planned 2 5)])
+
+-- # A layout-1 log's progress (D-e)
+
+test "a layout-1 log's next sequence is its genesis step" = expectEach [
+  ("n = 1", expectEqual (planned 1 1) (genesisFromLegacyLog 1)),
+  ("n = 2", expectEqual (planned 2 2) (genesisFromLegacyLog 2)),
+  ("n = 3", expectEqual (planned 3 3) (genesisFromLegacyLog 3)),
+  ("n = 4", expectEqual (planned 4 4) (genesisFromLegacyLog 4)),
+  ("n = 5", expectEqual genesisComplete (genesisFromLegacyLog 5)),
+  ("n = 1000", expectEqual genesisComplete (genesisFromLegacyLog 1000)),
+]
+
+-- # The `genesis` file
+
+test "every value is one line with exactly these bytes" = expectEach [
+  ("unplanned", expectEqual "unplanned\n" (genesisEncode genesisUnplanned)),
+  ("complete", expectEqual "complete\n" (genesisEncode genesisComplete)),
+  ("planned", expectEqual "planned 3 1042\n" (genesisEncode (planned 3 1042))),
+]
+
+test "the exact bytes decode to their value" = expectEach [
+  (
+    "unplanned",
+    expectEqual (Ok genesisUnplanned) (genesisDecode "unplanned\n"),
+  ),
+  ("complete", expectEqual (Ok genesisComplete) (genesisDecode "complete\n")),
+  (
+    "planned",
+    expectEqual (Ok (planned 3 1042)) (genesisDecode "planned 3 1042\n"),
+  ),
+]
+
+test "a plan out of range is not a value" = expectEach [
+  ("step 0", expectErr (genesisPlanned 0 1)),
+  ("step 5", expectErr (genesisPlanned 5 1)),
+  ("sequence 0", expectErr (genesisPlanned 1 0)),
+]
+
+test "every non-canonical or damaged spelling is refused" =
+  expectEach
+    (map
+      (text => (debug text, expectErr (genesisDecode text)))
+      [
+        "planned 012 1\n",
+        "planned 1 012\n",
+        "planned +3 4\n",
+        "planned 1 +4\n",
+        "planned -0 4\n",
+        "planned 5 1\n",
+        "planned 0 1\n",
+        "planned 1 0\n",
+        "complete\r\n",
+        "planned  1 2\n",
+        "planned 1 2 \n",
+        "complete \n",
+        "planned 1 2 3\n",
+        "planned 1\n",
+        "unplanned\n\n",
+        "Complete\n",
+        "",
+      ])
+
+-- Every proper prefix of `text`, the empty one included.
+prefixesOf : String -> List String
+prefixesOf text = map (n => S.take n text) [0..=S.length text - 1]
+
+test "a truncated file is refused: no proper prefix of an encoding decodes" =
+  expectEach
+    (map
+      (text => (debug text, expectErr (genesisDecode text)))
+      (flatMap
+        (value => prefixesOf (genesisEncode value))
+        [genesisUnplanned, genesisComplete, planned 4 1042]))
+
+-- A random `Int` folded into a step (1 to 4) and a sequence (1 to 10^6), so
+-- the properties below range over values rather than over refusals.
+stepOf : Int -> Int
+stepOf n = (n % 4 + 4) % 4 + 1
+
+seqOf : Int -> Int
+seqOf n = (n % 1000000 + 1000000) % 1000000 + 1
+
+prop "a planned value survives encode and decode" (k : Int) (s : Int) =
+  let value = planned (stepOf k) (seqOf s)
+  genesisDecode (genesisEncode value) == Ok value
+
+-- Spellings of one integer that `toInt` reads as the same number, the
+-- canonical one first.
+spellingsOf : Int -> List String
+spellingsOf n = [
+  intToString n,
+  "0\{intToString n}",
+  "+\{intToString n}",
+  "00\{intToString n}",
+]
+
+{- | Of the sixteen spellings of one plan, exactly one decodes, and it is the
+   encoding: every text that decodes encodes back to itself. -}
+prop "a value has exactly one encoding" (k : Int) (s : Int) =
+  let texts =
+    flatMap
+      (kt => map (st => "planned \{kt} \{st}\n") (spellingsOf (seqOf s)))
+      (spellingsOf (stepOf k))
+  let decoded = filter (text => isOk (genesisDecode text)) texts
+  decoded == [genesisEncode (planned (stepOf k) (seqOf s))]

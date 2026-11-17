@@ -39,14 +39,14 @@
 import test.vector_runner.{
   buildNative,
   freshScratch,
-  reap,
+  inScratch,
   runSeconds,
   spawn,
   spawnFindings,
 }
 import array as A
 import bytes.{fromArrayAssumeByteDomain}
-import fs.{walkDir}
+import fs.{mkdirAll, walkDir}
 import hex.{encode, encodeString}
 import list.{get, indexed, last, sort}
 import path.{joinPath}
@@ -57,6 +57,7 @@ import string.{
   join,
   lastIndexOf,
   lines,
+  padLeft,
   startsWith,
   stripPrefix,
   stripSuffix,
@@ -134,20 +135,17 @@ copyTree src dst =
     (_ => ())
     (graded "cp -R \{src}" (spawn runSeconds [] "cp" ["-R", src, dst]))
 
-{- | The test body run against the built driver in a fresh scratch directory,
-   which is removed afterwards. `Err` is the first failed assertion. -}
-inScratch : (String -> String -> <Exec, FileRead, FileWrite, IO> Result String Unit) ->
+{- | The test body run against the built driver in a fresh scratch directory
+   (`inScratch`), which is removed afterwards. `Err` is the first failed
+   assertion. -}
+withDriver : (String -> String -> <Exec, FileRead, FileWrite, IO> Result String Unit) ->
   <Exec, FileRead, FileWrite, IO> Expectation
-inScratch body = match built ()
+withDriver body = match built ()
   Err e => fail "\{gate}: \{e}"
-  Ok bin => match freshScratch ()
-    Err e => fail "\{gate}: could not make a scratch directory: \{e}"
-    Ok dir =>
-      let result = body bin dir
-      let _ = reap dir []
-      match result
-        Ok () => pass
-        Err e => fail "\{gate}: \{e}"
+  Ok bin => match inScratch (dir => body bin dir)
+    Err e => fail "\{gate}: \{e}"
+    Ok (Err e) => fail "\{gate}: \{e}"
+    Ok (Ok ()) => pass
 
 -- # Assertions over output and files
 
@@ -362,7 +360,7 @@ baseSessionsAdmitted bin dir = do
   out <- runRoute bin "sessions-base" dir
   requireLast "SESSIONS BASE: PASS" out "base sessions file was not admitted"
 
-test "resume: the repository, blobs, preferences and sessions persisted by one process are read back by another" = inScratch
+test "resume: the repository, blobs, preferences and sessions persisted by one process are read back by another" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "data"
     p <- persistInto bin dir
@@ -386,7 +384,7 @@ treeHex dir = do
     files
   Ok (join "" chunks)
 
-test "key: no persisted file carries the signing key, raw or as hex text" = inScratch
+test "key: no persisted file carries the signing key, raw or as hex text" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "data"
     _ <- persistInto bin dir
@@ -434,7 +432,7 @@ firstOf what [] = Err "no \{what}"
 isSidecar : String -> Bool
 isSidecar path = isSome (stripSuffix ".mime" path)
 
-test "tamper: a tampered block file and a tampered blob file are refused, not served" = inScratch
+test "tamper: a tampered block file and a tampered blob file are refused, not served" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "data"
     _ <- persistInto bin dir
@@ -461,7 +459,7 @@ test "tamper: a tampered block file and a tampered blob file are refused, not se
 
 -- A fresh directory, so "no blob file exists" is an assertion about this
 -- upload and not about a directory that was already empty of other blobs.
-test "oversize: a blob the pure layer refuses reaches no file at all" = inScratch
+test "oversize: a blob the pure layer refuses reaches no file at all" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "oversize"
     () <- makeDir dir
@@ -571,7 +569,7 @@ blobHalfInterrupted bin scratch dataDir = do
     survey2
     "bytes promoted without their sidecar did not cost exactly their own blob"
 
-test "crash: every half-written repository or blob state serves the previous value or refuses" = inScratch
+test "crash: every half-written repository or blob state serves the previous value or refuses" = withDriver
   (bin scratch => do
     () <- unpromotedHead bin scratch
     let dataDir = joinPath scratch "data"
@@ -596,7 +594,7 @@ test "crash: every half-written repository or blob state serves the previous val
    The unanchored entry is owed whatever `persistLoad` answers, and the
    `EVENTPLANNED` line is the #2906 claim: planning leaves the pending entry
    and the promoted count where the stage left them. -}
-test "event log: a staged entry is finished when its head is on disk, discarded when it is not, and planning writes nothing" = inScratch
+test "event log: a staged entry is finished when its head is on disk, discarded when it is not, and planning writes nothing" = withDriver
   (bin scratch => do
     owed <- runRoute bin "event-recover-owed" (joinPath scratch "event-owed")
     () <- require
@@ -636,11 +634,21 @@ test "event log: a staged entry is finished when its head is on disk, discarded 
 
 -- # The genesis quartet
 
--- The entries promoted past `n`, and the last-promoted pointer set back to
--- `n` (removed for `n = 0`): the log a creation that died after `n` of its
--- four events leaves.
+-- Must match `accountDid` in the driver.
+genesisAccountDid : String
+genesisAccountDid = "did:plc:persistencefixture000000"
+
+-- The entries promoted past `n`, the last-promoted pointer set back to `n`
+-- (removed for `n = 0`), and the account's `genesis` file as the plan for
+-- step `n` left it (`unplanned` for `n = 0`): the directory a creation that
+-- died after `n` of its four events, before planning the next, leaves.
 windBack : String -> Int -> <FileRead, FileWrite> Result String Unit
 windBack dir n = do
+  () <- writeFile (joinPath dir "accounts/\{genesisAccountDid}/genesis") (if n
+    == 0 then
+    "unplanned\n"
+  else
+    "planned \{intToString n} \{intToString n}\n")
   let entries = joinPath dir "events/entries"
   names <- listDir entries
   let past =
@@ -719,7 +727,7 @@ lostPointerRefused bin scratch reference = do
     (not (fileExists pointer))
     "the refused start wrote the pointer it refused over"
 
-test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is finished by the next start, once; a lost pointer is refused" = inScratch
+test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is finished by the next start, once; a lost pointer is refused" = withDriver
   (bin scratch => do
     reference <- runRoute bin "genesis-init" (joinPath scratch "genesis-ref")
     () <- requireLine
@@ -729,6 +737,664 @@ test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is f
     () <- eachOk (genesisResumedFrom bin scratch reference) [0, 1, 2, 3]
     lostPointerRefused bin scratch reference)
 
+-- # Many accounts over one log
+
+{- | Sequence (1) of `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`
+   and its recovery rows, on disk: two, three and four accounts under
+   `accounts/`, one `events/` log. A crash
+   state is built the way `windBack` builds one, by truncating or planting
+   the files the row lists, and the driver's `multi-start` route is then the
+   next start: load every account, plan recovery over every head, plan every
+   account's genesis, and only then write. -}
+
+-- Must match `crashDid` in the driver.
+crashDid : Int -> String
+crashDid n = "did:plc:crashmatrixaccount00000\{intToString n}"
+
+accountDir : String -> Int -> String
+accountDir dir n = joinPath dir "accounts/\{crashDid n}"
+
+accountGenesis : String -> Int -> String
+accountGenesis dir n = joinPath (accountDir dir n) "genesis"
+
+-- One run of a driver route that takes an argument after the directory.
+runRouteWith : String ->
+  String ->
+  String ->
+  String ->
+  <Exec> Result String String
+runRouteWith bin route dir arg =
+  graded "the \{route} \{arg} route" (spawn runSeconds [] bin [route, dir, arg])
+
+-- A start that must succeed, and its output.
+started : String -> String -> <Exec> Result String String
+started bin dir = do
+  out <- runRoute bin "multi-start" dir
+  () <- requireLast "MULTI-START: OK" out "a start over \{dir} did not finish"
+  Ok out
+
+-- Each account added while stopped, with a start after each: a server that
+-- gained them one at a time. The last start's output.
+hostInTurn : String -> String -> List Int -> <Exec> Result String String
+hostInTurn bin dir indices = do
+  outs <- traverse
+    (n => do
+      _ <- runRouteWith bin "account-add" dir (intToString n)
+      started bin dir)
+    indices
+  Ok (optionOr "" (last outs))
+
+-- What a start's output says about the disk: every log entry, the next
+-- sequence, and every account's `genesis` file.
+logOf : String -> List String
+logOf out =
+  filter
+    (l =>
+      startsWith "ENTRY " l
+        || startsWith "NEXT " l
+        || startsWith "GENESIS-FILE " l)
+    (lines out)
+
+-- Each entry as `seq kind did`, the kind and DID read out of its frame.
+labelsOf : String -> List String
+labelsOf out =
+  filterMap
+    (l => match words l
+      ["ENTRY", seq, kind, did, _, _] => Some "\{seq} \{kind} \{did}"
+      _ => None)
+    (lines out)
+
+-- The anchor recorded on entry `seq`.
+anchorAt : String -> Int -> Option String
+anchorAt out seq =
+  last
+    (filterMap
+      (l => match words l
+        ["ENTRY", s, _, _, anchor, _] =>
+          if s == intToString seq then Some anchor else None
+        _ => None)
+      (lines out))
+
+-- The four genesis events of account `n`, numbered from `first`.
+quartetOf : Int -> Int -> List String
+quartetOf n first =
+  map
+    ((offset, kind) => "\{intToString (first + offset)} \{kind} \{crashDid n}")
+    [(0, "#identity"), (1, "#account"), (2, "#commit"), (3, "#sync")]
+
+-- The file name of the log entry numbered `seq`.
+entryNameAt : String -> Int -> <FileRead> Result String String
+entryNameAt dir seq = do
+  names <- listDir (joinPath dir "events/entries")
+  let prefix = "\{padLeft 16 '0' (intToString seq)}-"
+  match filter (startsWith prefix) names
+    [name] => Ok name
+    found =>
+      Err "expected one entry numbered \{intToString seq}, found \{debug found}"
+
+entrySeq : String -> Int
+entrySeq name = optionOr 0 (toInt (take 16 name))
+
+{- | Build one crash state over a log a start finished: keep the entries
+   numbered up to `keep`, set the last-promoted pointer to `pointer` (removed
+   for 0), plant entry `staged`'s bytes as the staged entry if one is named,
+   and write `genesis` into account `n`'s file. -}
+crashState : String ->
+  Int ->
+  Int ->
+  Int ->
+  Option Int ->
+  String ->
+  <FileRead, FileWrite> Result String Unit
+crashState dir n keep pointer staged genesis = do
+  let entries = joinPath dir "events/entries"
+  () <- match staged
+    None => Ok ()
+    Some seq => do
+      name <- entryNameAt dir seq
+      text <- readText (joinPath entries name)
+      writeFile (joinPath dir "events/.staged") text
+  names <- listDir entries
+  () <- eachOk
+    (name => removeOrErr (joinPath entries name))
+    (filter (name => entrySeq name > keep) names)
+  let last = joinPath dir "events/.last"
+  () <- if pointer == 0 then
+    if fileExists last then removeOrErr last else Ok ()
+  else
+    writeFile last (intToString pointer)
+  writeFile (accountGenesis dir n) genesis
+
+-- Every path under `dir` and every file's bytes, for a byte-identical check.
+treeImage : String -> <FileRead> Result String (List String)
+treeImage dir = do
+  paths <- walkDir dir
+  traverse
+    (p =>
+      if fileIsRegular p then
+        map
+          (bs => "\{relativeTo dir p} \{encode (fromArrayAssumeByteDomain bs)}")
+          (readFileBytes p)
+      else
+        Ok "dir \{relativeTo dir p}")
+    (sort paths)
+
+removeTree : String -> <Exec> Result String Unit
+removeTree path =
+  map
+    (_ => ())
+    (graded "rm -rf \{path}" (spawn runSeconds [] "rm" ["-rf", path]))
+
+-- One crash state: its row name, and what survives the crash: the entries
+-- numbered up to `keep`, the last-promoted pointer, the entry still staged,
+-- and the account's `genesis` file.
+data CrashRow = CrashRow {
+  row : String,
+  keep : Int,
+  pointer : Int,
+  staged : Option Int,
+  genesis : String,
+}
+
+{- | One account's step `k` crashed after each of its writes (crash-matrix rows
+   G1-G7, and G6p with the staged copy resurrected by a power loss). With one
+   account the step is planned at its own number. -}
+crashRowsAt : Int -> List CrashRow
+crashRowsAt k =
+  let planned = step => "planned \{intToString step} \{intToString step}\n"
+  let before =
+    if k == 1 then
+      CrashRow {
+        row = "G1u",
+        keep = 0,
+        pointer = 0,
+        staged = None,
+        genesis = "unplanned\n",
+      }
+    else
+      CrashRow {
+        row = "G1",
+        keep = k - 1,
+        pointer = k - 1,
+        staged = None,
+        genesis = planned (k - 1),
+      }
+  let resurrectedUnderNextPlan =
+    if k < 4 then
+      [
+        CrashRow {
+          row = "G6p-next-plan",
+          keep = k,
+          pointer = k,
+          staged = Some k,
+          genesis = planned (k + 1),
+        },
+      ]
+    else
+      []
+  [
+      before,
+      CrashRow {
+        row = "G2",
+        keep = k - 1,
+        pointer = k - 1,
+        staged = None,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G3",
+        keep = k - 1,
+        pointer = k - 1,
+        staged = Some k,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G4",
+        keep = k,
+        pointer = k - 1,
+        staged = Some k,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G5",
+        keep = k,
+        pointer = k,
+        staged = Some k,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G6",
+        keep = k,
+        pointer = k,
+        staged = None,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G6p",
+        keep = k,
+        pointer = k,
+        staged = Some k,
+        genesis = planned k,
+      },
+    ]
+    ++ resurrectedUnderNextPlan
+
+{- | A start over one crash row must leave the log and the `genesis` file an
+   uninterrupted start leaves, byte for byte, and a second start must add
+   nothing. -}
+crashRowResumed : String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  CrashRow ->
+  <Exec, FileRead, FileWrite> Result String Unit
+crashRowResumed bin scratch ref refOut k crash = do
+  let dir = joinPath scratch "multi-\{crash.row}-step\{intToString k}"
+  () <- copyTree ref dir
+  () <- crashState dir 1 crash.keep crash.pointer crash.staged crash.genesis
+  out <- started bin dir
+  () <- require
+    (logOf out == logOf refOut)
+    "\{crash.row} at step \{intToString k}: the next start did not reach the uninterrupted log: \{debug (logOf out)}"
+  again <- started bin dir
+  require
+    (logOf again == logOf out)
+    "\{crash.row} at step \{intToString k}: a second start changed the log: \{debug (logOf again)}"
+
+test "multi: one account crashed after each write of each genesis step reaches the uninterrupted log, once (G1-G8, G6p)" = withDriver
+  (bin scratch => do
+    let ref = joinPath scratch "multi-ref"
+    refOut <- hostInTurn bin ref [1]
+    () <- require
+      (labelsOf refOut == quartetOf 1 1)
+      "an uninterrupted start did not emit the quartet: \{debug (labelsOf refOut)}"
+    () <- requireLine
+      "GENESIS-FILE \{crashDid 1} \"complete\\n\""
+      refOut
+      "an uninterrupted start did not record the quartet complete"
+    () <- eachOk
+      (k => eachOk (crashRowResumed bin scratch ref refOut k) (crashRowsAt k))
+      [1..=4]
+    crashRowResumed bin scratch ref refOut 4 CrashRow {
+      row = "G8",
+      keep = 4,
+      pointer = 4,
+      staged = None,
+      genesis = "complete\n",
+    })
+
+{- | The open-plan-first rule (D-d, crash-matrix row M3): B crashed with step
+   2 planned at the log's next number, and A, earlier in DID order, was added
+   while the server was stopped. B's remaining steps must come first, so the
+   log is the one a server that hosted B alone and then A would have written. -}
+test "multi: an open plan is resolved before an account added while stopped takes a step (M3)" = withDriver
+  (bin scratch => do
+    let ref = joinPath scratch "m3-ref"
+    refOut <- hostInTurn bin ref [2, 1]
+    let dir = joinPath scratch "m3"
+    _ <- hostInTurn bin dir [2]
+    () <- crashState dir 2 1 1 None "planned 2 2\n"
+    _ <- runRouteWith bin "account-add" dir "1"
+    out <- started bin dir
+    () <- require
+      (labelsOf out == quartetOf 2 1 ++ quartetOf 1 5)
+      "B's open plan was not resolved first: \{debug (labelsOf out)}"
+    require
+      (logOf out == logOf refOut)
+      "the resumed log is not the one hosting B and then A writes: \{debug (logOf out)}")
+
+{- | Crash-matrix row M4: three accounts, B (second in DID order) crashed with
+   its `#commit` staged, anchored to its head, and C unplanned; D, first in DID
+   order, added while stopped. Recovery over every head finishes B's step 3,
+   B finishes, then D and C in DID order. -}
+test "multi: recovery over every head finishes a staged step before the accounts after it (M4)" = withDriver
+  (bin scratch => do
+    let ref = joinPath scratch "m4-ref"
+    _ <- hostInTurn bin ref [1, 2]
+    _ <- runRouteWith bin "account-add" ref "3"
+    refOut <- hostInTurn bin ref [0]
+    let dir = joinPath scratch "m4"
+    _ <- hostInTurn bin dir [1, 2]
+    () <- crashState dir 2 6 6 (Some 7) "planned 3 7\n"
+    _ <- runRouteWith bin "account-add" dir "3"
+    _ <- runRouteWith bin "account-add" dir "0"
+    out <- started bin dir
+    () <- requireLine
+      "RECOVERY promoted"
+      out
+      "B's staged step 3 was not promoted"
+    () <- require
+      (labelsOf out
+        == quartetOf 1 1 ++ quartetOf 2 5 ++ quartetOf 0 9 ++ quartetOf 3 13)
+      "the accounts were not resolved B, then D and C in DID order: \{debug (labelsOf out)}"
+    require
+      (logOf out == logOf refOut)
+      "the resumed log is not the uninterrupted one: \{debug (logOf out)}")
+
+-- A start over `dir` must refuse, name each of `needles`, and leave every
+-- byte under `dir` as it found it.
+refusedUnchanged : String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, FileRead> Result String Unit
+refusedUnchanged bin dir row needles = do
+  before <- treeImage dir
+  out <- runRoute bin "multi-start" dir
+  () <- require
+    (startsWith "MULTI-START: REFUSED " (lastLine out))
+    "\{row}: the start was not refused: \{debug out}"
+  () <- eachOk
+    (needle =>
+      require
+        (contains needle out)
+        "\{row}: the refusal does not name \{debug needle}: \{debug out}")
+    needles
+  after <- treeImage dir
+  require (after == before) "\{row}: the refused start changed the directory"
+
+-- One damage row: a copy of `ref`, damaged by `damage`, refused.
+damagedRefused : String ->
+  String ->
+  String ->
+  (String, String -> <FileRead, FileWrite> Result String Unit, List (String -> String)) ->
+  <Exec, FileRead, FileWrite> Result String Unit
+damagedRefused bin scratch ref (row, damage, needles) = do
+  let dir = joinPath scratch "damage-\{row}"
+  () <- copyTree ref dir
+  () <- damage dir
+  refusedUnchanged bin dir row (map (needle => needle dir) needles)
+
+test "multi: every damaged state is refused before any write, naming what it found (G-D1, G-D2, G-D4 to G-D8)" = withDriver
+  (bin scratch => do
+    let one = joinPath scratch "damage-ref-one"
+    _ <- hostInTurn bin one [1]
+    let two = joinPath scratch "damage-ref-two"
+    _ <- hostInTurn bin two [1, 2]
+    () <- damagedRefused bin scratch two (
+      "G-D1",
+      dir => do
+        () <- writeFile (accountGenesis dir 1) "planned 2 9\n"
+        writeFile (accountGenesis dir 2) "planned 1 9\n",
+      [dir => accountGenesis dir 1, dir => accountGenesis dir 2],
+    )
+    () <- damagedRefused bin scratch one (
+      "G-D2",
+      dir => crashState dir 1 3 3 None "planned 2 2\n",
+      [_ => "planned at sequence 2", _ => "next sequence is 4"],
+    )
+    () <- damagedRefused bin scratch one (
+      "G-D4",
+      dir => crashState dir 1 3 2 None "planned 3 3\n",
+      [_ => "an entry numbered 3 or later"],
+    )
+    () <- damagedRefused bin scratch one (
+      "G-D5",
+      dir => crashState dir 1 4 0 None "complete\n",
+      [_ => "an entry numbered 1 or later"],
+    )
+    () <- damagedRefused bin scratch one (
+      "G-D6",
+      dir => removeOrErr (accountGenesis dir 1),
+      [dir => accountGenesis dir 1, _ => "`unplanned`", _ => "`complete`"],
+    )
+    () <- damagedRefused bin scratch one (
+      "G-D7",
+      dir => writeFile (accountGenesis dir 1) "planned 2 2",
+      [dir => accountGenesis dir 1, _ => "\"planned 2 2\""],
+    )
+    damagedRefused bin scratch one (
+      "G-D8",
+      dir => crashState dir 1 4 4 (Some 2) "complete\n",
+      [_ => "numbered 2"],
+    ))
+
+{- | A start over a copy of `ref` after `prepare`: what recovery did, the
+   entry count, and the start's output. -}
+recoveredFrom : String ->
+  String ->
+  String ->
+  String ->
+  (String -> <Exec, FileRead, FileWrite> Result String Unit) ->
+  <Exec, FileRead, FileWrite> Result String String
+recoveredFrom bin scratch ref row prepare = do
+  let dir = joinPath scratch "recover-\{row}"
+  () <- copyTree ref dir
+  () <- prepare dir
+  started bin dir
+
+entryCount : String -> Int
+entryCount out = count (startsWith "ENTRY ") (lines out)
+
+{- | Crash-matrix rows R1-R5 and R9 over two accounts whose quartets are
+   complete (entries 1-8; A's `#commit` is entry 3 and B's is entry 7, each anchored
+   to its account's head). R1 anchors to the head of the account SECOND in
+   DID order, which is what a recovery asking only the first head would
+   discard. -}
+test "multi: recovery owes an entry anchored to any hosted account's head and no other (R1-R5, R9)" = withDriver
+  (bin scratch => do
+    let ref = joinPath scratch "recover-ref"
+    refOut <- hostInTurn bin ref [1, 2]
+    r1 <- recoveredFrom bin scratch ref "R1" (dir =>
+      map (_ => ()) (runRouteWith bin "stage-head" dir "2"))
+    () <- requireLine
+      "RECOVERY promoted"
+      r1
+      "R1: an entry anchored to B's head was not promoted: \{debug r1}"
+    () <- require
+      (entryCount r1 == 9 && anchorAt r1 9 == anchorAt refOut 7)
+      "R1: the promoted entry is not B's: \{debug (logOf r1)}"
+    r5 <- recoveredFrom bin scratch ref "R5" (dir =>
+      map (_ => ()) (runRouteWith bin "stage-head" dir "1"))
+    () <- require
+      (elem "RECOVERY promoted" (lines r5)
+        && anchorAt r5 9 == anchorAt refOut 3)
+      "R5: an entry anchored to A's head was not promoted: \{debug r5}"
+    r2 <- recoveredFrom bin scratch ref "R2" (dir =>
+      map (_ => ()) (runRouteWith bin "stage-root" dir "2"))
+    () <- require
+      (elem "RECOVERY discarded" (lines r2) && logOf r2 == logOf refOut)
+      "R2: an entry anchored to no hosted head was not discarded: \{debug r2}"
+    r3 <- recoveredFrom bin scratch ref "R3" (dir => do
+      _ <- runRouteWith bin "stage-head" dir "2"
+      removeTree (accountDir dir 2))
+    () <- require
+      (elem "RECOVERY discarded" (lines r3) && entryCount r3 == 8)
+      "R3: an entry anchored to a removed account's head was not discarded: \{debug r3}"
+    r4 <- recoveredFrom bin scratch ref "R4" (dir => do
+      _ <- runRouteWith bin "stage-none" dir "0"
+      removeTree (accountDir dir 2))
+    () <- require
+      (elem "RECOVERY promoted" (lines r4) && entryCount r4 == 9)
+      "R4: an unanchored entry was not promoted: \{debug r4}"
+    let r9 = joinPath scratch "recover-R9"
+    () <- copyTree ref r9
+    _ <- runRouteWith bin "stage-root" r9 "1"
+    bBefore <- treeImage (accountDir r9 2)
+    out <- started bin r9
+    bAfter <- treeImage (accountDir r9 2)
+    require
+      (elem "RECOVERY discarded" (lines out) && bAfter == bBefore)
+      "R9: A's unpersisted commit was not discarded, or B's directory moved: \{debug out}")
+
+-- # Account directories
+
+{- | Sequence (2) of the crash matrix, `--init` of layout 2, on disk: the
+   driver's `layout-init` route makes `--init`'s writes in its order
+   (`layout`, then the account built under `accounts/.staging/` and
+   published by one rename), and `layout-survey` reports what the next start
+   reads before it decides anything. Each crash state is built by planting
+   what the row lists; the next `--init` must reach the tree an
+   uninterrupted one leaves, and the survey must write nothing. -}
+
+-- Every path and file under `dir` but the lock, which a crashed start leaves
+-- and a later one takes over.
+layoutImage : String -> <FileRead> Result String (List String)
+layoutImage dir =
+  map
+    (filter (line =>
+      not (startsWith ".lock" line || startsWith "dir .lock" line)))
+    (treeImage dir)
+
+-- The survey of `dir`, with the directory required unchanged by it.
+surveyed : String -> String -> <Exec, FileRead> Result String String
+surveyed bin dir = do
+  before <- treeImage dir
+  out <- runRoute bin "layout-survey" dir
+  after <- treeImage dir
+  () <- require (after == before) "the layout survey of \{dir} changed it"
+  Ok out
+
+-- One crash row: plant `entries` into a fresh directory, require the survey
+-- to say `layout` and `hosted`, then require the next `--init` to reach
+-- `ref`'s tree.
+initRowResumed : String ->
+  String ->
+  List String ->
+  (String, List (String, String), String, String) ->
+  <Exec, FileRead, FileWrite> Result String Unit
+initRowResumed bin scratch ref (row, entries, layout, hosted) = do
+  let dir = joinPath scratch "init-\{row}"
+  () <- mkdirAll dir
+  () <- eachOk
+    ((name, text) =>
+      if endsWith "/" name then
+        mkdirAll (joinPath dir name)
+      else
+        writeFile (joinPath dir name) text)
+    entries
+  out <- surveyed bin dir
+  () <- require
+    (elem "LAYOUT \{layout}" (lines out) && elem "HOSTED \{hosted}" (lines out))
+    "\{row}: the next start would not read layout \{layout} hosting \{hosted}: \{debug out}"
+  init <- runRouteWith bin "layout-init" dir "1"
+  () <- requireLast
+    "LAYOUT-INIT: OK \{crashDid 1}"
+    init
+    "\{row}: the next --init did not finish"
+  image <- layoutImage dir
+  require
+    (image == ref)
+    "\{row}: the next --init did not reach the uninterrupted tree: \{debug image}"
+
+-- The files a crash inside account 1's staging left, `files` of them.
+stagedFiles : List (String, String) -> List (String, String)
+stagedFiles files =
+  [
+      ("layout", "2\n"),
+      ("accounts/", ""),
+      ("accounts/.staging/", ""),
+      ("accounts/.staging/\{crashDid 1}/", ""),
+    ]
+    ++ map
+      ((name, text) => ("accounts/.staging/\{crashDid 1}/\{name}", text))
+      files
+
+test "init: a creation crashed after each durable write is refused by a plain start and finished by the next --init (I1-I3, I5, I8)" = withDriver
+  (bin scratch => do
+    let refDir = joinPath scratch "init-ref"
+    () <- mkdirAll refDir
+    fresh <- surveyed bin refDir
+    () <- require
+      (elem "LAYOUT fresh" (lines fresh) && elem "HOSTED []" (lines fresh))
+      "an empty directory does not read as fresh, hosting nobody: \{debug fresh}"
+    _ <- runRouteWith bin "layout-init" refDir "1"
+    ref <- layoutImage refDir
+    done <- surveyed bin refDir
+    () <- require
+      (elem "LAYOUT accounts" (lines done)
+        && elem "HOSTED [\"\{crashDid 1}\"]" (lines done))
+      "I5: a finished --init does not host its account: \{debug done}"
+    () <- eachOk
+      (initRowResumed bin scratch ref)
+      [
+        ("I1-lock", [(".lock/", "")], "fresh", "[]"),
+        ("I1-layout-tmp", [(".lock/", ""), ("layout.tmp", "2")], "fresh", "[]"),
+        ("I2", [(".lock/", ""), ("layout", "2\n")], "accounts", "[]"),
+        (
+          "I3-accounts",
+          [("layout", "2\n"), ("accounts/", "")],
+          "accounts",
+          "[]",
+        ),
+        ("I3-empty-staging", stagedFiles [], "accounts", "[]"),
+        (
+          "I3-handle",
+          stagedFiles [("handle", "crashmatrixaccount000001.fixture.test\n")],
+          "accounts",
+          "[]",
+        ),
+        (
+          "I3-residue",
+          stagedFiles [
+            ("handle", "crashmatrixaccount000001.fixture.test\n"),
+            ("genesis", "unplanned\n"),
+            ("head.tmp", "torn"),
+            ("credential.tmp", "torn"),
+          ],
+          "accounts",
+          "[]",
+        ),
+      ]
+    -- I4 before the rename: everything staged. Built from a finished
+    -- creation by moving its account back under `.staging`.
+    let staged = joinPath scratch "init-I4"
+    () <- copyTree refDir staged
+    () <- mkdirAll (joinPath staged "accounts/.staging")
+    () <- rename
+      (joinPath staged "accounts/\{crashDid 1}")
+      (joinPath staged "accounts/.staging/\{crashDid 1}")
+    () <- initRowResumed bin scratch ref ("I4", [], "accounts", "[]")
+    -- I8: another DID's staging left behind by an earlier --init is residue,
+    -- never hosted.
+    let other = joinPath scratch "init-I8"
+    () <- mkdirAll (joinPath other "accounts/.staging/\{crashDid 2}")
+    () <- writeFile (joinPath other "layout") "2\n"
+    _ <- runRouteWith bin "layout-init" other "1"
+    survey <- surveyed bin other
+    require
+      (elem "HOSTED [\"\{crashDid 1}\"]" (lines survey)
+        && isDirectory (joinPath other "accounts/.staging/\{crashDid 2}"))
+      "I8: another DID's staged residue was hosted or removed: \{debug survey}")
+
+{- | A write addressed to one account changes nothing under another's
+   directory (crash-matrix row R9's isolation, for a write that lands): two
+   accounts created as `--init` creates one, a transition persisted for A the
+   way `persistAddressed` persists it, and B's directory byte-compared. The
+   commit's event goes to the top-level log, never into A's directory. -}
+test "isolation: a write addressed to account A changes nothing under accounts/B/" = withDriver
+  (bin scratch => do
+    let dir = joinPath scratch "two-accounts"
+    () <- mkdirAll dir
+    _ <- runRouteWith bin "layout-init" dir "1"
+    _ <- runRouteWith bin "layout-init" dir "2"
+    _ <- started bin dir
+    bBefore <- treeImage (accountDir dir 2)
+    aBefore <- treeImage (accountDir dir 1)
+    entriesBefore <- listDir (joinPath dir "events/entries")
+    out <- runRouteWith bin "layout-write" dir "1"
+    () <- requireLast "LAYOUT-WRITE: OK \{crashDid 1}" out "the write failed"
+    bAfter <- treeImage (accountDir dir 2)
+    aAfter <- treeImage (accountDir dir 1)
+    entriesAfter <- listDir (joinPath dir "events/entries")
+    () <- require
+      (bAfter == bBefore)
+      "the write addressed to A changed B's directory"
+    () <- require
+      (aAfter /= aBefore)
+      "the write addressed to A did not reach A's directory"
+    () <- require
+      (all
+        (half => fileExists (joinPath (accountDir dir 1) half))
+        ["blobs", "preferences", "sessions", "head"])
+      "the write addressed to A did not persist every half into A's directory"
+    () <- require
+      (not (fileExists (joinPath (accountDir dir 1) "events")))
+      "the commit's event was written into A's directory"
+    require
+      (length entriesAfter == length entriesBefore + 1)
+      "the commit's event did not reach the top-level log once")
 -- # Entries no store wrote
 
 -- One `.staging` directory after the sweep: still there, holding only the
@@ -763,7 +1429,7 @@ isDirectory p = match statFile p
    then runs the three sweeps `pds/serve.mdk`'s `configure` runs (#2572,
    #3052). Every plain-file residue must be gone, every stray subdirectory
    untouched, and the legitimate content intact. -}
-test "residue: startup sweeps .staging crash residue and leaves stray subdirectories and real content alone" = inScratch
+test "residue: startup sweeps .staging crash residue and leaves stray subdirectories and real content alone" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "sweep-staging"
     out <- runRoute bin "sweep-staging" dir
@@ -841,7 +1507,7 @@ strayNamed out (name, store) = do
    both blob readers must pass over; comparing `count` with `blobs` asserts
    that. The event log refuses all three shapes: its listing is its index, so
    an entry routed around would be an undetectable hole in the stream. -}
-test "stray: an entry no store wrote is skipped or refused as its module states, the refusal names it, and no other store moves" = inScratch
+test "stray: an entry no store wrote is skipped or refused as its module states, the refusal names it, and no other store moves" = withDriver
   (bin scratch => do
     out <- runRoute bin "stray-entries" (joinPath scratch "stray")
     () <- requireLast
@@ -1004,7 +1670,7 @@ modesUnder bin scratch mask bytesMode = do
     (isEmpty wrong)
     "under umask \{mask}, \{intToString (length wrong)} file(s) are not at the mode they owe (class mode owed path):\n\{join "\n" wrong}"
 
-test "modes: every text file at 0600 under any umask; block and blob bytes follow the umask" = inScratch
+test "modes: every text file at 0600 under any umask; block and blob bytes follow the umask" = withDriver
   (bin scratch => do
     () <- modesUnder bin scratch "022" 420
     modesUnder bin scratch "077" 384)
@@ -1412,7 +2078,7 @@ traceAll bin scratch = do
     "a rename or a mkdir published a name no barrier had put on disk:\n\{join "\n" violations}"
   pathsExercised everything
 
-test "barriers: every promote and every created directory is barriered, and the halves of one write land in crash order" = inScratch
+test "barriers: every promote and every created directory is barriered, and the halves of one write land in crash order" = withDriver
   (bin scratch => match spawn 60 [] "strace" ["-V"]
     Ok (0, _, _) => traceAll bin scratch
     _ => straceMissing)
@@ -1438,7 +2104,7 @@ areaStamps area dir = do
    moved (#2692). The seed route persists the 99 one transition at a time,
    the way a server does, and stamping between the two processes isolates the
    hundredth. -}
-test "cost: the hundredth upload writes its own blob and sidecar, and no other blob's files" = inScratch
+test "cost: the hundredth upload writes its own blob and sidecar, and no other blob's files" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "churn"
     () <- makeDir dir
@@ -1495,7 +2161,7 @@ stampPath line = match words line
    fresh inode, so every stamp would move. The repository is then reloaded by
    a separate process, which refuses a head whose graph is not wholly on
    disk. -}
-test "cost: one commit writes the blocks it adds, and no block the repository already held" = inScratch
+test "cost: one commit writes the blocks it adds, and no block the repository already held" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "blockchurn"
     () <- makeDir dir
@@ -1537,7 +2203,7 @@ test "cost: one commit writes the blocks it adds, and no block the repository al
    declared MIME type. A transition graded on the count alone writes nothing
    here, and the blob then reads back after a restart under a type it no
    longer declares (#3263). -}
-test "retype: re-declaring a stored blob's MIME type reaches the disk at an unchanged file count" = inScratch
+test "retype: re-declaring a stored blob's MIME type reaches the disk at an unchanged file count" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "retype"
     () <- makeDir dir

@@ -4,10 +4,9 @@
    Every configuration value arrives as a command-line flag or as a file at a
    fixed path, and is admitted before anything is bound: a bad DID,
    handle is rejected by `lib.hosting`'s `makeAccount`, a bad hostname by
-   `lib.server_core`'s `makeHost`, an
-   unreadable or non-hex signing key by `readHexBytes`, a data directory that
-   is not a directory by `requireDir`,
-   and a repository whose head does not verify under the configured key by
+   `lib.server_core`'s `makeHost`, an unreadable or non-hex signing key by
+   `shell.layout`'s `readAccountKey`, a data directory that is not a
+   directory by `requireDir`, and a repository whose head does not verify under the configured key by
    `lib.repo`'s `repoFromBlocks`. Every one of those exits nonzero. There is no
    default for any of them, so a misconfigured server never starts serving
    something other than what was asked for.
@@ -26,6 +25,16 @@
    refused. Every function that reaches it takes a `DataDir`, so the rows name
    the `data/*` subtree and not the bare file labels.
 
+   The server hosts the accounts `data/accounts/` lists, one directory per
+   account named by its DID (`shell.layout`), and no flag names them.
+   `--init --did D --handle H` creates the first one in a fresh data
+   directory; without `--init` both flags are refused, because an account a
+   flag named would be one the directory does not hold. A data directory
+   without `data/layout` saying 2 that holds anything but the lock is layout
+   1 or an upgrade that did not finish, and is refused naming the upgrade,
+   before the lock is taken and again under it, so a refused run writes
+   nothing.
+
    One data directory is served by one process. `data/` is locked
    (`shell.dirlock`) before anything beneath it is read or written, so a second
    server started over a live directory is refused rather than sweeping the
@@ -35,15 +44,17 @@
    reclaims an abandoned one on its own. `--force-lock` skips that wait.
 
    The secrets live at fixed paths under `secrets/`, relative to the working
-   directory, and no flag names them: `secrets/key.hex`, `secrets/token.hex`
-   and `secrets/password`. Each path is written out literally at the call that
-   reads it, so the rows of the functions that read them name exactly those
-   files.
+   directory, and no flag names them: each account's `key.hex` and
+   `password` under `secrets/accounts/<did>/` (`shell.layout`'s
+   `accountKeyPath` and `accountPasswordPath`, built from an admitted
+   `Account`), and the server's `secrets/token.hex`, which is written out
+   literally at the call that reads it. So the rows of the functions that
+   read them name `secrets/accounts/*` and that one file.
 
-   The signing key, `secrets/key.hex`, is required. It is read here, admitted
-   as a `lib.sign.SecretKey` by the same function that reads it, and handed to
-   `lib.repo`, which is the only thing that needs it, and to nothing else. No
-   binding in this file or in `pds/shell` holds the key's bytes past that read.
+   Every hosted account's signing key is required. It is read here, through
+   `shell.layout`'s `readAccountKey`, admitted as a `lib.sign.SecretKey` by
+   the same function that reads it, and handed to `lib.repo`, which is the
+   only thing that needs it, and to nothing else. No binding in this file or in `pds/shell` holds the key's bytes past that read.
    It is never printed, and neither is the `Store` that transitively holds it.
 
    The session-token secret is the SECOND secret this entry point holds: the
@@ -54,18 +65,20 @@
    present; when absent, the secret is generated from `osEntropyBytes` on first
    run and kept in `data/session-secret` for every run after.
 
-   The account password is the THIRD, and it is what `com.atproto.server.
-   createSession` grades a login against. It arrives in `secrets/password` and
-   NEVER as an argument value: an argument is visible in `ps` output to every
-   user on the box. There is no interactive prompt either — no termios, tty, or
-   echo-suppression primitive exists in the runtime or the stdlib, and a prompt
-   that echoed the password to the terminal would be worse than the file, not
-   better. The password is read once, by a run whose data directory holds no
-   credential yet, turned into a PBKDF2 credential record (`lib.credential`),
-   and never stored: `data/credential` holds a salt, an iteration count, and
-   a derived key. Once that record exists `secrets/password` must be deleted: a
-   run that finds both refuses to start rather than leave a plaintext copy of
-   the password beside the credential derived from it.
+   An account's password is the THIRD, and it is what `com.atproto.server.
+   createSession` grades a login against. It arrives in
+   `secrets/accounts/<did>/password` and NEVER as an argument value: an
+   argument is visible in `ps` output to every user on the box. There is no
+   interactive prompt either — no termios, tty, or echo-suppression primitive
+   exists in the runtime or the stdlib, and a prompt that echoed the password
+   to the terminal would be worse than the file, not better. The password is
+   read once, by the `--init` run that creates the account (or a run whose
+   account directory holds no credential), turned into a PBKDF2 credential
+   record (`lib.credential`), and never stored: the account's `credential`
+   holds a salt, an iteration count, and a derived key. Once that record
+   exists the password file must be deleted: a run that finds both refuses to
+   start rather than leave a plaintext copy of the password beside the
+   credential derived from it.
 
    Every file this program creates holding a secret — the generated session
    secret and the credential record — is written at mode 0600, and a secret
@@ -76,13 +89,14 @@
    somebody used it.
 
    A failed configuration leaves nothing behind either: every secret `secrets/`
-   SUPPLIES is read and admitted before any secret this program GENERATES is
-   written, so a run rejected for a bad password file leaves no session secret
+   SUPPLIES, for every account, is read and admitted before any secret this
+   program GENERATES or derives is written for any account, so a run rejected
+   for one account's bad password file leaves no session secret or credential
    on disk for the next run to adopt. That invariant covers the durable EVENT
-   LOG as well as the secrets: recovering a half-finished append is decided
-   with the rest of the admissions and performed only after the last step that
-   can still refuse, so a refused run mutates the log no more than it mutates
-   the secrets. -}
+   LOG as well as the secrets: recovering a half-finished append, and how far
+   each account's genesis events got, are decided with the rest of the
+   admissions and performed only after the last step that can still refuse, so
+   a refused run mutates the log no more than it mutates the secrets. -}
 
 import args.{
   Args,
@@ -102,7 +116,6 @@ import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir}
 import hex.{decode, encode}
-import io.{isPrivateMode, writeFilePrivate}
 import lib.blob.{validMimeShape}
 import lib.credential.{
   CredentialRecord,
@@ -126,17 +139,23 @@ import lib.repo.{
   repoInit,
   repoLatestCommit,
 }
+import lib.genesis_progress.{genesisUnplanned}
 import lib.hosting.{
+  Account,
   Hosting,
   accountDid,
+  accountHandle,
   hostingAdmit,
+  hostingBlobBytes,
   hostingEmpty,
   hostingRefusalMessage,
+  hostingSize,
   hostingWithServerSecret,
   makeAccount,
 }
+import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
-import lib.sign.{SecretKey, secretKeyFromBytes}
+import lib.sign.{SecretKey}
 import lib.cid.{Cid, cidToString}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
@@ -152,7 +171,7 @@ import lib.tid.{Tid, tidEncode}
 import net.{Listener, listenPort}
 import shell.blobfile.{blobFileRead, blobFileSweepStaging}
 import shell.crawl.{RelayTarget, makeRelayTarget, requestCrawl}
-import shell.datadir.{DataDir(..), dataDir}
+import shell.datadir.{DataDir(..), dataDir, replaceDurablyIn}
 import shell.dirlock.{
   DataLock,
   LockBeat(..),
@@ -166,10 +185,12 @@ import shell.service_signer.{ServiceSigners, makeServiceSigners}
 import shell.eventlog.{
   EventLogRecovery(..),
   eventLogApplyRecovery,
+  eventLogNextAfterPlan,
   eventLogPlanRecovery,
   eventLogSweepStaging,
 }
 import shell.keygen.{
+  keygenAccountDir,
   keygenRefusePath,
   keygenSecretsDir,
   keygenSigningKey,
@@ -177,22 +198,41 @@ import shell.keygen.{
   keygenTokenSecret,
   tokenSecretBytes,
 }
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  accountKeyPath,
+  accountPasswordPath,
+  createAccount,
+  hostedAccounts,
+  layoutNames,
+  readAccountKey,
+  readHexBytes,
+  readLayout,
+  requirePrivateMode,
+  secretsAccountsDir,
+  writeLayout,
+}
+import shell.layout_upgrade.{UpgradeResult(..), runLayoutUpgrade}
 import shell.rows.{Serve, Wire}
 import shell.persist.{
   credentialPath,
   persistCredential,
-  persistHasHead,
   persistLoad,
   persistLoadPreferences,
   persistLoadSessions,
   sessionsPath,
-  persistSave,
   persistSweepStagedBlocks,
+}
+import shell.genesis.{
+  GenesisAccount(..),
+  completeAccountsGenesis,
+  genesisRows,
+  planAccountsGenesis,
 }
 import shell.server.{
   Serving,
   bindAddress,
-  completeGenesisEvents,
   defaultStatsInterval,
   listenAddress,
   makeServing,
@@ -203,6 +243,7 @@ import string.{
   contains,
   drop,
   indexOf,
+  join,
   lines,
   startsWith,
   stripSuffix,
@@ -216,13 +257,19 @@ import u8 as U8
 
 serveSpec : ArgSpec
 serveSpec = spec "serve" [
-  value ["--did"] "DID" "the repository owner's DID",
-  value ["--handle"] "HANDLE" "the repository owner's handle",
+  value
+    ["--did"]
+    "DID"
+    "with --init, the DID of the account to create; refused without --init",
+  value
+    ["--handle"]
+    "HANDLE"
+    "with --init, the handle of the account to create; refused without --init",
   value ["--hostname"] "HOST" "this PDS's own hostname",
   intValue ["--port"] "N" "TCP port to bind; 0 picks a free one",
   switch
     ["--init"]
-    "create the genesis repository; refused if the data directory already holds a repository head",
+    "create the first account, --did and --handle, in a fresh data directory, from its key and password under secrets/accounts/<did>/; refused if the data directory already hosts an account",
   switch
     ["--force-lock"]
     "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
@@ -271,10 +318,33 @@ keygenSpec : ArgSpec
 keygenSpec = spec "keygen" [
   switch
     ["--key"]
-    "write a new hex-encoded secp256k1 signing key to secrets/key.hex",
+    "write a new hex-encoded secp256k1 signing key for the account --did and --handle name, to secrets/accounts/<did>/key.hex",
+  value ["--did"] "DID" "with --key, the DID of the account the key is for",
+  value
+    ["--handle"]
+    "HANDLE"
+    "with --key, the handle of the account the key is for",
   switch
     ["--token-secret"]
     "write a new hex-encoded 32-byte session-token secret to secrets/token.hex",
+]
+
+{- | `pds upgrade-layout`'s roster: the DID and handle that name the one
+   account a layout-1 data directory becomes, and whether to take the lock
+   without waiting. -}
+upgradeLayoutSpec : ArgSpec
+upgradeLayoutSpec = spec "upgrade-layout" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the account the layout-1 data directory holds, which is the DID its signing key and repository were made for",
+  value
+    ["--handle"]
+    "HANDLE"
+    "that account's handle, written to data/accounts/<did>/handle",
+  switch
+    ["--force-lock"]
+    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
 ]
 
 abort : String -> <Stderr> Unit
@@ -445,50 +515,6 @@ configureRelay parsed = match flagValue "--relay-port" parsed
     port <- relayPortOf portText
     Ok (Some (makeRelayTarget port))
 
--- The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
--- rejection to the `0600` its remedy names without converting anything.
-octalMode : Int -> String
-octalMode mode =
-  let digit = shift => intToString (bitAnd (shiftRight mode shift) 7)
-  "0\{digit 6}\{digit 3}\{digit 0}"
-
-{- | Refuse a secret file any account but its owner can read.
-
-   This is a startup check, not a warning: a group- or world-readable signing
-   key has already been exposed to every other account on the box for as long
-   as it has been there, and a server that serves anyway hides that. -}
-requirePrivateMode : String ->
-  (path : String) ->
-  <FileRead path> Result String Unit
-requirePrivateMode label path = do
-  mode <- match fileMode path
-    Err message => Err "unreadable \{label} \{path}: \{message}"
-    Ok given => Ok given
-  if isPrivateMode mode then
-    Ok ()
-  else
-    Err
-      "refusing to start: \{label} \{path} is mode \{octalMode mode}, readable by accounts other than its owner; restrict it (chmod 0600 \{path}) and restart"
-
--- Neither key reaches a diagnostic: the mode and read errors name the path,
--- and `hex.decode`'s own messages do not echo what they were given.
-readHexBytes : String -> (path : String) -> <FileRead path> Result String Bytes
-readHexBytes label path = do
-  () <- requirePrivateMode label path
-  text <- match readFile path
-    Err message => Err "unreadable \{label} \{path}: \{message}"
-    Ok given => Ok given
-  match decode (trim text)
-    Err message => Err "\{label} \{path} is not hex: \{message}"
-    Ok bytes => Ok bytes
-
--- The signing key, which every run needs, admitted where it is read: what
--- leaves this function is a `SecretKey`, which exposes no bytes.
-readSigningKey : Unit -> <FileRead "secrets/key.hex"> Result String SecretKey
-readSigningKey () = do
-  bytes <- readHexBytes "signing key" "secrets/key.hex"
-  secretKeyFromBytes bytes
-
 sessionSecretPath : DataDir d -> String @d
 sessionSecretPath (DataDir root) = "\{root}session-secret"
 
@@ -538,39 +564,42 @@ admitSessionSecret path bytes =
    is drawn from `osEntropyBytes`, the OS entropy source, and never from
    `randomInt`, whose SplitMix64 generator is seeded deterministically and
    would make every session token on every deployment forgeable from a public
-   constant. -}
+   constant. It is staged and renamed, so a crash leaves no torn secret for
+   the next start to refuse. -}
 generateSessionSecret : DataDir d ->
   <FileWrite d, Rand> Result String SessionKey
-generateSessionSecret dir = do
+generateSessionSecret (dir@(DataDir root)) = do
   let bytes = tokenSecretBytes ()
   let line = "\{encode bytes}\n"
-  () <- match writeFilePrivate (sessionSecretPath dir) line
+  () <- match (replaceDurablyIn
+    root
+    "\{root}session-secret.tmp"
+    (sessionSecretPath dir)
+    line)
     Err message =>
       Err "unwritable session secret \{sessionSecretPath dir}: \{message}"
     Ok () => Ok ()
   sessionKeyFromBytes bytes
 
-{- | The session-token secret this run already has: `secrets/token.hex`, else
-   the one kept in the data directory, else `None` — meaning one must be
-   generated.
+{- | The session-token secret this run already has: `token`, the one
+   `secrets/token.hex` supplied, else the one kept in the data directory,
+   else `None` — meaning one must be generated.
 
    This is the READ half, and it writes nothing, so a later failure cannot
    strand a secret it created. A PRESENT but unusable secret IS an error,
    refused before the listener binds rather than at the first request that
    needed it. -}
 suppliedSessionSecret : DataDir d ->
-  <FileRead d, FileRead "secrets/token.hex"> Result String (Option (SessionSecretSource, SessionKey))
-suppliedSessionSecret dir = do
-  supplied <- suppliedTokenSecret ()
-  match supplied
-    Some key => Ok (Some (TokenFile, key))
-    None =>
-      if fileExists (sessionSecretPath dir) then
-        map
-          (key => Some (KeptInData, key))
-          (readSessionSecret (sessionSecretPath dir))
-      else
-        Ok None
+  Option SessionKey ->
+  <FileRead d> Result String (Option (SessionSecretSource, SessionKey))
+suppliedSessionSecret _ (Some key) = Ok (Some (TokenFile, key))
+suppliedSessionSecret dir None =
+  if fileExists (sessionSecretPath dir) then
+    map
+      (key => Some (KeptInData, key))
+      (readSessionSecret (sessionSecretPath dir))
+  else
+    Ok None
 
 -- `secrets/token.hex` when it is present. It is optional, so an absent file
 -- is `None` rather than an error.
@@ -625,28 +654,35 @@ passwordOf text =
   let password = optionOr text (stripSuffix "\n" text)
   if password == "" then Err "the password file is empty" else Ok password
 
--- The password `secrets/password` supplies, read and admitted but not yet
--- turned into anything: `planCredential` returns it so the derive-and-keep
--- can happen after every other supplied secret has been admitted too.
+-- The password an account's password file supplies, read and admitted but
+-- not yet turned into anything: `planCredential` returns it so the
+-- derive-and-keep can happen after every other supplied secret has been
+-- admitted too.
 -- Neither arm is a failure, so `Result` would be the wrong shape: it would
 -- read a supplied password as an error to be recovered from.
 -- lint-disable-next-line rule-clone-type
 data CredentialSource = Kept CredentialRecord | Bootstrap Password
 
-{- | Derive the account credential from an admitted password and keep it, at
-   mode 0600. The salt is drawn here, from `osEntropyBytes`: `lib.credential`
-   takes a caller-supplied salt and draws no entropy of its own. -}
-bootstrapCredential : DataDir d ->
-  Password ->
-  <FileWrite d, Kdf, Rand> Result String CredentialRecord
-bootstrapCredential dir password = do
+{- | Derive an account credential from an admitted password. The salt is
+   drawn here, from `osEntropyBytes`: `lib.credential` takes a
+   caller-supplied salt and draws no entropy of its own. -}
+deriveCredential : Password -> <Kdf, Rand> Result String CredentialRecord
+deriveCredential password =
   -- Door (FFI), checked: `osEntropyBytes` answers the runtime's integer
   -- array, and an element outside 0..255 aborts rather than being masked.
   let salt =
     optionOrPanic
       "makeCredential: every element must be a byte in 0..255"
       (fromArray (osEntropyBytes saltBytes))
-  record <- makeCredential salt defaultIterations password
+  makeCredential salt defaultIterations password
+
+-- Derive the credential and keep it in the account's directory, at mode
+-- 0600.
+bootstrapCredential : DataDir d ->
+  Password ->
+  <FileWrite d, Kdf, Rand> Result String CredentialRecord
+bootstrapCredential dir password = do
+  record <- deriveCredential password
   () <- persistCredential dir record
   Ok record
 
@@ -670,8 +706,9 @@ loadCredential dir = do
       Err
         "credential \{credentialPath dir}: expected three lines (iterations, salt, derived key)"
 
-{- | Where the account's password credential comes from: the one the data
-   directory already holds, else the password `secrets/password` supplies.
+{- | Where an account's password credential comes from: the one its
+   directory `dir` already holds, else the password its password file
+   supplies.
 
    This is the READ half, and it writes nothing. With neither, the server
    refuses to start. The alternative — starting with no credential and
@@ -684,32 +721,32 @@ loadCredential dir = do
    an operator who means to replace the password would write, and a run that
    silently kept the old credential would leave them believing otherwise. -}
 planCredential : DataDir d ->
-  <FileRead d, FileRead "secrets/password"> Result String CredentialSource
-planCredential dir =
+  Account ->
+  <FileRead d, FileRead "secrets/accounts/*"> Result String CredentialSource
+planCredential dir account =
   let exists = fileExists (credentialPath dir)
-  match (exists, passwordSupplied ())
+  let path = accountPasswordPath account
+  match (exists, fileExists path)
     (True, False) => map Kept (loadCredential dir)
     (True, True) =>
       Err
-        "refusing to start: \{credentialPath dir} already exists and secrets/password is still present; the password is never stored, so delete secrets/password now that the credential holds it (to replace the password instead, remove \{credentialPath dir} as well and start once with the new password in secrets/password)"
+        "refusing to start: \{credentialPath dir} already exists and \{path} is still present; the password is never stored, so delete \{path} now that the credential holds it (to replace the password instead, remove \{credentialPath dir} as well and start once with the new password in \{path})"
     (False, False) =>
       Err
-        "no account credential in \{credentialPath dir}: write the account password to secrets/password (mode 0600) and start once to bootstrap one, then delete secrets/password (the password is never taken from an argument value, and there is no terminal prompt)"
-    (False, True) => map Bootstrap (readPassword ())
+        "no account credential in \{credentialPath dir}: write the account password to \{path} (mode 0600) and start once to bootstrap one, then delete \{path} (the password is never taken from an argument value, and there is no terminal prompt)"
+    (False, True) => map Bootstrap (readPassword account)
 
-passwordSupplied : Unit -> <FileRead "secrets/password"> Bool
-passwordSupplied () = fileExists "secrets/password"
-
--- The supplied password, admitted: unreadable or empty is a rejection here,
--- where nothing has been written yet.
-readPassword : Unit -> <FileRead "secrets/password"> Result String Password
-readPassword () = do
-  () <- requirePrivateMode "password file" "secrets/password"
-  text <- match readFile "secrets/password"
-    Err message => Err "unreadable password file secrets/password: \{message}"
+-- The password `account`'s file supplies, admitted: unreadable or empty is a
+-- rejection here, where nothing has been written yet.
+readPassword : Account -> <FileRead "secrets/accounts/*"> Result String Password
+readPassword account = do
+  let path = accountPasswordPath account
+  () <- requirePrivateMode "password file" path
+  text <- match readFile path
+    Err message => Err "unreadable password file \{path}: \{message}"
     Ok given => Ok given
   match passwordOf text
-    Err message => Err "secrets/password: \{message}"
+    Err message => Err "\{path}: \{message}"
     Ok given => Ok (passwordFromText given)
 
 -- The WRITE half: derive and keep only the password the read half admitted.
@@ -720,48 +757,70 @@ establishCredential _ (Kept record) = Ok record
 establishCredential dir (Bootstrap password) = bootstrapCredential dir password
 
 {- | `pds keygen` — generate the secrets `pds serve` will not generate for an
-   operator: the account signing key, and, when asked, a session-token secret.
+   operator: an account's signing key, and, when asked, a session-token
+   secret.
 
    Each switch chooses one secret, written to its fixed path under `secrets/`
-   (created when absent). A run naming neither is an error rather than a
-   no-op: a `keygen` that silently generated nothing would look exactly like
-   one whose output the operator was about to configure. So is a stray
-   argument: a path given after `--key` would otherwise be dropped and the key
-   written to `secrets/key.hex`, somewhere its operator did not ask for.
+   (created when absent): `--key` writes the key of the account `--did` and
+   `--handle` name to `secrets/accounts/<did>/key.hex`, the path `serve`
+   reads it from. A run naming neither is an error rather than a no-op: a
+   `keygen` that silently generated nothing would look exactly like one whose
+   output the operator was about to configure. So is a stray argument: a path
+   given after `--key` would otherwise be dropped and the key written
+   somewhere its operator did not ask for.
 
    EVERY destination is refused-or-admitted before ANY of them is written, the
    shape `configure` takes for #2659 item 4: a run rejected for its second
    file must leave no secret behind from its first. -}
 runKeygen : Args ->
-  <FileRead "secrets", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Rand, Stdout> Result String Unit
+  <FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/token.hex", Rand, Stdout> Result String Unit
 runKeygen parsed = match parsed.positionals
   stray :: _ =>
     Err
-      "unexpected argument \{stray}: --key and --token-secret take no value; they write secrets/key.hex and secrets/token.hex"
-  [] => runKeygenChosen parsed
+      "unexpected argument \{stray}: --key and --token-secret take no value; they write secrets/accounts/<did>/key.hex and secrets/token.hex"
+  [] => do
+    account <- keygenAccount parsed
+    runKeygenChosen parsed account
+
+-- The account `--did` and `--handle` name, which only `--key` takes and
+-- `--key` requires.
+keygenAccount : Args -> Result String (Option Account)
+keygenAccount parsed = match (
+  flag "--key" parsed,
+  flagValue "--did" parsed,
+  flagValue "--handle" parsed,
+)
+  (True, Some did, Some handle) => map Some (makeAccount did handle)
+  (True, _, _) =>
+    Err
+      "--key needs --did and --handle: the key is the signing key of that account, written to secrets/accounts/<did>/key.hex"
+  (False, None, None) => Ok None
+  (False, _, _) =>
+    Err
+      "--did and --handle name the account whose signing key --key writes; give --key"
 
 runKeygenChosen : Args ->
-  <FileRead "secrets", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Rand, Stdout> Result String Unit
-runKeygenChosen parsed = match (
-  flag "--key" parsed,
-  flag "--token-secret" parsed,
-)
-  (False, False) =>
+  Option Account ->
+  <FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/token.hex", Rand, Stdout> Result String Unit
+runKeygenChosen parsed chosen = match (chosen, flag "--token-secret" parsed)
+  (None, False) =>
     Err
-      "name at least one secret to generate (--key for the signing key, secrets/key.hex; --token-secret for the session-token secret, secrets/token.hex)"
-  (True, False) => do
-    () <- keygenRefusePath "signing key" "secrets/key.hex"
+      "name at least one secret to generate (--key --did D --handle H for that account's signing key, secrets/accounts/<did>/key.hex; --token-secret for the session-token secret, secrets/token.hex)"
+  (Some account, False) => do
+    () <- keygenRefusePath "signing key" (accountKeyPath account)
     () <- keygenSecretsDir ()
-    keygenSigningKey ()
-  (False, True) => do
+    () <- keygenAccountDir account
+    keygenSigningKey account
+  (None, True) => do
     () <- keygenRefusePath "session-token secret" "secrets/token.hex"
     () <- keygenSecretsDir ()
     keygenTokenSecret ()
-  (True, True) => do
-    () <- keygenRefusePath "signing key" "secrets/key.hex"
+  (Some account, True) => do
+    () <- keygenRefusePath "signing key" (accountKeyPath account)
     () <- keygenRefusePath "session-token secret" "secrets/token.hex"
     () <- keygenSecretsDir ()
-    keygenSigningKeyAndTokenSecret ()
+    () <- keygenAccountDir account
+    keygenSigningKeyAndTokenSecret account
 
 -- The root is spelled with its trailing separator (`shell.datadir`), so a
 -- plain file there fails the stat itself with "Not a directory" rather than
@@ -779,19 +838,12 @@ requireDir (DataDir root) = match isDir root
 genesisTid : Unit -> <Clock> Result String Tid
 genesisTid u = tidEncode (floatToInt (now u * 1000000.0)) 0
 
-{- | Create and persist the genesis repository. `--init` refuses a directory
-   that already holds one rather than writing over it, so a rerun of a serving
-   command cannot silently discard an account's history. -}
-initRepo : DataDir d ->
-  String ->
-  SecretKey ->
-  <Clock, FileRead d, FileWrite d, Sign "commit"> Result String Repo
-initRepo dir did key = do
+-- The genesis repository of the account `--init` creates, built in memory:
+-- `shell.layout`'s `createAccount` is what persists it.
+genesisRepo : Account -> SecretKey -> <Clock, Sign "commit"> Result String Repo
+genesisRepo account key = do
   genesis <- genesisTid ()
-  repo <- repoInit did key genesis
-  blocks <- repoExportBlocks repo
-  () <- persistSave dir (repoCommitCid (repoLatestCommit repo)) blocks
-  Ok repo
+  repoInit (accountDid account) key genesis
 
 {- | Every persisted blob, read back into the initial `Store` before a single
    connection is accepted.
@@ -827,20 +879,314 @@ loadRepo dir did secret = do
   (head, blocks) <- persistLoad dir
   repoFromBlocks did secret head blocks
 
-openRepo : Bool ->
+{- | What a start was asked to do about accounts: create the one `--init`
+   names, or host the ones `data/accounts/` lists.
+
+   Without `--init`, `--did` and `--handle` are refused rather than ignored or
+   checked against the listing: an operator still passing them believes the
+   flags choose the account, and the refusal is where they learn the directory
+   does. -}
+-- Not an `Option`: hosting the listing is a start of its own, not the
+-- absence of an account to create.
+-- lint-disable-next-line rule-clone-type
+data StartMode = StartInit Account | StartHosted
+
+startMode : Args -> Result String StartMode
+startMode parsed = match (
+  flag "--init" parsed,
+  flagValue "--did" parsed,
+  flagValue "--handle" parsed,
+)
+  (True, Some did, Some handle) => map StartInit (makeAccount did handle)
+  (True, _, _) =>
+    Err
+      "--init needs --did and --handle: they name the account it creates in the fresh data directory"
+  (False, None, None) => Ok StartHosted
+  (False, _, _) =>
+    Err
+      "refusing to start: --did and --handle are taken only with --init. This server hosts every account data/accounts/ lists, each a directory named by its DID (data/accounts/<did>/, with its key at secrets/accounts/<did>/key.hex), so start it without them; a data directory written before account directories must first be upgraded (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+
+{- | The accounts a start will host, decided from the data directory's layout
+   with nothing written: the listing for a plain start, none for `--init`
+   (whose account is not on disk yet).
+
+   Refused: a legacy directory, whatever the mode (layout 1, or an upgrade
+   that did not finish); a fresh directory without `--init`; a layout-2
+   directory hosting nobody without `--init`; and `--init` over a directory
+   that already hosts an account. Run once before the lock, so a refusal
+   takes no lock generation, and again under it. -}
+admitLayout : StartMode ->
   DataDir d ->
-  String ->
-  SecretKey ->
-  <Clock, FileRead d, FileWrite d, Sign "commit"> Result String Repo
-openRepo False dir did secret = loadRepo dir did secret
-openRepo True (dir@(DataDir root)) did secret =
-  if persistHasHead dir then match loadRepo dir did secret
-    Ok _ => Err "--init refuses \{root}: it already holds a repository"
-    Err message =>
+  <FileRead d> Result String (List Account)
+admitLayout mode (dir@(DataDir root)) = do
+  layout <- readLayout dir
+  match (layout, mode)
+    (LayoutLegacy, _) => do
+      names <- layoutNames dir
       Err
-        "--init refuses \{root}: it already holds a repository, but its head does not load under the configured --did and secrets/key.hex (\{message}); check those rather than reinitializing"
+        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; nothing was written"
+    (LayoutFresh, StartInit _) => Ok []
+    (LayoutFresh, StartHosted) =>
+      Err
+        "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
+    (LayoutAccounts, _) => do
+      hosted <- hostedAccounts dir
+      match (hosted, mode)
+        ([], StartHosted) =>
+          Err
+            "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>"
+        ([], StartInit _) => Ok []
+        (_ :: _, StartInit _) =>
+          Err
+            "--init refuses \{root}: it already hosts \{intToString (length hosted)} account(s) (\{join ", " (map accountDid hosted)}); start without --init, --did and --handle"
+        (_, StartHosted) => Ok hosted
+
+-- The accounts this start hosts once it has run: the listing, or the one
+-- `--init` creates.
+startAccounts : StartMode -> List Account -> List Account
+startAccounts (StartInit account) _ = [account]
+startAccounts StartHosted hosted = hosted
+
+-- The password `--init` derives its account's credential from, read before
+-- anything is written: a fresh account has no credential to keep.
+initPassword : StartMode ->
+  <FileRead "secrets/accounts/*"> Result String (Option Password)
+initPassword StartHosted = Ok None
+initPassword (StartInit account) =
+  let path = accountPasswordPath account
+  if fileExists path then
+    map Some (readPassword account)
   else
-    initRepo dir did secret
+    Err
+      "--init creates the account's credential from \{path}: write the account password there (mode 0600), start once, then delete it (the password is never taken from an argument value, and there is no terminal prompt)"
+
+-- The listing taken under the lock must be the one taken before it: a
+-- directory added or removed in between belongs to a start this one did not
+-- plan.
+requireSameAccounts : List Account -> List Account -> Result String Unit
+requireSameAccounts before after =
+  if map accountDid before == map accountDid after then
+    Ok ()
+  else
+    Err
+      "refusing to start: data/accounts/ changed while this start was taking the data directory's lock; start again"
+
+-- `step` over each element in turn, with a lock beat in front of every one,
+-- for the per-account phases whose cost grows with the number of accounts.
+beatEach : DataLock d ->
+  (a -> <Clock, FileRead d, FileWrite d | e> Result String b) ->
+  List a ->
+  <Clock, FileRead d, FileWrite d | e> Result String (List b)
+beatEach lock step xs =
+  traverse
+    (x => do
+      () <- requireDataLock lock
+      step x)
+    xs
+
+headOf : Repo -> String
+headOf repo = cidToString (repoCommitCid (repoLatestCommit repo))
+
+genesisAccountOf : Account -> Repo -> GenesisAccount
+genesisAccountOf account repo = GenesisAccount {
+  did = accountDid account,
+  handle = accountHandle account,
+  repo = repo,
+}
+
+{- | One account's `Store`, read back from its directory: the repository, its
+   blobs, the preferences and the open sessions, minus whatever expired while
+   nothing was running (a restart is not a logout, and pruning here keeps a
+   stale row from outliving its own expiry across a long stop).
+
+   This is the READ half and it writes nothing, so a start runs it for every
+   account before its first write: a tampered blob, a sessions file wider
+   than 0600 or an unreadable row refuses the start with nothing written for
+   any account. The credential, which a start may have to derive and keep,
+   is set afterwards with `storeWithCredential`. -}
+accountStore : DataDir d -> Repo -> Int -> <FileRead d> Result String Store
+accountStore dir repo nowSeconds = do
+  withBlobs <- loadBlobs (storeFromRepo repo) dir
+  prefs <- persistLoadPreferences dir
+  () <- if fileExists (sessionsPath dir) then
+    requirePrivateMode "sessions file" (sessionsPath dir)
+  else
+    Ok ()
+  sessionRows <- persistLoadSessions dir
+  Ok
+    (storeSessionsPrune
+      nowSeconds
+      (storeWithSessionRows sessionRows (storeWithPreferences prefs withBlobs)))
+
+-- One hosted account as a plain start reads it, before anything is
+-- written: where its credential comes from, and its store without the
+-- credential (`accountStore`).
+data AccountStart = AccountStart {
+  account : Account,
+  source : CredentialSource,
+  store : Store,
+}
+
+-- The read half of one account's start: `planCredential`, then
+-- `accountStore`.
+planAccountStart : DataDir d ->
+  Account ->
+  Repo ->
+  Int ->
+  <FileRead d, FileRead "secrets/accounts/*"> Result String AccountStart
+planAccountStart dir account repo nowSeconds = do
+  let home = accountDataDir dir account
+  source <- planCredential home account
+  store <- accountStore home repo nowSeconds
+  Ok AccountStart { account = account, source = source, store = store }
+
+-- The write half: keep the credential the read half planned, and complete
+-- the account's store with it.
+establishAccount : DataDir d ->
+  AccountStart ->
+  <FileWrite d, Kdf, Rand> Result String (Account, Store)
+establishAccount dir planned = do
+  credential <- establishCredential
+    (accountDataDir dir planned.account)
+    planned.source
+  Ok (planned.account, storeWithCredential credential planned.store)
+
+-- Everything the start decided and did, for the hosting and the startup
+-- lines.
+data Started = Started {
+  recovery : EventLogRecovery,
+  secretSource : SessionSecretSource,
+  sessionSecret : SessionKey,
+  stores : List (Account, Store),
+}
+
+{- | A plain start over the accounts `data/accounts/` lists, in ascending DID
+   order. Every read that can refuse runs for every account before the first
+   write any account's start makes (#2659, #2906): its repository, where its
+   credential comes from, and its blobs, preferences and sessions
+   (`accountStore`), with recovery and every account's genesis planned over
+   all of them. So a refusal for one account leaves nothing written for
+   another: no session secret, no credential, no recovery and no genesis
+   event. What a start refused here does change is the lock it took and the
+   `.staging` residue it swept, which no start reads. -}
+startHosted : DataLock "data/*" ->
+  DataDir "data/*" ->
+  Option SessionKey ->
+  List (Account, SecretKey) ->
+  Int ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", Kdf, Rand> Result String Started
+startHosted lock dir token keyed nowSeconds = do
+  repos <- beatEach
+    lock
+    ((account, key) =>
+      map
+        (repo => (account, repo))
+        (loadRepo (accountDataDir dir account) (accountDid account) key))
+    keyed
+  -- A crash between staging a file and its `rename` leaves it behind in one
+  -- of the `.staging` directories; nothing else in the tree ever removes
+  -- one. Swept here, before anything below reads or writes the event log, so
+  -- a stale entry left by a PRIOR crash can never be mistaken for output
+  -- this start is about to produce.
+  () <- requireDataLock lock
+  () <- forEach
+    ((account, _) => do
+      () <- persistSweepStagedBlocks (accountDataDir dir account)
+      blobFileSweepStaging (accountDataDir dir account))
+    keyed
+  () <- eventLogSweepStaging dir
+  -- A previous process may have died between persisting a commit and
+  -- appending the event announcing it, in any account. The staged entry
+  -- anchors to the commit it announces, so the heads just loaded decide
+  -- whether it is finished or dropped, and how far each account's genesis
+  -- events got is decided against the log as recovery will leave it.
+  -- This is the deciding half and writes nothing; `eventLogApplyRecovery` and
+  -- `completeAccountsGenesis` below perform what it decided.
+  recovery <- eventLogPlanRecovery dir (map (row => headOf (snd row)) repos)
+  next <- eventLogNextAfterPlan dir recovery
+  genesis <- planAccountsGenesis
+    dir
+    next
+    (map
+      ((account, repo) =>
+        (accountDataDir dir account, genesisAccountOf account repo))
+      repos)
+  supplied <- suppliedSessionSecret dir token
+  planned <- beatEach
+    lock
+    ((account, repo) => planAccountStart dir account repo nowSeconds)
+    repos
+  () <- requireDataLock lock
+  (secretSource, sessionSecret) <- establishSessionSecret dir supplied
+  stores <- traverse (establishAccount dir) planned
+  () <- requireDataLock lock
+  () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
+  () <- completeAccountsGenesis dir next genesis nowSeconds
+  Ok Started {
+    recovery = recovery,
+    secretSource = secretSource,
+    sessionSecret = sessionSecret,
+    stores = stores,
+  }
+
+{- | `--init`: create the account it names in a fresh data directory (or a
+   layout-2 one that hosts nobody), in the order of the crash matrix
+   (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §3). Everything
+   is decided first: recovery over no head, the genesis plan, the supplied
+   session secret, and the credential derived from the password. Then
+   `layout` is written FIRST, so that a crash anywhere after leaves a
+   directory every start reads as layout 2 hosting nobody, which `--init` may
+   finish; then the account is built under `accounts/.staging/` and
+   published by one rename (`createAccount`); then the session secret, and
+   the four genesis events. -}
+startInit : DataLock "data/*" ->
+  DataDir "data/*" ->
+  Option SessionKey ->
+  (Account, SecretKey) ->
+  Password ->
+  Int ->
+  <Clock, FileRead "data/*", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String Started
+startInit lock dir token (account, key) password nowSeconds = do
+  () <- eventLogSweepStaging dir
+  recovery <- eventLogPlanRecovery dir []
+  next <- eventLogNextAfterPlan dir recovery
+  _ <- planAccountsGenesis dir next []
+  repo <- genesisRepo account key
+  let created = accountDataDir dir account
+  genesis <- genesisRows next [
+    ((created, genesisAccountOf account repo), genesisUnplanned),
+  ]
+  supplied <- suppliedSessionSecret dir token
+  credential <- deriveCredential password
+  blocks <- repoExportBlocks repo
+  () <- requireDataLock lock
+  () <- writeLayout dir
+  () <- createAccount
+    dir
+    account
+    (repoCommitCid (repoLatestCommit repo))
+    blocks
+    credential
+  (secretSource, sessionSecret) <- establishSessionSecret dir supplied
+  loaded <- accountStore created repo nowSeconds
+  let store = storeWithCredential credential loaded
+  () <- requireDataLock lock
+  () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
+  () <- completeAccountsGenesis dir next genesis nowSeconds
+  Ok Started {
+    recovery = recovery,
+    secretSource = secretSource,
+    sessionSecret = sessionSecret,
+    stores = [(account, store)],
+  }
+
+-- Every started account admitted into one `Hosting`.
+hostAll : Hosting -> List (Account, Store) -> Result String Hosting
+hostAll hosting [] = Ok hosting
+hostAll hosting ((account, store) :: rest) =
+  match hostingAdmit account store hosting
+    Err refusal => Err (hostingRefusalMessage refusal)
+    Ok next => hostAll next rest
 
 {- | Everything the server needs, or the first reason it may not run: the
    configured server, its initial store, the data directory, the port, where
@@ -853,18 +1199,15 @@ openRepo True (dir@(DataDir root)) did secret =
    after the banner, so that a log still begins by saying which build produced
    everything under it. -}
 configure : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
 configure parsed = do
-  did <- required "--did" parsed
-  handle <- required "--handle" parsed
+  mode <- startMode parsed
   hostname <- required "--hostname" parsed
   let dir = dataDir
   port <- requiredPort parsed
   statsInterval <- statsIntervalOf parsed
   let trustedProxy = TrustedProxy (flag "--trusted-proxy" parsed)
-  account <- makeAccount did handle
   host <- makeHost hostname
-  () <- requireDidHostnameCase (accountDid account) (hostName host)
   let links =
     makeServerLinks
       (flagValue "--privacy-policy-url" parsed)
@@ -874,23 +1217,35 @@ configure parsed = do
   -- own provenance, which cannot change while the process is running.
   let version = versionString ()
   server <- pdsServer host links version
-  secret <- readSigningKey ()
+  () <- requireDir dir
+  -- Which accounts this start hosts, decided before the lock so that a
+  -- refused directory is left byte-identical, without even a lock
+  -- generation.
+  hosted <- admitLayout mode dir
+  let accounts = startAccounts mode hosted
+  () <- forEach
+    (account => requireDidHostnameCase (accountDid account) (hostName host))
+    accounts
+  keyed <- traverse
+    (account =>
+      map (key => (account, key)) (readAccountKey secretsAccountsDir account))
+    accounts
   -- Admitted here, beside the other supplied configuration and ahead of
   -- every generated secret: a run refused for a malformed appview DID must
   -- leave no session secret on disk for the next run to adopt (#2659 item 4).
-  signers <- makeServiceSigners [(account, secret)]
+  signers <- makeServiceSigners keyed
   egress <- configureEgress parsed signers
   let serving = makeServing trustedProxy egress signers (Ref 0)
   relay <- configureRelay parsed
-  () <- requireDir dir
+  password <- initPassword mode
+  token <- suppliedTokenSecret ()
   -- The single-writer lock, taken here: after the directory is known to be one
   -- and before the first thing below that reads or writes anything beneath it.
-  -- Both halves of that position are load-bearing. The sweeps a few lines down
-  -- delete every file under `.staging`, which is residue from a prior crash
-  -- only while no other process is between a write and its `rename`, and
-  -- `openRepo` under `--init` writes a genesis repository; a second server
-  -- refused after either of those has already destroyed what it was refused
-  -- for.
+  -- Both halves of that position are load-bearing. The sweeps below delete
+  -- every file under `.staging`, which is residue from a prior crash only
+  -- while no other process is between a write and its `rename`, and `--init`
+  -- writes an account; a second server refused after either of those has
+  -- already destroyed what it was refused for.
   (lock, lockOutcome) <- acquireDataLock (flag "--force-lock" parsed) dir
   -- A beat in front of every step below that WRITES, and one behind every step
   -- that takes time. The first half is the exclusion itself: a step that
@@ -904,92 +1259,29 @@ configure parsed = do
   --
   -- Between the phases and no finer: `configure` runs to completion before
   -- `main` starts the scheduler, so the beat loop `start` spawns does not
-  -- exist yet and nothing can beat inside it. The phases that are unbounded in store size and
-  -- still uncovered (`repoFromBlocks`, `loadBlobs`) only READ, so the worst a
-  -- store big enough to outlast the window costs is this process's own lock,
-  -- which the next beat reports rather than writing through.
+  -- exist yet and nothing can beat inside it. The per-account phases beat
+  -- between accounts (`beatEach`); within one account, the phases that are
+  -- unbounded in store size (`repoFromBlocks`, `loadBlobs`) only READ, so the
+  -- worst a store big enough to outlast the window costs is this process's
+  -- own lock, which the next beat reports rather than writing through.
   () <- requireDataLock lock
-  -- `openRepo True` returns `Ok` only down its `initRepo` branch — every other
-  -- branch under `--init` refuses a directory that already holds a
-  -- repository — so reaching here with this flag set means THIS run created
-  -- the genesis repository.
-  let created = flag "--init" parsed
-  repo <- openRepo created dir did secret
-  -- A crash between staging a file and its `rename` leaves it behind in one
-  -- of the three `.staging` directories; nothing else in the tree ever
-  -- removes one. Swept here, once the data/repository directories are known
-  -- to exist and before anything below reads or writes the event log, so a
-  -- stale entry left by a PRIOR crash can never be mistaken for output this
-  -- start is about to produce (residue this module did not write is
-  -- residue, not corruption).
-  () <- requireDataLock lock
-  () <- persistSweepStagedBlocks dir
-  () <- blobFileSweepStaging dir
-  () <- eventLogSweepStaging dir
-  -- A previous process may have died between persisting a commit and
-  -- appending the event announcing it. The staged entry anchors to the commit
-  -- it announces, so the repository just loaded is what decides whether it is
-  -- finished or dropped. DECIDED here and PERFORMED below, which is the whole
-  -- of #2906: an unreadable staged entry must refuse this run before a
-  -- generated secret reaches the disk (#2659 item 4), and the log must not be
-  -- mutated by a run that then refuses for an unrelated reason. Neither
-  -- half can move to where the other one is.
-  let head = Some (cidToString (repoCommitCid (repoLatestCommit repo)))
-  recovery <- eventLogPlanRecovery dir head
-  -- Every SUPPLIED secret is read and admitted first, and only then may a
-  -- GENERATED one reach the disk: a run rejected for a bad password file or a
-  -- world-readable secrets/token.hex must leave no session secret behind for
-  -- the next run to adopt as its own (#2659).
-  suppliedSecret <- suppliedSessionSecret dir
-  credentialSource <- planCredential dir
-  () <- requireDataLock lock
-  (secretSource, sessionSecret) <- establishSessionSecret dir suppliedSecret
-  credential <- establishCredential dir credentialSource
-  withBlobs <- loadBlobs (storeFromRepo repo) dir
-  let withCredential = storeWithCredential credential withBlobs
-  prefs <- persistLoadPreferences dir
-  -- Last, after the final step that can still refuse: the log is now
-  -- consistent with the head, and only a run that goes on to serve has
-  -- touched it. The genesis events are a durable log mutation with nothing
-  -- downstream of them that can refuse, so they belong at the same point and
-  -- not beside the `--init` repository write that provoked them.
-  --
-  -- Unconditional, and after the single-entry recovery rather than in place of
-  -- it: the two questions are independent and are asked in this order. The
-  -- recovery above finishes or drops whatever ONE entry a previous process
-  -- left pending, which is what makes the promoted count the whole truth about
-  -- how far the quartet got. `created` cannot gate this: the only run allowed
-  -- to pass `--init` is the run that creates the repository, so a quartet
-  -- interrupted partway through would have no later start able to finish it
-  -- (#3006).
+  -- The layout again, under the lock: what was refused or planned above was
+  -- read before another process could be excluded.
+  hostedUnder <- admitLayout mode dir
+  () <- requireSameAccounts hosted hostedUnder
   let nowSeconds = floatToInt (now ())
-  -- Readmit the sessions the previous process had open, minus whatever
-  -- expired while nothing was running: a restart is not a logout. Pruning
-  -- here rather than trusting the file is what keeps a stale row from
-  -- outliving its own expiry across a long stop.
-  () <- if fileExists (sessionsPath dir) then
-    requirePrivateMode "sessions file" (sessionsPath dir)
-  else
-    Ok ()
-  sessionRows <- persistLoadSessions dir
-  () <- requireDataLock lock
-  () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
-  () <- completeGenesisEvents dir did handle nowSeconds repo
+  started <- match (mode, keyed, password)
+    (StartInit _, [created], Some given) =>
+      startInit lock dir token created given nowSeconds
+    (StartInit _, _, _) =>
+      Err "--init: no account or password to create it from"
+    (StartHosted, _, _) => startHosted lock dir token keyed nowSeconds
   -- One more before the scheduler starts, so that the gap `start`'s beat loop
   -- inherits is the loop's own interval rather than everything above it.
   () <- requireDataLock lock
-  let accountStore =
-    storeSessionsPrune
-      nowSeconds
-      (storeWithSessionRows
-        sessionRows
-        (storeWithPreferences prefs withCredential))
-  hosting <- mapErr
-    hostingRefusalMessage
-    (hostingAdmit
-      account
-      accountStore
-      (hostingWithServerSecret sessionSecret hostingEmpty))
+  hosting <- hostAll
+    (hostingWithServerSecret started.sessionSecret hostingEmpty)
+    started.stores
   Ok (
     server,
     hosting,
@@ -1000,12 +1292,20 @@ configure parsed = do
     statsInterval,
     lock,
     [
-      "serve: config did=\{did} handle=\{handle} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
+      "serve: config accounts=\{intToString (hostingSize hosting)} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
       "serve: data directory lock: \{lockOutcome}",
-      "serve: event log recovery: \{recoveryOutcome recovery}",
-      sessionSecretLine dir secretSource,
+      "serve: event log recovery: \{recoveryOutcome started.recovery}",
+      sessionSecretLine dir started.secretSource,
+      blobUsageLine hosting,
     ],
   )
+
+{- | The startup line giving the blob bytes the server already holds against
+   its budget. A server past the budget still serves, and refuses every
+   upload: quotas grade new writes, not data already stored. -}
+blobUsageLine : Hosting -> String
+blobUsageLine hosting =
+  "serve: blob usage: \{hostingBlobBytes hosting} of \{maxServerBlobBytes} bytes"
 
 -- The data directory's path, for the startup line.
 dataRoot : DataDir d -> String
@@ -1021,6 +1321,7 @@ yesNo False = "no"
    is rendered at the end of `configure` rather than beside
    `eventLogPlanRecovery`: `eventLogApplyRecovery` runs between the two, and a
    run that failed to promote never reaches here to claim it did. -}
+export
 recoveryOutcome : EventLogRecovery -> String
 recoveryOutcome EventLogSettled = "settled"
 recoveryOutcome EventLogOwed = "promoted"
@@ -1215,10 +1516,48 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)
     listener <- liftIO (u => bindAddress port)
     bound server store dir serving relay statsInterval listener
 
+{- | `pds upgrade-layout --did D --handle H` — turn a layout-1 data directory
+   into layout 2, with the server stopped (`shell.layout_upgrade`).
+
+   It takes the data lock, so a running server refuses it, and it is safe to
+   run again after any interruption: it finishes what is left, and a finished
+   directory is reported as such. Until it finishes, `serve` refuses the
+   directory. It prints how it took the lock and the number of steps, and no
+   secret. -}
+upgradeLayout : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", Stderr, Stdout> Unit
+upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
+  Err message => abort message
+  Ok parsed => match runUpgradeLayout parsed
+    Err message => abort "upgrade-layout: \{message}"
+    Ok AlreadyUpgraded =>
+      putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
+    Ok (Upgraded steps outcome) => do
+      let () = putStrLn "upgrade-layout: data directory lock: \{outcome}"
+      putStrLn
+        "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
+
+runUpgradeLayout : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result String UpgradeResult
+runUpgradeLayout parsed = match parsed.positionals
+  stray :: _ => Err "unexpected argument \{stray}"
+  [] => do
+    did <- required "--did" parsed
+    handle <- required "--handle" parsed
+    account <- makeAccount did handle
+    () <- requireDir dataDir
+    runLayoutUpgrade
+      (flag "--force-lock" parsed)
+      dataDir
+      "secrets"
+      "secrets/key.hex"
+      secretsAccountsDir
+      account
+
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
 keygen : List String ->
-  <FileRead "secrets", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Rand, Stderr, Stdout> Unit
+  <FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/token.hex", Rand, Stderr, Stdout> Unit
 keygen rest = match parseArgs keygenSpec rest
   -- `args` already renders a finished sentence naming the verb.
   Err message => abort message
@@ -1236,19 +1575,21 @@ keygen rest = match parseArgs keygenSpec rest
    synchronous step, so it runs before it, in the plain row: an `Async` row
    is exact, and the serving loop's row names no `secrets/` file. -}
 serve : List String ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 serve argv = match parseArgs serveSpec argv
   Err message => abort message
   Ok parsed => runAsyncMain (start (configure parsed))
 
 {- | Everything this program may do, which is what `medaka manifest` reports:
-   `serve`'s row, plus the `secrets/` files `keygen` reads and writes.
+   `serve`'s row, plus the `secrets/` files `keygen` reads and writes and the
+   ones `upgrade-layout` moves.
 
-   `keygen` and `--version` each finish inside one synchronous step and never
-   reach `serve`. -}
-main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+   `keygen`, `upgrade-layout` and `--version` each finish inside one
+   synchronous step and never reach `serve`. -}
+main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 main = match args ()
   "keygen" :: rest => keygen rest
+  "upgrade-layout" :: rest => upgradeLayout rest
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
   -- routing it through `parseArgs` would answer a version request with an
   -- unknown-flag rejection.

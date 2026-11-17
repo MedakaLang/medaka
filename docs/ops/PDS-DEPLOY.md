@@ -72,30 +72,36 @@ sets it against anything but Caddy on the same box.
 
 3. **Generate the secrets, with `pds keygen`** (`shell/keygen.mdk`) — not by
    hand and not with `chmod`-and-hope. `pdsd` reads its secrets from fixed
-   paths under its working directory, and no flag names them:
-   `secrets/key.hex` (the signing key, required), `secrets/token.hex` (the
-   session-token secret; when absent the server generates one into
-   `data/session-secret` instead) and `secrets/password` (step 4). `keygen`
-   writes the first two at mode `0600`, refuses to overwrite either, and
-   prints the `did:key` the signing key corresponds to. `--key` and
-   `--token-secret` are switches choosing which to generate.
+   paths under its working directory, and no flag names them. Each hosted
+   account has a directory of its own, `secrets/accounts/<did>/`, holding
+   `key.hex` (the account's signing key, required) and, only while the
+   account is being created, `password` (step 4); the server's one
+   `secrets/token.hex` (the session-token secret; when absent the server
+   generates one into `data/session-secret` instead) sits beside it. `keygen`
+   writes the key and the token secret at mode `0600`, refuses to overwrite
+   either, and prints the `did:key` the signing key corresponds to. `--key`
+   and `--token-secret` are switches choosing which to generate, and `--key`
+   takes the account it is for: `--did` and `--handle`, which name the
+   directory `keygen` creates and are refused without `--key`.
 
    Run it **as the service account**, from `/opt/pds`, so the files it writes
    are owned by the user that has to read them (step 1):
 
    ```sh
    cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd keygen \
-     --key --token-secret
+     --key --did <did> --handle <handle> --token-secret
    ```
 
-   `keygen` creates `secrets/` when it is absent, but only at the runtime's
+   `keygen` creates `secrets/`, `secrets/accounts/` and
+   `secrets/accounts/<did>/` when they are absent, but only at the runtime's
    default directory mode (`0755` before the umask; nothing in the runtime can
-   set a directory's mode), so create it yourself at `0700` as step 1 does.
+   set a directory's mode), so create `secrets/` yourself at `0700` as step 1
+   does: that is what keeps the directories beneath it private.
 
    The printed `did:key` names the signing key itself; it is not the
    account DID this deployment serves. `did:web` is the identity method
    this tree implements (P2, `docs/design/ATPROTO-PDS-DESIGN.md`) — the
-   account's `--did` is `did:web:<hostname>`, and `--hostname` is what
+   account's DID is `did:web:<hostname>`, and `--hostname` is what
    serves `/.well-known/did.json` for it.
 
    ⚠️ **The hostname cannot carry a port.** `makeHost` grades it with
@@ -116,44 +122,51 @@ sets it against anything but Caddy on the same box.
    is a shell builtin, so the password never appears in `ps` either:
 
    ```sh
-   cd /opt/pds && (umask 077 && printf '%s\n' 'the account password' > secrets/password)
-   chown pds:pds secrets/password && chmod 0600 secrets/password
+   cd /opt/pds && (umask 077 && printf '%s\n' 'the account password' > secrets/accounts/<did>/password)
+   chown pds:pds secrets/accounts/<did>/password && chmod 0600 secrets/accounts/<did>/password
    ```
 
    The `chown` is not optional. Written by root, the file is `root:root`, and
    step 5's genesis runs as `pds`: it passes the mode check and then fails to
-   read the file (`unreadable password file secrets/password: Permission
-   denied`). `secrets/` itself is `pds:pds` at `0700` from step 1, which is
-   what lets the `pds` user reach the file at all, and what lets step 3's
-   `keygen` write into it.
+   read the file (`unreadable password file
+   secrets/accounts/<did>/password: Permission denied`). `secrets/` itself is
+   `pds:pds` at `0700` from step 1, and `keygen` made
+   `secrets/accounts/<did>/` as `pds` in step 3, which is what lets the `pds`
+   user reach the file at all.
 
-5. **Genesis run**, on the loopback default, to create the repository
-   (`--init`) and bootstrap the credential from `secrets/password`. Run it
-   **as the service account**, from `/opt/pds`, same as step 3's `keygen` — a
-   root-run genesis leaves `data/`'s contents `root`-owned, which the `pds`
+5. **Genesis run**, on the loopback default, to create the account and its
+   repository (`--init`) and bootstrap its credential from
+   `secrets/accounts/<did>/password`. `--init` creates the first account in a
+   fresh data directory (one holding nothing but `.lock`) and writes
+   `data/layout` saying `2`; `--did` and `--handle` are taken **only** with
+   `--init`, and a start without `--init` that passes either is refused. Run
+   it **as the service account**, from `/opt/pds`, same as step 3's `keygen` —
+   a root-run genesis leaves `data/`'s contents `root`-owned, which the `pds`
    user cannot read any better than the wrong-owner signing key step 1 warns
    about:
 
    ```sh
    cd /opt/pds && runuser -u pds -- sh -c 'umask 077 && exec /opt/pds/current/pdsd \
-     --did <did> --handle <handle> --hostname <hostname> \
-     --port 8080 --init'
+     --init --did <did> --handle <handle> --hostname <hostname> \
+     --port 8080'
    ```
 
    Stop it once it reports readiness (`serve: listening on 127.0.0.1:8080`),
-   then **delete `secrets/password`**: the data directory now holds both the
-   repository and the credential, the password itself is never stored, and a
-   start that finds `secrets/password` beside an existing credential refuses
-   rather than leave a plaintext copy of it on disk. Every subsequent run
-   omits `--init`.
+   then **delete `secrets/accounts/<did>/password`**: the account's directory
+   under `data/accounts/<did>/` now holds both the repository and the
+   credential, the password itself is never stored, and a start that finds
+   the password file beside an existing credential refuses rather than leave a
+   plaintext copy of it on disk. Every subsequent run omits `--init`, `--did`
+   and `--handle`: the server hosts the accounts `data/accounts/` lists.
 
    Replacing the password later is the same bootstrap without `--init`: stop
-   the server, remove `data/credential`, write the new password to
-   `secrets/password`, start once, then delete `secrets/password` again. A
-   start with no credential and no `secrets/password` refuses rather than
-   serving an account nobody can log in to.
+   the server, remove `data/accounts/<did>/credential`, write the new
+   password to `secrets/accounts/<did>/password`, start once, then delete
+   that file again. A start with no credential and no password file refuses
+   rather than serving an account nobody can log in to.
 
-   `head`, `preferences`, everything under `events/**` (minus raw block/blob
+   `data/layout`, each account's `head`, `preferences` and `sessions`,
+   everything under `events/**` (minus raw block/blob
    bytes), and every `blobs/**/*.mime` sidecar are written at mode `0600`
    regardless of umask. `blocks/**` and `blobs/**/<digest>` (the raw block
    and blob bytes, the paths with no `.mime` suffix) have no explicit-mode
@@ -162,7 +175,8 @@ sets it against anything but Caddy on the same box.
    command above sets the same umask for a one-off run. **Only the top-level
    `data/` itself is `0700` already, from step 1's `install -d ... -m 0700`.**
    Every directory genesis creates beneath it — `.lock`, `.lock/gen.<n>`,
-   `blocks`, `blocks/.staging`, the block and blob shards, `events`,
+   `accounts`, `accounts/<did>`, `accounts/<did>/blocks`,
+   `accounts/<did>/blocks/.staging`, the block and blob shards, `events`,
    `events/.staging`, `events/entries` — has no explicit-mode creation
    primitive either and follows the same process umask as the raw bytes
    files, so it is `0755` under a default `022` umask and `0700` only when
@@ -178,11 +192,15 @@ sets it against anything but Caddy on the same box.
 
 6. **Install the systemd unit** (`pds/pds.service`) — copy it to
    `/etc/systemd/system/pds.service`, replace its placeholders (paths,
-   `--did`/`--handle`/`--hostname`, the service user), then:
+   `--hostname`, the service user), then:
 
    ```sh
    systemctl daemon-reload && systemctl enable --now pds
    ```
+
+   The unit passes neither `--did` nor `--handle`: the accounts are the
+   listing of `data/accounts/`, and a start that is given either without
+   `--init` is refused.
 
    The template passes `--trusted-proxy` deliberately: Caddy, on the same
    box, forwards `X-Forwarded-For`, and per-identity rate limiting
@@ -585,13 +603,16 @@ write; the online alternative, if you cannot stop it, is to snapshot the
 repository through the server's own request path — `com.atproto.sync.getRepo`,
 which IS serialized against writes — rather than by copying files.
 
-What has to be in a backup, and why `getRepo` alone is not one: the repository
-blocks (`<data>/blocks`), the blobs (`<data>/blobs` — not in the CAR; a blob is
-not part of the signed block graph), the head pointer (`<data>/head`), the
-account credential (`<data>/credential`), the session-token secret (whichever of
-`secrets/token.hex` or `<data>/session-secret` this deployment uses), and **the
-signing key** (`secrets/key.hex`). Losing the signing key loses the ability to sign any
-future commit for this DID; it is the one file no later work can reconstruct.
+What has to be in a backup, and why `getRepo` alone is not one: `data/layout`;
+for each account, under `<data>/accounts/<did>/`, the repository blocks
+(`blocks`), the blobs (`blobs` — not in the CAR; a blob is not part of the
+signed block graph), the head pointer (`head`), the account credential
+(`credential`), `handle`, `genesis`, `preferences` and `sessions`; the event log
+(`<data>/events`); the session-token secret (whichever of `secrets/token.hex` or
+`<data>/session-secret` this deployment uses); and **every account's signing
+key** (`secrets/accounts/<did>/key.hex`). Losing a signing key loses the ability
+to sign any future commit for that DID; it is the one file no later work can
+reconstruct.
 
 An archive taken this way also carries `<data>/.lock` and whatever
 generation was inside it, because they are directories under `data/` like
@@ -628,8 +649,9 @@ bring the secrets back with it:
 systemctl stop pds
 mkdir -p /opt/pds-restored
 tar -xpf /backup/pds-<stamp>.tar -C /opt/pds-restored
-chmod 0600 /opt/pds-restored/secrets/key.hex \
-  /opt/pds-restored/secrets/token.hex /opt/pds-restored/data/credential
+chmod 0600 /opt/pds-restored/secrets/accounts/<did>/key.hex \
+  /opt/pds-restored/secrets/token.hex \
+  /opt/pds-restored/data/accounts/<did>/credential
 ```
 
 Then start `pds serve` from `/opt/pds-restored` as its working directory, so it
@@ -857,6 +879,12 @@ manual test push would suppress the next real failure.
 
 ## Upgrading from the flag layout
 
+This section moves a box from flags to fixed paths and is the first half of
+a two-step upgrade for a box older than account directories: when it is
+done, the box is still a layout-1 data directory, and "Upgrading to account
+directories" below finishes the job. A box that already runs fixed paths
+(`secrets/key.hex`, `data/` at the top) skips straight to that section.
+
 A box deployed before the secrets and the data directory moved to fixed
 paths runs a unit whose `ExecStart` passes `--key` and `--data`, and its
 genesis run passed `--token-secret` and `--password-file` too. The current
@@ -865,11 +893,12 @@ binary refuses all four, and `--bind`, as unknown flags (`unrecognized flag
 automatically. With the server stopped (`systemctl stop pds`), from
 `/opt/pds`:
 
-1. **Put the files where the code reads them.** The working directory is
-   `/opt/pds`. The server serves `data/` beneath it and reads
+1. **Put the files where the layout-1 code read them.** The working directory is
+   `/opt/pds`. A layout-1 server served `data/` beneath it and read
    `secrets/key.hex` (the signing key), `secrets/token.hex` (the session-token
    secret, when present) and `secrets/password` (only while bootstrapping a
-   credential). The old procedure already used `/opt/pds/data`,
+   credential); "Upgrading to account directories" then moves the key. The
+   old procedure already used `/opt/pds/data`,
    `/opt/pds/secrets/key.hex` and `/opt/pds/secrets/token.hex`, so a box that
    followed it has nothing to move. Anything the old unit named elsewhere
    moves to those names, owned by `pds` at `0600` (the directories at
@@ -883,20 +912,24 @@ automatically. With the server stopped (`systemctl stop pds`), from
 
 2. **Delete `secrets/password` once the credential exists.** The old
    procedure said only to stop passing `--password-file`, so the file is
-   usually still there. The new server refuses to start with it beside
+   usually still there. The layout-1 server refuses to start with it beside
    `data/credential` (`serve: refusing to start: data/credential already
-   exists and secrets/password is still present; …`), because the password is
-   never stored and a plaintext copy left on disk would be:
+   exists and secrets/password is still present; …`), and `pds upgrade-layout`
+   refuses a directory that still has it (`upgrade-layout: secrets/password is
+   still present beside the credential: delete it before upgrading …`). A
+   server that has already been upgraded says the same about the account's
+   own files (`serve: refusing to start: data/accounts/<did>/credential
+   already exists and secrets/accounts/<did>/password is still present; …`).
+   The password is never stored, and a plaintext copy left on disk would be:
 
    ```sh
    test -f data/credential && rm -f secrets/password
    ```
 
-3. **Reinstall the unit from `pds/pds.service`**, rather than editing the old
-   one: copy it to `/etc/systemd/system/pds.service`, replace its
-   placeholders as step 6 of the procedure says, then `systemctl daemon-reload
-   && systemctl start pds`. The template names no file: every path above is
-   fixed.
+3. **Do not start the server yet.** The current binary refuses a layout-1
+   directory (see "Upgrading to account directories"), so the next step is that
+   section's, which also installs the current unit from `pds/pds.service`. The
+   template names no file: every path above is fixed.
 
 4. **Expect every open session to be logged out once.** Each client signs in
    again with the password; nothing else is lost. The reason is which secret
@@ -919,11 +952,151 @@ automatically. With the server stopped (`systemctl stop pds`), from
 Then wait for `serve: listening on` in the journal, as "Versioned releases
 and rollback" describes, before checking anything.
 
+## Upgrading to account directories
+
+A data directory written before account directories is **layout 1**: the
+account's repository, credential, preferences and sessions sit at the top of
+`data/`, and its signing key is `secrets/key.hex`. The current binary hosts the
+accounts `data/accounts/` lists, one directory per DID (**layout 2**,
+`data/layout` saying `2`), each with its key at
+`secrets/accounts/<did>/key.hex`, and it refuses a layout-1 directory rather
+than guess. Nothing is migrated automatically: the operator runs one verb,
+`pdsd upgrade-layout`, with the server stopped. This is the procedure the
+refusal names, and the one the live box needs before it is given a binary from
+the account-directory line.
+
+A box older than the fixed-path layout does "Upgrading from the flag layout"
+first, which leaves a layout-1 directory, and then this.
+
+**What the verb does.** It takes the data-directory lock (so it refuses while a
+server holds it), refuses before writing anything if the directory is in a
+state it cannot upgrade without a decision of yours (below), and then moves the
+signing key to `secrets/accounts/<did>/key.hex` (a rename, never a copy, so no
+second readable copy of the key exists at any moment), moves the account's six
+entries (`head`, `blocks`, `blobs`, `credential`, `preferences`, `sessions`)
+into `data/accounts/<did>/`, writes the account's `handle` and `genesis` there,
+and writes `data/layout` **last**. Every step is skipped when the directory
+already shows it done, so a run after a crash or a `^C` finishes the job and
+reaches the tree an uninterrupted run reaches; until `data/layout` exists,
+`serve` refuses the directory. `genesis` is written as `complete` when the
+event log already holds the account's four genesis events, so the server
+emits no second set of them at the next start. The verb prints how it took the
+lock and the number of steps (`upgrade-layout: upgraded data/ to layout 2 in N
+steps; start the server without --did and --handle`), and no secret.
+
+**What has and has not been run.** The verb is graded by `pds/test/layout_upgrade_test.mdk`
+over a copy of `pds/fixtures/layout1/`, a layout-1 directory written by the
+layout-1 binary with test-only secrets: straight through, and interrupted after
+every step and re-run, both reaching the same tree. It has **not** been run against
+a live box's data directory; the first live run is the operator's, and a rehearsal
+on a copy of the live directory (which needs the live signing key, so it is the
+operator's to make) is the step to take before it.
+
+**Procedure**, from `/opt/pds`, as root unless a line says `runuser`:
+
+1. **Stop the service, and take a backup.** The backup is the rollback.
+
+   ```sh
+   systemctl stop pds
+   tar -cpf /backup/pds-pre-accounts-$(date +%Y%m%dT%H%M%S).tar -C /opt/pds data secrets
+   ```
+
+   `-p` keeps the `0600` modes. Check the archive lists `secrets/key.hex` and
+   `data/head` before going on.
+
+2. **Delete `secrets/password` if it is still there.** The verb refuses a
+   directory that still has the password beside the credential (the same rule
+   `serve` has), and a directory with no `credential` at all, because a
+   directory that never finished its first bootstrap holds nothing an upgrade
+   needs to keep.
+
+   ```sh
+   test -f data/credential && rm -f secrets/password
+   ```
+
+3. **Run the verb as the service account.** `--did` and `--handle` are the
+   account the layout-1 directory holds: the DID its signing key and
+   repository were made for, and its handle. A `--did` that is not that DID is
+   refused (the repository does not load under it) before anything moves.
+   `--handle` is **not** checked against anything: the verb writes whatever it
+   is given into `data/accounts/<did>/handle`, and the server answers to that
+   handle from the next start, logins included. Copy it from the handle the
+   live server answers to (`describeRepo`'s `handle`), not from memory.
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd upgrade-layout \
+     --did <did> --handle <handle>
+   ```
+
+   It ends with `upgrade-layout: upgraded data/ to layout 2 in <n> steps; start
+   the server without --did and --handle`. Run it again and it answers
+   `upgrade-layout: data/ is already layout 2; nothing to do` and writes
+   nothing. `--force-lock` takes the lock without waiting for a heartbeat that
+   stopped; use it only for a lock a dead server left behind.
+
+4. **Install the new unit**, `pds/pds.service`, replacing its placeholders as
+   step 6 of "Procedure" says. It passes `--hostname`, `--port` and
+   `--trusted-proxy` and **no** `--did` or `--handle`: a start that is given
+   either without `--init` is refused. Then:
+
+   ```sh
+   systemctl daemon-reload && systemctl start pds
+   ```
+
+5. **Verify**, once `serve: listening on` is in the journal (see "Versioned
+   releases and rollback" for how long to wait):
+
+   ```sh
+   curl -sS -H 'Host: <handle>' http://127.0.0.1:8080/.well-known/atproto-did   # prints <did>
+   journalctl -u pds -n 40 --no-pager | grep -E 'serve: (config|event log|stats)'
+   ```
+
+   The config line reads `serve: config accounts=1 hostname=… data=… bind=…`.
+   The stats lines are one server line, `serve: stats active=… unframed=…
+   subscriptions=… accounts=1`, then one per account,
+   `serve: stats account did=<did> rev=… blocks=… blobs=…`; the `rev=` is the
+   one the account had before the upgrade (compare it with the head
+   `com.atproto.sync.getLatestCommit` answered then). Expect `serve: event log
+   recovery: settled` and **no** new `#identity`, `#account`, `#commit` or
+   `#sync` events: the event log's last sequence is the same as before (the
+   rehearsal over the test-only fixture showed exactly that: five entries
+   before and after, the next write sequence 6). A saved session still
+   refreshes, because the credential and the sessions moved with the account
+   and the session-token secret stayed where it was.
+
+**Rollback.** The backup is the only rollback; the verb has no inverse. Stop
+the service, move the upgraded `data/` and `secrets/` aside, restore the
+archive over `/opt/pds`, and reinstall the previous binary and unit (the
+layout-1 unit passes `--did` and `--handle`), as "Versioned releases and
+rollback" describes. Writes made after the upgrade are in the moved-aside
+directories, not the restored ones.
+
+**What the refusal messages mean.** Every refusal below happens before the
+lock is taken or before anything is written, and leaves the directory byte for
+byte as it was.
+
+| `serve` or `--init` says | What it means | What to do |
+|---|---|---|
+| `refusing to start: <data>/ has no layout file and is not fresh (it holds …)` | A layout-1 directory, or an upgrade that did not finish (some entries moved, `layout` not yet written). | Stop, run the verb above, start again. |
+| `refusing to start: --did and --handle are taken only with --init` | The unit still passes them. The accounts are the listing of `data/accounts/`, not flags. | Install the new `pds/pds.service`. |
+| `refusing to start: <data>/ hosts no account yet; create the first with --init …` | A fresh directory started without `--init`. | Create the account as "Procedure" step 5 says. |
+| `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
+| `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
+| `upgrade-layout: data directory <data>/ is already locked by a running server` | A server holds the lock. | Stop it (`systemctl stop pds`). |
+| `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the layout-1 server once and stop it, so its recovery settles the entry, then run the verb. |
+| `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
+| `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
+| `upgrade-layout:` an entry both at the top of `data/` and in the account's directory, or a key at both paths or neither | Two copies of one thing: someone moved a file by hand. | Decide which is the live one, move the other away, run the verb again. |
+| `upgrade-layout:` a `--did` that is not the one an earlier interrupted run used | The first run named another account. | Re-run with the DID the first run was given. |
+
+A refused `serve` start under systemd restarts every `RestartSec` seconds and
+refuses each time without writing; `systemctl stop pds` ends it.
+
 ## Upgrade note: pre-existing secrets at a wider mode
 
 A secret file written before the KDF-and-keygen slice (`#2659`'s
 `readHexBytes` hardening) may be world- or group-readable. `pds serve` now
-refuses to start on any hex secret file (`secrets/key.hex`,
+refuses to start on any hex secret file (`secrets/accounts/<did>/key.hex`,
 `secrets/token.hex`) wider than `0600`, and on `<data>/session-secret` the same way. The remedy is
 `chmod 0600 <path>` — or regeneration, since a secret that was ever
 world-readable is a leaked secret, not merely a permission bug.

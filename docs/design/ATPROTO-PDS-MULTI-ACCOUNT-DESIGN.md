@@ -1,8 +1,11 @@
 # atproto PDS: hosting more than one account
 
-**Status:** DESIGN (2026-11-16). MA1 (`pds-a-request-names-its-account`) is built on `pds-multi-account`; MA2 onward are not. Work lands on the long-running
+**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`) and MA2 (`pds-b-an-account-is-one-directory`) are built on `pds-multi-account`; MA3 onward are not. Work lands on the long-running
 branch `pds-multi-account` (cut from `1a46b2288`) until CI is available again. The
 first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below.
+
+The crash matrix that grades the on-disk rules (row IDs G*, M*, R*, E*, UP*, X*; decisions
+D-a to D-o) is [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md).
 
 This amends [`ATPROTO-PDS-DESIGN.md`](ATPROTO-PDS-DESIGN.md): its "Multi-repository
 (P14)" paragraph says the server hosts exactly one account through 0.1.0. That stays
@@ -217,25 +220,72 @@ MA1 exist to grade.
   seam reported, into that account's directory, through the existing
   `persistTransition`. A request that addressed no account persists nothing.
 - **Signers.** A table of `ServiceSigner` by DID, built as each account is loaded.
-- **Event log.** One log (MA-D10). Two things change.
-  - *Recovery.* A staged entry is owed when its anchor is the head of **any**
-    hosted repository. A commit CID covers the DID and the signature, so no two
-    accounts share one and set membership is exact. The on-disk entry format does
-    not change.
+- **Event log.** One log (MA-D10). Two things change. The crash matrix that
+  fixes both is written out and graded: every crash point of per-account genesis,
+  of `--init` and of the upgrade, with the on-disk state, what the next start
+  does and why that converges (`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`; the
+  finished facts are summarized under "The crash matrix" below).
+  - *Recovery.* A staged entry is owed when it has no anchor or its anchor is
+    the head of **any** hosted repository. A commit CID covers the DID and the
+    signature, so no two accounts share one and set membership is exact. The
+    on-disk entry format does not change. One guard is added: an owed entry
+    whose sequence is below the log's next sequence minus one is refused, because
+    promoting it would move the last-promoted pointer backwards and mint a second
+    entry with an existing sequence. A lost pointer that leaves the entry's
+    sequence past the next one is still recovered.
   - *Genesis events.* The quartet can no longer be located by sequence number,
     since a second account's quartet starts wherever the log happens to be. Each
-    account records its own progress: before emitting step *k* it durably writes
-    "*k*, planned at sequence *S*". On restart, a log whose next sequence is still
-    *S* has not emitted step *k*, and one past *S* has. Nothing else appends
-    between the plan and the emit, because both happen before the listener binds
-    or inside one `applyRequest` sequence. This is `SPIKE-FIRST` in MA2: the
-    crash matrix is written out and graded before the format is fixed.
+    account records its own progress in its `genesis` file: before emitting step
+    *k* it durably writes "*k*, planned at sequence *S*". The rule a start applies
+    (the matrix confirmed it, with the three precisions below):
+    - at most one account holds an open plan at any time, and a start resolves
+      that account before any other account's step, whatever order the directory
+      listing is in;
+    - the log's next sequence, **predicted after recovery** (the staged entry's
+      sequence plus one when recovery will promote it, the current next sequence
+      otherwise), must then be *S* or *S*+1, and anything else refuses the start;
+    - at *S*+1 the step was emitted, and an open plan for step 4 is then closed by
+      writing `complete`, so a later append cannot leave it open for ever;
+    - at *S* the step was not emitted, so the log must hold no entry numbered *S*
+      (the lost-pointer check, generalized from sequence 1 to the plan's *S*),
+      and it is emitted and the plan moves on.
+    The plan is decided before any write of the start, so a refusal leaves the
+    log and the secrets as they were (the ordering law, #2659). This replaces
+    "one past *S* has emitted": that holds within one run but not across a crash
+    and restart, because an account added while the server was stopped can put
+    another account's quartet at *S*. The `genesis` file is one LF-terminated line:
+    `unplanned`, `planned <k> <S>` (k in 1..4, canonical decimal integers) or
+    `complete`, replaced durably (temp file, fsync, rename, fsync of the directory).
+- **Startup.** Accounts load in ascending DID order with a lock heartbeat between
+  accounts, since the unbeaten gap in `configure` otherwise grows with the account
+  count. The listing is admitted before the lock: two DIDs equal ignoring case, or
+  two handles equal ignoring case, refuse the start with the directory
+  byte-identical. Under the lock, every read that can refuse runs for every account
+  before the first write for any account: each account's supplied secrets, its
+  repository, its blobs (each checked against its CID), its preferences and its
+  sessions (refused wider than 0600), and every account's recovery and genesis
+  plan. Only then are the session secret, any bootstrapped credential, recovery and
+  the genesis events written. So a refusal for one account leaves every account's
+  files as they were; what it changes is the lock generation it took and the
+  `.staging` residue it swept, which no start reads. `--init` is a start of its
+  own: it writes `layout` first, builds the account under
+  `accounts/.staging/<did>/` and commits it by one directory rename, so a crash
+  leaves either no account or a whole one.
+- **The crash matrix**, summarized; the rows are in
+  [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md). Per-account genesis was model-checked
+  over every durable write, allowing a crash between any two and a restart that hosts the
+  same accounts in any order or one more added while stopped: 273 starts at one then two
+  accounts and 3056 at two then three, none failing. The rule's mutations each fail a
+  named test: "past *S*" instead of "*S* or *S*+1" is invisible to crash-only histories
+  (after recovery the log is always at *S* or *S*+1), so it is graded on a damage row, a
+  plan whose *S* is two or more behind the log; dropping the open-plan-first order
+  refuses or loses steps; recovery that owes only the first head discards an owed entry
+  anchored to another account's commit. The deleted sequence-located rule had a victim:
+  with a second account's quartet starting past sequence 4, it emitted nothing for that
+  account in layout 1, and the replacement emits all four.
 - **Rate limits.** Unchanged in MA1–MA3: they key on the client identity, and the
   `updateHandle` limit is already per DID. A per-account login limit is a follow-up
   recorded in §9.
-- **Startup.** Accounts are loaded one after another, with a lock heartbeat
-  between accounts, since the unbeaten gap in `configure` otherwise grows with the
-  account count.
 
 ## 6. On disk
 
@@ -261,8 +311,11 @@ secrets/
   takes an admitted `Account`, not a string. An operator can read the directory
   listing.
 - **The set of hosted accounts is the listing of `data/accounts/`.** There is no
-  separate roster to disagree with it. `--did` and `--handle` leave the command
-  line; `--hostname` stays.
+  separate roster to disagree with it. `--did` and `--handle` leave the unit's
+  command line and are accepted only with `--init`; `--hostname` stays. A
+  directory whose name is not its account's DID, one without a `handle`, and two
+  DIDs equal case-insensitively (their directories would collide on a
+  case-insensitive filesystem) are each refused.
 - **An account directory is a `DataDir`.** `shell.persist`, `shell.blockfile` and
   `shell.blobfile` take a `DataDir d` and work unchanged on an account's
   directory. See §10 for the probe of this claim.
@@ -270,13 +323,31 @@ secrets/
   `secrets/password` to the pattern `secrets/accounts/*`. `data/*` is unchanged,
   and so is `pds.service`, which already grants `secrets/` read-only and `data/`
   read-write. `pds/capabilities/*.toml` and `sandbox_agreement_test` move with it.
-- **Upgrade (MA-D8).** With the server stopped and a backup taken: create
-  `data/accounts/<did>/`, move the seven account entries into it, write `handle`,
-  `genesis` and `layout`, and move `secrets/key.hex`. `serve` refuses a directory
-  with a top-level `head` and no `layout`, and names the section of
-  `docs/ops/PDS-DEPLOY.md`. Every open session survives: tokens are signed by the
-  server secret, which does not move. The procedure is rehearsed on a copy of the
-  live directory before it is run on the original.
+- **An account has six entries**, not seven: `head`, `blocks/`, `blobs/`,
+  `credential`, `preferences` and `sessions`, plus the `*.tmp` residue of an
+  interrupted replace. `session-secret`, `events/` and `.lock` stay at the top.
+- **Upgrade (MA-D8).** An operator-run verb with the server stopped and a backup
+  taken: `pdsd upgrade-layout --did D --handle H`. It takes the data lock, refuses
+  a staged event-log entry, moves `secrets/key.hex` first, `head` second, then the
+  other five entries and the residue, writes `handle` and `genesis`, and writes
+  `layout` last, so it is resumable after a crash at any step and a re-run reaches
+  the tree an uninterrupted run reaches. `genesis` is `complete` when the log's
+  next sequence is above 4 (a layout-1 log's next sequence IS its genesis step),
+  and `planned <n> <n>` otherwise. The operator procedure is
+  `docs/ops/PDS-DEPLOY.md` § "Upgrading to account directories". Every open
+  session survives: tokens are signed by the server secret, which does not move.
+  The procedure was rehearsed on a copy of a directory built by the layout-1
+  binary with test-only secrets, and the original left byte-identical. It has not
+  been run on the live directory; that rehearsal and the live upgrade are the
+  operator's.
+- **What `serve` refuses.** Any directory that is not fresh (holding nothing but
+  `.lock`, or `.lock` and `layout.tmp`) and whose `layout` is not exactly `2` is
+  refused, not only one with a top-level `head`: a partially upgraded directory
+  whose `head` has already moved would otherwise look fresh. A layout-2 directory
+  hosting no account is refused naming `--init`, and `--did` and `--handle` are
+  taken only with `--init` (a fresh install creates its first account that way,
+  until MA3's `account add`). Each refusal is decided before the lock is taken and
+  again under it, and leaves the directory byte-identical.
 
 ## 7. Identity and routing
 
@@ -299,10 +370,80 @@ repository hosted and no document served, which is today's behavior for such a
   `maxServerBlobBytes` is graded at the same admission point, so an upload is
   refused rather than the process killed (MA-D9).
 - **Startup time** grows with the sum of repository sizes, since every repository
-  is verified on load. Measured, not assumed, in MA2.
+  is verified on load. Measured in MA2: linear in the number of accounts at a fixed
+  repository size, about 0.66 s of wall time and 0.8 s of CPU per 5000-record
+  account (table below).
 - **One reactor thread** (P6) is now shared across accounts: one account's
   `getRepo` stalls every account's requests for its duration. The parent design
-  accepts the number for one account; MA2 re-measures it with two.
+  accepts the number for one account; MA2 re-measured it with two. A request for
+  the second account waits for the first account's whole `getRepo` (about 180 ms at
+  the size below), exactly as a request for the same account does, so a second
+  account makes the stall reach more callers and not last longer.
+
+**Measurements (MA2).** Taken 2026-11-17 at the `S-account-directory-mech` head on a
+shared 12-core box (one-minute load average 5.0 to 5.8 throughout; timings are not
+quiet-box figures), by `pdsd` built with `medaka build pds/serve.mdk -o pdsd`.
+
+*Recipe.* Four accounts, `did:plc:measacct0000000000000001` to `…004`, each made in
+its own scratch directory (never a production path; every secret generated for the
+run):
+
+```sh
+mkdir -p acct$i/data acct$i/secrets && chmod 700 acct$i/data acct$i/secrets
+(cd acct$i && pdsd keygen --key --did $DID --handle acct$i.test)
+printf 'measurement password\n' > acct$i/secrets/accounts/$DID/password      # mode 0600
+(cd acct$i && pdsd --hostname pds.test --port 0 --init --did $DID --handle acct$i.test)
+                                # stopped once it prints "serve: listening on"; password deleted
+zzsynth build-for one-collection acct$i/data/accounts/$DID 5000 50 $i $DID \
+  acct$i/secrets/accounts/$DID/key.hex
+```
+
+`zzsynth` is a scratch copy of `pds/test/synth_repo_main.mdk` whose `build-for` takes the
+account's DID and key file in place of the corpus's fixed ones, so each account's head
+is signed by its own key; it is not part of the tree. Every account then holds 5000
+records in one collection, 50 blobs and 6424 blocks, and `getRepo` is 1,103,682 bytes.
+A directory of *n* accounts is composed by copying `acct1` whole and **moving** each
+other account's `data/accounts/<did>/` into its `data/accounts/` and its
+`secrets/accounts/<did>/key.hex` into its `secrets/accounts/<did>/`, then writing
+`unplanned` into the moved account's `genesis`.
+
+*Composed-directory check.* Serving the 2-account composition once (`pdsd --hostname
+pds.test --port 0 --force-lock`) took the log from 4 entries (account 1's quartet) to 8,
+and the new four are `#identity`, `#account`, `#commit`, `#sync` at sequences 5 to 8, each
+naming account 2's DID; account 2's `genesis` went from `unplanned` to `complete`. A second
+serve of the same directory left the log at 8 entries, so the second account's quartet is
+emitted exactly once. stderr was empty on both runs, and the stats output showed
+`serve: stats active=0 unframed=0 subscriptions=0 accounts=2` followed by one
+`serve: stats account did=… rev=… blocks=6424 blobs=50` line per account.
+
+*Startup, 1, 2 and 4 accounts.* Each directory is served once to emit its quartets, then
+started three times, round-robin across the three sizes, with `--force-lock` (so the wait
+for a stopped holder's heartbeat is not counted). Wall time is from process spawn to the
+`serve: listening on` line; CPU time is user plus system from `/proc/<pid>/stat` read when
+that line appears (10 ms resolution; it exceeds wall time, so more than one thread was
+running, which this measurement does not break down).
+
+| Accounts | Wall, three runs (s) | Wall min / median | CPU, three runs (s) | CPU min / median |
+|---|---|---|---|---|
+| 1 | 0.827, 0.728, 0.664 | 0.664 / 0.728 | 1.00, 0.84, 0.80 | 0.80 / 0.84 |
+| 2 | 1.357, 1.375, 1.312 | 1.312 / 1.357 | 1.62, 1.63, 1.59 | 1.59 / 1.62 |
+| 4 | 2.810, 2.629, 2.633 | 2.629 / 2.633 | 3.49, 3.34, 3.36 | 3.34 / 3.36 |
+
+*Stall.* A server over the 1- and the 2-account directories (`--trusted-proxy`, a distinct
+`X-Forwarded-For` per request so no rate limit is charged), three rounds each: fifteen
+`com.atproto.sync.getLatestCommit` requests for the other account while idle, one
+`getRepo` for account 1 alone, then seven rounds of a `getRepo` for account 1 started on a
+thread with a `getLatestCommit` for the other account issued 3 ms later, timed to its
+answer (the "other account" is account 1 itself in the 1-account run).
+
+| Accounts | `getRepo` alone (ms), rounds 1-3 | Other request idle, median (ms) | Other request during `getRepo`, median / max per round (ms) |
+|---|---|---|---|
+| 1 | 173.7, 170.0, 200.9 | 0.3 | 178.5 / 185.7, 182.7 / 194.1, 192.6 / 203.7 |
+| 2 | 232.3, 209.5, 200.4 | 0.4 | 178.7 / 196.8, 177.6 / 195.8, 186.2 / 206.5 |
+
+The other account's request answers within a few milliseconds of the `getRepo` finishing
+(the `getRepo` itself took 182, 181 and 190 ms in the same rounds): it waited for the
+whole export, so the stall is confirmed and is the same length as for one account.
 
 ## 9. Milestones
 
@@ -311,7 +452,7 @@ Each is one sprint. An account is hostable end to end after MA3.
 | | Question | What lands | On-disk change |
 |---|---|---|---|
 | **MA1** | Does every request name its account before a handler runs? | `Hosting`, `PdsHost`, addressing, the two-handler seam, cross-account credential resolution, the login decoy, by-host well-knowns, the isolation tests. The shell threads a `Hosting` that holds the one account it loads today. Landed 2026-11-17. | none |
-| **MA2** | Is an account one directory? | The §6 layout, per-account keys and signers, event-log recovery over many heads, per-account genesis progress, the upgrade procedure and its rehearsal, the server-wide blob budget. | yes |
+| **MA2** | Is an account one directory? | The §6 layout, per-account keys and signers, event-log recovery over many heads, per-account genesis progress, the upgrade verb and its rehearsal, the server-wide blob budget. Landed 2026-11-17. | yes |
 | **MA3** | Can the operator add an account? | `pds account add` (offline, takes the data lock), `keygen` per account, `listRepos` paging, the deploy and Caddy documentation, a two-account end-to-end gate. | additive |
 | **MA4** | Can an account stop being hosted? | Deactivate and delete, `#account` events with status, `getRepoStatus` states, backup and restore per account. | additive |
 | **MA5** | Can an account be created over the wire? | `createAccount`, gated by an admin credential or invite codes. Depends on the answer to §1. | additive |

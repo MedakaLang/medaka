@@ -56,18 +56,22 @@ import bytes.{Bytes, encodeUtf8, fromU8Array}
 import fs.{mkdirAll, mkdirAllDurably}
 import hex.{decode, encode}
 import json.{Json(..), jObject}
-import string.{repeat}
+import list.{lookup}
+import string.{repeat, stripPrefix, toInt}
 import lib.blob.{admitBlob, blobCid}
 import lib.blockstore.{blockStoreFromBlocks}
 import lib.car.{carDecode}
 import lib.cid.{Cid, cidEqual, cidToBytes, cidToString}
 import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
-import lib.dagcbor.{DagCbor(..)}
+import lib.dagcbor.{DagCbor(..), dagCborDecode, dagCborEncode}
 import lib.event_log_record.{
   EventLogEntry(..),
   eventLogEntryName,
   eventLogRetentionSeconds,
 }
+import lib.genesis_progress.{genesisUnplanned}
+import lib.hosting as H
+import lib.hosting.{Account, makeAccount}
 import lib.repo.{
   Repo,
   repoCommitCid,
@@ -91,6 +95,7 @@ import lib.store.{
   storeEmpty,
   storePutBlob,
   storeSessionsPrune,
+  storeWithPreferences,
   storeWithRepo,
   storeWithSessionRows,
 }
@@ -106,9 +111,12 @@ import shell.blobfile.{
 -- The gate has to plant INSIDE a shard that really exists for a leaf-level
 -- case to be a leaf-level case, so it names shards the way both stores do.
 import shell.blockfile.{blockFileRead, shardName}
-import shell.datadir.{dataDirAt}
+import shell.datadir.{DataDir, dataDirAt}
 import shell.eventlog.{
+  EventLogRecovery(..),
   eventLogApplyRecovery,
+  eventLogNextAfterPlan,
+  eventLogNextSequence,
   eventLogPlanRecovery,
   eventLogRead,
   eventLogStage,
@@ -125,7 +133,24 @@ import shell.persist.{
   persistSave,
   persistSweepStagedBlocks,
 }
-import shell.server.{completeGenesisEvents, persistTransition}
+import shell.genesis.{
+  GenesisAccount(..),
+  GenesisRow,
+  completeAccountsGenesis,
+  planAccountsGenesis,
+}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  createAccount,
+  hostedAccounts,
+  readLayout,
+  writeGenesisProgress,
+  writeHandle,
+  writeLayout,
+}
+import shell.server.{persistTransition}
+import serve.{recoveryOutcome}
 import lib.pbkdf2.{Kdf}
 
 -- The gate greps every persisted file for this hex and for its raw bytes; it is
@@ -376,7 +401,7 @@ runBlobReject dir = match verifiedBlobs dir
 runBlobOversize : String -> <IO, FileRead, FileWrite> Unit
 runBlobOversize dir =
   let oversize = fromU8Array (arrayMakeWith (maxBlobBytes + 1) (_ => 65))
-  match admitBlob 0 "application/octet-stream" oversize
+  match admitBlob 0 0 "application/octet-stream" oversize
     Ok _ =>
       let () = println "BLOB-OVERSIZE: FAIL an oversize blob was admitted"
       exit 1
@@ -650,7 +675,7 @@ runEventRecover dir anchorFor =
     Err message => panic "store_persistence: event stage failed: \{message}"
     Ok () =>
       let () = eventSurvey "EVENTBEFORE" dir
-      match eventLogPlanRecovery (dataDirAt dir) (Some onDisk)
+      match eventLogPlanRecovery (dataDirAt dir) [onDisk]
         Err message => println "EVENT-RECOVER: ERR \{message}"
         Ok plan =>
           let () = eventSurvey "EVENTPLANNED" dir
@@ -701,6 +726,7 @@ runTransition dir =
   let after = putBlobs blobFixtures (storeWithRepo (fixtureRepo ()) before)
   match (persistTransition
     (dataDirAt dir)
+    (dataDirAt dir)
     accountDid
     eventFixtureTime
     before
@@ -748,6 +774,7 @@ churnSeed dir index0 limit store0 = go index0 store0
         let next = putBlobs [churnRow index] store
         match (persistTransition
           (dataDirAt dir)
+          (dataDirAt dir)
           accountDid
           eventFixtureTime
           store
@@ -784,6 +811,7 @@ runBlobChurnAdd dir =
   let row = churnRow churnCount
   let after = putBlobs [row] before
   match (persistTransition
+    (dataDirAt dir)
     (dataDirAt dir)
     accountDid
     eventFixtureTime
@@ -852,6 +880,7 @@ runBlockChurnAdd dir =
   let after = storeWithRepo next before
   match (persistTransition
     (dataDirAt dir)
+    (dataDirAt dir)
     accountDid
     eventFixtureTime
     before
@@ -886,6 +915,7 @@ runBlobRetypeSeed dir =
   let after = putBlobs [retypeRow retypeFirstType] before
   match (persistTransition
     (dataDirAt dir)
+    (dataDirAt dir)
     accountDid
     eventFixtureTime
     before
@@ -909,6 +939,7 @@ runBlobRetypeAdd dir =
     putBlobs [retypeRow retypeFirstType] (fixtureStore (olderRepo ()))
   let after = putBlobs [retypeRow retypeSecondType] before
   match (persistTransition
+    (dataDirAt dir)
     (dataDirAt dir)
     accountDid
     eventFixtureTime
@@ -1079,7 +1110,7 @@ persistFixtureTree dir =
       (blocksOf repo)
     () <- blobFileWrite (dataDirAt dir) blobFixtures
     () <- eventLogStage (dataDirAt dir) (eventFixture None (frameFor None))
-    plan <- eventLogPlanRecovery (dataDirAt dir) None
+    plan <- eventLogPlanRecovery (dataDirAt dir) []
     eventLogApplyRecovery
       (dataDirAt dir)
       plan
@@ -1290,24 +1321,34 @@ genesisSurvey dir = match eventLogRead (dataDirAt dir) 0
     let () = printGenesis entries
     println "GENESIS count \{intToString (length entries)}"
 
-{- | A start over a data directory that already holds a repository, with no
-   `--init` anywhere: load the repository from disk, make the call `configure`
-   makes on every start, and survey what the log holds afterwards.
+-- The fixture account's directory under `dir`'s `accounts/`.
+genesisAccountPath : String -> String
+genesisAccountPath dir = "\{dir}/accounts/\{accountDid}"
+
+{- | A start over a data directory that already holds the fixture account,
+   with no `--init` anywhere: load its repository from its directory, make
+   the calls `configure` makes on every start, and survey what the log holds
+   afterwards. `Err` is the start's refusal.
 
    Pointed at a log the gate truncated this is the resumption; pointed at a
    finished one it must add nothing, which is the same route run twice. -}
+genesisStart : String -> Int -> <FileRead, FileWrite> Result String Unit
+genesisStart dir nowSeconds = do
+  let account = dataDirAt (genesisAccountPath dir)
+  (head, blocks) <- persistLoad account
+  repo <- repoFromBlocks accountDid mustSecret head blocks
+  let owner = GenesisAccount {
+    did = accountDid,
+    handle = genesisHandle,
+    repo = repo,
+  }
+  planned <- planStart dir [(account, owner)]
+  applyStart dir planned nowSeconds
+
 runGenesisResume : String -> <IO, FileRead, FileWrite> Unit
-runGenesisResume dir = match reload dir
-  Err message => panic "store_persistence: genesis reload failed: \{message}"
-  Ok repo =>
-    match (completeGenesisEvents
-      (dataDirAt dir)
-      accountDid
-      genesisHandle
-      eventFixtureTime
-      repo)
-      Err message => panic "store_persistence: genesis emit failed: \{message}"
-      Ok () => genesisSurvey dir
+runGenesisResume dir = match genesisStart dir eventFixtureTime
+  Err message => panic "store_persistence: genesis emit failed: \{message}"
+  Ok () => genesisSurvey dir
 
 -- A LATER start than the one that created the repository, which is what makes
 -- the entry count a real claim: an entry's file name carries its timestamp,
@@ -1321,22 +1362,15 @@ genesisSecondStartTime = eventFixtureTime + 3600
    entries remain must be refused, and a route that dies on `Err` cannot tell
    a refusal apart from a crash. -}
 runGenesisGuard : String -> <IO, FileRead, FileWrite> Unit
-runGenesisGuard dir = match reload dir
-  Err message => panic "store_persistence: genesis reload failed: \{message}"
-  Ok repo =>
-    match (completeGenesisEvents
-      (dataDirAt dir)
-      accountDid
-      genesisHandle
-      genesisSecondStartTime
-      repo)
-      Err message => println "GENESIS-GUARD: ERR \{message}"
-      Ok () =>
-        let () = genesisSurvey dir
-        println "GENESIS-GUARD: OK"
+runGenesisGuard dir = match genesisStart dir genesisSecondStartTime
+  Err message => println "GENESIS-GUARD: ERR \{message}"
+  Ok () =>
+    let () = genesisSurvey dir
+    println "GENESIS-GUARD: OK"
 
-{- | The repository's creation: the commit persisted first, then the four
-   events emitted over it.
+{- | The repository's creation: the account directory, holding the commit and
+   an unplanned `genesis`, persisted first, then the four events emitted over
+   it.
 
    The events are emitted over the repository READ BACK from disk and not over
    the one just built, so that this route's survey and `genesis-resume`'s are
@@ -1346,13 +1380,320 @@ runGenesisGuard dir = match reload dir
 runGenesisInit : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runGenesisInit dir =
   let repo = fixtureRepo ()
-  match (persistSave
-    (dataDirAt dir)
-    (repoCommitCid (repoLatestCommit repo))
-    (blocksOf repo))
+  let path = genesisAccountPath dir
+  let created = do
+    () <- mkdirAllDurably path
+    () <- persistSave
+      (dataDirAt path)
+      (repoCommitCid (repoLatestCommit repo))
+      (blocksOf repo)
+    writeGenesisProgress (dataDirAt path) genesisUnplanned
+  match created
     Err message => panic "store_persistence: genesis save failed: \{message}"
     Ok () => runGenesisResume dir
 
+-- ── a start over every hosted account ───────────────────────────────────────
+
+{- | The deciding half of a start, in the order the crash matrix fixes
+   (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §1): plan
+   recovery against every head, then every account's genesis against the
+   log's next sequence as recovery will leave it. Nothing is written. What
+   it returns is recovery, that next sequence, and what every account's
+   quartet is owed. -}
+planStart : String ->
+  List (DataDir *, GenesisAccount) ->
+  <FileRead> Result String (EventLogRecovery, Int, List (GenesisRow *))
+planStart dir accounts = do
+  let log = dataDirAt dir
+  recovery <- eventLogPlanRecovery log (map (row => headOf (snd row)) accounts)
+  next <- eventLogNextAfterPlan log recovery
+  plan <- planAccountsGenesis log next accounts
+  Ok (recovery, next, plan)
+
+-- The performing half: recovery, then genesis.
+applyStart : String ->
+  (EventLogRecovery, Int, List (GenesisRow *)) ->
+  Int ->
+  <FileRead, FileWrite> Result String Unit
+applyStart dir (recovery, next, plan) nowSeconds = do
+  let log = dataDirAt dir
+  () <- eventLogApplyRecovery log recovery eventLogRetentionSeconds nowSeconds
+  completeAccountsGenesis log next plan nowSeconds
+
+-- ── many accounts over one log (crash matrix sequence 1, section 2) ────────
+
+{- | The accounts these routes host, by index. Their DIDs sort in index
+   order, which is the order a start resolves unplanned accounts in. -}
+crashDid : Int -> String
+crashDid n = "did:plc:crashmatrixaccount00000\{intToString n}"
+
+crashHandle : String -> String
+crashHandle did = "\{optionOr did (stripPrefix "did:plc:" did)}.fixture.test"
+
+-- One account's repository: a genesis commit under its own DID, so every
+-- account's head is distinct.
+crashRepo : String -> <Sign "commit"> Repo
+crashRepo did =
+  mustRepo
+    (repoInitFromKeyBytes did (mustHex secretHex) (mustTid "3lba2s5ykxs2a"))
+
+accountsRoot : String -> String
+accountsRoot dir = "\{dir}/accounts"
+
+accountPath : String -> String -> String
+accountPath dir did = "\{accountsRoot dir}/\{did}"
+
+{- | Add account `n` while no server runs: its directory, its repository, its
+   `handle`, and a `genesis` file holding `genesisUnplanned`, the state an
+   account is created in. -}
+runAccountAdd : String ->
+  String ->
+  <FileRead, FileWrite, IO, Sign "commit"> Unit
+runAccountAdd dir index = match toInt index
+  None => panic "store_persistence: account-add takes an index: \{index}"
+  Some n =>
+    let did = crashDid n
+    let path = accountPath dir did
+    let repo = crashRepo did
+    let added = do
+      () <- mkdirAllDurably path
+      () <- persistSave
+        (dataDirAt path)
+        (repoCommitCid (repoLatestCommit repo))
+        (blocksOf repo)
+      () <- writeHandle (dataDirAt path) (crashAccount n)
+      writeGenesisProgress (dataDirAt path) genesisUnplanned
+    match added
+      Err message => panic "store_persistence: account-add failed: \{message}"
+      Ok () => println "ACCOUNT-ADD: OK \{did}"
+
+-- One hosted account's directory and repository, loaded as a start loads it.
+loadAccount : String ->
+  Account ->
+  <FileRead> Result String (DataDir *, GenesisAccount)
+loadAccount dir hosted = do
+  let did = H.accountDid hosted
+  let account = dataDirAt (accountPath dir did)
+  (head, blocks) <- persistLoad account
+  repo <- repoFromBlocks did mustSecret head blocks
+  Ok (
+    account,
+    GenesisAccount { did = did, handle = H.accountHandle hosted, repo = repo },
+  )
+
+headOf : GenesisAccount -> String
+headOf account = cidToString (repoCommitCid (repoLatestCommit account.repo))
+
+{- | A start over every hosted account, in the order the crash matrix fixes
+   (§1): load every account, plan recovery against every head, plan every
+   account's genesis against the log's next sequence as recovery will leave
+   it, and only then write: recovery, then genesis.
+
+   A refusal is reported, not panicked on, and it is reported before any
+   write, so the gate can require the directory to be byte-identical after
+   one. -}
+runMultiStart : String -> <FileRead, FileWrite, IO> Unit
+runMultiStart dir =
+  let planned = do
+    hosted <- hostedAccounts (dataDirAt dir)
+    accounts <- traverse (account => loadAccount dir account) hosted
+    planStart dir accounts
+  match planned
+    Err message => println "MULTI-START: REFUSED \{message}"
+    Ok (plan@(recovery, _, _)) => match applyStart dir plan eventFixtureTime
+      Err message => println "MULTI-START: ERR \{message}"
+      Ok () =>
+        let () = println "RECOVERY \{recoveryOutcome recovery}"
+        let () = multiSurvey dir
+        println "MULTI-START: OK"
+
+-- The four kinds a genesis quartet emits, and the body field naming the
+-- account each one is about.
+frameKinds : List (String, String)
+frameKinds = [
+  ("#identity", "did"),
+  ("#account", "did"),
+  ("#commit", "repo"),
+  ("#sync", "did"),
+]
+
+-- An entry's kind and the DID it is about, read out of its frame bytes, or
+-- `? ?` for a frame that is none of the four (a stand-in payload).
+frameLabel : String -> String
+frameLabel frameHex = match decode frameHex
+  Err _ => "? ?"
+  Ok bytes => match filterMap (kind => labelAs bytes kind) frameKinds
+    label :: _ => label
+    [] => "? ?"
+
+labelAs : Bytes -> (String, String) -> Option String
+labelAs bytes (kind, field) =
+  match dagCborEncode (DcMap [("op", DcInt 1), ("t", DcString kind)])
+    Err _ => None
+    Ok header =>
+      if B.take (B.length header) bytes /= header then
+        None
+      else match dagCborDecode (B.drop (B.length header) bytes)
+        Ok (DcMap fields) => match lookup field fields
+          Some (DcString did) => Some "\{kind} \{did}"
+          _ => None
+        _ => None
+
+printEntry : EventLogEntry -> <IO> Unit
+printEntry entry =
+  println
+    "ENTRY \{intToString entry.seq} \{frameLabel entry.frameHex} \{anchorLabel entry.anchorCommitCid} \{entry.frameHex}"
+
+{- | The log and every hosted account's `genesis` file, one line each: what
+   the gate compares between a start that crashed and one that did not. -}
+multiSurvey : String -> <IO, FileRead> Unit
+multiSurvey dir = match eventLogRead (dataDirAt dir) 0
+  Err message => panic "store_persistence: log unreadable: \{message}"
+  Ok entries =>
+    let () = each printEntry entries
+    let () = match eventLogNextSequence (dataDirAt dir)
+      Err message => println "NEXT unreadable \{message}"
+      Ok next => println "NEXT \{intToString next}"
+    match hostedAccounts (dataDirAt dir)
+      Err message => println "GENESIS-FILE unreadable \{message}"
+      Ok hosted =>
+        each
+          (account =>
+            let did = H.accountDid account
+            match readFile "\{accountPath dir did}/genesis"
+              Err _ => println "GENESIS-FILE \{did} missing"
+              Ok text => println "GENESIS-FILE \{did} \{debug text}")
+          hosted
+
+{- | Stage the entry a commit by account `index` would stage, at the log's
+   next sequence: anchored to the head on disk (`head`: the commit
+   persisted), to the repository's MST root (`root`, a CID that is never a
+   head: the commit did not persist), or to nothing (`none`). -}
+runStage : String -> String -> String -> <FileRead, FileWrite, IO> Unit
+runStage dir anchorKind index =
+  let log = dataDirAt dir
+  let staged = do
+    next <- eventLogNextSequence log
+    anchor <- stageAnchor dir anchorKind index
+    eventLogStage log EventLogEntry {
+      seq = next,
+      timeSeconds = eventFixtureTime,
+      anchorCommitCid = anchor,
+      frameHex = frameFor anchor,
+    }
+  match staged
+    Err message => panic "store_persistence: stage failed: \{message}"
+    Ok () => println "STAGE: OK"
+
+stageAnchor : String ->
+  String ->
+  String ->
+  <FileRead> Result String (Option String)
+stageAnchor _ "none" _ = Ok None
+stageAnchor dir kind index = match toInt index
+  None => Err "stage takes an account index: \{index}"
+  Some n => do
+    (_, account) <- loadAccount dir (crashAccount n)
+    match kind
+      "head" => Ok (Some (headOf account))
+      "root" => Ok (Some (cidToString (repoRootCid account.repo)))
+      _ => Err "stage takes head, root or none: \{kind}"
+
+-- ── account directories (crash matrix sequence 2, section 3) ───────────────
+
+-- Account `n` of the crash-matrix routes, admitted.
+crashAccount : Int -> Account
+crashAccount n =
+  let did = crashDid n
+  resultOrPanic
+    "store_persistence: crash account not admitted"
+    (makeAccount did (crashHandle did))
+
+-- A credential at a count of 4, so creating an account costs no real
+-- derivation.
+layoutCredential : Unit -> <Kdf> CredentialRecord
+layoutCredential () =
+  resultOrPanic
+    "store_persistence: malformed credential fixture"
+    (makeCredential
+      fixtureCredentialSalt
+      4
+      (passwordFromText "correct horse battery staple"))
+
+{- | The writes `--init` makes for account `index` (`pds/serve.mdk`'s
+   `startInit`), in its order: `layout` first, then the account built under
+   `accounts/.staging/` and published by one rename. -}
+runLayoutInit : String ->
+  String ->
+  <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
+runLayoutInit dir index = match toInt index
+  None => panic "store_persistence: layout-init takes an index: \{index}"
+  Some n =>
+    let account = crashAccount n
+    let repo = crashRepo (crashDid n)
+    let created = do
+      () <- writeLayout (dataDirAt dir)
+      createAccount
+        (dataDirAt dir)
+        account
+        (repoCommitCid (repoLatestCommit repo))
+        (blocksOf repo)
+        (layoutCredential ())
+    match created
+      Err message => println "LAYOUT-INIT: ERR \{message}"
+      Ok () => println "LAYOUT-INIT: OK \{crashDid n}"
+
+layoutWord : Layout -> String
+layoutWord LayoutFresh = "fresh"
+layoutWord LayoutLegacy = "legacy"
+layoutWord LayoutAccounts = "accounts"
+
+{- | What a start reads before it decides anything: the layout, and the
+   accounts `data/accounts/` lists, or the refusal of either. -}
+runLayoutSurvey : String -> <IO, FileRead> Unit
+runLayoutSurvey dir =
+  let () = match readLayout (dataDirAt dir)
+    Err message => println "LAYOUT ERR \{message}"
+    Ok layout => println "LAYOUT \{layoutWord layout}"
+  let () = match hostedAccounts (dataDirAt dir)
+    Err message => println "HOSTED ERR \{message}"
+    Ok accounts => println "HOSTED \{debug (map H.accountDid accounts)}"
+  println "LAYOUT-SURVEY: OK"
+
+{- | One request's transition persisted for account `index`, the way
+   `shell.server`'s `persistAddressed` persists it: into that account's
+   directory (`accountDataDir`), with the commit's event in the top-level
+   log. Every half moves: a record, both fixture blobs, the preferences and
+   the session set. -}
+runLayoutWrite : String ->
+  String ->
+  <FileRead, FileWrite, IO, Sign "commit"> Unit
+runLayoutWrite dir index = match toInt index
+  None => panic "store_persistence: layout-write takes an index: \{index}"
+  Some n =>
+    let account = crashAccount n
+    let home = accountDataDir (dataDirAt dir) account
+    let did = crashDid n
+    let written = do
+      (head, blocks) <- persistLoad home
+      repo <- repoFromBlocks did mustSecret head blocks
+      let before = fixtureStore repo
+      let next =
+        write
+          "app.bsky.feed.post/3lba2s5ykxs2z"
+          "addressed"
+          "3lba2s5ykxs2z"
+          repo
+      let after =
+        storeWithSessionRows
+          fixtureSessions
+          (storeWithPreferences
+            fixturePrefs
+            (putBlobs blobFixtures (storeWithRepo next before)))
+      persistTransition (dataDirAt dir) home did eventFixtureTime before after
+    match written
+      Err message => panic "store_persistence: layout-write failed: \{message}"
+      Ok () => println "LAYOUT-WRITE: OK \{did}"
 {- | Every mode runs over a data directory that exists, created here when the
    gate names a fresh path: the shell's stores never create the data
    directory itself, and `pds/serve.mdk` refuses to start without one. It is
@@ -1364,11 +1705,15 @@ main = match args ()
     Err message =>
       panic "store_persistence: cannot create data directory \{dir}: \{message}"
     Ok () => runMode mode dir
+  [mode, dir, arg] => match mkdirAllDurably dir
+    Err message =>
+      panic "store_persistence: cannot create data directory \{dir}: \{message}"
+    Ok () => runModeWith mode dir arg
   _ => panic usage
 
 usage : String
 usage =
-  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard> <dir>"
+  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
 
 runMode : String -> String -> <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 runMode "save" dir = runSave dir
@@ -1403,4 +1748,19 @@ runMode "stray-entries" dir = runStrayEntries dir
 runMode "genesis-init" dir = runGenesisInit dir
 runMode "genesis-resume" dir = runGenesisResume dir
 runMode "genesis-guard" dir = runGenesisGuard dir
+runMode "multi-start" dir = runMultiStart dir
+runMode "layout-survey" dir = runLayoutSurvey dir
 runMode _ _ = panic usage
+
+-- The routes that take one argument after the data directory.
+runModeWith : String ->
+  String ->
+  String ->
+  <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
+runModeWith "account-add" dir index = runAccountAdd dir index
+runModeWith "layout-init" dir index = runLayoutInit dir index
+runModeWith "layout-write" dir index = runLayoutWrite dir index
+runModeWith "stage-head" dir index = runStage dir "head" index
+runModeWith "stage-root" dir index = runStage dir "root" index
+runModeWith "stage-none" dir index = runStage dir "none" index
+runModeWith _ _ _ = panic usage

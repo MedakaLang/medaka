@@ -154,7 +154,8 @@ the evidence rather than silently merging criteria.
     session lifetime) is closed as fixed: confirm a refresh chain now ends.
 25. **B11, private input modes.** Repeat item 4 specifically for
     `<data>/credential` and `secrets/password`; both widened files must refuse
-    startup, while `0600` inputs must start normally.
+    startup, while `0600` inputs must start normally. (Layout 2 paths:
+    `data/accounts/<did>/credential` and `secrets/accounts/<did>/password`.)
 
 ## Changes since the 2026-09-18 run
 
@@ -183,7 +184,8 @@ not begin returning an ungraded value.
     every request grew memory by about its access-log line.
 31. **Fixed data and secrets layout (#3650).** The server reads `secrets/`
     and serves `data/` under its working directory. Start it with a
-    `secrets/password` beside an existing `data/credential` (must refuse),
+    `secrets/password` beside an existing `data/credential` (must refuse; layout 2:
+    `secrets/accounts/<did>/password` beside `data/accounts/<did>/credential`),
     with no credential and no password (must refuse), and with symlinked or
     missing `secrets/` entries. #3645 (a symlink inside `data/` is followed)
     and #3647 (a dangling symlink probed by `fileExists` panics) are known.

@@ -178,7 +178,7 @@ and they are why the walkthrough exists.
 
 | # | Check | Expected observation |
 |---|---|---|
-| **C1** | The relay has the repo | `com.atproto.sync.listRepos` and `getRepoStatus` are served unconditionally, so the relay needs no configuration to *read* — what needs confirming is that it **subscribed and indexed**. The observable on this side is the `serve: stats` line's `subscriptions=` field going to 1 or more and staying there. Its shape is fixed by `statsLogLine` (`pds/lib/accesslog.mdk`). |
+| **C1** | The relay has the repo | `com.atproto.sync.listRepos` and `getRepoStatus` are served unconditionally, so the relay needs no configuration to *read* — what needs confirming is that it **subscribed and indexed**. The observable on this side is the server `serve: stats` line's `subscriptions=` field going to 1 or more and staying there. Its shape (`active= unframed= subscriptions= accounts=`) is fixed by `statsLogLine` (`pds/lib/accesslog.mdk`); one `serve: stats account did=… rev=… blocks=… blobs=…` line per hosted account follows it, built by `accountStatsLogLine`. |
 | **C2** | A fresh appview fetch of the profile succeeds | From a browser **not logged in as either account**, load the profile on `bsky.app` by handle. The posts from B2, B3 and B5 are there. This is the end-to-end proof: it means the relay read the firehose, validated the commit signatures, and the appview indexed the result. |
 | **C3** | Re-read the whole journal for the run | No `serve: persist failed` line, no `serve: relay announce failed` line, and no access-log line with a 5xx status anywhere in the run. |
 

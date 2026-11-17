@@ -1,0 +1,197 @@
+{- | How far one account's genesis quartet got, and what a start owes it.
+
+   Every hosted account emits four events on its creation (`#identity`,
+   `#account`, `#commit`, `#sync`), and every account's events go into ONE
+   shared log. So the log's next sequence number cannot say how far an
+   account's quartet got, as it did when the log held one account: another
+   account's quartet may have taken the numbers in between. Each account keeps
+   its own progress instead, in the `genesis` file of its directory, and this
+   module is every decision over that value. The file and the log are
+   `pds/shell/genesis.mdk`'s.
+
+   The rule (rows G1-G8 and M1-M7 of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`):
+
+   - Before step `k` is emitted, the account's file says `planned k S`, where
+     `S` is the sequence number the step is about to take. After step 4 it
+     says `complete`.
+   - At most one account holds an open plan, and a start resolves it before
+     any other account takes a step (`genesisResumeOrder`). Nothing else can
+     then append between the plan and its step, so the log's next sequence,
+     once recovery has run, is `S` (the step was not emitted) or `S + 1` (it
+     was). Anything else is damage, and the start refuses (`genesisOwed`).
+
+   "Past `S` means emitted" would be wrong: if another account took `S`, an
+   unemitted step would be read as emitted and lost.
+
+   Pure: nothing here reads a file. -}
+
+import string.{contains, split, stripSuffix, toInt}
+import lib.event_log_record.{eventLogFirstSeq, eventLogNextSeq}
+
+{- | One account's genesis progress: nothing emitted yet, step `k` planned at
+   sequence `S`, or all four emitted.
+
+   `GenesisPlanned` holds the step, then the sequence. The constructors are
+   private. A `planned` value is made only by `genesisPlanned`, which
+   range-checks it, so every value has an encoding `genesisDecode` reads
+   back. -}
+export data GenesisProgress =
+  | GenesisUnplanned
+  | GenesisPlanned Int Int
+  | GenesisComplete
+  deriving (Eq, Debug)
+
+-- | No step of the quartet has been planned.
+export
+genesisUnplanned : GenesisProgress
+genesisUnplanned = GenesisUnplanned
+
+-- | All four steps were emitted.
+export
+genesisComplete : GenesisProgress
+genesisComplete = GenesisComplete
+
+-- The steps of the quartet, in emission order.
+firstStep : Int
+firstStep = 1
+
+-- | The quartet's last step: the account's `#sync`, after which its file
+-- says `complete`.
+export
+lastStep : Int
+lastStep = 4
+
+{- | Step `k` (1 to 4) planned at sequence `s` (at least `eventLogFirstSeq`),
+   or an error naming the value out of range. -}
+export
+genesisPlanned : Int -> Int -> Result String GenesisProgress
+genesisPlanned k s =
+  if k < firstStep || k > lastStep then
+    Err "genesis: step \{intToString k} is not a step of the quartet (1 to 4)"
+  else if s < eventLogFirstSeq then
+    Err "genesis: sequence \{intToString s} precedes the log's first sequence"
+  else
+    Ok (GenesisPlanned k s)
+
+-- | Whether step `k` is planned and not yet known to be emitted.
+export
+genesisIsOpen : GenesisProgress -> Bool
+genesisIsOpen (GenesisPlanned _ _) = True
+genesisIsOpen _ = False
+
+{- | The `genesis` file's bytes: one line ending in one LF, `unplanned`,
+   `planned <k> <S>` or `complete`, with the integers in canonical decimal. -}
+export
+genesisEncode : GenesisProgress -> String
+genesisEncode GenesisUnplanned = "unplanned\n"
+genesisEncode (GenesisPlanned k s) =
+  "planned \{intToString k} \{intToString s}\n"
+genesisEncode GenesisComplete = "complete\n"
+
+{- | The progress a `genesis` file's bytes spell, or an error naming them.
+
+   Exactly one spelling per value: the integers must read back through
+   `intToString` unchanged, because `toInt` also accepts `012`, `+12` and
+   `-0`. Every valid encoding's only LF is its last byte, so a truncated file
+   is refused here rather than read as a shorter value. -}
+export
+genesisDecode : String -> Result String GenesisProgress
+genesisDecode text = match stripSuffix "\n" text
+  None => Err "genesis: not one newline-terminated line: \{debug text}"
+  Some body =>
+    if contains "\n" body || contains "\r" body then
+      Err "genesis: not one newline-terminated line: \{debug text}"
+    else match split " " body
+      ["unplanned"] => Ok GenesisUnplanned
+      ["complete"] => Ok GenesisComplete
+      ["planned", stepText, seqText] => match (
+        canonicalInt stepText,
+        canonicalInt seqText,
+      )
+        (Some k, Some s) => genesisPlanned k s
+        _ =>
+          Err
+            "genesis: step or sequence is not canonical decimal: \{debug text}"
+      _ => Err "genesis: not a genesis progress value: \{debug text}"
+
+canonicalInt : String -> Option Int
+canonicalInt text = do
+  n <- toInt text
+  if intToString n == text then Some n else None
+
+{- | What a start owes one account's quartet: the steps from `k` onward, only
+   the write of `complete` (step 4 was emitted, the file still says
+   `planned 4 S`), or nothing. -}
+public export data GenesisOwed =
+  | GenesisOwesFrom Int
+  | GenesisOwesClose
+  | GenesisOwesNothing
+  deriving (Eq, Debug)
+
+{- | What `progress` owes, given the log's next sequence number as it will be
+   once startup recovery has run (`eventLogNextAfterRecovery`).
+
+   An open plan `planned k S` owes step `k` when that number is `S` and the
+   step after it when it is `S + 1`. Any other number refuses: below `S` the
+   log lost events the plan saw, and past `S + 1` nothing on disk says
+   whether step `k` was emitted. -}
+export
+genesisOwed : GenesisProgress -> Int -> Result String GenesisOwed
+genesisOwed GenesisUnplanned _ = Ok (GenesisOwesFrom firstStep)
+genesisOwed GenesisComplete _ = Ok GenesisOwesNothing
+genesisOwed (GenesisPlanned k s) next =
+  if next == s then
+    Ok (GenesisOwesFrom k)
+  else if next == eventLogNextSeq s then
+    if k == lastStep then Ok GenesisOwesClose else Ok (GenesisOwesFrom (k + 1))
+  else
+    Err
+      "genesis: step \{intToString k} was planned at sequence \{intToString s}, but the event log's next sequence is \{intToString next}. Only \{intToString s} (not emitted) or \{intToString (eventLogNextSeq s)} (emitted) can follow a crash; anything else means the log or this file was replaced, so whether the step was emitted is unknown."
+
+{- | The accounts in the order a start resolves them: the one open plan first,
+   then every other account in the order given (ascending DID in the
+   caller). Two open plans are an error, because whichever ran first would
+   append at the other's planned sequence. -}
+export
+genesisResumeOrder : List (a, GenesisProgress) ->
+  Result String (List (a, GenesisProgress))
+genesisResumeOrder accounts =
+  let open = filter (row => genesisIsOpen (snd row)) accounts
+  if length open > 1 then
+    Err
+      "genesis: \{intToString (length open)} accounts hold an open genesis plan; at most one can"
+  else
+    Ok (open ++ filter (row => not (genesisIsOpen (snd row))) accounts)
+
+{- | What every hosted account's quartet is owed, in the order a start must
+   emit it, decided before anything is written.
+
+   `next` is the log's next sequence once recovery has run. Only the first
+   account can hold an open plan, so it is the only one `next` is compared
+   against: an unplanned or complete account owes the same whatever the log
+   holds. -}
+export
+genesisPlan : Int ->
+  List (a, GenesisProgress) ->
+  Result String (List (a, GenesisOwed))
+genesisPlan next accounts = do
+  ordered <- genesisResumeOrder accounts
+  traverse
+    (row => map (owed => (fst row, owed)) (genesisOwed (snd row) next))
+    ordered
+
+{- | The progress a layout-1 log stands for, given its next sequence number:
+   that log held one account, so its next sequence WAS the genesis step.
+   Steps 1 to 4 are planned at their own number; past 4 the quartet is
+   complete. A number below `eventLogFirstSeq` reads as the first, so that
+   the answer is always a value `genesisDecode` admits. -}
+export
+genesisFromLegacyLog : Int -> GenesisProgress
+genesisFromLegacyLog next =
+  if next > lastStep then
+    GenesisComplete
+  else if next < eventLogFirstSeq then
+    GenesisPlanned firstStep eventLogFirstSeq
+  else
+    GenesisPlanned next next

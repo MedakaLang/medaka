@@ -46,11 +46,13 @@ import string.{
   startsWith,
   stripPrefix,
   stripSuffix,
+  toInt,
   trim,
   unlines,
   words,
 }
 import test.{Expectation(..), expectFindings, expectNoFindings}
+import lib.resource_limits.{maxServerBlobBytes}
 import test_process.{scratchDir, underRoot}
 
 -- # The files
@@ -541,11 +543,42 @@ firehoseTimeoutsIn (Ok path) = firehoseTimeouts path
    Comment lines are skipped, since the unit's header names the flag in
    prose. -}
 bindFlags : String -> <FileRead> Result String (List String)
-bindFlags path = match readFile path
+bindFlags path = do
+  tokens <- unitTokens path
+  Ok (map (boundTo path) (bindValues tokens))
+
+-- Every word on the unit's uncommented lines.
+unitTokens : String -> <FileRead> Result String (List String)
+unitTokens path = match readFile path
   Err e => Err "could not read \{path}: \{e}"
   Ok content =>
-    let tokens = flatMap words (filter (l => not (isComment l)) (lines content))
-    Ok (map (boundTo path) (bindValues tokens))
+    Ok (flatMap words (filter (l => not (isComment l)) (lines content)))
+
+{- | One violation line per account flag on the unit's command line.
+
+   `pdsd` hosts the accounts `data/accounts/` lists: `--did` and `--handle`
+   without `--init` are refused, and `--init` is refused over a data
+   directory that already hosts an account, so a unit passing any of the
+   three does not start (after its first run, for `--init`). The first
+   account is created by hand, once. -}
+accountFlags : String -> <FileRead> Result String (List String)
+accountFlags path = do
+  tokens <- unitTokens path
+  Ok
+    (map
+      (token =>
+        "\{path}: ExecStart passes \{token}, which pdsd refuses: it hosts the accounts data/accounts/ lists")
+      (filter isAccountFlag tokens))
+
+isAccountFlag : String -> Bool
+isAccountFlag token =
+  any
+    (flag => token == flag || startsWith "\{flag}=" token)
+    ["--did", "--handle", "--init"]
+
+accountFlagsIn : Result String String -> <FileRead> Result String (List String)
+accountFlagsIn (Err e) = Err e
+accountFlagsIn (Ok path) = accountFlags path
 
 isComment : String -> Bool
 isComment line = startsWith "#" (trim line)
@@ -618,6 +651,11 @@ test "pds.service passes no --bind" =
   expectNoFindings
     "pds/pds.service passes a --bind flag pdsd refuses"
     (bindFlags (service ()))
+
+test "pds.service passes no --did, --handle or --init" =
+  expectNoFindings
+    "pds/pds.service passes an account flag pdsd refuses"
+    (accountFlags (service ()))
 
 test "pds-egress.service carries every required hardening directive" =
   expectNoFindings
@@ -952,6 +990,17 @@ test "mutation control: an explicit loopback --bind is caught too" =
         (service ())
         "pds.service.bind-loopback"
         (substituting "--port 8080" "--bind 127.0.0.1 --port 8080")))
+
+test "mutation control: a pds.service still passing --did and --handle is caught" =
+  expectFindings
+    "--did and --handle on pds.service"
+    (accountFlagsIn
+      (mutantOf
+        (service ())
+        "pds.service.account-flags"
+        (substituting
+          "--port 8080"
+          "--did did:web:pds.example.com --handle=alice.pds.example.com --port 8080")))
 
 test "mutation control: an alert unit that forgets its successful incident is caught" =
   expectFindings
@@ -1297,6 +1346,58 @@ test "mutation control: a healthping probe that ignores HTTP errors is caught" =
         (substitutingAll "curl -fsS" "curl -sS"))
       healthpingServiceDirectives)
 
+-- ## The server blob budget against the memory ceiling
+
+{- | A systemd byte size such as `512M` in bytes, or `None` for a spelling this
+   gate does not read (it reads only the `K`, `M` and `G` suffixes). -}
+systemdBytes : String -> Option Int
+systemdBytes value =
+  bytesBySuffix [("G", 1073741824), ("M", 1048576), ("K", 1024)] value
+
+bytesBySuffix : List (String, Int) -> String -> Option Int
+bytesBySuffix [] _ = None
+bytesBySuffix ((suffix, unit) :: rest) value = match stripSuffix suffix value
+  Some n => map (unit * _) (toInt n)
+  None => bytesBySuffix rest value
+
+{- | One violation line unless the unit text's `MemoryMax=` is at least twice
+   `maxServerBlobBytes`: the blob half of every `Store` is resident, so the
+   server blob budget may take at most half of the ceiling the kernel kills
+   the unit at. -}
+blobBudgetFindings : String -> String -> List String
+blobBudgetFindings path text =
+  match filter (startsWith "MemoryMax=") (lines text)
+    [line] => match option None systemdBytes (stripPrefix "MemoryMax=" line)
+      Some ceiling =>
+        if 2 * maxServerBlobBytes <= ceiling then
+          []
+        else
+          [
+            "\{path}: 2 * maxServerBlobBytes (\{2 * maxServerBlobBytes}) exceeds \{line}",
+          ]
+      None => ["\{path}: cannot read the byte size in `\{line}`"]
+    rows =>
+      ["\{path}: expected exactly one MemoryMax= line, found \{length rows}"]
+
+blobBudgetIn : String -> <FileRead> Result String (List String)
+blobBudgetIn path = map (blobBudgetFindings path) (readFile path)
+
+test "pds.service MemoryMax holds twice the server blob budget" =
+  expectNoFindings
+    "pds/pds.service MemoryMax is under twice maxServerBlobBytes"
+    (blobBudgetIn (service ()))
+
+-- The unit text is rewritten in the string, so no file in the tree is touched.
+test "mutation control: a MemoryMax under twice the blob budget is caught" =
+  expectFindings
+    "pds.service with MemoryMax=256M"
+    (map
+      (text =>
+        blobBudgetFindings
+          "pds.service"
+          (replaceAll "MemoryMax=512M" "MemoryMax=256M" text))
+      (readFile (service ())))
+
 -- # Non-vacuity
 
 {- | Every roster entry and forbidden pattern this module grades, counted.
@@ -1360,9 +1461,9 @@ declaredAssertions () =
     (readFile (underRoot "pds/test/deploy_config_lint_test.mdk"))
 
 assertionFloor : Int
-assertionFloor = 69
+assertionFloor = 73
 
-test "deploy_config_lint declares at least ASSERTION_FLOOR=69 `test` blocks" =
+test "deploy_config_lint declares at least ASSERTION_FLOOR=73 `test` blocks" =
   let want = ">= \{intToString assertionFloor} `test` blocks"
   match declaredAssertions ()
     Err e =>

@@ -25,13 +25,14 @@
    the bytes land, `fsync`ed, `rename`d onto the real path, then the
    containing directory `fsync`ed.
 
-   The store's root is the data directory (`shell.datadir`), which must
-   already exist: `pds/serve.mdk` refuses to start without it, and nothing
-   here creates it, since its own entry lives in a directory the server has
-   no authority over. `blocks/` (`shell.blockfile`) and `blobs/`
-   (`shell.blobfile`) create themselves there, and each creation barriers its
-   own dentry into the root as it is made, so no directory's durability waits
-   on a later call. -}
+   The store's root is one account's directory (`shell.layout`'s
+   `accountDataDir`: `accounts/<did>/` under the data directory), which must
+   already exist: `shell.layout`'s `createAccount` and `pds upgrade-layout`
+   make it, and nothing here creates it, since its own entry lives in a
+   directory this module has no authority over. `blocks/` (`shell.blockfile`)
+   and `blobs/` (`shell.blobfile`) create themselves there, and each creation
+   barriers its own dentry into the root as it is made, so no directory's
+   durability waits on a later call. -}
 
 import array
 import bytes.{Bytes}
@@ -57,7 +58,7 @@ persistSweepStagedBlocks : DataDir d ->
   <FileRead d, FileWrite d> Result String Unit
 persistSweepStagedBlocks datadir = blockFileSweepStaging datadir
 
--- | Where the account's password credential is kept in the data directory.
+-- | Where the account's password credential is kept in the account's directory.
 export
 credentialPath : DataDir d -> String @d
 credentialPath (DataDir root) = "\{root}credential"
@@ -92,7 +93,7 @@ persistCredential (datadir@(DataDir root)) record =
 headPath : DataDir d -> String @d
 headPath (DataDir root) = "\{root}head"
 
-{- | Whether the data directory already holds a persisted head pointer.
+{- | Whether the account's directory already holds a persisted head pointer.
 
    This is presence alone, deliberately: a head that is present but does not
    load or verify under some particular signing key is still a head, and a
@@ -172,7 +173,7 @@ persistLoadPreferences datadir =
       None => Err "persist: preferences file is not a JSON array"
       Some items => Ok (toList items)
 
--- | Where the open session set is kept in the data directory. Exported
+-- | Where the open session set is kept in the account's directory. Exported
 -- because `pds/serve.mdk` admits this file's mode before reading it back.
 export
 sessionsPath : DataDir d -> String @d

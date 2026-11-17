@@ -1,0 +1,482 @@
+{- | The one-time, operator-run move of a layout-1 data directory into layout 2.
+
+   Layout 1 keeps the one account's repository, credential, preferences and
+   sessions at the top of `data/` and its signing key at `secrets/key.hex`.
+   Layout 2 keeps them in `data/accounts/<did>/` and
+   `secrets/accounts/<did>/key.hex` (`shell.layout`). `planLayoutUpgrade` says
+   which steps a directory still needs, from what `observeLayoutUpgrade` read,
+   and `applyLayoutUpgrade` performs them. `runLayoutUpgrade` is the verb:
+   observe and refuse with nothing written, take the data lock, observe and
+   plan again, apply.
+
+   The order of the steps is the crash story, and it is fixed:
+
+   1. the signing key moves first, so a layout-1 server started on a
+      half-upgraded directory refuses at the key before it writes anything;
+   2. `head` moves second, so one that still finds its key refuses at the
+      repository;
+   3. the other five entries, then the `.tmp` residue of an interrupted
+      replace, the account's `handle` and `genesis`;
+   4. `layout` is written LAST. Until it exists `serve` refuses the directory
+      (`readLayout` reads it as legacy), whatever else has moved.
+
+   Every step is skipped when the directory already shows it done, so a run
+   after a crash plans only what is left and reaches the tree an
+   uninterrupted run reaches. A move is one `rename`, so a step is either
+   done or not; the key is moved and never copied, so no readable second copy
+   of it exists at any point, and `rename` keeps its mode.
+
+   The run refuses, with nothing written and before the lock is taken, every
+   directory it cannot upgrade without a decision of the operator's: a staged
+   event-log entry (start the layout-1 server once and stop it, so recovery
+   settles it), a lost event-log pointer, a password file still beside the
+   credential, a `--did` that is not the one an earlier interrupted run used,
+   an entry present both at the top and in the account's directory, and a
+   repository that does not load under the DID and the key (a mistyped
+   `--did` would otherwise produce a layout-2 directory `serve` cannot load).
+
+   The paths under `secrets/` are parameters rather than literals so a test
+   can run the whole upgrade over a scratch directory; the server passes the
+   literals, and the rows of its verb name exactly those. -}
+
+import lib.cid.{cidFromString}
+import lib.genesis_progress.{GenesisProgress, genesisFromLegacyLog}
+import lib.hosting.{Account, accountDid}
+import lib.repo.{repoFromBlocks}
+import lib.sign.{SecretKey}
+import shell.blockfile.{blockFileRead}
+import shell.datadir.{DataDir(..), ensureDirIn}
+import shell.dirlock.{acquireDataLock, requireDataLock}
+import shell.eventlog.{
+  eventLogHasEntryFrom, eventLogNextSequence, eventLogStaged
+}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  accountKeyIn,
+  accountSecretsIn,
+  layoutNames,
+  readAccountKey,
+  readLayout,
+  readSigningKeyAt,
+  stagingName,
+  writeGenesisProgress,
+  writeHandle,
+  writeLayout,
+}
+import string.{join}
+
+-- | One thing the upgrade does, in the order it does them.
+public export data UpgradeStep =
+  | MoveKey
+  | MakeDirs
+  | MoveEntry String
+  | RemoveResidue String
+  | WriteHandle
+  | WriteGenesis GenesisProgress
+  | WriteLayout
+  deriving (Eq, Debug)
+
+-- | What the upgrade has left to do: nothing, because the directory already
+-- says layout 2, or these steps.
+-- Not an `Option`: finding the work already done is an answer of its own, and
+-- the two cases are named for the verb's report.
+-- lint-disable-next-line rule-clone-type
+public export data UpgradePlan =
+  | UpgradeDone
+  | UpgradeSteps (List UpgradeStep)
+  deriving (Eq, Debug)
+
+{- | What the data directory and `secrets/` hold, as far as the plan reads
+   them: the layout, the names at each level, where the signing key is, what
+   the event log says, and whether the repository loads.
+
+   A directory that is not layout 1 or a partial upgrade is read as nothing
+   but its layout (`observeLayoutUpgrade`), since the plan then answers from
+   the layout alone. `repository` is `Ok ()` whenever the key or `head` is not
+   in exactly one place, because the plan refuses those first. -}
+public export data Observation = Observation {
+  layout : Layout,
+  topNames : List String,
+  hostedNames : List String,
+  homeNames : List String,
+  secretsNames : List String,
+  keyHolders : List String,
+  legacyKey : Bool,
+  accountKey : Bool,
+  staged : Bool,
+  lostPointer : Bool,
+  nextSeq : Int,
+  repository : Result String Unit,
+}
+
+-- The six entries an account is, in the order they move: `head` before the
+-- rest, for the reason in the header.
+entryNames : List String
+entryNames =
+  ["head", "blocks", "blobs", "preferences", "sessions", "credential"]
+
+-- The staging files `persist` leaves at the top when a replace is cut short.
+residueNames : List String
+residueNames = [
+  "head.tmp",
+  "credential.tmp",
+  "preferences.tmp",
+  "sessions.tmp",
+]
+
+-- The entries of `names` that are in `wanted`, in `wanted`'s order.
+presentIn : List String -> List String -> List String
+presentIn wanted names = filter (name => elem name names) wanted
+
+-- The steps a directory still needs, once nothing refuses it.
+remainingSteps : Account -> Observation -> List UpgradeStep
+remainingSteps account o =
+  (if o.legacyKey then [MoveKey] else [])
+    ++ (if elem (accountDid account) o.hostedNames then [] else [MakeDirs])
+    ++ map MoveEntry (presentIn entryNames o.topNames)
+    ++ map RemoveResidue (presentIn residueNames o.topNames)
+    ++ [WriteHandle, WriteGenesis (genesisFromLegacyLog o.nextSeq), WriteLayout]
+
+-- Whether `name` holds in exactly one of the two places an entry can be.
+inExactlyOne : Observation -> String -> Bool
+inExactlyOne o name = elem name o.topNames /= elem name o.homeNames
+
+{- | What `o` needs, or why it cannot be upgraded.
+
+   Pure. The refusals are checked in a fixed order, and the first one wins, so
+   a directory with two problems is told about the same one on every run. -}
+export
+planLayoutUpgrade : Account -> Observation -> Result String UpgradePlan
+planLayoutUpgrade account o = match o.layout
+  LayoutAccounts => Ok UpgradeDone
+  LayoutFresh =>
+    Err
+      "nothing to upgrade: the data directory holds no layout-1 data. To create the first account, start the server with --init --did <did> --handle <handle>"
+  LayoutLegacy => do
+    () <- refuseForeignAccount account o
+    () <- refuseDoubledEntries o
+    () <- refuseMissingEntries o
+    () <- refusePassword o
+    () <- refuseKeyPlacement o
+    () <- refuseStaged o
+    () <- refuseLostPointer o
+    () <- mapErr
+      (message =>
+        "the repository does not load under \{accountDid account} and its signing key: \{message}")
+      o.repository
+    Ok (UpgradeSteps (remainingSteps account o))
+
+-- A directory under `accounts/` or `secrets/accounts/` named for another DID
+-- is an earlier run's, and a second account cannot be upgraded beside it.
+refuseForeignAccount : Account -> Observation -> Result String Unit
+refuseForeignAccount account o =
+  let did = accountDid account
+  match filter (/= did) (o.hostedNames ++ o.keyHolders)
+    [] => Ok ()
+    others =>
+      Err
+        "accounts/ and secrets/accounts/ already hold \{join ", " others}, not \{did}: an earlier upgrade-layout run named another DID. Give that run's --did, or move its directories aside"
+
+refuseDoubledEntries : Observation -> Result String Unit
+refuseDoubledEntries o =
+  match (filter
+    (name => elem name o.topNames && elem name o.homeNames)
+    entryNames)
+    [] => Ok ()
+    both =>
+      Err
+        "\{join ", " both} exist both at the top of the data directory and in the account's directory: a layout-1 server wrote to a half-upgraded directory, or something copied the account. Settle which copy is current and move the other aside"
+
+-- `head` and `credential` are the two entries an upgrade cannot do without:
+-- a directory with no credential was never bootstrapped, and holds nothing
+-- an upgrade needs to keep.
+refuseMissingEntries : Observation -> Result String Unit
+refuseMissingEntries o =
+  match filter (name => not (inExactlyOne o name)) ["head", "credential"]
+    [] => Ok ()
+    missing =>
+      Err
+        "no \{join ", " missing} at the top of the data directory or in the account's directory. Run the layout-1 server over it first, so the account has a repository and a credential, and delete secrets/password"
+
+refusePassword : Observation -> Result String Unit
+refusePassword o =
+  if elem "password" o.secretsNames then
+    Err
+      "secrets/password is still present beside the credential: delete it before upgrading (it is never read again, and a plaintext copy of the password should not outlive the credential derived from it)"
+  else
+    Ok ()
+
+refuseKeyPlacement : Observation -> Result String Unit
+refuseKeyPlacement o = match (o.legacyKey, o.accountKey)
+  (True, True) =>
+    Err
+      "the signing key is at secrets/key.hex and in the account's secrets directory both: a copy was left behind. Remove the one that is not the account's key"
+  (False, False) =>
+    Err
+      "no signing key at secrets/key.hex or in the account's secrets directory"
+  _ => Ok ()
+
+refuseStaged : Observation -> Result String Unit
+refuseStaged o =
+  if o.staged then
+    Err
+      "events/.staged holds an entry that recovery has not settled. Start the layout-1 server once and stop it, then upgrade"
+  else
+    Ok ()
+
+refuseLostPointer : Observation -> Result String Unit
+refuseLostPointer o =
+  if o.lostPointer then
+    Err
+      "the event log holds an entry numbered \{intToString o.nextSeq} or later that events/.last does not count: the pointer was lost or rolled back. Restore it before upgrading"
+  else
+    Ok ()
+
+-- # Observing
+
+-- What a directory that is not layout 1 is read as.
+bareObservation : Layout -> Observation
+bareObservation layout = Observation {
+  layout = layout,
+  topNames = [],
+  hostedNames = [],
+  homeNames = [],
+  secretsNames = [],
+  keyHolders = [],
+  legacyKey = False,
+  accountKey = False,
+  staged = False,
+  lostPointer = False,
+  nextSeq = 0,
+  repository = Ok (),
+}
+
+-- The names `path` holds, or none when it is not there.
+namesIn : (path : String) -> <FileRead path> Result String (List String)
+namesIn path =
+  if fileExists path then
+    mapErr (message => "unreadable \{path}: \{message}") (listDir path)
+  else
+    Ok []
+
+-- The repository loaded and verified under `key`, what `serve` does with it
+-- after the upgrade. `head` and `blocks` are read from wherever each is, since
+-- an interrupted run can have moved the one and not yet the other.
+checkRepository : DataDir d ->
+  DataDir d ->
+  String ->
+  SecretKey ->
+  <FileRead d> Result String Unit
+checkRepository (DataDir headRoot) blocksDir did key = do
+  text <- mapErr
+    (message => "unreadable head file: \{message}")
+    (readFile "\{headRoot}head")
+  head <- mapErr
+    (message => "head file is not a CID: \{message}")
+    (cidFromString text)
+  blocks <- blockFileRead blocksDir
+  _ <- repoFromBlocks did key head blocks
+  Ok ()
+
+{- | Read what the plan needs: the layout, the names, the key, the event log
+   and the repository. Writes nothing. A directory already at layout 2 is read
+   as its layout alone. -}
+export
+observeLayoutUpgrade : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result String Observation
+observeLayoutUpgrade dir secrets oldKey keys account = do
+  layout <- readLayout dir
+  match layout
+    LayoutLegacy => observeLegacy dir secrets oldKey keys account
+    _ => Ok (bareObservation layout)
+
+observeLegacy : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result String Observation
+observeLegacy (dir@(DataDir root)) secrets oldKey (keys@(DataDir keysRoot)) account =
+  do
+    let home = accountDataDir dir account
+    topNames <- layoutNames dir
+    hosted <- namesIn "\{root}accounts"
+    homeNames <- match home
+      DataDir homeRoot => namesIn homeRoot
+    secretsNames <- namesIn secrets
+    keyHolders <- namesIn keysRoot
+    next <- eventLogNextSequence dir
+    staged <- eventLogStaged dir
+    lost <- eventLogHasEntryFrom dir next
+    let legacyKey = fileExists oldKey
+    let accountKey = fileExists (accountKeyIn keys account)
+    let repository =
+      observeRepository
+        dir
+        home
+        oldKey
+        keys
+        account
+        topNames
+        homeNames
+        legacyKey
+        accountKey
+    Ok Observation {
+      layout = LayoutLegacy,
+      topNames = topNames,
+      hostedNames = filter (/= stagingName) hosted,
+      homeNames = homeNames,
+      secretsNames = secretsNames,
+      keyHolders = keyHolders,
+      legacyKey = legacyKey,
+      accountKey = accountKey,
+      staged = isSome staged,
+      lostPointer = lost,
+      nextSeq = next,
+      repository = repository,
+    }
+
+-- The repository check, when `head` and the key each have one place to be.
+observeRepository : DataDir d ->
+  DataDir d ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  List String ->
+  List String ->
+  Bool ->
+  Bool ->
+  <FileRead d, FileRead oldKey, FileRead a> Result String Unit
+observeRepository dir home oldKey keys account topNames homeNames legacyKey accountKey =
+  let headAtTop = elem "head" topNames
+  let headInHome = elem "head" homeNames
+  if headAtTop == headInHome || legacyKey == accountKey then
+    Ok ()
+  else do
+    let headDir = if headAtTop then dir else home
+    let blocksDir = if elem "blocks" topNames then dir else home
+    secret <- if legacyKey then
+      readSigningKeyAt oldKey
+    else
+      readAccountKey keys account
+    checkRepository headDir blocksDir (accountDid account) secret
+
+-- # Applying
+
+{- | Perform `steps`, in order, stopping at the first that fails.
+
+   `steps` is a prefix of a plan in a test that interrupts the upgrade, and a
+   whole plan otherwise. No step reads the directory to decide whether to run:
+   what is left was decided by the plan. -}
+export
+applyLayoutUpgrade : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  List UpgradeStep ->
+  <FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result String Unit
+applyLayoutUpgrade dir secrets oldKey keys account steps =
+  forEach (applyStep dir secrets oldKey keys account) steps
+
+applyStep : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  UpgradeStep ->
+  <FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result String Unit
+applyStep _ secrets oldKey keys account MoveKey =
+  moveKey secrets oldKey keys account
+applyStep (dir@(DataDir root)) _ _ _ account MakeDirs = do
+  () <- ensureDirIn root "\{root}accounts"
+  match accountDataDir dir account
+    DataDir homeRoot => ensureDirIn "\{root}accounts" homeRoot
+applyStep (dir@(DataDir root)) _ _ _ account (MoveEntry name) =
+  match accountDataDir dir account
+    DataDir homeRoot => do
+      () <- rename "\{root}\{name}" "\{homeRoot}\{name}"
+      () <- fsync homeRoot
+      fsync root
+applyStep (DataDir root) _ _ _ _ (RemoveResidue name) = do
+  () <- removeFile "\{root}\{name}"
+  fsync root
+applyStep dir _ _ _ account WriteHandle =
+  writeHandle (accountDataDir dir account) account
+applyStep dir _ _ _ account (WriteGenesis progress) =
+  writeGenesisProgress (accountDataDir dir account) progress
+applyStep dir _ _ _ _ WriteLayout = writeLayout dir
+
+-- The key moves by one `rename`, and both directories are flushed: the new
+-- name, and the removal of the old one. Without the second, a power cut could
+-- bring the old name back beside the new one, and the next run would refuse
+-- the directory as holding two copies.
+moveKey : (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <FileRead secrets, FileWrite secrets, FileWrite oldKey, FileRead a, FileWrite a> Result String Unit
+moveKey secrets oldKey (keys@(DataDir keysRoot)) account = do
+  () <- ensureDirIn secrets keysRoot
+  match accountSecretsIn keys account
+    DataDir home => do
+      () <- ensureDirIn keysRoot home
+      () <- rename oldKey (accountKeyIn keys account)
+      () <- fsync home
+      fsync secrets
+
+-- # The verb
+
+-- | What an upgrade did: found layout 2 already, or applied this many steps
+-- under a data lock whose acquisition the string describes.
+public export data UpgradeResult =
+  | AlreadyUpgraded
+  | Upgraded Int String
+  deriving (Eq, Debug)
+
+{- | Upgrade `dir`, the operator's way: refuse before taking the lock if the
+   directory cannot be upgraded (so a refused run leaves it byte-identical),
+   take the data lock, plan again under it, and apply, with a beat in front of
+   every step so a lock lost to another process stops the run.
+
+   `force` is `--force-lock`. A directory already at layout 2 is answered
+   before the lock, since there is nothing to protect. -}
+export
+runLayoutUpgrade : Bool ->
+  DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <Clock, FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result String UpgradeResult
+runLayoutUpgrade force dir secrets oldKey keys account = do
+  before <- planNow dir secrets oldKey keys account
+  match before
+    UpgradeDone => Ok AlreadyUpgraded
+    UpgradeSteps _ => do
+      (lock, outcome) <- acquireDataLock force dir
+      under <- planNow dir secrets oldKey keys account
+      match under
+        UpgradeDone => Ok AlreadyUpgraded
+        UpgradeSteps steps => do
+          () <- forEach
+            (step => do
+              () <- requireDataLock lock
+              applyStep dir secrets oldKey keys account step)
+            steps
+          Ok (Upgraded (length steps) outcome)
+
+planNow : DataDir d ->
+  (secrets : String) ->
+  (oldKey : String) ->
+  DataDir a ->
+  Account ->
+  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result String UpgradePlan
+planNow dir secrets oldKey keys account = do
+  observed <- observeLayoutUpgrade dir secrets oldKey keys account
+  planLayoutUpgrade account observed
