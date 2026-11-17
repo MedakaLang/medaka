@@ -1,7 +1,7 @@
 {- | The WHATWG corpus (`urltestdata.json`) and RFC 3986 Appendix B against
    `lib.url.parse`.
 
-   Three claims:
+   Four claims:
 
    - Appendix B: for every case with no base or whose input has a scheme, and
      every expected `href` that `parse` accepts, the split into scheme,
@@ -14,13 +14,15 @@
      refuses), B (both accept and agree on scheme, host, port and the
      normalized URL), S (WHATWG parses, ours refuses), L (WHATWG fails, ours
      accepts) or D (both accept and differ, or ours accepts an input whose own
-     `href` it refuses). Ours refuses the schemes `ftp`
-     and `file` (U1) and an empty userinfo or password (U2). Ours is `parse input`, or for a
+     `href` it refuses). Ours refuses the schemes `ftp` and `file` (U1) and an
+     empty userinfo or password (U2). Ours is `parse input`, or for a
      base-relative case (a base, and an input with no scheme) `join` of the
      parse of the base. S and L are claimed by the numbered predicates below,
      which read the input text and the base and never call the parser. An S or
      L case no predicate claims is a failure, so is any L case of a network
-     scheme, and so is any D case. -}
+     scheme, and so is any D case.
+   - Query pairs (design § 4.3): of the cases that carry `searchParams`, those
+     ours accepts serialize their pairs with `encodePairs` as the key does. -}
 
 import lib.url.{
   Component(..),
@@ -46,10 +48,10 @@ import list as L
 import list.{head, last, zip}
 import regex.{Group, Regex, fullMatch, mustCompile}
 import string.{
-  contains, drop, isAlpha, isDigit, fromChars, indexOf, join, lastIndexOf,
-  split, startsWith, take, toChars, toLower
+  contains, drop, fromChars, fromDigit, indexOf, isAlpha, isDigit, join,
+  lastIndexOf, split, startsWith, take, toChars, toLower
 }
-import test.{Expectation(..), expectAll, expectEqual}
+import test.{Expectation(..), expectAll, expectEqual, expectOkThen}
 import testkit.corpus.{
   Case(..), Expected(..), loadCases, loadResolutionExamples
 }
@@ -78,7 +80,7 @@ dropLeadingBlanks : String -> List Char
 dropLeadingBlanks input = L.dropWhile (c => charCode c <= 32) (chars input)
 
 chars : String -> List Char
-chars s = foldRight (::) [] (toChars s)
+chars s = toList (toChars s)
 
 isSchemeText : String -> Bool
 isSchemeText name = match chars name
@@ -181,7 +183,7 @@ badEscape ('%' :: _) = True
 badEscape (_ :: rest) = badEscape rest
 
 isHexChar : Char -> Bool
-isHexChar c = isDigit c || elem c (chars "abcdefABCDEF")
+isHexChar c = isSome (fromDigit c)
 
 -- N1: a network scheme with no authority, or an empty host.
 n1 : String -> Bool
@@ -204,7 +206,7 @@ octet p =
     && length cs <= 3
     && all isDigit cs
     && (length cs == 1 || head cs /= Some '0')
-    && option 0 identity (stringToInt p) <= 255
+    && optionOr 0 (stringToInt p) <= 255
 
 -- N2: a network host that is neither an address nor a DNS name of
 -- letters, digits, hyphen and underscore in non-empty labels of at most 63 bytes
@@ -239,7 +241,7 @@ n3 input =
       None => False)
 
 lastOf : List String -> String
-lastOf xs = option "" identity (last xs)
+lastOf xs = optionOr "" (last xs)
 
 numericLabel : String -> Bool
 numericLabel l =
@@ -255,7 +257,7 @@ n4 input = match hostPartOf input
       && all isDigit (chars digits)
       && stripZeros digits /= ""
       && (stringByteLength (stripZeros digits) > 5
-        || option 0 identity (stringToInt (stripZeros digits)) > 65535)
+        || optionOr 0 (stringToInt (stripZeros digits)) > 65535)
   _ => False
 
 stripZeros : String -> String
@@ -296,7 +298,7 @@ isRelative c = not (inScope c)
 
 -- The scheme of the base, which a reference takes.
 baseSchemeOf : Case -> String
-baseSchemeOf c = option "" (b => option "" identity (schemeOf b)) c.base
+baseSchemeOf c = option "" (b => optionOr "" (schemeOf b)) c.base
 
 {- | The text the predicates read: the input of a URL, and for a reference the
    input after the base's scheme, since the scheme is all of the base that
@@ -440,9 +442,6 @@ classify c = match (c.expected, ours c)
 
 -- # Counting
 
-countBy : (Class -> Bool) -> List Class -> Int
-countBy p cs = count p cs
-
 isS : String -> Class -> Bool
 isS name (ClassS n) = n == name
 isS _ _ = False
@@ -470,18 +469,18 @@ report cases cs =
     ([
         "cases: \{intToString (length cs)}",
         "base-relative: \{intToString (count isRelative cases)}",
-        "A: \{intToString (countBy (== ClassA) cs)}",
-        "B: \{intToString (countBy (== ClassB) cs)}",
+        "A: \{intToString (count (== ClassA) cs)}",
+        "B: \{intToString (count (== ClassB) cs)}",
       ]
       ++ map
-        (p => "S \{fst p}: \{intToString (countBy (isS (fst p)) cs)}")
+        (p => "S \{fst p}: \{intToString (count (isS (fst p)) cs)}")
         sPredicates
       ++ map
-        (p => "L \{fst p}: \{intToString (countBy (isL (fst p)) cs)}")
+        (p => "L \{fst p}: \{intToString (count (isL (fst p)) cs)}")
         lPredicates
-      ++ ["D: \{intToString (countBy isD cs)}"]
-      ++ map (n => "D \{n}: \{intToString (countBy (isDBy n) cs)}") dCauses
-      ++ ["unclaimed: \{intToString (countBy isUnclaimed cs)}"])
+      ++ ["D: \{intToString (count isD cs)}"]
+      ++ map (n => "D \{n}: \{intToString (count (isDBy n) cs)}") dCauses
+      ++ ["unclaimed: \{intToString (count isUnclaimed cs)}"])
 
 isUnclaimed : Class -> Bool
 isUnclaimed (Unclaimed _) = True
@@ -497,9 +496,7 @@ classified cases = zip cases (map classify cases)
 
 withCases : (List Case -> Expectation) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-withCases check = match loadCases ()
-  Err e => Fail "could not load the corpus: \{e}" "the cases" "an Err"
-  Ok cases => check cases
+withCases k = expectOkThen k (loadCases ())
 
 test "the corpus has 904 cases, 734 read by parse and 170 base-relative" = withCases
   (cases => expectAll [
@@ -567,28 +564,40 @@ appendixB =
 groupText : Option Group -> Option String
 groupText g = map (x => (x : Group).text) g
 
--- The five components of `s` by Appendix B: scheme, authority, path, query, fragment.
-splitB : String ->
-  Option (Option String, Option String, String, Option String, Option String)
+-- The five components of a string by Appendix B.
+data Split = Split {
+  splitScheme : Option String,
+  splitAuthority : Option String,
+  splitPath : String,
+  splitQuery : Option String,
+  splitFragment : Option String,
+}
+
+splitB : String -> Option Split
 splitB s = do
   m <- fullMatch appendixB s
   match map groupText m.groups
-    [_, sch, _, auth, p, _, q, _, f] =>
-      Some (sch, auth, option "" identity p, q, f)
+    [_, sch, _, auth, p, _, q, _, f] => Some Split {
+      splitScheme = sch,
+      splitAuthority = auth,
+      splitPath = optionOr "" p,
+      splitQuery = q,
+      splitFragment = f,
+    }
     _ => None
 
 -- The findings for one string `parse` accepts; empty when the split agrees.
 splitFindings : String -> Url -> List String
 splitFindings s u = match splitB s
   None => ["\{s}: the Appendix B expression did not match"]
-  Some (sch, auth, p, q, f) => flatMap identity [
-    verdict s "scheme" (map toLower sch == Some (scheme u)),
-    verdict s "path" (p == path u),
-    verdict s "query" (q == query u),
-    verdict s "fragment" (f == fragment u),
-    verdict s "userinfo" (authorityUserinfo auth == userinfo u),
-    verdict s "host" (hostAgrees auth u),
-    verdict s "port" (authorityPort auth == port u),
+  Some sp => flat [
+    verdict s "scheme" (map toLower sp.splitScheme == Some (scheme u)),
+    verdict s "path" (sp.splitPath == path u),
+    verdict s "query" (sp.splitQuery == query u),
+    verdict s "fragment" (sp.splitFragment == fragment u),
+    verdict s "userinfo" (authorityUserinfo sp.splitAuthority == userinfo u),
+    verdict s "host" (hostAgrees sp.splitAuthority u),
+    verdict s "port" (authorityPort sp.splitAuthority == port u),
   ]
 
 verdict : String -> String -> Bool -> List String
@@ -661,7 +670,7 @@ splitCandidates cases =
 caseStrings : Case -> List String
 caseStrings c = c.input :: option [] (e => [e.href]) c.expected
 
-test "Appendix B compares a known number of strings" =
+test "Appendix B: 569 strings reach the comparison, so the split test is not vacuous" =
   withCases (cases => expectEqual 569 (length (splitCandidates cases)))
 
 test "Appendix B: every input and href that parse accepts splits as the RFC's expression does" =
@@ -674,19 +683,28 @@ test "Appendix B: every input and href that parse accepts splits as the RFC's ex
 strictException : String
 strictException = "http:g"
 
--- Each example's reference, with the target the RFC states and what `join`
--- gives, printed; a refusal is its component and offset.
-resolution : Url -> (String, String) -> (String, String, String)
+-- An example's reference, the target the RFC states and what `join` gives,
+-- printed; a refusal is its component and offset.
+data Resolved = Resolved {
+  reference : String,
+  target : String,
+  got : String,
+} deriving (Eq, Debug)
+
+resolution : Url -> (String, String) -> Resolved
 resolution b (ref, target) = match U.join b ref
-  Ok u => (ref, target, toString u)
-  Err (UrlError c o _) =>
-    (ref, target, "refused: \{debug c} at \{intToString o}")
+  Ok u => Resolved { reference = ref, target = target, got = toString u }
+  Err (UrlError c o _) => Resolved {
+    reference = ref,
+    target = target,
+    got = "refused: \{debug c} at \{intToString o}",
+  }
 
-mismatch : (String, String, String) -> Bool
-mismatch (_, target, got) = target /= got
+mismatch : Resolved -> Bool
+mismatch r = r.target /= r.got
 
-isException : (String, String, String) -> Bool
-isException (ref, _, _) = ref == strictException
+isException : Resolved -> Bool
+isException r = r.reference == strictException
 
 test "RFC 3986 § 5.4: 42 examples; 41 resolve to their targets and http:g is refused by N1" =
   match loadResolutionExamples ()
@@ -701,7 +719,13 @@ test "RFC 3986 § 5.4: 42 examples; 41 resolve to their targets and http:g is re
           expectEqual 41 (length regular),
           expectEqual [] (filter mismatch regular),
           expectEqual
-            [(strictException, strictException, "refused: HostPart at 5")]
+            [
+              Resolved {
+                reference = strictException,
+                target = strictException,
+                got = "refused: HostPart at 5",
+              },
+            ]
             excepted,
         ]
 

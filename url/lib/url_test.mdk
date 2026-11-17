@@ -76,60 +76,72 @@ test "absent and empty parts are told apart" = expectEach [
     "no authority has no host",
     expectEqual
       (Some None)
-      (map (u => map hostText (host u)) (okOf (parse "mailto:a@b.c"))),
+      (map (u => map hostText (host u)) (fromResult (parse "mailto:a@b.c"))),
   ),
   (
     "userinfo",
-    expectEqual (Some (Some "u")) (map userinfo (okOf (parse "http://u@h/"))),
+    expectEqual
+      (Some (Some "u"))
+      (map userinfo (fromResult (parse "http://u@h/"))),
   ),
-  ("no query", expectEqual (Some None) (map query (okOf (parse "http://h/")))),
+  (
+    "no query",
+    expectEqual (Some None) (map query (fromResult (parse "http://h/"))),
+  ),
   (
     "empty query",
-    expectEqual (Some (Some "")) (map query (okOf (parse "http://h/?"))),
+    expectEqual (Some (Some "")) (map query (fromResult (parse "http://h/?"))),
   ),
   (
     "empty fragment",
-    expectEqual (Some (Some "")) (map fragment (okOf (parse "http://h/#"))),
+    expectEqual
+      (Some (Some ""))
+      (map fragment (fromResult (parse "http://h/#"))),
   ),
   (
     "empty port is no port",
-    expectEqual (Some None) (map port (okOf (parse "http://h:/"))),
+    expectEqual (Some None) (map port (fromResult (parse "http://h:/"))),
   ),
-  ("an empty path", expectEqual (Some "") (map path (okOf (parse "http://h")))),
+  (
+    "an empty path",
+    expectEqual (Some "") (map path (fromResult (parse "http://h"))),
+  ),
 ]
-
-okOf : Result e a -> Option a
-okOf (Ok x) = Some x
-okOf (Err _) = None
 
 test "default ports belong to the four network schemes only" = expectEach [
   (
     "http",
-    expectEqual (Some (Some 80)) (map effectivePort (okOf (parse "http://h/"))),
+    expectEqual
+      (Some (Some 80))
+      (map effectivePort (fromResult (parse "http://h/"))),
   ),
   (
     "ws",
-    expectEqual (Some (Some 80)) (map effectivePort (okOf (parse "ws://h/"))),
+    expectEqual
+      (Some (Some 80))
+      (map effectivePort (fromResult (parse "ws://h/"))),
   ),
   (
     "https",
     expectEqual
       (Some (Some 443))
-      (map effectivePort (okOf (parse "https://h/"))),
+      (map effectivePort (fromResult (parse "https://h/"))),
   ),
   (
     "wss",
-    expectEqual (Some (Some 443)) (map effectivePort (okOf (parse "wss://h/"))),
+    expectEqual
+      (Some (Some 443))
+      (map effectivePort (fromResult (parse "wss://h/"))),
   ),
   (
     "another scheme has none",
-    expectEqual (Some None) (map effectivePort (okOf (parse "foo://h/"))),
+    expectEqual (Some None) (map effectivePort (fromResult (parse "foo://h/"))),
   ),
   (
     "a written port wins",
     expectEqual
       (Some (Some 81))
-      (map effectivePort (okOf (parse "http://h:81/"))),
+      (map effectivePort (fromResult (parse "http://h:81/"))),
   ),
 ]
 
@@ -306,7 +318,9 @@ test "N3: a DNS name whose last label is a number is refused" = expectEach [
 test "N4: a port is at most 65535, however many zeros it has" = expectEach [
   (
     "65535",
-    expectEqual (Some (Some 65535)) (map port (okOf (parse "http://h:65535/"))),
+    expectEqual
+      (Some (Some 65535))
+      (map port (fromResult (parse "http://h:65535/"))),
   ),
   ("65536", refusedAt PortPart 9 "http://h:65536/"),
   ("a 20-digit port", refusedAt PortPart 9 "http://h:18446744073709551697/"),
@@ -314,9 +328,12 @@ test "N4: a port is at most 65535, however many zeros it has" = expectEach [
     "many zeros then 80",
     expectEqual
       (Some (Some 80))
-      (map port (okOf (parse "http://h:00000000000000000000080/"))),
+      (map port (fromResult (parse "http://h:00000000000000000000080/"))),
   ),
-  ("zero", expectEqual (Some (Some 0)) (map port (okOf (parse "http://h:0/")))),
+  (
+    "zero",
+    expectEqual (Some (Some 0)) (map port (fromResult (parse "http://h:0/"))),
+  ),
   ("every scheme", refusedAt PortPart 8 "foo://h:65536/"),
 ]
 
@@ -360,7 +377,7 @@ test "an IPv6 literal is read by the grammar and printed in RFC 5952 form" = exp
       "with a port",
       expectEqual
         (Some (Some 8080))
-        (map port (okOf (parse "http://[::1]:8080/"))),
+        (map port (fromResult (parse "http://[::1]:8080/"))),
     ),
     ("two ::", refusedAt HostPart 12 "http://[1::2::3]/"),
     ("nine groups", refusedAt HostPart 8 "http://[1:2:3:4:5:6:7:8:9]/"),
@@ -458,7 +475,7 @@ test "the sweep accepts and refuses a share of the generated inputs" =
   let folded = filter (ns => candidate ns /= hostLowered ns) accepted
   let withUser =
     filter
-      (ns => map userinfo (okOf (parse (candidate ns))) /= Some None)
+      (ns => map userinfo (fromResult (parse (candidate ns))) /= Some None)
       accepted
   expectAll [
     expectAtLeast 250 (length accepted),
@@ -889,7 +906,7 @@ test "normalize: an IPv6 host is bracketed in its RFC 5952 form, for every schem
 
 normalizedHostText : String -> Option (Option String)
 normalizedHostText input =
-  map (u => map hostText (host (normalize u))) (okOf (parse input))
+  map (u => map hostText (host (normalize u))) (fromResult (parse input))
 
 test "normalize leaves userinfo, query and fragment otherwise unchanged and is total" = expectEach
   [
@@ -906,7 +923,7 @@ test "normalize leaves userinfo, query and fragment otherwise unchanged and is t
     ("no host", expectEqual "foo:///etc/x" (printedNormal "foo:///etc/./x")),
   ]
 
--- # The settled cases of the WHATWG corpus: U1, U2 and normal forms D3 to D5
+-- # The refusals U1 and U2, and the three normalize additions
 
 test "U1: the schemes ftp and file are refused, every other scheme is read by the grammar" = expectEach
   [
@@ -938,7 +955,7 @@ test "U2: an empty userinfo or an empty password is refused, for every scheme" =
     ),
   ]
 
-test "D3: a path with no authority that would begin with // is printed with a /. prefix" = expectEach
+test "normalize: a path with no authority that would begin with // is printed with a /. prefix" = expectEach
   [
     (
       "normalize",
@@ -959,7 +976,7 @@ test "D3: a path with no authority that would begin with // is printed with a /.
     ),
   ]
 
-test "D4: normalize writes a port as its integer, for every scheme" = expectEach
+test "normalize: a port is written as its integer, for every scheme" = expectEach
   [
     (
       "a default port with zeros, dropped",
@@ -987,7 +1004,7 @@ test "D4: normalize writes a port as its integer, for every scheme" = expectEach
     ),
   ]
 
-test "D5: normalize writes ' as %27 in the query of a network scheme only" = expectEach
+test "normalize: ' is written %27 in the query of a network scheme only" = expectEach
   [
     (
       "http",
@@ -1009,7 +1026,7 @@ test "D5: normalize writes ' as %27 in the query of a network scheme only" = exp
     ),
   ]
 
-test "F4: normalize writes ; = and every : after the first in the userinfo of a network scheme as %3B %3D %3A" = expectEach
+test "normalize: ; = and every : after the first in the userinfo of a network scheme are written %3B %3D %3A" = expectEach
   [
     (
       "semicolon and equals",
@@ -1045,7 +1062,7 @@ test "F4: normalize writes ; = and every : after the first in the userinfo of a 
         (Some "http://a%3Bb%3Dc:d%3Ae@h/")
         (map
           (u => toString (normalize u))
-          (okOf (parse (printedNormal "http://a;b=c:d:e@h/")))),
+          (fromResult (parse (printedNormal "http://a;b=c:d:e@h/")))),
     ),
   ]
 
@@ -1062,18 +1079,14 @@ prefixes = [
   "foo:/x",
 ]
 
-normPool : Array Char
-normPool = toChars "aAeEfF2147.%/?#:@-~"
-
-pickN : Int -> String
-pickN n =
-  fromChar normPool[(n % length normPool + length normPool) % length normPool]
+normPool : String
+normPool = "aAeEfF2147.%/?#:@-~"
 
 candidateN : List Int -> String
 candidateN [] = "http://h/"
 candidateN (n :: ns) =
   let p = prefixes[(n % length prefixes + length prefixes) % length prefixes]
-  "\{p}/\{concat (map pickN ns)}"
+  "\{p}/\{spell normPool ns}"
 
 prop "normalize twice is normalize once" (ns : List Int) =
   match parse (candidateN ns)

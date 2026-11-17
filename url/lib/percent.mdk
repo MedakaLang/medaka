@@ -6,10 +6,15 @@
    a `%` that is not followed by two hex digits.
 
    `Component` and `UrlError` are declared here, the leaf, and re-exported
-   by `lib.url`, so a caller imports them from one place. -}
+   by `lib.url`, so a caller imports them from one place.
+
+   `byteSlice` and `isUnreserved` are exported only because `lib.url` shares
+   them and the leaf is the one module it may import below itself; they are
+   package-internal helpers that callers outside `url/` do not use. -}
 
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain}
+import http.{hexDigit}
 import list.{reverse}
 import string.{concat, sliceClamped}
 import u8 as U8
@@ -28,19 +33,6 @@ public export data Component =
 -- | Where the input was refused (the component and its byte offset in the
 -- input) and why. A test matches on the first two fields, never the text.
 public export data UrlError = UrlError Component Int String deriving (Eq, Debug)
-
--- | The value of a hex digit, or `-1`.
-export
-hexValue : Int -> Int
-hexValue c =
-  if c >= 48 && c <= 57 then
-    c - 48
-  else if c >= 65 && c <= 70 then
-    c - 55
-  else if c >= 97 && c <= 102 then
-    c - 87
-  else
-    -1
 
 -- | Whether the byte is unreserved in RFC 3986 § 2.3.
 export
@@ -72,7 +64,8 @@ digitAt n = sliceClamped n (n + 1) hexDigits
 export
 encodeComponent : String -> String
 encodeComponent s =
-  concat (encodeFrom (encodeUtf8 s) 0 (B.length (encodeUtf8 s)))
+  let b = encodeUtf8 s
+  concat (encodeFrom b 0 (B.length b))
 
 encodeFrom : Bytes -> Int -> Int -> List String
 encodeFrom b start n = go start
@@ -114,6 +107,16 @@ decodeBytes s =
     (xs => fromArrayAssumeByteDomain (arrayFromList (reverse xs)))
     (decodeGo b 0 (B.length b) [])
 
+-- The byte the `%XX` at `i` stands for, if two hex digits follow it before `n`.
+escapeValue : Bytes -> Int -> Int -> Option Int
+escapeValue b i n =
+  if i + 2 < n then do
+    hi <- hexDigit (U8.toInt b[i + 1])
+    lo <- hexDigit (U8.toInt b[i + 2])
+    Some (hi * 16 + lo)
+  else
+    None
+
 -- The offset is that of the input, and the error names `PathPart`: a leaf
 -- has no component of its own, so a caller decoding another one re-labels it.
 decodeGo : Bytes -> Int -> Int -> List Int -> Result UrlError (List Int)
@@ -124,12 +127,9 @@ decodeGo b start n acc0 = go start acc0
         Ok acc
       else
         let c = U8.toInt b[i]
-        if c == 37 then
-          let hi = if i + 2 < n then hexValue (U8.toInt b[i + 1]) else -1
-          let lo = if i + 2 < n then hexValue (U8.toInt b[i + 2]) else -1
-          if hi >= 0 && lo >= 0 then
-            go (i + 3) (hi * 16 + lo :: acc)
-          else
+        if c == 37 then match escapeValue b i n
+          Some v => go (i + 3) (v :: acc)
+          None =>
             Err (UrlError PathPart i "a `%` must be followed by two hex digits")
         else
           go (i + 1) (c :: acc)

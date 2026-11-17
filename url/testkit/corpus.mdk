@@ -192,10 +192,8 @@ nextHeading : String
 nextHeading = "6.  Normalization and Comparison"
 
 {- | The base of RFC 3986 section 5.4, then the `(reference, target)` examples
-   of 5.4.1 followed by those of 5.4.2.
-
-   > map fst (parseResolutionExamples "   Within a representation with a well defined base URI of\n\n      http://a/b\n\n5.4.1.  Normal Examples\n\n      \"g\" = \"http://a/g\"\n\n5.4.2.  Abnormal Examples\n\n6.  Normalization and Comparison\n")
-   Ok "http://a/b" -}
+   of 5.4.1 followed by those of 5.4.2. The input's shape is `sample` in
+   `url/testkit/corpus_test.mdk`. -}
 export
 parseResolutionExamples : String ->
   Result String (String, List (String, String))
