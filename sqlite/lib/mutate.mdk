@@ -79,10 +79,13 @@ import lib.catalog.{
   Table,
   applyAffinity,
   columnIndex,
+  columnName,
   entries,
   hasIndexes,
   renderCreate,
   resolveColumn,
+  tableAlias,
+  tableName,
   tableNamed,
   tables,
   unreadableTables,
@@ -99,27 +102,11 @@ import lib.select.{
   compileValue,
   containsInSubquery,
 }
-import list.{reverse, get, sortBy, zip}
+import list.{reverse, get, head, sortBy, zip}
 import set as S
-import string.{startsWith, toUpper}
+import string.{startsWith}
 import bytes.{fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
-
--- ---------------------------------------------------------------------------
--- Names (signed helpers: three records share the field `name`)
--- ---------------------------------------------------------------------------
-
-tableName : Table -> String
-tableName t = t.name
-
-columnName : Column -> String
-columnName c = c.name
-
-tableColumns : Table -> List Column
-tableColumns t = t.columns
-
-tableAlias : Table -> Option Int
-tableAlias t = t.rowidAlias
 
 -- ---------------------------------------------------------------------------
 -- Refusal guard
@@ -165,17 +152,16 @@ refuseIfUnsupported cat =
     refuseUnreadable (unreadableTables cat)
 
 refuseNonTables : List SchemaEntry -> Result String Unit
-refuseNonTables [] = Ok ()
-refuseNonTables (e :: rest) =
-  if e.etype == "table" then
-    refuseNonTables rest
-  else
+refuseNonTables es = match find (e => e.etype /= "table") es
+  None => Ok ()
+  Some e =>
     Err
       "cannot mutate: database has a \{e.etype} named \{e.ename} (would be silently dropped)"
 
 refuseUnreadable : List String -> Result String Unit
-refuseUnreadable [] = Ok ()
-refuseUnreadable (why :: _) = Err "cannot mutate: \{why}"
+refuseUnreadable whys = match head whys
+  None => Ok ()
+  Some why => Err "cannot mutate: \{why}"
 
 -- ---------------------------------------------------------------------------
 -- Spec helpers
@@ -290,7 +276,7 @@ isNullCell c = c == CNull
 
 -- Coerce a value toward column `idx`'s affinity, then enforce its NOT NULL.
 coerceAt : Table -> Int -> Cell -> Result String Cell
-coerceAt t idx c = match get idx (tableColumns t)
+coerceAt t idx c = match get idx t.columns
   None =>
     Err
       "internal: column index \{intToString idx} out of range for \{tableName t}"
@@ -423,27 +409,27 @@ updateRows t rows assigns whereExpr = do
   -- A SET target is a declared column; an expression may also say `rowid`.
   let target = columnIndex t
   let lookup = resolveColumn t
-  _ <- refuseIpkAssign t assigns
+  _ <- refuseAliasAssign t assigns
   idxedAssign <- resolveAssigns target lookup assigns []
   pred <- compilePred lookup whereExpr
   applyUpdate t pred idxedAssign rows
 
 -- Refuse if any Assign targets the rowid-alias column: it is the rowid, and
 -- moving a rowid is a delete+insert, not an update.
-refuseIpkAssign : Table -> List Assign -> Result String Unit
-refuseIpkAssign t assigns = refuseIpkAssignAt (tableAlias t) t assigns
+refuseAliasAssign : Table -> List Assign -> Result String Unit
+refuseAliasAssign t assigns = refuseAliasAssignAt (tableAlias t) t assigns
 
-refuseIpkAssignAt : Option Int -> Table -> List Assign -> Result String Unit
-refuseIpkAssignAt None _ _ = Ok ()
-refuseIpkAssignAt _ _ [] = Ok ()
-refuseIpkAssignAt (Some idx) t ((Assign col _) :: rest) =
+refuseAliasAssignAt : Option Int -> Table -> List Assign -> Result String Unit
+refuseAliasAssignAt None _ _ = Ok ()
+refuseAliasAssignAt _ _ [] = Ok ()
+refuseAliasAssignAt (Some idx) t ((Assign col _) :: rest) =
   match columnIndex t col
-    None => refuseIpkAssignAt (Some idx) t rest
+    None => refuseAliasAssignAt (Some idx) t rest
     Some colIdx =>
       if colIdx == idx then
         Err "cannot UPDATE the INTEGER PRIMARY KEY column"
       else
-        refuseIpkAssignAt (Some idx) t rest
+        refuseAliasAssignAt (Some idx) t rest
 
 -- Resolve each Assign's column name to an index AND compile its RHS `SqlExpr`
 -- to a per-row `List Cell -> Cell` accessor (via the exported `compileValue`).
@@ -568,9 +554,10 @@ insertRows : Table ->
 insertRows t existing cols rows = do
   _ <- writableTable t
   positional <- mapRows t cols rows []
+  alias <- aliasColumn t
   built <- assignRowids
     t
-    (tableAlias t)
+    alias
     (nextRowid existing)
     (S.fromList (rowidsOf existing))
     positional
@@ -605,8 +592,7 @@ mapRows t cols xs0 acc0 = go xs0 acc0
       go rest (row :: acc)
 
 mapRow : Table -> Option (List String) -> List Cell -> Result String (List Cell)
-mapRow t None vals =
-  positionalRow t vals (length (tableColumns t)) (length vals)
+mapRow t None vals = positionalRow t vals (length t.columns) (length vals)
 mapRow t (Some names) vals = namedRow t names vals (length names) (length vals)
 
 positionalRow : Table -> List Cell -> Int -> Int -> Result String (List Cell)
@@ -629,7 +615,7 @@ namedRow t names vals want got =
       "\{intToString want} columns named but \{intToString got} values supplied"
   else do
     idxs <- resolveColNames t names []
-    Ok (scatter (length (tableColumns t)) idxs vals)
+    Ok (scatter (length t.columns) idxs vals)
 
 resolveColNames : Table -> List String -> List Int -> Result String (List Int)
 resolveColNames _ [] acc = Ok (reverse acc)
@@ -661,54 +647,64 @@ scatterGo width pairs i0 acc0 = go i0 acc0
 -- Walk the new rows left to right, giving each its rowid (explicit alias value or
 -- the running auto-increment), coercing every cell, and rejecting a duplicate.
 assignRowids : Table ->
-  Option Int ->
+  Option (Int, String) ->
   Int ->
   S.Set Int ->
   List (List Cell) ->
   List (Int, List Cell) ->
   Result String (List (Int, List Cell))
-assignRowids t ipk next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
+assignRowids t alias next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
   where
     go _ _ [] acc = Ok (reverse acc)
     go next taken (row :: rest) acc = do
       coerced <- coerceRow t row
-      (rid, cells) <- rowWithRowid t ipk next coerced
-      _ <- refuseDuplicate t ipk rid taken
+      (rid, cells) <- rowWithRowid t alias next coerced
+      _ <- refuseDuplicate t alias rid taken
       go (max next rid + 1) (S.insert rid taken) rest ((rid, cells) :: acc)
 
 -- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
 -- when NULL, and written back into the cell so the reader's `tableRowCells`
 -- sees it).  For a table without one the rowid is the running auto-increment.
 rowWithRowid : Table ->
-  Option Int ->
+  Option (Int, String) ->
   Int ->
   List Cell ->
   Result String (Int, List Cell)
 rowWithRowid _ None next cells = Ok (next, cells)
-rowWithRowid t (Some i) next cells = match get i cells
+rowWithRowid t (Some (i, name)) next cells = match get i cells
   None => Err "internal: IPK column \{intToString i} missing from row"
   Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
   Some (CInt v) => Ok (v, cells)
   Some (CInt64 x) => Err (W.rowidRangeMessage x)
   Some _ =>
     Err
-      "datatype mismatch: the INTEGER PRIMARY KEY column '\{ipkName t i}' of \{tableName t} must be an integer or NULL"
+      "datatype mismatch: the INTEGER PRIMARY KEY column '\{name}' of \{tableName t} must be an integer or NULL"
 
-ipkName : Table -> Int -> String
-ipkName t i = match get i (tableColumns t)
-  None => "?"
-  Some col => columnName col
+-- The table's rowid-alias column, found once: its position and its name, so a
+-- later use of the name cannot miss.
+aliasColumn : Table -> Result String (Option (Int, String))
+aliasColumn t = match tableAlias t
+  None => Ok None
+  Some i => match get i t.columns
+    Some col => Ok (Some (i, columnName col))
+    None =>
+      Err
+        "internal: rowid-alias column \{intToString i} out of range for \{tableName t}"
 
-refuseDuplicate : Table -> Option Int -> Int -> S.Set Int -> Result String Unit
-refuseDuplicate t ipk rid taken =
+refuseDuplicate : Table ->
+  Option (Int, String) ->
+  Int ->
+  S.Set Int ->
+  Result String Unit
+refuseDuplicate t alias rid taken =
   if S.has rid taken then
-    Err "UNIQUE constraint failed: \{tableName t}.\{dupKeyName t ipk}"
+    Err "UNIQUE constraint failed: \{tableName t}.\{dupKeyName alias}"
   else
     Ok ()
 
-dupKeyName : Table -> Option Int -> String
-dupKeyName _ None = "rowid"
-dupKeyName t (Some i) = ipkName t i
+dupKeyName : Option (Int, String) -> String
+dupKeyName None = "rowid"
+dupKeyName (Some (_, name)) = name
 
 -- ---------------------------------------------------------------------------
 -- CREATE TABLE
@@ -752,16 +748,16 @@ createImage _ t False = buildDatabaseMultiExplicit [newSpec t]
 createImage path t True = do
   db <- openDb path
   tbls <- schemaForRewrite db
-  _ <- refuseExisting t (entries (dbCatalog db))
+  _ <- refuseExisting t (dbCatalog db)
   specs <- collectTableSpecs db tbls []
   buildDatabaseMultiExplicit (specs ++ [newSpec t])
 
 newSpec : Table -> (String, String, Option Int, List (Int, List Cell))
 newSpec t = (tableName t, renderCreate t, tableAlias t, [])
 
-refuseExisting : Table -> List SchemaEntry -> Result String Unit
-refuseExisting t es =
-  if elem (toUpper (tableName t)) (map (e => toUpper e.ename) es) then
-    Err "table \{tableName t} already exists"
-  else
-    Ok ()
+-- The catalog folds names as SQLite does; a table it cannot read has already
+-- been refused by `schemaForRewrite`.
+refuseExisting : Table -> Catalog -> Result String Unit
+refuseExisting t cat = match tableNamed cat (tableName t)
+  Ok _ => Err "table \{tableName t} already exists"
+  Err _ => Ok ()

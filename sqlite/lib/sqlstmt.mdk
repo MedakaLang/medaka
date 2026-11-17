@@ -46,7 +46,10 @@
 -- row     := '(' expr (',' expr)* ')'
 -- update  := UPDATE ident SET ident '=' expr (',' ident '=' expr)* [WHERE expr]
 -- delete  := DELETE FROM ident [WHERE expr]
--- create  := CREATE TABLE ident '(' colDef (',' colDef)* ')'      -- lib.catalog
+-- create  := CREATE TABLE [guard] [main '.'] ident
+--            '(' item (',' item)* ')' [option (',' option)*]   -- lib.catalog
+-- guard   := if not exists           item   := colDef | tableConstraint
+-- option  := without rowid | strict  (both read in any case)
 -- ```
 --
 -- Every statement tolerates a trailing `;`.

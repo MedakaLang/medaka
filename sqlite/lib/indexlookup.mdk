@@ -31,7 +31,7 @@
 import lib.btree.{Row}
 import lib.dbwriter.{compareCellsSqlite}
 import lib.recordfmt.{Cell(..)}
-import lib.catalog.{Index, indexServing}
+import lib.catalog.{Index, indexName, indexServing}
 import lib.sqlite.{Db, dbCatalog, scanIndexRows, seekTableRow}
 import list.{reverse}
 
@@ -65,9 +65,6 @@ servingIndex : Db -> String -> String -> Result String Index
 servingIndex db table column = match indexServing (dbCatalog db) table column
   Some ix => Ok ix
   None => Err "no index on \{table}.\{column}"
-
-indexName : Index -> String
-indexName ix = ix.name
 
 -- Keep the rowid of every index entry whose key equals the target, in index
 -- order.  The WHOLE entry list is filtered, so duplicate keys all survive.
