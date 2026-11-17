@@ -1,0 +1,8 @@
+-- L3: a where group whose function clauses are split by another binding is a duplicate
+f = go 0 5 + k
+  where
+    go 0 y = y
+    k = 3
+    go x y = 99
+
+main = f

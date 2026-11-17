@@ -1359,6 +1359,50 @@ table = [
     pinned = "555\n777\n",
     diag = "",
   },
+  Row {
+    entry = "w1_where_split_values.mdk",
+    label =
+      "L3 (#5277): value bindings of one name split by another binding in one `where` group are a located duplicate, not a last-wins value",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "must be contiguous",
+  },
+  Row {
+    entry = "w2_where_split_function.mdk",
+    label =
+      "L3 (#5277): function clauses of one name split by another binding in one `where` group are a located duplicate",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "must be contiguous",
+  },
+  Row {
+    entry = "w3_where_function_and_value.mdk",
+    label =
+      "L3 (#5277): a function and a value of one name in one `where` group are the same duplicate, not a type mismatch",
+    expCheck = "REJECT",
+    expRun = "REJECT",
+    expBuild = "REJECT",
+    mode = NoValue,
+    pinned = "",
+    diag = "must be contiguous",
+  },
+  Row {
+    entry = "w4_where_contiguous_control.mdk",
+    label =
+      "L3 (#5277) control: the same group with the clauses contiguous is accepted; go 0 5 = 5, k = 3",
+    expCheck = "ACCEPT",
+    expRun = "ACCEPT",
+    expBuild = "ACCEPT",
+    mode = AllExact,
+    pinned = "8\n",
+    diag = "",
+  },
 ]
 
 {- | The diagnostic a rejecting cell owes: for `run` and for `build`, when the
