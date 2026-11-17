@@ -104,8 +104,7 @@ credential () =
     Ok made => made
     Err message => panic "session_routes_test: credential: \{message}"
 
--- | A configured server's store: session secret and account credential, no
--- repository. No session route touches the repository.
+-- | A configured server's store: the account credential, no repository. No session route touches the repository.
 configuredStoreCell : Ref (Option Store)
 configuredStoreCell = Ref None
 
