@@ -79,6 +79,7 @@ import types.tc_diag_text.{
   backticked,
   cohCrossModuleMsg,
   cohIncomparableHelp,
+  cohUnrelatedMsg,
   cohOverlapMsg,
   cohPreludeOverlapMsg,
   collapsesTyvarsMsg,
@@ -136,7 +137,6 @@ import types.tc_env.{
   ieRowOrd,
   ieRowsAll,
   ieRowsOwnedBy,
-  ieRowsVisibleAt,
   ieRowTriple,
   ifaceTabKey,
   instRefMid,
@@ -269,7 +269,7 @@ import types.repr.{
   IfaceRef(..), Mono(..), lookupAssocI, normalize, ppEach, ppTy, ppTyAtom
 }
 import map.{Map(..)}
-import support.ordmap.{omEmpty, omFromNames, omHasKey, OrdMap}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omLookup, OrdMap}
 import types.evidence.{ScopeId(..)}
 import types.publish.{TcDiag(..)}
 import support.util.{
@@ -817,6 +817,15 @@ cohClassify sweep e1 xs ys mid1 mid2 (CohScan hard soft)
   -- would be a wrong classification, not a quieter one.
   | cohMutuallySubsumes xs ys = CohScan hard soft
   | not (cohSoftInScope sweep mid1 mid2) = CohScan hard soft
+  | cohUnrelated sweep mid1 mid2 =
+    CohScan
+      (cohKeepFirst
+        hard
+        (Some (
+          cohUnrelatedMsg (cohImplIfaceName e1) xs ys mid1 mid2,
+          cohImplLoc e1,
+        )))
+      soft
   | otherwise =
     CohScan
       hard
@@ -854,8 +863,24 @@ cohClassify sweep e1 xs ys mid1 mid2 (CohScan hard soft)
 --     arm answers `True` for a degenerate global input in which both ids are blank.
 cohSoftInScope : CohSweep -> String -> String -> Bool
 cohSoftInScope CohSweepOwn _ _ = True
-cohSoftInScope CohSweepGlobal "" "" = True
-cohSoftInScope CohSweepGlobal mid1 mid2 = cohIsCrossModule mid1 mid2
+cohSoftInScope (CohSweepGlobal _) "" "" = True
+cohSoftInScope (CohSweepGlobal _) mid1 mid2 = cohIsCrossModule mid1 mid2
+
+-- Whether an incomparable pair sits in two modules neither of which imports the
+-- other (DICT-SEMANTICS §8 I5.4).  Each module then reads only its own impl of the
+-- pair, so an open goal commits differently in each and no goal site in either
+-- sees the overlap.  A module `deReach` has no row for reaches nothing.
+cohUnrelated : CohSweep -> String -> String -> Bool
+cohUnrelated CohSweepOwn _ _ = False
+cohUnrelated (CohSweepGlobal reach) mid1 mid2 =
+  cohIsCrossModule mid1 mid2
+    && not (cohReaches reach mid1 mid2)
+    && not (cohReaches reach mid2 mid1)
+
+cohReaches : OrdMap (OrdMap Unit) -> String -> String -> Bool
+cohReaches reach from to = match omLookup from reach
+  Some row => omHasKey to row
+  None => False
 
 -- Which sweep OWNS a HARD (mutually-subsuming) pair.  #1449 / F8: the SAME rule as
 -- `cohSoftInScope`, and it is a delegation rather than a copy so the two classes can
@@ -1020,9 +1045,8 @@ cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
 -- Checks each impl in [userDecls] against every direct super of its interface; see
 -- `checkImplSuperContexts`.  The supers come from `CE` at the reading ordinal [cur],
 -- keyed by the impl's `implOrigin`.  Existence of a super impl is asked of every
--- `IE` row in the graph (`ieRowsVisibleAt` reads `ieCandidacyVisibleAt`, the
--- predicate instance candidacy reads), so a super impl declared in a later module
--- counts, as it does for dispatch; a row counts only when its own interface identity
+-- `IE` row in [ie]'s scope (`ieRowsAll`: the module, the prelude and its transitive
+-- imports), as it is for dispatch; a row counts only when its own interface identity
 -- is the super's `superOrigin`, never a same-spelled interface.
 --
 -- The row list is bound here, once: it is O(rows), and the existence test runs per
@@ -1030,7 +1054,7 @@ cohPushSoft mctx (Some (msg, loc)) = pushCoherenceWarning mctx loc msg
 export
 checkSuperImpls : ModuleCtx -> List Decl -> ClassEnv -> ImplEnv -> Int -> Unit
 checkSuperImpls mctx userDecls ce ie cur =
-  let rows = ieRowsVisibleAt cur ie
+  let rows = ieRowsAll ie
   each (checkImplSuperContexts mctx userDecls ce cur rows) userDecls
 
 -- DICT-SEMANTICS §3, the declaration rule for supers: a dictionary for `C ts` carries
@@ -1450,14 +1474,26 @@ superHeadStep pat t = tyStep pat (stripTyWrap t)
 -- prelude at 0) and within a module by `implDeclFacts = flatMap implDeclFact prog`, in
 -- decl order.  `cohRowsOf` removes the prelude before the `reverse` below, so the
 -- filtered list's head is the first user module.
+-- [reach] is `deReach`: an incomparable pair whose modules do not import each other
+-- is a hard conflict (`cohUnrelated`).
 export
-globalCoherenceConflict : ModuleCtx -> ImplEnv -> (Option String, Option String)
-globalCoherenceConflict mctx env =
+globalCoherenceConflict : ModuleCtx ->
+  OrdMap (OrdMap Unit) ->
+  ImplEnv ->
+  (Option String, Option String)
+globalCoherenceConflict mctx reach env =
   match (cohScan
-    CohSweepGlobal
+    (CohSweepGlobal reach)
     (reverse (map (cohImplOfRow mctx) (cohRowsOf env)))
     [])
     CohScan hard soft => (map fst hard, map fst soft)
+
+-- The same over the graph [mctx] belongs to.
+export
+graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
+graphCoherenceConflict mctx =
+  let envs = mctx.mcGraph.declEnvsRef.value
+  globalCoherenceConflict mctx envs.deReach envs.deImpls
 
 -- True for a DImpl whose head types carry NO type variable (a monomorphic receiver like
 -- `Eq Outer` / `Debug (List Int)`); False for a parametric head (`Eq (List a)`) and every

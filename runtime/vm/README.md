@@ -161,12 +161,10 @@ null unless the call's evidence supplies them.
 
 The split harness (`runVmSplit`) lowers one program, so its native half carries the
 entry module's own impls and runs them without that module's globals. Library code
-that names an impl owned by a non-library module (an orphan impl, or a more specific
-overlapping instance, reached through an `RKey` evidence route) is therefore refused
-with an error naming the library item and the user-owned key, instead of running
-wrongly. The check is syntactic over the library's bodies, so an unused library
-function that names such an impl is refused too (`libraryUserImplRefs`,
-`compiler/backend/package_plan.mdk`).
+never names such an impl: an impl is declared in the module of its interface or of a
+type in its head, and a goal is solved from its module's import closure
+(`docs/spec/DICT-SEMANTICS.md` I5), so every impl a library item selects is in the
+library half.
 
 `emitProgramWithVmBridges` emits an additional raw entry for explicitly selected
 captureless, single-clause functions with plain parameters. Its initial subset

@@ -1795,7 +1795,7 @@ commitImprovement dyn sigIds pairs =
         None => ())
       (reverse !scratch)
 
--- Every row that can unify with [args]: the graph-global `IE` rows route selection
+-- Every row that can unify with [args]: the module-scoped `IE` rows route selection
 -- reads (`ieSelectRowByIface`).  A goal whose first position has a head constructor
 -- is unified only by rows filed under that head or under none; a multi-position
 -- goal whose first position is a variable, by any row.  A one-position goal that

@@ -1,14 +1,19 @@
 -- §3 determination across a module boundary, the importer-instance twin of
 -- `determine-scheme-variable-library`.  This importer declares
--- `impl Conv (Wrap Int) Bool`, the one instance whose head unifies with the
--- library's `Conv (Wrap Int) ?t`, and uses `mk ()` at `Bool`: `Wrap 1` holds
--- 1 > 0.
--- Hand-derived: ACCEPT on all three verbs, prints True.
+-- `impl Conv (Wrap Int) Verdict` (`Verdict` is the importer's own type, so the
+-- impl is not an orphan), the one instance whose head unifies with the
+-- library's `Conv (Wrap Int) ?t`, and uses `mk ()` at `Verdict`: `Wrap 1`
+-- holds 1 > 0.
+-- Hand-derived: ACCEPT on all three verbs, prints pos.
 import lib.mmconv.{Wrap(..), Conv, conv, mk}
 
-impl Conv (Wrap Int) Bool where
-  conv (Wrap n) = n > 0
+data Verdict = Pos | Neg
+
+impl Conv (Wrap Int) Verdict where
+  conv (Wrap n) = if n > 0 then Pos else Neg
 
 main =
-  let b : Bool = mk ()
-  println (debug b)
+  let b : Verdict = mk ()
+  println (match b
+    Pos => "pos"
+    Neg => "neg")

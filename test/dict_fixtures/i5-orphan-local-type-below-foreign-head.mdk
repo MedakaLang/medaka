@@ -1,0 +1,6 @@
+data Color = Red | Blue
+
+impl Display (List Color) where
+  display _ = "colors"
+
+main = println (display [Red, Blue])

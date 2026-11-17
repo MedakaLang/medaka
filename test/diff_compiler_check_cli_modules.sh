@@ -125,10 +125,10 @@ case "$num_out" in
 esac
 
 # 6. cross-module superinterface (WS-1a over-rejection regression guard).  An
-#    `impl Monoid Color` in the ENTRY whose required superinterface `impl
-#    Semigroup Color` lives in an IMPORTED module must be ACCEPTED — instances are
-#    global, so the super impl exists even though it isn't `export`-marked (and
-#    even when it is).  Before the allImplDecls accumulator fix, the multi-module
+#    `impl Mono Color` in the ENTRY (which declares `Mono`, so S2 allows it) whose
+#    required superinterface `impl Semi Color` lives in an IMPORTED module must be
+#    ACCEPTED — the imported impl is in scope (S1) even though it isn't
+#    `export`-marked (and even when it is).  Before the allImplDecls accumulator fix, the multi-module
 #    superinterface existence query only saw `accData ++ prog` (which drops
 #    imported impls) → false `requires a superinterface impl '… Semigroup …',
 #    which is missing`.  Legs: (a) imported non-export super → accept; (b) NO
@@ -136,14 +136,20 @@ esac
 cat > "$TMP/sg.mdk" <<'EOF'
 public export data Color = Red | Green
 
-impl Semigroup Color where
-  append x y = x
+export interface Semi a where
+  semi : a -> a -> a
+
+impl Semi Color where
+  semi x y = x
 EOF
 cat > "$TMP/mono_ok.mdk" <<'EOF'
-import sg.{Color(..)}
+import sg.{Color(..), Semi}
 
-impl Monoid Color where
-  empty = Red
+interface Mono a requires Semi a where
+  mzero : a
+
+impl Mono Color where
+  mzero = Red
 
 main = println "ok"
 EOF
@@ -157,19 +163,25 @@ esac
 
 cat > "$TMP/nosup.mdk" <<'EOF'
 public export data Color = Red | Green
+
+export interface Semi a where
+  semi : a -> a -> a
 EOF
 cat > "$TMP/mono_bad.mdk" <<'EOF'
-import nosup.{Color(..)}
+import nosup.{Color(..), Semi}
 
-impl Monoid Color where
-  empty = Red
+interface Mono a requires Semi a where
+  mzero : a
+
+impl Mono Color where
+  mzero = Red
 
 main = println "ok"
 EOF
 nosup_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/mono_bad.mdk" 2>/dev/null)"
 nosup_code=$?
 case "$nosup_out" in
-  *'requires the superinterface `Semigroup Color`, which no impl covers'*)
+  *'requires the superinterface `Semi Color`, which no impl covers'*)
     if [ "$nosup_code" -eq 1 ]; then pass=$((pass+1)); printf 'ok   super-xmod/reject (no super anywhere still rejected)\n'
     else fail=$((fail+1)); printf 'FAIL super-xmod/reject (rejected but exit %d)\n' "$nosup_code"; fi ;;
   *) fail=$((fail+1)); printf 'FAIL super-xmod/reject (under-rejection regressed: [%s])\n' "$nosup_out" ;;
@@ -2318,169 +2330,121 @@ else
   fail=$((fail+1)); printf 'FAIL 1280/bystander-build (native build failed)\n'
 fi
 
-# 20. #1112 A-3.4 PR2 — THE `IE` PROJECTION IS FILTERED AT THE *READING MODULE'S*
-#     ORDINAL.  This is the one property the flip made live and that nothing in the
-#     tree covered before it, and the reason is structural: through A-3.4 PR1 the
-#     `IE` registry had ZERO readers, so every existing fixture graded the INERT
-#     case.  A fixture built from coverage would therefore have found nothing to
-#     add; this one is built from the spec instead (`compiler/TYPECHECK-TARGET-
-#     ARCHITECTURE.md` §9.2/§9.5, `docs/spec/DICT-SEMANTICS.md` §8 I5).
+# 20. #1112 A-3.4 PR2 — INSTANCE SCOPE FOLLOWS THE IMPORT GRAPH, NOT THE LOADER ORDER.
+#     A goal in module `m` is answered by the prelude, by `m`'s own impls and by the
+#     impls of `m`'s transitive imports (`docs/spec/DICT-SEMANTICS.md` §8 I5, rule S1).
+#     Where an unrelated module sits in the loader's dependency-first order decides
+#     nothing, and an impl that no legal module can hold is rejected where it is
+#     written (rule S2, `T-ORPHAN-IMPL`).  Every leg is one interface `Sizer`
+#     (module `zsizer`), one goal `size 5` in `midmod`, and an entry whose two
+#     `import` lines are swapped between the arms, which moves `amod` across `midmod`
+#     in the loader's order.  The two arms differ in nothing else.
 #
-#     `checkBodyImpl`'s Module arm now builds its obligation universe as
-#     `ieUniverseAt (declEnvsOrdOf mid envs) envs.deImpls` — a whole-graph table
-#     projected down to the ordinal PREFIX of the module being checked.  Two ways
-#     to get that ordinal wrong, and the two legs below are chosen to catch one
-#     each, so neither can pass for the other's reason:
-#
-#       (a) TOO SMALL (the #1508 shape: every user module arrives at ordinal 0)
-#           — an impl in an imported, topologically EARLIER module goes missing
-#           and a valid program is rejected.  Leg `earlier-visible` fails.
-#       (b) TOO LARGE (projecting the whole graph, i.e. doing A-3.6 early by
-#           accident) — an impl in a topologically LATER module the goal's module
-#           never imports becomes a candidate, and a program today's compiler
-#           rejects is SILENTLY ACCEPTED.  Leg `later-invisible` fails.
-#
-#     The two legs are the SAME three modules with the SAME text; only the entry's
-#     two `import` lines are swapped, which is what moves `amod` across `midmod` in
-#     the loader's dependency-first order.  Holding everything else constant is the
-#     point — `midmod` imports only `zsizer` in both arms and never imports `amod`
-#     in either, so an import-SCOPE explanation is excluded and the deciding
-#     variable is the ordinal.  (Same construction as #1112's A/A2 measurement.)
-#
-# ✅ A-3.6 LANDED (2026-08-13) AND FLIPPED THIS LEG, EXACTLY AS LICENSED BELOW.
-#     `later-invisible` is now `later-visible`: both arms accept, both run `5`, and
-#     the leg asserts they AGREE.  That agreement is I5's own rule — import scoping
-#     filters NAMES, never instances — so the arms disagreeing WAS the defect.
-#     ⚠️ The precondition the note below attaches was CHECKED, not assumed.  There is
-#     exactly ONE `interface Sizer` here (declared in `zsizer`, imported by both
-#     modules), so no same-spelled collision exists and this accept cannot be
-#     #1438's silent accept.  And it is a REAL accept, not a candidacy-only one:
-#     `check`, `run` AND the built binary were each measured at `5` before this leg
-#     was rewritten.  `impl Sizer Int` carries no `requires`, so no dictionary needs
-#     routing and the direct channel answers.  A CONDITIONAL impl in the same
-#     position still rejects, loudly, with `T-REQUIRES-UNROUTED` — see
-#     `must_fail_fixtures/1564-*`.
-#     📌 This gate's own instruction is what made the flip checkable rather than a
-#     judgement call, so the historical note is kept verbatim below.  It also caught
-#     a real error: this red was twice reported as "pre-existing, not ours" before
-#     anyone read these lines.  It is ours, and it is correct.
-#
-# 🚨 READ BEFORE "FIXING" THE `later-invisible` LEG.  It pins a TRANSITIONAL
-#     answer, not a correct one.  `DICT-SEMANTICS.md` §8 I5 says instance candidacy
-#     is GRAPH-GLOBAL — import scoping filters NAMES, never instances — so the
-#     spec-correct verdict for BOTH arms is the same one, and the fact that these
-#     two arms disagree at all is a live S1 filed as issue 1564 (§11's I5 row is
-#     graded 🔴 PARTIAL for exactly this).  This gate does not endorse that; it
-#     pins that A-3.4 PR2 did not MOVE it.  MEASURED both arms on the base binary
-#     (`main` @ 7c562b14) and on the flipped one: identical verdicts, identical
-#     diagnostics.  The unit licensed to change this leg is **A-3.6** (issue 1558),
-#     the candidacy flip, which deletes `declEnvVisibleAt`'s body — and per #1482's
-#     measurement it may only do so once obligation goals stop keying by bare
-#     spelling, or the accept arm generalizes into #1438's silent accept.  If you
-#     are here because this leg went red, the question is not "what wording do I
-#     update" but "am I A-3.6, and did I bring its fixtures".
-cat > "$TMP/zsizer.mdk" <<'EOF'
+#       (a) impl-in-interface-module: `impl Sizer Int` lives in `zsizer`, which
+#           `midmod` imports, so it is in scope in BOTH orders; both arms accept and
+#           run `5`.  `amod` is an unrelated bystander.
+#       (b) orphan-rejected: the same impl written in `amod`, which declares neither
+#           `Sizer` nor `Int`, is `T-ORPHAN-IMPL` in both orders, and `midmod`'s goal
+#           stays unanswered (`no impl of Sizer for Int`): an orphan is never a
+#           candidate, whichever side of `midmod` it loads on.
+#       (c) value-shaped twins (`ordv_*`): `goalVal = size 5` is a value initialised
+#           through the impl.  In-scope impl: accept and run `5` in both orders.
+#           Orphan: rejected in both orders on `check` and `run`.
+mkdir -p "$TMP/a34ok" "$TMP/a34orph"
+cat > "$TMP/a34ok/zsizer.mdk" <<'EOF'
+export interface Sizer x where
+  size : x -> Int
+
+export impl Sizer Int where
+  size n = n
+EOF
+cat > "$TMP/a34orph/zsizer.mdk" <<'EOF'
 export interface Sizer x where
   size : x -> Int
 EOF
-cat > "$TMP/midmod.mdk" <<'EOF'
+for d in a34ok a34orph; do
+  cat > "$TMP/$d/midmod.mdk" <<'EOF'
 import zsizer.{Sizer, size}
 
 export goalVal : Unit -> Int
 goalVal _ = size 5
 EOF
-cat > "$TMP/amod.mdk" <<'EOF'
-import zsizer.{Sizer, size}
-
-impl Sizer Int where
-  size n = n
-EOF
-# (a) `amod` first ⇒ order zsizer, amod, midmod, main ⇒ the impl's ordinal is
-#     BELOW midmod's ⇒ visible ⇒ accept, and `run` yields the impl's own answer.
-cat > "$TMP/ord_earlier.mdk" <<'EOF'
-import amod
-import midmod.{goalVal}
-
-main = println (goalVal ())
-EOF
-# (b) `midmod` first ⇒ order zsizer, midmod, amod, main ⇒ the impl's ordinal is
-#     ABOVE midmod's ⇒ filtered out ⇒ reject, located in midmod.
-cat > "$TMP/ord_later.mdk" <<'EOF'
-import midmod.{goalVal}
-import amod
-
-main = println (goalVal ())
-EOF
-ord_e_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/ord_earlier.mdk" 2>&1)"
-ord_e_code=$?
-if [ "$ord_e_code" -eq 0 ]; then
-  pass=$((pass+1)); printf 'ok   1112-A34/earlier-visible (impl at a lower ordinal reaches the goal)\n'
-else
-  fail=$((fail+1)); printf 'FAIL 1112-A34/earlier-visible (ordinal too small — valid program rejected, exit %d: [%s])\n' "$ord_e_code" "$ord_e_out"
-fi
-ord_e_run="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/ord_earlier.mdk" 2>&1)"
-ord_e_run_code=$?
-if [ "$ord_e_run_code" -eq 0 ] && [ "$ord_e_run" = "5" ]; then
-  pass=$((pass+1)); printf 'ok   1112-A34/earlier-visible-run (5)\n'
-else
-  fail=$((fail+1)); printf 'FAIL 1112-A34/earlier-visible-run (exit %d, got [%s], want 5)\n' "$ord_e_run_code" "$ord_e_run"
-fi
-ord_l_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/ord_later.mdk" 2>&1)"
-ord_l_code=$?
-if [ "$ord_l_code" -eq 0 ]; then
-  pass=$((pass+1)); printf 'ok   1112-A34/later-visible (A-3.6: candidacy is graph-global, the ordinal no longer decides)\n'
-else
-  fail=$((fail+1)); printf 'FAIL 1112-A34/later-visible (a topologically LATER impl was filtered out — A-3.6 regressed, exit %d: [%s])\n' "$ord_l_code" "$ord_l_out"
-fi
-# An exit-0 assertion ALONE would not be enough here, and that is the whole lesson
-# of the repair round: A-3.6 widened CANDIDACY, and where the evidence channel does
-# not follow, a program accepts and then SEGFAULTS (SA-1, found one type signature
-# away from a fix that had been verified against its own repro).  So grade the
-# VALUE, on the engine, and require the two import orders to AGREE — agreement is
-# the property I5 actually asserts, and it is what an exit code cannot see.
-ord_l_run="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/ord_later.mdk" 2>&1)"
-ord_l_run_code=$?
-if [ "$ord_l_run_code" -eq 0 ] && [ "$ord_l_run" = "5" ] && [ "$ord_l_run" = "$ord_e_run" ]; then
-  pass=$((pass+1)); printf 'ok   1112-A34/later-visible-run (5, and BOTH import orders agree)\n'
-else
-  fail=$((fail+1)); printf 'FAIL 1112-A34/later-visible-run (exit %d, got [%s], want 5 and equal to the earlier arm [%s])\n' "$ord_l_run_code" "$ord_l_run" "$ord_e_run"
-fi
-
-# The value-shaped twin of the probe above: `goalVal = size 5` is initialised through
-# an impl `midval` does not import, so under strict init (I7) both import orders are
-# rejected with T-INIT-UNIMPORTED-IMPL, whether or not the impl reads a value.
-cat > "$TMP/midval.mdk" <<'EOF'
+  cat > "$TMP/$d/midval.mdk" <<'EOF'
 import zsizer.{Sizer, size}
 
 export goalVal : Int
 goalVal = size 5
 EOF
-cat > "$TMP/ordv_earlier.mdk" <<'EOF'
+  cat > "$TMP/$d/ord_earlier.mdk" <<'EOF'
+import amod
+import midmod.{goalVal}
+
+main = println (goalVal ())
+EOF
+  cat > "$TMP/$d/ord_later.mdk" <<'EOF'
+import midmod.{goalVal}
+import amod
+
+main = println (goalVal ())
+EOF
+  cat > "$TMP/$d/ordv_earlier.mdk" <<'EOF'
 import amod
 import midval.{goalVal}
 
 main = println goalVal
 EOF
-cat > "$TMP/ordv_later.mdk" <<'EOF'
+  cat > "$TMP/$d/ordv_later.mdk" <<'EOF'
 import midval.{goalVal}
 import amod
 
 main = println goalVal
 EOF
-for ordv in earlier later; do
-  for verb in check run; do
-    ordv_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" $verb "$TMP/ordv_$ordv.mdk" 2>&1)"
-    ordv_code=$?
-    if [ "$ordv_code" -eq 1 ] && printf '%s' "$ordv_out" | grep -q 'goalVal.*may run .impl Sizer Int.'; then
-      pass=$((pass+1)); printf 'ok   T-INIT-UNIMPORTED-IMPL/%s-%s (value initialised through an unimported impl is rejected)
-' "$ordv" "$verb"
-    else
-      fail=$((fail+1)); printf 'FAIL T-INIT-UNIMPORTED-IMPL/%s-%s (want exit 1 naming goalVal, got %d: [%s])
-' "$ordv" "$verb" "$ordv_code" "$ordv_out"
-    fi
+done
+cat > "$TMP/a34ok/amod.mdk" <<'EOF'
+export marker : Int
+marker = 1
+EOF
+cat > "$TMP/a34orph/amod.mdk" <<'EOF'
+import zsizer.{Sizer, size}
+
+impl Sizer Int where
+  size n = n
+EOF
+# (a) the impl in the interface's module: accept and run 5, both orders.
+for ord in earlier later; do
+  for pre in ord ordv; do
+    for verb in check run; do
+      a34_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" $verb "$TMP/a34ok/${pre}_$ord.mdk" 2>&1)"
+      a34_code=$?
+      if [ "$a34_code" -eq 0 ] && { [ "$verb" = check ] || [ "$a34_out" = "5" ]; }; then
+        pass=$((pass+1)); printf 'ok   1112-A34/impl-in-interface-module-%s-%s-%s (in scope under both import orders)\n' "$pre" "$ord" "$verb"
+      else
+        fail=$((fail+1)); printf 'FAIL 1112-A34/impl-in-interface-module-%s-%s-%s (exit %d, want 0 and, for run, 5: [%s])\n' "$pre" "$ord" "$verb" "$a34_code" "$a34_out"
+      fi
+    done
   done
 done
-
+# (b) + (c) orphans: rejected with the orphan diagnostic and an unanswered goal in
+# both orders, on both verbs.
+for ord in earlier later; do
+  for pre in ord ordv; do
+    for verb in check run; do
+      a34_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" $verb "$TMP/a34orph/${pre}_$ord.mdk" 2>&1)"
+      a34_code=$?
+      if [ "$a34_code" -eq 1 ] && printf '%s' "$a34_out" | grep -q 'impl of `Sizer` for `Int` is an orphan' \
+        && printf '%s' "$a34_out" | grep -q 'no impl of Sizer for Int'; then
+        pass=$((pass+1)); printf 'ok   1112-A34/orphan-rejected-%s-%s-%s (orphan rejected; its goal stays unanswered)\n' "$pre" "$ord" "$verb"
+      else
+        fail=$((fail+1)); printf 'FAIL 1112-A34/orphan-rejected-%s-%s-%s (want exit 1, orphan error and an unanswered goal, got %d: [%s])\n' "$pre" "$ord" "$verb" "$a34_code" "$a34_out"
+      fi
+    done
+  done
+done
+a34_json="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check --json "$TMP/a34orph/ord_earlier.mdk" 2>&1)"
+case "$a34_json" in
+  *'"code":"T-ORPHAN-IMPL"'*) pass=$((pass+1)); printf 'ok   1112-A34/orphan-code (T-ORPHAN-IMPL)\n' ;;
+  *) fail=$((fail+1)); printf 'FAIL 1112-A34/orphan-code (no T-ORPHAN-IMPL in: [%s])\n' "$a34_json" ;;
+esac
 # 9. #1512 (ARCH A-3.2b residual, slice 1/3): THE CROSS-MODULE TYPE-ALIAS TABLE IS
 #    STAGE K.  `CrossRun.universeAliasTable` — the per-module-grown accumulator
 #    `loadDataUniverse`/`storeDataUniverse` marshalled — is retired; the per-run
@@ -2568,41 +2532,20 @@ else
   fail=$((fail+1)); printf 'FAIL 1512-A32b/alias-cycle-importer (exit %d, definer hits=%s importer hits=%s: [%s])\n' "$cyc_code" "$cyc_lib" "$cyc_ent" "$cyc_out"
 fi
 
-# ── Stage A "Door 4b": a GROUND unrouted-evidence goal is a LOUD reject ──────
+# ── Stage A "Door 4b": a GROUND goal over a conditional impl routes its evidence ──
 #
-# 🚨 THIS LEG EXISTS BECAUSE THE MUST-FAIL PIN FOR IT CANNOT BE WRITTEN.  The defect
-# it guards is #1564's segfault ONE TYPE SIGNATURE AWAY from #1564's own fixture:
-# with `export nest : Int -> String` the goal `Tag (Wrap Int)` is GROUND, never
-# becomes a residual predicate, and so never reaches Door 4's guard
-# (`unroutedResidual`, whose single call site is `residualPredsOf`'s `None` arm).
-# MEASURED at `0b953165`: `check` exit 0, `build` exit 0, and the built binary exit
-# **139**.  A `must_fail_fixtures/` row could not carry it once fixed — its
-# `build-run` verb needs a binary, and after the fix `medaka build` correctly refuses
-# (that verb returns 126 MALFORMED, never a gradeable observation), while re-using
-# `issue: 1564` would trip that suite's one-fixture-per-issue check.  So the
-# regression assertion lives here, where ACCEPTANCE and the BUILT BINARY are both
-# observable in one gate.
+# `nest : Int -> String` is `tagOf (Wrap x)`, so the goal `Tag (Wrap Int)` is GROUND
+# at the signature and never becomes a residual predicate.  The impl that answers it,
+# `impl Tag (Wrap a) requires Tag a`, needs the dictionary for `Tag Int` passed to it;
+# a route that drops that dictionary builds a binary that exits 139 (#1564).  The
+# impl lives in `iface`, the module of both the interface and `Wrap`, which is the
+# only legal home for it (S2) and is in scope for `nest` (S1).  `wrapimpl` is an
+# unrelated bystander that the two entries import on either side of `nest`.
 #
-# ⚠️ THE THIRD LEG IS THE LOAD-BEARING ONE.  Legs 1-2 only say "still rejects", which
-# a too-broad reject also satisfies; leg 3 is the NARROWING guard — the control order
-# must still build AND its binary must still print `wrap(int)`.  A guard that ate the
-# control would be the false-reject direction RUN-047 names as this unit's inverted
-# risk.
-#
-# 🪦 LEGS 1-2 ARE NOW DRAIN ASSERTIONS, NOT REJECT ASSERTIONS (ARCH B-2.1-b2 / B-2.1-f,
-# Stage B sprint).  `B-2.1-b2` moved all three selection legs onto the graph-global
-# `IE`, so the impl in the topologically-later module IS a candidate here and its
-# `requires` IS recovered — the program compiles and its binary is CORRECT.  Verified
-# on the built binary, not on `check`: this order's emitted IR is byte-identical to the
-# control order's, so there is nothing left for Door 4 to report and no 139 to guard
-# against.  ⚠️ **The legs are NOT deleted, and that matters**: the defect this block
-# exists for is a WRONG BINARY at exit 0, so leg 1 keeps asserting acceptance *and* leg
-# 2 keeps asserting the binary's OUTPUT.  A future regression that re-silences this
-# shape reappears as a wrong `wrap(int)`, which leg 2 still sees.  What was deleted
-# would have been the only assertion in the tree watching it.
-# ⚠️ ONE same-head impl is the whole reason these two drain while `SA-4c` (below) does
-# NOT: with a single `Wrap`-headed impl the graph-global collision count is 1, so
-# `B-2.1-f`'s route-word guard cannot fire.  `SA-4c` adds a second and it does.
+# Legs 1-2 assert acceptance AND the BINARY'S OUTPUT: the defect this block guards is
+# a wrong binary at exit 0.  Leg 3 is the narrowing guard: the control order must
+# still build and print `wrap(int)`.  The no-`requires` twin below must still
+# compile and run, since it has no dictionary to route.
 mkdir -p "$TMP/d4b"
 cat > "$TMP/d4b/iface.mdk" <<'EOF'
 public export data Wrap a = Wrap a
@@ -2612,12 +2555,13 @@ export interface Tag t where
 
 export impl Tag Int where
   tagOf _ = "int"
-EOF
-cat > "$TMP/d4b/wrapimpl.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
 
 export impl Tag (Wrap a) requires Tag a where
   tagOf (Wrap x) = "wrap(\{tagOf x})"
+EOF
+cat > "$TMP/d4b/wrapimpl.mdk" <<'EOF'
+export unused : Int
+unused = 0
 EOF
 # The ONLY delta vs #1564's nest.mdk: a declared signature, which grounds the goal.
 cat > "$TMP/d4b/nest.mdk" <<'EOF'
@@ -2679,16 +2623,22 @@ else
   fail=$((fail+1)); printf 'FAIL D4b/ground-goal-control-still-compiles (check exit %d, binary [%s], want wrap(int): [%s])\n' "$d4b_ccode" "$d4b_cbld" "$d4b_cchk"
 fi
 # The OTHER narrowing direction, and the one that decides how broad the new guard is:
-# a matching impl in the SAME unimported later module but with NO `requires` needs no
+# a matching impl in the same module (`iface`) but with NO `requires` needs no
 # dictionary at all (R5 measured `define i64 @mdk_nest__nest(i64 %arg0)`, arity 1), so
 # it must still compile and RUN.  `unroutedGroundReqs` is deliberately narrower than
 # Door 4's own guard for exactly this program.
 mkdir -p "$TMP/d4c"
-cp "$TMP/d4b/iface.mdk" "$TMP/d4c/iface.mdk"
 cp "$TMP/d4b/nest.mdk"  "$TMP/d4c/nest.mdk"
 cp "$TMP/d4b/main.mdk"  "$TMP/d4c/main.mdk"
-cat > "$TMP/d4c/wrapimpl.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+cp "$TMP/d4b/wrapimpl.mdk" "$TMP/d4c/wrapimpl.mdk"
+cat > "$TMP/d4c/iface.mdk" <<'EOF'
+public export data Wrap a = Wrap a
+
+export interface Tag t where
+  tagOf : t -> String
+
+export impl Tag Int where
+  tagOf _ = "int"
 
 export impl Tag (Wrap Int) where
   tagOf _ = "wrap-noreq"
@@ -2704,64 +2654,48 @@ else
 fi
 
 # 23. SA-3 (sprint repair round, owner ruling RUN-055) — THE SUPERINTERFACE-EXISTENCE
-#     CHECK IS GRAPH-GLOBAL, LIKE CANDIDACY.  A-3.6 made instance candidacy
-#     graph-global on the INSTANCE axis alone; `checkSuperImpls` kept scanning `IE`'s
-#     rows at the reading module's ORDINAL, so the two channels disagreed inside one
-#     program: an `impl Sup W` in a topologically LATER module was a dispatch
-#     candidate AND was reported missing by the check beside it.  Ruled: widen the
-#     check (`ieRowsVisibleAt` → `ieCandidacyVisibleAt`).
+#     CHECK SEES THE SAME IMPLS CANDIDACY DOES.  `impl Sub W` requires `Sup W`; the
+#     check looks for that impl among the impls in scope for the module that holds
+#     `impl Sub W` (its own, the prelude's, its transitive imports').  An impl in a
+#     module that module does not import is not in scope (S1), and a module that
+#     declares neither the interface nor the type cannot hold the impl at all (S2),
+#     so the layout is: `wty` declares `W`; `sup` declares `Sup` and its `impl Sup W`;
+#     `subm` declares `Sub` and `impl Sub W` and imports `sup` and `wty`.
 #
-#     🚨 THIS IS AN ACCEPTANCE WIDENING, so leg (a) is a COULD-NOT-PASS-BEFORE
-#     program — rejected at exit 1 by the binary at 06d13c3a, exit 0 and printing 42
-#     after.  Every pre-existing fixture covered the rejecting case, so nothing else
-#     in this tree can fail if the widening is wrong in the accepting direction.
-#     Legs (b)-(d) are the must-not-move half: the check must still be ABLE to fail,
-#     on BOTH driver arms, or the widening deleted it rather than fixing it.
-#
-#       (a) later-super-accepted   — the widening itself (Module arm).
-#       (b) super-absent-rejects   — Module arm, the super exists NOWHERE in the
-#           graph: `T-MISSING-SUPER-IMPL` must still fire.
-#       (c) flat-super-absent      — the FLAT arm, which reaches this check through
-#           `flatImplEnvOf` at ordinal 0 with `cur = 0`.  There "visible at" and
-#           "candidacy" already coincided, so the widening is a NO-OP on Flat by
-#           construction; this leg is what makes that claim falsifiable rather than
-#           argued, and it is the arm where an accidental widening would turn a live
-#           rejection into a silent accept.
-#       (d) same-spelled-super     — 🎯 THE NEAREST MISS.  Identical to (a) except
-#           that the later module's `impl Sup W` implements a DIFFERENT `Sup`, from
-#           an unrelated module, that merely shares the spelling.  It must STILL
-#           reject: `implRowMatchesSuper` decides on the IDENTITY key
-#           (`ifaceTabKey ir.irOrigin ir.irName`), and the bare-spelling leg exists
-#           only in `IE`'s buckets, which this query never reads.  If (d) ever goes
-#           green the widening leaked onto the spelling axis and rebuilt #1438 here.
+#       (a) imported-super-accepted — the super impl sits in an imported module.
+#       (b) super-absent-rejects   — Module arm, the super exists NOWHERE:
+#           `T-MISSING-SUPER-IMPL` must still fire.
+#       (c) flat-super-absent      — the FLAT arm, one file, super missing.
+#       (d) same-spelled-super     — 🎯 THE NEAREST MISS.  `subm` also imports (bare)
+#           an unrelated module whose own `Sup` has `impl Sup W`.  It shares the
+#           spelling only; it must STILL reject, because `implRowMatchesSuper`
+#           decides on the identity key (`ifaceTabKey ir.irOrigin ir.irName`).
 mkdir -p "$TMP/sa3"
-cat > "$TMP/sa3/iface.mdk" <<'EOF'
-export interface Sup a where
-  sf : a -> Int
-
-export interface Sub a requires Sup a where
-  ufn : a -> Int
-
+cat > "$TMP/sa3/wty.mdk" <<'EOF'
 public export data W = W
 EOF
-cat > "$TMP/sa3/subimpl.mdk" <<'EOF'
-import iface.{Sup, sf, Sub, ufn, W}
+cat > "$TMP/sa3/sup.mdk" <<'EOF'
+import wty.{W}
 
-export impl Sub W where
-  ufn x = sf x + 35
-EOF
-cat > "$TMP/sa3/supimpl.mdk" <<'EOF'
-import iface.{Sup, sf, W}
+export interface Sup a where
+  sf : a -> Int
 
 export impl Sup W where
   sf _ = 7
 EOF
-# `subimpl` first ⇒ loader order iface, subimpl, supimpl, main ⇒ the super impl sits
-# at a HIGHER ordinal than the `impl Sub W` that needs it.  That is the whole variable.
+cat > "$TMP/sa3/subm.mdk" <<'EOF'
+import wty.{W}
+import sup.{Sup, sf}
+
+export interface Sub a requires Sup a where
+  ufn : a -> Int
+
+export impl Sub W where
+  ufn x = sf x + 35
+EOF
 cat > "$TMP/sa3/main.mdk" <<'EOF'
-import iface.{W, ufn}
-import subimpl
-import supimpl
+import wty.{W}
+import subm.{Sub, ufn}
 
 main = println (ufn W)
 EOF
@@ -2770,20 +2704,19 @@ sa3_code=$?
 sa3_run="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" run "$TMP/sa3/main.mdk" 2>&1)"
 sa3_rcode=$?
 if [ "$sa3_code" -eq 0 ] && [ "$sa3_rcode" -eq 0 ] && [ "$sa3_run" = "42" ]; then
-  pass=$((pass+1)); printf 'ok   SA-3/later-super-accepted (existence is graph-global; runs, prints 42)\n'
+  pass=$((pass+1)); printf 'ok   SA-3/imported-super-accepted (super impl in an imported module; runs, prints 42)\n'
 else
-  fail=$((fail+1)); printf 'FAIL SA-3/later-super-accepted (check %d [%s], run %d [%s], want exit 0 / 42)\n' "$sa3_code" "$sa3_chk" "$sa3_rcode" "$sa3_run"
+  fail=$((fail+1)); printf 'FAIL SA-3/imported-super-accepted (check %d [%s], run %d [%s], want exit 0 / 42)\n' "$sa3_code" "$sa3_chk" "$sa3_rcode" "$sa3_run"
 fi
 
-# (b) the same graph with `supimpl` deleted: the super is in NO module.
+# (b) the same graph with `impl Sup W` deleted: the super is in NO module.
 mkdir -p "$TMP/sa3b"
-cp "$TMP/sa3/iface.mdk"   "$TMP/sa3b/iface.mdk"
-cp "$TMP/sa3/subimpl.mdk" "$TMP/sa3b/subimpl.mdk"
-cat > "$TMP/sa3b/main.mdk" <<'EOF'
-import iface.{W, ufn}
-import subimpl
-
-main = println (ufn W)
+cp "$TMP/sa3/wty.mdk"  "$TMP/sa3b/wty.mdk"
+cp "$TMP/sa3/subm.mdk" "$TMP/sa3b/subm.mdk"
+cp "$TMP/sa3/main.mdk" "$TMP/sa3b/main.mdk"
+cat > "$TMP/sa3b/sup.mdk" <<'EOF'
+export interface Sup a where
+  sf : a -> Int
 EOF
 sa3b_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/sa3b/main.mdk" 2>&1)"
 sa3b_code=$?
@@ -2794,7 +2727,7 @@ case "$sa3b_out" in
     else
       fail=$((fail+1)); printf 'FAIL SA-3/super-absent-rejects (right diagnostic, wrong exit %d)\n' "$sa3b_code"
     fi ;;
-  *) fail=$((fail+1)); printf 'FAIL SA-3/super-absent-rejects (T-MISSING-SUPER-IMPL gone — the widening DELETED the check, exit %d: [%s])\n' "$sa3b_code" "$sa3b_out" ;;
+  *) fail=$((fail+1)); printf 'FAIL SA-3/super-absent-rejects (T-MISSING-SUPER-IMPL gone — the check was DELETED, exit %d: [%s])\n' "$sa3b_code" "$sa3b_out" ;;
 esac
 
 # (c) FLAT arm: one file, no imports, super missing.
@@ -2824,27 +2757,31 @@ case "$sa3f_out" in
   *) fail=$((fail+1)); printf 'FAIL SA-3/flat-super-absent (live rejection became a silent accept on Flat, exit %d: [%s])\n' "$sa3f_code" "$sa3f_out" ;;
 esac
 
-# (d) the nearest miss: a same-spelled `Sup` from an unrelated module.
+# (d) the nearest miss: a same-spelled `Sup` from an unrelated module, whose impl for
+#     `W` is in scope of `subm` through a bare import.
 mkdir -p "$TMP/sa3d"
-cp "$TMP/sa3/iface.mdk"   "$TMP/sa3d/iface.mdk"
-cp "$TMP/sa3/subimpl.mdk" "$TMP/sa3d/subimpl.mdk"
+cp "$TMP/sa3/wty.mdk" "$TMP/sa3d/wty.mdk"
+cp "$TMP/sa3/main.mdk" "$TMP/sa3d/main.mdk"
+cp "$TMP/sa3b/sup.mdk" "$TMP/sa3d/sup.mdk"
 cat > "$TMP/sa3d/otheriface.mdk" <<'EOF'
+import wty.{W}
+
 export interface Sup a where
   osf : a -> Int
-EOF
-cat > "$TMP/sa3d/supimpl.mdk" <<'EOF'
-import otheriface.{Sup, osf}
-import iface.{W}
 
 export impl Sup W where
   osf _ = 7
 EOF
-cat > "$TMP/sa3d/main.mdk" <<'EOF'
-import iface.{W, ufn}
-import subimpl
-import supimpl
+cat > "$TMP/sa3d/subm.mdk" <<'EOF'
+import wty.{W}
+import sup.{Sup, sf}
+import otheriface
 
-main = println (ufn W)
+export interface Sub a requires Sup a where
+  ufn : a -> Int
+
+export impl Sub W where
+  ufn x = sf x + 35
 EOF
 sa3d_out="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check "$TMP/sa3d/main.mdk" 2>&1)"
 sa3d_code=$?
@@ -2859,72 +2796,24 @@ case "$sa3d_out" in
 esac
 
 # 24. SA-4 (sprint repair round, owner ruling RUN-055) — DOOR 4 ONLY FIRES WHERE A
-#     DICTIONARY WOULD ACTUALLY HAVE TO BE PASSED.  Door 4's guard shipped as
-#     `implMatchesU` alone: bare EXISTENCE, never asking whether the matched impl
-#     carries a `requires`.  So it also rejected the case whose correct answer is `[]`
-#     on BOTH arms — a matching impl with NO `requires` needs no dict at all, and the
-#     message's own claim ("accepting it would build a program that reads a dictionary
-#     that was never passed") is false for it.  Ruled: test `implMatchesWithReqsU`, the
-#     predicate SA-1 already added at the sibling ground site.
+#     DICTIONARY WOULD ACTUALLY HAVE TO BE PASSED.  A matching impl with NO `requires`
+#     needs no dict at all, so a residual `Tag (Wrap t)` goal answered by it must
+#     compile and run (the built IR has arity 1 on both sides; nothing to mis-route).
+#     The impls live in `iface`, the module of the interface and of `Wrap` (S2), and
+#     `nest` imports it (S1); `wrapimpl` is an unrelated bystander the entries import
+#     on either side of `nest`.
 #
-#     🚨 ACCEPTANCE WIDENING, so leg (a) is a COULD-NOT-PASS-BEFORE program.  MEASURED
-#     on the binary at e9f917f2: `check` exit 1 with `T-REQUIRES-UNROUTED` at
-#     `nest.mdk:3:16`.  After: check/run/build exit 0 and the built binary prints
-#     `wrap`.  It RESTORES what BASE did — BASE never reached this code at all — which
-#     is why a base-vs-head comparison is this widening's justification.
-#     The accepted program is CORRECT, not merely accepted: `build --keep-ir` on the
-#     previously-rejecting order emits `define i64 @mdk_nest__nest(i64 %arg0)` and
-#     `define i64 @mdk_impl_Wrap_tagOf(i64 %arg0)` — arity 1 on both sides, no dict
-#     parameter anywhere, so there is nothing to mis-route.  (Re-taken on THIS binary;
-#     R5's original read was on the control order.)
-#
-#       (a) no-requires-residual-accepted — the widening itself.  The DEFERRED goal
-#           (no signature on `nest`), which is the arm `unroutedResidual` owns; the
-#           GROUND arm of the same shape is already covered by D4b/no-requires above.
-#       (b) requires-impl-still-rejects  — the must-not-move half.  Same four modules,
-#           same import order, the impl given back its `requires`: this is #1564's own
-#           program and it must STILL reject.  A widening that cannot fail deleted the
-#           check rather than fixing it.
-#       (c) 🎯 THE NEAREST MISS, and it is a KNOWN RETAINED FALSE REJECT — asserted so
-#           it is recorded rather than discovered.  `implMatchesWithReqsU` is
-#           DISJUNCTIVE: "some impl matching these args carries reqs", not "the impl
-#           that would be SELECTED does".  With BOTH `impl Tag (Wrap a) requires Tag a`
-#           and the more specific `impl Tag (Wrap Int)` in the unimported later module,
-#           a ground `Tag (Wrap Int)` goal still rejects — even though the control
-#           order selects the specific one and prints `wrap-int-specific`, needing no
-#           dictionary.  That is deliberate and it is the LOUD direction: the selector
-#           that would name the winner is the very registry that just failed, so the
-#           guard cannot ask which impl wins without re-introducing the split it is
-#           reporting.  If (c) ever flips to accepting, someone taught the guard to
-#           pick a winner from the starved registry — check what it emits before
-#           calling that a fix.
-#           🚨 THAT WARNING CAME DUE, AND IT WAS RIGHT (ARCH B-2.1-b2 → B-2.1-f).
-#           `B-2.1-b2` moved the three SELECTION legs graph-global and (c) DID flip to
-#           accepting — over a **built binary that exited 139**: the site emitted
-#           `call @mdk_impl_Tag__Wrap_a___tagOf(i64 %t2)`, an arity-2 conditional impl
-#           called with ONE argument, because the METHOD-keyed ROUTE WORD was left on
-#           the prefix table (AM-1) and the prefix count at head `Wrap` is 0 where the
-#           graph's is 2.  This leg was the ONLY assertion in the tree that could see
-#           it, and its own header is what made the diagnosis five minutes rather than
-#           a session.  `B-2.1-f` re-armed the reject: it is now
-#           `T-ROUTE-WORD-AMBIGUOUS`, from a NEW guard on the route word's own
-#           collision-count disagreement, and NOT `T-REQUIRES-UNROUTED` — the impl
-#           min⊑ actually selects here carries no `requires`, so Door 4's *"Cannot pass
-#           a dictionary"* would misname the cause.  ⚠️ THE ASSERTED VERBS CHANGED: the
-#           reject is observable on `build`/`run`, and `check` is STRUCTURALLY BLIND to
-#           the route-word channel (its driver runs neither the MARK nor the stamp
-#           pass).  That split is pinned as its own row below rather than hidden.
-#           🚨 ARCH B-2.1-g CLOSED ALL OF THAT AND BOTH SA-4c LEGS ARE RE-CUT BELOW.
-#           `keyForSite` now selects and counts over the graph-global
-#           `ModuleCells.bodyImplEnvRef`, so the prefix-vs-graph disagreement no longer
-#           exists: `f`'s guard is unreachable, `T-ROUTE-WORD-AMBIGUOUS` is retired, and
-#           the program BUILDS AND RUNS CORRECTLY in both import orders.  The
-#           `check`-blindness row is retired WITH it — with nothing to report, `check 0`
-#           is simply the right answer for a legal program, so pinning it would assert
-#           nothing.  ⚠️ Both legs were re-cut DELIBERATELY, not to make a red go away:
-#           the replacement grades what the fix actually establishes (the SELECTED impl
-#           is the arity-1 specific one, and the two import orders agree), which is
-#           strictly harder to satisfy than either predecessor.
+#       (a) no-requires-residual-accepted — `nest` has no signature (a DEFERRED goal)
+#           and the impl carries no `requires`; the binary prints `wrap`.
+#       (b) requires-impl-DRAINED — the impl given back its `requires` (#1564's own
+#           program); the binary prints `wrap(int)`, so the evidence is routed.
+#       (c) overlap — BOTH `impl Tag (Wrap a) requires Tag a` and the more specific
+#           `impl Tag (Wrap Int)` are in `iface`, a ground `Tag (Wrap Int)` goal.  The
+#           SELECTED impl is the arity-1 specific one: build 0 and the binary prints
+#           `wrap-int-specific` in both import orders, and the two orders emit the
+#           same IR calling the arity-1 specific impl.  Grading the built binary
+#           matters here: a mis-routed dictionary shows as exit 139 at build exit 0,
+#           which a `check`-only assertion cannot see.
 mkdir -p "$TMP/sa4"
 cat > "$TMP/sa4/iface.mdk" <<'EOF'
 public export data Wrap a = Wrap a
@@ -2934,20 +2823,20 @@ export interface Tag t where
 
 export impl Tag Int where
   tagOf _ = "int"
-EOF
-cat > "$TMP/sa4/wrapimpl.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
 
 export impl Tag (Wrap a) where
   tagOf _ = "wrap"
+EOF
+cat > "$TMP/sa4/wrapimpl.mdk" <<'EOF'
+export unused : Int
+unused = 0
 EOF
 cat > "$TMP/sa4/nest.mdk" <<'EOF'
 import iface.{Tag, tagOf, Wrap}
 
 export nest x = tagOf (Wrap x)
 EOF
-# `nest` before `wrapimpl` ⇒ the impl's module sorts LATER than the goal's own.  That
-# is the whole variable; every other file is byte-identical to #1564's fixture.
+# `nest` before `wrapimpl` puts the bystander after the goal's own module.
 cat > "$TMP/sa4/main.mdk" <<'EOF'
 import iface.{Tag, tagOf, Wrap}
 import nest.{nest}
@@ -2972,9 +2861,15 @@ fi
 
 # (b) the same graph with the `requires` put back — #1564's own program.
 mkdir -p "$TMP/sa4b"
-cp "$TMP/sa4/iface.mdk" "$TMP/sa4/nest.mdk" "$TMP/sa4/main.mdk" "$TMP/sa4b/"
-cat > "$TMP/sa4b/wrapimpl.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+cp "$TMP/sa4/nest.mdk" "$TMP/sa4/main.mdk" "$TMP/sa4/wrapimpl.mdk" "$TMP/sa4b/"
+cat > "$TMP/sa4b/iface.mdk" <<'EOF'
+public export data Wrap a = Wrap a
+
+export interface Tag t where
+  tagOf : t -> String
+
+export impl Tag Int where
+  tagOf _ = "int"
 
 export impl Tag (Wrap a) requires Tag a where
   tagOf (Wrap x) = "wrap(\{tagOf x})"
@@ -2995,18 +2890,23 @@ else
   fail=$((fail+1)); printf 'FAIL SA-4/requires-impl-DRAINED (check %d, hits=%s, build %d, binary [%s], want exit 0 / wrap(int): [%s])\n' "$sa4b_code" "$sa4b_hits" "$sa4b_bcode" "$sa4b_exec" "$sa4b_out"
 fi
 
-# (c) the nearest miss: both impls present, the SELECTED one needs no dict, and the
-#     disjunctive guard rejects anyway.  Asserted as REJECTING, on purpose.
+# (c) the nearest miss: both impls present, the SELECTED one needs no dict.
 mkdir -p "$TMP/sa4c"
-cp "$TMP/sa4/iface.mdk" "$TMP/sa4/main.mdk" "$TMP/sa4c/"
+cp "$TMP/sa4/main.mdk" "$TMP/sa4/wrapimpl.mdk" "$TMP/sa4c/"
 cat > "$TMP/sa4c/nest.mdk" <<'EOF'
 import iface.{Tag, tagOf, Wrap}
 
 export nest : Int -> String
 nest x = tagOf (Wrap x)
 EOF
-cat > "$TMP/sa4c/wrapimpl.mdk" <<'EOF'
-import iface.{Tag, tagOf, Wrap}
+cat > "$TMP/sa4c/iface.mdk" <<'EOF'
+public export data Wrap a = Wrap a
+
+export interface Tag t where
+  tagOf : t -> String
+
+export impl Tag Int where
+  tagOf _ = "int"
 
 export impl Tag (Wrap a) requires Tag a where
   tagOf (Wrap x) = "wrap(\{tagOf x})"

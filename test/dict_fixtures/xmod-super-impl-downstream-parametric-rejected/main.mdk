@@ -1,0 +1,8 @@
+-- Rejected: the `impl Sup (Box a)` below is downstream of `a`, so `a`'s `impl Sub` has no super impl in its
+-- import closure, and this module is not allowed to declare the impl at all.
+import a.{Sup, Box(..), useSup}
+
+impl Sup (Box a) where
+  sup _ = "1"
+
+main = println (useSup (Box (1 : Int)))

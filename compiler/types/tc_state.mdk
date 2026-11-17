@@ -22,7 +22,7 @@ import types.tc_types.{
   AssumptionTraceEntry(..), BuiltinClasses(..), CheckRunSeed(..), ClassEnv(..),
   CrossRun(..), DataEnv(..), DeclEnvs(..), DeclEnvSeedAcc(..), DriveInputs(..),
   DynCtx(..), EvidenceObservationEntry(..), GrantState(..), GraphCtx(..),
-  GraphRun(..), ImplEnv(..), ImplUniverse(..), Interners(..),
+  GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
   InvocationView(..), Lineage(..), LocalAbsState(..), MethodEnv(..),
   ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
   NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
@@ -117,10 +117,10 @@ enterStampCtx saved ctx =
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
 --     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
---     boolean existence reads read the graph-global `bodyImplEnvRef` instead
+--     boolean existence reads read the module-scoped `bodyImplEnvRef` instead
 --     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
 --     universe for that test -- see `docs/spec/SHADOW-SEMANTICS.md`'s
---     graph-global-vs-prefix distinction.)
+--     closure-vs-prefix distinction.)
 --   * interface name -> REQUIRED-method names, read via checkImplCompletenessMap's
 --     ceRequiredAt lookup on CE (typecheck.mdk:23989/6924). Interface names are
 --     NOT globally unique across modules (only within one) -- the correction,
@@ -278,7 +278,7 @@ emptyImplEnv = ImplEnv {
   ieConcrete = mregEmpty,
   ieHeadless = mregEmpty,
   ieByHead = mregEmpty,
-  ieUnivSnaps = [],
+  ieScope = ScopeAll,
 }
 
 export
@@ -310,6 +310,7 @@ emptyTcConfig = TcConfig {
   tcIoJoinProfile = "",
   tcStdlibOwned = omEmpty,
   tcFlatEntryIsStdlib = False,
+  tcOwnershipKnown = False,
   tcKey = "\n\n",
   tcSibling = [],
 }
@@ -608,7 +609,6 @@ freshCrossRun ctors = CrossRun {
   coreSchemeObligationsRef = Ref omEmpty,
   crossModuleSchemeOblsQualRef = Ref [],
   initOrdersRef = Ref [],
-  initReachRef = Ref [],
 }
 
 -- Source-location attribution: the span of the innermost construct around a check
@@ -1021,7 +1021,7 @@ defaultReceiverOrdinal = -1
 
 export
 emptyImplUniverse : ImplUniverse
-emptyImplUniverse = ImplUniverse mregEmpty mregEmpty
+emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 
 -- builtin constructors available without the prelude (mirrors initial_env)
 export

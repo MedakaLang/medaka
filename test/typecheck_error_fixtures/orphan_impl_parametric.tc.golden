@@ -1,0 +1,1 @@
+TYPE ERROR: impl of `Bounded` for `List a` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `Bounded` or of one of the head's types (`core`), or wrap the type in a local `data`

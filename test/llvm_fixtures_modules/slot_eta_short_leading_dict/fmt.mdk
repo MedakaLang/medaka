@@ -8,3 +8,12 @@ export impl Shown Int where
 
 export interface Fmt a where
   fmtWith : Shown b => a -> b -> String
+
+export impl Fmt Int where
+  fmtWith n = b => intToString n ++ "/" ++ shown b
+
+export impl Fmt (List a) requires Fmt a where
+  fmtWith xs =
+    b => match xs
+      [] => "[]"
+      x :: _ => "[" ++ fmtWith x b ++ "]"

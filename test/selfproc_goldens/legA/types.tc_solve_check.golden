@@ -1,7 +1,7 @@
 absorbMeeting : Map Int Unit -> List (List Int) -> List (List Int) -> Bool -> (Map Int Unit, List (List Int), Bool)
 armNumGuard : GraphCtx -> NumGuard -> ArmedGuard
-bucketAnyLonger : List (List Ty, List Require) -> Int -> Bool
-bucketRecvMatch : List (List Ty, List Require) -> Mono -> Bool
+bucketAnyLonger : List ImplRow -> Int -> Bool
+bucketRecvMatch : List ImplRow -> Mono -> Bool
 callOblsWindow : ModuleCtx -> Int -> List (IfaceRef, List Mono, Option Loc)
 callPredOf : (IfaceRef, List Mono, Option Loc) -> List (IfaceRef, List Mono, Option Loc)
 checkCallObligationsU : ModuleCtx -> Bool -> ImplUniverse -> List UObligation -> Unit

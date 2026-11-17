@@ -205,6 +205,9 @@ ambiguityCode = "T-AMBIGUOUS-INSTANCE"
 noImplCode : String
 noImplCode = "T-NO-IMPL"
 
+orphanCode : String
+orphanCode = "T-ORPHAN-IMPL"
+
 -- A checker's codes agree with a selection: accepted iff unique, a missing
 -- instance is the missing-instance rejection (§6 C1) and never ambiguity,
 -- and ambiguity is reported exactly when the model says so.
@@ -581,9 +584,7 @@ prop "a literal is defaulted exactly when no surviving channel can determine it"
   fst (checkFlat (placeProgram p t1 t2)) == placeVerdict p t1 t2
 
 -- Where the module holding the other impls sits relative to the entry,
--- which never imports it. The entry's probe is a function: a top-level value
--- initialised through an impl of a module its own module does not import is
--- rejected on its own (I7, T-INIT-UNIMPORTED-IMPL).
+-- which never imports it.
 public export data Place5 = BeforeEntry | AfterEntry deriving (Eq, Debug)
 
 i5Modules : List Head -> List Head -> Goal -> Place5 -> List (String, String)
@@ -604,14 +605,17 @@ i5Modules imported other goal place =
     BeforeEntry => [("base", base), ("inst", inst), ("law", entry)]
     AfterEntry => [("base", base), ("law", entry), ("inst", inst)]
 
-{- §8 I5: candidacy is graph-global. The impls of a module the entry never
-   imports, before or after it in the graph's order, are candidates exactly
-   like the imported ones, so the C1 model over the union decides. -}
-prop "instance candidacy ranges over every module of the graph" (imported : List Head) (other : List Head) (goal : Goal) (place : Place5) =
+{- §8 I5: candidacy is the import closure. The impls of a module the entry
+   never imports, before or after it in the graph's order, are not candidates,
+   so the C1 model over the imported ones alone decides. Each of those impls
+   is an orphan (§8 I5.1), rejected where it is declared, so that code is
+   present exactly when the module declares one. -}
+prop "instance candidacy ranges over the entry's import closure" (imported : List Head) (other : List Head) (goal : Goal) (place : Place5) =
   let hs = nub imported
   let os = filter (h => not (any (== h) hs)) (nub other)
   let (codes, _) = graphCodesAndSchemes (i5Modules hs os goal place)
-  selectionAgrees (c1Model (hs ++ os) goal) codes
+  selectionAgrees (c1Model hs goal) (filter (/= orphanCode) codes)
+    && hasCode orphanCode codes == not (isEmpty os)
 
 -- Self-tests: each family's comparison rejects a hand-built wrong case, and
 -- one fixed program per family is checked against its model.

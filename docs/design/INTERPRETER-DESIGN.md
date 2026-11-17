@@ -817,10 +817,9 @@ decision in §11 (D10 to D13); each changes `docs/spec/` and is filed as its own
   the stdlib separately compiled, so this becomes a law: a new feature whose semantics
   needs the whole program (specialisation-dependent meaning, global instance resolution
   at link time) is a design finding, not a sprint slice. The census missed one:
-  instance candidacy is graph-global (`docs/spec/DICT-SEMANTICS.md` I5), so a user impl
-  can change what a library call selects (#5288). `docs/design/INSTANCE-SCOPE-DESIGN.md`
-  scopes candidacy to the import closure and rejects orphan impls, which makes L5 hold;
-  step 3 of §12.1 waits on it.
+  instance candidacy was graph-global, so a user impl could change what a library call
+  selected (#5288). `docs/design/INSTANCE-SCOPE-DESIGN.md` scopes candidacy to the import
+  closure and rejects orphan impls (`docs/spec/DICT-SEMANTICS.md` I5), which makes L5 hold.
 
 ## 11. Decisions
 

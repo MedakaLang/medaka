@@ -1,3 +1,7 @@
+import lib.rca1265_dog.{Dog(..)}
+
 export interface Greet x where
   speak : x -> String
   speak _ = "B-default"
+
+export impl Greet Dog

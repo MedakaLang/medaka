@@ -2,6 +2,10 @@
 -- `checkCoherence` can see this one -- each declares a single `D` impl -- so it is
 -- reported by `globalCoherenceConflict` alone, span-less, naming both modules.
 import base.{Pair(..), D, dname}
+-- The pair is a warning only because this module imports the other half's (§8 I5.4).
+import lib
 
-impl D (Pair a Int) where
+public export data O = O
+
+impl D (Pair a O) where
   dname _ = 20

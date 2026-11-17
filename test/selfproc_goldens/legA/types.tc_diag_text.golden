@@ -43,6 +43,7 @@ cohCrossModuleMsg : String -> String -> String -> String
 cohIncomparableHelp : String
 cohOverlapMsg : String -> List Mono -> List Mono -> String
 cohPreludeOverlapMsg : String -> List Mono -> List Mono -> String
+cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
 collapsesEffvarsMsg : String -> Ty -> String
 collapsesTyvarsMsg : String -> Ty -> String
 constrainedApplicationText : Mono -> Mono -> List String -> String
@@ -134,6 +135,7 @@ ordinalSentinelMsg : String
 ordinalWord : Int -> String
 ordinaryInPatternSlotMsg : String -> String -> String
 originPhrase : TyConOrigin -> String
+orphanImplMsg : String -> String -> List String -> String
 overAppliedMsg : String -> Int -> Int -> String
 paramVarianceMismatchMsg : List Atom -> List Atom -> String
 partialExistentialUpdateMsg : String -> List String -> String
@@ -187,7 +189,6 @@ unboundVarMsg : String -> String
 undeclaredConstraintMsg : String -> Ty -> String -> String -> String
 undeclaredImplPredicateMsg : String -> String -> String
 undeclaredImplPrerequisiteMsg : String -> String -> String -> String
-unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
 unknownCtorMsg : String -> String
 unknownFieldMsg : String -> String -> String
 unknownRecordMsg : String -> String

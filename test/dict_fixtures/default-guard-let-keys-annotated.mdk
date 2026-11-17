@@ -2,17 +2,23 @@
 -- `Int`.  The `let`'s boundary holds the enclosing body's `a`, so grounding `e`
 -- would leave `Index (Array a) Int Int` with no instance, and `e` is withheld;
 -- the body's second determination fixes `e = a`.  Hand-derived: 3.75, then 7.
-impl Index (Array a) Float a where
-  index xs _ = xs[1]
+-- The Int and Float keys are on the local `Vec` wrapper, so both impls are in this module.
+data Vec a = Vec (Array a)
+
+impl Index (Vec a) Int a where
+  index (Vec xs) i = xs[i]
+
+impl Index (Vec a) Float a where
+  index (Vec xs) _ = xs[1]
 
 interface Report t where
   report : t -> String
 
-impl Report (Array a) requires Num a, Debug a where
+impl Report (Vec a) requires Num a, Debug a where
   report v =
     let s = v[0 : Int] + v[1 : Int]
     debug s
 
 main =
-  println (report [|1.5, 2.25|])
-  println (report [|3, 4|])
+  println (report (Vec [|1.5, 2.25|]))
+  println (report (Vec [|3, 4|]))

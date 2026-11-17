@@ -1,0 +1,19 @@
+-- §8 I5 across a module boundary. `impl Pretty (List Color)` is legal here (the
+-- head mentions the local `Color`) and is more specific than the library's
+-- `impl Pretty (List a)`. A goal solved in this module selects it; the library's
+-- two binders were elaborated without it and both commit to the general impl.
+-- Hand-derived: list, list, user-colors.
+import lib.{Pretty, pretty, prettyUnsigned, prettySigned}
+
+data Color = Red
+
+impl Pretty Color where
+  pretty _ = "color"
+
+impl Pretty (List Color) where
+  pretty _ = "user-colors"
+
+main =
+  println (prettyUnsigned Red)
+  println (prettySigned Red)
+  println (pretty [Red])

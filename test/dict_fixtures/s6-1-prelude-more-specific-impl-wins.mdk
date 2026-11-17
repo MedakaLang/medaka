@@ -2,10 +2,15 @@
 -- STRICTLY more specific program impl is coherent: most-specific-wins ranks it.
 --
 -- SPEC ANSWER (hand-derived): the prelude's `impl Display (List a)` is strictly less
--- specific than the program's `impl Display (List Bool)`, so the goal
--- `Display (List Bool)` has the program's impl as its unique ⊑-minimum.  ACCEPTED on
--- every verb, printing `bools`.
-impl Display (List Bool) where
-  display xs = "bools"
+-- specific than the program's `impl Display (List Color)`, so the goal
+-- `Display (List Color)` has the program's impl as its unique ⊑-minimum.  ACCEPTED on
+-- every verb, printing `colors`.  `Color` is local so the impl is not an orphan.
+data Color = Red
 
-main = println (display [True])
+impl Display Color where
+  display _ = "red"
+
+impl Display (List Color) where
+  display xs = "colors"
+
+main = println (display [Red])

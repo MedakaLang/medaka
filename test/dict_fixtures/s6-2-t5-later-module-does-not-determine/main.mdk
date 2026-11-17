@@ -1,0 +1,5 @@
+import a.{cell, shown}
+
+main =
+  cell := Some 1
+  println (shown ())

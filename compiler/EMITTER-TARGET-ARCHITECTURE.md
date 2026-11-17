@@ -758,7 +758,7 @@ encoded by ANF.
 | Reachability | identity-keyed DCE roots and edges, including every evidence/default/adapter/closure/global/extern edge |
 | Calls | call graph indexing the call decisions already encoded in ANF |
 | Closures | indexes and validates ANF's canonical capture IDs/order, callable shape, and explicit PAP plans; no second free-variable analysis |
-| Globals | strict, once, in the carried initialisation order (language-design I1 to I7); a cycle is rejected statically |
+| Globals | strict, once, in the carried initialisation order (language-design I1 to I6); a cycle is rejected statically |
 | Evidence | logical evidence schemas; the complete method dispositions produced by A-3 (#1112); frozen admissibility |
 | Data layout | owners, canonical field/ctor ordinals, runtime types |
 | Matching | semantic decision trees, guard/fallthrough structure |
@@ -907,7 +907,7 @@ claim is deliberately narrower than "this plan fixes every backend symptom".
 
 - one elaborated semantics refined by eval, Core, native, and Wasm;
 - effects erase after soundness checks and capability extraction;
-- strict top-level initialisation in dependency order (language-design I1 to I7), with a cycle rejected statically (`T-CYCLIC-VALUE`);
+- strict top-level initialisation in dependency order (language-design I1 to I6), with a cycle rejected statically (`T-CYCLIC-VALUE`);
 - one abstract value contract with two physical encodings;
 - native tagged words, Boehm, and the C runtime;
 - WasmGC typed references and host-managed GC;

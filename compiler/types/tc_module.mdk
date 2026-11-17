@@ -30,7 +30,7 @@ import types.tc_types.{
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), DeclEnvModule(..), DeclEnvs(..),
   OverlayHit(..), DrainFinding(..), EnvBinding(..), GoalKind(..), GraphCtx(..),
-  GraphMarks(..), GroupCtx(..), ImplEnv(..), ImplRow, LiveGoal(..),
+  GraphMarks(..), GroupCtx(..), ImplEnv(..), LiveGoal(..),
   MethodPredicateSlot(..), ModuleBindings(..), ModuleCtx(..), ModuleMarking(..),
   ModuleSeed(..), NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..),
   ObligationSite(..), RecordInfo(..), ScopedMember(..), ScopedScheme(..),
@@ -73,7 +73,8 @@ import types.tc_env.{
   extendTermBindings,
   extendVars,
   funDefs,
-  ieUniverseAt,
+  ieUniverse,
+  ieScopedFor,
   ifaceMethodNames,
   ifaceTabKey,
   importedBindings,
@@ -113,10 +114,9 @@ import types.tc_occurrence.{
   argDispatchIndicesById, binopDispatchMethod, dropResolvedNumlits, unopMethod
 }
 import types.tc_init.{
-  InitViolation(..), aliasImports, carriedImplReach, initGraphOf, initInputsAt,
-  initOrder, initReachSummary, initRulesAndOrder
+  InitViolation(..), aliasImports, initGraphOf, initInputsAt, initOrder,
+  initRulesAndOrder
 }
-import types.tc_solve_entail.{unimportedSelections}
 import types.value_main.{
   MainSpelling(..), definesTopMain, mainUseSite, mainUsedMsg
 }
@@ -164,8 +164,8 @@ import types.tc_unify.{
   widenOpenedFor
 }
 import types.tc_decls_types.{
-  checkDeclaredKinds, kindScopeOf, checkDeclAuthorityUses, checkEffectParams,
-  fromAstType
+  checkDeclaredKinds, checkImplOrphans, kindScopeOf, checkDeclAuthorityUses,
+  checkEffectParams, fromAstType
 }
 import types.tc_infer.{
   checkDeferredMatches, checkFixedWidthLiterals, checkWideLiterals,
@@ -179,8 +179,7 @@ import types.tc_groups.{
   registerSchemeObligations, sccProtectedSignatureIds, sccSchemes
 }
 import types.tc_diag_text.{
-  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg,
-  unimportedImplMsg
+  cyclicSuperIfaceMsg, cyclicValueMsg, ordinalSentinelMsg, topLevelEffectMsg
 }
 import types.effect_rows.{effrowNorm, pureRow}
 import frontend.desugar.{exprSpanLoc, joinLocs}
@@ -233,8 +232,8 @@ mapLocalSchemes mctx ((n, l, m) :: rest) =
 -- Seed the table from the declaration list THIS pass treats as the prelude, so that a
 -- synthetic occurrence's key and the prelude's own `impl Num Int` key agree.
 --
--- The source list is chosen for symmetry with `insertUnivImpl`, which is what
--- correctness depends on — not for tidiness.  `insertUnivImpl` keys the impl side off
+-- The source list is chosen for symmetry with the impl rows' keys, which is what
+-- correctness depends on — not for tidiness.  The impl side is keyed off
 -- `DImpl.implOrigin`, so this side must read the origin of the interface declaration
 -- that lives in the SAME universe:
 --   * With a real prelude, the prelude pass installs all four identities from `core`.
@@ -413,12 +412,12 @@ checkInterfaceCycles mctx prog ce cur =
 -- phantom, then super-impls, so no diagnostic changes rank against another family.  Pulling
 -- a member OUT of this sequence re-orders every accumulated diagnostic after it.
 -- The super-impl check reads stage K too, taking [cycCe] and [cycIe] at the same ordinal.
--- Both envs must be built over the same population: the whole-graph `deImpls` with the
--- reader's own ordinal on the Module arm, `buildFlatImplEnv` of the one list the Flat callers
--- hand `cycCe`'s peer.
+-- Both envs must be built over the same population: `deImpls` scoped to the reading
+-- module (`ieScopedFor`) on the Module arm, `buildFlatImplEnv` of the one list the Flat
+-- callers hand `cycCe`'s peer.
 -- Coherence reads stage K too, so this helper carries TWO `IE`s for the same reason it
 -- carries two `CE`s — [cohIe] is the env over the population [cohDecls] names (the USER
--- boundary, trap #5) and [cycIe] is built over the whole-graph population.  They are the
+-- boundary, trap #5) and [cycIe] is built over the module's scoped population.  They are the
 -- same env only on the paths where those two populations are already the same.  [cohIe] must
 -- contain the prelude at ordinal 0, since coherence pairs the module's own rows with the
 -- prelude's.
@@ -432,7 +431,7 @@ checkInterfaceCycles mctx prog ce cur =
 -- `cohRowsOwnedBy -1` → no rows → **it checks nothing, silently**;
 -- `checkInterfaceCycles`/`checkPhantomMethods` take
 -- `ceRowsVisibleAt -1`/`ceRowsOwnedBy -1` → likewise nothing; and `checkSuperImpls`,
--- whose row read is `ieCandidacyVisibleAt`, still finds no SUPERS
+-- whose rows come from the module-scoped env, still finds no SUPERS
 -- (`ceLookupAt … -1`) and so also reports nothing.  So the whole tail degrades to a
 -- SILENT ACCEPT — a loud→silent transition, which this repo ranks as a severity increase
 -- even while unreachable.
@@ -447,6 +446,7 @@ checkInterfaceCycles mctx prog ce cur =
 -- sentinel is the only self-identifying failure — and `globalCoherenceConflict` takes no
 -- ordinal at all (`cohRowsOf`, whole graph), so it is outside this guard entirely.
 runFinalChecks : ModuleCtx ->
+  String ->
   List Decl ->
   ClassEnv ->
   ClassEnv ->
@@ -454,9 +454,10 @@ runFinalChecks : ModuleCtx ->
   ImplEnv ->
   Int ->
   Unit
-runFinalChecks mctx cohDecls ownCe cycCe cohIe cycIe cur =
+runFinalChecks mctx mid cohDecls ownCe cycCe cohIe cycIe cur =
   ordinalSentinelGuard mctx cur
   checkCoherence mctx cohIe cur
+  checkImplOrphans mctx mid cohIe cur
   checkInterfaceCycles mctx cohDecls cycCe cur
   checkPhantomMethods mctx ownCe cur
   checkSuperImpls mctx cohDecls cycCe cycIe cur
@@ -671,48 +672,32 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `prog` (already O(N)).  `appendUniverseAccums` grows no impl universe: the impl
   -- population is `IE`, bound below as `moduleImplUniv`.
   appendUniverseAccums gctx prog0
-  -- THE `IE` READER: a production read of stage K's `IE`.  A second production read,
-  -- `ieRowsVisibleAt`, exists: do NOT describe this one as "the ONE place".  No `obUniv*`
-  -- `CrossRun` accumulator exists beside it: two sources of truth for "what impls exist" is
-  -- what design law L1 forbids.  The migration narrative and the whole-prefix equality
-  -- measurement are in `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §9.5a; what stays here
-  -- are the facts a reader of this line needs.
+  -- THE `IE` READER: a production read of stage K's `IE`.  `ieRowsAll` and
+  -- `ieHeadRows` are further production reads: do NOT describe this one as "the ONE
+  -- place".  No `obUniv*` `CrossRun` accumulator exists beside it: two sources of
+  -- truth for "what impls exist" is what design law L1 forbids.
   --
-  -- This is not filtered to this module's ordinal prefix.  `ieSnapAt` routes through
-  -- `ieCandidacyVisibleAt`, which is `True`, so this binding is the WHOLE GRAPH's impl
-  -- universe regardless of `mid`'s ordinal.  This line is where C4/I2 is cashed: every
-  -- obligation check on the multi-module path knows the same impl population in every
-  -- module — *"import scoping never decides which instances exist"*
-  -- (`docs/spec/DICT-SEMANTICS.md` §8 I5).  It WIDENS the same-spelled-interface reach that
-  -- topological prefix scoping narrowed by accident; expected and licensed, but an
-  -- acceptance delta.  The pin that graded that delta no longer exists:
-  -- `test/must_fail_fixtures/1072-overlap-xmod-bare-head-arm-order` is gone from the tree
-  -- (derive: `ls test/must_fail_fixtures | grep 1072`) — see §9.5a; do not read its absence
-  -- as "already drained".
-  --
-  -- `declEnvsOrdOf mid` is still passed and is now inert on this path.  It is
-  -- kept so the call site does not move and so re-scoping candidacy later is a
-  -- one-line change; do not "simplify" it away, and do not read its presence as
-  -- evidence a filter is still applied.  Its `-1` miss sentinel is likewise vacuous
-  -- here — an unknown module id now gains the whole graph rather than losing
-  -- everything, the opposite of the fail-CLOSED story `declEnvsOrdOf` documents for
-  -- the NAME axis.
+  -- The env is scoped to this module (`ieScopedFor`): the impls of the module, the
+  -- prelude and its transitive imports, never filtered by the module's ordinal
+  -- prefix.  This line is where I5 is cashed: an obligation check on the multi-module
+  -- path knows the impls the import closure declares, so a module an entry never
+  -- imports contributes none (`docs/spec/DICT-SEMANTICS.md` §8 I5).
   --
   -- Bound once, read twice, and the "once" is load-bearing.  There are TWO Module-arm
   -- consumers — `residualUnivRef` just below, and the end-of-body obligation `obUniv`.  Do
-  -- not re-derive the projection at the second site: it is a whole-prefix rebuild, so a
-  -- second call doubles this binding's already-measured per-module cost for a value that
-  -- cannot have changed (both `ord` and `IE` are immutable for the whole module).  A third
-  -- consumer should take this binding too, or say in writing why it needs a different
-  -- ordinal.
-  let moduleImplUniv =
+  -- not re-derive the view at the second site: a second call doubles this binding's
+  -- per-module cost for a value that cannot have changed (both the scope and `IE` are
+  -- immutable for the whole module).  A third consumer should take this binding too, or
+  -- say in writing why it needs a different scope.
+  let scopedImpls =
     let envs = gctx.declEnvsRef.value
-    ieUniverseAt (declEnvsOrdOf mid envs) envs.deImpls
+    ieScopedFor mid envs envs.deImpls
+  let moduleImplUniv = ieUniverse scopedImpls
   -- Stash the impl universe the RESIDUAL REDUCER entails against (`residualPredsOf`, called
   -- from each generalizing group's close).  This is NOT a third source: it is the SAME two
   -- arm-gated sources the end-of-body obligation checkers consume — `buildImplUniverse prog`
-  -- on Flat, and the `IE` projection on Module (which carries this module's own impls, its
-  -- ordinal being included by `declEnvVisibleAt`).  Built ONCE per module rather than per
+  -- on Flat, and the `IE` view on Module (which carries this module's own impls, its
+  -- ordinal being in the env's scope).  Built ONCE per module rather than per
   -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
   -- A name the module's scope binds to a value at rungs 2 to 5 is that value
@@ -720,13 +705,13 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- and no method row is attached to its binding.
   let methodBound n = scopeClassIn gctx mid n /= ScopeValue
   let sigs = sigsOf prog
-  -- Impl existence is read from ONE graph-global table, `bodyImplEnvRef`, seeded just below
-  -- (`ieImplExistsForHead`).  Do not add a prefix-keyed existence table here: a cumulative
-  -- TOPOLOGICAL PREFIX disagrees with S2's impl universe, which is graph-global
-  -- (`SHADOW-SEMANTICS.md:183-186`, `:226`), so an importer shadow whose receiver's impl sat
-  -- in a topologically later module would answer "no impl" and call the standalone — a
-  -- located reject became exit 0 printing a `Box` pointer fed to `n + 1`, discriminated by
-  -- the order of two `import` lines.  One substrate, one decision.
+  -- Impl existence is read from ONE table, `bodyImplEnvRef`, seeded just below from the
+  -- module's scoped env (`ieImplExistsForHead`).  Do not add a prefix-keyed existence table
+  -- here: a cumulative TOPOLOGICAL PREFIX disagrees with S2's impl universe, which is the
+  -- import closure, so an importer shadow whose receiver's impl sat in a topologically later
+  -- module would answer "no impl" and call the standalone — a located reject became exit 0
+  -- printing a `Box` pointer fed to `n + 1`, discriminated by the order of two `import`
+  -- lines.  One substrate, one decision.
   -- `bodyImplEnvRef` holds the impl population seated on `IE`'s shape, on BOTH arms: one ref,
   -- so every reader has one substrate rather than an arm gate (see `buildFlatImplEnv` for the
   -- measured hazard on a path where `IE` is empty).  Its readers are the three selection
@@ -734,7 +719,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `grep -n bodyImplEnvRef compiler/types/*.mdk`.
   -- The Module arm is a pointer copy of the env `buildDeclEnvs` already built; it
   -- deliberately does NOT re-derive, for the reason `moduleImplUniv` gives above.
-  mctx.mcCells.bodyImplEnvRef := gctx.declEnvsRef.value.deImpls
+  mctx.mcCells.bodyImplEnvRef := scopedImpls
   -- Pre-inference ref setup (all pure/independent of the register+globalS block below,
   -- so order-safe): restore the cross-module dict accumulators `freshModuleCtx` just wiped.
 
@@ -2114,8 +2099,8 @@ appendUniverseAccums gctx prog =
   gctx.crossRun.universeMethodDispatchIdxByIdRef :=
     gctx.crossRun.universeMethodDispatchIdxByIdRef.value
       ++ argDispatchIndicesById prog
-  -- No impl universe is grown here: the Module arm's `obUniv` projects stage K's `IE` at the
-  -- reader's ordinal (`ieUniverseAt`), so this function no longer answers "what impls exist"
+  -- No impl universe is grown here: the Module arm's `obUniv` is a view of the module's
+  -- scoped `IE` (`ieUniverse`), so this function does not answer "what impls exist"
   -- at all; every line here is an interface/method accumulator.  Do not add an
   -- impl accumulator — `IE` is the one answer, and a second one is design law L1's
   -- divergence.
@@ -2988,25 +2973,25 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
   -- (#739's `q.f`, attributed nowhere), so no over-rejection is reintroduced.
   let (schemes, marked, mctx) =
     checkModuleFullImpl gctx runSeed mid seedVars accAll prog
-  -- The whole-graph `CE`, read at THIS module's ordinal — the same `declEnvsOrdOf mid` key
-  -- `seedCheckRun`'s overlay pool (`types/tc_state.mdk`) and `moduleImplUniv`
-  -- (`checkBodyImpl`) read at.  ONE env for both members; they differ only in which
+  -- The whole-graph `CE`, read at THIS module's ordinal (`declEnvsOrdOf mid`, the key the
+  -- oracle overlays above read at).  ONE env for both members; they differ only in which
   -- population they take from it (`ceRowsOwnedBy` vs `ceRowsVisibleAt`).
   let ceHere = declEnvsHere.deIfaces
   let ordHere = declEnvsOrdOf mid declEnvsHere
-  -- The whole-graph `IE`, read at the SAME `ordHere` — the same key `ceHere` and
-  -- `moduleImplUniv` (`checkBodyImpl`) read at.
-  -- Coherence reads the SAME whole-graph `IE` at the SAME `ordHere`, and takes this
+  -- The whole-graph `IE`; `cycIe` below is it scoped to this module, as `moduleImplUniv`
+  -- (`checkBodyImpl`) is.
+  -- Coherence reads the unscoped whole-graph `IE` at `ordHere`, and takes this
   -- module's OWN rows from it (`cohRowsOwnedBy`) — the population `prog` named, derived in
   -- `checkCoherence`'s header.  This env came from `buildDeclEnvs`, which seats the prelude
   -- at ordinal 0, so the module's rows are also paired with the prelude's.
   runFinalChecks
     mctx
+    mid
     prog
     ceHere
     ceHere
     declEnvsHere.deImpls
-    declEnvsHere.deImpls
+    (ieScopedFor mid declEnvsHere declEnvsHere.deImpls)
     ordHere
   -- L1's initialisation graph (`types/tc_init`) and its rules: purity (I2), cycles (I3).
   let initInputs =
@@ -3017,10 +3002,8 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
       marked
       mctx
       declEnvsHere
-      ordHere
       binopDispatchMethod
       unopMethod
-      (moduleUnimportedSelections gctx mid mctx)
   let graph = initGraphOf initInputs
   let (violations, order) = initRulesAndOrder initInputs graph
   each
@@ -3028,13 +3011,7 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
       ImpureValue name row loc =>
         pushTypeErrorAt mctx TToplevelEffect loc (topLevelEffectMsg name row)
       CyclicValue name path loc =>
-        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path)
-      UnimportedImpl name foreign path loc =>
-        pushTypeErrorAt
-          mctx
-          TInitUnimportedImpl
-          loc
-          (unimportedImplMsg mid name foreign path))
+        pushTypeErrorAt mctx TCyclicValue loc (cyclicValueMsg name path))
     violations
   -- I4: a top-level `main` is never initialised, so no declaration may read it.
   match mainUseSite (mainSpellingsOf mctx declEnvsHere marked) marked
@@ -3043,8 +3020,6 @@ checkModuleFullDiags gctx mid seedVars oracleAcc accAll prog =
     None => ()
   gctx.crossRun.initOrdersRef :=
     (mid, order) :: gctx.crossRun.initOrdersRef.value
-  gctx.crossRun.initReachRef :=
-    (mid, initReachSummary graph) :: gctx.crossRun.initReachRef.value
   (
     schemes,
     marked,
@@ -3089,23 +3064,6 @@ mainSpellingsOf mctx envs marked =
           (optionOr [] (omLookup source envs.deDefiners)))
     imported
     (aliasImports marked)
-
--- The impl rows outside [mid]'s import closure, and the rows inside it that may run one
--- (`carriedImplReach`), that the sites its check just queued may select
--- (`unimportedSelections`), read from that stamping context.
-export
-moduleUnimportedSelections : GraphCtx ->
-  String ->
-  ModuleCtx ->
-  List (String, ImplRow)
-moduleUnimportedSelections gctx mid mctx = match gctx.graphRun.stampCtxs.value
-  c :: _ if c.scModule == mid =>
-    unimportedSelections
-      mctx
-      mid
-      (map fst (carriedImplReach mctx gctx.declEnvsRef.value mid))
-      c.scGoals
-  _ => panic "internal error: module `\{mid}` queued no stamping context"
 
 -- ── the other half of `selfDeclArities`, and it is NOT optional ──────────────
 -- `selfDeclArities` is a per-module VIEW; the ref it is written to is ALSO the ref the
@@ -3318,10 +3276,8 @@ withPreludeOrder mid seed (bindings, marked, mctx) =
         marked
         mctx
         envs
-        (declEnvsOrdOf "core" envs)
         binopDispatchMethod
         unopMethod
-        []
     cross.initOrdersRef :=
       ("core", initOrder (initGraphOf inputs)) :: cross.initOrdersRef.value
   (bindings, marked, mctx)

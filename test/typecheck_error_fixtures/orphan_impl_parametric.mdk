@@ -1,0 +1,5 @@
+impl Bounded (List a) where
+  minBound = []
+  maxBound = []
+
+main = 1 + 2

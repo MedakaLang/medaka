@@ -5,8 +5,8 @@
 --
 -- SPEC ANSWER (hand-derived): the sole `impl Sz Coin` lives in `instances.mdk`,
 -- which this module does not import -- it reaches it only TRANSITIVELY, through
--- `relay`. Under I2 the instance is nonetheless in `IE`, so the goal `Sz Coin`
--- at line 4 resolves and prints `sz (Coin 42)` = 42. Under a per-module instance
+-- `relay`. The instance is nonetheless in this module's import closure, so the goal
+-- `Sz Coin` resolves and prints `sz (Coin 42)` = 42. Under a per-module instance
 -- set it would be an unentailed goal and the program would be rejected -- which
 -- is C4's own failure mode ("otherwise C1/C2 hold only locally and coherence
 -- fails across module boundaries").
@@ -15,9 +15,9 @@
 --
 -- Note the two things that are DELIBERATELY not imported here: the impl (impls
 -- have no importable name) and `instances` itself (not even the bare form). The
--- named imports are the interface, its method, the type's constructor, and one
--- unrelated function two modules away.
-import iface.{Sz, sz, Coin(..)}
-import relay.{bump2}
+-- named imports are the interface, its method, and two functions of `relay`; `Coin`
+-- is never named here, only passed through.
+import iface.{Sz, sz}
+import relay.{bump2, mkCoin}
 
-main = println (sz (bump2 (Coin 40)))
+main = println (sz (bump2 (mkCoin 40)))

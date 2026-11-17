@@ -1,0 +1,4 @@
+export interface C a where
+  c : a -> String
+
+public export data Pair a b = Pair a b

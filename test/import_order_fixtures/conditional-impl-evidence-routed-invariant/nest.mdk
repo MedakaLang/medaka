@@ -1,7 +1,7 @@
 -- The generalizing module DOES import the conditional impl, so the evidence registry
 -- can reach it and the residual `Tag a` survives into `nest`'s scheme.
-import iface.{Tag, tagOf, Wrap}
-import wrapimpl
+import iface.{Tag, tagOf}
+import wrapimpl.{Wrap}
 
 export nest x = tagOf (Wrap x)
 

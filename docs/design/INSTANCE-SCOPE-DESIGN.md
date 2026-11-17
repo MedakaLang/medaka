@@ -1,6 +1,7 @@
 # Instance scope: a module means what its imports say
 
-**Status:** design, 2026-11-14. Nothing in this document is implemented in `main`.
+**Status:** implemented by sprint `instance-scope` (#5312), §6's deletion of
+I7 and of `libraryUserImplRefs` included. Written 2026-11-14.
 It answers #5288 (library calls that resolve to user-owned impls break a separately
 built package), the question step 3 of the interpreter epic (#4811, package build) is
 waiting on. The decisions in §9 were adopted under the `decision-triage` skill; Val can
@@ -111,14 +112,20 @@ is legal only in `I`'s module as well: nobody else declares anything in it.
 ### S3. Compiler-provided types
 
 A type the compiler provides (`Int`, `List`, `Array`, `U8`, …) has no declaration, so
-S2 needs to be told its declaring module. One table assigns each a home: the prelude by
-default, and the stdlib module that already carries its impls for the sized integers
-(`U8` → `u8`, `U16` → `u16`, `U32` → `u32`, `U64` → `u64`, `I32` → `i32`, `I64` → `i64`)
-and for `Array` (`array`). The table lives beside the list of builtin type names the
-resolver already holds, and S2 reads it as "declared in".
+S2 needs to be told who declares it. Most belong to the prelude. The sized integers and
+`Array`, whose impls sit in `u8` … `i64` and `array`, belong to the standard library as
+a whole: a module the stdlib owns may declare an impl for one, and a user module may
+not. Ownership is the loader's path fact (`stdlibOwnership`), not the module's name:
+the first implementation matched the name `u8`, which rejected the scratch copy of
+`stdlib/array.mdk` that the property harness compiles and would have accepted a user
+module called `array`. A scratch entry that stands for a stdlib file inherits that
+file's ownership.
 
-This keeps today's behaviour for those types: `(1 : U8) == 2` needs `import u8`, because
-`Eq U8` is declared there. Moving the impls into the prelude instead would cost prelude
+`(1 : U8) == 2` needs `import u8`, because `Eq U8` is declared there. Before S1 that
+import could be anywhere in the program; under S1 it must be in the closure of the
+module that writes the comparison (measured: a module that takes a `U8` and compares
+it without importing `u8` was accepted when the entry imported `u8`, and is rejected
+now). Moving the impls into the prelude instead would cost prelude
 size on every `check`; the N4 ruling measured that for three `U64` impls and accepted it
 only because the prelude's own code needs them.
 
@@ -143,8 +150,25 @@ goals over subterms of `τ̄`.
 
 **Corollary: no duplicate heads across modules.** If modules `n1 ≠ n2` both declared an
 impl with the same head, each would declare something the head mentions and so each
-would import the other. Imports are acyclic. The coherence scan therefore needs to pair
-a module's impls only with the impls in its own closure.
+would import the other. Imports are acyclic.
+
+The corollary is about identical heads only. Two modules that do not import each other
+can still declare overlapping impls where neither is more specific
+(`impl C (Result TA b)` in the module of `TA`, `impl C (Result a TB)` in the module of
+`TB`). A closed goal both match is ambiguous wherever it can be stated, by C1. A goal
+that is not closed commits in its own module (below), so an unsigned binder in each
+module would reduce through that module's impl and one program would answer
+`C (Result TA TB)` two ways, with no goal site in either module seeing the overlap.
+Such a pair is therefore an error of the program that loads both modules
+(`T-CONFLICTING-IMPL`, Val 2026-11-16;
+`test/dict_fixtures/i5-scope-incomparable-overlap-unrelated-modules`). When one of the
+two modules imports the other the pair stays a warning, because the importing module
+has both impls in scope and reports a closed goal that matches both
+(`test/dict_fixtures/i5-scope-incomparable-overlap-importing-module`). The sweep is a
+statement about the program, so it keeps reading every impl in the graph. It is the one
+rule here under which a module that checks alone can be rejected in a program: Rust
+avoids the case by forbidding both impls outright (its orphan rule does not count a
+local type below a foreign head), which S2 deliberately does not do.
 
 **Goals that are not closed.** These are the only places S1 changes an answer, and in
 each the new answer is the one separate compilation requires.
@@ -213,8 +237,18 @@ migration slice sorts each file into one:
   retired with the rule it pins, or rewritten as a `T-ORPHAN-IMPL` rejection.
 - **About #5288.** The three `split_refuse_*` programs become rejection fixtures.
 
-Not measured here: how many answers S1 changes once the orphans are gone (§3's
-unification cases). That needs S1 built; slice 4 of §11 reports it.
+How many answers S1 changes once the orphans are gone, measured with S1 built: a
+two-arm `medaka check` over the same 6,863 files (base binary against the scoped one,
+comparing exit code, inferred schemes and diagnostics) changed 9 files, every one of
+them a fixture that declares an orphan. No program free of orphans changed its
+verdict, a diagnostic or an inferred scheme. §3's unification cases are real (the
+`test/dict_fixtures/i5-scope-*` units pin each) but nothing in the tree depended on
+the old answer.
+
+Cost: `medaka check compiler/driver/medaka_cli.mdk`, user-mode instructions, three runs
+each on a loaded box: base 83.3 to 83.9 billion, scoped 83.6 to 85.2 billion (medians
+83.7 and 84.2, +0.7%, inside the run-to-run spread). `diff_compiler_perf_scaling`'s
+modules shape: ratios 2.31 and 2.56 against 2.29 and 2.54 at base, ceiling 3.0.
 
 ## 6. What it deletes
 
@@ -286,12 +320,17 @@ successor), IS2 is one check.
 ## 10. Residuals
 
 - **A compiler-provided type named without its home.** `U8` can be written in a module
-  that does not import `u8`. A goal on it there finds no impl and is rejected, as
-  today. If the prelude ever declared a fully general `impl I a`, such a module would
+  that does not import `u8`. A goal on it there finds no impl and is rejected (§2 S3). If the prelude ever declared a fully general `impl I a`, such a module would
   select it while an importer of `u8` selects `I U8`. No stdlib interface has a fully
   general impl today (measured: no `impl I a` in `stdlib/`). Filed as a follow-up; the
   fix, if one is ever needed, is to refuse a goal that mentions a homed type whose home
   is outside the closure.
+- **Drivers that do not say who owns a module.** `check`, `run` and `build` pass the
+  loader's ownership fact. The in-process check of `medaka test`, the LSP, the REPL and
+  the probe entries do not, and there a module of unknown ownership is allowed an impl
+  on a sized integer or `Array` (never on a prelude type). A user impl of that kind is
+  therefore reported by `check` and `build` and not by the editor. Follow-up: thread
+  the fact through those drivers and delete the unknown case.
 - **Unsigned exported library binders.** §3's R-STABLE case changes an inferred type
   only when a downstream module declares a more specific impl. The implementation
   sprint's differential run reports every such change in the tree.
