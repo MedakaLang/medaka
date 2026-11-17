@@ -11,6 +11,20 @@
 # --hostname` is given) before use, and see docs/ops/PDS-DEPLOY.md for the
 # rest of the procedure — the port here must match `pds serve --port`.
 #
+# Each hosted `did:web` account answers on a hostname of its own, and every
+# one of them must reach this server. Give them ALL to this ONE site block as
+# a single comma-separated address list:
+#
+#   pds.example.com, alice.example.com, bob.example.com {
+#
+# so one set of directives below covers every hostname. A second site block
+# would need every directive again, and a hostname that missed one would be
+# proxied without that hardening: the HSTS header, the body limit and the
+# `X-Forwarded-For` pin. `pds/test/deploy_config_lint_test.mdk` refuses a
+# file with more than one site block. Caddy obtains a certificate for each
+# name in the list; the DNS record for it must exist first
+# (docs/ops/PDS-DEPLOY.md, "Adding an account").
+#
 # `request_body`'s `max_size` is set to the exact byte count of the PDS's
 # own largest body ceiling (`maxBlobBytes` / `maxHttpClientBodyBytes`, both
 # 5242880 bytes, pds/lib/resource_limits.mdk) — a unit suffix like `5MB` is

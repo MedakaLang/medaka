@@ -6,7 +6,7 @@ server a Bluesky account lives on: signed repository commits, the record, blob,
 sync, identity, and session endpoints, and the well-known paths.
 
 It is **live at `pds.medaka-lang.dev`**, hosting the language's own Bluesky
-account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` creates the first, and a command to add another is milestone MA3 of docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9. One operator runs it, behind a same-box reverse proxy, for every account it hosts. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
+account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` or `pdsd account add` creates the first, and `pdsd account add` adds each later one with the server stopped (docs/ops/PDS-DEPLOY.md § "Adding an account"). One operator runs it, behind a same-box reverse proxy, for every account it hosts. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
 experimental: read the two caveat lists below before relying on any of it. The
 write-up of how it was built is [docs/blog/pds.md](../docs/blog/pds.md).
 

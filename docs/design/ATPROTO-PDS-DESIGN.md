@@ -23,7 +23,8 @@ signing-parity gate now runs on the merge tier as a required check, and only
 its `SIGNING_DEEP=1` arm stays nightly — `docs/ops/PDS-RUNBOOK.md` §3 carries
 the per-deploy confirmation of that arm. The firehose
 (`#2608`, Phase 5) is no longer open — see §7 Q3. Multi-repository support stays out of scope
-through 0.1.0 by design (§0, P14).
+through 0.1.0 by design (§0, P14); the redesign that lifts it is built on the branch
+`pds-multi-account` (P14 below).
 
 A Personal Data Server for the AT Protocol, written in Medaka, hosted on the
 dev box behind Caddy. This is simultaneously the most demanding Medaka program
@@ -1242,10 +1243,12 @@ construction) and stays that shape through 0.1.0 — no slice implemented
 multi-repository either way, and no note since has overturned it. The
 redesign that lifts it is
 [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
-(2026-11-16). Milestone MA1 is built on the long-running branch
+(2026-11-16). Milestones MA1 to MA3 are built on the long-running branch
 `pds-multi-account`: the pure core hosts any number of accounts and addresses
-each request to one, and the shell still loads one; this paragraph describes
-every binary built before milestone MA3.
+each request to one, the shell hosts the accounts `data/accounts/` lists, and an
+operator adds one with `pdsd account add`
+([`docs/ops/PDS-DEPLOY.md`](../ops/PDS-DEPLOY.md) § "Adding an account"); this
+paragraph describes every binary built before that branch merges.
 
 Still owed: deployment behind Caddy under systemd. **That is the first point
 with a running, useful, externally reachable artifact.**
