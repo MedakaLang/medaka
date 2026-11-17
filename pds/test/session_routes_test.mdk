@@ -36,28 +36,21 @@ import lib.credential.{
   makeCredential,
   passwordFromText,
 }
-import lib.handlers.{
-  pdsServer,
-  refreshTokenSeconds,
-  serverLinksEmpty,
-  sessionFamilyLifetimeSeconds,
-}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  classifyLogin,
-  handleBytes,
-  makeAccount,
-}
+import lib.handlers.{refreshTokenSeconds, sessionFamilyLifetimeSeconds}
+import lib.server_core.{RequestContext(..), Server, classifyLogin}
 import lib.store.{
   Store,
   storeCredential,
   storeEmpty,
   storeWithCredential,
-  storeWithServerSecret,
 }
-import test.fixture_support.{altTestKey, contextAt}
+import test.fixture_support.{
+  altTestKey,
+  contextAt,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStoreWithSecret,
+}
 import test.request_support.{authOf, loginJson, postJson}
 import test.response_support.{
   jsonBody, outcome, responseText, settled, stringField
@@ -78,17 +71,8 @@ accountHostText = "pds.test"
 password : String
 password = "s-sessions-test-password"
 
-account : Account
-account =
-  resultOrPanic
-    "session_routes_test: account"
-    (makeAccount accountDidText accountHandleText accountHostText)
-
 server : Server <Mint {"access", "refresh"}, Sign "commit">
-server =
-  resultOrPanic
-    "session_routes_test: server"
-    (pdsServer account serverLinksEmpty "test-driver")
+server = fixtureServer accountDidText accountHandleText accountHostText
 
 -- A fixed session secret. The seam only ever compares a MAC against it, so a
 -- fixture value is as good as an entropy-drawn one here; the real server
@@ -125,7 +109,7 @@ configuredStore () = match !configuredStoreCell
   Some v => v
   None =>
     let v =
-      let withSecret = storeWithServerSecret altTestKey storeEmpty
+      let withSecret = fixtureStoreWithSecret altTestKey storeEmpty
       storeWithCredential (credential ()) withSecret
     configuredStoreCell := Some v
     v
@@ -172,7 +156,7 @@ verdictFor salt bytes store = verdictAgainst salt store bytes
 -- | The same store with no credential at all, which is what a server that was
 -- never given a password would hold.
 credentiallessStore : Store
-credentiallessStore = storeWithServerSecret altTestKey storeEmpty
+credentiallessStore = fixtureStoreWithSecret altTestKey storeEmpty
 
 testInstant : Int
 testInstant = 1700000000
@@ -221,7 +205,7 @@ send : RequestContext ->
   Bytes ->
   <Kdf, Mint {"access", "refresh"}, Sign "commit"> (Store, Bytes)
 send context store bytes =
-  handleBytes
+  fixtureHandleBytes
     server
     { context | login = verdictAgainst noUpgradeSalt store bytes }
     store
@@ -251,7 +235,11 @@ sendWithVerdict : Option LoginVerdict ->
   Bytes ->
   <Mint {"access", "refresh"}, Sign "commit"> (Store, Bytes)
 sendWithVerdict verdict store bytes =
-  handleBytes server { contextAt testInstant 40 | login = verdict } store bytes
+  fixtureHandleBytes
+    server
+    { contextAt testInstant 40 | login = verdict }
+    store
+    bytes
 
 createSessionNsid : String
 createSessionNsid = "com.atproto.server.createSession"

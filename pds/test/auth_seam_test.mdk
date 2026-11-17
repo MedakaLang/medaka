@@ -43,7 +43,7 @@ import hex.{decode}
 import json.{Json(..), get, jObject, parse, stringify}
 import list.{lookup, sort}
 import test.{expectEach, expectEqual, expectNotEqual}
-import lib.handlers.{pdsRegistry, pdsServer, serverLinksEmpty}
+import lib.handlers.{pdsRegistry}
 import lib.hmac_sha256.{hmacSha256FixedKey}
 import lib.jws.{b64uEncode}
 import lib.jwt.{
@@ -68,8 +68,6 @@ import lib.server_core.{
   accessAudience,
   classifyProxy,
   classifyServiceAuth,
-  handleBytes,
-  makeAccount,
   makeServer,
   refreshAudience,
   serverDid,
@@ -80,7 +78,6 @@ import lib.store.{
   storeEmpty,
   storeSessionOpen,
   storeWithRepo,
-  storeWithServerSecret,
 }
 import lib.tid.{tidParse}
 import lib.xrpc.{
@@ -97,6 +94,12 @@ import lib.xrpc.{
   queryEndpoint,
   registryEndpoints,
   serviceAuthRouteNsids,
+}
+import test.fixture_support.{
+  fixtureAccount,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStoreWithSecret,
 }
 import test.response_support.{bodyText}
 import lib.sign.{SecretKey, Sign, secretKeyFromBytes}
@@ -140,10 +143,7 @@ testContext =
   RequestContext { nowSeconds = testInstant, nonce = testNonce, login = None }
 
 account : Account
-account =
-  resultOrPanic
-    "auth_seam_test: account setup failed"
-    (makeAccount accountDidText "alice.example" accountHostText)
+account = fixtureAccount accountDidText "alice.example" accountHostText
 
 -- ── the synthetic subject ───────────────────────────────────────────────────
 
@@ -201,7 +201,7 @@ syntheticServer = makeServer account syntheticRegistry syntheticHandler
    verifies against it and none is a credential on it: a good signature inside
    its window is not on its own a session. -}
 secretOnlyStore : Store
-secretOnlyStore = storeWithServerSecret testKey storeEmpty
+secretOnlyStore = fixtureStoreWithSecret testKey storeEmpty
 
 -- The same store with `goodToken`/`goodRefreshToken`'s session open, which is
 -- what makes those two credentials rather than merely well-formed tokens.
@@ -355,7 +355,7 @@ refusal bytes = "\{statusOf bytes} \{errorCodeOf bytes}"
 gatedWith : String -> <Mint {"access", "refresh"}> String
 gatedWith auth =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -365,7 +365,7 @@ gatedWith auth =
 gatedBody : String -> <Mint {"access", "refresh"}> String
 gatedBody auth =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -375,7 +375,7 @@ gatedBody auth =
 openWith : String -> <Mint {"access", "refresh"}> String
 openWith auth =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -385,7 +385,7 @@ openWith auth =
 openStatusWith : String -> <Mint {"access", "refresh"}> String
 openStatusWith auth =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -421,7 +421,7 @@ test "an expired token whose first character is an overlong is an invalid token"
       ++ B.drop 1 token
       ++ encodeUtf8 "\r\n"
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -469,7 +469,7 @@ test "the Bearer scheme is matched case-insensitively" =
 refreshWith : String -> <Mint {"access", "refresh"}> String
 refreshWith auth =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -479,7 +479,7 @@ refreshWith auth =
 refreshBody : String -> <Mint {"access", "refresh"}> String
 refreshBody auth =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       (configuredStore ())
@@ -492,7 +492,7 @@ refreshBody auth =
    leaves behind, and what a restart leaves behind for every token at once. -}
 test "a token whose session is not open is refused, signature notwithstanding" =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       secretOnlyStore
@@ -513,7 +513,7 @@ test "a refresh route with no Authorization header is refused 401" =
 
 test "a gated route on a store with no session secret is refused" =
   let (_, bytes) =
-    handleBytes
+    fixtureHandleBytes
       syntheticServer
       testContext
       storeEmpty
@@ -542,10 +542,7 @@ test "a public route is not closed by an unusable token" = expectEach [
 -- ── the real registry ───────────────────────────────────────────────────────
 
 pdsServerValue : Server <Mint {"access", "refresh"}, Sign "commit">
-pdsServerValue =
-  resultOrPanic
-    "auth_seam_test: pdsServer setup failed"
-    (pdsServer account serverLinksEmpty "test-driver")
+pdsServerValue = fixtureServer accountDidText "alice.example" accountHostText
 
 realRegistry : Registry
 realRegistry =
@@ -623,13 +620,21 @@ realPost : String ->
   <Mint {"access", "refresh"}, Sign "commit"> String
 realPost auth nsid =
   let (_, bytes) =
-    handleBytes pdsServerValue testContext storeEmpty (postRequest auth nsid)
+    fixtureHandleBytes
+      pdsServerValue
+      testContext
+      storeEmpty
+      (postRequest auth nsid)
   refusal bytes
 
 realGet : String -> <Mint {"access", "refresh"}, Sign "commit"> String
 realGet target =
   let (_, bytes) =
-    handleBytes pdsServerValue testContext storeEmpty (getRequest "" target)
+    fixtureHandleBytes
+      pdsServerValue
+      testContext
+      storeEmpty
+      (getRequest "" target)
   statusOf bytes
 
 {- | The order proof. `createRecord` against an unconfigured store would answer
@@ -669,7 +674,8 @@ test "the did:web document answers without a token" =
 -- | A request on the wire, through the real registry, as its response bytes.
 realWire : Bytes -> <Mint {"access", "refresh"}, Sign "commit"> Bytes
 realWire bytes =
-  let (_, response) = handleBytes pdsServerValue testContext storeEmpty bytes
+  let (_, response) =
+    fixtureHandleBytes pdsServerValue testContext storeEmpty bytes
   response
 
 -- | A request to `/xrpc/_health` with the given method, extra header lines
@@ -829,7 +835,7 @@ admittedRequest auth endpoint =
 serviceWire : Bytes -> <Mint {"access", "refresh"}, Sign "commit"> Bytes
 serviceWire bytes =
   let (_, response) =
-    handleBytes pdsServerValue testContext (serviceStore ()) bytes
+    fixtureHandleBytes pdsServerValue testContext (serviceStore ()) bytes
   response
 
 -- Every gated route in the real registry, by NSID.

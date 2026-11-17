@@ -25,23 +25,23 @@ import bytes.{Bytes, encodeUtf8}
 import json.{Json(..), get, stringify}
 import list.{sort}
 import string.{split}
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.jwt.{Mint, mintAccessToken}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..), Server}
 import lib.store.{
   Store,
   sessionFingerprint,
   storeEmpty,
   storeSessionOpen,
-  storeWithServerSecret,
 }
-import test.fixture_support.{field, meaningful, testKey, testNonce}
+import test.fixture_support.{
+  field,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStoreWithSecret,
+  meaningful,
+  testKey,
+  testNonce,
+}
 import test.response_support.{
   hasContentType, jsonBody, listedCids, rawBodyOf, statusLine
 }
@@ -78,17 +78,8 @@ testContext = RequestContext {
   login = None,
 }
 
-account : Account
-account =
-  resultOrPanic
-    "blob_handlers: account setup failed"
-    (makeAccount accountDidText accountHandleText accountHostText)
-
 server : Server <Mint {"access", "refresh"}, Sign "commit">
-server =
-  resultOrPanic
-    "blob_handlers: server setup failed"
-    (pdsServer account serverLinksEmpty "test-driver")
+server = fixtureServer accountDidText accountHandleText accountHostText
 
 accessToken : Unit -> <Mint "access"> String
 accessToken () =
@@ -104,7 +95,7 @@ accessToken () =
 -- with. No repository: no blob route touches the repository half.
 authorizedStore : Unit -> <Mint "access"> Store
 authorizedStore () =
-  let next = storeWithServerSecret testKey storeEmpty
+  let next = fixtureStoreWithSecret testKey storeEmpty
   storeSessionOpen
     (sessionFingerprint (accessToken ()))
     (sessionFingerprint "blob_handlers: no refresh token in this fixture")
@@ -127,7 +118,7 @@ getQuery nsid query =
 send : Store ->
   Bytes ->
   <Mint {"access", "refresh"}, Sign "commit"> (Store, Bytes)
-send store bytes = handleBytes server testContext store bytes
+send store bytes = fixtureHandleBytes server testContext store bytes
 
 -- ── response reading ────────────────────────────────────────────────────────
 

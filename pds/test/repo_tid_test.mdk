@@ -42,10 +42,10 @@ import lib.repo.{
   repoTree,
   repoUpdate,
 }
-import lib.server_core.{Account, AuthOutcome(..), makeAccount}
-import lib.store.{Store, storeFromRepo, storeRepo}
+import lib.server_core.{Account, AuthOutcome(..)}
+import lib.store.{Store, storeRepo}
 import lib.xrpc.{XrpcCall(..)}
-import test.fixture_support.{contextAt}
+import test.fixture_support.{contextAt, fixtureAccount, fixtureStore}
 import lib.tid.{
   Tid,
   tidClockId,
@@ -203,10 +203,7 @@ revisionDid : String
 revisionDid = "did:plc:medakarevision"
 
 revisionAccount : Account
-revisionAccount =
-  resultOrPanic
-    "repo_tid_test: account setup failed"
-    (makeAccount revisionDid "medaka.example" "pds.example")
+revisionAccount = fixtureAccount revisionDid "medaka.example" "pds.example"
 
 -- The latest commit's revision: exactly second 1700000100, clock id 7.
 priorSeconds : Int
@@ -214,7 +211,7 @@ priorSeconds = 1700000100
 
 priorStore : Unit -> <Sign "commit"> Store
 priorStore () =
-  storeFromRepo
+  fixtureStore
     (resultOrPanic
       "repo_tid_test: repository setup failed"
       (repoInitFromKeyBytes

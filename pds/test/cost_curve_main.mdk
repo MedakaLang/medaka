@@ -29,31 +29,30 @@ import hex.{decode}
 import json.{Json(..), jObject, stringify}
 import string.{toInt}
 import lib.cid.{Cid}
-import lib.handlers.{pdsServer, serverLinksEmpty}
+import lib.handlers.{serverLinksEmpty}
 import lib.repo.{Repo, repoFromBlocks}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..), Server}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.store.{
   Store,
   sessionFingerprint,
-  storeFromRepo,
   storeRepo,
   storePutBlob,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.sync_event.{syncCommitEventFor}
 import shell.blobfile.{blobFileRead}
 import shell.datadir.{dataDirAt}
 import shell.persist.{persistLoad}
 import shell.server.{persistTransition}
-import test.fixture_support.{testKey, testNonce}
+import test.fixture_support.{
+  fixtureHandleBytes,
+  fixtureServerWith,
+  fixtureStore,
+  fixtureStoreWithSecret,
+  testKey,
+  testNonce,
+}
 import test.response_support.{firstLineText}
 import lib.jwt.{mintAccessToken}
 
@@ -98,11 +97,11 @@ admitBlobs ((cid, mimeType, bytes) :: rest) store =
 
 loadStore : String -> <FileRead, Mint "access"> Store
 loadStore dir =
-  let base = storeFromRepo (loadRepo dir)
+  let base = fixtureStore (loadRepo dir)
   let withBlobs = match blobFileRead (dataDirAt dir)
     Ok rows => admitBlobs rows base
     Err message => panic "cost_curve: corpus blobs unreadable: \{message}"
-  let next = storeWithServerSecret testKey withBlobs
+  let next = fixtureStoreWithSecret testKey withBlobs
   storeSessionOpen
     (sessionFingerprint (benchToken ()))
     (sessionFingerprint "cost_curve: no refresh token in this probe")
@@ -171,7 +170,8 @@ repeatRequest server store request n0 acc0 = go n0 acc0
       if n <= 0 then
         acc
       else
-        let (_, responseBytes) = handleBytes server benchContext store request
+        let (_, responseBytes) =
+          fixtureHandleBytes server benchContext store request
         go (n - 1) (acc + B.length responseBytes)
 
 micros : Float -> Int -> Int
@@ -179,7 +179,7 @@ micros elapsed reps = floatToInt (elapsed * 1000000.0 / intToFloat reps)
 
 measure : String -> Server e -> Store -> Bytes -> Int -> <Clock, IO | e> Unit
 measure label server store request reps =
-  let (_, first) = handleBytes server benchContext store request
+  let (_, first) = fixtureHandleBytes server benchContext store request
   let start = monotonicSec ()
   let a0 = allocBytes ()
   let checksum = repeatRequest server store request reps 0
@@ -194,9 +194,7 @@ run : String ->
   <Clock, FileRead, IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 run dir collection reps =
   let store = loadStore dir
-  let server = match pdsServer (mustAccount ()) serverLinksEmpty "cost-curve"
-    Ok value => value
-    Err message => panic "cost_curve: server setup failed: \{message}"
+  let server = costServer ()
   let () =
     measure
       "listRecords"
@@ -220,10 +218,9 @@ run dir collection reps =
       (queryRequest "com.atproto.sync.listBlobs?did=\{corpusDid}&limit=25")
       reps
 
-mustAccount : Unit -> Account
-mustAccount _ = match makeAccount corpusDid handleText hostText
-  Ok account => account
-  Err message => panic "cost_curve: account setup failed: \{message}"
+costServer : Unit -> Server <Mint {"access", "refresh"}, Sign "commit">
+costServer _ =
+  fixtureServerWith serverLinksEmpty "cost-curve" corpusDid handleText hostText
 
 mustInt : String -> Int
 mustInt text =
@@ -286,11 +283,9 @@ runCommitEvent : String ->
   <Clock, FileRead, IO, Mint {"access", "refresh"}, Sign "commit"> Unit
 runCommitEvent dir reps =
   let store = loadStore dir
-  let server = match pdsServer (mustAccount ()) serverLinksEmpty "cost-curve"
-    Ok value => value
-    Err message => panic "cost_curve: server setup failed: \{message}"
+  let server = costServer ()
   let (written, response) =
-    handleBytes server benchContext store (createRequest ())
+    fixtureHandleBytes server benchContext store (createRequest ())
   let after =
     optionOrPanic "cost_curve: the write left no repository" (storeRepo written)
   let start = monotonicSec ()
