@@ -6,7 +6,7 @@ server a Bluesky account lives on: signed repository commits, the record, blob,
 sync, identity, and session endpoints, and the well-known paths.
 
 It is **live at `pds.medaka-lang.dev`**, hosting the language's own Bluesky
-account. It serves one account today (the pure core hosts several; the shell loads one until the layout change in docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9, MA2), loopback-only behind a reverse proxy, and it is
+account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` creates the first, and a command to add another is MA3 of docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
 experimental: read the two caveat lists below before relying on any of it. The
 write-up of how it was built is [docs/blog/pds.md](../docs/blog/pds.md).
 
@@ -19,9 +19,12 @@ Build the compiler first (see the [README](../README.md#install)), then:
 ./pdsd --version
 ```
 
-Serving needs a data directory, secrets, and the account's DID and handle;
+Serving needs a data directory and secrets; the first run also needs the DID
+and handle of the account to create (`--init --did D --handle H`, once).
 `docs/ops/PDS-DEPLOY.md` walks through generating the secrets with `pdsd keygen`
-and every `serve` flag, and is the operator's document. `serve` binds loopback
+and every `serve` flag, and is the operator's document; a data directory
+written before account directories is upgraded with `pdsd upgrade-layout`, as
+its "Upgrading to account directories" section says. `serve` binds loopback
 only, with no flag to change that, and terminates no TLS: a reverse proxy on the
 same machine does that.
 

@@ -439,8 +439,11 @@ accessLogSites = [
   "RequestTrace",
   "AccessEvent",
   "StatsEvent",
+  "AccountStatsEvent",
   "statsLogLine",
+  "accountStatsLogLine",
   "emitStats",
+  "accountStatsEvent",
 ]
 
 {- | Check 4's identifiers plus `token` and `bearer`, matched

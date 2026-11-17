@@ -51,8 +51,10 @@ import async.{
 }
 import lib.accesslog.{
   AccessEvent(..),
+  AccountStatsEvent(..),
   StatsEvent(..),
   accessLogLine,
+  accountStatsLogLine,
   responseStatusCode,
   statsLogLine,
 }
@@ -619,14 +621,6 @@ persistAddressed dir nowSeconds before handled = match handled.addressed
         was
         now
     _ => Err "the addressed account is not hosted"
-
--- | The one account this shell loads and persists, and its `Store`; `None`
--- while it holds none or more than one (until the shell loads several
--- accounts).
-soleAccount : Hosting -> Option (Account, Store)
-soleAccount hosting = match hostingAccounts hosting
-  [account] => hostingByDid (accountDid account) hosting
-  _ => None
 
 {- | Charge the per-DID updateHandle limit a handler's answer owes, if it
    owes one. `None` keeps the handler's answer; `Some` is the 429 to send in
@@ -1854,12 +1848,12 @@ servingDerivationCensus (Serving _ _ _ _ _ census _ _) = census
 
 -- ── the stats line ──────────────────────────────────────────────────────────
 
--- | One sample of the process-wide stats line, read off whatever the
--- refs/store hold at the moment it runs and written to stdout. The account
--- directory's blob count is the one field that costs a directory walk; a
--- failed walk (an
--- unreadable shard, mid-write residue) drops this ONE line rather than the
--- server, since `statsLoop` tries again at the next interval regardless.
+-- | One sample of the stats lines, read off whatever the refs/store hold at
+-- the moment it runs and written to stdout: the server line, then one line
+-- per hosted account in DID order. Each account's blob count is a directory
+-- walk of that account's own directory; a failed walk (an unreadable shard,
+-- mid-write residue) drops this ONE sample rather than the server, since
+-- `statsLoop` tries again at the next interval regardless.
 emitStats : DataDir d ->
   Ref Hosting ->
   Ref Int ->
@@ -1867,12 +1861,46 @@ emitStats : DataDir d ->
   Ref Int ->
   <FileRead d, Stdout> Unit
 emitStats dir hostingRef active unframed subs =
-  let sole = soleAccount !hostingRef
-  let (rev, blocks) = match sole
-    -- The sample describes the one account the shell serves; a hosting that
-    -- is not exactly one account has no revision to report, and stats are
-    -- advisory, so that prints the same placeholder an uninitialised
-    -- repository does.
+  let hosting = !hostingRef
+  match accountStatsEvents dir hosting (hostingAccounts hosting)
+    Err _ => ()
+    Ok events =>
+      let () =
+        putStrLn
+          (statsLogLine StatsEvent {
+            active = !active,
+            unframed = !unframed,
+            subscriptions = !subs,
+            accounts = length events,
+          })
+      let () = putAccountStats events
+      flushStdout ()
+
+-- | One line per account event, in the order given.
+putAccountStats : List AccountStatsEvent -> <Stdout> Unit
+putAccountStats [] = ()
+putAccountStats (event :: rest) =
+  let () = putStrLn (accountStatsLogLine event)
+  putAccountStats rest
+
+-- | The per-account stats events for `accounts`, in the order given, or the
+-- first account whose blob walk failed.
+accountStatsEvents : DataDir d ->
+  Hosting ->
+  List Account ->
+  <FileRead d> Result String (List AccountStatsEvent)
+accountStatsEvents dir hosting accounts =
+  traverse (accountStatsEvent dir hosting) accounts
+
+-- | One account's stats event. An account whose repository holds no commit
+-- reports the placeholder revision and no blocks.
+accountStatsEvent : DataDir d ->
+  Hosting ->
+  Account ->
+  <FileRead d> Result String AccountStatsEvent
+accountStatsEvent dir hosting account =
+  let did = accountDid account
+  let (rev, blocks) = match hostingByDid did hosting
     None => ("-", 0)
     Some (_, store) => match storeRepo store
       -- `storeSize`/the blob half's `BlockStore` counts BLOBS loaded into
@@ -1886,25 +1914,16 @@ emitStats dir hostingRef active unframed subs =
         tidToString (repoCommitTid (repoLatestCommit repo)),
         blockStoreSize (repoStore repo),
       )
-  let blobCount = match sole
-    None => Ok 0
-    Some (account, _) => blobFileCount (accountDataDir dir account)
-  match blobCount
-    Err _ => ()
-    Ok blobs =>
-      let () =
-        putStrLn
-          (statsLogLine StatsEvent {
-            active = !active,
-            unframed = !unframed,
-            subscriptions = !subs,
-            rev = rev,
-            blocks = blocks,
-            blobs = blobs,
-          })
-      flushStdout ()
+  map
+    (blobs => AccountStatsEvent {
+      did = did,
+      rev = rev,
+      blocks = blocks,
+      blobs = blobs,
+    })
+    (blobFileCount (accountDataDir dir account))
 
--- | Emit one stats line, then sleep `interval` and do it again, forever.
+-- | Emit one stats sample, then sleep `interval` and do it again, forever.
 -- Spawned alongside `acceptLoop` (the same shape `pds/serve.mdk`'s `announce`
 -- spawns `announceToRelay` in) so the periodic sample runs concurrently with
 -- connection handling instead of blocking it — which is why the sleep is
