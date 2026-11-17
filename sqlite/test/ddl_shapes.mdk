@@ -8,6 +8,20 @@
 -- differential (`oracle_test`, which creates every shape as its own table in
 -- one file).  Every shape here is DDL that `sqlite3` accepts.
 
+-- | The census shape numbers, 1-based: D1 to D42.
+export
+censusNumbers : List Int
+censusNumbers = [1..=length censusShapes]
+
+-- | The census shapes an INSERT writes: those with no write blocker and no index
+--   in the database.  Every other shape is refused, and the CLI leaves the file
+--   byte-identical.  `catalog_test` grades it against the catalog's
+--   `writeBlocker`, `dml_oracle_test` against `sqlite3`.
+export
+writtenShapes : List Int
+writtenShapes =
+  [1, 2, 3, 4, 5, 6, 7, 9, 11, 12, 13] ++ [17..=27] ++ [34, 40, 41]
+
 -- | D1 to D42, in census order.
 export
 censusShapes : List (String -> String)

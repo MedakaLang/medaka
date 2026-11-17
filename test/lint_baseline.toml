@@ -874,7 +874,7 @@ count = 4
 [[entry]]
 file = "sqlite/lib/select.mdk"
 rule = "rule-comment-shout"
-count = 14
+count = 13
 
 [[entry]]
 file = "sqlite/lib/sqlparse.mdk"

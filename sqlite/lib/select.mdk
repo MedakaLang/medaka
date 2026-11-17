@@ -29,7 +29,6 @@ import lib.sqlite.{
   findTable,
   seekTableRow,
 }
-import lib.catalog.{Table}
 import lib.catalog as C
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
@@ -2437,7 +2436,7 @@ conjunctsOf e acc = Some (e :: acc)
 -- The FIRST conjunct of `column = literal` shape decides the plan, even when
 -- that conjunct turns out to be unseekable — a later conjunct is not searched
 -- for a better one.
-firstSeekableConjunct : Table -> List SqlExpr -> Plan
+firstSeekableConjunct : C.Table -> List SqlExpr -> Plan
 firstSeekableConjunct _ [] = PlanScan
 firstSeekableConjunct table (e :: rest) = match eqColLit e
   None => firstSeekableConjunct table rest
@@ -2449,7 +2448,7 @@ eqColLit (EBin OpEq (ECol c) (ELit l)) = Some (c, l)
 eqColLit (EBin OpEq (ELit l) (ECol c)) = Some (c, l)
 eqColLit _ = None
 
-planForEquality : Table -> String -> Literal -> Plan
+planForEquality : C.Table -> String -> Literal -> Plan
 planForEquality table col lit =
   if not (seekableTarget lit) then
     PlanScan
@@ -2474,13 +2473,10 @@ seekableTarget _ = True
 -- Is this column name the table's rowid?  Both the planner and the filter
 -- resolve a name through `C.resolveColumn`, so they agree on which column it
 -- denotes; a real user column named rowid shadows the alias there.
-isRowidColumn : Table -> String -> Bool
+isRowidColumn : C.Table -> String -> Bool
 isRowidColumn table name = match C.resolveColumn table name
-  Some i => Some i == tableAlias table
+  Some i => Some i == C.tableAlias table
   None => False
-
-tableAlias : Table -> Option Int
-tableAlias t = t.rowidAlias
 
 -- | The candidate rows a plan produces for a single-table query — what the
 --   WHERE filter sees, before it runs.  Exposed so a test can count them.
@@ -2490,7 +2486,11 @@ planCandidateRows db plan (Select { from = tbl }) = do
   table <- findTable db tbl
   planRowCells db plan tbl table
 
-planRowCells : Db -> Plan -> String -> Table -> Result String (List (List Cell))
+planRowCells : Db ->
+  Plan ->
+  String ->
+  C.Table ->
+  Result String (List (List Cell))
 planRowCells db plan tbl table = do
   rows <- planRows db plan tbl
   Ok (map (tableRowCells table) rows)
@@ -3110,8 +3110,8 @@ dropTakeList of_ lm xs =
 -- are aliases of the IPK on a rowid table.  A declared column is tried FIRST,
 -- so a real user column literally named rowid shadows the alias (also SQLite's
 -- rule).  See findings/sql-arith-rowid-coercion.md for the non-IPK edge.
-mkLookup : Table -> String -> Option Int
-mkLookup table = name => C.resolveColumn table name
+mkLookup : C.Table -> String -> Option Int
+mkLookup = C.resolveColumn
 
 compileWhere : (String -> Option Int) ->
   Option SqlExpr ->
@@ -3136,8 +3136,8 @@ compileWhere lookup (Some e) = compilePred lookup e
 gatherJoinInfos : Db ->
   List (String, String) ->
   Int ->
-  List (String, Table, List (List Cell), Int, Int) ->
-  Result String (List (String, Table, List (List Cell), Int, Int))
+  List (String, C.Table, List (List Cell), Int, Int) ->
+  Result String (List (String, C.Table, List (List Cell), Int, Int))
 gatherJoinInfos _ [] _ acc = Ok (reverse acc)
 gatherJoinInfos db ((real, eff) :: rest) off acc = do
   (table, rows) <- scanTableRowsIpk db real
@@ -3151,33 +3151,34 @@ gatherJoinInfos db ((real, eff) :: rest) off acc = do
     ((eff, table, cellsRows, off, width) :: acc)
 
 -- Project a full info tuple to the (name, table, offset) triple the lookup needs.
-infoLookup : (String, Table, List (List Cell), Int, Int) -> (String, Table, Int)
+infoLookup : (String, C.Table, List (List Cell), Int, Int) ->
+  (String, C.Table, Int)
 infoLookup (name, table, _, off, _) = (name, table, off)
 
-infoCells : (String, Table, List (List Cell), Int, Int) -> List (List Cell)
+infoCells : (String, C.Table, List (List Cell), Int, Int) -> List (List Cell)
 infoCells (_, _, cells, _, _) = cells
 
-infoWidth : (String, Table, List (List Cell), Int, Int) -> Int
+infoWidth : (String, C.Table, List (List Cell), Int, Int) -> Int
 infoWidth (_, _, _, _, w) = w
 
 -- Build the combined column resolver over the ordered table infos.  A qualified
 -- `table.column` resolves within that table (offset + its column index); a bare
 -- `column` searches tables in `from :: joins` order, first match wins.
-mkJoinLookup : List (String, Table, Int) -> String -> Option Int
+mkJoinLookup : List (String, C.Table, Int) -> String -> Option Int
 mkJoinLookup infos =
   name => match countDots (stringToChars name) 0 (stringLength name) 0
     1 => match splitOnDot name
       (tbl, col) => lookupQualified infos tbl col
     _ => lookupBare infos name
 
-lookupQualified : List (String, Table, Int) -> String -> String -> Option Int
+lookupQualified : List (String, C.Table, Int) -> String -> String -> Option Int
 lookupQualified xs0 tbl col = go xs0
   where
     go [] = None
     go ((name, table, off) :: rest) =
       if name == tbl then map (off + _) (C.resolveColumn table col) else go rest
 
-lookupBare : List (String, Table, Int) -> String -> Option Int
+lookupBare : List (String, C.Table, Int) -> String -> Option Int
 lookupBare [] _ = None
 lookupBare ((_, table, off) :: rest) col = match C.resolveColumn table col
   Some i => Some (off + i)
@@ -3191,7 +3192,7 @@ lookupBare ((_, table, off) :: rest) col = match C.resolveColumn table col
 -- `joins`.  The accumulated LEFT width is threaded so RIGHT/FULL can null-pad the
 -- left side even when the left side is empty.
 runJoins : (String -> Option Int) ->
-  List (String, Table, List (List Cell), Int, Int) ->
+  List (String, C.Table, List (List Cell), Int, Int) ->
   List Join ->
   Result String (List (List Cell))
 runJoins _ [] _ = Ok []
@@ -3204,7 +3205,7 @@ runJoins lookup (headInfo :: tailInfos) js =
 
 -- Pair each join with its table's cells + width (parallel lists; over-length is dropped).
 zipJoins : List Join ->
-  List (String, Table, List (List Cell), Int, Int) ->
+  List (String, C.Table, List (List Cell), Int, Int) ->
   List (Join, List (List Cell), Int)
 zipJoins [] _ = []
 zipJoins _ [] = []

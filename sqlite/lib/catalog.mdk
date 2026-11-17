@@ -46,6 +46,11 @@
 --
 -- ## Layering
 --
+-- Beyond the contract's surface, `unreadableTables` answers "which entries could
+-- not be read" for the write path's refusal, and the accessors `tableName`,
+-- `tableRootPage`, `tableAlias`, `columnName` and `indexName` are the one signed
+-- copy of a field read (`Table`, `Index` and `Column` share the field `name`).
+--
 -- Imports only the stdlib, `parsec`, `lib.sqltoken`, `lib.recordfmt` (for
 -- `Cell`) and `lib.wideint`; `lib.sqlite` imports this module, so it may not
 -- import `lib.sqlite`, `lib.btree` or anything above them.
@@ -93,6 +98,7 @@ import list.{
   take,
   findIndex,
   findMap,
+  indexed,
   mapWithIndex,
 }
 
@@ -361,6 +367,8 @@ hasComment (Tok _ _ c) = c
 withComment : Bool -> Tok -> Tok
 withComment c (Tok kind text _) = Tok kind text c
 
+-- SQLite's white space is space, tab, LF, FF and CR; `string.isSpace` also takes
+-- VT and the Unicode spaces, which SQLite reads as part of a word or refuses.
 isBlank : Char -> Bool
 isBlank c =
   let k = charCode c
@@ -582,36 +590,58 @@ splitGo (t :: rest) depth cur acc =
 -- Reading a column
 -- ---------------------------------------------------------------------------
 
--- What one column definition said: name, declared type, whether it is not null,
--- whether it is a primary key, whether that key is `DESC`, the constraints this
--- library does not enforce (in the order found), and whether the column is a
--- virtual generated one, and the constant its `DEFAULT` spells.
-data ColParse =
-  ColParse String TypeSpec Bool Bool Bool (List String) Bool (Option Cell)
+-- What one column definition said: its name and declared type, whether it is not
+-- null, whether it is a primary key and whether that key is `DESC`, the
+-- constraints this library does not enforce (in the order found), whether the
+-- column is a virtual generated one, and the constant its `DEFAULT` spells.
+data ColParse = ColParse {
+  cpName : String,
+  cpType : TypeSpec,
+  cpNotNull : Bool,
+  cpIsPk : Bool,
+  cpPkDesc : Bool,
+  cpBlockers : List String,
+  cpVirtual : Bool,
+  cpDefault : Option Cell,
+}
 
 -- The running state of the constraint scan: the not-null flag, how many
 -- `PRIMARY KEY` clauses the column carries, whether that key is `DESC`,
 -- blockers (newest first), virtual generated, the constant of the `DEFAULT`
 -- clause.
-data CAcc = CAcc Bool Int Bool (List String) Bool (Option Cell)
+data CAcc = CAcc {
+  caNotNull : Bool,
+  caPks : Int,
+  caPkDesc : Bool,
+  caBlockers : List String,
+  caVirtual : Bool,
+  caDefault : Option Cell,
+}
 
 emptyAcc : CAcc
-emptyAcc = CAcc False 0 False [] False None
+emptyAcc = CAcc {
+  caNotNull = False,
+  caPks = 0,
+  caPkDesc = False,
+  caBlockers = [],
+  caVirtual = False,
+  caDefault = None,
+}
 
 withNotNull : CAcc -> CAcc
-withNotNull (CAcc _ pks d bs v df) = CAcc True pks d bs v df
+withNotNull acc = { acc | caNotNull = True }
 
 withPk : Bool -> CAcc -> CAcc
-withPk desc (CAcc nn pks _ bs v df) = CAcc nn (pks + 1) desc bs v df
+withPk desc acc = { acc | caPks = acc.caPks + 1, caPkDesc = desc }
 
 withBlock : String -> CAcc -> CAcc
-withBlock b (CAcc nn pks d bs v df) = CAcc nn pks d (b :: bs) v df
+withBlock b acc = { acc | caBlockers = b :: acc.caBlockers }
 
 withVirtual : CAcc -> CAcc
-withVirtual (CAcc nn pks d bs _ df) = CAcc nn pks d bs True df
+withVirtual acc = { acc | caVirtual = True }
 
 withDefault : Option Cell -> CAcc -> CAcc
-withDefault df (CAcc nn pks d bs v _) = CAcc nn pks d bs v df
+withDefault df acc = { acc | caDefault = df }
 
 -- A declared type as `sqlite3` reads it: a run of name or string tokens, then at
 -- most one `(n)` / `(n, m)` size.  Three views of it: the text to store (bare
@@ -902,11 +932,20 @@ typeAcc True = withBlock "comment inside the declared type" emptyAcc
 typeAcc False = emptyAcc
 
 colParseOf : String -> TypeSpec -> CAcc -> Result String ColParse
-colParseOf name spec (CAcc nn pks d bs v df) =
-  if pks > 1 then
+colParseOf name spec acc =
+  if acc.caPks > 1 then
     Err "column '\{name}' has more than one primary key"
   else
-    Ok (ColParse name spec nn (pks == 1) d (reverse bs) v df)
+    Ok ColParse {
+      cpName = name,
+      cpType = spec,
+      cpNotNull = acc.caNotNull,
+      cpIsPk = acc.caPks == 1,
+      cpPkDesc = acc.caPkDesc,
+      cpBlockers = reverse acc.caBlockers,
+      cpVirtual = acc.caVirtual,
+      cpDefault = acc.caDefault,
+    }
 
 -- Walk the column constraints.  A token is part of a constraint this scan knows
 -- or is recorded as unrecognised; what is skipped (the body of a `DEFAULT`, a
@@ -1118,9 +1157,9 @@ endsReferences prev t rest = match kwOf t
 -- Reading a table constraint
 -- ---------------------------------------------------------------------------
 
--- A table-level `PRIMARY KEY (…)`: the column names, in order, and whether each
--- is `DESC`.
-data PkPart = PkPart String Bool
+-- One column of a table-level `PRIMARY KEY (…)`: its name, whether it is `DESC`
+-- and whether it carries a `COLLATE`.
+data PkPart = PkPart { pkpName : String, pkpDesc : Bool, pkpCollate : Bool }
 
 -- What one table constraint said: the primary-key columns if it is a
 -- `PRIMARY KEY`, and the constraints this library does not enforce.
@@ -1161,27 +1200,25 @@ readPkConstraint : List Tok -> Result String ConsParse
 readPkConstraint toks = do
   (inner, after) <- splitGroup toks
   parts <- traverse pkPartOf (splitTop inner)
-  Ok (ConsParse (Some (map fstPart parts)) (pkBlockers parts after))
+  Ok (ConsParse (Some parts) (pkBlockers parts after))
 
 -- One piece of the key list: a column name with optional `COLLATE x`, `ASC`,
--- `DESC`.  The second component of the pair is the piece's collation flag.
-pkPartOf : List Tok -> Result String (PkPart, Bool)
+-- `DESC`.
+pkPartOf : List Tok -> Result String PkPart
 pkPartOf [] = Err "empty PRIMARY KEY column"
 pkPartOf (n :: rest) =
   if isNameTok n then
-    Ok (
-      PkPart (tokText n) (any (isKw "DESC") rest),
-      any (isKw "COLLATE") rest,
-    )
+    Ok PkPart {
+      pkpName = tokText n,
+      pkpDesc = any (isKw "DESC") rest,
+      pkpCollate = any (isKw "COLLATE") rest,
+    }
   else
     Err "expected a column name in PRIMARY KEY, found '\{tokText n}'"
 
-fstPart : (PkPart, Bool) -> PkPart
-fstPart (p, _) = p
-
-pkBlockers : List (PkPart, Bool) -> List Tok -> List String
+pkBlockers : List PkPart -> List Tok -> List String
 pkBlockers parts after =
-  (if any snd parts then ["COLLATE in PRIMARY KEY"] else [])
+  (if any (p => p.pkpCollate) parts then ["COLLATE in PRIMARY KEY"] else [])
     ++ (if headIsKw "ON" after then ["ON CONFLICT on PRIMARY KEY"] else [])
 
 -- ---------------------------------------------------------------------------
@@ -1190,8 +1227,28 @@ pkBlockers parts after =
 
 -- A table as the text says it: name, columns, rowid alias, the reason a write is
 -- refused, and the reason the table cannot be read at all.
-data Parsed =
-  Parsed String (List Column) (Option Int) (Option String) (Option String)
+data Parsed = Parsed {
+  pName : String,
+  pColumns : List Column,
+  pAlias : Option Int,
+  pWriteBlocker : Option String,
+  pUnreadable : Option String,
+}
+
+-- The table options after the column list: `WITHOUT ROWID`, `STRICT`, and the
+-- blockers for any other option.
+data TableOpts = TableOpts {
+  optWithoutRowid : Bool,
+  optStrict : Bool,
+  optBlockers : List String,
+}
+
+noOpts : TableOpts
+noOpts = TableOpts {
+  optWithoutRowid = False,
+  optStrict = False,
+  optBlockers = [],
+}
 
 noBadTokens : List Tok -> Result String Unit
 noBadTokens toks = match find isBadTok toks
@@ -1204,10 +1261,10 @@ tableOfTokens toks = do
   (name, afterName) <- tableHeader toks
   _ <- notAsSelect afterName
   (inner, tailToks) <- splitGroup afterName
-  _ <- requireItems inner
+  _ <- needColumn inner
   (cols, cons) <- readItems (splitTop inner) [] []
-  (withoutRowid, strict, optBlockers) <- readOptions tailToks False False []
-  buildParsed name cols cons withoutRowid strict optBlockers
+  opts <- readOptions tailToks noOpts
+  buildParsed name cols cons opts
 
 notAsSelect : List Tok -> Result String Unit
 notAsSelect toks =
@@ -1267,58 +1324,52 @@ readItems (item :: rest) cols cons = match item
       readItems rest (c :: cols) cons
 
 -- `WITHOUT ROWID`, `STRICT`, comma separated; anything else is a blocker.
-readOptions : List Tok ->
-  Bool ->
-  Bool ->
-  List String ->
-  Result String (Bool, Bool, List String)
-readOptions [] wr st bs = Ok (wr, st, reverse bs)
-readOptions (t :: rest) wr st bs =
+readOptions : List Tok -> TableOpts -> Result String TableOpts
+readOptions [] o = Ok ({ o | optBlockers = reverse o.optBlockers })
+readOptions (t :: rest) o =
   if isPunct "," t then
-    readOptions rest wr st bs
+    readOptions rest o
   else if isKw "WITHOUT" t && headIsKw "ROWID" rest then
-    readOptions (drop 1 rest) True st bs
+    readOptions (drop 1 rest) { o | optWithoutRowid = True }
   else if isKw "STRICT" t then
-    readOptions rest wr True bs
+    readOptions rest { o | optStrict = True }
   else
-    readOptions rest wr st ("unrecognised table option '\{tokText t}'" :: bs)
+    readOptions rest { o |
+      optBlockers = "unrecognised table option '\{tokText t}'" :: o.optBlockers,
+    }
 
 buildParsed : String ->
   List ColParse ->
   List ConsParse ->
-  Bool ->
-  Bool ->
-  List String ->
+  TableOpts ->
   Result String Parsed
-buildParsed name cols cons withoutRowid strict optBlockers = do
-  _ <- requireColumns cols
+buildParsed name cols cons opts = do
+  _ <- needColumn cols
   _ <- requireDistinct cols
   pk <- resolvePk cols cons
-  let alias = if withoutRowid then None else aliasOf pk cols
+  let alias = if opts.optWithoutRowid then None else aliasOf pk cols
   let blockers =
-    tableBlockers withoutRowid strict optBlockers
+    tableBlockers opts
       ++ flatMap colBlockers cols
       ++ flatMap consBlockers cons
-      ++ pkBlocker pk alias cols
-  Ok
-    (Parsed
-      name
-      (columnsOf (strict || withoutRowid) alias pk cols)
-      alias
-      (head blockers)
-      (unreadableReason withoutRowid cols))
+      ++ pkBlocker pk alias
+  Ok Parsed {
+    pName = name,
+    pColumns = columnsOf (opts.optStrict || opts.optWithoutRowid) alias pk cols,
+    pAlias = alias,
+    pWriteBlocker = head blockers,
+    pUnreadable = unreadableReason opts.optWithoutRowid cols,
+  }
 
-requireItems : List Tok -> Result String Unit
-requireItems [] = Err "a table needs at least one column"
-requireItems _ = Ok ()
-
-requireColumns : List ColParse -> Result String Unit
-requireColumns [] = Err "a table needs at least one column"
-requireColumns _ = Ok ()
+-- A table needs a column definition among its items, and a column among its
+-- definitions (`t(UNIQUE (a))` has an item and no column).
+needColumn : List a -> Result String Unit
+needColumn [] = Err "a table needs at least one column"
+needColumn _ = Ok ()
 
 requireDistinct : List ColParse -> Result String Unit
 requireDistinct cols =
-  match firstDuplicate (S.fromList []) (map (c => foldName (colName c)) cols)
+  match firstDuplicate (S.fromList []) (map (c => foldName c.cpName) cols)
     Some d => Err "duplicate column name '\{d}'"
     None => Ok ()
 
@@ -1327,21 +1378,6 @@ firstDuplicate : S.Set String -> List String -> Option String
 firstDuplicate _ [] = None
 firstDuplicate seen (x :: rest) =
   if S.has x seen then Some x else firstDuplicate (S.insert x seen) rest
-
-colName : ColParse -> String
-colName (ColParse n _ _ _ _ _ _ _) = n
-
-colType : ColParse -> TypeSpec
-colType (ColParse _ t _ _ _ _ _ _) = t
-
-colIsPk : ColParse -> Bool
-colIsPk (ColParse _ _ _ pk _ _ _ _) = pk
-
-colPkDesc : ColParse -> Bool
-colPkDesc (ColParse _ _ _ _ d _ _ _) = d
-
-colIsVirtual : ColParse -> Bool
-colIsVirtual (ColParse _ _ _ _ _ _ v _) = v
 
 -- The columns as the text declares them.  In a STRICT or WITHOUT ROWID table
 -- every primary-key column that is not the rowid alias is NOT NULL whether or not
@@ -1354,32 +1390,36 @@ keysOf : Option Int -> PkSpec -> List Int
 keysOf alias pk = filter (k => alias /= Some k) (pkIndexes pk)
 
 columnAt : Bool -> List Int -> Int -> ColParse -> Column
-columnAt keyNotNull keys i (ColParse n t nn _ _ _ _ df) =
-  let aff = affinityOfType (specAffinityText t)
+columnAt keyNotNull keys i c =
+  let aff = affinityOfType (specAffinityText c.cpType)
   Column {
-    name = n,
-    declaredType = specText t,
+    name = c.cpName,
+    declaredType = specText c.cpType,
     affinity = aff,
-    notNull = nn || keyNotNull && elem i keys,
-    defaultValue = map (applyAffinity aff) df,
+    notNull = c.cpNotNull || keyNotNull && elem i keys,
+    defaultValue = map (applyAffinity aff) c.cpDefault,
   }
 
 pkIndexes : PkSpec -> List Int
 pkIndexes NoPk = []
-pkIndexes (PkOn idxs _) = idxs
+pkIndexes (PkOn keys _) = map (k => k.pkcIndex) keys
 
--- The primary key as declared: the indices of its columns, and whether it was a
--- column constraint with `DESC`.
-data PkSpec = NoPk | PkOn (List Int) Bool
+-- A primary-key column as found among the columns: its position and its declared
+-- name.
+data PkCol = PkCol { pkcIndex : Int, pkcName : String }
+
+-- The primary key as declared: its columns, and whether it was a column
+-- constraint with `DESC`.
+data PkSpec = NoPk | PkOn (List PkCol) Bool
 
 -- At most one primary key, in a column or in a table constraint.
 resolvePk : List ColParse -> List ConsParse -> Result String PkSpec
 resolvePk cols cons =
-  let colLevel = filter colIsPk cols
+  let colLevel = filterMap columnKey (indexed cols)
   let tableLevel = flatMap consPk cons
   match (colLevel, tableLevel)
     ([], []) => Ok NoPk
-    ([c], []) => Ok (PkOn [indexOfCol cols (colName c)] (colPkDesc c))
+    ([spec], []) => Ok spec
     ([], [parts]) => tablePkOn cols parts
     _ => Err "table has more than one primary key"
 
@@ -1387,56 +1427,60 @@ consPk : ConsParse -> List (List PkPart)
 consPk (ConsParse (Some parts) _) = [parts]
 consPk (ConsParse None _) = []
 
--- The column's position; the caller has found the name among the columns.
-indexOfCol : List ColParse -> String -> Int
-indexOfCol cols n = optionOr 0 (findIndex (c => sameName (colName c) n) cols)
+-- The key a column constraint declares, with the position the column was found at.
+columnKey : (Int, ColParse) -> Option PkSpec
+columnKey (i, c) =
+  if c.cpIsPk then
+    Some (PkOn [PkCol { pkcIndex = i, pkcName = c.cpName }] c.cpPkDesc)
+  else
+    None
 
 tablePkOn : List ColParse -> List PkPart -> Result String PkSpec
 tablePkOn cols parts = do
-  idxs <- traverse (pkIndex cols) parts
-  Ok (PkOn idxs False)
+  keys <- traverse (pkColumn cols) parts
+  Ok (PkOn keys False)
 
-pkIndex : List ColParse -> PkPart -> Result String Int
-pkIndex cols (PkPart n _) = match findIndex (c => sameName (colName c) n) cols
-  Some i => Ok i
-  None => Err "PRIMARY KEY names the unknown column '\{n}'"
+-- The column a key part names, by position and declared name.
+pkColumn : List ColParse -> PkPart -> Result String PkCol
+pkColumn cols part =
+  match find (ic => sameName (snd ic).cpName part.pkpName) (indexed cols)
+    Some (i, c) => Ok PkCol { pkcIndex = i, pkcName = c.cpName }
+    None => Err "PRIMARY KEY names the unknown column '\{part.pkpName}'"
 
 -- The rowid alias: one primary-key column, declared with the one word `INTEGER`
 -- (bare, quoted or a string, and no size), and not a column constraint with
 -- `DESC`.
 aliasOf : PkSpec -> List ColParse -> Option Int
-aliasOf (PkOn [i] desc) cols =
-  if not desc && any (isIntegerCol i) (get i cols) then Some i else None
+aliasOf (PkOn [key] desc) cols =
+  if not desc && any isIntegerCol (get key.pkcIndex cols) then
+    Some key.pkcIndex
+  else
+    None
 aliasOf _ _ = None
 
-isIntegerCol : Int -> ColParse -> Bool
-isIntegerCol _ c = specIsInteger (colType c)
+isIntegerCol : ColParse -> Bool
+isIntegerCol c = specIsInteger c.cpType
 
-tableBlockers : Bool -> Bool -> List String -> List String
-tableBlockers withoutRowid strict opts =
-  (if withoutRowid then ["WITHOUT ROWID table"] else [])
-    ++ (if strict then ["STRICT table"] else [])
-    ++ opts
+tableBlockers : TableOpts -> List String
+tableBlockers opts =
+  (if opts.optWithoutRowid then ["WITHOUT ROWID table"] else [])
+    ++ (if opts.optStrict then ["STRICT table"] else [])
+    ++ opts.optBlockers
 
 colBlockers : ColParse -> List String
-colBlockers (ColParse n _ _ _ _ bs _ _) = map (b => "\{b} on column '\{n}'") bs
+colBlockers c = map (b => "\{b} on column '\{c.cpName}'") c.cpBlockers
 
 consBlockers : ConsParse -> List String
 consBlockers (ConsParse _ bs) = bs
 
 -- A primary key that is not the rowid alias needs an automatic index that this
 -- library cannot write.
-pkBlocker : PkSpec -> Option Int -> List ColParse -> List String
-pkBlocker NoPk _ _ = []
-pkBlocker (PkOn _ _) (Some _) _ = []
-pkBlocker (PkOn idxs _) None cols = [
-  "PRIMARY KEY (\{join ", " (map (pkColName cols) idxs)}) is not the rowid alias",
+pkBlocker : PkSpec -> Option Int -> List String
+pkBlocker NoPk _ = []
+pkBlocker (PkOn _ _) (Some _) = []
+pkBlocker (PkOn keys _) None = [
+  "PRIMARY KEY (\{join ", " (map (k => k.pkcName) keys)}) is not the rowid alias",
 ]
-
-pkColName : List ColParse -> Int -> String
-pkColName cols i = match get i cols
-  Some c => colName c
-  None => "?"
 
 -- What keeps the stored columns from being lined up with names or rows from
 -- being found at all.
@@ -1445,11 +1489,11 @@ unreadableReason withoutRowid cols =
   if withoutRowid then
     Some "WITHOUT ROWID tables are not supported"
   else
-    map virtualReason (find colIsVirtual cols)
+    map virtualReason (find (c => c.cpVirtual) cols)
 
 virtualReason : ColParse -> String
 virtualReason c =
-  "column '\{colName c}' is a virtual generated column, which is not stored in the row"
+  "column '\{c.cpName}' is a virtual generated column, which is not stored in the row"
 
 -- ---------------------------------------------------------------------------
 -- The statement parsers
@@ -1501,9 +1545,9 @@ createTableP = defer
 -- `sqlite3` keeps the prefix sqlite_ (any ASCII case) for its own tables; a
 -- stored text may name one (sqlite_sequence), a statement may not.
 notInternalName : Parsed -> Result String Unit
-notInternalName (Parsed n _ _ _ _) =
-  if startsWith "SQLITE_" (foldName n) then
-    Err "object name reserved for internal use: \{n}"
+notInternalName p =
+  if startsWith "SQLITE_" (foldName p.pName) then
+    Err "object name reserved for internal use: \{p.pName}"
   else
     Ok ()
 
@@ -1511,13 +1555,13 @@ tableOfStatement : Parsed -> Table
 tableOfStatement p = tableOfParsed p 0 (renderParsed p)
 
 tableOfParsed : Parsed -> Int -> String -> Table
-tableOfParsed (Parsed n cs a b _) root sql = Table {
-  name = n,
-  columns = cs,
-  rowidAlias = a,
+tableOfParsed p root sql = Table {
+  name = p.pName,
+  columns = p.pColumns,
+  rowidAlias = p.pAlias,
   rootPage = root,
   createSql = sql,
-  writeBlocker = b,
+  writeBlocker = p.pWriteBlocker,
 }
 
 -- The text of one `CREATE` statement, read whole: a trailing `;` and trailing
@@ -1658,13 +1702,13 @@ indexSlotOf e =
 readTableEntry : SchemaEntry -> Result String Table
 readTableEntry e = do
   p <- readParsed e.sql
-  match p
-    Parsed _ _ _ _ (Some why) => Err why
-    _ => Ok (tableOfParsed (renamed e.ename p) e.rootPage e.sql)
+  match p.pUnreadable
+    Some why => Err why
+    None => Ok (tableOfParsed (renamed e.ename p) e.rootPage e.sql)
 
 -- The entry's name is the one SQLite stored; the text may spell it differently.
 renamed : String -> Parsed -> Parsed
-renamed n (Parsed _ cs a b u) = Parsed n cs a b u
+renamed n p = { p | pName = n }
 
 readIndexEntry : SchemaEntry -> Result String Index
 readIndexEntry e = do
@@ -1742,16 +1786,38 @@ hasIndexes (Catalog _ _ ixs) = not (isEmpty ixs)
 -- Looking things up in a table
 -- ---------------------------------------------------------------------------
 
+-- | The table's name as stored.
+export
+tableName : Table -> String
+tableName t = t.name
+
+-- | The table's root page.
+export
+tableRootPage : Table -> Int
+tableRootPage t = t.rootPage
+
+-- | The index of the column that is the table's rowid, if one is.
+export
+tableAlias : Table -> Option Int
+tableAlias t = t.rowidAlias
+
+-- | The column's name as declared.
+export
+columnName : Column -> String
+columnName c = c.name
+
+-- | The index's name as stored.
+export
+indexName : Index -> String
+indexName ix = ix.name
+
 -- | The 0-based index of the declared column `n`, folding ASCII case.
 --
 -- > map (t => columnIndex t "NAME") (readCreateTable "CREATE TABLE t(id INTEGER, name TEXT)")
 -- Ok (Some 1)
 export
 columnIndex : Table -> String -> Option Int
-columnIndex t n = findIndex (c => sameName (columnNameOf c) n) t.columns
-
-columnNameOf : Column -> String
-columnNameOf c = c.name
+columnIndex t n = findIndex (c => sameName (columnName c) n) t.columns
 
 -- | `columnIndex`, then `rowid` / `_rowid_` / `oid` as the rowid alias column.
 --   A declared column of that name wins, as in SQLite; a table with no alias
@@ -1772,7 +1838,7 @@ resolveColumn t n = match columnIndex t n
 -- Ok ["id", "name"]
 export
 columnNames : Table -> List String
-columnNames t = map columnNameOf t.columns
+columnNames t = map columnName t.columns
 
 -- | A stored row's cells, lengthened to the table's column count.  A row written
 --   before an `ALTER TABLE … ADD COLUMN` holds fewer fields than the table has
@@ -1812,16 +1878,14 @@ renderCreate : Table -> String
 renderCreate t = renderTable t.name t.columns t.rowidAlias
 
 renderParsed : Parsed -> String
-renderParsed (Parsed n cs a _ _) = renderTable n cs a
+renderParsed p = renderTable p.pName p.pColumns p.pAlias
 
 renderTable : String -> List Column -> Option Int -> String
 renderTable name cols alias =
-  "CREATE TABLE \{quoteName name}(\{join ", " (renderColumns cols alias 0)})"
+  "CREATE TABLE \{quoteName name}(\{join ", " (mapWithIndex (renderAt alias) cols)})"
 
-renderColumns : List Column -> Option Int -> Int -> List String
-renderColumns [] _ _ = []
-renderColumns (c :: rest) alias i =
-  renderColumn c (alias == Some i) :: renderColumns rest alias (i + 1)
+renderAt : Option Int -> Int -> Column -> String
+renderAt alias i c = renderColumn c (alias == Some i)
 
 renderColumn : Column -> Bool -> String
 renderColumn c isPk =
@@ -1843,13 +1907,13 @@ nnText True = " NOT NULL"
 -- double-quoted with `"` doubled.
 quoteName : String -> String
 quoteName n =
-  if plainName' n && not (isKeyword n) then
+  if isPlainIdentifier n && not (isKeyword n) then
     n
   else
     "\"\{replaceAll "\"" "\"\"" n}\""
 
-plainName' : String -> Bool
-plainName' n =
+isPlainIdentifier : String -> Bool
+isPlainIdentifier n =
   let cs = toChars n
   arrayLength cs > 0 && isWordStart cs[0] && all isWordChar cs
 

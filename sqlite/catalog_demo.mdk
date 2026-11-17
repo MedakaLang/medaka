@@ -12,11 +12,8 @@
 --   medaka build sqlite/catalog_demo.mdk -o /tmp/cdemo && /tmp/cdemo <db-path>
 
 import lib.sqlite as S
-import lib.catalog.{Column(..), Table(..), tables}
+import lib.catalog.{Column(..), Table(..), tableName, tables}
 import string.{replaceAll, toUpper, toChars, fromChars}
-
-tableNameOf : Table -> String
-tableNameOf t = t.name
 
 columnLine : String -> Column -> String
 columnLine table c =
@@ -46,17 +43,11 @@ noteNull True = "1"
 noteNull False = "0"
 
 tableLines : Table -> List String
-tableLines t = map (columnLine (tableNameOf t)) t.columns
+tableLines t = map (columnLine (tableName t)) t.columns
 
 main : <IO, FileRead> Unit
 main = match args ()
   [path] => match S.openDb path
     Err e => println "Error opening \{path}: \{e}"
-    Ok db => printLines (flatMap tableLines (tables (S.dbCatalog db)))
+    Ok db => each println (flatMap tableLines (tables (S.dbCatalog db)))
   _ => println "usage: catalog_demo <db>"
-
-printLines : List String -> <IO> Unit
-printLines [] = ()
-printLines (l :: rest) =
-  println l
-  printLines rest

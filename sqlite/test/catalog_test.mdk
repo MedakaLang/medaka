@@ -16,7 +16,13 @@ import test.{
   expectFalse,
   expectTrue,
 }
-import test.ddl_shapes.{censusShapes, extraShapes, keywordNames}
+import test.ddl_shapes.{
+  censusNumbers,
+  censusShapes,
+  extraShapes,
+  keywordNames,
+  writtenShapes,
+}
 import parsec.lib.parser.{runParser}
 import lib.catalog.{
   Affinity(..),
@@ -26,6 +32,7 @@ import lib.catalog.{
   Table(..),
   catalogOf,
   columnIndex,
+  columnName,
   createTableP,
   entries,
   hasIndexes,
@@ -35,6 +42,7 @@ import lib.catalog.{
   readCreateTable,
   renderCreate,
   resolveColumn,
+  tableName,
   tableNamed,
   tables,
   unreadableTables,
@@ -51,9 +59,6 @@ ddlOf shapes i = match get (i - 1) shapes
   Some f => f "t"
   None => "-- no shape \{intToString i}"
 
-colNameOf : Column -> String
-colNameOf c = c.name
-
 colTypeOf : Column -> String
 colTypeOf c = c.declaredType
 
@@ -61,13 +66,10 @@ colNotNull : Column -> Bool
 colNotNull c = c.notNull
 
 notNullNames : Table -> List String
-notNullNames t = map colNameOf (filter colNotNull t.columns)
-
-tableNameOf : Table -> String
-tableNameOf t = t.name
+notNullNames t = map columnName (filter colNotNull t.columns)
 
 tableColNames : Table -> List String
-tableColNames t = map colNameOf t.columns
+tableColNames t = map columnName t.columns
 
 tableColTypes : Table -> List String
 tableColTypes t = map colTypeOf t.columns
@@ -88,7 +90,7 @@ data Shape =
 shapeOf : Option String -> Table -> Shape
 shapeOf wantBlocker t =
   Shape
-    (map colNameOf t.columns)
+    (map columnName t.columns)
     (map colTypeOf t.columns)
     (notNullNames t)
     t.rowidAlias
@@ -260,43 +262,14 @@ test "a STRICT table's key is NOT NULL unless it is the rowid alias" =
     None
     (Some "STRICT")
 
--- The rule R-write: a table is written exactly when it has no blocker.
-wroteShapes : List Int
-wroteShapes = [
-  1,
-  2,
-  3,
-  4,
-  5,
-  6,
-  7,
-  9,
-  11,
-  12,
-  13,
-  17,
-  18,
-  19,
-  20,
-  21,
-  22,
-  23,
-  24,
-  25,
-  26,
-  27,
-  34,
-  40,
-  41,
-]
-
+-- A table is written exactly when it has no write blocker.
 writable : Int -> Bool
 writable d = match readCreateTable (ddlOf censusShapes d)
   Ok t => isNone t.writeBlocker
   Err _ => False
 
 test "the census shapes with no write blocker are exactly the writable ones" =
-  expectEqual wroteShapes (filter writable [1..=42])
+  expectEqual writtenShapes (filter writable censusNumbers)
 
 -- The rule for the alias, stated once: the census shapes that alias the rowid.
 aliasShapes : List Int
@@ -343,7 +316,7 @@ aliasesRowid d = match readCreateTable (ddlOf censusShapes d)
   Err _ => False
 
 test "the census shapes that alias the rowid are exactly the ones sqlite3 does" =
-  expectEqual aliasShapes (filter aliasesRowid [1..=42])
+  expectEqual aliasShapes (filter aliasesRowid censusNumbers)
 
 -- ── Shapes beyond the census ────────────────────────────────────────────────
 
@@ -774,10 +747,12 @@ readsAndRoundTrips ddl = match readCreateTable ddl
   Ok t => isSome t.writeBlocker || roundTrips t
   Err _ => False
 
+-- The DDLs that do not read back from their rendering; none is expected.
 test "every writable census and extra shape reads back from its rendering" =
-  expectTrue
-    (all
-      readsAndRoundTrips
+  expectEqual
+    []
+    (filter
+      (ddl => not (readsAndRoundTrips ddl))
       (map (f => f "t") censusShapes ++ map (f => f "t") extraShapes))
 
 -- ── The catalog ─────────────────────────────────────────────────────────────
@@ -850,13 +825,13 @@ test "a WITHOUT ROWID table is an Err naming it; the others are unaffected" =
 test "an unreadable table leaves the other tables readable" =
   expectEqual
     (Ok "ok")
-    (map tableNameOf (tableNamed (catalogOf withoutRowidCatalog) "OK"))
+    (map tableName (tableNamed (catalogOf withoutRowidCatalog) "OK"))
 
 test "tables lists the readable tables; unreadableTables lists the rest" =
   expectEqual
     (["ok"], 1)
     (
-      map tableNameOf (tables (catalogOf withoutRowidCatalog)),
+      map tableName (tables (catalogOf withoutRowidCatalog)),
       length (unreadableTables (catalogOf withoutRowidCatalog)),
     )
 
@@ -890,15 +865,15 @@ test "entries returns the rows it was built from" =
 
 -- ── Indexes ─────────────────────────────────────────────────────────────────
 
-usersWith : String -> Bool -> List SchemaEntry
-usersWith ixSql _ = [
+usersWith : String -> List SchemaEntry
+usersWith ixSql = [
   tableEntry "t" 2 (userSql "t"),
   indexEntry "i" "t" 3 ixSql,
 ]
 
 serves : String -> Option (List String)
 serves ixSql =
-  map indexColumns (indexServing (catalogOf (usersWith ixSql True)) "T" "NAME")
+  map indexColumns (indexServing (catalogOf (usersWith ixSql)) "T" "NAME")
 
 test "a plain index serves its column, folding case" =
   expectEqual (Some ["name"]) (serves "CREATE INDEX i ON t(name)")
@@ -937,7 +912,7 @@ test "an index on another column does not serve" =
     (map
       indexColumns
       (indexServing
-        (catalogOf (usersWith "CREATE INDEX i ON t(id)" True))
+        (catalogOf (usersWith "CREATE INDEX i ON t(id)"))
         "t"
         "name"))
 
@@ -961,7 +936,7 @@ test "readCreateIndex refuses a DESC index, naming it" =
 
 test "an index the reader cannot read still counts as an index" =
   expectTrue
-    (hasIndexes (catalogOf (usersWith "CREATE INDEX i ON t(lower(name))" True)))
+    (hasIndexes (catalogOf (usersWith "CREATE INDEX i ON t(lower(name))")))
 
 test "an automatic index (no CREATE text) counts as an index" =
   expectTrue

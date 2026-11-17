@@ -598,7 +598,11 @@ typedRow = OracleRow {
 -- over several files because `sqlite_master` is read as one leaf page, which
 -- holds about a dozen of these.
 catalogRows : List OracleRow
-catalogRows = zipWith catalogRowOf [1..=7] (chunks 11 catalogShapes)
+catalogRows =
+  zipWith
+    catalogRowOf
+    [1..=length (chunks 11 catalogShapes)]
+    (chunks 11 catalogShapes)
 
 catalogRowOf : Int -> List String -> OracleRow
 catalogRowOf i seeds = OracleRow {
@@ -624,11 +628,9 @@ seedShape : String -> List Int -> (Int, String -> String) -> List String
 seedShape prefix skipped (i, ddl) =
   if elem (i + 1) skipped then [] else [ddl "\{prefix}\{intToString (i + 1)}"]
 
--- The read questions of the DDL census (`census/ddl_census.sh` of the sprint
--- that made the catalog the one schema reader), asked of every census shape as
--- table `t` holding (7,'ada') and (9,'bob'): the whole table, a lookup on the
--- first column, and the implicit `rowid`.  `sqlite3` answers each; the CLI must
--- print the same lines.  D38 (`WITHOUT ROWID`) is an error by design.  Two
+-- The read questions asked of every census shape as table `t` holding (7,'ada')
+-- and (9,'bob'): the whole table, a lookup on the first column, and the
+-- implicit `rowid`.  `sqlite3` answers each; the CLI must print the same lines.  D38 (`WITHOUT ROWID`) is an error by design.  Two
 -- questions are left ungraded where the library does not yet follow SQLite:
 -- a comparison does not apply the column's affinity (D16, whose `id` is TEXT
 -- holding '9'), and `rowid` on a table with no rowid alias is an unknown column
@@ -856,26 +858,9 @@ test "wide_int: 64-bit INTEGER output matches sqlite3" =
 test "wide_real: integers against REALs past 2^53 match sqlite3" =
   oracleExpectation "wide_real"
 
-test "catalog 1: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog1"
-
-test "catalog 2: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog2"
-
-test "catalog 3: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog3"
-
-test "catalog 4: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog4"
-
-test "catalog 5: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog5"
-
-test "catalog 6: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog6"
-
-test "catalog 7: table columns match sqlite3's PRAGMA table_xinfo" =
-  oracleExpectation "catalog7"
+-- The catalog rows whose answer differs from `sqlite3`'s, each named by its row.
+test "catalog: every shape's table columns match sqlite3's PRAGMA table_xinfo" =
+  expectEqual [] (filterMap readFailure catalogRows)
 
 test "read: every census shape, every aliasing extra shape and every ADD COLUMN shape reads as sqlite3 reads it" =
   expectEqual [] (readFailures ())

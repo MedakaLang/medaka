@@ -38,16 +38,15 @@ import lib.btree.{
   scanIndexPage,
 }
 import lib.recordfmt.{Cell(..), cellTextBytes, cellToString}
-import lib.catalog.{
-  Catalog, SchemaEntry(..), Table, catalogOf, entries, tableNamed
-}
 import lib.catalog as C
 
 -- | An open database: the parsed header, the whole-file bytes, the catalog of
 --   its `sqlite_master` and the stored names that are not UTF-8.  Abstract:
 --   only `fromBytes` builds one, so a `Db`'s catalog is always the catalog of
---   its own bytes.
-export data Db = Db DbHeader Bytes Catalog (List (Array Int))
+--   its own bytes.  The fourth field is beyond the catalog the contract named:
+--   the schema names that are not UTF-8, computed where the schema rows are
+--   decoded, because `SchemaEntry` holds them as strings.
+export data Db = Db DbHeader Bytes C.Catalog (List (Array Int))
 
 export
 dbHeader : Db -> DbHeader
@@ -59,26 +58,26 @@ dbBytes (Db _ b _ _) = b
 
 -- | The schema of the database, read once when the `Db` was made.
 export
-dbCatalog : Db -> Catalog
+dbCatalog : Db -> C.Catalog
 dbCatalog (Db _ _ c _) = c
 
 dbNotUtf8 : Db -> List (Array Int)
 dbNotUtf8 (Db _ _ _ n) = n
 
 export
-schemaName : SchemaEntry -> String
+schemaName : C.SchemaEntry -> String
 schemaName e = e.ename
 
 export
-schemaType : SchemaEntry -> String
+schemaType : C.SchemaEntry -> String
 schemaType e = e.etype
 
 export
-schemaRootPage : SchemaEntry -> Int
+schemaRootPage : C.SchemaEntry -> Int
 schemaRootPage e = e.rootPage
 
 export
-schemaSql : SchemaEntry -> String
+schemaSql : C.SchemaEntry -> String
 schemaSql e = e.sql
 
 -- | Parse a whole-file byte image into a `Db`.  PURE — no IO.
@@ -106,7 +105,7 @@ fromBytes rawBytes =
       else do
         rows <- schemaRows h bytes
         es <- traverse schemaOfRow rows
-        Ok (Db h bytes (catalogOf es) (flatMap notUtf8Entry rows))
+        Ok (Db h bytes (C.catalogOf es) (flatMap notUtf8Entry rows))
 
 -- | Open a database file: read its bytes, then parse.  Carries <FileRead>.
 export
@@ -137,8 +136,8 @@ usableOf db = headerPageSize (dbHeader db) - headerReserved (dbHeader db)
 -- | The schema entries (all rows of sqlite_master on page 1), as `fromBytes`
 --   read them.
 export
-readSchema : Db -> Result String (List SchemaEntry)
-readSchema db = Ok (entries (dbCatalog db))
+readSchema : Db -> Result String (List C.SchemaEntry)
+readSchema db = Ok (C.entries (dbCatalog db))
 
 -- The rows of sqlite_master: page 1 is decoded as one leaf, its B-tree header
 -- after the 100-byte file header.
@@ -175,9 +174,9 @@ isRawText (CTextRaw _) = True
 isRawText _ = False
 
 -- Convert one sqlite_master row into a SchemaEntry.
-schemaOfRow : Row -> Result String SchemaEntry
+schemaOfRow : Row -> Result String C.SchemaEntry
 schemaOfRow row = match rowCells row
-  [tc, nc, tnc, rpc, sqlc] => Ok SchemaEntry {
+  [tc, nc, tnc, rpc, sqlc] => Ok C.SchemaEntry {
     etype = cellText tc,
     ename = cellText nc,
     tblName = cellText tnc,
@@ -202,14 +201,8 @@ cellInt _ = 0
 --   it.  A table whose `CREATE` text the catalog could not read answers `Err`
 --   naming the table and the reason.
 export
-findTable : Db -> String -> Result String Table
-findTable db name = tableNamed (dbCatalog db) name
-
-tableRoot : Table -> Int
-tableRoot t = t.rootPage
-
-tableAlias : Table -> Option Int
-tableAlias t = t.rowidAlias
+findTable : Db -> String -> Result String C.Table
+findTable db name = C.tableNamed (dbCatalog db) name
 
 -- | Scan all rows of a table B-tree, handling both single-leaf and multi-page
 --   (interior + leaf) B-trees recursively.
@@ -223,7 +216,7 @@ scanTableRows db name = do
   table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = tableRoot table
+  let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
   scanTablePage bytes ps (usableOf db) n hdrOff
 
@@ -237,7 +230,7 @@ seekTableRow db name target = do
   table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = tableRoot table
+  let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
   seekTablePage bytes ps (usableOf db) n hdrOff target
 
@@ -245,10 +238,10 @@ seekTableRow db name target = do
 --   — unlike `findTable`, an index name is never referenced from ordinary SQL,
 --   so there is no user-facing case-fold to honour here.
 export
-findIndex : Db -> String -> Result String SchemaEntry
-findIndex db name = findIndexGo name (entries (dbCatalog db))
+findIndex : Db -> String -> Result String C.SchemaEntry
+findIndex db name = findIndexGo name (C.entries (dbCatalog db))
 
-findIndexGo : String -> List SchemaEntry -> Result String SchemaEntry
+findIndexGo : String -> List C.SchemaEntry -> Result String C.SchemaEntry
 findIndexGo name [] = Err "index not found: \{name}"
 findIndexGo name (e :: rest) =
   if e.etype == "index" && e.ename == name then Ok e else findIndexGo name rest
@@ -270,12 +263,12 @@ scanIndexRows db name = do
 -- | Like `scanTableRows` but also returns the table the catalog read, so the
 --   caller can turn each row into its cells with `tableRowCells`.
 export
-scanTableRowsIpk : Db -> String -> Result String (Table, List Row)
+scanTableRowsIpk : Db -> String -> Result String (C.Table, List Row)
 scanTableRowsIpk db name = do
   table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
-  let n = tableRoot table
+  let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
   rows <- scanTablePage bytes ps (usableOf db) n hdrOff
   Ok (table, rows)
@@ -291,20 +284,20 @@ columnNames db name = map C.columnNames (findTable db name)
 --   as NULL, replaced by the rowid.  Every reader of a table's rows goes through
 --   this one function.
 export
-tableRowCells : Table -> Row -> List Cell
+tableRowCells : C.Table -> Row -> List Cell
 tableRowCells table row =
-  substituteIpk
-    (tableAlias table)
+  substituteAlias
+    (C.tableAlias table)
     0
     (rowRowid row)
     (C.padCells table (rowCells row))
 
-substituteIpk : Option Int -> Int -> Int -> List Cell -> List Cell
+substituteAlias : Option Int -> Int -> Int -> List Cell -> List Cell
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
-substituteIpk _pkIdx _idx _rowid [] = []
-substituteIpk pkIdx idx rowid (c :: rest) =
-  let cell = match pkIdx
+substituteAlias _aliasIdx _idx _rowid [] = []
+substituteAlias aliasIdx idx rowid (c :: rest) =
+  let cell = match aliasIdx
     Some p => if p == idx then CInt rowid else c
     None => c
-  cell :: substituteIpk pkIdx (idx + 1) rowid rest
+  cell :: substituteAlias aliasIdx (idx + 1) rowid rest
