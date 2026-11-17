@@ -1641,8 +1641,9 @@ shadowTable : Table
 shadowTable = tableOf "CREATE TABLE t(a, rowid TEXT)"
 
 andThenType : Option ColumnRef -> Option ColumnType
-andThenType None = None
-andThenType (Some r) = r.columnType
+andThenType ref = do
+  r <- ref
+  r.columnType
 
 -- datatype3 section 4.2, one row per case: `Some a` is a column, `None` an
 -- expression.  The answer is what both operands are converted to.

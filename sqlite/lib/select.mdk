@@ -2960,10 +2960,7 @@ distinctKeysGo colls (k :: rest) acc =
     distinctKeysGo colls rest (k :: acc)
 
 containsKey : List Collation -> List Cell -> List (List Cell) -> Bool
-containsKey colls k xs0 = go xs0
-  where
-    go [] = False
-    go (x :: xs) = if cellListEq colls k x then True else go xs
+containsKey colls k xs = any (cellListEq colls k) xs
 
 -- ---------------------------------------------------------------------------
 -- Aggregate collection + reduction
@@ -3392,13 +3389,7 @@ comparePairs (k :: rest) (pa, sa) (pb, sb) =
 -- Cells compare position by position, each position under the collation at that
 -- position of the list; a position past its end compares BINARY.
 cellListEq : List Collation -> List Cell -> List Cell -> Bool
-cellListEq _ [] [] = True
-cellListEq colls (a :: xs) (b :: ys) =
-  if compareValues (headCollation colls) a b == Eq then
-    cellListEq (drop 1 colls) xs ys
-  else
-    False
-cellListEq _ _ _ = False
+cellListEq colls a b = cellListOrder colls a b == Eq
 
 cellListOrder : List Collation -> List Cell -> List Cell -> Ordering
 cellListOrder _ [] [] = Eq

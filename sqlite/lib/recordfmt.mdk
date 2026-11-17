@@ -384,14 +384,6 @@ textCell bs = match decodeUtf8 bs
   Some s => CText s
   None => CTextRaw (toArray bs)
 
--- | A TEXT cell's value read as text, `CText` for `CTextRaw` too; every other
---   cell unchanged.  For code that compares or computes on text, where
---   ill-formed bytes read as U+FFFD.
-export
-textView : Cell -> Cell
-textView (CTextRaw b) = CText (fromUtf8 b)
-textView c = c
-
 -- | The bytes a TEXT cell stores; `None` for every other cell.
 export
 cellTextBytes : Cell -> Option (Array Int)
