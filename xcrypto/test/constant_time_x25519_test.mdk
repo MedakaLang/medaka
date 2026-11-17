@@ -17,6 +17,18 @@
    `mul` on a product row equal to a constant that a real input reaches,
    red at `O0` and `O2`. A guard no input can satisfy would show nothing.
 
+   The `X25519` row audits `lib.x25519` (with `lib.field25519`, `lib.words`
+   and `u32`) over `xcrypto/test/ct/x25519_probe.mdk`, whose private key is
+   tainted and whose peer `u` is public, over the classes the ladder and the
+   field treat differently: below `p`, bit 255 set, a masked value in
+   `[p, 2^255)`, and the low-order `u` of 0 and 1. It calls `publicKey`,
+   `scalarMult` and `zeroCheck`, never `sharedSecret`; the same four checks
+   as the field's row hold. Two mutants of the real ladder follow, each over
+   a probe reduced to `publicKey` and one `scalarMult` (a ladder costs the
+   audit about half a minute): the swap as an `if` on the scalar bit in the
+   loop, red at `O0`, and the swap as a read of a two-element array at the
+   bit, red at `O0` and `O2`.
+
    These rows live apart from `constant_time_test.mdk` so that file's run
    time does not grow with the ladder's. Runs natively: the audit spawns
    `medaka`, clang and valgrind, and the interpreter binds no subprocess
@@ -34,6 +46,16 @@ import lib.field25519.{
   square,
   sub,
   toBytes,
+}
+import lib.refusal.{Refusal}
+import lib.x25519.{
+  PrivateKey,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+  scalarMult,
+  zeroCheck,
 }
 import string.{lines, replaceOnce, startsWith, unlines}
 import test.{
@@ -163,26 +185,46 @@ realFile : String ->
 realFile path =
   map (text => (path, text)) (readFile (underRoot "xcrypto/\{path}"))
 
-{- | Runs `grade` with the audit of the field probe at a level, over a scratch
-   copy of the files the probe needs in which `old`, occurring once in
-   `lib/field25519.mdk`, is replaced by `new`; the real `lib/` is never
-   changed. A file that cannot be read, or an `old` that does not occur
-   once, fails. -}
+{- | Runs `grade` with the audit of `real` at a level, over a scratch copy of
+   `medaka.toml`, the probe (its text passed through `reduce`), the `kept`
+   files of `lib/` and `lib`, in which `old`, occurring once in `lib`, is
+   replaced by `new`; the real tree is never changed. A file that cannot be
+   read, or an `old` or a `reduce` that does not apply, fails. -}
+libMutant : Probe ->
+  List String ->
+  String ->
+  (String -> Result String String) ->
+  String ->
+  String ->
+  ((Level -> <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit) -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+libMutant real kept lib reduce old new grade =
+  let tree = do
+    others <- traverse realFile ("medaka.toml" :: kept)
+    (probePath, probeText) <- realFile real.main
+    reduced <- reduce probeText
+    (path, text) <- realFile lib
+    edited <- replaceOnce old new text
+    Ok ((path, edited) :: (probePath, reduced) :: others)
+  match tree
+    Err e => Fail "the mutant could not be made: \{e}" "a mutant tree" "an Err"
+    Ok files => withToolchain (tc => withTree files (dir =>
+      grade (runAudit tc { real | root = dir })))
+
+-- | `libMutant` over the field probe, with `old` replaced in `lib/field25519.mdk`.
 fieldMutant : String ->
   String ->
   ((Level -> <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit) -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 fieldMutant old new grade =
-  let real = fieldProbe ()
-  let tree = do
-    kept <- traverse realFile ["medaka.toml", real.main, "lib/words.mdk"]
-    (path, text) <- realFile "lib/field25519.mdk"
-    edited <- replaceOnce old new text
-    Ok ((path, edited) :: kept)
-  match tree
-    Err e => Fail "the mutant could not be made: \{e}" "a mutant tree" "an Err"
-    Ok files => withToolchain (tc => withTree files (dir =>
-      grade (runAudit tc { real | root = dir })))
+  libMutant
+    (fieldProbe ())
+    ["lib/words.mdk"]
+    "lib/field25519.mdk"
+    Ok
+    old
+    new
+    grade
 
 {- | The top bit of product row 9, the carry a wrap would set, decides an
    addition. The vectors would still pass, since no row reaches 2^63. -}
@@ -203,4 +245,143 @@ test "Field25519 mutant: a reachable panic guard on a secret row in mul is red a
   (audit => expectAll [
     redWith "the guard mutant at O0" ["O0:", "lib.field25519.mul"] (audit O0),
     redWith "the guard mutant at O2" ["O2:", "lib.field25519."] (audit O2),
+  ])
+
+-- # X25519
+
+x25519Probe : Unit -> <Env "MEDAKA_ROOT"> Probe
+x25519Probe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/x25519_probe.mdk",
+  audited = ["lib.x25519", "lib.field25519", "lib.words", "u32"],
+}
+
+{- | Byte `i` of the public pattern for `seed` that the X25519 probe computes.
+   It is written again here, with other constants than the field's, so a
+   pattern that drifted in one of them shows as an output mismatch. -}
+x25519Pattern : Int -> Int -> Int
+x25519Pattern seed i = (i * 29 + seed * 41 + 7) % 256
+
+-- | Byte `i` of the class `c` of peer `u` that the probe runs.
+peerByte : Int -> Int -> Int
+peerByte 0 i = if i == 31 then 0x35 else x25519Pattern 2 i
+peerByte 1 i = if i == 31 then 0xd3 else x25519Pattern 3 i
+peerByte 2 _ = 0xff
+peerByte 3 _ = 0
+peerByte _ i = if i == 0 then 1 else 0
+
+-- | The classes of peer `u`: below `p`, bit 255 set, all ones, zero, one.
+peerClasses : List Int
+peerClasses = [0, 1, 2, 3, 4]
+
+-- | The probe's `out` lines for the class `c`: the product and its verdict bit.
+classOut : PrivateKey -> Int -> Result Refusal (List String)
+classOut key c = do
+  peer <- publicKeyFromBytes
+    (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (peerByte c)))
+  let shared = scalarMult key peer
+  Ok [
+    "out mult.\{intToString c} \{encode shared}",
+    "out zero.\{intToString c} \{intToString (zeroCheck shared)}",
+  ]
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified outputs of the tainted run must equal. -}
+x25519Out : Result String (List String)
+x25519Out = mapErr display x25519Lines
+
+x25519Lines : Result Refusal (List String)
+x25519Lines = do
+  key <- privateKeyFromBytes
+    (B.fromArrayAssumeByteDomain (arrayMakeWith 32 (x25519Pattern 1)))
+  rows <- traverse (classOut key) peerClasses
+  Ok
+    ("out pub \{encode (publicKeyBytes (publicKey key))}"
+      :: flatMap identity rows)
+
+{- | The probe ran `publicKey`, then `scalarMult` and `zeroCheck` over each
+   class of `u`, under a tainted key: `pub` and each product have `taint`
+   lines for their first and last byte, each verdict one. Both levels are
+   clean, the collector did not run, the declassified outputs equal the
+   library's, and the verdict is 0 for the three high-order classes and 1 for
+   the low-order `u` of 0 and 1. -}
+-- | The verdict bit of each class: 0 for the three high-order ones, 1 for the low-order `u` of 0 and 1.
+verdictLines : List String
+verdictLines = [
+  "out zero.0 0",
+  "out zero.1 0",
+  "out zero.2 0",
+  "out zero.3 1",
+  "out zero.4 1",
+]
+
+-- | The `taint` lines the probe prints: two for `pub`, three for each class.
+tainted : Int
+tainted = 2 + 3 * length peerClasses
+
+test "X25519: publicKey, scalarMult and zeroCheck over a tainted key are clean at O0 and O2" = withToolchain
+  (tc =>
+    let audit = runAudit tc (x25519Probe ())
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      expectNoFindings "X25519 at O0" (findingsOf o0),
+      expectNoFindings "X25519 at O2" (findingsOf o2),
+      expectEqual x25519Out (printed "out " o0),
+      expectEqual x25519Out (printed "out " o2),
+      expectEqual (Ok verdictLines) (printed "out zero." o0),
+      expectEqual (Ok verdictLines) (printed "out zero." o2),
+      expectEqual (Ok tainted) (map length (printed "taint " o0)),
+      expectEqual (Ok tainted) (map length (printed "taint " o2)),
+      expectEqual (Ok ["gc 0"]) (printed "gc " o0),
+      expectEqual (Ok ["gc 0"]) (printed "gc " o2),
+    ])
+
+-- # Mutants of the real ladder
+
+{- | `libMutant` over the X25519 probe reduced to `publicKey` and one
+   `scalarMult`, with `old` replaced in `lib/x25519.mdk`. -}
+ladderMutant : String ->
+  String ->
+  ((Level -> <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit) -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+ladderMutant old new grade =
+  libMutant
+    (x25519Probe ())
+    ["lib/words.mdk", "lib/field25519.mdk", "lib/refusal.mdk"]
+    "lib/x25519.mdk"
+    (replaceOnce "classes = [0, 1, 2, 3, 4]" "classes = [0]")
+    old
+    new
+    grade
+
+-- | The swap of one ladder step, as the real module writes it.
+maskedSwap : String
+maskedSwap =
+  """  let mask = 0 - U64.bitXor s.swap bit
+  let (x2, x3) = F.cswap mask s.x2 s.x3
+  let (z2, z3) = F.cswap mask s.z2 s.z3
+"""
+
+{- | The branch on the bit is in the ladder's own loop, in `step`, which
+   `fold` calls. -}
+test "X25519 mutant: the swap as an if on the scalar bit in the ladder loop is red at O0" = ladderMutant
+  maskedSwap
+  """  let flip = U64.bitXor s.swap bit
+  let (x2, x3) = if flip == 1 then (s.x3, s.x2) else (s.x2, s.x3)
+  let (z2, z3) = if flip == 1 then (s.z3, s.z2) else (s.z2, s.z3)
+"""
+  (audit => redWith "the swap-if mutant at O0" ["O0:", "lib.x25519"] (audit O0))
+
+test "X25519 mutant: the swap as a read of a two-element array at the bit is red at O0 and O2" = ladderMutant
+  maskedSwap
+  """  let flip = U64.toIntTruncating (U64.bitXor s.swap bit)
+  let xs = arrayFromList [(s.x2, s.x3), (s.x3, s.x2)]
+  let zs = arrayFromList [(s.z2, s.z3), (s.z3, s.z2)]
+  let (x2, x3) = xs[flip]
+  let (z2, z3) = zs[flip]
+"""
+  (audit => expectAll [
+    redWith "the array-read mutant at O0" ["O0:", "lib.x25519"] (audit O0),
+    redWith "the array-read mutant at O2" ["O2:", "lib.x25519"] (audit O2),
   ])

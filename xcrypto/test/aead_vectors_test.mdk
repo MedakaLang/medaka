@@ -34,7 +34,7 @@ import test.{
   expectEqual,
   expectNoFindings,
 }
-import testkit.scratch.{MustRefuse(..), mustRefuse}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
 import u8 as U8
 import testkit.wycheproof.{
   Case(..),
@@ -383,6 +383,7 @@ roundTrip k n m = do
 {- | The nonce is public in TLS, but it has no impl either: the choice is
    that nothing in this module is comparable, shown or hashed. -}
 test "must-refuse: ==, debug, interpolation and hash of an AeadKey and an AeadNonce fail medaka check" = mustRefuse
+  forbiddenInterfaces
   MustRefuse {
     target = "chacha20_poly1305",
     deps = ["refusal", "words", "chacha20", "poly1305"],

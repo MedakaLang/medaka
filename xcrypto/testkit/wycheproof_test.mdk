@@ -313,7 +313,7 @@ test "gradeRows: the findings of every row in order, the first Err otherwise" = 
 test "countsOf, countOf, countFlag and validCases count the rows by verdict and flag" = expectAll
   [
     expectEqual
-      (Ok Counts { total = 5, valid = 3, invalid = 1 })
+      (Ok Counts { total = 5, valid = 3, acceptable = 1, invalid = 1 })
       (map countsOf nonceRows),
     expectEqual (Ok 1) (map (countOf Acceptable) nonceRows),
     expectEqual (Ok 2) (map (countFlag "Ktv") nonceRows),

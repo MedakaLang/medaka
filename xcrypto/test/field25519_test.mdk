@@ -46,7 +46,9 @@ import testkit.refnum.{
   timesSmall,
   toBytesLE,
 }
-import testkit.scratch.{MustRefuse(..), mustRefuse}
+import testkit.scratch.{
+  MustRefuse(..), arithmeticInterfaces, forbiddenInterfaces, mustRefuse
+}
 import testkit.wycheproof.{strided}
 import u64 as U64
 import u8 as U8
@@ -304,7 +306,7 @@ test "cswap keeps the pair under mask 0 and exchanges it under all ones" =
 
 -- # An `Fe` cannot be compared, shown, interpolated or hashed
 
--- | Uses of an `Fe` that the type must refuse: `==`, `debug`, interpolation and `hash`.
+-- | Uses of an `Fe` that the type must refuse: `==`, `debug`, interpolation, `hash`, `+` and `<`.
 misuseSource : String
 misuseSource =
   r"""import lib.field25519.{Fe}
@@ -320,6 +322,12 @@ interpolated x = "\{x}"
 
 hashed : Fe -> Int
 hashed x = hash x
+
+summed : Fe -> Fe -> Fe
+summed x y = x + y
+
+ordered : Fe -> Fe -> Bool
+ordered x y = x < y
 """
 
 -- | A use `lib.field25519` is for, which must check clean in the same tree.
@@ -332,7 +340,8 @@ product : Bytes -> Bytes -> Bytes
 product a b = toBytes (mul (fromBytes a) (fromBytes b))
 """
 
-test "must-refuse: ==, debug, interpolation and hash of an Fe fail medaka check" = mustRefuse
+test "must-refuse: ==, debug, interpolation, hash, + and < of an Fe fail medaka check" = mustRefuse
+  (forbiddenInterfaces ++ arithmeticInterfaces)
   MustRefuse {
     target = "field25519",
     deps = ["words"],

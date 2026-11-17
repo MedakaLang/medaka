@@ -21,6 +21,7 @@ public export data Refusal =
   | TooShort String Int Int
   | OutOfRange String Int Int Int
   | CounterExhausted Int Int
+  | ZeroSharedSecret
   deriving (Eq, Debug)
 
 impl Display Refusal where
@@ -32,6 +33,7 @@ impl Display Refusal where
     "\{what} \{got} is outside \{lo} to \{hi}"
   display (CounterExhausted counter blocks) =
     "\{blocks} blocks from counter \{counter} pass the 32-bit counter"
+  display ZeroSharedSecret = "the shared secret is all zero"
 
 {- | `bytes` itself when it holds exactly `wanted` bytes, else a
    `WrongLength` that names `what`, `wanted` and the length it saw. -}

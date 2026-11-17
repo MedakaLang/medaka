@@ -111,7 +111,7 @@ manifest name = manifestAt "medaka.toml" name
 {- | A secret type's must-refuse fixture. `target` is the module of `lib/`
    that defines `types`, and `deps` the other modules of `lib/` it imports,
    each read from the real tree. `misuse` is a program that uses every type
-   in `types` with `==`, `debug`, interpolation and `hash`, and `honest` one
+   in `types` once for each interface `mustRefuse` is given, and `honest` one
    that uses the module as it is meant to be used. -}
 public export data MustRefuse = MustRefuse {
   target : String,
@@ -121,31 +121,66 @@ public export data MustRefuse = MustRefuse {
   honest : String,
 }
 
--- | The interfaces a secret type must not have, as `medaka check` names them.
+-- | The interfaces every secret type must not have, as `medaka check` names them.
+export
 forbiddenInterfaces : List String
 forbiddenInterfaces = ["Eq", "Debug", "Display", "Hashable"]
 
--- | The impls of the four forbidden interfaces for the type `t`.
-implsFor : String -> String
-implsFor t =
-  """
+-- | The arithmetic and ordering interfaces, for a type that must not be added or ordered.
+export
+arithmeticInterfaces : List String
+arithmeticInterfaces = ["Num", "Ord"]
+
+{- | The impl of `interface` for the type `t`, or no text for a name this
+   module does not know; the fixture then fails its third check, which
+   expects the impls to make the misuse check clean. `Num` and `Ord` require
+   `Eq`, so a list that names them names `Eq` too. -}
+implFor : String -> String -> String
+implFor "Eq" t = """
 impl Eq \{t} where
   eq _ _ = True
 
+"""
+implFor "Debug" t = """
 impl Debug \{t} where
   debug _ = "\{t}"
 
+"""
+implFor "Display" t = """
 impl Display \{t} where
   display _ = "\{t}"
 
+"""
+implFor "Hashable" t = """
 impl Hashable \{t} where
   hash _ = 0
 
 """
+implFor "Num" t =
+  """
+impl Num \{t} where
+  add x _ = x
+  sub x _ = x
+  mul x _ = x
+  div x _ = x
+  negate x = x
+  abs x = x
+  signum x = x
+  fromInt _ = panic "fromInt"
+  rem x _ = x
 
--- | `source` with the forbidden impls added for each of `types`.
-withImpls : List String -> String -> String
-withImpls types source = source ++ join "" (map implsFor types)
+"""
+implFor "Ord" t = """
+impl Ord \{t} where
+  compare _ _ = Eq
+
+"""
+implFor _ _ = ""
+
+-- | `source` with the impl of each of `interfaces` added for each of `types`.
+withImpls : List String -> List String -> String -> String
+withImpls interfaces types source =
+  source ++ join "" (flatMap (t => map (i => implFor i t) interfaces) types)
 
 -- | The text of `xcrypto/lib/<name>.mdk`, paired with `name`.
 libText : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (String, String)
@@ -175,13 +210,14 @@ checked fixture libs targetText useText grade =
     Ok (code, out, err) => grade code (out ++ err))
 
 {- | The scratch project is sound (the honest use checks clean), every
-   misuse of every type is refused with the missing impl named, and the same
-   misuses check clean once the types are given the impls, so the fixture can
-   go red. -}
+   misuse of every type is refused with the missing impl of each of
+   `interfaces` named, and the same misuses check clean once the types are
+   given the impls, so the fixture can go red. -}
 export
-mustRefuse : MustRefuse ->
+mustRefuse : List String ->
+  MustRefuse ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-mustRefuse fixture = match (
+mustRefuse interfaces fixture = match (
   traverse libText fixture.deps,
   libText fixture.target,
 )
@@ -193,11 +229,12 @@ mustRefuse fixture = match (
       expectEqual 1 code,
       expectTextContainsAll
         (flatMap
-          (t => map (i => "no impl of \{i} for \{t}") forbiddenInterfaces)
+          (t => map (i => "no impl of \{i} for \{t}") interfaces)
           fixture.types)
         err,
     ]),
     checked fixture libs (withImpls
+      interfaces
       fixture.types
       real) fixture.misuse (code _ =>
       expectEqual 0 code),

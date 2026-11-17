@@ -1,0 +1,106 @@
+{- | The constant-time probe for `lib.x25519`, run by
+   `xcrypto/test/constant_time_x25519_test.mdk` under `testkit.ct_audit`.
+
+   The private key is a public pattern computed here and tainted byte by byte
+   with `ctTaint`; every peer `u` stays public. It calls `publicKey` on the
+   key, and `scalarMult` over each class of `u` the field and the ladder
+   treat differently: a value below `p`, one with bit 255 set, one whose
+   masked value is in `[p, 2^255)` (all ones), and the low-order `u` of 0
+   and of 1, whose product is 32 zero bytes. It then calls `zeroCheck` on
+   each product, so the verdict bit takes both values over the run. It never
+   calls `sharedSecret`, whose branch on the bit is the declassification
+   point (the module doc).
+
+   For each `scalarMult` and for `publicKey` it prints
+   `taint <label>.first <vbits>` and `taint <label>.last <vbits>` of the
+   result's bytes, then `out <label> <hex>` of a declassified copy; for each
+   verdict it prints `taint <label> <vbits>` and `out <label> <bit>`. At the
+   end it prints `gc <n>`. The test computes the same outputs in its own
+   process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.refusal.{Refusal}
+import lib.x25519.{
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+  scalarMult,
+  zeroCheck,
+}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (7 + 41 * seed + 29 * i) % 256
+
+-- | The classes of `u` the probe runs, by number.
+classes : List Int
+classes = [0, 1, 2, 3, 4]
+
+-- | The `u` of class `c`: below `p`, bit 255 set, all ones (masked value
+-- `2^255 - 1`), zero, one.
+peerOf : Int -> Bytes
+peerOf c =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (i =>
+      if c == 0 then
+        if i == 31 then 0x35 else pattern 2 i
+      else if c == 1 then
+        if i == 31 then 0xd3 else pattern 3 i
+      else if c == 2 then
+        0xff
+      else if c == 3 then
+        0
+      else if i == 0 then
+        1
+      else
+        0))
+
+-- | `bytes` with the low byte of every element marked undefined.
+taintedBytes : Bytes -> <FFI "c"> Bytes
+taintedBytes bytes = B.map (b => U8.truncate (ctTaint (U8.toInt b))) bytes
+
+declassifyByte : U8 -> <FFI "c"> U8
+declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug.
+unwrap : Result Refusal a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "x25519_probe: \{e}"
+
+-- | The taint of the first and last byte of `encoded`, then its hex.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label encoded =
+  println "taint \{label}.first \{ctVbits (U8.toInt encoded[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt encoded[31])}"
+  println "out \{label} \{encode (B.map declassifyByte encoded)}"
+
+-- | The taint of a verdict bit, then the bit declassified.
+reportBit : String -> Int -> <IO, FFI "c"> Unit
+reportBit label bit =
+  println "taint \{label} \{ctVbits bit}"
+  println "out \{label} \{ctDeclassify bit}"
+
+-- | `scalarMult` of the key and the class `c`, then `zeroCheck` of the result.
+runClass : Bytes -> Int -> <IO, FFI "c"> Unit
+runClass secret c =
+  let key = unwrap (privateKeyFromBytes (taintedBytes secret))
+  let shared = scalarMult key (unwrap (publicKeyFromBytes (peerOf c)))
+  report "mult.\{intToString c}" shared
+  reportBit "zero.\{intToString c}" (zeroCheck shared)
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let secret = B.fromArrayAssumeByteDomain (arrayMakeWith 32 (i => pattern 1 i))
+  let key = unwrap (privateKeyFromBytes (taintedBytes secret))
+  report "pub" (publicKeyBytes (publicKey key))
+  each (runClass secret) classes
+  println "gc \{ctGcCount 0 - gc0}"

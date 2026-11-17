@@ -1,0 +1,617 @@
+{- | `lib.x25519` against the vendored Wycheproof `x25519_test.json`, against a
+   second implementation of RFC 7748 § 5, and against hostile input.
+
+   Every case is graded, with no vector byte typed here, under the mapping of
+   the module doc. A `valid` case must give `Ok shared` from `sharedSecret`.
+   An `acceptable` case must too, unless it carries the flag
+   `ZeroSharedSecret`: then `sharedSecret` must give `Err ZeroSharedSecret`
+   and the suite's own `shared` must be 32 zero bytes. An `invalid` case is a
+   finding. `scalarMult`, which checks nothing, must equal the suite's
+   `shared` for every case, the zero ones included. The counts by verdict,
+   by outcome and by flag are asserted beside the findings, so a suite that
+   loads empty, loses a group or gains an `invalid` case cannot pass.
+
+   The reference is RFC 7748 § 5 written over `testkit.refnum`, which shares
+   no limb width, carry chain or swap with the library: a branch on the
+   bit, whole numbers modulo `2^255 - 19`, the clamp as `Int` arithmetic on
+   public bytes. It reproduces the suite, and agrees with `scalarMult` on
+   constructed keys and points the suite lacks (no suite case has bit 255 of
+   a private key set) and on the base point. The remaining tests are the
+   hostile input (keys of every length but 32), the exchange of two public
+   patterns, `zeroCheck` over each single non-zero byte, and the must-refuse
+   fixture for `PrivateKey` and `PublicKey`. The file reads the vendored
+   suite and spawns `medaka`, so it runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..)}
+import lib.x25519.{
+  PrivateKey,
+  PublicKey,
+  privateKeyFromBytes,
+  publicKey,
+  publicKeyBytes,
+  publicKeyFromBytes,
+  scalarMult,
+  sharedSecret,
+  zeroCheck,
+}
+import test.{
+  Expectation(..), expectAll, expectEach, expectEqual, expectNoFindings,
+  expectNotEqual
+}
+import testkit.refnum.{
+  Whole,
+  fromBytesLE,
+  inverse,
+  minus,
+  ofInt,
+  plus,
+  pow2,
+  reduceMersenne,
+  times,
+  timesSmall,
+  toBytesLE,
+}
+import testkit.scratch.{
+  MustRefuse(..),
+  arithmeticInterfaces,
+  forbiddenInterfaces,
+  mustRefuse,
+}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group(..),
+  Verdict(..),
+  countFlag,
+  countsOf,
+  gradeRows,
+  hexField,
+  loadCases,
+  strided,
+  zeros,
+}
+import u8 as U8
+
+xdhSuite : String
+xdhSuite = "x25519_test.json"
+
+-- # The suite
+
+-- | How `sharedSecret` answered a case.
+data Outcome = Agreed | Refused deriving (Eq, Debug)
+
+-- | The verdict of a case, how it was answered, and the problems it raised.
+data Graded = Graded {
+  kind : Verdict,
+  outcome : Outcome,
+  problems : List String,
+}
+
+caseAt : Case -> String
+caseAt c = "tcId \{intToString c.tcId}"
+
+-- | A case read: the typed keys, and the bytes the suite gives.
+data Vector = Vector {
+  privateKey : PrivateKey,
+  peer : PublicKey,
+  expected : Bytes,
+}
+
+vectorOf : Case -> Result String Vector
+vectorOf c = do
+  secret <- hexField "private" c.fields
+  peerBytes <- hexField "public" c.fields
+  expected <- hexField "shared" c.fields
+  k <- mapErr display (privateKeyFromBytes secret)
+  u <- mapErr display (publicKeyFromBytes peerBytes)
+  Ok Vector { privateKey = k, peer = u, expected = expected }
+
+-- | The finding when `got` is not what a case expected.
+mismatch : Case -> String -> Bool -> List String
+mismatch c what ok = if ok then [] else ["\{caseAt c}: \{what}"]
+
+-- | The outcome and findings of one case under D5's mapping.
+gradeCase : Case -> Result String Graded
+gradeCase c = do
+  v <- vectorOf c
+  let raw =
+    mismatch
+      c
+      "scalarMult differs from shared"
+      (scalarMult v.privateKey v.peer == v.expected)
+  let answer = sharedSecret v.privateKey v.peer
+  let refused = elem "ZeroSharedSecret" c.flags
+  let (outcome, graded) = match c.verdict
+    Invalid =>
+      (Agreed, ["\{caseAt c}: an invalid case, which this suite has none of"])
+    Acceptable if refused => (
+      Refused,
+      mismatch
+          c
+          "a zero result was not refused"
+          (answer == Err ZeroSharedSecret)
+        ++ mismatch
+          c
+          "a refused case's shared is not 32 zero bytes"
+          (v.expected == zeros 32),
+    )
+    _ => (
+      Agreed,
+      mismatch c "sharedSecret differs from shared" (answer == Ok v.expected),
+    )
+  Ok Graded { kind = c.verdict, outcome = outcome, problems = raw ++ graded }
+
+-- | How many of `gs` have the verdict `v` and the outcome `o`.
+countClass : Verdict -> Outcome -> List Graded -> Int
+countClass v o gs = count (g => g.kind == v && g.outcome == o) gs
+
+test "every case of x25519_test.json is graded: valid Ok, acceptable Ok or refused as a zero secret, none invalid" =
+  let graded = andThen (loadCases xdhSuite) (rows =>
+    traverse (r => gradeCase (snd r)) rows)
+  expectAll [
+    expectEqual
+      (Ok [264, 223, 31, 0])
+      (map
+        (gs => [
+          countClass Valid Agreed gs,
+          countClass Acceptable Agreed gs,
+          countClass Acceptable Refused gs,
+          count (g => g.kind == Invalid) gs,
+        ])
+        graded),
+    expectEqual (Ok 518) (map length graded),
+    expectNoFindings "x25519 vectors" (map (flatMap (g => g.problems)) graded),
+  ]
+
+{- | The cases by verdict and by flag. A flag with no case would leave its
+   class ungraded; the counts are the suite's (the suite says 518 tests, and
+   `invalid` is 0 here). -}
+test "the cases cross by verdict and by flag" =
+  let rows = loadCases xdhSuite
+  expectAll [
+    expectEqual
+      (Ok Counts { total = 518, valid = 264, acceptable = 254, invalid = 0 })
+      (map countsOf rows),
+    expectEqual
+      (Ok [394, 221, 79, 31, 31, 19, 14, 8, 7, 3, 1])
+      (map
+        (rs =>
+          map
+            (flag => countFlag flag rs)
+            [
+              "EdgeCaseMultiplication",
+              "Twist",
+              "SpecialPublicKey",
+              "LowOrderPublic",
+              "ZeroSharedSecret",
+              "NonCanonicalPublic",
+              "EdgeCaseShared",
+              "SmallPublicKey",
+              "EdgeCasePrivateKey",
+              "Ktv",
+              "Normal",
+            ])
+        rows),
+  ]
+
+-- # The reference: RFC 7748 § 5 over whole numbers
+
+-- | `c` in `p = 2^255 - c`.
+primeOffset : Int
+primeOffset = 19
+
+-- | `p = 2^255 - 19`.
+prime : Whole
+prime = minus (pow2 255) (ofInt primeOffset)
+
+modP : Whole -> Whole
+modP = reduceMersenne 255 primeOffset
+
+fieldAdd : Whole -> Whole -> Whole
+fieldAdd a b = modP (plus a b)
+
+fieldSub : Whole -> Whole -> Whole
+fieldSub a b = modP (minus (plus a prime) b)
+
+fieldMul : Whole -> Whole -> Whole
+fieldMul a b = modP (times a b)
+
+-- | The bytes of the clamped scalar as `Int`s (RFC 7748 § 5 decodeScalar25519).
+clamped : Bytes -> Array Int
+clamped k = arrayMakeWith 32 (i =>
+  let b = U8.toInt k[i]
+  if i == 0 then
+    bitAnd b 248
+  else if i == 31 then
+    bitOr (bitAnd b 127) 64
+  else
+    b)
+
+-- | Bit `t` of the clamped scalar.
+scalarBit : Array Int -> Int -> Int
+scalarBit bytes t = bitAnd (shiftRight bytes[t / 8] (t % 8)) 1
+
+-- | `u` as the number RFC 7748 § 5 decodes: bit 255 dropped, reduced.
+decodeU : Bytes -> Whole
+decodeU u =
+  modP
+    (fromBytesLE
+      (B.fromArrayAssumeByteDomain
+        (arrayMakeWith 32 (i =>
+          if i == 31 then bitAnd (U8.toInt u[i]) 127 else U8.toInt u[i]))))
+
+-- | The ladder state: `(x2, z2, x3, z3)` and the last bit.
+data Ladder = Ladder {
+  x2 : Whole,
+  z2 : Whole,
+  x3 : Whole,
+  z3 : Whole,
+  swap : Int,
+}
+
+-- | The pairs, exchanged when `swap` is 1.
+exchange : Int -> Whole -> Whole -> (Whole, Whole)
+exchange swap a b = if swap == 1 then (b, a) else (a, b)
+
+-- | One step of the loop of RFC 7748 § 5, with the swap as a branch.
+refStep : Whole -> Array Int -> Ladder -> Int -> Ladder
+refStep x1 k s t =
+  let kt = scalarBit k t
+  let swap = bitXor s.swap kt
+  let (x2, x3) = exchange swap s.x2 s.x3
+  let (z2, z3) = exchange swap s.z2 s.z3
+  let a = fieldAdd x2 z2
+  let aa = fieldMul a a
+  let b = fieldSub x2 z2
+  let bb = fieldMul b b
+  let e = fieldSub aa bb
+  let c = fieldAdd x3 z3
+  let d = fieldSub x3 z3
+  let da = fieldMul d a
+  let cb = fieldMul c b
+  let sum = fieldAdd da cb
+  let diff = fieldSub da cb
+  Ladder {
+    x2 = fieldMul aa bb,
+    z2 = fieldMul e (fieldAdd aa (modP (timesSmall 121665 e))),
+    x3 = fieldMul sum sum,
+    z3 = fieldMul x1 (fieldMul diff diff),
+    swap = kt,
+  }
+
+{- | X25519 of the private key `k` and the `u` encoding, as 32 bytes: the
+   projective result times the inverse of its `z`, zero for a zero `z`. -}
+reference : Bytes -> Bytes -> Bytes
+reference k u =
+  let x1 = decodeU u
+  let start = Ladder {
+    x2 = ofInt 1,
+    z2 = ofInt 0,
+    x3 = x1,
+    z3 = ofInt 1,
+    swap = 0,
+  }
+  let end = fold (refStep x1 (clamped k)) start (map (254 - _) [0..=254])
+  let (x2, _) = exchange end.swap end.x2 end.x3
+  let (z2, _) = exchange end.swap end.z2 end.z3
+  toBytesLE 32 (fieldMul x2 (inverse 255 primeOffset z2))
+
+-- | The finding when the reference's answer for a case is not its `shared`.
+referenceFinding : Case -> Result String (List String)
+referenceFinding c = do
+  secret <- hexField "private" c.fields
+  peerBytes <- hexField "public" c.fields
+  expected <- hexField "shared" c.fields
+  Ok
+    (mismatch
+      c
+      "the reference differs from shared"
+      (reference secret peerBytes == expected))
+
+-- | The flags of classes small enough to be checked whole.
+smallClasses : List String
+smallClasses = [
+  "Ktv",
+  "EdgeCasePrivateKey",
+  "NonCanonicalPublic",
+  "EdgeCaseShared",
+  "SmallPublicKey",
+  "Normal",
+]
+
+{- | A case the reference grades: every fifth by `tcId`, and every case of a
+   small class. The reference takes about 0.3 s a case, so all 518 would
+   take more than 2 minutes; the library itself is graded on all of them
+   above. -}
+byReference : Case -> Bool
+byReference c = c.tcId % 5 == 0 || any (f => elem f smallClasses) c.flags
+
+test "the reference reproduces the shared of every fifth case and of every case of a small class" =
+  let chosen =
+    map (rows => filter byReference (map snd rows)) (loadCases xdhSuite)
+  expectAll [
+    expectEqual (Ok 144) (map length chosen),
+    expectNoFindings "reference" (andThen chosen (gradeRows referenceFinding)),
+  ]
+
+-- # The library against the reference on inputs the suite lacks
+
+-- | 32 bytes of the public pattern `seed + stride * i`.
+patternBytes : Int -> Int -> Bytes
+patternBytes seed stride = strided seed stride 32
+
+-- | `bytes` with the byte at `i` replaced by `f` of it.
+withByte : Int -> (Int -> Int) -> Bytes -> Bytes
+withByte i f bytes =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith 32 (j =>
+      let b = U8.toInt bytes[j]
+      if j == i then f b else b))
+
+-- | A private key with bit 255 set, bit 254 clear and bits 0 to 2 set: every
+-- bit the clamp changes is the opposite of its clamped value.
+unclamped : Bytes -> Bytes
+unclamped k =
+  withByte 31 (b => bitOr (bitAnd b 191) 128) (withByte 0 (b => bitOr b 7) k)
+
+-- | `k` clamped by hand: bits 0 to 2 and 255 clear, bit 254 set.
+clampedByHand : Bytes -> Bytes
+clampedByHand k =
+  withByte 31 (b => bitOr (bitAnd b 127) 64) (withByte 0 (b => bitAnd b 248) k)
+
+-- | The private keys, from patterns: three unclamped, two as they come.
+privateKeys : List Bytes
+privateKeys = [
+  unclamped (patternBytes 1 11),
+  unclamped (patternBytes 2 13),
+  unclamped (patternBytes 3 17),
+  patternBytes 4 19,
+  clampedByHand (patternBytes 5 23),
+]
+
+-- | The encoding of the base point's `u`, 9.
+basePoint : Bytes
+basePoint = withByte 0 (_ => 9) (zeros 32)
+
+{- | The `u` encodings: below `p`, with bit 255 set, all ones (masked value
+   `2^255 - 1`, past `p`), `p + 3` and `2^255 + 7` (masked value 7), and the
+   base point. -}
+peers : List Bytes
+peers = [
+  withByte 31 (b => bitAnd b 63) (patternBytes 5 3),
+  withByte 31 (b => bitOr b 128) (patternBytes 9 5),
+  strided 255 0 32,
+  toBytesLE 32 (plus prime (ofInt 3)),
+  toBytesLE 32 (plus (pow2 255) (ofInt 7)),
+  basePoint,
+]
+
+-- | `scalarMult` of the keys the bytes make, or the refusal that stopped it.
+libraryMult : Bytes -> Bytes -> Result Refusal Bytes
+libraryMult k u = do
+  priv <- privateKeyFromBytes k
+  pub <- publicKeyFromBytes u
+  Ok (scalarMult priv pub)
+
+-- | `publicKey` of the key the bytes make, as bytes.
+libraryPublic : Bytes -> Result Refusal Bytes
+libraryPublic k = do
+  priv <- privateKeyFromBytes k
+  Ok (publicKeyBytes (publicKey priv))
+
+-- | A row name for a key and a `u`: their first bytes.
+rowName : Bytes -> Bytes -> String
+rowName k u = "key \{debug (B.take 2 k)} u \{debug (B.take 2 u)}"
+
+test "scalarMult equals the reference over unclamped keys and every class of u" =
+  expectEach
+    (flatMap
+      (k =>
+        map
+          (u => (
+            rowName k u,
+            expectEqual (Ok (reference k u)) (libraryMult k u),
+          ))
+          peers)
+      privateKeys)
+
+test "publicKey equals the reference's product with the base point" =
+  expectEach
+    (map
+      (k => (
+        "key \{debug (B.take 2 k)}",
+        expectEqual (Ok (reference k basePoint)) (libraryPublic k),
+      ))
+      privateKeys)
+
+{- | The clamp decides nothing the key's other bits do not: a key and the
+   same key clamped by hand, and the same key with bit 255 flipped, give the
+   same product. -}
+test "scalarMult takes a key as its clamped value, whatever bits 0 to 2, 254 and 255 hold" =
+  expectEach
+    (flatMap
+      (k =>
+        map
+          (u => (
+            rowName k u,
+            expectAll [
+              expectEqual (libraryMult (clampedByHand k) u) (libraryMult k u),
+              expectEqual
+                (libraryMult k u)
+                (libraryMult (withByte 31 (b => bitXor b 128) k) u),
+            ],
+          ))
+          peers)
+      privateKeys)
+
+-- | The shared secret each side computes from its own key and the other's public key.
+exchanged : Bytes ->
+  Bytes ->
+  Result Refusal (Result Refusal Bytes, Result Refusal Bytes)
+exchanged a b = do
+  ka <- privateKeyFromBytes a
+  kb <- privateKeyFromBytes b
+  Ok (sharedSecret ka (publicKey kb), sharedSecret kb (publicKey ka))
+
+test "two sides of an exchange of public patterns compute the same non-zero shared secret" =
+  expectEach
+    (map
+      (p => (
+        "seeds \{intToString (fst p)} and \{intToString (snd p)}",
+        match exchanged (patternBytes (fst p) 29) (patternBytes (snd p) 31)
+          Ok (Ok x, Ok y) => expectAll [
+            expectEqual x y,
+            expectNotEqual x (zeros 32),
+          ]
+          other => Fail "no shared secret" "two Ok" (debug other),
+      ))
+      [(1, 2), (3, 4), (5, 250), (77, 78)])
+
+-- # Hostile input
+
+-- | Whether a constructor accepted `n` bytes.
+accepts : (Bytes -> Result Refusal a) -> Int -> Bool
+accepts make n = isOk (make (strided 1 7 n))
+
+privateUnit : Int -> Result Refusal Unit
+privateUnit n = map (_ => ()) (privateKeyFromBytes (strided 1 7 n))
+
+publicUnit : Int -> Result Refusal Unit
+publicUnit n = map (_ => ()) (publicKeyFromBytes (strided 1 7 n))
+
+test "a private key and a public key of 32 bytes are the only ones accepted" = expectAll
+  [
+    expectEqual [32] (filter (accepts privateKeyFromBytes) [0..=100]),
+    expectEqual [32] (filter (accepts publicKeyFromBytes) [0..=100]),
+    expectEqual (Err (WrongLength "x25519 private key" 32 31)) (privateUnit 31),
+    expectEqual (Err (WrongLength "x25519 private key" 32 0)) (privateUnit 0),
+    expectEqual (Err (WrongLength "x25519 private key" 32 33)) (privateUnit 33),
+    expectEqual (Err (WrongLength "x25519 public key" 32 31)) (publicUnit 31),
+    expectEqual (Err (WrongLength "x25519 public key" 32 0)) (publicUnit 0),
+    expectEqual (Err (WrongLength "x25519 public key" 32 33)) (publicUnit 33),
+  ]
+
+-- | `sharedSecret` of a pattern key and the `u` the bytes make.
+sharedWith : Bytes -> Result Refusal (Result Refusal Bytes)
+sharedWith u = do
+  priv <- privateKeyFromBytes (patternBytes 8 9)
+  pub <- publicKeyFromBytes u
+  Ok (sharedSecret priv pub)
+
+{- | A low-order `u` gives a zero product whatever the key: 0 and 1, the same
+   values past `p` and with bit 255 set, and `p` itself (which reduces to 0).
+   Every other constructed `u` is answered as the reference does. -}
+test "sharedSecret refuses a u of 0 or 1 in any encoding, and no other constructed u" =
+  let lowOrder = [
+    zeros 32,
+    withByte 0 (_ => 1) (zeros 32),
+    toBytesLE 32 prime,
+    toBytesLE 32 (plus prime (ofInt 1)),
+    toBytesLE 32 (pow2 255),
+    toBytesLE 32 (plus (pow2 255) (ofInt 1)),
+  ]
+  expectAll [
+    expectEach
+      (map
+        (u => (
+          "u \{debug (B.take 2 u)}",
+          expectEqual (Ok (Err ZeroSharedSecret)) (sharedWith u),
+        ))
+        lowOrder),
+    expectEach
+      (map
+        (u => (
+          "u \{debug (B.take 2 u)}",
+          expectEqual (Ok (Ok (reference (patternBytes 8 9) u))) (sharedWith u),
+        ))
+        peers),
+  ]
+
+-- # zeroCheck
+
+-- | 32 bytes of zeros but byte `i`, which is `v`.
+oneAt : Int -> Int -> Bytes
+oneAt i v = withByte i (_ => v) (zeros 32)
+
+{- | The one non-zero byte of each of its 32 positions, each of four values
+   (the low bit, the high bit, two bits and every bit): a check that skips a
+   position or a bit reads zero for it. -}
+test "zeroCheck is 1 for 32 zero bytes and 0 when any one byte is non-zero" =
+  let singles = flatMap (i => map (v => (i, v)) [1, 2, 0x80, 0xff]) [0..=31]
+  expectAll [
+    expectEqual 1 (zeroCheck (zeros 32)),
+    expectEqual 128 (length singles),
+    expectEqual
+      []
+      (filter (p => zeroCheck (oneAt (fst p) (snd p)) /= 0) singles),
+    expectEqual 0 (zeroCheck (strided 255 0 32)),
+  ]
+
+-- # A `PrivateKey` and a `PublicKey` cannot be compared, shown, interpolated, hashed, added or ordered
+
+-- | Uses of the types that must be refused: `==`, `debug`, interpolation, `hash`, `+` and `<`.
+misuseSource : String
+misuseSource =
+  r"""import lib.x25519.{PrivateKey, PublicKey}
+
+sameKey : PrivateKey -> PrivateKey -> Bool
+sameKey k l = k == l
+
+shownKey : PrivateKey -> String
+shownKey k = debug k
+
+interpolatedKey : PrivateKey -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : PrivateKey -> Int
+hashedKey k = hash k
+
+summedKey : PrivateKey -> PrivateKey -> PrivateKey
+summedKey k l = k + l
+
+orderedKey : PrivateKey -> PrivateKey -> Bool
+orderedKey k l = k < l
+
+samePublic : PublicKey -> PublicKey -> Bool
+samePublic k l = k == l
+
+shownPublic : PublicKey -> String
+shownPublic k = debug k
+
+interpolatedPublic : PublicKey -> String
+interpolatedPublic k = "\{k}"
+
+hashedPublic : PublicKey -> Int
+hashedPublic k = hash k
+
+summedPublic : PublicKey -> PublicKey -> PublicKey
+summedPublic k l = k + l
+
+orderedPublic : PublicKey -> PublicKey -> Bool
+orderedPublic k l = k < l
+"""
+
+-- | The use the module is for, which must check clean in the same tree.
+honestSource : String
+honestSource =
+  r"""import bytes.{Bytes}
+import lib.refusal.{Refusal}
+import lib.x25519.{privateKeyFromBytes, publicKeyFromBytes, sharedSecret}
+
+agree : Bytes -> Bytes -> Result Refusal Bytes
+agree k u = do
+  priv <- privateKeyFromBytes k
+  pub <- publicKeyFromBytes u
+  sharedSecret priv pub
+"""
+
+test "must-refuse: ==, debug, interpolation, hash, + and < of a PrivateKey and a PublicKey fail medaka check" = mustRefuse
+  (forbiddenInterfaces ++ arithmeticInterfaces)
+  MustRefuse {
+    target = "x25519",
+    deps = ["refusal", "words", "field25519"],
+    types = ["PrivateKey", "PublicKey"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

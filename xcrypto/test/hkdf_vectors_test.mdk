@@ -15,7 +15,7 @@ import json.{Json, asInt, get}
 import lib.hkdf.{expand, extract, maxLength, prkFromBytes}
 import lib.refusal.{Refusal(..)}
 import test.{expectAll, expectEqual, expectNoFindings}
-import testkit.scratch.{MustRefuse(..), mustRefuse}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
@@ -80,7 +80,7 @@ test "every case of hkdf_sha256_test.json: valid ones equal okm, invalid ones ar
   let rows = loadCases hkdfSuite
   expectAll [
     expectEqual
-      (Ok Counts { total = 86, valid = 83, invalid = 3 })
+      (Ok Counts { total = 86, valid = 83, acceptable = 0, invalid = 3 })
       (map countsOf rows),
     expectEqual (Ok 3) (map tooLarge rows),
     expectNoFindings "hkdf vectors" (andThen rows (gradeRows gradeCase)),
@@ -153,6 +153,7 @@ derive b = expand (extract b b) b 16
 """
 
 test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check" = mustRefuse
+  forbiddenInterfaces
   MustRefuse {
     target = "hkdf",
     deps = ["refusal"],

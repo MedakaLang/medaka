@@ -29,7 +29,7 @@ import testkit.refnum.{
   times,
   toBytesLE,
 }
-import testkit.scratch.{MustRefuse(..), mustRefuse}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
@@ -101,7 +101,7 @@ test "every valid case of chacha20_poly1305_test.json: tag is Poly1305 over the 
   let rows = loadCases aeadSuite
   expectAll [
     expectEqual
-      (Ok Counts { total = 325, valid = 256, invalid = 69 })
+      (Ok Counts { total = 325, valid = 256, acceptable = 0, invalid = 69 })
       (map countsOf rows),
     expectEqual (Ok 256) (map (rs => length (validCases rs)) rows),
     expectNoFindings
@@ -350,6 +350,7 @@ tag k m = map (key => mac key m) (oneTimeKeyFromBytes k)
 """
 
 test "must-refuse: ==, debug, interpolation and hash of a OneTimeKey fail medaka check" = mustRefuse
+  forbiddenInterfaces
   MustRefuse {
     target = "poly1305",
     deps = ["words", "refusal"],

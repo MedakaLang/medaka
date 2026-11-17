@@ -1,0 +1,220 @@
+{- | X25519 (RFC 7748 § 5) and the key-agreement step of TLS 1.3.
+
+   `publicKey k` is X25519(`k`, 9), the public key of the private key `k`.
+   `sharedSecret k u` is X25519(`k`, `u`) for the peer's public key `u`, or
+   `Err ZeroSharedSecret` when that value is 32 zero bytes: RFC 8446 § 7.4.2
+   requires an X25519 implementation in TLS 1.3 to abort on the all-zero
+   shared secret, which is what every low-order `u` produces. A key schedule
+   calls `sharedSecret`, never `scalarMult`, which is exported for the
+   vector test and the audit and returns the unchecked value, as
+   `lib.chacha20.encrypt` returns unauthenticated plaintext.
+
+   `PrivateKey` holds exactly 32 bytes and `PublicKey` exactly 32, and
+   `privateKeyFromBytes` and `publicKeyFromBytes`, which return an `Err` for
+   any other length, are their only constructors. A private key is the
+   caller's bytes as given and is clamped each time it is used (RFC 7748 § 5,
+   decodeScalar25519): bits 0 to 2 are cleared, bit 255 is cleared and bit
+   254 is set. Bit 255 is never read, since the ladder starts at bit 254, so
+   clearing it only keeps the clamped scalar the one RFC 7748 names. The
+   `u` of a peer has bit 255 masked and a value in `[p, 2^255)` is accepted
+   as itself and reduced (RFC 7748 § 5, both MUST), both by
+   `lib.field25519.fromBytes`; no `u` is refused before the multiplication.
+   Neither key type has an `impl` or a `deriving`: `==`, `debug`, string
+   interpolation and `hash` of a `PrivateKey` do not type check. A
+   `PublicKey` is public and opaque only so that a length other than 32
+   cannot reach the ladder; `publicKeyBytes` gives its bytes back. Drawing a
+   private key from entropy is not here: the caller supplies the bytes.
+
+   The shared secret is plain `Bytes`: this module does not keep it from
+   being compared, shown or hashed by the caller.
+
+   # Constant time
+
+   The private key is secret; the peer's `u` is public, as are every length
+   and the scalar's bit positions. The ladder runs 255 steps, from bit 254
+   down to bit 0, over `lib.field25519`, and each step does the same
+   operations whatever the bit: the bit is read from the clamped scalar at a
+   public byte index and a public shift, `swap` is the xor of this bit with
+   the last one, the mask is `0 - swap` in `U64`, and `cswap` blends two
+   pairs of field elements by it. The final swap runs after the loop. The
+   constant `a24 = 121665` is `(A - 2) / 4` for the curve's `A = 486662`,
+   multiplied in as `x_2 * ... + a24 * E`, the form of RFC 7748 § 5.
+   Clamping is `U64` `bitAnd` and `bitOr` by literals on the byte, never
+   `Int` arithmetic on a secret byte. The branches are on public values: the
+   byte index of a clamp and the count of steps. No secret indexes, sizes or
+   divides anything.
+
+   `zeroCheck` is the audited verdict entry: it ORs the 32 bytes into an
+   accumulator that is zero exactly when every byte is, and reduces it to a
+   bit with `U32` subtraction, a shift and a mask (`lib.chacha20_poly1305`'s
+   `tagCheck` shape). It has no `if`, `match` or `&&` on a byte, and reads
+   all 32 whatever they hold. That bit is 1 for an all-zero value and 0
+   otherwise.
+
+   `sharedSecret` is the one place the bit is branched on, the
+   declassification point, in the exported wrapper that the audit does not
+   enter. An attacker learns whether the shared secret was all zero from its
+   result, which RFC 8446 requires the peer to learn as well; the audit
+   shows that nothing earlier takes a different path or address for a
+   private key. Each secret-bearing entry carries `@noinline`, so an audit
+   finds its frame; so do the public-key constructor and accessor, which hold
+   no secret but which the probe calls. `xcrypto/test/constant_time_x25519_test.mdk` runs the
+   audit over `xcrypto/test/ct/x25519_probe.mdk`, which taints the private
+   key and calls `publicKey`, `scalarMult` and `zeroCheck`, never
+   `sharedSecret`. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.field25519 as F
+import lib.refusal.{Refusal(..), exactLength}
+import u32 as U32
+import u64 as U64
+
+{- | A private key: 32 bytes as given, clamped at use. -}
+export data PrivateKey = PrivateKey Bytes
+
+{- | A public key, the `u` coordinate of a point: 32 bytes. -}
+export data PublicKey = PublicKey Bytes
+
+-- The length of a key and of a shared secret.
+keyLength : Int
+keyLength = 32
+
+-- The highest bit of the clamped scalar the ladder reads.
+topBit : Int
+topBit = 254
+
+-- `(A - 2) / 4` for A = 486662, the constant of RFC 7748 § 5.
+a24 : Int
+a24 = 121665
+
+-- The encoding of the base point's `u`, 9.
+basePoint : Bytes
+basePoint =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith keyLength (i => if i == 0 then 9 else 0))
+
+{- | A `PrivateKey` from exactly 32 bytes, an `Err` for any other length. -}
+@noinline
+export
+privateKeyFromBytes : Bytes -> Result Refusal PrivateKey
+privateKeyFromBytes secret =
+  map PrivateKey (exactLength "x25519 private key" keyLength secret)
+
+{- | A `PublicKey` from exactly 32 bytes, an `Err` for any other length. The
+   bytes may be any `u`: RFC 7748 § 5 reduces a non-canonical one. -}
+@noinline
+export
+publicKeyFromBytes : Bytes -> Result Refusal PublicKey
+publicKeyFromBytes bytes =
+  map PublicKey (exactLength "x25519 public key" keyLength bytes)
+
+{- | The 32 bytes of a public key. -}
+@noinline
+export
+publicKeyBytes : PublicKey -> Bytes
+publicKeyBytes (PublicKey bytes) = bytes
+
+-- The byte `i` of the clamped scalar `k` as a `U64`: bits 0 to 2 of byte 0
+-- cleared, bit 255 cleared and bit 254 set in byte 31.
+clampedByte : Bytes -> Int -> U64
+clampedByte k i =
+  let b = U64.fromU8 k[i]
+  if i == 0 then
+    U64.bitAnd b 248
+  else if i == keyLength - 1 then
+    U64.bitOr (U64.bitAnd b 127) 64
+  else
+    b
+
+-- Bit `t` of the clamped scalar, 0 or 1, at a public byte and shift.
+scalarBit : Bytes -> Int -> U64
+scalarBit k t = U64.bitAnd (U64.shiftRight (clampedByte k (t / 8)) (t % 8)) 1
+
+-- The projective state of the ladder: `x2 / z2` and `x3 / z3`, and the bit
+-- the next step must undo.
+data Ladder = Ladder { x2 : F.Fe, z2 : F.Fe, x3 : F.Fe, z3 : F.Fe, swap : U64 }
+
+-- The state before the first step: the point at infinity and `x1`.
+start : F.Fe -> Ladder
+start x1 = Ladder {
+  x2 = F.one,
+  z2 = F.zero,
+  x3 = x1,
+  z3 = F.one,
+  swap = 0,
+}
+
+-- One step of RFC 7748 § 5's loop at bit `t`: the conditional swap by the
+-- bit, then a doubling and a differential addition.
+step : F.Fe -> Bytes -> Ladder -> Int -> Ladder
+step x1 k s t =
+  let bit = scalarBit k t
+  let mask = 0 - U64.bitXor s.swap bit
+  let (x2, x3) = F.cswap mask s.x2 s.x3
+  let (z2, z3) = F.cswap mask s.z2 s.z3
+  let a = F.add x2 z2
+  let aa = F.square a
+  let b = F.sub x2 z2
+  let bb = F.square b
+  let e = F.sub aa bb
+  let c = F.add x3 z3
+  let d = F.sub x3 z3
+  let da = F.mul d a
+  let cb = F.mul c b
+  Ladder {
+    x2 = F.mul aa bb,
+    z2 = F.mul e (F.add aa (F.mulSmall e a24)),
+    x3 = F.square (F.add da cb),
+    z3 = F.mul x1 (F.square (F.sub da cb)),
+    swap = bit,
+  }
+
+-- X25519 of the clamped scalar `k` and the field element `x1`, encoded.
+ladder : Bytes -> F.Fe -> Bytes
+ladder k x1 =
+  let s = fold (step x1 k) (start x1) (map (topBit - _) [0..=topBit])
+  let mask = 0 - s.swap
+  let (x2, _) = F.cswap mask s.x2 s.x3
+  let (z2, _) = F.cswap mask s.z2 s.z3
+  F.toBytes (F.mul x2 (F.invert z2))
+
+{- | The public key of `k`: X25519(`k`, 9). -}
+@noinline
+export
+publicKey : PrivateKey -> PublicKey
+publicKey (PrivateKey k) = PublicKey (ladder k (F.fromBytes basePoint))
+
+{- | X25519(`k`, `u`) of RFC 7748 § 5, with no check of the result: all
+   zeros for a low-order `u`. A key schedule calls `sharedSecret`. -}
+@noinline
+export
+scalarMult : PrivateKey -> PublicKey -> Bytes
+scalarMult (PrivateKey k) (PublicKey u) = ladder k (F.fromBytes u)
+
+-- The bit that is 1 exactly when `acc` is 0: `acc - 1` wraps to 2^32 - 1 for
+-- zero, and for 1 to 255 stays below 256, so bit 8 of it is 1 only for zero.
+isZero : U32 -> U32
+isZero acc = U32.bitAnd (U32.shiftRight (acc - 1) 8) 1
+
+{- | The audited verdict of `sharedSecret`: 1 when the first 32 bytes of
+   `bytes` are all zero, 0 otherwise. It reads all 32 whatever they hold,
+   and branches on none. -}
+@noinline
+export
+zeroCheck : Bytes -> Int
+zeroCheck bytes =
+  U32.toInt
+    (isZero
+      (fold
+        (acc i => U32.bitOr acc (U32.fromU8 bytes[i]))
+        0
+        [0..=keyLength - 1]))
+
+{- | The shared secret of `k` and the peer's `u`, or `Err ZeroSharedSecret`
+   when it is all zero (RFC 8446 § 7.4.2). The branch on the bit `zeroCheck`
+   returns is the declassification point of this module. -}
+export
+sharedSecret : PrivateKey -> PublicKey -> Result Refusal Bytes
+sharedSecret k u =
+  let shared = scalarMult k u
+  if zeroCheck shared == 1 then Err ZeroSharedSecret else Ok shared

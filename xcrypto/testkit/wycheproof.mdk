@@ -205,6 +205,7 @@ countFlag flag rows = count (c => elem flag c.flags) (map snd rows)
 public export data Counts = Counts {
   total : Int,
   valid : Int,
+  acceptable : Int,
   invalid : Int,
 } deriving (Eq, Debug)
 
@@ -213,6 +214,7 @@ countsOf : List (Group, Case) -> Counts
 countsOf rows = Counts {
   total = length rows,
   valid = countOf Valid rows,
+  acceptable = countOf Acceptable rows,
   invalid = countOf Invalid rows,
 }
 

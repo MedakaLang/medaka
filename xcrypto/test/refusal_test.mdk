@@ -46,10 +46,12 @@ test "each refusal displays its values" = expectAll [
   expectEqual
     "2 blocks from counter 4294967295 pass the 32-bit counter"
     (display (CounterExhausted 4294967295 2)),
+  expectEqual "the shared secret is all zero" (display ZeroSharedSecret),
 ]
 
 test "refusals with different values are different" = expectAll [
   expectNotEqual (WrongLength "a key" 32 31) (WrongLength "a key" 32 30),
   expectNotEqual (WrongLength "a key" 32 31) (WrongLength "a nonce" 32 31),
   expectNotEqual (TooShort "a key" 32 31) (WrongLength "a key" 32 31),
+  expectNotEqual ZeroSharedSecret (CounterExhausted 0 0),
 ]

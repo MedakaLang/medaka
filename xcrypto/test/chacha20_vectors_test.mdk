@@ -15,7 +15,7 @@ import bytes as B
 import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.refusal.{Refusal(..)}
 import test.{expectAll, expectEqual, expectNoFindings}
-import testkit.scratch.{MustRefuse(..), mustRefuse}
+import testkit.scratch.{MustRefuse(..), forbiddenInterfaces, mustRefuse}
 import u32 as U32
 import testkit.wycheproof.{
   Case(..),
@@ -51,7 +51,7 @@ test "every valid case of chacha20_poly1305_test.json: ct is msg xor the keystre
   let rows = loadCases aeadSuite
   expectAll [
     expectEqual
-      (Ok Counts { total = 325, valid = 256, invalid = 69 })
+      (Ok Counts { total = 325, valid = 256, acceptable = 0, invalid = 69 })
       (map countsOf rows),
     expectEqual (Ok 256) (map (rs => length (validCases rs)) rows),
     expectNoFindings
@@ -190,6 +190,7 @@ stream k n = do
 """
 
 test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail medaka check" = mustRefuse
+  forbiddenInterfaces
   MustRefuse {
     target = "chacha20",
     deps = ["words", "refusal"],
