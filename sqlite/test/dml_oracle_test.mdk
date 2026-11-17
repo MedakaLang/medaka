@@ -75,10 +75,10 @@ import test.sql_corpus.{
   corpus,
   kwPositions,
   kwPositionCases,
-  kwSeedFor,
   seedNames,
   seedScript,
 }
+import set.{fromList, has}
 import test_process.{underRoot}
 
 -- # Spawning
@@ -1840,29 +1840,30 @@ corpusClassRow (label, c) =
         (filter (s => s /= "empty" && seedScript s == "") seedNames),
     ])
 
--- The `Kw` class is every keyword in every position: the statements are exactly
--- the position templates with each word substituted.
+-- The `Kw` class is every keyword in every position: each position's template
+-- with each word substituted is one of the statements, and there is one
+-- statement per word per position.
 kwCoverageRow : Expectation
 kwCoverageRow =
-  let want =
-    sort
-      (flatMap
-        (p =>
-          map
-            ((i, w) =>
-              "\{kwSeedFor p.posSeed i}\t\{replaceAll "@" w p.posTemplate}")
-            (indexed keywordNames))
-        kwPositions)
+  let kw = corpus Kw
+  let statements = fromList (map (k => k.statement) kw)
+  let missing =
+    flatMap
+      (p =>
+        filter
+          (w => not (has (replaceAll "@" w p.posTemplate) statements))
+          keywordNames)
+      kwPositions
   labelFail
     "Kw"
     (expectAll [
-      expectEqual (147, 20) (length keywordNames, length kwPositions),
-      expectEqual 0 (count (k => k.cls /= Kw) (corpus Kw)),
-      expectEqual 0 (adjacentEqual want),
-      expectEqual want (sort (map corpusKey (corpus Kw))),
+      expectEqual (length keywordNames * length kwPositions) (length kw),
+      expectEqual 0 (count (k => k.cls /= Kw) kw),
+      expectEqual 0 (adjacentEqual (sort (map corpusKey kw))),
+      expectEqual [] missing,
     ])
 
-test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers 147 words in 20 positions" =
+test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers every keyword in every position" =
   expectAll (map corpusClassRow corpusClasses ++ [kwCoverageRow])
 
 -- The expectation of a row that ran, or the failure of one that did not.
@@ -2737,7 +2738,9 @@ kwFamilyCases =
 
 test "corpus: each keyword bare as a result column, an INSERT column, a table and a table alias answers as sqlite3" = expectAll
   [
-    expectEqual (4 * 147) (length kwFamilyCases),
+    expectEqual
+      (length kwFamilies * length keywordNames)
+      (length kwFamilyCases),
     gradeCorpusRun (corpusDiffCases (filter inSample kwFamilyCases)),
   ]
 

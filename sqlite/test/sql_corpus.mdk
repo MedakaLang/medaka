@@ -998,9 +998,8 @@ kwTabsSeed c =
         "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
       (take kwTabsChunk (drop (c * kwTabsChunk) keywordNames)))
 
--- | The seed a position's template runs on, for the word at index `i` of
---   `keywordNames`.
-export
+-- The seed a position's template runs on, for the word at index `i` of
+-- `keywordNames`.
 kwSeedFor : String -> Int -> String
 kwSeedFor "kwtabs" i = kwTabsSeedName (i / kwTabsChunk)
 kwSeedFor seed _ = seed
