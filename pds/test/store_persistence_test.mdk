@@ -46,7 +46,7 @@ import test.vector_runner.{
 }
 import array as A
 import bytes.{fromArrayAssumeByteDomain}
-import fs.{walkDir}
+import fs.{mkdirAll, walkDir}
 import hex.{encode, encodeString}
 import list.{get, indexed, last, sort}
 import path.{joinPath}
@@ -637,11 +637,21 @@ test "event log: a staged entry is finished when its head is on disk, discarded 
 
 -- # The genesis quartet
 
--- The entries promoted past `n`, and the last-promoted pointer set back to
--- `n` (removed for `n = 0`): the log a creation that died after `n` of its
--- four events leaves.
+-- Must match `accountDid` in the driver.
+genesisAccountDid : String
+genesisAccountDid = "did:plc:persistencefixture000000"
+
+-- The entries promoted past `n`, the last-promoted pointer set back to `n`
+-- (removed for `n = 0`), and the account's `genesis` file as the plan for
+-- step `n` left it (`unplanned` for `n = 0`): the directory a creation that
+-- died after `n` of its four events, before planning the next, leaves.
 windBack : String -> Int -> <FileRead, FileWrite> Result String Unit
 windBack dir n = do
+  () <- writeFile (joinPath dir "accounts/\{genesisAccountDid}/genesis") (if n
+    == 0 then
+    "unplanned\n"
+  else
+    "planned \{intToString n} \{intToString n}\n")
   let entries = joinPath dir "events/entries"
   names <- listDir entries
   let past =
@@ -1153,6 +1163,183 @@ test "multi: recovery owes an entry anchored to any hosted account's head and no
       (elem "RECOVERY discarded" (lines out) && bAfter == bBefore)
       "R9: A's unpersisted commit was not discarded, or B's directory moved: \{debug out}")
 
+-- # Account directories
+
+{- | The crash matrix's sequence (2), `--init` of layout 2, on disk: the
+   driver's `layout-init` route makes `--init`'s writes in its order
+   (`layout`, then the account built under `accounts/.staging/` and
+   published by one rename), and `layout-survey` reports what the next start
+   reads before it decides anything. Each crash state is built by planting
+   what the row lists; the next `--init` must reach the tree an
+   uninterrupted one leaves, and the survey must write nothing. -}
+
+-- Every path and file under `dir` but the lock, which a crashed start leaves
+-- and a later one takes over.
+layoutImage : String -> <FileRead> Result String (List String)
+layoutImage dir =
+  map
+    (filter (line =>
+      not (startsWith ".lock" line || startsWith "dir .lock" line)))
+    (treeImage dir)
+
+-- The survey of `dir`, with the directory required unchanged by it.
+surveyed : String -> String -> <Exec, FileRead> Result String String
+surveyed bin dir = do
+  before <- treeImage dir
+  out <- runRoute bin "layout-survey" dir
+  after <- treeImage dir
+  () <- require (after == before) "the layout survey of \{dir} changed it"
+  Ok out
+
+-- One crash row: plant `entries` into a fresh directory, require the survey
+-- to say `layout` and `hosted`, then require the next `--init` to reach
+-- `ref`'s tree.
+initRowResumed : String ->
+  String ->
+  List String ->
+  (String, List (String, String), String, String) ->
+  <Exec, FileRead, FileWrite> Result String Unit
+initRowResumed bin scratch ref (row, entries, layout, hosted) = do
+  let dir = joinPath scratch "init-\{row}"
+  () <- mkdirAll dir
+  () <- eachOk
+    ((name, text) =>
+      if endsWith "/" name then
+        mkdirAll (joinPath dir name)
+      else
+        writeFile (joinPath dir name) text)
+    entries
+  out <- surveyed bin dir
+  () <- require
+    (elem "LAYOUT \{layout}" (lines out) && elem "HOSTED \{hosted}" (lines out))
+    "\{row}: the next start would not read layout \{layout} hosting \{hosted}: \{debug out}"
+  init <- runRouteWith bin "layout-init" dir "1"
+  () <- requireLast
+    "LAYOUT-INIT: OK \{crashDid 1}"
+    init
+    "\{row}: the next --init did not finish"
+  image <- layoutImage dir
+  require
+    (image == ref)
+    "\{row}: the next --init did not reach the uninterrupted tree: \{debug image}"
+
+-- The files a crash inside account 1's staging left, `files` of them.
+stagedFiles : List (String, String) -> List (String, String)
+stagedFiles files =
+  [
+      ("layout", "2\n"),
+      ("accounts/", ""),
+      ("accounts/.staging/", ""),
+      ("accounts/.staging/\{crashDid 1}/", ""),
+    ]
+    ++ map
+      ((name, text) => ("accounts/.staging/\{crashDid 1}/\{name}", text))
+      files
+
+test "init: a creation crashed after each durable write is refused by a plain start and finished by the next --init (I1-I3, I5, I8)" = inScratch
+  (bin scratch => do
+    let refDir = joinPath scratch "init-ref"
+    () <- mkdirAll refDir
+    fresh <- surveyed bin refDir
+    () <- require
+      (elem "LAYOUT fresh" (lines fresh) && elem "HOSTED []" (lines fresh))
+      "an empty directory does not read as fresh, hosting nobody: \{debug fresh}"
+    _ <- runRouteWith bin "layout-init" refDir "1"
+    ref <- layoutImage refDir
+    done <- surveyed bin refDir
+    () <- require
+      (elem "LAYOUT accounts" (lines done)
+        && elem "HOSTED [\"\{crashDid 1}\"]" (lines done))
+      "I5: a finished --init does not host its account: \{debug done}"
+    () <- eachOk
+      (initRowResumed bin scratch ref)
+      [
+        ("I1-lock", [(".lock/", "")], "fresh", "[]"),
+        ("I1-layout-tmp", [(".lock/", ""), ("layout.tmp", "2")], "fresh", "[]"),
+        ("I2", [(".lock/", ""), ("layout", "2\n")], "accounts", "[]"),
+        (
+          "I3-accounts",
+          [("layout", "2\n"), ("accounts/", "")],
+          "accounts",
+          "[]",
+        ),
+        ("I3-empty-staging", stagedFiles [], "accounts", "[]"),
+        (
+          "I3-handle",
+          stagedFiles [("handle", "crashmatrixaccount000001.fixture.test\n")],
+          "accounts",
+          "[]",
+        ),
+        (
+          "I3-residue",
+          stagedFiles [
+            ("handle", "crashmatrixaccount000001.fixture.test\n"),
+            ("genesis", "unplanned\n"),
+            ("head.tmp", "torn"),
+            ("credential.tmp", "torn"),
+          ],
+          "accounts",
+          "[]",
+        ),
+      ]
+    -- I4 before the rename: everything staged. Built from a finished
+    -- creation by moving its account back under `.staging`.
+    let staged = joinPath scratch "init-I4"
+    () <- copyTree refDir staged
+    () <- mkdirAll (joinPath staged "accounts/.staging")
+    () <- rename
+      (joinPath staged "accounts/\{crashDid 1}")
+      (joinPath staged "accounts/.staging/\{crashDid 1}")
+    () <- initRowResumed bin scratch ref ("I4", [], "accounts", "[]")
+    -- I8: another DID's staging left behind by an earlier --init is residue,
+    -- never hosted.
+    let other = joinPath scratch "init-I8"
+    () <- mkdirAll (joinPath other "accounts/.staging/\{crashDid 2}")
+    () <- writeFile (joinPath other "layout") "2\n"
+    _ <- runRouteWith bin "layout-init" other "1"
+    survey <- surveyed bin other
+    require
+      (elem "HOSTED [\"\{crashDid 1}\"]" (lines survey)
+        && isDirectory (joinPath other "accounts/.staging/\{crashDid 2}"))
+      "I8: another DID's staged residue was hosted or removed: \{debug survey}")
+
+{- | A write addressed to one account changes nothing under another's
+   directory (MATRIX row R9's isolation, for a write that lands): two
+   accounts created as `--init` creates one, a transition persisted for A the
+   way `persistAddressed` persists it, and B's directory byte-compared. The
+   commit's event goes to the top-level log, never into A's directory. -}
+test "isolation: a write addressed to account A changes nothing under accounts/B/" = inScratch
+  (bin scratch => do
+    let dir = joinPath scratch "two-accounts"
+    () <- mkdirAll dir
+    _ <- runRouteWith bin "layout-init" dir "1"
+    _ <- runRouteWith bin "layout-init" dir "2"
+    _ <- started bin dir
+    bBefore <- treeImage (accountDir dir 2)
+    aBefore <- treeImage (accountDir dir 1)
+    entriesBefore <- listDir (joinPath dir "events/entries")
+    out <- runRouteWith bin "layout-write" dir "1"
+    () <- requireLast "LAYOUT-WRITE: OK \{crashDid 1}" out "the write failed"
+    bAfter <- treeImage (accountDir dir 2)
+    aAfter <- treeImage (accountDir dir 1)
+    entriesAfter <- listDir (joinPath dir "events/entries")
+    () <- require
+      (bAfter == bBefore)
+      "the write addressed to A changed B's directory"
+    () <- require
+      (aAfter /= aBefore)
+      "the write addressed to A did not reach A's directory"
+    () <- require
+      (all
+        (half => fileExists (joinPath (accountDir dir 1) half))
+        ["blobs", "preferences", "sessions", "head"])
+      "the write addressed to A did not persist every half into A's directory"
+    () <- require
+      (not (fileExists (joinPath (accountDir dir 1) "events")))
+      "the commit's event was written into A's directory"
+    require
+      (length entriesAfter == length entriesBefore + 1)
+      "the commit's event did not reach the top-level log once")
 -- # Entries no store wrote
 
 -- One `.staging` directory after the sweep: still there, holding only the

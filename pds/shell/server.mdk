@@ -179,6 +179,7 @@ import shell.eventlog.{
   eventLogStage,
 }
 import shell.datadir.{DataDir}
+import shell.layout.{accountDataDir}
 import shell.rows.{Serve, ServeDeadline, Wire}
 import shell.persist.{
   persistCredential,
@@ -595,8 +596,9 @@ applyRequest server dir hostingRef limiterRef login bytes =
         handled.reply
 
 {- | Persist the transition of the account the seam reported, and of no other:
-   its `Store` before and after, under its own DID. A request that addressed no
-   account moved no `Store` and persists nothing. -}
+   its `Store` before and after, into its own directory under `dir`
+   (`shell.layout`'s `accountDataDir`), with its event in `dir`'s log. A
+   request that addressed no account moved no `Store` and persists nothing. -}
 persistAddressed : DataDir d ->
   Int ->
   Hosting ->
@@ -609,7 +611,13 @@ persistAddressed dir nowSeconds before handled = match handled.addressed
     hostingByDid (accountDid account) handled.hosting,
   )
     (Some (_, was), Some (_, now)) =>
-      persistTransition dir (accountDid account) nowSeconds was now
+      persistTransition
+        dir
+        (accountDataDir dir account)
+        (accountDid account)
+        nowSeconds
+        was
+        now
     _ => Err "the addressed account is not hosted"
 
 -- | The one account this shell loads and persists, and its `Store`; `None`
@@ -675,23 +683,28 @@ announceIdentity dir nowSeconds did handle =
    `<dir>` itself, which it must, because the repo half here is skipped
    entirely on a transition that moved no commit. The other two halves
    reference nothing, are referenced by nothing, and create no directory, so
-   their position is free. -}
+   their position is free.
+
+   `log` is the data directory whose event log the commit's event goes to,
+   and `account` the directory of the account `did` names, where every half
+   of its `Store` is kept: nothing here writes another account's files. -}
 export
 persistTransition : DataDir d ->
+  DataDir d ->
   String ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistTransition dir did nowSeconds before after = do
+persistTransition log account did nowSeconds before after = do
   () <- if blobsMoved before after then
-    persistBlobHalf dir before after
+    persistBlobHalf account before after
   else
     Ok ()
-  () <- persistRepoHalf dir did nowSeconds before after
-  () <- persistCredentialHalf dir before after
-  () <- persistPreferencesHalf dir before after
-  persistSessionsHalf dir before after
+  () <- persistRepoHalf log account did nowSeconds before after
+  () <- persistCredentialHalf account before after
+  () <- persistPreferencesHalf account before after
+  persistSessionsHalf account before after
 
 {- | Persist the open session set when the transition moved it, which the
    three session routes do: createSession opens a family, refreshSession
@@ -776,23 +789,24 @@ repoAdvanced before after = match (storeRepo before, storeRepo after)
    entry back down with it, so a write the client was told did not happen
    leaves no event behind claiming it did. -}
 persistRepoHalf : DataDir d ->
+  DataDir d ->
   String ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistRepoHalf dir did nowSeconds before after = match storeRepo after
+persistRepoHalf log account did nowSeconds before after = match storeRepo after
   None => Ok ()
   Some next =>
     if not (repoAdvanced before after) then
       Ok ()
     else do
-      _ <- stageCommitEvent dir did nowSeconds (storeRepo before) next
-      match persistRepo dir (storeRepo before) next
-        Err message => match eventLogDiscardStaged dir
+      _ <- stageCommitEvent log did nowSeconds (storeRepo before) next
+      match persistRepo account (storeRepo before) next
+        Err message => match eventLogDiscardStaged log
           Err _ => Err message
           Ok () => Err message
-        Ok () => eventLogPromote dir eventLogRetentionSeconds nowSeconds
+        Ok () => eventLogPromote log eventLogRetentionSeconds nowSeconds
 
 -- The event for a commit, recorded as pending before the commit itself is
 -- written. Its sequence number comes off disk rather than out of memory: a
@@ -1841,8 +1855,9 @@ servingDerivationCensus (Serving _ _ _ _ _ census _ _) = census
 -- ── the stats line ──────────────────────────────────────────────────────────
 
 -- | One sample of the process-wide stats line, read off whatever the
--- refs/store hold at the moment it runs and written to stdout. `dir`'s blob
--- count is the one field that costs a directory walk; a failed walk (an
+-- refs/store hold at the moment it runs and written to stdout. The account
+-- directory's blob count is the one field that costs a directory walk; a
+-- failed walk (an
 -- unreadable shard, mid-write residue) drops this ONE line rather than the
 -- server, since `statsLoop` tries again at the next interval regardless.
 emitStats : DataDir d ->
@@ -1852,7 +1867,8 @@ emitStats : DataDir d ->
   Ref Int ->
   <FileRead d, Stdout> Unit
 emitStats dir hostingRef active unframed subs =
-  let (rev, blocks) = match soleAccount !hostingRef
+  let sole = soleAccount !hostingRef
+  let (rev, blocks) = match sole
     -- The sample describes the one account the shell serves; a hosting that
     -- is not exactly one account has no revision to report, and stats are
     -- advisory, so that prints the same placeholder an uninitialised
@@ -1870,7 +1886,10 @@ emitStats dir hostingRef active unframed subs =
         tidToString (repoCommitTid (repoLatestCommit repo)),
         blockStoreSize (repoStore repo),
       )
-  match blobFileCount dir
+  let blobCount = match sole
+    None => Ok 0
+    Some (account, _) => blobFileCount (accountDataDir dir account)
+  match blobCount
     Err _ => ()
     Ok blobs =>
       let () =
