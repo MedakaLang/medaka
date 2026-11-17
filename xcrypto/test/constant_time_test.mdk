@@ -401,8 +401,104 @@ test "C12: a secret if in a where-bound loop of an audited function is red at O0
   (audit =>
     flagged
       "C12 at O0"
-      ["O0:", "in audited lib.subject.choose", "go$lib.subject$"]
+      ["O0:", "in audited go$lib.subject$0$lb", "lib.subject.choose"]
       (audit O0))
+
+-- | C13's loop, `where`-bound with no dictionary parameters, takes a secret
+-- bit of `a` per step and adds `b` when it is set.
+squareMultiplyBody : String
+squareMultiplyBody =
+  """go a 0 4
+  where
+    go x acc n =
+      if U32.toInt n == 0 then
+        acc
+      else if U32.toInt (U32.bitAnd x 1) == 1 then
+        go (U32.shiftRight x 1) (acc + b) (n - 1)
+      else
+        go (U32.shiftRight x 1) acc (n - 1)"""
+
+{- | The shape of square-and-multiply: the loop is reached by a tail call
+   (`tail call tailcc`, since it has no dictionary parameters), so the
+   audited entry has no frame under the loop and the stack is the loop and
+   the probe's main. The walk owns the loop by its module. -}
+test "C13: a secret bit that decides an addition in a tail-called loop is red at O0" = control
+  (u32Subject "scaled" squareMultiplyBody)
+  (probe "scaled" "scaled a b")
+  (audit =>
+    flagged "C13 at O0" ["O0:", "in audited go$lib.subject$0$lb"] (audit O0))
+
+-- | C2's branch in a monomorphic tail-called loop.
+tailMonoBody : String
+tailMonoBody =
+  """go (a + b) 1
+  where
+    go x n =
+      if U32.toInt n == 0 then
+        if U32.toInt x > 100 then x + x else x
+      else
+        go x (n - 1)"""
+
+test "C14: C2's if in a tail-called monomorphic loop is red at O0, unseen at O2" = control
+  (u32Subject "choose" tailMonoBody)
+  (probe "choose" "choose a b")
+  (audit => expectAll [
+    flagged "C14 at O0" ["O0:", "in audited go$lib.subject$0$lb"] (audit O0),
+    clean "C14 at O2" (audit O2),
+  ])
+
+-- | An audited entry that tail-calls `list.findIndex` with a secret
+-- predicate, and `mix`, whose result the probe prints.
+findIndexModule : String
+findIndexModule =
+  """import list.{findIndex}
+import u32 as U32
+
+@noinline
+export
+firstBig : U32 -> U32 -> Option Int
+firstBig a b = findIndex (x => U32.toInt x > 100) [a, b]
+
+@noinline
+export
+mix : U32 -> U32 -> U32
+mix a b = U32.bitXor a b
+"""
+
+{- | The branch on the predicate's result is in the lifted loop of
+   `list.findIndex`, whose frame is the only one above the probe's main. A
+   loop of core or the stdlib belongs to no module under audit and is not
+   the probe's. -}
+test "C15: a secret predicate in the lifted loop of list.findIndex, tail-called, is red at O0" =
+  controlOver
+    [("lib/subject.mdk", findIndexModule)]
+    (probeWith
+      "mix, firstBig"
+      "mix a b"
+      r"""  let i = firstBig a b
+  println "index \{debug i}"
+""")
+    (audit =>
+      flagged
+        "C15 at O0"
+        ["O0:", "outside the probe's own code, in go$list$"]
+        (audit O0))
+
+{- | At `O2` the `if` of C14 is a select, so memcheck marks every bit of the
+   result undefined, a mask outside the range of an `Int`. The shim reports
+   it as a non-zero summary; its raw mask made the probe's foreign call
+   panic and the audit read that as lost liveness. -}
+test "C16: a secret with undefined bits above Int's range prints a non-zero taint line" = control
+  (u32Subject "choose" tailMonoBody)
+  (probe "choose" "choose a b")
+  (audit =>
+    let o2 = audit O2
+    expectAll [
+      clean "C16 at O2" o2,
+      expectEqual
+        (Ok [True])
+        (map (map (/= "taint r 0")) (stdoutLines "taint r " o2)),
+    ])
 
 -- # The primitive rows
 
@@ -831,9 +927,7 @@ test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
         go (n - 1) (if U32.toInt t.c0.b > 100 then t else t)""",
       ),
     ]
-    (flagged "the ChaCha20 mutant at O0" [
-      "O0:", "in audited lib.chacha20", "go$lib.chacha20$"
-    ])
+    (flagged "the ChaCha20 mutant at O0" ["O0:", "in audited go$lib.chacha20$"])
 
 -- | The same for the `where`-bound loop of HKDF's `blocks`, branching on the
 -- first byte of each block.
@@ -853,6 +947,4 @@ import u8 as U8""",
         "        t :: go (i + 1) (if U8.toInt t[0] > 100 then t else t)",
       ),
     ]
-    (flagged "the HKDF mutant at O0" [
-      "O0:", "in audited lib.hkdf", "go$lib.hkdf$"
-    ])
+    (flagged "the HKDF mutant at O0" ["O0:", "in audited go$lib.hkdf$"])

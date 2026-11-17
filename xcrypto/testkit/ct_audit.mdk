@@ -15,20 +15,26 @@
      source branch into cmov, which memcheck does not report.
    - `O0`: the stack is read from the innermost frame outward, passing
      over each frame the kept IR files under `program` other than the
-     probe's main: a lifted local function (`go$<module>$N$lb`, with an
-     empty module segment for core's), a module initialiser, a slot or
-     call helper. The error is excused only when the first frame it stops
-     at is the probe's main or a function of the probe's module, where the
-     FFI `Int` return check on ctTaint's result branches. Any other frame
-     (an audited or other module, an impl, the C runtime, an unwound `???`)
-     makes it a finding, and so does a stack of passed-over frames alone.
-     The probe's main is filed under `program`, but `program` cannot stand
-     for the probe's own code: a `where`-bound loop of an audited module is
-     filed there too. An audited frame is not required, since a tail call
-     (`musttail`) removes the audited caller's frame from the stack.
+     probe's main and other than a lifted local function: a module
+     initialiser, a slot or call helper. A lifted local function
+     (`go$<module>$N$lb`) is owned by its module segment, so the loop of an
+     audited module is audited code, the loop of the probe's module is the
+     probe's, and core's loops, whose segment is empty, belong to no module
+     under audit. The error is excused only when the first frame the walk
+     stops at is the probe's main or a function of the probe's module, where
+     the FFI `Int` return check on ctTaint's result branches. Any other
+     frame (an audited or other module, an impl, the C runtime, an unwound
+     `???`) makes it a finding, and so does a stack of passed-over frames
+     alone. The probe's main is filed under `program`, but `program` cannot
+     stand for the probe's own code. An audited frame is not required in
+     the stack: a tail call (`musttail`, or `tail call tailcc` into a loop
+     without dictionary parameters) removes the audited caller's frame, and
+     the loop's own name then convicts.
    - Inlining: Medaka inlines at every clang level, so at `O0` each function
      the probe imports by name from an audited module must be a `noinline`
      function of the kept IR called directly from outside those modules.
+     An impl method has no import name, so one a probe applies to a secret
+     directly, inlined into the probe's main, is not covered.
    - Origin: an error whose value memcheck does not trace to the client
      request in ctTaint is a finding at either level.
    - Liveness: every `taint` line is non-zero, the probe prints `gc 0` and
@@ -71,7 +77,10 @@ import string.{
   isDigit,
   isUpper,
   join,
+  lastIndexOf,
   lines,
+  replaceAll,
+  split,
   startsWith,
   stripPrefix,
   stripSuffix,
@@ -239,18 +248,47 @@ symbolHex symbol = match stripPrefix "mdk.user." symbol
   None => stripPrefix "mdk.worker.raw." symbol
 
 {- | `module.binding` for a decodable symbol, the lifted name, such as
-   `go$lib.chacha20$0$lb`, for a lifted local function, and the symbol
-   itself otherwise. -}
+   `go$lib.chacha20$0$lb`, for a lifted local function,
+   `lambda<module>.N` for a lambda, `impl Type.method` for an impl method,
+   and the symbol itself otherwise. -}
 symbolLabel : String -> String
 symbolLabel symbol = match decodeSymbol symbol
   Some (moduleId, binding) => "\{moduleId}.\{binding}"
-  None => optionOr symbol (liftedName symbol)
+  None =>
+    optionOr
+      symbol
+      (findMap (label => label symbol) [liftedName, lambdaLabel, implLabel])
 
 liftedName : String -> Option String
 liftedName symbol = do
   hex <- symbolHex symbol
   name <- fromResult (decodeString hex)
   if contains "$" name then Some name else None
+
+{- | `lambda<module>.N` for `mdk.gen.lambda.<tag>..N`, whose tag is the
+   hex of `module.<hex of the module id>` or a raw tag such as `program`. -}
+lambdaLabel : String -> Option String
+lambdaLabel symbol = do
+  rest <- stripPrefix "mdk.gen.lambda." symbol
+  i <- lastIndexOf ".." rest
+  let tag = take i rest
+  Some
+    "lambda<\{ownerOf (optionOr tag (fromResult (decodeString tag)))}>.\{drop (i + 2) rest}"
+
+{- | `impl Type.method` for `mdk.impl.<hex of the type>.<hex of the method>`.
+   A type name the emitter escaped (`zZ` and `_2e_` for each `.`) is shown
+   with its dots. -}
+implLabel : String -> Option String
+implLabel symbol = do
+  rest <- stripPrefix "mdk.impl." symbol
+  match split "." rest
+    [typeHex, methodHex] => do
+      typeName <- fromResult (decodeString typeHex)
+      method <- fromResult (decodeString methodHex)
+      let shown =
+        replaceAll "_2e_" "." (optionOr typeName (stripPrefix "zZ" typeName))
+      Some "impl \{shown}.\{method}"
+    _ => None
 
 -- # The kept IR
 
@@ -543,11 +581,23 @@ stackText e =
   let (inner, outer) = span (/= "mdk_program_main") e.frames
   join " < " (map symbolLabel (inner ++ toList (head outer)))
 
--- | The module id that owns the function `frame` names, if any.
+-- | The module id that owns the function `frame` names, if any: its module
+-- for a decodable symbol or a lifted local function, else the IR's tag.
 frameOwner : M.Map String String -> String -> Option String
 frameOwner owners frame = match decodeSymbol frame
   Some (moduleId, _) => Some moduleId
-  None => M.get frame owners
+  None => match liftedOwner frame
+    Some moduleId => Some moduleId
+    None => M.get frame owners
+
+-- | The module segment of a lifted local function `go$<module>$N$lb`, empty
+-- for a function of core.
+liftedOwner : String -> Option String
+liftedOwner frame = do
+  name <- liftedName frame
+  match split "$" name
+    [_, moduleId, _, "lb"] => Some moduleId
+    _ => None
 
 {- | What the `O0` arm knows of a frame: the module id owning each function
    of the kept IR, the audited module ids, and the probe's own module id. -}

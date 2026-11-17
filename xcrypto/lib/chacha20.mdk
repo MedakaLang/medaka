@@ -6,10 +6,11 @@
    that starts at block `counter`, and is its own inverse, so it decrypts
    as well; the AEAD of RFC 8439 § 2.8 starts at counter 1. It is an `Err`
    when the message needs more blocks than remain before the counter
-   passes 2^32 - 1. `keyFromBytes` and `nonceFromBytes` accept exactly 32
-   and 12 bytes and are the only constructors; `Key` and `Nonce` have no
-   `impl`, so `==`, `debug` and string interpolation of one do not type
-   check. The keystream and the ciphertext are plain `Bytes`: this module
+   passes 2^32 - 1. `encrypt` is an unauthenticated stream cipher, kept for
+   the vector tests: use `lib.chacha20_poly1305`. `keyFromBytes` and
+   `nonceFromBytes` accept exactly 32 and 12 bytes and are the only
+   constructors; `Key` and `Nonce` have no `impl`, so `==`, `debug` and
+   string interpolation of one do not type check. The keystream and the ciphertext are plain `Bytes`: this module
    does not keep them from being compared, shown or hashed by the caller.
 
    The state is four columns of four words, `Quad`s, `c0` to `c3`: column

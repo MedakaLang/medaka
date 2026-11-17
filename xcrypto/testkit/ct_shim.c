@@ -31,13 +31,16 @@ int64_t ctDeclassify(int64_t v) {
   return t;
 }
 
-/* The undefined-bit mask of v (a 1 bit is undefined), read without branching
-   on v. Zero outside valgrind. */
+/* A summary of the undefined-bit mask of v (a 1 bit is undefined), read
+   without branching on v: the mask's low 62 bits, with bit 0 also set when
+   a higher bit is undefined. A probe's Int holds 63 bits, so the raw mask
+   could panic the foreign-call range check; the summary is non-zero exactly
+   when the mask is. Zero outside valgrind. */
 int64_t ctVbits(int64_t v) {
   int64_t word = v;
   uint64_t vbits = 0;
   VALGRIND_GET_VBITS(&word, &vbits, sizeof word);
-  return (int64_t)vbits;
+  return (int64_t)(vbits & 0x3fffffffffffffffULL) | (int64_t)(vbits >> 62 != 0);
 }
 
 /* The collector's collection count, so a probe can show none ran. */

@@ -37,6 +37,7 @@ import testkit.ct_audit.{
   plainTaintFinding,
   readIr,
   rowBits,
+  symbolLabel,
   taintFinding,
   withToolchainOf,
 }
@@ -155,6 +156,28 @@ test "decodeSymbol: None for an empty module or binding" = expectAll
     expectEqual None (decodeSymbol "mdk.worker.raw.6d3663363936325f5f"),
   ]
 
+-- # symbolLabel
+
+test "symbolLabel: a decodable symbol, a lifted function, a lambda and an impl method name their function" = expectAll
+  [
+    expectEqual "lib.subject.choose" (symbolLabel chooseWorker),
+    expectEqual "go$lib.subject$0$lb" (symbolLabel subjectLoop),
+    expectEqual
+      "lambda<lib.subject>.0"
+      (symbolLabel
+        "mdk.gen.lambda.6d6f64756c652e36633639363232653733373536323661363536333734..0"),
+    expectEqual "lambda<program>.2" (symbolLabel "mdk.gen.lambda.program..2"),
+    expectEqual
+      "impl Int.compare"
+      (symbolLabel "mdk.impl.496e74.636f6d70617265"),
+    expectEqual
+      "impl lib.subject.W.add"
+      (symbolLabel
+        "mdk.impl.7a5a6c69625f32655f7375626a6563745f32655f57.616464"),
+    expectEqual "mdk_program_main" (symbolLabel "mdk_program_main"),
+    expectEqual "mdk.gen.lambda.1" (symbolLabel "mdk.gen.lambda.1"),
+  ]
+
 -- # divisionFindings
 
 {- | A kept IR cut down to five functions: `lib.subject.scale` divides by
@@ -211,13 +234,14 @@ test "divisionFindings: a non-literal divisor in the direct-call closure, not a 
 test "divisionFindings: nothing when no module is audited" =
   expectEqual [] (divisionFindings [] divisionIr)
 
--- | `lib.subject.scale` with an unsigned remainder and a floating-point
--- division and remainder, each by its argument.
+-- | `lib.subject.scale` with a signed and an unsigned division, an unsigned
+-- remainder and a floating-point division and remainder, each by its argument.
 remainderIr : String
 remainderIr =
   """; mdk-module module.6c69622e7375626a656374
 define internal tailcc i64 @mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f7363616c65(i64 %arg0, i64 %arg1, double %arg2, double %arg3) noinline {
 entry:
+  %t0 = sdiv i64 %arg0, %arg1
   %t1 = urem i64 %arg0, %arg1
   %t2 = fdiv double %arg2, %arg3
   %t3 = frem double %arg2, %arg3
@@ -225,9 +249,10 @@ entry:
 }
 """
 
-test "divisionFindings: urem, fdiv and frem are divisions" =
+test "divisionFindings: sdiv, urem, fdiv and frem are divisions" =
   expectEqual
     [
+      "division: sdiv by %arg1 in lib.subject.scale (reached from lib.subject.scale)",
       "division: urem by %arg1 in lib.subject.scale (reached from lib.subject.scale)",
       "division: fdiv by %arg3 in lib.subject.scale (reached from lib.subject.scale)",
       "division: frem by %arg3 in lib.subject.scale (reached from lib.subject.scale)",
@@ -430,7 +455,7 @@ test "levelFinding O0: a program loop called from audited code is a finding" = e
   [
     expectEqual
       (Some
-        "O0: Conditional jump or move depends on uninitialised value(s) in audited lib.subject.choose, stack go$lib.subject$0$lb < lib.subject.choose < mdk_program_main")
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited go$lib.subject$0$lb, stack go$lib.subject$0$lb < lib.subject.choose < mdk_program_main")
       (levelFinding
         O0
         probeFrames
@@ -449,6 +474,48 @@ test "levelFinding O0: a program loop called from audited code is a finding" = e
         ])),
   ]
 
+-- | The kept IR's `go$list$5$lb`, a loop of the stdlib's `list`.
+listLoop : String
+listLoop = "mdk.user.676f246c6973742435246c62"
+
+test "levelFinding O0: a lifted loop is owned by its module, even with no other frame under it" = expectAll
+  [
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited go$lib.subject$0$lb, stack go$lib.subject$0$lb < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [subjectLoop, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in go$$3$lb, stack go$$3$lb < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [coreLoop, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in go$list$5$lb, stack go$list$5$lb < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [listLoop, "mdk_program_main", "clone"])),
+    expectEqual
+      None
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [probeLoop, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited go$lib.subject$0$lb, stack go$lib.subject$0$lb < mdk_alloc < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [subjectLoop, "mdk_alloc", "mdk_program_main"])),
+  ]
+
 test "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" = expectAll
   [
     expectEqual
@@ -457,15 +524,18 @@ test "levelFinding O0: an unknown frame or a stack of program frames alone is a 
       (levelFinding O0 probeFrames (branchAt ["???", "mdk_program_main"])),
     expectEqual
       (Some
-        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in mdk_alloc, stack go$probe$0$lb < mdk_alloc < mdk_program_main")
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in mdk_alloc, stack mdk.slotcall.1 < mdk_alloc < mdk_program_main")
       (levelFinding
         O0
         probeFrames
-        (branchAt [probeLoop, "mdk_alloc", "mdk_program_main"])),
+        (branchAt ["mdk.slotcall.1", "mdk_alloc", "mdk_program_main"])),
     expectEqual
       (Some
-        "O0: Conditional jump or move depends on uninitialised value(s) in no frame the walk stops at, stack go$$3$lb < mdk.slotcall.1")
-      (levelFinding O0 probeFrames (branchAt [coreLoop, "mdk.slotcall.1"])),
+        "O0: Conditional jump or move depends on uninitialised value(s) in no frame the walk stops at, stack mdk.slotcall.1 < mdk.vectorcall.1")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt ["mdk.slotcall.1", "mdk.vectorcall.1"])),
     expectEqual
       (Some
         "O0: Conditional jump or move depends on uninitialised value(s) in no frame the walk stops at, stack ")
@@ -545,6 +615,13 @@ test "livenessFindings: each broken run names its arm" = expectAll [
     ["liveness: the no-taint run exited 1"]
     (livenessFindings tainted { plain | code = 1 }),
 ]
+
+test "livenessFindings: a zero taint row after a tainted one is a finding" =
+  expectEqual
+    [
+      "liveness: taint b has no undefined bit, so the secret did not reach that output",
+    ]
+    (livenessFindings (runOf "taint a 255\ntaint b 0\ngc 0\n") plain)
 
 test "contextFinding: a summary that disagrees with the errors read, or none" = expectAll
   [

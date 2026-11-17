@@ -44,7 +44,7 @@ This README states no totals that command gives.
 | `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors; `ct_audit_test.mdk` holds the harness's arms one by one, over synthetic memcheck logs, IR and stacks |
 | `xcrypto/test/boundary_test.mdk`, `xcrypto/test/vector_provenance_test.mdk` | the tests that apply the checkers to scratch trees and to the real tree |
 | `xcrypto/test/refusal_test.mdk` | `exactLength` over every length, and the one place the text of each `Refusal` is pinned |
-| `xcrypto/test/constant_time_test.mdk` | the audit's controls: scratch subjects C1 to C12, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over the five audited `lib/` modules; and two mutants of the real modules, `ChaCha20 mutant` and `HKDF mutant` |
+| `xcrypto/test/constant_time_test.mdk` | the audit's controls: scratch subjects C1 to C16, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over the five audited `lib/` modules; and two mutants of the real modules, `ChaCha20 mutant` and `HKDF mutant` |
 | `xcrypto/test/ct/hkdf_probe.mdk` | the probe of the `HKDF` row: tainted salts, input keying material and PRK, the length classes of "HKDF-SHA-256", and the rows that reach SHA-256's two-block padding |
 | `xcrypto/test/ct/words_probe.mdk` | the probe of the `Words` row: 16 tainted bytes loaded as four words and stored back in three shapes |
 | `xcrypto/test/ct/chacha20_probe.mdk` | the probe of the `ChaCha20` row: a tainted key and tainted messages of 0, 1, 63, 64, 65 and 130 bytes |
@@ -93,9 +93,8 @@ without those two as well. No other test of that file spawns anything.
 toolchain once per test, so a single control runs alone with `--filter`, for
 example `MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time_test.mdk`
 or `--filter HKDF:`, `--filter Words`, `--filter ChaCha20:`, `--filter Poly1305`,
-`--filter AEAD`. One run of the whole file took 249 s of wall time, measured
-once with `time` on a 12-core box whose one-minute load average was 4.6 before
-the run and 5.8 after it. Another box or another load moves that figure; the
+`--filter AEAD`. One run of the whole file (24 tests) took 263 s of wall time,
+measured once on a 12-core box. Another box or another load moves that figure; the
 harness is the cost of one more primitive, because each adds a row that builds
 and runs two probe binaries.
 
@@ -514,8 +513,10 @@ the audited entries, prints `taint <label> <vbits>` for each output before
 declassifying it, prints `gc <collections>`, and prints its outputs through
 `ctDeclassify`. The shim, `xcrypto/testkit/ct_shim.c`, has five functions:
 `ctTaint` marks the low byte of an `Int` as undefined to memcheck, `ctDeclassify`
-returns a copy memcheck treats as defined, `ctVbits` reads the undefined-bit
-mask, `ctGcCount` reads the collector's collection count, and `ctUninitByte`
+returns a copy memcheck treats as defined, `ctVbits` reads a summary of the
+undefined-bit mask (its low 62 bits, with bit 0 also set when a higher bit is
+undefined, so a mask outside an `Int`'s range reads as non-zero instead of
+panicking the probe's foreign call, C16), `ctGcCount` reads the collector's collection count, and `ctUninitByte`
 reads a heap byte nobody wrote (control C9). Memcheck reports every conditional
 jump, address and system call argument computed from an undefined value.
 
@@ -534,10 +535,15 @@ from six arms:
   code is a finding").
 - **`O0`: the walk.** Each memcheck error carries a stack, innermost frame
   first. The rule reads it from the innermost frame outward:
-  - A frame the kept IR files under `program`, other than `mdk_program_main`,
-    is passed over. These are a local function a `where` or `let` lifts
-    (`go$<module>$N$lb`, with an empty module segment for core's), a module
+  - A frame the kept IR files under `program`, other than `mdk_program_main`
+    and other than a lifted local function, is passed over. These are a module
     initialiser, a slot or call helper and a constructor wrapper.
+  - A local function a `where` or `let` lifts (`go$<module>$N$lb`) is owned by
+    its module segment, whatever the kept IR files it under. A loop of an
+    audited module is audited code and stops the walk. A loop of the probe's
+    own module is the probe's. A loop of core has an empty module segment and
+    one of the stdlib names its module (`go$list$5$lb`): neither is the probe's
+    code, and neither is under audit, so each stops the walk and is a finding.
   - The error is excused only when the first frame not passed over is
     `mdk_program_main` or a function of the probe's own module (the stem of its
     file name). The FFI `Int` return of `ctTaint` is range-checked in the
@@ -546,20 +552,25 @@ from six arms:
     other module, an impl, the C runtime or libc (`mdk_alloc`), and a frame
     memcheck could not unwind (`???`). So does a stack of passed-over frames
     alone, and an empty stack. The finding names the first audited frame of the
-    stack when it has one, and otherwise the frame the walk stopped at.
+    stack when it has one, and otherwise the frame the walk stopped at. A frame
+    is named by its function: a decodable symbol as `module.binding`, a lifted
+    function by its lifted name, a lambda as `lambda<module>.N` and an impl
+    method as `impl Type.method`.
   - `program` cannot stand for the probe's own code, because the probe's `main`
     is filed there and so is a `where`-bound loop of an audited module. An
-    audited frame is not required, because a tail call removes the caller's
-    frame from the stack (C11). At `-O0` the source branch exists, so a secret
-    `if` is seen (C2).
+    audited frame is not required in the stack, because a tail call removes the
+    caller's frame (C11), and so does a `tail call tailcc` into a loop with no
+    dictionary parameters (C13, C14, C15): the loop's own name then convicts.
+    At `-O0` the source branch exists, so a secret `if` is seen (C2).
 
-  The real `program`-owned loops of `lib/` are `twentyRounds.go` in
-  `lib/chacha20.mdk` and `blocks.go` in `lib/hkdf.mdk`. A secret `if` in each,
-  put there in a scratch copy, is red at `-O0` ("ChaCha20 mutant" and "HKDF
-  mutant"), and C12 is the same case in a scratch subject. An impl carries a
-  tag that names its module, interface and type, and no module id, so a finding
-  in an impl an audited module defines reads "outside the probe's own code",
-  not "in audited"; it is still a finding.
+  The real `where`-bound loops of `lib/` that the kept IR files under `program`
+  are `twentyRounds.go` in `lib/chacha20.mdk` and `blocks.go` in
+  `lib/hkdf.mdk`. A secret `if` in each, put there in a scratch copy, is red at
+  `-O0` ("ChaCha20 mutant" and "HKDF mutant"), and C12 is the same case in a
+  scratch subject. An impl carries a tag that names its module, interface and
+  type, and no module id, so a finding in an impl an audited module defines
+  reads "outside the probe's own code", not "in audited"; it is still a
+  finding.
 - **Inlining, at `-O0`.** Each function the probe imports by name from an
   audited module must be a `noinline` function in the kept IR and must be
   called directly from a function outside the audited modules. Medaka inlines
@@ -572,8 +583,7 @@ from six arms:
   or a register defined by arithmetic, shift, logic or a cast over such
   values: the `32` in `U32.rotateLeft` is one (C1). Each of the six operations
   is held by a test of `ct_audit_test.mdk` that was seen red with that
-  operation dropped from the list, except `sdiv`: see "What the harness does not
-  prove". The arm judges the divisor only.
+  operation dropped from the list. The arm judges the divisor only.
 - **Origin.** An error whose undefined value memcheck traces to something other
   than the `ctTaint` client request, or to nothing (`origin` is `None`), is a
   finding at either level (C9, and "originFinding: an error memcheck traces to
@@ -622,9 +632,6 @@ that receipt, and C1 holds that it names `valgrind-` and `clang version`.
   operand; the harness checks less. A scratch subject with that shape had no
   finding at either level (the sprint's `p10`, not a committed test). No `lib/`
   module divides a secret (the `grep` under "The contract").
-- **`sdiv`.** The division arm's list names it, and no committed test fails
-  when it is dropped from the list (seen: `ct_audit_test.mdk` stays green). A
-  test that holds it needs a kept-IR fixture with a non-literal `sdiv`.
 - **A division reached other ways.** Division is judged in the kept IR of the
   `-O0` build, over the direct calls from the audited modules' functions.
   Indirect calls, through a closure or a register, are not followed.
@@ -643,13 +650,17 @@ that receipt, and C1 holds that it names `valgrind-` and `clang version`.
 - **The probe's own code at `-O0`.** An error whose walk stops at
   `mdk_program_main` or in a function of the probe's module is excused there,
   and is judged at `-O2`.
-- **A `musttail` into a lifted loop.** The walk passes over a lifted loop and
-  reaches the audited caller's frame, so it relies on that frame being on the
-  stack. Measured in a scratch subject (a `go` that captures nothing, called in
-  tail position): the caller's frame stays and the error is red. If the emitter
-  ever tail-called into a `$lb` loop with the caller's frame removed, the walk
-  would reach `mdk_program_main` and excuse the error. No committed test holds
-  this.
+- **An audited module's impl method applied to a secret by the probe.** The
+  inlining arm checks the functions a probe imports by name, and an impl method
+  has no name to import. A probe that applies one directly (an operator, `==`,
+  `compare`, `display` or `hash` on a type an audited module defines, such as
+  `W a + W b` for an `impl Num W`) has the method inlined into
+  `mdk_program_main` at `-O0`, where the walk excuses its branch, and at `-O2`
+  clang may make it a `cmov`: the shape was clean at both levels (the sprint's
+  `q08`, not a committed test). A method cannot be marked `@noinline` (an
+  attribute before an impl method is a parse error), so a probe routes every
+  such use through a `@noinline` entry of the audited module, which the walk
+  does judge (`q10`). A field type with `impl Num` is the case to watch.
 - **The stdlib's `U32` operations.** They are audited as called from the
   audited modules, by the probe's inputs. They are not proved.
 - **A secret `Bytes` output.** `Bytes` carries `Eq`, so a caller outside the
@@ -665,7 +676,7 @@ that receipt, and C1 holds that it names `valgrind-` and `clang version`.
   word, so the shipped code makes a call per word that an inliner would remove.
   Dropping the attribute is reversible; the inlining arm (C8) is then red for
   every entry.
-- **The harness test.** `xcrypto/test/constant_time_test.mdk` took 249 s of wall
+- **The harness test.** `xcrypto/test/constant_time_test.mdk` took 263 s of wall
   time in one run (see "Running the tests"), and each primitive adds a row of two
   probe builds.
 
@@ -677,7 +688,7 @@ test red; each was run red and reverted when this ledger was written. A claim
 with no row below is not made. `K<n>` is the title prefix of a test in
 `xcrypto/test/boundary_test.mdk`; the other tests of that file are the two pins,
 a pin-reader test, a walk test and the real-tree test. `C<n>` is the title
-prefix of a test in `xcrypto/test/constant_time_test.mdk`, C1 to C12; the other
+prefix of a test in `xcrypto/test/constant_time_test.mdk`, C1 to C16; the other
 tests of that file are the `HKDF` test and its tails test, the `Words`,
 `ChaCha20`, `Poly1305` and `AEAD` tests, and the two mutants of the real
 modules. `medaka test` prints each file's count.
@@ -747,8 +758,9 @@ modules. `medaka test` prints each file's count.
 | Constant time, `-O0`: a branch on a secret `U32` comparison is a finding that names the audited function (C2). At `-O2` the same subject has no finding, because clang makes the branch a `cmov`; C2 pins that observation. | `xcrypto/test/constant_time_test.mdk` | the `-O0` rule judging no error: C2, C3, C4, C5, C10 and C11 go red. |
 | Constant time, `-O2`: every memcheck error is a finding, for a panic guard on a secret bit (C3), an array read at a secret index (C4), `Int` `+` on two secret bytes (C5) and an allocation sized by a secret byte (C10). Each is a finding at `-O0` too. | `xcrypto/test/constant_time_test.mdk` | the `-O2` rule judging no error: C3, C4, C5 and C10 go red. |
 | Constant time, tail calls: a secret branch in an un-audited helper that audited code tail-calls is a finding at `-O0`, though the tail call removes the audited frame from the stack (C11). At `-O2` the same subject has no finding; C11 pins that. | `xcrypto/test/constant_time_test.mdk` | the `-O0` rule as "an audited frame is required": C11 goes red. |
-| Constant time, lifted loops: a secret `if` in a `where`-bound loop of an audited function is a finding at `-O0` that names the audited function and the lifted loop (`go$lib.subject$...`), although the kept IR files the loop under `program` (C12). The walk passes the loop over and stops at the audited caller. | `xcrypto/test/constant_time_test.mdk`, C12 | the old rule (the innermost frame decides, and `program` counts as the probe's code): C12 goes red. |
-| Constant time, the real `program`-owned loops: a secret `if` put in `twentyRounds`' loop of `lib/chacha20.mdk`, and one in `blocks`' loop of `lib/hkdf.mdk`, each in a scratch copy of the real module, is red at `-O0` under the real probe. These are the two `where`-bound loops of `lib/` the kept IR files under `program`. | `xcrypto/test/constant_time_test.mdk`, the tests "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" and "HKDF mutant: a secret if in blocks' loop is red at O0" | the old rule (innermost frame decides, `program` excused): both go red, with C12 (seen: 0 of 1 for each). |
+| Constant time, lifted loops: a secret `if` in a `where`-bound loop of an audited function is a finding at `-O0` that names the lifted loop (`in audited go$lib.subject$0$lb`) and the audited caller under it, although the kept IR files the loop under `program` (C12). A lifted local function is owned by its module, so the loop convicts when a tail call has removed the caller's frame: a square-and-multiply loop whose secret bit decides an addition (C13), C2's `if` in a monomorphic loop (C14, which has no finding at `-O2`) and a secret predicate in the lifted loop of `list.findIndex` that the entry tail-calls (C15, `outside the probe's own code, in go$list$...`) are each red at `-O0`. | `xcrypto/test/constant_time_test.mdk`, C12, C13, C14 and C15 | the owner rule reverted (a lifted name owned by the kept IR's `program` tag, so passed over): C12, C13, C14 and C15 go red (0 of 1 each). The lifted-name decode reading the second segment instead of the module: C13 goes red. |
+| Constant time, the shim's `ctVbits` returns a summary of the undefined-bit mask that is non-zero exactly when the mask is, and in an `Int`'s range. A select at `-O2` leaves every bit of the result undefined (C14's subject): the probe prints a non-zero `taint` line and the audit has no finding (C16). | `xcrypto/test/constant_time_test.mdk`, C16 | the shim returning the raw mask: C16 goes red (the probe's foreign call fails, and the audit reads `liveness: the probe printed no taint line`), and so does C14 at `-O2`. |
+| Constant time, the real `program`-owned loops: a secret `if` put in `twentyRounds`' loop of `lib/chacha20.mdk`, and one in `blocks`' loop of `lib/hkdf.mdk`, each in a scratch copy of the real module, is red at `-O0` under the real probe. These are the two `where`-bound loops of `lib/` the kept IR files under `program`. | `xcrypto/test/constant_time_test.mdk`, the tests "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" and "HKDF mutant: a secret if in blocks' loop is red at O0" | the owner rule reverted: both go red (seen: 0 of 2). |
 | Constant time, division: a division by a public non-literal in an audited function is a finding of the division arm and of no other arm (C6). | `xcrypto/test/constant_time_test.mdk` | the division arm removed: C6 goes red. |
 | Constant time, inlining: an audited entry that is not marked `@noinline` is inlined into the probe, and that is a finding of the inlining arm and of no other arm (C8). | `xcrypto/test/constant_time_test.mdk` | the inlining arm removed: C8 goes red. |
 | Constant time, liveness: a probe whose `taint` line is read after declassifying is a finding at both levels, so a taint lost before the output is not a pass (C7). | `xcrypto/test/constant_time_test.mdk` | the `taint` line check removed: C7 goes red. |
@@ -757,14 +769,16 @@ modules. `medaka test` prints each file's count.
 | `decodeSymbol` reads the module id and binding of a `mdk.user` and of a `mdk.worker.raw` symbol. | `xcrypto/testkit/ct_audit_test.mdk`, the test "decodeSymbol: the module id and binding of a raw worker and a wrapper" | the module part decoded with its `m` kept: that test goes red. |
 | `divisionFindings` follows direct calls from the audited modules' functions and flags a non-literal divisor in them and not a literal one. It flags nothing in a function no audited function calls. | `xcrypto/testkit/ct_audit_test.mdk`, the test "divisionFindings: a non-literal divisor in the direct-call closure, not a literal one" | calls not followed: that test goes red. |
 | `entryFindings` accepts a `noinline` entry called from outside the audited modules, and finds one that is not marked `noinline` and one no outside function calls. | `xcrypto/testkit/ct_audit_test.mdk`, the two `entryFindings` tests named "a noinline entry called from the probe is clean" and "an entry not marked noinline and called from no probe code" | the `noinline` check removed: the second test goes red. Symbol decoding broken as above: both go red. |
-| `levelFinding` at `-O0` walks the stack from the innermost frame, passing over each `program` frame other than `mdk_program_main`, and does not judge an error whose first frame not passed over is `mdk_program_main`, a symbol that names the probe's module or a function the IR attributes to the probe's module. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "levelFinding O0: an error whose innermost frame is the probe's is unjudged" and "levelFinding O0: the walk passes over program frames to the probe's code" | `mdk_program_main` not counted as the probe's: the first goes red. The walk replaced by the old rule: the program-loop test and the unknown-frame test go red (2 of 29), as does C12. |
-| `levelFinding` at `-O0` judges any other error and names the audited frame when the stack has one. A `program` loop called from audited code is a finding that names the audited caller (for a lifted local loop and for a core loop through a `vectorcall` helper). An unknown frame (`???`), the C runtime (`mdk_alloc`), a stack of passed-over frames alone and an empty stack are each a finding: the rule fails closed. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "levelFinding O0: any other error is a finding, naming an audited frame when it has one", "levelFinding O0: a program loop called from audited code is a finding" and "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" | an audited frame required: the first goes red. The walk replaced by the old rule: the second and third go red. An unknown-owner frame counted as the probe's: the third goes red. A stack of passed-over frames alone excused (`None`): the third goes red. |
+| `levelFinding` at `-O0` walks the stack from the innermost frame, passing over each `program` frame other than `mdk_program_main` and a lifted local function, and does not judge an error whose first frame not passed over is `mdk_program_main`, a symbol that names the probe's module or a function the IR attributes to the probe's module. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "levelFinding O0: an error whose innermost frame is the probe's is unjudged" and "levelFinding O0: the walk passes over program frames to the probe's code" | `mdk_program_main` not counted as the probe's: the first goes red. The owner rule reverted (a lifted name owned by the kept IR's tag): the program-loop test and the lifted-loop test go red (2 of 32), as do C12 to C15. |
+| `levelFinding` at `-O0` judges any other error and names the audited frame when the stack has one. A lifted loop is owned by its module: that of an audited module is a finding that names the loop, alone on the stack or above its caller, and above `mdk_alloc`; one of core or the stdlib (`go$$3$lb`, `go$list$5$lb`) is a finding that names that loop and is not the probe's code; one of the probe's own module is excused. A core loop called through a `vectorcall` helper from audited code names the audited caller. An unknown frame (`???`), the C runtime (`mdk_alloc`), a stack of passed-over frames alone and an empty stack are each a finding: the rule fails closed. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "levelFinding O0: any other error is a finding, naming an audited frame when it has one", "levelFinding O0: a program loop called from audited code is a finding", "levelFinding O0: a lifted loop is owned by its module, even with no other frame under it" and "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" | an audited frame required: the first goes red. The owner rule reverted: the second and third go red. The module segment read from the wrong place in the lifted name: the walk test, the second and the third go red (3 of 32). An unknown-owner frame counted as the probe's: the third goes red. A stack of passed-over frames alone excused (`None`): the third goes red. |
 | `levelFinding` at `-O2` judges every error, including one whose innermost frame is the probe's own. | `xcrypto/testkit/ct_audit_test.mdk`, the test "levelFinding O2: an error in the probe's own code is a finding" | the `-O2` arm excusing the probe's frame: that test goes red. |
-| `divisionFindings` flags a `udiv`, `srem`, `urem`, `fdiv` and `frem` whose divisor is not computed from literals. The closure test holds `udiv` and `srem`, and the second test holds `urem`, `fdiv` and `frem`. No test holds `sdiv` (see "What the harness does not prove"). | `xcrypto/testkit/ct_audit_test.mdk`, the tests "divisionFindings: a non-literal divisor in the direct-call closure, not a literal one" and "divisionFindings: urem, fdiv and frem are divisions" | each of `udiv`, `srem`, `urem`, `fdiv` and `frem` dropped from `divisionOps`, one at a time: 28 of 29 pass, with the named test the FAIL. `sdiv` dropped: 29 of 29 pass. |
+| `divisionFindings` flags a `udiv`, `sdiv`, `urem`, `srem`, `fdiv` and `frem` whose divisor is not computed from literals. The closure test holds `udiv` and `srem`, and the second test holds `sdiv`, `urem`, `fdiv` and `frem`. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "divisionFindings: a non-literal divisor in the direct-call closure, not a literal one" and "divisionFindings: sdiv, urem, fdiv and frem are divisions" | each of `udiv`, `sdiv`, `srem`, `urem`, `fdiv` and `frem` dropped from `divisionOps`, one at a time: 31 of 32 pass, with the named test the FAIL (`udiv` and `srem`: the closure test; `sdiv`, `urem`, `fdiv` and `frem`: the second). |
 | `originFinding` makes a finding of an error memcheck traces to no origin, or to something other than the shim's client request, at either level. | `xcrypto/testkit/ct_audit_test.mdk`, the test "originFinding: an error memcheck traces to no origin is a finding" | an empty origin accepted: that test goes red. |
 | `livenessFindings` names its arm for each way a run can be broken, and is empty for a tainted run with a quiet no-taint run: no `taint` line; the collector ran (`gc 3`) or no one `gc` line; the tainted run exited non-zero; the no-taint run exited non-zero; the no-taint run has memcheck errors; the no-taint run still carries taint. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "livenessFindings: a tainted run and a quiet no-taint run are clean" and "livenessFindings: each broken run names its arm" | the `gc 0` arm made to give a finding: the clean-run test, "each broken run" and the zero-row test go red. The no-taint-run error check dropped: "each broken run" goes red. `exitFinding` always clean: "each broken run" and "exitFinding" go red. The no-taint-line arm returning `[]`: "each broken run" goes red. The no-taint-run taint check passing a non-zero row: "each broken run" and "plainTaintFinding" go red. |
 | `contextFinding` makes a finding of a memcheck log whose `ERROR SUMMARY` context count disagrees with the errors read, and of a log with no summary line. | `xcrypto/testkit/ct_audit_test.mdk`, the test "contextFinding: a summary that disagrees with the errors read, or none" | the count comparison made always true: that test goes red. |
-| A zero or unreadable `taint` row of the tainted run is a finding, as is an unreadable one of the no-taint run; `rowBits` reads a label and a number and is `None` for anything else; `taintFinding`, `plainTaintFinding` and `exitFinding` each decide as stated. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "livenessFindings: a zero or unreadable taint row ...", "rowBits: ...", "taintFinding: ...", "plainTaintFinding: ..." and "exitFinding: ..." | `taintFinding`'s zero-bit arm returning `None`: 27 of 29 pass, with the first and "taintFinding" the FAIL. `rowBits` returning 1 for every number: four tests go red. |
+| A zero or unreadable `taint` row of the tainted run is a finding, as is an unreadable one of the no-taint run; `rowBits` reads a label and a number and is `None` for anything else; `taintFinding`, `plainTaintFinding` and `exitFinding` each decide as stated. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "livenessFindings: a zero or unreadable taint row ...", "rowBits: ...", "taintFinding: ...", "plainTaintFinding: ..." and "exitFinding: ..." | `taintFinding`'s zero-bit arm returning `None`: 29 of 32 pass, with the first, the second-row test and "taintFinding" the FAIL. `rowBits` returning 1 for every number: four tests go red. |
+| A zero `taint` row after a tainted one is a finding: the liveness arm reads every `taint` row of the tainted run, not the first. | `xcrypto/testkit/ct_audit_test.mdk`, the test "livenessFindings: a zero taint row after a tainted one is a finding" | the arm reading only the first row (`toList (head rows)`): that test alone goes red (seen: 31 of 32). |
+| `symbolLabel` names a frame by its function: `module.binding` for a decodable symbol, the lifted name, `lambda<module>.N` for a lambda (`lambda<program>.2` for one the kept IR files under `program`) and `impl Type.method` for an impl method, so a finding does not print a hex symbol. | `xcrypto/testkit/ct_audit_test.mdk`, the test "symbolLabel: a decodable symbol, a lifted function, a lambda and an impl method name their function" | the lambda tag not decoded, or the impl type's `zZ` prefix not stripped: that test goes red (31 of 32 each). |
 | `useModule` reads a `DUse` node as its shape (`UseName`, `UseGroup`, `UseWild`, `UseAlias`), its path segments and the items after the path, and is `None` for any other shape or a path with a non-string; `strOf` reads a string node and no other. The boundary checker and the audit both read imports through it. | `xcrypto/testkit/compiler_view_test.mdk`, the tests "strOf: ..." and "useModule: ...", and the `entryFindings` tests of `ct_audit_test.mdk` and the `spellingFindings` and `rootFindings` tests of `xcrypto/testkit/boundary_test.mdk` | the shape always read as `UseName`: one test of `compiler_view_test`, four `entryFindings` tests of `ct_audit_test` and several `spellingFindings` and `rootFindings` tests of the sibling `boundary_test` go red. |
 | `withToolchain` fails, and does not skip, when `valgrind`, `clang` or `valgrind/memcheck.h` is missing, and the failure names the tool. | `xcrypto/testkit/ct_audit_test.mdk`, the test "withToolchain: a missing valgrind, clang or memcheck.h fails naming it" | a missing tool answering `Pass`: that test goes red. |
 | `exactLength what wanted bytes` is `Ok bytes` for exactly `wanted` bytes and `Err (WrongLength what wanted got)` for every other length; each `Refusal` displays its own values (the one place the text is pinned); refusals with different values are different. | `xcrypto/test/refusal_test.mdk`, the four tests | `exactLength` comparing with `wanted + 1`: two of four go red. `display` of `WrongLength` saying "got" for "not": the display test goes red. |
@@ -785,8 +799,8 @@ modules. `medaka test` prints each file's count.
   lengths, which a test holds. No test observes `padLength` taking its second
   arm. A coverage run over `stdlib/crypto/sha256.mdk` would hold it.
 - **That no secret reaches a division.** The harness judges the divisor, not a
-  secret dividend over a literal divisor, and `sdiv` is held by no test (see
-  "What the harness does not prove"). No `lib/` module divides a secret, by the
+  secret dividend over a literal divisor (see "What the harness does not
+  prove"). No `lib/` module divides a secret, by the
   `grep` under "The contract", which is a reading of the source and not a test.
   A control that holds it needs taint at the instruction, which neither the
   kept IR nor memcheck gives.
