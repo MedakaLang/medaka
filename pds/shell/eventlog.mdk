@@ -61,12 +61,14 @@ import list.{reverse}
 import string.{toInt}
 import lib.event_log_record.{
   EventLogEntry(..),
+  eventLogAdmitOwed,
   eventLogAfterCursor,
   eventLogDecodeEntry,
   eventLogEncodeEntry,
   eventLogEntryName,
   eventLogEntryOwed,
   eventLogFirstSeq,
+  eventLogNextAfterRecovery,
   eventLogNextSeq,
   eventLogParseEntryName,
   eventLogPartitionExpired,
@@ -253,25 +255,43 @@ public export data EventLogRecovery =
   | EventLogOrphaned
 
 {- | What a pending entry left by a previous process still owes, against the
-   head that repository actually persisted — decided, and nothing written.
+   heads every hosted repository actually persisted — decided, and nothing
+   written.
 
-   `headCommitCid` is `None` for a data directory with no repository yet,
-   where no anchored entry can be owed. The rule itself is
-   `eventLogEntryOwed`'s, in `lib.event_log_record`, so that what recovery
-   DECIDES is gradeable without a data directory and separately from what it
-   PERFORMS. -}
+   `heads` is empty for a data directory with no repository yet, where no
+   anchored entry can be owed. The rules themselves are `eventLogEntryOwed`'s
+   and `eventLogAdmitOwed`'s, in `lib.event_log_record`, so that what
+   recovery DECIDES is gradeable without a data directory and separately
+   from what it PERFORMS. -}
 export
 eventLogPlanRecovery : DataDir d ->
-  Option String ->
+  List String ->
   <FileRead d> Result String EventLogRecovery
-eventLogPlanRecovery dir headCommitCid = match eventLogStaged dir
+eventLogPlanRecovery dir heads = match eventLogStaged dir
   Err message => Err message
   Ok None => Ok EventLogSettled
   Ok (Some entry) =>
-    if eventLogEntryOwed headCommitCid entry then
+    if eventLogEntryOwed heads entry then do
+      next <- eventLogNextSequence dir
+      () <- eventLogAdmitOwed next entry
       Ok EventLogOwed
     else
       Ok EventLogOrphaned
+
+{- | The log's next sequence number once `recovery` has been applied, read
+   before anything is written: the staged entry's successor when recovery
+   promotes it, and the next number now otherwise. -}
+export
+eventLogNextAfterPlan : DataDir d ->
+  EventLogRecovery ->
+  <FileRead d> Result String Int
+eventLogNextAfterPlan dir recovery = do
+  next <- eventLogNextSequence dir
+  match recovery
+    EventLogOwed => do
+      staged <- eventLogStaged dir
+      Ok (eventLogNextAfterRecovery next staged)
+    _ => Ok next
 
 -- | Discharge what `eventLogPlanRecovery` decided. Every arm is idempotent, so
 -- a crash inside this one leaves the next start the same plan.
@@ -388,6 +408,17 @@ eventLogHasEntries dir = match listEntryRows dir
   Err message => Err message
   Ok [] => Ok False
   Ok _ => Ok True
+
+{- | Whether the log holds a promoted entry numbered `seq` or later.
+
+   With `seq` the next sequence number, a yes means the last-promoted pointer
+   stands behind entries that exist: it was lost or rolled back, and the next
+   append would number a second entry the same as one already there. Linear
+   in the live log, like `eventLogHasEntries`. -}
+export
+eventLogHasEntryFrom : DataDir d -> Int -> <FileRead d> Result String Bool
+eventLogHasEntryFrom dir seq =
+  map (rows => any (row => rowSeq row >= seq) rows) (listEntryRows dir)
 
 dropRows : DataDir d ->
   List (Int, Int, String) ->

@@ -1,0 +1,388 @@
+{- | Emitting each hosted account's genesis quartet at startup, resumable
+   across crashes.
+
+   Two forms live here. The SEQUENCE-LOCATED form (`completeGenesisEvents`)
+   is the one `pds/serve.mdk` calls today: it reads the log's next sequence
+   number as the step, which is right only for a log that holds one account.
+   The PER-ACCOUNT form keeps each account's progress in the `genesis` file
+   of its own directory (`lib.genesis_progress`), so any number of accounts
+   can share the log:
+
+   - `planAccountsGenesis` decides, before anything is written, what every
+     account's quartet is owed and in which order, against the log's next
+     sequence as it will be once recovery has run. Every refusal is here.
+   - `completeAccountsGenesis` performs that plan; `completeAccountGenesis`
+     is its step for one account.
+
+   The split is `eventLogPlanRecovery`/`eventLogApplyRecovery`'s, for the
+   same reason (#2659, #2906): a start that refuses must have written
+   nothing, so the deciding half runs before the first write of the start
+   and the performing half after the last step that can refuse.
+
+   Each step is written down before it is taken: the account's file says
+   `planned k S` before step `k` is staged at sequence `S`, and `complete`
+   after step 4. A crash between any two writes leaves a state the next
+   plan reads back (`lib.genesis_progress` gives the rule).
+
+   Nothing can interleave with either form: both run inside `configure`,
+   before the listener is bound. -}
+
+import bytes.{Bytes}
+import lib.event_log_record.{eventLogFirstSeq, eventLogRetentionSeconds}
+import lib.genesis_progress.{
+  GenesisOwed(..),
+  GenesisProgress,
+  genesisComplete,
+  genesisDecode,
+  genesisEncode,
+  genesisIsOpen,
+  genesisPlan,
+  genesisPlanned,
+}
+import lib.repo.{
+  Repo,
+  repoCommitCid,
+  repoCommitSignedBytes,
+  repoCommitTid,
+  repoLatestCommit,
+}
+import lib.sync_event.{syncAccountFrame, syncIdentityFrame, syncSyncFrame}
+import shell.datadir.{DataDir(..), replaceDurablyIn}
+import shell.eventlog.{
+  eventLogDir,
+  eventLogHasEntries,
+  eventLogHasEntryFrom,
+  eventLogNextSequence,
+  eventLogPromote,
+  eventLogStaged,
+}
+import shell.server.{emitUnanchored, stageCommitEvent}
+import string.{join, trimRight}
+
+-- ── the sequence-located form ───────────────────────────────────────────────
+
+{- | The four events a repository's creation emits, in the order
+   `com.atproto.sync.subscribeRepos` states them: `#identity`, `#account`,
+   `#commit`, `#sync`.
+
+   A relay subscribing from cursor 0 learns the DID, the handle it answers to,
+   that the account is active, and the repository's head before it sees the
+   first ordinary write — which is what makes an empty repository indexable at
+   all. Without them the stream begins mid-story: a `#commit` whose `since` is
+   null for a DID the reader has never been told about.
+
+   The `#commit` here is the GENESIS commit and needs no builder of its own.
+   `stageCommitEvent` with no prior repository is exactly it: `since` goes
+   null and `prevData` is omitted, which is what `optionalCommit None`
+   (`lib.sync_event`) already means.
+
+   Only that one anchors. The other three announce no repository mutation, so
+   `eventLogEntryOwed` always owes them and there is no head that could
+   contradict one — and the commit they describe is already on disk before the
+   first of them is staged, so none of them can publish state a reader cannot
+   fetch.
+
+   This runs on EVERY start and not only on the one that creates the
+   repository, because a start is the only place the sequence can be finished:
+   `--init` refuses a directory that already holds a repository, so a process
+   that died between two of the four would otherwise leave a stream that opens
+   mid-story for as long as that repository lives.
+
+   Nothing can interleave: this runs inside `configure`, before the listener
+   is bound, so there is no connection through which a write could reach the
+   log until all four are promoted.
+
+   How far the sequence got is read from one pointer file, so that pointer is
+   checked against the entries it indexes before any of the four is emitted
+   again: a pointer that says NOTHING was ever promoted, over an entry
+   directory that is not empty, describes a repository whose pointer was lost
+   rather than a fresh one, and re-minting the quartet there would publish a
+   second identity, account, commit and sync beside the first, which no
+   subscriber can reconcile. Such a start refuses instead. -}
+export
+completeGenesisEvents : DataDir d ->
+  String ->
+  String ->
+  Int ->
+  Repo ->
+  <FileRead d, FileWrite d> Result String Unit
+completeGenesisEvents dir did handle nowSeconds repo = do
+  () <- requireRecoveryApplied dir
+  resumeAt <- eventLogNextSequence dir
+  () <- refuseLostPointer dir resumeAt
+  genesisFrom resumeAt dir did handle nowSeconds repo
+
+{- | Refuse to read the log's pointer while a pending entry is still staged.
+
+   `refuseLostPointer` below reads the last-promoted pointer as the whole
+   truth about how far the quartet got, and that reading is true only of a log
+   nothing still owes. A staged entry is a promotion a previous process began
+   and did not finish: its entry file may already be beside the pointer while
+   the pointer still stands where it did, which is exactly the shape
+   `refuseLostPointer` refuses. Applying recovery first is what removes it, so
+   a caller that has not done so gets this refusal rather than a refusal
+   blaming the directory.
+
+   The check lives here, in front of the pointer read it protects, rather than
+   in the caller: a precondition written into the caller moves when the two
+   calls it orders are swapped, which is the one mutation it exists to
+   catch. -}
+requireRecoveryApplied : DataDir d -> <FileRead d> Result String Unit
+requireRecoveryApplied dir = match eventLogStaged dir
+  Err message => Err message
+  Ok None => Ok ()
+  Ok (Some _) =>
+    Err
+      "\{eventLogDir dir}: an event-log entry is still staged, so startup recovery has not run yet. The genesis events may only be completed after eventLogApplyRecovery has finished or dropped that entry — a pointer read over one describes a log mid-recovery, not a log. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
+
+{- | Refuse a log whose last-promoted pointer contradicts the entries beside
+   it, rather than treating it as a repository that has emitted nothing.
+
+   Checked in one direction only. A retention sweep unlinks entry files and
+   leaves the pointer where it stood, so a pointer standing over an empty
+   entry directory is ordinary and says nothing is wrong; the reverse — no
+   pointer at all over entries that exist — is reachable by no sequence
+   `shell.eventlog` writes, because a promotion writes the entry first and the
+   pointer second and the staged copy it leaves behind makes the pair run
+   again.
+
+   Deciding only, like `eventLogPlanRecovery`: naming what an operator has to
+   look at is the whole of the answer, because which of the two files is the
+   damaged one is not something this process can know. -}
+refuseLostPointer : DataDir d -> Int -> <FileRead d> Result String Unit
+refuseLostPointer dir resumeAt =
+  if resumeAt /= eventLogFirstSeq then
+    Ok ()
+  else match eventLogHasEntries dir
+    Err message => Err message
+    Ok False => Ok ()
+    Ok True =>
+      let log = eventLogDir dir
+      Err
+        "serve: \{log}: the last-promoted pointer records no promoted event, but the entry directory is not empty. Emitting the genesis events here would announce a second identity, account, commit and sync over history that already holds them. Compare \{log}/.last against \{log}/entries before starting this repository again."
+
+{- | The genesis events from `step` onward, where `step` is the sequence
+   number the next promoted event will take.
+
+   The next sequence number IS the step number, and the log alone decides it.
+   These four are the only events any repository emits before its listener is
+   bound, and `eventLogNextSequence` counts what was ever PROMOTED rather than
+   what is still readable — the retention sweep unlinks entry files and leaves
+   the pointer where it stood. So a log whose next number is 3 holds
+   `#identity` and `#account` and owes the other two, and one whose next
+   number is past the fourth owes nothing, on that start and on every later
+   one.
+
+   Each step is emitted by the call that would have emitted it on a first
+   start, and an already-promoted step is skipped rather than repeated:
+   `emitUnanchored` and `stageCommitEvent` take a fresh sequence number every
+   time they are called, so re-running step 1 would mint a fifth event rather
+   than replace the first. -}
+genesisFrom : Int ->
+  DataDir d ->
+  String ->
+  String ->
+  Int ->
+  Repo ->
+  <FileRead d, FileWrite d> Result String Unit
+genesisFrom x0 dir did handle nowSeconds repo = go x0
+  where
+    go step =
+      if step < 1 || step > 4 then
+        Ok ()
+      else do
+        () <- genesisStep step dir did handle nowSeconds repo
+        go (step + 1)
+
+{- | Emit step `step` of the quartet at the log's next sequence number:
+   `#identity`, `#account`, the genesis `#commit` (anchored to the
+   repository's head, so it is staged and promoted around nothing), and
+   `#sync`. -}
+genesisStep : Int ->
+  DataDir d ->
+  String ->
+  String ->
+  Int ->
+  Repo ->
+  <FileRead d, FileWrite d> Result String Unit
+genesisStep 1 dir did handle nowSeconds _ = emitUnanchored
+  dir
+  nowSeconds
+  (seq time => syncIdentityFrame seq time did handle)
+genesisStep 2 dir did _ nowSeconds _ =
+  emitUnanchored dir nowSeconds (seq time => syncAccountFrame seq time did)
+genesisStep 3 dir did _ nowSeconds repo = do
+  () <- stageCommitEvent dir did nowSeconds None repo
+  eventLogPromote dir eventLogRetentionSeconds nowSeconds
+genesisStep 4 dir did _ nowSeconds repo =
+  emitUnanchored dir nowSeconds (headSyncFrame did repo)
+genesisStep step _ _ _ _ _ =
+  Err "genesis: \{intToString step} is not a step of the quartet (1 to 4)"
+
+-- The `#sync` frame for a repository's current head: the one event that
+-- states where the repository stands without describing how it got there.
+headSyncFrame : String -> Repo -> Int -> String -> Result String Bytes
+headSyncFrame did repo seq time =
+  let commit = repoLatestCommit repo
+  syncSyncFrame
+    seq
+    time
+    did
+    (repoCommitTid commit)
+    (repoCommitCid commit)
+    (repoCommitSignedBytes commit)
+
+-- ── the per-account form ────────────────────────────────────────────────────
+
+-- | One hosted account, as its quartet needs it: the DID and handle the
+-- events announce, and the repository whose head they describe.
+public export data GenesisAccount = GenesisAccount {
+  did : String,
+  handle : String,
+  repo : Repo,
+}
+
+genesisPath : DataDir d -> String @d
+genesisPath (DataDir root) = "\{root}genesis"
+
+{- | The progress recorded in an account directory's `genesis` file.
+
+   A missing file is refused, not read as `unplanned`: no write path leaves
+   an account directory without one, and reading it as unplanned would mint
+   a second quartet for an account whose first one this log already holds.
+   An undecodable one is refused naming the bytes found. -}
+export
+readGenesisProgress : DataDir d -> <FileRead d> Result String GenesisProgress
+readGenesisProgress account =
+  let path = genesisPath account
+  if not (fileExists path) then
+    Err
+      "genesis: \{path} is missing. Write `unplanned` (one line) into it if this log has never announced the account, or `complete` if it already holds the account's four genesis events."
+  else match readFile path
+    Err message => Err "genesis: \{path}: unreadable: \{message}"
+    Ok text => match genesisDecode text
+      Err message => Err "\{path}: \{message}"
+      Ok progress => Ok progress
+
+-- | Replace an account directory's `genesis` file, so that a crash leaves
+-- the old value or the new one and never a torn line.
+export
+writeGenesisProgress : DataDir d ->
+  GenesisProgress ->
+  <FileWrite d> Result String Unit
+writeGenesisProgress (DataDir root) progress =
+  replaceDurablyIn
+    root
+    "\{root}genesis.tmp"
+    "\{root}genesis"
+    (genesisEncode progress)
+
+{- | What every account's quartet is owed, in the order it must be emitted,
+   decided with nothing written.
+
+   `next` is the log's next sequence number as it will be once recovery has
+   run (`eventLogNextAfterPlan`). The refusals, each before the first write
+   of the start: a `genesis` file missing or undecodable; two open plans; an
+   open plan the log has moved past or fallen behind; and an entry numbered
+   `next` or later, which means the last-promoted pointer was lost or rolled
+   back and the next step would number a second entry the same as one in
+   the log. -}
+export
+planAccountsGenesis : DataDir d ->
+  Int ->
+  List (DataDir d, GenesisAccount) ->
+  <FileRead d> Result String (List ((DataDir d, GenesisAccount), GenesisOwed))
+planAccountsGenesis log next accounts = do
+  () <- refuseEntriesFrom log next
+  rows <- traverse
+    (row => map (progress => (row, progress)) (readGenesisProgress (fst row)))
+    accounts
+  mapErr (message => "\{openPlans rows}: \{message}") (genesisPlan next rows)
+
+-- The `genesis` files that hold an open plan, for a refusal that is about
+-- them.
+openPlans : List ((DataDir d, GenesisAccount), GenesisProgress) -> String
+openPlans rows =
+  join
+    ", "
+    (map
+      (row => planLabel (fst (fst row)) (snd row))
+      (filter (row => genesisIsOpen (snd row)) rows))
+
+planLabel : DataDir d -> GenesisProgress -> String
+planLabel (DataDir root) progress =
+  "\{root}genesis (\{trimRight (genesisEncode progress)})"
+
+refuseEntriesFrom : DataDir d -> Int -> <FileRead d> Result String Unit
+refuseEntriesFrom log next = match eventLogHasEntryFrom log next
+  Err message => Err message
+  Ok False => Ok ()
+  Ok True =>
+    let path = eventLogDir log
+    Err
+      "serve: \{path}: the log holds an entry numbered \{intToString next} or later, but its last-promoted pointer says the next event is \{intToString next}. Emitting there would give a second event a number the log already holds. Compare \{path}/.last against \{path}/entries before starting again."
+
+{- | Perform a plan `planAccountsGenesis` made against `next`, in its order.
+
+   Refused when recovery has not been applied, or when the log's next
+   sequence is not the one the plan was made against: either is a startup
+   ordering fault, and emitting over it would misplace a step. -}
+export
+completeAccountsGenesis : DataDir d ->
+  Int ->
+  List ((DataDir d, GenesisAccount), GenesisOwed) ->
+  Int ->
+  <FileRead d, FileWrite d> Result String Unit
+completeAccountsGenesis log next planned nowSeconds = do
+  () <- requireRecoveryApplied log
+  actual <- eventLogNextSequence log
+  () <- if actual /= next then
+    Err
+      "\{eventLogDir log}: genesis was planned against next sequence \{intToString next}, but the log's next sequence is \{intToString actual}. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
+  else
+    Ok ()
+  map
+    (_ => ())
+    (traverse
+      (row =>
+        completeAccountGenesis
+          log
+          (fst (fst row))
+          (snd (fst row))
+          (snd row)
+          nowSeconds)
+      planned)
+
+{- | Discharge what one account's quartet is owed, writing its `genesis` file
+   around every step: `planned k S` before step `k` is staged at `S`, and
+   `complete` after step 4. -}
+export
+completeAccountGenesis : DataDir d ->
+  DataDir d ->
+  GenesisAccount ->
+  GenesisOwed ->
+  Int ->
+  <FileRead d, FileWrite d> Result String Unit
+completeAccountGenesis _ _ _ GenesisOwesNothing _ = Ok ()
+completeAccountGenesis _ account _ GenesisOwesClose _ =
+  writeGenesisProgress account genesisComplete
+completeAccountGenesis log account owner (GenesisOwesFrom step) nowSeconds =
+  emitStepsFrom step log account owner nowSeconds
+
+emitStepsFrom : Int ->
+  DataDir d ->
+  DataDir d ->
+  GenesisAccount ->
+  Int ->
+  <FileRead d, FileWrite d> Result String Unit
+emitStepsFrom first log account owner nowSeconds = go first
+  where
+    go step =
+      if step > 4 then
+        writeGenesisProgress account genesisComplete
+      else do
+        seq <- eventLogNextSequence log
+        progress <- genesisPlanned step seq
+        () <- writeGenesisProgress account progress
+        () <- genesisStep step log owner.did owner.handle nowSeconds owner.repo
+        go (step + 1)

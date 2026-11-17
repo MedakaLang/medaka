@@ -191,10 +191,10 @@ import shell.persist.{
   persistSave,
   persistSweepStagedBlocks,
 }
+import shell.genesis.{completeGenesisEvents}
 import shell.server.{
   Serving,
   bindAddress,
-  completeGenesisEvents,
   defaultStatsInterval,
   listenAddress,
   makeServing,
@@ -936,8 +936,8 @@ configure parsed = do
   -- generated secret reaches the disk (#2659 item 4), and the log must not be
   -- mutated by a run that then refuses for an unrelated reason. Neither
   -- half can move to where the other one is.
-  let head = Some (cidToString (repoCommitCid (repoLatestCommit repo)))
-  recovery <- eventLogPlanRecovery dir head
+  let head = cidToString (repoCommitCid (repoLatestCommit repo))
+  recovery <- eventLogPlanRecovery dir [head]
   -- Every SUPPLIED secret is read and admitted first, and only then may a
   -- GENERATED one reach the disk: a run rejected for a bad password file or a
   -- world-readable secrets/token.hex must leave no session secret behind for

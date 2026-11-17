@@ -123,6 +123,7 @@ suites =
       -- builds two repositories through `buildCommit`, which the interpreter binds no extern for
       ("account_isolation_test", (18, NativeCapability)),
       ("service_signer_test", (6, NativeSpeed)),
+      ("genesis_progress_test", (22, Eval)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
 
@@ -311,6 +312,7 @@ libExempt = [
   ("dagcbor", "0 assertions"),
   ("did_key", "0 assertions"),
   ("event_log_record", "0 assertions"),
+  ("genesis_progress", "0 assertions"),
   ("hmac_sha256", "0 assertions"),
   ("addressing", "0 assertions"),
   ("hosting", "0 assertions"),
@@ -341,6 +343,7 @@ libExempt = [
   ("dirlock", "0 assertions"),
   ("egress", "0 assertions"),
   ("eventlog", "0 assertions"),
+  ("genesis", "0 assertions"),
   ("keygen", "0 assertions"),
   ("persist", "0 assertions"),
   ("rows", "0 assertions"),
@@ -606,6 +609,9 @@ test "pds/test/account_isolation_test.mdk executed >= 18 assertions" =
 
 test "pds/test/service_signer_test.mdk executed >= 6 assertions" =
   floorExpectation "service_signer_test"
+
+test "pds/test/genesis_progress_test.mdk executed >= 22 assertions" =
+  floorExpectation "genesis_progress_test"
 
 test "pds/test/field_test.mdk executed >= 30 assertions" =
   floorExpectation "field_test"

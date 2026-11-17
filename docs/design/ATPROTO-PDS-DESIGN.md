@@ -931,7 +931,7 @@ at its next beat; `--force-lock` covers the opposite direction, taking a lock
 immediately rather than waiting the window out.
 
 **Recovery runs before the genesis quartet, and `completeGenesisEvents` checks
-that it did.** `refuseLostPointer` (`pds/shell/server.mdk`) reads the
+that it did.** `refuseLostPointer` (`pds/shell/genesis.mdk`) reads the
 last-promoted pointer as the whole truth about how far the quartet got, and
 that reading is true only of a log nothing still owes — a staged entry is a
 promotion a previous process began, whose entry file may already sit beside a
