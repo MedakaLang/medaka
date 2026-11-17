@@ -64,7 +64,7 @@ import parsec.lib.parser.{
   string,
 }
 import lib.sqltoken.{keyword}
-import lib.recordfmt.{Cell(..)}
+import lib.recordfmt.{Cell(..), intCell}
 import lib.wideint as W
 import i64
 import string.{
@@ -113,12 +113,17 @@ public export data Affinity =
 --   gives, and whether it is `NOT NULL`.  The type is the text `sqlite3` would
 --   read back (`""` when the DDL omits it): bare words upper-cased and joined by
 --   one space, a quoted word or a string literal kept quoted, a size as `(n)` or
---   `(n, m)`.
+--   `(n, m)`.  `defaultValue` is the constant a `DEFAULT` clause spells, passed
+--   through the affinity as `sqlite3` stores it; it is what a row written before
+--   an `ALTER TABLE … ADD COLUMN` reads for this column.  `None` for a column
+--   with no `DEFAULT` (those rows read NULL) and for a `DEFAULT` that is no
+--   constant (`CURRENT_TIMESTAMP`, an expression), which `ADD COLUMN` refuses.
 public export data Column = Column {
   name : String,
   declaredType : String,
   affinity : Affinity,
   notNull : Bool,
+  defaultValue : Option Cell,
 } deriving (Eq, Debug)
 
 -- | A table: its columns in declaration order, the index of the column that is
@@ -580,28 +585,33 @@ splitGo (t :: rest) depth cur acc =
 -- What one column definition said: name, declared type, whether it is not null,
 -- whether it is a primary key, whether that key is `DESC`, the constraints this
 -- library does not enforce (in the order found), and whether the column is a
--- virtual generated one.
-data ColParse = ColParse String TypeSpec Bool Bool Bool (List String) Bool
+-- virtual generated one, and the constant its `DEFAULT` spells.
+data ColParse =
+  ColParse String TypeSpec Bool Bool Bool (List String) Bool (Option Cell)
 
 -- The running state of the constraint scan: the not-null flag, how many
 -- `PRIMARY KEY` clauses the column carries, whether that key is `DESC`,
--- blockers (newest first), virtual generated.
-data CAcc = CAcc Bool Int Bool (List String) Bool
+-- blockers (newest first), virtual generated, the constant of the `DEFAULT`
+-- clause.
+data CAcc = CAcc Bool Int Bool (List String) Bool (Option Cell)
 
 emptyAcc : CAcc
-emptyAcc = CAcc False 0 False [] False
+emptyAcc = CAcc False 0 False [] False None
 
 withNotNull : CAcc -> CAcc
-withNotNull (CAcc _ pks d bs v) = CAcc True pks d bs v
+withNotNull (CAcc _ pks d bs v df) = CAcc True pks d bs v df
 
 withPk : Bool -> CAcc -> CAcc
-withPk desc (CAcc nn pks _ bs v) = CAcc nn (pks + 1) desc bs v
+withPk desc (CAcc nn pks _ bs v df) = CAcc nn (pks + 1) desc bs v df
 
 withBlock : String -> CAcc -> CAcc
-withBlock b (CAcc nn pks d bs v) = CAcc nn pks d (b :: bs) v
+withBlock b (CAcc nn pks d bs v df) = CAcc nn pks d (b :: bs) v df
 
 withVirtual : CAcc -> CAcc
-withVirtual (CAcc nn pks d bs _) = CAcc nn pks d bs True
+withVirtual (CAcc nn pks d bs _ df) = CAcc nn pks d bs True df
+
+withDefault : Option Cell -> CAcc -> CAcc
+withDefault df (CAcc nn pks d bs v _) = CAcc nn pks d bs v df
 
 -- A declared type as `sqlite3` reads it: a run of name or string tokens, then at
 -- most one `(n)` / `(n, m)` size.  Three views of it: the text to store (bare
@@ -892,11 +902,11 @@ typeAcc True = withBlock "comment inside the declared type" emptyAcc
 typeAcc False = emptyAcc
 
 colParseOf : String -> TypeSpec -> CAcc -> Result String ColParse
-colParseOf name spec (CAcc nn pks d bs v) =
+colParseOf name spec (CAcc nn pks d bs v df) =
   if pks > 1 then
     Err "column '\{name}' has more than one primary key"
   else
-    Ok (ColParse name spec nn (pks == 1) d (reverse bs) v)
+    Ok (ColParse name spec nn (pks == 1) d (reverse bs) v df)
 
 -- Walk the column constraints.  A token is part of a constraint this scan knows
 -- or is recorded as unrecognised; what is skipped (the body of a `DEFAULT`, a
@@ -926,7 +936,9 @@ scanWord "NULL" _ rest acc = scanCol rest acc
 scanWord "UNIQUE" _ rest acc = scanCol rest (withBlock "UNIQUE" acc)
 scanWord "CHECK" _ rest acc = scanCol (dropGroup rest) (withBlock "CHECK" acc)
 scanWord "DEFAULT" _ rest acc =
-  scanCol (dropDefault rest) (withBlock "DEFAULT" acc)
+  let after = dropDefault rest
+  let clause = take (length rest - length after) rest
+  scanCol after (withDefault (defaultOf clause) (withBlock "DEFAULT" acc))
 scanWord "COLLATE" _ rest acc = scanCol (drop 1 rest) (withBlock "COLLATE" acc)
 scanWord "REFERENCES" _ rest acc =
   scanCol (dropReferences rest) (withBlock "REFERENCES" acc)
@@ -980,8 +992,95 @@ dropDefault (toks@(t :: rest)) =
     dropGroup toks
   else if isPunct "+" t || isPunct "-" t then
     drop 1 rest
+  else if isKw "X" t && startsWithStr rest then
+    drop 1 rest
   else
     rest
+
+startsWithStr : List Tok -> Bool
+startsWithStr ((Tok TStr _ _) :: _) = True
+startsWithStr _ = False
+
+-- The constant a `DEFAULT` clause spells (the tokens after the keyword), before
+-- the column's affinity: a number with an optional sign, a string, a quoted or
+-- bare name (`sqlite3` reads those as text), `NULL`, `TRUE`, `FALSE`, a blob
+-- literal, or one of these in parentheses.  Anything else (`CURRENT_TIME`, an
+-- expression) is no constant.
+defaultOf : List Tok -> Option Cell
+defaultOf [] = None
+defaultOf (toks@(t :: rest)) =
+  if isPunct "(" t then match splitGroup toks
+    Ok (inner, []) => defaultOf inner
+    _ => None
+  else if isSign t then
+    signedNumberCell (tokText t == "-") rest
+  else
+    plainDefault t rest
+
+plainDefault : Tok -> List Tok -> Option Cell
+plainDefault (Tok TStr s _) [] = Some (CText s)
+plainDefault (Tok TQuoted s _) [] = Some (CText s)
+plainDefault (Tok TWord w _) [] = wordDefault (toUpper w) w
+plainDefault (Tok TWord x _) [Tok TStr h _] =
+  if toUpper x == "X" then blobDefault h else None
+plainDefault t rest = signedNumberCell False (t :: rest)
+
+wordDefault : String -> String -> Option Cell
+wordDefault "NULL" _ = Some CNull
+wordDefault "TRUE" _ = Some (CInt 1)
+wordDefault "FALSE" _ = Some (CInt 0)
+wordDefault "CURRENT_TIME" _ = None
+wordDefault "CURRENT_DATE" _ = None
+wordDefault "CURRENT_TIMESTAMP" _ = None
+wordDefault _ w = Some (CText w)
+
+-- `X'ab'`: pairs of hexadecimal digits.
+blobDefault : String -> Option Cell
+blobDefault h =
+  let cs = toList (toChars h)
+  if isEven (length cs) && all isHexDigit cs then
+    Some (CBlob (arrayFromList (hexBytes cs)))
+  else
+    None
+
+hexBytes : List Char -> List Int
+hexBytes (a :: b :: rest) = hexValue a * 16 + hexValue b :: hexBytes rest
+hexBytes _ = []
+
+hexValue : Char -> Int
+hexValue c =
+  let k = charCode c
+  if k >= 97 then k - 87 else if k >= 65 then k - 55 else k - 48
+
+-- A numeric literal as the value `sqlite3` reads: digits only is an INTEGER (a
+-- REAL when it does not fit 64 bits), `0x` digits an INTEGER read as 64 bits
+-- two's complement, anything else a REAL.
+signedNumberCell : Bool -> List Tok -> Option Cell
+signedNumberCell negative toks = do
+  text <- numberText toks
+  numberCellOf negative text
+
+numberCellOf : Bool -> String -> Option Cell
+numberCellOf negative text =
+  if startsWith "0X" text then
+    hexCell negative (drop 2 (toList (toChars text)))
+  else if all isDigit (toList (toChars text)) then
+    Some (intFromText (signed negative text) (signed negative text))
+  else
+    map (f => CFloat (if negative then 0.0 - f else f)) (toFloat text)
+
+signed : Bool -> String -> String
+signed True s = "-\{s}"
+signed False s = s
+
+hexCell : Bool -> List Char -> Option Cell
+hexCell negative ds =
+  if length ds > 16 then
+    None
+  else
+    let v =
+      fold (acc c => acc * W.widen 16 + W.widen (hexValue c)) (W.widen 0) ds
+    Some (intCell (if negative then W.widen 0 - v else v))
 
 -- `REFERENCES t [(cols)] [ON DELETE …] [MATCH …] [[NOT] DEFERRABLE …]`: skip to
 -- the next constraint this scan knows.
@@ -1230,19 +1329,19 @@ firstDuplicate seen (x :: rest) =
   if S.has x seen then Some x else firstDuplicate (S.insert x seen) rest
 
 colName : ColParse -> String
-colName (ColParse n _ _ _ _ _ _) = n
+colName (ColParse n _ _ _ _ _ _ _) = n
 
 colType : ColParse -> TypeSpec
-colType (ColParse _ t _ _ _ _ _) = t
+colType (ColParse _ t _ _ _ _ _ _) = t
 
 colIsPk : ColParse -> Bool
-colIsPk (ColParse _ _ _ pk _ _ _) = pk
+colIsPk (ColParse _ _ _ pk _ _ _ _) = pk
 
 colPkDesc : ColParse -> Bool
-colPkDesc (ColParse _ _ _ _ d _ _) = d
+colPkDesc (ColParse _ _ _ _ d _ _ _) = d
 
 colIsVirtual : ColParse -> Bool
-colIsVirtual (ColParse _ _ _ _ _ _ v) = v
+colIsVirtual (ColParse _ _ _ _ _ _ v _) = v
 
 -- The columns as the text declares them.  In a STRICT or WITHOUT ROWID table
 -- every primary-key column that is not the rowid alias is NOT NULL whether or not
@@ -1255,12 +1354,15 @@ keysOf : Option Int -> PkSpec -> List Int
 keysOf alias pk = filter (k => alias /= Some k) (pkIndexes pk)
 
 columnAt : Bool -> List Int -> Int -> ColParse -> Column
-columnAt keyNotNull keys i (ColParse n t nn _ _ _ _) = Column {
-  name = n,
-  declaredType = specText t,
-  affinity = affinityOfType (specAffinityText t),
-  notNull = nn || keyNotNull && elem i keys,
-}
+columnAt keyNotNull keys i (ColParse n t nn _ _ _ _ df) =
+  let aff = affinityOfType (specAffinityText t)
+  Column {
+    name = n,
+    declaredType = specText t,
+    affinity = aff,
+    notNull = nn || keyNotNull && elem i keys,
+    defaultValue = map (applyAffinity aff) df,
+  }
 
 pkIndexes : PkSpec -> List Int
 pkIndexes NoPk = []
@@ -1317,7 +1419,7 @@ tableBlockers withoutRowid strict opts =
     ++ opts
 
 colBlockers : ColParse -> List String
-colBlockers (ColParse n _ _ _ _ bs _) = map (b => "\{b} on column '\{n}'") bs
+colBlockers (ColParse n _ _ _ _ bs _ _) = map (b => "\{b} on column '\{n}'") bs
 
 consBlockers : ConsParse -> List String
 consBlockers (ConsParse _ bs) = bs
@@ -1671,6 +1773,22 @@ resolveColumn t n = match columnIndex t n
 export
 columnNames : Table -> List String
 columnNames t = map columnNameOf t.columns
+
+-- | A stored row's cells, lengthened to the table's column count.  A row written
+--   before an `ALTER TABLE … ADD COLUMN` holds fewer fields than the table has
+--   columns, and `sqlite3` reads each missing one as its column's constant
+--   `DEFAULT`, or NULL when it has none.
+--
+-- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a, b INT DEFAULT 5, c TEXT)")
+-- Ok [CInt 7, CInt 5, CNull]
+-- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a)")
+-- Ok [CInt 7]
+export
+padCells : Table -> List Cell -> List Cell
+padCells t cells = cells ++ map columnDefault (drop (length cells) t.columns)
+
+columnDefault : Column -> Cell
+columnDefault c = optionOr CNull c.defaultValue
 
 -- ---------------------------------------------------------------------------
 -- Rendering

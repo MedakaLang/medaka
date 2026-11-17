@@ -10,7 +10,8 @@
 -- query with that row's error (fail-fast), so a caller never sees a partially
 -- typed result.  No panics.
 
-import lib.sqlite.{Db, scanTableRowsIpk, rowCellsWithIpk}
+import lib.sqlite.{Db, scanTableRowsIpk, tableRowCells}
+import lib.catalog.{Table}
 import lib.btree.{Row}
 import lib.rowtype.{RowType, rtDecode}
 import list.{reverse}
@@ -25,12 +26,13 @@ import list.{reverse}
 --
 -- INTEGER PRIMARY KEY columns are stored as NULL in the B-tree record;
 -- we substitute the rowid at that position (the rowid alias the catalog read from the schema)
--- so `tInt` sees the real key value rather than NULL.
+-- so `tInt` sees the real key value rather than NULL, and a row written before an
+-- `ADD COLUMN` is padded to the table's width.
 export
 scanTable : Db -> String -> (r -> Bool) -> RowType r -> Result String (List r)
 scanTable db table keep rt = do
-  (pkIdx, rows) <- scanTableRowsIpk db table
-  decodeRows rt keep pkIdx rows []
+  (t, rows) <- scanTableRowsIpk db table
+  decodeRows rt keep t rows []
 
 -- | Convenience: every row, no filter.
 export
@@ -39,13 +41,13 @@ fetchAll db table rt = scanTable db table (_ => True) rt
 
 decodeRows : RowType r ->
   (r -> Bool) ->
-  Option Int ->
+  Table ->
   List Row ->
   List r ->
   Result String (List r)
-decodeRows rt keep pkIdx xs0 acc0 = go xs0 acc0
+decodeRows rt keep table xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
     go (row :: rest) acc = do
-      v <- rtDecode rt (rowCellsWithIpk pkIdx row)
+      v <- rtDecode rt (tableRowCells table row)
       if keep v then go rest (v :: acc) else go rest acc

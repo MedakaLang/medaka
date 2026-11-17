@@ -24,7 +24,7 @@ import i64
 import lib.sqlite.{
   Db,
   scanTableRowsIpk,
-  rowCellsWithIpk,
+  tableRowCells,
   columnNames,
   findTable,
   seekTableRow,
@@ -2493,7 +2493,7 @@ planCandidateRows db plan (Select { from = tbl }) = do
 planRowCells : Db -> Plan -> String -> Table -> Result String (List (List Cell))
 planRowCells db plan tbl table = do
   rows <- planRows db plan tbl
-  Ok (map (rowCellsWithIpk (tableAlias table)) rows)
+  Ok (map (tableRowCells table) rows)
 
 -- A seek the database cannot serve — no index, an index shape this library
 -- does not model, a corrupt one — falls back to the full scan.  Narrowing is
@@ -3106,7 +3106,7 @@ dropTakeList of_ lm xs =
 -- Resolve column names against the table's catalog entry (`C.resolveColumn`).
 -- The implicit rowid column (and its aliases _rowid_ / oid) resolves to
 -- the rowid-alias column, whose cell already holds the rowid value
--- (`rowCellsWithIpk`/`substituteIpk`) — matching SQLite, where those three names
+-- (`tableRowCells`) — matching SQLite, where those three names
 -- are aliases of the IPK on a rowid table.  A declared column is tried FIRST,
 -- so a real user column literally named rowid shadows the alias (also SQLite's
 -- rule).  See findings/sql-arith-rowid-coercion.md for the non-IPK edge.
@@ -3140,11 +3140,10 @@ gatherJoinInfos : Db ->
   Result String (List (String, Table, List (List Cell), Int, Int))
 gatherJoinInfos _ [] _ acc = Ok (reverse acc)
 gatherJoinInfos db ((real, eff) :: rest) off acc = do
-  table <- findTable db real
-  (pkIdx, rows) <- scanTableRowsIpk db real
+  (table, rows) <- scanTableRowsIpk db real
   cols <- columnNames db real
   let width = length cols
-  let cellsRows = map (rowCellsWithIpk pkIdx) rows
+  let cellsRows = map (tableRowCells table) rows
   gatherJoinInfos
     db
     rest

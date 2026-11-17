@@ -59,9 +59,9 @@ import lib.sqlite.{
   schemaName,
   schemaType,
   schemaRootPage,
-  rowCellsWithIpk,
+  tableRowCells,
 }
-import lib.catalog.{SchemaEntry}
+import lib.catalog.{SchemaEntry, Table}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
 import lib.sqlexec.{execSql, outRows}
@@ -87,13 +87,13 @@ printCellLine cells =
 dumpTable : Db -> String -> <IO> Unit
 dumpTable db table = match scanTableRowsIpk db table
   Err e => println "Error: \{e}"
-  Ok (pkIdx, rows) => printRows pkIdx rows
+  Ok (t, rows) => printRows t rows
 
-printRows : Option Int -> List Row -> <IO> Unit
-printRows _pkIdx [] = ()
-printRows pkIdx (r :: rest) =
-  printCellLine (rowCellsWithIpk pkIdx r)
-  printRows pkIdx rest
+printRows : Table -> List Row -> <IO> Unit
+printRows _ [] = ()
+printRows t (r :: rest) =
+  printCellLine (tableRowCells t r)
+  printRows t rest
 
 -- Dump the schema (type|name|rootpage) — the schema gate.
 dumpSchema : Db -> <IO> Unit

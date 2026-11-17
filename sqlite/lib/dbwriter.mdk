@@ -63,7 +63,7 @@
 -- chains.  That keeps the no-overflow byte image bit-for-bit identical to what
 -- this writer emitted before overflow support existed.
 --
--- ### IPK handling (mandatory; mirrors `rowCellsWithIpk` on the read side)
+-- ### IPK handling (mandatory; mirrors `tableRowCells` on the read side)
 -- If the table has a rowid-alias column (the catalog's
 -- `rowidAlias`), that column is stored as `CNull` in the record and its
 -- integer value becomes the cell's **rowid**.  Otherwise the rowid

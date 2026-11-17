@@ -24,7 +24,7 @@ import lib.sqlite.{
   schemaSql,
   schemaName,
   schemaType,
-  rowCellsWithIpk,
+  tableRowCells,
 }
 import lib.catalog.{SchemaEntry}
 import lib.btree.{rowRowid}
@@ -39,9 +39,9 @@ specOf : Db ->
   Result String (String, String, Option Int, List (Int, List Cell))
 specOf db entry = do
   let name = schemaName entry
-  (pkIdx, rows) <- scanTableRowsIpk db name
-  let explicitRows = map (r => (rowRowid r, rowCellsWithIpk pkIdx r)) rows
-  Ok (name, schemaSql entry, pkIdx, explicitRows)
+  (table, rows) <- scanTableRowsIpk db name
+  let explicitRows = map (r => (rowRowid r, tableRowCells table r)) rows
+  Ok (name, schemaSql entry, table.rowidAlias, explicitRows)
 
 -- Build an explicit-rowid spec for every `type='table'` schema entry.
 specsOf : Db ->
