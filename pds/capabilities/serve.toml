@@ -1,6 +1,6 @@
 [package.capabilities]
 Clock = true
-FileRead = ["data/*", "secrets/key.hex", "secrets/password", "secrets/token.hex"]
+FileRead = ["data/*", "secrets/accounts/*", "secrets/token.hex"]
 FileWrite = "data/*"
 Kdf = true
 Mint = ["access", "refresh"]
