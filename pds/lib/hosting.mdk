@@ -16,7 +16,7 @@ import map as M
 import string.{toLower}
 import lib.atsyntax.{validateDid, validateHandle}
 import lib.jwt.{SessionKey}
-import lib.store.{Store}
+import lib.store.{Store, storeBlobBytes}
 
 {- | One hosted identity: the repository owner's DID and handle. Its
    constructor is private so every value has passed atproto identifier
@@ -57,28 +57,37 @@ identifiesAccount account identifier =
   toLower identifier == toLower (accountHandle account)
     || identifier == accountDid account
 
-{- | The accounts a server hosts, each with its `Store`, and the server's
-   session secret. `byDid` holds the state; `byHandle` maps a lowercased handle
-   to its DID so a lookup by handle is a map lookup, not a scan. -}
+{- | The accounts a server hosts, each with its `Store`, the server's session
+   secret, and the blob bytes held across every account. `byDid` holds the
+   state; `byHandle` maps a lowercased handle to its DID so a lookup by handle
+   is a map lookup, not a scan. The last field is a running sum of
+   `storeBlobBytes` over `byDid`, kept by `hostingAdmit` and
+   `hostingWithStore` so reading it is O(1) however many accounts there are. -}
 export data Hosting =
-  Hosting (M.Map String (Account, Store)) (M.Map String String) (Option SessionKey)
+  Hosting (M.Map String (Account, Store)) (M.Map String String) (Option SessionKey) Int
 
 -- | A server that hosts nobody and holds no session secret.
 export
 hostingEmpty : Hosting
-hostingEmpty = Hosting M.Tip M.Tip None
+hostingEmpty = Hosting M.Tip M.Tip None 0
 
 -- | The server's session secret, which every hosted account's tokens are
 -- signed with.
 export
 hostingWithServerSecret : SessionKey -> Hosting -> Hosting
-hostingWithServerSecret secret (Hosting byDid byHandle _) =
-  Hosting byDid byHandle (Some secret)
+hostingWithServerSecret secret (Hosting byDid byHandle _ blobBytes) =
+  Hosting byDid byHandle (Some secret) blobBytes
 
 -- | The session secret, `None` until one is configured.
 export
 hostingServerSecret : Hosting -> Option SessionKey
-hostingServerSecret (Hosting _ _ secret) = secret
+hostingServerSecret (Hosting _ _ secret _) = secret
+
+{- | The blob bytes held across every hosted account: the sum of
+   `storeBlobBytes` over the accounts' stores. -}
+export
+hostingBlobBytes : Hosting -> Int
+hostingBlobBytes (Hosting _ _ _ blobBytes) = blobBytes
 
 -- Why `hostingAdmit` refused an account, carrying the DID or handle that
 -- was already hosted.
@@ -102,7 +111,7 @@ hostingRefusalMessage (HandleAlreadyHosted handle) =
    (exact comparison) or its handle is (case-insensitive comparison). -}
 export
 hostingAdmit : Account -> Store -> Hosting -> Result HostingRefusal Hosting
-hostingAdmit account store (Hosting byDid byHandle secret) =
+hostingAdmit account store (Hosting byDid byHandle secret blobBytes) =
   let did = accountDid account
   let handleKey = toLower (accountHandle account)
   if M.has did byDid then
@@ -114,17 +123,18 @@ hostingAdmit account store (Hosting byDid byHandle secret) =
       (Hosting
         (M.set did (account, store) byDid)
         (M.set handleKey did byHandle)
-        secret)
+        secret
+        (blobBytes + storeBlobBytes store))
 
 -- | The account hosted under exactly this DID, with its `Store`.
 export
 hostingByDid : String -> Hosting -> Option (Account, Store)
-hostingByDid did (Hosting byDid _ _) = M.get did byDid
+hostingByDid did (Hosting byDid _ _ _) = M.get did byDid
 
 -- | The account whose handle is `handle`, compared case-insensitively.
 export
 hostingByHandle : String -> Hosting -> Option (Account, Store)
-hostingByHandle handle (hosting@(Hosting _ byHandle _)) = do
+hostingByHandle handle (hosting@(Hosting _ byHandle _ _)) = do
   did <- M.get (toLower handle) byHandle
   hostingByDid did hosting
 
@@ -140,19 +150,23 @@ hostingByIdentifier identifier hosting = match hostingByDid identifier hosting
    is not hosted is not admitted by this: the result is unchanged. -}
 export
 hostingWithStore : Account -> Store -> Hosting -> Hosting
-hostingWithStore account store (Hosting byDid byHandle secret) =
+hostingWithStore account store (Hosting byDid byHandle secret blobBytes) =
   let did = accountDid account
   match M.get did byDid
-    Some (hosted, _) =>
-      Hosting (M.set did (hosted, store) byDid) byHandle secret
-    None => Hosting byDid byHandle secret
+    Some (hosted, old) =>
+      Hosting
+        (M.set did (hosted, store) byDid)
+        byHandle
+        secret
+        (blobBytes - storeBlobBytes old + storeBlobBytes store)
+    None => Hosting byDid byHandle secret blobBytes
 
 -- | Every hosted account, ascending by DID.
 export
 hostingAccounts : Hosting -> List Account
-hostingAccounts (Hosting byDid _ _) = map fst (M.values byDid)
+hostingAccounts (Hosting byDid _ _ _) = map fst (M.values byDid)
 
 -- | How many accounts are hosted.
 export
 hostingSize : Hosting -> Int
-hostingSize (Hosting byDid _ _) = M.size byDid
+hostingSize (Hosting byDid _ _ _) = M.size byDid

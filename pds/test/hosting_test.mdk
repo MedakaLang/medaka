@@ -15,6 +15,7 @@ import lib.hosting.{
   hostingAccounts,
   HostingRefusal(..),
   hostingAdmit,
+  hostingBlobBytes,
   hostingByDid,
   hostingByHandle,
   hostingByIdentifier,
@@ -26,7 +27,18 @@ import lib.hosting.{
   hostingWithStore,
 }
 import json.{Json(..), jObject}
-import lib.store.{Store, storeEmpty, storePreferences, storeWithPreferences}
+import bytes.{encodeUtf8}
+import list.{get}
+import string.{repeat}
+import lib.blob.{blobCid}
+import lib.store.{
+  Store,
+  storeBlobBytes,
+  storeEmpty,
+  storePreferences,
+  storePutBlob,
+  storeWithPreferences,
+}
 import test.fixture_support.{fixtureAccountOf, testKey}
 
 alice : Account
@@ -192,3 +204,65 @@ test "admitting an account keeps the configured session secret" =
     (isSome
       (hostingServerSecret
         (admitted (hostingAdmit alice plainStore configured))))
+
+-- # The running blob total
+
+-- | A store holding two blobs, whose sizes follow `seed`: 0 gives the empty
+-- store's neighbour (an empty blob and a one-byte one) and larger seeds give
+-- larger stores, so a replacement can shrink an account as well as grow it.
+blobStore : Int -> Store
+blobStore seed =
+  let size = (seed % 40 + 40) % 40
+  let first = encodeUtf8 (repeat size "a")
+  let second = encodeUtf8 (repeat (size + 1) "b")
+  let put =
+    bytes store =>
+      resultOrPanic
+        "hosting_test: blob store"
+        (storePutBlob (blobCid bytes) "application/octet-stream" bytes store)
+  put second (put first storeEmpty)
+
+-- | Six accounts an operation sequence picks among.
+accountPool : List Account
+accountPool = [
+  fixtureAccountOf "did:plc:poolaccounta" "a.pool.example",
+  fixtureAccountOf "did:plc:poolaccountb" "b.pool.example",
+  fixtureAccountOf "did:plc:poolaccountc" "c.pool.example",
+  fixtureAccountOf "did:plc:poolaccountd" "d.pool.example",
+  fixtureAccountOf "did:plc:poolaccounte" "e.pool.example",
+  fixtureAccountOf "did:plc:poolaccountf" "f.pool.example",
+]
+
+-- | One operation: the account at pool index `pick` is admitted with a store
+-- sized by `seed` if it is not hosted yet, and has its store replaced by one
+-- sized by `seed` if it is.
+applyOp : Hosting -> (Int, Int) -> Hosting
+applyOp hosting (pick, seed) = match get ((pick % 6 + 6) % 6) accountPool
+  None => hosting
+  Some account => match hostingByDid (accountDid account) hosting
+    Some _ => hostingWithStore account (blobStore seed) hosting
+    None => resultOr hosting (hostingAdmit account (blobStore seed) hosting)
+
+-- | What `hostingBlobBytes` is meant to equal: the sum of `storeBlobBytes`
+-- over every hosted account's store, recomputed from the accounts.
+blobBytesBySum : Hosting -> Int
+blobBytesBySum hosting =
+  sum
+    (map
+      (account => match hostingByDid (accountDid account) hosting
+        Some (_, store) => storeBlobBytes store
+        None => 0)
+      (hostingAccounts hosting))
+
+prop "hostingBlobBytes is the sum of the accounts' storeBlobBytes after any admits and replacements" (ops : List (Int, Int)) =
+  let end = fold applyOp hostingEmpty ops
+  hostingBlobBytes end == blobBytesBySum end
+
+test "the running blob total moves by exactly the difference a replacement makes" =
+  let grown = hostingOne alice (blobStore 10)
+  let shrunk = hostingWithStore alice (blobStore 3) grown
+  expectAll [
+    expectEqual (storeBlobBytes (blobStore 10)) (hostingBlobBytes grown),
+    expectEqual (storeBlobBytes (blobStore 3)) (hostingBlobBytes shrunk),
+    expectEqual 0 (hostingBlobBytes hostingEmpty),
+  ]

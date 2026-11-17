@@ -376,7 +376,7 @@ runBlobReject dir = match verifiedBlobs dir
 runBlobOversize : String -> <IO, FileRead, FileWrite> Unit
 runBlobOversize dir =
   let oversize = fromU8Array (arrayMakeWith (maxBlobBytes + 1) (_ => 65))
-  match admitBlob 0 "application/octet-stream" oversize
+  match admitBlob 0 0 "application/octet-stream" oversize
     Ok _ =>
       let () = println "BLOB-OVERSIZE: FAIL an oversize blob was admitted"
       exit 1

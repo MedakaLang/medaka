@@ -54,6 +54,7 @@ import lib.hosting.{
   accountDid,
   hostingByDid,
   hostingByIdentifier,
+  hostingBlobBytes,
   hostingServerSecret,
   hostingWithStore,
 }
@@ -170,6 +171,23 @@ public export data AuthOutcome =
   | Authenticated String Bytes
   | ServiceAuthenticated String
 
+{- | What a handler is told about the server it runs in, beyond its account:
+   `sessionSecret` is the secret session tokens are minted with, and
+   `serverBlobBytes` the blob bytes held across every hosted account, which an
+   upload is graded against (`lib.resource_limits`' `maxServerBlobBytes`).
+   `handleRouted` builds it from the `Hosting` it was given; the shell fills
+   neither field. -}
+public export data ServerView = ServerView {
+  sessionSecret : Option SessionKey,
+  serverBlobBytes : Int,
+}
+
+serverViewOf : Hosting -> ServerView
+serverViewOf hosting = ServerView {
+  sessionSecret = hostingServerSecret hosting,
+  serverBlobBytes = hostingBlobBytes hosting,
+}
+
 {- | An endpoint-agnostic pure handler with an explicit successor Store,
    receiving the request context and the auth outcome the seam already
    resolved and enforced. The context is threaded through rather than read
@@ -177,10 +195,9 @@ public export data AuthOutcome =
    against, and the same request's nonce.
 
    The handler of a route that names an account (`AccountHandler`) receives
-   exactly that account and its `Store`, and the server's session-token secret
-   to mint with. `e` is exactly what it performs, so a read-only handler is
+   exactly that account and its `Store`, and a `ServerView` of the server. `e` is exactly what it performs, so a read-only handler is
    `AccountHandler <>` and one that signs commits says so in its type. -}
-export type AccountHandler (e : Effect) = RequestContext -> AuthOutcome -> Account -> Option SessionKey -> Store -> XrpcCall -> <e> (Store, Response)
+export type AccountHandler (e : Effect) = RequestContext -> AuthOutcome -> Account -> ServerView -> Store -> XrpcCall -> <e> (Store, Response)
 
 {- | What answers a server-wide route: the whole `Hosting`, read-only, and no
    successor to return, so a route that names no account cannot transition
@@ -683,7 +700,7 @@ handleRouted (Server host registry accountHandler serverHandler) context hosting
                   context
                   (outcomeFor account outcome)
                   account
-                  (hostingServerSecret hosting)
+                  (serverViewOf hosting)
                   store
                   call
               (hostingWithStore account next hosting, response, Some account)
