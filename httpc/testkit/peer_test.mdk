@@ -16,32 +16,30 @@ import net_async as A
 import list.{replicate, reverse}
 import string.{repeat}
 import test.{
-  Expectation,
   expectAll,
   expectAtLeast,
   expectAtMost,
   expectEqual,
   expectTrue,
   fail,
-  pass,
 }
 import testkit.peer.{
   Act(..),
+  againstPeer,
   budgetSlack,
   elapsedMillis,
+  need,
   onLoopback,
+  openDescriptors,
   peerHoldLimit,
   serveScripts,
+  skipped,
   testClient,
 }
 import testkit.script.{headerTexts, responseBytes}
 import time.{addDuration, millis, seconds, toMillis}
 
 -- # Helpers
-
--- A value the fixture needs, or a loud failure of the test setup itself.
-need : Debug e => Result e a -> a
-need r = resultOrPanic "peer_test: a fixture did not build" (mapErr debug r)
 
 -- How a client's reads ended: the peer closed, or a read failed (the silence
 -- budget ran out).
@@ -80,12 +78,7 @@ served : List (List Act) ->
   (Int -> Async <Clock, Net "127.0.0.1"> a) ->
   <Clock, Net "127.0.0.1"> (a, List (List H.Request), Int)
 served scripts client =
-  let (result, took) = elapsedMillis
-    (u => onLoopback (lis port => runAsync (defer
-      peer <- spawnTask (serveScripts lis scripts)
-      got <- client port
-      seen <- await peer
-      deferPure (got, seen))))
+  let (result, took) = elapsedMillis (u => againstPeer scripts client)
   let (got, seen) = need result
   (got, seen, took)
 
@@ -98,12 +91,6 @@ summary r = (
   headerTexts (H.requestHeaders r),
   B.decodeUtf8 (H.requestBody r),
 )
-
--- A row that cannot run on this platform says so and passes.
-skipped : String -> <Stdout> Expectation
-skipped why =
-  println "skipped: \{why}"
-  pass
 
 text : String -> Bytes
 text = encodeUtf8
@@ -236,10 +223,6 @@ test "a script nobody finishes and a script nobody dials each end at the hold li
     expectAtLeast (toMillis peerHoldLimit) took,
     expectAtMost (toMillis peerHoldLimit + toMillis budgetSlack) took,
   ]
-
--- The descriptors this process holds, or the reason they cannot be listed.
-openDescriptors : Unit -> <FileRead "/proc/self/fd"> Result String Int
-openDescriptors () = map length (listDir "/proc/self/fd")
 
 -- Scripts that end in each way, each with a client that behaves to match.
 rounds : List (List (List Act), Int -> Async <Clock, Net "127.0.0.1"> Unit)

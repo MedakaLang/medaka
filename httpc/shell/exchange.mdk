@@ -1,0 +1,159 @@
+{- | One exchange on one connection, under a call's budgets.
+
+   `exchange` dials the origin within the connect budget, writes the request
+   within what is left of the deadline, and reads the response with each
+   wait at most the silence budget. No wait runs past the deadline: each is
+   the smaller of its own bound and what is left of it. Reading stops at the
+   first complete response; the bytes after it are discarded and the close
+   is not awaited. The connection is closed on every path, and its write
+   side is never shut down before that.
+
+   A wait that fails is classified by the clock, never by the stdlib's text.
+   One that gave up after at least its own length spent the bound that set
+   that length: its own budget when the budget was not longer than what was
+   left of the deadline, and the deadline otherwise. One that failed sooner
+   is a dial or transport failure, carrying the stdlib's text. The clock is
+   read before the wait starts and compared with the arithmetic the stdlib's
+   timer uses (`async.deadlineAfter`, `async.expiredNow`), so a wait that
+   gave up at its timer always reads as spent, with no margin.
+
+   Memory: the engine holds at most the client's wire ceiling, and one read
+   adds at most `readSize` bytes past it. -}
+
+import async.{Async, liftIO}
+import bytes as B
+import bytes.{Bytes}
+import lib.client.{Client, connectBudget, deadline, silenceBudget, wireCeiling}
+import lib.engine.{Engine, Step(..), feed, peerClosed, start}
+import lib.error.{Budget(..), HttpError(..)}
+import lib.origin.{Origin, originHost, originPort}
+import lib.request.{Destination, Request, encode}
+import lib.response.{Response}
+import math.{ceilInt}
+import net.{Connection}
+import net_async as A
+import time.{Duration, millis, monotonic, toMillis}
+
+-- A call's budgets and the monotonic reading its deadline counts from.
+data Call = Call { client : Client, startedAt : Float }
+
+-- The most bytes one read asks for.
+readSize : Int
+readSize = 65536
+
+{- | One request and its response on a new connection to `origin`, under
+   `client`'s budgets. `started` is the call's start on the monotonic clock
+   (`time.monotonic`), so one deadline can span every hop of a call.
+
+   The request is encoded before the dial, so a request the serializer
+   refuses is `RequestRefused` and dials nothing. -}
+export
+exchange : Client ->
+  Float ->
+  Origin h ->
+  Destination ->
+  Request ->
+  Async <Clock, Net h | e> (Result HttpError Response)
+exchange client started origin dest req = match encode dest req
+  Err e => deferPure (Err e)
+  Ok bytes => defer
+    let call = Call { client = client, startedAt = started }
+    let dial = d => A.connectWithin d (originHost origin) (originPort origin)
+    dialed <- timed call (connectBound call) ConnectFailed dial
+    match dialed
+      Err e => deferPure (Err e)
+      Ok conn => closing conn (converse call conn bytes)
+
+-- `talk`'s result, once the connection is closed.
+closing : Connection h -> Async <Net h | e> a -> Async <Net h | e> a
+closing conn talk = defer
+  result <- talk
+  _ <- A.close conn
+  deferPure result
+
+-- The request written, then the response read.
+converse : Call ->
+  Connection h ->
+  Bytes ->
+  Async <Clock, Net h | e> (Result HttpError Response)
+converse call conn bytes = defer
+  let send = d => A.sendAllWithin d conn bytes
+  sent <- timed call toDeadline TransportFailed send
+  match sent
+    Err e => deferPure (Err e)
+    Ok () => readResponse call conn
+
+-- Reads until the engine has a response or a reason there is none.
+readResponse : Call ->
+  Connection h ->
+  Async <Clock, Net h | e> (Result HttpError Response)
+readResponse call conn = go (start (wireCeiling call.client))
+  where
+    receive d = A.recvWithin d conn readSize
+    go engine = defer
+      got <- timed call (silenceBound call) TransportFailed receive
+      match got
+        Err e => deferPure (Err e)
+        Ok chunk => next (stepOn chunk engine)
+    next (NeedMore engine) = go engine
+    next (Done response _) = deferPure (Ok response)
+    next (Failed e) = deferPure (Err e)
+
+-- The engine's step after a read: an empty read is the peer's close.
+stepOn : Bytes -> Engine -> Step
+stepOn chunk engine =
+  if B.isEmpty chunk then peerClosed engine else feed chunk engine
+
+-- # The clock
+
+-- The dial's bound: the connect budget.
+connectBound : Call -> Int -> (Duration, Budget)
+connectBound call = bounded ConnectBudget (connectBudget call.client)
+
+-- Each read's bound: the silence budget.
+silenceBound : Call -> Int -> (Duration, Budget)
+silenceBound call = bounded SilenceBudget (silenceBudget call.client)
+
+-- The length of a wait under a budget, given the milliseconds left of the
+-- deadline, and the budget a wait of that length spends when it runs out.
+bounded : Budget -> Duration -> Int -> (Duration, Budget)
+bounded budget own left =
+  if toMillis own <= left then (own, budget) else (millis left, Deadline)
+
+-- A wait bounded by the deadline alone, as the write is.
+toDeadline : Int -> (Duration, Budget)
+toDeadline left = (millis left, Deadline)
+
+-- The milliseconds left of the call's deadline, rounded up, so that a wait of
+-- that length never ends before the deadline.
+remaining : Call -> <Clock> Int
+remaining call =
+  let ends = call.startedAt + asSeconds (deadline call.client)
+  ceilInt ((ends - monotonic ()) * 1000.0)
+
+-- A duration in seconds, as the monotonic clock counts.
+asSeconds : Duration -> Float
+asSeconds d = intToFloat (toMillis d) / 1000.0
+
+{- | `wait` given the length `bound` sets from what is left of the deadline.
+   Its failure is a spent budget when at least that length passed on the
+   clock since just before it began, and `early` of its text otherwise. No
+   deadline left is a spent deadline, and nothing waits. -}
+timed : Call ->
+  (Int -> (Duration, Budget)) ->
+  (String -> HttpError) ->
+  (Duration -> Async <Clock | e> (Result String a)) ->
+  Async <Clock | e> (Result HttpError a)
+timed call bound early wait = defer
+  left <- liftIO (u => remaining call)
+  if left <= 0 then
+    deferPure (Err (BudgetSpent Deadline))
+  else defer
+    let (span, spends) = bound left
+    before <- liftIO (u => monotonic ())
+    got <- wait span
+    match got
+      Ok a => deferPure (Ok a)
+      Err text => defer
+        ranOut <- liftIO (u => before + asSeconds span <= monotonic ())
+        deferPure (Err (if ranOut then BudgetSpent spends else early text))
