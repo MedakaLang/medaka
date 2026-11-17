@@ -1787,14 +1787,13 @@ checkLetGroup cur env scope binds body =
 
 -- coalesceClauses merges only adjacent clauses, so a function whose clauses a
 -- sibling binding interrupts reaches here as two LetBinds of one name.  Flags
--- each later function LetBind of a name already seen in the group (value
--- bindings are letBindDupErrors' concern).
+-- each later LetBind of a name already seen in the group, function or value
+-- (clauses merged into one LetBind are letBindDupErrors' concern).
 splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
 splitFunctionGroupErrors cur binds = go omEmpty binds
   where
     go _ [] = []
     go seen ((LetBind n clauses _ _) :: rest)
-      | hasNullaryClause clauses = go seen rest
       | omHasKey n seen =
         DuplicateBinding n (orElseLoc (firstClauseLoc clauses) cur)
           :: go seen rest
@@ -4979,7 +4978,8 @@ stampImplMethod top (ImplMethod nm pats body) =
 -- (`tc_module.mdk`).
 -- The whole scope env — top-level AND every local nesting depth — is ONE threaded
 -- OrdMap, so a lookup is O(log n) regardless of decl count OR local-scope depth;
--- `top` (deduped) is the pair list its typecheck consumers expect.
+-- the second result is the deduped (name, id) pair list its typecheck consumers
+-- expect.
 -- A clause is stamped under its own params shadow-inserted over `top`, exactly as
 -- `stampDecl`'s `DFunDef` arm does; the id table is a pure function of the declaration
 -- heads, so stamping the groups in any order yields the same ids.

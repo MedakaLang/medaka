@@ -295,14 +295,67 @@ test "a where group whose function clauses are split by another binding is a dup
           "clauses of `go` must be contiguous; group its clauses and signature together",
         ]
         (splitGroupMessages
-          "h = go 0 5\n  where\n    go 0 y = y\n    k = 3\n    go x y = 99\n"),
+          """
+h = go 0 5
+  where
+    go 0 y = y
+    k = 3
+    go x y = 99
+"""),
+    ),
+    (
+      "split values",
+      expectEqual
+        [
+          "clauses of `x` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          """
+f = x + k
+  where
+    x = 1
+    k = 3
+    x = 2
+"""),
+    ),
+    (
+      "a function and a value of one name",
+      expectEqual
+        [
+          "clauses of `x` must be contiguous; group its clauses and signature together",
+        ]
+        (splitGroupMessages
+          """
+f = x 1 + k
+  where
+    x n = n
+    k = 3
+    x = 2
+"""),
+    ),
+    (
+      "adjacent values are reported once",
+      expectEqual
+        1
+        (length (splitGroupMessages """
+f = x
+  where
+    x = 1
+    x = 2
+""")),
     ),
     (
       "contiguous",
       expectEqual
         []
         (splitGroupMessages
-          "h = go 0 5\n  where\n    go 0 y = y\n    go x y = 99\n    k = 3\n"),
+          """
+h = go 0 5
+  where
+    go 0 y = y
+    go x y = 99
+    k = 3
+"""),
     ),
   ]
 
@@ -742,12 +795,11 @@ refsOf n decls = flatMap (d => filterMap (refNamed n) (declExprs d)) decls
 
 bareVarsOf : String -> List Decl -> Int
 bareVarsOf n decls =
-  length
-    (filterList
-      (e => match e
-        EVar m => m == n
-        _ => False)
-      (flatMap declExprs decls))
+  count
+    (e => match e
+      EVar m => m == n
+      _ => False)
+    (flatMap declExprs decls)
 
 bindersNamed : String -> List Decl -> List BinderId
 bindersNamed n decls =
@@ -765,44 +817,80 @@ test "a read holds the BinderId of the binder the source names, for every binder
   [
     ("lambda parameter", expectBoundOnce "x" 1 "f = x => x + 1\n"),
     ("function parameter", expectBoundOnce "x" 1 "f x = x + 1\n"),
-    ("let", expectBoundOnce "x" 1 "f =\n  let x = 1\n  x + 1\n"),
+    ("let", expectBoundOnce "x" 1 """
+f =
+  let x = 1
+  x + 1
+"""),
     (
       "let rec",
-      expectBoundOnce "x" 2 "f =\n  let rec x = n => x n\n  x 1\n",
+      expectBoundOnce "x" 2 """
+f =
+  let rec x = n => x n
+  x 1
+""",
     ),
     (
       "where group",
-      expectBoundOnce "go" 1 "f y = go y\n  where\n    go z = z + 1\n",
+      expectBoundOnce "go" 1 """
+f y = go y
+  where
+    go z = z + 1
+""",
     ),
     (
       "match arm",
-      expectBoundOnce "x" 1 "f o = match o\n  Some x => x\n  None => 0\n",
+      expectBoundOnce "x" 1 """
+f o = match o
+  Some x => x
+  None => 0
+""",
     ),
     (
       "guard bind",
-      expectBoundOnce "x" 1 "f o\n  | Some x <- o = x\n  | otherwise = 0\n",
+      expectBoundOnce "x" 1 """
+f o
+  | Some x <- o = x
+  | otherwise = 0
+""",
     ),
     (
       "or-pattern",
       expectBoundOnce
         "x"
         1
-        "data T = A Int | B Int\nf t = match t\n  A x | B x => x\n",
+        """
+data T = A Int | B Int
+f t = match t
+  A x | B x => x
+""",
     ),
     (
       "as-pattern",
-      expectBoundOnce "xs" 1 "f o = match o\n  xs@(_ :: _) => xs\n  [] => []\n",
+      expectBoundOnce "xs" 1 """
+f o = match o
+  xs@(_ :: _) => xs
+  [] => []
+""",
     ),
     (
       "record pun",
       expectBoundOnce
         "x"
         1
-        "data P = P { x : Int }\nf p = match p\n  P { x } => x\n",
+        """
+data P = P { x : Int }
+f p = match p
+  P { x } => x
+""",
     ),
     (
       "do-bind",
-      expectBoundOnce "x" 1 "f = do\n  x <- Some 1\n  pure x\n",
+      expectBoundOnce "x" 1 """
+f = do
+  x <- Some 1
+  pure x
+""",
     ),
     (
       "property parameter",
@@ -812,7 +900,11 @@ test "a read holds the BinderId of the binder the source names, for every binder
 
 test "an inner binder of the same name wins over the outer one" =
   let nested = stampedWith "m" "f x = (x => x) x\n"
-  let shadowed = stampedWith "m" "f x =\n  let x = 1\n  x\n"
+  let shadowed = stampedWith "m" """
+f x =
+  let x = 1
+  x
+"""
   expectAll [
     match bindersNamed "x" nested
       [outer, inner] =>

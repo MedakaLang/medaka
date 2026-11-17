@@ -187,6 +187,9 @@ propIdsOk decls =
 
 test "each property parameter is minted its own binder id" =
   match (parseLocatedResult
-    "prop \"p\" (a : Int) (b : Int) = a == b\nprop \"q\" (c : Int) (d : Int) = c == d\n")
+    """
+prop "p" (a : Int) (b : Int) = a == b
+prop "q" (c : Int) (d : Int) = c == d
+""")
     Ok decls => propIdsOk decls
     Err _ => fail "the two-property program did not parse"

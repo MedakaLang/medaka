@@ -1,0 +1,8 @@
+-- L3: two bindings of one name in one where group, split by another binding, are a duplicate
+f = x + k
+  where
+    x = 1
+    k = 3
+    x = 2
+
+main = f
