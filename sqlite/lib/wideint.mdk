@@ -88,8 +88,7 @@ toFloat x =
   intToFloat (small hi) * 4294967296.0 + intToFloat (small lo)
 
 -- 2^63, the first `Float` past every `I64`, built from `intMinBound`: a
--- `Float` literal this large does not survive `medaka fmt` (see `intIfExact` in
--- `lib.catalog`).
+-- `Float` literal this large does not survive `medaka fmt`.
 twoTo63 : Float
 twoTo63 = 0.0 - intToFloat intMinBound * 2.0
 
@@ -137,6 +136,32 @@ truncFloat r
     let hi = floatToInt (r / 4294967296.0)
     let lo = floatToInt (r - intToFloat hi * 4294967296.0)
     widen hi * 4294967296 + widen lo
+
+-- | The `I64` a REAL equals, when it is a whole number strictly inside the
+--   `I64` range; `None` for a fraction, a NaN and anything at or past either end
+--   (`-2^63` itself stays a REAL, as in sqlite3's conversion of a REAL to an
+--   INTEGER).
+--
+-- > exactFloat 1.0e16 |> map display
+-- Some "10000000000000000"
+-- > exactFloat 9.2e18 |> map display
+-- Some "9200000000000000000"
+-- > exactFloat (-9.2e18) |> map display
+-- Some "-9200000000000000000"
+-- > exactFloat 1.5
+-- None
+-- > exactFloat 9.3e18
+-- None
+-- > exactFloat (0.0 - twoTo63)
+-- None
+export
+exactFloat : Float -> Option I64
+exactFloat r =
+  if r > 0.0 - twoTo63 && r < twoTo63 then
+    let x = truncFloat r
+    if toFloat x == r then Some x else None
+  else
+    None
 
 -- A value already known to fit `Int` (a half above).
 small : I64 -> Int

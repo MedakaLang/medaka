@@ -36,6 +36,7 @@ import lib.catalog.{
   SchemaEntry(..),
   Table(..),
   affinityOfWords,
+  applyAffinity,
   catalogOf,
   columnIndex,
   columnName,
@@ -1501,6 +1502,83 @@ test "a column's default is none, a constant, or one the reader does not evaluat
       "CREATE TABLE t(a, b TEXT DEFAULT 1.50)",
       "CREATE TABLE t(a, b INT DEFAULT -'5')",
     ])
+
+-- A cell as sqlite3's typeof() and the shortest text show it.
+showCell : Cell -> String
+showCell (CInt n) = "integer \{n}"
+showCell (CInt64 x) = "integer \{display x}"
+showCell (CFloat f) = "real \{floatToString f}"
+showCell c = debug c
+
+showDefault : Result String (List ColumnDefault) -> List String
+showDefault (Ok [_, ConstDefault c]) = [showCell c]
+showDefault r = [debug r]
+
+-- Each pair is what `sqlite3` stores for the value in an `INT` column
+-- (`INSERT INTO t VALUES (1, <v>)`, then typeof()): a whole REAL strictly
+-- inside the 64-bit range is an INTEGER, anything at or past either end stays a
+-- REAL.
+test "an INT column stores a whole REAL strictly inside the 64-bit range as an INTEGER" =
+  expectEqual
+    [
+      "integer 10000000000000000",
+      "integer 100000000000000000",
+      "integer 1000000000000000000",
+      "integer 500000000000000000",
+      "integer 9200000000000000000",
+      "integer -10000000000000000",
+      "integer 9007199254740992",
+      "integer 9223372036854773760",
+      "integer -9223372036854773760",
+      "real 9.3e+18",
+      "real -9.3e+18",
+      "real 9.223372036854776e+18",
+      "real -9.223372036854776e+18",
+      "real 1e+19",
+    ]
+    (map
+      (f => showCell (applyAffinity AffInt (CFloat f)))
+      [
+        1e+16, 1e+17, 1e+18, 5e+17, 9.2e+18, -1e+16, 9.007199254740992e+15,
+        9.223372036854774e+18, -9.223372036854774e+18, 9.3e+18, -9.3e+18,
+        9.223372036854776e+18, -9.223372036854776e+18, 1e+19
+      ])
+
+test "an INT column converts a text that reads as a whole REAL the same way" =
+  expectEqual
+    [
+      "integer 10000000000000000",
+      "integer 9200000000000000000",
+      "integer -9200000000000000000",
+      "real 9.3e+18",
+      "real 9.223372036854776e+18",
+      "integer 1",
+    ]
+    (map
+      (t => showCell (applyAffinity AffInt (CText t)))
+      ["1e16", "9.2e18", "-9.2e18", "9.3e18", "9223372036854775807.0", "1e0"])
+
+-- `-0x8000000000000000` negates the smallest 64-bit integer: `sqlite3` reads it
+-- as the REAL 2^63.  A decimal `-9223372036854775808` is the integer, and every
+-- other negated literal is exact.
+test "a negated default that overflows 64 bits is a REAL" =
+  expectEqual
+    [
+      ["real 9.223372036854776e+18"],
+      ["integer -9223372036854775808"],
+      ["integer -9223372036854775807"],
+      ["integer 1"],
+      ["integer -9223372036854775808"],
+      ["real 9.223372036854776e+18"],
+      ["integer 10000000000000000"],
+    ]
+    (map
+      (d => showDefault (defaultsOf "CREATE TABLE t(a, b INT DEFAULT \{d})"))
+      [
+        "-0x8000000000000000", "-9223372036854775808", "-0x7fffffffffffffff",
+        "-0xffffffffffffffff", "0x8000000000000000", "9223372036854775808",
+        "1e16"
+      ])
 
 -- ── Collation and the types a comparison reads ──────────────────────────────
 

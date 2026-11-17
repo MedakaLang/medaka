@@ -73,7 +73,7 @@ suites = [
   ("index_seek_test", 15),
   ("plan_test", 27),
   ("blob_compare_test", 3),
-  ("catalog_test", 166),
+  ("catalog_test", 175),
   ("db_value_test", 6),
   ("engine_test", 16),
 ]
@@ -139,7 +139,7 @@ libSuites = [
   ("sqlstmt", 42),
   ("sqltoken", 16),
   ("varint", 11),
-  ("wideint", 14),
+  ("wideint", 24),
   ("writer", 4),
 ]
 
@@ -230,7 +230,7 @@ test "sqlite/lib/sqltoken.mdk executed >= 16 assertions" =
 test "sqlite/lib/varint.mdk executed >= 11 assertions" =
   libFloorExpectation "varint"
 
-test "sqlite/lib/wideint.mdk executed >= 14 assertions" =
+test "sqlite/lib/wideint.mdk executed >= 24 assertions" =
   libFloorExpectation "wideint"
 
 test "sqlite/lib/writer.mdk executed >= 4 assertions" =
@@ -364,7 +364,7 @@ test "sqlite/test/plan_test.mdk executed >= 27 assertions" =
 test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
   floorExpectation "blob_compare_test"
 
-test "sqlite/test/catalog_test.mdk executed >= 164 assertions" =
+test "sqlite/test/catalog_test.mdk executed >= 175 assertions" =
   floorExpectation "catalog_test"
 
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =

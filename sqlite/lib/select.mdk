@@ -33,8 +33,17 @@ import lib.catalog as C
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
 import lib.rowtype.{RowType, rtDecode}
-import list.{reverse, take, drop, sortBy, nub}
-import string.{join, fromChars, fromUtf8, replaceAll, toInt, toFloat}
+import list.{reverse, take, drop, sortBy, nub, get}
+import string.{
+  join,
+  fromChars,
+  fromUtf8,
+  replaceAll,
+  toInt,
+  toFloat,
+  toUpper,
+  toLower,
+}
 
 -- ---------------------------------------------------------------------------
 -- Untyped core
@@ -1022,7 +1031,7 @@ renderExpr (ECoalesce es) = do
   Ok ("coalesce(\{join ", " partsSql})", partsBinds)
 renderExpr (EFn name args) = do
   (partsSql, partsBinds) <- renderColumnParts args
-  Ok ("\{asciiFold asciiLowerChar name}(\{join ", " partsSql})", partsBinds)
+  Ok ("\{toLower name}(\{join ", " partsSql})", partsBinds)
 
 renderCaseWhens : List (SqlExpr, SqlExpr) ->
   Result String (String, List Literal)
@@ -1535,9 +1544,7 @@ evalConcat a b = match (cellToTextOp a, cellToTextOp b)
 
 likeTri : Cell -> Cell -> Tri
 likeTri x pat = match (cellToTextOp x, cellToTextOp pat)
-  (Some s, Some p) =>
-    boolTri
-      (likeMatch (asciiFold asciiUpperChar s) (asciiFold asciiUpperChar p))
+  (Some s, Some p) => boolTri (likeMatch (toUpper s) (toUpper p))
   _ => TUnknown
 
 -- A classic backtracking LIKE matcher: `%` matches any run (incl. empty),
@@ -1574,47 +1581,6 @@ likeMatchStar tc tn ti0 pc pn pi = go ti0
         False
 
 -- ---------------------------------------------------------------------------
--- ASCII-only case fold.  SQLite's built-in `LIKE`/`UPPER`/`LOWER` fold ONLY
--- `a`-`z`/`A`-`Z` — unlike `string.toUpper`/`toLower` (full Unicode, so
--- `upper('café')` stays `'café'` in real sqlite but `string.toUpper "café"`
--- would produce `"CAFÉ"`).  Verified against `sqlite3`; see findings — this is
--- exactly the kind of stdlib/domain-semantics mismatch worth flagging rather
--- than silently reusing the Unicode-correct function and getting a wrong
--- answer on non-ASCII input.
--- ---------------------------------------------------------------------------
-
--- Exported (not just used locally) so `lib.sqlparse` can lowercase an `EFn`
--- name for rendering with the SAME ASCII-only fold, rather than hand-rolling
--- a second copy (a first draft did exactly that; `medaka lint`'s cross-file
--- `rule-duplicate-body` caught the two `charFromCodeOr`-shaped helpers).
-export
-asciiUpperChar : Char -> Char
-asciiUpperChar c =
-  let n = charCode c
-  if n >= 97 && n <= 122 then charFromCodeOr c (n - 32) else c
-
-export
-asciiLowerChar : Char -> Char
-asciiLowerChar c =
-  let n = charCode c
-  if n >= 65 && n <= 90 then charFromCodeOr c (n + 32) else c
-
-charFromCodeOr : Char -> Int -> Char
-charFromCodeOr fallback n = optionOr fallback (charFromCode n)
-
-export
-asciiFold : (Char -> Char) -> String -> String
-asciiFold f s =
-  let chars = stringToChars s
-  fromChars (asciiFoldGo f chars 0 (arrayLength chars))
-
-asciiFoldGo : (Char -> Char) -> Array Char -> Int -> Int -> List Char
--- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
--- lint-disable-next-line rule-threaded-invariant
-asciiFoldGo f chars i n =
-  if i >= n then [] else f chars[i] :: asciiFoldGo f chars (i + 1) n
-
--- ---------------------------------------------------------------------------
 -- Scalar string functions.  Every one of these auto-coerces a non-NULL,
 -- non-text operand to text first (`length(12345)` is `5`, `upper(123)` is
 -- `"123"` — verified against `sqlite3`), via the SAME `cellToTextOp` `||`/
@@ -1647,12 +1613,12 @@ fnLength c = match cellToTextOp c
 fnUpperSql : Cell -> Cell
 fnUpperSql c = match cellToTextOp c
   None => CNull
-  Some s => CText (asciiFold asciiUpperChar s)
+  Some s => CText (toUpper s)
 
 fnLowerSql : Cell -> Cell
 fnLowerSql c = match cellToTextOp c
   None => CNull
-  Some s => CText (asciiFold asciiLowerChar s)
+  Some s => CText (toLower s)
 
 -- SQLite's 1-argument `trim`/`ltrim`/`rtrim` strip ONLY the ASCII space
 -- character (0x20) — NOT general whitespace (tab/newline survive), verified
@@ -2201,16 +2167,18 @@ applySetOp OpExcept l r =
   distinctKeys [] (filter (row => not (containsKey [] row r)) l)
 
 -- Apply the compound-level ORDER BY to the combined rows.  Keys resolve against
--- the FIRST arm's output column names; a bare integer literal `n` is the n-th
--- output column (SQLite's ordinal ORDER BY).  Empty ⇒ rows unchanged.
+-- the FIRST arm's output column names and positions (`resolveTerms`).  Empty ⇒
+-- rows unchanged.
 applyCompoundOrder : List String ->
   List (SqlExpr, Bool) ->
   List (List Cell) ->
   Result String (List (List Cell))
 applyCompoundOrder _ [] rows = Ok rows
 applyCompoundOrder names ob rows = do
-  let ob2 = map (resolveOrderTerm names) ob
-  sortKeys <- compileSortKeys (outLookup names) ob2
+  let lookup = outLookup names
+  let results = map (n => (ECol n, Some n)) names
+  keys <- resolveTerms RefOrderBy lookup results (map fst ob)
+  sortKeys <- compileSortKeys lookup (zipKeys keys (map snd ob))
   Ok (map fst (sortPairs sortKeys (map (r => (r, r)) rows)))
 
 outLookup : List String -> Resolver
@@ -2220,21 +2188,111 @@ outLookup names =
       (i => C.ColumnRef { slot = i, columnType = None })
       (indexOfString name names)
 
--- Rewrite an ordinal ORDER BY term (`ORDER BY 2`) to a reference to that output
--- column; leave every other term untouched.
-resolveOrderTerm : List String -> (SqlExpr, Bool) -> (SqlExpr, Bool)
-resolveOrderTerm names (ELit (LInt n), asc) = match nthName names (n - 1)
-  Some nm => (ECol nm, asc)
-  None => (ELit (LInt n), asc)
-resolveOrderTerm _ pair = pair
+-- ---------------------------------------------------------------------------
+-- Result-column references
+--
+-- An `ORDER BY` or `GROUP BY` term may name a result column instead of an
+-- expression: by position (a bare integer literal `K`, the `K`th result column,
+-- counting from 1) or by output alias.  `resolveTerms` is the one place that
+-- rewrites such a term to the result column's expression; every path (the
+-- single `SELECT`, grouped or not, and the compound) goes through it, so a
+-- referenced column sorts and groups under that expression's own collation.
+-- ---------------------------------------------------------------------------
 
-nthName : List String -> Int -> Option String
-nthName xs i = if i < 0 then None else nthNameGo xs i
+-- Which clause a term belongs to: they differ in what an alias shadows.
+data RefClause = RefOrderBy | RefGroupBy
 
-nthNameGo : List String -> Int -> Option String
-nthNameGo [] _ = None
-nthNameGo (x :: _) 0 = Some x
-nthNameGo (_ :: xs) k = nthNameGo xs (k - 1)
+-- | Resolve a `Select`'s `ORDER BY` and `GROUP BY` terms to expressions.
+resolveResultRefs : Db -> Select -> Result String Select
+resolveResultRefs db sel = match (sel.groupBy, sel.orderBy)
+  ([], []) => Ok sel
+  _ => do
+    triples <- sourceTriples db sel
+    let lookup = mkJoinLookup triples
+    let results = resultColumns sel triples
+    gb <- resolveTerms RefGroupBy lookup results sel.groupBy
+    keys <- resolveTerms RefOrderBy lookup results (map fst sel.orderBy)
+    let ob = zipKeys keys (map snd sel.orderBy)
+    Ok ({ sel | groupBy = gb, orderBy = ob })
+
+-- The result columns of a `Select`, each with its alias: the projection list, or
+-- for `SELECT *` every source column in order (named through its table when a
+-- join or an alias could make the bare name ambiguous).
+resultColumns : Select ->
+  List (String, C.Table, Int) ->
+  List (SqlExpr, Option String)
+resultColumns sel triples = match sel.columns
+  [] =>
+    map (e => (e, None)) (flatMap (starExprs (isSingleTableSelect sel)) triples)
+  cols => zipAliases cols sel.columnAliases
+
+starExprs : Bool -> (String, C.Table, Int) -> List SqlExpr
+starExprs bare (eff, table, _) =
+  map
+    (c => ECol (if bare then columnLabel c else "\{eff}.\{columnLabel c}"))
+    table.columns
+
+columnLabel : C.Column -> String
+columnLabel c = c.name
+
+resolveTerms : RefClause ->
+  Resolver ->
+  List (SqlExpr, Option String) ->
+  List SqlExpr ->
+  Result String (List SqlExpr)
+resolveTerms clause lookup results terms = go terms
+  where
+    go [] = Ok []
+    go (t :: rest) = do
+      e <- resolveTerm clause lookup results t
+      es <- go rest
+      Ok (e :: es)
+
+-- A bare integer literal that `sqlite3` reads as a position is any whole number
+-- that fits 32 bits; outside the result columns it is refused.  A literal
+-- beyond that is an ordinary constant, as is every other term that is not a
+-- bare name.
+resolveTerm : RefClause ->
+  Resolver ->
+  List (SqlExpr, Option String) ->
+  SqlExpr ->
+  Result String SqlExpr
+resolveTerm clause _ results (ELit (LInt k)) =
+  match get (k - 1) (map fst results)
+    Some e => Ok e
+    None => outOfRange clause results k
+resolveTerm clause lookup results (ECol name) =
+  match find (aliasIs name) results
+    Some (e, _) => Ok (aliasTarget clause lookup name e)
+    None => Ok (ECol name)
+resolveTerm _ _ _ term = Ok term
+
+outOfRange : RefClause ->
+  List (SqlExpr, Option String) ->
+  Int ->
+  Result String SqlExpr
+outOfRange clause results k =
+  if k > 2147483647 || k < -2147483647 then
+    Ok (ELit (LInt k))
+  else
+    Err
+      "\{clauseName clause} BY term out of range - should be between 1 and \{length results}"
+
+clauseName : RefClause -> String
+clauseName RefOrderBy = "ORDER"
+clauseName RefGroupBy = "GROUP"
+
+-- `ORDER BY` prefers an output alias to a source column of the same name;
+-- `GROUP BY` prefers the source column.
+aliasTarget : RefClause -> Resolver -> String -> SqlExpr -> SqlExpr
+aliasTarget RefOrderBy _ _ e = e
+aliasTarget RefGroupBy lookup name e = match lookup name
+  Some _ => ECol name
+  None => e
+
+aliasIs : String -> (SqlExpr, Option String) -> Bool
+aliasIs name (_, Some a) = toLower a == toLower name
+aliasIs _ (_, None) = False
 
 -- | The number of result columns a `Select` produces — for the cross-arm
 --   agreement check.  Explicit projection ⇒ its length; `SELECT *` ⇒ the source
@@ -2674,7 +2732,12 @@ planRows db x0 tbl = go x0
 --   `compileWhere`); only the row source differs.
 export
 runPipelineWithPlan : Db -> Plan -> Select -> Result String (List (List Cell))
-runPipelineWithPlan db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
+runPipelineWithPlan db plan sel0 = do
+  sel <- resolveResultRefs db sel0
+  runPlanned db plan sel
+
+runPlanned : Db -> Plan -> Select -> Result String (List (List Cell))
+runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
     table <- findTable db tbl
     let lookup = mkLookup table
@@ -2687,7 +2750,12 @@ runPipelineWithPlan db plan (Select { from = tbl, where_ = w, groupBy = gb, havi
       runFlat lookup ob cols kept
 
 runPipelineJoined : Db -> Select -> Result String (List (List Cell))
-runPipelineJoined db (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
+runPipelineJoined db sel0 = do
+  sel <- resolveResultRefs db sel0
+  runJoined db sel
+
+runJoined : Db -> Select -> Result String (List (List Cell))
+runJoined db (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
     (lookup, rawRows) <- sourceRows db tbl fa js
     pred <- compileWhere lookup w

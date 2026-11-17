@@ -98,10 +98,6 @@ seedTable =
           (replaceAll " COLLATE RTRIM" "" (cmpSeed False)),
       ),
       ("r2", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
-      (
-        "r2def",
-        "CREATE TABLE t(id INTEGER PRIMARY KEY, b TEXT); INSERT INTO t VALUES(7,'x'); ALTER TABLE t ADD COLUMN c INT DEFAULT -0x8000000000000000;",
-      ),
       ("ridgap", ridSeed "CREATE TABLE t(a TEXT, b INT)" ridTextRows),
       ("ridcol", ridSeed "CREATE TABLE t(a TEXT, rowid TEXT)" ridColRows),
       ("ridoid", ridSeed "CREATE TABLE t(a TEXT, OID TEXT)" ridColRows),
@@ -109,6 +105,7 @@ seedTable =
       ("kwcols", kwColsSeed),
       ("kwtabs", kwTabsSeed),
     ]
+    ++ map ((n, d) => (n, r2DefaultSeed d)) r2Defaults
     ++ map (n => (shapeSeedName n, shapeSeed n)) ridShapeNumbers
 
 f3Seed : String
@@ -485,6 +482,23 @@ affStatements = [
   "SELECT min(a), max(a) FROM u",
 ]
 
+-- The seeds of residual 2's second half: a table with a row written before
+-- `ALTER TABLE ... ADD COLUMN c INT DEFAULT <d>`, so a read shows the default.
+-- The seed name and the default it spells.
+r2Defaults : List (String, String)
+r2Defaults = [
+  ("r2def", "-0x8000000000000000"),
+  ("r2defdec", "-9223372036854775808"),
+  ("r2defhex", "0x8000000000000000"),
+  ("r2defbig", "9223372036854775808"),
+  ("r2deffull", "-0xffffffffffffffff"),
+  ("r2defreal", "1e16"),
+]
+
+r2DefaultSeed : String -> String
+r2DefaultSeed d =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, b TEXT); INSERT INTO t VALUES(7,'x'); ALTER TABLE t ADD COLUMN c INT DEFAULT \{d};"
+
 -- Sprint-1 residual 2: REAL to INTEGER within int64, and a negated hexadecimal
 -- default at the int64 edge.
 cmpResidual2 : List Case
@@ -493,9 +507,12 @@ cmpResidual2 =
       (v => mkCase Cmp "r2" "INSERT INTO t VALUES (1, \{v})")
       [
         "1e16", "1e17", "1e18", "5e17", "9.2e18", "'1e16'", "-1e16",
-        "9007199254740993.0"
+        "9007199254740993.0", "1e15", "9.3e18", "-9.3e18",
+        "9223372036854775807.0", "-9223372036854775808.0",
+        "9.223372036854774e18", "-9.223372036854774e18", "'9.2e18'", "'9.3e18'",
+        "'-9.2e18'", "'9223372036854775807.0'", "1e19"
       ]
-    ++ [mkCase Cmp "r2def" "SELECT * FROM t"]
+    ++ map ((n, _) => mkCase Cmp n "SELECT * FROM t") r2Defaults
 
 -- # Rid
 
@@ -713,31 +730,58 @@ refTerms = ["0", "1", "2", "3", "4", "-1", "-2"]
 refCases : List Case
 refCases =
   map
-    (mkCase ResultRef "f3")
-    (flatMap
-        (k => [
-          "SELECT name FROM t ORDER BY \{k}",
-          "SELECT name, id FROM t ORDER BY \{k}",
-          "SELECT id, name FROM t ORDER BY \{k} DESC",
-          "SELECT name, n FROM t ORDER BY \{k}, 1",
-          "SELECT n, count(*) FROM t GROUP BY \{k}",
-          "SELECT name FROM t GROUP BY \{k}",
-          "SELECT id, name FROM t GROUP BY \{k} ORDER BY 1",
-          "SELECT name AS z FROM t ORDER BY \{k}",
+      (mkCase ResultRef "f3")
+      (flatMap
+          (k => [
+            "SELECT name FROM t ORDER BY \{k}",
+            "SELECT name, id FROM t ORDER BY \{k}",
+            "SELECT id, name FROM t ORDER BY \{k} DESC",
+            "SELECT name, n FROM t ORDER BY \{k}, 1",
+            "SELECT n, count(*) FROM t GROUP BY \{k}",
+            "SELECT name FROM t GROUP BY \{k}",
+            "SELECT id, name FROM t GROUP BY \{k} ORDER BY 1",
+            "SELECT name AS z FROM t ORDER BY \{k}",
+          ])
+          refTerms
+        ++ [
+          "SELECT name AS z FROM t ORDER BY z",
+          "SELECT name AS z, id FROM t ORDER BY z DESC",
+          "SELECT name AS z, id AS w FROM t ORDER BY w, z",
+          "SELECT name AS z FROM t GROUP BY z",
+          "SELECT n AS z, count(*) FROM t GROUP BY z",
+          "SELECT n AS z, count(*) AS c FROM t GROUP BY z ORDER BY c, z",
+          "SELECT id AS name FROM t ORDER BY name",
+          "SELECT id AS id FROM t ORDER BY id",
+          "SELECT name, id FROM t ORDER BY 2 DESC",
+          "SELECT name, id FROM t ORDER BY 1 DESC, 2",
+          "SELECT name, id FROM t ORDER BY name, 2",
+          "SELECT name FROM t ORDER BY 1 + 0",
+          "SELECT name FROM t ORDER BY zzz",
+          "SELECT count(*) AS name FROM t GROUP BY name",
+          "SELECT count(*) AS n FROM t GROUP BY n",
+          "SELECT count(*) AS z FROM t GROUP BY z",
+          "SELECT DISTINCT x FROM t ORDER BY 1",
+          "SELECT id, name FROM t ORDER BY 2 DESC LIMIT 2",
         ])
-        refTerms
-      ++ [
-        "SELECT name AS z FROM t ORDER BY z",
-        "SELECT name AS z, id FROM t ORDER BY z DESC",
-        "SELECT name AS z, id AS w FROM t ORDER BY w, z",
-        "SELECT name AS z FROM t GROUP BY z",
-        "SELECT n AS z, count(*) FROM t GROUP BY z",
-        "SELECT n AS z, count(*) AS c FROM t GROUP BY z ORDER BY c, z",
-        "SELECT id AS name FROM t ORDER BY name",
-        "SELECT id AS id FROM t ORDER BY id",
-        "SELECT name, id FROM t ORDER BY 2 DESC",
-        "SELECT name, id FROM t ORDER BY 1 DESC, 2",
-        "SELECT name, id FROM t ORDER BY name, 2",
-        "SELECT name FROM t ORDER BY 1 + 0",
-        "SELECT name FROM t ORDER BY zzz",
-      ])
+    ++ map (mkCase ResultRef "f3idx") [
+      "SELECT * FROM t ORDER BY 3 DESC",
+      "SELECT * FROM t ORDER BY 2",
+      "SELECT * FROM t ORDER BY 4",
+    ]
+    ++ map (mkCase ResultRef "coll") [
+      "SELECT name FROM t ORDER BY 1",
+      "SELECT name FROM t ORDER BY 1 DESC",
+      "SELECT name AS z FROM t ORDER BY z",
+      "SELECT name AS z FROM t ORDER BY z DESC",
+      "SELECT r FROM t ORDER BY 1",
+      "SELECT name, count(*) FROM t GROUP BY 1",
+      "SELECT name AS z, count(*) FROM t GROUP BY z",
+      "SELECT name || '' AS z FROM t ORDER BY z",
+      "SELECT * FROM t ORDER BY 2",
+      "SELECT * FROM t ORDER BY 3 DESC",
+    ]
+    ++ map (mkCase ResultRef "f3join") [
+      "SELECT * FROM a JOIN b ON a.k = b.k ORDER BY 3",
+      "SELECT * FROM a JOIN b ON a.k = b.k ORDER BY 5",
+      "SELECT a.v, b.w FROM a JOIN b ON a.k = b.k ORDER BY 2 DESC",
+    ]

@@ -341,22 +341,12 @@ realify (CInt64 x) = CFloat (W.toFloat x)
 realify (CText s) = realFromText s
 realify c = c
 
--- A float with no fractional part becomes an INTEGER (SQLite's rule), but only
--- inside the range where `floatToInt` round-trips — outside it the conversion
--- would silently corrupt the value, so the float is kept.
---
--- The bound is built from an INT literal (`intToFloat 9000000000000000`) rather
--- than written as a Float literal: `9.0e15` does not lex, and `fmt --write`
--- rewrites `9000000000000000.0` to `9e+15`, which does not lex either.
+-- A float with no fractional part becomes an INTEGER (SQLite's rule), when it
+-- lies strictly inside the 64-bit range; at or past either end it stays a REAL.
 intIfExact : Float -> Cell
-intIfExact f = intIfExactWithin f (intToFloat 9000000000000000)
-
-intIfExactWithin : Float -> Float -> Cell
-intIfExactWithin f lim =
-  if f > 0.0 - lim && f < lim && intToFloat (floatToInt f) == f then
-    CInt (floatToInt f)
-  else
-    CFloat f
+intIfExact f = match W.exactFloat f
+  Some x => intCell x
+  None => CFloat f
 
 numFromText : String -> Cell
 numFromText s = numericOr s (t => intFromText t s)
@@ -1284,7 +1274,14 @@ hexDefault negative ds =
         (acc c => acc * W.widen 16 + W.widen (hexValue c))
         (W.widen 0)
         significant
-    DsCell (intCell (if negative then W.widen 0 - v else v))
+    if negative then negatedHex v else DsCell (intCell v)
+
+-- `-0x8000000000000000` negates the smallest 64-bit integer, which overflows, so
+-- `sqlite3` reads it as the REAL 2^63; every other value negates exactly.
+negatedHex : I64 -> DefaultSrc
+negatedHex v = match W.checkedSub (W.widen 0) v
+  Some x => DsCell (intCell x)
+  None => DsCell (CFloat (0.0 - W.toFloat v))
 
 integerDefault : String -> DefaultSrc
 integerDefault text = match intFromText text text
