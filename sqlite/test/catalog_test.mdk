@@ -1673,6 +1673,9 @@ test "comparisonAffinity follows the rules of SQLite's datatype3 section 4.2" =
       comparisonAffinity None None,
     ]
 
+-- The property of `plan_test.mdk` cannot express a collation (`TableSchema` has
+-- none), so this row is what pins `indexServing` to BINARY columns: serving every
+-- column (`columnIsBinary ... || True`) turns the first answer into `Some`.
 test "an index on a NOCASE column serves no seek, one on a BINARY column does" =
   expectEqual
     [None, Some ["name"]]
