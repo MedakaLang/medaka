@@ -28,7 +28,8 @@
    The server hosts the accounts `data/accounts/` lists, one directory per
    account named by its DID (`shell.layout`), and no flag names them.
    `--init --did D --handle H` creates the first one in a fresh data
-   directory; without `--init` both flags are refused, because an account a
+   directory, and `account add` adds each later one with the server stopped;
+   without `--init` both flags are refused by `serve`, because an account a
    flag named would be one the directory does not hold. A data directory
    without `data/layout` saying 2 that holds anything but the lock is layout
    1 or an upgrade that did not finish, and is refused naming the upgrade,
@@ -72,13 +73,14 @@
    interactive prompt either — no termios, tty, or echo-suppression primitive
    exists in the runtime or the stdlib, and a prompt that echoed the password
    to the terminal would be worse than the file, not better. The password is
-   read once, by the `--init` run that creates the account (or a run whose
-   account directory holds no credential), turned into a PBKDF2 credential
-   record (`lib.credential`), and never stored: the account's `credential`
-   holds a salt, an iteration count, and a derived key. Once that record
-   exists the password file must be deleted: a run that finds both refuses to
-   start rather than leave a plaintext copy of the password beside the
-   credential derived from it.
+   read once, by the `--init` run that creates the account, or by the
+   `account add` run that does (or a run whose account directory holds no
+   credential), turned into a PBKDF2 credential record (`lib.credential`),
+   and never stored: the account's `credential` holds a salt, an iteration
+   count, and a derived key. Once that record exists the password file must
+   be deleted: `account add` removes it itself, as its last step, and a start
+   that finds both refuses rather than leave a plaintext copy of the password
+   beside the credential derived from it.
 
    Every file this program creates holding a secret — the generated session
    secret and the credential record — is written at mode 0600, and a secret
