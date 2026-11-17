@@ -1,0 +1,219 @@
+{- | The vendored answer key as typed values.
+
+   `urltestdata.json` is the WHATWG URL test corpus: an array whose string
+   entries are comments and whose objects are cases. A case has an `input`, a
+   `base` (a string, or `null`), and either `failure: true` or the values the
+   WHATWG parser produces. A key this module does not read, such as
+   "relativeTo" or "origin", is ignored; a case without `input` or without
+   `base` is an `Err`, since a case that cannot be read must not be dropped.
+
+   `rfc3986.txt` is the text of RFC 3986. Its section 5.4 states one base URI
+   and then lists reference resolution examples, each a line of six spaces,
+   a quoted reference, `=` and a quoted target. They are read from the text,
+   so no example is written down in this module. -}
+
+import json.{Json(..), asArray, asBool, asString, get, parse}
+import list.{dropWhile, indexed, takeWhile}
+import string.{drop, indexOf, lines, startsWith, take, trim, trimLeft}
+import test_process.{underRoot}
+
+-- | The values the WHATWG parser produces for a case that parses.
+public export data Expected = Expected {
+  href : String,
+  protocol : String,
+  username : String,
+  password : String,
+  hostname : String,
+  port : String,
+  pathname : String,
+  search : String,
+  hash : String,
+  searchParams : Option String,
+} deriving (Eq, Debug)
+
+-- | One case of the corpus.
+public export data Case = Case {
+  index : Int,
+  input : String,
+  base : Option String,
+  expected : Option Expected,
+} deriving (Eq, Debug)
+
+-- # The WHATWG corpus
+
+requiredString : Int -> String -> Json -> Result String String
+requiredString i key j = match get key j
+  None => Err "case \{intToString i}: missing `\{key}`"
+  Some v =>
+    toResult "case \{intToString i}: `\{key}` is not a string" (asString v)
+
+-- | `None` for a JSON `null`; a missing `base` is an `Err`.
+baseOf : Int -> Json -> Result String (Option String)
+baseOf i j = match get "base" j
+  None => Err "case \{intToString i}: missing `base`"
+  Some JNull => Ok None
+  Some (JString s) => Ok (Some s)
+  Some _ => Err "case \{intToString i}: `base` is neither a string nor null"
+
+searchParamsOf : Json -> Option String
+searchParamsOf j = match get "searchParams" j
+  Some (JString s) => Some s
+  _ => None
+
+expectedOf : Int -> Json -> Result String Expected
+expectedOf i j = do
+  let field = key => requiredString i key j
+  href <- field "href"
+  protocol <- field "protocol"
+  username <- field "username"
+  password <- field "password"
+  hostname <- field "hostname"
+  port <- field "port"
+  pathname <- field "pathname"
+  search <- field "search"
+  hash <- field "hash"
+  Ok Expected {
+    href = href,
+    protocol = protocol,
+    username = username,
+    password = password,
+    hostname = hostname,
+    port = port,
+    pathname = pathname,
+    search = search,
+    hash = hash,
+    searchParams = searchParamsOf j,
+  }
+
+-- | Whether the case says the WHATWG parser fails.
+failsOf : Json -> Bool
+failsOf j = match get "failure" j
+  Some v => asBool v == Some True
+  None => False
+
+caseOf : (Int, Json) -> Result String Case
+caseOf (i, j) = do
+  input <- requiredString i "input" j
+  base <- baseOf i j
+  expected <- if failsOf j then Ok None else map Some (expectedOf i j)
+  Ok Case { index = i, input = input, base = base, expected = expected }
+
+isComment : Json -> Bool
+isComment (JString _) = True
+isComment _ = False
+
+{- | The cases of the corpus text, comments dropped, numbered from 0.
+
+   > map length (parseCases "[\"a comment\", {\"input\": \"x\", \"base\": null, \"failure\": true}]")
+   Ok 1
+   > map length (parseCases "[{\"input\": \"x\"}]")
+   Err "case 0: missing `base`" -}
+export
+parseCases : String -> Result String (List Case)
+parseCases text = do
+  doc <- mapErr (e => "urltestdata.json: \{e}") (parse text)
+  entries <- toResult "urltestdata.json: not a JSON array" (asArray doc)
+  traverse caseOf (indexed (filter (e => not (isComment e)) (toList entries)))
+
+casesPath : Unit -> <Env "MEDAKA_ROOT"> String
+casesPath () = underRoot "url/test/vectors/wpt/urltestdata.json"
+
+-- | The cases of the vendored `urltestdata.json`.
+export
+loadCases : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Case)
+loadCases () = do
+  let path = casesPath ()
+  text <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  parseCases text
+
+-- # The RFC 3986 examples
+
+-- | The line that introduces the base of section 5.4, whose next non-empty
+-- line is the base.
+baseIntro : String
+baseIntro = "   Within a representation with a well defined base URI of"
+
+baseOfText : List String -> Result String String
+baseOfText ls = match dropWhile (/= baseIntro) ls
+  [] => Err "rfc3986.txt: the section 5.4 base is not introduced"
+  _ :: rest => match dropWhile (l => trim l == "") rest
+    [] => Err "rfc3986.txt: the section 5.4 base is missing"
+    l :: _ => Ok (trim l)
+
+-- | The lines after the heading `from` and before the heading `to`.
+between : String -> String -> List String -> Result String (List String)
+between from to ls = match dropWhile (/= from) ls
+  [] => Err "rfc3986.txt: no heading \"\{from}\""
+  _ :: rest => Ok (takeWhile (/= to) rest)
+
+-- | What `s` holds up to its first quote, and the text after that quote; `s`
+-- starts just after an opening quote.
+quoted : String -> Option (String, String)
+quoted s = map (i => (take i s, drop (i + 1) s)) (indexOf "\"" s)
+
+-- | `s` without its leading `=`.
+stripEquals : String -> Option String
+stripEquals s = if startsWith "=" s then Some (drop 1 s) else None
+
+-- | `"reference" = "target"` with anything after the target ignored.
+exampleOf : String -> Result String (String, String)
+exampleOf line =
+  let bad = Err "rfc3986.txt: cannot read the example \{debug line}"
+  match quoted (drop 1 (trimLeft line))
+    None => bad
+    Some (reference, afterRef) => match stripEquals (trimLeft afterRef)
+      None => bad
+      Some afterEq => match startsWith "\"" (trimLeft afterEq)
+        False => bad
+        True => match quoted (drop 1 (trimLeft afterEq))
+          None => bad
+          Some (target, _) => Ok (reference, target)
+
+-- | An example line: six spaces, then a quote.
+isExampleLine : String -> Bool
+isExampleLine l = startsWith "      \"" l
+
+-- | The examples listed between the headings `from` and `to`.
+sectionExamples : String ->
+  String ->
+  List String ->
+  Result String (List (String, String))
+sectionExamples from to ls = do
+  body <- between from to ls
+  traverse exampleOf (filter isExampleLine body)
+
+normalHeading : String
+normalHeading = "5.4.1.  Normal Examples"
+
+abnormalHeading : String
+abnormalHeading = "5.4.2.  Abnormal Examples"
+
+nextHeading : String
+nextHeading = "6.  Normalization and Comparison"
+
+{- | The base of RFC 3986 section 5.4, then the `(reference, target)` examples
+   of 5.4.1 followed by those of 5.4.2.
+
+   > map fst (parseResolutionExamples "   Within a representation with a well defined base URI of\n\n      http://a/b\n\n5.4.1.  Normal Examples\n\n      \"g\" = \"http://a/g\"\n\n5.4.2.  Abnormal Examples\n\n6.  Normalization and Comparison\n")
+   Ok "http://a/b" -}
+export
+parseResolutionExamples : String ->
+  Result String (String, List (String, String))
+parseResolutionExamples text = do
+  let ls = lines text
+  base <- baseOfText ls
+  normal <- sectionExamples normalHeading abnormalHeading ls
+  abnormal <- sectionExamples abnormalHeading nextHeading ls
+  Ok (base, normal ++ abnormal)
+
+examplesPath : Unit -> <Env "MEDAKA_ROOT"> String
+examplesPath () = underRoot "url/test/vectors/rfc/rfc3986.txt"
+
+-- | The base and the examples of the vendored `rfc3986.txt`.
+export
+loadResolutionExamples : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (String, List (String, String))
+loadResolutionExamples () = do
+  let path = examplesPath ()
+  text <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  parseResolutionExamples text

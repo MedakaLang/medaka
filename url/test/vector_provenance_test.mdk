@@ -1,0 +1,219 @@
+{- | The vendored answer key against its two ledgers, `VECTORS-wpt.toml` and
+   `VECTORS-rfc.toml`.
+
+   The real-tree arms hash every vendored file (three, under two ledgers of
+   two and one rows) and expect the ledgers to pin the upstream commit and to
+   name each file's upstream path. Three controls then show that the check can
+   fail: each works over a scratch copy of the smallest real file with its row
+   taken from the real ledger, and raises exactly one finding.
+
+   Runs natively: it hashes every vendored file through the pure-Medaka
+   SHA-256. -}
+import array.{setInPlace}
+import fs.{copyFile, mkdirAll}
+import list.{range}
+import string.{unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErrContains,
+  expectLineContainsAll,
+}
+import test_process.{underRoot, withScratchDir}
+import testkit.provenance.{checkLedger}
+import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
+
+wptLedger : Unit -> <Env "MEDAKA_ROOT"> String
+wptLedger () = underRoot "url/test/VECTORS-wpt.toml"
+
+rfcLedger : Unit -> <Env "MEDAKA_ROOT"> String
+rfcLedger () = underRoot "url/test/VECTORS-rfc.toml"
+
+wptDir : Unit -> <Env "MEDAKA_ROOT"> String
+wptDir () = underRoot "url/test/vectors/wpt"
+
+rfcDir : Unit -> <Env "MEDAKA_ROOT"> String
+rfcDir () = underRoot "url/test/vectors/rfc"
+
+-- | The commit the WHATWG corpus is pinned to.
+wptCommit : String
+wptCommit = "065d99ab62bf0b6ca04907f423625801c350edb2"
+
+-- # The ledgers as data
+
+-- | One `[[file]]` row: path, upstream, sha256, bytes.
+data Row = Row { path : String, upstream : String, digest : String, size : Int }
+
+rowAt : Toml -> Int -> Result String Row
+rowAt doc i = do
+  entry <- toResult "row \{intToString i} is missing" (tableEntry "file" i doc)
+  match (
+    getString "path" entry,
+    getString "upstream" entry,
+    getString "sha256" entry,
+    getInt "bytes" entry,
+  )
+    (Some p, Some u, Some d, Some n) =>
+      Ok Row { path = p, upstream = u, digest = d, size = n }
+    _ => Err "row \{intToString i} lacks a field"
+
+-- | The parsed ledger at `file` and its rows.
+ledgerRows : String -> <FileRead> Result String (Toml, List Row)
+ledgerRows file = do
+  src <- mapErr (e => "could not read \{file}: \{e}") (readFile file)
+  doc <- mapErr (e => "could not parse \{file}: \{e}") (parse src)
+  rows <- traverse (rowAt doc) (range 0 (tableCount "file" doc))
+  Ok (doc, rows)
+
+-- # The real tree
+
+-- | Rows scanned and findings, for a ledger and the directory it describes.
+scan : String ->
+  String ->
+  <FileRead> (Result String Int, Result String (List String))
+scan ledger dir =
+  (map (r => length (snd r)) (ledgerRows ledger), checkLedger ledger dir)
+
+test "real tree: wpt ledger, 2 rows scanned, no findings" =
+  let (rows, found) = scan (wptLedger ()) (wptDir ())
+  expectAll [expectEqual (Ok 2) rows, expectEqual (Ok []) found]
+
+test "real tree: rfc ledger, 1 row scanned, no findings" =
+  let (rows, found) = scan (rfcLedger ()) (rfcDir ())
+  expectAll [expectEqual (Ok 1) rows, expectEqual (Ok []) found]
+
+test "real tree: the wpt ledger pins the commit, the licence and each upstream path" =
+  match ledgerRows (wptLedger ())
+    Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
+    Ok (doc, rows) => expectAll [
+      expectEqual (Some wptCommit) (getString "source.commit" doc),
+      expectEqual
+        (Some "https://github.com/web-platform-tests/wpt")
+        (getString "source.repo" doc),
+      expectEqual (Some "BSD-3-Clause") (getString "source.licence" doc),
+      expectEqual
+        [
+          ("urltestdata.json", "url/resources/urltestdata.json"),
+          ("LICENSE.md", "LICENSE.md"),
+        ]
+        (map (r => (r.path, r.upstream)) rows),
+    ]
+
+test "real tree: the rfc ledger pins the document and its upstream path" =
+  match ledgerRows (rfcLedger ())
+    Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
+    Ok (doc, rows) => expectAll [
+      expectEqual
+        (Some "RFC 3986, January 2005")
+        (getString "source.commit" doc),
+      expectEqual
+        (Some "https://www.rfc-editor.org/rfc/rfc3986.txt")
+        (getString "source.repo" doc),
+      expectEqual
+        [("rfc3986.txt", "rfc3986.txt")]
+        (map (r => (r.path, r.upstream)) rows),
+    ]
+
+-- # Controls over a copy of the smallest real file
+
+smallest : String
+smallest = "LICENSE.md"
+
+-- | The real row for `smallest`.
+realRow : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Row
+realRow () = do
+  (_, rows) <- ledgerRows (wptLedger ())
+  match filter (r => r.path == smallest) rows
+    [] => Err "the ledger has no row for \{smallest}"
+    r :: _ => Ok r
+
+-- | The text of one `[[file]]` row.
+rowText : Row -> String
+rowText r =
+  """[[file]]
+path = "\{r.path}"
+upstream = "\{r.upstream}"
+sha256 = "\{r.digest}"
+bytes = \{intToString r.size}
+"""
+
+-- | A ledger holding `rows` under a complete `[source]` table.
+ledgerOf : List Row -> String
+ledgerOf rows =
+  unlines
+    ("[source]\nrepo = \"x\"\ncommit = \"x\"\nlicence = \"x\"\n"
+      :: map rowText rows)
+
+{- | Builds a scratch tree holding a copy of the smallest file under
+   `vectors/` and a ledger of `rowsOf`, lets `mutate` change it, and grades
+   the check over it. -}
+withCopy : (String -> <FileRead, FileWrite> Result String Unit) ->
+  (Row -> List Row) ->
+  (Result String (List String) -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation
+withCopy mutate rowsOf grade = withScratchDir (dir =>
+  let vectors = "\{dir}/vectors"
+  match realRow ()
+    Err e => Fail "no real row to copy: \{e}" "a row" "an Err"
+    Ok row =>
+      let built = do
+        () <- mkdirAll vectors
+        () <- copyFile "\{wptDir ()}/\{smallest}" "\{vectors}/\{smallest}"
+        () <- mutate vectors
+        writeFile "\{dir}/ledger.toml" (ledgerOf (rowsOf row))
+      match built
+        Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+        Ok _ => grade (checkLedger "\{dir}/ledger.toml" vectors))
+
+-- | The check raised exactly one finding, with every needle on its line.
+oneFinding : List String -> Result String (List String) -> Expectation
+oneFinding _ (Err e) =
+  Fail "the check could not run: \{e}" "one finding" "an Err"
+oneFinding needles (Ok found) = expectAll [
+  expectEqual 1 (length found),
+  expectLineContainsAll needles (unlines found),
+]
+
+untouched : String -> <FileRead, FileWrite> Result String Unit
+untouched _ = Ok ()
+
+oneRow : Row -> List Row
+oneRow row = [row]
+
+test "control: the unchanged copy with its real row is clean" =
+  withCopy untouched oneRow (expectEqual (Ok []))
+
+-- | Flips one bit of one byte in the middle of the copy.
+changeOneByte : String -> <FileRead, FileWrite> Result String Unit
+changeOneByte vectors = do
+  let target = "\{vectors}/\{smallest}"
+  bytes <- readFileBytes target
+  let _ = setInPlace 1000 (bitXor 1 bytes[1000]) bytes
+  writeFileBytes target bytes
+
+test "control (a): one byte changed in the copy" =
+  withCopy changeOneByte oneRow (oneFinding [smallest, "sha256 is"])
+
+-- | A second file beside the first, under another name.
+addExtraFile : String -> <FileRead, FileWrite> Result String Unit
+addExtraFile vectors = copyFile "\{vectors}/\{smallest}" "\{vectors}/extra.md"
+
+test "control (b): an extra file with no row" =
+  withCopy addExtraFile oneRow (oneFinding ["extra.md", "no row in the ledger"])
+
+-- | A second row, for a file the copy does not have.
+withGhostRow : Row -> List Row
+withGhostRow row = [row, { row | path = "ghost.md" }]
+
+test "control (c): a row with no file" =
+  withCopy
+    untouched
+    withGhostRow
+    (oneFinding ["ghost.md", "no such file exists"])
+
+test "control: a ledger over a directory that is absent is an Err, not clean" = withScratchDir
+  (dir =>
+    expectErrContains
+      "could not walk"
+      (checkLedger (wptLedger ()) "\{dir}/absent"))

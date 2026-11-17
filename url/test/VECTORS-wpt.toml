@@ -1,0 +1,16 @@
+[source]
+repo = "https://github.com/web-platform-tests/wpt"
+commit = "065d99ab62bf0b6ca04907f423625801c350edb2"
+licence = "BSD-3-Clause"
+
+[[file]]
+path = "urltestdata.json"
+upstream = "url/resources/urltestdata.json"
+sha256 = "f11f7dc444cc9dcb01fd5c1de13720cdc55e579d0f0412e760c081403e3c4684"
+bytes = 232081
+
+[[file]]
+path = "LICENSE.md"
+upstream = "LICENSE.md"
+sha256 = "5fac07febb0e2a97fb0d7b0def149ec08b642e1ba4b9c345283ab1cbd2af6570"
+bytes = 1500
