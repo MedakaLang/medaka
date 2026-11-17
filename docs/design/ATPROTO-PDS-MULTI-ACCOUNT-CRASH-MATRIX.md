@@ -443,8 +443,10 @@ through the same `createAccount`.
    1. `UnreadableLayout` (`readLayout` Err);
    2. `LegacyLayout names`, naming `upgrade-layout`;
    3. `ListingRefused` (wraps `hostedAccounts`' Err);
-   4. D listed, exactly: `<pw>` present and verifying → plan **Finish** = [RemovePassword];
-      present and not verifying → `HostedPasswordDiffers`; credential or password unreadable →
+   4. D listed, exactly: `<pw>` present and verifying → plan **Finish** = [RemovePassword], unless
+      H differs ignoring case from the stored handle → `HostedHandleDiffers` (a finish writes no
+      handle, so the given one would be reported and never applied); present and not verifying →
+      `HostedPasswordDiffers`; credential or password unreadable →
       `HostedCredentialRefused` / `PasswordRefused`; `<pw>` absent → `AlreadyHosted`;
    5. `DidCaseCollision D D'` (lowercase equal, not equal);
    6. `HandleCollision H D'` (lowercase equal);
@@ -490,7 +492,7 @@ absent and `gen.<n+1>/owner`, and discards older generations.
 | A3 | WriteLayout | `layout` = 2, nothing under `accounts/` | D-f: "hosts no account; create one with --init" | layout 2 with zero accounts → Create without WriteLayout | the same for D2 | proceeds (I2) | nothing is hosted and nothing is emitted |
 | A4 | inside StageAccount (any subset of `<st>` files, `*.tmp`, block residue) | `<st>` partial; `<pw>` present | `hostedAccounts` skips `.staging`: zero hosted → D-f; otherwise the others serve (probe P1) | reuses `<st>` (`ensureDirIn` is a no-op on an existing directory), overwrites `handle`, `genesis`, `head` and `credential` (new TID, new salt), commits (probe P1b: head and credential rewritten, the old blocks left unreachable) | builds `.staging/D2` and commits it; `.staging/D` stays as residue (I8) | zero hosted → proceeds with its own DID; otherwise "already hosts" | nothing is published before the rename; leftover blocks are unreachable and harmless (I3) |
 | A5 | the rename, before `fsync data/accounts`, then power loss | A4 or A6 (the rename is atomic) | as A4 or A6 | as A4 or A6 | as A4 or A6 | as A4 or A6 | E9 |
-| A6 | CommitAccount | `<a>` complete with `genesis` `unplanned`; **`<pw>` still present** | refuses: `planCredential` (True, True), "delete secrets/accounts/D/password now that the credential holds it"; it names its own remedy | **Finish**: D is listed and `<pw>` verifies against `<a>credential` → RemovePassword only, then the success lines. A password that does not verify → `HostedPasswordDiffers` (never delete a password the operator wrote since) | D2 proceeds; the start still refuses on D's password until D is finished | refuses: "already hosts" | the account is committed and its quartet is owed by the general rule (F5); Finish or a hand `rm` both reach A8 |
+| A6 | CommitAccount | `<a>` complete with `genesis` `unplanned`; **`<pw>` still present** | refuses: `planCredential` (True, True), "delete secrets/accounts/D/password now that the credential holds it"; it names its own remedy | **Finish**: D is listed and `<pw>` verifies against `<a>credential` → RemovePassword only, then the success lines. A password that does not verify → `HostedPasswordDiffers` (never delete a password the operator wrote since); an H other than the stored handle → `HostedHandleDiffers`, the password kept | D2 proceeds; the start still refuses on D's password until D is finished | refuses: "already hosts" | the account is committed and its quartet is owed by the general rule (F5); Finish or a hand `rm` both reach A8 |
 | A7 | the unlink, before the fsync of `secrets/accounts/<D>/` | A6 or A8 (a power cut may undo the unlink) | as A6 or A8 | as A6 or A8 | as A6 or A8 | refuses | only an unbarriered unlink can be undone, which is why the fsync follows it |
 | A8 | RemovePassword | `<a>` complete, no `<pw>` | hosts D and emits its quartet after any open plan (probes P1, P2) | `AlreadyHosted` | proceeds | refuses | finished |
 
@@ -542,6 +544,7 @@ A1–A6), and one between A6 and A8 refuses on (True, True) until the password i
 | `ListingRefused` | `hostedAccounts` Err | ✓ | ✓ | none / lock gen |
 | `AlreadyHosted` | D listed, with no password file | ✓ | ✓ | none / lock gen |
 | `HostedPasswordDiffers` | D listed, and `<pw>` does not verify against its credential | ✓ | ✓ | none / lock gen |
+| `HostedHandleDiffers` | D listed, `<pw>` verifies, and H is not the stored handle ignoring case | ✓ | ✓ | none / lock gen |
 | `HostedCredentialRefused` | D listed with `<pw>` present, and `<a>credential` cannot be read | ✓ | ✓ | none / lock gen |
 | `DidCaseCollision` | a listed DID equal to D ignoring case | ✓ | ✓ | none / lock gen |
 | `HandleCollision` | a listed handle equal to H ignoring case | ✓ | ✓ | none / lock gen |

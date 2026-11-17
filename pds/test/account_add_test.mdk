@@ -148,6 +148,20 @@ test "A6: a password file that does not verify against the hosted credential is 
     (Err (HostedPasswordDiffers didNew))
     (planOf { alreadyHosted | hostedPassword = Some (Ok False) })
 
+test "A6: a finish whose --handle is not the stored handle is refused, and one in another case finishes" = expectAll
+  [
+    expectEqual
+      (Err (HostedHandleDiffers didNew "zzz.other" "new.test"))
+      (planAccountAdd (mustAccount didNew "zzz.other") { alreadyHosted |
+        hostedPassword = Some (Ok True),
+      }),
+    expectEqual
+      (Ok AddFinish)
+      (planAccountAdd (mustAccount didNew "NEW.test") { alreadyHosted |
+        hostedPassword = Some (Ok True),
+      }),
+  ]
+
 test "A6: a hosted credential or password file that cannot be read is refused with its reason" = expectAll
   [
     expectEqual
@@ -263,6 +277,7 @@ refusalName (LegacyLayout _) = "LegacyLayout"
 refusalName (ListingRefused _) = "ListingRefused"
 refusalName (AlreadyHosted _) = "AlreadyHosted"
 refusalName (HostedPasswordDiffers _) = "HostedPasswordDiffers"
+refusalName (HostedHandleDiffers _ _ _) = "HostedHandleDiffers"
 refusalName (HostedCredentialRefused _) = "HostedCredentialRefused"
 refusalName (DidCaseCollision _ _) = "DidCaseCollision"
 refusalName (HandleCollision _ _) = "HandleCollision"
@@ -760,6 +775,13 @@ test "A6: a password file written since the add is refused, not removed, with bo
   (scratch => do
     () <- added scratch newAccount
     writeFilePrivate (passwordPath scratch newAccount) "another password\n")
+
+test "A6: a re-run naming another handle than the stored one is refused, its password file kept, with both trees untouched" = refusedWith
+  "HostedHandleDiffers"
+  (mustAccount didNew "zzz.other")
+  (scratch => do
+    () <- added scratch newAccount
+    writeFilePrivate (passwordPath scratch newAccount) fixturePassword)
 
 test "A6: a hosted credential that cannot be read is refused with both trees untouched" = refusedWith
   "HostedCredentialRefused"

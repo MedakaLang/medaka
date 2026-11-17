@@ -64,6 +64,7 @@ import shell.layout.{
   commitAccount,
   didCaseCollision,
   handleCollision,
+  handleKey,
   hostedAccounts,
   layoutNames,
   readLayout,
@@ -97,6 +98,7 @@ public export data AccountAddRefusal =
   | ListingRefused String
   | AlreadyHosted String
   | HostedPasswordDiffers String
+  | HostedHandleDiffers String String String
   | HostedCredentialRefused String
   | DidCaseCollision String String
   | HandleCollision String String
@@ -170,28 +172,41 @@ planAccountAdd account o = do
   layout <- mapErr UnreadableLayout o.layout
   () <- if layout == LayoutLegacy then Err (LegacyLayout o.topNames) else Ok ()
   hosted <- mapErr ListingRefused o.hosted
-  if elem (accountDid account) (map accountDid hosted) then
-    hostedPlan account o
-  else do
-    () <- refuseCollision account hosted
-    () <- match o.stagingBlocked
-      Some path => Err (StagingNotDirectory path)
-      None => Ok ()
-    () <- if o.key then Ok () else Err (KeyMissing (accountDid account))
-    () <- if o.password then
-      Ok ()
-    else
-      Err (PasswordMissing (accountDid account))
-    Ok
-      (AddCreate
-        ((if layout == LayoutFresh then [WriteLayout] else [])
-          ++ [StageAccount, CommitAccount, RemovePassword]))
+  match find (other => accountDid other == accountDid account) hosted
+    Some stored => hostedPlan account stored o
+    None => do
+      () <- refuseCollision account hosted
+      () <- match o.stagingBlocked
+        Some path => Err (StagingNotDirectory path)
+        None => Ok ()
+      () <- if o.key then Ok () else Err (KeyMissing (accountDid account))
+      () <- if o.password then
+        Ok ()
+      else
+        Err (PasswordMissing (accountDid account))
+      Ok
+        (AddCreate
+          ((if layout == LayoutFresh then [WriteLayout] else [])
+            ++ [StageAccount, CommitAccount, RemovePassword]))
 
--- An account already listed: finish it when its password file verifies
--- against its credential (A6), and refuse otherwise (A8).
-hostedPlan : Account -> AddObservation -> Result AccountAddRefusal AddPlan
-hostedPlan account o = match o.hostedPassword
-  Some (Ok True) => Ok AddFinish
+-- An account already listed as `stored`: finish it when its password file
+-- verifies against its credential and `--handle` is the stored handle (A6),
+-- and refuse otherwise (A8). A finish writes no handle, so one given in
+-- another spelling than the stored one would be reported and never applied.
+hostedPlan : Account ->
+  Account ->
+  AddObservation ->
+  Result AccountAddRefusal AddPlan
+hostedPlan account stored o = match o.hostedPassword
+  Some (Ok True) =>
+    if handleKey account == handleKey stored then
+      Ok AddFinish
+    else
+      Err
+        (HostedHandleDiffers
+          (accountDid account)
+          (accountHandle account)
+          (accountHandle stored))
   Some (Ok False) => Err (HostedPasswordDiffers (accountDid account))
   Some (Err refusal) => Err refusal
   None => Err (AlreadyHosted (accountDid account))
@@ -392,6 +407,8 @@ accountAddRefusalMessage (AlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
 accountAddRefusalMessage (HostedPasswordDiffers did) =
   "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
+accountAddRefusalMessage (HostedHandleDiffers did given stored) =
+  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. Nothing was written"
 accountAddRefusalMessage (HostedCredentialRefused message) =
   "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. Nothing was written"
 accountAddRefusalMessage (DidCaseCollision did other) =

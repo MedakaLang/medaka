@@ -319,8 +319,9 @@ lineOf path text = match stripSuffix "\n" text
 didKey : Account -> String
 didKey account = toLower (accountDid account)
 
--- A handle is a domain name, so two handles are one when they are equal
+-- | A handle is a domain name, so two handles are one when they are equal
 -- ignoring case.
+export
 handleKey : Account -> String
 handleKey account = toLower (accountHandle account)
 
