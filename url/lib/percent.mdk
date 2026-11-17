@@ -1,6 +1,6 @@
 {- | Percent-coding of one URL component, RFC 3986 § 2.1 and § 2.3.
 
-   `encodeComponent` escapes every UTF-8 byte outside `unreserved`
+   `encodeComponent` escapes every UTF-8 byte outside the unreserved set
    (`ALPHA`, `DIGIT`, `-`, `.`, `_`, `~`) and writes the hex digits in
    uppercase. `decodeComponent` and `decodeBytes` are its inverse and refuse
    a `%` that is not followed by two hex digits.
@@ -42,7 +42,7 @@ hexValue c =
   else
     -1
 
--- | `unreserved` of RFC 3986 § 2.3, on a byte.
+-- | Whether the byte is unreserved in RFC 3986 § 2.3.
 export
 isUnreserved : Int -> Bool
 isUnreserved c =
@@ -63,7 +63,7 @@ escapeByte c = "%\{digitAt (shiftRight c 4)}\{digitAt (bitAnd c 15)}"
 digitAt : Int -> String
 digitAt n = sliceClamped n (n + 1) hexDigits
 
-{- | `s` with every UTF-8 byte outside `unreserved` written as `%XX`.
+{- | `s` with every UTF-8 byte outside the unreserved set written as `%XX`.
 
    > encodeComponent "a b/é"
    "a%20b%2F%C3%A9"
@@ -75,20 +75,23 @@ encodeComponent s =
   concat (encodeFrom (encodeUtf8 s) 0 (B.length (encodeUtf8 s)))
 
 encodeFrom : Bytes -> Int -> Int -> List String
-encodeFrom b i n =
-  if i >= n then
-    []
-  else
-    let c = U8.toInt b[i]
-    if isUnreserved c then
-      let j = unreservedEnd b i n
-      byteSlice b i j :: encodeFrom b j n
-    else
-      escapeByte c :: encodeFrom b (i + 1) n
+encodeFrom b start n = go start
+  where
+    go i =
+      if i >= n then
+        []
+      else
+        let c = U8.toInt b[i]
+        if isUnreserved c then
+          let j = unreservedEnd b i n
+          byteSlice b i j :: go j
+        else
+          escapeByte c :: go (i + 1)
 
 unreservedEnd : Bytes -> Int -> Int -> Int
-unreservedEnd b i n =
-  if i < n && isUnreserved (U8.toInt b[i]) then unreservedEnd b (i + 1) n else i
+unreservedEnd b start n = go start
+  where
+    go i = if i < n && isUnreserved (U8.toInt b[i]) then go (i + 1) else i
 
 -- | The ASCII text of bytes `[lo, hi)` of `b`.
 export
@@ -114,20 +117,22 @@ decodeBytes s =
 -- The offset is that of the input, and the error names `PathPart`: a leaf
 -- has no component of its own, so a caller decoding another one re-labels it.
 decodeGo : Bytes -> Int -> Int -> List Int -> Result UrlError (List Int)
-decodeGo b i n acc =
-  if i >= n then
-    Ok acc
-  else
-    let c = U8.toInt b[i]
-    if c == 37 then
-      let hi = if i + 2 < n then hexValue (U8.toInt b[i + 1]) else -1
-      let lo = if i + 2 < n then hexValue (U8.toInt b[i + 2]) else -1
-      if hi >= 0 && lo >= 0 then
-        decodeGo b (i + 3) n (hi * 16 + lo :: acc)
+decodeGo b start n acc0 = go start acc0
+  where
+    go i acc =
+      if i >= n then
+        Ok acc
       else
-        Err (UrlError PathPart i "a `%` must be followed by two hex digits")
-    else
-      decodeGo b (i + 1) n (c :: acc)
+        let c = U8.toInt b[i]
+        if c == 37 then
+          let hi = if i + 2 < n then hexValue (U8.toInt b[i + 1]) else -1
+          let lo = if i + 2 < n then hexValue (U8.toInt b[i + 2]) else -1
+          if hi >= 0 && lo >= 0 then
+            go (i + 3) (hi * 16 + lo :: acc)
+          else
+            Err (UrlError PathPart i "a `%` must be followed by two hex digits")
+        else
+          go (i + 1) (c :: acc)
 
 {- | `decodeBytes`, then the result read as UTF-8.
 

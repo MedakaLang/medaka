@@ -57,13 +57,11 @@ data Class =
 -- | The first scheme of the input, lowercased, after leading controls and
 -- spaces, or `None`.
 schemeOf : String -> Option String
-schemeOf input =
+schemeOf input = do
   let body = fromChars (dropLeadingBlanks input)
-  match indexOf ":" body
-    None => None
-    Some i =>
-      let name = take i body
-      if name /= "" && isSchemeText name then Some (toLower name) else None
+  i <- indexOf ":" body
+  let name = take i body
+  if name /= "" && isSchemeText name then Some (toLower name) else None
 
 dropLeadingBlanks : String -> List Char
 dropLeadingBlanks input = L.dropWhile (c => charCode c <= 32) (chars input)
@@ -110,19 +108,18 @@ authorityOf input =
 
 -- The authority without its userinfo and its port, and the port text.
 hostPartOf : String -> Option (String, Option String)
-hostPartOf input = match authorityOf input
-  None => None
-  Some auth =>
-    let afterUser = match lastIndexOf "@" auth
-      Some i => drop (i + 1) auth
-      None => auth
-    if startsWith "[" afterUser then match indexOf "]" afterUser
-      Some i =>
-        Some (take (i + 1) afterUser, portAfterHost (drop (i + 1) afterUser))
-      None => Some (afterUser, None)
-    else match indexOf ":" afterUser
-      Some i => Some (take i afterUser, Some (drop (i + 1) afterUser))
-      None => Some (afterUser, None)
+hostPartOf input = do
+  auth <- authorityOf input
+  let afterUser = match lastIndexOf "@" auth
+    Some i => drop (i + 1) auth
+    None => auth
+  if startsWith "[" afterUser then match indexOf "]" afterUser
+    Some i =>
+      Some (take (i + 1) afterUser, portAfterHost (drop (i + 1) afterUser))
+    None => Some (afterUser, None)
+  else match indexOf ":" afterUser
+    Some i => Some (take i afterUser, Some (drop (i + 1) afterUser))
+    None => Some (afterUser, None)
 
 portAfterHost : String -> Option String
 portAfterHost rest = if startsWith ":" rest then Some (drop 1 rest) else None
@@ -173,7 +170,7 @@ badEscape ('%' :: _) = True
 badEscape (_ :: rest) = badEscape rest
 
 isHexChar : Char -> Bool
-isHexChar c = isDigit c || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+isHexChar c = isDigit c || elem c (chars "abcdefABCDEF")
 
 -- N1: a network scheme with no authority, or an empty host.
 n1 : String -> Bool
@@ -413,9 +410,9 @@ groupText g = map (x => (x : Group).text) g
 -- The five components of `s` by Appendix B: scheme, authority, path, query, fragment.
 splitB : String ->
   Option (Option String, Option String, String, Option String, Option String)
-splitB s = match fullMatch appendixB s
-  None => None
-  Some m => match map groupText m.groups
+splitB s = do
+  m <- fullMatch appendixB s
+  match map groupText m.groups
     [_, sch, _, auth, p, _, q, _, f] =>
       Some (sch, auth, option "" identity p, q, f)
     _ => None
@@ -438,9 +435,10 @@ verdict : String -> String -> Bool -> List String
 verdict s name ok = if ok then [] else ["\{s}: \{name} differs"]
 
 authorityUserinfo : Option String -> Option String
-authorityUserinfo auth = match auth
-  None => None
-  Some a => map (i => take i a) (indexOf "@" a)
+authorityUserinfo auth = do
+  a <- auth
+  i <- indexOf "@" a
+  Some (take i a)
 
 -- The authority without userinfo: the host and the `:port`.
 hostPort : String -> String
@@ -472,16 +470,15 @@ takeBefore sep s = match indexOf sep s
   None => s
 
 authorityPort : Option String -> Option Int
-authorityPort auth = match auth
-  None => None
-  Some a =>
-    let hp = hostPort a
-    let afterHost =
-      if startsWith "[" hp then
-        drop (option 0 (+ 1) (indexOf "]" hp)) hp
-      else
-        drop (option (stringByteLength hp) identity (indexOf ":" hp)) hp
-    if startsWith ":" afterHost then stringToInt (drop 1 afterHost) else None
+authorityPort auth = do
+  a <- auth
+  let hp = hostPort a
+  let afterHost =
+    if startsWith "[" hp then
+      drop (option 0 (+ 1) (indexOf "]" hp)) hp
+    else
+      drop (option (stringByteLength hp) identity (indexOf ":" hp)) hp
+  if startsWith ":" afterHost then stringToInt (drop 1 afterHost) else None
 
 appendixBFindings : List Case -> List String
 appendixBFindings cases = flatMap caseFindings (filter inScope cases)

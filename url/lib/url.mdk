@@ -65,7 +65,10 @@ byteAt : Bytes -> Int -> Int
 byteAt b i = U8.toInt b[i]
 
 isAlpha : Int -> Bool
-isAlpha c = c >= 65 && c <= 90 || c >= 97 && c <= 122
+isAlpha c = inRange 65 90 c || inRange 97 122 c
+
+inRange : Int -> Int -> Int -> Bool
+inRange lo hi c = c >= lo && c <= hi
 
 isDigit : Int -> Bool
 isDigit c = c >= 48 && c <= 57
@@ -88,7 +91,7 @@ isSchemeChar : Int -> Bool
 isSchemeChar c = isAlpha c || isDigit c || c == 43 || c == 45 || c == 46
 
 lowerByte : Int -> Int
-lowerByte c = if c >= 65 && c <= 90 then c + 32 else c
+lowerByte c = if inRange 65 90 c then c + 32 else c
 
 lowerSub : Bytes -> Int -> Int -> String
 lowerSub b lo hi =
@@ -97,8 +100,9 @@ lowerSub b lo hi =
 
 -- The first offset in `[i, hi)` whose byte `stop` accepts, or `hi`.
 findFrom : (Int -> Bool) -> Bytes -> Int -> Int -> Int
-findFrom stop b i hi =
-  if i >= hi || stop (byteAt b i) then i else findFrom stop b (i + 1) hi
+findFrom stop b start hi = go start
+  where
+    go i = if i >= hi || stop (byteAt b i) then i else go (i + 1)
 
 -- # Scanning one component
 
@@ -110,7 +114,7 @@ whyByte c =
   else
     "character not allowed here (G2)"
 
-{- | Checks `[lo, hi)` of `b`: each byte is `unreserved`, a sub-delim, an
+{- | Checks `[lo, hi)` of `b`: each byte is unreserved, a sub-delim, an
    escape (G3), or accepted by `extra`. -}
 scanRun : (Int -> Bool) ->
   Component ->
@@ -118,24 +122,27 @@ scanRun : (Int -> Bool) ->
   Int ->
   Int ->
   Result UrlError Unit
-scanRun extra part b i hi =
-  if i >= hi then
-    Ok ()
-  else
-    let c = byteAt b i
-    if c == 37 then
-      if i + 2 < hi
-        && hexValue (byteAt b (i + 1)) >= 0
-        && hexValue (byteAt b (i + 2)) >= 0 then
-        scanRun extra part b (i + 3) hi
+scanRun extra part b start hi = go start
+  where
+    go i =
+      if i >= hi then
+        Ok ()
       else
-        Err (UrlError part i "a `%` must be followed by two hex digits (G3)")
-    else if isUnreserved c || isSubDelim c || extra c then
-      scanRun extra part b (i + 1) hi
-    else
-      Err (UrlError part i (whyByte c))
+        let c = byteAt b i
+        if c == 37 then
+          if i + 2 < hi
+            && hexValue (byteAt b (i + 1)) >= 0
+            && hexValue (byteAt b (i + 2)) >= 0 then
+            go (i + 3)
+          else
+            Err
+              (UrlError part i "a `%` must be followed by two hex digits (G3)")
+        else if isUnreserved c || isSubDelim c || extra c then
+          go (i + 1)
+        else
+          Err (UrlError part i (whyByte c))
 
--- `pchar` adds `:` and `@`; a path also admits `/`; a query or fragment `/` and `?`.
+-- A pchar adds `:` and `@`; a path also admits `/`; a query or fragment `/` and `?`.
 pathExtra : Int -> Bool
 pathExtra c = c == 58 || c == 64 || c == 47
 
@@ -325,18 +332,20 @@ portDigits : Bytes ->
   Int ->
   Int ->
   Result UrlError (Option String)
-portDigits b i hi lo value =
-  if i >= hi then
-    if value > 65535 then
-      Err (UrlError PortPart lo "the port is over 65535 (N4)")
-    else
-      Ok (Some (byteSlice b lo hi))
-  else
-    let c = byteAt b i
-    if isDigit c then
-      portDigits b (i + 1) hi lo (min 65536 (value * 10 + (c - 48)))
-    else
-      Err (UrlError PortPart i (whyByte c))
+portDigits b start hi lo value0 = go start value0
+  where
+    go i value =
+      if i >= hi then
+        if value > 65535 then
+          Err (UrlError PortPart lo "the port is over 65535 (N4)")
+        else
+          Ok (Some (byteSlice b lo hi))
+      else
+        let c = byteAt b i
+        if isDigit c then
+          go (i + 1) (min 65536 (value * 10 + (c - 48)))
+        else
+          Err (UrlError PortPart i (whyByte c))
 
 -- # Hosts
 
@@ -365,14 +374,16 @@ isDottedQuad : Bytes -> Int -> Int -> Bool
 isDottedQuad b lo hi = quadFrom b lo hi 0
 
 quadFrom : Bytes -> Int -> Int -> Int -> Bool
-quadFrom b i hi octets =
-  let end = findFrom (== 46) b i hi
-  if octets > 3 || not (decOctet b i end) then
-    False
-  else if end >= hi then
-    octets == 3
-  else
-    quadFrom b (end + 1) hi (octets + 1)
+quadFrom b start hi octets0 = go start octets0
+  where
+    go i octets =
+      let end = findFrom (== 46) b i hi
+      if octets > 3 || not (decOctet b i end) then
+        False
+      else if end >= hi then
+        octets == 3
+      else
+        go (end + 1) (octets + 1)
 
 decOctet : Bytes -> Int -> Int -> Bool
 decOctet b lo hi =
@@ -384,17 +395,18 @@ decOctet b lo hi =
     && octetValue b lo hi <= 255
 
 allDigits : Bytes -> Int -> Int -> Bool
-allDigits b i hi = i >= hi || isDigit (byteAt b i) && allDigits b (i + 1) hi
+allDigits b start hi = go start
+  where
+    go i = i >= hi || isDigit (byteAt b i) && go (i + 1)
 
 octetValue : Bytes -> Int -> Int -> Int
 octetValue b i hi = if i >= hi then 0 else octetValueAcc b i hi 0
 
 octetValueAcc : Bytes -> Int -> Int -> Int -> Int
-octetValueAcc b i hi acc =
-  if i >= hi then
-    acc
-  else
-    octetValueAcc b (i + 1) hi (acc * 10 + (byteAt b i - 48))
+octetValueAcc b start hi acc0 = go start acc0
+  where
+    go i acc =
+      if i >= hi then acc else go (i + 1) (acc * 10 + (byteAt b i - 48))
 
 -- N2 and N3: labels of letters, digits, hyphen and underscore, at most 63
 -- bytes each and 253 in all, none empty; a percent-escape is not a label
@@ -404,45 +416,49 @@ dnsName b lo hi =
   if hi - lo > 253 then
     Err (UrlError HostPart (lo + 253) "a DNS name is at most 253 bytes (N2)")
   else
-    labelsFrom b lo hi lo
+    labelsFrom b lo hi
 
-labelsFrom : Bytes -> Int -> Int -> Int -> Result UrlError Unit
-labelsFrom b i hi start =
-  let end = findFrom (== 46) b i hi
-  if end == i then
-    Err (UrlError HostPart i "a DNS name has no empty label (N2)")
-  else if end - i > 63 then
-    Err (UrlError HostPart (i + 63) "a DNS label is at most 63 bytes (N2)")
-  else match labelBad b i end
-    Some off =>
-      Err
-        (UrlError
-          HostPart
-          off
-          "a DNS name holds letters, digits, hyphen and underscore (N2)")
-    None =>
-      if end >= hi then
-        if numericLabel b i end then
+labelsFrom : Bytes -> Int -> Int -> Result UrlError Unit
+labelsFrom b start hi = go start
+  where
+    go i =
+      let end = findFrom (== 46) b i hi
+      if end == i then
+        Err (UrlError HostPart i "a DNS name has no empty label (N2)")
+      else if end - i > 63 then
+        Err (UrlError HostPart (i + 63) "a DNS label is at most 63 bytes (N2)")
+      else match labelBad b i end
+        Some off =>
           Err
             (UrlError
               HostPart
-              i
-              "the last label of a DNS name is not a number (N3)")
-        else
-          Ok ()
-      else
-        labelsFrom b (end + 1) hi start
+              off
+              "a DNS name holds letters, digits, hyphen and underscore (N2)")
+        None =>
+          if end >= hi then
+            if numericLabel b i end then
+              Err
+                (UrlError
+                  HostPart
+                  i
+                  "the last label of a DNS name is not a number (N3)")
+            else
+              Ok ()
+          else
+            go (end + 1)
 
 labelBad : Bytes -> Int -> Int -> Option Int
-labelBad b i end =
-  if i >= end then
-    None
-  else
-    let c = byteAt b i
-    if isAlpha c || isDigit c || c == 45 || c == 95 then
-      labelBad b (i + 1) end
-    else
-      Some i
+labelBad b start end = go start
+  where
+    go i =
+      if i >= end then
+        None
+      else
+        let c = byteAt b i
+        if isAlpha c || isDigit c || c == 45 || c == 95 then
+          go (i + 1)
+        else
+          Some i
 
 -- A label that is all digits, or `0x` or `0X` and then hex digits (maybe none).
 numericLabel : Bytes -> Int -> Int -> Bool
@@ -454,7 +470,9 @@ numericLabel b i end =
       && allHex b (i + 2) end
 
 allHex : Bytes -> Int -> Int -> Bool
-allHex b i hi = i >= hi || hexValue (byteAt b i) >= 0 && allHex b (i + 1) hi
+allHex b start hi = go start
+  where
+    go i = i >= hi || hexValue (byteAt b i) >= 0 && go (i + 1)
 
 -- # IPv6
 
@@ -495,16 +513,18 @@ doubleColon : Bytes -> Int -> Int -> Result Int Int
 doubleColon b i n = dcFrom b i n (-1)
 
 dcFrom : Bytes -> Int -> Int -> Int -> Result Int Int
-dcFrom b i n found =
-  if i + 1 >= n then
-    Ok found
-  else if byteAt b i == 58 && byteAt b (i + 1) == 58 then
-    if found >= 0 || i + 2 < n && byteAt b (i + 2) == 58 then
-      Err i
-    else
-      dcFrom b (i + 2) n i
-  else
-    dcFrom b (i + 1) n found
+dcFrom b start n found0 = go start found0
+  where
+    go i found =
+      if i + 1 >= n then
+        Ok found
+      else if byteAt b i == 58 && byteAt b (i + 1) == 58 then
+        if found >= 0 || i + 2 < n && byteAt b (i + 2) == 58 then
+          Err i
+        else
+          go (i + 2) i
+      else
+        go (i + 1) found
 
 -- The 16-bit groups of `[lo, hi)`, split on `:`. `last` says the range ends
 -- the address, which is where an `IPv4address` may stand in place of two groups.
@@ -519,20 +539,24 @@ groupLoop : Bytes ->
   Bool ->
   List Int ->
   Result UrlError (List Int)
-groupLoop b base i hi last acc =
-  let end = findFrom (== 58) b i hi
-  let isLastToken = end >= hi
-  if isLastToken && last && containsDot b i end then match quadValues b i end
-    Some (x, y) => Ok (reverse (y :: x :: acc))
-    None => Err (UrlError HostPart (base + i) "not an IPv4 address")
-  else match hexGroup b i end
-    None =>
-      Err (UrlError HostPart (base + i) "a group is one to four hex digits")
-    Some g =>
-      if isLastToken then
-        Ok (reverse (g :: acc))
-      else
-        groupLoop b base (end + 1) hi last (g :: acc)
+groupLoop b base start hi last acc0 = go start acc0
+  where
+    go i acc =
+      let end = findFrom (== 58) b i hi
+      let isLastToken = end >= hi
+      if isLastToken
+        && last
+        && containsDot b i end then match quadValues b i end
+        Some (x, y) => Ok (reverse (y :: x :: acc))
+        None => Err (UrlError HostPart (base + i) "not an IPv4 address")
+      else match hexGroup b i end
+        None =>
+          Err (UrlError HostPart (base + i) "a group is one to four hex digits")
+        Some g =>
+          if isLastToken then
+            Ok (reverse (g :: acc))
+          else
+            go (end + 1) (g :: acc)
 
 containsDot : Bytes -> Int -> Int -> Bool
 containsDot b i end = findFrom (== 46) b i end < end
@@ -542,12 +566,14 @@ hexGroup b i end =
   if end - i < 1 || end - i > 4 then None else hexGroupAcc b i end 0
 
 hexGroupAcc : Bytes -> Int -> Int -> Int -> Option Int
-hexGroupAcc b i end acc =
-  if i >= end then
-    Some acc
-  else
-    let v = hexValue (byteAt b i)
-    if v < 0 then None else hexGroupAcc b (i + 1) end (acc * 16 + v)
+hexGroupAcc b start end acc0 = go start acc0
+  where
+    go i acc =
+      if i >= end then
+        Some acc
+      else
+        let v = hexValue (byteAt b i)
+        if v < 0 then None else go (i + 1) (acc * 16 + v)
 
 -- The two groups an `IPv4address` in `[i, end)` stands for.
 quadValues : Bytes -> Int -> Int -> Option (Int, Int)
