@@ -74,6 +74,7 @@ import test.sql_corpus.{
   CorpusClass(..),
   corpus,
   kwPositions,
+  kwPositionCases,
   kwSeedFor,
   seedNames,
   seedScript,
@@ -1846,9 +1847,10 @@ kwCoverageRow =
   let want =
     sort
       (flatMap
-        ((_, seed, tmpl) =>
+        (p =>
           map
-            ((i, w) => "\{kwSeedFor seed i}\t\{replaceAll "@" w tmpl}")
+            ((i, w) =>
+              "\{kwSeedFor p.posSeed i}\t\{replaceAll "@" w p.posTemplate}")
             (indexed keywordNames))
         kwPositions)
   labelFail
@@ -2730,18 +2732,8 @@ kwFamilies = ["select_term", "insert_col", "from_tbl", "tbl_alias"]
 kwFamilyCases : List Case
 kwFamilyCases =
   flatMap
-    ((name, seed, tmpl) =>
-      if any (== name) kwFamilies then
-        map
-          ((i, w) => Case {
-            cls = Kw,
-            seed = kwSeedFor seed i,
-            statement = replaceAll "@" w tmpl,
-          })
-          (indexed keywordNames)
-      else
-        [])
-    kwPositions
+    kwPositionCases
+    (filter (p => any (== p.posLabel) kwFamilies) kwPositions)
 
 test "corpus: each keyword bare as a result column, an INSERT column, a table and a table alias answers as sqlite3" = expectAll
   [

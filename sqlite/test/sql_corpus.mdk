@@ -928,29 +928,41 @@ nameCases =
 -- statements (`@` is the word).  A table position runs on `kwtabs`, one table
 -- per keyword; a column position on `kwcols`, whose table `t` has one column
 -- per keyword; a position that creates a table runs on `empty`.
+-- | One identifier position: its label, the seed it runs on, and the statement
+--   with `@` where the keyword goes.
+public export data KwPosition = KwPosition {
+  posLabel : String,
+  posSeed : String,
+  posTemplate : String,
+}
+
+kwPos : String -> String -> String -> KwPosition
+kwPos label seed template =
+  KwPosition { posLabel = label, posSeed = seed, posTemplate = template }
+
 export
-kwPositions : List (String, String, String)
+kwPositions : List KwPosition
 kwPositions = [
-  ("create_col", "empty", "CREATE TABLE t(x INT, @ INT)"),
-  ("create_tbl", "empty", "CREATE TABLE @(x INT)"),
-  ("select_term", "kwcols", "SELECT @ FROM t"),
-  ("where_term", "kwcols", "SELECT x FROM t WHERE @ = 1"),
-  ("where_rhs", "kwcols", "SELECT x FROM t WHERE x = @"),
-  ("qual_col", "kwcols", "SELECT t.@ FROM t"),
-  ("qual_tbl", "kwcols", "SELECT @.x FROM t AS \"@\""),
-  ("from_tbl", "kwtabs", "SELECT x FROM @"),
-  ("insert_tbl", "kwtabs", "INSERT INTO @ VALUES(1)"),
-  ("insert_col", "kwcols", "INSERT INTO t(@) VALUES(1)"),
-  ("update_set", "kwcols", "UPDATE t SET @ = 1"),
-  ("update_tbl", "kwtabs", "UPDATE @ SET x = 1"),
-  ("delete_tbl", "kwtabs", "DELETE FROM @"),
-  ("order_term", "kwcols", "SELECT x FROM t ORDER BY @"),
-  ("group_term", "kwcols", "SELECT x FROM t GROUP BY @"),
-  ("sel_alias", "kwcols", "SELECT x @ FROM t"),
-  ("sel_as", "kwcols", "SELECT x AS @ FROM t"),
-  ("tbl_alias", "kwcols", "SELECT x FROM t @"),
-  ("tbl_as", "kwcols", "SELECT x FROM t AS @"),
-  ("join_on", "kwcols", "SELECT x FROM t JOIN u ON @ = y"),
+  kwPos "create_col" "empty" "CREATE TABLE t(x INT, @ INT)",
+  kwPos "create_tbl" "empty" "CREATE TABLE @(x INT)",
+  kwPos "select_term" "kwcols" "SELECT @ FROM t",
+  kwPos "where_term" "kwcols" "SELECT x FROM t WHERE @ = 1",
+  kwPos "where_rhs" "kwcols" "SELECT x FROM t WHERE x = @",
+  kwPos "qual_col" "kwcols" "SELECT t.@ FROM t",
+  kwPos "qual_tbl" "kwcols" "SELECT @.x FROM t AS \"@\"",
+  kwPos "from_tbl" "kwtabs" "SELECT x FROM @",
+  kwPos "insert_tbl" "kwtabs" "INSERT INTO @ VALUES(1)",
+  kwPos "insert_col" "kwcols" "INSERT INTO t(@) VALUES(1)",
+  kwPos "update_set" "kwcols" "UPDATE t SET @ = 1",
+  kwPos "update_tbl" "kwtabs" "UPDATE @ SET x = 1",
+  kwPos "delete_tbl" "kwtabs" "DELETE FROM @",
+  kwPos "order_term" "kwcols" "SELECT x FROM t ORDER BY @",
+  kwPos "group_term" "kwcols" "SELECT x FROM t GROUP BY @",
+  kwPos "sel_alias" "kwcols" "SELECT x @ FROM t",
+  kwPos "sel_as" "kwcols" "SELECT x AS @ FROM t",
+  kwPos "tbl_alias" "kwcols" "SELECT x FROM t @",
+  kwPos "tbl_as" "kwcols" "SELECT x FROM t AS @",
+  kwPos "join_on" "kwcols" "SELECT x FROM t JOIN u ON @ = y",
 ]
 
 kwQuoted : String -> String
@@ -991,14 +1003,17 @@ kwSeedFor : String -> Int -> String
 kwSeedFor "kwtabs" i = kwTabsSeedName (i / kwTabsChunk)
 kwSeedFor seed _ = seed
 
+-- | The statements of one position: its template with each keyword in turn.
+export
+kwPositionCases : KwPosition -> List Case
+kwPositionCases p =
+  map
+    ((i, w) =>
+      mkCase Kw (kwSeedFor p.posSeed i) (replaceAll "@" w p.posTemplate))
+    (indexed keywordNames)
+
 kwCases : List Case
-kwCases =
-  flatMap
-    ((_, seed, tmpl) =>
-      map
-        ((i, w) => mkCase Kw (kwSeedFor seed i) (replaceAll "@" w tmpl))
-        (indexed keywordNames))
-    kwPositions
+kwCases = flatMap kwPositionCases kwPositions
 
 -- # Ref
 
