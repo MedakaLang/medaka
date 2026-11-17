@@ -2,7 +2,8 @@
 
    The two admission invariants (no shared DID, no shared handle ignoring
    case), each lookup path, the one rule that `hostingWithStore` replaces and
-   never admits, and the order `hostingAccounts` reports. A `Store` has no
+   never admits, the order `hostingAccounts` reports, and the pages
+   `hostingAccountsAfter` reads. A `Store` has no
    equality, so which one a lookup returned is told apart by the session
    secret it carries. -}
 
@@ -13,6 +14,7 @@ import lib.hosting.{
   accountDid,
   accountHandle,
   hostingAccounts,
+  hostingAccountsAfter,
   HostingRefusal(..),
   hostingAdmit,
   hostingBlobBytes,
@@ -28,7 +30,7 @@ import lib.hosting.{
 }
 import json.{Json(..), jObject}
 import bytes.{encodeUtf8}
-import list.{get}
+import list.{get, last}
 import string.{repeat}
 import lib.blob.{blobCid}
 import lib.store.{
@@ -190,6 +192,79 @@ test "hostingAccounts is ascending by DID whatever the admission order" =
       ["alice.example", "bob.example"]
       (map accountHandle (hostingAccounts backward)),
   ]
+
+-- # Pages by DID
+
+carol : Account
+carol = fixtureAccountOf "did:plc:carolaccount" "carol.example"
+
+trio : Hosting
+trio = admitted (hostingAdmit carol plainStore both)
+
+pageDids : Option String -> Int -> Hosting -> List String
+pageDids cursor n hosting =
+  map accountDid (hostingAccountsAfter cursor n hosting)
+
+test "a page of one account starts at the smallest DID and a cursor moves past it" = expectAll
+  [
+    expectEqual ["did:plc:aliceaccount"] (pageDids None 1 trio),
+    expectEqual
+      ["did:plc:bobaccount"]
+      (pageDids (Some "did:plc:aliceaccount") 1 trio),
+    expectEqual
+      ["did:plc:carolaccount"]
+      (pageDids (Some "did:plc:bobaccount") 1 trio),
+  ]
+
+test "the cursor's own account is not on the page it opens" =
+  expectEqual
+    ["did:plc:bobaccount", "did:plc:carolaccount"]
+    (pageDids (Some "did:plc:aliceaccount") 5 trio)
+
+test "a limit at or above the count returns every account, and 0 returns none" = expectAll
+  [
+    expectEqual (map accountDid (hostingAccounts trio)) (pageDids None 3 trio),
+    expectEqual (map accountDid (hostingAccounts trio)) (pageDids None 99 trio),
+    expectEqual [] (pageDids None 0 trio),
+    expectEqual [] (pageDids (Some "did:plc:aliceaccount") 0 trio),
+  ]
+
+test "a cursor at the last DID or past it leaves nothing" = expectAll [
+  expectEqual [] (pageDids (Some "did:plc:carolaccount") 5 trio),
+  expectEqual [] (pageDids (Some "did:plc:zzzz") 5 trio),
+]
+
+test "a cursor naming no hosted DID is a position in the order" = expectAll [
+  expectEqual
+    ["did:plc:bobaccount", "did:plc:carolaccount"]
+    (pageDids (Some "did:plc:aliceaccount0") 5 trio),
+  expectEqual ["did:plc:aliceaccount"] (pageDids (Some "did:plc:") 1 trio),
+  expectEqual
+    ["did:plc:carolaccount"]
+    (pageDids (Some "did:plc:bobaccountz") 1 trio),
+]
+
+test "paging an empty Hosting returns nothing" =
+  expectEqual [] (pageDids None 5 hostingEmpty)
+
+-- | Every page of `limit` accounts, followed by each page's last DID until a
+-- page comes back empty.
+walkPages : Int -> Hosting -> List String
+walkPages limit hosting = go None
+  where
+    go cursor = match hostingAccountsAfter cursor limit hosting
+      [] => []
+      page =>
+        let dids = map accountDid page
+        match last dids
+          None => dids
+          Some lastDid => dids ++ go (Some lastDid)
+
+prop "walking every page with any limit visits each hosted DID exactly once, ascending" (walk : (Int, List (Int, Int))) =
+  let (limit, ops) = walk
+  let hosting = fold applyOp hostingEmpty ops
+  walkPages ((limit % 8 + 8) % 8 + 1) hosting
+    == map accountDid (hostingAccounts hosting)
 
 test "the session secret is unset until configured, then readable" =
   let configured = hostingWithServerSecret testKey hostingEmpty

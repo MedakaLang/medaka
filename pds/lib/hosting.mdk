@@ -12,6 +12,7 @@
    case-sensitive), and no two share a handle (compared case-insensitively,
    since a handle is a domain name). -}
 
+import list.{take}
 import map as M
 import string.{toLower}
 import lib.atsyntax.{validateDid, validateHandle}
@@ -171,6 +172,26 @@ hostingWithStore account store hosting =
 export
 hostingAccounts : Hosting -> List Account
 hostingAccounts hosting = map fst (M.values hosting.byDid)
+
+{- | At most `n` hosted accounts strictly after the cursor DID, ascending by
+   DID. `None` starts at the smallest DID. A cursor that names no hosted DID is
+   a position in the order, so the accounts above it are returned. The read
+   costs `O(log n + limit)`: it descends to the cursor and stops at the page. -}
+export
+hostingAccountsAfter : Option String -> Int -> Hosting -> List Account
+hostingAccountsAfter cursor n hosting =
+  let found = M.entriesFrom cursor (Some (n + 1)) hosting.byDid
+  map (hosted => fst (snd hosted)) (take n (dropCursorKey cursor found))
+
+-- `entriesFrom` starts at its key inclusively, while a page cursor is
+-- exclusive, so the cursor's own row, when hosted, is dropped.
+dropCursorKey : Option String ->
+  List (String, (Account, Store)) ->
+  List (String, (Account, Store))
+dropCursorKey None found = found
+dropCursorKey _ [] = []
+dropCursorKey (Some cursor) (found@((did, _) :: rest)) =
+  if did == cursor then rest else found
 
 -- | How many accounts are hosted.
 export
