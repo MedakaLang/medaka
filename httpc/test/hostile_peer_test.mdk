@@ -1,0 +1,525 @@
+{- | The hostile-peer table of design section 6 and the framing cases of the
+   PDS's own client, held against the exchange engine.
+
+   Every script is fed whole, in 1-byte pieces and in 7-byte pieces, and each
+   split must end in the same step and body, with the peer's close after the
+   last piece and without it where a row says both. A test names its row
+   (`HP1` to `HP17`), or the `pds/test/httpclient_test.mdk` case it restates.
+   Nothing here reads a diagnostic's text: an error is matched by its
+   constructor, through `describe`.
+
+   Runs natively. The larger rows (a header section past 65,536 bytes, a
+   wire ceiling fed byte by byte) are deeper than the interpreter's call
+   stack allows. -}
+
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import http as H
+import http.{headerName, headerValue}
+import lib.engine.{Engine, Step(..), maxInterimResponses, maxWireBytes, start}
+import lib.response.{body, headers, reason, status}
+import string.{repeat}
+import test.{
+  Expectation, expectAll, expectAtMost, expectEach, expectEqual, fail
+}
+import testkit.script.{describe, feedAll, feedAllThenClose, pieces}
+
+-- # Helpers
+
+-- What a step says, with the body's text when there is a response.
+outcome : Step -> (String, Option String)
+outcome (Done response excess) =
+  (describe (Done response excess), B.decodeUtf8 (body response))
+outcome other = (describe other, None)
+
+-- The three splits every script is fed in: whole, 1-byte and 7-byte pieces.
+splits : List Int
+splits = [0, 1, 7]
+
+-- Each split of `script`, run by `run` from `start ceiling`, ends in `want`.
+onAllSplits : (List Bytes -> Engine -> Step) ->
+  Int ->
+  String ->
+  (String, Option String) ->
+  Expectation
+onAllSplits run ceiling script want =
+  expectEach
+    (map
+      (size => (
+        "pieces of \{intToString size}",
+        expectEqual
+          want
+          (outcome (run (pieces size (encodeUtf8 script)) (start ceiling))),
+      ))
+      splits)
+
+-- `onAllSplits` with no close and the largest ceiling.
+fed : String -> (String, Option String) -> Expectation
+fed = onAllSplits feedAll maxWireBytes
+
+-- `onAllSplits` with the peer's close after the last piece.
+fedThenClosed : String -> (String, Option String) -> Expectation
+fedThenClosed = onAllSplits feedAllThenClose maxWireBytes
+
+-- A script, what it says while the peer holds the connection open, and what
+-- it says once the peer closes it.
+openThenClosed : String ->
+  (String, Option String) ->
+  (String, Option String) ->
+  Expectation
+openThenClosed script open closed = expectEach [
+  ("without the close", fed script open),
+  ("with the close", fedThenClosed script closed),
+]
+
+needMore : (String, Option String)
+needMore = ("NeedMore", None)
+
+failed : String -> (String, Option String)
+failed name = ("Failed \{name}", None)
+
+malformed : (String, Option String)
+malformed = failed "ResponseMalformed"
+
+-- A step's description and body when it is `Done`, a failure otherwise.
+done : Int -> String -> Int -> (String, Option String)
+done code text excess = (
+  "Done \{intToString code} body=\{intToString (stringLength text)} bytes excess=\{intToString excess}",
+  Some text,
+)
+
+continue100 : String
+continue100 = "HTTP/1.1 100 Continue\r\n\r\n"
+
+final200 : String
+final200 = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"
+
+-- A chunked response carrying "abc" then "de", ended by the zero-length
+-- chunk and an empty trailer section.
+chunked : String
+chunked =
+  "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+
+-- A response that declares its own length, carrying `text`.
+declared : String -> String
+declared text =
+  "HTTP/1.1 200 OK\r\ncontent-length: \{intToString (stringLength text)}\r\n\r\n\{text}"
+
+-- # The hostile-peer table
+
+test "HP1: a declared body cut short is NeedMore, and malformed at the close" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nhello"
+    needMore
+    malformed
+
+test "HP2: a head cut mid-field is NeedMore, and malformed at the close" = expectEach
+  [
+    (
+      "in a field value",
+      openThenClosed
+        "HTTP/1.1 200 OK\r\ncontent-type: text/pl"
+        needMore
+        malformed,
+    ),
+    (
+      "in a field name",
+      openThenClosed "HTTP/1.1 200 OK\r\ncontent-le" needMore malformed,
+    ),
+    (
+      "in the status line",
+      openThenClosed "HTTP/1.1 20" needMore malformed,
+    ),
+  ]
+
+test "HP3: no bytes, then the close, is NoResponse" = expectEach [
+  ("fed nothing", fedThenClosed "" (failed "NoResponse")),
+  (
+    "fed empty chunks",
+    expectEqual
+      (failed "NoResponse")
+      (outcome
+        (feedAllThenClose [encodeUtf8 "", encodeUtf8 ""] (start maxWireBytes))),
+  ),
+]
+
+test "HP4: content-length 5242881 fails with the head alone, before any body byte" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-length: 5242881\r\n\r\n"
+    (failed "CeilingExceeded ParserCeiling")
+    (failed "CeilingExceeded ParserCeiling")
+
+-- A response with no length: a head, then `n` body bytes.
+untilClose : Int -> String
+untilClose n = "HTTP/1.1 200 OK\r\n\r\n" ++ repeat n "x"
+
+test "HP5: a close-delimited body past start 4096's ceiling is WireCeiling" = expectEach
+  [
+    (
+      "5000 bytes of body",
+      onAllSplits
+        feedAll
+        4096
+        (untilClose 5000)
+        (failed "CeilingExceeded WireCeiling"),
+    ),
+    (
+      "5000 bytes of body, then the close",
+      onAllSplits
+        feedAllThenClose
+        4096
+        (untilClose 5000)
+        (failed "CeilingExceeded WireCeiling"),
+    ),
+    (
+      "exactly 4096 bytes held, still reading",
+      onAllSplits feedAll 4096 (untilClose (4096 - 19)) needMore,
+    ),
+    (
+      "4097 bytes held",
+      onAllSplits
+        feedAll
+        4096
+        (untilClose (4097 - 19))
+        (failed "CeilingExceeded WireCeiling"),
+    ),
+  ]
+
+-- `n` fields, each `x-f: ` and `size` bytes of value, CRLF-terminated.
+fieldsOf : Int -> Int -> String
+fieldsOf n size = repeat n "x-f: \{repeat size "a"}\r\n"
+
+test "HP6: 101 fields, and a header section past 65,536 bytes, are ParserCeiling" = expectEach
+  [
+    (
+      "101 fields",
+      fed
+        "HTTP/1.1 200 OK\r\n\{fieldsOf 101 3}content-length: 0\r\n\r\n"
+        (failed "CeilingExceeded ParserCeiling"),
+    ),
+    (
+      "100 fields fit",
+      fed
+        "HTTP/1.1 200 OK\r\n\{fieldsOf 99 3}content-length: 0\r\n\r\n"
+        (done 200 "" 0),
+    ),
+    (
+      "a header section of 66 KiB",
+      fed
+        "HTTP/1.1 200 OK\r\n\{fieldsOf 66 1000}content-length: 0\r\n\r\n"
+        (failed "CeilingExceeded ParserCeiling"),
+    ),
+    (
+      "a header section of 79 KiB, with no blank line before the head limit",
+      fed
+        "HTTP/1.1 200 OK\r\n\{fieldsOf 80 1000}content-length: 0\r\n\r\n"
+        (failed "CeilingExceeded ParserCeiling"),
+    ),
+  ]
+
+test "HP7: five 100 Continue then a 200 is Done 200 with its body" =
+  fed (repeat maxInterimResponses continue100 ++ final200) (done 200 "hi" 0)
+
+test "HP8: six 100 Continue then a 200 is InterimCeiling" =
+  fed
+    (repeat (maxInterimResponses + 1) continue100 ++ final200)
+    (failed "CeilingExceeded InterimCeiling")
+
+test "HP9: a 103 with a link field, then a 200, is Done 200" =
+  fed
+    ("HTTP/1.1 103 Early Hints\r\nlink: </a.css>; rel=preload\r\n\r\n"
+      ++ final200)
+    (done 200 "hi" 0)
+
+test "HP10: a 101 Switching Protocols is ResponseMalformed" =
+  fed
+    "HTTP/1.1 101 Switching Protocols\r\nupgrade: x\r\nconnection: upgrade\r\n\r\n"
+    malformed
+
+test "HP11: a declared body of 2 and 5 more bytes is Done 200 hi with excess 5" = expectEach
+  [
+    (
+      "without the close",
+      fed
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhiEXTRA"
+        (done 200 "hi" 5),
+    ),
+    (
+      "with the close",
+      fedThenClosed
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhiEXTRA"
+        (done 200 "hi" 5),
+    ),
+  ]
+
+test "HP12: a complete chunked response then the start of another is Done with excess 17" = expectEach
+  [
+    (
+      "without the close",
+      fed "\{chunked}HTTP/1.1 200 OK\r\n" (done 200 "abcde" 17),
+    ),
+    (
+      "with the close",
+      fedThenClosed "\{chunked}HTTP/1.1 200 OK\r\n" (done 200 "abcde" 17),
+    ),
+  ]
+
+test "HP13: transfer-encoding and content-length together are NeedMore, and malformed at the close" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-length: 5\r\ntransfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    needMore
+    malformed
+
+test "HP14: duplicate differing lengths, a bare LF, an obs-fold and a gzip coding are malformed at the close" = expectEach
+  [
+    (
+      "duplicate differing content-length",
+      fedThenClosed
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncontent-length: 3\r\n\r\nhello"
+        malformed,
+    ),
+    (
+      "a bare LF",
+      fedThenClosed "HTTP/1.1 200 OK\nx-f: a\ncontent-length: 2\n\nhi" malformed,
+    ),
+    (
+      "a bare LF among CRLF lines",
+      fedThenClosed
+        "HTTP/1.1 200 OK\r\nx-f: a\ncontent-length: 2\r\n\r\nhi"
+        malformed,
+    ),
+    (
+      "an obs-fold",
+      fedThenClosed
+        "HTTP/1.1 200 OK\r\nx-f: a\r\n b\r\ncontent-length: 2\r\n\r\nhi"
+        malformed,
+    ),
+    (
+      "transfer-encoding: gzip",
+      fedThenClosed
+        "HTTP/1.1 200 OK\r\ntransfer-encoding: gzip\r\n\r\nhello"
+        malformed,
+    ),
+  ]
+
+test "HP15: a response with no length is NeedMore, and Done at the close" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\nuntil close"
+    needMore
+    (done 200 "until close" 0)
+
+test "HP16: a chunked response missing its zero chunk is NeedMore, and malformed at the close" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n"
+    needMore
+    malformed
+
+test "HP17: a 204 with no framing then 3 more bytes is Done 204 with excess 3" = expectEach
+  [
+    (
+      "without the close",
+      fed "HTTP/1.1 204 No Content\r\n\r\nabc" (done 204 "" 3),
+    ),
+    (
+      "with the close",
+      fedThenClosed "HTTP/1.1 204 No Content\r\n\r\nabc" (done 204 "" 3),
+    ),
+  ]
+
+-- # The PDS framing cases, over the engine
+
+-- Named for the cases of `pds/test/httpclient_test.mdk`, in its order.
+
+-- Bytes allocated by feeding `ps` to an engine.
+allocFor : List Bytes -> <IO> Float
+allocFor ps =
+  let before = allocBytes ()
+  let _ = feedAll ps (start maxWireBytes)
+  allocBytes () - before
+
+-- A chunked response of `n` 3-byte chunks, cut into 1 KiB pieces.
+chunkedPieces : Int -> List Bytes
+chunkedPieces n =
+  pieces
+    1024
+    (encodeUtf8
+      ("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
+        ++ repeat n "3\r\nabc\r\n"
+        ++ "0\r\n\r\n"))
+
+test "PDS: chunked-body parse cost grows linearly, not quadratically, with chunk count" =
+  let small = chunkedPieces 10
+  let medium = chunkedPieces 100
+  let large = chunkedPieces 1000
+  let costSmall = allocFor small
+  let costMedium = allocFor medium
+  let costLarge = allocFor large
+  expectEach [
+    (
+      "100 chunks cost no more than 300x the 10-chunk baseline",
+      expectAtMost (costSmall * 300.0) costMedium,
+    ),
+    (
+      "1000 chunks cost no more than 300x the 100-chunk baseline",
+      expectAtMost (costMedium * 300.0) costLarge,
+    ),
+  ]
+
+test "PDS: transfer coding is ASCII case-insensitive" =
+  fed
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+    (done 200 "hello" 0)
+
+test "PDS: unsupported transfer coding remains rejected" =
+  fedThenClosed
+    "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\nhello"
+    malformed
+
+test "PDS: malformed response keeps the legacy PDS diagnostic and class" = expectEach
+  [
+    (
+      "a truncated status line is ResponseMalformed at the close",
+      fedThenClosed "HTTP/1.1 200" malformed,
+    ),
+    (
+      "no byte at all is NoResponse, which the one-shot parser called malformed",
+      fedThenClosed "" (failed "NoResponse"),
+    ),
+  ]
+
+test "PDS: resource response keeps the legacy PDS diagnostic and class" =
+  fedThenClosed
+    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n100001\r\n"
+    (failed "CeilingExceeded ParserCeiling")
+
+test "PDS: a response that declares its length ends where it said it would" =
+  fed (declared "hello") (done 200 "hello" 0)
+
+test "PDS: a declared body one byte short of its length has not ended" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhell"
+    needMore
+    malformed
+
+test "PDS: a header section that has not arrived has not ended" =
+  fed "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n" needMore
+
+test "PDS: a declared empty body ends at the end of the header section" =
+  fed "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n" (done 200 "" 0)
+
+test "PDS: a 204 that declares no framing at all ends at the end of its headers" =
+  fed "HTTP/1.1 204 No Content\r\nx-note: none\r\n\r\n" (done 204 "" 0)
+
+test "PDS: a peer that sent on past its response ends where the response did" =
+  fed "\{declared "hello"}HTTP/1.1 200 OK\r\n" (done 200 "hello" 17)
+
+test "PDS: a chunked response ends after its zero-length chunk and trailers" =
+  fed chunked (done 200 "abcde" 0)
+
+test "PDS: a chunked response still short of its terminator has not ended" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n"
+    needMore
+    malformed
+
+test "PDS: a chunked response missing its terminating chunk has not ended" =
+  fed
+    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n"
+    needMore
+
+test "PDS: decoding a chunked response at its boundary yields the whole body" =
+  fed chunked (done 200 "abcde" 0)
+
+test "PDS: a response declaring no length of its own ends only at the close" =
+  openThenClosed
+    "HTTP/1.1 200 OK\r\ncontent-type: text/plain\r\n\r\nhello"
+    needMore
+    (done 200 "hello" 0)
+
+-- # A round trip through the stdlib's own response producer
+
+-- The fields a parsed response reports, as (name, text) pairs.
+fieldPairs : List H.Header -> List (String, Option String)
+fieldPairs fields =
+  map (f => (headerName f, B.decodeUtf8 (headerValue f))) fields
+
+-- A response the stdlib serializes: its status, reason, given fields and
+-- body, with the `content-length` that `serializeResponse` adds.
+data Sent = Sent Int String (List (String, String)) String
+
+-- The bytes of `sent`, built by `makeResponse` and `serializeResponse`.
+wireOf : Sent -> Bytes
+wireOf (Sent code why fields text) =
+  let built =
+    map
+      (pair =>
+        resultOrPanic
+          "test setup: makeHeader"
+          (H.makeHeader (fst pair) (encodeUtf8 (snd pair))))
+      fields
+  H.serializeResponse
+    (resultOrPanic
+      "test setup: makeResponse"
+      (H.makeResponse code why built (encodeUtf8 text)))
+
+-- Fed in `size`-byte pieces, `sent` comes back as it was sent.
+backAs : Sent -> Int -> Expectation
+backAs (Sent code why fields text) size =
+  match (feedAll
+    (pieces size (wireOf (Sent code why fields text)))
+    (start maxWireBytes))
+    Done response excess => expectAll [
+      expectEqual code (status response),
+      expectEqual why (reason response),
+      expectEqual
+        (map (pair => (fst pair, Some (snd pair))) fields
+          ++ [("content-length", Some (intToString (stringLength text)))])
+        (fieldPairs (headers response)),
+      expectEqual (Some text) (B.decodeUtf8 (body response)),
+      expectEqual 0 excess,
+    ]
+    other => fail "expected Done, got \{describe other}"
+
+roundTrips : List (String, Sent)
+roundTrips = [
+  (
+    "a 200 with two fields and a body",
+    Sent 200 "OK" [("content-type", "text/plain"), ("x-id", "7")] "hello world",
+  ),
+  (
+    "an empty body",
+    Sent 404 "Not Found" [("x-why", "gone")] "",
+  ),
+  (
+    "a body that holds a whole second head",
+    Sent
+      200
+      "OK"
+      []
+      "line one\r\n\r\nHTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n",
+  ),
+  (
+    "repeated fields in their order",
+    Sent 200 "OK" [("set-cookie", "a=1"), ("set-cookie", "b=2")] "x",
+  ),
+  (
+    "a 10,000-byte body",
+    Sent 500 "Internal Server Error" [] (repeat 10000 "z"),
+  ),
+  (
+    "an empty reason",
+    Sent 200 "" [] "no reason",
+  ),
+]
+
+test "round trip: a response from makeResponse and serializeResponse comes back in every split" =
+  expectEach
+    (flatMap
+      (row =>
+        map
+          (size => (
+            "\{fst row}, pieces of \{intToString size}",
+            backAs (snd row) size,
+          ))
+          splits)
+      roundTrips)
