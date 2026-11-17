@@ -12,9 +12,11 @@
    probe that declassifies before printing its taint line (liveness), C8
    C2's subject without `@noinline`, inlined into the probe (the inlining
    arm, `O0`), C9 a probe that reads an uninitialised byte (origin), C10 an
-   allocation sized by a secret. C11 is the slice's own: a secret `if` in a
-   module that is not audited, reached by a tail call from an audited
-   function, whose frame the tail call removes (`O0`).
+   allocation sized by a secret. C11 is a secret `if` in a module that is
+   not audited, reached by a tail call from an audited function, whose
+   frame the tail call removes (`O0`). C12 is C2's `if` in a `where`-bound
+   loop, which the kept IR files under "program" (`O0`). C1 also holds that
+   each `Audit` names the valgrind and clang it ran on.
 
    The primitive rows follow the controls: `lib.hkdf` over
    `xcrypto/test/ct/hkdf_probe.mdk`, whose salts, input keying material and
@@ -30,6 +32,9 @@
    plaintext, and the tag-check entry `tagCheck` over a tainted key, for
    plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17,
    at `O0` and `O2`; `open`, which branches on the verdict, is not audited.
+   Last, two mutants of the real modules, made in scratch copies: a secret
+   `if` in the `where`-bound loop of ChaCha20's `twentyRounds` and in that
+   of HKDF's `blocks`, each red at `O0` under the real probe.
 
    Runs natively: the controls spawn `medaka`, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
@@ -40,7 +45,7 @@ import lib.chacha20_poly1305.{aeadKeyFromBytes, aeadNonceFromBytes, seal}
 import lib.hkdf.{Prk, expand, extract, prkFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.words.{loadLE, storeLE}
-import string.{lines, startsWith, unlines}
+import string.{lines, replaceOnce, startsWith, unlines}
 import test.{
   Expectation(..),
   expectAll,
@@ -48,6 +53,7 @@ import test.{
   expectFindings,
   expectLineContainsAll,
   expectNoFindings,
+  expectTextContainsAll,
 }
 import testkit.ct_audit.{
   Audit(..),
@@ -225,7 +231,16 @@ test "C1: straight-line U32 arithmetic is clean at O0 and O2" =
       clean "C1 at O2" o2,
       expectEqual want (outLine o0),
       expectEqual want (outLine o2),
+      expectReceipt o0,
+      expectReceipt o2,
     ])
+
+-- | The audit ran and its receipt names the valgrind and the clang it ran on.
+expectReceipt : Result String Audit -> Expectation
+expectReceipt (Ok a) =
+  expectTextContainsAll ["valgrind-", "clang version"] a.receipt
+expectReceipt (Err e) =
+  Fail "the audit could not run: \{e}" "a receipt" "an Err"
 
 {- | At `O2` clang turns this `if` into a cmov, which memcheck does not
    report, so the audit sees nothing there; that is why `O0` exists. -}
@@ -332,6 +347,27 @@ test "C11: a secret if reached by a tail call from audited code is red at O0" =
         (audit O0),
       clean "C11 at O2" (audit O2),
     ])
+
+-- | C2's branch in a recursive `where`-bound loop, which the emitter lifts
+-- to `go$lib.subject$0$lb` and files under "program".
+whereLoopBody : String
+whereLoopBody =
+  """go 1 a
+  where
+    go n x =
+      if n == 0 then
+        if U32.toInt x > 100 then x + b else b
+      else
+        go (n - 1) x"""
+
+test "C12: a secret if in a where-bound loop of an audited function is red at O0" = control
+  (subjectU32 noinline "choose" whereLoopBody)
+  (probe "choose" "choose a b")
+  (audit =>
+    flagged
+      "C12 at O0"
+      ["O0:", "in audited lib.subject.choose", "go$lib.subject$"]
+      (audit O0))
 
 -- # HKDF-SHA-256
 
@@ -631,4 +667,84 @@ test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted ke
       expectEqual aeadOut (stdoutLines "out " o2),
       expectEqual (Ok 96) (map length (stdoutLines "taint " o0)),
       expectEqual (Ok 96) (map length (stdoutLines "taint " o2)),
+    ])
+
+-- # The real modules' lifted loops
+
+-- | The file at `path` under `xcrypto/`, paired with `path`.
+realFile : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (String, String)
+realFile path =
+  map (text => (path, text)) (readFile (underRoot "xcrypto/\{path}"))
+
+-- | `text` with each `(old, new)` replaced in turn, or an `Err` when an `old`
+-- does not occur exactly once.
+applyEdits : List (String, String) -> String -> Result String String
+applyEdits [] text = Ok text
+applyEdits ((old, new) :: rest) text = do
+  edited <- replaceOnce old new text
+  applyEdits rest edited
+
+{- | Runs `grade` with the `O0` audit of `probe`, over a scratch copy of the
+   files `probe.main` needs (`kept`, unchanged, and `path`, with `edits`
+   applied), so the real `lib/` is never changed. A file that cannot be
+   read, or an edit that does not apply once, fails. -}
+mutantAudit : Probe ->
+  List String ->
+  String ->
+  List (String, String) ->
+  (Result String Audit -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+mutantAudit real kept path edits grade =
+  let tree = do
+    copies <- traverse realFile ("medaka.toml" :: real.main :: kept)
+    (_, text) <- realFile path
+    edited <- applyEdits edits text
+    Ok ((path, edited) :: copies)
+  match tree
+    Err e => Fail "the mutant could not be made: \{e}" "a mutant tree" "an Err"
+    Ok files => withToolchain (tc => withTree files (dir =>
+      grade (runAudit tc { real | root = dir } O0)))
+
+{- | A secret `if` whose arms are the same state, in the `where`-bound loop
+   of `twentyRounds`: the vectors would still pass, and the branch reports
+   in the lifted `go$lib.chacha20$0$lb`, which the kept IR files under
+   "program". -}
+test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
+  mutantAudit
+    (chachaProbe ())
+    ["lib/words.mdk"]
+    "lib/chacha20.mdk"
+    [
+      (
+        "    go n s = if n == 0 then s else go (n - 1) (doubleRound s)\n",
+        """    go n s =
+      if n == 0 then
+        s
+      else
+        let t = doubleRound s
+        go (n - 1) (if U32.toInt t.c0.b > 100 then t else t)
+""",
+      ),
+    ]
+    (flagged "the ChaCha20 mutant at O0" [
+      "O0:", "in audited lib.chacha20", "go$lib.chacha20$"
+    ])
+
+-- | The same for the `where`-bound loop of HKDF's `blocks`, branching on the
+-- first byte of each block.
+test "HKDF mutant: a secret if in blocks' loop is red at O0" =
+  mutantAudit
+    (hkdfProbe ())
+    []
+    "lib/hkdf.mdk"
+    [
+      ("import bytes as B\n", "import bytes as B\nimport u8 as U8\n"),
+      (
+        "        t :: go (i + 1) t",
+        "        t :: go (i + 1) (if U8.toInt t[0] > 100 then t else t)",
+      ),
+    ]
+    (flagged "the HKDF mutant at O0" [
+      "O0:", "in audited lib.hkdf", "go$lib.hkdf$"
     ])

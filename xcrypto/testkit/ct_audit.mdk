@@ -13,9 +13,18 @@
 
    - `O2`: every memcheck error is a finding, since clang turns a short
      source branch into cmov, which memcheck does not report.
-   - `O0`: an error is a finding unless its innermost frame is the probe's
-     own code, where the FFI `Int` return check on ctTaint's result
-     branches; an audited frame is not required, since a tail call
+   - `O0`: the stack is read from the innermost frame outward, passing
+     over each frame the kept IR files under `program` other than the
+     probe's main: a lifted local function (`go$<module>$N$lb`, with an
+     empty module segment for core's), a module initialiser, a slot or
+     call helper. The error is excused only when the first frame it stops
+     at is the probe's main or a function of the probe's module, where the
+     FFI `Int` return check on ctTaint's result branches. Any other frame
+     (an audited or other module, an impl, the C runtime, an unwound `???`)
+     makes it a finding, and so does a stack of passed-over frames alone.
+     The probe's main is filed under `program`, but `program` cannot stand
+     for the probe's own code: a `where`-bound loop of an audited module is
+     filed there too. An audited frame is not required, since a tail call
      (`musttail`) removes the audited caller's frame from the stack.
    - Inlining: Medaka inlines at every clang level, so at `O0` each function
      the probe imports by name from an audited module must be a `noinline`
@@ -28,7 +37,11 @@
    - Division: at `O0`, a division or remainder of the kept IR whose divisor
      is not computed from literals alone, in a function reached by direct
      calls from an audited module's functions, is a finding; the tagged
-     literal 32 of `U32.rotateLeft` is computed from literals.
+     literal 32 of `U32.rotateLeft` is computed from literals. The arm
+     judges the divisor only: a secret dividend over a literal divisor,
+     which `-O2` turns into a multiply and a shift and `-O0` leaves a
+     `udiv`, is not a finding, since whether a dividend is secret is not
+     in the IR, and memcheck reports no division.
 
    A frame is in a module when its symbol decodes to it (`decodeSymbol`)
    or its `define` follows an `; mdk-module` line naming it; the probe's
@@ -221,11 +234,19 @@ symbolHex symbol = match stripPrefix "mdk.user." symbol
   Some h => Some h
   None => stripPrefix "mdk.worker.raw." symbol
 
--- | `module.binding` for a decodable symbol, the symbol itself otherwise.
+{- | `module.binding` for a decodable symbol, the lifted name, such as
+   `go$lib.chacha20$0$lb`, for a lifted local function, and the symbol
+   itself otherwise. -}
 symbolLabel : String -> String
 symbolLabel symbol = match decodeSymbol symbol
   Some (moduleId, binding) => "\{moduleId}.\{binding}"
-  None => symbol
+  None => optionOr symbol (liftedName symbol)
+
+liftedName : String -> Option String
+liftedName symbol = do
+  hex <- symbolHex symbol
+  name <- fromResult (decodeString hex)
+  if contains "$" name then Some name else None
 
 -- # The kept IR
 
@@ -532,26 +553,31 @@ data Frames = Frames {
 isProbeFrame : Frames -> String -> Bool
 isProbeFrame known frame =
   frame == "mdk_program_main"
-    || elem (frameOwner known.owners frame) [
-      Some "program",
-      Some known.probeModule,
-    ]
+    || frameOwner known.owners frame == Some known.probeModule
+
+-- | Whether the `O0` walk passes over `frame`: a function the kept IR files
+-- under `program`, other than the probe's main.
+isPassedOver : Frames -> String -> Bool
+isPassedOver known frame =
+  frame /= "mdk_program_main" && frameOwner known.owners frame == Some "program"
 
 levelFinding : Level -> Frames -> MemError -> Option String
 levelFinding O2 _ e = Some "O2: \{e.kind}, stack \{stackText e}"
-levelFinding O0 known e = match e.frames
-  innermost :: _ if not (isProbeFrame known innermost) =>
-    Some (o0Finding known e innermost)
-  _ => None
+levelFinding O0 known e = match find (f => not (isPassedOver known f)) e.frames
+  Some frame if isProbeFrame known frame => None
+  Some frame => Some (o0Finding known e frame)
+  None =>
+    Some "O0: \{e.kind} in no frame the walk stops at, stack \{stackText e}"
 
+-- | The `O0` finding for `e`, whose walk stopped at `frame`.
 o0Finding : Frames -> MemError -> String -> String
-o0Finding known e innermost =
+o0Finding known e frame =
   let audited = map Some known.underAudit
   match find (f => elem (frameOwner known.owners f) audited) e.frames
-    Some frame =>
-      "O0: \{e.kind} in audited \{symbolLabel frame}, stack \{stackText e}"
+    Some inAudit =>
+      "O0: \{e.kind} in audited \{symbolLabel inAudit}, stack \{stackText e}"
     None =>
-      "O0: \{e.kind} outside the probe's own code, in \{symbolLabel innermost}, stack \{stackText e}"
+      "O0: \{e.kind} outside the probe's own code, in \{symbolLabel frame}, stack \{stackText e}"
 
 originFinding : Level -> MemError -> Option String
 originFinding level e =

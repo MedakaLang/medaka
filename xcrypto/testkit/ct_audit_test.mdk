@@ -1,8 +1,10 @@
-{- | The readers of `ct_audit` over captured text, and its toolchain check.
+{- | The readers and judges of `ct_audit` over captured text, and its
+   toolchain check.
 
    The memcheck log is a run of a probe whose array index is secret; the IR
-   is cut from a kept IR, with symbols for a scratch `lib.subject`. The
-   audits themselves run in `xcrypto/test/constant_time_test.mdk`. -}
+   is cut from a kept IR, with symbols for a scratch `lib.subject`; the
+   stacks of the `O0` walk use symbols of a kept IR. The audits themselves
+   run in `xcrypto/test/constant_time_test.mdk`. -}
 import list.{sort}
 import map as M
 import string.{unlines}
@@ -19,13 +21,17 @@ import testkit.ct_audit.{
   Frames(..),
   Level(..),
   MemError(..),
+  Run(..),
   Tools(..),
+  contextFinding,
   decodeSymbol,
   defaultTools,
   divisionFindings,
   entryFindings,
   errorContexts,
   levelFinding,
+  livenessFindings,
+  originFinding,
   parseMemcheck,
   readIr,
   withToolchainOf,
@@ -137,6 +143,14 @@ test "decodeSymbol: None for any other symbol" = expectAll
     expectEqual None (decodeSymbol "mdk.user.785f5f79"),
   ]
 
+test "decodeSymbol: None for an empty module or binding" = expectAll
+  [
+    -- `m__choose`
+    expectEqual None (decodeSymbol "mdk.user.6d5f5f63686f6f7365"),
+    -- `m<hex of lib>__`
+    expectEqual None (decodeSymbol "mdk.worker.raw.6d3663363936325f5f"),
+  ]
+
 -- # divisionFindings
 
 {- | A kept IR cut down to five functions: `lib.subject.scale` divides by
@@ -192,6 +206,29 @@ test "divisionFindings: a non-literal divisor in the direct-call closure, not a 
 
 test "divisionFindings: nothing when no module is audited" =
   expectEqual [] (divisionFindings [] divisionIr)
+
+-- | `lib.subject.scale` with an unsigned remainder and a floating-point
+-- division and remainder, each by its argument.
+remainderIr : String
+remainderIr =
+  """; mdk-module module.6c69622e7375626a656374
+define internal tailcc i64 @mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f7363616c65(i64 %arg0, i64 %arg1, double %arg2, double %arg3) noinline {
+entry:
+  %t1 = urem i64 %arg0, %arg1
+  %t2 = fdiv double %arg2, %arg3
+  %t3 = frem double %arg2, %arg3
+  ret i64 %t1
+}
+"""
+
+test "divisionFindings: urem, fdiv and frem are divisions" =
+  expectEqual
+    [
+      "division: urem by %arg1 in lib.subject.scale (reached from lib.subject.scale)",
+      "division: fdiv by %arg3 in lib.subject.scale (reached from lib.subject.scale)",
+      "division: frem by %arg3 in lib.subject.scale (reached from lib.subject.scale)",
+    ]
+    (divisionFindings ["lib.subject"] remainderIr)
 
 -- # The inlining arm
 
@@ -258,13 +295,56 @@ test "entryFindings: an audited module imported without names, or not at all" = 
         "program"),
   ]
 
+test "entryFindings: a wildcard import of an audited module names no function" =
+  expectEqual
+    [
+      "attribution: the probe imports audited module lib.subject without naming its functions, so its entries cannot be checked",
+      "attribution: the probe imports no function by name from an audited module",
+    ]
+    (chooseFindings
+      "(DUse false (UseWild (\"lib\" \"subject\")))"
+      " noinline"
+      "program")
+
 -- # The O0 rule
 
--- | A probe `probe` auditing `lib.subject`; `helper` is a function of the
--- probe's own module, known only from the kept IR.
+-- | `go$lib.subject$0$lb`, a `where`-bound loop of the audited module,
+-- which the kept IR files under `program`.
+subjectLoop : String
+subjectLoop = "mdk.user.676f246c69622e7375626a6563742430246c62"
+
+-- | `go$$3$lb`, a loop core lifted, with an empty module segment.
+coreLoop : String
+coreLoop = "mdk.user.676f242433246c62"
+
+-- | `go$probe$0$lb`, a loop of the probe's own module.
+probeLoop : String
+probeLoop = "mdk.user.676f2470726f62652430246c62"
+
+-- | The slot of `max` in `Ord Int`.
+maxSlot : String
+maxSlot = "mdk.slot.636f72653a3a4f72647c496e747c.6d6178"
+
+-- | `lib.subject.choose`, an audited entry.
+chooseWorker : String
+chooseWorker =
+  "mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f63686f6f7365"
+
+{- | A probe `probe` auditing `lib.subject`: its lambda `mdk.gen.lambda.1`
+   is known only from the kept IR, and its main, the loops, the slot and
+   the call helpers are filed under `program`, as the kept IR files them. -}
 probeFrames : Frames
 probeFrames = Frames {
-  owners = M.fromList [("mdk.gen.lambda.1", "probe")],
+  owners = M.fromList [
+    ("mdk.gen.lambda.1", "probe"),
+    ("mdk_program_main", "program"),
+    (subjectLoop, "program"),
+    (coreLoop, "program"),
+    (probeLoop, "program"),
+    (maxSlot, "program"),
+    ("mdk.slotcall.1", "program"),
+    ("mdk.vectorcall.1", "program"),
+  ],
   underAudit = ["lib.subject"],
   probeModule = "probe",
 }
@@ -322,6 +402,157 @@ test "levelFinding O0: any other error is a finding, naming an audited frame whe
           "mdk.worker.raw.6d36633639363232653638363536633730363537325f5f7069636b4d6178",
           "mdk_program_main",
         ])),
+  ]
+
+test "levelFinding O0: the walk passes over program frames to the probe's code" = expectAll
+  [
+    expectEqual
+      None
+      (levelFinding O0 probeFrames (branchAt [probeLoop, "mdk_program_main"])),
+    expectEqual
+      None
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [
+          maxSlot,
+          "mdk.slotcall.1",
+          "mdk.gen.lambda.1",
+          "mdk_program_main",
+        ])),
+  ]
+
+test "levelFinding O0: a program loop called from audited code is a finding" = expectAll
+  [
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited lib.subject.choose, stack go$lib.subject$0$lb < lib.subject.choose < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [subjectLoop, chooseWorker, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited lib.subject.choose, stack go$$3$lb < mdk.vectorcall.1 < lib.subject.choose < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [
+          coreLoop,
+          "mdk.vectorcall.1",
+          chooseWorker,
+          "mdk_program_main",
+        ])),
+  ]
+
+test "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" = expectAll
+  [
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in ???, stack ??? < mdk_program_main")
+      (levelFinding O0 probeFrames (branchAt ["???", "mdk_program_main"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in mdk_alloc, stack go$probe$0$lb < mdk_alloc < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [probeLoop, "mdk_alloc", "mdk_program_main"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in no frame the walk stops at, stack go$$3$lb < mdk.slotcall.1")
+      (levelFinding O0 probeFrames (branchAt [coreLoop, "mdk.slotcall.1"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in no frame the walk stops at, stack ")
+      (levelFinding O0 probeFrames (branchAt [])),
+  ]
+
+test "levelFinding O2: an error in the probe's own code is a finding" = expectAll
+  [
+    expectEqual
+      (Some
+        "O2: Conditional jump or move depends on uninitialised value(s), stack mdk_program_main")
+      (levelFinding O2 probeFrames (branchAt ["mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O2: Conditional jump or move depends on uninitialised value(s), stack mdk.gen.lambda.1 < mdk_program_main")
+      (levelFinding
+        O2
+        probeFrames
+        (branchAt ["mdk.gen.lambda.1", "mdk_program_main"])),
+  ]
+
+-- # The origin and liveness arms
+
+test "originFinding: an error memcheck traces to no origin is a finding" =
+  expectEqual
+    (Some
+      "origin: O0 Invalid read of size 4 traced to none recorded, not to the shim's client request, stack mdk_alloc")
+    (originFinding O0 MemError {
+      kind = "Invalid read of size 4",
+      origin = "",
+      frames = ["mdk_alloc"],
+    })
+
+-- | A run that exited 0 with `out` as its stdout and no memcheck error.
+runOf : String -> Run
+runOf out = Run { code = 0, out = out, errors = [], contexts = Some 0 }
+
+tainted : Run
+tainted = runOf "taint r 255\nout 7\ngc 0\n"
+
+plain : Run
+plain = runOf "taint r 0\nout 7\ngc 0\n"
+
+test "livenessFindings: a tainted run and a quiet no-taint run are clean" =
+  expectEqual [] (livenessFindings tainted plain)
+
+test "livenessFindings: each broken run names its arm" = expectAll [
+  expectEqual
+    ["liveness: the probe printed no taint line"]
+    (livenessFindings (runOf "out 7\ngc 0\n") plain),
+  expectEqual
+    ["liveness: the collector ran 3 times"]
+    (livenessFindings (runOf "taint r 255\ngc 3\n") plain),
+  expectEqual
+    ["liveness: the probe did not print one gc line"]
+    (livenessFindings (runOf "taint r 255\n") plain),
+  expectEqual
+    ["liveness: the tainted run exited 2"]
+    (livenessFindings { tainted | code = 2 } plain),
+  expectEqual
+    ["liveness: the no-taint run has 1 memcheck errors: Invalid read of size 4"]
+    (livenessFindings tainted { plain |
+      errors = [
+        MemError {
+          kind = "Invalid read of size 4",
+          origin = "",
+          frames = ["mdk_alloc"],
+        },
+      ],
+    }),
+  expectEqual
+    [
+      "liveness: the no-taint run still carries taint on r, so CT_NO_TAINT did not reach the shim",
+    ]
+    (livenessFindings tainted tainted),
+  expectEqual
+    ["liveness: the no-taint run exited 1"]
+    (livenessFindings tainted { plain | code = 1 }),
+]
+
+test "contextFinding: a summary that disagrees with the errors read, or none" = expectAll
+  [
+    expectEqual [] (contextFinding "tainted" tainted),
+    expectEqual
+      [
+        "memcheck: the tainted run's log counts 2 error contexts and the reader found 0",
+      ]
+      (contextFinding "tainted" { tainted | contexts = Some 2 }),
+    expectEqual
+      ["memcheck: the tainted run's log has no ERROR SUMMARY line"]
+      (contextFinding "tainted" { tainted | contexts = None }),
   ]
 
 -- # The toolchain
