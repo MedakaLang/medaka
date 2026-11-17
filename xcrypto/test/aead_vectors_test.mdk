@@ -27,12 +27,12 @@ import lib.chacha20_poly1305.{
   seal,
   tagCheck,
 }
+import lib.refusal.{Refusal(..)}
 import test.{
   Expectation(..),
   expectAll,
   expectEach,
   expectEqual,
-  expectErrContains,
   expectNoFindings,
   expectTextContainsAll,
 }
@@ -91,12 +91,12 @@ gradeOddNonce c bits = do
 -- | A valid case: `seal` gives `ct ++ tag` and `open` of it gives `msg`.
 gradeValid : Case -> Bytes -> Bytes -> Bytes -> Result String Graded
 gradeValid c key nonce aad = do
-  k <- aeadKeyFromBytes key
-  n <- aeadNonceFromBytes nonce
+  k <- mapErr display (aeadKeyFromBytes key)
+  n <- mapErr display (aeadNonceFromBytes nonce)
   msg <- hexField "msg" c.fields
   ct <- hexField "ct" c.fields
   tag <- hexField "tag" c.fields
-  sealed <- seal k n aad msg
+  sealed <- mapErr display (seal k n aad msg)
   let sealedFinding =
     if sealed == B.concat [ct, tag] then
       []
@@ -115,8 +115,8 @@ gradeValid c key nonce aad = do
 -- | An invalid case with a 96-bit nonce: `open` of `ct ++ tag` must be `None`.
 gradeInvalid : Case -> Bytes -> Bytes -> Bytes -> Result String Graded
 gradeInvalid c key nonce aad = do
-  k <- aeadKeyFromBytes key
-  n <- aeadNonceFromBytes nonce
+  k <- mapErr display (aeadKeyFromBytes key)
+  n <- mapErr display (aeadNonceFromBytes nonce)
   ct <- hexField "ct" c.fields
   tag <- hexField "tag" c.fields
   Ok Graded {
@@ -203,7 +203,7 @@ pattern seed n =
   B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (seed + 7 * i) % 256))
 
 -- | Whether a constructor accepted `n` bytes.
-accepts : (Bytes -> Result String a) -> Int -> Bool
+accepts : (Bytes -> Result Refusal a) -> Int -> Bool
 accepts make n = isOk (make (pattern 1 n))
 
 {- | A key of any length but 32 and a nonce of any length but 12 are refused;
@@ -212,17 +212,17 @@ test "a key of 32 bytes and a nonce of 12 are the only ones accepted" = expectAl
   [
     expectEqual [32] (filter (accepts aeadKeyFromBytes) [0..=200]),
     expectEqual [12] (filter (accepts aeadNonceFromBytes) [0..=200]),
-    expectErrContains "32 bytes, not 31" (keyUnit 31),
-    expectErrContains "32 bytes, not 0" (keyUnit 0),
-    expectErrContains "12 bytes, not 13" (nonceUnit 13),
-    expectErrContains "12 bytes, not 0" (nonceUnit 0),
+    expectEqual (Err (WrongLength "chacha20 key" 32 31)) (keyUnit 31),
+    expectEqual (Err (WrongLength "chacha20 key" 32 0)) (keyUnit 0),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 13)) (nonceUnit 13),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 0)) (nonceUnit 0),
   ]
 
 -- | The constructors' results with the (undebuggable) value dropped.
-keyUnit : Int -> Result String Unit
+keyUnit : Int -> Result Refusal Unit
 keyUnit n = map (_ => ()) (aeadKeyFromBytes (pattern 1 n))
 
-nonceUnit : Int -> Result String Unit
+nonceUnit : Int -> Result Refusal Unit
 nonceUnit n = map (_ => ()) (aeadNonceFromBytes (pattern 1 n))
 
 -- | A sealed input made from public patterns, with what opens it.
@@ -235,7 +235,7 @@ data Sealed = Sealed {
 }
 
 -- | `seal` over the public patterns for a plaintext and an `aad` of the given lengths.
-sealedOf : Int -> Int -> Result String Sealed
+sealedOf : Int -> Int -> Result Refusal Sealed
 sealedOf plaintextLength aadLength = do
   let key = pattern 3 32
   let nonce = pattern 5 12
@@ -253,7 +253,7 @@ sealedOf plaintextLength aadLength = do
   }
 
 -- | `open` of `sealed` under `key`, `nonce` and `aad`.
-openWith : Bytes -> Bytes -> Bytes -> Bytes -> Result String (Option Bytes)
+openWith : Bytes -> Bytes -> Bytes -> Bytes -> Result Refusal (Option Bytes)
 openWith key nonce aad sealed = do
   k <- aeadKeyFromBytes key
   n <- aeadNonceFromBytes nonce
@@ -267,7 +267,7 @@ flipAt i bytes =
       if j == i then bitXor (U8.toInt bytes[j]) 1 else U8.toInt bytes[j]))
 
 -- | Whether opening what `sealedOf` made gives the plaintext back, by length class.
-roundTrips : Int -> Int -> Result String Bool
+roundTrips : Int -> Int -> Result Refusal Bool
 roundTrips plaintextLength aadLength = do
   s <- sealedOf plaintextLength aadLength
   opened <- openWith s.key s.nonce s.aad s.sealed
@@ -378,8 +378,9 @@ honestSource : String
 honestSource =
   r"""import bytes.{Bytes}
 import lib.chacha20_poly1305.{aeadKeyFromBytes, aeadNonceFromBytes, open, seal}
+import lib.refusal.{Refusal}
 
-roundTrip : Bytes -> Bytes -> Bytes -> Result String (Option Bytes)
+roundTrip : Bytes -> Bytes -> Bytes -> Result Refusal (Option Bytes)
 roundTrip k n m = do
   key <- aeadKeyFromBytes k
   nonce <- aeadNonceFromBytes n
@@ -423,7 +424,13 @@ checked libs aeadText useText grade =
    red. The nonce is public in TLS, but it has no impl either: the choice is
    that nothing in this module is comparable, shown or hashed. -}
 test "must-refuse: ==, debug, interpolation and hash of an AeadKey and an AeadNonce fail medaka check" =
-  let names = ["words", "chacha20", "poly1305", "chacha20_poly1305"]
+  let names = [
+    "refusal",
+    "words",
+    "chacha20",
+    "poly1305",
+    "chacha20_poly1305",
+  ]
   match traverse (n => map (text => (n, text)) (realSource n)) names
     Err e => Fail "could not read lib: \{e}" "the lib texts" "an Err"
     Ok sources =>
