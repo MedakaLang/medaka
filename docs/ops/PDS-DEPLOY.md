@@ -112,10 +112,17 @@ sets it against anything but Caddy on the same box.
    ⚠️ **The account DID must match `did:web:<hostname>` exactly, including
    case.** The comparison that decides whether `/.well-known/did.json` serves
    the account's document or the server's is exact (`wellKnownDidJson`), and
-   is deliberately not folded — a `did:web:PDS.Example.com` account with
-   `--hostname pds.example.com` is refused at startup rather than silently
+   is deliberately not folded — a `did:web:pds.example.com` account with
+   `--hostname PDS.Example.com` is refused at startup rather than silently
    taking the server-document arm (`requireDidHostnameCase`, `pds/serve.mdk`;
    `#3091`).
+
+   ⚠️ **`--init` refuses a `did:web` DID this server can never serve**, before
+   it reads or writes anything: one with an upper-case letter, a trailing dot, a
+   percent-encoded character or a path after its host. `account add` makes the
+   same refusal, so the two ways of creating an account agree. A start that
+   hosts the accounts `data/accounts/` lists does not make it: an account
+   already hosted stays hosted.
 
 4. **Write the account password to a file, never an argument** — an
    argument is visible in `ps` output to every account on the box. `printf`
@@ -1132,8 +1139,8 @@ each needs a name of its own that reaches this server over TLS. The server
 tells the accounts apart by the request's `Host`, compared without its port
 and case-insensitively (design §4.2); a name that no account answers to gets
 `404`. So the DID names the host alone, in lower case, with no port (`%3A`)
-and no path: `account add` refuses any other `did:web`, whose document this
-server could never serve. An account whose handle is a different domain than its DID's host
+and no path: `account add` (and `--init`) refuses any other `did:web`, whose
+document this server could never serve. An account whose handle is a different domain than its DID's host
 resolves its handle by a DNS TXT record, or by routing that domain here too.
 
 1. **DNS.** Point `<hostname>` at this box, as the server's own `--hostname`
@@ -1204,7 +1211,7 @@ resolves its handle by a DNS TXT record, or by routing that domain here too.
    It prints `keygen: wrote signing key
    secrets/accounts/<did>/key.hex (mode 0600)` and the public key, and
    refuses to overwrite a key that exists. `--did` must be `did:web:` followed
-   by the hostname in lower case, with no port and no path (step 7 refuses any
+   by the hostname in lower case, with no port, no path and no trailing dot (step 7 refuses any
    other), and **exactly as the server's `--hostname` spells it when they
    name the same host**, because the comparison that picks the account's
    `did.json` over the server's is exact ("Procedure" step 3).
@@ -1335,7 +1342,7 @@ shortened to `<did>` and `<path>`.
 | `<did> is already hosted with the handle <stored>, not <handle>, and secrets/accounts/<did>/password is left from an add of it that did not finish. Run again with --handle <stored> to finish it; this verb does not change a hosted account's handle. Nothing was written` | A re-run over an interrupted add gave another `--handle` than the first run. | Run it again with the first run's `--handle`. |
 | `<did> differs only by case from <other>, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written` | A hosted DID spelled with other capitals. | Choose another DID. |
 | `the handle <handle> is already the handle of <did> (handles compare ignoring case), and a handle names one account. Nothing was written` | A hosted account has the handle in any case. | Choose another handle. |
-| `<did> is a did:web identity this server can never serve: <reason>. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written` | The DID's host has a `%3A` port or another percent-encoded character, a path after it (`did:web:<host>:u:<name>`), or an upper-case letter. | Use `did:web:<hostname>` in lower case, as step 5 writes it. |
+| `<did> is a did:web identity this server can never serve: <reason>. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written` | The DID's host has a `%3A` port or another percent-encoded character, a path after it (`did:web:<host>:u:<name>`), a trailing dot, or an upper-case letter. | Use `did:web:<hostname>` in lower case, as step 5 writes it. |
 | `--did <did> and --hostname <host> name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did did:web:<host>)` | The DID's host is the server's, spelled with other capitals. | Spell the DID as `--hostname` does. |
 | `no signing key at secrets/accounts/<did>/key.hex: write it first with `pdsd keygen --key --did <did> --handle <handle>`, giving this run's --handle. Nothing was written` | Step 5 was not run, or named another DID. | Run `keygen --key`. |
 | `signing key <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The key's mode is wider than `0600`. | `chmod 0600`. A key that was ever readable is a leaked key: generate another. |

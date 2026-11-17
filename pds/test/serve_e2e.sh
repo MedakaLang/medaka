@@ -1321,13 +1321,13 @@ fi
 DATA25C="$WORK/data25c/data"
 mkdir -p "$DATA25C"
 run_until_exit "$BOOT" "$DATA25C" "$WORK/serve25c.out" "$WORK/serve25c.err" \
-  --did "did:web:PDS.Test" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --did "did:web:$HOSTNAME" --handle "$HANDLE" --hostname "PDS.Test" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25c: a case-mismatched did:web was accepted'
-grep -F -e "did:web:PDS.Test and --hostname $HOSTNAME name the same did:web host in different case" \
+grep -F -e "did:web:$HOSTNAME and --hostname PDS.Test name the same did:web host in different case" \
   "$WORK/serve25c.err" >/dev/null \
   || fail 'case 25c: the refusal did not name the mismatch'
-grep -F -e "e.g. --did did:web:$HOSTNAME" "$WORK/serve25c.err" >/dev/null \
+grep -F -e "e.g. --did did:web:PDS.Test" "$WORK/serve25c.err" >/dev/null \
   || fail 'case 25c: the refusal did not name the remedy'
 if grep -F 'serve: listening on' "$WORK/serve25c.out" >/dev/null 2>&1; then
   fail 'case 25c: the listener bound before the did:web hostname case was graded'
@@ -1446,6 +1446,18 @@ grep -F 'data/accounts/<did>/' "$WORK/case10b.err" >/dev/null \
   || fail 'case 10b: the refusal does not name the account directory'
 grep -F 'Upgrading to account directories' "$WORK/case10b.err" >/dev/null \
   || fail 'case 10b: the refusal does not name the upgrade'
+
+# 10b'. `--init` over a fresh directory, naming a did:web DID whose document no
+#    request can reach, is refused as `account add` refuses it, and the
+#    directory is left as it was found.
+DATA10G="$WORK/data10g/data"
+mkdir -p "$DATA10G"
+for UNSERVED in 'did:web:Carol.test' 'did:web:carol.test.' 'did:web:carol.test:u:dan' 'did:web:localhost%3A8443'; do
+  refused_unchanged case10g "$WORK/root10a" "$DATA10G" \
+    "--init: $UNSERVED is a did:web identity this server can never serve" \
+    --init --did "$UNSERVED" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+  [ -z "$(ls -A "$DATA10G")" ] || fail "case 10g: --init over $UNSERVED wrote into the fresh directory"
+done
 
 # 10c. --init over a directory that already hosts an account is refused before
 #    the lock, naming the account it hosts.

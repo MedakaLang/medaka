@@ -387,6 +387,8 @@ unservedReason DidWebEncoded =
   "its host carries a percent-encoded character, such as a %3A port, and a request's host never does"
 unservedReason DidWebPath =
   "it names a path after its host, and no did.json is served below /.well-known/"
+unservedReason DidWebTrailingDot =
+  "its host ends in a dot, which the server drops from a request's host before it looks the account up"
 unservedReason DidWebUpperCase =
   "its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one"
 
@@ -407,7 +409,7 @@ accountAddRefusalMessage (AddAccountInvalid message) = message
 accountAddRefusalMessage (AddHostnameInvalid message) = "--hostname: \{message}"
 accountAddRefusalMessage (AddDidHostnameCase message) = message
 accountAddRefusalMessage (DidWebUnserved did reason) =
-  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
 accountAddRefusalMessage (AddDataDir message) = message
 accountAddRefusalMessage (UnreadableLayout message) = message
 accountAddRefusalMessage (LegacyLayout names) =

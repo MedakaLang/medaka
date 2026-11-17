@@ -25,7 +25,15 @@
 
 import http.{QueryParam, Response}
 import json.{Json(..), get}
-import string.{contains, split, stripPrefix, stripSuffix, toInt, toLower}
+import string.{
+  contains,
+  endsWith,
+  split,
+  stripPrefix,
+  stripSuffix,
+  toInt,
+  toLower,
+}
 import lib.atsyntax.{validateAtIdentifier, validateDid}
 import lib.hosting.{
   Account,
@@ -213,6 +221,9 @@ public export data UnservedDidWeb =
   | DidWebEncoded
   -- A `:` after the host, naming a path on it.
   | DidWebPath
+  -- A dot after the host. `hostKey` drops one from a request's host before it
+  -- looks the account up, so no request reaches `did:web:<host>.`.
+  | DidWebTrailingDot
   -- An upper-case letter in the host. The relay lower-cases a `did:web` host,
   -- so the identity it resolves is not this one.
   | DidWebUpperCase
@@ -229,6 +240,8 @@ unservedDidWeb did = do
     Some DidWebPath
   else if contains "%" id then
     Some DidWebEncoded
+  else if endsWith "." id then
+    Some DidWebTrailingDot
   else if toLower id /= id then
     Some DidWebUpperCase
   else

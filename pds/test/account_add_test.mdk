@@ -33,6 +33,7 @@ import serve.{
   accountAddLines,
   accountAddSpec,
   admitAccountAdd,
+  admitInitAccount,
   hostedPasswordVerifies,
   lockOutcomeText,
   newAccountFor,
@@ -395,10 +396,11 @@ unservedDids : List (String, UnservedDidWeb)
 unservedDids = [
   ("did:web:localhost%3A8443", DidWebEncoded),
   ("did:web:paths.test:u:dan", DidWebPath),
+  ("did:web:trailing.test.", DidWebTrailingDot),
   ("did:web:Carol.test", DidWebUpperCase),
 ]
 
-test "a did:web DID with a port, a path or an upper-case host is refused, and a lower-case host or a did:plc is not" = expectAll
+test "a did:web DID with a port, a path, a trailing dot or an upper-case host is refused, and a lower-case host or a did:plc is not" = expectAll
   [
     expectEqual
       (map ((did, reason) => Err (DidWebUnserved did reason)) unservedDids)
@@ -410,6 +412,24 @@ test "a did:web DID with a port, a path or an upper-case host is refused, and a 
       (Ok ())
       (requireServedDid
         (mustAccount "did:plc:accountaddfixture0000001" "plc.test")),
+  ]
+
+test "--init admits an account as account add does: an unserved did:web DID is refused with its text, a served one and a did:plc are not" = expectAll
+  [
+    expectEqual
+      (map
+        ((did, reason) =>
+          Err "--init: \{accountAddRefusalMessage (DidWebUnserved did reason)}")
+        unservedDids)
+      (map
+        ((did, _) => map (_ => ()) (admitInitAccount did "unserved.test"))
+        unservedDids),
+    expectEqual (Ok ()) (map (_ => ()) (admitInitAccount didNew "new.test")),
+    expectEqual
+      (Ok ())
+      (map
+        (_ => ())
+        (admitInitAccount "did:plc:accountaddfixture0000001" "plc.test")),
   ]
 
 test "a start refuses a listing whose handles changed under its lock, not only its DIDs" = expectAll
@@ -478,21 +498,28 @@ test "each account-add refusal renders to the text the operator reads" = expectE
     (
       "DidWebUnserved, a percent-encoded host",
       expectEqual
-        "did:web:localhost%3A8443 is a did:web identity this server can never serve: its host carries a percent-encoded character, such as a %3A port, and a request's host never does. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+        "did:web:localhost%3A8443 is a did:web identity this server can never serve: its host carries a percent-encoded character, such as a %3A port, and a request's host never does. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
         (accountAddRefusalMessage
           (DidWebUnserved "did:web:localhost%3A8443" DidWebEncoded)),
     ),
     (
       "DidWebUnserved, a path",
       expectEqual
-        "did:web:paths.test:u:dan is a did:web identity this server can never serve: it names a path after its host, and no did.json is served below /.well-known/. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+        "did:web:paths.test:u:dan is a did:web identity this server can never serve: it names a path after its host, and no did.json is served below /.well-known/. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
         (accountAddRefusalMessage
           (DidWebUnserved "did:web:paths.test:u:dan" DidWebPath)),
     ),
     (
+      "DidWebUnserved, a trailing dot",
+      expectEqual
+        "did:web:trailing.test. is a did:web identity this server can never serve: its host ends in a dot, which the server drops from a request's host before it looks the account up. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
+        (accountAddRefusalMessage
+          (DidWebUnserved "did:web:trailing.test." DidWebTrailingDot)),
+    ),
+    (
       "DidWebUnserved, an upper-case host",
       expectEqual
-        "did:web:Carol.test is a did:web identity this server can never serve: its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+        "did:web:Carol.test is a did:web identity this server can never serve: its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
         (accountAddRefusalMessage
           (DidWebUnserved "did:web:Carol.test" DidWebUpperCase)),
     ),

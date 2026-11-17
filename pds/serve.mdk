@@ -209,6 +209,7 @@ import shell.account_add.{
   AddPlan(..),
   NewAccount(..),
   accountAddRefusalMessage,
+  requireServedDid,
   runAccountAdd,
 }
 import shell.layout.{
@@ -936,13 +937,28 @@ loadRepo dir did secret = do
 -- lint-disable-next-line rule-clone-type
 data StartMode = StartInit Account | StartHosted
 
+{- | The account `--init` creates, admitted the way `account add` admits one:
+   by `makeAccount`, and refused when it is a `did:web` DID whose document no
+   request can reach (`requireServedDid`). Reads nothing, and the start runs
+   it before it looks at the data directory, so a refused `--init` leaves it
+   as it was. A start that hosts the listing does not make this check: an
+   account already hosted stays hosted. -}
+export
+admitInitAccount : String -> String -> Result String Account
+admitInitAccount did handle = do
+  account <- makeAccount did handle
+  () <- mapErr
+    (refusal => "--init: \{accountAddRefusalMessage refusal}")
+    (requireServedDid account)
+  Ok account
+
 startMode : Args -> Result String StartMode
 startMode parsed = match (
   flag "--init" parsed,
   flagValue "--did" parsed,
   flagValue "--handle" parsed,
 )
-  (True, Some did, Some handle) => map StartInit (makeAccount did handle)
+  (True, Some did, Some handle) => map StartInit (admitInitAccount did handle)
   (True, _, _) =>
     Err
       "--init needs --did and --handle: they name the account it creates in the fresh data directory"
