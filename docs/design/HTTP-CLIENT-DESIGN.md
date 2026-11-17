@@ -490,6 +490,34 @@ The PDS keeps dialling loopback after phase 5. Its outbound calls go to a
 reverse proxy on the same machine by design (`pds/shell/egress.mdk`), as
 containment, and this document does not propose changing that.
 
+### Phase 1 as built
+
+`httpc/` holds the pure layer: `lib/error` (the whole `HttpError` sum, the
+phase 2 constructors included), `lib/request` (checked constructors, `Destination`,
+`encode` over a private copy of the PDS serializer), `lib/response`,
+`lib/engine` (bytes in, `NeedMore`, `Done response excess` or `Failed`, a
+persistent value) and `lib/redirect` (`decide`). `httpc/README.md` is the
+current statement of what it refuses and what holds each claim. What phase 2
+inherits:
+
+- The engine reports bytes past a complete response (`Done _ n`); whether a
+  driver treats them as an error is phase 2's decision, and it must be made
+  before phase 5, since the PDS refuses such a response today.
+- The engine takes its framing from `stdlib/http.mdk`, whose response scan
+  cannot tell an incomplete head from a malformed one. A malformed head is
+  therefore found at the close or at a ceiling, and each feed after the head
+  costs the head plus the chunk heads (quadratic in the number of chunks).
+  A stdlib response scan with the request side's verdicts removes both
+  (`followups/` in the sprint directory drafts it).
+- The same stdlib frames a 1xx, 204 or 304 response by its `content-length` or
+  `transfer-encoding` field, against RFC 9112 section 6.3. The engine refuses
+  such a head unless the stdlib itself frames it as the head alone, instead of
+  delivering a response a conforming peer does not see.
+- The request serializer is a copy of `pds/lib/httpclient.mdk` until phase 5;
+  the PDS keeps its own copy until then, and phase 5 changes its wire bytes.
+- `encode` writes `connection: close` and the pure layer has no budgets: both
+  belong to phases 2 and 6.
+
 ### Landing while CI is down
 
 None of this touches `compiler/`, `stdlib/` or `pds/` before phase 5. Each
