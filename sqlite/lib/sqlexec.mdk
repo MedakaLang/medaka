@@ -43,7 +43,15 @@ import lib.sqlstmt.{
   Stmt(..),
   runSelect,
 }
-import lib.select.{SqlExpr(..), Literal(..), Expr, Resolver, mkE, compileValue}
+import lib.select.{
+  SqlExpr(..),
+  bareColumn,
+  Literal(..),
+  Expr,
+  Resolver,
+  mkE,
+  compileValue,
+}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
 
@@ -170,7 +178,7 @@ foldRow (e :: rest) acc = do
 -- > constCell (EArith AMul (ELit (LInt 2)) (ELit (LInt 3)))
 -- Ok (CInt 6)
 --
--- > constCell (ECol "x")
+-- > constCell (ECol (bareColumn "x"))
 -- Err "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
 export
 constCell : SqlExpr -> Result String Cell

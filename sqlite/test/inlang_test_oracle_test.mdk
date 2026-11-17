@@ -71,7 +71,7 @@ suites = [
   ("index_decode_test", 2),
   ("rowid_seek_test", 5),
   ("index_seek_test", 15),
-  ("plan_test", 27),
+  ("plan_test", 29),
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
@@ -358,7 +358,7 @@ test "sqlite/test/rowid_seek_test.mdk executed >= 5 assertions" =
 test "sqlite/test/index_seek_test.mdk executed >= 15 assertions" =
   floorExpectation "index_seek_test"
 
-test "sqlite/test/plan_test.mdk executed >= 27 assertions" =
+test "sqlite/test/plan_test.mdk executed >= 29 assertions" =
   floorExpectation "plan_test"
 
 test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =

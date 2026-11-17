@@ -91,6 +91,54 @@ public export data AggFn =
   | FnMax
   deriving (Eq, Debug)
 
+-- | A column reference: the table (or alias) it is qualified by, if any, and
+--   the column.  `t.c` is `qualifiedColumn "t" "c"`; a lone `c` is
+--   `bareColumn "c"`.  Resolution matches the two parts; it never re-splits a
+--   string.  Build and match it in record syntax: the eval engine does not
+--   take a record type's constructor positionally.
+public export data ColumnName = ColumnName {
+  qualifier : Option String,
+  column : String,
+} deriving (Eq, Debug)
+
+-- | An unqualified reference.
+export
+bareColumn : String -> ColumnName
+bareColumn c = ColumnName { qualifier = None, column = c }
+
+-- | A reference qualified by a table name or alias.
+export
+qualifiedColumn : String -> String -> ColumnName
+qualifiedColumn t c = ColumnName { qualifier = Some t, column = c }
+
+-- | The reference as SQL writes it: `t.c`, or `c` when unqualified.  Every
+--   renderer and every error that names a column prints this.
+export
+columnText : ColumnName -> String
+columnText (ColumnName { qualifier = None, column = c }) = c
+columnText (ColumnName { qualifier = (Some t), column = c }) = "\{t}.\{c}"
+
+-- | The column of an unqualified reference; `None` for a qualified one.
+export
+unqualified : ColumnName -> Option String
+unqualified (ColumnName { qualifier = None, column = c }) = Some c
+unqualified (ColumnName { qualifier = (Some _) }) = None
+
+-- | The reference a typed builder's dotted string denotes: `"t.c"` (exactly
+--   one `.`) is `qualifiedColumn "t" "c"`; any other string is one unqualified
+--   column name, as a lookup treated it when the name was a string.
+export
+columnNamed : String -> ColumnName
+columnNamed s = match countDots (stringToChars s) 0 (stringLength s) 0
+  1 => match splitOnDot s
+    (t, c) => qualifiedColumn t c
+  _ => bareColumn s
+
+-- | `ECol` over a typed builder's dotted string (`columnNamed`).
+export
+dottedCol : String -> SqlExpr
+dottedCol s = ECol (columnNamed s)
+
 -- | An untyped boolean/value expression tree.  `ECol`/`ELit` are leaves;
 --   `EBin` is a comparison; `EArith` is a numeric binary op; `EAnd`/`EOr`/`ENot`
 --   are logical; `EIsNull`/`ENotNull` are the null tests.
@@ -127,7 +175,7 @@ public export data AggFn =
 --   `LTRIM`/`RTRIM`/`REPLACE`); the name is validated at parse time, so
 --   `compileFnCall`'s arity fallback is defensive dead code, not a live path.
 public export data SqlExpr =
-  | ECol String
+  | ECol ColumnName
   | ELit Literal
   | EAgg AggFn (Option SqlExpr)
   | EBin CmpOp SqlExpr SqlExpr
@@ -309,20 +357,20 @@ mkE x = MkExpr x
 -- Column references, each fixing the phantom witness type.
 export
 eColInt : String -> Expr Int
-eColInt name = MkExpr (ECol name)
+eColInt name = MkExpr (dottedCol name)
 
 export
 eColText : String -> Expr String
-eColText name = MkExpr (ECol name)
+eColText name = MkExpr (dottedCol name)
 
 export
 eColFloat : String -> Expr Float
-eColFloat name = MkExpr (ECol name)
+eColFloat name = MkExpr (dottedCol name)
 
 -- | An untyped column reference (when you don't want a witness).
 export
 eCol : String -> Expr a
-eCol name = MkExpr (ECol name)
+eCol name = MkExpr (dottedCol name)
 
 -- Literals.
 export
@@ -737,10 +785,11 @@ withOffset n sel = { sel | offset = Some n }
 --   Multi-column ORDER BY: each call APPENDS a key, so the first call is the
 --   primary sort key, the second breaks ties on the first, etc. — matching
 --   `ORDER BY a ASC, b DESC` when chained `withOrderBy "a" True |> withOrderBy "b" False`.
---   Sugar for `withOrderByExpr (ECol col)`.
+--   Sugar for `withOrderByExpr (dottedCol col)`.
 export
 withOrderBy : String -> Bool -> Select -> Select
-withOrderBy col asc sel = { sel | orderBy = sel.orderBy ++ [(ECol col, asc)] }
+withOrderBy col asc sel =
+  { sel | orderBy = sel.orderBy ++ [(dottedCol col, asc)] }
 
 -- | Order by an arbitrary EXPRESSION — a computed column (`ORDER BY price*qty`)
 --   or an aggregate (`ORDER BY count(*) DESC`).  Appends, exactly like
@@ -752,10 +801,10 @@ withOrderByExpr : SqlExpr -> Bool -> Select -> Select
 withOrderByExpr e asc sel = { sel | orderBy = sel.orderBy ++ [(e, asc)] }
 
 -- | GROUP BY the named columns (left-to-right key order).  Sugar for
---   `withGroupExprs (map ECol cols)`.
+--   `withGroupExprs (map dottedCol cols)`.
 export
 withGroupCols : List String -> Select -> Select
-withGroupCols cols sel = { sel | groupBy = map ECol cols }
+withGroupCols cols sel = { sel | groupBy = map dottedCol cols }
 
 -- | GROUP BY arbitrary key EXPRESSIONS (e.g. `GROUP BY salary / 1000`).  Any
 --   non-aggregate projection / HAVING / ORDER BY expression must then be built
@@ -949,7 +998,7 @@ renderLimitOffset lm of_ =
   "\{l}\{o}"
 
 -- Render the ORDER BY clause.  Keys are EXPRESSIONS now, so they render through
--- `renderExpr` (a bare `ECol "age"` still renders as plain `age`, keeping every
+-- `renderExpr` (a bare `age` column still renders as plain `age`, keeping every
 -- pre-unification rendering byte-identical) and may carry binds — e.g.
 -- `ORDER BY (price * ?)`.  Empty key list ⇒ no clause at all.
 renderOrderBy : List (SqlExpr, Bool) -> Result String (String, List Literal)
@@ -990,10 +1039,10 @@ renderWhere (Some e) =
 -- Render an expression to (sql, binds).  Binds accumulate left-to-right.
 renderExpr : SqlExpr -> Result String (String, List Literal)
 renderExpr (ECol name) =
-  if validQualIdent name then
-    Ok (name, [])
+  if validColumnName name then
+    Ok (columnText name, [])
   else
-    Err "render: invalid column name: \{name}"
+    Err "render: invalid column name: \{columnText name}"
 renderExpr (ELit lit) = Ok ("?", [lit])
 renderExpr (EAgg FnCount None) = Ok ("count(*)", [])
 renderExpr (EAgg fn (Some operand)) =
@@ -1135,18 +1184,13 @@ identChar c =
     || c >= 97 && c <= 122  -- a-z
     || c == 95  -- _
 
--- | A valid (possibly qualified) identifier for the ON/render path: either a
---   bare `validIdent`, or `table.column` with EXACTLY one `.` and each side a
---   `validIdent`.  This does NOT loosen `validIdent` itself (still used for
---   table names).
-validQualIdent : String -> Bool
-validQualIdent s =
-  let chars = stringToChars s
-  match countDots chars 0 (arrayLength chars) 0
-    0 => validIdent s
-    1 => match splitOnDot s
-      (a, b) => validIdent a && validIdent b
-    _ => False
+-- | A valid (possibly qualified) column reference for the ON/render path: the
+--   column, and the qualifier when there is one, each a `validIdent`.  This
+--   does NOT loosen `validIdent` itself (still used for table names).
+validColumnName : ColumnName -> Bool
+validColumnName (ColumnName { qualifier = None, column = c }) = validIdent c
+validColumnName (ColumnName { qualifier = (Some t), column = c }) =
+  validIdent t && validIdent c
 
 countDots : Array Char -> Int -> Int -> Int -> Int
 countDots chars i0 n acc0 = go i0 acc0
@@ -1238,7 +1282,7 @@ boolTri False = TFalse
 
 -- How a column reference resolves: its slot in the row and, when the operand is
 -- a declared column, its affinity and collation.
-export type Resolver = String -> Option C.ColumnRef
+export type Resolver = ColumnName -> Option C.ColumnRef
 
 -- What a comparison applies to its operands before it orders them: the
 -- affinity both are converted to (`None`: no conversion) and the collation of
@@ -1314,7 +1358,7 @@ compilePred lookup e = do
 -- `Tri`; only `compilePred` collapses it.
 compileTri : Resolver -> SqlExpr -> Result String (List Cell -> Tri)
 compileTri lookup (ECol name) = match lookup name
-  None => Err "compilePred: unknown column: \{name}"
+  None => Err "compilePred: unknown column: \{columnText name}"
   Some r => Ok (cells => cellTri (nthCell cells r.slot))
 compileTri _ (ELit lit) = Ok (_ => litTri lit)
 compileTri _ (EAgg fn _) =
@@ -1405,7 +1449,7 @@ compileCmp lookup op l r = do
 export
 compileOperand : Resolver -> SqlExpr -> Result String (List Cell -> Cell)
 compileOperand lookup (ECol name) = match lookup name
-  None => Err "compilePred: unknown column: \{name}"
+  None => Err "compilePred: unknown column: \{columnText name}"
   Some r => Ok (cells => nthCell cells r.slot)
 compileOperand _lookup (ELit lit) = Ok (_ => litToCell lit)
 compileOperand lookup (EArith op l r) = do
@@ -2179,7 +2223,7 @@ applyCompoundOrder : List String ->
 applyCompoundOrder _ [] rows = Ok rows
 applyCompoundOrder names ob rows = do
   let lookup = outLookup names
-  let results = map (n => (ECol n, Some n)) names
+  let results = map (n => (ECol (bareColumn n), Some n)) names
   keys <- resolveTerms RefOrderBy lookup results (map fst ob)
   sortKeys <- compileSortKeys lookup (zipKeys keys (map snd ob))
   Ok (map fst (sortPairs sortKeys (map (r => (r, r)) rows)))
@@ -2189,7 +2233,7 @@ outLookup names =
   name =>
     map
       (i => C.ColumnRef { slot = i, columnType = None })
-      (indexOfString name names)
+      (indexOfString (columnText name) names)
 
 -- ---------------------------------------------------------------------------
 -- Result-column references
@@ -2232,7 +2276,10 @@ resultColumns sel triples = match sel.columns
 starExprs : Bool -> (String, C.Table, Int) -> List SqlExpr
 starExprs bare (eff, table, _) =
   map
-    (c => ECol (if bare then columnLabel c else "\{eff}.\{columnLabel c}"))
+    (c => ECol (if bare then
+      bareColumn (columnLabel c)
+    else
+      qualifiedColumn eff (columnLabel c)))
     table.columns
 
 columnLabel : C.Column -> String
@@ -2287,14 +2334,14 @@ clauseName RefGroupBy = "GROUP"
 
 -- `ORDER BY` prefers an output alias to a source column of the same name;
 -- `GROUP BY` prefers the source column.
-aliasTarget : RefClause -> Resolver -> String -> SqlExpr -> SqlExpr
+aliasTarget : RefClause -> Resolver -> ColumnName -> SqlExpr -> SqlExpr
 aliasTarget RefOrderBy _ _ e = e
 aliasTarget RefGroupBy lookup name e = match lookup name
   Some _ => ECol name
   None => e
 
-aliasIs : String -> (SqlExpr, Option String) -> Bool
-aliasIs name (_, Some a) = toLower a == toLower name
+aliasIs : ColumnName -> (SqlExpr, Option String) -> Bool
+aliasIs name (_, Some a) = toLower a == toLower (columnText name)
 aliasIs _ (_, None) = False
 
 -- | The number of result columns a `Select` produces — for the cross-arm
@@ -2316,7 +2363,7 @@ compoundOutputNames db (Select { from = tbl, joins = js, columns = cols, columnA
 
 outName : (SqlExpr, Option String) -> String
 outName (_, Some a) = a
-outName (ECol name, None) = name
+outName (ECol name, None) = columnText name
 outName (_, None) = ""
 
 starColumnNames : Db -> String -> List Join -> Result String (List String)
@@ -2646,13 +2693,14 @@ firstSeekableConjunct table (e :: rest) = match eqColLit e
   Some (col, lit) => planForEquality table col lit
 
 -- The `column = literal` shape, in either operand order.
-eqColLit : SqlExpr -> Option (String, Literal)
+eqColLit : SqlExpr -> Option (ColumnName, Literal)
 eqColLit (EBin OpEq (ECol c) (ELit l)) = Some (c, l)
 eqColLit (EBin OpEq (ELit l) (ECol c)) = Some (c, l)
 eqColLit _ = None
 
-planForEquality : C.Table -> String -> Literal -> Plan
-planForEquality table col lit =
+planForEquality : C.Table -> ColumnName -> Literal -> Plan
+planForEquality _ (ColumnName { qualifier = (Some _) }) _ = PlanScan
+planForEquality table (ColumnName { qualifier = None, column = col }) lit =
   if not (seekableTarget lit) then
     PlanScan
   else match C.columnRef table col
@@ -3111,14 +3159,15 @@ cellNumF _ = 0.0
 -- ones SQL forbids, and they are rejected here instead).
 -- ---------------------------------------------------------------------------
 
--- Resolve `name` against the synthetic row: the rewrite emits `ECol "0"`,
--- `ECol "1"`, … so the lookup is just "is this one of my `n` slot names".
+-- Resolve `name` against the synthetic row: the rewrite emits an unqualified
+-- `ECol` named "0", "1", … so the lookup is just "is this one of my `n` slot
+-- names".
 synthLookup : List (Option C.ColumnType) -> Resolver
 synthLookup types =
-  name =>
-    map
-      (i => C.ColumnRef { slot = i, columnType = typeAtSlot types i })
-      (indexOfString name (slotNames 0 (length types)))
+  name => do
+    slotName <- unqualified name
+    i <- indexOfString slotName (slotNames 0 (length types))
+    Some C.ColumnRef { slot = i, columnType = typeAtSlot types i }
 
 -- A group key keeps the declared type of the column it was, so `HAVING a = 1`
 -- on `GROUP BY a` converts and collates as the column does; an aggregate cell
@@ -3179,13 +3228,13 @@ rewritePostGroup : List SqlExpr ->
   SqlExpr ->
   Result String SqlExpr
 rewritePostGroup gb aggs e = match indexOfExpr e gb
-  Some i => Ok (ECol (intToString i))
+  Some i => Ok (ECol (bareColumn (intToString i)))
   None => rewriteInner gb aggs e
 
 rewriteInner : List SqlExpr -> List SqlExpr -> SqlExpr -> Result String SqlExpr
 rewriteInner gb aggs (EAgg fn operand) =
   match indexOfExpr (EAgg fn operand) aggs
-    Some j => Ok (ECol (intToString (length gb + j)))
+    Some j => Ok (ECol (bareColumn (intToString (length gb + j))))
     None => Err "internal: aggregate was not collected before the rewrite"
 rewriteInner _ _ (ELit lit) = Ok (ELit lit)
 -- THE rule: in an aggregate query a bare column must be a GROUP BY key or sit
@@ -3193,7 +3242,7 @@ rewriteInner _ _ (ELit lit) = Ok (ELit lit)
 -- row from the group); we reject, because "silently returns garbage" is worse.
 rewriteInner _ _ (ECol name) =
   Err
-    "column '\{name}' must appear in the GROUP BY clause or be used in an aggregate function"
+    "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function"
 rewriteInner gb aggs (EBin op l r) = do
   l2 <- rewritePostGroup gb aggs l
   r2 <- rewritePostGroup gb aggs r
@@ -3407,17 +3456,23 @@ dropTakeList of_ lm xs =
     Some n => take n afterOffset
     None => afterOffset
 
+-- | The resolver of one table's own columns for UPDATE and DELETE: an
+--   unqualified name, bare or a rowid name.  A qualified reference stays
+--   unresolved there.
+export
+tableResolver : C.Table -> Resolver
+tableResolver table name = do
+  col <- unqualified name
+  C.columnRef table col
+
 -- The resolver of the planned single-table path: a column name, bare or, for a
 -- rowid name, qualified by the table (`t.rowid`).  Any other qualified name
 -- stays unresolved on this path; the join machinery resolves those.
 planLookup : String -> C.Table -> Resolver
-planLookup tbl table name = match C.columnRef table name
-  Some r => Some r
-  None => match countDots (stringToChars name) 0 (stringLength name) 0
-    1 => match splitOnDot name
-      (q, col) =>
-        if q == tbl && C.isRowidName col then C.columnRef table col else None
-    _ => None
+planLookup _ table (ColumnName { qualifier = None, column = col }) =
+  C.columnRef table col
+planLookup tbl table (ColumnName { qualifier = (Some q), column = col }) =
+  if q == tbl && C.isRowidName col then C.columnRef table col else None
 
 compileWhere : Resolver -> Option SqlExpr -> Result String (List Cell -> Bool)
 compileWhere _ None = Ok (_ => True)
@@ -3498,11 +3553,10 @@ tableMask table = map (_ => True) table.columns ++ [False]
 -- `table.column` resolves within that table (offset + its column index); a bare
 -- `column` searches tables in `from :: joins` order, first match wins.
 mkJoinLookup : List (String, C.Table, Int) -> Resolver
-mkJoinLookup infos =
-  name => match countDots (stringToChars name) 0 (stringLength name) 0
-    1 => match splitOnDot name
-      (tbl, col) => lookupQualified infos tbl col
-    _ => lookupBare infos name
+mkJoinLookup infos (ColumnName { qualifier = (Some tbl), column = col }) =
+  lookupQualified infos tbl col
+mkJoinLookup infos (ColumnName { qualifier = None, column = col }) =
+  lookupBare infos col
 
 lookupQualified : List (String, C.Table, Int) ->
   String ->

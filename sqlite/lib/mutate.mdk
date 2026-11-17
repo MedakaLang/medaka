@@ -86,7 +86,6 @@ import lib.catalog.{
   entries,
   hasIndexes,
   renderCreate,
-  columnRef,
   tableAlias,
   tableName,
   tableNamed,
@@ -101,6 +100,7 @@ import lib.select.{
   Expr,
   Resolver,
   SqlExpr,
+  tableResolver,
   unExpr,
   compilePred,
   compileValue,
@@ -326,7 +326,7 @@ deleteRows : Table ->
 deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
   _ <- writableTable t
-  pred <- compilePred (columnRef t) whereExpr
+  pred <- compilePred (tableResolver t) whereExpr
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -403,7 +403,7 @@ updateRows t rows assigns whereExpr = do
   _ <- writableTable t
   -- A SET target is a declared column; an expression may also say `rowid`.
   let target = columnIndex t
-  let lookup = columnRef t
+  let lookup = tableResolver t
   _ <- refuseAliasAssign t assigns
   idxedAssign <- resolveAssigns target lookup assigns []
   pred <- compilePred lookup whereExpr

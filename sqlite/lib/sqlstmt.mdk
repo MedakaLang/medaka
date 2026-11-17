@@ -135,6 +135,8 @@ import lib.catalog.{
 import lib.select.{
   Select,
   SqlExpr(..),
+  columnText,
+  dottedCol,
   Literal(..),
   Join,
   JoinKind(..),
@@ -830,7 +832,7 @@ renderSetArm (op, sel) = " \{setOpSql op} \{renderSelect sel}"
 -- from having to spell out the whole `Select` record).
 selectFromNamed : String -> String -> Select
 selectFromNamed tbl col =
-  withColumnsAliased [(ECol col, None)] (selectFromAs tbl None)
+  withColumnsAliased [(dottedCol col, None)] (selectFromAs tbl None)
 
 -- Render the projection list, each item with its optional `AS <name>` output
 -- alias.  Empty ⇒ `*`.  `cas` is positionally parallel to `cols` and may be
@@ -878,7 +880,7 @@ selectColumnNames (Select { columns = cols, columnAliases = cas }) =
 
 colName : (SqlExpr, Option String) -> String
 colName (_, Some a) = a
-colName (ECol name, None) = name
+colName (ECol name, None) = columnText name
 colName (e, None) = renderSqlExpr e
 
 renderJoinList : List Join -> String
