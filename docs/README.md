@@ -100,6 +100,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`EQ-DISPATCH-DESIGN.md`](design/EQ-DISPATCH-DESIGN.md) | `==`/`/=` → `Eq` Dispatch (Option A) — Design + Blast-Radius Census | OPEN |
 | [`GAP3-SLICE7-DESIGN.md`](design/GAP3-SLICE7-DESIGN.md) | Gap 3 — slice-7 arg-tag dispatch on a generic prelude free function | OPEN |
 | [`GZIP-DESIGN.md`](design/GZIP-DESIGN.md) | DEFLATE / gzip — a compression codec in pure Medaka | PARTIAL |
+| [`HTTP-CLIENT-DESIGN.md`](design/HTTP-CLIENT-DESIGN.md) | An HTTP client in pure Medaka | DESIGN |
 | [`INTEGER-TYPES-DESIGN.md`](design/INTEGER-TYPES-DESIGN.md) | The integer stack | — |
 | [`INTERFACE-CANDIDATES.md`](design/INTERFACE-CANDIDATES.md) | INTERFACE-CANDIDATES.md — which built-in constructs could generalize behind an interface | PARTIAL |
 | [`INTERPRETER-DESIGN.md`](design/INTERPRETER-DESIGN.md) | The interpreter: a bytecode VM over the native runtime | PROPOSED 2026-11-02; direction chosen by Val the same day |
