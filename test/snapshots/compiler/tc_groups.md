@@ -1052,9 +1052,9 @@ fieldAssignEVars (FieldAssign _ e) = allEVars e
 -- its `<-` guards, and a statement's pattern for the statements after it.  An
 -- `ERef` is read by its name: a local letrec's bodies are stamped before they
 -- are grouped, so its binder's `Local` ref names no group.
--- A recursive `DoLet` and a recursive non-`PVar` `ELet` bind the pattern in their own
--- right-hand side here, wider than `stampExpr`; the worst case is a group split that
--- could have stayed merged.
+-- A recursive non-`PVar` `ELet` binds the pattern in its own right-hand side here,
+-- wider than `stampExpr`; the worst case is a group split that could have stayed
+-- merged.
 freeEVars : OrdMap Unit -> Expr -> List String
 freeEVars bound (EVar x) = freeName bound x
 freeEVars bound (ERef x _) = freeName bound x

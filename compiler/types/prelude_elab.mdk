@@ -7,9 +7,10 @@
 -- `EvId` and `BinderId` carries the module `""`.  A drive that takes the value
 -- must start its id interners past the counters: `peEvCounter` is one past the
 -- highest evidence ordinal the elaboration minted, `peLocalCounter` one past
--- the highest `$m$k$lb` local-abstraction suffix its trees hold, `peBinderCount`
--- the number of binder rows and `peBinderBase` the first binder ordinal (binder
--- ordinals are relocated by offset, never restored).
+-- the highest `$m$k$lb` local-abstraction suffix its trees hold, and
+-- `peBinderCount` and `peBinderBase` the length and first ordinal of the one
+-- contiguous run of binder ordinals the trees mint (binder ordinals are
+-- relocated by offset, never restored).
 --
 -- File grammar: the first line is the header, then the counters line, then
 -- three lines (declarations, evidence rows, binder rows), each one list.
@@ -20,8 +21,10 @@
 -- line included, and is checked before any of them is decoded, so a flipped or
 -- cut byte never reaches the cursor.  The header's own fields are not under the
 -- digest: a flip there reads as a different key (stale on comparison) or a
--- refused header.  The counters are further checked against the rows they
--- describe, because they size the table `seedPreludeElab` writes unchecked.  A
+-- refused header.  The counters are further checked against what they describe:
+-- the evidence counter against the rows, because it sizes the table
+-- `seedPreludeElab` writes unchecked, and the binder counters against the ids
+-- the trees mint.  A
 -- binder row is `(<id> <name> <type> (<type>?) <t|f>)`; an id of module `""` is
 -- its bare ordinal, any other is `(<module> <ordinal>)`.
 --
@@ -86,8 +89,10 @@ preludeElabOf decls evidence binders = PreludeElab {
 }
 
 -- The run the counters describe: the ordinals the trees mint.  Typechecking
--- records no row for a property parameter's id, so the rows' own count and base
--- are the answer only for a tree with no such id.
+-- records no row for a property parameter's id, so the trees, not the rows, are
+-- the census.  Trees whose ordinals are not one contiguous run have no run: the
+-- rows' count and base stand in, and `countersProblem` refuses such a value's
+-- file on read, so the writer (`medaka interface write`) does not emit one.
 binderRunOf : List Decl -> List BinderRow -> BinderRun
 binderRunOf decls binders = match binderSpan decls
   Some run => run

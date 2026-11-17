@@ -1,5 +1,5 @@
 # META
-source_lines=2172
+source_lines=2177
 stages=DESUGAR,MARK
 # SOURCE
 -- A faithful, fail-closed codec for the elaborated AST and the evidence rows.
@@ -26,8 +26,7 @@ import list.{splitAt}
 import support.sexp_value.{
   SExp(..), SexpCursor, SexpError(..), cursorAdvance, cursorAtEnd, cursorAtom,
   cursorClose, cursorFail, cursorFailed, cursorInt, cursorList, cursorOf,
-  cursorOpen, cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte,
-  isOpenByte
+  cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte, isOpenByte
 }
 
 -- ── entry points ────────────────────────────────────────────────────────────
@@ -139,13 +138,14 @@ nsCode NsCtor = 3
 nsCode NsField = 4
 nsCode NsValue = 5
 
-nsOfCode : Int -> Ns
-nsOfCode 0 = NsType
-nsOfCode 1 = NsIface
-nsOfCode 2 = NsMethod
-nsOfCode 3 = NsCtor
-nsOfCode 4 = NsField
-nsOfCode _ = NsValue
+nsOfCode : SexpCursor -> Int -> Ns
+nsOfCode _ 0 = NsType
+nsOfCode _ 1 = NsIface
+nsOfCode _ 2 = NsMethod
+nsOfCode _ 3 = NsCtor
+nsOfCode _ 4 = NsField
+nsOfCode _ 5 = NsValue
+nsOfCode cur _ = cursorFail cur NsValue
 
 -- The bare atoms `t`, `f` and `z`.
 isTrueChar : Int -> Bool
@@ -259,8 +259,8 @@ readNameRef cur =
     let b = readBinderId cur
     cursorClose cur
     Local b
-  else
-    let ns = nsOfCode (readInt cur)
+  else if k == 1 then
+    let ns = nsOfCode cur (readInt cur)
     let origin =
       if readInt cur == 0 then
         identOriginBuiltin
@@ -271,6 +271,8 @@ readNameRef cur =
     let n = readString cur
     cursorClose cur
     Global (Ident ns origin n)
+  else
+    cursorFail cur dfltNameRef
 
 -- A value of a type with several constructors is `(k field...)` or the bare
 -- `k`; [tagged] reads the first, [bare] the second. `readExpr` and `readPat`
@@ -1156,6 +1158,9 @@ dfltEffParamTy = EPTop
 
 dfltKindAnn : KindAnn
 dfltKindAnn = KindType
+
+dfltNameRef : NameRef
+dfltNameRef = Local (BinderId "" 0)
 
 dfltRoute : Route
 dfltRoute = RNone
@@ -2179,7 +2184,7 @@ readDeclTagged t cur
 (DUse false (UseWild ("frontend" "ast")))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("list") ((mem "splitAt" false))))
-(DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "SexpError" true) (mem "cursorAdvance" false) (mem "cursorAtEnd" false) (mem "cursorAtom" false) (mem "cursorClose" false) (mem "cursorFail" false) (mem "cursorFailed" false) (mem "cursorInt" false) (mem "cursorList" false) (mem "cursorOf" false) (mem "cursorOpen" false) (mem "cursorOffset" false) (mem "cursorOpen" false) (mem "cursorPeek" false) (mem "cursorChar" false) (mem "isCloseByte" false) (mem "isOpenByte" false))))
+(DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "SexpError" true) (mem "cursorAdvance" false) (mem "cursorAtEnd" false) (mem "cursorAtom" false) (mem "cursorClose" false) (mem "cursorFail" false) (mem "cursorFailed" false) (mem "cursorInt" false) (mem "cursorList" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "cursorOpen" false) (mem "cursorPeek" false) (mem "cursorChar" false) (mem "isCloseByte" false) (mem "isOpenByte" false))))
 (DTypeSig true "declsSExp" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "SExp")))
 (DFunDef false "declsSExp" ((PVar "ds")) (EApp (EApp (EVar "sexpList") (EVar "sexpDecl")) (EVar "ds")))
 (DTypeSig true "evEntriesSExp" (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyCon "SExp")))
@@ -2228,13 +2233,14 @@ readDeclTagged t cur
 (DFunDef false "nsCode" ((PCon "NsCtor")) (ELit (LInt 3)))
 (DFunDef false "nsCode" ((PCon "NsField")) (ELit (LInt 4)))
 (DFunDef false "nsCode" ((PCon "NsValue")) (ELit (LInt 5)))
-(DTypeSig false "nsOfCode" (TyFun (TyCon "Int") (TyCon "Ns")))
-(DFunDef false "nsOfCode" ((PLit (LInt 0))) (EVar "NsType"))
-(DFunDef false "nsOfCode" ((PLit (LInt 1))) (EVar "NsIface"))
-(DFunDef false "nsOfCode" ((PLit (LInt 2))) (EVar "NsMethod"))
-(DFunDef false "nsOfCode" ((PLit (LInt 3))) (EVar "NsCtor"))
-(DFunDef false "nsOfCode" ((PLit (LInt 4))) (EVar "NsField"))
-(DFunDef false "nsOfCode" (PWild) (EVar "NsValue"))
+(DTypeSig false "nsOfCode" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyCon "Ns"))))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 0))) (EVar "NsType"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 1))) (EVar "NsIface"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 2))) (EVar "NsMethod"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 3))) (EVar "NsCtor"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 4))) (EVar "NsField"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 5))) (EVar "NsValue"))
+(DFunDef false "nsOfCode" ((PVar "cur") PWild) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "NsValue")))
 (DTypeSig false "isTrueChar" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTrueChar" ((PVar "c")) (EBinOp "==" (EVar "c") (ELit (LInt 116))))
 (DTypeSig false "isFalseChar" (TyFun (TyCon "Int") (TyCon "Bool")))
@@ -2264,7 +2270,7 @@ readDeclTagged t cur
 (DTypeSig true "readBinderId" (TyFun (TyCon "SexpCursor") (TyCon "BinderId")))
 (DFunDef false "readBinderId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "BinderId") (EVar "m")) (EVar "n")))) (EApp (EApp (EVar "BinderId") (ELit (LString ""))) (EApp (EVar "readInt") (EVar "cur")))))
 (DTypeSig false "readNameRef" (TyFun (TyCon "SexpCursor") (TyCon "NameRef")))
-(DFunDef false "readNameRef" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "k") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "readBinderId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Local") (EVar "b")))) (EBlock (DoLet false false (PVar "ns") (EApp (EVar "nsOfCode") (EApp (EVar "readInt") (EVar "cur")))) (DoLet false false (PVar "origin") (EIf (EBinOp "==" (EApp (EVar "readInt") (EVar "cur")) (ELit (LInt 0))) (EVar "identOriginBuiltin") (EApp (EApp (EVar "optionOr") (EVar "identOriginBuiltin")) (EApp (EVar "identOriginOf") (EApp (EVar "OriginModule") (EApp (EVar "readString") (EVar "cur"))))))) (DoLet false false (PVar "n") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Global") (EApp (EApp (EApp (EVar "Ident") (EVar "ns")) (EVar "origin")) (EVar "n")))))))))
+(DFunDef false "readNameRef" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "k") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "readBinderId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Local") (EVar "b")))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 1))) (EBlock (DoLet false false (PVar "ns") (EApp (EApp (EVar "nsOfCode") (EVar "cur")) (EApp (EVar "readInt") (EVar "cur")))) (DoLet false false (PVar "origin") (EIf (EBinOp "==" (EApp (EVar "readInt") (EVar "cur")) (ELit (LInt 0))) (EVar "identOriginBuiltin") (EApp (EApp (EVar "optionOr") (EVar "identOriginBuiltin")) (EApp (EVar "identOriginOf") (EApp (EVar "OriginModule") (EApp (EVar "readString") (EVar "cur"))))))) (DoLet false false (PVar "n") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Global") (EApp (EApp (EApp (EVar "Ident") (EVar "ns")) (EVar "origin")) (EVar "n"))))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltNameRef")))))))
 (DTypeSig false "readTagged" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyVar "a"))) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyVar "a"))) (TyFun (TyCon "SexpCursor") (TyVar "a")))))
 (DFunDef false "readTagged" ((PVar "tagged") (PVar "bare") (PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "v") (EApp (EApp (EVar "tagged") (EApp (EVar "cursorInt") (EVar "cur"))) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "v"))) (EApp (EApp (EVar "bare") (EApp (EVar "cursorInt") (EVar "cur"))) (EVar "cur"))))
 (DTypeSig false "refuse" (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyVar "a")))))
@@ -2761,6 +2767,8 @@ readDeclTagged t cur
 (DFunDef false "dfltEffParamTy" () (EVar "EPTop"))
 (DTypeSig false "dfltKindAnn" (TyCon "KindAnn"))
 (DFunDef false "dfltKindAnn" () (EVar "KindType"))
+(DTypeSig false "dfltNameRef" (TyCon "NameRef"))
+(DFunDef false "dfltNameRef" () (EApp (EVar "Local") (EApp (EApp (EVar "BinderId") (ELit (LString ""))) (ELit (LInt 0)))))
 (DTypeSig false "dfltRoute" (TyCon "Route"))
 (DFunDef false "dfltRoute" () (EVar "RNone"))
 (DTypeSig false "dfltEvVal" (TyCon "EvVal"))
@@ -2928,7 +2936,7 @@ readDeclTagged t cur
 (DUse false (UseWild ("frontend" "ast")))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("list") ((mem "splitAt" false))))
-(DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "SexpError" true) (mem "cursorAdvance" false) (mem "cursorAtEnd" false) (mem "cursorAtom" false) (mem "cursorClose" false) (mem "cursorFail" false) (mem "cursorFailed" false) (mem "cursorInt" false) (mem "cursorList" false) (mem "cursorOf" false) (mem "cursorOpen" false) (mem "cursorOffset" false) (mem "cursorOpen" false) (mem "cursorPeek" false) (mem "cursorChar" false) (mem "isCloseByte" false) (mem "isOpenByte" false))))
+(DUse false (UseGroup ("support" "sexp_value") ((mem "SExp" true) (mem "SexpCursor" false) (mem "SexpError" true) (mem "cursorAdvance" false) (mem "cursorAtEnd" false) (mem "cursorAtom" false) (mem "cursorClose" false) (mem "cursorFail" false) (mem "cursorFailed" false) (mem "cursorInt" false) (mem "cursorList" false) (mem "cursorOf" false) (mem "cursorOffset" false) (mem "cursorOpen" false) (mem "cursorPeek" false) (mem "cursorChar" false) (mem "isCloseByte" false) (mem "isOpenByte" false))))
 (DTypeSig true "declsSExp" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "SExp")))
 (DFunDef false "declsSExp" ((PVar "ds")) (EApp (EApp (EVar "sexpList") (EVar "sexpDecl")) (EVar "ds")))
 (DTypeSig true "evEntriesSExp" (TyFun (TyApp (TyCon "List") (TyCon "EvEntry")) (TyCon "SExp")))
@@ -2977,13 +2985,14 @@ readDeclTagged t cur
 (DFunDef false "nsCode" ((PCon "NsCtor")) (ELit (LInt 3)))
 (DFunDef false "nsCode" ((PCon "NsField")) (ELit (LInt 4)))
 (DFunDef false "nsCode" ((PCon "NsValue")) (ELit (LInt 5)))
-(DTypeSig false "nsOfCode" (TyFun (TyCon "Int") (TyCon "Ns")))
-(DFunDef false "nsOfCode" ((PLit (LInt 0))) (EVar "NsType"))
-(DFunDef false "nsOfCode" ((PLit (LInt 1))) (EVar "NsIface"))
-(DFunDef false "nsOfCode" ((PLit (LInt 2))) (EVar "NsMethod"))
-(DFunDef false "nsOfCode" ((PLit (LInt 3))) (EVar "NsCtor"))
-(DFunDef false "nsOfCode" ((PLit (LInt 4))) (EVar "NsField"))
-(DFunDef false "nsOfCode" (PWild) (EVar "NsValue"))
+(DTypeSig false "nsOfCode" (TyFun (TyCon "SexpCursor") (TyFun (TyCon "Int") (TyCon "Ns"))))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 0))) (EVar "NsType"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 1))) (EVar "NsIface"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 2))) (EVar "NsMethod"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 3))) (EVar "NsCtor"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 4))) (EVar "NsField"))
+(DFunDef false "nsOfCode" (PWild (PLit (LInt 5))) (EVar "NsValue"))
+(DFunDef false "nsOfCode" ((PVar "cur") PWild) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "NsValue")))
 (DTypeSig false "isTrueChar" (TyFun (TyCon "Int") (TyCon "Bool")))
 (DFunDef false "isTrueChar" ((PVar "c")) (EBinOp "==" (EVar "c") (ELit (LInt 116))))
 (DTypeSig false "isFalseChar" (TyFun (TyCon "Int") (TyCon "Bool")))
@@ -3013,7 +3022,7 @@ readDeclTagged t cur
 (DTypeSig true "readBinderId" (TyFun (TyCon "SexpCursor") (TyCon "BinderId")))
 (DFunDef false "readBinderId" ((PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "m") (EApp (EVar "readString") (EVar "cur"))) (DoLet false false (PVar "n") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "BinderId") (EVar "m")) (EVar "n")))) (EApp (EApp (EVar "BinderId") (ELit (LString ""))) (EApp (EVar "readInt") (EVar "cur")))))
 (DTypeSig false "readNameRef" (TyFun (TyCon "SexpCursor") (TyCon "NameRef")))
-(DFunDef false "readNameRef" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "k") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "readBinderId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Local") (EVar "b")))) (EBlock (DoLet false false (PVar "ns") (EApp (EVar "nsOfCode") (EApp (EVar "readInt") (EVar "cur")))) (DoLet false false (PVar "origin") (EIf (EBinOp "==" (EApp (EVar "readInt") (EVar "cur")) (ELit (LInt 0))) (EVar "identOriginBuiltin") (EApp (EApp (EVar "optionOr") (EVar "identOriginBuiltin")) (EApp (EVar "identOriginOf") (EApp (EVar "OriginModule") (EApp (EVar "readString") (EVar "cur"))))))) (DoLet false false (PVar "n") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Global") (EApp (EApp (EApp (EVar "Ident") (EVar "ns")) (EVar "origin")) (EVar "n")))))))))
+(DFunDef false "readNameRef" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "k") (EApp (EVar "readInt") (EVar "cur"))) (DoExpr (EIf (EBinOp "==" (EVar "k") (ELit (LInt 0))) (EBlock (DoLet false false (PVar "b") (EApp (EVar "readBinderId") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Local") (EVar "b")))) (EIf (EBinOp "==" (EVar "k") (ELit (LInt 1))) (EBlock (DoLet false false (PVar "ns") (EApp (EApp (EVar "nsOfCode") (EVar "cur")) (EApp (EVar "readInt") (EVar "cur")))) (DoLet false false (PVar "origin") (EIf (EBinOp "==" (EApp (EVar "readInt") (EVar "cur")) (ELit (LInt 0))) (EVar "identOriginBuiltin") (EApp (EApp (EVar "optionOr") (EVar "identOriginBuiltin")) (EApp (EVar "identOriginOf") (EApp (EVar "OriginModule") (EApp (EVar "readString") (EVar "cur"))))))) (DoLet false false (PVar "n") (EApp (EVar "readString") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EApp (EVar "Global") (EApp (EApp (EApp (EVar "Ident") (EVar "ns")) (EVar "origin")) (EVar "n"))))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EVar "dfltNameRef")))))))
 (DTypeSig false "readTagged" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyVar "a"))) (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyVar "a"))) (TyFun (TyCon "SexpCursor") (TyVar "a")))))
 (DFunDef false "readTagged" ((PVar "tagged") (PVar "bare") (PVar "cur")) (EIf (EApp (EVar "isOpenByte") (EApp (EVar "cursorPeek") (EVar "cur"))) (EBlock (DoExpr (EApp (EVar "cursorAdvance") (EVar "cur"))) (DoLet false false (PVar "v") (EApp (EApp (EVar "tagged") (EApp (EVar "cursorInt") (EVar "cur"))) (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "v"))) (EApp (EApp (EVar "bare") (EApp (EVar "cursorInt") (EVar "cur"))) (EVar "cur"))))
 (DTypeSig false "refuse" (TyFun (TyVar "a") (TyFun (TyCon "Int") (TyFun (TyCon "SexpCursor") (TyVar "a")))))
@@ -3510,6 +3519,8 @@ readDeclTagged t cur
 (DFunDef false "dfltEffParamTy" () (EVar "EPTop"))
 (DTypeSig false "dfltKindAnn" (TyCon "KindAnn"))
 (DFunDef false "dfltKindAnn" () (EVar "KindType"))
+(DTypeSig false "dfltNameRef" (TyCon "NameRef"))
+(DFunDef false "dfltNameRef" () (EApp (EVar "Local") (EApp (EApp (EVar "BinderId") (ELit (LString ""))) (ELit (LInt 0)))))
 (DTypeSig false "dfltRoute" (TyCon "Route"))
 (DFunDef false "dfltRoute" () (EVar "RNone"))
 (DTypeSig false "dfltEvVal" (TyCon "EvVal"))

@@ -1,5 +1,5 @@
 # META
-source_lines=3408
+source_lines=3409
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
@@ -3400,10 +3400,11 @@ tailDeclFaults (DAttrib _ d) = tailDeclFaults d
 tailDeclFaults d = localRefFaults d
 
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
-reportRefFaults _ [] = ()
-reportRefFaults mctx (f :: rest) =
-  pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f)
-  reportRefFaults mctx rest
+reportRefFaults mctx faults =
+  each
+    (f =>
+      pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
+    faults
 
 stampTailDecl : OrdMap NameRef -> Decl -> Decl
 stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d
@@ -3722,8 +3723,7 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "tailDeclFaults" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "tailDeclFaults") (EVar "d")))
 (DFunDef false "tailDeclFaults" ((PVar "d")) (EApp (EVar "localRefFaults") (EVar "d")))
 (DTypeSig false "reportRefFaults" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyCon "Unit"))))
-(DFunDef false "reportRefFaults" (PWild (PList)) (ELit LUnit))
-(DFunDef false "reportRefFaults" ((PVar "mctx") (PCons (PVar "f") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TInternalStamp")) (EApp (EVar "refFaultLoc") (EVar "f"))) (EApp (EVar "refFaultMessage") (EVar "f")))) (DoExpr (EApp (EApp (EVar "reportRefFaults") (EVar "mctx")) (EVar "rest")))))
+(DFunDef false "reportRefFaults" ((PVar "mctx") (PVar "faults")) (EApp (EApp (EVar "each") (ELam ((PVar "f")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TInternalStamp")) (EApp (EVar "refFaultLoc") (EVar "f"))) (EApp (EVar "refFaultMessage") (EVar "f"))))) (EVar "faults")))
 (DTypeSig false "stampTailDecl" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "stampTailDecl" (PWild (PAs "d" (PCon "DFunDef" PWild PWild PWild PWild PWild PWild))) (EVar "d"))
 (DFunDef false "stampTailDecl" (PWild (PAs "d" (PCon "DLetGroup" PWild PWild))) (EVar "d"))
@@ -4041,8 +4041,7 @@ stampTailDecl top d = stampDeclWith top d
 (DFunDef false "tailDeclFaults" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "tailDeclFaults") (EVar "d")))
 (DFunDef false "tailDeclFaults" ((PVar "d")) (EApp (EVar "localRefFaults") (EVar "d")))
 (DTypeSig false "reportRefFaults" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyCon "Unit"))))
-(DFunDef false "reportRefFaults" (PWild (PList)) (ELit LUnit))
-(DFunDef false "reportRefFaults" ((PVar "mctx") (PCons (PVar "f") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TInternalStamp")) (EApp (EVar "refFaultLoc") (EVar "f"))) (EApp (EVar "refFaultMessage") (EVar "f")))) (DoExpr (EApp (EApp (EVar "reportRefFaults") (EVar "mctx")) (EVar "rest")))))
+(DFunDef false "reportRefFaults" ((PVar "mctx") (PVar "faults")) (EApp (EApp (EVar "each") (ELam ((PVar "f")) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TInternalStamp")) (EApp (EVar "refFaultLoc") (EVar "f"))) (EApp (EVar "refFaultMessage") (EVar "f"))))) (EVar "faults")))
 (DTypeSig false "stampTailDecl" (TyFun (TyApp (TyCon "OrdMap") (TyCon "NameRef")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
 (DFunDef false "stampTailDecl" (PWild (PAs "d" (PCon "DFunDef" PWild PWild PWild PWild PWild PWild))) (EVar "d"))
 (DFunDef false "stampTailDecl" (PWild (PAs "d" (PCon "DLetGroup" PWild PWild))) (EVar "d"))
