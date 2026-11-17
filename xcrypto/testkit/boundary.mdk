@@ -25,8 +25,9 @@
    5. Tests (`testFindings`): a `test` declaration outside a test sibling.
    6. Literals (`literalFindings`). Scans 2 to 5 read the source with its
       comments and literal contents blanked, by a copy of the lexer's rules
-      for them (`blankSource`). A literal or comment still open at the end
-      of the file means the copy lost step, so it is a finding.
+      for them (`blankSource`, in `testkit.source_scan`). A literal or comment
+      still open at the end of the file means the copy lost step, so it is a
+      finding.
 
    Not seen: the type of an impl method, which `check` does not print, so
    only the vetted-interface rule covers it; and a `let` or `where`
@@ -35,17 +36,13 @@
    stdlib declares is trusted. -}
 
 import fs.{fixtureFiles}
-import list.{indexed, nub, replicate, reverse, span, takeWhile}
+import list.{span}
 import set as Set
 import string.{
   endsWith,
   drop,
   fromChars,
   indexOf,
-  isAlpha,
-  isAlphaNum,
-  isDigit,
-  isUpper,
   join,
   lastIndexOf,
   lines,
@@ -54,12 +51,20 @@ import string.{
   stripPrefix,
   stripSuffix,
   take,
-  toChars,
   trim,
   unwords,
   words,
 }
 import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, underRoot}
+import testkit.source_scan.{
+  blankSource,
+  nameChars,
+  numbered,
+  rowLabels,
+  unclosedAtEnd,
+}
+
+export import testkit.source_scan.{blankSource, rowLabels}
 
 -- # The boundary
 
@@ -152,303 +157,11 @@ xcryptoBoundary = Boundary {
   ],
 }
 
--- # Rows
-
--- | Whether `c` can be part of a label or an interface name.
-isNameChar : Char -> Bool
-isNameChar c = isAlphaNum c || c == '_' || c == '.'
-
--- | `c` added to the front of every open frame.
-pushAll : Char -> List (List Char) -> List (List Char)
-pushAll c frames = map (c :: _) frames
-
--- | Where a scan of type text is relative to a string literal.
-data Quote = Outside | Inside | Escaped
-
--- | The quote state after `c`, read inside a string literal.
-inString : Quote -> Char -> Quote
-inString Escaped _ = Inside
-inString _ c =
-  if c == '\\' then Escaped else if c == '"' then Outside else Inside
-
-isOutside : Quote -> Bool
-isOutside Outside = True
-isOutside _ = False
-
-{- | Every row written in `text`, the text between a `<` and the `>` that
-   closes it, innermost rows included. The `>` of `->` and `=>` closes
-   nothing, and nothing inside a string literal opens or closes a row.
-
-   `frames` holds the characters of each open row, innermost first, reversed. -}
-rowsIn : String -> List String
-rowsIn text = rowScan (toList (toChars text)) ' ' Outside [] []
-
-rowScan : List Char ->
-  Char ->
-  Quote ->
-  List (List Char) ->
-  List String ->
-  List String
-rowScan [] _ _ _ acc = reverse acc
-rowScan (c :: rest) prev q frames acc =
-  if not (isOutside q) then
-    rowScan rest c (inString q c) (pushAll c frames) acc
-  else if c == '"' then
-    rowScan rest c Inside (pushAll c frames) acc
-  else if c == '<' then
-    rowScan rest c Outside ([] :: pushAll c frames) acc
-  else if c == '>' && prev /= '-' && prev /= '=' then match frames
-    [] => rowScan rest c Outside [] acc
-    inner :: outer =>
-      rowScan
-        rest
-        c
-        Outside
-        (pushAll c outer)
-        (fromChars (reverse inner) :: acc)
-  else
-    rowScan rest c Outside (pushAll c frames) acc
-
-{- | The atoms of one row, split at the commas and the `|` that separate
-   them. A comma inside braces, parentheses, brackets, a nested row or a
-   string splits nothing. -}
-rowAtoms : String -> List String
-rowAtoms row = atomScan (toList (toChars row)) ' ' Outside 0 [] []
-
-atomScan : List Char ->
-  Char ->
-  Quote ->
-  Int ->
-  List Char ->
-  List String ->
-  List String
-atomScan [] _ _ _ cur acc = reverse (fromChars (reverse cur) :: acc)
-atomScan (c :: rest) prev q depth cur acc =
-  if not (isOutside q) then
-    atomScan rest c (inString q c) depth (c :: cur) acc
-  else if c == '"' then
-    atomScan rest c Inside depth (c :: cur) acc
-  else if c == '(' || c == '{' || c == '[' || c == '<' then
-    atomScan rest c Outside (depth + 1) (c :: cur) acc
-  else if c == ')'
-    || c == '}'
-    || c == ']'
-    || c == '>' && prev /= '-' && prev /= '=' then
-    atomScan rest c Outside (depth - 1) (c :: cur) acc
-  else if depth == 0 && (c == ',' || c == '|') then
-    atomScan rest c Outside 0 [] (fromChars (reverse cur) :: acc)
-  else
-    atomScan rest c Outside depth (c :: cur) acc
-
-{- | The label an atom names: its leading name, when that starts with an
-   uppercase letter. A lowercase one is a row variable, which names no label. -}
-atomLabels : String -> List String
-atomLabels atom =
-  let name = fromChars (takeWhile isNameChar (toList (toChars (trim atom))))
-  match toList (toChars name)
-    c :: _ => if isUpper c then [name] else []
-    [] => []
-
-{- | Every label named in any row of `line`, once each, in order of first
-   appearance.
-
-   A row variable is not a label, so `<e>` and `<a | Clock>`'s tail add
-   nothing, and a label's parameter is not part of it: `Sign {"commit"}` is
-   `Sign`. -}
-export
-rowLabels : String -> List String
-rowLabels line = nub (flatMap atomLabels (flatMap rowAtoms (rowsIn line)))
+-- # Reading declarations
 
 -- | The labels of `text` that `allowed` does not list.
 disallowed : List String -> String -> List String
 disallowed allowed text = filter (l => not (elem l allowed)) (rowLabels text)
-
--- # Reading source
-
--- | The delimiter that closes a string literal: `"` or `"""`.
-data Quotes = Single | Triple
-
-{- | Where the source scan is. A string or raw literal holds the delimiter
-   that closes it, a block comment its nesting depth. -}
-data Mode = Code | InStr Quotes | InRaw Quotes | InLine | InBlock Int
-
--- | An open `\{` hole: the string it returns to, and how many braces are
--- open inside it.
-data Hole = Hole Quotes Int
-
--- | The blanked source so far, reversed, and where the scan stopped.
-data Scan = Scan { out : List Char, mode : Mode, holes : List Hole }
-
-blankChar : Char -> Char
-blankChar c = if c == '\n' then c else ' '
-
--- | Whether `c` continues an identifier. The lexer counts a prime as one.
-isIdentChar : Char -> Bool
-isIdentChar c = isAlphaNum c || elem c ['_', '\'']
-
--- | Whether the last character written continues an identifier, which stops
--- an `r` or a `b` from opening a literal.
-afterIdent : List Char -> Bool
-afterIdent (c :: _) = isIdentChar c
-afterIdent [] = False
-
-{- | Reads `src` as the lexer does, with every comment and every literal's
-   contents replaced by spaces and newlines kept, so line numbers hold.
-
-   The forms are `docs/spec/SYNTAX.md`'s: line and nested block comments,
-   `"…"` and `"""…"""` with escapes and `\{…}` holes, raw `r"…"` and
-   `r"""…"""` with none, char literals, and byte literals. A `\r\n` or a
-   lone `\r` is a line break, as the lexer reads it. -}
-scanSource : String -> Scan
-scanSource src =
-  let text = replaceAll "\r" "\n" (replaceAll "\r\n" "\n" src)
-  let start = if startsWith "#!" text then InLine else Code
-  scanGo (toList (toChars text)) start [] []
-
-scanGo : List Char -> Mode -> List Hole -> List Char -> Scan
-scanGo [] mode holes acc = Scan { out = acc, mode = mode, holes = holes }
-scanGo (c :: rest) Code holes acc = scanCode c rest holes acc
-scanGo (c :: rest) (InStr q) holes acc = scanStr q c rest holes acc
-scanGo (c :: rest) (InRaw q) holes acc = scanRaw q c rest holes acc
-scanGo (c :: rest) InLine holes acc =
-  if c == '\n' then
-    scanGo rest Code holes (c :: acc)
-  else
-    scanGo rest InLine holes (' ' :: acc)
-scanGo (c :: rest) (InBlock depth) holes acc = scanBlock depth c rest holes acc
-
-{- | One character of code. `<-` and `.{` are single tokens, so a `-` after
-   either opens no comment. -}
-scanCode : Char -> List Char -> List Hole -> List Char -> Scan
-scanCode c rest holes acc = match (c, rest)
-  ('-', '-' :: more) => scanGo more InLine holes (' ' :: ' ' :: acc)
-  ('{', '-' :: more) => scanGo more (InBlock 1) holes (' ' :: ' ' :: acc)
-  ('<', '-' :: more) => scanGo more Code holes ('-' :: '<' :: acc)
-  ('.', '{' :: more) => scanGo more Code holes ('{' :: '.' :: acc)
-  ('"', '"' :: '"' :: more) =>
-    scanGo more (InStr Triple) holes ('"' :: '"' :: '"' :: acc)
-  ('"', _) => scanGo rest (InStr Single) holes (c :: acc)
-  ('\'', _) => scanChar rest holes (c :: acc)
-  ('{', _) => scanGo rest Code (openBrace holes) (c :: acc)
-  ('}', _) => closeBrace rest holes acc
-  _ =>
-    if isAlpha c || c == '_' then
-      scanWord c rest holes acc
-    else if isDigit c then
-      let (run, more) = span (d => isAlphaNum d || d == '_') rest
-      scanGo more Code holes (reverse run ++ (c :: acc))
-    else
-      scanGo rest Code holes (c :: acc)
-
-{- | An identifier starting with `c`, or the raw or byte literal an `r` or
-   a `b` opens when it does not continue an identifier. -}
-scanWord : Char -> List Char -> List Hole -> List Char -> Scan
-scanWord c rest holes acc =
-  if afterIdent acc then
-    identifier c rest holes acc
-  else match (c, rest)
-    ('r', '"' :: '"' :: '"' :: more) =>
-      scanGo more (InRaw Triple) holes ('"' :: '"' :: '"' :: c :: acc)
-    ('r', '"' :: more) => scanGo more (InRaw Single) holes ('"' :: c :: acc)
-    ('b', '\'' :: more) => match charBody more
-      Some _ => scanChar more holes ('\'' :: c :: acc)
-      None => identifier c rest holes acc
-    _ => identifier c rest holes acc
-
-identifier : Char -> List Char -> List Hole -> List Char -> Scan
-identifier c rest holes acc =
-  let (run, more) = span isIdentChar rest
-  scanGo more Code holes (reverse run ++ (c :: acc))
-
-{- | The length of a char literal's body when `rest`, what follows its
-   opening quote, holds one, and what follows its closing quote. A body is
-   one character, or an escape running to the next quote on the line. -}
-charBody : List Char -> Option (Int, List Char)
-charBody ('\\' :: _ :: more) = match span (d => d /= '\'' && d /= '\n') more
-  (body, '\'' :: after) => Some (length body + 2, after)
-  _ => None
-charBody (x :: '\'' :: after) =
-  if x == '\'' || x == '\n' then None else Some (1, after)
-charBody _ = None
-
--- | After the opening quote of what may be a char literal. A quote that
--- opens none is a lexer error, so the module fails `check` anyway.
-scanChar : List Char -> List Hole -> List Char -> Scan
-scanChar rest holes acc = match charBody rest
-  None => scanGo rest Code holes acc
-  Some (n, after) => scanGo after Code holes ('\'' :: replicate n ' ' ++ acc)
-
-openBrace : List Hole -> List Hole
-openBrace ((Hole q n) :: outer) = Hole q (n + 1) :: outer
-openBrace [] = []
-
--- | A `}` in code, which ends a hole when it closes the hole's own brace.
-closeBrace : List Char -> List Hole -> List Char -> Scan
-closeBrace rest ((Hole q n) :: outer) acc =
-  if n <= 1 then
-    scanGo rest (InStr q) outer (' ' :: acc)
-  else
-    scanGo rest Code (Hole q (n - 1) :: outer) ('}' :: acc)
-closeBrace rest [] acc = scanGo rest Code [] ('}' :: acc)
-
--- | One character inside a string literal. An escape is read as a pair, so
--- the character after a backslash never closes the literal.
-scanStr : Quotes -> Char -> List Char -> List Hole -> List Char -> Scan
-scanStr q c rest holes acc = match (c, rest)
-  ('\\', '{' :: more) =>
-    scanGo more Code (Hole q 1 :: holes) (' ' :: ' ' :: acc)
-  ('\\', x :: more) => scanGo more (InStr q) holes (blankChar x :: ' ' :: acc)
-  ('"', _) => match (q, rest)
-    (Single, _) => scanGo rest Code holes (c :: acc)
-    (Triple, '"' :: '"' :: more) =>
-      scanGo more Code holes ('"' :: '"' :: '"' :: acc)
-    (Triple, _) => scanGo rest (InStr q) holes (' ' :: acc)
-  _ => scanGo rest (InStr q) holes (blankChar c :: acc)
-
--- | One character inside a raw literal, which takes no escapes.
-scanRaw : Quotes -> Char -> List Char -> List Hole -> List Char -> Scan
-scanRaw q c rest holes acc = match (q, c, rest)
-  (Single, '"', _) => scanGo rest Code holes (c :: acc)
-  (Triple, '"', '"' :: '"' :: more) =>
-    scanGo more Code holes ('"' :: '"' :: '"' :: acc)
-  _ => scanGo rest (InRaw q) holes (blankChar c :: acc)
-
-scanBlock : Int -> Char -> List Char -> List Hole -> List Char -> Scan
-scanBlock depth c rest holes acc = match (c, rest)
-  ('{', '-' :: more) =>
-    scanGo more (InBlock (depth + 1)) holes (' ' :: ' ' :: acc)
-  ('-', '}' :: more) =>
-    if depth <= 1 then
-      scanGo more Code holes (' ' :: ' ' :: acc)
-    else
-      scanGo more (InBlock (depth - 1)) holes (' ' :: ' ' :: acc)
-  _ => scanGo rest (InBlock depth) holes (blankChar c :: acc)
-
-{- | `src` with every comment and every literal's contents replaced by
-   spaces, newlines kept so line numbers hold.
-
-   A host label written in prose or in a string is not a use of it, and a
-   scan that cannot tell the two apart would red on the doc comment that
-   explains the rule. -}
-export
-blankSource : String -> String
-blankSource src = fromChars (reverse (scanSource src).out)
-
--- | What is still open when the scan reaches the end of the file.
-openAtEnd : Scan -> Option String
-openAtEnd s = match (s.mode, s.holes)
-  (_, _ :: _) => Some "interpolation"
-  (InStr Single, []) => Some "string literal"
-  (InStr Triple, []) => Some "triple-quoted string literal"
-  (InRaw _, []) => Some "raw string literal"
-  (InBlock _, []) => Some "block comment"
-  (Code, []) => None
-  (InLine, []) => None
-
--- | The lines of `src`, comments and literal contents blanked, each with its
--- 1-based line number.
-numbered : String -> List (Int, String)
-numbered src = map ((i, l) => (i + 1, l)) (indexed (lines (blankSource src)))
 
 -- | The words of `line` after any leading `public` and `export`.
 afterVisibility : String -> List String
@@ -460,7 +173,7 @@ dropExport : List String -> List String
 dropExport ("export" :: rest) = rest
 dropExport ws = ws
 
--- | Whether `c` starts the continuation of a declaration, that is, is not column 0.
+-- | Whether `line` continues a declaration: it is blank or not at column 0.
 continues : String -> Bool
 continues line = trim line == "" || startsWith " " line || startsWith "\t" line
 
@@ -509,7 +222,7 @@ headName text =
   let tail = match lastIndexOf "=>" text
     Some i => drop (i + 2) text
     None => text
-  match takeWhile isNameChar (toList (toChars (trim tail)))
+  match nameChars tail
     [] => None
     name => Some (fromChars name)
 
@@ -602,7 +315,7 @@ testFindings path src =
    unreliable. -}
 export
 literalFindings : String -> String -> List String
-literalFindings path src = match openAtEnd (scanSource src)
+literalFindings path src = match unclosedAtEnd src
   None => []
   Some what => [
     "\{path}: unterminated \{what} at end of file; the source scan is unreliable",
@@ -632,9 +345,9 @@ fenceFindings forbidden path src =
   flatMap (fenceFinding forbidden path) (importsIn src)
 
 fenceFinding : List String -> String -> (Int, String) -> List String
-fenceFinding forbidden path (n, m) = match filter (p => fenced p m) forbidden
-  [] => []
-  p :: _ =>
+fenceFinding forbidden path (n, m) = match find (p => fenced p m) forbidden
+  None => []
+  Some p =>
     ["\{path}:\{intToString n}: imports \{m}, which is fenced off by \{p}"]
 
 outsideFinding : Set.Set String ->
@@ -712,13 +425,13 @@ sourcesIn dir =
     Ok []
   else match fixtureFiles dir
     Err e => Err "could not walk \{dir}: \{e}"
-    Ok paths => readAll (filter (endsWith ".mdk") paths)
+    Ok paths => traverse readSource (filter (endsWith ".mdk") paths)
 
-readAll : List String -> <FileRead> Result String (List (String, String))
-readAll [] = Ok []
-readAll (p :: rest) = match readFile p
-  Err e => Err "could not read \{p}: \{e}"
-  Ok text => map ((p, text) :: _) (readAll rest)
+readSource : String -> <FileRead> Result String (String, String)
+readSource p =
+  mapErr
+    (e => "could not read \{p}: \{e}")
+    (map (text => (p, text)) (readFile p))
 
 -- | The module id of every non-test `.mdk` file under `dir`, so that
 -- `dir/crypto/sha256.mdk` is `crypto.sha256`.
@@ -736,11 +449,20 @@ moduleId dir path =
     base <- stripSuffix ".mdk" rel
     Some (replaceAll "/" "." base)
 
+-- | The reports added up, their findings in order.
+mergeReports : List Report -> Report
+mergeReports reports =
+  fold addReports Report { scanned = 0, findings = [] } reports
+
 addReports : Report -> Report -> Report
 addReports a b = Report {
   scanned = a.scanned + b.scanned,
   findings = a.findings ++ b.findings,
 }
+
+-- | The seconds one `medaka check` may run before it is cut off.
+checkSeconds : Int
+checkSeconds = 120
 
 {- | The findings of `medaka check` on one module: its bindings, or the fact
    that it did not typecheck. `Err` only when the compiler could not be run. -}
@@ -748,7 +470,7 @@ checkModule : List String ->
   String ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
 checkModule allowed path =
-  match boundedVerbSeconds 120 (medakaBin ()) ["check", path]
+  match boundedVerbSeconds checkSeconds (medakaBin ()) ["check", path]
     Err e => Err "could not run medaka check on \{path}: \{e}"
     Ok (0, out, _) => Ok (bindingFindings allowed path out)
     Ok (code, out, err) => Ok [
@@ -762,20 +484,26 @@ firstLine ls = match filter (l => trim l /= "") ls
   [] => "no diagnostic printed"
   l :: _ => l
 
-scanModule : Boundary ->
-  Set.Set String ->
-  List String ->
+{- | What every module scan reads besides the module: the boundary, the module
+   ids of the stdlib, and the interfaces an impl may be for. -}
+data Context = Context {
+  boundary : Boundary,
+  stdlib : Set.Set String,
+  vetted : List String,
+}
+
+scanModule : Context ->
   Zone ->
   (String, String) ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-scanModule b stdlib vetted z (path, src) =
-  let fences = fencedFrom b z.dir
+scanModule ctx z (path, src) =
+  let fences = fencedFrom ctx.boundary z.dir
   let source =
     literalFindings path src
       ++ declFindings z.labels path src
       ++ (if z.isPure then
-        importFindings stdlib z.allowed fences path src
-          ++ implFindings vetted path src
+        importFindings ctx.stdlib z.allowed fences path src
+          ++ implFindings ctx.vetted path src
           ++ testFindings path src
       else
         fenceFindings fences path src)
@@ -783,50 +511,29 @@ scanModule b stdlib vetted z (path, src) =
     (bound => Report { scanned = 1, findings = bound ++ source })
     (checkModule z.labels path)
 
-scanZone : Boundary ->
-  Set.Set String ->
-  List String ->
-  Zone ->
-  List (String, String) ->
-  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-scanZone b stdlib vetted z sources = go sources
-  where
-    go [] = Ok Report { scanned = 0, findings = [] }
-    go (m :: rest) = do
-      here <- scanModule b stdlib vetted z m
-      more <- go rest
-      Ok (addReports here more)
-
-scanZones : Boundary ->
-  Set.Set String ->
-  List String ->
+scanZones : Context ->
   List (Zone, List (String, String)) ->
   <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Report
-scanZones b stdlib vetted loaded = go loaded
+scanZones ctx loaded = map mergeReports (traverse scanZone loaded)
   where
-    go [] = Ok Report { scanned = 0, findings = [] }
-    go ((z, sources) :: rest) = do
-      here <- scanZone b stdlib vetted z sources
-      more <- go rest
-      Ok (addReports here more)
+    scanZone (z, sources) =
+      map mergeReports (traverse (scanModule ctx z) sources)
 
 -- | The modules of each zone. A pure zone's test siblings are left out.
 loadZones : String ->
   Boundary ->
   List Zone ->
   <FileRead> Result String (List (Zone, List (String, String)))
-loadZones root b zones = go zones
+loadZones root b zones = traverse loadZone zones
   where
-    go [] = Ok []
-    go (z :: rest) = do
+    loadZone z = do
       sources <- sourcesIn "\{root}/\{b.project}/\{z.dir}"
-      more <- go rest
       let kept =
         if z.isPure then
           filter (s => not (endsWith "_test.mdk" (fst s))) sources
         else
           sources
-      Ok ((z, kept) :: more)
+      Ok (z, kept)
 
 {- | Checks the project `b` names, under `root`, against the stdlib under
    `MEDAKA_ROOT`.
@@ -846,7 +553,13 @@ checkTree root b = do
   let pureLoaded = filter (zs => (fst zs).isPure) loaded
   let local =
     flatMap (zs => flatMap (m => interfaceNames (snd m)) (snd zs)) pureLoaded
-  scanZones b stdlib (b.pureIfaces ++ local) loaded
+  scanZones
+    Context {
+      boundary = b,
+      stdlib = stdlib,
+      vetted = b.pureIfaces ++ local,
+    }
+    loaded
 
 {- | `checkTree` over the repo root, `MEDAKA_ROOT` or the working directory.
 

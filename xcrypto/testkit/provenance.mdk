@@ -12,7 +12,9 @@ import bytes as B
 import crypto.sha256.{sha256}
 import fs.{walkFiles}
 import hex.{encode}
+import list.{range}
 import path.{joinPath}
+import set as Set
 import testkit.boundary.{Report(..)}
 import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
 
@@ -25,9 +27,11 @@ public export data Row = Row {
 }
 
 rowAt : Toml -> Int -> Result String Row
-rowAt doc i = match tableEntry "file" i doc
-  None => Err "ledger row \{intToString i} is missing"
-  Some entry => match (
+rowAt doc i = do
+  entry <- toResult
+    "ledger row \{intToString i} is missing"
+    (tableEntry "file" i doc)
+  match (
     getString "path" entry,
     getString "upstream" entry,
     getString "sha256" entry,
@@ -41,62 +45,56 @@ rowAt doc i = match tableEntry "file" i doc
 -- | The rows of `doc`, in order.
 export
 rowsFrom : Toml -> Result String (List Row)
-rowsFrom doc = go 0
-  where
-    n = tableCount "file" doc
-    go i
-      | i >= n = Ok []
-      | otherwise = do
-        row <- rowAt doc i
-        rest <- go (i + 1)
-        Ok (row :: rest)
+rowsFrom doc = traverse (rowAt doc) (range 0 (tableCount "file" doc))
 
 -- | The first `[source]` key `doc` lacks, as an `Err`; `Ok` when all are there.
 sourceKeys : Toml -> Result String Unit
-sourceKeys doc = go ["repo", "commit", "licence"]
+sourceKeys doc = forEach hasKey ["repo", "commit", "licence"]
   where
-    go [] = Ok ()
-    go (key :: rest) = match getString "source.\{key}" doc
-      None => Err "the ledger has no `\{key}` under [source]"
-      Some _ => go rest
+    hasKey key =
+      map
+        (const ())
+        (toResult
+          "the ledger has no `\{key}` under [source]"
+          (getString "source.\{key}" doc))
 
 -- | The findings for one row whose file is present at `full`.
 rowFindings : String -> Row -> <FileRead> Result String (List String)
-rowFindings full row = match readFileBytes full
-  Err e => Err "could not read \{full}: \{e}"
-  Ok raw =>
-    let content = B.fromArrayAssumeByteDomain raw
-    let got = encode (sha256 content)
-    let digestFinding =
-      if got == row.digest then
-        []
-      else
-        ["\{full}: sha256 is \{got}, the ledger says \{row.digest}"]
-    let sizeFinding =
-      if B.length content == row.size then
-        []
-      else
-        [
-          "\{full}: \{intToString (B.length content)} bytes, the ledger says \{intToString row.size}",
-        ]
-    Ok (digestFinding ++ sizeFinding)
+rowFindings full row = do
+  raw <- mapErr (e => "could not read \{full}: \{e}") (readFileBytes full)
+  let content = B.fromArrayAssumeByteDomain raw
+  let got = encode (sha256 content)
+  let digestFinding =
+    if got == row.digest then
+      []
+    else
+      ["\{full}: sha256 is \{got}, the ledger says \{row.digest}"]
+  let sizeFinding =
+    if B.length content == row.size then
+      []
+    else
+      [
+        "\{full}: \{intToString (B.length content)} bytes, the ledger says \{intToString row.size}",
+      ]
+  Ok (digestFinding ++ sizeFinding)
 
--- | The findings for every row, reading only the files present in `present`.
+-- | The findings for every row, reading only the files in `present`.
 checkRows : String ->
-  List String ->
+  Set.Set String ->
   List Row ->
   <FileRead> Result String (List String)
-checkRows dir present rows = go rows
+checkRows dir present rows = map (flatMap identity) (traverse checkRow rows)
   where
-    go [] = Ok []
-    go (row :: rest) = do
+    checkRow row =
       let full = joinPath dir row.path
-      found <- if elem full present then
+      if Set.has full present then
         rowFindings full row
       else
         Ok ["\{full}: the ledger has a row for it, and no such file exists"]
-      others <- go rest
-      Ok (found ++ others)
+
+-- | `r`, with the ledger it is about added to its `Err`.
+inLedger : String -> Result String a -> Result String a
+inLedger ledger r = mapErr (e => "\{ledger}: \{e}") r
 
 {- | Checks every file under `dir` against the ledger at `ledger`.
 
@@ -105,25 +103,18 @@ export
 checkLedger : (ledger : String) ->
   (dir : String) ->
   <FileRead> Result String Report
-checkLedger ledger dir = match readFile ledger
-  Err e => Err "could not read the ledger \{ledger}: \{e}"
-  Ok src => match parse src
-    Err e => Err "could not parse the ledger \{ledger}: \{e}"
-    Ok doc => match sourceKeys doc
-      Err e => Err "\{ledger}: \{e}"
-      Ok _ => match rowsFrom doc
-        Err e => Err "\{ledger}: \{e}"
-        Ok rows => match walkFiles dir
-          Err e => Err "could not walk \{dir}: \{e}"
-          Ok present =>
-            let named = map (row => joinPath dir row.path) rows
-            let orphans =
-              map
-                (p => "\{p}: no row in the ledger")
-                (filter (p => not (elem p named)) present)
-            map
-              (found => Report {
-                scanned = length rows,
-                findings = found ++ orphans,
-              })
-              (checkRows dir present rows)
+checkLedger ledger dir = do
+  src <- mapErr
+    (e => "could not read the ledger \{ledger}: \{e}")
+    (readFile ledger)
+  doc <- mapErr (e => "could not parse the ledger \{ledger}: \{e}") (parse src)
+  () <- inLedger ledger (sourceKeys doc)
+  rows <- inLedger ledger (rowsFrom doc)
+  present <- mapErr (e => "could not walk \{dir}: \{e}") (walkFiles dir)
+  found <- checkRows dir (Set.fromList present) rows
+  let named = Set.fromList (map (row => joinPath dir row.path) rows)
+  let orphans =
+    map
+      (p => "\{p}: no row in the ledger")
+      (filter (p => not (Set.has p named)) present)
+  Ok Report { scanned = length rows, findings = found ++ orphans }

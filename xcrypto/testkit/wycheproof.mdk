@@ -40,19 +40,20 @@ public export data Suite = Suite {
 
 -- | The value at `key` read through `conv`, or an `Err` that starts with `what`.
 required : (Json -> Option a) -> String -> String -> Json -> Result String a
-required conv what key j = match get key j
-  None => Err "\{what}: no key \"\{key}\""
-  Some v => match conv v
-    None => Err "\{what}: key \"\{key}\" has the wrong type"
-    Some x => Ok x
+required conv what key j = do
+  v <- toResult "\{what}: no key \"\{key}\"" (get key j)
+  toResult "\{what}: key \"\{key}\" has the wrong type" (conv v)
 
 -- | `j` without the members named in `lifted`; a value that is not an object is kept as is.
 without : List String -> Json -> Json
 without lifted j = match asObject j
   None => j
   Some pairs =>
-    JObject
-      (arrayFromList (filter (p => not (elem (fst p) lifted)) (toList pairs)))
+    pairs
+      |> toList
+      |> filter (p => not (elem (fst p) lifted))
+      |> arrayFromList
+      |> JObject
 
 verdictOf : String -> Int -> String -> Result String Verdict
 verdictOf _ _ "valid" = Ok Valid
@@ -67,7 +68,7 @@ caseOf name j = do
   let what = "\{name}: tcId \{intToString n}"
   comment <- required asString what "comment" j
   flagValues <- required asArray what "flags" j
-  flags <- traverse (f => required' asString what f) (toList flagValues)
+  flags <- traverse (flagOf what) (toList flagValues)
   result <- required asString what "result" j
   verdict <- verdictOf name n result
   Ok Case {
@@ -79,10 +80,8 @@ caseOf name j = do
   }
 
 -- | A flag is a string; the `Err` names the case.
-required' : (Json -> Option a) -> String -> Json -> Result String a
-required' conv what v = match conv v
-  None => Err "\{what}: a flag is not a string"
-  Some x => Ok x
+flagOf : String -> Json -> Result String String
+flagOf what v = toResult "\{what}: a flag is not a string" (asString v)
 
 groupOf : String -> Json -> Result String Group
 groupOf name j = do

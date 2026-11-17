@@ -1,26 +1,22 @@
 {- | The vendored Wycheproof vectors against their ledger, `VECTORS.toml`.
 
-   The real-tree arms hash every vendored file, expect the ledger's 21 rows
-   to hold, and expect the ledger to pin the upstream commit and name each
-   file's upstream path. Three controls then show that the check can fail: each
-   works over a scratch copy of the smallest real vector file with a ledger
-   row taken from the real ledger, and raises exactly one finding.
+   The real-tree arms hash every vendored file, expect the ledger to hold
+   `vendoredFiles` rows, and expect the ledger to pin the upstream commit and
+   name each file's upstream path. Three controls then show that the check
+   can fail: each works over a scratch copy of the smallest real vector file
+   with a ledger row taken from the real ledger, and raises exactly one
+   finding.
 
-   Runs natively: it hashes 4.6 MB through the pure-Medaka SHA-256. -}
+   Runs natively: it hashes every vendored file through the pure-Medaka
+   SHA-256. -}
 import array.{setInPlace}
 import fs.{copyFile, mkdirAll}
-import string.{unlines}
-import test.{
-  Expectation(..),
-  expectAll,
-  expectEqual,
-  expectLineContainsAll,
-  expectNoFindings,
-}
-import test_process.{underRoot, withScratchDir}
-import testkit.boundary.{Report(..)}
 import path.{basename}
+import test.{Expectation(..), expectAll, expectEqual}
+import test_process.{underRoot, withScratchDir}
+import testkit.boundary.{Report}
 import testkit.provenance.{Row(..), checkLedger, rowsFrom}
+import testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
 import toml.{Toml, getString, parse}
 
 ledgerPath : Unit -> <Env "MEDAKA_ROOT"> String
@@ -29,20 +25,14 @@ ledgerPath () = underRoot "xcrypto/test/VECTORS.toml"
 vectorsDir : Unit -> <Env "MEDAKA_ROOT"> String
 vectorsDir () = underRoot "xcrypto/test/vectors"
 
-findingsOf : Result String Report -> Result String (List String)
-findingsOf r = map (rep => rep.findings) r
-
-scannedOf : Result String Report -> Result String Int
-scannedOf r = map (rep => rep.scanned) r
+-- | How many files the ledger pins.
+vendoredFiles : Int
+vendoredFiles = 21
 
 -- # The real tree
 
-test "real tree: every vendored file is its ledger row, scanned = 21, no findings" =
-  let r = checkLedger (ledgerPath ()) (vectorsDir ())
-  expectAll [
-    expectNoFindings "the vendored vectors" (findingsOf r),
-    expectEqual (Ok 21) (scannedOf r),
-  ]
+test "real tree: every vendored file is its ledger row, no findings" =
+  clean vendoredFiles (checkLedger (ledgerPath ()) (vectorsDir ()))
 
 -- | The ledger's own claims: the pinned upstream commit, and for each row the
 -- path it has in the source repository.
@@ -53,7 +43,7 @@ test "real tree: the ledger pins the upstream commit and each row's upstream pat
       expectEqual
         (Some "65ca494727a52944c204441c860b039e6786b99b")
         (getString "source.commit" doc),
-      expectEqual 21 (length rows),
+      expectEqual vendoredFiles (length rows),
       expectEqual
         (map (r => upstreamOf r.path) rows)
         (map (r => r.upstream) rows),
@@ -87,14 +77,9 @@ realRow path = do
     r :: _ => Ok r
 
 -- | A ledger holding `rows` and a `[source]` table.
-ledgerText : List Row -> String
-ledgerText rows =
-  unlines
-    ("[source]\nrepo = \"x\"\ncommit = \"x\"\nlicence = \"x\"\n"
-      :: map
-        (r =>
-          "[[file]]\npath = \"\{r.path}\"\nupstream = \"\{r.upstream}\"\nsha256 = \"\{r.digest}\"\nbytes = \{intToString r.size}\n")
-        rows)
+ledgerOf : List Row -> String
+ledgerOf rows =
+  ledgerText (map (r => ledgerRow r.path r.upstream r.digest r.size) rows)
 
 {- | Builds a scratch tree holding a copy of the smallest file under
    `vectors/` and the ledger `rows`, lets `mutate` change it, and grades the
@@ -112,7 +97,7 @@ withCopy mutate rowsOf grade = withScratchDir (dir =>
         () <- mkdirAll "\{vectors}/wycheproof"
         () <- copyFile "\{vectorsDir ()}/\{smallest}" "\{vectors}/\{smallest}"
         () <- mutate dir vectors
-        writeFile "\{dir}/VECTORS.toml" (ledgerText (rowsOf row))
+        writeFile "\{dir}/VECTORS.toml" (ledgerOf (rowsOf row))
       match copied
         Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
         Ok _ => grade (checkLedger "\{dir}/VECTORS.toml" vectors))
@@ -123,13 +108,8 @@ untouched _ _ = Ok ()
 oneRow : Row -> List Row
 oneRow row = [row]
 
-test "control: the unchanged copy with its real row is clean" = withCopy
-  untouched
-  oneRow
-  (r => expectAll [
-    expectNoFindings "an unchanged copy" (findingsOf r),
-    expectEqual (Ok 1) (scannedOf r),
-  ])
+test "control: the unchanged copy with its real row is clean" =
+  withCopy untouched oneRow (clean 1)
 
 -- | Flips one bit of one byte in the middle of the copy.
 flipOneByte : String -> String -> <FileRead, FileWrite> Result String Unit
@@ -139,48 +119,26 @@ flipOneByte _ vectors = do
   let _ = setInPlace 1000 (bitXor 1 bytes[1000]) bytes
   writeFileBytes target bytes
 
-test "control (a): one byte changed in the copy" = withCopy
-  flipOneByte
-  oneRow
-  (r => match findingsOf r
-    Err e => Fail "the check could not run: \{e}" "a finding" "an Err"
-    Ok found => expectAll [
-      expectEqual 1 (length found),
-      expectLineContainsAll [smallest, "sha256 is"] (unlines found),
-      expectEqual (Ok 1) (scannedOf r),
-    ])
+test "control (a): one byte changed in the copy" =
+  withCopy flipOneByte oneRow (oneFinding 1 [smallest, "sha256 is"])
 
 -- | Puts a second copy of the file beside the first, under another name.
 addExtraFile : String -> String -> <FileRead, FileWrite> Result String Unit
 addExtraFile _ vectors =
   copyFile "\{vectors}/\{smallest}" "\{vectors}/wycheproof/extra.json"
 
-test "control (b): an extra file with no row" = withCopy
-  addExtraFile
-  oneRow
-  (r => match findingsOf r
-    Err e => Fail "the check could not run: \{e}" "a finding" "an Err"
-    Ok found => expectAll [
-      expectEqual 1 (length found),
-      expectLineContainsAll
-        ["wycheproof/extra.json", "no row in the ledger"]
-        (unlines found),
-      expectEqual (Ok 1) (scannedOf r),
-    ])
+test "control (b): an extra file with no row" =
+  withCopy
+    addExtraFile
+    oneRow
+    (oneFinding 1 ["wycheproof/extra.json", "no row in the ledger"])
 
 -- | A second row, for a file the copy does not have.
 withGhostRow : Row -> List Row
 withGhostRow row = [row, { row | path = "wycheproof/ghost.json" }]
 
-test "control (c): a row with no file" = withCopy
-  untouched
-  withGhostRow
-  (r => match findingsOf r
-    Err e => Fail "the check could not run: \{e}" "a finding" "an Err"
-    Ok found => expectAll [
-      expectEqual 1 (length found),
-      expectLineContainsAll
-        ["wycheproof/ghost.json", "no such file exists"]
-        (unlines found),
-      expectEqual (Ok 2) (scannedOf r),
-    ])
+test "control (c): a row with no file" =
+  withCopy
+    untouched
+    withGhostRow
+    (oneFinding 2 ["wycheproof/ghost.json", "no such file exists"])

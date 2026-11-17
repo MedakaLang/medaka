@@ -1,0 +1,134 @@
+{- | Scratch trees and finding accessors for the tests of `boundary`,
+   `provenance` and the vendored vectors.
+
+   Test-support code, imported by the `*_test` modules of all three, which
+   cannot import each other. `withTree` builds a tree of files in a scratch
+   directory; `oneFinding`, `flagged` and `clean` grade a `Result String
+   Report` by what it holds; `ledgerText` renders a provenance ledger. -}
+
+import fs.{mkdirAll}
+import path.{dirname}
+import string.{join, unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectFindings,
+  expectLineContainsAll,
+  expectNoFindings,
+}
+import test_process.{withScratchDir}
+import testkit.boundary.{Report(..)}
+
+-- # Scratch trees
+
+writeOne : String ->
+  (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+writeOne dir (rel, content) = do
+  let path = "\{dir}/\{rel}"
+  () <- mapErr
+    (e => "could not create \{dirname path}: \{e}")
+    (mkdirAll (dirname path))
+  mapErr (e => "could not write \{path}: \{e}") (writeFile path content)
+
+-- | Writes each `(path under dir, content)` pair, creating directories.
+export
+writeTree : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+writeTree dir files = forEach (writeOne dir) files
+
+-- | Builds `files` in a scratch directory and grades the directory.
+export
+withTree : List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withTree files grade = withScratchDir (dir => match writeTree dir files
+  Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+  Ok _ => grade dir)
+
+-- # Reports
+
+export
+findingsOf : Result String Report -> Result String (List String)
+findingsOf r = map (rep => rep.findings) r
+
+export
+scannedOf : Result String Report -> Result String Int
+scannedOf r = map (rep => rep.scanned) r
+
+-- | `grade` over the findings of a check that ran; a check that could not run
+-- fails with its error, and `want` names what was expected of it.
+withFindings : String ->
+  (List String -> Expectation) ->
+  Result String Report ->
+  Expectation
+withFindings want grade r = match findingsOf r
+  Err e => Fail "the check could not run: \{e}" want "an Err"
+  Ok found => grade found
+
+{- | The report holds a finding whose text has every needle on one line, over
+   `n` scanned modules. -}
+export
+flagged : Int -> List String -> Result String Report -> Expectation
+flagged n needles r =
+  withFindings
+    "findings"
+    (found => expectAll [
+      expectFindings "the control raised no finding" (Ok found),
+      expectLineContainsAll needles (unlines found),
+      expectEqual (Ok n) (scannedOf r),
+    ])
+    r
+
+{- | The report holds exactly one finding, with every needle on one line, over
+   `n` scanned modules. -}
+export
+oneFinding : Int -> List String -> Result String Report -> Expectation
+oneFinding n needles r =
+  withFindings
+    "one finding"
+    (found => expectAll [
+      expectEqual 1 (length found),
+      expectLineContainsAll needles (unlines found),
+      expectEqual (Ok n) (scannedOf r),
+    ])
+    r
+
+-- | The report holds no finding, over `n` scanned modules.
+export
+clean : Int -> Result String Report -> Expectation
+clean n r = expectAll [
+  expectNoFindings "the control raised a finding" (findingsOf r),
+  expectEqual (Ok n) (scannedOf r),
+]
+
+-- # Ledgers
+
+-- | The `[source]` table of a ledger, without the key `lacking` when it names one.
+export
+sourceTable : String -> String
+sourceTable lacking =
+  "[source]\n"
+    ++ join
+      ""
+      (map
+        (key => "\{key} = \"x\"\n")
+        (filter (/= lacking) ["repo", "commit", "licence"]))
+
+-- | One `[[file]]` row of a ledger.
+export
+ledgerRow : String -> String -> String -> Int -> String
+ledgerRow path upstream digest size =
+  """[[file]]
+path = "\{path}"
+upstream = "\{upstream}"
+sha256 = "\{digest}"
+bytes = \{intToString size}
+"""
+
+-- | A ledger holding the rendered `rows` under a complete `[source]` table.
+export
+ledgerText : List String -> String
+ledgerText rows = unlines (sourceTable "" :: rows)

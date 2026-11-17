@@ -8,13 +8,11 @@
 import bytes.{toArray}
 import fs.{walkFiles}
 import json.{Json(..), jArray, jObject, stringify}
-import list.{dropWhile, sort, take}
+import list.{group, sort, take}
 import string.{endsWith}
 import test.{
-  Expectation(..),
   expectAll,
   expectEqual,
-  expectErr,
   expectErrContains,
   expectFindings,
   expectNoFindings,
@@ -35,12 +33,7 @@ import testkit.wycheproof.{
 
 -- | The values that occur more than once in `xs`, each once.
 repeated : List Int -> List Int
-repeated xs = go (sort xs)
-  where
-    go (a :: b :: rest)
-      | a == b = a :: go (dropWhile (== a) (b :: rest))
-      | otherwise = go (b :: rest)
-    go _ = []
+repeated xs = flatMap (take 1) (filter (g => length g > 1) (group (sort xs)))
 
 -- | One finding per `tcId` that occurs twice or more in the suite.
 duplicateIds : Suite -> List String
@@ -132,7 +125,9 @@ test "control: an unknown result string is an Err naming the suite and the tcId"
   ]
 
 test "control: a result of the wrong case is an Err, not a verdict" =
-  expectErr (parseSuite (suiteText 1 [(1, "Valid")]))
+  expectErrContains
+    "tcId 1: unknown result \"Valid\""
+    (parseSuite (suiteText 1 [(1, "Valid")]))
 
 test "control: a duplicate tcId set is found by the uniqueness check" =
   let dup =
@@ -156,8 +151,8 @@ test "control: a count that disagrees with numberOfTests is found" = expectAll [
 ]
 
 test "control: a document that is not a suite is an Err" = expectAll [
-  expectErr (parseSuite "not json"),
-  expectErr (parseSuite "{}"),
+  expectErrContains "not JSON" (parseSuite "not json"),
+  expectErrContains "suite: no key \"algorithm\"" (parseSuite "{}"),
 ]
 
 -- # hexField
@@ -168,10 +163,12 @@ hexOf s = jObject [("k", JString s)]
 test "hexField: valid hex is Ok, odd length and non-hex are Err" = expectAll [
   expectEqual (Ok [|255, 0, 16|]) (map toArray (hexField "k" (hexOf "ff0010"))),
   expectEqual (Ok [||]) (map toArray (hexField "k" (hexOf ""))),
-  expectErr (hexField "k" (hexOf "ff001")),
-  expectErr (hexField "k" (hexOf "zz")),
-  expectErr (hexField "missing" (hexOf "ff")),
-  expectErr (hexField "k" (jObject [("k", JInt 1)])),
+  expectErrContains "odd-length input" (hexField "k" (hexOf "ff001")),
+  expectErrContains "invalid hex digit" (hexField "k" (hexOf "zz")),
+  expectErrContains "no key \"missing\"" (hexField "missing" (hexOf "ff")),
+  expectErrContains
+    "key \"k\" has the wrong type"
+    (hexField "k" (jObject [("k", JInt 1)])),
 ]
 
 -- # The vendored suites
