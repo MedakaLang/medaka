@@ -1,0 +1,687 @@
+{- | An absolute URL, parsed strictly by the grammar of RFC 3986.
+
+   `parse` refuses what the grammar refuses and repairs nothing: it trims no
+   space, deletes no tab, reads `\\` as a character the grammar forbids and
+   supplies no missing slash. The rules are numbered in
+   `docs/design/HTTP-CLIENT-DESIGN.md` § 4.2:
+
+   - G1: every byte is in `0x21` to `0x7E`.
+   - G2: each component holds only the characters its production allows.
+   - G3: `%` is followed by two hex digits.
+   - N1 to N4: a URL of a network scheme (`http`, `https`, `ws`, `wss`) has a
+     non-empty host that is an address or a DNS name whose last label is not
+     a number, and a port of at most 65535.
+
+   A `Url` prints back as it was written, apart from the case of the scheme
+   and, for a network scheme, of the host. The parser walks the input's
+   bytes by index. -}
+
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import list.{drop, replicate, reverse, take}
+import lib.percent.{
+  Component(..), UrlError(..), byteSlice, hexValue, isUnreserved
+}
+import string as S
+import string.{concat}
+import u8 as U8
+
+export import lib.percent.{Component(..), UrlError(..)}
+
+-- | What a host is. `hostText` is the form to dial.
+public export data HostKind =
+  | DnsName
+  | Ipv4Literal
+  | Ipv6Literal
+  | RegisteredName
+  deriving (Eq, Debug)
+
+-- | The host of a URL that has an authority. It may be empty, for a scheme
+-- that is not a network scheme.
+export data Host = Host {
+  written : String,
+  kind : HostKind,
+  dial : String,
+} deriving (Eq, Debug)
+
+-- | A parsed URL. The constructor is private, so a `Url` is a value the
+-- parser admitted. `portText` is the port as written and may be empty.
+export data Url = Url {
+  urlScheme : String,
+  urlUserinfo : Option String,
+  urlHost : Option Host,
+  urlPortText : Option String,
+  urlPath : String,
+  urlQuery : Option String,
+  urlFragment : Option String,
+} deriving (Eq, Debug)
+
+export impl Display Url where
+  display u = toString u
+
+-- # Byte classes
+
+byteAt : Bytes -> Int -> Int
+byteAt b i = U8.toInt b[i]
+
+isAlpha : Int -> Bool
+isAlpha c = c >= 65 && c <= 90 || c >= 97 && c <= 122
+
+isDigit : Int -> Bool
+isDigit c = c >= 48 && c <= 57
+
+isSubDelim : Int -> Bool
+isSubDelim c =
+  c == 33
+    || c == 36
+    || c == 38
+    || c == 39
+    || c == 40
+    || c == 41
+    || c == 42
+    || c == 43
+    || c == 44
+    || c == 59
+    || c == 61
+
+isSchemeChar : Int -> Bool
+isSchemeChar c = isAlpha c || isDigit c || c == 43 || c == 45 || c == 46
+
+lowerByte : Int -> Int
+lowerByte c = if c >= 65 && c <= 90 then c + 32 else c
+
+lowerSub : Bytes -> Int -> Int -> String
+lowerSub b lo hi =
+  B.decodeUtf8Lossy
+    (B.map (c => U8.truncate (lowerByte (U8.toInt c))) (B.sliceClamped lo hi b))
+
+-- The first offset in `[i, hi)` whose byte `stop` accepts, or `hi`.
+findFrom : (Int -> Bool) -> Bytes -> Int -> Int -> Int
+findFrom stop b i hi =
+  if i >= hi || stop (byteAt b i) then i else findFrom stop b (i + 1) hi
+
+-- # Scanning one component
+
+-- Why byte `c` is refused: G1 for a byte outside `0x21` to `0x7E`, else G2.
+whyByte : Int -> String
+whyByte c =
+  if c < 33 || c > 126 then
+    "byte outside 0x21 to 0x7E (G1)"
+  else
+    "character not allowed here (G2)"
+
+{- | Checks `[lo, hi)` of `b`: each byte is `unreserved`, a sub-delim, an
+   escape (G3), or accepted by `extra`. -}
+scanRun : (Int -> Bool) ->
+  Component ->
+  Bytes ->
+  Int ->
+  Int ->
+  Result UrlError Unit
+scanRun extra part b i hi =
+  if i >= hi then
+    Ok ()
+  else
+    let c = byteAt b i
+    if c == 37 then
+      if i + 2 < hi
+        && hexValue (byteAt b (i + 1)) >= 0
+        && hexValue (byteAt b (i + 2)) >= 0 then
+        scanRun extra part b (i + 3) hi
+      else
+        Err (UrlError part i "a `%` must be followed by two hex digits (G3)")
+    else if isUnreserved c || isSubDelim c || extra c then
+      scanRun extra part b (i + 1) hi
+    else
+      Err (UrlError part i (whyByte c))
+
+-- `pchar` adds `:` and `@`; a path also admits `/`; a query or fragment `/` and `?`.
+pathExtra : Int -> Bool
+pathExtra c = c == 58 || c == 64 || c == 47
+
+queryExtra : Int -> Bool
+queryExtra c = c == 58 || c == 64 || c == 47 || c == 63
+
+userinfoExtra : Int -> Bool
+userinfoExtra c = c == 58
+
+noExtra : Int -> Bool
+noExtra _ = False
+
+-- # The shape: scheme, authority, path, query, fragment
+
+isNetworkScheme : String -> Bool
+isNetworkScheme s = s == "http" || s == "https" || s == "ws" || s == "wss"
+
+defaultPort : String -> Option Int
+defaultPort "http" = Some 80
+defaultPort "ws" = Some 80
+defaultPort "https" = Some 443
+defaultPort "wss" = Some 443
+defaultPort _ = None
+
+{- | The URL `input` spells, or the first rule it breaks.
+
+   > map toString (parse "HTTP://Example.COM:80/a%2fb?q=1#top")
+   Ok "http://example.com:80/a%2fb?q=1#top"
+   > parse "http://example.com/a b"
+   Err (UrlError PathPart 20 "byte outside 0x21 to 0x7E (G1)") -}
+export
+parse : String -> Result UrlError Url
+parse input = parseBytes (encodeUtf8 input)
+
+parseBytes : Bytes -> Result UrlError Url
+parseBytes b = do
+  let n = B.length b
+  colon <- schemeEnd b n
+  let scheme = lowerSub b 0 colon
+  let rest = colon + 1
+  let hasAuthority =
+    rest + 1 < n && byteAt b rest == 47 && byteAt b (rest + 1) == 47
+  let authLo = rest + 2
+  let authHi = if hasAuthority then findFrom isAuthorityEnd b authLo n else rest
+  let pathLo = if hasAuthority then authHi else rest
+  let pathHi = findFrom isPathEnd b pathLo n
+  () <- scanRun pathExtra PathPart b pathLo pathHi
+  let hasQuery = pathHi < n && byteAt b pathHi == 63
+  let queryHi = if hasQuery then findFrom isHash b (pathHi + 1) n else pathHi
+  () <- if hasQuery then
+    scanRun queryExtra QueryPart b (pathHi + 1) queryHi
+  else
+    Ok ()
+  let hasFragment = queryHi < n
+  () <- if hasFragment then
+    scanRun queryExtra FragmentPart b (queryHi + 1) n
+  else
+    Ok ()
+  parts <- if hasAuthority then
+    parseAuthority scheme b authLo authHi
+  else
+    Ok (None, None, None)
+  let (userinfo, host, portText) = parts
+  () <- networkRules scheme hasAuthority
+  Ok Url {
+    urlScheme = scheme,
+    urlUserinfo = userinfo,
+    urlHost = host,
+    urlPortText = portText,
+    urlPath = byteSlice b pathLo pathHi,
+    urlQuery =
+      if hasQuery then Some (byteSlice b (pathHi + 1) queryHi) else None,
+    urlFragment =
+      if hasFragment then Some (byteSlice b (queryHi + 1) n) else None,
+  }
+
+isAuthorityEnd : Int -> Bool
+isAuthorityEnd c = c == 47 || c == 63 || c == 35
+
+isPathEnd : Int -> Bool
+isPathEnd c = c == 63 || c == 35
+
+isHash : Int -> Bool
+isHash c = c == 35
+
+-- The offset of the `:` that ends the scheme.
+schemeEnd : Bytes -> Int -> Result UrlError Int
+schemeEnd b n =
+  if n == 0 || not (isAlpha (byteAt b 0)) then
+    Err (UrlError SchemePart 0 "a scheme starts with a letter")
+  else
+    let stop = findFrom (c => not (isSchemeChar c)) b 1 n
+    if stop < n && byteAt b stop == 58 then
+      Ok stop
+    else
+      Err (UrlError SchemePart stop "expected `:` after the scheme")
+
+-- N1: a network scheme has an authority; `registeredHost` refuses its empty host.
+networkRules : String -> Bool -> Result UrlError Unit
+networkRules scheme hasAuthority =
+  if isNetworkScheme scheme && not hasAuthority then
+    Err
+      (UrlError
+        HostPart
+        (stringByteLength scheme + 1)
+        "a network scheme needs an authority (N1)")
+  else
+    Ok ()
+
+-- # The authority
+
+parseAuthority : String ->
+  Bytes ->
+  Int ->
+  Int ->
+  Result UrlError (Option String, Option Host, Option String)
+parseAuthority scheme b lo hi = do
+  let at = findFrom (== 64) b lo hi
+  let hasUserinfo = at < hi
+  () <- if hasUserinfo then
+    scanRun userinfoExtra UserinfoPart b lo at
+  else
+    Ok ()
+  let hostLo = if hasUserinfo then at + 1 else lo
+  (host, portText) <- hostAndPort scheme b hostLo hi
+  Ok (
+    if hasUserinfo then Some (byteSlice b lo at) else None,
+    Some host,
+    portText,
+  )
+
+hostAndPort : String ->
+  Bytes ->
+  Int ->
+  Int ->
+  Result UrlError (Host, Option String)
+hostAndPort scheme b lo hi =
+  if lo < hi && byteAt b lo == 91 then
+    bracketed scheme b lo hi
+  else
+    let end = findFrom (== 58) b lo hi
+    do
+      () <- scanRun noExtra HostPart b lo end
+      host <- registeredHost scheme b lo end
+      port <- portAfter b end hi
+      Ok (host, port)
+
+-- `[` IPv6address `]`, then an optional port.
+bracketed : String ->
+  Bytes ->
+  Int ->
+  Int ->
+  Result UrlError (Host, Option String)
+bracketed scheme b lo hi =
+  let close = findFrom (== 93) b lo hi
+  if close >= hi then
+    Err (UrlError HostPart lo "an IP literal has no closing `]`")
+  else do
+    dial <- ipv6 (byteSlice b (lo + 1) close) (lo + 1)
+    port <- portAfter b (close + 1) hi
+    let written =
+      if isNetworkScheme scheme then
+        lowerSub b lo (close + 1)
+      else
+        byteSlice b lo (close + 1)
+    Ok (Host { written = written, kind = Ipv6Literal, dial = dial }, port)
+
+-- The port after a host that ends at `at`: nothing, or `:` and digits.
+portAfter : Bytes -> Int -> Int -> Result UrlError (Option String)
+portAfter b at hi =
+  if at >= hi then
+    Ok None
+  else if byteAt b at /= 58 then
+    Err
+      (UrlError
+        HostPart
+        at
+        "expected `:` or the end of the authority after the host")
+  else
+    portDigits b (at + 1) hi (at + 1) 0
+
+-- N4, for every scheme: a port over 65535 is refused. The value is read with
+-- a cap, so a run of zeros of any length is fine and nothing overflows.
+portDigits : Bytes ->
+  Int ->
+  Int ->
+  Int ->
+  Int ->
+  Result UrlError (Option String)
+portDigits b i hi lo value =
+  if i >= hi then
+    if value > 65535 then
+      Err (UrlError PortPart lo "the port is over 65535 (N4)")
+    else
+      Ok (Some (byteSlice b lo hi))
+  else
+    let c = byteAt b i
+    if isDigit c then
+      portDigits b (i + 1) hi lo (min 65536 (value * 10 + (c - 48)))
+    else
+      Err (UrlError PortPart i (whyByte c))
+
+-- # Hosts
+
+-- The host `[lo, hi)` of a `reg-name` production already scanned for
+-- characters. A network scheme's host is lowercased and must be an address or
+-- a DNS name (N2, N3); another scheme's is kept as written.
+registeredHost : String -> Bytes -> Int -> Int -> Result UrlError Host
+registeredHost scheme b lo hi =
+  let text = byteSlice b lo hi
+  if isNetworkScheme scheme then
+    let low = lowerSub b lo hi
+    if lo >= hi then
+      Err (UrlError HostPart lo "the host is empty (N1)")
+    else if isDottedQuad b lo hi then
+      Ok Host { written = low, kind = Ipv4Literal, dial = low }
+    else do
+      () <- dnsName b lo hi
+      Ok Host { written = low, kind = DnsName, dial = low }
+  else if isDottedQuad b lo hi then
+    Ok Host { written = text, kind = Ipv4Literal, dial = text }
+  else
+    Ok Host { written = text, kind = RegisteredName, dial = text }
+
+-- RFC 3986 `IPv4address`: four `dec-octet`s, no leading zero, none over 255.
+isDottedQuad : Bytes -> Int -> Int -> Bool
+isDottedQuad b lo hi = quadFrom b lo hi 0
+
+quadFrom : Bytes -> Int -> Int -> Int -> Bool
+quadFrom b i hi octets =
+  let end = findFrom (== 46) b i hi
+  if octets > 3 || not (decOctet b i end) then
+    False
+  else if end >= hi then
+    octets == 3
+  else
+    quadFrom b (end + 1) hi (octets + 1)
+
+decOctet : Bytes -> Int -> Int -> Bool
+decOctet b lo hi =
+  let len = hi - lo
+  len >= 1
+    && len <= 3
+    && allDigits b lo hi
+    && (len == 1 || byteAt b lo /= 48)
+    && octetValue b lo hi <= 255
+
+allDigits : Bytes -> Int -> Int -> Bool
+allDigits b i hi = i >= hi || isDigit (byteAt b i) && allDigits b (i + 1) hi
+
+octetValue : Bytes -> Int -> Int -> Int
+octetValue b i hi = if i >= hi then 0 else octetValueAcc b i hi 0
+
+octetValueAcc : Bytes -> Int -> Int -> Int -> Int
+octetValueAcc b i hi acc =
+  if i >= hi then
+    acc
+  else
+    octetValueAcc b (i + 1) hi (acc * 10 + (byteAt b i - 48))
+
+-- N2 and N3: labels of letters, digits, hyphen and underscore, at most 63
+-- bytes each and 253 in all, none empty; a percent-escape is not a label
+-- byte; the last label is not a number, decimal or `0x` hex.
+dnsName : Bytes -> Int -> Int -> Result UrlError Unit
+dnsName b lo hi =
+  if hi - lo > 253 then
+    Err (UrlError HostPart (lo + 253) "a DNS name is at most 253 bytes (N2)")
+  else
+    labelsFrom b lo hi lo
+
+labelsFrom : Bytes -> Int -> Int -> Int -> Result UrlError Unit
+labelsFrom b i hi start =
+  let end = findFrom (== 46) b i hi
+  if end == i then
+    Err (UrlError HostPart i "a DNS name has no empty label (N2)")
+  else if end - i > 63 then
+    Err (UrlError HostPart (i + 63) "a DNS label is at most 63 bytes (N2)")
+  else match labelBad b i end
+    Some off =>
+      Err
+        (UrlError
+          HostPart
+          off
+          "a DNS name holds letters, digits, hyphen and underscore (N2)")
+    None =>
+      if end >= hi then
+        if numericLabel b i end then
+          Err
+            (UrlError
+              HostPart
+              i
+              "the last label of a DNS name is not a number (N3)")
+        else
+          Ok ()
+      else
+        labelsFrom b (end + 1) hi start
+
+labelBad : Bytes -> Int -> Int -> Option Int
+labelBad b i end =
+  if i >= end then
+    None
+  else
+    let c = byteAt b i
+    if isAlpha c || isDigit c || c == 45 || c == 95 then
+      labelBad b (i + 1) end
+    else
+      Some i
+
+-- A label that is all digits, or `0x` or `0X` and then hex digits (maybe none).
+numericLabel : Bytes -> Int -> Int -> Bool
+numericLabel b i end =
+  allDigits b i end
+    || end - i >= 2
+      && byteAt b i == 48
+      && (byteAt b (i + 1) == 120 || byteAt b (i + 1) == 88)
+      && allHex b (i + 2) end
+
+allHex : Bytes -> Int -> Int -> Bool
+allHex b i hi = i >= hi || hexValue (byteAt b i) >= 0 && allHex b (i + 1) hi
+
+-- # IPv6
+
+{- | The RFC 5952 text of the IPv6 address `text` (no brackets), or the offset
+   (`base` plus the position in `text`) at which RFC 3986 `IPv6address` fails.
+   No zone identifier and no `IPvFuture`. -}
+ipv6 : String -> Int -> Result UrlError String
+ipv6 text base = ipv6Bytes (encodeUtf8 text) base
+
+ipv6Bytes : Bytes -> Int -> Result UrlError String
+ipv6Bytes b base =
+  let n = B.length b
+  let dbl = doubleColon b 0 n
+  match dbl
+    Err off =>
+      Err
+        (UrlError HostPart (base + off) "an IPv6 address has at most one `::`")
+    Ok at =>
+      let leftEnd = if at < 0 then n else at
+      let rightLo = if at < 0 then n else at + 2
+      do
+        left <- groupsOf b base 0 leftEnd (at < 0)
+        right <- groupsOf b base rightLo n True
+        let total = length left + length right
+        if at < 0 then
+          if total == 8 then
+            Ok (render left)
+          else
+            Err (UrlError HostPart base "an IPv6 address has eight groups")
+        else if total <= 7 then
+          Ok (render (left ++ replicate (8 - total) 0 ++ right))
+        else
+          Err (UrlError HostPart base "too many groups around `::`")
+
+-- The offset of the one `::`, `-1` for none, or `Err` of the offset of a
+-- second one or of `:::`.
+doubleColon : Bytes -> Int -> Int -> Result Int Int
+doubleColon b i n = dcFrom b i n (-1)
+
+dcFrom : Bytes -> Int -> Int -> Int -> Result Int Int
+dcFrom b i n found =
+  if i + 1 >= n then
+    Ok found
+  else if byteAt b i == 58 && byteAt b (i + 1) == 58 then
+    if found >= 0 || i + 2 < n && byteAt b (i + 2) == 58 then
+      Err i
+    else
+      dcFrom b (i + 2) n i
+  else
+    dcFrom b (i + 1) n found
+
+-- The 16-bit groups of `[lo, hi)`, split on `:`. `last` says the range ends
+-- the address, which is where an `IPv4address` may stand in place of two groups.
+groupsOf : Bytes -> Int -> Int -> Int -> Bool -> Result UrlError (List Int)
+groupsOf b base lo hi last =
+  if lo >= hi then Ok [] else groupLoop b base lo hi last []
+
+groupLoop : Bytes ->
+  Int ->
+  Int ->
+  Int ->
+  Bool ->
+  List Int ->
+  Result UrlError (List Int)
+groupLoop b base i hi last acc =
+  let end = findFrom (== 58) b i hi
+  let isLastToken = end >= hi
+  if isLastToken && last && containsDot b i end then match quadValues b i end
+    Some (x, y) => Ok (reverse (y :: x :: acc))
+    None => Err (UrlError HostPart (base + i) "not an IPv4 address")
+  else match hexGroup b i end
+    None =>
+      Err (UrlError HostPart (base + i) "a group is one to four hex digits")
+    Some g =>
+      if isLastToken then
+        Ok (reverse (g :: acc))
+      else
+        groupLoop b base (end + 1) hi last (g :: acc)
+
+containsDot : Bytes -> Int -> Int -> Bool
+containsDot b i end = findFrom (== 46) b i end < end
+
+hexGroup : Bytes -> Int -> Int -> Option Int
+hexGroup b i end =
+  if end - i < 1 || end - i > 4 then None else hexGroupAcc b i end 0
+
+hexGroupAcc : Bytes -> Int -> Int -> Int -> Option Int
+hexGroupAcc b i end acc =
+  if i >= end then
+    Some acc
+  else
+    let v = hexValue (byteAt b i)
+    if v < 0 then None else hexGroupAcc b (i + 1) end (acc * 16 + v)
+
+-- The two groups an `IPv4address` in `[i, end)` stands for.
+quadValues : Bytes -> Int -> Int -> Option (Int, Int)
+quadValues b i end =
+  if not (isDottedQuad b i end) then
+    None
+  else
+    let d1 = findFrom (== 46) b i end
+    let d2 = findFrom (== 46) b (d1 + 1) end
+    let d3 = findFrom (== 46) b (d2 + 1) end
+    Some (
+      octetValue b i d1 * 256 + octetValue b (d1 + 1) d2,
+      octetValue b (d2 + 1) d3 * 256 + octetValue b (d3 + 1) end,
+    )
+
+-- RFC 5952: lowercase hex, no leading zeros, the longest run of two or more
+-- zero groups (the first, on a tie) written `::`.
+render : List Int -> String
+render groups =
+  let (start, len) = longestZeroRun groups
+  if len < 2 then
+    joinGroups groups
+  else
+    "\{joinGroups (take start groups)}::\{joinGroups (drop (start + len) groups)}"
+
+joinGroups : List Int -> String
+joinGroups gs = S.join ":" (map groupText gs)
+
+groupText : Int -> String
+groupText g = lowerHex g
+
+lowerHex : Int -> String
+lowerHex 0 = "0"
+lowerHex g = lowerHexGo g ""
+
+lowerHexGo : Int -> String -> String
+lowerHexGo 0 acc = acc
+lowerHexGo g acc =
+  lowerHexGo
+    (shiftRight g 4)
+    (S.sliceClamped (bitAnd g 15) (bitAnd g 15 + 1) "0123456789abcdef" ++ acc)
+
+-- The `(start, length)` of the first longest run of zero groups.
+longestZeroRun : List Int -> (Int, Int)
+longestZeroRun gs = runsGo gs 0 (0, 0) (0, 0)
+
+runsGo : List Int -> Int -> (Int, Int) -> (Int, Int) -> (Int, Int)
+runsGo [] _ cur best = pickRun cur best
+runsGo (g :: rest) i (cs, cl) best =
+  if g == 0 then
+    runsGo rest (i + 1) (if cl == 0 then i else cs, cl + 1) best
+  else
+    runsGo rest (i + 1) (0, 0) (pickRun (cs, cl) best)
+
+pickRun : (Int, Int) -> (Int, Int) -> (Int, Int)
+pickRun (cs, cl) (bs, bl) = if cl > bl then (cs, cl) else (bs, bl)
+
+-- # Accessors
+
+-- | The whole URL, as written apart from the case of the scheme and, for a
+-- network scheme, of the host.
+export
+toString : Url -> String
+toString u = concat [
+  u.urlScheme,
+  ":",
+  authorityText u,
+  u.urlPath,
+  option "" ("?" ++ _) u.urlQuery,
+  option "" ("#" ++ _) u.urlFragment,
+]
+
+-- `//`, the userinfo, the host and the port, as written; empty without an authority.
+authorityText : Url -> String
+authorityText u = match u.urlHost
+  None => ""
+  Some h => concat [
+    "//",
+    option "" (++ "@") u.urlUserinfo,
+    h.written,
+    option "" (":" ++ _) u.urlPortText,
+  ]
+
+-- | The scheme, lowercase.
+export
+scheme : Url -> String
+scheme u = u.urlScheme
+
+-- | The userinfo as written, still escaped; `Some ""` for `http://@host`.
+export
+userinfo : Url -> Option String
+userinfo u = u.urlUserinfo
+
+-- | The host, or `None` when the URL has no authority.
+export
+host : Url -> Option Host
+host u = u.urlHost
+
+-- | The port as written, as a number; `None` when there is none or it is empty.
+export
+port : Url -> Option Int
+port u = match u.urlPortText
+  Some digits if digits /= "" => stringToInt digits
+  _ => None
+
+-- | The written port, or the default port of a network scheme.
+export
+effectivePort : Url -> Option Int
+effectivePort u = match port u
+  Some p => Some p
+  None => defaultPort u.urlScheme
+
+-- | The path as written, still escaped. It may be empty.
+export
+path : Url -> String
+path u = u.urlPath
+
+-- | The query without its `?`, or `None`; `Some ""` for a bare `?`.
+export
+query : Url -> Option String
+query u = u.urlQuery
+
+-- | The fragment without its `#`, or `None`.
+export
+fragment : Url -> Option String
+fragment u = u.urlFragment
+
+-- | What kind of host this is.
+export
+hostKind : Host -> HostKind
+hostKind h = h.kind
+
+{- | The host in the form to dial: a DNS name lowercased, an IPv4 address in
+   dotted decimal, an IPv6 address in RFC 5952 form without brackets. -}
+export
+hostText : Host -> String
+hostText h = h.dial

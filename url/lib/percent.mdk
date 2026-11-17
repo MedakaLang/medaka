@@ -1,0 +1,144 @@
+{- | Percent-coding of one URL component, RFC 3986 § 2.1 and § 2.3.
+
+   `encodeComponent` escapes every UTF-8 byte outside `unreserved`
+   (`ALPHA`, `DIGIT`, `-`, `.`, `_`, `~`) and writes the hex digits in
+   uppercase. `decodeComponent` and `decodeBytes` are its inverse and refuse
+   a `%` that is not followed by two hex digits.
+
+   `Component` and `UrlError` are declared here, the leaf, and re-exported
+   by `lib.url`, so a caller imports them from one place. -}
+
+import bytes as B
+import bytes.{Bytes, decodeUtf8, encodeUtf8, fromArrayAssumeByteDomain}
+import list.{reverse}
+import string.{concat, sliceClamped}
+import u8 as U8
+
+-- | The part of a URL an error is about.
+public export data Component =
+  | SchemePart
+  | UserinfoPart
+  | HostPart
+  | PortPart
+  | PathPart
+  | QueryPart
+  | FragmentPart
+  deriving (Eq, Debug)
+
+-- | Where the input was refused (the component and its byte offset in the
+-- input) and why. A test matches on the first two fields, never the text.
+public export data UrlError = UrlError Component Int String deriving (Eq, Debug)
+
+-- | The value of a hex digit, or `-1`.
+export
+hexValue : Int -> Int
+hexValue c =
+  if c >= 48 && c <= 57 then
+    c - 48
+  else if c >= 65 && c <= 70 then
+    c - 55
+  else if c >= 97 && c <= 102 then
+    c - 87
+  else
+    -1
+
+-- | `unreserved` of RFC 3986 § 2.3, on a byte.
+export
+isUnreserved : Int -> Bool
+isUnreserved c =
+  c >= 65 && c <= 90
+    || c >= 97 && c <= 122
+    || c >= 48 && c <= 57
+    || c == 45
+    || c == 46
+    || c == 95
+    || c == 126
+
+hexDigits : String
+hexDigits = "0123456789ABCDEF"
+
+escapeByte : Int -> String
+escapeByte c = "%\{digitAt (shiftRight c 4)}\{digitAt (bitAnd c 15)}"
+
+digitAt : Int -> String
+digitAt n = sliceClamped n (n + 1) hexDigits
+
+{- | `s` with every UTF-8 byte outside `unreserved` written as `%XX`.
+
+   > encodeComponent "a b/é"
+   "a%20b%2F%C3%A9"
+   > encodeComponent "AZaz09-._~"
+   "AZaz09-._~" -}
+export
+encodeComponent : String -> String
+encodeComponent s =
+  concat (encodeFrom (encodeUtf8 s) 0 (B.length (encodeUtf8 s)))
+
+encodeFrom : Bytes -> Int -> Int -> List String
+encodeFrom b i n =
+  if i >= n then
+    []
+  else
+    let c = U8.toInt b[i]
+    if isUnreserved c then
+      let j = unreservedEnd b i n
+      byteSlice b i j :: encodeFrom b j n
+    else
+      escapeByte c :: encodeFrom b (i + 1) n
+
+unreservedEnd : Bytes -> Int -> Int -> Int
+unreservedEnd b i n =
+  if i < n && isUnreserved (U8.toInt b[i]) then unreservedEnd b (i + 1) n else i
+
+-- | The ASCII text of bytes `[lo, hi)` of `b`.
+export
+byteSlice : Bytes -> Int -> Int -> String
+byteSlice b lo hi = B.decodeUtf8Lossy (B.sliceClamped lo hi b)
+
+{- | The bytes `s` spells once every `%XX` is read as one byte.
+
+   A `%` without two hex digits after it is an error at its offset.
+
+   > decodeBytes "a%20b" |> map B.toArray
+   Ok [|97, 32, 98|]
+   > decodeBytes "%zz"
+   Err (UrlError PathPart 0 "a `%` must be followed by two hex digits") -}
+export
+decodeBytes : String -> Result UrlError Bytes
+decodeBytes s =
+  let b = encodeUtf8 s
+  map
+    (xs => fromArrayAssumeByteDomain (arrayFromList (reverse xs)))
+    (decodeGo b 0 (B.length b) [])
+
+-- The offset is that of the input, and the error names `PathPart`: a leaf
+-- has no component of its own, so a caller decoding another one re-labels it.
+decodeGo : Bytes -> Int -> Int -> List Int -> Result UrlError (List Int)
+decodeGo b i n acc =
+  if i >= n then
+    Ok acc
+  else
+    let c = U8.toInt b[i]
+    if c == 37 then
+      let hi = if i + 2 < n then hexValue (U8.toInt b[i + 1]) else -1
+      let lo = if i + 2 < n then hexValue (U8.toInt b[i + 2]) else -1
+      if hi >= 0 && lo >= 0 then
+        decodeGo b (i + 3) n (hi * 16 + lo :: acc)
+      else
+        Err (UrlError PathPart i "a `%` must be followed by two hex digits")
+    else
+      decodeGo b (i + 1) n (c :: acc)
+
+{- | `decodeBytes`, then the result read as UTF-8.
+
+   > decodeComponent "a%20b%C3%A9"
+   Ok "a bé"
+   > decodeComponent "%FF"
+   Err (UrlError PathPart 0 "the decoded bytes are not UTF-8") -}
+export
+decodeComponent : String -> Result UrlError String
+decodeComponent s = do
+  bytes <- decodeBytes s
+  match decodeUtf8 bytes
+    Some text => Ok text
+    None => Err (UrlError PathPart 0 "the decoded bytes are not UTF-8")
