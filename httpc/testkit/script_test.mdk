@@ -1,6 +1,6 @@
 -- Tests for `testkit/script.mdk`: how `pieces` cuts, how `feedAll` counts the
 -- pieces it did not feed, when `feedAllThenClose` closes, and the name
--- `describe` gives each step.
+-- `describe` gives each step, and the body text `outcome` adds.
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
@@ -8,7 +8,7 @@ import lib.engine.{Step(..), start}
 import lib.error.{Budget(..), Ceiling(..), HttpError(..), RedirectRefusal(..)}
 import string.{concat}
 import test.{expectEach, expectEqual}
-import testkit.script.{describe, feedAll, feedAllThenClose, pieces}
+import testkit.script.{describe, feedAll, feedAllThenClose, outcome, pieces}
 
 texts : List Bytes -> List (Option String)
 texts = map B.decodeUtf8
@@ -123,3 +123,19 @@ test "describe names each error's constructor and no text" =
           RedirectRefused (BadLocation "f"),
           RedirectRefused (UnsupportedScheme "g"),
         ]))
+
+test "outcome adds the body's text to a response, and nothing to any other step" = expectEach
+  [
+    (
+      "a response",
+      expectEqual
+        ("Done 200 body=2 bytes excess=0", Some "hi")
+        (outcome (feedAll [encodeUtf8 response] (start 4096))),
+    ),
+    (
+      "a failure",
+      expectEqual
+        ("Failed NoResponse", None)
+        (outcome (feedAllThenClose [] (start 4096))),
+    ),
+  ]

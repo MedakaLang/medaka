@@ -12,39 +12,19 @@ import lib.engine.{
   maxWireBytes,
   start,
 }
-import lib.response.{body}
+import lib.error.{Ceiling(..), HttpError(..)}
 import string.{repeat}
 import test.{Expectation, expectAll, expectEach, expectEqual, fail}
-import testkit.script.{describe, feedAll, feedAllThenClose, pieces}
+import testkit.script.{
+  describe,
+  feedAll,
+  feedAllThenClose,
+  inEverySplit,
+  outcome,
+  pieces,
+}
 
 -- # Helpers
-
--- What a step says, with the body's text when there is a response.
-outcome : Step -> (String, Option String)
-outcome (Done response excess) =
-  (describe (Done response excess), B.decodeUtf8 (body response))
-outcome other = (describe other, None)
-
--- The three splits every script is fed in: whole, 1-byte and 7-byte pieces.
-splits : List Int
-splits = [0, 1, 7]
-
--- Each split of `script`, run by `run` from `start ceiling`, ends in `want`.
-inEverySplit : (List Bytes -> Engine -> Step) ->
-  Int ->
-  String ->
-  (String, Option String) ->
-  Expectation
-inEverySplit run ceiling script want =
-  expectEach
-    (map
-      (size => (
-        "pieces of \{intToString size}",
-        expectEqual
-          want
-          (outcome (run (pieces size (encodeUtf8 script)) (start ceiling))),
-      ))
-      splits)
 
 -- `inEverySplit` with no close and the largest ceiling.
 fed : String -> (String, Option String) -> Expectation
@@ -165,8 +145,11 @@ test "persistence: one NeedMore engine fed two different continuations gives eac
 
 -- # Interim responses
 
+test "interim: at most five interim responses" =
+  expectEqual 5 maxInterimResponses
+
 test "interim: five interim responses then a final one is Done" = fed (repeat
-    maxInterimResponses
+    5
     continue100
   ++ final200) (
   "Done 200 body=2 bytes excess=0",
@@ -175,8 +158,15 @@ test "interim: five interim responses then a final one is Done" = fed (repeat
 
 test "interim: a sixth interim response is CeilingExceeded InterimCeiling" =
   fed
-    (repeat (maxInterimResponses + 1) continue100 ++ final200)
+    (repeat 6 continue100 ++ final200)
     (failed "CeilingExceeded InterimCeiling")
+
+test "interim: a 199 is dropped, and the 200 after it is the final response" = fed
+  "HTTP/1.1 199 Misc\r\n\r\n\{final200}\{final200}"
+  (
+    "Done 200 body=2 bytes excess=\{intToString (stringLength final200)}",
+    Some "hi",
+  )
 
 test "interim: a 101 is ResponseMalformed" =
   fed
@@ -236,6 +226,47 @@ test "wire ceiling: start clamps a larger ceiling to maxWireBytes" = expectAll [
   expectEqual maxWireBytes (start (maxWireBytes + 1)).room,
   expectEqual 4096 (start 4096).room,
 ]
+
+test "wire ceiling: maxWireBytes is 6,733,824" =
+  expectEqual 6733824 maxWireBytes
+
+test "wire ceiling: a response that ends past the ceiling within one feed is WireCeiling" =
+  inEverySplit
+    feedAll
+    (stringLength final200 - 1)
+    final200
+    (failed "CeilingExceeded WireCeiling")
+
+-- An interim response, then a final one.
+afterInterim : String
+afterInterim = continue100 ++ final200
+
+test "wire ceiling: an interim response's bytes count against it" = expectEach [
+  (
+    "the exchange fits",
+    inEverySplit feedAll (stringLength afterInterim) afterInterim (
+      "Done 200 body=2 bytes excess=0",
+      Some "hi",
+    ),
+  ),
+  (
+    "one byte short",
+    inEverySplit
+      feedAll
+      (stringLength afterInterim - 1)
+      afterInterim
+      (failed "CeilingExceeded WireCeiling"),
+  ),
+]
+
+test "wire ceiling: past an interim response, the diagnostic names the exchange's ceiling" =
+  let ceiling = stringLength afterInterim - 1
+  match feedAll [encodeUtf8 afterInterim] (start ceiling)
+    Failed (CeilingExceeded WireCeiling message) =>
+      expectEqual
+        "httpc: the exchange passes its \{intToString ceiling}-byte wire ceiling"
+        message
+    other => fail "expected WireCeiling, got \{describe other}"
 
 -- # The close
 
