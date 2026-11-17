@@ -1,0 +1,220 @@
+{- | Whole-number arithmetic for tests, independent of the library under test.
+
+   A `Whole` is a non-negative integer of any size, held as a little-endian
+   list of base-1024 digits with no trailing zero digit, so the derived `Eq`
+   is value equality. The base is 2^10, which is none of the limb widths of
+   `lib` (2^26 and 2^25 for Poly1305 and the field, 2^32 for the hashes,
+   2^8 for bytes), so a carry chain, a mask or a limb schedule copied from
+   `lib` cannot hide in here. Every digit product is below 2^20, and the
+   carry added to one is below the base, so no step comes near the 63 bits
+   of `Int`. The one other place a number meets `Int` is `timesSmall`, whose
+   factor must stay below 2^40.
+
+   This module imports the stdlib and nothing of `lib`, so a test that
+   computes its expected value here is checking `lib` against a second
+   implementation, not against itself. It is test-only code: it is slow
+   (schoolbook products, digit by digit division by 256) and takes public
+   values.
+
+   Moduli are `2^k - c`, the shape of Poly1305's `2^130 - 5` and of
+   Curve25519's `2^255 - 19`: `reduceMersenne k c` folds the bits above `k`
+   back in as `c` times themselves. `power` and `inverse` take the same
+   `k` and `c`, and `inverse` is Fermat's: `x^(p-2)`, with `inverse 0 = 0`.
+   `minus` stops at zero, so a modular difference is `minus (plus a p) b`
+   with `p = minus (pow2 k) (ofInt c)`. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{dropWhile, dropWhileEnd, mapAccumL, replicate, reverse, splitAt}
+
+-- | A non-negative whole number; build one with the functions below.
+export data Whole = Whole (List Int) deriving (Eq, Debug)
+
+digitBits : Int
+digitBits = 10
+
+digitBase : Int
+digitBase = 1024
+
+-- | The digits of `n` with trailing zero digits dropped.
+trimmed : List Int -> List Int
+trimmed = dropWhileEnd (== 0)
+
+-- | `c` carried into `ds`, so every digit is below the base.
+carried : Int -> List Int -> List Int
+carried c [] =
+  if c == 0 then [] else c % digitBase :: carried (c / digitBase) []
+carried c (d :: ds) =
+  let t = d + c
+  t % digitBase :: carried (t / digitBase) ds
+
+addDigits : List Int -> List Int -> List Int
+addDigits [] ys = ys
+addDigits xs [] = xs
+addDigits (x :: xs) (y :: ys) = x + y :: addDigits xs ys
+
+plusDigits : List Int -> List Int -> List Int
+plusDigits xs ys = trimmed (carried 0 (addDigits xs ys))
+
+timesSmallDigits : Int -> List Int -> List Int
+timesSmallDigits k xs = trimmed (carried 0 (map (k * _) xs))
+
+timesDigits : List Int -> List Int -> List Int
+timesDigits [] _ = []
+timesDigits (x :: xs) ys =
+  plusDigits (timesSmallDigits x ys) (0 :: timesDigits xs ys)
+
+-- | `xs - ys` digit by digit, with `borrow` (0 or 1) taken from the next
+-- digit; `None` when `ys` is the larger.
+minusDigits : Int -> List Int -> List Int -> Option (List Int)
+minusDigits borrow [] [] = if borrow == 0 then Some [] else None
+minusDigits _ [] _ = None
+minusDigits borrow xs [] = minusDigits borrow xs [0]
+minusDigits borrow (x :: xs) (y :: ys) =
+  let t = x - y - borrow
+  let digit = if t < 0 then t + digitBase else t
+  map (digit :: _) (minusDigits (if t < 0 then 1 else 0) xs ys)
+
+-- | `ds` shifted right by `off` bits, where `off` is below the digit width.
+shiftedDown : Int -> List Int -> List Int
+shiftedDown _ [] = []
+shiftedDown off (d :: rest) =
+  let next = match rest
+    [] => 0
+    n :: _ => n
+  let carryIn = shiftLeft (bitAnd next (shiftLeft 1 off - 1)) (digitBits - off)
+  shiftRight d off + carryIn :: shiftedDown off rest
+
+-- | `(n mod 2^k, n div 2^k)`.
+splitAtBit : Int -> List Int -> (List Int, List Int)
+splitAtBit k ds =
+  let off = k % digitBits
+  let (low, high) = splitAt (k / digitBits) ds
+  match high
+    [] => (low, [])
+    d :: _ => (
+      trimmed (low ++ [bitAnd d (shiftLeft 1 off - 1)]),
+      trimmed (shiftedDown off high),
+    )
+
+-- | The value modulo `p = 2^k - c`, `0 < c < 2^(k-1)`, in `[0, p)`. The
+-- bits above `k` are replaced by `c` times themselves until none are left.
+-- A value left in `[p, 2^k)` is found by adding `c`: the sum reaches `2^k`
+-- exactly then, and its low `k` bits are the value minus `p`.
+reduceDigits : Int -> Int -> List Int -> List Int
+reduceDigits k c = go
+  where
+    go n =
+      let (lo, hi) = splitAtBit k n
+      if isEmpty hi then
+        let (low, over) = splitAtBit k (plusDigits lo (carried 0 [c]))
+        if isEmpty over then lo else low
+      else
+        go (plusDigits lo (timesSmallDigits c hi))
+
+-- | The bits of a digit, most significant first.
+digitBitsOf : Int -> List Int
+digitBitsOf d =
+  map (i => bitAnd (shiftRight d i) 1) (reverse [0..=digitBits - 1])
+
+-- | The bits of `n`, most significant first, with no leading zero.
+bitsOf : List Int -> List Int
+bitsOf ds = dropWhile (== 0) (flatMap digitBitsOf (reverse ds))
+
+digitsOfInt : Int -> List Int
+digitsOfInt n =
+  if n == 0 then [] else n % digitBase :: digitsOfInt (n / digitBase)
+
+-- | The number `n`, which must not be negative.
+export
+ofInt : Int -> Whole
+ofInt n = Whole (digitsOfInt n)
+
+-- | The number whose little-endian bytes are `bs`; the empty bytes are zero.
+export
+fromBytesLE : Bytes -> Whole
+fromBytesLE bs =
+  Whole
+    (fold
+      (acc b => plusDigits (timesSmallDigits 256 acc) (digitsOfInt b))
+      []
+      (reverse (toList (B.toArray bs))))
+
+-- | The low `width` bytes of `n`, little-endian: zero-padded when `n` is
+-- shorter, cut when it is longer.
+export
+toBytesLE : Int -> Whole -> Bytes
+toBytesLE width (Whole ds) =
+  B.fromArrayAssumeByteDomain (arrayFromList (lowBytes width ds))
+
+lowBytes : Int -> List Int -> List Int
+lowBytes 0 _ = []
+lowBytes width ds =
+  let (r, q) =
+    mapAccumL
+      (rem d =>
+        let t = rem * digitBase + d
+        (t % 256, t / 256))
+      0
+      (reverse ds)
+  r :: lowBytes (width - 1) (reverse q)
+
+-- | `x + y`.
+export
+plus : Whole -> Whole -> Whole
+plus (Whole xs) (Whole ys) = Whole (plusDigits xs ys)
+
+-- | `x - y`, or zero when `y` is larger.
+export
+minus : Whole -> Whole -> Whole
+minus (Whole xs) (Whole ys) = match minusDigits 0 xs ys
+  Some ds => Whole (trimmed ds)
+  None => Whole []
+
+-- | `x * y`.
+export
+times : Whole -> Whole -> Whole
+times (Whole xs) (Whole ys) = Whole (timesDigits xs ys)
+
+-- | `x * k` for a public `k` below 2^40.
+export
+timesSmall : Int -> Whole -> Whole
+timesSmall k (Whole xs) = Whole (timesSmallDigits k xs)
+
+-- | `2^k`.
+export
+pow2 : Int -> Whole
+pow2 k = Whole (replicate (k / digitBits) 0 ++ [shiftLeft 1 (k % digitBits)])
+
+-- | `x` modulo `2^k - c`: in `[0, 2^k - c)`, and equal to `x` there.
+export
+reduceMersenne : Int -> Int -> Whole -> Whole
+reduceMersenne k c (Whole xs) = Whole (reduceDigits k c xs)
+
+-- | `base^e` modulo `2^k - c`, for a public `e >= 0`.
+export
+power : Int -> Int -> Whole -> Int -> Whole
+power k c base e = powerNum k c base (ofInt e)
+
+-- | `base^e` modulo `2^k - c`, square and multiply from the top bit of `e`.
+export
+powerNum : Int -> Int -> Whole -> Whole -> Whole
+powerNum k c (Whole base) (Whole e) =
+  let x = reduceDigits k c base
+  Whole
+    (fold
+      (acc bit =>
+        let sq = reduceDigits k c (timesDigits acc acc)
+        if bit == 1 then reduceDigits k c (timesDigits sq x) else sq)
+      [1]
+      (bitsOf e))
+
+-- | `x^(p-2)` modulo `p = 2^k - c`: the inverse of a non-zero `x` for a
+-- prime `p`, and zero for zero.
+export
+inverse : Int -> Int -> Whole -> Whole
+inverse k c x = powerNum k c x (minus (pow2 k) (ofInt (c + 2)))
+
+-- | Whether the two numbers are the same value.
+export
+equal : Whole -> Whole -> Bool
+equal x y = x == y

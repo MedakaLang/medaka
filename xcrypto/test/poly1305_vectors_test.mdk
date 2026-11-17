@@ -17,16 +17,18 @@ import bytes as B
 import lib.chacha20.{block, keyFromBytes, nonceFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.refusal.{Refusal(..)}
-import list.{
-  chunks,
-  drop,
-  dropWhileEnd,
-  mapAccumL,
-  mapWithIndex,
-  reverse,
-  take,
-}
+import list.{chunks, drop, mapWithIndex}
 import test.{Expectation(..), expectAll, expectEqual, expectNoFindings}
+import testkit.refnum.{
+  Whole,
+  fromBytesLE,
+  ofInt,
+  inverse,
+  plus,
+  reduceMersenne,
+  times,
+  toBytesLE,
+}
 import testkit.scratch.{MustRefuse(..), mustRefuse}
 import testkit.wycheproof.{
   Case(..),
@@ -199,65 +201,7 @@ test "the final reduction subtracts p exactly when the accumulator is at least p
     expectEqual (Ok (firstThen 250 255 16)) (tagOfBlock 253),
   ]
 
-{- | An independent Poly1305 (RFC 8439 § 2.5): whole numbers as little-endian
-   lists of base-1024 digits, schoolbook product, reduction by
-   `2^130 = 5 (mod p)` at a digit boundary (130 is 13 digits), the clamp
-   applied to bytes as the RFC states it. It shares no limb width, carry
-   chain or mask with `lib.poly1305`. -}
-digitBase : Int
-digitBase = 1024
-
--- | `c` carried into `ds`, so every digit is below the base.
-carried : Int -> List Int -> List Int
-carried c [] =
-  if c == 0 then [] else c % digitBase :: carried (c / digitBase) []
-carried c (d :: ds) =
-  let t = d + c
-  t % digitBase :: carried (t / digitBase) ds
-
-addDigits : List Int -> List Int -> List Int
-addDigits [] ys = ys
-addDigits xs [] = xs
-addDigits (x :: xs) (y :: ys) = x + y :: addDigits xs ys
-
-plus : List Int -> List Int -> List Int
-plus xs ys = carried 0 (addDigits xs ys)
-
-timesSmall : Int -> List Int -> List Int
-timesSmall k xs = carried 0 (map (k * _) xs)
-
-times : List Int -> List Int -> List Int
-times [] _ = []
-times (x :: xs) ys = plus (timesSmall x ys) (0 :: times xs ys)
-
--- | The value modulo `p = 2^130 - 5`, trimmed.
-reduceP : List Int -> List Int
-reduceP x =
-  let lo = take 13 x
-  let hi = drop 13 x
-  if all (== 0) hi then
-    let g = plus lo [5]
-    dropWhileEnd (== 0) (if all (== 0) (drop 13 g) then lo else take 13 g)
-  else
-    reduceP (plus lo (timesSmall 5 hi))
-
--- | The number whose little-endian bytes are `bs`.
-numberOf : List Int -> List Int
-numberOf bs = fold (acc b => plus (timesSmall 256 acc) [b]) [] (reverse bs)
-
--- | The low `k` bytes of `n`, little-endian.
-bytesOf : Int -> List Int -> List Int
-bytesOf 0 _ = []
-bytesOf k n =
-  let (r, q) =
-    mapAccumL
-      (rem d =>
-        let t = rem * digitBase + d
-        (t % 256, t / 256))
-      0
-      (reverse n)
-  r :: bytesOf (k - 1) (reverse q)
-
+-- | The bytes of `b` as a list.
 byteList : Bytes -> List Int
 byteList b = toList (B.toArray b)
 
@@ -275,29 +219,29 @@ clampedR = mapWithIndex (i b =>
   else
     b)
 
--- | The Poly1305 tag of `message` under the 32-byte `key`.
+-- | `n` modulo Poly1305's prime `2^130 - 5`.
+modP : Whole -> Whole
+modP = reduceMersenne 130 5
+
+-- | The clamped `r` of a 16-byte half key.
+clampedNumber : Bytes -> Whole
+clampedNumber half = fromBytesLE (fromByteList (clampedR (byteList half)))
+
+{- | An independent Poly1305 (RFC 8439 § 2.5) over `testkit.refnum`, which
+   shares no limb width, carry chain or mask with `lib.poly1305`: the clamp
+   is applied to bytes as the RFC states it, and the accumulator is reduced
+   by `2^130 = 5 (mod p)` after every block. -}
 referenceTag : Bytes -> Bytes -> Bytes
 referenceTag key message =
-  let keyBytes = byteList key
-  let r = numberOf (clampedR (take 16 keyBytes))
-  let s = numberOf (drop 16 keyBytes)
+  let r = clampedNumber (B.take 16 key)
+  let s = fromBytesLE (B.drop 16 key)
   let acc =
     fold
-      (a block => reduceP (times (plus a (numberOf (block ++ [1]))) r))
-      []
+      (a block =>
+        modP (times (plus a (fromBytesLE (fromByteList (block ++ [1])))) r))
+      (ofInt 0)
       (chunks 16 (byteList message))
-  fromByteList (bytesOf 16 (plus acc s))
-
--- | `x` to the power `p - 2`, which is its inverse modulo `p`: the bits of
--- `2^130 - 7` are bit 0 and bits 3 to 129.
-inverse : List Int -> List Int
-inverse x =
-  fold
-    (acc i =>
-      let sq = reduceP (times acc acc)
-      if i == 0 || i >= 3 then reduceP (times sq x) else sq)
-    [1]
-    (reverse [0..=129])
+  toBytesLE 16 (plus acc s)
 
 {- | A key and a one-block message whose tag is `target`, for the key whose
    `r` bytes are `strided seed stride 16` and whose pad `s` is zero. The
@@ -307,10 +251,10 @@ inverse x =
 blockFor : Int -> Int -> Int -> Result String (Bytes, Bytes)
 blockFor seed stride target =
   let key = B.concat [strided seed stride 16, zeros 16]
-  let r = numberOf (clampedR (byteList (B.take 16 key)))
-  let value = bytesOf 17 (reduceP (times (carried 0 [target]) (inverse r)))
-  if drop 16 value == [1] then
-    Ok (key, fromByteList (take 16 value))
+  let r = clampedNumber (B.take 16 key)
+  let value = toBytesLE 17 (modP (times (ofInt target) (inverse 130 5 r)))
+  if drop 16 (byteList value) == [1] then
+    Ok (key, B.take 16 value)
   else
     Err
       "no one-block message: seed \{intToString seed} stride \{intToString stride} target \{intToString target}"
@@ -320,7 +264,7 @@ tagIsTarget : (Int, Int, Int) -> Expectation
 tagIsTarget (seed, stride, target) = match blockFor seed stride target
   Err e => Fail e "a block" "none"
   Ok (key, msg) =>
-    let want = fromByteList (bytesOf 16 (carried 0 [target]))
+    let want = toBytesLE 16 (ofInt target)
     expectEqual
       [Ok want, Ok want]
       [
