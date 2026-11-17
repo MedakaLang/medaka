@@ -1238,7 +1238,11 @@ module doc.
 **Multi-repository (P14).** This server hosts exactly one account
 (`makeAccount`, `storeFromRepo`, and the `Server` seam are single-account by
 construction) and stays that shape through 0.1.0 — no slice implemented
-multi-repository either way, and no note since has overturned it.
+multi-repository either way, and no note since has overturned it. The
+redesign that lifts it is
+[`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
+(2026-11-16, nothing built); this paragraph describes every binary built
+before its milestone MA3.
 
 Still owed: deployment behind Caddy under systemd. **That is the first point
 with a running, useful, externally reachable artifact.**
