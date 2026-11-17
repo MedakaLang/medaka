@@ -69,7 +69,7 @@ import lib.proxy.{
 }
 import lib.resource_limits.{maxHttpClientWireBytes}
 import lib.sign.{Sign}
-import shell.service_signer.{ServiceSigner, signServiceAuth}
+import shell.service_signer.{ServiceSigners, signServiceAuth}
 import net.{Connection}
 import net_async as A
 import shell.rows.{Wire, WireDeadline}
@@ -131,14 +131,15 @@ upstreamChunkBytes = 65536
    that was ADMITTED — a port derived from the client's header a second time
    would be a second audience decision, taken where nothing grades it.
 
-   The signer has no key accessor (`shell.service_signer`): it signs only a
-   claim set `lib.server_core` built, so nothing here can sign anything else
-   and nothing can render the key. -}
-export data Egress = Egress AppviewTable ServiceSigner
+   The signers have no key accessor (`shell.service_signer`): they sign only a
+   claim set `lib.server_core` built, for the account the call was admitted
+   under, so nothing here can sign anything else and nothing can render a
+   key. -}
+export data Egress = Egress AppviewTable ServiceSigners
 
 export
-makeEgress : AppviewTable -> ServiceSigner -> Egress
-makeEgress appviews signer = Egress appviews signer
+makeEgress : AppviewTable -> ServiceSigners -> Egress
+makeEgress appviews signers = Egress appviews signers
 
 -- | The audiences this server proxies to, for the pure classifier that has to
 -- grade a client's header against them.
@@ -146,10 +147,10 @@ export
 egressAppviews : Egress -> AppviewTable
 egressAppviews (Egress appviews _) = appviews
 
--- The signer `egressCall` mints its outbound credential with. Private: the
--- signer is handed to the shell once, at startup.
-egressSigner : Egress -> ServiceSigner
-egressSigner (Egress _ signer) = signer
+-- The signers `egressCall` mints its outbound credential with. Private: the
+-- table is handed to the shell once, at startup.
+egressSigners : Egress -> ServiceSigners
+egressSigners (Egress _ signers) = signers
 
 -- The `Host` field's value: the egress proxy's own address, on the port this
 -- call's admitted audience is reached at. See the module header on why the
@@ -393,7 +394,8 @@ egressCall egress mayHold admission =
     None =>
       deferPure (Err "egress: the admitted audience is not a configured one")
     Some route =>
-      match signServiceAuth (egressSigner egress) admission.serviceAuth
+      let signers = egressSigners egress
+      match signServiceAuth signers admission.account admission.serviceAuth
         Err message =>
           deferPure
             (Err "egress: could not mint a service credential: \{message}")

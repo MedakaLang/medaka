@@ -179,7 +179,7 @@ import net.{Connection, Listener, listen}
 import net_async as A
 import shell.blobfile.{blobFileCount, blobFileWrite}
 import shell.egress.{Egress, egressAppviews, egressCall}
-import shell.service_signer.{ServiceSigner, signServiceAuth}
+import shell.service_signer.{ServiceSigners, signServiceAuth}
 import shell.eventlog.{
   eventLogDir,
   eventLogDiscardStaged,
@@ -1943,9 +1943,9 @@ readBufferLive (ReadBuffer b _) =
    per-connection fact this process can observe. The `Egress` is `None` unless
    `--appview-did` and `--egress-port` were both given, and `None` is what makes
    a server configured for no appview answer every `atproto-proxy` header the
-   way it did before there was an outbound path at all. The `ServiceSigner`
-   is held whether or not there is an `Egress`: a credential for this server's
-   own DID needs the account key and no outbound path.
+   way it did before there was an outbound path at all. The `ServiceSigners`
+   are held whether or not there is an `Egress`: a credential for a hosted
+   account's own DID needs that account's key and no outbound path.
 
    One value rather than three parameters, for the reason `admissionClasses`
    states about its own arguments: these are threaded through eleven functions
@@ -1961,15 +1961,15 @@ readBufferLive (ReadBuffer b _) =
    outbound path charges it. The derivation census joins them on the same
    argument: only the login path charges it, and it already holds this. -}
 export data Serving =
-  Serving TrustedProxy (Option Egress) ProxyCensus BufferCensus EgressCensus DerivationCensus (Ref Bool) ServiceSigner
+  Serving TrustedProxy (Option Egress) ProxyCensus BufferCensus EgressCensus DerivationCensus (Ref Bool) ServiceSigners
 
 export
 makeServing : TrustedProxy ->
   Option Egress ->
-  ServiceSigner ->
+  ServiceSigners ->
   Ref Int ->
   Serving
-makeServing trustedProxy egress signer inFlight =
+makeServing trustedProxy egress signers inFlight =
   Serving
     trustedProxy
     egress
@@ -1978,7 +1978,7 @@ makeServing trustedProxy egress signer inFlight =
     (newEgressCensus ())
     (DerivationCensus (Ref 0) (Ref Tip))
     (Ref False)
-    signer
+    signers
 
 export
 servingStopping : Serving -> Ref Bool
@@ -1988,8 +1988,8 @@ export
 servingTrustedProxy : Serving -> TrustedProxy
 servingTrustedProxy (Serving trustedProxy _ _ _ _ _ _ _) = trustedProxy
 
-servingSigner : Serving -> ServiceSigner
-servingSigner (Serving _ _ _ _ _ _ _ signer) = signer
+servingSigners : Serving -> ServiceSigners
+servingSigners (Serving _ _ _ _ _ _ _ signers) = signers
 
 servingEgress : Serving -> Option Egress
 servingEgress (Serving _ egress _ _ _ _ _ _) = egress
@@ -2927,7 +2927,7 @@ respondAt server dir hostingRef limiterRef census serving conn slot buf boundary
                   nowSeconds
                   parsed)
               match credential
-                ServiceAuthMinted _ claims =>
+                ServiceAuthMinted account claims =>
                   sendAndContinue
                     server
                     dir
@@ -2940,7 +2940,7 @@ respondAt server dir hostingRef limiterRef census serving conn slot buf boundary
                     rest
                     keepAlive
                     trace
-                    (mintedTokenBytes serving claims)
+                    (mintedTokenBytes serving account claims)
                 ServiceAuthRefused refusal =>
                   sendAndContinue
                     server
@@ -3256,21 +3256,24 @@ settleLogin server serving hostingRef parsed identity = defer
         deferPure (LoginDerived verdict)
 
 {- | What a client that asked for a service credential is answered: the
-   credential, signed here with the account's own repo key.
+   credential, signed here with the key of the account it was addressed to.
 
    Nothing about the claim set is chosen here, and the parameter says so: a
    `ServiceAuthRequest` is the pure classifier's own output and there is no
    other way to obtain one, so the issuer, the audience, the method and the
    expiry all arrive already decided. This function signs, and the key never
-   leaves `pds/shell/service_signer.mdk` — `signServiceAuth` takes the claim
-   set and returns a signature.
+   leaves `pds/shell/service_signer.mdk` — `signServiceAuth` takes the account
+   and the claim set and returns a signature.
 
-   An `Err` from the mint is 500: the key IS configured and the signature did
-   not come out, which is this server failing rather than this server
-   declining. -}
-mintedTokenBytes : Serving -> ServiceAuthRequest -> <Sign "service-auth"> Bytes
-mintedTokenBytes serving claims =
-  match signServiceAuth (servingSigner serving) claims
+   An `Err` from the mint is 500: the account was admitted and either the
+   signature did not come out or no signer is configured for it, which is this
+   server failing rather than this server declining. -}
+mintedTokenBytes : Serving ->
+  Account ->
+  ServiceAuthRequest ->
+  <Sign "service-auth"> Bytes
+mintedTokenBytes serving account claims =
+  match signServiceAuth (servingSigners serving) account claims
     Err _ => serializeResponse (withAllowOrigin serviceAuthMintFailureResponse)
     Ok minted =>
       serializeResponse (withAllowOrigin (serviceAuthTokenResponse minted))
