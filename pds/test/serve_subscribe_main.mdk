@@ -438,6 +438,48 @@ runGenesis port =
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
+{- | The next `count` events of a subscription, one line each as
+   `event <seq> <kind> <did>`, whichever account they belong to.
+
+   An empty `cursor` subscribes live, so the line `subscriber ready` (printed
+   once the handshake is done) is what a caller waits for before it writes.
+   With `quiet`, nothing further may arrive within the silence budget: that is
+   what turns "the next `count` events" into "all the events there are".
+   The DID is the event body's `did`, or its `repo` for a `#commit`. -}
+runEvents : Int -> String -> Int -> Bool -> <IO, Net> Unit
+runEvents port cursor count quiet =
+  let conn = mustConnect port
+  let () = armRead conn readBudget
+  let rest = mustUpgrade conn cursor
+  let () = println "subscriber ready"
+  let () = flushStdout ()
+  let () = match readEvents conn rest count []
+    Err message => report "SUBEVENTS" False message
+    Ok (events, after) =>
+      let () = each eventLine events
+      let () = armRead conn silenceBudget
+      let silent =
+        if quiet then match nextEvent conn after
+          Err _ => True
+          Ok None => False
+          Ok (Some _) => False
+        else
+          True
+      report
+        "SUBEVENTS"
+        silent
+        "\{intToString (length events)} events, and nothing further: \{boolToString silent}"
+  let () = sayGoodbye conn
+  ignoreResult (close conn)
+
+eventLine : (DagCbor, DagCbor) -> <IO> Unit
+eventLine (header, body) =
+  let did = match textField body "did"
+    "" => textField body "repo"
+    named => named
+  println
+    "event \{intToString (intField body "seq")} \{eventKind header} \{did}"
+
 -- | The events a repository's creation emits, in the order the lexicon states
 -- them.
 genesisKinds : List String
@@ -1180,11 +1222,15 @@ runSoak port durationMs =
 
 usage : String
 usage =
-  "usage: serve_subscribe <genesis|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
+  "usage: serve_subscribe <genesis|events|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
 
 main : <IO, Env, Net, Clock> Unit
 main = match args ()
   ["genesis", port] => runGenesis (mustPort port)
+  ["events", port, cursor, count] =>
+    runEvents (mustPort port) cursor (mustCount count) False
+  ["events", port, cursor, count, "quiet"] =>
+    runEvents (mustPort port) cursor (mustCount count) True
   ["soak", port, durationMs] => runSoak (mustPort port) (mustCount durationMs)
   ["live", port, token, did, collection, rkeyPrefix] =>
     runLive (mustPort port) token did collection rkeyPrefix

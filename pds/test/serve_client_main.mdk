@@ -525,6 +525,24 @@ runHealth port =
     Err _ => ()
   ignoreResult (close conn)
 
+{- | One GET carrying the `Host` the caller chooses, answered as a `status=<n>`
+   line and then the body as text. The server routes `did.json`,
+   `atproto-did` and every other host-addressed answer by that header, so a
+   case about which account a hostname reaches has to say which host it asked
+   at; the shell grades the two printed lines. -}
+runGetAt : Int -> String -> String -> <IO, Net> Unit
+runGetAt port host path =
+  let conn = mustConnect port
+  let () =
+    mustSend conn (encodeUtf8 "GET \{path} HTTP/1.1\r\nHost: \{host}\r\n\r\n")
+  let () = match readResponse conn empty
+    Err message =>
+      panic "serve_client: GET \{path} at \{host} failed: \{message}"
+    Ok (status, body, _) =>
+      let () = println "status=\{intToString status}"
+      println (textOrHex body)
+  ignoreResult (close conn)
+
 runPipeline : Int -> <IO, Net> Unit
 runPipeline port =
   let conn = mustConnect port
@@ -2261,12 +2279,13 @@ runKdfFloodOwnerLockout port attackerXff identifier wrongPassword attempts owner
 
 usage : String
 usage =
-  "usage: serve_client_main <query|health|pipeline|keepalive|chunked|endpoints|deep-record|malformed|overcap|idle|unframed-flood|body-stall-flood|slow-upload|resume|unauthorized|login|login-refused|refresh|refresh-grace-replay|logout|get-session|write|proxy-read|proxy-read-cors|proxy-fanout|proxy-overload|put-preferences-cors|preflight|cors-get|proxy-write|service-auth|service-auth-own|upload-blob-file|get-blob-file|post-json|rl-conn|rl-req|rl-write|rl-session|rl-update-handle|update-handle|rl-repo|rl-proxy|rl-malformed|kdf-yield|kdf-flood|kdf-flood-xff|login-race> ..."
+  "usage: serve_client_main <query|health|get|pipeline|keepalive|chunked|endpoints|deep-record|malformed|overcap|idle|unframed-flood|body-stall-flood|slow-upload|resume|unauthorized|login|login-refused|refresh|refresh-grace-replay|logout|get-session|write|proxy-read|proxy-read-cors|proxy-fanout|proxy-overload|put-preferences-cors|preflight|cors-get|proxy-write|service-auth|service-auth-own|upload-blob-file|get-blob-file|post-json|rl-conn|rl-req|rl-write|rl-session|rl-update-handle|update-handle|rl-repo|rl-proxy|rl-malformed|kdf-yield|kdf-flood|kdf-flood-xff|login-race> ..."
 
 main : <Clock, Env, IO, Kdf, Net> Unit
 main = match args ()
   ["query", port, did] => runQuery (mustPort port) did
   ["health", port] => runHealth (mustPort port)
+  ["get", port, host, path] => runGetAt (mustPort port) host path
   ["pipeline", port] => runPipeline (mustPort port)
   ["keepalive", port] => runKeepalive (mustPort port)
   ["chunked", port, token, did, collection, rkey, text] =>
