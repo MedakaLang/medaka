@@ -1,13 +1,18 @@
-{- | The exchange engine's allocation grows linearly with the bytes it is fed.
+{- | How the exchange engine's allocation grows with what it is fed.
 
-   Two scalings, each measured as the bytes allocated around one run of
-   `feedAll`, with every script cut into its pieces before the measurement
-   starts. A declared-length response fed in 1 KiB pieces at 64 KiB and at
-   4 MiB is 64 times the bytes: a linear engine allocates about 64 times as
-   much, and one that rebuilds its buffer on every feed about 4096 times. A
-   head of 60 KiB against one of 6 KiB, both in 64-byte pieces, is 10 times
-   the bytes: linear is about 10 times, a rescan of the head on every feed
-   about 100 times. Each bound is three times the linear ratio.
+   Each scaling is the bytes allocated around one run of `feedAll`, with
+   every script cut into its pieces before the measurement starts.
+
+   Two shapes are linear, and each bound is three times the linear ratio: a
+   declared-length response fed in 1 KiB pieces at 64 KiB and at 4 MiB, and
+   a head of 60 KiB against one of 6 KiB, both in 64-byte pieces. A buffer
+   rebuilt on every feed, or a head rescanned on every feed, passes them by
+   an order of magnitude.
+
+   One shape is not linear: many one-byte chunks, where every feed after
+   the head asks the stdlib for the boundary and it rereads every chunk head
+   so far (limit L2). Its bound only stops it growing faster than the
+   square of the chunk count.
 
    Runs natively: it is a measurement, and the interpreter allocates and
    recurses differently. -}
@@ -39,6 +44,12 @@ longHead n =
 -- One field of 1024 bytes, its CRLF included.
 field : String
 field = "x-f: \{repeat 1017 "a"}\r\n"
+
+-- A chunked response of `n` chunks of one byte each.
+tinyChunks : Int -> Bytes
+tinyChunks n =
+  encodeUtf8
+    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n\{repeat n "1\r\na\r\n"}0\r\n\r\n"
 
 -- Both runs reach their expected step, and the larger allocates at most
 -- `bound` times what the smaller does.
@@ -72,3 +83,16 @@ test "a head fed in 64-byte pieces: 10x the bytes allocate at most 30x" =
     ("Done 200 body=0 bytes excess=0", "Done 200 body=0 bytes excess=0")
     (pieces 64 (longHead 6))
     (pieces 64 (longHead 60))
+
+-- Limit L2: a quadratic gives about 100x per 10x step, and the bound is the
+-- documented 150x. A stdlib scan that resumes where it stopped would make
+-- this shape linear, and this bound three times the linear ratio.
+test "one-byte chunks fed in 1 KiB pieces: 10x the chunks allocate at most 150x" =
+  scaling
+    150.0
+    (
+      "Done 200 body=655 bytes excess=0",
+      "Done 200 body=6553 bytes excess=0",
+    )
+    (pieces 1024 (tinyChunks 655))
+    (pieces 1024 (tinyChunks 6553))

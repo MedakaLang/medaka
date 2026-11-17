@@ -4,7 +4,8 @@
    Every script is fed whole, in 1-byte pieces and in 7-byte pieces, and each
    split must end in the same step and body, with the peer's close after the
    last piece and without it where a row says both. A test names its row
-   (`HP1` to `HP17`), or the `pds/test/httpclient_test.mdk` case it restates.
+   (`HP1` to `HP17`), the `pds/test/httpclient_test.mdk` case it restates,
+   or the engine rule it holds.
    Nothing here reads a diagnostic's text: an error is matched by its
    constructor, through `describe`.
 
@@ -16,50 +17,32 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import http as H
 import http.{headerName, headerValue}
-import lib.engine.{Engine, Step(..), maxInterimResponses, maxWireBytes, start}
+import lib.engine.{Step(..), maxWireBytes, start}
 import lib.response.{body, headers, reason, status}
 import string.{repeat}
 import test.{
   Expectation, expectAll, expectAtMost, expectEach, expectEqual, fail
 }
-import testkit.script.{describe, feedAll, feedAllThenClose, pieces}
+import testkit.script.{
+  describe,
+  feedAll,
+  feedAllThenClose,
+  inEverySplit,
+  outcome,
+  pieces,
+  splits,
+}
+import u32 as U32
 
 -- # Helpers
 
--- What a step says, with the body's text when there is a response.
-outcome : Step -> (String, Option String)
-outcome (Done response excess) =
-  (describe (Done response excess), B.decodeUtf8 (body response))
-outcome other = (describe other, None)
-
--- The three splits every script is fed in: whole, 1-byte and 7-byte pieces.
-splits : List Int
-splits = [0, 1, 7]
-
--- Each split of `script`, run by `run` from `start ceiling`, ends in `want`.
-onAllSplits : (List Bytes -> Engine -> Step) ->
-  Int ->
-  String ->
-  (String, Option String) ->
-  Expectation
-onAllSplits run ceiling script want =
-  expectEach
-    (map
-      (size => (
-        "pieces of \{intToString size}",
-        expectEqual
-          want
-          (outcome (run (pieces size (encodeUtf8 script)) (start ceiling))),
-      ))
-      splits)
-
--- `onAllSplits` with no close and the largest ceiling.
+-- `inEverySplit` with no close and the largest ceiling.
 fed : String -> (String, Option String) -> Expectation
-fed = onAllSplits feedAll maxWireBytes
+fed = inEverySplit feedAll maxWireBytes
 
--- `onAllSplits` with the peer's close after the last piece.
+-- `inEverySplit` with the peer's close after the last piece.
 fedThenClosed : String -> (String, Option String) -> Expectation
-fedThenClosed = onAllSplits feedAllThenClose maxWireBytes
+fedThenClosed = inEverySplit feedAllThenClose maxWireBytes
 
 -- A script, what it says while the peer holds the connection open, and what
 -- it says once the peer closes it.
@@ -157,7 +140,7 @@ test "HP5: a close-delimited body past start 4096's ceiling is WireCeiling" = ex
   [
     (
       "5000 bytes of body",
-      onAllSplits
+      inEverySplit
         feedAll
         4096
         (untilClose 5000)
@@ -165,7 +148,7 @@ test "HP5: a close-delimited body past start 4096's ceiling is WireCeiling" = ex
     ),
     (
       "5000 bytes of body, then the close",
-      onAllSplits
+      inEverySplit
         feedAllThenClose
         4096
         (untilClose 5000)
@@ -173,11 +156,11 @@ test "HP5: a close-delimited body past start 4096's ceiling is WireCeiling" = ex
     ),
     (
       "exactly 4096 bytes held, still reading",
-      onAllSplits feedAll 4096 (untilClose (4096 - 19)) needMore,
+      inEverySplit feedAll 4096 (untilClose (4096 - 19)) needMore,
     ),
     (
       "4097 bytes held",
-      onAllSplits
+      inEverySplit
         feedAll
         4096
         (untilClose (4097 - 19))
@@ -217,12 +200,60 @@ test "HP6: 101 fields, and a header section past 65,536 bytes, are ParserCeiling
     ),
   ]
 
+-- A status line of `size` bytes, its CRLF not counted.
+statusLineOf : Int -> String
+statusLineOf size = "HTTP/1.1 200 " ++ repeat (size - 13) "r"
+
+-- A header section of `size` bytes, its blank line included: one long field,
+-- then `content-length: 0`.
+sectionOf : Int -> String
+sectionOf size =
+  let tail = "\r\ncontent-length: 0\r\n\r\n"
+  "x-f: \{repeat (size - 5 - stringLength tail) "a"}\{tail}"
+
+-- A head of the longest status line the stdlib admits and a header section
+-- `extra` bytes longer than the longest it admits.
+longestHeadPlus : Int -> String
+longestHeadPlus extra =
+  "\{statusLineOf H.maxHttpResponseStatusLineBytes}\r\n\{sectionOf (H.maxHttpHeaderBytes + extra)}"
+
+-- The first `size` bytes of a head whose last field has not ended.
+unfinishedHead : Int -> String
+unfinishedHead size =
+  let line = statusLineOf H.maxHttpResponseStatusLineBytes ++ "\r\nx-f: "
+  line ++ repeat (size - stringLength line) "a"
+
+-- The longest head the stdlib admits, in bytes.
+headLimit : Int
+headLimit = H.maxHttpResponseStatusLineBytes + 2 + H.maxHttpHeaderBytes
+
+test "head limit: a head of 73,730 bytes is read, and one byte more is ParserCeiling" = expectEach
+  [
+    ("the limit is 73,730 bytes", expectEqual 73730 headLimit),
+    (
+      "a head of exactly the limit, its blank line included",
+      fed (longestHeadPlus 0) (done 200 "" 0),
+    ),
+    (
+      "a head one byte longer",
+      fed (longestHeadPlus 1) (failed "CeilingExceeded ParserCeiling"),
+    ),
+    (
+      "an unfinished head one byte short of the limit",
+      fed (unfinishedHead (headLimit - 1)) needMore,
+    ),
+    (
+      "an unfinished head of the limit, cut mid-field",
+      fed (unfinishedHead headLimit) (failed "CeilingExceeded ParserCeiling"),
+    ),
+  ]
+
 test "HP7: five 100 Continue then a 200 is Done 200 with its body" =
-  fed (repeat maxInterimResponses continue100 ++ final200) (done 200 "hi" 0)
+  fed (repeat 5 continue100 ++ final200) (done 200 "hi" 0)
 
 test "HP8: six 100 Continue then a 200 is InterimCeiling" =
   fed
-    (repeat (maxInterimResponses + 1) continue100 ++ final200)
+    (repeat 6 continue100 ++ final200)
     (failed "CeilingExceeded InterimCeiling")
 
 test "HP9: a 103 with a link field, then a 200, is Done 200" =
@@ -326,6 +357,71 @@ test "HP17: a 204 with no framing then 3 more bytes is Done 204 with excess 3" =
     ),
   ]
 
+-- # Bodiless statuses with a framing field
+
+-- RFC 9112 section 6.3 rule 1 ends a 1xx, 204 or 304 response at its head
+-- whatever its fields say; the stdlib frames it by `content-length` or
+-- `transfer-encoding` (limit L4), and the engine takes its framing from the
+-- stdlib. These tests hold today's verdict so a stdlib fix turns them red;
+-- the defect is drafted in `followups/stdlib-http-bodiless-status-framed-by-fields.md`.
+-- By the RFC, an interim row is ResponseMalformed at the close (the bytes
+-- after its head are not a status line), and a 204 or 304 row is
+-- `done code "" (stringLength (good ++ final200))`.
+
+-- A framing field, and the body `GOOD` written in that framing.
+framings : List (String, String)
+framings = [
+  ("content-length: 4", "GOOD"),
+  ("transfer-encoding: chunked", "4\r\nGOOD\r\n0\r\n\r\n"),
+]
+
+-- Under each framing: `statusLine`, the field, `GOOD` framed by it, then a
+-- second response, `final200`.
+eachFraming : String -> (String, Option String) -> Expectation
+eachFraming statusLine want =
+  expectEach
+    (map
+      (framing =>
+        let (field, good) = framing
+        (field, fed "\{statusLine}\r\n\{field}\r\n\r\n\{good}\{final200}" want))
+      framings)
+
+test "stdlib defect, invert when fixed: a 100 with a framing field takes the next bytes as its body" =
+  eachFraming "HTTP/1.1 100 Continue" (done 200 "hi" 0)
+
+test "stdlib defect, invert when fixed: a 103 with a framing field takes the next bytes as its body" =
+  eachFraming "HTTP/1.1 103 Early Hints" (done 200 "hi" 0)
+
+test "stdlib defect, invert when fixed: a 204 with a framing field takes the next bytes as its body" =
+  eachFraming
+    "HTTP/1.1 204 No Content"
+    (done 204 "GOOD" (stringLength final200))
+
+test "stdlib defect, invert when fixed: a 304 with a framing field takes the next bytes as its body" =
+  eachFraming
+    "HTTP/1.1 304 Not Modified"
+    (done 304 "GOOD" (stringLength final200))
+
+-- # Framing forms the stdlib refuses beyond the table
+
+test "a status line with no space after its code is NeedMore, and malformed at the close" =
+  openThenClosed
+    "HTTP/1.1 200\r\ncontent-length: 2\r\n\r\nhi"
+    needMore
+    malformed
+
+test "a list in transfer-encoding is NeedMore, and malformed at the close" =
+  expectEach
+    (map
+      (codings => (
+        codings,
+        openThenClosed
+          "HTTP/1.1 200 OK\r\ntransfer-encoding: \{codings}\r\n\r\n5\r\nhello\r\n0\r\n\r\n"
+          needMore
+          malformed,
+      ))
+      ["chunked, chunked", "gzip, chunked", "identity, chunked"])
+
 -- # The PDS framing cases, over the engine
 
 -- Named for the cases of `pds/test/httpclient_test.mdk`, in its order.
@@ -337,31 +433,34 @@ allocFor ps =
   let _ = feedAll ps (start maxWireBytes)
   allocBytes () - before
 
--- A chunked response of `n` 3-byte chunks, cut into 1 KiB pieces.
+-- A chunked response of ten chunks of `size` bytes each, cut into 1 KiB
+-- pieces.
 chunkedPieces : Int -> List Bytes
-chunkedPieces n =
+chunkedPieces size =
+  let chunk = "\{U32.toHex (U32.truncate size)}\r\n\{repeat size "a"}\r\n"
   pieces
     1024
     (encodeUtf8
       ("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n"
-        ++ repeat n "3\r\nabc\r\n"
+        ++ repeat 10 chunk
         ++ "0\r\n\r\n"))
 
-test "PDS: chunked-body parse cost grows linearly, not quadratically, with chunk count" =
-  let small = chunkedPieces 10
-  let medium = chunkedPieces 100
-  let large = chunkedPieces 1000
-  let costSmall = allocFor small
-  let costMedium = allocFor medium
-  let costLarge = allocFor large
+-- The engine is linear in the body of a fixed number of chunks, so each 10x
+-- step costs about 10x, and a bound of 40x fails a quadratic (100x). Its
+-- cost in the number of chunks is not linear (limit L2), and
+-- `engine_cost_test.mdk` holds that shape to its own bound.
+test "PDS: chunked-body parse cost grows linearly with the body, at a fixed chunk count" =
+  let costSmall = allocFor (chunkedPieces 1024)
+  let costMedium = allocFor (chunkedPieces 10240)
+  let costLarge = allocFor (chunkedPieces 102400)
   expectEach [
     (
-      "100 chunks cost no more than 300x the 10-chunk baseline",
-      expectAtMost (costSmall * 300.0) costMedium,
+      "ten times the body costs at most 40x, from 10 KiB",
+      expectAtMost (costSmall * 40.0) costMedium,
     ),
     (
-      "1000 chunks cost no more than 300x the 100-chunk baseline",
-      expectAtMost (costMedium * 300.0) costLarge,
+      "ten times the body costs at most 40x, from 100 KiB",
+      expectAtMost (costMedium * 40.0) costLarge,
     ),
   ]
 

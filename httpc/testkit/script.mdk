@@ -3,13 +3,14 @@
    A script is the bytes a peer sends, cut into pieces. `feedAll` feeds them
    in order and `describe` names the step it reached without its diagnostic
    text, so a test can ask that every split of the same bytes ends the same
-   way. -}
+   way; `inEverySplit` asks it. -}
 
 import bytes as B
-import bytes.{Bytes, sliceClamped}
-import lib.engine.{Engine, Step(..), feed, peerClosed}
+import bytes.{Bytes, encodeUtf8, sliceClamped}
+import lib.engine.{Engine, Step(..), feed, peerClosed, start}
 import lib.error.{HttpError(..), RedirectRefusal(..)}
 import lib.response.{body, status}
+import test.{Expectation, expectEach, expectEqual}
 
 {- | `bytes` cut into pieces of `size` bytes, the last one shorter when the
    size does not divide the length. A size below 1 gives the bytes whole.
@@ -42,6 +43,37 @@ afterPiece rest (NeedMore engine) = feedAll rest engine
 afterPiece rest (Done response excess) =
   Done response (excess + sum (map B.length rest))
 afterPiece _ failed = failed
+
+-- | The sizes every script is cut into: whole, 1-byte and 7-byte pieces.
+export
+splits : List Int
+splits = [0, 1, 7]
+
+-- | What a step says, through `describe`, with the body's text when there is
+-- a response.
+export
+outcome : Step -> (String, Option String)
+outcome (Done response excess) =
+  (describe (Done response excess), B.decodeUtf8 (body response))
+outcome other = (describe other, None)
+
+-- | Each split of `script`, run by `run` from `start ceiling`, ends in `want`.
+export
+inEverySplit : (List Bytes -> Engine -> Step) ->
+  Int ->
+  String ->
+  (String, Option String) ->
+  Expectation
+inEverySplit run ceiling script want =
+  expectEach
+    (map
+      (size => (
+        "pieces of \{intToString size}",
+        expectEqual
+          want
+          (outcome (run (pieces size (encodeUtf8 script)) (start ceiling))),
+      ))
+      splits)
 
 -- | `feedAll`, then `peerClosed` when the engine still needs more.
 export
