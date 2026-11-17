@@ -228,7 +228,7 @@ manifest, and is not called `pds/main.mdk` for that reason.
 
 ```text
 serve : List String ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 ```
 
 `medaka manifest pds/serve.mdk --fn serve` prints that row as
@@ -237,7 +237,7 @@ serve : List String ->
 ```toml
 [package.capabilities]
 Clock = true
-FileRead = ["data/*", "secrets/key.hex", "secrets/password", "secrets/token.hex"]
+FileRead = ["data/*", "secrets/accounts/*", "secrets/token.hex"]
 FileWrite = "data/*"
 Kdf = true
 Mint = ["access", "refresh"]
@@ -536,7 +536,7 @@ addressing.
   actually holds: `id`/`alsoKnownAs`/`serviceEndpoint` from configuration, and
   a `#atproto` `Multikey` verification method whose `publicKeyMultibase` is
   `repoPublicKey`'s — the key that signed the commits this server serves, so a
-  verifier can check a commit signature against it. When `--did` names a
+  verifier can check a commit signature against it. When an account's DID is a
   `did:plc:` or `did:web:` whose real document lives elsewhere, this one
   restates the operator's own configuration rather than that document.
 - **No `since` on `sync.getRepo`.** Incremental sync is not implemented, so the
