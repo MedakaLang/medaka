@@ -36,6 +36,7 @@ import serve.{
   accountAddSpec,
   admitAccountAdd,
   hostedPasswordVerifies,
+  lockOutcomeText,
   newAccountFor,
   requireSameAccounts,
 }
@@ -53,6 +54,7 @@ import shell.account_add.{
   runAccountAdd,
 }
 import shell.datadir.{DataDir, dataDirAt}
+import shell.dirlock.{LockOutcome(..)}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -392,21 +394,21 @@ test "a start refuses a listing whose handles changed under its lock, not only i
 test "a create prints the lock, the account and that the password file is gone, and a did:web account's host" =
   expectEqual
     [
-      "account add: data directory lock: acquired",
+      "account add: data directory lock: \{lockOutcomeText LockAcquired}",
       "account add: added did:web:alice.example with handle alice.test; secrets/accounts/did:web:alice.example/password was removed, and the next start emits its genesis events",
       "account add: did:web:alice.example is a did:web identity, so alice.example must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
     ]
-    (accountAddLines alice (AddOutcome (AddCreate createSteps) "acquired"))
+    (accountAddLines alice (AddOutcome (AddCreate createSteps) LockAcquired))
 
 test "a finish says the account was already added, and a did:plc account prints no route" =
   expectEqual
     [
-      "account add: data directory lock: taken with --force-lock",
+      "account add: data directory lock: \{lockOutcomeText LockForced}",
       "account add: did:plc:accountaddfixture0000001 with handle plc.test was already added by an interrupted run; secrets/accounts/did:plc:accountaddfixture0000001/password was removed",
     ]
     (accountAddLines
       (mustAccount "did:plc:accountaddfixture0000001" "plc.test")
-      (AddOutcome AddFinish "taken with --force-lock"))
+      (AddOutcome AddFinish LockForced))
 
 -- # Scratch directories
 
@@ -521,7 +523,7 @@ snapshotRow path rel = do
 
 test "an add to a fresh directory writes layout 2 and an account the next start loads, its password file gone (NB10, NB16, NB17)" = expectInScratch
   (scratch => expectEqual (Ok (
-    AddOutcome (AddCreate (WriteLayout :: createSteps)) "acquired",
+    AddOutcome (AddCreate (WriteLayout :: createSteps)) LockAcquired,
     "2\n",
     ([didNew], genesisUnplanned, True, True),
     [],
@@ -548,7 +550,7 @@ test "A2: an add over the residue of an interrupted layout write finishes it" = 
 
 test "A3: an add to layout 2 hosting nobody writes no layout and hosts the account" = expectInScratch
   (scratch => expectEqual (Ok (
-    AddOutcome (AddCreate createSteps) "acquired",
+    AddOutcome (AddCreate createSteps) LockAcquired,
     ([didNew], genesisUnplanned, True, True),
   )) (do
     () <- provision scratch newAccount
@@ -651,7 +653,8 @@ test "an interruption after each durable step, then a re-run, reaches the accoun
               staged = False,
               password = True,
             },
-            Ok (AddOutcome (AddCreate (WriteLayout :: createSteps)) "acquired"),
+            Ok
+              (AddOutcome (AddCreate (WriteLayout :: createSteps)) LockAcquired),
           ),
           (
             1,
@@ -661,7 +664,7 @@ test "an interruption after each durable step, then a re-run, reaches the accoun
               staged = False,
               password = True,
             },
-            Ok (AddOutcome (AddCreate createSteps) "acquired"),
+            Ok (AddOutcome (AddCreate createSteps) LockAcquired),
           ),
           (
             2,
@@ -671,7 +674,7 @@ test "an interruption after each durable step, then a re-run, reaches the accoun
               staged = True,
               password = True,
             },
-            Ok (AddOutcome (AddCreate createSteps) "acquired"),
+            Ok (AddOutcome (AddCreate createSteps) LockAcquired),
           ),
           (
             3,
@@ -681,7 +684,7 @@ test "an interruption after each durable step, then a re-run, reaches the accoun
               staged = False,
               password = True,
             },
-            Ok (AddOutcome AddFinish "acquired"),
+            Ok (AddOutcome AddFinish LockAcquired),
           ),
           (
             4,
@@ -697,7 +700,7 @@ test "an interruption after each durable step, then a re-run, reaches the accoun
 
 test "A6: finishing an interrupted add removes the password file and changes nothing under data/ but the lock" = expectInScratch
   (scratch => expectEqual (Ok (
-    Ok (AddOutcome AddFinish "acquired"),
+    Ok (AddOutcome AddFinish LockAcquired),
     True,
     False,
   )) (do

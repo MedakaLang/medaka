@@ -43,6 +43,7 @@ import lib.hosting.{Account, accountDid, makeAccount}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{secretKeyFromBytes}
 import shell.datadir.{DataDir(..), dataDirAt}
+import shell.dirlock.{LockOutcome(..)}
 import shell.eventlog.{eventLogStage}
 import shell.layout.{
   Layout(..),
@@ -595,7 +596,7 @@ test "the fixture upgrades to a directory serve loads: one account, its reposito
   )) (do
     () <- copyFixture scratch
     result <- upgradeIn False scratch account
-    _ <- if result == Upgraded 11 "acquired" then
+    _ <- if result == Upgraded 11 LockAcquired then
       Ok ()
     else
       Err "result: \{debug result}"

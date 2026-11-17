@@ -54,7 +54,7 @@ import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.hosting.{Account, accountDid, accountHandle}
 import shell.datadir.{DataDir(..)}
-import shell.dirlock.{acquireDataLock, requireDataLock}
+import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -158,7 +158,9 @@ public export data NewAccount = NewAccount {
 
 -- | What a finished run did: the plan it applied, and how it took the data
 -- lock.
-public export data AddOutcome = AddOutcome AddPlan String deriving (Eq, Debug)
+public export data AddOutcome =
+  AddOutcome AddPlan LockOutcome
+  deriving (Eq, Debug)
 
 -- # The plan
 
