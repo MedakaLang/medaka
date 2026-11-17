@@ -1094,6 +1094,19 @@ test "NB6: a DID hosted in another case is refused with both trees untouched" = 
     () <- hostedDirectly scratch caseVariant
     provision scratch newAccount)
 
+test "A10: staged residue of the DID beside a hosted DID that differs only by case is refused, and the residue is left" = refusedWith
+  (DidCaseCollision didNew "did:web:NEW.example")
+  newAccount
+  (scratch => do
+    () <- hostedDirectly scratch caseVariant
+    () <- provision scratch newAccount
+    new <- mapErr debug (newAccountFor (keysOf scratch) newAccount)
+    mapErr
+      debug
+      (applyAccountAdd (dataOf scratch) (keysOf scratch) newAccount new [
+        StageAccount,
+      ]))
+
 test "NB20: a handle hosted in another case is refused with both trees untouched" = refusedWith
   (HandleCollision "ALICE.test" "did:web:alice.example")
   (mustAccount didNew "ALICE.test")
