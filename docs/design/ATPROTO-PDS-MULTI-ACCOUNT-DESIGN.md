@@ -4,6 +4,9 @@
 branch `pds-multi-account` (cut from `1a46b2288`) until CI is available again. The
 first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below.
 
+The crash matrix that grades the on-disk rules (row IDs G*, M*, R*, E*, UP*, X*; decisions
+D-a to D-o) is [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md).
+
 This amends [`ATPROTO-PDS-DESIGN.md`](ATPROTO-PDS-DESIGN.md): its "Multi-repository
 (P14)" paragraph says the server hosts exactly one account through 0.1.0. That stays
 true of every released binary until MA3 lands. Everything else in that document
@@ -220,8 +223,8 @@ MA1 exist to grade.
 - **Event log.** One log (MA-D10). Two things change. The crash matrix that
   fixes both is written out and graded: every crash point of per-account genesis,
   of `--init` and of the upgrade, with the on-disk state, what the next start
-  does and why that converges (`MATRIX.md` in the sprint directory; the finished
-  facts are summarized under "The crash matrix" below).
+  does and why that converges (`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`; the
+  finished facts are summarized under "The crash matrix" below).
   - *Recovery.* A staged entry is owed when it has no anchor or its anchor is
     the head of **any** hosted repository. A commit CID covers the DID and the
     signature, so no two accounts share one and set membership is exact. The
@@ -261,7 +264,8 @@ MA1 exist to grade.
   first untouched. `--init` is a start of its own: it writes `layout` first, builds
   the account under `accounts/.staging/<did>/` and commits it by one directory
   rename, so a crash leaves either no account or a whole one.
-- **The crash matrix**, summarized (not pasted). Per-account genesis was model-checked
+- **The crash matrix**, summarized; the rows are in
+  [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md). Per-account genesis was model-checked
   over every durable write, allowing a crash between any two and a restart that hosts the
   same accounts in any order or one more added while stopped: 273 starts at one then two
   accounts and 3056 at two then three, none failing. The rule's mutations each fail a
@@ -271,7 +275,7 @@ MA1 exist to grade.
   refuses or loses steps; recovery that owes only the first head discards an owed entry
   anchored to another account's commit. The deleted sequence-located rule had a victim:
   with a second account's quartet starting past sequence 4, it emitted nothing for that
-  account at BASE, and the replacement emits all four.
+  account in layout 1, and the replacement emits all four.
 - **Rate limits.** Unchanged in MA1–MA3: they key on the client identity, and the
   `updateHandle` limit is already per DID. A per-account login limit is a follow-up
   recorded in §9.

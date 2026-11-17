@@ -9,7 +9,8 @@
    module is every decision over that value. The file and the log are
    `pds/shell/genesis.mdk`'s.
 
-   The rule (the sprint's crash matrix, rows G1-G8 and M1-M7):
+   The rule (rows G1-G8 and M1-M7 of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`):
 
    - Before step `k` is emitted, the account's file says `planned k S`, where
      `S` is the sequence number the step is about to take. After step 4 it

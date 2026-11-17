@@ -742,8 +742,9 @@ test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is f
 
 -- # Many accounts over one log
 
-{- | The crash matrix's sequence (1) and its recovery rows, on disk: two,
-   three and four accounts under `accounts/`, one `events/` log. A crash
+{- | Sequence (1) of `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`
+   and its recovery rows, on disk: two, three and four accounts under
+   `accounts/`, one `events/` log. A crash
    state is built the way `windBack` builds one, by truncating or planting
    the files the row lists, and the driver's `multi-start` route is then the
    next start: load every account, plan recovery over every head, plan every
@@ -887,7 +888,7 @@ removeTree path =
     (_ => ())
     (graded "rm -rf \{path}" (spawn runSeconds [] "rm" ["-rf", path]))
 
-{- | One account's step `k` crashed after each of its writes (MATRIX rows
+{- | One account's step `k` crashed after each of its writes (crash-matrix rows
    G1-G7, and G6p with the staged copy resurrected by a power loss): what
    survives, as `(row, keep, pointer, staged, genesis)`. With one account the
    step is planned at its own number. -}
@@ -969,10 +970,10 @@ test "multi: one account crashed after each write of each genesis step reaches t
       [1..=4]
     crashRowResumed bin scratch ref refOut 4 ("G8", 4, 4, None, "complete\n"))
 
-{- | D-d's case (MATRIX row M3): B crashed with step 2 planned at the log's
-   next number, and A, earlier in DID order, was added while the server was
-   stopped. B's remaining steps must come first, so the log is the one a
-   server that hosted B alone and then A would have written. -}
+{- | The open-plan-first rule (D-d, crash-matrix row M3): B crashed with step
+   2 planned at the log's next number, and A, earlier in DID order, was added
+   while the server was stopped. B's remaining steps must come first, so the
+   log is the one a server that hosted B alone and then A would have written. -}
 test "multi: an open plan is resolved before an account added while stopped takes a step (M3)" = inScratch
   (bin scratch => do
     let ref = joinPath scratch "m3-ref"
@@ -989,8 +990,8 @@ test "multi: an open plan is resolved before an account added while stopped take
       (logOf out == logOf refOut)
       "the resumed log is not the one hosting B and then A writes: \{debug (logOf out)}")
 
-{- | MATRIX row M4: three accounts, B (second in DID order) crashed with its
-   `#commit` staged, anchored to its head, and C unplanned; D, first in DID
+{- | Crash-matrix row M4: three accounts, B (second in DID order) crashed with
+   its `#commit` staged, anchored to its head, and C unplanned; D, first in DID
    order, added while stopped. Recovery over every head finishes B's step 3,
    B finishes, then D and C in DID order. -}
 test "multi: recovery over every head finishes a staged step before the accounts after it (M4)" = inScratch
@@ -1112,8 +1113,8 @@ recoveredFrom bin scratch ref row prepare = do
 entryCount : String -> Int
 entryCount out = count (startsWith "ENTRY ") (lines out)
 
-{- | MATRIX rows R1-R5 and R9 over two accounts whose quartets are complete
-   (entries 1-8; A's `#commit` is entry 3 and B's is entry 7, each anchored
+{- | Crash-matrix rows R1-R5 and R9 over two accounts whose quartets are
+   complete (entries 1-8; A's `#commit` is entry 3 and B's is entry 7, each anchored
    to its account's head). R1 anchors to the head of the account SECOND in
    DID order, which is what a recovery asking only the first head would
    discard. -}
@@ -1165,7 +1166,7 @@ test "multi: recovery owes an entry anchored to any hosted account's head and no
 
 -- # Account directories
 
-{- | The crash matrix's sequence (2), `--init` of layout 2, on disk: the
+{- | Sequence (2) of the crash matrix, `--init` of layout 2, on disk: the
    driver's `layout-init` route makes `--init`'s writes in its order
    (`layout`, then the account built under `accounts/.staging/` and
    published by one rename), and `layout-survey` reports what the next start
@@ -1304,7 +1305,7 @@ test "init: a creation crashed after each durable write is refused by a plain st
       "I8: another DID's staged residue was hosted or removed: \{debug survey}")
 
 {- | A write addressed to one account changes nothing under another's
-   directory (MATRIX row R9's isolation, for a write that lands): two
+   directory (crash-matrix row R9's isolation, for a write that lands): two
    accounts created as `--init` creates one, a transition persisted for A the
    way `persistAddressed` persists it, and B's directory byte-compared. The
    commit's event goes to the top-level log, never into A's directory. -}

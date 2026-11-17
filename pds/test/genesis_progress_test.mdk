@@ -2,9 +2,10 @@
    (`pds/lib/genesis_progress.mdk`): what a start owes it, in which order the
    accounts are resolved, and the `genesis` file's bytes.
 
-   Each case names the crash-matrix row it grades. The rows are the sprint's
-   `MATRIX.md` §2 (G1-G8, M2-M3, damage rows G-D1 to G-D3) and §5 (the file
-   format); the on-disk rows are `store_persistence_test.mdk`'s. -}
+   Each case names the crash-matrix row it grades. The rows are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §2 (G1-G8, M2-M3,
+   damage rows G-D1 to G-D3) and §5 (the file format); the on-disk rows are
+   `store_persistence_test.mdk`'s. -}
 
 import string as S
 import test.{expectEach, expectEqual, expectErr}
@@ -154,9 +155,9 @@ test "G-D1: two open plans are refused" =
       ("C", planned 2 7),
     ])
 
-{- | D-d's own case, planned whole: B crashed with step 2 planned at the log's
-   next number, and A, earlier in DID order, was added while the server was
-   stopped. B's steps come first. -}
+{- | The open-plan-first rule (D-d), planned whole: B crashed with step 2
+   planned at the log's next number, and A, earlier in DID order, was added
+   while the server was stopped. B's steps come first. -}
 test "M3: the plan for a start resolves B's open step before A's quartet" =
   expectEqual
     (Ok [("B", GenesisOwesFrom 2), ("A", GenesisOwesFrom 1)])

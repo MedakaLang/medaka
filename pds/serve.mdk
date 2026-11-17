@@ -328,8 +328,9 @@ keygenSpec = spec "keygen" [
     "write a new hex-encoded 32-byte session-token secret to secrets/token.hex",
 ]
 
-{- | `pds upgrade-layout`'s roster: the account the one account of a layout-1
-   data directory becomes, and whether to take the lock without waiting. -}
+{- | `pds upgrade-layout`'s roster: the DID and handle that name the one
+   account a layout-1 data directory becomes, and whether to take the lock
+   without waiting. -}
 upgradeLayoutSpec : ArgSpec
 upgradeLayoutSpec = spec "upgrade-layout" [
   value
@@ -1109,7 +1110,8 @@ startHosted lock dir token keyed nowSeconds = do
   -- anchors to the commit it announces, so the heads just loaded decide
   -- whether it is finished or dropped, and how far each account's genesis
   -- events got is decided against the log as recovery will leave it.
-  -- DECIDED here and PERFORMED below.
+  -- This is the deciding half and writes nothing; `eventLogApplyRecovery` and
+  -- `completeAccountsGenesis` below perform what it decided.
   recovery <- eventLogPlanRecovery dir (map headOf repos)
   next <- eventLogNextAfterPlan dir recovery
   genesis <- planAccountsGenesis
@@ -1146,7 +1148,8 @@ startHosted lock dir token keyed nowSeconds = do
   }
 
 {- | `--init`: create the account it names in a fresh data directory (or a
-   layout-2 one that hosts nobody), in the crash matrix's order. Everything
+   layout-2 one that hosts nobody), in the order of the crash matrix
+   (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §3). Everything
    is decided first: recovery over no head, the genesis plan, the supplied
    session secret, and the credential derived from the password. Then
    `layout` is written FIRST, so that a crash anywhere after leaves a

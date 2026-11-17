@@ -53,7 +53,7 @@ secretKeyDoor raw =
     Err "sign.secretKeyFromBytes: expected a 32-byte scalar in 1..n-1"
 
 -- A candidate admitted as a key, through `secretKeyDoor` and then the same
--- `secretKeyFromBytes` the server admits `secrets/key.hex` with.
+-- `secretKeyFromBytes` the server admits `secrets/accounts/<did>/key.hex` with.
 admitCandidate : Array Int -> Result String Bytes
 admitCandidate raw = do
   bytes <- secretKeyDoor raw
@@ -70,7 +70,8 @@ outOfByteRange raw i acc =
     outOfByteRange raw (i + 1) (bitOr acc (shiftRight raw[i] 8))
 
 {- | A fresh secp256k1 secret scalar, admitted by the same
-   `lib.sign.secretKeyFromBytes` the server admits `secrets/key.hex` with — so
+   `lib.sign.secretKeyFromBytes` the server admits
+   `secrets/accounts/<did>/key.hex` with — so
    `keygen` can produce no value `serve` would later refuse, and admits `d`
    only in `[1, n)`.
 

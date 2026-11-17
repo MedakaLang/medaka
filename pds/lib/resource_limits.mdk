@@ -60,7 +60,8 @@ export
 checkServerBlobBytes : Int -> Result String Unit
 checkServerBlobBytes size =
   if size > maxServerBlobBytes then
-    Err "blob: server blob usage exceeds 268435456-byte resource limit"
+    Err
+      "blob: server blob usage exceeds \{intToString maxServerBlobBytes}-byte resource limit"
   else
     Ok ()
 

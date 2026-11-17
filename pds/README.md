@@ -6,7 +6,7 @@ server a Bluesky account lives on: signed repository commits, the record, blob,
 sync, identity, and session endpoints, and the well-known paths.
 
 It is **live at `pds.medaka-lang.dev`**, hosting the language's own Bluesky
-account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` creates the first, and a command to add another is MA3 of docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
+account. It hosts the accounts `data/accounts/` lists, one directory per DID, each with its signing key under `secrets/accounts/<did>/`; `--init` creates the first, and a command to add another is milestone MA3 of docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §9. One operator runs it, behind a same-box reverse proxy, for every account it hosts. The live instance still runs the layout-1 build until its operator upgrades the directory (2026-11-17). It runs loopback-only behind a reverse proxy, and it is
 experimental: read the two caveat lists below before relying on any of it. The
 write-up of how it was built is [docs/blog/pds.md](../docs/blog/pds.md).
 
@@ -514,8 +514,9 @@ addressing.
   per-client rate limiting (#2612, see "Rate
   limiting and `--trusted-proxy`"), the read-path cost bound (#2478), and the
   quadratic framing rescan (#2571). What is not claimed is a hardened
-  multi-tenant service: this is a single-account server run by one operator
-  behind a same-box reverse proxy, and the two caveat lists in the introduction
+  multi-tenant service: this is a server run by one operator behind a
+  same-box reverse proxy that hosts every account in `data/accounts/`, and
+  the two caveat lists in the introduction
   are the honest limits of what has been checked. The remaining launch criteria
   are tracked in `docs/ops/PDS-LAUNCH-PLAN.md`.
 - **Lexicon validation covers the reference's twenty collections.** With

@@ -89,6 +89,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`AT-IMPL-PORT-DESIGN.md`](design/AT-IMPL-PORT-DESIGN.md) | `@Impl` Named-Instance-Selection Hint — Native Port Design | SUPERSEDED |
 | [`ATPROTO-PDS-CONSTANT-TIME.md`](design/ATPROTO-PDS-CONSTANT-TIME.md) | atproto PDS field/scalar constant-time reduction contract | implemented and landed for #1724 |
 | [`ATPROTO-PDS-DESIGN.md`](design/ATPROTO-PDS-DESIGN.md) | A self-hosted atproto PDS in Medaka | ACTIVE |
+| [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md) | Multi-account PDS: the crash matrix (MA2) | Landed with MA2. |
 | [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md) | atproto PDS: hosting more than one account | PARTIAL |
 | [`ATPROTO-PDS-SIGNING-CONTRACT.md`](design/ATPROTO-PDS-SIGNING-CONTRACT.md) | atproto PDS native signing and public-key contract | accepted implementation contract for #1700, prerequisite #1877 |
 | [`ATPROTO-PDS-VIDEO-DESIGN.md`](design/ATPROTO-PDS-VIDEO-DESIGN.md) | atproto PDS: accepting video uploads | implemented for slices 1, 2 and 4 of sprint `pds-video-upload` |
