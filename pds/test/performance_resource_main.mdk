@@ -48,7 +48,7 @@ import lib.resource_limits.{
   maxMstNodeEntries,
   maxMstTraversalDepth,
 }
-import lib.server_core.{RequestContext(..), Server}
+import lib.server_core.{RequestContext(..)}
 import lib.sign.{
   SecretKey, secretKeyFromBytes, signCommitDigest, signatureCompact
 }
@@ -62,10 +62,10 @@ import list.{reverse}
 import crypto.sha256.{sha256}
 import string.{contains, toInt}
 import test.fixture_support.{
+  FixtureServer,
   fixtureHandleBytes,
   fixtureServerWith,
   fixtureStore,
-  fixtureStoreWithSecret,
   testKey,
   testNonce,
 }
@@ -538,7 +538,7 @@ mustInboundStore _ =
     Err message =>
       panic "performance_resource: inbound repo init failed: \{message}"
   let base = fixtureStore repo
-  let next = fixtureStoreWithSecret testKey base
+  let next = base
   storeSessionOpen
     (sessionFingerprint (inboundToken ()))
     (sessionFingerprint "performance_resource: no refresh token in this probe")
@@ -548,7 +548,7 @@ mustInboundStore _ =
 -- Answers the SAME request `n` times against the SAME store, discarding the
 -- store a write returns each time (mirrors `cost_curve_main.mdk`'s
 -- `repeatRequest` — a repetition must not grow the state it measures).
-repeatInbound : Server e -> Store -> Bytes -> Int -> Int -> <e> Int
+repeatInbound : FixtureServer e -> Store -> Bytes -> Int -> Int -> <e> Int
 repeatInbound server store request n0 acc0 = go n0 acc0
   where
     go n acc =

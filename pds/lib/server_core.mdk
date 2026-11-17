@@ -34,6 +34,8 @@ import json.{Json(..), get}
 import lib.credential.{
   LoginCheck,
   LoginVerdict,
+  Password,
+  decoyCredential,
   defaultIterations,
   loginCheckBegin,
   passwordFromText,
@@ -43,15 +45,21 @@ import lib.websocket.{handshakeAccept}
 import u8 as U8
 import string.{join, splitAt, toInt, toLower, trimAscii}
 import lib.atsyntax.{validateHandle}
+import lib.addressing.{Addressed(..), address}
 import lib.hosting.{
   Account,
+  Hosting,
   accountDid,
-  identifiesAccount,
+  hostingByDid,
+  hostingByIdentifier,
+  hostingServerSecret,
+  hostingWithStore,
 }
 import lib.jwt.{
   Claims(..),
   JwtError(..),
   ServiceAuthRequest(..),
+  SessionKey,
   serviceTokenLifetimeSeconds,
   verifyToken,
 }
@@ -85,6 +93,7 @@ import lib.service_jwt_verify.{
   ServiceJwtExpectation(..),
   ServiceJwtRefusal(..),
   carriesMethodClaim,
+  unverifiedIssuer,
   verifyServiceJwt,
 }
 import lib.store.{
@@ -94,7 +103,6 @@ import lib.store.{
   storeCredential,
   storeRefreshActive,
   storeRepo,
-  storeServerSecret,
 }
 import lib.xrpc.{
   AuthPolicy(..),
@@ -166,9 +174,16 @@ public export data AuthOutcome =
    here: a handler that mints a token needs the same instant the seam verified
    against, and the same request's nonce.
 
-   `e` is exactly what the handler performs, so a read-only handler is
-   `Handler <>` and one that signs commits says so in its type. -}
-export type Handler (e : Effect) = RequestContext -> AuthOutcome -> Store -> XrpcCall -> <e> (Store, Response)
+   The handler of a route that names an account (`AccountHandler`) receives
+   exactly that account and its `Store`, and the server's session-token secret
+   to mint with. `e` is exactly what it performs, so a read-only handler is
+   `AccountHandler <>` and one that signs commits says so in its type. -}
+export type AccountHandler (e : Effect) = RequestContext -> AuthOutcome -> Account -> Option SessionKey -> Store -> XrpcCall -> <e> (Store, Response)
+
+{- | What answers a server-wide route: the whole `Hosting`, read-only, and no
+   successor to return, so a route that names no account cannot transition
+   anything. -}
+export type ServerHandler = Hosting -> XrpcCall -> Response
 
 {- | This PDS's own hostname, and everything derived from it: the server DID,
    both token audiences and the service endpoint. Its constructor is private so
@@ -208,19 +223,21 @@ export
 refreshAudience : PdsHost -> String
 refreshAudience host = "\{hostName host}#refresh"
 
--- | A host, an account configuration and a validated registry paired with the
--- injected handler that serves them. `e` is the handler's row, which
--- `handle` performs.
-export data Server (e : Effect) = Server PdsHost Account Registry (Handler e)
+-- | A host and a validated registry paired with the injected handlers that
+-- serve them: one for the routes that name an account, one for those that
+-- name none. `e` is the account handler's row, which `handle` performs. The
+-- server holds no account; which one a request is for is decided per request.
+export data Server (e : Effect) =
+  Server PdsHost Registry (AccountHandler e) ServerHandler
 
 export
-makeServer : PdsHost -> Account -> Registry -> Handler e -> Server e
-makeServer host account registry handler = Server host account registry handler
-
--- | The configured account this server serves.
-export
-serverAccount : Server e -> Account
-serverAccount (Server _ account _ _) = account
+makeServer : PdsHost ->
+  Registry ->
+  AccountHandler e ->
+  ServerHandler ->
+  Server e
+makeServer host registry accountHandler serverHandler =
+  Server host registry accountHandler serverHandler
 
 -- | The hostname this server answers for.
 export
@@ -290,12 +307,17 @@ sessionOpen RefreshRoute now fingerprint store =
   storeRefreshActive now fingerprint store
 sessionOpen _ now fingerprint store = storeAccessActive now fingerprint store
 
-{- | Verify a presented bearer token against this server's own session secret,
-   configured account, and open sessions. The token's subject must be the
-   account DID and its audience the one this route accepts: those are what a
-   token minted for THIS account on THIS server for THIS token class carries,
-   so a token minted for another account, or for another server sharing the
-   secret, or of the other class, does not verify here.
+{- | Verify a presented bearer token against this server's own session secret
+   and the open sessions of the account it names.
+
+   The token's MAC, algorithm, audience and window are verified first, under
+   the server's one secret. Only then is its subject read, and it must name a
+   hosted account whose own `Store` holds the session: nothing acts on a claim
+   that has not been verified, and a token minted for one account opens
+   nothing in another, because the session it names is not in that other
+   account's `Store`. The audience is the one this route accepts, so a token
+   of the other class, or minted for another server sharing the secret, does
+   not verify here.
 
    A verified signature is NOT on its own a credential: the token's session
    must still be open. That is what makes deleteSession a revocation rather
@@ -305,66 +327,71 @@ sessionOpen _ now fingerprint store = storeAccessActive now fingerprint store
    reads it back at startup), so a restart is not a logout and a token minted
    before one still resolves after it.
 
-   A `Store` with no session secret can resolve nothing, so every credential
+   A `Hosting` with no session secret can resolve nothing, so every credential
    presented to it is refused. That is the state a server started without a
    session secret is in, and it fails closed. -}
 verifiedCredential : PdsHost ->
-  Account ->
   AuthPolicy ->
   RequestContext ->
-  Store ->
+  Hosting ->
   String ->
   Credential
-verifiedCredential host account policy context store token =
-  match storeServerSecret store
+verifiedCredential host policy context hosting token =
+  match hostingServerSecret hosting
     None => InvalidCredential
     Some secret =>
       let verified =
-        verifyToken
-          secret
-          (accountDid account)
-          (audienceFor host policy)
-          context.nowSeconds
-          token
+        verifyToken secret (audienceFor host policy) context.nowSeconds token
       match verified
         Err jwtError => refusedCredential jwtError
-        Ok claims =>
-          let fingerprint = sessionFingerprint token
-          if sessionOpen policy context.nowSeconds fingerprint store then
-            GoodCredential claims.sub fingerprint
-          else
-            InvalidCredential
+        Ok claims => match hostingByDid claims.sub hosting
+          None => InvalidCredential
+          Some (_, store) =>
+            let fingerprint = sessionFingerprint token
+            if sessionOpen policy context.nowSeconds fingerprint store then
+              GoodCredential claims.sub fingerprint
+            else
+              InvalidCredential
 
 {- | Verify a presented service-auth token as a credential for the route
-   `method`, against the account's own repository key: the key
-   `accountDidDocument` publishes, and so the key the official verifier would
-   have resolved for the account DID. The token must be issued by the account
-   DID, addressed to this server's own DID, and limited to `method`.
+   `method`, against the repository key of the account its issuer names: the
+   key `accountDidDocument` publishes, and so the key the official verifier
+   would have resolved for that DID. The token must be issued by that
+   account's DID, addressed to this server's own DID, and limited to `method`.
 
-   A `Store` with no repository has no key to check against, so every service
-   token presented to it is refused. -}
+   The issuer is read before verification because it selects the key; the
+   unverified value only ever picks a hosted account to verify against, and
+   the verifier then requires the signed `iss` to be that account's DID. An
+   issuer no account holds, and one whose key did not sign the token, are the
+   same refusal.
+
+   An account whose `Store` has no repository has no key to check against, so
+   every service token naming it is refused. -}
 serviceCredential : PdsHost ->
-  Account ->
   String ->
   RequestContext ->
-  Store ->
+  Hosting ->
   String ->
   Credential
-serviceCredential host account method context store token =
-  match storeRepo store
+serviceCredential host method context hosting token =
+  match unverifiedIssuer token
     None => InvalidCredential
-    Some repo =>
-      let expected = ServiceJwtExpectation {
-        issuerKey = repoPublicKey repo,
-        issuer = accountDid account,
-        audience = serverDid host,
-        method = method,
-        nowSeconds = context.nowSeconds,
-      }
-      match verifyServiceJwt expected token
-        Ok claims => ServiceCredential claims.iss
-        Err ServiceJwtExpired => ExpiredCredential
-        Err _ => InvalidCredential
+    Some issuer => match hostingByDid issuer hosting
+      None => InvalidCredential
+      Some (account, store) => match storeRepo store
+        None => InvalidCredential
+        Some repo =>
+          let expected = ServiceJwtExpectation {
+            issuerKey = repoPublicKey repo,
+            issuer = accountDid account,
+            audience = serverDid host,
+            method = method,
+            nowSeconds = context.nowSeconds,
+          }
+          match verifyServiceJwt expected token
+            Ok claims => ServiceCredential claims.iss
+            Err ServiceJwtExpired => ExpiredCredential
+            Err _ => InvalidCredential
 
 {- | What the request's `Authorization` header resolves to on a route
    registered under `policy`.
@@ -376,24 +403,23 @@ serviceCredential host account method context store token =
    dispatch's own test); every other token, on every route, is a session
    token. -}
 resolveCredential : PdsHost ->
-  Account ->
   AuthPolicy ->
   Option String ->
   RequestContext ->
-  Store ->
+  Hosting ->
   Request ->
   Credential
-resolveCredential host account policy routeNsid context store request =
+resolveCredential host policy routeNsid context hosting request =
   match presentedHeader (requestHeaders request) 0 None
     NoHeader => NoCredential
     NotBearer => MalformedCredential
     Bearer token => match (policy, routeNsid)
       (AccessOrServiceRoute, Some method) =>
         if carriesMethodClaim token then
-          serviceCredential host account method context store token
+          serviceCredential host method context hosting token
         else
-          verifiedCredential host account policy context store token
-      _ => verifiedCredential host account policy context store token
+          verifiedCredential host policy context hosting token
+      _ => verifiedCredential host policy context hosting token
 
 {- | The outcome a PUBLIC route's handler is handed. A public route never
    resolves a service credential, and a handler is handed
@@ -462,14 +488,32 @@ refusalFor (GoodCredential _ _) = invalidTokenResponse
    `handleRouted`'s own exits are the ones this appends it to, since a
    preflight answer already carries its own complete header set. -}
 export
-handle : Server e -> RequestContext -> Store -> Request -> <e> (Store, Response)
-handle server context store request =
-  let (next, response, _, _) = handleAnnouncing server context store request
-  (next, response)
+handle : Server e ->
+  RequestContext ->
+  Hosting ->
+  Request ->
+  <e> (Hosting, Response)
+handle server context hosting request =
+  let handled = handleAnnouncing server context hosting request
+  (handled.hosting, handled.reply)
 
-{- | `handle`, also answering whether the handler asked for the account's
-   identity to be announced on the event stream, and the DID, if any, whose
-   per-DID `com.atproto.identity.updateHandle` limit (`lib.ratelimit`'s
+{- | What one request left behind: the successor `Hosting`, the reply, the
+   account the call was addressed to (`None` when it named none, and then the
+   `Hosting` is the one that was given), and the two obligations a handler can
+   put on the shell. The shell persists the addressed account's transition and
+   no other's, so the account named here is the one whose `Store` moved. -}
+public export data Handled a = Handled {
+  hosting : Hosting,
+  reply : a,
+  addressed : Option Account,
+  announce : Bool,
+  charge : Option String,
+}
+
+{- | `handle`, also answering which account the call was addressed to, whether
+   the handler asked for that account's identity to be announced on the event
+   stream, and the DID, if any, whose per-DID
+   `com.atproto.identity.updateHandle` limit (`lib.ratelimit`'s
    `stepHandleUpdate`) it asked the shell to charge.
 
    A handler asks by putting `announceIdentityHeader`, or the field
@@ -479,16 +523,29 @@ handle server context store request =
 export
 handleAnnouncing : Server e ->
   RequestContext ->
-  Store ->
+  Hosting ->
   Request ->
-  <e> (Store, Response, Bool, Option String)
-handleAnnouncing server context store request =
+  <e> Handled Response
+handleAnnouncing server context hosting request =
   if isPreflight request then
-    (store, preflightResponse request, False, None)
+    Handled {
+      hosting = hosting,
+      reply = preflightResponse request,
+      addressed = None,
+      announce = False,
+      charge = None,
+    }
   else
-    let (next, response) = handleRouted server context store request
+    let (next, response, addressed) =
+      handleRouted server context hosting request
     let (stripped, announce, charge) = takeInternalFields response
-    (next, withAllowOrigin stripped, announce, charge)
+    Handled {
+      hosting = next,
+      reply = withAllowOrigin stripped,
+      addressed = addressed,
+      announce = announce,
+      charge = charge,
+    }
 
 announceIdentityName : String
 announceIdentityName = "medaka-announce"
@@ -557,32 +614,77 @@ takeInternalFields response =
   else
     (response, False, None)
 
+-- What the credential admitted the request as, and which account it speaks
+-- for. A public route admits whatever its credential resolved to; a gated one
+-- admits only a credential it accepts.
+data Admission = Admitted AuthOutcome (Option String) | Refused Response
+
+admission : AuthPolicy -> Credential -> Admission
+admission PublicRoute resolved = Admitted (outcomeOf resolved) None
+admission _ (GoodCredential did fingerprint) =
+  Admitted (Authenticated did fingerprint) (Some did)
+admission AccessOrServiceRoute (ServiceCredential did) =
+  Admitted (ServiceAuthenticated did) (Some did)
+admission _ refused = Refused (refusalFor refused)
+
+-- A handler is told it has an authenticated caller only when that caller is
+-- the account it was handed: a credential for another account, presented on a
+-- public route that addresses this one, is no credential here.
+outcomeFor : Account -> AuthOutcome -> AuthOutcome
+outcomeFor account (Authenticated did fingerprint) =
+  if did == accountDid account then
+    Authenticated did fingerprint
+  else
+    Unauthenticated
+outcomeFor account (ServiceAuthenticated did) =
+  if did == accountDid account then
+    ServiceAuthenticated did
+  else
+    Unauthenticated
+outcomeFor _ Unauthenticated = Unauthenticated
+
+-- The request's `Host` when it carries exactly one, as text. Two are a
+-- request whose host is ambiguous, which names no host.
+hostHeader : Request -> Option String
+hostHeader request = match pickHeader "host" (requestHeaders request) 0 None
+  HeaderPicked value => B.decodeUtf8 value
+  _ => None
+
 handleRouted : Server e ->
   RequestContext ->
-  Store ->
+  Hosting ->
   Request ->
-  <e> (Store, Response)
-handleRouted (Server host account registry handler) context store request =
+  <e> (Hosting, Response, Option Account)
+handleRouted (Server host registry accountHandler serverHandler) context hosting request =
   match routeRequest registry request
-    RouteFailure failed => (store, xrpcFailureResponse failed)
-    RouteCall auth call =>
+    RouteFailure failed => (hosting, xrpcFailureResponse failed, None)
+    RouteCall auth addressing call =>
       let credential =
-        resolveCredential
-          host
-          account
-          auth
-          (callNsid call)
-          context
-          store
-          request
-      match (auth, credential)
-        (PublicRoute, resolved) =>
-          handler context (outcomeOf resolved) store call
-        (_, GoodCredential did fingerprint) =>
-          handler context (Authenticated did fingerprint) store call
-        (AccessOrServiceRoute, ServiceCredential did) =>
-          handler context (ServiceAuthenticated did) store call
-        (_, refused) => (store, refusalFor refused)
+        resolveCredential host auth (callNsid call) context hosting request
+      match admission auth credential
+        Refused response => (hosting, response, None)
+        Admitted outcome subject =>
+          let addressed =
+            address
+              addressing
+              subject
+              (hostHeader request)
+              (hostName host)
+              hosting
+              call
+          match addressed
+            Unaddressed response => (hosting, response, None)
+            ToServer => (hosting, serverHandler hosting call, None)
+            ToAccount account store =>
+              let (next, response) =
+                accountHandler
+                  context
+                  (outcomeFor account outcome)
+                  account
+                  (hostingServerSecret hosting)
+                  store
+                  call
+              (hostingWithStore account next hosting, response, Some account)
 
 -- The registry's spelling of the method a call was routed to, or `None` for
 -- the two route classes that have no NSID.
@@ -788,17 +890,17 @@ keyNotBase64Message =
 export
 classifyUpgrade : Server e ->
   RequestContext ->
-  Store ->
+  Hosting ->
   Request ->
   UpgradeDecision
-classifyUpgrade (Server host account registry _) context store request =
+classifyUpgrade (Server host registry _ _) context hosting request =
   if not (requestsUpgrade request) then
     NotAnUpgrade
   else match subscriptionRoute registry request
     None => NotAnUpgrade
     Some (nsid, params, auth) => match (
       auth,
-      resolveCredential host account auth (Some nsid) context store request,
+      resolveCredential host auth (Some nsid) context hosting request,
     )
       (PublicRoute, _) => admitHandshake request nsid params
       (_, GoodCredential _ _) => admitHandshake request nsid params
@@ -855,6 +957,7 @@ public export data ProxyDecision =
    that bounded it (`http`'s own body ceiling) is the only one it needs, since
    nothing on the way out re-buffers it. -}
 public export data ProxyAdmission = ProxyAdmission {
+  account : Account,
   nsid : String,
   verb : String,
   target : String,
@@ -925,6 +1028,7 @@ admitForward account context request nsid audience signedAudience =
       body = body,
       audience = audience,
       serviceAuth = serviceAuthFor account context nsid signedAudience,
+      account = account,
     }
 
 -- The audience half for a request that NAMED one: the header must name a DID,
@@ -974,23 +1078,19 @@ namedService raw = do
    no nsid-keyed lookup is involved: a forwardable method is by construction one
    this server's `Registry` does not hold, and there is exactly one account this
    server ever serves. -}
-proxyCredentialRefusal : PdsHost ->
-  Account ->
+proxyCaller : PdsHost ->
   RequestContext ->
-  Store ->
+  Hosting ->
   Request ->
-  Option Response
-proxyCredentialRefusal host account context store request =
-  match (resolveCredential
-    host
-    account
-    AuthenticatedRoute
-    None
-    context
-    store
-    request)
-    GoodCredential _ _ => None
-    refused => Some (refusalFor refused)
+  Result Response Account
+proxyCaller host context hosting request =
+  let credential =
+    resolveCredential host AuthenticatedRoute None context hosting request
+  match credential
+    GoodCredential did _ => match hostingByDid did hosting
+      Some (account, _) => Ok account
+      None => Err (refusalFor InvalidCredential)
+    refused => Err (refusalFor refused)
 
 {- | A forwardable method, and the audience the header named — or the
    configured default, for the `None` clause, where the client named none.
@@ -1008,25 +1108,24 @@ proxyCredentialRefusal host account context store request =
    does not exist. A call that NAMED an audience is a different question: it
    asked this server for something, and is owed an answer to what it asked. -}
 admitForwardable : PdsHost ->
-  Account ->
   RequestContext ->
   Option AppviewTable ->
-  Store ->
+  Hosting ->
   Request ->
   String ->
   Option Bytes ->
   ProxyDecision
-admitForwardable _ _ _ None _ _ _ None = NotProxied
-admitForwardable host account context (Some configured) store request nsid None =
-  match proxyCredentialRefusal host account context store request
-    Some response => ProxyRefused response
-    None =>
+admitForwardable _ _ None _ _ _ None = NotProxied
+admitForwardable host context (Some configured) hosting request nsid None =
+  match proxyCaller host context hosting request
+    Err response => ProxyRefused response
+    Ok account =>
       let fallback = appviewRouteDid (defaultAppviewRoute configured)
       admitForward account context request nsid fallback fallback
-admitForwardable host account context table store request nsid (Some raw) =
-  match proxyCredentialRefusal host account context store request
-    Some response => ProxyRefused response
-    None => admitProxyAudience account context table request nsid raw
+admitForwardable host context table hosting request nsid (Some raw) =
+  match proxyCaller host context hosting request
+    Err response => ProxyRefused response
+    Ok account => admitProxyAudience account context table request nsid raw
 
 {- | Whether this request is forwarded, refused, or none of this seam's
    business.
@@ -1057,10 +1156,10 @@ export
 classifyProxy : Server e ->
   RequestContext ->
   Option AppviewTable ->
-  Store ->
+  Hosting ->
   Request ->
   ProxyDecision
-classifyProxy (Server host account registry _) context policy store request =
+classifyProxy (Server host registry _ _) context policy hosting request =
   match proxyHeader (requestHeaders request)
     ProxyHeaderRepeated =>
       ProxyRefused (proxyRefusalResponse "atproto-proxy must not be repeated")
@@ -1074,23 +1173,14 @@ classifyProxy (Server host account registry _) context policy store request =
         (ProxyForwardable canonical, ProxyHeaderValue raw) =>
           admitForwardable
             host
-            account
             context
             policy
-            store
+            hosting
             request
             canonical
             (Some raw)
         (ProxyForwardable canonical, _) =>
-          admitForwardable
-            host
-            account
-            context
-            policy
-            store
-            request
-            canonical
-            None
+          admitForwardable host context policy hosting request canonical None
 
 -- ── the service-auth mint seam ──────────────────────────────────────────────
 
@@ -1120,7 +1210,7 @@ getServiceAuthNsid = "com.atproto.server.getServiceAuth"
 public export data ServiceAuthDecision =
   | NotServiceAuth
   | ServiceAuthRefused Response
-  | ServiceAuthMinted ServiceAuthRequest
+  | ServiceAuthMinted Account ServiceAuthRequest
 
 {- | The refusal a caller that asked for a credential this server will not mint
    is owed. 400 `InvalidRequest` is what the official implementation answers
@@ -1418,32 +1508,25 @@ export
 classifyServiceAuth : Server e ->
   RequestContext ->
   Option AppviewTable ->
-  Store ->
+  Hosting ->
   Request ->
   ServiceAuthDecision
-classifyServiceAuth (Server host account registry _) context table store request =
+classifyServiceAuth (Server host registry _ _) context table hosting request =
   match requestNsid request
     None => NotServiceAuth
     Some named =>
       if not (sameNsidIdentity named getServiceAuthNsid) then
         NotServiceAuth
       else match routeRequest registry request
-        RouteCall _ (QueryCall nsid params) =>
+        RouteCall _ _ (QueryCall nsid params) =>
           if nsid /= getServiceAuthNsid then
             NotServiceAuth
-          else match (resolveCredential
-            host
-            account
-            AuthenticatedRoute
-            None
-            context
-            store
-            request)
-            GoodCredential _ _ =>
+          else match proxyCaller host context hosting request
+            Err response => ServiceAuthRefused response
+            Ok account =>
               match serviceAuthClaims host account registry context table params
                 Err response => ServiceAuthRefused response
-                Ok claims => ServiceAuthMinted claims
-            refused => ServiceAuthRefused (refusalFor refused)
+                Ok claims => ServiceAuthMinted account claims
         _ => NotServiceAuth
 
 -- ── the login derivation seam ───────────────────────────────────────────────
@@ -1477,31 +1560,33 @@ createSessionNsid = "com.atproto.server.createSession"
    identifier that names nobody costs the same derivation a wrong password
    does, and a right password under it earns no second one. -}
 export
-classifyLogin : Server e -> Bytes -> Store -> Request -> Option LoginCheck
-classifyLogin (Server _ account registry _) salt store request = do
+classifyLogin : Server e -> Bytes -> Hosting -> Request -> Option LoginCheck
+classifyLogin (Server _ registry _ _) salt hosting request = do
   named <- requestNsid request
   if not (sameNsidIdentity named createSessionNsid) then
     None
   else match routeRequest registry request
-    RouteCall _ (ProcedureJsonCall nsid _ body) =>
+    RouteCall _ _ (ProcedureJsonCall nsid _ body) =>
       if nsid /= createSessionNsid then
         None
-      else match (
-        get "identifier" body,
-        get "password" body,
-        storeCredential store,
-      )
-        (Some (JString identifier), Some (JString presented), Some record) =>
-          let offered =
-            if identifiesAccount account identifier then salt else empty
-          Some
-            (loginCheckBegin
-              (passwordFromText presented)
-              offered
-              defaultIterations
-              record)
+      else match (get "identifier" body, get "password" body)
+        (Some (JString identifier), Some (JString presented)) =>
+          loginCheckFor hosting salt identifier (passwordFromText presented)
         _ => None
     _ => None
+
+-- The derivation a login owes: against the named account's record, offering
+-- the upgrade salt, or against the decoy record when the identifier names
+-- nobody, offering none. A named account with no credential owes none.
+loginCheckFor : Hosting -> Bytes -> String -> Password -> Option LoginCheck
+loginCheckFor hosting salt identifier presented =
+  match hostingByIdentifier identifier hosting
+    None =>
+      Some (loginCheckBegin presented empty defaultIterations decoyCredential)
+    Some (_, store) =>
+      map
+        (loginCheckBegin presented salt defaultIterations)
+        (storeCredential store)
 
 -- ── framing raw bytes into a request ────────────────────────────────────────
 
@@ -1518,36 +1603,48 @@ resourceExcessResponse =
     "HTTP request exceeds resource limits"
 
 -- | Handle one complete buffered request. Both HTTP failure classes preserve
--- the exact input Store; successful calls expose the handler's successor.
+-- the exact input `Hosting`; successful calls expose the handler's successor.
 export
-handleBytes : Server e -> RequestContext -> Store -> Bytes -> <e> (Store, Bytes)
-handleBytes server context store bytes =
-  let (next, response, _, _) = handleBytesAnnouncing server context store bytes
-  (next, response)
+handleBytes : Server e ->
+  RequestContext ->
+  Hosting ->
+  Bytes ->
+  <e> (Hosting, Bytes)
+handleBytes server context hosting bytes =
+  let handled = handleBytesAnnouncing server context hosting bytes
+  (handled.hosting, handled.reply)
 
--- | `handleBytes`, also answering `handleAnnouncing`'s two obligations. A
--- buffer that does not frame reaches no handler, so it owes neither.
+-- | `handleBytes`, also answering `handleAnnouncing`'s obligations. A buffer
+-- that does not frame reaches no handler, so it addresses no account and owes
+-- nothing.
 export
 handleBytesAnnouncing : Server e ->
   RequestContext ->
-  Store ->
+  Hosting ->
   Bytes ->
-  <e> (Store, Bytes, Bool, Option String)
-handleBytesAnnouncing server context store bytes =
+  <e> Handled Bytes
+handleBytesAnnouncing server context hosting bytes =
   match parseRequestClassified bytes
-    Err (HttpMalformed _) => (
-      store,
-      serializeResponse (withAllowOrigin malformedHttpResponse),
-      False,
-      None,
-    )
-    Err (HttpResourceExcess _) => (
-      store,
-      serializeResponse (withAllowOrigin resourceExcessResponse),
-      False,
-      None,
-    )
+    Err (HttpMalformed _) => Handled {
+      hosting = hosting,
+      reply = serializeResponse (withAllowOrigin malformedHttpResponse),
+      addressed = None,
+      announce = False,
+      charge = None,
+    }
+    Err (HttpResourceExcess _) => Handled {
+      hosting = hosting,
+      reply = serializeResponse (withAllowOrigin resourceExcessResponse),
+      addressed = None,
+      announce = False,
+      charge = None,
+    }
     Ok request =>
-      let (next, response, announce, charge) =
-        handleAnnouncing server context store request
-      (next, serializeResponse response, announce, charge)
+      let handled = handleAnnouncing server context hosting request
+      Handled {
+        hosting = handled.hosting,
+        reply = serializeResponse handled.reply,
+        addressed = handled.addressed,
+        announce = handled.announce,
+        charge = handled.charge,
+      }

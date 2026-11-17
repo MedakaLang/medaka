@@ -1,0 +1,588 @@
+{- | The addressing seam, graded with two accounts hosted.
+
+   Every `Addressing` class is called with an address that names an account
+   and with one that names nobody, and the registry's refusals of a gated
+   route that is not addressed by subject (and of a public one that is) are
+   pinned. -}
+
+import bytes.{decodeUtf8}
+import test.{expectAll, expectEach, expectEqual, expectErr, expectOk}
+import http.{QueryParam(..), Response, responseBody, responseStatus}
+import json.{Json(..), get, jObject, parse}
+import lib.addressing.{Addressed(..), address}
+import lib.handlers.{pdsRegistry}
+import lib.hosting.{
+  Account,
+  Hosting,
+  accountDid,
+  hostingAdmit,
+  hostingEmpty,
+  makeAccount,
+}
+import lib.store.{storeEmpty}
+import lib.xrpc.{
+  Addressing(..),
+  AuthPolicy(..),
+  InputPolicy(..),
+  WellKnown(..),
+  XrpcCall(..),
+  endpointAddressing,
+  endpointAuth,
+  endpointNsid,
+  procedureEndpoint,
+  queryEndpoint,
+  registryEndpoints,
+  subscriptionEndpoint,
+}
+
+mustAccount : String -> String -> Account
+mustAccount did handle = match makeAccount did handle
+  Ok account => account
+  Err message => panic "addressing_test: account setup failed: \{message}"
+
+alice : Account
+alice = mustAccount "did:web:alice.example" "alice.example"
+
+bob : Account
+bob = mustAccount "did:plc:bobaccount" "bob.example"
+
+-- Two accounts, neither with a repository. Which one a call is addressed to
+-- is the whole question, and the `Store` is only carried.
+both : Hosting
+both = match hostingAdmit alice storeEmpty hostingEmpty
+  Err message => panic "addressing_test: hosting setup failed: \{message}"
+  Ok one => match hostingAdmit bob storeEmpty one
+    Err message => panic "addressing_test: hosting setup failed: \{message}"
+    Ok two => two
+
+pdsHost : String
+pdsHost = "pds.example"
+
+-- What an `Addressed` is, as text a test can compare.
+describe : Addressed -> String
+describe (ToAccount account _) = "account \{accountDid account}"
+describe ToServer = "server"
+describe (Unaddressed response) = "refused \{refusalOf response}"
+
+refusalOf : Response -> String
+refusalOf response =
+  let text = optionOr "" (decodeUtf8 (responseBody response))
+  let code = match parse text
+    Ok json => match get "error" json
+      Some (JString name) => name
+      _ => "-"
+    Err _ => "-"
+  "\{responseStatus response} \{code}"
+
+queryOf : List QueryParam -> XrpcCall
+queryOf params = QueryCall "com.atproto.repo.getRecord" params
+
+jsonOf : List (String, Json) -> XrpcCall
+jsonOf members =
+  ProcedureJsonCall "com.atproto.repo.createRecord" [] (jObject members)
+
+at : Addressing -> Option String -> Option String -> XrpcCall -> String
+at addressing subject host call =
+  describe (address addressing subject host pdsHost both call)
+
+-- ── the registry ────────────────────────────────────────────────────────────
+
+policyName : AuthPolicy -> String
+policyName PublicRoute = "public"
+policyName AuthenticatedRoute = "authenticated"
+policyName RefreshRoute = "refresh"
+policyName AccessOrServiceRoute = "access-or-service"
+
+gatedPolicies : List AuthPolicy
+gatedPolicies = [AuthenticatedRoute, RefreshRoute, AccessOrServiceRoute]
+
+notBySubject : List Addressing
+notBySubject = [ByRepoParam, ByDidParam, ByLogin, ByHost, ServerWide]
+
+registered : Result String a -> Result String Unit
+registered result = map (_ => ()) result
+
+test "a gated route is registered only when addressed by subject" =
+  expectEach
+    (flatMap
+      (policy =>
+        map
+          (addressing => (
+            "\{policyName policy} \{debug addressing} refused",
+            expectErr
+              (registered
+                (queryEndpoint "com.example.gated.read" policy addressing)),
+          ))
+          notBySubject)
+      gatedPolicies)
+
+test "a gated route addressed by subject is registered, whatever its shape" =
+  expectEach
+    (map
+      (policy => (
+        "\{policyName policy} accepted",
+        expectAll [
+          expectOk
+            (registered
+              (queryEndpoint "com.example.gated.read" policy BySubject)),
+          expectOk
+            (registered
+              (procedureEndpoint
+                "com.example.gated.write"
+                JsonInput
+                policy
+                BySubject)),
+        ],
+      ))
+      gatedPolicies)
+
+test "a public route cannot be addressed by subject, and can be by anything else" =
+  expectEach
+    ([
+        (
+          "public by subject refused",
+          expectErr
+            (registered
+              (queryEndpoint "com.example.open.read" PublicRoute BySubject)),
+        ),
+        (
+          "public subscription by subject refused",
+          expectErr
+            (registered
+              (subscriptionEndpoint
+                "com.example.open.stream"
+                PublicRoute
+                BySubject)),
+        ),
+      ]
+      ++ map
+        (addressing => (
+          "public \{debug addressing} accepted",
+          expectOk
+            (registered
+              (queryEndpoint "com.example.open.read" PublicRoute addressing)),
+        ))
+        notBySubject)
+
+-- Every route this PDS serves, with the class it was registered under.
+routeClasses : List (String, Addressing, AuthPolicy)
+routeClasses = match pdsRegistry
+  Err message => panic "addressing_test: registry setup failed: \{message}"
+  Ok registry =>
+    map
+      (endpoint => (
+        endpointNsid endpoint,
+        endpointAddressing endpoint,
+        endpointAuth endpoint,
+      ))
+      (registryEndpoints registry)
+
+isGated : AuthPolicy -> Bool
+isGated PublicRoute = False
+isGated _ = True
+
+test "every gated route this PDS serves is addressed by subject, and no public one is" =
+  expectEach
+    (map
+      ((nsid, addressing, policy) => (
+        nsid,
+        expectEqual (isGated policy) (addressing == BySubject),
+      ))
+      routeClasses)
+
+test "the read and login routes are addressed as the design says" =
+  expectEach
+    (map
+      ((nsid, expected) => (
+        nsid,
+        expectEqual
+          (Some expected)
+          (map
+            ((_, addressing, _) => addressing)
+            (find ((found, _, _) => found == nsid) routeClasses)),
+      ))
+      [
+        ("com.atproto.repo.getRecord", ByRepoParam),
+        ("com.atproto.repo.listRecords", ByRepoParam),
+        ("com.atproto.repo.describeRepo", ByRepoParam),
+        ("com.atproto.sync.getRepo", ByDidParam),
+        ("com.atproto.sync.getLatestCommit", ByDidParam),
+        ("com.atproto.sync.getBlob", ByDidParam),
+        ("com.atproto.sync.listBlobs", ByDidParam),
+        ("com.atproto.sync.getRepoStatus", ByDidParam),
+        ("com.atproto.sync.getRecord", ByDidParam),
+        ("com.atproto.sync.getBlocks", ByDidParam),
+        ("com.atproto.server.createSession", ByLogin),
+        ("com.atproto.server.describeServer", ServerWide),
+        ("com.atproto.sync.listRepos", ServerWide),
+        ("com.atproto.identity.resolveHandle", ServerWide),
+        ("com.atproto.sync.subscribeRepos", ServerWide),
+      ])
+
+-- ── by subject ──────────────────────────────────────────────────────────────
+
+test "BySubject: the verified subject names the account, and nothing else does" = expectEach
+  [
+    (
+      "alice's subject",
+      expectEqual
+        "account did:web:alice.example"
+        (at BySubject (Some "did:web:alice.example") None (jsonOf [])),
+    ),
+    (
+      "bob's subject",
+      expectEqual
+        "account did:plc:bobaccount"
+        (at BySubject (Some "did:plc:bobaccount") None (jsonOf [])),
+    ),
+  ]
+
+test "BySubject names nobody for a subject no account holds, or none" = expectEach
+  [
+    (
+      "a subject no account holds",
+      expectEqual
+        "refused 401 AuthenticationRequired"
+        (at BySubject (Some "did:plc:nobody") None (jsonOf [])),
+    ),
+    (
+      "no subject",
+      expectEqual
+        "refused 401 AuthenticationRequired"
+        (at BySubject None None (jsonOf [])),
+    ),
+  ]
+
+test "BySubject: a body repo naming another hosted account is refused, never followed" = expectEach
+  [
+    (
+      "by DID",
+      expectEqual
+        "refused 401 AuthenticationRequired"
+        (at
+          BySubject
+          (Some "did:web:alice.example")
+          None
+          (jsonOf [("repo", JString "did:plc:bobaccount")])),
+    ),
+    (
+      "by handle",
+      expectEqual
+        "refused 401 AuthenticationRequired"
+        (at
+          BySubject
+          (Some "did:web:alice.example")
+          None
+          (jsonOf [("repo", JString "BOB.example")])),
+    ),
+    (
+      "the caller's own repo, by handle in mixed case",
+      expectEqual
+        "account did:web:alice.example"
+        (at
+          BySubject
+          (Some "did:web:alice.example")
+          None
+          (jsonOf [("repo", JString "Alice.Example")])),
+    ),
+    (
+      "a repo nobody hosts is the handler's to refuse",
+      expectEqual
+        "account did:web:alice.example"
+        (at
+          BySubject
+          (Some "did:web:alice.example")
+          None
+          (jsonOf [("repo", JString "did:plc:nobody")])),
+    ),
+  ]
+
+-- ── by query parameter ──────────────────────────────────────────────────────
+
+test "ByRepoParam: a handle or a DID names the account" = expectEach [
+  (
+    "DID",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at
+        ByRepoParam
+        None
+        None
+        (queryOf [QueryParam "repo" "did:plc:bobaccount"])),
+  ),
+  (
+    "handle",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at ByRepoParam None None (queryOf [QueryParam "repo" "bob.example"])),
+  ),
+  (
+    "handle in mixed case",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at ByRepoParam None None (queryOf [QueryParam "repo" "BoB.Example"])),
+  ),
+]
+
+test "ByRepoParam names nobody when the parameter is absent, repeated, malformed or unhosted" = expectEach
+  [
+    (
+      "absent",
+      expectEqual
+        "refused 400 InvalidRequest"
+        (at ByRepoParam None None (queryOf [])),
+    ),
+    (
+      "repeated",
+      expectEqual
+        "refused 400 InvalidRequest"
+        (at
+          ByRepoParam
+          None
+          None
+          (queryOf [
+            QueryParam "repo" "bob.example",
+            QueryParam "repo" "alice.example",
+          ])),
+    ),
+    (
+      "not an at-identifier",
+      expectEqual
+        "refused 400 InvalidRequest"
+        (at ByRepoParam None None (queryOf [QueryParam "repo" "not valid"])),
+    ),
+    (
+      "a valid identifier nobody hosts",
+      expectEqual
+        "refused 400 RepoNotFound"
+        (at ByRepoParam None None (queryOf [QueryParam "repo" "carol.example"])),
+    ),
+  ]
+
+test "ByDidParam: only a DID names the account" = expectEach [
+  (
+    "DID",
+    expectEqual
+      "account did:web:alice.example"
+      (at
+        ByDidParam
+        None
+        None
+        (QueryCall "com.atproto.sync.getRepo" [
+          QueryParam "did" "did:web:alice.example",
+        ])),
+  ),
+  (
+    "a handle is not a DID",
+    expectEqual
+      "refused 400 InvalidRequest"
+      (at
+        ByDidParam
+        None
+        None
+        (QueryCall "com.atproto.sync.getRepo" [
+          QueryParam "did" "alice.example",
+        ])),
+  ),
+  (
+    "a DID nobody hosts",
+    expectEqual
+      "refused 400 RepoNotFound"
+      (at
+        ByDidParam
+        None
+        None
+        (QueryCall "com.atproto.sync.getRepo" [
+          QueryParam "did" "did:plc:carol",
+        ])),
+  ),
+  (
+    "absent",
+    expectEqual
+      "refused 400 InvalidRequest"
+      (at ByDidParam None None (QueryCall "com.atproto.sync.getRepo" [])),
+  ),
+]
+
+-- ── by login ────────────────────────────────────────────────────────────────
+
+loginOf : String -> XrpcCall
+loginOf identifier = jsonOf [
+  ("identifier", JString identifier),
+  ("password", JString "irrelevant"),
+]
+
+test "ByLogin: a handle, in any case, or a DID names the account" = expectEach [
+  (
+    "handle",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at ByLogin None None (loginOf "bob.example")),
+  ),
+  (
+    "mixed case",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at ByLogin None None (loginOf "BOB.Example")),
+  ),
+  (
+    "DID",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at ByLogin None None (loginOf "did:plc:bobaccount")),
+  ),
+]
+
+test "ByLogin names nobody for an unknown identifier, and refuses a malformed body as it always did" = expectEach
+  [
+    (
+      "unknown identifier",
+      expectEqual
+        "refused 401 AuthenticationRequired"
+        (at ByLogin None None (loginOf "carol.example")),
+    ),
+    (
+      "a DID in the wrong case is not that DID",
+      expectEqual
+        "refused 401 AuthenticationRequired"
+        (at ByLogin None None (loginOf "DID:PLC:BOBACCOUNT")),
+    ),
+    (
+      "no password",
+      expectEqual
+        "refused 400 InvalidRequest"
+        (at ByLogin None None (jsonOf [("identifier", JString "bob.example")])),
+    ),
+    (
+      "no identifier",
+      expectEqual
+        "refused 400 InvalidRequest"
+        (at ByLogin None None (jsonOf [("password", JString "x")])),
+    ),
+    (
+      "an identifier that is not a string",
+      expectEqual
+        "refused 400 InvalidRequest"
+        (at
+          ByLogin
+          None
+          None
+          (jsonOf [("identifier", JInt 3), ("password", JString "x")])),
+    ),
+  ]
+
+-- ── by host ─────────────────────────────────────────────────────────────────
+
+didJson : XrpcCall
+didJson = WellKnownCall WellKnownDidDocument
+
+atprotoDid : XrpcCall
+atprotoDid = WellKnownCall WellKnownAtprotoDid
+
+test "ByHost did.json: the account whose DID is did:web:<host>, else the server at its own host" = expectEach
+  [
+    (
+      "the account's own host",
+      expectEqual
+        "account did:web:alice.example"
+        (at ByHost None (Some "alice.example") didJson),
+    ),
+    (
+      "the PDS hostname, no account holds it",
+      expectEqual "server" (at ByHost None (Some "pds.example") didJson),
+    ),
+    (
+      "a host nobody answers to",
+      expectEqual
+        "refused 404 NotFound"
+        (at ByHost None (Some "elsewhere.example") didJson),
+    ),
+    (
+      "no Host header",
+      expectEqual "refused 404 NotFound" (at ByHost None None didJson),
+    ),
+  ]
+
+test "ByHost reads the host without its port, trailing dot or case" = expectEach
+  [
+    (
+      "port",
+      expectEqual
+        "account did:web:alice.example"
+        (at ByHost None (Some "alice.example:8443") didJson),
+    ),
+    (
+      "trailing dot",
+      expectEqual
+        "account did:web:alice.example"
+        (at ByHost None (Some "alice.example.") didJson),
+    ),
+    (
+      "mixed case",
+      expectEqual
+        "account did:web:alice.example"
+        (at ByHost None (Some "ALICE.Example") didJson),
+    ),
+    (
+      "the PDS hostname with a port",
+      expectEqual "server" (at ByHost None (Some "PDS.example:443") didJson),
+    ),
+    (
+      "an IPv6 literal names no host",
+      expectEqual
+        "refused 404 NotFound"
+        (at ByHost None (Some "[::1]:8443") didJson),
+    ),
+    (
+      "a port that is not a number",
+      expectEqual
+        "refused 404 NotFound"
+        (at ByHost None (Some "alice.example:abc") didJson),
+    ),
+    (
+      "an empty host",
+      expectEqual "refused 404 NotFound" (at ByHost None (Some "") didJson),
+    ),
+  ]
+
+test "ByHost atproto-did: the account whose handle is the host" = expectEach [
+  (
+    "alice's handle",
+    expectEqual
+      "account did:web:alice.example"
+      (at ByHost None (Some "alice.example") atprotoDid),
+  ),
+  (
+    "bob's handle",
+    expectEqual
+      "account did:plc:bobaccount"
+      (at ByHost None (Some "Bob.Example:8080") atprotoDid),
+  ),
+  (
+    "the PDS hostname is not a handle here",
+    expectEqual
+      "refused 404 NotFound"
+      (at ByHost None (Some "pds.example") atprotoDid),
+  ),
+  (
+    "no Host header",
+    expectEqual "refused 404 NotFound" (at ByHost None None atprotoDid),
+  ),
+]
+
+-- ── server-wide ─────────────────────────────────────────────────────────────
+
+test "ServerWide names no account, whatever else the request carries" = expectEach
+  [
+    ("bare", expectEqual "server" (at ServerWide None None (queryOf []))),
+    (
+      "with a subject, a host and a repo parameter",
+      expectEqual
+        "server"
+        (at
+          ServerWide
+          (Some "did:plc:bobaccount")
+          (Some "alice.example")
+          (queryOf [QueryParam "repo" "bob.example"])),
+    ),
+  ]

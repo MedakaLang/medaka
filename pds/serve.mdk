@@ -126,7 +126,14 @@ import lib.repo.{
   repoInit,
   repoLatestCommit,
 }
-import lib.hosting.{accountDid, makeAccount}
+import lib.hosting.{
+  Hosting,
+  accountDid,
+  hostingAdmit,
+  hostingEmpty,
+  hostingWithServerSecret,
+  makeAccount,
+}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.cid.{Cid, cidToString}
@@ -138,7 +145,6 @@ import lib.store.{
   storeWithCredential,
   storeSessionsPrune,
   storeWithPreferences,
-  storeWithServerSecret,
   storeWithSessionRows,
 }
 import lib.tid.{Tid, tidEncode}
@@ -846,7 +852,7 @@ openRepo True (dir@(DataDir root)) did secret =
    after the banner, so that a log still begins by saying which build produced
    everything under it. -}
 configure : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
+  <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
 configure parsed = do
   did <- required "--did" parsed
   handle <- required "--handle" parsed
@@ -866,7 +872,7 @@ configure parsed = do
   -- Read once at startup, not per request: `_health`'s body is this build's
   -- own provenance, which cannot change while the process is running.
   let version = versionString ()
-  server <- pdsServer host account links version
+  server <- pdsServer host links version
   secret <- readSigningKey ()
   -- Admitted here, beside the other supplied configuration and ahead of
   -- every generated secret: a run refused for a malformed appview DID must
@@ -939,8 +945,7 @@ configure parsed = do
   (secretSource, sessionSecret) <- establishSessionSecret dir suppliedSecret
   credential <- establishCredential dir credentialSource
   withBlobs <- loadBlobs (storeFromRepo repo) dir
-  let withSecret = storeWithServerSecret sessionSecret withBlobs
-  let withCredential = storeWithCredential credential withSecret
+  let withCredential = storeWithCredential credential withBlobs
   prefs <- persistLoadPreferences dir
   -- Last, after the final step that can still refuse: the log is now
   -- consistent with the head, and only a run that goes on to serve has
@@ -972,13 +977,19 @@ configure parsed = do
   -- One more before the scheduler starts, so that the gap `start`'s beat loop
   -- inherits is the loop's own interval rather than everything above it.
   () <- requireDataLock lock
-  Ok (
-    server,
+  let accountStore =
     storeSessionsPrune
       nowSeconds
       (storeWithSessionRows
         sessionRows
-        (storeWithPreferences prefs withCredential)),
+        (storeWithPreferences prefs withCredential))
+  hosting <- hostingAdmit
+    account
+    accountStore
+    (hostingWithServerSecret sessionSecret hostingEmpty)
+  Ok (
+    server,
+    hosting,
     dir,
     port,
     serving,
@@ -1089,7 +1100,7 @@ announceToRelay target hostname = defer
 
 announce : Int ->
   Listener h ->
-  Store ->
+  Hosting ->
   DataDir d ->
   Server e ->
   Serving ->
@@ -1097,17 +1108,26 @@ announce : Int ->
   Duration ->
   Int ->
   Serve h d e Unit
-announce port lis store dir server serving relay statsInterval signalFd = defer
-  _ <- liftIO (u => ready port)
-  _ <- match relay
-    None => deferPure ()
-    Some target => spawn (announceToRelay target (hostName (serverHost server)))
-  storeRef <- liftIO (u => Ref store)
-  outcome <- runServer server dir storeRef lis serving statsInterval signalFd
-  liftIO (u => reportOutcome outcome)
+announce port lis hosting dir server serving relay statsInterval signalFd =
+  defer
+    _ <- liftIO (u => ready port)
+    _ <- match relay
+      None => deferPure ()
+      Some target =>
+        spawn (announceToRelay target (hostName (serverHost server)))
+    hostingRef <- liftIO (u => Ref hosting)
+    outcome <- runServer
+      server
+      dir
+      hostingRef
+      lis
+      serving
+      statsInterval
+      signalFd
+    liftIO (u => reportOutcome outcome)
 
 bound : Server e ->
-  Store ->
+  Hosting ->
   DataDir d ->
   Serving ->
   Option RelayTarget ->
@@ -1181,7 +1201,7 @@ reportBeat (LockBeatFailed message) =
 reportBeat (LockLost message) =
   ePutStrLn "serve: data directory lock lost: \{message}"
 
-start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
+start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
   Serve "127.0.0.1" "data/*" <Mint {"access", "refresh"}, Sign "commit"> Unit
 start (Err message) = liftIO (u => abort "serve: \{message}")
 start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)) =

@@ -27,7 +27,7 @@ import lib.credential.{
   passwordFromText,
 }
 import lib.repo.{repoInitFromKeyBytes}
-import lib.server_core.{RequestContext(..), Server, classifyLogin}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   storeEmpty,
@@ -35,12 +35,14 @@ import lib.store.{
 }
 import lib.tid.{tidParse}
 import test.fixture_support.{
+  fixtureClassifyLogin,
+  FixtureServer,
+  fixtureKeyedWith,
   altTestKey,
   contextAt,
   fixtureHandleBytes,
   fixtureServer,
   fixtureStore,
-  fixtureStoreWithSecret,
   storeFingerprint,
 }
 import test.request_support.{authOf, loginJson, postJson}
@@ -70,8 +72,11 @@ accountHostText = "pds.test"
 password : String
 password = "s-blob-routes-test-password"
 
-server : Server <Mint {"access", "refresh"}, Sign "commit">
-server = fixtureServer accountDidText accountHandleText accountHostText
+server : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+server =
+  fixtureKeyedWith
+    altTestKey
+    (fixtureServer accountDidText accountHandleText accountHostText)
 
 -- | The account credential, derived at a small fixed count rather than
 -- `defaultIterations`, so this file's cost does not grow when the shipped
@@ -91,7 +96,7 @@ credential () =
 -- repository. No blob route touches the repository.
 configuredStore : Unit -> <Kdf> Store
 configuredStore () =
-  let withSecret = fixtureStoreWithSecret altTestKey storeEmpty
+  let withSecret = storeEmpty
   storeWithCredential (credential ()) withSecret
 
 testInstant : Int
@@ -160,7 +165,7 @@ send context store bytes =
 verdictAgainst : Store -> Bytes -> <Kdf> Option LoginVerdict
 verdictAgainst store packed = match parseRequestClassified packed
   Err _ => None
-  Ok request => map settled (classifyLogin server empty store request)
+  Ok request => map settled (fixtureClassifyLogin server empty store request)
 
 createSessionNsid : String
 createSessionNsid = "com.atproto.server.createSession"
@@ -451,7 +456,7 @@ repoStore () =
     resultOrPanic
       "blob_routes_test: repository"
       (repoInitFromKeyBytes accountDidText secret rev)
-  let withSecret = fixtureStoreWithSecret altTestKey (fixtureStore repo)
+  let withSecret = fixtureStore repo
   storeWithCredential (credential ()) withSecret
 
 repoLoggedIn : Unit ->

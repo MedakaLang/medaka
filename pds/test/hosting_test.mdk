@@ -24,8 +24,9 @@ import lib.hosting.{
   hostingWithStore,
   makeAccount,
 }
-import lib.store.{Store, storeEmpty, storeServerSecret}
-import test.fixture_support.{fixtureStoreWithSecret, testKey}
+import json.{Json(..), jObject}
+import lib.store.{Store, storeEmpty, storePreferences, storeWithPreferences}
+import test.fixture_support.{testKey}
 
 mustAccount : String -> String -> Account
 mustAccount did handle = match makeAccount did handle
@@ -38,16 +39,18 @@ alice = mustAccount "did:plc:aliceaccount" "alice.example"
 bob : Account
 bob = mustAccount "did:plc:bobaccount" "bob.example"
 
--- | A store with no session secret.
+-- | A store with no preferences.
 plainStore : Store
 plainStore = storeEmpty
 
--- | A store carrying a session secret, so it is told apart from `plainStore`.
+-- | A store carrying one preference item, so it is told apart from
+-- `plainStore`.
 markedStore : Store
-markedStore = fixtureStoreWithSecret testKey storeEmpty
+markedStore =
+  storeWithPreferences [jObject [("$type", JString "app.bsky.test")]] storeEmpty
 
-hasSecret : Store -> Bool
-hasSecret store = isSome (storeServerSecret store)
+hasMark : Store -> Bool
+hasMark store = not (isEmpty (storePreferences store))
 
 admitted : Result String Hosting -> Hosting
 admitted (Ok hosting) = hosting
@@ -68,7 +71,7 @@ didOf (Some (account, _)) = accountDid account
 didOf None = "none"
 
 markedOf : Option (Account, Store) -> String
-markedOf (Some (_, store)) = if hasSecret store then "marked" else "plain"
+markedOf (Some (_, store)) = if hasMark store then "marked" else "plain"
 markedOf None = "none"
 
 test "nobody is hosted to begin with" = expectAll [

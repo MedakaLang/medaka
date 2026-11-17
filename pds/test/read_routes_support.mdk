@@ -7,6 +7,10 @@
 
 -- # The transcript
 
+-- | This server's own DID: the `did` the server description answers with.
+serverDid : String
+serverDid = "did:web:pds.example"
+
 export
 did : String
 did = "did:key:zQ3shVc2UkAfJCdc1TR8E66J85h48P43r93q8jGPkPpjF9Ef9"
@@ -57,7 +61,7 @@ transcript = [
   "CELL resolve-handle-unknown PASS status=400 error=HandleNotFound state=unchanged",
   "CELL resolve-handle-repeated-param PASS status=400 error=InvalidRequest state=unchanged",
   "CELL resolve-handle-missing-param PASS status=400 error=InvalidRequest state=unchanged",
-  "CELL describe-server PASS status=200 media=application/json body={\"did\":\"\{did}\",\"availableUserDomains\":[],\"inviteCodeRequired\":false,\"blobUploadLimit\":5242880} state=unchanged",
+  "CELL describe-server PASS status=200 media=application/json body={\"did\":\"\{serverDid}\",\"availableUserDomains\":[],\"inviteCodeRequired\":false,\"blobUploadLimit\":5242880} state=unchanged",
   "CELL get-record-unconfigured PASS status=400 error=RepoNotFound state=unchanged",
   "CELL list-records-unconfigured PASS status=400 error=RepoNotFound state=unchanged",
   "CELL describe-repo-unconfigured PASS status=400 error=RepoNotFound state=unchanged",

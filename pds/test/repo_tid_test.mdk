@@ -251,9 +251,10 @@ writeAt : Int -> String -> Json -> Store -> <Sign "commit"> Store
 writeAt seconds nsid body store =
   let (next, _) =
     recordHandler
-      revisionAccount
       (contextAt seconds 1)
       Unauthenticated
+      revisionAccount
+      None
       store
       (ProcedureJsonCall nsid [] body)
   next

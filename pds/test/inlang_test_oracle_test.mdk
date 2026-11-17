@@ -119,6 +119,7 @@ suites =
       ("authority_pins_test", (14, NativeCapability)),
       ("sandbox_agreement_test", (7, NativeCapability)),
       ("hosting_test", (13, Eval)),
+      ("addressing_test", (17, Eval)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
 
@@ -308,6 +309,7 @@ libExempt = [
   ("did_key", "0 assertions"),
   ("event_log_record", "0 assertions"),
   ("hmac_sha256", "0 assertions"),
+  ("addressing", "0 assertions"),
   ("hosting", "0 assertions"),
   ("jwt", "0 assertions"),
   ("lexicon", "0 assertions"),
@@ -591,6 +593,9 @@ test "pds/test/repo_tid_test.mdk executed >= 15 assertions" =
 
 test "pds/test/hosting_test.mdk executed >= 13 assertions" =
   floorExpectation "hosting_test"
+
+test "pds/test/addressing_test.mdk executed >= 17 assertions" =
+  floorExpectation "addressing_test"
 
 test "pds/test/field_test.mdk executed >= 30 assertions" =
   floorExpectation "field_test"

@@ -21,7 +21,7 @@ import test.{expectEach, expectEqual, expectTrue}
 import lib.handlers.{serverLinksEmpty}
 import lib.jwt.{Mint, mintAccessToken}
 import lib.repo.{repoInitFromKeyBytes}
-import lib.server_core.{RequestContext(..), Server}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   sessionFingerprint,
@@ -29,13 +29,13 @@ import lib.store.{
 }
 import lib.tid.{tidParse}
 import test.fixture_support.{
+  FixtureServer,
   fieldText,
   fixtureHandleAnnouncing,
   fixtureHandleBytes,
   fixtureRecordServer,
   fixtureServerWith,
   fixtureStore,
-  fixtureStoreWithSecret,
   storeFingerprint,
   testKey,
   testNonce,
@@ -62,7 +62,7 @@ testContext : RequestContext
 testContext =
   RequestContext { nowSeconds = testInstant, nonce = testNonce, login = None }
 
-server : Server <Sign "commit">
+server : FixtureServer <Sign "commit">
 server = fixtureRecordServer accountDidText "medaka.example" hostText
 
 token : Unit -> <Mint "access"> String
@@ -86,7 +86,7 @@ initialStore () =
     resultOrPanic
       "lexicon_write_test: repository init failed"
       (repoInitFromKeyBytes accountDidText secret rev)
-  let store = fixtureStoreWithSecret testKey (fixtureStore repo)
+  let store = fixtureStore repo
   storeSessionOpen
     (sessionFingerprint (token ()))
     (sessionFingerprint "lexicon_write_test: no refresh token")
@@ -694,7 +694,7 @@ test "a __proto__ key in the request body outside the record is refused under va
 currentHandle : String
 currentHandle = "medaka.dev"
 
-fullServer : Server <Mint {"access", "refresh"}, Sign "commit">
+fullServer : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
 fullServer =
   fixtureServerWith
     serverLinksEmpty

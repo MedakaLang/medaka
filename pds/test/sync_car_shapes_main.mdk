@@ -71,9 +71,11 @@ import lib.repo.{
   repoLatestCommit,
   repoMutationState,
 }
-import lib.server_core.{RequestContext(..), Server}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{Store}
-import test.fixture_support.{fixtureHandleBytes, fixtureServer, fixtureStore}
+import test.fixture_support.{
+  FixtureServer, fixtureHandleBytes, fixtureServer, fixtureStore
+}
 import lib.tid.{Tid, tidClockId, tidEncode, tidMicros, tidParse}
 import test.request_support.{queryRequest}
 import test.response_support.{bodyText, headText, rawBodyOf}
@@ -228,7 +230,7 @@ responseStatus bytes = match split " " (headText bytes)
 
 -- | One route call against the fixture store. No route here can transition
 -- it, so the successor store is discarded rather than threaded.
-call : Server e -> Store -> String -> <e> Bytes
+call : FixtureServer e -> Store -> String -> <e> Bytes
 call server store target =
   let (_, bytes) =
     fixtureHandleBytes
@@ -272,7 +274,7 @@ emittedRootCount bytes =
 
 -- | Every probe in `recordProbeTags`, all of them graded even after one fails,
 -- so one divergence does not hide the rest.
-gradeRecordProbes : Server e ->
+gradeRecordProbes : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -293,7 +295,7 @@ gradeRecordProbes server store did rows tags0 = go tags0
    beside it but not claimed here, because whether each holds depends on where
    the key sits in the tree — `pds/test/repo_vectors_test.mdk` asserts the ones that
    actually hold, per probe. -}
-gradeRecordShape : Server e ->
+gradeRecordShape : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -367,7 +369,7 @@ blocksTarget did cids =
 
 {- | The present block set: exactly the CIDs the corpus names, requested in
    the corpus's own order, answered in a CAR that names no root. -}
-gradeBlocksPresent : Server e ->
+gradeBlocksPresent : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->
@@ -394,7 +396,7 @@ gradeBlocksPresent server store did rows =
    the pinned message naming every missing CID. A partial CAR would be the
    silent wrong answer here, so the body is graded as text rather than
    searched for a substring. -}
-gradeBlocksMissing : Server e ->
+gradeBlocksMissing : FixtureServer e ->
   Store ->
   String ->
   List (String, String) ->

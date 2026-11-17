@@ -40,7 +40,7 @@ import lib.repo.{
   repoInitFromKeyBytes,
   repoLatestCommit,
 }
-import lib.server_core.{RequestContext(..), Server}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   sessionFingerprint,
@@ -50,13 +50,13 @@ import lib.store.{
 import lib.tid.{Tid, tidParse, tidToString}
 import test.response_support.{bodyText}
 import test.fixture_support.{
+  FixtureServer,
   commitField,
   field,
   fieldText,
   fixtureHandleBytes,
   fixtureRecordServer,
   fixtureStore,
-  fixtureStoreWithSecret,
   lastHex,
   meaningful,
   storeFingerprint,
@@ -134,7 +134,7 @@ testToken did =
 
 authorizedStore : String -> Store -> <Mint "access"> Store
 authorizedStore did store =
-  let next = fixtureStoreWithSecret testKey store
+  let next = store
   storeSessionOpen
     (sessionFingerprint (testToken did))
     (sessionFingerprint "batch_handlers: no refresh token in this fixture")
@@ -271,7 +271,7 @@ check label ok detail =
 rejectCell : String ->
   String ->
   String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   String ->
   <IO, Mint "access" | e> Int
@@ -390,7 +390,7 @@ runBatch lines =
     exit 1
 
 emptyBatchCell : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   String ->
   <IO, Mint "access" | e> Int
@@ -444,7 +444,7 @@ createRecordBody did record =
    already consumed -- refused as a duplicate create, and refused on every
    retry until the clock passes it. The commit revision has to clear them. -}
 autoRkeyCell : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   Json ->
   <IO, Mint "access" | e> Int
@@ -479,7 +479,7 @@ autoRkeyCell did server store record =
    is unchanged, no commit is signed, and the response carries the CURRENT
    commit. -}
 absentDeleteCell : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   String ->
   <IO, Mint "access" | e> Int

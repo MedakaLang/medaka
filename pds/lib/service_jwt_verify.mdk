@@ -263,3 +263,25 @@ carriesMethodClaim token = match compactSegments token
       None => False
     _ => False
   None => False
+
+{- | The `iss` a service token CLAIMS, read without verifying anything.
+
+   A verifier of an asymmetric token has to read its issuer before it can
+   verify, because the issuer selects the key. This is that read and nothing
+   more: the value is attacker-controlled until `verifyServiceJwt` has checked
+   the signature under the key it selected, and a caller may use it only to
+   choose which key to check against.
+
+   > unverifiedIssuer "e30.eyJpc3MiOiJkaWQ6cGxjOngifQ.c2ln"
+   Some "did:plc:x"
+   > unverifiedIssuer "e30.e30.c2ln"
+   None -}
+export
+unverifiedIssuer : String -> Option String
+unverifiedIssuer token = do
+  (_, claimsSeg, _) <- compactSegments token
+  match decodeSegmentJson claimsSeg
+    Ok (JObject members) => match lastMember "iss" members
+      Some (JString issuer) => Some issuer
+      _ => None
+    _ => None

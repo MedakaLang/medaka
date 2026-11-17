@@ -60,15 +60,12 @@ import lib.repo.{repoInitFromKeyBytes}
 import lib.hosting.{Account}
 import lib.server_core.{
   AuthOutcome(..),
-  Handler,
+  AccountHandler,
   PdsHost,
   ProxyDecision(..),
   RequestContext(..),
-  Server,
   ServiceAuthDecision(..),
   accessAudience,
-  classifyProxy,
-  classifyServiceAuth,
   makeServer,
   refreshAudience,
   serverDid,
@@ -82,6 +79,7 @@ import lib.store.{
 }
 import lib.tid.{tidParse}
 import lib.xrpc.{
+  Addressing(..),
   AuthPolicy(..),
   Endpoint,
   InputPolicy(..),
@@ -97,11 +95,16 @@ import lib.xrpc.{
   serviceAuthRouteNsids,
 }
 import test.fixture_support.{
+  FixtureServer,
+  fixtureKeyedWith,
+  fixtureKeyless,
+  fixtureWrap,
+  fixtureClassifyProxy,
+  fixtureClassifyServiceAuth,
   fixtureAccount,
   fixtureHost,
   fixtureHandleBytes,
   fixtureServer,
-  fixtureStoreWithSecret,
 }
 import test.response_support.{bodyText}
 import lib.sign.{SecretKey, Sign, secretKeyFromBytes}
@@ -168,9 +171,10 @@ mustEndpoint (Err message) =
 
 syntheticRegistry : Registry
 syntheticRegistry = match makeRegistry [
-  mustEndpoint (procedureEndpoint gatedNsid JsonInput AuthenticatedRoute),
-  mustEndpoint (queryEndpoint openNsid PublicRoute),
-  mustEndpoint (procedureEndpoint refreshNsid NoInput RefreshRoute),
+  mustEndpoint
+    (procedureEndpoint gatedNsid JsonInput AuthenticatedRoute BySubject),
+  mustEndpoint (queryEndpoint openNsid PublicRoute ByRepoParam),
+  mustEndpoint (procedureEndpoint refreshNsid NoInput RefreshRoute BySubject),
 ]
   Ok registry => registry
   Err message => panic "auth_seam_test: registry setup failed: \{message}"
@@ -191,14 +195,21 @@ textHeader =
    with a good token is distinguishable from one reached with none. Reaching
    this handler at all on the gated route is itself the assertion that the
    credential was accepted. -}
-syntheticHandler : Handler <>
-syntheticHandler _ Unauthenticated store _ = (store, mustResponse "anonymous")
-syntheticHandler _ (Authenticated did _) store _ = (store, mustResponse did)
-syntheticHandler _ (ServiceAuthenticated did) store _ =
+syntheticHandler : AccountHandler <>
+syntheticHandler _ Unauthenticated _ _ store _ =
+  (store, mustResponse "anonymous")
+syntheticHandler _ (Authenticated did _) _ _ store _ = (store, mustResponse did)
+syntheticHandler _ (ServiceAuthenticated did) _ _ store _ =
   (store, mustResponse "service \{did}")
 
-syntheticServer : Server <>
-syntheticServer = makeServer host account syntheticRegistry syntheticHandler
+syntheticServer : FixtureServer <>
+syntheticServer =
+  fixtureKeyedWith
+    testKey
+    (fixtureWrap
+      (makeServer host syntheticRegistry syntheticHandler (_ _ =>
+        mustResponse "server"))
+      account)
 
 -- ── stores ──────────────────────────────────────────────────────────────────
 
@@ -206,7 +217,7 @@ syntheticServer = makeServer host account syntheticRegistry syntheticHandler
    verifies against it and none is a credential on it: a good signature inside
    its window is not on its own a session. -}
 secretOnlyStore : Store
-secretOnlyStore = fixtureStoreWithSecret testKey storeEmpty
+secretOnlyStore = storeEmpty
 
 -- The same store with `goodToken`/`goodRefreshToken`'s session open, which is
 -- what makes those two credentials rather than merely well-formed tokens.
@@ -384,7 +395,7 @@ openWith auth =
       syntheticServer
       testContext
       (configuredStore ())
-      (getRequest auth "/xrpc/\{openNsid}")
+      (getRequest auth "/xrpc/\{openNsid}?repo=\{accountDidText}")
   bodyText bytes
 
 openStatusWith : String -> <Mint {"access", "refresh"}> String
@@ -394,7 +405,7 @@ openStatusWith auth =
       syntheticServer
       testContext
       (configuredStore ())
-      (getRequest auth "/xrpc/\{openNsid}")
+      (getRequest auth "/xrpc/\{openNsid}?repo=\{accountDidText}")
   statusOf bytes
 
 test "a gated route with no Authorization header is refused 401" =
@@ -519,7 +530,7 @@ test "a refresh route with no Authorization header is refused 401" =
 test "a gated route on a store with no session secret is refused" =
   let (_, bytes) =
     fixtureHandleBytes
-      syntheticServer
+      (fixtureKeyless syntheticServer)
       testContext
       storeEmpty
       (postRequest (bearer (goodToken ())) gatedNsid)
@@ -546,8 +557,11 @@ test "a public route is not closed by an unusable token" = expectEach [
 
 -- ── the real registry ───────────────────────────────────────────────────────
 
-pdsServerValue : Server <Mint {"access", "refresh"}, Sign "commit">
-pdsServerValue = fixtureServer accountDidText "alice.example" accountHostText
+pdsServerValue : FixtureServer <Mint {"access", "refresh"}, Sign "commit">
+pdsServerValue =
+  fixtureKeyedWith
+    testKey
+    (fixtureServer accountDidText "alice.example" accountHostText)
 
 realRegistry : Registry
 realRegistry =
@@ -626,7 +640,7 @@ realPost : String ->
 realPost auth nsid =
   let (_, bytes) =
     fixtureHandleBytes
-      pdsServerValue
+      (fixtureKeyless pdsServerValue)
       testContext
       storeEmpty
       (postRequest auth nsid)
@@ -636,10 +650,23 @@ realGet : String -> <Mint {"access", "refresh"}, Sign "commit"> String
 realGet target =
   let (_, bytes) =
     fixtureHandleBytes
-      pdsServerValue
+      (fixtureKeyless pdsServerValue)
       testContext
       storeEmpty
       (getRequest "" target)
+  statusOf bytes
+
+-- | `realGet` with a chosen `Host`: the well-knowns are answered by it.
+realGetAt : String ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> String
+realGetAt host target =
+  let (_, bytes) =
+    fixtureHandleBytes
+      (fixtureKeyless pdsServerValue)
+      testContext
+      storeEmpty
+      (encodeUtf8 "GET \{target} HTTP/1.1\r\nHost: \{host}\r\n\r\n")
   statusOf bytes
 
 {- | The order proof. `createRecord` against an unconfigured store would answer
@@ -666,7 +693,7 @@ test "a public read answers without a token" =
     "200"
 
 test "a well-known answers without a token" =
-  expectEqual (realGet "/.well-known/atproto-did") "200"
+  expectEqual (realGetAt "alice.example" "/.well-known/atproto-did") "200"
 
 test "the did:web document answers without a token" =
   expectEqual (realGet "/.well-known/did.json") "200"
@@ -680,7 +707,11 @@ test "the did:web document answers without a token" =
 realWire : Bytes -> <Mint {"access", "refresh"}, Sign "commit"> Bytes
 realWire bytes =
   let (_, response) =
-    fixtureHandleBytes pdsServerValue testContext storeEmpty bytes
+    fixtureHandleBytes
+      (fixtureKeyless pdsServerValue)
+      testContext
+      storeEmpty
+      bytes
   response
 
 -- | A request to `/xrpc/_health` with the given method, extra header lines
@@ -951,7 +982,7 @@ responseRefusal response = refusal (serializeResponse response)
 mintOutcome : ServiceAuthDecision -> String
 mintOutcome NotServiceAuth = "not-service-auth"
 mintOutcome (ServiceAuthRefused response) = responseRefusal response
-mintOutcome (ServiceAuthMinted claims) = "minted lxm=\{debug claims.lxm}"
+mintOutcome (ServiceAuthMinted _ claims) = "minted lxm=\{debug claims.lxm}"
 
 -- `getServiceAuth` for this server's own DID and `uploadBlob`, carrying `auth`.
 mintWith : String -> <Mint {"access", "refresh"}, Sign "commit"> String
@@ -959,7 +990,7 @@ mintWith auth =
   let target =
     "/xrpc/com.atproto.server.getServiceAuth?aud=\{serverDid host}&lxm=\{uploadBlobNsid}"
   mintOutcome
-    (classifyServiceAuth
+    (fixtureClassifyServiceAuth
       pdsServerValue
       testContext
       None
@@ -1005,7 +1036,7 @@ proxyWith : String -> <Mint {"access", "refresh"}, Sign "commit"> String
 proxyWith auth =
   let headers = "\{auth}atproto-proxy: did:web:api.bsky.app#bsky_appview\r\n"
   proxyOutcome
-    (classifyProxy
+    (fixtureClassifyProxy
       pdsServerValue
       testContext
       appviewTable

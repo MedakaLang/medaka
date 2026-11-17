@@ -204,8 +204,19 @@ mustSend conn bytes = match sendAll conn bytes
 
 -- # Request builders
 
+-- The `Host` every request carries. The server answers `/.well-known/atproto-did`
+-- for the account whose handle is the host, so it is `serve_e2e.sh`'s HANDLE;
+-- `/.well-known/did.json` is asked at the PDS hostname (`pdsHostHeader`).
 hostHeader : String
-hostHeader = "Host: 127.0.0.1\r\n"
+hostHeader = "Host: alice.test\r\n"
+
+-- `serve_e2e.sh`'s HOSTNAME: the host the server's own did:web document answers at.
+pdsHostHeader : String
+pdsHostHeader = "Host: pds.test\r\n"
+
+-- | A GET asked at the PDS hostname rather than the account's handle.
+getRequestAtPds : String -> Bytes
+getRequestAtPds path = encodeUtf8 "GET \{path} HTTP/1.1\r\n\{pdsHostHeader}\r\n"
 
 getRequest : String -> Bytes
 getRequest path = encodeUtf8 "GET \{path} HTTP/1.1\r\n\{hostHeader}\r\n"
@@ -751,7 +762,7 @@ runEndpoints port token did handle collection rkey =
       port
       200
       (getRequest "\{xrpcPath "com.atproto.sync.getRepoStatus"}?did=\{did}")
-  let () = checkRoute "DIDJSON" port 200 (getRequest didJsonPath)
+  let () = checkRoute "DIDJSON" port 200 (getRequestAtPds didJsonPath)
   let () =
     checkRoute
       "PUTRECORD"

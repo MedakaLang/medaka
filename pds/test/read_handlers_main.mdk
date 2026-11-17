@@ -47,7 +47,7 @@ import lib.mst.{mstFromEntries, mstNodeBlocks, mstRootCid}
 import lib.repo.{Repo, repoExportCar, repoFromBlocks, repoInitFromKeyBytes}
 import lib.sign.{Sign, secretKeyFromBytes, signCommitDigest, signatureCompact}
 import lib.jwt.{Mint, mintAccessToken}
-import lib.server_core.{RequestContext(..), Server}
+import lib.server_core.{RequestContext(..)}
 import lib.store.{
   Store,
   sessionFingerprint,
@@ -57,11 +57,11 @@ import lib.store.{
 }
 import lib.tid.{Tid, tidParse, tidToString}
 import test.fixture_support.{
+  FixtureServer,
   fieldText,
   fixtureHandleBytes,
   fixtureServer,
   fixtureStore,
-  fixtureStoreWithSecret,
   lastHex,
   meaningful,
   testKey,
@@ -96,7 +96,7 @@ mustRecordJson text = match dagCborDecode (mustHex text)
   Ok value => dagCborToLexJson value
   Err message => panic "read_handlers: malformed record: \{message}"
 
-mustServer : String -> Server <Mint {"access", "refresh"}, Sign "commit">
+mustServer : String -> FixtureServer <Mint {"access", "refresh"}, Sign "commit">
 mustServer did = fixtureServer did accountHandleText accountHostText
 
 mustRepo : String -> String -> Tid -> <Sign "commit"> Repo
@@ -129,7 +129,7 @@ testContext =
    present it. -}
 authorizedStore : String -> Store -> <Mint "access"> Store
 authorizedStore did store =
-  let next = fixtureStoreWithSecret testKey store
+  let next = store
   storeSessionOpen
     (sessionFingerprint (testToken did))
     (sessionFingerprint "read_handlers: no refresh token in this fixture")
@@ -190,7 +190,11 @@ splitPath text = match split "/" text
   [collection, rkey] => (collection, rkey)
   _ => panic "read_handlers: malformed corpus path"
 
-runStep : String -> Server e -> Store -> String -> <IO, Mint "access" | e> Store
+runStep : String ->
+  FixtureServer e ->
+  Store ->
+  String ->
+  <IO, Mint "access" | e> Store
 runStep did server store opLine = match split "\t" opLine
   ["OP", kind, pathHex, recordHex, _, _] =>
     let (collection, rkey) = splitPath (corpusPath pathHex)
@@ -231,7 +235,7 @@ check label ok detail =
     let () = println "READ \{label} FAIL \{detail}"
     0
 
-readJson : Server e -> Store -> String -> <e> Json
+readJson : FixtureServer e -> Store -> String -> <e> Json
 readJson server store target =
   let (_, responseBytes) =
     fixtureHandleBytes
@@ -241,7 +245,7 @@ readJson server store target =
       (queryRequest accountHostText target)
   responseJson responseBytes
 
-readError : Server e -> Store -> String -> <e> String
+readError : FixtureServer e -> Store -> String -> <e> String
 readError server store target =
   let (_, responseBytes) =
     fixtureHandleBytes
@@ -262,7 +266,7 @@ listRoute did suffix =
 {- | The three-way CAR equality: response bytes == `repoExportCar` == corpus.
    Printed as lengths plus the first and last 32 hex digits so the evidence is
    the bytes themselves rather than a boolean. -}
-carCell : Server e -> Store -> String -> String -> <IO | e> Int
+carCell : FixtureServer e -> Store -> String -> String -> <IO | e> Int
 carCell server store did corpusHex =
   let (_, responseBytes) =
     fixtureHandleBytes
@@ -314,7 +318,7 @@ firstEntry name value = match get name value
 responseStatus : Bytes -> String
 responseStatus bytes = stringSlice 0 3 (statusLine bytes)
 
-wellKnownDidJsonBytes : Server e -> Store -> <e> Bytes
+wellKnownDidJsonBytes : FixtureServer e -> Store -> <e> Bytes
 wellKnownDidJsonBytes server store =
   let (_, responseBytes) =
     fixtureHandleBytes
@@ -346,7 +350,7 @@ wellKnownDidJsonBytes server store =
    server whose repository is not configured yet has no key to publish and
    must still answer `200` rather than fail. -}
 wellKnownCells : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   <IO, Mint {"access", "refresh"}, Sign "commit" | e> Int
 wellKnownCells did keyServer store =
@@ -463,7 +467,7 @@ unrepresentableStore did secretHex =
    collection with a valid path is reached. -}
 unrepresentablePathCell : String ->
   String ->
-  Server e ->
+  FixtureServer e ->
   <IO, Sign "commit" | e> Int
 unrepresentablePathCell did secretHex server =
   let store = unrepresentableStore did secretHex
@@ -489,7 +493,7 @@ unrepresentablePathCell did secretHex server =
     "status=\{status} error=\{code} cursor=\{cursor} collections=\{collections}"
 
 runReads : String ->
-  Server e ->
+  FixtureServer e ->
   Store ->
   Store ->
   String ->

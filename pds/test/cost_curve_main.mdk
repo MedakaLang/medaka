@@ -31,7 +31,7 @@ import string.{toInt}
 import lib.cid.{Cid}
 import lib.handlers.{serverLinksEmpty}
 import lib.repo.{Repo, repoFromBlocks}
-import lib.server_core.{RequestContext(..), Server}
+import lib.server_core.{RequestContext(..)}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.store.{
   Store,
@@ -46,10 +46,10 @@ import shell.datadir.{dataDirAt}
 import shell.persist.{persistLoad}
 import shell.server.{persistTransition}
 import test.fixture_support.{
+  FixtureServer,
   fixtureHandleBytes,
   fixtureServerWith,
   fixtureStore,
-  fixtureStoreWithSecret,
   testKey,
   testNonce,
 }
@@ -101,7 +101,7 @@ loadStore dir =
   let withBlobs = match blobFileRead (dataDirAt dir)
     Ok rows => admitBlobs rows base
     Err message => panic "cost_curve: corpus blobs unreadable: \{message}"
-  let next = fixtureStoreWithSecret testKey withBlobs
+  let next = withBlobs
   storeSessionOpen
     (sessionFingerprint (benchToken ()))
     (sessionFingerprint "cost_curve: no refresh token in this probe")
@@ -163,7 +163,7 @@ createRequest () =
 
 {- | Answer the same request `n` times against the same store, summing each
    answer's length so no repetition can be discarded unevaluated. -}
-repeatRequest : Server e -> Store -> Bytes -> Int -> Int -> <e> Int
+repeatRequest : FixtureServer e -> Store -> Bytes -> Int -> Int -> <e> Int
 repeatRequest server store request n0 acc0 = go n0 acc0
   where
     go n acc =
@@ -177,7 +177,12 @@ repeatRequest server store request n0 acc0 = go n0 acc0
 micros : Float -> Int -> Int
 micros elapsed reps = floatToInt (elapsed * 1000000.0 / intToFloat reps)
 
-measure : String -> Server e -> Store -> Bytes -> Int -> <Clock, IO | e> Unit
+measure : String ->
+  FixtureServer e ->
+  Store ->
+  Bytes ->
+  Int ->
+  <Clock, IO | e> Unit
 measure label server store request reps =
   let (_, first) = fixtureHandleBytes server benchContext store request
   let start = monotonicSec ()
@@ -218,7 +223,7 @@ run dir collection reps =
       (queryRequest "com.atproto.sync.listBlobs?did=\{corpusDid}&limit=25")
       reps
 
-costServer : Unit -> Server <Mint {"access", "refresh"}, Sign "commit">
+costServer : Unit -> FixtureServer <Mint {"access", "refresh"}, Sign "commit">
 costServer _ =
   fixtureServerWith serverLinksEmpty "cost-curve" corpusDid handleText hostText
 
