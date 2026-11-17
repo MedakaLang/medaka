@@ -54,6 +54,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 164),
   ("db_value_test", 6),
+  ("engine_test", 16),
 ]
 
 rosterNames : List String
@@ -132,6 +133,10 @@ libRosterNames = map fst libSuites
 libExempt : List (String, String)
 libExempt = [
   ("aggregate", "0 assertions"),
+  (
+    "dbfile",
+    "no doctests: every function touches a file; tested through the CLI rows of dml_oracle_test and the wasm file probe",
+  ),
   ("dbwriter", "0 assertions"),
   ("indexlookup", "0 assertions"),
   ("mutate", "0 assertions"),
@@ -343,6 +348,9 @@ test "sqlite/test/catalog_test.mdk executed >= 164 assertions" =
 
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
+
+test "sqlite/test/engine_test.mdk executed >= 16 assertions" =
+  floorExpectation "engine_test"
 
 -- # Non-vacuity
 

@@ -11,6 +11,7 @@
 -- Prints "deleted N rows" on success or an error string on failure.
 
 import lib.mutate.{delete}
+import lib.dbfile.{transact}
 import lib.select.{eColInt, eLitI, eEq, eNe, eLt, eLe, eGt, eGe}
 import string.{toInt}
 
@@ -29,7 +30,7 @@ runDelete path table col op val =
     "gt" => eGt (eColInt col) (eLitI val)
     "ge" => eGe (eColInt col) (eLitI val)
     _ => eEq (eColInt col) (eLitI val)
-  match delete path table expr
+  match transact path (db => delete db table expr)
     Err e => println "Error: \{e}"
     Ok n => println "deleted \{n} rows"
 

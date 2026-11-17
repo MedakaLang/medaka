@@ -9,7 +9,7 @@
 --       |> query db rowType
 --
 --     parseStmt "INSERT INTO emp (name, dept) VALUES ('ada', 'eng')"
---       |> execStmt "emp.db"           -- lib.sqlexec
+--       |> flatMap (run db)            -- lib.sqlexec, on a Db
 --
 -- It is built ON TOP of `lib.sqlparse`'s exported sub-parsers (`sqlExpr`,
 -- `sqlIdent`, `keyword`, `symbol`, `lexeme`) and `lib.catalog`'s

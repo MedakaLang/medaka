@@ -30,6 +30,7 @@
 
 import lib.dbwriter.{writeDatabase}
 import lib.mutate.{delete, update, assign}
+import lib.dbfile.{transact}
 import lib.recordfmt.{Cell(..), nthCell}
 import lib.select.{eColInt, eEq, eLitI, eLitT}
 import lib.sqlite.{Db, openDb, scanTableRowsIpk, tableRowCells}
@@ -162,14 +163,16 @@ dumpRows db = match scanTableRowsIpk db tableName
 doUpdate : String -> Int -> Int -> <IO, FileRead, FileWrite> Unit
 doUpdate path rid newSize =
   let sets = [assign "t" (eLitT (textOf newSize)), assign "n" (eLitI newSize)]
-  let res = update path tableName sets (eEq (eColInt "id") (eLitI rid))
+  let res = transact path (db =>
+    update db tableName sets (eEq (eColInt "id") (eLitI rid)))
   match res
     Err e => println "Error: \{e}"
     Ok n => println "updated \{intToString n}"
 
 doDelete : String -> Int -> <IO, FileRead, FileWrite> Unit
 doDelete path rid =
-  let res = delete path tableName (eEq (eColInt "id") (eLitI rid))
+  let res =
+    transact path (db => delete db tableName (eEq (eColInt "id") (eLitI rid)))
   match res
     Err e => println "Error: \{e}"
     Ok n => println "deleted \{intToString n}"

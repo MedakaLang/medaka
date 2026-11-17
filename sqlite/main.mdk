@@ -53,7 +53,6 @@
 
 import lib.sqlite.{
   Db,
-  openDb,
   readSchema,
   scanTableRowsIpk,
   schemaName,
@@ -64,7 +63,9 @@ import lib.sqlite.{
 import lib.catalog.{SchemaEntry, Table}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
-import lib.sqlexec.{execSql, outRows}
+import lib.sqlexec.{ExecOut(..), outRows, run}
+import lib.sqlstmt.{Stmt(..), parseStmt}
+import lib.dbfile.{load, transact}
 import lib.mutate.{isSchemaNotUtf8Refusal}
 import bytes as B
 import list.{intersperse}
@@ -76,7 +77,7 @@ cellOutBytes (CTextRaw b) = B.fromArrayAssumeByteDomain b
 cellOutBytes c = B.encodeUtf8 (cellToString c)
 
 -- Print one row: its cells joined by "|", then a newline.
-printCellLine : List Cell -> <IO> Unit
+printCellLine : List Cell -> <Stdout> Unit
 printCellLine cells =
   B.writeStdoutBytes
     (B.concat
@@ -84,12 +85,12 @@ printCellLine cells =
         ++ [B.encodeUtf8 "\n"]))
 
 -- Dump the stored CREATE statement + all rows of a table.
-dumpTable : Db -> String -> <IO> Unit
+dumpTable : Db -> String -> <Stdout> Unit
 dumpTable db table = match scanTableRowsIpk db table
   Err e => println "Error: \{e}"
   Ok (t, rows) => printRows t rows
 
-printRows : Table -> List Row -> <IO> Unit
+printRows : Table -> List Row -> <Stdout> Unit
 printRows _ [] = ()
 printRows t (r :: rest) = match tableRowCells t r
   Err e => println "Error: \{e}"
@@ -98,12 +99,12 @@ printRows t (r :: rest) = match tableRowCells t r
     printRows t rest
 
 -- Dump the schema (type|name|rootpage) — the schema gate.
-dumpSchema : Db -> <IO> Unit
+dumpSchema : Db -> <Stdout> Unit
 dumpSchema db = match readSchema db
   Err e => println "Error: \{e}"
   Ok entries => printSchema entries
 
-printSchema : List SchemaEntry -> <IO> Unit
+printSchema : List SchemaEntry -> <Stdout> Unit
 printSchema [] = ()
 printSchema (e :: rest) =
   println "\{schemaType e}|\{schemaName e}|\{intToString (schemaRootPage e)}"
@@ -126,18 +127,32 @@ notATableName [] = False
 notATableName [w] = elem (toUpper w) statementKeywords
 notATableName _ = True
 
--- Run one statement and print its rows (nothing, for a non-SELECT).
-runSql : String -> String -> <IO, FileRead, FileWrite> Unit
-runSql path sql = match execSql path sql
-  Err e =>
-    println "error: \{e}"
-    -- A schema that is not UTF-8 is not a mistake in the statement: no
-    -- statement can write this file without renaming the entry, so the
-    -- refusal also fails the process.
-    if isSchemaNotUtf8Refusal e then exit 1
-  Ok out => printCellRows (outRows out)
+-- Run one statement and print its rows (nothing, for a non-SELECT).  A SELECT
+-- only reads the file; every other statement is one `transact`, so a refused
+-- statement writes nothing.
+runSql : String -> String -> <Stdout, FileRead, FileWrite> Unit
+runSql path sql = match parseStmt sql
+  Err e => failed e
+  Ok st => match runStmt path st
+    Err e => failed e
+    Ok out => printCellRows (outRows out)
 
-printCellRows : List (List Cell) -> <IO> Unit
+runStmt : String -> Stmt -> <FileRead, FileWrite> Result String ExecOut
+runStmt path (SSelect sel) = do
+  db <- load path
+  (_, out) <- run db (SSelect sel)
+  Ok out
+runStmt path st = transact path (db => run db st)
+
+failed : String -> <Stdout> Unit
+failed e =
+  println "error: \{e}"
+  -- A schema that is not UTF-8 is not a mistake in the statement: no
+  -- statement can write this file without renaming the entry, so the
+  -- refusal also fails the process.
+  if isSchemaNotUtf8Refusal e then exit 1
+
+printCellRows : List (List Cell) -> <Stdout> Unit
 printCellRows [] = ()
 printCellRows (cells :: rest) =
   printCellLine cells
@@ -145,20 +160,20 @@ printCellRows (cells :: rest) =
 
 -- ---------------------------------------------------------------------------
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path] => runOpen path dumpSchema
   path :: arg :: _ => runArg path arg
   _ => println "usage: sqlite_cli <db> [<table> | \"<SQL>\"]"
 
-runArg : String -> String -> <IO, FileRead, FileWrite> Unit
+runArg : String -> String -> <Stdout, FileRead, FileWrite> Unit
 runArg path arg =
   if isStatement arg then
     runSql path arg
   else
     runOpen path (db => dumpTable db arg)
 
-runOpen : String -> (Db -> <IO> Unit) -> <IO, FileRead> Unit
-runOpen path k = match openDb path
+runOpen : String -> (Db -> <Stdout> Unit) -> <Stdout, FileRead> Unit
+runOpen path k = match load path
   Err e => println "Error opening \{path}: \{e}"
   Ok db => k db

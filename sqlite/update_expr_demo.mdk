@@ -14,6 +14,7 @@
 -- has no "no WHERE" form, so a tautology stands in for a full-table UPDATE.
 
 import lib.mutate.{update, Assign, assign}
+import lib.dbfile.{transact}
 import lib.select.{
   Expr,
   eColInt,
@@ -37,9 +38,10 @@ runOne : String ->
   Expr Bool ->
   String ->
   <IO, FileRead, FileWrite> Unit
-runOne path table asgns where_ label = match update path table asgns where_
-  Err e => println "\{label}: Error: \{e}"
-  Ok n => println "\{label}: updated \{n} rows"
+runOne path table asgns where_ label =
+  match transact path (db => update db table asgns where_)
+    Err e => println "\{label}: Error: \{e}"
+    Ok n => println "\{label}: updated \{n} rows"
 
 main : <IO, FileRead, FileWrite> Unit
 main = match args ()
