@@ -120,6 +120,7 @@ import lib.sqltoken.{
   symbol,
   word,
   clockWord,
+  afterKeyword,
   keyword,
   NamePosition(..),
   qualifiedName,
@@ -756,8 +757,23 @@ atom = defer
 clockAtom : Parser SqlExpr
 clockAtom = defer
   w <- clockWord
+  clockRefusal w
+
+clockRefusal : String -> Parser a
+clockRefusal w =
   failWith
     "'\{w}' is the time of the run and this library has no clock; quote the name to read a column"
+
+-- The subject of a simple `CASE`.  It is optional, and `optional` would swallow
+-- the refusal of a clock word, so the word is read first and refused outright.
+caseSubject : Parser (Option SqlExpr)
+caseSubject = defer
+  clock <- optional clockWord
+  caseSubjectStep clock
+
+caseSubjectStep : Option String -> Parser (Option SqlExpr)
+caseSubjectStep (Some w) = clockRefusal w
+caseSubjectStep None = optional addExpr
 
 -- The recursive reference to `sqlExpr` is in a `defer` continuation.  Written as
 -- `between (symbol "(") (symbol ")") sqlExpr`, `parens` would evaluate `sqlExpr`
@@ -807,9 +823,9 @@ export
 caseExpr : Parser SqlExpr
 caseExpr = defer
   _ <- keyword "CASE"
-  subj <- optional addExpr
+  subj <- caseSubject
   whens <- many1 whenThen
-  els <- optional elseClause
+  els <- afterKeyword "ELSE" sqlExpr
   _ <- keyword "END"
   buildCase subj whens els
 
@@ -820,11 +836,6 @@ whenThen = defer
   _ <- keyword "THEN"
   r <- sqlExpr
   deferPure (c, r)
-
-elseClause : Parser SqlExpr
-elseClause = defer
-  _ <- keyword "ELSE"
-  sqlExpr
 
 buildCase : Option SqlExpr ->
   List (SqlExpr, SqlExpr) ->

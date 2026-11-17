@@ -2646,6 +2646,7 @@ clockTermStatements = [
   "SELECT x FROM t GROUP BY x HAVING current_date IS NULL",
   "SELECT count(current_timestamp) FROM t",
   "SELECT CASE current_date WHEN 1 THEN 2 ELSE 3 END FROM t",
+  "SELECT CASE WHEN x = 1 THEN 2 ELSE current_date END FROM t",
   "SELECT current_time FROM t",
   "INSERT INTO t(x) VALUES (current_timestamp)",
 ]
