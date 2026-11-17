@@ -1164,6 +1164,7 @@ printPat (PList ps) =
   Cat (text "[") (Cat (sepBy (text ", ") (map printPatListElem ps)) (text "]"))
 printPat (POr ps) = sepBy (text " | ") (map printPatArm ps)
 printPat (PAs x _ _ inner) = Cat (text x) (Cat (text "@") (printPatAtom inner))
+printPat (PRec name [] False) = text (name ++ " {}")
 printPat (PRec name fields rest) =
   let fieldDocs = map recPatFieldDoc fields
   let all = if rest then fieldDocs ++ [text "..."] else fieldDocs

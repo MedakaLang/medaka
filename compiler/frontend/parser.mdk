@@ -334,9 +334,10 @@ exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
 exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _) =
   PWild
 
--- `C { a, b }` with only bare names is parsed as a set literal; as a pattern it is a pun record.
+-- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
+-- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
 setLitToPat : String -> Option (List String) -> Pat
-setLitToPat c (Some (n :: ns)) = PRec c (map punField (n :: ns)) False
+setLitToPat c (Some ns) = PRec c (map punField ns) False
 setLitToPat _ _ = PWild
 
 punLabels : List Expr -> Option (List String)
