@@ -437,6 +437,26 @@ test "X21 a primary key with a conflict clause blocks writes" =
 test "X22 a line comment holding ) and , ends at the newline" =
   extra 22 ["a", "b", "d"] ["", "", ""] [] None None
 
+-- `sqlite3` rejects a column CONSTRAINT whose next token is not a name; the
+-- reader keeps the table and blocks writes so a statement is refused.
+test "a column CONSTRAINT followed by a reserved word blocks writes" =
+  readsAs
+    "CREATE TABLE t(a INT CONSTRAINT SELECT NOT NULL, b TEXT)"
+    ["a", "b"]
+    ["INT", "TEXT"]
+    ["a"]
+    None
+    (Some "CONSTRAINT")
+
+test "a column CONSTRAINT followed by a number blocks writes" =
+  readsAs
+    "CREATE TABLE t(a INT CONSTRAINT 5 NOT NULL, b TEXT)"
+    ["a", "b"]
+    ["INT", "TEXT"]
+    ["a"]
+    None
+    (Some "CONSTRAINT")
+
 -- The shapes below are graded against `sqlite3` 3.46: `PRAGMA table_xinfo`
 -- gives each type as the dequoted first word of its span (or the span itself
 -- when it starts with a bare word), and `sqlite_master` holds an

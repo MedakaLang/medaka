@@ -1034,7 +1034,11 @@ kwOf _ = ""
 scanWord : String -> Tok -> List Tok -> CAcc -> CAcc
 scanWord "CONSTRAINT" _ [] acc =
   scanCol [] (withBlock "unrecognised CONSTRAINT" acc)
-scanWord "CONSTRAINT" _ rest acc = scanCol (drop 1 rest) acc
+scanWord "CONSTRAINT" _ (n :: more) acc =
+  if isNameTok n && not (refusedAsColumn n) then
+    scanCol more acc
+  else
+    scanCol more (withBlock "unrecognised CONSTRAINT" acc)
 scanWord "PRIMARY" _ rest acc =
   if headIsKw "KEY" rest then
     scanPk (drop 1 rest) acc
