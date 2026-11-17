@@ -8,7 +8,8 @@
 --   `SInsert` → `lib.mutate.insert`
 --   `SUpdate` → `lib.mutate.update`
 --   `SDelete` → `lib.mutate.delete`
---   `SCreate` → `lib.mutate.createTable`
+--   `SCreate` → `lib.mutate.createTable` (a guarded create over a table or
+--               view name answers `OutOk` without touching the database)
 --
 -- There is no second storage engine here and no second query engine — the whole
 -- module is a dispatcher plus ONE piece of real work: folding an INSERT's `VALUES`
@@ -32,7 +33,8 @@
 -- the caller, which is what a `--changes`-style flag would print).  That is what
 -- lets `sqlite/main.mdk`'s output be diffed byte-for-byte against `sqlite3`.
 
-import lib.sqlite.{Db}
+import lib.sqlite.{Db, dbCatalog}
+import lib.catalog.{CreateGuard(..), Table, tableName, tableOrViewNamed}
 import lib.rowtype.{tCells}
 import lib.recordfmt.{Cell}
 import lib.sqlparse.{renderSqlExpr}
@@ -108,7 +110,15 @@ run db (SUpdate tbl assigns where_) = do
 run db (SDelete tbl where_) = do
   (next, n) <- delete db tbl (predOf where_)
   Ok (next, OutChanged n)
-run db (SCreate t) = do
+run db (SCreate SkipIfExists t) =
+  if tableOrViewNamed (dbCatalog db) (tableName t) then
+    Ok (db, OutOk)
+  else
+    createThen db t
+run db (SCreate FailIfExists t) = createThen db t
+
+createThen : Db -> Table -> Result String (Db, ExecOut)
+createThen db t = do
   next <- createTable db t
   Ok (next, OutOk)
 

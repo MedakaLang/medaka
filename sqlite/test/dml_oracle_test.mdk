@@ -46,7 +46,7 @@ import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
 import list.{replicate, indexed, lookup, reverse, sort, nub}
-import string.{contains, join, replaceAll, startsWith, trim}
+import string.{contains, join, replaceAll, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
   expectAll,
@@ -1789,6 +1789,213 @@ test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns
 
 test "create: the keyword list is SQLite's 147 words, each once" =
   expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
+
+-- # The existence guard on CREATE TABLE
+--
+-- On a name the database holds as a table or a view the statement succeeds and
+-- writes nothing, as `sqlite3` does; on a new name it creates the table; on an
+-- index's name it is refused.
+
+guardTableOnly : String
+guardTableOnly =
+  "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users VALUES (1, 'ada');"
+
+guardBase : String
+guardBase = guardTableOnly ++ " CREATE VIEW v AS SELECT id FROM users;"
+
+-- A seed shape: the database the skipped statements run against.
+guardSeeds : List (String, String)
+guardSeeds = [
+  ("table and view", guardBase),
+  ("with an index", guardBase ++ " CREATE INDEX i ON users(name);"),
+  (
+    "with a trigger",
+    guardBase ++ " CREATE TRIGGER tr AFTER INSERT ON users BEGIN SELECT 1; END;",
+  ),
+]
+
+guardSkips : List String
+guardSkips = [
+  "CREATE TABLE IF NOT EXISTS users(a)",
+  "CREATE TABLE IF NOT EXISTS USERS(a)",
+  "create table if not exists Users(id INTEGER PRIMARY KEY, name TEXT)",
+  "CREATE TABLE IF NOT EXISTS v(a)",
+  "CREATE TABLE IF NOT EXISTS V(a)",
+]
+
+-- The CLI says nothing and exits 0 for the statement, and so does `sqlite3` on
+-- a copy.
+skipStatement : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+skipStatement cli db copy sql = do
+  (code, out, err) <- spawnRaw queryTimeoutSeconds cli [db, sql]
+  _ <- copyFile db copy
+  (theirs, _, _) <- spawnRaw queryTimeoutSeconds "sqlite3" [copy, sql]
+  Ok
+    (labelFail
+      sql
+      (expectAll [
+        expectEqual (0, "") (code, trim (out ++ err)),
+        expectEqual 0 theirs,
+      ]))
+
+skipOnSeed : String ->
+  String ->
+  (Int, (String, String)) ->
+  <Exec, FileRead, IO> Result String Expectation
+skipOnSeed cli prefix (i, (shape, seed)) = do
+  let db = "\{prefix}-\{intToString i}.db"
+  let copy = "\{db}.copy"
+  _ <- seedDb db [SeedSql seed]
+  bytes0 <- readFileBytes db
+  m0 <- mtimeOf db
+  _ <- spawnOut queryTimeoutSeconds "sleep" ["1"]
+  said <- traverse (skipStatement cli db copy) guardSkips
+  bytes1 <- readFileBytes db
+  m1 <- mtimeOf db
+  Ok
+    (labelFail
+      shape
+      (expectAll
+        (said
+          ++ [
+            expectSatisfies
+              "the bytes are unchanged"
+              (u => u)
+              (bytes0 == bytes1),
+            expectSatisfies "the mtime is unchanged" (u => u) (m0 == m1),
+            expectFalse (fileExists (stagedOf db)),
+          ])))
+
+guardSkipFiles : String -> List String
+guardSkipFiles prefix =
+  flatMap
+    (i => [
+      "\{prefix}-\{intToString i}.db",
+      "\{prefix}-\{intToString i}.db.copy",
+      stagedOf "\{prefix}-\{intToString i}.db",
+    ])
+    [0..length guardSeeds]
+
+guardSkipResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardSkipResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-skip"
+  finishScratch
+    (guardSkipFiles prefix)
+    (map expectAll (traverse (skipOnSeed cli prefix) (indexed guardSeeds)))
+
+test "create-guard: IF NOT EXISTS on a table or view name writes nothing, as sqlite3 does, with an index or a trigger present" =
+  match guardSkipResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- The guard on a new name creates the table; both engines read the same schema.
+guardNewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardNewResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-new"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  let sql = "CREATE TABLE IF NOT EXISTS fresh(a INTEGER PRIMARY KEY, b TEXT)"
+  let probe =
+    "PRAGMA integrity_check; SELECT name, sql FROM sqlite_master ORDER BY name; SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo('fresh');"
+  finishScratch
+    [mdb, sdb, stagedOf mdb]
+    (do
+      _ <- seedDb mdb [SeedSql guardTableOnly]
+      _ <- seedDb sdb [SeedSql guardTableOnly]
+      said <- spawnOut queryTimeoutSeconds cli [mdb, sql]
+      _ <- spawnOut queryTimeoutSeconds "sqlite3" [sdb, sql]
+      mine <- sqlite3Query mdb probe
+      theirs <- sqlite3Query sdb probe
+      Ok
+        (expectAll [
+          expectEqual "" (trim said),
+          expectEqual "ok" (firstLine mine),
+          expectEqualLines
+            (join "\n" (outLines theirs))
+            (join "\n" (outLines mine)),
+        ]))
+
+test "create-guard: IF NOT EXISTS on a new name creates the table sqlite3 creates" =
+  match guardNewResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- Without the guard an existing name is an error; the guard on an index's name
+-- is refused (the CLI differs from sqlite3 only in wording).
+guardOnIndex : String
+guardOnIndex = "CREATE TABLE IF NOT EXISTS i(a)"
+
+guardRefusedResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardRefusedResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-refused"
+  let db = "\{prefix}.db"
+  let idb = "\{prefix}-ix.db"
+  let copy = "\{prefix}.copy"
+  finishScratch
+    [db, idb, copy, stagedOf db, stagedOf idb]
+    (do
+      _ <- seedDb db [SeedSql guardTableOnly]
+      _ <- seedDb idb [SeedSql (guardBase ++ " CREATE INDEX i ON users(name);")]
+      before <- readFileBytes idb
+      plain <- spawnOut queryTimeoutSeconds cli [db, "CREATE TABLE users(a)"]
+      upper <- spawnOut queryTimeoutSeconds cli [db, "CREATE TABLE USERS(a)"]
+      onIndex <- spawnOut queryTimeoutSeconds cli [idb, guardOnIndex]
+      after <- readFileBytes idb
+      _ <- copyFile idb copy
+      (_, sOut, sErr) <- spawnRaw queryTimeoutSeconds "sqlite3" [
+        copy, guardOnIndex
+      ]
+      Ok
+        (expectAll [
+          labelFail
+            "no guard, same case"
+            (expectTextContainsAll ["error:", "users", "already exists"] plain),
+          labelFail
+            "no guard, other case"
+            (expectTextContainsAll ["error:", "already exists"] upper),
+          labelFail
+            "the guard on an index's name"
+            (expectTextContainsAll ["error:"] onIndex),
+          labelFail
+            "sqlite3 refuses the index's name too"
+            (expectTextContainsAll
+              ["there is already an index named i"]
+              (sOut ++ sErr)),
+          expectSatisfies unchangedProperty (u => u) (before == after),
+        ]))
+
+test "create-guard: without the guard an existing name is an error, and the guard on an index's name is refused" =
+  match guardRefusedResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
+
+-- Every statement of the `create:` corpus with the guard inserted after TABLE,
+-- on a fresh file, gives the table `sqlite3` gives or the same refusal.
+guarded : CreateCase -> CreateCase
+guarded (CreateCase ddl tbl cols kind) =
+  let (front, rest) = splitAt 13 ddl
+  CreateCase "\{front}IF NOT EXISTS \{rest}" tbl cols kind
+
+guardFidelityResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardFidelityResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-fidelity"
+  let cases = map guarded (createShapes ++ keywordCases ++ bareNameCases)
+  let out = traverse (createCase cli prefix) (indexed cases)
+  results <- finishScratch (createScratchFiles prefix (length cases)) out
+  Ok (expectAll results)
+
+test "create-guard: every create: corpus statement with IF NOT EXISTS gives sqlite3's table or the same refusal" =
+  match guardFidelityResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok e => e
 
 emptyDbResult : Unit ->
   <Exec, FileRead, FileWrite, IO> Result String (List String)
