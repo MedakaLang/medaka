@@ -380,6 +380,16 @@ expectSpentOnTime bound took = expectAll [
   expectAtMost (toMillis (addDuration bound budgetSlack)) took,
 ]
 
+{- | What `call` gave and the milliseconds it took, read off the monotonic
+   clock, inside the scheduler that runs `call`. -}
+export
+timedCall : Async <Clock | e> a -> Async <Clock | e> (a, Int)
+timedCall call = defer
+  started <- liftIO (u => monotonic ())
+  got <- call
+  took <- liftIO (u => floatToInt (elapsedSince started * 1000.0))
+  deferPure (got, took)
+
 {- | What `f` gives and the milliseconds it took, read off the monotonic
    clock. -}
 export

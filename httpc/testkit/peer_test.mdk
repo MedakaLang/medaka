@@ -6,7 +6,7 @@
 
    Runs natively: the interpreter binds no socket extern. -}
 
-import async.{Async, await, runAsync, spawnTask}
+import async.{Async, await, runAsync, sleep, spawnTask}
 import bytes as B
 import bytes.{Bytes, concat, encodeUtf8}
 import http as H
@@ -39,6 +39,7 @@ import testkit.peer.{
   serveScripts,
   skipped,
   testClient,
+  timedCall,
 }
 import testkit.script.{headerTexts, responseBytes}
 import time.{addDuration, millis, seconds, toMillis}
@@ -314,4 +315,16 @@ test "a wait is on time when it took its bound or up to the slack more, and not 
           toMillis bound - 1,
           late,
         ]),
+  ]
+
+test "a timed call gives its value and the milliseconds a pause in it took" =
+  let pause = millis 100
+  let (got, took) =
+    runAsync
+      (timedCall (defer
+        _ <- sleep pause
+        deferPure "slept"))
+  expectAll [
+    expectEqual "slept" got,
+    expectSpentOnTime pause took,
   ]
