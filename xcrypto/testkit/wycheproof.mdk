@@ -1,0 +1,130 @@
+{- | Reads one Wycheproof v1 suite into typed cases.
+
+   A suite is a JSON object with `algorithm`, `schema` and `numberOfTests` at
+   the top and the tests under `testGroups`, each group holding a `tests`
+   array. A case's `tcId`, `comment`, `flags` and `result` become typed
+   fields; every other key of the case, and every key of the group other than
+   `tests`, stays reachable as `Json` in `fields`, because the per-algorithm
+   keys differ. A `result` other than `valid`, `invalid` and `acceptable`, a
+   missing or mistyped key, and a document that is not JSON are an `Err`
+   naming the suite, never a default. -}
+import bytes.{Bytes}
+import hex.{decode}
+import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
+
+-- | What a suite expects of the implementation under test.
+public export data Verdict = Valid | Invalid | Acceptable deriving (Eq, Debug)
+
+-- | One test: `fields` holds the keys other than `tcId`, `comment`, `flags` and `result`.
+public export data Case = Case {
+  tcId : Int,
+  comment : String,
+  flags : List String,
+  verdict : Verdict,
+  fields : Json,
+} deriving (Eq, Debug)
+
+-- | A group of cases: `fields` holds the group's keys other than `tests`.
+public export data Group = Group {
+  fields : Json,
+  cases : List Case,
+} deriving (Eq, Debug)
+
+-- | A parsed suite; `declaredCount` is the suite's own `numberOfTests`.
+public export data Suite = Suite {
+  algorithm : String,
+  schema : String,
+  declaredCount : Int,
+  groups : List Group,
+} deriving (Eq, Debug)
+
+-- | The value at `key` read through `conv`, or an `Err` that starts with `what`.
+required : (Json -> Option a) -> String -> String -> Json -> Result String a
+required conv what key j = match get key j
+  None => Err "\{what}: no key \"\{key}\""
+  Some v => match conv v
+    None => Err "\{what}: key \"\{key}\" has the wrong type"
+    Some x => Ok x
+
+-- | `j` without the members named in `lifted`; a value that is not an object is kept as is.
+without : List String -> Json -> Json
+without lifted j = match asObject j
+  None => j
+  Some pairs =>
+    JObject
+      (arrayFromList (filter (p => not (elem (fst p) lifted)) (toList pairs)))
+
+verdictOf : String -> Int -> String -> Result String Verdict
+verdictOf _ _ "valid" = Ok Valid
+verdictOf _ _ "invalid" = Ok Invalid
+verdictOf _ _ "acceptable" = Ok Acceptable
+verdictOf name n other =
+  Err "\{name}: tcId \{intToString n}: unknown result \"\{other}\""
+
+caseOf : String -> Json -> Result String Case
+caseOf name j = do
+  n <- required asInt "\{name}: a test" "tcId" j
+  let what = "\{name}: tcId \{intToString n}"
+  comment <- required asString what "comment" j
+  flagValues <- required asArray what "flags" j
+  flags <- traverse (f => required' asString what f) (toList flagValues)
+  result <- required asString what "result" j
+  verdict <- verdictOf name n result
+  Ok Case {
+    tcId = n,
+    comment = comment,
+    flags = flags,
+    verdict = verdict,
+    fields = without ["tcId", "comment", "flags", "result"] j,
+  }
+
+-- | A flag is a string; the `Err` names the case.
+required' : (Json -> Option a) -> String -> Json -> Result String a
+required' conv what v = match conv v
+  None => Err "\{what}: a flag is not a string"
+  Some x => Ok x
+
+groupOf : String -> Json -> Result String Group
+groupOf name j = do
+  tests <- required asArray "\{name}: a group" "tests" j
+  cases <- traverse (caseOf name) (toList tests)
+  Ok Group { fields = without ["tests"] j, cases = cases }
+
+-- | Parses the text of a suite; an `Err` names the suite by its `algorithm` and `schema`.
+export
+parseSuite : String -> Result String Suite
+parseSuite src = do
+  doc <- mapErr (e => "not JSON: \{e}") (parse src)
+  algorithm <- required asString "suite" "algorithm" doc
+  schema <- required asString "suite" "schema" doc
+  let name = "\{algorithm} (\{schema})"
+  declared <- required asInt name "numberOfTests" doc
+  groupValues <- required asArray name "testGroups" doc
+  groups <- traverse (groupOf name) (toList groupValues)
+  Ok Suite {
+    algorithm = algorithm,
+    schema = schema,
+    declaredCount = declared,
+    groups = groups,
+  }
+
+-- | Reads and parses the suite at `path`; an `Err` names the path.
+export
+loadSuite : (path : String) -> <FileRead path> Result String Suite
+loadSuite path = do
+  src <- mapErr (e => "could not read \{path}: \{e}") (readFile path)
+  mapErr (e => "\{path}: \{e}") (parseSuite src)
+
+-- | Every case with the group it belongs to, in file order.
+export
+suiteCases : Suite -> List (Group, Case)
+suiteCases suite = flatMap (g => map (c => (g, c)) g.cases) suite.groups
+
+{- | The bytes of the hex string at `key` in `j`, a case's or a group's `fields`.
+
+   `Err` when the key is missing, is not a string, or is not even-length hex. -}
+export
+hexField : String -> Json -> Result String Bytes
+hexField key j = do
+  text <- required asString "hexField" key j
+  mapErr (e => "hexField: key \"\{key}\": \{e}") (decode text)

@@ -1,0 +1,207 @@
+{- | The Wycheproof loader over the 20 vendored suites, and over synthetic ones.
+
+   The real-tree arm loads every suite under `xcrypto/test/vectors/wycheproof`
+   and checks, per suite, that the cases found equal `numberOfTests` and that
+   no `tcId` repeats. The controls run the same two checks over synthetic
+   suites so each is shown able to fire, and show that an unknown `result`
+   string is an `Err`. -}
+import bytes.{toArray}
+import fs.{walkFiles}
+import json.{Json(..), jArray, jObject, stringify}
+import list.{dropWhile, sort, take}
+import string.{endsWith}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErr,
+  expectErrContains,
+  expectFindings,
+  expectNoFindings,
+}
+import test_process.{underRoot}
+import testkit.wycheproof.{
+  Case(..),
+  Group(..),
+  Suite(..),
+  Verdict(..),
+  hexField,
+  loadSuite,
+  parseSuite,
+  suiteCases,
+}
+
+-- # The checks
+
+-- | The values that occur more than once in `xs`, each once.
+repeated : List Int -> List Int
+repeated xs = go (sort xs)
+  where
+    go (a :: b :: rest)
+      | a == b = a :: go (dropWhile (== a) (b :: rest))
+      | otherwise = go (b :: rest)
+    go _ = []
+
+-- | One finding per `tcId` that occurs twice or more in the suite.
+duplicateIds : Suite -> List String
+duplicateIds suite =
+  map
+    (n => "tcId \{intToString n} occurs more than once")
+    (repeated (map (pair => (snd pair).tcId) (suiteCases suite)))
+
+-- | A finding when the cases read are not the cases the suite declares.
+countFindings : Suite -> List String
+countFindings suite =
+  let found = length (suiteCases suite)
+  if found == suite.declaredCount then
+    []
+  else
+    [
+      "declared \{intToString suite.declaredCount} cases, read \{intToString found}",
+    ]
+
+-- # Synthetic suites
+
+caseJson : (Int, String) -> Json
+caseJson (n, result) = jObject [
+  ("tcId", JInt n),
+  ("comment", JString "a comment"),
+  ("flags", jArray [JString "Flag"]),
+  ("result", JString result),
+  ("extra", JString "ab"),
+]
+
+-- | A suite of one group declaring `declared` cases, holding `cases`.
+suiteText : Int -> List (Int, String) -> String
+suiteText declared cases =
+  stringify
+    (jObject [
+      ("algorithm", JString "TEST"),
+      ("schema", JString "test_schema_v1.json"),
+      ("numberOfTests", JInt declared),
+      (
+        "testGroups",
+        jArray [
+          jObject [
+            ("type", JString "TestGroup"),
+            ("key", JString "gk"),
+            ("tests", jArray (map caseJson cases)),
+          ],
+        ],
+      ),
+    ])
+
+verdictsOf : Result String Suite -> Result String (List (Int, Verdict))
+verdictsOf = map (suite =>
+  map (pair => ((snd pair).tcId, (snd pair).verdict)) (suiteCases suite))
+
+-- # The controls
+
+test "a synthetic suite parses to its cases, verdicts and fields" =
+  let r =
+    parseSuite (suiteText 3 [(1, "valid"), (2, "invalid"), (3, "acceptable")])
+  expectAll [
+    expectEqual (Ok [(1, Valid), (2, Invalid), (3, Acceptable)]) (verdictsOf r),
+    expectEqual
+      (Ok [("TEST", "test_schema_v1.json", 3)])
+      (map (s => [(s.algorithm, s.schema, s.declaredCount)]) r),
+    expectEqual
+      (Ok [jObject [("type", JString "TestGroup"), ("key", JString "gk")]])
+      (map (s => map (g => (g : Group).fields) s.groups) r),
+    expectEqual
+      (Ok [jObject [("extra", JString "ab")]])
+      (map
+        (s => map (pair => (snd pair : Case).fields) (take 1 (suiteCases s)))
+        r),
+    expectEqual
+      (Ok [(["Flag"], "a comment")])
+      (map
+        (s =>
+          map
+            (pair => ((snd pair).flags, (snd pair).comment))
+            (take 1 (suiteCases s)))
+        r),
+  ]
+
+test "control: an unknown result string is an Err naming the suite and the tcId" =
+  let r = parseSuite (suiteText 2 [(1, "valid"), (2, "maybe")])
+  expectAll [
+    expectErrContains "TEST (test_schema_v1.json)" r,
+    expectErrContains "tcId 2" r,
+    expectErrContains "\"maybe\"" r,
+  ]
+
+test "control: a result of the wrong case is an Err, not a verdict" =
+  expectErr (parseSuite (suiteText 1 [(1, "Valid")]))
+
+test "control: a duplicate tcId set is found by the uniqueness check" =
+  let dup =
+    parseSuite (suiteText 3 [(1, "valid"), (2, "valid"), (1, "invalid")])
+  expectAll [
+    expectFindings "a repeated tcId" (map duplicateIds dup),
+    expectNoFindings
+      "distinct tcIds"
+      (map
+        duplicateIds
+        (parseSuite (suiteText 3 [(1, "valid"), (2, "valid"), (3, "invalid")]))),
+  ]
+
+test "control: a count that disagrees with numberOfTests is found" = expectAll [
+  expectFindings
+    "declared 3, two cases"
+    (map countFindings (parseSuite (suiteText 3 [(1, "valid"), (2, "valid")]))),
+  expectNoFindings
+    "declared 2, two cases"
+    (map countFindings (parseSuite (suiteText 2 [(1, "valid"), (2, "valid")]))),
+]
+
+test "control: a document that is not a suite is an Err" = expectAll [
+  expectErr (parseSuite "not json"),
+  expectErr (parseSuite "{}"),
+]
+
+-- # hexField
+
+hexOf : String -> Json
+hexOf s = jObject [("k", JString s)]
+
+test "hexField: valid hex is Ok, odd length and non-hex are Err" = expectAll [
+  expectEqual (Ok [|255, 0, 16|]) (map toArray (hexField "k" (hexOf "ff0010"))),
+  expectEqual (Ok [||]) (map toArray (hexField "k" (hexOf ""))),
+  expectErr (hexField "k" (hexOf "ff001")),
+  expectErr (hexField "k" (hexOf "zz")),
+  expectErr (hexField "missing" (hexOf "ff")),
+  expectErr (hexField "k" (jObject [("k", JInt 1)])),
+]
+
+-- # The vendored suites
+
+suiteDir : Unit -> <Env "MEDAKA_ROOT"> String
+suiteDir () = underRoot "xcrypto/test/vectors/wycheproof"
+
+suitePaths : String -> <FileRead> Result String (List String)
+suitePaths dir = map (filter (endsWith ".json")) (walkFiles dir)
+
+-- | Every suite under `dir`, with its path.
+loadAll : String -> <FileRead> Result String (List (String, Suite))
+loadAll dir = do
+  paths <- suitePaths dir
+  traverse (p => map (s => (p, s)) (loadSuite p)) paths
+
+-- | The findings of `check` over every suite, each prefixed with its path.
+findingsOver : (Suite -> List String) -> List (String, Suite) -> List String
+findingsOver check suites =
+  flatMap (pair => map (f => "\{fst pair}: \{f}") (check (snd pair))) suites
+
+test "real tree: 20 suites load" =
+  expectEqual (Ok 20) (map length (loadAll (suiteDir ())))
+
+test "real tree: every suite holds numberOfTests cases" =
+  expectNoFindings
+    "case counts"
+    (map (findingsOver countFindings) (loadAll (suiteDir ())))
+
+test "real tree: tcIds are unique within every suite" =
+  expectNoFindings
+    "tcIds"
+    (map (findingsOver duplicateIds) (loadAll (suiteDir ())))
