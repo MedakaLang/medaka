@@ -1551,8 +1551,8 @@ createSessionNsid = "com.atproto.server.createSession"
    accepts it only if the store it transitions still holds that record.
 
    `None` is every request the handler will refuse without grading a
-   password: another route, a body with no string `identifier` or `password`,
-   or a store with no credential. The registry is consulted rather than
+   password: another route or a body with no string `identifier` or
+   `password`. The registry is consulted rather than
    trusted, as in `classifyServiceAuth`, so a request the router would not
    dispatch to `createSession` costs no derivation. `salt` is the fresh salt a
    successful login re-derives an outdated record under.
@@ -1579,16 +1579,18 @@ classifyLogin (Server _ registry _ _) salt hosting request = do
 
 -- The derivation a login owes: against the named account's record, offering
 -- the upgrade salt, or against the decoy record when the identifier names
--- nobody, offering none. A named account with no credential owes none.
+-- nobody, offering none. A named account with no credential is graded against
+-- the decoy as well, so it owes what an unknown identifier owes.
 loginCheckFor : Hosting -> Bytes -> String -> Password -> Option LoginCheck
 loginCheckFor hosting salt identifier presented =
+  let decoyCheck =
+    loginCheckBegin presented empty defaultIterations decoyCredential
   match hostingByIdentifier identifier hosting
-    None =>
-      Some (loginCheckBegin presented empty defaultIterations decoyCredential)
-    Some (_, store) =>
-      map
-        (loginCheckBegin presented salt defaultIterations)
-        (storeCredential store)
+    Some (_, store) => match storeCredential store
+      Some record =>
+        Some (loginCheckBegin presented salt defaultIterations record)
+      None => Some decoyCheck
+    None => Some decoyCheck
 
 -- ── framing raw bytes into a request ────────────────────────────────────────
 

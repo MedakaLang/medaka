@@ -21,12 +21,17 @@ export data ServiceSigners = ServiceSigners (M.Map String SecretKey)
 
 {- | The signers for the accounts this server hosts, one row per account.
 
-   A DID listed twice keeps its last key. -}
+   A DID listed twice is refused, as `hostingAdmit` refuses it, rather than
+   keeping one of its two keys; the refusal names no key and no DID. -}
 export
-makeServiceSigners : List (Account, SecretKey) -> ServiceSigners
+makeServiceSigners : List (Account, SecretKey) -> Result String ServiceSigners
 makeServiceSigners rows =
-  ServiceSigners
-    (M.fromList (map ((account, key) => (accountDid account, key)) rows))
+  let table =
+    M.fromList (map ((account, key) => (accountDid account, key)) rows)
+  if M.size table == length rows then
+    Ok (ServiceSigners table)
+  else
+    Err "service_signer: DID listed twice"
 
 {- | Sign one classifier-produced claim set with the key of `account` and hand
    the credential back.

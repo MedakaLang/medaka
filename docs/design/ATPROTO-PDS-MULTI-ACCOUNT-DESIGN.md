@@ -135,7 +135,9 @@ never selects the `Store`.
 addressing parameter, an identifier no account holds, and a host no account answers
 to are refused by the addressing function itself, with today's responses, and no
 handler runs. This preserves today's order of checks, because the hosted-account
-check is already the first parameter check in every read (§3).
+check is already the first parameter check in every read (§3), except on a hosted
+account that holds no repository, where a refusal for the addressing parameter now
+precedes `RepoNotFound` for the missing repository (only tests construct that state).
 
 The by-host rule: `/.well-known/did.json` answers the document of the account whose
 DID is `did:web:<host>`; failing that, the server's own document when `<host>` is

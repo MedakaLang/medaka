@@ -31,7 +31,7 @@ makeAccount : String -> String -> Result String Account
 makeAccount did handle = do
   () <- validateDid did
   () <- match validateHandle handle
-    Err message => Err "server_core: account handle: \{message}"
+    Err message => Err "hosting: account handle: \{message}"
     Ok () => Ok ()
   Ok (Account did handle)
 
