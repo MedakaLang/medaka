@@ -210,8 +210,10 @@ import shell.layout.{
   hostedAccounts,
   layoutNames,
   readLayout,
+  secretsAccountsDir,
   writeLayout,
 }
+import shell.layout_upgrade.{UpgradeResult(..), runLayoutUpgrade}
 import shell.rows.{Serve, Wire}
 import shell.persist.{
   credentialPath,
@@ -324,6 +326,23 @@ keygenSpec = spec "keygen" [
   switch
     ["--token-secret"]
     "write a new hex-encoded 32-byte session-token secret to secrets/token.hex",
+]
+
+{- | `pds upgrade-layout`'s roster: the account the one account of a layout-1
+   data directory becomes, and whether to take the lock without waiting. -}
+upgradeLayoutSpec : ArgSpec
+upgradeLayoutSpec = spec "upgrade-layout" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the account the layout-1 data directory holds, which is the DID its signing key and repository were made for",
+  value
+    ["--handle"]
+    "HANDLE"
+    "that account's handle, written to data/accounts/<did>/handle",
+  switch
+    ["--force-lock"]
+    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
 ]
 
 abort : String -> <Stderr> Unit
@@ -1509,6 +1528,43 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)
     listener <- liftIO (u => bindAddress port)
     bound server store dir serving relay statsInterval listener
 
+{- | `pds upgrade-layout --did D --handle H` — turn a layout-1 data directory
+   into layout 2, with the server stopped (`shell.layout_upgrade`).
+
+   It takes the data lock, so a running server refuses it, and it is safe to
+   run again after any interruption: it finishes what is left, and a finished
+   directory is reported as such. Until it finishes, `serve` refuses the
+   directory. It prints the DID and the number of steps and no secret. -}
+upgradeLayout : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", Stderr, Stdout> Unit
+upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
+  Err message => abort message
+  Ok parsed => match runUpgradeLayout parsed
+    Err message => abort "upgrade-layout: \{message}"
+    Ok AlreadyUpgraded =>
+      putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
+    Ok (Upgraded steps outcome) => do
+      let () = putStrLn "upgrade-layout: data directory lock: \{outcome}"
+      putStrLn
+        "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
+
+runUpgradeLayout : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result String UpgradeResult
+runUpgradeLayout parsed = match parsed.positionals
+  stray :: _ => Err "unexpected argument \{stray}"
+  [] => do
+    did <- required "--did" parsed
+    handle <- required "--handle" parsed
+    account <- makeAccount did handle
+    () <- requireDir dataDir
+    runLayoutUpgrade
+      (flag "--force-lock" parsed)
+      dataDir
+      "secrets"
+      "secrets/key.hex"
+      secretsAccountsDir
+      account
+
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
 keygen : List String ->
@@ -1536,13 +1592,15 @@ serve argv = match parseArgs serveSpec argv
   Ok parsed => runAsyncMain (start (configure parsed))
 
 {- | Everything this program may do, which is what `medaka manifest` reports:
-   `serve`'s row, plus the `secrets/` files `keygen` reads and writes.
+   `serve`'s row, plus the `secrets/` files `keygen` reads and writes and the
+   ones `upgrade-layout` moves.
 
-   `keygen` and `--version` each finish inside one synchronous step and never
-   reach `serve`. -}
-main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+   `keygen`, `upgrade-layout` and `--version` each finish inside one
+   synchronous step and never reach `serve`. -}
+main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 main = match args ()
   "keygen" :: rest => keygen rest
+  "upgrade-layout" :: rest => upgradeLayout rest
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
   -- routing it through `parseArgs` would answer a version request with an
   -- unknown-flag rejection.

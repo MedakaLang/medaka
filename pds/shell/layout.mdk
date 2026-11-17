@@ -266,6 +266,8 @@ createAccount (DataDir root) account head blocks credential = do
   () <- fsync accounts
   fsync staging
 
+-- | Replace an account directory's `handle` file with `account`'s handle.
+export
 writeHandle : DataDir d -> Account -> <FileWrite d> Result String Unit
 writeHandle (DataDir root) account =
   replaceDurablyIn
