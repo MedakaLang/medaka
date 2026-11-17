@@ -1,0 +1,184 @@
+{- | `lib.hosting`: who is hosted, and each account's state.
+
+   The two admission invariants (no shared DID, no shared handle ignoring
+   case), each lookup path, the one rule that `hostingWithStore` replaces and
+   never admits, and the order `hostingAccounts` reports. A `Store` has no
+   equality, so which one a lookup returned is told apart by the session
+   secret it carries. -}
+
+import test.{expectAll, expectEqual, expectTrue}
+import lib.hosting.{
+  Account,
+  Hosting,
+  accountDid,
+  accountHandle,
+  hostingAccounts,
+  hostingAdmit,
+  hostingByDid,
+  hostingByHandle,
+  hostingByIdentifier,
+  hostingEmpty,
+  hostingServerSecret,
+  hostingSize,
+  hostingWithServerSecret,
+  hostingWithStore,
+  makeAccount,
+}
+import lib.store.{Store, storeEmpty, storeServerSecret}
+import test.fixture_support.{fixtureStoreWithSecret, testKey}
+
+mustAccount : String -> String -> Account
+mustAccount did handle = match makeAccount did handle
+  Ok account => account
+  Err message => panic "hosting_test: account setup failed: \{message}"
+
+alice : Account
+alice = mustAccount "did:plc:aliceaccount" "alice.example"
+
+bob : Account
+bob = mustAccount "did:plc:bobaccount" "bob.example"
+
+-- | A store with no session secret.
+plainStore : Store
+plainStore = storeEmpty
+
+-- | A store carrying a session secret, so it is told apart from `plainStore`.
+markedStore : Store
+markedStore = fixtureStoreWithSecret testKey storeEmpty
+
+hasSecret : Store -> Bool
+hasSecret store = isSome (storeServerSecret store)
+
+admitted : Result String Hosting -> Hosting
+admitted (Ok hosting) = hosting
+admitted (Err message) = panic "hosting_test: admission failed: \{message}"
+
+refusal : Result String Hosting -> String
+refusal (Err message) = message
+refusal (Ok _) = "admitted"
+
+both : Hosting
+both = admitted (hostingAdmit bob plainStore (hostingOne alice markedStore))
+
+hostingOne : Account -> Store -> Hosting
+hostingOne account store = admitted (hostingAdmit account store hostingEmpty)
+
+didOf : Option (Account, Store) -> String
+didOf (Some (account, _)) = accountDid account
+didOf None = "none"
+
+markedOf : Option (Account, Store) -> String
+markedOf (Some (_, store)) = if hasSecret store then "marked" else "plain"
+markedOf None = "none"
+
+test "nobody is hosted to begin with" = expectAll [
+  expectEqual 0 (hostingSize hostingEmpty),
+  expectEqual 0 (length (hostingAccounts hostingEmpty)),
+]
+
+test "an admitted account is hosted and found by its DID" =
+  let hosting = hostingOne alice markedStore
+  expectAll [
+    expectEqual 1 (hostingSize hosting),
+    expectEqual
+      "did:plc:aliceaccount"
+      (didOf (hostingByDid "did:plc:aliceaccount" hosting)),
+    expectEqual
+      "marked"
+      (markedOf (hostingByDid "did:plc:aliceaccount" hosting)),
+  ]
+
+test "a second account with the same DID is refused" =
+  let imposter = mustAccount "did:plc:aliceaccount" "other.example"
+  expectEqual
+    "hosting: DID already hosted: did:plc:aliceaccount"
+    (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
+
+test "a second account whose handle differs only in case is refused" =
+  let imposter = mustAccount "did:plc:another" "ALICE.example"
+  expectEqual
+    "hosting: handle already hosted: ALICE.example"
+    (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
+
+test "a DID is compared exactly, not ignoring case" =
+  expectEqual
+    "none"
+    (didOf (hostingByDid "DID:PLC:ALICEACCOUNT" (hostingOne alice markedStore)))
+
+test "a handle is found whatever its case" =
+  let hosting = hostingOne alice markedStore
+  expectAll [
+    expectEqual
+      "did:plc:aliceaccount"
+      (didOf (hostingByHandle "alice.example" hosting)),
+    expectEqual
+      "did:plc:aliceaccount"
+      (didOf (hostingByHandle "Alice.EXAMPLE" hosting)),
+  ]
+
+test "an identifier is a DID when it matches one, else a handle" = expectAll [
+  expectEqual
+    "did:plc:bobaccount"
+    (didOf (hostingByIdentifier "did:plc:bobaccount" both)),
+  expectEqual
+    "did:plc:bobaccount"
+    (didOf (hostingByIdentifier "BOB.example" both)),
+  expectEqual
+    "did:plc:aliceaccount"
+    (didOf (hostingByIdentifier "alice.example" both)),
+]
+
+test "an unknown DID, handle or identifier finds nobody" = expectAll [
+  expectEqual "none" (didOf (hostingByDid "did:plc:nobody" both)),
+  expectEqual "none" (didOf (hostingByHandle "nobody.example" both)),
+  expectEqual "none" (didOf (hostingByIdentifier "nobody.example" both)),
+  expectEqual "none" (didOf (hostingByIdentifier "did:plc:nobody" hostingEmpty)),
+]
+
+test "hostingWithStore replaces the store of a hosted account" =
+  let replaced = hostingWithStore alice plainStore both
+  expectAll [
+    expectEqual
+      "plain"
+      (markedOf (hostingByDid "did:plc:aliceaccount" replaced)),
+    expectEqual "plain" (markedOf (hostingByDid "did:plc:bobaccount" replaced)),
+    expectEqual 2 (hostingSize replaced),
+  ]
+
+test "hostingWithStore does not admit an account that is not hosted" =
+  let replaced = hostingWithStore bob markedStore (hostingOne alice plainStore)
+  expectAll [
+    expectEqual 1 (hostingSize replaced),
+    expectEqual "none" (didOf (hostingByDid "did:plc:bobaccount" replaced)),
+  ]
+
+test "hostingAccounts is ascending by DID whatever the admission order" =
+  let forward =
+    admitted (hostingAdmit bob plainStore (hostingOne alice plainStore))
+  let backward =
+    admitted (hostingAdmit alice plainStore (hostingOne bob plainStore))
+  expectAll [
+    expectEqual
+      ["did:plc:aliceaccount", "did:plc:bobaccount"]
+      (map accountDid (hostingAccounts forward)),
+    expectEqual
+      ["did:plc:aliceaccount", "did:plc:bobaccount"]
+      (map accountDid (hostingAccounts backward)),
+    expectEqual
+      ["alice.example", "bob.example"]
+      (map accountHandle (hostingAccounts backward)),
+  ]
+
+test "the session secret is unset until configured, then readable" =
+  let configured = hostingWithServerSecret testKey hostingEmpty
+  expectAll [
+    expectTrue (isNone (hostingServerSecret hostingEmpty)),
+    expectTrue (isSome (hostingServerSecret configured)),
+  ]
+
+test "admitting an account keeps the configured session secret" =
+  let configured = hostingWithServerSecret testKey hostingEmpty
+  expectTrue
+    (isSome
+      (hostingServerSecret
+        (admitted (hostingAdmit alice plainStore configured))))

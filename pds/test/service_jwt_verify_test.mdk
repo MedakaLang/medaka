@@ -24,7 +24,8 @@ import test_process.{medakaRoot, underRoot}
 import lib.jws.{b64uEncode}
 import lib.jwt.{ServiceAuthRequest(..), es256kSignature, mintServiceToken}
 import lib.repo.{repoInitFromKeyBytes, repoPublicKey}
-import lib.server_core.{Account, accountDid, serverDid}
+import lib.hosting.{Account, accountDid}
+import lib.server_core.{PdsHost, serverDid}
 import lib.service_jwt_verify.{
   ServiceJwtClaims(..),
   ServiceJwtExpectation(..),
@@ -36,7 +37,7 @@ import lib.sign.{
   PublicKey, SecretKey, Sign, publicKeyFromCompressed, secretKeyFromBytes
 }
 import lib.store.{Store, storeRepo}
-import test.fixture_support.{fixtureAccount, fixtureStore}
+import test.fixture_support.{fixtureAccount, fixtureHost, fixtureStore}
 import lib.tid.{tidParse}
 
 -- ── the answer key ──────────────────────────────────────────────────────────
@@ -303,6 +304,9 @@ ownDid = "did:plc:servicejwtverifytest"
 account : Account
 account = fixtureAccount ownDid "verify.test" "pds.verify.test"
 
+testHost : PdsHost
+testHost = fixtureHost "pds.verify.test"
+
 testInstant : Int
 testInstant = 1700000000
 
@@ -341,7 +345,7 @@ ownExpectation : Int -> <Sign "commit"> ServiceJwtExpectation
 ownExpectation now = ServiceJwtExpectation {
   issuerKey = storeKey (),
   issuer = accountDid account,
-  audience = serverDid account,
+  audience = serverDid testHost,
   method = uploadBlobNsid,
   nowSeconds = now,
 }
@@ -352,7 +356,7 @@ mintedToken () =
     "service_jwt_verify_test: mint"
     (mintServiceToken signingKey ServiceAuthRequest {
       iss = accountDid account,
-      aud = serverDid account,
+      aud = serverDid testHost,
       lxm = Some uploadBlobNsid,
       jti = "00112233445566778899aabbccddeeff",
       iat = testInstant,

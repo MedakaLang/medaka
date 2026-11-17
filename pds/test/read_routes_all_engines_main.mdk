@@ -70,7 +70,7 @@ import lib.proxy.{
   protectedMethods,
 }
 import lib.server_core.{
-  Account,
+  PdsHost,
   ProxyDecision(..),
   RequestContext(..),
   Server,
@@ -88,7 +88,7 @@ import lib.store.{
   storeSize,
 }
 import test.fixture_support.{
-  fixtureAccount,
+  fixtureHost,
   fixtureHandleBytes,
   fixtureServer,
   fixtureStoreWithSecret,
@@ -113,8 +113,8 @@ expectedDidDocument : String
 expectedDidDocument =
   "{\"@context\":[\"https://www.w3.org/ns/did/v1\"],\"id\":\"did:web:pds.example\",\"service\":[{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\",\"serviceEndpoint\":\"https://pds.example\"}]}"
 
-mustAccount : Account
-mustAccount = fixtureAccount accountDidText accountHandleText accountHostText
+mustHost : PdsHost
+mustHost = fixtureHost accountHostText
 
 mustServer : Server <Mint {"access", "refresh"}, Sign "commit">
 mustServer = fixtureServer accountDidText accountHandleText accountHostText
@@ -442,7 +442,7 @@ proxyAccessToken () =
   mintAccessToken
     proxySessionKey
     accountDidText
-    (accessAudience mustAccount)
+    (accessAudience mustHost)
     "read-routes-proxy-cells"
     1699999000
     1700003600

@@ -4,10 +4,11 @@
 -- identical: only the signatures differ.
 
 import lib.handlers.{ServerLinks, pdsHandler}
-import lib.server_core.{Account, Server, makeServer}
+import lib.hosting.{Account}
+import lib.server_core.{PdsHost, Server, makeServer}
 import lib.xrpc.{Registry}
 
 export
-serverOf : Account -> Registry -> ServerLinks -> Server <>
-serverOf account registry links =
-  makeServer account registry (pdsHandler account links "0.0.0")
+serverOf : PdsHost -> Account -> Registry -> ServerLinks -> Server <>
+serverOf host account registry links =
+  makeServer host account registry (pdsHandler host account links "0.0.0")

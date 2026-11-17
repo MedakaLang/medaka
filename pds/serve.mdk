@@ -3,7 +3,8 @@
 
    Every configuration value arrives as a command-line flag or as a file at a
    fixed path, and is admitted before anything is bound: a bad DID,
-   handle, or hostname is rejected by `lib.server_core`'s `makeAccount`, an
+   handle is rejected by `lib.hosting`'s `makeAccount`, a bad hostname by
+   `lib.server_core`'s `makeHost`, an
    unreadable or non-hex signing key by `readHexBytes`, a data directory that
    is not a directory by `requireDir`,
    and a repository whose head does not verify under the configured key by
@@ -125,9 +126,8 @@ import lib.repo.{
   repoInit,
   repoLatestCommit,
 }
-import lib.server_core.{
-  Server, accountDid, accountHostname, makeAccount, serverAccount
-}
+import lib.hosting.{accountDid, makeAccount}
+import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey, secretKeyFromBytes}
 import lib.cid.{Cid, cidToString}
 import lib.event_log_record.{eventLogRetentionSeconds}
@@ -855,8 +855,9 @@ configure parsed = do
   port <- requiredPort parsed
   statsInterval <- statsIntervalOf parsed
   let trustedProxy = TrustedProxy (flag "--trusted-proxy" parsed)
-  account <- makeAccount did handle hostname
-  () <- requireDidHostnameCase (accountDid account) (accountHostname account)
+  account <- makeAccount did handle
+  host <- makeHost hostname
+  () <- requireDidHostnameCase (accountDid account) (hostName host)
   let links =
     makeServerLinks
       (flagValue "--privacy-policy-url" parsed)
@@ -865,7 +866,7 @@ configure parsed = do
   -- Read once at startup, not per request: `_health`'s body is this build's
   -- own provenance, which cannot change while the process is running.
   let version = versionString ()
-  server <- pdsServer account links version
+  server <- pdsServer host account links version
   secret <- readSigningKey ()
   -- Admitted here, beside the other supplied configuration and ahead of
   -- every generated secret: a run refused for a malformed appview DID must
@@ -1100,8 +1101,7 @@ announce port lis store dir server serving relay statsInterval signalFd = defer
   _ <- liftIO (u => ready port)
   _ <- match relay
     None => deferPure ()
-    Some target =>
-      spawn (announceToRelay target (accountHostname (serverAccount server)))
+    Some target => spawn (announceToRelay target (hostName (serverHost server)))
   storeRef <- liftIO (u => Ref store)
   outcome <- runServer server dir storeRef lis serving statsInterval signalFd
   liftIO (u => reportOutcome outcome)

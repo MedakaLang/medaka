@@ -192,20 +192,18 @@ import lib.credential.{
 import lib.jwt.{SessionKey, mintAccessToken, mintRefreshToken}
 import lib.resource_limits.{maxBlobBytes}
 import lib.sign.{PublicKey}
+import lib.hosting.{Account, accountDid, accountHandle, identifiesAccount}
 import lib.server_core.{
-  Account,
   AuthOutcome(..),
   Handler,
+  PdsHost,
   RequestContext(..),
   Server,
   accessAudience,
-  accountDid,
-  accountHandle,
-  accountHostname,
   announceIdentityHeader,
   createSessionNsid,
   getServiceAuthNsid,
-  identifiesAccount,
+  hostName,
   makeServer,
   refreshAudience,
   serverDid,
@@ -1160,10 +1158,10 @@ recordEndpoints = do
 
 -- | A configured record-write server for one account.
 export
-recordServer : Account -> Result String (Server <Sign "commit">)
-recordServer account = do
+recordServer : PdsHost -> Account -> Result String (Server <Sign "commit">)
+recordServer host account = do
   registry <- recordRegistry
-  Ok (makeServer account registry (recordHandler account))
+  Ok (makeServer host account registry (recordHandler account))
 
 -- ── query-parameter admission ───────────────────────────────────────────────
 
@@ -1506,8 +1504,12 @@ applyListRecords account store params = do
    this host's own `did:web` and the two subjects therefore coincide
    (`wellKnownDidJson`, below); under any other DID method that URL serves
    `didWebDocument`, which describes the server and carries no key at all. -}
-applyDescribeRepo : Account -> Store -> List QueryParam -> Result Response Json
-applyDescribeRepo account store params = do
+applyDescribeRepo : PdsHost ->
+  Account ->
+  Store ->
+  List QueryParam ->
+  Result Response Json
+applyDescribeRepo host account store params = do
   repo <- requireConfiguredRepo store
   target <- requiredParam "repo" params
   () <- requireHostedIdentifier "repo" account target
@@ -1518,7 +1520,7 @@ applyDescribeRepo account store params = do
     (jObject [
       ("did", JString (accountDid account)),
       ("handle", JString (accountHandle account)),
-      ("didDoc", accountDidDocument account (repoPublicKey repo)),
+      ("didDoc", accountDidDocument host account (repoPublicKey repo)),
       ("collections", jArray (map JString collections)),
       ("handleIsCorrect", JBool True),
     ])
@@ -2098,8 +2100,8 @@ identityEndpoints = do
    this is deliberately not the `did:key` method's deterministic document and
    carries neither that method's `#<multibase>` fragment nor its verification
    relationships. -}
-accountDidDocument : Account -> PublicKey -> Json
-accountDidDocument account publicKey =
+accountDidDocument : PdsHost -> Account -> PublicKey -> Json
+accountDidDocument host account publicKey =
   let did = accountDid account
   jObject [
     (
@@ -2128,26 +2130,26 @@ accountDidDocument account publicKey =
         jObject [
           ("id", JString "#atproto_pds"),
           ("type", JString "AtprotoPersonalDataServer"),
-          ("serviceEndpoint", JString "https://\{accountHostname account}"),
+          ("serviceEndpoint", JString "https://\{hostName host}"),
         ],
       ],
     ),
   ]
 
-{- | This PDS's own did:web document, keyed by the hostname `makeAccount`
+{- | This PDS's own did:web document, keyed by the hostname `makeHost`
    admitted. It describes the SERVER (its atproto service endpoint), not the
    hosted account — `accountDidDocument`, above, is the account's. -}
-didWebDocument : Account -> Json
-didWebDocument account = jObject [
+didWebDocument : PdsHost -> Json
+didWebDocument host = jObject [
   ("@context", jArray [JString "https://www.w3.org/ns/did/v1"]),
-  ("id", JString (serverDid account)),
+  ("id", JString (serverDid host)),
   (
     "service",
     jArray [
       jObject [
         ("id", JString "#atproto_pds"),
         ("type", JString "AtprotoPersonalDataServer"),
-        ("serviceEndpoint", JString "https://\{accountHostname account}"),
+        ("serviceEndpoint", JString "https://\{hostName host}"),
       ],
     ],
   ),
@@ -2166,8 +2168,8 @@ didWebDocument account = jObject [
 
    The comparison is exact because a DID is case-sensitive (`sameHandle`,
    above, is where the case-insensitive half of that rule lives). It is also
-   total: a hostname reaches `Account` only through `makeAccount`, which grades
-   it with `validateHandle` — ASCII domain labels — so no `Account` can carry
+   total: a hostname reaches `PdsHost` only through `makeHost`, which grades
+   it with `validateHandle` — ASCII domain labels — so no `PdsHost` can carry
    the port a `did:web` identifier would have to percent-encode. A `--did`
    that names this server's own hostname but disagrees with it only by case
    never reaches this function at all: `pds.serve`'s `requireDidHostnameCase`
@@ -2178,18 +2180,18 @@ didWebDocument account = jObject [
    A server with no configured repository has no signing key to publish and
    serves the server document whatever its DID says. This route answers `200`
    before a repository exists and must keep doing so. -}
-wellKnownDidJson : Account -> Store -> Json
-wellKnownDidJson account store =
-  if accountDid account /= serverDid account then
-    didWebDocument account
+wellKnownDidJson : PdsHost -> Account -> Store -> Json
+wellKnownDidJson host account store =
+  if accountDid account /= serverDid host then
+    didWebDocument host
   else match storeRepo store
-    Some repo => accountDidDocument account (repoPublicKey repo)
-    None => didWebDocument account
+    Some repo => accountDidDocument host account (repoPublicKey repo)
+    None => didWebDocument host
 
-wellKnownResponse : Account -> Store -> WellKnown -> Response
-wellKnownResponse account store WellKnownDidDocument =
-  jsonOkResponse (wellKnownDidJson account store)
-wellKnownResponse account _ WellKnownAtprotoDid =
+wellKnownResponse : PdsHost -> Account -> Store -> WellKnown -> Response
+wellKnownResponse host account store WellKnownDidDocument =
+  jsonOkResponse (wellKnownDidJson host account store)
+wellKnownResponse _ account _ WellKnownAtprotoDid =
   bytesOkResponse "text/plain; charset=utf-8" (encodeUtf8 (accountDid account))
 
 -- | The health probe's body: the running build's own version stamp, in the
@@ -2249,25 +2251,26 @@ refreshGraceSeconds = 7200
    the token that replaced it — distinct values. They differ from each other in
    audience and lifetime, which is what stops either being presented as the
    other. -}
-mintSessionTokens : Account ->
+mintSessionTokens : PdsHost ->
+  Account ->
   SessionKey ->
   RequestContext ->
   <Mint {"access", "refresh"}> (String, String)
-mintSessionTokens account secret context =
+mintSessionTokens host account secret context =
   let tokenId = Hex.encode context.nonce
   let issued = context.nowSeconds
   (
     mintAccessToken
       secret
       (accountDid account)
-      (accessAudience account)
+      (accessAudience host)
       tokenId
       issued
       (issued + accessTokenSeconds),
     mintRefreshToken
       secret
       (accountDid account)
-      (refreshAudience account)
+      (refreshAudience host)
       tokenId
       issued
       (issued + refreshTokenSeconds),
@@ -2332,12 +2335,13 @@ checkLogin account identifier verdict credential =
    The `password` field is still required here, for the refusal a body without
    one is owed, but its value was graded before the request arrived: this
    handler reads only the verdict `context.login` carries. -}
-applyCreateSession : Account ->
+applyCreateSession : PdsHost ->
+  Account ->
   RequestContext ->
   Store ->
   Json ->
   <Mint {"access", "refresh"}> Result Response (Store, Json)
-applyCreateSession account context store body = do
+applyCreateSession host account context store body = do
   () <- requireObject body
   identifier <- requiredString "identifier" body
   _ <- requiredString "password" body
@@ -2351,7 +2355,7 @@ applyCreateSession account context store body = do
     (authenticationRequired "Invalid identifier or password")
     (storeCredential store)
   upgrade <- checkLogin account identifier context.login credential
-  let (access, refresh) = mintSessionTokens account secret context
+  let (access, refresh) = mintSessionTokens host account secret context
   Ok (
     storeSessionOpen
       (sessionFingerprint access)
@@ -2382,12 +2386,13 @@ rehashed (Some upgraded) store = storeWithCredential upgraded store
    refresh and is answered with a fresh pair in the same family; past that it
    is a copy, the family is revoked, and the refusal carries the revoked
    store so the revocation is kept. -}
-applyRefreshSession : Account ->
+applyRefreshSession : PdsHost ->
+  Account ->
   RequestContext ->
   Bytes ->
   Store ->
   <Mint {"access", "refresh"}> (Store, Response)
-applyRefreshSession account context presented store =
+applyRefreshSession host account context presented store =
   match storeServerSecret store
     None => (
       store,
@@ -2395,7 +2400,7 @@ applyRefreshSession account context presented store =
         "This server has no session secret configured and can issue no session",
     )
     Some secret =>
-      let (access, refresh) = mintSessionTokens account secret context
+      let (access, refresh) = mintSessionTokens host account secret context
       let rotation =
         storeSessionRotate
           presented
@@ -2459,24 +2464,26 @@ finishSession _ (Ok (next, output)) = (next, jsonOkResponse output)
    is reached only by a direct caller of `handle`. Such a caller holds no key
    either, and is told so rather than being handed a 404 for a route that
    exists. -}
-sessionHandled : Account ->
+sessionHandled : PdsHost ->
+  Account ->
   RequestContext ->
   AuthOutcome ->
   Store ->
   XrpcCall ->
   <Mint {"access", "refresh"}> Option (Store, Response)
-sessionHandled account context _ store (ProcedureJsonCall nsid _ body)
+sessionHandled host account context _ store (ProcedureJsonCall nsid _ body)
   | nsid == createSessionNsid =
-    Some (finishSession store (applyCreateSession account context store body))
+    Some
+      (finishSession store (applyCreateSession host account context store body))
   | otherwise = None
-sessionHandled account context outcome store (ProcedureNoInputCall nsid _)
+sessionHandled host account context outcome store (ProcedureNoInputCall nsid _)
   | nsid == refreshSessionNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
     ServiceAuthenticated _ =>
       Some (store, authenticationRequired "Authentication Required")
     Authenticated _ presented =>
-      Some (applyRefreshSession account context presented store)
+      Some (applyRefreshSession host account context presented store)
   | nsid == deleteSessionNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
@@ -2485,7 +2492,7 @@ sessionHandled account context outcome store (ProcedureNoInputCall nsid _)
     Authenticated _ presented =>
       Some (finishSession store (applyDeleteSession context presented store))
   | otherwise = None
-sessionHandled account _ outcome store (QueryCall nsid _)
+sessionHandled _ account _ outcome store (QueryCall nsid _)
   | nsid == getSessionNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
@@ -2499,7 +2506,7 @@ sessionHandled account _ outcome store (QueryCall nsid _)
       Some (store, authenticationRequired "Authentication Required")
     Authenticated _ _ => Some (store, serviceAuthUnavailableResponse)
   | otherwise = None
-sessionHandled _ _ _ _ _ = None
+sessionHandled _ _ _ _ _ _ = None
 
 {- | The success envelope `com.atproto.server.getServiceAuth` answers with,
    once the shell has signed the claim set the seam produced.
@@ -2563,22 +2570,23 @@ finishRead (Ok value) = jsonOkResponse value
 {- | The read/sync/identity queries, the two well-knowns, and the
    health probe, or `None` for a call this half does not own. It returns a
    bare `Response` because no route here can transition the `Store`. -}
-readHandled : Account ->
+readHandled : PdsHost ->
+  Account ->
   ServerLinks ->
   String ->
   Store ->
   XrpcCall ->
   Option Response
-readHandled account _ _ store (WellKnownCall wellKnown) =
-  Some (wellKnownResponse account store wellKnown)
-readHandled _ _ version _ HealthCall = Some (healthResponse version)
-readHandled account links _ store (QueryCall nsid params)
+readHandled host account _ _ store (WellKnownCall wellKnown) =
+  Some (wellKnownResponse host account store wellKnown)
+readHandled _ _ _ version _ HealthCall = Some (healthResponse version)
+readHandled host account links _ store (QueryCall nsid params)
   | nsid == getRecordNsid =
     Some (finishRead (applyGetRecord account store params))
   | nsid == listRecordsNsid =
     Some (finishRead (applyListRecords account store params))
   | nsid == describeRepoNsid =
-    Some (finishRead (applyDescribeRepo account store params))
+    Some (finishRead (applyDescribeRepo host account store params))
   | nsid == describeServerNsid =
     Some (finishRead (applyDescribeServer account links))
   | nsid == getRepoNsid =
@@ -2600,7 +2608,7 @@ readHandled account links _ store (QueryCall nsid params)
   | nsid == resolveHandleNsid =
     Some (finishRead (applyResolveHandle account params))
   | otherwise = None
-readHandled _ _ _ _ _ = None
+readHandled _ _ _ _ _ _ = None
 
 -- ── app.bsky.actor.getPreferences / putPreferences ──────────────────────────
 
@@ -2697,23 +2705,24 @@ preferencesHandled _ _ _ = None
    health probe — so the order below is a formality rather than a
    precedence. -}
 export
-pdsHandler : Account ->
+pdsHandler : PdsHost ->
+  Account ->
   ServerLinks ->
   String ->
   Handler <Mint {"access", "refresh"}, Sign "commit">
-pdsHandler account links version context outcome store call =
+pdsHandler host account links version context outcome store call =
   let recorded = recordHandled account context store call
   -- Each probe is a whole endpoint handler (store update, Mint/Sign effects); only the first match may run.
   -- lint-disable-next-line rule-orelse-staircase
   match recorded
     Some result => result
-    None => match sessionHandled account context outcome store call
+    None => match sessionHandled host account context outcome store call
       Some result => result
       None => match preferencesHandled outcome store call
         Some result => result
         None => match identityHandled account outcome store call
           Some result => result
-          None => match readHandled account links version store call
+          None => match readHandled host account links version store call
             Some response => (store, response)
             None => (store, unhandledRoute call)
 
@@ -2798,10 +2807,11 @@ concatEndpoints (endpoint :: more) rest = endpoint :: concatEndpoints more rest
 -- | A configured full-API server for one account, with the operator's
 -- `describeServer` links and its own version stamp for `_health`.
 export
-pdsServer : Account ->
+pdsServer : PdsHost ->
+  Account ->
   ServerLinks ->
   String ->
   Result String (Server <Mint {"access", "refresh"}, Sign "commit">)
-pdsServer account links version = do
+pdsServer host account links version = do
   registry <- pdsRegistry
-  Ok (makeServer account registry (pdsHandler account links version))
+  Ok (makeServer host account registry (pdsHandler host account links version))

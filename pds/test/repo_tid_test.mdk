@@ -42,7 +42,8 @@ import lib.repo.{
   repoTree,
   repoUpdate,
 }
-import lib.server_core.{Account, AuthOutcome(..)}
+import lib.hosting.{Account}
+import lib.server_core.{AuthOutcome(..)}
 import lib.store.{Store, storeRepo}
 import lib.xrpc.{XrpcCall(..)}
 import test.fixture_support.{contextAt, fixtureAccount, fixtureStore}
