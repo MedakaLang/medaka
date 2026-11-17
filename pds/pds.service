@@ -9,11 +9,14 @@
 # who is asserting that fact by passing the flag — this process has no way
 # to verify it.
 #
-# Replace the placeholders (WorkingDirectory, ExecStart's --did/--handle/
-# --hostname, User/Group) before installing. Neither the data directory nor
-# the secrets are named here: `pdsd` serves `data/` under WorkingDirectory and
-# reads its secrets from `secrets/` beside it (`secrets/key.hex`, and
-# `secrets/token.hex` when present). Copy to
+# Replace the placeholders (WorkingDirectory, ExecStart's --hostname,
+# User/Group) before installing. Neither the data directory, the accounts nor
+# the secrets are named here: `pdsd` serves `data/` under WorkingDirectory,
+# hosts every account `data/accounts/` lists, and reads its secrets from
+# `secrets/` beside it (each account's `secrets/accounts/<did>/key.hex`, and
+# `secrets/token.hex` when present). The first account is created once, by
+# hand, with `pdsd --init --did ... --handle ...` (docs/ops/PDS-DEPLOY.md).
+# Copy to
 # /etc/systemd/system/pds.service, then:
 #   systemctl daemon-reload && systemctl enable --now pds
 #
@@ -75,8 +78,6 @@ User=pds
 Group=pds
 WorkingDirectory=/opt/pds
 ExecStart=/opt/pds/pdsd \
-	--did did:web:pds.example.com \
-	--handle alice.pds.example.com \
 	--hostname pds.example.com \
 	--port 8080 \
 	--trusted-proxy

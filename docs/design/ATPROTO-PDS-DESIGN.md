@@ -930,19 +930,19 @@ test this process can make, and will find out about its own displacement only
 at its next beat; `--force-lock` covers the opposite direction, taking a lock
 immediately rather than waiting the window out.
 
-**Recovery runs before the genesis quartet, and `completeGenesisEvents` checks
-that it did.** `refuseLostPointer` (`pds/shell/genesis.mdk`) reads the
-last-promoted pointer as the whole truth about how far the quartet got, and
-that reading is true only of a log nothing still owes — a staged entry is a
-promotion a previous process began, whose entry file may already sit beside a
-pointer that has not moved, which is the exact shape `refuseLostPointer`
-refuses. So `configure` calls `eventLogApplyRecovery` first and
-`completeGenesisEvents` second, and the order is enforced rather than merely
-written down: `completeGenesisEvents` refuses outright if a staged entry is
-still present, naming the ordering as the fault instead of blaming the
-operator's data. `pds/test/serve_e2e.sh` case 64 grades the legitimate case the
-order exists for — a lost pointer over a still-owed staged entry recovering
-into a clean start.
+**Recovery runs before the genesis quartets, and `completeAccountsGenesis`
+checks that it did.** Each account's quartet progress is its own `genesis`
+file; `planAccountsGenesis` (`pds/shell/genesis.mdk`) plans every account's
+steps against the log's next sequence as recovery WILL leave it, and refuses a
+log holding an entry numbered at or past that sequence (a lost or rolled-back
+pointer). A staged entry is a promotion a previous process began, whose entry
+file may already sit beside a pointer that has not moved, so `configure` calls
+`eventLogApplyRecovery` first and `completeAccountsGenesis` second, and the
+order is enforced rather than merely written down: `completeAccountsGenesis`
+refuses outright if a staged entry is still present, naming the ordering as
+the fault instead of blaming the operator's data. `pds/test/serve_e2e.sh` case
+64 grades the legitimate case the order exists for — a lost pointer over a
+still-owed staged entry recovering into a clean start.
 
 **Loopback only.** The listener binds `127.0.0.1` and nothing else
 (`bindAddress`, `pds/shell/server.mdk`), and no flag changes the address, so

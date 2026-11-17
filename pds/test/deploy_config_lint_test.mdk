@@ -543,11 +543,42 @@ firehoseTimeoutsIn (Ok path) = firehoseTimeouts path
    Comment lines are skipped, since the unit's header names the flag in
    prose. -}
 bindFlags : String -> <FileRead> Result String (List String)
-bindFlags path = match readFile path
+bindFlags path = do
+  tokens <- unitTokens path
+  Ok (map (boundTo path) (bindValues tokens))
+
+-- Every word on the unit's uncommented lines.
+unitTokens : String -> <FileRead> Result String (List String)
+unitTokens path = match readFile path
   Err e => Err "could not read \{path}: \{e}"
   Ok content =>
-    let tokens = flatMap words (filter (l => not (isComment l)) (lines content))
-    Ok (map (boundTo path) (bindValues tokens))
+    Ok (flatMap words (filter (l => not (isComment l)) (lines content)))
+
+{- | One violation line per account flag on the unit's command line.
+
+   `pdsd` hosts the accounts `data/accounts/` lists: `--did` and `--handle`
+   without `--init` are refused, and `--init` is refused over a data
+   directory that already hosts an account, so a unit passing any of the
+   three does not start (after its first run, for `--init`). The first
+   account is created by hand, once. -}
+accountFlags : String -> <FileRead> Result String (List String)
+accountFlags path = do
+  tokens <- unitTokens path
+  Ok
+    (map
+      (token =>
+        "\{path}: ExecStart passes \{token}, which pdsd refuses: it hosts the accounts data/accounts/ lists")
+      (filter isAccountFlag tokens))
+
+isAccountFlag : String -> Bool
+isAccountFlag token =
+  any
+    (flag => token == flag || startsWith "\{flag}=" token)
+    ["--did", "--handle", "--init"]
+
+accountFlagsIn : Result String String -> <FileRead> Result String (List String)
+accountFlagsIn (Err e) = Err e
+accountFlagsIn (Ok path) = accountFlags path
 
 isComment : String -> Bool
 isComment line = startsWith "#" (trim line)
@@ -620,6 +651,11 @@ test "pds.service passes no --bind" =
   expectNoFindings
     "pds/pds.service passes a --bind flag pdsd refuses"
     (bindFlags (service ()))
+
+test "pds.service passes no --did, --handle or --init" =
+  expectNoFindings
+    "pds/pds.service passes an account flag pdsd refuses"
+    (accountFlags (service ()))
 
 test "pds-egress.service carries every required hardening directive" =
   expectNoFindings
@@ -954,6 +990,17 @@ test "mutation control: an explicit loopback --bind is caught too" =
         (service ())
         "pds.service.bind-loopback"
         (substituting "--port 8080" "--bind 127.0.0.1 --port 8080")))
+
+test "mutation control: a pds.service still passing --did and --handle is caught" =
+  expectFindings
+    "--did and --handle on pds.service"
+    (accountFlagsIn
+      (mutantOf
+        (service ())
+        "pds.service.account-flags"
+        (substituting
+          "--port 8080"
+          "--did did:web:pds.example.com --handle=alice.pds.example.com --port 8080")))
 
 test "mutation control: an alert unit that forgets its successful incident is caught" =
   expectFindings

@@ -329,7 +329,7 @@ here, the service may be running perfectly and the question is what an
 attacker now holds.
 
 **What is on the box, and what holding it means.** The signing key
-(`/opt/pds/secrets/key.hex`), the session-token secret, and the account
+(`/opt/pds/secrets/accounts/<did>/key.hex`), the session-token secret, and the account
 credential. An attacker with all three can sign commits as this DID, mint
 sessions, and answer as this server. The backup *recipient* public key is
 there too and is not a secret; the age private key is not on the box, so
