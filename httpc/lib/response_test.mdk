@@ -16,17 +16,9 @@ import lib.response.{
   status,
   trailers,
 }
-import list.{range}
 import string.{repeat}
 import test.{expectEach, expectEqual}
-
--- The fields as names and values, in order.
-fieldsOf : List (String, String) -> Result String (List H.Header)
-fieldsOf [] = Ok []
-fieldsOf ((name, value) :: rest) = do
-  first <- H.makeHeader name (encodeUtf8 value)
-  others <- fieldsOf rest
-  Ok (first :: others)
+import testkit.script.{headerTexts, responseBytes}
 
 -- A response the stdlib builds, serializes and parses.
 sent : Int ->
@@ -35,9 +27,8 @@ sent : Int ->
   String ->
   Result String Response
 sent code why fs content = do
-  hs <- fieldsOf fs
-  built <- H.makeResponse code why hs (encodeUtf8 content)
-  parsed <- H.parseResponse (H.serializeResponse built)
+  bytes <- responseBytes code why fs content
+  parsed <- H.parseResponse bytes
   Ok (fromParsed parsed)
 
 -- A response parsed from the bytes as written.
@@ -46,9 +37,6 @@ parsedFrom raw = map fromParsed (H.parseResponse (encodeUtf8 raw))
 
 texts : List Bytes -> List (Option String)
 texts = map B.decodeUtf8
-
-pairTexts : List H.Header -> List (String, Option String)
-pairTexts hs = map (h => (H.headerName h, B.decodeUtf8 (H.headerValue h))) hs
 
 fixture : Result String Response
 fixture =
@@ -81,7 +69,7 @@ test "headers keeps the order and the duplicates, with the names lowercased" =
       ("set-cookie", Some "b=2"),
       ("content-length", Some "4"),
     ])
-    (map (r => pairTexts (headers r)) fixture)
+    (map (r => headerTexts (headers r)) fixture)
 
 test "header finds the first field of a name in any case" = expectEach [
   (
@@ -167,28 +155,25 @@ test "a chunked body has its coding removed and its trailers kept apart" = expec
       "trailers",
       expectEqual
         (Ok [("x-t", Some "v")])
-        (map (r => pairTexts (trailers r)) (parsedFrom chunked)),
+        (map (r => headerTexts (trailers r)) (parsedFrom chunked)),
     ),
     (
       "headers are not trailers",
       expectEqual
         (Ok [("transfer-encoding", Some "chunked"), ("trailer", Some "x-t")])
-        (map (r => pairTexts (headers r)) (parsedFrom chunked)),
+        (map (r => headerTexts (headers r)) (parsedFrom chunked)),
     ),
     (
       "no trailers when not chunked",
-      expectEqual (Ok []) (map (r => pairTexts (trailers r)) fixture),
+      expectEqual (Ok []) (map (r => headerTexts (trailers r)) fixture),
     ),
   ]
 
 test "a body of every size from 0 to 40 bytes reads back whole" =
-  expectEqual [] (filter (n => not (readsBack n)) (range 0 41))
+  expectEqual [] (filter (n => not (readsBack n)) [0..=40])
 
 readsBack : Int -> Bool
 readsBack n =
-  let content = repeatText n
+  let content = repeat n "x"
   map (r => B.decodeUtf8 (body r)) (sent 200 "OK" [] content)
     == Ok (Some content)
-
-repeatText : Int -> String
-repeatText n = repeat n "x"

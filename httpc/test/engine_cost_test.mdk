@@ -18,17 +18,9 @@
    recurses differently. -}
 
 import bytes.{Bytes, encodeUtf8}
-import lib.engine.{maxWireBytes, start}
 import string.{repeat}
 import test.{Expectation, expectAll, expectAtMost, expectEqual}
-import testkit.script.{describe, feedAll, pieces}
-
--- What one run of `feedAll` over `ps` allocated, with the step it reached.
-measure : List Bytes -> <IO> (Float, String)
-measure ps =
-  let before = allocBytes ()
-  let step = feedAll ps (start maxWireBytes)
-  (allocBytes () - before, describe step)
+import testkit.script.{measure, pieces}
 
 -- A response whose declared body is `n` bytes.
 declared : Int -> Bytes
@@ -36,14 +28,18 @@ declared n =
   encodeUtf8
     "HTTP/1.1 200 OK\r\ncontent-length: \{intToString n}\r\n\r\n\{repeat n "x"}"
 
--- A response with an empty body whose head carries `n` fields of 1 KiB.
+-- A response with an empty body whose head carries `n` fields.
 longHead : Int -> Bytes
 longHead n =
   encodeUtf8 "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\{repeat n field}\r\n"
 
--- One field of 1024 bytes, its CRLF included.
+-- The size of one head field, its CRLF included.
+fieldBytes : Int
+fieldBytes = 1024
+
+-- One field of `fieldBytes` bytes, its CRLF included.
 field : String
-field = "x-f: \{repeat 1017 "a"}\r\n"
+field = "x-f: \{repeat (fieldBytes - stringLength "x-f: \r\n") "a"}\r\n"
 
 -- A chunked response of `n` chunks of one byte each.
 tinyChunks : Int -> Bytes
@@ -67,32 +63,43 @@ scaling bound (wantSmall, wantLarge) small large =
     expectAtMost bound (allocLarge / allocSmall),
   ]
 
+-- What `describe` says of a response with a body of `n` bytes and no excess.
+describeDone : Int -> String
+describeDone n = "Done 200 body=\{intToString n} bytes excess=0"
+
+-- The small and the large declared body of the first test, 64 times apart.
+smallBody : Int
+smallBody = 65536
+
+largeBody : Int
+largeBody = 64 * smallBody
+
 test "a declared body fed in 1 KiB pieces: 64x the bytes allocate at most 192x" =
   scaling
     192.0
-    (
-      "Done 200 body=65536 bytes excess=0",
-      "Done 200 body=4194304 bytes excess=0",
-    )
-    (pieces 1024 (declared 65536))
-    (pieces 1024 (declared 4194304))
+    (describeDone smallBody, describeDone largeBody)
+    (pieces 1024 (declared smallBody))
+    (pieces 1024 (declared largeBody))
 
 test "a head fed in 64-byte pieces: 10x the bytes allocate at most 30x" =
   scaling
     30.0
-    ("Done 200 body=0 bytes excess=0", "Done 200 body=0 bytes excess=0")
+    (describeDone 0, describeDone 0)
     (pieces 64 (longHead 6))
     (pieces 64 (longHead 60))
 
--- Limit L2: a quadratic gives about 100x per 10x step, and the bound is the
--- documented 150x. A stdlib scan that resumes where it stopped would make
--- this shape linear, and this bound three times the linear ratio.
+-- Limit L2: a quadratic allocates about 100x for a 10x step, and the bound,
+-- 150x, stops growth faster than that. A stdlib scan that resumes where it
+-- stopped would make this shape linear, and the bound would then be 30x.
+fewChunks : Int
+fewChunks = 655
+
+manyChunks : Int
+manyChunks = 6553
+
 test "one-byte chunks fed in 1 KiB pieces: 10x the chunks allocate at most 150x" =
   scaling
     150.0
-    (
-      "Done 200 body=655 bytes excess=0",
-      "Done 200 body=6553 bytes excess=0",
-    )
-    (pieces 1024 (tinyChunks 655))
-    (pieces 1024 (tinyChunks 6553))
+    (describeDone fewChunks, describeDone manyChunks)
+    (pieces 1024 (tinyChunks fewChunks))
+    (pieces 1024 (tinyChunks manyChunks))

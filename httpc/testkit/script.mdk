@@ -3,12 +3,17 @@
    A script is the bytes a peer sends, cut into pieces. `feedAll` feeds them
    in order and `describe` names the step it reached without its diagnostic
    text, so a test can ask that every split of the same bytes ends the same
-   way; `inEverySplit` asks it. -}
+   way; `inEverySplit` asks it. It also holds the helpers the engine and
+   hostile-peer tests share: the common scripts, the expected steps, the
+   allocation measurement and the builders of requests and responses. -}
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8, sliceClamped}
-import lib.engine.{Engine, Step(..), feed, peerClosed, start}
+import http as H
+import http.{Header, headerName, headerValue}
+import lib.engine.{Engine, Step(..), feed, maxWireBytes, peerClosed, start}
 import lib.error.{HttpError(..), RedirectRefusal(..)}
+import lib.request.{Request, withHeader}
 import lib.response.{body, status}
 import test.{Expectation, expectEach, expectEqual}
 
@@ -75,6 +80,56 @@ inEverySplit run ceiling script want =
       ))
       splits)
 
+-- | `inEverySplit` with no close and the largest ceiling.
+export
+fed : String -> (String, Option String) -> Expectation
+fed = inEverySplit feedAll maxWireBytes
+
+-- | `inEverySplit` with the peer's close after the last piece and the largest
+-- ceiling.
+export
+fedThenClosed : String -> (String, Option String) -> Expectation
+fedThenClosed = inEverySplit feedAllThenClose maxWireBytes
+
+-- | The outcome of a script that has not ended.
+export
+needMore : (String, Option String)
+needMore = ("NeedMore", None)
+
+-- | The outcome of a script that fails with the error named `name`, as
+-- `describe` spells it after `Failed`.
+export
+failed : String -> (String, Option String)
+failed name = ("Failed \{name}", None)
+
+-- | The outcome of a response with status `code`, body `text` and `excess`
+-- bytes after it.
+export
+done : Int -> String -> Int -> (String, Option String)
+done code text excess = (
+  "Done \{intToString code} body=\{intToString (stringLength text)} bytes excess=\{intToString excess}",
+  Some text,
+)
+
+-- | An interim `100 Continue` response.
+export
+continue100 : String
+continue100 = "HTTP/1.1 100 Continue\r\n\r\n"
+
+-- | A final `200` response with a 2-byte body, `hi`.
+export
+final200 : String
+final200 = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"
+
+-- | The bytes allocated by feeding `ps` to a fresh engine with the largest
+-- ceiling, and the step that reached, through `describe`.
+export
+measure : List Bytes -> <IO> (Float, String)
+measure ps =
+  let before = allocBytes ()
+  let step = feedAll ps (start maxWireBytes)
+  (allocBytes () - before, describe step)
+
 -- | `feedAll`, then `peerClosed` when the engine still needs more.
 export
 feedAllThenClose : List Bytes -> Engine -> Step
@@ -94,6 +149,9 @@ describe (Done response excess) =
   "Done \{intToString (status response)} body=\{intToString (B.length (body response))} bytes excess=\{intToString excess}"
 describe (Failed e) = "Failed \{errorName e}"
 
+-- | The error's constructor, and for a budget, a ceiling or a redirect
+-- refusal which one.
+export
 errorName : HttpError -> String
 errorName (RequestRefused _) = "RequestRefused"
 errorName (ConnectFailed _) = "ConnectFailed"
@@ -104,9 +162,37 @@ errorName (ResponseMalformed _) = "ResponseMalformed"
 errorName (CeilingExceeded ceiling _) = "CeilingExceeded \{debug ceiling}"
 errorName (RedirectRefused refusal) = "RedirectRefused \{refusalName refusal}"
 
+-- | The refusal's constructor.
+export
 refusalName : RedirectRefusal -> String
 refusalName TooManyHops = "TooManyHops"
 refusalName Downgrade = "Downgrade"
 refusalName UserinfoInLocation = "UserinfoInLocation"
 refusalName (BadLocation _) = "BadLocation"
 refusalName (UnsupportedScheme _) = "UnsupportedScheme"
+
+-- | The name and value text of each field, in order.
+export
+headerTexts : List Header -> List (String, Option String)
+headerTexts = map (h => (headerName h, B.decodeUtf8 (headerValue h)))
+
+-- | The request with every field set in turn, stopping at the first refusal.
+export
+setAll : Request -> List (String, String) -> Result HttpError Request
+setAll req [] = Ok req
+setAll req ((name, value) :: rest) = do
+  next <- withHeader name value req
+  setAll next rest
+
+-- | The bytes of a response the stdlib builds and serializes: its status,
+-- reason, fields and body, with the `content-length` that serializing adds.
+export
+responseBytes : Int ->
+  String ->
+  List (String, String) ->
+  String ->
+  Result String Bytes
+responseBytes code why fs content = do
+  built <- traverse (f => H.makeHeader (fst f) (encodeUtf8 (snd f))) fs
+  response <- H.makeResponse code why built (encodeUtf8 content)
+  Ok (H.serializeResponse response)

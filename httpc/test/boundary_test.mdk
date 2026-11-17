@@ -25,8 +25,9 @@
    The real-tree arm takes the directory as an argument, so the controls run
    the same function over scratch directories: a signed row, an inferred row,
    a module that does not typecheck, a test-kit import spelled five ways, a
-   re-export of a host-effect module and of a `url.lib` module, a `Net` row,
-   and a pure module that yields nothing.
+   re-export of a host-effect module, of a `url.lib` module (allowed) and of
+   a `url` module outside `url.lib` (a finding), a `Net` row, and a pure
+   module that yields nothing.
 
    Runs natively: it spawns `medaka check`, and the interpreter binds no
    subprocess extern. -}
@@ -281,11 +282,36 @@ lookup : Unit -> <Net "example.org"> Result String (List String)
 lookup () = resolve "example.org"
 """
 
+-- A module that imports the test kit with `separator` after `import`.
+importingTestkit : String -> String
+importingTestkit separator =
+  """import\{separator}testkit.script.{pieces}
+
+x : Int
+x = 1
+"""
+
 spacedTestkitModule : String
-spacedTestkitModule = "import  testkit.script.{pieces}\n\nx : Int\nx = 1\n"
+spacedTestkitModule = importingTestkit "  "
 
 tabbedTestkitModule : String
-tabbedTestkitModule = "import\ttestkit.script.{pieces}\n\nx : Int\nx = 1\n"
+tabbedTestkitModule = importingTestkit "\t"
+
+urlTestkitReexportModule : String
+urlTestkitReexportModule =
+  """export import url.testkit.corpus.{loadCases}
+
+x : Int
+x = 1
+"""
+
+urlNonLibReexportModule : String
+urlNonLibReexportModule =
+  """export import url.test.boundary_test.{x}
+
+x : Int
+x = 1
+"""
 
 reexportModule : String
 reexportModule = """export import time.{monotonic}
@@ -402,6 +428,24 @@ test "controls: each leak is exactly one finding, a pure module none" = expectEa
         ]))
         checkScan,
     ),
+    (
+      "m: a re-export of the test kit of url is a finding",
+      withLib
+        [("m.mdk", urlTestkitReexportModule)]
+        (exactly 0 (lib => [
+          "\{lib}/m.mdk:1: imports a test kit: export import url.testkit.corpus.{loadCases}",
+        ]))
+        importScan,
+    ),
+    (
+      "n: a re-export of a module of url outside url.lib is a finding",
+      withLib
+        [("n.mdk", urlNonLibReexportModule)]
+        (exactly 0 (lib => [
+          "\{lib}/n.mdk:1: re-exports a module outside lib: export import url.test.boundary_test.{x}",
+        ]))
+        importScan,
+    ),
   ]
 
 -- # Vacuity
@@ -421,7 +465,13 @@ readReal name = readFile (underRoot "httpc/lib/\{name}")
 -- real `url/` by absolute path.
 scratchManifest : Unit -> <Env "MEDAKA_ROOT"> String
 scratchManifest () =
-  "[package]\nname = \"httpc\"\nversion = \"0.1.0\"\n\n[dependencies]\nurl = \"\{underRoot "url"}\"\n"
+  """[package]
+name = "httpc"
+version = "0.1.0"
+
+[dependencies]
+url = "\{underRoot "url"}"
+"""
 
 -- | The scan of a scratch project holding the real `error.mdk` and a
 -- `request.mdk` with one `<Clock>` binding added.

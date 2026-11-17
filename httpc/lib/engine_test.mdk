@@ -2,8 +2,7 @@
 -- in 7-byte pieces, and each split must end in the same step and body. The
 -- persistence and empty-feed tests drive one engine by hand.
 
-import bytes as B
-import bytes.{Bytes, encodeUtf8}
+import bytes.{encodeUtf8}
 import lib.engine.{
   Engine,
   Step(..),
@@ -16,38 +15,20 @@ import lib.error.{Ceiling(..), HttpError(..)}
 import string.{repeat}
 import test.{Expectation, expectAll, expectEach, expectEqual, fail}
 import testkit.script.{
+  continue100,
   describe,
+  done,
+  failed,
+  fed,
+  fedThenClosed,
   feedAll,
   feedAllThenClose,
+  final200,
   inEverySplit,
+  needMore,
   outcome,
   pieces,
 }
-
--- # Helpers
-
--- `inEverySplit` with no close and the largest ceiling.
-fed : String -> (String, Option String) -> Expectation
-fed = inEverySplit feedAll maxWireBytes
-
--- `inEverySplit` with a close after the last piece and the largest ceiling.
-fedThenClosed : String -> (String, Option String) -> Expectation
-fedThenClosed = inEverySplit feedAllThenClose maxWireBytes
-
-noBytes : Bytes
-noBytes = encodeUtf8 ""
-
-needMore : (String, Option String)
-needMore = ("NeedMore", None)
-
-failed : String -> (String, Option String)
-failed name = ("Failed \{name}", None)
-
-continue100 : String
-continue100 = "HTTP/1.1 100 Continue\r\n\r\n"
-
-final200 : String
-final200 = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"
 
 -- # Split invariance
 
@@ -55,30 +36,23 @@ test "split invariance: a declared, a chunked and a bodiless response end the sa
   [
     (
       "declared",
-      fed "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello" (
-        "Done 200 body=5 bytes excess=0",
-        Some "hello",
-      ),
+      fed
+        "HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nhello"
+        (done 200 "hello" 0),
     ),
     (
       "declared empty",
-      fed "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n" (
-        "Done 200 body=0 bytes excess=0",
-        Some "",
-      ),
+      fed "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n" (done 200 "" 0),
     ),
     (
       "chunked with a trailer",
       fed
         "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\nx-t: v\r\n\r\n"
-        ("Done 200 body=5 bytes excess=0", Some "abcde"),
+        (done 200 "abcde" 0),
     ),
     (
       "204 then three bytes",
-      fed "HTTP/1.1 204 No Content\r\n\r\nabc" (
-        "Done 204 body=0 bytes excess=3",
-        Some "",
-      ),
+      fed "HTTP/1.1 204 No Content\r\n\r\nabc" (done 204 "" 3),
     ),
     (
       "a head cut short",
@@ -119,23 +93,21 @@ twoContinuations engine =
   expectEach [
     (
       "the second continuation",
-      expectEqual
-        ("Done 200 body=5 bytes excess=0", Some "world")
-        (outcome other),
+      expectEqual (done 200 "world" 0) (outcome other),
     ),
     (
       "the first continuation, finished after the second ran",
       withEngine
         (first =>
           expectEqual
-            ("Done 200 body=5 bytes excess=0", Some "hello")
+            (done 200 "hello" 0)
             (outcome (feed (encodeUtf8 "llo") first)))
         partial,
     ),
     (
       "the first engine, fed the whole body again",
       expectEqual
-        ("Done 200 body=5 bytes excess=0", Some "hello")
+        (done 200 "hello" 0)
         (outcome (feed (encodeUtf8 "hello") engine)),
     ),
   ]
@@ -148,25 +120,18 @@ test "persistence: one NeedMore engine fed two different continuations gives eac
 test "interim: at most five interim responses" =
   expectEqual 5 maxInterimResponses
 
-test "interim: five interim responses then a final one is Done" = fed (repeat
-    5
-    continue100
-  ++ final200) (
-  "Done 200 body=2 bytes excess=0",
-  Some "hi",
-)
+test "interim: five interim responses then a final one is Done" =
+  fed (repeat 5 continue100 ++ final200) (done 200 "hi" 0)
 
 test "interim: a sixth interim response is CeilingExceeded InterimCeiling" =
   fed
     (repeat 6 continue100 ++ final200)
     (failed "CeilingExceeded InterimCeiling")
 
-test "interim: a 199 is dropped, and the 200 after it is the final response" = fed
-  "HTTP/1.1 199 Misc\r\n\r\n\{final200}\{final200}"
-  (
-    "Done 200 body=2 bytes excess=\{intToString (stringLength final200)}",
-    Some "hi",
-  )
+test "interim: a 199 is dropped, and the 200 after it is the final response" =
+  fed
+    "HTTP/1.1 199 Misc\r\n\r\n\{final200}\{final200}"
+    (done 200 "hi" (stringLength final200))
 
 test "interim: a 101 is ResponseMalformed" =
   fed
@@ -198,13 +163,12 @@ test "framing guard: a head the guard refuses is refused with only its head fed,
 
 test "framing guard: a 200 with content-length, and a 204 with a field that only contains the name, are not refused" = expectEach
   [
-    ("a 200", fed final200 ("Done 200 body=2 bytes excess=0", Some "hi")),
+    ("a 200", fed final200 (done 200 "hi" 0)),
     (
       "a 204",
-      fed "HTTP/1.1 204 No Content\r\nx-content-length-hint: 1\r\n\r\n" (
-        "Done 204 body=0 bytes excess=0",
-        Some "",
-      ),
+      fed
+        "HTTP/1.1 204 No Content\r\nx-content-length-hint: 1\r\n\r\n"
+        (done 204 "" 0),
     ),
   ]
 
@@ -215,9 +179,15 @@ test "early ceiling: content-length 5242881 fails with only the head fed" =
     "HTTP/1.1 200 OK\r\ncontent-length: 5242881\r\n\r\n"
     (failed "CeilingExceeded ParserCeiling")
 
--- A close-delimited response of exactly 100 bytes.
+-- A close-delimited response of exactly 100 bytes: a head, then a body.
+untilClose100Head : String
+untilClose100Head = "HTTP/1.1 200 OK\r\n\r\n"
+
+untilClose100Body : String
+untilClose100Body = repeat (100 - stringLength untilClose100Head) "x"
+
 untilClose100 : String
-untilClose100 = "HTTP/1.1 200 OK\r\n\r\n" ++ repeat 81 "x"
+untilClose100 = untilClose100Head ++ untilClose100Body
 
 test "wire ceiling: a close-delimited body fails at the first feed past start's ceiling" = expectEach
   [
@@ -227,10 +197,11 @@ test "wire ceiling: a close-delimited body fails at the first feed past start's 
     ),
     (
       "at the ceiling, then the close",
-      inEverySplit feedAllThenClose 100 untilClose100 (
-        "Done 200 body=81 bytes excess=0",
-        Some (repeat 81 "x"),
-      ),
+      inEverySplit
+        feedAllThenClose
+        100
+        untilClose100
+        (done 200 untilClose100Body 0),
     ),
     (
       "one byte past it",
@@ -251,11 +222,12 @@ test "wire ceiling: a close-delimited body fails at the first feed past start's 
     ),
   ]
 
-test "wire ceiling: a response that ends within the ceiling is Done, whatever follows" = inEverySplit
-  feedAll
-  40
-  "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi\{repeat 50 "z"}"
-  ("Done 200 body=2 bytes excess=50", Some "hi")
+test "wire ceiling: a response that ends within the ceiling is Done, whatever follows" =
+  inEverySplit
+    feedAll
+    40
+    "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi\{repeat 50 "z"}"
+    (done 200 "hi" 50)
 
 test "wire ceiling: start clamps a larger ceiling to maxWireBytes" = expectAll [
   expectEqual maxWireBytes (start (maxWireBytes + 1)).room,
@@ -279,10 +251,11 @@ afterInterim = continue100 ++ final200
 test "wire ceiling: an interim response's bytes count against it" = expectEach [
   (
     "the exchange fits",
-    inEverySplit feedAll (stringLength afterInterim) afterInterim (
-      "Done 200 body=2 bytes excess=0",
-      Some "hi",
-    ),
+    inEverySplit
+      feedAll
+      (stringLength afterInterim)
+      afterInterim
+      (done 200 "hi" 0),
   ),
   (
     "one byte short",
@@ -309,10 +282,9 @@ test "close: a close-delimited response ends at peerClosed" = expectEach [
   ("before the close", fed "HTTP/1.1 200 OK\r\n\r\nuntil close" needMore),
   (
     "at the close",
-    fedThenClosed "HTTP/1.1 200 OK\r\n\r\nuntil close" (
-      "Done 200 body=11 bytes excess=0",
-      Some "until close",
-    ),
+    fedThenClosed
+      "HTTP/1.1 200 OK\r\n\r\nuntil close"
+      (done 200 "until close" 0),
   ),
 ]
 
@@ -327,10 +299,10 @@ test "close: a declared body cut short at the close is ResponseMalformed" =
 -- # Excess
 
 test "excess: a declared body plus 5 bytes is Done with 5" = expectEach [
-  ("none", fed final200 ("Done 200 body=2 bytes excess=0", Some "hi")),
+  ("none", fed final200 (done 200 "hi" 0)),
   (
     "five",
-    fed "\{final200}EXTRA" ("Done 200 body=2 bytes excess=5", Some "hi"),
+    fed "\{final200}EXTRA" (done 200 "hi" 5),
   ),
 ]
 
@@ -341,22 +313,22 @@ test "empty feed: an empty chunk changes nothing and is not a close" = expectEac
     (
       "between every byte",
       expectEqual
-        ("Done 200 body=2 bytes excess=0", Some "hi")
+        (done 200 "hi" 0)
         (outcome
           (feedAll
-            (flatMap (p => [noBytes, p]) (pieces 1 (encodeUtf8 final200)))
+            (flatMap (p => [empty, p]) (pieces 1 (encodeUtf8 final200)))
             (start maxWireBytes))),
     ),
     (
       "on its own, then the close",
       expectEqual
         (failed "NoResponse")
-        (outcome (feedAllThenClose [noBytes, noBytes] (start maxWireBytes))),
+        (outcome (feedAllThenClose [empty, empty] (start maxWireBytes))),
     ),
     (
       "on an engine that holds a head",
       withEngine
-        (engine => expectEqual needMore (outcome (feed noBytes engine)))
+        (engine => expectEqual needMore (outcome (feed empty engine)))
         awaitingBody,
     ),
     (
@@ -364,8 +336,8 @@ test "empty feed: an empty chunk changes nothing and is not a close" = expectEac
       withEngine
         (engine =>
           expectEqual
-            ("Done 200 body=5 bytes excess=0", Some "hello")
-            (outcome (feedAll [noBytes, encodeUtf8 "hello"] engine)))
+            (done 200 "hello" 0)
+            (outcome (feedAll [empty, encodeUtf8 "hello"] engine)))
         awaitingBody,
     ),
   ]

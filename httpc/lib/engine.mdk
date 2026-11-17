@@ -221,8 +221,17 @@ blankLineEnd block from limit = go from
       else
         go (i + 1)
 
+-- The bytes of a line end. The head is searched in the builder's `MutBytes`,
+-- which `B.indexOfWithin` does not read.
+carriageReturn : Int
+carriageReturn = 13
+
+lineFeed : Int
+lineFeed = 10
+
 crlfAt : MutBytes -> Int -> Bool
-crlfAt block i = U8.toInt block[i] == 13 && U8.toInt block[i + 1] == 10
+crlfAt block i =
+  U8.toInt block[i] == carriageReturn && U8.toInt block[i + 1] == lineFeed
 
 -- A head with no blank line within `headLimit` bytes is longer than any head
 -- the stdlib admits. It is refused here, by its size alone: the stdlib would
@@ -275,7 +284,7 @@ statusCode block headEnd = if notHttp then None else flatMap digits (spaceFrom 5
   where
     notHttp = headEnd < 16 || not (nameSpells block 0 httpPrefix 5)
     spaceFrom i =
-      if i + 4 > headEnd || byteAt block i == 13 then
+      if i + 4 > headEnd || byteAt block i == carriageReturn then
         None
       else if byteAt block i == 32 then
         Some i
@@ -297,13 +306,16 @@ hasFramingField : MutBytes -> Int -> Bool
 hasFramingField block headEnd = go (lineEnd 0 + 2)
   where
     go start =
-      if start + 2 > headEnd || byteAt block start == 13 then
+      if start + 2 > headEnd || byteAt block start == carriageReturn then
         False
       else
         let end = lineEnd start
         fieldIsFraming start end || go (end + 2)
     lineEnd i =
-      if i + 1 >= headEnd || byteAt block i == 13 then i else lineEnd (i + 1)
+      if i + 1 >= headEnd || byteAt block i == carriageReturn then
+        i
+      else
+        lineEnd (i + 1)
     fieldIsFraming start end = match colonFrom start end
       Some colon =>
         let size = colon - start
