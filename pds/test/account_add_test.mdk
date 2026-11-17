@@ -460,14 +460,33 @@ added scratch account = do
   _ <- mapErr refusalName (addIn True scratch account)
   Ok ()
 
-{- | What the next start reads of `account` after an add, and whether the add
-   removed its password file: the hosted DIDs, the account's genesis
-   progress, its repository loaded and verified under its key (NB10), and
-   whether the password, written back for the check and removed again,
-   verifies against the credential the account holds (NB16, NB17). -}
+-- What the next start reads of an account after an add, and whether the add
+-- removed its password file.
+data Loaded = Loaded {
+  hostedDids : List String,
+  genesis : GenesisProgress,
+  passwordGone : Bool,
+  passwordVerifies : Bool,
+} deriving (Eq, Debug)
+
+-- What an account that was added and nothing else happened to reads as, beside
+-- the accounts `dids` names.
+loadedAs : List String -> Loaded
+loadedAs dids = Loaded {
+  hostedDids = dids,
+  genesis = genesisUnplanned,
+  passwordGone = True,
+  passwordVerifies = True,
+}
+
+{- | What the next start reads of `account` after an add: the hosted DIDs, the
+   account's genesis progress, its repository loaded and verified under its
+   key (NB10), whether the add removed the password file, and whether the
+   password, written back for the check and removed again, verifies against
+   the credential the account holds (NB16, NB17). -}
 loadedAfterAdd : String ->
   Account ->
-  <FileRead, FileWrite, Kdf> Result String (List String, GenesisProgress, Bool, Bool)
+  <FileRead, FileWrite, Kdf> Result String Loaded
 loadedAfterAdd scratch account = do
   let dir = dataOf scratch
   hosted <- hostedAccounts dir
@@ -482,7 +501,12 @@ loadedAfterAdd scratch account = do
     refusalName
     (hostedPasswordVerifies (keysOf scratch) account home)
   () <- removeFile (passwordPath scratch account)
-  Ok (map accountDid hosted, progress, gone, verifies)
+  Ok Loaded {
+    hostedDids = map accountDid hosted,
+    genesis = progress,
+    passwordGone = gone,
+    passwordVerifies = verifies,
+  }
 
 -- # Adding
 
@@ -490,7 +514,7 @@ test "an add to a fresh directory writes layout 2 and an account the next start 
   (scratch => expectEqual (Ok (
     AddOutcome (AddCreate (WriteLayout :: createSteps)) LockAcquired,
     "2\n",
-    ([didNew], genesisUnplanned, True, True),
+    loadedAs [didNew],
     [],
   )) (do
     () <- provision scratch newAccount
@@ -516,7 +540,7 @@ test "A2: an add over the residue of an interrupted layout write finishes it" = 
 test "A3: an add to layout 2 hosting nobody writes no layout and hosts the account" = expectInScratch
   (scratch => expectEqual (Ok (
     AddOutcome (AddCreate createSteps) LockAcquired,
-    ([didNew], genesisUnplanned, True, True),
+    loadedAs [didNew],
   )) (do
     () <- provision scratch newAccount
     () <- writeFile "\{scratch}/data/layout" "2\n"
@@ -526,10 +550,7 @@ test "A3: an add to layout 2 hosting nobody writes no layout and hosts the accou
 
 test "an add beside a hosted account hosts both, and the first is untouched" = expectInScratch
   (scratch => expectEqual (Ok (
-    ["did:web:alice.example", didNew],
-    genesisUnplanned,
-    True,
-    True,
+    loadedAs ["did:web:alice.example", didNew],
     True,
   )) (do
     () <- added scratch alice
@@ -537,8 +558,8 @@ test "an add beside a hosted account hosts both, and the first is untouched" = e
     () <- provision scratch newAccount
     _ <- mapErr refusalName (addIn True scratch newAccount)
     after <- treeRows "\{scratch}/data/accounts/did:web:alice.example"
-    (hosted, progress, gone, verifies) <- loadedAfterAdd scratch newAccount
-    Ok (sort hosted, progress, gone, verifies, before == after)))
+    loaded <- loadedAfterAdd scratch newAccount
+    Ok ({ loaded | hostedDids = sort loaded.hostedDids }, before == after)))
 
 test "A9: an add beside another DID's staged residue hosts the new account and leaves the residue" = expectInScratch
   (scratch => expectEqual (Ok ([didNew], True)) (do
@@ -573,7 +594,7 @@ data Interrupted = Interrupted {
 -- what the next start reads.
 interruptedAt : String ->
   Int ->
-  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String (Interrupted, Result String AddOutcome, (List String, GenesisProgress, Bool, Bool))
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String (Interrupted, Result String AddOutcome, Loaded)
 interruptedAt scratch k = do
   let root = "\{scratch}/k\{intToString k}"
   () <- provision root newAccount
@@ -598,8 +619,8 @@ interruptedAt scratch k = do
   Ok (state, rerun, loaded)
 
 -- The tree every run reaches.
-whole : (List String, GenesisProgress, Bool, Bool)
-whole = ([didNew], genesisUnplanned, True, True)
+whole : Loaded
+whole = loadedAs [didNew]
 
 test "an interruption after each durable step, then a re-run, reaches the account the matrix states (A0, A3, A4, A6, A8)" = expectInScratch
   (scratch =>
