@@ -228,8 +228,8 @@ test "D36 a CHECK table constraint blocks writes" =
 test "D37 a two-column primary key is not the alias" =
   census 37 idName intText [] None (Some "not the rowid alias")
 
-test "D38 WITHOUT ROWID blocks writes and has no alias" =
-  census 38 idName intText [] None (Some "WITHOUT ROWID")
+test "D38 WITHOUT ROWID blocks writes, has no alias, and its key is NOT NULL" =
+  census 38 idName intText ["id"] None (Some "WITHOUT ROWID")
 
 test "D39 STRICT blocks writes" =
   census 39 idName intText [] (Some 0) (Some "STRICT")
@@ -242,6 +242,15 @@ test "D41 a main. qualifier is read through" =
 
 test "D42 INTEGER PRIMARY KEY inside a DEFAULT string is not a key" =
   census 42 idName intText [] None (Some "DEFAULT")
+
+test "a STRICT table's key is NOT NULL unless it is the rowid alias" =
+  readsAs
+    "CREATE TABLE t(k BLOB PRIMARY KEY, v ANY) STRICT"
+    ["k", "v"]
+    ["BLOB", "ANY"]
+    ["k"]
+    None
+    (Some "STRICT")
 
 -- The rule R-write: a table is written exactly when it has no blocker.
 wroteShapes : List Int

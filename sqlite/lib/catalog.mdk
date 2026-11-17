@@ -75,7 +75,7 @@ import string.{
   replaceAll,
 }
 import set as S
-import list.{reverse, get, head, span, drop, findIndex, findMap}
+import list.{reverse, get, head, span, drop, findIndex, findMap, mapWithIndex}
 
 -- ---------------------------------------------------------------------------
 -- The model
@@ -879,7 +879,7 @@ buildParsed name cols cons withoutRowid strict optBlockers = do
   Ok
     (Parsed
       name
-      (map columnOf cols)
+      (columnsOf (strict || withoutRowid) alias pk cols)
       alias
       (head blockers)
       (unreadableReason withoutRowid cols))
@@ -919,13 +919,27 @@ colPkDesc (ColParse _ _ _ _ d _ _) = d
 colIsVirtual : ColParse -> Bool
 colIsVirtual (ColParse _ _ _ _ _ _ v) = v
 
-columnOf : ColParse -> Column
-columnOf (ColParse n t nn _ _ _ _) = Column {
+-- The columns as the text declares them.  In a STRICT or WITHOUT ROWID table
+-- every primary-key column that is not the rowid alias is NOT NULL whether or not
+-- the text says so.
+columnsOf : Bool -> Option Int -> PkSpec -> List ColParse -> List Column
+columnsOf keyNotNull alias pk cols =
+  mapWithIndex (columnAt keyNotNull (keysOf alias pk)) cols
+
+keysOf : Option Int -> PkSpec -> List Int
+keysOf alias pk = filter (k => alias /= Some k) (pkIndexes pk)
+
+columnAt : Bool -> List Int -> Int -> ColParse -> Column
+columnAt keyNotNull keys i (ColParse n t nn _ _ _ _) = Column {
   name = n,
   declaredType = t,
   affinity = affinityOfType t,
-  notNull = nn,
+  notNull = nn || keyNotNull && elem i keys,
 }
+
+pkIndexes : PkSpec -> List Int
+pkIndexes NoPk = []
+pkIndexes (PkOn idxs _) = idxs
 
 -- The primary key as declared: the indices of its columns, and whether it was a
 -- column constraint with `DESC`.
