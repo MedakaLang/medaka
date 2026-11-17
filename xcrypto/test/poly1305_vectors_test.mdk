@@ -10,13 +10,22 @@
    are the AEAD's, so they are counted here and not graded. The counts are
    asserted beside the findings, so a suite that loads empty or loses a group
    cannot pass. The last test is the must-refuse fixture for `OneTimeKey`:
-   `==`, `debug` and interpolation of one fail `medaka check`. It and the
+   `==`, `debug`, interpolation and `hash` of one fail `medaka check`. It and the
    loader read files and spawn `medaka`, so the file runs natively. -}
 import bytes.{Bytes}
 import bytes as B
 import json.{asInt, get}
 import lib.chacha20.{block, keyFromBytes, nonceFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
+import list.{
+  chunks,
+  drop,
+  dropWhileEnd,
+  mapAccumL,
+  mapWithIndex,
+  reverse,
+  take,
+}
 import test.{
   Expectation(..),
   expectAll,
@@ -239,13 +248,192 @@ test "the final reduction subtracts p exactly when the accumulator is at least p
     expectEqual (Ok (firstThen 250 255 16)) (tagOfBlock 253),
   ]
 
--- # A `OneTimeKey` cannot be compared, shown or interpolated
+{- | An independent Poly1305 (RFC 8439 § 2.5): whole numbers as little-endian
+   lists of base-1024 digits, schoolbook product, reduction by
+   `2^130 = 5 (mod p)` at a digit boundary (130 is 13 digits), the clamp
+   applied to bytes as the RFC states it. It shares no limb width, carry
+   chain or mask with `lib.poly1305`. -}
+digitBase : Int
+digitBase = 1024
+
+-- | `c` carried into `ds`, so every digit is below the base.
+carried : Int -> List Int -> List Int
+carried c [] =
+  if c == 0 then [] else c % digitBase :: carried (c / digitBase) []
+carried c (d :: ds) =
+  let t = d + c
+  t % digitBase :: carried (t / digitBase) ds
+
+addDigits : List Int -> List Int -> List Int
+addDigits [] ys = ys
+addDigits xs [] = xs
+addDigits (x :: xs) (y :: ys) = x + y :: addDigits xs ys
+
+plus : List Int -> List Int -> List Int
+plus xs ys = carried 0 (addDigits xs ys)
+
+timesSmall : Int -> List Int -> List Int
+timesSmall k xs = carried 0 (map (k * _) xs)
+
+times : List Int -> List Int -> List Int
+times [] _ = []
+times (x :: xs) ys = plus (timesSmall x ys) (0 :: times xs ys)
+
+-- | The value modulo `p = 2^130 - 5`, trimmed.
+reduceP : List Int -> List Int
+reduceP x =
+  let lo = take 13 x
+  let hi = drop 13 x
+  if all (== 0) hi then
+    let g = plus lo [5]
+    dropWhileEnd (== 0) (if all (== 0) (drop 13 g) then lo else take 13 g)
+  else
+    reduceP (plus lo (timesSmall 5 hi))
+
+-- | The number whose little-endian bytes are `bs`.
+numberOf : List Int -> List Int
+numberOf bs = fold (acc b => plus (timesSmall 256 acc) [b]) [] (reverse bs)
+
+-- | The low `k` bytes of `n`, little-endian.
+bytesOf : Int -> List Int -> List Int
+bytesOf 0 _ = []
+bytesOf k n =
+  let (r, q) =
+    mapAccumL
+      (rem d =>
+        let t = rem * digitBase + d
+        (t % 256, t / 256))
+      0
+      (reverse n)
+  r :: bytesOf (k - 1) (reverse q)
+
+byteList : Bytes -> List Int
+byteList b = toList (B.toArray b)
+
+fromByteList : List Int -> Bytes
+fromByteList bs = B.fromArrayAssumeByteDomain (arrayFromList bs)
+
+-- | RFC 8439 § 2.5.1: the top four bits of bytes 3, 7, 11 and 15 and the
+-- low two bits of bytes 4, 8 and 12 are cleared.
+clampedR : List Int -> List Int
+clampedR = mapWithIndex (i b =>
+  if elem i [3, 7, 11, 15] then
+    bitAnd b 15
+  else if elem i [4, 8, 12] then
+    bitAnd b 252
+  else
+    b)
+
+-- | The Poly1305 tag of `message` under the 32-byte `key`.
+referenceTag : Bytes -> Bytes -> Bytes
+referenceTag key message =
+  let keyBytes = byteList key
+  let r = numberOf (clampedR (take 16 keyBytes))
+  let s = numberOf (drop 16 keyBytes)
+  let acc =
+    fold
+      (a block => reduceP (times (plus a (numberOf (block ++ [1]))) r))
+      []
+      (chunks 16 (byteList message))
+  fromByteList (bytesOf 16 (plus acc s))
+
+-- | `x` to the power `p - 2`, which is its inverse modulo `p`: the bits of
+-- `2^130 - 7` are bit 0 and bits 3 to 129.
+inverse : List Int -> List Int
+inverse x =
+  fold
+    (acc i =>
+      let sq = reduceP (times acc acc)
+      if i == 0 || i >= 3 then reduceP (times sq x) else sq)
+    [1]
+    (reverse [0..=129])
+
+-- | `n` bytes of the public pattern `seed + stride * i`.
+strided : Int -> Int -> Int -> Bytes
+strided seed stride n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (seed + stride * i) % 256))
+
+{- | A key and a one-block message whose tag is `target`, for the key whose
+   `r` bytes are `strided seed stride 16` and whose pad `s` is zero. The
+   block value `m + 2^128` must be `target / r (mod p)`; it lies in
+   `[2^128, 2^129)` exactly when byte 16 of that number is 1, and `m` is its
+   low 16 bytes. An `Err` when it does not. -}
+blockFor : Int -> Int -> Int -> Result String (Bytes, Bytes)
+blockFor seed stride target =
+  let key = B.concat [strided seed stride 16, zeros 16]
+  let r = numberOf (clampedR (byteList (B.take 16 key)))
+  let value = bytesOf 17 (reduceP (times (carried 0 [target]) (inverse r)))
+  if drop 16 value == [1] then
+    Ok (key, fromByteList (take 16 value))
+  else
+    Err
+      "no one-block message: seed \{intToString seed} stride \{intToString stride} target \{intToString target}"
+
+-- | `mac` and the reference both give the 16 little-endian bytes of `target`.
+tagIsTarget : (Int, Int, Int) -> Expectation
+tagIsTarget (seed, stride, target) = match blockFor seed stride target
+  Err e => Fail e "a block" "none"
+  Ok (key, msg) =>
+    let want = fromByteList (bytesOf 16 (carried 0 [target]))
+    expectEqual
+      [Ok want, Ok want]
+      [
+        map (k => mac k msg) (oneTimeKeyFromBytes key),
+        Ok (referenceTag key msg),
+      ]
+
+{- | The reference reproduces the suite's own tags, so it is a reference and
+   not a second copy of a guess. -}
+test "the reference tag is the suite's tag for every valid case" =
+  let refTag c = do
+    key <- andThen (hexField "key" c.fields) keyFromBytes
+    nonce <- andThen (hexField "iv" c.fields) nonceFromBytes
+    aad <- hexField "aad" c.fields
+    ct <- hexField "ct" c.fields
+    expected <- hexField "tag" c.fields
+    let got = referenceTag (B.take 32 (block key nonce 0)) (macInput aad ct)
+    Ok (if got == expected then [] else ["tcId \{intToString c.tcId}"])
+  expectNoFindings
+    "reference tags"
+    (andThen (loadCases (suitePath ())) (rs =>
+      map (flatMap identity) (traverse refTag (validCases rs))))
+
+{- | Final carries `mac` takes that no vector reaches. A key is built from a
+   public stride pattern (`strided`), its `r` clamped, and the block value
+   `(m + 2^128) * r` is chosen to be `target` modulo `p`, so the tag is
+   `target` itself and no tag byte is typed here. The triples are those a
+   search over `(seed, stride, target)` found, by running `lib.poly1305`'s
+   limb schedule, to leave the accumulator in its upper representative
+   `p + target` before the final reduction: the first eight, with a
+   `target` above 2^26, also carry out of limb 1 there (`b1 = low a1 + high
+   b0`), and the last four, with a `target` of 1 to 4, put the final
+   subtraction on other limbs than the suite's. The search is not repeated
+   here: each triple is asserted against the reference above, which does
+   not share the schedule. -}
+test "constructed inputs reach freeze's b0 carry and the final subtraction on other limbs" =
+  expectAll
+    (map tagIsTarget [
+      (1, 1, 67108867),
+      (3, 1, 67108864),
+      (4, 1, 67108867),
+      (9, 1, 67108867),
+      (15, 1, 67108867),
+      (19, 1, 67108867),
+      (22, 1, 67108867),
+      (26, 1, 67108864),
+      (0, 1, 2),
+      (0, 1, 3),
+      (1, 1, 1),
+      (2, 1, 4),
+    ])
+
+-- # A `OneTimeKey` cannot be compared, shown, interpolated or hashed
 
 manifest : (String, String)
 manifest =
   ("medaka.toml", "[package]\nname = \"misuse\"\nversion = \"0.1.0\"\n")
 
--- | Uses of a `OneTimeKey` that the type must refuse: `==`, `debug` and interpolation.
+-- | Uses of a `OneTimeKey` that the type must refuse: `==`, `debug`, interpolation and `hash`.
 misuseSource : String
 misuseSource =
   r"""import lib.poly1305.{OneTimeKey}
@@ -258,6 +446,9 @@ shown k = debug k
 
 interpolated : OneTimeKey -> String
 interpolated k = "\{k}"
+
+hashed : OneTimeKey -> Int
+hashed k = hash k
 """
 
 -- | The one use `lib.poly1305` is for, which must check clean in the same tree.
@@ -270,11 +461,11 @@ tag : Bytes -> Bytes -> Result String Bytes
 tag k m = map (key => mac key m) (oneTimeKeyFromBytes k)
 """
 
--- | `lib/poly1305.mdk` with the three impls `OneTimeKey` must not have.
+-- | `lib/poly1305.mdk` with the four impls `OneTimeKey` must not have.
 withImpls : String -> String
 withImpls source =
   source
-    ++ "\nimpl Eq OneTimeKey where\n  eq _ _ = True\n\nimpl Debug OneTimeKey where\n  debug _ = \"OneTimeKey\"\n\nimpl Display OneTimeKey where\n  display _ = \"OneTimeKey\"\n"
+    ++ "\nimpl Eq OneTimeKey where\n  eq _ _ = True\n\nimpl Debug OneTimeKey where\n  debug _ = \"OneTimeKey\"\n\nimpl Display OneTimeKey where\n  display _ = \"OneTimeKey\"\n\nimpl Hashable OneTimeKey where\n  hash _ = 0\n"
 
 {- | `medaka check` of `useText` in a scratch project holding `polyText` as
    `lib/poly1305.mdk` and `wordsText` as `lib/words.mdk`, which it imports,
@@ -301,11 +492,11 @@ checked wordsText polyText useText grade =
 realSource : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
 realSource name = readFile (underRoot "xcrypto/lib/\{name}.mdk")
 
-{- | The scratch project is sound (the honest use checks clean), the three
+{- | The scratch project is sound (the honest use checks clean), the four
    misuses are each refused with the missing impl named, and the same
    misuses check clean once `OneTimeKey` is given the impls, so the fixture
    can go red. -}
-test "must-refuse: ==, debug and interpolation of a OneTimeKey fail medaka check" =
+test "must-refuse: ==, debug, interpolation and hash of a OneTimeKey fail medaka check" =
   match (realSource "words", realSource "poly1305")
     (Err e, _) => Fail "could not read lib/words.mdk: \{e}" "its text" "an Err"
     (_, Err e) =>
@@ -319,6 +510,7 @@ test "must-refuse: ==, debug and interpolation of a OneTimeKey fail medaka check
             "no impl of Eq for OneTimeKey",
             "no impl of Debug for OneTimeKey",
             "no impl of Display for OneTimeKey",
+            "no impl of Hashable for OneTimeKey",
           ]
           err,
       ]),
