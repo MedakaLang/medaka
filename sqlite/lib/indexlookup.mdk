@@ -9,7 +9,8 @@
 --
 -- Key equality is SQLite's own record order — NULL < numbers < text < blob by
 -- storage class, numbers by numeric value, text/blob by BINARY collation — and
--- it is the WRITER's `lib.dbwriter.compareCellsSqlite` verbatim, not a second
+-- it is the one `lib.recordfmt.compareValues` every comparison, sort and the
+-- writer's index order use, not a second
 -- implementation.  Reader and writer disagreeing about record order would mean
 -- an index this library wrote is an index this library cannot search.
 --
@@ -21,7 +22,7 @@
 --     they are different answers.
 --   * A NULL target matches NOTHING.  `col = NULL` is never true in SQL, so
 --     `seekByIndex … CNull` is `Ok []` even though the index does store NULL
---     keys and `compareCellsSqlite CNull CNull` is `Eq`.  The guard is here,
+--     keys and `compareValues Binary CNull CNull` is `Eq`.  The guard is here,
 --     explicitly, rather than left to the comparison — which resolves the
 --     other way.
 --

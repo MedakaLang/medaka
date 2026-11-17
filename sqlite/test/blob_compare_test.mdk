@@ -1,5 +1,5 @@
 -- | In-language test for BLOB comparison in the SELECT filter and in ORDER BY
---   (`lib.select`'s `cmpOrder` and `cellOrder`).
+--   (`lib.recordfmt.compareValues`, which every comparison and sort uses).
 --
 -- A BLOB compares by byte content, memcmp-style with the shorter prefix first,
 -- as SQLite's BINARY collation does.  Every expected value here is the answer
