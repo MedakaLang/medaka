@@ -5,23 +5,22 @@
 -- the WasmGC backend (`medaka build --target wasm`).  This is the tandem-oracle
 -- probe: `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 --
--- Exercised in-memory surface (all exported, lib unchanged):
---   * Create — `buildDatabase` (rows → `Array Int` database image)
---   * Read   — `fromBytes` + `scanTableRows` (parse the image, scan a table)
---   * Delete — filter rows, rebuild the image, re-read
---   * Update — map rows, rebuild the image, re-read
+-- Exercised in-memory surface (all exported):
+--   * Create — `buildDatabase` (rows → database image) and `fromBytes`
+--   * Read   — `scanTableRows` (scan a table of the parsed `Db`)
+--   * Delete — the engine's own `delete` on the `Db`, then re-read
+--   * Update — the engine's own `update` on the `Db`, then re-read
 --   * a REAL column round-trip (exercises the stage-B float-reinterpret externs
 --     `floatToBytes64`/`bytesToFloat64` and the eta-array-extern parse path).
 --
--- (The lib's `delete`/`update` go through `readFileBytes`/`writeFileBytes`; their
--- in-memory image builders are module-private, so the probe replays the same
--- filter/map-then-rebuild they do internally, via the exported
--- `buildDatabase` — no lib change.)
+-- The engine's verbs are pure functions on a `Db`, so they run here with no file.
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
 import lib.dbwriter.{buildDatabase}
-import lib.sqlite.{fromBytes, scanTableRows}
+import lib.sqlite.{Db, fromBytes, scanTableRows}
+import lib.mutate.{delete, update, assign}
+import lib.select.{eColInt, eLitI, eEq}
 import lib.recordfmt.{Cell(..)}
 import demo_support.{printRows}
 
@@ -45,37 +44,44 @@ realsRows = [[CInt 1, CFloat 3.14], [CInt 2, CFloat (-2.5)], [CInt 3, CNull]]
 ipk : Option Int
 ipk = Some 0
 
--- The id is the first cell of a row.
-rowId : List Cell -> Int
-rowId ((CInt n) :: _) = n
-rowId _ = -1
+-- Build one table into a database value.
+buildDb : String -> String -> Int -> List (List Cell) -> Result String Db
+buildDb name createSql colCount rows = do
+  img <- buildDatabase name createSql colCount ipk rows
+  fromBytes img
 
--- Replace the age (3rd cell) of a row.
-setAge : List Cell -> Cell -> List Cell
-setAge (i :: n :: _ :: []) age = [i, n, age]
-setAge cells _age = cells
+-- Scan a table of a database value and print its rows.
+printTable : String -> Result String Db -> <Stdout> Unit
+printTable _ (Err e) = println "error: \{e}"
+printTable name (Ok db) = match scanTableRows db name
+  Err e => println "scan error: \{e}"
+  Ok found => printRows display found
 
--- Build → parse → scan → print one table.
-readTable : String -> String -> Int -> List (List Cell) -> <IO> Unit
-readTable name createSql colCount rows =
-  match buildDatabase name createSql colCount ipk rows
-    Err e => println "build error: \{e}"
-    Ok bytes => match fromBytes bytes
-      Err e => println "fromBytes error: \{e}"
-      Ok db => match scanTableRows db name
-        Err e => println "scan error: \{e}"
-        Ok found => printRows display found
+withoutCount : Result String (Db, Int) -> Result String Db
+withoutCount r = map fst r
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println "-- CREATE+READ users --"
-  readTable "users" usersSql 3 baseRows
+  let users = buildDb "users" usersSql 3 baseRows
+  printTable "users" users
   println "-- DELETE id=2, READ users --"
-  let afterDelete = filter (r => rowId r /= 2) baseRows
-  readTable "users" usersSql 3 afterDelete
+  printTable
+    "users"
+    (flatMap
+      (db => withoutCount (delete db "users" (eEq (eColInt "id") (eLitI 2))))
+      users)
   println "-- UPDATE id=3 age:=99, READ users --"
-  let afterUpdate =
-    map (r => if rowId r == 3 then setAge r (CInt 99) else r) baseRows
-  readTable "users" usersSql 3 afterUpdate
+  printTable
+    "users"
+    (flatMap
+      (db =>
+        withoutCount
+          (update
+            db
+            "users"
+            [assign "age" (eLitI 99)]
+            (eEq (eColInt "id") (eLitI 3))))
+      users)
   println "-- CREATE+READ reals (float round-trip) --"
-  readTable "reals" realsSql 2 realsRows
+  printTable "reals" (buildDb "reals" realsSql 2 realsRows)
