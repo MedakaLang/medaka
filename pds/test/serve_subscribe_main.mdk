@@ -438,16 +438,21 @@ runGenesis port =
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
+-- How an `events` subscription ends: after `count` events, or once nothing
+-- further arrives either.
+data Ending = AtCount | UntilSilent deriving (Eq)
+
 {- | The next `count` events of a subscription, one line each as
    `event <seq> <kind> <did>`, whichever account they belong to.
 
    An empty `cursor` subscribes live, so the line `subscriber ready` (printed
    once the handshake is done) is what a caller waits for before it writes.
-   With `quiet`, nothing further may arrive within the silence budget: that is
-   what turns "the next `count` events" into "all the events there are".
+   With `UntilSilent`, nothing further may arrive within the silence budget:
+   that is what turns "the next `count` events" into "all the events there
+   are".
    The DID is the event body's `did`, or its `repo` for a `#commit`. -}
-runEvents : Int -> String -> Int -> Bool -> <IO, Net> Unit
-runEvents port cursor count quiet =
+runEvents : Int -> String -> Int -> Ending -> <IO, Net> Unit
+runEvents port cursor count ending =
   let conn = mustConnect port
   let () = armRead conn readBudget
   let rest = mustUpgrade conn cursor
@@ -459,7 +464,7 @@ runEvents port cursor count quiet =
       let () = each eventLine events
       let () = armRead conn silenceBudget
       let silent =
-        if quiet then match nextEvent conn after
+        if ending == UntilSilent then match nextEvent conn after
           Err _ => True
           Ok None => False
           Ok (Some _) => False
@@ -1228,9 +1233,9 @@ main : <IO, Env, Net, Clock> Unit
 main = match args ()
   ["genesis", port] => runGenesis (mustPort port)
   ["events", port, cursor, count] =>
-    runEvents (mustPort port) cursor (mustCount count) False
+    runEvents (mustPort port) cursor (mustCount count) AtCount
   ["events", port, cursor, count, "quiet"] =>
-    runEvents (mustPort port) cursor (mustCount count) True
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent
   ["soak", port, durationMs] => runSoak (mustPort port) (mustCount durationMs)
   ["live", port, token, did, collection, rkeyPrefix] =>
     runLive (mustPort port) token did collection rkeyPrefix

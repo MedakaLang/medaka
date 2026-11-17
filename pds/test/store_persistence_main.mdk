@@ -1475,6 +1475,7 @@ runVerbAdd dir index = match toInt index
     let account = crashAccount n
     let keys = dataDirAt "\{dir}.secrets/accounts"
     let home = "\{dir}.secrets/accounts/\{crashDid n}"
+    let forceLock = True
     let added = do
       () <- mkdirAll home
       () <- writeFilePrivate "\{home}/key.hex" secretHex
@@ -1482,7 +1483,7 @@ runVerbAdd dir index = match toInt index
       mapErr
         accountAddRefusalMessage
         (AccountAdd.runAccountAdd
-          True
+          forceLock
           (dataDirAt dir)
           keys
           account

@@ -469,11 +469,22 @@ provision scratch account = do
 
 -- The verb over `scratch`, with `serve`'s key, password and credential
 -- steps.
-addIn : Bool ->
+addIn : String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result AccountAddRefusal AddOutcome
+addIn scratch account = addWithForce False scratch account
+
+-- The same with `--force-lock`.
+addForcingLock : String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result AccountAddRefusal AddOutcome
+addForcingLock scratch account = addWithForce True scratch account
+
+addWithForce : Bool ->
   String ->
   Account ->
   <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result AccountAddRefusal AddOutcome
-addIn force scratch account =
+addWithForce force scratch account =
   let keys = keysOf scratch
   runAccountAdd
     force
@@ -489,7 +500,7 @@ added : String ->
   <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit
 added scratch account = do
   () <- provision scratch account
-  _ <- mapErr debug (addIn True scratch account)
+  _ <- mapErr debug (addForcingLock scratch account)
   Ok ()
 
 -- What the next start reads of an account after an add, and whether the add
@@ -550,7 +561,7 @@ test "an add to a fresh directory writes layout 2 and an account the next start 
     [],
   )) (do
     () <- provision scratch newAccount
-    outcome <- mapErr debug (addIn False scratch newAccount)
+    outcome <- mapErr debug (addIn scratch newAccount)
     layout <- readFile "\{scratch}/data/layout"
     loaded <- loadedAfterAdd scratch newAccount
     staging <- listDir "\{scratch}/data/accounts/.staging"
@@ -560,7 +571,7 @@ test "A2: an add over the residue of an interrupted layout write finishes it" = 
   (scratch => expectEqual (Ok ("2\n", False, [didNew])) (do
     () <- provision scratch newAccount
     () <- writeFile "\{scratch}/data/layout.tmp" "torn"
-    _ <- mapErr debug (addIn False scratch newAccount)
+    _ <- mapErr debug (addIn scratch newAccount)
     layout <- readFile "\{scratch}/data/layout"
     hosted <- hostedAccounts (dataOf scratch)
     Ok (
@@ -576,7 +587,7 @@ test "A3: an add to layout 2 hosting nobody writes no layout and hosts the accou
   )) (do
     () <- provision scratch newAccount
     () <- writeFile "\{scratch}/data/layout" "2\n"
-    outcome <- mapErr debug (addIn False scratch newAccount)
+    outcome <- mapErr debug (addIn scratch newAccount)
     loaded <- loadedAfterAdd scratch newAccount
     Ok (outcome, loaded)))
 
@@ -588,7 +599,7 @@ test "an add beside a hosted account hosts both, and the first is untouched" = e
     () <- added scratch alice
     before <- treeRows "\{scratch}/data/accounts/did:web:alice.example"
     () <- provision scratch newAccount
-    _ <- mapErr debug (addIn True scratch newAccount)
+    _ <- mapErr debug (addForcingLock scratch newAccount)
     after <- treeRows "\{scratch}/data/accounts/did:web:alice.example"
     loaded <- loadedAfterAdd scratch newAccount
     Ok ({ loaded | hostedDids = sort loaded.hostedDids }, before == after)))
@@ -603,7 +614,7 @@ test "A9: an add beside another DID's staged residue hosts the new account and l
         WriteLayout, StageAccount
       ])
     () <- provision scratch newAccount
-    _ <- mapErr debug (addIn False scratch newAccount)
+    _ <- mapErr debug (addIn scratch newAccount)
     hosted <- hostedAccounts (dataOf scratch)
     Ok (
       map accountDid hosted,
@@ -646,7 +657,7 @@ interruptedAt scratch k = do
     staged = fileExists "\{root}/data/accounts/.staging/\{didNew}",
     password = fileExists (passwordPath root newAccount),
   }
-  let rerun = addIn False root newAccount
+  let rerun = addIn root newAccount
   loaded <- loadedAfterAdd root newAccount
   Ok (state, rerun, loaded)
 
@@ -733,7 +744,7 @@ test "A6: finishing an interrupted add removes the password file and changes not
         new
         (WriteLayout :: take 2 createSteps))
     before <- map (filter (startsWith "data/")) (treeRowsSansLock scratch)
-    let outcome = addIn False scratch newAccount
+    let outcome = addIn scratch newAccount
     after <- map (filter (startsWith "data/")) (treeRowsSansLock scratch)
     Ok (
       outcome,
@@ -753,7 +764,7 @@ refusedBy : (AccountAddRefusal -> Expectation) ->
 refusedBy graded account setup = expectInScratch (scratch => match (do
   () <- setup scratch
   before <- treeRows scratch
-  let outcome = addIn False scratch account
+  let outcome = addIn scratch account
   after <- treeRows scratch
   Ok (outcome, before == after))
   Err message => fail message
@@ -936,7 +947,7 @@ test "A11: an add against a holder that is beating is refused without taking a g
     before <- treeRowsSansLock scratch
     () <- background
       "i=0; while [ ! -e \{scratch}/stop ] && [ $i -lt 150 ]; do echo $i > \{scratch}/data/.lock/gen.0/owner; i=$((i+1)); sleep 0.2; done"
-    let outcome = addIn False scratch newAccount
+    let outcome = addIn scratch newAccount
     after <- treeRowsSansLock scratch
     generations <- listDir "\{scratch}/data/.lock"
     () <- writeFile "\{scratch}/stop" ""
@@ -964,7 +975,7 @@ test "A14: a colliding account planted while a stale lock is waited out is refus
     let planted = "\{scratch}/data/accounts/did:web:planted.example"
     () <- background
       "sleep 1; mkdir -p \{planted} && printf 'NEW.test\\n' > \{planted}/handle && printf 'unplanned\\n' > \{planted}/genesis"
-    let outcome = addIn False scratch newAccount
+    let outcome = addIn scratch newAccount
     generations <- listDir "\{scratch}/data/.lock"
     Ok (
       outcome,
@@ -982,6 +993,6 @@ test "A1: a layout written while a stale lock is waited out changes the plan, an
     () <- provision scratch newAccount
     () <- staleLock scratch
     () <- background "sleep 1; printf '2\\n' > \{scratch}/data/layout"
-    let outcome = addIn False scratch newAccount
+    let outcome = addIn scratch newAccount
     generations <- listDir "\{scratch}/data/.lock"
     Ok (outcome, generations, fileExists "\{scratch}/data/accounts")))
