@@ -1265,6 +1265,20 @@ data Comparison = Comparison {
   cmpCollation : Collation,
 }
 
+-- `x IN (SELECT y …)` where exactly one side is a REAL column and the other has
+-- no affinity: the set is built with REAL affinity, which turns every integer
+-- into a REAL on both sides, so two integers past 2^53 can meet in one REAL.
+-- Every other comparison, an IN list included, orders an integer and a REAL
+-- exactly.
+inSetComparison : Option C.ColumnType ->
+  Option C.ColumnType ->
+  Comparison ->
+  Comparison
+inSetComparison lt ty cmp = match (map typeAffinityOf lt, map typeAffinityOf ty)
+  (Some C.AffReal, None) => { cmp | cmpAffinity = Some C.AffReal }
+  (None, Some C.AffReal) => { cmp | cmpAffinity = Some C.AffReal }
+  _ => cmp
+
 -- The declared type of an operand that is a column; every other expression has
 -- none.
 operandType : Resolver -> SqlExpr -> Option C.ColumnType
@@ -1364,8 +1378,10 @@ compileTri lookup (EIn x vs) = do
 compileTri lookup (EInSet ty x vs) = do
   gx <- compileOperand lookup x
   gvs <- compileProjections lookup vs
-  cmp <- comparisonOfTypes (operandType lookup x) ty
-  Ok (cells => inTri cmp (gx cells) (map (g => g cells) gvs))
+  let lt = operandType lookup x
+  cmp <- comparisonOfTypes lt ty
+  Ok (cells =>
+    inTri (inSetComparison lt ty cmp) (gx cells) (map (g => g cells) gvs))
 -- An `EInSubquery` is lowered to `EIn` by `materializeSelect` BEFORE any predicate
 -- is compiled, so reaching here means materialization was skipped — a bug, not a
 -- user error.  (Kept total; never fires on the real pipeline.)
@@ -2114,9 +2130,11 @@ runCompoundCells : Db -> Compound -> Result String (List (List Cell))
 runCompoundCells db (Compound first rest ob lm off) = do
   n0 <- selectColumnCount db first
   firstCells <- runArmCells db first
-  combined <- foldSetOps db n0 firstCells rest
+  types <- armColumnTypes db first
+  colls <- collationsOfTypes types
+  combined <- foldSetOps db n0 colls firstCells rest
   names <- compoundOutputNames db first
-  ordered <- applyCompoundOrder names ob combined
+  ordered <- applyCompoundOrder names types ob combined
   Ok (applyOffsetLimit off lm ordered)
 
 -- Run one arm to its projected cell rows, deduping when the arm says DISTINCT
@@ -2137,31 +2155,35 @@ runArmCells db sel = do
 -- column's, else BINARY.  `SELECT *` takes every source column's.
 armCollations : Db -> Select -> Result String (List Collation)
 armCollations db sel = do
+  types <- armColumnTypes db sel
+  collationsOfTypes types
+
+-- The declared type of each result column of an arm: a column's own, none for
+-- any other expression.  `SELECT *` takes every source column's.
+armColumnTypes : Db -> Select -> Result String (List (Option C.ColumnType))
+armColumnTypes db sel = do
   triples <- sourceTriples db sel
   match sel.columns
-    [] => starCollations triples
-    cols => collationsOf (mkJoinLookup triples) cols
+    [] => Ok (flatMap starColumnTypes triples)
+    cols => Ok (map (operandType (mkJoinLookup triples)) cols)
 
-starCollations : List (String, C.Table, Int) -> Result String (List Collation)
-starCollations [] = Ok []
-starCollations ((_, table, _) :: rest) = do
-  here <- tableCollations table.columns
-  more <- starCollations rest
-  Ok (here ++ more)
+starColumnTypes : (String, C.Table, Int) -> List (Option C.ColumnType)
+starColumnTypes (_, table, _) = map (c => Some (C.typeOfColumn c)) table.columns
 
-tableCollations : List C.Column -> Result String (List Collation)
-tableCollations [] = Ok []
-tableCollations (c :: rest) = do
-  coll <- columnCollation (C.typeOfColumn c)
-  more <- tableCollations rest
-  Ok (coll :: more)
+collationsOfTypes : List (Option C.ColumnType) -> Result String (List Collation)
+collationsOfTypes [] = Ok []
+collationsOfTypes (t :: rest) = do
+  c <- pairCollation t None
+  cs <- collationsOfTypes rest
+  Ok (c :: cs)
 
 foldSetOps : Db ->
   Int ->
+  List Collation ->
   List (List Cell) ->
   List (SetOp, Select) ->
   Result String (List (List Cell))
-foldSetOps db n acc0 xs0 = go acc0 xs0
+foldSetOps db n colls acc0 xs0 = go acc0 xs0
   where
     go acc [] = Ok acc
     go acc ((op, sel) :: rest) = do
@@ -2171,41 +2193,50 @@ foldSetOps db n acc0 xs0 = go acc0 xs0
           "SELECTs to the left and right of \{setOpSql op} do not have the same number of result columns"
       else do
         rhs <- runArmCells db sel
-        go (applySetOp op acc rhs) rest
+        go (applySetOp colls op acc rhs) rest
 
--- The set operator over two projected row sets.  UNION ALL concatenates; UNION
--- concatenates then dedups; INTERSECT keeps left rows also present on the right;
--- EXCEPT keeps left rows absent from the right.  The three deduping ops reuse
--- `distinctKeys` (stable, first-occurrence) and `containsKey` (full-row
--- `cellListEq` membership) — the same NULL-equal machinery GROUP BY uses.
-applySetOp : SetOp -> List (List Cell) -> List (List Cell) -> List (List Cell)
-applySetOp OpUnionAll l r = l ++ r
-applySetOp OpUnion l r = distinctKeys [] (l ++ r)
-applySetOp OpIntersect l r =
-  distinctKeys [] (filter (row => containsKey [] row r) l)
-applySetOp OpExcept l r =
-  distinctKeys [] (filter (row => not (containsKey [] row r)) l)
+-- The set operator over two projected row sets, comparing rows under the
+-- collations of the FIRST arm's result columns (`colls`).  UNION ALL
+-- concatenates; UNION concatenates then dedups; INTERSECT keeps left rows also
+-- present on the right; EXCEPT keeps left rows absent from the right.  The three
+-- deduping ops reuse `distinctKeys` (stable, first-occurrence) and
+-- `containsKey` (full-row `cellListEq` membership), the NULL-equal machinery
+-- GROUP BY uses.
+export
+applySetOp : List Collation ->
+  SetOp ->
+  List (List Cell) ->
+  List (List Cell) ->
+  List (List Cell)
+applySetOp _ OpUnionAll l r = l ++ r
+applySetOp colls OpUnion l r = distinctKeys colls (l ++ r)
+applySetOp colls OpIntersect l r =
+  distinctKeys colls (filter (row => containsKey colls row r) l)
+applySetOp colls OpExcept l r =
+  distinctKeys colls (filter (row => not (containsKey colls row r)) l)
 
 -- Apply the compound-level ORDER BY to the combined rows.  Keys resolve against
--- the FIRST arm's output column names and positions (`resolveTerms`).  Empty ⇒
--- rows unchanged.
+-- the FIRST arm's output column names and positions (`resolveTerms`), and sort
+-- under the collation of the first arm's column of that position (`types`).
+-- Empty ⇒ rows unchanged.
 applyCompoundOrder : List String ->
+  List (Option C.ColumnType) ->
   List (SqlExpr, Bool) ->
   List (List Cell) ->
   Result String (List (List Cell))
-applyCompoundOrder _ [] rows = Ok rows
-applyCompoundOrder names ob rows = do
-  let lookup = outLookup names
+applyCompoundOrder _ _ [] rows = Ok rows
+applyCompoundOrder names types ob rows = do
+  let lookup = outLookup names types
   let results = map (n => (ECol (bareColumn n), Some n)) names
   keys <- resolveTerms RefOrderBy lookup results (map fst ob)
   sortKeys <- compileSortKeys lookup (zipKeys keys (map snd ob))
   Ok (map fst (sortPairs sortKeys (map (r => (r, r)) rows)))
 
-outLookup : List String -> Resolver
-outLookup names =
+outLookup : List String -> List (Option C.ColumnType) -> Resolver
+outLookup names types =
   name =>
     map
-      (i => C.ColumnRef { slot = i, columnType = None })
+      (i => C.ColumnRef { slot = i, columnType = optionOr None (get i types) })
       (indexOfString (columnText name) names)
 
 -- ---------------------------------------------------------------------------
@@ -2528,18 +2559,26 @@ compoundFirstArm : Compound -> Select
 compoundFirstArm (Compound first _ _ _ _) = first
 
 -- The declared type of an `IN (SELECT y …)` column, when `y` is a bare column of
--- the subquery's tables.  Any other result column has none; so does a compound,
--- whose columns come from several arms.
+-- the subquery's tables.  Any other result column has none.  A compound's
+-- column is the one of its LAST arm, as sqlite3 takes both the affinity and the
+-- collation of an `IN` over a compound from the arm written last.
 subqueryColumnType : Db -> Compound -> Result String (Option C.ColumnType)
-subqueryColumnType db (Compound first [] _ _ _) = match first.columns
+subqueryColumnType db (Compound first rest _ _ _) =
+  columnTypeOfArm db (lastArm first (map snd rest))
+
+lastArm : Select -> List Select -> Select
+lastArm arm [] = arm
+lastArm _ (x :: xs) = lastArm x xs
+
+columnTypeOfArm : Db -> Select -> Result String (Option C.ColumnType)
+columnTypeOfArm db arm = match arm.columns
   [e] => do
-    lookup <- selectResolver db first
+    lookup <- selectResolver db arm
     Ok (operandType lookup e)
   [] => do
-    triples <- sourceTriples db first
+    triples <- sourceTriples db arm
     Ok (onlyColumnType triples)
   _ => Ok None
-subqueryColumnType _ _ = Ok None
 
 -- `SELECT *` over a source of exactly one column is that column.
 onlyColumnType : List (String, C.Table, Int) -> Option C.ColumnType
