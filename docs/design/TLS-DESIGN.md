@@ -89,8 +89,15 @@ expanded.
 2. No `data` or `type` declaration of a pure module writes such a label. A
    row inside a data field does not show in the type of a function that
    returns the data, so this one is a scan of the source.
-3. No pure module imports a `shell/` module.
-4. No `shell/` binding names a label outside the set § 4 lists for it.
+3. No pure module implements an interface outside a vetted list. An impl
+   method is not a top-level binding, so `medaka check` does not print its
+   type, and its row is written in the interface's module, not the impl's. A
+   pure module could otherwise implement an imported interface whose method
+   performs a host effect and show nothing to either scan. Making impl
+   methods visible to `medaka check` would remove the list; that is a
+   compiler change and is drafted as a follow-up.
+4. No pure module imports a `shell/` module.
+5. No `shell/` binding names a label outside the set § 4 lists for it.
 
 The checker is one module in the `xcrypto` test kit, used by all three
 packages.
