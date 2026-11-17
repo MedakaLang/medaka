@@ -2612,12 +2612,12 @@ everyNth : Int -> List a -> List a
 everyNth stride xs = map snd (filter ((i, _) => i % stride == 0) (indexed xs))
 
 -- Statements the library refuses on purpose and `sqlite3` answers: the `COLLATE`
--- operator and unary `+` are SQL features this library does not have (design
--- section 7).  They stay out of the sample, and each is a kept divergence.  So
+-- operator and unary `+` are SQL features this library does not have.  They stay
+-- out of the sample, and each is a kept divergence.  So
 -- is a grouped query that selects a column the grouping does not name: `sqlite3`
 -- answers with an arbitrary row of the group, this library refuses it (the
 -- grouped path's "must appear in the GROUP BY clause" rule).  The mixed star
--- `SELECT rowid, *` is a parse error here (contract section 2 Out, D15).
+-- `SELECT rowid, *` is a parse error here.
 keptRefusals : List String
 keptRefusals =
   [
@@ -2722,7 +2722,7 @@ corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
 test "corpus: quoted, bracketed, backtick and string names in every DML name position answer as sqlite3" =
   corpusDiffRow Name 2
 
--- The keyword rule is graded in one position of each family of the measurement:
+-- The keyword rule is graded in one position of each family of positions:
 -- a result column (an expression term), an INSERT column list (the other
 -- names), a table (a name read from the schema) and a table alias.  The census
 -- runs all twenty positions.

@@ -3342,9 +3342,8 @@ compileProjections : Resolver ->
   Result String (List (List Cell -> Cell))
 compileProjections lookup es = traverse (compileValue lookup) es
 
--- Compile the ORDER BY keys to accessors over the SOURCE row.  Unlike the old
--- name-based version, an unresolvable key is an `Err` rather than being silently
--- dropped — a typo'd sort column used to just leave the rows unsorted.
+-- Compile the ORDER BY keys to accessors over the SOURCE row.  An unresolvable
+-- key is an `Err`, never a key that is silently dropped from the sort.
 compileSortKeys : Resolver ->
   List (SqlExpr, Bool) ->
   Result String (List SortKey)

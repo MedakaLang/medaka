@@ -45,9 +45,9 @@ import lib.catalog as C
 -- | An open database: the parsed header, the whole-file bytes, the catalog of
 --   its `sqlite_master` and the stored names that are not UTF-8.  Abstract:
 --   only `fromBytes` builds one, so a `Db`'s catalog is always the catalog of
---   its own bytes.  The fourth field is beyond the catalog the contract named:
---   the schema names that are not UTF-8, computed where the schema rows are
---   decoded, because `SchemaEntry` holds them as strings.
+--   its own bytes.  The fourth field holds the schema names that are not UTF-8,
+--   computed where the schema rows are decoded, because `SchemaEntry` holds them
+--   as strings.
 export data Db = Db DbHeader Bytes C.Catalog (List (Array Int))
 
 export
