@@ -1,8 +1,8 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprint 1 (`sqlite-one-catalog`) LANDED 2026-11-17 on the branch `sqlite-redesign`; sprints 2 to 6 PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
-the language as it is now, with a target architecture and a sprint order. Sprints 2 to 6
-are outlined in §8. The decisions in §9 were run
+**Status:** sprints 1 (`sqlite-one-catalog`) and 2 (`sqlite-one-shell`) LANDED 2026-11-17 on the branch `sqlite-redesign`; the sprints after them are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+the language as it is now, with a target architecture and a sprint order. The later
+sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
 them in one line. All work lives on the branch `sqlite-redesign` until CI can run again.
 
@@ -254,6 +254,17 @@ report () = println (map (_ => "read") (load "data/app.db"))
 main = println (transact "data/app.db" touch)
 ```
 
+As landed (sprint 2): `sqlite/lib/dbfile.mdk` holds `load : (path : String) -> <FileRead path> Result
+String Db`, `commit` and `transact` over the `Db` value rather than the byte stand-in above. The
+commit protocol is longer than the block: a leftover `<path>.staged` is discarded; a path that does
+not exist is first created as an empty file (so the link test is sound); the staged file is created
+at the target's mode (`writeFileMode`), written, flushed, and renamed over the path; and a path that
+is a symbolic link, dangling or not, is refused and left as it was (a rename would replace the link
+by a regular file, where a write in place wrote through it). `transact` reads a missing or 0-byte
+file as `emptyDb`, writes nothing for a step that fails or returns an unchanged image, and commits
+once otherwise. Checked on `run`, native and wasm (the wasm host binds every extern the protocol
+uses); the link refusal is exercised through the CLI on native.
+
 What the types buy, each *probed*:
 
 - `medaka manifest` on that program prints `FileRead = "data/app.db*"`,
@@ -291,6 +302,12 @@ run : Db -> Stmt -> Result DbError (Db, Outcome)
 database value; nothing is written until the shell commits it. The CLI becomes: parse
 (pure); for a query, `load` then `query`; for a change, `transact path (db => run db
 stmt)`. A read-only statement never acquires `FileWrite`.
+
+As landed (sprint 2): there is no `Change` type and no `apply`. Each verb is its own pure function
+(`insert`, `update`, `delete`, `createTable : Db -> ... -> Result String (Db, ...)`), and
+`lib.sqlexec.run : Db -> Stmt -> Result String (Db, ExecOut)` runs a parsed statement: `Stmt` is
+already the sum of changes, and a third representation would be a translation with no consumer. The
+seam for in-place page writes is the verbs' signature. `DbError` is sprint 3.
 
 The whole-image rewrite stays. Replacing it with in-place page mutation is a feature,
 not a repair, and `apply : Db -> Change -> Result DbError (Db, Int)` is the seam it
@@ -373,13 +390,15 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | # | sprint | question | closes |
 |---|---|---|---|
 | 1 | `sqlite-one-catalog` (landed 2026-11-17) | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
-| 2 | `sqlite-one-shell` | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
+| 2 | `sqlite-one-shell` (landed 2026-11-17) | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
+| 2b | `sqlite-sql-fidelity` | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
 | 3 | `sqlite-errors-have-a-class` | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
 | 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
 
-Sprint 1 is first because it fixes silent wrong answers and because every later sprint
+Sprint 2b sits before sprint 3 because X1 is a silent wrong answer, which the severity rule
+places ahead of the sprints that move code. Sprint 1 is first because it fixes silent wrong answers and because every later sprint
 reads the database value it defines. Sprint 2 is the effects work and depends only on
 that value. Sprints 3 to 6 are independent of one another after 2.
 
@@ -398,7 +417,13 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 
 ## 10. Open edges
 
-- A power failure can lose the last commit (§9). The database is never torn.
+- A power failure can lose the last commit (§9). The database is never torn. A process killed
+  after the commit's empty-file step leaves a 0-byte file, which `load` and `sqlite3` both read as
+  an empty database; a process killed before the rename leaves the old image and a `.staged` file
+  that the next commit discards.
+- A commit does not keep hard links or the file's owner: no extern reads a link count or sets an
+  owner. A path whose directory is a symbolic link commits normally; the path itself may not be a link.
+- There is no locking: two writers can lose one commit.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.

@@ -6,3 +6,14 @@ and mutate paths). It builds on `../parsec`. The `*_demo.mdk` and `*_probe.mdk` 
 level are runnable examples and probes of one feature each; `test/` holds the project's
 checks and `findings/` records design findings from building it. Run a demo with
 `medaka run sqlite/<name>_demo.mdk`.
+
+## Where the file is touched
+
+Every function in `lib/` is a pure function on a `Db` (a database image plus its schema, read
+once). The one module that reads or writes a database file is `lib/dbfile.mdk`: `load`, `commit`
+and `transact`, each naming its path in its effect row. A commit is staged beside the file and
+renamed over it. `main.mdk` is the CLI; its manifest is checked in under `capabilities/` with the
+manifests of `notes_demo.mdk`, which shows the narrow one for a program with a literal path, and
+`test/inlang_test_oracle_test.mdk` checks that `lib/` has no effect row outside `dbfile` and that
+the manifests are what `medaka manifest` prints.
+
