@@ -63,12 +63,20 @@ import parsec.lib.parser.{
   choice,
   eof,
   failWith,
-  attempt,
   satisfy,
   char,
   string,
 }
-import lib.sqltoken.{keyword}
+import lib.sqltoken.{
+  keyword,
+  NamePosition(..),
+  nameStart,
+  nameChar,
+  quotedTail,
+  bracketTail,
+  quoteName,
+  refusedBare,
+}
 import lib.recordfmt.{Cell(..), Collation(..), intCell}
 import lib.wideint as W
 import i64
@@ -80,8 +88,6 @@ import string.{
   join,
   fromChars,
   trimAscii,
-  isAlpha,
-  isAlphaNum,
   isDigit,
   toChars,
   replaceAll,
@@ -433,12 +439,6 @@ isBlank c =
   let k = charCode c
   k == 32 || k == 9 || k == 10 || k == 12 || k == 13
 
-isWordStart : Char -> Bool
-isWordStart c = isAlpha c || c == '_' || charCode c >= 128
-
-isWordChar : Char -> Bool
-isWordChar c = isAlphaNum c || c == '_' || c == '$' || charCode c >= 128
-
 notNewline : Char -> Bool
 notNewline c = c /= '\n'
 
@@ -513,8 +513,8 @@ tokenBodyP = choice [
 
 wordP : Parser Tok
 wordP = defer
-  c <- satisfy isWordStart
-  cs <- many (satisfy isWordChar)
+  c <- satisfy nameStart
+  cs <- many (satisfy nameChar)
   deferPure (plainTok TWord (fromChars (c :: cs)))
 
 -- One numeric literal, cut where `sqlite3`'s tokenizer cuts it (measured on
@@ -526,7 +526,7 @@ wordP = defer
 numP : Parser Tok
 numP = defer
   body <- orElse hexNumP decimalNumP
-  rest <- many (satisfy isWordChar)
+  rest <- many (satisfy nameChar)
   deferPure (numTok body rest)
 
 numTok : String -> List Char -> Tok
@@ -602,28 +602,18 @@ underscoreRun ok = defer
 quotedP : Char -> TokKind -> Parser Tok
 quotedP q kind = defer
   _ <- char q
-  cs <- many (quotedChar q)
-  close <- optional (char q)
-  deferPure (closeTok kind cs close)
-
-quotedChar : Char -> Parser Char
-quotedChar q = orElse (satisfy (/= q)) (doubledQuote q)
-
-doubledQuote : Char -> Parser Char
-doubledQuote q = attempt (defer
-  _ <- char q
-  char q)
+  text <- quotedTail q
+  deferPure (closeTok kind text)
 
 bracketP : Parser Tok
 bracketP = defer
   _ <- char '['
-  cs <- many (satisfy (/= ']'))
-  close <- optional (char ']')
-  deferPure (closeTok TQuoted cs close)
+  text <- bracketTail
+  deferPure (closeTok TQuoted text)
 
-closeTok : TokKind -> List Char -> Option Char -> Tok
-closeTok kind cs (Some _) = plainTok kind (fromChars cs)
-closeTok _ _ None = plainTok TBad "unterminated quoted text"
+closeTok : TokKind -> Option String -> Tok
+closeTok kind (Some s) = plainTok kind s
+closeTok _ None = plainTok TBad "unterminated quoted text"
 
 punctP : Parser Tok
 punctP = deferMap punctTok (satisfy (/= ';'))
@@ -1727,78 +1717,16 @@ createTableP = defer
   _ <- liftResult (notInternalName p)
   deferPure (guardOf toks, tableOfStatement p)
 
--- The words `sqlite3` refuses as a bare (unquoted) column name, measured on
--- 3.46.1 with `CREATE TABLE t(x INT, <word> INT)` over its 147 keywords.  The
--- same words are refused as a bare table name, plus `IF` and `CONSTRAINT`.  A
--- quoted name is always accepted, and a name read from stored text is never
--- tested: the text was accepted when it was written.
-bareNameRefused : List String
-bareNameRefused = [
-  "ADD",
-  "ALL",
-  "ALTER",
-  "AND",
-  "AS",
-  "AUTOINCREMENT",
-  "BETWEEN",
-  "CASE",
-  "CHECK",
-  "COLLATE",
-  "COMMIT",
-  "CREATE",
-  "DEFAULT",
-  "DEFERRABLE",
-  "DELETE",
-  "DISTINCT",
-  "DROP",
-  "ELSE",
-  "ESCAPE",
-  "EXCEPT",
-  "EXISTS",
-  "FOREIGN",
-  "FROM",
-  "GROUP",
-  "HAVING",
-  "IN",
-  "INDEX",
-  "INSERT",
-  "INTERSECT",
-  "INTO",
-  "IS",
-  "ISNULL",
-  "JOIN",
-  "LIMIT",
-  "NOT",
-  "NOTHING",
-  "NOTNULL",
-  "NULL",
-  "ON",
-  "OR",
-  "ORDER",
-  "PRIMARY",
-  "REFERENCES",
-  "RETURNING",
-  "SELECT",
-  "SET",
-  "TABLE",
-  "THEN",
-  "TO",
-  "TRANSACTION",
-  "UNION",
-  "UNIQUE",
-  "UPDATE",
-  "USING",
-  "VALUES",
-  "WHEN",
-  "WHERE",
-]
-
+-- A bare word `sqlite3` reads as a keyword where a column or table name belongs
+-- (`refusedBare`).  A quoted name is always accepted, and a name read from stored
+-- text is never tested: the text was accepted when it was written.
 refusedAsColumn : Tok -> Bool
-refusedAsColumn (Tok TWord s _) = elem (toUpper s) bareNameRefused
+refusedAsColumn (Tok TWord s _) = refusedBare PosColumnDef s
 refusedAsColumn _ = False
 
 refusedAsTable : Tok -> Bool
-refusedAsTable t = refusedAsColumn t || isKw "IF" t || isKw "CONSTRAINT" t
+refusedAsTable (Tok TWord s _) = refusedBare PosTableDef s
+refusedAsTable _ = False
 
 -- The statement's table name and each column's name, as it spells them, must
 -- not be a bare word `sqlite3` reads as a keyword.  The tokens are known to
@@ -2332,175 +2260,3 @@ pkText True = " PRIMARY KEY"
 nnText : Bool -> String
 nnText False = ""
 nnText True = " NOT NULL"
-
--- A plain identifier that is not an SQLite keyword stays bare; anything else is
--- double-quoted with `"` doubled.
-quoteName : String -> String
-quoteName n =
-  if isPlainIdentifier n && not (isKeyword n) then
-    n
-  else
-    "\"\{replaceAll "\"" "\"\"" n}\""
-
-isPlainIdentifier : String -> Bool
-isPlainIdentifier n =
-  let cs = toChars n
-  arrayLength cs > 0 && isWordStart cs[0] && all isWordChar cs
-
-isKeyword : String -> Bool
-isKeyword n = elem (foldName n) sqliteKeywords
-
--- Every keyword of SQLite 3.46.  Most are a syntax error where a name is
--- expected, and a few that are not (`INDEXED`, `CROSS`) are still no safe
--- bare name, so a name on this list is quoted whether or not `sqlite3` would
--- take it bare.
-sqliteKeywords : List String
-sqliteKeywords = [
-  "ABORT",
-  "ACTION",
-  "ADD",
-  "AFTER",
-  "ALL",
-  "ALTER",
-  "ALWAYS",
-  "ANALYZE",
-  "AND",
-  "AS",
-  "ASC",
-  "ATTACH",
-  "AUTOINCREMENT",
-  "BEFORE",
-  "BEGIN",
-  "BETWEEN",
-  "BY",
-  "CASCADE",
-  "CASE",
-  "CAST",
-  "CHECK",
-  "COLLATE",
-  "COLUMN",
-  "COMMIT",
-  "CONFLICT",
-  "CONSTRAINT",
-  "CREATE",
-  "CROSS",
-  "CURRENT",
-  "CURRENT_DATE",
-  "CURRENT_TIME",
-  "CURRENT_TIMESTAMP",
-  "DATABASE",
-  "DEFAULT",
-  "DEFERRABLE",
-  "DEFERRED",
-  "DELETE",
-  "DESC",
-  "DETACH",
-  "DISTINCT",
-  "DO",
-  "DROP",
-  "EACH",
-  "ELSE",
-  "END",
-  "ESCAPE",
-  "EXCEPT",
-  "EXCLUDE",
-  "EXCLUSIVE",
-  "EXISTS",
-  "EXPLAIN",
-  "FAIL",
-  "FILTER",
-  "FIRST",
-  "FOLLOWING",
-  "FOR",
-  "FOREIGN",
-  "FROM",
-  "FULL",
-  "GENERATED",
-  "GLOB",
-  "GROUP",
-  "GROUPS",
-  "HAVING",
-  "IF",
-  "IGNORE",
-  "IMMEDIATE",
-  "IN",
-  "INDEX",
-  "INDEXED",
-  "INITIALLY",
-  "INNER",
-  "INSERT",
-  "INSTEAD",
-  "INTERSECT",
-  "INTO",
-  "IS",
-  "ISNULL",
-  "JOIN",
-  "KEY",
-  "LAST",
-  "LEFT",
-  "LIKE",
-  "LIMIT",
-  "MATCH",
-  "MATERIALIZED",
-  "NATURAL",
-  "NO",
-  "NOT",
-  "NOTHING",
-  "NOTNULL",
-  "NULL",
-  "NULLS",
-  "OF",
-  "OFFSET",
-  "ON",
-  "OR",
-  "ORDER",
-  "OTHERS",
-  "OUTER",
-  "OVER",
-  "PARTITION",
-  "PLAN",
-  "PRAGMA",
-  "PRECEDING",
-  "PRIMARY",
-  "QUERY",
-  "RAISE",
-  "RANGE",
-  "RECURSIVE",
-  "REFERENCES",
-  "REGEXP",
-  "REINDEX",
-  "RELEASE",
-  "RENAME",
-  "REPLACE",
-  "RESTRICT",
-  "RETURNING",
-  "RIGHT",
-  "ROLLBACK",
-  "ROW",
-  "ROWS",
-  "SAVEPOINT",
-  "SELECT",
-  "SET",
-  "TABLE",
-  "TEMP",
-  "TEMPORARY",
-  "THEN",
-  "TIES",
-  "TO",
-  "TRANSACTION",
-  "TRIGGER",
-  "UNBOUNDED",
-  "UNION",
-  "UNIQUE",
-  "UPDATE",
-  "USING",
-  "VACUUM",
-  "VALUES",
-  "VIEW",
-  "VIRTUAL",
-  "WHEN",
-  "WHERE",
-  "WINDOW",
-  "WITH",
-  "WITHOUT",
-]

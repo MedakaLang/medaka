@@ -12,7 +12,7 @@
 --       |> flatMap (run db)            -- lib.sqlexec, on a Db
 --
 -- It is built ON TOP of `lib.sqlparse`'s exported sub-parsers (`sqlExpr`,
--- `sqlIdent`, `keyword`, `symbol`, `lexeme`) and `lib.catalog`'s
+-- `keyword`, `symbol`, `lexeme`) and `lib.catalog`'s
 -- `createTableP` — neither the expression grammar nor the DDL grammar is forked.
 --
 -- ## Grammar
@@ -70,8 +70,7 @@
 --     SELECT 1`) — `selectCore` requires a FROM clause
 --   * `NATURAL` joins and `JOIN ... USING (...)` (but `INNER` / `LEFT` / `RIGHT`
 --     / `FULL` `[OUTER]` and `CROSS` joins ARE supported — see the join grammar)
---   * non-aggregate/non-scalar function calls, quoted `"identifiers"`  (inherited
---     from `lib.sqlparse`)
+--   * non-aggregate/non-scalar function calls (inherited from `lib.sqlparse`)
 --   * an aggregate in WHERE or in a JOIN's ON — SQL forbids it, and so do we, at
 --     PARSE time (the executor rejects it too, but later)
 --   * `SELECT *, expr` (the mixed star-and-columns form)
@@ -116,12 +115,15 @@ import lib.sqlparse.{
   setSubqueryRenderer,
 }
 import lib.sqltoken.{
-  sqlIdent,
+  NamePosition(..),
+  nameAt,
+  nameAtLabelled,
+  qualifiedName,
+  quoteName,
   keyword,
   symbol,
   lexeme,
   word,
-  isReserved,
   afterKeyword,
   commaSep1,
 }
@@ -164,7 +166,7 @@ import lib.select.{
 }
 import lib.sqlite.{Db}
 import lib.rowtype.{RowType}
-import string.{toInt, toUpper, fromChars, contains, join}
+import string.{toInt, fromChars, contains, join}
 
 -- ---------------------------------------------------------------------------
 -- Entry point
@@ -463,7 +465,7 @@ starList = defer
 selItem : Parser (SqlExpr, Option String)
 selItem = defer
   e <- sqlExpr
-  a <- aliasOpt
+  a <- aliasOpt PosSelectAlias
   deferPure (e, a)
 
 -- ---------------------------------------------------------------------------
@@ -480,78 +482,45 @@ selItem = defer
 --     `FROM`, `ON`, …) or punctuation backtracks cleanly to "no alias".
 -- ---------------------------------------------------------------------------
 
-aliasOpt : Parser (Option String)
-aliasOpt = defer
+-- `bare` is where a bare alias stands (a result column or a table): after `AS`
+-- any name `sqlite3` takes there is one.
+aliasOpt : NamePosition -> Parser (Option String)
+aliasOpt bare = defer
   hasAs <- optional (keyword "AS")
-  aliasAfterAs hasAs
+  aliasAfterAs bare hasAs
 
-aliasAfterAs : Option Unit -> Parser (Option String)
-aliasAfterAs (Some _) = deferMap Some aliasWord
-aliasAfterAs None = optional aliasWord
+aliasAfterAs : NamePosition -> Option Unit -> Parser (Option String)
+aliasAfterAs _ (Some _) = deferMap Some (aliasWord PosName)
+aliasAfterAs bare None = optional (aliasWord bare)
 
--- A bare, unqualified, non-reserved identifier used as an alias.  `attempt` keeps
--- a reserved-word failure non-consuming so `optional aliasWord` can decline it.
-aliasWord : Parser String
-aliasWord =
-  label
-    "expected an alias name"
-    (attempt
-      (lexeme (defer
-        w <- word
-        aliasCheck w)))
-
-aliasCheck : String -> Parser String
-aliasCheck w =
-  if isReserved w then
-    failWith "'\{w}' is a reserved word and cannot be an alias"
-  else if isNonAliasKeyword w then
-    failWith "'\{w}' introduces an unsupported clause and cannot be an alias"
-  else
-    deferPure w
-
--- SQL keywords that `lib.sqlparse.isReserved` does NOT cover (they belong to
--- constructs this engine rejects — set operators, unsupported join modifiers,
--- `USING`, CTEs) but which must still never be swallowed as a table/column
--- alias.  Without this, `FROM a RIGHT JOIN b` would silently parse as `a` aliased
--- `RIGHT` INNER-joined to `b`, and `... UNION SELECT ...` would eat `UNION` as an
--- alias — turning a loud "unsupported SQL" into a wrong parse.  Kept here (not in
--- the expression grammar's reserved set) so a column literally named `union` in
--- an expression is unaffected.
-isNonAliasKeyword : String -> Bool
-isNonAliasKeyword w = elem (toUpper w) [
-  "UNION",
-  "INTERSECT",
-  "EXCEPT",
-  "USING",
-  "NATURAL",
-  "CROSS",
-  "FULL",
-  "RIGHT",
-  "WITH",
-]
+-- An unqualified alias: a quoted name, a string, or a bare word the position
+-- does not read as a keyword.  `nameAtLabelled` is `attempt`-wrapped, so a
+-- keyword (`WHERE`, `JOIN`, `FROM`, `ON`, …) or punctuation backtracks cleanly
+-- to "no alias".
+aliasWord : NamePosition -> Parser String
+aliasWord pos = nameAtLabelled "expected an alias name" pos
 
 -- A table reference: a table name with an optional alias (users, `users u`,
 -- `users AS u`).
 tableRef : Parser (String, Option String)
 tableRef = defer
   tbl <- tableName
-  a <- aliasOpt
+  a <- aliasOpt PosTableAlias
   deferPure (tbl, a)
 
--- A table name: a bare, unqualified, non-reserved identifier.  A schema-qualified
--- `main.users` is rejected — `Select.from` is a single table name and the engine
--- has no schema concept, so accepting it would silently ignore the schema.
+-- A table name: one name, quoted or a bare word `sqlite3` takes there.  A
+-- schema-qualified `main.users` is rejected — `Select.from` is a single table
+-- name and the engine has no schema concept, so accepting it would silently
+-- ignore the schema.  A quoted `"main.users"` is the one table of that name.
 tableName : Parser String
 tableName = defer
-  n <- sqlIdent
-  tableNameCheck n
+  parts <- qualifiedName PosName PosName PosName
+  tableNameCheck parts
 
-tableNameCheck : String -> Parser String
-tableNameCheck n =
-  if contains "." n then
-    failWith "schema-qualified table name '\{n}' is not supported"
-  else
-    deferPure n
+tableNameCheck : (Option String, String) -> Parser String
+tableNameCheck (Some q, n) =
+  failWith "schema-qualified table name '\{q}.\{n}' is not supported"
+tableNameCheck (None, n) = deferPure n
 
 -- A predicate slot (WHERE / ON) — an expression that may NOT contain an
 -- aggregate.  SQL forbids it (an aggregate is not a per-row value), and catching
@@ -805,7 +774,7 @@ renderSelect (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, group
   -- lib.sqlparse's hole so `renderSqlExpr` can render an `EInSubquery`'s subquery.
   setSubqueryRenderer renderCompound
   let kw = if dist then "SELECT DISTINCT" else "SELECT"
-  "\{kw} \{renderCols cols cas} FROM \{tbl}\{renderAliasText fa}\{renderJoinList js}\{renderOpt " WHERE " w}\{renderGroup gb}\{renderOpt " HAVING " h}\{renderOrder ob}\{renderInt " LIMIT " lm}\{renderInt " OFFSET " off}"
+  "\{kw} \{renderCols cols cas} FROM \{quoteName tbl}\{renderAliasText fa}\{renderJoinList js}\{renderOpt " WHERE " w}\{renderGroup gb}\{renderOpt " HAVING " h}\{renderOrder ob}\{renderInt " LIMIT " lm}\{renderInt " OFFSET " off}"
 
 -- | Render a `Compound` back to SQL text with literals INLINED, the inverse of
 --   `parseQuery` (`parseQuery . renderCompound` is the identity — see the
@@ -853,7 +822,7 @@ zipCols (e :: es) (a :: arest) = (e, a) :: zipCols es arest
 -- the optional `AS`, this always emits it).
 renderAliasText : Option String -> String
 renderAliasText None = ""
-renderAliasText (Some a) = " AS \{a}"
+renderAliasText (Some a) = " AS \{quoteName a}"
 
 -- | The output column names of a parsed `SELECT`, honouring aliases — this is
 --   where a column alias BECOMES the result column's name.  Each projection
@@ -888,7 +857,7 @@ renderJoinList js = join "" (map renderJoin js)
 
 renderJoin : Join -> String
 renderJoin (Join { table = tbl, kind = k, alias = a, on = e }) =
-  " \{joinKindText k} \{tbl}\{renderAliasText a}\{renderJoinOnText k e}"
+  " \{joinKindText k} \{quoteName tbl}\{renderAliasText a}\{renderJoinOnText k e}"
 
 -- A CROSS join renders with NO `ON`; every other kind renders `ON <expr>`.
 renderJoinOnText : JoinKind -> SqlExpr -> String
@@ -1117,7 +1086,7 @@ insertBranch = defer
 insertCols : Parser (List String)
 insertCols = defer
   _ <- symbol "("
-  ns <- commaSep1 sqlIdent
+  ns <- commaSep1 (nameAt PosName)
   _ <- symbol ")"
   deferPure ns
 
@@ -1143,7 +1112,7 @@ updateBranch = defer
 
 setAssign : Parser (String, SqlExpr)
 setAssign = defer
-  col <- sqlIdent
+  col <- nameAt PosName
   _ <- symbol "="
   e <- sqlExpr
   deferPure (col, e)
@@ -1184,17 +1153,18 @@ renderStmtGo (SSelect sel) = renderSelect sel
 renderStmtGo (SCreate FailIfExists t) = renderCreate t
 renderStmtGo (SCreate SkipIfExists t) = renderCreateIfNotExists t
 renderStmtGo (SInsert tbl cols rows) =
-  "INSERT INTO \{tbl}\{renderInsertCols cols} VALUES \{join ", " (map renderValuesRow rows)}"
+  "INSERT INTO \{quoteName tbl}\{renderInsertCols cols} VALUES \{join ", " (map renderValuesRow rows)}"
 renderStmtGo (SUpdate tbl asgs w) =
-  "UPDATE \{tbl} SET \{join ", " (map renderAssign asgs)}\{renderOpt " WHERE " w}"
-renderStmtGo (SDelete tbl w) = "DELETE FROM \{tbl}\{renderOpt " WHERE " w}"
+  "UPDATE \{quoteName tbl} SET \{join ", " (map renderAssign asgs)}\{renderOpt " WHERE " w}"
+renderStmtGo (SDelete tbl w) =
+  "DELETE FROM \{quoteName tbl}\{renderOpt " WHERE " w}"
 
 renderInsertCols : Option (List String) -> String
 renderInsertCols None = ""
-renderInsertCols (Some ns) = " (\{join ", " ns})"
+renderInsertCols (Some ns) = " (\{join ", " (map quoteName ns)})"
 
 renderValuesRow : List SqlExpr -> String
 renderValuesRow es = "(\{join ", " (map renderSqlExpr es)})"
 
 renderAssign : (String, SqlExpr) -> String
-renderAssign (col, e) = "\{col} = \{renderSqlExpr e}"
+renderAssign (col, e) = "\{quoteName col} = \{renderSqlExpr e}"

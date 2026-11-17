@@ -4,7 +4,7 @@
 -- to SQL text (with `?` placeholders), and this module reads SQL text back into
 -- a `SqlExpr`.  It is stage 1 of the SQL front end — stage 2 (the full `SELECT`
 -- statement parser) is meant to be built ON TOP of the sub-parsers exported
--- here (`sqlExpr`, `literal`, `sqlIdent`, `keyword`, `symbol`, `lexeme`), not by
+-- here (`sqlExpr`, `literal`, `column`, `keyword`, `symbol`, `lexeme`), not by
 -- forking them.
 --
 -- Built on the `parsec` dogfood library (`parsec/lib/parser.mdk`) via a
@@ -58,11 +58,11 @@
 --   at WORD granularity, so a column named `NOTES` is never read as `NOT`
 --   followed by `ES` — `keyword` parses a whole identifier-shaped word and then
 --   compares it, so a keyword can only match a complete word.
--- * **Reserved words cannot be bare column names** (`isReserved`).  The set
---   deliberately includes the *statement* keywords (`SELECT`/`FROM`/`WHERE`/…)
---   that stage 2 will need, so that `sqlExpr` never swallows the `FROM` in
---   `SELECT a FROM t`.  A qualified name (`t.from`) is still fine — a dotted
---   name can't collide with a keyword.
+-- * **A bare word is a column name unless `sqlite3` reads it as a keyword
+--   there** (`refusedBare PosTerm`), so `sqlExpr` never swallows the `FROM` in
+--   `SELECT a FROM t`, while a name like `end` is an ordinary column.  A quoted
+--   name (`"a.b"`, `[a b]`, `` `a` ``) is one name whatever it holds, and `'t'.c`
+--   reads the string as the table.
 -- * **Left recursion** is handled by `chainl1` (for the binary levels) and by an
 --   explicit suffix loop (`cmpSuffixes`) for the comparison / `IS NULL` level.
 --   Both COMMIT once an operator has matched — `a +` / `a AND` are hard errors,
@@ -91,8 +91,8 @@
 --
 -- Sub-queries (`IN (SELECT ...)`), the `LIKE ... ESCAPE '..'` clause, non-
 -- aggregate/non-scalar function calls, `GLOB`/`MATCH`/`REGEXP`, `COLLATE`,
--- the `->`/`->>` JSON arrow operators, quoted `"identifiers"`, bare `.5` /
--- `1.` float forms, and text→number coercion in arithmetic (`1 + '2'`).
+-- the `->`/`->>` JSON arrow operators, bare `.5` / `1.` float forms, and
+-- text→number coercion in arithmetic (`1 + '2'`).
 -- Each is a clean parse-time `Err`, never a silent wrong answer.
 
 import parsec.lib.parser.{
@@ -114,11 +114,22 @@ import parsec.lib.parser.{
   sepBy1,
   orElse,
 }
-import lib.sqltoken.{lexeme, symbol, word, keyword, sqlIdent}
+import lib.sqltoken.{
+  lexeme,
+  symbol,
+  word,
+  keyword,
+  NamePosition(..),
+  qualifiedName,
+  stringQualified,
+  quoteName,
+}
 import lib.select.{
   SqlExpr(..),
   Compound,
-  columnNamed,
+  bareColumn,
+  qualifiedColumn,
+  ColumnName(..),
   columnText,
   AggFn(..),
   aggFnSql,
@@ -242,6 +253,18 @@ topLevel = defer
 -- > map dumpExpr (runParser column "users.age")
 -- Ok "ECol users.age"
 --
+-- A quoted name is one name whatever it holds, and a keyword `sqlite3` takes as
+-- a name is one; a keyword it refuses is not:
+--
+-- > map renderSqlExpr (runParser column "[t].\"a.b\"")
+-- Ok "t.\"a.b\""
+-- > map renderSqlExpr (runParser column "\"t.c\"")
+-- Ok "\"t.c\""
+-- > map renderSqlExpr (runParser column "end")
+-- Ok "\"end\""
+-- > runParser column "from"
+-- Err "expected a column name at 0"
+--
 -- `column` on its own doesn't know about `aggCall`/`fnCall` (those are tried
 -- FIRST in `atom`'s `choice`, so a real `upper(name)` never reaches here) — it
 -- only ever sees a name `atom` has ALREADY failed to recognize as a call, so
@@ -253,19 +276,34 @@ topLevel = defer
 export
 column : Parser SqlExpr
 column = defer
-  name <- sqlIdent
+  parts <- qualifiedName PosTerm PosQualifier PosName
+  columnOrCall parts
+
+-- `'t'.c`: a string is a name only before a `.`, so this is tried before the
+-- string LITERAL.
+stringQualifiedColumn : Parser SqlExpr
+stringQualifiedColumn = defer
+  parts <- stringQualified
+  columnOrCall parts
+
+columnOrCall : (Option String, String) -> Parser SqlExpr
+columnOrCall parts = defer
   paren <- optional (char '(')
-  notCall name paren
+  notCall (columnOf parts) paren
+
+columnOf : (Option String, String) -> ColumnName
+columnOf (None, c) = bareColumn c
+columnOf (Some q, c) = qualifiedColumn q c
 
 -- parsec has no negative lookahead, and it does not need one HERE: seeing the `(` at
 -- all means this arm is doomed, so CONSUMING it costs nothing — the parser fails
 -- either way, and failing one character deeper is exactly what makes this message
 -- outrank the sibling `choice` branches' shallower ones.
-notCall : String -> Option Char -> Parser SqlExpr
-notCall name None = deferPure (ECol (columnNamed name))
+notCall : ColumnName -> Option Char -> Parser SqlExpr
+notCall name None = deferPure (ECol name)
 notCall name (Some _) =
   failWith
-    "unsupported function '\{name}' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported"
+    "unsupported function '\{columnText name}' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported"
 
 -- ---------------------------------------------------------------------------
 -- Literals
@@ -663,21 +701,29 @@ arithTok s op = defer
 -- expression, an aggregate call, a scalar function call, or a column.
 --
 -- ORDER MATTERS.  `literal` is tried before `column` so that `X'41'` is a blob
--- rather than a column named `X` (and so `TRUE`/`FALSE` are read as literals,
--- not attempted as columns — though `column` would reject them anyway, being
--- reserved words); `literal` backtracks cleanly when it isn't one (parsec's
--- `orElse` re-runs the alternative from the ORIGINAL position), so a column
--- actually named `x` still parses.  `caseExpr` sits before `aggCall`/`fnCall`
--- since `CASE` is a reserved word (no ambiguity, but keeps the reserved-word
--- constructs grouped).  `aggCall`/`fnCall` sit before `column` for the same
--- reason as always: `count`/`length`/etc. are NOT reserved words, so `column`
--- would happily eat the name and strand the `(`.
+-- rather than a column named `X` and `TRUE`/`FALSE` are read as literals;
+-- `literal` backtracks cleanly when it isn't one (parsec's `orElse` re-runs the
+-- alternative from the ORIGINAL position), so a column actually named `x` still
+-- parses.  `stringQualifiedColumn` goes first of all, since `'t'.c` would
+-- otherwise read `'t'` as a text value.  `caseExpr` sits before `aggCall`/
+-- `fnCall` since `CASE` is no bare name in a term.  `aggCall`/`fnCall` sit
+-- before `column` for the same reason as always: `count`/`length`/etc. are NOT
+-- reserved words, so `column` would happily eat the name and strand the `(`.
 atom : Parser SqlExpr
 atom = defer
   _ <- deferPure ()
   label
     "expected an expression"
-    (choice [parens, litAtom, negAtom, caseExpr, aggCall, fnCall, column])
+    (choice [
+      parens,
+      stringQualifiedColumn,
+      litAtom,
+      negAtom,
+      caseExpr,
+      aggCall,
+      fnCall,
+      column,
+    ])
 
 -- The recursive reference to `sqlExpr` is in a `defer` continuation.  Written as
 -- `between (symbol "(") (symbol ")") sqlExpr`, `parens` would evaluate `sqlExpr`
@@ -999,7 +1045,7 @@ hasAggOpt (Some e) = hasAgg e
 -- Ok "upper(name)"
 export
 renderSqlExpr : SqlExpr -> String
-renderSqlExpr (ECol name) = columnText name
+renderSqlExpr (ECol name) = renderColumnRef name
 renderSqlExpr (ELit l) = renderLiteral l
 renderSqlExpr (EBin op l r) =
   "(\{renderSqlExpr l} \{cmpText op} \{renderSqlExpr r})"
@@ -1030,6 +1076,13 @@ renderSqlExpr (ECoalesce es) = "coalesce(\{join ", " (map renderSqlExpr es)})"
 -- lint`'s cross-file `rule-duplicate-body` caught it).
 renderSqlExpr (EFn name args) =
   "\{toLower name}(\{join ", " (map renderSqlExpr args)})"
+
+-- A column reference as a statement spells it: each part quoted when it has to
+-- be, so `"a.b"` stays one name and a keyword stays a name.
+renderColumnRef : ColumnName -> String
+renderColumnRef (ColumnName { qualifier = None, column = c }) = quoteName c
+renderColumnRef (ColumnName { qualifier = (Some t), column = c }) =
+  "\{quoteName t}.\{quoteName c}"
 
 renderCaseWhensText : List (SqlExpr, SqlExpr) -> String
 renderCaseWhensText [] = ""
