@@ -213,6 +213,7 @@ import shell.layout.{
   accountKeyPath,
   accountPasswordIn,
   accountPasswordPath,
+  accountPlace,
   createAccount,
   hostedAccounts,
   layoutNames,
@@ -223,7 +224,12 @@ import shell.layout.{
   secretsAccountsDir,
   writeLayout,
 }
-import shell.layout_upgrade.{UpgradeResult(..), runLayoutUpgrade}
+import shell.layout_upgrade.{
+  LayoutRefusal(..),
+  UpgradeResult(..),
+  layoutRefusalMessage,
+  runLayoutUpgrade,
+}
 import shell.rows.{Serve, Wire}
 import shell.persist.{
   credentialPath,
@@ -235,7 +241,6 @@ import shell.persist.{
   persistSweepStagedBlocks,
 }
 import shell.genesis.{
-  GenesisAccount(..),
   completeAccountsGenesis,
   genesisRows,
   planAccountsGenesis,
@@ -1028,13 +1033,6 @@ beatEach lock step xs =
 headOf : Repo -> String
 headOf repo = cidToString (repoCommitCid (repoLatestCommit repo))
 
-genesisAccountOf : Account -> Repo -> GenesisAccount
-genesisAccountOf account repo = GenesisAccount {
-  did = accountDid account,
-  handle = accountHandle account,
-  repo = repo,
-}
-
 {- | One account's `Store`, read back from its directory: the repository, its
    blobs, the preferences and the open sessions, minus whatever expired while
    nothing was running (a restart is not a logout, and pruning here keeps a
@@ -1148,10 +1146,7 @@ startHosted lock dir token keyed nowSeconds = do
   genesis <- planAccountsGenesis
     dir
     next
-    (map
-      ((account, repo) =>
-        (accountDataDir dir account, genesisAccountOf account repo))
-      repos)
+    (map ((account, repo) => (accountPlace dir account, repo)) repos)
   supplied <- suppliedSessionSecret dir token
   planned <- beatEach
     lock
@@ -1195,7 +1190,7 @@ startInit lock dir token (account, key) password nowSeconds = do
   repo <- genesisRepo account key
   let created = accountDataDir dir account
   genesis <- genesisRows next [
-    ((created, genesisAccountOf account repo), genesisUnplanned),
+    ((accountPlace dir account, repo), genesisUnplanned),
   ]
   supplied <- suppliedSessionSecret dir token
   credential <- deriveCredential password
@@ -1573,7 +1568,7 @@ upgradeLayout : List String ->
 upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
   Err message => abort message
   Ok parsed => match runUpgradeLayout parsed
-    Err message => abort "upgrade-layout: \{message}"
+    Err refusal => abort "upgrade-layout: \{layoutRefusalMessage refusal}"
     Ok AlreadyUpgraded =>
       putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
     Ok (Upgraded steps outcome) => do
@@ -1582,14 +1577,14 @@ upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
         "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
 
 runUpgradeLayout : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result String UpgradeResult
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result LayoutRefusal UpgradeResult
 runUpgradeLayout parsed = match parsed.positionals
-  stray :: _ => Err "unexpected argument \{stray}"
+  stray :: _ => Err (UpgradeUsage "unexpected argument \{stray}")
   [] => do
-    did <- required "--did" parsed
-    handle <- required "--handle" parsed
-    account <- makeAccount did handle
-    () <- requireDir dataDir
+    did <- mapErr UpgradeUsage (required "--did" parsed)
+    handle <- mapErr UpgradeUsage (required "--handle" parsed)
+    account <- mapErr UpgradeAccountInvalid (makeAccount did handle)
+    () <- mapErr UpgradeDataDir (requireDir dataDir)
     runLayoutUpgrade
       (flag "--force-lock" parsed)
       dataDir

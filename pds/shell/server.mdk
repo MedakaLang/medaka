@@ -52,11 +52,10 @@ import async.{
 import lib.accesslog.{
   AccessEvent(..),
   AccountStatsEvent(..),
-  StatsEvent(..),
+  StatsReport(..),
   accessLogLine,
-  accountStatsLogLine,
   responseStatusCode,
-  statsLogLine,
+  statsReport,
 }
 import lib.cid.{Cid, cidToString}
 import lib.cors.{isPreflight, preflightResponse, withAllowOrigin}
@@ -181,7 +180,14 @@ import shell.eventlog.{
   eventLogStage,
 }
 import shell.datadir.{DataDir}
-import shell.layout.{accountDataDir}
+import shell.layout.{
+  AccountPlace,
+  accountDataDir,
+  accountPlace,
+  placeAccount,
+  placeHome,
+  placeLog,
+}
 import shell.rows.{Serve, ServeDeadline, Wire}
 import shell.persist.{
   persistCredential,
@@ -613,13 +619,7 @@ persistAddressed dir nowSeconds before handled = match handled.addressed
     hostingByDid (accountDid account) handled.hosting,
   )
     (Some (_, was), Some (_, now)) =>
-      persistTransition
-        dir
-        (accountDataDir dir account)
-        (accountDid account)
-        nowSeconds
-        was
-        now
+      persistTransition (accountPlace dir account) nowSeconds was now
     _ => Err "the addressed account is not hosted"
 
 {- | Charge the per-DID updateHandle limit a handler's answer owes, if it
@@ -679,26 +679,25 @@ announceIdentity dir nowSeconds did handle =
    reference nothing, are referenced by nothing, and create no directory, so
    their position is free.
 
-   `log` is the data directory whose event log the commit's event goes to,
-   and `account` the directory of the account `did` names, where every half
-   of its `Store` is kept: nothing here writes another account's files. -}
+   `place` holds the data directory whose event log the commit's event goes
+   to, and the directory of the account the event names, where every half of
+   its `Store` is kept: nothing here writes another account's files. -}
 export
-persistTransition : DataDir d ->
-  DataDir d ->
-  String ->
+persistTransition : AccountPlace d ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistTransition log account did nowSeconds before after = do
+persistTransition place nowSeconds before after = do
+  let home = placeHome place
   () <- if blobsMoved before after then
-    persistBlobHalf account before after
+    persistBlobHalf home before after
   else
     Ok ()
-  () <- persistRepoHalf log account did nowSeconds before after
-  () <- persistCredentialHalf account before after
-  () <- persistPreferencesHalf account before after
-  persistSessionsHalf account before after
+  () <- persistRepoHalf place nowSeconds before after
+  () <- persistCredentialHalf home before after
+  () <- persistPreferencesHalf home before after
+  persistSessionsHalf home before after
 
 {- | Persist the open session set when the transition moved it, which the
    three session routes do: createSession opens a family, refreshSession
@@ -782,21 +781,25 @@ repoAdvanced before after = match (storeRepo before, storeRepo after)
    header sets out each crash point. A persist that fails takes the staged
    entry back down with it, so a write the client was told did not happen
    leaves no event behind claiming it did. -}
-persistRepoHalf : DataDir d ->
-  DataDir d ->
-  String ->
+persistRepoHalf : AccountPlace d ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistRepoHalf log account did nowSeconds before after = match storeRepo after
+persistRepoHalf place nowSeconds before after = match storeRepo after
   None => Ok ()
   Some next =>
     if not (repoAdvanced before after) then
       Ok ()
     else do
-      _ <- stageCommitEvent log did nowSeconds (storeRepo before) next
-      match persistRepo account (storeRepo before) next
+      let log = placeLog place
+      _ <- stageCommitEvent
+        log
+        (accountDid (placeAccount place))
+        nowSeconds
+        (storeRepo before)
+        next
+      match persistRepo (placeHome place) (storeRepo before) next
         Err message => match eventLogDiscardStaged log
           Err _ => Err message
           Ok () => Err message
@@ -1852,45 +1855,37 @@ servingDerivationCensus (Serving _ _ _ _ _ census _ _) = census
 -- the moment it runs and written to stdout: the server line, then one line
 -- per hosted account in DID order. Each account's blob count is a directory
 -- walk of that account's own directory; a failed walk (an unreadable shard,
--- mid-write residue) drops this ONE sample rather than the server, since
--- `statsLoop` tries again at the next interval regardless.
+-- mid-write residue) drops that ONE account's line and is reported on stderr
+-- naming the account, since `statsLoop` tries again at the next interval
+-- regardless.
 emitStats : DataDir d ->
   Ref Hosting ->
   Ref Int ->
   Ref Int ->
   Ref Int ->
-  <FileRead d, Stdout> Unit
+  <FileRead d, Stderr, Stdout> Unit
 emitStats dir hostingRef active unframed subs =
   let hosting = !hostingRef
-  match accountStatsEvents dir hosting (hostingAccounts hosting)
-    Err _ => ()
-    Ok events =>
-      let () =
-        putStrLn
-          (statsLogLine StatsEvent {
-            active = !active,
-            unframed = !unframed,
-            subscriptions = !subs,
-            accounts = length events,
-          })
-      let () = putAccountStats events
-      flushStdout ()
+  let report =
+    statsReport
+      !active
+      !unframed
+      !subs
+      (accountStatsSamples dir hosting (hostingAccounts hosting))
+  let () = each ePutStrLn report.failures
+  let () = each putStrLn report.lines
+  flushStdout ()
 
--- | One line per account event, in the order given.
-putAccountStats : List AccountStatsEvent -> <Stdout> Unit
-putAccountStats [] = ()
-putAccountStats (event :: rest) =
-  let () = putStrLn (accountStatsLogLine event)
-  putAccountStats rest
-
--- | The per-account stats events for `accounts`, in the order given, or the
--- first account whose blob walk failed.
-accountStatsEvents : DataDir d ->
+-- | The per-account stats samples for `accounts`, in the order given, each
+-- beside the DID it is about.
+accountStatsSamples : DataDir d ->
   Hosting ->
   List Account ->
-  <FileRead d> Result String (List AccountStatsEvent)
-accountStatsEvents dir hosting accounts =
-  traverse (accountStatsEvent dir hosting) accounts
+  <FileRead d> List (String, Result String AccountStatsEvent)
+accountStatsSamples dir hosting accounts =
+  map
+    (account => (accountDid account, accountStatsEvent dir hosting account))
+    accounts
 
 -- | One account's stats event. An account whose repository holds no commit
 -- reports the placeholder revision and no blocks.
@@ -1937,7 +1932,7 @@ statsLoop : DataDir d ->
   Ref Int ->
   Duration ->
   Ref Bool ->
-  Async <Clock, FileRead d, Stdout | e> Unit
+  Async <Clock, FileRead d, Stderr, Stdout | e> Unit
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
 statsLoop dir hostingRef active unframed subs interval stopping = defer

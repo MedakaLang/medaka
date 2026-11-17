@@ -87,6 +87,30 @@ public export data UpgradePlan =
   | UpgradeSteps (List UpgradeStep)
   deriving (Eq, Debug)
 
+{- | Why the verb stopped. The first ten are the plan's refusals, made with
+   nothing written; the rest wrap the error of the step that failed around
+   them (an argument, a read, the lock, a write), the way `shell.account_add`'s
+   `AccountAddRefusal` does. `layoutRefusalMessage` renders one. -}
+public export data LayoutRefusal =
+  | NothingToUpgrade
+  | ForeignAccounts String (List String)
+  | DoubledEntries (List String)
+  | MissingEntries (List String)
+  | PasswordBesideCredential
+  | KeyAtBothPaths
+  | NoSigningKey
+  | EventStaged
+  | PointerLost Int
+  | LegacyLogRefused String
+  | RepositoryUnloadable String String
+  | UpgradeUsage String
+  | UpgradeAccountInvalid String
+  | UpgradeDataDir String
+  | UpgradeUnreadable String
+  | UpgradeLockRefused String
+  | UpgradeWriteFailed String
+  deriving (Eq, Debug)
+
 {- | What the data directory and `secrets/` hold, as far as the plan reads
    them: the layout, the names at each level, where the signing key is, what
    the event log says, and whether the repository loads.
@@ -129,14 +153,20 @@ residueNames = [
 presentIn : List String -> List String -> List String
 presentIn wanted names = filter (name => elem name names) wanted
 
--- The steps a directory still needs, once nothing refuses it.
-remainingSteps : Account -> Observation -> List UpgradeStep
-remainingSteps account o =
-  (if o.legacyKey then [MoveKey] else [])
-    ++ (if elem (accountDid account) o.hostedNames then [] else [MakeDirs])
-    ++ map MoveEntry (presentIn entryNames o.topNames)
-    ++ map RemoveResidue (presentIn residueNames o.topNames)
-    ++ [WriteHandle, WriteGenesis (genesisFromLegacyLog o.nextSeq), WriteLayout]
+-- The steps a directory still needs, once nothing refuses it. The `genesis`
+-- step is the one that can still refuse: a log whose next sequence is below
+-- the first has no progress to carry over.
+remainingSteps : Account ->
+  Observation ->
+  Result LayoutRefusal (List UpgradeStep)
+remainingSteps account o = do
+  progress <- mapErr LegacyLogRefused (genesisFromLegacyLog o.nextSeq)
+  Ok
+    ((if o.legacyKey then [MoveKey] else [])
+      ++ (if elem (accountDid account) o.hostedNames then [] else [MakeDirs])
+      ++ map MoveEntry (presentIn entryNames o.topNames)
+      ++ map RemoveResidue (presentIn residueNames o.topNames)
+      ++ [WriteHandle, WriteGenesis progress, WriteLayout])
 
 -- Whether `name` holds in exactly one of the two places an entry can be.
 inExactlyOne : Observation -> String -> Bool
@@ -147,12 +177,10 @@ inExactlyOne o name = elem name o.topNames /= elem name o.homeNames
    Pure. The refusals are checked in a fixed order, and the first one wins, so
    a directory with two problems is told about the same one on every run. -}
 export
-planLayoutUpgrade : Account -> Observation -> Result String UpgradePlan
+planLayoutUpgrade : Account -> Observation -> Result LayoutRefusal UpgradePlan
 planLayoutUpgrade account o = match o.layout
   LayoutAccounts => Ok UpgradeDone
-  LayoutFresh =>
-    Err
-      "nothing to upgrade: the data directory holds no layout-1 data. To create the first account, start the server with --init --did <did> --handle <handle>"
+  LayoutFresh => Err NothingToUpgrade
   LayoutLegacy => do
     () <- refuseForeignAccount account o
     () <- refuseDoubledEntries o
@@ -161,77 +189,84 @@ planLayoutUpgrade account o = match o.layout
     () <- refuseKeyPlacement o
     () <- refuseStaged o
     () <- refuseLostPointer o
-    () <- mapErr
-      (message =>
-        "the repository does not load under \{accountDid account} and its signing key: \{message}")
-      o.repository
-    Ok (UpgradeSteps (remainingSteps account o))
+    () <- mapErr (RepositoryUnloadable (accountDid account)) o.repository
+    map UpgradeSteps (remainingSteps account o)
 
 -- A directory under `accounts/` or `secrets/accounts/` named for another DID
 -- is an earlier run's, and a second account cannot be upgraded beside it.
-refuseForeignAccount : Account -> Observation -> Result String Unit
+refuseForeignAccount : Account -> Observation -> Result LayoutRefusal Unit
 refuseForeignAccount account o =
   let did = accountDid account
   match filter (/= did) (o.hostedNames ++ o.keyHolders)
     [] => Ok ()
-    others =>
-      Err
-        "accounts/ and secrets/accounts/ already hold \{join ", " others}, not \{did}: an earlier upgrade-layout run named another DID. Give that run's --did, or move its directories aside"
+    others => Err (ForeignAccounts did others)
 
-refuseDoubledEntries : Observation -> Result String Unit
+refuseDoubledEntries : Observation -> Result LayoutRefusal Unit
 refuseDoubledEntries o =
   match (filter
     (name => elem name o.topNames && elem name o.homeNames)
     entryNames)
     [] => Ok ()
-    both =>
-      Err
-        "\{join ", " both} exist both at the top of the data directory and in the account's directory: a layout-1 server wrote to a half-upgraded directory, or something copied the account. Settle which copy is current and move the other aside"
+    both => Err (DoubledEntries both)
 
 -- `head` and `credential` are the two entries an upgrade cannot do without:
 -- a directory with no credential was never bootstrapped, and holds nothing
 -- an upgrade needs to keep.
-refuseMissingEntries : Observation -> Result String Unit
+refuseMissingEntries : Observation -> Result LayoutRefusal Unit
 refuseMissingEntries o =
   match filter (name => not (inExactlyOne o name)) ["head", "credential"]
     [] => Ok ()
-    missing =>
-      Err
-        "no \{join ", " missing} at the top of the data directory or in the account's directory. Run the layout-1 server over it first, so the account has a repository and a credential, and delete secrets/password"
+    missing => Err (MissingEntries missing)
 
-refusePassword : Observation -> Result String Unit
+refusePassword : Observation -> Result LayoutRefusal Unit
 refusePassword o =
-  if elem "password" o.secretsNames then
-    Err
-      "secrets/password is still present beside the credential: delete it before upgrading (it is never read again, and a plaintext copy of the password should not outlive the credential derived from it)"
-  else
-    Ok ()
+  if elem "password" o.secretsNames then Err PasswordBesideCredential else Ok ()
 
-refuseKeyPlacement : Observation -> Result String Unit
+refuseKeyPlacement : Observation -> Result LayoutRefusal Unit
 refuseKeyPlacement o = match (o.legacyKey, o.accountKey)
-  (True, True) =>
-    Err
-      "the signing key is at secrets/key.hex and in the account's secrets directory both: a copy was left behind. Remove the one that is not the account's key"
-  (False, False) =>
-    Err
-      "no signing key at secrets/key.hex or in the account's secrets directory"
+  (True, True) => Err KeyAtBothPaths
+  (False, False) => Err NoSigningKey
   _ => Ok ()
 
-refuseStaged : Observation -> Result String Unit
-refuseStaged o =
-  if o.staged then
-    Err
-      "events/.staged holds an entry that recovery has not settled. Start the layout-1 server once and stop it, then upgrade"
-  else
-    Ok ()
+refuseStaged : Observation -> Result LayoutRefusal Unit
+refuseStaged o = if o.staged then Err EventStaged else Ok ()
 
-refuseLostPointer : Observation -> Result String Unit
+refuseLostPointer : Observation -> Result LayoutRefusal Unit
 refuseLostPointer o =
-  if o.lostPointer then
-    Err
-      "the event log holds an entry numbered \{intToString o.nextSeq} or later that events/.last does not count: the pointer was lost or rolled back. Restore it before upgrading"
-  else
-    Ok ()
+  if o.lostPointer then Err (PointerLost o.nextSeq) else Ok ()
+
+{- | The refusal as the verb prints it after `upgrade-layout: `. A plan
+   refusal is made with nothing written. -}
+export
+layoutRefusalMessage : LayoutRefusal -> String
+layoutRefusalMessage NothingToUpgrade =
+  "nothing to upgrade: the data directory holds no layout-1 data. To create the first account, start the server with --init --did <did> --handle <handle>"
+layoutRefusalMessage (ForeignAccounts did others) =
+  "accounts/ and secrets/accounts/ already hold \{join ", " others}, not \{did}: an earlier upgrade-layout run named another DID. Give that run's --did, or move its directories aside"
+layoutRefusalMessage (DoubledEntries both) =
+  "\{join ", " both} exist both at the top of the data directory and in the account's directory: a layout-1 server wrote to a half-upgraded directory, or something copied the account. Settle which copy is current and move the other aside"
+layoutRefusalMessage (MissingEntries missing) =
+  "no \{join ", " missing} at the top of the data directory or in the account's directory. Run the layout-1 server over it first, so the account has a repository and a credential, and delete secrets/password"
+layoutRefusalMessage PasswordBesideCredential =
+  "secrets/password is still present beside the credential: delete it before upgrading (it is never read again, and a plaintext copy of the password should not outlive the credential derived from it)"
+layoutRefusalMessage KeyAtBothPaths =
+  "the signing key is at secrets/key.hex and in the account's secrets directory both: a copy was left behind. Remove the one that is not the account's key"
+layoutRefusalMessage NoSigningKey =
+  "no signing key at secrets/key.hex or in the account's secrets directory"
+layoutRefusalMessage EventStaged =
+  "events/.staged holds an entry that recovery has not settled. Start the layout-1 server once and stop it, then upgrade"
+layoutRefusalMessage (PointerLost next) =
+  "the event log holds an entry numbered \{intToString next} or later that events/.last does not count: the pointer was lost or rolled back. Restore it before upgrading"
+layoutRefusalMessage (LegacyLogRefused message) =
+  "the event log's progress cannot be carried over: \{message}. Restore events/.last before upgrading"
+layoutRefusalMessage (RepositoryUnloadable did message) =
+  "the repository does not load under \{did} and its signing key: \{message}"
+layoutRefusalMessage (UpgradeUsage message) = message
+layoutRefusalMessage (UpgradeAccountInvalid message) = message
+layoutRefusalMessage (UpgradeDataDir message) = message
+layoutRefusalMessage (UpgradeUnreadable message) = message
+layoutRefusalMessage (UpgradeLockRefused message) = message
+layoutRefusalMessage (UpgradeWriteFailed message) = message
 
 -- # Observing
 
@@ -453,22 +488,24 @@ runLayoutUpgrade : Bool ->
   (oldKey : String) ->
   DataDir a ->
   Account ->
-  <Clock, FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result String UpgradeResult
+  <Clock, FileRead d, FileWrite d, FileRead secrets, FileWrite secrets, FileRead oldKey, FileWrite oldKey, FileRead a, FileWrite a> Result LayoutRefusal UpgradeResult
 runLayoutUpgrade force dir secrets oldKey keys account = do
   before <- planNow dir secrets oldKey keys account
   match before
     UpgradeDone => Ok AlreadyUpgraded
     UpgradeSteps _ => do
-      (lock, outcome) <- acquireDataLock force dir
+      (lock, outcome) <- mapErr UpgradeLockRefused (acquireDataLock force dir)
       under <- planNow dir secrets oldKey keys account
       match under
         UpgradeDone => Ok AlreadyUpgraded
         UpgradeSteps steps => do
-          () <- forEach
-            (step => do
-              () <- requireDataLock lock
-              applyStep dir secrets oldKey keys account step)
-            steps
+          () <- mapErr
+            UpgradeWriteFailed
+            (forEach
+              (step => do
+                () <- requireDataLock lock
+                applyStep dir secrets oldKey keys account step)
+              steps)
           Ok (Upgraded (length steps) outcome)
 
 planNow : DataDir d ->
@@ -476,7 +513,9 @@ planNow : DataDir d ->
   (oldKey : String) ->
   DataDir a ->
   Account ->
-  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result String UpgradePlan
+  <FileRead d, FileRead secrets, FileRead oldKey, FileRead a> Result LayoutRefusal UpgradePlan
 planNow dir secrets oldKey keys account = do
-  observed <- observeLayoutUpgrade dir secrets oldKey keys account
+  observed <- mapErr
+    UpgradeUnreadable
+    (observeLayoutUpgrade dir secrets oldKey keys account)
   planLayoutUpgrade account observed

@@ -209,3 +209,51 @@ export
 accountStatsLogLine : AccountStatsEvent -> String
 accountStatsLogLine event =
   "serve: stats account did=\{event.did} rev=\{event.rev} blocks=\{intToString event.blocks} blobs=\{intToString event.blobs}"
+
+{- | What one stats sample writes: `lines` for stdout, the server line first
+   and then one per account that was sampled, and `failures` for stderr, one
+   per account whose sample could not be taken. -}
+public export data StatsReport = StatsReport {
+  lines : List String,
+  failures : List String,
+}
+
+{- | The report for one sample, from the process-wide counters and one
+   sample per hosted account, in DID order, each the account's DID and either
+   its event or why its blob count could not be read.
+
+   An account whose sample failed costs its own line and no other: the server
+   line always prints, with every hosted account counted, and each failure
+   names the account it is about.
+
+   > (statsReport 3 1 0 [("did:web:a.example", Ok (AccountStatsEvent { did = "did:web:a.example", rev = "3jzfcijpj2z2a", blocks = 42, blobs = 5 })), ("did:web:b.example", Err "unreadable blob directory")]).lines
+   ["serve: stats active=3 unframed=1 subscriptions=0 accounts=2", "serve: stats account did=did:web:a.example rev=3jzfcijpj2z2a blocks=42 blobs=5"]
+
+   > (statsReport 3 1 0 [("did:web:a.example", Ok (AccountStatsEvent { did = "did:web:a.example", rev = "3jzfcijpj2z2a", blocks = 42, blobs = 5 })), ("did:web:b.example", Err "unreadable blob directory")]).failures
+   ["serve: stats account did=did:web:b.example unavailable: unreadable blob directory"] -}
+export
+statsReport : Int ->
+  Int ->
+  Int ->
+  List (String, Result String AccountStatsEvent) ->
+  StatsReport
+statsReport active unframed subscriptions samples = StatsReport {
+  lines =
+    statsLogLine StatsEvent {
+        active = active,
+        unframed = unframed,
+        subscriptions = subscriptions,
+        accounts = length samples,
+      }
+      :: filterMap sampleLine samples,
+  failures = filterMap sampleFailure samples,
+}
+
+sampleLine : (String, Result String AccountStatsEvent) -> Option String
+sampleLine (_, Ok event) = Some (accountStatsLogLine event)
+sampleLine (_, Err _) = None
+
+sampleFailure : (String, Result String AccountStatsEvent) -> Option String
+sampleFailure (_, Ok _) = None
+sampleFailure (did, Err message) =
+  Some "serve: stats account did=\{did} unavailable: \{message}"

@@ -54,7 +54,15 @@ import shell.eventlog.{
   eventLogPromote,
   eventLogStaged,
 }
-import shell.layout.{readGenesisProgress, writeGenesisProgress}
+import lib.hosting.{accountDid, accountHandle}
+import shell.layout.{
+  AccountPlace,
+  placeAccount,
+  placeHome,
+  placeLog,
+  readGenesisProgress,
+  writeGenesisProgress,
+}
 import shell.server.{emitUnanchored, stageCommitEvent}
 import string.{join, trimRight}
 
@@ -139,19 +147,12 @@ headSyncFrame did repo seq time =
     (repoCommitCid commit)
     (repoCommitSignedBytes commit)
 
--- | One hosted account, as its quartet needs it: the DID and handle the
--- events announce, and the repository whose head they describe.
-public export data GenesisAccount = GenesisAccount {
-  did : String,
-  handle : String,
-  repo : Repo,
-}
-
--- | One account's row of a start's genesis plan: its directory, what its
--- quartet announces, and what the start owes it.
+-- | One account's row of a start's genesis plan: where it is kept (whose DID
+-- and handle its quartet announces), the repository whose head the quartet
+-- describes, and what the start owes it.
 public export data GenesisRow (d : Authority FileWrite*) = GenesisRow {
-  home : DataDir d,
-  account : GenesisAccount,
+  place : AccountPlace d,
+  repo : Repo,
   owed : GenesisOwed,
 }
 
@@ -168,13 +169,15 @@ public export data GenesisRow (d : Authority FileWrite*) = GenesisRow {
 export
 planAccountsGenesis : DataDir d ->
   Int ->
-  List (DataDir d, GenesisAccount) ->
+  List (AccountPlace d, Repo) ->
   <FileRead d> Result String (List (GenesisRow d))
 planAccountsGenesis log next accounts = do
   () <- refuseEntriesFrom log next
   rows <- traverse
-    ((home, account) =>
-      map (progress => ((home, account), progress)) (readGenesisProgress home))
+    ((place, repo) =>
+      map
+        (progress => ((place, repo), progress))
+        (readGenesisProgress (placeHome place)))
     accounts
   mapErr (message => "\{openPlans rows}: \{message}") (genesisRows next rows)
 
@@ -183,25 +186,25 @@ planAccountsGenesis log next accounts = do
    sequence once recovery has run, in the order a start emits it. -}
 export
 genesisRows : Int ->
-  List ((DataDir d, GenesisAccount), GenesisProgress) ->
+  List ((AccountPlace d, Repo), GenesisProgress) ->
   Result String (List (GenesisRow d))
 genesisRows next rows =
   map
-    (map (((home, account), owed) => GenesisRow {
-      home = home,
-      account = account,
+    (map (((place, repo), owed) => GenesisRow {
+      place = place,
+      repo = repo,
       owed = owed,
     }))
     (genesisPlan next rows)
 
 -- The `genesis` files that hold an open plan, for a refusal that is about
 -- them.
-openPlans : List ((DataDir d, GenesisAccount), GenesisProgress) -> String
+openPlans : List ((AccountPlace d, Repo), GenesisProgress) -> String
 openPlans rows =
   join
     ", "
     (map
-      (((home, _), progress) => planLabel home progress)
+      (((place, _), progress) => planLabel (placeHome place) progress)
       (filter (row => genesisIsOpen (snd row)) rows))
 
 planLabel : DataDir d -> GenesisProgress -> String
@@ -237,39 +240,43 @@ completeAccountsGenesis log next planned nowSeconds = do
   else
     Ok ()
   forEach
-    (row => completeAccountGenesis log row.home row.account row.owed nowSeconds)
+    (row => completeAccountGenesis row.place row.repo row.owed nowSeconds)
     planned
 
 {- | Discharge what one account's quartet is owed, writing its `genesis` file
    around every step: `planned k S` before step `k` is staged at `S`, and
    `genesisComplete` after step 4. -}
 export
-completeAccountGenesis : DataDir d ->
-  DataDir d ->
-  GenesisAccount ->
+completeAccountGenesis : AccountPlace d ->
+  Repo ->
   GenesisOwed ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
-completeAccountGenesis _ _ _ GenesisOwesNothing _ = Ok ()
-completeAccountGenesis _ account _ GenesisOwesClose _ =
-  writeGenesisProgress account genesisComplete
-completeAccountGenesis log account owner (GenesisOwesFrom step) nowSeconds =
-  emitStepsFrom step log account owner nowSeconds
+completeAccountGenesis _ _ GenesisOwesNothing _ = Ok ()
+completeAccountGenesis place _ GenesisOwesClose _ =
+  writeGenesisProgress (placeHome place) genesisComplete
+completeAccountGenesis place repo (GenesisOwesFrom step) nowSeconds =
+  emitStepsFrom step place repo nowSeconds
 
 emitStepsFrom : Int ->
-  DataDir d ->
-  DataDir d ->
-  GenesisAccount ->
+  AccountPlace d ->
+  Repo ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
-emitStepsFrom first log account owner nowSeconds = go first
+emitStepsFrom first place repo nowSeconds = go first
   where
     go step =
       if step > lastStep then
-        writeGenesisProgress account genesisComplete
+        writeGenesisProgress (placeHome place) genesisComplete
       else do
-        seq <- eventLogNextSequence log
+        seq <- eventLogNextSequence (placeLog place)
         progress <- genesisPlanned step seq
-        () <- writeGenesisProgress account progress
-        () <- genesisStep step log owner.did owner.handle nowSeconds owner.repo
+        () <- writeGenesisProgress (placeHome place) progress
+        () <- genesisStep
+          step
+          (placeLog place)
+          (accountDid (placeAccount place))
+          (accountHandle (placeAccount place))
+          nowSeconds
+          repo
         go (step + 1)
