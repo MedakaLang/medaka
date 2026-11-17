@@ -474,8 +474,15 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   number inside a larger `ORDER BY` expression, and an alias in `WHERE`; a predicate in a select
   list (`SELECT x IS NULL`, `x ISNULL`: the executor projects values, not predicates); writes to a table
   with a `COLLATE` column or to a database that holds an index (the writer's blockers); `UPDATE ... SET rowid` on a
-  table with no alias; a custom collation; a float printed past fifteen digits is the shortest text
-  that reads back, where `sqlite3` prints fifteen; a database whose `sqlite_master` spans more than one page.
+  table with no alias; a custom collation; a REAL's text (`recordfmt.realText`, used for printing, for `||` and for TEXT affinity) rounds the
+  exact value to fifteen significant digits as `sqlite3` does, and differs from `sqlite3` 3.46.1 on x86-64 in the last
+  digit near a rounding tie (about 1 in 100,000 random doubles: that build generates digits in 80-bit arithmetic); a database whose `sqlite_master` spans more than one page.
+- The clock words `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are refused in every expression term (the library
+  has no clock; `sqlite3` answers with the time); quoted, or as a `CREATE TABLE` column name, they are a column. A bare name
+  that two tables of a join both declare, and a bare `rowid` over two or more tables, are refused as `sqlite3` refuses them,
+  with the text `unknown column` (the resolver answers an `Option`). Postfix `x ISNULL` and `x NOTNULL` read as `IS NULL` and
+  `IS NOT NULL`; the spelling `x NOT NULL` stays refused. `IN (SELECT <compound>)` takes its affinity and collation from the
+  last arm, as `sqlite3` does; a compound's own `ORDER BY` and set operators from the first.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.
