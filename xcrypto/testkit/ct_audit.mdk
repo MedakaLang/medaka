@@ -17,24 +17,27 @@
      over each frame the kept IR files under `program` other than the
      probe's main and other than a lifted local function: a module
      initialiser, a slot or call helper. A lifted local function
-     (`go$<module>$N$lb`) is owned by its module segment, so the loop of an
-     audited module is audited code, the loop of the probe's module is the
-     probe's, and core's loops, whose segment is empty, belong to no module
-     under audit. The error is excused only when the first frame the walk
-     stops at is the probe's main or a function of the probe's module, where
-     the FFI `Int` return check on ctTaint's result branches. Any other
-     frame (an audited or other module, an impl, the C runtime, an unwound
-     `???`) makes it a finding, and so does a stack of passed-over frames
-     alone. The probe's main is filed under `program`, but `program` cannot
-     stand for the probe's own code. An audited frame is not required in
-     the stack: a tail call (`musttail`, or `tail call tailcc` into a loop
-     without dictionary parameters) removes the audited caller's frame, and
-     the loop's own name then convicts.
+     (`go$<module>$N$lb`, and the clones of it that inlining suffixes,
+     `go$<module>$N$lb$inl<K>`) is owned by its module segment, so the loop
+     of an audited module is audited code, the loop of the probe's module is
+     the probe's, and core's loops, whose segment is empty (a clone of one
+     included), belong to no module under audit. The error is excused only
+     when the first frame the walk stops at is the probe's main or a
+     function of the probe's module, where the FFI `Int` return check on
+     ctTaint's result branches. Any other frame (an audited or other module,
+     an impl, the C runtime, an unwound `???`) makes it a finding, and so
+     does a stack of passed-over frames alone. The probe's main is filed
+     under `program`, but `program` cannot stand for the probe's own code.
+     An audited frame is not required in the stack: a tail call
+     (`musttail`, or `tail call tailcc` into a loop without dictionary
+     parameters) removes the audited caller's frame, and the loop's own name
+     then convicts.
    - Inlining: Medaka inlines at every clang level, so at `O0` each function
      the probe imports by name from an audited module must be a `noinline`
      function of the kept IR called directly from outside those modules.
-     An impl method has no import name, so one a probe applies to a secret
-     directly, inlined into the probe's main, is not covered.
+     An impl method has no import name, so a branch of one a probe applies to
+     a secret directly, inlined into the probe's main, is not covered; a
+     loop inside it is, by the loop's own name.
    - Origin: an error whose value memcheck does not trace to the client
      request in ctTaint is a finding at either level.
    - Liveness: every `taint` line is non-zero, the probe prints `gc 0` and
@@ -590,13 +593,15 @@ frameOwner owners frame = match decodeSymbol frame
     Some moduleId => Some moduleId
     None => M.get frame owners
 
--- | The module segment of a lifted local function `go$<module>$N$lb`, empty
--- for a function of core.
+-- | The module segment of a lifted local function `go$<module>$N$lb`, or of
+-- a clone of one that inlining suffixed (`go$<module>$N$lb$inl<K>`, and any
+-- further `$...` suffix); empty for a function of core, whose clones are
+-- core's too.
 liftedOwner : String -> Option String
 liftedOwner frame = do
   name <- liftedName frame
   match split "$" name
-    [_, moduleId, _, "lb"] => Some moduleId
+    _ :: moduleId :: _ :: "lb" :: _ => Some moduleId
     _ => None
 
 {- | What the `O0` arm knows of a frame: the module id owning each function

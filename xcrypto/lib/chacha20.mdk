@@ -10,8 +10,9 @@
    the vector tests: use `lib.chacha20_poly1305`. `keyFromBytes` and
    `nonceFromBytes` accept exactly 32 and 12 bytes and are the only
    constructors; `Key` and `Nonce` have no `impl`, so `==`, `debug` and
-   string interpolation of one do not type check. The keystream and the ciphertext are plain `Bytes`: this module
-   does not keep them from being compared, shown or hashed by the caller.
+   string interpolation of one do not type check. The keystream and the
+   ciphertext are plain `Bytes`: this module does not keep them from being
+   compared, shown or hashed by the caller.
 
    The state is four columns of four words, `Quad`s, `c0` to `c3`: column
    `j` holds the state words `j`, `4 + j`, `8 + j` and `12 + j` of RFC 8439

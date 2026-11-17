@@ -484,13 +484,27 @@ test "C15: a secret predicate in the lifted loop of list.findIndex, tail-called,
         ["O0:", "outside the probe's own code, in go$list$"]
         (audit O0))
 
+-- | The two masks the shim's summary must tell apart: `lo` has only its two
+-- low bits undefined, `hi` only its sign bit, which the foreign call's
+-- untagging copies into bit 62 and bit 63 of the mask.
+maskProbeLines : String
+maskProbeLines =
+  r"""  let t = ctTaint 0
+  let lo = bitAnd t 3
+  let hi = shiftLeft (bitAnd t 1) 62
+  println "taint lo \{ctVbits lo}"
+  println "taint hi \{ctVbits hi}"
+"""
+
 {- | At `O2` the `if` of C14 is a select, so memcheck marks every bit of the
    result undefined, a mask outside the range of an `Int`. The shim reports
    it as a non-zero summary; its raw mask made the probe's foreign call
-   panic and the audit read that as lost liveness. -}
+   panic and the audit read that as lost liveness. A mask with only low
+   bits is its own value, and one with only bits at 62 and above is the
+   summary 1, neither zero nor outside the range of an `Int`. -}
 test "C16: a secret with undefined bits above Int's range prints a non-zero taint line" = control
   (u32Subject "choose" tailMonoBody)
-  (probe "choose" "choose a b")
+  (probeWith "choose" "choose a b" maskProbeLines)
   (audit =>
     let o2 = audit O2
     expectAll [
@@ -498,7 +512,135 @@ test "C16: a secret with undefined bits above Int's range prints a non-zero tain
       expectEqual
         (Ok [True])
         (map (map (/= "taint r 0")) (stdoutLines "taint r " o2)),
+      expectEqual (Ok ["taint lo 3"]) (stdoutLines "taint lo " o2),
+      expectEqual (Ok ["taint hi 1"]) (stdoutLines "taint hi " o2),
     ])
+
+-- # Lifted loops that inlining cloned
+
+-- | `done`, the private predicate of the loops below.
+doneText : String
+doneText = """done : Int -> Bool
+done n = n == 0
+
+"""
+
+-- | The audited module of C17: the entry `choose` tail-calls the private
+-- `stage1`, which tail-calls `stage2`, which holds the `where` loop.
+twoTailsModule : String
+twoTailsModule =
+  """import u32 as U32
+
+\{doneText}stage2 : U32 -> Int -> U32
+stage2 x n = go x n
+  where
+    go y m =
+      if done m then
+        if U32.toInt y > 100 then y + y else y
+      else
+        go y (m - 1)
+
+stage1 : U32 -> U32
+stage1 x = stage2 x 1
+
+@noinline
+export
+choose : U32 -> U32 -> U32
+choose a b = stage1 (a + b)
+"""
+
+{- | The entry's private helpers are inlined into it, and with them the
+   `where` loop, whose lifted name `go$lib.subject$0$lb` the inliner suffixes
+   (`$inl<K>`). The suffixed name is still the audited module's loop. -}
+test "C17: a secret if in a loop reached through two private helpers, inlined, is red at O0" =
+  controlOver
+    [("lib/subject.mdk", twoTailsModule)]
+    (probe "choose" "choose a b")
+    (audit =>
+      flagged
+        "C17 at O0"
+        ["O0:", "in audited go$lib.subject$0$lb$inl"]
+        (audit O0))
+
+-- | The audited module of C18: C13's square-and-multiply loop in a private
+-- helper `mulBits` that the entry `scaled` calls.
+helperLoopModule : String
+helperLoopModule =
+  """import u32 as U32
+
+\{doneText}mulBits : U32 -> U32 -> U32
+mulBits a b = go a 0 4
+  where
+    go x acc n =
+      if done n then
+        acc
+      else if U32.toInt (U32.bitAnd x 1) == 1 then
+        go (U32.shiftRight x 1) (acc + b) (n - 1)
+      else
+        go (U32.shiftRight x 1) acc (n - 1)
+
+@noinline
+export
+scaled : U32 -> U32 -> U32
+scaled a b = mulBits a b
+"""
+
+test "C18: C13's loop moved into an inlined private helper is red at O0" =
+  controlOver
+    [("lib/subject.mdk", helperLoopModule)]
+    (probe "scaled" "scaled a b")
+    (audit =>
+      flagged
+        "C18 at O0"
+        ["O0:", "in audited go$lib.subject$0$lb$inl"]
+        (audit O0))
+
+-- | The audited module of C19: an `impl Num W` whose `add` holds a `where`
+-- loop with C2's `if`, applied by the probe itself.
+implLoopModule : String
+implLoopModule =
+  """import u32 as U32
+
+\{doneText}public export data W = W U32
+
+impl Eq W where
+  eq (W a) (W b) = a == b
+
+impl Num W where
+  add (W a) (W b) = W (go (a + b) 1)
+    where
+      go x n =
+        if done n then
+          if U32.toInt x > 100 then x + x else x
+        else
+          go x (n - 1)
+  sub (W a) (W b) = W (a - b)
+  mul (W a) (W b) = W (a * b)
+  div (W a) (W b) = W (a / b)
+  negate (W a) = W (0 - a)
+  abs w = w
+  signum w = w
+  fromInt n = W (U32.truncate n)
+  rem (W a) (W b) = W (a % b)
+
+@noinline
+export
+unwrap : W -> U32
+unwrap (W x) = x
+"""
+
+{- | The impl method is inlined into the probe's main, so its own frame is
+   gone and no audited entry stands on the stack; the loop the inlining
+   cloned is audited code by its name. -}
+test "C19: a secret if in the loop of an audited impl method the probe applies directly is red at O0" =
+  controlOver
+    [("lib/subject.mdk", implLoopModule)]
+    (probe "W(..), unwrap" "unwrap (W a + W b)")
+    (audit =>
+      flagged
+        "C19 at O0"
+        ["O0:", "in audited go$lib.subject$0$lb$inl"]
+        (audit O0))
 
 -- # The primitive rows
 

@@ -31,6 +31,7 @@ import testkit.ct_audit.{
   errorContexts,
   exitFinding,
   levelFinding,
+  liftedOwner,
   livenessFindings,
   originFinding,
   parseMemcheck,
@@ -378,6 +379,31 @@ probeFrames = Frames {
   probeModule = "probe",
 }
 
+-- | `probeFrames` with the clones and lookalikes of the lifted loops, each
+-- filed under `program` as the kept IR files a `go$...` function.
+subjectCloneFrames : Frames
+subjectCloneFrames = Frames {
+  owners = M.fromList [
+    ("mdk_program_main", "program"),
+    (subjectLoopInl, "program"),
+    (subjectLoopInlTwice, "program"),
+    (coreLoopInl, "program"),
+    (lookalike, "program"),
+    (misplaced, "program"),
+  ],
+  underAudit = ["lib.subject"],
+  probeModule = "probe",
+}
+
+-- | The audited module of `dottedLoop`.
+dottedFrames : Frames
+dottedFrames = Frames {
+  owners =
+    M.fromList [("mdk_program_main", "program"), (dottedLoop, "program")],
+  underAudit = ["lib.a.b"],
+  probeModule = "probe",
+}
+
 branchAt : List String -> MemError
 branchAt frames = MemError {
   kind = "Conditional jump or move depends on uninitialised value(s)",
@@ -514,6 +540,94 @@ test "levelFinding O0: a lifted loop is owned by its module, even with no other 
         O0
         probeFrames
         (branchAt [subjectLoop, "mdk_alloc", "mdk_program_main"])),
+  ]
+
+-- | The clones inlining makes of a lifted loop: `go$lib.subject$0$lb$inl2`.
+subjectLoopInl : String
+subjectLoopInl = "mdk.user.676f246c69622e7375626a6563742430246c6224696e6c32"
+
+-- | `go$lib.subject$0$lb$inl2$inl3`, a clone of a clone.
+subjectLoopInlTwice : String
+subjectLoopInlTwice =
+  "mdk.user.676f246c69622e7375626a6563742430246c6224696e6c3224696e6c33"
+
+-- | `go$$3$lb$inl1`, a clone of a loop of core.
+coreLoopInl : String
+coreLoopInl = "mdk.user.676f242433246c6224696e6c31"
+
+-- | `go$lib.a.b$0$lb`, a loop of a module whose id has dots.
+dottedLoop : String
+dottedLoop = "mdk.user.676f246c69622e612e622430246c62"
+
+-- | `go$lib.subject$0$lbx`, a name that holds `lb` but is not a lifted one.
+lookalike : String
+lookalike = "mdk.user.676f246c69622e7375626a6563742430246c6278"
+
+-- | `go$lib.subject$lb$0`, with `lb` in the wrong segment.
+misplaced : String
+misplaced = "mdk.user.676f246c69622e7375626a656374246c622430"
+
+test "liftedOwner: the module segment of a lifted loop and of each clone inlining suffixed" = expectAll
+  [
+    expectEqual (Some "lib.subject") (liftedOwner subjectLoop),
+    expectEqual (Some "lib.subject") (liftedOwner subjectLoopInl),
+    expectEqual (Some "lib.subject") (liftedOwner subjectLoopInlTwice),
+    expectEqual (Some "lib.a.b") (liftedOwner dottedLoop),
+    expectEqual (Some "") (liftedOwner coreLoop),
+    expectEqual (Some "") (liftedOwner coreLoopInl),
+    expectEqual (Some "list") (liftedOwner listLoop),
+  ]
+
+test "liftedOwner: None for a name that is not a lifted loop, whatever it holds" = expectAll
+  [
+    expectEqual None (liftedOwner lookalike),
+    expectEqual None (liftedOwner misplaced),
+    expectEqual None (liftedOwner chooseWorker),
+    expectEqual None (liftedOwner "mdk_program_main"),
+  ]
+
+test "levelFinding O0: a clone of a lifted loop is owned by its module, even with no other frame under it" = expectAll
+  [
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited go$lib.subject$0$lb$inl2, stack go$lib.subject$0$lb$inl2 < mdk_program_main")
+      (levelFinding
+        O0
+        subjectCloneFrames
+        (branchAt [subjectLoopInl, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited go$lib.subject$0$lb$inl2$inl3, stack go$lib.subject$0$lb$inl2$inl3 < mdk_program_main")
+      (levelFinding
+        O0
+        subjectCloneFrames
+        (branchAt [subjectLoopInlTwice, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in go$$3$lb$inl1, stack go$$3$lb$inl1 < mdk_program_main")
+      (levelFinding
+        O0
+        subjectCloneFrames
+        (branchAt [coreLoopInl, "mdk_program_main", "clone"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited go$lib.a.b$0$lb, stack go$lib.a.b$0$lb < mdk_program_main")
+      (levelFinding
+        O0
+        dottedFrames
+        (branchAt [dottedLoop, "mdk_program_main", "clone"])),
+    expectEqual
+      None
+      (levelFinding
+        O0
+        subjectCloneFrames
+        (branchAt [lookalike, "mdk_program_main", "clone"])),
+    expectEqual
+      None
+      (levelFinding
+        O0
+        subjectCloneFrames
+        (branchAt [misplaced, "mdk_program_main", "clone"])),
   ]
 
 test "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" = expectAll
