@@ -885,45 +885,97 @@ removeTree path =
     (_ => ())
     (graded "rm -rf \{path}" (spawn runSeconds [] "rm" ["-rf", path]))
 
+-- One crash state: its row name, and what survives the crash: the entries
+-- numbered up to `keep`, the last-promoted pointer, the entry still staged,
+-- and the account's `genesis` file.
+data CrashRow = CrashRow {
+  row : String,
+  keep : Int,
+  pointer : Int,
+  staged : Option Int,
+  genesis : String,
+}
+
 {- | One account's step `k` crashed after each of its writes (crash-matrix rows
-   G1-G7, and G6p with the staged copy resurrected by a power loss): what
-   survives, as `(row, keep, pointer, staged, genesis)`. With one account the
-   step is planned at its own number. -}
-crashRowsAt : Int -> List (String, Int, Int, Option Int, String)
+   G1-G7, and G6p with the staged copy resurrected by a power loss). With one
+   account the step is planned at its own number. -}
+crashRowsAt : Int -> List CrashRow
 crashRowsAt k =
-  let p = "planned \{intToString k} \{intToString k}\n"
+  let planned = step => "planned \{intToString step} \{intToString step}\n"
   let before =
     if k == 1 then
-      ("G1u", 0, 0, None, "unplanned\n")
+      CrashRow {
+        row = "G1u",
+        keep = 0,
+        pointer = 0,
+        staged = None,
+        genesis = "unplanned\n",
+      }
     else
-      (
-        "G1",
-        k - 1,
-        k - 1,
-        None,
-        "planned \{intToString (k - 1)} \{intToString (k - 1)}\n",
-      )
+      CrashRow {
+        row = "G1",
+        keep = k - 1,
+        pointer = k - 1,
+        staged = None,
+        genesis = planned (k - 1),
+      }
   let resurrectedUnderNextPlan =
     if k < 4 then
       [
-        (
-          "G6p-next-plan",
-          k,
-          k,
-          Some k,
-          "planned \{intToString (k + 1)} \{intToString (k + 1)}\n",
-        ),
+        CrashRow {
+          row = "G6p-next-plan",
+          keep = k,
+          pointer = k,
+          staged = Some k,
+          genesis = planned (k + 1),
+        },
       ]
     else
       []
   [
       before,
-      ("G2", k - 1, k - 1, None, p),
-      ("G3", k - 1, k - 1, Some k, p),
-      ("G4", k, k - 1, Some k, p),
-      ("G5", k, k, Some k, p),
-      ("G6", k, k, None, p),
-      ("G6p", k, k, Some k, p),
+      CrashRow {
+        row = "G2",
+        keep = k - 1,
+        pointer = k - 1,
+        staged = None,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G3",
+        keep = k - 1,
+        pointer = k - 1,
+        staged = Some k,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G4",
+        keep = k,
+        pointer = k - 1,
+        staged = Some k,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G5",
+        keep = k,
+        pointer = k,
+        staged = Some k,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G6",
+        keep = k,
+        pointer = k,
+        staged = None,
+        genesis = planned k,
+      },
+      CrashRow {
+        row = "G6p",
+        keep = k,
+        pointer = k,
+        staged = Some k,
+        genesis = planned k,
+      },
     ]
     ++ resurrectedUnderNextPlan
 
@@ -935,21 +987,20 @@ crashRowResumed : String ->
   String ->
   String ->
   Int ->
-  (String, Int, Int, Option Int, String) ->
+  CrashRow ->
   <Exec, FileRead, FileWrite> Result String Unit
-crashRowResumed bin scratch ref refOut k (row, keep, pointer, staged, genesis) =
-  do
-    let dir = joinPath scratch "multi-\{row}-step\{intToString k}"
-    () <- copyTree ref dir
-    () <- crashState dir 1 keep pointer staged genesis
-    out <- started bin dir
-    () <- require
-      (logOf out == logOf refOut)
-      "\{row} at step \{intToString k}: the next start did not reach the uninterrupted log: \{debug (logOf out)}"
-    again <- started bin dir
-    require
-      (logOf again == logOf out)
-      "\{row} at step \{intToString k}: a second start changed the log: \{debug (logOf again)}"
+crashRowResumed bin scratch ref refOut k crash = do
+  let dir = joinPath scratch "multi-\{crash.row}-step\{intToString k}"
+  () <- copyTree ref dir
+  () <- crashState dir 1 crash.keep crash.pointer crash.staged crash.genesis
+  out <- started bin dir
+  () <- require
+    (logOf out == logOf refOut)
+    "\{crash.row} at step \{intToString k}: the next start did not reach the uninterrupted log: \{debug (logOf out)}"
+  again <- started bin dir
+  require
+    (logOf again == logOf out)
+    "\{crash.row} at step \{intToString k}: a second start changed the log: \{debug (logOf again)}"
 
 test "multi: one account crashed after each write of each genesis step reaches the uninterrupted log, once (G1-G8, G6p)" = withDriver
   (bin scratch => do
@@ -965,7 +1016,13 @@ test "multi: one account crashed after each write of each genesis step reaches t
     () <- eachOk
       (k => eachOk (crashRowResumed bin scratch ref refOut k) (crashRowsAt k))
       [1..=4]
-    crashRowResumed bin scratch ref refOut 4 ("G8", 4, 4, None, "complete\n"))
+    crashRowResumed bin scratch ref refOut 4 CrashRow {
+      row = "G8",
+      keep = 4,
+      pointer = 4,
+      staged = None,
+      genesis = "complete\n",
+    })
 
 {- | The open-plan-first rule (D-d, crash-matrix row M3): B crashed with step
    2 planned at the log's next number, and A, earlier in DID order, was added

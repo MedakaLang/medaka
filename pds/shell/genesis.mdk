@@ -147,6 +147,14 @@ public export data GenesisAccount = GenesisAccount {
   repo : Repo,
 }
 
+-- | One account's row of a start's genesis plan: its directory, what its
+-- quartet announces, and what the start owes it.
+public export data GenesisRow (d : Authority FileWrite*) = GenesisRow {
+  home : DataDir d,
+  account : GenesisAccount,
+  owed : GenesisOwed,
+}
+
 {- | What every account's quartet is owed, in the order it must be emitted,
    decided with nothing written.
 
@@ -161,13 +169,30 @@ export
 planAccountsGenesis : DataDir d ->
   Int ->
   List (DataDir d, GenesisAccount) ->
-  <FileRead d> Result String (List ((DataDir d, GenesisAccount), GenesisOwed))
+  <FileRead d> Result String (List (GenesisRow d))
 planAccountsGenesis log next accounts = do
   () <- refuseEntriesFrom log next
   rows <- traverse
-    (row => map (progress => (row, progress)) (readGenesisProgress (fst row)))
+    ((home, account) =>
+      map (progress => ((home, account), progress)) (readGenesisProgress home))
     accounts
-  mapErr (message => "\{openPlans rows}: \{message}") (genesisPlan next rows)
+  mapErr (message => "\{openPlans rows}: \{message}") (genesisRows next rows)
+
+{- | `lib.genesis_progress`'s `genesisPlan` over accounts read off disk: what
+   each account's quartet is owed, given its progress and the log's next
+   sequence once recovery has run, in the order a start emits it. -}
+export
+genesisRows : Int ->
+  List ((DataDir d, GenesisAccount), GenesisProgress) ->
+  Result String (List (GenesisRow d))
+genesisRows next rows =
+  map
+    (map (((home, account), owed) => GenesisRow {
+      home = home,
+      account = account,
+      owed = owed,
+    }))
+    (genesisPlan next rows)
 
 -- The `genesis` files that hold an open plan, for a refusal that is about
 -- them.
@@ -176,7 +201,7 @@ openPlans rows =
   join
     ", "
     (map
-      (row => planLabel (fst (fst row)) (snd row))
+      (((home, _), progress) => planLabel home progress)
       (filter (row => genesisIsOpen (snd row)) rows))
 
 planLabel : DataDir d -> GenesisProgress -> String
@@ -200,7 +225,7 @@ refuseEntriesFrom log next = match eventLogHasEntryFrom log next
 export
 completeAccountsGenesis : DataDir d ->
   Int ->
-  List ((DataDir d, GenesisAccount), GenesisOwed) ->
+  List (GenesisRow d) ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
 completeAccountsGenesis log next planned nowSeconds = do
@@ -212,13 +237,7 @@ completeAccountsGenesis log next planned nowSeconds = do
   else
     Ok ()
   forEach
-    (row =>
-      completeAccountGenesis
-        log
-        (fst (fst row))
-        (snd (fst row))
-        (snd row)
-        nowSeconds)
+    (row => completeAccountGenesis log row.home row.account row.owed nowSeconds)
     planned
 
 {- | Discharge what one account's quartet is owed, writing its `genesis` file

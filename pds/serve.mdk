@@ -117,7 +117,6 @@ import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir}
 import hex.{decode, encode}
-import list.{zip, zipWith}
 import io.{isPrivateMode}
 import lib.blob.{validMimeShape}
 import lib.credential.{
@@ -142,7 +141,7 @@ import lib.repo.{
   repoInit,
   repoLatestCommit,
 }
-import lib.genesis_progress.{genesisPlan, genesisUnplanned}
+import lib.genesis_progress.{genesisUnplanned}
 import lib.hosting.{
   Account,
   Hosting,
@@ -227,6 +226,7 @@ import shell.persist.{
 import shell.genesis.{
   GenesisAccount(..),
   completeAccountsGenesis,
+  genesisRows,
   planAccountsGenesis,
 }
 import shell.server.{
@@ -1062,6 +1062,39 @@ accountStore dir repo nowSeconds = do
       nowSeconds
       (storeWithSessionRows sessionRows (storeWithPreferences prefs withBlobs)))
 
+-- One hosted account as a plain start reads it, before anything is
+-- written: where its credential comes from, and its store without the
+-- credential (`accountStore`).
+data AccountStart = AccountStart {
+  account : Account,
+  source : CredentialSource,
+  store : Store,
+}
+
+-- The read half of one account's start: `planCredential`, then
+-- `accountStore`.
+planAccountStart : DataDir d ->
+  Account ->
+  Repo ->
+  Int ->
+  <FileRead d, FileRead "secrets/accounts/*"> Result String AccountStart
+planAccountStart dir account repo nowSeconds = do
+  let home = accountDataDir dir account
+  source <- planCredential home account
+  store <- accountStore home repo nowSeconds
+  Ok AccountStart { account = account, source = source, store = store }
+
+-- The write half: keep the credential the read half planned, and complete
+-- the account's store with it.
+establishAccount : DataDir d ->
+  AccountStart ->
+  <FileWrite d, Kdf, Rand> Result String (Account, Store)
+establishAccount dir planned = do
+  credential <- establishCredential
+    (accountDataDir dir planned.account)
+    planned.source
+  Ok (planned.account, storeWithCredential credential planned.store)
+
 -- Everything the start decided and did, for the hosting and the startup
 -- lines.
 data Started = Started {
@@ -1087,11 +1120,12 @@ startHosted : DataLock "data/*" ->
   Int ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", Kdf, Rand> Result String Started
 startHosted lock dir token keyed nowSeconds = do
-  let accounts = map fst keyed
   repos <- beatEach
     lock
     ((account, key) =>
-      loadRepo (accountDataDir dir account) (accountDid account) key)
+      map
+        (repo => (account, repo))
+        (loadRepo (accountDataDir dir account) (accountDid account) key))
     keyed
   -- A crash between staging a file and its `rename` leaves it behind in one
   -- of the `.staging` directories; nothing else in the tree ever removes
@@ -1100,10 +1134,10 @@ startHosted lock dir token keyed nowSeconds = do
   -- this start is about to produce.
   () <- requireDataLock lock
   () <- forEach
-    (account => do
+    ((account, _) => do
       () <- persistSweepStagedBlocks (accountDataDir dir account)
       blobFileSweepStaging (accountDataDir dir account))
-    accounts
+    keyed
   () <- eventLogSweepStaging dir
   -- A previous process may have died between persisting a commit and
   -- appending the event announcing it, in any account. The staged entry
@@ -1112,32 +1146,23 @@ startHosted lock dir token keyed nowSeconds = do
   -- events got is decided against the log as recovery will leave it.
   -- This is the deciding half and writes nothing; `eventLogApplyRecovery` and
   -- `completeAccountsGenesis` below perform what it decided.
-  recovery <- eventLogPlanRecovery dir (map headOf repos)
+  recovery <- eventLogPlanRecovery dir (map (row => headOf (snd row)) repos)
   next <- eventLogNextAfterPlan dir recovery
   genesis <- planAccountsGenesis
     dir
     next
-    (zipWith
-      (account repo =>
+    (map
+      ((account, repo) =>
         (accountDataDir dir account, genesisAccountOf account repo))
-      accounts
       repos)
   supplied <- suppliedSessionSecret dir token
-  sources <- traverse
-    (account => planCredential (accountDataDir dir account) account)
-    accounts
-  loaded <- beatEach
+  planned <- beatEach
     lock
-    ((account, repo) =>
-      accountStore (accountDataDir dir account) repo nowSeconds)
-    (zip accounts repos)
+    ((account, repo) => planAccountStart dir account repo nowSeconds)
+    repos
   () <- requireDataLock lock
   (secretSource, sessionSecret) <- establishSessionSecret dir supplied
-  credentials <- traverse
-    ((account, source) =>
-      establishCredential (accountDataDir dir account) source)
-    (zip accounts sources)
-  let stores = zipWith storeWithCredential credentials loaded
+  stores <- traverse (establishAccount dir) planned
   () <- requireDataLock lock
   () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
   () <- completeAccountsGenesis dir next genesis nowSeconds
@@ -1145,7 +1170,7 @@ startHosted lock dir token keyed nowSeconds = do
     recovery = recovery,
     secretSource = secretSource,
     sessionSecret = sessionSecret,
-    stores = zip accounts stores,
+    stores = stores,
   }
 
 {- | `--init`: create the account it names in a fresh data directory (or a
@@ -1172,7 +1197,7 @@ startInit lock dir token (account, key) password nowSeconds = do
   _ <- planAccountsGenesis dir next []
   repo <- genesisRepo account key
   let created = accountDataDir dir account
-  genesis <- genesisPlan next [
+  genesis <- genesisRows next [
     ((created, genesisAccountOf account repo), genesisUnplanned),
   ]
   supplied <- suppliedSessionSecret dir token

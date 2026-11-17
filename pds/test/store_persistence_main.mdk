@@ -69,7 +69,7 @@ import lib.event_log_record.{
   eventLogEntryName,
   eventLogRetentionSeconds,
 }
-import lib.genesis_progress.{GenesisOwed, genesisUnplanned}
+import lib.genesis_progress.{genesisUnplanned}
 import lib.hosting as H
 import lib.hosting.{Account, makeAccount}
 import lib.repo.{
@@ -135,6 +135,7 @@ import shell.persist.{
 }
 import shell.genesis.{
   GenesisAccount(..),
+  GenesisRow,
   completeAccountsGenesis,
   planAccountsGenesis,
 }
@@ -1399,7 +1400,7 @@ runGenesisInit dir =
    quartet is owed. -}
 planStart : String ->
   List (DataDir *, GenesisAccount) ->
-  <FileRead> Result String (EventLogRecovery, Int, List ((DataDir *, GenesisAccount), GenesisOwed))
+  <FileRead> Result String (EventLogRecovery, Int, List (GenesisRow *))
 planStart dir accounts = do
   let log = dataDirAt dir
   recovery <- eventLogPlanRecovery log (map (row => headOf (snd row)) accounts)
@@ -1409,7 +1410,7 @@ planStart dir accounts = do
 
 -- The performing half: recovery, then genesis.
 applyStart : String ->
-  (EventLogRecovery, Int, List ((DataDir *, GenesisAccount), GenesisOwed)) ->
+  (EventLogRecovery, Int, List (GenesisRow *)) ->
   Int ->
   <FileRead, FileWrite> Result String Unit
 applyStart dir (recovery, next, plan) nowSeconds = do
