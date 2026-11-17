@@ -1,8 +1,10 @@
 {- | The boundary checker over scratch trees, and over the real `xcrypto/`.
 
    Each control builds its modules in a scratch `xcrypto/` tree and runs
-   `checkTree` over it, so the real tree is never written. K1 to K11 and K15
-   must yield a finding; K12 to K14 and K16 must not. A control asserts the
+   `checkTree` over it, so the real tree is never written. K1 to K11, K15
+   and K17 to K29 must yield a finding; K12 to K14, K16 and K31 to K33 must
+   not, and K30 holds one arm of each. K17 onward run `xcryptoBoundary`
+   itself. A control asserts the
    text of the finding it exists for, not only that there is one: a module
    that fails to typecheck is itself a finding, and would otherwise satisfy
    any control by accident. Every control also asserts how many modules were
@@ -63,8 +65,17 @@ scratch = Boundary {
   pureLabels = [],
   shellDirs = [],
   pureIfaces = ["Eq"],
+  imports = xcryptoBoundary.imports,
   fences = [("lib", "vartime")],
 }
+
+-- | A manifest at `xcrypto/`, so its modules import each other
+-- project-root-relative, as `ext.tick`.
+manifest : (String, String)
+manifest = (
+  "xcrypto/medaka.toml",
+  "[package]\nname = \"xcrypto\"\nversion = \"0.1.0\"\n",
+)
 
 findingsOf : Result String Report -> Result String (List String)
 findingsOf r = map (rep => rep.findings) r
@@ -175,7 +186,11 @@ test "K8: an extern with <FFI \"c\">" =
 test "K9: a module that does not typecheck" =
   withTree
     [("xcrypto/lib/k9.mdk", "bad : Int -> Int\nbad x = \"no\"\n")]
-    (dir => flagged 1 ["does not typecheck", "k9.mdk"] (checkTree dir scratch))
+    (dir =>
+      flagged
+        1
+        ["k9.mdk: does not typecheck (exit 1): error: ", "type mismatch"]
+        (checkTree dir scratch))
 
 test "K10: a host row in a module one directory down" =
   withTree
@@ -196,6 +211,7 @@ shellScratch = Boundary {
   pureLabels = [],
   shellDirs = [("shell", ["Stdout"])],
   pureIfaces = ["Eq"],
+  imports = xcryptoBoundary.imports,
   fences = [("lib", "shell")],
 }
 
@@ -297,7 +313,12 @@ test "K15: an impl of an interface that is not vetted, which `medaka check` does
       ),
     ]
     (dir => expectAll [
-      clean 1 (checkTree dir { scratch | pureIfaces = ["Eq", "Tick"] }),
+      clean
+        1
+        (checkTree dir { scratch |
+          pureIfaces = ["Eq", "Tick"],
+          imports = [("lib", ["ext"])],
+        }),
       flagged
         1
         ["impl of Tick", "not a vetted interface"]
@@ -307,16 +328,339 @@ test "K15: an impl of an interface that is not vetted, which `medaka check` does
 test "K16: impls of a vetted interface and of one declared in the same pure tree" =
   withTree
     [
+      manifest,
       (
         "xcrypto/lib/iface.mdk",
         "export interface Tick a where\n  tick : a -> Int\n",
       ),
       (
         "xcrypto/lib/k16.mdk",
-        "import iface.{Tick}\n\ndata Foo = Foo\n\nimpl Eq Foo where\n  eq _ _ = True\n\nimpl Tick Foo where\n  tick _ = 1\n",
+        "import lib.iface.{Tick}\n\ndata Foo = Foo\n\nimpl Eq Foo where\n  eq _ _ = True\n\nimpl Tick Foo where\n  tick _ = 1\n",
       ),
     ]
     (dir => clean 2 (checkTree dir scratch))
+
+-- # K17 to K33: the xcrypto instance over trees that defeat a naive scan
+
+tickUser : String
+tickUser = "impl of Tick, which is not a vetted interface"
+
+test "K17: a newtype field holding a host row" =
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        r"""import time.{now}
+
+export newtype Ops = Ops (Unit -> <Clock> Float)
+
+export
+mk : Unit -> Ops
+mk _ = Ops now
+""",
+      ),
+    ]
+    (dir =>
+      flagged
+        1
+        ["p.mdk:3: declaration names Clock: export newtype Ops"]
+        (checkTree dir xcryptoBoundary))
+
+{- | A module whose host row and unvetted impl follow `literal`: the source
+   scans see them only if they read `literal` to its real end. -}
+afterLiteral : String -> List (String, String)
+afterLiteral literal = [
+  manifest,
+  ("xcrypto/ext/tick.mdk", tickInterface),
+  (
+    "xcrypto/lib/p.mdk",
+    "import ext.tick.{Tick}\nimport time.{now}\n\nmsg : String\nmsg = \{literal}\n"
+      ++ r"""
+export data Ops = Ops (Unit -> <Clock> Float)
+
+impl Tick Int where
+  tick x = floatToInt (now ())
+
+close : String
+close = "x"
+""",
+  ),
+]
+
+-- | The data field and the impl `afterLiteral` places, both found.
+hiddenFound : String -> <Exec, IO, FileRead, FileWrite> Expectation
+hiddenFound dir = expectAll [
+  flagged
+    1
+    ["p.mdk:7: declaration names Clock: export data Ops"]
+    (checkTree dir xcryptoBoundary),
+  flagged 1 ["p.mdk:9: \{tickUser}"] (checkTree dir xcryptoBoundary),
+]
+
+test "K18: a raw string ending in a backslash" =
+  withTree (afterLiteral "r\"\\\"") hiddenFound
+
+test "K19: a triple-quoted string holding a quote" =
+  withTree (afterLiteral "\"\"\"a\"b\"\"\"") hiddenFound
+
+test "K20: an interpolation holding a string with an escaped quote" =
+  withTree (afterLiteral "\"\\{ \"a\\\"b\" }\"") hiddenFound
+
+test "K21: a fenced import after a raw string ending in a backslash" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/vartime/fast.mdk", "export\nfast : Int -> Int\nfast x = x\n"),
+      (
+        "xcrypto/lib/p.mdk",
+        r"""sep : String
+sep = r"\"
+
+import vartime.fast.{fast}
+
+slow : Int -> Int
+slow x = fast x
+""",
+      ),
+    ]
+    (dir =>
+      flagged
+        2
+        ["p.mdk:4: imports vartime.fast, which is fenced off by vartime"]
+        (checkTree dir xcryptoBoundary))
+
+test "K22: an inferred row whose label string ends in a backslash" =
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        r"""import time.{now}
+
+sneaky _ = (getEnv "a\\", now ())
+""",
+      ),
+    ]
+    (dir =>
+      flagged
+        1
+        ["names Clock, Env in sneaky : "]
+        (checkTree dir xcryptoBoundary))
+
+-- | An impl of an outside `Tick` beside a pure-tree interface of that name.
+decoy : String -> List (String, String)
+decoy local = [
+  manifest,
+  (local, "export interface Tick a where\n  tick : a -> Int\n"),
+  ("xcrypto/ext/tick.mdk", tickInterface),
+  (
+    "xcrypto/lib/b.mdk",
+    r"""import ext.tick.{Tick}
+import time.{now}
+
+impl Tick Int where
+  tick x = floatToInt (now ())
+
+looksPure : Int -> Int
+looksPure x = x + 1
+""",
+  ),
+]
+
+outside : String -> String
+outside m =
+  "imports \{m}, which is neither a stdlib module nor under one of [lib, xcrypto.lib]"
+
+test "K23: an outside interface named like one lib declares" = withTree (decoy
+  "xcrypto/lib/a.mdk") (dir =>
+  flagged 2 ["b.mdk:1: \{outside "ext.tick"}"] (checkTree dir xcryptoBoundary))
+
+test "K24: an outside interface named like one vartime declares" = withTree
+  (decoy "xcrypto/vartime/a.mdk")
+  (dir =>
+    flagged
+      2
+      ["b.mdk:1: \{outside "ext.tick"}"]
+      (checkTree dir xcryptoBoundary))
+
+test "K25: a data field typed by an alias declared outside the pure tree" =
+  withTree
+    [
+      manifest,
+      (
+        "xcrypto/ext/alias.mdk",
+        "export type ClockFn = Unit -> <Clock> Float\n",
+      ),
+      (
+        "xcrypto/lib/p.mdk",
+        r"""import ext.alias.{ClockFn}
+import time.{now}
+
+export data Ops = Ops ClockFn
+
+export
+mk : Unit -> Ops
+mk _ = Ops now
+""",
+      ),
+    ]
+    (dir =>
+      flagged
+        1
+        ["p.mdk:1: \{outside "ext.alias"}"]
+        (checkTree dir xcryptoBoundary))
+
+test "K26: a parameterised outside alias holding a host row" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/ext/e.mdk", "export type Hidden a = Unit -> <Stdout> a\n"),
+      (
+        "xcrypto/lib/p.mdk",
+        r"""import ext.e.{Hidden}
+
+export data Logger = Logger (Hidden Unit)
+
+mkLogger : Unit -> Logger
+mkLogger _ = Logger (u => println "hi")
+""",
+      ),
+    ]
+    (dir =>
+      flagged 1 ["p.mdk:1: \{outside "ext.e"}"] (checkTree dir xcryptoBoundary))
+
+test "K27: vartime reached through a module outside both pure directories" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/vartime/fast.mdk", "export\nfast : Int -> Int\nfast x = x\n"),
+      (
+        "xcrypto/glue/re.mdk",
+        "import vartime.fast.{fast}\n\nexport\nviaGlue : Int -> Int\nviaGlue x = fast x\n",
+      ),
+      (
+        "xcrypto/lib/p.mdk",
+        "import glue.re.{viaGlue}\n\nslow : Int -> Int\nslow x = viaGlue x\n",
+      ),
+    ]
+    (dir =>
+      flagged
+        2
+        ["p.mdk:1: \{outside "glue.re"}"]
+        (checkTree dir xcryptoBoundary))
+
+test "K28: the test kit reached through an export import" =
+  withTree
+    [
+      manifest,
+      (
+        "xcrypto/testkit/kit.mdk",
+        "export\nhelper : Int -> Int\nhelper x = x\n",
+      ),
+      ("xcrypto/glue/re.mdk", "export import testkit.kit.{helper}\n"),
+      (
+        "xcrypto/lib/p.mdk",
+        "import glue.re.{helper}\n\nslow : Int -> Int\nslow x = helper x\n",
+      ),
+    ]
+    (dir =>
+      flagged
+        1
+        ["p.mdk:1: \{outside "glue.re"}"]
+        (checkTree dir xcryptoBoundary))
+
+hostTest : String
+hostTest =
+  r"""import test.{Expectation(..)}
+import time.{now}
+
+plain : Int -> Int
+plain x = x
+
+test "reads the clock" = if now () > 0.0 then Pass "a" "a" else Fail "b" "c" "d"
+"""
+
+test "K29: a test declaration in a module that is not a test sibling" =
+  withTree
+    [("xcrypto/lib/p.mdk", hostTest)]
+    (dir =>
+      flagged
+        1
+        [
+          "p.mdk:7: test declaration in a module that is not a *_test.mdk sibling",
+        ]
+        (checkTree dir xcryptoBoundary))
+
+hostRow : String
+hostRow =
+  r"""import time.{now}
+
+stamp : Unit -> <Clock> Float
+stamp u = now u
+"""
+
+test "K30: a host row in a test sibling is not read, and in its subject is" = expectAll
+  [
+    withTree
+      [
+        ("xcrypto/lib/p.mdk", "plain : Int -> Int\nplain x = x\n"),
+        ("xcrypto/lib/p_test.mdk", hostRow),
+      ]
+      (dir => clean 1 (checkTree dir xcryptoBoundary)),
+    withTree
+      [("xcrypto/lib/p.mdk", hostRow)]
+      (dir =>
+        flagged 1 ["names Clock in stamp"] (checkTree dir xcryptoBoundary)),
+  ]
+
+test "K31: a raw string ending in a backslash, then clean code" =
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        r"""sep : String
+sep = r"\"
+
+plain : Int -> Int
+plain x = x
+""",
+      ),
+    ]
+    (dir => clean 1 (checkTree dir xcryptoBoundary))
+
+test "K32: an interpolation holding an escaped quote, then clean code" =
+  withTree
+    [
+      (
+        "xcrypto/lib/p.mdk",
+        r"""msg : String
+msg = "\{ "a\"b" }"
+
+plain : Int -> Int
+plain x = x
+""",
+      ),
+    ]
+    (dir => clean 1 (checkTree dir xcryptoBoundary))
+
+test "K33: a lib module importing a lib sibling and the stdlib" =
+  withTree
+    [
+      manifest,
+      ("xcrypto/lib/other.mdk", "export\nhelper : Int -> Int\nhelper x = x\n"),
+      (
+        "xcrypto/lib/p.mdk",
+        r"""import lib.other.{helper}
+import string.{trim}
+
+tidy : String -> String
+tidy s = trim s
+
+twice : Int -> Int
+twice x = helper (helper x)
+""",
+      ),
+    ]
+    (dir => clean 2 (checkTree dir xcryptoBoundary))
 
 -- # The walk
 

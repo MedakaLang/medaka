@@ -2,7 +2,9 @@
 
    The scans that spawn the compiler and walk a tree are graded in
    `xcrypto/test/boundary_test.mdk`, over scratch trees. -}
-import test.{expectAll, expectEqual}
+import set as Set
+import string.{replaceAll}
+import test.{Expectation, expectAll, expectEqual}
 import testkit.boundary.{
   bindingFindings,
   blankSource,
@@ -10,7 +12,9 @@ import testkit.boundary.{
   implFindings,
   importFindings,
   interfaceNames,
+  literalFindings,
   rowLabels,
+  testFindings,
 }
 
 -- # rowLabels
@@ -55,6 +59,21 @@ test "rowLabels: a label applied to a variable, and an empty row" = expectAll [
   expectEqual ["FileRead"] (rowLabels "f : DataDir d -> <FileRead d> Int"),
   expectEqual [] (rowLabels "f : Int -> <> Int"),
 ]
+
+test "rowLabels: a closing angle inside a label's string closes no row" =
+  expectEqual
+    ["Env", "Clock"]
+    (rowLabels "f : Int -> <Env {\"x>\"}, Clock> Int")
+
+test "rowLabels: a label string ending in an escaped backslash closes" = expectAll
+  [
+    expectEqual
+      ["Clock", "Env"]
+      (rowLabels "f : a -> <Clock, Env {\"a\\\\\"}> Int"),
+    expectEqual
+      ["Env", "Clock"]
+      (rowLabels "f : a -> <Env {\"a\\\\\", \"b\"}, Clock> Int"),
+  ]
 
 -- # bindingFindings
 
@@ -130,6 +149,57 @@ test "declFindings: an allowed label, and a row variable" =
       "m.mdk"
       "f : Unit -> <Trust \"x\" | e> Int\ng : (Unit -> <e> Int) -> <e> Int\n")
 
+{- | Each declaration keyword that can hold a type opens a block: a host row
+   in it is a finding, and the same block with a row variable is not. -}
+opensBlock : String -> String -> Expectation
+opensBlock src scanned = expectAll [
+  expectEqual
+    ["m.mdk:1: declaration names Clock: \{scanned}"]
+    (declFindings [] "m.mdk" src),
+  expectEqual [] (declFindings [] "m.mdk" (replaceAll "<Clock>" "<e>" src)),
+]
+
+test "declFindings: every declaration keyword that can hold a type" = expectAll
+  [
+    opensBlock
+      "newtype Ops = Ops (Unit -> <Clock> Int)\n"
+      "newtype Ops = Ops (Unit -> <Clock> Int)",
+    opensBlock
+      "export newtype Ops = Ops (Unit -> <Clock> Int)\n"
+      "export newtype Ops = Ops (Unit -> <Clock> Int)",
+    opensBlock
+      "effect Tick (Unit -> <Clock> Int)\n"
+      "effect Tick (Unit -> <Clock> Int)",
+    opensBlock
+      "export interface Tick a where\n  tick : a -> <Clock> Int\n"
+      "export interface Tick a where   tick : a -> <Clock> Int",
+    opensBlock
+      "impl Display (Unit -> <Clock> Float) where\n  display _ = \"f\"\n"
+      "impl Display (Unit -> <Clock> Float) where   display _ = \" \"",
+    opensBlock
+      "prop \"p\" (f : Unit -> <Clock> Int) = True\n"
+      "prop \" \" (f : Unit -> <Clock> Int) = True",
+    opensBlock
+      "test \"t\" = expectTrue ((f : Unit -> <Clock> Int) == f)\n"
+      "test \" \" = expectTrue ((f : Unit -> <Clock> Int) == f)",
+  ]
+
+test "declFindings: an escaped quote does not close a string early" =
+  expectEqual
+    ["m.mdk:2: declaration names Clock: data Ops = Ops (Unit -> <Clock> Int)"]
+    (declFindings
+      []
+      "m.mdk"
+      "msg = \"a\\\"b\"\ndata Ops = Ops (Unit -> <Clock> Int)\n")
+
+test "declFindings: a block comment nests, so its inner close ends nothing" =
+  expectEqual
+    []
+    (declFindings
+      []
+      "m.mdk"
+      "{- a {- b -}\ndata Ops = Ops (Unit -> <Clock> Int)\n-}\n")
+
 -- # implFindings
 
 test "implFindings: an impl of an interface that is not vetted" =
@@ -158,6 +228,11 @@ test "implFindings: an impl in a comment is not one" =
     []
     (implFindings [] "m.mdk" "-- impl Tick Int where\n{- impl Tick Int -}\n")
 
+test "implFindings: an impl head that names no interface is a finding" =
+  expectEqual
+    ["m.mdk:1: impl whose interface the scan cannot read"]
+    (implFindings ["Eq"] "m.mdk" "impl (Tick) Int where\n")
+
 test "interfaceNames: declared interfaces, exported or not" =
   expectEqual
     ["Tick", "Tock"]
@@ -165,6 +240,9 @@ test "interfaceNames: declared interfaces, exported or not" =
       "export interface Tick a where\n  tick : a -> Int\ninterface Ord a => Tock a where\n  tock : a -> Int\n")
 
 -- # importFindings
+
+stdlibIds : Set.Set String
+stdlibIds = Set.fromList ["crypto.sha256", "string", "time"]
 
 test "importFindings: a fenced module, its submodules, and each import form" =
   expectEqual
@@ -175,6 +253,8 @@ test "importFindings: a fenced module, its submodules, and each import form" =
       "m.mdk:4: imports vartime.x, which is fenced off by vartime",
     ]
     (importFindings
+      stdlibIds
+      []
       ["vartime", "xcrypto.vartime"]
       "m.mdk"
       "import vartime.fast.{go}\nimport vartime as V\nimport xcrypto.vartime.slow.*\nexport import vartime.x\n")
@@ -183,6 +263,8 @@ test "importFindings: a sibling name that only starts the same is not fenced" =
   expectEqual
     []
     (importFindings
+      stdlibIds
+      ["vartimeish"]
       ["vartime"]
       "m.mdk"
       "import vartimeish.x\nimport string.{trim}\n")
@@ -191,9 +273,46 @@ test "importFindings: an import in a comment or a string is not one" =
   expectEqual
     []
     (importFindings
+      stdlibIds
+      []
       ["vartime"]
       "m.mdk"
       "-- import vartime.x\nmsg = \"import vartime.x\"\n")
+
+test "importFindings: only stdlib modules and the allowed prefixes may be imported" =
+  expectEqual
+    [
+      "m.mdk:5: imports ext.alias, which is neither a stdlib module nor under one of [lib, xcrypto.lib]",
+      "m.mdk:6: imports glue.re, which is neither a stdlib module nor under one of [lib, xcrypto.lib]",
+      "m.mdk:7: imports timex, which is neither a stdlib module nor under one of [lib, xcrypto.lib]",
+      "m.mdk:8: imports libx.y, which is neither a stdlib module nor under one of [lib, xcrypto.lib]",
+    ]
+    (importFindings
+      stdlibIds
+      ["lib", "xcrypto.lib"]
+      []
+      "m.mdk"
+      "import string.{trim}\nimport crypto.sha256 as S\nimport lib.other.{f}\nimport xcrypto.lib.x.*\nimport ext.alias.{ClockFn}\nexport import glue.re.{helper}\nimport timex\nimport libx.y\n")
+
+test "importFindings: a fenced import gets the fence's finding only" =
+  expectEqual
+    ["m.mdk:1: imports vartime.fast, which is fenced off by vartime"]
+    (importFindings stdlibIds [] ["vartime"] "m.mdk" "import vartime.fast\n")
+
+-- # testFindings
+
+test "testFindings: a test declaration, and nothing else" = expectAll [
+  expectEqual
+    ["m.mdk:4: test declaration in a module that is not a *_test.mdk sibling"]
+    (testFindings
+      "m.mdk"
+      "plain : Int -> Int\nplain x = x\n\ntest \"t\" = Pass \"a\" \"a\"\n"),
+  expectEqual
+    []
+    (testFindings
+      "m.mdk"
+      "-- test \"t\" = x\nprop \"p\" (n : Int) = n == n\nmsg = \"test\"\n"),
+]
 
 -- # blankSource
 
@@ -202,5 +321,76 @@ test "blankSource: comments and string contents go, newlines stay" =
     "a     \n       \n \"  \" b\n"
     (blankSource "a -- x\n{- y -}\n \"zz\" b\n")
 
-test "blankSource: a quote in a char literal opens no string" =
-  expectEqual "c = '\"' <Clock>\n" (blankSource "c = '\"' <Clock>\n")
+test "blankSource: a char literal's contents go, and its quote opens no string" =
+  expectEqual "c = ' ' <Clock>\n" (blankSource "c = '\"' <Clock>\n")
+
+test "blankSource: each literal form, ending where the lexer ends it" = expectAll
+  [
+    expectEqual "s = \"    \" <X>\n" (blankSource "s = \"a\\\"b\" <X>\n"),
+    expectEqual
+      "s = \"\"\"   \"\"\" <X>\n"
+      (blankSource "s = \"\"\"a\"b\"\"\" <X>\n"),
+    expectEqual "s = r\" \" <X>\n" (blankSource "s = r\"\\\" <X>\n"),
+    expectEqual
+      "s = r\"\"\"    \"\"\" <X>\n"
+      (blankSource "s = r\"\"\"a\"b\\\"\"\" <X>\n"),
+    expectEqual "c = '      ' <X>\n" (blankSource "c = '\\u{22}' <X>\n"),
+    expectEqual "c = '  ' <X>\n" (blankSource "c = '\\'' <X>\n"),
+    expectEqual "x = b' ' <X>\n" (blankSource "x = b'\"' <X>\n"),
+    expectEqual "x = b'    ' <X>\n" (blankSource "x = b'\\x22' <X>\n"),
+    expectEqual "x = b\"    \" <X>\n" (blankSource "x = b\"a\\\"b\" <X>\n"),
+    expectEqual "f x' ' ' <X>\n" (blankSource "f x' '\"' <X>\n"),
+    expectEqual "xr\"  \" <X>\n" (blankSource "xr\"\\\"\" <X>\n"),
+  ]
+
+test "blankSource: an interpolation hole is code, braces counted" = expectAll [
+  expectEqual
+    "s = \"   \"    \"  \" <X>\n"
+    (blankSource "s = \"\\{ \"a\\\"b\" }\" <X>\n"),
+  expectEqual
+    "s = \"   {x}   \" <X>\n"
+    (blankSource "s = \"\\{ {x} }y\" <X>\n"),
+  expectEqual "s = \"    \" <X>\n" (blankSource "s = \"\\\\{x\" <X>\n"),
+]
+
+test "blankSource: `<-` and `.{` are tokens, and a carriage return breaks a line" = expectAll
+  [
+    expectEqual "x <-- y <X>\n" (blankSource "x <-- y <X>\n"),
+    expectEqual "m.{-x} <X>\n" (blankSource "m.{-x} <X>\n"),
+    expectEqual "a\nb\nc" (blankSource "a\rb\r\nc"),
+    expectEqual
+      "                \n<X>\n"
+      (blankSource "#!/bin/medaka \"x\n<X>\n"),
+  ]
+
+-- # literalFindings
+
+unterminated : String -> String
+unterminated what =
+  "m.mdk: unterminated \{what} at end of file; the source scan is unreliable"
+
+test "literalFindings: a literal or comment open at the end of the file" = expectAll
+  [
+    expectEqual
+      [unterminated "string literal"]
+      (literalFindings "m.mdk" "s = \"abc\n"),
+    expectEqual
+      [unterminated "triple-quoted string literal"]
+      (literalFindings "m.mdk" "s = \"\"\"abc\"\n"),
+    expectEqual
+      [unterminated "raw string literal"]
+      (literalFindings "m.mdk" "s = r\"abc\n"),
+    expectEqual
+      [unterminated "block comment"]
+      (literalFindings "m.mdk" "{- a {- b -}\n"),
+    expectEqual
+      [unterminated "interpolation"]
+      (literalFindings "m.mdk" "s = \"\\{ x\n"),
+  ]
+
+test "literalFindings: every literal closed" =
+  expectEqual
+    []
+    (literalFindings
+      "m.mdk"
+      "s = r\"\\\"\nt = \"\"\"a\"b\"\"\"\nu = \"\\{ \"a\\\"b\" }\"\n-- \"\n")
