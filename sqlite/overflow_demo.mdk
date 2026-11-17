@@ -32,7 +32,8 @@ import lib.dbwriter.{writeDatabase}
 import lib.mutate.{delete, update, assign}
 import lib.recordfmt.{Cell(..), nthCell}
 import lib.select.{eColInt, eEq, eLitI, eLitT}
-import lib.sqlite.{Db, openDb, scanTableRowsIpk, rowCellsWithIpk}
+import lib.sqlite.{Db, openDb, scanTableRowsIpk, tableRowCells}
+import lib.catalog.{Table}
 import lib.btree.{Row}
 import bytes.{fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
@@ -110,9 +111,9 @@ renderCell (CTextRaw b) = fromUtf8 b
 renderCell (CBlob a) = encodeUpper (fromArrayAssumeByteDomain a)
 renderCell (CFloat f) = floatToString f
 
-renderRow : Option Int -> Row -> String
-renderRow pkIdx row =
-  let cells = rowCellsWithIpk pkIdx row
+renderRow : Table -> Row -> String
+renderRow table row =
+  let cells = tableRowCells table row
   let f = renderCell (nthCell cells 0)
   let t = renderCell (nthCell cells 1)
   let b = renderCell (nthCell cells 2)
@@ -149,7 +150,7 @@ doRead path = match openDb path
 dumpRows : Db -> <IO> Unit
 dumpRows db = match scanTableRowsIpk db tableName
   Err e => println "Error: \{e}"
-  Ok (pkIdx, rows) => printRows (renderRow pkIdx) rows
+  Ok (table, rows) => printRows (renderRow table) rows
 
 -- UPDATE the `t` column of one row to a fresh `newSize`-byte text, exercising
 -- the mutate wall: this rewrites the WHOLE file, so it only works if every row

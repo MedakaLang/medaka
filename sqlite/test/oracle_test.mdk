@@ -172,6 +172,7 @@ rows =
     ]
     ++ catalogRows
     ++ readRows
+    ++ addColumnRows
 
 -- `sqlite/test/oracle.sh`: schema + four whole tables, through the reader's
 -- `<db>` and `<db> <table>` forms, against both sqlite3 and `basic.golden`.
@@ -680,6 +681,81 @@ extraReadRowOf x = match get (x - 1) extraShapes
   Some ddl => [readRowNamed "x\{intToString x}" ddl (take 2 readQuestions)]
   None => []
 
+-- Rows written BEFORE an `ALTER TABLE ... ADD COLUMN` hold fewer fields than the
+-- table has columns; `sqlite3` reads each missing one as the column's constant
+-- `DEFAULT` (passed through its affinity) or NULL.  Each shape is a seed, then
+-- the whole table, the added column alone, and a lookup on it.  Rows 7 and 8 are
+-- short; the shapes that insert after the ALTER add a full-width row 9.
+addColumnShapes : List (String, String, List String)
+addColumnShapes = [
+  (
+    "plain",
+    "ALTER TABLE t ADD COLUMN c INT",
+    ["SELECT * FROM t", "SELECT c FROM t", "SELECT name FROM t WHERE c IS NULL"],
+  ),
+  (
+    "int_default",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT 5",
+    ["SELECT * FROM t", "SELECT c FROM t", "SELECT name FROM t WHERE c = 5"],
+  ),
+  (
+    "text_default",
+    "ALTER TABLE t ADD COLUMN c TEXT DEFAULT 'it''s'",
+    [
+      "SELECT * FROM t",
+      "SELECT c FROM t",
+      "SELECT name FROM t WHERE c = 'it''s'",
+    ],
+  ),
+  (
+    "affinity",
+    "ALTER TABLE t ADD COLUMN c REAL DEFAULT 3; ALTER TABLE t ADD COLUMN d INT DEFAULT '12'; ALTER TABLE t ADD COLUMN e TEXT DEFAULT 2.5",
+    [
+      "SELECT * FROM t",
+      "SELECT d, e FROM t",
+      "SELECT name FROM t WHERE c = 3 AND d = 12",
+    ],
+  ),
+  (
+    "two_added",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT -2; ALTER TABLE t ADD COLUMN d REAL DEFAULT -2.5; ALTER TABLE t ADD COLUMN e",
+    [
+      "SELECT * FROM t",
+      "SELECT c, d, e FROM t",
+      "SELECT name FROM t WHERE d < -2",
+    ],
+  ),
+  (
+    "null_default",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT NULL; ALTER TABLE t ADD COLUMN d TEXT DEFAULT abc",
+    [
+      "SELECT * FROM t", "SELECT c, d FROM t",
+      "SELECT name FROM t WHERE d = 'abc'"
+    ],
+  ),
+  (
+    "then_insert",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT 5; INSERT INTO t VALUES (9, 'cy', 6)",
+    ["SELECT * FROM t", "SELECT c FROM t", "SELECT name FROM t WHERE c = 5"],
+  ),
+]
+
+addColumnRows : List OracleRow
+addColumnRows = map addColumnRowOf addColumnShapes
+
+addColumnRowOf : (String, String, List String) -> OracleRow
+addColumnRowOf (name, alter, asked) = OracleRow {
+  name = "addcol_\{name}",
+  entry = "sqlite/main.mdk",
+  buildFlags = [],
+  seed = [
+    SeedSql
+      "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada'), (8, 'bo'); \{alter};",
+  ],
+  pieces = map (q => PRun [q]) asked,
+  expect = map (q => Rows q) asked,
+}
+
 gradedQuestions : Int -> List String
 gradedQuestions n =
   map
@@ -719,7 +795,7 @@ oracleExpectation name = match resultOf name
 -- The census rows whose answer differs from `sqlite3`'s, each named by its
 -- shape.
 readFailures : Unit -> <Exec, FileRead, IO> List String
-readFailures () = filterMap readFailure readRows
+readFailures () = filterMap readFailure (readRows ++ addColumnRows)
 
 readFailure : OracleRow -> <Exec, FileRead, IO> Option String
 readFailure row = match resultOf row.name
@@ -801,7 +877,7 @@ test "catalog 6: table columns match sqlite3's PRAGMA table_xinfo" =
 test "catalog 7: table columns match sqlite3's PRAGMA table_xinfo" =
   oracleExpectation "catalog7"
 
-test "read: every census shape and every aliasing extra shape reads as sqlite3 reads it" =
+test "read: every census shape, every aliasing extra shape and every ADD COLUMN shape reads as sqlite3 reads it" =
   expectEqual [] (readFailures ())
 
 -- # The multipage row's premise

@@ -25,11 +25,12 @@
 -- this library may write it — is answered by the catalog's `Table`, read once
 -- when the `Db` was made.  Nothing here looks at `CREATE` text.
 --
--- ## Constraint enforcement (INSERT and UPDATE)
+-- ## Constraint enforcement (INSERT, UPDATE and DELETE)
 --
--- Both refuse a target table whose `writeBlocker` is set (a `DEFAULT`, `UNIQUE`,
--- `CHECK`, `AUTOINCREMENT`, a key that is not the rowid alias, …: a constraint a
--- blind rewrite would silently violate) and, for every cell they are about to
+-- All three refuse a target table whose `writeBlocker` is set (a `DEFAULT`,
+-- `UNIQUE`, `CHECK`, `AUTOINCREMENT`, a key that is not the rowid alias, …: a
+-- constraint a blind rewrite would silently violate, so a blocked table is
+-- never written).  INSERT and UPDATE also, for every cell they are about to
 -- store:
 --
 --   * apply the column's TYPE AFFINITY (`INSERT INTO t(n) VALUES('5')` stores the
@@ -50,7 +51,7 @@
 --     reason.
 --   * A table whose `CREATE` text the catalog cannot read (`WITHOUT ROWID`, a
 --     virtual generated column), named with the catalog's reason.
---   * An INSERT or UPDATE target with a `writeBlocker`; a `CREATE TABLE` whose
+--   * An INSERT, UPDATE or DELETE target with a `writeBlocker`; a `CREATE TABLE` whose
 --     table has one.
 --   * Unknown target table name; unknown column in a WHERE, a SET, or an INSERT
 --     column list; a duplicate column in an INSERT column list.
@@ -69,7 +70,7 @@ import lib.sqlite.{
   dbCatalog,
   schemaNotUtf8,
   scanTableRowsIpk,
-  rowCellsWithIpk,
+  tableRowCells,
 }
 import lib.catalog.{
   Catalog,
@@ -188,12 +189,12 @@ collectTableSpecs : Db ->
 collectTableSpecs _ [] acc = Ok (reverse acc)
 collectTableSpecs db (t :: rest) acc = match scanTableRowsIpk db (tableName t)
   Err err => Err err
-  Ok (pkIdx, rows) =>
-    let explicitRows = map (r => (rowRowid r, rowCellsWithIpk pkIdx r)) rows
+  Ok (_, rows) =>
+    let explicitRows = map (r => (rowRowid r, tableRowCells t r)) rows
     collectTableSpecs
       db
       rest
-      ((tableName t, t.createSql, pkIdx, explicitRows) :: acc)
+      ((tableName t, t.createSql, tableAlias t, explicitRows) :: acc)
 
 findSpecByName : List (String, String, Option Int, List (Int, List Cell)) ->
   String ->
@@ -339,6 +340,7 @@ deleteRows : Table ->
   Result String (List (Int, List Cell), Int)
 deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
+  _ <- writableTable t
   pred <- compilePred (resolveColumn t) whereExpr
   Ok (partitionRows pred rows)
 
@@ -675,7 +677,7 @@ assignRowids t ipk next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
       go (max next rid + 1) (S.insert rid taken) rest ((rid, cells) :: acc)
 
 -- For a table with a rowid alias the rowid IS the alias cell (auto-assigned
--- when NULL, and written back into the cell so the reader's `rowCellsWithIpk`
+-- when NULL, and written back into the cell so the reader's `tableRowCells`
 -- sees it).  For a table without one the rowid is the running auto-increment.
 rowWithRowid : Table ->
   Option Int ->

@@ -30,6 +30,7 @@ import lib.catalog.{
   entries,
   hasIndexes,
   indexServing,
+  padCells,
   readCreateIndex,
   readCreateTable,
   renderCreate,
@@ -38,6 +39,7 @@ import lib.catalog.{
   tables,
   unreadableTables,
 }
+import lib.recordfmt.{Cell(..)}
 import list.{get, head, replicate}
 import string.{contains}
 
@@ -1004,3 +1006,142 @@ test "resolveColumn on a table with no alias does not invent a column" =
   expectEqual
     None
     (resolveColumn (tableOf "CREATE TABLE t(id TEXT PRIMARY KEY, b)") "rowid")
+
+-- ── Padding a short row ─────────────────────────────────────────────────────
+
+-- A row written before a column was added holds only the first fields; a
+-- missing one reads as its column's constant DEFAULT through the column's
+-- affinity, or NULL.  Each case: its name, the table, the stored cells, the cells
+-- `sqlite3` reads (measured with `SELECT quote(c), typeof(c)` over an ALTERed
+-- table).
+padCases : List (String, String, List Cell, List Cell)
+padCases = [
+  ("no default", "CREATE TABLE t(a, b INT)", [CInt 1], [CInt 1, CNull]),
+  (
+    "full row",
+    "CREATE TABLE t(a, b INT DEFAULT 5)",
+    [CInt 1, CInt 2],
+    [CInt 1, CInt 2],
+  ),
+  ("integer", "CREATE TABLE t(a, b INT DEFAULT 5)", [CInt 1], [CInt 1, CInt 5]),
+  (
+    "negative real",
+    "CREATE TABLE t(a, b REAL DEFAULT -2.5)",
+    [CInt 1],
+    [CInt 1, CFloat (0.0 - 2.5)],
+  ),
+  (
+    "signed integer",
+    "CREATE TABLE t(a, b INT DEFAULT +3, c INT DEFAULT - 4)",
+    [CInt 1],
+    [CInt 1, CInt 3, CInt (0 - 4)],
+  ),
+  (
+    "string unescaped",
+    "CREATE TABLE t(a, b TEXT DEFAULT 'it''s')",
+    [CInt 1],
+    [CInt 1, CText "it's"],
+  ),
+  ("null", "CREATE TABLE t(a, b INT DEFAULT NULL)", [CInt 1], [CInt 1, CNull]),
+  (
+    "integer affinity on a text",
+    "CREATE TABLE t(a, b INT DEFAULT '5')",
+    [CInt 1],
+    [CInt 1, CInt 5],
+  ),
+  (
+    "integer affinity on a whole real",
+    "CREATE TABLE t(a, b INT DEFAULT 1.0)",
+    [CInt 1],
+    [CInt 1, CInt 1],
+  ),
+  (
+    "real affinity on an integer",
+    "CREATE TABLE t(a, b REAL DEFAULT 3)",
+    [CInt 1],
+    [CInt 1, CFloat 3.0],
+  ),
+  (
+    "text affinity on a number",
+    "CREATE TABLE t(a, b TEXT DEFAULT 5)",
+    [CInt 1],
+    [CInt 1, CText "5"],
+  ),
+  (
+    "no affinity keeps a real",
+    "CREATE TABLE t(a, b DEFAULT 1e3)",
+    [CInt 1],
+    [CInt 1, CFloat 1000.0],
+  ),
+  ("hex", "CREATE TABLE t(a, b INT DEFAULT 0x10)", [CInt 1], [CInt 1, CInt 16]),
+  (
+    "true and false",
+    "CREATE TABLE t(a, b INT DEFAULT TRUE, c INT DEFAULT FALSE)",
+    [CInt 1],
+    [CInt 1, CInt 1, CInt 0],
+  ),
+  (
+    "bare word is text",
+    "CREATE TABLE t(a, b DEFAULT abc, c DEFAULT \"x\")",
+    [CInt 1],
+    [CInt 1, CText "abc", CText "x"],
+  ),
+  (
+    "parenthesised constant",
+    "CREATE TABLE t(a, b INT DEFAULT (-5))",
+    [CInt 1],
+    [CInt 1, CInt (0 - 5)],
+  ),
+  (
+    "two added columns",
+    "CREATE TABLE t(a, b INT DEFAULT 5, c TEXT DEFAULT 'x', d)",
+    [CInt 1],
+    [CInt 1, CInt 5, CText "x", CNull],
+  ),
+  (
+    "partly padded",
+    "CREATE TABLE t(a, b INT DEFAULT 5, c TEXT DEFAULT 'x')",
+    [CInt 1, CInt 2],
+    [CInt 1, CInt 2, CText "x"],
+  ),
+  (
+    "a clause after the default",
+    "CREATE TABLE t(a, b INT DEFAULT 5 NOT NULL)",
+    [CInt 1],
+    [CInt 1, CInt 5],
+  ),
+  (
+    "not a constant",
+    "CREATE TABLE t(a, b DEFAULT CURRENT_TIMESTAMP)",
+    [CInt 1],
+    [CInt 1, CNull],
+  ),
+]
+
+padFailure : (String, String, List Cell, List Cell) -> Option String
+padFailure (name, ddl, stored, want) = match readCreateTable ddl
+  Err e => Some "\{name}: \{e}"
+  Ok t =>
+    if padCells t stored == want then
+      None
+    else
+      Some
+        "\{name}: padded to \{debug (padCells t stored)}, expected \{debug want}"
+
+test "padCells fills a short row with each column's default through its affinity" =
+  expectEqual [] (filterMap padFailure padCases)
+
+defaultsOf : String -> Result String (List (Option Cell))
+defaultsOf ddl = map defaultsOfTable (readCreateTable ddl)
+
+defaultsOfTable : Table -> List (Option Cell)
+defaultsOfTable t = map (c => c.defaultValue) t.columns
+
+test "a column with no DEFAULT, or a non-constant one, has no default value" =
+  expectEqual
+    [Ok [None, None], Ok [None, None], Ok [None, Some (CInt 5)]]
+    (map defaultsOf [
+      "CREATE TABLE t(a, b INT)",
+      "CREATE TABLE t(a, b INT DEFAULT CURRENT_DATE)",
+      "CREATE TABLE t(a, b INT DEFAULT 5)",
+    ])

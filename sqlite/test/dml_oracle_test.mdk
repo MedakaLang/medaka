@@ -1280,6 +1280,209 @@ test "write: a view or a trigger refuses INSERT, UPDATE, DELETE and CREATE TABLE
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
 
+-- # A row written before ADD COLUMN, written back
+--
+-- The rows hold fewer fields than the table has columns.  An UPDATE of the added
+-- column changes them, an UPDATE of another column rewrites them at full width,
+-- and either way the file is what `sqlite3` makes of the same statement on a
+-- copy.  Each case is a table with no DEFAULT (a table with one is never written)
+-- and the statements run on both copies.
+
+addColumnSeedSql : String -> String
+addColumnSeedSql alter =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada'), (8, 'bo'); \{alter};"
+
+addColumnCases : List (String, String, List String)
+addColumnCases = [
+  (
+    "update the added column",
+    "ALTER TABLE t ADD COLUMN c INT",
+    ["UPDATE t SET c = 4 WHERE id = 7"],
+  ),
+  (
+    "update another column",
+    "ALTER TABLE t ADD COLUMN c INT",
+    ["UPDATE t SET name = 'x'"],
+  ),
+  (
+    "update both added columns",
+    "ALTER TABLE t ADD COLUMN c INT; ALTER TABLE t ADD COLUMN d TEXT",
+    ["UPDATE t SET d = 'z', c = 1 WHERE id = 8", "UPDATE t SET name = name"],
+  ),
+  (
+    "insert and delete",
+    "ALTER TABLE t ADD COLUMN c INT",
+    ["INSERT INTO t VALUES (9, 'cy', 6)", "DELETE FROM t WHERE id = 7"],
+  ),
+]
+
+addColumnDump : String -> <Exec, IO> Result String (List String)
+addColumnDump db = do
+  rows <- sqlite3Query db "SELECT * FROM t ORDER BY id;"
+  types <- sqlite3Query db "SELECT typeof(c), length(c) FROM t ORDER BY id;"
+  ic <- sqlite3Query db "PRAGMA integrity_check;"
+  Ok (outLines rows ++ outLines types ++ ["integrity_check: \{trim ic}"])
+
+addColumnCase : String ->
+  String ->
+  (String, String, List String) ->
+  <Exec, FileRead, IO> Result String (List String)
+addColumnCase cli prefix (shape, alter, stmts) = do
+  let ours = "\{prefix}-ours.db"
+  let theirs = "\{prefix}-theirs.db"
+  _ <- seedDb ours [SeedSql (addColumnSeedSql alter)]
+  _ <- copyFile ours theirs
+  said <- traverse (sql => spawnRaw queryTimeoutSeconds cli [ours, sql]) stmts
+  _ <- sqlite3Query theirs (join "; " stmts)
+  got <- addColumnDump ours
+  want <- addColumnDump theirs
+  let errors = filter (contains "error:") (map saidText said)
+  Ok (if got == want && isEmpty errors then
+    []
+  else
+    [
+      "\{shape}: the CLI left \{debug got}, sqlite3 \{debug want}, said \{debug errors}",
+    ])
+
+saidText : (Int, String, String) -> String
+saidText (_, out, err) = out ++ err
+
+addColumnResult : Unit -> <Exec, FileRead, IO> Result String (List String)
+addColumnResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-add-column"
+  let files =
+    flatMap
+      (i => [
+        "\{prefix}-\{intToString i}-ours.db",
+        "\{prefix}-\{intToString i}-theirs.db",
+      ])
+      [0..=3]
+  finishScratch files (addColumnAll cli prefix)
+
+addColumnAll : String ->
+  String ->
+  <Exec, FileRead, IO> Result String (List String)
+addColumnAll cli prefix = do
+  failures <- traverse
+    (ic => addColumnCase cli "\{prefix}-\{intToString (fst ic)}" (snd ic))
+    (indexed addColumnCases)
+  Ok (flatMap (f => f) failures)
+
+test "write: a row written before ADD COLUMN updates, rewrites and deletes as sqlite3 does, at full width" =
+  match addColumnResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok failures => expectEqual [] failures
+
+-- # A blocked table is never written, and a UTF-16 database is refused
+--
+-- INSERT and UPDATE refuse a table with a `writeBlocker`; so does DELETE, since
+-- the rule is that a blocked table is never written.  A database whose header
+-- says its text is UTF-16 is refused at open, for a read and for a write.
+
+blockedDeleteSeeds : List (String, String)
+blockedDeleteSeeds = [
+  (
+    "DEFAULT",
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT DEFAULT 'x'); INSERT INTO t VALUES (7, 'ada');",
+  ),
+  (
+    "CHECK",
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT CHECK (length(name) > 1)); INSERT INTO t VALUES (7, 'ada');",
+  ),
+  (
+    "STRICT",
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT) STRICT; INSERT INTO t VALUES (7, 'ada');",
+  ),
+]
+
+utf16Seed : String
+utf16Seed =
+  "PRAGMA encoding='UTF-16le'; CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada');"
+
+-- What the CLI printed for `sql` on a database seeded by `seed`, and whether the
+-- file bytes survived it.
+refusedRun : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String (String, Bool)
+refusedRun cli db seed sql = do
+  _ <- seedDb db [SeedSql seed]
+  before <- readFileBytes db
+  (_, out, err) <- spawnRaw queryTimeoutSeconds cli [db, sql]
+  after <- readFileBytes db
+  Ok (out ++ err, before == after)
+
+refusalFailure : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String (List String)
+refusalFailure cli db label seed sql = do
+  (said, same) <- refusedRun cli db seed sql
+  Ok (if same && contains "error:" said then
+    []
+  else
+    ["\{label}: printed \{debug said}, file unchanged: \{debug same}"])
+
+refusalsResult : Unit -> <Exec, FileRead, IO> Result String (List String)
+refusalsResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-refusals"
+  finishScratch (map (n => dbOf prefix n) [0..=4]) (refusalsAll cli prefix)
+
+-- One database file per case, so no case sees another's seed.
+dbOf : String -> Int -> String
+dbOf prefix n = "\{prefix}-\{intToString n}.db"
+
+refusalsAll : String ->
+  String ->
+  <Exec, FileRead, IO> Result String (List String)
+refusalsAll cli prefix = do
+  deletes <- traverse
+    (ils =>
+      refusalFailure
+        cli
+        (dbOf prefix (fst ils))
+        "DELETE on a \{fst (snd ils)} table"
+        (snd (snd ils))
+        "DELETE FROM t WHERE id = 7")
+    (indexed blockedDeleteSeeds)
+  reads <- refusalFailure
+    cli
+    (dbOf prefix 3)
+    "UTF-16 read"
+    utf16Seed
+    "SELECT * FROM t"
+  writes <- refusalFailure
+    cli
+    (dbOf prefix 4)
+    "UTF-16 write"
+    utf16Seed
+    "INSERT INTO t VALUES (8, 'bo')"
+  Ok (flatMap (f => f) deletes ++ reads ++ writes)
+
+test "write: DELETE on a blocked table prints an error and leaves the file unchanged; a UTF-16 database is refused for a read and a write" =
+  match refusalsResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok failures => expectEqual [] failures
+
+utf16Message : String
+utf16Message = "databases with a UTF-16 text encoding are not supported"
+
+test "write: the UTF-16 refusal names the encoding" = match utf16Result ()
+  Err e => Fail e "the row did not run" "the row did not run"
+  Ok said => expectTextContainsAll [utf16Message] said
+
+utf16Result : Unit -> <Exec, FileRead, IO> Result String String
+utf16Result () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-utf16"
+  let db = "\{prefix}.db"
+  finishScratch [db] (map fst (refusedRun cli db utf16Seed "SELECT * FROM t"))
+
 -- # CREATE TABLE writes what sqlite3 reads
 --
 -- `catalog_test` grades a rendering with the library's own reader, which is

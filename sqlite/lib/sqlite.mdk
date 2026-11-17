@@ -25,6 +25,7 @@ import lib.header.{
   parseHeader,
   headerPageSize,
   headerReadVersion,
+  headerEncoding,
   headerReserved,
 }
 import lib.btree.{
@@ -100,6 +101,8 @@ fromBytes rawBytes =
     Ok h =>
       if headerReadVersion h == 2 then
         Err "WAL-mode databases are not supported (read version 2)"
+      else if headerEncoding h /= 0 && headerEncoding h /= 1 then
+        Err "databases with a UTF-16 text encoding are not supported"
       else do
         rows <- schemaRows h bytes
         es <- traverse schemaOfRow rows
@@ -264,12 +267,10 @@ scanIndexRows db name = do
   let hdrOff = hdrOffsetOf db n
   scanIndexPage bytes ps (usableOf db) n hdrOff
 
--- | Like `scanTableRows` but also returns the rowid-alias column index (if
---   any) the catalog read from the table's CREATE TABLE text.  Both the dump
---   path and the typed query path should use this so the IPK substitution is
---   shared.
+-- | Like `scanTableRows` but also returns the table the catalog read, so the
+--   caller can turn each row into its cells with `tableRowCells`.
 export
-scanTableRowsIpk : Db -> String -> Result String (Option Int, List Row)
+scanTableRowsIpk : Db -> String -> Result String (Table, List Row)
 scanTableRowsIpk db name = do
   table <- findTable db name
   let bytes = dbBytes db
@@ -277,19 +278,26 @@ scanTableRowsIpk db name = do
   let n = tableRoot table
   let hdrOff = hdrOffsetOf db n
   rows <- scanTablePage bytes ps (usableOf db) n hdrOff
-  Ok (tableAlias table, rows)
+  Ok (table, rows)
 
 -- | All column names of a table, in declaration order.
 export
 columnNames : Db -> String -> Result String (List String)
 columnNames db name = map C.columnNames (findTable db name)
 
--- | Given the IPK column index (if any), a row's rowid, and its raw cells,
---   return the cells with the IPK column replaced by the rowid.
---   For non-IPK tables (pkIdx = None) the cells are returned unchanged.
+-- | The cells of a stored row, as a query sees them: the row's fields, padded
+--   to the table's column count with each missing column's default (see
+--   `lib.catalog.padCells`), and the rowid-alias column, which the record stores
+--   as NULL, replaced by the rowid.  Every reader of a table's rows goes through
+--   this one function.
 export
-rowCellsWithIpk : Option Int -> Row -> List Cell
-rowCellsWithIpk pkIdx row = substituteIpk pkIdx 0 (rowRowid row) (rowCells row)
+tableRowCells : Table -> Row -> List Cell
+tableRowCells table row =
+  substituteIpk
+    (tableAlias table)
+    0
+    (rowRowid row)
+    (C.padCells table (rowCells row))
 
 substituteIpk : Option Int -> Int -> Int -> List Cell -> List Cell
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
