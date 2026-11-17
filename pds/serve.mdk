@@ -224,7 +224,12 @@ import shell.layout.{
   secretsAccountsDir,
   writeLayout,
 }
-import shell.layout_upgrade.{UpgradeResult(..), runLayoutUpgrade}
+import shell.layout_upgrade.{
+  LayoutRefusal(..),
+  UpgradeResult(..),
+  layoutRefusalMessage,
+  runLayoutUpgrade,
+}
 import shell.rows.{Serve, Wire}
 import shell.persist.{
   credentialPath,
@@ -1563,7 +1568,7 @@ upgradeLayout : List String ->
 upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
   Err message => abort message
   Ok parsed => match runUpgradeLayout parsed
-    Err message => abort "upgrade-layout: \{message}"
+    Err refusal => abort "upgrade-layout: \{layoutRefusalMessage refusal}"
     Ok AlreadyUpgraded =>
       putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
     Ok (Upgraded steps outcome) => do
@@ -1572,14 +1577,14 @@ upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
         "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
 
 runUpgradeLayout : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result String UpgradeResult
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result LayoutRefusal UpgradeResult
 runUpgradeLayout parsed = match parsed.positionals
-  stray :: _ => Err "unexpected argument \{stray}"
+  stray :: _ => Err (UpgradeUsage "unexpected argument \{stray}")
   [] => do
-    did <- required "--did" parsed
-    handle <- required "--handle" parsed
-    account <- makeAccount did handle
-    () <- requireDir dataDir
+    did <- mapErr UpgradeUsage (required "--did" parsed)
+    handle <- mapErr UpgradeUsage (required "--handle" parsed)
+    account <- mapErr UpgradeAccountInvalid (makeAccount did handle)
+    () <- mapErr UpgradeDataDir (requireDir dataDir)
     runLayoutUpgrade
       (flag "--force-lock" parsed)
       dataDir
