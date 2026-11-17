@@ -12,24 +12,36 @@ import lib.dbfile.{load, transact}
 import lib.recordfmt.{Cell}
 import lib.rowtype.{tCells}
 import lib.sqlexec.{run}
+import lib.sqlite.{Db}
 import lib.sqlstmt.{Stmt, parseStmt, queryString}
 import demo_support.{showCellRow}
 
--- The statement that records the note.
-insertNote : Result String Stmt
-insertNote = parseStmt "INSERT INTO notes VALUES (1, 'buy milk')"
+-- The statements that record the note: the table is created when the file has
+-- none, so the program runs on a fresh `notes.db` and on a used one.
+noteStatements : Result String (List Stmt)
+noteStatements = traverse parseStmt [
+  "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)",
+  "INSERT INTO notes VALUES (NULL, 'buy milk')",
+]
 
 -- The notes, oldest first, one rendered row each.
 selectNotes : String
 selectNotes = "SELECT * FROM notes ORDER BY 1"
 
--- Run `insertNote` against `notes.db` as one transaction.
+-- Run the statements in order, each on the database the one before left.
+runAll : Db -> List Stmt -> Result String Db
+runAll db [] = Ok db
+runAll db (st :: rest) = do
+  (next, _) <- run db st
+  runAll next rest
+
+-- Record the note against `notes.db` as one transaction.
 addNote : Unit ->
   <FileRead "notes.db*", FileWrite "notes.db*"> Result String Unit
 addNote () = do
-  st <- insertNote
+  sts <- noteStatements
   transact "notes.db" (db => do
-    (next, _) <- run db st
+    next <- runAll db sts
     Ok (next, ()))
 
 -- The notes stored in `notes.db`.

@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1 (`sqlite-one-catalog`) and 2 (`sqlite-one-shell`) LANDED 2026-11-17 on the branch `sqlite-redesign`; the sprints after them are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1 and 2 LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -230,7 +230,7 @@ commit : (path : String @FileWrite*) ->
   Bytes ->
   <FileWrite path> Result String Unit
 commit path img = do
-  let staged = path ++ ".staged"
+  let staged = path ++ ".medaka-staged"
   () <- writeFileBytes staged (toArray img)
   () <- fsync staged
   rename staged path
@@ -256,11 +256,14 @@ main = println (transact "data/app.db" touch)
 
 As landed (sprint 2): `sqlite/lib/dbfile.mdk` holds `load : (path : String) -> <FileRead path> Result
 String Db`, `commit` and `transact` over the `Db` value rather than the byte stand-in above. The
-commit protocol is longer than the block: a leftover `<path>.staged` is discarded; a path that does
+commit protocol is longer than the block: a leftover `<path>.medaka-staged` is discarded (the name is reserved); a path that does
 not exist is first created as an empty file (so the link test is sound); the staged file is created
 at the target's mode (`writeFileMode`), written, flushed, and renamed over the path; and a path that
-is a symbolic link, dangling or not, is refused and left as it was (a rename would replace the link
-by a regular file, where a write in place wrote through it). `transact` reads a missing or 0-byte
+is a symbolic link, dangling or not, is refused (a rename would replace the link by a regular file,
+where a write in place wrote through it); the link and an existing target are left as they were, and
+a dangling link's missing target is left as an empty file. The commit also refuses a path that is not
+a regular file, a file the caller cannot write itself (a rename needs only the directory), and a
+path ending in a slash, and it reserves the staging name `<path>.medaka-staged`. `transact` reads a missing or 0-byte
 file as `emptyDb`, writes nothing for a step that fails or returns an unchanged image, and commits
 once otherwise. Checked on `run`, native and wasm (the wasm host binds every extern the protocol
 uses); the link refusal is exercised through the CLI on native.
@@ -277,7 +280,7 @@ What the types buy, each *probed*:
   now only asserts.
 - The staged write, the flush and the rename run on `run`, native and wasm, and the
   staged file is gone afterwards. A crash leaves the old image or the new one.
-- The binder is pattern-ranging because `path ++ ".staged"` is an extension of the
+- The binder is pattern-ranging because `path ++ ".medaka-staged"` is an extension of the
   path; with a plain binder the body is refused. The suffix must not be one `sqlite3`
   interprets (`-journal`, `-wal`, `-shm`).
 
@@ -419,10 +422,17 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 
 - A power failure can lose the last commit (§9). The database is never torn. A process killed
   after the commit's empty-file step leaves a 0-byte file, which `load` and `sqlite3` both read as
-  an empty database; a process killed before the rename leaves the old image and a `.staged` file
+  an empty database; a process killed before the rename leaves the old image and a `.medaka-staged` file
   that the next commit discards.
 - A commit does not keep hard links or the file's owner: no extern reads a link count or sets an
   owner. A path whose directory is a symbolic link commits normally; the path itself may not be a link.
+- A dangling link at the path is refused, but the commit's first step has already created its
+  missing target as an empty file, as `sqlite3` leaves an empty file after a failed statement on a
+  missing path.
+- The file's owner becomes the writer's (a rename makes a new file): the commit refuses a file the
+  caller may not write, so only a caller who could have written it replaces it.
+- A commit needs write access to the database's directory (it stages a sibling) and a name short
+  enough for the staging suffix; `sqlite3` needs the same for its journal.
 - There is no locking: two writers can lose one commit.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.

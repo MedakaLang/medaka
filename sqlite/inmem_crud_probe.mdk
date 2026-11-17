@@ -1,7 +1,7 @@
 -- | In-memory SQLite CRUD probe — the stage-C WasmGC milestone.
 --
--- Drives a full build → read → mutate → read cycle using ONLY `Array Int`
--- (no file I/O), so it emits + runs IDENTICALLY under the native LLVM backend and
+-- Drives a full build → read → mutate → read cycle on database VALUES
+-- (`Bytes` images, no file I/O), so it emits + runs IDENTICALLY under the native LLVM backend and
 -- the WasmGC backend (`medaka build --target wasm`).  This is the tandem-oracle
 -- probe: `test/wasm/diff_sqlite.sh` builds it for both targets and diffs stdout.
 --

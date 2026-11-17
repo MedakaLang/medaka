@@ -12,27 +12,38 @@
 --
 -- ## The commit
 --
--- An image is written to `<path>.staged`, flushed, and renamed over `path`; a
--- process killed at any point leaves either the old file or the new one, never a
--- half-written one.  Three things a rename would change are kept as a write in
--- place keeps them:
+-- An image is written to `<path>.medaka-staged`, flushed, and renamed over
+-- `path`; a process killed at any point leaves either the old file or the new
+-- one, never a half-written one.  That staging name is RESERVED: a file of that
+-- name next to a database is discarded by the next write to the database.  A
+-- rename would change four things that a write in place does not, so each is
+-- checked or kept:
 --
---   * the file's permission bits (`fileMode` of `path`, set on the staged file
---     before its first byte is written);
+--   * the caller must be able to write `path` itself (a rename needs only the
+--     directory): the file is opened for append, which writes nothing, and a
+--     refusal is `Permission denied`;
+--   * `path` must be a regular file; a device, a FIFO or a directory is refused;
 --   * a symbolic link is never replaced: a link, dangling or not, is refused and
---     left as it was (a rename would swap the link for a regular file);
---   * a path that does not exist yet is created first as an empty file, which is
---     what makes the link test sound (`canonicalizePath` returns a path it cannot
---     resolve unchanged) and leaves a crash before the rename with a 0-byte file
---     that `sqlite3` and `load` both read as an empty database.
+--     the link and its target are left as they were, except that a dangling
+--     link's missing target has been created empty by the first step;
+--   * the file's permission bits are kept (`fileMode` of `path`, set on the staged
+--     file before its first byte is written).
 --
--- Not kept: hard links and file ownership (no extern reads either), and the
+-- A path that does not exist yet is created first as an empty file, which is what
+-- makes the link test sound and leaves a crash before the rename with a 0-byte
+-- file that `sqlite3` and `load` both read as an empty database.  The link test
+-- compares canonical paths, and `canonicalizePath` answers its input unchanged
+-- when it cannot resolve one (a directory the caller cannot search, a name longer
+-- than PATH_MAX), so a result that is not absolute is a refusal, never a pass.
+--
+-- Not kept: hard links, and the file's owner (the file becomes the writer's); the
 -- directory is not flushed.  There is no locking.
 --
 -- No doctests: each would touch a file.  The CLI rows of
 -- `sqlite/test/dml_oracle_test.mdk` and the wasm file probe test the commit.
 
 import bytes.{Bytes, fromArray, toArray}
+import string.{endsWith, startsWith}
 import lib.sqlite.{Db, fromBytes, emptyDb, dbBytes}
 
 -- | Read and parse the database at `path`.  A missing or unreadable file is
@@ -50,31 +61,80 @@ imageOf raw = match fromArray raw
   Some b => Ok b
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
---   the path.  Refuses a symbolic link (the link and its target are left as
---   they were) and a failure at any step removes the staged file.
+--   the path.  The checks run BEFORE anything is staged, so a refusal touches
+--   nothing: `path` must be a regular file (or absent: it is created empty),
+--   the caller must be able to write it (a rename needs only the directory,
+--   so the file itself is opened for append, which writes nothing), and it must
+--   not be a symbolic link or resolve to its own staged name.  A failure at any
+--   later step removes the staged file.
 export
 commit : (path : String @FileWrite*) ->
   Bytes ->
   <FileRead path, FileWrite path> Result String Unit
 commit path img = do
+  _ <- refuseDirectoryName path
+  _ <- checkTarget path
+  _ <- checkNotLink path
+  mode <- named path (fileMode path)
   _ <- dropLeftover path
-  _ <- ensureExists path
-  mode <- fileMode path
   _ <- stageImage path mode (toArray img)
   swapIn path
 
--- A staged file left by a killed process is discarded, not trusted.
-dropLeftover : (path : String @FileWrite*) ->
-  <FileRead path, FileWrite path> Result String Unit
-dropLeftover path =
-  let staged = "\{path}.staged"
-  if fileExists staged then removeFile staged else Ok ()
+-- Prefix a host error with what failed, so it names the file.
+named : String -> Result String a -> Result String a
+named path r = mapErr (e => "cannot commit \{path}: \{e}") r
 
--- A path that does not exist is created empty before the link test (see the
--- header).
-ensureExists : (path : String @FileWrite*) ->
+-- A path that ends in a slash names a directory, never a database.
+refuseDirectoryName : String -> Result String Unit
+refuseDirectoryName path =
+  if endsWith "/" path then
+    Err "cannot commit: \{path} is not a file name"
+  else
+    Ok ()
+
+-- The path is a regular file the caller may write, or absent and then created
+-- empty (so the link test below sees a file).  Opening for append writes
+-- nothing and changes neither bytes nor mtime.
+checkTarget : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result String Unit
-ensureExists path = if fileExists path then Ok () else writeFileBytes path [||]
+checkTarget path = do
+  _ <- if fileExists path then requireRegular path else Ok ()
+  named path (appendFile path "")
+
+requireRegular : (path : String @FileWrite*) ->
+  <FileRead path> Result String Unit
+requireRegular path = match statFile path
+  Err e => Err "cannot commit \{path}: \{e}"
+  Ok (_, _, isRegular, _) =>
+    if isRegular then
+      Ok ()
+    else
+      Err "cannot commit: \{path} is not a regular file"
+
+-- `canonicalizePath` answers its input unchanged when it cannot resolve a path,
+-- so a result that is not absolute is no evidence: refuse.  A path that is a
+-- link to its own staged name would have its target deleted as a leftover, so
+-- that is refused here too, before anything is removed.
+checkNotLink : (path : String @FileWrite*) -> <FileRead path> Result String Unit
+checkNotLink path =
+  let staged = "\{path}.medaka-staged"
+  let resolved = canonicalizePath path
+  if not (startsWith "/" resolved) then
+    Err "cannot commit: \{path} cannot be resolved to an absolute path"
+  else if fileExists staged && canonicalizePath staged == resolved then
+    Err "cannot commit: \{path} is a symbolic link to its own staging name"
+  else
+    Ok ()
+
+-- A staged file left by a killed process, or planted, is discarded (a link at
+-- that name is unlinked, never followed).  A failed removal is not an error:
+-- the write that follows reports a staging name it cannot use.
+dropLeftover : (path : String @FileWrite*) ->
+  <FileWrite path> Result String Unit
+dropLeftover path =
+  let staged = "\{path}.medaka-staged"
+  match removeFile staged
+    _ => Ok ()
 
 -- Write the image to the staged file at the target's mode and flush it; a
 -- failure removes the staged file.
@@ -84,14 +144,14 @@ stageImage : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result String Unit
 stageImage path mode img = match fillStaged path mode img
   Ok _ => Ok ()
-  Err e => discard path (Err e)
+  Err e => discard path (Err "cannot commit \{path}: \{e}")
 
 fillStaged : (path : String @FileWrite*) ->
   Int ->
   Array Int ->
   <FileWrite path> Result String Unit
 fillStaged path mode img =
-  let staged = "\{path}.staged"
+  let staged = "\{path}.medaka-staged"
   do
     _ <- writeFileMode staged mode ""
     _ <- writeFileBytes staged img
@@ -99,23 +159,30 @@ fillStaged path mode img =
 
 -- Rename the staged file over `path`, unless `path` is a link: the staged file
 -- resolves beside the canonical path of `path` exactly when `path` is not one
--- (a link would put it beside the link's target).
+-- (a link would put it beside the link's target).  Both resolutions must be
+-- absolute, or the comparison proves nothing.
 swapIn : (path : String @FileWrite*) ->
   <FileRead path, FileWrite path> Result String Unit
 swapIn path =
-  let staged = "\{path}.staged"
-  if canonicalizePath staged /= "\{canonicalizePath path}.staged" then
+  let staged = "\{path}.medaka-staged"
+  let resolvedPath = canonicalizePath path
+  let resolvedStaged = canonicalizePath staged
+  if not (startsWith "/" resolvedPath && startsWith "/" resolvedStaged) then
+    discard
+      path
+      (Err "cannot commit: \{path} cannot be resolved to an absolute path")
+  else if resolvedStaged /= "\{resolvedPath}.medaka-staged" then
     discard path (Err "cannot commit: \{path} is a symbolic link")
   else match rename staged path
     Ok _ => Ok ()
-    Err e => discard path (Err e)
+    Err e => discard path (Err "cannot commit \{path}: \{e}")
 
 -- Remove the staged file, then answer `r` (a failed removal does not hide `r`).
 discard : (path : String @FileWrite*) ->
   Result String Unit ->
   <FileWrite path> Result String Unit
 discard path r =
-  let staged = "\{path}.staged"
+  let staged = "\{path}.medaka-staged"
   match removeFile staged
     _ => r
 
@@ -124,14 +191,17 @@ discard path r =
 --   * A missing file and a 0-byte file are `emptyDb`: `sqlite3` opens both as
 --     an empty database.  Nothing is created before the commit.
 --   * A step's `Err` is returned verbatim and writes nothing.
---   * A step that returns an image equal to the loaded one writes nothing, as
---     `sqlite3` writes nothing for a statement that changes nothing.
+--   * A step that returns an image equal to the loaded one writes nothing.  (A
+--     statement that changes nothing on a file `sqlite3` wrote still rebuilds a
+--     different image and rewrites the file: the rebuilt image only equals the
+--     loaded one for a file this library wrote.)
 --   * Otherwise the new image is committed once.
 export
 transact : (path : String @FileWrite*) ->
   (Db -> Result String (Db, a)) ->
   <FileRead path, FileWrite path> Result String a
 transact path step = do
+  _ <- refuseDirectoryName path
   db <- loadOrEmpty path
   (next, out) <- step db
   _ <- commitChanged path db next

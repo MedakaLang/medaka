@@ -2022,7 +2022,7 @@ test "empty database: sqlite3 opens `dbBytes emptyDb` with integrity_check ok an
 --
 -- `sqlite/lib/dbfile.mdk` replaces the file by a rename.  A rename keeps neither
 -- the mode nor a symbolic link by itself, and a killed or refused write must
--- leave neither a half-written file nor a `.staged` sibling.  Every row below
+-- leave neither a half-written file nor a `.medaka-staged` sibling.  Every row below
 -- runs the CLI and `sqlite3` on the same statements and ends with
 -- `PRAGMA integrity_check` and the tables read back by both engines.
 
@@ -2045,7 +2045,7 @@ commitStatements = [
 ]
 
 stagedOf : String -> String
-stagedOf db = "\{db}.staged"
+stagedOf db = "\{db}.medaka-staged"
 
 lastLine : List String -> String
 lastLine xs = match reverse xs
@@ -2406,3 +2406,119 @@ test "commit: a SELECT and both dump forms leave the file's bytes and mtime unch
   match readOnlyResult ()
     Err e => Fail e "the row did not run" "the row did not run"
     Ok e => e
+
+-- # The commit under another user, odd names and planted files
+--
+-- Each row is one shell script: it builds the situation, runs the CLI (as an
+-- unprivileged user where the row is about permissions), and prints facts that
+-- the row compares.  The rows that need `root` (to switch user, `chown`,
+-- `mknod`) say `SKIP` and pass when the box is not root: they cannot be
+-- graded there, and the other commit rows still run.
+
+-- The preamble every script shares: `$1` is the CLI, `$2` a fresh scratch
+-- prefix, `$d` the row's own directory under `/tmp` (searchable by every user, so
+-- a switched user can run the copy of the CLI in it), removed on exit.
+commitScriptHead : String
+commitScriptHead =
+  "set -e; d=$(mktemp -d /tmp/mdk-commit.XXXXXX); trap 'rm -rf \"$d\"' EXIT; chmod 755 \"$d\"; cp \"$1\" \"$d/cli\"; chmod 755 \"$d/cli\"; "
+
+rootGuard : String
+rootGuard =
+  "[ \"$(id -u)\" = 0 ] && command -v setpriv >/dev/null 2>&1 || { echo SKIP; exit 0; }; "
+
+asNobody : String
+asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups"
+
+scriptFacts : String -> String -> <Exec, FileRead, IO> Result String String
+scriptFacts cli script = do
+  prefix <- rowScratch "dml-commit-script"
+  finishScratch
+    ["\{prefix}-row"]
+    (spawnOut queryTimeoutSeconds "sh" [
+      "-c",
+      commitScriptHead ++ script,
+      "sh",
+      cli,
+      prefix,
+    ])
+
+-- A row passes on `SKIP` (not root) and otherwise needs every needle.
+gradeScript : List String -> Result String String -> Expectation
+gradeScript _ (Err e) = Fail e "the script ran" "the script did not run"
+gradeScript needles (Ok out) =
+  if startsWith "SKIP" out then
+    Pass "skipped: needs root and setpriv" "skipped: needs root and setpriv"
+  else
+    expectTextContainsAll needles out
+
+scriptTest : String -> List String -> <Exec, FileRead, IO> Expectation
+scriptTest script needles = match mainBin ()
+  Err e => Fail e "the CLI built" "the CLI did not build"
+  Ok cli => gradeScript needles (scriptFacts cli script)
+
+-- S0: a database the writer can read but not write is refused (a rename needs
+-- only the directory, so the commit opens the file itself)
+permScript : String
+permScript =
+  rootGuard
+    ++ "sqlite3 \"$d/own.db\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; chmod 777 \"$d\"; chmod 644 \"$d/own.db\"; before=$(cksum < \"$d/own.db\"); out=$(\{asNobody} \"$d/cli\" \"$d/own.db\" 'INSERT INTO t VALUES (2)' 2>&1 || true); after=$(cksum < \"$d/own.db\"); echo \"$out\"; if [ \"$before\" = \"$after\" ]; then echo bytes-unchanged; else echo BYTES-CHANGED; fi; sqlite3 \"$d/own.db\" 'SELECT count(*) FROM t'; stat -c %U \"$d/own.db\" 2>/dev/null || stat -f %Su \"$d/own.db\""
+
+test "commit: a database the writer can read but not write is refused and left as it was" = scriptTest
+  permScript
+  ["error:", "Permission denied", "bytes-unchanged", "root"]
+
+-- S0: a link is refused even when the working directory's ancestors cannot be
+-- searched (`canonicalizePath` then answers its input, which is no evidence)
+ancestorScript : String
+ancestorScript =
+  rootGuard
+    ++ "mkdir -p \"$d/locked/work\"; sqlite3 \"$d/locked/work/real.db\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; ln -s real.db \"$d/locked/work/l.db\"; chown -R 65534 \"$d/locked/work\"; chmod 700 \"$d/locked\"; before=$(cksum < \"$d/locked/work/real.db\"); out=$(cd \"$d/locked/work\" && \{asNobody} \"$d/cli\" l.db 'INSERT INTO t VALUES (2)' 2>&1 || true); echo \"$out\"; if [ -L \"$d/locked/work/l.db\" ]; then echo link-kept; else echo LINK-REPLACED; fi; if [ \"$before\" = \"$(cksum < \"$d/locked/work/real.db\")\" ]; then echo target-unchanged; else echo TARGET-CHANGED; fi"
+
+test "commit: a symbolic link is refused when the directory chain cannot be resolved" =
+  scriptTest ancestorScript ["error:", "link-kept", "target-unchanged"]
+
+-- S1: a link whose target is the staging name must not cost the database
+selfStageScript : String
+selfStageScript =
+  "sqlite3 \"$d/c.db.medaka-staged\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; ln -s c.db.medaka-staged \"$d/c.db\"; out=$(\"$d/cli\" \"$d/c.db\" 'INSERT INTO t VALUES (2)' 2>&1 || true); echo \"$out\"; if [ -f \"$d/c.db.medaka-staged\" ]; then echo database-kept; else echo DATABASE-GONE; fi; sqlite3 \"$d/c.db.medaka-staged\" 'SELECT count(*) FROM t'"
+
+test "commit: a link to the staging name is refused without deleting the database" =
+  scriptTest selfStageScript ["error:", "database-kept", "\n1"]
+
+-- S1: a device node is not a database
+deviceScript : String
+deviceScript =
+  rootGuard
+    ++ "mknod \"$d/dev.db\" c 1 3; out=$(\"$d/cli\" \"$d/dev.db\" 'CREATE TABLE t(a)' 2>&1 || true); echo \"$out\"; if [ -c \"$d/dev.db\" ]; then echo node-kept; else echo NODE-REPLACED; fi"
+
+-- (Refused either by the commit, "not a regular file", or earlier by the read of a
+-- node the file system will not open, as on a mount that forbids device nodes: the node is kept.)
+test "commit: a device node at the path is refused and kept" =
+  scriptTest deviceScript ["error:", "node-kept"]
+
+-- S2: the staging name is reserved and nothing else is touched; a planted
+-- dangling link at the staging name is unlinked, never written through
+plantedScript : String
+plantedScript =
+  "sqlite3 \"$d/a.db\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; sqlite3 \"$d/a.db.staged\" 'CREATE TABLE t(a); INSERT INTO t VALUES (77);'; \"$d/cli\" \"$d/a.db\" 'INSERT INTO t VALUES (2)'; echo \"sibling: $(sqlite3 \"$d/a.db.staged\" 'SELECT a FROM t')\"; sqlite3 \"$d/x.db\" 'CREATE TABLE t(a)'; mkdir \"$d/elsewhere\"; ln -s \"$d/elsewhere/stray.db\" \"$d/x.db.medaka-staged\"; \"$d/cli\" \"$d/x.db\" 'INSERT INTO t VALUES (5)'; if [ -e \"$d/elsewhere/stray.db\" ]; then echo STRAY-WRITTEN; else echo no-stray; fi; echo \"x: $(sqlite3 \"$d/x.db\" 'SELECT a FROM t')\"; ls \"$d\" | grep -c 'medaka-staged' || true"
+
+test "commit: an unrelated file next to the database is kept and a planted staging link is not written through" =
+  scriptTest plantedScript ["sibling: 77", "no-stray", "x: 5", "\n0"]
+
+-- A trailing slash names a directory
+slashScript : String
+slashScript =
+  "sqlite3 \"$d/ts.db\" 'CREATE TABLE t(a)'; \"$d/cli\" \"$d/ts.db/\" 'INSERT INTO t VALUES (1)' 2>&1 || true"
+
+test "commit: a path ending in a slash is refused naming the path" =
+  scriptTest slashScript ["error:", "not a file name"]
+
+-- S2: a guard over a name that cannot be compared (a schema entry that is not
+-- UTF-8) is refused, not skipped
+guardNotUtf8Script : String
+guardNotUtf8Script =
+  "printf 'CREATE TABLE t(a TEXT);\\nCREATE TABLE \"n\\377\"(c TEXT);\\n' | sqlite3 \"$d/u.db\"; set +e; before=$(cksum < \"$d/u.db\"); \"$d/cli\" \"$d/u.db\" \"CREATE TABLE IF NOT EXISTS \\\"n$(printf '\\357\\277\\275')\\\"(c TEXT)\" 2>&1; echo \"exit=$?\"; if [ \"$before\" = \"$(cksum < \"$d/u.db\")\" ]; then echo bytes-unchanged; else echo BYTES-CHANGED; fi"
+
+test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is refused, not skipped" = scriptTest
+  guardNotUtf8Script
+  ["error:", "not UTF-8", "exit=1", "bytes-unchanged"]

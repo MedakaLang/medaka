@@ -1,7 +1,7 @@
 -- | sqlite.lib.sqlexec — the statement EXECUTOR: `Db -> Stmt -> (Db, ExecOut)`.
 --
 -- Stage 3 of the SQL front end, and the last one.  `lib.sqlstmt` turns SQL text
--- into a `Stmt`; this module runs a `Stmt` against a database file by
+-- into a `Stmt`; this module runs a `Stmt` on a database value by
 -- dispatching it to the engine that already exists:
 --
 --   `SSelect` → `lib.sqlstmt.runSelect` (the query engine, `lib.select`)
@@ -33,7 +33,7 @@
 -- the caller, which is what a `--changes`-style flag would print).  That is what
 -- lets `sqlite/main.mdk`'s output be diffed byte-for-byte against `sqlite3`.
 
-import lib.sqlite.{Db, dbCatalog}
+import lib.sqlite.{Db, dbCatalog, schemaNotUtf8}
 import lib.catalog.{CreateGuard(..), Table, tableName, tableOrViewNamed}
 import lib.rowtype.{tCells}
 import lib.recordfmt.{Cell}
@@ -111,11 +111,21 @@ run db (SDelete tbl where_) = do
   (next, n) <- delete db tbl (predOf where_)
   Ok (next, OutChanged n)
 run db (SCreate SkipIfExists t) =
-  if tableOrViewNamed (dbCatalog db) (tableName t) then
-    Ok (db, OutOk)
-  else
-    createThen db t
+  if skipsExisting db t then Ok (db, OutOk) else createThen db t
 run db (SCreate FailIfExists t) = createThen db t
+
+-- The guard skips a name the database holds as a table or a view.  A database
+-- with a schema entry that is not UTF-8 is never skipped over: the catalog holds
+-- such a name decoded lossily, so a match would be a different name, and the
+-- statement goes on to the refusal `createTable` gives.
+skipsExisting : Db -> Table -> Bool
+skipsExisting db t =
+  allNamesUtf8 db && tableOrViewNamed (dbCatalog db) (tableName t)
+
+allNamesUtf8 : Db -> Bool
+allNamesUtf8 db = match schemaNotUtf8 db
+  Ok [] => True
+  _ => False
 
 createThen : Db -> Table -> Result String (Db, ExecOut)
 createThen db t = do
