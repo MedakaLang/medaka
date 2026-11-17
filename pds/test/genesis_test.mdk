@@ -1,0 +1,46 @@
+{- | `shell.genesis`: performing a start's genesis plan.
+
+   Every row of a plan sends its events to its own place's log, and only the
+   log the plan is performed against has its next sequence checked, so a row
+   placed under another data directory is refused before anything is read
+   or written. The data directories here do not exist, which is what shows
+   nothing was.
+
+   Native: the row's repository is built through `buildCommit`, which the
+   interpreter binds no extern for. -}
+
+import hex.{decode}
+import lib.genesis_progress.{GenesisOwed(..)}
+import lib.hosting.{makeAccount}
+import lib.repo.{repoInitFromKeyBytes}
+import lib.tid.{tidParse}
+import shell.datadir.{dataDirAt}
+import shell.genesis.{GenesisRow(..), completeAccountsGenesis}
+import shell.layout.{accountPlace}
+import test.{expectErrContains}
+
+test "a plan whose row is placed under another data directory's log is refused before anything is read" =
+  let account =
+    resultOrPanic
+      "genesis_test: account"
+      (makeAccount "did:web:genesis.example" "genesis.test")
+  let repo =
+    resultOrPanic
+      "genesis_test: repository"
+      (repoInitFromKeyBytes
+        "did:web:genesis.example"
+        (resultOrPanic
+          "genesis_test: hex"
+          (decode
+            "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
+        (resultOrPanic "genesis_test: tid" (tidParse "3lba2s5ykxs2a")))
+  let planned = [
+    GenesisRow {
+      place = accountPlace (dataDirAt "/nonexistent/genesis-other") account,
+      repo = repo,
+      owed = GenesisOwesNothing,
+    },
+  ]
+  expectErrContains
+    "was planned into the event log under /nonexistent/genesis-other/"
+    (completeAccountsGenesis (dataDirAt "/nonexistent/genesis-log") 1 planned 0)

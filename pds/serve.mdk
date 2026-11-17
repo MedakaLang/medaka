@@ -176,6 +176,7 @@ import shell.datadir.{DataDir(..), dataDir, replaceDurablyIn}
 import shell.dirlock.{
   DataLock,
   LockBeat(..),
+  LockOutcome(..),
   acquireDataLock,
   holdDataLock,
   lockBeatInterval,
@@ -260,7 +261,6 @@ import string.{
   indexOf,
   join,
   lines,
-  replaceAll,
   startsWith,
   stripPrefix,
   stripSuffix,
@@ -1332,12 +1332,23 @@ configure parsed = do
     lock,
     [
       "serve: config accounts=\{intToString (hostingSize hosting)} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
-      "serve: data directory lock: \{lockOutcome}",
+      "serve: data directory lock: \{lockOutcomeText lockOutcome}",
       "serve: event log recovery: \{recoveryOutcome started.recovery}",
       sessionSecretLine dir started.secretSource,
       blobUsageLine hosting,
     ],
   )
+
+{- | How the data lock was taken, in the line `serve`, `upgrade-layout` and
+   `account add` each print. A run that adopted or forced a lock says so,
+   because only the operator can tell an abandoned holder from a stalled
+   one afterwards. -}
+export
+lockOutcomeText : LockOutcome -> String
+lockOutcomeText LockAcquired = "acquired"
+lockOutcomeText (LockReclaimed seconds) =
+  "reclaimed after \{intToString seconds}s with no heartbeat from the previous holder"
+lockOutcomeText LockForced = "taken with --force-lock"
 
 {- | The startup line giving the blob bytes the server already holds against
    its budget. A server past the budget still serves, and refuses every
@@ -1572,7 +1583,9 @@ upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
     Ok AlreadyUpgraded =>
       putStrLn "upgrade-layout: data/ is already layout 2; nothing to do"
     Ok (Upgraded steps outcome) => do
-      let () = putStrLn "upgrade-layout: data directory lock: \{outcome}"
+      let () =
+        putStrLn
+          "upgrade-layout: data directory lock: \{lockOutcomeText outcome}"
       putStrLn
         "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
 
@@ -1690,21 +1703,18 @@ accountAddLines account (AddOutcome plan lock) =
       "account add: \{did} with handle \{accountHandle account} was already added by an interrupted run; secrets/accounts/\{did}/password was removed"
     AddCreate _ =>
       "account add: added \{did} with handle \{accountHandle account}; secrets/accounts/\{did}/password was removed, and the next start emits its genesis events"
-  ["account add: data directory lock: \{lock}", done] ++ routeLine account
+  ["account add: data directory lock: \{lockOutcomeText lock}", done]
+    ++ routeLine account
 
--- The routing line of a `did:web` account: the host is the method-specific
--- id up to its first `:` (what follows names a path on that host), with a
--- `%3A` port separator decoded.
+-- The routing line of a `did:web` account. The method-specific id is the
+-- host itself: `requireServedDid` refused one with a port, a path or an
+-- upper-case letter before anything was added.
 routeLine : Account -> List String
 routeLine account = match stripPrefix "did:web:" (accountDid account)
   None => []
-  Some id =>
-    let hostPart = match indexOf ":" id
-      Some at => take at id
-      None => id
-    [
-      "account add: \{accountDid account} is a did:web identity, so \{replaceAll "%3A" ":" hostPart} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
-    ]
+  Some host => [
+    "account add: \{accountDid account} is a did:web identity, so \{host} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
+  ]
 
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.

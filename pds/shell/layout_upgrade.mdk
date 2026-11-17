@@ -46,7 +46,7 @@ import lib.repo.{repoFromBlocks}
 import lib.sign.{SecretKey}
 import shell.blockfile.{blockFileRead}
 import shell.datadir.{DataDir(..), ensureDirIn}
-import shell.dirlock.{acquireDataLock, requireDataLock}
+import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
 import shell.eventlog.{
   eventLogHasEntryFrom, eventLogNextSequence, eventLogStaged
 }
@@ -468,10 +468,10 @@ moveKey secrets oldKey (keys@(DataDir keysRoot)) account = do
 -- # The verb
 
 -- | What an upgrade did: found layout 2 already, or applied this many steps
--- under a data lock whose acquisition the string describes.
+-- under a data lock taken as the outcome says.
 public export data UpgradeResult =
   | AlreadyUpgraded
-  | Upgraded Int String
+  | Upgraded Int LockOutcome
   deriving (Eq, Debug)
 
 {- | Upgrade `dir`, the operator's way: refuse before taking the lock if the

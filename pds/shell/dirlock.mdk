@@ -74,6 +74,19 @@ export data DataLock (d : Authority FileWrite*) = DataLock (String @d) Int
    writing after one is the two-writer case this module exists to prevent. -}
 public export data LockBeat = LockHeld | LockBeatFailed String | LockLost String
 
+{- | How `acquireDataLock` took the lock. A run that adopted a lock another
+   process left behind must say so, because that is also what a run which
+   STOLE one from a stalled holder would look like, and only the operator can
+   tell those apart afterwards. -}
+public export data LockOutcome =
+  -- No generation existed: nobody had held the directory.
+  | LockAcquired
+  -- The holder's heartbeat had not moved for this many seconds.
+  | LockReclaimed Int
+  -- `--force-lock` took it without grading the holder.
+  | LockForced
+  deriving (Eq, Debug)
+
 {- | How often the holder must refresh its heartbeat. `pds/serve.mdk` spawns
    the loop that does it, beside the loop that emits the stats line. -}
 export
@@ -243,14 +256,12 @@ directoryAt path = match statFile path
    whoever won it, because the operator asserted nothing about a server that
    started a moment ago.
 
-   The second half of the result is what taking it took, for the startup line.
-   A start that adopted a lock another process left behind must say so,
-   because that is also what a start which STOLE one from a stalled holder
-   would look like, and only the operator can tell those apart afterwards. -}
+   The second half of the result is what taking it took, for the line the
+   caller prints. -}
 export
 acquireDataLock : Bool ->
   DataDir d ->
-  <Clock, FileRead d, FileWrite d> Result String (DataLock d, String)
+  <Clock, FileRead d, FileWrite d> Result String (DataLock d, LockOutcome)
 acquireDataLock force (DataDir root) = do
   () <- prepareLockDir force root
   contend force root claimAttempts
@@ -262,17 +273,17 @@ acquireDataLock force (DataDir root) = do
 contend : Bool ->
   (dir : String @FileWrite*) ->
   Int ->
-  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, String)
+  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, LockOutcome)
 contend force dir attempts =
   if attempts <= 0 then
     Err (contendedMessage dir)
   else do
     numbers <- generations dir
     match highest numbers
-      None => claim dir 0 "acquired" attempts
+      None => claim dir 0 LockAcquired attempts
       Some held =>
         if force then
-          claim dir (held + 1) "taken with --force-lock" attempts
+          claim dir (held + 1) LockForced attempts
         else if beatMoves
           dir
           held
@@ -283,7 +294,7 @@ contend force dir attempts =
           claim
             dir
             (held + 1)
-            "reclaimed after \{intToString (lockStaleAfterMillis / 1000)}s with no heartbeat from the previous holder"
+            (LockReclaimed (lockStaleAfterMillis / 1000))
             attempts
 
 -- Creating the generation IS taking the lock: of every process that reaches
@@ -300,9 +311,9 @@ contend force dir attempts =
 -- or the event log's own directory is.
 claim : (dir : String @FileWrite*) ->
   Int ->
-  String ->
+  LockOutcome ->
   Int ->
-  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, String)
+  <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, LockOutcome)
 claim dir n outcome attempts = match makeDir (generationPath dir n)
   Err message =>
     if contains "exists" message then
@@ -381,7 +392,7 @@ requireDataLock lock = match holdDataLock lock
 
 heldMessage : (dir : String @FileRead*) -> Int -> <Clock, FileRead dir> String
 heldMessage dir n =
-  "data directory \{dir} is already locked by a running server (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowMillis ())}). Two servers over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the running server, or pass --force-lock if you are certain it is gone."
+  "data directory \{dir} is already locked by another process (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowMillis ())}): a running server, or another account add or upgrade-layout. Two processes over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the server, or wait for the other run to finish; pass --force-lock only if no live process holds the lock."
 
 cannotCreateMessage : String -> String -> String
 cannotCreateMessage dir message =

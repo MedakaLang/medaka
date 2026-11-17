@@ -534,8 +534,9 @@ else under `data/`, and a second start over a held directory exits nonzero
 naming the lock, having swept nothing, bound nothing, and generated nothing.
 
 ```
-serve: data directory data/ is already locked by a running server
-(data/.lock/gen.4, last heartbeat 0s ago). …
+serve: data directory data/ is already locked by another process
+(data/.lock/gen.4, last heartbeat 0s ago): a running server, or another
+account add or upgrade-layout. …
 ```
 
 `<data>/.lock` is a directory, and it is a container rather than the lock
@@ -1101,7 +1102,7 @@ byte as it was.
 | `refusing to start: <data>/ hosts no account yet; create the first with --init …` | A fresh directory started without `--init`. | Create the account as "Procedure" step 5 says. |
 | `refusing to start: <data>/accounts/ hosts no account` | Layout 2 with no account directory. A server hosting nobody is a misconfiguration. | `--init`, or restore the backup. |
 | `--init refuses <data>/: it already hosts N account(s)` | `--init` over a directory that has an account. | Start without `--init`, `--did` and `--handle`. |
-| `upgrade-layout: data directory <data>/ is already locked by a running server` | A server holds the lock. | Stop it (`systemctl stop pds`). |
+| `upgrade-layout: data directory <data>/ is already locked by another process` | A server, or another `upgrade-layout` or `account add`, holds the lock. | Stop the server (`systemctl stop pds`), or wait for the other run to finish. |
 | `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the layout-1 server once and stop it, so its recovery settles the entry, then run the verb. |
 | `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
 | `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
@@ -1130,7 +1131,9 @@ hostname-level `did:web` (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`
 each needs a name of its own that reaches this server over TLS. The server
 tells the accounts apart by the request's `Host`, compared without its port
 and case-insensitively (design §4.2); a name that no account answers to gets
-`404`. An account whose handle is a different domain than its DID's host
+`404`. So the DID names the host alone, in lower case, with no port (`%3A`)
+and no path: `account add` refuses any other `did:web`, whose document this
+server could never serve. An account whose handle is a different domain than its DID's host
 resolves its handle by a DNS TXT record, or by routing that domain here too.
 
 1. **DNS.** Point `<hostname>` at this box, as the server's own `--hostname`
@@ -1201,7 +1204,8 @@ resolves its handle by a DNS TXT record, or by routing that domain here too.
    It prints `keygen: wrote signing key
    secrets/accounts/<did>/key.hex (mode 0600)` and the public key, and
    refuses to overwrite a key that exists. `--did` must be `did:web:` followed
-   by the hostname **exactly as the server's `--hostname` spells it when they
+   by the hostname in lower case, with no port and no path (step 7 refuses any
+   other), and **exactly as the server's `--hostname` spells it when they
    name the same host**, because the comparison that picks the account's
    `did.json` over the server's is exact ("Procedure" step 3).
 
@@ -1326,10 +1330,12 @@ shortened to `<did>` and `<path>`.
 
 | `account add` says | What it means | What to do |
 |---|---|---|
-| `data directory data/ is already locked by a running server (…)` | A server holds the lock. | `systemctl stop pds` (step 4). |
+| `data directory data/ is already locked by another process (…): a running server, or another account add or upgrade-layout. …` | A server, or another `account add` or `upgrade-layout`, holds the lock. | `systemctl stop pds` (step 4), or wait for the other run to finish. `--force-lock` only if no live process holds it. |
 | `<did> is already hosted (data/accounts/<did>/ exists) and secrets/accounts/<did>/password is not there to finish an interrupted add; there is nothing to add, and nothing was written` | The account exists and was finished. | Nothing; this is the answer to a second run. |
+| `<did> is already hosted with the handle <stored>, not <handle>, and secrets/accounts/<did>/password is left from an add of it that did not finish. Run again with --handle <stored> to finish it; this verb does not change a hosted account's handle. Nothing was written` | A re-run over an interrupted add gave another `--handle` than the first run. | Run it again with the first run's `--handle`. |
 | `<did> differs only by case from <other>, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written` | A hosted DID spelled with other capitals. | Choose another DID. |
 | `the handle <handle> is already the handle of <did> (handles compare ignoring case), and a handle names one account. Nothing was written` | A hosted account has the handle in any case. | Choose another handle. |
+| `<did> is a did:web identity this server can never serve: <reason>. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written` | The DID's host has a `%3A` port or another percent-encoded character, a path after it (`did:web:<host>:u:<name>`), or an upper-case letter. | Use `did:web:<hostname>` in lower case, as step 5 writes it. |
 | `--did <did> and --hostname <host> name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did did:web:<host>)` | The DID's host is the server's, spelled with other capitals. | Spell the DID as `--hostname` does. |
 | `no signing key at secrets/accounts/<did>/key.hex: write it first with `pdsd keygen --key --did <did> --handle <handle>`, giving this run's --handle. Nothing was written` | Step 5 was not run, or named another DID. | Run `keygen --key`. |
 | `signing key <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The key's mode is wider than `0600`. | `chmod 0600`. A key that was ever readable is a leaked key: generate another. |

@@ -33,6 +33,11 @@
    The plan made under the lock must be the plan made before it: the listing
    could change while a stale lock was being waited out (A14).
 
+   One refusal goes beyond the next start's: a `did:web` DID whose document
+   this server can never serve is refused before anything is read. A start
+   hosts such an account and serves no document for it; the verb that
+   creates one refuses rather than name a route that cannot work.
+
    The account's key and password are read, the credential is derived and
    the genesis repository is built by the caller (`pds/serve.mdk`), which
    passes them in as `build`; `verify` grades a password file left beside a
@@ -44,11 +49,12 @@
 
 import bytes.{Bytes}
 import fs.{isDir}
+import lib.addressing.{UnservedDidWeb(..), unservedDidWeb}
 import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.hosting.{Account, accountDid, accountHandle}
 import shell.datadir.{DataDir(..)}
-import shell.dirlock.{acquireDataLock, requireDataLock}
+import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -58,6 +64,7 @@ import shell.layout.{
   commitAccount,
   didCaseCollision,
   handleCollision,
+  handleKey,
   hostedAccounts,
   layoutNames,
   readLayout,
@@ -84,12 +91,14 @@ public export data AccountAddRefusal =
   | AddAccountInvalid String
   | AddHostnameInvalid String
   | AddDidHostnameCase String
+  | DidWebUnserved String UnservedDidWeb
   | AddDataDir String
   | UnreadableLayout String
   | LegacyLayout (List String)
   | ListingRefused String
   | AlreadyHosted String
   | HostedPasswordDiffers String
+  | HostedHandleDiffers String String String
   | HostedCredentialRefused String
   | DidCaseCollision String String
   | HandleCollision String String
@@ -149,7 +158,9 @@ public export data NewAccount = NewAccount {
 
 -- | What a finished run did: the plan it applied, and how it took the data
 -- lock.
-public export data AddOutcome = AddOutcome AddPlan String deriving (Eq, Debug)
+public export data AddOutcome =
+  AddOutcome AddPlan LockOutcome
+  deriving (Eq, Debug)
 
 -- # The plan
 
@@ -163,28 +174,41 @@ planAccountAdd account o = do
   layout <- mapErr UnreadableLayout o.layout
   () <- if layout == LayoutLegacy then Err (LegacyLayout o.topNames) else Ok ()
   hosted <- mapErr ListingRefused o.hosted
-  if elem (accountDid account) (map accountDid hosted) then
-    hostedPlan account o
-  else do
-    () <- refuseCollision account hosted
-    () <- match o.stagingBlocked
-      Some path => Err (StagingNotDirectory path)
-      None => Ok ()
-    () <- if o.key then Ok () else Err (KeyMissing (accountDid account))
-    () <- if o.password then
-      Ok ()
-    else
-      Err (PasswordMissing (accountDid account))
-    Ok
-      (AddCreate
-        ((if layout == LayoutFresh then [WriteLayout] else [])
-          ++ [StageAccount, CommitAccount, RemovePassword]))
+  match find (other => accountDid other == accountDid account) hosted
+    Some stored => hostedPlan account stored o
+    None => do
+      () <- refuseCollision account hosted
+      () <- match o.stagingBlocked
+        Some path => Err (StagingNotDirectory path)
+        None => Ok ()
+      () <- if o.key then Ok () else Err (KeyMissing (accountDid account))
+      () <- if o.password then
+        Ok ()
+      else
+        Err (PasswordMissing (accountDid account))
+      Ok
+        (AddCreate
+          ((if layout == LayoutFresh then [WriteLayout] else [])
+            ++ [StageAccount, CommitAccount, RemovePassword]))
 
--- An account already listed: finish it when its password file verifies
--- against its credential (A6), and refuse otherwise (A8).
-hostedPlan : Account -> AddObservation -> Result AccountAddRefusal AddPlan
-hostedPlan account o = match o.hostedPassword
-  Some (Ok True) => Ok AddFinish
+-- An account already listed as `stored`: finish it when its password file
+-- verifies against its credential and `--handle` is the stored handle (A6),
+-- and refuse otherwise (A8). A finish writes no handle, so one given in
+-- another spelling than the stored one would be reported and never applied.
+hostedPlan : Account ->
+  Account ->
+  AddObservation ->
+  Result AccountAddRefusal AddPlan
+hostedPlan account stored o = match o.hostedPassword
+  Some (Ok True) =>
+    if handleKey account == handleKey stored then
+      Ok AddFinish
+    else
+      Err
+        (HostedHandleDiffers
+          (accountDid account)
+          (accountHandle account)
+          (accountHandle stored))
   Some (Ok False) => Err (HostedPasswordDiffers (accountDid account))
   Some (Err refusal) => Err refusal
   None => Err (AlreadyHosted (accountDid account))
@@ -207,6 +231,15 @@ export
 requireSamePlan : AddPlan -> AddPlan -> Result AccountAddRefusal Unit
 requireSamePlan before under =
   if under == before then Ok () else Err AddChangedWhileLocking
+
+{- | Refuse a `did:web` DID whose document no request can reach
+   (`unservedDidWeb`). Pure, so it is made before the key, the password and
+   the data directory are read. -}
+export
+requireServedDid : Account -> Result AccountAddRefusal Unit
+requireServedDid account = match unservedDidWeb (accountDid account)
+  Some reason => Err (DidWebUnserved (accountDid account) reason)
+  None => Ok ()
 
 -- # Observing
 
@@ -322,6 +355,7 @@ runAccountAdd : Bool ->
   (DataDir d -> <e> Result AccountAddRefusal Bool) ->
   <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result AccountAddRefusal AddOutcome
 runAccountAdd force dir keys account build verify = do
+  () <- requireServedDid account
   before <- planAccountAdd account (observeAccountAdd dir keys account verify)
   built <- match before
     AddCreate _ => map Some (build ())
@@ -339,6 +373,15 @@ runAccountAdd force dir keys account build verify = do
 
 -- # Rendering
 
+-- Why the DID's document is never served, in the refusal.
+unservedReason : UnservedDidWeb -> String
+unservedReason DidWebEncoded =
+  "its host carries a percent-encoded character, such as a %3A port, and a request's host never does"
+unservedReason DidWebPath =
+  "it names a path after its host, and no did.json is served below /.well-known/"
+unservedReason DidWebUpperCase =
+  "its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one"
+
 -- The step's name in a refusal.
 stepName : AddStep -> String
 stepName WriteLayout = "writing data/layout"
@@ -355,6 +398,8 @@ accountAddRefusalMessage (AddUsage message) = message
 accountAddRefusalMessage (AddAccountInvalid message) = message
 accountAddRefusalMessage (AddHostnameInvalid message) = "--hostname: \{message}"
 accountAddRefusalMessage (AddDidHostnameCase message) = message
+accountAddRefusalMessage (DidWebUnserved did reason) =
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
 accountAddRefusalMessage (AddDataDir message) = message
 accountAddRefusalMessage (UnreadableLayout message) = message
 accountAddRefusalMessage (LegacyLayout names) =
@@ -364,6 +409,8 @@ accountAddRefusalMessage (AlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
 accountAddRefusalMessage (HostedPasswordDiffers did) =
   "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
+accountAddRefusalMessage (HostedHandleDiffers did given stored) =
+  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. Nothing was written"
 accountAddRefusalMessage (HostedCredentialRefused message) =
   "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. Nothing was written"
 accountAddRefusalMessage (DidCaseCollision did other) =
