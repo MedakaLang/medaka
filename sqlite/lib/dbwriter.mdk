@@ -550,9 +550,10 @@ emptyImage =
 -- The packed form of a finished image.  An element outside 0..255 is a defect
 -- of the builder, answered as `Err` rather than masked into a wrong database.
 imageBytes : Array Int -> Result String Bytes
-imageBytes img = match fromArray img
-  Some b => Ok b
-  None => Err "dbwriter: the database image holds an element outside 0..255"
+imageBytes img =
+  toResult
+    "dbwriter: the database image holds an element outside 0..255"
+    (fromArray img)
 
 -- ---------------------------------------------------------------------------
 -- Row → leaf cell (with IPK handling)

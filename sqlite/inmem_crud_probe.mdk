@@ -57,9 +57,6 @@ printTable name (Ok db) = match scanTableRows db name
   Err e => println "scan error: \{e}"
   Ok found => printRows display found
 
-withoutCount : Result String (Db, Int) -> Result String Db
-withoutCount r = map fst r
-
 main : <Stdout> Unit
 main =
   println "-- CREATE+READ users --"
@@ -69,14 +66,15 @@ main =
   printTable
     "users"
     (flatMap
-      (db => withoutCount (delete db "users" (eEq (eColInt "id") (eLitI 2))))
+      (db => map fst (delete db "users" (eEq (eColInt "id") (eLitI 2))))
       users)
   println "-- UPDATE id=3 age:=99, READ users --"
   printTable
     "users"
     (flatMap
       (db =>
-        withoutCount
+        map
+          fst
           (update
             db
             "users"

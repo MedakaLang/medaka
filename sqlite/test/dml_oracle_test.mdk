@@ -45,7 +45,7 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, reverse, sort, nub}
+import list.{replicate, indexed, lookup, last, sort, nub}
 import string.{contains, join, replaceAll, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
@@ -1790,6 +1790,16 @@ test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns
 test "create: the keyword list is SQLite's 147 words, each once" =
   expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
 
+-- The expectation of a row that ran, or the failure of one that did not.
+rowTest : Result String Expectation -> Expectation
+rowTest (Err e) = Fail e "the row did not run" "the row did not run"
+rowTest (Ok e) = e
+
+-- The two programs' stdout, compared line by line.
+sameLines : String -> String -> Expectation
+sameLines theirs mine =
+  expectEqualLines (join "\n" (outLines theirs)) (join "\n" (outLines mine))
+
 -- # The existence guard on CREATE TABLE
 --
 -- On a name the database holds as a table or a view the statement succeeds and
@@ -1889,9 +1899,7 @@ guardSkipResult () = do
     (map expectAll (traverse (skipOnSeed cli prefix) (indexed guardSeeds)))
 
 test "create-guard: IF NOT EXISTS on a table or view name writes nothing, as sqlite3 does, with an index or a trigger present" =
-  match guardSkipResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (guardSkipResult ())
 
 -- The guard on a new name creates the table; both engines read the same schema.
 guardNewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
@@ -1916,15 +1924,11 @@ guardNewResult () = do
         (expectAll [
           expectEqual "" (trim said),
           expectEqual "ok" (firstLine mine),
-          expectEqualLines
-            (join "\n" (outLines theirs))
-            (join "\n" (outLines mine)),
+          sameLines theirs mine,
         ]))
 
 test "create-guard: IF NOT EXISTS on a new name creates the table sqlite3 creates" =
-  match guardNewResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (guardNewResult ())
 
 -- Without the guard an existing name is an error; the guard on an index's name
 -- is refused (the CLI differs from sqlite3 only in wording).
@@ -1972,15 +1976,17 @@ guardRefusedResult () = do
         ]))
 
 test "create-guard: without the guard an existing name is an error, and the guard on an index's name is refused" =
-  match guardRefusedResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (guardRefusedResult ())
+
+-- The words every `create:` corpus statement opens with, in any letter case.
+createTablePrefix : String
+createTablePrefix = "CREATE TABLE "
 
 -- Every statement of the `create:` corpus with the guard inserted after TABLE,
 -- on a fresh file, gives the table `sqlite3` gives or the same refusal.
 guarded : CreateCase -> CreateCase
 guarded (CreateCase ddl tbl cols kind) =
-  let (front, rest) = splitAt 13 ddl
+  let (front, rest) = splitAt (stringLength createTablePrefix) ddl
   CreateCase "\{front}IF NOT EXISTS \{rest}" tbl cols kind
 
 guardFidelityResult : Unit -> <Exec, FileRead, IO> Result String Expectation
@@ -1993,9 +1999,7 @@ guardFidelityResult () = do
   Ok (expectAll results)
 
 test "create-guard: every create: corpus statement with IF NOT EXISTS gives sqlite3's table or the same refusal" =
-  match guardFidelityResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (guardFidelityResult ())
 
 emptyDbResult : Unit ->
   <Exec, FileRead, FileWrite, IO> Result String (List String)
@@ -2047,11 +2051,6 @@ commitStatements = [
 stagedOf : String -> String
 stagedOf db = "\{db}.medaka-staged"
 
-lastLine : List String -> String
-lastLine xs = match reverse xs
-  [] => ""
-  x :: _ => x
-
 -- One statement run by the CLI on `db` and by `sqlite3` on `ref`; the mode and
 -- the absence of a staged file are checked after it.
 commitStep : String ->
@@ -2089,10 +2088,8 @@ commitModeRow cli db ref chmodArg mode = do
     (expectAll
       (steps
         ++ [
-          expectEqualLines
-            (join "\n" (outLines theirs))
-            (join "\n" (outLines mine)),
-          expectEqual "ok" (lastLine (outLines mine)),
+          sameLines theirs mine,
+          expectEqual "ok" (optionOr "" (last (outLines mine))),
         ]))
 
 commitModeResult : Unit -> <Exec, FileRead, IO> Result String Expectation
@@ -2109,9 +2106,7 @@ commitModeResult () = do
       Ok (expectAll [labelFail "mode 0640" ea, labelFail "mode 0600" eb]))
 
 test "commit: INSERT, UPDATE, DELETE and CREATE TABLE keep the file's mode, leave no staged file and agree with sqlite3" =
-  match commitModeResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (commitModeResult ())
 
 -- A symbolic link is refused, never replaced
 
@@ -2162,9 +2157,7 @@ linkResult () = do
       "INSERT INTO users VALUES (3, 'cy')")
 
 test "commit: a write through a symbolic link is refused and the link and its target are unchanged" =
-  match linkResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (linkResult ())
 
 -- A dangling link: refused, the link kept, the target left empty (as sqlite3
 -- leaves an empty file after a failed statement on a missing path)
@@ -2195,9 +2188,7 @@ danglingResult () = do
         ]))
 
 test "commit: CREATE TABLE through a dangling link is refused and the link is kept" =
-  match danglingResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (danglingResult ())
 
 -- A symlinked DIRECTORY is not a symlinked file: the write commits
 
@@ -2223,9 +2214,7 @@ dirLinkResult () = do
       Ok (expectEqualLines "3\nok" (join "\n" (outLines rows))))
 
 test "commit: a database inside a symlinked directory is written" =
-  match dirLinkResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (dirLinkResult ())
 
 -- A missing file and a 0-byte file are empty databases
 
@@ -2280,9 +2269,7 @@ emptyFileResult () = do
         ]))
 
 test "commit: a missing file and a 0-byte file are empty databases: CREATE TABLE writes one sqlite3 reads, INSERT creates nothing" =
-  match emptyFileResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (emptyFileResult ())
 
 -- A leftover staged file is discarded, and a table name's case is folded
 
@@ -2315,15 +2302,11 @@ leftoverResult () = do
       Ok
         (expectAll [
           expectFalse (fileExists (stagedOf db)),
-          expectEqualLines
-            (join "\n" (outLines theirs))
-            (join "\n" (outLines mine)),
+          sameLines theirs mine,
         ]))
 
 test "commit: a leftover staged file is discarded and the write succeeds" =
-  match leftoverResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (leftoverResult ())
 
 caseFoldedStatements : List String
 caseFoldedStatements = [
@@ -2353,15 +2336,10 @@ caseFoldResult () = do
       _ <- traverse (sql => sqlite3Query ref sql) caseFoldedStatements
       mine <- sqlite3Query db caseFoldReadBack
       theirs <- sqlite3Query ref caseFoldReadBack
-      Ok
-        (expectEqualLines
-          (join "\n" (outLines theirs))
-          (join "\n" (outLines mine))))
+      Ok (sameLines theirs mine))
 
 test "commit: INSERT INTO USERS, UPDATE Users and DELETE FROM uSeRs find the table as sqlite3 does" =
-  match caseFoldResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (caseFoldResult ())
 
 -- A read never writes, and a statement that changes nothing may only rewrite
 -- the same bytes
@@ -2403,9 +2381,7 @@ readOnlyResult () = do
         ]))
 
 test "commit: a SELECT and both dump forms leave the file's bytes and mtime unchanged" =
-  match readOnlyResult ()
-    Err e => Fail e "the row did not run" "the row did not run"
-    Ok e => e
+  rowTest (readOnlyResult ())
 
 -- # The commit under another user, odd names and planted files
 --

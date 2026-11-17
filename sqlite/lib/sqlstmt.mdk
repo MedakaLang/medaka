@@ -125,7 +125,13 @@ import lib.sqltoken.{
   afterKeyword,
   commaSep1,
 }
-import lib.catalog.{CreateGuard(..), Table, createTableP, renderCreate}
+import lib.catalog.{
+  CreateGuard(..),
+  Table,
+  createTableP,
+  renderCreate,
+  renderCreateIfNotExists,
+}
 import lib.select.{
   Select,
   SqlExpr(..),
@@ -156,7 +162,7 @@ import lib.select.{
 }
 import lib.sqlite.{Db}
 import lib.rowtype.{RowType}
-import string.{toInt, toUpper, fromChars, contains, join, stripPrefix}
+import string.{toInt, toUpper, fromChars, contains, join}
 
 -- ---------------------------------------------------------------------------
 -- Entry point
@@ -1173,20 +1179,13 @@ renderStmt st =
 
 renderStmtGo : Stmt -> String
 renderStmtGo (SSelect sel) = renderSelect sel
-renderStmtGo (SCreate g t) = renderCreateGuarded g t
+renderStmtGo (SCreate FailIfExists t) = renderCreate t
+renderStmtGo (SCreate SkipIfExists t) = renderCreateIfNotExists t
 renderStmtGo (SInsert tbl cols rows) =
   "INSERT INTO \{tbl}\{renderInsertCols cols} VALUES \{join ", " (map renderValuesRow rows)}"
 renderStmtGo (SUpdate tbl asgs w) =
   "UPDATE \{tbl} SET \{join ", " (map renderAssign asgs)}\{renderOpt " WHERE " w}"
 renderStmtGo (SDelete tbl w) = "DELETE FROM \{tbl}\{renderOpt " WHERE " w}"
-
--- The canonical `CREATE TABLE` text, with the guard after `TABLE` when present.
-renderCreateGuarded : CreateGuard -> Table -> String
-renderCreateGuarded FailIfExists t = renderCreate t
-renderCreateGuarded SkipIfExists t =
-  match stripPrefix "CREATE TABLE " (renderCreate t)
-    Some rest => "CREATE TABLE IF NOT EXISTS \{rest}"
-    None => renderCreate t
 
 renderInsertCols : Option (List String) -> String
 renderInsertCols None = ""

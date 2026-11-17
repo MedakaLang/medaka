@@ -8,13 +8,13 @@
 
 import test.{expectEqual, expectErrContains}
 import list.{take}
-import lib.catalog.{readCreateTable, tableNamed, Table}
+import lib.catalog.{readCreateTable, tableNamed}
 import lib.dbwriter.{buildDatabaseMulti, buildDatabaseMultiWithIndexes}
 import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.select.{eColInt, eLitI, eLitT, eEq}
-import lib.sqlexec.{ExecOut(..), run}
+import lib.sqlexec.{ExecOut, outChanged, outRows, run}
 import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
 import lib.sqlstmt.{parseStmt, queryString}
 
@@ -73,16 +73,11 @@ afterVerb table result = do
   Ok (n, rows)
 
 whenUsers : (Db -> Result String a) -> Result String a
-whenUsers f = do
-  db <- usersDb
-  f db
+whenUsers f = flatMap f usersDb
 
 -- A refusal's text, with the `Db` dropped (it has no `Debug`).
 refusal : Result String (Db, Int) -> Result String Unit
 refusal r = map (_ => ()) r
-
-createFor : String -> Result String Table
-createFor sql = readCreateTable sql
 
 -- ── The verbs on a value ────────────────────────────────────────────────────
 
@@ -136,51 +131,66 @@ test "createTable on emptyDb gives a database holding one empty table" =
     (map
       (db => rowsOf "t" db)
       (do
-        t <- createFor "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+        t <- readCreateTable "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
         createTable emptyDb t))
 
 test "createTable of a name the Db holds is an Err" =
   expectErrContains
     "already exists"
     (whenUsers (db => do
-      t <- createFor "CREATE TABLE Users(a)"
+      t <- readCreateTable "CREATE TABLE Users(a)"
       map (_ => 0) (createTable db t)))
 
 test "createTable refuses a table with a write blocker" = expectErrContains
   "DEFAULT"
   (do
-    t <- createFor "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
+    t <- readCreateTable
+      "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
     map (_ => 0) (createTable emptyDb t))
 
 -- ── Refusals: every verb, every kind of refused database ────────────────────
 
-allVerbsRefuse : String -> Result String Db -> Result String (List Bool)
+-- Whether each verb refused the database, named by the verb.
+allVerbsRefuse : String ->
+  Result String Db ->
+  Result String (List (String, Bool))
 allVerbsRefuse table made = do
   db <- made
-  t <- createFor "CREATE TABLE fresh(a)"
+  t <- readCreateTable "CREATE TABLE fresh(a)"
   Ok [
-    isErr (refusal (insert db table None [[CInt 9, CText "x"]])),
-    isErr
-      (refusal
-        (update
-          db
-          table
-          [assign "id" (eLitI 5)]
-          (eEq (eColInt "id") (eLitI 1)))),
-    isErr (refusal (delete db table (eEq (eColInt "id") (eLitI 1)))),
-    isErr (map (_ => 0) (createTable db t)),
+    ("insert", isErr (refusal (insert db table None [[CInt 9, CText "x"]]))),
+    (
+      "update",
+      isErr
+        (refusal
+          (update
+            db
+            table
+            [assign "id" (eLitI 5)]
+            (eEq (eColInt "id") (eLitI 1)))),
+    ),
+    (
+      "delete",
+      isErr (refusal (delete db table (eEq (eColInt "id") (eLitI 1)))),
+    ),
+    ("createTable", isErr (map (_ => 0) (createTable db t))),
   ]
 
+-- Every verb refused.
+allRefused : List (String, Bool)
+allRefused =
+  [("insert", True), ("update", True), ("delete", True), ("createTable", True)]
+
 test "a database with an index is refused by every verb" =
-  expectEqual (Ok [True, True, True, True]) (allVerbsRefuse "users" indexedDb)
+  expectEqual (Ok allRefused) (allVerbsRefuse "users" indexedDb)
 
 test "a table with a write blocker is refused by insert, update and delete" =
   expectEqual
-    (Ok [True, True, True])
+    (Ok (take 3 allRefused))
     (map (take 3) (allVerbsRefuse "b" blockedDb))
 
 test "a database holding an unreadable table is refused by every verb" =
-  expectEqual (Ok [True, True, True, True]) (allVerbsRefuse "w" unreadableDb)
+  expectEqual (Ok allRefused) (allVerbsRefuse "w" unreadableDb)
 
 -- ── run: a parsed statement on a value ──────────────────────────────────────
 
@@ -194,12 +204,7 @@ test "run SELECT answers the same Db and the rows" =
     (Ok (True, [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]))
     (whenUsers (db => do
       (same, out) <- runOut "SELECT * FROM users ORDER BY id" db
-      rows <- case' out
-      Ok (dbBytes same == dbBytes db, rows)))
-
-case' : ExecOut -> Result String (List (List Cell))
-case' (OutRows rows) = Ok rows
-case' _ = Err "not rows"
+      Ok (dbBytes same == dbBytes db, outRows out)))
 
 test "run INSERT then SELECT sees the new row; the old Db does not" =
   expectEqual
@@ -227,11 +232,7 @@ test "run reports the changed-row count" =
     (whenUsers (db => do
       (_, a) <- runOut "UPDATE users SET name = 'q' WHERE id = 1" db
       (_, b) <- runOut "DELETE FROM users WHERE id = 2" db
-      Ok [changed a, changed b]))
-
-changed : ExecOut -> Int
-changed (OutChanged n) = n
-changed _ = 0
+      Ok [outChanged a, outChanged b]))
 
 test "run refuses what the verb refuses" =
   expectErrContains
