@@ -156,7 +156,7 @@ expected_public_source_manifest() {
 2001432321 10382  stdlib/u64.mdk
 2849009910 1365  pds/lib/hmac_sha256.mdk
 2286411630 24231  pds/lib/secp256k1.mdk
-2451873097 6303  pds/lib/sign.mdk
+2505852382 6330  pds/lib/sign.mdk
 1008417625 3197  pds/test/constant_time_signing_public_main.mdk
 EOF
 }
