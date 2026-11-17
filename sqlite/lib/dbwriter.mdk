@@ -6,8 +6,8 @@
 --   * page 1 = the `sqlite_master` table-leaf (one row describing the table), and
 --   * page 2 = the table's own data leaf (the user rows).
 --
--- `writeFileBytes`-ing the result yields a file that `sqlite3` can query and
--- that `integrity_check` accepts.
+-- Writing the image to a file (`lib.dbfile.commit`) yields a file that
+-- `sqlite3` can query and that `integrity_check` accepts.
 --
 -- ## What we EMIT (verified against `header.mdk` / `btree.mdk`)
 --
@@ -96,7 +96,7 @@ import bytebuilder.{
   buildArray,
   buildBytes,
 }
-import bytes.{Bytes, fromArray, fromU8Array, toArray}
+import bytes.{Bytes, fromArray, fromU8Array}
 import list.{reverse, get, sortBy}
 import lib.header.{magicBytes}
 import lib.varint.{sqVarintBytes}
@@ -697,7 +697,7 @@ lastRowid (_ :: rest) = lastRowid rest
 --
 --   * `name`      — the table name.
 --   * `createSql` — the exact `CREATE TABLE …` text stored in sqlite_master.
---   * `colCount`  — number of columns (currently informational; the row cell
+--   * `_colCount` — number of columns (currently informational; the row cell
 --                   counts are authoritative).
 --   * `ipkColIdx` — `Some i` if column `i` is an INTEGER PRIMARY KEY, else None.
 --   * `rows`      — the table's rows, each a list of Cell, in rowid-ascending
@@ -1190,22 +1190,3 @@ buildDatabaseMultiWithIndexes specs indexSpecs = do
   indexPlans <- planIndexes indexSpecs []
   img <- assembleImageWithIndexes plans indexPlans
   imageBytes img
-
--- ---------------------------------------------------------------------------
--- writeDatabase — the IO wrapper
--- ---------------------------------------------------------------------------
-
--- | Build the database image and `writeFileBytes` it to `path`.  Returns
---   `Err` on a build error (overflow / encoding); the file-write Result is
---   propagated otherwise.
-export
-writeDatabase : String ->
-  String ->
-  String ->
-  Int ->
-  Option Int ->
-  List (List Cell) ->
-  <FileWrite> Result String Unit
-writeDatabase path name createSql colCount ipkColIdx rows = do
-  img <- buildDatabase name createSql colCount ipkColIdx rows
-  writeFileBytes path (toArray img)

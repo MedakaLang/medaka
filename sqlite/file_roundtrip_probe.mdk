@@ -1,6 +1,6 @@
 -- | File-backed SQLite round-trip probe — the stage-D WasmGC milestone.
 --
--- Exercises the two HOST-I/O externs (`writeFileBytes` / `readFileBytes`) end to
+-- Exercises the file shell (`lib.dbfile`: `load`, `commit`, `transact`) end to
 -- end: WRITE a real `.sqlite` file, READ it back, then a `delete` + `update` (which
 -- both READ the file, mutate, and WRITE it back).  Because the lib is bytes-first and
 -- target-agnostic, this emits + runs IDENTICALLY under the native LLVM backend and
@@ -37,14 +37,14 @@ baseRows = [
 ]
 
 -- Load the file, scan `users`, print the rows.
-readUsers : String -> <IO, FileRead> Unit
+readUsers : String -> <Stdout, FileRead> Unit
 readUsers path = match load path
   Err e => println "open error: \{e}"
   Ok db => match scanTableRows db "users"
     Err e => println "scan error: \{e}"
     Ok found => printRows display found
 
-runProbe : String -> <IO, FileRead, FileWrite> Unit
+runProbe : String -> <Stdout, FileRead, FileWrite> Unit
 runProbe path =
   println "-- WRITE users, READ back --"
   match buildDatabase "users" usersSql 3 (Some 0) baseRows
@@ -56,7 +56,7 @@ runProbe path =
         runMutations path
 
 -- DELETE then UPDATE, each one transaction on the file.
-runMutations : String -> <IO, FileRead, FileWrite> Unit
+runMutations : String -> <Stdout, FileRead, FileWrite> Unit
 runMutations path =
   -- DELETE age > 100 (removes Dave, id=7).
   println "-- DELETE users WHERE age > 100, READ back --"
@@ -76,7 +76,7 @@ runMutations path =
       println "updated \{n} rows"
       readUsers path
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path] => runProbe path
   _ => println "usage: file_roundtrip_probe <path>"

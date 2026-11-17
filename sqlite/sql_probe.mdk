@@ -335,7 +335,7 @@ shapeCompare src want got rest =
 -- divergence: the native binary exits correctly while the INTERPRETER dies with
 -- `runtime error [E-PANIC]: unbound identifier: exit`, so an `exit`-based probe
 -- could not be run with `medaka run` at all.  See findings/sql-parser-select.md F2.
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   let rtBad = rtFailures corpus
   let rejBad = rejFailures rejects

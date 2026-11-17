@@ -62,7 +62,7 @@ userRow = tCustom mkUser (t4 tInt tText tInt tFloat)
 showUser : User -> String
 showUser (User { id = i, name = n, age = a, bal = b }) = "\{i}|\{n}|\{a}|\{b}"
 
-printRows : List User -> <IO> Unit
+printRows : List User -> <Stdout> Unit
 printRows [] = ()
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
@@ -70,7 +70,7 @@ printRows (u :: rest) =
   println (showUser u)
   printRows rest
 
-runQ : Db -> String -> Select -> <IO> Unit
+runQ : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runQ db label sel =
@@ -79,7 +79,7 @@ runQ db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printRows rows
 
-runAll : Db -> <IO> Unit
+runAll : Db -> <Stdout> Unit
 runAll db =
   runQ
     db
@@ -136,7 +136,7 @@ runAll db =
         (eGt (eMul (eColFloat "bal") (eLitF 2.0)) (eLitF 15.0))
         (selectFrom "users")))
 
-main : <IO> Unit
+main : <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 main =

@@ -3,8 +3,8 @@
 -- `fromBytes` is the PURE core: it takes a whole-file byte image and produces a
 -- `Db` (the parsed header, the raw bytes and the catalog of the schema).  The
 -- empty image is `emptyDb`, a database with no tables.
--- `openDb` is the thin native wrapper that slurps the file via `readFileBytes`
--- and calls `fromBytes`.
+-- The file is read by `lib.dbfile.load`, which calls `fromBytes`; this module
+-- does no I/O.
 --
 -- Schema discovery: page 1 holds the `sqlite_master` table B-tree.  Its rows
 -- have columns (type, name, tbl_name, rootpage, sql).  `fromBytes` decodes them
@@ -20,7 +20,7 @@
 -- `usableOf` derives from the parsed file header.
 
 import byteparser.{runByteParser}
-import bytes.{Bytes, fromArray, isEmpty}
+import bytes.{Bytes, isEmpty}
 import lib.dbwriter.{emptyImage}
 import lib.header.{
   DbHeader,
@@ -122,15 +122,6 @@ fromBytes bytes =
         rows <- schemaRows h bytes
         es <- traverse schemaOfRow rows
         Ok (Db h bytes (C.catalogOf es) (flatMap notUtf8Entry rows))
-
--- | Open a database file: read its bytes, then parse.  Carries <FileRead>.
-export
-openDb : String -> <FileRead> Result String Db
-openDb path = match readFileBytes path
-  Err e => Err "readFileBytes: \{e}"
-  Ok raw => match fromArray raw
-    None => Err "readFileBytes: an element outside 0..255"
-    Some bytes => fromBytes bytes
 
 -- The absolute byte offset of the start of page N (1-indexed).
 pageBaseOf : Db -> Int -> Int

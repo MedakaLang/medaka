@@ -185,7 +185,7 @@ rejectFails = flatMap checkReject rejectCorpus
 allFails : List String
 allFails = renderFails ++ rejectFails
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println
     "render : \{intToString (length renderCorpus - length renderFails)}/\{intToString (length renderCorpus)} ok"

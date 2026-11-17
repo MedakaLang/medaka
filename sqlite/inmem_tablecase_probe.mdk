@@ -55,7 +55,7 @@ columnCasingQueries = [
   "SELECT NaMe FROM users ORDER BY id",
 ]
 
-checkAllSame : Db -> String -> List String -> <IO> Unit
+checkAllSame : Db -> String -> List String -> <Stdout> Unit
 checkAllSame db label sqls =
   let rendered = map (render db) sqls
   match rendered
@@ -68,7 +68,7 @@ checkAllSame db label sqls =
         println "\{label}: FAIL — renderings diverge:"
         printRows (r => r) rendered
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println "-- CREATE users (in-memory) --"
   match buildDatabaseMulti specs

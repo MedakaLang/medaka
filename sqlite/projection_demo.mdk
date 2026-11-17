@@ -10,7 +10,8 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{Db, openDb}
+import lib.sqlite.{Db}
+import lib.dbfile.{load}
 import lib.select.{
   Select,
   selectFrom,
@@ -48,7 +49,7 @@ showSI (s, i) = "\{s}|\{i}"
 showI : Int -> String
 showI i = "\{i}"
 
-runIS : Db -> String -> Select -> <IO> Unit
+runIS : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runIS db label sel =
@@ -57,7 +58,7 @@ runIS db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printLines showIS rows
 
-runSI : Db -> String -> Select -> <IO> Unit
+runSI : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runSI db label sel =
@@ -66,17 +67,17 @@ runSI db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printLines showSI rows
 
-runIDistinct : Db -> String -> Select -> <IO> Unit
+runIDistinct : Db -> String -> Select -> <Stdout> Unit
 runIDistinct db label sel =
   println label
   match queryDistinct db sel tInt
     Err e => println "query error: \{e}"
     Ok rows => printLines showI rows
 
-main : <IO> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [] => println "usage: pdemo <db-path>"
-  path :: _ => match openDb path
+  path :: _ => match load path
     Err e => println "open error: \{e}"
     Ok db =>
       -- (a) computed arithmetic column (a+b) plus a plain column (name).

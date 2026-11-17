@@ -14,7 +14,7 @@
 --
 -- Usage: medaka build sqlite/distinct_demo.mdk -o /tmp/ddemo && /tmp/ddemo <db>
 
-import lib.sqlite.{openDb}
+import lib.dbfile.{load}
 import lib.select.{
   selectFrom,
   withOrderBy,
@@ -25,10 +25,10 @@ import lib.select.{
 import lib.rowtype.{tInt, t2}
 import demo_support.{printInts, printPairs}
 
-main : <IO> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [] => println "usage: ddemo <db-path>"
-  path :: _ => match openDb path
+  path :: _ => match load path
     Err e => println "open error: \{e}"
     Ok db =>
       println "-- distinct n from nums order by n --"
