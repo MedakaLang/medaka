@@ -16,8 +16,16 @@
    module that is not audited, reached by a tail call from an audited
    function, whose frame the tail call removes (`O0`).
 
+   The primitive rows follow the controls: `lib.hkdf` over
+   `xcrypto/test/ct/hkdf_probe.mdk`, whose salts, input keying material and
+   PRK are tainted, at `O0` and `O2`, audited as `lib.hkdf`, `crypto.hmac`
+   and `crypto.sha256`.
+
    Runs natively: the controls spawn `medaka`, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
+import bytes as B
+import hex.{encode}
+import lib.hkdf.{Prk, expand, extract, prkFromBytes}
 import string.{lines, startsWith, unlines}
 import test.{
   Expectation(..),
@@ -34,6 +42,7 @@ import testkit.ct_audit.{
   runAudit,
   withToolchain,
 }
+import test_process.{underRoot}
 import testkit.scratch.{withTree}
 import u32 as U32
 
@@ -308,4 +317,75 @@ test "C11: a secret if reached by a tail call from audited code is red at O0" =
         ["O0:", "outside the probe's own code, in lib.helper.pickMax"]
         (audit O0),
       clean "C11 at O2" (audit O2),
+    ])
+
+-- # HKDF-SHA-256
+
+-- | Byte `i` of the public pattern for `seed` that the HKDF probe computes,
+-- written again here: the probe is a program of its own and shares no code
+-- with a test.
+hkdfPattern : Int -> Int -> Int
+hkdfPattern seed i = (11 + 101 * seed + 37 * i) % 256
+
+hkdfBytes : Int -> Int -> B.Bytes
+hkdfBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (hkdfPattern seed))
+
+hkdfLine : String -> Prk -> Int -> Result String String
+hkdfLine label prk size =
+  map (out => "out \{label} \{encode out}") (expand prk (hkdfBytes 3 10) size)
+
+{- | The probe's `out` lines computed in this process, over the same public
+   patterns: what the declassified outputs of the tainted run must equal. -}
+hkdfOut : Result String (List String)
+hkdfOut =
+  let ikm = hkdfBytes 1 22
+  let prk = extract (hkdfBytes 2 16) ikm
+  let salt64 = extract (hkdfBytes 4 64) ikm
+  let salt65 = extract (hkdfBytes 5 65) ikm
+  do
+    given <- prkFromBytes (hkdfBytes 6 32)
+    traverse
+      (row => hkdfLine (fst row) (fst (snd row)) (snd (snd row)))
+      [
+        ("okm20", (prk, 20)),
+        ("okm32", (prk, 32)),
+        ("okm42", (prk, 42)),
+        ("okm96", (prk, 96)),
+        ("salt64", (salt64, 42)),
+        ("salt65", (salt65, 42)),
+        ("prk20", (given, 20)),
+        ("prk32", (given, 32)),
+        ("prk42", (given, 42)),
+      ]
+
+hkdfProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+hkdfProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/hkdf_probe.mdk",
+  audited = ["lib.hkdf", "crypto.hmac", "crypto.sha256"],
+}
+
+stdoutLines : String -> Result String Audit -> Result String (List String)
+stdoutLines prefix audit =
+  map (a => filter (startsWith prefix) (lines a.stdout)) audit
+
+{- | The probe tainted the salts, the input keying material and a PRK, and
+   ran outputs of 20, 32, 42 and 96 bytes and salts of 16, 64 and 65 bytes:
+   nine outputs, each with a `taint` line for its first and last byte (the
+   harness fails the audit when one is zero). Both levels are clean, and the
+   declassified outputs equal the library's over the same public inputs. -}
+test "HKDF: extract and expand over tainted salt, IKM and PRK are clean at O0 and O2" = withToolchain
+  (tc =>
+    let audit = runAudit tc (hkdfProbe ())
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "HKDF at O0" o0,
+      clean "HKDF at O2" o2,
+      expectEqual (Ok 9) (map length hkdfOut),
+      expectEqual hkdfOut (stdoutLines "out " o0),
+      expectEqual hkdfOut (stdoutLines "out " o2),
+      expectEqual (Ok 18) (map length (stdoutLines "taint " o0)),
+      expectEqual (Ok 18) (map length (stdoutLines "taint " o2)),
     ])

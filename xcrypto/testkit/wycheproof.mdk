@@ -4,8 +4,8 @@
    the top and the tests under `testGroups`, each group holding a `tests`
    array. A case's `tcId`, `comment`, `flags` and `result` become typed
    fields; every other key of the case, and every key of the group other than
-   `tests`, stays reachable as `Json` in `fields`, because the per-algorithm
-   keys differ. A `result` other than `valid`, `invalid` and `acceptable`, a
+   `tests`, stays reachable as `Json` in `fields` (a case) or `params` (a
+   group), because the per-algorithm keys differ. A `result` other than `valid`, `invalid` and `acceptable`, a
    missing or mistyped key, and a document that is not JSON are an `Err`
    naming the suite, never a default. -}
 import bytes.{Bytes}
@@ -24,9 +24,9 @@ public export data Case = Case {
   fields : Json,
 } deriving (Eq, Debug)
 
--- | A group of cases: `fields` holds the group's keys other than `tests`.
+-- | A group of cases: `params` holds the group's keys other than `tests`.
 public export data Group = Group {
-  fields : Json,
+  params : Json,
   cases : List Case,
 } deriving (Eq, Debug)
 
@@ -87,7 +87,7 @@ groupOf : String -> Json -> Result String Group
 groupOf name j = do
   tests <- required asArray "\{name}: a group" "tests" j
   cases <- traverse (caseOf name) (toList tests)
-  Ok Group { fields = without ["tests"] j, cases = cases }
+  Ok Group { params = without ["tests"] j, cases = cases }
 
 -- | Parses the text of a suite; an `Err` names the suite by its `algorithm` and `schema`.
 export
@@ -119,7 +119,7 @@ export
 suiteCases : Suite -> List (Group, Case)
 suiteCases suite = flatMap (g => map (c => (g, c)) g.cases) suite.groups
 
-{- | The bytes of the hex string at `key` in `j`, a case's or a group's `fields`.
+{- | The bytes of the hex string at `key` in `j`, a case's `fields` or a group's `params`.
 
    `Err` when the key is missing, is not a string, or is not even-length hex. -}
 export

@@ -455,8 +455,12 @@ is written.
 Four things are measurements, to be taken when their phase is reached:
 
 - Whether `stdlib/crypto/hmac.mdk` and `stdlib/crypto/sha256.mdk` pass the
-  constant-time audit as they stand. The PDS signing layer carries its own
-  fixed-shape HMAC, which suggests they may not.
+  constant-time audit as they stand. Measured: they do. The harness over
+  `xcrypto/lib/hkdf.mdk`, with the salt, the input keying material and the PRK
+  tainted, found nothing at `-O0` or `-O2` for outputs of 20, 32, 42 and 96
+  bytes and salts of 16, 64 and 65 bytes (`xcrypto/test/constant_time_test.mdk`,
+  the `HKDF` row, on valgrind-3.24.0 and Debian clang 21.1.8, x86_64 Linux), so
+  `lib/` needs no fixed-shape copy of either.
 - How many real servers refuse a client that offers only ChaCha20-Poly1305.
   This sets the urgency of phase 7.
 - How long a handshake takes under the interpreter.

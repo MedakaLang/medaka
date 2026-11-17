@@ -26,7 +26,7 @@
 
    Runs natively: the controls spawn `medaka`, and the interpreter binds no
    subprocess extern. -}
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, mkdirAll, walkFiles}
 import list.{sort}
 import path.{isAbsolute, stripPrefix}
 import string.{endsWith, unlines}
@@ -1837,15 +1837,33 @@ test "pin: no stdlib data, newtype or type declaration writes a host label in a 
 
 -- # The real tree
 
-{- | `xcrypto/lib` and `xcrypto/vartime` do not exist yet, so the real-tree arm
-   scans nothing and finds nothing, and says so. The day either directory
-   appears, `scanned` rises and this arm must be rewritten to the count it
-   then holds. -}
-test "real tree: xcrypto/lib and xcrypto/vartime are absent, scanned = 0, no findings" =
+-- | The modules `xcrypto/lib` holds, relative to `xcrypto/`: the claim of
+-- what the real-tree arm judges. A slice that adds a module to `lib/` adds
+-- its row here, and the arm is red until it does.
+expectedLib : List String
+expectedLib = ["lib/hkdf.mdk"]
+
+-- | The `.mdk` files under `xcrypto/lib`, relative to `xcrypto/`, sorted.
+libModules : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
+libModules () =
+  let base = underRoot "xcrypto"
+  map
+    (paths =>
+      sort
+        (map
+          (p => optionOr p (stripPrefix base p))
+          (filter (endsWith ".mdk") paths)))
+    (walkFiles "\{base}/lib")
+
+{- | The real tree holds exactly the `lib/` modules `expectedLib` names, the
+   checker scans that many and finds nothing, and `xcrypto/vartime` does not
+   exist. A module in `lib/` the list does not name makes the first
+   assertion red, as does a listed module that is missing. -}
+test "real tree: xcrypto/lib holds exactly the named modules, all scanned, no findings; vartime absent" =
   let r = checkBoundary xcryptoBoundary
   expectAll [
+    expectEqual (Ok expectedLib) (libModules ()),
     expectNoFindings "the real xcrypto tree" (findingsOf r),
-    expectEqual (Ok 0) (scannedOf r),
-    expectFalse (fileExists (underRoot "xcrypto/lib")),
+    expectEqual (Ok (length expectedLib)) (scannedOf r),
     expectFalse (fileExists (underRoot "xcrypto/vartime")),
   ]

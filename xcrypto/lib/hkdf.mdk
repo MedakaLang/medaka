@@ -1,0 +1,93 @@
+{- | HKDF-SHA-256 (RFC 5869) over `crypto.hmac`.
+
+   `extract salt ikm` is the extract step: a `Prk` from a salt and the input
+   keying material. `expand prk info size` is the expand step: `size`
+   bytes of output keying material, or an `Err` when `size` is outside
+   `0` to `maxLength` (RFC 5869 § 2.3 stops at `255 * 32`). `prkFromBytes`
+   makes a `Prk` from a secret the caller already holds, such as a TLS
+   traffic secret, which RFC 5869 § 2.3 allows when it is at least one
+   hash width long. A `Prk` has no constructor outside this module and no
+   `impl`, so `==`, `debug` and string interpolation of one do not type
+   check. The output keying material is plain `Bytes`: this module does not
+   keep it from being compared, shown or hashed by the caller.
+
+   An empty salt is HMAC under the empty key, which HMAC pads with zero
+   bytes: the string of hash-width zeros that RFC 5869 § 2.2 names.
+
+   # Constant time
+
+   The salt, the input keying material and the PRK are secret. The lengths
+   of the salt, the input keying material, `info` and the output, the
+   contents of `info` and the block counter are public. The only branches
+   are on public lengths: `hmacSha256` hashes a salt of more than 64 bytes
+   down to its digest before the HMAC proper, `prkFromBytes` compares the
+   length of its argument, `expand` compares `size` and the block counter
+   to their bounds. Secret words move through `U32` arithmetic in
+   `crypto.sha256` only, and nothing here indexes, sizes, divides or
+   compares by a secret. The one division, `(size + 31) / 32`, is by a
+   literal and of a public value. Each secret-bearing entry carries
+   `@noinline`, so an audit finds its frame. `xcrypto/test/constant_time_test.mdk`
+   runs the audit over `xcrypto/test/ct/hkdf_probe.mdk`, which calls
+   `extract`, `prkFromBytes` and `expand` on tainted inputs. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.hmac.{HmacSha256Key, hmacSha256, hmacSha256Key, hmacSha256WithKey}
+
+{- | The pseudorandom key of the extract step; the secret `expand` reads. -}
+export data Prk = Prk HmacSha256Key
+
+-- | The longest output `expand` gives: 255 blocks of 32 bytes.
+export
+maxLength : Int
+maxLength = 8160
+
+-- The hash width: the shortest `Prk` RFC 5869 § 2.3 allows.
+hashWidth : Int
+hashWidth = 32
+
+{- | The extract step: `HMAC-SHA-256(salt, ikm)` as a `Prk`.
+
+   `salt` may be any length, including empty. -}
+@noinline
+export
+extract : Bytes -> Bytes -> Prk
+extract salt ikm = Prk (hmacSha256Key (hmacSha256 salt ikm))
+
+{- | A `Prk` from `secret`, which must be at least 32 bytes long. -}
+@noinline
+export
+prkFromBytes : Bytes -> Result String Prk
+prkFromBytes secret =
+  if B.length secret < hashWidth then
+    Err "hkdf: a PRK holds at least 32 bytes"
+  else
+    Ok (Prk (hmacSha256Key secret))
+
+-- The one-byte block counter, `1` to `255`.
+counter : Int -> Bytes
+counter i = B.fromArrayAssumeByteDomain [|i|]
+
+-- `T(1) .. T(count)`, where `T(i) = HMAC(prk, T(i-1) | info | i)` and
+-- `T(0)` is empty.
+blocks : HmacSha256Key -> Bytes -> Int -> List Bytes
+blocks key info count = go 1 (B.fromArrayAssumeByteDomain [||])
+  where
+    go i prev =
+      if i > count then
+        []
+      else
+        let t = hmacSha256WithKey key (B.concat [prev, info, counter i])
+        t :: go (i + 1) t
+
+{- | The expand step: `size` bytes of output keying material from `prk`
+   and `info`.
+
+   `Err` when `size` is below `0` or above `maxLength`. -}
+@noinline
+export
+expand : Prk -> Bytes -> Int -> Result String Bytes
+expand (Prk key) info size =
+  if size < 0 || size > maxLength then
+    Err "hkdf: output length \{size} is outside 0 to \{maxLength}"
+  else
+    Ok (B.take size (B.concat (blocks key info ((size + 31) / 32))))

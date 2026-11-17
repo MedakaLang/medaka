@@ -5,17 +5,18 @@ client written in Medaka. It is a separate project, outside the stdlib, so
 nothing here reads as a recommendation to depend on it. The design, and the
 reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md).
 
-## Status: no cryptographic code
+## Status: one primitive, HKDF-SHA-256
 
-There is no cryptographic code in this project. `xcrypto/lib/` and
-`xcrypto/vartime/` do not exist. What exists is phase 0 (design § 8): the
-boundary checker that will judge the primitives, and the vendored Wycheproof
-vectors with their loader; and the constant-time audit harness (design § 6)
-with its controls, which has been run over scratch subjects and over no
+`xcrypto/lib/` holds one module, `hkdf.mdk`: HKDF-SHA-256 (RFC 5869) over the
+stdlib's HMAC. `xcrypto/vartime/` does not exist. Beside it is phase 0 (design
+§ 8): the boundary checker that judges `lib/`, the vendored Wycheproof vectors
+with their loader, and the constant-time audit harness (design § 6) with its
+controls, which has now been run over `lib/hkdf.mdk` and over no other
 primitive.
 
 | Path | Holds |
 |---|---|
+| `xcrypto/lib/hkdf.mdk` | HKDF-SHA-256: `extract`, `expand`, `prkFromBytes` and the opaque `Prk` (see "HKDF-SHA-256") |
 | `xcrypto/testkit/boundary.mdk` | the boundary checker: decides whether a project's pure directories are pure, and `xcryptoBoundary`, the instance for this project |
 | `xcrypto/testkit/compiler_view.mdk` | what the checker reads: runs `medaka check`, `medaka check --json` and `medaka snapshot` on a module, and reads their output |
 | `xcrypto/testkit/provenance.mdk` | the ledger check: decides whether vendored vector files are the files their ledger rows name |
@@ -25,7 +26,9 @@ primitive.
 | `xcrypto/testkit/ct_shim.c` | the taint shim the audit links into the probe's runtime object: five C functions a probe declares as externs (see "Constant time") |
 | `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors |
 | `xcrypto/test/boundary_test.mdk`, `xcrypto/test/vector_provenance_test.mdk` | the tests that apply the checkers to scratch trees and to the real tree |
-| `xcrypto/test/constant_time_test.mdk` | the audit's controls: eleven scratch subjects, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for |
+| `xcrypto/test/constant_time_test.mdk` | the audit's controls: eleven scratch subjects, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; and the `HKDF` row, the audit over `lib/hkdf.mdk` |
+| `xcrypto/test/ct/hkdf_probe.mdk` | the probe that row runs: tainted salts, input keying material and PRK, and the length classes of "HKDF-SHA-256" |
+| `xcrypto/test/hkdf_vectors_test.mdk` | grades all 86 cases of `hkdf_sha256_test.json` through the loader, and holds the must-refuse fixture for `Prk` |
 | `xcrypto/test/VECTORS.toml` | the ledger of the vendored vectors |
 | `xcrypto/test/vectors/wycheproof/` | 20 vendored Wycheproof suites and their `LICENSE` |
 
@@ -46,6 +49,12 @@ MEDAKA_ROOT="$PWD" ./medaka test xcrypto/test/boundary_test.mdk
 The same form runs each test file in the ledger below. The boundary tests spawn
 `medaka check` and `medaka snapshot`, so they need the built `./medaka`.
 
+`medaka test --engines eval,native` does not run any of these files under the
+interpreter: a file whose `test` declarations reach `readFile` or `getEnv`, as
+every file here does, is refused as a whole by the eval engine, which binds
+neither (`compiler/tools/test_cmd.mdk`, the capability gate). Run them natively,
+which is what plain `medaka test` does for them.
+
 `xcrypto/test/constant_time_test.mdk` also spawns `medaka build`, clang, `ld`
 and valgrind, and runs on Linux only. It needs `valgrind`, the header
 `valgrind/memcheck.h`, `clang` and `ld` on the path. Without any of them its
@@ -59,8 +68,9 @@ Wall times, one run of each file on one box with a built `./medaka`:
 
 | File | Tests | Seconds |
 |---|---|---|
-| `xcrypto/test/constant_time_test.mdk` | 11 | 124 (a second run, in the harness's own report, took 136) |
-| `xcrypto/test/boundary_test.mdk` | 78 | 42 (earlier: three runs took 64, 42 and 47) |
+| `xcrypto/test/constant_time_test.mdk` | 12 | 169 (one run on a loaded box; the harness's own report took 136 for 11 tests) |
+| `xcrypto/test/boundary_test.mdk` | 78 | 57 (earlier: runs took 42, 47 and 64) |
+| `xcrypto/test/hkdf_vectors_test.mdk` | 4 | 3.3 |
 | `xcrypto/test/vector_provenance_test.mdk` | 6 | 4.3 |
 | `xcrypto/testkit/provenance_test.mdk` | 14 | 2.9 |
 | `xcrypto/testkit/wycheproof_test.mdk` | 11 | 2.3 |
@@ -70,7 +80,8 @@ Wall times, one run of each file on one box with a built `./medaka`:
 
 `xcrypto/test/constant_time_test.mdk` builds its toolchain once per test, so a
 single control runs alone with `--filter`, for example
-`MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time_test.mdk`.
+`MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time_test.mdk`
+or `--filter HKDF`.
 
 ## What the checker is
 
@@ -124,11 +135,12 @@ A `*_test.mdk` sibling under a pure directory is not read.
 
 ## Constant time
 
-No primitive exists, so nothing in this project is constant time yet. This
-section states the contract the first `lib/` module will be written to, what
-the audit harness decides about a program, and what it does not decide. Each
-claim about the harness is a row of the ledger below, with its test and a
-control that was seen red. The contract is design § 6.
+One primitive exists, and the only constant-time claim made about it is the
+`HKDF` row of the ledger below, for the inputs its probe runs. This section
+states the contract `lib/` modules are written to, what the audit harness
+decides about a program, and what it does not decide. Each claim about the
+harness is a row of the ledger below, with its test and a control that was seen
+red. The contract is design § 6.
 
 ### The contract
 
@@ -155,16 +167,47 @@ address chosen by a secret. The rules are those of
   that is not audited, and the module doc names that wrapper as the point where
   the verdict is declassified.
 - A secret type is opaque and carries no `impl` and no `deriving`, so `==`,
-  `debug` and string interpolation do not reach it. No such type exists yet, so
-  no test holds this rule.
-- HKDF will return its output keying material as `Bytes`. `Bytes` carries `Eq`,
-  so a caller can compare it with `==`, which branches on its content, and
-  nothing here stops that. The typed form of the key schedule is left to the
-  phase that consumes it (design § 8, phase 4).
+  `debug` and string interpolation do not reach it. `Prk` is the one such type
+  today, and the must-refuse fixture of `hkdf_vectors_test.mdk` holds the rule
+  for it.
+- HKDF returns its output keying material as `Bytes`. `Bytes` carries `Eq`, so
+  a caller can compare it with `==`, which branches on its content, and nothing
+  here stops that. The typed form of the key schedule is left to the phase that
+  consumes it (design § 8, phase 4).
 
 The harness does not read source. It reports a branch, an address or a division
 that a probe's secret reaches, so a rule broken in a way that reaches none of
 those, or on a path the probe does not run, is not seen.
+
+### HKDF-SHA-256
+
+`lib/hkdf.mdk` has three entries: `extract salt ikm` gives a `Prk`,
+`prkFromBytes secret` makes one from a secret of at least 32 bytes (a TLS
+traffic secret, for the phase that needs it), and `expand prk info size` gives
+`size` bytes, or an `Err` for a `size` outside 0 to 8160. The salt, the input
+keying material and the PRK are secret. The lengths of all of them, `info` and
+the block counter are public. The only branches are on public lengths: the
+stdlib's `hmacSha256` hashes a salt of more than 64 bytes down to its digest
+first, and `expand` bounds its loop by its `size`.
+
+The audit probe, `xcrypto/test/ct/hkdf_probe.mdk`, taints every byte of the
+salts, the input keying material and a PRK made by `prkFromBytes`. It runs
+outputs of 20, 32, 42 and 96 bytes (below, at, above one 32-byte block, and
+three blocks), salts of 16, 64 and 65 bytes (65 is the hash-down branch) and a
+32-byte PRK. The audited modules are `lib.hkdf`, `crypto.hmac` and
+`crypto.sha256`. On the receipt's toolchain it has no finding at `-O0` or at
+`-O2`, every `taint` line is non-zero (255, all eight bits of the first and of
+the last byte of each of the nine outputs) and `gc 0` holds. Its declassified
+outputs equal the library's over the same public inputs in the test's own
+process. That is design § 8 measurement 1: the stdlib's HMAC-SHA-256 and
+SHA-256 pass the audit as they stand, for these inputs.
+
+At `-O0` memcheck also reports five errors that the harness does not judge,
+because their innermost frame is a closure of the probe: the range check on the
+`Int` that `ctTaint` returns, in the probe's `B.map`.
+
+HKDF returns no verdict computed from a secret, so it has no declassification
+wrapper.
 
 ### What the harness decides
 
@@ -276,8 +319,8 @@ test red; each was run red and reverted when this ledger was written. A claim
 with no row below is not made. `K<n>` is the title prefix of a test in
 `xcrypto/test/boundary_test.mdk`, which holds 78 tests: K1 to K73, two pins, a
 pin-reader test, a walk test and the real-tree test. `C<n>` is the title prefix
-of a test in `xcrypto/test/constant_time_test.mdk`, which holds 11 tests: C1 to
-C11.
+of a test in `xcrypto/test/constant_time_test.mdk`, which holds 12 tests: C1 to
+C11 and the `HKDF` test.
 
 | Claim | Test file | Control that reds |
 |---|---|---|
@@ -309,7 +352,12 @@ C11.
 | Pin 2: no stdlib `data`, `newtype` or `type` declaration writes a host label in a row, and exactly five of them write a row at all. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | a stdlib module added that holds `type Probe = Unit -> <Clock> Int`: pin 2 goes red. `@deprecated "x"` over `export type Hidden = Unit -> <Clock> Float` added to a copy of a stdlib module: pin 2 goes red. |
 | The pins' own readers see an interface and a type declaration under an attribute, and under two stacked attributes. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. The reader stripping one level only: "pin readers" goes red. |
 | `checkBoundary` is an `Err` when the project has no `medaka.toml` under the root, so a wrong root cannot read as absent pure directories. K40. | `xcrypto/test/boundary_test.mdk` | the manifest test replaced by a test that the project directory exists: K40 goes red. |
-| The real tree has no pure code yet: `xcrypto/lib` and `xcrypto/vartime` are absent, `scanned = 0`, no findings. This arm states a fact about the present and must be rewritten when `lib/` appears. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree" | a module added under `xcrypto/lib/`: the real-tree arm goes red. |
+| `xcrypto/lib` holds exactly the `.mdk` modules the real-tree arm names (today `lib/hkdf.mdk`), the checker scans that many and finds nothing in them, and `xcrypto/vartime` does not exist. A slice that adds a module to `lib/` adds its name to the arm's list. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree" | a second module, `lib/zz_extra.mdk`, added under `xcrypto/lib/` and not named: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`: the arm goes red with findings that name `hkdf.mdk` and `IO`. |
+| `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. |
+| `expand` refuses a size below 0 or above 8160 with an `Err` naming the range, and gives 0 and 8160 bytes for 0 and 8160. `prkFromBytes` refuses fewer than 32 bytes and accepts 32 and 100. | `xcrypto/test/hkdf_vectors_test.mdk`, the tests "expand refuses a size outside 0 to 8160" and "prkFromBytes refuses fewer than 32 bytes" | `maxLength = 8161`: the first goes red. `hashWidth = 0`: the second goes red. |
+| `Prk` has no `Eq`, `Debug` or `Display`: `==`, `debug` and interpolation of one fail `medaka check` with the missing impl named, in a scratch project that holds a copy of `lib/hkdf.mdk` and that checks clean for an honest use. The same three uses check clean once the copy is given the three impls, so the fixture can go red. | `xcrypto/test/hkdf_vectors_test.mdk`, the test "must-refuse" | `impl Eq Prk` added to the real `lib/hkdf.mdk`: that test goes red. (`deriving Eq` does not compile, since `HmacSha256Key` has no `Eq`, so the control is an `impl`.) |
+| Constant time, HKDF: `extract` and `expand` over a tainted salt (16, 64 and 65 bytes), tainted input keying material and a tainted PRK, for outputs of 20, 32, 42 and 96 bytes, have no finding at `-O0` or `-O2`, every `taint` line is non-zero, and the declassified outputs equal the library's. This answers design § 8 measurement 1 for `crypto.hmac` and `crypto.sha256`. The `HKDF` test. | `xcrypto/test/constant_time_test.mdk` | a secret `if` on the first IKM byte in `extract`: red at `-O0` (three findings in `lib.hkdf.extract`), green at `-O2` (clang makes the branch a `cmov`). A `panic` guard on a secret bit of that byte: red at `-O0` and at `-O2` (three findings each). |
+| A group's keys other than `tests` are in `Group.params`, a case's in `Case.fields`. | `xcrypto/testkit/wycheproof_test.mdk`, the test "a synthetic suite parses to its cases, verdicts and fields" | `params` built without the key `type`: that test goes red. |
 | Every vendored file is the file its ledger row names: same SHA-256 and byte count, no file without a row, no row without a file. The ledger pins the upstream commit and each row's upstream path. 21 files: 20 suites and the `LICENSE`. | `xcrypto/test/vector_provenance_test.mdk`, `xcrypto/testkit/provenance_test.mdk` | one byte of `hkdf_sha256_test.json` changed, a file `extra_test.json` added, `x25519_test.json` removed: each reds "every vendored file is its ledger row". The ledger's `commit` changed: "the ledger pins the upstream commit and each row's upstream path" goes red. |
 | The loader reads all 20 suites into typed cases, and the cases of each suite number its `numberOfTests`. Today those counts sum to 5032; no test asserts the sum. | `xcrypto/testkit/wycheproof_test.mdk` | `x25519_test.json` removed: "20 suites load" goes red. Its `numberOfTests` raised by one: "every suite holds numberOfTests cases" goes red. |
 | The `tcId`s of a suite are unique. | `xcrypto/testkit/wycheproof_test.mdk` | a `tcId` of `x25519_test.json` repeated: "tcIds are unique within every suite" goes red. |
@@ -332,18 +380,24 @@ C11.
 
 ## What is not claimed
 
-- **Constant time, or any timing property, of any primitive.** No primitive
-  exists to have one, and nothing here measures time. The contract is design
+- **Constant time, or any timing property, of any primitive beyond the
+  audit's run.** The `HKDF` row holds that the harness found nothing for its
+  probe's inputs and length classes. Nothing here measures time. The contract is design
   § 6 and "Constant time" above, and the limits of the audit harness are listed
   there under "What the harness does not prove": native engine only, the
   receipt's toolchain, the collector held off, a non-LTO link, `cmov` accepted
   at `-O2`, division judged in the IR closure of direct calls, secret `Bytes`
   outputs carrying `Eq`, and the rest of that list.
-- **The security or correctness of any primitive.** None exists. Passing
-  Wycheproof will show agreement with its vectors, not that an implementation is
-  safe.
-- **That `lib/` or `vartime/` is held to anything yet.** Both are absent. The
-  only fact the tests hold about them is the real-tree row above.
+- **The security or correctness of any primitive.** HKDF agrees with its 83
+  valid vectors and refuses its 3 invalid ones, which shows agreement with
+  those vectors, not that the implementation is safe.
+- **HKDF's output as a secret.** `expand` returns `Bytes`, which carries `Eq`,
+  `Debug` and `Hashable`. Only `Prk` is opaque.
+- **That `lib/` is held to more than the checker's rules and the `HKDF` row.**
+  `vartime/` does not exist. The facts the tests hold about `lib/` are the
+  real-tree row and the HKDF rows above.
+- **The vectors under the interpreter.** The test files here run natively only,
+  so the interpreter's HKDF is not graded against the vectors by a test.
 - **That the boundary checker is a proof of purity.** It is a screen over the
   compiler's view of each module, with the stdlib's and the project's file
   lists, and it has the limits below.

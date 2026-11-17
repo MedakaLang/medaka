@@ -1,0 +1,68 @@
+{- | The constant-time probe for `lib.hkdf`, run by `xcrypto/test/constant_time_test.mdk`
+   under `testkit.ct_audit`.
+
+   Every secret is a public pattern computed here and tainted byte by byte
+   with `ctTaint`: the salts, the input keying material and a PRK built by
+   `prkFromBytes`. It covers the public length classes `lib.hkdf` branches
+   on: outputs of 20, 32, 42 and 96 bytes (below, at and above one 32-byte
+   block, and three blocks), salts of 16, 64 and 65 bytes (the last is hashed
+   down by `hmacSha256`), and a PRK of 32 bytes. For each output it prints
+   `taint <label> <vbits>` for the first and the last byte, then
+   `out <label> <hex>` of a declassified copy, and at the end `gc <n>`. The
+   test computes the same outputs in its own process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.hkdf.{expand, extract, prkFromBytes}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (i * 37 + seed * 101 + 11) % 256
+
+publicBytes : Int -> Int -> Bytes
+publicBytes seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed))
+
+-- | `publicBytes seed n` with the low byte of every element marked undefined.
+secretBytes : Int -> Int -> <FFI "c"> Bytes
+secretBytes seed n =
+  B.map (b => U8.truncate (ctTaint (U8.toInt b))) (publicBytes seed n)
+
+declassify : Bytes -> <FFI "c"> Bytes
+declassify out = B.map (b => U8.truncate (ctDeclassify (U8.toInt b))) out
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug, and
+-- its tag is public.
+unwrap : Result String a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "hkdf_probe: \{e}"
+
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label out =
+  println "taint \{label}.first \{ctVbits (U8.toInt out[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt out[B.length out - 1])}"
+  println "out \{label} \{encode (declassify out)}"
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let info = publicBytes 3 10
+  let ikm = secretBytes 1 22
+  let prk = extract (secretBytes 2 16) ikm
+  report "okm20" (unwrap (expand prk info 20))
+  report "okm32" (unwrap (expand prk info 32))
+  report "okm42" (unwrap (expand prk info 42))
+  report "okm96" (unwrap (expand prk info 96))
+  report "salt64" (unwrap (expand (extract (secretBytes 4 64) ikm) info 42))
+  report "salt65" (unwrap (expand (extract (secretBytes 5 65) ikm) info 42))
+  let given = unwrap (prkFromBytes (secretBytes 6 32))
+  report "prk20" (unwrap (expand given info 20))
+  report "prk32" (unwrap (expand given info 32))
+  report "prk42" (unwrap (expand given info 42))
+  println "gc \{ctGcCount 0 - gc0}"

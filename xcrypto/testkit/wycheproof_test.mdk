@@ -104,12 +104,10 @@ test "a synthetic suite parses to its cases, verdicts and fields" =
       (map (s => [(s.algorithm, s.schema, s.declaredCount)]) r),
     expectEqual
       (Ok [jObject [("type", JString "TestGroup"), ("key", JString "gk")]])
-      (map (s => map (g => (g : Group).fields) s.groups) r),
+      (map (s => map (g => g.params) s.groups) r),
     expectEqual
       (Ok [jObject [("extra", JString "ab")]])
-      (map
-        (s => map (pair => (snd pair : Case).fields) (take 1 (suiteCases s)))
-        r),
+      (map (s => map (pair => (snd pair).fields) (take 1 (suiteCases s))) r),
     expectEqual
       (Ok [(["Flag"], "a comment")])
       (map
