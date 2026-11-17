@@ -132,6 +132,7 @@ import lib.handlers.{serviceAuthTokenResponse}
 import lib.jwt.{ServiceAuthRequest}
 import lib.pbkdf2.{Kdf}
 import lib.sign.{Sign}
+import lib.hosting.{accountDid, accountHandle}
 import lib.server_core.{
   ProxyAdmission(..),
   ProxyDecision(..),
@@ -140,8 +141,6 @@ import lib.server_core.{
   ServiceAuthDecision(..),
   UpgradeAdmission(..),
   UpgradeDecision(..),
-  accountDid,
-  accountHandle,
   classifyLogin,
   classifyProxy,
   classifyServiceAuth,
