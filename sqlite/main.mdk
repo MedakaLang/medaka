@@ -55,16 +55,13 @@ import lib.sqlite.{
   Db,
   openDb,
   readSchema,
-  findTable,
-  scanTableRows,
+  scanTableRowsIpk,
   schemaName,
   schemaType,
-  schemaSql,
   schemaRootPage,
-  SchemaEntry,
-  pkColumnIndex,
   rowCellsWithIpk,
 }
+import lib.catalog.{SchemaEntry}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
 import lib.sqlexec.{execSql, outRows}
@@ -88,14 +85,9 @@ printCellLine cells =
 
 -- Dump the stored CREATE statement + all rows of a table.
 dumpTable : Db -> String -> <IO> Unit
-dumpTable db table = match findTable db table
+dumpTable db table = match scanTableRowsIpk db table
   Err e => println "Error: \{e}"
-  Ok entry => dumpTableRows db table entry
-
-dumpTableRows : Db -> String -> SchemaEntry -> <IO> Unit
-dumpTableRows db table entry = match scanTableRows db table
-  Err e => println "Error: \{e}"
-  Ok rows => printRows (pkColumnIndex (schemaSql entry)) rows
+  Ok (pkIdx, rows) => printRows pkIdx rows
 
 printRows : Option Int -> List Row -> <IO> Unit
 printRows _pkIdx [] = ()

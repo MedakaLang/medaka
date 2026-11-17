@@ -26,9 +26,9 @@
 
    Run: `medaka gate run sqlite/test/oracle`. -}
 
-import list.{chunks, indexed, lookup, nubBy, zipWith}
+import list.{chunks, indexed, lookup, nubBy, zip, zipWith}
 import string.{join, trim}
-import test.{Expectation(..), expectEqualLines}
+import test.{Expectation(..), expectEqual, expectEqualLines}
 import test.ddl_shapes.{censusShapes, extraShapes}
 import test.oracle_support.{
   finishScratch,
@@ -171,6 +171,7 @@ rows =
       wideRealRow,
     ]
     ++ catalogRows
+    ++ readRows
 
 -- `sqlite/test/oracle.sh`: schema + four whole tables, through the reader's
 -- `<db>` and `<db> <table>` forms, against both sqlite3 and `basic.golden`.
@@ -620,6 +621,57 @@ seedShape : String -> Int -> (Int, String -> String) -> List String
 seedShape prefix skipped (i, ddl) =
   if i + 1 == skipped then [] else [ddl "\{prefix}\{intToString (i + 1)}"]
 
+-- The read questions of the DDL census (`census/ddl_census.sh` of the sprint
+-- that made the catalog the one schema reader), asked of every census shape as
+-- table `t` holding (7,'ada') and (9,'bob'): the whole table, a lookup on the
+-- first column, and the implicit `rowid`.  `sqlite3` answers each; the CLI must
+-- print the same lines.  D38 (`WITHOUT ROWID`) is an error by design.  Two
+-- questions are left ungraded where the library does not yet follow SQLite:
+-- a comparison does not apply the column's affinity (D16, whose `id` is TEXT
+-- holding '9'), and `rowid` on a table with no rowid alias is an unknown column
+-- (D10, D14 to D17, D37, D42).
+readQuestions : List String
+readQuestions = [
+  "SELECT * FROM t",
+  "SELECT name FROM t WHERE id = 9",
+  "SELECT rowid, name FROM t",
+]
+
+-- The 1-based positions in `readQuestions` that census shape `n` is not graded on.
+ungradedQuestions : Int -> List Int
+ungradedQuestions 16 = [2, 3]
+ungradedQuestions n = if elem n [10, 14, 15, 17, 37, 42] then [3] else []
+
+readRows : List OracleRow
+readRows = flatMap readRowOf (indexed censusShapes)
+
+readRowOf : (Int, String -> String) -> List OracleRow
+readRowOf (i, ddl) =
+  let n = i + 1
+  if n == 38 then
+    []
+  else
+    let asked = gradedQuestions n
+    [
+      OracleRow {
+        name = "d\{intToString n}",
+        entry = "sqlite/main.mdk",
+        buildFlags = [],
+        seed =
+          [SeedSql "\{ddl "t"}; INSERT INTO t VALUES (7, 'ada'), (9, 'bob');"],
+        pieces = map (q => PRun [q]) asked,
+        expect = map (q => Rows q) asked,
+      },
+    ]
+
+gradedQuestions : Int -> List String
+gradedQuestions n =
+  map
+    snd
+    (filter
+      (iq => not (elem (fst iq) (ungradedQuestions n)))
+      (zip [1..=3] readQuestions))
+
 -- # Grading
 
 -- Every row run exactly once and shared by every assertion below: `results`
@@ -647,6 +699,21 @@ oracleExpectation : String -> <Exec, FileRead, IO> Expectation
 oracleExpectation name = match resultOf name
   Err e => Fail e "sqlite3's own answer" "the row did not run"
   Ok out => expectEqualLines (join "\n" out.expected) (join "\n" out.actual)
+
+-- The census rows whose answer differs from `sqlite3`'s, each named by its
+-- shape.
+readFailures : Unit -> <Exec, FileRead, IO> List String
+readFailures () = filterMap readFailure readRows
+
+readFailure : OracleRow -> <Exec, FileRead, IO> Option String
+readFailure row = match resultOf row.name
+  Err e => Some "\{row.name}: \{e}"
+  Ok out =>
+    if out.actual == out.expected then
+      None
+    else
+      Some
+        "\{row.name}: sqlite3 printed \{debug out.expected}, the CLI \{debug out.actual}"
 
 -- The golden leg, for the two rows whose scripts diffed BOTH. Read-only: a
 -- missing or unreadable golden fails here, it is never written.
@@ -714,6 +781,9 @@ test "catalog 5: table columns match sqlite3's PRAGMA table_xinfo" =
 
 test "catalog 6: table columns match sqlite3's PRAGMA table_xinfo" =
   oracleExpectation "catalog6"
+
+test "read: every census shape reads as sqlite3 reads it" =
+  expectEqual [] (readFailures ())
 
 -- # The multipage row's premise
 
