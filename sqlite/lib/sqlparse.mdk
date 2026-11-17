@@ -1114,11 +1114,7 @@ renderSqlExpr (EInSubquery x q) =
 renderSqlExpr (ECase whens els) =
   "(CASE \{renderCaseWhensText whens}\{renderCaseElseText els}END)"
 renderSqlExpr (ECoalesce es) = "coalesce(\{join ", " (map renderSqlExpr es)})"
--- `EFn`'s name is stored canonical-uppercase (see `fnFromArgs`); render it
--- lowercase for readability, matching `aggFnSql`'s convention, via the SAME
--- ASCII-only fold `lib.select` uses for `UPPER`/`LOWER` — reused rather than
--- re-implemented (a first draft hand-rolled a second copy here; `medaka
--- lint`'s cross-file `rule-duplicate-body` caught it).
+-- `EFn` stores the name upper-case; render it lower-case, matching `aggFnSql`.
 renderSqlExpr (EFn name args) =
   "\{toLower name}(\{join ", " (map renderSqlExpr args)})"
 
