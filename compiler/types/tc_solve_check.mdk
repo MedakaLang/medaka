@@ -74,7 +74,7 @@ import types.tc_types.{
   dynFor,
   GoalWindow,
   GraphCtx,
-  ImplRow,
+  ImplRow(..),
   ImplUniverse,
   MethodReturnRequest,
   MethodReturnResolution,
@@ -1238,9 +1238,9 @@ ifaceSupersOf (_ :: rest) target = ifaceSupersOf rest target
 
 -- does some impl in the bucket have a RECEIVER (first head type) matching the single
 -- dispatch mono [dm]?  (the call-obligation path carries only the receiver mono.)
-bucketRecvMatch : List (List Ty, List Require) -> Mono -> Bool
+bucketRecvMatch : List ImplRow -> Mono -> Bool
 bucketRecvMatch [] _ = False
-bucketRecvMatch ((tys, _) :: rest) dm = match tys
+bucketRecvMatch ((ImplRow _ _ _ tys _ _ _) :: rest) dm = match tys
   recv :: _ => match matchTyMono recv dm
     Some _ => True
     None => bucketRecvMatch rest dm
@@ -1673,7 +1673,7 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
 -- #1867 + PERF (#1974): the ONE call-obligation verdict, answered from ONE pair of
 -- bucket lookups.  It fuses two questions over THE SAME buckets, the truncation test
 -- and the match test, which asked separately would each re-mint (and re-RENDER, see
--- `insertUnivImplAt`) its registry key:
+-- `ieInsertRowAt`) its registry key:
 --   `None`       — the goal is a TRUNCATION of a k-parameter predicate, k > its own
 --                  arity: some impl of [iface] this goal could reach declares more head
 --                  types than the goal carries.  Scoped to arity 1 because that is the
@@ -1707,9 +1707,8 @@ oblCallVerdict _mctx univ iface [a0] =
       Some (bucketRecvMatch cb a0 || bucketRecvMatch hb a0)
 oblCallVerdict mctx univ iface args = Some (implMatchesU mctx univ iface args)
 
-bucketAnyLonger : List (List Ty, List Require) -> Int -> Bool
-bucketAnyLonger [] _ = False
-bucketAnyLonger ((tys, _) :: rest) n = listLen tys > n || bucketAnyLonger rest n
+bucketAnyLonger : List ImplRow -> Int -> Bool
+bucketAnyLonger rows n = anyList (row => listLen (ieRowTys row) > n) rows
 
 -- The verdict on a call-channel goal still open when the module's obligations are
 -- checked: the same candidates and the same verdict a boundary gives
@@ -2203,12 +2202,9 @@ reqObligationsFor use sx univ iface args =
 -- (`Tag (Wrap Int)` — from a type signature, or from literal defaulting on a nullary
 -- binding) is discharged here instead, by the end-of-body obligation checker
 -- (`checkOneCallObligation` -> `checkNestedReqs` -> this function), which has the SAME
--- split.  `oblCallVerdict` accepts over the graph-global `IE` while
--- `findMatchingImplReqsU`'s evidence legs could not recover the requires.  ARCH
--- The only prefix read left is the HEADLESS fallback `firstReqMatch
--- (univHeadless univ iface)` over `residualUnivRef` — see Door 4's block for the full
--- narrowing.  The split is narrower, not closed — so the impl's
--- `requires` are never recovered, no dict is built, and the emitted call is one
+-- split.  `oblCallVerdict` accepts over the module-scoped `IE` while
+-- `findMatchingImplReqsU`'s evidence legs could not recover the requires, so
+-- no dict is built, and the emitted call is one
 -- argument short of the impl it dispatches to.
 -- MEASURED at `0b953165` on #1564's own four files with `export nest : Int -> String`
 -- added to `nest.mdk` and NOTHING else changed: `check` exit 0 (`main : Unit`),
@@ -3122,27 +3118,21 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
                         args)))
 
 -- ── #1564 / Stage A "Door 4": the un-plumbed case is a LOUD reject ────────────
--- `residualPredsOf`'s `None` arm conflates TWO facts, and since the instance axis went
--- graph-global (issue 1112) they are not the same fact:
+-- `residualPredsOf`'s `None` arm conflates TWO facts, and they are not the same fact:
 --   (a) NO impl of this interface matches these arguments anywhere — the ordinary
 --       "nothing to reduce against" terminal, owned by the call/req checkers (and, for
 --       the partially-ground shape, still under-reported: issue 1578).  Unchanged: [].
 --   (b) an impl DOES match — `implMatchesU` says so over the very same `ImplUniverse`
 --       this arm just consulted — but `findMatchingImplReqsU` could not hand back its
 --       `requires`.
---       The CONCRETE leg (`concreteReqMatchByIface`) reads the graph-global
---       `bodyImplEnvRef`.  The HEADLESS fallback does not: `findMatchingImplReqsU`'s
---       headless leg is `firstReqMatch (univHeadless univ iface)`, read off
---       `residualUnivRef` — the `ImplUniverse` projected at THIS module's ordinal, i.e.
---       a topological prefix.  So candidacy can span the whole module graph while the
---       evidence registry does not, and a goal whose only matching impl is HEADLESS
---       and declared in a module that sorts LATER than the goal's own is admitted with
+--       The CONCRETE leg (`concreteReqMatchByIface`) reads `bodyImplEnvRef`; the
+--       HEADLESS fallback is `firstReqMatch (univHeadless univ iface)`, read off
+--       `residualUnivRef`.  Both are views of the module's scoped `IE`; a goal whose
+--       matching impl's `requires` neither leg recovers is admitted with
 --       no requires, no residual, no `λd̄.` slot and no route dict.
---       This arm must reject: the prefix-read fallbacks are a live residual, and no
---       probe has yet reached them in a way that DIVERGES; that is a negative result,
---       not a clearance.
--- (b) is a MISCOMPILE, not a false reject — MEASURED on
--- `test/must_fail_fixtures/1564-import-order-decides-conditional-impl-candidacy`:
+--       This arm must reject.
+-- (b) is a MISCOMPILE, not a false reject — MEASURED on #1564's program (the D4b and
+-- SA-4b legs of `test/diff_compiler_check_cli_modules.sh` hold its accepted form):
 -- `check` exit 0 (`main : Unit`), `run` exit 1 `E-PANIC: putStrLn: not a String`,
 -- `build` exit 0, and the built binary exit **139**, because `@mdk_impl_Wrap_tagOf` is
 -- emitted arity-2 and called arity-1: the value cell lands in the dict slot and the impl
@@ -3153,10 +3143,8 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
 -- states the principle: only making the cliff LOUD removes the silent wrongness.
 -- What this is not.  It does not route the evidence and it does not make
 -- DICT-SEMANTICS C4/I2 true — C4 is a conjunction ("consult the same instance set AND
--- produce the same evidence"), and only the first conjunct is delivered.  The
--- CONCRETE reader reads `IE`; the headless evidence leg is prefix-read
--- (`TYPECHECK-TARGET-ARCHITECTURE.md`'s deferral row), so this arm converts a segfault
--- into a located reject and nothing more; it drains when THAT leg moves, not before.
+-- produce the same evidence"), and only the first conjunct is delivered.  This arm
+-- converts a segfault into a located reject and nothing more.
 -- Why the test is over the same `univ`, and not a broader one: it is the EXISTENCE
 -- twin of the matcher that just failed (same buckets, same
 -- `implHeadMatchesArgs`/`implHeadSubst` success condition, same headless fallback), so
@@ -3254,17 +3242,13 @@ unroutedResidual sx iface args
 -- it is a concrete tycon.
 -- `goalHeadCon`'s `None` — a bare-tyvar receiver — is NOT refutable and must answer
 -- False: that is #1905's own goal, and rejecting it is the false reject above.
--- READ OVER `bodyImplEnvRef`, THE GRAPH-global registry, not `residualUnivRef`.
+-- READ OVER `bodyImplEnvRef`, the registry, not `residualUnivRef`.
 -- Deliberate, and NOT a second selector: this is an existence read, the only decision it
 -- makes is reject-vs-defer, and it is the twin of `ieCandidatesForIface` — same two
 -- bucket reads (the goal head's own bucket plus the headless one), same
 -- `ieRowIfaceMatches` comparator, minus the head-vector match candidacy must not apply.
--- `residualUnivRef` is the universe projected at THIS module's ordinal, i.e. a
--- topological PREFIX (Door 4's block above derives this at length); keying a REJECT on a
--- prefix would reject a program whose only matching impl is declared in a
--- later-sorting module — a false reject decided by module order, which is the exact
--- failure shape #1564 is.  Reading the graph-global registry fails toward DEFERRAL,
--- and a deferred goal still gets its verdict at the use site.
+-- Reading the registry fails toward DEFERRAL, and a deferred goal still gets its
+-- verdict at the use site.
 --
 -- #1939 / #1938 (OPEN WORLD): THE HEAD-candidacy test is necessary but not
 -- Sufficient, and on its own it refutes by what the compilation unit happens to have

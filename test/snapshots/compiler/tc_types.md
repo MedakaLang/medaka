@@ -1,5 +1,5 @@
 # META
-source_lines=3772
+source_lines=3751
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -319,17 +319,11 @@ public export data Obligation = Obligation {
 -- orphan-instance-style acceptance widening, which §5 R2 owns).  The #1112
 -- decomposition (2026-08-08) therefore stages that: every entry carries the
 -- ordinal of the module that declared it, and every read filters
--- `entryOrd <= currentOrd`, which reproduces today's prior-modules-plus-me
--- universe.  This paragraph then predicted the semantics change would be "THE
--- deletion of one filter — `declEnvVisibleAt`, and nothing else", AND THAT
--- prediction was wrong.  A-3.6 (#1558) found the one predicate had grown readers on
--- structurally different subjects — instance candidacy, but also the alias table,
--- the ctor overlay pool, the field-owner multimap, the data param-kind table and
--- `CE` — so one deletion would have widened five things where the spec licenses
--- one.  By owner ruling the predicate SPLIT: `ieCandidacyVisibleAt` carries the
--- instance axis (graph-global, C4/I2), this one keeps the ordinal body for the name
--- axis.  What survives of the design is the ROUTING rule, which is what made the
--- split cheap: route every ordinal test through the predicate matching its SUBJECT,
+-- `entryOrd <= currentOrd`: the prior-modules-plus-me universe.  The one predicate
+-- has readers on structurally different subjects — the alias table, the ctor overlay
+-- pool, the field-owner multimap, the data param-kind table and `CE` — and instance
+-- candidacy is not among them: it is the env's scope (`ieScope`, the import
+-- closure).  Route every ordinal test through the predicate matching its SUBJECT,
 -- and never open-code `<=` at a read site.
 --
 -- what is live today, and what is not — this unit's bar is BYTE-IDENTICAL, so
@@ -339,7 +333,7 @@ public export data Obligation = Obligation {
 -- that entry previously concatenated inline, so a mis-built envelope is LOUD
 -- (effect-domain population would miss a module's `effect` decls) rather than
 -- silent.  The filter is live through the read-side readers (`declEnvRowVisible`,
--- `ieSnapAt`, `ceLookupAt`), never through a pre-filtered row list, so no whole-row
+-- `ceLookupAt`), never through a pre-filtered row list, so no whole-row
 -- accessor exists.
 --
 -- ORDINALS.  The prelude is 0; then each module of the loader's dependency-first
@@ -657,46 +651,33 @@ public export data ImplRow =
 -- sentence said "the three buckets" while there were four, which is how
 -- a "five stampers" comment elsewhere came to be wrong about seven.
 public export data ImplEnv = ImplEnv {
-  ieRows : List ImplRow,  -- whole-graph, build order; the snapshot fold reads this
+  ieRows : List ImplRow,  -- whole-graph, build order
   ieConcrete : MultiRegistry ImplRow,
   ieHeadless : MultiRegistry ImplRow,
   ieByHead : MultiRegistry ImplRow,
-  -- A-3.4 PR2, and it is a performance invariant, not a cache.  One entry per
-  -- distinct module ordinal, in ordinal order: `(o, universe of every row with
-  -- ordinal <= o)`.  `ieUniverseAt` SELECTS from this; it does not rebuild.
-  --
-  -- why it exists — MEASURED, and it is the tree's signature mistake caught in its
-  -- own gate.  Folding the whole visible prefix on EVERY read, i.e. once per module, is
-  -- O(modules x impls) where the accumulator it replaces was O(impls) TOTAL.  That is the
-  -- "rescan the accumulated universe once per module" quadratic (#154), which
-  -- `diff_compiler_perf_scaling.sh`'s modules shape catches: net alloc 730 MB -> 2191 MB -> 7345 MB,
-  -- r1=3.00 r2=3.35, ** SUPERLINEAR (ALLOC) ** against a 3.0 ceiling and a
-  -- documented FLAT ~2.0 expectation.
-  --
-  -- The fix costs nothing because the registries are PERSISTENT: a snapshot retains
-  -- structure that is already shared, so this is M pointers, not M copies.  Built by
-  -- ONE left fold over `ieRows` (already in ordinal order), so the whole table is
-  -- O(impls) to construct and a read is a walk of visible ordinals with no
-  -- allocation at all.
-  --
-  -- The values are IDENTICAL to the per-read rebuild, by construction rather than
-  -- by assertion: `ieRows` is in ordinal order, so "every row with ordinal <= cur" is
-  -- a PREFIX of `ieRows`, and inserting a prefix in order through the same
-  -- `growImplUniverse` writer is the same value the filtered rebuild produced.
-  ieUnivSnaps : List (Int, ImplUniverse),
+  -- Whose reads these are.  The rows and indexes above are built once for the whole
+  -- graph and shared; a module's env differs from it in this field alone, so
+  -- seating a module costs one record copy and no index is rebuilt per module
+  -- (a per-module rebuild is O(modules x impls), which
+  -- `diff_compiler_perf_scaling.sh`'s modules shape grades).
+  ieScope : ImplScope,
 }
+
+-- The impls a reader may see (DICT-SEMANTICS §8 I5).  `ScopeAll` is the whole
+-- graph: the envelope's own env and the flat probes.  `ScopeReach s` admits a row
+-- iff its module ordinal is in `s`, the ordinals of the reading module, the prelude
+-- and the reader's transitive imports.
+-- Not an `Option`: `ScopeAll` admits every row, where an absent set would admit none.
+-- lint-disable-next-line rule-clone-type
+public export data ImplScope = ScopeAll | ScopeReach (Map Int Unit)
 
 -- Fold the envelope's modules, in ordinal order, into one whole-graph registry.
 -- The sequence number runs across the WHOLE build (not per module), which is what
 -- makes `InstRef` unique without relying on `(mid, ord)` being injective.
--- The impl fold's whole state: the registry, the build-wide sequence number, and
--- the `ieUnivSnaps` accumulator.  One record so the fold can be RESUMED from a
--- prefix rather than restarted -- see `DeclEnvAcc`.
-public export data ImplAcc = ImplAcc {
-  iaEnv : ImplEnv,
-  iaSeq : Int,
-  iaSnaps : (List (Int, ImplUniverse), ImplUniverse),
-}
+-- The impl fold's whole state: the registry and the build-wide sequence number.
+-- One record so the fold can be RESUMED from a prefix rather than restarted -- see
+-- `DeclEnvAcc`.
+public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 
 -- ═══ THE `CE` REGISTRY ═══════════════════════════
 -- §2 K: *"CE (class environment): interfaces with declared parameter kinds …,
@@ -927,6 +908,9 @@ public export data TcConfig = TcConfig {
   tcIoJoinProfile : String,
   tcStdlibOwned : OrdMap Unit,
   tcFlatEntryIsStdlib : Bool,
+  -- Whether the driver supplied the two ownership facts above.  A driver that did
+  -- not leaves them empty, which is not the same as "no module is the stdlib's".
+  tcOwnershipKnown : Bool,
   tcKey : String,
   tcSibling : List SiblingPair,
 }
@@ -959,6 +943,7 @@ public export data DriveInputs = DriveInputs {
   diManifestRequests : List ManifestSelector,
   diStdlibOwned : OrdMap Unit,
   diFlatEntryIsStdlib : Bool,
+  diOwnershipKnown : Bool,
   diTrace : Option TraceSink,
   diIoJoinGrants : List (String, EffParamTy),
   diProfileName : String,
@@ -1651,7 +1636,7 @@ public export data PendingMethodDict = PendingMethodDict {
 -- == "what a per-run reset clears" — enforced by the constructor: a new accumulator cannot
 -- be added to the survive-set without appearing in freshCrossRun (and thus the reset).
 -- This is a record OF Refs (fields stay `Ref …`), NOT a record of values: the grow helpers
--- (appendUniverseAccums / appendDataUniverse / growImplUniverse) and the Module-arm copies
+-- (appendUniverseAccums / appendDataUniverse) and the Module-arm copies
 -- mutate the field-Refs in place, so no whole-record copy is allocated per grow/push.
 public export data CrossRun = CrossRun {
   universeMethodDispatchIdxByIdRef : Ref (List ((IfaceRef, String), Int)),  -- #1351: the interface dispatch-index universe, keyed ((IfaceRef, method name), Int).  Its bare-name-keyed predecessor `universeMethodDispatchIdxRef` was RETIRED by L5 (CONTRACT) once `dispatchIdxScoped` stopped falling back to it — read via `methodDispatchIdxByIdRef`.
@@ -1676,7 +1661,7 @@ public export data CrossRun = CrossRun {
   -- `implCompletenessMsgsOfMap` calls, and parameter kinds through `ceSlotKindsAt`),
   -- `deData.deAliases` (`aliasUniverseAt`; a copy would silently carry
   -- `rejectCyclicAliases`' per-module deletions), `deModules` and `deImpls`
-  -- (`ieUniverseAt`, the single answer to "what impls exist" on the Module path).
+  -- (`ieUniverse`, the single answer to "what impls exist" on the Module path).
   -- Do not add a cross-run copy beside stage K (design law L1): that is two answers
   -- to one question, and the copy is the one whose population depends on
   -- marshalling order.
@@ -1700,21 +1685,7 @@ public export data CrossRun = CrossRun {
   -- prelude's under `core`, from the core pass or the prelude interface, then each
   -- module's as its check ends or as a tree record replays it.
   initOrdersRef : Ref (List (String, List String)),
-  -- Each module's top-level bindings, impls and interface default bodies that may run an
-  -- impl declared outside that module's import closure, with those impls
-  -- (`tc_init.initReachSummary`, which says how each is keyed), newest row first,
-  -- written as the module's check ends or as a record replays it.  A module whose
-  -- check reached no such impl has a row with no bindings; a module with no row was not
-  -- recorded, which is not the same.
-  initReachRef : Ref (List (String, List (String, List ForeignImpl))),
 }
-
--- An impl declared outside some module's import closure, as a diagnostic names it: its
--- `impl I T` spelling and the module that declares it.
-public export data ForeignImpl = ForeignImpl {
-  fiLabel : String,
-  fiModule : String,
-} deriving (Eq)
 
 -- self/mutually-recursive constrained-fn call sites.  At such a site the callee's
 -- own constraints are not yet registered (its letrec group is still inferring),
@@ -2945,6 +2916,10 @@ public export data MStep k g s = MVar k | MKids (List (g, s)) | MOk | MFail
 --     program: the §6.1 separating case adds a third impl that is ⊑ both, and at the
 --     goal that third impl is the unique minimum.  Acceptance now belongs to the
 --     goal-site `min⊑` reject (F-3c / #1155), which is a HARD error at a closed goal.
+--     That reject sees a pair only in a module whose scope holds both impls.  A pair
+--     whose two modules do not import each other is in no such module's scope unless
+--     a third imports both, and each of the two commits its own open goals to its own
+--     impl; that pair is HARD (DICT-SEMANTICS §8 I5.4, `cohUnrelated`).
 --
 -- the scan now collects one of each class, not "the first conflict".  Returning a
 -- single classified verdict would have made a soft pair found first HIDE a hard pair
@@ -2970,7 +2945,14 @@ public export data CohScan =
 -- module id to stamp.  The proxy is correct exactly while that holds and silently
 -- wrong the moment the per-module sweep is fed rows that carry a real id — which is
 -- what pointing it at `IE` does.  See `cohSoftInScope` for the failure it prevents.
-public export data CohSweep = CohSweepOwn | CohSweepGlobal
+-- The whole-graph sweep carries `deReach` (module id to its transitive imports):
+-- an incomparable pair is an error there when neither module reaches the other
+-- (DICT-SEMANTICS §8 I5.4).
+-- Not an `Option`: the per-module sweep is a different sweep, not a missing table.
+-- lint-disable-next-line rule-clone-type
+public export data CohSweep =
+  | CohSweepOwn
+  | CohSweepGlobal (OrdMap (OrdMap Unit))
 
 -- ── TYPECHECK-AUDIT C7: canonical-impl-key registry ────────────────────────
 -- One entry per USER impl (regardless of `requires`): the methods it defines (to
@@ -3093,20 +3075,17 @@ public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 -- method to its interface default body) creates a head entry, so a default-method
 -- call on a type WITH an impl is satisfied; a default-method call on a type with
 -- NO impl is rejected — both matching the oracle.
--- The KEYED impl universe consumed by the obligation checkers below.  Bundles
--- the two buckets `insertUnivImplAt` writes: concrete-head impls keyed "iface|tag" and
--- HEADLESS-receiver impls keyed by iface (matched against ANY receiver).  Standalone
--- builds one from its whole prog via `buildImplUniverse` (O(N) once); the Module path
--- PROJECTS this value out of stage K's `IE` at the reading module's ordinal
--- (`ieUniverseAt`, selecting from the per-ordinal `ieUnivSnaps` built once by
--- `ieBuildSnapsGo`) and keeps no persistent accumulator.  The same `insertUnivImplAt`
--- writer mints the keys on both paths, so they agree.
+-- The KEYED impl universe consumed by the obligation checkers below: the impl
+-- env's two interface-keyed buckets, concrete-head impls keyed "iface|tag" and
+-- HEADLESS-receiver impls keyed by iface (matched against ANY receiver), under the
+-- env's scope.  It is a view of the env (`ieUniverse`), not a second table, so the
+-- obligation check and the selector read the same rows.
 -- Both buckets are IDENTITY-KEYED registries.  What each
 -- key carries, and what it deliberately does NOT:
 --   * the INTERFACE half is an IDENTITY key on both the writer and every reader
 --     `tabKeyOf NsIface` over the occurrence's `TyConOrigin`, see
 --     `oblIfaceKey`.  An impl that HAS an identity is additionally indexed under its
---     bare spelling, for goals that cannot supply one: see `insertUnivImplKeys`.
+--     bare spelling, for goals that cannot supply one: see `oblIfaceKeys`.
 --   * the RECEIVER-HEAD half is the `TabKey` inside the `HeadKey` that
 --     `headTyconTy` projected, so it carries the head's declaring module
 --     wherever the pipeline has one (module path) and lands in `TkBare`
@@ -3117,7 +3096,7 @@ public export data MethodGrantUse = MethodGrants Int (List Expr) | NoGrants
 -- declare.  They use `mregAppendK`, not `mregAddK`, because within one bucket
 -- the FORWARD declaration order is semantic (`findMatchingImplReqsU`).
 public export data ImplUniverse =
-  ImplUniverse (MultiRegistry (List Ty, List Require)) (MultiRegistry (List Ty, List Require))
+  ImplUniverse ImplScope (MultiRegistry ImplRow) (MultiRegistry ImplRow)
 
 -- What an undetermined goal's counted candidates decide (DICT-SEMANTICS §3, §4.2
 -- OD3).  None leaves the goal no instance.  One is the instance.  So is one that
@@ -3819,8 +3798,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "DataEnv" () ((variant "DataEnv" (ConNamed (field "deTypes" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "DataTypeDecl")))) (field "deCtorIdents" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Variant"))))) (field "deRecordIdents" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyApp (TyCon "List") (TyCon "Field")))))) (field "deFieldOwnerIdents" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String"))))) (field "deAliases" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl")))) (field "deCtorExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Ident")))))))) ())
 (DData Public "InstRef" () ((variant "InstRef" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int")))) ())
 (DData Public "ImplRow" () ((variant "ImplRow" (ConPos (TyCon "Int") (TyCon "InstRef") (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
-(DData Public "ImplEnv" () ((variant "ImplEnv" (ConNamed (field "ieRows" (TyApp (TyCon "List") (TyCon "ImplRow"))) (field "ieConcrete" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieHeadless" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieByHead" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieUnivSnaps" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))))))) ())
-(DData Public "ImplAcc" () ((variant "ImplAcc" (ConNamed (field "iaEnv" (TyCon "ImplEnv")) (field "iaSeq" (TyCon "Int")) (field "iaSnaps" (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))))) ())
+(DData Public "ImplEnv" () ((variant "ImplEnv" (ConNamed (field "ieRows" (TyApp (TyCon "List") (TyCon "ImplRow"))) (field "ieConcrete" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieHeadless" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieByHead" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieScope" (TyCon "ImplScope"))))) ())
+(DData Public "ImplScope" () ((variant "ScopeAll" (ConPos)) (variant "ScopeReach" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))) ())
+(DData Public "ImplAcc" () ((variant "ImplAcc" (ConNamed (field "iaEnv" (TyCon "ImplEnv")) (field "iaSeq" (TyCon "Int"))))) ())
 (DData Public "CeRow" () ((variant "CeRow" (ConPos (TyCon "RegKey") (TyCon "Int") (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "List") (TyCon "Super")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Kind"))) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "ClassEnv" () ((variant "ClassEnv" (ConNamed (field "ceRows" (TyApp (TyCon "List") (TyCon "CeRow"))) (field "ceByKey" (TyApp (TyCon "Registry") (TyCon "CeRow")))))) ())
 (DTypeAlias true "MethodEntry" () (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))
@@ -3828,9 +3808,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodEnv" () ((variant "MethodEnv" (ConNamed (field "meByName" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodRow")))) (field "meExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "meCoreIfaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "MethodScope" () ((variant "MsAbsent" (ConPos)) (variant "MsOne" (ConPos (TyCon "MethodRow"))) (variant "MsMany" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
 (DData Public "GraphCtx" () ((variant "GraphCtx" (ConNamed (field "crossRun" (TyCon "CrossRun")) (field "graphRun" (TyCon "GraphRun")) (field "effectDomains" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))))) (field "config" (TyApp (TyCon "Ref") (TyCon "TcConfig"))) (field "trace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "graphAdmittedMethodsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))) (field "declEnvsRef" (TyApp (TyCon "Ref") (TyCon "DeclEnvs"))) (field "abstractRecordTypesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "argDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "dictEligibleRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "dictEligibleSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "builtinExternNamesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))) (field "promotionHarvestRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "mainSchemeRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Scheme")))) (field "markSetsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MarkSets")))) (field "typeErrorsSticky" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "typeErrorsStickyDiags" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))) ())
-(DData Public "TcConfig" () ((variant "TcConfig" (ConNamed (field "tcIoJoin" (TyApp (TyCon "List") (TyCon "Atom"))) (field "tcIoJoinProfile" (TyCon "String")) (field "tcStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "tcFlatEntryIsStdlib" (TyCon "Bool")) (field "tcKey" (TyCon "String")) (field "tcSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
+(DData Public "TcConfig" () ((variant "TcConfig" (ConNamed (field "tcIoJoin" (TyApp (TyCon "List") (TyCon "Atom"))) (field "tcIoJoinProfile" (TyCon "String")) (field "tcStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "tcFlatEntryIsStdlib" (TyCon "Bool")) (field "tcOwnershipKnown" (TyCon "Bool")) (field "tcKey" (TyCon "String")) (field "tcSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DData Public "TraceSink" () ((variant "TraceSink" (ConNamed (field "tsAssumptionEnabled" (TyCon "Bool")) (field "tsAssumptionEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AssumptionTraceEntry")))) (field "tsNumericPredicateEnabled" (TyCon "Bool")) (field "tsNumericPredicateEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "NumericPredicateTraceEntry")))) (field "tsMethodReturnEnabled" (TyCon "Bool")) (field "tsMethodReturnEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "MethodReturnTraceEntry")))) (field "tsEvidenceObservationEnabled" (TyCon "Bool")) (field "tsEvidenceObservationEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry"))))))) ())
-(DData Public "DriveInputs" () ((variant "DriveInputs" (ConNamed (field "diExecutedMainDriver" (TyApp (TyCon "Option") (TyCon "EntryKey"))) (field "diManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestSelector"))) (field "diStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "diFlatEntryIsStdlib" (TyCon "Bool")) (field "diTrace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "diIoJoinGrants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))) (field "diProfileName" (TyCon "String")) (field "diPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "diSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
+(DData Public "DriveInputs" () ((variant "DriveInputs" (ConNamed (field "diExecutedMainDriver" (TyApp (TyCon "Option") (TyCon "EntryKey"))) (field "diManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestSelector"))) (field "diStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "diFlatEntryIsStdlib" (TyCon "Bool")) (field "diOwnershipKnown" (TyCon "Bool")) (field "diTrace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "diIoJoinGrants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))) (field "diProfileName" (TyCon "String")) (field "diPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "diSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DData Public "DriveArgs" () ((variant "DriveArgs" (ConNamed (field "daInputs" (TyCon "DriveInputs")) (field "daValueMain" (TyCon "Bool")) (field "daExecutes" (TyApp (TyCon "Option") (TyCon "String"))) (field "daPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "daKeyed" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))) (field "daRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
 (DData Public "DriveOutputs" () ((variant "DriveOutputs" (ConNamed (field "doManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestRequest"))) (field "doManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "doEntryOutcome" (TyCon "EntryOutcome")) (field "doHadTypeErrors" (TyCon "Bool")) (field "doHadMatchWarnings" (TyCon "Bool")) (field "doInvocationView" (TyCon "InvocationView")) (field "doGrantsEnabled" (TyCon "Bool")) (field "doEffectDomains" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (field "doStickyDiags" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (field "doIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "doFfiAliases" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl")))) (field "doOrdIndex" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "doEffvarNext" (TyCon "Int")) (field "doServedModules" (TyCon "Int")) (field "doInitOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig true "emptyDriveOutputs" (TyFun (TyCon "Unit") (TyCon "DriveOutputs")))
@@ -3912,9 +3892,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "AbsorptionEvent" () ((variant "AbsorptionEvent" (ConNamed (field "atom" (TyCon "Atom")) (field "cell" (TyApp (TyCon "Ref") (TyCon "Effvar"))) (field "loc" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "PendingDictApp" () ((variant "PendingDictApp" (ConNamed (field "pdaRoutesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route")))) (field "pdaEv" (TyCon "EvId")) (field "pdaMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "pdaIfaces" (TyApp (TyCon "List") (TyCon "IfaceRef"))) (field "pdaArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))) (field "pdaEncl" (TyCon "String")) (field "pdaLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "pdaScope" (TyCon "ScopeId")) (field "pdaCallee" (TyCon "String"))))) ())
 (DData Public "PendingMethodDict" () ((variant "PendingMethodDict" (ConNamed (field "pmdRoutesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route")))) (field "pmdEv" (TyCon "EvId")) (field "pmdSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "pmdEncl" (TyCon "String")) (field "pmdScope" (TyCon "ScopeId")) (field "pmdInner" (TyApp (TyCon "Ref") (TyCon "Inner")))))) ())
-(DData Public "CrossRun" () ((variant "CrossRun" (ConNamed (field "universeMethodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "universeDataCtors" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant"))))))) (field "universeCtorPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "universeRecordPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "builtinClassesRef" (TyApp (TyCon "Ref") (TyCon "BuiltinClasses"))) (field "crossModuleFunPredicateSlotsRef" (TyApp (TyCon "Ref") (TyCon "FunSlotTable"))) (field "crossModuleFunPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "crossModuleFunConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "crossModuleFunConstraintDeclaredQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix"))))) (field "crossModuleMethodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "crossModuleMethodPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "coreSchemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "crossModuleSchemeOblsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "initOrdersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "initReachRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ForeignImpl"))))))))))) ())
-(DData Public "ForeignImpl" () ((variant "ForeignImpl" (ConNamed (field "fiLabel" (TyCon "String")) (field "fiModule" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "ForeignImpl")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "ForeignImpl" ((rf "fiLabel" (PVar "__a0")) (rf "fiModule" (PVar "__a1"))) false) (PRec "ForeignImpl" ((rf "fiLabel" (PVar "__b0")) (rf "fiModule" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
+(DData Public "CrossRun" () ((variant "CrossRun" (ConNamed (field "universeMethodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "universeDataCtors" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant"))))))) (field "universeCtorPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "universeRecordPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "builtinClassesRef" (TyApp (TyCon "Ref") (TyCon "BuiltinClasses"))) (field "crossModuleFunPredicateSlotsRef" (TyApp (TyCon "Ref") (TyCon "FunSlotTable"))) (field "crossModuleFunPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "crossModuleFunConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "crossModuleFunConstraintDeclaredQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix"))))) (field "crossModuleMethodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "crossModuleMethodPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "coreSchemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "crossModuleSchemeOblsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "initOrdersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DData Public "RecDictApp" () ((variant "RecDictApp" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "String") (TyCon "String") (TyCon "Mono") (TyCon "ScopeId") (TyCon "EvId")))) ())
 (DData Public "JoinContext" () ((variant "JoinIf" (ConPos)) (variant "JoinElselessIf" (ConPos)) (variant "JoinList" (ConPos)) (variant "JoinCons" (ConPos)) (variant "JoinArray" (ConPos)) (variant "JoinMatch" (ConPos)) (variant "JoinArgument" (ConPos)) (variant "JoinClause" (ConPos))) ())
 (DData Public "GraphMarks" () ((variant "GraphMarks" (ConNamed (field "mGoals" (TyCon "Int")) (field "mNumlit" (TyCon "Int"))))) ())
@@ -4002,12 +3980,12 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "CohImpl" () ((variant "CohImpl" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
 (DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))) ())
-(DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos))) ())
+(DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "KeyEntry" () ((variant "KeyEntry" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "Ty") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyCon "Int")))) ())
 (DData Public "Undetermined" () ((variant "KeepNone" (ConPos)) (variant "CountImpls" (ConPos (TyCon "IfaceRef"))) (variant "CommitSuper" (ConPos))) ())
 (DData Public "EntailKind" () ((variant "EKReturn" (ConPos (TyCon "Mono") (TyCon "Bool"))) (variant "EKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "EKNestedTop" (ConPos (TyCon "IfaceRef") (TyCon "Undetermined") (TyCon "ReqWalk") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "EKArg" (ConPos (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "EKOp" (ConPos (TyCon "Bool") (TyCon "Bool"))) (variant "EKPredicateOp" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "ClassPredicate")))) ())
 (DData Public "MethodGrantUse" () ((variant "MethodGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "NoGrants" (ConPos))) ())
-(DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))) ())
+(DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyCon "ImplScope") (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow")) (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))))) ())
 (DData Public "GoalReach" () ((variant "ReachNone" (ConPos)) (variant "ReachOne" (ConPos (TyCon "ImplRow"))) (variant "ReachMany" (ConPos))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))) ())
@@ -4102,8 +4080,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "DataEnv" () ((variant "DataEnv" (ConNamed (field "deTypes" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "DataTypeDecl")))) (field "deCtorIdents" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyCon "Variant"))))) (field "deRecordIdents" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String") (TyApp (TyCon "List") (TyCon "Field")))))) (field "deFieldOwnerIdents" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "Ident") (TyCon "String"))))) (field "deAliases" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl")))) (field "deCtorExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Ident")))))))) ())
 (DData Public "InstRef" () ((variant "InstRef" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int")))) ())
 (DData Public "ImplRow" () ((variant "ImplRow" (ConPos (TyCon "Int") (TyCon "InstRef") (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
-(DData Public "ImplEnv" () ((variant "ImplEnv" (ConNamed (field "ieRows" (TyApp (TyCon "List") (TyCon "ImplRow"))) (field "ieConcrete" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieHeadless" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieByHead" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieUnivSnaps" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))))))) ())
-(DData Public "ImplAcc" () ((variant "ImplAcc" (ConNamed (field "iaEnv" (TyCon "ImplEnv")) (field "iaSeq" (TyCon "Int")) (field "iaSnaps" (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))))) ())
+(DData Public "ImplEnv" () ((variant "ImplEnv" (ConNamed (field "ieRows" (TyApp (TyCon "List") (TyCon "ImplRow"))) (field "ieConcrete" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieHeadless" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieByHead" (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))) (field "ieScope" (TyCon "ImplScope"))))) ())
+(DData Public "ImplScope" () ((variant "ScopeAll" (ConPos)) (variant "ScopeReach" (ConPos (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "Unit"))))) ())
+(DData Public "ImplAcc" () ((variant "ImplAcc" (ConNamed (field "iaEnv" (TyCon "ImplEnv")) (field "iaSeq" (TyCon "Int"))))) ())
 (DData Public "CeRow" () ((variant "CeRow" (ConPos (TyCon "RegKey") (TyCon "Int") (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))) (TyApp (TyCon "List") (TyCon "Super")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Kind"))) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "ClassEnv" () ((variant "ClassEnv" (ConNamed (field "ceRows" (TyApp (TyCon "List") (TyCon "CeRow"))) (field "ceByKey" (TyApp (TyCon "Registry") (TyCon "CeRow")))))) ())
 (DTypeAlias true "MethodEntry" () (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind"))))))
@@ -4111,9 +4090,9 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "MethodEnv" () ((variant "MethodEnv" (ConNamed (field "meByName" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "MethodRow")))) (field "meExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ident"))))) (field "meIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "meCoreIfaceSet" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "MethodScope" () ((variant "MsAbsent" (ConPos)) (variant "MsOne" (ConPos (TyCon "MethodRow"))) (variant "MsMany" (ConPos (TyApp (TyCon "List") (TyCon "IfaceRef"))))) ())
 (DData Public "GraphCtx" () ((variant "GraphCtx" (ConNamed (field "crossRun" (TyCon "CrossRun")) (field "graphRun" (TyCon "GraphRun")) (field "effectDomains" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))))) (field "config" (TyApp (TyCon "Ref") (TyCon "TcConfig"))) (field "trace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "graphAdmittedMethodsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))) (field "declEnvsRef" (TyApp (TyCon "Ref") (TyCon "DeclEnvs"))) (field "abstractRecordTypesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "argDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "dictEligibleRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "dictEligibleSetRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "builtinExternNamesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))))))) (field "promotionHarvestRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String")))) (field "mainSchemeRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Scheme")))) (field "markSetsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "MarkSets")))) (field "typeErrorsSticky" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "typeErrorsStickyDiags" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))))))) ())
-(DData Public "TcConfig" () ((variant "TcConfig" (ConNamed (field "tcIoJoin" (TyApp (TyCon "List") (TyCon "Atom"))) (field "tcIoJoinProfile" (TyCon "String")) (field "tcStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "tcFlatEntryIsStdlib" (TyCon "Bool")) (field "tcKey" (TyCon "String")) (field "tcSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
+(DData Public "TcConfig" () ((variant "TcConfig" (ConNamed (field "tcIoJoin" (TyApp (TyCon "List") (TyCon "Atom"))) (field "tcIoJoinProfile" (TyCon "String")) (field "tcStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "tcFlatEntryIsStdlib" (TyCon "Bool")) (field "tcOwnershipKnown" (TyCon "Bool")) (field "tcKey" (TyCon "String")) (field "tcSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DData Public "TraceSink" () ((variant "TraceSink" (ConNamed (field "tsAssumptionEnabled" (TyCon "Bool")) (field "tsAssumptionEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "AssumptionTraceEntry")))) (field "tsNumericPredicateEnabled" (TyCon "Bool")) (field "tsNumericPredicateEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "NumericPredicateTraceEntry")))) (field "tsMethodReturnEnabled" (TyCon "Bool")) (field "tsMethodReturnEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "MethodReturnTraceEntry")))) (field "tsEvidenceObservationEnabled" (TyCon "Bool")) (field "tsEvidenceObservationEntries" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "EvidenceObservationEntry"))))))) ())
-(DData Public "DriveInputs" () ((variant "DriveInputs" (ConNamed (field "diExecutedMainDriver" (TyApp (TyCon "Option") (TyCon "EntryKey"))) (field "diManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestSelector"))) (field "diStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "diFlatEntryIsStdlib" (TyCon "Bool")) (field "diTrace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "diIoJoinGrants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))) (field "diProfileName" (TyCon "String")) (field "diPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "diSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
+(DData Public "DriveInputs" () ((variant "DriveInputs" (ConNamed (field "diExecutedMainDriver" (TyApp (TyCon "Option") (TyCon "EntryKey"))) (field "diManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestSelector"))) (field "diStdlibOwned" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "diFlatEntryIsStdlib" (TyCon "Bool")) (field "diOwnershipKnown" (TyCon "Bool")) (field "diTrace" (TyApp (TyCon "Option") (TyCon "TraceSink"))) (field "diIoJoinGrants" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy")))) (field "diProfileName" (TyCon "String")) (field "diPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "diSibling" (TyApp (TyCon "List") (TyCon "SiblingPair")))))) ())
 (DData Public "DriveArgs" () ((variant "DriveArgs" (ConNamed (field "daInputs" (TyCon "DriveInputs")) (field "daValueMain" (TyCon "Bool")) (field "daExecutes" (TyApp (TyCon "Option") (TyCon "String"))) (field "daPreludeKey" (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Int")))) (field "daKeyed" (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "String")))))) (field "daRuntime" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daCore" (TyApp (TyCon "List") (TyCon "Decl"))) (field "daModules" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))) ())
 (DData Public "DriveOutputs" () ((variant "DriveOutputs" (ConNamed (field "doManifestRequests" (TyApp (TyCon "List") (TyCon "ManifestRequest"))) (field "doManifests" (TyApp (TyCon "List") (TyCon "CapabilityManifest"))) (field "doEntryOutcome" (TyCon "EntryOutcome")) (field "doHadTypeErrors" (TyCon "Bool")) (field "doHadMatchWarnings" (TyCon "Bool")) (field "doInvocationView" (TyCon "InvocationView")) (field "doGrantsEnabled" (TyCon "Bool")) (field "doEffectDomains" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))) (field "doStickyDiags" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag")))) (field "doIfaceExports" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "doFfiAliases" (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl")))) (field "doOrdIndex" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "doEffvarNext" (TyCon "Int")) (field "doServedModules" (TyCon "Int")) (field "doInitOrders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))) ())
 (DTypeSig true "emptyDriveOutputs" (TyFun (TyCon "Unit") (TyCon "DriveOutputs")))
@@ -4195,9 +4174,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "AbsorptionEvent" () ((variant "AbsorptionEvent" (ConNamed (field "atom" (TyCon "Atom")) (field "cell" (TyApp (TyCon "Ref") (TyCon "Effvar"))) (field "loc" (TyApp (TyCon "Option") (TyCon "Loc")))))) ())
 (DData Public "PendingDictApp" () ((variant "PendingDictApp" (ConNamed (field "pdaRoutesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route")))) (field "pdaEv" (TyCon "EvId")) (field "pdaMonos" (TyApp (TyCon "List") (TyCon "Mono"))) (field "pdaIfaces" (TyApp (TyCon "List") (TyCon "IfaceRef"))) (field "pdaArgVecs" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono")))) (field "pdaEncl" (TyCon "String")) (field "pdaLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "pdaScope" (TyCon "ScopeId")) (field "pdaCallee" (TyCon "String"))))) ())
 (DData Public "PendingMethodDict" () ((variant "PendingMethodDict" (ConNamed (field "pmdRoutesRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route")))) (field "pmdEv" (TyCon "EvId")) (field "pmdSlots" (TyApp (TyCon "List") (TyCon "PredicateSlot"))) (field "pmdEncl" (TyCon "String")) (field "pmdScope" (TyCon "ScopeId")) (field "pmdInner" (TyApp (TyCon "Ref") (TyCon "Inner")))))) ())
-(DData Public "CrossRun" () ((variant "CrossRun" (ConNamed (field "universeMethodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "universeDataCtors" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant"))))))) (field "universeCtorPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "universeRecordPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "builtinClassesRef" (TyApp (TyCon "Ref") (TyCon "BuiltinClasses"))) (field "crossModuleFunPredicateSlotsRef" (TyApp (TyCon "Ref") (TyCon "FunSlotTable"))) (field "crossModuleFunPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "crossModuleFunConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "crossModuleFunConstraintDeclaredQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix"))))) (field "crossModuleMethodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "crossModuleMethodPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "coreSchemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "crossModuleSchemeOblsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "initOrdersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "initReachRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "ForeignImpl"))))))))))) ())
-(DData Public "ForeignImpl" () ((variant "ForeignImpl" (ConNamed (field "fiLabel" (TyCon "String")) (field "fiModule" (TyCon "String"))))) ())
-(DImpl true "Eq" ((TyCon "ForeignImpl")) () ((im "eq" ((PVar "__x") (PVar "__y")) (EMatch (ETuple (EVar "__x") (EVar "__y")) (arm (PTuple (PRec "ForeignImpl" ((rf "fiLabel" (PVar "__a0")) (rf "fiModule" (PVar "__a1"))) false) (PRec "ForeignImpl" ((rf "fiLabel" (PVar "__b0")) (rf "fiModule" (PVar "__b1"))) false)) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "__a0")) (EVar "__b0")) (EApp (EApp (EVar "$core.eq") (EVar "__a1")) (EVar "__b1"))))))))
+(DData Public "CrossRun" () ((variant "CrossRun" (ConNamed (field "universeMethodDispatchIdxByIdRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int"))))) (field "universeDataCtors" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyCon "DataVis") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Variant"))))))) (field "universeCtorPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))) (field "universeRecordPop" (TyApp (TyCon "Ref") (TyApp (TyCon "SpellingPop") (TyCon "RecordInfo")))) (field "builtinClassesRef" (TyApp (TyCon "Ref") (TyCon "BuiltinClasses"))) (field "crossModuleFunPredicateSlotsRef" (TyApp (TyCon "Ref") (TyCon "FunSlotTable"))) (field "crossModuleFunPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "PredicateSlot")))))) (field "crossModuleFunConstraintDeclaredRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CDeclaredPrefix"))))) (field "crossModuleFunConstraintDeclaredQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyCon "CDeclaredPrefix"))))) (field "crossModuleMethodPredicateSlotsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "crossModuleMethodPredicateSlotsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "MethodPredicateSlot")))))) (field "coreSchemeObligationsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl"))))) (field "crossModuleSchemeOblsQualRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "VecObl")))))) (field "initOrdersRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))))))) ())
 (DData Public "RecDictApp" () ((variant "RecDictApp" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "String") (TyCon "String") (TyCon "Mono") (TyCon "ScopeId") (TyCon "EvId")))) ())
 (DData Public "JoinContext" () ((variant "JoinIf" (ConPos)) (variant "JoinElselessIf" (ConPos)) (variant "JoinList" (ConPos)) (variant "JoinCons" (ConPos)) (variant "JoinArray" (ConPos)) (variant "JoinMatch" (ConPos)) (variant "JoinArgument" (ConPos)) (variant "JoinClause" (ConPos))) ())
 (DData Public "GraphMarks" () ((variant "GraphMarks" (ConNamed (field "mGoals" (TyCon "Int")) (field "mNumlit" (TyCon "Int"))))) ())
@@ -4285,12 +4262,12 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "CohImpl" () ((variant "CohImpl" (ConPos (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DData Public "MStep" ("k" "g" "s") ((variant "MVar" (ConPos (TyVar "k"))) (variant "MKids" (ConPos (TyApp (TyCon "List") (TyTuple (TyVar "g") (TyVar "s"))))) (variant "MOk" (ConPos)) (variant "MFail" (ConPos))) ())
 (DData Public "CohScan" () ((variant "CohScan" (ConPos (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))) ())
-(DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos))) ())
+(DData Public "CohSweep" () ((variant "CohSweepOwn" (ConPos)) (variant "CohSweepGlobal" (ConPos (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DData Public "KeyEntry" () ((variant "KeyEntry" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "Ty") (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyCon "Int")))) ())
 (DData Public "Undetermined" () ((variant "KeepNone" (ConPos)) (variant "CountImpls" (ConPos (TyCon "IfaceRef"))) (variant "CommitSuper" (ConPos))) ())
 (DData Public "EntailKind" () ((variant "EKReturn" (ConPos (TyCon "Mono") (TyCon "Bool"))) (variant "EKNumReturn" (ConPos (TyCon "ClassPredicate") (TyCon "Mono") (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "EKNestedTop" (ConPos (TyCon "IfaceRef") (TyCon "Undetermined") (TyCon "ReqWalk") (TyApp (TyCon "List") (TyCon "Mono")))) (variant "EKArg" (ConPos (TyCon "Mono") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))) (variant "EKOp" (ConPos (TyCon "Bool") (TyCon "Bool"))) (variant "EKPredicateOp" (ConPos (TyCon "Bool") (TyCon "Bool") (TyCon "ClassPredicate")))) ())
 (DData Public "MethodGrantUse" () ((variant "MethodGrants" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Expr")))) (variant "NoGrants" (ConPos))) ())
-(DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyApp (TyCon "MultiRegistry") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))) ())
+(DData Public "ImplUniverse" () ((variant "ImplUniverse" (ConPos (TyCon "ImplScope") (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow")) (TyApp (TyCon "MultiRegistry") (TyCon "ImplRow"))))) ())
 (DData Public "GoalReach" () ((variant "ReachNone" (ConPos)) (variant "ReachOne" (ConPos (TyCon "ImplRow"))) (variant "ReachMany" (ConPos))) ())
 (DData Public "LiveGoal" () ((variant "LiveGoal" (ConNamed (field "lgModule" (TyCon "String")) (field "lgBinding" (TyCon "Int")) (field "lgRigidIds" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "lgWindow" (TyCon "GoalWindow")) (field "lgGoal" (TyCon "UObligation"))))) ())
 (DData Public "GoalWindow" () ((variant "GoalWindow" (ConNamed (field "gwGoals" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "UObligation")))) (field "gwByIndex" (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyCon "UObligation"))) (field "gwByVar" (TyApp (TyCon "Ref") (TyApp (TyApp (TyCon "Map") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int")))))))) ())

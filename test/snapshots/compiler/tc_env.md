@@ -1,5 +1,5 @@
 # META
-source_lines=4362
+source_lines=4123
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -25,7 +25,6 @@ import types.tc_mono.{
   argMentions,
   entryHeadMatches,
   headTyconTy,
-  implDeclsWithReqs,
   nthTy,
   schemeBodyOf,
   schemeIds,
@@ -38,7 +37,6 @@ import types.tc_state.{
   emptyDataEnv,
   emptyDeclEnvSeedAcc,
   emptyImplEnv,
-  emptyImplUniverse,
   emptyMethodEnv,
 }
 import frontend.ast.{
@@ -92,6 +90,7 @@ import types.tc_types.{
   ImplAcc(..),
   ImplEnv(..),
   ImplRow(..),
+  ImplScope(..),
   ImplUniverse(..),
   InstRef(..),
   KeyEntry(..),
@@ -123,9 +122,11 @@ import support.ordmap.{
   omFromNames,
   omHasKey,
   omInsert,
+  omKeys,
   omLookup,
   OrdMap,
 }
+import map as ScopeMap
 import list.{
   drop,
   filterMap,
@@ -179,13 +180,8 @@ import types.solver_contract.{GoalOrigin(..)}
 --
 --   1. `declEnvVisibleTo cur ad.adOrd ad.adPub` — BOTH ratified conjuncts, the
 --      ordinal one and the publicity one, applied through the ONE predicate.
---      This is a production reader of `declEnvVisibleAt`.  It used to say "the
---      THIRD (after `declEnvRowVisible` and `ieSnapAt`); the ratchet's
---      `declEnvsRef` row records all three".  BOTH halves are now wrong: the
---      ratchet's count was measured wrong in both directions (RUN-007/RUN-013 —
---      it is eight leaf read paths, not three), and `ieSnapAt` is no longer a
---      reader of this predicate at all, having moved to `ieCandidacyVisibleAt` at
---      A-3.6.  DERIVE the set; do not carry a count.
+--      This is a production reader of `declEnvVisibleAt`.  DERIVE the set of
+--      readers; do not carry a count.
 --   2. `ad.adOrd /= cur` — the OWN-ROW EXCLUSION.  This one is structural, not
 --      TRANSITIONAL.  This clause used to justify itself by "A-3.6 deletes
 --      `declEnvVisibleAt`'s body, at which point condition 1 reduces to the
@@ -243,8 +239,7 @@ import types.solver_contract.{GoalOrigin(..)}
 -- 40 modules 864 → 824 ms and 80 modules 3489 → 3462 ms (interleaved, min of 3),
 -- i.e. inside the noise.  The reason it stays immaterial is that `deAliases` is
 -- SMALL — 11 type aliases in the whole tree today.  If a future graph makes
--- aliases numerous, the fix is the per-ordinal snapshot `ieUnivSnaps` already
--- uses for `IE`, not a wider filter.
+-- aliases numerous, the fix is a per-ordinal index, not a wider filter.
 export
 aliasUniverseAt : Int ->
   List (TabKey, AliasDecl) ->
@@ -557,73 +552,22 @@ declEnvDeclsOf : List DeclEnvModule -> List Decl
 declEnvDeclsOf [] = []
 declEnvDeclsOf (m :: rest) = m.demDecls ++ declEnvDeclsOf rest
 
--- the ordinal filter for the **NAME/DECLARATION** AXIS.  It is LIVE and it is
--- STAYING — A-3.6 did NOT delete it.
+-- the ordinal filter for the **NAME/DECLARATION** axis: the alias table, the ctor
+-- overlay pool, the field-owner multimap and the data param-kind table (plus
+-- `CE`'s two lookups) read it.  Instance candidacy does not: it is the import
+-- closure carried by the env's scope (`ieScope`), not an ordinal.
 --
--- this block said "the one ordinal filter … A-3.6 is the deletion of this
--- predicate's body and nothing else" UNTIL 2026-08-12, and that design was
--- OVERRULED.  The arc had assumed one body, one semantics change.  It is not:
--- this one predicate is read by an instance-candidacy path AND by four
--- name/data-scoping tables (the alias table, the ctor overlay pool, the
--- field-owner multimap, the data param-kind table, plus `CE`'s two lookups).
--- Deleting the body would have applied an INSTANCE-candidacy licence to all of
--- them, and `docs/spec/DICT-SEMANTICS.md` forbids exactly that reading by name:
--- *"I5 does NOT extend that price to NAMES … I5's subject is `match(IE, C τ̄)`."*
--- Worse, one of the four is a NARROWING, not a widening — the paragraph on
--- `declEnvVisibleTo` below records it MEASURED on this tree — and §5 R2's two
--- enumerated exceptions are both widenings.  A narrowing cannot meet that bar.
---
--- So the predicate SPLIT, by owner ruling: A-3.6 flips the instance axis through
--- `ieCandidacyVisibleAt` below, and this one keeps its ordinal body for every
--- name-scoping reader.  The invariant that survives is NOT "there is one body" —
--- it is "there is one body PER AXIS, and no read site open-codes `<=`".  Route a
--- new ordinal test through whichever of the two matches its SUBJECT, and if you
--- cannot tell which, that is the question to escalate rather than the choice to
--- guess.  Widening any of this predicate's readers is a separate unit with its
--- own fixtures; it is not a side effect of anything.
+-- `docs/spec/DICT-SEMANTICS.md` keeps the two axes apart by name: *"I5 does NOT
+-- extend that price to NAMES … I5's subject is `match(IE, C τ̄)`."*  One of the
+-- four tables is a NARROWING (the paragraph on `declEnvVisibleTo` below records it
+-- MEASURED on this tree), and §5 R2's two enumerated exceptions are both
+-- widenings, so an instance-candidacy licence cannot be applied to them.  Route a
+-- new ordinal test through the predicate that matches its SUBJECT, never an
+-- open-coded `<=`.  Widening any reader of this predicate is a separate unit with
+-- its own fixtures; it is not a side effect of anything.
 export
 declEnvVisibleAt : Int -> Int -> Bool
 declEnvVisibleAt cur entryOrd = entryOrd <= cur
-
--- THE INSTANCE-CANDIDACY AXIS — A-3.6 (#1558), and this is the C4/I2 flip.
--- Which impls may be CANDIDATES for a goal at a reading ordinal.  Graph-global by
--- construction: every instance declared in every loaded module is a candidate
--- everywhere, so this predicate holds unconditionally and the ordinal arguments
--- exist only so the read sites do not move.
---
--- why it is `True` rather than deleted.  `DICT-SEMANTICS.md` §8 I5 / §7 C4 / I2:
--- *"`match(IE, C τ̄)` ranges over every instance declared in every module … Import
--- scoping decides which NAMES a module may write.  It never decides which
--- instances exist."*  Keeping a named predicate rather than open-coding `True` at
--- the read site keeps the axis greppable and keeps the C4/I2 guarantee attached
--- to a symbol a later unit can find; it is the same discipline the name axis
--- above is under, pointed the other way.
---
--- the parameters are deliberately unused and must stay.  `ieSnapAt` walks
--- ordinal-ordered snapshots and keeps the LAST one this admits; with `True` that
--- is the final snapshot, i.e. the whole graph, which is exactly the intended
--- semantics.  Re-introducing an ordinal test here re-instates the prefix rule and
--- silently un-does A-3.6 — the cheapest structural check that the flip is still
--- landed is that `grep 'entryOrd <= cur'` finds the name axis and NOT this one.
---
--- the second reader, and it is now ruled.  `ieRowsVisibleAt` (A-3.5b) is the
--- other `IE` reader; it answers a DECL-TIME EXISTENCE question (`checkSuperImpls`)
--- rather than a candidacy one, and when A-3.6 landed it was left on
--- `declEnvVisibleAt` with that question recorded as OPEN.  It was then MEASURED
--- open: with candidacy graph-global and existence prefix-scoped, an `impl Sup T` in
--- a topologically LATER module satisfies dispatch in the very module where
--- `checkSuperImpls` reports the same impl missing — one program, two channels, one
--- of them wrong.  ⚖️ OWNER RULING (Val, 2026-08-12, RUN-055,
--- finding SA-3): WIDEN the existence check to match candidacy.  `ieRowsVisibleAt`
--- now reads THIS predicate, so both `IE` reads answer at the same scope and the
--- diagnostic cannot contradict the engine.
--- the name axis is untouched by that ruling.  RUN-010 split the predicate
--- precisely so the name-scoping tables keep their ordinal filter, and
--- `DICT-SEMANTICS.md:2025-2033` forbids extending I5's licence to names.  The
--- SUPERS themselves still come from `CE` at the reading ordinal (`ceLookupAt` in
--- `checkImplSuperContexts`); only the row set the existence query scans moved.
-ieCandidacyVisibleAt : Int -> Int -> Bool
-ieCandidacyVisibleAt _ _ = True
 
 -- The ordinal of [mid], or `0 - 1` when the envelope holds no row for it.
 -- FAIL-CLOSED deliberately: at `-1` `declEnvVisibleAt` rejects every entry, so a
@@ -679,15 +623,11 @@ ordOfIndex mid index = match omLookup mid index
 --
 -- the two conjuncts must stay separable, and that is the whole reason this is one
 -- function taking `entryIsPublic` rather than a widened `declEnvVisibleAt`:
---   * the ORDINAL conjunct was described here as "transitional scaffolding for a
---     spec'd widening (§5 R2 / C4-I2 global candidacy)" that **A-3.6 deletes**.
---     it did not.  A-3.6 (#1558) split the predicate and flipped the INSTANCE
---     axis only (`ieCandidacyVisibleAt`); this conjunct reads `declEnvVisibleAt`,
---     which kept its body, so the ordinal conjunct here is LIVE and not scheduled
---     for deletion by any unit that currently exists.  The MEASURED paragraph two
---     down is why — it is this reader's own narrowing that made the split
---     necessary.  If a later unit does widen the name axis, it is that unit's
---     acceptance delta with that unit's fixtures.
+--   * the ORDINAL conjunct reads `declEnvVisibleAt`, so it is LIVE: the name axis
+--     keeps its ordinal body while instance candidacy is the env's scope.  The
+--     MEASURED paragraph two down is why — this reader's own narrowing keeps the
+--     two axes apart.  A unit that widens the name axis owns that delta with its
+--     own fixtures.
 --   * the PUBLICITY conjunct is NOT transitional either — it is the language's
 --     export semantics, and under the target it MIGRATES TO R (§3 row L7), it does
 --     not vanish.
@@ -793,17 +733,11 @@ declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 -- so renaming or deleting either banner is loud, never a green that examined
 -- nothing.  Do not reword them without editing that check.
 --
--- what this is.  Stage K's `IE`: one registry answering "what impls exist",
--- replacing the three separate answers enumerated in
--- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §9.6.  Built once, whole-graph,
--- inside `buildDeclEnvs`.  This said "every read filters through
--- `declEnvVisibleAt` (the ONE ordinal predicate, whose body A-3.6 deletes)".
--- Since A-3.6 (#1558) `IE`'s two reads went through TWO predicates, and under
--- RUN-055 (SA-3) they are back on ONE: both the candidacy read (`ieUniverseAt` →
--- `ieSnapAt`) and the decl-time existence read (`ieRowsVisibleAt`) go through
--- `ieCandidacyVisibleAt` and are GRAPH-GLOBAL — that is C4/I2 on the first and the
--- ruled agreement of diagnostic-with-engine on the second.  `declEnvVisibleAt` is
--- now the NAME axis alone and has no `IE` reader.  See all three headers.
+-- what this is.  Stage K's `IE`: one registry answering "what impls exist".  It
+-- is built once, for the whole graph, inside `buildDeclEnvs`, and read through a
+-- scope: a module's env admits the rows of the module, the prelude and the module's
+-- transitive imports (DICT-SEMANTICS §8 I5; `ieScopedFor`, `scopeRows`).  The
+-- name tables keep the ordinal prefix of `declEnvVisibleAt`; no `IE` read uses it.
 --
 -- THE CONSTRAINT (§9.3), mechanically enforced by check 4 ABOVE.  `IE` is
 -- keyed by IMPL IDENTITY.  An interface's default-method arm is a property of the
@@ -817,8 +751,8 @@ declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 -- answers" are the two halves the arc's progress metric separates.
 -- The Module arm's obligation universe — the table `checkCallObligationsU` asks
 -- "does an impl exist for this goal", i.e. the table behind every `No impl of X
--- for Y` on the multi-module path — is a projection of `IE` at the reader's
--- ordinal, through the ONE accessor `ieUniverseAt`; no separate accumulator holds it.
+-- for Y` on the multi-module path — is a view of the module's scoped `IE`
+-- (`ieUniverse`); no separate accumulator holds it.
 --
 -- what is still not read: the row's `InstRef` and method list, both payload for
 -- A-3.7 (coherence) and B-2. The standalone decl-list helpers still build their own
@@ -862,18 +796,14 @@ emptyImplAcc : ImplAcc
 emptyImplAcc = ImplAcc {
   iaEnv = emptyImplEnv,
   iaSeq = 0,
-  iaSnaps = ieSnapZero,
 }
 
--- `ieRows` and `ieUnivSnaps` are both built newest-first and reversed once here.
+-- `ieRows` is built newest-first and reversed once here.
 export
 implAccFinish : ImplAcc -> ImplEnv
 implAccFinish ia =
   let env = ia.iaEnv
-  ImplEnv { env |
-    ieRows = reverseL env.ieRows,
-    ieUnivSnaps = reverseL (fst ia.iaSnaps),
-  }
+  ImplEnv { env | ieRows = reverseL env.ieRows }
 
 export
 buildImplEnvGo : List DeclEnvModule -> ImplAcc -> ImplAcc
@@ -883,25 +813,7 @@ buildImplEnvGo (m :: rest) ia =
   buildImplEnvGo rest ImplAcc {
     iaEnv = ieAddRows rows ia.iaEnv,
     iaSeq = ia.iaSeq + listLen rows,
-    iaSnaps = ieSnapStep rows ia.iaSnaps,
   }
-
-ieSnapZero : (List (Int, ImplUniverse), ImplUniverse)
-ieSnapZero = ([], emptyImplUniverse)
-
--- ONE same-ordinal run of rows into the accumulator (newest entry first, plus the
--- running universe).  The run contributes a single entry taken after every row in
--- it; an EMPTY run contributes none, which is what keeps a module declaring no
--- impl out of the snapshot list.  The graph builder folds module by module through
--- this same step -- a module's rows all carry its ordinal -- so a resumed prefix
--- and a whole-list build are the same function of the same rows.
-ieSnapStep : List ImplRow ->
-  (List (Int, ImplUniverse), ImplUniverse) ->
-  (List (Int, ImplUniverse), ImplUniverse)
-ieSnapStep [] acc = acc
-ieSnapStep (r :: rest) (snaps, univ) =
-  let univ2 = growImplUniverse (map ieRowTriple (r :: rest)) univ
-  ((ieRowOrd r, univ2) :: snaps, univ2)
 
 -- LOCKSTEP WITH `implDeclsWithReqs` / `implDeclWithReqs`: same `DAttrib` unwrap,
 -- same single-`DImpl` arm, same order.  The two are kept separate rather than one
@@ -950,50 +862,13 @@ implRowsOf mid ord seq0 xs0 = go seq0 xs0
       ImplRow ord (InstRef mid ord seq) iface tys reqs ms loc
         :: go (seq + 1) rest
 
--- UPDATES `ieRows` and the three index buckets. does **NOT** UPDATE `ieUnivSnaps`.
--- Read that as the design-law hazard it is, not as a note.
---
--- `ieUnivSnaps` is a SECOND REPRESENTATION of `ieRows` — the per-ordinal prefix
--- universes `ieUniverseAt` selects from — and it is maintained in exactly ONE place,
--- `buildImplEnv`, AFTER this fold has finished. Inserting into an already-built
--- `ImplEnv` therefore leaves a snapshot table that silently disagrees with the rows,
--- and because `ieUniverseAt` reads the SNAPSHOT, the consequence is a wrong
--- obligation universe with no diagnostic: an impl that exists is invisible to
--- dispatch, or a retired one still answers. That is a silent-wrongness shape.
---
--- It is INERT TODAY only because there is exactly one construction site
--- (`buildImplEnv`, called once per driver from `buildDeclEnvs`) — derive that before
--- trusting it: `grep -n 'ieAddRows\|ieInsertRow' compiler/types/typecheck.mdk`.
---
--- and it is this unit'S own design law, one field over. A-3.4 PR2 deleted three
--- `CrossRun` fields precisely to stop two structures answering "what impls exist"
--- (law L1), and this pair is that same shape at a smaller scale. It is accepted here
--- because the alternative — folding a snapshot per insert — is the O(modules x impls)
--- quadratic this unit was reddened by `diff_compiler_perf_scaling.sh` for and fixed.
--- So: if you need to insert into a built `ImplEnv`, RE-DERIVE the snapshots
--- (`ieUnivSnaps = ieBuildSnaps env.ieRows`) once at the end of your fold, exactly as
--- `buildImplEnv` does. Do not add a second maintainer, and do not insert without one.
---
--- AND SINCE #2146 that is two steps, not one — `REVERSE FIRST`.  `ieInsertRow`
--- now PREPENDS (`r :: env.ieRows`), so a fold over it leaves `ieRows` in reverse
--- build order; `buildImplEnv` restores it with one `reverseL` and only then calls
--- `ieBuildSnaps`.  A caller that re-derives off the un-reversed rows builds
--- snapshots whose per-ordinal prefixes are the SUFFIXES — silently wrong in
--- exactly the direction this whole note is about, and worse than not re-deriving
--- at all.  The full sequence, mirroring `buildImplEnv` line for line:
---
---     let env2 = ImplEnv { env | ieRows = reverseL env.ieRows }
---     ImplEnv { env2 | ieUnivSnaps = ieBuildSnaps env2.ieRows }
---
--- INERT TODAY (this function still has exactly one caller, `buildImplEnvGo`,
--- which is inside `buildImplEnv` and does both steps) — written down anyway,
--- because it is the instruction the NEXT caller reads, and the reverse is the
--- half a reader of the old two-line version would not know to add.
+-- Files each row in `ieRows` and the three index buckets.  `ieRows` is left newest
+-- first (`ieInsertRow` prepends); `implAccFinish` reverses it once.
 ieAddRows : List ImplRow -> ImplEnv -> ImplEnv
 ieAddRows [] env = env
 ieAddRows (r :: rest) env = ieAddRows rest (ieInsertRow r env)
 
--- The index insert, mirroring `insertUnivImplAt` arm-for-arm: the identity key plus
+-- The index insert: the identity key plus
 -- the bare compatibility leg (`oblIfaceKeys`), concrete head → the `[ifk, hd]`
 -- bucket + the tag set, headless → the iface's headless bucket.  `mregAppendK`, not
 -- `mregAddK`: within one bucket the FORWARD declaration order is semantic.
@@ -1005,9 +880,6 @@ ieAddRows (r :: rest) env = ieAddRows rest (ieInsertRow r env)
 -- `env.ieRows` is consed (`r :: env.ieRows`), never appended per row, which would be
 -- O(rows²) over the build (`compiler/AGENTS.md`'s quadratic shape); `buildImplEnv`
 -- does the one `reverseL` at the end, which restores build order (#2146).
--- does not maintain `ieUnivSnaps` — the table `ieUniverseAt` actually reads.  Only
--- `buildImplEnv` derives that, after all inserts are done.  Full hazard, and what to do
--- if you need to insert into a built `ImplEnv`, at `ieAddRows` above.
 ieInsertRow : ImplRow -> ImplEnv -> ImplEnv
 ieInsertRow r env = ieFileRow r { env | ieRows = r :: env.ieRows }
 
@@ -1042,7 +914,8 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
 -- `IE`'s rows, and the key is minted by the SAME `headBucketKey` both tables now
 -- share, so the two cannot drift in keying — only in population, which is the
 -- whole point: `KeyBuckets` reaches its reader as a TOPOLOGICAL PREFIX
--- (a stamped per-prefix table), while this is GRAPH-GLOBAL.
+-- (a stamped per-prefix table), while this holds the whole graph's rows and is scoped
+-- at the read (`ieHeadRows`).
 --
 -- why an index at all, measured: the method-keyed selection leg
 -- is *the checker's
@@ -1061,9 +934,7 @@ ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
 -- the property RUN-B-007's declaration-index ruling rests on.  A prepend +
 -- reverse-at-finalize would file in O(1) instead of `mregAppendK`'s O(bucket), and
 -- it is deliberately NOT taken: it makes the ascending invariant true only AFTER a
--- finalize step, which is precisely the second-maintainer hazard `ieAddRows`'s
--- header forbids for `ieUnivSnaps` ("do not add a second maintainer, and do not
--- insert without one").  The cost is per-BUCKET, not per-population — this is not
+-- finalize step, and a second maintainer of the order.  The cost is per-BUCKET, not per-population — this is not
 -- `ieRows`' `++ [r]` — and it is measured, not asserted (B-2.1-a3).
 ieFileRowByHead : ImplRow -> ImplEnv -> ImplEnv
 ieFileRowByHead (r@(ImplRow _ _ _ tys _ _ _)) env = ImplEnv { env |
@@ -1076,13 +947,59 @@ ieFileRowByHead (r@(ImplRow _ _ _ tys _ _ _)) env = ImplEnv { env |
 -- `instRefSeq` — see `ieFileRowByHead`; a consumer feeding `mergeByDeclIdx` depends
 -- on that and must not re-order them.
 --
--- no production caller yet, deliberately: `B-2.1-a3` is additive and
--- behaviour-neutral, and `B-2.1-b2` is the repoint that consumes it.  It is bound
--- here rather than left for that bite to open-code, for the reason `ieUniverseAt`
--- gives: one read site is one place to re-scope.
+-- The rows are scoped to the env's module (`scopeRows`); a reader never sees a row
+-- outside the scope by going through this accessor.
 export
 ieHeadRows : Option HeadKey -> ImplEnv -> List ImplRow
-ieHeadRows hd env = mregLookupK (headBucketKey hd) env.ieByHead
+ieHeadRows hd env =
+  scopeRows env.ieScope (mregLookupK (headBucketKey hd) env.ieByHead)
+
+-- ── instance scope (DICT-SEMANTICS §8 I5) ─────────────────────────────────────
+-- The impls that may answer a goal arising in module `m` are those declared in
+-- `m`, the prelude and the modules `m` imports, transitively.  An `ImplEnv` carries
+-- the scope of the module it is read for, and every row read below applies it, so
+-- a reader cannot see a row outside its scope by choosing a different accessor.
+-- The whole-graph env `buildDeclEnvs` builds is `ScopeAll`: it serves the sweeps
+-- that are about the program, not about one module (`globalCoherenceConflict`,
+-- the disposition table).
+
+-- Whether [scope] admits a row declared at module ordinal [o].  The prelude is
+-- ordinal 0 and declares most rows a goal meets, so it is tested before the set.
+ieInScope : ImplScope -> Int -> Bool
+ieInScope ScopeAll _ = True
+ieInScope (ScopeReach reach) o = o == 0 || ScopeMap.has o reach
+
+-- [rows] less those [scope] does not admit.  When it admits them all, the usual
+-- case, the result is [rows] itself and nothing is allocated: these reads sit on
+-- the selector's path, once per goal.
+export
+scopeRows : ImplScope -> List ImplRow -> List ImplRow
+scopeRows ScopeAll rows = rows
+scopeRows scope rows =
+  if allList (r => ieInScope scope (ieRowOrd r)) rows then
+    rows
+  else
+    filterList (r => ieInScope scope (ieRowOrd r)) rows
+
+-- The scope of module [mid]: the ordinals of `deReach`'s row for it, with the
+-- prelude and [mid] itself.  A module the envelope does not know reaches only the
+-- prelude, so its goals are rejected rather than answered from the whole graph.
+ieScopeFor : String -> DeclEnvs -> ImplScope
+ieScopeFor mid envs =
+  let reach = optionOr omEmpty (omLookup mid envs.deReach)
+  ScopeReach
+    (fold
+      (acc m => match omLookup m envs.deOrdIndex
+        Some o => ScopeMap.set o () acc
+        None => acc)
+      (ScopeMap.fromList [(0, ()), (declEnvsOrdOf mid envs, ())])
+      (omKeys reach))
+
+-- [env] as module [mid] reads it.  One record copy: the rows and buckets are shared
+-- with the whole-graph env, never rebuilt per module.
+export
+ieScopedFor : String -> DeclEnvs -> ImplEnv -> ImplEnv
+ieScopedFor mid envs env = ImplEnv { env | ieScope = ieScopeFor mid envs }
 
 ieInsertRowKeys : List TabKey -> ImplRow -> ImplEnv -> ImplEnv
 ieInsertRowKeys [] _ env = env
@@ -1092,7 +1009,7 @@ ieInsertRowKeys (ifk :: rest) r env =
 ieInsertRowAt : TabKey -> ImplRow -> ImplEnv -> ImplEnv
 ieInsertRowAt ifk (r@(ImplRow _ _ _ tys _ _ _)) env = match univReceiverTag tys
   Some hk =>
-    -- This writer and `insertUnivImplAt` move together.
+    -- The only writer into the two interface-keyed buckets.
     ImplEnv { env |
       ieConcrete =
         mregAppendK (regKeyNTab [ifk, dispHeadTab hk]) r env.ieConcrete,
@@ -1101,107 +1018,22 @@ ieInsertRowAt ifk (r@(ImplRow _ _ _ tys _ _ _)) env = match univReceiverTag tys
     ieHeadless = mregAppendK (regKeyOfTab ifk) r env.ieHeadless,
   }
 
--- THE `IE` *UNIVERSE* READ ACCESSOR.  Every consumer that wants an
--- `ImplUniverse` goes through here.  Open-coding `<=` at a read site is the one
--- thing this unit must not do.
---
--- this is no longer the only `IE` READ, and it is no longer ordinal-filtered.
--- There are TWO `IE` reads and they answer different questions — this one (via
--- `ieSnapAt`) selects a candidacy UNIVERSE; `ieRowsVisibleAt` below selects rows for
--- a decl-time existence check.  They shared a predicate before A-3.6 (#1558), which
--- SPLIT it by owner ruling and moved this one alone to `ieCandidacyVisibleAt`; under
--- RUN-055 (SA-3) the existence read followed, so the two share a predicate again —
--- `ieCandidacyVisibleAt`, the WIDE one.  They are still two functions answering two
--- questions over two shapes (`ImplUniverse` vs `ImplRow`), and re-scoping either one
--- is still a one-line, one-name change.  "One body to delete" was never the
--- invariant that mattered; "no read site open-codes `<=`" is, and it still holds.  DERIVE the current set rather than trusting this
--- sentence: `grep -n 'declEnvVisibleAt\|ieCandidacyVisibleAt' compiler/types/typecheck.mdk`
--- and separate code from commentary; the ratchet's `declEnvsRef` row has been measured
--- wrong on this count in both directions (RUN-007/RUN-013).
---
--- The snapshots this SELECTS from are built by `insertUnivImpl` — the SAME writer
--- `growImplUniverse` (and so the retired accumulator) uses — so the two cannot drift
--- in key minting, and the equality reduces to population and order (§9.5's algebra +
--- `DL`).
---
--- it selects, it does not rebuild, and that is A MEASURED REQUIREMENT.  The first
--- cut folded the visible prefix on every read — once per module — and put back the
--- exact O(modules x impls) quadratic #154 PR-C removed, reddening
--- `diff_compiler_perf_scaling.sh`'s modules shape at r2=3.35 against a documented
--- FLAT ~2.0.  See `ieUnivSnaps`.  A future reader "simplifying" this back into a fold
--- over `ieRows` re-introduces that; the gate will catch it, but the comment is cheaper.
---
--- the production callers (A-3.4 PR2) ARE `checkBodyImpl`'s Module arm — the
--- end-of-body obligation universe and #1549's `residualUnivRef`, which share ONE
--- binding. Everything an obligation check on the multi-module path
--- knows about which impls exist comes through here. Add a caller only if it genuinely
--- needs the same ordinal-filtered answer — and never open-code the filter to get it.
+-- The obligation universe of [env]: its two interface-keyed buckets under its
+-- scope.  A view, not a table: nothing is built, so the obligation check and the
+-- selector cannot disagree about which impls exist, and seating a module costs no
+-- per-module fold over the rows (which `diff_compiler_perf_scaling.sh`'s modules
+-- shape grades).  `checkBodyImpl` binds it once per module for the end-of-body
+-- obligation check and the residual reducer.
 export
-ieUniverseAt : Int -> ImplEnv -> ImplUniverse
-ieUniverseAt cur env = ieSnapAt cur env.ieUnivSnaps emptyImplUniverse
+ieUniverse : ImplEnv -> ImplUniverse
+ieUniverse env = ImplUniverse env.ieScope env.ieConcrete env.ieHeadless
 
--- Walk the ordinal-ordered snapshots and keep the LAST admitted one.  This is THE
--- instance-candidacy read, and since A-3.6 (#1558) it goes through
--- `ieCandidacyVisibleAt` — not `declEnvVisibleAt`, which kept its ordinal body for
--- the name axis when the predicate split (see both headers).  The predicate is `True`,
--- so this selects the FINAL snapshot — the whole graph — which is C4/I2's global
--- instance environment reached without changing the shape of the walk.
---
--- it is still A walk, and that is not an oversight.  A constant predicate makes
--- `last` the obvious "simplification", and the two are equal only while
--- `ieUnivSnaps` is ordinal-ordered and non-empty-tailed.  The walk keeps this
--- function's shape identical to its pre-flip self, so the flip's diff is one
--- predicate name and the acceptance delta is attributable to that alone; and it
--- leaves one line to change if candidacy is ever scoped again.  Allocates nothing.
-ieSnapAt : Int -> List (Int, ImplUniverse) -> ImplUniverse -> ImplUniverse
-ieSnapAt _ [] acc = acc
-ieSnapAt cur ((o, u) :: rest) acc
-  | ieCandidacyVisibleAt cur o = ieSnapAt cur rest u
-  | otherwise = acc
-
--- The ROW-SET read for the decl-time EXISTENCE check — built as the
--- peer of `CE`'s `ceRowsVisibleAt` on the NAME/declaration axis.
--- it is no longer on that axis.  Two retractions, in order, because the second
--- only makes sense against the first: A-3.5b's original claim that this read is
--- "routed through the SAME ONE predicate so A-3.6 still has a single body to
--- delete" died when A-3.6 (#1558) SPLIT the predicate instead of deleting it; the
--- successor claim — that this read "stayed on `declEnvVisibleAt`", because a
--- decl-time EXISTENCE query is not I5's subject — is retired by ⚖️ OWNER RULING
--- (Val, 2026-08-12, RUN-055, finding SA-3).  The two-scope
--- arrangement was measured to make the diagnostic contradict the engine inside ONE
--- program (an `impl Sup T` in a topologically LATER module dispatches while this
--- check calls it missing), so this read now takes `ieCandidacyVisibleAt` — the same
--- graph-global predicate `ieSnapAt` takes.  Both `IE` reads are back on ONE
--- predicate, but by widening this one, not by narrowing that one.
--- the name stays `…VisibleAt`, and the parameter stays.  Same reason
--- `ieCandidacyVisibleAt` keeps its two unused arguments: the flip's whole diff is
--- one predicate name, so the acceptance delta is attributable to that alone, and
--- one line changes back if super-existence is ever re-scoped.  `cur` is still LIVE
--- in this check's other half — `checkImplSuperContexts` resolves the interface and
--- its supers through `ceLookupAt … cur`, which is name-scoped and did NOT move.
--- what did not move either, and must not: this returns `ImplRow`s, not an
--- `ImplUniverse`.  `ieUniverseAt` above answers "what does the obligation channel
--- know about impls here"; this answers "which impl DECLARATIONS exist", and its
--- consumer matches AST `Ty`s with `superHeadCovers` where an `ImplUniverse` holds
--- `Mono`s matched by `matchStep`.  Routing this through `ieUniverseAt` to reach the
--- same scope would swap the MATCHER as well as the table — a second, unbudgeted
--- acceptance delta riding on the ruled one.  Widen the PREDICATE, never the table.
--- and it reads `ieRows`, never the buckets — see `ieRowsAll` for why the bucket
--- walk rebuilds #1438 in this substrate.
---
--- perf: this is O(rows) per call and its caller runs per (impl x super).  Bind it
--- ONCE per whole-module check and thread the list; calling it in `superRowExists`
--- would be O(user impls x supers x all impls) — the same class as A-3.4 PR2's first
--- cut, which `diff_compiler_perf_scaling.sh` caught at r2=3.35 on the modules shape
--- (see `ieUnivSnaps`).  `checkSuperImpls` is the one binding site; keep it that way.
-export
-ieRowsVisibleAt : Int -> ImplEnv -> List ImplRow
-ieRowsVisibleAt cur env =
-  filterList (r => ieCandidacyVisibleAt cur (ieRowOrd r)) env.ieRows
-
--- The POPULATION reads coherence takes — the whole graph, and one
--- module's OWN rows.  Peers of `CE`'s `ceRowsVisibleAt`/`ceRowsOwnedBy`, and they read
--- `ieRows` for the same reason the snapshot fold does.
+-- The POPULATION reads: every row [env]'s scope admits, and one module's own rows.
+-- The declaration-time checks take them (`checkSuperImpls` asks whether a super's
+-- impl exists among the rows the declaring module can see; coherence pairs a
+-- module's own rows), and so do the goals whose lead position is a variable, which
+-- no head bucket indexes.  `ieRowsAll` is O(rows): bind it once per check, not per
+-- (impl x super).
 --
 -- READ `ieRows`.  never the buckets.  `ieConcrete`/`ieHeadless` already group rows
 -- by (interface, head), so "iterate the buckets instead of the O(pairs) scan" is the
@@ -1215,7 +1047,7 @@ ieRowsVisibleAt cur env =
 -- `ieRows` is keyless, and only a keyless population can be scanned pairwise.
 export
 ieRowsAll : ImplEnv -> List ImplRow
-ieRowsAll env = env.ieRows
+ieRowsAll env = scopeRows env.ieScope env.ieRows
 
 -- `ieRowOrd r == cur`, NOT `declEnvVisibleAt cur (ieRowOrd r)`.  The latter is the
 -- ordinal PREFIX — every earlier module too — which is a different set and the wrong
@@ -1437,10 +1269,8 @@ ceInsertRow r env = ClassEnv { env |
 }
 
 -- THE ONE `CE` READ ACCESSOR — the ordinal-filtered lookup routed through
--- `declEnvVisibleAt`.  It is the ordinal filter's LAST substrate: `IE`'s two
--- reads (`ieUniverseAt`/`ieSnapAt` under A-3.6, `ieRowsVisibleAt` under RUN-055)
--- have both moved to `ieCandidacyVisibleAt`, so `CE` and the name tables are what
--- keeps this predicate live.  Looks up by IDENTITY rather than collecting a
+-- `declEnvVisibleAt`.  `IE` reads are scoped by the env's `ieScope`, not by the
+-- ordinal, so `CE` and the name tables are what keep this predicate live.  Looks up by IDENTITY rather than collecting a
 -- candidate set, per the shape argued at `ClassEnv` above.
 --
 -- This said "no caller today — construction only, per this unit's bar" while it was
@@ -1449,8 +1279,7 @@ ceInsertRow r env = ClassEnv { env |
 -- `ceMethodTyAt` checking impl bodies; `ceRowsVisibleAt`/`ceRowsOwnedBy` are its population peers on the
 -- same ordinal predicate.  Anything reaching `ceByKey` directly instead of through
 -- here would bypass `declEnvVisibleAt` and silently widen the `CE` axis — which
--- A-3.6 deliberately did NOT widen, so there is now no unit such a bypass could be
--- mistaken for finishing early.
+-- the name axis keeps on the ordinal; instance candidacy is the env's scope.
 export
 ceLookupAt : RegKey -> Int -> ClassEnv -> Option CeRow
 ceLookupAt key cur env = do
@@ -2813,8 +2642,8 @@ ieImplExistsForHeadOf mctx env name hk admitted =
     admitted
 
 -- STILL SPELLING-KEYED, THROUGH `dispHeadTab`/`headTabIs` — the retest keeps the
--- projection strength of the bucket it scans and NOT a stronger one.  The BUCKET moved
--- from a topological prefix to the whole graph; the RETEST did not change shape.  The
+-- projection strength of the bucket it scans and NOT a stronger one.  The BUCKET is the
+-- scoped head bucket, not a topological prefix; the RETEST has no shape of its own.  The
 -- full derivation is the note on `headTabIs`: a structural `HeadKey`
 -- compare here re-opens #1111's S0 (`debug (stringLength "xy")` printing the
 -- standalone's answer at exit 0), because the impl side and the goal side are measured
@@ -2930,7 +2759,7 @@ ceRowDoneKey : CeRow -> String
 ceRowDoneKey r = regKeyRender (ceRowKey r)
 
 -- ── instance-`requires` impl-dict routing (Phase 83/84 single-level) ────────
--- `implMethodNameTc` and its callers route through the graph-global `IE`
+-- `implMethodNameTc` and its callers route through the module-scoped `IE`
 -- (`ieSelectRowByIface`); a headless impl's own `requires` is discharged the
 -- same way, through `ieSelectRowByIface` with the iface known.
 --
@@ -3179,9 +3008,9 @@ ieEntriesForIface ((r@(ImplRow _ _ ir tys _ _ _)) :: rest) iface goals
 -- fail to find an impl.  That is the point — the removed candidates implement an
 -- interface the occurrence does not name.
 --
--- the impl universe is unchanged (`DICT-SEMANTICS.md` §8 I5): this narrows what the
--- scan ASKS, never which modules' instances may answer.  `ieHeadRows … env` is still
--- the graph-global bucket, unfiltered.
+-- this narrows what the scan ASKS, never which modules' instances may answer: the
+-- env's scope decides that (`DICT-SEMANTICS.md` §8 I5), and `ieHeadRows … env`
+-- applies it.
 ieEntriesForMethod : GraphCtx ->
   List ImplRow ->
   String ->
@@ -3305,23 +3134,6 @@ ieRowHeadTriple (Some (ImplRow _ _ _ (tys@(headTy :: _)) reqs _ _)) =
   Some (headTy, tys, reqs)
 ieRowHeadTriple (Some _) = None
 
--- fold each (iface, tys, reqs) triple into the universe, APPENDING to keep forward
--- declaration order within every bucket (matching the old whole-list first-match scan).
-growImplUniverse : List (IfaceRef, List Ty, List Require) ->
-  ImplUniverse ->
-  ImplUniverse
-growImplUniverse [] univ = univ
-growImplUniverse (t :: rest) univ =
-  growImplUniverse rest (insertUnivImpl univ t)
-
--- concrete receiver head (Some tag) → the "iface|tag" bucket; headless receiver (TyVar/function/empty head — None) → the iface's
--- headless bucket, which every lookup also consults (matchTyMono wildcard matches any).
-insertUnivImpl : ImplUniverse ->
-  (IfaceRef, List Ty, List Require) ->
-  ImplUniverse
-insertUnivImpl univ (iface, tys, reqs) =
-  insertUnivImplKeys (oblIfaceKeys iface) tys reqs univ
-
 -- ── the bare compatibility leg, and its drain condition ─────────────────────────
 -- An impl is indexed under its interface's IDENTITY key — that is T2 — and, when it
 -- HAS an identity, ALSO under the bare-spelling key.  The second index is not a
@@ -3408,16 +3220,6 @@ insertUnivImpl univ (iface, tys, reqs) =
 --
 -- Order within a bucket is preserved per key (`mregAppendK` appends), so
 -- `findMatchingImplReqsU`'s declaration-order first-match is unchanged on either leg.
-insertUnivImplKeys : List TabKey ->
-  List Ty ->
-  List Require ->
-  ImplUniverse ->
-  ImplUniverse
-insertUnivImplKeys xs0 tys reqs univ0 = go xs0 univ0
-  where
-    go [] univ = univ
-    go (ifk :: rest) univ = go rest (insertUnivImplAt ifk tys reqs univ)
-
 -- the interface keys an IMPL is indexed under: the identity key, plus the bare
 -- spelling key when the two differ (an identity-less occurrence mints the bare key
 -- from `tabKeyOf` already, so the list is a singleton there and nothing is doubled).
@@ -3425,18 +3227,6 @@ oblIfaceKeys : IfaceRef -> List TabKey
 oblIfaceKeys ir = match ir.irOrigin
   OriginUnresolved => [TkBare NsIface ir.irName]
   _ => [oblIfaceKey ir, TkBare NsIface ir.irName]
-
-insertUnivImplAt : TabKey ->
-  List Ty ->
-  List Require ->
-  ImplUniverse ->
-  ImplUniverse
-insertUnivImplAt ifk tys reqs (ImplUniverse conc hl) = match univReceiverTag tys
-  Some hk =>
-    ImplUniverse
-      (mregAppendK (regKeyNTab [ifk, dispHeadTab hk]) (tys, reqs) conc)
-      hl
-  None => ImplUniverse conc (mregAppendK (regKeyOfTab ifk) (tys, reqs) hl)
 
 -- ✅ #1446 (T2): the obligation channel'S interface key is an identity.  `Predicate`
 -- carries an `IfaceRef` (P1), so `checkOneCallObligation`'s goal side supplies the
@@ -3464,7 +3254,7 @@ insertUnivImplAt ifk tys reqs (ImplUniverse conc hl) = match univReceiverTag tys
 -- same spelling.
 --
 -- AN IDENTITY-less goal is still legal and still matches by spelling — see
--- `insertUnivImplKeys` for the compatibility leg, the `ifaceRefBare` producers that
+-- `oblIfaceKeys` for the compatibility leg, the `ifaceRefBare` producers that
 -- still need it (U1b/#1482 retired two of three; #1507 owns the last), and the
 -- corrected condition under which it is deleted.
 export
@@ -3483,7 +3273,7 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- driver has no loader-derived module id and an invented one would be made
 -- permanent by `stampTyHead`'s immunity rule.
 --
--- The `ImplUniverse`/obligation channel (`insertUnivImpl` / `univConcreteBucket`)
+-- The `ImplUniverse`/obligation channel (`ieUniverse` / `univConcreteBucket`)
 -- is keyed by identity (#1446).
 --
 -- The rigid arm (`headKeyName (HkRigid n) = n`) is keyed deliberately too: a
@@ -4195,23 +3985,18 @@ builtinIfaceRef gctx c =
 -- `ieInsertRow` conses and `buildImplEnv` does one `reverseL` at the end (#2146).
 -- RUN-B-007's declaration-index ruling depends on `ieRows` and every bucket being
 -- ASCENDING by `instRefSeq`; on the Module arm `buildImplEnv`'s final `reverseL`
--- discharges that, not the shape of `ieInsertRow`.  See
--- `ieAddRows`'s for what a caller inserting into a BUILT `ImplEnv` owes as a
--- result.  This construction still yields the same value `ieAddRows rows
--- emptyImplEnv` (followed by that reverse) would, and the bucket writer is
--- unchanged and still `mregAppendK` (forward order within a bucket).
+-- discharges that, not the shape of `ieInsertRow`.  This construction yields the
+-- same value `ieAddRows rows emptyImplEnv` (followed by that reverse) would, and
+-- the bucket writer is `mregAppendK` (forward order within a bucket).
 --
--- `ieUnivSnaps` IS RE-DERIVED, per `ieAddRows`'s : it is a second
--- representation of `ieRows` maintained in exactly one place, and `ieUniverseAt`
--- reads the SNAPSHOT.  All rows share ordinal 0, so `ieBuildSnaps` emits exactly one
--- entry and `ieUniverseAt` returns the whole flat program's universe for any
--- argument — which is the correct answer on a path that has no import graph to scope.
+-- The env keeps its default scope, which admits every row: a path with no import
+-- graph has nothing to scope.
 export
 buildFlatImplEnv : List Decl -> ImplEnv
 buildFlatImplEnv prog =
   let rows = implRowsOf "" 0 0 (implDeclFacts prog)
   let indexed = ieIndexRows rows emptyImplEnv
-  ImplEnv { indexed | ieRows = rows, ieUnivSnaps = ieBuildSnaps rows }
+  ImplEnv { indexed | ieRows = rows }
 
 -- The index-only half of `ieInsertRow`: same keys, same writer, no `ieRows` append.
 -- ARCH B-2.1-a3: both halves now go through the ONE once-per-row seam `ieFileRow`,
@@ -4221,35 +4006,11 @@ ieIndexRows : List ImplRow -> ImplEnv -> ImplEnv
 ieIndexRows [] env = env
 ieIndexRows (r :: rest) env = ieIndexRows rest (ieFileRow r env)
 
--- The per-ordinal prefix universes, in ONE left fold over the ordinal-ordered rows.
--- See `ieUnivSnaps` for why this is a performance invariant rather than a cache.
--- Emits one entry per DISTINCT ordinal (a module declaring no impl contributes no
--- entry, which is why `ieSnapAt` selects the LAST visible entry rather than indexing).
-ieBuildSnaps : List ImplRow -> List (Int, ImplUniverse)
-ieBuildSnaps rows = reverseL (fst (ieBuildSnapsGo rows ieSnapZero))
-
-ieBuildSnapsGo : List ImplRow ->
-  (List (Int, ImplUniverse), ImplUniverse) ->
-  (List (Int, ImplUniverse), ImplUniverse)
-ieBuildSnapsGo [] acc = acc
-ieBuildSnapsGo (r :: rest) acc =
-  let (run, more) = ieSameOrdRun (ieRowOrd r) (r :: rest) []
-  ieBuildSnapsGo more (ieSnapStep run acc)
-
--- the leading run of rows carrying ordinal [o], and what follows it.
-ieSameOrdRun : Int ->
-  List ImplRow ->
-  List ImplRow ->
-  (List ImplRow, List ImplRow)
-ieSameOrdRun _ [] acc = (reverseL acc, [])
-ieSameOrdRun o (r :: rest) acc
-  | ieRowOrd r == o = ieSameOrdRun o rest (r :: acc)
-  | otherwise = (reverseL acc, r :: rest)
-
 export
 buildImplUniverse : List Decl -> ImplUniverse
 buildImplUniverse prog =
-  growImplUniverse (implDeclsWithReqs prog) emptyImplUniverse
+  let env = buildFlatImplEnv prog
+  ImplUniverse ScopeAll env.ieConcrete env.ieHeadless
 
 -- Immutable observer for the method-row preparation contract.  It projects every live
 -- scheme/slot cell to ids or rendered text before restoring the caller's three state
@@ -4366,17 +4127,18 @@ methodRowSameNameView rows =
     rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "implDeclsWithReqs" false) (mem "nthTy" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyImplUniverse" false) (mem "emptyMethodEnv" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseAlias ("map") "ScopeMap"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "somes" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false))))
@@ -4432,8 +4194,6 @@ methodRowSameNameView rows =
 (DFunDef false "declEnvDeclsOf" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "++" (EFieldAccess (EVar "m") "demDecls") (EApp (EVar "declEnvDeclsOf") (EVar "rest"))))
 (DTypeSig true "declEnvVisibleAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "declEnvVisibleAt" ((PVar "cur") (PVar "entryOrd")) (EBinOp "<=" (EVar "entryOrd") (EVar "cur")))
-(DTypeSig false "ieCandidacyVisibleAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "ieCandidacyVisibleAt" (PWild PWild) (EVar "True"))
 (DTypeSig true "declEnvsOrdOf" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "Int"))))
 (DFunDef false "declEnvsOrdOf" ((PVar "mid") (PVar "envs")) (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "envs") "deOrdIndex")))
 (DTypeSig true "ordOfIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
@@ -4469,17 +4229,12 @@ methodRowSameNameView rows =
 (DTypeSig true "ieRowLoc" (TyFun (TyCon "ImplRow") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "ieRowLoc" ((PCon "ImplRow" PWild PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig false "emptyImplAcc" (TyCon "ImplAcc"))
-(DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))) (fa "iaSnaps" (EVar "ieSnapZero")))))
+(DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))))))
 (DTypeSig true "implAccFinish" (TyFun (TyCon "ImplAcc") (TyCon "ImplEnv")))
-(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))) (fa "ieUnivSnaps" (EApp (EVar "reverseL") (EApp (EVar "fst") (EFieldAccess (EVar "ia") "iaSnaps")))))))))
+(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))))))))
 (DTypeSig true "buildImplEnvGo" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "ImplAcc") (TyCon "ImplAcc"))))
 (DFunDef false "buildImplEnvGo" ((PList) (PVar "ia")) (EVar "ia"))
-(DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows")))) (fa "iaSnaps" (EApp (EApp (EVar "ieSnapStep") (EVar "rows")) (EFieldAccess (EVar "ia") "iaSnaps")))))))))
-(DTypeSig false "ieSnapZero" (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))
-(DFunDef false "ieSnapZero" () (ETuple (EListLit) (EVar "emptyImplUniverse")))
-(DTypeSig false "ieSnapStep" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))))
-(DFunDef false "ieSnapStep" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ieSnapStep" ((PCons (PVar "r") (PVar "rest")) (PTuple (PVar "snaps") (PVar "univ"))) (EBlock (DoLet false false (PVar "univ2") (EApp (EApp (EVar "growImplUniverse") (EApp (EApp (EVar "map") (EVar "ieRowTriple")) (EBinOp "::" (EVar "r") (EVar "rest")))) (EVar "univ"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "univ2")) (EVar "snaps")) (EVar "univ2")))))
+(DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows"))))))))))
 (DTypeSig false "implDeclFacts" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "implDeclFacts" ((PVar "prog")) (EApp (EApp (EVar "flatMap") (EVar "implDeclFact")) (EVar "prog")))
 (DTypeSig false "implDeclFact" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
@@ -4498,21 +4253,26 @@ methodRowSameNameView rows =
 (DTypeSig false "ieFileRowByHead" (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieFileRowByHead" ((PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild)) (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieByHead" (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "headBucketKey") (EApp (EVar "univReceiverTag") (EVar "tys")))) (EVar "r")) (EFieldAccess (EVar "env") "ieByHead"))))))
 (DTypeSig true "ieHeadRows" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
-(DFunDef false "ieHeadRows" ((PVar "hd") (PVar "env")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead")))
+(DFunDef false "ieHeadRows" ((PVar "hd") (PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))))
+(DTypeSig false "ieInScope" (TyFun (TyCon "ImplScope") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "ieInScope" ((PCon "ScopeAll") PWild) (EVar "True"))
+(DFunDef false "ieInScope" ((PCon "ScopeReach" (PVar "reach")) (PVar "o")) (EBinOp "||" (EBinOp "==" (EVar "o") (ELit (LInt 0))) (EApp (EApp (EVar "ScopeMap.has") (EVar "o")) (EVar "reach"))))
+(DTypeSig true "scopeRows" (TyFun (TyCon "ImplScope") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DFunDef false "scopeRows" ((PCon "ScopeAll") (PVar "rows")) (EVar "rows"))
+(DFunDef false "scopeRows" ((PVar "scope") (PVar "rows")) (EIf (EApp (EApp (EVar "allList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows")) (EVar "rows") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows"))))
+(DTypeSig false "ieScopeFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "ImplScope"))))
+(DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deReach")))) (DoExpr (EApp (EVar "ScopeReach") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "envs") "deOrdIndex")) (arm (PCon "Some" (PVar "o")) () (EApp (EApp (EApp (EVar "ScopeMap.set") (EVar "o")) (ELit LUnit)) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)) (ETuple (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "envs")) (ELit LUnit))))) (EApp (EVar "omKeys") (EVar "reach")))))))
+(DTypeSig true "ieScopedFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
+(DFunDef false "ieScopedFor" ((PVar "mid") (PVar "envs") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieScope" (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))))))
 (DTypeSig false "ieInsertRowKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieInsertRowKeys" ((PList) PWild (PVar "env")) (EVar "env"))
 (DFunDef false "ieInsertRowKeys" ((PCons (PVar "ifk") (PVar "rest")) (PVar "r") (PVar "env")) (EApp (EApp (EApp (EVar "ieInsertRowKeys") (EVar "rest")) (EVar "r")) (EApp (EApp (EApp (EVar "ieInsertRowAt") (EVar "ifk")) (EVar "r")) (EVar "env"))))
 (DTypeSig false "ieInsertRowAt" (TyFun (TyCon "TabKey") (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieInsertRowAt" ((PVar "ifk") (PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild)) (PVar "env")) (EMatch (EApp (EVar "univReceiverTag") (EVar "tys")) (arm (PCon "Some" (PVar "hk")) () (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieConcrete" (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyNTab") (EListLit (EVar "ifk") (EApp (EVar "dispHeadTab") (EVar "hk"))))) (EVar "r")) (EFieldAccess (EVar "env") "ieConcrete")))))) (arm (PCon "None") () (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieHeadless" (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyOfTab") (EVar "ifk"))) (EVar "r")) (EFieldAccess (EVar "env") "ieHeadless"))))))))
-(DTypeSig true "ieUniverseAt" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyCon "ImplUniverse"))))
-(DFunDef false "ieUniverseAt" ((PVar "cur") (PVar "env")) (EApp (EApp (EApp (EVar "ieSnapAt") (EVar "cur")) (EFieldAccess (EVar "env") "ieUnivSnaps")) (EVar "emptyImplUniverse")))
-(DTypeSig false "ieSnapAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse")))))
-(DFunDef false "ieSnapAt" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ieSnapAt" ((PVar "cur") (PCons (PTuple (PVar "o") (PVar "u")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "ieCandidacyVisibleAt") (EVar "cur")) (EVar "o")) (EApp (EApp (EApp (EVar "ieSnapAt") (EVar "cur")) (EVar "rest")) (EVar "u")) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DTypeSig true "ieRowsVisibleAt" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
-(DFunDef false "ieRowsVisibleAt" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieCandidacyVisibleAt") (EVar "cur")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EFieldAccess (EVar "env") "ieRows")))
+(DTypeSig true "ieUniverse" (TyFun (TyCon "ImplEnv") (TyCon "ImplUniverse")))
+(DFunDef false "ieUniverse" ((PVar "env")) (EApp (EApp (EApp (EVar "ImplUniverse") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))
 (DTypeSig true "ieRowsAll" (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow"))))
-(DFunDef false "ieRowsAll" ((PVar "env")) (EFieldAccess (EVar "env") "ieRows"))
+(DFunDef false "ieRowsAll" ((PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieRows")))
 (DTypeSig true "ieRowsOwnedBy" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
 (DFunDef false "ieRowsOwnedBy" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "cur")))) (EFieldAccess (EVar "env") "ieRows")))
 (DTypeSig false "ceRowKey" (TyFun (TyCon "CeRow") (TyCon "RegKey")))
@@ -4996,17 +4756,8 @@ methodRowSameNameView rows =
 (DFunDef false "ieRowHeadTriple" ((PCon "None")) (EVar "None"))
 (DFunDef false "ieRowHeadTriple" ((PCon "Some" (PCon "ImplRow" PWild PWild PWild (PAs "tys" (PCons (PVar "headTy") PWild)) (PVar "reqs") PWild PWild))) (EApp (EVar "Some") (ETuple (EVar "headTy") (EVar "tys") (EVar "reqs"))))
 (DFunDef false "ieRowHeadTriple" ((PCon "Some" PWild)) (EVar "None"))
-(DTypeSig false "growImplUniverse" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse"))))
-(DFunDef false "growImplUniverse" ((PList) (PVar "univ")) (EVar "univ"))
-(DFunDef false "growImplUniverse" ((PCons (PVar "t") (PVar "rest")) (PVar "univ")) (EApp (EApp (EVar "growImplUniverse") (EVar "rest")) (EApp (EApp (EVar "insertUnivImpl") (EVar "univ")) (EVar "t"))))
-(DTypeSig false "insertUnivImpl" (TyFun (TyCon "ImplUniverse") (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))) (TyCon "ImplUniverse"))))
-(DFunDef false "insertUnivImpl" ((PVar "univ") (PTuple (PVar "iface") (PVar "tys") (PVar "reqs"))) (EApp (EApp (EApp (EApp (EVar "insertUnivImplKeys") (EApp (EVar "oblIfaceKeys") (EVar "iface"))) (EVar "tys")) (EVar "reqs")) (EVar "univ")))
-(DTypeSig false "insertUnivImplKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse"))))))
-(DFunDef false "insertUnivImplKeys" ((PVar "xs0") (PVar "tys") (PVar "reqs") (PVar "univ0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "univ")) (EVar "univ")) (clause ((PCons (PVar "ifk") (PVar "rest")) (PVar "univ")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "insertUnivImplAt") (EVar "ifk")) (EVar "tys")) (EVar "reqs")) (EVar "univ")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "univ0"))))
 (DTypeSig false "oblIfaceKeys" (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "TabKey"))))
 (DFunDef false "oblIfaceKeys" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginUnresolved") () (EListLit (EApp (EApp (EVar "TkBare") (EVar "NsIface")) (EFieldAccess (EVar "ir") "irName")))) (arm PWild () (EListLit (EApp (EVar "oblIfaceKey") (EVar "ir")) (EApp (EApp (EVar "TkBare") (EVar "NsIface")) (EFieldAccess (EVar "ir") "irName"))))))
-(DTypeSig false "insertUnivImplAt" (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse"))))))
-(DFunDef false "insertUnivImplAt" ((PVar "ifk") (PVar "tys") (PVar "reqs") (PCon "ImplUniverse" (PVar "conc") (PVar "hl"))) (EMatch (EApp (EVar "univReceiverTag") (EVar "tys")) (arm (PCon "Some" (PVar "hk")) () (EApp (EApp (EVar "ImplUniverse") (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyNTab") (EListLit (EVar "ifk") (EApp (EVar "dispHeadTab") (EVar "hk"))))) (ETuple (EVar "tys") (EVar "reqs"))) (EVar "conc"))) (EVar "hl"))) (arm (PCon "None") () (EApp (EApp (EVar "ImplUniverse") (EVar "conc")) (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyOfTab") (EVar "ifk"))) (ETuple (EVar "tys") (EVar "reqs"))) (EVar "hl"))))))
 (DTypeSig true "oblIfaceKey" (TyFun (TyCon "IfaceRef") (TyCon "TabKey")))
 (DFunDef false "oblIfaceKey" ((PVar "ir")) (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsIface")) (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "ir") "irName")))
 (DTypeSig true "dispHeadTab" (TyFun (TyCon "HeadKey") (TyCon "TabKey")))
@@ -5160,20 +4911,12 @@ methodRowSameNameView rows =
 (DTypeSig true "builtinIfaceRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "IfaceRef"))))
 (DFunDef false "builtinIfaceRef" ((PVar "gctx") (PVar "c")) (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "builtinClassName") (EVar "c"))) (fa "irOrigin" (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))))))
 (DTypeSig true "buildFlatImplEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplEnv")))
-(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "indexed") ((fa "ieRows" (EVar "rows")) (fa "ieUnivSnaps" (EApp (EVar "ieBuildSnaps") (EVar "rows"))))))))
+(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "indexed") ((fa "ieRows" (EVar "rows")))))))
 (DTypeSig false "ieIndexRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieIndexRows" ((PList) (PVar "env")) (EVar "env"))
 (DFunDef false "ieIndexRows" ((PCons (PVar "r") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "ieIndexRows") (EVar "rest")) (EApp (EApp (EVar "ieFileRow") (EVar "r")) (EVar "env"))))
-(DTypeSig false "ieBuildSnaps" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse")))))
-(DFunDef false "ieBuildSnaps" ((PVar "rows")) (EApp (EVar "reverseL") (EApp (EVar "fst") (EApp (EApp (EVar "ieBuildSnapsGo") (EVar "rows")) (EVar "ieSnapZero")))))
-(DTypeSig false "ieBuildSnapsGo" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))))
-(DFunDef false "ieBuildSnapsGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ieBuildSnapsGo" ((PCons (PVar "r") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PTuple (PVar "run") (PVar "more")) (EApp (EApp (EApp (EVar "ieSameOrdRun") (EApp (EVar "ieRowOrd") (EVar "r"))) (EBinOp "::" (EVar "r") (EVar "rest"))) (EListLit))) (DoExpr (EApp (EApp (EVar "ieBuildSnapsGo") (EVar "more")) (EApp (EApp (EVar "ieSnapStep") (EVar "run")) (EVar "acc"))))))
-(DTypeSig false "ieSameOrdRun" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyTuple (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
-(DFunDef false "ieSameOrdRun" (PWild (PList) (PVar "acc")) (ETuple (EApp (EVar "reverseL") (EVar "acc")) (EListLit)))
-(DFunDef false "ieSameOrdRun" ((PVar "o") (PCons (PVar "r") (PVar "rest")) (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "o")) (EApp (EApp (EApp (EVar "ieSameOrdRun") (EVar "o")) (EVar "rest")) (EBinOp "::" (EVar "r") (EVar "acc"))) (EIf (EVar "otherwise") (ETuple (EApp (EVar "reverseL") (EVar "acc")) (EBinOp "::" (EVar "r") (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "buildImplUniverse" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplUniverse")))
-(DFunDef false "buildImplUniverse" ((PVar "prog")) (EApp (EApp (EVar "growImplUniverse") (EApp (EVar "implDeclsWithReqs") (EVar "prog"))) (EVar "emptyImplUniverse")))
+(DFunDef false "buildImplUniverse" ((PVar "prog")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "buildFlatImplEnv") (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))))
 (DTypeSig true "methodRowTestIface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Decl"))))))
 (DFunDef false "methodRowTestIface" ((PVar "moduleId") (PVar "name") (PVar "typarams") (PVar "methods")) (ERecordCreate "DInterface" ((fa "pub" (EVar "False")) (fa "def" (EVar "False")) (fa "name" (EVar "name")) (fa "typarams" (EVar "typarams")) (fa "typaramKinds" (EApp (EApp (EVar "map") (ELam (PWild) (EVar "None"))) (EVar "typarams"))) (fa "supers" (EListLit)) (fa "methods" (EVar "methods")) (fa "ifaceOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "ifaceNameLoc" (EVar "None")))))
 (DTypeSig true "methodRowTestConstraint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Constraint")))))
@@ -5194,17 +4937,18 @@ methodRowSameNameView rows =
 (DFunDef false "methodRowSameNameView" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName") (EFieldAccess (EVar "row") "msrName") (EApp (EVar "listLen") (EApp (EVar "schemeIds") (EFieldAccess (EVar "row") "msrScheme"))) (EApp (EVar "listLen") (EFieldAccess (EVar "row") "msrMethodSlots"))))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "implDeclsWithReqs" false) (mem "nthTy" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyImplUniverse" false) (mem "emptyMethodEnv" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "nthTy" false) (mem "schemeBodyOf" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "dtopIn" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "OrdMap" false))))
+(DUse false (UseAlias ("map") "ScopeMap"))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "last" false) (mem "partition" false) (mem "somes" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAppendK" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false))))
@@ -5260,8 +5004,6 @@ methodRowSameNameView rows =
 (DFunDef false "declEnvDeclsOf" ((PCons (PVar "m") (PVar "rest"))) (EBinOp "++" (EFieldAccess (EVar "m") "demDecls") (EApp (EVar "declEnvDeclsOf") (EVar "rest"))))
 (DTypeSig true "declEnvVisibleAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))
 (DFunDef false "declEnvVisibleAt" ((PVar "cur") (PVar "entryOrd")) (EBinOp "<=" (EVar "entryOrd") (EVar "cur")))
-(DTypeSig false "ieCandidacyVisibleAt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "ieCandidacyVisibleAt" (PWild PWild) (EVar "True"))
 (DTypeSig true "declEnvsOrdOf" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "Int"))))
 (DFunDef false "declEnvsOrdOf" ((PVar "mid") (PVar "envs")) (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "envs") "deOrdIndex")))
 (DTypeSig true "ordOfIndex" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
@@ -5297,17 +5039,12 @@ methodRowSameNameView rows =
 (DTypeSig true "ieRowLoc" (TyFun (TyCon "ImplRow") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "ieRowLoc" ((PCon "ImplRow" PWild PWild PWild PWild PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig false "emptyImplAcc" (TyCon "ImplAcc"))
-(DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))) (fa "iaSnaps" (EVar "ieSnapZero")))))
+(DFunDef false "emptyImplAcc" () (ERecordCreate "ImplAcc" ((fa "iaEnv" (EVar "emptyImplEnv")) (fa "iaSeq" (ELit (LInt 0))))))
 (DTypeSig true "implAccFinish" (TyFun (TyCon "ImplAcc") (TyCon "ImplEnv")))
-(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))) (fa "ieUnivSnaps" (EApp (EVar "reverseL") (EApp (EVar "fst") (EFieldAccess (EVar "ia") "iaSnaps")))))))))
+(DFunDef false "implAccFinish" ((PVar "ia")) (EBlock (DoLet false false (PVar "env") (EFieldAccess (EVar "ia") "iaEnv")) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieRows" (EApp (EVar "reverseL") (EFieldAccess (EVar "env") "ieRows"))))))))
 (DTypeSig true "buildImplEnvGo" (TyFun (TyApp (TyCon "List") (TyCon "DeclEnvModule")) (TyFun (TyCon "ImplAcc") (TyCon "ImplAcc"))))
 (DFunDef false "buildImplEnvGo" ((PList) (PVar "ia")) (EVar "ia"))
-(DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows")))) (fa "iaSnaps" (EApp (EApp (EVar "ieSnapStep") (EVar "rows")) (EFieldAccess (EVar "ia") "iaSnaps")))))))))
-(DTypeSig false "ieSnapZero" (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))
-(DFunDef false "ieSnapZero" () (ETuple (EListLit) (EVar "emptyImplUniverse")))
-(DTypeSig false "ieSnapStep" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))))
-(DFunDef false "ieSnapStep" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ieSnapStep" ((PCons (PVar "r") (PVar "rest")) (PTuple (PVar "snaps") (PVar "univ"))) (EBlock (DoLet false false (PVar "univ2") (EApp (EApp (EVar "growImplUniverse") (EApp (EApp (EMethodRef "map") (EVar "ieRowTriple")) (EBinOp "::" (EVar "r") (EVar "rest")))) (EVar "univ"))) (DoExpr (ETuple (EBinOp "::" (ETuple (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "univ2")) (EVar "snaps")) (EVar "univ2")))))
+(DFunDef false "buildImplEnvGo" ((PCons (PVar "m") (PVar "rest")) (PVar "ia")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EFieldAccess (EVar "m") "demId")) (EFieldAccess (EVar "m") "demOrd")) (EFieldAccess (EVar "ia") "iaSeq")) (EApp (EVar "implDeclFacts") (EFieldAccess (EVar "m") "demDecls")))) (DoExpr (EApp (EApp (EVar "buildImplEnvGo") (EVar "rest")) (ERecordCreate "ImplAcc" ((fa "iaEnv" (EApp (EApp (EVar "ieAddRows") (EVar "rows")) (EFieldAccess (EVar "ia") "iaEnv"))) (fa "iaSeq" (EBinOp "+" (EFieldAccess (EVar "ia") "iaSeq") (EApp (EVar "listLen") (EVar "rows"))))))))))
 (DTypeSig false "implDeclFacts" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "implDeclFacts" ((PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EVar "implDeclFact")) (EVar "prog")))
 (DTypeSig false "implDeclFact" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
@@ -5326,21 +5063,26 @@ methodRowSameNameView rows =
 (DTypeSig false "ieFileRowByHead" (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieFileRowByHead" ((PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild)) (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieByHead" (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "headBucketKey") (EApp (EVar "univReceiverTag") (EVar "tys")))) (EVar "r")) (EFieldAccess (EVar "env") "ieByHead"))))))
 (DTypeSig true "ieHeadRows" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
-(DFunDef false "ieHeadRows" ((PVar "hd") (PVar "env")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead")))
+(DFunDef false "ieHeadRows" ((PVar "hd") (PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))))
+(DTypeSig false "ieInScope" (TyFun (TyCon "ImplScope") (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "ieInScope" ((PCon "ScopeAll") PWild) (EVar "True"))
+(DFunDef false "ieInScope" ((PCon "ScopeReach" (PVar "reach")) (PVar "o")) (EBinOp "||" (EBinOp "==" (EVar "o") (ELit (LInt 0))) (EApp (EApp (EVar "ScopeMap.has") (EVar "o")) (EVar "reach"))))
+(DTypeSig true "scopeRows" (TyFun (TyCon "ImplScope") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DFunDef false "scopeRows" ((PCon "ScopeAll") (PVar "rows")) (EVar "rows"))
+(DFunDef false "scopeRows" ((PVar "scope") (PVar "rows")) (EIf (EApp (EApp (EVar "allList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows")) (EVar "rows") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieInScope") (EVar "scope")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EVar "rows"))))
+(DTypeSig false "ieScopeFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyCon "ImplScope"))))
+(DFunDef false "ieScopeFor" ((PVar "mid") (PVar "envs")) (EBlock (DoLet false false (PVar "reach") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EVar "envs") "deReach")))) (DoExpr (EApp (EVar "ScopeReach") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EFieldAccess (EVar "envs") "deOrdIndex")) (arm (PCon "Some" (PVar "o")) () (EApp (EApp (EApp (EVar "ScopeMap.set") (EVar "o")) (ELit LUnit)) (EVar "acc"))) (arm (PCon "None") () (EVar "acc"))))) (EApp (EVar "ScopeMap.fromList") (EListLit (ETuple (ELit (LInt 0)) (ELit LUnit)) (ETuple (EApp (EApp (EVar "declEnvsOrdOf") (EVar "mid")) (EVar "envs")) (ELit LUnit))))) (EApp (EVar "omKeys") (EVar "reach")))))))
+(DTypeSig true "ieScopedFor" (TyFun (TyCon "String") (TyFun (TyCon "DeclEnvs") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
+(DFunDef false "ieScopedFor" ((PVar "mid") (PVar "envs") (PVar "env")) (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieScope" (EApp (EApp (EVar "ieScopeFor") (EVar "mid")) (EVar "envs"))))))
 (DTypeSig false "ieInsertRowKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieInsertRowKeys" ((PList) PWild (PVar "env")) (EVar "env"))
 (DFunDef false "ieInsertRowKeys" ((PCons (PVar "ifk") (PVar "rest")) (PVar "r") (PVar "env")) (EApp (EApp (EApp (EVar "ieInsertRowKeys") (EVar "rest")) (EVar "r")) (EApp (EApp (EApp (EVar "ieInsertRowAt") (EVar "ifk")) (EVar "r")) (EVar "env"))))
 (DTypeSig false "ieInsertRowAt" (TyFun (TyCon "TabKey") (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv")))))
 (DFunDef false "ieInsertRowAt" ((PVar "ifk") (PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild)) (PVar "env")) (EMatch (EApp (EVar "univReceiverTag") (EVar "tys")) (arm (PCon "Some" (PVar "hk")) () (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieConcrete" (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyNTab") (EListLit (EVar "ifk") (EApp (EVar "dispHeadTab") (EVar "hk"))))) (EVar "r")) (EFieldAccess (EVar "env") "ieConcrete")))))) (arm (PCon "None") () (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieHeadless" (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyOfTab") (EVar "ifk"))) (EVar "r")) (EFieldAccess (EVar "env") "ieHeadless"))))))))
-(DTypeSig true "ieUniverseAt" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyCon "ImplUniverse"))))
-(DFunDef false "ieUniverseAt" ((PVar "cur") (PVar "env")) (EApp (EApp (EApp (EVar "ieSnapAt") (EVar "cur")) (EFieldAccess (EVar "env") "ieUnivSnaps")) (EVar "emptyImplUniverse")))
-(DTypeSig false "ieSnapAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse")))))
-(DFunDef false "ieSnapAt" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ieSnapAt" ((PVar "cur") (PCons (PTuple (PVar "o") (PVar "u")) (PVar "rest")) (PVar "acc")) (EIf (EApp (EApp (EVar "ieCandidacyVisibleAt") (EVar "cur")) (EVar "o")) (EApp (EApp (EApp (EVar "ieSnapAt") (EVar "cur")) (EVar "rest")) (EVar "u")) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "__fallthrough__") (ELit LUnit)))))
-(DTypeSig true "ieRowsVisibleAt" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
-(DFunDef false "ieRowsVisibleAt" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieCandidacyVisibleAt") (EVar "cur")) (EApp (EVar "ieRowOrd") (EVar "r"))))) (EFieldAccess (EVar "env") "ieRows")))
+(DTypeSig true "ieUniverse" (TyFun (TyCon "ImplEnv") (TyCon "ImplUniverse")))
+(DFunDef false "ieUniverse" ((PVar "env")) (EApp (EApp (EApp (EVar "ImplUniverse") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))
 (DTypeSig true "ieRowsAll" (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow"))))
-(DFunDef false "ieRowsAll" ((PVar "env")) (EFieldAccess (EVar "env") "ieRows"))
+(DFunDef false "ieRowsAll" ((PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EFieldAccess (EVar "env") "ieRows")))
 (DTypeSig true "ieRowsOwnedBy" (TyFun (TyCon "Int") (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
 (DFunDef false "ieRowsOwnedBy" ((PVar "cur") (PVar "env")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "==" (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "cur")))) (EFieldAccess (EVar "env") "ieRows")))
 (DTypeSig false "ceRowKey" (TyFun (TyCon "CeRow") (TyCon "RegKey")))
@@ -5824,17 +5566,8 @@ methodRowSameNameView rows =
 (DFunDef false "ieRowHeadTriple" ((PCon "None")) (EVar "None"))
 (DFunDef false "ieRowHeadTriple" ((PCon "Some" (PCon "ImplRow" PWild PWild PWild (PAs "tys" (PCons (PVar "headTy") PWild)) (PVar "reqs") PWild PWild))) (EApp (EVar "Some") (ETuple (EVar "headTy") (EVar "tys") (EVar "reqs"))))
 (DFunDef false "ieRowHeadTriple" ((PCon "Some" PWild)) (EVar "None"))
-(DTypeSig false "growImplUniverse" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse"))))
-(DFunDef false "growImplUniverse" ((PList) (PVar "univ")) (EVar "univ"))
-(DFunDef false "growImplUniverse" ((PCons (PVar "t") (PVar "rest")) (PVar "univ")) (EApp (EApp (EVar "growImplUniverse") (EVar "rest")) (EApp (EApp (EVar "insertUnivImpl") (EVar "univ")) (EVar "t"))))
-(DTypeSig false "insertUnivImpl" (TyFun (TyCon "ImplUniverse") (TyFun (TyTuple (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))) (TyCon "ImplUniverse"))))
-(DFunDef false "insertUnivImpl" ((PVar "univ") (PTuple (PVar "iface") (PVar "tys") (PVar "reqs"))) (EApp (EApp (EApp (EApp (EVar "insertUnivImplKeys") (EApp (EVar "oblIfaceKeys") (EVar "iface"))) (EVar "tys")) (EVar "reqs")) (EVar "univ")))
-(DTypeSig false "insertUnivImplKeys" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse"))))))
-(DFunDef false "insertUnivImplKeys" ((PVar "xs0") (PVar "tys") (PVar "reqs") (PVar "univ0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "univ")) (EVar "univ")) (clause ((PCons (PVar "ifk") (PVar "rest")) (PVar "univ")) (EApp (EApp (EVar "go") (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "insertUnivImplAt") (EVar "ifk")) (EVar "tys")) (EVar "reqs")) (EVar "univ")))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "univ0"))))
 (DTypeSig false "oblIfaceKeys" (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "TabKey"))))
 (DFunDef false "oblIfaceKeys" ((PVar "ir")) (EMatch (EFieldAccess (EVar "ir") "irOrigin") (arm (PCon "OriginUnresolved") () (EListLit (EApp (EApp (EVar "TkBare") (EVar "NsIface")) (EFieldAccess (EVar "ir") "irName")))) (arm PWild () (EListLit (EApp (EVar "oblIfaceKey") (EVar "ir")) (EApp (EApp (EVar "TkBare") (EVar "NsIface")) (EFieldAccess (EVar "ir") "irName"))))))
-(DTypeSig false "insertUnivImplAt" (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Require")) (TyFun (TyCon "ImplUniverse") (TyCon "ImplUniverse"))))))
-(DFunDef false "insertUnivImplAt" ((PVar "ifk") (PVar "tys") (PVar "reqs") (PCon "ImplUniverse" (PVar "conc") (PVar "hl"))) (EMatch (EApp (EVar "univReceiverTag") (EVar "tys")) (arm (PCon "Some" (PVar "hk")) () (EApp (EApp (EVar "ImplUniverse") (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyNTab") (EListLit (EVar "ifk") (EApp (EVar "dispHeadTab") (EVar "hk"))))) (ETuple (EVar "tys") (EVar "reqs"))) (EVar "conc"))) (EVar "hl"))) (arm (PCon "None") () (EApp (EApp (EVar "ImplUniverse") (EVar "conc")) (EApp (EApp (EApp (EVar "mregAppendK") (EApp (EVar "regKeyOfTab") (EVar "ifk"))) (ETuple (EVar "tys") (EVar "reqs"))) (EVar "hl"))))))
 (DTypeSig true "oblIfaceKey" (TyFun (TyCon "IfaceRef") (TyCon "TabKey")))
 (DFunDef false "oblIfaceKey" ((PVar "ir")) (EApp (EApp (EApp (EVar "tabKeyOf") (EVar "NsIface")) (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "ir") "irName")))
 (DTypeSig true "dispHeadTab" (TyFun (TyCon "HeadKey") (TyCon "TabKey")))
@@ -5988,20 +5721,12 @@ methodRowSameNameView rows =
 (DTypeSig true "builtinIfaceRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "IfaceRef"))))
 (DFunDef false "builtinIfaceRef" ((PVar "gctx") (PVar "c")) (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "builtinClassName") (EVar "c"))) (fa "irOrigin" (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))))))
 (DTypeSig true "buildFlatImplEnv" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplEnv")))
-(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "indexed") ((fa "ieRows" (EVar "rows")) (fa "ieUnivSnaps" (EApp (EVar "ieBuildSnaps") (EVar "rows"))))))))
+(DFunDef false "buildFlatImplEnv" ((PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoLet false false (PVar "indexed") (EApp (EApp (EVar "ieIndexRows") (EVar "rows")) (EVar "emptyImplEnv"))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "indexed") ((fa "ieRows" (EVar "rows")))))))
 (DTypeSig false "ieIndexRows" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieIndexRows" ((PList) (PVar "env")) (EVar "env"))
 (DFunDef false "ieIndexRows" ((PCons (PVar "r") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "ieIndexRows") (EVar "rest")) (EApp (EApp (EVar "ieFileRow") (EVar "r")) (EVar "env"))))
-(DTypeSig false "ieBuildSnaps" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse")))))
-(DFunDef false "ieBuildSnaps" ((PVar "rows")) (EApp (EVar "reverseL") (EApp (EVar "fst") (EApp (EApp (EVar "ieBuildSnapsGo") (EVar "rows")) (EVar "ieSnapZero")))))
-(DTypeSig false "ieBuildSnapsGo" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "ImplUniverse"))) (TyCon "ImplUniverse")))))
-(DFunDef false "ieBuildSnapsGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ieBuildSnapsGo" ((PCons (PVar "r") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PTuple (PVar "run") (PVar "more")) (EApp (EApp (EApp (EVar "ieSameOrdRun") (EApp (EVar "ieRowOrd") (EVar "r"))) (EBinOp "::" (EVar "r") (EVar "rest"))) (EListLit))) (DoExpr (EApp (EApp (EVar "ieBuildSnapsGo") (EVar "more")) (EApp (EApp (EVar "ieSnapStep") (EVar "run")) (EVar "acc"))))))
-(DTypeSig false "ieSameOrdRun" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyTuple (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
-(DFunDef false "ieSameOrdRun" (PWild (PList) (PVar "acc")) (ETuple (EApp (EVar "reverseL") (EVar "acc")) (EListLit)))
-(DFunDef false "ieSameOrdRun" ((PVar "o") (PCons (PVar "r") (PVar "rest")) (PVar "acc")) (EIf (EBinOp "==" (EApp (EVar "ieRowOrd") (EVar "r")) (EVar "o")) (EApp (EApp (EApp (EVar "ieSameOrdRun") (EVar "o")) (EVar "rest")) (EBinOp "::" (EVar "r") (EVar "acc"))) (EIf (EVar "otherwise") (ETuple (EApp (EVar "reverseL") (EVar "acc")) (EBinOp "::" (EVar "r") (EVar "rest"))) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DTypeSig true "buildImplUniverse" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplUniverse")))
-(DFunDef false "buildImplUniverse" ((PVar "prog")) (EApp (EApp (EVar "growImplUniverse") (EApp (EVar "implDeclsWithReqs") (EVar "prog"))) (EVar "emptyImplUniverse")))
+(DFunDef false "buildImplUniverse" ((PVar "prog")) (EBlock (DoLet false false (PVar "env") (EApp (EVar "buildFlatImplEnv") (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))))
 (DTypeSig true "methodRowTestIface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Decl"))))))
 (DFunDef false "methodRowTestIface" ((PVar "moduleId") (PVar "name") (PVar "typarams") (PVar "methods")) (ERecordCreate "DInterface" ((fa "pub" (EVar "False")) (fa "def" (EVar "False")) (fa "name" (EVar "name")) (fa "typarams" (EVar "typarams")) (fa "typaramKinds" (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "None"))) (EVar "typarams"))) (fa "supers" (EListLit)) (fa "methods" (EVar "methods")) (fa "ifaceOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "ifaceNameLoc" (EVar "None")))))
 (DTypeSig true "methodRowTestConstraint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Constraint")))))

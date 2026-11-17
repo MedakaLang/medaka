@@ -49,7 +49,7 @@ count = 3
 [[entry]]
 file = "compiler/backend/trmc_analysis.mdk"
 rule = "rule-comment-emoji"
-count = 2
+count = 1
 
 [[entry]]
 file = "compiler/backend/trmc_analysis.mdk"
@@ -85,11 +85,6 @@ count = 2
 file = "compiler/backend/wasm_preamble.mdk"
 rule = "rule-comment-shout"
 count = 1
-
-[[entry]]
-file = "compiler/backend/wasm_reach.mdk"
-rule = "rule-comment-shout"
-count = 3
 
 [[entry]]
 file = "compiler/driver/build_cmd.mdk"
@@ -139,7 +134,7 @@ count = 3
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
 rule = "rule-comment-emoji"
-count = 10
+count = 6
 
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
@@ -149,7 +144,7 @@ count = 2
 [[entry]]
 file = "compiler/driver/medaka_cli.mdk"
 rule = "rule-comment-shout"
-count = 11
+count = 6
 
 [[entry]]
 file = "compiler/entries/check_batch.mdk"
@@ -224,7 +219,7 @@ count = 8
 [[entry]]
 file = "compiler/eval/eval.mdk"
 rule = "rule-comment-emoji"
-count = 13
+count = 12
 
 [[entry]]
 file = "compiler/eval/eval.mdk"
@@ -524,12 +519,12 @@ count = 1
 [[entry]]
 file = "compiler/types/registry.mdk"
 rule = "rule-comment-emoji"
-count = 35
+count = 34
 
 [[entry]]
 file = "compiler/types/registry.mdk"
 rule = "rule-comment-shout"
-count = 33
+count = 32
 
 [[entry]]
 file = "compiler/types/registry_test.mdk"
@@ -564,17 +559,12 @@ count = 2
 [[entry]]
 file = "compiler/types/tc_env.mdk"
 rule = "rule-comment-history"
-count = 7
+count = 6
 
 [[entry]]
 file = "compiler/types/tc_env.mdk"
 rule = "rule-comment-ruling"
 count = 1
-
-[[entry]]
-file = "compiler/types/tc_env.mdk"
-rule = "rule-comment-tombstone"
-count = 2
 
 [[entry]]
 file = "compiler/types/tc_scope.mdk"

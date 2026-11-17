@@ -38,6 +38,7 @@ cohPreludeOrd : Int
 cohPreludeRows : ImplEnv -> List ImplRow
 cohPushHard : ModuleCtx -> Option (String, Option Loc) -> Unit
 cohPushSoft : ModuleCtx -> Option (String, Option Loc) -> Unit
+cohReaches : Map String (Map String Unit) -> String -> String -> Bool
 cohRowsOf : ImplEnv -> List ImplRow
 cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 cohSameIface : IfaceRef -> IfaceRef -> Bool
@@ -49,6 +50,7 @@ cohSoftInScope : CohSweep -> String -> String -> Bool
 cohStep : Mono -> Mono -> MStep Int Mono Mono
 cohStrictlyMoreSpecific : List Mono -> List Mono -> Bool
 cohSubsumes : List Mono -> List Mono -> Bool
+cohUnrelated : CohSweep -> String -> String -> Bool
 cohWhereSuffix : String -> String -> String
 constraintPredicateSlot : ModuleCtx -> List (String, Mono) -> Constraint -> PredicateSlot
 constraintSlotId : List String -> List (String, Mono) -> Constraint -> List Int
@@ -58,7 +60,8 @@ derivedImplDeclLoc : List Decl -> List Ty -> Option Loc
 derivingTypeLoc : Decl -> Option Loc
 firstImplMethodLoc : List ImplMethod -> Option Loc
 gatesBodyCascade : MethodBodyKind -> Bool
-globalCoherenceConflict : ModuleCtx -> ImplEnv -> (Option String, Option String)
+globalCoherenceConflict : ModuleCtx -> Map String (Map String Unit) -> ImplEnv -> (Option String, Option String)
+graphCoherenceConflict : ModuleCtx -> (Option String, Option String)
 headRemainingKinds : ModuleCtx -> TyConOrigin -> String -> Int -> Option (List Kind)
 headVarNarrowed : List (String, HeadVarRoot) -> List (String, HeadVarRoot) -> (String, HeadVarRoot) -> Bool
 headVarsNarrowedBy : List (String, HeadVarRoot) -> List (String, Mono) -> List String

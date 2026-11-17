@@ -15,9 +15,8 @@ trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 RTFILE="$ROOT/stdlib/runtime.mdk"
 COREFILE="$ROOT/stdlib/core.mdk"
 
-IFACE_DECLS='public export data Box = Box Int
-
-export interface Basic t where
+BOX_DECL='data Box = Box Int'
+IFACE_DECLS='export interface Basic t where
   label : t -> String
 
 export interface Fancy t requires Basic t where
@@ -36,9 +35,9 @@ SHADOW_SAME='isEven : Int -> Bool
 isEven n = n % 2 == 1'
 
 mkdir -p "$WORK/default-one" "$WORK/default-split" "$WORK/shadow-diff-one" "$WORK/shadow-diff-split" "$WORK/shadow-same-one" "$WORK/shadow-same-split"
-printf '%s\n\n%s\n\n%s\n' "$IFACE_DECLS" "$IFACE_IMPL" "$IFACE_MAIN" > "$WORK/default-one/main.mdk"
+printf '%s\n\n%s\n\n%s\n\n%s\n' "$BOX_DECL" "$IFACE_DECLS" "$IFACE_IMPL" "$IFACE_MAIN" > "$WORK/default-one/main.mdk"
 printf '%s\n' "$IFACE_DECLS" > "$WORK/default-split/iface.mdk"
-printf 'import iface.{Box, Basic, Fancy, label, describe}\n\n%s\n\n%s\n' "$IFACE_IMPL" "$IFACE_MAIN" > "$WORK/default-split/main.mdk"
+printf 'import iface.{Basic, Fancy, label, describe}\n\n%s\n\n%s\n\n%s\n' "$BOX_DECL" "$IFACE_IMPL" "$IFACE_MAIN" > "$WORK/default-split/main.mdk"
 printf '%s\n\nmain = println (isEven 3)\n' "$SHADOW_DIFF" > "$WORK/shadow-diff-one/main.mdk"
 printf '%s\n' "$SHADOW_HELPER" > "$WORK/shadow-diff-split/helper.mdk"
 printf 'import helper.{three}\n\n%s\n\nmain = println (isEven three)\n' "$SHADOW_DIFF" > "$WORK/shadow-diff-split/main.mdk"

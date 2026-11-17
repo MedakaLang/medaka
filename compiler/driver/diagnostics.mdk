@@ -3176,6 +3176,7 @@ checkJsonFileParts allowInternal rsrc csrc target stdlibDir =
         _ => FrontGraph modsWithPath (desugaredModPairs modsWithPath)
       let chainKey = chainKeyOf target roots
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+        diOwnershipKnown = True,
         diSibling = siblingPairsOf roots modsWithPath,
       }
       let front = frontEnd (stdlibExportsReader stdlibDir) (checkDriveReport

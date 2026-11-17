@@ -1,0 +1,7 @@
+cell = Ref None
+
+shown u = display !cell
+
+main =
+  cell := Some 1
+  println (shown ())

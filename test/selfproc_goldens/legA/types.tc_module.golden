@@ -55,7 +55,6 @@ memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -
 memberPeelSource : ModuleCtx -> List (String, Ty) -> String -> Mono -> Option Mono
 membersSpanLoc : Map String (List (List Pat, Expr)) -> List String -> Option Loc
 moduleRefNameSet : List Decl -> Map String Unit
-moduleUnimportedSelections : GraphCtx -> String -> ModuleCtx -> List (String, ImplRow)
 oracleImportDecls : GraphCtx -> List Decl -> Int -> List DeclEnvModule -> List Decl
 oracleImportDeclsOf : GraphCtx -> Int -> List DeclEnvModule -> Decl -> List Decl
 ordinalIsSentinel : Int -> Bool
@@ -87,7 +86,7 @@ registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
 reportAmbiguousImports : ModuleCtx -> List Decl -> Unit
 reportUnsolvedExport : ModuleCtx -> Map String (List (List Pat, Expr)) -> Map Int Unit -> (String, Map Int Unit) -> Map Int Unit
 rootCellsOf : Map String Unit -> List (String, Scheme) -> List (String, Map Int Unit)
-runFinalChecks : ModuleCtx -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
+runFinalChecks : ModuleCtx -> String -> List Decl -> ClassEnv -> ClassEnv -> ImplEnv -> ImplEnv -> Int -> Unit
 scopeMembers : ModuleCtx -> ScopeId -> Map String (List (List Pat, Expr)) -> List (String, Mono) -> List ScopedMember
 scopedMemberBinding : ScopedMember -> (String, EnvBinding)
 seedBuiltinClasses : GraphCtx -> String -> List Decl -> Unit

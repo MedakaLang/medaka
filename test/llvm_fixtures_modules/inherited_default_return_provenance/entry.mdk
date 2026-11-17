@@ -2,10 +2,15 @@
 -- default body owned by supply::Supply, while this impl supplies only `seed`.
 import supply.{Supply(..), seed, copy}
 
-impl Supply Int where
-  seed = 41
+data Seeded = Seeded Int
 
-answer : Int
+impl Supply Seeded where
+  seed = Seeded 41
+
+answer : Seeded
 answer = copy
 
-main = putStrLn (intToString answer)
+unwrap : Seeded -> Int
+unwrap (Seeded n) = n
+
+main = putStrLn (intToString (unwrap answer))

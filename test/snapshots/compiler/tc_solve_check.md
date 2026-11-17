@@ -1,5 +1,5 @@
 # META
-source_lines=3617
+source_lines=3601
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_check: the solver boundary judgments and the write side of a binder's dictionary
@@ -78,7 +78,7 @@ import types.tc_types.{
   dynFor,
   GoalWindow,
   GraphCtx,
-  ImplRow,
+  ImplRow(..),
   ImplUniverse,
   MethodReturnRequest,
   MethodReturnResolution,
@@ -1242,9 +1242,9 @@ ifaceSupersOf (_ :: rest) target = ifaceSupersOf rest target
 
 -- does some impl in the bucket have a RECEIVER (first head type) matching the single
 -- dispatch mono [dm]?  (the call-obligation path carries only the receiver mono.)
-bucketRecvMatch : List (List Ty, List Require) -> Mono -> Bool
+bucketRecvMatch : List ImplRow -> Mono -> Bool
 bucketRecvMatch [] _ = False
-bucketRecvMatch ((tys, _) :: rest) dm = match tys
+bucketRecvMatch ((ImplRow _ _ _ tys _ _ _) :: rest) dm = match tys
   recv :: _ => match matchTyMono recv dm
     Some _ => True
     None => bucketRecvMatch rest dm
@@ -1677,7 +1677,7 @@ checkOneCallObligationNoImpl mctx iface args loc scope =
 -- #1867 + PERF (#1974): the ONE call-obligation verdict, answered from ONE pair of
 -- bucket lookups.  It fuses two questions over THE SAME buckets, the truncation test
 -- and the match test, which asked separately would each re-mint (and re-RENDER, see
--- `insertUnivImplAt`) its registry key:
+-- `ieInsertRowAt`) its registry key:
 --   `None`       — the goal is a TRUNCATION of a k-parameter predicate, k > its own
 --                  arity: some impl of [iface] this goal could reach declares more head
 --                  types than the goal carries.  Scoped to arity 1 because that is the
@@ -1711,9 +1711,8 @@ oblCallVerdict _mctx univ iface [a0] =
       Some (bucketRecvMatch cb a0 || bucketRecvMatch hb a0)
 oblCallVerdict mctx univ iface args = Some (implMatchesU mctx univ iface args)
 
-bucketAnyLonger : List (List Ty, List Require) -> Int -> Bool
-bucketAnyLonger [] _ = False
-bucketAnyLonger ((tys, _) :: rest) n = listLen tys > n || bucketAnyLonger rest n
+bucketAnyLonger : List ImplRow -> Int -> Bool
+bucketAnyLonger rows n = anyList (row => listLen (ieRowTys row) > n) rows
 
 -- The verdict on a call-channel goal still open when the module's obligations are
 -- checked: the same candidates and the same verdict a boundary gives
@@ -2207,12 +2206,9 @@ reqObligationsFor use sx univ iface args =
 -- (`Tag (Wrap Int)` — from a type signature, or from literal defaulting on a nullary
 -- binding) is discharged here instead, by the end-of-body obligation checker
 -- (`checkOneCallObligation` -> `checkNestedReqs` -> this function), which has the SAME
--- split.  `oblCallVerdict` accepts over the graph-global `IE` while
--- `findMatchingImplReqsU`'s evidence legs could not recover the requires.  ARCH
--- The only prefix read left is the HEADLESS fallback `firstReqMatch
--- (univHeadless univ iface)` over `residualUnivRef` — see Door 4's block for the full
--- narrowing.  The split is narrower, not closed — so the impl's
--- `requires` are never recovered, no dict is built, and the emitted call is one
+-- split.  `oblCallVerdict` accepts over the module-scoped `IE` while
+-- `findMatchingImplReqsU`'s evidence legs could not recover the requires, so
+-- no dict is built, and the emitted call is one
 -- argument short of the impl it dispatches to.
 -- MEASURED at `0b953165` on #1564's own four files with `export nest : Int -> String`
 -- added to `nest.mdk` and NOTHING else changed: `check` exit 0 (`main : Unit`),
@@ -3126,27 +3122,21 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
                         args)))
 
 -- ── #1564 / Stage A "Door 4": the un-plumbed case is a LOUD reject ────────────
--- `residualPredsOf`'s `None` arm conflates TWO facts, and since the instance axis went
--- graph-global (issue 1112) they are not the same fact:
+-- `residualPredsOf`'s `None` arm conflates TWO facts, and they are not the same fact:
 --   (a) NO impl of this interface matches these arguments anywhere — the ordinary
 --       "nothing to reduce against" terminal, owned by the call/req checkers (and, for
 --       the partially-ground shape, still under-reported: issue 1578).  Unchanged: [].
 --   (b) an impl DOES match — `implMatchesU` says so over the very same `ImplUniverse`
 --       this arm just consulted — but `findMatchingImplReqsU` could not hand back its
 --       `requires`.
---       The CONCRETE leg (`concreteReqMatchByIface`) reads the graph-global
---       `bodyImplEnvRef`.  The HEADLESS fallback does not: `findMatchingImplReqsU`'s
---       headless leg is `firstReqMatch (univHeadless univ iface)`, read off
---       `residualUnivRef` — the `ImplUniverse` projected at THIS module's ordinal, i.e.
---       a topological prefix.  So candidacy can span the whole module graph while the
---       evidence registry does not, and a goal whose only matching impl is HEADLESS
---       and declared in a module that sorts LATER than the goal's own is admitted with
+--       The CONCRETE leg (`concreteReqMatchByIface`) reads `bodyImplEnvRef`; the
+--       HEADLESS fallback is `firstReqMatch (univHeadless univ iface)`, read off
+--       `residualUnivRef`.  Both are views of the module's scoped `IE`; a goal whose
+--       matching impl's `requires` neither leg recovers is admitted with
 --       no requires, no residual, no `λd̄.` slot and no route dict.
---       This arm must reject: the prefix-read fallbacks are a live residual, and no
---       probe has yet reached them in a way that DIVERGES; that is a negative result,
---       not a clearance.
--- (b) is a MISCOMPILE, not a false reject — MEASURED on
--- `test/must_fail_fixtures/1564-import-order-decides-conditional-impl-candidacy`:
+--       This arm must reject.
+-- (b) is a MISCOMPILE, not a false reject — MEASURED on #1564's program (the D4b and
+-- SA-4b legs of `test/diff_compiler_check_cli_modules.sh` hold its accepted form):
 -- `check` exit 0 (`main : Unit`), `run` exit 1 `E-PANIC: putStrLn: not a String`,
 -- `build` exit 0, and the built binary exit **139**, because `@mdk_impl_Wrap_tagOf` is
 -- emitted arity-2 and called arity-1: the value cell lands in the dict slot and the impl
@@ -3157,10 +3147,8 @@ residualPredsOf sx chosen walk0 iface0 args0 = go walk0 iface0 args0
 -- states the principle: only making the cliff LOUD removes the silent wrongness.
 -- What this is not.  It does not route the evidence and it does not make
 -- DICT-SEMANTICS C4/I2 true — C4 is a conjunction ("consult the same instance set AND
--- produce the same evidence"), and only the first conjunct is delivered.  The
--- CONCRETE reader reads `IE`; the headless evidence leg is prefix-read
--- (`TYPECHECK-TARGET-ARCHITECTURE.md`'s deferral row), so this arm converts a segfault
--- into a located reject and nothing more; it drains when THAT leg moves, not before.
+-- produce the same evidence"), and only the first conjunct is delivered.  This arm
+-- converts a segfault into a located reject and nothing more.
 -- Why the test is over the same `univ`, and not a broader one: it is the EXISTENCE
 -- twin of the matcher that just failed (same buckets, same
 -- `implHeadMatchesArgs`/`implHeadSubst` success condition, same headless fallback), so
@@ -3258,17 +3246,13 @@ unroutedResidual sx iface args
 -- it is a concrete tycon.
 -- `goalHeadCon`'s `None` — a bare-tyvar receiver — is NOT refutable and must answer
 -- False: that is #1905's own goal, and rejecting it is the false reject above.
--- READ OVER `bodyImplEnvRef`, THE GRAPH-global registry, not `residualUnivRef`.
+-- READ OVER `bodyImplEnvRef`, the registry, not `residualUnivRef`.
 -- Deliberate, and NOT a second selector: this is an existence read, the only decision it
 -- makes is reject-vs-defer, and it is the twin of `ieCandidatesForIface` — same two
 -- bucket reads (the goal head's own bucket plus the headless one), same
 -- `ieRowIfaceMatches` comparator, minus the head-vector match candidacy must not apply.
--- `residualUnivRef` is the universe projected at THIS module's ordinal, i.e. a
--- topological PREFIX (Door 4's block above derives this at length); keying a REJECT on a
--- prefix would reject a program whose only matching impl is declared in a
--- later-sorting module — a false reject decided by module order, which is the exact
--- failure shape #1564 is.  Reading the graph-global registry fails toward DEFERRAL,
--- and a deferred goal still gets its verdict at the use site.
+-- Reading the registry fails toward DEFERRAL, and a deferred goal still gets its
+-- verdict at the use site.
 --
 -- #1939 / #1938 (OPEN WORLD): THE HEAD-candidacy test is necessary but not
 -- Sufficient, and on its own it refutes by what the compilation unit happens to have
@@ -3622,7 +3606,7 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "HeadScope" true) (mem "HeadUse" true) (mem "SigVars" false) (mem "Provenance" true) (mem "PredicateSlotArgs" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "NumBoundaryDisposition" true) (mem "MethodReturnTraceStage" true) (mem "GoalReach" true) (mem "GivenProvenance" true) (mem "GivenMatch" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClass" true) (mem "ArmedGuard" true) (mem "CSlot" true) (mem "JoinContext" true) (mem "LocalAbs" true) (mem "NumGuard" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "ReqStep" true) (mem "SiteCtx" true) (mem "SuperGoalEntry" true) (mem "UObligation" true) (mem "ClassEnv" false) (mem "FunSlotTable" false) (mem "funSlotRowsNamed" false) (mem "funSlotTableAfterModule" false) (mem "ModulePassRows" true) (mem "predicateSlotIndexDeduped" false) (mem "predicateSlotIndexFront" false) (mem "predicateSlotIndexInsert" false) (mem "predicateSlotIndexKept" false) (mem "predicateSlotIndexMap" false) (mem "predicateSlotIndexOf" false) (mem "predicateSlotIndexOwn" false) (mem "predicateSlotIndexOwnRows" false) (mem "predicateSlotRowWithoutArgs" false) (mem "PredicateSlotSeed" true) (mem "predicateSlotSeed" false) (mem "predicateSlotsWithoutArgs" false) (mem "ConstraintReg" false) (mem "DeclaringBinder" false) (mem "DynCtx" false) (mem "dynFor" false) (mem "GoalWindow" false) (mem "GraphCtx" false) (mem "ImplRow" false) (mem "ImplUniverse" false) (mem "MethodReturnRequest" false) (mem "MethodReturnResolution" false) (mem "ModuleCtx" false) (mem "NumBoundary" false) (mem "PendingDictApp" false) (mem "ReqWalk" false) (mem "ScopedImplMethod" false) (mem "ScopedScheme" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "HeadScope" true) (mem "HeadUse" true) (mem "SigVars" false) (mem "Provenance" true) (mem "PredicateSlotArgs" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "NumBoundaryDisposition" true) (mem "MethodReturnTraceStage" true) (mem "GoalReach" true) (mem "GivenProvenance" true) (mem "GivenMatch" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClass" true) (mem "ArmedGuard" true) (mem "CSlot" true) (mem "JoinContext" true) (mem "LocalAbs" true) (mem "NumGuard" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "ReqStep" true) (mem "SiteCtx" true) (mem "SuperGoalEntry" true) (mem "UObligation" true) (mem "ClassEnv" false) (mem "FunSlotTable" false) (mem "funSlotRowsNamed" false) (mem "funSlotTableAfterModule" false) (mem "ModulePassRows" true) (mem "predicateSlotIndexDeduped" false) (mem "predicateSlotIndexFront" false) (mem "predicateSlotIndexInsert" false) (mem "predicateSlotIndexKept" false) (mem "predicateSlotIndexMap" false) (mem "predicateSlotIndexOf" false) (mem "predicateSlotIndexOwn" false) (mem "predicateSlotIndexOwnRows" false) (mem "predicateSlotRowWithoutArgs" false) (mem "PredicateSlotSeed" true) (mem "predicateSlotSeed" false) (mem "predicateSlotsWithoutArgs" false) (mem "ConstraintReg" false) (mem "DeclaringBinder" false) (mem "DynCtx" false) (mem "dynFor" false) (mem "GoalWindow" false) (mem "GraphCtx" false) (mem "ImplRow" true) (mem "ImplUniverse" false) (mem "MethodReturnRequest" false) (mem "MethodReturnResolution" false) (mem "ModuleCtx" false) (mem "NumBoundary" false) (mem "PendingDictApp" false) (mem "ReqWalk" false) (mem "ScopedImplMethod" false) (mem "ScopedScheme" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyListM" false) (mem "boundTvarId" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "concreteHeadVarIds" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "dedupI" false) (mem "findTvarInMono" false) (mem "headTyconMono" false) (mem "isBareTyvarMono" false) (mem "locEq" false) (mem "matchTyMono" false) (mem "monoArgUnboundIds" false) (mem "monoClosed" false) (mem "monosTvarIds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "schemeIds" false) (mem "sigCellsOf" false) (mem "sigRigidBindings" false) (mem "spineHeadMono" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tyvarId" false) (mem "abstractSlotIds" false) (mem "declaredOblArgOk" false) (mem "oblArgKey" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "elselessIfHelp" false) (mem "ordinalWord" false) (mem "qualifiedIfaceLabel" false) (mem "requiresUnroutedMsg" false) (mem "sigVarGoalMsg" false) (mem "undeclaredConstraintMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "renderEvidenceBinder" false) (mem "wWindow" false))))
@@ -3772,9 +3756,9 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 (DFunDef false "ifaceSupersOf" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "target")) (EMatch (EApp (EApp (EVar "ifaceSupersOf") (EListLit (EVar "d"))) (EVar "target")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "ifaceSupersOf") (EVar "rest")) (EVar "target")))))
 (DFunDef false "ifaceSupersOf" ((PCons (PRec "DInterface" ((rf "pub" PWild) (rf "def" PWild) (rf "name" None) (rf "typarams" None) (rf "supers" None) (rf "methods" PWild)) false) (PVar "rest")) (PVar "target")) (EIf (EBinOp "==" (EVar "name") (EVar "target")) (EApp (EVar "Some") (ETuple (EVar "typarams") (EVar "supers"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "ifaceSupersOf") (EVar "rest")) (EVar "target")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "ifaceSupersOf" ((PCons PWild (PVar "rest")) (PVar "target")) (EApp (EApp (EVar "ifaceSupersOf") (EVar "rest")) (EVar "target")))
-(DTypeSig false "bucketRecvMatch" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DTypeSig false "bucketRecvMatch" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "bucketRecvMatch" ((PList) PWild) (EVar "False"))
-(DFunDef false "bucketRecvMatch" ((PCons (PTuple (PVar "tys") PWild) (PVar "rest")) (PVar "dm")) (EMatch (EVar "tys") (arm (PCons (PVar "recv") PWild) () (EMatch (EApp (EApp (EVar "matchTyMono") (EVar "recv")) (EVar "dm")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm"))))) (arm (PList) () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm")))))
+(DFunDef false "bucketRecvMatch" ((PCons (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild) (PVar "rest")) (PVar "dm")) (EMatch (EVar "tys") (arm (PCons (PVar "recv") PWild) () (EMatch (EApp (EApp (EVar "matchTyMono") (EVar "recv")) (EVar "dm")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm"))))) (arm (PList) () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm")))))
 (DTypeSig true "checkCallObligationsU" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "ImplUniverse") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit"))))))
 (DFunDef false "checkCallObligationsU" ((PVar "mctx") (PVar "deferNonGround") (PVar "univ") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "iface") (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (DoLet false false (PVar "occs") (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o"))) (DoLet false false (PVar "loc") (EFieldAccess (EVar "o") "loc")) (DoExpr (EMatch (EFieldAccess (EVar "o") "oblProj") (arm (PCon "OpExactReturn" (PVar "request")) () (EBlock (DoExpr (EIf (EApp (EApp (EVar "methodReturnAmbiguousWithoutGiven") (EVar "mctx")) (EVar "request")) (EApp (EApp (EApp (EApp (EVar "pushAmbiguityAt") (EVar "mctx")) (EVar "False")) (EVar "loc")) (EApp (EVar "ambiguousImplMsg") (EFieldAccess (EFieldAccess (EVar "request") "mrrIface") "irName"))) (EMatch (EApp (EApp (EVar "methodReturnWanted") (EVar "mctx")) (EVar "request")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "consumeExactReturnOutcome") (EVar "mctx")) (EVar "univ")) (EVar "request")) (EApp (EApp (EVar "solveExactReturnOnce") (EApp (EVar "siteFor") (EVar "mctx"))) (EVar "request")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneCallObligation") (EVar "mctx")) (EVar "deferNonGround")) (EVar "univ")) (EVar "iface")) (EVar "occs")) (EVar "loc")) (EFieldAccess (EVar "o") "uoScope")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "noteMethodReturnTrace") (EVar "mctx")) (EVar "MRTChecked")) (EVar "request")) (EVar "None")) (EListLit))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneCallObligation") (EVar "mctx")) (EVar "deferNonGround")) (EVar "univ")) (EVar "iface")) (EVar "occs")) (EVar "loc")) (EFieldAccess (EVar "o") "uoScope"))))) (DoExpr (EApp (EApp (EApp (EVar "noteNumericObligationChecked") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")) (EVar "occs"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "consumeExactReturnOutcome" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "MethodReturnRequest") (TyFun (TyCon "MethodReturnResolution") (TyCon "Unit"))))))
@@ -3799,9 +3783,8 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 (DTypeSig false "oblCallVerdict" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Bool")))))))
 (DFunDef false "oblCallVerdict" ((PVar "_mctx") (PVar "univ") (PVar "iface") (PList (PVar "a0"))) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EApp (EVar "univConcreteBucket") (EVar "univ")) (EVar "iface")) (EApp (EVar "headTyconMono") (EVar "a0")))) (DoExpr (EIf (EApp (EApp (EVar "bucketAnyLonger") (EVar "cb")) (ELit (LInt 1))) (EVar "None") (EBlock (DoLet false false (PVar "hb") (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (DoExpr (EIf (EApp (EApp (EVar "bucketAnyLonger") (EVar "hb")) (ELit (LInt 1))) (EVar "None") (EApp (EVar "Some") (EBinOp "||" (EApp (EApp (EVar "bucketRecvMatch") (EVar "cb")) (EVar "a0")) (EApp (EApp (EVar "bucketRecvMatch") (EVar "hb")) (EVar "a0")))))))))))
 (DFunDef false "oblCallVerdict" ((PVar "mctx") (PVar "univ") (PVar "iface") (PVar "args")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "implMatchesU") (EVar "mctx")) (EVar "univ")) (EVar "iface")) (EVar "args"))))
-(DTypeSig false "bucketAnyLonger" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "bucketAnyLonger" ((PList) PWild) (EVar "False"))
-(DFunDef false "bucketAnyLonger" ((PCons (PTuple (PVar "tys") PWild) (PVar "rest")) (PVar "n")) (EBinOp "||" (EBinOp ">" (EApp (EVar "listLen") (EVar "tys")) (EVar "n")) (EApp (EApp (EVar "bucketAnyLonger") (EVar "rest")) (EVar "n"))))
+(DTypeSig false "bucketAnyLonger" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "bucketAnyLonger" ((PVar "rows") (PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "n")))) (EVar "rows")))
 (DTypeSig false "checkUndeterminedObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))
 (DFunDef false "checkUndeterminedObligations" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "loc") (PVar "scope")) (EBlock (DoLet false false (PVar "rigidIds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value")) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "undeterminedGoalExempt") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "sigCellsOf") (EVar "rigidIds")) (EApp (EApp (EVar "flatMap") (EVar "monoVarCells")) (EVar "args"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportUndeterminedGoal") (EVar "mctx")) (EVar "rigidIds")) (EApp (EApp (EVar "goalWindowOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EListLit))) (EVar "iface")) (EVar "args")) (EVar "loc")) (ELit LUnit)))))
 (DTypeSig false "verdictCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalWindow") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))))
@@ -3999,7 +3982,7 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "HeadScope" true) (mem "HeadUse" true) (mem "SigVars" false) (mem "Provenance" true) (mem "PredicateSlotArgs" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "NumBoundaryDisposition" true) (mem "MethodReturnTraceStage" true) (mem "GoalReach" true) (mem "GivenProvenance" true) (mem "GivenMatch" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClass" true) (mem "ArmedGuard" true) (mem "CSlot" true) (mem "JoinContext" true) (mem "LocalAbs" true) (mem "NumGuard" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "ReqStep" true) (mem "SiteCtx" true) (mem "SuperGoalEntry" true) (mem "UObligation" true) (mem "ClassEnv" false) (mem "FunSlotTable" false) (mem "funSlotRowsNamed" false) (mem "funSlotTableAfterModule" false) (mem "ModulePassRows" true) (mem "predicateSlotIndexDeduped" false) (mem "predicateSlotIndexFront" false) (mem "predicateSlotIndexInsert" false) (mem "predicateSlotIndexKept" false) (mem "predicateSlotIndexMap" false) (mem "predicateSlotIndexOf" false) (mem "predicateSlotIndexOwn" false) (mem "predicateSlotIndexOwnRows" false) (mem "predicateSlotRowWithoutArgs" false) (mem "PredicateSlotSeed" true) (mem "predicateSlotSeed" false) (mem "predicateSlotsWithoutArgs" false) (mem "ConstraintReg" false) (mem "DeclaringBinder" false) (mem "DynCtx" false) (mem "dynFor" false) (mem "GoalWindow" false) (mem "GraphCtx" false) (mem "ImplRow" false) (mem "ImplUniverse" false) (mem "MethodReturnRequest" false) (mem "MethodReturnResolution" false) (mem "ModuleCtx" false) (mem "NumBoundary" false) (mem "PendingDictApp" false) (mem "ReqWalk" false) (mem "ScopedImplMethod" false) (mem "ScopedScheme" false) (mem "siteFor" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "HeadScope" true) (mem "HeadUse" true) (mem "SigVars" false) (mem "Provenance" true) (mem "PredicateSlotArgs" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "NumBoundaryDisposition" true) (mem "MethodReturnTraceStage" true) (mem "GoalReach" true) (mem "GivenProvenance" true) (mem "GivenMatch" true) (mem "CDeclaredPrefix" true) (mem "BuiltinClass" true) (mem "ArmedGuard" true) (mem "CSlot" true) (mem "JoinContext" true) (mem "LocalAbs" true) (mem "NumGuard" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "ReqStep" true) (mem "SiteCtx" true) (mem "SuperGoalEntry" true) (mem "UObligation" true) (mem "ClassEnv" false) (mem "FunSlotTable" false) (mem "funSlotRowsNamed" false) (mem "funSlotTableAfterModule" false) (mem "ModulePassRows" true) (mem "predicateSlotIndexDeduped" false) (mem "predicateSlotIndexFront" false) (mem "predicateSlotIndexInsert" false) (mem "predicateSlotIndexKept" false) (mem "predicateSlotIndexMap" false) (mem "predicateSlotIndexOf" false) (mem "predicateSlotIndexOwn" false) (mem "predicateSlotIndexOwnRows" false) (mem "predicateSlotRowWithoutArgs" false) (mem "PredicateSlotSeed" true) (mem "predicateSlotSeed" false) (mem "predicateSlotsWithoutArgs" false) (mem "ConstraintReg" false) (mem "DeclaringBinder" false) (mem "DynCtx" false) (mem "dynFor" false) (mem "GoalWindow" false) (mem "GraphCtx" false) (mem "ImplRow" true) (mem "ImplUniverse" false) (mem "MethodReturnRequest" false) (mem "MethodReturnResolution" false) (mem "ModuleCtx" false) (mem "NumBoundary" false) (mem "PendingDictApp" false) (mem "ReqWalk" false) (mem "ScopedImplMethod" false) (mem "ScopedScheme" false) (mem "siteFor" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "allConcreteHeads" false) (mem "anyConcreteHead" false) (mem "anyListM" false) (mem "boundTvarId" false) (mem "boundTyvarIds" false) (mem "cohApply" false) (mem "concreteHeadVarIds" false) (mem "containsI" false) (mem "declaredOblArgId" false) (mem "dedupI" false) (mem "findTvarInMono" false) (mem "headTyconMono" false) (mem "isBareTyvarMono" false) (mem "locEq" false) (mem "matchTyMono" false) (mem "monoArgUnboundIds" false) (mem "monoClosed" false) (mem "monosTvarIds" false) (mem "monoTyvarIds" false) (mem "monoUnboundIds" false) (mem "monoVarCells" false) (mem "monoVectorClosed" false) (mem "schemeIds" false) (mem "sigCellsOf" false) (mem "sigRigidBindings" false) (mem "spineHeadMono" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tyvarId" false) (mem "abstractSlotIds" false) (mem "declaredOblArgOk" false) (mem "oblArgKey" false) (mem "unrigidSig" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "ambiguousImplMsg" false) (mem "elselessIfHelp" false) (mem "ordinalWord" false) (mem "qualifiedIfaceLabel" false) (mem "requiresUnroutedMsg" false) (mem "sigVarGoalMsg" false) (mem "undeclaredConstraintMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "callUOblsWindow" false) (mem "renderEvidenceBinder" false) (mem "wWindow" false))))
@@ -4149,9 +4132,9 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 (DFunDef false "ifaceSupersOf" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "target")) (EMatch (EApp (EApp (EVar "ifaceSupersOf") (EListLit (EVar "d"))) (EVar "target")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "ifaceSupersOf") (EVar "rest")) (EVar "target")))))
 (DFunDef false "ifaceSupersOf" ((PCons (PRec "DInterface" ((rf "pub" PWild) (rf "def" PWild) (rf "name" None) (rf "typarams" None) (rf "supers" None) (rf "methods" PWild)) false) (PVar "rest")) (PVar "target")) (EIf (EBinOp "==" (EVar "name") (EVar "target")) (EApp (EVar "Some") (ETuple (EVar "typarams") (EVar "supers"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "ifaceSupersOf") (EVar "rest")) (EVar "target")) (EApp (EVar "__fallthrough__") (ELit LUnit)))))
 (DFunDef false "ifaceSupersOf" ((PCons PWild (PVar "rest")) (PVar "target")) (EApp (EApp (EVar "ifaceSupersOf") (EVar "rest")) (EVar "target")))
-(DTypeSig false "bucketRecvMatch" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyCon "Mono") (TyCon "Bool"))))
+(DTypeSig false "bucketRecvMatch" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "bucketRecvMatch" ((PList) PWild) (EVar "False"))
-(DFunDef false "bucketRecvMatch" ((PCons (PTuple (PVar "tys") PWild) (PVar "rest")) (PVar "dm")) (EMatch (EVar "tys") (arm (PCons (PVar "recv") PWild) () (EMatch (EApp (EApp (EVar "matchTyMono") (EVar "recv")) (EVar "dm")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm"))))) (arm (PList) () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm")))))
+(DFunDef false "bucketRecvMatch" ((PCons (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild) (PVar "rest")) (PVar "dm")) (EMatch (EVar "tys") (arm (PCons (PVar "recv") PWild) () (EMatch (EApp (EApp (EVar "matchTyMono") (EVar "recv")) (EVar "dm")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm"))))) (arm (PList) () (EApp (EApp (EVar "bucketRecvMatch") (EVar "rest")) (EVar "dm")))))
 (DTypeSig true "checkCallObligationsU" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "ImplUniverse") (TyFun (TyApp (TyCon "List") (TyCon "UObligation")) (TyCon "Unit"))))))
 (DFunDef false "checkCallObligationsU" ((PVar "mctx") (PVar "deferNonGround") (PVar "univ") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "o") (PVar "rest"))) (EBlock (DoLet false false (PVar "iface") (EFieldAccess (EFieldAccess (EVar "o") "pred") "iface")) (DoLet false false (PVar "occs") (EApp (EApp (EVar "uOblArgs") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o"))) (DoLet false false (PVar "loc") (EFieldAccess (EVar "o") "loc")) (DoExpr (EMatch (EFieldAccess (EVar "o") "oblProj") (arm (PCon "OpExactReturn" (PVar "request")) () (EBlock (DoExpr (EIf (EApp (EApp (EVar "methodReturnAmbiguousWithoutGiven") (EVar "mctx")) (EVar "request")) (EApp (EApp (EApp (EApp (EVar "pushAmbiguityAt") (EVar "mctx")) (EVar "False")) (EVar "loc")) (EApp (EVar "ambiguousImplMsg") (EFieldAccess (EFieldAccess (EVar "request") "mrrIface") "irName"))) (EMatch (EApp (EApp (EVar "methodReturnWanted") (EVar "mctx")) (EVar "request")) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "consumeExactReturnOutcome") (EVar "mctx")) (EVar "univ")) (EVar "request")) (EApp (EApp (EVar "solveExactReturnOnce") (EApp (EVar "siteFor") (EVar "mctx"))) (EVar "request")))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneCallObligation") (EVar "mctx")) (EVar "deferNonGround")) (EVar "univ")) (EVar "iface")) (EVar "occs")) (EVar "loc")) (EFieldAccess (EVar "o") "uoScope")))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "noteMethodReturnTrace") (EVar "mctx")) (EVar "MRTChecked")) (EVar "request")) (EVar "None")) (EListLit))))) (arm PWild () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkOneCallObligation") (EVar "mctx")) (EVar "deferNonGround")) (EVar "univ")) (EVar "iface")) (EVar "occs")) (EVar "loc")) (EFieldAccess (EVar "o") "uoScope"))))) (DoExpr (EApp (EApp (EApp (EVar "noteNumericObligationChecked") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "o")) (EVar "occs"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "consumeExactReturnOutcome" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "MethodReturnRequest") (TyFun (TyCon "MethodReturnResolution") (TyCon "Unit"))))))
@@ -4176,9 +4159,8 @@ ifaceForConstraintIdGo id (o :: rest) = match o.oblProj
 (DTypeSig false "oblCallVerdict" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplUniverse") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "Option") (TyCon "Bool")))))))
 (DFunDef false "oblCallVerdict" ((PVar "_mctx") (PVar "univ") (PVar "iface") (PList (PVar "a0"))) (EBlock (DoLet false false (PVar "cb") (EApp (EApp (EApp (EVar "univConcreteBucket") (EVar "univ")) (EVar "iface")) (EApp (EVar "headTyconMono") (EVar "a0")))) (DoExpr (EIf (EApp (EApp (EVar "bucketAnyLonger") (EVar "cb")) (ELit (LInt 1))) (EVar "None") (EBlock (DoLet false false (PVar "hb") (EApp (EApp (EVar "univHeadless") (EVar "univ")) (EVar "iface"))) (DoExpr (EIf (EApp (EApp (EVar "bucketAnyLonger") (EVar "hb")) (ELit (LInt 1))) (EVar "None") (EApp (EVar "Some") (EBinOp "||" (EApp (EApp (EVar "bucketRecvMatch") (EVar "cb")) (EVar "a0")) (EApp (EApp (EVar "bucketRecvMatch") (EVar "hb")) (EVar "a0")))))))))))
 (DFunDef false "oblCallVerdict" ((PVar "mctx") (PVar "univ") (PVar "iface") (PVar "args")) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "implMatchesU") (EVar "mctx")) (EVar "univ")) (EVar "iface")) (EVar "args"))))
-(DTypeSig false "bucketAnyLonger" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require")))) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "bucketAnyLonger" ((PList) PWild) (EVar "False"))
-(DFunDef false "bucketAnyLonger" ((PCons (PTuple (PVar "tys") PWild) (PVar "rest")) (PVar "n")) (EBinOp "||" (EBinOp ">" (EApp (EVar "listLen") (EVar "tys")) (EVar "n")) (EApp (EApp (EVar "bucketAnyLonger") (EVar "rest")) (EVar "n"))))
+(DTypeSig false "bucketAnyLonger" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "Int") (TyCon "Bool"))))
+(DFunDef false "bucketAnyLonger" ((PVar "rows") (PVar "n")) (EApp (EApp (EVar "anyList") (ELam ((PVar "row")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EVar "ieRowTys") (EVar "row"))) (EVar "n")))) (EVar "rows")))
 (DTypeSig false "checkUndeterminedObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ScopeId") (TyCon "Unit")))))))
 (DFunDef false "checkUndeterminedObligations" ((PVar "mctx") (PVar "iface") (PVar "args") (PVar "loc") (PVar "scope")) (EBlock (DoLet false false (PVar "rigidIds") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "declaredSigVarIds") "value")) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EApp (EApp (EVar "undeterminedGoalExempt") (EVar "mctx")) (EVar "iface")) (EVar "args")) (EVar "scope"))) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "sigCellsOf") (EVar "rigidIds")) (EApp (EApp (EDictApp "flatMap") (EVar "monoVarCells")) (EVar "args"))))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "reportUndeterminedGoal") (EVar "mctx")) (EVar "rigidIds")) (EApp (EApp (EVar "goalWindowOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EListLit))) (EVar "iface")) (EVar "args")) (EVar "loc")) (ELit LUnit)))))
 (DTypeSig false "verdictCandidates" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "GoalWindow") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))) (TyApp (TyCon "List") (TyTuple (TyCon "ImplRow") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))))

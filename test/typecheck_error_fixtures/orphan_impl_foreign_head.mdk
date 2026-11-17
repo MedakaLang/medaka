@@ -1,0 +1,4 @@
+impl Display (List Bool) where
+  display _ = "bools"
+
+main = 1 + 2

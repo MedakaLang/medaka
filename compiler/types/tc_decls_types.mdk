@@ -25,6 +25,8 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
+  ImplEnv,
+  ImplRow,
   Kind(..),
   SigVars(..),
   GraphCtx,
@@ -43,6 +45,7 @@ import types.tc_mono.{
   tyVarNames,
 }
 import types.tc_diag_text.{
+  orphanImplMsg,
   aliasArityMsg,
   authorityAsTypeMsg,
   authorityAtomicLabelMsg,
@@ -80,6 +83,9 @@ import types.tc_diag_text.{
 import types.tc_state.{emptySigVars, mctxAtIfSome, wAll}
 import types.publish.{TcDiag(..)}
 import types.tc_env.{
+  ieRowLoc,
+  ieRowTriple,
+  ieRowsOwnedBy,
   tabNameLookup,
   KindReads(..),
   ceParamKindsAt,
@@ -164,7 +170,11 @@ import frontend.ast.{
   tabKeyEq,
   variantName,
 }
-import types.repr.{Mono(..), normalize, ppAuthArg, ppConName, ppTy}
+import types.repr.{
+  IfaceRef(..), Mono(..), normalize, ppAuthArg, ppConName, ppTy, ppTyAtom
+}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacement}
+import support.ordmap.{omHasKey}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -189,6 +199,7 @@ import support.util.{
   zipL,
 }
 import list.{drop, findMap, get}
+import string.{join}
 import types.effect_param_decode.{
   atomicLabelParamText,
   effectParamMsg,
@@ -2852,3 +2863,47 @@ headParamKinds : KindScope ->
   List String ->
   List (String, Kind)
 headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
+
+-- Reject each impl this module declares that it may not declare: it declares neither the
+-- interface nor a type constructor written in the head ([mid] is the module, [cur] its
+-- ordinal).
+export
+checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
+checkImplOrphans mctx mid env cur =
+  each
+    (orphanRowCheck mctx (implOwnerOf mctx.mcGraph mid))
+    (ieRowsOwnedBy cur env)
+
+-- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
+-- flat-entry fact, and `""` is the prelude's own pass.  Any other id is a loaded
+-- module, owned by the stdlib iff the drive lists it (`driveInputsFor`).
+implOwnerOf : GraphCtx -> String -> ImplOwner
+implOwnerOf gctx mid =
+  let config = gctx.config.value
+  let owned =
+    if mid == "__user__" then
+      config.tcFlatEntryIsStdlib
+    else
+      mid == "" || omHasKey mid config.tcStdlibOwned
+  if not config.tcOwnershipKnown then
+    UnknownOwner mid
+  else if owned then
+    StdlibModule mid
+  else
+    UserModule mid
+
+orphanRowCheck : ModuleCtx -> ImplOwner -> ImplRow -> Unit
+orphanRowCheck mctx owner row =
+  let (iface, tys, _) = ieRowTriple row
+  match implPlacement owner iface tys
+    Orphan homes =>
+      pushTypeErrorAt
+        mctx
+        TOrphanImpl
+        (ieRowLoc row)
+        (orphanImplMsg iface.irName (orphanHeadText tys) homes)
+    _ => ()
+
+orphanHeadText : List Ty -> String
+orphanHeadText [t] = ppTy t
+orphanHeadText tys = join " " (map ppTyAtom tys)

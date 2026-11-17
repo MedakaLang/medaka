@@ -64,7 +64,6 @@ import types.repr.{
 }
 import types.tc_types.{
   DeclaringBinder(..),
-  ForeignImpl,
   KeyEntry,
   Kind(..),
   MethodBodyKind(..),
@@ -1098,6 +1097,16 @@ cohCrossModuleMsg : String -> String -> String -> String
 cohCrossModuleMsg iface mid1 mid2 =
   "conflicting `impl \{iface}`: defined in both `\{mid2}` and `\{mid1}`"
 
+-- two incomparable heads in modules that do not import each other.  The remedy is
+-- in the message because the hard channel carries no `help`.  Importing one module
+-- from the other puts both impls in one scope, where a goal matching both is
+-- reported at the goal, and the impl at the common instance is legal there.
+export
+cohUnrelatedMsg : String -> List Mono -> List Mono -> String -> String -> String
+cohUnrelatedMsg iface xs ys mid1 mid2 = match cohPpPair xs ys
+  (s1, s2) =>
+    "overlapping impls of \{iface} (defined in `\{mid2}` and `\{mid1}`): neither \{s1} nor \{s2} is more specific than the other, and neither module imports the other, so each would pick its own impl for a type both match; import one module from the other and add an impl at the two heads' common instance there, or make the two heads disjoint"
+
 export
 superContextUndeclaredMsg : String ->
   Bool ->
@@ -1618,12 +1627,11 @@ cyclicValueMsg : String -> List String -> String
 cyclicValueMsg name path =
   "top-level value `\{name}` evaluates itself while it is initialised, through `\{joinWith " -> " path}`; a top-level value is initialised once, in dependency order, so it cannot depend on itself. Make it a function, `\{name} () = ...`, or move the recursive reference under a `defer` block or a lambda that initialisation does not call"
 
--- [path] runs from the value through the nodes it may reach to the impl, spelled `impl I T`;
--- an imported function is spelled as the module names it.  The fix offered is never an
--- import of [implModule], which may import [mid] itself.
+-- [head] is the impl's argument types as written; [homes] are the modules that may declare
+-- it, empty where the drive carries no module identity (a flat probe with the prelude
+-- inlined).
 export
-unimportedImplMsg : String -> String -> ForeignImpl -> List String -> String
-unimportedImplMsg mid name foreign path =
-  let implLabel = foreign.fiLabel
-  let implModule = foreign.fiModule
-  "top-level value `\{name}` may run `\{implLabel}` (declared in module `\{implModule}`) while it is initialised, through `\{joinWith " -> " path}`; module `\{mid}` does not import `\{implModule}`, and modules are initialised in import order, so `\{implModule}` can be initialised after `\{name}`. Move the impl into `\{mid}` or a module it imports, or make `\{name}` a function, `\{name} () = ...`"
+orphanImplMsg : String -> String -> List String -> String
+orphanImplMsg iface head homes =
+  let named = if isEmptyL homes then "" else " (\{quotedNames homes})"
+  "impl of `\{iface}` for `\{head}` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `\{iface}` or of one of the head's types\{named}, or wrap the type in a local `data`"

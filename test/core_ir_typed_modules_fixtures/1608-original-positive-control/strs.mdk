@@ -1,4 +1,6 @@
 import box.{Box(..), Speak}
 
-impl Speak (Box String) where
+public export data StrTag = StrTag
+
+impl Speak (Box StrTag) where
   speak _ = "boxstr"

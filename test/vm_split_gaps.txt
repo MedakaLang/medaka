@@ -1,13 +1,3 @@
 # Programs under test/llvm_fixtures_modules that cannot run split yet.
-# Row: <fixture> <class>, class C1..C7 (C1..C6 as CONTRACT 4 defines them; C7 below). A ledgered
+# Row: <fixture> <class>, class C1..C6 (as CONTRACT 4 defines them). A ledgered
 # program that passes fails the gate, so a row is deleted when its class lands.
-#
-# C7: library code of the native half reaches an impl owned by the entry module
-# (an orphan impl, or an overlapping more specific instance); `runVmSplit`
-# refuses, naming the library item and the user-owned key. The gate requires a
-# C7 row to fail with that refusal, not with a crash or a wrong value. The
-# package build removes user code from the native half and lands the class:
-# delete these rows then, since a ledgered program that passes fails the gate.
-vm_split_fixtures/split_refuse_orphan_impl C7
-vm_split_fixtures/split_refuse_overlap_impl C7
-vm_split_fixtures/split_refuse_orphan_ref C7

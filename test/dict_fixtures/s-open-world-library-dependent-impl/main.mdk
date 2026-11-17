@@ -1,5 +1,5 @@
--- The PROJECT entry: the whole graph, every module loaded, `Tag (Wrap Int)`
--- satisfied. ACCEPT on all three verbs, stdout `wrap-int`.
+-- The PROJECT entry: the whole graph, every module loaded, `Tag (Wrap Wid)`
+-- satisfied. ACCEPT on all three verbs, stdout `wrap-wid`.
 --
 -- 🚨 THIS ROW IS NOT MERELY lib.mdk's CONTROL -- IT IS A REGRESSION ROW IN ITS
 -- OWN RIGHT, AND IT IS THE ONE THAT SHOWS #1938 IS NOT CONFINED TO CHECKING A
@@ -19,6 +19,6 @@
 -- topology that originally isolated #1938, so the direct call remains a control,
 -- not a claim that structured forwarding is still broken.
 import lib.*
-import impls
+import impls.{Wid(..)}
 
-main = println (tag (Wrap 5))
+main = println (tag (Wrap Wid))

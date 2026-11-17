@@ -429,7 +429,7 @@ import types.tc_elab.{
   drivenEvidence,
 }
 import types.tc_global.{
-  globalCoherenceConflict,
+  graphCoherenceConflict,
 }
 import types.tc_module.{
   checkBodyImpl,
@@ -519,6 +519,7 @@ defaultDriveInputs = DriveInputs {
   diManifestRequests = [],
   diStdlibOwned = omEmpty,
   diFlatEntryIsStdlib = False,
+  diOwnershipKnown = False,
   diTrace = None,
   diIoJoinGrants = ioJoinGrants None,
   diProfileName = "",
@@ -1712,8 +1713,9 @@ tcConfigOf domains inputs = TcConfig {
   tcIoJoinProfile = inputs.diProfileName,
   tcStdlibOwned = inputs.diStdlibOwned,
   tcFlatEntryIsStdlib = inputs.diFlatEntryIsStdlib,
+  tcOwnershipKnown = inputs.diOwnershipKnown,
   tcKey =
-    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
+    "\{inputs.diProfileName}\n\{inputs.diFlatEntryIsStdlib}\{inputs.diOwnershipKnown}\n\{joinWith "," (omKeys inputs.diStdlibOwned)}",
   tcSibling = inputs.diSibling,
 }
 
@@ -2791,10 +2793,9 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
 -- passes `schemes` through untouched and `attachEntryPayload` rewrites one entry,
 -- so dropping the schemes commutes with attaching.
 attachCoherenceConflict : ModuleCtx -> List ModDiags -> List ModDiags
-attachCoherenceConflict mctx perMod =
-  match globalCoherenceConflict mctx mctx.mcGraph.declEnvsRef.value.deImpls
-    (None, None) => perMod
-    (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
+attachCoherenceConflict mctx perMod = match graphCoherenceConflict mctx
+  (None, None) => perMod
+  (hard, soft) => attachEntryPayload (cohOntoFull hard soft) perMod
 
 cohOntoFull : Option String ->
   Option String ->

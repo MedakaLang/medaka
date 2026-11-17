@@ -869,6 +869,7 @@ runCheckCmd argv =
                 let (flatStdlib, ownedStdlib) =
                   stdlibOwnership target roots stdlibDir mods
                 let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+                  diOwnershipKnown = True,
                   diSibling = siblingPairsOf roots modsWithPath,
                 }
                 let perfTLoad = now ()
@@ -2853,6 +2854,7 @@ runRunCmd argv =
       let (flatStdlib, ownedStdlib) =
         stdlibOwnership target roots stdlibDir mods
       let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+        diOwnershipKnown = True,
         diPreludeKey = Some (preludeGeneration rsrc csrc),
         diSibling = siblingPairsOf roots modsWithPath,
       }

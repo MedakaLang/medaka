@@ -16,6 +16,8 @@ obsolete table was subsequently deleted. Do not schedule that widening or demand
 a new witness of the disproved premise. SA-10a is the dated landing record;
 issue closeout and the current tree determine what remains implemented.
 
+Instance candidacy is the import closure since 2026-11-14 (docs/spec/DICT-SEMANTICS.md §8 I5); sections below that describe graph-global candidacy describe the design this replaced.
+
 **Status:** PROPOSAL — the idealized architecture for the full type-system pipeline
 (resolve identity → declaration analysis → inference → entailment → elaboration →
 global checks), designed from the semantics in `docs/spec/DICT-SEMANTICS.md`,

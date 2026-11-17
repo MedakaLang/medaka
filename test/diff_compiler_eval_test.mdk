@@ -404,7 +404,7 @@ evalSection raw =
    The two forward-read rows: an untyped run initialises in source order, so a
    value that reads a later one panics on both untyped drivers. A typed program
    whose value reads an impl outside its module's imports is not here: `check`
-   rejects it (`T-INIT-UNIMPORTED-IMPL`, test/import_order_fixtures/), and this
+   rejects it (`T-ORPHAN-IMPL`, test/import_order_fixtures/), and this
    corpus holds programs `check` admits. -}
 expectedPanics : List (String, String, String)
 expectedPanics = [

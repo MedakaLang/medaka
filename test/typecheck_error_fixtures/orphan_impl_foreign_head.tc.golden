@@ -1,0 +1,1 @@
+TYPE ERROR: impl of `Display` for `List Bool` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `Display` or of one of the head's types (`core`), or wrap the type in a local `data`

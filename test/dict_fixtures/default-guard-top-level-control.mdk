@@ -3,11 +3,17 @@
 -- `Index c Int e` satisfiable and `k` grounds; `e` is connected to the argument
 -- (clause 2) and generalizes.  Scheme `sumTwo : (Index a Int b, Num b) => a -> b`
 -- (section 2).  Hand-derived: 3.75, then 7.
-impl Index (Array a) Float a where
-  index xs _ = xs[1]
+-- The Int and Float keys are on the local `Vec` wrapper, so both impls are in this module.
+data Vec a = Vec (Array a)
+
+impl Index (Vec a) Int a where
+  index (Vec xs) i = xs[i]
+
+impl Index (Vec a) Float a where
+  index (Vec xs) _ = xs[1]
 
 sumTwo v = v[0] + v[1]
 
 main =
-  println (debug (sumTwo [|1.5, 2.25|]))
-  println (debug (sumTwo [|3, 4|]))
+  println (debug (sumTwo (Vec [|1.5, 2.25|])))
+  println (debug (sumTwo (Vec [|3, 4|])))

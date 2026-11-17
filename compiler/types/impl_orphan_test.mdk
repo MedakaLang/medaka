@@ -1,0 +1,174 @@
+-- Sibling tests for `impl_orphan.mdk`: where an impl may be declared.
+
+import frontend.ast.{Ty(..), TyConOrigin(..)}
+import types.repr.{IfaceRef(..)}
+import test.{expectEqual}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacement}
+import types.tc_diag_text.{orphanImplMsg}
+
+tyIn : String -> String -> Ty
+tyIn m n =
+  TyCon { tyConName = n, tyConLoc = None, tyConOrigin = OriginModule m }
+
+builtin : String -> Ty
+builtin n =
+  TyCon { tyConName = n, tyConLoc = None, tyConOrigin = OriginBuiltin }
+
+ifaceIn : String -> String -> IfaceRef
+ifaceIn m n = IfaceRef { irName = n, irOrigin = OriginModule m }
+
+display : IfaceRef
+display = ifaceIn "core" "Display"
+
+local : IfaceRef
+local = ifaceIn "app" "Local"
+
+-- Each builtin type with its own home module, in `builtinTypeHome`'s order.
+homed : List (String, String)
+homed = [
+  ("u8", "U8"),
+  ("u16", "U16"),
+  ("u32", "U32"),
+  ("u64", "U64"),
+  ("i32", "I32"),
+  ("i64", "I64"),
+  ("array", "Array"),
+]
+
+test "the module of the interface may declare the impl for any head" =
+  expectEqual
+    PlacedByIface
+    (implPlacement (StdlibModule "core") display [
+      TyApp (builtin "List") (builtin "Bool"),
+    ])
+
+test "a type at the head places the impl in the type's module" =
+  expectEqual
+    (PlacedByType "Color")
+    (implPlacement (UserModule "app") display [tyIn "app" "Color"])
+
+test "a type below the head places the impl in the type's module" =
+  expectEqual
+    (PlacedByType "Color")
+    (implPlacement (UserModule "app") display [
+      TyApp (builtin "List") (tyIn "app" "Color"),
+    ])
+
+test "a type inside a tuple or a function head counts" =
+  expectEqual
+    (PlacedByType "Color")
+    (implPlacement (UserModule "app") display [
+      TyTuple [builtin "Int", TyFun (builtin "Int") (tyIn "app" "Color")],
+    ])
+
+test "a tuple or function head is a prelude type" =
+  expectEqual
+    [PlacedByType "(,)", PlacedByType "->", Orphan ["core"]]
+    [
+      implPlacement (StdlibModule "core") local [
+        TyTuple [TyVar "a", TyVar "b"],
+      ],
+      implPlacement (StdlibModule "core") local [TyFun (TyVar "a") (TyVar "b")],
+      implPlacement (UserModule "app") display [TyTuple [TyVar "a", TyVar "b"]],
+    ]
+
+test "a headless impl is legal only beside its interface" =
+  expectEqual
+    [PlacedByIface, Orphan ["app"]]
+    [
+      implPlacement (UserModule "app") local [TyVar "a"],
+      implPlacement (UserModule "other") local [TyVar "a"],
+    ]
+
+test "the prelude spelled empty is the prelude" =
+  expectEqual
+    PlacedByIface
+    (implPlacement (StdlibModule "") display [builtin "Int"])
+
+test "a stdlib module may implement for a stdlib-homed builtin" =
+  expectEqual
+    [
+      PlacedByType "U8",
+      PlacedByType "U16",
+      PlacedByType "U32",
+      PlacedByType "U64",
+      PlacedByType "I32",
+      PlacedByType "I64",
+      PlacedByType "Array",
+    ]
+    (map
+      ((home, ty) =>
+        implPlacement (StdlibModule home) (ifaceIn "x" "I") [builtin ty])
+      homed)
+
+test "a builtin type with its own home is an orphan elsewhere" =
+  expectEqual
+    [
+      Orphan ["x", "u8"],
+      Orphan ["x", "u16"],
+      Orphan ["x", "u32"],
+      Orphan ["x", "u64"],
+      Orphan ["x", "i32"],
+      Orphan ["x", "i64"],
+      Orphan ["x", "array"],
+    ]
+    (map
+      ((_, ty) =>
+        implPlacement (UserModule "app") (ifaceIn "x" "I") [builtin ty])
+      homed)
+
+test "the other builtin types belong to the prelude" =
+  expectEqual
+    [PlacedByType "Int", Orphan ["x", "core"]]
+    [
+      implPlacement (StdlibModule "core") (ifaceIn "x" "I") [builtin "Int"],
+      implPlacement (UserModule "app") (ifaceIn "x" "I") [builtin "Int"],
+    ]
+
+test "a foreign interface on a foreign type is an orphan naming both homes" =
+  expectEqual
+    [Orphan ["core"], Orphan ["a", "b"]]
+    [
+      implPlacement (UserModule "app") display [
+        TyApp (builtin "List") (builtin "Bool"),
+      ],
+      implPlacement (UserModule "app") (ifaceIn "a" "I") [tyIn "b" "T"],
+    ]
+
+test "a user module owns no stdlib-homed builtin, whatever it is called" =
+  expectEqual
+    [Orphan ["x", "u8"], Orphan ["x", "u8"], Orphan ["x", "array"]]
+    [
+      implPlacement (UserModule "__user__") (ifaceIn "x" "I") [builtin "U8"],
+      implPlacement (UserModule "mylib.u8") (ifaceIn "x" "I") [builtin "U8"],
+      implPlacement (UserModule "array") (ifaceIn "x" "I") [builtin "Array"],
+    ]
+
+test "a stdlib module owns the stdlib-homed builtins and not the prelude's" =
+  expectEqual
+    [PlacedByType "U8", PlacedByType "Array", Orphan ["x", "core"]]
+    [
+      implPlacement (StdlibModule "__user__") (ifaceIn "x" "I") [builtin "U8"],
+      implPlacement (StdlibModule "prop_array") (ifaceIn "x" "I") [
+        builtin "Array",
+      ],
+      implPlacement (StdlibModule "u8") (ifaceIn "x" "I") [builtin "Int"],
+    ]
+
+test "a module whose ownership the driver did not supply is allowed a stdlib-homed builtin" =
+  expectEqual
+    [PlacedByType "U8", Orphan ["x", "core"]]
+    [
+      implPlacement (UnknownOwner "np_runtime_dep_1.u8") (ifaceIn "x" "I") [
+        builtin "U8",
+      ],
+      implPlacement (UnknownOwner "app") (ifaceIn "x" "I") [builtin "Int"],
+    ]
+
+test "the message names the modules that may declare the impl, and no list when none is known" =
+  expectEqual
+    [
+      "impl of `I` for `T` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `I` or of one of the head's types (`x`, `core`), or wrap the type in a local `data`",
+      "impl of `I` for `T` is an orphan: this module declares neither the interface nor a type in the head. Declare it in the module of `I` or of one of the head's types, or wrap the type in a local `data`",
+    ]
+    [orphanImplMsg "I" "T" ["x", "core"], orphanImplMsg "I" "T" []]
