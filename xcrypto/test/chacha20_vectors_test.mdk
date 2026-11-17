@@ -8,9 +8,10 @@
    96-bit nonce. The invalid cases concern the tag and the nonce size, which
    are the AEAD's, so they are counted here and not graded. The counts are
    asserted beside the findings, so a suite that loads empty or loses a group
-   cannot pass. The last test is the must-refuse fixture for `Key`: `==`,
-   `debug` and interpolation of one fail `medaka check`. It and the loader
-   read files and spawn `medaka`, so the file runs natively. -}
+   cannot pass. The last test is the must-refuse fixture for `Key` and
+   `Nonce`: `==`, `debug`, interpolation and `hash` of either fail `medaka
+   check`. It and the loader read files and spawn `medaka`, so the file runs
+   natively. -}
 import bytes.{Bytes}
 import bytes as B
 import json.{asInt, get}
@@ -198,25 +199,40 @@ test "encrypt of zeros is the keystream of consecutive blocks, cut to the messag
     )
   expectEqual (map fst stream) (map snd stream)
 
--- # A `Key` cannot be compared, shown or interpolated
+-- # A `Key` and a `Nonce` cannot be compared, shown, interpolated or hashed
 
 manifest : (String, String)
 manifest =
   ("medaka.toml", "[package]\nname = \"misuse\"\nversion = \"0.1.0\"\n")
 
--- | Uses of a `Key` that the type must refuse: `==`, `debug` and interpolation.
+-- | Uses of the types that must be refused: `==`, `debug`, interpolation and `hash`.
 misuseSource : String
 misuseSource =
-  r"""import lib.chacha20.{Key}
+  r"""import lib.chacha20.{Key, Nonce}
 
-same : Key -> Key -> Bool
-same k l = k == l
+sameKey : Key -> Key -> Bool
+sameKey k l = k == l
 
-shown : Key -> String
-shown k = debug k
+shownKey : Key -> String
+shownKey k = debug k
 
-interpolated : Key -> String
-interpolated k = "\{k}"
+interpolatedKey : Key -> String
+interpolatedKey k = "\{k}"
+
+hashedKey : Key -> Int
+hashedKey k = hash k
+
+sameNonce : Nonce -> Nonce -> Bool
+sameNonce k l = k == l
+
+shownNonce : Nonce -> String
+shownNonce k = debug k
+
+interpolatedNonce : Nonce -> String
+interpolatedNonce k = "\{k}"
+
+hashedNonce : Nonce -> Int
+hashedNonce k = hash k
 """
 
 -- | The one use `lib.chacha20` is for, which must check clean in the same tree.
@@ -232,11 +248,12 @@ stream k n = do
   Ok (block key nonce 0)
 """
 
--- | `lib/chacha20.mdk` with the three impls `Key` must not have.
+-- | `lib/chacha20.mdk` with the impls `Key` and `Nonce` must not have.
 withImpls : String -> String
 withImpls source =
   source
-    ++ "\nimpl Eq Key where\n  eq _ _ = True\n\nimpl Debug Key where\n  debug _ = \"Key\"\n\nimpl Display Key where\n  display _ = \"Key\"\n"
+    ++ "\nimpl Eq Key where\n  eq _ _ = True\n\nimpl Debug Key where\n  debug _ = \"Key\"\n\nimpl Display Key where\n  display _ = \"Key\"\n\nimpl Hashable Key where\n  hash _ = 0\n"
+    ++ "\nimpl Eq Nonce where\n  eq _ _ = True\n\nimpl Debug Nonce where\n  debug _ = \"Nonce\"\n\nimpl Display Nonce where\n  display _ = \"Nonce\"\n\nimpl Hashable Nonce where\n  hash _ = 0\n"
 
 {- | `medaka check` of `use` in a scratch project holding `chachaText` as
    `lib/chacha20.mdk` and `wordsText` as `lib/words.mdk`, which it imports,
@@ -263,11 +280,11 @@ checked wordsText chachaText useText grade =
 realSource : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
 realSource name = readFile (underRoot "xcrypto/lib/\{name}.mdk")
 
-{- | The scratch project is sound (the honest use checks clean), the three
+{- | The scratch project is sound (the honest use checks clean), the eight
    misuses are each refused with the missing impl named, and the same
-   misuses check clean once `Key` is given the impls, so the fixture can go
-   red. -}
-test "must-refuse: ==, debug and interpolation of a Key fail medaka check" =
+   misuses check clean once both types are given the impls, so the fixture
+   can go red. -}
+test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail medaka check" =
   match (realSource "words", realSource "chacha20")
     (Err e, _) => Fail "could not read lib/words.mdk: \{e}" "its text" "an Err"
     (_, Err e) =>
@@ -281,6 +298,11 @@ test "must-refuse: ==, debug and interpolation of a Key fail medaka check" =
             "no impl of Eq for Key",
             "no impl of Debug for Key",
             "no impl of Display for Key",
+            "no impl of Hashable for Key",
+            "no impl of Eq for Nonce",
+            "no impl of Debug for Nonce",
+            "no impl of Display for Nonce",
+            "no impl of Hashable for Nonce",
           ]
           err,
       ]),
