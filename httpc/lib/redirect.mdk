@@ -1,0 +1,148 @@
+{- | What to do with a response that may be a redirect.
+
+   `decide` is one pure function from the pinning, the number of hops already
+   followed, the URL this hop requested, the request sent and its response to
+   a `Decision`: deliver the response, follow to a URL with a request, or
+   refuse. It reads no socket and no clock, so a test reaches every row from
+   response bytes alone.
+
+   Only 301, 302, 303, 307 and 308 are followed, and only with exactly one
+   `location` field that is UTF-8 and that `url.join` accepts against the
+   hop's URL. A `Pinned` call follows a same-origin redirect and delivers
+   every other response, however it came; an `Unpinned` call also follows to
+   another origin, with the credentials removed, and refuses what it must not
+   follow: the first applicable of a bad `location`, an unsupported scheme,
+   userinfo, a downgrade from `https` to `http` and the hop limit. The hop
+   limit refuses for both pinnings. -}
+
+import bytes as B
+import lib.error.{RedirectRefusal(..)}
+import lib.request as Q
+import lib.request.{Method(..), Request, withoutHeader}
+import lib.response as R
+import lib.response.{Response}
+import url.lib.url.{
+  Url,
+  effectivePort,
+  fragment,
+  host,
+  hostText,
+  join,
+  parse,
+  scheme,
+  toString,
+  userinfo,
+}
+
+-- | Whether a call returns every redirect it does not follow within one
+-- origin (`Pinned`) or may follow one to another origin (`Unpinned`).
+public export data Pinning = Pinned | Unpinned deriving (Eq, Debug)
+
+-- | What to do with a response.
+public export data Decision =
+  | Deliver
+  | Follow Url Request
+  | Refuse RedirectRefusal
+
+-- | The most redirects one call follows.
+export
+maxHops : Int
+maxHops = 10
+
+-- | Whether two URLs have the same scheme, host and port, with a default port
+-- taken as written. A URL with no host has no origin.
+export
+sameOrigin : Url -> Url -> Bool
+sameOrigin a b = match (host a, host b)
+  (Some ha, Some hb) =>
+    scheme a == scheme b
+      && hostText ha == hostText hb
+      && effectivePort a == effectivePort b
+  _ => False
+
+-- What a response's `location` fields say.
+data Location = NoLocation | Unusable String | Target Url
+
+-- | The decision for a response to `request`, which was sent to `hopUrl` after
+-- `hops` redirects were already followed.
+export
+decide : Pinning -> Int -> Url -> Request -> Response -> Decision
+decide pinning hops hopUrl request response =
+  if not (elem (R.status response) followedStatuses) then
+    Deliver
+  else match locate hopUrl response
+    NoLocation => Deliver
+    Unusable why =>
+      if pinning == Pinned then Deliver else Refuse (BadLocation why)
+    Target t => match pinning
+      Pinned => decidePinned hops hopUrl t (nextRequest request response)
+      Unpinned => decideUnpinned hops hopUrl t (nextRequest request response)
+
+followedStatuses : List Int
+followedStatuses = [301, 302, 303, 307, 308]
+
+-- The one `location`, resolved against the hop's URL. A target with no
+-- fragment takes the hop URL's, by printing and parsing again, since `url`
+-- cannot set a fragment (RFC 9110 § 10.2.2).
+locate : Url -> Response -> Location
+locate hopUrl response = match R.headerValues "location" response
+  [] => NoLocation
+  [value] => match B.decodeUtf8 value
+    None => Unusable "the location is not UTF-8"
+    Some text => match join hopUrl text
+      Err e => Unusable "the location is refused: \{debug e}"
+      Ok target => withFragment (fragment hopUrl) target
+  _ => Unusable "more than one location field"
+
+withFragment : Option String -> Url -> Location
+withFragment (Some f) target =
+  if isNone (fragment target) then match parse "\{toString target}#\{f}"
+    Ok inherited => Target inherited
+    Err e => Unusable "the location with a fragment is refused: \{debug e}"
+  else
+    Target target
+withFragment None target = Target target
+
+decidePinned : Int -> Url -> Url -> Request -> Decision
+decidePinned hops hopUrl target next =
+  if sameOrigin hopUrl target && isNone (userinfo target) then
+    limited hops (Follow target next)
+  else
+    Deliver
+
+decideUnpinned : Int -> Url -> Url -> Request -> Decision
+decideUnpinned hops hopUrl target next =
+  if scheme target /= "http" && scheme target /= "https" then
+    Refuse (UnsupportedScheme (scheme target))
+  else if isSome (userinfo target) then
+    Refuse UserinfoInLocation
+  else if scheme hopUrl == "https" && scheme target == "http" then
+    Refuse Downgrade
+  else
+    limited hops (Follow target (crossOrigin hopUrl target next))
+
+-- The hop limit applies to a redirect that would otherwise be followed.
+limited : Int -> Decision -> Decision
+limited hops followed = if hops >= maxHops then Refuse TooManyHops else followed
+
+-- A request that leaves its origin carries no credentials. The request is
+-- what travels, so a field removed here is gone on a later hop back.
+crossOrigin : Url -> Url -> Request -> Request
+crossOrigin hopUrl target next =
+  if sameOrigin hopUrl target then
+    next
+  else
+    withoutHeader
+      "proxy-authorization"
+      (withoutHeader "cookie" (withoutHeader "authorization" next))
+
+-- The request a followed redirect sends: a 303 turns anything but a `Get`
+-- into one, and a 301 or 302 does so for a `Post`. Everything else repeats
+-- the request.
+nextRequest : Request -> Response -> Request
+nextRequest request response = match (R.status response, Q.method request)
+  (303, Get) => request
+  (303, _) => Q.rewriteToGet request
+  (301, Post) => Q.rewriteToGet request
+  (302, Post) => Q.rewriteToGet request
+  _ => request
