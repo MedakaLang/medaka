@@ -41,7 +41,6 @@ import lib.btree.{
 }
 import lib.recordfmt.{Cell(..), cellTextBytes, cellToString}
 import lib.catalog as C
-import list.{reverse}
 
 -- | An open database: the parsed header, the whole-file bytes, the catalog of
 --   its `sqlite_master` and the stored names that are not UTF-8.  Abstract:
@@ -302,16 +301,7 @@ tableRowCells table row = do
 -- | `tableRowCells` over every row, in order; the first `Err` is the answer.
 export
 tableRowsCells : C.Table -> List Row -> Result String (List (List Cell))
-tableRowsCells table rows = rowsCellsGo table rows []
-
-rowsCellsGo : C.Table ->
-  List Row ->
-  List (List Cell) ->
-  Result String (List (List Cell))
-rowsCellsGo _ [] acc = Ok (reverse acc)
-rowsCellsGo table (row :: rest) acc = do
-  cells <- tableRowCells table row
-  rowsCellsGo table rest (cells :: acc)
+tableRowsCells table rows = traverse (tableRowCells table) rows
 
 -- | A stored row as a query addresses it: `tableRowCells`'s cells followed by one
 --   hidden slot holding the rowid, which is where `rowid`, `_rowid_` and `oid`
@@ -327,16 +317,7 @@ queryRowCells table row = do
 -- | `queryRowCells` over every row, in order; the first `Err` is the answer.
 export
 queryRowsCells : C.Table -> List Row -> Result String (List (List Cell))
-queryRowsCells table rows = queryRowsGo table rows []
-
-queryRowsGo : C.Table ->
-  List Row ->
-  List (List Cell) ->
-  Result String (List (List Cell))
-queryRowsGo _ [] acc = Ok (reverse acc)
-queryRowsGo table (row :: rest) acc = do
-  cells <- queryRowCells table row
-  queryRowsGo table rest (cells :: acc)
+queryRowsCells table rows = traverse (queryRowCells table) rows
 
 -- | The declared cells of a row followed by its rowid, as a query sees it.
 export
