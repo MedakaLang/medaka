@@ -131,6 +131,16 @@ addSteps : AddPlan -> List AddStep
 addSteps (AddCreate steps) = steps
 addSteps AddFinish = [RemovePassword]
 
+-- Where one add happens: the data directory, the directory the account's
+-- secrets live under, and the account. The two directories have the same type
+-- constructor, so a function taking them as separate arguments accepts them
+-- swapped.
+data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
+  dir : DataDir d,
+  keys : DataDir a,
+  account : Account,
+}
+
 {- | What the data directory and the account's secrets hold, as far as the
    plan reads them. `topNames` is read only for a legacy directory, and
    `hosted` only for a layout-2 one. `stagingBlocked` names a path the staged
@@ -247,12 +257,13 @@ requireServedDid account = match unservedDidWeb (accountDid account)
    under `keys`. Writes nothing. `verify` is called only for an account
    already hosted whose password file is present. -}
 export
-observeAccountAdd : DataDir d ->
-  DataDir a ->
-  Account ->
+observeAccountAdd : AddPlace d a ->
   (DataDir d -> <e> Result AccountAddRefusal Bool) ->
   <FileRead d, FileRead a | e> AddObservation
-observeAccountAdd dir keys account verify =
+observeAccountAdd place verify =
+  let dir = place.dir
+  let keys = place.keys
+  let account = place.account
   let layout = readLayout dir
   let hosted = match layout
     Ok LayoutAccounts => hostedAccounts dir
@@ -304,35 +315,31 @@ applyAccountAdd : DataDir d ->
   List AddStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountAddRefusal Unit
 applyAccountAdd dir keys account new steps =
+  let place = AddPlace { dir = dir, keys = keys, account = account }
   forEach
-    (step =>
-      mapErr (WriteFailed step) (applyStep dir keys account (Some new) step))
+    (step => mapErr (WriteFailed step) (applyStep place (Some new) step))
     steps
 
 -- `built` is `None` only for a finishing run, whose one step stages nothing.
-applyStep : DataDir d ->
-  DataDir a ->
-  Account ->
+applyStep : AddPlace d a ->
   Option NewAccount ->
   AddStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
-applyStep dir _ _ _ WriteLayout = writeLayout dir
-applyStep dir _ account (Some new) StageAccount =
-  stageAccount dir account new.head new.blocks new.credential
-applyStep _ _ _ None StageAccount = Err "no account was built to stage"
-applyStep dir _ account _ CommitAccount = commitAccount dir account
-applyStep _ keys account _ RemovePassword = removePassword keys account
+applyStep place _ WriteLayout = writeLayout place.dir
+applyStep place (Some new) StageAccount =
+  stageAccount place.dir place.account new.head new.blocks new.credential
+applyStep _ None StageAccount = Err "no account was built to stage"
+applyStep place _ CommitAccount = commitAccount place.dir place.account
+applyStep place _ RemovePassword = removePassword place
 
 -- The password file is removed and its directory flushed, so a power cut
 -- cannot bring it back beside the credential (A7). A file already gone is
 -- a step already done.
-removePassword : DataDir a ->
-  Account ->
-  <FileRead a, FileWrite a> Result String Unit
-removePassword keys account = do
-  let path = accountPasswordIn keys account
+removePassword : AddPlace d a -> <FileRead a, FileWrite a> Result String Unit
+removePassword place = do
+  let path = accountPasswordIn place.keys place.account
   () <- if fileExists path then removeFile path else Ok ()
-  match accountSecretsIn keys account
+  match accountSecretsIn place.keys place.account
     DataDir home => fsync home
 
 -- # The verb
@@ -355,19 +362,20 @@ runAccountAdd : Bool ->
   (DataDir d -> <e> Result AccountAddRefusal Bool) ->
   <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result AccountAddRefusal AddOutcome
 runAccountAdd force dir keys account build verify = do
+  let place = AddPlace { dir = dir, keys = keys, account = account }
   () <- requireServedDid account
-  before <- planAccountAdd account (observeAccountAdd dir keys account verify)
+  before <- planAccountAdd account (observeAccountAdd place verify)
   built <- match before
     AddCreate _ => map Some (build ())
     AddFinish => Ok None
   (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force dir)
   () <- mapErr AddLockLost (requireDataLock lock)
-  under <- planAccountAdd account (observeAccountAdd dir keys account verify)
+  under <- planAccountAdd account (observeAccountAdd place verify)
   () <- requireSamePlan before under
   () <- forEach
     (step => do
       () <- mapErr AddLockLost (requireDataLock lock)
-      mapErr (WriteFailed step) (applyStep dir keys account built step))
+      mapErr (WriteFailed step) (applyStep place built step))
     (addSteps under)
   Ok (AddOutcome under outcome)
 
