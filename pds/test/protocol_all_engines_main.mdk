@@ -29,8 +29,6 @@ import lib.server_core.{
   RequestContext(..),
   Handler,
   Server,
-  handleBytes,
-  makeAccount,
   makeServer,
 }
 import lib.store.{Store, storeEmpty, storeGet, storePut, storeSize}
@@ -44,7 +42,7 @@ import lib.xrpc.{
   procedureEndpoint,
   queryEndpoint,
 }
-import test.fixture_support.{testNonce}
+import test.fixture_support.{fixtureAccount, fixtureHandleBytes, testNonce}
 import test.request_support.{resourceRequest}
 import test.response_support.{expectedError, expectedTextResponse}
 
@@ -130,13 +128,7 @@ handler _ _ _ _ = panic "protocol_all_engines: unexpected routed call"
 
 account : Account
 account =
-  match (makeAccount
-    "did:plc:medakaprotocoltest"
-    "protocol.example"
-    "pds.example")
-    Ok value => value
-    Err message =>
-      panic "protocol_all_engines: account setup failed: \{message}"
+  fixtureAccount "did:plc:medakaprotocoltest" "protocol.example" "pds.example"
 
 {- | The instant every request in this file is placed at. `lib.server_core`
    reads no clock, so each of its callers supplies one. -}
@@ -235,7 +227,8 @@ unknownRequest =
 
 checkFixedQuery : Unit -> <IO> Unit
 checkFixedQuery () =
-  let (next, response) = handleBytes server testContext seededStore fixedQuery
+  let (next, response) =
+    fixtureHandleBytes server testContext seededStore fixedQuery
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "fixed" then
@@ -246,7 +239,8 @@ checkFixedQuery () =
 checkChunkedUpdate : Unit -> <IO> Unit
 checkChunkedUpdate () =
   let expectedBody = encodeUtf8 "abc"
-  let (next, response) = handleBytes server testContext seededStore chunkedPut
+  let (next, response) =
+    fixtureHandleBytes server testContext seededStore chunkedPut
   if storeSize next == 2
     && seedPreserved next
     && storeGet (cidForRaw expectedBody) next == Some expectedBody
@@ -258,7 +252,7 @@ checkChunkedUpdate () =
 checkMalformed : Unit -> <IO> Unit
 checkMalformed () =
   let (next, response) =
-    handleBytes server testContext seededStore malformedRequest
+    fixtureHandleBytes server testContext seededStore malformedRequest
   if storeSize next == 1
     && seedPreserved next
     && response
@@ -273,7 +267,8 @@ checkMalformed () =
 
 malformedIsUnchanged : Bytes -> Bool
 malformedIsUnchanged request =
-  let (next, response) = handleBytes server testContext seededStore request
+  let (next, response) =
+    fixtureHandleBytes server testContext seededStore request
   storeSize next == 1
     && seedPreserved next
     && response
@@ -308,7 +303,7 @@ checkInvalidTarget () =
 checkRawText : Unit -> <IO> Unit
 checkRawText () =
   let (next, response) =
-    handleBytes server testContext seededStore rawTextRequest
+    fixtureHandleBytes server testContext seededStore rawTextRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "raw-text" then
@@ -319,7 +314,7 @@ checkRawText () =
 checkRawJson : Unit -> <IO> Unit
 checkRawJson () =
   let (next, response) =
-    handleBytes server testContext seededStore rawJsonRequest
+    fixtureHandleBytes server testContext seededStore rawJsonRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "raw-json" then
@@ -331,7 +326,7 @@ checkRawJson () =
 checkRawOpaque : Unit -> <IO> Unit
 checkRawOpaque () =
   let (next, response) =
-    handleBytes server testContext seededStore rawOpaqueRequest
+    fixtureHandleBytes server testContext seededStore rawOpaqueRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "raw-opaque" then
@@ -343,7 +338,7 @@ checkRawOpaque () =
 checkProcedureParams : Unit -> <IO> Unit
 checkProcedureParams () =
   let (next, response) =
-    handleBytes server testContext seededStore procedureParamsRequest
+    fixtureHandleBytes server testContext seededStore procedureParamsRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "params-ordered" then
@@ -355,7 +350,7 @@ checkProcedureParams () =
 checkUppercaseAuthority : Unit -> <IO> Unit
 checkUppercaseAuthority () =
   let (next, response) =
-    handleBytes server testContext seededStore uppercaseAuthorityRequest
+    fixtureHandleBytes server testContext seededStore uppercaseAuthorityRequest
   if storeSize next == 1
     && seedPreserved next
     && response == expectedTextResponse 200 "OK" "authority-case" then
@@ -384,7 +379,7 @@ checkAuthorityDuplicateIdentity () =
 checkEmptyRegPort : Unit -> <IO> Unit
 checkEmptyRegPort () =
   let (next, response) =
-    handleBytes server testContext seededStore emptyRegPortRequest
+    fixtureHandleBytes server testContext seededStore emptyRegPortRequest
   if response == expectedTextResponse 200 "OK" "fixed"
     && storeSize next == 1
     && seedPreserved next then
@@ -395,7 +390,7 @@ checkEmptyRegPort () =
 checkEmptyIpPort : Unit -> <IO> Unit
 checkEmptyIpPort () =
   let (next, response) =
-    handleBytes server testContext seededStore emptyIpPortRequest
+    fixtureHandleBytes server testContext seededStore emptyIpPortRequest
   if seedPreserved next
     && response == expectedTextResponse 200 "OK" "fixed"
     && storeSize next == 1 then
@@ -406,7 +401,7 @@ checkEmptyIpPort () =
 checkUnknown : Unit -> <IO> Unit
 checkUnknown () =
   let (next, response) =
-    handleBytes server testContext seededStore unknownRequest
+    fixtureHandleBytes server testContext seededStore unknownRequest
   if storeSize next == 1
     && seedPreserved next
     && response
@@ -422,7 +417,7 @@ checkUnknown () =
 checkResource : Unit -> <IO> Unit
 checkResource () =
   let (next, response) =
-    handleBytes server testContext seededStore resourceRequest
+    fixtureHandleBytes server testContext seededStore resourceRequest
   if storeSize next == 1
     && seedPreserved next
     && response
