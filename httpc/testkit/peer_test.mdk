@@ -20,14 +20,18 @@ import test.{
   expectAtLeast,
   expectAtMost,
   expectEqual,
+  expectFalse,
+  expectationTag,
   expectTrue,
   fail,
 }
 import testkit.peer.{
   Act(..),
   againstPeer,
+  againstTwoPeers,
   budgetSlack,
   elapsedMillis,
+  expectSpentOnTime,
   need,
   onLoopback,
   openDescriptors,
@@ -275,3 +279,39 @@ test "scripts that end in every way leave no descriptor open" =
         Err why =>
           fail "the descriptors could not be listed after the batch: \{why}"
         Ok after => expectEqual before after
+
+test "two peers each record what their scripts read, and report a connection no script accepted" =
+  let ask = "GET /one HTTP/1.1\r\nhost: h\r\n\r\n"
+  let (got, (seenA, waitingA), (seenB, waitingB)) =
+    need
+      (againstTwoPeers
+        (a b => ([[ReadRequest, Write (text "ok"), Close]], []))
+        (a b => defer
+          answered <- dialed a (conn => defer
+            _ <- A.sendAll conn (text ask)
+            readToEnd conn)
+          _ <- dialed b (conn => deferPure ())
+          deferPure answered))
+  expectAll [
+    expectEqual (Ok (text "ok", Closed)) got,
+    expectEqual [["/one"]] (map (map H.requestTarget) seenA),
+    expectEqual [] (map (map H.requestTarget) seenB),
+    expectFalse waitingA,
+    expectTrue waitingB,
+  ]
+
+test "a wait is on time when it took its bound or up to the slack more, and not otherwise" =
+  let bound = millis 200
+  let late = toMillis (addDuration bound budgetSlack) + 1
+  expectAll [
+    expectEqual
+      ["Pass", "Pass", "Fail", "Fail"]
+      (map
+        (took => expectationTag (expectSpentOnTime bound took))
+        [
+          toMillis bound,
+          toMillis (addDuration bound budgetSlack),
+          toMillis bound - 1,
+          late,
+        ]),
+  ]

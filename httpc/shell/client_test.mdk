@@ -1,0 +1,47 @@
+{- | Tests for `shell/client.mdk`, in one process.
+
+   A blocking call runs a scheduler of its own, so it cannot serve a peer in
+   the process that dials it: the rows here are the ones that need no peer,
+   a listener that never accepts and a port nobody listens on. A blocking
+   call that is answered is tested against a peer in another process.
+
+   Runs natively: the interpreter binds no socket extern. -}
+
+import lib.client.{connectBudget, silenceBudget}
+import lib.origin.{httpAt}
+import shell.client.{get, getUrl}
+import test.{expectAll, expectEqual, expectLessThan}
+import testkit.peer.{
+  elapsedMillis,
+  expectSpentOnTime,
+  need,
+  onLoopback,
+  reply,
+  testClient,
+}
+import time.{toMillis}
+import url.lib.url.{parse}
+
+test "a pinned call to a listener that never accepts spends the silence budget" =
+  let (got, took) =
+    need
+      (onLoopback (lis port => elapsedMillis (u =>
+        get testClient (httpAt "127.0.0.1" port) "/")))
+  expectAll [
+    expectEqual (Err "BudgetSpent SilenceBudget") (reply got),
+    expectSpentOnTime (silenceBudget testClient) took,
+  ]
+
+test "a pinned call to a port nobody listens on fails to connect at once" =
+  let port = need (onLoopback (lis p => p))
+  let (got, took) =
+    elapsedMillis (u => get testClient (httpAt "127.0.0.1" port) "/")
+  expectAll [
+    expectEqual (Err "ConnectFailed") (reply got),
+    expectLessThan (toMillis (connectBudget testClient)) took,
+  ]
+
+test "an unpinned call to a port nobody listens on fails to connect" =
+  let port = need (onLoopback (lis p => p))
+  let url = need (parse "http://127.0.0.1:\{port}/")
+  expectEqual (Err "ConnectFailed") (reply (getUrl testClient url))
