@@ -26,27 +26,21 @@ import lib.credential.{
   makeCredential,
   passwordFromText,
 }
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.repo.{repoInitFromKeyBytes}
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  classifyLogin,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..), Server, classifyLogin}
 import lib.store.{
   Store,
   storeEmpty,
-  storeFromRepo,
   storeWithCredential,
-  storeWithServerSecret,
 }
 import lib.tid.{tidParse}
 import test.fixture_support.{
   altTestKey,
   contextAt,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStore,
+  fixtureStoreWithSecret,
   storeFingerprint,
 }
 import test.request_support.{authOf, loginJson, postJson}
@@ -76,17 +70,8 @@ accountHostText = "pds.test"
 password : String
 password = "s-blob-routes-test-password"
 
-account : Account
-account =
-  resultOrPanic
-    "blob_routes_test: account"
-    (makeAccount accountDidText accountHandleText accountHostText)
-
 server : Server <Mint {"access", "refresh"}, Sign "commit">
-server =
-  resultOrPanic
-    "blob_routes_test: server"
-    (pdsServer account serverLinksEmpty "test-driver")
+server = fixtureServer accountDidText accountHandleText accountHostText
 
 -- | The account credential, derived at a small fixed count rather than
 -- `defaultIterations`, so this file's cost does not grow when the shipped
@@ -106,7 +91,7 @@ credential () =
 -- repository. No blob route touches the repository.
 configuredStore : Unit -> <Kdf> Store
 configuredStore () =
-  let withSecret = storeWithServerSecret altTestKey storeEmpty
+  let withSecret = fixtureStoreWithSecret altTestKey storeEmpty
   storeWithCredential (credential ()) withSecret
 
 testInstant : Int
@@ -166,7 +151,7 @@ send : RequestContext ->
   Bytes ->
   <Kdf, Mint {"access", "refresh"}, Sign "commit"> (Store, Bytes)
 send context store bytes =
-  handleBytes
+  fixtureHandleBytes
     server
     { context | login = verdictAgainst store bytes }
     store
@@ -449,7 +434,7 @@ test "listBlobs cursor pagination returns every uploaded blob exactly once" =
 
 -- # record writes name only blobs this server holds
 
--- | `configuredStore` with a repository for `account`, so the record writes
+-- | `configuredStore` with a repository for the account, so the record writes
 -- have somewhere to commit.
 repoStore : Unit -> <Kdf, Sign "commit"> Store
 repoStore () =
@@ -466,7 +451,7 @@ repoStore () =
     resultOrPanic
       "blob_routes_test: repository"
       (repoInitFromKeyBytes accountDidText secret rev)
-  let withSecret = storeWithServerSecret altTestKey (storeFromRepo repo)
+  let withSecret = fixtureStoreWithSecret altTestKey (fixtureStore repo)
   storeWithCredential (credential ()) withSecret
 
 repoLoggedIn : Unit ->
