@@ -49,6 +49,7 @@ suites = [
   ("index_seek_test", 15),
   ("plan_test", 27),
   ("blob_compare_test", 3),
+  ("catalog_test", 164),
 ]
 
 rosterNames : List String
@@ -100,17 +101,17 @@ exemptNames = map fst exempt
 libSuites : List (String, Int)
 libSuites = [
   ("btree", 1),
+  ("catalog", 31),
   ("header", 2),
   ("overflow", 23),
   ("recordenc", 7),
   ("recordfmt", 3),
   ("rowtype", 2),
-  ("schemadef", 53),
   ("select", 26),
   ("sqlexec", 7),
   ("sqlparse", 51),
   ("sqlstmt", 41),
-  ("sqltoken", 11),
+  ("sqltoken", 16),
   ("varint", 11),
   ("wideint", 14),
   ("writer", 4),
@@ -163,6 +164,9 @@ libFloorExpectation name = match lookup name (libResults ())
 test "sqlite/lib/btree.mdk executed >= 1 assertions" =
   libFloorExpectation "btree"
 
+test "sqlite/lib/catalog.mdk executed >= 31 assertions" =
+  libFloorExpectation "catalog"
+
 test "sqlite/lib/header.mdk executed >= 2 assertions" =
   libFloorExpectation "header"
 
@@ -178,9 +182,6 @@ test "sqlite/lib/recordfmt.mdk executed >= 3 assertions" =
 test "sqlite/lib/rowtype.mdk executed >= 2 assertions" =
   libFloorExpectation "rowtype"
 
-test "sqlite/lib/schemadef.mdk executed >= 53 assertions" =
-  libFloorExpectation "schemadef"
-
 test "sqlite/lib/select.mdk executed >= 26 assertions" =
   libFloorExpectation "select"
 
@@ -193,7 +194,7 @@ test "sqlite/lib/sqlparse.mdk executed >= 51 assertions" =
 test "sqlite/lib/sqlstmt.mdk executed >= 41 assertions" =
   libFloorExpectation "sqlstmt"
 
-test "sqlite/lib/sqltoken.mdk executed >= 11 assertions" =
+test "sqlite/lib/sqltoken.mdk executed >= 16 assertions" =
   libFloorExpectation "sqltoken"
 
 test "sqlite/lib/varint.mdk executed >= 11 assertions" =
@@ -332,6 +333,9 @@ test "sqlite/test/plan_test.mdk executed >= 27 assertions" =
 
 test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
   floorExpectation "blob_compare_test"
+
+test "sqlite/test/catalog_test.mdk executed >= 164 assertions" =
+  floorExpectation "catalog_test"
 
 -- # Non-vacuity
 

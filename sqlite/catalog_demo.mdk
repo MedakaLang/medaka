@@ -1,0 +1,53 @@
+-- | Catalog differential demo.
+--
+-- Reads a real sqlite3-created DB, takes the catalog `openDb` built from its
+-- `sqlite_master` rows, and prints one `table|column|TYPE|notnull` line per column of every
+-- table the catalog can read, with the type uppercased and its spaces dropped.
+-- A declared type that starts with a quoted word or a string is shown as that
+-- word alone with its quotes removed, as `sqlite3` shows it.
+-- Compared with `sqlite3`'s own `PRAGMA table_xinfo` answer by the `catalog`
+-- row of sqlite/test/oracle_test.mdk.
+--
+-- Usage (build path — readFileBytes works only when compiled):
+--   medaka build sqlite/catalog_demo.mdk -o /tmp/cdemo && /tmp/cdemo <db-path>
+
+import lib.sqlite as S
+import lib.catalog.{Column(..), Table(..), tableName, tables}
+import string.{replaceAll, toUpper, toChars, fromChars}
+
+columnLine : String -> Column -> String
+columnLine table c =
+  "\{table}|\{c.name}|\{typeKey (shownType c.declaredType)}|\{noteNull c.notNull}"
+
+shownType : String -> String
+shownType t = match toList (toChars t)
+  q :: rest =>
+    if q == '"' || q == '\'' then fromChars (quotedWord q rest) else t
+  [] => t
+
+-- The text up to the closing quote, a doubled quote standing for one.
+quotedWord : Char -> List Char -> List Char
+quotedWord _ [] = []
+quotedWord q (a :: rest) =
+  if a /= q then
+    a :: quotedWord q rest
+  else match rest
+    b :: more => if b == q then q :: quotedWord q more else []
+    [] => []
+
+typeKey : String -> String
+typeKey t = replaceAll " " "" (toUpper t)
+
+noteNull : Bool -> String
+noteNull True = "1"
+noteNull False = "0"
+
+tableLines : Table -> List String
+tableLines t = map (columnLine (tableName t)) t.columns
+
+main : <IO, FileRead> Unit
+main = match args ()
+  [path] => match S.openDb path
+    Err e => println "Error opening \{path}: \{e}"
+    Ok db => each println (flatMap tableLines (tables (S.dbCatalog db)))
+  _ => println "usage: catalog_demo <db>"

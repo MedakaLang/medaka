@@ -24,6 +24,7 @@ import lib.writer.{
   ColType(..),
   buildTableWithIndexes,
 }
+import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.recordfmt.{Cell(..)}
 import lib.select.{
@@ -134,6 +135,30 @@ emptySchema = TableSchema {
 
 emptyDb : Result String Db
 emptyDb = buildDb emptySchema [] [("idx_blank_name", "name")]
+
+-- ---------------------------------------------------------------------------
+-- Fixture D — a table whose stored CREATE text spells the alias in lower case
+--
+-- `create table t(id integer primary key, v text)` is how `sqlite3` stores a
+-- table typed in lower case; `lib.writer` would have written it upper case.
+-- The rowid alias is column 0 all the same.
+-- ---------------------------------------------------------------------------
+
+lowerDb : Result String Db
+lowerDb = do
+  bytes <- buildDatabaseMultiExplicit [
+    (
+      "t",
+      "create table t(id integer primary key, v text)",
+      Some 0,
+      [
+        (1, [CInt 1, CText "a"]),
+        (2, [CInt 2, CText "b"]),
+        (3, [CInt 3, CText "c"]),
+      ],
+    ),
+  ]
+  fromBytes bytes
 
 -- ---------------------------------------------------------------------------
 -- Query construction
@@ -333,6 +358,11 @@ test "plan: a forced BLOB index seek agrees with the forced scan" = expectAll [
   expectEqual forcedBlobScanRows forcedBlobSeekRows,
 ]
 
+test "planFor: an alias spelled in lower case is a rowid seek" =
+  expectEqual
+    (Ok (PlanSeekRowid 2))
+    (chosen lowerDb (withWhere (eEq (eColInt "id") (eLitI 2)) (selectFrom "t")))
+
 test "planFor: a top-level OR stays a scan" =
   expectEqual
     (Ok PlanScan)
@@ -385,6 +415,13 @@ test "narrowing: an unindexed column presents every row" =
     (candidateCount
       peopleDb
       (withWhere (eEq (eColText "city") (eLitT "nyc")) (selectFrom "people")))
+
+test "narrowing: a rowid seek on a lower-case alias presents one candidate row" = expectEqual
+  (Ok [[CInt 2, CText "b"]])
+  (do
+    db <- lowerDb
+    let sel = withWhere (eEq (eColInt "id") (eLitI 2)) (selectFrom "t")
+    planCandidateRows db (planFor db sel) sel)
 
 test "narrowing: a plain scan presents every row" =
   expectEqual (Ok 6) (candidateCount peopleDb (selectFrom "people"))

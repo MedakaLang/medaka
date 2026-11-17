@@ -9,7 +9,7 @@ edits. Gated by `sqlite/test/index_write_oracle.sh`.
 ## What shipped
 
 - **Parse** `CREATE INDEX [IF NOT EXISTS] name ON table (col)` — single column — in
-  `sqlite/lib/schemadef.mdk` (`parseCreateIndex` / `CreateIndex`), with a **named** rejection
+  the `schemadef` module (deleted in sprint sqlite-one-catalog) (`parseCreateIndex` / `CreateIndex`), with a **named** rejection
   for every unsupported form: `UNIQUE`, multi-column, `WHERE` (partial), `COLLATE`, `ASC`/`DESC`,
   and expression/function indexes. Kept OUT of the `Stmt` dispatcher on purpose — the executor
   (`lib.sqlexec`/`lib.mutate`) refuses to touch a DB that already holds an index, so there is no

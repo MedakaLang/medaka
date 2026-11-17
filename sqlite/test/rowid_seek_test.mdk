@@ -20,10 +20,10 @@ import lib.sqlite.{
   dbHeader,
   dbBytes,
   findTable,
-  schemaRootPage,
   scanTableRows,
   seekTableRow,
 }
+import lib.catalog.{tableRootPage}
 import lib.btree.{Row, rowRowid, rowCells, pageType, pageTableInterior}
 import lib.recordfmt.{Cell(..)}
 
@@ -75,8 +75,8 @@ hdrOffsetFor db pageNum =
 rootPageType : Result String Int
 rootPageType = do
   db <- fixture
-  entry <- findTable db tableName
-  pageType (dbBytes db) (hdrOffsetFor db (schemaRootPage entry))
+  table <- findTable db tableName
+  pageType (dbBytes db) (hdrOffsetFor db (tableRootPage table))
 
 test "rowid seek fixture: root page is a real table-interior page (0x05)" =
   expectEqual (Ok pageTableInterior) rootPageType

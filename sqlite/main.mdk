@@ -55,16 +55,13 @@ import lib.sqlite.{
   Db,
   openDb,
   readSchema,
-  findTable,
-  scanTableRows,
+  scanTableRowsIpk,
   schemaName,
   schemaType,
-  schemaSql,
   schemaRootPage,
-  SchemaEntry,
-  pkColumnIndex,
-  rowCellsWithIpk,
+  tableRowCells,
 }
+import lib.catalog.{SchemaEntry, Table}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
 import lib.sqlexec.{execSql, outRows}
@@ -88,20 +85,17 @@ printCellLine cells =
 
 -- Dump the stored CREATE statement + all rows of a table.
 dumpTable : Db -> String -> <IO> Unit
-dumpTable db table = match findTable db table
+dumpTable db table = match scanTableRowsIpk db table
   Err e => println "Error: \{e}"
-  Ok entry => dumpTableRows db table entry
+  Ok (t, rows) => printRows t rows
 
-dumpTableRows : Db -> String -> SchemaEntry -> <IO> Unit
-dumpTableRows db table entry = match scanTableRows db table
+printRows : Table -> List Row -> <IO> Unit
+printRows _ [] = ()
+printRows t (r :: rest) = match tableRowCells t r
   Err e => println "Error: \{e}"
-  Ok rows => printRows (pkColumnIndex (schemaSql entry)) rows
-
-printRows : Option Int -> List Row -> <IO> Unit
-printRows _pkIdx [] = ()
-printRows pkIdx (r :: rest) =
-  printCellLine (rowCellsWithIpk pkIdx r)
-  printRows pkIdx rest
+  Ok cells =>
+    printCellLine cells
+    printRows t rest
 
 -- Dump the schema (type|name|rootpage) — the schema gate.
 dumpSchema : Db -> <IO> Unit

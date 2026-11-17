@@ -117,8 +117,8 @@ execStmt path (SUpdate tbl assigns where_) = do
 execStmt path (SDelete tbl where_) = do
   n <- delete path tbl (predOf where_)
   Ok (OutChanged n)
-execStmt path (SCreate ct) = do
-  _ <- createTableIn path ct
+execStmt path (SCreate t) = do
+  _ <- createTableIn path t
   Ok OutOk
 
 toAssign : (String, SqlExpr) -> Assign

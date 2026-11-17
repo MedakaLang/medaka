@@ -8,7 +8,7 @@
 --   * Column type descriptors (`ColType`) and column metadata (`Column`).
 --   * `TableSchema` — a table name + ordered list of columns.
 --   * `createTableSql` — generates the exact `CREATE TABLE …` text that
---     sqlite3 and the Medaka reader's `pkColumnIndex` expect.
+--     sqlite3 and the Medaka reader's catalog expect.
 --   * `writeTable` — one-shot: schema + rows → `.db` file on disk.
 --   * Row validation (width == column count) with a clean `Err`.
 --   * IPK derivation from the schema (finds the `isPrimaryKey = True` column).
@@ -18,11 +18,7 @@
 -- overflow pages (`lib.overflow` / `lib.dbwriter`) — a multi-KB TEXT or BLOB is
 -- written correctly and reads back in `sqlite3`.
 --
--- Note on field access: the native emitter discovers record field labels by
--- scanning CRecord constructor expressions in the current compilation unit.
--- Cross-module record field dot-access (`col.colName`) therefore panics in the
--- emitter if no CRecord literal for that type appears locally.  We use pattern
--- destructuring throughout to stay emitter-compatible.
+-- Records here are taken apart by pattern, not by dot access.
 
 import lib.dbwriter.{
   buildDatabase,
@@ -85,7 +81,7 @@ colDefSql (Column { colName, colType, isPrimaryKey }) =
 
 -- | Generate the `CREATE TABLE …` text from a `TableSchema`.
 -- The IPK column is rendered as `INTEGER PRIMARY KEY` (the exact text that
--- the Medaka reader's `pkColumnIndex` and sqlite3 expect).
+-- the Medaka reader's catalog and sqlite3 expect).
 --
 -- > createTableSql (TableSchema { schemaTableName = "users", columns = [Column { colName = "id", colType = TInteger, isPrimaryKey = True }, Column { colName = "name", colType = TText, isPrimaryKey = False }, Column { colName = "age", colType = TInteger, isPrimaryKey = False }] })
 -- "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT, age INTEGER)"

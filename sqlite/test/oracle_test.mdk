@@ -26,9 +26,10 @@
 
    Run: `medaka gate run sqlite/test/oracle`. -}
 
-import list.{lookup, nubBy}
+import list.{chunks, get, indexed, lookup, nubBy, take, zip, zipWith}
 import string.{join, trim}
-import test.{Expectation(..), expectEqualLines}
+import test.{Expectation(..), expectEqual, expectEqualLines}
+import test.ddl_shapes.{censusShapes, extraShapes}
 import test.oracle_support.{
   finishScratch,
   OracleRow(..),
@@ -154,20 +155,24 @@ runRowIn row prefix =
 -- its retired script used, so the fixture under test is the engine's own file
 -- format rather than anything this tree wrote.
 rows : List OracleRow
-rows = [
-  oracleRow,
-  multipageRow,
-  selectRow,
-  groupbyRow,
-  aggregateRow,
-  projectionRow,
-  joinRow,
-  leftJoinRow,
-  distinctRow,
-  typedRow,
-  wideIntRow,
-  wideRealRow,
-]
+rows =
+  [
+      oracleRow,
+      multipageRow,
+      selectRow,
+      groupbyRow,
+      aggregateRow,
+      projectionRow,
+      joinRow,
+      leftJoinRow,
+      distinctRow,
+      typedRow,
+      wideIntRow,
+      wideRealRow,
+    ]
+    ++ catalogRows
+    ++ readRows
+    ++ addColumnRows
 
 -- `sqlite/test/oracle.sh`: schema + four whole tables, through the reader's
 -- `<db>` and `<db> <table>` forms, against both sqlite3 and `basic.golden`.
@@ -583,6 +588,254 @@ typedRow = OracleRow {
   ],
 }
 
+-- The catalog's reading of every DDL shape in `test.ddl_shapes`, one table per
+-- shape, against `sqlite3`'s own `PRAGMA table_xinfo`: the table, column,
+-- declared type (uppercased, spaces dropped) and NOT NULL flag of every column.
+-- Four shapes are left out: D38 (`WITHOUT ROWID`) and X11 (a virtual generated
+-- column), which the catalog does not read by design, and X26 and X27, whose
+-- declared type holds a comment that `sqlite3` keeps and the catalog does not
+-- (the column carries a write blocker for it).  The shapes are spread
+-- over several files because `sqlite_master` is read as one leaf page, which
+-- holds about a dozen of these.
+catalogRows : List OracleRow
+catalogRows =
+  zipWith
+    catalogRowOf
+    [1..=length (chunks 11 catalogShapes)]
+    (chunks 11 catalogShapes)
+
+catalogRowOf : Int -> List String -> OracleRow
+catalogRowOf i seeds = OracleRow {
+  name = "catalog\{intToString i}",
+  entry = "sqlite/catalog_demo.mdk",
+  buildFlags = [],
+  seed = [SeedSql "\{join "; " seeds};"],
+  pieces = [PRun []],
+  expect = [
+    Rows
+      "SELECT m.name, p.name, replace(upper(p.type), ' ', ''), p.\"notnull\" FROM sqlite_master m, pragma_table_xinfo(m.name) p WHERE m.type = 'table' AND p.hidden IN (0, 3) ORDER BY m.rowid, p.cid;",
+  ],
+}
+
+catalogShapes : List String
+catalogShapes =
+  flatMap (seedShape "d" [38]) (indexed censusShapes)
+    ++ flatMap (seedShape "x" [11, 26, 27]) (indexed extraShapes)
+
+-- Shape `i` (0-based) as a `CREATE` of the table `<prefix><i+1>`, unless it is
+-- one of the shapes left out.
+seedShape : String -> List Int -> (Int, String -> String) -> List String
+seedShape prefix skipped (i, ddl) =
+  if elem (i + 1) skipped then [] else [ddl "\{prefix}\{intToString (i + 1)}"]
+
+-- The read questions asked of every census shape as table `t` holding (7,'ada')
+-- and (9,'bob'): the whole table, a lookup on the first column, and the
+-- implicit `rowid`.  `sqlite3` answers each; the CLI must print the same lines.  D38 (`WITHOUT ROWID`) is an error by design.  Two
+-- questions are left ungraded where the library does not yet follow SQLite:
+-- a comparison does not apply the column's affinity (D16, whose `id` is TEXT
+-- holding '9'), and `rowid` on a table with no rowid alias is an unknown column
+-- (D10, D14 to D17, D37, D42).
+readQuestions : List String
+readQuestions = [
+  "SELECT * FROM t",
+  "SELECT name FROM t WHERE id = 9",
+  "SELECT rowid, name FROM t",
+]
+
+-- The 1-based positions in `readQuestions` that census shape `n` is not graded on.
+ungradedQuestions : Int -> List Int
+ungradedQuestions 16 = [2, 3]
+ungradedQuestions n = if elem n [10, 14, 15, 17, 37, 42] then [3] else []
+
+readRows : List OracleRow
+readRows = flatMap readRowOf (indexed censusShapes) ++ extraReadRows
+
+readRowOf : (Int, String -> String) -> List OracleRow
+readRowOf (i, ddl) =
+  let n = i + 1
+  if n == 38 then
+    []
+  else
+    [readRowNamed "d\{intToString n}" ddl (gradedQuestions n)]
+
+readRowNamed : String -> (String -> String) -> List String -> OracleRow
+readRowNamed name ddl asked = OracleRow {
+  name = name,
+  entry = "sqlite/main.mdk",
+  buildFlags = [],
+  seed = [SeedSql "\{ddl "t"}; INSERT INTO t VALUES (7, 'ada'), (9, 'bob');"],
+  pieces = map (q => PRun [q]) asked,
+  expect = map (q => Rows q) asked,
+}
+
+-- Shapes beyond the census whose rowid alias the catalog once got wrong, asked
+-- the first two questions: X29 (`SET DEFAULT` before the key, so the key was
+-- swallowed), X30 (a string-literal `INTEGER`, which IS the alias), X31
+-- (`INTEGER 'x'`, which is not) and X38 (types ending in `ALWAYS`, which the
+-- reader once refused).
+extraReadShapes : List Int
+extraReadShapes = [29, 30, 31, 38]
+
+extraReadRows : List OracleRow
+extraReadRows = flatMap extraReadRowOf extraReadShapes
+
+extraReadRowOf : Int -> List OracleRow
+extraReadRowOf x = match get (x - 1) extraShapes
+  Some ddl => [readRowNamed "x\{intToString x}" ddl (take 2 readQuestions)]
+  None => []
+
+-- Rows written BEFORE an `ALTER TABLE ... ADD COLUMN` hold fewer fields than the
+-- table has columns; `sqlite3` reads each missing one as the column's constant
+-- `DEFAULT` (passed through its affinity) or NULL.  Each shape is a seed, then
+-- the whole table, the added column alone, and a lookup on it.  Rows 7 and 8 are
+-- short; the shapes that insert after the ALTER add a full-width row 9.
+addColumnShapes : List (String, String, List String)
+addColumnShapes = [
+  (
+    "plain",
+    "ALTER TABLE t ADD COLUMN c INT",
+    ["SELECT * FROM t", "SELECT c FROM t", "SELECT name FROM t WHERE c IS NULL"],
+  ),
+  (
+    "int_default",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT 5",
+    ["SELECT * FROM t", "SELECT c FROM t", "SELECT name FROM t WHERE c = 5"],
+  ),
+  (
+    "text_default",
+    "ALTER TABLE t ADD COLUMN c TEXT DEFAULT 'it''s'",
+    [
+      "SELECT * FROM t",
+      "SELECT c FROM t",
+      "SELECT name FROM t WHERE c = 'it''s'",
+    ],
+  ),
+  (
+    "affinity",
+    "ALTER TABLE t ADD COLUMN c REAL DEFAULT 3; ALTER TABLE t ADD COLUMN d INT DEFAULT '12'; ALTER TABLE t ADD COLUMN e TEXT DEFAULT 2.5",
+    [
+      "SELECT * FROM t",
+      "SELECT d, e FROM t",
+      "SELECT name FROM t WHERE c = 3 AND d = 12",
+    ],
+  ),
+  (
+    "two_added",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT -2; ALTER TABLE t ADD COLUMN d REAL DEFAULT -2.5; ALTER TABLE t ADD COLUMN e",
+    [
+      "SELECT * FROM t",
+      "SELECT c, d, e FROM t",
+      "SELECT name FROM t WHERE d < -2",
+    ],
+  ),
+  (
+    "null_default",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT NULL; ALTER TABLE t ADD COLUMN d TEXT DEFAULT abc",
+    [
+      "SELECT * FROM t", "SELECT c, d FROM t",
+      "SELECT name FROM t WHERE d = 'abc'"
+    ],
+  ),
+  (
+    "then_insert",
+    "ALTER TABLE t ADD COLUMN c INT DEFAULT 5; INSERT INTO t VALUES (9, 'cy', 6)",
+    ["SELECT * FROM t", "SELECT c FROM t", "SELECT name FROM t WHERE c = 5"],
+  ),
+]
+
+-- A default the reader reads wrongly is a silent wrong value, so every literal
+-- spelling `sqlite3` accepts is a row of its own: the whole table and the added
+-- column alone, as `sqlite3` answers them (never the reader's own output).
+-- Reals and integers under each affinity, with a leading dot, an exponent with a
+-- sign, a digit separator, a dot before the exponent, hexadecimal with leading
+-- zeros, and a numeric literal under TEXT, which `sqlite3` keeps as written.
+addColumnDefaultShapes : List (String, String)
+addColumnDefaultShapes = [
+  ("dot5", "c REAL DEFAULT .5"),
+  ("neg_dot5", "c REAL DEFAULT -.5"),
+  ("pos_dot5", "c REAL DEFAULT +.5"),
+  ("paren_dot5", "c REAL DEFAULT (.5)"),
+  ("exp_plus", "c REAL DEFAULT 1e+5"),
+  ("exp_minus", "c REAL DEFAULT 1.5e-3"),
+  ("separator", "c REAL DEFAULT 1_0"),
+  ("dot_exp", "c INT DEFAULT 1.e+3"),
+  ("trailing_dot", "c INT DEFAULT 5."),
+  ("hex_zeros", "c INT DEFAULT 0x00000000000000001"),
+  ("int_real", "c INT DEFAULT 1.50"),
+  ("int_exp", "c INT DEFAULT 1E3"),
+  ("numeric_exp", "c NUMERIC DEFAULT 1E3"),
+  ("untyped_exp", "c DEFAULT 1E3"),
+  ("untyped_dot", "c DEFAULT 5."),
+  ("text_1_50", "c TEXT DEFAULT 1.50"),
+  ("text_0_10", "c TEXT DEFAULT 0.10"),
+  ("text_exp", "c TEXT DEFAULT 1E3"),
+  ("text_neg", "c TEXT DEFAULT -2.50"),
+  ("text_pos", "c TEXT DEFAULT +2.50"),
+  ("text_exp0", "c TEXT DEFAULT 1.5e0"),
+  ("text_zeros", "c TEXT DEFAULT 00.5"),
+  ("text_neg_zero", "c TEXT DEFAULT -0.0"),
+  ("text_paren", "c TEXT DEFAULT (1.50)"),
+  ("text_separator", "c TEXT DEFAULT 1.5_0"),
+  ("text_int_separator", "c TEXT DEFAULT 1_0"),
+  ("text_int_zeros", "c TEXT DEFAULT 007"),
+  ("text_hex", "c TEXT DEFAULT 0x1F"),
+  ("text_big", "c TEXT DEFAULT 10000000000000000000"),
+  ("varchar_1_50", "c VARCHAR(5) DEFAULT 1.50"),
+]
+
+addColumnDefaultRow : (String, String) -> OracleRow
+addColumnDefaultRow (name, column) = addColumnRowOf (
+  name,
+  "ALTER TABLE t ADD COLUMN \{column}",
+  ["SELECT * FROM t", "SELECT c FROM t"],
+)
+
+-- A DEFAULT the reader does not evaluate, read on rows written before it: the
+-- CLI prints its `error:` line where `sqlite3` prints the constant `-5`.  The row
+-- reads nothing it cannot place.
+opaqueDefaultRow : OracleRow
+opaqueDefaultRow = OracleRow {
+  name = "addcol_opaque_default",
+  entry = "sqlite/main.mdk",
+  buildFlags = [],
+  seed = [
+    SeedSql
+      "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada'); ALTER TABLE t ADD COLUMN c INT DEFAULT (-(5));",
+  ],
+  pieces = [PRun ["SELECT * FROM t"]],
+  expect = [
+    Line
+      "error: row of table t has fewer fields than its columns and the DEFAULT of column 'c' cannot be evaluated",
+  ],
+}
+
+addColumnRows : List OracleRow
+addColumnRows =
+  map addColumnRowOf addColumnShapes
+    ++ map addColumnDefaultRow addColumnDefaultShapes
+    ++ [opaqueDefaultRow]
+
+addColumnRowOf : (String, String, List String) -> OracleRow
+addColumnRowOf (name, alter, asked) = OracleRow {
+  name = "addcol_\{name}",
+  entry = "sqlite/main.mdk",
+  buildFlags = [],
+  seed = [
+    SeedSql
+      "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada'), (8, 'bo'); \{alter};",
+  ],
+  pieces = map (q => PRun [q]) asked,
+  expect = map (q => Rows q) asked,
+}
+
+gradedQuestions : Int -> List String
+gradedQuestions n =
+  map
+    snd
+    (filter
+      (iq => not (elem (fst iq) (ungradedQuestions n)))
+      (zip [1..=3] readQuestions))
+
 -- # Grading
 
 -- Every row run exactly once and shared by every assertion below: `results`
@@ -610,6 +863,21 @@ oracleExpectation : String -> <Exec, FileRead, IO> Expectation
 oracleExpectation name = match resultOf name
   Err e => Fail e "sqlite3's own answer" "the row did not run"
   Ok out => expectEqualLines (join "\n" out.expected) (join "\n" out.actual)
+
+-- The census rows whose answer differs from `sqlite3`'s, each named by its
+-- shape.
+readFailures : Unit -> <Exec, FileRead, IO> List String
+readFailures () = filterMap readFailure (readRows ++ addColumnRows)
+
+readFailure : OracleRow -> <Exec, FileRead, IO> Option String
+readFailure row = match resultOf row.name
+  Err e => Some "\{row.name}: \{e}"
+  Ok out =>
+    if out.actual == out.expected then
+      None
+    else
+      Some
+        "\{row.name}: sqlite3 printed \{debug out.expected}, the CLI \{debug out.actual}"
 
 -- The golden leg, for the two rows whose scripts diffed BOTH. Read-only: a
 -- missing or unreadable golden fails here, it is never written.
@@ -659,6 +927,13 @@ test "wide_int: 64-bit INTEGER output matches sqlite3" =
 
 test "wide_real: integers against REALs past 2^53 match sqlite3" =
   oracleExpectation "wide_real"
+
+-- The catalog rows whose answer differs from `sqlite3`'s, each named by its row.
+test "catalog: every shape's table columns match sqlite3's PRAGMA table_xinfo" =
+  expectEqual [] (filterMap readFailure catalogRows)
+
+test "read: every census shape, every aliasing extra shape and every ADD COLUMN shape reads as sqlite3 reads it" =
+  expectEqual [] (readFailures ())
 
 -- # The multipage row's premise
 

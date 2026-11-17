@@ -1,8 +1,8 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** PROPOSED 2026-11-17. A re-evaluation of the `sqlite/` dogfood project against
-the language as it is now, with a target architecture and a sprint order. Sprint 1
-(`sqlite-one-catalog`) is cut; the rest are outlined in §8. The decisions in §9 were run
+**Status:** sprint 1 (`sqlite-one-catalog`) LANDED 2026-11-17 on the branch `sqlite-redesign`; sprints 2 to 6 PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+the language as it is now, with a target architecture and a sprint order. Sprints 2 to 6
+are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
 them in one line. All work lives on the branch `sqlite-redesign` until CI can run again.
 
@@ -81,7 +81,7 @@ indistinguishable from an absent one.
 
 **A1. The schema has four readers, and two of them disagree (S0).** A table's columns
 are described by `SchemaEntry` (strings from `sqlite_master`), by `CreateTable` and
-`ColDef` (`sqlite/lib/schemadef.mdk:94`, a strict parser), by `TableSchema` and
+`ColDef` (the strict parser in the `schemadef` module, deleted in sprint 1), by `TableSchema` and
 `Column` (`sqlite/lib/writer.mdk:51`), and by three character scanners over the
 stored `CREATE` text: `pkColumnIndex`, `columnIndex` and `colNamesOf`
 (`sqlite/lib/sqlite.mdk:282`, `:326`, `:437`). The query path uses the scanners. The
@@ -96,7 +96,7 @@ column list is `unknown column`. Exit code 0 in the silent cases. Most databases
 written by this library look like one of these.
 
 The write path knows: `ipkCheck` (`sqlite/lib/mutate.mdk:290`) compares the scanner
-with the parser (`ipkAgrees`, `sqlite/lib/schemadef.mdk:621`) and refuses to write when
+with the parser (`ipkAgrees`, in the `schemadef` module, deleted in sprint 1) and refuses to write when
 they differ, and `CREATE TABLE` stores a
 normalised rendering instead of the user's text so that the scanner can find the alias
 later. Both are one fact computed twice and reconciled at run time.
@@ -372,7 +372,7 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 
 | # | sprint | question | closes |
 |---|---|---|---|
-| 1 | `sqlite-one-catalog` | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
+| 1 | `sqlite-one-catalog` (landed 2026-11-17) | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
 | 2 | `sqlite-one-shell` | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
 | 3 | `sqlite-errors-have-a-class` | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
