@@ -44,6 +44,7 @@ import shell.account_add.{
   AddOutcome(..),
   AddPlan(..),
   AddStep(..),
+  accountAddRefusalMessage,
   addSteps,
   applyAccountAdd,
   planAccountAdd,
@@ -441,6 +442,204 @@ test "a finish says the account was already added, and a did:plc account prints 
     (accountAddLines
       (mustAccount "did:plc:accountaddfixture0000001" "plc.test")
       (AddOutcome AddFinish LockForced))
+
+-- # The refusal text
+
+-- An operator reads each refusal as text, and the constructors are matched by
+-- every other row, so a reworded message, or a step named differently in a
+-- write failure, fails only here.
+test "each account-add refusal renders to the text the operator reads" = expectEach
+  [
+    (
+      "AddUsage",
+      expectEqual
+        "--did is required"
+        (accountAddRefusalMessage (AddUsage "--did is required")),
+    ),
+    (
+      "AddAccountInvalid",
+      expectEqual
+        "not a DID"
+        (accountAddRefusalMessage (AddAccountInvalid "not a DID")),
+    ),
+    (
+      "AddHostnameInvalid",
+      expectEqual
+        "--hostname: empty"
+        (accountAddRefusalMessage (AddHostnameInvalid "empty")),
+    ),
+    (
+      "AddDidHostnameCase",
+      expectEqual
+        "did and hostname differ in case"
+        (accountAddRefusalMessage
+          (AddDidHostnameCase "did and hostname differ in case")),
+    ),
+    (
+      "DidWebUnserved, a percent-encoded host",
+      expectEqual
+        "did:web:localhost%3A8443 is a did:web identity this server can never serve: its host carries a percent-encoded character, such as a %3A port, and a request's host never does. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+        (accountAddRefusalMessage
+          (DidWebUnserved "did:web:localhost%3A8443" DidWebEncoded)),
+    ),
+    (
+      "DidWebUnserved, a path",
+      expectEqual
+        "did:web:paths.test:u:dan is a did:web identity this server can never serve: it names a path after its host, and no did.json is served below /.well-known/. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+        (accountAddRefusalMessage
+          (DidWebUnserved "did:web:paths.test:u:dan" DidWebPath)),
+    ),
+    (
+      "DidWebUnserved, an upper-case host",
+      expectEqual
+        "did:web:Carol.test is a did:web identity this server can never serve: its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port and no path. Use a DID on such a host, or a did:plc; nothing was written"
+        (accountAddRefusalMessage
+          (DidWebUnserved "did:web:Carol.test" DidWebUpperCase)),
+    ),
+    (
+      "AddDataDir",
+      expectEqual
+        "data/ is not a directory"
+        (accountAddRefusalMessage (AddDataDir "data/ is not a directory")),
+    ),
+    (
+      "UnreadableLayout",
+      expectEqual
+        "layout 3"
+        (accountAddRefusalMessage (UnreadableLayout "layout 3")),
+    ),
+    (
+      "LegacyLayout",
+      expectEqual
+        "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+        (accountAddRefusalMessage (LegacyLayout ["head", "blocks"])),
+    ),
+    (
+      "ListingRefused",
+      expectEqual
+        "no handle"
+        (accountAddRefusalMessage (ListingRefused "no handle")),
+    ),
+    (
+      "AlreadyHosted",
+      expectEqual
+        "\{didNew} is already hosted (data/accounts/\{didNew}/ exists) and secrets/accounts/\{didNew}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
+        (accountAddRefusalMessage (AlreadyHosted didNew)),
+    ),
+    (
+      "HostedPasswordDiffers",
+      expectEqual
+        "\{didNew} is already hosted and secrets/accounts/\{didNew}/password does not verify against data/accounts/\{didNew}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
+        (accountAddRefusalMessage (HostedPasswordDiffers didNew)),
+    ),
+    (
+      "HostedHandleDiffers",
+      expectEqual
+        "\{didNew} is already hosted with the handle new.test, not zzz.other, and secrets/accounts/\{didNew}/password is left from an add of it that did not finish. Run again with --handle new.test to finish it; this verb does not change a hosted account's handle. Nothing was written"
+        (accountAddRefusalMessage
+          (HostedHandleDiffers didNew "zzz.other" "new.test")),
+    ),
+    (
+      "HostedCredentialRefused",
+      expectEqual
+        "the credential of the account already hosted under this DID cannot be read to check the password file beside it: torn. Nothing was written"
+        (accountAddRefusalMessage (HostedCredentialRefused "torn")),
+    ),
+    (
+      "DidCaseCollision",
+      expectEqual
+        "\{didNew} differs only by case from did:web:NEW.example, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written"
+        (accountAddRefusalMessage
+          (DidCaseCollision didNew "did:web:NEW.example")),
+    ),
+    (
+      "HandleCollision",
+      expectEqual
+        "the handle ALICE.test is already the handle of did:web:alice.example (handles compare ignoring case), and a handle names one account. Nothing was written"
+        (accountAddRefusalMessage
+          (HandleCollision "ALICE.test" "did:web:alice.example")),
+    ),
+    (
+      "StagingNotDirectory",
+      expectEqual
+        "data/accounts/.staging is not a directory, and the account is built there before it is published; move it aside and run again. Nothing was written"
+        (accountAddRefusalMessage
+          (StagingNotDirectory "data/accounts/.staging")),
+    ),
+    (
+      "KeyMissing",
+      expectEqual
+        "no signing key at secrets/accounts/\{didNew}/key.hex: write it first with `pdsd keygen --key --did \{didNew} --handle <handle>`, giving this run's --handle. Nothing was written"
+        (accountAddRefusalMessage (KeyMissing didNew)),
+    ),
+    (
+      "KeyRefused",
+      expectEqual "mode 644" (accountAddRefusalMessage (KeyRefused "mode 644")),
+    ),
+    (
+      "PasswordMissing",
+      expectEqual
+        "no password file at secrets/accounts/\{didNew}/password: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written"
+        (accountAddRefusalMessage (PasswordMissing didNew)),
+    ),
+    (
+      "PasswordRefused",
+      expectEqual "empty" (accountAddRefusalMessage (PasswordRefused "empty")),
+    ),
+    (
+      "GenesisFailed",
+      expectEqual
+        "the account's genesis commit could not be built: no key"
+        (accountAddRefusalMessage (GenesisFailed "no key")),
+    ),
+    (
+      "CredentialFailed",
+      expectEqual
+        "the account's credential could not be derived: no entropy"
+        (accountAddRefusalMessage (CredentialFailed "no entropy")),
+    ),
+    (
+      "AddLockRefused",
+      expectEqual "locked" (accountAddRefusalMessage (AddLockRefused "locked")),
+    ),
+    (
+      "AddChangedWhileLocking",
+      expectEqual
+        "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+        (accountAddRefusalMessage AddChangedWhileLocking),
+    ),
+    (
+      "AddLockLost",
+      expectEqual
+        "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
+        (accountAddRefusalMessage
+          (AddLockLost "data/.lock/gen.1 now holds the directory")),
+    ),
+    (
+      "WriteFailed, writing the layout",
+      expectEqual
+        "writing data/layout failed: disk full. Run again to finish: every step is resumable"
+        (accountAddRefusalMessage (WriteFailed WriteLayout "disk full")),
+    ),
+    (
+      "WriteFailed, staging the account",
+      expectEqual
+        "building the account under data/accounts/.staging/ failed: disk full. Run again to finish: every step is resumable"
+        (accountAddRefusalMessage (WriteFailed StageAccount "disk full")),
+    ),
+    (
+      "WriteFailed, publishing the account",
+      expectEqual
+        "publishing the account under data/accounts/ failed: disk full. Run again to finish: every step is resumable"
+        (accountAddRefusalMessage (WriteFailed CommitAccount "disk full")),
+    ),
+    (
+      "WriteFailed, removing the password",
+      expectEqual
+        "removing the password file failed: disk full. Run again to finish: every step is resumable"
+        (accountAddRefusalMessage (WriteFailed RemovePassword "disk full")),
+    ),
+  ]
 
 -- # Scratch directories
 
