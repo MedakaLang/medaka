@@ -444,6 +444,8 @@ accessLogSites = [
   "accountStatsLogLine",
   "emitStats",
   "accountStatsEvent",
+  "accountStatsSamples",
+  "statsReport",
 ]
 
 {- | Check 4's identifiers plus `token` and `bearer`, matched

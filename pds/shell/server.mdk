@@ -52,11 +52,10 @@ import async.{
 import lib.accesslog.{
   AccessEvent(..),
   AccountStatsEvent(..),
-  StatsEvent(..),
+  StatsReport(..),
   accessLogLine,
-  accountStatsLogLine,
   responseStatusCode,
-  statsLogLine,
+  statsReport,
 }
 import lib.cid.{Cid, cidToString}
 import lib.cors.{isPreflight, preflightResponse, withAllowOrigin}
@@ -1856,45 +1855,37 @@ servingDerivationCensus (Serving _ _ _ _ _ census _ _) = census
 -- the moment it runs and written to stdout: the server line, then one line
 -- per hosted account in DID order. Each account's blob count is a directory
 -- walk of that account's own directory; a failed walk (an unreadable shard,
--- mid-write residue) drops this ONE sample rather than the server, since
--- `statsLoop` tries again at the next interval regardless.
+-- mid-write residue) drops that ONE account's line and is reported on stderr
+-- naming the account, since `statsLoop` tries again at the next interval
+-- regardless.
 emitStats : DataDir d ->
   Ref Hosting ->
   Ref Int ->
   Ref Int ->
   Ref Int ->
-  <FileRead d, Stdout> Unit
+  <FileRead d, Stderr, Stdout> Unit
 emitStats dir hostingRef active unframed subs =
   let hosting = !hostingRef
-  match accountStatsEvents dir hosting (hostingAccounts hosting)
-    Err _ => ()
-    Ok events =>
-      let () =
-        putStrLn
-          (statsLogLine StatsEvent {
-            active = !active,
-            unframed = !unframed,
-            subscriptions = !subs,
-            accounts = length events,
-          })
-      let () = putAccountStats events
-      flushStdout ()
+  let report =
+    statsReport
+      !active
+      !unframed
+      !subs
+      (accountStatsSamples dir hosting (hostingAccounts hosting))
+  let () = each ePutStrLn report.failures
+  let () = each putStrLn report.lines
+  flushStdout ()
 
--- | One line per account event, in the order given.
-putAccountStats : List AccountStatsEvent -> <Stdout> Unit
-putAccountStats [] = ()
-putAccountStats (event :: rest) =
-  let () = putStrLn (accountStatsLogLine event)
-  putAccountStats rest
-
--- | The per-account stats events for `accounts`, in the order given, or the
--- first account whose blob walk failed.
-accountStatsEvents : DataDir d ->
+-- | The per-account stats samples for `accounts`, in the order given, each
+-- beside the DID it is about.
+accountStatsSamples : DataDir d ->
   Hosting ->
   List Account ->
-  <FileRead d> Result String (List AccountStatsEvent)
-accountStatsEvents dir hosting accounts =
-  traverse (accountStatsEvent dir hosting) accounts
+  <FileRead d> List (String, Result String AccountStatsEvent)
+accountStatsSamples dir hosting accounts =
+  map
+    (account => (accountDid account, accountStatsEvent dir hosting account))
+    accounts
 
 -- | One account's stats event. An account whose repository holds no commit
 -- reports the placeholder revision and no blocks.
@@ -1941,7 +1932,7 @@ statsLoop : DataDir d ->
   Ref Int ->
   Duration ->
   Ref Bool ->
-  Async <Clock, FileRead d, Stdout | e> Unit
+  Async <Clock, FileRead d, Stderr, Stdout | e> Unit
 -- Bound: the signature's effect row variable does not unify with the row of a where-local go: `check` rejects the go form with "effect rows ... cannot be made equal"; convert when a local function can inherit its parent's row.
 -- lint-disable-next-line rule-threaded-invariant
 statsLoop dir hostingRef active unframed subs interval stopping = defer
