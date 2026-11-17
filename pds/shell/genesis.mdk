@@ -215,7 +215,7 @@ refuseEntriesFrom log next = match eventLogHasEntryFrom log next
   Ok True =>
     let path = eventLogDir log
     Err
-      "serve: \{path}: the log holds an entry numbered \{intToString next} or later, but its last-promoted pointer says the next event is \{intToString next}. Emitting there would give a second event a number the log already holds. Compare \{path}/.last against \{path}/entries before starting again."
+      "\{path}: the log holds an entry numbered \{intToString next} or later, but its last-promoted pointer says the next event is \{intToString next}. Emitting there would give a second event a number the log already holds. Compare \{path}/.last against \{path}/entries before starting again."
 
 {- | Perform a plan `planAccountsGenesis` made against `next`, in its order.
 

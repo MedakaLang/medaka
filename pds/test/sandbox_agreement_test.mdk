@@ -209,6 +209,7 @@ policyRuns () = [
     "upgradeLayout: layout-1 key row",
     ("upgradeLayout", upgradeOtherWritesPolicy ()),
   ),
+  ("accountAdd", ("accountAdd", everyReadPolicy ())),
 ]
 
 -- The unit's own policy, and the three variants the controls grade.
@@ -356,3 +357,11 @@ test "control: upgradeLayout's layout-1 key row alone is rejected" =
   expectEqual
     (Ok (1, "rejected."))
     (verdictNamed "upgradeLayout: layout-1 key row")
+
+-- `accountAdd` removes the added account's password file under
+-- `secrets/accounts/<did>/` and flushes that directory, outside the one
+-- directory the unit lets the process write; every other label it carries is
+-- `serve`'s. With every read allowed, that write is the only thing left to
+-- reject it for, so `serve`'s sandbox admits no account-adding verb.
+test "control: accountAdd, which removes a password file under secrets/accounts/, is rejected with every read allowed" =
+  expectEqual (Ok (1, "rejected.")) (verdictNamed "accountAdd")

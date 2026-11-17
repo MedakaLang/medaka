@@ -146,11 +146,13 @@ import shell.layout.{
   hostedAccounts,
   readLayout,
   writeGenesisProgress,
-  writeHandle,
   writeLayout,
 }
 import shell.server.{persistTransition}
-import serve.{recoveryOutcome}
+import serve.{hostedPasswordVerifies, newAccountFor, recoveryOutcome}
+import shell.account_add as AccountAdd
+import shell.account_add.{accountAddRefusalMessage}
+import io.{writeFilePrivate}
 import lib.pbkdf2.{Kdf}
 
 -- The gate greps every persisted file for this hex and for its raw bytes; it is
@@ -1443,29 +1445,59 @@ accountsRoot dir = "\{dir}/accounts"
 accountPath : String -> String -> String
 accountPath dir did = "\{accountsRoot dir}/\{did}"
 
-{- | Add account `n` while no server runs: its directory, its repository, its
-   `handle`, and a `genesis` file holding `genesisUnplanned`, the state an
-   account is created in. -}
+{- | Add account `n` while no server runs: its directory built by
+   `createAccount`, the staged-then-renamed unit `--init` and `account add`
+   use, with an unplanned `genesis` and a fixture credential. The routes
+   compose crash-matrix states, not operator input, so nothing is checked
+   against the other accounts first: the verb's checks are `verb-add`'s. -}
 runAccountAdd : String ->
   String ->
-  <FileRead, FileWrite, IO, Sign "commit"> Unit
+  <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 runAccountAdd dir index = match toInt index
   None => panic "store_persistence: account-add takes an index: \{index}"
   Some n =>
-    let did = crashDid n
-    let path = accountPath dir did
-    let repo = crashRepo did
-    let added = do
-      () <- mkdirAllDurably path
-      () <- persistSave
-        (dataDirAt path)
+    let repo = crashRepo (crashDid n)
+    let added =
+      createAccount
+        (dataDirAt dir)
+        (crashAccount n)
         (repoCommitCid (repoLatestCommit repo))
         (blocksOf repo)
-      () <- writeHandle (dataDirAt path) (crashAccount n)
-      writeGenesisProgress (dataDirAt path) genesisUnplanned
+        (layoutCredential ())
     match added
       Err message => panic "store_persistence: account-add failed: \{message}"
-      Ok () => println "ACCOUNT-ADD: OK \{did}"
+      Ok () => println "ACCOUNT-ADD: OK \{crashDid n}"
+
+{- | Add account `n` the way `pdsd account add` does: `shell.account_add`'s
+   `runAccountAdd` with `serve`'s key, password and credential steps, over
+   `dir`, the account's key and password written first under
+   `<dir>.secrets/accounts/<did>/`. The lock is taken with `--force-lock`:
+   no other process runs over a gate's scratch directory. -}
+runVerbAdd : String ->
+  String ->
+  <Clock, FileRead, FileWrite, IO, Kdf, Rand, Sign "commit"> Unit
+runVerbAdd dir index = match toInt index
+  None => panic "store_persistence: verb-add takes an index: \{index}"
+  Some n =>
+    let account = crashAccount n
+    let keys = dataDirAt "\{dir}.secrets/accounts"
+    let home = "\{dir}.secrets/accounts/\{crashDid n}"
+    let added = do
+      () <- mkdirAll home
+      () <- writeFilePrivate "\{home}/key.hex" secretHex
+      () <- writeFilePrivate "\{home}/password" "verb add fixture password\n"
+      mapErr
+        accountAddRefusalMessage
+        (AccountAdd.runAccountAdd
+          True
+          (dataDirAt dir)
+          keys
+          account
+          (_ => newAccountFor keys account)
+          (hostedPasswordVerifies keys account))
+    match added
+      Err message => println "VERB-ADD: ERR \{message}"
+      Ok _ => println "VERB-ADD: OK \{crashDid n}"
 
 -- One hosted account's directory and repository, loaded as a start loads it.
 loadAccount : String ->
@@ -1699,7 +1731,7 @@ runLayoutWrite dir index = match toInt index
    directory itself, and `pds/serve.mdk` refuses to start without one. It is
    created durably, because the barrier test grades every directory a route
    creates. -}
-main : <Env, FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
+main : <Clock, Env, FileRead, FileWrite, IO, Kdf, Rand, Sign "commit"> Unit
 main = match args ()
   [mode, dir] => match mkdirAllDurably dir
     Err message =>
@@ -1713,7 +1745,7 @@ main = match args ()
 
 usage : String
 usage =
-  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
+  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
 
 runMode : String -> String -> <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 runMode "save" dir = runSave dir
@@ -1756,8 +1788,9 @@ runMode _ _ = panic usage
 runModeWith : String ->
   String ->
   String ->
-  <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
+  <Clock, FileRead, FileWrite, IO, Kdf, Rand, Sign "commit"> Unit
 runModeWith "account-add" dir index = runAccountAdd dir index
+runModeWith "verb-add" dir index = runVerbAdd dir index
 runModeWith "layout-init" dir index = runLayoutInit dir index
 runModeWith "layout-write" dir index = runLayoutWrite dir index
 runModeWith "stage-head" dir index = runStage dir "head" index

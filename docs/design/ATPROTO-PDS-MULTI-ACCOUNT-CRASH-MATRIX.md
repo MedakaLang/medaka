@@ -2,7 +2,7 @@
 
 **Status:** Landed with MA2.
 
-The row IDs below (G*, M*, R*, E*, UP*, X*) are cited by source comments and test labels. The decision letters (D-a to D-o) are defined in "Decisions" at the end.
+The row IDs below (G*, M*, R*, E*, UP*, X*, and §9's A*, NB*, AS*) are cited by source comments and test labels. The decision letters (D-a to D-o) are defined in "Decisions" at the end.
 
 Written 2026-11-17 against the layout-1 baseline, commit `61784331a` (the `pds-multi-account`
 tip before MA2). Companion to [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
@@ -362,11 +362,14 @@ New guard G-D8 (amended): an owed entry with `staged.seq < n−1` refuses; `stag
   - record victim E5 (the design's "The crash matrix" paragraph does).
 - **The layout upgrade:** use the U1–U12 order (key first, `head` second, `layout` last) and
   refusals X1–X10 (X10 is recommended).
-- **MA3 (`account add` at runtime):**
+- **MA5 (creating an account at runtime, `createAccount` over the wire):**
   - genesis inside `applyRequest` must start with no staged entry;
   - a genesis step that fails with `Err` must stop the process. Otherwise later appends by
     other accounts leave an open plan with `n > S+1`, and every later start refuses (G-D2).
   - The `.staging` + rename commit of §3 is the account-creation unit to reuse.
+  - These are not MA3's: the operator-run `account add` (§9) creates an account while the
+    server is stopped, runs no step inside `applyRequest`, and neither reads nor writes
+    `events/`.
 - **MA4:** apply recovery before deleting an account directory (R4). Reset an imported
   directory's `genesis` to `unplanned\n` (D-m).
 
@@ -382,6 +385,269 @@ New guard G-D8 (amended): an owed entry with `staged.seq < n−1` refuses; `stag
    added.
 5. New guards: G-D4 (no entry at S on the `n = S` branch), G-D8 (owed staged
    `seq >= n−1`).
+
+## 9. Sequence (4): `account add`
+
+`pdsd account add --did D --handle H --hostname X [--force-lock]`, operator-run with the server
+stopped (`pds/shell/account_add.mdk`; the flags, the key and password reads, the credential and
+the genesis repository are in `pds/serve.mdk`). Added with milestone MA3. File:line references
+in this section are at `eed0b61f5`, the tree the probes below ran on; probes ran on a `pdsd`
+built there, in scratch directories with test-only keys, and a probe that needed "an add"
+composed the tree the verb leaves (an `--init` in a directory of its own, the account directory
+copied in, `genesis` set to `unplanned`, the password removed), or used `--init`, which goes
+through the same `createAccount`.
+
+**Verdict.**
+- No row is blocking: every crash point of the verb, every residue and lock row, and every
+  staged-entry and open-plan row has a rule that converges.
+- The verb neither reads nor writes `events/`, and refuses no event-log state. A start's
+  directory-level refusals (G-D1 to G-D8, R7, R8, the lost pointer) are unchanged by an add:
+  their inputs are `events/` and the other accounts' `genesis` files, and the added account
+  contributes only a `genesis` of `unplanned` (never an open plan; `genesisOwed U _` owes from
+  1 against any `n`) and a fresh head that no anchor can name. So an add over such a directory
+  succeeds, and the next start refuses for the same reason it refused before (probe S3).
+- **No-brick, as it holds:** after a successful add, the next start refuses for no reason that
+  names or depends on the added account (§9.4). Two rows cannot be closed and carry reasons:
+  NB7 (`--hostname` is checked against the value given to the verb, because `data/` does not
+  record the server's) and NB19 (an add run as root writes files the service account cannot
+  read, and the runtime has no owner or uid primitive).
+- `serve` hosts the listing taken BEFORE its lock, so `requireSameAccounts` compares (DID,
+  handle) pairs: a handle edited between the two listings would otherwise be hosted stale. The
+  verb gates differently: it plans again under the lock, with the collision checks inside the
+  plan, and refuses `AddChangedWhileLocking` when that plan differs from the one made before.
+
+### 9.1 The verb's order
+
+`<a>` = `data/accounts/<D>/`, `<st>` = `data/accounts/.staging/<D>/`, `<pw>` =
+`secrets/accounts/<D>/password`, `<key>` = `secrets/accounts/<D>/key.hex`. "fs" =
+`replaceDurablyIn` (tmp, fsync, rename, fsync dir).
+
+**Before the lock (no write, so a refusal leaves data, secrets and `.lock` byte-identical):**
+1. Parse `account add` (`main` dispatches `"account" :: "add" :: rest`; any other `account`
+   sub-verb is refused). A missing `--did`/`--handle`/`--hostname` or a stray positional is
+   `AddUsage`.
+2. Admit the flags: `makeAccount D H` → `AddAccountInvalid`; `makeHost X` →
+   `AddHostnameInvalid`; `requireDidHostnameCase D X` → `AddDidHostnameCase`.
+3. `requireDir data/` → `AddDataDir`.
+4. **Observe** (reads only): `readLayout`, plus `layoutNames` for a legacy refusal; on layout 2,
+   `hostedAccounts`, which also admits every existing directory; whether `accounts/`,
+   `accounts/.staging/` and `<st>` are directories where they exist; whether `<key>` and `<pw>`
+   exist; and, when D is listed and `<pw>` exists, whether the password verifies against
+   `<a>credential` (this is the observation's one `Kdf`).
+5. **Plan** (pure), in this fixed order, first refusal wins:
+   1. `UnreadableLayout` (`readLayout` Err);
+   2. `LegacyLayout names`, naming `upgrade-layout`;
+   3. `ListingRefused` (wraps `hostedAccounts`' Err);
+   4. D listed, exactly: `<pw>` present and verifying → plan **Finish** = [RemovePassword];
+      present and not verifying → `HostedPasswordDiffers`; credential or password unreadable →
+      `HostedCredentialRefused` / `PasswordRefused`; `<pw>` absent → `AlreadyHosted`;
+   5. `DidCaseCollision D D'` (lowercase equal, not equal);
+   6. `HandleCollision H D'` (lowercase equal);
+   7. `StagingNotDirectory`;
+   8. `KeyMissing` (names `keygen --key`);
+   9. `PasswordMissing`.
+
+   Otherwise the plan is **Create** = [WriteLayout if fresh] ++ [StageAccount, CommitAccount,
+   RemovePassword].
+
+   The plan is made before the key and the password are read, so a run over a finished add (A8)
+   answers `AlreadyHosted`, not `PasswordMissing`, and a refused run pays no PBKDF2.
+6. Create only: read the key (`readAccountKey`: mode, hex, key) → `KeyRefused`; read the
+   password (`readPassword`: mode, unreadable, empty) → `PasswordRefused`; build the genesis
+   repository and derive the credential → `GenesisFailed` / `CredentialFailed`.
+
+**The lock:** `acquireDataLock force data/` → `AddLockRefused`. Taking it writes `.lock/` if
+absent and `gen.<n+1>/owner`, and discards older generations.
+
+**Under the lock:**
+7. `requireDataLock`, then observe and plan again (steps 4 and 5). A refusal → that
+   constructor. A plan different from the one made before the lock → `AddChangedWhileLocking`.
+   Nothing else is written.
+8. Apply, with `requireDataLock` before each step (→ `AddLockLost`); an I/O failure →
+   `WriteFailed step message`:
+   - **WriteLayout**: `writeLayout` (`layout.tmp`, fs into `data/`).
+   - **StageAccount** (`stageAccount`): `ensureDirIn` for `accounts/`, `accounts/.staging/` and
+     `<st>`, each a mkdir plus an fsync of the parent; then into `<st>`: `handle` (fs), `genesis`
+     = `unplanned\n` (fs), `blocks/` and `head` (`persistSave`), `credential` (fs, mode 0600).
+   - **CommitAccount** (`commitAccount`): `rename <st> → <a>`, `fsync data/accounts`,
+     `fsync data/accounts/.staging`. `createAccount`, which `--init` uses, is the two halves.
+   - **RemovePassword**: `removeFile <pw>` (a file already absent counts as done), then
+     `fsync secrets/accounts/<D>/`. Both are under `secrets/accounts/*`.
+9. Print the success lines (§9.3).
+
+### 9.2 Rows
+
+| Row | Crash after | On disk | Next `serve` | Next `account add` D | Next `account add` D2 | Next `serve --init` | Why it converges |
+|---|---|---|---|---|---|---|---|
+| A0 | a refusal in steps 1–6 | unchanged: data, secrets and `.lock` byte-identical | as before the add | same refusal, until fixed | independent | as before | nothing was written; the lock is taken only after step 6 (E10) |
+| A1 | the lock (step 7), or a refusal under it | before-state plus `.lock/gen.<n+1>` | as before, the lock reclaimed after 3 s | starts over | independent | as before | a lock generation is never read as data (E10); byte-identical except `.lock` |
+| A2 | inside WriteLayout, before its rename (fresh only) | `.lock`, `layout.tmp` | `LayoutFresh` → refuses "hosts no account yet" | reads `LayoutFresh` → Create from WriteLayout | the same, for D2 | proceeds (I1) | fresh admits `layout.tmp`, and the redo truncates it |
+| A3 | WriteLayout | `layout` = 2, nothing under `accounts/` | D-f: "hosts no account; create one with --init" | layout 2 with zero accounts → Create without WriteLayout | the same for D2 | proceeds (I2) | nothing is hosted and nothing is emitted |
+| A4 | inside StageAccount (any subset of `<st>` files, `*.tmp`, block residue) | `<st>` partial; `<pw>` present | `hostedAccounts` skips `.staging`: zero hosted → D-f; otherwise the others serve (probe P1) | reuses `<st>` (`ensureDirIn` is a no-op on an existing directory), overwrites `handle`, `genesis`, `head` and `credential` (new TID, new salt), commits (probe P1b: head and credential rewritten, the old blocks left unreachable) | builds `.staging/D2` and commits it; `.staging/D` stays as residue (I8) | zero hosted → proceeds with its own DID; otherwise "already hosts" | nothing is published before the rename; leftover blocks are unreachable and harmless (I3) |
+| A5 | the rename, before `fsync data/accounts`, then power loss | A4 or A6 (the rename is atomic) | as A4 or A6 | as A4 or A6 | as A4 or A6 | as A4 or A6 | E9 |
+| A6 | CommitAccount | `<a>` complete with `genesis` `unplanned`; **`<pw>` still present** | refuses: `planCredential` (True, True), "delete secrets/accounts/D/password now that the credential holds it"; it names its own remedy | **Finish**: D is listed and `<pw>` verifies against `<a>credential` → RemovePassword only, then the success lines. A password that does not verify → `HostedPasswordDiffers` (never delete a password the operator wrote since) | D2 proceeds; the start still refuses on D's password until D is finished | refuses: "already hosts" | the account is committed and its quartet is owed by the general rule (F5); Finish or a hand `rm` both reach A8 |
+| A7 | the unlink, before the fsync of `secrets/accounts/<D>/` | A6 or A8 (a power cut may undo the unlink) | as A6 or A8 | as A6 or A8 | as A6 or A8 | refuses | only an unbarriered unlink can be undone, which is why the fsync follows it |
+| A8 | RemovePassword | `<a>` complete, no `<pw>` | hosts D and emits its quartet after any open plan (probes P1, P2) | `AlreadyHosted` | proceeds | refuses | finished |
+
+**Interrupted add of another DID (cf. I8).**
+
+| Row | State | Next | Why |
+|---|---|---|---|
+| A9 | `.staging/D1` residue (an add or `--init` of D1 cut at A4), then `account add D2` | D2 is staged and committed beside it; `.staging/D1` stays; a start hosts only the committed accounts | the verb touches only `.staging/<its DID>`, and listings skip `.staging`. There is no recursive remove (E11), so residue is documented and not swept. A later add of D1 reuses and overwrites it (A4). The residue holds a `credential` (a PBKDF2 verifier, mode 0600, under `data/`) that nothing removes until then: low severity |
+| A10 | `.staging/D` residue, where a DID differing from D only by case is hosted | the add of D → `DidCaseCollision`, before any write | residue is not hosted and is not consulted for collisions |
+
+**Concurrency and the lock.**
+
+| Row | State | Outcome | Why it converges |
+|---|---|---|---|
+| A11 | add against a running server, no `--force-lock` | `AddLockRefused`; data, secrets and `.lock` generations unchanged (probe P3: refused in 408 ms, generations still `gen.3`) | the contender sees the beat move and refuses without claiming |
+| A12 | add with `--force-lock` against a running server | the add claims `gen.<n+1>` and discards the server's generation; the server's next beat reads the generations first, reports `LockLost`, and `lockBeatLoop` exits 1 (probe P3: about 311 ms after the forced claim) | the server aborts between whole writes, and the add writes paths the server does not (below) |
+| A13 | add after the server died (stale lock), no `--force-lock` | waits up to 3 s, then "reclaimed after 3s with no heartbeat" | E10 |
+| A14 | two adds at once, or any change to `data/` while a stale lock is waited out | the second refuses at the lock while the first beats; a run that reclaims re-observes: D listed → `AlreadyHosted` (or Finish at A6); a colliding handle → `HandleCollision`; any other change to the plan → `AddChangedWhileLocking` | the plan made under the lock; probe I shows a listing change inside the window is seen |
+
+**`--force-lock` against a live server loses no durable state.** A request's persist and its
+event append are one synchronous unit reached through a single `liftIO`, and the beat is
+another task, so the abort runs only between whole writes. Until it does (one beat interval,
+500 ms, plus scheduling) the two processes write disjoint paths: the server writes
+`accounts/<hosted>/`, `events/` and its own lock generation; the add writes `<st>`, `<a>` (a DID
+the server does not host), `<pw>`, and `layout` only on a fresh directory, which a live
+server's never is. The server never writes a `handle` file (`updateHandle` re-announces the
+current one), so the add's collision verdict cannot go stale. What is lost is connections:
+in-flight requests are dropped, a durable but unanswered write looks failed to its client, and
+firehose subscribers resume by cursor. The unit restarts the server; a restart that contends
+while the add holds the lock waits or reclaims after 3 s (the add's next beat then stops it at
+A1–A6), and one between A6 and A8 refuses on (True, True) until the password is removed.
+`--force-lock` is for a dead holder: stop `pds` first.
+
+### 9.3 Refusals and success output
+
+`AccountAddRefusal`, one constructor each, rendered once by the verb as
+`account add: <message>` on stderr, exit 1:
+
+| Constructor | Raised | Before the lock | Under it | Writes |
+|---|---|---|---|---|
+| `AddUsage` | a missing flag, a stray positional | ✓ | — | none |
+| `AddAccountInvalid` | `makeAccount` | ✓ | — | none |
+| `AddHostnameInvalid` | `makeHost` | ✓ | — | none |
+| `AddDidHostnameCase` | `requireDidHostnameCase` | ✓ | — | none |
+| `AddDataDir` | `requireDir` | ✓ | — | none |
+| `UnreadableLayout` | `readLayout` Err | ✓ | ✓ | none / lock gen |
+| `LegacyLayout` | a legacy directory, naming `upgrade-layout` | ✓ | ✓ | none / lock gen |
+| `ListingRefused` | `hostedAccounts` Err | ✓ | ✓ | none / lock gen |
+| `AlreadyHosted` | D listed, with no password file | ✓ | ✓ | none / lock gen |
+| `HostedPasswordDiffers` | D listed, and `<pw>` does not verify against its credential | ✓ | ✓ | none / lock gen |
+| `HostedCredentialRefused` | D listed with `<pw>` present, and `<a>credential` cannot be read | ✓ | ✓ | none / lock gen |
+| `DidCaseCollision` | a listed DID equal to D ignoring case | ✓ | ✓ | none / lock gen |
+| `HandleCollision` | a listed handle equal to H ignoring case | ✓ | ✓ | none / lock gen |
+| `StagingNotDirectory` | `accounts/`, `.staging/` or `<st>` is not a directory | ✓ | ✓ | none / lock gen |
+| `KeyMissing` | no `<key>` | ✓ | ✓ | none / lock gen |
+| `KeyRefused` | `readAccountKey` Err | ✓ | — | none |
+| `PasswordMissing` | no `<pw>` | ✓ | ✓ | none / lock gen |
+| `PasswordRefused` | `readPassword` Err | ✓ | ✓ (Finish) | none / lock gen |
+| `GenesisFailed` / `CredentialFailed` | the genesis repository / the credential derivation | ✓ | — | none |
+| `AddLockRefused` | `acquireDataLock` Err | at the lock | — | none |
+| `AddChangedWhileLocking` | the plan under the lock ≠ the plan before it | — | ✓ | lock gen |
+| `AddLockLost` | `requireDataLock` Err before a step | — | ✓ | the prefix: A1–A7 |
+| `WriteFailed` | an apply step's I/O error | — | ✓ | the prefix: A1–A7 |
+
+An unknown `account` sub-verb and an unparsable flag are refused by `main` and `args` before
+the verb runs. The key is not re-read under the lock: `secrets/` is not covered by the data
+lock, and the plan needs only its presence, which is re-observed.
+
+Success (stdout; no line carries the key, the password, the salt or the derived key):
+```
+account add: data directory lock: <acquired | taken with --force-lock | reclaimed after 3s with no heartbeat from the previous holder>
+account add: added <D> with handle <H>; secrets/accounts/<D>/password was removed, and the next start emits its genesis events
+account add: <D> is a did:web identity, so <host> must route to this server (docs/ops/PDS-DEPLOY.md § "Adding an account")
+```
+Finish (A6 → A8): the second line reads `account add: <D> with handle <H> was already added by
+an interrupted run; secrets/accounts/<D>/password was removed`. The third line appears only for
+`did:web`; `<host>` is the method-specific id up to its first `:` (what follows names a path),
+with `%3A` decoded to `:`.
+
+### 9.4 The no-brick table
+
+Each row is a refusal `configure`, `startHosted`, `admitLayout`, `hostedAccounts` or `hostAll`
+can raise for one hosted account.
+
+| # | Refusal | For the added account | How |
+|---|---|---|---|
+| NB1 | not an account directory: no `handle` (`pds/shell/layout.mdk:239-241`) | pre-applied by construction | StageAccount writes `handle` before the commit |
+| NB2 | `handle` unreadable (`:243-245`) | by construction, except as root (NB19) | written 0600 by this process |
+| NB3 | `handle` not one LF-terminated line (`:246`) | by construction | `makeAccount` admits no CR or LF in H; written `H\n` |
+| NB4 | name not a DID, or handle refused, by `makeAccount` (`:247-249`) | pre-applied: `AddAccountInvalid` | the same `makeAccount D H` |
+| NB5 | `genesis` missing or undecodable (`:250`) | by construction | `unplanned\n` through fs |
+| NB6 | two DIDs equal ignoring case (`refuseCaseCollision`) | pre-applied: `DidCaseCollision`, before the lock and under it | `didCaseCollision` over the listing plus D |
+| NB7 | `requireDidHostnameCase` (`pds/serve.mdk:403-412`, at `:1226-1228`) | pre-applied ONLY against the verb's `--hostname` | `data/` does not record serve's `--hostname`. Probe P4: one directory accepted under `pds.test` and refused under `alice.example`. It fires only for a `did:web` whose host equals serve's hostname ignoring case and not exactly; the refusal is before the lock and names its remedy, so it converges without a write |
+| NB8 | key missing, wider than 0600, not hex, not a key (`readAccountKey`) | pre-applied: `KeyMissing`, `KeyRefused` | the verb reads the key through the same `readAccountKey`, because it signs the genesis commit with it. A key changed after the add is the operator's action |
+| NB9 | `makeServiceSigners` "DID listed twice" | unreachable | directory names are distinct, and an exact D is `AlreadyHosted` |
+| NB10 | `loadRepo`: head unreadable or not a CID, blocks unreadable, `repoFromBlocks` fails under (D, key) | by construction | the head and blocks are `repoInit D key`, exported and persisted by `persistSave` |
+| NB11 | the sweeps `persistSweepStagedBlocks`, `blobFileSweepStaging` | I/O only, not an admission | a new account has an empty `blocks/.staging` and no `blobs/` |
+| NB12 | `planAccountsGenesis` for the account | unreachable | `U` is not open, and `genesisOwed U _ = OwesFrom 1` |
+| NB13 | `eventLogPlanRecovery`, G-D8, R7 over heads | directory-level, unchanged by the add | a fresh genesis commit's CID cannot be an existing anchor (probe S2) |
+| NB14 | `refuseEntriesFrom`, the lost pointer | directory-level, unchanged | probe S3: the same message before and after the add |
+| NB15 | `planCredential` (True, True): credential and password both present | pre-applied by ordering | RemovePassword is the LAST step; only A6 shows it, and Finish clears it |
+| NB16 | `planCredential` (False, False) | by construction | the credential is staged before the commit |
+| NB17 | `loadCredential`: mode, unreadable, not three lines, bad hex, `credentialFromParts` | by construction | `persistCredential` writes a `makeCredential` record at 0600 |
+| NB18 | `accountStore`: blob rows, preferences, sessions | by construction | none of the three exists for a new account |
+| NB19 | any "unreadable" refusal (NB2, NB8, NB10, NB17) when the add ran as root | **cannot be pre-applied** | the runtime exposes no owner or uid (`statFile` returns size, isDir, isFile and mtime). The refusal names the path, every account stops (design §5), and `chown` converges it. The deploy procedure runs the verb as the service account and says why |
+| NB20 | `hostingAdmit` `DidAlreadyHosted`/`HandleAlreadyHosted` (via `hostAll`) | subsumed by NB6, NB9 and `HandleCollision` | the same exact-DID check and the same lowercase handle comparison (`handleCollision`) |
+| NB21 | `admitLayout`: legacy, fresh without `--init`, zero accounts | removed by the add for fresh and zero; legacy pre-applied: `LegacyLayout` | — |
+| NB22 | `requireSameAccounts` | not about an account | a start-time race |
+| NB23 | the password file: empty, a trailing newline, mode | not a start refusal after the add (the file is gone); for the add itself: `PasswordRefused` / `PasswordMissing` | `passwordOf` strips exactly one trailing LF and refuses empty, so `printf 'pw\n'` and `printf 'pw'` derive the same credential |
+
+### 9.5 Staged entries and open plans
+
+| Row | State before the add | The next start | Why it converges | Evidence |
+|---|---|---|---|---|
+| AS1 | B holds an open plan (`planned k S`); A complete | B's remaining steps first, then the added C's quartet, even when C < B in DID order | `genesisResumeOrder` puts the one open plan first; C is `U` and owes from 1 against any `n` (M3) | probe P2: B at 5–8, C at 9–12, all `complete`; a second start adds nothing |
+| AS2 | a staged entry anchored to another account's head (G3/R1) | recovery decides over every head, C's included; C's fresh head matches no anchor; then the open plan, then C | the heads grow only by a CID that cannot be an anchor | probe S2: recovery "promoted", A's 3–4, C at 5–8 |
+| AS3 | a lost or rolled-back pointer (G-D5) | refuses with the same message before and after the add, nothing written but the lock; restoring the pointer serves both | `refuseEntriesFrom` reads only `events/`, which the add does not touch | probe S3 |
+| AS4 | two open plans, or G-D2/G-D3/G-D8 damage | refuses as before the add | the inputs are the other accounts' `genesis` files and `events/` | the NB12/NB13 argument |
+| AS5 | two adds with no start between | both quartets, in DID order | two `U` rows, no open plan | M2/M3 |
+
+This differs from `upgrade-layout`'s X8 (D-c), which must refuse a staged entry because it
+translates `n` into `genesis`. The add writes `unplanned`, which owes the same against any `n`.
+
+**Probes** (outputs trimmed). P1: an interrupted `--init` of D1 (I3 residue), then a create of
+D2 over it — the start hosts D2 alone, its quartet at 1–4, `.staging/D1` left; with D2's
+password still present the start refuses with the (True, True) message. P1b: a create of D1 over
+`.staging/D1` holding an earlier attempt's head, blocks and credential — head and credential
+rewritten, one more block file, `.staging` empty after. P2: A complete (n=5), B at G2 with
+`planned 1 5`, C added `unplanned` with C < B — entries 1–4 A, 5–8 B, 9–12 C, all `complete`;
+a second start adds nothing. P3: a second process against a live holder refused in 408 ms with
+the generations unchanged; with `--force-lock` the live server exited 1 about 311 ms after the
+forced claim. P4: `did:web:Alice.Example` refused under `--hostname alice.example`, accepted
+under `pds.test`, and refused again over the same directory under `alice.example`. S2: A at G3
+(`planned 3 3`, `#commit` staged at 3, `.last=2`), C added — recovery promoted, A's 3–4, C at
+5–8. S3: a lost pointer refused identically before and after an add. I: a stale lock (the
+holder's beat frozen, the process gone), a colliding account planted 1 s into the start's 3 s
+wait — the plan under the lock refused it, after 3018 ms, holding `gen.1`.
+
+### 9.6 Where each row is graded
+
+`pds/test/account_add_test.mdk` unless named.
+
+| Row | Test |
+|---|---|
+| A0 | the flag cases ("a missing flag, a stray argument, …"); each "A0:"/"NB…:" refusal on disk, both trees byte-identical with `.lock` included |
+| A1 | "A1/A14: a plan made under the lock …" (pure); "A1: a layout written while a stale lock is waited out …" |
+| A2 | the fresh plan; "A2: an add over the residue of an interrupted layout write …" |
+| A3 | the zero-account plan; "A3: an add to layout 2 hosting nobody …" |
+| A4, A6, A8 | "an interruption after each durable step, then a re-run …" (k = 0 to 4); "A6: finishing an interrupted add …"; the A6 and A8 refusals on disk |
+| A9 | "A9: an add beside another DID's staged residue …" |
+| A11 | "A11: an add against a holder that is beating …" |
+| A12 | no test yet: probe P3 measured it, and it needs a live server, so it belongs to `pds/test/serve_e2e.sh` |
+| A14 | "A14: a colliding account planted while a stale lock is waited out …" (probe I) |
+| NB6, NB7, NB8, NB20, NB21, NB23 | the plan, flag and on-disk refusal cases named for them |
+| NB10, NB16, NB17 | "an add to a fresh directory writes layout 2 and an account the next start loads …" |
+| AS1 | `pds/test/store_persistence_test.mdk`, "multi: accounts added by account add follow the complete ones and wait for an open plan (AS1)" |
+
+**Mutation controls.** (1) The handle collision checked case-sensitively: the plan case with
+`ALICE.test` beside `alice.test` and its on-disk twin go red. (2) The password removed before
+the commit: "the password file is removed last …" and the interruption test go red. (3) The collision checked only before the lock: the A14 test goes red, the add commits. (4)
+`sandbox_agreement_test`'s `accountAdd` control goes red (accepted) when `serve`'s policy is
+given `FileWrite=secrets/accounts/*`.
 
 ## Tests this matrix demands
 
