@@ -3182,13 +3182,13 @@ STATS_BLOB2_CID=$(
 [ -n "$STATS_BLOB2_CID" ] \
   || fail 'case 60: second uploadBlob on the stats-line server returned an empty CID'
 
-# Waits for a line with a NONZERO blobs field specifically, not merely a
-# well-shaped one: the very first tick fires before the two uploads above
+# Waits for an account line with a NONZERO blobs field specifically, not merely
+# a well-shaped one: the very first tick fires before the two uploads above
 # necessarily land, so a shape-only wait can break on that earlier line and
 # read it back as "no stats line yet" instead of "blobs not caught up yet".
 i=0
 while [ "$i" -lt 100 ]; do
-  if grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ rev=\S+ blocks=[0-9]+ blobs=[1-9][0-9]*$' \
+  if grep -Eq '^serve: stats account did=\S+ rev=\S+ blocks=[0-9]+ blobs=[1-9][0-9]*$' \
     "$WORK/servestats.out"
   then
     break
@@ -3196,20 +3196,32 @@ while [ "$i" -lt 100 ]; do
   i=$((i + 1))
   sleep 0.1
 done
-STATS_LINE=$(grep -E '^serve: stats ' "$WORK/servestats.out" | tail -1)
+STATS_LINE=$(grep -E '^serve: stats active=' "$WORK/servestats.out" | tail -1)
 [ -n "$STATS_LINE" ] || {
   cat "$WORK/servestats.out" >&2
   fail 'case 60: no stats line was emitted within 10s'
 }
 printf '%s\n' "$STATS_LINE" \
-  | grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ rev=\S+ blocks=[0-9]+ blobs=[0-9]+$' \
+  | grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=1$' \
   || fail "case 60: stats line missing an expected field: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Fq ' rev=- ' \
-  && fail "case 60: a configured account repo's stats line carries no revision: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Eq ' blocks=0 ' \
-  && fail "case 60: a freshly initialized repository's stats line reports zero blocks: $STATS_LINE"
-printf '%s\n' "$STATS_LINE" | grep -Eq ' blobs=0$' \
-  && fail "case 60: a repo with two uploaded blobs on disk reports zero blobs: $STATS_LINE"
+# One account line per hosted account, naming its DID; the server line carries
+# no per-repository field.
+ACCOUNT_LINE=$(grep -E '^serve: stats account ' "$WORK/servestats.out" | tail -1)
+[ -n "$ACCOUNT_LINE" ] || {
+  cat "$WORK/servestats.out" >&2
+  fail 'case 60: no per-account stats line was emitted within 10s'
+}
+printf '%s\n' "$ACCOUNT_LINE" \
+  | grep -Eq '^serve: stats account did=\S+ rev=\S+ blocks=[0-9]+ blobs=[0-9]+$' \
+  || fail "case 60: account stats line missing an expected field: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Fq " did=$DID " \
+  || fail "case 60: account stats line does not name the account $DID: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Fq ' rev=- ' \
+  && fail "case 60: a configured account repo's stats line carries no revision: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Eq ' blocks=0 ' \
+  && fail "case 60: a freshly initialized repository's stats line reports zero blocks: $ACCOUNT_LINE"
+printf '%s\n' "$ACCOUNT_LINE" | grep -Eq ' blobs=0$' \
+  && fail "case 60: a repo with two uploaded blobs on disk reports zero blobs: $ACCOUNT_LINE"
 
 kill "$SERVER_PID" 2>/dev/null || true
 wait "$SERVER_PID" 2>/dev/null || true

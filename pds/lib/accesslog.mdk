@@ -163,31 +163,49 @@ accessLogLine : AccessEvent -> String
 accessLogLine event =
   "serve: access method=\{logField methodLimit event.method} path=\{logField pathLimit (accessLogPath event.path)} status=\{intToString event.status} bytes=\{intToString event.responseBytes} ms=\{intToString event.durationMillis} client=\{logField clientLimit event.client}"
 
-{- | One periodic sample of process-wide counters, taken on an interval by
+{- | One periodic sample of the process-wide counters, taken on an interval by
    `pds/shell/server.mdk`'s `statsLoop` rather than per request: active and
-   un-framed connections, open subscriptions, the configured account repo's
-   current revision, and blocks and blobs already on disk. `#2957`'s soak
-   reads this line to watch `#2572`'s disk growth over a run.
+   un-framed connections, open subscriptions, and how many accounts the server
+   hosts. `#2957`'s soak reads the line that follows it (`AccountStatsEvent`)
+   to watch `#2572`'s disk growth over a run.
 
-   None of the six fields is attacker-supplied — they are this server's own
-   counters and store state, never anything off the wire — so unlike
-   `AccessEvent` none of them goes through `logField`. `rev` is `"-"` when no
-   account repo is configured yet. -}
+   None of the four fields is attacker-supplied: they are this server's own
+   counters, never anything off the wire, so unlike `AccessEvent` none of
+   them goes through `logField`. -}
 public export data StatsEvent = StatsEvent {
   active : Int,
   unframed : Int,
   subscriptions : Int,
+  accounts : Int,
+}
+
+{- | The server line, in the same `key=value` shape and `serve: ` prefix as
+   `accessLogLine`.
+
+   > statsLogLine StatsEvent { active = 3, unframed = 1, subscriptions = 0, accounts = 2 }
+   "serve: stats active=3 unframed=1 subscriptions=0 accounts=2" -}
+export
+statsLogLine : StatsEvent -> String
+statsLogLine event =
+  "serve: stats active=\{intToString event.active} unframed=\{intToString event.unframed} subscriptions=\{intToString event.subscriptions} accounts=\{intToString event.accounts}"
+
+{- | One hosted account's share of a stats sample: its repository's current
+   revision and the blocks and blobs it holds on disk. `did` is an admitted
+   account's DID, never request input; `rev` is `"-"` while the account's
+   repository holds no commit. -}
+public export data AccountStatsEvent = AccountStatsEvent {
+  did : String,
   rev : String,
   blocks : Int,
   blobs : Int,
 }
 
-{- | The line itself, in the same `key=value` shape and `serve: ` prefix as
-   `accessLogLine`.
+{- | The per-account line; one follows the server line for each hosted account,
+   in DID order.
 
-   > statsLogLine StatsEvent { active = 3, unframed = 1, subscriptions = 0, rev = "3jzfcijpj2z2a", blocks = 42, blobs = 5 }
-   "serve: stats active=3 unframed=1 subscriptions=0 rev=3jzfcijpj2z2a blocks=42 blobs=5" -}
+   > accountStatsLogLine AccountStatsEvent { did = "did:web:a.example", rev = "3jzfcijpj2z2a", blocks = 42, blobs = 5 }
+   "serve: stats account did=did:web:a.example rev=3jzfcijpj2z2a blocks=42 blobs=5" -}
 export
-statsLogLine : StatsEvent -> String
-statsLogLine event =
-  "serve: stats active=\{intToString event.active} unframed=\{intToString event.unframed} subscriptions=\{intToString event.subscriptions} rev=\{event.rev} blocks=\{intToString event.blocks} blobs=\{intToString event.blobs}"
+accountStatsLogLine : AccountStatsEvent -> String
+accountStatsLogLine event =
+  "serve: stats account did=\{event.did} rev=\{event.rev} blocks=\{intToString event.blocks} blobs=\{intToString event.blobs}"
