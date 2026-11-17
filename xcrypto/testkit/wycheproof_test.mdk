@@ -66,7 +66,11 @@ caseJson (n, result) = jObject [
 
 -- | A suite of one group declaring `declared` cases, holding `cases`.
 suiteText : Int -> List (Int, String) -> String
-suiteText declared cases =
+suiteText declared cases = suiteOf declared (map caseJson cases)
+
+-- | A suite of one group declaring `declared` cases, holding the case objects `cases`.
+suiteOf : Int -> List Json -> String
+suiteOf declared cases =
   stringify
     (jObject [
       ("algorithm", JString "TEST"),
@@ -78,7 +82,7 @@ suiteText declared cases =
           jObject [
             ("type", JString "TestGroup"),
             ("key", JString "gk"),
-            ("tests", jArray (map caseJson cases)),
+            ("tests", jArray cases),
           ],
         ],
       ),
@@ -149,6 +153,19 @@ test "control: a count that disagrees with numberOfTests is found" = expectAll [
     "declared 2, two cases"
     (map countFindings (parseSuite (suiteText 2 [(1, "valid"), (2, "valid")]))),
 ]
+
+test "control: a flag that is not a string is an Err naming the case" =
+  expectErrContains
+    "tcId 1: a flag is not a string"
+    (parseSuite
+      (suiteOf 1 [
+        jObject [
+          ("tcId", JInt 1),
+          ("comment", JString "a comment"),
+          ("flags", jArray [JString "Flag", JInt 7]),
+          ("result", JString "valid"),
+        ],
+      ]))
 
 test "control: a document that is not a suite is an Err" = expectAll [
   expectErrContains "not JSON" (parseSuite "not json"),

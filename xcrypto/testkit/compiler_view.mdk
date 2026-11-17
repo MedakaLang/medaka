@@ -1,0 +1,267 @@
+{- | What the compiler shows of one module, and readers of that output.
+
+   `viewModule` runs three verbs on a module: `medaka check`, whose stdout
+   gives every top-level binding with its checked type; `medaka check
+   --json`, whose `files` are the files the loader opened for the module;
+   and `medaka snapshot --stages parse,comments`, whose PARSE section is the
+   compiler's own parse of the module as S-expressions. The readers take
+   that output as text and fail closed: what they do not recognise is an
+   `Err`, never a skip. -}
+
+import json.{Json(..), get, parse}
+import list.{drop, reverse, span}
+import path.{isAbsolute, joinPath, stem}
+import string.{
+  contains,
+  fromChars,
+  fromDigit,
+  isAlphaNum,
+  isUpper,
+  join,
+  lines,
+  split,
+  stripPrefix,
+  toChars,
+  toInt,
+  trim,
+  unwords,
+}
+import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, scratchDir}
+
+-- # S-expressions
+
+{- | One S-expression of the compiler's parse: a bare atom such as a tag or
+   `true`, a string with its escapes decoded, or a parenthesised list. -}
+public export data Sexp =
+  | Atom String
+  | Str String
+  | Node (List Sexp)
+  deriving (Eq, Debug)
+
+-- | Where the reader is: the items of each list still open, innermost
+-- first, and the finished top-level items, both reversed.
+data Reading = Reading { open : List (List Sexp), done : List Sexp }
+
+-- | A string read from the text, and the text after its closing quote.
+data Lexeme = Lexeme { text : String, rest : List Char }
+
+push : Sexp -> Reading -> Reading
+push x r = match r.open
+  [] => { r | done = x :: r.done }
+  items :: outer => { r | open = (x :: items) :: outer }
+
+isBlank : Char -> Bool
+isBlank c = elem c [' ', '\n', '\t', '\r']
+
+-- | The characters of a bare atom: a tag, `true`, `None`, or a number.
+isAtomChar : Char -> Bool
+isAtomChar c = isAlphaNum c || elem c ['_', '.', '-', '+']
+
+{- | The S-expressions of `text`, in order.
+
+   It reads what `compiler/ir/sexp.mdk` writes: parentheses, blanks, bare
+   atoms, and strings with the escapes the compiler's string writer emits.
+   Any other character,
+   escape or unbalanced parenthesis is an `Err`. -}
+export
+readSexps : String -> Result String (List Sexp)
+readSexps text = readGo (toList (toChars text)) Reading { open = [], done = [] }
+
+readGo : List Char -> Reading -> Result String (List Sexp)
+readGo [] r = match r.open
+  [] => Ok (reverse r.done)
+  _ => Err "a list is still open at the end of the text"
+readGo (c :: rest) r =
+  if c == '(' then
+    readGo rest { r | open = [] :: r.open }
+  else if c == ')' then match r.open
+    [] => Err "a `)` closes no list"
+    items :: outer =>
+      readGo rest (push (Node (reverse items)) { r | open = outer })
+  else if c == '"' then match readStr rest []
+    Err e => Err e
+    Ok lexeme => readGo lexeme.rest (push (Str lexeme.text) r)
+  else if isBlank c then
+    readGo rest r
+  else if isAtomChar c then
+    let (run, after) = span isAtomChar rest
+    readGo after (push (Atom (fromChars (c :: run))) r)
+  else
+    Err "unexpected character \{debug c}"
+
+-- | The rest of a string after its opening quote; `acc` holds the
+-- characters read so far, reversed.
+readStr : List Char -> List Char -> Result String Lexeme
+readStr [] _ = Err "a string is still open at the end of the text"
+readStr ('"' :: rest) acc =
+  Ok Lexeme { text = fromChars (reverse acc), rest = rest }
+readStr ('\\' :: '\\' :: rest) acc = readStr rest ('\\' :: acc)
+readStr ('\\' :: '"' :: rest) acc = readStr rest ('"' :: acc)
+readStr ('\\' :: 'n' :: rest) acc = readStr rest ('\n' :: acc)
+readStr ('\\' :: 't' :: rest) acc = readStr rest ('\t' :: acc)
+readStr ('\\' :: 'r' :: rest) acc = readStr rest ('\r' :: acc)
+readStr ('\\' :: '0' :: rest) acc = readStr rest ('\0' :: acc)
+readStr ('\\' :: 'u' :: '{' :: hi :: lo :: '}' :: rest) acc =
+  match hexChar hi lo
+    Some c => readStr rest (c :: acc)
+    None => Err "a bad \\u escape in a string"
+readStr ('\\' :: _) _ = Err "an unknown escape in a string"
+readStr (c :: rest) acc = readStr rest (c :: acc)
+
+hexChar : Char -> Char -> Option Char
+hexChar hi lo = do
+  h <- fromDigit hi
+  l <- fromDigit lo
+  charFromCode (h * 16 + l)
+
+-- # Snapshot files
+
+-- | Whether `line` is a section header: `#`, a space, and an upper-case name.
+isHeader : String -> Bool
+isHeader line = match stripPrefix "# " line
+  Some name =>
+    name /= "" && all (c => isUpper c || c == '_') (toList (toChars name))
+  None => False
+
+-- | The SOURCE line count a snapshot's META lines record.
+sourceLines : List String -> Result String Int
+sourceLines meta = match filterMap (l => stripPrefix "source_lines=" l) meta
+  [n] => toResult "META source_lines is not a number: \{n}" (toInt n)
+  _ => Err "META does not record source_lines once"
+
+-- | The lines of section `name`, read from `ls`, which starts at a header.
+sectionLines : String -> List String -> Result String (List String)
+sectionLines name [] = Err "the snapshot has no \{name} section"
+sectionLines name (header :: rest) =
+  let (body, after) = span (l => not (isHeader l)) rest
+  if header == "# \{name}" then Ok body else sectionLines name after
+
+{- | The PARSE section of a snapshot file.
+
+   SOURCE is the module verbatim, so it may hold a line that reads as a
+   section header. It is skipped by the line count META records, which is
+   how the snapshot format reads it back; every other section ends at the
+   next header. -}
+export
+snapshotParse : String -> Result String String
+snapshotParse text = match split "\n" text
+  "# META" :: rest => do
+    let (meta, afterMeta) = span (l => not (isHeader l)) rest
+    count <- sourceLines meta
+    match afterMeta
+      "# SOURCE" :: source =>
+        if length source < count then
+          Err "SOURCE holds fewer than \{intToString count} lines"
+        else
+          map (join "\n") (sectionLines "PARSE" (drop count source))
+      _ => Err "no SOURCE section follows META"
+  _ => Err "the snapshot does not start with a META section"
+
+-- # Loaded files
+
+{- | The files `medaka check --json` printed in `text`, each made absolute.
+   The compiler prints a file under `MEDAKA_ROOT` relative to it, so a
+   relative path is joined to `root`. -}
+export
+loadedFiles : String -> String -> Result String (List String)
+loadedFiles root text = do
+  doc <- mapErr (e => "check --json printed no JSON: \{e}") (parse text)
+  match get "files" doc
+    Some (JArray entries) => traverse (fileOf root) (toList entries)
+    _ => Err "check --json printed no files array"
+
+fileOf : String -> Json -> Result String String
+fileOf root entry = match get "file" entry
+  Some (JString p) => Ok (if isAbsolute p then p else joinPath root p)
+  _ => Err "a files entry of check --json has no file string"
+
+-- # Running the verbs
+
+-- | The exit code, stdout and stderr of one spawn.
+public export data Ran = Ran { code : Int, out : String, err : String }
+
+{- | What the compiler shows of the module at `modulePath`: `medaka
+   check`'s run, the canonical files its loader opened, and its parse.
+   `files` and `decls` are `Err` when that output could not be produced or
+   read. -}
+public export data View = View {
+  modulePath : String,
+  check : Ran,
+  files : Result String (List String),
+  decls : Result String (List Sexp),
+}
+
+-- | The first non-empty line of `r`'s stdout, then of its stderr.
+export
+diagnostic : Ran -> String
+diagnostic r = match filter (l => trim l /= "") (lines r.out ++ lines r.err)
+  [] => "no diagnostic printed"
+  l :: _ => l
+
+-- | The seconds one verb may run on one module before it is cut off.
+verbSeconds : Int
+verbSeconds = 120
+
+spawn : List String -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Ran
+spawn args = match boundedVerbSeconds verbSeconds (medakaBin ()) args
+  Err e => Err "could not run medaka \{unwords args}: \{e}"
+  Ok (code, out, err) => Ok Ran { code = code, out = out, err = err }
+
+-- | Removes the scratch directory `dir`, which must be absolute.
+removeDir : String -> <Exec> Result String Unit
+removeDir dir =
+  if not (isAbsolute dir) || dir == "/" then
+    Err "refusing to remove \{debug dir}"
+  else match boundedVerbSeconds verbSeconds "rm" ["-rf", dir]
+    Err e => Err "could not remove \{dir}: \{e}"
+    Ok (0, _, _) => Ok ()
+    Ok (code, _, err) =>
+      Err "removing \{dir} exited \{intToString code}: \{err}"
+
+{- | The parse of the module at `path` that `medaka snapshot` rendered into
+   `dir`. One module per call, each into its own directory: two modules of
+   one basename in one call render one file and still exit 0. -}
+renderedParse : String -> String -> Ran -> <FileRead> Result String (List Sexp)
+renderedParse dir path ran =
+  if ran.code /= 0 || not (contains " 1 new," ran.out) then
+    Err
+      "medaka snapshot rendered nothing (exit \{intToString ran.code}): \{diagnostic ran}"
+  else do
+    let file = "\{dir}/\{stem path}.md"
+    text <- mapErr (e => "could not read \{file}: \{e}") (readFile file)
+    body <- snapshotParse text
+    readSexps body
+
+{- | The compiler's parse of the module at `path`, read from `medaka
+   snapshot`. The outer `Err` is a snapshot that could not be run; the inner
+   one, a parse that could not be rendered or read. -}
+export
+moduleDecls : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Result String (List Sexp))
+moduleDecls path = do
+  dir <- scratchDir ()
+  ran <- spawn [
+    "snapshot",
+    "--new",
+    "--out",
+    dir,
+    "--stages",
+    "parse,comments",
+    path,
+  ]
+  let decls = renderedParse dir path ran
+  () <- removeDir dir
+  Ok decls
+
+{- | What the compiler shows of the module at `path`. `Err` only when a verb
+   could not be run or its scratch directory could not be made or removed. -}
+export
+viewModule : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String View
+viewModule path = do
+  checked <- spawn ["check", path]
+  listed <- spawn ["check", "--json", path]
+  decls <- moduleDecls path
+  let files =
+    map (fs => map canonicalizePath fs) (loadedFiles (medakaRoot ()) listed.out)
+  Ok View { modulePath = path, check = checked, files = files, decls = decls }

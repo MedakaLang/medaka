@@ -1,0 +1,106 @@
+{- | The pure readers of `compiler_view`, each over one synthetic text.
+
+   The verbs themselves run in `xcrypto/test/boundary_test.mdk`. -}
+import string.{unlines}
+import test.{expectAll, expectEqual, expectErrContains}
+import testkit.compiler_view.{Sexp(..), loadedFiles, readSexps, snapshotParse}
+
+-- # readSexps
+
+test "readSexps: atoms, strings and nested lists, in order" =
+  expectEqual
+    (Ok [
+      Node [
+        Atom "DUse",
+        Atom "false",
+        Node [
+          Atom "UseGroup",
+          Node [Str "lib", Str "a"],
+          Node [Node [Atom "mem", Str "helper", Atom "false"]],
+        ],
+      ],
+      Node [Atom "LInt", Atom "-3"],
+      Atom "LUnit",
+    ])
+    (readSexps
+      """(DUse false (UseGroup ("lib" "a") ((mem "helper" false))))
+(LInt -3)
+
+LUnit
+""")
+
+test "readSexps: every escape the compiler writes in a string" =
+  expectEqual
+    (Ok [Str "a\\b\"c\nd\te\rf\0g\u{1f}h"])
+    (readSexps "\"a\\\\b\\\"c\\nd\\te\\rf\\0g\\u{1f}h\"")
+
+test "readSexps: a string holding a node's text is one string" =
+  expectEqual
+    (Ok [Node [Atom "LString", Str "(TyEffect (\"Clock\") None"]])
+    (readSexps r"""(LString "(TyEffect (\"Clock\") None")""")
+
+test "readSexps: what the compiler does not write is an Err" = expectAll [
+  expectErrContains "still open" (readSexps "(DData (x)"),
+  expectErrContains "closes no list" (readSexps "(a))"),
+  expectErrContains "string is still open" (readSexps "(a \"b)"),
+  expectErrContains "unknown escape" (readSexps r"""(a "b\qc")"""),
+  expectErrContains "bad \\u escape" (readSexps r"""(a "b\u{zz}c")"""),
+  expectErrContains "unexpected character" (readSexps "(a #b)"),
+  expectErrContains "unexpected character" (readSexps "(a {b})"),
+]
+
+-- # snapshotParse
+
+-- | A snapshot file whose SOURCE, `count` lines long, holds `sourceText`.
+snapshotOf : Int -> String -> String
+snapshotOf count sourceText = unlines [
+  "# META",
+  "source_lines=\{intToString count}",
+  "stages=PARSE,COMMENTS",
+  "# SOURCE",
+  sourceText,
+  "# COMMENTS",
+  "1:0:-- a comment",
+  "# PARSE",
+  "(DTypeSig false \"f\" (TyCon \"Int\"))",
+  "(DFunDef false \"f\" () (ELit (LInt 1)))",
+]
+
+test "snapshotParse: SOURCE is skipped by its line count, even when it holds a header" =
+  expectEqual
+    (Ok
+      "(DTypeSig false \"f\" (TyCon \"Int\"))\n(DFunDef false \"f\" () (ELit (LInt 1)))\n")
+    (snapshotParse
+      (snapshotOf
+        4
+        (unlines ["{-", "# PARSE", "(DTest false \"t\" (EVar \"x\"))", "-}"])))
+
+test "snapshotParse: a malformed snapshot is an Err" = expectAll [
+  expectErrContains
+    "does not start with a META section"
+    (snapshotParse "# SOURCE\nx\n"),
+  expectErrContains
+    "does not record source_lines"
+    (snapshotParse "# META\nstages=PARSE\n# SOURCE\n# PARSE\n"),
+  expectErrContains "fewer than 9 lines" (snapshotParse (snapshotOf 9 "x = 1")),
+  expectErrContains
+    "no PARSE section"
+    (snapshotParse "# META\nsource_lines=1\n# SOURCE\nx = 1\n# COMMENTS\n"),
+]
+
+-- # loadedFiles
+
+test "loadedFiles: a relative entry is joined to the root, an absolute one is kept" =
+  expectEqual
+    (Ok ["/root/tree/stdlib/string.mdk", "/tmp/s/xcrypto/lib/p.mdk"])
+    (loadedFiles
+      "/root/tree"
+      """{"files":[{"file":"stdlib/string.mdk","diagnostics":[]},{"file":"/tmp/s/xcrypto/lib/p.mdk","diagnostics":[]}]}""")
+
+test "loadedFiles: output that is not a files list is an Err" = expectAll [
+  expectErrContains "printed no JSON" (loadedFiles "/r" "error: x"),
+  expectErrContains "no files array" (loadedFiles "/r" "{\"file\":\"a\"}"),
+  expectErrContains
+    "has no file string"
+    (loadedFiles "/r" "{\"files\":[{\"file\":3}]}"),
+]
