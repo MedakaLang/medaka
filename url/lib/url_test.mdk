@@ -590,6 +590,18 @@ test "join: the base path is cleaned of dot segments before the reference is mer
       expectEqual "http://h/a/x" (joined "http://h/a/b/.." "./x"),
     ),
     (
+      "an empty reference keeps the cleaned base path",
+      expectEqual "http://h/" (joined "http://h/a/.." ""),
+    ),
+    (
+      "a query-only reference keeps the cleaned base path",
+      expectEqual "http://h/?q" (joined "http://h/a/.." "?q"),
+    ),
+    (
+      "a fragment-only reference keeps the cleaned base path",
+      expectEqual "http://h/#f" (joined "http://h/a/.." "#f"),
+    ),
+    (
       "dots inside the base path",
       expectEqual "http://h/a/c/g" (joined "http://h/a/./b/../c/d" "g"),
     ),

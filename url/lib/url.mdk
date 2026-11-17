@@ -837,7 +837,7 @@ relativeTarget base b =
     if hasAuthority then
       (Some (byteSlice b 2 authHi), removeDotSegments refPath, refQuery)
     else if refPath == "" then
-      (authorityOf base, base.urlPath, orBase refQuery base.urlQuery)
+      (authorityOf base, baseDotFree base, orBase refQuery base.urlQuery)
     else
       (authorityOf base, removeDotSegments (merge base refPath), refQuery)
   Target {
