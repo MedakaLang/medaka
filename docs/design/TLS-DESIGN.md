@@ -386,8 +386,15 @@ The contract is the PDS's, from
 [`ATPROTO-PDS-CONSTANT-TIME.md`](ATPROTO-PDS-CONSTANT-TIME.md): for every
 admitted input the secret-bearing paths have an input-independent number of
 steps, and no branch, early exit or array index chosen by a secret. It is
-verified the same way, by the IR audit and memcheck taint run of
-`pds/test/constant_time_signing.sh`.
+verified by a memcheck taint run, `xcrypto/testkit/ct_audit.mdk`, not by the
+PDS's IR audit: the probe is built natively at `-O2`, where every memcheck
+error is a finding, and at `-O0`, where an error outside the probe's own code
+is a finding, because `-O2` turns a short branch into a `cmov` that memcheck
+does not report. A third check reads the kept IR of the `-O0` build for a
+division whose divisor is not a literal, in the direct-call closure of the
+audited modules. The run also gives a finding when the taint does not reach a
+probe's outputs. `xcrypto/README.md` states what each check holds, the toolchain it was
+seen on and what it does not prove.
 
 The same limits apply and are stated in each package's README, with a claims
 ledger like `docs/ops/PDS-CRYPTO-CLAIMS.md`:
