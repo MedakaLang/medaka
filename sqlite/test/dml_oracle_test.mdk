@@ -2481,6 +2481,14 @@ plantedScript =
 test "commit: an unrelated file next to the database is kept and a planted staging link is not written through" =
   scriptTest plantedScript ["sibling: 77", "no-stray", "x: 5", "\n0"]
 
+-- A name ending in the staging suffix would be discarded by the next write to its sibling
+stagedNameScript : String
+stagedNameScript =
+  "sqlite3 \"$d/x.db.medaka-staged\" 'CREATE TABLE t(a)'; \"$d/cli\" \"$d/x.db.medaka-staged\" 'INSERT INTO t VALUES (1)' 2>&1 || true"
+
+test "commit: a path ending in the reserved staging suffix is refused" =
+  scriptTest stagedNameScript ["error:", "reserved staging suffix"]
+
 -- A trailing slash names a directory
 slashScript : String
 slashScript =

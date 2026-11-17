@@ -13,8 +13,9 @@
 -- ## The commit
 --
 -- An image is written to `<path>.medaka-staged`, flushed, and renamed over
--- `path`; a process killed at any point leaves either the old file or the new
--- one, never a half-written one.  That staging name is RESERVED: a file of that
+-- `path`; a single writer killed at any point leaves either the old file or the
+-- new one, never a half-written one.  Two writers on one path are NOT protected:
+-- they share the staging name and there is no lock (the limits below).  That staging name is RESERVED: a file of that
 -- name next to a database is discarded by the next write to the database.  A
 -- rename would change four things that a write in place does not, so each is
 -- checked or kept:
@@ -36,8 +37,23 @@
 -- when it cannot resolve one (a directory the caller cannot search, a name longer
 -- than PATH_MAX), so a result that is not absolute is a refusal, never a pass.
 --
--- Not kept: hard links, and the file's owner (the file becomes the writer's); the
--- directory is not flushed.  There is no locking.
+-- Not kept: hard links, and the file's owner and group (the file becomes the
+-- writer's, so a database shared by group or ACL is locked to its last writer).
+-- The directory is not flushed.  There is no locking.
+--
+-- Known limits, each needing a primitive the stdlib does not have (a link-aware
+-- stat, an access test for the effective user, a lock, an exclusive create) and so recorded
+-- in `sqlite/findings/shell-commit.md` instead of worked around:
+--
+--   * a path whose real name is longer than PATH_MAX (reached through a symbolic
+--     link to a deep directory) cannot be resolved, and an absolute path passes
+--     the link test unresolved; a link there is replaced;
+--   * `fileExists` tests the REAL user, so under a setuid or setcap install the
+--     checks may see a different file than the writes do;
+--   * two writers racing on one path can tear the database: they share one
+--     staging name and delete each other's as a leftover (`sqlite3` locks);
+--   * a bind mount at the staging name is written through;
+--   * a base name within 12 bytes of NAME_MAX cannot be written.
 --
 -- No doctests: each would touch a file.  The CLI rows of
 -- `sqlite/test/dml_oracle_test.mdk` and the wasm file probe test the commit.
@@ -67,7 +83,7 @@ commit : (path : String @FileWrite*) ->
   Bytes ->
   <FileRead path, FileWrite path> Result String Unit
 commit path img = do
-  _ <- refuseDirectoryName path
+  _ <- refuseUnusableName path
   _ <- checkTarget path
   _ <- checkNotLink path
   mode <- named path (fileMode path)
@@ -79,11 +95,16 @@ commit path img = do
 named : String -> Result String a -> Result String a
 named path r = mapErr (e => "cannot commit \{path}: \{e}") r
 
--- A path that ends in a slash names a directory, never a database.
-refuseDirectoryName : String -> Result String Unit
-refuseDirectoryName path =
+-- A path that ends in a slash names a directory, never a database; one that
+-- ends in the staging suffix would be discarded as a leftover by the next write
+-- to its sibling.
+refuseUnusableName : String -> Result String Unit
+refuseUnusableName path =
   if endsWith "/" path then
     Err "cannot commit: \{path} is not a file name"
+  else if endsWith ".medaka-staged" path then
+    Err
+      "cannot commit: \{path} ends in the reserved staging suffix .medaka-staged"
   else
     Ok ()
 
@@ -117,7 +138,8 @@ checkNotLink path =
   if not (startsWith "/" resolved) then
     Err "cannot commit: \{path} cannot be resolved to an absolute path"
   else if fileExists staged && canonicalizePath staged == resolved then
-    Err "cannot commit: \{path} is a symbolic link to its own staging name"
+    Err
+      "cannot commit: \{path} and its staging name \{staged} are the same file"
   else
     Ok ()
 
@@ -195,7 +217,7 @@ transact : (path : String @FileWrite*) ->
   (Db -> Result String (Db, a)) ->
   <FileRead path, FileWrite path> Result String a
 transact path step = do
-  _ <- refuseDirectoryName path
+  _ <- refuseUnusableName path
   db <- loadOrEmpty path
   (next, out) <- step db
   _ <- commitChanged path db next

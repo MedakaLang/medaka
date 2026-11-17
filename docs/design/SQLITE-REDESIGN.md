@@ -420,7 +420,7 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 
 ## 10. Open edges
 
-- A power failure can lose the last commit (§9). The database is never torn. A process killed
+- A power failure can lose the last commit (§9). A single writer never tears the database. A process killed
   after the commit's empty-file step leaves a 0-byte file, which `load` and `sqlite3` both read as
   an empty database; a process killed before the rename leaves the old image and a `.medaka-staged` file
   that the next commit discards.
@@ -433,7 +433,13 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   caller may not write, so only a caller who could have written it replaces it.
 - A commit needs write access to the database's directory (it stages a sibling) and a name short
   enough for the staging suffix; `sqlite3` needs the same for its journal.
-- There is no locking: two writers can lose one commit.
+- There is no locking, and the staging name is shared: two writers racing on one path can tear
+  the database (one renames the other's half-written staged file), where `sqlite3` stays intact.
+  Closing this needs an exclusive create or a lock, neither of which the stdlib has.
+- The link test compares canonical paths, because the stdlib has no `lstat`. A path whose real name
+  exceeds PATH_MAX cannot be resolved, and a symbolic link there is replaced. A setuid or setcap
+  install is also outside the checks (`fileExists` tests the real user). The file's group and ACL
+  are not kept, so a database shared by group is locked to its last writer.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.

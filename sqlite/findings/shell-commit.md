@@ -38,3 +38,13 @@
 - **Severity:** annoyance
 - **Repro:** `map (st => st.3) (statFile path)` is `unexpected `.`; expected `)``.
 - **Workaround:** a one-line pattern-matching helper (`statMtime (_, _, _, m) = m`).
+
+## F5 — the stdlib lacks the primitives a safe rename commit needs (recorded from the sprint's two reviews)
+
+- **Category:** missing-stdlib
+- **Severity:** workaround-required
+- **What is missing:** `lstat` (is this path a link, which inode), `access`/`faccessat` for the EFFECTIVE user, `flock` or an exclusive create (`O_EXCL`), a unique temporary name (`mkstemp`), and `fchown`/`fchmod` on the staged file.
+- **What each would close:** `lstat` makes the link test exact (today: canonical-path comparison, which fails for a real name longer than PATH_MAX); an exclusive create plus a unique name closes the two-writer tear (today: one shared staging name, `<path>.medaka-staged`, each writer deletes the other's as a leftover); `faccessat` fixes setuid installs; `fchown` keeps the owner and group of a shared database.
+- **Workaround:** `dbfile` refuses what it can check (permission via an append-open, regular file, a result that is not absolute) and documents the rest in its header and in design §10. Sprint-2 reviews: `/var/tmp/medaka-sprints/sqlite-one-shell/reports/REVIEW.md`, `REREAD-DBFILE.md` (D1 to D10).
+- **Notes:** a request for these externs belongs to the stdlib owner; this sprint's surface rule forbids adding them.
+
