@@ -5,9 +5,9 @@
    array. A case's `tcId`, `comment`, `flags` and `result` become typed
    fields; every other key of the case, and every key of the group other than
    `tests`, stays reachable as `Json` in `fields` (a case) or `params` (a
-   group), because the per-algorithm keys differ. A `result` other than `valid`, `invalid` and `acceptable`, a
-   missing or mistyped key, and a document that is not JSON are an `Err`
-   naming the suite, never a default. -}
+   group), because the per-algorithm keys differ. A `result` other than
+   `valid`, `invalid` and `acceptable`, a missing or mistyped key, and a
+   document that is not JSON are an `Err` naming the suite, never a default. -}
 import bytes.{Bytes}
 import hex.{decode}
 import json.{Json(..), asArray, asInt, asObject, asString, get, parse}

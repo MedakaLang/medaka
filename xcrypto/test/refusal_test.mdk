@@ -1,0 +1,55 @@
+{- | `lib.refusal`: the one length check the `lib/` constructors share, and the
+   text each refusal displays.
+
+   The vector tests compare the constructors a `lib/` entry point returns;
+   the words a caller would read are pinned here once. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..), exactLength}
+import test.{expectAll, expectEqual, expectNotEqual}
+
+-- | `n` bytes of zeros.
+zeros : Int -> Bytes
+zeros n = B.fromArrayAssumeByteDomain (arrayMake n 0)
+
+test "exactLength accepts the wanted length and no other, and gives the bytes back" = expectAll
+  [
+    expectEqual
+      [32]
+      (filter (n => isOk (exactLength "a key" 32 (zeros n))) [0..=100]),
+    expectEqual (Ok (zeros 12)) (exactLength "a nonce" 12 (zeros 12)),
+  ]
+
+test "exactLength names what it refused, the length it wanted and the length it saw" = expectAll
+  [
+    expectEqual
+      (Err (WrongLength "a key" 32 31))
+      (exactLength "a key" 32 (zeros 31)),
+    expectEqual
+      (Err (WrongLength "a key" 32 33))
+      (exactLength "a key" 32 (zeros 33)),
+    expectEqual
+      (Err (WrongLength "a nonce" 12 0))
+      (exactLength "a nonce" 12 (zeros 0)),
+  ]
+
+test "each refusal displays its values" = expectAll [
+  expectEqual
+    "a key holds 32 bytes, not 31"
+    (display (WrongLength "a key" 32 31)),
+  expectEqual
+    "a prk holds at least 32 bytes, not 7"
+    (display (TooShort "a prk" 32 7)),
+  expectEqual
+    "an output length 8161 is outside 0 to 8160"
+    (display (OutOfRange "an output length" 0 8160 8161)),
+  expectEqual
+    "2 blocks from counter 4294967295 pass the 32-bit counter"
+    (display (CounterExhausted 4294967295 2)),
+]
+
+test "refusals with different values are different" = expectAll [
+  expectNotEqual (WrongLength "a key" 32 31) (WrongLength "a key" 32 30),
+  expectNotEqual (WrongLength "a key" 32 31) (WrongLength "a nonce" 32 31),
+  expectNotEqual (TooShort "a key" 32 31) (WrongLength "a key" 32 31),
+]

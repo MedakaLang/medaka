@@ -39,7 +39,7 @@ import testkit.ct_audit.{
 
 -- # parseMemcheck
 
--- | Two errors of one run, with the header, warning, thread and summary
+-- | Three errors of one run, with the header, warning, thread and summary
 -- lines memcheck prints around them.
 indexLog : String
 indexLog =
@@ -80,7 +80,7 @@ test "parseMemcheck: each error's kind, origin and own stack, in order" =
     [
       MemError {
         kind = "Conditional jump or move depends on uninitialised value(s)",
-        origin = "a client request at ctTaint",
+        origin = Some "a client request at ctTaint",
         frames = [
           "mdk.worker.raw.6d36633639363232653664363937385f5f696e64657879",
           "mdk_program_main",
@@ -89,7 +89,7 @@ test "parseMemcheck: each error's kind, origin and own stack, in order" =
       },
       MemError {
         kind = "Use of uninitialised value of size 8",
-        origin = "a heap allocation at malloc",
+        origin = Some "a heap allocation at malloc",
         frames = [
           "mdk.user.6d36333666373236355f5f6172726179496e6465784174",
           "mdk_program_main",
@@ -97,7 +97,7 @@ test "parseMemcheck: each error's kind, origin and own stack, in order" =
       },
       MemError {
         kind = "Invalid read of size 4",
-        origin = "",
+        origin = None,
         frames = ["mdk_alloc"],
       },
     ]
@@ -352,7 +352,7 @@ probeFrames = Frames {
 branchAt : List String -> MemError
 branchAt frames = MemError {
   kind = "Conditional jump or move depends on uninitialised value(s)",
-  origin = "a client request at ctTaint",
+  origin = Some "a client request at ctTaint",
   frames = frames,
 }
 
@@ -491,7 +491,7 @@ test "originFinding: an error memcheck traces to no origin is a finding" =
       "origin: O0 Invalid read of size 4 traced to none recorded, not to the shim's client request, stack mdk_alloc")
     (originFinding O0 MemError {
       kind = "Invalid read of size 4",
-      origin = "",
+      origin = None,
       frames = ["mdk_alloc"],
     })
 
@@ -527,7 +527,7 @@ test "livenessFindings: each broken run names its arm" = expectAll [
       errors = [
         MemError {
           kind = "Invalid read of size 4",
-          origin = "",
+          origin = None,
           frames = ["mdk_alloc"],
         },
       ],

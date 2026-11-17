@@ -1,0 +1,44 @@
+{- | The refusals of the `lib/` entry points that take their input from a
+   caller: a length that is not the one a type holds, a size or a counter
+   outside its range.
+
+   `exactLength what wanted bytes` is `Ok bytes` when `bytes` holds exactly
+   `wanted` bytes and `Err (WrongLength what wanted got)` otherwise; it is the
+   one length check the constructors of `Key`, `Nonce`, `OneTimeKey` and the
+   AEAD types share. `what` names the thing refused. Each constructor carries
+   the values a caller can branch on, and the one place a refusal becomes
+   text is `display`.
+
+   # Constant time
+
+   Every length, size and counter here is public. -}
+import bytes.{Bytes}
+import bytes as B
+
+{- | Why an entry point refused its input. -}
+public export data Refusal =
+  | WrongLength String Int Int
+  | TooShort String Int Int
+  | OutOfRange String Int Int Int
+  | CounterExhausted Int Int
+  deriving (Eq, Debug)
+
+impl Display Refusal where
+  display (WrongLength what wanted got) =
+    "\{what} holds \{wanted} bytes, not \{got}"
+  display (TooShort what least got) =
+    "\{what} holds at least \{least} bytes, not \{got}"
+  display (OutOfRange what lo hi got) =
+    "\{what} \{got} is outside \{lo} to \{hi}"
+  display (CounterExhausted counter blocks) =
+    "\{blocks} blocks from counter \{counter} pass the 32-bit counter"
+
+{- | `bytes` itself when it holds exactly `wanted` bytes, else a
+   `WrongLength` that names `what`, `wanted` and the length it saw. -}
+export
+exactLength : String -> Int -> Bytes -> Result Refusal Bytes
+exactLength what wanted bytes =
+  if B.length bytes == wanted then
+    Ok bytes
+  else
+    Err (WrongLength what wanted (B.length bytes))

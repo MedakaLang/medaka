@@ -114,6 +114,34 @@ hexChar hi lo = do
   l <- fromDigit lo
   charFromCode (h * 16 + l)
 
+-- # Imports in the parse
+
+-- | The string a `Str` holds, or `None` for any other S-expression.
+export
+strOf : Sexp -> Option String
+strOf (Str s) = Some s
+strOf _ = None
+
+{- | One `DUse` as the parse shows it: its shape tag (`UseName`, `UseGroup`,
+   `UseWild` or `UseAlias`), the segments of the module path as written, and
+   the items after the path, which hold the members of a `UseGroup`. -}
+public export data Use = Use {
+  shape : String,
+  segments : List String,
+  rest : List Sexp,
+} deriving (Eq, Debug)
+
+{- | The `Use` of the items of a `DUse` node (the node's items without the
+   `DUse` tag, as `nodesTagged "DUse"` gives them), or `None` for items of
+   any other shape. -}
+export
+useModule : List Sexp -> Option Use
+useModule [_, Node ((Atom shape) :: (Node ids) :: rest)] =
+  map
+    (segs => Use { shape = shape, segments = segs, rest = rest })
+    (traverse strOf ids)
+useModule _ = None
+
 -- # Snapshot files
 
 -- | Whether `line` is a section header: `#`, a space, and an upper-case name.

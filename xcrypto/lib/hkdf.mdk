@@ -24,14 +24,15 @@
    length of its argument, `expand` compares `size` and the block counter
    to their bounds. Secret words move through `U32` arithmetic in
    `crypto.sha256` only, and nothing here indexes, sizes, divides or
-   compares by a secret. The one division, `(size + 31) / 32`, is by a
-   literal and of a public value. Each secret-bearing entry carries
+   compares by a secret. The one division, `(size + hashWidth - 1) / hashWidth`, is by a
+   constant and of a public value. Each secret-bearing entry carries
    `@noinline`, so an audit finds its frame. `xcrypto/test/constant_time_test.mdk`
    runs the audit over `xcrypto/test/ct/hkdf_probe.mdk`, which calls
    `extract`, `prkFromBytes` and `expand` on tainted inputs. -}
 import bytes.{Bytes}
 import bytes as B
 import crypto.hmac.{HmacSha256Key, hmacSha256, hmacSha256Key, hmacSha256WithKey}
+import lib.refusal.{Refusal(..)}
 
 {- | The pseudorandom key of the extract step; the secret `expand` reads. -}
 export data Prk = Prk HmacSha256Key
@@ -56,10 +57,10 @@ extract salt ikm = Prk (hmacSha256Key (hmacSha256 salt ikm))
 {- | A `Prk` from `secret`, which must be at least 32 bytes long. -}
 @noinline
 export
-prkFromBytes : Bytes -> Result String Prk
+prkFromBytes : Bytes -> Result Refusal Prk
 prkFromBytes secret =
   if B.length secret < hashWidth then
-    Err "hkdf: a PRK holds at least 32 bytes"
+    Err (TooShort "hkdf prk" hashWidth (B.length secret))
   else
     Ok (Prk (hmacSha256Key secret))
 
@@ -70,7 +71,7 @@ counter i = B.fromArrayAssumeByteDomain [|i|]
 -- `T(1) .. T(count)`, where `T(i) = HMAC(prk, T(i-1) | info | i)` and
 -- `T(0)` is empty.
 blocks : HmacSha256Key -> Bytes -> Int -> List Bytes
-blocks key info count = go 1 (B.fromArrayAssumeByteDomain [||])
+blocks key info count = go 1 empty
   where
     go i prev =
       if i > count then
@@ -85,9 +86,11 @@ blocks key info count = go 1 (B.fromArrayAssumeByteDomain [||])
    `Err` when `size` is below `0` or above `maxLength`. -}
 @noinline
 export
-expand : Prk -> Bytes -> Int -> Result String Bytes
+expand : Prk -> Bytes -> Int -> Result Refusal Bytes
 expand (Prk key) info size =
   if size < 0 || size > maxLength then
-    Err "hkdf: output length \{size} is outside 0 to \{maxLength}"
+    Err (OutOfRange "hkdf output length" 0 maxLength size)
   else
-    Ok (B.take size (B.concat (blocks key info ((size + 31) / 32))))
+    let count = (size + hashWidth - 1) / hashWidth
+    let output = B.concat (blocks key info count)
+    Ok (B.take size output)

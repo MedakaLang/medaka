@@ -46,7 +46,15 @@
    A frame is in a module when its symbol decodes to it (`decodeSymbol`)
    or its `define` follows an `; mdk-module` line naming it; the probe's
    own module is the stem of its file name. The division arm does not
-   follow indirect calls. `withToolchain`
+   follow indirect calls.
+
+   Each probe declares its own `ctTaint`, `publicBytes` and `declassify`
+   helpers instead of importing them from a shared module: the `O0` arm
+   excuses the FFI return check only in the probe's own module, so the
+   branch that check makes would be a finding in the frames of a shared
+   helper module.
+
+   `withToolchain`
    fails, never skips, when valgrind, `valgrind/memcheck.h` or clang is
    missing, and every `Audit` carries the versions of valgrind and clang it
    ran on. -}
@@ -81,7 +89,7 @@ import test_process.{
   underRoot,
   withScratchDir,
 }
-import testkit.compiler_view.{Sexp(..), moduleDecls}
+import testkit.compiler_view.{Sexp(..), Use(..), moduleDecls, useModule}
 
 -- # The shapes
 
@@ -98,11 +106,11 @@ public export data Probe = Probe {
 }
 
 {- | One memcheck error: its first line, the origin of the uninitialised
-   value it reports (`"a client request at ctTaint"`, or `""` when memcheck
-   names none), and the symbols of its stack, innermost first. -}
+   value it reports (`Some "a client request at ctTaint"`, or `None` when
+   memcheck names none), and the symbols of its stack, innermost first. -}
 public export data MemError = MemError {
   kind : String,
-  origin : String,
+  origin : Option String,
   frames : List String,
 } deriving (Eq, Debug)
 
@@ -128,10 +136,6 @@ export data Toolchain = Toolchain {
 levelFlag : Level -> String
 levelFlag O0 = "-O0"
 levelFlag O2 = "-O2"
-
-levelName : Level -> String
-levelName O0 = "O0"
-levelName O2 = "O2"
 
 -- # Memcheck's log
 
@@ -190,13 +194,13 @@ errorOf kind block =
     frames = map frameSymbol stack,
   }
 
-originOf : List String -> String
-originOf [] = ""
+originOf : List String -> Option String
+originOf [] = None
 originOf (line :: rest) =
   match stripPrefix " Uninitialised value was created by " line
     Some what => match rest
-      frame :: _ if isFrame frame => "\{what} at \{frameSymbol frame}"
-      _ => what
+      frame :: _ if isFrame frame => Some "\{what} at \{frameSymbol frame}"
+      _ => Some what
     None => originOf rest
 
 {- | The error contexts memcheck's `ERROR SUMMARY` line counts, which is
@@ -252,22 +256,22 @@ liftedName symbol = do
 
 {- | One `define` of the kept IR: its symbol, the module id its
    `; mdk-module` line names (that line's raw tag when it names no module,
-   such as "program" or an impl), whether it is marked `noinline`, and its
+   such as "program" or an impl; `None` before the first such line), whether it is marked `noinline`, and its
    body's lines. -}
 data IrFn = IrFn {
   symbol : String,
-  owner : String,
+  owner : Option String,
   noinline : Bool,
   body : List String,
 }
 
 readIr : String -> List IrFn
-readIr text = irGo (lines text) ""
+readIr text = irGo (lines text) None
 
-irGo : List String -> String -> List IrFn
+irGo : List String -> Option String -> List IrFn
 irGo [] _ = []
 irGo (line :: rest) owner = match stripPrefix "; mdk-module " line
-  Some tag => irGo rest (ownerOf tag)
+  Some tag => irGo rest (Some (ownerOf tag))
   None => match defineSymbol line
     Some symbol =>
       let (body, after) = span (/= "}") rest
@@ -277,7 +281,7 @@ irGo (line :: rest) owner = match stripPrefix "; mdk-module " line
           noinline = contains " noinline" line,
           body = body,
         }
-        :: irGo after ""
+        :: irGo after None
     None => irGo rest owner
 
 ownerOf : String -> String
@@ -412,7 +416,7 @@ divisionsOf audited fns =
   let roots =
     map
       (fn => (fn.symbol, symbolLabel fn.symbol))
-      (filter (fn => elem fn.owner audited) fns)
+      (filter (ownedBy audited) fns)
   let reached = reach table (M.fromList []) roots
   flatMap
     ((symbol, root) => match M.get symbol table
@@ -429,9 +433,9 @@ divisionFindings audited ir = divisionsOf audited (readIr ir)
 
 -- # The inlining arm
 
-strOf : Sexp -> Option String
-strOf (Str s) = Some s
-strOf _ = None
+-- | Whether `fn` follows an `; mdk-module` line naming one of `audited`.
+ownedBy : List String -> IrFn -> Bool
+ownedBy audited fn = elem fn.owner (map Some audited)
 
 memberName : Sexp -> Option String
 memberName (Node ((Atom "mem") :: (Str name) :: _)) = Some name
@@ -446,23 +450,30 @@ isFunctionName name = match toList (toChars name)
    audited module, or an `Err` for an audited module imported in a form
    that names none of its functions. -}
 useEntries : List String -> Sexp -> Result String (List (String, String))
-useEntries audited (Node [Atom "DUse", _, Node ((Atom shape) :: (Node ids) :: rest)]) =
-  let segs = filterMap strOf ids
-  let moduleId = join "." segs
-  let owner = join "." (optionOr [] (init segs))
-  if shape == "UseGroup" && elem moduleId audited then
+useEntries audited (Node ((Atom "DUse") :: items)) = match useModule items
+  Some use => useEntriesOf audited use
+  None => Ok []
+useEntries _ _ = Ok []
+
+useEntriesOf : List String -> Use -> Result String (List (String, String))
+useEntriesOf audited use =
+  let moduleId = join "." use.segments
+  let owner = join "." (optionOr [] (init use.segments))
+  if use.shape == "UseGroup" && elem moduleId audited then
     Ok
-      (map
-        (n => (moduleId, n))
-        (filter isFunctionName (flatMap memberNames rest)))
-  else if shape == "UseName" && elem owner audited then
-    Ok (map (n => (owner, n)) (filter isFunctionName (toList (last segs))))
-  else if elem moduleId audited && shape /= "UseName" then
+      (flatMap memberNames use.rest
+        |> filter isFunctionName
+        |> map (n => (moduleId, n)))
+  else if use.shape == "UseName" && elem owner audited then
+    Ok
+      (toList (last use.segments)
+        |> filter isFunctionName
+        |> map (n => (owner, n)))
+  else if elem moduleId audited && use.shape /= "UseName" then
     Err
       "attribution: the probe imports audited module \{moduleId} without naming its functions, so its entries cannot be checked"
   else
     Ok []
-useEntries _ _ = Ok []
 
 memberNames : Sexp -> List String
 memberNames (Node mems) = filterMap memberName mems
@@ -474,11 +485,9 @@ entryFindings : List String -> List Sexp -> List IrFn -> List String
 entryFindings audited decls fns =
   let (bad, found) = partitionResults (map (useEntries audited) decls)
   let entries = flatMap identity found
+  let callers = filter (fn => not (ownedBy audited fn)) fns
   let outside =
-    S.fromList
-      (flatMap
-        (fn => filterMap directCallee fn.body)
-        (filter (fn => not (elem fn.owner audited)) fns))
+    S.fromList (flatMap (fn => filterMap directCallee fn.body) callers)
   let unnamed =
     if isEmpty entries then
       [
@@ -580,13 +589,11 @@ o0Finding known e frame =
       "O0: \{e.kind} outside the probe's own code, in \{symbolLabel frame}, stack \{stackText e}"
 
 originFinding : Level -> MemError -> Option String
-originFinding level e =
-  if e.origin == shimOrigin then
-    None
-  else
-    let origin = if e.origin == "" then "none recorded" else e.origin
+originFinding level e = match e.origin
+  Some origin if origin == shimOrigin => None
+  found =>
     Some
-      "origin: \{levelName level} \{e.kind} traced to \{origin}, not to the shim's client request, stack \{stackText e}"
+      "origin: \{debug level} \{e.kind} traced to \{optionOr "none recorded" found}, not to the shim's client request, stack \{stackText e}"
 
 contextFinding : String -> Run -> List String
 contextFinding name run = match run.contexts
@@ -833,7 +840,8 @@ runAudit tc probe level = do
   plain <- memcheck tc exe "\{work}/memcheck-plain.txt" ["CT_NO_TAINT=1"]
   fromIr <- if level == O0 then irFindings probe mainPath fns else Ok []
   let known = Frames {
-    owners = M.fromList (map (fn => (fn.symbol, fn.owner)) fns),
+    owners =
+      M.fromList (filterMap (fn => map (o => (fn.symbol, o)) fn.owner) fns),
     underAudit = probe.audited,
     probeModule = stem probe.main,
   }

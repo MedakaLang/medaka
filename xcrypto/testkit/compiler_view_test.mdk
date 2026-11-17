@@ -3,7 +3,9 @@
    The verbs themselves run in `xcrypto/test/boundary_test.mdk`. -}
 import string.{unlines}
 import test.{expectAll, expectEqual, expectErrContains}
-import testkit.compiler_view.{Sexp(..), loadedFiles, readSexps, snapshotParse}
+import testkit.compiler_view.{
+  Sexp(..), Use(..), loadedFiles, readSexps, snapshotParse, strOf, useModule
+}
 
 -- # readSexps
 
@@ -48,6 +50,60 @@ test "readSexps: what the compiler does not write is an Err" = expectAll [
   expectErrContains "unexpected character" (readSexps "(a #b)"),
   expectErrContains "unexpected character" (readSexps "(a {b})"),
 ]
+
+-- # useModule
+
+test "strOf: a string is read and every other node is not" = expectAll [
+  expectEqual (Some "a") (strOf (Str "a")),
+  expectEqual None (strOf (Atom "a")),
+  expectEqual None (strOf (Node [Str "a"])),
+]
+
+test "useModule: the shape, the path segments and the items after the path" = expectAll
+  [
+    expectEqual
+      (Some Use {
+        shape = "UseName",
+        segments = ["lib", "a", "helper"],
+        rest = [],
+      })
+      (useModule [
+        Atom "false",
+        Node [Atom "UseName", Node [Str "lib", Str "a", Str "helper"]],
+      ]),
+    expectEqual
+      (Some Use {
+        shape = "UseGroup",
+        segments = ["lib", "a"],
+        rest = [Node [Node [Atom "mem", Str "helper", Atom "false"]]],
+      })
+      (useModule [
+        Atom "false",
+        Node [
+          Atom "UseGroup",
+          Node [Str "lib", Str "a"],
+          Node [Node [Atom "mem", Str "helper", Atom "false"]],
+        ],
+      ]),
+    expectEqual
+      (Some Use { shape = "UseWild", segments = ["map"], rest = [] })
+      (useModule [Atom "false", Node [Atom "UseWild", Node [Str "map"]]]),
+  ]
+
+test "useModule: items of any other shape, and a path that holds a non-string, are None" = expectAll
+  [
+    expectEqual None (useModule []),
+    expectEqual None (useModule [Atom "false", Atom "UseName"]),
+    expectEqual
+      None
+      (useModule [Atom "false", Node [Str "UseName", Node [Str "a"]]]),
+    expectEqual
+      None
+      (useModule [
+        Atom "false",
+        Node [Atom "UseName", Node [Str "a", Atom "b"]],
+      ]),
+  ]
 
 -- # snapshotParse
 

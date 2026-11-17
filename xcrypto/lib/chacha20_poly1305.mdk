@@ -61,6 +61,7 @@ import bytes.{Bytes}
 import bytes as B
 import lib.chacha20.{Key, Nonce, block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
+import lib.refusal.{Refusal}
 import lib.words.{storeLE}
 import u32 as U32
 import u8 as U8
@@ -78,19 +79,14 @@ tagLength = 16
 {- | An `AeadKey` from exactly 32 bytes, an `Err` for any other length. -}
 @noinline
 export
-aeadKeyFromBytes : Bytes -> Result String AeadKey
-aeadKeyFromBytes secret = match keyFromBytes secret
-  Ok key => Ok (AeadKey key)
-  Err _ => Err "chacha20_poly1305: a key holds 32 bytes, not \{B.length secret}"
+aeadKeyFromBytes : Bytes -> Result Refusal AeadKey
+aeadKeyFromBytes secret = map AeadKey (keyFromBytes secret)
 
 {- | An `AeadNonce` from exactly 12 bytes, an `Err` for any other length. -}
 @noinline
 export
-aeadNonceFromBytes : Bytes -> Result String AeadNonce
-aeadNonceFromBytes bytes = match nonceFromBytes bytes
-  Ok nonce => Ok (AeadNonce nonce)
-  Err _ =>
-    Err "chacha20_poly1305: a nonce holds 12 bytes, not \{B.length bytes}"
+aeadNonceFromBytes : Bytes -> Result Refusal AeadNonce
+aeadNonceFromBytes bytes = map AeadNonce (nonceFromBytes bytes)
 
 -- Zeros up to the next multiple of 16; none when the length is already one.
 padding : Bytes -> Bytes
@@ -113,7 +109,7 @@ macInput aad ct = B.concat [
 ]
 
 -- The tag over `aad` and `ct`, under the one-time key that block 0 yields.
-tagOver : Key -> Nonce -> Bytes -> Bytes -> Result String Bytes
+tagOver : Key -> Nonce -> Bytes -> Bytes -> Result Refusal Bytes
 tagOver key nonce aad ct = do
   oneTime <- oneTimeKeyFromBytes (B.take 32 (block key nonce 0))
   Ok (mac oneTime (macInput aad ct))
@@ -123,7 +119,7 @@ tagOver key nonce aad ct = do
    2^32 - 1 blocks. -}
 @noinline
 export
-seal : AeadKey -> AeadNonce -> Bytes -> Bytes -> Result String Bytes
+seal : AeadKey -> AeadNonce -> Bytes -> Bytes -> Result Refusal Bytes
 seal (AeadKey key) (AeadNonce nonce) aad plaintext = do
   ct <- encrypt key nonce 1 plaintext
   tag <- tagOver key nonce aad ct

@@ -1838,12 +1838,12 @@ test "pin: no stdlib data, newtype or type declaration writes a host label in a 
 -- # The real tree
 
 -- | The modules `xcrypto/lib` holds, relative to `xcrypto/`: the claim of
--- what the real-tree arm judges. A slice that adds a module to `lib/` adds
--- its row here, and the arm is red until it does.
+-- what the real-tree arm judges. A module in `lib/` that is not listed here
+-- makes the arm red.
 expectedLib : List String
 expectedLib = [
   "lib/chacha20.mdk", "lib/chacha20_poly1305.mdk", "lib/hkdf.mdk",
-  "lib/poly1305.mdk", "lib/words.mdk"
+  "lib/poly1305.mdk", "lib/refusal.mdk", "lib/words.mdk"
 ]
 
 -- | The `.mdk` files under `xcrypto/lib`, relative to `xcrypto/`, sorted.

@@ -86,13 +86,14 @@
    `lib.words`, which masks them. The only branches are on public values:
    the message length (the count of full blocks, and whether a partial block
    remains), the key length, and the byte index when a word is read. The two
-   divisions are `/ 16` and `% 16` of a public length. Each secret-bearing
+   divisions are by `blockLength` (16), of a public length. Each secret-bearing
    entry carries `@noinline`, so an audit finds its frame.
    `xcrypto/test/constant_time_test.mdk` runs the audit over
    `xcrypto/test/ct/poly1305_probe.mdk`, which taints the key and the message
    and calls `oneTimeKeyFromBytes` and `mac`. -}
 import bytes.{Bytes}
 import bytes as B
+import lib.refusal.{Refusal, exactLength}
 import lib.words.{loadLE, storeLE}
 import list.{zipWith}
 import u32 as U32
@@ -120,6 +121,14 @@ data Multiplier = Multiplier {
 keyLength : Int
 keyLength = 32
 
+-- Bytes in a message block, and in the tag.
+blockLength : Int
+blockLength = 16
+
+-- Bits in a limb, and the mask of the low limb's worth of them.
+limbBits : Int
+limbBits = 26
+
 limbMask : U64
 limbMask = 0x3ffffff
 
@@ -130,12 +139,9 @@ fullBlockBit = 0x1000000
 {- | A `OneTimeKey` from exactly 32 bytes, an `Err` for any other length. -}
 @noinline
 export
-oneTimeKeyFromBytes : Bytes -> Result String OneTimeKey
+oneTimeKeyFromBytes : Bytes -> Result Refusal OneTimeKey
 oneTimeKeyFromBytes secret =
-  if B.length secret == keyLength then
-    Ok (OneTimeKey secret)
-  else
-    Err "poly1305: a one-time key holds 32 bytes, not \{B.length secret}"
+  map OneTimeKey (exactLength "poly1305 one-time key" keyLength secret)
 
 -- The 32-bit little-endian word at byte `offset`, as a `U64`.
 wordAt : Bytes -> Int -> U64
@@ -147,12 +153,12 @@ low x = U64.bitAnd x limbMask
 
 -- Everything above the low 26 bits.
 high : U64 -> U64
-high x = U64.shiftRight x 26
+high x = U64.shiftRight x limbBits
 
 -- `r` of the key clamped by public masks (RFC 8439 § 2.5.1), as limbs.
 multiplier : Bytes -> Multiplier
 multiplier key =
-  let r0 = U64.bitAnd (wordAt key 0) 0x3ffffff
+  let r0 = U64.bitAnd (wordAt key 0) limbMask
   let r1 = U64.bitAnd (U64.shiftRight (wordAt key 3) 2) 0x3ffff03
   let r2 = U64.bitAnd (U64.shiftRight (wordAt key 6) 4) 0x3ffc0ff
   let r3 = U64.bitAnd (U64.shiftRight (wordAt key 9) 6) 0x3f03fff
@@ -223,7 +229,7 @@ freeze h =
   let g1 = h1 + high g0
   let g2 = h2 + high g1
   let g3 = h3 + high g2
-  let g4 = h4 + high g3 - 0x4000000
+  let g4 = h4 + high g3 - (limbMask + 1)
   let keepG = U64.shiftRight g4 63 - 1
   let keepH = U64.bitNot keepG
   let pick x y = U64.bitOr (U64.bitAnd x keepH) (U64.bitAnd y keepG)
@@ -233,7 +239,7 @@ freeze h =
   let f3 = pick h3 (low g3)
   let f4 = pick h4 g4
   [
-    U64.bitAnd (U64.bitOr f0 (U64.shiftLeft f1 26)) 0xffffffff,
+    U64.bitAnd (U64.bitOr f0 (U64.shiftLeft f1 limbBits)) 0xffffffff,
     U64.bitAnd
       (U64.bitOr (U64.shiftRight f1 6) (U64.shiftLeft f2 20))
       0xffffffff,
@@ -251,7 +257,7 @@ paddedTail : Bytes -> Int -> Int -> Bytes
 paddedTail bytes offset rest = B.concat [
   B.drop offset bytes,
   B.fromArrayAssumeByteDomain
-    (arrayMakeWith (16 - rest) (i => if i == 0 then 1 else 0)),
+    (arrayMakeWith (blockLength - rest) (i => if i == 0 then 1 else 0)),
 ]
 
 -- The sums as 32-bit words, each sum plus the carry out of the one before.
@@ -268,19 +274,22 @@ mac : OneTimeKey -> Bytes -> Bytes
 mac (OneTimeKey key) message =
   let r = multiplier key
   let size = B.length message
-  let blocks = size / 16
-  let rest = size % 16
+  let blocks = size / blockLength
+  let rest = size % blockLength
   let zero = Limbs { l0 = 0, l1 = 0, l2 = 0, l3 = 0, l4 = 0 }
   let full =
     fold
-      (h i => step r h (blockLimbs message (16 * i) fullBlockBit))
+      (h i => step r h (blockLimbs message (blockLength * i) fullBlockBit))
       zero
       [0..=blocks - 1]
   let last =
     if rest == 0 then
       full
     else
-      step r full (blockLimbs (paddedTail message (16 * blocks) rest) 0 0)
+      step
+        r
+        full
+        (blockLimbs (paddedTail message (blockLength * blocks) rest) 0 0)
   let sums = zipWith (+) (freeze last) [
     wordAt key 16,
     wordAt key 20,

@@ -65,7 +65,7 @@ import string.{
 }
 import test_process.{medakaBin, medakaRoot, underRoot}
 import testkit.compiler_view.{
-  Ran(..), Sexp(..), View(..), diagnostic, viewModule
+  Ran(..), Sexp(..), Use(..), View(..), diagnostic, strOf, useModule, viewModule
 }
 
 -- # The boundary
@@ -296,10 +296,6 @@ taggedIn tag (Node ((Atom t) :: items)) =
 taggedIn tag (Node items) = nodesTagged tag items
 taggedIn _ _ = []
 
-strOf : Sexp -> Option String
-strOf (Str s) = Some s
-strOf _ = None
-
 -- | A declaration as a finding names it: its tag and first name, as `DData Ops`.
 declName : Sexp -> String
 declName (Node [Atom "DAttrib", _, inner]) = declName inner
@@ -395,15 +391,15 @@ testFinding path kind items =
    `UseName` of more than one segment imports its last segment from the
    module the others name. -}
 importedModule : List Sexp -> Option (List String)
-importedModule [_, Node ((Atom shape) :: (Node ids) :: _)] = do
-  segs <- traverse strOf ids
-  if shape == "UseName" && length segs > 1 then
+importedModule items = do
+  use <- useModule items
+  let segs = use.segments
+  if use.shape == "UseName" && length segs > 1 then
     init segs
-  else if elem shape ["UseName", "UseGroup", "UseWild", "UseAlias"] then
+  else if elem use.shape ["UseName", "UseGroup", "UseWild", "UseAlias"] then
     Some segs
   else
     None
-importedModule _ = None
 
 {- | One finding per import in `decls`, the parse of the pure module at
    `path`, of a module that is neither one of `stdlib`, the stdlib's module

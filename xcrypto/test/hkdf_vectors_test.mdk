@@ -12,11 +12,11 @@ import bytes.{Bytes, fromU8Array}
 import bytes as B
 import json.{Json, asInt, get}
 import lib.hkdf.{expand, extract, maxLength, prkFromBytes}
+import lib.refusal.{Refusal(..)}
 import test.{
   Expectation(..),
   expectAll,
   expectEqual,
-  expectErrContains,
   expectNoFindings,
   expectTextContainsAll,
 }
@@ -42,7 +42,7 @@ sizeOf j =
   toResult "case has no integer \"size\"" (andThen (get "size" j) asInt)
 
 -- | The finding for `c`, given what `expand` returned and the case's `okm`.
-verdictFindings : Case -> Result String Bytes -> Bytes -> List String
+verdictFindings : Case -> Result Refusal Bytes -> Bytes -> List String
 verdictFindings c got okm =
   let at = "tcId \{intToString c.tcId}"
   match c.verdict
@@ -93,27 +93,31 @@ pattern : Int -> Bytes
 pattern n = fromU8Array (arrayMake n 0x0b)
 
 -- | `expand` of a PRK made from 32 bytes, with `size` output bytes, reduced to its length.
-lengthOf : Int -> Result String Int
+lengthOf : Int -> Result Refusal Int
 lengthOf size = do
   prk <- prkFromBytes (pattern 32)
   out <- expand prk (pattern 0) size
   Ok (B.length out)
 
 -- | `prkFromBytes` of `n` bytes, reduced to whether it was accepted.
-accepts : Int -> Result String Unit
+accepts : Int -> Result Refusal Unit
 accepts n = map (_ => ()) (prkFromBytes (pattern n))
 
 test "expand refuses a size outside 0 to 8160 and keeps both ends" = expectAll [
   expectEqual 8160 maxLength,
-  expectErrContains "outside 0 to 8160" (lengthOf 8161),
-  expectErrContains "outside 0 to 8160" (lengthOf (-1)),
+  expectEqual
+    (Err (OutOfRange "hkdf output length" 0 8160 8161))
+    (lengthOf 8161),
+  expectEqual
+    (Err (OutOfRange "hkdf output length" 0 8160 (-1)))
+    (lengthOf (-1)),
   expectEqual (Ok 0) (lengthOf 0),
   expectEqual (Ok 8160) (lengthOf 8160),
 ]
 
 test "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" = expectAll
   [
-    expectErrContains "at least 32" (accepts 31),
+    expectEqual (Err (TooShort "hkdf prk" 32 31)) (accepts 31),
     expectEqual (Ok ()) (accepts 32),
     expectEqual (Ok ()) (accepts 100),
   ]
@@ -148,8 +152,9 @@ honestSource : String
 honestSource =
   r"""import bytes.{Bytes}
 import lib.hkdf.{expand, extract}
+import lib.refusal.{Refusal}
 
-derive : Bytes -> Result String Bytes
+derive : Bytes -> Result Refusal Bytes
 derive b = expand (extract b b) b 16
 """
 
@@ -160,32 +165,41 @@ withImpls source =
     ++ "\nimpl Eq Prk where\n  eq _ _ = True\n\nimpl Debug Prk where\n  debug _ = \"Prk\"\n\nimpl Display Prk where\n  display _ = \"Prk\"\n\nimpl Hashable Prk where\n  hash _ = 0\n"
 
 {- | `medaka check` of `use` in a scratch project holding `hkdfText` as
-   `lib/hkdf.mdk`, graded by its exit code and its stderr. -}
+   `lib/hkdf.mdk` and `refusalText` as `lib/refusal.mdk`, which it imports,
+   graded by its exit code and its stderr. -}
 checked : String ->
+  String ->
   String ->
   (Int -> String -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-checked hkdfText useText grade =
+checked refusalText hkdfText useText grade =
   let bin = medakaBin ()
   withTree
-    [manifest, ("lib/hkdf.mdk", hkdfText), ("use.mdk", useText)]
+    [
+      manifest,
+      ("lib/refusal.mdk", refusalText),
+      ("lib/hkdf.mdk", hkdfText),
+      ("use.mdk", useText),
+    ]
     (dir => match boundedVerb bin ["check", "\{dir}/use.mdk"]
       Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
       Ok (code, out, err) => grade code (out ++ err))
 
-realSource : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
-realSource () = readFile (underRoot "xcrypto/lib/hkdf.mdk")
+realSource : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+realSource name = readFile (underRoot "xcrypto/lib/\{name}.mdk")
 
 {- | The scratch project is sound (the honest use checks clean), the four
    misuses are each refused with the missing impl named, and the same
    misuses check clean once `Prk` is given the impls, so the fixture can go
    red. -}
 test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check" =
-  match realSource ()
-    Err e => Fail "could not read lib/hkdf.mdk: \{e}" "its text" "an Err"
-    Ok real => expectAll [
-      checked real honestSource (code _ => expectEqual 0 code),
-      checked real misuseSource (code err => expectAll [
+  match (realSource "refusal", realSource "hkdf")
+    (Err e, _) =>
+      Fail "could not read lib/refusal.mdk: \{e}" "its text" "an Err"
+    (_, Err e) => Fail "could not read lib/hkdf.mdk: \{e}" "its text" "an Err"
+    (Ok refusal, Ok real) => expectAll [
+      checked refusal real honestSource (code _ => expectEqual 0 code),
+      checked refusal real misuseSource (code err => expectAll [
         expectEqual 1 code,
         expectTextContainsAll
           [
@@ -196,5 +210,6 @@ test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check"
           ]
           err,
       ]),
-      checked (withImpls real) misuseSource (code _ => expectEqual 0 code),
+      checked refusal (withImpls real) misuseSource (code _ =>
+        expectEqual 0 code),
     ]

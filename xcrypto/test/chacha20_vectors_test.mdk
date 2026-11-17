@@ -16,11 +16,11 @@ import bytes.{Bytes}
 import bytes as B
 import json.{asInt, get}
 import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
+import lib.refusal.{Refusal(..)}
 import test.{
   Expectation(..),
   expectAll,
   expectEqual,
-  expectErrContains,
   expectNoFindings,
   expectTextContainsAll,
 }
@@ -54,11 +54,13 @@ nonceBits g =
 gradeValid : Case -> Result String (List String)
 gradeValid c = do
   let at = "tcId \{intToString c.tcId}"
-  key <- andThen (hexField "key" c.fields) keyFromBytes
-  nonce <- andThen (hexField "iv" c.fields) nonceFromBytes
+  key <- andThen (hexField "key" c.fields) (b =>
+    mapErr display (keyFromBytes b))
+  nonce <- andThen (hexField "iv" c.fields) (b =>
+    mapErr display (nonceFromBytes b))
   msg <- hexField "msg" c.fields
   ct <- hexField "ct" c.fields
-  out <- encrypt key nonce 1 msg
+  out <- mapErr display (encrypt key nonce 1 msg)
   Ok (if out == ct then [] else ["\{at}: ciphertext differs from ct"])
 
 -- | `gradeValid` for a valid case with a 96-bit nonce; any other case is a finding.
@@ -147,7 +149,7 @@ pattern seed n =
   B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (seed + 7 * i) % 256))
 
 -- | The length of what `make` gives from a key of `k` bytes and a nonce of `n` bytes.
-lengthWith : Int -> Int -> Result String Int
+lengthWith : Int -> Int -> Result Refusal Int
 lengthWith k n = do
   key <- keyFromBytes (pattern 1 k)
   nonce <- nonceFromBytes (pattern 2 n)
@@ -156,16 +158,16 @@ lengthWith k n = do
 test "a key of 32 bytes and a nonce of 12 are the only ones accepted" = expectAll
   [
     expectEqual (Ok 64) (lengthWith 32 12),
-    expectErrContains "32 bytes, not 31" (lengthWith 31 12),
-    expectErrContains "32 bytes, not 33" (lengthWith 33 12),
-    expectErrContains "32 bytes, not 0" (lengthWith 0 12),
-    expectErrContains "12 bytes, not 11" (lengthWith 32 11),
-    expectErrContains "12 bytes, not 13" (lengthWith 32 13),
-    expectErrContains "12 bytes, not 8" (lengthWith 32 8),
+    expectEqual (Err (WrongLength "chacha20 key" 32 31)) (lengthWith 31 12),
+    expectEqual (Err (WrongLength "chacha20 key" 32 33)) (lengthWith 33 12),
+    expectEqual (Err (WrongLength "chacha20 key" 32 0)) (lengthWith 0 12),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 11)) (lengthWith 32 11),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 13)) (lengthWith 32 13),
+    expectEqual (Err (WrongLength "chacha20 nonce" 12 8)) (lengthWith 32 8),
   ]
 
 -- | `encrypt` from `counter` of `n` message bytes, reduced to its length.
-encryptedLength : Int -> Int -> Result String Int
+encryptedLength : Int -> Int -> Result Refusal Int
 encryptedLength counter n = do
   key <- keyFromBytes (pattern 1 32)
   nonce <- nonceFromBytes (pattern 2 12)
@@ -177,9 +179,13 @@ encryptedLength counter n = do
 test "encrypt refuses a message that runs past block 4294967295" = expectAll [
   expectEqual (Ok 64) (encryptedLength 4294967295 64),
   expectEqual (Ok 0) (encryptedLength 4294967295 0),
-  expectErrContains "past the 32-bit counter" (encryptedLength 4294967295 65),
+  expectEqual
+    (Err (CounterExhausted 4294967295 2))
+    (encryptedLength 4294967295 65),
   expectEqual (Ok 129) (encryptedLength 4294967293 129),
-  expectErrContains "past the 32-bit counter" (encryptedLength 4294967293 193),
+  expectEqual
+    (Err (CounterExhausted 4294967293 4))
+    (encryptedLength 4294967293 193),
 ]
 
 {- | `encrypt` of a message of zeros is the keystream itself, block after
@@ -240,8 +246,9 @@ honestSource : String
 honestSource =
   r"""import bytes.{Bytes}
 import lib.chacha20.{block, keyFromBytes, nonceFromBytes}
+import lib.refusal.{Refusal}
 
-stream : Bytes -> Bytes -> Result String Bytes
+stream : Bytes -> Bytes -> Result Refusal Bytes
 stream k n = do
   key <- keyFromBytes k
   nonce <- nonceFromBytes n
@@ -256,19 +263,21 @@ withImpls source =
     ++ "\nimpl Eq Nonce where\n  eq _ _ = True\n\nimpl Debug Nonce where\n  debug _ = \"Nonce\"\n\nimpl Display Nonce where\n  display _ = \"Nonce\"\n\nimpl Hashable Nonce where\n  hash _ = 0\n"
 
 {- | `medaka check` of `use` in a scratch project holding `chachaText` as
-   `lib/chacha20.mdk` and `wordsText` as `lib/words.mdk`, which it imports,
-   graded by its exit code and its stderr. -}
+   `lib/chacha20.mdk`, `wordsText` as `lib/words.mdk` and `refusalText` as
+   `lib/refusal.mdk`, which it imports, graded by its exit code and its stderr. -}
 checked : String ->
+  String ->
   String ->
   String ->
   (Int -> String -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-checked wordsText chachaText useText grade =
+checked wordsText refusalText chachaText useText grade =
   let bin = medakaBin ()
   withTree
     [
       manifest,
       ("lib/words.mdk", wordsText),
+      ("lib/refusal.mdk", refusalText),
       ("lib/chacha20.mdk", chachaText),
       ("use.mdk", useText),
     ]
@@ -285,13 +294,16 @@ realSource name = readFile (underRoot "xcrypto/lib/\{name}.mdk")
    misuses check clean once both types are given the impls, so the fixture
    can go red. -}
 test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail medaka check" =
-  match (realSource "words", realSource "chacha20")
-    (Err e, _) => Fail "could not read lib/words.mdk: \{e}" "its text" "an Err"
-    (_, Err e) =>
+  match (realSource "words", realSource "refusal", realSource "chacha20")
+    (Err e, _, _) =>
+      Fail "could not read lib/words.mdk: \{e}" "its text" "an Err"
+    (_, Err e, _) =>
+      Fail "could not read lib/refusal.mdk: \{e}" "its text" "an Err"
+    (_, _, Err e) =>
       Fail "could not read lib/chacha20.mdk: \{e}" "its text" "an Err"
-    (Ok words, Ok real) => expectAll [
-      checked words real honestSource (code _ => expectEqual 0 code),
-      checked words real misuseSource (code err => expectAll [
+    (Ok words, Ok refusal, Ok real) => expectAll [
+      checked words refusal real honestSource (code _ => expectEqual 0 code),
+      checked words refusal real misuseSource (code err => expectAll [
         expectEqual 1 code,
         expectTextContainsAll
           [
@@ -306,5 +318,6 @@ test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail m
           ]
           err,
       ]),
-      checked words (withImpls real) misuseSource (code _ => expectEqual 0 code),
+      checked words refusal (withImpls real) misuseSource (code _ =>
+        expectEqual 0 code),
     ]

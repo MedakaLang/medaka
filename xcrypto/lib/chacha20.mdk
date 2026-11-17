@@ -37,6 +37,7 @@
    message and calls `keyFromBytes`, `nonceFromBytes`, `block` and `encrypt`. -}
 import bytes.{Bytes}
 import bytes as B
+import lib.refusal.{Refusal(..), exactLength}
 import lib.words.{loadLE, storeLE}
 import u32 as U32
 import u8 as U8
@@ -65,22 +66,15 @@ blockLength = 64
 {- | A `Key` from exactly 32 bytes, an `Err` for any other length. -}
 @noinline
 export
-keyFromBytes : Bytes -> Result String Key
-keyFromBytes secret =
-  if B.length secret == keyLength then
-    Ok (Key secret)
-  else
-    Err "chacha20: a key holds 32 bytes, not \{B.length secret}"
+keyFromBytes : Bytes -> Result Refusal Key
+keyFromBytes secret = map Key (exactLength "chacha20 key" keyLength secret)
 
 {- | A `Nonce` from exactly 12 bytes, an `Err` for any other length. -}
 @noinline
 export
-nonceFromBytes : Bytes -> Result String Nonce
+nonceFromBytes : Bytes -> Result Refusal Nonce
 nonceFromBytes bytes =
-  if B.length bytes == nonceLength then
-    Ok (Nonce bytes)
-  else
-    Err "chacha20: a nonce holds 12 bytes, not \{B.length bytes}"
+  map Nonce (exactLength "chacha20 nonce" nonceLength bytes)
 
 -- The little-endian word at byte `4 * i` of `bytes`.
 wordAt : Bytes -> Int -> U32
@@ -184,11 +178,11 @@ xorPrefix message stream =
    § 2.4); an `Err` when the message needs a block numbered past 2^32 - 1. -}
 @noinline
 export
-encrypt : Key -> Nonce -> U32 -> Bytes -> Result String Bytes
+encrypt : Key -> Nonce -> U32 -> Bytes -> Result Refusal Bytes
 encrypt key nonce counter message =
   let count = (B.length message + blockLength - 1) / blockLength
   if U32.toInt counter + count > 4294967296 then
-    Err "chacha20: the message needs blocks past the 32-bit counter"
+    Err (CounterExhausted (U32.toInt counter) count)
   else
     Ok
       (B.concat
