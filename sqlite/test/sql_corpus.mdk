@@ -796,17 +796,34 @@ ridColsStatements = [
   "SELECT x.a, y.a FROM t AS x JOIN t AS y ON x.a = y.a WHERE b = 10",
 ]
 
+-- Qualifiers fold ASCII case.
+ridQualifierStatements : List String
+ridQualifierStatements = [
+  "SELECT T.a FROM t JOIN u ON t.a = u.b",
+  "SELECT t.a FROM t JOIN u ON T.a = U.b",
+  "SELECT X.a FROM t AS x JOIN u ON x.a = u.b",
+  "SELECT x.a FROM t AS x JOIN u ON X.a = u.b",
+  "SELECT T.rowid FROM t JOIN u ON t.a = u.b",
+  "SELECT U.rowid, t.rowid FROM t JOIN u ON t.a = u.b",
+  "SELECT T.a FROM t AS x JOIN u ON x.a = u.b",
+  "SELECT T.OID FROM t JOIN u ON t.a = u.b",
+  "SELECT t.a FROM t JOIN u ON t.a = u.b ORDER BY U._ROWID_",
+  "SELECT t.a FROM t JOIN u ON t.a = u.b WHERE T.a = 10",
+]
+
 ridJoinCases : List Case
 ridJoinCases =
   flatMap
       (seed =>
         map
           (mkCase Rid seed)
-          (flatMap ridJoinStatements ["rowid", "oid", "_rowid_", "ROWID"]))
+          (flatMap ridJoinStatements ["rowid", "oid", "_rowid_", "ROWID"]
+            ++ ridQualifierStatements))
       (filter (n => n /= "ridjthree" && n /= "ridjcols") (map fst ridJoinSeeds))
     ++ map
       (mkCase Rid "ridjthree")
-      (flatMap ridThreeStatements ["rowid", "oid", "_rowid_"])
+      (flatMap ridThreeStatements ["rowid", "oid", "_rowid_"]
+        ++ ridQualifierStatements)
     ++ map (mkCase Rid "ridjcols") ridColsStatements
 
 -- # Name

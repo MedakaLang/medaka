@@ -3577,7 +3577,7 @@ lookupQualified xs0 tbl col = go xs0
   where
     go [] = None
     go ((name, table, off) :: rest) =
-      if name == tbl then
+      if toLower name == toLower tbl then
         map (shiftRef off) (C.columnRef table col)
       else
         go rest
