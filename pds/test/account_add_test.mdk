@@ -23,8 +23,9 @@ import bytes.{fromArrayAssumeByteDomain}
 import fs.{isDir, mkdirAll, walkDir}
 import hex.{encode}
 import io.{writeFilePrivate}
-import list.{last, reverse, sort, take}
+import list.{reverse, sort, take}
 import string.{startsWith, stripPrefix}
+import lib.addressing.{UnservedDidWeb(..)}
 import lib.genesis_progress.{GenesisProgress, genesisUnplanned}
 import lib.hosting.{Account, accountDid, makeAccount}
 import lib.pbkdf2.{Kdf}
@@ -48,6 +49,7 @@ import shell.account_add.{
   applyAccountAdd,
   planAccountAdd,
   requireSamePlan,
+  requireServedDid,
   runAccountAdd,
 }
 import shell.datadir.{DataDir, dataDirAt}
@@ -254,6 +256,7 @@ refusalName (AddUsage _) = "AddUsage"
 refusalName (AddAccountInvalid _) = "AddAccountInvalid"
 refusalName (AddHostnameInvalid _) = "AddHostnameInvalid"
 refusalName (AddDidHostnameCase _) = "AddDidHostnameCase"
+refusalName (DidWebUnserved _ _) = "DidWebUnserved"
 refusalName (AddDataDir _) = "AddDataDir"
 refusalName (UnreadableLayout _) = "UnreadableLayout"
 refusalName (LegacyLayout _) = "LegacyLayout"
@@ -337,6 +340,28 @@ test "NB7: a did:web DID naming --hostname in another case is refused, and is ad
       ]),
   ]
 
+-- `did:web` DIDs whose document this server can never serve, one per reason.
+unservedDids : List (String, UnservedDidWeb)
+unservedDids = [
+  ("did:web:localhost%3A8443", DidWebEncoded),
+  ("did:web:paths.test:u:dan", DidWebPath),
+  ("did:web:Carol.test", DidWebUpperCase),
+]
+
+test "a did:web DID with a port, a path or an upper-case host is refused, and a lower-case host or a did:plc is not" = expectAll
+  [
+    expectEqual
+      (map ((did, reason) => Err (DidWebUnserved did reason)) unservedDids)
+      (map
+        ((did, _) => requireServedDid (mustAccount did "unserved.test"))
+        unservedDids),
+    expectEqual (Ok ()) (requireServedDid newAccount),
+    expectEqual
+      (Ok ())
+      (requireServedDid
+        (mustAccount "did:plc:accountaddfixture0000001" "plc.test")),
+  ]
+
 test "a start refuses a listing whose handles changed under its lock, not only its DIDs" = expectAll
   [
     expectEqual (Ok ()) (requireSameAccounts [alice] [alice]),
@@ -353,12 +378,10 @@ test "a create prints the lock, the account and that the password file is gone, 
   expectEqual
     [
       "account add: data directory lock: acquired",
-      "account add: added did:web:alice.example%3A8443 with handle alice.test; secrets/accounts/did:web:alice.example%3A8443/password was removed, and the next start emits its genesis events",
-      "account add: did:web:alice.example%3A8443 is a did:web identity, so alice.example:8443 must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
+      "account add: added did:web:alice.example with handle alice.test; secrets/accounts/did:web:alice.example/password was removed, and the next start emits its genesis events",
+      "account add: did:web:alice.example is a did:web identity, so alice.example must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
     ]
-    (accountAddLines
-      (mustAccount "did:web:alice.example%3A8443" "alice.test")
-      (AddOutcome (AddCreate createSteps) "acquired"))
+    (accountAddLines alice (AddOutcome (AddCreate createSteps) "acquired"))
 
 test "a finish says the account was already added, and a did:plc account prints no route" =
   expectEqual
@@ -369,15 +392,6 @@ test "a finish says the account was already added, and a did:plc account prints 
     (accountAddLines
       (mustAccount "did:plc:accountaddfixture0000001" "plc.test")
       (AddOutcome AddFinish "taken with --force-lock"))
-
-test "a did:web DID with a path routes its host, not the path" =
-  expectEqual
-    (Some
-      "account add: did:web:example.com:u:alice is a did:web identity, so example.com must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")")
-    (last
-      (accountAddLines
-        (mustAccount "did:web:example.com:u:alice" "alice.test")
-        (AddOutcome (AddCreate createSteps) "acquired")))
 
 -- # Scratch directories
 
@@ -757,11 +771,29 @@ test "A6: a hosted credential that cannot be read is refused with both trees unt
       "\{scratch}/data/accounts/\{didNew}/credential"
       "not a credential\n")
 
+-- `account` hosted without the verb's checks, the way `serve --init` hosts
+-- one: every step of a fresh add applied directly. The verb refuses
+-- `caseVariant` itself, for its upper-case host.
+hostedDirectly : String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit
+hostedDirectly scratch account = do
+  () <- provision scratch account
+  new <- mapErr refusalName (newAccountFor (keysOf scratch) account)
+  mapErr
+    refusalName
+    (applyAccountAdd
+      (dataOf scratch)
+      (keysOf scratch)
+      account
+      new
+      (WriteLayout :: createSteps))
+
 test "NB6: a DID hosted in another case is refused with both trees untouched" = refusedWith
   "DidCaseCollision"
   newAccount
   (scratch => do
-    () <- added scratch caseVariant
+    () <- hostedDirectly scratch caseVariant
     provision scratch newAccount)
 
 test "NB20: a handle hosted in another case is refused with both trees untouched" = refusedWith
@@ -807,6 +839,18 @@ test "NB23: an empty password file is refused with both trees untouched" = refus
   (scratch => do
     () <- provision scratch newAccount
     writeFilePrivate (passwordPath scratch newAccount) "")
+
+test "a did:web DID this server can never serve is refused before its key or password is read, with both trees untouched" =
+  expectEach
+    (map
+      ((did, _) => (
+        did,
+        refusedWith "DidWebUnserved" (mustAccount
+          did
+          "unserved.test") (scratch =>
+          mkdirAll "\{scratch}/data"),
+      ))
+      unservedDids)
 
 -- # The lock
 

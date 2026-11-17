@@ -4065,7 +4065,7 @@ ma_refused ma_ref_hosted 'is already hosted' "$MA_DID_A" "$MA_HOST_A"
 MA_DID_CASE='did:web:A.two.test'
 ma_keygen "$MA" "$MA_DID_CASE" "$MA_HOST_A"
 ma_password "$MA" "$MA_DID_CASE" "$MA_PW_A"
-ma_refused ma_ref_did_case 'differs only by case from did:web:a.two.test' "$MA_DID_CASE" a2.two.test
+ma_refused ma_ref_did_case 'did:web:A.two.test is a did:web identity this server can never serve' "$MA_DID_CASE" a2.two.test
 MA_DID_R1='did:web:r1.two.test'
 ma_keygen "$MA" "$MA_DID_R1" r1.two.test
 ma_password "$MA" "$MA_DID_R1" "$MA_PW_A"
@@ -4078,7 +4078,7 @@ ma_keygen "$MA" "$MA_DID_R3" r3.two.test
 ma_password "$MA" "$MA_DID_R3" "$MA_PW_A"
 chmod 644 "$MA/secrets/accounts/$MA_DID_R3/key.hex"
 ma_refused ma_ref_key_mode 'is mode 0644' "$MA_DID_R3" r3.two.test
-ma_pass "refused, with data/ and secrets/ byte-identical each time: a hosted DID, a DID differing only by case, a handle in another case (A.Two.Test for a.two.test), a missing password file, a key at mode 0644"
+ma_pass "refused, with data/ and secrets/ byte-identical each time: a hosted DID, a did:web DID with an upper-case host, a handle in another case (A.Two.Test for a.two.test), a missing password file, a key at mode 0644"
 rm -rf "$MA/secrets/accounts/$MA_DID_CASE" "$MA/secrets/accounts/$MA_DID_R1" \
   "$MA/secrets/accounts/$MA_DID_R2" "$MA/secrets/accounts/$MA_DID_R3"
 

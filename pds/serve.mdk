@@ -260,7 +260,6 @@ import string.{
   indexOf,
   join,
   lines,
-  replaceAll,
   startsWith,
   stripPrefix,
   stripSuffix,
@@ -1692,19 +1691,15 @@ accountAddLines account (AddOutcome plan lock) =
       "account add: added \{did} with handle \{accountHandle account}; secrets/accounts/\{did}/password was removed, and the next start emits its genesis events"
   ["account add: data directory lock: \{lock}", done] ++ routeLine account
 
--- The routing line of a `did:web` account: the host is the method-specific
--- id up to its first `:` (what follows names a path on that host), with a
--- `%3A` port separator decoded.
+-- The routing line of a `did:web` account. The method-specific id is the
+-- host itself: `requireServedDid` refused one with a port, a path or an
+-- upper-case letter before anything was added.
 routeLine : Account -> List String
 routeLine account = match stripPrefix "did:web:" (accountDid account)
   None => []
-  Some id =>
-    let hostPart = match indexOf ":" id
-      Some at => take at id
-      None => id
-    [
-      "account add: \{accountDid account} is a did:web identity, so \{replaceAll "%3A" ":" hostPart} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
-    ]
+  Some host => [
+    "account add: \{accountDid account} is a did:web identity, so \{host} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
+  ]
 
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
