@@ -69,7 +69,7 @@ import parsec.lib.parser.{
   string,
 }
 import lib.sqltoken.{keyword}
-import lib.recordfmt.{Cell(..), intCell}
+import lib.recordfmt.{Cell(..), Collation(..), intCell}
 import lib.wideint as W
 import i64
 import string.{
@@ -139,6 +139,7 @@ public export data Column = Column {
   affinity : Affinity,
   notNull : Bool,
   defaultValue : ColumnDefault,
+  collation : Result String Collation,
 } deriving (Eq, Debug)
 
 -- | A table: its columns in declaration order, the index of the column that is
@@ -292,6 +293,36 @@ applyAffinity AffBlob c = c
 applyAffinity AffText c = textify c
 applyAffinity AffInt c = numify c
 applyAffinity AffReal c = realify c
+
+-- | The affinity to apply to BOTH operands of a comparison (SQLite datatype3
+--   section 4.2), given each operand's: `Some a` for a column, `None` for
+--   anything else (a literal, an expression).  `None` is not `Some AffBlob`: a
+--   TEXT column against a BLOB column converts nothing, but against a literal it
+--   converts the literal.  The numeric answer is `AffInt` (NUMERIC): it converts
+--   a text that reads as a number to the number and touches no other cell.
+--
+-- > comparisonAffinity (Some AffText) None
+-- Some AffText
+-- > comparisonAffinity (Some AffText) (Some AffBlob)
+-- None
+-- > comparisonAffinity (Some AffReal) (Some AffText)
+-- Some AffInt
+-- > comparisonAffinity None (Some AffBlob)
+-- None
+export
+comparisonAffinity : Option Affinity -> Option Affinity -> Option Affinity
+comparisonAffinity a b =
+  if isNumericAff a || isNumericAff b then
+    Some AffInt
+  else if a == Some AffText && b == None || a == None && b == Some AffText then
+    Some AffText
+  else
+    None
+
+isNumericAff : Option Affinity -> Bool
+isNumericAff (Some AffInt) = True
+isNumericAff (Some AffReal) = True
+isNumericAff _ = False
 
 textify : Cell -> Cell
 textify (CInt n) = CText (intToString n)
@@ -713,6 +744,7 @@ data ColParse = ColParse {
   cpBlockers : List String,
   cpVirtual : Bool,
   cpDefault : DefaultSrc,
+  cpCollation : Result String Collation,
 }
 
 -- The running state of the constraint scan: the not-null flag, how many
@@ -725,6 +757,7 @@ data CAcc = CAcc {
   caBlockers : List String,
   caVirtual : Bool,
   caDefault : DefaultSrc,
+  caCollation : Result String Collation,
 }
 
 emptyAcc : CAcc
@@ -735,6 +768,7 @@ emptyAcc = CAcc {
   caBlockers = [],
   caVirtual = False,
   caDefault = DsNone,
+  caCollation = Ok Binary,
 }
 
 withNotNull : CAcc -> CAcc
@@ -748,6 +782,21 @@ withBlock b acc = { acc | caBlockers = b :: acc.caBlockers }
 
 withVirtual : CAcc -> CAcc
 withVirtual acc = { acc | caVirtual = True }
+
+withCollation : Result String Collation -> CAcc -> CAcc
+withCollation c acc = { acc | caCollation = c }
+
+-- The collation a `COLLATE` clause names (the token after the keyword): one of
+-- the three SQLite ships, else `Err` holding the name as written, so that a
+-- statement that needs it can say which one.  An absent name reads as the
+-- default; SQLite refuses such a table, so it never arrives from a file it wrote.
+collationNamed : List Tok -> Result String Collation
+collationNamed [] = Ok Binary
+collationNamed (n :: _) = match toUpper (tokText n)
+  "BINARY" => Ok Binary
+  "NOCASE" => Ok NoCase
+  "RTRIM" => Ok RTrim
+  _ => Err (tokText n)
 
 withDefault : DefaultSrc -> CAcc -> CAcc
 withDefault df acc = { acc | caDefault = df }
@@ -1025,6 +1074,7 @@ colParseOf name spec acc =
       cpBlockers = reverse acc.caBlockers,
       cpVirtual = acc.caVirtual,
       cpDefault = acc.caDefault,
+      cpCollation = acc.caCollation,
     }
 
 -- Walk the column constraints.  A token is part of a constraint this scan knows
@@ -1064,7 +1114,10 @@ scanWord "DEFAULT" _ rest acc =
   let after = dropDefault rest
   let clause = take (length rest - length after) rest
   scanCol after (withDefault (defaultOf clause) (withBlock "DEFAULT" acc))
-scanWord "COLLATE" _ rest acc = scanCol (drop 1 rest) (withBlock "COLLATE" acc)
+scanWord "COLLATE" _ rest acc =
+  scanCol
+    (drop 1 rest)
+    (withCollation (collationNamed rest) (withBlock "COLLATE" acc))
 scanWord "REFERENCES" _ rest acc =
   scanCol (dropReferences rest) (withBlock "REFERENCES" acc)
 scanWord "AUTOINCREMENT" _ rest acc =
@@ -1528,6 +1581,7 @@ columnAt keyNotNull keys i c =
     affinity = aff,
     notNull = c.cpNotNull || keyNotNull && elem i keys,
     defaultValue = resolveDefault aff c.cpDefault,
+    collation = c.cpCollation,
   }
 
 pkIndexes : PkSpec -> List Int
@@ -2011,9 +2065,15 @@ unreadableReasonOf (TableSlot stored (Err why)) =
 
 -- | The index that serves equality on `table`.`column`: a readable index over
 --   that single column.  Both names fold ASCII case.
+--   An index on a column whose collation is not BINARY serves nothing: its keys
+--   are in the column's order, and a seek compares bytes.
 export
 indexServing : Catalog -> String -> String -> Option Index
-indexServing (Catalog _ _ ixs) table column = findMap (serving table column) ixs
+indexServing (Catalog _ ts ixs) table column =
+  if columnIsBinary ts table column then
+    findMap (serving table column) ixs
+  else
+    None
 
 serving : String -> String -> IndexSlot -> Option Index
 serving table column (IndexSlot _ (Ok ix)) =
@@ -2022,6 +2082,27 @@ serving table column (IndexSlot _ (Ok ix)) =
   else
     None
 serving _ _ (IndexSlot _ (Err _)) = None
+
+-- Does the column order by bytes?  A column that cannot be found counts as
+-- binary: the seek that follows then finds no index entry either.
+columnIsBinary : List TableSlot -> String -> String -> Bool
+columnIsBinary ts table column = match find (slotIs table) ts
+  Some (TableSlot _ (Ok t)) => match columnIndex t column
+    Some i => (nthColumn t i).collation == Ok Binary
+    None => True
+  _ => True
+
+nthColumn : Table -> Int -> Column
+nthColumn t i = match drop i t.columns
+  c :: _ => c
+  [] => Column {
+    name = "",
+    declaredType = "",
+    affinity = AffBlob,
+    notNull = False,
+    defaultValue = NoDefault,
+    collation = Ok Binary,
+  }
 
 indexIsOn : String -> List String -> Bool
 indexIsOn column [c] = sameName c column
@@ -2077,10 +2158,44 @@ columnIndex t n = findIndex (c => sameName (columnName c) n) t.columns
 -- Ok (Some 0)
 export
 resolveColumn : Table -> String -> Option Int
-resolveColumn t n = match columnIndex t n
-  Some i => Some i
+resolveColumn t n = map (r => r.slot) (columnRef t n)
+
+-- | Where a name points in a row and what a comparison needs to know about it.
+public export data ColumnRef = ColumnRef {
+  slot : Int,
+  columnType : Option ColumnType,
+} deriving (Eq, Debug)
+
+-- | What a comparison needs to know about an operand that is a column: the
+--   affinity its declared type gives and the collation of its `COLLATE` clause.
+public export data ColumnType = ColumnType {
+  typeAffinity : Affinity,
+  typeCollation : Result String Collation,
+} deriving (Eq, Debug)
+
+-- | `resolveColumn`'s answer with the column's affinity and collation.  The
+--   rowid alias is an INTEGER column ordered by bytes.
+--
+-- > map (t => map (r => r.slot) (columnRef t "oid")) (readCreateTable "create table t(id integer primary key, name text)")
+-- Ok (Some 0)
+export
+columnRef : Table -> String -> Option ColumnRef
+columnRef t n = match columnIndex t n
+  Some i => Some (refOfColumn i (nthColumn t i))
   None =>
-    if elem (foldName n) ["ROWID", "_ROWID_", "OID"] then t.rowidAlias else None
+    if elem (foldName n) ["ROWID", "_ROWID_", "OID"] then
+      map (i => refOfColumn i (nthColumn t i)) t.rowidAlias
+    else
+      None
+
+refOfColumn : Int -> Column -> ColumnRef
+refOfColumn i c = ColumnRef { slot = i, columnType = Some (typeOfColumn c) }
+
+-- | The affinity and collation a column carries into a comparison.
+export
+typeOfColumn : Column -> ColumnType
+typeOfColumn c =
+  ColumnType { typeAffinity = c.affinity, typeCollation = c.collation }
 
 -- | The column names, in declaration order.
 --

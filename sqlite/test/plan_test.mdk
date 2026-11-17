@@ -303,11 +303,12 @@ test "planFor: a non-rowid column equality is an index seek" =
       peopleDb
       (withWhere (eEq (eColInt "age") (eLitI 25)) (selectFrom "people")))
 
--- A float against the rowid matches under the scan (`cmpOrder` compares CInt
--- and CFloat numerically) but is not an Int, so it is never coerced into a seek.
-test "planFor: a FLOAT literal against the rowid stays a scan" =
+-- A float against the rowid matches under the scan (an INTEGER and a REAL
+-- compare by value), and a whole REAL is what the rowid's INTEGER affinity
+-- converts to the integer it names, so it seeks that rowid.
+test "planFor: a whole FLOAT literal against the rowid seeks that rowid" =
   expectEqual
-    (Ok PlanScan)
+    (Ok (PlanSeekRowid 4))
     (chosen
       peopleDb
       (whereRaw

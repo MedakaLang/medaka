@@ -30,6 +30,7 @@ import lib.wideint as W
 import i64 as I64
 import list.{reverse}
 import array
+import array as Arr
 import string.{join, fromUtf8, toUtf8}
 
 -- | One decoded column value.
@@ -262,3 +263,72 @@ compareBytesGo a b i0 la lb = go i0
         compare a[i] b[i]
       else
         go (i + 1)
+
+-- | How two TEXT values compare: byte for byte, with ASCII letters folded
+--   (`NoCase`), or with trailing spaces ignored (`RTrim`).  These are SQLite's
+--   three built-in collating sequences.
+public export data Collation = Binary | NoCase | RTrim deriving (Debug, Eq)
+
+-- | SQLite's one order over stored values: NULL, then numbers (an INTEGER
+--   against a REAL compares exactly, as the integer and the real, never through
+--   a lossy conversion), then TEXT (bytes under the collation), then BLOB
+--   (bytes).  Every comparison, sort, grouping, `min`/`max` and index key order
+--   in the library is this one function.
+--
+-- > compareValues Binary (CInt 2) (CFloat 2.5)
+-- Lt
+-- > compareValues Binary (CInt 9) (CText "9")
+-- Lt
+-- > compareValues Binary (CText "9") (CBlob (arrayFromList [57]))
+-- Lt
+-- > compareValues NoCase (CText "ADA") (CText "ada")
+-- Eq
+-- > compareValues RTrim (CText "x  ") (CText "x")
+-- Eq
+-- > compareValues Binary (CText "x ") (CText "x")
+-- Gt
+-- > compareValues NoCase (CText "_") (CText "B")
+-- Lt
+export
+compareValues : Collation -> Cell -> Cell -> Ordering
+compareValues coll a b =
+  let ra = valueClassRank a
+  let rb = valueClassRank b
+  if ra /= rb then compare ra rb else compareWithinClass coll a b
+
+valueClassRank : Cell -> Int
+valueClassRank CNull = 0
+valueClassRank (CInt _) = 1
+valueClassRank (CInt64 _) = 1
+valueClassRank (CFloat _) = 1
+valueClassRank (CText _) = 2
+valueClassRank (CTextRaw _) = 2
+valueClassRank (CBlob _) = 3
+
+compareWithinClass : Collation -> Cell -> Cell -> Ordering
+compareWithinClass _ CNull CNull = Eq
+compareWithinClass _ (CInt x) (CInt y) = compare x y
+compareWithinClass _ (CFloat x) (CFloat y) = compare x y
+compareWithinClass _ (CInt x) (CFloat y) = W.compareFloat (W.widen x) y
+compareWithinClass _ (CFloat x) (CInt y) = W.compareRealInt x (W.widen y)
+compareWithinClass _ (CInt64 x) (CFloat y) = W.compareFloat x y
+compareWithinClass _ (CFloat x) (CInt64 y) = W.compareRealInt x y
+compareWithinClass _ (CBlob x) (CBlob y) = compareBytesLex x y
+compareWithinClass coll a b = match (cellTextBytes a, cellTextBytes b)
+  (Some x, Some y) =>
+    compareBytesLex (collateBytes coll x) (collateBytes coll y)
+  _ => match (cellI64 a, cellI64 b)
+    (Some x, Some y) => compare x y
+    _ => Eq
+
+collateBytes : Collation -> Array Int -> Array Int
+collateBytes Binary bs = bs
+collateBytes NoCase bs = Arr.makeWith (arrayLength bs) (i => foldAscii bs[i])
+collateBytes RTrim bs = Arr.take (trimmedLength bs (arrayLength bs)) bs
+
+foldAscii : Int -> Int
+foldAscii c = if c >= 65 && c <= 90 then c + 32 else c
+
+trimmedLength : Array Int -> Int -> Int
+trimmedLength bs n =
+  if n > 0 && bs[n - 1] == 32 then trimmedLength bs (n - 1) else n

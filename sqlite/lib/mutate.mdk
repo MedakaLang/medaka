@@ -85,7 +85,7 @@ import lib.catalog.{
   entries,
   hasIndexes,
   renderCreate,
-  resolveColumn,
+  columnRef,
   tableAlias,
   tableName,
   tableNamed,
@@ -98,6 +98,7 @@ import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import lib.select.{
   Expr,
+  Resolver,
   SqlExpr,
   unExpr,
   compilePred,
@@ -324,7 +325,7 @@ deleteRows : Table ->
 deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
   _ <- writableTable t
-  pred <- compilePred (resolveColumn t) whereExpr
+  pred <- compilePred (columnRef t) whereExpr
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -401,7 +402,7 @@ updateRows t rows assigns whereExpr = do
   _ <- writableTable t
   -- A SET target is a declared column; an expression may also say `rowid`.
   let target = columnIndex t
-  let lookup = resolveColumn t
+  let lookup = columnRef t
   _ <- refuseAliasAssign t assigns
   idxedAssign <- resolveAssigns target lookup assigns []
   pred <- compilePred lookup whereExpr
@@ -428,7 +429,7 @@ refuseAliasAssignAt (Some idx) t ((Assign col _) :: rest) =
 -- to a per-row `List Cell -> Cell` accessor (via the exported `compileValue`).
 -- Unknown SET column → Err; a bad column INSIDE the RHS expression → Err too.
 resolveAssigns : (String -> Option Int) ->
-  (String -> Option Int) ->
+  Resolver ->
   List Assign ->
   List (Int, List Cell -> Cell) ->
   Result String (List (Int, List Cell -> Cell))

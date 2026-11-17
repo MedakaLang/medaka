@@ -27,7 +27,7 @@ import lib.writer.{
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.btree.{Row, rowRowid, rowCells}
 import lib.indexlookup.{seekByIndex}
-import lib.dbwriter.{compareCellsSqlite}
+import lib.recordfmt.{Collation(..), compareValues}
 import lib.recordfmt.{Cell(..)}
 import list.{sort, get}
 
@@ -118,7 +118,7 @@ rowMatches colIdx target row = match (target, get colIdx (rowCells row))
   (_, None) => False
 
 cellEq : Cell -> Cell -> Bool
-cellEq a b = match compareCellsSqlite a b
+cellEq a b = match compareValues Binary a b
   Eq => True
   _ => False
 
@@ -180,7 +180,7 @@ test "index seek: BLOB target present in no row returns no rows" =
 -- The NULL contract, asserted directly and not merely via `agrees`
 -- ---------------------------------------------------------------------------
 --
--- `idx_age` DOES store a NULL key (row 3), and `compareCellsSqlite CNull
+-- `idx_age` DOES store a NULL key (row 3), and `compareValues Binary CNull
 -- CNull` is `Eq` — so without the explicit guard in `seekByIndex` this query
 -- would return row 3.  SQL says `age = NULL` is never true, so it must not.
 
