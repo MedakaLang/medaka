@@ -42,14 +42,17 @@
 -- is graded via the importing gate rather than invisible to it.
 -- `rowScratch` and the batched build (`buildBatch`) are `test.oracle_support`'s
 -- shared helpers too.
+import bytes.{toArray}
 import io.{runVerb}
-import list.{replicate, indexed, lookup, sort, nub}
-import string.{contains, join, replaceAll, startsWith, trim}
+import lib.sqlite.{dbBytes, emptyDb}
+import list.{replicate, indexed, lookup, last, sort, nub}
+import string.{contains, join, replaceAll, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
   expectAll,
   expectEqual,
   expectEqualLines,
+  expectFalse,
   expectSatisfies,
   expectTextContainsAll,
   labelFail,
@@ -1786,3 +1789,720 @@ test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns
 
 test "create: the keyword list is SQLite's 147 words, each once" =
   expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
+
+-- The expectation of a row that ran, or the failure of one that did not.
+rowTest : Result String Expectation -> Expectation
+rowTest (Err e) = Fail e "the row did not run" "the row did not run"
+rowTest (Ok e) = e
+
+-- The two programs' stdout, compared line by line.
+sameLines : String -> String -> Expectation
+sameLines theirs mine =
+  expectEqualLines (join "\n" (outLines theirs)) (join "\n" (outLines mine))
+
+-- # The existence guard on CREATE TABLE
+--
+-- On a name the database holds as a table or a view the statement succeeds and
+-- writes nothing, as `sqlite3` does; on a new name it creates the table; on an
+-- index's name it is refused.
+
+guardTableOnly : String
+guardTableOnly =
+  "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users VALUES (1, 'ada');"
+
+guardBase : String
+guardBase = guardTableOnly ++ " CREATE VIEW v AS SELECT id FROM users;"
+
+-- A seed shape: the database the skipped statements run against.
+guardSeeds : List (String, String)
+guardSeeds = [
+  ("table and view", guardBase),
+  ("with an index", guardBase ++ " CREATE INDEX i ON users(name);"),
+  (
+    "with a trigger",
+    guardBase ++ " CREATE TRIGGER tr AFTER INSERT ON users BEGIN SELECT 1; END;",
+  ),
+]
+
+guardSkips : List String
+guardSkips = [
+  "CREATE TABLE IF NOT EXISTS users(a)",
+  "CREATE TABLE IF NOT EXISTS USERS(a)",
+  "create table if not exists Users(id INTEGER PRIMARY KEY, name TEXT)",
+  "CREATE TABLE IF NOT EXISTS v(a)",
+  "CREATE TABLE IF NOT EXISTS V(a)",
+]
+
+-- The CLI says nothing and exits 0 for the statement, and so does `sqlite3` on
+-- a copy.
+skipStatement : String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+skipStatement cli db copy sql = do
+  (code, out, err) <- spawnRaw queryTimeoutSeconds cli [db, sql]
+  _ <- copyFile db copy
+  (theirs, _, _) <- spawnRaw queryTimeoutSeconds "sqlite3" [copy, sql]
+  Ok
+    (labelFail
+      sql
+      (expectAll [
+        expectEqual (0, "") (code, trim (out ++ err)),
+        expectEqual 0 theirs,
+      ]))
+
+skipOnSeed : String ->
+  String ->
+  (Int, (String, String)) ->
+  <Exec, FileRead, IO> Result String Expectation
+skipOnSeed cli prefix (i, (shape, seed)) = do
+  let db = "\{prefix}-\{intToString i}.db"
+  let copy = "\{db}.copy"
+  _ <- seedDb db [SeedSql seed]
+  bytes0 <- readFileBytes db
+  m0 <- mtimeOf db
+  _ <- spawnOut queryTimeoutSeconds "sleep" ["1"]
+  said <- traverse (skipStatement cli db copy) guardSkips
+  bytes1 <- readFileBytes db
+  m1 <- mtimeOf db
+  Ok
+    (labelFail
+      shape
+      (expectAll
+        (said
+          ++ [
+            expectSatisfies
+              "the bytes are unchanged"
+              (u => u)
+              (bytes0 == bytes1),
+            expectSatisfies "the mtime is unchanged" (u => u) (m0 == m1),
+            expectFalse (fileExists (stagedOf db)),
+          ])))
+
+guardSkipFiles : String -> List String
+guardSkipFiles prefix =
+  flatMap
+    (i => [
+      "\{prefix}-\{intToString i}.db",
+      "\{prefix}-\{intToString i}.db.copy",
+      stagedOf "\{prefix}-\{intToString i}.db",
+    ])
+    [0..length guardSeeds]
+
+guardSkipResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardSkipResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-skip"
+  finishScratch
+    (guardSkipFiles prefix)
+    (map expectAll (traverse (skipOnSeed cli prefix) (indexed guardSeeds)))
+
+test "create-guard: IF NOT EXISTS on a table or view name writes nothing, as sqlite3 does, with an index or a trigger present" =
+  rowTest (guardSkipResult ())
+
+-- The guard on a new name creates the table; both engines read the same schema.
+guardNewResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardNewResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-new"
+  let mdb = "\{prefix}-m.db"
+  let sdb = "\{prefix}-s.db"
+  let sql = "CREATE TABLE IF NOT EXISTS fresh(a INTEGER PRIMARY KEY, b TEXT)"
+  let probe =
+    "PRAGMA integrity_check; SELECT name, sql FROM sqlite_master ORDER BY name; SELECT name, type, \"notnull\", pk FROM pragma_table_xinfo('fresh');"
+  finishScratch
+    [mdb, sdb, stagedOf mdb]
+    (do
+      _ <- seedDb mdb [SeedSql guardTableOnly]
+      _ <- seedDb sdb [SeedSql guardTableOnly]
+      said <- spawnOut queryTimeoutSeconds cli [mdb, sql]
+      _ <- spawnOut queryTimeoutSeconds "sqlite3" [sdb, sql]
+      mine <- sqlite3Query mdb probe
+      theirs <- sqlite3Query sdb probe
+      Ok
+        (expectAll [
+          expectEqual "" (trim said),
+          expectEqual "ok" (firstLine mine),
+          sameLines theirs mine,
+        ]))
+
+test "create-guard: IF NOT EXISTS on a new name creates the table sqlite3 creates" =
+  rowTest (guardNewResult ())
+
+-- Without the guard an existing name is an error; the guard on an index's name
+-- is refused (the CLI differs from sqlite3 only in wording).
+guardOnIndex : String
+guardOnIndex = "CREATE TABLE IF NOT EXISTS i(a)"
+
+guardRefusedResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardRefusedResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-refused"
+  let db = "\{prefix}.db"
+  let idb = "\{prefix}-ix.db"
+  let copy = "\{prefix}.copy"
+  finishScratch
+    [db, idb, copy, stagedOf db, stagedOf idb]
+    (do
+      _ <- seedDb db [SeedSql guardTableOnly]
+      _ <- seedDb idb [SeedSql (guardBase ++ " CREATE INDEX i ON users(name);")]
+      before <- readFileBytes idb
+      plain <- spawnOut queryTimeoutSeconds cli [db, "CREATE TABLE users(a)"]
+      upper <- spawnOut queryTimeoutSeconds cli [db, "CREATE TABLE USERS(a)"]
+      onIndex <- spawnOut queryTimeoutSeconds cli [idb, guardOnIndex]
+      after <- readFileBytes idb
+      _ <- copyFile idb copy
+      (_, sOut, sErr) <- spawnRaw queryTimeoutSeconds "sqlite3" [
+        copy, guardOnIndex
+      ]
+      Ok
+        (expectAll [
+          labelFail
+            "no guard, same case"
+            (expectTextContainsAll ["error:", "users", "already exists"] plain),
+          labelFail
+            "no guard, other case"
+            (expectTextContainsAll ["error:", "already exists"] upper),
+          labelFail
+            "the guard on an index's name"
+            (expectTextContainsAll ["error:"] onIndex),
+          labelFail
+            "sqlite3 refuses the index's name too"
+            (expectTextContainsAll
+              ["there is already an index named i"]
+              (sOut ++ sErr)),
+          expectSatisfies unchangedProperty (u => u) (before == after),
+        ]))
+
+test "create-guard: without the guard an existing name is an error, and the guard on an index's name is refused" =
+  rowTest (guardRefusedResult ())
+
+-- The words every `create:` corpus statement opens with, in any letter case.
+createTablePrefix : String
+createTablePrefix = "CREATE TABLE "
+
+-- Every statement of the `create:` corpus with the guard inserted after TABLE,
+-- on a fresh file, gives the table `sqlite3` gives or the same refusal.
+guarded : CreateCase -> CreateCase
+guarded (CreateCase ddl tbl cols kind) =
+  let (front, rest) = splitAt (stringLength createTablePrefix) ddl
+  CreateCase "\{front}IF NOT EXISTS \{rest}" tbl cols kind
+
+guardFidelityResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+guardFidelityResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-guard-fidelity"
+  let cases = map guarded (createShapes ++ keywordCases ++ bareNameCases)
+  let out = traverse (createCase cli prefix) (indexed cases)
+  results <- finishScratch (createScratchFiles prefix (length cases)) out
+  Ok (expectAll results)
+
+test "create-guard: every create: corpus statement with IF NOT EXISTS gives sqlite3's table or the same refusal" =
+  rowTest (guardFidelityResult ())
+
+emptyDbResult : Unit ->
+  <Exec, FileRead, FileWrite, IO> Result String (List String)
+emptyDbResult () = do
+  prefix <- rowScratch "dml-empty-db"
+  let db = "\{prefix}.db"
+  let out = checkEmptyDb db
+  finishScratch [db] out
+
+checkEmptyDb : String ->
+  <Exec, FileRead, FileWrite, IO> Result String (List String)
+checkEmptyDb db = do
+  _ <- writeFileBytes db (toArray (dbBytes emptyDb))
+  checked <- sqlite3Query db "PRAGMA integrity_check;"
+  tables <- sqlite3Query db "SELECT count(*) FROM sqlite_master;"
+  Ok (outLines checked ++ outLines tables)
+
+test "empty database: sqlite3 opens `dbBytes emptyDb` with integrity_check ok and no tables" =
+  match emptyDbResult ()
+    Err e => Fail e "the row did not run" "the row did not run"
+    Ok lines => expectEqual ["ok", "0"] lines
+
+-- # The commit: a write is staged and renamed over the file
+--
+-- `sqlite/lib/dbfile.mdk` replaces the file by a rename.  A rename keeps neither
+-- the mode nor a symbolic link by itself, and a killed or refused write must
+-- leave neither a half-written file nor a `.medaka-staged` sibling.  Every row below
+-- runs the CLI and `sqlite3` on the same statements and ends with
+-- `PRAGMA integrity_check` and the tables read back by both engines.
+
+commitSeedSql : String
+commitSeedSql =
+  "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO users VALUES (1, 'ada'), (2, 'bob'); CREATE TABLE u(x INTEGER);"
+
+-- Every table both engines must agree on after the statements (`w` exists once
+-- the CREATE ran).
+commitReadBack : String
+commitReadBack =
+  "SELECT name FROM sqlite_master ORDER BY name; SELECT * FROM users ORDER BY id; SELECT * FROM u; SELECT count(*) FROM w; PRAGMA integrity_check;"
+
+commitStatements : List String
+commitStatements = [
+  "INSERT INTO users VALUES (3, 'cy')",
+  "UPDATE users SET name = 'zed' WHERE id = 1",
+  "DELETE FROM users WHERE id = 2",
+  "CREATE TABLE w (a INTEGER)",
+]
+
+stagedOf : String -> String
+stagedOf db = "\{db}.medaka-staged"
+
+-- One statement run by the CLI on `db` and by `sqlite3` on `ref`; the mode and
+-- the absence of a staged file are checked after it.
+commitStep : String ->
+  String ->
+  String ->
+  Int ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+commitStep cli db ref mode sql = do
+  _ <- spawnOut queryTimeoutSeconds cli [db, sql]
+  _ <- sqlite3Query ref sql
+  after <- fileMode db
+  Ok
+    (expectAll [
+      labelFail "mode after \{sql}" (expectEqual mode after),
+      labelFail
+        "no staged file after \{sql}"
+        (expectFalse (fileExists (stagedOf db))),
+    ])
+
+commitModeRow : String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  <Exec, FileRead, IO> Result String Expectation
+commitModeRow cli db ref chmodArg mode = do
+  _ <- seedDb db [SeedSql commitSeedSql]
+  _ <- spawnOut queryTimeoutSeconds "chmod" [chmodArg, db]
+  _ <- copyFile db ref
+  steps <- traverse (commitStep cli db ref mode) commitStatements
+  mine <- sqlite3Query db commitReadBack
+  theirs <- sqlite3Query ref commitReadBack
+  Ok
+    (expectAll
+      (steps
+        ++ [
+          sameLines theirs mine,
+          expectEqual "ok" (optionOr "" (last (outLines mine))),
+        ]))
+
+commitModeResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+commitModeResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-mode"
+  let a = "\{prefix}-a.db"
+  let b = "\{prefix}-b.db"
+  finishScratch
+    [a, b, "\{a}.ref", "\{b}.ref", stagedOf a, stagedOf b]
+    (do
+      ea <- commitModeRow cli a "\{a}.ref" "640" 416
+      eb <- commitModeRow cli b "\{b}.ref" "600" 384
+      Ok (expectAll [labelFail "mode 0640" ea, labelFail "mode 0600" eb]))
+
+test "commit: INSERT, UPDATE, DELETE and CREATE TABLE keep the file's mode, leave no staged file and agree with sqlite3" =
+  rowTest (commitModeResult ())
+
+-- A symbolic link is refused, never replaced
+
+isLinkPath : String -> <Exec, IO> Result String Bool
+isLinkPath path = do
+  (code, _, _) <- spawnRaw queryTimeoutSeconds "test" ["-L", path]
+  Ok (code == 0)
+
+refuseThroughLink : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  <Exec, FileRead, IO> Result String Expectation
+refuseThroughLink cli real link seed sql = do
+  _ <- seedDb real [SeedSql seed]
+  _ <- spawnOut queryTimeoutSeconds "ln" ["-s", real, link]
+  before <- readFileBytes real
+  said <- spawnOut queryTimeoutSeconds cli [link, sql]
+  after <- readFileBytes real
+  stillLink <- isLinkPath link
+  rows <- spawnOut queryTimeoutSeconds cli [link, "SELECT count(*) FROM users"]
+  Ok
+    (expectAll [
+      labelFail
+        "refused as a symbolic link"
+        (expectTextContainsAll ["error:", "symbolic link"] said),
+      expectSatisfies unchangedProperty (u => u) (before == after),
+      expectSatisfies "the link is still a link" (u => u) stillLink,
+      expectFalse (fileExists (stagedOf link)),
+      expectFalse (fileExists (stagedOf real)),
+      expectEqual "2" (trim rows),
+    ])
+
+linkResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+linkResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-link"
+  let real = "\{prefix}-real.db"
+  let link = "\{prefix}-link.db"
+  finishScratch
+    [real, link, stagedOf real, stagedOf link]
+    (refuseThroughLink
+      cli
+      real
+      link
+      commitSeedSql
+      "INSERT INTO users VALUES (3, 'cy')")
+
+test "commit: a write through a symbolic link is refused and the link and its target are unchanged" =
+  rowTest (linkResult ())
+
+-- A dangling link: refused, the link kept, the target left empty (as sqlite3
+-- leaves an empty file after a failed statement on a missing path)
+
+danglingResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+danglingResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-dangling"
+  let target = "\{prefix}-gone.db"
+  let link = "\{prefix}-dangling.db"
+  finishScratch
+    [target, link, stagedOf link, stagedOf target]
+    (do
+      _ <- spawnOut queryTimeoutSeconds "ln" ["-s", target, link]
+      said <- spawnOut queryTimeoutSeconds cli [
+        link, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"
+      ]
+      stillLink <- isLinkPath link
+      emptied <- if fileExists target then readFileBytes target else Ok [||]
+      Ok
+        (expectAll [
+          labelFail
+            "refused as a symbolic link"
+            (expectTextContainsAll ["error:", "symbolic link"] said),
+          expectSatisfies "the link is still a link" (u => u) stillLink,
+          expectEqual 0 (length emptied),
+          expectFalse (fileExists (stagedOf link)),
+        ]))
+
+test "commit: CREATE TABLE through a dangling link is refused and the link is kept" =
+  rowTest (danglingResult ())
+
+-- A symlinked DIRECTORY is not a symlinked file: the write commits
+
+dirLinkResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+dirLinkResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-dirlink"
+  let dir = "\{prefix}-dir"
+  let dlink = "\{prefix}-dirlink"
+  finishScratch
+    [dir, dlink]
+    (do
+      _ <- spawnOut queryTimeoutSeconds "mkdir" [dir]
+      _ <- seedDb "\{dir}/x.db" [SeedSql commitSeedSql]
+      _ <- spawnOut queryTimeoutSeconds "ln" ["-s", dir, dlink]
+      _ <- spawnOut queryTimeoutSeconds cli [
+        "\{dlink}/x.db",
+        "INSERT INTO users VALUES (3, 'cy')",
+      ]
+      rows <- sqlite3Query
+        "\{dir}/x.db"
+        "SELECT count(*) FROM users; PRAGMA integrity_check;"
+      Ok (expectEqualLines "3\nok" (join "\n" (outLines rows))))
+
+test "commit: a database inside a symlinked directory is written" =
+  rowTest (dirLinkResult ())
+
+-- A missing file and a 0-byte file are empty databases
+
+createSqlText : String
+createSqlText = "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)"
+
+emptyFileResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+emptyFileResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-empty"
+  let missing = "\{prefix}-missing.db"
+  let empty = "\{prefix}-empty.db"
+  let viaMissing = "\{prefix}-new.db"
+  let viaEmpty = "\{prefix}-new0.db"
+  finishScratch
+    [
+      missing,
+      empty,
+      viaMissing,
+      viaEmpty,
+      stagedOf viaMissing,
+      stagedOf viaEmpty,
+    ]
+    (do
+      writeMissing <- spawnOut queryTimeoutSeconds cli [
+        missing, "INSERT INTO t VALUES (1)"
+      ]
+      _ <- spawnOut queryTimeoutSeconds "touch" [empty]
+      readEmpty <- spawnOut queryTimeoutSeconds cli [empty, "SELECT * FROM t"]
+      emptyBytes <- readFileBytes empty
+      _ <- spawnOut queryTimeoutSeconds cli [viaMissing, createSqlText]
+      _ <- spawnOut queryTimeoutSeconds "touch" [viaEmpty]
+      _ <- spawnOut queryTimeoutSeconds cli [viaEmpty, createSqlText]
+      a <- sqlite3Query
+        viaMissing
+        "SELECT count(*) FROM t; PRAGMA integrity_check;"
+      b <- sqlite3Query
+        viaEmpty
+        "SELECT count(*) FROM t; PRAGMA integrity_check;"
+      Ok
+        (expectAll [
+          labelFail
+            "an INSERT on a missing file is an error"
+            (expectTextContainsAll ["error:"] writeMissing),
+          expectFalse (fileExists missing),
+          labelFail
+            "a SELECT on a 0-byte file is an error naming the table"
+            (expectTextContainsAll ["error:"] readEmpty),
+          expectEqual 0 (length emptyBytes),
+          expectEqualLines "0\nok" (join "\n" (outLines a)),
+          expectEqualLines "0\nok" (join "\n" (outLines b)),
+        ]))
+
+test "commit: a missing file and a 0-byte file are empty databases: CREATE TABLE writes one sqlite3 reads, INSERT creates nothing" =
+  rowTest (emptyFileResult ())
+
+-- A leftover staged file is discarded, and a table name's case is folded
+
+leftoverResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+leftoverResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-leftover"
+  let db = "\{prefix}.db"
+  let ref = "\{prefix}.ref"
+  finishScratch
+    [db, ref, stagedOf db]
+    (do
+      _ <- seedDb db [SeedSql commitSeedSql]
+      _ <- copyFile db ref
+      _ <- spawnOut queryTimeoutSeconds "sh" [
+        "-c",
+        "printf junk > \"$0\"",
+        stagedOf db,
+      ]
+      _ <- spawnOut queryTimeoutSeconds cli [
+        db, "INSERT INTO users VALUES (3, 'cy')"
+      ]
+      _ <- sqlite3Query ref "INSERT INTO users VALUES (3, 'cy')"
+      mine <- sqlite3Query
+        db
+        "SELECT * FROM users ORDER BY id; PRAGMA integrity_check;"
+      theirs <- sqlite3Query
+        ref
+        "SELECT * FROM users ORDER BY id; PRAGMA integrity_check;"
+      Ok
+        (expectAll [
+          expectFalse (fileExists (stagedOf db)),
+          sameLines theirs mine,
+        ]))
+
+test "commit: a leftover staged file is discarded and the write succeeds" =
+  rowTest (leftoverResult ())
+
+caseFoldedStatements : List String
+caseFoldedStatements = [
+  "INSERT INTO USERS VALUES (3, 'cy')",
+  "UPDATE Users SET name = 'zed' WHERE id = 1",
+  "DELETE FROM uSeRs WHERE id = 2",
+]
+
+caseFoldReadBack : String
+caseFoldReadBack =
+  "SELECT name FROM sqlite_master ORDER BY name; SELECT * FROM users ORDER BY id; PRAGMA integrity_check;"
+
+caseFoldResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+caseFoldResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-case"
+  let db = "\{prefix}.db"
+  let ref = "\{prefix}.ref"
+  finishScratch
+    [db, ref, stagedOf db]
+    (do
+      _ <- seedDb db [SeedSql commitSeedSql]
+      _ <- copyFile db ref
+      _ <- traverse
+        (sql => spawnOut queryTimeoutSeconds cli [db, sql])
+        caseFoldedStatements
+      _ <- traverse (sql => sqlite3Query ref sql) caseFoldedStatements
+      mine <- sqlite3Query db caseFoldReadBack
+      theirs <- sqlite3Query ref caseFoldReadBack
+      Ok (sameLines theirs mine))
+
+test "commit: INSERT INTO USERS, UPDATE Users and DELETE FROM uSeRs find the table as sqlite3 does" =
+  rowTest (caseFoldResult ())
+
+-- A read never writes, and a statement that changes nothing may only rewrite
+-- the same bytes
+
+mtimeOf : String -> <FileRead> Result String Float
+mtimeOf path = map statMtime (statFile path)
+
+statMtime : (Int, Bool, Bool, Float) -> Float
+statMtime (_, _, _, m) = m
+
+readOnlyResult : Unit -> <Exec, FileRead, IO> Result String Expectation
+readOnlyResult () = do
+  cli <- mainBin ()
+  prefix <- rowScratch "dml-commit-readonly"
+  let db = "\{prefix}.db"
+  finishScratch
+    [db, stagedOf db]
+    (do
+      _ <- seedDb db [SeedSql commitSeedSql]
+      bytes0 <- readFileBytes db
+      m0 <- mtimeOf db
+      _ <- spawnOut queryTimeoutSeconds "sleep" ["1"]
+      _ <- spawnOut queryTimeoutSeconds cli [db, "SELECT * FROM users"]
+      _ <- spawnOut queryTimeoutSeconds cli [db]
+      _ <- spawnOut queryTimeoutSeconds cli [db, "users"]
+      bytes1 <- readFileBytes db
+      m1 <- mtimeOf db
+      Ok
+        (expectAll [
+          expectSatisfies
+            "a SELECT and both dump forms leave the bytes unchanged"
+            (u => u)
+            (bytes0 == bytes1),
+          expectSatisfies
+            "a SELECT and both dump forms leave the mtime unchanged"
+            (u => u)
+            (m0 == m1),
+          expectFalse (fileExists (stagedOf db)),
+        ]))
+
+test "commit: a SELECT and both dump forms leave the file's bytes and mtime unchanged" =
+  rowTest (readOnlyResult ())
+
+-- # The commit under another user, odd names and planted files
+--
+-- Each row is one shell script: it builds the situation, runs the CLI (as an
+-- unprivileged user where the row is about permissions), and prints facts that
+-- the row compares.  The rows that need `root` (to switch user, `chown`,
+-- `mknod`) say `SKIP` and pass when the box is not root: they cannot be
+-- graded there, and the other commit rows still run.
+
+-- The preamble every script shares: `$1` is the CLI, `$2` a fresh scratch
+-- prefix, `$d` the row's own directory under `/tmp` (searchable by every user, so
+-- a switched user can run the copy of the CLI in it), removed on exit.
+commitScriptHead : String
+commitScriptHead =
+  "set -e; d=$(mktemp -d /tmp/mdk-commit.XXXXXX); trap 'rm -rf \"$d\"' EXIT; chmod 755 \"$d\"; cp \"$1\" \"$d/cli\"; chmod 755 \"$d/cli\"; "
+
+rootGuard : String
+rootGuard =
+  "[ \"$(id -u)\" = 0 ] && command -v setpriv >/dev/null 2>&1 || { echo SKIP; exit 0; }; "
+
+asNobody : String
+asNobody = "setpriv --reuid=65534 --regid=65534 --clear-groups"
+
+scriptFacts : String -> String -> <Exec, FileRead, IO> Result String String
+scriptFacts cli script = do
+  prefix <- rowScratch "dml-commit-script"
+  finishScratch
+    ["\{prefix}-row"]
+    (spawnOut queryTimeoutSeconds "sh" [
+      "-c",
+      commitScriptHead ++ script,
+      "sh",
+      cli,
+      prefix,
+    ])
+
+-- A row passes on `SKIP` (not root) and otherwise needs every needle.
+gradeScript : List String -> Result String String -> Expectation
+gradeScript _ (Err e) = Fail e "the script ran" "the script did not run"
+gradeScript needles (Ok out) =
+  if startsWith "SKIP" out then
+    Pass "skipped: needs root and setpriv" "skipped: needs root and setpriv"
+  else
+    expectTextContainsAll needles out
+
+scriptTest : String -> List String -> <Exec, FileRead, IO> Expectation
+scriptTest script needles = match mainBin ()
+  Err e => Fail e "the CLI built" "the CLI did not build"
+  Ok cli => gradeScript needles (scriptFacts cli script)
+
+-- S0: a database the writer can read but not write is refused (a rename needs
+-- only the directory, so the commit opens the file itself)
+permScript : String
+permScript =
+  rootGuard
+    ++ "sqlite3 \"$d/own.db\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; chmod 777 \"$d\"; chmod 644 \"$d/own.db\"; before=$(cksum < \"$d/own.db\"); out=$(\{asNobody} \"$d/cli\" \"$d/own.db\" 'INSERT INTO t VALUES (2)' 2>&1 || true); after=$(cksum < \"$d/own.db\"); echo \"$out\"; if [ \"$before\" = \"$after\" ]; then echo bytes-unchanged; else echo BYTES-CHANGED; fi; sqlite3 \"$d/own.db\" 'SELECT count(*) FROM t'; stat -c %U \"$d/own.db\" 2>/dev/null || stat -f %Su \"$d/own.db\""
+
+test "commit: a database the writer can read but not write is refused and left as it was" = scriptTest
+  permScript
+  ["error:", "Permission denied", "bytes-unchanged", "root"]
+
+-- S0: a link is refused even when the working directory's ancestors cannot be
+-- searched (`canonicalizePath` then answers its input, which is no evidence)
+ancestorScript : String
+ancestorScript =
+  rootGuard
+    ++ "mkdir -p \"$d/locked/work\"; sqlite3 \"$d/locked/work/real.db\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; ln -s real.db \"$d/locked/work/l.db\"; chown -R 65534 \"$d/locked/work\"; chmod 700 \"$d/locked\"; before=$(cksum < \"$d/locked/work/real.db\"); out=$(cd \"$d/locked/work\" && \{asNobody} \"$d/cli\" l.db 'INSERT INTO t VALUES (2)' 2>&1 || true); echo \"$out\"; if [ -L \"$d/locked/work/l.db\" ]; then echo link-kept; else echo LINK-REPLACED; fi; if [ \"$before\" = \"$(cksum < \"$d/locked/work/real.db\")\" ]; then echo target-unchanged; else echo TARGET-CHANGED; fi"
+
+test "commit: a symbolic link is refused when the directory chain cannot be resolved" =
+  scriptTest ancestorScript ["error:", "link-kept", "target-unchanged"]
+
+-- S1: a link whose target is the staging name must not cost the database
+selfStageScript : String
+selfStageScript =
+  "sqlite3 \"$d/c.db.medaka-staged\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; ln -s c.db.medaka-staged \"$d/c.db\"; out=$(\"$d/cli\" \"$d/c.db\" 'INSERT INTO t VALUES (2)' 2>&1 || true); echo \"$out\"; if [ -f \"$d/c.db.medaka-staged\" ]; then echo database-kept; else echo DATABASE-GONE; fi; sqlite3 \"$d/c.db.medaka-staged\" 'SELECT count(*) FROM t'"
+
+test "commit: a link to the staging name is refused without deleting the database" =
+  scriptTest selfStageScript ["error:", "database-kept", "\n1"]
+
+-- S1: a device node is not a database
+deviceScript : String
+deviceScript =
+  rootGuard
+    ++ "mknod \"$d/dev.db\" c 1 3; out=$(\"$d/cli\" \"$d/dev.db\" 'CREATE TABLE t(a)' 2>&1 || true); echo \"$out\"; if [ -c \"$d/dev.db\" ]; then echo node-kept; else echo NODE-REPLACED; fi"
+
+-- (Refused either by the commit, "not a regular file", or earlier by the read of a
+-- node the file system will not open, as on a mount that forbids device nodes: the node is kept.)
+test "commit: a device node at the path is refused and kept" =
+  scriptTest deviceScript ["error:", "node-kept"]
+
+-- S2: the staging name is reserved and nothing else is touched; a planted
+-- dangling link at the staging name is unlinked, never written through
+plantedScript : String
+plantedScript =
+  "sqlite3 \"$d/a.db\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; sqlite3 \"$d/a.db.staged\" 'CREATE TABLE t(a); INSERT INTO t VALUES (77);'; \"$d/cli\" \"$d/a.db\" 'INSERT INTO t VALUES (2)'; echo \"sibling: $(sqlite3 \"$d/a.db.staged\" 'SELECT a FROM t')\"; sqlite3 \"$d/x.db\" 'CREATE TABLE t(a)'; mkdir \"$d/elsewhere\"; ln -s \"$d/elsewhere/stray.db\" \"$d/x.db.medaka-staged\"; \"$d/cli\" \"$d/x.db\" 'INSERT INTO t VALUES (5)'; if [ -e \"$d/elsewhere/stray.db\" ]; then echo STRAY-WRITTEN; else echo no-stray; fi; echo \"x: $(sqlite3 \"$d/x.db\" 'SELECT a FROM t')\"; ls \"$d\" | grep -c 'medaka-staged' || true"
+
+test "commit: an unrelated file next to the database is kept and a planted staging link is not written through" =
+  scriptTest plantedScript ["sibling: 77", "no-stray", "x: 5", "\n0"]
+
+-- A name ending in the staging suffix would be discarded by the next write to its sibling
+stagedNameScript : String
+stagedNameScript =
+  "sqlite3 \"$d/x.db.medaka-staged\" 'CREATE TABLE t(a)'; \"$d/cli\" \"$d/x.db.medaka-staged\" 'INSERT INTO t VALUES (1)' 2>&1 || true"
+
+test "commit: a path ending in the reserved staging suffix is refused" =
+  scriptTest stagedNameScript ["error:", "reserved staging suffix"]
+
+-- A trailing slash names a directory
+slashScript : String
+slashScript =
+  "sqlite3 \"$d/ts.db\" 'CREATE TABLE t(a)'; \"$d/cli\" \"$d/ts.db/\" 'INSERT INTO t VALUES (1)' 2>&1 || true"
+
+test "commit: a path ending in a slash is refused naming the path" =
+  scriptTest slashScript ["error:", "not a file name"]
+
+-- S2: a guard over a name that cannot be compared (a schema entry that is not
+-- UTF-8) is refused, not skipped
+guardNotUtf8Script : String
+guardNotUtf8Script =
+  "printf 'CREATE TABLE t(a TEXT);\\nCREATE TABLE \"n\\377\"(c TEXT);\\n' | sqlite3 \"$d/u.db\"; set +e; before=$(cksum < \"$d/u.db\"); \"$d/cli\" \"$d/u.db\" \"CREATE TABLE IF NOT EXISTS \\\"n$(printf '\\357\\277\\275')\\\"(c TEXT)\" 2>&1; echo \"exit=$?\"; if [ \"$before\" = \"$(cksum < \"$d/u.db\")\" ]; then echo bytes-unchanged; else echo BYTES-CHANGED; fi"
+
+test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is refused, not skipped" = scriptTest
+  guardNotUtf8Script
+  ["error:", "not UTF-8", "exit=1", "bytes-unchanged"]

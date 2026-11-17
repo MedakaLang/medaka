@@ -28,11 +28,12 @@
 --   sqlite3 db "SELECT id, t, hex(b), n FROM big"
 -- produces, so the two outputs can be diffed byte-for-byte.
 
-import lib.dbwriter.{writeDatabase}
+import lib.dbwriter.{buildDatabase}
 import lib.mutate.{delete, update, assign}
+import lib.dbfile.{transact, load, commit}
 import lib.recordfmt.{Cell(..), nthCell}
 import lib.select.{eColInt, eEq, eLitI, eLitT}
-import lib.sqlite.{Db, openDb, scanTableRowsIpk, tableRowCells}
+import lib.sqlite.{Db, scanTableRowsIpk, tableRowCells}
 import lib.catalog.{Table}
 import lib.btree.{Row}
 import bytes.{fromArrayAssumeByteDomain}
@@ -128,7 +129,7 @@ renderCells cells =
 -- Commands
 -- ---------------------------------------------------------------------------
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   "write" :: out :: sizes => doWrite out (rowsOf (map parseN sizes))
   "writemix" :: out :: sizes => doWrite out (mixRowsOf (map parseN sizes))
@@ -139,19 +140,21 @@ main = match args ()
     println
       "usage: overflow_demo write|writemix <out.db> <size>... | read <db> | update <db> <rowid> <newsize> | delete <db> <rowid>"
 
-doWrite : String -> List (List Cell) -> <IO, FileWrite> Unit
+doWrite : String -> List (List Cell) -> <Stdout, FileRead, FileWrite> Unit
 doWrite out rows =
-  let res = writeDatabase out tableName createSql 4 ipkIdx rows
+  let res = do
+    img <- buildDatabase tableName createSql 4 ipkIdx rows
+    commit out img
   match res
     Err e => println "Error: \{e}"
     Ok _ => println "wrote \{out}"
 
-doRead : String -> <IO, FileRead> Unit
-doRead path = match openDb path
+doRead : String -> <Stdout, FileRead> Unit
+doRead path = match load path
   Err e => println "Error opening \{path}: \{e}"
   Ok db => dumpRows db
 
-dumpRows : Db -> <IO> Unit
+dumpRows : Db -> <Stdout> Unit
 dumpRows db = match scanTableRowsIpk db tableName
   Err e => println "Error: \{e}"
   Ok (table, rows) => printRows (renderRow table) rows
@@ -159,17 +162,19 @@ dumpRows db = match scanTableRowsIpk db tableName
 -- UPDATE the `t` column of one row to a fresh `newSize`-byte text, exercising
 -- the mutate wall: this rewrites the WHOLE file, so it only works if every row
 -- in the table — including the multi-KB ones — can be re-emitted.
-doUpdate : String -> Int -> Int -> <IO, FileRead, FileWrite> Unit
+doUpdate : String -> Int -> Int -> <Stdout, FileRead, FileWrite> Unit
 doUpdate path rid newSize =
   let sets = [assign "t" (eLitT (textOf newSize)), assign "n" (eLitI newSize)]
-  let res = update path tableName sets (eEq (eColInt "id") (eLitI rid))
+  let res = transact path (db =>
+    update db tableName sets (eEq (eColInt "id") (eLitI rid)))
   match res
     Err e => println "Error: \{e}"
     Ok n => println "updated \{intToString n}"
 
-doDelete : String -> Int -> <IO, FileRead, FileWrite> Unit
+doDelete : String -> Int -> <Stdout, FileRead, FileWrite> Unit
 doDelete path rid =
-  let res = delete path tableName (eEq (eColInt "id") (eLitI rid))
+  let res =
+    transact path (db => delete db tableName (eEq (eColInt "id") (eLitI rid)))
   match res
     Err e => println "Error: \{e}"
     Ok n => println "deleted \{intToString n}"

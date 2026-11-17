@@ -12,6 +12,7 @@
 -- Prints "updated N rows" on success or an error string on failure.
 
 import lib.mutate.{update, Assign, assign}
+import lib.dbfile.{transact}
 import lib.select.{eColInt, eLitI, eLitT, eEq, eNe, eLt, eLe, eGt, eGe}
 import string.{toInt}
 
@@ -26,7 +27,7 @@ runUpdate : String ->
   String ->
   String ->
   Int ->
-  <IO, FileRead, FileWrite> Unit
+  <Stdout, FileRead, FileWrite> Unit
 runUpdate path table asgn whereCol op whereVal =
   let expr = match op
     "eq" => eEq (eColInt whereCol) (eLitI whereVal)
@@ -36,11 +37,11 @@ runUpdate path table asgn whereCol op whereVal =
     "gt" => eGt (eColInt whereCol) (eLitI whereVal)
     "ge" => eGe (eColInt whereCol) (eLitI whereVal)
     _ => eEq (eColInt whereCol) (eLitI whereVal)
-  match update path table [asgn] expr
+  match transact path (db => update db table [asgn] expr)
     Err e => println "Error: \{e}"
     Ok n => println "updated \{n} rows"
 
-main : <IO, FileRead, FileWrite> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path, table, setCol, setType, setVal, whereCol, op, whereIntVal] =>
     match toInt whereIntVal

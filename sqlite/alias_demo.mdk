@@ -47,7 +47,7 @@ specs = [
 ]
 
 -- Run one aliased query and print its rows under a caption.
-runQ : Db -> String -> String -> <IO> Unit
+runQ : Db -> String -> String -> <Stdout> Unit
 runQ db caption sql =
   println caption
   match queryStringDistinct db sql tCells

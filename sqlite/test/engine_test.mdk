@@ -1,0 +1,242 @@
+-- | In-memory tests for the engine as a function on a database value: each verb
+--   takes a `Db` and answers a new `Db`, a refusal is an `Err` and never a
+--   changed value, and `run` executes a parsed statement.  No file is touched:
+--   the commit and the CLI are covered by the rows of `dml_oracle_test.mdk` and
+--   the wasm probe.
+--
+-- Run: `medaka test test/engine_test.mdk` from the sqlite root.
+
+import test.{expectEqual, expectErrContains}
+import list.{take}
+import lib.catalog.{readCreateTable, tableNamed}
+import lib.dbwriter.{buildDatabaseMulti, buildDatabaseMultiWithIndexes}
+import lib.mutate.{insert, update, delete, createTable, assign}
+import lib.recordfmt.{Cell(..)}
+import lib.rowtype.{tCells}
+import lib.select.{eColInt, eLitI, eLitT, eEq}
+import lib.sqlexec.{ExecOut, outChanged, outRows, run}
+import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
+import lib.sqlstmt.{parseStmt, queryString}
+
+usersSql : String
+usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
+
+usersRows : List (List Cell)
+usersRows = [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]
+
+-- A database holding `users`, built in memory.
+usersDb : Result String Db
+usersDb = do
+  img <- buildDatabaseMulti [("users", usersSql, Some 0, usersRows)]
+  fromBytes img
+
+-- A database the engine must refuse to rewrite, by the way the refusal arises.
+indexedDb : Result String Db
+indexedDb = do
+  img <- buildDatabaseMultiWithIndexes
+    [("users", usersSql, Some 0, usersRows)]
+    [("idx_name", "users", "name", [(CText "ada", 1), (CText "bob", 2)])]
+  fromBytes img
+
+-- A table whose stored text the catalog reads but the library does not enforce
+-- (a DEFAULT), and one it cannot read at all (WITHOUT ROWID).
+blockedDb : Result String Db
+blockedDb = do
+  img <- buildDatabaseMulti [
+    (
+      "b",
+      "CREATE TABLE b(id INTEGER PRIMARY KEY, n TEXT DEFAULT 'x')",
+      Some 0,
+      [[CInt 1, CText "p"]],
+    ),
+  ]
+  fromBytes img
+
+unreadableDb : Result String Db
+unreadableDb = do
+  img <- buildDatabaseMulti [
+    ("w", "CREATE TABLE w(a INTEGER PRIMARY KEY, b) WITHOUT ROWID", Some 0, []),
+  ]
+  fromBytes img
+
+-- The rows of a table of `db`, read back through the catalog and the engine.
+rowsOf : String -> Db -> Result String (List (List Cell))
+rowsOf table db = queryString db "SELECT * FROM \{table} ORDER BY 1" tCells
+
+-- The verb's changed-row count and the rows of `table` afterwards.
+afterVerb : String ->
+  Result String (Db, Int) ->
+  Result String (Int, List (List Cell))
+afterVerb table result = do
+  (next, n) <- result
+  rows <- rowsOf table next
+  Ok (n, rows)
+
+whenUsers : (Db -> Result String a) -> Result String a
+whenUsers f = flatMap f usersDb
+
+-- A refusal's text, with the `Db` dropped (it has no `Debug`).
+refusal : Result String (Db, Int) -> Result String Unit
+refusal r = map (_ => ()) r
+
+-- ── The verbs on a value ────────────────────────────────────────────────────
+
+test "insert answers a new Db with the row, and the input Db is unchanged" =
+  expectEqual
+    (
+      Ok (
+        1,
+        [[CInt 1, CText "ada"], [CInt 2, CText "bob"], [CInt 3, CText "cy"]],
+      ),
+      Ok usersRows,
+    )
+    (
+      whenUsers (db =>
+        afterVerb "users" (insert db "users" None [[CInt 3, CText "cy"]])),
+      whenUsers (rowsOf "users"),
+    )
+
+test "update changes the matching rows of the new Db only" =
+  expectEqual
+    (Ok (1, [[CInt 1, CText "ada"], [CInt 2, CText "zed"]]))
+    (whenUsers (db =>
+      afterVerb
+        "users"
+        (update
+          db
+          "users"
+          [assign "name" (eLitT "zed")]
+          (eEq (eColInt "id") (eLitI 2)))))
+
+test "delete removes the matching rows" =
+  expectEqual
+    (Ok (1, [[CInt 2, CText "bob"]]))
+    (whenUsers (db =>
+      afterVerb "users" (delete db "users" (eEq (eColInt "id") (eLitI 1)))))
+
+test "a verb on a table the Db lacks is an Err naming it" =
+  expectErrContains
+    "table not found: nope"
+    (whenUsers (db => refusal (insert db "nope" None [[CInt 1]])))
+
+test "delete on a table the Db lacks is an Err naming it" =
+  expectErrContains
+    "table not found"
+    (whenUsers (db =>
+      refusal (delete db "ghost" (eEq (eColInt "id") (eLitI 1)))))
+
+test "createTable on emptyDb gives a database holding one empty table" =
+  expectEqual
+    (Ok (Ok []))
+    (map
+      (db => rowsOf "t" db)
+      (do
+        t <- readCreateTable "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+        createTable emptyDb t))
+
+test "createTable of a name the Db holds is an Err" =
+  expectErrContains
+    "already exists"
+    (whenUsers (db => do
+      t <- readCreateTable "CREATE TABLE Users(a)"
+      map (_ => 0) (createTable db t)))
+
+test "createTable refuses a table with a write blocker" = expectErrContains
+  "DEFAULT"
+  (do
+    t <- readCreateTable
+      "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
+    map (_ => 0) (createTable emptyDb t))
+
+-- ── Refusals: every verb, every kind of refused database ────────────────────
+
+-- Whether each verb refused the database, named by the verb.
+allVerbsRefuse : String ->
+  Result String Db ->
+  Result String (List (String, Bool))
+allVerbsRefuse table made = do
+  db <- made
+  t <- readCreateTable "CREATE TABLE fresh(a)"
+  Ok [
+    ("insert", isErr (refusal (insert db table None [[CInt 9, CText "x"]]))),
+    (
+      "update",
+      isErr
+        (refusal
+          (update
+            db
+            table
+            [assign "id" (eLitI 5)]
+            (eEq (eColInt "id") (eLitI 1)))),
+    ),
+    (
+      "delete",
+      isErr (refusal (delete db table (eEq (eColInt "id") (eLitI 1)))),
+    ),
+    ("createTable", isErr (map (_ => 0) (createTable db t))),
+  ]
+
+-- Every verb refused.
+allRefused : List (String, Bool)
+allRefused =
+  [("insert", True), ("update", True), ("delete", True), ("createTable", True)]
+
+test "a database with an index is refused by every verb" =
+  expectEqual (Ok allRefused) (allVerbsRefuse "users" indexedDb)
+
+test "a table with a write blocker is refused by insert, update and delete" =
+  expectEqual
+    (Ok (take 3 allRefused))
+    (map (take 3) (allVerbsRefuse "b" blockedDb))
+
+test "a database holding an unreadable table is refused by every verb" =
+  expectEqual (Ok allRefused) (allVerbsRefuse "w" unreadableDb)
+
+-- ── run: a parsed statement on a value ──────────────────────────────────────
+
+runOut : String -> Db -> Result String (Db, ExecOut)
+runOut sql db = do
+  st <- parseStmt sql
+  run db st
+
+test "run SELECT answers the same Db and the rows" =
+  expectEqual
+    (Ok (True, [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]))
+    (whenUsers (db => do
+      (same, out) <- runOut "SELECT * FROM users ORDER BY id" db
+      Ok (dbBytes same == dbBytes db, outRows out)))
+
+test "run INSERT then SELECT sees the new row; the old Db does not" =
+  expectEqual
+    (Ok (
+      [[CInt 1, CText "ada"], [CInt 2, CText "bob"], [CInt 7, CText "gus"]],
+      2,
+    ))
+    (whenUsers (db => do
+      (next, _) <- runOut "INSERT INTO users VALUES (7, 'gus')" db
+      newRows <- rowsOf "users" next
+      oldRows <- rowsOf "users" db
+      Ok (newRows, length oldRows)))
+
+test "run CREATE TABLE on emptyDb yields a Db the catalog reads" = expectEqual
+  (Ok True)
+  (do
+    (next, _) <- runOut
+      "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+      emptyDb
+    map (_ => True) (tableNamed (dbCatalog next) "T"))
+
+test "run reports the changed-row count" =
+  expectEqual
+    (Ok [1, 1])
+    (whenUsers (db => do
+      (_, a) <- runOut "UPDATE users SET name = 'q' WHERE id = 1" db
+      (_, b) <- runOut "DELETE FROM users WHERE id = 2" db
+      Ok [outChanged a, outChanged b]))
+
+test "run refuses what the verb refuses" =
+  expectErrContains
+    "cannot mutate"
+    (indexedDb
+      |> flatMap (db => runOut "INSERT INTO users VALUES (9, 'x')" db)
+      |> map (_ => ()))

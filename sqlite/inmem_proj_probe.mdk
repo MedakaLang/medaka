@@ -59,7 +59,7 @@ rowSI = t2 tText tInt
 showSI : (String, Int) -> String
 showSI (s, i) = "\{s}|\{i}"
 
-runIS : Db -> String -> Select -> <IO> Unit
+runIS : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runIS db label sel =
@@ -68,7 +68,7 @@ runIS db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printLines showIS rows
 
-runSI : Db -> String -> Select -> <IO> Unit
+runSI : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runSI db label sel =
@@ -77,14 +77,14 @@ runSI db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printLines showSI rows
 
-runIDistinct : Db -> String -> Select -> <IO> Unit
+runIDistinct : Db -> String -> Select -> <Stdout> Unit
 runIDistinct db label sel =
   println label
   match queryDistinct db sel tInt
     Err e => println "query error: \{e}"
     Ok rows => printLines (i => "\{i}") rows
 
-runAll : Db -> <IO> Unit
+runAll : Db -> <Stdout> Unit
 runAll db =
   runIS
     db
@@ -109,7 +109,7 @@ runAll db =
     "-- SELECT DISTINCT a*0 --"
     (withColumns [unExpr (eMul (eColInt "a") (eLitI 0))] (selectFrom "nums"))
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println "-- CREATE nums (in-memory) --"
   match buildDatabase "nums" numsSql 4 ipk numsRows

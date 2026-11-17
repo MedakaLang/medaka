@@ -165,6 +165,14 @@ public export data Index = Index {
   createSql : String,
 } deriving (Eq, Debug)
 
+-- | What `CREATE TABLE` does when the name is taken: `FailIfExists` is a plain
+--   statement, `SkipIfExists` is the guarded form.  A stored text never
+--   holds the guard.
+public export data CreateGuard =
+  | FailIfExists
+  | SkipIfExists
+  deriving (Eq, Debug)
+
 -- | One row of `sqlite_master`, as stored.
 public export data SchemaEntry = SchemaEntry {
   etype : String,
@@ -1393,10 +1401,18 @@ notAsSelect toks =
 tableHeader : List Tok -> Result String (String, List Tok)
 tableHeader toks = nameAndRest (stripIfNotExists toks)
 
+-- The existence guard leads the tokens: the one test both readers below use.
+startsIfNotExists : List Tok -> Bool
+startsIfNotExists (a :: b :: c :: _) =
+  isKw "IF" a && isKw "NOT" b && isKw "EXISTS" c
+startsIfNotExists _ = False
+
 stripIfNotExists : List Tok -> List Tok
-stripIfNotExists (toks@(a :: b :: c :: rest)) =
-  if isKw "IF" a && isKw "NOT" b && isKw "EXISTS" c then rest else toks
-stripIfNotExists toks = toks
+stripIfNotExists toks = if startsIfNotExists toks then drop 3 toks else toks
+
+-- The guard `stripIfNotExists` drops, read from the same tokens.
+guardOf : List Tok -> CreateGuard
+guardOf toks = if startsIfNotExists toks then SkipIfExists else FailIfExists
 
 nameAndRest : List Tok -> Result String (String, List Tok)
 nameAndRest (toks@(n1 :: dot :: n2 :: rest)) =
@@ -1644,18 +1660,21 @@ liftResult (Err e) = failWith e
 -- | The `CREATE TABLE` parser WITHOUT the end-of-input demand — the statement
 --   dispatcher in `lib.sqlstmt` drops this into a `choice`.  It reads up to a
 --   `;` or the end of the text.  The table's `createSql` is its canonical
---   rendering and its `rootPage` is 0.
+--   rendering and its `rootPage` is 0.  The guard is what the text said:
+--   `SkipIfExists` for the guarded form, otherwise `FailIfExists`.
 --
--- > map renderCreate (runParser createTableP "CREATE TABLE t(a INTEGER)")
+-- > map (r => renderCreate (snd r)) (runParser createTableP "CREATE TABLE t(a INTEGER)")
 -- Ok "CREATE TABLE t(a INTEGER)"
+-- > map fst (runParser createTableP "create table if not exists t(a integer)")
+-- Ok SkipIfExists
 export
-createTableP : Parser Table
+createTableP : Parser (CreateGuard, Table)
 createTableP = defer
   toks <- tableHeadP
   p <- liftResult (tableOfTokens toks)
   _ <- liftResult (bareNamesOk toks)
   _ <- liftResult (notInternalName p)
-  deferPure (tableOfStatement p)
+  deferPure (guardOf toks, tableOfStatement p)
 
 -- The words `sqlite3` refuses as a bare (unquoted) column name, measured on
 -- 3.46.1 with `CREATE TABLE t(x INT, <word> INT)` over its 147 keywords.  The
@@ -1960,6 +1979,16 @@ tableNamed (Catalog _ ts _) n = match find (slotIs n) ts
 slotIs : String -> TableSlot -> Bool
 slotIs n (TableSlot stored _) = sameName stored n
 
+-- | Whether `n` names a table (readable or not) or a view, folding ASCII case.
+--   An index's name is not matched.
+export
+tableOrViewNamed : Catalog -> String -> Bool
+tableOrViewNamed (Catalog es ts _) n =
+  any (slotIs n) ts || any (isViewNamed n) es
+
+isViewNamed : String -> SchemaEntry -> Bool
+isViewNamed n e = e.etype == "view" && sameName e.ename n
+
 -- | Every table this library can read, in `sqlite_master` order.
 export
 tables : Catalog -> List Table
@@ -2113,14 +2142,29 @@ columnDefault tbl c = match c.defaultValue
 -- Ok "CREATE TABLE \"my t\"(\"a b\", v REAL)"
 export
 renderCreate : Table -> String
-renderCreate t = renderTable t.name t.columns t.rowidAlias
+renderCreate t = renderTable createPrefix t.name t.columns t.rowidAlias
+
+-- | `renderCreate` with the existence guard after `TABLE`: the text of a
+--   guarded create statement.  (No doctest here:
+--   `renderStmt`'s doctest in `lib.sqlstmt` and the guard rows of
+--   `sqlite/test/dml_oracle_test.mdk` read this text.)
+export
+renderCreateIfNotExists : Table -> String
+renderCreateIfNotExists t =
+  renderTable createGuardedPrefix t.name t.columns t.rowidAlias
+
+createPrefix : String
+createPrefix = "CREATE TABLE "
+
+createGuardedPrefix : String
+createGuardedPrefix = "CREATE TABLE IF NOT EXISTS "
 
 renderParsed : Parsed -> String
-renderParsed p = renderTable p.pName p.pColumns p.pAlias
+renderParsed p = renderTable createPrefix p.pName p.pColumns p.pAlias
 
-renderTable : String -> List Column -> Option Int -> String
-renderTable name cols alias =
-  "CREATE TABLE \{quoteName name}(\{join ", " (mapWithIndex (renderAt alias) cols)})"
+renderTable : String -> String -> List Column -> Option Int -> String
+renderTable prefix name cols alias =
+  "\{prefix}\{quoteName name}(\{join ", " (mapWithIndex (renderAt alias) cols)})"
 
 renderAt : Option Int -> Int -> Column -> String
 renderAt alias i c = renderColumn c (alias == Some i)

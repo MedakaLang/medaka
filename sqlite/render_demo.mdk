@@ -19,7 +19,7 @@ renderShowLocal : Result String (String, List Literal) -> String
 renderShowLocal (Err e) = "ERR \{e}"
 renderShowLocal (Ok (sql, _)) = sql
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   let sel =
     withOffset

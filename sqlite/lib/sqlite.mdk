@@ -1,9 +1,10 @@
 -- | sqlite.lib.sqlite — the read-path entry points.
 --
 -- `fromBytes` is the PURE core: it takes a whole-file byte image and produces a
--- `Db` (the parsed header, the raw bytes and the catalog of the schema).
--- `openDb` is the thin native wrapper that slurps the file via `readFileBytes`
--- and calls `fromBytes`.
+-- `Db` (the parsed header, the raw bytes and the catalog of the schema).  The
+-- empty image is `emptyDb`, a database with no tables.
+-- The file is read by `lib.dbfile.load`, which calls `fromBytes`; this module
+-- does no I/O.
 --
 -- Schema discovery: page 1 holds the `sqlite_master` table B-tree.  Its rows
 -- have columns (type, name, tbl_name, rootpage, sql).  `fromBytes` decodes them
@@ -19,7 +20,8 @@
 -- `usableOf` derives from the parsed file header.
 
 import byteparser.{runByteParser}
-import bytes.{Bytes, fromArray}
+import bytes.{Bytes, isEmpty}
+import lib.dbwriter.{emptyImage}
 import lib.header.{
   DbHeader,
   parseHeader,
@@ -81,22 +83,35 @@ export
 schemaSql : C.SchemaEntry -> String
 schemaSql e = e.sql
 
+-- | The database with no tables: the one-page image of `lib.dbwriter.emptyImage`
+--   and its header fields.  `fromBytes emptyImage` reads back the same fields.
+export
+emptyDb : Db
+emptyDb =
+  Db
+    DbHeader {
+      pageSize = 4096,
+      pageCount = 1,
+      encoding = 1,
+      reserved = 0,
+      schemaCookie = 1,
+      readVersion = 1,
+    }
+    emptyImage
+    (C.catalogOf [])
+    []
+
 -- | Parse a whole-file byte image into a `Db`.  PURE — no IO.
 --
--- Takes `Array Int` because that is what `readFileBytes` and every in-memory
--- test/demo builder hands it; the packed `Bytes` conversion happens once
--- here, not once per page or per cell downstream. An element outside 0..255
--- panics rather than being masked into a different, well-formed database.
--- A `sqlite_master` page that does not decode fails here, as
+-- The empty `Bytes` is `emptyDb` (`sqlite3` opens a 0-byte file as an empty
+-- database).  A `sqlite_master` page that does not decode fails here, as
 -- `Err "sqlite_master: ..."`.
 export
-fromBytes : Array Int -> Result String Db
-fromBytes rawBytes =
-  let bytes =
-    optionOrPanic
-      "sqlite.fromBytes: every element must be a byte in 0..255"
-      (fromArray rawBytes)
-  match runByteParser parseHeader bytes
+fromBytes : Bytes -> Result String Db
+fromBytes bytes =
+  if isEmpty bytes then
+    Ok emptyDb
+  else match runByteParser parseHeader bytes
     Err e => Err "header: \{e}"
     Ok h =>
       if headerReadVersion h == 2 then
@@ -107,13 +122,6 @@ fromBytes rawBytes =
         rows <- schemaRows h bytes
         es <- traverse schemaOfRow rows
         Ok (Db h bytes (C.catalogOf es) (flatMap notUtf8Entry rows))
-
--- | Open a database file: read its bytes, then parse.  Carries <FileRead>.
-export
-openDb : String -> <FileRead> Result String Db
-openDb path = match readFileBytes path
-  Err e => Err "readFileBytes: \{e}"
-  Ok bytes => fromBytes bytes
 
 -- The absolute byte offset of the start of page N (1-indexed).
 pageBaseOf : Db -> Int -> Int
@@ -240,12 +248,12 @@ seekTableRow db name target = do
 --   so there is no user-facing case-fold to honour here.
 export
 findIndex : Db -> String -> Result String C.SchemaEntry
-findIndex db name = findIndexGo name (C.entries (dbCatalog db))
+findIndex db name = match find (isIndexNamed name) (C.entries (dbCatalog db))
+  Some e => Ok e
+  None => Err "index not found: \{name}"
 
-findIndexGo : String -> List C.SchemaEntry -> Result String C.SchemaEntry
-findIndexGo name [] = Err "index not found: \{name}"
-findIndexGo name (e :: rest) =
-  if e.etype == "index" && e.ename == name then Ok e else findIndexGo name rest
+isIndexNamed : String -> C.SchemaEntry -> Bool
+isIndexNamed name e = e.etype == "index" && e.ename == name
 
 -- | Scan all entries of an index B-tree by name, handling both index-leaf
 --   (0x0A) and index-interior (0x02) pages.  Mirrors `scanTableRows` but for

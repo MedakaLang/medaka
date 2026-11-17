@@ -1,5 +1,5 @@
 -- | sqlite.lib.writer — ergonomic CREATE TABLE + INSERT API on top of P3's
--- `buildDatabase`/`writeDatabase`.
+-- `buildDatabase`.
 --
 -- This module provides a typed, schema-driven API for creating single-table
 -- SQLite databases from Medaka values.  It sits one level above `dbwriter.mdk`
@@ -9,7 +9,9 @@
 --   * `TableSchema` — a table name + ordered list of columns.
 --   * `createTableSql` — generates the exact `CREATE TABLE …` text that
 --     sqlite3 and the Medaka reader's catalog expect.
---   * `writeTable` — one-shot: schema + rows → `.db` file on disk.
+--   * `buildTable` — one-shot: schema + rows → the bytes of a `.db` file.
+--     Every builder here returns `Bytes`; writing the bytes to a file is
+--     `lib.dbfile.commit`, not this module.
 --   * Row validation (width == column count) with a clean `Err`.
 --   * IPK derivation from the schema (finds the `isPrimaryKey = True` column).
 --
@@ -22,11 +24,11 @@
 
 import lib.dbwriter.{
   buildDatabase,
-  writeDatabase,
   buildDatabaseMulti,
   buildDatabaseMultiExplicit,
   buildDatabaseMultiWithIndexes,
 }
+import bytes.{Bytes}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import string.{join, toUpper}
@@ -126,7 +128,9 @@ validateRows expected (r :: rest) =
 -- One-shot write API
 -- ---------------------------------------------------------------------------
 
--- | Build and write a single-table SQLite database from a schema + rows.
+-- | Build the byte image of a single-table SQLite database from a schema +
+--   rows.  `lib.dbfile.commit` writes the image to a file; this is useful for
+--   testing and round-trip inspection.
 --
 -- * The schema drives `createTableSql` (used as the stored `CREATE TABLE`
 --   text and as the IPK index oracle).
@@ -139,22 +143,7 @@ validateRows expected (r :: rest) =
 --   no size limit on a TEXT/BLOB value.
 -- * Returns `Err` on a row width mismatch or an IPK type mismatch.
 export
-writeTable : String ->
-  TableSchema ->
-  List (List Cell) ->
-  <FileWrite> Result String Unit
-writeTable path schema rows = match schema
-  TableSchema { schemaTableName = name, columns } => do
-    let colCount = length columns
-    _ <- validateRows colCount rows
-    let sql = createTableSql schema
-    let ipk = schemaIpkIndex schema
-    writeDatabase path name sql colCount ipk rows
-
--- | Like `writeTable` but returns the raw byte image instead of writing to
--- disk.  Useful for testing and round-trip inspection.
-export
-buildTable : TableSchema -> List (List Cell) -> Result String (Array Int)
+buildTable : TableSchema -> List (List Cell) -> Result String Bytes
 buildTable schema rows = match schema
   TableSchema { schemaTableName = name, columns } => do
     let colCount = length columns
@@ -203,25 +192,16 @@ collectSpecs (t :: rest) acc = do
 -- same image as `buildTable` (both route through the parameterized page
 -- builder).
 export
-buildTables : List (TableSchema, List (List Cell)) -> Result String (Array Int)
+buildTables : List (TableSchema, List (List Cell)) -> Result String Bytes
 buildTables tables = do
   specs <- collectSpecs tables []
   buildDatabaseMulti specs
-
--- | Build a multi-table SQLite database and `writeFileBytes` it to `path`.
-export
-writeTables : String ->
-  List (TableSchema, List (List Cell)) ->
-  <FileWrite> Result String Unit
-writeTables path tables = do
-  img <- buildTables tables
-  writeFileBytes path img
 
 -- ---------------------------------------------------------------------------
 -- Explicit-rowid multi-table write API (rowid-faithful rewrite)
 -- ---------------------------------------------------------------------------
 --
--- Same as `buildTables`/`writeTables`, but each table's rows carry an EXPLICIT
+-- Same as `buildTables`, but each table's rows carry an EXPLICIT
 -- rowid (`(rowid, cells)`).  This is what a read→transform→rewrite mutation
 -- uses to preserve the ORIGINAL rowids of a non-IPK table (gaps included)
 -- instead of renumbering survivors to 1..N.  For an IPK table the explicit
@@ -261,19 +241,10 @@ collectSpecsExplicit (t :: rest) acc = do
 -- | Build the byte image of a multi-table database from explicit-rowid entries.
 export
 buildTablesExplicit : List (TableSchema, List (Int, List Cell)) ->
-  Result String (Array Int)
+  Result String Bytes
 buildTablesExplicit tables = do
   specs <- collectSpecsExplicit tables []
   buildDatabaseMultiExplicit specs
-
--- | Build an explicit-rowid multi-table database and `writeFileBytes` it.
-export
-writeTablesExplicit : String ->
-  List (TableSchema, List (Int, List Cell)) ->
-  <FileWrite> Result String Unit
-writeTablesExplicit path tables = do
-  img <- buildTablesExplicit tables
-  writeFileBytes path img
 
 -- ---------------------------------------------------------------------------
 -- Single-table write API WITH secondary indexes
@@ -297,7 +268,7 @@ export
 buildTableWithIndexes : TableSchema ->
   List (List Cell) ->
   List (String, String) ->
-  Result String (Array Int)
+  Result String Bytes
 buildTableWithIndexes schema rows indexes = match schema
   TableSchema { schemaTableName = name, columns } => do
     let colCount = length columns
@@ -306,17 +277,6 @@ buildTableWithIndexes schema rows indexes = match schema
     let ipk = schemaIpkIndex schema
     idxSpecs <- collectIndexSpecs name columns ipk rows indexes []
     buildDatabaseMultiWithIndexes [(name, sql, ipk, rows)] idxSpecs
-
--- | Build a single-table-with-indexes database and `writeFileBytes` it.
-export
-writeTableWithIndexes : String ->
-  TableSchema ->
-  List (List Cell) ->
-  List (String, String) ->
-  <FileWrite> Result String Unit
-writeTableWithIndexes path schema rows indexes = do
-  img <- buildTableWithIndexes schema rows indexes
-  writeFileBytes path img
 
 -- Turn each `(indexName, columnName)` into the low-level dbwriter index spec.
 collectIndexSpecs : String ->

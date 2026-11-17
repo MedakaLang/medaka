@@ -6,8 +6,8 @@
 --   * page 1 = the `sqlite_master` table-leaf (one row describing the table), and
 --   * page 2 = the table's own data leaf (the user rows).
 --
--- `writeFileBytes`-ing the result yields a file that `sqlite3` can query and
--- that `integrity_check` accepts.
+-- Writing the image to a file (`lib.dbfile.commit`) yields a file that
+-- `sqlite3` can query and that `integrity_check` accepts.
 --
 -- ## What we EMIT (verified against `header.mdk` / `btree.mdk`)
 --
@@ -87,14 +87,16 @@
 
 import array.{blit, sliceClamped}
 import bytebuilder.{
+  Builder,
   newBuilder,
   emitU8,
   emitU16BE,
   emitU32BE,
   emitBytes,
   buildArray,
+  buildBytes,
 }
-import bytes.{Bytes, fromArray}
+import bytes.{Bytes, fromArray, fromU8Array}
 import list.{reverse, get, sortBy}
 import lib.header.{magicBytes}
 import lib.varint.{sqVarintBytes}
@@ -493,6 +495,12 @@ assignOverflowBatches (b :: rest) next acc =
 buildFileHeader : Int -> Array Int
 buildFileHeader pageCount =
   let buf = newBuilder ()
+  emitFileHeader pageCount buf
+  buildArray buf
+
+-- Emit the 100-byte file header into `buf`.
+emitFileHeader : Int -> Builder -> Unit
+emitFileHeader pageCount buf =
   emitBytes magicBytes buf  -- 0..15  magic (16 bytes)
   emitU16BE (fromInt pageSize) buf  -- 16     page size
   emitU8 1 buf  -- 18     write version
@@ -520,7 +528,32 @@ buildFileHeader pageCount =
   emitU32BE 0 buf  -- 88     reserved
   emitU32BE 1 buf  -- 92     version-valid-for
   emitU32BE (fromInt sqliteVersionNumber) buf  -- 96     sqlite version number
-  buildArray buf
+
+-- | The image of a database with no tables: one 4096-byte page whose
+--   `sqlite_master` leaf holds no cell.  Total (no `Result`), and the same
+--   bytes `buildDatabaseMultiExplicit []` assembles.
+export
+emptyImage : Bytes
+emptyImage =
+  let buf = newBuilder ()
+  emitFileHeader 1 buf
+  emitU8 (fromInt pageTableLeafByte) buf  -- 100  page type
+  emitU16BE 0 buf  -- 101  first freeblock
+  emitU16BE 0 buf  -- 103  cell count
+  emitU16BE (fromInt pageSize) buf  -- 105  cell-content-area start
+  emitU8 0 buf  -- 107  fragmented free bytes
+  emitBytes
+    (fromU8Array (arrayMake (pageSize - fileHeaderSize - leafHeaderSize) 0))
+    buf
+  buildBytes buf
+
+-- The packed form of a finished image.  An element outside 0..255 is a defect
+-- of the builder, answered as `Err` rather than masked into a wrong database.
+imageBytes : Array Int -> Result String Bytes
+imageBytes img =
+  toResult
+    "dbwriter: the database image holds an element outside 0..255"
+    (fromArray img)
 
 -- ---------------------------------------------------------------------------
 -- Row → leaf cell (with IPK handling)
@@ -665,7 +698,7 @@ lastRowid (_ :: rest) = lastRowid rest
 --
 --   * `name`      — the table name.
 --   * `createSql` — the exact `CREATE TABLE …` text stored in sqlite_master.
---   * `colCount`  — number of columns (currently informational; the row cell
+--   * `_colCount` — number of columns (currently informational; the row cell
 --                   counts are authoritative).
 --   * `ipkColIdx` — `Some i` if column `i` is an INTEGER PRIMARY KEY, else None.
 --   * `rows`      — the table's rows, each a list of Cell, in rowid-ascending
@@ -686,7 +719,7 @@ buildDatabase : String ->
   Int ->
   Option Int ->
   List (List Cell) ->
-  Result String (Array Int)
+  Result String Bytes
 buildDatabase name createSql _colCount ipkColIdx rows =
   buildDatabaseMulti [(name, createSql, ipkColIdx, rows)]
 
@@ -756,10 +789,11 @@ pageCountOf batches = 1 + length batches
 -- batches (so its page count is known before page assignment).
 export
 buildDatabaseMulti : List (String, String, Option Int, List (List Cell)) ->
-  Result String (Array Int)
+  Result String Bytes
 buildDatabaseMulti specs = do
   plans <- planTables specs []
-  assembleImage plans
+  img <- assembleImage plans
+  imageBytes img
 
 -- Encode each table's rows and partition them into leaf batches, yielding a
 -- plan `(name, createSql, batches)` per table (page count is then known).
@@ -900,17 +934,18 @@ buildDatabaseExplicit : String ->
   Int ->
   Option Int ->
   List (Int, List Cell) ->
-  Result String (Array Int)
+  Result String Bytes
 buildDatabaseExplicit name createSql _colCount ipkColIdx rows =
   buildDatabaseMultiExplicit [(name, createSql, ipkColIdx, rows)]
 
 -- | Like `buildDatabaseMulti` but every table's rows carry an explicit rowid.
 export
 buildDatabaseMultiExplicit : List (String, String, Option Int, List (Int, List Cell)) ->
-  Result String (Array Int)
+  Result String Bytes
 buildDatabaseMultiExplicit specs = do
   plans <- planTablesExplicit specs []
-  assembleImage plans
+  img <- assembleImage plans
+  imageBytes img
 
 -- Encode each table's rows using their explicit rowids and partition them into
 -- leaf batches.  Mirrors `planTables` (which assigns 1..N), differing only in
@@ -1150,27 +1185,9 @@ buildIndexMasterRows ((name, tbl, sql, _) :: rest) page rid acc = do
 export
 buildDatabaseMultiWithIndexes : List (String, String, Option Int, List (List Cell)) ->
   List (String, String, String, List (Cell, Int)) ->
-  Result String (Array Int)
+  Result String Bytes
 buildDatabaseMultiWithIndexes specs indexSpecs = do
   plans <- planTables specs []
   indexPlans <- planIndexes indexSpecs []
-  assembleImageWithIndexes plans indexPlans
-
--- ---------------------------------------------------------------------------
--- writeDatabase — the IO wrapper
--- ---------------------------------------------------------------------------
-
--- | Build the database image and `writeFileBytes` it to `path`.  Returns
---   `Err` on a build error (overflow / encoding); the file-write Result is
---   propagated otherwise.
-export
-writeDatabase : String ->
-  String ->
-  String ->
-  Int ->
-  Option Int ->
-  List (List Cell) ->
-  <FileWrite> Result String Unit
-writeDatabase path name createSql colCount ipkColIdx rows = do
-  img <- buildDatabase name createSql colCount ipkColIdx rows
-  writeFileBytes path img
+  img <- assembleImageWithIndexes plans indexPlans
+  imageBytes img

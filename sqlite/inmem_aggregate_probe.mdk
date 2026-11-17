@@ -50,7 +50,7 @@ showOptF : Option Float -> String
 showOptF None = ""
 showOptF (Some f) = floatToString f
 
-runQ : Db -> String -> AggQuery -> RowType a -> (a -> String) -> <IO> Unit
+runQ : Db -> String -> AggQuery -> RowType a -> (a -> String) -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runQ db label q rt shw =
@@ -59,7 +59,7 @@ runQ db label q rt shw =
     Err e => println "query error: \{e}"
     Ok rows => printRows shw rows
 
-runAll : Db -> <IO> Unit
+runAll : Db -> <Stdout> Unit
 runAll db =
   runQ db "-- whole: count* count(sal) sum avg min max --" (aggFrom "emp" [
     AggCountStar,
@@ -105,7 +105,7 @@ runAll db =
     (tOption tInt)) ((d, mn, mx) =>
     "\{d}|\{showOptI mn}|\{showOptI mx}")
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println "-- CREATE emp (in-memory) --"
   match buildDatabase "emp" empSql 4 ipk empRows

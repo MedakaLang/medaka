@@ -1,14 +1,16 @@
--- | sqlite.lib.sqlexec — the statement EXECUTOR: `String -> Stmt -> ExecOut`.
+-- | sqlite.lib.sqlexec — the statement EXECUTOR:
+-- `Db -> Stmt -> Result String (Db, ExecOut)`.
 --
 -- Stage 3 of the SQL front end, and the last one.  `lib.sqlstmt` turns SQL text
--- into a `Stmt`; this module runs a `Stmt` against a database file by
+-- into a `Stmt`; this module runs a `Stmt` on a database value, in memory, by
 -- dispatching it to the engine that already exists:
 --
 --   `SSelect` → `lib.sqlstmt.runSelect` (the query engine, `lib.select`)
 --   `SInsert` → `lib.mutate.insert`
 --   `SUpdate` → `lib.mutate.update`
 --   `SDelete` → `lib.mutate.delete`
---   `SCreate` → `lib.mutate.createTableIn`
+--   `SCreate` → `lib.mutate.createTable` (a guarded create over a table or
+--               view name answers `OutOk` without touching the database)
 --
 -- There is no second storage engine here and no second query engine — the whole
 -- module is a dispatcher plus ONE piece of real work: folding an INSERT's `VALUES`
@@ -32,17 +34,17 @@
 -- the caller, which is what a `--changes`-style flag would print).  That is what
 -- lets `sqlite/main.mdk`'s output be diffed byte-for-byte against `sqlite3`.
 
-import lib.sqlite.{openDb}
+import lib.sqlite.{Db, dbCatalog, schemaNotUtf8}
+import lib.catalog.{CreateGuard(..), Table, tableName, tableOrViewNamed}
 import lib.rowtype.{tCells}
 import lib.recordfmt.{Cell}
 import lib.sqlparse.{renderSqlExpr}
 import lib.sqlstmt.{
   Stmt(..),
-  parseStmt,
   runSelect,
 }
 import lib.select.{SqlExpr(..), Literal(..), Expr, mkE, compileValue}
-import lib.mutate.{Assign, insert, update, delete, createTableIn}
+import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
 
 -- ---------------------------------------------------------------------------
@@ -86,40 +88,50 @@ outChanged OutOk = 0
 -- Execution
 -- ---------------------------------------------------------------------------
 
--- | Parse `sql` and run it against the database at `path`.  The whole
---   `String → ExecOut` path in one call — this is what the CLI drives.
+-- | Run an already-parsed `Stmt` on `db`: the new `Db` (the input, unchanged,
+--   for a `SELECT`) and what the statement produced.  An `Err` leaves `db` as it
+--   was.  Writing the new `Db` to a file is `lib.dbfile`'s job.
 --
---   (No doctest: it needs a live database file.  Every statement kind, and every
+--   (No doctest: it needs a database.  Every statement kind, and every
 --   rejection, is gated end-to-end against the real `sqlite3` CLI by
---   `sqlite/test/dml_oracle_test.mdk`.)
+--   `sqlite/test/dml_oracle_test.mdk`, and in memory by
+--   `sqlite/test/engine_test.mdk`.)
 export
-execSql : String -> String -> <FileRead, FileWrite> Result String ExecOut
-execSql path sql = do
-  st <- parseStmt sql
-  execStmt path st
-
--- | Run an already-parsed `Stmt` against the database at `path`.
---
---   (No doctest: it needs a live database file — see `execSql`.)
-export
-execStmt : String -> Stmt -> <FileRead, FileWrite> Result String ExecOut
-execStmt path (SSelect sel) = do
-  db <- openDb path
+run : Db -> Stmt -> Result String (Db, ExecOut)
+run db (SSelect sel) = do
   rows <- runSelect db sel tCells
-  Ok (OutRows rows)
-execStmt path (SInsert tbl cols rows) = do
+  Ok (db, OutRows rows)
+run db (SInsert tbl cols rows) = do
   cellRows <- foldValues rows []
-  n <- insert path tbl cols cellRows
-  Ok (OutChanged n)
-execStmt path (SUpdate tbl assigns where_) = do
-  n <- update path tbl (map toAssign assigns) (predOf where_)
-  Ok (OutChanged n)
-execStmt path (SDelete tbl where_) = do
-  n <- delete path tbl (predOf where_)
-  Ok (OutChanged n)
-execStmt path (SCreate t) = do
-  _ <- createTableIn path t
-  Ok OutOk
+  (next, n) <- insert db tbl cols cellRows
+  Ok (next, OutChanged n)
+run db (SUpdate tbl assigns where_) = do
+  (next, n) <- update db tbl (map toAssign assigns) (predOf where_)
+  Ok (next, OutChanged n)
+run db (SDelete tbl where_) = do
+  (next, n) <- delete db tbl (predOf where_)
+  Ok (next, OutChanged n)
+run db (SCreate SkipIfExists t) =
+  if skipsExisting db t then Ok (db, OutOk) else createThen db t
+run db (SCreate FailIfExists t) = createThen db t
+
+-- The guard skips a name the database holds as a table or a view.  A database
+-- with a schema entry that is not UTF-8 is never skipped over: the catalog holds
+-- such a name decoded lossily, so a match would be a different name, and the
+-- statement goes on to the refusal `createTable` gives.
+skipsExisting : Db -> Table -> Bool
+skipsExisting db t =
+  allNamesUtf8 db && tableOrViewNamed (dbCatalog db) (tableName t)
+
+allNamesUtf8 : Db -> Bool
+allNamesUtf8 db = match schemaNotUtf8 db
+  Ok [] => True
+  _ => False
+
+createThen : Db -> Table -> Result String (Db, ExecOut)
+createThen db t = do
+  next <- createTable db t
+  Ok (next, OutOk)
 
 toAssign : (String, SqlExpr) -> Assign
 toAssign (col, e) = Assign col e

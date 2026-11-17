@@ -1,8 +1,8 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprint 1 (`sqlite-one-catalog`) LANDED 2026-11-17 on the branch `sqlite-redesign`; sprints 2 to 6 PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
-the language as it is now, with a target architecture and a sprint order. Sprints 2 to 6
-are outlined in §8. The decisions in §9 were run
+**Status:** sprints 1 and 2 LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+the language as it is now, with a target architecture and a sprint order. The later
+sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
 them in one line. All work lives on the branch `sqlite-redesign` until CI can run again.
 
@@ -230,7 +230,7 @@ commit : (path : String @FileWrite*) ->
   Bytes ->
   <FileWrite path> Result String Unit
 commit path img = do
-  let staged = path ++ ".staged"
+  let staged = path ++ ".medaka-staged"
   () <- writeFileBytes staged (toArray img)
   () <- fsync staged
   rename staged path
@@ -254,6 +254,20 @@ report () = println (map (_ => "read") (load "data/app.db"))
 main = println (transact "data/app.db" touch)
 ```
 
+As landed (sprint 2): `sqlite/lib/dbfile.mdk` holds `load : (path : String) -> <FileRead path> Result
+String Db`, `commit` and `transact` over the `Db` value rather than the byte stand-in above. The
+commit protocol is longer than the block: a leftover `<path>.medaka-staged` is discarded (the name is reserved); a path that does
+not exist is first created as an empty file (so the link test is sound); the staged file is created
+at the target's mode (`writeFileMode`), written, flushed, and renamed over the path; and a path that
+is a symbolic link, dangling or not, is refused (a rename would replace the link by a regular file,
+where a write in place wrote through it); the link and an existing target are left as they were, and
+a dangling link's missing target is left as an empty file. The commit also refuses a path that is not
+a regular file, a file the caller cannot write itself (a rename needs only the directory), and a
+path ending in a slash, and it reserves the staging name `<path>.medaka-staged`. `transact` reads a missing or 0-byte
+file as `emptyDb`, writes nothing for a step that fails or returns an unchanged image, and commits
+once otherwise. Checked on `run`, native and wasm (the wasm host binds every extern the protocol
+uses); the link refusal is exercised through the CLI on native.
+
 What the types buy, each *probed*:
 
 - `medaka manifest` on that program prints `FileRead = "data/app.db*"`,
@@ -266,7 +280,7 @@ What the types buy, each *probed*:
   now only asserts.
 - The staged write, the flush and the rename run on `run`, native and wasm, and the
   staged file is gone afterwards. A crash leaves the old image or the new one.
-- The binder is pattern-ranging because `path ++ ".staged"` is an extension of the
+- The binder is pattern-ranging because `path ++ ".medaka-staged"` is an extension of the
   path; with a plain binder the body is refused. The suffix must not be one `sqlite3`
   interprets (`-journal`, `-wal`, `-shm`).
 
@@ -291,6 +305,12 @@ run : Db -> Stmt -> Result DbError (Db, Outcome)
 database value; nothing is written until the shell commits it. The CLI becomes: parse
 (pure); for a query, `load` then `query`; for a change, `transact path (db => run db
 stmt)`. A read-only statement never acquires `FileWrite`.
+
+As landed (sprint 2): there is no `Change` type and no `apply`. Each verb is its own pure function
+(`insert`, `update`, `delete`, `createTable : Db -> ... -> Result String (Db, ...)`), and
+`lib.sqlexec.run : Db -> Stmt -> Result String (Db, ExecOut)` runs a parsed statement: `Stmt` is
+already the sum of changes, and a third representation would be a translation with no consumer. The
+seam for in-place page writes is the verbs' signature. `DbError` is sprint 3.
 
 The whole-image rewrite stays. Replacing it with in-place page mutation is a feature,
 not a repair, and `apply : Db -> Change -> Result DbError (Db, Int)` is the seam it
@@ -373,13 +393,15 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | # | sprint | question | closes |
 |---|---|---|---|
 | 1 | `sqlite-one-catalog` (landed 2026-11-17) | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
-| 2 | `sqlite-one-shell` | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
+| 2 | `sqlite-one-shell` (landed 2026-11-17) | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
+| 2b | `sqlite-sql-fidelity` | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
 | 3 | `sqlite-errors-have-a-class` | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
 | 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
 
-Sprint 1 is first because it fixes silent wrong answers and because every later sprint
+Sprint 2b sits before sprint 3 because X1 is a silent wrong answer, which the severity rule
+places ahead of the sprints that move code. Sprint 1 is first because it fixes silent wrong answers and because every later sprint
 reads the database value it defines. Sprint 2 is the effects work and depends only on
 that value. Sprints 3 to 6 are independent of one another after 2.
 
@@ -398,7 +420,26 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 
 ## 10. Open edges
 
-- A power failure can lose the last commit (§9). The database is never torn.
+- A power failure can lose the last commit (§9). A single writer never tears the database. A process killed
+  after the commit's empty-file step leaves a 0-byte file, which `load` and `sqlite3` both read as
+  an empty database; a process killed before the rename leaves the old image and a `.medaka-staged` file
+  that the next commit discards.
+- A commit does not keep hard links or the file's owner: no extern reads a link count or sets an
+  owner. A path whose directory is a symbolic link commits normally; the path itself may not be a link.
+- A dangling link at the path is refused, but the commit's first step has already created its
+  missing target as an empty file, as `sqlite3` leaves an empty file after a failed statement on a
+  missing path.
+- The file's owner becomes the writer's (a rename makes a new file): the commit refuses a file the
+  caller may not write, so only a caller who could have written it replaces it.
+- A commit needs write access to the database's directory (it stages a sibling) and a name short
+  enough for the staging suffix; `sqlite3` needs the same for its journal.
+- There is no locking, and the staging name is shared: two writers racing on one path can tear
+  the database (one renames the other's half-written staged file), where `sqlite3` stays intact.
+  Closing this needs an exclusive create or a lock, neither of which the stdlib has.
+- The link test compares canonical paths, because the stdlib has no `lstat`. A path whose real name
+  exceeds PATH_MAX cannot be resolved, and a symbolic link there is replaced. A setuid or setcap
+  install is also outside the checks (`fileExists` tests the real user). The file's group and ACL
+  are not kept, so a database shared by group is locked to its last writer.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.

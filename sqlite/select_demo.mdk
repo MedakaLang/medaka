@@ -9,7 +9,8 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{Db, openDb}
+import lib.sqlite.{Db}
+import lib.dbfile.{load}
 import lib.select.{
   Select,
   SqlExpr(..),
@@ -58,7 +59,7 @@ showOpt : Option Int -> String
 showOpt None = ""
 showOpt (Some n) = intToString n
 
-printRows : List User -> <IO> Unit
+printRows : List User -> <Stdout> Unit
 printRows [] = ()
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
@@ -66,7 +67,7 @@ printRows (u :: rest) =
   println (showUser u)
   printRows rest
 
-runQ : Db -> String -> Select -> <IO> Unit
+runQ : Db -> String -> Select -> <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 runQ db label sel =
@@ -75,10 +76,10 @@ runQ db label sel =
     Err e => println "query error: \{e}"
     Ok rows => printRows rows
 
-main : <IO> Unit
+main : <Stdout, FileRead> Unit
 main = match args ()
   [] => println "usage: sdemo <db-path>"
-  path :: _ => match openDb path
+  path :: _ => match load path
     Err e => println "open error: \{e}"
     Ok db =>
       runQ

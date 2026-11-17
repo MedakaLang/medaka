@@ -7,7 +7,8 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{writeDatabase}
+import lib.dbwriter.{buildDatabase}
+import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import list.{reverse}
 import demo_support.{parseN}
@@ -27,14 +28,17 @@ mkRows : Int -> Int -> List (List Cell) -> List (List Cell)
 mkRows i n acc =
   if i > n then reverse acc else mkRows (i + 1) n (mkRow i :: acc)
 
-main : <IO> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [nStr, out] => run (parseN nStr) out
   _ => println "usage: multipage_write_demo <n> <out.db>"
 
-run : Int -> String -> <IO> Unit
+run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let rows = mkRows 1 n []
-  match writeDatabase out tableName createSql 2 (Some 0) rows
+  let res = do
+    img <- buildDatabase tableName createSql 2 (Some 0) rows
+    commit out img
+  match res
     Err e => println "Error: \{e}"
     Ok _ => println "wrote \{out} (\{intToString n} rows)"

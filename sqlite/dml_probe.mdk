@@ -76,10 +76,14 @@ renderCorpus = [
     "CREATE TABLE t(a VARCHAR(20), b BLOB)",
   ),
   ("CREATE TABLE t(a)", "CREATE TABLE t(a)"),
-  -- an existence guard and the `main` schema qualifier are read, not stored
+  -- the existence guard is rendered; the `main` schema qualifier is read, not stored
   (
     "CREATE TABLE IF NOT EXISTS t(a INTEGER)",
-    "CREATE TABLE t(a INTEGER)",
+    "CREATE TABLE IF NOT EXISTS t(a INTEGER)",
+  ),
+  (
+    "create table if not exists main.t(a)",
+    "CREATE TABLE IF NOT EXISTS t(a)",
   ),
   ("CREATE TABLE main.t(a INTEGER)", "CREATE TABLE t(a INTEGER)"),
   -- SELECT still routes through the same entry point
@@ -185,7 +189,7 @@ rejectFails = flatMap checkReject rejectCorpus
 allFails : List String
 allFails = renderFails ++ rejectFails
 
-main : <IO> Unit
+main : <Stdout> Unit
 main =
   println
     "render : \{intToString (length renderCorpus - length renderFails)}/\{intToString (length renderCorpus)} ok"

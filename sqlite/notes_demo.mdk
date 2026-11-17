@@ -1,0 +1,65 @@
+-- | sqlite/notes_demo.mdk — a program on the literal path `notes.db`.
+--
+-- `main` records one note and lists the notes; `listNotes` only lists them.
+-- Both name the file as a literal, so `medaka manifest sqlite/notes_demo.mdk`
+-- derives the narrowest grant the program needs, and
+-- `medaka manifest sqlite/notes_demo.mdk --fn listNotes` a read-only one.
+-- The grants are checked in under `sqlite/capabilities/` and compared with a
+-- fresh manifest by `sqlite/test/inlang_test_oracle_test.mdk`; nothing runs
+-- this program.
+
+import lib.dbfile.{load, transact}
+import lib.recordfmt.{Cell}
+import lib.rowtype.{tCells}
+import lib.sqlexec.{run}
+import lib.sqlite.{Db}
+import lib.sqlstmt.{Stmt, parseStmt, queryString}
+import demo_support.{showCellRow}
+
+-- The statements that record the note: the table is created when the file has
+-- none, so the program runs on a fresh `notes.db` and on a used one.
+noteStatements : Result String (List Stmt)
+noteStatements = traverse parseStmt [
+  "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT)",
+  "INSERT INTO notes VALUES (NULL, 'buy milk')",
+]
+
+-- The notes, oldest first, one rendered row each.
+selectNotes : String
+selectNotes = "SELECT * FROM notes ORDER BY 1"
+
+-- Run the statements in order, each on the database the one before left.
+runAll : Db -> List Stmt -> Result String Db
+runAll db [] = Ok db
+runAll db (st :: rest) = do
+  (next, _) <- run db st
+  runAll next rest
+
+-- Record the note against `notes.db` as one transaction.
+addNote : Unit ->
+  <FileRead "notes.db*", FileWrite "notes.db*"> Result String Unit
+addNote () = do
+  sts <- noteStatements
+  transact "notes.db" (db => do
+    next <- runAll db sts
+    Ok (next, ()))
+
+-- The notes stored in `notes.db`.
+fetchNotes : Unit -> <FileRead "notes.db"> Result String (List (List Cell))
+fetchNotes () = do
+  db <- load "notes.db"
+  queryString db selectNotes tCells
+
+printNotes : List (List Cell) -> <Stdout> Unit
+printNotes rows = each (row => println (showCellRow row)) rows
+
+export
+listNotes : Unit -> <FileRead "notes.db", Stdout> Unit
+listNotes () = match fetchNotes ()
+  Err e => println "error: \{e}"
+  Ok rows => printNotes rows
+
+main : <FileRead "notes.db*", FileWrite "notes.db*", Stdout> Unit
+main = match addNote ()
+  Err e => println "error: \{e}"
+  Ok _ => listNotes ()

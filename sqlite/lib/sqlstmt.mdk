@@ -9,7 +9,7 @@
 --       |> query db rowType
 --
 --     parseStmt "INSERT INTO emp (name, dept) VALUES ('ada', 'eng')"
---       |> execStmt "emp.db"           -- lib.sqlexec
+--       |> flatMap (run db)            -- lib.sqlexec, on a Db
 --
 -- It is built ON TOP of `lib.sqlparse`'s exported sub-parsers (`sqlExpr`,
 -- `sqlIdent`, `keyword`, `symbol`, `lexeme`) and `lib.catalog`'s
@@ -125,7 +125,13 @@ import lib.sqltoken.{
   afterKeyword,
   commaSep1,
 }
-import lib.catalog.{Table, createTableP, renderCreate}
+import lib.catalog.{
+  CreateGuard(..),
+  Table,
+  createTableP,
+  renderCreate,
+  renderCreateIfNotExists,
+}
 import lib.select.{
   Select,
   SqlExpr(..),
@@ -1006,8 +1012,8 @@ runSelect db sel rt =
 --     `2 * 3` is folded by the executor; a column reference is an error there).
 --   * `SUpdate tbl assigns where_` — "assigns" is the `SET` list in source order.
 --   * `SDelete tbl where_`.
---   * `SCreate t` — the catalog's `Table` read from a `CREATE TABLE`, one this
---     library may write.
+--   * `SCreate guard t` — the catalog's `Table` read from a `CREATE TABLE`, one
+--     this library may write, and whether the text carried the guard.
 --
 --   Positional, not records: three of these carry a bare `String` table name and
 --   a `List SqlExpr`, and record fields would put same-named fields in a module
@@ -1017,7 +1023,7 @@ public export data Stmt =
   | SInsert String (Option (List String)) (List (List SqlExpr))
   | SUpdate String (List (String, SqlExpr)) (Option SqlExpr)
   | SDelete String (Option SqlExpr)
-  | SCreate Table
+  | SCreate CreateGuard Table
 
 -- | Parse ANY supported statement.  A trailing `;` is tolerated; anything left
 --   over is an error, never a silently dropped clause.
@@ -1081,9 +1087,9 @@ selectBranch = defer
 
 createBranch : Parser Stmt
 createBranch = defer
-  t <- createTableP
+  (guard, t) <- createTableP
   _ <- refuseBlocked t.writeBlocker
-  deferPure (SCreate t)
+  deferPure (SCreate guard t)
 
 -- The reader accepts a table with a constraint this library does not enforce;
 -- as a statement it is refused, so a parsed `SCreate` is always writable and
@@ -1162,6 +1168,9 @@ deleteBranch = defer
 --
 -- > map renderStmt (parseStmt "delete from t where a is null")
 -- Ok "DELETE FROM t WHERE (a IS NULL)"
+--
+-- > map (s => contains "NOT EXISTS" (renderStmt s)) (parseStmt "create table if not exists main.t(a integer)")
+-- Ok True
 export
 renderStmt : Stmt -> String
 renderStmt st =
@@ -1170,7 +1179,8 @@ renderStmt st =
 
 renderStmtGo : Stmt -> String
 renderStmtGo (SSelect sel) = renderSelect sel
-renderStmtGo (SCreate t) = renderCreate t
+renderStmtGo (SCreate FailIfExists t) = renderCreate t
+renderStmtGo (SCreate SkipIfExists t) = renderCreateIfNotExists t
 renderStmtGo (SInsert tbl cols rows) =
   "INSERT INTO \{tbl}\{renderInsertCols cols} VALUES \{join ", " (map renderValuesRow rows)}"
 renderStmtGo (SUpdate tbl asgs w) =

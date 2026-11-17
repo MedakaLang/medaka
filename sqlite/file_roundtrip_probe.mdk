@@ -1,6 +1,6 @@
 -- | File-backed SQLite round-trip probe — the stage-D WasmGC milestone.
 --
--- Exercises the two HOST-I/O externs (`writeFileBytes` / `readFileBytes`) end to
+-- Exercises the file shell (`lib.dbfile`: `load`, `commit`, `transact`) end to
 -- end: WRITE a real `.sqlite` file, READ it back, then a `delete` + `update` (which
 -- both READ the file, mutate, and WRITE it back).  Because the lib is bytes-first and
 -- target-agnostic, this emits + runs IDENTICALLY under the native LLVM backend and
@@ -17,8 +17,9 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.dbwriter.{writeDatabase}
-import lib.sqlite.{openDb, scanTableRows}
+import lib.dbwriter.{buildDatabase}
+import lib.sqlite.{scanTableRows}
+import lib.dbfile.{load, commit, transact}
 import lib.mutate.{delete, update, assign}
 import lib.select.{eColInt, eLitI, eEq, eGt}
 import lib.recordfmt.{Cell(..)}
@@ -35,37 +36,47 @@ baseRows = [
   [CInt 7, CText "Dave", CInt 1000000],
 ]
 
--- openDb the file, scan `users`, print the rows.
-readUsers : String -> <IO, FileRead> Unit
-readUsers path = match openDb path
+-- Load the file, scan `users`, print the rows.
+readUsers : String -> <Stdout, FileRead> Unit
+readUsers path = match load path
   Err e => println "open error: \{e}"
   Ok db => match scanTableRows db "users"
     Err e => println "scan error: \{e}"
     Ok found => printRows display found
 
-runProbe : String -> <IO, FileRead, FileWrite> Unit
+runProbe : String -> <Stdout, FileRead, FileWrite> Unit
 runProbe path =
   println "-- WRITE users, READ back --"
-  match writeDatabase path "users" usersSql 3 (Some 0) baseRows
+  match buildDatabase "users" usersSql 3 (Some 0) baseRows
     Err e => println "write error: \{e}"
-    Ok _ =>
-      readUsers path
-      -- DELETE age > 100 (removes Dave, id=7) — reads + rewrites the file.
-      println "-- DELETE users WHERE age > 100, READ back --"
-      let _ = match delete path "users" (eGt (eColInt "age") (eLitI 100))
-        Err e => println "delete error: \{e}"
-        Ok n => let _ = println "deleted \{n} rows" in readUsers path
-      -- UPDATE age := 99 WHERE id = 3 (Carol) — reads + rewrites the file.
-      println "-- UPDATE users SET age=99 WHERE id=3, READ back --"
-      match (update
-        path
-        "users"
-        [assign "age" (eLitI 99)]
-        (eEq (eColInt "id") (eLitI 3)))
-        Err e => println "update error: \{e}"
-        Ok n => let _ = println "updated \{n} rows" in readUsers path
+    Ok img => match commit path img
+      Err e => println "write error: \{e}"
+      Ok _ =>
+        readUsers path
+        runMutations path
 
-main : <IO, FileRead, FileWrite> Unit
+-- DELETE then UPDATE, each one transaction on the file.
+runMutations : String -> <Stdout, FileRead, FileWrite> Unit
+runMutations path =
+  -- DELETE age > 100 (removes Dave, id=7).
+  println "-- DELETE users WHERE age > 100, READ back --"
+  match (transact
+    path
+    (db => delete db "users" (eGt (eColInt "age") (eLitI 100))))
+    Err e => println "delete error: \{e}"
+    Ok n =>
+      println "deleted \{n} rows"
+      readUsers path
+  -- UPDATE age := 99 WHERE id = 3 (Carol).
+  println "-- UPDATE users SET age=99 WHERE id=3, READ back --"
+  match (transact path (db =>
+    update db "users" [assign "age" (eLitI 99)] (eEq (eColInt "id") (eLitI 3))))
+    Err e => println "update error: \{e}"
+    Ok n =>
+      println "updated \{n} rows"
+      readUsers path
+
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [path] => runProbe path
   _ => println "usage: file_roundtrip_probe <path>"

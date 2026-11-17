@@ -54,14 +54,14 @@ specs = [
 ]
 
 -- Echo the SQL, then its rows (or its error) — so the output names each query.
-runSql : Db -> String -> <IO> Unit
+runSql : Db -> String -> <Stdout> Unit
 runSql db sql =
   println "-- \{sql}"
   match queryString db sql tCells
     Err e => println "error: \{e}"
     Ok rows => printRows showCellRow rows
 
-runAll : Db -> List String -> <IO> Unit
+runAll : Db -> List String -> <Stdout> Unit
 runAll _ [] = ()
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
@@ -94,7 +94,7 @@ rejects = [
   "SELECT name FROM users WHERE id IN (SELECT uid FROM orders WHERE amount = users.age)",
 ]
 
-main : <IO> Unit
+main : <Stdout> Unit
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
 main =

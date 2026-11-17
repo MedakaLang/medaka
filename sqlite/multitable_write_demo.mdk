@@ -3,7 +3,7 @@
 -- Usage: medaka build sqlite/multitable_write_demo.mdk
 --        ./multitable_write_demo <n> <out.db>
 --
--- Writes THREE tables into one `.sqlite` file via `writeTables`:
+-- Writes THREE tables into one `.sqlite` file via `buildTables` and `commit`:
 --   * users(id INTEGER PRIMARY KEY, name TEXT)   — small, single leaf page
 --   * big(id INTEGER PRIMARY KEY, val TEXT)       — <n> rows (1.."item_n");
 --                                                   large n forces a multi-page
@@ -16,7 +16,8 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.writer.{TableSchema, Column, ColType(..), writeTables}
+import lib.writer.{TableSchema, Column, ColType(..), buildTables}
+import lib.dbfile.{commit}
 import lib.recordfmt.{Cell(..)}
 import list.{reverse}
 import demo_support.{parseN}
@@ -64,15 +65,18 @@ bigRows : Int -> Int -> List (List Cell) -> List (List Cell)
 bigRows i n acc =
   if i > n then reverse acc else bigRows (i + 1) n (bigRow i :: acc)
 
-main : <IO> Unit
+main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [nStr, out] => run (parseN nStr) out
   _ => println "usage: multitable_write_demo <n> <out.db>"
 
-run : Int -> String -> <IO> Unit
+run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let tables =
     [(usersSchema, usersRows), (bigSchema, bigRows 1 n []), (kvSchema, kvRows)]
-  match writeTables out tables
+  let res = do
+    img <- buildTables tables
+    commit out img
+  match res
     Err e => println "Error: \{e}"
     Ok _ => println "wrote \{out} (users=3 big=\{intToString n} kv=3)"

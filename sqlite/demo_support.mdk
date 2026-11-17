@@ -49,7 +49,7 @@ verdict _ = "FAIL"
 
 -- | Print one line per element via a caller-supplied show function.
 export
-printRows : (a -> String) -> List a -> <IO> Unit
+printRows : (a -> String) -> List a -> <Stdout> Unit
 printRows _ [] = ()
 printRows shw (r :: rest) =
   println (shw r)
@@ -58,7 +58,7 @@ printRows shw (r :: rest) =
 -- | Same shape as `printRows`, kept as a separate name because call sites
 --   (projection-style demos) spell it `printLines`.
 export
-printLines : (a -> String) -> List a -> <IO> Unit
+printLines : (a -> String) -> List a -> <Stdout> Unit
 printLines _ [] = ()
 printLines f (x :: rest) =
   println (f x)
@@ -66,7 +66,7 @@ printLines f (x :: rest) =
 
 -- | Print one `Int` per line.
 export
-printInts : List Int -> <IO> Unit
+printInts : List Int -> <Stdout> Unit
 printInts [] = ()
 printInts (n :: rest) =
   println (intToString n)
@@ -79,7 +79,7 @@ showPair (a, b) = "\{a}|\{b}"
 
 -- | Print one `(Int, Int)` pair per line, `"a|b"`-formatted.
 export
-printPairs : List (Int, Int) -> <IO> Unit
+printPairs : List (Int, Int) -> <Stdout> Unit
 printPairs [] = ()
 printPairs (p :: rest) =
   println (showPair p)

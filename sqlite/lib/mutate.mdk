@@ -1,23 +1,25 @@
 -- | sqlite.lib.mutate — INSERT, UPDATE and DELETE via read-transform-rewrite,
 --   plus CREATE TABLE.
 --
--- All three DML statements share ONE engine, `rewriteTable`:
+-- Every verb is a pure function from a `Db` to a new `Db`: no file is read or
+-- written here (`lib.dbfile` does that, once, around a whole statement).  All
+-- three DML statements share ONE engine, `rewriteTable`:
 --
---   1. Open the database; take its `lib.catalog.Catalog`.
+--   1. Take the `Db`'s `lib.catalog.Catalog`.
 --   2. Refusal guard (below): a database the whole-file rewrite would damage
---      is refused with a clean `Err`, and the file is left byte-identical.
+--      is refused with a clean `Err`; the input `Db` is a value and is never
+--      changed.
 --   3. Read ALL tables' rows with their original rowids via `scanTableRowsIpk`.
 --   4. Hand the TARGET `Table` and its `(rowid, cells)` rows to a
 --      caller-supplied pure transform, which returns the new row list and a
 --      changed-row count.  DELETE filters, UPDATE maps, INSERT appends.
---   5. Rewrite the WHOLE file via the EXPLICIT-ROWID writer
+--   5. Rebuild the WHOLE database via the EXPLICIT-ROWID writer
 --      (`buildDatabaseMultiExplicit`) — preserving every surviving row's original
 --      rowid (gaps included) and every non-target table byte-for-byte-equivalently.
---   6. Return `Ok changedCount`.
+--   6. Return the new `Db` and the changed count.
 --
--- `createTableIn` is the odd one out: it ADDS a table (to a new file, or to an
--- existing one) rather than transforming an existing table's rows, so it drives
--- the same writer directly.
+-- `createTable` is the odd one out: it ADDS a table rather than transforming an
+-- existing table's rows, so it drives the same writer directly.
 --
 -- ## Where the schema comes from
 --
@@ -66,7 +68,7 @@
 
 import lib.sqlite.{
   Db,
-  openDb,
+  fromBytes,
   dbCatalog,
   schemaNotUtf8,
   scanTableRowsIpk,
@@ -105,7 +107,7 @@ import lib.select.{
 import list.{reverse, get, head, sortBy, zip}
 import set as S
 import string.{startsWith}
-import bytes.{fromArrayAssumeByteDomain}
+import bytes.{Bytes, fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
 
 -- ---------------------------------------------------------------------------
@@ -207,27 +209,25 @@ requireSome msg None = Err msg
 -- The shared read-transform-rewrite engine
 -- ---------------------------------------------------------------------------
 
--- | Read the whole database, hand the target `Table` and its `(rowid, cells)`
---   rows to the pure transform `f`, and rewrite the file with `f`'s result.
---   `verb` only names the statement in an error message.  Returns `f`'s
---   changed-row count.
+-- | Hand the target `Table` and its `(rowid, cells)` rows to the pure transform
+--   `f`, and rebuild the database with `f`'s result.  `verb` only names the
+--   statement in an error message.  Returns the new `Db` (the `Db` of the
+--   rebuilt image, so its catalog is the catalog of its bytes) and `f`'s
+--   changed-row count.  An `Err` leaves the input `Db` as it was: a `Db` is a
+--   value.
 --
 --   Exported because it is the reusable half of every DML statement: a new
 --   row-level statement is a new `f`, not a new storage engine.
---
---   (No doctest: it needs a live database file.  Gated end-to-end against the
---   real `sqlite3` CLI by `sqlite/test/dml_oracle_test.mdk`.)
 export
 rewriteTable : String ->
-  String ->
+  Db ->
   String ->
   (Table -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
-  <FileRead, FileWrite> Result String Int
-rewriteTable verb path table f = do
-  db <- openDb path
+  Result String (Db, Int)
+rewriteTable verb db table f = do
   (img, cnt) <- rewriteImage verb db table f
-  _ <- writeFileBytes path img
-  Ok cnt
+  next <- fromBytes img
+  Ok (next, cnt)
 
 -- Build the new database image.  Pure-ish: only `buildDatabaseMultiExplicit`
 -- carries internal mutation.
@@ -235,7 +235,7 @@ rewriteImage : String ->
   Db ->
   String ->
   (Table -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
-  Result String (Array Int, Int)
+  Result String (Bytes, Int)
 rewriteImage verb db table f = do
   tbls <- schemaForRewrite db
   specs <- collectTableSpecs db tbls []
@@ -310,15 +310,12 @@ coerceRowGo t (c :: rest) i acc = do
 -- DELETE
 -- ---------------------------------------------------------------------------
 
--- | Delete all rows of `table` in the SQLite file at `path` where `where_`
---   evaluates to true.  Returns `Ok n` where `n` is the count of rows deleted.
+-- | Delete all rows of `table` where `where_` evaluates to true.  Returns the
+--   new `Db` and the count of rows deleted.
 export
-delete : String ->
-  String ->
-  Expr Bool ->
-  <FileRead, FileWrite> Result String Int
-delete path table where_ =
-  rewriteTable "delete" path table (t rows => deleteRows t rows (unExpr where_))
+delete : Db -> String -> Expr Bool -> Result String (Db, Int)
+delete db table where_ =
+  rewriteTable "delete" db table (t rows => deleteRows t rows (unExpr where_))
 
 deleteRows : Table ->
   List (Int, List Cell) ->
@@ -381,7 +378,7 @@ assign col e = Assign col (unExpr e)
 -- UPDATE
 -- ---------------------------------------------------------------------------
 
--- | Update all rows of `table` in the SQLite file at `path` where `where_`
+-- | Update all rows of `table` in the database `db` where `where_`
 --   evaluates to true, applying each `Assign` to the matching rows.
 --   Returns `Ok n` where `n` is the count of rows updated.
 --
@@ -390,12 +387,8 @@ assign col e = Assign col (unExpr e)
 --   integer 5, exactly as sqlite3 does, and `SET n = NULL` on a NOT NULL column
 --   is an `Err` rather than a quietly-corrupted row.
 export
-update : String ->
-  String ->
-  List Assign ->
-  Expr Bool ->
-  <FileRead, FileWrite> Result String Int
-update path table assigns where_ = rewriteTable "update" path table (t rows =>
+update : Db -> String -> List Assign -> Expr Bool -> Result String (Db, Int)
+update db table assigns where_ = rewriteTable "update" db table (t rows =>
   updateRows t rows assigns (unExpr where_))
 
 updateRows : Table ->
@@ -518,7 +511,7 @@ findAssign xs0 idx orig = go xs0
 -- INSERT
 -- ---------------------------------------------------------------------------
 
--- | Insert `rows` into `table` of the SQLite file at `path`.
+-- | Insert `rows` into `table` of the database `db`.
 --
 --   `cols` is `None` for the column-list-less form — each row's values map
 --   POSITIONALLY against the schema and must be exactly as wide as the table.
@@ -533,18 +526,15 @@ findAssign xs0 idx orig = go xs0
 --   an explicit rowid that lands BEFORE existing rows is written in the right
 --   place rather than corrupting the b-tree's key ordering.
 --
---   Returns `Ok n`, the number of rows inserted.
---
---   (No doctest: it needs a live database file.  Gated end-to-end against the
---   real `sqlite3` CLI by `sqlite/test/dml_oracle_test.mdk`.)
+--   Returns the new `Db` and the number of rows inserted.
 export
-insert : String ->
+insert : Db ->
   String ->
   Option (List String) ->
   List (List Cell) ->
-  <FileRead, FileWrite> Result String Int
-insert path table cols rows = rewriteTable "insert" path table (t existing =>
-  insertRows t existing cols rows)
+  Result String (Db, Int)
+insert db table cols rows =
+  rewriteTable "insert" db table (t existing => insertRows t existing cols rows)
 
 insertRows : Table ->
   List (Int, List Cell) ->
@@ -710,15 +700,11 @@ dupKeyName (Some (_, name)) = name
 -- CREATE TABLE
 -- ---------------------------------------------------------------------------
 
--- | Create `t` in the SQLite file at `path`, which may or may not exist yet.
---   A table with a `writeBlocker` is an `Err` naming it: the constraint it
---   carries would not be enforced by the writes that follow.
---
---   * The file does not exist ⇒ a fresh single-table database.
---   * The file exists ⇒ the whole database is read and rewritten with the new
---     (empty) table appended, exactly as a DML statement is.  An existing table
---     of the same name is an `Err` (sqlite3 says `table t already exists`), never
---     a silent replacement.
+-- | Add `t` to `db` as an empty table.  A table with a `writeBlocker` is an
+--   `Err` naming it: the constraint it carries would not be enforced by the
+--   writes that follow.  An existing table of the same name is an `Err`
+--   (sqlite3 says `table t already exists`), never a silent replacement.  On
+--   `emptyDb` the result is a fresh single-table database.
 --
 --   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL.
 --   `sqlite3` reads it back to the same column names and order, the same NOT
@@ -729,30 +715,16 @@ dupKeyName (Some (_, name)) = name
 --   beyond that is not kept: a `CONSTRAINT` name, a table-level primary key
 --   (rendered as a column key on the alias), comments and white space.  A table
 --   with any other constraint has a write blocker and is refused.
---
---   (No doctest: it needs a live database file.  Gated end-to-end against the
---   real `sqlite3` CLI by `sqlite/test/dml_oracle_test.mdk`.)
 export
-createTableIn : String -> Table -> <FileRead, FileWrite> Result String Unit
-createTableIn path t = match writableTable t
+createTable : Db -> Table -> Result String Db
+createTable db t = match writableTable t
   Err why => Err "cannot create table \{tableName t}: \{why}"
-  Ok _ => createWith path t (fileExists path)
-
--- (`fileExists` yields a bare `Bool`, not a `Result`, so it cannot be `<-`-bound
--- inside the Result `do` below — it is threaded in as a parameter instead.)
-createWith : String -> Table -> Bool -> <FileRead, FileWrite> Result String Unit
-createWith path t exists = do
-  img <- createImage path t exists
-  writeFileBytes path img
-
-createImage : String -> Table -> Bool -> <FileRead> Result String (Array Int)
-createImage _ t False = buildDatabaseMultiExplicit [newSpec t]
-createImage path t True = do
-  db <- openDb path
-  tbls <- schemaForRewrite db
-  _ <- refuseExisting t (dbCatalog db)
-  specs <- collectTableSpecs db tbls []
-  buildDatabaseMultiExplicit (specs ++ [newSpec t])
+  Ok _ => do
+    tbls <- schemaForRewrite db
+    _ <- refuseExisting t (dbCatalog db)
+    specs <- collectTableSpecs db tbls []
+    img <- buildDatabaseMultiExplicit (specs ++ [newSpec t])
+    fromBytes img
 
 newSpec : Table -> (String, String, Option Int, List (Int, List Cell))
 newSpec t = (tableName t, renderCreate t, tableAlias t, [])
