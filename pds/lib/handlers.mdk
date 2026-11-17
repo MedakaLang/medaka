@@ -157,7 +157,14 @@ import lib.lexicon.{prepareRefusal, recordValidationStatus, validateRecord}
 import lib.lexicon_schemas.{knownLexicons}
 import lib.lexjson.{dagCborToLexJson, lexJsonToDagCbor}
 import lib.mst.{MstRangeQuery(..), mstCoveringProofBlocks}
-import lib.query_params as QueryParams
+import lib.request_fields.{
+  invalidAtIdentifier,
+  optionalParam,
+  repositoryNotHosted,
+  requireObject,
+  requiredParam,
+  requiredString,
+}
 import lib.repo.{
   Repo,
   RepoCommit,
@@ -442,16 +449,6 @@ jsonOkResponse value =
 
 -- ── request-field admission ─────────────────────────────────────────────────
 
-requireObject : Json -> Result Response Unit
-requireObject (JObject _) = Ok ()
-requireObject _ = Err (invalidRequest "Request body must be a JSON object")
-
-requiredString : String -> Json -> Result Response String
-requiredString name body = match get name body
-  None => Err (invalidRequest "Request field '\{name}' is required")
-  Some (JString value) => Ok value
-  Some _ => Err (invalidRequest "Request field '\{name}' must be a string")
-
 {- | An OPTIONAL lexicon string field. Absent means absent; an explicit JSON
    `null` does NOT. None of the fields this admits is nullable in its lexicon,
    so `null` is a malformed value for a declared-string field and is rejected
@@ -522,21 +519,23 @@ sameHandle left right = toLower left == toLower right
    The seam has already refused a `repo` that names a different HOSTED account
    (`lib.addressing`), so what reaches here names the caller's own repository
    or no hosted one; the latter is `RepoNotFound`. The field never selects the
-   `Store`: it is read only to refuse a request aimed anywhere else. -}
+   `Store`: it is read only to refuse a request aimed anywhere else.
+
+   This check is load-bearing: a gated route is addressed by the credential's
+   subject alone, so the seam never parses the body `repo` of a write that
+   names no other hosted account, and this is the only place a malformed or
+   unhosted body `repo` is refused. -}
 requireHostedRepo : Account -> Json -> Result Response Unit
 requireHostedRepo account body = do
   target <- requiredString "repo" body
   () <- match validateAtIdentifier target
-    Err message =>
-      Err
-        (invalidRequest
-          "Request field 'repo' is not a valid at-identifier: \{message}")
+    Err message => Err (invalidAtIdentifier "repo" message)
     Ok () => Ok ()
   if target == accountDid account
     || sameHandle target (accountHandle account) then
     Ok ()
   else
-    Err (repoNotFound "This server does not host the repository '\{target}'")
+    Err (repositoryNotHosted target)
 
 {- | A record-valued request field, as the JSON the lexicon grades and the
    atproto data the repository stores. The single-record lexicons spell it
@@ -1099,8 +1098,8 @@ recordHandled _ _ _ (WellKnownCall _) = None
 recordHandled _ _ _ HealthCall = None
 
 {- | The record-write handler, given the account the seam addressed to the
-   call. Any routed call that is not one of the five record-write procedures is answered 501 with the
-   input `Store` intact. -}
+   call. Any routed call that is not one of the five record-write procedures
+   is answered 501 with the input `Store` intact. -}
 export
 recordHandler : AccountHandler <Sign "commit">
 recordHandler context _ account _ store call =
@@ -1192,18 +1191,6 @@ paramAll : String -> List QueryParam -> List String
 paramAll _ [] = []
 paramAll name ((QueryParam key value) :: rest) =
   if key == name then value :: paramAll name rest else paramAll name rest
-
-{- | None of these six endpoints takes a repeated parameter, so a repeat is a
-   request whose meaning is ambiguous — rejected rather than silently resolved
-   to whichever copy happens to come first. -}
-optionalParam : String -> List QueryParam -> Result Response (Option String)
-optionalParam name params =
-  mapErr (message => invalidRequest message) (QueryParams.soleParam name params)
-
-requiredParam : String -> List QueryParam -> Result Response String
-requiredParam name params = do
-  found <- optionalParam name params
-  toResult (invalidRequest "Query parameter '\{name}' is required") found
 
 {- | A parameter this server understands the meaning of but does not implement
    is REFUSED, never ignored: silently dropping `since` or `cursor` would

@@ -80,17 +80,35 @@ export
 hostingServerSecret : Hosting -> Option SessionKey
 hostingServerSecret (Hosting _ _ secret) = secret
 
+-- Why `hostingAdmit` refused an account, carrying the DID or handle that
+-- was already hosted.
+-- Two String-carrying constructors, but not a `Result`: both arms are the
+-- refusal, and which one it is is the payload.
+-- lint-disable-next-line rule-clone-type
+public export data HostingRefusal =
+  | DidAlreadyHosted String
+  | HandleAlreadyHosted String
+  deriving (Eq, Debug)
+
+-- | The operator-facing text of a refusal.
+export
+hostingRefusalMessage : HostingRefusal -> String
+hostingRefusalMessage (DidAlreadyHosted did) =
+  "hosting: DID already hosted: \{did}"
+hostingRefusalMessage (HandleAlreadyHosted handle) =
+  "hosting: handle already hosted: \{handle}"
+
 {- | Host `account` with `store`. Refused when its DID is already hosted
    (exact comparison) or its handle is (case-insensitive comparison). -}
 export
-hostingAdmit : Account -> Store -> Hosting -> Result String Hosting
+hostingAdmit : Account -> Store -> Hosting -> Result HostingRefusal Hosting
 hostingAdmit account store (Hosting byDid byHandle secret) =
   let did = accountDid account
   let handleKey = toLower (accountHandle account)
   if M.has did byDid then
-    Err "hosting: DID already hosted: \{did}"
+    Err (DidAlreadyHosted did)
   else if M.has handleKey byHandle then
-    Err "hosting: handle already hosted: \{accountHandle account}"
+    Err (HandleAlreadyHosted (accountHandle account))
   else
     Ok
       (Hosting

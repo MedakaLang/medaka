@@ -13,31 +13,27 @@ import lib.hosting.{
   accountDid,
   accountHandle,
   hostingAccounts,
+  HostingRefusal(..),
   hostingAdmit,
   hostingByDid,
   hostingByHandle,
   hostingByIdentifier,
   hostingEmpty,
+  hostingRefusalMessage,
   hostingServerSecret,
   hostingSize,
   hostingWithServerSecret,
   hostingWithStore,
-  makeAccount,
 }
 import json.{Json(..), jObject}
 import lib.store.{Store, storeEmpty, storePreferences, storeWithPreferences}
-import test.fixture_support.{testKey}
-
-mustAccount : String -> String -> Account
-mustAccount did handle = match makeAccount did handle
-  Ok account => account
-  Err message => panic "hosting_test: account setup failed: \{message}"
+import test.fixture_support.{fixtureAccountOf, testKey}
 
 alice : Account
-alice = mustAccount "did:plc:aliceaccount" "alice.example"
+alice = fixtureAccountOf "did:plc:aliceaccount" "alice.example"
 
 bob : Account
-bob = mustAccount "did:plc:bobaccount" "bob.example"
+bob = fixtureAccountOf "did:plc:bobaccount" "bob.example"
 
 -- | A store with no preferences.
 plainStore : Store
@@ -52,13 +48,15 @@ markedStore =
 hasMark : Store -> Bool
 hasMark store = not (isEmpty (storePreferences store))
 
-admitted : Result String Hosting -> Hosting
-admitted (Ok hosting) = hosting
-admitted (Err message) = panic "hosting_test: admission failed: \{message}"
+admitted : Result HostingRefusal Hosting -> Hosting
+admitted result =
+  resultOrPanic
+    "hosting_test: admission failed"
+    (mapErr hostingRefusalMessage result)
 
-refusal : Result String Hosting -> String
-refusal (Err message) = message
-refusal (Ok _) = "admitted"
+refusal : Result HostingRefusal Hosting -> Result HostingRefusal Unit
+refusal (Err why) = Err why
+refusal (Ok _) = Ok ()
 
 both : Hosting
 both = admitted (hostingAdmit bob plainStore (hostingOne alice markedStore))
@@ -92,16 +90,25 @@ test "an admitted account is hosted and found by its DID" =
   ]
 
 test "a second account with the same DID is refused" =
-  let imposter = mustAccount "did:plc:aliceaccount" "other.example"
+  let imposter = fixtureAccountOf "did:plc:aliceaccount" "other.example"
   expectEqual
-    "hosting: DID already hosted: did:plc:aliceaccount"
+    (Err (DidAlreadyHosted "did:plc:aliceaccount"))
     (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
 
 test "a second account whose handle differs only in case is refused" =
-  let imposter = mustAccount "did:plc:another" "ALICE.example"
+  let imposter = fixtureAccountOf "did:plc:another" "ALICE.example"
+  expectEqual
+    (Err (HandleAlreadyHosted "ALICE.example"))
+    (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
+
+test "a refusal reads as the operator-facing text" = expectAll [
+  expectEqual
+    "hosting: DID already hosted: did:plc:aliceaccount"
+    (hostingRefusalMessage (DidAlreadyHosted "did:plc:aliceaccount")),
   expectEqual
     "hosting: handle already hosted: ALICE.example"
-    (refusal (hostingAdmit imposter plainStore (hostingOne alice markedStore)))
+    (hostingRefusalMessage (HandleAlreadyHosted "ALICE.example")),
+]
 
 test "a DID is compared exactly, not ignoring case" =
   expectEqual

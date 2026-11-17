@@ -17,9 +17,10 @@ import lib.hosting.{
   accountDid,
   hostingAdmit,
   hostingEmpty,
-  makeAccount,
+  hostingRefusalMessage,
 }
 import lib.store.{storeEmpty}
+import test.fixture_support.{fixtureAccountOf, isGated}
 import lib.xrpc.{
   Addressing(..),
   AuthPolicy(..),
@@ -35,25 +36,28 @@ import lib.xrpc.{
   subscriptionEndpoint,
 }
 
-mustAccount : String -> String -> Account
-mustAccount did handle = match makeAccount did handle
-  Ok account => account
-  Err message => panic "addressing_test: account setup failed: \{message}"
-
 alice : Account
-alice = mustAccount "did:web:alice.example" "alice.example"
+alice = fixtureAccountOf "did:web:alice.example" "alice.example"
 
 bob : Account
-bob = mustAccount "did:plc:bobaccount" "bob.example"
+bob = fixtureAccountOf "did:plc:bobaccount" "bob.example"
 
 -- Two accounts, neither with a repository. Which one a call is addressed to
 -- is the whole question, and the `Store` is only carried.
 both : Hosting
-both = match hostingAdmit alice storeEmpty hostingEmpty
-  Err message => panic "addressing_test: hosting setup failed: \{message}"
-  Ok one => match hostingAdmit bob storeEmpty one
-    Err message => panic "addressing_test: hosting setup failed: \{message}"
-    Ok two => two
+both = hostingWith [alice, bob]
+
+hostingWith : List Account -> Hosting
+hostingWith accounts =
+  fold
+    (hosting account =>
+      resultOrPanic
+        "addressing_test: hosting setup failed"
+        (mapErr
+          hostingRefusalMessage
+          (hostingAdmit account storeEmpty hosting)))
+    hostingEmpty
+    accounts
 
 pdsHost : String
 pdsHost = "pds.example"
@@ -166,20 +170,15 @@ test "a public route cannot be addressed by subject, and can be by anything else
 
 -- Every route this PDS serves, with the class it was registered under.
 routeClasses : List (String, Addressing, AuthPolicy)
-routeClasses = match pdsRegistry
-  Err message => panic "addressing_test: registry setup failed: \{message}"
-  Ok registry =>
-    map
-      (endpoint => (
-        endpointNsid endpoint,
-        endpointAddressing endpoint,
-        endpointAuth endpoint,
-      ))
-      (registryEndpoints registry)
-
-isGated : AuthPolicy -> Bool
-isGated PublicRoute = False
-isGated _ = True
+routeClasses =
+  map
+    (endpoint => (
+      endpointNsid endpoint,
+      endpointAddressing endpoint,
+      endpointAuth endpoint,
+    ))
+    (registryEndpoints
+      (resultOrPanic "addressing_test: registry setup failed" pdsRegistry))
 
 test "every gated route this PDS serves is addressed by subject, and no public one is" =
   expectEach
@@ -502,6 +501,14 @@ test "ByHost did.json: the account whose DID is did:web:<host>, else the server 
       expectEqual "refused 404 NotFound" (at ByHost None None didJson),
     ),
   ]
+
+test "ByHost did.json: a did:web DID with an upper-case host is never answered" =
+  let upper =
+    hostingWith [fixtureAccountOf "did:web:Upper.example" "upper.example"]
+  expectEqual
+    "refused 404 NotFound"
+    (describe
+      (address ByHost None (Some "Upper.example") pdsHost upper didJson))
 
 test "ByHost reads the host without its port, trailing dot or case" = expectEach
   [

@@ -20,9 +20,8 @@
      dot and case-insensitively.
    - `ServerWide`: nobody.
 
-   Every refusal for a name that identifies nobody is answered here, with the
-   bytes the one-account server gave: the hosted-account check was already the
-   first parameter check of every read. -}
+   A refusal for an address that names nobody carries the bytes the seam's
+   callers pin in `pds/test/addressing_test.mdk`. -}
 
 import http.{QueryParam, Response}
 import json.{Json(..), get}
@@ -32,12 +31,17 @@ import lib.hosting.{
   Account,
   Hosting,
   accountDid,
-  hostingAccounts,
   hostingByDid,
   hostingByHandle,
   hostingByIdentifier,
 }
-import lib.query_params as QueryParams
+import lib.request_fields.{
+  invalidAtIdentifier,
+  repositoryNotHosted,
+  requireObject,
+  requiredParam,
+  requiredString,
+}
 import lib.store.{Store}
 import lib.xrpc.{
   Addressing(..),
@@ -45,7 +49,6 @@ import lib.xrpc.{
   XrpcCall(..),
   authenticationRequiredResponse,
   invalidRequestResponse,
-  repoNotFoundResponse,
   xrpcErrorResponse,
 }
 
@@ -123,40 +126,24 @@ queryParamsOf (ProcedureRawCall _ params _ _) = params
 queryParamsOf (WellKnownCall _) = []
 queryParamsOf HealthCall = []
 
-requiredQueryParam : String -> XrpcCall -> Result Response String
-requiredQueryParam name call =
-  let found = QueryParams.soleParam name (queryParamsOf call)
-  match found
-    Err message => Err (invalidRequestResponse message)
-    Ok None =>
-      Err (invalidRequestResponse "Query parameter '\{name}' is required")
-    Ok (Some value) => Ok value
-
-notHosted : String -> Response
-notHosted target =
-  repoNotFoundResponse "This server does not host the repository '\{target}'"
-
 addressRepoParam : Hosting -> XrpcCall -> Result Response (Account, Store)
 addressRepoParam hosting call = do
-  target <- requiredQueryParam "repo" call
+  target <- requiredParam "repo" (queryParamsOf call)
   () <- match validateAtIdentifier target
-    Err message =>
-      Err
-        (invalidRequestResponse
-          "Request field 'repo' is not a valid at-identifier: \{message}")
+    Err message => Err (invalidAtIdentifier "repo" message)
     Ok () => Ok ()
-  toResult (notHosted target) (hostingByIdentifier target hosting)
+  toResult (repositoryNotHosted target) (hostingByIdentifier target hosting)
 
 addressDidParam : Hosting -> XrpcCall -> Result Response (Account, Store)
 addressDidParam hosting call = do
-  target <- requiredQueryParam "did" call
+  target <- requiredParam "did" (queryParamsOf call)
   () <- match validateDid target
     Err message =>
       Err
         (invalidRequestResponse
           "Query parameter 'did' must be a DID: \{message}")
     Ok () => Ok ()
-  toResult (notHosted target) (hostingByDid target hosting)
+  toResult (repositoryNotHosted target) (hostingByDid target hosting)
 
 -- ── by login ────────────────────────────────────────────────────────────────
 
@@ -165,23 +152,14 @@ addressDidParam hosting call = do
 -- as one naming somebody is.
 addressLogin : Hosting -> XrpcCall -> Result Response (Account, Store)
 addressLogin hosting (ProcedureJsonCall _ _ body) = do
-  () <- match body
-    JObject _ => Ok ()
-    _ => Err (invalidRequestResponse "Request body must be a JSON object")
-  identifier <- bodyString "identifier" body
-  _ <- bodyString "password" body
+  () <- requireObject body
+  identifier <- requiredString "identifier" body
+  _ <- requiredString "password" body
   toResult
     (authenticationRequiredResponse "Invalid identifier or password")
     (hostingByIdentifier identifier hosting)
 addressLogin _ _ =
   Err (invalidRequestResponse "Request body must be a JSON object")
-
-bodyString : String -> Json -> Result Response String
-bodyString name body = match get name body
-  None => Err (invalidRequestResponse "Request field '\{name}' is required")
-  Some (JString value) => Ok value
-  Some _ =>
-    Err (invalidRequestResponse "Request field '\{name}' must be a string")
 
 -- ── by host ─────────────────────────────────────────────────────────────────
 
@@ -214,10 +192,8 @@ addressHost (Some text) pdsHost hosting call = match hostKey text
   None => Unaddressed notServedHere
   Some name => match call
     WellKnownCall WellKnownDidDocument =>
-      match (find
-        (account => accountDid account == "did:web:\{name}")
-        (hostingAccounts hosting))
-        Some account => withStore account hosting
+      match hostingByDid "did:web:\{name}" hosting
+        Some (account, store) => ToAccount account store
         None =>
           if name == toLower pdsHost then
             ToServer
@@ -227,8 +203,3 @@ addressHost (Some text) pdsHost hosting call = match hostKey text
       Some (account, store) => ToAccount account store
       None => Unaddressed notServedHere
     _ => Unaddressed notServedHere
-
-withStore : Account -> Hosting -> Addressed
-withStore account hosting = match hostingByDid (accountDid account) hosting
-  Some (found, store) => ToAccount found store
-  None => Unaddressed notServedHere
