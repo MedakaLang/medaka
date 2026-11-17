@@ -73,7 +73,7 @@ suites = [
   ("index_seek_test", 15),
   ("plan_test", 27),
   ("blob_compare_test", 3),
-  ("catalog_test", 164),
+  ("catalog_test", 166),
   ("db_value_test", 6),
   ("engine_test", 16),
 ]
@@ -127,7 +127,7 @@ exemptNames = map fst exempt
 libSuites : List (String, Int)
 libSuites = [
   ("btree", 1),
-  ("catalog", 31),
+  ("catalog", 32),
   ("header", 2),
   ("overflow", 23),
   ("recordenc", 7),
@@ -136,7 +136,7 @@ libSuites = [
   ("select", 26),
   ("sqlexec", 7),
   ("sqlparse", 51),
-  ("sqlstmt", 41),
+  ("sqlstmt", 42),
   ("sqltoken", 16),
   ("varint", 11),
   ("wideint", 14),

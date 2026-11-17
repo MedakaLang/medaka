@@ -38,6 +38,8 @@ import lib.catalog.{
   columnIndex,
   columnName,
   createTableP,
+  CreateGuard(..),
+  tableOrViewNamed,
   entries,
   hasIndexes,
   indexServing,
@@ -764,7 +766,20 @@ test "a statement may not name a table sqlite_…, a stored text may" =
     )
 
 statement : String -> Result String Table
-statement text = runParser createTableP text
+statement text = map snd (runParser createTableP text)
+
+statementGuard : String -> Result String CreateGuard
+statementGuard text = map fst (runParser createTableP text)
+
+test "createTableP returns the guard the text carried" =
+  expectEqual
+    [Ok SkipIfExists, Ok SkipIfExists, Ok FailIfExists, Ok FailIfExists]
+    (map statementGuard [
+      "CREATE TABLE IF NOT EXISTS t(a)",
+      "create table if not exists main.t(a)",
+      "CREATE TABLE t(a)",
+      "CREATE TABLE \"if\"(a)",
+    ])
 
 test "two primary keys are refused" =
   refused
@@ -999,6 +1014,26 @@ test "a view is not a table" =
         },
       ])
       "v")
+
+viewEntry : String -> SchemaEntry
+viewEntry n = SchemaEntry {
+  etype = "view",
+  ename = n,
+  tblName = n,
+  rootPage = 0,
+  sql = "CREATE VIEW \{n} AS SELECT 1",
+}
+
+test "tableOrViewNamed: a table, a view, an unreadable table; not an index" =
+  let cat = catalogOf [
+    tableEntry "Users" 2 (userSql "Users"),
+    tableEntry "w" 3 (ddlOf censusShapes 38),
+    viewEntry "V",
+    indexEntry "i" "Users" 4 "CREATE INDEX i ON Users(name)",
+  ]
+  expectEqual
+    [True, True, True, True, False, False]
+    (map (tableOrViewNamed cat) ["users", "USERS", "v", "W", "i", "nope"])
 
 withoutRowidCatalog : List SchemaEntry
 withoutRowidCatalog = [
