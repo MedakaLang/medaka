@@ -1364,6 +1364,7 @@ yesNo False = "no"
    is rendered at the end of `configure` rather than beside
    `eventLogPlanRecovery`: `eventLogApplyRecovery` runs between the two, and a
    run that failed to promote never reaches here to claim it did. -}
+export
 recoveryOutcome : EventLogRecovery -> String
 recoveryOutcome EventLogSettled = "settled"
 recoveryOutcome EventLogOwed = "promoted"
