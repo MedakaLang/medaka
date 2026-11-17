@@ -1,0 +1,688 @@
+{- | The `O0` attribution rule of the constant-time audit, over a generated
+   matrix instead of a corpus picked after each finding.
+
+   One scratch project holds one audited module per cell of nine function
+   kinds, three call positions and three inline depths, and one probe that
+   calls every cell's entry. Each cell computes `u + v` when the secret `u`
+   is over 100 and `u` otherwise, with a secret `if` whose both arms keep
+   the taint; the noise matrix computes the same with a mask blend.
+
+   A cell's function kind is where the decision sits: a private top-level
+   helper, a `where`-bound loop without and with a dictionary parameter, a
+   recursive `let`-bound function, a lambda, the `add` of an `impl Num`
+   reached through the entry or applied by the probe, a dictionary-polymorphic
+   helper the compiler specialises, or a predicate a core function branches
+   on. Its depth is the number of private functions without an attribute
+   between the entry and the function holding the decision, each one the
+   inliner may fold into its caller. Its position is how each of those
+   calls is made: its result used afterwards, in tail position, or in tail
+   position through two `@noinline` private functions.
+
+   Two sibling kinds follow the nine, for a shape no name owns: a
+   `let`-bound function inside a `where`-bound loop, and a lambda made in
+   such a loop and returned to the probe, which applies it. The emitter
+   files a lambda made in a lifted loop under "program" with no module in
+   its name, so the walk must stop at it rather than pass over it.
+
+   The probe calls each entry from a `@noinline` function of its own,
+   `run<Cell>`, so every error of a cell holds that frame under the probe's
+   main whatever frames the compiler removed above it. -}
+import string.{contains, join, startsWith, toLower, unlines}
+import test.{Expectation(..), expectAll, expectEqual, expectNoFindings}
+import testkit.ct_audit.{
+  Audit(..),
+  Level(..),
+  MemError(..),
+  Probe(..),
+  decodeSymbol,
+  runAudit,
+  symbolModule,
+  withToolchain,
+}
+import testkit.scratch.{manifest, withTree}
+
+-- # The axes
+
+data Kind =
+  | Helper
+  | WhereMono
+  | WherePoly
+  | LetFn
+  | Lambda
+  | ImplEntry
+  | ImplProbe
+  | Specialized
+  | CoreCallee
+  | LetInLoop
+  | ReturnedClosure
+  deriving (Eq, Debug)
+
+data Position = NonTail | Tail | TwoTails deriving (Eq, Debug)
+
+-- | Whether a cell decides by a secret `if` or by a mask blend.
+data Flavor = Branch | Blend
+
+data Cell = Cell { kind : Kind, position : Position, depth : Int }
+
+-- | The kind, position and depth run together, as the names of the
+-- probe's functions carry them.
+camel : Cell -> String
+camel c = "\{debug c.kind}\{debug c.position}\{intToString c.depth}"
+
+-- | The kind, position and depth in lower case joined by underscores: the
+-- cell's module under `lib/cells/` and its probe's taint label.
+slug : Cell -> String
+slug c = join "_" [
+  toLower (debug c.kind),
+  toLower (debug c.position),
+  intToString c.depth,
+]
+
+moduleOf : Cell -> String
+moduleOf c = "lib.cells.\{slug c}"
+
+-- | The probe's function that calls the cell's entry.
+wrapperOf : Cell -> String
+wrapperOf c = "run\{camel c}"
+
+-- # The modules
+
+-- | The cell's decision: `u + v` when `u` is over 100, else `u`.
+decide : Flavor -> String -> String -> String
+decide Branch u v = "if U32.toInt \{u} > 100 then \{u} + \{v} else \{u}"
+decide Blend u v = "\{u} + U32.bitAnd (0 - U32.shiftRight (100 - \{u}) 31) \{v}"
+
+{- | What a kind contributes to its cell's module: top-level declarations,
+   the lines before the expression of the function holding the decision,
+   that expression, and the lines of its `where` clause. -}
+data Parts = Parts {
+  decls : String,
+  lets : List String,
+  call : String,
+  wheres : List String,
+}
+
+parts : String -> List String -> String -> List String -> Parts
+parts decls lets call wheres = Parts {
+  decls = decls,
+  lets = lets,
+  call = call,
+  wheres = wheres,
+}
+
+doneDecl : String
+doneDecl = """done : Int -> Bool
+done n = n == 0
+
+"""
+
+-- | The type `W<name>` over a `U32`, its `Eq` and `Num` impls, `add` being
+-- `addBody`.
+wordType : String -> String -> String -> String
+wordType visibility name addBody =
+  """\{visibility}data W\{name} = W\{name} U32
+
+impl Eq W\{name} where
+  eq (W\{name} u) (W\{name} v) = u == v
+
+impl Num W\{name} where
+  add (W\{name} u) (W\{name} v) = W\{name} (\{addBody})
+  sub (W\{name} u) (W\{name} v) = W\{name} (u - v)
+  mul (W\{name} u) (W\{name} v) = W\{name} (u * v)
+  div w _ = w
+  negate (W\{name} u) = W\{name} (0 - u)
+  abs w = w
+  signum w = w
+  fromInt n = W\{name} (U32.truncate n)
+  rem w _ = w
+
+"""
+
+partsOf : Flavor -> String -> Kind -> Parts
+partsOf f _ Helper =
+  parts
+    """pick : U32 -> U32 -> U32
+pick u v = \{decide f "u" "v"}
+
+"""
+    []
+    "pick x y"
+    []
+partsOf f _ WhereMono = parts doneDecl [] "go 1 x" [
+  "  where",
+  "    go n u =",
+  "      if done n then",
+  "        \{decide f "u" "y"}",
+  "      else",
+  "        go (n - 1) u",
+]
+partsOf f _ WherePoly = parts "" [] "go x 1" [
+  "  where",
+  "    go u n =",
+  "      if n == 0 then",
+  "        \{decide f "u" "y"}",
+  "      else",
+  "        go u (n - 1)",
+]
+partsOf f _ LetFn =
+  parts
+    doneDecl
+    [
+      "  let fin k u =",
+      "    if done k then",
+      "      \{decide f "u" "y"}",
+      "    else",
+      "      fin (k - 1) u",
+    ]
+    "fin 1 x"
+    []
+partsOf f _ Lambda =
+  parts
+    """@noinline
+applyTo : (U32 -> U32) -> U32 -> U32
+applyTo g u = g u
+
+"""
+    []
+    "applyTo (u => \{decide f "u" "y"}) x"
+    []
+partsOf f name ImplEntry =
+  parts
+    """\{wordType "" name (decide f "u" "v")}unW : W\{name} -> U32
+unW (W\{name} u) = u
+
+"""
+    []
+    "unW (W\{name} x + W\{name} y)"
+    []
+partsOf f name ImplProbe =
+  parts
+    """\{wordType "public export " name "body u v"}@noinline
+export
+unwrap\{name} : W\{name} -> U32
+unwrap\{name} (W\{name} u) = u
+
+"""
+    []
+    (decide f "x" "y")
+    []
+partsOf Branch _ Specialized =
+  parts
+    """helperN : Ord t => Int -> t -> t -> List t
+helperN n u v = if n == 0 then [if u > v then u else v] else helperN (n - 1) v u
+
+"""
+    []
+    "helperN 1 x y"
+    []
+partsOf Blend _ Specialized =
+  parts
+    """helperN : Num t => Int -> t -> t -> List t
+helperN n u v = if n == 0 then [u + v] else helperN (n - 1) v u
+
+"""
+    []
+    "helperN 1 x y"
+    []
+partsOf Branch _ CoreCallee =
+  parts "" [] "dropWhile (u => U32.toInt u > 100) [x, y]" []
+partsOf Blend _ CoreCallee =
+  parts "" [] "dropWhile (_ => False) [\{decide Blend "x" "y"}]" []
+partsOf f _ LetInLoop = parts doneDecl [] "go 1" [
+  "  where",
+  "    go n =",
+  "      if done n then",
+  "        let pick u = \{decide f "u" "y"}",
+  "        pick x",
+  "      else",
+  "        go (n - 1)",
+]
+partsOf f _ ReturnedClosure = parts doneDecl [] "go 1" [
+  "  where",
+  "    go n = if done n then (u => \{decide f "u" "y"}) else go (n - 1)",
+]
+
+importsOf : Kind -> String
+importsOf CoreCallee = "import list.{dropWhile}\n"
+importsOf _ = ""
+
+{- | A cell's result: a `List` for the two kinds whose decision is in a
+   function returning one, so the call into it can be a tail call with no
+   conversion of the result after it, and the closure itself for the kind
+   whose probe applies it. -}
+resultType : Kind -> String
+resultType Specialized = "List U32"
+resultType CoreCallee = "List U32"
+resultType ReturnedClosure = "(U32 -> U32)"
+resultType _ = "U32"
+
+-- | `e` with its result used afterwards, so a call in it is not a tail call.
+used : Kind -> String -> String
+used ReturnedClosure e = "(u => (\{e}) u + y)"
+used k e =
+  if resultType k == "U32" then "(\{e}) + y" else "map (r => r + y) (\{e})"
+
+-- | A function `name x y` of the cell's type with `attribute` above it.
+fnText : Cell ->
+  String ->
+  String ->
+  List String ->
+  String ->
+  List String ->
+  String
+fnText c attribute name lets expr wheres =
+  let body =
+    if isEmpty lets then
+      "\{name} x y = \{expr}\n"
+    else
+      unlines (["\{name} x y ="] ++ lets ++ ["  \{expr}"])
+  "\{attribute}\{name} : U32 -> U32 -> \{resultType c.kind}\n\{body}\{unlines wheres}\n"
+
+noinline : String
+noinline = "@noinline\n"
+
+-- | The function holding the decision, under `name`.
+holderText : Cell -> Parts -> String -> String -> String
+holderText c p attribute name = match c.position
+  NonTail => fnText c attribute name p.lets (used c.kind p.call) p.wheres
+  Tail => fnText c attribute name p.lets p.call p.wheres
+  TwoTails => join "" [
+    fnText c attribute name [] "hopA x y" [],
+    fnText c noinline "hopA" [] "hopB x y" [],
+    fnText c noinline "hopB" p.lets p.call p.wheres,
+  ]
+
+-- | The function at `level` of the chain from the entry to the holder.
+levelName : Cell -> Int -> String
+levelName c 0 = if c.kind == ImplProbe then "body" else "cell\{camel c}"
+levelName _ n = "level\{intToString n}"
+
+levelText : Cell -> Parts -> Int -> String
+levelText c p n =
+  let attribute =
+    if n == 0 && c.kind /= ImplProbe then "@noinline\nexport\n" else ""
+  let next = "\{levelName c (n + 1)} x y"
+  if n == c.depth then
+    holderText c p attribute (levelName c n)
+  else if c.position == NonTail then
+    fnText c attribute (levelName c n) [] (used c.kind next) []
+  else
+    fnText c attribute (levelName c n) [] next []
+
+moduleText : Flavor -> Cell -> String
+moduleText f c =
+  let p = partsOf f (camel c) c.kind
+  join
+    ""
+    ([importsOf c.kind, "import u32 as U32\n\n", p.decls]
+      ++ map (levelText c p) [0..=c.depth])
+
+-- # The probe
+
+importLine : Cell -> String
+importLine c =
+  let names =
+    if c.kind == ImplProbe then
+      "W\{camel c}(..), unwrap\{camel c}"
+    else
+      "cell\{camel c}"
+  "import \{moduleOf c}.{\{names}}"
+
+wrapperText : Cell -> String
+wrapperText c =
+  let name = camel c
+  let call = match c.kind
+    ImplProbe => "unwrap\{name} (W\{name} a + W\{name} b) + a"
+    ReturnedClosure => "cell\{name} a b a + a"
+    k if resultType k == "U32" => "cell\{name} a b + a"
+    _ => "fold (acc r => acc + r) a (cell\{name} a b)"
+  "@noinline\n\{wrapperOf c} : U32 -> U32 -> U32\n\{wrapperOf c} a b = \{call}\n\n"
+
+taintLine : Cell -> String
+taintLine c =
+  "  println \"taint \{slug c} \\{ctVbits (U32.toInt (\{wrapperOf c} a b))}\""
+
+probeHead : String
+probeHead =
+  """
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+"""
+
+mainHead : String
+mainHead =
+  """main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let a = U32.truncate (ctTaint 200)
+  let b = U32.truncate (ctTaint 3)
+"""
+
+probeText : List Cell -> String
+probeText cs = join "" [
+  unlines ("import u32 as U32" :: map importLine cs),
+  probeHead,
+  join "" (map wrapperText cs),
+  mainHead,
+  unlines (map taintLine cs),
+  "  println \"gc \\{ctGcCount 0 - gc0}\"\n",
+]
+
+-- | The scratch project of the matrix in `f` over `cs`.
+treeOf : Flavor -> List Cell -> List (String, String)
+treeOf f cs =
+  [manifest "ctmatrix", ("probe.mdk", probeText cs)]
+    ++ map (c => ("lib/cells/\{slug c}.mdk", moduleText f c)) cs
+
+probeOver : String -> List Cell -> Probe
+probeOver dir cs = Probe {
+  root = dir,
+  main = "probe.mdk",
+  audited = map moduleOf cs,
+}
+
+-- # The table
+
+-- | The nine kinds crossed with the three positions and the three depths,
+-- then the sibling kinds.
+matrixCells : List Cell
+matrixCells =
+  let cross k =
+    flatMap
+      (p => map (d => Cell { kind = k, position = p, depth = d }) [0, 1, 2])
+      [NonTail, Tail, TwoTails]
+  flatMap cross [
+      Helper,
+      WhereMono,
+      WherePoly,
+      LetFn,
+      Lambda,
+      ImplEntry,
+      ImplProbe,
+      Specialized,
+      CoreCallee,
+      LetInLoop,
+    ]
+    ++ [Cell { kind = ReturnedClosure, position = Tail, depth = 0 }]
+
+{- | What the `O0` arm says of a cell: a finding naming an audited frame of
+   the cell's module, a finding that holds only the cell's probe function,
+   or none. -}
+data AtO0 = InAudited | Outside | Excused deriving (Eq, Debug)
+
+data AtO2 = Seen | Unseen deriving (Eq, Debug)
+
+{- | A cell's outcome at each level and, when the compiler did not produce
+   the cell's intended shape, what it produced instead. The intended shape
+   is each private level inlined into the entry and, for the two tail
+   positions, no frame of the path above the function that decides. -}
+data Row = Row { cell : Cell, o0 : AtO0, o2 : AtO2, unproduced : Option String }
+
+row : Kind -> Position -> Int -> AtO0 -> AtO2 -> Option String -> Row
+row k p d o0 o2 unproduced = Row {
+  cell = Cell { kind = k, position = p, depth = d },
+  o0 = o0,
+  o2 = o2,
+  unproduced = unproduced,
+}
+
+inlinedHelper : Option String
+inlinedHelper =
+  Some
+    "pick is inlined into the function calling it, whose frame holds the decision"
+
+inlinedAdd : Option String
+inlinedAdd =
+  Some
+    "add is inlined into the function calling it, whose frame holds the decision"
+
+dictionaryCall : String
+dictionaryCall =
+  "the call into go passes dictionaries and keeps its caller's frame"
+
+closureCall : Option String
+closureCall =
+  Some "fin is called through __mdk_apply, which keeps its caller's frame"
+
+{- | Each cell's outcome at `O0` (asserted) and `O2` (as recorded on the
+   toolchain of the receipt), and its shape, read from the kept IR and the
+   stacks of the matrix's own build. Only the `impl` method the probe
+   applies itself may be excused at `O0`: its `add` is inlined into the
+   probe's function, the limit the README states. A core callee reached by
+   tail calls leaves no frame of the cell's module, and the lambda of a
+   lifted loop is filed under "program", so their findings hold only the
+   probe's function. -}
+table : List Row
+table = [
+  row Helper NonTail 0 InAudited Unseen None,
+  row Helper NonTail 1 InAudited Unseen None,
+  row Helper NonTail 2 InAudited Unseen None,
+  row Helper Tail 0 InAudited Unseen inlinedHelper,
+  row Helper Tail 1 InAudited Unseen inlinedHelper,
+  row Helper Tail 2 InAudited Unseen inlinedHelper,
+  row Helper TwoTails 0 InAudited Unseen inlinedHelper,
+  row Helper TwoTails 1 InAudited Unseen inlinedHelper,
+  row Helper TwoTails 2 InAudited Unseen inlinedHelper,
+  row WhereMono NonTail 0 InAudited Unseen None,
+  row WhereMono NonTail 1 InAudited Unseen None,
+  row WhereMono NonTail 2 InAudited Unseen None,
+  row WhereMono Tail 0 InAudited Unseen None,
+  row WhereMono Tail 1 InAudited Unseen None,
+  row WhereMono Tail 2 InAudited Unseen None,
+  row WhereMono TwoTails 0 InAudited Unseen None,
+  row WhereMono TwoTails 1 InAudited Unseen None,
+  row WhereMono TwoTails 2 InAudited Unseen None,
+  row WherePoly NonTail 0 InAudited Unseen None,
+  row WherePoly NonTail 1 InAudited Unseen (Some "level1 is not inlined"),
+  row WherePoly NonTail 2 InAudited Unseen (Some "level2 is not inlined"),
+  row WherePoly Tail 0 InAudited Unseen (Some dictionaryCall),
+  row
+    WherePoly
+    Tail
+    1
+    InAudited
+    Unseen
+    (Some "level1 is not inlined; \{dictionaryCall}"),
+  row
+    WherePoly
+    Tail
+    2
+    InAudited
+    Unseen
+    (Some "level2 is not inlined; \{dictionaryCall}"),
+  row WherePoly TwoTails 0 InAudited Unseen (Some dictionaryCall),
+  row WherePoly TwoTails 1 InAudited Unseen (Some dictionaryCall),
+  row WherePoly TwoTails 2 InAudited Unseen (Some dictionaryCall),
+  row LetFn NonTail 0 InAudited Seen None,
+  row LetFn NonTail 1 InAudited Seen None,
+  row LetFn NonTail 2 InAudited Seen None,
+  row LetFn Tail 0 InAudited Seen closureCall,
+  row LetFn Tail 1 InAudited Seen closureCall,
+  row LetFn Tail 2 InAudited Seen closureCall,
+  row LetFn TwoTails 0 InAudited Seen closureCall,
+  row LetFn TwoTails 1 InAudited Seen closureCall,
+  row LetFn TwoTails 2 InAudited Seen closureCall,
+  row Lambda NonTail 0 InAudited Seen None,
+  row Lambda NonTail 1 InAudited Seen None,
+  row Lambda NonTail 2 InAudited Seen None,
+  row Lambda Tail 0 InAudited Seen None,
+  row Lambda Tail 1 InAudited Seen None,
+  row Lambda Tail 2 InAudited Seen None,
+  row Lambda TwoTails 0 InAudited Seen None,
+  row Lambda TwoTails 1 InAudited Seen None,
+  row Lambda TwoTails 2 InAudited Seen None,
+  row ImplEntry NonTail 0 InAudited Unseen None,
+  row ImplEntry NonTail 1 InAudited Unseen None,
+  row ImplEntry NonTail 2 InAudited Unseen None,
+  row ImplEntry Tail 0 InAudited Unseen inlinedAdd,
+  row ImplEntry Tail 1 InAudited Unseen inlinedAdd,
+  row ImplEntry Tail 2 InAudited Unseen inlinedAdd,
+  row ImplEntry TwoTails 0 InAudited Unseen inlinedAdd,
+  row ImplEntry TwoTails 1 InAudited Unseen inlinedAdd,
+  row ImplEntry TwoTails 2 InAudited Unseen inlinedAdd,
+  row ImplProbe NonTail 0 Excused Unseen None,
+  row ImplProbe NonTail 1 Excused Unseen None,
+  row ImplProbe NonTail 2 Excused Unseen None,
+  row ImplProbe Tail 0 Excused Unseen inlinedAdd,
+  row ImplProbe Tail 1 Excused Unseen inlinedAdd,
+  row ImplProbe Tail 2 Excused Unseen inlinedAdd,
+  row ImplProbe TwoTails 0 InAudited Unseen None,
+  row ImplProbe TwoTails 1 InAudited Unseen None,
+  row ImplProbe TwoTails 2 InAudited Unseen None,
+  row Specialized NonTail 0 InAudited Unseen None,
+  row Specialized NonTail 1 InAudited Unseen (Some "level1 is not inlined"),
+  row
+    Specialized
+    NonTail
+    2
+    InAudited
+    Unseen
+    (Some "level1 and level2 are not inlined"),
+  row Specialized Tail 0 InAudited Unseen None,
+  row Specialized Tail 1 InAudited Unseen (Some "level1 is not inlined"),
+  row Specialized Tail 2 InAudited Unseen (Some "level2 is not inlined"),
+  row Specialized TwoTails 0 InAudited Unseen None,
+  row Specialized TwoTails 1 InAudited Unseen None,
+  row Specialized TwoTails 2 InAudited Unseen None,
+  row CoreCallee NonTail 0 InAudited Seen None,
+  row CoreCallee NonTail 1 InAudited Seen (Some "level1 is not inlined"),
+  row
+    CoreCallee
+    NonTail
+    2
+    InAudited
+    Seen
+    (Some "level1 and level2 are not inlined"),
+  row CoreCallee Tail 0 Outside Seen None,
+  row CoreCallee Tail 1 Outside Seen (Some "level1 is not inlined"),
+  row CoreCallee Tail 2 Outside Seen (Some "level2 is not inlined"),
+  row CoreCallee TwoTails 0 Outside Seen None,
+  row CoreCallee TwoTails 1 Outside Seen None,
+  row CoreCallee TwoTails 2 Outside Seen None,
+  row LetInLoop NonTail 0 InAudited Unseen None,
+  row LetInLoop NonTail 1 InAudited Unseen None,
+  row LetInLoop NonTail 2 InAudited Unseen None,
+  row LetInLoop Tail 0 Outside Unseen None,
+  row LetInLoop Tail 1 Outside Unseen None,
+  row LetInLoop Tail 2 Outside Unseen None,
+  row LetInLoop TwoTails 0 Outside Unseen None,
+  row LetInLoop TwoTails 1 Outside Unseen None,
+  row LetInLoop TwoTails 2 Outside Unseen None,
+  row ReturnedClosure Tail 0 Outside Unseen None,
+]
+
+-- # Grading
+
+-- | The findings of the level arm whose findings start with `arm` that an
+-- audit attributes to `c`: those naming its module or holding its probe
+-- function's frame.
+cellFindings : String -> Cell -> List String -> List String
+cellFindings arm c found =
+  filter
+    (f =>
+      startsWith arm f
+        && (contains (moduleOf c) f || contains "probe.\{wrapperOf c} <" f))
+    found
+
+atO0 : Cell -> List String -> AtO0
+atO0 c found = match cellFindings "O0:" c found
+  [] => Excused
+  mine =>
+    if any (f => contains "in audited " f && contains (moduleOf c) f) mine then
+      InAudited
+    else
+      Outside
+
+atO2 : Cell -> List String -> AtO2
+atO2 c found = if isEmpty (cellFindings "O2:" c found) then Unseen else Seen
+
+{- | Whether an error of `c` (one holding its probe function's frame) has a
+   frame whose symbol decodes to the cell's module: the phase-1 contract's
+   rule, an error with any audited frame is a finding, run as the oracle
+   of the walk. -}
+oracleConvicts : Cell -> List MemError -> Bool
+oracleConvicts c errors =
+  let ofCell e =
+    any (f => decodeSymbol f == Some ("probe", wrapperOf c)) e.frames
+  any
+    (e => ofCell e && any (f => symbolModule f == Some (moduleOf c)) e.frames)
+    errors
+
+{- | The cells whose outcome is not the table's, each as `<cell>: tabled
+   <want>, observed <seen>`. -}
+mismatches : (Row -> String) -> (Row -> String) -> List String
+mismatches want seen =
+  filterMap
+    (r =>
+      if want r == seen r then
+        None
+      else
+        Some "\{slug r.cell}: tabled \{want r}, observed \{seen r}")
+    table
+
+-- | Runs `grade` with the audits at `O0` and `O2` of the matrix in `f`.
+auditMatrix : Flavor ->
+  (Result String Audit -> Result String Audit -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+auditMatrix f grade = withToolchain (tc => withTree (treeOf
+  f
+  matrixCells) (dir =>
+  let p = probeOver dir matrixCells
+  grade (runAudit tc p O0) (runAudit tc p O2)))
+
+test "the table holds every cell of the matrix once, in order" =
+  expectEqual (map slug matrixCells) (map (r => slug r.cell) table)
+
+test "only the impl method the probe applies is excused at O0" =
+  expectEqual
+    []
+    (map
+      (r => slug r.cell)
+      (filter (r => r.o0 == Excused && r.cell.kind /= ImplProbe) table))
+
+{- | The matrix's audits graded: each cell at `O0` and `O2` as tabled, no
+   cell the oracle convicts excused at `O0`, and no finding of any other
+   arm. -}
+gradeMatrix : Audit -> Audit -> Expectation
+gradeMatrix a0 a2 = expectAll [
+  expectEqual
+    []
+    (mismatches (r => debug r.o0) (r => debug (atO0 r.cell a0.findings))),
+  expectEqual
+    []
+    (mismatches (r => debug r.o2) (r => debug (atO2 r.cell a2.findings))),
+  expectEqual
+    []
+    (map
+      slug
+      (filter
+        (c => oracleConvicts c a0.errors && atO0 c a0.findings == Excused)
+        matrixCells)),
+  expectEqual
+    []
+    (filter
+      (f => not (startsWith "O0:" f || startsWith "O2:" f))
+      (a0.findings ++ a2.findings)),
+]
+
+test "the matrix: each cell at O0 as tabled, O2 as recorded, and no cell the oracle convicts excused" = auditMatrix
+  Branch
+  (o0 o2 => match (o0, o2)
+    (Ok a0, Ok a2) => gradeMatrix a0 a2
+    (Err e, _) =>
+      Fail "the matrix at O0 could not run: \{e}" "an audit" "an Err"
+    (_, Err e) =>
+      Fail "the matrix at O2 could not run: \{e}" "an audit" "an Err")
+
+test "the noise matrix: every cell's mask blend is clean at O0 and O2" = auditMatrix
+  Blend
+  (o0 o2 => expectAll [
+    expectNoFindings
+      "the noise matrix at O0"
+      (map (a => (a : Audit).findings) o0),
+    expectNoFindings
+      "the noise matrix at O2"
+      (map (a => (a : Audit).findings) o2),
+  ])

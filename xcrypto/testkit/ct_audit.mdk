@@ -14,19 +14,22 @@
    - `O2`: every memcheck error is a finding, since clang turns a short
      source branch into cmov, which memcheck does not report.
    - `O0`: the stack is read from the innermost frame outward, passing
-     over each frame the kept IR files under `program` other than the
-     probe's main and other than a lifted local function: a module
-     initialiser, a slot or call helper. A lifted local function
+     over the slot and call helpers the kept IR files under `program`
+     (`mdk.slot.`, `mdk.slotclosure.`, `mdk.slotcall.`, `mdk.vectorcall.`,
+     `mdk.nativebridge.`) and nothing else. A lifted local function
      (`go$<module>$N$lb`, and the clones of it that inlining suffixes,
      `go$<module>$N$lb$inl<K>`) is owned by its module segment, so the loop
      of an audited module is audited code, the loop of the probe's module is
      the probe's, and core's loops, whose segment is empty (a clone of one
-     included), belong to no module under audit. The error is excused only
-     when the first frame the walk stops at is the probe's main or a
-     function of the probe's module, where the FFI `Int` return check on
-     ctTaint's result branches. Any other frame (an audited or other module,
-     an impl, the C runtime, an unwound `???`) makes it a finding, and so
-     does a stack of passed-over frames alone. The probe's main is filed
+     included), belong to no module under audit; a dictionary worker
+     (`$specialize$<len>:<name>...`) is owned as the function it was
+     specialised from. The error is excused only when the first frame the
+     walk stops at is the probe's main or a function of the probe's module,
+     where the FFI `Int` return check on ctTaint's result branches. Any
+     other frame (an audited or other module, an impl, any other function
+     the kept IR files under `program`, such as a lambda or a module
+     initialiser, the C runtime, an unwound `???`) makes it a finding, and
+     so does a stack of passed-over frames alone. The probe's main is filed
      under `program`, but `program` cannot stand for the probe's own code.
      An audited frame is not required in the stack: a tail call
      (`musttail`, or `tail call tailcc` into a loop without dictionary
@@ -52,9 +55,9 @@
      `udiv`, is not a finding, since whether a dividend is secret is not
      in the IR, and memcheck reports no division.
 
-   A frame is in a module when its symbol decodes to it (`decodeSymbol`)
-   or its `define` follows an `; mdk-module` line naming it; the probe's
-   own module is the stem of its file name. The division arm does not
+   A frame is in a module when its name gives it (`symbolModule`) or,
+   failing that, its `define` follows an `; mdk-module` line naming it; the
+   probe's own module is the stem of its file name. The division arm does not
    follow indirect calls.
 
    Each probe declares its own `ctTaint`, `publicBytes` and `declassify`
@@ -239,28 +242,77 @@ decodeSymbol : String -> Option (String, String)
 decodeSymbol symbol = do
   outer <- symbolHex symbol
   name <- fromResult (decodeString outer)
+  decodeName name
+
+-- | The module id and binding of a name `m<hex of the module id>__<binding>`.
+decodeName : String -> Option (String, String)
+decodeName name = do
   rest <- stripPrefix "m" name
   i <- indexOf "__" rest
   moduleId <- fromResult (decodeString (take i rest))
   let binding = drop (i + 2) rest
   if moduleId == "" || binding == "" then None else Some (moduleId, binding)
 
+{- | The module that owns the function `symbol` names, read from the name
+   alone: the module of a decodable symbol; the module segment of a lifted
+   local function `go$<module>$N$lb`, or of a clone of one that inlining
+   suffixed (`go$<module>$N$lb$inl<K>`), empty for one of core; and for a
+   dictionary worker `$specialize$<len>:<name><key>`, the owner of the
+   function `<name>` it was specialised from. -}
+export
+symbolModule : String -> Option String
+symbolModule symbol = do
+  hex <- symbolHex symbol
+  name <- fromResult (decodeString hex)
+  nameModule name
+
+nameModule : String -> Option String
+nameModule name = match decodeName name
+  Some (moduleId, _) => Some moduleId
+  None => match workerSource name
+    Some source => nameModule source
+    None => liftedModule name
+
+-- | The name a dictionary worker `$specialize$<len>:<name><key>` was made
+-- from: the `<len>` characters after the colon.
+workerSource : String -> Option String
+workerSource name = do
+  rest <- stripPrefix "$specialize$" name
+  colon <- indexOf ":" rest
+  width <- toInt (take colon rest)
+  Some (take width (drop (colon + 1) rest))
+
+liftedModule : String -> Option String
+liftedModule name = match split "$" name
+  _ :: moduleId :: _ :: "lb" :: _ => Some moduleId
+  _ => None
+
 symbolHex : String -> Option String
 symbolHex symbol = match stripPrefix "mdk.user." symbol
   Some h => Some h
   None => stripPrefix "mdk.worker.raw." symbol
 
-{- | `module.binding` for a decodable symbol, the lifted name, such as
-   `go$lib.chacha20$0$lb`, for a lifted local function,
-   `lambda<module>.N` for a lambda, `impl Type.method` for an impl method,
-   and the symbol itself otherwise. -}
+{- | `module.binding` for a decodable symbol, `specialised module.binding`
+   for a dictionary worker of a decodable function, the lifted name, such
+   as `go$lib.chacha20$0$lb`, for a lifted local function (and the raw name
+   of any other worker), `lambda<module>.N` for a lambda, `impl
+   Type.method` for an impl method, and the symbol itself otherwise. -}
 symbolLabel : String -> String
 symbolLabel symbol = match decodeSymbol symbol
   Some (moduleId, binding) => "\{moduleId}.\{binding}"
   None =>
     optionOr
       symbol
-      (findMap (label => label symbol) [liftedName, lambdaLabel, implLabel])
+      (findMap
+        (label => label symbol)
+        [workerLabel, liftedName, lambdaLabel, implLabel])
+
+workerLabel : String -> Option String
+workerLabel symbol = do
+  name <- liftedName symbol
+  source <- workerSource name
+  (moduleId, binding) <- decodeName source
+  Some "specialised \{moduleId}.\{binding}"
 
 liftedName : String -> Option String
 liftedName symbol = do
@@ -584,25 +636,23 @@ stackText e =
   let (inner, outer) = span (/= "mdk_program_main") e.frames
   join " < " (map symbolLabel (inner ++ toList (head outer)))
 
--- | The module id that owns the function `frame` names, if any: its module
--- for a decodable symbol or a lifted local function, else the IR's tag.
+-- | The module id that owns the function `frame` names, if any: the module
+-- its name gives (`symbolModule`), else the IR's tag.
 frameOwner : M.Map String String -> String -> Option String
-frameOwner owners frame = match decodeSymbol frame
-  Some (moduleId, _) => Some moduleId
-  None => match liftedOwner frame
-    Some moduleId => Some moduleId
-    None => M.get frame owners
+frameOwner owners frame = match symbolModule frame
+  Some moduleId => Some moduleId
+  None => M.get frame owners
 
--- | The module segment of a lifted local function `go$<module>$N$lb`, or of
--- a clone of one that inlining suffixed (`go$<module>$N$lb$inl<K>`, and any
--- further `$...` suffix); empty for a function of core, whose clones are
--- core's too.
-liftedOwner : String -> Option String
-liftedOwner frame = do
-  name <- liftedName frame
-  match split "$" name
-    _ :: moduleId :: _ :: "lb" :: _ => Some moduleId
-    _ => None
+-- | The slot and call helpers the emitter writes under `program`, the only
+-- shapes the `O0` walk passes over.
+callHelpers : List String
+callHelpers = [
+  "mdk.slot.",
+  "mdk.slotclosure.",
+  "mdk.slotcall.",
+  "mdk.vectorcall.",
+  "mdk.nativebridge.",
+]
 
 {- | What the `O0` arm knows of a frame: the module id owning each function
    of the kept IR, the audited module ids, and the probe's own module id. -}
@@ -619,11 +669,14 @@ isProbeFrame known frame =
   frame == "mdk_program_main"
     || frameOwner known.owners frame == Some known.probeModule
 
--- | Whether the `O0` walk passes over `frame`: a function the kept IR files
--- under `program`, other than the probe's main.
+{- | Whether the `O0` walk passes over `frame`: a slot or call helper that
+   the kept IR files under `program`. Any other function filed there, such
+   as a lambda, a dictionary worker or a module initialiser, stops the walk
+   and is not the probe's. -}
 isPassedOver : Frames -> String -> Bool
 isPassedOver known frame =
-  frame /= "mdk_program_main" && frameOwner known.owners frame == Some "program"
+  any (helper => startsWith helper frame) callHelpers
+    && frameOwner known.owners frame == Some "program"
 
 levelFinding : Level -> Frames -> MemError -> Option String
 levelFinding O2 _ e = Some "O2: \{e.kind}, stack \{stackText e}"

@@ -31,7 +31,6 @@ import testkit.ct_audit.{
   errorContexts,
   exitFinding,
   levelFinding,
-  liftedOwner,
   livenessFindings,
   originFinding,
   parseMemcheck,
@@ -39,6 +38,7 @@ import testkit.ct_audit.{
   readIr,
   rowBits,
   symbolLabel,
+  symbolModule,
   taintFinding,
   withToolchainOf,
 }
@@ -159,7 +159,7 @@ test "decodeSymbol: None for an empty module or binding" = expectAll
 
 -- # symbolLabel
 
-test "symbolLabel: a decodable symbol, a lifted function, a lambda and an impl method name their function" = expectAll
+test "symbolLabel: a decodable symbol, a worker, a lifted function, a lambda and an impl method name their function" = expectAll
   [
     expectEqual "lib.subject.choose" (symbolLabel chooseWorker),
     expectEqual "go$lib.subject$0$lb" (symbolLabel subjectLoop),
@@ -168,6 +168,10 @@ test "symbolLabel: a decodable symbol, a lifted function, a lambda and an impl m
       (symbolLabel
         "mdk.gen.lambda.6d6f64756c652e36633639363232653733373536323661363536333734..0"),
     expectEqual "lambda<program>.2" (symbolLabel "mdk.gen.lambda.program..2"),
+    expectEqual "specialised lib.subject.helperN" (symbolLabel helperWorker),
+    expectEqual
+      "$specialize$19:go$lib.subject$0$lb14:core::Ord|U32|16:13:core::Eq|U32|"
+      (symbolLabel loopWorker),
     expectEqual
       "impl Int.compare"
       (symbolLabel "mdk.impl.496e74.636f6d70617265"),
@@ -379,8 +383,8 @@ probeFrames = Frames {
   probeModule = "probe",
 }
 
--- | `probeFrames` with the clones and lookalikes of the lifted loops, each
--- filed under `program` as the kept IR files a `go$...` function.
+-- | `probeFrames` with the clones of the lifted loops, each filed under
+-- `program` as the kept IR files a `go$...` function.
 subjectCloneFrames : Frames
 subjectCloneFrames = Frames {
   owners = M.fromList [
@@ -388,8 +392,6 @@ subjectCloneFrames = Frames {
     (subjectLoopInl, "program"),
     (subjectLoopInlTwice, "program"),
     (coreLoopInl, "program"),
-    (lookalike, "program"),
-    (misplaced, "program"),
   ],
   underAudit = ["lib.subject"],
   probeModule = "probe",
@@ -567,23 +569,70 @@ lookalike = "mdk.user.676f246c69622e7375626a6563742430246c6278"
 misplaced : String
 misplaced = "mdk.user.676f246c69622e7375626a656374246c622430"
 
-test "liftedOwner: the module segment of a lifted loop and of each clone inlining suffixed" = expectAll
+-- | `$specialize$32:m<hex of lib.subject>__helperN<key>`, the worker of
+-- `lib.subject.helperN` at `U32`, which the kept IR files under `program`.
+helperWorker : String
+helperWorker =
+  "mdk.user.247370656369616c697a652433323a6d366336393632326537333735363236613635363337345f5f68656c7065724e31343a636f72653a3a4f72647c5533327c31363a31333a636f72653a3a45717c5533327c"
+
+-- | `$specialize$19:go$lib.subject$0$lb<key>`, a worker of a lifted loop.
+loopWorker : String
+loopWorker =
+  "mdk.user.247370656369616c697a652431393a676f246c69622e7375626a6563742430246c6231343a636f72653a3a4f72647c5533327c31363a31333a636f72653a3a45717c5533327c"
+
+-- | `$specialize$83:<the name of helperWorker>9:core::Eq|`, a worker of a
+-- worker.
+workerOfWorker : String
+workerOfWorker =
+  "mdk.user.247370656369616c697a652438333a247370656369616c697a652433323a6d366336393632326537333735363236613635363337345f5f68656c7065724e31343a636f72653a3a4f72647c5533327c31363a31333a636f72653a3a45717c5533327c393a636f72653a3a45717c"
+
+-- | `$specialize$24:m<hex of core>__foldUntilList<key>`, a worker of core.
+coreWorker : String
+coreWorker =
+  "mdk.user.247370656369616c697a652432343a6d36333666373236355f5f666f6c64556e74696c4c69737431343a636f72653a3a4f72647c5533327c31363a31333a636f72653a3a45717c5533327c"
+
+-- | `$specialize$x:m<hex of lib.subject>__helperN<key>`, with no width.
+unsizedWorker : String
+unsizedWorker =
+  "mdk.user.247370656369616c697a6524783a6d366336393632326537333735363236613635363337345f5f68656c7065724e31343a636f72653a3a4f72647c5533327c31363a31333a636f72653a3a45717c5533327c"
+
+-- | The module initialiser of `lib.subject`.
+subjectInit : String
+subjectInit = "mdk.init.6c69622e7375626a656374"
+
+-- | `run`, a function of the probe.
+probeRun : String
+probeRun = "mdk.user.6d373037323666363236355f5f72756e"
+
+test "symbolModule: the module of a decodable symbol, a lifted loop and each clone inlining suffixed" = expectAll
   [
-    expectEqual (Some "lib.subject") (liftedOwner subjectLoop),
-    expectEqual (Some "lib.subject") (liftedOwner subjectLoopInl),
-    expectEqual (Some "lib.subject") (liftedOwner subjectLoopInlTwice),
-    expectEqual (Some "lib.a.b") (liftedOwner dottedLoop),
-    expectEqual (Some "") (liftedOwner coreLoop),
-    expectEqual (Some "") (liftedOwner coreLoopInl),
-    expectEqual (Some "list") (liftedOwner listLoop),
+    expectEqual (Some "lib.subject") (symbolModule chooseWorker),
+    expectEqual (Some "lib.subject") (symbolModule subjectLoop),
+    expectEqual (Some "lib.subject") (symbolModule subjectLoopInl),
+    expectEqual (Some "lib.subject") (symbolModule subjectLoopInlTwice),
+    expectEqual (Some "lib.a.b") (symbolModule dottedLoop),
+    expectEqual (Some "") (symbolModule coreLoop),
+    expectEqual (Some "") (symbolModule coreLoopInl),
+    expectEqual (Some "list") (symbolModule listLoop),
   ]
 
-test "liftedOwner: None for a name that is not a lifted loop, whatever it holds" = expectAll
+test "symbolModule: a dictionary worker is owned as the function it was specialised from" = expectAll
   [
-    expectEqual None (liftedOwner lookalike),
-    expectEqual None (liftedOwner misplaced),
-    expectEqual None (liftedOwner chooseWorker),
-    expectEqual None (liftedOwner "mdk_program_main"),
+    expectEqual (Some "lib.subject") (symbolModule helperWorker),
+    expectEqual (Some "lib.subject") (symbolModule loopWorker),
+    expectEqual (Some "lib.subject") (symbolModule workerOfWorker),
+    expectEqual (Some "core") (symbolModule coreWorker),
+    expectEqual None (symbolModule unsizedWorker),
+  ]
+
+test "symbolModule: None for a name that gives no module, whatever it holds" = expectAll
+  [
+    expectEqual None (symbolModule lookalike),
+    expectEqual None (symbolModule misplaced),
+    expectEqual None (symbolModule "mdk_program_main"),
+    expectEqual None (symbolModule maxSlot),
+    expectEqual None (symbolModule "mdk.gen.lambda.program..2"),
+    expectEqual None (symbolModule subjectInit),
   ]
 
 test "levelFinding O0: a clone of a lifted loop is owned by its module, even with no other frame under it" = expectAll
@@ -616,18 +665,76 @@ test "levelFinding O0: a clone of a lifted loop is owned by its module, even wit
         O0
         dottedFrames
         (branchAt [dottedLoop, "mdk_program_main", "clone"])),
+  ]
+
+{- | The functions the kept IR files under `program` beside the call
+   helpers: a lambda made in a lifted loop, which may be an audited
+   module's; a dictionary worker; a module initialiser; and names that look
+   lifted but are not. -}
+programFrames : Frames
+programFrames = Frames {
+  owners = M.fromList [
+    ("mdk_program_main", "program"),
+    ("mdk.gen.lambda.program..12", "program"),
+    (helperWorker, "program"),
+    (subjectInit, "program"),
+    (lookalike, "program"),
+    (misplaced, "program"),
+    ("mdk.nativebridge.6936342c693634", "program"),
+  ],
+  underAudit = ["lib.subject"],
+  probeModule = "probe",
+}
+
+test "levelFinding O0: a function filed under program that is not a call helper stops the walk" = expectAll
+  [
     expectEqual
-      None
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in lambda<program>.12, stack lambda<program>.12 < probe.run < mdk_program_main")
       (levelFinding
         O0
-        subjectCloneFrames
+        programFrames
+        (branchAt [
+          "mdk.gen.lambda.program..12", probeRun, "mdk_program_main"
+        ])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited specialised lib.subject.helperN, stack specialised lib.subject.helperN < probe.run < mdk_program_main")
+      (levelFinding
+        O0
+        programFrames
+        (branchAt [helperWorker, probeRun, "mdk_program_main"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in mdk.init.6c69622e7375626a656374, stack mdk.init.6c69622e7375626a656374 < mdk_program_main")
+      (levelFinding
+        O0
+        programFrames
+        (branchAt [subjectInit, "mdk_program_main"])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in go$lib.subject$0$lbx, stack go$lib.subject$0$lbx < mdk_program_main")
+      (levelFinding
+        O0
+        programFrames
         (branchAt [lookalike, "mdk_program_main", "clone"])),
     expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in go$lib.subject$lb$0, stack go$lib.subject$lb$0 < mdk_program_main")
+      (levelFinding
+        O0
+        programFrames
+        (branchAt [misplaced, "mdk_program_main", "clone"])),
+    expectEqual
       None
       (levelFinding
         O0
-        subjectCloneFrames
-        (branchAt [misplaced, "mdk_program_main", "clone"])),
+        programFrames
+        (branchAt [
+          "mdk.nativebridge.6936342c693634",
+          probeRun,
+          "mdk_program_main",
+        ])),
   ]
 
 test "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" = expectAll
