@@ -1,0 +1,466 @@
+# A TLS 1.3 client in pure Medaka
+
+Status: DESIGN, 2026-11-16. Nothing built. No tracking issue yet: the GitHub
+organisation is flagged, so issues are drafted as files and filed when it is
+restored.
+
+## 1. What this is
+
+A TLS 1.3 client, written in Medaka, shipped as packages beside `pds/`,
+`sqlite/`, `gzip/` and `parsec/`. It closes the largest hole in the ecosystem:
+today nothing in the tree can make an outbound HTTPS request.
+
+Four decisions were made with Val on 2026-11-16 and are not reopened here.
+
+- **Outside the stdlib.** The stdlib is for things other people can safely
+  reach for. An unaudited TLS there would read as a recommendation, the reason
+  PBKDF2 was moved out to `pds/lib/pbkdf2.mdk`. Package to stdlib is a file
+  move; the reverse is a breaking change.
+- **Pure Medaka.** No `<FFI>`, no new extern, no change to the compiler or the
+  stdlib. The v1 crossable set in `compiler/FFI-ABI.md` has no `Bytes`, no
+  opaque handle and no callback, so a binding to OpenSSL is compiler work, and
+  it would put a system dependency under every binary.
+- **TLS 1.3 only, client only.** Without client certificates, the secrets a
+  client holds are one ephemeral key share and the keys derived from it.
+  Everything about the certificate is public data.
+- **The effect system carries every guarantee it can.** § 2 lists each
+  guarantee and what holds it up. Where the effect system cannot express a
+  property, the document says so and names what is used in its place.
+
+The stdlib keeps an empty slot for TLS. It is filled when the stdlib can offer
+a binding to a vetted implementation, or when this one has earned it. § 4
+fixes a session interface that either could satisfy.
+
+### Out of scope
+
+A server. TLS 1.2 and below. Session resumption, pre-shared keys and 0-RTT.
+Client certificates. Revocation fetched over the network, and fetching missing
+intermediates (§ 2.4 gives the reason, which is an effects reason). Key
+logging. Post-quantum hybrid key exchange. QUIC and DTLS.
+
+This document does not unpark `#3132 (native Medaka TypeSafe client)`. That
+issue waited on TLS being built for its own reasons, which is what this is.
+
+## 2. Guarantees, and what carries each one
+
+The effect system tracks capabilities: what a function may reach. It does not
+track where data flows, how long a computation takes, or how long a value
+stays in memory. So it can prove that the handshake dials one host and reads
+no file, and it cannot prove that a key is handled in constant time. Each row
+below names its carrier.
+
+| # | Guarantee | Carried by | Checked by |
+|---|---|---|---|
+| G1 | The protocol engine, the cryptography and certificate validation perform no host effect: no socket, file, clock, entropy, environment, process or output | every export of the pure layer has a signature, and none names a host label | the typechecker, plus a boundary test (§ 2.1) |
+| G2 | A session reaches only the host it was opened for | `Net host` on `connect`, and `Session` indexed by that authority | the typechecker |
+| G3 | The name checked against the certificate is the name that was dialled | one `host` argument feeds both; `Session` has no other constructor | the typechecker and type abstraction |
+| G4 | A program pinned to a host stays pinned when it uses TLS | the library dials nothing but `host` (§ 2.4) | `medaka manifest` compared with a checked-in file |
+| G5 | The trust anchors a program accepts are visible in its manifest | the `Trust` label (§ 2.3), and `FileRead` with literal paths | `medaka manifest` |
+| G6 | After the handshake, a session draws no entropy and reads no clock | the rows of `send`, `recv` and `close` name `Net h` only | the typechecker |
+| G7 | The library writes no file, runs no process, prints nothing, and crosses no FFI boundary | no row in either layer names `FileWrite`, `Exec`, `Stdout`, `Stderr` or `FFI` | the boundary test |
+| G8 | Key material comes from the operating system's entropy source | type abstraction and a source scan; `Rand` cannot tell `osEntropyBytes` from the seeded generator | the boundary test (§ 2.5) |
+| G9 | Secret-dependent code runs in constant time, on the native engine | a fixed-schedule contract (§ 6) | an IR audit and a memcheck taint run |
+| G10 | Secrets are wiped after use | not provided | nothing |
+
+G1 to G7 are effect guarantees. G8 leans on type abstraction because the label
+is too coarse. G9 is outside what a capability system can say. G10 is a
+limitation: the collector decides when a value's memory is reused.
+
+### 2.1 The pure layer
+
+Each package keeps the `pds/` split: `lib/` is pure and `shell/` holds the few
+functions that touch the host. A signature with no row is checked as pure, so a
+pure-layer function that reads the clock is a type error at the read:
+
+```text
+error: impure_core.mdk:6:24: performs <Clock> where only <> is allowed
+```
+
+An export with no signature would have an inferred row that no scan of
+declared rows can see. So each package carries a boundary test modelled on
+`pds/test/lib_boundary_test.mdk`:
+
+1. No `lib/` module imports a `shell/` module.
+2. Every `lib/` export has an explicit signature.
+3. No `lib/` signature names a host label, `IO` or `FFI`. A row variable is
+   allowed, since a function generic in its row performs only what its caller
+   hands it.
+4. No `shell/` signature names a label outside the set § 4 lists for it.
+
+Purity buys more than auditability. The handshake is a function of its inputs,
+so a recorded handshake replays byte for byte in a test, on any engine, with no
+network.
+
+### 2.2 The host is in the type
+
+This sketch is checked. The pure core is stood in for by one function.
+
+```medaka
+import net as N
+import net.{Connection}
+import time.{DateTime, nowDateTime}
+
+effect Trust Set
+
+data TrustStore = TrustStore (Array Int)
+
+data Entropy = Entropy (Array Int)
+
+data Session (h : Authority Net) = Session (Connection h)
+
+systemRoots : Unit ->
+  <FileRead "/etc/ssl/certs/ca-certificates.crt", FileRead "/etc/ssl/cert.pem", Trust "system"> Result String TrustStore
+systemRoots u = match readFileBytes "/etc/ssl/certs/ca-certificates.crt"
+  Ok pem => Ok (TrustStore pem)
+  Err _ => map TrustStore (readFileBytes "/etc/ssl/cert.pem")
+
+-- Stands in for the whole pure core. No row is written, so the checker
+-- proves the body performs nothing.
+handshake : String -> DateTime -> TrustStore -> Entropy -> Bool
+handshake host now roots entropy = host /= ""
+
+connect : (host : String) ->
+  Int ->
+  TrustStore ->
+  <Net host, Rand, Clock> Result String (Session host)
+connect host port roots =
+  let entropy = Entropy (osEntropyBytes 96)
+  let now = nowDateTime ()
+  match N.connect host port
+    Err e => Err e
+    Ok conn =>
+      if handshake host now roots entropy then
+        Ok (Session conn)
+      else
+        Err "certificate rejected"
+
+fetch : Unit ->
+  <Net "example.com", Rand, Clock, Trust "system", FileRead "/etc/ssl/certs/ca-certificates.crt", FileRead "/etc/ssl/cert.pem"> Bool
+fetch u = match systemRoots ()
+  Err _ => False
+  Ok roots => isOk (connect "example.com" 443 roots)
+
+main = println (fetch ())
+```
+
+`medaka manifest --fn fetch` prints what a host or a reviewer reads:
+
+```text
+[package.capabilities]
+Clock = true
+FileRead = ["/etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt"]
+Net = "example.com"
+Rand = true
+Trust = ["system"]
+```
+
+A caller bounded to one host cannot open a session to another, whether the
+other name is a literal or computed at run time:
+
+```text
+error: wrong_host.mdk:13:43: performs <Net "evil.example.net"> where only <Net "example.com"> is allowed
+error: wrong_host.mdk:19:35: performs <Net> where only <Net "example.com"> is allowed
+```
+
+There is deliberately no way to dial one name and verify another, and no
+switch that turns verification off. A test that needs a local server issues a
+certificate for `localhost` from its own test authority and loads that
+authority as a trust store. If an unverified mode is ever added, it is a
+separate function that performs `Trust "none"`, so it shows in every manifest
+that can reach it.
+
+Two limits, both already stated for the PDS in `pds/README.md`. A manifest is
+an upper bound, not a trace. And `Net` knows names, not ports, and does not
+normalise them: the certificate check lowercases and strips a trailing dot, the
+authority does not.
+
+### 2.3 The `Trust` label
+
+`Trust` is a `Set` label declared by the certificate package. It follows
+`Sign` in `pds/lib/sign.mdk`: a label a pure module declares for spending
+something only it can construct. `TrustStore` is opaque, and each function
+that makes one names where the anchors came from:
+
+- `systemRoots` performs `Trust "system"` and reads a fixed list of paths.
+- `rootsFromFile` takes a named path and performs `FileRead path` and
+  `Trust "custom"`.
+- `rootsFromPem` takes bytes and performs `Trust "custom"`.
+
+So `Trust = ["system"]` in a manifest means the program accepts only the
+machine's roots. The cost is that a caller who writes a bound must name the
+label. A caller who writes no bound pays nothing, since rows are inferred. As
+the PDS notes, a label a package declares is only as good as that package: it
+holds because the constructor is private.
+
+`systemRoots` does not honour `SSL_CERT_FILE`. A path chosen by the
+environment is a runtime value, so the row would widen to every file. A caller
+who wants the variable reads it and calls `rootsFromFile`, and the wide row
+lands in the caller's code, where it belongs.
+
+### 2.4 Nothing else is dialled
+
+Revocation lists, OCSP responders and missing intermediates are all named by
+URLs inside the certificate. Fetching any of them needs `Net` at the top of
+its domain, because the address is runtime data. That would turn every pinned
+manifest into "may reach any host". So the client validates only what the
+server sends in band. A stapled OCSP response can be verified later with no
+new effect.
+
+### 2.5 Entropy
+
+`connect` draws 96 bytes once: the hello random, the legacy session id and the
+key-share scalar. Nothing later needs more, which is what lets G6 hold.
+
+`Rand` covers both `osEntropyBytes` and the seeded generator, so the row
+cannot prove which one was used. The engine instead takes an opaque
+`HandshakeEntropy`. Its raw constructor has to be exported for the shell to
+call, so the boundary test refuses an import of it anywhere but the shell
+driver and the test files its ledger names. That is a source scan, not a type
+guarantee, the same arrangement `pds/lib/sign.mdk` documents for key bytes.
+
+### 2.6 What was considered and not done
+
+A `Vartime` label on the variable-time arithmetic (§ 5) would let the checker
+prove that constant-time code never calls it. It was rejected because the
+label would climb through certificate validation into `connect` and from there
+into every caller's signature, which makes an internal detail everyone's
+problem. An import scan gives the same separation at no cost to callers.
+
+## 3. Packages
+
+Three sibling projects, each with its own manifest and a path dependency on the
+one below.
+
+| Project | Holds | Depends on |
+|---|---|---|
+| `xcrypto/` | primitives the stdlib does not carry | stdlib |
+| `x509/` | DER, certificate parsing, name matching, path validation, trust stores | `xcrypto` |
+| `tls/` | record layer, handshake, key schedule, the engine and its drivers | `xcrypto`, `x509` |
+
+Haskell (`tls`, `crypton`, `crypton-x509`), OCaml (`tls`, `mirage-crypto`,
+`x509`) and Rust (`rustls`, `ring` or `aws-lc-rs`, `webpki`) all split along
+these lines, and the lower two are useful alone: JWT verification with RSA or
+P-256 needs only the first.
+
+The primitives package is not called `crypto`. `findModuleFile`
+(`compiler/driver/loader.mdk`) consults declared dependency names first, so a
+dependency of that name would capture the stdlib's `crypto.sha256`. The name
+follows Go's `x/crypto`.
+
+`xcrypto/` has two directories, and the directory is the contract. Modules in
+its constant-time directory fall under § 6. Modules in its variable-time
+directory may only ever be given public data, and say so in their names. The
+boundary test refuses an import of the second from the first.
+
+An HTTPS client is the first consumer and is a separate, later project. The
+request codec exists as `pds/lib/httpclient.mdk` and imports only stdlib
+modules, so it can move out of the PDS manifest when that project starts.
+
+## 4. Interface
+
+### 4.1 The engine
+
+The engine is a pure state machine. It owns no socket. It is given bytes that
+arrived and bytes the application wants to send, and it returns bytes to
+transmit and plaintext to deliver. This is the shape of `rustls`.
+
+```medaka-nocheck: a signature sketch of the planned engine module; the types it names are not defined in this document
+start : Config -> HandshakeEntropy -> DateTime -> ServerName -> (Engine, List Output)
+
+step : Engine -> Input -> Result Alert (Engine, List Output)
+
+data Input = Received Bytes | Send Bytes | Close
+
+data Output = Transmit Bytes | Deliver Bytes | Established Negotiated | PeerClosed
+```
+
+The states are one sum type, one constructor per point in the RFC 8446
+handshake where the client waits. A message that arrives in the wrong state
+has no arm to land in except the one that sends `unexpected_message`. Keys and
+secrets are opaque types with no `Debug` or `Display` impl, so they cannot be
+interpolated into a diagnostic.
+
+### 4.2 The drivers
+
+Two thin drivers feed the engine: one over `stdlib/net.mdk`, one over
+`stdlib/net_async.mdk`. They share every line of protocol logic.
+
+| Function | Row |
+|---|---|
+| `connect` | `Net host`, `Rand`, `Clock` |
+| `send`, `recv`, `close` | `Net h` |
+| async `connect` | `Async` over `Clock`, `Net host`, `Rand` and the caller's tail |
+| `systemRoots` | `FileRead` on a literal path list, `Trust "system"` |
+| `rootsFromFile` | `FileRead path`, `Trust "custom"` |
+| `rootsFromPem` | `Trust "custom"` |
+
+`Session h` is what a later stdlib binding would also provide, so an HTTP
+client written against it does not care which is underneath. Errors are one
+public sum type that separates a transport failure, an alert received, an
+alert sent and a certificate rejection, each with the reason.
+
+## 5. Protocol and cryptography
+
+### 5.1 Handshake coverage
+
+- One cipher suite at first, `TLS_CHACHA20_POLY1305_SHA256`. One group,
+  X25519.
+- `supported_versions` offers 1.3 alone. A server that answers with 1.2 gets
+  `protocol_version`.
+- HelloRetryRequest is handled for a cookie. A request for another group
+  fails, since none is offered.
+- Middlebox compatibility: a session id is sent, and an incoming
+  ChangeCipherSpec is dropped as the RFC requires.
+- A CertificateRequest is answered with an empty certificate.
+- After the handshake: KeyUpdate is honoured, NewSessionTicket is ignored,
+  `close_notify` is sent and expected.
+- Bounds on record size, handshake message size, chain length and the number
+  of KeyUpdates a peer may force, in the manner of
+  `pds/lib/resource_limits.mdk`.
+
+ChaCha20-Poly1305 comes first because it is constant-time by construction:
+additions, rotations and exclusive-ors, with no table. AES-128-GCM is the suite
+the RFC makes mandatory, and a table-driven AES leaks through the cache. It
+follows as a bitsliced implementation (§ 8).
+
+### 5.2 Primitives
+
+| Primitive | Spec | Sees secrets | Home |
+|---|---|---|---|
+| SHA-256, HMAC | FIPS 180-4, RFC 2104 | yes | `stdlib/crypto/` |
+| HKDF | RFC 5869 | yes | `xcrypto`, constant-time |
+| X25519 | RFC 7748 | yes | `xcrypto`, constant-time |
+| ChaCha20, Poly1305, the AEAD | RFC 8439 | yes | `xcrypto`, constant-time |
+| SHA-384, SHA-512 | FIPS 180-4 | no | `xcrypto` |
+| natural-number arithmetic | | no | `xcrypto`, variable-time |
+| RSA verify, PKCS #1 v1.5 and PSS | RFC 8017 | no | `xcrypto`, variable-time |
+| ECDSA verify, P-256 and P-384 | FIPS 186-5 | no | `xcrypto`, variable-time |
+
+The secret-dependent set is small: one scalar multiplication, the key
+schedule, and the record cipher. Signature verification handles only the
+server's public key, the signature and the transcript hash, so it can use
+plain variable-time arithmetic.
+
+Field arithmetic follows `pds/lib/field.mdk`: limbs stored as `Int`, computed
+as `U64` with `U64.mulWide` and explicit carries, because `Int` arithmetic
+checks for overflow and that check is a branch on its operands.
+
+### 5.3 Certificate validation
+
+This is where the real risk is. Most historical TLS failures that were not
+memory-safety bugs were validation logic.
+
+- Build a path from the leaf through the presented intermediates to a trust
+  anchor.
+- Check validity dates against the clock value the driver passed in.
+- Check `basicConstraints`, path length, `keyUsage` and, where present,
+  `extendedKeyUsage` for server authentication.
+- Match the name against `subjectAltName` only, DNS names and IP addresses,
+  with the RFC 9525 wildcard rules. The common name is never consulted.
+- Apply name constraints.
+- Refuse SHA-1 and MD5 signatures and RSA keys under 2048 bits.
+- Reject any critical extension the code does not understand.
+
+A wrong host clock gives a wrong validity answer. `Clock` in the row is the
+visible sign of that dependency.
+
+## 6. Constant time
+
+The contract is the PDS's, from
+[`ATPROTO-PDS-CONSTANT-TIME.md`](ATPROTO-PDS-CONSTANT-TIME.md): for every
+admitted input the secret-bearing paths have an input-independent number of
+steps, and no branch, early exit or array index chosen by a secret. It is
+verified the same way, by the IR audit and memcheck taint run of
+`pds/test/constant_time_signing.sh`.
+
+The same limits apply and are stated in each package's README, with a claims
+ledger like `docs/ops/PDS-CRYPTO-CLAIMS.md`:
+
+- The claim covers the native engine only. The interpreter and WebAssembly
+  builds give the same values and make no timing promise.
+- The collector scans memory, so a secret-derived word could in principle
+  influence it. That gap is unmeasured.
+- Record lengths and handshake shape are public.
+- Nothing here has been audited by anyone else.
+
+## 7. Testing
+
+Vectors are vendored as files with a provenance row (source, tag, commit,
+SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
+
+| What | Oracle |
+|---|---|
+| each primitive | the RFC's own vectors, then Wycheproof (`C2SP/wycheproof`, `testvectors_v1`), which is mostly negative cases |
+| path validation | `C2SP/x509-limbo`, a corpus of chains with expected verdicts |
+| key schedule | the traffic secrets in the RFC 8448 traces |
+| engine, hostile peer | a scripted peer in the test, feeding records straight to `step`: truncated and oversized records, messages out of order, a bad Finished, a 1.2 downgrade, KeyUpdate floods |
+| interoperation | `openssl s_server` on loopback, driven through `stdlib/test_process.mdk`, with a test authority and a set of deliberately bad certificates |
+| effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
+
+Both Wycheproof and x509-limbo were reachable on 2026-11-16. The exact file
+names for each algorithm are confirmed when they are vendored. The RFC 8448
+traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
+until then they check the secrets, which depend only on the hash.
+
+The pure layers run under the interpreter and native. A live handshake against
+real sites is a manual probe and never a gate.
+
+## 8. Phases
+
+| Phase | Work | Needs |
+|---|---|---|
+| 0 | three projects, manifests, READMEs with claims ledgers, boundary tests, vendored vectors | |
+| 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
+| 2 | variable-time set: natural numbers, RSA verify, ECDSA verify, SHA-384 and SHA-512 | 0 |
+| 3 | `x509`: DER, parsing, name matching, path validation, trust stores | 2 |
+| 4 | `tls` engine: records, handshake codec, key schedule, state machine | 1 |
+| 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |
+| 6 | an HTTPS GET and an interoperation survey | 5 |
+| 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
+
+Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
+decision-bearing parts are the constant-time contract, path validation and the
+state machine. The vector-driven primitives are mechanical once their contract
+is written.
+
+Four things are measurements, to be taken when their phase is reached:
+
+- Whether `stdlib/crypto/hmac.mdk` and `stdlib/crypto/sha256.mdk` pass the
+  constant-time audit as they stand. The PDS signing layer carries its own
+  fixed-shape HMAC, which suggests they may not.
+- How many real servers refuse a client that offers only ChaCha20-Poly1305.
+  This sets the urgency of phase 7.
+- How long a handshake takes under the interpreter.
+- Whether `/etc/ssl/cert.pem` on macOS is a faithful enough view of the
+  system's trust settings.
+
+### Landing while CI is down
+
+None of this touches `compiler/` or `stdlib/`. Each project is developed on its
+own branch with native tests. A directory with a manifest is a project and
+needs a floor gate and a `test/gates.toml` row, whose shard is derived and
+cannot be validated without CI, so nothing merges to `main` until the flag is
+lifted. Enrolment is then one small PR per project. Compiler defects found
+along the way are drafted as issue files.
+
+## 9. Decisions
+
+Adopted under decision-triage on 2026-11-16 unless marked. Each can be
+overturned in one line.
+
+| # | Decision | Settled by |
+|---|---|---|
+| D1 | outside the stdlib | Val |
+| D2 | pure Medaka, no FFI | Val |
+| D3 | TLS 1.3, client only | Val; Zig's standard library began with the same cut |
+| D4 | effects carry the guarantees | Val |
+| D5 | three sibling projects | precedent: Haskell, OCaml and Rust all split this way |
+| D6 | the name `xcrypto` | `crypto` would capture stdlib imports; reversible |
+| D7 | a pure engine with thin drivers | the `pds/lib` and `pds/shell` law; `rustls` |
+| D8 | no verification switch, no separate verify name | long-term: a divergence must be loud |
+| D9 | no network revocation or intermediate fetching | it needs `Net` at top and breaks pinning |
+| D10 | `systemRoots` ignores `SSL_CERT_FILE` | an environment-chosen path is `FileRead` at top |
+| D11 | the `Trust` label | the `Sign` precedent and D4; the cost is one label in a caller's written bound |
+| D12 | variable-time code fenced by import scan, not a label | a label would reach every caller's signature |
+| D13 | ChaCha20-Poly1305 first, AES-GCM in phase 7 | constant time by construction; the reach is measured |
+| D14 | entropy drawn once, opaque, raw constructor fenced by scan | `Rand` cannot distinguish the sources |
