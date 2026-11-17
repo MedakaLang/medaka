@@ -418,7 +418,7 @@ test "narrowing: an unindexed column presents every row" =
       (withWhere (eEq (eColText "city") (eLitT "nyc")) (selectFrom "people")))
 
 test "narrowing: a rowid seek on a lower-case alias presents one candidate row" = expectEqual
-  (Ok [[CInt 2, CText "b"]])
+  (Ok [[CInt 2, CText "b", CInt 2]])
   (do
     db <- lowerDb
     let sel = withWhere (eEq (eColInt "id") (eLitI 2)) (selectFrom "t")

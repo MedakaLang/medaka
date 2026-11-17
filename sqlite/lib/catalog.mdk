@@ -2147,15 +2147,24 @@ export
 columnIndex : Table -> String -> Option Int
 columnIndex t n = findIndex (c => sameName (columnName c) n) t.columns
 
--- | `columnIndex`, then `rowid` / `_rowid_` / `oid` as the rowid alias column.
---   A declared column of that name wins, as in SQLite; a table with no alias
---   answers `None`.
+-- | `columnIndex`, then `rowid` / `_rowid_` / `oid` as the rowid alias column,
+--   or on a table with no alias as the hidden slot after the declared columns
+--   (`rowidSlot`).  A declared column of that name wins, as in SQLite, and
+--   shadows only its own name.
 --
 -- > map (t => resolveColumn t "rowid") (readCreateTable "create table t(id integer primary key, name text)")
 -- Ok (Some 0)
+-- > map (t => resolveColumn t "oid") (readCreateTable "create table t(a text, b int)")
+-- Ok (Some 2)
 export
 resolveColumn : Table -> String -> Option Int
 resolveColumn t n = map (r => r.slot) (columnRef t n)
+
+-- | Where a query's row holds the rowid when the table has no alias: one slot
+--   after the declared columns.
+export
+rowidSlot : Table -> Int
+rowidSlot t = length t.columns
 
 -- | Where a name points in a row and what a comparison needs to know about it.
 public export data ColumnRef = ColumnRef {
@@ -2171,7 +2180,7 @@ public export data ColumnType = ColumnType {
 } deriving (Eq, Debug)
 
 -- | `resolveColumn`'s answer with the column's affinity and collation.  The
---   rowid alias is an INTEGER column ordered by bytes.
+--   rowid alias and the hidden rowid slot are INTEGER columns ordered by bytes.
 --
 -- > map (t => map (r => r.slot) (columnRef t "oid")) (readCreateTable "create table t(id integer primary key, name text)")
 -- Ok (Some 0)
@@ -2180,10 +2189,19 @@ columnRef : Table -> String -> Option ColumnRef
 columnRef t n = match columnIndex t n
   Some i => Some (refOfColumn i (nthColumn t i))
   None =>
-    if elem (foldName n) ["ROWID", "_ROWID_", "OID"] then
-      map (i => refOfColumn i (nthColumn t i)) t.rowidAlias
+    if isRowidName n then match t.rowidAlias
+      Some i => Some (refOfColumn i (nthColumn t i))
+      None => Some ColumnRef { slot = rowidSlot t, columnType = Some rowidType }
     else
       None
+
+-- | Is this one of the three names SQLite gives a table's rowid?
+export
+isRowidName : String -> Bool
+isRowidName n = elem (foldName n) ["ROWID", "_ROWID_", "OID"]
+
+rowidType : ColumnType
+rowidType = ColumnType { typeAffinity = AffInt, typeCollation = Ok Binary }
 
 refOfColumn : Int -> Column -> ColumnRef
 refOfColumn i c = ColumnRef { slot = i, columnType = Some (typeOfColumn c) }

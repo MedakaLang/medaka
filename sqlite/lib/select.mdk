@@ -24,7 +24,7 @@ import i64
 import lib.sqlite.{
   Db,
   scanTableRowsIpk,
-  tableRowsCells,
+  queryRowsCells,
   columnNames,
   findTable,
   seekTableRow,
@@ -2548,7 +2548,7 @@ triplesFrom : Db ->
 triplesFrom _ [] _ = Ok []
 triplesFrom db ((real, eff) :: rest) off = do
   table <- findTable db real
-  more <- triplesFrom db rest (off + length table.columns)
+  more <- triplesFrom db rest (off + viewWidth table)
   Ok ((eff, table, off) :: more)
 
 firstCellOf : List Cell -> Cell
@@ -2657,7 +2657,11 @@ planForEquality table col lit =
     PlanScan
   else match C.columnRef table col
     None => PlanScan
-    Some ref => planForTarget table col (seekTarget ref lit)
+    Some ref =>
+      if ref.slot >= C.rowidSlot table then
+        PlanScan
+      else
+        planForTarget table col (seekTarget ref lit)
 
 -- The target a seek looks for: the literal after the affinity the filter would
 -- apply to it, as `column = literal`.
@@ -2696,7 +2700,8 @@ isRowidColumn table name = match C.resolveColumn table name
   None => False
 
 -- | The candidate rows a plan produces for a single-table query — what the
---   WHERE filter sees, before it runs.  Exposed so a test can count them.
+--   WHERE filter sees, before it runs: each row's declared cells, then its
+--   rowid.  Exposed so a test can count them.
 export
 planCandidateRows : Db -> Plan -> Select -> Result String (List (List Cell))
 planCandidateRows db plan (Select { from = tbl }) = do
@@ -2710,7 +2715,7 @@ planRowCells : Db ->
   Result String (List (List Cell))
 planRowCells db plan tbl table = do
   rows <- planRows db plan tbl
-  tableRowsCells table rows
+  queryRowsCells table rows
 
 -- A seek the database cannot serve — no index, an index shape this library
 -- does not model, a corrupt one — falls back to the full scan.  Narrowing is
@@ -2743,14 +2748,14 @@ runPlanned : Db -> Plan -> Select -> Result String (List (List Cell))
 runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
     table <- findTable db tbl
-    let lookup = mkLookup table
+    let lookup = planLookup tbl table
     rawRows <- planRowCells db plan tbl table
     pred <- compileWhere lookup w
     let kept = filter pred rawRows
     if isAggregate gb h ob cols then
       runGrouped lookup gb h ob cols kept
     else
-      runFlat lookup ob cols kept
+      runFlat (tableMask table) lookup ob cols kept
 
 runPipelineJoined : Db -> Select -> Result String (List (List Cell))
 runPipelineJoined db sel0 = do
@@ -2760,32 +2765,33 @@ runPipelineJoined db sel0 = do
 runJoined : Db -> Select -> Result String (List (List Cell))
 runJoined db (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
-    (lookup, rawRows) <- sourceRows db tbl fa js
+    (lookup, mask, rawRows) <- sourceRows db tbl fa js
     pred <- compileWhere lookup w
     let kept = filter pred rawRows
     if isAggregate gb h ob cols then
       runGrouped lookup gb h ob cols kept
     else
-      runFlat lookup ob cols kept
+      runFlat mask lookup ob cols kept
 
--- FROM + JOINs → (combined column resolver, materialized wide rows).
+-- FROM + JOINs → (combined column resolver, `SELECT *` mask, materialized wide
+-- rows).  A wide row is each table's declared cells and its hidden rowid slot.
 --
 -- An aliased `from` table with NO joins still routes through the join machinery
 -- (a one-table `mkJoinLookup`) so that `alias.column` resolves and the real name
 -- is hidden — matching SQLite.  The un-aliased, un-joined case never reaches
 -- here: `runPipelineCore` sends it down the planned single-table path, whose
--- lookup is `mkLookup` over the one CREATE TABLE.
+-- lookup is `planLookup` over the one CREATE TABLE.
 sourceRows : Db ->
   String ->
   Option String ->
   List Join ->
-  Result String (Resolver, List (List Cell))
+  Result String (Resolver, List Bool, List (List Cell))
 sourceRows db tbl fromAlias js = do
   let fromRef = (tbl, optOr fromAlias tbl)
   infos <- gatherJoinInfos db (fromRef :: map joinRefPair js) 0 []
   let lookup = mkJoinLookup (map infoLookup infos)
   joined <- runJoins lookup infos js
-  Ok (lookup, joined)
+  Ok (lookup, joinMask infos, joined)
 
 -- (real table name to scan, effective name to resolve qualified references by).
 joinRefPair : Join -> (String, String)
@@ -2814,15 +2820,16 @@ isAggregate gb h ob cols = match (gb, h)
 -- allowance (ORDER BY on a column that is NOT in the select list) working.
 -- ---------------------------------------------------------------------------
 
-runFlat : Resolver ->
+runFlat : List Bool ->
+  Resolver ->
   List (SqlExpr, Bool) ->
   List SqlExpr ->
   List (List Cell) ->
   Result String (List (List Cell))
-runFlat lookup ob cols kept = do
+runFlat mask lookup ob cols kept = do
   projEvals <- compileProjections lookup cols
   sortKeys <- compileSortKeys lookup ob
-  Ok (map fst (sortPairs sortKeys (pairRows cols projEvals kept)))
+  Ok (map fst (sortPairs sortKeys (flatPairs mask cols projEvals kept)))
 
 -- ---------------------------------------------------------------------------
 -- The grouped path
@@ -3272,6 +3279,22 @@ pairRows : List SqlExpr ->
 pairRows [] _ rows = map (r => (r, r)) rows
 pairRows _ evals rows = map (r => (map (g => g r) evals, r)) rows
 
+-- `pairRows` for the ungrouped path.  `SELECT *` projects the declared columns
+-- of every source: `mask` is `True` at a declared column's slot and `False` at
+-- the hidden rowid slot of a source.
+flatPairs : List Bool ->
+  List SqlExpr ->
+  List (List Cell -> Cell) ->
+  List (List Cell) ->
+  List (List Cell, List Cell)
+flatPairs mask [] _ rows = map (r => (keepMasked mask r, r)) rows
+flatPairs _ cols evals rows = pairRows cols evals rows
+
+keepMasked : List Bool -> List Cell -> List Cell
+keepMasked (True :: ms) (c :: cs) = c :: keepMasked ms cs
+keepMasked (False :: ms) (_ :: cs) = keepMasked ms cs
+keepMasked _ _ = []
+
 compileProjections : Resolver ->
   List SqlExpr ->
   Result String (List (List Cell -> Cell))
@@ -3384,15 +3407,17 @@ dropTakeList of_ lm xs =
     Some n => take n afterOffset
     None => afterOffset
 
--- Resolve column names against the table's catalog entry (`C.resolveColumn`).
--- The implicit rowid column (and its aliases _rowid_ / oid) resolves to
--- the rowid-alias column, whose cell already holds the rowid value
--- (`tableRowCells`) — matching SQLite, where those three names
--- are aliases of the IPK on a rowid table.  A declared column is tried FIRST,
--- so a real user column literally named rowid shadows the alias (also SQLite's
--- rule).  See findings/sql-arith-rowid-coercion.md for the non-IPK edge.
-mkLookup : C.Table -> Resolver
-mkLookup = C.columnRef
+-- The resolver of the planned single-table path: a column name, bare or, for a
+-- rowid name, qualified by the table (`t.rowid`).  Any other qualified name
+-- stays unresolved on this path; the join machinery resolves those.
+planLookup : String -> C.Table -> Resolver
+planLookup tbl table name = match C.columnRef table name
+  Some r => Some r
+  None => match countDots (stringToChars name) 0 (stringLength name) 0
+    1 => match splitOnDot name
+      (q, col) =>
+        if q == tbl && C.isRowidName col then C.columnRef table col else None
+    _ => None
 
 compileWhere : Resolver -> Option SqlExpr -> Result String (List Cell -> Bool)
 compileWhere _ None = Ok (_ => True)
@@ -3402,43 +3427,72 @@ compileWhere lookup (Some e) = compilePred lookup e
 -- Join execution: gather tables, combined lookup, nested-loop join
 -- ---------------------------------------------------------------------------
 
--- Per-table join info: (name, table, materialized cell rows, base offset,
--- column width).  The base offset is the number of columns in all PRECEDING
--- tables — so a column at index `i` in this table sits at `offset + i` in the
--- combined row.  `width` is derived from the schema's column count (NOT
--- `length (head rows)`), so it's correct even when the table has zero rows —
--- needed to null-pad a LEFT JOIN's unmatched right side.
+-- One table of a FROM clause: the name qualified references resolve by (the
+-- alias when there is one), the table, its rows as a query sees them
+-- (`queryRowsCells`), the slot where its cells start in the combined row and
+-- their count.  The width is `viewWidth` of the SCHEMA, not `length (head rows)`,
+-- so it is right when the table has no rows: a LEFT JOIN null-pads an unmatched
+-- right side by it.
+data JoinSource = JoinSource {
+  srcName : String,
+  srcTable : C.Table,
+  srcRows : List (List Cell),
+  srcOffset : Int,
+  srcWidth : Int,
+}
+
+-- The cells a query's row holds for one table: its declared columns and the
+-- hidden rowid slot.
+viewWidth : C.Table -> Int
+viewWidth table = C.rowidSlot table + 1
+
 -- Each input is `(real name, effective name)`: the table is SCANNED by its real
--- name (`findTable`/`scanTableRowsIpk`/`columnNames`) but its info tuple stores
--- the effective name in the name slot, so `mkJoinLookup` matches qualified references
--- against the alias (when present) rather than the real name.
+-- name but its source stores the effective name, so `mkJoinLookup` matches
+-- qualified references against the alias (when present) rather than the real
+-- name.  `off` is the width of all PRECEDING tables.
 gatherJoinInfos : Db ->
   List (String, String) ->
   Int ->
-  List (String, C.Table, List (List Cell), Int, Int) ->
-  Result String (List (String, C.Table, List (List Cell), Int, Int))
+  List JoinSource ->
+  Result String (List JoinSource)
 gatherJoinInfos _ [] _ acc = Ok (reverse acc)
 gatherJoinInfos db ((real, eff) :: rest) off acc = do
   (table, rows) <- scanTableRowsIpk db real
-  cols <- columnNames db real
-  let width = length cols
-  cellsRows <- tableRowsCells table rows
+  cellsRows <- queryRowsCells table rows
+  let width = viewWidth table
   gatherJoinInfos
     db
     rest
     (off + width)
-    ((eff, table, cellsRows, off, width) :: acc)
+    (JoinSource {
+        srcName = eff,
+        srcTable = table,
+        srcRows = cellsRows,
+        srcOffset = off,
+        srcWidth = width,
+      }
+      :: acc)
 
--- Project a full info tuple to the (name, table, offset) triple the lookup needs.
-infoLookup : (String, C.Table, List (List Cell), Int, Int) ->
-  (String, C.Table, Int)
-infoLookup (name, table, _, off, _) = (name, table, off)
+-- A source projected to the (name, table, offset) triple the lookup needs.
+infoLookup : JoinSource -> (String, C.Table, Int)
+infoLookup (JoinSource { srcName = n, srcTable = t, srcOffset = o }) = (n, t, o)
 
-infoCells : (String, C.Table, List (List Cell), Int, Int) -> List (List Cell)
-infoCells (_, _, cells, _, _) = cells
+infoCells : JoinSource -> List (List Cell)
+infoCells (JoinSource { srcRows = rs }) = rs
 
-infoWidth : (String, C.Table, List (List Cell), Int, Int) -> Int
-infoWidth (_, _, _, _, w) = w
+infoWidth : JoinSource -> Int
+infoWidth (JoinSource { srcWidth = w }) = w
+
+-- The `SELECT *` mask over the combined row: each table's declared columns kept,
+-- its hidden slot dropped.
+joinMask : List JoinSource -> List Bool
+joinMask infos = flatMap (i => tableMask (infoTable i)) infos
+
+infoTable : JoinSource -> C.Table
+infoTable (JoinSource { srcTable = t }) = t
+
+tableMask : C.Table -> List Bool
+tableMask table = map (_ => True) table.columns ++ [False]
 
 -- Build the combined column resolver over the ordered table infos.  A qualified
 -- `table.column` resolves within that table (offset + its column index); a bare
@@ -3481,7 +3535,7 @@ shiftRef off r = C.ColumnRef { slot = off + r.slot, columnType = r.columnType }
 -- `joins`.  The accumulated LEFT width is threaded so RIGHT/FULL can null-pad the
 -- left side even when the left side is empty.
 runJoins : Resolver ->
-  List (String, C.Table, List (List Cell), Int, Int) ->
+  List JoinSource ->
   List Join ->
   Result String (List (List Cell))
 runJoins _ [] _ = Ok []
@@ -3493,9 +3547,7 @@ runJoins lookup (headInfo :: tailInfos) js =
     (zipJoins js tailInfos)
 
 -- Pair each join with its table's cells + width (parallel lists; over-length is dropped).
-zipJoins : List Join ->
-  List (String, C.Table, List (List Cell), Int, Int) ->
-  List (Join, List (List Cell), Int)
+zipJoins : List Join -> List JoinSource -> List (Join, List (List Cell), Int)
 zipJoins [] _ = []
 zipJoins _ [] = []
 zipJoins (j :: js) (info :: infos) =
