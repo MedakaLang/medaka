@@ -563,6 +563,9 @@ ridStatements c =
       "SELECT rowid, * FROM t",
       "SELECT * FROM t JOIN u ON t.rowid = u.k",
       "SELECT * FROM u LEFT JOIN t ON u.k = t.rowid ORDER BY u.k",
+      "SELECT u.k, t.rowid, w.k FROM u LEFT JOIN t ON u.k = t.rowid LEFT JOIN u AS w ON w.k = u.k ORDER BY u.k",
+      "SELECT t.rowid, u.k FROM t RIGHT JOIN u ON t.rowid = u.k ORDER BY u.k",
+      "SELECT t.rowid, u.k FROM t FULL JOIN u ON t.rowid = u.k ORDER BY u.k, t.rowid",
     ]
 
 ridCases : List Case

@@ -2618,9 +2618,11 @@ everyNth stride xs = map snd (filter ((i, _) => i % stride == 0) (indexed xs))
 -- section 7).  They stay out of the sample, and each is a kept divergence.  So
 -- is a grouped query that selects a column the grouping does not name: `sqlite3`
 -- answers with an arbitrary row of the group, this library refuses it (the
--- grouped path's "must appear in the GROUP BY clause" rule).
+-- grouped path's "must appear in the GROUP BY clause" rule).  The mixed star
+-- `SELECT rowid, *` is a parse error here (contract section 2 Out, D15).
 keptRefusals : List String
 keptRefusals = [
+  "SELECT rowid, * FROM t",
   "SELECT id FROM t WHERE name = 'ADA' COLLATE BINARY",
   "SELECT a FROM t WHERE +a = 1",
   "SELECT id, name FROM t GROUP BY 1 ORDER BY 1",
@@ -2673,6 +2675,9 @@ test "corpus: comparisons, affinity, storage-class order, collation, seeks and w
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
+
+test "corpus: rowid, _rowid_ and oid on every table shape answer as sqlite3" =
+  corpusDiffRow Rid 2
 
 -- Sorting, grouping, DISTINCT and min/max under a collation are not sampled by
 -- the stride above, and a dedup that ignores the collation shows only on values

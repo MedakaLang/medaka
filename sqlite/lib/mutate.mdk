@@ -73,6 +73,7 @@ import lib.sqlite.{
   schemaNotUtf8,
   scanTableRowsIpk,
   tableRowsCells,
+  withRowid,
 }
 import lib.catalog.{
   Catalog,
@@ -353,7 +354,7 @@ partitionGo : (List Cell -> Bool) ->
   (List (Int, List Cell), Int)
 partitionGo _ [] acc n = (reverse acc, n)
 partitionGo pred ((rowid, cells) :: rest) acc n =
-  if pred cells then
+  if pred (withRowid rowid cells) then
     partitionGo pred rest acc (n + 1)
   else
     partitionGo pred rest ((rowid, cells) :: acc) n
@@ -464,9 +465,10 @@ applyUpdateGo t pred assigns xs0 acc0 n0 = go xs0 acc0 n0
   where
     go [] acc n = Ok (reverse acc, n)
     go ((rowid, cells) :: rest) acc n =
-      if pred cells then do
-        -- Evaluate every RHS against the ORIGINAL cells first, then apply.
-        resolved <- evalAssignsAt t assigns cells []
+      if pred (withRowid rowid cells) then do
+        -- Evaluate every RHS against the ORIGINAL row first, then apply to the
+        -- declared cells: the rowid slot of the view is never written back.
+        resolved <- evalAssignsAt t assigns (withRowid rowid cells) []
         let newCells = applyCellAssigns resolved cells
         go rest ((rowid, newCells) :: acc) (n + 1)
       else

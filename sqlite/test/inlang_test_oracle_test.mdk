@@ -73,7 +73,7 @@ suites = [
   ("index_seek_test", 15),
   ("plan_test", 27),
   ("blob_compare_test", 3),
-  ("catalog_test", 175),
+  ("catalog_test", 178),
   ("db_value_test", 6),
   ("engine_test", 16),
 ]
@@ -127,7 +127,7 @@ exemptNames = map fst exempt
 libSuites : List (String, Int)
 libSuites = [
   ("btree", 1),
-  ("catalog", 37),
+  ("catalog", 39),
   ("header", 2),
   ("overflow", 23),
   ("recordenc", 7),
@@ -194,7 +194,7 @@ libFloorExpectation name = match lookup name (libResults ())
 test "sqlite/lib/btree.mdk executed >= 1 assertions" =
   libFloorExpectation "btree"
 
-test "sqlite/lib/catalog.mdk executed >= 37 assertions" =
+test "sqlite/lib/catalog.mdk executed >= 39 assertions" =
   libFloorExpectation "catalog"
 
 test "sqlite/lib/header.mdk executed >= 2 assertions" =
@@ -364,7 +364,7 @@ test "sqlite/test/plan_test.mdk executed >= 27 assertions" =
 test "sqlite/test/blob_compare_test.mdk executed >= 3 assertions" =
   floorExpectation "blob_compare_test"
 
-test "sqlite/test/catalog_test.mdk executed >= 175 assertions" =
+test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
   floorExpectation "catalog_test"
 
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =

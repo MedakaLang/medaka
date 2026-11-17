@@ -1206,10 +1206,12 @@ test "resolveColumn prefers a declared column of that name" =
       (tableOf "CREATE TABLE t(rowid TEXT, id INTEGER PRIMARY KEY)")
       "rowid")
 
-test "resolveColumn on a table with no alias does not invent a column" =
+test "resolveColumn on a table with no alias answers the slot after the columns" =
   expectEqual
-    None
-    (resolveColumn (tableOf "CREATE TABLE t(id TEXT PRIMARY KEY, b)") "rowid")
+    [Some 2, Some 2, Some 2]
+    (map (resolveColumn (tableOf "CREATE TABLE t(id TEXT PRIMARY KEY, b)")) [
+      "rowid", "_RowId_", "OID"
+    ])
 
 -- ── Padding a short row ─────────────────────────────────────────────────────
 
@@ -1611,6 +1613,32 @@ test "columnRef answers the rowid alias as an INTEGER ordered by bytes" =
   expectEqual
     (Some ColumnType { typeAffinity = AffInt, typeCollation = Ok Binary })
     (columnRef aliasTable "oid" |> andThenType)
+
+test "columnRef answers a table with no alias's rowid as the slot, INTEGER, by bytes" =
+  expectEqual
+    (Some ColumnRef {
+      slot = 2,
+      columnType =
+        Some ColumnType { typeAffinity = AffInt, typeCollation = Ok Binary },
+    })
+    (columnRef (tableOf "CREATE TABLE t(a TEXT, b)") "Rowid")
+
+test "a declared column named rowid shadows only that name" =
+  expectEqual
+    [Some 1, Some 2, Some 2]
+    (map
+      (n => map (r => r.slot) (columnRef shadowTable n))
+      ["ROWID", "oid", "_rowid_"])
+
+test "the declared column that shadows rowid keeps its own affinity" =
+  expectEqual
+    (Some (Some AffText))
+    (map
+      (r => map (t => t.typeAffinity) r.columnType)
+      (columnRef shadowTable "rowid"))
+
+shadowTable : Table
+shadowTable = tableOf "CREATE TABLE t(a, rowid TEXT)"
 
 andThenType : Option ColumnRef -> Option ColumnType
 andThenType None = None

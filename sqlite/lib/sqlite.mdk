@@ -313,6 +313,36 @@ rowsCellsGo table (row :: rest) acc = do
   cells <- tableRowCells table row
   rowsCellsGo table rest (cells :: acc)
 
+-- | A stored row as a query addresses it: `tableRowCells`'s cells followed by one
+--   hidden slot holding the rowid, which is where `rowid`, `_rowid_` and `oid`
+--   point on a table with no rowid alias (`lib.catalog.columnRef`).  Writers keep
+--   `tableRowCells`: they rebuild a row from its declared cells, and a slot
+--   appended there would be written.
+export
+queryRowCells : C.Table -> Row -> Result String (List Cell)
+queryRowCells table row = do
+  cells <- tableRowCells table row
+  Ok (withRowid (rowRowid row) cells)
+
+-- | `queryRowCells` over every row, in order; the first `Err` is the answer.
+export
+queryRowsCells : C.Table -> List Row -> Result String (List (List Cell))
+queryRowsCells table rows = queryRowsGo table rows []
+
+queryRowsGo : C.Table ->
+  List Row ->
+  List (List Cell) ->
+  Result String (List (List Cell))
+queryRowsGo _ [] acc = Ok (reverse acc)
+queryRowsGo table (row :: rest) acc = do
+  cells <- queryRowCells table row
+  queryRowsGo table rest (cells :: acc)
+
+-- | The declared cells of a row followed by its rowid, as a query sees it.
+export
+withRowid : Int -> List Cell -> List Cell
+withRowid rowid cells = cells ++ [CInt rowid]
+
 substituteAlias : Option Int -> Int -> Int -> List Cell -> List Cell
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.
 -- lint-disable-next-line rule-threaded-invariant
