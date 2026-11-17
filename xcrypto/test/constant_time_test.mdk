@@ -1,0 +1,311 @@
+{- | The constant-time audit over scratch subjects: the harness's controls.
+
+   Each control writes a small module `lib/subject.mdk` and a probe in a
+   scratch project, and runs `runAudit` on it at `O0`, `O2` or both. C1 is
+   straight-line `U32` code and must be clean at both levels, which also
+   holds that the division arm does not flag the literal divisor of
+   `U32.rotateLeft`. C2 to C10 must each raise the finding of the arm they
+   exist for, naming the subject's function: C2 a secret `if` (`O0`; at
+   `O2` it is if-converted and unseen, which C2 pins), C3 a panic guard on a
+   secret bit, C4 a secret array index, C5 `Int` addition on secret bytes,
+   C6 a division by a public non-literal (the division arm, `O0`), C7 a
+   probe that declassifies before printing its taint line (liveness), C8
+   C2's subject without `@noinline`, inlined into the probe (the inlining
+   arm, `O0`), C9 a probe that reads an uninitialised byte (origin), C10 an
+   allocation sized by a secret. C11 is the slice's own: a secret `if` in a
+   module that is not audited, reached by a tail call from an audited
+   function, whose frame the tail call removes (`O0`).
+
+   Runs natively: the controls spawn `medaka`, clang and valgrind, and the
+   interpreter binds no subprocess extern. -}
+import string.{lines, startsWith, unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectFindings,
+  expectLineContainsAll,
+  expectNoFindings,
+}
+import testkit.ct_audit.{
+  Audit(..),
+  Level(..),
+  Probe(..),
+  runAudit,
+  withToolchain,
+}
+import testkit.scratch.{withTree}
+import u32 as U32
+
+-- # Scratch subjects
+
+manifest : (String, String)
+manifest =
+  ("medaka.toml", "[package]\nname = \"ctsubject\"\nversion = \"0.1.0\"\n")
+
+-- | The externs every probe declares, after its import of `entries`, and
+-- the first lines of its `main`: two tainted `U32` secrets `a` and `b`.
+probeHead : String -> String
+probeHead entries =
+  "import u32 as U32\nimport lib.subject.{\{entries}}\n"
+    ++ r"""
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+extern ctUninitByte : Int -> <FFI "c"> Int
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  let a = U32.truncate (ctTaint 200)
+  let b = U32.truncate (ctTaint 3)
+"""
+
+-- | The taint, output and collection lines for the output `r`.
+probeTail : String
+probeTail =
+  r"""  println "taint r \{ctVbits (U32.toInt r)}"
+  println "out \{ctDeclassify (U32.toInt r)}"
+  println "gc \{ctGcCount 0 - gc0}"
+"""
+
+-- | A probe importing `entries` that binds the `U32` output `r` to `call`.
+probe : String -> String -> String
+probe entries call = probeHead entries ++ "  let r = \{call}\n" ++ probeTail
+
+-- | How `control` hands its grader the audit of the scratch probe at a level.
+type Auditor = Level -> <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit
+
+{- | Runs `grade` with the audit of `probeText` at a level, in a scratch
+   project holding the modules `libFiles` and auditing `lib.subject`, under
+   a toolchain of its own. -}
+controlOver : List (String, String) ->
+  String ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+controlOver libFiles probeText grade = withToolchain (tc => withTree ([
+    manifest,
+    ("probe.mdk", probeText),
+  ]
+  ++ libFiles) (dir =>
+  grade
+    (runAudit tc Probe {
+      root = dir,
+      main = "probe.mdk",
+      audited = ["lib.subject"],
+    })))
+
+-- | `controlOver` with `subjectText` as the one module, `lib/subject.mdk`.
+control : String ->
+  String ->
+  (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+control subjectText probeText grade =
+  controlOver [("lib/subject.mdk", subjectText)] probeText grade
+
+findingsOf : Result String Audit -> Result String (List String)
+findingsOf audit = map (a => (a : Audit).findings) audit
+
+-- | The audit ran and found nothing.
+clean : String -> Result String Audit -> Expectation
+clean what audit = expectNoFindings what (findingsOf audit)
+
+-- | The audit ran and one of its findings holds every needle.
+flagged : String -> List String -> Result String Audit -> Expectation
+flagged what needles audit = match findingsOf audit
+  Err e => Fail "\{what}: the audit could not run: \{e}" "findings" "an Err"
+  Ok found => expectAll [
+    expectFindings what (Ok found),
+    expectLineContainsAll needles (unlines found),
+  ]
+
+-- | The audit's findings that do not come from the arm whose findings start
+-- with `arm`.
+otherArms : String -> Result String Audit -> Result String (List String)
+otherArms arm audit =
+  map (found => filter (f => not (startsWith arm f)) found) (findingsOf audit)
+
+outLine : Result String Audit -> Option String
+outLine (Ok a) = find (startsWith "out ") (lines a.stdout)
+outLine (Err _) = None
+
+-- # The subjects
+
+-- | A subject module holding one function, `name` of type `signature`,
+-- with `attribute` above it and `body` as the right-hand side of
+-- `name a b`.
+subject : String -> String -> String -> String -> String
+subject attribute name signature body =
+  "import bytes as B\nimport u32 as U32\n\n\{attribute}export\n\{name} : \{signature}\n\{name} a b = \{body}\n"
+
+-- | `subject` for a `U32 -> U32 -> U32` function.
+subjectU32 : String -> String -> String -> String
+subjectU32 attribute name body = subject attribute name "U32 -> U32 -> U32" body
+
+noinline : String
+noinline = "@noinline\n"
+
+mixBody : String
+mixBody = "U32.bitXor (U32.rotateLeft (a + b) 7) b"
+
+-- | C1's subject computed in this process, over public values.
+mixHere : U32 -> U32 -> U32
+mixHere a b = U32.bitXor (U32.rotateLeft (a + b) 7) b
+
+chooseBody : String
+chooseBody = "if U32.toInt a > 100 then a + b else b"
+
+guardedBody : String
+guardedBody =
+  "if U32.toInt (U32.bitAnd a 1) == 1 then panic \"subject: odd\" else a + b"
+
+pickBody : String
+pickBody =
+  "U32.bitXor (U32.truncate [|1, 2, 3, 4, 5, 6, 7, 8|][U32.toInt (U32.bitAnd a 7)]) b"
+
+sizedBody : String
+sizedBody =
+  "U32.truncate (B.length (B.fromArrayAssumeByteDomain (arrayMake (U32.toInt (U32.bitAnd a 15)) 0))) + b"
+
+-- | C1's probe with its taint line read from a declassified copy.
+declassifiedProbe : String
+declassifiedProbe =
+  probeHead "mix"
+    ++ "  let r = mix a b\n"
+    ++ r"""  println "taint r \{ctVbits (ctDeclassify (U32.toInt r))}"
+  println "out \{ctDeclassify (U32.toInt r)}"
+  println "gc \{ctGcCount 0 - gc0}"
+"""
+
+-- | C1's probe that also prints a byte the shim never initialised.
+uninitProbe : String
+uninitProbe =
+  probeHead "mix"
+    ++ "  let r = mix a b\n"
+    ++ r"""  let u = ctUninitByte 0
+  println "uninit \{u}"
+"""
+    ++ probeTail
+
+-- # The controls
+
+test "C1: straight-line U32 arithmetic is clean at O0 and O2" =
+  let want =
+    Some
+      "out \{intToString (U32.toInt (mixHere (U32.truncate 200) (U32.truncate 3)))}"
+  control (subjectU32 noinline "mix" mixBody) (probe "mix" "mix a b") (audit =>
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "C1 at O0" o0,
+      clean "C1 at O2" o2,
+      expectEqual want (outLine o0),
+      expectEqual want (outLine o2),
+    ])
+
+{- | At `O2` clang turns this `if` into a cmov, which memcheck does not
+   report, so the audit sees nothing there; that is why `O0` exists. -}
+test "C2: an if on a secret comparison is red at O0, unseen at O2" = control
+  (subjectU32 noinline "choose" chooseBody)
+  (probe "choose" "choose a b")
+  (audit => expectAll [
+    flagged "C2 at O0" ["O0:", "in audited lib.subject.choose"] (audit O0),
+    clean "C2 at O2" (audit O2),
+  ])
+
+test "C3: a panic guard on a secret bit is red at O0 and O2" = control
+  (subjectU32 noinline "guarded" guardedBody)
+  (probe "guarded" "guarded a b")
+  (audit => expectAll [
+    flagged "C3 at O0" ["O0:", "in audited lib.subject.guarded"] (audit O0),
+    flagged "C3 at O2" ["O2:", "lib.subject.guarded"] (audit O2),
+  ])
+
+test "C4: an array read at a secret index is red at O0 and O2" = control
+  (subjectU32 noinline "pick" pickBody)
+  (probe "pick" "pick a b")
+  (audit => expectAll [
+    flagged "C4 at O0" ["O0:", "in audited lib.subject.pick"] (audit O0),
+    flagged "C4 at O2" ["O2:", "lib.subject.pick"] (audit O2),
+  ])
+
+test "C5: Int addition on two secret bytes is red at O0 and O2" = control
+  (subject noinline "addBytes" "Int -> Int -> Int" "a + b")
+  (probe "addBytes" "U32.truncate (addBytes (ctTaint 200) (ctTaint 3))")
+  (audit => expectAll [
+    flagged "C5 at O0" ["O0:", "in audited lib.subject.addBytes"] (audit O0),
+    flagged "C5 at O2" ["O2:", "lib.subject.addBytes"] (audit O2),
+  ])
+
+test "C6: a division by a public non-literal is red at O0 by the division arm" = control
+  (subjectU32 noinline "scale" "a / b")
+  (probe "scale" "scale a (U32.truncate 7)")
+  (audit =>
+    let o0 = audit O0
+    expectAll [
+      flagged "C6 at O0" ["division:", "lib.subject.scale"] o0,
+      expectEqual (Ok []) (otherArms "division:" o0),
+    ])
+
+test "C7: a probe that declassifies before its taint line is red at O0 and O2" = control
+  (subjectU32 noinline "mix" mixBody)
+  declassifiedProbe
+  (audit => expectAll [
+    flagged "C7 at O0" ["liveness:", "taint r"] (audit O0),
+    flagged "C7 at O2" ["liveness:", "taint r"] (audit O2),
+  ])
+
+{- | Without `@noinline` Medaka inlines `choose` into the probe, where its
+   branch reports in the probe's own frame, which `O0` does not judge. -}
+test "C8: C2's subject inlined into the probe is red at O0" = control
+  (subjectU32 "" "choose" chooseBody)
+  (probe "choose" "choose a b")
+  (audit =>
+    let o0 = audit O0
+    expectAll [
+      flagged "C8 at O0" ["attribution:", "lib.subject.choose"] o0,
+      expectEqual (Ok []) (otherArms "attribution:" o0),
+    ])
+
+test "C9: a probe that reads an uninitialised byte is red at O0 and O2" = control
+  (subjectU32 noinline "mix" mixBody)
+  uninitProbe
+  (audit => expectAll [
+    flagged "C9 at O0" ["origin:", "traced to a heap allocation"] (audit O0),
+    flagged "C9 at O2" ["origin:", "traced to a heap allocation"] (audit O2),
+  ])
+
+test "C10: an allocation sized by a secret is red at O0 and O2" = control
+  (subjectU32 noinline "sized" sizedBody)
+  (probe "sized" "sized a b")
+  (audit => expectAll [
+    flagged "C10 at O0" ["O0:", "in audited lib.subject.sized"] (audit O0),
+    flagged "C10 at O2" ["O2:", "lib.subject.sized"] (audit O2),
+  ])
+
+-- | A module the C11 probe does not audit, holding C2's branch.
+helperModule : String
+helperModule =
+  "import u32 as U32\n\n@noinline\nexport\npickMax : U32 -> U32 -> U32\npickMax a b = \{chooseBody}\n"
+
+{- | `tailed` calls `pickMax` in tail position, so at run time the stack of
+   the branch holds `pickMax` and the probe's main but not `tailed`; at `O2`
+   the branch is if-converted, as C2's is. -}
+test "C11: a secret if reached by a tail call from audited code is red at O0" =
+  controlOver
+    [
+      ("lib/helper.mdk", helperModule),
+      (
+        "lib/subject.mdk",
+        "import u32 as U32\nimport lib.helper.{pickMax}\n\n@noinline\nexport\ntailed : U32 -> U32 -> U32\ntailed a b = pickMax (U32.bitXor a b) b\n",
+      ),
+    ]
+    (probe "tailed" "tailed a b")
+    (audit => expectAll [
+      flagged
+        "C11 at O0"
+        ["O0:", "outside the probe's own code, in lib.helper.pickMax"]
+        (audit O0),
+      clean "C11 at O2" (audit O2),
+    ])

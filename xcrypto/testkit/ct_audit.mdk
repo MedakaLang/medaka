@@ -1,0 +1,827 @@
+{- | The constant-time audit: whether a probe program's secrets reach a
+   branch, an address or a division in the modules under audit, on the
+   native engine.
+
+   `runAudit` builds the probe with `medaka build` against a runtime object
+   that carries the taint shim, `xcrypto/testkit/ct_shim.c`, and runs it
+   under valgrind's memcheck with the collector held off (`GC_DONT_GC=1`).
+   A probe declares the shim's functions as externs, marks its secrets with
+   ctTaint, calls the audited entries, prints `taint <label> <vbits>` for
+   each output (ctVbits before ctDeclassify) and `gc <collections>`
+   (ctGcCount), and declassifies a value before printing it. Each finding
+   comes from one of six arms, each decided in one line here:
+
+   - `O2`: every memcheck error is a finding, since clang turns a short
+     source branch into cmov, which memcheck does not report.
+   - `O0`: an error is a finding unless its innermost frame is the probe's
+     own code, where the FFI `Int` return check on ctTaint's result
+     branches; an audited frame is not required, since a tail call
+     (`musttail`) removes the audited caller's frame from the stack.
+   - Inlining: Medaka inlines at every clang level, so at `O0` each function
+     the probe imports by name from an audited module must be a `noinline`
+     function of the kept IR called directly from outside those modules.
+   - Origin: an error whose value memcheck does not trace to the client
+     request in ctTaint is a finding at either level.
+   - Liveness: every `taint` line is non-zero, the probe prints `gc 0` and
+     exits 0, and its no-taint run (`CT_NO_TAINT` set, ctTaint the
+     identity) has no error and no taint.
+   - Division: at `O0`, a division or remainder of the kept IR whose divisor
+     is not computed from literals alone, in a function reached by direct
+     calls from an audited module's functions, is a finding; the tagged
+     literal 32 of `U32.rotateLeft` is computed from literals.
+
+   A frame is in a module when its symbol decodes to it (`decodeSymbol`)
+   or its `define` follows an `; mdk-module` line naming it; the probe's
+   own module is the stem of its file name. The division arm does not
+   follow indirect calls. `withToolchain`
+   fails, never skips, when valgrind, `valgrind/memcheck.h` or clang is
+   missing, and every `Audit` carries the versions of valgrind and clang it
+   ran on. -}
+
+import hex.{decodeString}
+import list.{findMap, head, init, last, partitionResults, reverse, span}
+import map as M
+import path.{stem}
+import set as S
+import string.{
+  contains,
+  drop,
+  indexOf,
+  isDigit,
+  isUpper,
+  join,
+  lines,
+  startsWith,
+  stripPrefix,
+  stripSuffix,
+  take,
+  toChars,
+  toInt,
+  trim,
+  words,
+}
+import test.{Expectation(..)}
+import test_process.{
+  boundedVerb,
+  boundedVerbSeconds,
+  medakaBin,
+  underRoot,
+  withScratchDir,
+}
+import testkit.compiler_view.{Sexp(..), moduleDecls}
+
+-- # The shapes
+
+-- | The clang optimisation level a probe is built at.
+public export data Level = O0 | O2 deriving (Eq, Debug)
+
+{- | A probe program: `main`, a path relative to the project directory
+   `root`, calls entries of the modules whose ids `audited` lists, such as
+   `lib.hkdf`. -}
+public export data Probe = Probe {
+  root : String,
+  main : String,
+  audited : List String,
+}
+
+{- | One memcheck error: its first line, the origin of the uninitialised
+   value it reports (`"a client request at ctTaint"`, or `""` when memcheck
+   names none), and the symbols of its stack, innermost first. -}
+public export data MemError = MemError {
+  kind : String,
+  origin : String,
+  frames : List String,
+} deriving (Eq, Debug)
+
+{- | One audit of a probe at one level: memcheck's errors in the tainted
+   run, the findings, the probe's stdout, and the toolchain it ran on. -}
+public export data Audit = Audit {
+  level : Level,
+  errors : List MemError,
+  findings : List String,
+  stdout : String,
+  receipt : String,
+}
+
+{- | The runtime object with the shim linked in, in a scratch directory
+   that lives as long as the `withToolchain` body. -}
+export data Toolchain = Toolchain {
+  dir : String,
+  runtime : String,
+  valgrind : String,
+  receipt : String,
+}
+
+levelFlag : Level -> String
+levelFlag O0 = "-O0"
+levelFlag O2 = "-O2"
+
+levelName : Level -> String
+levelName O0 = "O0"
+levelName O2 = "O2"
+
+-- # Memcheck's log
+
+-- | A log line without its `==<pid>==` prefix and the blank after it.
+logText : String -> String
+logText line = match stripPrefix "==" line
+  None => line
+  Some rest => match indexOf "==" rest
+    None => line
+    Some i =>
+      let after = drop (i + 2) rest
+      optionOr after (stripPrefix " " after)
+
+isFrame : String -> Bool
+isFrame line = startsWith "   at 0x" line || startsWith "   by 0x" line
+
+-- | The function a stack line names: the text after the address, up to the
+-- object or source location in parentheses.
+frameSymbol : String -> String
+frameSymbol line = match indexOf ": " line
+  None => trim line
+  Some i =>
+    let rest = drop (i + 2) line
+    match indexOf " (" rest
+      Some j => take j rest
+      None => trim rest
+
+{- | The errors of a memcheck log, in the order it prints them.
+
+   An error is a line that starts at the margin and is followed by an
+   `at 0x` stack line; its stack runs to the first line that is not a
+   stack line, and its block to the next blank line. The origin is read
+   from that block's `Uninitialised value was created by` line and the
+   first frame under it. -}
+export
+parseMemcheck : String -> List MemError
+parseMemcheck text = errorsIn (map logText (lines text))
+
+errorsIn : List String -> List MemError
+errorsIn [] = []
+errorsIn (line :: rest) = match rest
+  next :: _ if isErrorHead line && startsWith "   at 0x" next =>
+    let (block, after) = span (/= "") rest
+    errorOf line block :: errorsIn after
+  _ => errorsIn rest
+
+isErrorHead : String -> Bool
+isErrorHead line = line /= "" && not (startsWith " " line)
+
+errorOf : String -> List String -> MemError
+errorOf kind block =
+  let (stack, aux) = span isFrame block
+  MemError {
+    kind = kind,
+    origin = originOf aux,
+    frames = map frameSymbol stack,
+  }
+
+originOf : List String -> String
+originOf [] = ""
+originOf (line :: rest) =
+  match stripPrefix " Uninitialised value was created by " line
+    Some what => match rest
+      frame :: _ if isFrame frame => "\{what} at \{frameSymbol frame}"
+      _ => what
+    None => originOf rest
+
+{- | The error contexts memcheck's `ERROR SUMMARY` line counts, which is
+   how many errors the log prints, or `None` without that line. -}
+errorContexts : String -> Option Int
+errorContexts text = findMap summaryContexts (map logText (lines text))
+
+summaryContexts : String -> Option Int
+summaryContexts line = do
+  rest <- stripPrefix "ERROR SUMMARY: " line
+  match words rest
+    _ :: "errors" :: "from" :: n :: "contexts" :: _ => toInt n
+    _ => None
+
+-- # Symbols
+
+{- | The module id and binding an emitted symbol names, or `None` for a
+   symbol of another shape.
+
+   `mdk.user.<hex>` and `mdk.worker.raw.<hex>` carry the hex of
+   `m<hex of the module id>__<binding>`. -}
+export
+decodeSymbol : String -> Option (String, String)
+decodeSymbol symbol = do
+  outer <- symbolHex symbol
+  name <- fromResult (decodeString outer)
+  rest <- stripPrefix "m" name
+  i <- indexOf "__" rest
+  moduleId <- fromResult (decodeString (take i rest))
+  let binding = drop (i + 2) rest
+  if moduleId == "" || binding == "" then None else Some (moduleId, binding)
+
+symbolHex : String -> Option String
+symbolHex symbol = match stripPrefix "mdk.user." symbol
+  Some h => Some h
+  None => stripPrefix "mdk.worker.raw." symbol
+
+-- | `module.binding` for a decodable symbol, the symbol itself otherwise.
+symbolLabel : String -> String
+symbolLabel symbol = match decodeSymbol symbol
+  Some (moduleId, binding) => "\{moduleId}.\{binding}"
+  None => symbol
+
+-- # The kept IR
+
+{- | One `define` of the kept IR: its symbol, the module id its
+   `; mdk-module` line names (that line's raw tag when it names no module,
+   such as "program" or an impl), whether it is marked `noinline`, and its
+   body's lines. -}
+data IrFn = IrFn {
+  symbol : String,
+  owner : String,
+  noinline : Bool,
+  body : List String,
+}
+
+readIr : String -> List IrFn
+readIr text = irGo (lines text) ""
+
+irGo : List String -> String -> List IrFn
+irGo [] _ = []
+irGo (line :: rest) owner = match stripPrefix "; mdk-module " line
+  Some tag => irGo rest (ownerOf tag)
+  None => match defineSymbol line
+    Some symbol =>
+      let (body, after) = span (/= "}") rest
+      IrFn {
+          symbol = symbol,
+          owner = owner,
+          noinline = contains " noinline" line,
+          body = body,
+        }
+        :: irGo after ""
+    None => irGo rest owner
+
+ownerOf : String -> String
+ownerOf tag = match stripPrefix "module." tag
+  Some h => optionOr tag (fromResult (decodeString h))
+  None => tag
+
+defineSymbol : String -> Option String
+defineSymbol line =
+  if startsWith "define " line then do
+    i <- indexOf "@" line
+    let rest = drop (i + 1) line
+    j <- indexOf "(" rest
+    Some (take j rest)
+  else
+    None
+
+{- | The function a `call` on `line` names directly, or `None` for an
+   indirect call and for any other line. The callee is the first word that
+   holds a `(` it does not start with: `@f(i64` in `call tailcc i64
+   @f(i64 %a)`, `%t5(i64` for a call through a register. -}
+directCallee : String -> Option String
+directCallee line = do
+  i <- indexOf "call " line
+  word <- find
+    (w => contains "(" w && not (startsWith "(" w))
+    (words (drop (i + 5) line))
+  j <- indexOf "(" word
+  stripPrefix "@" (take j word)
+
+-- # The division arm
+
+divisionOps : List String
+divisionOps = ["udiv", "sdiv", "urem", "srem", "fdiv", "frem"]
+
+-- | Instructions whose result is a constant when their operands are.
+foldingOps : List String
+foldingOps = [
+  "add",
+  "sub",
+  "mul",
+  "shl",
+  "lshr",
+  "ashr",
+  "and",
+  "or",
+  "xor",
+  "trunc",
+  "zext",
+  "sext",
+  "bitcast",
+  "sitofp",
+  "uitofp",
+  "fptrunc",
+  "fpext",
+]
+
+-- | `(register, right-hand side)` of an assignment line.
+assignment : String -> Option (String, String)
+assignment line = do
+  let text = trim line
+  i <- indexOf " = " text
+  let register = take i text
+  if startsWith "%" register then Some (register, drop (i + 3) text) else None
+
+-- | The value operands of a binary or cast instruction's right-hand side.
+operandsOf : String -> List String
+operandsOf rhs = match reverse (words rhs)
+  _ :: "to" :: x :: _ => [x]
+  b :: a :: _ => [optionOr a (stripSuffix "," a), b]
+  _ => []
+
+isLiteral : String -> Bool
+isLiteral operand = match toList (toChars operand)
+  c :: _ if isDigit c => True
+  '-' :: c :: _ => isDigit c
+  _ => elem operand ["true", "false"]
+
+{- | Whether `operand` is computed from literals alone by the folding
+   instructions, looked up in `defs`, the assignments of its function.
+   `fuel` bounds the chase. -}
+isConstant : M.Map String String -> Int -> String -> Bool
+isConstant defs fuel operand =
+  if isLiteral operand then
+    True
+  else if fuel == 0 then
+    False
+  else match M.get operand defs
+    Some rhs => match words rhs
+      op :: _ if elem op foldingOps =>
+        all (isConstant defs (fuel - 1)) (operandsOf rhs)
+      _ => False
+    None => False
+
+-- | A finding for a division on `line` of `fn` whose divisor is not a
+-- constant; `root` names the audited function it was reached from.
+divisionOn : M.Map String String -> String -> IrFn -> String -> Option String
+divisionOn defs root fn line = do
+  (_, rhs) <- assignment line
+  op <- head (words rhs)
+  divisor <- last (operandsOf rhs)
+  if elem op divisionOps && not (isConstant defs 32 divisor) then
+    Some
+      "division: \{op} by \{divisor} in \{symbolLabel fn.symbol} (reached from \{root})"
+  else
+    None
+
+divisionsIn : String -> IrFn -> List String
+divisionsIn root fn =
+  let defs = M.fromList (filterMap assignment fn.body)
+  filterMap (divisionOn defs root fn) fn.body
+
+{- | Every function reachable by direct calls from `queue`'s, each mapped
+   to the label of the audited function it was first reached from. -}
+reach : M.Map String IrFn ->
+  M.Map String String ->
+  List (String, String) ->
+  M.Map String String
+reach _ seen [] = seen
+reach fns seen ((symbol, root) :: queue) =
+  if M.has symbol seen then
+    reach fns seen queue
+  else match M.get symbol fns
+    Some fn =>
+      let next = map (c => (c, root)) (filterMap directCallee fn.body)
+      reach fns (M.set symbol root seen) (next ++ queue)
+    None => reach fns seen queue
+
+divisionsOf : List String -> List IrFn -> List String
+divisionsOf audited fns =
+  let table = M.fromList (map (fn => (fn.symbol, fn)) fns)
+  let roots =
+    map
+      (fn => (fn.symbol, symbolLabel fn.symbol))
+      (filter (fn => elem fn.owner audited) fns)
+  let reached = reach table (M.fromList []) roots
+  flatMap
+    ((symbol, root) => match M.get symbol table
+      Some fn => divisionsIn root fn
+      None => [])
+    (M.entries reached)
+
+{- | One finding per division or remainder in `ir`, the kept IR text, whose
+   divisor is not a constant, in a function reachable by direct calls from
+   a function of one of the `audited` module ids. -}
+export
+divisionFindings : List String -> String -> List String
+divisionFindings audited ir = divisionsOf audited (readIr ir)
+
+-- # The inlining arm
+
+strOf : Sexp -> Option String
+strOf (Str s) = Some s
+strOf _ = None
+
+memberName : Sexp -> Option String
+memberName (Node ((Atom "mem") :: (Str name) :: _)) = Some name
+memberName _ = None
+
+isFunctionName : String -> Bool
+isFunctionName name = match toList (toChars name)
+  c :: _ => not (isUpper c)
+  [] => False
+
+{- | The `(module id, binding)` of each function one import names from an
+   audited module, or an `Err` for an audited module imported in a form
+   that names none of its functions. -}
+useEntries : List String -> Sexp -> Result String (List (String, String))
+useEntries audited (Node [Atom "DUse", _, Node ((Atom shape) :: (Node ids) :: rest)]) =
+  let segs = filterMap strOf ids
+  let moduleId = join "." segs
+  let owner = join "." (optionOr [] (init segs))
+  if shape == "UseGroup" && elem moduleId audited then
+    Ok
+      (map
+        (n => (moduleId, n))
+        (filter isFunctionName (flatMap memberNames rest)))
+  else if shape == "UseName" && elem owner audited then
+    Ok (map (n => (owner, n)) (filter isFunctionName (toList (last segs))))
+  else if elem moduleId audited && shape /= "UseName" then
+    Err
+      "attribution: the probe imports audited module \{moduleId} without naming its functions, so its entries cannot be checked"
+  else
+    Ok []
+useEntries _ _ = Ok []
+
+memberNames : Sexp -> List String
+memberNames (Node mems) = filterMap memberName mems
+memberNames _ = []
+
+{- | The findings of the inlining arm for a probe whose parse is `decls`
+   and whose kept IR is `fns`. -}
+entryFindings : List String -> List Sexp -> List IrFn -> List String
+entryFindings audited decls fns =
+  let (bad, found) = partitionResults (map (useEntries audited) decls)
+  let entries = flatMap identity found
+  let outside =
+    S.fromList
+      (flatMap
+        (fn => filterMap directCallee fn.body)
+        (filter (fn => not (elem fn.owner audited)) fns))
+  let unnamed =
+    if isEmpty entries then
+      [
+        "attribution: the probe imports no function by name from an audited module",
+      ]
+    else
+      []
+  bad ++ unnamed ++ flatMap (entryFinding fns outside) entries
+
+entryFinding : List IrFn -> S.Set String -> (String, String) -> List String
+entryFinding fns outside (moduleId, binding) =
+  let label = "\{moduleId}.\{binding}"
+  let own =
+    filter (fn => decodeSymbol fn.symbol == Some (moduleId, binding)) fns
+  if isEmpty own then
+    [
+      "attribution: audited entry \{label} has no function in the kept IR, so its code runs in its caller's frame",
+    ]
+  else
+    let marked =
+      if all (fn => fn.noinline) own then
+        []
+      else
+        [
+          "attribution: audited entry \{label} is not marked noinline, so the inliner can copy it out of its own frame",
+        ]
+    let called =
+      if any (fn => S.has fn.symbol outside) own then
+        []
+      else
+        [
+          "attribution: no function outside the audited modules calls audited entry \{label} directly",
+        ]
+    marked ++ called
+
+-- # The memcheck arms
+
+-- | The origin of a value the shim tainted.
+shimOrigin : String
+shimOrigin = "a client request at ctTaint"
+
+-- | One run of the probe under memcheck.
+data Run = Run {
+  code : Int,
+  out : String,
+  errors : List MemError,
+  contexts : Option Int,
+}
+
+-- | The stack of `e` as labels, up to the probe's main.
+stackText : MemError -> String
+stackText e =
+  let (inner, outer) = span (/= "mdk_program_main") e.frames
+  join " < " (map symbolLabel (inner ++ toList (head outer)))
+
+-- | The module id that owns the function `frame` names, if any.
+frameOwner : M.Map String String -> String -> Option String
+frameOwner owners frame = match decodeSymbol frame
+  Some (moduleId, _) => Some moduleId
+  None => M.get frame owners
+
+{- | What the `O0` arm knows of a frame: the module id owning each function
+   of the kept IR, the audited module ids, and the probe's own module id. -}
+data Frames = Frames {
+  owners : M.Map String String,
+  underAudit : List String,
+  probeModule : String,
+}
+
+-- | Whether `frame` is the probe's own code: its main or a function of its
+-- module.
+isProbeFrame : Frames -> String -> Bool
+isProbeFrame known frame =
+  frame == "mdk_program_main"
+    || elem (frameOwner known.owners frame) [
+      Some "program",
+      Some known.probeModule,
+    ]
+
+levelFinding : Level -> Frames -> MemError -> Option String
+levelFinding O2 _ e = Some "O2: \{e.kind}, stack \{stackText e}"
+levelFinding O0 known e = match e.frames
+  innermost :: _ if not (isProbeFrame known innermost) =>
+    Some (o0Finding known e innermost)
+  _ => None
+
+o0Finding : Frames -> MemError -> String -> String
+o0Finding known e innermost =
+  let audited = map Some known.underAudit
+  match find (f => elem (frameOwner known.owners f) audited) e.frames
+    Some frame =>
+      "O0: \{e.kind} in audited \{symbolLabel frame}, stack \{stackText e}"
+    None =>
+      "O0: \{e.kind} outside the probe's own code, in \{symbolLabel innermost}, stack \{stackText e}"
+
+originFinding : Level -> MemError -> Option String
+originFinding level e =
+  if e.origin == shimOrigin then
+    None
+  else
+    let origin = if e.origin == "" then "none recorded" else e.origin
+    Some
+      "origin: \{levelName level} \{e.kind} traced to \{origin}, not to the shim's client request, stack \{stackText e}"
+
+contextFinding : String -> Run -> List String
+contextFinding name run = match run.contexts
+  Some n =>
+    if n == length run.errors then
+      []
+    else
+      [
+        "memcheck: the \{name} run's log counts \{intToString n} error contexts and the reader found \{intToString (length run.errors)}",
+      ]
+  None => ["memcheck: the \{name} run's log has no ERROR SUMMARY line"]
+
+-- # The liveness arm
+
+taintRows : String -> List String
+taintRows out = filterMap (stripPrefix "taint ") (lines out)
+
+-- | The vbits a taint row prints, or `None` for an unreadable row.
+rowBits : String -> Option (String, Int)
+rowBits row = match words row
+  [label, bits] => map (n => (label, n)) (toInt bits)
+  _ => None
+
+taintFinding : String -> Option String
+taintFinding row = match rowBits row
+  Some (label, 0) =>
+    Some
+      "liveness: taint \{label} has no undefined bit, so the secret did not reach that output"
+  Some _ => None
+  None => Some "liveness: unreadable taint line \{debug row}"
+
+plainTaintFinding : String -> Option String
+plainTaintFinding row = match rowBits row
+  Some (_, 0) => None
+  Some (label, _) =>
+    Some
+      "liveness: the no-taint run still carries taint on \{label}, so CT_NO_TAINT did not reach the shim"
+  None => Some "liveness: unreadable taint line \{debug row}"
+
+exitFinding : String -> Int -> List String
+exitFinding name code =
+  if code == 0 then
+    []
+  else
+    ["liveness: the \{name} run exited \{intToString code}"]
+
+livenessFindings : Run -> Run -> List String
+livenessFindings tainted plain =
+  let taint = match taintRows tainted.out
+    [] => ["liveness: the probe printed no taint line"]
+    rows => filterMap taintFinding rows
+  let gc = match filterMap (stripPrefix "gc ") (lines tainted.out)
+    ["0"] => []
+    [n] => ["liveness: the collector ran \{n} times"]
+    _ => ["liveness: the probe did not print one gc line"]
+  let quiet =
+    if isEmpty plain.errors then
+      []
+    else
+      [
+        "liveness: the no-taint run has \{intToString (length plain.errors)} memcheck errors: \{join "; " (map (e => e.kind) plain.errors)}",
+      ]
+  taint
+    ++ gc
+    ++ exitFinding "tainted" tainted.code
+    ++ quiet
+    ++ filterMap plainTaintFinding (taintRows plain.out)
+    ++ exitFinding "no-taint" plain.code
+
+-- # Running
+
+-- | The seconds one build or memcheck run may take before it is cut off.
+stepSeconds : Int
+stepSeconds = 300
+
+-- | `cmd` run on `args` through `env` with the assignments `vars`.
+spawnWith : List String ->
+  String ->
+  List String ->
+  <Exec> Result String (Int, String, String)
+spawnWith vars cmd args =
+  boundedVerbSeconds stepSeconds "env" (vars ++ [cmd] ++ args)
+
+-- | The stdout of a spawn that exited 0, or an `Err` naming `what`.
+succeeded : String ->
+  Result String (Int, String, String) ->
+  Result String String
+succeeded what (Err e) = Err "could not run \{what}: \{e}"
+succeeded _ (Ok (0, out, _)) = Ok out
+succeeded what (Ok (code, out, err)) =
+  Err "\{what} exited \{intToString code}: \{trim (out ++ err)}"
+
+firstLine : String -> String
+firstLine text = optionOr "" (head (lines text))
+
+-- | The tools `withToolchain` needs, named so that a test can name one that
+-- is missing.
+data Tools = Tools {
+  valgrind : String,
+  clang : String,
+  header : String,
+  linker : String,
+}
+
+defaultTools : Tools
+defaultTools = Tools {
+  valgrind = "valgrind",
+  clang = "clang",
+  header = "valgrind/memcheck.h",
+  linker = "ld",
+}
+
+toolchainIn : Tools ->
+  String ->
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Toolchain
+toolchainIn tools dir = do
+  valgrindVersion <- succeeded
+    "\{tools.valgrind} --version"
+    (boundedVerb tools.valgrind ["--version"])
+  clangVersion <- succeeded
+    "\{tools.clang} --version"
+    (boundedVerb tools.clang ["--version"])
+  let headerProbe = "\{dir}/header_probe.c"
+  () <- mapErr
+    (e => "could not write \{headerProbe}: \{e}")
+    (writeFile headerProbe "#include <\{tools.header}>\n")
+  _ <- succeeded
+    "\{tools.clang} -E, looking for \{tools.header}"
+    (boundedVerb tools.clang ["-E", headerProbe, "-o", "/dev/null"])
+  let rt = "\{dir}/rt.o"
+  _ <- succeeded
+    "medaka build --emit-rt-obj"
+    (spawnWith
+      ["MEDAKA_NO_LTO=1", "MEDAKA_CLANG_OPT=-O2"]
+      (medakaBin ())
+      ["build", "--emit-rt-obj", rt])
+  let shim = "\{dir}/ct_shim.o"
+  _ <- succeeded
+    "\{tools.clang} -c ct_shim.c"
+    (boundedVerbSeconds stepSeconds tools.clang [
+      "-O2",
+      "-c",
+      underRoot "xcrypto/testkit/ct_shim.c",
+      "-o",
+      shim,
+    ])
+  let runtime = "\{dir}/rt-shim.o"
+  _ <- succeeded
+    "\{tools.linker} -r"
+    (boundedVerb tools.linker ["-r", rt, shim, "-o", runtime])
+  Ok Toolchain {
+    dir = dir,
+    runtime = runtime,
+    valgrind = tools.valgrind,
+    receipt = "\{firstLine valgrindVersion}; \{firstLine clangVersion}",
+  }
+
+withToolchainOf : Tools ->
+  (Toolchain -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withToolchainOf tools body = withScratchDir (dir => match toolchainIn tools dir
+  Ok tc => body tc
+  Err e =>
+    Fail e "valgrind, valgrind/memcheck.h, clang and ld" "a missing tool")
+
+{- | Runs `body` with the shim'd runtime object, built once in a scratch
+   directory removed afterwards. A missing valgrind, `valgrind/memcheck.h`
+   or clang fails, naming the tool. -}
+export
+withToolchain : (Toolchain -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+withToolchain body = withToolchainOf defaultTools body
+
+-- | The probe at `exe` run under memcheck with the assignments `vars`,
+-- its log written to `log`.
+memcheck : Toolchain ->
+  String ->
+  String ->
+  List String ->
+  <Exec, FileRead> Result String Run
+memcheck tc exe log vars = do
+  (code, out, _) <- mapErr
+    (e => "could not run memcheck on \{exe}: \{e}")
+    (spawnWith (["GC_DONT_GC=1"] ++ vars) tc.valgrind [
+      "--tool=memcheck",
+      "--error-limit=no",
+      "--track-origins=yes",
+      "--num-callers=64",
+      "--log-file=\{log}",
+      exe,
+    ])
+  text <- mapErr (e => "memcheck wrote no log at \{log}: \{e}") (readFile log)
+  Ok Run {
+    code = code,
+    out = out,
+    errors = parseMemcheck text,
+    contexts = errorContexts text,
+  }
+
+-- | A fresh directory for one audit inside the toolchain's own.
+auditDir : Toolchain -> <Exec> Result String String
+auditDir tc =
+  map
+    trim
+    (succeeded "mktemp" (boundedVerb "mktemp" ["-d", "\{tc.dir}/audit.XXXXXX"]))
+
+-- | The findings only the `O0` build gives: the inlining arm over the
+-- probe's parse, and the division arm.
+irFindings : Probe ->
+  String ->
+  List IrFn ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List String)
+irFindings probe mainPath fns = do
+  parsed <- moduleDecls mainPath
+  decls <- mapErr (e => "could not read the probe's imports: \{e}") parsed
+  Ok (entryFindings probe.audited decls fns ++ divisionsOf probe.audited fns)
+
+{- | Builds `probe` at `level` against the toolchain's runtime, runs it
+   under memcheck with and without taint, and judges both runs. An `Err`
+   is an audit that could not run: a probe that does not build, a
+   memcheck that cannot start, an unreadable probe. -}
+export
+runAudit : Toolchain ->
+  Probe ->
+  Level ->
+  <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit
+runAudit tc probe level = do
+  work <- auditDir tc
+  let mainPath = "\{canonicalizePath probe.root}/\{probe.main}"
+  let exe = "\{work}/probe"
+  _ <- succeeded
+    "medaka build \{mainPath} at \{levelFlag level}"
+    (spawnWith
+      [
+        "MEDAKA_NO_LTO=1",
+        "MEDAKA_CLANG_OPT=\{levelFlag level}",
+        "MEDAKA_RT_OBJ=\{tc.runtime}",
+      ]
+      (medakaBin ())
+      ["build", mainPath, "-o", exe, "--keep-ir"])
+  ir <- mapErr (e => "the build kept no IR: \{e}") (readFile "\{exe}.ll")
+  let fns = readIr ir
+  tainted <- memcheck tc exe "\{work}/memcheck.txt" []
+  plain <- memcheck tc exe "\{work}/memcheck-plain.txt" ["CT_NO_TAINT=1"]
+  fromIr <- if level == O0 then irFindings probe mainPath fns else Ok []
+  let known = Frames {
+    owners = M.fromList (map (fn => (fn.symbol, fn.owner)) fns),
+    underAudit = probe.audited,
+    probeModule = stem probe.main,
+  }
+  let findings =
+    filterMap (levelFinding level known) tainted.errors
+      ++ filterMap (originFinding level) tainted.errors
+      ++ contextFinding "tainted" tainted
+      ++ contextFinding "no-taint" plain
+      ++ livenessFindings tainted plain
+      ++ fromIr
+  Ok Audit {
+    level = level,
+    errors = tainted.errors,
+    findings = findings,
+    stdout = tainted.out,
+    receipt = tc.receipt,
+  }

@@ -1,0 +1,351 @@
+{- | The readers of `ct_audit` over captured text, and its toolchain check.
+
+   The memcheck log is a run of a probe whose array index is secret; the IR
+   is cut from a kept IR, with symbols for a scratch `lib.subject`. The
+   audits themselves run in `xcrypto/test/constant_time_test.mdk`. -}
+import list.{sort}
+import map as M
+import string.{unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectTextContainsAll,
+  expectationMessage,
+  expectationTag,
+}
+import testkit.compiler_view.{readSexps}
+import testkit.ct_audit.{
+  Frames(..),
+  Level(..),
+  MemError(..),
+  Tools(..),
+  decodeSymbol,
+  defaultTools,
+  divisionFindings,
+  entryFindings,
+  errorContexts,
+  levelFinding,
+  parseMemcheck,
+  readIr,
+  withToolchainOf,
+}
+
+-- # parseMemcheck
+
+-- | Two errors of one run, with the header, warning, thread and summary
+-- lines memcheck prints around them.
+indexLog : String
+indexLog =
+  """==2341030== Memcheck, a memory error detector
+==2341030== Copyright (C) 2002-2024, and GNU GPL'd, by Julian Seward et al.
+==2341030== Using Valgrind-3.24.0 and LibVEX; rerun with -h for copyright info
+==2341030== Command: ./probe
+==2341030==
+==2341030== Warning: set address range perms: large range [0xa7bb000, 0x1a7bc000) (noaccess)
+==2341030== Thread 13:
+==2341030== Conditional jump or move depends on uninitialised value(s)
+==2341030==    at 0x10BD86: mdk.worker.raw.6d36633639363232653664363937385f5f696e64657879 (in /tmp/probe)
+==2341030==    by 0x10BC9A: mdk_program_main (in /tmp/probe)
+==2341030==    by 0x49EC8BA: start_thread (pthread_create.c:448)
+==2341030==  Uninitialised value was created by a client request
+==2341030==    at 0x10BE06: ctTaint (in /tmp/probe)
+==2341030==    by 0x10BBCB: mdk_program_main (in /tmp/probe)
+==2341030==
+==2341030== Use of uninitialised value of size 8
+==2341030==    at 0x10BFF2: mdk.user.6d36333666373236355f5f6172726179496e6465784174 (in /tmp/probe)
+==2341030==    by 0x10BC9A: mdk_program_main (in /tmp/probe)
+==2341030==  Uninitialised value was created by a heap allocation
+==2341030==    at 0x4844818: malloc (vg_replace_malloc.c:446)
+==2341030==    by 0x10C4C6: ctUninitByte (in /tmp/probe)
+==2341030==
+==2341030== Invalid read of size 4
+==2341030==    at 0x10C000: mdk_alloc (in /tmp/probe)
+==2341030==  Address 0x0 is not stack'd, malloc'd or (recently) free'd
+==2341030==
+==2341030== HEAP SUMMARY:
+==2341030==     in use at exit: 7,264 bytes in 12 blocks
+==2341030==
+==2341030== ERROR SUMMARY: 3 errors from 3 contexts (suppressed: 0 from 0)
+"""
+
+test "parseMemcheck: each error's kind, origin and own stack, in order" =
+  expectEqual
+    [
+      MemError {
+        kind = "Conditional jump or move depends on uninitialised value(s)",
+        origin = "a client request at ctTaint",
+        frames = [
+          "mdk.worker.raw.6d36633639363232653664363937385f5f696e64657879",
+          "mdk_program_main",
+          "start_thread",
+        ],
+      },
+      MemError {
+        kind = "Use of uninitialised value of size 8",
+        origin = "a heap allocation at malloc",
+        frames = [
+          "mdk.user.6d36333666373236355f5f6172726179496e6465784174",
+          "mdk_program_main",
+        ],
+      },
+      MemError {
+        kind = "Invalid read of size 4",
+        origin = "",
+        frames = ["mdk_alloc"],
+      },
+    ]
+    (parseMemcheck indexLog)
+
+test "parseMemcheck: a log without errors has none" =
+  expectEqual
+    []
+    (parseMemcheck
+      (unlines [
+        "==7== Memcheck, a memory error detector",
+        "==7== Command: ./probe",
+        "==7== ",
+        "==7== ERROR SUMMARY: 0 errors from 0 contexts (suppressed: 0 from 0)",
+      ]))
+
+test "errorContexts: the summary's context count, or None without one" = expectAll
+  [
+    expectEqual (Some 3) (errorContexts indexLog),
+    expectEqual None (errorContexts "==7== Memcheck, a memory error detector\n"),
+  ]
+
+-- # decodeSymbol
+
+test "decodeSymbol: the module id and binding of a raw worker and a wrapper" = expectAll
+  [
+    expectEqual
+      (Some ("lib.mix", "indexy"))
+      (decodeSymbol
+        "mdk.worker.raw.6d36633639363232653664363937385f5f696e64657879"),
+    expectEqual
+      (Some ("core", "arrayIndexAt"))
+      (decodeSymbol "mdk.user.6d36333666373236355f5f6172726179496e6465784174"),
+  ]
+
+test "decodeSymbol: None for any other symbol" = expectAll
+  [
+    expectEqual None (decodeSymbol "mdk_program_main"),
+    expectEqual None (decodeSymbol "ctTaint"),
+    expectEqual None (decodeSymbol "mdk.user.zz"),
+    expectEqual None (decodeSymbol "mdk.impl.553332.6571"),
+    -- `x__y` with no leading `m`
+    expectEqual None (decodeSymbol "mdk.user.785f5f79"),
+  ]
+
+-- # divisionFindings
+
+{- | A kept IR cut down to five functions: `lib.subject.scale` divides by
+   its argument; `lib.subject.mix` calls `u32.rotateAmount`, whose divisor
+   is the tagged literal 32, and `core.slowRem`, which divides by its
+   argument, and calls one function through a register;
+   `core.unreached` divides by its argument and nothing audited calls it. -}
+divisionIr : String
+divisionIr =
+  """; mdk-module module.6c69622e7375626a656374
+define internal tailcc i32 @mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f7363616c65(i32 %arg0, i32 %arg1) noinline {
+entry:
+  %t3 = udiv i32 %arg0, %arg1
+  ret i32 %t3
+}
+; mdk-module module.6c69622e7375626a656374
+define internal tailcc i64 @mdk.user.6d366336393632326537333735363236613635363337345f5f6d6978(i64 %arg0, i64 %arg1) noinline {
+entry:
+  %t1 = notail call tailcc i64 @mdk.user.6d3735333333325f5f726f74617465416d6f756e74(i64 %arg0)
+  %t2 = notail call tailcc i64 @mdk.user.6d36333666373236355f5f736c6f7752656d(i64 %t1, i64 %arg1)
+  %t3 = notail call tailcc i64 %t9(i64 %t2)
+  ret i64 %t3
+}
+; mdk-module module.753332
+define internal tailcc i64 @mdk.user.6d3735333333325f5f726f74617465416d6f756e74(i64 %arg0) {
+entry:
+  %t0 = ashr i64 %arg0, 1
+  %t1 = ashr i64 65, 1
+  %t4 = srem i64 %t0, %t1
+  ret i64 %t4
+}
+; mdk-module module.636f7265
+define internal tailcc i64 @mdk.user.6d36333666373236355f5f736c6f7752656d(i64 %arg0, i64 %arg1) {
+entry:
+  %t4 = srem i64 %arg0, %arg1
+  ret i64 %t4
+}
+; mdk-module module.636f7265
+define internal tailcc i64 @mdk.user.6d36333666373236355f5f756e72656163686564(i64 %arg0, i64 %arg1) {
+entry:
+  %t4 = sdiv i64 %arg0, %arg1
+  ret i64 %t4
+}
+"""
+
+test "divisionFindings: a non-literal divisor in the direct-call closure, not a literal one" =
+  expectEqual
+    (sort [
+      "division: udiv by %arg1 in lib.subject.scale (reached from lib.subject.scale)",
+      "division: srem by %arg1 in core.slowRem (reached from lib.subject.mix)",
+    ])
+    (sort (divisionFindings ["lib.subject"] divisionIr))
+
+test "divisionFindings: nothing when no module is audited" =
+  expectEqual [] (divisionFindings [] divisionIr)
+
+-- # The inlining arm
+
+-- | A kept IR with `lib.subject.choose`, marked or not, called from the
+-- probe's main or only from inside `lib.subject`.
+chooseIr : String -> String -> String
+chooseIr attribute callerModule =
+  """; mdk-module module.6c69622e7375626a656374
+define internal tailcc i32 @mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f63686f6f7365(i32 %arg0, i32 %arg1)\{attribute} {
+entry:
+  ret i32 %arg0
+}
+; mdk-module \{callerModule}
+define i32 @mdk_program_main(i32 %argc, ptr %argv) {
+entry:
+  %t4 = notail call tailcc i32 @mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f63686f6f7365(i32 1, i32 2)
+  ret i32 0
+}
+"""
+
+chooseFindings : String -> String -> String -> List String
+chooseFindings imports attribute callerModule = match readSexps imports
+  Ok decls =>
+    entryFindings
+      ["lib.subject"]
+      decls
+      (readIr (chooseIr attribute callerModule))
+  Err e => ["unreadable decls: \{e}"]
+
+chooseImport : String
+chooseImport =
+  """(DUse false (UseGroup ("lib" "subject") ((mem "choose" false) (mem "Key" false))))
+(DUse false (UseAlias ("u32") "U32"))"""
+
+test "entryFindings: a noinline entry called from the probe is clean" =
+  expectEqual [] (chooseFindings chooseImport " noinline" "program")
+
+test "entryFindings: an entry not marked noinline and called from no probe code" =
+  expectEqual
+    [
+      "attribution: audited entry lib.subject.choose is not marked noinline, so the inliner can copy it out of its own frame",
+      "attribution: no function outside the audited modules calls audited entry lib.subject.choose directly",
+    ]
+    (chooseFindings chooseImport "" "module.6c69622e7375626a656374")
+
+test "entryFindings: an audited module imported without names, or not at all" = expectAll
+  [
+    expectEqual
+      [
+        "attribution: the probe imports audited module lib.subject without naming its functions, so its entries cannot be checked",
+        "attribution: the probe imports no function by name from an audited module",
+      ]
+      (chooseFindings
+        "(DUse false (UseAlias (\"lib\" \"subject\") \"S\"))"
+        " noinline"
+        "program"),
+    expectEqual
+      [
+        "attribution: the probe imports no function by name from an audited module",
+      ]
+      (chooseFindings
+        "(DUse false (UseAlias (\"u32\") \"U32\"))"
+        " noinline"
+        "program"),
+  ]
+
+-- # The O0 rule
+
+-- | A probe `probe` auditing `lib.subject`; `helper` is a function of the
+-- probe's own module, known only from the kept IR.
+probeFrames : Frames
+probeFrames = Frames {
+  owners = M.fromList [("mdk.gen.lambda.1", "probe")],
+  underAudit = ["lib.subject"],
+  probeModule = "probe",
+}
+
+branchAt : List String -> MemError
+branchAt frames = MemError {
+  kind = "Conditional jump or move depends on uninitialised value(s)",
+  origin = "a client request at ctTaint",
+  frames = frames,
+}
+
+test "levelFinding O0: an error whose innermost frame is the probe's is unjudged" = expectAll
+  [
+    expectEqual
+      None
+      (levelFinding O0 probeFrames (branchAt ["mdk_program_main", "clone"])),
+    expectEqual
+      None
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [
+          "mdk.user.6d373037323666363236355f5f68656c706572",
+          "mdk_program_main",
+        ])),
+    expectEqual
+      None
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt ["mdk.gen.lambda.1", "mdk_program_main"])),
+  ]
+
+test "levelFinding O0: any other error is a finding, naming an audited frame when it has one" = expectAll
+  [
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) in audited lib.subject.choose, stack core.arrayIndexAt < lib.subject.choose < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [
+          "mdk.user.6d36333666373236355f5f6172726179496e6465784174",
+          "mdk.worker.raw.6d366336393632326537333735363236613635363337345f5f63686f6f7365",
+          "mdk_program_main",
+          "clone",
+        ])),
+    expectEqual
+      (Some
+        "O0: Conditional jump or move depends on uninitialised value(s) outside the probe's own code, in lib.helper.pickMax, stack lib.helper.pickMax < mdk_program_main")
+      (levelFinding
+        O0
+        probeFrames
+        (branchAt [
+          "mdk.worker.raw.6d36633639363232653638363536633730363537325f5f7069636b4d6178",
+          "mdk_program_main",
+        ])),
+  ]
+
+-- # The toolchain
+
+-- | The failure `withToolchainOf` gives for `tools`, whose body never runs.
+missing : Tools ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+missing tools = withToolchainOf tools (_ => Pass "the body ran" "the body ran")
+
+failsNaming : String -> Expectation -> Expectation
+failsNaming tool got = expectAll [
+  expectEqual "Fail" (expectationTag got),
+  expectTextContainsAll [tool] (expectationMessage got),
+]
+
+test "withToolchain: a missing valgrind, clang or memcheck.h fails naming it" = expectAll
+  [
+    failsNaming
+      "valgrind-no-such-tool"
+      (missing { defaultTools | valgrind = "valgrind-no-such-tool" }),
+    failsNaming
+      "clang-no-such-tool"
+      (missing { defaultTools | clang = "clang-no-such-tool" }),
+    failsNaming
+      "valgrind/no_such_header.h"
+      (missing { defaultTools | header = "valgrind/no_such_header.h" }),
+  ]
