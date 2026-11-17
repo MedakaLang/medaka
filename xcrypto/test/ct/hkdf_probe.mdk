@@ -9,7 +9,21 @@
    down by `hmacSha256`), and a PRK of 32 bytes. For each output it prints
    `taint <label> <vbits>` for the first and the last byte, then
    `out <label> <hex>` of a declassified copy, and at the end `gc <n>`. The
-   test computes the same outputs in its own process and compares. -}
+   test computes the same outputs in its own process and compares.
+
+   It also reaches SHA-256's two-block padding class (the padding length in
+   `crypto.sha256`: a tail of 56 to 63 bytes leaves no room for the 0x80 byte
+   and the 8-byte length, so the padded region is 128 bytes, not 64). A
+   message hashed under a key's 64-byte pad block has a tail of its own
+   length mod 64, so the tail is in that class when:
+   - `extract`'s inner message is `ikm`, so an `ikm` of 56 or 63 bytes;
+   - `expand`'s block 1 inner message is `info ++ [i]`, so an `info` of 55 or
+     62 bytes (the tails 56 and 63);
+   - `expand`'s later blocks hash `T(i-1) ++ info ++ [i]`, 33 bytes more than
+     `info`, so an `info` of 23 or 30 bytes (the tails 56 and 63);
+   - a salt or PRK longer than 64 bytes is hashed down on its own, so one of
+     120 or 127 bytes (the tails 56 and 63).
+   The outer hash is always 64 + 32 bytes, a tail of 32. -}
 import bytes.{Bytes}
 import bytes as B
 import hex.{encode}
@@ -65,4 +79,22 @@ main =
   report "prk20" (unwrap (expand given info 20))
   report "prk32" (unwrap (expand given info 32))
   report "prk42" (unwrap (expand given info 42))
+  report
+    "ikm56"
+    (unwrap (expand (extract (secretBytes 2 16) (secretBytes 7 56)) info 32))
+  report
+    "ikm63"
+    (unwrap (expand (extract (secretBytes 2 16) (secretBytes 8 63)) info 32))
+  report "info55" (unwrap (expand prk (publicBytes 9 55) 32))
+  report "info62" (unwrap (expand prk (publicBytes 10 62) 32))
+  report "info23" (unwrap (expand prk (publicBytes 11 23) 96))
+  report "info30" (unwrap (expand prk (publicBytes 12 30) 96))
+  report "salt120" (unwrap (expand (extract (secretBytes 13 120) ikm) info 32))
+  report "salt127" (unwrap (expand (extract (secretBytes 14 127) ikm) info 32))
+  report
+    "prk120"
+    (unwrap (expand (unwrap (prkFromBytes (secretBytes 15 120))) info 32))
+  report
+    "prk127"
+    (unwrap (expand (unwrap (prkFromBytes (secretBytes 16 127))) info 32))
   println "gc \{ctGcCount 0 - gc0}"

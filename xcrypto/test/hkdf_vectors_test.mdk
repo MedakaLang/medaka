@@ -5,8 +5,8 @@
    the case's `okm`. An `invalid` case, here the three `SizeTooLarge` ones
    with `size` 8161, holds when `expand` refuses. The counts are asserted
    beside the findings, so a suite that loads empty or loses a group cannot
-   pass. The last test is the must-refuse fixture for `Prk`: `==`, `debug`
-   and interpolation of one fail `medaka check`. It and the loader spawn
+   pass. The last test is the must-refuse fixture for `Prk`: `==`, `debug`,
+   interpolation and `hash` of one fail `medaka check`. It and the loader spawn
    `medaka` and read files, so the file runs natively. -}
 import bytes.{Bytes, fromU8Array}
 import bytes as B
@@ -118,13 +118,13 @@ test "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" = expectA
     expectEqual (Ok ()) (accepts 100),
   ]
 
--- # A `Prk` cannot be compared, shown or interpolated
+-- # A `Prk` cannot be compared, shown, interpolated or hashed
 
 manifest : (String, String)
 manifest =
   ("medaka.toml", "[package]\nname = \"misuse\"\nversion = \"0.1.0\"\n")
 
--- | Uses of a `Prk` that the type must refuse: `==`, `debug` and interpolation.
+-- | Uses of a `Prk` that the type must refuse: `==`, `debug`, interpolation and `hash`.
 misuseSource : String
 misuseSource =
   r"""import bytes.{Bytes}
@@ -138,6 +138,9 @@ shown b = debug (extract b b)
 
 interpolated : Bytes -> String
 interpolated b = "\{extract b b}"
+
+hashed : Bytes -> Int
+hashed b = hash (extract b b)
 """
 
 -- | The one use `lib.hkdf` is for, which must check clean in the same tree.
@@ -150,11 +153,11 @@ derive : Bytes -> Result String Bytes
 derive b = expand (extract b b) b 16
 """
 
--- | `lib/hkdf.mdk` with the three impls `Prk` must not have.
+-- | `lib/hkdf.mdk` with the four impls `Prk` must not have.
 withImpls : String -> String
 withImpls source =
   source
-    ++ "\nimpl Eq Prk where\n  eq _ _ = True\n\nimpl Debug Prk where\n  debug _ = \"Prk\"\n\nimpl Display Prk where\n  display _ = \"Prk\"\n"
+    ++ "\nimpl Eq Prk where\n  eq _ _ = True\n\nimpl Debug Prk where\n  debug _ = \"Prk\"\n\nimpl Display Prk where\n  display _ = \"Prk\"\n\nimpl Hashable Prk where\n  hash _ = 0\n"
 
 {- | `medaka check` of `use` in a scratch project holding `hkdfText` as
    `lib/hkdf.mdk`, graded by its exit code and its stderr. -}
@@ -173,11 +176,11 @@ checked hkdfText useText grade =
 realSource : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
 realSource () = readFile (underRoot "xcrypto/lib/hkdf.mdk")
 
-{- | The scratch project is sound (the honest use checks clean), the three
+{- | The scratch project is sound (the honest use checks clean), the four
    misuses are each refused with the missing impl named, and the same
    misuses check clean once `Prk` is given the impls, so the fixture can go
    red. -}
-test "must-refuse: ==, debug and interpolation of a Prk fail medaka check" =
+test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check" =
   match realSource ()
     Err e => Fail "could not read lib/hkdf.mdk: \{e}" "its text" "an Err"
     Ok real => expectAll [
@@ -189,6 +192,7 @@ test "must-refuse: ==, debug and interpolation of a Prk fail medaka check" =
             "no impl of Eq for Prk",
             "no impl of Debug for Prk",
             "no impl of Display for Prk",
+            "no impl of Hashable for Prk",
           ]
           err,
       ]),

@@ -381,33 +381,98 @@ hkdfBytes : Int -> Int -> B.Bytes
 hkdfBytes seed n =
   B.fromArrayAssumeByteDomain (arrayMakeWith n (hkdfPattern seed))
 
-hkdfLine : String -> Prk -> Int -> Result String String
-hkdfLine label prk size =
-  map (out => "out \{label} \{encode out}") (expand prk (hkdfBytes 3 10) size)
+-- | The public lengths of the rows aimed at SHA-256's two-block padding class
+-- (the message tails in `hkdf_probe.mdk`'s doc): an `ikm`, an `info` for
+-- block 1, an `info` for the blocks after it, and a salt or PRK hashed down.
+ikmLow : Int
+ikmLow = 56
+
+ikmHigh : Int
+ikmHigh = 63
+
+infoLow : Int
+infoLow = 55
+
+infoHigh : Int
+infoHigh = 62
+
+laterInfoLow : Int
+laterInfoLow = 23
+
+laterInfoHigh : Int
+laterInfoHigh = 30
+
+saltLow : Int
+saltLow = 120
+
+saltHigh : Int
+saltHigh = 127
+
+-- | The tail, mod 64, of each message those rows hash under a key's pad
+-- block: the `ikm`; `info` and the counter byte; `T(i-1)`, `info` and the
+-- counter byte; the long salt or PRK itself.
+hkdfTails : List Int
+hkdfTails =
+  map
+    (n => n % 64)
+    [
+      ikmLow,
+      ikmHigh,
+      infoLow + 1,
+      infoHigh + 1,
+      32 + laterInfoLow + 1,
+      32 + laterInfoHigh + 1,
+      saltLow,
+      saltHigh,
+    ]
+
+-- | One probe output: its label, its `Prk`, the public `info` and the size.
+data HkdfRow = HkdfRow { label : String, prk : Prk, info : B.Bytes, size : Int }
+
+hkdfLine : HkdfRow -> Result String String
+hkdfLine row =
+  map
+    (out => "out \{row.label} \{encode out}")
+    (expand row.prk row.info row.size)
 
 {- | The probe's `out` lines computed in this process, over the same public
-   patterns: what the declassified outputs of the tainted run must equal. -}
+   patterns: what the declassified outputs of the tainted run must equal.
+   The last ten rows are the SHA-256 two-block padding class (a tail of 56 or
+   63 bytes), whose arithmetic is in `hkdf_probe.mdk`. -}
 hkdfOut : Result String (List String)
 hkdfOut =
   let ikm = hkdfBytes 1 22
   let prk = extract (hkdfBytes 2 16) ikm
-  let salt64 = extract (hkdfBytes 4 64) ikm
-  let salt65 = extract (hkdfBytes 5 65) ikm
+  let info = hkdfBytes 3 10
+  let row label p size =
+    HkdfRow { label = label, prk = p, info = info, size = size }
+  let withInfo label p infoBytes size =
+    HkdfRow { label = label, prk = p, info = infoBytes, size = size }
   do
     given <- prkFromBytes (hkdfBytes 6 32)
-    traverse
-      (row => hkdfLine (fst row) (fst (snd row)) (snd (snd row)))
-      [
-        ("okm20", (prk, 20)),
-        ("okm32", (prk, 32)),
-        ("okm42", (prk, 42)),
-        ("okm96", (prk, 96)),
-        ("salt64", (salt64, 42)),
-        ("salt65", (salt65, 42)),
-        ("prk20", (given, 20)),
-        ("prk32", (given, 32)),
-        ("prk42", (given, 42)),
-      ]
+    given120 <- prkFromBytes (hkdfBytes 15 saltLow)
+    given127 <- prkFromBytes (hkdfBytes 16 saltHigh)
+    traverse hkdfLine [
+      row "okm20" prk 20,
+      row "okm32" prk 32,
+      row "okm42" prk 42,
+      row "okm96" prk 96,
+      row "salt64" (extract (hkdfBytes 4 64) ikm) 42,
+      row "salt65" (extract (hkdfBytes 5 65) ikm) 42,
+      row "prk20" given 20,
+      row "prk32" given 32,
+      row "prk42" given 42,
+      row "ikm56" (extract (hkdfBytes 2 16) (hkdfBytes 7 ikmLow)) 32,
+      row "ikm63" (extract (hkdfBytes 2 16) (hkdfBytes 8 ikmHigh)) 32,
+      withInfo "info55" prk (hkdfBytes 9 infoLow) 32,
+      withInfo "info62" prk (hkdfBytes 10 infoHigh) 32,
+      withInfo "info23" prk (hkdfBytes 11 laterInfoLow) 96,
+      withInfo "info30" prk (hkdfBytes 12 laterInfoHigh) 96,
+      row "salt120" (extract (hkdfBytes 13 saltLow) ikm) 32,
+      row "salt127" (extract (hkdfBytes 14 saltHigh) ikm) 32,
+      row "prk120" given120 32,
+      row "prk127" given127 32,
+    ]
 
 hkdfProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
 hkdfProbe () = Probe {
@@ -421,10 +486,12 @@ stdoutLines prefix audit =
   map (a => filter (startsWith prefix) (lines a.stdout)) audit
 
 {- | The probe tainted the salts, the input keying material and a PRK, and
-   ran outputs of 20, 32, 42 and 96 bytes and salts of 16, 64 and 65 bytes:
-   nine outputs, each with a `taint` line for its first and last byte (the
-   harness fails the audit when one is zero). Both levels are clean, and the
-   declassified outputs equal the library's over the same public inputs. -}
+   ran outputs of 20, 32, 42 and 96 bytes and salts of 16, 64 and 65 bytes,
+   then ten rows whose SHA-256 tails are 56 and 63 bytes: nineteen outputs,
+   each with a `taint` line for its first and last byte (the harness fails
+   the audit when one is zero). Both levels are clean, and the declassified
+   outputs equal the library's over the same public inputs, so a probe whose
+   lengths drifted from those the tails were derived for does not match. -}
 test "HKDF: extract and expand over tainted salt, IKM and PRK are clean at O0 and O2" = withToolchain
   (tc =>
     let audit = runAudit tc (hkdfProbe ())
@@ -433,12 +500,15 @@ test "HKDF: extract and expand over tainted salt, IKM and PRK are clean at O0 an
     expectAll [
       clean "HKDF at O0" o0,
       clean "HKDF at O2" o2,
-      expectEqual (Ok 9) (map length hkdfOut),
+      expectEqual (Ok 19) (map length hkdfOut),
       expectEqual hkdfOut (stdoutLines "out " o0),
       expectEqual hkdfOut (stdoutLines "out " o2),
-      expectEqual (Ok 18) (map length (stdoutLines "taint " o0)),
-      expectEqual (Ok 18) (map length (stdoutLines "taint " o2)),
+      expectEqual (Ok 38) (map length (stdoutLines "taint " o0)),
+      expectEqual (Ok 38) (map length (stdoutLines "taint " o2)),
     ])
+
+test "HKDF: the ten added rows hash a tail of 56 to 63 bytes" =
+  expectEqual [] (filter (t => t < 56 || t > 63) hkdfTails)
 
 -- # Words
 
