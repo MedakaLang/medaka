@@ -5,7 +5,7 @@ import lib.percent.{Component(..), UrlError(..)}
 import lib.url.{Url, parse, query, toString}
 import lib.query.{encodePairs, pairs, readSegments, withPairs}
 import list.{range}
-import string.{concat, contains, fromChar, split}
+import string.{concat, contains, fromChar, split, toChars}
 import test.{Expectation(..), expectAll, expectEach, expectEqual, expectTrue}
 
 -- The pairs of the URL `http://h/?<q>`.
@@ -151,30 +151,7 @@ test "withPairs: sets the query, removes it for no pairs, and keeps the rest" =
 -- The characters the generators draw from: the delimiters the format gives
 -- meaning to, a space, an escape introducer, a sub-delim, and non-ASCII.
 alphabet : Array Char
-alphabet =
-  arrayFromList
-    (flatMap
-      (c => option [] (x => [x]) (charFromCode c))
-      [
-        38,
-        61,
-        43,
-        37,
-        32,
-        233,
-        26085,
-        128512,
-        97,
-        65,
-        48,
-        63,
-        35,
-        47,
-        58,
-        64,
-        33,
-        126,
-      ])
+alphabet = toChars "&=+% é日😀aA0?#/:@!~"
 
 pickChar : Int -> String
 pickChar n =
@@ -213,5 +190,4 @@ test "the round trip is over the hard cases too" = expectAll [
   expectTrue
     (roundTrip (map (n => (pickChar n, pickChar (n + 1))) (range 0 40))),
   expectTrue (roundTrip [("&=+% é日😀", "&&==++%%  ")]),
-  expectEqual 18 (length alphabet),
 ]

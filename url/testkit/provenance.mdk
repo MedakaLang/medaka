@@ -72,7 +72,7 @@ checkRows : String ->
   Set.Set String ->
   List Row ->
   <FileRead> Result String (List String)
-checkRows dir present rows = map (flatMap identity) (traverse checkRow rows)
+checkRows dir present rows = map flat (traverse checkRow rows)
   where
     checkRow row =
       let full = joinPath dir row.path

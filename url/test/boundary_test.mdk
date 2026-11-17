@@ -170,8 +170,7 @@ scanLib dir = do
 libDir : Unit -> <Env "MEDAKA_ROOT"> String
 libDir () = underRoot "url/lib"
 
-{- The modules under `url/lib` are `percent`, `query` and `url`; a module added
-   later moves the module count in its own slice. -}
+-- The scan reads one file per module under `url/lib`: `percent`, `query`, `url`.
 test "real tree: every module is scanned, binding lines are read, and there are no findings" =
   match scanLib (libDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"

@@ -48,11 +48,10 @@ sourceTable lacking =
 -- | The one `[[file]]` row of the happy path, less the field `lacking`.
 fileRow : String -> String
 fileRow lacking =
-  "[[file]]\n"
-    ++ join
-      ""
-      (map
-        (kv => "\{fst kv} = \{snd kv}\n")
+  unlines
+    ("[[file]]"
+      :: map
+        (kv => "\{fst kv} = \{snd kv}")
         (filter
           (kv => fst kv /= lacking)
           [
@@ -103,7 +102,10 @@ test "a missing ledger is an Err" =
 
 test "a ledger that does not parse is an Err" =
   withLedger
-    [("ledger.toml", "[[file\npath = \n"), ("vectors/a.txt", "abc")]
+    [
+      ("ledger.toml", unlines ["[[file", "path = "]),
+      ("vectors/a.txt", "abc"),
+    ]
     (expectErrContains "could not parse the ledger")
 
 test "a directory that does not exist is an Err" =
