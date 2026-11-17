@@ -1514,27 +1514,30 @@ tree_digest_but_lock() {
     done)
 }
 
-# The second account, created by `--init` in a directory of its own and moved
-# into $DID's data directory with its genesis reset to `unplanned`, the way
-# docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §8 composes two accounts.
+# The second account, added by `pdsd account add` to the directory `--init`
+# made for $DID, the way an operator adds one: the key in place beforehand,
+# the password removed by the verb. It is left `unplanned`, so a start owes
+# its genesis events.
 DID2='did:plc:servee2egatefixture00002'
 HANDLE2='bob.test'
-mkdir -p "$WORK/two1/data" "$WORK/two2/data" \
-  "$WORK/two1/secrets/accounts/$DID" "$WORK/two2/secrets/accounts/$DID2"
+mkdir -p "$WORK/two1/data" \
+  "$WORK/two1/secrets/accounts/$DID" "$WORK/two1/secrets/accounts/$DID2"
 cp -p "$WORK/key.hex" "$WORK/password" "$WORK/two1/secrets/accounts/$DID/"
-cp -p "$WORK/key10b.hex" "$WORK/two2/secrets/accounts/$DID2/key.hex"
-cp -p "$WORK/password" "$WORK/two2/secrets/accounts/$DID2/password"
+cp -p "$WORK/key10b.hex" "$WORK/two1/secrets/accounts/$DID2/key.hex"
+cp -p "$WORK/password" "$WORK/two1/secrets/accounts/$DID2/password"
 cp -p "$WORK/token.hex" "$WORK/two1/secrets/token.hex"
-cp -p "$WORK/token.hex" "$WORK/two2/secrets/token.hex"
 serve_once "$WORK/two1" two1 \
   --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
-serve_once "$WORK/two2" two2 \
-  --init --did "$DID2" --handle "$HANDLE2" --hostname "$HOSTNAME" --port 0
 rm "$WORK/two1/secrets/accounts/$DID/password"
-cp -Rp "$WORK/two2/data/accounts/$DID2" "$WORK/two1/data/accounts/$DID2"
-cp -Rp "$WORK/two2/secrets/accounts/$DID2" "$WORK/two1/secrets/accounts/$DID2"
-rm "$WORK/two1/secrets/accounts/$DID2/password"
-printf 'unplanned\n' > "$WORK/two1/data/accounts/$DID2/genesis"
+(cd "$WORK/two1" && exec "$WORK/pdsd" account add --did "$DID2" \
+  --handle "$HANDLE2" --hostname "$HOSTNAME") \
+  >"$WORK/two1-add.out" 2>"$WORK/two1-add.err" \
+  || {
+    cat "$WORK/two1-add.err" >&2
+    fail 'case 10h fixture: account add of the second account was refused'
+  }
+[ "$(cat "$WORK/two1/data/accounts/$DID2/genesis")" = unplanned ] \
+  || fail 'case 10h fixture: the added account is not awaiting its genesis events'
 
 # 10h. two accounts whose handles are equal ignoring case are refused before
 #    the lock, in either spelling, and the second account's genesis quartet is
@@ -3875,4 +3878,451 @@ wait "$SERVER_PID" 2>/dev/null || true
 SERVER_PID=""
 require_empty "$WORK/serve74.err" 'case 74'
 
-echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds'
+# ── two accounts, driven through the built binary ───────────────────────────
+#
+# Every account here is made by `pdsd account add`, over a data directory that
+# no `--init` ever touched: the first on a fresh directory, the second on
+# layout 2. Both are `did:web` identities on hostnames of their own, beside
+# the server's own `--hostname`. The cases are one server's life in order:
+# create, refuse, first start, log in, write, route by Host, page, crash, add
+# a third account while stopped, and the stats lines; each prints one PASS
+# line carrying the values it graded.
+
+MA="$WORK/multi"
+MA_DID_A='did:web:a.two.test'
+MA_HOST_A='a.two.test'
+MA_DID_B='did:web:b.two.test'
+MA_HOST_B='b.two.test'
+MA_DID_C='did:web:c.two.test'
+MA_HOST_C='c.two.test'
+MA_PW_A='alpha two-account password'
+MA_PW_B='bravo two-account password'
+MA_PW_C='charlie two-account password'
+mkdir -p "$MA/data"
+
+ma_pass() {
+  printf 'PASS: two accounts, %s\n' "$1"
+}
+
+# ma_keygen <dir> <did> <handle> [--token-secret]: the key `account add` reads,
+# written the way an operator writes it.
+ma_keygen() {
+  (cd "$1" && "$WORK/pdsd" keygen --key --did "$2" --handle "$3" ${4:+"$4"}) \
+    >"$WORK/ma_keygen.out" 2>"$WORK/ma_keygen.err" \
+    || {
+      cat "$WORK/ma_keygen.err" >&2
+      fail "two accounts: keygen for $2 failed"
+    }
+}
+
+# ma_password <dir> <did> <text>: the password file `account add` derives the
+# credential from and then removes.
+ma_password() {
+  mkdir -p "$1/secrets/accounts/$2"
+  printf '%s\n' "$3" > "$1/secrets/accounts/$2/password"
+  chmod 600 "$1/secrets/accounts/$2/password"
+}
+
+# ma_add <dir> <label> <did> <handle>: one `pdsd account add`, its status in
+# RC and its streams in $WORK/<label>.{out,err}.
+ma_add() {
+  RC=0
+  (cd "$1" && exec "$WORK/pdsd" account add --did "$3" --handle "$4" \
+    --hostname "$HOSTNAME") \
+    >"$WORK/$2.out" 2>"$WORK/$2.err" || RC=$?
+}
+
+# ma_added <label> <did> <handle> <host>: the verb succeeded, said what it
+# added and where the hostname must route, and printed no secret.
+ma_added() {
+  [ "$RC" -eq 0 ] || fail "two accounts: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq "account add: added $2 with handle $3; secrets/accounts/$2/password was removed, and the next start emits its genesis events" "$WORK/$1.out" \
+    || fail "two accounts: $1 did not say what it added: $(cat "$WORK/$1.out")"
+  grep -Fq "account add: $2 is a did:web identity, so $4 must route to this server" "$WORK/$1.out" \
+    || fail "two accounts: $1 did not name the hostname to route: $(cat "$WORK/$1.out")"
+  [ ! -s "$WORK/$1.err" ] || fail "two accounts: $1 wrote to stderr: $(cat "$WORK/$1.err")"
+  [ ! -e "$MA/secrets/accounts/$2/password" ] \
+    || fail "two accounts: $1 left the password file behind"
+}
+
+# ma_state: every byte of the account tree an `account add` may touch, the
+# lock aside (a running server rewrites its own heartbeat there) and then
+# which lock generations exist: a refusal changes none of it.
+ma_state() {
+  tree_digest_but_lock "$MA/data"
+  tree_digest "$MA/secrets"
+  ls "$MA/data/.lock" 2>/dev/null || true
+}
+
+# ma_refused <label> <needle> <did> <handle>: `account add` is refused, names
+# <needle>, claims nothing was added, and leaves data/ and secrets/ as found.
+ma_refused() {
+  mrbefore=$(ma_state)
+  ma_add "$MA" "$1" "$3" "$4"
+  [ "$RC" -ne 0 ] || fail "two accounts: $1 was accepted: $(cat "$WORK/$1.out")"
+  grep -Fq -e "$2" "$WORK/$1.err" \
+    || fail "two accounts: $1 does not say '$2': $(cat "$WORK/$1.err")"
+  if grep -Fq 'account add: added' "$WORK/$1.out"; then
+    fail "two accounts: $1 said it added the account"
+  fi
+  [ "$(ma_state)" = "$mrbefore" ] \
+    || fail "two accounts: the refused $1 changed data/ or secrets/"
+}
+
+# ma_start <label> <flags...>: start pdsd over $MA; its port in MA_PORT.
+ma_start() {
+  mslabel=$1
+  shift
+  (cd "$MA" && exec "$WORK/pdsd" --hostname "$HOSTNAME" --port 0 \
+    --stats-interval-ms 300 "$@") \
+    >"$WORK/$mslabel.out" 2>"$WORK/$mslabel.err" &
+  SERVER_PID=$!
+  MA_PORT=$(wait_for_port "$WORK/$mslabel.out") || {
+    cat "$WORK/$mslabel.err" >&2
+    fail "two accounts: the $mslabel server did not report readiness"
+  }
+}
+
+ma_stop() {
+  kill "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+
+# ma_quartet <first seq> <did>: the four events an account's creation emits.
+ma_quartet() {
+  printf 'event %s #identity %s\nevent %s #account %s\nevent %s #commit %s\nevent %s #sync %s\n' \
+    "$1" "$2" "$(($1 + 1))" "$2" "$(($1 + 2))" "$2" "$(($1 + 3))" "$2"
+}
+
+# ma_events <label> <cursor> <count> [quiet]: the next <count> events of a
+# subscription on the running server, as `event <seq> <kind> <did>` lines.
+ma_events() {
+  melabel=$1
+  merc=0
+  subclient events "$MA_PORT" "$2" "$3" ${4:+"$4"} \
+    >"$WORK/$melabel.out" 2>"$WORK/$melabel.err" || merc=$?
+  [ "$merc" -eq 0 ] \
+    || fail "two accounts: reading $3 events ($melabel) failed: $(cat "$WORK/$melabel.out" "$WORK/$melabel.err")"
+  grep '^event ' "$WORK/$melabel.out" > "$WORK/$melabel.events" || true
+}
+
+# ma_write <token> <did> <rkey> <want>: one createRecord and its status.
+ma_write() {
+  client write "$MA_PORT" "$1" "$2" "$COLLECTION" "$3" "$4" >/dev/null \
+    || fail "two accounts: createRecord $3 into $2 was not answered $4"
+}
+
+# ma_live <label> <token> <did> <rkey>: a live subscription opened BEFORE the
+# write, which must deliver that write's #commit as its one event.
+ma_live() {
+  mllabel=$1
+  subclient events "$MA_PORT" "" 1 >"$WORK/$mllabel.out" 2>"$WORK/$mllabel.err" &
+  mlpid=$!
+  mli=0
+  until grep -Fq 'subscriber ready' "$WORK/$mllabel.out" 2>/dev/null; do
+    mli=$((mli + 1))
+    [ "$mli" -lt 100 ] || fail "two accounts: the $mllabel subscription never opened"
+    sleep 0.1
+  done
+  ma_write "$2" "$3" "$4" 200
+  mlrc=0
+  wait "$mlpid" || mlrc=$?
+  [ "$mlrc" -eq 0 ] \
+    || fail "two accounts: $mllabel saw no event after the write: $(cat "$WORK/$mllabel.out")"
+  grep '^event ' "$WORK/$mllabel.out" > "$WORK/$mllabel.events" || true
+}
+
+# Create. Account A is the first thing in a data/ that holds nothing, so
+#    the verb writes `layout` itself; B joins the layout-2 directory A made.
+ma_keygen "$MA" "$MA_DID_A" "$MA_HOST_A" --token-secret
+ma_password "$MA" "$MA_DID_A" "$MA_PW_A"
+[ -z "$(ls -A "$MA/data")" ] || fail 'two accounts: data/ was not fresh'
+ma_add "$MA" ma_add_a "$MA_DID_A" "$MA_HOST_A"
+ma_added ma_add_a "$MA_DID_A" "$MA_HOST_A" "$MA_HOST_A"
+[ "$(cat "$MA/data/layout")" = 2 ] \
+  || fail 'two accounts: adding to a fresh directory did not write layout 2'
+ma_keygen "$MA" "$MA_DID_B" "$MA_HOST_B"
+ma_password "$MA" "$MA_DID_B" "$MA_PW_B"
+ma_add "$MA" ma_add_b "$MA_DID_B" "$MA_HOST_B"
+ma_added ma_add_b "$MA_DID_B" "$MA_HOST_B" "$MA_HOST_B"
+for MA_DID in "$MA_DID_A" "$MA_DID_B"; do
+  [ "$(cat "$MA/data/accounts/$MA_DID/genesis")" = unplanned ] \
+    || fail "two accounts: $MA_DID is not awaiting its genesis events"
+  require_owner_only "$MA/data/accounts/$MA_DID/credential" "two accounts: $MA_DID credential"
+done
+if grep -F -e "$MA_PW_A" -e "$MA_PW_B" -e "$(tr -d '\n' < "$MA/secrets/accounts/$MA_DID_A/key.hex")" \
+  "$WORK"/ma_add_a.out "$WORK"/ma_add_b.out >/dev/null 2>&1
+then
+  fail 'two accounts: account add printed a secret'
+fi
+ma_pass "created: A on a fresh directory (layout 2 written) and B on layout 2, each unplanned with a 0600 credential, both passwords removed, no secret printed"
+
+# Refusals, with the server stopped. Each names its own reason alone: the
+#    account is fully provisioned (key and password) except for the one fault,
+#    so a build that stopped refusing it would add the account instead.
+ma_refused ma_ref_hosted 'is already hosted' "$MA_DID_A" "$MA_HOST_A"
+MA_DID_CASE='did:web:A.two.test'
+ma_keygen "$MA" "$MA_DID_CASE" "$MA_HOST_A"
+ma_password "$MA" "$MA_DID_CASE" "$MA_PW_A"
+ma_refused ma_ref_did_case 'differs only by case from did:web:a.two.test' "$MA_DID_CASE" a2.two.test
+MA_DID_R1='did:web:r1.two.test'
+ma_keygen "$MA" "$MA_DID_R1" r1.two.test
+ma_password "$MA" "$MA_DID_R1" "$MA_PW_A"
+ma_refused ma_ref_handle_case 'handles compare ignoring case' "$MA_DID_R1" 'A.Two.Test'
+MA_DID_R2='did:web:r2.two.test'
+ma_keygen "$MA" "$MA_DID_R2" r2.two.test
+ma_refused ma_ref_no_password "secrets/accounts/$MA_DID_R2/password" "$MA_DID_R2" r2.two.test
+MA_DID_R3='did:web:r3.two.test'
+ma_keygen "$MA" "$MA_DID_R3" r3.two.test
+ma_password "$MA" "$MA_DID_R3" "$MA_PW_A"
+chmod 644 "$MA/secrets/accounts/$MA_DID_R3/key.hex"
+ma_refused ma_ref_key_mode 'is mode 0644' "$MA_DID_R3" r3.two.test
+ma_pass "refused, with data/ and secrets/ byte-identical each time: a hosted DID, a DID differing only by case, a handle in another case (A.Two.Test for a.two.test), a missing password file, a key at mode 0644"
+rm -rf "$MA/secrets/accounts/$MA_DID_CASE" "$MA/secrets/accounts/$MA_DID_R1" \
+  "$MA/secrets/accounts/$MA_DID_R2" "$MA/secrets/accounts/$MA_DID_R3"
+
+# First start: each account's genesis quartet, A's then B's, in one log.
+ma_start ma_serve1
+require_empty "$WORK/ma_serve1.err" 'two accounts: first start'
+grep -Fq 'serve: config accounts=2 ' "$WORK/ma_serve1.out" \
+  || fail "two accounts: the start did not host two accounts: $(cat "$WORK/ma_serve1.out")"
+ma_events ma_first 0 8 quiet
+{ ma_quartet 1 "$MA_DID_A"; ma_quartet 5 "$MA_DID_B"; } > "$WORK/ma_first.want"
+cmp -s "$WORK/ma_first.events" "$WORK/ma_first.want" \
+  || fail "two accounts: the firehose from cursor 0 is not A's quartet then B's: $(cat "$WORK/ma_first.events")"
+ma_pass "first start: the firehose from cursor 0 holds eight events, seq 1..8 contiguous and nothing after, A's quartet at 1..4 and B's at 5..8, each naming its own DID"
+
+# Refusal, with the server running: the data lock refuses `account add`.
+MA_DID_R4='did:web:r4.two.test'
+ma_keygen "$MA" "$MA_DID_R4" r4.two.test
+ma_password "$MA" "$MA_DID_R4" "$MA_PW_A"
+ma_refused ma_ref_lock 'is already locked by a running server' "$MA_DID_R4" r4.two.test
+[ ! -e "$MA/data/accounts/$MA_DID_R4" ] || fail 'two accounts: the add under a live lock created the account'
+kill -0 "$SERVER_PID" 2>/dev/null || fail 'two accounts: the refused add stopped the running server'
+rm -rf "$MA/secrets/accounts/$MA_DID_R4"
+ma_pass "refused while the server runs: the data lock names the running server, the server is still up, data/ and secrets/ unchanged"
+
+# Logins, by handle and by DID. Each token must name its own account.
+TOKEN_A=''
+TOKEN_B=''
+for MA_ID in "$MA_HOST_A" "$MA_DID_A"; do
+  MA_LOGIN=$(client login "$MA_PORT" "$MA_ID" "$MA_PW_A") \
+    || fail "two accounts: login as $MA_ID"
+  client get-session "$MA_PORT" "${MA_LOGIN%% *}" "$MA_DID_A" >/dev/null \
+    || fail "two accounts: the token for $MA_ID does not name $MA_DID_A"
+  TOKEN_A=${MA_LOGIN%% *}
+done
+for MA_ID in "$MA_HOST_B" "$MA_DID_B"; do
+  MA_LOGIN=$(client login "$MA_PORT" "$MA_ID" "$MA_PW_B") \
+    || fail "two accounts: login as $MA_ID"
+  client get-session "$MA_PORT" "${MA_LOGIN%% *}" "$MA_DID_B" >/dev/null \
+    || fail "two accounts: the token for $MA_ID does not name $MA_DID_B"
+  TOKEN_B=${MA_LOGIN%% *}
+done
+client login-refused "$MA_PORT" "$MA_HOST_A" "$MA_PW_B" >/dev/null \
+  || fail "two accounts: B's password logged in as A"
+ma_pass "logins: createSession by handle and by DID for each account, each token's getSession naming its own DID, B's password refused for A"
+
+# Writes: each account's createRecord is its own #commit on a live
+#    subscription, and one account's token does nothing in the other's repo.
+MA_B_DIGEST=$(tree_digest "$MA/data/accounts/$MA_DID_B")
+ma_live ma_live_a "$TOKEN_A" "$MA_DID_A" e2ea1
+[ "$(cat "$WORK/ma_live_a.events")" = "event 9 #commit $MA_DID_A" ] \
+  || fail "two accounts: A's write was not A's #commit at seq 9: $(cat "$WORK/ma_live_a.events")"
+ma_write "$TOKEN_A" "$MA_DID_B" e2eintruder 401
+[ "$(tree_digest "$MA/data/accounts/$MA_DID_B")" = "$MA_B_DIGEST" ] \
+  || fail "two accounts: A's write, or A's token in B's repo, changed accounts/$MA_DID_B/"
+MA_A_DIGEST=$(tree_digest "$MA/data/accounts/$MA_DID_A")
+ma_live ma_live_b "$TOKEN_B" "$MA_DID_B" e2eb1
+[ "$(cat "$WORK/ma_live_b.events")" = "event 10 #commit $MA_DID_B" ] \
+  || fail "two accounts: B's write was not B's #commit at seq 10: $(cat "$WORK/ma_live_b.events")"
+[ "$(tree_digest "$MA/data/accounts/$MA_DID_A")" = "$MA_A_DIGEST" ] \
+  || fail "two accounts: B's write changed accounts/$MA_DID_A/"
+[ "$(tree_digest "$MA/data/accounts/$MA_DID_B")" != "$MA_B_DIGEST" ] \
+  || fail "two accounts: B's own write left accounts/$MA_DID_B/ unchanged"
+ma_pass "writes: A's createRecord arrived as #commit seq 9 for A and B's as seq 10 for B on live subscriptions; A's token into B's repo was 401, and accounts/$MA_DID_B/ stayed byte-identical through A's writes (and A's through B's)"
+
+# Well-knowns, by the Host the request carries.
+ma_get() {
+  client get "$MA_PORT" "$1" "$2" > "$WORK/ma_get.out" \
+    || fail "two accounts: GET $2 at Host $1"
+}
+for MA_PAIR in "$MA_HOST_A $MA_DID_A" "$MA_HOST_B $MA_DID_B"; do
+  set -- $MA_PAIR
+  ma_get "$1" /.well-known/did.json
+  [ "$(sed -n 1p "$WORK/ma_get.out")" = status=200 ] \
+    || fail "two accounts: did.json at $1: $(cat "$WORK/ma_get.out")"
+  grep -Fq "\"id\":\"$2\"" "$WORK/ma_get.out" \
+    || fail "two accounts: did.json at Host $1 is not $2's: $(cat "$WORK/ma_get.out")"
+  ma_get "$1" /.well-known/atproto-did
+  [ "$(cat "$WORK/ma_get.out")" = "status=200
+$2" ] || fail "two accounts: atproto-did at Host $1 is not $2: $(cat "$WORK/ma_get.out")"
+done
+ma_get "$MA_HOST_A" /.well-known/did.json
+if grep -Fq "$MA_DID_B" "$WORK/ma_get.out"; then
+  fail "two accounts: A's did.json names B"
+fi
+ma_get "$HOSTNAME" /.well-known/did.json
+[ "$(sed -n 1p "$WORK/ma_get.out")" = status=200 ] \
+  || fail "two accounts: the server's own did.json: $(cat "$WORK/ma_get.out")"
+grep -Fq "\"id\":\"did:web:$HOSTNAME\"" "$WORK/ma_get.out" \
+  || fail "two accounts: did.json at the server's hostname is not the server's: $(cat "$WORK/ma_get.out")"
+ma_get "$HOSTNAME" /.well-known/atproto-did
+[ "$(sed -n 1p "$WORK/ma_get.out")" = status=404 ] \
+  || fail "two accounts: atproto-did at the server's own hostname named an account: $(cat "$WORK/ma_get.out")"
+ma_pass "well-knowns by Host: did.json and atproto-did at $MA_HOST_A and $MA_HOST_B each answer their own DID (200), did.json at $HOSTNAME is the server's own document, and atproto-did there is 404"
+
+# Paging, by the handler's own cursor.
+ma_get "$HOSTNAME" '/xrpc/com.atproto.sync.listRepos?limit=1'
+MA_PAGE1=$(sed -n 2p "$WORK/ma_get.out")
+[ "$(sed -n 1p "$WORK/ma_get.out")" = status=200 ] || fail "two accounts: listRepos page 1: $(cat "$WORK/ma_get.out")"
+grep -Fq "\"did\":\"$MA_DID_A\"" "$WORK/ma_get.out" \
+  || fail "two accounts: listRepos page 1 is not A: $MA_PAGE1"
+if grep -Fq "$MA_DID_B" "$WORK/ma_get.out"; then
+  fail "two accounts: listRepos?limit=1 returned B beside A: $MA_PAGE1"
+fi
+MA_CURSOR=$(printf '%s' "$MA_PAGE1" | sed -n 's/.*"cursor":"\([^"]*\)".*/\1/p')
+[ -n "$MA_CURSOR" ] || fail "two accounts: listRepos page 1 carries no cursor: $MA_PAGE1"
+ma_get "$HOSTNAME" "/xrpc/com.atproto.sync.listRepos?limit=1&cursor=$MA_CURSOR"
+MA_PAGE2=$(sed -n 2p "$WORK/ma_get.out")
+grep -Fq "\"did\":\"$MA_DID_B\"" "$WORK/ma_get.out" \
+  || fail "two accounts: listRepos page 2 is not B: $MA_PAGE2"
+if grep -Fq "\"did\":\"$MA_DID_A\"" "$WORK/ma_get.out"; then
+  fail "two accounts: listRepos page 2 repeats A: $MA_PAGE2"
+fi
+if grep -Fq '"cursor"' "$WORK/ma_get.out"; then
+  fail "two accounts: listRepos page 2 carries a further cursor: $MA_PAGE2"
+fi
+ma_pass "paging: listRepos?limit=1 gives $MA_DID_A with cursor $MA_CURSOR, and that cursor gives $MA_DID_B alone with no further cursor"
+
+# Stats (read before the crash, while this server's lines are fresh): one
+#    `serve: stats account` line per account in each report.
+MA_I=0
+until [ "$(grep -c '^serve: stats active=' "$WORK/ma_serve1.out")" -ge 2 ]; do
+  MA_I=$((MA_I + 1))
+  [ "$MA_I" -lt 100 ] || fail 'two accounts: no second stats report within 10s'
+  sleep 0.1
+done
+awk '/^serve: stats active=/ { n += 1 } n == 1 && /^serve: stats account / { print }' \
+  "$WORK/ma_serve1.out" > "$WORK/ma_stats.lines"
+[ "$(wc -l < "$WORK/ma_stats.lines" | tr -d ' ')" -eq 2 ] \
+  || fail "two accounts: the first stats report does not carry one line per account: $(cat "$WORK/ma_stats.lines")"
+grep -Eq "^serve: stats account did=$MA_DID_A rev=[^ ]+ blocks=[0-9]+ blobs=[0-9]+\$" "$WORK/ma_stats.lines" \
+  || fail "two accounts: no stats line for A: $(cat "$WORK/ma_stats.lines")"
+grep -Eq "^serve: stats account did=$MA_DID_B rev=[^ ]+ blocks=[0-9]+ blobs=[0-9]+\$" "$WORK/ma_stats.lines" \
+  || fail "two accounts: no stats line for B: $(cat "$WORK/ma_stats.lines")"
+grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=2$' "$WORK/ma_serve1.out" \
+  || fail 'two accounts: the server stats line does not say accounts=2'
+ma_pass "stats: the first report carries the server line (accounts=2) and exactly one 'serve: stats account' line each for $MA_DID_A and $MA_DID_B"
+
+# Crash and restart: SIGKILL after writes from both accounts.
+ma_write "$TOKEN_A" "$MA_DID_A" e2ea2 200
+ma_write "$TOKEN_B" "$MA_DID_B" e2eb2 200
+kill -9 "$SERVER_PID" 2>/dev/null || true
+wait "$SERVER_PID" 2>/dev/null || true
+SERVER_PID=""
+ma_start ma_serve2
+grep -Eq '^serve: event log recovery: ' "$WORK/ma_serve2.out" \
+  || fail "two accounts: the restart did not report its event-log recovery: $(cat "$WORK/ma_serve2.out")"
+MA_RECOVERY=$(grep -E '^serve: event log recovery: ' "$WORK/ma_serve2.out")
+ma_events ma_replay 0 12 quiet
+{
+  ma_quartet 1 "$MA_DID_A"
+  ma_quartet 5 "$MA_DID_B"
+  printf 'event 9 #commit %s\nevent 10 #commit %s\nevent 11 #commit %s\nevent 12 #commit %s\n' \
+    "$MA_DID_A" "$MA_DID_B" "$MA_DID_A" "$MA_DID_B"
+} > "$WORK/ma_replay.want"
+cmp -s "$WORK/ma_replay.events" "$WORK/ma_replay.want" \
+  || fail "two accounts: the log after SIGKILL is not both quartets and four commits: $(cat "$WORK/ma_replay.events")"
+[ "$(grep -c '#identity' "$WORK/ma_replay.events")" -eq 2 ] \
+  || fail 'two accounts: the restart emitted a second quartet'
+ma_pass "crash: after SIGKILL the restart reports '${MA_RECOVERY#serve: }', and the log from 0 is exactly 12 events (two quartets at 1..8, four commits at 9..12), no second #identity and nothing after"
+
+# A third account, added while the server is stopped, follows once.
+ma_stop
+ma_keygen "$MA" "$MA_DID_C" "$MA_HOST_C"
+ma_password "$MA" "$MA_DID_C" "$MA_PW_C"
+ma_add "$MA" ma_add_c "$MA_DID_C" "$MA_HOST_C"
+ma_added ma_add_c "$MA_DID_C" "$MA_HOST_C" "$MA_HOST_C"
+ma_start ma_serve3
+grep -Fq 'serve: config accounts=3 ' "$WORK/ma_serve3.out" \
+  || fail "two accounts: the start did not host three accounts: $(cat "$WORK/ma_serve3.out")"
+ma_events ma_third 0 16 quiet
+{ cat "$WORK/ma_replay.want"; ma_quartet 13 "$MA_DID_C"; } > "$WORK/ma_third.want"
+cmp -s "$WORK/ma_third.events" "$WORK/ma_third.want" \
+  || fail "two accounts: C's quartet does not follow the log at 13..16: $(cat "$WORK/ma_third.events")"
+ma_stop
+ma_start ma_serve4
+ma_events ma_fourth 0 16 quiet
+cmp -s "$WORK/ma_fourth.events" "$WORK/ma_third.want" \
+  || fail "two accounts: a further restart changed the log: $(cat "$WORK/ma_fourth.events")"
+ma_stop
+ma_pass "third account: C added while stopped, the next start appended its quartet at seq 13..16 behind the twelve, and a second restart added nothing (16 events, one #identity for C)"
+
+# A third account added while another holds an OPEN genesis plan resolves
+#    the open plan first, though the new DID sorts before it. The open plan is
+#    composed by hand (a start cut between a step's plan and its emission
+#    cannot be timed from outside); every other file is the binary's.
+MA_SAVED="$MA"
+MA="$WORK/multi-open"
+mkdir -p "$MA/data"
+MA_DID_OA='did:web:a.open.test'
+MA_DID_OB='did:web:z.open.test'
+MA_DID_OC='did:web:m.open.test'
+ma_keygen "$MA" "$MA_DID_OA" a.open.test --token-secret
+ma_password "$MA" "$MA_DID_OA" "$MA_PW_A"
+ma_add "$MA" ma_open_add_a "$MA_DID_OA" a.open.test
+ma_added ma_open_add_a "$MA_DID_OA" a.open.test a.open.test
+ma_start ma_open1
+ma_events ma_open_first 0 4 quiet
+ma_quartet 1 "$MA_DID_OA" > "$WORK/ma_open_first.want"
+cmp -s "$WORK/ma_open_first.events" "$WORK/ma_open_first.want" \
+  || fail "two accounts: the open-plan directory's first quartet: $(cat "$WORK/ma_open_first.events")"
+ma_stop
+ma_keygen "$MA" "$MA_DID_OB" z.open.test
+ma_password "$MA" "$MA_DID_OB" "$MA_PW_B"
+ma_add "$MA" ma_open_add_b "$MA_DID_OB" z.open.test
+ma_added ma_open_add_b "$MA_DID_OB" z.open.test z.open.test
+printf 'planned 1 5\n' > "$MA/data/accounts/$MA_DID_OB/genesis"
+ma_keygen "$MA" "$MA_DID_OC" m.open.test
+ma_password "$MA" "$MA_DID_OC" "$MA_PW_C"
+ma_add "$MA" ma_open_add_c "$MA_DID_OC" m.open.test
+ma_added ma_open_add_c "$MA_DID_OC" m.open.test m.open.test
+[ "$(cat "$MA/data/accounts/$MA_DID_OA/genesis")" = complete ] \
+  && [ "$(cat "$MA/data/accounts/$MA_DID_OB/genesis")" = 'planned 1 5' ] \
+  && [ "$(cat "$MA/data/accounts/$MA_DID_OC/genesis")" = unplanned ] \
+  || fail 'two accounts: the open-plan directory is not complete / planned 1 5 / unplanned'
+ma_start ma_open2
+ma_events ma_open_second 0 12 quiet
+{
+  ma_quartet 1 "$MA_DID_OA"
+  ma_quartet 5 "$MA_DID_OB"
+  ma_quartet 9 "$MA_DID_OC"
+} > "$WORK/ma_open_second.want"
+cmp -s "$WORK/ma_open_second.events" "$WORK/ma_open_second.want" \
+  || fail "two accounts: the open plan did not resolve before the added account's quartet: $(cat "$WORK/ma_open_second.events")"
+ma_stop
+for MA_DID in "$MA_DID_OA" "$MA_DID_OB" "$MA_DID_OC"; do
+  [ "$(cat "$MA/data/accounts/$MA_DID/genesis")" = complete ] \
+    || fail "two accounts: $MA_DID is not complete after the start"
+done
+MA="$MA_SAVED"
+ma_pass "open plan: with $MA_DID_OB holding 'planned 1 5' and $MA_DID_OC (sorting before it) added, one start emitted $MA_DID_OB at seq 5..8 first and $MA_DID_OC at 9..12, all three complete"
+
+# Usage. `account` takes one sub-verb: another, or none, is a usage error
+#    that writes nothing.
+mubefore=$(ma_state)
+for MA_ARGS in 'bogus' ''; do
+  MA_RC=0
+  (cd "$MA" && exec "$WORK/pdsd" account $MA_ARGS) \
+    >"$WORK/ma_usage.out" 2>"$WORK/ma_usage.err" || MA_RC=$?
+  [ "$MA_RC" -eq 1 ] || fail "two accounts: 'account $MA_ARGS' exited $MA_RC, not 1"
+  grep -Fq 'the one sub-verb is `account add --did <did> --handle <handle> --hostname <host>' "$WORK/ma_usage.err" \
+    || fail "two accounts: 'account $MA_ARGS' did not name the sub-verb: $(cat "$WORK/ma_usage.err")"
+  [ ! -s "$WORK/ma_usage.out" ] || fail "two accounts: 'account $MA_ARGS' printed to stdout"
+done
+[ "$(ma_state)" = "$mubefore" ] || fail 'two accounts: an unknown account sub-verb changed the tree'
+ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming 'account add --did <did> --handle <handle> --hostname <host>', print nothing on stdout and change nothing"
+
+echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds, and two accounts made by `pdsd account add` (a fresh directory, then layout 2) refused every unadmittable third with the tree untouched, started with both quartets in one contiguous log, logged in by handle and by DID, wrote into their own repositories and no other, answered did.json and atproto-did by Host, paged listRepos by an exclusive cursor, survived a SIGKILL with no second quartet, took a third account added while stopped exactly once, and resolved an open genesis plan before an added account that sorts ahead of it'
