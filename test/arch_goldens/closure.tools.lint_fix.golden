@@ -71,6 +71,7 @@ types.evidence_coverage
 types.expr_loc
 types.extern_source
 types.ffi_bindings
+types.impl_orphan
 types.interface_frame
 types.invocation_basis
 types.manifest_publish
