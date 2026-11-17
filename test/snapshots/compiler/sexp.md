@@ -178,8 +178,8 @@ exprSexp (ELit l) = node "ELit" [litSexp l]
 exprSexp (ENumLit n _ _) = node "ELit" [node "LInt" [intToString n]]
 exprSexp (EWideLit hi lo _ _) = node "ELit" [litSexp (LU64 hi lo)]
 exprSexp (EVar x) = node "EVar" [escStr x]
--- #837: EVarId renders as a bare EVar so every sexp/snapshot dump stays byte-identical.
-exprSexp (EVarId x _) = node "EVar" [escStr x]
+-- #837: ERef renders as a bare EVar so every sexp/snapshot dump stays byte-identical.
+exprSexp (ERef x _) = node "EVar" [escStr x]
 -- EVarAt/EMethodAt are elaborated nodes introduced by annotate/typecheck
 -- (post-resolve); programToSexp only ever serializes pre-annotate (desugared)
 -- ASTs, so these arms are unreachable.
@@ -374,7 +374,7 @@ attrSexp AttrMustUse = "AttrMustUse"
 attrSexp AttrNoInline = "AttrNoInline"
 
 propParamSexp : PropParam -> String
-propParamSexp (PropParam n _ t) = node "pp" [escStr n, tySexp t]
+propParamSexp (PropParam n _ _ t) = node "pp" [escStr n, tySexp t]
 
 methodDefaultSexp : Option MethodDefault -> String
 methodDefaultSexp None = "None"
@@ -514,7 +514,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "exprSexp" ((PCon "ENumLit" (PVar "n") PWild PWild)) (EApp (EApp (EVar "node") (ELit (LString "ELit"))) (EListLit (EApp (EApp (EVar "node") (ELit (LString "LInt"))) (EListLit (EApp (EVar "intToString") (EVar "n")))))))
 (DFunDef false "exprSexp" ((PCon "EWideLit" (PVar "hi") (PVar "lo") PWild PWild)) (EApp (EApp (EVar "node") (ELit (LString "ELit"))) (EListLit (EApp (EVar "litSexp") (EApp (EApp (EVar "LU64") (EVar "hi")) (EVar "lo"))))))
 (DFunDef false "exprSexp" ((PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "node") (ELit (LString "EVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
-(DFunDef false "exprSexp" ((PCon "EVarId" (PVar "x") PWild)) (EApp (EApp (EVar "node") (ELit (LString "EVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
+(DFunDef false "exprSexp" ((PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EVar "node") (ELit (LString "EVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
 (DFunDef false "exprSexp" ((PCon "EVarAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: programToSexp serializes pre-annotate ASTs; EVarAt is introduced by annotateProgram"))))
 (DFunDef false "exprSexp" ((PCon "EMethodAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: programToSexp serializes pre-annotate ASTs; EMethodAt is introduced by typecheck elaboration"))))
 (DFunDef false "exprSexp" ((PCon "EDictAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: programToSexp serializes pre-annotate ASTs; EDictAt is introduced by typecheck elaboration"))))
@@ -611,7 +611,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "attrSexp" ((PCon "AttrMustUse")) (ELit (LString "AttrMustUse")))
 (DFunDef false "attrSexp" ((PCon "AttrNoInline")) (ELit (LString "AttrNoInline")))
 (DTypeSig false "propParamSexp" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
+(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
 (DTypeSig false "methodDefaultSexp" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyCon "String")))
 (DFunDef false "methodDefaultSexp" ((PCon "None")) (ELit (LString "None")))
 (DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "clauses")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EApp (EApp (EVar "flatMap") (EVar "defaultClauseParts")) (EVar "clauses"))))
@@ -723,7 +723,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "exprSexp" ((PCon "ENumLit" (PVar "n") PWild PWild)) (EApp (EApp (EVar "node") (ELit (LString "ELit"))) (EListLit (EApp (EApp (EVar "node") (ELit (LString "LInt"))) (EListLit (EApp (EVar "intToString") (EVar "n")))))))
 (DFunDef false "exprSexp" ((PCon "EWideLit" (PVar "hi") (PVar "lo") PWild PWild)) (EApp (EApp (EVar "node") (ELit (LString "ELit"))) (EListLit (EApp (EVar "litSexp") (EApp (EApp (EVar "LU64") (EVar "hi")) (EVar "lo"))))))
 (DFunDef false "exprSexp" ((PCon "EVar" (PVar "x"))) (EApp (EApp (EVar "node") (ELit (LString "EVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
-(DFunDef false "exprSexp" ((PCon "EVarId" (PVar "x") PWild)) (EApp (EApp (EVar "node") (ELit (LString "EVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
+(DFunDef false "exprSexp" ((PCon "ERef" (PVar "x") PWild)) (EApp (EApp (EVar "node") (ELit (LString "EVar"))) (EListLit (EApp (EVar "escStr") (EVar "x")))))
 (DFunDef false "exprSexp" ((PCon "EVarAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: programToSexp serializes pre-annotate ASTs; EVarAt is introduced by annotateProgram"))))
 (DFunDef false "exprSexp" ((PCon "EMethodAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: programToSexp serializes pre-annotate ASTs; EMethodAt is introduced by typecheck elaboration"))))
 (DFunDef false "exprSexp" ((PCon "EDictAt" PWild PWild)) (EApp (EVar "panic") (ELit (LString "unreachable: programToSexp serializes pre-annotate ASTs; EDictAt is introduced by typecheck elaboration"))))
@@ -820,7 +820,7 @@ axisSexp (name, dom) = node "axis" [escStr name, escStr dom]
 (DFunDef false "attrSexp" ((PCon "AttrMustUse")) (ELit (LString "AttrMustUse")))
 (DFunDef false "attrSexp" ((PCon "AttrNoInline")) (ELit (LString "AttrNoInline")))
 (DTypeSig false "propParamSexp" (TyFun (TyCon "PropParam") (TyCon "String")))
-(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
+(DFunDef false "propParamSexp" ((PCon "PropParam" (PVar "n") PWild PWild (PVar "t"))) (EApp (EApp (EVar "node") (ELit (LString "pp"))) (EListLit (EApp (EVar "escStr") (EVar "n")) (EApp (EVar "tySexp") (EVar "t")))))
 (DTypeSig false "methodDefaultSexp" (TyFun (TyApp (TyCon "Option") (TyCon "MethodDefault")) (TyCon "String")))
 (DFunDef false "methodDefaultSexp" ((PCon "None")) (ELit (LString "None")))
 (DFunDef false "methodDefaultSexp" ((PCon "Some" (PCon "MethodDefault" (PVar "clauses")))) (EApp (EApp (EVar "node") (ELit (LString "mdef"))) (EApp (EApp (EDictApp "flatMap") (EVar "defaultClauseParts")) (EVar "clauses"))))

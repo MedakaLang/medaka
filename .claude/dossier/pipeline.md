@@ -69,7 +69,7 @@ every identity fact the compiler minted unobservable — and two defects shipped
 - **F2** — on prelude-flattened paths the prelude's own types (`Option`, `Result`,
   `Ordering`) were attributed to the user's module.
 
-Neither is catchable by a probe that calls the stampers directly — `stampFlatTyOrigins` was
+Neither is catchable by a probe that calls the stampers directly — the deleted flat stamper was
 correct for its own arguments in both cases; the bug was a caller (a hardcoded literal at one
 of three call sites for F1, an empty prelude list for F2). A repro: `data A = A { p, k }`
 SIGSEGVs on `Module`, prints `5` on `Flat`, with byte-identical IR between the two — the

@@ -1,0 +1,13 @@
+-- An empty record pattern `A {}` matches constructor A whatever its fields
+-- (docs/spec/SYNTAX.md), so a `B { k }` value misses it: `check` warns
+-- W-NONEXHAUSTIVE and the run traps E-NONEXHAUSTIVE-MATCH.
+data S =
+  | A { j : Int }
+  | B { k : Int }
+
+pick : Option Int
+pick = do
+  A {} <- Some B { k = 7 }
+  pure 1
+
+main = println pick

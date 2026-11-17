@@ -947,7 +947,7 @@ renderCallArg (ELit (LString s)) = Some ("\"" ++ s ++ "\"")
 renderCallArg (ELit (LChar c)) = Some ("'" ++ c ++ "'")
 renderCallArg (ELit (LByte n)) = Some (intToString n)
 renderCallArg (EVar n) = Some n
-renderCallArg (EVarId n _) = Some n
+renderCallArg (ERef n _) = Some n
 renderCallArg (EMethodAt n _) = Some n
 renderCallArg (EDictAt n _) = Some n
 renderCallArg (EUnOp "-" e _) = map ("-" ++ _) (renderCallArg e)
@@ -1491,7 +1491,7 @@ appSpineName (EDoOrigin _ e) = appSpineName e
 appSpineName (EAnnot e _) = appSpineName e
 appSpineName (EApp f _) = appSpineName f
 appSpineName (EVar n) = Some n
-appSpineName (EVarId n _) = Some n
+appSpineName (ERef n _) = Some n
 appSpineName (EVarAt n _) = Some n
 -- #2705: every driver marks now, so a callee can arrive as the marked occurrence
 -- shape; it still has the name a message wants.

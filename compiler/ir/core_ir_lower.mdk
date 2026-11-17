@@ -203,7 +203,7 @@ lower _ (ENumLit n _ _) = CLit (LInt n)
 lower _ (EWideLit hi lo _ _) = CLit (LU64 hi lo)
 lower _ (EVar x) = CVar x AGlobal
 -- #837: strip the resolve-only binding-id tag; lower exactly as bare EVar.
-lower _ (EVarId x _) = CVar x AGlobal
+lower _ (ERef x _) = CVar x AGlobal
 lower _ (EVarAt x addr) = CVar x addr
 lower facts (EApp f x) = mkApp (lower facts f) [lower facts x]
 lower facts (ELam pats body) =
@@ -2371,7 +2371,7 @@ siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
 isPanicHead : Expr -> Bool
 isPanicHead (ELoc _ e) = isPanicHead e
 isPanicHead (EVar "panic") = True
-isPanicHead (EVarId "panic" _) = True
+isPanicHead (ERef "panic" _) = True
 isPanicHead (EVarAt "panic" AGlobal) = True
 isPanicHead _ = False
 
@@ -3638,7 +3638,7 @@ methodArgTys (TyConstrained _ t) = methodArgTys t
 methodArgTys (TyEffect _ _ t) = methodArgTys t
 methodArgTys (TyFun (TyNamed _ a _) b) = a :: methodArgTys b
 methodArgTys (TyFun a b) = a :: methodArgTys b
-methodArgTys (TyCon {  } | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
+methodArgTys (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) =
   []
 
 -- ── method → (interface, full-arity) table (native backend: default methods) ─

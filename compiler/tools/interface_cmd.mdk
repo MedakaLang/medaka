@@ -37,7 +37,7 @@ import types.interface_sexp.{
 }
 import types.prelude_elab.{
   PreludeElab(..), preludeElabOf, encodeElabFile, readElabFile,
-  readElabFileGated, elabKeyOf, framedDigestOf, renderElabFault
+  readElabFileGated, elabKeyOf, framedDigestOf, renderElabFault, binderSpan
 }
 import types.prelude_decls.{
   PreludeDecls(..), preludeDeclsOf, encodeDeclsFile, readDeclsFile, declsKeyOf,
@@ -200,8 +200,13 @@ elaborateCore runtimeSrc coreSrc =
       Some (trees, _) =>
         if outputs.doHadTypeErrors then
           Err "medaka interface write: the elaboration had type errors"
-        else
-          Ok (preludeElabOf trees c.cpEvidence (map snd (entries c.cpBinders)))
+        else match binderSpan trees
+          None =>
+            Err
+              "medaka interface write: the trees' binder ordinals are not one contiguous run"
+          Some _ =>
+            Ok
+              (preludeElabOf trees c.cpEvidence (map snd (entries c.cpBinders)))
 
 -- The desugared trees the elaboration ran on, with their binder counters.  Core
 -- is the process's first minting, so its first ordinal is the elaboration's.

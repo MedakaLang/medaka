@@ -367,7 +367,7 @@ collectVars (EMapLit _ kvs) = flatMap mapLitPairVars kvs
 collectVars (ESetLit _ es) = flatMap collectVars es
 collectVars (ELoc _ e) = collectVars e
 collectVars (EDoOrigin _ e) = collectVars e
-collectVars (EVarId x _) = [x]
+collectVars (ERef x _) = [x]
 collectVars (ELit _ | ESection (SecBare _) | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
@@ -454,7 +454,7 @@ localBoundExpr (EMapLit _ kvs) = flatMap mapLitPairBound kvs
 localBoundExpr (ESetLit _ es) = flatMap localBoundExpr es
 localBoundExpr (ELoc _ e) = localBoundExpr e
 localBoundExpr (EDoOrigin _ e) = localBoundExpr e
-localBoundExpr (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+localBoundExpr (ELit _ | EVar _ | ESection (SecBare _) | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 letBindBound : LetBind -> List String
@@ -694,7 +694,7 @@ markerFor preludeProg =
 (DFunDef false "collectVars" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectVars")) (EVar "es")))
 (DFunDef false "collectVars" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
 (DFunDef false "collectVars" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "collectVars" ((PCon "EVarId" (PVar "x") PWild)) (EListLit (EVar "x")))
+(DFunDef false "collectVars" ((PCon "ERef" (PVar "x") PWild)) (EListLit (EVar "x")))
 (DFunDef false "collectVars" ((POr (PCon "ELit" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "letBindVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseVars")) (EVar "clauses")))
@@ -755,7 +755,7 @@ markerFor preludeProg =
 (DFunDef false "localBoundExpr" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "localBoundExpr")) (EVar "es")))
 (DFunDef false "localBoundExpr" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
 (DFunDef false "localBoundExpr" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
-(DFunDef false "localBoundExpr" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EVarId" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
+(DFunDef false "localBoundExpr" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "letBindBound" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindBound" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "funClauseBound")) (EVar "clauses")))
 (DTypeSig false "funClauseBound" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
@@ -941,7 +941,7 @@ markerFor preludeProg =
 (DFunDef false "collectVars" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectVars")) (EVar "es")))
 (DFunDef false "collectVars" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
 (DFunDef false "collectVars" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectVars") (EVar "e")))
-(DFunDef false "collectVars" ((PCon "EVarId" (PVar "x") PWild)) (EListLit (EVar "x")))
+(DFunDef false "collectVars" ((PCon "ERef" (PVar "x") PWild)) (EListLit (EVar "x")))
 (DFunDef false "collectVars" ((POr (PCon "ELit" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "letBindVars" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindVars" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseVars")) (EVar "clauses")))
@@ -1002,7 +1002,7 @@ markerFor preludeProg =
 (DFunDef false "localBoundExpr" ((PCon "ESetLit" PWild (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "localBoundExpr")) (EVar "es")))
 (DFunDef false "localBoundExpr" ((PCon "ELoc" PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
 (DFunDef false "localBoundExpr" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "localBoundExpr") (EVar "e")))
-(DFunDef false "localBoundExpr" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "EVarId" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
+(DFunDef false "localBoundExpr" ((POr (PCon "ELit" PWild) (PCon "EVar" PWild) (PCon "ESection" (PCon "SecBare" PWild)) (PCon "EMethodRef" PWild) (PCon "EDictApp" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild) (PCon "EDictAt" PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "letBindBound" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "letBindBound" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "funClauseBound")) (EVar "clauses")))
 (DTypeSig false "funClauseBound" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))

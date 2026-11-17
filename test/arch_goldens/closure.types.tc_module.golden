@@ -5,6 +5,7 @@ frontend.exhaust
 frontend.marker
 frontend.name_scope
 frontend.resolve
+frontend.resolved_check
 frontend.runtime_constructors
 frontend.visibility
 support.char

@@ -329,8 +329,40 @@ exprToPat (EAsPat x sub) = PAs x (Loc "" 0 0 0 0) noBinderId (exprToPat sub)
 exprToPat (EOrPat es) = orPatOf (map exprToPat es)
 exprToPat (EApp f x) = appToPat (EApp f x)
 exprToPat (EAnnot e t) = PAnn (exprToPat e) t
-exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _) =
+exprToPat (ERecordCreate c fs) = PRec c (map fieldAssignToPat fs) False
+exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
+exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _) =
   PWild
+
+-- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
+-- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
+setLitToPat : String -> Option (List String) -> Pat
+setLitToPat c (Some ns) = PRec c (map punField ns) False
+setLitToPat _ _ = PWild
+
+punLabels : List Expr -> Option (List String)
+punLabels [] = Some []
+punLabels (e :: es) = match (punLabel e, punLabels es)
+  (Some x, Some xs) => Some (x :: xs)
+  _ => None
+
+punLabel : Expr -> Option String
+punLabel (ELoc _ e) = punLabel e
+punLabel (EVar x) = Some x
+punLabel _ = None
+
+punField : String -> RecPatField
+punField n = RecPatField n (Loc "" 0 0 0 0) noBinderId None
+
+-- A pun `{ k }` reaches here as `k = k`; both forms bind `k`, so it maps to the pun field.
+fieldAssignToPat : FieldAssign -> RecPatField
+fieldAssignToPat (FieldAssign n e) = recPatFieldOf n (stripLoc e)
+
+recPatFieldOf : String -> Expr -> RecPatField
+recPatFieldOf n (EVar m)
+  | n == m = RecPatField n (Loc "" 0 0 0 0) noBinderId None
+recPatFieldOf n e =
+  RecPatField n (Loc "" 0 0 0 0) noBinderId (Some (exprToPat e))
 
 -- Alternatives joined into one pattern; nested or-patterns are flattened so a
 -- POr never sits directly inside a POr.
@@ -3388,7 +3420,7 @@ propParam = defer
   expectTok TColon
   ty <- parseTy
   expectTok TRParen
-  deferPure (PropParam name (locOfSpan ctx s (s + 1)) ty)
+  deferPure (PropParam name (locOfSpan ctx s (s + 1)) noBinderId ty)
 
 -- `TTest` at a decl head is ambiguous between the two things `test` can mean:
 -- the start of a `test "…" = …` block, or an ordinary (but reserved, so
@@ -4771,7 +4803,7 @@ flattenFieldPath (ELoc _ e) = flattenFieldPath e
 flattenFieldPath (EVar x) = Some (x, [])
 flattenFieldPath (EFieldAccess inner f _) =
   fieldPathExtend (flattenFieldPath inner) f
-flattenFieldPath (ELit _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | EVarId _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
+flattenFieldPath (ELit _ | EApp _ _ | ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | ETuple _ | EListLit _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EAnnot _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordCreate _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ | EDictAt _ _ | EDoOrigin _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   None
 
 fieldPathExtend : Option (String, List String) ->

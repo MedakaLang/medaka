@@ -1,0 +1,8 @@
+-- The non-pun form `B2 { k = n }` in a lambda parameter binds `n` (#4677).
+data B2 = B2 { k : Int }
+
+k = 100
+
+viaLam b = ((B2 { k = n }) => n + 1) b
+
+main = viaLam B2 { k = 5 }

@@ -1,5 +1,5 @@
 argRwOf : MarkCtx -> Map String Unit -> (String -> EvId -> Unit) -> (String -> Bool) -> ArgRw
-beginModuleMarking : ModuleCtx -> String -> List Decl -> Map String Int -> ModuleSeed -> Unit
+beginModuleMarking : ModuleCtx -> String -> List Decl -> Map String NameRef -> ModuleSeed -> Unit
 bindsRename : GraphCtx -> List LetBind -> Map String String -> (List LetBind, Map String String)
 boundInsert : List String -> Map String String -> Map String String
 boundOfList : List String -> Map String String

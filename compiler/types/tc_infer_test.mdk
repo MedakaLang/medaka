@@ -23,6 +23,8 @@
 import support.diag_codes.{codeText}
 import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue}
 import frontend.ast.{
+  NameRef(..),
+  noBinderId,
   Decl(..),
   EvId(..),
   Route(..),
@@ -2020,7 +2022,7 @@ test "a chain is deferred exactly when its callee is deferThen, unmarked or mark
     [True, True, True, True, False, False, False]
     [
       doChainIsDeferred (loweredChain (EVar "deferThen")),
-      doChainIsDeferred (loweredChain (EVarId "deferThen" 1)),
+      doChainIsDeferred (loweredChain (ERef "deferThen" (Local noBinderId))),
       doChainIsDeferred (loweredChain (EMethodAt "deferThen" ev)),
       doChainIsDeferred (loweredChain (EDictAt "deferThen" ev)),
       doChainIsDeferred (loweredChain (EVar "andThen")),

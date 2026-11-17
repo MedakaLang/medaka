@@ -19,11 +19,14 @@ import types.tc_mark.{
   markRecursiveOccurrences, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
+import frontend.resolved_check.{
+  RefFault, clauseRefFaults, localRefFaults, refFaultLoc, refFaultMessage
+}
 import frontend.ast.{
-  BinderId(..), ConPayload(..), Decl(..), Expr(..), FunClause(..), Ident(..),
-  LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..), Ty(..),
-  TyConOrigin(..), UseMember(..), UsePath(..), Variant(..), identOriginFold,
-  mkIdent
+  BinderId(..), ConPayload(..), NameRef(..), Decl(..), Expr(..), FunClause(..),
+  Ident(..), LetBind(..), Loc(..), Ns(..), Pat(..), PropParam(..), Super(..),
+  Ty(..), TyConOrigin(..), UseMember(..), UsePath(..), Variant(..),
+  identOriginFold, mkIdent
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -614,7 +617,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- #837: stamp binding ids on the program the bodies are INFERRED from.  `prog`
   -- itself stays unstamped for the pre-inference analyses (shadows/key table/…),
   -- which do not need ids; only the inferred bodies (defs + impl/default/prop/test)
-  -- carry EVarId, and schemeDefIdsRef feeds registerSchemeObligations the top-level
+  -- carry `ERef`, and schemeDefIdsRef feeds registerSchemeObligations the top-level
   -- members' ids.  Flat: a single walk (top-level frame built over the whole `prog`,
   -- so a user body referencing a prelude fn gets the prelude fn's id), then split
   -- back into core/user slices for the two-phase Flat inference.  Module: the
@@ -623,7 +626,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   -- `progS` is the module's UNMARKED, unstamped tree and `progT` below its inferred
   -- twin.  The Flat callers marked their whole program before this call.
   let stampRes =
-    let (top, ids) = stampTopScope prog
+    let (top, ids) = stampTopScope mid prog
     beginModuleMarking mctx mid prog top moduleSeed
     (prog, ids)
   let progS = fst stampRes
@@ -1019,6 +1022,7 @@ checkBodyImpl gctx runSeed moduleSeed mid implDecls prog0 =
   let progT = match mctx.mcCells.markingRef.value
     Some mm => stampTailDecls mm.mmTop progOut
     None => progS
+  reportRefFaults mctx (tailRefFaults mctx.mcCells.markingRef.value progT)
   -- The module path runs a single inference pass; core is checked as its own
   -- invocation, which isolates the prelude's method bodies from a user binding
   -- that shadows an interface method (List Int vs Int).
@@ -1293,7 +1297,7 @@ settleClosedBody mctx bodyTy oblMark callMark dictMark =
 -- for any free type variable in ty; props are normally concrete, e.g. `List Int`).
 extendPropParams : TcEnv -> List PropParam -> TcEnv
 extendPropParams env [] = env
-extendPropParams env ((PropParam x _ ty) :: rest) =
+extendPropParams env ((PropParam x _ _ ty) :: rest) =
   let scheme =
     monoScheme
       (fromAstType
@@ -1673,6 +1677,9 @@ processSCC outer sigs grouped0 members =
   let groupedStamped = match marking
     Some mm => stampGroupClauses mm members grouped
     None => grouped
+  reportRefFaults
+    env.teDyn.dcModule
+    (groupRefFaults marking members groupedStamped)
   enterLevel env.teDyn.dcModule ()
   beginEffectSummaryScope env.teDyn.dcModule ()
   let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
@@ -3311,7 +3318,7 @@ checkGraphFinish mctx =
 
 -- The stamped twin of the group's marked clauses — what inference reads.  Binding
 -- ids are minted over the module's declaration heads (`stampTopScope`), so stamping
--- one group at a time yields the ids `stampBindingIds` would have.
+-- one group at a time yields the ids the module-wide table assigns.
 stampGroupClauses : ModuleMarking ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->
@@ -3321,10 +3328,44 @@ stampGroupClauses mm members grouped =
 
 -- The stamped twin of the tail declarations, for their inference; binding groups
 -- were stamped as the schedule reached them and are not walked again.
-stampTailDecls : OrdMap Int -> List Decl -> List Decl
+stampTailDecls : OrdMap NameRef -> List Decl -> List Decl
 stampTailDecls top decls = map (stampTailDecl top) decls
 
-stampTailDecl : OrdMap Int -> Decl -> Decl
+-- The scope invariants of the bodies stamping produced, reported as internal errors.
+-- A binding group's clauses and the tail declarations are checked; a `DFunDef` and a
+-- `DLetGroup` in the tail list were stamped with their group and pass through
+-- `stampTailDecl` unchanged, so they are not read here.
+groupRefFaults : Option ModuleMarking ->
+  List String ->
+  OrdMap (List (List Pat, Expr)) ->
+  List RefFault
+groupRefFaults None _ _ = []
+groupRefFaults (Some _) members grouped =
+  flatMap (m => memberRefFaults (omLookup m grouped)) members
+
+memberRefFaults : Option (List (List Pat, Expr)) -> List RefFault
+memberRefFaults None = []
+memberRefFaults (Some clauses) =
+  flatMap ((ps, body) => clauseRefFaults ps body) clauses
+
+tailRefFaults : Option ModuleMarking -> List Decl -> List RefFault
+tailRefFaults None _ = []
+tailRefFaults (Some _) decls = flatMap tailDeclFaults decls
+
+tailDeclFaults : Decl -> List RefFault
+tailDeclFaults (DFunDef _ _ _ _ _ _) = []
+tailDeclFaults (DLetGroup _ _) = []
+tailDeclFaults (DAttrib _ d) = tailDeclFaults d
+tailDeclFaults d = localRefFaults d
+
+reportRefFaults : ModuleCtx -> List RefFault -> Unit
+reportRefFaults mctx faults =
+  each
+    (f =>
+      pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
+    faults
+
+stampTailDecl : OrdMap NameRef -> Decl -> Decl
 stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d
 stampTailDecl _ (d@(DLetGroup _ _)) = d
 stampTailDecl top (DAttrib attrs d) = DAttrib attrs (stampTailDecl top d)

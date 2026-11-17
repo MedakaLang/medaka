@@ -146,6 +146,7 @@ externNameFor : Token -> ParserE <> String
 extractConstraints : Ty -> List Constraint
 failIfAliasedMember : List UseMember -> ParserE <> Unit
 fieldAssignRemovedMsg : String -> List String -> String
+fieldAssignToPat : FieldAssign -> RecPatField
 fieldPathExtend : Option (String, List String) -> String -> Option (String, List String)
 finishBracketIndex : Expr -> Expr -> ParserE <> Expr
 finishSingletonArray : Expr -> ParserE <> Expr
@@ -458,7 +459,11 @@ programWithSpans : ParserE <> (List (Decl, Int, Int))
 propNameFor : Int -> Token -> ParserE <> String
 propParam : ParserE <> PropParam
 publishSource : ParseContext -> List (Decl, Int, Int) -> ParsedSource
+punField : String -> RecPatField
+punLabel : Expr -> Option String
+punLabels : List Expr -> Option (List String)
 rangeAfter : Expr -> Bool -> ParserE <> Expr
+recPatFieldOf : String -> Expr -> RecPatField
 recordFieldExpr : ParserE <> (List String, Expr)
 recordFieldExprRest : List String -> Token -> ParserE <> (List String, Expr)
 recordPat : String -> ParserE <> Pat
@@ -478,6 +483,7 @@ sameLineWhereIfaceMsg : ParseDiagnosticKind
 sameLineWhereImplMsg : ParseDiagnosticKind
 sectionOpStr : Token -> Option String
 sectionTail : String -> Token -> ParserE <> Expr
+setLitToPat : String -> Option (List String) -> Pat
 skipNewlines : ParserE <> Unit
 skipNlFor : Token -> ParserE <> Unit
 skipNoise : ParserE <> Unit

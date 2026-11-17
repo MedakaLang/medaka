@@ -189,6 +189,7 @@ public export data DiagCode =
   | TIncompleteImpl
   | TInfiniteType
   | TInternalOrdinal
+  | TInternalStamp
   | TMainUsed
   | TManifestEntry
   | TManifestInvalid
@@ -399,6 +400,7 @@ codeText TImplTooSpecific = "T-IMPL-TOO-SPECIFIC"
 codeText TIncompleteImpl = "T-INCOMPLETE-IMPL"
 codeText TInfiniteType = "T-INFINITE-TYPE"
 codeText TInternalOrdinal = "T-INTERNAL-ORDINAL"
+codeText TInternalStamp = "T-INTERNAL-STAMP"
 codeText TMainUsed = "T-MAIN-USED"
 codeText TManifestEntry = "T-MANIFEST-ENTRY"
 codeText TManifestInvalid = "T-MANIFEST-INVALID"
@@ -510,17 +512,18 @@ allDiagCodes = [
   TFfiNoncrossable, TFfiNullary, TFfiReservedName, TFfiUnboundHost,
   TFfiUnknownHost, TFfiUnlabelled, TFieldNotInAllCtors, TFieldPositionDiffers,
   TFieldTypeDiffers, TFileBoundValue, TImplKindMismatch, TImplMissingRequires,
-  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal, TMainUsed,
-  TManifestEntry, TManifestInvalid, TManifestWrapper, TMethodMismatch,
-  TMissingConstraint, TMissingField, TMissingSuperImpl, TNoImpl,
-  TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes, TOrPatternTooMany,
-  TOrphanImpl, TPhantomMethod, TRecursiveAlias, TRequiresCycle, TRequiresDepth,
-  TRequiresUnrouted, TResidual, TSigOverExpansive, TTargetCapability,
-  TTargetNoBinding, TTargetNotProvided, TToplevelEffect, TTypeMismatch,
-  TTypeTooGeneral, TUnbound, TUnknownCtor, TUnknownField, TUnknownRecord,
-  TUnroutedDispatch, TUpdateMultiCtor, TWrittenKindMismatch, WGuardInexhaustive,
-  WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
-  WNonexhaustiveClauses, WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
+  TImplTooSpecific, TIncompleteImpl, TInfiniteType, TInternalOrdinal,
+  TInternalStamp, TMainUsed, TManifestEntry, TManifestInvalid, TManifestWrapper,
+  TMethodMismatch, TMissingConstraint, TMissingField, TMissingSuperImpl,
+  TNoImpl, TNonrecValueLet, TNotAFunction, TOrPatternBinderTypes,
+  TOrPatternTooMany, TOrphanImpl, TPhantomMethod, TRecursiveAlias,
+  TRequiresCycle, TRequiresDepth, TRequiresUnrouted, TResidual,
+  TSigOverExpansive, TTargetCapability, TTargetNoBinding, TTargetNotProvided,
+  TToplevelEffect, TTypeMismatch, TTypeTooGeneral, TUnbound, TUnknownCtor,
+  TUnknownField, TUnknownRecord, TUnroutedDispatch, TUpdateMultiCtor,
+  TWrittenKindMismatch, WGuardInexhaustive, WIncomparableImpls, WKeepIrFailed,
+  WMainMissing, WMainShape, WNonexhaustive, WNonexhaustiveClauses,
+  WPreludeMethodShadow, WUnreachableAlt, WUnreachableArm
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

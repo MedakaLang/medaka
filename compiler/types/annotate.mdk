@@ -274,7 +274,7 @@ annotateDecl (d@(DInterface { ifaceOrigin = _, methods })) =
 annotateDecl (d@(DImpl { implOrigin = _, methods })) =
   DImpl { d | methods = map annotateImplMethod methods }
 annotateDecl (DAttrib attrs inner) = DAttrib attrs (annotateDecl inner)
-annotateDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DData {  } | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {  } | DNewtype {  })) =
+annotateDecl (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
   d
 
 annotateIfaceMethod : IfaceMethod -> IfaceMethod

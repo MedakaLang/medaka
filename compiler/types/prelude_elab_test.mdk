@@ -10,9 +10,10 @@ import test_process.{underRoot}
 import frontend.ast.{
   Addr(..), Arm(..), BinderId(..), Decl(..), DoStmt(..), EvEntry(..), EvId(..),
   EvVal(..), Expr(..), FieldAssign(..), FunClause(..), Guard(..), GuardArm(..),
-  IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..), Lit(..),
-  MethodDefault(..), Pat(..), RecPatField(..), Section(..), TyConOrigin(..),
-  Ty(..), UsePath(..), noBinderId, noDeclLoc
+  NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
+  Lit(..), MethodDefault(..), Pat(..), RecPatField(..), Section(..),
+  TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
+  noBinderId, noDeclLoc, PropParam(..)
 }
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
@@ -276,7 +277,7 @@ test "counters that do not describe the rows are refused, each naming its class"
           labelFail
             "N off by one"
             (expectEqual
-              "counters/binders: the binder count or base disagrees with the rows"
+              "counters/binders: the binder count or base disagrees with the trees' minted ids"
               (askWith { pe | peBinderCount = pe.peBinderCount + 1 })),
           labelFail
             "K lowered in the header, digest left alone"
@@ -358,6 +359,45 @@ test "a value whose rows do not fit its counter is not held" =
   }
   seedPreludeElab (7, 8) bad
   expectEqual None (map (p => p.peLocalCounter) (preludeElabHit (7, 8)))
+
+-- A property parameter is minted a binder id but typechecking records no row
+-- for it, so the counters have to describe the trees' ids, not the rows.
+test "the binder counters describe the minted ids of a tree whose property parameter has no row" =
+  let pe =
+    preludeElabOf
+      [
+        DProp
+          False
+          "p"
+          [PropParam "x" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          (EVar "x"),
+      ]
+      []
+      []
+  expectAll [
+    labelFail
+      "the counters are the run's"
+      (expectEqual
+        (Some BinderRun { brFirst = 4, brCount = 1 })
+        (binderSpan pe.peDecls)),
+    labelFail
+      "count and base"
+      (expectEqual (1, 4) (pe.peBinderCount, pe.peBinderBase)),
+    labelFail
+      "the file reads back"
+      (expectEqual "ok" (why (readElabFile (encodeElabFile testKey pe)))),
+  ]
+
+test "the real core value's binder counters are its trees' own run" =
+  match coreElab ()
+    None => fail "could not elaborate core"
+    Some pe =>
+      expectEqual
+        (Some BinderRun {
+          brFirst = pe.peBinderBase,
+          brCount = pe.peBinderCount,
+        })
+        (binderSpan pe.peDecls)
 
 -- ── the binder relocation walk ──────────────────────────────────────────────
 -- One row per arm of `relocDecl`/`relocPat`/`relocExpr` and the walkers under
@@ -491,6 +531,7 @@ exprRows =
       ("EMapLit", EMapLit "M" [(var, binding)]),
       ("ESetLit", ESetLit "S" [binding]),
       ("EAsPat", EAsPat "x" binding),
+      ("ERef local", ERef "x" (Local minted)),
     ]
 
 -- Nodes that hold no binder.  The expression and pattern leaves sit beside one
@@ -506,7 +547,10 @@ leafRows =
         ("EMethodRef", EMethodRef "m"),
         ("EDictApp", EDictApp "d"),
         ("EVarAt", EVarAt "x" AGlobal),
-        ("EVarId", EVarId "x" 3),
+        (
+          "ERef global",
+          ERef "x" (Global (Ident NsValue identOriginBuiltin "x")),
+        ),
         ("EMethodAt", EMethodAt "m" ev),
         ("EDictAt", EDictAt "d" ev),
         ("ENumLit", ENumLit 1 ev "Int"),
@@ -547,4 +591,31 @@ test "every walker arm that reaches a binder moves it, and no other node holds o
         (map (_ => Some BinderRun { brFirst = 0, brCount = 1 }) binderRows)
         (map (row => binderSpan [snd row]) binderRows)),
     expectAll (map (movesBy 7) (binderRows ++ leafRows)),
+  ]
+
+-- A gap in the minted ordinals leaves no run for the counters to describe.
+test "a tree whose minted binder ordinals have a gap is refused on read" =
+  let pe =
+    preludeElabOf
+      [
+        DProp
+          False
+          "p"
+          [PropParam "x" noDeclLoc (BinderId "" 1) (TyVar "a")]
+          (EVar "x"),
+        DProp
+          False
+          "q"
+          [PropParam "y" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          (EVar "y"),
+      ]
+      []
+      []
+  expectAll [
+    labelFail "no run" (expectEqual None (binderSpan pe.peDecls)),
+    labelFail
+      "the file is refused"
+      (expectEqual
+        "counters/binders: the binder count or base disagrees with the trees' minted ids"
+        (why (readElabFile (encodeElabFile testKey pe)))),
   ]

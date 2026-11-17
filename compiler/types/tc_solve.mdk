@@ -1909,7 +1909,7 @@ walkDispatch typarams (TyTuple ts) m = match tupleSpine m
   _ => []
 walkDispatch typarams (TyNamed _ t _) m = walkDispatch typarams t m
 walkDispatch typarams (TyQual t _ _) m = walkDispatch typarams t m
-walkDispatch _ (TyCon {  } | TyEffect _ _ _ | TyConstrained _ _ | TyRow _ _ _ | TyAuth _ _) _ =
+walkDispatch _ (TyCon {} | TyEffect _ _ _ | TyConstrained _ _ | TyRow _ _ _ | TyAuth _ _) _ =
   []
 
 -- one mono per interface param, in declaration order; if ANY param has no

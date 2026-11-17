@@ -7,6 +7,7 @@
 
 import frontend.ast.{
   BinderId(..),
+  NameRef(..),
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -2253,10 +2254,10 @@ public export data ModuleCells = ModuleCells {
   obls : Windowed UObligation,  -- #838 I1: the call channel (pendingCallObligations/N), ported onto Windowed
   absorptions : Windowed AbsorptionEvent,  -- #839 2a: row-unifier atom-discard trail (write-only in 2a); windowed per body by the existing obls brackets
   -- #837: keyed by (binding-name, binding-id) — the id from resolve's
-  -- stampBindingIds, so a where-helper `g`'s obligations can no longer leak onto
+  -- stampTopScope, so a where-helper `g`'s obligations can no longer leak onto
   -- an unrelated top-level `g` (retires the three snapshot/restore windows).
   schemeObligationsRef : Ref (List ((String, Int), List VecObl)),
-  -- #837: each TOP-LEVEL value binder → its stampBindingIds id, set once per
+  -- #837: each TOP-LEVEL value binder → its stampTopScope id, set once per
   -- module (checkBodyImpl) right after stamping.  registerSchemeObligations reads
   -- it to tag a top-level member's obligations with its binding id.
   schemeDefIdsRef : Ref (OrdMap Int),
@@ -3678,7 +3679,7 @@ public export data PreludeMarkFacts = PreludeMarkFacts {
 -- `markRecursiveOccurrences`) plus this module's import aliases of those names.
 public export data ModuleMarking = ModuleMarking {
   mmCtx : MarkCtx,
-  mmTop : OrdMap Int,
+  mmTop : OrdMap NameRef,
   mmDictSet : Ref (OrdMap Unit),
   -- the value names the module defines at top level or imports: a use of one is
   -- that binding, never a catalog extern of the same spelling
@@ -3686,6 +3687,15 @@ public export data ModuleMarking = ModuleMarking {
   -- the externs among the names the module declares or imports
   mmExterns : OrdMap Unit,
 }
+
+-- The integer binding id typecheck keys a stamped reference's obligations by: the id
+-- its module's top-level table holds for a `Global` name, the bare-name fallback 0
+-- for a `Local`.
+export
+refBindingId : ModuleCtx -> String -> NameRef -> Int
+refBindingId mctx x (Global _) =
+  optionOr 0 (omLookup x mctx.mcCells.schemeDefIdsRef.value)
+refBindingId _ _ (Local _) = 0
 
 -- What one `dictPass` call reads a method occurrence's published entry from: the
 -- drive's index, and then, by ordinal, the occurrences the call itself mints

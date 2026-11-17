@@ -262,7 +262,7 @@ ownerNames (OwnerProp _ params) = flatMap propParamNames params
 ownerNames (OwnerLetGroup _ ps) = flatMap patNames ps
 
 propParamNames : PropParam -> List String
-propParamNames (PropParam _ _ ty) = tyNames ty
+propParamNames (PropParam _ _ _ ty) = tyNames ty
 
 -- The names an expression node writes itself: annotations, record and
 -- collection literals, operators.  Its patterns are `patNames`' business.
@@ -422,7 +422,7 @@ ownerNameSites (OwnerProp _ params) = map propParamNameSite params
 ownerNameSites (OwnerLetGroup _ ps) = flatMap patNameSites ps
 
 propParamNameSite : PropParam -> NameSite
-propParamNameSite (PropParam n l _) = NameSite n l SitePlain
+propParamNameSite (PropParam n l _ _) = NameSite n l SitePlain
 
 binderSite : BinderKind -> NameSite -> Site
 binderSite k (NameSite n l _) = plainSite n l k

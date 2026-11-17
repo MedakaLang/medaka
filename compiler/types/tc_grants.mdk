@@ -15,6 +15,7 @@ import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   BindingRole(..),
   grantTopKey,
+  refBindingId,
   methodGrantKey,
   setGrantIds,
   AbsorptionEvent(..),
@@ -185,7 +186,9 @@ setGrantOcc gctx ev occ =
 export
 grantOnlyBindingId : ModuleCtx -> String -> Int
 grantOnlyBindingId mctx name = match mctx.mcCells.markingRef.value
-  Some mm => optionOr 0 (omLookup name mm.mmTop)
+  Some mm => match omLookup name mm.mmTop
+    Some ref => refBindingId mctx name ref
+    None => 0
   None => 0
 
 export

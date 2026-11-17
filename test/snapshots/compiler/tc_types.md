@@ -1,5 +1,5 @@
 # META
-source_lines=3751
+source_lines=3761
 stages=DESUGAR,MARK
 # SOURCE
 -- Typechecker data declarations and state records: every `data` and `type`
@@ -11,6 +11,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{
   BinderId(..),
+  NameRef(..),
   SiblingPair(..),
   Ty(..),
   TyConOrigin(..),
@@ -2257,10 +2258,10 @@ public export data ModuleCells = ModuleCells {
   obls : Windowed UObligation,  -- #838 I1: the call channel (pendingCallObligations/N), ported onto Windowed
   absorptions : Windowed AbsorptionEvent,  -- #839 2a: row-unifier atom-discard trail (write-only in 2a); windowed per body by the existing obls brackets
   -- #837: keyed by (binding-name, binding-id) — the id from resolve's
-  -- stampBindingIds, so a where-helper `g`'s obligations can no longer leak onto
+  -- stampTopScope, so a where-helper `g`'s obligations can no longer leak onto
   -- an unrelated top-level `g` (retires the three snapshot/restore windows).
   schemeObligationsRef : Ref (List ((String, Int), List VecObl)),
-  -- #837: each TOP-LEVEL value binder → its stampBindingIds id, set once per
+  -- #837: each TOP-LEVEL value binder → its stampTopScope id, set once per
   -- module (checkBodyImpl) right after stamping.  registerSchemeObligations reads
   -- it to tag a top-level member's obligations with its binding id.
   schemeDefIdsRef : Ref (OrdMap Int),
@@ -3682,7 +3683,7 @@ public export data PreludeMarkFacts = PreludeMarkFacts {
 -- `markRecursiveOccurrences`) plus this module's import aliases of those names.
 public export data ModuleMarking = ModuleMarking {
   mmCtx : MarkCtx,
-  mmTop : OrdMap Int,
+  mmTop : OrdMap NameRef,
   mmDictSet : Ref (OrdMap Unit),
   -- the value names the module defines at top level or imports: a use of one is
   -- that binding, never a catalog extern of the same spelling
@@ -3690,6 +3691,15 @@ public export data ModuleMarking = ModuleMarking {
   -- the externs among the names the module declares or imports
   mmExterns : OrdMap Unit,
 }
+
+-- The integer binding id typecheck keys a stamped reference's obligations by: the id
+-- its module's top-level table holds for a `Global` name, the bare-name fallback 0
+-- for a `Local`.
+export
+refBindingId : ModuleCtx -> String -> NameRef -> Int
+refBindingId mctx x (Global _) =
+  optionOr 0 (omLookup x mctx.mcCells.schemeDefIdsRef.value)
+refBindingId _ _ (Local _) = 0
 
 -- What one `dictPass` call reads a method occurrence's published entry from: the
 -- drive's index, and then, by ordinal, the occurrences the call itself mints
@@ -3755,7 +3765,7 @@ public export data FoldPlan e acc = FoldPlan {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "NameRef" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -4029,7 +4039,10 @@ public export data FoldPlan e acc = FoldPlan {
 (DImpl true "Debug" ((TyCon "ScopeClass")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ScopeValue") () (ELit (LString "ScopeValue"))) (arm (PCon "ScopeMethod") () (ELit (LString "ScopeMethod"))) (arm (PCon "ScopeOther") () (ELit (LString "ScopeOther")))))))
 (DData Public "GraphPreamble" () ((variant "GraphPreamble" (ConNamed (field "gpRuntimeSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "gpCoreSchemes" (TyCon "ModuleBindings")) (field "gpCorePub" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (field "gpCoreContexts" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl")))) (field "gpCoreTree" (TyApp (TyCon "List") (TyCon "Decl"))) (field "gpMarkSets" (TyCon "MarkSets")) (field "gpCoreCtx" (TyCon "ModuleCtx"))))) ())
 (DData Public "PreludeMarkFacts" () ((variant "PreludeMarkFacts" (ConNamed (field "pmfReturnPos" (TyApp (TyCon "List") (TyCon "String"))) (field "pmfMethodConstraints" (TyApp (TyCon "List") (TyCon "String"))) (field "pmfArgDispatch" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "pmfArgDispatchById" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))) (field "pmfConstrainedNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DData Public "ModuleMarking" () ((variant "ModuleMarking" (ConNamed (field "mmCtx" (TyCon "MarkCtx")) (field "mmTop" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "mmDictSet" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "mmUserNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "mmExterns" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Public "ModuleMarking" () ((variant "ModuleMarking" (ConNamed (field "mmCtx" (TyCon "MarkCtx")) (field "mmTop" (TyApp (TyCon "OrdMap") (TyCon "NameRef"))) (field "mmDictSet" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "mmUserNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "mmExterns" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DTypeSig true "refBindingId" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Int")))))
+(DFunDef false "refBindingId" ((PVar "mctx") (PVar "x") (PCon "Global" PWild)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "x")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value"))))
+(DFunDef false "refBindingId" (PWild PWild (PCon "Local" PWild)) (ELit (LInt 0)))
 (DData Public "PassEvidence" () ((variant "PassEvidence" (ConPos (TyCon "EvIndex") (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "EvVal")))))) ())
 (DData Public "PassMethod" () ((variant "PassMethod" (ConPos (TyCon "String") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))) ())
 (DData Public "Accumulate" () ((variant "AccumulateNone" (ConPos)) (variant "AccumulateBoth" (ConPos))) ())
@@ -4037,7 +4050,7 @@ public export data FoldPlan e acc = FoldPlan {
 (DData Public "FoldPlan" ("e" "acc") ((variant "FoldPlan" (ConNamed (field "fpAccumulate" (TyCon "Accumulate")) (field "fpWorker" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ModuleSeed") (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyTuple (TyCon "ModuleBindings") (TyVar "e") (TyCon "ModuleCtx"))))))))) (field "fpCollect" (TyFun (TyCon "ModulePlace") (TyFun (TyCon "String") (TyFun (TyVar "e") (TyFun (TyVar "acc") (TyVar "acc")))))) (field "fpBaseSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "fpCoreV" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))) ())
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "BinderId" true) (mem "NameRef" true) (mem "SiblingPair" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "Route" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvTable" false) (mem "Arm" true) (mem "Expr" true) (mem "Loc" true) (mem "Field" true) (mem "Variant" true) (mem "Require" true) (mem "Super" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Decl" true) (mem "TabKey" true) (mem "EffParamTy" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "AuthResidual" true) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -4311,7 +4324,10 @@ public export data FoldPlan e acc = FoldPlan {
 (DImpl true "Debug" ((TyCon "ScopeClass")) () ((im "debug" ((PVar "__x")) (EMatch (EVar "__x") (arm (PCon "ScopeValue") () (ELit (LString "ScopeValue"))) (arm (PCon "ScopeMethod") () (ELit (LString "ScopeMethod"))) (arm (PCon "ScopeOther") () (ELit (LString "ScopeOther")))))))
 (DData Public "GraphPreamble" () ((variant "GraphPreamble" (ConNamed (field "gpRuntimeSeed" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme")))) (field "gpCoreSchemes" (TyCon "ModuleBindings")) (field "gpCorePub" (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "PubScheme"))))) (field "gpCoreContexts" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "VecObl")))) (field "gpCoreTree" (TyApp (TyCon "List") (TyCon "Decl"))) (field "gpMarkSets" (TyCon "MarkSets")) (field "gpCoreCtx" (TyCon "ModuleCtx"))))) ())
 (DData Public "PreludeMarkFacts" () ((variant "PreludeMarkFacts" (ConNamed (field "pmfReturnPos" (TyApp (TyCon "List") (TyCon "String"))) (field "pmfMethodConstraints" (TyApp (TyCon "List") (TyCon "String"))) (field "pmfArgDispatch" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int")))) (field "pmfArgDispatchById" (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "IfaceRef") (TyCon "String")) (TyCon "Int")))) (field "pmfConstrainedNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DData Public "ModuleMarking" () ((variant "ModuleMarking" (ConNamed (field "mmCtx" (TyCon "MarkCtx")) (field "mmTop" (TyApp (TyCon "OrdMap") (TyCon "Int"))) (field "mmDictSet" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "mmUserNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "mmExterns" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DData Public "ModuleMarking" () ((variant "ModuleMarking" (ConNamed (field "mmCtx" (TyCon "MarkCtx")) (field "mmTop" (TyApp (TyCon "OrdMap") (TyCon "NameRef"))) (field "mmDictSet" (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "Unit")))) (field "mmUserNames" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "mmExterns" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
+(DTypeSig true "refBindingId" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "NameRef") (TyCon "Int")))))
+(DFunDef false "refBindingId" ((PVar "mctx") (PVar "x") (PCon "Global" PWild)) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "omLookup") (EVar "x")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeDefIdsRef") "value"))))
+(DFunDef false "refBindingId" (PWild PWild (PCon "Local" PWild)) (ELit (LInt 0)))
 (DData Public "PassEvidence" () ((variant "PassEvidence" (ConPos (TyCon "EvIndex") (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyCon "EvVal")))))) ())
 (DData Public "PassMethod" () ((variant "PassMethod" (ConPos (TyCon "String") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route"))))) ())
 (DData Public "Accumulate" () ((variant "AccumulateNone" (ConPos)) (variant "AccumulateBoth" (ConPos))) ())

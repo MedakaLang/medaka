@@ -957,7 +957,7 @@ walk w ctx bound (EOrPat es) acc = walkAll w (evalCtx ctx) bound es acc
 walk w ctx bound (EMethodRef n) acc = methodRef w ctx bound n acc
 walk w ctx bound (EDictApp n) acc = dictRef w ctx bound n acc
 walk w ctx bound (EVarAt n _) acc = nameRef w ctx bound n acc
-walk w ctx bound (EVarId n _) acc = nameRef w ctx bound n acc
+walk w ctx bound (ERef n _) acc = nameRef w ctx bound n acc
 walk w ctx bound (EMethodAt m _) acc = methodRef w ctx bound m acc
 walk w ctx bound (EDictAt n _) acc = dictRef w ctx bound n acc
 walk w ctx bound (ELoc _ e0) acc = walk w ctx bound e0 acc
@@ -1148,7 +1148,7 @@ directLambda _ = None
 
 appShape : InitWalk -> WalkCtx -> OrdMap Unit -> Expr -> Int -> AppShape
 appShape w ctx bound (EVar n) nargs = nameShape w ctx bound n nargs
-appShape w ctx bound (EVarId n _) nargs = nameShape w ctx bound n nargs
+appShape w ctx bound (ERef n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EVarAt n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EDictAt n _) nargs = nameShape w ctx bound n nargs
 appShape w ctx bound (EMethodAt m _) _ =
