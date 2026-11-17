@@ -2454,8 +2454,18 @@ subqueryColumnType db (Compound first [] _ _ _) = match first.columns
   [e] => do
     lookup <- selectResolver db first
     Ok (operandType lookup e)
+  [] => do
+    triples <- sourceTriples db first
+    Ok (onlyColumnType triples)
   _ => Ok None
 subqueryColumnType _ _ = Ok None
+
+-- `SELECT *` over a source of exactly one column is that column.
+onlyColumnType : List (String, C.Table, Int) -> Option C.ColumnType
+onlyColumnType [(_, table, _)] = match table.columns
+  [c] => Some (C.typeOfColumn c)
+  _ => None
+onlyColumnType _ = None
 
 -- The resolver over a `Select`'s own tables (no rows read).
 selectResolver : Db -> Select -> Result String Resolver
