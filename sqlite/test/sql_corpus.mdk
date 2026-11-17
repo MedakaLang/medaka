@@ -106,9 +106,14 @@ seedTable =
       ("ridoid", ridSeed "CREATE TABLE t(a TEXT, OID TEXT)" ridColRows),
       ("names", namesSeed),
       ("kwcols", kwColsSeed),
+      (
+        "dotted",
+        "CREATE TABLE t(x, y, \"t.x\"); INSERT INTO t VALUES (1,30,200),(2,20,100),(3,10,300);",
+      ),
     ]
     ++ map (c => (kwTabsSeedName c, kwTabsSeed c)) [0..=kwTabsChunks - 1]
     ++ map ((n, d) => (n, r2DefaultSeed d)) r2Defaults
+    ++ ridJoinSeeds
     ++ map (n => (shapeSeedName n, shapeSeed n)) ridShapeNumbers
 
 f3Seed : String
@@ -673,6 +678,157 @@ ridCases =
     ++ flatMap
       (s => map (mkCase Rid s) (ridStatements "a"))
       ["ridgap", "ridcol", "ridoid"]
+    ++ ridJoinCases
+
+-- Join seeds: two or three tables `t(a ..)`, `u(b ..)`, `w(c ..)` whose rows join
+-- on `t.a = u.b`.  Each shape differs in which tables DECLARE a column named like
+-- the rowid, and which have a column that aliases it.
+ridJoinTable : String -> String -> String -> String
+ridJoinTable definition name rows =
+  "CREATE TABLE \{definition}; INSERT INTO \{name} VALUES \{rows}; "
+
+ridJoinSeeds : List (String, String)
+ridJoinSeeds = [
+  (
+    "ridjdecl2",
+    ridJoinTable "t(a)" "t" "(10), (20)"
+      ++ ridJoinTable "u(b, rowid TEXT)" "u" "(10,'x'), (20,'y')",
+  ),
+  (
+    "ridjdecl1",
+    ridJoinTable "t(a, rowid TEXT)" "t" "(10,'x'), (20,'y')"
+      ++ ridJoinTable "u(b)" "u" "(10), (20)",
+  ),
+  (
+    "ridjdecl12",
+    ridJoinTable "t(a, rowid TEXT)" "t" "(10,'x'), (20,'y')"
+      ++ ridJoinTable "u(b, rowid TEXT)" "u" "(10,'p'), (20,'q')",
+  ),
+  (
+    "ridjnone",
+    ridJoinTable "t(a)" "t" "(10), (20)" ++ ridJoinTable "u(b)" "u" "(10), (20)",
+  ),
+  (
+    "ridjalias",
+    ridJoinTable "t(id INTEGER PRIMARY KEY, a)" "t" "(5,10), (6,20)"
+      ++ ridJoinTable "u(b)" "u" "(10), (20)",
+  ),
+  (
+    "ridjalias2",
+    ridJoinTable "t(id INTEGER PRIMARY KEY, a)" "t" "(5,10), (6,20)"
+      ++ ridJoinTable "u(id2 INTEGER PRIMARY KEY, b)" "u" "(7,10), (8,20)",
+  ),
+  (
+    "ridjaliasdecl",
+    ridJoinTable "t(id INTEGER PRIMARY KEY, a)" "t" "(5,10), (6,20)"
+      ++ ridJoinTable "u(b, rowid TEXT)" "u" "(10,'x'), (20,'y')",
+  ),
+  (
+    "ridjaliasoid",
+    ridJoinTable
+        "t(id INTEGER PRIMARY KEY, a, oid TEXT)"
+        "t"
+        "(5,10,'z'), (6,20,'w')"
+      ++ ridJoinTable "u(b)" "u" "(10), (20)",
+  ),
+  (
+    "ridjmixed",
+    ridJoinTable "t(a, oid TEXT)" "t" "(10,'x'), (20,'y')"
+      ++ ridJoinTable "u(b, _rowid_ TEXT)" "u" "(10,'p'), (20,'q')",
+  ),
+  (
+    "ridjthree",
+    ridJoinTable "t(a)" "t" "(10), (20)"
+      ++ ridJoinTable "u(b)" "u" "(10), (20)"
+      ++ ridJoinTable "w(c, oid)" "w" "(10,'o1'), (20,'o2')",
+  ),
+  (
+    "ridjcols",
+    ridJoinTable "t(a, b)" "t" "(1,10), (2,20)"
+      ++ ridJoinTable "u(a, c)" "u" "(1,100), (3,300)",
+  ),
+]
+
+-- The joins a bare rowid name is read over, as the two table sources.
+ridJoinFroms : List String
+ridJoinFroms = [
+  "t JOIN u ON t.a = u.b",
+  "u JOIN t ON t.a = u.b",
+  "t LEFT JOIN u ON t.a = u.b",
+  "t RIGHT JOIN u ON t.a = u.b",
+  "t FULL JOIN u ON t.a = u.b",
+  "t AS x JOIN u AS y ON x.a = y.b",
+  "t CROSS JOIN u",
+]
+
+ridJoinStatements : String -> List String
+ridJoinStatements s =
+  flatMap
+      (from => [
+        "SELECT \{s} FROM \{from}",
+        "SELECT count(*) FROM \{from} WHERE \{s} = 'y'",
+        "SELECT count(*) FROM \{from} WHERE \{s} = 2",
+        "SELECT count(*) FROM \{from} GROUP BY \{s}",
+        "SELECT max(\{s}) FROM \{from}",
+      ])
+      ridJoinFroms
+    ++ [
+      "SELECT t.a FROM t JOIN u ON t.a = u.b ORDER BY \{s} DESC",
+      "SELECT t.a FROM t JOIN u ON t.\{s} = u.\{s}",
+      "SELECT t.\{s}, u.\{s} FROM t JOIN u ON t.a = u.b",
+      "SELECT \{s} FROM t",
+      "SELECT \{s} FROM u",
+    ]
+
+-- Three tables, and the bare columns two tables both declare.
+ridThreeStatements : String -> List String
+ridThreeStatements s = [
+  "SELECT \{s} FROM t JOIN u ON t.a = u.b JOIN w ON u.b = w.c",
+  "SELECT \{s} FROM w JOIN u ON u.b = w.c JOIN t ON t.a = u.b",
+  "SELECT \{s} FROM t LEFT JOIN u ON t.a = u.b LEFT JOIN w ON u.b = w.c",
+]
+
+ridColsStatements : List String
+ridColsStatements = [
+  "SELECT a FROM t JOIN u ON t.a = u.a",
+  "SELECT b, c FROM t JOIN u ON t.a = u.a",
+  "SELECT t.a, c FROM t JOIN u ON t.a = u.a WHERE a = 1",
+  "SELECT t.a, c FROM t JOIN u ON t.a = u.a ORDER BY a",
+  "SELECT t.a, c FROM t JOIN u ON a = u.a",
+  "SELECT t.b, c FROM t JOIN u ON t.a = u.a",
+  "SELECT count(*) FROM t JOIN u ON t.a = u.a GROUP BY a",
+  "SELECT x.a, y.a FROM t AS x JOIN t AS y ON x.a = y.a WHERE b = 10",
+]
+
+-- Qualifiers fold ASCII case.
+ridQualifierStatements : List String
+ridQualifierStatements = [
+  "SELECT T.a FROM t JOIN u ON t.a = u.b",
+  "SELECT t.a FROM t JOIN u ON T.a = U.b",
+  "SELECT X.a FROM t AS x JOIN u ON x.a = u.b",
+  "SELECT x.a FROM t AS x JOIN u ON X.a = u.b",
+  "SELECT T.rowid FROM t JOIN u ON t.a = u.b",
+  "SELECT U.rowid, t.rowid FROM t JOIN u ON t.a = u.b",
+  "SELECT T.a FROM t AS x JOIN u ON x.a = u.b",
+  "SELECT T.OID FROM t JOIN u ON t.a = u.b",
+  "SELECT t.a FROM t JOIN u ON t.a = u.b ORDER BY U._ROWID_",
+  "SELECT t.a FROM t JOIN u ON t.a = u.b WHERE T.a = 10",
+]
+
+ridJoinCases : List Case
+ridJoinCases =
+  flatMap
+      (seed =>
+        map
+          (mkCase Rid seed)
+          (flatMap ridJoinStatements ["rowid", "oid", "_rowid_", "ROWID"]
+            ++ ridQualifierStatements))
+      (filter (n => n /= "ridjthree" && n /= "ridjcols") (map fst ridJoinSeeds))
+    ++ map
+      (mkCase Rid "ridjthree")
+      (flatMap ridThreeStatements ["rowid", "oid", "_rowid_"]
+        ++ ridQualifierStatements)
+    ++ map (mkCase Rid "ridjcols") ridColsStatements
 
 -- # Name
 
@@ -901,6 +1057,20 @@ refCases =
       "SELECT name || '' AS z FROM t ORDER BY z",
       "SELECT * FROM t ORDER BY 2",
       "SELECT * FROM t ORDER BY 3 DESC",
+    ]
+    ++ map (mkCase ResultRef "dotted") [
+      "SELECT y AS \"t.x\" FROM t ORDER BY t.x",
+      "SELECT x AS \"t.y\", y FROM t ORDER BY t.y",
+      "SELECT t.y AS \"t.x\" FROM t ORDER BY t.x DESC",
+      "SELECT y AS \"t.x\" FROM t ORDER BY \"t.x\"",
+      "SELECT y AS \"t.x\" FROM t ORDER BY x",
+      "SELECT y AS x FROM t ORDER BY t.x",
+      "SELECT y AS x FROM t ORDER BY x",
+      "SELECT y AS \"T.X\" FROM t ORDER BY t.x",
+      "SELECT y AS \"T.X\" FROM t ORDER BY \"t.x\"",
+      "SELECT y AS \"t.x\" FROM t ORDER BY T.X",
+      "SELECT x AS \"t.x\" FROM t ORDER BY t.x",
+      "SELECT count(*) AS \"t.x\" FROM t GROUP BY t.x",
     ]
     ++ map (mkCase ResultRef "f3join") [
       "SELECT * FROM a JOIN b ON a.k = b.k ORDER BY 3",

@@ -464,22 +464,21 @@ baseRefused = [
   "WHERE",
 ]
 
--- `NULL` is a literal where a term is read.
+-- The three words `sqlite3` reads as the time of the run wherever a term is read.
+clockWords : List String
+clockWords = ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"]
+
+-- `NULL` is a literal where a term is read; a clock word is a value this
+-- library cannot produce, so it is refused rather than read as a column.
 termRefused : List String
-termRefused = ["CAST", "CONSTRAINT", "RAISE"] ++ filter (/= "NULL") baseRefused
+termRefused =
+  ["CAST", "CONSTRAINT", "RAISE"]
+    ++ clockWords
+    ++ filter (/= "NULL") baseRefused
 
 -- A bare `CURRENT_DATE` is a clock value in a term and no name before a `.`.
 qualifierRefused : List String
-qualifierRefused =
-  [
-      "CAST",
-      "CONSTRAINT",
-      "CURRENT_DATE",
-      "CURRENT_TIME",
-      "CURRENT_TIMESTAMP",
-      "RAISE",
-    ]
-    ++ baseRefused
+qualifierRefused = ["CAST", "CONSTRAINT", "RAISE"] ++ clockWords ++ baseRefused
 
 -- `x ISNULL` and `x NOTNULL` are the postfix tests, which the expression parser
 -- takes before an alias is read, so neither word is refused here.
@@ -540,6 +539,10 @@ refusedWords PosTableAlias = tableAliasRefused
 -- True
 -- > refusedBare PosQualifier "current_date"
 -- True
+-- > refusedBare PosTerm "Current_Timestamp"
+-- True
+-- > refusedBare PosColumnDef "current_date"
+-- False
 -- > refusedBare PosName "Constraint"
 -- True
 -- > refusedBare PosSelectAlias "left"
@@ -551,6 +554,26 @@ refusedWords PosTableAlias = tableAliasRefused
 export
 refusedBare : NamePosition -> String -> Bool
 refusedBare pos w = elem (toUpper w) (refusedWords pos)
+
+-- | A bare `CURRENT_DATE`, `CURRENT_TIME` or `CURRENT_TIMESTAMP`, case-insensitive,
+--   consumed with its trailing space; no other word and no quoted name.
+--
+-- > runParser clockWord "Current_Date x"
+-- Ok "Current_Date"
+-- > runParser clockWord "current_dates"
+-- Err "expected a clock word at 0"
+export
+clockWord : Parser String
+clockWord =
+  label
+    "expected a clock word"
+    (attempt
+      (lexeme (defer
+        w <- word
+        if elem (toUpper w) clockWords then
+          deferPure w
+        else
+          failWith "not a clock word")))
 
 -- ---------------------------------------------------------------------------
 -- Reading a name

@@ -75,7 +75,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
-  ("engine_test", 16),
+  ("engine_test", 18),
 ]
 
 rosterNames : List String
@@ -137,7 +137,7 @@ libSuites = [
   ("sqlexec", 7),
   ("sqlparse", 57),
   ("sqlstmt", 42),
-  ("sqltoken", 49),
+  ("sqltoken", 53),
   ("varint", 11),
   ("wideint", 24),
   ("writer", 4),
