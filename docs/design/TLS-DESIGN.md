@@ -51,7 +51,7 @@ below names its carrier.
 
 | # | Guarantee | Carried by | Checked by |
 |---|---|---|---|
-| G1 | The protocol engine, the cryptography and certificate validation perform no host effect: no socket, file, clock, entropy, environment, process or output | every export of the pure layer has a signature, and none names a host label | the typechecker, plus a boundary test (§ 2.1) |
+| G1 | The protocol engine, the cryptography and certificate validation perform no host effect: no socket, file, clock, entropy, environment, process or output | no binding of the pure layer has a checked type that names a host label | the typechecker, read back by a boundary test (§ 2.1) |
 | G2 | A session reaches only the host it was opened for | `Net host` on `connect`, and `Session` indexed by that authority | the typechecker |
 | G3 | The name checked against the certificate is the name that was dialled | one `host` argument feeds both; `Session` has no other constructor | the typechecker and type abstraction |
 | G4 | A program pinned to a host stays pinned when it uses TLS | the library dials nothing but `host` (§ 2.4) | `medaka manifest` compared with a checked-in file |
@@ -76,16 +76,24 @@ pure-layer function that reads the clock is a type error at the read:
 error: impure_core.mdk:6:24: performs <Clock> where only <> is allowed
 ```
 
-An export with no signature would have an inferred row that no scan of
-declared rows can see. So each package carries a boundary test modelled on
-`pds/test/lib_boundary_test.mdk`:
+A binding with no signature has an inferred row that no scan of written
+signatures can see. So each package carries a boundary test. It has the aims
+of `pds/test/lib_boundary_test.mdk` and reads the rows from the checker, not
+from the source: `medaka check` prints the checked type of every top-level
+binding of a module, exported or private, signed or inferred, with aliases
+expanded.
 
-1. No `lib/` module imports a `shell/` module.
-2. Every `lib/` export has an explicit signature.
-3. No `lib/` signature names a host label, `IO` or `FFI`. A row variable is
-   allowed, since a function generic in its row performs only what its caller
-   hands it.
-4. No `shell/` signature names a label outside the set § 4 lists for it.
+1. No binding of a pure module has a checked type that names a host label,
+   `IO` or `FFI`. A row variable is allowed, since a function generic in its
+   row performs only what its caller hands it.
+2. No `data` or `type` declaration of a pure module writes such a label. A
+   row inside a data field does not show in the type of a function that
+   returns the data, so this one is a scan of the source.
+3. No pure module imports a `shell/` module.
+4. No `shell/` binding names a label outside the set § 4 lists for it.
+
+The checker is one module in the `xcrypto` test kit, used by all three
+packages.
 
 Purity buys more than auditability. The handshake is a function of its inputs,
 so a recorded handshake replays byte for byte in a test, on any engine, with no
@@ -247,10 +255,11 @@ The primitives package is not called `crypto`. `findModuleFile`
 dependency of that name would capture the stdlib's `crypto.sha256`. The name
 follows Go's `x/crypto`.
 
-`xcrypto/` has two directories, and the directory is the contract. Modules in
-its constant-time directory fall under § 6. Modules in its variable-time
-directory may only ever be given public data, and say so in their names. The
-boundary test refuses an import of the second from the first.
+`xcrypto/` has two source directories, and the directory is the contract.
+Modules in `lib/` fall under § 6. Modules in `vartime/` may only ever be given
+public data. Both are pure. The boundary test refuses an import of the second
+from the first. A third directory, `testkit/`, holds what the tests of all
+three packages share: the boundary checker and the Wycheproof loader.
 
 An HTTPS client is the first consumer and is a separate, later project. The
 request codec exists as `pds/lib/httpclient.mdk` and imports only stdlib
@@ -397,8 +406,11 @@ SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
 | interoperation | `openssl s_server` on loopback, driven through `stdlib/test_process.mdk`, with a test authority and a set of deliberately bad certificates |
 | effect guarantees | the boundary test, a checked-in manifest for a pinned example, and fixtures that must be refused with the diagnostics in § 2.2 |
 
-Both Wycheproof and x509-limbo were reachable on 2026-11-16. The exact file
-names for each algorithm are confirmed when they are vendored. The RFC 8448
+Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
+pinned once, at one commit, for every phase, and its suites carry the RFCs'
+known-answer vectors, so no vector is ever typed in by hand. The x509-limbo
+corpus is one 41.8 MB file; how it is carried (vendored, compressed, or
+filtered) is decided in phase 3. The RFC 8448
 traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
 until then they check the secrets, which depend only on the hash.
 
@@ -409,14 +421,17 @@ real sites is a manual probe and never a gate.
 
 | Phase | Work | Needs |
 |---|---|---|
-| 0 | three projects, manifests, READMEs with claims ledgers, boundary tests, vendored vectors | |
+| 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, RSA verify, ECDSA verify, SHA-384 and SHA-512 | 0 |
-| 3 | `x509`: DER, parsing, name matching, path validation, trust stores | 2 |
-| 4 | `tls` engine: records, handshake codec, key schedule, state machine | 1 |
+| 3 | the `x509` project: DER, parsing, name matching, path validation, trust stores | 2 |
+| 4 | the `tls` project and its engine: records, handshake codec, key schedule, state machine | 1 |
 | 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
+
+A project is created with its first module, and its boundary test with it, so
+no project ever holds a gate that scans nothing.
 
 Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
 decision-bearing parts are the constant-time contract, path validation and the
