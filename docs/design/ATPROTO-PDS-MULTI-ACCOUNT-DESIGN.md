@@ -258,12 +258,19 @@ MA1 exist to grade.
     `complete`, replaced durably (temp file, fsync, rename, fsync of the directory).
 - **Startup.** Accounts load in ascending DID order with a lock heartbeat between
   accounts, since the unbeaten gap in `configure` otherwise grows with the account
-  count. Every account's supplied secrets are read and admitted, and every
-  account's recovery and genesis are planned, before any secret, credential or log
-  write is made for any account, so a refusal for the second account leaves the
-  first untouched. `--init` is a start of its own: it writes `layout` first, builds
-  the account under `accounts/.staging/<did>/` and commits it by one directory
-  rename, so a crash leaves either no account or a whole one.
+  count. The listing is admitted before the lock: two DIDs equal ignoring case, or
+  two handles equal ignoring case, refuse the start with the directory
+  byte-identical. Under the lock, every read that can refuse runs for every account
+  before the first write for any account: each account's supplied secrets, its
+  repository, its blobs (each checked against its CID), its preferences and its
+  sessions (refused wider than 0600), and every account's recovery and genesis
+  plan. Only then are the session secret, any bootstrapped credential, recovery and
+  the genesis events written. So a refusal for one account leaves every account's
+  files as they were; what it changes is the lock generation it took and the
+  `.staging` residue it swept, which no start reads. `--init` is a start of its
+  own: it writes `layout` first, builds the account under
+  `accounts/.staging/<did>/` and commits it by one directory rename, so a crash
+  leaves either no account or a whole one.
 - **The crash matrix**, summarized; the rows are in
   [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md). Per-account genesis was model-checked
   over every durable write, allowing a crash between any two and a restart that hosts the

@@ -980,8 +980,9 @@ already shows it done, so a run after a crash or a `^C` finishes the job and
 reaches the tree an uninterrupted run reaches; until `data/layout` exists,
 `serve` refuses the directory. `genesis` is written as `complete` when the
 event log already holds the account's four genesis events, so the server
-emits no second set of them at the next start. The verb prints the DID and the
-number of steps, and no secret.
+emits no second set of them at the next start. The verb prints how it took the
+lock and the number of steps (`upgrade-layout: upgraded data/ to layout 2 in N
+steps; start the server without --did and --handle`), and no secret.
 
 **What has and has not been run.** The verb is graded by `pds/test/layout_upgrade_test.mdk`
 over a copy of `pds/fixtures/layout1/`, a layout-1 directory written by the
@@ -1017,6 +1018,10 @@ operator's to make) is the step to take before it.
    account the layout-1 directory holds: the DID its signing key and
    repository were made for, and its handle. A `--did` that is not that DID is
    refused (the repository does not load under it) before anything moves.
+   `--handle` is **not** checked against anything: the verb writes whatever it
+   is given into `data/accounts/<did>/handle`, and the server answers to that
+   handle from the next start, logins included. Copy it from the handle the
+   live server answers to (`describeRepo`'s `handle`), not from memory.
 
    ```sh
    cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd upgrade-layout \

@@ -226,6 +226,20 @@ test "two DIDs differing only by case are refused: one directory on a case-insen
       (accountFiles "did:web:Layout.example" "a.layout.test" "complete\n"
         ++ accountFiles "did:web:layout.example" "b.layout.test" "complete\n"))
 
+test "two accounts whose handles are equal ignoring case are refused, whichever spelling the second uses" = expectAll
+  [
+    expectErrContains
+      "handle a.layout.test"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ accountFiles didB "a.layout.test" "unplanned\n")),
+    expectErrContains
+      "handle a.layout.test"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ accountFiles didB "A.LAYOUT.TEST" "unplanned\n")),
+  ]
+
 -- # Paths
 
 test "each account's directory and secrets are one component named by its DID" =

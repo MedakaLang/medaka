@@ -139,9 +139,10 @@ childOf (DataDir root) name = "\{root}\{name}"
 
    Refused: a name that is not a DID; a directory with no `handle`, or one
    that is not exactly one line; a `genesis` file missing or undecodable
-   (the refusal `readGenesisProgress` gives); and two DIDs that differ only
-   by case, which would be one directory on a case-insensitive filesystem.
-   A directory with no `accounts/` hosts nobody. -}
+   (the refusal `readGenesisProgress` gives); two DIDs that differ only
+   by case, which would be one directory on a case-insensitive filesystem;
+   and two handles equal ignoring case. A directory with no `accounts/`
+   hosts nobody. -}
 export
 hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
 hostedAccounts (dir@(DataDir root)) =
@@ -155,6 +156,7 @@ hostedAccounts (dir@(DataDir root)) =
         (name => hostedAccount dir name)
         (sort (filter (/= stagingName) names))
       () <- refuseCaseCollision accounts hosted
+      () <- refuseHandleCollision accounts hosted
       Ok hosted
 
 -- One directory under `accounts/`, admitted.
@@ -192,6 +194,20 @@ refuseCaseCollision accounts hosted =
     Some name =>
       Err
         "\{accounts} holds two account directories whose DIDs differ only by case (\{name}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+
+-- Two hosted accounts answering to one handle (compared ignoring case, as a
+-- handle is a domain name) would each announce it, and a login by handle
+-- could name either. `lib.hosting`'s `hostingAdmit` refuses the same pair,
+-- but a start reaches it only after writing, and this listing is read
+-- before the lock.
+refuseHandleCollision : String -> List Account -> Result String Unit
+refuseHandleCollision accounts hosted =
+  let lowered = sort (map (account => toLower (accountHandle account)) hosted)
+  match adjacentEqual lowered
+    None => Ok ()
+    Some handle =>
+      Err
+        "\{accounts} holds two account directories that answer to the handle \{handle} (handles compare ignoring case); a handle names one account, so neither can be hosted"
 
 adjacentEqual : List String -> Option String
 adjacentEqual (a :: b :: rest) =

@@ -1039,16 +1039,17 @@ genesisAccountOf account repo = GenesisAccount {
 }
 
 {- | One account's `Store`, read back from its directory: the repository, its
-   blobs, `credential`, the preferences and the open sessions, minus whatever
-   expired while nothing was running (a restart is not a logout, and pruning
-   here keeps a stale row from outliving its own expiry across a long
-   stop). -}
-accountStore : DataDir d ->
-  Repo ->
-  CredentialRecord ->
-  Int ->
-  <FileRead d> Result String Store
-accountStore dir repo credential nowSeconds = do
+   blobs, the preferences and the open sessions, minus whatever expired while
+   nothing was running (a restart is not a logout, and pruning here keeps a
+   stale row from outliving its own expiry across a long stop).
+
+   This is the READ half and it writes nothing, so a start runs it for every
+   account before its first write: a tampered blob, a sessions file wider
+   than 0600 or an unreadable row refuses the start with nothing written for
+   any account. The credential, which a start may have to derive and keep,
+   is set afterwards with `storeWithCredential`. -}
+accountStore : DataDir d -> Repo -> Int -> <FileRead d> Result String Store
+accountStore dir repo nowSeconds = do
   withBlobs <- loadBlobs (storeFromRepo repo) dir
   prefs <- persistLoadPreferences dir
   () <- if fileExists (sessionsPath dir) then
@@ -1059,11 +1060,7 @@ accountStore dir repo credential nowSeconds = do
   Ok
     (storeSessionsPrune
       nowSeconds
-      (storeWithSessionRows
-        sessionRows
-        (storeWithPreferences
-          prefs
-          (storeWithCredential credential withBlobs))))
+      (storeWithSessionRows sessionRows (storeWithPreferences prefs withBlobs)))
 
 -- Everything the start decided and did, for the hosting and the startup
 -- lines.
@@ -1075,11 +1072,14 @@ data Started = Started {
 }
 
 {- | A plain start over the accounts `data/accounts/` lists, in ascending DID
-   order. Each account's plan half (its repository, swept residue, and where
-   its credential comes from) runs for every account, and recovery and every
-   account's genesis are planned over all of them, before the first write any
-   account's start makes (#2659, #2906): a refusal for one account leaves
-   nothing written for another. -}
+   order. Every read that can refuse runs for every account before the first
+   write any account's start makes (#2659, #2906): its repository, where its
+   credential comes from, and its blobs, preferences and sessions
+   (`accountStore`), with recovery and every account's genesis planned over
+   all of them. So a refusal for one account leaves nothing written for
+   another: no session secret, no credential, no recovery and no genesis
+   event. What a start refused here does change is the lock it took and the
+   `.staging` residue it swept, which no start reads. -}
 startHosted : DataLock "data/*" ->
   DataDir "data/*" ->
   Option SessionKey ->
@@ -1126,17 +1126,18 @@ startHosted lock dir token keyed nowSeconds = do
   sources <- traverse
     (account => planCredential (accountDataDir dir account) account)
     accounts
+  loaded <- beatEach
+    lock
+    ((account, repo) =>
+      accountStore (accountDataDir dir account) repo nowSeconds)
+    (zip accounts repos)
   () <- requireDataLock lock
   (secretSource, sessionSecret) <- establishSessionSecret dir supplied
   credentials <- traverse
     ((account, source) =>
       establishCredential (accountDataDir dir account) source)
     (zip accounts sources)
-  stores <- beatEach
-    lock
-    (((account, repo), credential) =>
-      accountStore (accountDataDir dir account) repo credential nowSeconds)
-    (zip (zip accounts repos) credentials)
+  let stores = zipWith storeWithCredential credentials loaded
   () <- requireDataLock lock
   () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
   () <- completeAccountsGenesis dir next genesis nowSeconds
@@ -1186,7 +1187,8 @@ startInit lock dir token (account, key) password nowSeconds = do
     blocks
     credential
   (secretSource, sessionSecret) <- establishSessionSecret dir supplied
-  store <- accountStore created repo credential nowSeconds
+  loaded <- accountStore created repo nowSeconds
+  let store = storeWithCredential credential loaded
   () <- requireDataLock lock
   () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
   () <- completeAccountsGenesis dir next genesis nowSeconds
@@ -1537,7 +1539,8 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)
    It takes the data lock, so a running server refuses it, and it is safe to
    run again after any interruption: it finishes what is left, and a finished
    directory is reported as such. Until it finishes, `serve` refuses the
-   directory. It prints the DID and the number of steps and no secret. -}
+   directory. It prints how it took the lock and the number of steps, and no
+   secret. -}
 upgradeLayout : List String ->
   <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", Stderr, Stdout> Unit
 upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
