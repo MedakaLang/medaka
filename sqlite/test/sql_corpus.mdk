@@ -88,15 +88,9 @@ seedTable =
       ("coll", collSeed),
       ("collidx", collSeed ++ " CREATE INDEX ni ON t(name);"),
       ("aff", affSeed),
-      ("cmp", cmpSeed False),
-      ("cmpidx", cmpSeed True),
-      (
-        "cmpw",
-        replaceAll
-          " COLLATE NOCASE"
-          ""
-          (replaceAll " COLLATE RTRIM" "" (cmpSeed False)),
-      ),
+      ("cmp", cmpSeed CollatedColumns NoIndexes),
+      ("cmpidx", cmpSeed CollatedColumns WithIndexes),
+      ("cmpw", cmpSeed PlainColumns NoIndexes),
       ("realint", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
       ("realtext", realTextSeed),
       ("compin", compInSeed),
@@ -226,14 +220,38 @@ negations = ["", "NOT "]
 
 -- `m` holds a value of every storage class in each column that can; `o` is a
 -- small join partner of the same shape.  `bl` is the only column with blobs.
-cmpSeed : Bool -> String
-cmpSeed withIndexes =
-  "CREATE TABLE m(id INTEGER PRIMARY KEY, ti TEXT, it INTEGER, re REAL, nu NUMERIC, bl BLOB, no, tn TEXT COLLATE NOCASE, tr TEXT COLLATE RTRIM); CREATE TABLE o(ok INTEGER PRIMARY KEY, ti TEXT, it INTEGER, re REAL, nu NUMERIC, bl BLOB, no, tn TEXT COLLATE NOCASE, tr TEXT COLLATE RTRIM); \{indexScript withIndexes}INSERT INTO m VALUES \{valueTuples cmpRows}; INSERT INTO o VALUES \{valueTuples cmpPartnerRows};"
+cmpSeed : Collating -> Indexing -> String
+cmpSeed collating indexing =
+  let defs = cmpColumnDefs collating
+  "CREATE TABLE m(id INTEGER PRIMARY KEY, \{defs}); CREATE TABLE o(ok INTEGER PRIMARY KEY, \{defs}); \{indexScript indexing}INSERT INTO m VALUES \{valueTuples cmpRows}; INSERT INTO o VALUES \{valueTuples cmpPartnerRows};"
 
-indexScript : Bool -> String
-indexScript True =
+-- Whether the two text columns `tn` and `tr` carry a collation.
+data Collating = CollatedColumns | PlainColumns
+
+-- Whether the seed has plain indexes on `m`.
+data Indexing = WithIndexes | NoIndexes
+
+-- The nine columns after the key, in `cmpColumns` order.
+cmpColumnDefs : Collating -> String
+cmpColumnDefs collating = join ", " [
+  "ti TEXT",
+  "it INTEGER",
+  "re REAL",
+  "nu NUMERIC",
+  "bl BLOB",
+  "no",
+  "tn TEXT" ++ collateIf collating " COLLATE NOCASE",
+  "tr TEXT" ++ collateIf collating " COLLATE RTRIM",
+]
+
+collateIf : Collating -> String -> String
+collateIf CollatedColumns clause = clause
+collateIf PlainColumns _ = ""
+
+indexScript : Indexing -> String
+indexScript WithIndexes =
   "CREATE INDEX mti ON m(ti); CREATE INDEX mit ON m(it); CREATE INDEX mtn ON m(tn); "
-indexScript False = ""
+indexScript NoIndexes = ""
 
 valueTuples : List String -> String
 valueTuples rows = join ", " (map (r => "(\{r})") rows)
@@ -288,12 +306,10 @@ cmpCases =
 -- and grouping forms.
 cmpReads : List String
 cmpReads =
-  map
-      ((c, (l, op)) => sel "\{c} \{op} \{l}")
-      (cross cmpColumns (cross cmpLiterals cmpOps))
-    ++ map
-      ((c, (l, op)) => sel "\{l} \{op} \{c}")
-      (cross cmpColumns (cross cmpLiterals cmpOps))
+  let columnLiteralOps = cross cmpColumns (cross cmpLiterals cmpOps)
+  let columnPairs = cross cmpColumns cmpColumns
+  map ((c, (l, op)) => sel "\{c} \{op} \{l}") columnLiteralOps
+    ++ map ((c, (l, op)) => sel "\{l} \{op} \{c}") columnLiteralOps
     ++ map
       (((a, b), op) => sel "\{a} \{op} \{b}")
       (cross (distinctPairs ("id" :: cmpColumns)) cmpOps)
@@ -316,13 +332,13 @@ cmpReads =
       (cross cmpColumns (cross cmpColumns negations))
     ++ map
       ((a, b) => "SELECT m.id, o.ok FROM m JOIN o ON m.\{a} = o.\{b}")
-      (cross cmpColumns cmpColumns)
+      columnPairs
     ++ map
       ((a, b) => "SELECT m.id, o.ok FROM m JOIN o ON o.\{b} = m.\{a}")
-      (cross cmpColumns cmpColumns)
+      columnPairs
     ++ map
       ((a, b) => "SELECT m.id, o.ok FROM m LEFT JOIN o ON m.\{a} = o.\{b}")
-      (cross cmpColumns cmpColumns)
+      columnPairs
     ++ map
       ((c, l) => "SELECT count(*) FROM m GROUP BY \{c} HAVING \{c} = \{l}")
       (cross cmpColumns cmpHaving)
@@ -361,12 +377,11 @@ cmpWriteLiterals = [
 -- The `WHERE` of a write over the given columns.
 cmpWritesOn : List String -> List String
 cmpWritesOn cols =
-  map
-      ((c, (l, op)) => "DELETE FROM m WHERE \{c} \{op} \{l}")
-      (cross cols (cross cmpWriteLiterals ["=", "<"]))
+  let wheres = cross cols (cross cmpWriteLiterals ["=", "<"])
+  map ((c, (l, op)) => "DELETE FROM m WHERE \{c} \{op} \{l}") wheres
     ++ map
       ((c, (l, op)) => "UPDATE m SET no = 'upd' WHERE \{c} \{op} \{l}")
-      (cross cols (cross cmpWriteLiterals ["=", "<"]))
+      wheres
 
 -- The seek-relevant columns on the database with plain indexes on `ti`, `it`
 -- and `tn`, and the rowid alias.
