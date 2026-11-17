@@ -11,7 +11,8 @@ import test.{
 import test_process.{underRoot}
 import frontend.ast.*
 import frontend.ast_codec.{
-  declsSExp, evEntriesSExp, decodeEvEntries, readDecls, decodeAll
+  declsSExp, evEntriesSExp, decodeEvEntries, readDecls, decodeAll, checked,
+  readNameRef, sexpNameRef
 }
 import frontend.desugar.{desugar}
 import frontend.desugar_cache.{desugaredPrelude}
@@ -501,6 +502,30 @@ test "evidence rows refuse the same malformed input" =
     refusedEv "((1 (0 0))",
     labelFail "((1 (0 0))) ()" (trailing (decodeEvEntries "((1 (0 0))) ()")),
   ]
+
+decodeNameRef : String -> Result SexpError NameRef
+decodeNameRef text =
+  decodeAll (cur => checked "nameref" cur (readNameRef cur)) text
+
+test "a name reference refuses an unknown kind or namespace code" = expectAll [
+  labelFail
+    "kind 2"
+    (refusedWith
+      "nameref"
+      "malformed or truncated encoding"
+      (decodeNameRef "(2 0)")),
+  labelFail
+    "namespace 9"
+    (refusedWith
+      "nameref"
+      "malformed or truncated encoding"
+      (decodeNameRef "(1 9 0 g)")),
+  labelFail
+    "a known global reads back"
+    (expectEqual
+      (Ok (Global builtinIdent))
+      (decodeNameRef (renderSExp (sexpNameRef (Global builtinIdent))))),
+]
 
 test "readDecls leaves what follows its list for the caller" =
   let cur = cursorOf "() tail"

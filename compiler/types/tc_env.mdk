@@ -3352,16 +3352,11 @@ insertUnivImpl univ (iface, tys, reqs) =
 -- forwarding that value FAITHFULLY (which is the whole point of U1c) still produces a
 -- bare goal in that case.  Two such sources, one closed by construction and one that
 -- is NOT:
---   * The compatibility leg's OWN worked example above (`main = println 1`,
---     `check stdlib/core.mdk`, …) is CLOSED as of #1227 for the ordinary "user program
---     imports the prelude" shape: a prelude interface occurrence is `core` even in
---     flat/no-module-graph mode (`flatTyOriginScope` carries the prelude's own
---     interfaces), and
---     the former single-program checker additionally stamped core declarations
---     — so goal and impl agree on identity `core` and no bare goal is minted at all.
---     MEASURED on this branch (post-U1c): `check` of `main = println 1` and of
---     `compiler/driver/medaka_cli.mdk` are BOTH clean with the leg *removed* — this
---     shape genuinely needs no leg any more.
+--   * The compatibility leg's OWN worked example above (`main = println 1`, …): on
+--     the module-graph drivers a prelude interface occurrence carries identity
+--     `core`, so goal and impl agree and no bare goal is minted.  The flat drivers
+--     are unmeasured here: `flatTyOriginScope` feeds only `externTyOriginScope`,
+--     the extern schemes.
 --   * `medaka check stdlib/core.mdk` **directly** (the prelude checking ITSELF, not a
 --     user program importing it) is a DIFFERENT shape and is NOT closed.  Checking
 --     historically, checking `core.mdk` as the entry reached that checker without a prefix

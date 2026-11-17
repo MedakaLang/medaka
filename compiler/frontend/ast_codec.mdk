@@ -22,8 +22,7 @@ import list.{splitAt}
 import support.sexp_value.{
   SExp(..), SexpCursor, SexpError(..), cursorAdvance, cursorAtEnd, cursorAtom,
   cursorClose, cursorFail, cursorFailed, cursorInt, cursorList, cursorOf,
-  cursorOpen, cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte,
-  isOpenByte
+  cursorOffset, cursorOpen, cursorPeek, cursorChar, isCloseByte, isOpenByte
 }
 
 -- ── entry points ────────────────────────────────────────────────────────────
@@ -135,13 +134,14 @@ nsCode NsCtor = 3
 nsCode NsField = 4
 nsCode NsValue = 5
 
-nsOfCode : Int -> Ns
-nsOfCode 0 = NsType
-nsOfCode 1 = NsIface
-nsOfCode 2 = NsMethod
-nsOfCode 3 = NsCtor
-nsOfCode 4 = NsField
-nsOfCode _ = NsValue
+nsOfCode : SexpCursor -> Int -> Ns
+nsOfCode _ 0 = NsType
+nsOfCode _ 1 = NsIface
+nsOfCode _ 2 = NsMethod
+nsOfCode _ 3 = NsCtor
+nsOfCode _ 4 = NsField
+nsOfCode _ 5 = NsValue
+nsOfCode cur _ = cursorFail cur NsValue
 
 -- The bare atoms `t`, `f` and `z`.
 isTrueChar : Int -> Bool
@@ -255,8 +255,8 @@ readNameRef cur =
     let b = readBinderId cur
     cursorClose cur
     Local b
-  else
-    let ns = nsOfCode (readInt cur)
+  else if k == 1 then
+    let ns = nsOfCode cur (readInt cur)
     let origin =
       if readInt cur == 0 then
         identOriginBuiltin
@@ -267,6 +267,8 @@ readNameRef cur =
     let n = readString cur
     cursorClose cur
     Global (Ident ns origin n)
+  else
+    cursorFail cur dfltNameRef
 
 -- A value of a type with several constructors is `(k field...)` or the bare
 -- `k`; [tagged] reads the first, [bare] the second. `readExpr` and `readPat`
@@ -1152,6 +1154,9 @@ dfltEffParamTy = EPTop
 
 dfltKindAnn : KindAnn
 dfltKindAnn = KindType
+
+dfltNameRef : NameRef
+dfltNameRef = Local (BinderId "" 0)
 
 dfltRoute : Route
 dfltRoute = RNone

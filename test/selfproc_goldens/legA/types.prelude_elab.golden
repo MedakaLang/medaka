@@ -2,6 +2,7 @@ aboveCounter : Int -> EvidenceFault -> Bool
 binderBase : List BinderRow -> Int
 binderLine : List BinderRow -> String
 binderRunIs : BinderRun -> List Decl -> Bool
+binderRunOf : List Decl -> List BinderRow -> BinderRun
 binderSpan : List Decl -> Option BinderRun
 checkedElab : (InterfaceKey -> Option String) -> String -> Result InterfaceFault (InterfaceKey, String)
 countersNode : PreludeElab -> SExp

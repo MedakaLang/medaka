@@ -5,7 +5,8 @@
 -- stamped body back against the same scoping rules and reports where the tree
 -- breaks them:
 --
---   * a `Local b` that names no binder whose scope encloses it;
+--   * a `Local b` whose `b` is not the innermost binder of its spelling in scope;
+--   * a `Global` stamp on a name a local binder in scope holds;
 --   * an `EVar` that spells a name a local binder in scope holds (the walk
 --     should have stamped it);
 --   * two binders of one scope that share a `BinderId`.  The alternatives of an
@@ -40,15 +41,18 @@ import support.util.{reverseL}
 public export data RefFault =
   | DanglingLocal String BinderId (Option Loc)
   | UnstampedLocal String (Option Loc)
+  | ShadowedGlobal String (Option Loc)
   | SharedBinder String BinderId (Option Loc)
 
 -- The text a diagnostic carries for [f].
 export
 refFaultMessage : RefFault -> String
 refFaultMessage (DanglingLocal n (BinderId _ i) _) =
-  "internal error: the stamped reference `\{n}` names binder #\{intToString i}, which no enclosing scope binds"
+  "internal error: the stamped reference `\{n}` names binder #\{intToString i}, which is not the innermost binder of that name in scope"
 refFaultMessage (UnstampedLocal n _) =
   "internal error: the variable `\{n}` is held by a local binder in scope but was left unstamped"
+refFaultMessage (ShadowedGlobal n _) =
+  "internal error: the reference `\{n}` was stamped as a top-level name but a local binder in scope holds it"
 refFaultMessage (SharedBinder n (BinderId _ i) _) =
   "internal error: two binders of one scope (`\{n}` among them) share binder #\{intToString i}"
 
@@ -57,6 +61,7 @@ export
 refFaultLoc : RefFault -> Option Loc
 refFaultLoc (DanglingLocal _ _ l) = l
 refFaultLoc (UnstampedLocal _ l) = l
+refFaultLoc (ShadowedGlobal _ l) = l
 refFaultLoc (SharedBinder _ _ l) = l
 
 -- The faults of every expression body a declaration holds.
@@ -78,11 +83,13 @@ holdsName : String -> Scope -> Bool
 holdsName _ [] = False
 holdsName n ((m, _) :: rest) = n == m || holdsName n rest
 
+-- Whether [b] is the innermost binder of [n]: the scope is innermost first, so
+-- the first entry spelling [n] is the one a read must name.
 holdsBinder : String -> BinderId -> Scope -> Bool
 holdsBinder n b sc = go sc
   where
     go [] = False
-    go ((m, c) :: rest) = n == m && b == c || go rest
+    go ((m, c) :: rest) = if n == m then b == c else go rest
 
 bodiesFaults : List DeclBody -> List RefFault -> List RefFault
 bodiesFaults [] acc = acc
@@ -151,7 +158,8 @@ walk sc loc (EVar n) acc
   | otherwise = acc
 walk sc loc (ERef n (Local b)) acc =
   if holdsBinder n b sc then acc else DanglingLocal n b loc :: acc
-walk _ _ (ERef _ (Global _)) acc = acc
+walk sc loc (ERef n (Global _)) acc =
+  if holdsName n sc then ShadowedGlobal n loc :: acc else acc
 walk sc _ (ELoc l e) acc = walk sc (Some l) e acc
 walk sc loc (EApp f x) acc = walk sc loc x (walk sc loc f acc)
 walk sc loc (ELam ps body) acc = paramsFaults ps sc loc body acc
@@ -159,7 +167,8 @@ walk sc loc (ELet _ isRec pat e1 e2) acc =
   let binders = patBinders pat
   let inner = insertBinders binders sc
   let rhsScope = if isRec && isPVar pat then inner else sc
-  walk inner loc e2 (walk rhsScope loc e1 (sharedFaults binders loc acc))
+  let acc1 = sharedFaults binders loc acc
+  walk inner loc e2 (walk rhsScope loc e1 acc1)
 walk sc loc (ELetGroup binds body) acc =
   let binders = map letBinder binds
   let groupScope = insertBinders binders sc

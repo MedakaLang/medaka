@@ -3396,10 +3396,11 @@ tailDeclFaults (DAttrib _ d) = tailDeclFaults d
 tailDeclFaults d = localRefFaults d
 
 reportRefFaults : ModuleCtx -> List RefFault -> Unit
-reportRefFaults _ [] = ()
-reportRefFaults mctx (f :: rest) =
-  pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f)
-  reportRefFaults mctx rest
+reportRefFaults mctx faults =
+  each
+    (f =>
+      pushTypeErrorAt mctx TInternalStamp (refFaultLoc f) (refFaultMessage f))
+    faults
 
 stampTailDecl : OrdMap NameRef -> Decl -> Decl
 stampTailDecl _ (d@(DFunDef _ _ _ _ _ _)) = d

@@ -266,11 +266,12 @@ public export data Ns =
 -- at the boundary, and a site holding an `OriginUnresolved` cannot construct
 -- an `Ident` to smuggle past it.
 --
--- The single-file driver is a one-module graph with a real module id, so a
--- declaration there carries `OriginModule <id>` like any other.  `identOriginOf`
--- answers `None` only for a head nothing declared (`OriginUnresolved`) and for
--- the empty module id the core/prelude pass and bare test drivers pass; a
--- consumer that needs an identity for that pass names the module `core`.
+-- A module-graph driver stamps each declaration `OriginModule <id>`; a flat
+-- driver (`FrontFile`) stamps nothing, so its user declarations carry
+-- `OriginUnresolved`.  `identOriginOf` answers `None` for that, for a head
+-- nothing declared, and for the empty module id the core/prelude pass and bare
+-- test drivers pass; a consumer that needs an identity for that pass names the
+-- module `core`.
 --
 -- `IdentBuiltin` mirrors `OriginBuiltin`: the reserved origin of something
 -- the LANGUAGE provides rather than a module (§8 I6.2 (a)).  `IdentModule

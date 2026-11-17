@@ -1,5 +1,5 @@
 # META
-source_lines=296
+source_lines=305
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -9,7 +9,8 @@ stages=DESUGAR,MARK
 -- stamped body back against the same scoping rules and reports where the tree
 -- breaks them:
 --
---   * a `Local b` that names no binder whose scope encloses it;
+--   * a `Local b` whose `b` is not the innermost binder of its spelling in scope;
+--   * a `Global` stamp on a name a local binder in scope holds;
 --   * an `EVar` that spells a name a local binder in scope holds (the walk
 --     should have stamped it);
 --   * two binders of one scope that share a `BinderId`.  The alternatives of an
@@ -44,15 +45,18 @@ import support.util.{reverseL}
 public export data RefFault =
   | DanglingLocal String BinderId (Option Loc)
   | UnstampedLocal String (Option Loc)
+  | ShadowedGlobal String (Option Loc)
   | SharedBinder String BinderId (Option Loc)
 
 -- The text a diagnostic carries for [f].
 export
 refFaultMessage : RefFault -> String
 refFaultMessage (DanglingLocal n (BinderId _ i) _) =
-  "internal error: the stamped reference `\{n}` names binder #\{intToString i}, which no enclosing scope binds"
+  "internal error: the stamped reference `\{n}` names binder #\{intToString i}, which is not the innermost binder of that name in scope"
 refFaultMessage (UnstampedLocal n _) =
   "internal error: the variable `\{n}` is held by a local binder in scope but was left unstamped"
+refFaultMessage (ShadowedGlobal n _) =
+  "internal error: the reference `\{n}` was stamped as a top-level name but a local binder in scope holds it"
 refFaultMessage (SharedBinder n (BinderId _ i) _) =
   "internal error: two binders of one scope (`\{n}` among them) share binder #\{intToString i}"
 
@@ -61,6 +65,7 @@ export
 refFaultLoc : RefFault -> Option Loc
 refFaultLoc (DanglingLocal _ _ l) = l
 refFaultLoc (UnstampedLocal _ l) = l
+refFaultLoc (ShadowedGlobal _ l) = l
 refFaultLoc (SharedBinder _ _ l) = l
 
 -- The faults of every expression body a declaration holds.
@@ -82,11 +87,13 @@ holdsName : String -> Scope -> Bool
 holdsName _ [] = False
 holdsName n ((m, _) :: rest) = n == m || holdsName n rest
 
+-- Whether [b] is the innermost binder of [n]: the scope is innermost first, so
+-- the first entry spelling [n] is the one a read must name.
 holdsBinder : String -> BinderId -> Scope -> Bool
 holdsBinder n b sc = go sc
   where
     go [] = False
-    go ((m, c) :: rest) = n == m && b == c || go rest
+    go ((m, c) :: rest) = if n == m then b == c else go rest
 
 bodiesFaults : List DeclBody -> List RefFault -> List RefFault
 bodiesFaults [] acc = acc
@@ -155,7 +162,8 @@ walk sc loc (EVar n) acc
   | otherwise = acc
 walk sc loc (ERef n (Local b)) acc =
   if holdsBinder n b sc then acc else DanglingLocal n b loc :: acc
-walk _ _ (ERef _ (Global _)) acc = acc
+walk sc loc (ERef n (Global _)) acc =
+  if holdsName n sc then ShadowedGlobal n loc :: acc else acc
 walk sc _ (ELoc l e) acc = walk sc (Some l) e acc
 walk sc loc (EApp f x) acc = walk sc loc x (walk sc loc f acc)
 walk sc loc (ELam ps body) acc = paramsFaults ps sc loc body acc
@@ -163,7 +171,8 @@ walk sc loc (ELet _ isRec pat e1 e2) acc =
   let binders = patBinders pat
   let inner = insertBinders binders sc
   let rhsScope = if isRec && isPVar pat then inner else sc
-  walk inner loc e2 (walk rhsScope loc e1 (sharedFaults binders loc acc))
+  let acc1 = sharedFaults binders loc acc
+  walk inner loc e2 (walk rhsScope loc e1 acc1)
 walk sc loc (ELetGroup binds body) acc =
   let binders = map letBinder binds
   let groupScope = insertBinders binders sc
@@ -303,14 +312,16 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" false) (mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Pat" true) (mem "PropParam" true) (mem "isHint" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
-(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DTypeSig true "refFaultMessage" (TyFun (TyCon "RefFault") (TyCon "String")))
-(DFunDef false "refFaultMessage" ((PCon "DanglingLocal" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", which no enclosing scope binds"))))
+(DFunDef false "refFaultMessage" ((PCon "DanglingLocal" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", which is not the innermost binder of that name in scope"))))
 (DFunDef false "refFaultMessage" ((PCon "UnstampedLocal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is held by a local binder in scope but was left unstamped"))))
+(DFunDef false "refFaultMessage" ((PCon "ShadowedGlobal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was stamped as a top-level name but a local binder in scope holds it"))))
 (DFunDef false "refFaultMessage" ((PCon "SharedBinder" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: two binders of one scope (`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` among them) share binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig true "refFaultLoc" (TyFun (TyCon "RefFault") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "refFaultLoc" ((PCon "DanglingLocal" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UnstampedLocal" PWild (PVar "l"))) (EVar "l"))
+(DFunDef false "refFaultLoc" ((PCon "ShadowedGlobal" PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "SharedBinder" PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig true "localRefFaults" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault"))))
 (DFunDef false "localRefFaults" ((PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EVar "bodiesFaults") (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
@@ -321,7 +332,7 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DFunDef false "holdsName" (PWild (PList)) (EVar "False"))
 (DFunDef false "holdsName" ((PVar "n") (PCons (PTuple (PVar "m") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "rest"))))
 (DTypeSig false "holdsBinder" (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Scope") (TyCon "Bool")))))
-(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "m") (PVar "c")) (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "==" (EVar "b") (EVar "c"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "sc"))))
+(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "m") (PVar "c")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "==" (EVar "b") (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "sc"))))
 (DTypeSig false "bodiesFaults" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))
 (DFunDef false "bodiesFaults" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "bodiesFaults" ((PCons (PCon "DeclBody" (PVar "owner") (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "bodiesFaults") (EVar "rest")) (EApp (EApp (EApp (EVar "ownerFaults") (EVar "owner")) (EVar "body")) (EVar "acc"))))
@@ -349,11 +360,11 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DTypeSig false "walk" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EVar" (PVar "n")) (PVar "acc")) (EIf (EApp (EVar "isHint") (EVar "n")) (EVar "acc") (EIf (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "sc")) (EBinOp "::" (EApp (EApp (EVar "UnstampedLocal") (EVar "n")) (EVar "loc")) (EVar "acc")) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b"))) (PVar "acc")) (EIf (EApp (EApp (EApp (EVar "holdsBinder") (EVar "n")) (EVar "b")) (EVar "sc")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "DanglingLocal") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))))
-(DFunDef false "walk" (PWild PWild (PCon "ERef" PWild (PCon "Global" PWild)) (PVar "acc")) (EVar "acc"))
+(DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" PWild)) (PVar "acc")) (EIf (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "sc")) (EBinOp "::" (EApp (EApp (EVar "ShadowedGlobal") (EVar "n")) (EVar "loc")) (EVar "acc")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "sc") PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EApp" (PVar "f") (PVar "x")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "x")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "f")) (EVar "acc"))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELam" (PVar "ps") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "sc")) (EVar "loc")) (EVar "body")) (EVar "acc")))
-(DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELet" PWild (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "pat"))) (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoLet false false (PVar "rhsScope") (EIf (EBinOp "&&" (EVar "isRec") (EApp (EVar "isPVar") (EVar "pat"))) (EVar "inner") (EVar "sc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "inner")) (EVar "loc")) (EVar "e2")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "rhsScope")) (EVar "loc")) (EVar "e1")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc")))))))
+(DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELet" PWild (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "pat"))) (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoLet false false (PVar "rhsScope") (EIf (EBinOp "&&" (EVar "isRec") (EApp (EVar "isPVar") (EVar "pat"))) (EVar "inner") (EVar "sc"))) (DoLet false false (PVar "acc1") (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "inner")) (EVar "loc")) (EVar "e2")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "rhsScope")) (EVar "loc")) (EVar "e1")) (EVar "acc1"))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELetGroup" (PVar "binds") (PVar "body")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EApp (EVar "map") (EVar "letBinder")) (EVar "binds"))) (DoLet false false (PVar "groupScope") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoLet false false (PVar "acc1") (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "groupScope")) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EApp (EVar "letBindsFaults") (EVar "groupScope")) (EVar "loc")) (EVar "binds")) (EVar "acc1"))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EMatch" (PVar "scrut") (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "armsFaults") (EVar "sc")) (EVar "loc")) (EVar "arms")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "scrut")) (EVar "acc"))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EGuards" (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "guardArmsFaults") (EVar "sc")) (EVar "loc")) (EVar "arms")) (EVar "acc")))
@@ -402,14 +413,16 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Arm" true) (mem "BinderId" false) (mem "Decl" false) (mem "DoStmt" true) (mem "Expr" true) (mem "FunClause" true) (mem "Guard" true) (mem "GuardArm" true) (mem "LetBind" true) (mem "Loc" false) (mem "NameRef" true) (mem "Pat" true) (mem "PropParam" true) (mem "isHint" false) (mem "patBinders" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "BodyOwner" true) (mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
-(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DData Public "RefFault" () ((variant "DanglingLocal" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "UnstampedLocal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "ShadowedGlobal" (ConPos (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "SharedBinder" (ConPos (TyCon "String") (TyCon "BinderId") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
 (DTypeSig true "refFaultMessage" (TyFun (TyCon "RefFault") (TyCon "String")))
-(DFunDef false "refFaultMessage" ((PCon "DanglingLocal" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", which no enclosing scope binds"))))
+(DFunDef false "refFaultMessage" ((PCon "DanglingLocal" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the stamped reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` names binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ", which is not the innermost binder of that name in scope"))))
 (DFunDef false "refFaultMessage" ((PCon "UnstampedLocal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the variable `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` is held by a local binder in scope but was left unstamped"))))
+(DFunDef false "refFaultMessage" ((PCon "ShadowedGlobal" (PVar "n") PWild)) (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: the reference `")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` was stamped as a top-level name but a local binder in scope holds it"))))
 (DFunDef false "refFaultMessage" ((PCon "SharedBinder" (PVar "n") (PCon "BinderId" PWild (PVar "i")) PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "internal error: two binders of one scope (`")) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "` among them) share binder #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig true "refFaultLoc" (TyFun (TyCon "RefFault") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "refFaultLoc" ((PCon "DanglingLocal" PWild PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "UnstampedLocal" PWild (PVar "l"))) (EVar "l"))
+(DFunDef false "refFaultLoc" ((PCon "ShadowedGlobal" PWild (PVar "l"))) (EVar "l"))
 (DFunDef false "refFaultLoc" ((PCon "SharedBinder" PWild PWild (PVar "l"))) (EVar "l"))
 (DTypeSig true "localRefFaults" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "RefFault"))))
 (DFunDef false "localRefFaults" ((PVar "d")) (EApp (EVar "reverseL") (EApp (EApp (EVar "bodiesFaults") (EApp (EVar "declBodies") (EVar "d"))) (EListLit))))
@@ -420,7 +433,7 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DFunDef false "holdsName" (PWild (PList)) (EVar "False"))
 (DFunDef false "holdsName" ((PVar "n") (PCons (PTuple (PVar "m") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "m")) (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "rest"))))
 (DTypeSig false "holdsBinder" (TyFun (TyCon "String") (TyFun (TyCon "BinderId") (TyFun (TyCon "Scope") (TyCon "Bool")))))
-(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "m") (PVar "c")) (PVar "rest"))) (EBinOp "||" (EBinOp "&&" (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "==" (EVar "b") (EVar "c"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "sc"))))
+(DFunDef false "holdsBinder" ((PVar "n") (PVar "b") (PVar "sc")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PTuple (PVar "m") (PVar "c")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "m")) (EBinOp "==" (EVar "b") (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "sc"))))
 (DTypeSig false "bodiesFaults" (TyFun (TyApp (TyCon "List") (TyCon "DeclBody")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))
 (DFunDef false "bodiesFaults" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "bodiesFaults" ((PCons (PCon "DeclBody" (PVar "owner") (PVar "body")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "bodiesFaults") (EVar "rest")) (EApp (EApp (EApp (EVar "ownerFaults") (EVar "owner")) (EVar "body")) (EVar "acc"))))
@@ -448,11 +461,11 @@ stmtsFaults sc loc ((DoLet _ isRec p e _) :: rest) acc =
 (DTypeSig false "walk" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault")))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EVar" (PVar "n")) (PVar "acc")) (EIf (EApp (EVar "isHint") (EVar "n")) (EVar "acc") (EIf (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "sc")) (EBinOp "::" (EApp (EApp (EVar "UnstampedLocal") (EVar "n")) (EVar "loc")) (EVar "acc")) (EIf (EVar "otherwise") (EVar "acc") (EApp (EVar "__fallthrough__") (ELit LUnit))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ERef" (PVar "n") (PCon "Local" (PVar "b"))) (PVar "acc")) (EIf (EApp (EApp (EApp (EVar "holdsBinder") (EVar "n")) (EVar "b")) (EVar "sc")) (EVar "acc") (EBinOp "::" (EApp (EApp (EApp (EVar "DanglingLocal") (EVar "n")) (EVar "b")) (EVar "loc")) (EVar "acc"))))
-(DFunDef false "walk" (PWild PWild (PCon "ERef" PWild (PCon "Global" PWild)) (PVar "acc")) (EVar "acc"))
+(DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ERef" (PVar "n") (PCon "Global" PWild)) (PVar "acc")) (EIf (EApp (EApp (EVar "holdsName") (EVar "n")) (EVar "sc")) (EBinOp "::" (EApp (EApp (EVar "ShadowedGlobal") (EVar "n")) (EVar "loc")) (EVar "acc")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "sc") PWild (PCon "ELoc" (PVar "l") (PVar "e")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EApp (EVar "Some") (EVar "l"))) (EVar "e")) (EVar "acc")))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EApp" (PVar "f") (PVar "x")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "x")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "f")) (EVar "acc"))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELam" (PVar "ps") (PVar "body")) (PVar "acc")) (EApp (EApp (EApp (EApp (EApp (EVar "paramsFaults") (EVar "ps")) (EVar "sc")) (EVar "loc")) (EVar "body")) (EVar "acc")))
-(DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELet" PWild (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "pat"))) (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoLet false false (PVar "rhsScope") (EIf (EBinOp "&&" (EVar "isRec") (EApp (EVar "isPVar") (EVar "pat"))) (EVar "inner") (EVar "sc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "inner")) (EVar "loc")) (EVar "e2")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "rhsScope")) (EVar "loc")) (EVar "e1")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc")))))))
+(DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELet" PWild (PVar "isRec") (PVar "pat") (PVar "e1") (PVar "e2")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EVar "patBinders") (EVar "pat"))) (DoLet false false (PVar "inner") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoLet false false (PVar "rhsScope") (EIf (EBinOp "&&" (EVar "isRec") (EApp (EVar "isPVar") (EVar "pat"))) (EVar "inner") (EVar "sc"))) (DoLet false false (PVar "acc1") (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "inner")) (EVar "loc")) (EVar "e2")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "rhsScope")) (EVar "loc")) (EVar "e1")) (EVar "acc1"))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "ELetGroup" (PVar "binds") (PVar "body")) (PVar "acc")) (EBlock (DoLet false false (PVar "binders") (EApp (EApp (EMethodRef "map") (EVar "letBinder")) (EVar "binds"))) (DoLet false false (PVar "groupScope") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (DoLet false false (PVar "acc1") (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "walk") (EVar "groupScope")) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EApp (EVar "letBindsFaults") (EVar "groupScope")) (EVar "loc")) (EVar "binds")) (EVar "acc1"))))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EMatch" (PVar "scrut") (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "armsFaults") (EVar "sc")) (EVar "loc")) (EVar "arms")) (EApp (EApp (EApp (EApp (EVar "walk") (EVar "sc")) (EVar "loc")) (EVar "scrut")) (EVar "acc"))))
 (DFunDef false "walk" ((PVar "sc") (PVar "loc") (PCon "EGuards" (PVar "arms")) (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "guardArmsFaults") (EVar "sc")) (EVar "loc")) (EVar "arms")) (EVar "acc")))
