@@ -137,7 +137,7 @@ libSuites = [
   ("sqlexec", 7),
   ("sqlparse", 57),
   ("sqlstmt", 42),
-  ("sqltoken", 49),
+  ("sqltoken", 53),
   ("varint", 11),
   ("wideint", 24),
   ("writer", 4),

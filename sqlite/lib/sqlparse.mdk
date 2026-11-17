@@ -119,6 +119,7 @@ import lib.sqltoken.{
   lexeme,
   symbol,
   word,
+  clockWord,
   keyword,
   NamePosition(..),
   qualifiedName,
@@ -745,8 +746,18 @@ atom = defer
       caseExpr,
       aggCall,
       fnCall,
+      clockAtom,
       column,
     ])
+
+-- A clock word in a term is the time of the run to `sqlite3`.  It is read before
+-- `column` and refused once consumed, so this message outranks the shallower
+-- failures of the sibling branches (as `notCall` does for a function name).
+clockAtom : Parser SqlExpr
+clockAtom = defer
+  w <- clockWord
+  failWith
+    "'\{w}' is the time of the run and this library has no clock; quote the name to read a column"
 
 -- The recursive reference to `sqlExpr` is in a `defer` continuation.  Written as
 -- `between (symbol "(") (symbol ")") sqlExpr`, `parens` would evaluate `sqlExpr`
