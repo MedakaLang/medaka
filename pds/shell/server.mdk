@@ -94,28 +94,21 @@ import lib.ratelimit.{
 }
 import hex.{encode}
 import map.{Map(..), delete, get, set}
-import lib.event_log_record.{
-  EventLogEntry(..),
-  eventLogFirstSeq,
-  eventLogRetentionSeconds,
-}
+import lib.event_log_record.{EventLogEntry(..), eventLogRetentionSeconds}
 import lib.blockstore.{blockStoreSize}
 import lib.repo.{
   Repo,
   repoAddedBlocks,
   repoCommitCid,
-  repoCommitSignedBytes,
   repoCommitTid,
   repoLatestCommit,
   repoStore,
 }
 import lib.tid.{tidToString}
 import lib.sync_event.{
-  syncAccountFrame,
   syncCommitEventFor,
   syncCommitFrame,
   syncIdentityFrame,
-  syncSyncFrame,
 }
 import lib.resource_limits.{
   maxHttpClientWireBytes,
@@ -180,13 +173,10 @@ import shell.blobfile.{blobFileCount, blobFileWrite}
 import shell.egress.{Egress, egressAppviews, egressCall}
 import shell.service_signer.{ServiceSigners, signServiceAuth}
 import shell.eventlog.{
-  eventLogDir,
   eventLogDiscardStaged,
-  eventLogHasEntries,
   eventLogNextSequence,
   eventLogPromote,
   eventLogStage,
-  eventLogStaged,
 }
 import shell.datadir.{DataDir}
 import shell.rows.{Serve, ServeDeadline, Wire}
@@ -808,6 +798,7 @@ persistRepoHalf dir did nowSeconds before after = match storeRepo after
 -- written. Its sequence number comes off disk rather than out of memory: a
 -- relay's cursor has to survive this process, so the counter it indexes has
 -- to as well.
+export
 stageCommitEvent : DataDir d ->
   String ->
   Int ->
@@ -826,160 +817,6 @@ stageCommitEvent dir did nowSeconds before after = do
     frameHex = encode frame,
   }
 
-{- | The four events a repository's creation emits, in the order
-   `com.atproto.sync.subscribeRepos` states them: `#identity`, `#account`,
-   `#commit`, `#sync`.
-
-   A relay subscribing from cursor 0 learns the DID, the handle it answers to,
-   that the account is active, and the repository's head before it sees the
-   first ordinary write — which is what makes an empty repository indexable at
-   all. Without them the stream begins mid-story: a `#commit` whose `since` is
-   null for a DID the reader has never been told about.
-
-   The `#commit` here is the GENESIS commit and needs no builder of its own.
-   `stageCommitEvent` with no prior repository is exactly it: `since` goes
-   null and `prevData` is omitted, which is what `optionalCommit None`
-   (`lib.sync_event`) already means.
-
-   Only that one anchors. The other three announce no repository mutation, so
-   `eventLogEntryOwed` always owes them and there is no head that could
-   contradict one — and the commit they describe is already on disk before the
-   first of them is staged, so none of them can publish state a reader cannot
-   fetch.
-
-   This runs on EVERY start and not only on the one that creates the
-   repository, because a start is the only place the sequence can be finished:
-   `--init` refuses a directory that already holds a repository, so a process
-   that died between two of the four would otherwise leave a stream that opens
-   mid-story for as long as that repository lives.
-
-   Nothing can interleave: this runs inside `configure`, before the listener
-   is bound, so there is no connection through which a write could reach the
-   log until all four are promoted.
-
-   How far the sequence got is read from one pointer file, so that pointer is
-   checked against the entries it indexes before any of the four is emitted
-   again: a pointer that says NOTHING was ever promoted, over an entry
-   directory that is not empty, describes a repository whose pointer was lost
-   rather than a fresh one, and re-minting the quartet there would publish a
-   second identity, account, commit and sync beside the first, which no
-   subscriber can reconcile. Such a start refuses instead. -}
-export
-completeGenesisEvents : DataDir d ->
-  String ->
-  String ->
-  Int ->
-  Repo ->
-  <FileRead d, FileWrite d> Result String Unit
-completeGenesisEvents dir did handle nowSeconds repo = do
-  () <- requireRecoveryApplied dir
-  resumeAt <- eventLogNextSequence dir
-  () <- refuseLostPointer dir resumeAt
-  genesisFrom resumeAt dir did handle nowSeconds repo
-
-{- | Refuse to read the log's pointer while a pending entry is still staged.
-
-   `refuseLostPointer` below reads the last-promoted pointer as the whole
-   truth about how far the quartet got, and that reading is true only of a log
-   nothing still owes. A staged entry is a promotion a previous process began
-   and did not finish: its entry file may already be beside the pointer while
-   the pointer still stands where it did, which is exactly the shape
-   `refuseLostPointer` refuses. Applying recovery first is what removes it, so
-   a caller that has not done so gets this refusal rather than a refusal
-   blaming the directory.
-
-   The check lives here, in front of the pointer read it protects, rather than
-   in the caller: a precondition written into the caller moves when the two
-   calls it orders are swapped, which is the one mutation it exists to
-   catch. -}
-requireRecoveryApplied : DataDir d -> <FileRead d> Result String Unit
-requireRecoveryApplied dir = match eventLogStaged dir
-  Err message => Err message
-  Ok None => Ok ()
-  Ok (Some _) =>
-    Err
-      "\{eventLogDir dir}: an event-log entry is still staged, so startup recovery has not run yet. The genesis events may only be completed after eventLogApplyRecovery has finished or dropped that entry — a pointer read over one describes a log mid-recovery, not a log. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
-
-{- | Refuse a log whose last-promoted pointer contradicts the entries beside
-   it, rather than treating it as a repository that has emitted nothing.
-
-   Checked in one direction only. A retention sweep unlinks entry files and
-   leaves the pointer where it stood, so a pointer standing over an empty
-   entry directory is ordinary and says nothing is wrong; the reverse — no
-   pointer at all over entries that exist — is reachable by no sequence
-   `shell.eventlog` writes, because a promotion writes the entry first and the
-   pointer second and the staged copy it leaves behind makes the pair run
-   again.
-
-   Deciding only, like `eventLogPlanRecovery`: naming what an operator has to
-   look at is the whole of the answer, because which of the two files is the
-   damaged one is not something this process can know. -}
-refuseLostPointer : DataDir d -> Int -> <FileRead d> Result String Unit
-refuseLostPointer dir resumeAt =
-  if resumeAt /= eventLogFirstSeq then
-    Ok ()
-  else match eventLogHasEntries dir
-    Err message => Err message
-    Ok False => Ok ()
-    Ok True =>
-      let log = eventLogDir dir
-      Err
-        "serve: \{log}: the last-promoted pointer records no promoted event, but the entry directory is not empty. Emitting the genesis events here would announce a second identity, account, commit and sync over history that already holds them. Compare \{log}/.last against \{log}/entries before starting this repository again."
-
-{- | The genesis events from `step` onward, where `step` is the sequence
-   number the next promoted event will take.
-
-   The next sequence number IS the step number, and the log alone decides it.
-   These four are the only events any repository emits before its listener is
-   bound, and `eventLogNextSequence` counts what was ever PROMOTED rather than
-   what is still readable — the retention sweep unlinks entry files and leaves
-   the pointer where it stood. So a log whose next number is 3 holds
-   `#identity` and `#account` and owes the other two, and one whose next
-   number is past the fourth owes nothing, on that start and on every later
-   one.
-
-   Each step is emitted by the call that would have emitted it on a first
-   start, and an already-promoted step is skipped rather than repeated:
-   `emitUnanchored` and `stageCommitEvent` take a fresh sequence number every
-   time they are called, so re-running step 1 would mint a fifth event rather
-   than replace the first. -}
-genesisFrom : Int ->
-  DataDir d ->
-  String ->
-  String ->
-  Int ->
-  Repo ->
-  <FileRead d, FileWrite d> Result String Unit
-genesisFrom x0 dir did handle nowSeconds repo = go x0
-  where
-    go 1 = do
-      let identityFrame = seq time => syncIdentityFrame seq time did handle
-      () <- emitUnanchored dir nowSeconds identityFrame
-      go 2
-    go 2 = do
-      let accountFrame = seq time => syncAccountFrame seq time did
-      () <- emitUnanchored dir nowSeconds accountFrame
-      go 3
-    go 3 = do
-      () <- stageCommitEvent dir did nowSeconds None repo
-      () <- eventLogPromote dir eventLogRetentionSeconds nowSeconds
-      go 4
-    go 4 = emitUnanchored dir nowSeconds (headSyncFrame did repo)
-    go _ = Ok ()
-
--- The `#sync` frame for a repository's current head: the one event that
--- states where the repository stands without describing how it got there.
-headSyncFrame : String -> Repo -> Int -> String -> Result String Bytes
-headSyncFrame did repo seq time =
-  let commit = repoLatestCommit repo
-  syncSyncFrame
-    seq
-    time
-    did
-    (repoCommitTid commit)
-    (repoCommitCid commit)
-    (repoCommitSignedBytes commit)
-
 {- | One event that announces no repository mutation: staged and promoted with
    nothing in between, because the state it describes is already durable.
 
@@ -987,6 +824,7 @@ headSyncFrame did repo seq time =
    the lexicon requires `seq` and `time` inside every event body and this log
    stores the finished bytes. The number comes off disk for the reason
    `stageCommitEvent` gives: a relay's cursor has to survive this process. -}
+export
 emitUnanchored : DataDir d ->
   Int ->
   (Int -> String -> Result String Bytes) ->
