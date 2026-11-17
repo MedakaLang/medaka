@@ -31,8 +31,9 @@
    assert is the decision itself, including that a refused request carries no
    claim set for anything to sign.
 
-   They run against a store holding a session secret and one open session
-   (`proxySessionStore`) rather than `storeEmpty`, because a forward is made on
+   They run against a store holding one open session
+   (`proxySessionStore`; the session secret is the server's, carried by the
+   fixture server) rather than `storeEmpty`, because a forward is made on
    behalf of the logged-in account and the seam resolves the caller's credential
    before admitting one. That is still repository-free, which is what the eval
    arm's cost turns on: a session is an HMAC over a short string, and `repoInit`
@@ -421,8 +422,8 @@ videoConfiguredAudiences =
 
    A proxied read is made on behalf of the logged-in account, so `fixtureClassifyProxy`
    refuses one whose caller presented no access token of its own — which means
-   these cells need a real minted token and a store that has the secret it was
-   minted with and an open session for it. The values are fixed rather than
+   these cells need a real minted token and a store that holds an open session
+   for it, under the secret the fixture server carries. The values are fixed rather than
    drawn from anywhere: what the cells grade is the DECISION, and a token is
    only an input to it.
 

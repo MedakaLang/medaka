@@ -435,18 +435,23 @@ as a query endpoint is: GET only (405 otherwise), no request body framing (400
 otherwise). Every OTHER path outside `/xrpc/` still 404s with
 `NotFound`/`XRPC route not found`, unchanged.
 
+Both are addressed by the request's `Host` (`lib.addressing`), compared
+without its port and trailing dot and case-insensitively.
 `/.well-known/did.json` serves **the document its own DID subject owes a
-resolver**, which depends on the account's DID method. When the account DID is
-`did:web:<this hostname>`, the server and the hosted account are the same
-subject and this URL is where that DID resolves, so it serves the ACCOUNT's
-document — the one `describeRepo` reports as `didDoc`, carrying the repository
-signing key under `#atproto` and an `alsoKnownAs` naming the handle. Under any
-other DID method the two subjects are distinct, and it serves this PDS's own
-did:web document, keyed by the hostname `makeHost` admitted, which describes
-the SERVER's atproto service endpoint and carries no key.
-`/.well-known/atproto-did` serves the
-hosted account's DID as bare `text/plain; charset=utf-8`, with no trailing
-newline.
+resolver**. At the host of a hosted `did:web:<host>` account, the server and
+the account are the same subject and this URL is where that DID resolves, so
+it serves the ACCOUNT's document — the one `describeRepo` reports as `didDoc`,
+carrying the repository signing key under `#atproto` and an `alsoKnownAs`
+naming the handle. The comparison is the lower-cased host against
+`did:web:<host>` exactly, so a `did:web` DID with an upper-case letter is never
+served at any host. At this PDS's own hostname, when no account holds that
+`did:web`, it serves this PDS's own did:web document, keyed by the hostname
+`makeHost` admitted, which describes the SERVER's atproto service endpoint and
+carries no key. At any other host, or at the host of a `did:web` account that
+holds no repository, it is 404 `Not served here`.
+`/.well-known/atproto-did` serves the DID of the account whose handle is the
+host, as bare `text/plain; charset=utf-8`, with no trailing newline; any other
+host is 404.
 
 `pds/test/read_routes_all_engines_test.mdk` grades the repository-FREE half of all of
 this — both well-knowns as a `did:key` account answers them, `resolveHandle` in

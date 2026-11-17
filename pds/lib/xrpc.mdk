@@ -332,6 +332,26 @@ export
 repoNotFoundResponse : String -> Response
 repoNotFoundResponse = errorResponse 400 "Bad Request" "RepoNotFound"
 
+-- | 404 `NotFound`: the request addresses nothing this server answers for.
+export
+notServedHereResponse : Response
+notServedHereResponse =
+  errorResponse 404 "Not Found" "NotFound" "Not served here"
+
+-- | 500 `InternalServerError`: the server cannot do what it was asked.
+export
+internalErrorResponse : String -> Response
+internalErrorResponse =
+  errorResponse 500 "Internal Server Error" "InternalServerError"
+
+-- | The 500 a login or refresh answers when the server holds no session
+-- secret to sign a session with.
+export
+noSessionSecretResponse : Response
+noSessionSecretResponse =
+  internalErrorResponse
+    "This server has no session secret configured and can issue no session"
+
 -- | 401 `AuthenticationRequired`: the credential does not admit this call.
 export
 authenticationRequiredResponse : String -> Response

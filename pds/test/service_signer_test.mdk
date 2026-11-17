@@ -60,7 +60,10 @@ requestFor issuer = ServiceAuthRequest {
 }
 
 signers : ServiceSigners
-signers = makeServiceSigners [(alice, keyOne), (bob, keyTwo)]
+signers =
+  resultOrPanic
+    "service_signer_test: signers"
+    (makeServiceSigners [(alice, keyOne), (bob, keyTwo)])
 
 tokenFor : Account -> String -> <Sign "service-auth"> Result String String
 tokenFor account issuer = signServiceAuth signers account (requestFor issuer)
@@ -110,7 +113,7 @@ test "the refusal names no DID and no key" =
 test "an empty table refuses every account" =
   expectErr
     (signServiceAuth
-      (makeServiceSigners [])
+      (resultOrPanic "service_signer_test: signers" (makeServiceSigners []))
       alice
       (requestFor "did:plc:aliceaaaaaaaaaaaaaaaaaaa"))
 
@@ -125,6 +128,13 @@ test "the row looked up is the addressed account's, not the first row" =
     (map
       signatureSegment
       (signServiceAuth
-        (makeServiceSigners [(bob, keyTwo)])
+        (resultOrPanic
+          "service_signer_test: signers"
+          (makeServiceSigners [(bob, keyTwo)]))
         bob
         (requestFor "did:plc:bobbbbbbbbbbbbbbbbbbbbbb")))
+
+test "a list naming one DID twice is refused, naming no DID and no key" =
+  expectEqual
+    (Err "service_signer: DID listed twice")
+    (map (_ => ()) (makeServiceSigners [(alice, keyOne), (alice, keyTwo)]))

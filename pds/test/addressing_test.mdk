@@ -18,9 +18,10 @@ import lib.hosting.{
   hostingAdmit,
   hostingEmpty,
   hostingRefusalMessage,
+  hostingWithServerSecret,
 }
 import lib.store.{storeEmpty}
-import test.fixture_support.{fixtureAccountOf, isGated}
+import test.fixture_support.{fixtureAccountOf, isGated, testKey}
 import lib.xrpc.{
   Addressing(..),
   AuthPolicy(..),
@@ -56,7 +57,7 @@ hostingWith accounts =
         (mapErr
           hostingRefusalMessage
           (hostingAdmit account storeEmpty hosting)))
-    hostingEmpty
+    (hostingWithServerSecret testKey hostingEmpty)
     accounts
 
 pdsHost : String
@@ -431,6 +432,27 @@ test "ByLogin: a handle, in any case, or a DID names the account" = expectEach [
       (at ByLogin None None (loginOf "did:plc:bobaccount")),
   ),
 ]
+
+test "ByLogin with no session secret refuses with the handler's 500, naming a hosted account or not" =
+  let keyless = hostingAdmit alice storeEmpty hostingEmpty
+  expectEach
+    (map
+      (identifier => (
+        identifier,
+        expectEqual
+          "refused 500 InternalServerError"
+          (describe
+            (address
+              ByLogin
+              None
+              None
+              pdsHost
+              (resultOrPanic
+                "addressing_test: hosting setup failed"
+                (mapErr hostingRefusalMessage keyless))
+              (loginOf identifier))),
+      ))
+      ["alice.example", "did:web:alice.example", "carol.example"])
 
 test "ByLogin names nobody for an unknown identifier, and refuses a malformed body as it always did" = expectEach
   [

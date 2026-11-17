@@ -236,7 +236,13 @@ preferencesOf who = [
 -- iteration count, preferences and one open session.
 storeOf : Who ->
   <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Store
-storeOf who =
+storeOf = storeAtIterations defaultIterations
+
+-- | `storeOf`, with the credential derived at `iterations` rounds.
+storeAtIterations : Int ->
+  Who ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Store
+storeAtIterations iterations who =
   let rev =
     resultOrPanic "account_isolation_test: rev" (tidParse "3ke6kg3wk222b")
   let repo =
@@ -248,7 +254,7 @@ storeOf who =
   let credential =
     resultOrPanic
       "account_isolation_test: credential"
-      (makeCredential salt defaultIterations (passwordFromText who.password))
+      (makeCredential salt iterations (passwordFromText who.password))
   storeWithPreferences
     (preferencesOf who)
     (storeSessionOpen
@@ -1119,6 +1125,51 @@ test "I4: every server-wide route answers 200 from the whole Hosting" = expectEa
 
 -- # I5: login
 
+-- | A hosted account whose credential predates the shipped iteration count.
+legacy : Who
+legacy = Who {
+  did = "did:plc:isolationlegacy",
+  handleName = "legacy.test",
+  password = "legacy-password-for-isolation",
+  keyHex = "4142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f60",
+  tag = "legacy",
+  saltSeed = 5,
+}
+
+legacyIterations : Int
+legacyIterations = 1000
+
+-- | A hosted account that holds no credential at all.
+uncredentialed : Who
+uncredentialed = Who {
+  did = "did:plc:isolationuncredentialed",
+  handleName = "uncredentialed.test",
+  password = "no-credential-is-held",
+  keyHex = "6162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f80",
+  tag = "uncredentialed",
+  saltSeed = 11,
+}
+
+-- | `world` plus the two accounts whose login cost differs from the shipped
+-- count: the legacy credential and the missing one.
+loginWorld : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+loginWorld () =
+  let withLegacy =
+    resultOrPanic
+      "account_isolation_test: admit legacy"
+      (mapErr
+        hostingRefusalMessage
+        (hostingAdmit
+          (accountOf legacy)
+          (storeAtIterations legacyIterations legacy)
+          (world ())))
+  resultOrPanic
+    "account_isolation_test: admit uncredentialed"
+    (mapErr
+      hostingRefusalMessage
+      (hostingAdmit (accountOf uncredentialed) storeEmpty withLegacy))
+
 loginSalt : Bytes
 loginSalt = fromU8Array (arrayMakeWith 16 (i => U8.truncate (i * 29 + 17)))
 
@@ -1141,12 +1192,16 @@ attempt identifier password =
       ["Host: \{hostText}"]
       "application/json"
       (encodeUtf8 (loginJson identifier password))
-  match classifyLogin server loginSalt (world ()) (parsed bytes)
-    None => (0, snd (run (world ()) bytes))
+  match classifyLogin server loginSalt (loginWorld ()) (parsed bytes)
+    None => (0, snd (run (loginWorld ()) bytes))
     Some check =>
       let (count, verdict) = driveCounting 0 check
       let (_, response) =
-        handleBytes server { context | login = Some verdict } (world ()) bytes
+        handleBytes
+          server
+          { context | login = Some verdict }
+          (loginWorld ())
+          bytes
       (count, response)
 
 wrongPassword : String
@@ -1159,6 +1214,12 @@ loginRows = [
   ("wrong password by mixed-case handle", ("ALICE.Test", wrongPassword)),
   ("wrong password by DID", (alice.did, wrongPassword)),
   ("BOB's password at ALICE's handle", (alice.handleName, bob.password)),
+  ("wrong password at the legacy account", (legacy.handleName, wrongPassword)),
+  ("wrong password at the legacy account by DID", (legacy.did, wrongPassword)),
+  (
+    "wrong password at the account with no credential",
+    (uncredentialed.handleName, wrongPassword),
+  ),
   ("right password by mixed-case handle", ("ALICE.Test", alice.password)),
   ("right password by DID", (bob.did, bob.password)),
 ]
@@ -1201,6 +1262,9 @@ refusals = [
   "wrong password by mixed-case handle",
   "wrong password by DID",
   "BOB's password at ALICE's handle",
+  "wrong password at the legacy account",
+  "wrong password at the legacy account by DID",
+  "wrong password at the account with no credential",
 ]
 
 test "I5: an unknown identifier and a wrong password are answered with the same bytes" =
@@ -1244,3 +1308,92 @@ test "I5 control: the right password is answered with its own account, and a ref
         (responseOf "unknown handle"),
     ),
   ]
+
+-- # The handler behind a by-host or by-login address
+
+-- | A `did:web` account that lives at a host of its own, not the PDS's.
+webOwner : Who
+webOwner = Who {
+  did = "did:web:other.example",
+  handleName = "other.example",
+  password = "web-password-for-isolation",
+  keyHex = "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0",
+  tag = "web",
+  saltSeed = 7,
+}
+
+-- | The server's own session secret and the account, with its repository
+-- only when `withRepository`.
+webHosting : Bool ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+webHosting withRepository =
+  let base = hostingWithServerSecret testKey hostingEmpty
+  if withRepository then
+    admitWho webOwner base
+  else
+    resultOrPanic
+      "account_isolation_test: admit web owner"
+      (mapErr
+        hostingRefusalMessage
+        (hostingAdmit (accountOf webOwner) storeEmpty base))
+
+webAnswer : Hosting ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> String
+webAnswer hosting host =
+  textOrHex
+    (snd (run hosting (getWire "/.well-known/did.json" ["Host: \{host}"])))
+
+test "did.json at a did:web account's own host: its document with a repository, a 404 without" = expectEach
+  [
+    (
+      "with a repository",
+      expectSatisfies
+        "200 carrying the account's own id"
+        (text =>
+          contains "200 OK" text
+            && contains "\"id\":\"did:web:other.example\"" text)
+        (webAnswer (webHosting True) "other.example"),
+    ),
+    (
+      "without a repository, the bytes of a host nobody answers to",
+      expectAll [
+        expectSatisfies
+          "404"
+          (contains "404 Not Found")
+          (webAnswer (webHosting False) "other.example"),
+        expectEqual
+          (webAnswer (webHosting False) "elsewhere.example")
+          (webAnswer (webHosting False) "other.example"),
+      ],
+    ),
+  ]
+
+test "a login with no session secret answers the handler's 500 whether or not it names a hosted account" =
+  let keyless = admitWho alice hostingEmpty
+  let loginAnswer =
+    identifier =>
+      textOrHex
+        (snd
+          (run
+            keyless
+            (postWire
+              "/xrpc/com.atproto.server.createSession"
+              ["Host: \{hostText}"]
+              "application/json"
+              (encodeUtf8 (loginJson identifier "irrelevant")))))
+  expectEach
+    (map
+      (identifier => (
+        identifier,
+        expectAll [
+          expectSatisfies
+            "500 InternalServerError"
+            (text =>
+              contains "500 Internal Server Error" text
+                && contains "InternalServerError" text)
+            (loginAnswer identifier),
+          expectEqual (loginAnswer alice.did) (loginAnswer identifier),
+        ],
+      ))
+      [alice.did, alice.handleName, "nobody.example"])

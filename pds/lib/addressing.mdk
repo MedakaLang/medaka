@@ -34,6 +34,7 @@ import lib.hosting.{
   hostingByDid,
   hostingByHandle,
   hostingByIdentifier,
+  hostingServerSecret,
 }
 import lib.request_fields.{
   invalidAtIdentifier,
@@ -49,7 +50,8 @@ import lib.xrpc.{
   XrpcCall(..),
   authenticationRequiredResponse,
   invalidRequestResponse,
-  xrpcErrorResponse,
+  noSessionSecretResponse,
+  notServedHereResponse,
 }
 
 {- | What the seam does next with a routed call: hand an account handler the
@@ -147,14 +149,15 @@ addressDidParam hosting call = do
 
 -- ── by login ────────────────────────────────────────────────────────────────
 
--- The body checks the login handler makes before it reads the credential, in
--- its order, so a login naming nobody is refused for a malformed body exactly
--- as one naming somebody is.
+-- The checks the login handler makes before it reads the credential, in its
+-- order, so a login naming nobody is refused for a malformed body, or for a
+-- server with no session secret, exactly as one naming somebody is.
 addressLogin : Hosting -> XrpcCall -> Result Response (Account, Store)
 addressLogin hosting (ProcedureJsonCall _ _ body) = do
   () <- requireObject body
   identifier <- requiredString "identifier" body
   _ <- requiredString "password" body
+  _ <- toResult noSessionSecretResponse (hostingServerSecret hosting)
   toResult
     (authenticationRequiredResponse "Invalid identifier or password")
     (hostingByIdentifier identifier hosting)
@@ -179,17 +182,14 @@ cleanName name =
   let bare = optionOr name (stripSuffix "." name)
   if bare == "" then None else Some (toLower bare)
 
-notServedHere : Response
-notServedHere = xrpcErrorResponse 404 "Not Found" "NotFound" "Not served here"
-
 {- | `/.well-known/did.json` answers the document of the account whose DID is
    `did:web:<host>`; failing that the server's own document when `<host>` is
    this server's hostname; failing that, nothing. `/.well-known/atproto-did`
    answers the DID of the account whose handle is `<host>`. -}
 addressHost : Option String -> String -> Hosting -> XrpcCall -> Addressed
-addressHost None _ _ _ = Unaddressed notServedHere
+addressHost None _ _ _ = Unaddressed notServedHereResponse
 addressHost (Some text) pdsHost hosting call = match hostKey text
-  None => Unaddressed notServedHere
+  None => Unaddressed notServedHereResponse
   Some name => match call
     WellKnownCall WellKnownDidDocument =>
       match hostingByDid "did:web:\{name}" hosting
@@ -198,8 +198,8 @@ addressHost (Some text) pdsHost hosting call = match hostKey text
           if name == toLower pdsHost then
             ToServer
           else
-            Unaddressed notServedHere
+            Unaddressed notServedHereResponse
     WellKnownCall WellKnownAtprotoDid => match hostingByHandle name hosting
       Some (account, store) => ToAccount account store
-      None => Unaddressed notServedHere
-    _ => Unaddressed notServedHere
+      None => Unaddressed notServedHereResponse
+    _ => Unaddressed notServedHereResponse

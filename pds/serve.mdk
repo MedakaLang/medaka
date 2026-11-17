@@ -313,7 +313,7 @@ statsIntervalOf parsed = match flagValue "--stats-interval-ms" parsed
 {- | Refuse a `--did` that names this server's own `did:web` hostname but
    disagrees with it only by case (`#3091`).
 
-   `wellKnownDidJson` (`lib.handlers`) decides which document `/.well-known/
+   `address` (`lib.addressing`) decides which document `/.well-known/
    did.json` serves by comparing the configured DID against `did:web:
    \{hostname}` EXACTLY, because a DID is case-sensitive and the reference
    resolver's own validateDidDoc compares `doc.id` the same way. A `--did`
@@ -878,7 +878,7 @@ configure parsed = do
   -- Admitted here, beside the other supplied configuration and ahead of
   -- every generated secret: a run refused for a malformed appview DID must
   -- leave no session secret on disk for the next run to adopt (#2659 item 4).
-  let signers = makeServiceSigners [(account, secret)]
+  signers <- makeServiceSigners [(account, secret)]
   egress <- configureEgress parsed signers
   let serving = makeServing trustedProxy egress signers (Ref 0)
   relay <- configureRelay parsed

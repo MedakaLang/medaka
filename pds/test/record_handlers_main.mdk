@@ -92,9 +92,9 @@ testContext : RequestContext
 testContext =
   RequestContext { nowSeconds = testInstant, nonce = testNonce, login = None }
 
-{- | The store a replayed write is applied to: it carries the session secret
-   the fixture token was minted from, and the open session that token belongs
-   to. A verified signature is not on its own a credential — the seam also
+{- | The store a replayed write is applied to: it carries the open session
+   the fixture token belongs to; the secret the token was minted from is the
+   server's, carried by the fixture server. A verified signature is not on its own a credential — the seam also
    requires the token's session to be open (`lib.store`) — so a driver that
    presents a token must open its session too.
 
