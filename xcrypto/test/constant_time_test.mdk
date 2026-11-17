@@ -22,7 +22,9 @@
    and `crypto.sha256`. `lib.words` follows over `xcrypto/test/ct/words_probe.mdk`
    (tainted bytes loaded into words and stored back), then `lib.chacha20` over
    `xcrypto/test/ct/chacha20_probe.mdk` (a tainted key and tainted messages of
-   0, 1, 63, 64, 65 and 130 bytes), each at `O0` and `O2`.
+   0, 1, 63, 64, 65 and 130 bytes) and `lib.poly1305` over
+   `xcrypto/test/ct/poly1305_probe.mdk` (a tainted one-time key and tainted
+   messages of 0, 1, 15, 16, 17 and 64 bytes), each at `O0` and `O2`.
 
    Runs natively: the controls spawn `medaka`, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
@@ -30,6 +32,7 @@ import bytes as B
 import hex.{encode}
 import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.hkdf.{Prk, expand, extract, prkFromBytes}
+import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.words.{loadLE, storeLE}
 import string.{lines, startsWith, unlines}
 import test.{
@@ -499,6 +502,59 @@ test "ChaCha20: block and encrypt over a tainted key and tainted messages are cl
       expectEqual (Ok 7) (map length chachaOut),
       expectEqual chachaOut (stdoutLines "out " o0),
       expectEqual chachaOut (stdoutLines "out " o2),
+      expectEqual (Ok 12) (map length (stdoutLines "taint " o0)),
+      expectEqual (Ok 12) (map length (stdoutLines "taint " o2)),
+    ])
+
+-- # Poly1305
+
+-- | Byte `i` of the public pattern for `seed` that the Poly1305 probe
+-- computes, written again here: the probe shares no code with a test.
+polyPattern : Int -> Int -> Int
+polyPattern seed i = (5 + 47 * seed + 31 * i) % 256
+
+polyBytes : Int -> Int -> B.Bytes
+polyBytes n seed =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (polyPattern seed))
+
+{- | The probe's `out` lines computed in this process, over the same public
+   inputs: what the declassified tags of the tainted run must equal. -}
+polyOut : Result String (List String)
+polyOut =
+  traverse
+    (row =>
+      map
+        (key =>
+          "out msg\{fst row} \{encode (mac key (polyBytes (fst row) (snd row + 1)))}")
+        (oneTimeKeyFromBytes (polyBytes 32 (snd row))))
+    [(0, 1), (1, 3), (15, 5), (16, 7), (17, 9), (64, 11)]
+
+-- `u64` is not audited: every function of an audited module is a root of the
+-- division arm, and `u64.decimal` divides by a non-literal radix. A division in a
+-- `u64` operation `lib.poly1305` calls is still reached from its roots.
+polyProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
+polyProbe () = Probe {
+  root = underRoot "xcrypto",
+  main = "test/ct/poly1305_probe.mdk",
+  audited = ["lib.poly1305", "lib.words", "u32"],
+}
+
+{- | The probe tainted the one-time key and the messages of 0, 1, 15, 16, 17
+   and 64 bytes: six tags, each with a `taint` line for its first and its
+   last byte (the harness fails the audit when one is zero). Both levels are
+   clean, and the declassified tags equal the library's over the same public
+   inputs. -}
+test "Poly1305: mac over a tainted one-time key and tainted messages is clean at O0 and O2" = withToolchain
+  (tc =>
+    let audit = runAudit tc (polyProbe ())
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "Poly1305 at O0" o0,
+      clean "Poly1305 at O2" o2,
+      expectEqual (Ok 6) (map length polyOut),
+      expectEqual polyOut (stdoutLines "out " o0),
+      expectEqual polyOut (stdoutLines "out " o2),
       expectEqual (Ok 12) (map length (stdoutLines "taint " o0)),
       expectEqual (Ok 12) (map length (stdoutLines "taint " o2)),
     ])

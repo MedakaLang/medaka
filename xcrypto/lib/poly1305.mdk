@@ -1,0 +1,290 @@
+{- | Poly1305 (RFC 8439 § 2.5) on five 26-bit limbs held in `U64`.
+
+   `mac key message` is the 16-byte tag of `message` under a one-time
+   `OneTimeKey`. `oneTimeKeyFromBytes` accepts exactly 32 bytes (`r`, then the
+   pad `s`) and is the only constructor; `OneTimeKey` has no `impl`, so `==`,
+   `debug` and string interpolation of one do not type check. The tag is plain
+   `Bytes`. Comparing a received tag with a computed one is not here: the
+   AEAD owns that verdict, and nothing in this module returns a `Bool` that
+   depends on the key or the message. A key must authenticate one message
+   only; this module cannot tell a caller that it has reused one.
+
+   The schedule is poly1305-donna-32's. The accumulator `h` and the clamped
+   `r` are five limbs of 26 bits each, `x = x0 + 2^26 x1 + 2^52 x2 + 2^78 x3 +
+   2^104 x4`. A block adds into `h`, then `h * r` is five sums of five
+   products, with `2^130 = 5 (mod p)` folding every product past limb 4 back
+   as a multiplication of the `r` limb by 5 (`s1` to `s4` below). A carry chain
+   moves each sum's bits above 26 into the next limb and the top one back into
+   limb 0, times 5. The final reduction computes `h + 5 - 2^130` (`h - p`) and
+   chooses between it and `h` by an arithmetic mask.
+
+   # Bounds
+
+   Every limb is a `U64`, so a product or a sum wraps only past 2^64. Each row
+   is a strict upper bound ("< 2^N"), derived from the rows above it and from
+   the invariant that every limb of `h` at the start of a block is below
+   2^26 + 2^13 (the last row of the block table keeps it). The
+   widest value anywhere is a `d` sum, below 2^60, four bits under the type's
+   width, so nothing wraps and no step depends on a wrap for its value, except
+   `g4` in the last group, which is meant to.
+
+   Inputs:
+
+   | value | bound | from |
+   |---|---|---|
+   | message word `w`, `loadLE` | < 2^32 | a `U32` |
+   | message limbs `m0` to `m3` | < 2^26 | `(w >> k) & 0x3ffffff` |
+   | `m4`, a full block | < 2^25 | `w >> 8` < 2^24, ORed with 2^24 |
+   | `m4`, the padded last block | < 2^24 | the pad bit is a byte of the block |
+   | `r0` to `r3` | < 2^26 | the clamp masks `0x3ffffff`, `0x3ffff03`, `0x3ffc0ff`, `0x3f03fff` |
+   | `r4` | < 2^20 | the clamp mask `0x00fffff` |
+   | `s1` to `s4` = `5 * r` | < 5 * 2^26 < 2^29 | |
+
+   One block, `step`:
+
+   | value | bound | from |
+   |---|---|---|
+   | `h0` to `h4` at the start | < 2^26 + 2^13 | the invariant; `h1` is the widest |
+   | `x = h + m`, each limb | < 2^26 + 2^13 + 2^26 < 2^28 | |
+   | a product `x * r` | < 2^28 * 2^26 = 2^54 | |
+   | a product `x * s` | < 2^28 * 2^29 = 2^57 | |
+   | a sum `d0` to `d4` | < 4 * 2^57 + 2^54 < 2^60 | at most four `x * s` terms and one `x * r` |
+   | `high d0` | < 2^34 | `d0 >> 26` |
+   | `e1` to `e4` = `d + carry` | < 2^60 + 2^36 < 2^61 | each carry < 2^35 |
+   | `high e4` | < 2^35 | `e4 >> 26` |
+   | `5 * high e4` | < 2^38 | |
+   | `t0` = `low d0 + 5 * high e4` | < 2^26 + 2^38 < 2^39 | |
+   | `high t0` | < 2^13 | `t0 >> 26` |
+   | `l0`, `l2`, `l3`, `l4` | < 2^26 | a `low` |
+   | `l1` = `low e1 + high t0` | < 2^26 + 2^13 | restores the invariant |
+
+   The final reduction, `freeze`, from limbs obeying the invariant:
+
+   | value | bound | from |
+   |---|---|---|
+   | `a1` = `l1 + high l0` | < 2^26 + 2^13 | `high l0` is 0 |
+   | `a2`, `a3`, `a4` | < 2^26 + 1 | a limb below 2^26 and a carry of at most 1 |
+   | `high a4` | <= 1 | |
+   | `b0` = `low l0 + 5 * high a4` | < 2^26 + 5 | |
+   | `b1` = `low a1 + high b0` | < 2^26 | `high b0` is 1 only if `a4` carried, which needs `a1` to carry, so `low a1` <= 2^13 |
+   | `h0` to `h4` | < 2^26 | `low b0`, `low b1`, `low a2 + high b1` with `high b1` = 0, `low a3`, `low a4` |
+   | `g0` to `g3` | < 2^26 + 5 | `h + 5` through a carry chain of carries <= 1; `low` of each is < 2^26 |
+   | `g4` = `h4 + high g3 - 2^26` | 0, or a wrapped negative | `h4 + high g3` <= 2^26, so `g4` is 0 when `h + 5` reaches 2^130 (`h >= p`) and 2^64 - j, bit 63 set, otherwise: the one wrap, intended |
+   | `keepG` = `(g4 >> 63) - 1` | 0 or 2^64 - 1 | `g4 >> 63` is 1 or 0 |
+   | packed word, `f_i >> a` ORed with `f_{i+1} << b`, masked | < 2^32 after the mask | the shifted-left term < 2^26 * 2^26 = 2^52 |
+   | pad sum `word + s_i + carry` | < 2^33 | each < 2^32 and a carry <= 1 |
+
+   # Constant time
+
+   The one-time key and the message are secret. Their lengths, the block
+   count and the position of the pad bit are public. Every operation on a
+   secret is `U64` `+`, `*`, `bitAnd`, `bitOr`, `bitXor`, `shiftLeft` or
+   `shiftRight` by a literal, so a block costs the same for every key and
+   message. The clamp is `bitAnd` with public constants. The final reduction
+   builds a mask from bit 63 of `g4` and blends `h` and `g` with it; there is
+   no `if`, `match` or guard on a limb. Bytes enter and leave through
+   `lib.words`, which masks them. The only branches are on public values:
+   the message length (the count of full blocks, and whether a partial block
+   remains), the key length, and the byte index when a word is read. The two
+   divisions are `/ 16` and `% 16` of a public length. Each secret-bearing
+   entry carries `@noinline`, so an audit finds its frame.
+   `xcrypto/test/constant_time_test.mdk` runs the audit over
+   `xcrypto/test/ct/poly1305_probe.mdk`, which taints the key and the message
+   and calls `oneTimeKeyFromBytes` and `mac`. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.words.{loadLE, storeLE}
+import list.{zipWith}
+import u32 as U32
+import u64 as U64
+
+{- | The one-time key: 32 bytes, `r` then `s`. -}
+export data OneTimeKey = OneTimeKey Bytes
+
+-- Five 26-bit limbs, least significant first.
+data Limbs = Limbs { l0 : U64, l1 : U64, l2 : U64, l3 : U64, l4 : U64 }
+
+-- The clamped `r` and `5 * r` for the four limbs that fold.
+data Multiplier = Multiplier {
+  r0 : U64,
+  r1 : U64,
+  r2 : U64,
+  r3 : U64,
+  r4 : U64,
+  s1 : U64,
+  s2 : U64,
+  s3 : U64,
+  s4 : U64,
+}
+
+keyLength : Int
+keyLength = 32
+
+limbMask : U64
+limbMask = 0x3ffffff
+
+-- Bit 128 of a full block, which is bit 24 of limb 4.
+fullBlockBit : U64
+fullBlockBit = 0x1000000
+
+{- | A `OneTimeKey` from exactly 32 bytes, an `Err` for any other length. -}
+@noinline
+export
+oneTimeKeyFromBytes : Bytes -> Result String OneTimeKey
+oneTimeKeyFromBytes secret =
+  if B.length secret == keyLength then
+    Ok (OneTimeKey secret)
+  else
+    Err "poly1305: a one-time key holds 32 bytes, not \{B.length secret}"
+
+-- The 32-bit little-endian word at byte `offset`, as a `U64`.
+wordAt : Bytes -> Int -> U64
+wordAt bytes offset = U64.fromU32 (loadLE bytes offset)
+
+-- The low 26 bits.
+low : U64 -> U64
+low x = U64.bitAnd x limbMask
+
+-- Everything above the low 26 bits.
+high : U64 -> U64
+high x = U64.shiftRight x 26
+
+-- `r` of the key clamped by public masks (RFC 8439 § 2.5.1), as limbs.
+multiplier : Bytes -> Multiplier
+multiplier key =
+  let r0 = U64.bitAnd (wordAt key 0) 0x3ffffff
+  let r1 = U64.bitAnd (U64.shiftRight (wordAt key 3) 2) 0x3ffff03
+  let r2 = U64.bitAnd (U64.shiftRight (wordAt key 6) 4) 0x3ffc0ff
+  let r3 = U64.bitAnd (U64.shiftRight (wordAt key 9) 6) 0x3f03fff
+  let r4 = U64.bitAnd (U64.shiftRight (wordAt key 12) 8) 0x00fffff
+  Multiplier {
+    r0 = r0,
+    r1 = r1,
+    r2 = r2,
+    r3 = r3,
+    r4 = r4,
+    s1 = r1 * 5,
+    s2 = r2 * 5,
+    s3 = r3 * 5,
+    s4 = r4 * 5,
+  }
+
+-- The 16 bytes at `offset` as limbs, with `top` ORed into limb 4.
+blockLimbs : Bytes -> Int -> U64 -> Limbs
+blockLimbs bytes offset top = Limbs {
+  l0 = low (wordAt bytes offset),
+  l1 = low (U64.shiftRight (wordAt bytes (offset + 3)) 2),
+  l2 = low (U64.shiftRight (wordAt bytes (offset + 6)) 4),
+  l3 = low (U64.shiftRight (wordAt bytes (offset + 9)) 6),
+  l4 = U64.bitOr (U64.shiftRight (wordAt bytes (offset + 12)) 8) top,
+}
+
+-- `(h + m) * r` reduced by one partial carry chain (donna-32).
+step : Multiplier -> Limbs -> Limbs -> Limbs
+step r h m =
+  let x0 = h.l0 + m.l0
+  let x1 = h.l1 + m.l1
+  let x2 = h.l2 + m.l2
+  let x3 = h.l3 + m.l3
+  let x4 = h.l4 + m.l4
+  let d0 = x0 * r.r0 + x1 * r.s4 + x2 * r.s3 + x3 * r.s2 + x4 * r.s1
+  let d1 = x0 * r.r1 + x1 * r.r0 + x2 * r.s4 + x3 * r.s3 + x4 * r.s2
+  let d2 = x0 * r.r2 + x1 * r.r1 + x2 * r.r0 + x3 * r.s4 + x4 * r.s3
+  let d3 = x0 * r.r3 + x1 * r.r2 + x2 * r.r1 + x3 * r.r0 + x4 * r.s4
+  let d4 = x0 * r.r4 + x1 * r.r3 + x2 * r.r2 + x3 * r.r1 + x4 * r.r0
+  let e1 = d1 + high d0
+  let e2 = d2 + high e1
+  let e3 = d3 + high e2
+  let e4 = d4 + high e3
+  let t0 = low d0 + high e4 * 5
+  Limbs {
+    l0 = low t0,
+    l1 = low e1 + high t0,
+    l2 = low e2,
+    l3 = low e3,
+    l4 = low e4,
+  }
+
+-- The four words of `h` modulo 2^130 - 5, fully reduced (donna-32's final step).
+freeze : Limbs -> List U64
+freeze h =
+  let a1 = h.l1 + high h.l0
+  let a2 = h.l2 + high a1
+  let a3 = h.l3 + high a2
+  let a4 = h.l4 + high a3
+  let b0 = low h.l0 + high a4 * 5
+  let b1 = low a1 + high b0
+  let h0 = low b0
+  let h1 = low b1
+  let h2 = low a2 + high b1
+  let h3 = low a3
+  let h4 = low a4
+  let g0 = h0 + 5
+  let g1 = h1 + high g0
+  let g2 = h2 + high g1
+  let g3 = h3 + high g2
+  let g4 = h4 + high g3 - 0x4000000
+  let keepG = U64.shiftRight g4 63 - 1
+  let keepH = U64.bitNot keepG
+  let pick x y = U64.bitOr (U64.bitAnd x keepH) (U64.bitAnd y keepG)
+  let f0 = pick h0 (low g0)
+  let f1 = pick h1 (low g1)
+  let f2 = pick h2 (low g2)
+  let f3 = pick h3 (low g3)
+  let f4 = pick h4 g4
+  [
+    U64.bitAnd (U64.bitOr f0 (U64.shiftLeft f1 26)) 0xffffffff,
+    U64.bitAnd
+      (U64.bitOr (U64.shiftRight f1 6) (U64.shiftLeft f2 20))
+      0xffffffff,
+    U64.bitAnd
+      (U64.bitOr (U64.shiftRight f2 12) (U64.shiftLeft f3 14))
+      0xffffffff,
+    U64.bitAnd
+      (U64.bitOr (U64.shiftRight f3 18) (U64.shiftLeft f4 8))
+      0xffffffff,
+  ]
+
+-- The last `rest` (1 to 15) bytes of `bytes` from `offset`, then the pad
+-- byte 1 and zeros up to 16 bytes (RFC 8439 § 2.5.1).
+paddedTail : Bytes -> Int -> Int -> Bytes
+paddedTail bytes offset rest = B.concat [
+  B.drop offset bytes,
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (16 - rest) (i => if i == 0 then 1 else 0)),
+]
+
+-- The sums as 32-bit words, each sum plus the carry out of the one before.
+carryWords : U64 -> List U64 -> List U32
+carryWords _ [] = []
+carryWords carry (x :: xs) =
+  let total = x + carry
+  U32.truncateU64 total :: carryWords (U64.shiftRight total 32) xs
+
+{- | The 16-byte Poly1305 tag of `message` under `key`. -}
+@noinline
+export
+mac : OneTimeKey -> Bytes -> Bytes
+mac (OneTimeKey key) message =
+  let r = multiplier key
+  let size = B.length message
+  let blocks = size / 16
+  let rest = size % 16
+  let zero = Limbs { l0 = 0, l1 = 0, l2 = 0, l3 = 0, l4 = 0 }
+  let full =
+    fold
+      (h i => step r h (blockLimbs message (16 * i) fullBlockBit))
+      zero
+      [0..=blocks - 1]
+  let last =
+    if rest == 0 then
+      full
+    else
+      step r full (blockLimbs (paddedTail message (16 * blocks) rest) 0 0)
+  let sums = zipWith (+) (freeze last) [
+    wordAt key 16,
+    wordAt key 20,
+    wordAt key 24,
+    wordAt key 28,
+  ]
+  storeLE (carryWords 0 sums)

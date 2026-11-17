@@ -1,0 +1,66 @@
+{- | The constant-time probe for `lib.poly1305`, run by `xcrypto/test/constant_time_test.mdk`
+   under `testkit.ct_audit`.
+
+   The one-time key and every message are public patterns computed here and
+   tainted byte by byte with `ctTaint`. It computes `mac` over tainted
+   messages of 0, 1, 15, 16, 17 and 64 bytes (the public length classes the
+   block loop and the padded last block branch on: empty, inside a block, one
+   byte short of one, exactly one, one past, and four whole blocks), each
+   under a freshly tainted key. For each tag it prints
+   `taint <label>.first <vbits>` and `taint <label>.last <vbits>`, then
+   `out <label> <hex>` of a declassified copy; the tag of the empty message
+   still carries the key's taint, so every length has its taint lines. At the
+   end it prints `gc <n>`. The test computes the same outputs in its own
+   process and compares. -}
+import bytes.{Bytes}
+import bytes as B
+import hex.{encode}
+import lib.poly1305.{mac, oneTimeKeyFromBytes}
+import u8 as U8
+
+extern ctTaint : Int -> <FFI "c"> Int
+extern ctDeclassify : Int -> <FFI "c"> Int
+extern ctVbits : Int -> <FFI "c"> Int
+extern ctGcCount : Int -> <FFI "c"> Int
+
+-- | Byte `i` of the public pattern for `seed`.
+pattern : Int -> Int -> Int
+pattern seed i = (i * 31 + seed * 47 + 5) % 256
+
+-- | `n` bytes of the public pattern for `seed`, the low byte of every element marked undefined.
+tainted : Int -> Int -> <FFI "c"> Bytes
+tainted n seed =
+  B.map
+    (b => U8.truncate (ctTaint (U8.toInt b)))
+    (B.fromArrayAssumeByteDomain (arrayMakeWith n (pattern seed)))
+
+declassifyByte : U8 -> <FFI "c"> U8
+declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
+
+-- | The value of an `Ok`; an `Err` here would be the probe's own bug.
+unwrap : Result String a -> a
+unwrap (Ok v) = v
+unwrap (Err e) = panic "poly1305_probe: \{e}"
+
+-- | The taint of the first and last byte of the tag, then its hex.
+report : String -> Bytes -> <IO, FFI "c"> Unit
+report label tag =
+  println "taint \{label}.first \{ctVbits (U8.toInt tag[0])}"
+  println "taint \{label}.last \{ctVbits (U8.toInt tag[B.length tag - 1])}"
+  println "out \{label} \{encode (B.map declassifyByte tag)}"
+
+-- | The tag of a tainted message of `n` bytes under a tainted key.
+tagOf : Int -> Int -> <FFI "c"> Bytes
+tagOf n seed =
+  mac (unwrap (oneTimeKeyFromBytes (tainted 32 seed))) (tainted n (seed + 1))
+
+main : <IO, FFI "c*"> Unit
+main =
+  let gc0 = ctGcCount 0
+  report "msg0" (tagOf 0 1)
+  report "msg1" (tagOf 1 3)
+  report "msg15" (tagOf 15 5)
+  report "msg16" (tagOf 16 7)
+  report "msg17" (tagOf 17 9)
+  report "msg64" (tagOf 64 11)
+  println "gc \{ctGcCount 0 - gc0}"
