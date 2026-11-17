@@ -19,15 +19,13 @@
    binds. -}
 
 import args.{parseArgs}
-import bytes.{fromArrayAssumeByteDomain}
-import fs.{isDir, mkdirAll, walkDir}
-import hex.{encode}
+import fs.{mkdirAll}
 import io.{writeFilePrivate}
 import list.{reverse, sort, take}
-import string.{startsWith, stripPrefix}
+import string.{startsWith}
 import lib.addressing.{UnservedDidWeb(..)}
 import lib.genesis_progress.{GenesisProgress, genesisUnplanned}
-import lib.hosting.{Account, accountDid, makeAccount}
+import lib.hosting.{Account, accountDid}
 import lib.pbkdf2.{Kdf}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{Sign}
@@ -65,13 +63,15 @@ import shell.layout.{
 import shell.persist.{persistLoad}
 import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue}
 import test.vector_runner.{expectInScratch}
-import test_process.{boundedVerb}
+import scratch_support.{
+  fixtureKeyHex,
+  mustAccount,
+  run,
+  treeRows,
+  treeRowsSansLock,
+}
 
 -- # Fixture accounts
-
-mustAccount : String -> String -> Account
-mustAccount did handle =
-  resultOrPanic "account_add_test: fixture account" (makeAccount did handle)
 
 didNew : String
 didNew = "did:web:new.example"
@@ -412,10 +412,6 @@ test "a finish says the account was already added, and a did:plc account prints 
 
 -- # Scratch directories
 
--- A test-only signing key; every scratch account signs with it.
-keyHex : String
-keyHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
-
 fixturePassword : String
 fixturePassword = "correct horse battery staple\n"
 
@@ -436,7 +432,7 @@ provision scratch account = do
   let home = "\{scratch}/secrets/accounts/\{accountDid account}"
   () <- mkdirAll "\{scratch}/data"
   () <- mkdirAll home
-  () <- writeFilePrivate "\{home}/key.hex" keyHex
+  () <- writeFilePrivate "\{home}/key.hex" fixtureKeyHex
   writeFilePrivate "\{home}/password" fixturePassword
 
 -- The verb over `scratch`, with `serve`'s key, password and credential
@@ -464,12 +460,6 @@ added scratch account = do
   _ <- mapErr refusalName (addIn True scratch account)
   Ok ()
 
-run : String -> List String -> <Exec> Result String Unit
-run cmd args = match boundedVerb cmd args
-  Err e => Err "\{cmd}: \{e}"
-  Ok (0, _, _) => Ok ()
-  Ok (code, out, err) => Err "\{cmd} exited \{intToString code}: \{out}\{err}"
-
 {- | What the next start reads of `account` after an add, and whether the add
    removed its password file: the hosted DIDs, the account's genesis
    progress, its repository loaded and verified under its key (NB10), and
@@ -493,31 +483,6 @@ loadedAfterAdd scratch account = do
     (hostedPasswordVerifies (keysOf scratch) account home)
   () <- removeFile (passwordPath scratch account)
   Ok (map accountDid hosted, progress, gone, verifies)
-
--- # Tree snapshots
-
--- Every path under `root`, sorted, with its mode and, for a file, its bytes
--- as hex. `data/.lock` is left out when `skipLock`: a heartbeat is a clock
--- reading.
-snapshot : Bool -> String -> <FileRead> Result String (List String)
-snapshot skipLock root = do
-  paths <- walkDir root
-  let rels = sort (filterMap (stripPrefix "\{root}/") paths)
-  traverse
-    (rel => snapshotRow "\{root}/\{rel}" rel)
-    (filter (rel => not (skipLock && startsWith "data/.lock" rel)) rels)
-
-snapshotRow : String -> String -> <FileRead> Result String String
-snapshotRow path rel = do
-  mode <- fileMode path
-  directory <- isDir path
-  if directory then
-    Ok "\{rel}/ \{intToString mode}"
-  else
-    map
-      (raw =>
-        "\{rel} \{intToString mode} \{encode (fromArrayAssumeByteDomain raw)}")
-      (readFileBytes path)
 
 -- # Adding
 
@@ -568,10 +533,10 @@ test "an add beside a hosted account hosts both, and the first is untouched" = e
     True,
   )) (do
     () <- added scratch alice
-    before <- snapshot False "\{scratch}/data/accounts/did:web:alice.example"
+    before <- treeRows "\{scratch}/data/accounts/did:web:alice.example"
     () <- provision scratch newAccount
     _ <- mapErr refusalName (addIn True scratch newAccount)
-    after <- snapshot False "\{scratch}/data/accounts/did:web:alice.example"
+    after <- treeRows "\{scratch}/data/accounts/did:web:alice.example"
     (hosted, progress, gone, verifies) <- loadedAfterAdd scratch newAccount
     Ok (sort hosted, progress, gone, verifies, before == after)))
 
@@ -714,9 +679,9 @@ test "A6: finishing an interrupted add removes the password file and changes not
         newAccount
         new
         (WriteLayout :: take 2 createSteps))
-    before <- map (filter (startsWith "data/")) (snapshot True scratch)
+    before <- map (filter (startsWith "data/")) (treeRowsSansLock scratch)
     let outcome = addIn False scratch newAccount
-    after <- map (filter (startsWith "data/")) (snapshot True scratch)
+    after <- map (filter (startsWith "data/")) (treeRowsSansLock scratch)
     Ok (
       outcome,
       before == after,
@@ -735,9 +700,9 @@ refusedWith : String ->
 refusedWith expected account setup = expectInScratch
   (scratch => expectEqual (Ok (expected, True)) (do
     () <- setup scratch
-    before <- snapshot False scratch
+    before <- treeRows scratch
     let outcome = addIn False scratch account
-    after <- snapshot False scratch
+    after <- treeRows scratch
     let name = match outcome
       Err refusal => refusalName refusal
       Ok result => "accepted: \{debug result}"
@@ -894,11 +859,11 @@ test "A11: an add against a holder that is beating is refused without taking a g
   (scratch => expectEqual (Ok ("AddLockRefused", True, ["gen.0"])) (do
     () <- provision scratch newAccount
     () <- staleLock scratch
-    before <- snapshot True scratch
+    before <- treeRowsSansLock scratch
     () <- background
       "i=0; while [ ! -e \{scratch}/stop ] && [ $i -lt 150 ]; do echo $i > \{scratch}/data/.lock/gen.0/owner; i=$((i+1)); sleep 0.2; done"
     let outcome = addIn False scratch newAccount
-    after <- snapshot True scratch
+    after <- treeRowsSansLock scratch
     generations <- listDir "\{scratch}/data/.lock"
     () <- writeFile "\{scratch}/stop" ""
     () <- run "sleep" ["0.5"]
