@@ -1,0 +1,43 @@
+{- | Every way a call fails to produce a response, as one sum
+   (`docs/design/HTTP-CLIENT-DESIGN.md` § 5.3).
+
+   The sum is whole from the start, so the constructors only a later phase
+   builds (`ConnectFailed`, `TransportFailed`, `BudgetSpent`) are here too:
+   a constructor added later would break every exhaustive match on it. A
+   caller matches the constructor and never the text; the text is the
+   diagnostic of whichever layer refused. -}
+
+-- | Why a call produced no response.
+public export data HttpError =
+  | RequestRefused String
+  | ConnectFailed String
+  | TransportFailed String
+  | BudgetSpent Budget
+  | NoResponse
+  | ResponseMalformed String
+  | CeilingExceeded Ceiling String
+  | RedirectRefused RedirectRefusal
+  deriving (Eq, Debug)
+
+-- | Which time budget ran out.
+public export data Budget =
+  | ConnectBudget
+  | SilenceBudget
+  | Deadline
+  deriving (Eq, Debug)
+
+-- | Which ceiling a response went past.
+public export data Ceiling =
+  | WireCeiling
+  | InterimCeiling
+  | ParserCeiling
+  deriving (Eq, Debug)
+
+-- | Why a redirect was not followed.
+public export data RedirectRefusal =
+  | TooManyHops
+  | Downgrade
+  | UserinfoInLocation
+  | BadLocation String
+  | UnsupportedScheme String
+  deriving (Eq, Debug)

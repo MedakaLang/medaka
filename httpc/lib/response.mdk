@@ -1,0 +1,59 @@
+{- | A response as the stdlib parser produced it.
+
+   A `Response` wraps `http.ParsedResponse`, which only the stdlib's response
+   parsers build, so its framing (a status, fields in received order with
+   duplicates, a body with any chunked coding removed) is the stdlib's and
+   this module only reads it. Field names are lowercase, as the parser leaves
+   them. -}
+
+import bytes.{Bytes}
+import http as H
+import http.{Header, ParsedResponse, headerName, headerValue}
+import list.{filter, head}
+import string.{toLower}
+
+-- | A parsed response.
+export data Response = Response ParsedResponse
+
+-- | The response for a value the stdlib's parser gave.
+export
+fromParsed : ParsedResponse -> Response
+fromParsed parsed = Response parsed
+
+-- | The status code.
+export
+status : Response -> Int
+status (Response r) = H.parsedResponseStatus r
+
+-- | The reason phrase as received.
+export
+reason : Response -> String
+reason (Response r) = H.parsedResponseReason r
+
+-- | The value of the first field of that name, in any case.
+export
+header : String -> Response -> Option Bytes
+header name response = head (headerValues name response)
+
+-- | The values of every field of that name, in any case, in received order.
+export
+headerValues : String -> Response -> List Bytes
+headerValues name response =
+  map
+    headerValue
+    (filter (f => headerName f == toLower name) (headers response))
+
+-- | The header fields in received order, duplicates kept.
+export
+headers : Response -> List Header
+headers (Response r) = H.parsedResponseHeaders r
+
+-- | The trailer fields in received order; none unless the body was chunked.
+export
+trailers : Response -> List Header
+trailers (Response r) = H.parsedResponseTrailers r
+
+-- | The body, with any chunked coding removed.
+export
+body : Response -> Bytes
+body (Response r) = H.parsedResponseBody r

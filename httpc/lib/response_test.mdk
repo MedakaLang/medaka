@@ -1,0 +1,194 @@
+-- Tests for `lib/response.mdk`: each accessor over responses that the stdlib
+-- builds with `makeResponse` and `serializeResponse` and parses back with
+-- `parseResponseClassified`, and over a chunked response with trailers.
+
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import http as H
+import lib.response.{
+  Response,
+  body,
+  fromParsed,
+  header,
+  headerValues,
+  headers,
+  reason,
+  status,
+  trailers,
+}
+import list.{range}
+import string.{repeat}
+import test.{expectEach, expectEqual}
+
+-- The fields as names and values, in order.
+fieldsOf : List (String, String) -> Result String (List H.Header)
+fieldsOf [] = Ok []
+fieldsOf ((name, value) :: rest) = do
+  first <- H.makeHeader name (encodeUtf8 value)
+  others <- fieldsOf rest
+  Ok (first :: others)
+
+-- A response the stdlib builds, serializes and parses.
+sent : Int ->
+  String ->
+  List (String, String) ->
+  String ->
+  Result String Response
+sent code why fs content = do
+  hs <- fieldsOf fs
+  built <- H.makeResponse code why hs (encodeUtf8 content)
+  parsed <- H.parseResponse (H.serializeResponse built)
+  Ok (fromParsed parsed)
+
+-- A response parsed from the bytes as written.
+parsedFrom : String -> Result String Response
+parsedFrom raw = map fromParsed (H.parseResponse (encodeUtf8 raw))
+
+texts : List Bytes -> List (Option String)
+texts = map B.decodeUtf8
+
+pairTexts : List H.Header -> List (String, Option String)
+pairTexts hs = map (h => (H.headerName h, B.decodeUtf8 (H.headerValue h))) hs
+
+fixture : Result String Response
+fixture =
+  sent
+    404
+    "Not Found"
+    [
+      ("Content-Type", "text/plain"),
+      ("Set-Cookie", "a=1"),
+      ("X-Mid", "m"),
+      ("set-cookie", "b=2"),
+    ]
+    "gone"
+
+test "status, reason and body are what was built" = expectEach [
+  ("status", expectEqual (Ok 404) (map status fixture)),
+  ("reason", expectEqual (Ok "Not Found") (map reason fixture)),
+  (
+    "body",
+    expectEqual (Ok (Some "gone")) (map (r => B.decodeUtf8 (body r)) fixture),
+  ),
+]
+
+test "headers keeps the order and the duplicates, with the names lowercased" =
+  expectEqual
+    (Ok [
+      ("content-type", Some "text/plain"),
+      ("set-cookie", Some "a=1"),
+      ("x-mid", Some "m"),
+      ("set-cookie", Some "b=2"),
+      ("content-length", Some "4"),
+    ])
+    (map (r => pairTexts (headers r)) fixture)
+
+test "header finds the first field of a name in any case" = expectEach [
+  (
+    "lower",
+    expectEqual
+      (Ok (Some (Some "a=1")))
+      (map (r => map B.decodeUtf8 (header "set-cookie" r)) fixture),
+  ),
+  (
+    "upper",
+    expectEqual
+      (Ok (Some (Some "a=1")))
+      (map (r => map B.decodeUtf8 (header "SET-COOKIE" r)) fixture),
+  ),
+  (
+    "a single field",
+    expectEqual
+      (Ok (Some (Some "m")))
+      (map (r => map B.decodeUtf8 (header "X-Mid" r)) fixture),
+  ),
+  (
+    "absent",
+    expectEqual
+      (Ok None)
+      (map (r => map B.decodeUtf8 (header "etag" r)) fixture),
+  ),
+]
+
+test "headerValues gives every field of a name in received order" = expectEach [
+  (
+    "two",
+    expectEqual
+      (Ok [Some "a=1", Some "b=2"])
+      (map (r => texts (headerValues "Set-Cookie" r)) fixture),
+  ),
+  (
+    "one",
+    expectEqual
+      (Ok [Some "text/plain"])
+      (map (r => texts (headerValues "content-type" r)) fixture),
+  ),
+  (
+    "none",
+    expectEqual (Ok []) (map (r => texts (headerValues "etag" r)) fixture),
+  ),
+]
+
+test "an empty body and a status with no body" = expectEach [
+  (
+    "empty body",
+    expectEqual
+      (Ok (Some ""))
+      (map (r => B.decodeUtf8 (body r)) (sent 200 "OK" [] "")),
+  ),
+  (
+    "204",
+    expectEqual
+      (Ok (204, Some ""))
+      (map
+        (r => (status r, B.decodeUtf8 (body r)))
+        (parsedFrom "HTTP/1.1 204 No Content\r\n\r\n")),
+  ),
+]
+
+test "the reason may be empty" =
+  expectEqual
+    (Ok "")
+    (map reason (parsedFrom "HTTP/1.1 200 \r\ncontent-length: 0\r\n\r\n"))
+
+chunked : String
+chunked =
+  "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ntrailer: x-t\r\n\r\n2\r\nhi\r\n3\r\nyou\r\n0\r\nx-t: v\r\n\r\n"
+
+test "a chunked body has its coding removed and its trailers kept apart" = expectEach
+  [
+    (
+      "body",
+      expectEqual
+        (Ok (Some "hiyou"))
+        (map (r => B.decodeUtf8 (body r)) (parsedFrom chunked)),
+    ),
+    (
+      "trailers",
+      expectEqual
+        (Ok [("x-t", Some "v")])
+        (map (r => pairTexts (trailers r)) (parsedFrom chunked)),
+    ),
+    (
+      "headers are not trailers",
+      expectEqual
+        (Ok [("transfer-encoding", Some "chunked"), ("trailer", Some "x-t")])
+        (map (r => pairTexts (headers r)) (parsedFrom chunked)),
+    ),
+    (
+      "no trailers when not chunked",
+      expectEqual (Ok []) (map (r => pairTexts (trailers r)) fixture),
+    ),
+  ]
+
+test "a body of every size from 0 to 40 bytes reads back whole" =
+  expectEqual [] (filter (n => not (readsBack n)) (range 0 41))
+
+readsBack : Int -> Bool
+readsBack n =
+  let content = repeatText n
+  map (r => B.decodeUtf8 (body r)) (sent 200 "OK" [] content)
+    == Ok (Some content)
+
+repeatText : Int -> String
+repeatText n = repeat n "x"
