@@ -21,7 +21,7 @@
    A statement never projects a BLOB column: the CLI prints a blob as `<blob>`
    where `sqlite3` prints its bytes, a divergence this corpus does not grade. -}
 
-import list.{indexed, lookup, replicate}
+import list.{indexed, lookup, replicate, take, drop}
 import string.{join, replaceAll}
 import test.ddl_shapes.{censusShapes, keywordNames}
 
@@ -103,8 +103,8 @@ seedTable =
       ("ridoid", ridSeed "CREATE TABLE t(a TEXT, OID TEXT)" ridColRows),
       ("names", namesSeed),
       ("kwcols", kwColsSeed),
-      ("kwtabs", kwTabsSeed),
     ]
+    ++ map (c => (kwTabsSeedName c, kwTabsSeed c)) [0..=kwTabsChunks - 1]
     ++ map ((n, d) => (n, r2DefaultSeed d)) r2Defaults
     ++ map (n => (shapeSeedName n, shapeSeed n)) ridShapeNumbers
 
@@ -709,20 +709,42 @@ kwColsSeed =
     ++ join ", " (map kwQuoted keywordNames)
     ++ "); INSERT INTO t(x) VALUES (1); CREATE TABLE u(y); INSERT INTO u VALUES (1);"
 
-kwTabsSeed : String
-kwTabsSeed =
+-- A table position runs on the seed that holds its word's table.  One seed of
+-- all 147 tables would outgrow the first page of `sqlite_master`, which the CLI
+-- cannot read past (a database whose schema spans pages is out of scope for
+-- this corpus), so the tables are spread over seeds of `kwTabsChunk` each.
+kwTabsChunk : Int
+kwTabsChunk = 25
+
+kwTabsChunks : Int
+kwTabsChunks = (length keywordNames + kwTabsChunk - 1) / kwTabsChunk
+
+kwTabsSeedName : Int -> String
+kwTabsSeedName c = "kwtabs\{intToString c}"
+
+kwTabsSeed : Int -> String
+kwTabsSeed c =
   join
     " "
     (map
       (w =>
         "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
-      keywordNames)
+      (take kwTabsChunk (drop (c * kwTabsChunk) keywordNames)))
+
+-- | The seed a position's template runs on, for the word at index `i` of
+--   `keywordNames`.
+export
+kwSeedFor : String -> Int -> String
+kwSeedFor "kwtabs" i = kwTabsSeedName (i / kwTabsChunk)
+kwSeedFor seed _ = seed
 
 kwCases : List Case
 kwCases =
   flatMap
     ((_, seed, tmpl) =>
-      map (w => mkCase Kw seed (replaceAll "@" w tmpl)) keywordNames)
+      map
+        ((i, w) => mkCase Kw (kwSeedFor seed i) (replaceAll "@" w tmpl))
+        (indexed keywordNames))
     kwPositions
 
 -- # Ref

@@ -20,6 +20,7 @@
 -- cmpExpr := addExpr cmpSuffix*                 -- left-assoc
 -- cmpSuffix := (= | == | != | <> | < | <= | > | >=) addExpr
 --            | IS [NOT] NULL
+--            | ISNULL | NOTNULL
 --            | [NOT] LIKE addExpr
 --            | [NOT] IN '(' expr (',' expr)* ')'
 --            | [NOT] BETWEEN addExpr AND addExpr
@@ -217,6 +218,13 @@ subqueryParser = defer
 -- Ok "EBin OpEq (ECol users.name) (ELit (LText 'bob'))"
 --
 -- > map dumpExpr (parseSqlExpr "email IS NOT NULL")
+-- Ok "ENotNull (ECol email)"
+--
+-- `ISNULL` and `NOTNULL` are the same tests written postfix:
+--
+-- > map dumpExpr (parseSqlExpr "email ISNULL")
+-- Ok "EIsNull (ECol email)"
+-- > map dumpExpr (parseSqlExpr "email NOTNULL")
 -- Ok "ENotNull (ECol email)"
 --
 -- Trailing garbage is rejected rather than silently ignored:
@@ -538,7 +546,13 @@ cmpExpr = defer
 -- (`x NOT LIKE y`) — a DIFFERENT `NOT` from `notExpr`'s PREFIX `NOT` two
 -- levels up (`NOT x = y`): by the time `cmpSuffixHead` runs, `x` has already
 -- been consumed as the left operand, so seeing `NOT` here is unambiguous.
-data SuffixHead = HIs | HCmp CmpOp | HLike Bool | HIn Bool | HBetween Bool
+data SuffixHead =
+  | HIs
+  | HPostNull Bool
+  | HCmp CmpOp
+  | HLike Bool
+  | HIn Bool
+  | HBetween Bool
 
 -- `cmpSuffixes` is a FUNCTION (it takes the accumulated left operand), so its
 -- self-recursion is ordinary function recursion — no cyclic-value hazard.
@@ -558,6 +572,8 @@ cmpSuffixes l = defer
 cmpSuffixHead : Parser SuffixHead
 cmpSuffixHead = choice [
   deferMap (_ => HIs) (keyword "IS"),
+  deferMap (_ => HPostNull False) (keyword "ISNULL"),
+  deferMap (_ => HPostNull True) (keyword "NOTNULL"),
   negatedSuffixHead,
   deferMap (_ => HLike False) (keyword "LIKE"),
   deferMap (_ => HIn False) (keyword "IN"),
@@ -587,6 +603,8 @@ cmpSuffixTail l (Some HIs) = defer
   n <- optional (keyword "NOT")
   _ <- keyword "NULL"
   cmpSuffixes (nullTest n l)
+cmpSuffixTail l (Some (HPostNull notNull)) =
+  cmpSuffixes (postfixNullTest notNull l)
 cmpSuffixTail l (Some (HCmp op)) = defer
   r <- addExpr
   cmpSuffixes (EBin op l r)
@@ -632,6 +650,11 @@ inValuesTail l = defer
 negateIf : Bool -> SqlExpr -> SqlExpr
 negateIf True e = ENot e
 negateIf False e = e
+
+-- A postfix `ISNULL` tests for a null value, a postfix `NOTNULL` for a value that is not null.
+postfixNullTest : Bool -> SqlExpr -> SqlExpr
+postfixNullTest True = ENotNull
+postfixNullTest False = EIsNull
 
 nullTest : Option Unit -> SqlExpr -> SqlExpr
 nullTest None = EIsNull

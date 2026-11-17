@@ -481,9 +481,8 @@ qualifierRefused =
     ]
     ++ baseRefused
 
--- `sqlite3` also reads `x ISNULL` and `x NOTNULL` as the postfix tests, so both
--- are kept refused as an alias here: an alias reading would answer the column
--- where `sqlite3` answers a boolean.
+-- `x ISNULL` and `x NOTNULL` are the postfix tests, which the expression parser
+-- takes before an alias is read, so neither word is refused here.
 selectAliasRefused : List String
 selectAliasRefused =
   [
@@ -501,7 +500,7 @@ selectAliasRefused =
       "REGEXP",
       "RIGHT",
     ]
-    ++ baseRefused
+    ++ filter (w => w /= "ISNULL" && w /= "NOTNULL") baseRefused
 
 tableAliasRefused : List String
 tableAliasRefused =
