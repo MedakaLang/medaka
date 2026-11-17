@@ -29,11 +29,15 @@ import testkit.ct_audit.{
   divisionFindings,
   entryFindings,
   errorContexts,
+  exitFinding,
   levelFinding,
   livenessFindings,
   originFinding,
   parseMemcheck,
+  plainTaintFinding,
   readIr,
+  rowBits,
+  taintFinding,
   withToolchainOf,
 }
 
@@ -553,6 +557,64 @@ test "contextFinding: a summary that disagrees with the errors read, or none" = 
     expectEqual
       ["memcheck: the tainted run's log has no ERROR SUMMARY line"]
       (contextFinding "tainted" { tainted | contexts = None }),
+  ]
+
+test "livenessFindings: a zero or unreadable taint row of the tainted run is a finding, an unreadable one of the no-taint run too" = expectAll
+  [
+    expectEqual
+      [
+        "liveness: taint r has no undefined bit, so the secret did not reach that output",
+      ]
+      (livenessFindings (runOf "taint r 0\ngc 0\n") plain),
+    expectEqual
+      ["liveness: unreadable taint line \"r x\""]
+      (livenessFindings (runOf "taint r x\ngc 0\n") plain),
+    expectEqual
+      ["liveness: unreadable taint line \"r x\""]
+      (livenessFindings tainted (runOf "taint r x\nout 7\ngc 0\n")),
+  ]
+
+test "rowBits: the label and bits of a taint row, None for a row that is not a label and a number" = expectAll
+  [
+    expectEqual (Some ("r", 255)) (rowBits "r 255"),
+    expectEqual None (rowBits "r x"),
+    expectEqual None (rowBits "r"),
+    expectEqual None (rowBits "r 1 2"),
+  ]
+
+test "taintFinding: a row with no undefined bit or an unreadable row is a finding, a tainted row is not" = expectAll
+  [
+    expectEqual None (taintFinding "r 255"),
+    expectEqual
+      (Some
+        "liveness: taint r has no undefined bit, so the secret did not reach that output")
+      (taintFinding "r 0"),
+    expectEqual
+      (Some "liveness: unreadable taint line \"r x\"")
+      (taintFinding "r x"),
+  ]
+
+test "plainTaintFinding: a row of the no-taint run with a bit set or an unreadable row is a finding, a zero row is not" = expectAll
+  [
+    expectEqual None (plainTaintFinding "r 0"),
+    expectEqual
+      (Some
+        "liveness: the no-taint run still carries taint on r, so CT_NO_TAINT did not reach the shim")
+      (plainTaintFinding "r 255"),
+    expectEqual
+      (Some "liveness: unreadable taint line \"r x\"")
+      (plainTaintFinding "r x"),
+  ]
+
+test "exitFinding: a run that exited 0 is clean, any other code names the run" = expectAll
+  [
+    expectEqual [] (exitFinding "tainted" 0),
+    expectEqual
+      ["liveness: the tainted run exited 2"]
+      (exitFinding "tainted" 2),
+    expectEqual
+      ["liveness: the no-taint run exited 1"]
+      (exitFinding "no-taint" 1),
   ]
 
 -- # The toolchain

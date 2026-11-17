@@ -3,52 +3,36 @@
    RFC 8439 § 2.8 makes the AEAD ciphertext `msg` xored with the ChaCha20
    keystream that starts at block 1, so for every `valid` case the `ct`
    field is a known answer for `encrypt key nonce 1 msg`, with no vector byte
-   typed here (the suite's `Ktv` cases are the RFC's own vector). The suite
-   has 325 cases, 256 `valid` and 69 invalid; every `valid` one has a
-   96-bit nonce. The invalid cases concern the tag and the nonce size, which
-   are the AEAD's, so they are counted here and not graded. The counts are
-   asserted beside the findings, so a suite that loads empty or loses a group
-   cannot pass. The last test is the must-refuse fixture for `Key` and
-   `Nonce`: `==`, `debug`, interpolation and `hash` of either fail `medaka
-   check`. It and the loader read files and spawn `medaka`, so the file runs
-   natively. -}
-import bytes.{Bytes}
+   typed here (the suite's `Ktv` cases are the RFC's own vector). Every
+   `valid` case has a 96-bit nonce. The invalid cases concern the tag and the
+   nonce size, which are the AEAD's, so they are counted here and not graded.
+   The counts are asserted beside the findings, so a suite that loads empty
+   or loses a group cannot pass. The last test is the must-refuse fixture
+   for `Key` and `Nonce`: `==`, `debug`, interpolation and `hash` of either
+   fail `medaka check`. It and the loader read files and spawn `medaka`, so
+   the file runs natively. -}
 import bytes as B
-import json.{asInt, get}
 import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.refusal.{Refusal(..)}
-import test.{
-  Expectation(..),
-  expectAll,
-  expectEqual,
-  expectNoFindings,
-  expectTextContainsAll,
-}
-import test_process.{boundedVerb, medakaBin, underRoot}
-import testkit.scratch.{withTree}
+import test.{expectAll, expectEqual, expectNoFindings}
+import testkit.scratch.{MustRefuse(..), mustRefuse}
 import u32 as U32
 import testkit.wycheproof.{
   Case(..),
-  Group(..),
-  Verdict(..),
+  Counts(..),
+  aeadSuite,
+  countsOf,
+  entriesOf,
+  flaggedCount,
+  gradeRows,
+  gradeWith96BitNonce,
   hexField,
-  loadSuite,
-  suiteCases,
+  inClass,
+  loadCases,
+  pattern,
+  validCases,
+  zeros,
 }
-
-suitePath : Unit -> <Env "MEDAKA_ROOT"> String
-suitePath () =
-  underRoot "xcrypto/test/vectors/wycheproof/chacha20_poly1305_test.json"
-
--- | Every case of the suite at `path` with its group.
-loadCases : String -> <FileRead> Result String (List (Group, Case))
-loadCases path = map suiteCases (loadSuite path)
-
-nonceBits : Group -> Result String Int
-nonceBits g =
-  toResult
-    "group has no integer \"ivSize\""
-    (andThen (get "ivSize" g.params) asInt)
 
 -- | The finding for `c`, or none when `encrypt` from counter 1 gives its `ct`.
 gradeValid : Case -> Result String (List String)
@@ -63,64 +47,24 @@ gradeValid c = do
   out <- mapErr display (encrypt key nonce 1 msg)
   Ok (if out == ct then [] else ["\{at}: ciphertext differs from ct"])
 
--- | `gradeValid` for a valid case with a 96-bit nonce; any other case is a finding.
-gradeCase : (Group, Case) -> Result String (List String)
-gradeCase (g, c) = match c.verdict
-  Valid => do
-    bits <- nonceBits g
-    if bits == 96 then
-      gradeValid c
-    else
-      Ok [
-        "tcId \{intToString c.tcId}: a valid case with a \{intToString bits}-bit nonce",
-      ]
-  _ => Ok []
-
-validCases : List (Group, Case) -> List Case
-validCases rows = filter (c => c.verdict == Valid) (map snd rows)
-
-countOf : Verdict -> List (Group, Case) -> Int
-countOf v rows = count (row => (snd row).verdict == v) rows
-
--- | `(cases, valid, invalid)`.
-countsOf : List (Group, Case) -> (Int, Int, Int)
-countsOf rows = (length rows, countOf Valid rows, countOf Invalid rows)
-
--- | One valid case with the length of its `msg`.
-data Entry = Entry { testCase : Case, msgLength : Int }
-
-entriesOf : List (Group, Case) -> Result String (List Entry)
-entriesOf rows =
-  traverse
-    (c =>
-      map
-        (m => Entry { testCase = c, msgLength = B.length m })
-        (hexField "msg" c.fields))
-    (validCases rows)
-
-inClass : Int -> Int -> List Entry -> Int
-inClass lo hi entries =
-  count (e => e.msgLength >= lo && e.msgLength <= hi) entries
-
-flagged : String -> List Entry -> Int
-flagged flag entries = count (e => elem flag e.testCase.flags) entries
-
 test "every valid case of chacha20_poly1305_test.json: ct is msg xor the keystream from counter 1" =
-  let rows = loadCases (suitePath ())
+  let rows = loadCases aeadSuite
   expectAll [
-    expectEqual (Ok (325, 256, 69)) (map countsOf rows),
+    expectEqual
+      (Ok Counts { total = 325, valid = 256, invalid = 69 })
+      (map countsOf rows),
     expectEqual (Ok 256) (map (rs => length (validCases rs)) rows),
     expectNoFindings
       "chacha20 vectors"
-      (andThen rows (rs => map (flatMap identity) (traverse gradeCase rs))),
+      (andThen rows (gradeRows (gradeWith96BitNonce gradeValid))),
   ]
 
-{- | How the 256 valid cases cross: by `msg` length class (0, 1 to 63, exactly
+{- | How the valid cases cross: by `msg` length class (0, 1 to 63, exactly
    one block, past one block) and by flag (a case can carry several, and the
    flagged counts overlap the classes). A class or flag with no case would
    make the grade above vacuous for it. -}
 test "the valid cases cross by message length class and by flag" =
-  let entries = andThen (loadCases (suitePath ())) entriesOf
+  let entries = andThen (loadCases aeadSuite) (entriesOf "msg")
   expectAll [
     expectEqual
       (Ok [2, 111, 29, 114])
@@ -136,19 +80,14 @@ test "the valid cases cross by message length class and by flag" =
       (Ok [120, 1, 24])
       (map
         (es => [
-          flagged "Pseudorandom" es,
-          flagged "Ktv" es,
-          flagged "EdgeCaseCiphertext" es,
+          flaggedCount "Pseudorandom" es,
+          flaggedCount "Ktv" es,
+          flaggedCount "EdgeCaseCiphertext" es,
         ])
         entries),
   ]
 
--- | `n` bytes of the public pattern `seed + i`.
-pattern : Int -> Int -> Bytes
-pattern seed n =
-  B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (seed + 7 * i) % 256))
-
--- | The length of what `make` gives from a key of `k` bytes and a nonce of `n` bytes.
+-- | The length of the keystream block `block` gives from a key of `k` bytes and a nonce of `n` bytes.
 lengthWith : Int -> Int -> Result Refusal Int
 lengthWith k n = do
   key <- keyFromBytes (pattern 1 k)
@@ -192,11 +131,10 @@ test "encrypt refuses a message that runs past block 4294967295" = expectAll [
    block: this holds the block counter's step and the truncation to the
    message length without a vector. -}
 test "encrypt of zeros is the keystream of consecutive blocks, cut to the message" =
-  let zeros = B.fromArrayAssumeByteDomain (arrayMake 150 0)
   let stream = do
     key <- keyFromBytes (pattern 1 32)
     nonce <- nonceFromBytes (pattern 2 12)
-    out <- encrypt key nonce 5 zeros
+    out <- encrypt key nonce 5 (zeros 150)
     Ok (
       out,
       B.take
@@ -206,10 +144,6 @@ test "encrypt of zeros is the keystream of consecutive blocks, cut to the messag
   expectEqual (map fst stream) (map snd stream)
 
 -- # A `Key` and a `Nonce` cannot be compared, shown, interpolated or hashed
-
-manifest : (String, String)
-manifest =
-  ("medaka.toml", "[package]\nname = \"misuse\"\nversion = \"0.1.0\"\n")
 
 -- | Uses of the types that must be refused: `==`, `debug`, interpolation and `hash`.
 misuseSource : String
@@ -255,69 +189,11 @@ stream k n = do
   Ok (block key nonce 0)
 """
 
--- | `lib/chacha20.mdk` with the impls `Key` and `Nonce` must not have.
-withImpls : String -> String
-withImpls source =
-  source
-    ++ "\nimpl Eq Key where\n  eq _ _ = True\n\nimpl Debug Key where\n  debug _ = \"Key\"\n\nimpl Display Key where\n  display _ = \"Key\"\n\nimpl Hashable Key where\n  hash _ = 0\n"
-    ++ "\nimpl Eq Nonce where\n  eq _ _ = True\n\nimpl Debug Nonce where\n  debug _ = \"Nonce\"\n\nimpl Display Nonce where\n  display _ = \"Nonce\"\n\nimpl Hashable Nonce where\n  hash _ = 0\n"
-
-{- | `medaka check` of `use` in a scratch project holding `chachaText` as
-   `lib/chacha20.mdk`, `wordsText` as `lib/words.mdk` and `refusalText` as
-   `lib/refusal.mdk`, which it imports, graded by its exit code and its stderr. -}
-checked : String ->
-  String ->
-  String ->
-  String ->
-  (Int -> String -> Expectation) ->
-  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-checked wordsText refusalText chachaText useText grade =
-  let bin = medakaBin ()
-  withTree
-    [
-      manifest,
-      ("lib/words.mdk", wordsText),
-      ("lib/refusal.mdk", refusalText),
-      ("lib/chacha20.mdk", chachaText),
-      ("use.mdk", useText),
-    ]
-    (dir => match boundedVerb bin ["check", "\{dir}/use.mdk"]
-      Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
-      Ok (code, out, err) => grade code (out ++ err))
-
--- | The text of `xcrypto/lib/<name>.mdk`.
-realSource : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
-realSource name = readFile (underRoot "xcrypto/lib/\{name}.mdk")
-
-{- | The scratch project is sound (the honest use checks clean), the eight
-   misuses are each refused with the missing impl named, and the same
-   misuses check clean once both types are given the impls, so the fixture
-   can go red. -}
-test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail medaka check" =
-  match (realSource "words", realSource "refusal", realSource "chacha20")
-    (Err e, _, _) =>
-      Fail "could not read lib/words.mdk: \{e}" "its text" "an Err"
-    (_, Err e, _) =>
-      Fail "could not read lib/refusal.mdk: \{e}" "its text" "an Err"
-    (_, _, Err e) =>
-      Fail "could not read lib/chacha20.mdk: \{e}" "its text" "an Err"
-    (Ok words, Ok refusal, Ok real) => expectAll [
-      checked words refusal real honestSource (code _ => expectEqual 0 code),
-      checked words refusal real misuseSource (code err => expectAll [
-        expectEqual 1 code,
-        expectTextContainsAll
-          [
-            "no impl of Eq for Key",
-            "no impl of Debug for Key",
-            "no impl of Display for Key",
-            "no impl of Hashable for Key",
-            "no impl of Eq for Nonce",
-            "no impl of Debug for Nonce",
-            "no impl of Display for Nonce",
-            "no impl of Hashable for Nonce",
-          ]
-          err,
-      ]),
-      checked words refusal (withImpls real) misuseSource (code _ =>
-        expectEqual 0 code),
-    ]
+test "must-refuse: ==, debug, interpolation and hash of a Key and a Nonce fail medaka check" = mustRefuse
+  MustRefuse {
+    target = "chacha20",
+    deps = ["words", "refusal"],
+    types = ["Key", "Nonce"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }

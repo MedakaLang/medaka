@@ -68,6 +68,7 @@ import testkit.scratch.{
   clean,
   findingsOf,
   flagged,
+  manifestAt,
   oneFinding,
   scannedOf,
   withTree,
@@ -101,11 +102,8 @@ shellScratch = { scratch |
 
 -- | A manifest at `xcrypto/`, so its modules import each other
 -- project-root-relative, as `ext.tick`.
-manifest : (String, String)
-manifest = (
-  "xcrypto/medaka.toml",
-  "[package]\nname = \"xcrypto\"\nversion = \"0.1.0\"\n",
-)
+xcryptoManifest : (String, String)
+xcryptoManifest = manifestAt "xcrypto/medaka.toml" "xcrypto"
 
 -- | An exported module of one binding, `fast`.
 fastModule : String
@@ -275,7 +273,7 @@ top x = x
 test "K11: lib imports vartime, and a pure module imports a shell directory" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/vartime/fast.mdk", fastModule),
       (
         "xcrypto/lib/uses_vartime.mdk",
@@ -381,7 +379,7 @@ tickInterface = """export interface Tick a where
 test "K15: an impl of an interface that is not vetted, which `medaka check` does not show" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/ext/tick.mdk", tickInterface),
       (
         "xcrypto/lib/k15.mdk",
@@ -412,7 +410,7 @@ looksPure x = x + 1
 test "K16: impls of a vetted interface and of one declared in the same pure tree" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/iface.mdk", tickInt),
       (
         "xcrypto/lib/k16.mdk",
@@ -460,7 +458,7 @@ mk _ = Ops now
    the source sees them only if it reads `literal` to its real end. -}
 afterLiteral : String -> List (String, String)
 afterLiteral literal = [
-  manifest,
+  xcryptoManifest,
   ("xcrypto/ext/tick.mdk", tickInterface),
   (
     "xcrypto/lib/p.mdk",
@@ -503,7 +501,7 @@ test "K20: an interpolation holding a string with an escaped quote" =
 test "K21: a fenced import after a raw string ending in a backslash" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/vartime/fast.mdk", fastModule),
       (
         "xcrypto/lib/p.mdk",
@@ -543,7 +541,7 @@ sneaky _ = (getEnv "a\\", now ())
 -- | An impl of an outside `Tick` beside a pure-tree interface of that name.
 decoy : String -> List (String, String)
 decoy local = [
-  manifest,
+  xcryptoManifest,
   (local, tickInt),
   ("xcrypto/ext/tick.mdk", tickInterface),
   (
@@ -578,7 +576,7 @@ test "K24: an outside interface named like one vartime declares" = withTree
 test "K25: a data field typed by an alias declared outside the pure tree" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       (
         "xcrypto/ext/alias.mdk",
         "export type ClockFn = Unit -> <Clock> Float\n",
@@ -605,7 +603,7 @@ mk _ = Ops now
 test "K26: a parameterised outside alias holding a host row" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/ext/e.mdk", "export type Hidden a = Unit -> <Stdout> a\n"),
       (
         "xcrypto/lib/p.mdk",
@@ -627,7 +625,7 @@ mkLogger _ = Logger (u => println "hi")
 test "K27: vartime reached through a module outside both pure directories" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/vartime/fast.mdk", fastModule),
       (
         "xcrypto/glue/re.mdk",
@@ -656,7 +654,7 @@ slow x = viaGlue x
 test "K28: the test kit reached through an export import" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/testkit/kit.mdk", helperModule),
       ("xcrypto/glue/re.mdk", "export import testkit.kit.{helper}\n"),
       (
@@ -756,7 +754,7 @@ plain x = x
 test "K33: a lib module importing a lib sibling and the stdlib" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/other.mdk", helperModule),
       (
         "xcrypto/lib/p.mdk",
@@ -779,7 +777,7 @@ twice x = helper (helper x)
 -- it to resolve to.
 libImporting : String -> String -> List (String, String)
 libImporting m file = [
-  manifest,
+  xcryptoManifest,
   (
     file,
     """export
@@ -847,7 +845,7 @@ test "K38: a host row under vartime" =
 test "K39: a lib module and a vartime module that imports it" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/a.mdk", helperModule),
       (
         "xcrypto/vartime/b.mdk",
@@ -950,7 +948,7 @@ test "K44: a project module named like a stdlib module, holding an alias or an i
   [
     withTree
       [
-        manifest,
+        xcryptoManifest,
         ("xcrypto/time.mdk", "export type ClockFn = Unit -> <Clock> Float\n"),
         (
           "xcrypto/lib/p.mdk",
@@ -971,7 +969,7 @@ mk _ = Ops (u => 1.0)
           (checkTree dir xcryptoBoundary)),
     withTree
       [
-        manifest,
+        xcryptoManifest,
         ("xcrypto/lib/a.mdk", tickInt),
         ("xcrypto/json.mdk", tickInterface),
         (
@@ -995,7 +993,7 @@ impl Tick Int where
 -- alias in the scratch project's `time/evil.mdk`.
 spacedImport : String -> List (String, String)
 spacedImport line = [
-  manifest,
+  xcryptoManifest,
   ("xcrypto/time/evil.mdk", "export type ClockFn = Unit -> <Clock> Float\n"),
   (
     "xcrypto/lib/p.mdk",
@@ -1113,7 +1111,7 @@ test "K48: a module whose name ends in test.mdk but not _test.mdk is read" =
 test "K49: a shell module that loads a directory its fence names" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/vartime/fast.mdk", fastModule),
       (
         "xcrypto/shell/out.mdk",
@@ -1133,7 +1131,7 @@ emit n = println (intToString (fast n))
 test "K50: an interface declared in a shell directory is not vetted" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/shell/tick.mdk", tickInt),
       (
         "xcrypto/lib/b.mdk",
@@ -1156,7 +1154,7 @@ impl Tick Int where
 test "K51: vartime may load lib, and is fenced off from the test kit" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/a.mdk", helperModule),
       ("xcrypto/testkit/kit.mdk", fastModule),
       (
@@ -1188,7 +1186,7 @@ both x = helper (fast x)
 test "K52: a row variable, host labels in text, a comparison in an impl, a local interface, and vartime loading lib" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       (
         "xcrypto/lib/a.mdk",
         """-- | Reads <Clock> nowhere.
@@ -1322,7 +1320,7 @@ helper x = x + floatToInt (now ()) * 0
    beside the decoy, or at the project root, loads the decoy. -}
 bareSibling : String -> List (String, String)
 bareSibling decoy = [
-  manifest,
+  xcryptoManifest,
   ("xcrypto/lib/helper.mdk", helperModule),
   (
     "xcrypto/lib/p.mdk",
@@ -1357,7 +1355,7 @@ test "K57: a bare import of a sibling, with a decoy at the project root or in te
 test "K58: a project file with the path of a stdlib module a pure module imports" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       (
         "xcrypto/lib/p.mdk",
         """import list.{sort}
@@ -1381,7 +1379,7 @@ sorted xs = sort xs
 test "K59: an import spelled from the project root, with decoys at the root, in test/ and in test/lib/" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/helper.mdk", helperModule),
       (
         "xcrypto/lib/p.mdk",
@@ -1463,7 +1461,7 @@ test "K62: a file outside lib, in a tree inside MEDAKA_ROOT" =
   withTreeIn
     (canonicalizePath (medakaRoot ()))
     [
-      manifest,
+      xcryptoManifest,
       (
         "xcrypto/ext/alias.mdk",
         "export type ClockFn = Unit -> <Clock> Float\n",
@@ -1582,7 +1580,7 @@ f x = h x
 test "K66: lib/p imports lib.x, found at lib/lib/x.mdk beside a decoy in test/lib/" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/p.mdk", importsH "lib.x"),
       ("xcrypto/lib/lib/x.mdk", goodH),
       ("xcrypto/test/lib/x.mdk", decoyH),
@@ -1600,7 +1598,7 @@ test "K66: lib/p imports lib.x, found at lib/lib/x.mdk beside a decoy in test/li
 test "K67: lib/sub/p imports lib.y, found at lib/sub/lib/y.mdk beside a decoy in tools/lib/" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/sub/p.mdk", importsH "lib.y"),
       ("xcrypto/lib/sub/lib/y.mdk", goodH),
       ("xcrypto/tools/lib/y.mdk", decoyH),
@@ -1618,7 +1616,7 @@ test "K67: lib/sub/p imports lib.y, found at lib/sub/lib/y.mdk beside a decoy in
 test "K68: a vartime module reaches lib/p, which imports lib.x from lib/lib/ and from vartime/lib/" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/p.mdk", importsH "lib.x"),
       ("xcrypto/lib/lib/x.mdk", goodH),
       ("xcrypto/vartime/lib/x.mdk", goodH),
@@ -1644,7 +1642,7 @@ v x = f x
 test "K69: lib/p imports lib.sub.y, which is at lib/sub/y.mdk, with decoys in test/" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/p.mdk", importsH "lib.sub.y"),
       ("xcrypto/lib/sub/y.mdk", goodH),
       ("xcrypto/test/lib/sub/y.mdk", decoyH),
@@ -1656,7 +1654,7 @@ test "K69: lib/p imports lib.sub.y, which is at lib/sub/y.mdk, with decoys in te
 test "K70: lib/sub/p imports lib.sub.q, with lib/sub/q.mdk and a second q.mdk at lib/sub/lib/sub/" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/sub/p.mdk", importsH "lib.sub.q"),
       ("xcrypto/lib/sub/q.mdk", goodH),
       ("xcrypto/lib/sub/lib/sub/q.mdk", goodH),
@@ -1675,7 +1673,7 @@ test "K71: a root given relative to the working directory reads as its absolute 
   let cwd = canonicalizePath "."
   withTreeIn
     cwd
-    [manifest, ("xcrypto/lib/p.mdk", viewedModule)]
+    [xcryptoManifest, ("xcrypto/lib/p.mdk", viewedModule)]
     (dir =>
       let rel = optionOr dir (stripPrefix cwd dir)
       if isAbsolute rel then
@@ -1686,7 +1684,7 @@ test "K71: a root given relative to the working directory reads as its absolute 
 test "K72: lib/p imports lib.alias, a symlink to lib/x.mdk, and the canonical path is the one the loader read" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/lib/p.mdk", importsH "lib.alias"),
       ("xcrypto/lib/x.mdk", goodH),
     ]
@@ -1698,7 +1696,7 @@ test "K72: lib/p imports lib.alias, a symlink to lib/x.mdk, and the canonical pa
 test "K73: vartime/v imports vartime.w, found at vartime/vartime/w.mdk beside vartime/w.mdk" =
   withTree
     [
-      manifest,
+      xcryptoManifest,
       ("xcrypto/vartime/v.mdk", importsH "vartime.w"),
       ("xcrypto/vartime/w.mdk", goodH),
       ("xcrypto/vartime/vartime/w.mdk", goodH),
@@ -1850,13 +1848,12 @@ expectedLib = [
 libModules : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
 libModules () =
   let base = underRoot "xcrypto"
-  map
-    (paths =>
-      sort
-        (map
-          (p => optionOr p (stripPrefix base p))
-          (filter (endsWith ".mdk") paths)))
-    (walkFiles "\{base}/lib")
+  let relativeModules paths =
+    paths
+      |> filter (endsWith ".mdk")
+      |> map (p => optionOr p (stripPrefix base p))
+      |> sort
+  map relativeModules (walkFiles "\{base}/lib")
 
 {- | The real tree holds exactly the `lib/` modules `expectedLib` names, the
    checker scans that many and finds nothing, and `xcrypto/vartime` does not

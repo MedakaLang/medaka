@@ -7,10 +7,17 @@
    `tests`, stays reachable as `Json` in `fields` (a case) or `params` (a
    group), because the per-algorithm keys differ. A `result` other than
    `valid`, `invalid` and `acceptable`, a missing or mistyped key, and a
-   document that is not JSON are an `Err` naming the suite, never a default. -}
+   document that is not JSON are an `Err` naming the suite, never a default.
+
+   The last section holds what the vector tests of `lib` share when they
+   grade a vendored suite: where it lives, the counts they assert, the
+   96-bit-nonce rule for a valid case, the `Entry` they classify, and the
+   public byte patterns they feed the constructors. -}
 import bytes.{Bytes}
+import bytes as B
 import hex.{decode}
 import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
+import test_process.{underRoot}
 
 -- | What a suite expects of the implementation under test.
 public export data Verdict = Valid | Invalid | Acceptable deriving (Eq, Debug)
@@ -127,3 +134,129 @@ hexField : String -> Json -> Result String Bytes
 hexField key j = do
   text <- required asString "hexField" key j
   mapErr (e => "hexField: key \"\{key}\": \{e}") (decode text)
+
+-- # What the vector tests share
+
+-- | The file of the vendored suite behind ChaCha20, Poly1305 and the AEAD.
+export
+aeadSuite : String
+aeadSuite = "chacha20_poly1305_test.json"
+
+-- | The path of the vendored suite file `name`.
+export
+suitePath : String -> <Env "MEDAKA_ROOT"> String
+suitePath name = underRoot "xcrypto/test/vectors/wycheproof/\{name}"
+
+-- | Every case of the vendored suite file `name`, with its group.
+export
+loadCases : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
+loadCases name = map suiteCases (loadSuite (suitePath name))
+
+-- | The group's nonce size in bits.
+export
+nonceBits : Group -> Result String Int
+nonceBits g =
+  toResult
+    "group has no integer \"ivSize\""
+    (andThen (get "ivSize" g.params) asInt)
+
+{- | `grade c` for a valid case whose group has a 96-bit nonce. A valid case
+   with a nonce of another size is a finding (the vectors graded here are
+   all for 96-bit nonces), and a case of any other verdict has none. -}
+export
+gradeWith96BitNonce : (Case -> Result String (List String)) ->
+  (Group, Case) ->
+  Result String (List String)
+gradeWith96BitNonce grade (g, c) = match c.verdict
+  Valid => do
+    bits <- nonceBits g
+    if bits == 96 then
+      grade c
+    else
+      Ok [
+        "tcId \{intToString c.tcId}: a valid case with a \{intToString bits}-bit nonce",
+      ]
+  _ => Ok []
+
+-- | The findings of `grade` over every row, or the first `Err`.
+export
+gradeRows : (a -> Result String (List String)) ->
+  List a ->
+  Result String (List String)
+gradeRows grade rows = map (flatMap identity) (traverse grade rows)
+
+-- | The valid cases among `rows`.
+export
+validCases : List (Group, Case) -> List Case
+validCases rows = filter (c => c.verdict == Valid) (map snd rows)
+
+-- | How many of `rows` have the verdict `v`.
+export
+countOf : Verdict -> List (Group, Case) -> Int
+countOf v rows = count (c => c.verdict == v) (map snd rows)
+
+-- | How many of `rows` carry the flag `flag`.
+export
+countFlag : String -> List (Group, Case) -> Int
+countFlag flag rows = count (c => elem flag c.flags) (map snd rows)
+
+-- | The size of a suite and how its cases divide by verdict.
+public export data Counts = Counts {
+  total : Int,
+  valid : Int,
+  invalid : Int,
+} deriving (Eq, Debug)
+
+export
+countsOf : List (Group, Case) -> Counts
+countsOf rows = Counts {
+  total = length rows,
+  valid = countOf Valid rows,
+  invalid = countOf Invalid rows,
+}
+
+-- | One valid case with the byte length of one of its hex fields.
+public export data Entry = Entry {
+  testCase : Case,
+  fieldLength : Int,
+} deriving (Eq, Debug)
+
+-- | The valid cases among `rows`, each with the length of its hex `field`.
+export
+entriesOf : String -> List (Group, Case) -> Result String (List Entry)
+entriesOf field rows =
+  traverse
+    (c =>
+      map
+        (b => Entry { testCase = c, fieldLength = B.length b })
+        (hexField field c.fields))
+    (validCases rows)
+
+-- | How many of `entries` have a field length from `lo` to `hi`.
+export
+inClass : Int -> Int -> List Entry -> Int
+inClass lo hi entries =
+  count (e => e.fieldLength >= lo && e.fieldLength <= hi) entries
+
+-- | How many of `entries` carry the flag `flag`.
+export
+flaggedCount : String -> List Entry -> Int
+flaggedCount flag entries = count (e => elem flag e.testCase.flags) entries
+
+-- | `n` bytes of zeros.
+export
+zeros : Int -> Bytes
+zeros n = B.fromArrayAssumeByteDomain (arrayMake n 0)
+
+-- | `n` bytes of the public pattern `(seed + stride * i) % 256`.
+export
+strided : Int -> Int -> Int -> Bytes
+strided seed stride n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (i => (seed + stride * i) % 256))
+
+-- | `n` bytes of the public pattern `(seed + 7 * i) % 256`, an input no
+-- vector supplies.
+export
+pattern : Int -> Int -> Bytes
+pattern seed n = strided seed 7 n

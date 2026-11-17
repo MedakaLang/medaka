@@ -40,13 +40,13 @@
    interpreter binds no subprocess extern. -}
 import bytes as B
 import hex.{encode}
-import lib.chacha20.{block, encrypt, keyFromBytes, nonceFromBytes}
+import lib.chacha20.{Key, Nonce, block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.chacha20_poly1305.{aeadKeyFromBytes, aeadNonceFromBytes, seal}
 import lib.hkdf.{Prk, expand, extract, prkFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.refusal.{Refusal}
 import lib.words.{loadLE, storeLE}
-import string.{lines, replaceOnce, startsWith, unlines}
+import string.{lines, replace, replaceOnce, startsWith, unlines}
 import test.{
   Expectation(..),
   expectAll,
@@ -54,6 +54,7 @@ import test.{
   expectFindings,
   expectLineContainsAll,
   expectNoFindings,
+  expectNotEqual,
   expectTextContainsAll,
 }
 import testkit.ct_audit.{
@@ -64,21 +65,17 @@ import testkit.ct_audit.{
   withToolchain,
 }
 import test_process.{underRoot}
-import testkit.scratch.{withTree}
+import testkit.scratch.{manifest, withTree}
 import u32 as U32
 
 -- # Scratch subjects
-
-manifest : (String, String)
-manifest =
-  ("medaka.toml", "[package]\nname = \"ctsubject\"\nversion = \"0.1.0\"\n")
 
 -- | The externs every probe declares, after its import of `entries`, and
 -- the first lines of its `main`: two tainted `U32` secrets `a` and `b`.
 probeHead : String -> String
 probeHead entries =
-  "import u32 as U32\nimport lib.subject.{\{entries}}\n"
-    ++ r"""
+  """import u32 as U32
+import lib.subject.{\{entries}}
 extern ctTaint : Int -> <FFI "c"> Int
 extern ctDeclassify : Int -> <FFI "c"> Int
 extern ctVbits : Int -> <FFI "c"> Int
@@ -100,9 +97,15 @@ probeTail =
   println "gc \{ctGcCount 0 - gc0}"
 """
 
+-- | A probe importing `entries` that binds the `U32` output `r` to `call`,
+-- with the statements `extra` between the two.
+probeWith : String -> String -> String -> String
+probeWith entries call extra =
+  probeHead entries ++ unlines ["  let r = \{call}"] ++ extra ++ probeTail
+
 -- | A probe importing `entries` that binds the `U32` output `r` to `call`.
 probe : String -> String -> String
-probe entries call = probeHead entries ++ "  let r = \{call}\n" ++ probeTail
+probe entries call = probeWith entries call ""
 
 -- | How `control` hands its grader the audit of the scratch probe at a level.
 type Auditor = Level -> <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit
@@ -115,7 +118,7 @@ controlOver : List (String, String) ->
   (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 controlOver libFiles probeText grade = withToolchain (tc => withTree ([
-    manifest,
+    manifest "ctsubject",
     ("probe.mdk", probeText),
   ]
   ++ libFiles) (dir =>
@@ -126,13 +129,45 @@ controlOver libFiles probeText grade = withToolchain (tc => withTree ([
       audited = ["lib.subject"],
     })))
 
--- | `controlOver` with `subjectText` as the one module, `lib/subject.mdk`.
-control : String ->
+-- | The module `lib/subject.mdk`: one exported function `name a b = body` of
+-- type `signature`, with `attribute` above it.
+data Subject = Subject {
+  attribute : String,
+  name : String,
+  signature : String,
+  body : String,
+}
+
+-- | The text of `lib/subject.mdk` for `s`.
+subjectText : Subject -> String
+subjectText s =
+  """import bytes as B
+import u32 as U32
+
+\{s.attribute}export
+\{s.name} : \{s.signature}
+\{s.name} a b = \{s.body}
+"""
+
+noinline : String
+noinline = unlines ["@noinline"]
+
+-- | A `@noinline` function `name : U32 -> U32 -> U32` with the body `body`.
+u32Subject : String -> String -> Subject
+u32Subject name body = Subject {
+  attribute = noinline,
+  name = name,
+  signature = "U32 -> U32 -> U32",
+  body = body,
+}
+
+-- | `controlOver` with `s` as the one module, `lib/subject.mdk`.
+control : Subject ->
   String ->
   (Auditor -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-control subjectText probeText grade =
-  controlOver [("lib/subject.mdk", subjectText)] probeText grade
+control s probeText grade =
+  controlOver [("lib/subject.mdk", subjectText s)] probeText grade
 
 findingsOf : Result String Audit -> Result String (List String)
 findingsOf audit = map (a => (a : Audit).findings) audit
@@ -162,20 +197,6 @@ outLine (Err _) = None
 
 -- # The subjects
 
--- | A subject module holding one function, `name` of type `signature`,
--- with `attribute` above it and `body` as the right-hand side of
--- `name a b`.
-subject : String -> String -> String -> String -> String
-subject attribute name signature body =
-  "import bytes as B\nimport u32 as U32\n\n\{attribute}export\n\{name} : \{signature}\n\{name} a b = \{body}\n"
-
--- | `subject` for a `U32 -> U32 -> U32` function.
-subjectU32 : String -> String -> String -> String
-subjectU32 attribute name body = subject attribute name "U32 -> U32 -> U32" body
-
-noinline : String
-noinline = "@noinline\n"
-
 mixBody : String
 mixBody = "U32.bitXor (U32.rotateLeft (a + b) 7) b"
 
@@ -198,25 +219,24 @@ sizedBody : String
 sizedBody =
   "U32.truncate (B.length (B.fromArrayAssumeByteDomain (arrayMake (U32.toInt (U32.bitAnd a 15)) 0))) + b"
 
--- | C1's probe with its taint line read from a declassified copy.
+{- | C1's probe with its taint line read from a declassified copy, which is
+   the one line `probeTail` prints that this probe rewrites. -}
 declassifiedProbe : String
 declassifiedProbe =
-  probeHead "mix"
-    ++ "  let r = mix a b\n"
-    ++ r"""  println "taint r \{ctVbits (ctDeclassify (U32.toInt r))}"
-  println "out \{ctDeclassify (U32.toInt r)}"
-  println "gc \{ctGcCount 0 - gc0}"
-"""
+  replace
+    "ctVbits (U32.toInt r)"
+    "ctVbits (ctDeclassify (U32.toInt r))"
+    (probe "mix" "mix a b")
 
 -- | C1's probe that also prints a byte the shim never initialised.
 uninitProbe : String
 uninitProbe =
-  probeHead "mix"
-    ++ "  let r = mix a b\n"
-    ++ r"""  let u = ctUninitByte 0
+  probeWith
+    "mix"
+    "mix a b"
+    r"""  let u = ctUninitByte 0
   println "uninit \{u}"
 """
-    ++ probeTail
 
 -- # The controls
 
@@ -224,7 +244,7 @@ test "C1: straight-line U32 arithmetic is clean at O0 and O2" =
   let want =
     Some
       "out \{intToString (U32.toInt (mixHere (U32.truncate 200) (U32.truncate 3)))}"
-  control (subjectU32 noinline "mix" mixBody) (probe "mix" "mix a b") (audit =>
+  control (u32Subject "mix" mixBody) (probe "mix" "mix a b") (audit =>
     let o0 = audit O0
     let o2 = audit O2
     expectAll [
@@ -246,7 +266,7 @@ expectReceipt (Err e) =
 {- | At `O2` clang turns this `if` into a cmov, which memcheck does not
    report, so the audit sees nothing there; that is why `O0` exists. -}
 test "C2: an if on a secret comparison is red at O0, unseen at O2" = control
-  (subjectU32 noinline "choose" chooseBody)
+  (u32Subject "choose" chooseBody)
   (probe "choose" "choose a b")
   (audit => expectAll [
     flagged "C2 at O0" ["O0:", "in audited lib.subject.choose"] (audit O0),
@@ -254,7 +274,7 @@ test "C2: an if on a secret comparison is red at O0, unseen at O2" = control
   ])
 
 test "C3: a panic guard on a secret bit is red at O0 and O2" = control
-  (subjectU32 noinline "guarded" guardedBody)
+  (u32Subject "guarded" guardedBody)
   (probe "guarded" "guarded a b")
   (audit => expectAll [
     flagged "C3 at O0" ["O0:", "in audited lib.subject.guarded"] (audit O0),
@@ -262,23 +282,24 @@ test "C3: a panic guard on a secret bit is red at O0 and O2" = control
   ])
 
 test "C4: an array read at a secret index is red at O0 and O2" = control
-  (subjectU32 noinline "pick" pickBody)
+  (u32Subject "pick" pickBody)
   (probe "pick" "pick a b")
   (audit => expectAll [
     flagged "C4 at O0" ["O0:", "in audited lib.subject.pick"] (audit O0),
     flagged "C4 at O2" ["O2:", "lib.subject.pick"] (audit O2),
   ])
 
-test "C5: Int addition on two secret bytes is red at O0 and O2" = control
-  (subject noinline "addBytes" "Int -> Int -> Int" "a + b")
-  (probe "addBytes" "U32.truncate (addBytes (ctTaint 200) (ctTaint 3))")
-  (audit => expectAll [
-    flagged "C5 at O0" ["O0:", "in audited lib.subject.addBytes"] (audit O0),
-    flagged "C5 at O2" ["O2:", "lib.subject.addBytes"] (audit O2),
-  ])
+test "C5: Int addition on two secret bytes is red at O0 and O2" =
+  control
+    { u32Subject "addBytes" "a + b" | signature = "Int -> Int -> Int" }
+    (probe "addBytes" "U32.truncate (addBytes (ctTaint 200) (ctTaint 3))")
+    (audit => expectAll [
+      flagged "C5 at O0" ["O0:", "in audited lib.subject.addBytes"] (audit O0),
+      flagged "C5 at O2" ["O2:", "lib.subject.addBytes"] (audit O2),
+    ])
 
 test "C6: a division by a public non-literal is red at O0 by the division arm" = control
-  (subjectU32 noinline "scale" "a / b")
+  (u32Subject "scale" "a / b")
   (probe "scale" "scale a (U32.truncate 7)")
   (audit =>
     let o0 = audit O0
@@ -288,7 +309,7 @@ test "C6: a division by a public non-literal is red at O0 by the division arm" =
     ])
 
 test "C7: a probe that declassifies before its taint line is red at O0 and O2" = control
-  (subjectU32 noinline "mix" mixBody)
+  (u32Subject "mix" mixBody)
   declassifiedProbe
   (audit => expectAll [
     flagged "C7 at O0" ["liveness:", "taint r"] (audit O0),
@@ -297,18 +318,19 @@ test "C7: a probe that declassifies before its taint line is red at O0 and O2" =
 
 {- | Without `@noinline` Medaka inlines `choose` into the probe, where its
    branch reports in the probe's own frame, which `O0` does not judge. -}
-test "C8: C2's subject inlined into the probe is red at O0" = control
-  (subjectU32 "" "choose" chooseBody)
-  (probe "choose" "choose a b")
-  (audit =>
-    let o0 = audit O0
-    expectAll [
-      flagged "C8 at O0" ["attribution:", "lib.subject.choose"] o0,
-      expectEqual (Ok []) (otherArms "attribution:" o0),
-    ])
+test "C8: C2's subject inlined into the probe is red at O0" =
+  control
+    { u32Subject "choose" chooseBody | attribute = "" }
+    (probe "choose" "choose a b")
+    (audit =>
+      let o0 = audit O0
+      expectAll [
+        flagged "C8 at O0" ["attribution:", "lib.subject.choose"] o0,
+        expectEqual (Ok []) (otherArms "attribution:" o0),
+      ])
 
 test "C9: a probe that reads an uninitialised byte is red at O0 and O2" = control
-  (subjectU32 noinline "mix" mixBody)
+  (u32Subject "mix" mixBody)
   uninitProbe
   (audit => expectAll [
     flagged "C9 at O0" ["origin:", "traced to a heap allocation"] (audit O0),
@@ -316,7 +338,7 @@ test "C9: a probe that reads an uninitialised byte is red at O0 and O2" = contro
   ])
 
 test "C10: an allocation sized by a secret is red at O0 and O2" = control
-  (subjectU32 noinline "sized" sizedBody)
+  (u32Subject "sized" sizedBody)
   (probe "sized" "sized a b")
   (audit => expectAll [
     flagged "C10 at O0" ["O0:", "in audited lib.subject.sized"] (audit O0),
@@ -326,20 +348,32 @@ test "C10: an allocation sized by a secret is red at O0 and O2" = control
 -- | A module the C11 probe does not audit, holding C2's branch.
 helperModule : String
 helperModule =
-  "import u32 as U32\n\n@noinline\nexport\npickMax : U32 -> U32 -> U32\npickMax a b = \{chooseBody}\n"
+  """import u32 as U32
+
+@noinline
+export
+pickMax : U32 -> U32 -> U32
+pickMax a b = \{chooseBody}
+"""
+
+-- | The audited module of C11: `tailed` calls `helper`'s `pickMax` in tail position.
+tailedModule : String
+tailedModule =
+  """import u32 as U32
+import lib.helper.{pickMax}
+
+@noinline
+export
+tailed : U32 -> U32 -> U32
+tailed a b = pickMax (U32.bitXor a b) b
+"""
 
 {- | `tailed` calls `pickMax` in tail position, so at run time the stack of
    the branch holds `pickMax` and the probe's main but not `tailed`; at `O2`
    the branch is if-converted, as C2's is. -}
 test "C11: a secret if reached by a tail call from audited code is red at O0" =
   controlOver
-    [
-      ("lib/helper.mdk", helperModule),
-      (
-        "lib/subject.mdk",
-        "import u32 as U32\nimport lib.helper.{pickMax}\n\n@noinline\nexport\ntailed : U32 -> U32 -> U32\ntailed a b = pickMax (U32.bitXor a b) b\n",
-      ),
-    ]
+    [("lib/helper.mdk", helperModule), ("lib/subject.mdk", tailedModule)]
     (probe "tailed" "tailed a b")
     (audit => expectAll [
       flagged
@@ -362,7 +396,7 @@ whereLoopBody =
         go (n - 1) x"""
 
 test "C12: a secret if in a where-bound loop of an audited function is red at O0" = control
-  (subjectU32 noinline "choose" whereLoopBody)
+  (u32Subject "choose" whereLoopBody)
   (probe "choose" "choose a b")
   (audit =>
     flagged
@@ -370,17 +404,51 @@ test "C12: a secret if in a where-bound loop of an audited function is red at O0
       ["O0:", "in audited lib.subject.choose", "go$lib.subject$"]
       (audit O0))
 
+-- # The primitive rows
+
+stdoutLines : String -> Result String Audit -> Result String (List String)
+stdoutLines prefix audit =
+  map (a => filter (startsWith prefix) (lines a.stdout)) audit
+
+{- | The `n` bytes of the public pattern `pat seed` that a primitive's probe
+   computes: the probes are programs of their own and share no code with a
+   test, so each pattern is written again in this file. -}
+patternBytes : (Int -> Int -> Int) -> Int -> Int -> B.Bytes
+patternBytes pat seed n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith n (pat seed))
+
+{- | The audit of `probe` at `O0` and `O2`: both are clean, the declassified
+   `out` lines of both equal `wantOut` (the library's own output over the
+   same public inputs, which must not be empty, so a probe whose inputs
+   drifted does not match), and both printed `wantTaint` `taint` lines (the
+   harness fails the audit when one is zero). -}
+primitiveRow : String ->
+  Probe ->
+  Result Refusal (List String) ->
+  Result Refusal Int ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+primitiveRow name target wantOut wantTaint =
+  let want = mapErr display wantOut
+  let taint = mapErr display wantTaint
+  withToolchain (tc =>
+    let audit = runAudit tc target
+    let o0 = audit O0
+    let o2 = audit O2
+    expectAll [
+      clean "\{name} at O0" o0,
+      clean "\{name} at O2" o2,
+      expectNotEqual (Ok []) want,
+      expectEqual want (stdoutLines "out " o0),
+      expectEqual want (stdoutLines "out " o2),
+      expectEqual taint (map length (stdoutLines "taint " o0)),
+      expectEqual taint (map length (stdoutLines "taint " o2)),
+    ])
+
 -- # HKDF-SHA-256
 
--- | Byte `i` of the public pattern for `seed` that the HKDF probe computes,
--- written again here: the probe is a program of its own and shares no code
--- with a test.
+-- | Byte `i` of the public pattern for `seed` that the HKDF probe computes.
 hkdfPattern : Int -> Int -> Int
 hkdfPattern seed i = (11 + 101 * seed + 37 * i) % 256
-
-hkdfBytes : Int -> Int -> B.Bytes
-hkdfBytes seed n =
-  B.fromArrayAssumeByteDomain (arrayMakeWith n (hkdfPattern seed))
 
 -- | The public lengths of the rows aimed at SHA-256's two-block padding class
 -- (the message tails in `hkdf_probe.mdk`'s doc): an `ikm`, an `info` for
@@ -440,41 +508,38 @@ hkdfLine row =
    patterns: what the declassified outputs of the tainted run must equal.
    The last ten rows are the SHA-256 two-block padding class (a tail of 56 or
    63 bytes), whose arithmetic is in `hkdf_probe.mdk`. -}
-hkdfOut : Result String (List String)
-hkdfOut = mapErr display hkdfExpected
-
--- | `hkdfOut` before its refusals become text.
-hkdfExpected : Result Refusal (List String)
-hkdfExpected =
-  let ikm = hkdfBytes 1 22
-  let prk = extract (hkdfBytes 2 16) ikm
-  let info = hkdfBytes 3 10
+hkdfOut : Result Refusal (List String)
+hkdfOut =
+  let bytes = patternBytes hkdfPattern
+  let ikm = bytes 1 22
+  let prk = extract (bytes 2 16) ikm
+  let info = bytes 3 10
   let row label p size =
     HkdfRow { label = label, prk = p, info = info, size = size }
   let withInfo label p infoBytes size =
     HkdfRow { label = label, prk = p, info = infoBytes, size = size }
   do
-    given <- prkFromBytes (hkdfBytes 6 32)
-    given120 <- prkFromBytes (hkdfBytes 15 saltLow)
-    given127 <- prkFromBytes (hkdfBytes 16 saltHigh)
+    given <- prkFromBytes (bytes 6 32)
+    given120 <- prkFromBytes (bytes 15 saltLow)
+    given127 <- prkFromBytes (bytes 16 saltHigh)
     traverse hkdfLine [
       row "okm20" prk 20,
       row "okm32" prk 32,
       row "okm42" prk 42,
       row "okm96" prk 96,
-      row "salt64" (extract (hkdfBytes 4 64) ikm) 42,
-      row "salt65" (extract (hkdfBytes 5 65) ikm) 42,
+      row "salt64" (extract (bytes 4 64) ikm) 42,
+      row "salt65" (extract (bytes 5 65) ikm) 42,
       row "prk20" given 20,
       row "prk32" given 32,
       row "prk42" given 42,
-      row "ikm56" (extract (hkdfBytes 2 16) (hkdfBytes 7 ikmLow)) 32,
-      row "ikm63" (extract (hkdfBytes 2 16) (hkdfBytes 8 ikmHigh)) 32,
-      withInfo "info55" prk (hkdfBytes 9 infoLow) 32,
-      withInfo "info62" prk (hkdfBytes 10 infoHigh) 32,
-      withInfo "info23" prk (hkdfBytes 11 laterInfoLow) 96,
-      withInfo "info30" prk (hkdfBytes 12 laterInfoHigh) 96,
-      row "salt120" (extract (hkdfBytes 13 saltLow) ikm) 32,
-      row "salt127" (extract (hkdfBytes 14 saltHigh) ikm) 32,
+      row "ikm56" (extract (bytes 2 16) (bytes 7 ikmLow)) 32,
+      row "ikm63" (extract (bytes 2 16) (bytes 8 ikmHigh)) 32,
+      withInfo "info55" prk (bytes 9 infoLow) 32,
+      withInfo "info62" prk (bytes 10 infoHigh) 32,
+      withInfo "info23" prk (bytes 11 laterInfoLow) 96,
+      withInfo "info30" prk (bytes 12 laterInfoHigh) 96,
+      row "salt120" (extract (bytes 13 saltLow) ikm) 32,
+      row "salt127" (extract (bytes 14 saltHigh) ikm) 32,
       row "prk120" given120 32,
       row "prk127" given127 32,
     ]
@@ -486,54 +551,48 @@ hkdfProbe () = Probe {
   audited = ["lib.hkdf", "crypto.hmac", "crypto.sha256"],
 }
 
-stdoutLines : String -> Result String Audit -> Result String (List String)
-stdoutLines prefix audit =
-  map (a => filter (startsWith prefix) (lines a.stdout)) audit
-
 {- | The probe tainted the salts, the input keying material and a PRK, and
    ran outputs of 20, 32, 42 and 96 bytes and salts of 16, 64 and 65 bytes,
-   then ten rows whose SHA-256 tails are 56 and 63 bytes: nineteen outputs,
-   each with a `taint` line for its first and last byte (the harness fails
-   the audit when one is zero). Both levels are clean, and the declassified
-   outputs equal the library's over the same public inputs, so a probe whose
-   lengths drifted from those the tails were derived for does not match. -}
-test "HKDF: extract and expand over tainted salt, IKM and PRK are clean at O0 and O2" = withToolchain
-  (tc =>
-    let audit = runAudit tc (hkdfProbe ())
-    let o0 = audit O0
-    let o2 = audit O2
-    expectAll [
-      clean "HKDF at O0" o0,
-      clean "HKDF at O2" o2,
-      expectEqual (Ok 19) (map length hkdfOut),
-      expectEqual hkdfOut (stdoutLines "out " o0),
-      expectEqual hkdfOut (stdoutLines "out " o2),
-      expectEqual (Ok 38) (map length (stdoutLines "taint " o0)),
-      expectEqual (Ok 38) (map length (stdoutLines "taint " o2)),
-    ])
+   then rows whose SHA-256 tails are 56 and 63 bytes: each output has a
+   `taint` line for its first and last byte. Both levels are clean, and the
+   declassified outputs equal the library's over the same public inputs, so
+   a probe whose lengths drifted from those the tails were derived for does
+   not match. -}
+test "HKDF: extract and expand over tainted salt, IKM and PRK are clean at O0 and O2" =
+  primitiveRow
+    "HKDF"
+    (hkdfProbe ())
+    hkdfOut
+    (map (out => 2 * length out) hkdfOut)
 
 test "HKDF: the ten added rows hash a tail of 56 to 63 bytes" =
   expectEqual [] (filter (t => t < 56 || t > 63) hkdfTails)
 
 -- # Words
 
--- | The public pattern the words probe taints, written again here.
+{- | The public pattern the words probe taints. It is written again here, not
+   shared with `words_probe.mdk`: the probe is a program of its own, so a
+   pattern that drifted in one of them shows as an output mismatch instead of
+   agreeing with itself. -}
 wordsInput : B.Bytes
 wordsInput =
   B.fromArrayAssumeByteDomain (arrayMakeWith 16 (i => (19 + 41 * i) % 256))
 
-{- | The words probe's `out` lines computed in this process: the four words
-   loaded and each increased by one, stored in order, reversed, and one alone. -}
-wordsOut : List String
-wordsOut =
-  let w k = loadLE wordsInput (4 * k) + 1
-  map
-    (row => "out \{fst row} \{encode (storeLE (snd row))}")
-    [
-      ("forward", [w 0, w 1, w 2, w 3]),
-      ("reverse", [w 3, w 2, w 1, w 0]),
-      ("single", [w 2]),
-    ]
+-- | The word at `k` of `wordsInput`, increased by one.
+wordAt : Int -> U32
+wordAt k = loadLE wordsInput (4 * k) + 1
+
+-- | The words probe's outputs: the four words loaded and each increased by
+-- one, stored in order, reversed, and one alone.
+wordsRows : List (String, List U32)
+wordsRows = [
+  ("forward", [wordAt 0, wordAt 1, wordAt 2, wordAt 3]),
+  ("reverse", [wordAt 3, wordAt 2, wordAt 1, wordAt 0]),
+  ("single", [wordAt 2]),
+]
+
+wordsLine : (String, List U32) -> String
+wordsLine (label, ws) = "out \{label} \{encode (storeLE ws)}"
 
 wordsProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
 wordsProbe () = Probe {
@@ -543,60 +602,54 @@ wordsProbe () = Probe {
 }
 
 {- | The probe tainted 16 bytes, loaded them as four words and stored them
-   back in three shapes: three outputs, each with a `taint` line for its first
-   and last byte. Both levels are clean, and the declassified outputs equal
-   the library's over the same public input. -}
-test "Words: loadLE and storeLE over tainted bytes are clean at O0 and O2" = withToolchain
-  (tc =>
-    let audit = runAudit tc (wordsProbe ())
-    let o0 = audit O0
-    let o2 = audit O2
-    expectAll [
-      clean "Words at O0" o0,
-      clean "Words at O2" o2,
-      expectEqual (Ok wordsOut) (stdoutLines "out " o0),
-      expectEqual (Ok wordsOut) (stdoutLines "out " o2),
-      expectEqual (Ok 6) (map length (stdoutLines "taint " o0)),
-      expectEqual (Ok 6) (map length (stdoutLines "taint " o2)),
-    ])
+   back in three shapes, each output with a `taint` line for its first and
+   last byte. Both levels are clean, and the declassified outputs equal the
+   library's over the same public input. -}
+test "Words: loadLE and storeLE over tainted bytes are clean at O0 and O2" =
+  primitiveRow
+    "Words"
+    (wordsProbe ())
+    (Ok (map wordsLine wordsRows))
+    (Ok (2 * length wordsRows))
 
 -- # ChaCha20
 
--- | Byte `i` of the public pattern for `seed` that the ChaCha20 probe
--- computes, written again here: the probe shares no code with a test.
+-- | Byte `i` of the public pattern for `seed` that the ChaCha20 probe computes.
 chachaPattern : Int -> Int -> Int
 chachaPattern seed i = (7 + 53 * seed + 29 * i) % 256
-
-chachaBytes : Int -> Int -> B.Bytes
-chachaBytes seed n =
-  B.fromArrayAssumeByteDomain (arrayMakeWith n (chachaPattern seed))
 
 chachaLine : String -> B.Bytes -> String
 chachaLine label out = "out \{label} \{encode out}"
 
+-- | One message the ChaCha20 probe encrypts: its label, its length and the
+-- seed of its public pattern.
+data ChachaMessage = ChachaMessage { label : String, size : Int, seed : Int }
+
+chachaMessages : List ChachaMessage
+chachaMessages = [
+  ChachaMessage { label = "msg0", size = 0, seed = 3 },
+  ChachaMessage { label = "msg1", size = 1, seed = 4 },
+  ChachaMessage { label = "msg63", size = 63, seed = 5 },
+  ChachaMessage { label = "msg64", size = 64, seed = 6 },
+  ChachaMessage { label = "msg65", size = 65, seed = 7 },
+  ChachaMessage { label = "msg130", size = 130, seed = 8 },
+]
+
+-- | The probe's `out` line for `m`, encrypted from counter 1.
+chachaMessageLine : Key -> Nonce -> ChachaMessage -> Result Refusal String
+chachaMessageLine key nonce m =
+  map
+    (chachaLine m.label)
+    (encrypt key nonce 1 (patternBytes chachaPattern m.seed m.size))
+
 {- | The probe's `out` lines computed in this process, over the same public
    inputs: what the declassified outputs of the tainted run must equal. -}
-chachaOut : Result String (List String)
-chachaOut = mapErr display chachaExpected
-
--- | `chachaOut` before its refusals become text.
-chachaExpected : Result Refusal (List String)
-chachaExpected = do
-  key <- keyFromBytes (chachaBytes 1 32)
-  nonce <- nonceFromBytes (chachaBytes 2 12)
-  messages <- traverse
-    (row =>
-      map
-        (chachaLine (fst row))
-        (encrypt key nonce 1 (chachaBytes (snd (snd row)) (fst (snd row)))))
-    [
-      ("msg0", (0, 3)),
-      ("msg1", (1, 4)),
-      ("msg63", (63, 5)),
-      ("msg64", (64, 6)),
-      ("msg65", (65, 7)),
-      ("msg130", (130, 8)),
-    ]
+chachaOut : Result Refusal (List String)
+chachaOut = do
+  let bytes = patternBytes chachaPattern
+  key <- keyFromBytes (bytes 1 32)
+  nonce <- nonceFromBytes (bytes 2 12)
+  messages <- traverse (chachaMessageLine key nonce) chachaMessages
   Ok (chachaLine "block0" (block key nonce 0) :: messages)
 
 chachaProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
@@ -607,50 +660,50 @@ chachaProbe () = Probe {
 }
 
 {- | The probe tainted the key and the messages of 0, 1, 63, 64, 65 and 130
-   bytes, and ran the keystream block 0 and `encrypt` from counter 1: seven
-   outputs, six with bytes to carry taint, each with a `taint` line for its
-   first and its last byte (the harness fails the audit when one is zero).
-   Both levels are clean, and the declassified outputs equal the library's
-   over the same public inputs. -}
-test "ChaCha20: block and encrypt over a tainted key and tainted messages are clean at O0 and O2" = withToolchain
-  (tc =>
-    let audit = runAudit tc (chachaProbe ())
-    let o0 = audit O0
-    let o2 = audit O2
-    expectAll [
-      clean "ChaCha20 at O0" o0,
-      clean "ChaCha20 at O2" o2,
-      expectEqual (Ok 7) (map length chachaOut),
-      expectEqual chachaOut (stdoutLines "out " o0),
-      expectEqual chachaOut (stdoutLines "out " o2),
-      expectEqual (Ok 12) (map length (stdoutLines "taint " o0)),
-      expectEqual (Ok 12) (map length (stdoutLines "taint " o2)),
-    ])
+   bytes, and ran the keystream block 0 and `encrypt` from counter 1: the
+   block is the one output with no bytes to carry taint, and each message
+   output has a `taint` line for its first and its last byte. Both levels are
+   clean, and the declassified outputs equal the library's over the same
+   public inputs. -}
+test "ChaCha20: block and encrypt over a tainted key and tainted messages are clean at O0 and O2" =
+  primitiveRow
+    "ChaCha20"
+    (chachaProbe ())
+    chachaOut
+    (Ok (2 * length chachaMessages))
 
 -- # Poly1305
 
--- | Byte `i` of the public pattern for `seed` that the Poly1305 probe
--- computes, written again here: the probe shares no code with a test.
+-- | Byte `i` of the public pattern for `seed` that the Poly1305 probe computes.
 polyPattern : Int -> Int -> Int
 polyPattern seed i = (5 + 47 * seed + 31 * i) % 256
 
-polyBytes : Int -> Int -> B.Bytes
-polyBytes n seed =
-  B.fromArrayAssumeByteDomain (arrayMakeWith n (polyPattern seed))
+-- | One message the Poly1305 probe tags: its length and the seed of its
+-- one-time key; the message's own seed is the next one.
+data PolyMessage = PolyMessage { size : Int, seed : Int }
+
+polyMessages : List PolyMessage
+polyMessages = [
+  PolyMessage { size = 0, seed = 1 },
+  PolyMessage { size = 1, seed = 3 },
+  PolyMessage { size = 15, seed = 5 },
+  PolyMessage { size = 16, seed = 7 },
+  PolyMessage { size = 17, seed = 9 },
+  PolyMessage { size = 64, seed = 11 },
+]
+
+-- | The probe's `out` line for `m`.
+polyLine : PolyMessage -> Result Refusal String
+polyLine m =
+  let bytes = patternBytes polyPattern
+  map
+    (key => "out msg\{m.size} \{encode (mac key (bytes (m.seed + 1) m.size))}")
+    (oneTimeKeyFromBytes (bytes m.seed 32))
 
 {- | The probe's `out` lines computed in this process, over the same public
    inputs: what the declassified tags of the tainted run must equal. -}
-polyOut : Result String (List String)
-polyOut =
-  mapErr
-    display
-    (traverse
-      (row =>
-        map
-          (key =>
-            "out msg\{fst row} \{encode (mac key (polyBytes (fst row) (snd row + 1)))}")
-          (oneTimeKeyFromBytes (polyBytes 32 (snd row))))
-      [(0, 1), (1, 3), (15, 5), (16, 7), (17, 9), (64, 11)])
+polyOut : Result Refusal (List String)
+polyOut = traverse polyLine polyMessages
 
 -- `u64` is not audited: every function of an audited module is a root of the
 -- division arm, and `u64.decimal` divides by a non-literal radix. A division in a
@@ -663,35 +716,17 @@ polyProbe () = Probe {
 }
 
 {- | The probe tainted the one-time key and the messages of 0, 1, 15, 16, 17
-   and 64 bytes: six tags, each with a `taint` line for its first and its
-   last byte (the harness fails the audit when one is zero). Both levels are
-   clean, and the declassified tags equal the library's over the same public
-   inputs. -}
-test "Poly1305: mac over a tainted one-time key and tainted messages is clean at O0 and O2" = withToolchain
-  (tc =>
-    let audit = runAudit tc (polyProbe ())
-    let o0 = audit O0
-    let o2 = audit O2
-    expectAll [
-      clean "Poly1305 at O0" o0,
-      clean "Poly1305 at O2" o2,
-      expectEqual (Ok 6) (map length polyOut),
-      expectEqual polyOut (stdoutLines "out " o0),
-      expectEqual polyOut (stdoutLines "out " o2),
-      expectEqual (Ok 12) (map length (stdoutLines "taint " o0)),
-      expectEqual (Ok 12) (map length (stdoutLines "taint " o2)),
-    ])
+   and 64 bytes: each tag has a `taint` line for its first and its last
+   byte. Both levels are clean, and the declassified tags equal the
+   library's over the same public inputs. -}
+test "Poly1305: mac over a tainted one-time key and tainted messages is clean at O0 and O2" =
+  primitiveRow "Poly1305" (polyProbe ()) polyOut (Ok (2 * length polyMessages))
 
 -- # AEAD
 
--- | Byte `i` of the public pattern for `seed` that the AEAD probe computes,
--- written again here: the probe shares no code with a test.
+-- | Byte `i` of the public pattern for `seed` that the AEAD probe computes.
 aeadPattern : Int -> Int -> Int
 aeadPattern seed i = (61 * seed + 17 * i + 3) % 256
-
-aeadBytes : Int -> Int -> B.Bytes
-aeadBytes seed n =
-  B.fromArrayAssumeByteDomain (arrayMakeWith n (aeadPattern seed))
 
 -- | The plaintext and `aad` lengths the probe runs, as pairs.
 aeadClasses : List (Int, Int)
@@ -703,18 +738,18 @@ aeadClasses =
    unchanged sealed input and 0 for the one with its last byte changed. -}
 aeadLines : (Int, Int) -> Result Refusal (List String)
 aeadLines (m, a) = do
-  key <- aeadKeyFromBytes (aeadBytes 1 32)
-  nonce <- aeadNonceFromBytes (aeadBytes 2 12)
-  sealed <- seal key nonce (aeadBytes (a + 5) a) (aeadBytes (m + 7) m)
+  let bytes = patternBytes aeadPattern
+  key <- aeadKeyFromBytes (bytes 1 32)
+  nonce <- aeadNonceFromBytes (bytes 2 12)
+  sealed <- seal key nonce (bytes (a + 5) a) (bytes (m + 7) m)
   Ok [
     "out seal.\{intToString m}.\{intToString a} \{encode sealed}",
     "out ok.\{intToString m}.\{intToString a} 1",
     "out bad.\{intToString m}.\{intToString a} 0",
   ]
 
-aeadOut : Result String (List String)
-aeadOut =
-  mapErr display (map (flatMap identity) (traverse aeadLines aeadClasses))
+aeadOut : Result Refusal (List String)
+aeadOut = map (flatMap identity) (traverse aeadLines aeadClasses)
 
 aeadProbe : Unit -> <Env "MEDAKA_ROOT"> Probe
 aeadProbe () = Probe {
@@ -729,27 +764,15 @@ aeadProbe () = Probe {
   ],
 }
 
-{- | The probe ran 24 classes (six plaintext lengths by four `aad` lengths):
-   `seal` over a tainted key and plaintext, and `tagCheck` over a tainted key
-   for a good and a changed tag. Each class prints 4 `taint` lines (the
-   sealed output's first and last byte, and the two bits), which the harness
-   fails the audit on when one is zero, and 3 `out` lines. Both levels are
-   clean, and the declassified outputs equal the library's over the same
-   public inputs, the verdict bits being 1 and 0. -}
-test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted key are clean at O0 and O2" = withToolchain
-  (tc =>
-    let audit = runAudit tc (aeadProbe ())
-    let o0 = audit O0
-    let o2 = audit O2
-    expectAll [
-      clean "AEAD at O0" o0,
-      clean "AEAD at O2" o2,
-      expectEqual (Ok 72) (map length aeadOut),
-      expectEqual aeadOut (stdoutLines "out " o0),
-      expectEqual aeadOut (stdoutLines "out " o2),
-      expectEqual (Ok 96) (map length (stdoutLines "taint " o0)),
-      expectEqual (Ok 96) (map length (stdoutLines "taint " o2)),
-    ])
+{- | The probe ran every pair of plaintext length and `aad` length in
+   `aeadClasses`: `seal` over a tainted key and plaintext, and `tagCheck`
+   over a tainted key for a good and a changed tag. Each class prints 4
+   `taint` lines (the sealed output's first and last byte, and the two bits),
+   which the harness fails the audit on when one is zero, and 3 `out` lines.
+   Both levels are clean, and the declassified outputs equal the library's
+   over the same public inputs, the verdict bits being 1 and 0. -}
+test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted key are clean at O0 and O2" =
+  primitiveRow "AEAD" (aeadProbe ()) aeadOut (Ok (4 * length aeadClasses))
 
 -- # The real modules' lifted loops
 
@@ -799,14 +822,13 @@ test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
     "lib/chacha20.mdk"
     [
       (
-        "    go n s = if n == 0 then s else go (n - 1) (doubleRound s)\n",
+        "    go n s = if n == 0 then s else go (n - 1) (doubleRound s)",
         """    go n s =
       if n == 0 then
         s
       else
         let t = doubleRound s
-        go (n - 1) (if U32.toInt t.c0.b > 100 then t else t)
-""",
+        go (n - 1) (if U32.toInt t.c0.b > 100 then t else t)""",
       ),
     ]
     (flagged "the ChaCha20 mutant at O0" [
@@ -821,7 +843,11 @@ test "HKDF mutant: a secret if in blocks' loop is red at O0" =
     ["lib/refusal.mdk"]
     "lib/hkdf.mdk"
     [
-      ("import bytes as B\n", "import bytes as B\nimport u8 as U8\n"),
+      (
+        "import bytes as B",
+        """import bytes as B
+import u8 as U8""",
+      ),
       (
         "        t :: go (i + 1) t",
         "        t :: go (i + 1) (if U8.toInt t[0] > 100 then t else t)",

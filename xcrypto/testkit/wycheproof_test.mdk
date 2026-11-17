@@ -4,7 +4,8 @@
    and checks, per suite, that the cases found equal `numberOfTests` and that
    no `tcId` repeats. The controls run the same two checks over synthetic
    suites so each is shown able to fire, and show that an unknown `result`
-   string is an `Err`. -}
+   string is an `Err`. The last section holds the helpers the vector tests
+   share, each over a synthetic suite. -}
 import bytes.{toArray}
 import fs.{walkFiles}
 import json.{Json(..), jArray, jObject, stringify}
@@ -20,13 +21,30 @@ import test.{
 import test_process.{underRoot}
 import testkit.wycheproof.{
   Case(..),
+  Counts(..),
   Group(..),
   Suite(..),
   Verdict(..),
+  aeadSuite,
+  countFlag,
+  countOf,
+  countsOf,
+  entriesOf,
+  flaggedCount,
+  gradeRows,
+  gradeWith96BitNonce,
   hexField,
+  inClass,
+  loadCases,
   loadSuite,
+  nonceBits,
   parseSuite,
+  pattern,
+  strided,
   suiteCases,
+  suitePath,
+  validCases,
+  zeros,
 }
 
 -- # The checks
@@ -70,22 +88,23 @@ suiteText declared cases = suiteOf declared (map caseJson cases)
 
 -- | A suite of one group declaring `declared` cases, holding the case objects `cases`.
 suiteOf : Int -> List Json -> String
-suiteOf declared cases =
+suiteOf declared cases = suiteOfGroups declared [
+  jObject [
+    ("type", JString "TestGroup"),
+    ("key", JString "gk"),
+    ("tests", jArray cases),
+  ],
+]
+
+-- | A suite declaring `declared` cases, holding the group objects `groups`.
+suiteOfGroups : Int -> List Json -> String
+suiteOfGroups declared groups =
   stringify
     (jObject [
       ("algorithm", JString "TEST"),
       ("schema", JString "test_schema_v1.json"),
       ("numberOfTests", JInt declared),
-      (
-        "testGroups",
-        jArray [
-          jObject [
-            ("type", JString "TestGroup"),
-            ("key", JString "gk"),
-            ("tests", jArray cases),
-          ],
-        ],
-      ),
+      ("testGroups", jArray groups),
     ])
 
 verdictsOf : Result String Suite -> Result String (List (Int, Verdict))
@@ -217,3 +236,122 @@ test "real tree: tcIds are unique within every suite" =
   expectNoFindings
     "tcIds"
     (map (findingsOver duplicateIds) (loadAll (suiteDir ())))
+
+-- # What the vector tests share
+
+-- | A case holding the hex `msg`, with the given `result` and `flags`.
+hexCaseJson : Int -> String -> List String -> String -> Json
+hexCaseJson n result flags msg = jObject [
+  ("tcId", JInt n),
+  ("comment", JString "a comment"),
+  ("flags", jArray (map JString flags)),
+  ("result", JString result),
+  ("msg", JString msg),
+]
+
+-- | A group whose nonce is `bits` wide, holding the case objects `cases`.
+ivGroupJson : Int -> List Json -> Json
+ivGroupJson bits cases = jObject [
+  ("type", JString "TestGroup"),
+  ("ivSize", JInt bits),
+  ("tests", jArray cases),
+]
+
+{- | Five cases in two groups: tcIds 1, 2 and 5 in a 96-bit group (valid,
+   invalid, valid) and 3 and 4 in a 64-bit one (valid, acceptable). The
+   messages of the valid cases are 0, 2 and 2 bytes long, and `Ktv` is on
+   the valid cases 1 and 3. -}
+nonceSuite : Result String Suite
+nonceSuite =
+  parseSuite
+    (suiteOfGroups 5 [
+      ivGroupJson 96 [
+        hexCaseJson 1 "valid" ["Ktv"] "",
+        hexCaseJson 2 "invalid" ["ModifiedTag"] "00",
+        hexCaseJson 5 "valid" ["Pseudorandom"] "00ff",
+      ],
+      ivGroupJson 64 [
+        hexCaseJson 3 "valid" ["Ktv"] "0011",
+        hexCaseJson 4 "acceptable" [] "00",
+      ],
+    ])
+
+nonceRows : Result String (List (Group, Case))
+nonceRows = map suiteCases nonceSuite
+
+test "nonceBits: the ivSize of a group, an Err naming it when the group has none" = expectAll
+  [
+    expectEqual
+      (Ok [96, 64])
+      (andThen nonceSuite (s => traverse nonceBits s.groups)),
+    expectErrContains
+      "ivSize"
+      (andThen (parseSuite (suiteText 1 [(1, "valid")])) (s =>
+        traverse nonceBits s.groups)),
+  ]
+
+test "gradeWith96BitNonce: grades a valid case in a 96-bit group, finds a valid case with another nonce, skips the rest" =
+  let grade c = Ok ["graded \{intToString c.tcId}"]
+  expectEqual
+    (Ok [
+      "graded 1",
+      "graded 5",
+      "tcId 3: a valid case with a 64-bit nonce",
+    ])
+    (andThen nonceRows (gradeRows (gradeWith96BitNonce grade)))
+
+test "gradeRows: the findings of every row in order, the first Err otherwise" = expectAll
+  [
+    expectEqual
+      (Ok ["1", "2", "3"])
+      (gradeRows (n => Ok [intToString n]) [1, 2, 3]),
+    expectErrContains
+      "bad two"
+      (gradeRows (n => if n == 2 then Err "bad two" else Ok []) [1, 2, 3]),
+  ]
+
+test "countsOf, countOf, countFlag and validCases count the rows by verdict and flag" = expectAll
+  [
+    expectEqual
+      (Ok Counts { total = 5, valid = 3, invalid = 1 })
+      (map countsOf nonceRows),
+    expectEqual (Ok 1) (map (countOf Acceptable) nonceRows),
+    expectEqual (Ok 2) (map (countFlag "Ktv") nonceRows),
+    expectEqual
+      (Ok [1, 5, 3])
+      (map (rs => map (c => c.tcId) (validCases rs)) nonceRows),
+  ]
+
+test "entriesOf, inClass and flaggedCount classify the valid cases by the length of a hex field" =
+  let entries = andThen nonceRows (entriesOf "msg")
+  expectAll [
+    expectEqual
+      (Ok [1, 2])
+      (map (es => [inClass 0 0 es, inClass 1 5 es]) entries),
+    expectEqual
+      (Ok [2, 0, 1])
+      (map
+        (es => [
+          flaggedCount "Ktv" es,
+          flaggedCount "ModifiedTag" es,
+          flaggedCount "Pseudorandom" es,
+        ])
+        entries),
+    expectErrContains "no key \"nokey\"" (andThen nonceRows (entriesOf "nokey")),
+  ]
+
+test "loadCases reads every case the vendored suite declares, and an Err naming a missing file" = expectAll
+  [
+    expectEqual
+      (map (s => s.declaredCount) (loadSuite (suitePath aeadSuite)))
+      (map length (loadCases aeadSuite)),
+    expectErrContains "no_such_suite.json" (loadCases "no_such_suite.json"),
+  ]
+
+test "pattern, strided and zeros give the public byte patterns" = expectAll [
+  expectEqual [|1, 8, 15|] (toArray (pattern 1 3)),
+  expectEqual [|250, 1, 8|] (toArray (pattern 250 3)),
+  expectEqual [|5, 8, 11, 14|] (toArray (strided 5 3 4)),
+  expectEqual [|0, 0, 0|] (toArray (zeros 3)),
+  expectEqual [||] (toArray (zeros 0)),
+]

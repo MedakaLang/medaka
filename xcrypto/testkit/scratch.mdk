@@ -3,7 +3,9 @@
 
    Test-support code, imported by the `*_test` modules of all three, which
    cannot import each other. `withTree` builds a tree of files in a scratch
-   directory, and `withTreeIn` in one inside a given directory; `oneFinding`,
+   directory, and `withTreeIn` in one inside a given directory; `manifest`
+   and `manifestAt` write the `medaka.toml` of such a tree; `mustRefuse`
+   grades the must-refuse fixture of a secret type in `lib/`; `oneFinding`,
    `flagged` and `clean` grade a `Result String
    Report` by what it holds; `ledgerText` renders a provenance ledger. -}
 
@@ -17,8 +19,15 @@ import test.{
   expectFindings,
   expectLineContainsAll,
   expectNoFindings,
+  expectTextContainsAll,
 }
-import test_process.{boundedVerb, expectSpawnOk, withScratchDir}
+import test_process.{
+  boundedVerb,
+  expectSpawnOk,
+  medakaBin,
+  underRoot,
+  withScratchDir,
+}
 import testkit.boundary.{Report(..)}
 
 -- # Scratch trees
@@ -78,6 +87,121 @@ withTreeIn parent files grade =
         "a directory in \{parent}"
         "none"
     Err e => Fail "could not run mktemp: \{e}" "a directory in \{parent}" "none"
+
+-- # Manifests
+
+-- | A `medaka.toml` at `path` that names the package `name`.
+export
+manifestAt : String -> String -> (String, String)
+manifestAt path name = (
+  path,
+  """[package]
+name = "\{name}"
+version = "0.1.0"
+""",
+)
+
+-- | The `medaka.toml` at the root of a scratch project named `name`.
+export
+manifest : String -> (String, String)
+manifest name = manifestAt "medaka.toml" name
+
+-- # Must-refuse fixtures
+
+{- | A secret type's must-refuse fixture. `target` is the module of `lib/`
+   that defines `types`, and `deps` the other modules of `lib/` it imports,
+   each read from the real tree. `misuse` is a program that uses every type
+   in `types` with `==`, `debug`, interpolation and `hash`, and `honest` one
+   that uses the module as it is meant to be used. -}
+public export data MustRefuse = MustRefuse {
+  target : String,
+  deps : List String,
+  types : List String,
+  misuse : String,
+  honest : String,
+}
+
+-- | The interfaces a secret type must not have, as `medaka check` names them.
+forbiddenInterfaces : List String
+forbiddenInterfaces = ["Eq", "Debug", "Display", "Hashable"]
+
+-- | The impls of the four forbidden interfaces for the type `t`.
+implsFor : String -> String
+implsFor t =
+  """
+impl Eq \{t} where
+  eq _ _ = True
+
+impl Debug \{t} where
+  debug _ = "\{t}"
+
+impl Display \{t} where
+  display _ = "\{t}"
+
+impl Hashable \{t} where
+  hash _ = 0
+
+"""
+
+-- | `source` with the forbidden impls added for each of `types`.
+withImpls : List String -> String -> String
+withImpls types source = source ++ join "" (map implsFor types)
+
+-- | The text of `xcrypto/lib/<name>.mdk`, paired with `name`.
+libText : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (String, String)
+libText name =
+  map (text => (name, text)) (readFile (underRoot "xcrypto/lib/\{name}.mdk"))
+
+libFile : (String, String) -> (String, String)
+libFile (name, text) = ("lib/\{name}.mdk", text)
+
+{- | `medaka check` of `useText` in a scratch project holding `libs` and
+   `lib/<target>.mdk` as `targetText`, graded by its exit code and its
+   output. -}
+checked : MustRefuse ->
+  List (String, String) ->
+  String ->
+  String ->
+  (Int -> String -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+checked fixture libs targetText useText grade =
+  let bin = medakaBin ()
+  let files =
+    [manifest "misuse"]
+      ++ map libFile libs
+      ++ [libFile (fixture.target, targetText), ("use.mdk", useText)]
+  withTree files (dir => match boundedVerb bin ["check", "\{dir}/use.mdk"]
+    Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
+    Ok (code, out, err) => grade code (out ++ err))
+
+{- | The scratch project is sound (the honest use checks clean), every
+   misuse of every type is refused with the missing impl named, and the same
+   misuses check clean once the types are given the impls, so the fixture can
+   go red. -}
+export
+mustRefuse : MustRefuse ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+mustRefuse fixture = match (
+  traverse libText fixture.deps,
+  libText fixture.target,
+)
+  (Err e, _) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
+  (_, Err e) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
+  (Ok libs, Ok (_, real)) => expectAll [
+    checked fixture libs real fixture.honest (code _ => expectEqual 0 code),
+    checked fixture libs real fixture.misuse (code err => expectAll [
+      expectEqual 1 code,
+      expectTextContainsAll
+        (flatMap
+          (t => map (i => "no impl of \{i} for \{t}") forbiddenInterfaces)
+          fixture.types)
+        err,
+    ]),
+    checked fixture libs (withImpls
+      fixture.types
+      real) fixture.misuse (code _ =>
+      expectEqual 0 code),
+  ]
 
 -- # Reports
 

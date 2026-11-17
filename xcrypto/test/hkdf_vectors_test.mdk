@@ -1,49 +1,44 @@
 {- | `lib.hkdf` against every case of the vendored Wycheproof
-   `hkdf_sha256_test.json`: 86 cases, 83 `valid` and 3 `invalid`.
+   `hkdf_sha256_test.json`.
 
    A `valid` case holds when `expand (extract salt ikm) info size` is exactly
-   the case's `okm`. An `invalid` case, here the three `SizeTooLarge` ones
-   with `size` 8161, holds when `expand` refuses. The counts are asserted
-   beside the findings, so a suite that loads empty or loses a group cannot
-   pass. The last test is the must-refuse fixture for `Prk`: `==`, `debug`,
-   interpolation and `hash` of one fail `medaka check`. It and the loader spawn
-   `medaka` and read files, so the file runs natively. -}
+   the case's `okm`. An `invalid` case, here the `SizeTooLarge` ones with
+   `size` past `maxLength`, holds when `expand` refuses with `OutOfRange` for
+   that size. The counts are asserted beside the findings, so a suite that
+   loads empty or loses a group cannot pass. The last test is the
+   must-refuse fixture for `Prk`: `==`, `debug`, interpolation and `hash` of
+   one fail `medaka check`. It and the loader spawn `medaka` and read files,
+   so the file runs natively. -}
 import bytes.{Bytes, fromU8Array}
 import bytes as B
 import json.{Json, asInt, get}
 import lib.hkdf.{expand, extract, maxLength, prkFromBytes}
 import lib.refusal.{Refusal(..)}
-import test.{
-  Expectation(..),
-  expectAll,
-  expectEqual,
-  expectNoFindings,
-  expectTextContainsAll,
-}
-import test_process.{boundedVerb, medakaBin, underRoot}
-import testkit.scratch.{withTree}
+import test.{expectAll, expectEqual, expectNoFindings}
+import testkit.scratch.{MustRefuse(..), mustRefuse}
 import testkit.wycheproof.{
   Case(..),
+  Counts(..),
+  Group(..),
   Verdict(..),
+  countsOf,
+  gradeRows,
   hexField,
-  loadSuite,
-  suiteCases,
+  loadCases,
 }
 
-suitePath : Unit -> <Env "MEDAKA_ROOT"> String
-suitePath () = underRoot "xcrypto/test/vectors/wycheproof/hkdf_sha256_test.json"
-
--- | Every case of the HKDF suite at `path`.
-loadCases : String -> <FileRead> Result String (List Case)
-loadCases path = map (s => map snd (suiteCases s)) (loadSuite path)
+hkdfSuite : String
+hkdfSuite = "hkdf_sha256_test.json"
 
 sizeOf : Json -> Result String Int
 sizeOf j =
   toResult "case has no integer \"size\"" (andThen (get "size" j) asInt)
 
--- | The finding for `c`, given what `expand` returned and the case's `okm`.
-verdictFindings : Case -> Result Refusal Bytes -> Bytes -> List String
-verdictFindings c got okm =
+{- | The finding for `c`, given the `size` it asked for, what `expand`
+   returned and the case's `okm`. An invalid case holds only when `expand`
+   refused with `OutOfRange` for a `size` past `maxLength`. -}
+verdictFindings : Case -> Int -> Result Refusal Bytes -> Bytes -> List String
+verdictFindings c size got okm =
   let at = "tcId \{intToString c.tcId}"
   match c.verdict
     Valid => match got
@@ -51,57 +46,60 @@ verdictFindings c got okm =
       Ok _ => ["\{at}: output differs from okm"]
       Err e => ["\{at}: a valid case was refused: \{e}"]
     Invalid => match got
-      Err _ => []
       Ok _ => ["\{at}: an invalid case was accepted"]
+      Err e =>
+        let sizeRefusal =
+          elem "SizeTooLarge" c.flags
+            && size > maxLength
+            && e == OutOfRange "hkdf output length" 0 maxLength size
+        if sizeRefusal then
+          []
+        else
+          ["\{at}: an invalid case was refused for another reason: \{e}"]
     Acceptable => ["\{at}: this suite has no acceptable cases"]
 
 -- | Runs one case through the library.
-gradeCase : Case -> Result String (List String)
-gradeCase c = do
+gradeCase : (Group, Case) -> Result String (List String)
+gradeCase (_, c) = do
   ikm <- hexField "ikm" c.fields
   salt <- hexField "salt" c.fields
   info <- hexField "info" c.fields
   okm <- hexField "okm" c.fields
   size <- sizeOf c.fields
-  Ok (verdictFindings c (expand (extract salt ikm) info size) okm)
-
-countOf : Verdict -> List Case -> Int
-countOf v cases = count (c => c.verdict == v) cases
-
--- | `(cases, valid, invalid)`.
-countsOf : List Case -> (Int, Int, Int)
-countsOf cases = (length cases, countOf Valid cases, countOf Invalid cases)
+  Ok (verdictFindings c size (expand (extract salt ikm) info size) okm)
 
 {- | The invalid cases that carry the `SizeTooLarge` flag: the refusals this
    module exists to hold. -}
-tooLarge : List Case -> Int
-tooLarge cases =
-  count (c => c.verdict == Invalid && elem "SizeTooLarge" c.flags) cases
+tooLarge : List (Group, Case) -> Int
+tooLarge rows =
+  count
+    (c => c.verdict == Invalid && elem "SizeTooLarge" c.flags)
+    (map snd rows)
 
-test "every case of hkdf_sha256_test.json: 83 valid equal okm, 3 invalid are refused" =
-  let cases = loadCases (suitePath ())
+test "every case of hkdf_sha256_test.json: valid ones equal okm, invalid ones are refused" =
+  let rows = loadCases hkdfSuite
   expectAll [
-    expectEqual (Ok (86, 83, 3)) (map countsOf cases),
-    expectEqual (Ok 3) (map tooLarge cases),
-    expectNoFindings
-      "hkdf vectors"
-      (andThen cases (cs => map (flatMap identity) (traverse gradeCase cs))),
+    expectEqual
+      (Ok Counts { total = 86, valid = 83, invalid = 3 })
+      (map countsOf rows),
+    expectEqual (Ok 3) (map tooLarge rows),
+    expectNoFindings "hkdf vectors" (andThen rows (gradeRows gradeCase)),
   ]
 
--- | `n` bytes `0x0b`, a public PRK pattern for the boundary controls.
-pattern : Int -> Bytes
-pattern n = fromU8Array (arrayMake n 0x0b)
+-- | `n` bytes `0x0b`, a public PRK input for the boundary controls.
+repeatedByte : Int -> Bytes
+repeatedByte n = fromU8Array (arrayMake n 0x0b)
 
 -- | `expand` of a PRK made from 32 bytes, with `size` output bytes, reduced to its length.
 lengthOf : Int -> Result Refusal Int
 lengthOf size = do
-  prk <- prkFromBytes (pattern 32)
-  out <- expand prk (pattern 0) size
+  prk <- prkFromBytes (repeatedByte 32)
+  out <- expand prk (repeatedByte 0) size
   Ok (B.length out)
 
 -- | `prkFromBytes` of `n` bytes, reduced to whether it was accepted.
 accepts : Int -> Result Refusal Unit
-accepts n = map (_ => ()) (prkFromBytes (pattern n))
+accepts n = map (_ => ()) (prkFromBytes (repeatedByte n))
 
 test "expand refuses a size outside 0 to 8160 and keeps both ends" = expectAll [
   expectEqual 8160 maxLength,
@@ -123,10 +121,6 @@ test "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" = expectA
   ]
 
 -- # A `Prk` cannot be compared, shown, interpolated or hashed
-
-manifest : (String, String)
-manifest =
-  ("medaka.toml", "[package]\nname = \"misuse\"\nversion = \"0.1.0\"\n")
 
 -- | Uses of a `Prk` that the type must refuse: `==`, `debug`, interpolation and `hash`.
 misuseSource : String
@@ -158,58 +152,11 @@ derive : Bytes -> Result Refusal Bytes
 derive b = expand (extract b b) b 16
 """
 
--- | `lib/hkdf.mdk` with the four impls `Prk` must not have.
-withImpls : String -> String
-withImpls source =
-  source
-    ++ "\nimpl Eq Prk where\n  eq _ _ = True\n\nimpl Debug Prk where\n  debug _ = \"Prk\"\n\nimpl Display Prk where\n  display _ = \"Prk\"\n\nimpl Hashable Prk where\n  hash _ = 0\n"
-
-{- | `medaka check` of `use` in a scratch project holding `hkdfText` as
-   `lib/hkdf.mdk` and `refusalText` as `lib/refusal.mdk`, which it imports,
-   graded by its exit code and its stderr. -}
-checked : String ->
-  String ->
-  String ->
-  (Int -> String -> Expectation) ->
-  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-checked refusalText hkdfText useText grade =
-  let bin = medakaBin ()
-  withTree
-    [
-      manifest,
-      ("lib/refusal.mdk", refusalText),
-      ("lib/hkdf.mdk", hkdfText),
-      ("use.mdk", useText),
-    ]
-    (dir => match boundedVerb bin ["check", "\{dir}/use.mdk"]
-      Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
-      Ok (code, out, err) => grade code (out ++ err))
-
-realSource : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
-realSource name = readFile (underRoot "xcrypto/lib/\{name}.mdk")
-
-{- | The scratch project is sound (the honest use checks clean), the four
-   misuses are each refused with the missing impl named, and the same
-   misuses check clean once `Prk` is given the impls, so the fixture can go
-   red. -}
-test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check" =
-  match (realSource "refusal", realSource "hkdf")
-    (Err e, _) =>
-      Fail "could not read lib/refusal.mdk: \{e}" "its text" "an Err"
-    (_, Err e) => Fail "could not read lib/hkdf.mdk: \{e}" "its text" "an Err"
-    (Ok refusal, Ok real) => expectAll [
-      checked refusal real honestSource (code _ => expectEqual 0 code),
-      checked refusal real misuseSource (code err => expectAll [
-        expectEqual 1 code,
-        expectTextContainsAll
-          [
-            "no impl of Eq for Prk",
-            "no impl of Debug for Prk",
-            "no impl of Display for Prk",
-            "no impl of Hashable for Prk",
-          ]
-          err,
-      ]),
-      checked refusal (withImpls real) misuseSource (code _ =>
-        expectEqual 0 code),
-    ]
+test "must-refuse: ==, debug, interpolation and hash of a Prk fail medaka check" = mustRefuse
+  MustRefuse {
+    target = "hkdf",
+    deps = ["refusal"],
+    types = ["Prk"],
+    misuse = misuseSource,
+    honest = honestSource,
+  }
