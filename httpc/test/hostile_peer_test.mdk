@@ -360,12 +360,12 @@ test "HP17: a 204 with no framing then 3 more bytes is Done 204 with excess 3" =
 -- # Bodiless statuses with a framing field
 
 -- RFC 9112 section 6.3 rule 1 ends a 1xx, 204 or 304 response at its head
--- whatever its fields say; the stdlib frames it by `content-length` or
--- `transfer-encoding` (limit L4), and the engine takes its framing from the
--- stdlib. These tests hold today's verdict so a stdlib fix turns them red;
--- the defect is drafted in `followups/stdlib-http-bodiless-status-framed-by-fields.md`.
--- By the RFC, an interim row is ResponseMalformed at the close (the bytes
--- after its head are not a status line), and a 204 or 304 row is
+-- whatever its fields say, but the stdlib frames it by `content-length` or
+-- `transfer-encoding` (limit L4), so it would read the peer's next bytes as
+-- the body. The engine refuses such a head, reading field names only. Once
+-- the stdlib frames these statuses by the status alone (drafted in
+-- `followups/stdlib-http-bodiless-status-framed-by-fields.md`), the refusal
+-- goes: an interim row becomes a drop and a 204 or 304 row becomes
 -- `done code "" (stringLength (good ++ final200))`.
 
 -- A framing field, and the body `GOOD` written in that framing.
@@ -386,21 +386,48 @@ eachFraming statusLine want =
         (field, fed "\{statusLine}\r\n\{field}\r\n\r\n\{good}\{final200}" want))
       framings)
 
-test "stdlib defect, invert when fixed: a 100 with a framing field takes the next bytes as its body" =
-  eachFraming "HTTP/1.1 100 Continue" (done 200 "hi" 0)
+test "framing guard: a 100 with a framing field is ResponseMalformed" =
+  eachFraming "HTTP/1.1 100 Continue" malformed
 
-test "stdlib defect, invert when fixed: a 103 with a framing field takes the next bytes as its body" =
-  eachFraming "HTTP/1.1 103 Early Hints" (done 200 "hi" 0)
+test "framing guard: a 103 with a framing field is ResponseMalformed" =
+  eachFraming "HTTP/1.1 103 Early Hints" malformed
 
-test "stdlib defect, invert when fixed: a 204 with a framing field takes the next bytes as its body" =
-  eachFraming
-    "HTTP/1.1 204 No Content"
-    (done 204 "GOOD" (stringLength final200))
+test "framing guard: a 199 with a framing field is ResponseMalformed" =
+  eachFraming "HTTP/1.1 199 Misc" malformed
 
-test "stdlib defect, invert when fixed: a 304 with a framing field takes the next bytes as its body" =
-  eachFraming
-    "HTTP/1.1 304 Not Modified"
-    (done 304 "GOOD" (stringLength final200))
+test "framing guard: a 204 with a framing field is ResponseMalformed" =
+  eachFraming "HTTP/1.1 204 No Content" malformed
+
+test "framing guard: a 304 with a framing field is ResponseMalformed" =
+  eachFraming "HTTP/1.1 304 Not Modified" malformed
+
+test "framing guard: a field name is matched in any case" =
+  expectEach
+    (map
+      (field => (
+        field,
+        fed "HTTP/1.1 204 No Content\r\n\{field}\r\n\r\nGOOD" malformed,
+      ))
+      ["Content-Length: 4", "CONTENT-LENGTH: 4", "Transfer-Encoding: chunked"])
+
+test "framing guard: a field that only contains the name does not trigger it" =
+  expectEach
+    (map
+      (row => (
+        fst row,
+        fed
+          "\{fst row}\r\nx-content-length-hint: 1\r\ntransfer-encoding-x: 2\r\n\r\n"
+          (snd row),
+      ))
+      [
+        ("HTTP/1.1 204 No Content", done 204 "" 0),
+        ("HTTP/1.1 304 Not Modified", done 304 "" 0),
+      ])
+
+test "framing guard: a 100 with content-length, a good 200, then an evil 200 is refused, not Done 200 EVIL" =
+  fed
+    "HTTP/1.1 100 Continue\r\ncontent-length: 42\r\n\r\n\{final200}HTTP/1.1 200 OK\r\ncontent-length: 4\r\n\r\nEVIL"
+    malformed
 
 -- # Framing forms the stdlib refuses beyond the table
 

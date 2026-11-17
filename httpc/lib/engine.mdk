@@ -48,14 +48,19 @@
 
    Limit L4: a 1xx, 204 or 304 response is framed by its `content-length`
    or `transfer-encoding` field, as the stdlib frames it, where RFC 9112
-   section 6.3 rule 1 ends it at its head. A peer that sends such a
-   field has the bytes that follow read as the response's body. The engine
-   cannot correct this without rewriting the peer's head, so it is pinned
-   until the stdlib changes. -}
+   section 6.3 rule 1 ends it at its head. The engine refuses such a head
+   as `ResponseMalformed`, on the first head of the exchange and on each
+   interim response's, since the stdlib would read the bytes that follow as
+   the response's body and the engine cannot correct that without
+   rewriting the peer's head. It reads the head's field names for this
+   refusal only, never a value or a chunk size; where a response ends is
+   still the stdlib's alone. The refusal is deleted when the stdlib frames
+   those statuses by the status alone, and a 304 with a `content-length`
+   (RFC 9110 section 8.6) is then deliverable. -}
 
 import bytebuilder.{Builder, buildBytes, builderParts, emitBytes, newBuilder}
 import bytes as B
-import bytes.{Bytes}
+import bytes.{Bytes, encodeUtf8}
 import http as H
 import http.{HttpParseFailure(..)}
 import lib.error.{Ceiling(..), HttpError(..)}
@@ -230,13 +235,112 @@ headTooLong =
       "httpc: the head has no blank line within \{intToString headLimit} bytes")
 
 -- The head alone, parsed once: a stdlib ceiling it passes fails now, before
--- the body arrives.
+-- the body arrives; so does a bodiless status that carries a framing field.
 checkHead : Int -> Int -> Engine -> Step
 checkHead headEnd visible engine =
   match H.parseResponseClassified (prefix headEnd engine)
     Err (HttpResourceExcess message) =>
       Failed (CeilingExceeded ParserCeiling message)
-    _ => boundary visible engine
+    _ =>
+      let (block, _) = builderParts engine.buffer
+      if framedBodiless block headEnd then
+        Failed (ResponseMalformed framedBodilessMessage)
+      else
+        boundary visible engine
+
+framedBodilessMessage : String
+framedBodilessMessage =
+  "httpc: a 1xx, 204 or 304 response carries a content-length or transfer-encoding field; RFC 9112 section 6.3 ends it at its head, but the stdlib frames it by the field"
+
+-- Whether the head, which ends at `headEnd`, has a status of 1xx, 204 or 304
+-- and a field named `content-length` or `transfer-encoding`. Only the status
+-- code and the field names are read, never a value; a status line that does
+-- not read as `HTTP/` then a version, a space and three digits is left to
+-- the stdlib.
+framedBodiless : MutBytes -> Int -> Bool
+framedBodiless block headEnd = match statusCode block headEnd
+  Some code => bodilessStatus code && hasFramingField block headEnd
+  None => False
+
+bodilessStatus : Int -> Bool
+bodilessStatus code = code >= 100 && code < 200 || code == 204 || code == 304
+
+byteAt : MutBytes -> Int -> Int
+byteAt block i = U8.toInt block[i]
+
+-- The status code of a head's first line: the three digits after the first
+-- space, which `HTTP/` (in any case) must open the line before.
+statusCode : MutBytes -> Int -> Option Int
+statusCode block headEnd = if notHttp then None else flatMap digits (spaceFrom 5)
+  where
+    notHttp = headEnd < 16 || not (nameSpells block 0 httpPrefix 5)
+    spaceFrom i =
+      if i + 4 > headEnd || byteAt block i == 13 then
+        None
+      else if byteAt block i == 32 then
+        Some i
+      else
+        spaceFrom (i + 1)
+    digits space =
+      let at = space + 1
+      let (d1, d2, d3) =
+        (byteAt block at, byteAt block (at + 1), byteAt block (at + 2))
+      if all isDigit [d1, d2, d3] then
+        Some ((d1 - 48) * 100 + (d2 - 48) * 10 + (d3 - 48))
+      else
+        None
+    isDigit d = d >= 48 && d <= 57
+
+-- Whether some header line of the head is named `content-length` or
+-- `transfer-encoding`, in any case: the bytes before its first colon.
+hasFramingField : MutBytes -> Int -> Bool
+hasFramingField block headEnd = go (lineEnd 0 + 2)
+  where
+    go start =
+      if start + 2 > headEnd || byteAt block start == 13 then
+        False
+      else
+        let end = lineEnd start
+        fieldIsFraming start end || go (end + 2)
+    lineEnd i =
+      if i + 1 >= headEnd || byteAt block i == 13 then i else lineEnd (i + 1)
+    fieldIsFraming start end = match colonFrom start end
+      Some colon =>
+        let size = colon - start
+        nameSpells block start contentLengthName size
+          || nameSpells block start transferEncodingName size
+      None => False
+    colonFrom i end =
+      if i >= end then
+        None
+      else if byteAt block i == 58 then
+        Some i
+      else
+        colonFrom (i + 1) end
+
+contentLengthName : Bytes
+contentLengthName = encodeUtf8 "content-length"
+
+transferEncodingName : Bytes
+transferEncodingName = encodeUtf8 "transfer-encoding"
+
+httpPrefix : Bytes
+httpPrefix = encodeUtf8 "http/"
+
+-- Whether the `size` bytes at `start` spell `target`, an all-lowercase name,
+-- ignoring ASCII case in the block; a different length never does.
+nameSpells : MutBytes -> Int -> Bytes -> Int -> Bool
+nameSpells block start target size = size == B.length target && go 0
+  where
+    go i =
+      if i >= size then
+        True
+      else
+        lowerAscii (byteAt block (start + i)) == U8.toInt target[i]
+          && go (i + 1)
+
+lowerAscii : Int -> Int
+lowerAscii c = if 65 <= c && c <= 90 then c + 32 else c
 
 -- Asks the stdlib where the response ends among the first `visible` bytes.
 boundary : Int -> Engine -> Step
