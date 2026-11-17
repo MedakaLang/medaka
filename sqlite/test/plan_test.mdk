@@ -30,12 +30,18 @@ import lib.recordfmt.{Cell(..)}
 import lib.select.{
   Select,
   SqlExpr(..),
+  bareColumn,
+  qualifiedColumn,
   CmpOp(..),
   Literal(..),
   Plan(..),
   selectFrom,
   withWhere,
   mkE,
+  unExpr,
+  columnText,
+  dottedCol,
+  eCol,
   planFor,
   planCandidateRows,
   runPipelineWithPlan,
@@ -212,20 +218,22 @@ test "plan: indexed TEXT equality with duplicates agrees with the forced scan" =
 test "plan: indexed REAL equality agrees with the forced scan" =
   agrees
     mixedDb
-    (whereRaw (EBin OpEq (ECol "r") (ELit (LFloat 1.5))) (selectFrom "mixed"))
+    (whereRaw
+      (EBin OpEq (dottedCol "r") (ELit (LFloat 1.5)))
+      (selectFrom "mixed"))
 
 test "plan: indexed BLOB equality agrees with the forced scan" =
   agrees
     mixedDb
     (whereRaw
-      (EBin OpEq (ECol "b") (ELit (LBlob (arrayFromList [2, 3]))))
+      (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
       (selectFrom "mixed"))
 
 -- `col = NULL` is never true; both arms must produce no rows.
 test "plan: a NULL-targeting equality agrees with the forced scan" =
   agrees
     peopleDb
-    (whereRaw (EBin OpEq (ECol "age") (ELit LNull)) (selectFrom "people"))
+    (whereRaw (EBin OpEq (dottedCol "age") (ELit LNull)) (selectFrom "people"))
 
 -- The planned conjunct narrows; the OTHER conjunct still has to be applied.
 test "plan: a residual conjunct still filters the seeked rows" =
@@ -241,7 +249,9 @@ test "plan: a residual conjunct still filters the seeked rows" =
 test "plan: `literal = column` agrees with the forced scan" =
   agrees
     peopleDb
-    (whereRaw (EBin OpEq (ELit (LInt 25)) (ECol "age")) (selectFrom "people"))
+    (whereRaw
+      (EBin OpEq (ELit (LInt 25)) (dottedCol "age"))
+      (selectFrom "people"))
 
 -- A column with no index: the plan names a seek, row production falls back.
 test "plan: an unindexed column falls back and agrees with the forced scan" =
@@ -253,15 +263,17 @@ test "plan: an unindexed column falls back and agrees with the forced scan" =
 test "plan: a range predicate agrees with the forced scan" =
   agrees
     peopleDb
-    (whereRaw (EBin OpGt (ECol "age") (ELit (LInt 25))) (selectFrom "people"))
+    (whereRaw
+      (EBin OpGt (dottedCol "age") (ELit (LInt 25)))
+      (selectFrom "people"))
 
 test "plan: a top-level OR agrees with the forced scan" =
   agrees
     peopleDb
     (whereRaw
       (EOr
-        (EBin OpEq (ECol "age") (ELit (LInt 25)))
-        (EBin OpEq (ECol "name") (ELit (LText "bob"))))
+        (EBin OpEq (dottedCol "age") (ELit (LInt 25)))
+        (EBin OpEq (dottedCol "name") (ELit (LText "bob"))))
       (selectFrom "people"))
 
 test "plan: no WHERE clause at all agrees with the forced scan" =
@@ -312,7 +324,7 @@ test "planFor: a whole FLOAT literal against the rowid seeks that rowid" =
     (chosen
       peopleDb
       (whereRaw
-        (EBin OpEq (ECol "id") (ELit (LFloat 4.0)))
+        (EBin OpEq (dottedCol "id") (ELit (LFloat 4.0)))
         (selectFrom "people")))
 
 -- Blob targets stay unplanned.  No end-to-end test runs a planned blob plan
@@ -324,7 +336,7 @@ test "planFor: a BLOB target stays a scan" =
     (chosen
       mixedDb
       (whereRaw
-        (EBin OpEq (ECol "b") (ELit (LBlob (arrayFromList [2, 3]))))
+        (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
         (selectFrom "mixed")))
 
 -- A `PlanSeekIndex` on "b", forced BY HAND (bypassing `planFor`, through the
@@ -336,7 +348,7 @@ test "planFor: a BLOB target stays a scan" =
 forcedBlobSelect : Select
 forcedBlobSelect =
   whereRaw
-    (EBin OpEq (ECol "b") (ELit (LBlob (arrayFromList [2, 3]))))
+    (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
     (selectFrom "mixed")
 
 forcedBlobSeekRows : Result String (List (List Cell))
@@ -371,8 +383,8 @@ test "planFor: a top-level OR stays a scan" =
       peopleDb
       (whereRaw
         (EOr
-          (EBin OpEq (ECol "age") (ELit (LInt 25)))
-          (EBin OpEq (ECol "name") (ELit (LText "bob"))))
+          (EBin OpEq (dottedCol "age") (ELit (LInt 25)))
+          (EBin OpEq (dottedCol "name") (ELit (LText "bob"))))
         (selectFrom "people")))
 
 -- ---------------------------------------------------------------------------
@@ -488,7 +500,8 @@ seekColumns : List String
 seekColumns = ["id", "rowid", "ti", "it", "re"]
 
 seekSelect : String -> Literal -> Select
-seekSelect col lit = whereRaw (EBin OpEq (ECol col) (ELit lit)) (selectFrom "m")
+seekSelect col lit =
+  whereRaw (EBin OpEq (dottedCol col) (ELit lit)) (selectFrom "m")
 
 -- The planned rows and the scan's rows of `col = lit`, or the error that stopped either.
 seekVersusScan : String ->
@@ -531,3 +544,20 @@ test "plan: the seek property exercises real seeks, not only scans" =
       Ok (PlanSeekRowid 9),
     ]
     [planOf "ti" (LInt 9), planOf "it" (LText "9"), planOf "id" (LText "9")]
+
+-- The typed builders' dotted-string convention: one `.` splits into
+-- qualifier and column; a lone name is unqualified.  A builder that stopped
+-- splitting would resolve `t.c` as one bare name and break every join that
+-- spells a column through a builder.
+test "ColumnName: columnText prints a reference as SQL writes it" = expectAll [
+  expectEqual "t.c" (columnText (qualifiedColumn "t" "c")),
+  expectEqual "c" (columnText (bareColumn "c")),
+]
+
+test "ColumnName: the typed builders split a dotted string at its dot" = expectAll
+  [
+    expectEqual (ECol (qualifiedColumn "t" "c")) (unExpr (eCol "t.c")),
+    expectEqual (ECol (bareColumn "c")) (unExpr (eCol "c")),
+    expectEqual (ECol (qualifiedColumn "t" "c")) (dottedCol "t.c"),
+    expectEqual (ECol (bareColumn "a.b.c")) (dottedCol "a.b.c"),
+  ]

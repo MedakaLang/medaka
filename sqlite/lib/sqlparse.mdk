@@ -118,6 +118,8 @@ import lib.sqltoken.{lexeme, symbol, word, keyword, sqlIdent}
 import lib.select.{
   SqlExpr(..),
   Compound,
+  columnNamed,
+  columnText,
   AggFn(..),
   aggFnSql,
   Literal(..),
@@ -260,7 +262,7 @@ column = defer
 -- either way, and failing one character deeper is exactly what makes this message
 -- outrank the sibling `choice` branches' shallower ones.
 notCall : String -> Option Char -> Parser SqlExpr
-notCall name None = deferPure (ECol name)
+notCall name None = deferPure (ECol (columnNamed name))
 notCall name (Some _) =
   failWith
     "unsupported function '\{name}' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported"
@@ -997,7 +999,7 @@ hasAggOpt (Some e) = hasAgg e
 -- Ok "upper(name)"
 export
 renderSqlExpr : SqlExpr -> String
-renderSqlExpr (ECol name) = name
+renderSqlExpr (ECol name) = columnText name
 renderSqlExpr (ELit l) = renderLiteral l
 renderSqlExpr (EBin op l r) =
   "(\{renderSqlExpr l} \{cmpText op} \{renderSqlExpr r})"
@@ -1107,7 +1109,7 @@ cmpText OpGe = ">="
 -- Ok "ENot (EAnd (EBin OpGe (ECol a) (ELit (LInt 1))) (EBin OpLe (ECol a) (ELit (LInt 10))))"
 export
 dumpExpr : SqlExpr -> String
-dumpExpr (ECol name) = "ECol \{name}"
+dumpExpr (ECol name) = "ECol \{columnText name}"
 dumpExpr (ELit l) = "ELit (\{dumpLiteral l})"
 dumpExpr (EBin op l r) = "EBin \{dumpCmp op} (\{dumpExpr l}) (\{dumpExpr r})"
 dumpExpr (EArith op l r) =

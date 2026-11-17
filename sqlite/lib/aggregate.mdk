@@ -51,6 +51,9 @@ import lib.sqlite.{Db}
 import lib.rowtype.{RowType}
 import lib.select.{
   SqlExpr(..),
+  bareColumn,
+  columnText,
+  dottedCol,
   AggFn(..),
   Select,
   Expr,
@@ -97,11 +100,11 @@ aggName (AggMax c) = "max(\{c})"
 -- descriptor to the unified aggregate node.
 aggExpr : Agg -> SqlExpr
 aggExpr AggCountStar = EAgg FnCount None
-aggExpr (AggCount c) = EAgg FnCount (Some (ECol c))
-aggExpr (AggSum c) = EAgg FnSum (Some (ECol c))
-aggExpr (AggAvg c) = EAgg FnAvg (Some (ECol c))
-aggExpr (AggMin c) = EAgg FnMin (Some (ECol c))
-aggExpr (AggMax c) = EAgg FnMax (Some (ECol c))
+aggExpr (AggCount c) = EAgg FnCount (Some (dottedCol c))
+aggExpr (AggSum c) = EAgg FnSum (Some (dottedCol c))
+aggExpr (AggAvg c) = EAgg FnAvg (Some (dottedCol c))
+aggExpr (AggMin c) = EAgg FnMin (Some (dottedCol c))
+aggExpr (AggMax c) = EAgg FnMax (Some (dottedCol c))
 
 -- ---------------------------------------------------------------------------
 -- AggQuery + builders (unchanged public surface)
@@ -155,29 +158,34 @@ withHaving e q = { q | having = Some (unExpr e) }
 -- real aggregates and therefore also work in the SELECT list and in ORDER BY.
 -- ---------------------------------------------------------------------------
 
+-- The fake column an `eCount`-style builder makes: its name is the aggregate's
+-- SQL text, never a `table.column` pair, so it is not split at a `.` inside it.
+aggRef : Agg -> SqlExpr
+aggRef a = ECol (bareColumn (aggName a))
+
 export
 eCountStar : Expr Int
-eCountStar = mkE (ECol (aggName AggCountStar))
+eCountStar = mkE (aggRef AggCountStar)
 
 export
 eCount : String -> Expr Int
-eCount c = mkE (ECol (aggName (AggCount c)))
+eCount c = mkE (aggRef (AggCount c))
 
 export
 eSum : String -> Expr a
-eSum c = mkE (ECol (aggName (AggSum c)))
+eSum c = mkE (aggRef (AggSum c))
 
 export
 eAvg : String -> Expr Float
-eAvg c = mkE (ECol (aggName (AggAvg c)))
+eAvg c = mkE (aggRef (AggAvg c))
 
 export
 eMin : String -> Expr a
-eMin c = mkE (ECol (aggName (AggMin c)))
+eMin c = mkE (aggRef (AggMin c))
 
 export
 eMax : String -> Expr a
-eMax c = mkE (ECol (aggName (AggMax c)))
+eMax c = mkE (aggRef (AggMax c))
 
 -- ---------------------------------------------------------------------------
 -- Lowering: AggQuery → Select
@@ -192,7 +200,7 @@ eMax c = mkE (ECol (aggName (AggMax c)))
 export
 toSelect : AggQuery -> Select
 toSelect (AggQuery { from = tbl, where_ = w, groupBy = gcols, aggs = aggs, having = h }) =
-  let keyExprs = map ECol gcols
+  let keyExprs = map dottedCol gcols
   let base =
     withColumns
       (keyExprs ++ map aggExpr aggs)
@@ -212,7 +220,7 @@ applyHaving _ None sel = sel
 applyHaving aggs (Some e) sel = withHavingPred (mkE (substAggNames aggs e)) sel
 
 substAggNames : List Agg -> SqlExpr -> SqlExpr
-substAggNames aggs (ECol name) = match findAggByName aggs name
+substAggNames aggs (ECol name) = match findAggByName aggs (columnText name)
   Some a => aggExpr a
   None => ECol name
 substAggNames _ (ELit lit) = ELit lit
