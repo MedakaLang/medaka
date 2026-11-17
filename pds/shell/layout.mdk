@@ -59,7 +59,9 @@ layoutText = "2\n"
 freshNames : List String
 freshNames = [".lock", "layout.tmp"]
 
--- The name under `accounts/` that holds accounts still being created.
+-- | The name under `accounts/` that holds accounts still being created, and
+-- that no listing of the hosted accounts includes.
+export
 stagingName : String
 stagingName = ".staging"
 

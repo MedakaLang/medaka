@@ -57,6 +57,7 @@ import shell.layout.{
   accountDataDir,
   layoutNames,
   readLayout,
+  stagingName,
   writeGenesisProgress,
   writeHandle,
   writeLayout,
@@ -121,10 +122,6 @@ residueNames = [
   "preferences.tmp",
   "sessions.tmp",
 ]
-
--- The name under `accounts/` that holds accounts still being created.
-stagingName : String
-stagingName = ".staging"
 
 -- The entries of `names` that are in `wanted`, in `wanted`'s order.
 presentIn : List String -> List String -> List String
