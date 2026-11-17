@@ -49,5 +49,6 @@ decodeRows rt keep table xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
     go (row :: rest) acc = do
-      v <- rtDecode rt (tableRowCells table row)
+      cells <- tableRowCells table row
+      v <- rtDecode rt cells
       if keep v then go rest (v :: acc) else go rest acc

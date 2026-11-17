@@ -70,7 +70,7 @@ import lib.sqlite.{
   dbCatalog,
   schemaNotUtf8,
   scanTableRowsIpk,
-  tableRowCells,
+  tableRowsCells,
 }
 import lib.catalog.{
   Catalog,
@@ -173,14 +173,14 @@ collectTableSpecs : Db ->
   List (String, String, Option Int, List (Int, List Cell)) ->
   Result String (List (String, String, Option Int, List (Int, List Cell)))
 collectTableSpecs _ [] acc = Ok (reverse acc)
-collectTableSpecs db (t :: rest) acc = match scanTableRowsIpk db (tableName t)
-  Err err => Err err
-  Ok (_, rows) =>
-    let explicitRows = map (r => (rowRowid r, tableRowCells t r)) rows
-    collectTableSpecs
-      db
-      rest
-      ((tableName t, t.createSql, tableAlias t, explicitRows) :: acc)
+collectTableSpecs db (t :: rest) acc = do
+  (_, rows) <- scanTableRowsIpk db (tableName t)
+  cells <- tableRowsCells t rows
+  let explicitRows = zip (map rowRowid rows) cells
+  collectTableSpecs
+    db
+    rest
+    ((tableName t, t.createSql, tableAlias t, explicitRows) :: acc)
 
 findSpecByName : List (String, String, Option Int, List (Int, List Cell)) ->
   String ->
@@ -722,8 +722,10 @@ dupKeyName (Some (_, name)) = name
 --
 --   The stored `CREATE` text is `renderCreate t`, NOT the user's verbatim SQL.
 --   `sqlite3` reads it back to the same column names and order, the same NOT
---   NULL flags and rowid alias, and the same declared types (bare type words
---   upper-cased, quoted words and strings as written).  What the statement said
+--   NULL flags and rowid alias, and declared types of the same affinity.  The
+--   type text is rewritten: bare type words are upper-cased, a size is re-spaced
+--   (`VARCHAR ( 10 )` becomes `VARCHAR(10)`), and a bracket or backtick quote
+--   becomes double quotes.  What the statement said
 --   beyond that is not kept: a `CONSTRAINT` name, a table-level primary key
 --   (rendered as a column key on the alias), comments and white space.  A table
 --   with any other constraint has a write blocker and is refused.

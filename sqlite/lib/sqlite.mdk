@@ -39,6 +39,7 @@ import lib.btree.{
 }
 import lib.recordfmt.{Cell(..), cellTextBytes, cellToString}
 import lib.catalog as C
+import list.{reverse}
 
 -- | An open database: the parsed header, the whole-file bytes, the catalog of
 --   its `sqlite_master` and the stored names that are not UTF-8.  Abstract:
@@ -282,15 +283,27 @@ columnNames db name = map C.columnNames (findTable db name)
 --   to the table's column count with each missing column's default (see
 --   `lib.catalog.padCells`), and the rowid-alias column, which the record stores
 --   as NULL, replaced by the rowid.  Every reader of a table's rows goes through
---   this one function.
+--   this function or `tableRowsCells`.  An `Err` is a row that needs a `DEFAULT`
+--   the catalog does not evaluate.
 export
-tableRowCells : C.Table -> Row -> List Cell
-tableRowCells table row =
-  substituteAlias
-    (C.tableAlias table)
-    0
-    (rowRowid row)
-    (C.padCells table (rowCells row))
+tableRowCells : C.Table -> Row -> Result String (List Cell)
+tableRowCells table row = do
+  padded <- C.padCells table (rowCells row)
+  Ok (substituteAlias (C.tableAlias table) 0 (rowRowid row) padded)
+
+-- | `tableRowCells` over every row, in order; the first `Err` is the answer.
+export
+tableRowsCells : C.Table -> List Row -> Result String (List (List Cell))
+tableRowsCells table rows = rowsCellsGo table rows []
+
+rowsCellsGo : C.Table ->
+  List Row ->
+  List (List Cell) ->
+  Result String (List (List Cell))
+rowsCellsGo _ [] acc = Ok (reverse acc)
+rowsCellsGo table (row :: rest) acc = do
+  cells <- tableRowCells table row
+  rowsCellsGo table rest (cells :: acc)
 
 substituteAlias : Option Int -> Int -> Int -> List Cell -> List Cell
 -- Bound: list built in tail position modulo cons: a where-local go loses the constant-stack loop until the lambda-lift pass (#4878); convert then.

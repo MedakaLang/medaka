@@ -670,10 +670,11 @@ readRowNamed name ddl asked = OracleRow {
 
 -- Shapes beyond the census whose rowid alias the catalog once got wrong, asked
 -- the first two questions: X29 (`SET DEFAULT` before the key, so the key was
--- swallowed), X30 (a string-literal `INTEGER`, which IS the alias) and X31
--- (`INTEGER 'x'`, which is not).
+-- swallowed), X30 (a string-literal `INTEGER`, which IS the alias), X31
+-- (`INTEGER 'x'`, which is not) and X38 (types ending in `ALWAYS`, which the
+-- reader once refused).
 extraReadShapes : List Int
-extraReadShapes = [29, 30, 31]
+extraReadShapes = [29, 30, 31, 38]
 
 extraReadRows : List OracleRow
 extraReadRows = flatMap extraReadRowOf extraReadShapes
@@ -742,8 +743,77 @@ addColumnShapes = [
   ),
 ]
 
+-- A default the reader reads wrongly is a silent wrong value, so every literal
+-- spelling `sqlite3` accepts is a row of its own: the whole table and the added
+-- column alone, as `sqlite3` answers them (never the reader's own output).
+-- Reals and integers under each affinity, with a leading dot, an exponent with a
+-- sign, a digit separator, a dot before the exponent, hexadecimal with leading
+-- zeros, and a numeric literal under TEXT, which `sqlite3` keeps as written.
+addColumnDefaultShapes : List (String, String)
+addColumnDefaultShapes = [
+  ("dot5", "c REAL DEFAULT .5"),
+  ("neg_dot5", "c REAL DEFAULT -.5"),
+  ("pos_dot5", "c REAL DEFAULT +.5"),
+  ("paren_dot5", "c REAL DEFAULT (.5)"),
+  ("exp_plus", "c REAL DEFAULT 1e+5"),
+  ("exp_minus", "c REAL DEFAULT 1.5e-3"),
+  ("separator", "c REAL DEFAULT 1_0"),
+  ("dot_exp", "c INT DEFAULT 1.e+3"),
+  ("trailing_dot", "c INT DEFAULT 5."),
+  ("hex_zeros", "c INT DEFAULT 0x00000000000000001"),
+  ("int_real", "c INT DEFAULT 1.50"),
+  ("int_exp", "c INT DEFAULT 1E3"),
+  ("numeric_exp", "c NUMERIC DEFAULT 1E3"),
+  ("untyped_exp", "c DEFAULT 1E3"),
+  ("untyped_dot", "c DEFAULT 5."),
+  ("text_1_50", "c TEXT DEFAULT 1.50"),
+  ("text_0_10", "c TEXT DEFAULT 0.10"),
+  ("text_exp", "c TEXT DEFAULT 1E3"),
+  ("text_neg", "c TEXT DEFAULT -2.50"),
+  ("text_pos", "c TEXT DEFAULT +2.50"),
+  ("text_exp0", "c TEXT DEFAULT 1.5e0"),
+  ("text_zeros", "c TEXT DEFAULT 00.5"),
+  ("text_neg_zero", "c TEXT DEFAULT -0.0"),
+  ("text_paren", "c TEXT DEFAULT (1.50)"),
+  ("text_separator", "c TEXT DEFAULT 1.5_0"),
+  ("text_int_separator", "c TEXT DEFAULT 1_0"),
+  ("text_int_zeros", "c TEXT DEFAULT 007"),
+  ("text_hex", "c TEXT DEFAULT 0x1F"),
+  ("text_big", "c TEXT DEFAULT 10000000000000000000"),
+  ("varchar_1_50", "c VARCHAR(5) DEFAULT 1.50"),
+]
+
+addColumnDefaultRow : (String, String) -> OracleRow
+addColumnDefaultRow (name, column) = addColumnRowOf (
+  name,
+  "ALTER TABLE t ADD COLUMN \{column}",
+  ["SELECT * FROM t", "SELECT c FROM t"],
+)
+
+-- A DEFAULT the reader does not evaluate, read on rows written before it: the
+-- CLI prints its `error:` line where `sqlite3` prints the constant `-5`.  The row
+-- reads nothing it cannot place.
+opaqueDefaultRow : OracleRow
+opaqueDefaultRow = OracleRow {
+  name = "addcol_opaque_default",
+  entry = "sqlite/main.mdk",
+  buildFlags = [],
+  seed = [
+    SeedSql
+      "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada'); ALTER TABLE t ADD COLUMN c INT DEFAULT (-(5));",
+  ],
+  pieces = [PRun ["SELECT * FROM t"]],
+  expect = [
+    Line
+      "error: row of table t has fewer fields than its columns and the DEFAULT of column 'c' cannot be evaluated",
+  ],
+}
+
 addColumnRows : List OracleRow
-addColumnRows = map addColumnRowOf addColumnShapes
+addColumnRows =
+  map addColumnRowOf addColumnShapes
+    ++ map addColumnDefaultRow addColumnDefaultShapes
+    ++ [opaqueDefaultRow]
 
 addColumnRowOf : (String, String, List String) -> OracleRow
 addColumnRowOf (name, alter, asked) = OracleRow {

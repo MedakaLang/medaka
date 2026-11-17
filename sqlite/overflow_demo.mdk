@@ -112,8 +112,12 @@ renderCell (CBlob a) = encodeUpper (fromArrayAssumeByteDomain a)
 renderCell (CFloat f) = floatToString f
 
 renderRow : Table -> Row -> String
-renderRow table row =
-  let cells = tableRowCells table row
+renderRow table row = match tableRowCells table row
+  Err e => "Error: \{e}"
+  Ok cells => renderCells cells
+
+renderCells : List Cell -> String
+renderCells cells =
   let f = renderCell (nthCell cells 0)
   let t = renderCell (nthCell cells 1)
   let b = renderCell (nthCell cells 2)

@@ -91,9 +91,11 @@ dumpTable db table = match scanTableRowsIpk db table
 
 printRows : Table -> List Row -> <IO> Unit
 printRows _ [] = ()
-printRows t (r :: rest) =
-  printCellLine (tableRowCells t r)
-  printRows t rest
+printRows t (r :: rest) = match tableRowCells t r
+  Err e => println "Error: \{e}"
+  Ok cells =>
+    printCellLine cells
+    printRows t rest
 
 -- Dump the schema (type|name|rootpage) — the schema gate.
 dumpSchema : Db -> <IO> Unit
