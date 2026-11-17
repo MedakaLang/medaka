@@ -17,6 +17,8 @@ import test.{
   expectTrue,
 }
 import test.ddl_shapes.{
+  bareRefusedColumnNames,
+  bareRefusedTableNames,
   censusNumbers,
   censusShapes,
   extraShapes,
@@ -27,9 +29,11 @@ import parsec.lib.parser.{runParser}
 import lib.catalog.{
   Affinity(..),
   Column(..),
+  ColumnDefault(..),
   Index(..),
   SchemaEntry(..),
   Table(..),
+  affinityOfWords,
   catalogOf,
   columnIndex,
   columnName,
@@ -48,7 +52,7 @@ import lib.catalog.{
   unreadableTables,
 }
 import lib.recordfmt.{Cell(..)}
-import list.{get, head, replicate}
+import list.{get, head, nub, replicate}
 import string.{contains}
 
 -- ── Reading a shape ─────────────────────────────────────────────────────────
@@ -495,6 +499,36 @@ test "X34 signed, fractional, hexadecimal and exponent sizes" =
 test "X35 keywords sqlite3 takes as type words" =
   extra 35 ["a", "b", "c"] ["KEY", "ROW(3)", "TEMP"] [] None None
 
+test "X36 a type whose only word dequotes to nothing is still a type" =
+  extra
+    36
+    ["a", "b", "c", "d", "e"]
+    ["\"\"", "''", "\"\"", "\"\" INT", "\"\" CHAR"]
+    []
+    None
+    None
+
+test "X37 a type of two or more words ending in ALWAYS reads and blocks writes" =
+  extra
+    37
+    ["id", "c", "d", "e", "f"]
+    ["INTEGER ALWAYS", "INT ALWAYS", "\"A\" ALWAYS", "X ALWAYS", "A B ALWAYS"]
+    []
+    None
+    (Some "ALWAYS")
+
+test "X38 a two-column table whose types end in ALWAYS has no alias" =
+  extra
+    38
+    ["id", "name"]
+    ["INTEGER ALWAYS", "INT ALWAYS"]
+    []
+    None
+    (Some "ALWAYS")
+
+test "X39 a CONSTRAINT name with no constraint after it is read through" =
+  extra 39 ["a", "b"] ["INT", "TEXT"] [] None None
+
 -- ── The type of a column ────────────────────────────────────────────────────
 
 affinityOf : String -> Option Affinity
@@ -514,6 +548,35 @@ test "the affinity of a type follows the word sqlite3 dequotes" =
       "CREATE TABLE t(a 'CHAR')",
       "CREATE TABLE t(a \"INT\" CHAR)",
     ])
+
+-- `sqlite3` gives a column with no type the BLOB affinity; a column whose type
+-- has a word that dequotes to nothing is NUMERIC (measured: an INSERT of '5'
+-- stores the integer 5 in each).
+test "a type word that dequotes to nothing is NUMERIC, only no type is BLOB" =
+  expectEqual
+    [
+      Some AffInt,
+      Some AffInt,
+      Some AffInt,
+      Some AffInt,
+      Some AffInt,
+      Some AffBlob,
+      Some AffBlob,
+    ]
+    (map affinityOf [
+      "CREATE TABLE t(a \"\")",
+      "CREATE TABLE t(a '')",
+      "CREATE TABLE t(a [])",
+      "CREATE TABLE t(a \"\" INT)",
+      "CREATE TABLE t(a \"\" CHAR)",
+      "CREATE TABLE t(a)",
+      "CREATE TABLE t(a BLOB)",
+    ])
+
+test "affinityOfWords: no words is BLOB, an empty word is NUMERIC" =
+  expectEqual
+    [AffBlob, AffInt, AffText, AffBlob]
+    (map affinityOfWords [[], [""], ["CHAR"], ["BLOB"]])
 
 aliasOf : String -> Option Int
 aliasOf ddl = match readCreateTable ddl
@@ -597,6 +660,48 @@ test "NOT NULL after GENERATED ALWAYS is still read" =
       Ok t => notNullNames t
       Err _ => [])
 
+-- `sqlite3` cuts a trailing `GENERATED ALWAYS` off a type by the source length,
+-- so the type text of a type ending in a bare ALWAYS is not knowable from its
+-- words: such a table reads (reads use no affinity) and blocks writes.
+test "a type of two or more words ending in ALWAYS reads and blocks writes" =
+  expectEqual
+    [True, True, True, True, True]
+    (map (blockerHas "type ends in ALWAYS") [
+      "CREATE TABLE t(id INTEGER ALWAYS PRIMARY KEY, name TEXT)",
+      "CREATE TABLE t(c INT ALWAYS)",
+      "CREATE TABLE t(c \"A\" ALWAYS)",
+      "CREATE TABLE t(c X ALWAYS)",
+      "CREATE TABLE t(c A B ALWAYS)",
+    ])
+
+test "ALWAYS alone, or inside a longer type, is no blocker" =
+  expectEqual
+    [None, None, None]
+    (map blockerOf [
+      "CREATE TABLE t(c ALWAYS)",
+      "CREATE TABLE t(c ALWAYS INT)",
+      "CREATE TABLE t(c \"ALWAYS\")",
+    ])
+
+test "the alias decision reads the whole words, ALWAYS included" =
+  expectEqual
+    [None, Some 0]
+    (map aliasOf [
+      "CREATE TABLE t(id INTEGER ALWAYS PRIMARY KEY, name TEXT)",
+      "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT ALWAYS)",
+    ])
+
+-- `CONSTRAINT x` alone is valid; `CONSTRAINT` with no name is a syntax error
+-- in `sqlite3`, so a statement carrying it is blocked.
+test "a CONSTRAINT with no name blocks writes, with a name it does not" =
+  expectEqual
+    [True, True, False]
+    (map (blockerHas "CONSTRAINT") [
+      "CREATE TABLE t(a INT CONSTRAINT, b TEXT)",
+      "CREATE TABLE t(a INT CONSTRAINT)",
+      "CREATE TABLE t(a INT CONSTRAINT x, b TEXT)",
+    ])
+
 -- ── Text the reader refuses ─────────────────────────────────────────────────
 
 refused : String -> String -> Expectation
@@ -610,13 +715,13 @@ test "a table with no column is refused" =
 
 test "a type size that is not one or two numbers is refused, naming the column" =
   expectEqual
-    (replicate 7 True)
+    (replicate 8 True)
     (map
       (size =>
         hasErr
           "column 'a': malformed type size"
           (readCreateTable "CREATE TABLE t(a VARCHAR\{size})"))
-      ["()", "(abc)", "('x')", "(1,2,3)", "(1,)", "(1 2)", "(1+5)"])
+      ["()", "(abc)", "('x')", "(1,2,3)", "(1,)", "(1 2)", "(1+5)", "(1_0)"])
 
 hasErr : String -> Result String Table -> Bool
 hasErr needle (Err e) = contains needle e
@@ -677,6 +782,70 @@ test "an unclosed column list is refused" =
 
 test "text after the statement is refused" =
   refused "end of input" "CREATE TABLE t(a); DROP TABLE t"
+
+-- A number that runs on into word characters is one illegal token, as in
+-- `sqlite3` (all five measured: "unrecognized token").
+test "a numeric literal that runs on into word characters is refused" =
+  expectEqual
+    (replicate 6 True)
+    (map
+      (lit =>
+        hasErr
+          "unrecognized token"
+          (readCreateTable "CREATE TABLE t(a DEFAULT \{lit})"))
+      ["1e", "12abc", "1_", "1__0", "0x", "0xG"])
+
+test "a numeric literal with separators, a leading dot or an exponent reads" =
+  expectEqual
+    (replicate 8 True)
+    (map
+      (lit => isOk (readCreateTable "CREATE TABLE t(a DEFAULT \{lit}, b)"))
+      [".5", "1.e5", "1e+5", "1.5e-3", "1_0", "0x1_F", "5.", "1.5_0"])
+
+-- The words `sqlite3` refuses as a bare name (`test.ddl_shapes`, measured on
+-- 3.46.1 over its 147 keywords) are refused by a statement, as a table name and
+-- as a column name, and never by a stored text.  `CONSTRAINT` as a column item
+-- is the start of a table constraint, left out of the column sweep.
+refusedOrBlocked : Result String Table -> Bool
+refusedOrBlocked (Err _) = True
+refusedOrBlocked (Ok t) = isSome t.writeBlocker
+
+columnNameMismatch : String -> Bool
+columnNameMismatch k =
+  refusedOrBlocked (statement "CREATE TABLE t(x INT, \{k} INT)")
+    /= elem k bareRefusedColumnNames
+
+tableNameMismatch : String -> Bool
+tableNameMismatch k =
+  hasErr "syntax error" (statement "CREATE TABLE \{k}(a INT)")
+    /= elem k bareRefusedTableNames
+
+test "a statement refuses exactly the bare column names sqlite3 refuses" =
+  expectEqual
+    []
+    (filter columnNameMismatch (filter (/= "CONSTRAINT") keywordNames))
+
+test "a statement refuses exactly the bare table names sqlite3 refuses" =
+  expectEqual [] (filter tableNameMismatch keywordNames)
+
+test "a quoted keyword name is accepted by a statement, and a stored bare one reads" =
+  expectEqual
+    [True, True, True, True]
+    [
+      isOk (statement "CREATE TABLE \"ADD\"(\"DEFAULT\" INT, 'SELECT' TEXT)"),
+      isOk (statement "CREATE TABLE t(x INT, [IF] INT, `ON` INT)"),
+      isOk (readCreateTable "CREATE TABLE ADD(DEFAULT INT, b TEXT)"),
+      isOk (statement "CREATE TABLE IF NOT EXISTS t(a INT)"),
+    ]
+
+test "the bare-name lists hold keywords only, each once" =
+  expectEqual
+    (True, True, True)
+    (
+      all (k => elem k keywordNames) bareRefusedTableNames,
+      length bareRefusedColumnNames == length (nub bareRefusedColumnNames),
+      length bareRefusedTableNames == length (nub bareRefusedTableNames),
+    )
 
 test "a CREATE INDEX is not a table" = refused "TABLE" "CREATE INDEX i ON t(a)"
 
@@ -1086,10 +1255,95 @@ padCases = [
     [CInt 1, CInt 5],
   ),
   (
-    "not a constant",
-    "CREATE TABLE t(a, b DEFAULT CURRENT_TIMESTAMP)",
+    "a leading dot",
+    "CREATE TABLE t(a, b REAL DEFAULT .5, c REAL DEFAULT -.5, d REAL DEFAULT +.5)",
     [CInt 1],
-    [CInt 1, CNull],
+    [CInt 1, CFloat 0.5, CFloat (0.0 - 0.5), CFloat 0.5],
+  ),
+  (
+    "an exponent with a sign",
+    "CREATE TABLE t(a, b REAL DEFAULT 1e+5, c REAL DEFAULT 1.5e-3)",
+    [CInt 1],
+    [CInt 1, CFloat 100000.0, CFloat 0.0015],
+  ),
+  (
+    "a digit separator",
+    "CREATE TABLE t(a, b REAL DEFAULT 1_0, c TEXT DEFAULT 1.5_0, d TEXT DEFAULT 1_0)",
+    [CInt 1],
+    [CInt 1, CFloat 10.0, CText "1.50", CText "10"],
+  ),
+  (
+    "a dot before the exponent",
+    "CREATE TABLE t(a, b INT DEFAULT 1.e+3, c INT DEFAULT 5.)",
+    [CInt 1],
+    [CInt 1, CInt 1000, CInt 5],
+  ),
+  (
+    "hexadecimal with leading zeros past 16 digits",
+    "CREATE TABLE t(a, b INT DEFAULT 0x00000000000000001)",
+    [CInt 1],
+    [CInt 1, CInt 1],
+  ),
+  (
+    "a real under TEXT keeps its source text",
+    "CREATE TABLE t(a, b TEXT DEFAULT 1.50, c TEXT DEFAULT 0.10, d TEXT DEFAULT 1E3, e TEXT DEFAULT 1.5e0)",
+    [CInt 1],
+    [CInt 1, CText "1.50", CText "0.10", CText "1E3", CText "1.5e0"],
+  ),
+  (
+    "a signed real under TEXT keeps its source text, a plus is dropped",
+    "CREATE TABLE t(a, b TEXT DEFAULT -2.50, c TEXT DEFAULT +2.50, d TEXT DEFAULT - 1.50, e TEXT DEFAULT -0.0, f TEXT DEFAULT 00.5)",
+    [CInt 1],
+    [
+      CInt 1,
+      CText "-2.50",
+      CText "2.50",
+      CText "-1.50",
+      CText "-0.0",
+      CText "00.5",
+    ],
+  ),
+  (
+    "a parenthesised real under TEXT keeps its source text",
+    "CREATE TABLE t(a, b TEXT DEFAULT (1.50), c VARCHAR(5) DEFAULT ((-1.50)))",
+    [CInt 1],
+    [CInt 1, CText "1.50", CText "-1.50"],
+  ),
+  (
+    "an integer under TEXT is its decimal text, hexadecimal too",
+    "CREATE TABLE t(a, b TEXT DEFAULT 007, c TEXT DEFAULT 0x1F, d TEXT DEFAULT -007)",
+    [CInt 1],
+    [CInt 1, CText "7", CText "31", CText "-7"],
+  ),
+  (
+    "an integer too large for 64 bits under TEXT keeps its source text",
+    "CREATE TABLE t(a, b TEXT DEFAULT 10000000000000000000, c TEXT DEFAULT 0010000000000000000000, d TEXT DEFAULT -9223372036854775809)",
+    [CInt 1],
+    [
+      CInt 1,
+      CText "10000000000000000000",
+      CText "0010000000000000000000",
+      CText "-9223372036854775809",
+    ],
+  ),
+  (
+    "a real under INTEGER, NUMERIC, REAL and no affinity",
+    "CREATE TABLE t(a, b INT DEFAULT 1E3, c NUMERIC DEFAULT 1E3, d REAL DEFAULT 1E3, e DEFAULT 1E3, f DEFAULT 5.)",
+    [CInt 1],
+    [
+      CInt 1,
+      CInt 1000,
+      CInt 1000,
+      CFloat 1000.0,
+      CFloat 1000.0,
+      CFloat 5.0,
+    ],
+  ),
+  (
+    "a default of an added column the stored row already has is not read",
+    "CREATE TABLE t(a, b DEFAULT (1+2))",
+    [CInt 1, CInt 2],
+    [CInt 1, CInt 2],
   ),
 ]
 
@@ -1097,26 +1351,94 @@ padFailure : (String, String, List Cell, List Cell) -> Option String
 padFailure (name, ddl, stored, want) = match readCreateTable ddl
   Err e => Some "\{name}: \{e}"
   Ok t =>
-    if padCells t stored == want then
+    if padCells t stored == Ok want then
       None
     else
       Some
-        "\{name}: padded to \{debug (padCells t stored)}, expected \{debug want}"
+        "\{name}: padded to \{debug (padCells t stored)}, expected \{debug (Ok want : Result String (List Cell))}"
+
+-- A missing column whose DEFAULT the reader does not evaluate is an `Err`
+-- naming the table and the column; the cell is never guessed.  Each case: its
+-- name, the table, the stored cells, the column the message must name.
+padErrCases : List (String, String, List Cell, String)
+padErrCases = [
+  (
+    "a parenthesised negation",
+    "CREATE TABLE t(a, b INT DEFAULT (-(5)))",
+    [CInt 1],
+    "b",
+  ),
+  ("a signed string", "CREATE TABLE t(a, b INT DEFAULT -'5')", [CInt 1], "b"),
+  ("a signed blob", "CREATE TABLE t(a, b DEFAULT -X'ab')", [CInt 1], "b"),
+  (
+    "a function call",
+    "CREATE TABLE t(a, b DEFAULT (lower('A')))",
+    [CInt 1],
+    "b",
+  ),
+  (
+    "CURRENT_TIMESTAMP",
+    "CREATE TABLE t(a, b DEFAULT CURRENT_TIMESTAMP)",
+    [CInt 1],
+    "b",
+  ),
+  ("an expression", "CREATE TABLE t(a, b DEFAULT (1 + 2))", [CInt 1], "b"),
+  (
+    "a bare name in parentheses",
+    "CREATE TABLE t(a, b DEFAULT (abc))",
+    [CInt 1],
+    "b",
+  ),
+  (
+    "hexadecimal of more than 16 digits",
+    "CREATE TABLE t(a, b INT DEFAULT 0x1FFFFFFFFFFFFFFFF)",
+    [CInt 1],
+    "b",
+  ),
+  (
+    "the second missing column",
+    "CREATE TABLE t(a, b INT DEFAULT 5, c DEFAULT (1 + 2))",
+    [CInt 1],
+    "c",
+  ),
+]
+
+padErrFailure : (String, String, List Cell, String) -> Option String
+padErrFailure (name, ddl, stored, column) = match readCreateTable ddl
+  Err e => Some "\{name}: \{e}"
+  Ok t =>
+    if padCells t stored
+      == Err
+        "row of table t has fewer fields than its columns and the DEFAULT of column '\{column}' cannot be evaluated" then
+      None
+    else
+      Some "\{name}: padded to \{debug (padCells t stored)}"
+
+test "padCells refuses a short row whose missing DEFAULT is not evaluated" =
+  expectEqual [] (filterMap padErrFailure padErrCases)
 
 test "padCells fills a short row with each column's default through its affinity" =
   expectEqual [] (filterMap padFailure padCases)
 
-defaultsOf : String -> Result String (List (Option Cell))
+defaultsOf : String -> Result String (List ColumnDefault)
 defaultsOf ddl = map defaultsOfTable (readCreateTable ddl)
 
-defaultsOfTable : Table -> List (Option Cell)
+defaultsOfTable : Table -> List ColumnDefault
 defaultsOfTable t = map (c => c.defaultValue) t.columns
 
-test "a column with no DEFAULT, or a non-constant one, has no default value" =
+test "a column's default is none, a constant, or one the reader does not evaluate" =
   expectEqual
-    [Ok [None, None], Ok [None, None], Ok [None, Some (CInt 5)]]
+    [
+      Ok [NoDefault, NoDefault],
+      Ok [NoDefault, OpaqueDefault],
+      Ok [NoDefault, ConstDefault (CInt 5)],
+      Ok [NoDefault, ConstDefault (CText "1.50")],
+      Ok [NoDefault, OpaqueDefault],
+    ]
     (map defaultsOf [
       "CREATE TABLE t(a, b INT)",
       "CREATE TABLE t(a, b INT DEFAULT CURRENT_DATE)",
       "CREATE TABLE t(a, b INT DEFAULT 5)",
+      "CREATE TABLE t(a, b TEXT DEFAULT 1.50)",
+      "CREATE TABLE t(a, b INT DEFAULT -'5')",
     ])

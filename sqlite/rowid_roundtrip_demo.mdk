@@ -24,13 +24,13 @@ import lib.sqlite.{
   schemaSql,
   schemaName,
   schemaType,
-  tableRowCells,
+  tableRowsCells,
 }
 import lib.catalog.{SchemaEntry}
 import lib.btree.{rowRowid}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell}
-import list.{reverse}
+import list.{reverse, zip}
 
 -- One low-level explicit-rowid spec: (name, createSql, ipkColIdx, rows).
 -- `rows` are (rowid, cells) in rowid-ascending order.
@@ -40,7 +40,8 @@ specOf : Db ->
 specOf db entry = do
   let name = schemaName entry
   (table, rows) <- scanTableRowsIpk db name
-  let explicitRows = map (r => (rowRowid r, tableRowCells table r)) rows
+  cells <- tableRowsCells table rows
+  let explicitRows = zip (map rowRowid rows) cells
   Ok (name, schemaSql entry, table.rowidAlias, explicitRows)
 
 -- Build an explicit-rowid spec for every `type='table'` schema entry.

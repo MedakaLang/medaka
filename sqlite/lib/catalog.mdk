@@ -93,7 +93,7 @@ import list.{
   reverse,
   get,
   head,
-  span,
+  dropWhile,
   drop,
   take,
   findIndex,
@@ -115,21 +115,30 @@ public export data Affinity =
   | AffBlob
   deriving (Eq, Debug)
 
+-- | What a column's `DEFAULT` clause gives a row written before an `ALTER TABLE
+--   … ADD COLUMN` added the column.  `NoDefault`: there is no clause (those rows
+--   read NULL).  `ConstDefault v`: the constant the clause spells, passed through
+--   the column's affinity as `sqlite3` stores it.  `OpaqueDefault`: a clause this
+--   reader does not evaluate (a signed or parenthesised expression, `CURRENT_TIME`
+--   and the like, a hexadecimal literal of more than 16 digits); a row that needs
+--   it cannot be read (`padCells`).
+public export data ColumnDefault =
+  | NoDefault
+  | ConstDefault Cell
+  | OpaqueDefault
+  deriving (Eq, Debug)
+
 -- | One column: its name as declared, its DECLARED type, the affinity that type
 --   gives, and whether it is `NOT NULL`.  The type is the text `sqlite3` would
 --   read back (`""` when the DDL omits it): bare words upper-cased and joined by
 --   one space, a quoted word or a string literal kept quoted, a size as `(n)` or
---   `(n, m)`.  `defaultValue` is the constant a `DEFAULT` clause spells, passed
---   through the affinity as `sqlite3` stores it; it is what a row written before
---   an `ALTER TABLE … ADD COLUMN` reads for this column.  `None` for a column
---   with no `DEFAULT` (those rows read NULL) and for a `DEFAULT` that is no
---   constant (`CURRENT_TIMESTAMP`, an expression), which `ADD COLUMN` refuses.
+--   `(n, m)`.  `defaultValue` is what the column's `DEFAULT` clause gives.
 public export data Column = Column {
   name : String,
   declaredType : String,
   affinity : Affinity,
   notNull : Bool,
-  defaultValue : Option Cell,
+  defaultValue : ColumnDefault,
 } deriving (Eq, Debug)
 
 -- | A table: its columns in declaration order, the index of the column that is
@@ -194,7 +203,9 @@ sameName a b = foldName a == foldName b
 --   `INT` ⇒ INTEGER · `CHAR`/`CLOB`/`TEXT` ⇒ TEXT · `BLOB` or empty ⇒ BLOB ·
 --   `REAL`/`FLOA`/`DOUB` ⇒ REAL · otherwise NUMERIC.  NUMERIC is folded onto
 --   `AffInt`: the two differ only in an internal float-compaction detail that
---   this writer does not expose.
+--   this writer does not expose.  The empty text means a column with no type at
+--   all; a type whose only word dequotes to the empty text is NUMERIC, which is
+--   what `affinityOfWords` answers.
 --
 -- > [affinityOfType "INTEGER", affinityOfType "BIGINT", affinityOfType "VARCHAR"]
 -- [AffInt, AffInt, AffText]
@@ -204,13 +215,32 @@ sameName a b = foldName a == foldName b
 -- [AffInt, AffReal, AffText]
 export
 affinityOfType : String -> Affinity
-affinityOfType t =
+affinityOfType "" = AffBlob
+affinityOfType t = affinityOfText t
+
+-- | The affinity of a declared type given as the words `sqlite3` takes its
+--   affinity from (a type that starts with a quoted word or a string is that
+--   word alone, the rest of the span is dropped).  No words is a column with no
+--   type, BLOB; a word that is empty once dequoted (`""`, `''`, `[]`) is still a
+--   type word, so its affinity is NUMERIC.
+--
+-- > [affinityOfWords [], affinityOfWords [""], affinityOfWords ["BLOB"]]
+-- [AffBlob, AffInt, AffBlob]
+-- > [affinityOfWords ["VAR", "CHAR"], affinityOfWords ["DOUBLE"]]
+-- [AffText, AffReal]
+export
+affinityOfWords : List String -> Affinity
+affinityOfWords [] = AffBlob
+affinityOfWords ws = affinityOfText (join " " ws)
+
+affinityOfText : String -> Affinity
+affinityOfText t =
   let u = toUpper t
   if contains "INT" u then
     AffInt
   else if contains "CHAR" u || contains "CLOB" u || contains "TEXT" u then
     AffText
-  else if u == "" || contains "BLOB" u then
+  else if contains "BLOB" u then
     AffBlob
   else if contains "REAL" u || contains "FLOA" u || contains "DOUB" u then
     AffReal
@@ -380,9 +410,6 @@ isWordStart c = isAlpha c || c == '_' || charCode c >= 128
 isWordChar : Char -> Bool
 isWordChar c = isAlphaNum c || c == '_' || c == '$' || charCode c >= 128
 
-isNumChar : Char -> Bool
-isNumChar c = isAlphaNum c || c == '.' || c == '_'
-
 notNewline : Char -> Bool
 notNewline c = c /= '\n'
 
@@ -461,11 +488,86 @@ wordP = defer
   cs <- many (satisfy isWordChar)
   deferPure (plainTok TWord (fromChars (c :: cs)))
 
+-- One numeric literal, cut where `sqlite3`'s tokenizer cuts it (measured on
+-- 3.46.1): `0x` and hexadecimal digits, or decimal digits with an optional `.`
+-- fraction and an optional exponent (`e`/`E`, an optional sign, digits), where
+-- a `.` followed by a digit may open the number; `_` is allowed between two
+-- digits only.  The token keeps its source text.  A literal that runs on into
+-- word characters (`1e`, `12abc`, `1_`) is one illegal token, as there.
 numP : Parser Tok
 numP = defer
-  c <- satisfy isDigit
-  cs <- many (satisfy isNumChar)
-  deferPure (plainTok TNum (fromChars (c :: cs)))
+  body <- orElse hexNumP decimalNumP
+  rest <- many (satisfy isWordChar)
+  deferPure (numTok body rest)
+
+numTok : String -> List Char -> Tok
+numTok body [] = plainTok TNum body
+numTok _ _ = plainTok TBad "unrecognized token"
+
+hexNumP : Parser String
+hexNumP = defer
+  zero <- char '0'
+  x <- satisfy isHexMark
+  d <- satisfy isHexDigit
+  ds <- separatedRun isHexDigit
+  deferPure "\{fromChars [zero, x, d]}\{ds}"
+
+isHexMark : Char -> Bool
+isHexMark c = c == 'x' || c == 'X'
+
+decimalNumP : Parser String
+decimalNumP = orElse leadDigitP leadDotP
+
+leadDigitP : Parser String
+leadDigitP = defer
+  d <- satisfy isDigit
+  ds <- separatedRun isDigit
+  frac <- optional fractionP
+  ex <- optional exponentP
+  deferPure "\{fromChars [d]}\{ds}\{optionOr "" frac}\{optionOr "" ex}"
+
+leadDotP : Parser String
+leadDotP = defer
+  dot <- char '.'
+  d <- satisfy isDigit
+  ds <- separatedRun isDigit
+  ex <- optional exponentP
+  deferPure "\{fromChars [dot, d]}\{ds}\{optionOr "" ex}"
+
+fractionP : Parser String
+fractionP = defer
+  dot <- char '.'
+  ds <- separatedRun isDigit
+  deferPure "\{fromChars [dot]}\{ds}"
+
+exponentP : Parser String
+exponentP = defer
+  e <- satisfy isExponentMark
+  sign <- optional (satisfy isSignChar)
+  d <- satisfy isDigit
+  ds <- separatedRun isDigit
+  deferPure
+    "\{fromChars [e]}\{optionOr "" (map (c => fromChars [c]) sign)}\{fromChars [d]}\{ds}"
+
+isExponentMark : Char -> Bool
+isExponentMark c = c == 'e' || c == 'E'
+
+isSignChar : Char -> Bool
+isSignChar c = c == '+' || c == '-'
+
+-- Zero or more digits of the class, each optionally written `_` then the digit.
+separatedRun : (Char -> Bool) -> Parser String
+separatedRun ok =
+  deferMap (join "") (many (orElse (plainRun ok) (underscoreRun ok)))
+
+plainRun : (Char -> Bool) -> Parser String
+plainRun ok = deferMap (c => fromChars [c]) (satisfy ok)
+
+underscoreRun : (Char -> Bool) -> Parser String
+underscoreRun ok = defer
+  u <- char '_'
+  c <- satisfy ok
+  deferPure (fromChars [u, c])
 
 -- `"a""b"` is the name `a"b`: a doubled quote is one quote.
 quotedP : Char -> TokKind -> Parser Tok
@@ -593,7 +695,7 @@ splitGo (t :: rest) depth cur acc =
 -- What one column definition said: its name and declared type, whether it is not
 -- null, whether it is a primary key and whether that key is `DESC`, the
 -- constraints this library does not enforce (in the order found), whether the
--- column is a virtual generated one, and the constant its `DEFAULT` spells.
+-- column is a virtual generated one, and what its `DEFAULT` clause spells.
 data ColParse = ColParse {
   cpName : String,
   cpType : TypeSpec,
@@ -602,20 +704,19 @@ data ColParse = ColParse {
   cpPkDesc : Bool,
   cpBlockers : List String,
   cpVirtual : Bool,
-  cpDefault : Option Cell,
+  cpDefault : DefaultSrc,
 }
 
 -- The running state of the constraint scan: the not-null flag, how many
 -- `PRIMARY KEY` clauses the column carries, whether that key is `DESC`,
--- blockers (newest first), virtual generated, the constant of the `DEFAULT`
--- clause.
+-- blockers (newest first), virtual generated, what the `DEFAULT` clause spells.
 data CAcc = CAcc {
   caNotNull : Bool,
   caPks : Int,
   caPkDesc : Bool,
   caBlockers : List String,
   caVirtual : Bool,
-  caDefault : Option Cell,
+  caDefault : DefaultSrc,
 }
 
 emptyAcc : CAcc
@@ -625,7 +726,7 @@ emptyAcc = CAcc {
   caPkDesc = False,
   caBlockers = [],
   caVirtual = False,
-  caDefault = None,
+  caDefault = DsNone,
 }
 
 withNotNull : CAcc -> CAcc
@@ -640,24 +741,41 @@ withBlock b acc = { acc | caBlockers = b :: acc.caBlockers }
 withVirtual : CAcc -> CAcc
 withVirtual acc = { acc | caVirtual = True }
 
-withDefault : Option Cell -> CAcc -> CAcc
+withDefault : DefaultSrc -> CAcc -> CAcc
 withDefault df acc = { acc | caDefault = df }
+
+-- What a `DEFAULT` clause spells, before the column's affinity is applied: no
+-- clause, a constant, a number (its value, and the text `sqlite3` stores for it
+-- in a column of TEXT affinity: the literal as written), or a clause this reader
+-- does not evaluate.
+data DefaultSrc = DsNone | DsCell Cell | DsNum Cell String | DsOpaque
+
+-- The default a column gives once its affinity is known.  A number under TEXT
+-- affinity keeps its source text (`1.50` stays `1.50`); under any other
+-- affinity it is converted as a stored value is.
+resolveDefault : Affinity -> DefaultSrc -> ColumnDefault
+resolveDefault _ DsNone = NoDefault
+resolveDefault _ DsOpaque = OpaqueDefault
+resolveDefault aff (DsCell c) = ConstDefault (applyAffinity aff c)
+resolveDefault aff (DsNum c text) =
+  ConstDefault (if aff == AffText then CText text else applyAffinity aff c)
 
 -- A declared type as `sqlite3` reads it: a run of name or string tokens, then at
 -- most one `(n)` / `(n, m)` size.  Three views of it: the text to store (bare
 -- words upper-cased, a quoted word or a string kept quoted, a size as `(n)` or
--- `(n, m)`), the text its affinity is taken from, and whether it is exactly the
--- one word `INTEGER`, which is what makes a primary key the rowid.
-data TypeSpec = TypeSpec String String Bool
+-- `(n, m)`), the words its affinity is taken from (none for a column with no
+-- type), and whether it is exactly the one word `INTEGER`, which is what makes a
+-- primary key the rowid.
+data TypeSpec = TypeSpec String (List String) Bool
 
 noType : TypeSpec
-noType = TypeSpec "" "" False
+noType = TypeSpec "" [] False
 
 specText : TypeSpec -> String
 specText (TypeSpec t _ _) = t
 
-specAffinityText : TypeSpec -> String
-specAffinityText (TypeSpec _ a _) = a
+specAffinityWords : TypeSpec -> List String
+specAffinityWords (TypeSpec _ a _) = a
 
 specIsInteger : TypeSpec -> Bool
 specIsInteger (TypeSpec _ _ i) = i
@@ -772,33 +890,35 @@ wordShown (Tok TWord s _) = toUpper s
 wordShown (Tok TStr s _) = "'\{replaceAll "'" "''" s}'"
 wordShown (Tok _ s _) = "\"\{replaceAll "\"" "\"\"" s}\""
 
--- The declared type, read from the tokens after a column's name, and whether a
--- comment sits inside it.  A malformed size is an `Err` naming the column.
-readType : String -> List Tok -> Result String (TypeSpec, Bool, List Tok)
+-- The declared type, read from the tokens after a column's name, and the write
+-- blockers the type itself carries.  A malformed size is an `Err` naming the
+-- column.
+readType : String -> List Tok -> Result String (TypeSpec, List String, List Tok)
 readType col toks = match takeTypeWords toks []
-  ([], rest) => Ok (noType, False, rest)
+  ([], rest) => Ok (noType, [], rest)
   (ws, rest) => typeAfterWords col ws rest
 
 typeAfterWords : String ->
   List Tok ->
   List Tok ->
-  Result String (TypeSpec, Bool, List Tok)
+  Result String (TypeSpec, List String, List Tok)
 typeAfterWords col ws rest = do
   (size, after) <- typeSize col rest
-  _ <- noTrailingAlways col ws size
   let spanToks = drop 1 ws ++ take (length rest - length after) rest
-  Ok (specOf ws size, any hasComment spanToks, after)
+  Ok (specOf ws size, typeBlockers ws size (any hasComment spanToks), after)
 
--- `sqlite3` cuts a trailing `GENERATED ALWAYS` off a type by its character
--- count, so a type of two or more words ending in a bare `ALWAYS` cannot be
--- told from one without the source text.
-noTrailingAlways : String -> List Tok -> String -> Result String Unit
-noTrailingAlways col ws size =
-  if size == "" && length ws >= 2 && lastIsAlways ws then
-    Err
-      "column '\{col}': a declared type ending in the word ALWAYS is not supported"
-  else
-    Ok ()
+-- A comment inside the type is part of the type `sqlite3` stores, so the
+-- affinity of that text is not the affinity of its words.  `sqlite3` cuts a
+-- trailing `GENERATED ALWAYS` off a type by the character count of its source
+-- text, so a type of two or more words ending in a bare `ALWAYS` may be stored
+-- shorter than its words say; reads do not use the type, a write would.
+typeBlockers : List Tok -> String -> Bool -> List String
+typeBlockers ws size commented =
+  (if commented then ["comment inside the declared type"] else [])
+    ++ (if size == "" && length ws >= 2 && lastIsAlways ws then
+      ["type ends in ALWAYS; sqlite3 trims it by source length"]
+    else
+      [])
 
 lastIsAlways : List Tok -> Bool
 lastIsAlways ws = match reverse ws
@@ -809,18 +929,15 @@ specOf : List Tok -> String -> TypeSpec
 specOf ws size =
   TypeSpec
     "\{join " " (map wordShown ws)}\{size}"
-    (affinityTextOf ws)
+    (affinityWordsOf ws)
     (size == "" && onlyInteger ws)
 
 -- `sqlite3` dequotes the whole type span as one string, so a span that starts
 -- with a quoted word or a string means that first word alone.
-affinityTextOf : List Tok -> String
-affinityTextOf (first :: more) =
-  if isQuotedTok first then
-    tokText first
-  else
-    join " " (map tokText (first :: more))
-affinityTextOf [] = ""
+affinityWordsOf : List Tok -> List String
+affinityWordsOf (first :: more) =
+  if isQuotedTok first then [tokText first] else map tokText (first :: more)
+affinityWordsOf [] = []
 
 onlyInteger : List Tok -> Bool
 onlyInteger [t] = toUpper (tokText t) == "INTEGER"
@@ -853,83 +970,38 @@ sizeNumbers [a, b] = match (signedNumber a, signedNumber b)
   _ => None
 sizeNumbers _ = None
 
+-- A size is a numeric literal with an optional sign; `sqlite3` takes no `_`
+-- separator there.
 signedNumber : List Tok -> Option String
-signedNumber [] = None
-signedNumber (t :: rest) =
-  if isPunct "+" t || isPunct "-" t then
-    map (n => "\{tokText t}\{n}") (numberText rest)
-  else
-    numberText (t :: rest)
+signedNumber [t] = sizeNumber t
+signedNumber [sign, t] =
+  if isSign sign then map (n => "\{tokText sign}\{n}") (sizeNumber t) else None
+signedNumber _ = None
 
--- One SQLite numeric literal, in the four shapes the lexer cuts one into:
--- `12`, `.5`, and either with the `+`/`-` of an exponent as a token of its own.
-numberText : List Tok -> Option String
-numberText [Tok TNum a _] = checkedNumber a
-numberText [dot, Tok TNum a _] =
-  if isPunct "." dot then checkedNumber ".\{a}" else None
-numberText [Tok TNum a _, sign, Tok TNum b _] =
-  if isSign sign then checkedNumber "\{a}\{tokText sign}\{b}" else None
-numberText [dot, Tok TNum a _, sign, Tok TNum b _] =
-  if isPunct "." dot && isSign sign then
-    checkedNumber ".\{a}\{tokText sign}\{b}"
-  else
-    None
-numberText _ = None
+sizeNumber : Tok -> Option String
+sizeNumber (Tok TNum s _) = if contains "_" s then None else Some (toUpper s)
+sizeNumber _ = None
 
 isSign : Tok -> Bool
 isSign t = isPunct "+" t || isPunct "-" t
-
-checkedNumber : String -> Option String
-checkedNumber s =
-  if isNumberText (toList (toChars s)) then Some (toUpper s) else None
-
--- A hexadecimal integer, or decimal digits with an optional fraction and an
--- optional exponent.
-isNumberText : List Char -> Bool
-isNumberText ('0' :: x :: ds) =
-  if x == 'x' || x == 'X' then
-    not (isEmpty ds) && all isHexDigit ds
-  else
-    isDecimal ('0' :: x :: ds)
-isNumberText cs = isDecimal cs
 
 isHexDigit : Char -> Bool
 isHexDigit c =
   let k = charCode c
   isDigit c || k >= 97 && k <= 102 || k >= 65 && k <= 70
 
-isDecimal : List Char -> Bool
-isDecimal cs = match span isDigit cs
-  (ds, '.' :: more) => match span isDigit more
-    (fs, after) => (not (isEmpty ds) || not (isEmpty fs)) && exponentOk after
-  (ds, after) => not (isEmpty ds) && exponentOk after
-
-exponentOk : List Char -> Bool
-exponentOk [] = True
-exponentOk (e :: rest) =
-  (e == 'e' || e == 'E')
-    && not (isEmpty (digitsAfterSign rest))
-    && all isDigit (digitsAfterSign rest)
-
-digitsAfterSign : List Char -> List Char
-digitsAfterSign ('+' :: ds) = ds
-digitsAfterSign ('-' :: ds) = ds
-digitsAfterSign ds = ds
-
 readColumn : List Tok -> Result String ColParse
 readColumn [] = Err "empty column definition"
 readColumn (n :: rest) =
   if isNameTok n then do
-    (spec, commented, afterTy) <- readType (tokText n) rest
-    colParseOf (tokText n) spec (scanCol afterTy (typeAcc commented))
+    (spec, typeBlocks, afterTy) <- readType (tokText n) rest
+    colParseOf (tokText n) spec (scanCol afterTy (typeAcc typeBlocks))
   else
     Err "expected a column name, found '\{tokText n}'"
 
--- A comment inside the declared type is part of the type `sqlite3` stores, so
--- the affinity of that text is not the affinity of its words.
-typeAcc : Bool -> CAcc
-typeAcc True = withBlock "comment inside the declared type" emptyAcc
-typeAcc False = emptyAcc
+-- The scan state a column starts with: the blockers its type carries.
+typeAcc : List String -> CAcc
+typeAcc blocks = { emptyAcc | caBlockers = reverse blocks }
 
 colParseOf : String -> TypeSpec -> CAcc -> Result String ColParse
 colParseOf name spec acc =
@@ -960,6 +1032,8 @@ kwOf (Tok TWord s _) = toUpper s
 kwOf _ = ""
 
 scanWord : String -> Tok -> List Tok -> CAcc -> CAcc
+scanWord "CONSTRAINT" _ [] acc =
+  scanCol [] (withBlock "unrecognised CONSTRAINT" acc)
 scanWord "CONSTRAINT" _ rest acc = scanCol (drop 1 rest) acc
 scanWord "PRIMARY" _ rest acc =
   if headIsKw "KEY" rest then
@@ -1023,64 +1097,86 @@ scanGeneratedAfter after acc =
   else
     scanCol after (withVirtual (withBlock "GENERATED" acc))
 
--- `DEFAULT (expr)`, `DEFAULT -5`, `DEFAULT 'x'`, `DEFAULT CURRENT_TIMESTAMP`.
+-- `DEFAULT (expr)`, `DEFAULT -5`, `DEFAULT 'x'`, `DEFAULT CURRENT_TIMESTAMP`:
+-- the tokens of the clause after the keyword.
 dropDefault : List Tok -> List Tok
 dropDefault [] = []
 dropDefault (toks@(t :: rest)) =
   if isPunct "(" t then
     dropGroup toks
-  else if isPunct "+" t || isPunct "-" t then
-    drop 1 rest
-  else if isKw "X" t && startsWithStr rest then
-    drop 1 rest
+  else if isSign t then
+    dropTerm rest
   else
-    rest
+    dropTerm toks
+
+-- One literal or name, or a blob literal `X'..'` (two tokens).
+dropTerm : List Tok -> List Tok
+dropTerm [] = []
+dropTerm (t :: rest) =
+  if isKw "X" t && startsWithStr rest then drop 1 rest else rest
 
 startsWithStr : List Tok -> Bool
 startsWithStr ((Tok TStr _ _) :: _) = True
 startsWithStr _ = False
 
--- The constant a `DEFAULT` clause spells (the tokens after the keyword), before
--- the column's affinity: a number with an optional sign, a string, a quoted or
--- bare name (`sqlite3` reads those as text), `NULL`, `TRUE`, `FALSE`, a blob
--- literal, or one of these in parentheses.  Anything else (`CURRENT_TIME`, an
--- expression) is no constant.
-defaultOf : List Tok -> Option Cell
-defaultOf [] = None
+-- What a `DEFAULT` clause spells (the tokens after the keyword), before the
+-- column's affinity: a number with an optional sign, a string, a quoted or bare
+-- name (`sqlite3` reads those as text), `NULL`, `TRUE`, `FALSE`, a blob literal,
+-- or one of these in parentheses.  Anything else (`CURRENT_TIME`, an
+-- expression, a sign before anything but a number) is a clause this reader does
+-- not evaluate.
+defaultOf : List Tok -> DefaultSrc
+defaultOf [] = DsOpaque
 defaultOf (toks@(t :: rest)) =
   if isPunct "(" t then match splitGroup toks
-    Ok (inner, []) => defaultOf inner
-    _ => None
+    Ok (inner, []) => groupDefault inner
+    _ => DsOpaque
   else if isSign t then
-    signedNumberCell (tokText t == "-") rest
+    signedDefault (tokText t == "-") rest
   else
     plainDefault t rest
 
-plainDefault : Tok -> List Tok -> Option Cell
-plainDefault (Tok TStr s _) [] = Some (CText s)
-plainDefault (Tok TQuoted s _) [] = Some (CText s)
+-- A bare or quoted name is text as a whole clause but not inside parentheses,
+-- where `sqlite3` reads it as a column reference.
+groupDefault : List Tok -> DefaultSrc
+groupDefault [Tok TQuoted _ _] = DsOpaque
+groupDefault [Tok TWord w _] =
+  if elem (toUpper w) ["NULL", "TRUE", "FALSE"] then
+    wordDefault (toUpper w) w
+  else
+    DsOpaque
+groupDefault inner = defaultOf inner
+
+signedDefault : Bool -> List Tok -> DefaultSrc
+signedDefault negative [Tok TNum s _] = numberDefault negative s
+signedDefault _ _ = DsOpaque
+
+plainDefault : Tok -> List Tok -> DefaultSrc
+plainDefault (Tok TStr s _) [] = DsCell (CText s)
+plainDefault (Tok TQuoted s _) [] = DsCell (CText s)
 plainDefault (Tok TWord w _) [] = wordDefault (toUpper w) w
 plainDefault (Tok TWord x _) [Tok TStr h _] =
-  if toUpper x == "X" then blobDefault h else None
-plainDefault t rest = signedNumberCell False (t :: rest)
+  if toUpper x == "X" then blobDefault h else DsOpaque
+plainDefault (Tok TNum s _) [] = numberDefault False s
+plainDefault _ _ = DsOpaque
 
-wordDefault : String -> String -> Option Cell
-wordDefault "NULL" _ = Some CNull
-wordDefault "TRUE" _ = Some (CInt 1)
-wordDefault "FALSE" _ = Some (CInt 0)
-wordDefault "CURRENT_TIME" _ = None
-wordDefault "CURRENT_DATE" _ = None
-wordDefault "CURRENT_TIMESTAMP" _ = None
-wordDefault _ w = Some (CText w)
+wordDefault : String -> String -> DefaultSrc
+wordDefault "NULL" _ = DsCell CNull
+wordDefault "TRUE" _ = DsCell (CInt 1)
+wordDefault "FALSE" _ = DsCell (CInt 0)
+wordDefault "CURRENT_TIME" _ = DsOpaque
+wordDefault "CURRENT_DATE" _ = DsOpaque
+wordDefault "CURRENT_TIMESTAMP" _ = DsOpaque
+wordDefault _ w = DsCell (CText w)
 
 -- `X'ab'`: pairs of hexadecimal digits.
-blobDefault : String -> Option Cell
+blobDefault : String -> DefaultSrc
 blobDefault h =
   let cs = toList (toChars h)
   if isEven (length cs) && all isHexDigit cs then
-    Some (CBlob (arrayFromList (hexBytes cs)))
+    DsCell (CBlob (arrayFromList (hexBytes cs)))
   else
-    None
+    DsOpaque
 
 hexBytes : List Char -> List Int
 hexBytes (a :: b :: rest) = hexValue a * 16 + hexValue b :: hexBytes rest
@@ -1091,35 +1187,49 @@ hexValue c =
   let k = charCode c
   if k >= 97 then k - 87 else if k >= 65 then k - 55 else k - 48
 
--- A numeric literal as the value `sqlite3` reads: digits only is an INTEGER (a
--- REAL when it does not fit 64 bits), `0x` digits an INTEGER read as 64 bits
--- two's complement, anything else a REAL.
-signedNumberCell : Bool -> List Tok -> Option Cell
-signedNumberCell negative toks = do
-  text <- numberText toks
-  numberCellOf negative text
-
-numberCellOf : Bool -> String -> Option Cell
-numberCellOf negative text =
-  if startsWith "0X" text then
-    hexCell negative (drop 2 (toList (toChars text)))
-  else if all isDigit (toList (toChars text)) then
-    Some (intFromText (signed negative text) (signed negative text))
+-- A numeric literal (token text, `_` separators allowed) as the value `sqlite3`
+-- reads, after an optional `-`: `0x` digits an INTEGER read as 64 bits two's
+-- complement, digits only an INTEGER (a REAL when they do not fit 64 bits),
+-- anything else a REAL.  A REAL, and an integer too large to be one, also carry
+-- their source text, which is what a TEXT column stores.
+numberDefault : Bool -> String -> DefaultSrc
+numberDefault negative raw =
+  let s = replaceAll "_" "" raw
+  if startsWith "0x" s || startsWith "0X" s then
+    hexDefault negative (drop 2 (toList (toChars s)))
+  else if all isDigit (toList (toChars s)) then
+    integerDefault (signed negative s)
   else
-    map (f => CFloat (if negative then 0.0 - f else f)) (toFloat text)
+    realDefault negative s
 
 signed : Bool -> String -> String
 signed True s = "-\{s}"
 signed False s = s
 
-hexCell : Bool -> List Char -> Option Cell
-hexCell negative ds =
-  if length ds > 16 then
-    None
+-- A hexadecimal literal of more than 16 significant digits is read by `sqlite3`
+-- as text (or, negated, as 0), which this reader does not follow.
+hexDefault : Bool -> List Char -> DefaultSrc
+hexDefault negative ds =
+  let significant = dropWhile (== '0') ds
+  if length significant > 16 then
+    DsOpaque
   else
     let v =
-      fold (acc c => acc * W.widen 16 + W.widen (hexValue c)) (W.widen 0) ds
-    Some (intCell (if negative then W.widen 0 - v else v))
+      fold
+        (acc c => acc * W.widen 16 + W.widen (hexValue c))
+        (W.widen 0)
+        significant
+    DsCell (intCell (if negative then W.widen 0 - v else v))
+
+integerDefault : String -> DefaultSrc
+integerDefault text = match intFromText text text
+  CFloat f => DsNum (CFloat f) text
+  c => DsCell c
+
+realDefault : Bool -> String -> DefaultSrc
+realDefault negative s = match toFloat s
+  Some f => DsNum (CFloat (if negative then 0.0 - f else f)) (signed negative s)
+  None => DsOpaque
 
 -- `REFERENCES t [(cols)] [ON DELETE …] [MATCH …] [[NOT] DEFERRABLE …]`: skip to
 -- the next constraint this scan knows.
@@ -1391,13 +1501,13 @@ keysOf alias pk = filter (k => alias /= Some k) (pkIndexes pk)
 
 columnAt : Bool -> List Int -> Int -> ColParse -> Column
 columnAt keyNotNull keys i c =
-  let aff = affinityOfType (specAffinityText c.cpType)
+  let aff = affinityOfWords (specAffinityWords c.cpType)
   Column {
     name = c.cpName,
     declaredType = specText c.cpType,
     affinity = aff,
     notNull = c.cpNotNull || keyNotNull && elem i keys,
-    defaultValue = map (applyAffinity aff) c.cpDefault,
+    defaultValue = resolveDefault aff c.cpDefault,
   }
 
 pkIndexes : PkSpec -> List Int
@@ -1539,8 +1649,115 @@ createTableP : Parser Table
 createTableP = defer
   toks <- tableHeadP
   p <- liftResult (tableOfTokens toks)
+  _ <- liftResult (bareNamesOk toks)
   _ <- liftResult (notInternalName p)
   deferPure (tableOfStatement p)
+
+-- The words `sqlite3` refuses as a bare (unquoted) column name, measured on
+-- 3.46.1 with `CREATE TABLE t(x INT, <word> INT)` over its 147 keywords.  The
+-- same words are refused as a bare table name, plus `IF` and `CONSTRAINT`.  A
+-- quoted name is always accepted, and a name read from stored text is never
+-- tested: the text was accepted when it was written.
+bareNameRefused : List String
+bareNameRefused = [
+  "ADD",
+  "ALL",
+  "ALTER",
+  "AND",
+  "AS",
+  "AUTOINCREMENT",
+  "BETWEEN",
+  "CASE",
+  "CHECK",
+  "COLLATE",
+  "COMMIT",
+  "CREATE",
+  "DEFAULT",
+  "DEFERRABLE",
+  "DELETE",
+  "DISTINCT",
+  "DROP",
+  "ELSE",
+  "ESCAPE",
+  "EXCEPT",
+  "EXISTS",
+  "FOREIGN",
+  "FROM",
+  "GROUP",
+  "HAVING",
+  "IN",
+  "INDEX",
+  "INSERT",
+  "INTERSECT",
+  "INTO",
+  "IS",
+  "ISNULL",
+  "JOIN",
+  "LIMIT",
+  "NOT",
+  "NOTHING",
+  "NOTNULL",
+  "NULL",
+  "ON",
+  "OR",
+  "ORDER",
+  "PRIMARY",
+  "REFERENCES",
+  "RETURNING",
+  "SELECT",
+  "SET",
+  "TABLE",
+  "THEN",
+  "TO",
+  "TRANSACTION",
+  "UNION",
+  "UNIQUE",
+  "UPDATE",
+  "USING",
+  "VALUES",
+  "WHEN",
+  "WHERE",
+]
+
+refusedAsColumn : Tok -> Bool
+refusedAsColumn (Tok TWord s _) = elem (toUpper s) bareNameRefused
+refusedAsColumn _ = False
+
+refusedAsTable : Tok -> Bool
+refusedAsTable t = refusedAsColumn t || isKw "IF" t || isKw "CONSTRAINT" t
+
+-- The statement's table name and each column's name, as it spells them, must
+-- not be a bare word `sqlite3` reads as a keyword.  The tokens are known to
+-- form a table already.
+bareNamesOk : List Tok -> Result String Unit
+bareNamesOk toks = do
+  (_, afterName) <- tableHeader toks
+  (inner, _) <- splitGroup afterName
+  let refused =
+    tableRefusals (tableNameTok toks)
+      ++ filter refusedAsColumn (filterMap columnNameTok (splitTop inner))
+  match refused
+    t :: _ => Err "near \"\{tokText t}\": syntax error"
+    [] => Ok ()
+
+tableRefusals : Option Tok -> List Tok
+tableRefusals (Some t) = filter refusedAsTable [t]
+tableRefusals None = []
+
+tableNameTok : List Tok -> Option Tok
+tableNameTok toks = nameTokOf (stripIfNotExists toks)
+
+nameTokOf : List Tok -> Option Tok
+nameTokOf (n1 :: dot :: n2 :: _) =
+  if isNameTok n1 && isPunct "." dot && isNameTok n2 then Some n2 else Some n1
+nameTokOf (n :: _) = Some n
+nameTokOf [] = None
+
+-- The name token of a column definition; a table constraint has none.
+columnNameTok : List Tok -> Option Tok
+columnNameTok (first :: _) =
+  if isConstraintStart first then None else Some first
+columnNameTok [] = None
 
 -- `sqlite3` keeps the prefix sqlite_ (any ASCII case) for its own tables; a
 -- stored text may name one (sqlite_sequence), a statement may not.
@@ -1842,19 +2059,34 @@ columnNames t = map columnName t.columns
 
 -- | A stored row's cells, lengthened to the table's column count.  A row written
 --   before an `ALTER TABLE … ADD COLUMN` holds fewer fields than the table has
---   columns, and `sqlite3` reads each missing one as its column's constant
---   `DEFAULT`, or NULL when it has none.
+--   columns, and `sqlite3` reads each missing one as its column's `DEFAULT`, or
+--   NULL when it has none.  A missing column whose `DEFAULT` this reader does not
+--   evaluate (`OpaqueDefault`) makes the row an `Err`: the cell is not guessed,
+--   and nothing written back from it can carry a wrong value.
 --
 -- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a, b INT DEFAULT 5, c TEXT)")
--- Ok [CInt 7, CInt 5, CNull]
+-- Ok (Ok [CInt 7, CInt 5, CNull])
 -- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a)")
--- Ok [CInt 7]
+-- Ok (Ok [CInt 7])
+-- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a, b DEFAULT (1 + 2))")
+-- Ok (Err "row of table t has fewer fields than its columns and the DEFAULT of column 'b' cannot be evaluated")
+-- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a, b DEFAULT (1 + 2))")
+-- Ok (Ok [CInt 7, CInt 8])
 export
-padCells : Table -> List Cell -> List Cell
-padCells t cells = cells ++ map columnDefault (drop (length cells) t.columns)
+padCells : Table -> List Cell -> Result String (List Cell)
+padCells t cells = do
+  missing <- traverse
+    (columnDefault (tableName t))
+    (drop (length cells) t.columns)
+  Ok (cells ++ missing)
 
-columnDefault : Column -> Cell
-columnDefault c = optionOr CNull c.defaultValue
+columnDefault : String -> Column -> Result String Cell
+columnDefault tbl c = match c.defaultValue
+  NoDefault => Ok CNull
+  ConstDefault v => Ok v
+  OpaqueDefault =>
+    Err
+      "row of table \{tbl} has fewer fields than its columns and the DEFAULT of column '\{columnName c}' cannot be evaluated"
 
 -- ---------------------------------------------------------------------------
 -- Rendering
@@ -1865,9 +2097,11 @@ columnDefault c = optionOr CNull c.defaultValue
 --   and `NOT NULL`.  A name that is not a plain identifier, or that is an SQLite
 --   keyword, is double-quoted.  Nothing else of a statement survives, which is
 --   why a table with a constraint or a table option (a write blocker) is never
---   rendered.  `sqlite3` reads the text back to the same columns and alias: a
---   type word in it is quoted, a string, or a bare word `sqlite3` takes as a
---   type name.
+--   rendered.  `sqlite3` reads the text back to the same columns, alias and
+--   affinities: a type word in it is quoted, a string, or a bare word `sqlite3`
+--   takes as a type name, and a type word that dequotes to nothing (`""`) is
+--   a word like any other: NUMERIC affinity, not the BLOB of a column with no
+--   type.
 --
 -- > map renderCreate (readCreateTable "create table users(id integer, name text)")
 -- Ok "CREATE TABLE users(id INTEGER, name TEXT)"

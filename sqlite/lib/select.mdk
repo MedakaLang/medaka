@@ -24,7 +24,7 @@ import i64
 import lib.sqlite.{
   Db,
   scanTableRowsIpk,
-  tableRowCells,
+  tableRowsCells,
   columnNames,
   findTable,
   seekTableRow,
@@ -2493,7 +2493,7 @@ planRowCells : Db ->
   Result String (List (List Cell))
 planRowCells db plan tbl table = do
   rows <- planRows db plan tbl
-  Ok (map (tableRowCells table) rows)
+  tableRowsCells table rows
 
 -- A seek the database cannot serve — no index, an index shape this library
 -- does not model, a corrupt one — falls back to the full scan.  Narrowing is
@@ -3143,7 +3143,7 @@ gatherJoinInfos db ((real, eff) :: rest) off acc = do
   (table, rows) <- scanTableRowsIpk db real
   cols <- columnNames db real
   let width = length cols
-  let cellsRows = map (tableRowCells table) rows
+  cellsRows <- tableRowsCells table rows
   gatherJoinInfos
     db
     rest
