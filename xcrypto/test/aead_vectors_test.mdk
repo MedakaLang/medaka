@@ -13,8 +13,8 @@
    pass. The hostile-input tests need no vectors: a key or nonce of the wrong
    length, a sealed input shorter than a tag, and a sealed input changed in
    any one byte. The last test is the must-refuse fixture for `AeadKey` and
-   `AeadNonce`: `==`, `debug` and interpolation of either fail `medaka
-   check`. It and the loader read files and spawn `medaka`, so the file runs
+   `AeadNonce`: `==`, `debug`, interpolation and `hash` of either fail
+   `medaka check`. It and the loader read files and spawn `medaka`, so the file runs
    natively. -}
 import bytes.{Bytes}
 import bytes as B
@@ -337,13 +337,13 @@ test "a sealed input of 0 to 16 bytes under a wrong tag is refused, and tagCheck
       [0..=16]
   expectEqual (Ok (replicate 17 (None, 0))) verdicts
 
--- # An `AeadKey` and an `AeadNonce` cannot be compared, shown or interpolated
+-- # An `AeadKey` and an `AeadNonce` cannot be compared, shown, interpolated or hashed
 
 manifest : (String, String)
 manifest =
   ("medaka.toml", "[package]\nname = \"misuse\"\nversion = \"0.1.0\"\n")
 
--- | Uses of the types that must be refused: `==`, `debug` and interpolation.
+-- | Uses of the types that must be refused: `==`, `debug`, interpolation and `hash`.
 misuseSource : String
 misuseSource =
   r"""import lib.chacha20_poly1305.{AeadKey, AeadNonce}
@@ -357,6 +357,9 @@ shownKey k = debug k
 interpolatedKey : AeadKey -> String
 interpolatedKey k = "\{k}"
 
+hashedKey : AeadKey -> Int
+hashedKey k = hash k
+
 sameNonce : AeadNonce -> AeadNonce -> Bool
 sameNonce k l = k == l
 
@@ -365,6 +368,9 @@ shownNonce k = debug k
 
 interpolatedNonce : AeadNonce -> String
 interpolatedNonce k = "\{k}"
+
+hashedNonce : AeadNonce -> Int
+hashedNonce k = hash k
 """
 
 -- | The use the module is for, which must check clean in the same tree.
@@ -385,8 +391,8 @@ roundTrip k n m = do
 withImpls : String -> String
 withImpls source =
   source
-    ++ "\nimpl Eq AeadKey where\n  eq _ _ = True\n\nimpl Debug AeadKey where\n  debug _ = \"AeadKey\"\n\nimpl Display AeadKey where\n  display _ = \"AeadKey\"\n"
-    ++ "\nimpl Eq AeadNonce where\n  eq _ _ = True\n\nimpl Debug AeadNonce where\n  debug _ = \"AeadNonce\"\n\nimpl Display AeadNonce where\n  display _ = \"AeadNonce\"\n"
+    ++ "\nimpl Eq AeadKey where\n  eq _ _ = True\n\nimpl Debug AeadKey where\n  debug _ = \"AeadKey\"\n\nimpl Display AeadKey where\n  display _ = \"AeadKey\"\n\nimpl Hashable AeadKey where\n  hash _ = 0\n"
+    ++ "\nimpl Eq AeadNonce where\n  eq _ _ = True\n\nimpl Debug AeadNonce where\n  debug _ = \"AeadNonce\"\n\nimpl Display AeadNonce where\n  display _ = \"AeadNonce\"\n\nimpl Hashable AeadNonce where\n  hash _ = 0\n"
 
 -- | The text of `xcrypto/lib/<name>.mdk`.
 realSource : String -> <FileRead, Env "MEDAKA_ROOT"> Result String String
@@ -411,12 +417,12 @@ checked libs aeadText useText grade =
     Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
     Ok (code, out, err) => grade code (out ++ err))
 
-{- | The scratch project is sound (the honest use checks clean), the six
+{- | The scratch project is sound (the honest use checks clean), the eight
    misuses are each refused with the missing impl named, and the same misuses
    check clean once both types are given the impls, so the fixture can go
    red. The nonce is public in TLS, but it has no impl either: the choice is
    that nothing in this module is comparable, shown or hashed. -}
-test "must-refuse: ==, debug and interpolation of an AeadKey and an AeadNonce fail medaka check" =
+test "must-refuse: ==, debug, interpolation and hash of an AeadKey and an AeadNonce fail medaka check" =
   let names = ["words", "chacha20", "poly1305", "chacha20_poly1305"]
   match traverse (n => map (text => (n, text)) (realSource n)) names
     Err e => Fail "could not read lib: \{e}" "the lib texts" "an Err"
@@ -432,9 +438,11 @@ test "must-refuse: ==, debug and interpolation of an AeadKey and an AeadNonce fa
               "no impl of Eq for AeadKey",
               "no impl of Debug for AeadKey",
               "no impl of Display for AeadKey",
+              "no impl of Hashable for AeadKey",
               "no impl of Eq for AeadNonce",
               "no impl of Debug for AeadNonce",
               "no impl of Display for AeadNonce",
+              "no impl of Hashable for AeadNonce",
             ]
             err,
         ]),
