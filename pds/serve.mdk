@@ -101,6 +101,7 @@
 import args.{
   Args,
   ArgSpec,
+  FlagSpec,
   flag,
   flagValue,
   flagValues,
@@ -272,6 +273,13 @@ import string.{
 import time.{Duration, millis, now}
 import u8 as U8
 
+-- | `--force-lock`, the same switch on every verb that takes the data lock.
+forceLockSwitch : FlagSpec
+forceLockSwitch =
+  switch
+    ["--force-lock"]
+    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running"
+
 serveSpec : ArgSpec
 serveSpec = spec "serve" [
   value
@@ -287,9 +295,7 @@ serveSpec = spec "serve" [
   switch
     ["--init"]
     "create the first account, --did and --handle, in a fresh data directory, from its key and password under secrets/accounts/<did>/; refused if the data directory already hosts an account",
-  switch
-    ["--force-lock"]
-    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+  forceLockSwitch,
   switch
     ["--trusted-proxy"]
     "trust this connection's peer to be the reverse proxy in front of it, and read the client identity `X-Forwarded-For` names for rate limiting; without it every request shares one identity bucket",
@@ -359,9 +365,7 @@ upgradeLayoutSpec = spec "upgrade-layout" [
     ["--handle"]
     "HANDLE"
     "that account's handle, written to data/accounts/<did>/handle",
-  switch
-    ["--force-lock"]
-    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+  forceLockSwitch,
 ]
 
 {- | `pds account add`'s roster: the account to add, and the hostname the
@@ -379,9 +383,7 @@ accountAddSpec = spec "account add" [
     ["--hostname"]
     "HOST"
     "the --hostname the server is started with, exactly as its unit gives it",
-  switch
-    ["--force-lock"]
-    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+  forceLockSwitch,
 ]
 
 abort : String -> <Stderr> Unit
