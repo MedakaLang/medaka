@@ -120,6 +120,8 @@ suites =
       ("sandbox_agreement_test", (7, NativeCapability)),
       ("hosting_test", (13, Eval)),
       ("addressing_test", (17, Eval)),
+      -- builds two repositories through `buildCommit`, which the interpreter binds no extern for
+      ("account_isolation_test", (18, NativeCapability)),
       ("service_signer_test", (6, NativeSpeed)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
@@ -597,6 +599,9 @@ test "pds/test/hosting_test.mdk executed >= 13 assertions" =
 
 test "pds/test/addressing_test.mdk executed >= 17 assertions" =
   floorExpectation "addressing_test"
+
+test "pds/test/account_isolation_test.mdk executed >= 18 assertions" =
+  floorExpectation "account_isolation_test"
 
 test "pds/test/service_signer_test.mdk executed >= 6 assertions" =
   floorExpectation "service_signer_test"
