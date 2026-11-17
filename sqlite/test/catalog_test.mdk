@@ -1,0 +1,764 @@
+-- | In-language tests for `lib.catalog`: the `CREATE TABLE` / `CREATE INDEX`
+--   reader, the rowid-alias rule, the write blockers, and the `Catalog`.
+--
+-- Every expected value is derived from the rules in the module header and
+-- measured against `sqlite3` 3.46 (the DDL census, `test.ddl_shapes`), never
+-- copied from the reader's own output.  The column names, declared types and
+-- NOT NULL flags are also compared with `sqlite3`'s `PRAGMA table_info` over the
+-- same DDL by the `catalog` row of `oracle_test.mdk`.
+--
+-- Run with: `medaka test sqlite/test/catalog_test.mdk` from the sqlite project root.
+
+import test.{
+  Expectation(..),
+  expectEqual,
+  expectErrContains,
+  expectFalse,
+  expectTrue,
+}
+import test.ddl_shapes.{censusShapes, extraShapes}
+import lib.catalog.{
+  Column(..),
+  Index(..),
+  SchemaEntry(..),
+  Table(..),
+  catalogOf,
+  columnIndex,
+  entries,
+  hasIndexes,
+  indexServing,
+  readCreateIndex,
+  readCreateTable,
+  renderCreate,
+  resolveColumn,
+  tableNamed,
+  tables,
+  unreadableTables,
+}
+import list.{get}
+import string.{contains}
+
+-- ── Reading a shape ─────────────────────────────────────────────────────────
+
+-- Shape `i` (1-based) of `shapes`, with the table named `t`.
+ddlOf : List (String -> String) -> Int -> String
+ddlOf shapes i = match get (i - 1) shapes
+  Some f => f "t"
+  None => "-- no shape \{intToString i}"
+
+colNameOf : Column -> String
+colNameOf c = c.name
+
+colTypeOf : Column -> String
+colTypeOf c = c.declaredType
+
+colNotNull : Column -> Bool
+colNotNull c = c.notNull
+
+notNullNames : Table -> List String
+notNullNames t = map colNameOf (filter colNotNull t.columns)
+
+tableNameOf : Table -> String
+tableNameOf t = t.name
+
+tableColNames : Table -> List String
+tableColNames t = map colNameOf t.columns
+
+-- A blocker is graded by the construct it names: `Some "DEFAULT"` holds when the
+-- reason mentions DEFAULT.  A wanted `None` must be `None`.
+blockerKey : Option String -> Option String -> Option String
+blockerKey (Some key) (Some reason) =
+  if contains key reason then Some key else Some reason
+blockerKey _ actual = actual
+
+-- What a table reads as: column names, declared types, NOT NULL names, the
+-- rowid alias, and the write blocker (as `blockerKey` reads it).
+data Shape =
+  Shape (List String) (List String) (List String) (Option Int) (Option String)
+  deriving (Eq, Debug)
+
+shapeOf : Option String -> Table -> Shape
+shapeOf wantBlocker t =
+  Shape
+    (map colNameOf t.columns)
+    (map colTypeOf t.columns)
+    (notNullNames t)
+    t.rowidAlias
+    (blockerKey wantBlocker t.writeBlocker)
+
+readsAs : String ->
+  List String ->
+  List String ->
+  List String ->
+  Option Int ->
+  Option String ->
+  Expectation
+readsAs ddl names types nn alias blocker = match readCreateTable ddl
+  Err e => Fail "did not read: \{e} (\{ddl})" "a table" "an error"
+  Ok t => expectEqual (Shape names types nn alias blocker) (shapeOf blocker t)
+
+census : Int ->
+  List String ->
+  List String ->
+  List String ->
+  Option Int ->
+  Option String ->
+  Expectation
+census d = readsAs (ddlOf censusShapes d)
+
+extra : Int ->
+  List String ->
+  List String ->
+  List String ->
+  Option Int ->
+  Option String ->
+  Expectation
+extra x = readsAs (ddlOf extraShapes x)
+
+idName : List String
+idName = ["id", "name"]
+
+intText : List String
+intText = ["INTEGER", "TEXT"]
+
+-- ── The DDL census: D1 to D42 ───────────────────────────────────────────────
+
+test "D1 INTEGER PRIMARY KEY is the rowid alias" =
+  census 1 idName intText [] (Some 0) None
+
+test "D2 lower-case spelling is the alias" =
+  census 2 idName intText [] (Some 0) None
+
+test "D3 doubled space is the alias" = census 3 idName intText [] (Some 0) None
+
+test "D4 spaces around the commas and parentheses" =
+  census 4 idName intText [] (Some 0) None
+
+test "D5 mixed-case spelling is the alias" =
+  census 5 idName intText [] (Some 0) None
+
+test "D6 NOT NULL before PRIMARY KEY keeps the alias" =
+  census 6 idName intText ["id"] (Some 0) None
+
+test "D7 NOT NULL after PRIMARY KEY keeps the alias" =
+  census 7 idName intText ["id"] (Some 0) None
+
+test "D8 AUTOINCREMENT is an alias that blocks writes" =
+  census 8 idName intText [] (Some 0) (Some "AUTOINCREMENT")
+
+test "D9 PRIMARY KEY ASC is the alias" =
+  census 9 idName intText [] (Some 0) None
+
+test "D10 PRIMARY KEY DESC as a column constraint is not the alias" =
+  census 10 idName intText [] None (Some "not the rowid alias")
+
+test "D11 a named PRIMARY KEY constraint is the alias" =
+  census 11 idName intText [] (Some 0) None
+
+test "D12 a table PRIMARY KEY (id) is the alias" =
+  census 12 idName intText [] (Some 0) None
+
+test "D13 a table PRIMARY KEY (id DESC) is the alias" =
+  census 13 idName intText [] (Some 0) None
+
+test "D14 an INT primary key is not the alias" =
+  census 14 idName ["INT", "TEXT"] [] None (Some "not the rowid alias")
+
+test "D15 a BIGINT primary key is not the alias" =
+  census 15 idName ["BIGINT", "TEXT"] [] None (Some "not the rowid alias")
+
+test "D16 a TEXT primary key is not the alias" =
+  census 16 idName ["TEXT", "TEXT"] [] None (Some "not the rowid alias")
+
+test "D17 no primary key: no alias, nothing blocks a write" =
+  census 17 idName intText [] None None
+
+test "D18 double-quoted names" = census 18 idName intText [] (Some 0) None
+
+test "D19 bracketed names" = census 19 idName intText [] (Some 0) None
+
+test "D20 backtick names" = census 20 idName intText [] (Some 0) None
+
+test "D21 a quoted table name" = census 21 idName intText [] (Some 0) None
+
+test "D22 a comment between columns" = census 22 idName intText [] (Some 0) None
+
+test "D23 a comment holding , and ) at the end of a column" =
+  census 23 idName intText [] (Some 0) None
+
+test "D24 a sized type keeps its size" =
+  census 24 idName ["INTEGER", "VARCHAR(20)"] [] (Some 0) None
+
+test "D25 a two-number size keeps both numbers" =
+  census 25 idName ["INTEGER", "DECIMAL(10, 2)"] [] (Some 0) None
+
+test "D26 a three-word type" =
+  census 26 idName ["INTEGER", "UNSIGNED BIG INT"] [] (Some 0) None
+
+test "D27 a column with no type" =
+  census 27 idName ["INTEGER", ""] [] (Some 0) None
+
+test "D28 DEFAULT blocks writes" =
+  census 28 idName intText [] (Some 0) (Some "DEFAULT")
+
+test "D29 a DEFAULT holding , and ) in a string blocks writes" =
+  census 29 idName intText [] (Some 0) (Some "DEFAULT")
+
+test "D30 UNIQUE blocks writes" =
+  census 30 idName intText [] (Some 0) (Some "UNIQUE")
+
+test "D31 CHECK blocks writes" =
+  census 31 idName intText [] (Some 0) (Some "CHECK")
+
+test "D32 COLLATE blocks writes" =
+  census 32 idName intText [] (Some 0) (Some "COLLATE")
+
+test "D33 REFERENCES blocks writes" =
+  census 33 idName intText [] (Some 0) (Some "REFERENCES")
+
+test "D34 NOT NULL is enforced, so it does not block" =
+  census 34 idName intText ["name"] (Some 0) None
+
+test "D35 a UNIQUE table constraint blocks writes" =
+  census 35 idName intText [] (Some 0) (Some "UNIQUE")
+
+test "D36 a CHECK table constraint blocks writes" =
+  census 36 idName intText [] (Some 0) (Some "CHECK")
+
+test "D37 a two-column primary key is not the alias" =
+  census 37 idName intText [] None (Some "not the rowid alias")
+
+test "D38 WITHOUT ROWID blocks writes and has no alias" =
+  census 38 idName intText [] None (Some "WITHOUT ROWID")
+
+test "D39 STRICT blocks writes" =
+  census 39 idName intText [] (Some 0) (Some "STRICT")
+
+test "D40 IF NOT EXISTS is read through" =
+  census 40 idName intText [] (Some 0) None
+
+test "D41 a main. qualifier is read through" =
+  census 41 idName intText [] (Some 0) None
+
+test "D42 INTEGER PRIMARY KEY inside a DEFAULT string is not a key" =
+  census 42 idName intText [] None (Some "DEFAULT")
+
+-- The rule R-write: a table is written exactly when it has no blocker.
+wroteShapes : List Int
+wroteShapes = [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  9,
+  11,
+  12,
+  13,
+  17,
+  18,
+  19,
+  20,
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  34,
+  40,
+  41,
+]
+
+writable : Int -> Bool
+writable d = match readCreateTable (ddlOf censusShapes d)
+  Ok t => isNone t.writeBlocker
+  Err _ => False
+
+test "the census shapes with no write blocker are exactly the writable ones" =
+  expectEqual wroteShapes (filter writable [1..=42])
+
+-- The rule for the alias, stated once: the census shapes that alias the rowid.
+aliasShapes : List Int
+aliasShapes = [
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8,
+  9,
+  11,
+  12,
+  13,
+  18,
+  19,
+  20,
+  21,
+  22,
+  23,
+  24,
+  25,
+  26,
+  27,
+  28,
+  29,
+  30,
+  31,
+  32,
+  33,
+  34,
+  35,
+  36,
+  39,
+  40,
+  41,
+]
+
+aliasesRowid : Int -> Bool
+aliasesRowid d = match readCreateTable (ddlOf censusShapes d)
+  Ok t => t.rowidAlias == Some 0
+  Err _ => False
+
+test "the census shapes that alias the rowid are exactly the ones sqlite3 does" =
+  expectEqual aliasShapes (filter aliasesRowid [1..=42])
+
+-- ── Shapes beyond the census ────────────────────────────────────────────────
+
+test "X1 , ( ) and quotes inside DEFAULT and CHECK do not move a column" =
+  extra 1 ["a", "b", "c"] ["TEXT", "INTEGER", ""] [] None (Some "DEFAULT")
+
+test "X2 a comment holding quotes and a comma" =
+  extra 2 ["a", "b", "d"] ["", "", ""] [] None None
+
+test "X3 quoted names that are keywords, hold a space or a quote" =
+  extra
+    3
+    ["primary", "key", "select", "a b", "q\"q"]
+    ["INTEGER", "TEXT", "", "REAL", "TEXT"]
+    []
+    None
+    None
+
+test "X4 bare names that are keywords elsewhere" =
+  extra
+    4
+    ["key", "value", "default", "desc", "index"]
+    ["TEXT", "TEXT", "INT", "", ""]
+    []
+    None
+    None
+
+test "X5 non-ASCII names; the alias is the second column" =
+  extra 5 ["naïve", "名前", "café"] ["TEXT", "INTEGER", ""] [] (Some 1) None
+
+test "X6 '' , and ) in a DEFAULT string; NOT NULL after the DEFAULT" =
+  extra
+    6
+    ["a", "b", "c"]
+    ["INTEGER", "TEXT", "TEXT"]
+    ["c"]
+    (Some 0)
+    (Some "DEFAULT on column 'b'")
+
+test "X7 constraints after the columns; a key on an untyped column" =
+  extra 7 ["a", "b", "c"] ["", "", ""] [] None (Some "UNIQUE")
+
+test "X8 named table constraints; the alias is given as a table constraint" =
+  extra 8 ["a", "b"] ["INTEGER", "TEXT"] [] (Some 0) (Some "UNIQUE")
+
+test "X9 a REFERENCES clause with ON DELETE SET NULL, then NOT NULL" =
+  extra 9 ["a", "b", "c"] ["INTEGER", "", ""] ["b"] (Some 0) (Some "REFERENCES")
+
+test "X10 a stored generated column reads as a column and blocks writes" =
+  extra
+    10
+    ["a", "b", "c"]
+    ["INTEGER", "INTEGER", "TEXT"]
+    []
+    (Some 0)
+    (Some "GENERATED")
+
+test "X11 a virtual generated column reads and blocks writes" =
+  extra
+    11
+    ["a", "b", "c"]
+    ["INTEGER", "INTEGER", "TEXT"]
+    []
+    (Some 0)
+    (Some "GENERATED")
+
+test "X12 NOT NULL with a conflict clause blocks writes" =
+  extra 12 ["a", "b"] ["INTEGER", "TEXT"] ["a"] None (Some "ON CONFLICT")
+
+test "X13 a TEXT key with a collation" =
+  extra 13 ["a"] ["TEXT"] [] None (Some "COLLATE")
+
+test "X14 a column whose name is a type name" =
+  extra 14 ["INTEGER", "id"] ["TEXT", "INTEGER"] [] (Some 1) None
+
+test "X15 multi-word and sized type names" =
+  extra
+    15
+    ["a", "b", "c", "d"]
+    [
+      "DOUBLE PRECISION",
+      "CHARACTER(20)",
+      "NATIVE CHARACTER(70)",
+      "VARYING CHARACTER(255)",
+    ]
+    []
+    None
+    None
+
+test "X16 a table key named in another case and quoted" =
+  extra 16 ["id", "name"] ["INTEGER", ""] [] (Some 0) None
+
+test "X17 INTEGER(10) is not exactly INTEGER, so not the alias" =
+  extra 17 ["a", "b"] ["INTEGER(10)", ""] [] None (Some "not the rowid alias")
+
+test "X18 string-literal names" =
+  extra 18 ["a", "b"] ["INTEGER", "TEXT"] [] (Some 0) None
+
+test "X19 every DEFAULT term is skipped as one unit" =
+  extra
+    19
+    ["a", "b", "c", "d", "e"]
+    ["INTEGER", "TEXT", "TEXT", "", ""]
+    []
+    (Some 0)
+    (Some "DEFAULT on column 'b'")
+
+test "X20 REFERENCES … NOT DEFERRABLE … then UNIQUE" =
+  extra 20 ["a", "b"] ["", "TEXT"] [] None (Some "REFERENCES")
+
+test "X21 a primary key with a conflict clause blocks writes" =
+  extra 21 ["a", "b"] ["INTEGER", ""] [] (Some 0) (Some "ON CONFLICT")
+
+test "X22 a line comment holding ) and , ends at the newline" =
+  extra 22 ["a", "b", "d"] ["", "", ""] [] None None
+
+-- ── Text the reader refuses ─────────────────────────────────────────────────
+
+refused : String -> String -> Expectation
+refused needle ddl = expectErrContains needle (readCreateTable ddl)
+
+test "a duplicate column name is refused, folding case" =
+  refused "duplicate column name" "CREATE TABLE t(a, A)"
+
+test "a table with no column is refused" =
+  refused "at least one column" "CREATE TABLE t()"
+
+test "two primary keys are refused" =
+  refused
+    "more than one primary key"
+    "CREATE TABLE t(a INTEGER PRIMARY KEY, b INTEGER PRIMARY KEY)"
+
+test "a column constraint and a table constraint key is two primary keys" =
+  refused
+    "more than one primary key"
+    "CREATE TABLE t(a INTEGER PRIMARY KEY, b, PRIMARY KEY (b))"
+
+test "a key naming an unknown column is refused" =
+  refused "unknown column" "CREATE TABLE t(a, PRIMARY KEY (zz))"
+
+test "a temporary table is refused" =
+  refused "temporary" "CREATE TEMP TABLE t(a)"
+
+test "a virtual table is refused" =
+  refused "virtual" "CREATE VIRTUAL TABLE t USING fts5(a)"
+
+test "another schema's table is refused" =
+  refused "schema-qualified" "CREATE TABLE other.t(a)"
+
+test "CREATE TABLE AS SELECT is refused" =
+  refused "AS SELECT" "CREATE TABLE t AS SELECT 1"
+
+test "an unterminated string is refused" =
+  refused "unterminated" "CREATE TABLE t(a TEXT DEFAULT 'x)"
+
+test "an unterminated quoted name is refused" =
+  refused "unterminated" "CREATE TABLE t(\"a TEXT)"
+
+test "an unclosed column list is refused" =
+  refused "unbalanced" "CREATE TABLE t(a, b"
+
+test "text after the statement is refused" =
+  refused "end of input" "CREATE TABLE t(a); DROP TABLE t"
+
+test "a CREATE INDEX is not a table" = refused "TABLE" "CREATE INDEX i ON t(a)"
+
+test "a trailing semicolon and a comment are free" =
+  readsAs
+    "  /* c */ create table t(a integer primary key) ; -- done"
+    ["a"]
+    ["INTEGER"]
+    []
+    (Some 0)
+    None
+
+-- ── Rendering ───────────────────────────────────────────────────────────────
+
+test "renderCreate writes the canonical text" =
+  expectEqual
+    (Ok "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT NOT NULL, age)")
+    (map
+      renderCreate
+      (readCreateTable
+        "create table users(id integer primary key, name text not null, age)"))
+
+test "renderCreate quotes a name that is not a plain identifier" =
+  expectEqual
+    (Ok "CREATE TABLE \"my t\"(\"a b\", \"select\" INT, \"q\"\"q\")")
+    (map
+      renderCreate
+      (readCreateTable "CREATE TABLE \"my t\"([a b], 'select' int, `q\"q`)"))
+
+-- A table the library writes reads back as the same columns and alias.
+roundTrips : Table -> Bool
+roundTrips t = match readCreateTable (renderCreate t)
+  Ok back => shapeOf None back == shapeOf None t
+  Err _ => False
+
+readsAndRoundTrips : String -> Bool
+readsAndRoundTrips ddl = match readCreateTable ddl
+  Ok t => isSome t.writeBlocker || roundTrips t
+  Err _ => False
+
+test "every writable census and extra shape reads back from its rendering" =
+  expectTrue
+    (all
+      readsAndRoundTrips
+      (map (f => f "t") censusShapes ++ map (f => f "t") extraShapes))
+
+-- ── The catalog ─────────────────────────────────────────────────────────────
+
+tableEntry : String -> Int -> String -> SchemaEntry
+tableEntry n root text = SchemaEntry {
+  etype = "table",
+  ename = n,
+  tblName = n,
+  rootPage = root,
+  sql = text,
+}
+
+indexEntry : String -> String -> Int -> String -> SchemaEntry
+indexEntry n tbl root text = SchemaEntry {
+  etype = "index",
+  ename = n,
+  tblName = tbl,
+  rootPage = root,
+  sql = text,
+}
+
+userSql : String -> String
+userSql n = "CREATE TABLE \{n}(id integer primary key, name text)"
+
+summary : Table -> (String, Int, String)
+summary t = (t.name, t.rootPage, t.createSql)
+
+indexColumns : Index -> List String
+indexColumns i = i.columns
+
+test "tableNamed folds case and keeps the stored name, page and text" =
+  expectEqual
+    (Ok ("Users", 2, userSql "Users"))
+    (map
+      summary
+      (tableNamed (catalogOf [tableEntry "Users" 2 (userSql "Users")]) "uSERS"))
+
+test "a name that is no table is an Err naming it" =
+  expectErrContains
+    "table not found: nope"
+    (tableNamed (catalogOf [tableEntry "users" 2 (userSql "users")]) "nope")
+
+test "a view is not a table" =
+  expectErrContains
+    "table not found: v"
+    (tableNamed
+      (catalogOf [
+        SchemaEntry {
+          etype = "view",
+          ename = "v",
+          tblName = "v",
+          rootPage = 0,
+          sql = "CREATE VIEW v AS SELECT 1",
+        },
+      ])
+      "v")
+
+withoutRowidCatalog : List SchemaEntry
+withoutRowidCatalog = [
+  tableEntry "w" 2 (ddlOf censusShapes 38),
+  tableEntry "ok" 3 (userSql "ok"),
+]
+
+test "a WITHOUT ROWID table is an Err naming it; the others are unaffected" =
+  expectErrContains
+    "table w cannot be read"
+    (tableNamed (catalogOf withoutRowidCatalog) "w")
+
+test "an unreadable table leaves the other tables readable" =
+  expectEqual
+    (Ok "ok")
+    (map tableNameOf (tableNamed (catalogOf withoutRowidCatalog) "OK"))
+
+test "tables lists the readable tables; unreadableTables lists the rest" =
+  expectEqual
+    (["ok"], 1)
+    (
+      map tableNameOf (tables (catalogOf withoutRowidCatalog)),
+      length (unreadableTables (catalogOf withoutRowidCatalog)),
+    )
+
+test "a virtual generated column makes the table unreadable" =
+  expectErrContains
+    "virtual generated column"
+    (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 11)]) "g")
+
+test "a stored generated column is readable" =
+  expectEqual
+    (Ok ["a", "b", "c"])
+    (map
+      tableColNames
+      (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 10)]) "g"))
+
+test "text that is not a table makes that entry unreadable" =
+  expectErrContains
+    "table x cannot be read"
+    (tableNamed (catalogOf [tableEntry "x" 2 "not sql at all"]) "x")
+
+test "entries returns the rows it was built from" =
+  expectEqual
+    ["users", "i"]
+    (map
+      (e => e.ename)
+      (entries
+        (catalogOf [
+          tableEntry "users" 2 (userSql "users"),
+          indexEntry "i" "users" 3 "CREATE INDEX i ON users(name)",
+        ])))
+
+-- ── Indexes ─────────────────────────────────────────────────────────────────
+
+usersWith : String -> Bool -> List SchemaEntry
+usersWith ixSql _ = [
+  tableEntry "t" 2 (userSql "t"),
+  indexEntry "i" "t" 3 ixSql,
+]
+
+serves : String -> Option (List String)
+serves ixSql =
+  map indexColumns (indexServing (catalogOf (usersWith ixSql True)) "T" "NAME")
+
+test "a plain index serves its column, folding case" =
+  expectEqual (Some ["name"]) (serves "CREATE INDEX i ON t(name)")
+
+test "a UNIQUE index serves its column" =
+  expectEqual (Some ["name"]) (serves "CREATE UNIQUE INDEX i ON t(name)")
+
+test "an ASC key and a BINARY collation are the defaults" =
+  expectEqual
+    (Some ["name"])
+    (serves "CREATE INDEX i ON t(name COLLATE BINARY ASC)")
+
+test "IF NOT EXISTS, a main. qualifier and quotes are read through" =
+  expectEqual
+    (Some ["name"])
+    (serves "CREATE INDEX IF NOT EXISTS main.\"i\" ON \"t\"([name])")
+
+test "a DESC index does not serve" =
+  expectEqual None (serves "CREATE INDEX i ON t(name DESC)")
+
+test "a NOCASE index does not serve" =
+  expectEqual None (serves "CREATE INDEX i ON t(name COLLATE NOCASE)")
+
+test "a partial index does not serve" =
+  expectEqual None (serves "CREATE INDEX i ON t(name) WHERE id > 1")
+
+test "an expression index does not serve" =
+  expectEqual None (serves "CREATE INDEX i ON t(lower(name))")
+
+test "a two-column index does not serve" =
+  expectEqual None (serves "CREATE INDEX i ON t(name, id)")
+
+test "an index on another column does not serve" =
+  expectEqual
+    None
+    (map
+      indexColumns
+      (indexServing
+        (catalogOf (usersWith "CREATE INDEX i ON t(id)" True))
+        "t"
+        "name"))
+
+test "an index on another table does not serve" =
+  expectEqual
+    None
+    (map
+      indexColumns
+      (indexServing
+        (catalogOf [
+          tableEntry "t" 2 (userSql "t"),
+          indexEntry "i" "u" 3 "CREATE INDEX i ON u(name)",
+        ])
+        "t"
+        "name"))
+
+test "readCreateIndex refuses a DESC index, naming it" =
+  expectErrContains
+    "descending"
+    (readCreateIndex "CREATE INDEX i ON t(name DESC)")
+
+test "an index the reader cannot read still counts as an index" =
+  expectTrue
+    (hasIndexes (catalogOf (usersWith "CREATE INDEX i ON t(lower(name))" True)))
+
+test "an automatic index (no CREATE text) counts as an index" =
+  expectTrue
+    (hasIndexes
+      (catalogOf [
+        tableEntry "t" 2 (ddlOf censusShapes 16),
+        indexEntry "sqlite_autoindex_t_1" "t" 3 "",
+      ]))
+
+test "a database with no index entry has no indexes" =
+  expectFalse (hasIndexes (catalogOf [tableEntry "t" 2 (userSql "t")]))
+
+-- ── Column lookup ───────────────────────────────────────────────────────────
+
+tableOf : String -> Table
+tableOf ddl = match readCreateTable ddl
+  Ok t => t
+  Err e => panic "catalog_test: \{e}"
+
+aliasTable : Table
+aliasTable = tableOf "CREATE TABLE t(a TEXT, id INTEGER PRIMARY KEY, b)"
+
+test "columnIndex finds a declared column, folding ASCII case" =
+  expectEqual (Some 2) (columnIndex aliasTable "B")
+
+test "columnIndex does not find rowid" =
+  expectEqual None (columnIndex aliasTable "rowid")
+
+test "resolveColumn maps rowid, _rowid_ and oid to the alias column" =
+  expectEqual
+    [Some 1, Some 1, Some 1]
+    (map (resolveColumn aliasTable) ["rowid", "_ROWID_", "Oid"])
+
+test "resolveColumn prefers a declared column of that name" =
+  expectEqual
+    (Some 0)
+    (resolveColumn
+      (tableOf "CREATE TABLE t(rowid TEXT, id INTEGER PRIMARY KEY)")
+      "rowid")
+
+test "resolveColumn on a table with no alias does not invent a column" =
+  expectEqual
+    None
+    (resolveColumn (tableOf "CREATE TABLE t(id TEXT PRIMARY KEY, b)") "rowid")

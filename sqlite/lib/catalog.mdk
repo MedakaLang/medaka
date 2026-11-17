@@ -1,0 +1,1409 @@
+-- | sqlite.lib.catalog — what a database's tables, columns and indexes are,
+--   read ONCE from the rows of `sqlite_master`, and whether this library may
+--   write a given table.
+--
+-- Every stage that asks "what are this table's columns", "which column is the
+-- rowid" or "which index serves this column" asks the `Catalog`; none of them
+-- looks at `CREATE` text.  The text is read here and nowhere else.
+--
+-- ## One reader, tolerant on read, strict on write
+--
+-- The reader takes any `CREATE TABLE` / `CREATE INDEX` text that `sqlite3`
+-- stores.  A construct it does not know never makes it guess a column: the text
+-- is cut into tokens (strings, quoted names, comments and nested parentheses
+-- are single units, so a `,` or `)` inside a `DEFAULT` or `CHECK` cannot move a
+-- column boundary), split at the top-level commas, and each piece is read as a
+-- column definition or a table constraint.
+--
+-- What the reader cannot place is an `Err`: the text is not a table at all, a
+-- name is declared twice, the table is `WITHOUT ROWID` (its rows are not in a
+-- table B-tree), or a column is a virtual generated column (its value is not
+-- stored in the row, so the stored columns could not be lined up with names).
+-- What it can place but this library does not ENFORCE on a write is recorded in
+-- `writeBlocker` — the first such thing found, in this order: `WITHOUT ROWID` /
+-- `STRICT` / an unknown table option, then each column's `AUTOINCREMENT`,
+-- `DEFAULT`, `UNIQUE`, `CHECK`, `COLLATE`, `REFERENCES`, `ON CONFLICT`,
+-- generated clause or unrecognised text, then each table constraint other than
+-- the rowid-alias primary key, then a primary key that is not the rowid alias.
+-- `NOT NULL` is enforced and is not a blocker.
+--
+-- ## The rowid alias
+--
+-- SQLite's rule, measured against `sqlite3` 3.46 (`sqlite/findings/`): a rowid
+-- table with exactly one primary-key column whose declared type is `INTEGER`
+-- compared without case, given as a column constraint without `DESC` or as a
+-- table constraint with or without `DESC`.  Any other primary key (`INT`,
+-- `INTEGER(10)`, `TEXT`, several columns, a column constraint with `DESC`)
+-- makes an automatic UNIQUE index that this library cannot write, and that
+-- table is not an alias.
+--
+-- ## Layering
+--
+-- Imports only the stdlib, `parsec`, `lib.sqltoken`, `lib.recordfmt` (for
+-- `Cell`) and `lib.wideint`; `lib.sqlite` imports this module, so it may not
+-- import `lib.sqlite`, `lib.btree` or anything above them.
+import parsec.lib.parser.{
+  Parser,
+  runParser,
+  many,
+  optional,
+  orElse,
+  choice,
+  eof,
+  failWith,
+  attempt,
+  satisfy,
+  char,
+  string,
+}
+import lib.sqltoken.{keyword}
+import lib.recordfmt.{Cell(..)}
+import lib.wideint as W
+import i64
+import string.{
+  toUpper,
+  toInt,
+  toFloat,
+  contains,
+  join,
+  fromChars,
+  trimAscii,
+  isAlpha,
+  isAlphaNum,
+  isDigit,
+  toChars,
+  replaceAll,
+}
+import set as S
+import list.{reverse, get, head, span, drop, findIndex, findMap}
+
+-- ---------------------------------------------------------------------------
+-- The model
+-- ---------------------------------------------------------------------------
+
+-- | A column's type AFFINITY — the storage class SQLite coerces values toward.
+--   NUMERIC is folded onto `AffInt` (see `affinityOfType`).
+public export data Affinity =
+  | AffInt
+  | AffReal
+  | AffText
+  | AffBlob
+  deriving (Eq, Debug)
+
+-- | One column: its name as declared, its DECLARED type uppercased (`""` when
+--   the DDL omits it), the affinity that type gives, and whether it is `NOT NULL`.
+public export data Column = Column {
+  name : String,
+  declaredType : String,
+  affinity : Affinity,
+  notNull : Bool,
+} deriving (Eq, Debug)
+
+-- | A table: its columns in declaration order, the index of the column that is
+--   the rowid (`None` when no column aliases it), its root page and stored
+--   `CREATE` text, and the reason this library may not write it (`None` when it
+--   may).
+public export data Table = Table {
+  name : String,
+  columns : List Column,
+  rowidAlias : Option Int,
+  rootPage : Int,
+  createSql : String,
+  writeBlocker : Option String,
+} deriving (Eq, Debug)
+
+-- | A secondary index this library can search: a plain, ascending, BINARY-collated,
+--   non-partial index over named columns.  Any other index is an unreadable
+--   entry of the catalog (still counted by `hasIndexes`).
+public export data Index = Index {
+  name : String,
+  table : String,
+  columns : List String,
+  rootPage : Int,
+  createSql : String,
+} deriving (Eq, Debug)
+
+-- | One row of `sqlite_master`, as stored.
+public export data SchemaEntry = SchemaEntry {
+  etype : String,
+  ename : String,
+  tblName : String,
+  rootPage : Int,
+  sql : String,
+} deriving (Eq, Debug)
+
+-- | The schema of a database, read once.  Abstract: built only by `catalogOf`.
+export data Catalog =
+  Catalog (List SchemaEntry) (List TableSlot) (List IndexSlot)
+
+-- One `table` entry: its stored name and what the reader made of its text.
+data TableSlot = TableSlot String (Result String Table)
+
+-- One `index` entry, likewise.
+data IndexSlot = IndexSlot String (Result String Index)
+
+-- ---------------------------------------------------------------------------
+-- Names
+-- ---------------------------------------------------------------------------
+
+-- SQLite folds ASCII case only, so `toUpper` (ASCII) is the identifier fold.
+foldName : String -> String
+foldName s = toUpper s
+
+sameName : String -> String -> Bool
+sameName a b = foldName a == foldName b
+
+-- ---------------------------------------------------------------------------
+-- Affinity
+-- ---------------------------------------------------------------------------
+
+-- | SQLite's affinity-from-declared-type rule, applied in the documented order:
+--   `INT` ⇒ INTEGER · `CHAR`/`CLOB`/`TEXT` ⇒ TEXT · `BLOB` or empty ⇒ BLOB ·
+--   `REAL`/`FLOA`/`DOUB` ⇒ REAL · otherwise NUMERIC.  NUMERIC is folded onto
+--   `AffInt`: the two differ only in an internal float-compaction detail that
+--   this writer does not expose.
+--
+-- > [affinityOfType "INTEGER", affinityOfType "BIGINT", affinityOfType "VARCHAR"]
+-- [AffInt, AffInt, AffText]
+-- > [affinityOfType "BLOB", affinityOfType "", affinityOfType "DOUBLE"]
+-- [AffBlob, AffBlob, AffReal]
+-- > [affinityOfType "DECIMAL", affinityOfType "REAL", affinityOfType "CLOB"]
+-- [AffInt, AffReal, AffText]
+export
+affinityOfType : String -> Affinity
+affinityOfType t =
+  let u = toUpper t
+  if contains "INT" u then
+    AffInt
+  else if contains "CHAR" u || contains "CLOB" u || contains "TEXT" u then
+    AffText
+  else if u == "" || contains "BLOB" u then
+    AffBlob
+  else if contains "REAL" u || contains "FLOA" u || contains "DOUB" u then
+    AffReal
+  else
+    AffInt
+
+-- | Coerce a value toward a column's affinity, exactly as sqlite3 does on the
+--   way in.  NULL is never coerced; a BLOB-affinity column never coerces.
+--
+--   Residual (documented, not silent): sqlite3's text→number cast accepts a few
+--   shapes Medaka's `toInt`/`toFloat` do not (hex literals, `+5`), so such a
+--   value stays TEXT here while sqlite3 would store a number.
+--
+-- > applyAffinity AffInt (CText "5")
+-- CInt 5
+-- > applyAffinity AffInt (CText "1.5")
+-- CFloat 1.5
+-- > applyAffinity AffInt (CText "abc")
+-- CText "abc"
+-- > applyAffinity AffInt (CFloat 2.0)
+-- CInt 2
+-- > applyAffinity AffReal (CInt 3)
+-- CFloat 3.0
+-- > applyAffinity AffText (CInt 1)
+-- CText "1"
+-- > applyAffinity AffBlob (CText "7")
+-- CText "7"
+-- > applyAffinity AffText CNull
+-- CNull
+export
+applyAffinity : Affinity -> Cell -> Cell
+applyAffinity _ CNull = CNull
+applyAffinity AffBlob c = c
+applyAffinity AffText c = textify c
+applyAffinity AffInt c = numify c
+applyAffinity AffReal c = realify c
+
+textify : Cell -> Cell
+textify (CInt n) = CText (intToString n)
+textify (CInt64 x) = CText (display x)
+textify (CFloat f) = CText (floatToString f)
+textify c = c
+
+numify : Cell -> Cell
+numify (CFloat f) = intIfExact f
+numify (CText s) = numFromText s
+numify c = c
+
+realify : Cell -> Cell
+realify (CInt n) = CFloat (intToFloat n)
+realify (CInt64 x) = CFloat (W.toFloat x)
+realify (CText s) = realFromText s
+realify c = c
+
+-- A float with no fractional part becomes an INTEGER (SQLite's rule), but only
+-- inside the range where `floatToInt` round-trips — outside it the conversion
+-- would silently corrupt the value, so the float is kept.
+--
+-- The bound is built from an INT literal (`intToFloat 9000000000000000`) rather
+-- than written as a Float literal: `9.0e15` does not lex, and `fmt --write`
+-- rewrites `9000000000000000.0` to `9e+15`, which does not lex either.
+intIfExact : Float -> Cell
+intIfExact f = intIfExactWithin f (intToFloat 9000000000000000)
+
+intIfExactWithin : Float -> Float -> Cell
+intIfExactWithin f lim =
+  if f > 0.0 - lim && f < lim && intToFloat (floatToInt f) == f then
+    CInt (floatToInt f)
+  else
+    CFloat f
+
+numFromText : String -> Cell
+numFromText s = intFromText (trimAscii s) s
+
+intFromText : String -> String -> Cell
+intFromText t s = match toInt t
+  Some n => CInt n
+  None => match W.parse t
+    Some x => CInt64 x
+    None => floatOrText t s
+
+floatOrText : String -> String -> Cell
+floatOrText t s = match toFloat t
+  Some f => intIfExact f
+  None => CText s
+
+realFromText : String -> Cell
+realFromText s = realOfTrimmed (trimAscii s) s
+
+realOfTrimmed : String -> String -> Cell
+realOfTrimmed t s = match toFloat t
+  Some f => CFloat f
+  None => CText s
+
+-- ---------------------------------------------------------------------------
+-- Lexer
+-- ---------------------------------------------------------------------------
+--
+-- Tokens carry no positions: a failure is reported by what it names, not where.
+-- A quoted name keeps its unquoted content; a string literal likewise.  An
+-- unterminated string or quoted name becomes a `TBad` token, which the reader
+-- refuses, rather than ending the token list early and leaving text unread.
+
+data TokKind =
+  | TWord
+  | TQuoted
+  | TStr
+  | TNum
+  | TPunct
+  | TBad
+  deriving (Eq, Debug)
+
+data Tok = Tok TokKind String deriving (Eq, Debug)
+
+isBlank : Char -> Bool
+isBlank c =
+  let k = charCode c
+  k == 32 || k == 9 || k == 10 || k == 12 || k == 13
+
+isWordStart : Char -> Bool
+isWordStart c = isAlpha c || c == '_' || charCode c >= 128
+
+isWordChar : Char -> Bool
+isWordChar c = isAlphaNum c || c == '_' || c == '$' || charCode c >= 128
+
+isNumChar : Char -> Bool
+isNumChar c = isAlphaNum c || c == '.' || c == '_'
+
+notNewline : Char -> Bool
+notNewline c = c /= '\n'
+
+notStar : Char -> Bool
+notStar c = c /= '*'
+
+triviaP : Parser Unit
+triviaP = defer
+  _ <- many triviaItem
+  deferPure ()
+
+triviaItem : Parser Unit
+triviaItem = choice [blankP, lineCommentP, blockCommentP]
+
+blankP : Parser Unit
+blankP = deferMap (_ => ()) (satisfy isBlank)
+
+lineCommentP : Parser Unit
+lineCommentP = defer
+  _ <- string "--"
+  _ <- many (satisfy notNewline)
+  deferPure ()
+
+-- A comment that never closes runs to the end of the text, as in SQLite.
+blockCommentP : Parser Unit
+blockCommentP = defer
+  _ <- string "/*"
+  blockBodyP
+
+blockBodyP : Parser Unit
+blockBodyP = defer
+  _ <- many (satisfy notStar)
+  star <- optional (char '*')
+  blockAfterStar star
+
+blockAfterStar : Option Char -> Parser Unit
+blockAfterStar None = deferPure ()
+blockAfterStar (Some _) = defer
+  slash <- optional (char '/')
+  blockAfterSlash slash
+
+blockAfterSlash : Option Char -> Parser Unit
+blockAfterSlash (Some _) = deferPure ()
+blockAfterSlash None = blockBodyP
+
+tokenP : Parser Tok
+tokenP = defer
+  _ <- triviaP
+  tokenBodyP
+
+-- `;` ends the statement and is left unconsumed, so it is the one character no
+-- token accepts.
+tokenBodyP : Parser Tok
+tokenBodyP = choice [
+  wordP,
+  numP,
+  quotedP '"' TQuoted,
+  quotedP '`' TQuoted,
+  quotedP '\'' TStr,
+  bracketP,
+  punctP,
+]
+
+wordP : Parser Tok
+wordP = defer
+  c <- satisfy isWordStart
+  cs <- many (satisfy isWordChar)
+  deferPure (Tok TWord (fromChars (c :: cs)))
+
+numP : Parser Tok
+numP = defer
+  c <- satisfy isDigit
+  cs <- many (satisfy isNumChar)
+  deferPure (Tok TNum (fromChars (c :: cs)))
+
+-- `"a""b"` is the name `a"b`: a doubled quote is one quote.
+quotedP : Char -> TokKind -> Parser Tok
+quotedP q kind = defer
+  _ <- char q
+  cs <- many (quotedChar q)
+  close <- optional (char q)
+  deferPure (closeTok kind cs close)
+
+quotedChar : Char -> Parser Char
+quotedChar q = orElse (satisfy (/= q)) (doubledQuote q)
+
+doubledQuote : Char -> Parser Char
+doubledQuote q = attempt (defer
+  _ <- char q
+  char q)
+
+bracketP : Parser Tok
+bracketP = defer
+  _ <- char '['
+  cs <- many (satisfy (/= ']'))
+  close <- optional (char ']')
+  deferPure (closeTok TQuoted cs close)
+
+closeTok : TokKind -> List Char -> Option Char -> Tok
+closeTok kind cs (Some _) = Tok kind (fromChars cs)
+closeTok _ _ None = Tok TBad "unterminated quoted text"
+
+punctP : Parser Tok
+punctP = deferMap punctTok (satisfy (/= ';'))
+
+punctTok : Char -> Tok
+punctTok c = Tok TPunct (fromChars [c])
+
+tokensP : Parser (List Tok)
+tokensP = defer
+  ts <- many tokenP
+  _ <- triviaP
+  deferPure ts
+
+-- ---------------------------------------------------------------------------
+-- Token helpers
+-- ---------------------------------------------------------------------------
+
+tokText : Tok -> String
+tokText (Tok _ s) = s
+
+-- A bare word compared with an upper-case keyword.  A quoted name is never a
+-- keyword.
+isKw : String -> Tok -> Bool
+isKw k (Tok TWord s) = toUpper s == k
+isKw _ _ = False
+
+isPunct : String -> Tok -> Bool
+isPunct p (Tok TPunct s) = s == p
+isPunct _ _ = False
+
+-- A name: a bare word, a quoted name, or a string literal (SQLite accepts
+-- `'b'` where a column name is expected).
+isNameTok : Tok -> Bool
+isNameTok (Tok TWord _) = True
+isNameTok (Tok TQuoted _) = True
+isNameTok (Tok TStr _) = True
+isNameTok _ = False
+
+isBadTok : Tok -> Bool
+isBadTok (Tok TBad _) = True
+isBadTok _ = False
+
+headIsKw : String -> List Tok -> Bool
+headIsKw k (t :: _) = isKw k t
+headIsKw _ [] = False
+
+-- The tokens inside the parenthesis group that opens `toks`, and what follows
+-- its matching `)`.
+splitGroup : List Tok -> Result String (List Tok, List Tok)
+splitGroup (open :: rest) =
+  if isPunct "(" open then groupGo rest 1 [] else Err "expected '('"
+splitGroup [] = Err "expected '('"
+
+groupGo : List Tok -> Int -> List Tok -> Result String (List Tok, List Tok)
+groupGo [] _ _ = Err "unbalanced parentheses"
+groupGo (t :: rest) depth acc =
+  if isPunct ")" t then
+    if depth == 1 then
+      Ok (reverse acc, rest)
+    else
+      groupGo rest (depth - 1) (t :: acc)
+  else if isPunct "(" t then
+    groupGo rest (depth + 1) (t :: acc)
+  else
+    groupGo rest depth (t :: acc)
+
+-- Drop a leading parenthesis group, if there is one.  The caller has already
+-- balanced the item, so an unbalanced group cannot occur; it drops everything.
+dropGroup : List Tok -> List Tok
+dropGroup [] = []
+dropGroup (toks@(t :: _)) =
+  if isPunct "(" t then dropOpened (splitGroup toks) else toks
+
+dropOpened : Result String (List Tok, List Tok) -> List Tok
+dropOpened (Ok (_, rest)) = rest
+dropOpened (Err _) = []
+
+-- Split a token list at its depth-0 commas.
+splitTop : List Tok -> List (List Tok)
+splitTop toks = splitGo toks 0 [] []
+
+splitGo : List Tok -> Int -> List Tok -> List (List Tok) -> List (List Tok)
+splitGo [] _ cur acc = reverse (reverse cur :: acc)
+splitGo (t :: rest) depth cur acc =
+  if isPunct "(" t then
+    splitGo rest (depth + 1) (t :: cur) acc
+  else if isPunct ")" t then
+    splitGo rest (depth - 1) (t :: cur) acc
+  else if isPunct "," t && depth == 0 then
+    splitGo rest depth [] (reverse cur :: acc)
+  else
+    splitGo rest depth (t :: cur) acc
+
+-- ---------------------------------------------------------------------------
+-- Reading a column
+-- ---------------------------------------------------------------------------
+
+-- What one column definition said: name, declared type (uppercased), NOT NULL,
+-- PRIMARY KEY, whether that primary key is `DESC`, the constraints this library
+-- does not enforce (in the order found), and whether the column is a virtual
+-- generated one.
+data ColParse = ColParse String String Bool Bool Bool (List String) Bool
+
+-- The running state of the constraint scan: the not-null flag, the primary-key
+-- flag, whether that key is `DESC`,
+-- blockers (newest first), virtual generated.
+data CAcc = CAcc Bool Bool Bool (List String) Bool
+
+emptyAcc : CAcc
+emptyAcc = CAcc False False False [] False
+
+withNotNull : CAcc -> CAcc
+withNotNull (CAcc _ pk d bs v) = CAcc True pk d bs v
+
+withPk : Bool -> CAcc -> CAcc
+withPk desc (CAcc nn _ _ bs v) = CAcc nn True desc bs v
+
+withBlock : String -> CAcc -> CAcc
+withBlock b (CAcc nn pk d bs v) = CAcc nn pk d (b :: bs) v
+
+withVirtual : CAcc -> CAcc
+withVirtual (CAcc nn pk d bs _) = CAcc nn pk d bs True
+
+-- Words that begin a column constraint, so end a declared type.
+isTypeStop : String -> Bool
+isTypeStop w = elem w [
+  "CONSTRAINT",
+  "PRIMARY",
+  "NOT",
+  "NULL",
+  "UNIQUE",
+  "CHECK",
+  "DEFAULT",
+  "COLLATE",
+  "REFERENCES",
+  "GENERATED",
+  "AS",
+]
+
+isTypeWord : Tok -> Bool
+isTypeWord (Tok TWord s) = not (isTypeStop (toUpper s))
+isTypeWord (Tok TQuoted _) = True
+isTypeWord _ = False
+
+-- The declared type: its words, then an optional `(n)` / `(n, m)` size,
+-- uppercased and normalised to one space between words and `, ` in the size.
+readType : List Tok -> Result String (String, List Tok)
+readType toks = match span isTypeWord toks
+  (words, rest) => typeSize (join " " (map tokText words)) rest
+
+typeSize : String -> List Tok -> Result String (String, List Tok)
+typeSize base rest =
+  if base /= "" && startsGroup rest then do
+    (inner, after) <- splitGroup rest
+    Ok (toUpper "\{base}(\{sizeText inner})", after)
+  else
+    Ok (toUpper base, rest)
+
+startsGroup : List Tok -> Bool
+startsGroup (t :: _) = isPunct "(" t
+startsGroup [] = False
+
+sizeText : List Tok -> String
+sizeText inner = join "" (map sizePiece inner)
+
+sizePiece : Tok -> String
+sizePiece t = if isPunct "," t then ", " else tokText t
+
+readColumn : List Tok -> Result String ColParse
+readColumn [] = Err "empty column definition"
+readColumn (n :: rest) =
+  if isNameTok n then do
+    (ty, afterTy) <- readType rest
+    Ok (colParseOf (tokText n) ty (scanCol afterTy emptyAcc))
+  else
+    Err "expected a column name, found '\{tokText n}'"
+
+colParseOf : String -> String -> CAcc -> ColParse
+colParseOf name ty (CAcc nn pk d bs v) = ColParse name ty nn pk d (reverse bs) v
+
+-- Walk the column constraints.  Every token is either part of a constraint this
+-- scan knows, or recorded as unrecognised: nothing is skipped silently, so a
+-- constraint the library does not enforce cannot go unnoticed.
+scanCol : List Tok -> CAcc -> CAcc
+scanCol [] acc = acc
+scanCol (t :: rest) acc = scanWord (kwOf t) t rest acc
+
+kwOf : Tok -> String
+kwOf (Tok TWord s) = toUpper s
+kwOf _ = ""
+
+scanWord : String -> Tok -> List Tok -> CAcc -> CAcc
+scanWord "CONSTRAINT" _ rest acc = scanCol (drop 1 rest) acc
+scanWord "PRIMARY" _ rest acc =
+  if headIsKw "KEY" rest then
+    scanPk (drop 1 rest) acc
+  else
+    scanCol rest (withBlock "unrecognised 'PRIMARY'" acc)
+scanWord "NOT" _ rest acc =
+  if headIsKw "NULL" rest then
+    scanCol (drop 1 rest) (withNotNull acc)
+  else
+    scanCol rest (withBlock "unrecognised 'NOT'" acc)
+scanWord "NULL" _ rest acc = scanCol rest acc
+scanWord "UNIQUE" _ rest acc = scanCol rest (withBlock "UNIQUE" acc)
+scanWord "CHECK" _ rest acc = scanCol (dropGroup rest) (withBlock "CHECK" acc)
+scanWord "DEFAULT" _ rest acc =
+  scanCol (dropDefault rest) (withBlock "DEFAULT" acc)
+scanWord "COLLATE" _ rest acc = scanCol (drop 1 rest) (withBlock "COLLATE" acc)
+scanWord "REFERENCES" _ rest acc =
+  scanCol (dropReferences rest) (withBlock "REFERENCES" acc)
+scanWord "AUTOINCREMENT" _ rest acc =
+  scanCol rest (withBlock "AUTOINCREMENT" acc)
+scanWord "ON" _ rest acc = scanCol (drop 2 rest) (withBlock "ON CONFLICT" acc)
+scanWord "GENERATED" _ rest acc =
+  scanGenerated (if headIsKw "ALWAYS" rest then drop 1 rest else rest) acc
+scanWord "AS" _ rest acc = scanGenerated (Tok TWord "AS" :: rest) acc
+scanWord _ t rest acc =
+  scanCol rest (withBlock "unrecognised '\{tokText t}'" acc)
+
+-- After `PRIMARY KEY`: an optional `ASC` / `DESC`.
+scanPk : List Tok -> CAcc -> CAcc
+scanPk rest acc =
+  if headIsKw "DESC" rest then
+    scanCol (drop 1 rest) (withPk True acc)
+  else if headIsKw "ASC" rest then
+    scanCol (drop 1 rest) (withPk False acc)
+  else
+    scanCol rest (withPk False acc)
+
+-- `AS (expr)` with an optional `STORED` / `VIRTUAL`.  A stored generated column
+-- has its value in the row and reads like any column; a virtual one does not.
+scanGenerated : List Tok -> CAcc -> CAcc
+scanGenerated [] acc = acc
+scanGenerated (_ :: rest) acc =
+  let after = dropGroup rest
+  if headIsKw "STORED" after then
+    scanCol (drop 1 after) (withBlock "GENERATED" acc)
+  else if headIsKw "VIRTUAL" after then
+    scanCol (drop 1 after) (withVirtual (withBlock "GENERATED" acc))
+  else
+    scanCol after (withVirtual (withBlock "GENERATED" acc))
+
+-- `DEFAULT (expr)`, `DEFAULT -5`, `DEFAULT 'x'`, `DEFAULT CURRENT_TIMESTAMP`.
+dropDefault : List Tok -> List Tok
+dropDefault [] = []
+dropDefault (toks@(t :: rest)) =
+  if isPunct "(" t then
+    dropGroup toks
+  else if isPunct "+" t || isPunct "-" t then
+    drop 1 rest
+  else
+    rest
+
+-- `REFERENCES t [(cols)] [ON DELETE …] [MATCH …] [[NOT] DEFERRABLE …]`: skip to
+-- the next constraint this scan knows.
+dropReferences : List Tok -> List Tok
+dropReferences toks = refSkip (drop 1 toks)
+
+refSkip : List Tok -> List Tok
+refSkip [] = []
+refSkip (t :: rest) =
+  if isPunct "(" t then
+    refSkip (dropGroup (t :: rest))
+  else if endsReferences t rest then
+    t :: rest
+  else
+    refSkip rest
+
+endsReferences : Tok -> List Tok -> Bool
+endsReferences t rest = match kwOf t
+  "CONSTRAINT" => True
+  "PRIMARY" => headIsKw "KEY" rest
+  "UNIQUE" => True
+  "CHECK" => True
+  "DEFAULT" => True
+  "COLLATE" => True
+  "REFERENCES" => True
+  "GENERATED" => True
+  "AS" => True
+  "NOT" => headIsKw "NULL" rest
+  _ => False
+
+-- ---------------------------------------------------------------------------
+-- Reading a table constraint
+-- ---------------------------------------------------------------------------
+
+-- A table-level `PRIMARY KEY (…)`: the column names, in order, and whether each
+-- is `DESC`.
+data PkPart = PkPart String Bool
+
+-- What one table constraint said: the primary-key columns if it is a
+-- `PRIMARY KEY`, and the constraints this library does not enforce.
+data ConsParse = ConsParse (Option (List PkPart)) (List String)
+
+isConstraintStart : Tok -> Bool
+isConstraintStart t =
+  isKw "CONSTRAINT" t
+    || isKw "PRIMARY" t
+    || isKw "UNIQUE" t
+    || isKw "CHECK" t
+    || isKw "FOREIGN" t
+
+readConstraint : List Tok -> Result String ConsParse
+readConstraint item = consBody (stripConstraintName item)
+
+-- `CONSTRAINT name` prefixes any table constraint.
+stripConstraintName : List Tok -> List Tok
+stripConstraintName toks =
+  if headIsKw "CONSTRAINT" toks then drop 2 toks else toks
+
+consBody : List Tok -> Result String ConsParse
+consBody [] = Err "empty table constraint"
+consBody (t :: rest) = consByWord (kwOf t) rest
+
+consByWord : String -> List Tok -> Result String ConsParse
+consByWord "PRIMARY" rest =
+  if headIsKw "KEY" rest then
+    readPkConstraint (drop 1 rest)
+  else
+    Err "expected KEY after PRIMARY"
+consByWord "UNIQUE" _ = Ok (ConsParse None ["UNIQUE table constraint"])
+consByWord "CHECK" _ = Ok (ConsParse None ["CHECK table constraint"])
+consByWord "FOREIGN" _ = Ok (ConsParse None ["FOREIGN KEY table constraint"])
+consByWord w _ = Ok (ConsParse None ["unrecognised table constraint '\{w}'"])
+
+readPkConstraint : List Tok -> Result String ConsParse
+readPkConstraint toks = do
+  (inner, after) <- splitGroup toks
+  parts <- traverse pkPartOf (splitTop inner)
+  Ok (ConsParse (Some (map fstPart parts)) (pkBlockers parts after))
+
+-- One piece of the key list: a column name with optional `COLLATE x`, `ASC`,
+-- `DESC`.  The second component of the pair is the piece's collation flag.
+pkPartOf : List Tok -> Result String (PkPart, Bool)
+pkPartOf [] = Err "empty PRIMARY KEY column"
+pkPartOf (n :: rest) =
+  if isNameTok n then
+    Ok (
+      PkPart (tokText n) (any (isKw "DESC") rest),
+      any (isKw "COLLATE") rest,
+    )
+  else
+    Err "expected a column name in PRIMARY KEY, found '\{tokText n}'"
+
+fstPart : (PkPart, Bool) -> PkPart
+fstPart (p, _) = p
+
+pkBlockers : List (PkPart, Bool) -> List Tok -> List String
+pkBlockers parts after =
+  (if any snd parts then ["COLLATE in PRIMARY KEY"] else [])
+    ++ (if headIsKw "ON" after then ["ON CONFLICT on PRIMARY KEY"] else [])
+
+-- ---------------------------------------------------------------------------
+-- Reading a whole table
+-- ---------------------------------------------------------------------------
+
+-- A table as the text says it: name, columns, rowid alias, the reason a write is
+-- refused, and the reason the table cannot be read at all.
+data Parsed =
+  Parsed String (List Column) (Option Int) (Option String) (Option String)
+
+noBadTokens : List Tok -> Result String Unit
+noBadTokens toks = match find isBadTok toks
+  Some (Tok _ why) => Err why
+  None => Ok ()
+
+tableOfTokens : List Tok -> Result String Parsed
+tableOfTokens toks = do
+  _ <- noBadTokens toks
+  (name, afterName) <- tableHeader toks
+  _ <- notAsSelect afterName
+  (inner, tailToks) <- splitGroup afterName
+  _ <- requireItems inner
+  (cols, cons) <- readItems (splitTop inner) [] []
+  (withoutRowid, strict, optBlockers) <- readOptions tailToks False False []
+  buildParsed name cols cons withoutRowid strict optBlockers
+
+notAsSelect : List Tok -> Result String Unit
+notAsSelect toks =
+  if headIsKw "AS" toks then
+    Err "CREATE TABLE … AS SELECT is not supported"
+  else
+    Ok ()
+
+-- An optional existence guard and an optional `main.` before the name: a stored
+-- text has neither, a typed statement may.  Any schema but `main` is refused:
+-- the table would land in the wrong file.
+tableHeader : List Tok -> Result String (String, List Tok)
+tableHeader toks = nameAndRest (stripIfNotExists toks)
+
+stripIfNotExists : List Tok -> List Tok
+stripIfNotExists (toks@(a :: b :: c :: rest)) =
+  if isKw "IF" a && isKw "NOT" b && isKw "EXISTS" c then rest else toks
+stripIfNotExists toks = toks
+
+nameAndRest : List Tok -> Result String (String, List Tok)
+nameAndRest (toks@(n1 :: dot :: n2 :: rest)) =
+  if isNameTok n1 && isPunct "." dot && isNameTok n2 then
+    qualifiedName n1 n2 rest
+  else
+    plainName toks
+nameAndRest toks = plainName toks
+
+qualifiedName : Tok -> Tok -> List Tok -> Result String (String, List Tok)
+qualifiedName schema n rest =
+  if sameName (tokText schema) "main" then
+    Ok (tokText n, rest)
+  else
+    Err
+      "schema-qualified table name '\{tokText schema}.\{tokText n}' is not supported"
+
+plainName : List Tok -> Result String (String, List Tok)
+plainName [] = Err "expected a table name"
+plainName (n :: rest) =
+  if isNameTok n then
+    Ok (tokText n, rest)
+  else
+    Err "expected a table name, found '\{tokText n}'"
+
+readItems : List (List Tok) ->
+  List ColParse ->
+  List ConsParse ->
+  Result String (List ColParse, List ConsParse)
+readItems [] cols cons = Ok (reverse cols, reverse cons)
+readItems (item :: rest) cols cons = match item
+  [] => Err "empty column definition"
+  first :: _ =>
+    if isConstraintStart first then do
+      c <- readConstraint item
+      readItems rest cols (c :: cons)
+    else do
+      c <- readColumn item
+      readItems rest (c :: cols) cons
+
+-- `WITHOUT ROWID`, `STRICT`, comma separated; anything else is a blocker.
+readOptions : List Tok ->
+  Bool ->
+  Bool ->
+  List String ->
+  Result String (Bool, Bool, List String)
+readOptions [] wr st bs = Ok (wr, st, reverse bs)
+readOptions (t :: rest) wr st bs =
+  if isPunct "," t then
+    readOptions rest wr st bs
+  else if isKw "WITHOUT" t && headIsKw "ROWID" rest then
+    readOptions (drop 1 rest) True st bs
+  else if isKw "STRICT" t then
+    readOptions rest wr True bs
+  else
+    readOptions rest wr st ("unrecognised table option '\{tokText t}'" :: bs)
+
+buildParsed : String ->
+  List ColParse ->
+  List ConsParse ->
+  Bool ->
+  Bool ->
+  List String ->
+  Result String Parsed
+buildParsed name cols cons withoutRowid strict optBlockers = do
+  _ <- requireColumns cols
+  _ <- requireDistinct cols
+  pk <- resolvePk cols cons
+  let alias = if withoutRowid then None else aliasOf pk cols
+  let blockers =
+    tableBlockers withoutRowid strict optBlockers
+      ++ flatMap colBlockers cols
+      ++ flatMap consBlockers cons
+      ++ pkBlocker pk alias cols
+  Ok
+    (Parsed
+      name
+      (map columnOf cols)
+      alias
+      (head blockers)
+      (unreadableReason withoutRowid cols))
+
+requireItems : List Tok -> Result String Unit
+requireItems [] = Err "a table needs at least one column"
+requireItems _ = Ok ()
+
+requireColumns : List ColParse -> Result String Unit
+requireColumns [] = Err "a table needs at least one column"
+requireColumns _ = Ok ()
+
+requireDistinct : List ColParse -> Result String Unit
+requireDistinct cols =
+  match firstDuplicate (S.fromList []) (map (c => foldName (colName c)) cols)
+    Some d => Err "duplicate column name '\{d}'"
+    None => Ok ()
+
+-- The first name that has already been seen when it comes round again.
+firstDuplicate : S.Set String -> List String -> Option String
+firstDuplicate _ [] = None
+firstDuplicate seen (x :: rest) =
+  if S.has x seen then Some x else firstDuplicate (S.insert x seen) rest
+
+colName : ColParse -> String
+colName (ColParse n _ _ _ _ _ _) = n
+
+colType : ColParse -> String
+colType (ColParse _ t _ _ _ _ _) = t
+
+colIsPk : ColParse -> Bool
+colIsPk (ColParse _ _ _ pk _ _ _) = pk
+
+colPkDesc : ColParse -> Bool
+colPkDesc (ColParse _ _ _ _ d _ _) = d
+
+colIsVirtual : ColParse -> Bool
+colIsVirtual (ColParse _ _ _ _ _ _ v) = v
+
+columnOf : ColParse -> Column
+columnOf (ColParse n t nn _ _ _ _) = Column {
+  name = n,
+  declaredType = t,
+  affinity = affinityOfType t,
+  notNull = nn,
+}
+
+-- The primary key as declared: the indices of its columns, and whether it was a
+-- column constraint with `DESC`.
+data PkSpec = NoPk | PkOn (List Int) Bool
+
+-- At most one primary key, in a column or in a table constraint.
+resolvePk : List ColParse -> List ConsParse -> Result String PkSpec
+resolvePk cols cons =
+  let colLevel = filter colIsPk cols
+  let tableLevel = flatMap consPk cons
+  match (colLevel, tableLevel)
+    ([], []) => Ok NoPk
+    ([c], []) => Ok (PkOn [indexOfCol cols (colName c)] (colPkDesc c))
+    ([], [parts]) => tablePkOn cols parts
+    _ => Err "table has more than one primary key"
+
+consPk : ConsParse -> List (List PkPart)
+consPk (ConsParse (Some parts) _) = [parts]
+consPk (ConsParse None _) = []
+
+-- The column's position; the caller has found the name among the columns.
+indexOfCol : List ColParse -> String -> Int
+indexOfCol cols n = optionOr 0 (findIndex (c => sameName (colName c) n) cols)
+
+tablePkOn : List ColParse -> List PkPart -> Result String PkSpec
+tablePkOn cols parts = do
+  idxs <- traverse (pkIndex cols) parts
+  Ok (PkOn idxs False)
+
+pkIndex : List ColParse -> PkPart -> Result String Int
+pkIndex cols (PkPart n _) = match findIndex (c => sameName (colName c) n) cols
+  Some i => Ok i
+  None => Err "PRIMARY KEY names the unknown column '\{n}'"
+
+-- The rowid alias: one primary-key column, declared exactly `INTEGER`, and not a
+-- column constraint with `DESC`.
+aliasOf : PkSpec -> List ColParse -> Option Int
+aliasOf (PkOn [i] desc) cols =
+  if not desc && any (isIntegerCol i) (get i cols) then Some i else None
+aliasOf _ _ = None
+
+isIntegerCol : Int -> ColParse -> Bool
+isIntegerCol _ c = colType c == "INTEGER"
+
+tableBlockers : Bool -> Bool -> List String -> List String
+tableBlockers withoutRowid strict opts =
+  (if withoutRowid then ["WITHOUT ROWID table"] else [])
+    ++ (if strict then ["STRICT table"] else [])
+    ++ opts
+
+colBlockers : ColParse -> List String
+colBlockers (ColParse n _ _ _ _ bs _) = map (b => "\{b} on column '\{n}'") bs
+
+consBlockers : ConsParse -> List String
+consBlockers (ConsParse _ bs) = bs
+
+-- A primary key that is not the rowid alias needs an automatic index that this
+-- library cannot write.
+pkBlocker : PkSpec -> Option Int -> List ColParse -> List String
+pkBlocker NoPk _ _ = []
+pkBlocker (PkOn _ _) (Some _) _ = []
+pkBlocker (PkOn idxs _) None cols = [
+  "PRIMARY KEY (\{join ", " (map (pkColName cols) idxs)}) is not the rowid alias",
+]
+
+pkColName : List ColParse -> Int -> String
+pkColName cols i = match get i cols
+  Some c => colName c
+  None => "?"
+
+-- What keeps the stored columns from being lined up with names or rows from
+-- being found at all.
+unreadableReason : Bool -> List ColParse -> Option String
+unreadableReason withoutRowid cols =
+  if withoutRowid then
+    Some "WITHOUT ROWID tables are not supported"
+  else
+    map virtualReason (find colIsVirtual cols)
+
+virtualReason : ColParse -> String
+virtualReason c =
+  "column '\{colName c}' is a virtual generated column, which is not stored in the row"
+
+-- ---------------------------------------------------------------------------
+-- The statement parsers
+-- ---------------------------------------------------------------------------
+
+-- `CREATE` then `TABLE`; `TEMP`, `TEMPORARY` and `VIRTUAL` are named and refused.
+tableKeyword : Parser Unit
+tableKeyword =
+  orElse
+    (keyword "TABLE")
+    (choice [
+      refuseKeyword "TEMP" "temporary tables are not supported",
+      refuseKeyword "TEMPORARY" "temporary tables are not supported",
+      refuseKeyword "VIRTUAL" "virtual tables are not supported",
+    ])
+
+refuseKeyword : String -> String -> Parser Unit
+refuseKeyword kw why = defer
+  _ <- keyword kw
+  failWith why
+
+-- The tokens of a `CREATE TABLE …` statement after the `TABLE` keyword, up to a
+-- `;` or the end of the text.
+tableHeadP : Parser (List Tok)
+tableHeadP = defer
+  _ <- keyword "CREATE"
+  _ <- tableKeyword
+  tokensP
+
+liftResult : Result String a -> Parser a
+liftResult (Ok x) = deferPure x
+liftResult (Err e) = failWith e
+
+-- | The `CREATE TABLE` parser WITHOUT the end-of-input demand — the statement
+--   dispatcher in `lib.sqlstmt` drops this into a `choice`.  It reads up to a
+--   `;` or the end of the text.  The table's `createSql` is its canonical
+--   rendering and its `rootPage` is 0.
+--
+-- > map renderCreate (runParser createTableP "CREATE TABLE t(a INTEGER)")
+-- Ok "CREATE TABLE t(a INTEGER)"
+export
+createTableP : Parser Table
+createTableP = defer
+  toks <- tableHeadP
+  p <- liftResult (tableOfTokens toks)
+  deferPure (tableOfStatement p)
+
+tableOfStatement : Parsed -> Table
+tableOfStatement p = tableOfParsed p 0 (renderParsed p)
+
+tableOfParsed : Parsed -> Int -> String -> Table
+tableOfParsed (Parsed n cs a b _) root sql = Table {
+  name = n,
+  columns = cs,
+  rowidAlias = a,
+  rootPage = root,
+  createSql = sql,
+  writeBlocker = b,
+}
+
+-- The text of one `CREATE` statement, read whole: a trailing `;` and trailing
+-- space or comments are free, anything else is an `Err`.
+statementP : Parser a -> Parser a
+statementP p = defer
+  _ <- triviaP
+  x <- p
+  _ <- optional (char ';')
+  _ <- triviaP
+  _ <- eof
+  deferPure x
+
+readParsed : String -> Result String Parsed
+readParsed text = do
+  toks <- runParser (statementP tableHeadP) text
+  tableOfTokens toks
+
+-- | Read one stored or typed `CREATE TABLE` text.  The table keeps `text` as its
+--   `createSql` and has root page 0.
+--
+-- > map columnNames (readCreateTable "create table t (id integer primary key, name text)")
+-- Ok ["id", "name"]
+-- > map (t => t.rowidAlias) (readCreateTable "create table t (id integer primary key, name text)")
+-- Ok (Some 0)
+-- > map (t => t.rowidAlias) (readCreateTable "create table t(id int primary key, name text)")
+-- Ok None
+export
+readCreateTable : String -> Result String Table
+readCreateTable text = map (p => tableOfParsed p 0 text) (readParsed text)
+
+-- ---------------------------------------------------------------------------
+-- CREATE INDEX
+-- ---------------------------------------------------------------------------
+
+-- | Read one stored `CREATE INDEX` text.  Only an index this library can search
+--   is readable: plain columns, ascending, BINARY collation, no `WHERE`.  Any
+--   other form is an `Err` naming what it is.
+--
+-- > isOk (readCreateIndex "CREATE INDEX idx ON t(name)")
+-- True
+-- > readCreateIndex "CREATE INDEX idx ON t(lower(name))"
+-- Err "expression indexes are not supported"
+export
+readCreateIndex : String -> Result String Index
+readCreateIndex text = do
+  toks <- runParser (statementP indexHeadP) text
+  (name, table, cols) <- indexOfTokens toks
+  Ok Index {
+    name = name,
+    table = table,
+    columns = cols,
+    rootPage = 0,
+    createSql = text,
+  }
+
+indexHeadP : Parser (List Tok)
+indexHeadP = defer
+  _ <- keyword "CREATE"
+  tokensP
+
+indexOfTokens : List Tok -> Result String (String, String, List String)
+indexOfTokens toks = do
+  _ <- noBadTokens toks
+  let afterUnique = if headIsKw "UNIQUE" toks then drop 1 toks else toks
+  _ <- expectKw "INDEX" afterUnique
+  (name, afterName) <- tableHeader (drop 1 afterUnique)
+  _ <- expectKw "ON" afterName
+  (table, afterTable) <- plainName (drop 1 afterName)
+  (inner, tailToks) <- splitGroup afterTable
+  _ <- noIndexTail tailToks
+  cols <- traverse indexColumn (splitTop inner)
+  Ok (name, table, cols)
+
+expectKw : String -> List Tok -> Result String Unit
+expectKw k toks =
+  if headIsKw k toks then Ok () else Err "expected \{k} in CREATE INDEX"
+
+noIndexTail : List Tok -> Result String Unit
+noIndexTail [] = Ok ()
+noIndexTail (t :: _) =
+  if isKw "WHERE" t then
+    Err "partial indexes are not supported"
+  else
+    Err "unrecognised text '\{tokText t}' after the index columns"
+
+-- One indexed column: a name, optionally `ASC` and `COLLATE BINARY`.  `DESC`, a
+-- other collation or an expression changes the key order or the key itself.
+indexColumn : List Tok -> Result String String
+indexColumn [] = Err "expression indexes are not supported"
+indexColumn (n :: rest) =
+  if isNameTok n && plainIndexSuffix rest then
+    Ok (tokText n)
+  else if isNameTok n && any (isKw "DESC") rest then
+    Err "descending indexes are not supported"
+  else if isNameTok n && any (isKw "COLLATE") rest then
+    Err "indexes with a collation other than BINARY are not supported"
+  else
+    Err "expression indexes are not supported"
+
+plainIndexSuffix : List Tok -> Bool
+plainIndexSuffix [] = True
+plainIndexSuffix (t :: rest) =
+  if isKw "ASC" t then
+    plainIndexSuffix rest
+  else if isKw "COLLATE" t then match rest
+    c :: more => isKw "BINARY" c && plainIndexSuffix more
+    [] => False
+  else
+    False
+
+-- ---------------------------------------------------------------------------
+-- The catalog
+-- ---------------------------------------------------------------------------
+
+-- | Build the catalog from the rows of `sqlite_master`.  It does not fail: an
+--   entry whose text the reader cannot read is kept with its reason, and the
+--   lookups that ask for it answer `Err`; every other entry is unaffected.
+--   Views, triggers and the like are kept in `entries` and otherwise ignored.
+export
+catalogOf : List SchemaEntry -> Catalog
+catalogOf es = Catalog es (filterMap tableSlotOf es) (filterMap indexSlotOf es)
+
+tableSlotOf : SchemaEntry -> Option TableSlot
+tableSlotOf e =
+  if e.etype == "table" then
+    Some (TableSlot e.ename (readTableEntry e))
+  else
+    None
+
+indexSlotOf : SchemaEntry -> Option IndexSlot
+indexSlotOf e =
+  if e.etype == "index" then
+    Some (IndexSlot e.ename (readIndexEntry e))
+  else
+    None
+
+readTableEntry : SchemaEntry -> Result String Table
+readTableEntry e = do
+  p <- readParsed e.sql
+  match p
+    Parsed _ _ _ _ (Some why) => Err why
+    _ => Ok (tableOfParsed (renamed e.ename p) e.rootPage e.sql)
+
+-- The entry's name is the one SQLite stored; the text may spell it differently.
+renamed : String -> Parsed -> Parsed
+renamed n (Parsed _ cs a b u) = Parsed n cs a b u
+
+readIndexEntry : SchemaEntry -> Result String Index
+readIndexEntry e = do
+  ix <- readCreateIndex e.sql
+  Ok Index {
+    name = e.ename,
+    table = e.tblName,
+    columns = ix.columns,
+    rootPage = e.rootPage,
+    createSql = e.sql,
+  }
+
+-- | The `sqlite_master` rows the catalog was built from, in order.
+export
+entries : Catalog -> List SchemaEntry
+entries (Catalog es _ _) = es
+
+-- | The table named `n`, folding ASCII case.  `Err` when there is none, and
+--   `Err` naming the reason when the entry's text could not be read.
+export
+tableNamed : Catalog -> String -> Result String Table
+tableNamed (Catalog _ ts _) n = match find (slotIs n) ts
+  None => Err "table not found: \{n}"
+  Some (TableSlot _ (Ok t)) => Ok t
+  Some (TableSlot stored (Err why)) =>
+    Err "table \{stored} cannot be read: \{why}"
+
+slotIs : String -> TableSlot -> Bool
+slotIs n (TableSlot stored _) = sameName stored n
+
+-- | Every table this library can read, in `sqlite_master` order.
+export
+tables : Catalog -> List Table
+tables (Catalog _ ts _) = filterMap readableTable ts
+
+readableTable : TableSlot -> Option Table
+readableTable (TableSlot _ (Ok t)) = Some t
+readableTable (TableSlot _ (Err _)) = None
+
+-- | The reason of every table entry the reader could not read, each naming the
+--   table.  A database with such a table cannot be rewritten without losing it.
+export
+unreadableTables : Catalog -> List String
+unreadableTables (Catalog _ ts _) = filterMap unreadableReasonOf ts
+
+unreadableReasonOf : TableSlot -> Option String
+unreadableReasonOf (TableSlot _ (Ok _)) = None
+unreadableReasonOf (TableSlot stored (Err why)) =
+  Some "table \{stored} cannot be read: \{why}"
+
+-- | The index that serves equality on `table`.`column`: a readable index over
+--   that single column.  Both names fold ASCII case.
+export
+indexServing : Catalog -> String -> String -> Option Index
+indexServing (Catalog _ _ ixs) table column = findMap (serving table column) ixs
+
+serving : String -> String -> IndexSlot -> Option Index
+serving table column (IndexSlot _ (Ok ix)) =
+  if sameName ix.table table && indexIsOn column ix.columns then
+    Some ix
+  else
+    None
+serving _ _ (IndexSlot _ (Err _)) = None
+
+indexIsOn : String -> List String -> Bool
+indexIsOn column [c] = sameName c column
+indexIsOn _ _ = False
+
+-- | Does the database hold any `index` entry at all, readable or not?
+export
+hasIndexes : Catalog -> Bool
+hasIndexes (Catalog _ _ ixs) = not (isEmpty ixs)
+
+-- ---------------------------------------------------------------------------
+-- Looking things up in a table
+-- ---------------------------------------------------------------------------
+
+-- | The 0-based index of the declared column `n`, folding ASCII case.
+--
+-- > map (t => columnIndex t "NAME") (readCreateTable "CREATE TABLE t(id INTEGER, name TEXT)")
+-- Ok (Some 1)
+export
+columnIndex : Table -> String -> Option Int
+columnIndex t n = findIndex (c => sameName (columnNameOf c) n) t.columns
+
+columnNameOf : Column -> String
+columnNameOf c = c.name
+
+-- | `columnIndex`, then `rowid` / `_rowid_` / `oid` as the rowid alias column.
+--   A declared column of that name wins, as in SQLite; a table with no alias
+--   answers `None`.
+--
+-- > map (t => resolveColumn t "rowid") (readCreateTable "create table t(id integer primary key, name text)")
+-- Ok (Some 0)
+export
+resolveColumn : Table -> String -> Option Int
+resolveColumn t n = match columnIndex t n
+  Some i => Some i
+  None =>
+    if elem (foldName n) ["ROWID", "_ROWID_", "OID"] then t.rowidAlias else None
+
+-- | The column names, in declaration order.
+--
+-- > map columnNames (readCreateTable "CREATE TABLE t(id INTEGER, name TEXT)")
+-- Ok ["id", "name"]
+export
+columnNames : Table -> List String
+columnNames t = map columnNameOf t.columns
+
+-- ---------------------------------------------------------------------------
+-- Rendering
+-- ---------------------------------------------------------------------------
+
+-- | The canonical `CREATE TABLE` text this library stores for a new table.
+--   Types and the `PRIMARY KEY` / `NOT NULL` keywords are upper case; a name that
+--   is not a plain identifier is double-quoted.  `readCreateTable` reads it back
+--   to the same columns and alias.
+--
+-- > map renderCreate (readCreateTable "create table users(id integer, name text)")
+-- Ok "CREATE TABLE users(id INTEGER, name TEXT)"
+-- > map renderCreate (readCreateTable "CREATE TABLE \"my t\"(\"a b\", v REAL)")
+-- Ok "CREATE TABLE \"my t\"(\"a b\", v REAL)"
+export
+renderCreate : Table -> String
+renderCreate t = renderTable t.name t.columns t.rowidAlias
+
+renderParsed : Parsed -> String
+renderParsed (Parsed n cs a _ _) = renderTable n cs a
+
+renderTable : String -> List Column -> Option Int -> String
+renderTable name cols alias =
+  "CREATE TABLE \{quoteName name}(\{join ", " (renderColumns cols alias 0)})"
+
+renderColumns : List Column -> Option Int -> Int -> List String
+renderColumns [] _ _ = []
+renderColumns (c :: rest) alias i =
+  renderColumn c (alias == Some i) :: renderColumns rest alias (i + 1)
+
+renderColumn : Column -> Bool -> String
+renderColumn c isPk =
+  "\{quoteName c.name}\{typeText c.declaredType}\{pkText isPk}\{nnText c.notNull}"
+
+typeText : String -> String
+typeText "" = ""
+typeText t = " \{t}"
+
+pkText : Bool -> String
+pkText False = ""
+pkText True = " PRIMARY KEY"
+
+nnText : Bool -> String
+nnText False = ""
+nnText True = " NOT NULL"
+
+-- A plain identifier stays bare; anything else, and any word the reader treats
+-- as a keyword, is double-quoted with `"` doubled.
+quoteName : String -> String
+quoteName n =
+  if plainName' n && not (isReservedName n) then
+    n
+  else
+    "\"\{replaceAll "\"" "\"\"" n}\""
+
+plainName' : String -> Bool
+plainName' n =
+  let cs = toChars n
+  arrayLength cs > 0 && isWordStart cs[0] && all isWordChar cs
+
+isReservedName : String -> Bool
+isReservedName n = elem (foldName n) [
+  "CREATE",
+  "TABLE",
+  "INDEX",
+  "ON",
+  "IF",
+  "NOT",
+  "NULL",
+  "PRIMARY",
+  "KEY",
+  "UNIQUE",
+  "CHECK",
+  "FOREIGN",
+  "CONSTRAINT",
+  "DEFAULT",
+  "COLLATE",
+  "REFERENCES",
+  "GENERATED",
+  "AS",
+  "SELECT",
+  "FROM",
+  "WHERE",
+  "WITHOUT",
+  "STRICT",
+]

@@ -48,17 +48,8 @@
 --
 -- ## Affinity
 --
--- `affinityOfType` is SQLite's rule verbatim (type-name substring test, in this
--- order): `INT` ⇒ INTEGER · `CHAR`/`CLOB`/`TEXT` ⇒ TEXT · `BLOB` or empty ⇒ BLOB ·
--- `REAL`/`FLOA`/`DOUB` ⇒ REAL · otherwise NUMERIC.  NUMERIC is folded onto
--- `AffInt`: the two differ only in an internal float-compaction detail that this
--- writer does not expose.
---
--- Residual (documented, not silent): sqlite3's text→number cast accepts a few
--- shapes Medaka's `toInt`/`toFloat` do not (hex literals, `+5`).  `numFromText`
--- trims and then defers to the stdlib, so such a value stays TEXT here while
--- sqlite3 would store a number.  Everything the oracle exercises — `'5'`, `'2.0'`,
--- `'1.5'`, `' 7 '`, `'0012'`, `'1e3'`, `'.5'`, `'abc'` — agrees exactly.
+-- The affinity rules (`affinityOfType`, `applyAffinity`) live in `lib.catalog`;
+-- `cdAffinity` below applies them to a `ColDef`.
 
 import parsec.lib.parser.{
   Parser,
@@ -74,10 +65,8 @@ import parsec.lib.parser.{
   orElse,
 }
 import lib.sqltoken.{sqlIdent, keyword, symbol, lexeme, word}
-import lib.recordfmt.{Cell(..)}
-import lib.wideint as W
-import i64
-import string.{toUpper, toInt, toFloat, contains, join, fromChars, trimAscii}
+import lib.catalog.{Affinity(..), affinityOfType}
+import string.{toUpper, contains, join, fromChars}
 import list.{reverse}
 
 -- ---------------------------------------------------------------------------
@@ -96,15 +85,6 @@ public export data ColDef = ColDef String String Bool Bool deriving (Eq, Debug)
 -- | A parsed `CREATE TABLE`: the table name and its ordered columns.
 public export data CreateTable =
   CreateTable String (List ColDef)
-  deriving (Eq, Debug)
-
--- | A column's type AFFINITY — the storage class SQLite coerces values toward.
---   NUMERIC is folded onto `AffInt` (see the header).
-public export data Affinity =
-  | AffInt
-  | AffReal
-  | AffText
-  | AffBlob
   deriving (Eq, Debug)
 
 -- | The column's name.
@@ -215,31 +195,8 @@ colIdxGo (c :: rest) upper i =
   if toUpper (cdName c) == upper then Some i else colIdxGo rest upper (i + 1)
 
 -- ---------------------------------------------------------------------------
--- Affinity
+-- Affinity (the rules live in `lib.catalog`)
 -- ---------------------------------------------------------------------------
-
--- | SQLite's affinity-from-declared-type rule, applied in the documented order.
---
--- > [affinityOfType "INTEGER", affinityOfType "BIGINT", affinityOfType "VARCHAR"]
--- [AffInt, AffInt, AffText]
--- > [affinityOfType "BLOB", affinityOfType "", affinityOfType "DOUBLE"]
--- [AffBlob, AffBlob, AffReal]
--- > [affinityOfType "DECIMAL", affinityOfType "REAL", affinityOfType "CLOB"]
--- [AffInt, AffReal, AffText]
-export
-affinityOfType : String -> Affinity
-affinityOfType t =
-  let u = toUpper t
-  if contains "INT" u then
-    AffInt
-  else if contains "CHAR" u || contains "CLOB" u || contains "TEXT" u then
-    AffText
-  else if u == "" || contains "BLOB" u then
-    AffBlob
-  else if contains "REAL" u || contains "FLOA" u || contains "DOUB" u then
-    AffReal
-  else
-    AffInt
 
 -- | The affinity of a column.
 --
@@ -248,96 +205,6 @@ affinityOfType t =
 export
 cdAffinity : ColDef -> Affinity
 cdAffinity c = affinityOfType (cdType c)
-
--- | Coerce a value toward a column's affinity, exactly as sqlite3 does on the
---   way in.  NULL is never coerced; a BLOB-affinity column never coerces.
---
--- > applyAffinity AffInt (CText "5")
--- CInt 5
--- > applyAffinity AffInt (CText "1.5")
--- CFloat 1.5
--- > applyAffinity AffInt (CText "abc")
--- CText "abc"
--- > applyAffinity AffInt (CFloat 2.0)
--- CInt 2
--- > applyAffinity AffReal (CInt 3)
--- CFloat 3.0
--- > applyAffinity AffText (CInt 1)
--- CText "1"
--- > applyAffinity AffBlob (CText "7")
--- CText "7"
--- > applyAffinity AffText CNull
--- CNull
-export
-applyAffinity : Affinity -> Cell -> Cell
-applyAffinity _ CNull = CNull
-applyAffinity AffBlob c = c
-applyAffinity AffText c = textify c
-applyAffinity AffInt c = numify c
-applyAffinity AffReal c = realify c
-
-textify : Cell -> Cell
-textify (CInt n) = CText (intToString n)
-textify (CInt64 x) = CText (display x)
-textify (CFloat f) = CText (floatToString f)
-textify c = c
-
-numify : Cell -> Cell
-numify (CFloat f) = intIfExact f
-numify (CText s) = numFromText s
-numify c = c
-
-realify : Cell -> Cell
-realify (CInt n) = CFloat (intToFloat n)
-realify (CInt64 x) = CFloat (W.toFloat x)
-realify (CText s) = realFromText s
-realify c = c
-
--- A float with no fractional part becomes an INTEGER (SQLite's rule), but only
--- inside the range where `floatToInt` round-trips — outside it the conversion
--- would silently corrupt the value, so the float is kept.
---
--- ⚠️ The bound is built from an INT literal (`intToFloat 9000000000000000`)
--- rather than written as a Float literal, and that is not a style choice.  Both
--- Float spellings are broken by the toolchain:
---   * `9.0e15` does not LEX — the exponent is read as an identifier, giving
---     `Unbound variable: e15` (findings/sql-dml-cli.md F1);
---   * `9000000000000000.0` lexes, but `medaka fmt --write` REWRITES it to
---     `9e+15` (its printer uses `floatToString`), which does not lex either —
---     i.e. running the formatter CORRUPTS the source (findings F2).
--- An Int literal survives both.
-intIfExact : Float -> Cell
-intIfExact f = intIfExactWithin f (intToFloat 9000000000000000)
-
-intIfExactWithin : Float -> Float -> Cell
-intIfExactWithin f lim =
-  if f > 0.0 - lim && f < lim && intToFloat (floatToInt f) == f then
-    CInt (floatToInt f)
-  else
-    CFloat f
-
-numFromText : String -> Cell
-numFromText s = intFromText (trimAscii s) s
-
-intFromText : String -> String -> Cell
-intFromText t s = match toInt t
-  Some n => CInt n
-  None => match W.parse t
-    Some x => CInt64 x
-    None => floatOrText t s
-
-floatOrText : String -> String -> Cell
-floatOrText t s = match toFloat t
-  Some f => intIfExact f
-  None => CText s
-
-realFromText : String -> Cell
-realFromText s = realOfTrimmed (trimAscii s) s
-
-realOfTrimmed : String -> String -> Cell
-realOfTrimmed t s = match toFloat t
-  Some f => CFloat f
-  None => CText s
 
 -- ---------------------------------------------------------------------------
 -- Rendering

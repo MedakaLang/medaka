@@ -97,9 +97,9 @@ import lib.schemadef.{
   cdName,
   cdNotNull,
   cdAffinity,
-  applyAffinity,
   ipkAgrees,
 }
+import lib.catalog.{applyAffinity}
 import lib.select.{
   Expr,
   SqlExpr,

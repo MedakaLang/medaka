@@ -26,9 +26,10 @@
 
    Run: `medaka gate run sqlite/test/oracle`. -}
 
-import list.{lookup, nubBy}
+import list.{chunks, indexed, lookup, nubBy, zipWith}
 import string.{join, trim}
 import test.{Expectation(..), expectEqualLines}
+import test.ddl_shapes.{censusShapes, extraShapes}
 import test.oracle_support.{
   finishScratch,
   OracleRow(..),
@@ -154,20 +155,22 @@ runRowIn row prefix =
 -- its retired script used, so the fixture under test is the engine's own file
 -- format rather than anything this tree wrote.
 rows : List OracleRow
-rows = [
-  oracleRow,
-  multipageRow,
-  selectRow,
-  groupbyRow,
-  aggregateRow,
-  projectionRow,
-  joinRow,
-  leftJoinRow,
-  distinctRow,
-  typedRow,
-  wideIntRow,
-  wideRealRow,
-]
+rows =
+  [
+      oracleRow,
+      multipageRow,
+      selectRow,
+      groupbyRow,
+      aggregateRow,
+      projectionRow,
+      joinRow,
+      leftJoinRow,
+      distinctRow,
+      typedRow,
+      wideIntRow,
+      wideRealRow,
+    ]
+    ++ catalogRows
 
 -- `sqlite/test/oracle.sh`: schema + four whole tables, through the reader's
 -- `<db>` and `<db> <table>` forms, against both sqlite3 and `basic.golden`.
@@ -583,6 +586,40 @@ typedRow = OracleRow {
   ],
 }
 
+-- The catalog's reading of every DDL shape in `test.ddl_shapes`, one table per
+-- shape, against `sqlite3`'s own `PRAGMA table_xinfo`: the table, column,
+-- declared type (uppercased, spaces dropped) and NOT NULL flag of every column.
+-- Two shapes are left out because the catalog does not read them by design: D38
+-- (`WITHOUT ROWID`) and X11 (a virtual generated column).  The shapes are spread
+-- over several files because `sqlite_master` is read as one leaf page, which
+-- holds about a dozen of these.
+catalogRows : List OracleRow
+catalogRows = zipWith catalogRowOf [1..=6] (chunks 11 catalogShapes)
+
+catalogRowOf : Int -> List String -> OracleRow
+catalogRowOf i seeds = OracleRow {
+  name = "catalog\{intToString i}",
+  entry = "sqlite/catalog_demo.mdk",
+  buildFlags = [],
+  seed = [SeedSql "\{join "; " seeds};"],
+  pieces = [PRun []],
+  expect = [
+    Rows
+      "SELECT m.name, p.name, replace(upper(p.type), ' ', ''), p.\"notnull\" FROM sqlite_master m, pragma_table_xinfo(m.name) p WHERE m.type = 'table' AND p.hidden IN (0, 3) ORDER BY m.rowid, p.cid;",
+  ],
+}
+
+catalogShapes : List String
+catalogShapes =
+  flatMap (seedShape "d" 38) (indexed censusShapes)
+    ++ flatMap (seedShape "x" 11) (indexed extraShapes)
+
+-- Shape `i` (0-based) as a `CREATE` of the table `<prefix><i+1>`, unless it is
+-- the shape left out.
+seedShape : String -> Int -> (Int, String -> String) -> List String
+seedShape prefix skipped (i, ddl) =
+  if i + 1 == skipped then [] else [ddl "\{prefix}\{intToString (i + 1)}"]
+
 -- # Grading
 
 -- Every row run exactly once and shared by every assertion below: `results`
@@ -659,6 +696,24 @@ test "wide_int: 64-bit INTEGER output matches sqlite3" =
 
 test "wide_real: integers against REALs past 2^53 match sqlite3" =
   oracleExpectation "wide_real"
+
+test "catalog 1: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog1"
+
+test "catalog 2: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog2"
+
+test "catalog 3: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog3"
+
+test "catalog 4: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog4"
+
+test "catalog 5: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog5"
+
+test "catalog 6: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog6"
 
 -- # The multipage row's premise
 

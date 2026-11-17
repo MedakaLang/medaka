@@ -1,0 +1,122 @@
+-- | The `CREATE TABLE` shapes the catalog is graded against: the 42 shapes of
+--   the DDL census (D1 to D42) and a set of further shapes that stress the
+--   reader (nested parentheses, quotes and keywords inside constraints,
+--   comments, keyword-named and non-ASCII identifiers).
+--
+-- Each shape is a function of the table's name, so one list serves the unit
+-- tests (`catalog_test`, which names the table `t`) and the `sqlite3`
+-- differential (`oracle_test`, which creates every shape as its own table in
+-- one file).  Every shape here is DDL that `sqlite3` accepts.
+
+-- | D1 to D42, in census order.
+export
+censusShapes : List (String -> String)
+censusShapes = [
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT)",
+  n => "create table \{n}(id integer primary key, name text)",
+  n => "CREATE TABLE \{n}(id INTEGER  PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n} ( id INTEGER PRIMARY KEY , name TEXT )",
+  n => "CREATE TABLE \{n}(id Integer Primary Key, name Text)",
+  n => "CREATE TABLE \{n}(id INTEGER NOT NULL PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY NOT NULL, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY ASC, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY DESC, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER CONSTRAINT pk PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER, name TEXT, PRIMARY KEY (id))",
+  n => "CREATE TABLE \{n}(id INTEGER, name TEXT, PRIMARY KEY (id DESC))",
+  n => "CREATE TABLE \{n}(id INT PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id BIGINT PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id TEXT PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER, name TEXT)",
+  n => "CREATE TABLE \{n}(\"id\" INTEGER PRIMARY KEY, \"name\" TEXT)",
+  n => "CREATE TABLE \{n}([id] INTEGER PRIMARY KEY, [name] TEXT)",
+  n => "CREATE TABLE \{n}(`id` INTEGER PRIMARY KEY, `name` TEXT)",
+  n => "CREATE TABLE \"\{n}\"(id INTEGER PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, /* the label */ name TEXT)",
+  n =>
+    "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT /* a , and a ) inside */)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name VARCHAR(20))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name DECIMAL(10, 2))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name UNSIGNED BIG INT)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT DEFAULT 'x')",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT DEFAULT ('a,b)'))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT UNIQUE)",
+  n =>
+    "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT CHECK (length(name) < 10))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT REFERENCES u(k))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT, UNIQUE (name))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT, CHECK (id > 0))",
+  n => "CREATE TABLE \{n}(id INTEGER, name TEXT, PRIMARY KEY (id, name))",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT) WITHOUT ROWID",
+  n => "CREATE TABLE \{n}(id INTEGER PRIMARY KEY, name TEXT) STRICT",
+  n => "CREATE TABLE IF NOT EXISTS \{n}(id INTEGER PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE main.\{n}(id INTEGER PRIMARY KEY, name TEXT)",
+  n => "CREATE TABLE \{n}(id INTEGER, name TEXT DEFAULT 'INTEGER PRIMARY KEY')",
+]
+
+-- | Shapes beyond the census, `sqlite3`-valid, in the order
+--   `catalog_test` grades them (X1, X2, …).
+export
+extraShapes : List (String -> String)
+extraShapes = [
+  -- X1: a `,` and a `)` inside a string inside a parenthesised DEFAULT, and a
+  -- `)` inside a string inside a CHECK.
+  n =>
+    "CREATE TABLE \{n}(a TEXT DEFAULT ('x,(y))'), b INTEGER CHECK (b IN (1,2,3) AND a <> ')'), c)",
+  -- X2: a comment holding quotes and a comma.
+  n => "CREATE TABLE \{n}(a, /* it's, \"tricky\" */ b, d)",
+  -- X3: quoted names that are keywords, hold a space, hold a doubled quote.
+  n =>
+    "CREATE TABLE \{n}(\"primary\" INTEGER, \"key\" TEXT, \"select\", \"a b\" REAL, \"q\"\"q\" TEXT)",
+  -- X4: bare names that are keywords elsewhere in SQL.
+  n =>
+    "CREATE TABLE \{n}(key TEXT, value TEXT, \"default\" INT, desc, \"index\")",
+  -- X5: non-ASCII names; the alias is not the first column.
+  n => "CREATE TABLE \{n}(naïve TEXT, 名前 INTEGER PRIMARY KEY, café)",
+  -- X6: `''`, `,` and `)` inside a DEFAULT string; NOT NULL with a DEFAULT.
+  n =>
+    "CREATE TABLE \{n}(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'it''s, a ) trap', c TEXT NOT NULL DEFAULT '')",
+  -- X7: constraints after the columns, one of them with two columns.
+  n =>
+    "CREATE TABLE \{n}(a, b, c, PRIMARY KEY (a), UNIQUE (b, c), CHECK (a <> b))",
+  -- X8: named table constraints.
+  n =>
+    "CREATE TABLE \{n}(a INTEGER, b TEXT, CONSTRAINT pk PRIMARY KEY (a), CONSTRAINT u UNIQUE (b))",
+  -- X9: a reference with an on-delete action, then a not-null constraint.
+  n =>
+    "CREATE TABLE \{n}(a INTEGER PRIMARY KEY, b REFERENCES other(x) ON DELETE SET NULL NOT NULL, c)",
+  -- X10: a stored generated column.
+  n =>
+    "CREATE TABLE \{n}(a INTEGER PRIMARY KEY, b INTEGER GENERATED ALWAYS AS (a + 1) STORED, c TEXT)",
+  -- X11: a virtual generated column.
+  n => "CREATE TABLE \{n}(a INTEGER PRIMARY KEY, b INTEGER AS (a + 1), c TEXT)",
+  -- X12: NOT NULL with a conflict clause.
+  n => "CREATE TABLE \{n}(a INTEGER NOT NULL ON CONFLICT FAIL, b TEXT)",
+  -- X13: a TEXT primary key with a collation.
+  n => "CREATE TABLE \{n}(a TEXT COLLATE NOCASE PRIMARY KEY)",
+  -- X14: a column whose NAME is a type name.
+  n => "CREATE TABLE \{n}(\"INTEGER\" TEXT, id INTEGER PRIMARY KEY)",
+  -- X15: multi-word and sized type names.
+  n =>
+    "CREATE TABLE \{n}(a DOUBLE PRECISION, b CHARACTER(20), c NATIVE CHARACTER (70), d VARYING CHARACTER(255))",
+  -- X16: a table-level key named with a different case and quotes.
+  n => "CREATE TABLE \{n}(id integer, name, PRIMARY KEY(\"ID\"))",
+  -- X17: a sized INTEGER is not exactly INTEGER, so not an alias.
+  n => "CREATE TABLE \{n}(a INTEGER(10) PRIMARY KEY, b)",
+  -- X18: string-literal names.
+  n => "CREATE TABLE \{n}('a' INTEGER PRIMARY KEY, 'b' TEXT)",
+  -- X19: every DEFAULT term.
+  n =>
+    "CREATE TABLE \{n}(a INTEGER PRIMARY KEY, b TEXT DEFAULT -5, c TEXT DEFAULT +1.5e3, d DEFAULT CURRENT_TIMESTAMP, e DEFAULT (1+(2*3)))",
+  -- X20: a REFERENCES clause with DEFERRABLE, then UNIQUE.
+  n =>
+    "CREATE TABLE \{n}(a, b TEXT REFERENCES o(x) NOT DEFERRABLE INITIALLY DEFERRED UNIQUE)",
+  -- X21: a primary key with a conflict clause.
+  n => "CREATE TABLE \{n}(a INTEGER PRIMARY KEY ON CONFLICT REPLACE, b)",
+  -- X22: a line comment that holds a `)` and a `,`.
+  n => "CREATE TABLE \{n}(a, b -- ) , c\n, d)",
+]

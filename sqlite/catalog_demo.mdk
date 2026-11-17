@@ -1,0 +1,62 @@
+-- | Catalog differential demo.
+--
+-- Reads a real sqlite3-created DB, builds the catalog from its `sqlite_master`
+-- rows, and prints one `table|column|TYPE|notnull` line per column of every
+-- table the catalog can read, with the type uppercased and its spaces dropped.
+-- Compared with `sqlite3`'s own `PRAGMA table_xinfo` answer by the `catalog`
+-- row of sqlite/test/oracle_test.mdk.
+--
+-- Usage (build path — readFileBytes works only when compiled):
+--   medaka build sqlite/catalog_demo.mdk -o /tmp/cdemo && /tmp/cdemo <db-path>
+
+import lib.sqlite as S
+import lib.catalog.{
+  Column(..),
+  SchemaEntry(..),
+  Table(..),
+  catalogOf,
+  tables,
+}
+import string.{replaceAll, toUpper}
+
+entryOf : S.SchemaEntry -> SchemaEntry
+entryOf e = SchemaEntry {
+  etype = S.schemaType e,
+  ename = S.schemaName e,
+  tblName = S.schemaName e,
+  rootPage = S.schemaRootPage e,
+  sql = S.schemaSql e,
+}
+
+tableNameOf : Table -> String
+tableNameOf t = t.name
+
+columnLine : String -> Column -> String
+columnLine table c =
+  "\{table}|\{c.name}|\{typeKey c.declaredType}|\{noteNull c.notNull}"
+
+typeKey : String -> String
+typeKey t = replaceAll " " "" (toUpper t)
+
+noteNull : Bool -> String
+noteNull True = "1"
+noteNull False = "0"
+
+tableLines : Table -> List String
+tableLines t = map (columnLine (tableNameOf t)) t.columns
+
+main : <IO, FileRead> Unit
+main = match args ()
+  [path] => match S.openDb path
+    Err e => println "Error opening \{path}: \{e}"
+    Ok db => match S.readSchema db
+      Err e => println "Error: \{e}"
+      Ok es =>
+        printLines (flatMap tableLines (tables (catalogOf (map entryOf es))))
+  _ => println "usage: catalog_demo <db>"
+
+printLines : List String -> <IO> Unit
+printLines [] = ()
+printLines (l :: rest) =
+  println l
+  printLines rest
