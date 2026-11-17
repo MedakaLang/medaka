@@ -477,6 +477,26 @@ affinityDb = buildDb affinitySchema affinityRows [
   ("idx_re", "re"),
 ]
 
+-- The same rows in a table with no rowid alias: no column is a key, so `rowid`
+-- names the hidden slot and `id` is an ordinary column.
+hiddenSchema : TableSchema
+hiddenSchema = TableSchema {
+  schemaTableName = "m",
+  columns = [
+    Column { colName = "id", colType = TInteger, isPrimaryKey = False },
+    Column { colName = "ti", colType = TText, isPrimaryKey = False },
+    Column { colName = "it", colType = TInteger, isPrimaryKey = False },
+    Column { colName = "re", colType = TReal, isPrimaryKey = False },
+  ],
+}
+
+hiddenDb : Result String Db
+hiddenDb = buildDb hiddenSchema affinityRows [
+  ("idx_ti", "ti"),
+  ("idx_it", "it"),
+  ("idx_re", "re"),
+]
+
 seekTargets : List Literal
 seekTargets = [
   LInt 9,
@@ -503,12 +523,14 @@ seekSelect : String -> Literal -> Select
 seekSelect col lit =
   whereRaw (EBin OpEq (dottedCol col) (ELit lit)) (selectFrom "m")
 
--- The planned rows and the scan's rows of `col = lit`, or the error that stopped either.
-seekVersusScan : String ->
+-- The planned rows and the scan's rows of `col = lit` over `dbr`, or the error
+-- that stopped either.
+seekVersusScan : Result String Db ->
+  String ->
   Literal ->
   Result String (List (List Cell), List (List Cell))
-seekVersusScan col lit = do
-  db <- affinityDb
+seekVersusScan dbr col lit = do
+  db <- dbr
   let sel = seekSelect col lit
   planned <- runPipelineWithPlan db (planFor db sel) sel
   scanned <- runPipelineWithPlan db PlanScan sel
@@ -517,8 +539,8 @@ seekVersusScan col lit = do
 seekCasesOf : String -> List (String, Literal)
 seekCasesOf col = map (lit => (col, lit)) seekTargets
 
-seekDisagreement : (String, Literal) -> Option String
-seekDisagreement (col, lit) = match seekVersusScan col lit
+seekDisagreement : Result String Db -> (String, Literal) -> Option String
+seekDisagreement dbr (col, lit) = match seekVersusScan dbr col lit
   Err e => Some "\{col} = \{debug lit}: \{e}"
   Ok (planned, scanned) =>
     if planned == scanned then
@@ -527,14 +549,34 @@ seekDisagreement (col, lit) = match seekVersusScan col lit
       Some
         "\{col} = \{debug lit}: planned \{debug planned}, scan \{debug scanned}"
 
-seekDisagreements : List String
-seekDisagreements = filterMap seekDisagreement (flatMap seekCasesOf seekColumns)
+seekDisagreements : Result String Db -> List String
+seekDisagreements dbr =
+  filterMap (seekDisagreement dbr) (flatMap seekCasesOf seekColumns)
 
+-- The fixtures cover a plain column, an index on a column of each affinity and a
+-- rowid alias.  A NOCASE index cannot be expressed by `TableSchema`: the collidx
+-- seed of the `Cmp` rows of `dml_oracle_test.mdk` is what covers a seek through
+-- an index on a NOCASE column.
 test "plan: a seek equals the scan for every equality over every affinity and literal class" =
-  expectEqual [] seekDisagreements
+  expectEqual [] (seekDisagreements affinityDb)
+
+-- With no rowid alias `rowid` and `_rowid_` are the hidden slot, and a plan must
+-- not seek on it.
+test "plan: a seek equals the scan over a table with no rowid alias" =
+  expectEqual [] (seekDisagreements hiddenDb)
 
 planOf : String -> Literal -> Result String Plan
 planOf col lit = map (db => planFor db (seekSelect col lit)) affinityDb
+
+hiddenPlanOf : String -> Literal -> Result String Plan
+hiddenPlanOf col lit = map (db => planFor db (seekSelect col lit)) hiddenDb
+
+-- The rows a query over the hidden-slot fixture answers, through the plan.
+hiddenRows : String -> Literal -> Result String (List (List Cell))
+hiddenRows col lit = do
+  db <- hiddenDb
+  let sel = seekSelect col lit
+  runPipelineWithPlan db (planFor db sel) sel
 
 test "plan: the seek property exercises real seeks, not only scans" =
   expectEqual
@@ -544,6 +586,19 @@ test "plan: the seek property exercises real seeks, not only scans" =
       Ok (PlanSeekRowid 9),
     ]
     [planOf "ti" (LInt 9), planOf "it" (LText "9"), planOf "id" (LText "9")]
+
+test "plan: rowid and _rowid_ over a table with no alias scan and answer by the hidden slot" = expectAll
+  [
+    expectEqual
+      [Ok PlanScan, Ok PlanScan]
+      [hiddenPlanOf "rowid" (LInt 3), hiddenPlanOf "_rowid_" (LInt 3)],
+    expectEqual
+      (Ok [[CInt 3, CText "09", CInt 0, CFloat 10.0]])
+      (hiddenRows "rowid" (LInt 3)),
+    expectEqual
+      (Ok [[CInt 3, CText "09", CInt 0, CFloat 10.0]])
+      (hiddenRows "_rowid_" (LText "3")),
+  ]
 
 -- The typed builders' dotted-string convention: one `.` splits into
 -- qualifier and column; a lone name is unqualified.  A builder that stopped

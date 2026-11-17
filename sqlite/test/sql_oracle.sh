@@ -45,12 +45,8 @@ PROBE="$TMP/sqlprobe"
 # orders: id 5 has a NULL amount — SUM/AVG/MIN/MAX skip it, COUNT(*) still counts
 #         the row, and `amount * qty` is NULL for it.
 #
-# ⚠️ The numbers are chosen so every avg() is EXACT (28.0, 200.0, 150.0, 75.0,
-# 165.0).  Not cosmetic: for an INEXACT float the two engines print DIFFERENT text —
-# Medaka's `floatToString` emits shortest-round-trip (issue #57, e.g. `28.333333333333332`)
-# while sqlite3 emits `%.15g` (`28.3333333333333`) — even though both denote the SAME
-# IEEE double, so a byte-diff would spuriously fail.  Those inexact cases are pulled out
-# into the FLOAT ROUND-TRIP section below, which asserts same-double (not byte-equality).
+# The numbers are chosen so every avg() is exact (28.0, 200.0, 150.0, 75.0, 165.0);
+# the inexact floats are in the FLOAT TEXT section below.
 # See findings/sql-parser-select.md F3.
 sqlite3 "$DB" "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INTEGER, city TEXT); \
   CREATE TABLE orders (id INTEGER PRIMARY KEY, uid INTEGER, amount INTEGER, qty INTEGER); \
@@ -256,9 +252,8 @@ QUERIES=(
   # -- arithmetic coerces a TEXT/BLOB operand to a number (SQLite affinity) ----
   # Longest leading numeric prefix; 0 when there is none; NULL still propagates.
   # A prefix carrying '.' or a valid exponent is REAL, else INTEGER.  (The giant-
-  # integer overflow→real case is pulled out of the byte-diff below — it denotes
-  # the right double but prints %g-vs-shortest differently, exactly like the avg
-  # floats.  See findings/sql-arith-rowid-coercion.md.)
+  # integer overflow→real case is not in this list.  See
+  # findings/sql-arith-rowid-coercion.md.)
   "SELECT '5' + 2, '5abc' + 2, 'abc' + 2, '' + 2 FROM orders WHERE id = 1"
   "SELECT '3.5' * 2, '3.5' + '2.5' FROM orders WHERE id = 1"
   "SELECT '  5' + 2, '  -3.5 ' + 0, '+7' + 0 FROM orders WHERE id = 1"
@@ -465,19 +460,9 @@ for q in "${REJECTS[@]}"; do
   esac
 done
 
-# ── FLOAT ROUND-TRIP: inexact floats PRINT differently but denote the SAME double ─
-# Medaka's `floatToString` emits SHORTEST-ROUND-TRIP digits (issue #57): the fewest
-# digits that read back to the identical IEEE double.  sqlite3 renders C `%.15g`
-# (15 significant digits), which is SHORTER and — unlike Medaka's form — does NOT
-# itself round-trip (15 digits cannot always identify a double; 17 can).  So the two
-# printed strings for an inexact avg like 85/3 differ (Medaka `28.333333333333332`,
-# sqlite3 `28.3333333333333`) yet are the SAME double.
-#
-# Assert exactly that INVARIANT: CAST Medaka's text back to REAL via sqlite3's own
-# strtod and compare to the value the query computes.  Comparing the two PRINTED
-# strings (the pre-#57 "Medaka is a PREFIX of sqlite3" check) is now wrong twice
-# over — Medaka is the longer/precise side, and sqlite3's own string does not
-# round-trip, so `CAST(sqlite3_text)` would not even reproduce sqlite3's own double.
+# ── FLOAT TEXT: an inexact float prints as sqlite3 prints it ─────────────────────
+# Both engines render a REAL with 15 significant digits (`%!.15g`: an avg like 85/3
+# is `28.3333333333333`), so the printed strings are compared byte for byte.
 # See findings/sql-parser-select.md F3.
 FLOAT_QUERIES=(
   "SELECT avg(amount) FROM orders WHERE amount IS NOT NULL AND uid = 1 OR uid = 3"
@@ -487,18 +472,13 @@ FLOAT_QUERIES=(
 fpass=0; ffail=0
 for q in "${FLOAT_QUERIES[@]}"; do
   got="$("$BIN" "$DB" "$q" 2>&1)"
-  # Each query is a single-row, single-column SELECT, so `($q)` is a scalar
-  # subquery: sqlite3 evaluates the true double, CASTs Medaka's shortest-round-trip
-  # text back to REAL, and compares.  "1" ⇔ Medaka's printed value round-trips to
-  # exactly the double sqlite3 computed.
-  same="$(sqlite3 "$DB" "SELECT CAST('$got' AS REAL) = ($q);" 2>&1)"
-  if [ "$same" = "1" ]; then fpass=$((fpass + 1))
+  want="$(sqlite3 "$DB" "$q" 2>&1)"
+  if [ "$got" = "$want" ]; then fpass=$((fpass + 1))
   else
     ffail=$((ffail + 1))
-    want="$(sqlite3 "$DB" "$q" 2>&1)"
-    echo "FLOAT-DIVERGE (wrong VALUE, not formatting): $q"
+    echo "FLOAT-DIVERGE: $q"
     echo "    medaka : $got"
-    echo "    sqlite3: $want   (CAST-equal to query double? $same)"
+    echo "    sqlite3: $want"
   fi
 done
 
@@ -515,7 +495,7 @@ case "$probe_out" in *"TOTAL: PASS") probe_st=0 ;; esac
 echo
 echo "queries:    $qpass ok, $qfail diffs   (vs sqlite3, ${#QUERIES[@]} SQL strings)"
 echo "rejections: $rpass ok, $rfail bad     (${#REJECTS[@]} unsupported SQL strings)"
-echo "float-prec: $fpass ok, $ffail bad     (${#FLOAT_QUERIES[@]} inexact floats: same double, different %g width)"
+echo "float-prec: $fpass ok, $ffail bad     (${#FLOAT_QUERIES[@]} inexact floats: same text as sqlite3)"
 echo "$probe_out"
 
 if [ "$qfail" -eq 0 ] && [ "$rfail" -eq 0 ] && [ "$ffail" -eq 0 ] && [ "$probe_st" -eq 0 ]; then

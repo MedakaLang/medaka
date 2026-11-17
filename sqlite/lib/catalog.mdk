@@ -77,7 +77,7 @@ import lib.sqltoken.{
   quoteName,
   refusedBare,
 }
-import lib.recordfmt.{Cell(..), Collation(..), intCell}
+import lib.recordfmt.{Cell(..), Collation(..), intCell, realText}
 import lib.wideint as W
 import i64
 import string.{
@@ -333,7 +333,7 @@ isNumericAff _ = False
 textify : Cell -> Cell
 textify (CInt n) = CText (intToString n)
 textify (CInt64 x) = CText (display x)
-textify (CFloat f) = CText (floatToString f)
+textify (CFloat f) = CText (realText f)
 textify c = c
 
 numify : Cell -> Cell

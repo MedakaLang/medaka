@@ -7,13 +7,14 @@
 -- Run: `medaka test test/engine_test.mdk` from the sqlite root.
 
 import test.{expectEqual, expectErrContains}
-import list.{take}
+import list.{take, sort}
+import string.{toLower}
 import lib.catalog.{readCreateTable, tableNamed}
 import lib.dbwriter.{buildDatabaseMulti, buildDatabaseMultiWithIndexes}
 import lib.mutate.{insert, update, delete, createTable, assign}
-import lib.recordfmt.{Cell(..)}
+import lib.recordfmt.{Cell(..), Collation(..)}
 import lib.rowtype.{tCells}
-import lib.select.{eColInt, eLitI, eLitT, eEq}
+import lib.select.{SetOp(..), applySetOp, eColInt, eLitI, eLitT, eEq}
 import lib.sqlexec.{ExecOut, outChanged, outRows, run}
 import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
 import lib.sqlstmt.{parseStmt, queryString}
@@ -240,3 +241,102 @@ test "run refuses what the verb refuses" =
     (indexedDb
       |> flatMap (db => runOut "INSERT INTO users VALUES (9, 'x')" db)
       |> map (_ => ()))
+
+-- ── A compound compares under its first arm's collations ────────────────────
+
+-- `t.a` and `u.c` order by NOCASE, `t.p` by bytes.  Each expected answer is the
+-- `sqlite3` 3.46.1 answer to the same statement on the same rows.
+compoundDb : Result String Db
+compoundDb = do
+  img <- buildDatabaseMulti [
+    (
+      "t",
+      "CREATE TABLE t(a TEXT COLLATE NOCASE, p TEXT)",
+      None,
+      map (v => [CText v, CText v]) ["b", "A", "a", "B"],
+    ),
+    (
+      "u",
+      "CREATE TABLE u(c TEXT COLLATE NOCASE)",
+      None,
+      [[CText "C"], [CText "a"]],
+    ),
+  ]
+  fromBytes img
+
+-- The one text column of each row; a statement here selects one text column.
+compoundTexts : String -> Result String (List String)
+compoundTexts sql = do
+  db <- compoundDb
+  rows <- queryString db sql tCells
+  Ok (flatMap textsOfRow rows)
+
+textsOfRow : List Cell -> List String
+textsOfRow [CText s] = [s]
+textsOfRow _ = ["?"]
+
+-- Which of a set of values equal under NOCASE a result shows is the engine's
+-- choice, so those rows compare the answer folded to lower case.
+foldedTexts : String -> Result String (List String)
+foldedTexts sql = map (map toLower) (compoundTexts sql)
+
+test "compound: UNION dedups and ORDER BY sorts under the first arm's NOCASE" =
+  expectEqual
+    [Ok ["a", "b", "c"], Ok ["a", "b", "c"], Ok ["c", "b", "a"]]
+    [
+      foldedTexts "SELECT a FROM t UNION SELECT c FROM u ORDER BY 1",
+      foldedTexts "SELECT c FROM u UNION SELECT p FROM t ORDER BY 1",
+      foldedTexts "SELECT c FROM u UNION SELECT a FROM t ORDER BY 1 DESC",
+    ]
+
+test "compound: a first arm without a collation dedups and sorts by bytes" =
+  expectEqual
+    [Ok ["A", "B", "C", "a", "b"], Ok ["A", "B", "C", "a", "a", "b"]]
+    [
+      compoundTexts "SELECT p FROM t UNION SELECT c FROM u ORDER BY 1",
+      compoundTexts "SELECT p FROM t UNION ALL SELECT c FROM u ORDER BY 1",
+    ]
+
+test "compound: EXCEPT and INTERSECT match rows under the first arm's collation" =
+  expectEqual
+    [Ok ["b"], Ok ["a"], Ok ["A", "B", "b"], Ok ["a"]]
+    [
+      foldedTexts "SELECT a FROM t EXCEPT SELECT c FROM u ORDER BY 1",
+      foldedTexts "SELECT a FROM t INTERSECT SELECT c FROM u ORDER BY 1",
+      compoundTexts "SELECT p FROM t EXCEPT SELECT c FROM u ORDER BY 1",
+      compoundTexts "SELECT p FROM t INTERSECT SELECT c FROM u ORDER BY 1",
+    ]
+
+test "compound: UNION ALL keeps every row and sorts under NOCASE" =
+  expectEqual
+    (Ok ["A", "a", "a", "b", "B", "C"])
+    (compoundTexts "SELECT a FROM t UNION ALL SELECT c FROM u ORDER BY 1")
+
+-- The cell-level function the compound path folds with: the texts it keeps, folded
+-- to lower case and sorted.
+setTexts : SetOp ->
+  List Collation ->
+  List (List Cell) ->
+  List (List Cell) ->
+  List String
+setTexts op colls l r =
+  sort (map toLower (flatMap textsOfRow (applySetOp colls op l r)))
+
+test "applySetOp: the collation list decides which rows are equal" =
+  let l = [[CText "b"], [CText "A"]]
+  let r = [[CText "B"], [CText "a"], [CText "C"]]
+  expectEqual
+    [
+      ["a", "b", "c"],
+      ["a", "a", "b", "b", "c"],
+      [],
+      ["a", "b"],
+      ["a", "b"],
+    ]
+    [
+      setTexts OpUnion [NoCase] l r,
+      setTexts OpUnion [Binary] l r,
+      setTexts OpExcept [NoCase] l r,
+      setTexts OpExcept [Binary] l r,
+      setTexts OpIntersect [NoCase] l r,
+    ]

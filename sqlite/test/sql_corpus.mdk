@@ -98,6 +98,9 @@ seedTable =
           (replaceAll " COLLATE RTRIM" "" (cmpSeed False)),
       ),
       ("r2", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
+      ("realtext", realTextSeed),
+      ("compin", compInSeed),
+      ("realin", realInSeed),
       ("ridgap", ridSeed "CREATE TABLE t(a TEXT, b INT)" ridTextRows),
       ("ridcol", ridSeed "CREATE TABLE t(a TEXT, rowid TEXT)" ridColRows),
       ("ridoid", ridSeed "CREATE TABLE t(a TEXT, OID TEXT)" ridColRows),
@@ -270,6 +273,9 @@ cmpCases =
     ++ map (mkCase Cmp "cmpidx") cmpIndexedWrites
     ++ cmpContract
     ++ cmpResidual2
+    ++ cmpRealText
+    ++ cmpCompoundIn
+    ++ cmpInRealColumn
 
 -- Each column against each literal kind under each operator, both operand
 -- orders; column against column; the other predicate forms; joins; the sorting
@@ -513,6 +519,97 @@ cmpResidual2 =
         "'-9.2e18'", "'9223372036854775807.0'", "1e19"
       ]
     ++ map ((n, _) => mkCase Cmp n "SELECT * FROM t") r2Defaults
+
+-- Sqlite3 spells a REAL as TEXT with 15 significant digits: a TEXT column holds
+-- the spelling, and a comparison or a write that converts a REAL to TEXT must
+-- produce the same one.
+realTextSeed : String
+realTextSeed =
+  "CREATE TABLE t(k INTEGER, a TEXT, b, r REAL); INSERT INTO t VALUES (1,'-9.0',-0.0,-0.0),(2,'1.0e+16',1e16,1e16),(3,'0.3',0.30000000000000004,0.30000000000000004),(4,'100.0',100.0,100.0),(5,'1.0e+15',1e15,1e15),(6,'-1.0e+16',-1e16,-1e16),(7,'4.5035996273705e+15',4503599627370496.5,4503599627370496.5),(8,'1.0e-05',1e-5,1e-5),(9,'123456789012345.0',123456789012345.0,123456789012345.0);"
+
+cmpRealText : List Case
+cmpRealText = map (mkCase Cmp "realtext") [
+  "SELECT k FROM t WHERE coalesce(b, 1) < a",
+  "SELECT k FROM t WHERE a = 1e16",
+  "SELECT k FROM t WHERE a = b + 0",
+  "SELECT k FROM t WHERE a IN (SELECT b + 0 FROM t)",
+  "SELECT k FROM t WHERE a = r",
+  "SELECT k FROM t WHERE a = 100.0",
+  "SELECT k FROM t WHERE a = 0.3",
+  "SELECT k FROM t WHERE a = 1e-5",
+  "SELECT b || '' FROM t",
+  "SELECT r || '' FROM t",
+  "SELECT k FROM t WHERE a = (b + 0) || ''",
+  "INSERT INTO t(k, a) VALUES (20, 1e16)",
+  "INSERT INTO t(k, a) VALUES (20, 0.30000000000000004)",
+  "INSERT INTO t(k, a) VALUES (20, 100.0)",
+  "INSERT INTO t(k, a) VALUES (20, -1e17)",
+  "INSERT INTO t(k, a) VALUES (20, 4503599627370496.5)",
+  "INSERT INTO t(k, a) VALUES (20, 9007199254740993.0)",
+  "INSERT INTO t(k, a) VALUES (20, 1e300)",
+  "INSERT INTO t(k, a) VALUES (20, 5e-324)",
+  "INSERT INTO t(k, a) VALUES (20, 9.5e18)",
+  "UPDATE t SET a = r",
+  "UPDATE t SET a = b",
+  "UPDATE t SET a = r + 0 WHERE k = 3",
+  "UPDATE t SET a = r * 1.0 WHERE k > 6",
+  "UPDATE t SET a = 1e16 WHERE k = 1",
+]
+
+-- # Compound subqueries
+
+-- Two tables whose first columns carry a collation: a compound subquery takes the
+-- affinity and collation of its first arm's columns.
+compInSeed : String
+compInSeed =
+  "CREATE TABLE t(k INTEGER, n TEXT COLLATE NOCASE, i INT, x TEXT); INSERT INTO t VALUES (1,'ada',9,'9'),(2,'ADA',10,'10'),(3,'Bob',11,'abc'); CREATE TABLE u(m TEXT COLLATE NOCASE, j INT, y TEXT); INSERT INTO u VALUES ('BOB',9,'10'),('ada',1,'x');"
+
+cmpCompoundIn : List Case
+cmpCompoundIn =
+  map
+    (mkCase Cmp "compin")
+    (flatMap
+      (op => [
+        "SELECT k FROM t WHERE 'bob' IN (SELECT m FROM u \{op} SELECT m FROM u)",
+        "SELECT k FROM t WHERE 'bob' NOT IN (SELECT m FROM u \{op} SELECT m FROM u)",
+        "SELECT k FROM t WHERE 'bob' IN (SELECT y FROM u \{op} SELECT m FROM u)",
+        "SELECT k FROM t WHERE 'bob' IN (SELECT m FROM u \{op} SELECT y FROM u)",
+        "SELECT k FROM t WHERE n IN (SELECT m FROM u \{op} SELECT m FROM u)",
+        "SELECT k FROM t WHERE x IN (SELECT j FROM u \{op} SELECT y FROM u)",
+        "SELECT k FROM t WHERE x IN (SELECT y FROM u \{op} SELECT j FROM u)",
+        "SELECT k FROM t WHERE i IN (SELECT y FROM u \{op} SELECT j FROM u)",
+        "SELECT k FROM t WHERE 'ADA ' IN (SELECT m FROM u \{op} SELECT y FROM u)",
+      ])
+      ["UNION", "UNION ALL", "EXCEPT", "INTERSECT"])
+
+-- # IN over a REAL column
+
+realInSeed : String
+realInSeed =
+  "CREATE TABLE v(k INTEGER, r REAL, i INT, n NUMERIC, x); INSERT INTO v VALUES (1, 9007199254740992.0, 9007199254740993, 9007199254740993, 9007199254740993), (2, 2.0, 2, 2, 2.0);"
+
+cmpInRealColumn : List Case
+cmpInRealColumn = map (mkCase Cmp "realin") [
+  "SELECT k FROM v WHERE 9007199254740993 IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE 9007199254740993 NOT IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE r IN (SELECT i + 0 FROM v)",
+  "SELECT k FROM v WHERE r IN (SELECT i FROM v)",
+  "SELECT k FROM v WHERE i IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE n IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE x IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE r IN (SELECT x FROM v)",
+  "SELECT k FROM v WHERE r IN (SELECT x + 0 FROM v)",
+  "SELECT k FROM v WHERE r IN (SELECT n FROM v)",
+  "SELECT k FROM v WHERE r IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE 9007199254740993 IN (SELECT 9007199254740992.0 FROM v)",
+  "SELECT k FROM v WHERE 9007199254740993 IN (SELECT r + 0 FROM v)",
+  "SELECT k FROM v WHERE 9007199254740993 IN (SELECT '9007199254740992' FROM v)",
+  "SELECT k FROM v WHERE 9007199254740993 = r",
+  "SELECT k FROM v WHERE 9007199254740993 BETWEEN r AND r",
+  "SELECT k FROM v WHERE 9007199254740993 IN (r)",
+  "SELECT k FROM v WHERE '9007199254740993' IN (SELECT r FROM v)",
+  "SELECT k FROM v WHERE 9007199254740993.0 IN (SELECT i FROM v)",
+]
 
 -- # Rid
 

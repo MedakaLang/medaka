@@ -131,7 +131,7 @@ libSuites = [
   ("header", 2),
   ("overflow", 23),
   ("recordenc", 7),
-  ("recordfmt", 10),
+  ("recordfmt", 29),
   ("rowtype", 2),
   ("select", 26),
   ("sqlexec", 7),
@@ -206,7 +206,7 @@ test "sqlite/lib/overflow.mdk executed >= 23 assertions" =
 test "sqlite/lib/recordenc.mdk executed >= 7 assertions" =
   libFloorExpectation "recordenc"
 
-test "sqlite/lib/recordfmt.mdk executed >= 10 assertions" =
+test "sqlite/lib/recordfmt.mdk executed >= 29 assertions" =
   libFloorExpectation "recordfmt"
 
 test "sqlite/lib/rowtype.mdk executed >= 2 assertions" =

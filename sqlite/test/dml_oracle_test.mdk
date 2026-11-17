@@ -2600,14 +2600,7 @@ corpusTimeoutSeconds = 1500
 
 corpusDiffScript : String
 corpusDiffScript =
-  "cli=$1; seeds=$2; awkprog=$3; shift 3; norm() { awk \"$awkprog\"; }; d=$(mktemp -d /tmp/mdk-corpus.XXXXXX); trap 'rm -rf \"$d\"' EXIT; printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'; for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done; n=0; while [ $# -ge 2 ]; do seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"; [ -f \"$b\" ] || : > \"$b\"; cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"; sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?; \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?; if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi; v=AGREE; if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then v=BOTH-REFUSE; elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then v=LOUD; if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi; elif [ $sr -ne 0 ]; then v=CLI-ACCEPTS; else if printf '%s' \"$stmt\" | grep -qi 'order by'; then norm < \"$d/s.out\" > \"$d/s.cmp\"; norm < \"$d/m.out\" > \"$d/m.cmp\"; else norm < \"$d/s.out\" | sort > \"$d/s.cmp\"; norm < \"$d/m.out\" | sort > \"$d/m.cmp\"; fi; cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT; sqlite3 \"$d/s.db\" .dump 2>&1 | norm > \"$d/s.dump\"; sqlite3 \"$d/m.db\" .dump 2>&1 | norm > \"$d/m.dump\"; cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE; [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT; fi; case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac; done; echo \"ran $n\""
-
--- Rewrites every float written with an exponent to fifteen significant digits,
--- the form `sqlite3` prints: this library prints the shortest text that reads
--- back, so the two spell a float past fifteen digits differently.
-floatNormalizer : String
-floatNormalizer =
-  "{ out = \"\"; s = $0; while (match(s, /-?[0-9]+(\\.[0-9]+)?e[+-][0-9]+/)) { t = substr(s, RSTART, RLENGTH); out = out substr(s, 1, RSTART - 1) sprintf(\"%.14e\", t + 0); s = substr(s, RSTART + RLENGTH) } print out s }"
+  "cli=$1; seeds=$2; shift 2; d=$(mktemp -d /tmp/mdk-corpus.XXXXXX); trap 'rm -rf \"$d\"' EXIT; printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'; for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done; n=0; while [ $# -ge 2 ]; do seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"; [ -f \"$b\" ] || : > \"$b\"; cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"; sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?; \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?; if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi; v=AGREE; if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then v=BOTH-REFUSE; elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then v=LOUD; if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi; elif [ $sr -ne 0 ]; then v=CLI-ACCEPTS; else if printf '%s' \"$stmt\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.out\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.out\" > \"$d/m.cmp\"; fi; cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT; sqlite3 \"$d/s.db\" .dump > \"$d/s.dump\" 2>&1; sqlite3 \"$d/m.db\" .dump > \"$d/m.dump\" 2>&1; cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE; [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT; fi; case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac; done; echo \"ran $n\""
 
 seedBlob : String
 seedBlob = join "\n" (map (n => "-- SEED \{n}\n\{seedScript n}") seedNames)
@@ -2660,8 +2653,7 @@ corpusDiffCases cases = do
   spawnOut
     corpusTimeoutSeconds
     "sh"
-    (["-c", corpusDiffScript, "sh", cli, seedBlob, floatNormalizer]
-      ++ caseArgs cases)
+    (["-c", corpusDiffScript, "sh", cli, seedBlob] ++ caseArgs cases)
 
 corpusDiffFacts : CorpusClass ->
   Int ->
@@ -2737,3 +2729,16 @@ collatedAggregates k =
 test "corpus: DISTINCT, GROUP BY and min/max over every column answer as sqlite3" =
   gradeCorpusRun
     (corpusDiffCases (filter collatedAggregates (filter inSample (corpus Cmp))))
+
+-- A TEXT column against a REAL, a compound inside `IN (SELECT ...)` and an
+-- `IN (SELECT ...)` over a REAL column are rare in the stride sample: every such
+-- statement runs.
+fidelitySeeds : List String
+fidelitySeeds = ["realtext", "compin", "realin"]
+
+inFidelitySeeds : Case -> Bool
+inFidelitySeeds k = any (== k.seed) fidelitySeeds
+
+test "corpus: a REAL as TEXT, a compound under IN and IN over a REAL column answer as sqlite3" =
+  gradeCorpusRun
+    (corpusDiffCases (filter inFidelitySeeds (filter inSample (corpus Cmp))))
