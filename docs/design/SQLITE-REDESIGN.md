@@ -1,0 +1,404 @@
+# SQLite library redesign: a pure engine, one catalog, one shell
+
+**Status:** PROPOSED 2026-11-17. A re-evaluation of the `sqlite/` dogfood project against
+the language as it is now, with a target architecture and a sprint order. Sprint 1
+(`sqlite-one-catalog`) is cut; the rest are outlined in §8. The decisions in §9 were run
+through the `decision-triage` skill and none is brought to Val; she can overturn any of
+them in one line. All work lives on the branch `sqlite-redesign` until CI can run again.
+
+Every `file:line` below was read at `1a46b2288`. Every claim marked *probed* was run on
+the binary built from that commit, on `run`, the native build and the wasm build unless
+it says otherwise.
+
+## 1. What exists
+
+`sqlite/` reads and writes real SQLite files and runs a useful subset of SQL over them:
+21 modules and 12,830 lines under `sqlite/lib/`, a CLI (`sqlite/main.mdk`), 41 demo and
+probe programs beside it, six gates that compare its answers with the `sqlite3` CLI, a
+floor gate for its in-language tests and a gate that compares native with wasm. It was started in June 2026, before named authorities, authority-indexed data,
+pattern-ranging binders, `Bytes`, effect-indexed types and the record fixes existed.
+
+Three things about it are right and stay:
+
+- **Bytes first.** The reader is a pure function of a byte image. That is why the wasm
+  port needed no library change and why every query test runs without a file.
+- **The oracle.** Each gate asks `sqlite3` the same question at run time. A design
+  change is safe to make because that comparison does not move.
+- **Typed results by closure.** `RowType a` carries its decoder, and `Expr a` is a
+  phantom layer over one untyped tree. Neither needs a language feature Medaka lacks.
+
+## 2. What is wrong: effects
+
+**E1. Every row is a bare label.** The library has 15 signatures with a row
+(`sqlite/lib/sqlite.mdk:99`, seven in `sqlite/lib/mutate.mdk`, four in
+`sqlite/lib/writer.mdk`, `sqlite/lib/dbwriter.mdk:1173`, two in
+`sqlite/lib/sqlexec.mdk`). All say `<FileRead>` or `<FileWrite>` with the path
+argument unnamed, although the externs beneath them are declared
+`(path : String) -> <FileRead path> ...`. The library discards the authority at its
+own boundary, so a program that opens one fixed database is charged the whole file
+system, and the run-time confinement that a path grant buys is never armed.
+
+*Probed:* `medaka manifest sqlite/main.mdk` prints `FileRead = true`, `FileWrite = true`,
+`IO = true`. The same shape with a named path prints `FileRead = "data/app.db"` (§5.2).
+
+**E2. The row is smeared over four layers.** `openDb`, the `write*` twins of every
+`build*` function, `rewriteTable` and its three callers, `createTableIn`, `execStmt`:
+each is a pure computation with a one-line read or write attached. The pure half
+exists (`rewriteImage`, `sqlite/lib/mutate.mdk:255`) and is private.
+
+**E3. The engine's API is a path.** `insert path table ...`
+(`sqlite/lib/mutate.mdk:559`) opens the file, rewrites it and writes it, once per
+statement. Two statements cannot share one read, a statement cannot run against a
+database that is not a file, and so the wasm tandem gate covers queries in memory but
+reaches `INSERT`, `UPDATE` and `DELETE` only through one file probe.
+
+**E4. A write is not atomic.** `writeFileBytes path img` truncates the database and
+then writes it. The header of `sqlite/main.mdk` promises that a refused statement
+cannot leave a half-written file, which is true, and a crash during the write loses
+the database, which it does not say.
+
+**E5. The CLI's row says nothing.** `main : <IO, FileRead, FileWrite> Unit`
+(`sqlite/main.mdk:154`). `IO` already contains the other two. What the CLI performs is
+`<Stdout, FileRead, FileWrite>`.
+
+**E6. Two top-level `Ref`s wire modules together.** The expression grammar needs the
+query grammar for `IN (SELECT ...)` and the query grammar needs the expression grammar,
+and they sit in two modules. The cycle is closed by `subqueryParserHole` and
+`subqueryRenderHole` (`sqlite/lib/sqlparse.mdk:159`), which each entry point of
+`sqlite/lib/sqlstmt.mdk` must remember to fill. `Parser a` is `ParserE <> a`, a
+computation the type says performs nothing, and one of them writes a global. Mutation
+is not an effect in Medaka, so nothing reports it; a caller that renders an expression
+without the install gets the text `<IN-subquery renderer not installed>`. The lesson
+for the design is that module wiring must not go through state the row cannot see.
+
+**E7. Failure is a string.** Every function returns `Result String`. The CLI decides
+its exit code with `startsWith` on the message (`isSchemaNotUtf8Refusal`,
+`sqlite/lib/mutate.mdk:146`), and the planner treats every `Err` from an index seek as
+"no index, scan instead" (`sqlite/lib/select.mdk:2516`), which makes a corrupt index
+indistinguishable from an absent one.
+
+## 3. What is wrong: architecture
+
+**A1. The schema has four readers, and two of them disagree (S0).** A table's columns
+are described by `SchemaEntry` (strings from `sqlite_master`), by `CreateTable` and
+`ColDef` (`sqlite/lib/schemadef.mdk:94`, a strict parser), by `TableSchema` and
+`Column` (`sqlite/lib/writer.mdk:51`), and by three character scanners over the
+stored `CREATE` text: `pkColumnIndex`, `columnIndex` and `colNamesOf`
+(`sqlite/lib/sqlite.mdk:282`, `:326`, `:437`). The query path uses the scanners. The
+rowid alias is found by a case-sensitive search for the literal `INTEGER PRIMARY KEY`.
+
+*Probed against `sqlite3` 3.46.1:* for a table `sqlite3` created as
+`create table t(id integer primary key, name text)` holding rows 7 and 9,
+`SELECT id, name FROM t` prints `|ada` and `|bob`, and `SELECT name FROM t WHERE id = 9`
+prints nothing. The same happens for two spaces between `INTEGER` and `PRIMARY`, and for
+`INTEGER NOT NULL PRIMARY KEY`. A quoted identifier (`"id"`) or a comment inside the
+column list is `unknown column`. Exit code 0 in the silent cases. Most databases not
+written by this library look like one of these.
+
+The write path knows: `ipkCheck` (`sqlite/lib/mutate.mdk:290`) compares the scanner
+with the parser (`ipkAgrees`, `sqlite/lib/schemadef.mdk:621`) and refuses to write when
+they differ, and `CREATE TABLE` stores a
+normalised rendering instead of the user's text so that the scanner can find the alias
+later. Both are one fact computed twice and reconciled at run time.
+
+**A2. The catalog is re-read on every question.** `Db` is a header and the bytes
+(`sqlite/lib/sqlite.mdk:41`). `findTable` decodes page 1 again on each call
+(`:191` through `readSchema`, `:125`), and a query asks several times: once to plan,
+once to resolve columns, once per joined table.
+
+**A3. Tables travel as anonymous tuples.** A table to write is
+`(String, String, Option Int, List (Int, List Cell))` or its twin without the rowid,
+spelled out 19 times across `sqlite/lib/mutate.mdk`, `sqlite/lib/dbwriter.mdk` and
+`sqlite/lib/writer.mdk`; a joined source is a 5-tuple
+(`sqlite/lib/select.mdk:3167`). Because the tuple has no slot for an index, a rewrite
+drops indexes, and so every mutation refuses any database that has one
+(`sqlite/lib/mutate.mdk:151`), although the library can both write an index and seek
+through one.
+
+**A4. One module is six.** `sqlite/lib/select.mdk` is 3,613 lines: the syntax tree,
+the typed builders, a renderer, the expression evaluator with SQLite's value
+semantics, the scalar function library, the planner, and the join and grouping
+executor.
+
+**A5. Superseded surfaces are still exported.** `sqlite/lib/aggregate.mdk` calls
+itself a compatibility shim that new code should not use. `sqlite/lib/query.mdk` is the
+phase-one "decode, then filter" scan. `render` (`sqlite/lib/select.mdk:809`) produces
+SQL text with `?` placeholders and a bind list for a server that does not exist; the
+engine executes the tree directly, and a second renderer in `sqlite/lib/sqlstmt.mdk`
+prints the same tree with literals inline.
+
+**A6. Types are shaped by compiler bugs that are fixed.** `ColDef`, `CreateTable`,
+`Stmt` and `Compound` are positional, `sqlite/lib/writer.mdk` reads records only by
+destructuring, and `AggQuery`'s fields carry an `aq` prefix, each with a comment naming
+a cross-module record defect. *Probed:* two modules with records that share field
+names, read by dot access and written by record update, give the right answer on all
+three engines; `sqlite/findings/verify_compiler_bugs.sh` reports B2 fixed. One
+workaround is still needed: a partially applied constructor does not emit on wasm (B1w,
+two sites in `sqlite/lib/sqlparse.mdk`).
+
+**A7. `Array Int` at the boundary.** `fromBytes` takes an `Array Int` and converts
+it; the builders return one. `Bytes` is the type for this everywhere else.
+
+## 4. The laws
+
+Later sprints cite these by number.
+
+- **L1. One shell.** Exactly one module under `sqlite/lib/` has a row in any
+  signature. Every other module is pure, and a test checks it.
+- **L2. A path is a named authority.** Every shell function names its path argument
+  in its row. No signature in the project says `<IO>`.
+- **L3. A statement is a function on a database value.** The engine never sees a
+  path. A transaction is a pure step and one commit.
+- **L4. One fact, one producer.** The schema is parsed once, when the database value
+  is made. Nothing else reads `CREATE` text.
+- **L5. An error has a class.** A caller decides by matching, never by reading a
+  message.
+- **L6. No wiring through mutable state.** A module that needs something from a
+  module above it takes it as an argument.
+- **L7. Bytes at every boundary.** `Array Int` appears only where a file extern
+  requires it.
+
+## 5. The target
+
+### 5.1 The database value and its catalog
+
+A database value is the header, the bytes and a catalog built once from page 1.
+
+```medaka-nocheck: signatures of a module this design proposes; the types they mention do not exist yet
+public export data Column = Column {
+  name : String,
+  declaredType : String,
+  affinity : Affinity,
+  notNull : Bool,
+}
+
+public export data Table = Table {
+  name : String,
+  columns : List Column,
+  rowidAlias : Option Int,
+  rootPage : Int,
+  createSql : String,
+  writeBlocker : Option String,
+}
+
+public export data Index = Index {
+  name : String,
+  table : String,
+  columns : List String,
+  rootPage : Int,
+  createSql : String,
+}
+
+export data Catalog
+
+readCreateTable : String -> Result String Table
+catalogOf : List MasterRow -> Result String Catalog
+tableNamed : Catalog -> String -> Option Table
+columnIndex : Table -> String -> Option Int
+indexServing : Catalog -> String -> String -> Option Index
+```
+
+`readCreateTable` is tolerant where SQLite is: it reads any column list `sqlite3`
+stores (case, spacing, quoted names, comments, parenthesised types, column and table
+constraints) and records what it cannot enforce in `writeBlocker` instead of failing.
+Reading never needs to understand a `CHECK`; writing must not ignore one. So the read
+path consults the table and the write path consults `writeBlocker` first, and the two
+strict refusals of today (`refuseIfUnsupported` and the strict parser's rejections)
+become one read of one field. The rowid alias is SQLite's rule: a rowid table with a
+single-column primary key whose declared type is exactly `INTEGER`, compared without
+case, as a column constraint or a table constraint.
+
+`CREATE TABLE` as a statement parses with the same reader, and the stored text is the
+text `sqlite3` would store. `ipkAgrees`, the three scanners and the strict model are
+deleted.
+
+### 5.2 The shell
+
+One module, called `dbfile` here, holds every function with a row. The checked program
+below is the whole shape, with a byte image standing in for the database value.
+
+```medaka
+import bytes.{Bytes, fromArrayAssumeByteDomain, toArray}
+
+-- Read-only: an exact path.
+load : (path : String) -> <FileRead path> Result String Bytes
+load path = map fromArrayAssumeByteDomain (readFileBytes path)
+
+-- A commit writes beside the database and renames over it, so the binder
+-- ranges over patterns: the caller is charged the database and its siblings.
+commit : (path : String @FileWrite*) ->
+  Bytes ->
+  <FileWrite path> Result String Unit
+commit path img = do
+  let staged = path ++ ".staged"
+  () <- writeFileBytes staged (toArray img)
+  () <- fsync staged
+  rename staged path
+
+-- A transaction: the step is a pure function of the image.
+transact : (path : String @FileWrite*) ->
+  (Bytes -> Result String (Bytes, a)) ->
+  <FileRead path, FileWrite path> Result String a
+transact path step = do
+  img <- load path
+  (next, out) <- step img
+  () <- commit path next
+  Ok out
+
+touch : Bytes -> Result String (Bytes, Int)
+touch b = Ok (b, 1)
+
+report : Unit -> <FileRead "data/app.db", Stdout> Unit
+report () = println (map (_ => "read") (load "data/app.db"))
+
+main = println (transact "data/app.db" touch)
+```
+
+What the types buy, each *probed*:
+
+- `medaka manifest` on that program prints `FileRead = "data/app.db*"`,
+  `FileWrite = "data/app.db*"`, `Stdout = true`. A program that only calls `load`
+  prints `FileRead = "data/app.db"` and no `FileWrite`. A handler's row says whether
+  it can change the database.
+- The step's arrow has no row, so a step that prints or opens a file is refused by
+  `check`. A statement cannot perform IO in the middle of a transaction, and a step
+  that returns `Err` writes nothing. The type states the property the CLI header
+  now only asserts.
+- The staged write, the flush and the rename run on `run`, native and wasm, and the
+  staged file is gone afterwards. A crash leaves the old image or the new one.
+- The binder is pattern-ranging because `path ++ ".staged"` is an extension of the
+  path; with a plain binder the body is refused. The suffix must not be one `sqlite3`
+  interprets (`-journal`, `-wal`, `-shm`).
+
+The CLI takes its path from the command line, so its manifest stays the whole domain
+for both file labels, and says `Stdout` instead of `IO`. A checked-in manifest for the
+CLI and one for an example program with a literal path are compared by a test, as
+`pds/capabilities/` is.
+
+### 5.3 The engine
+
+```medaka-nocheck: signatures of the proposed pure engine; Db, Change, Stmt and DbError are the design's types
+fromBytes : Bytes -> Result DbError Db
+toBytes : Db -> Bytes
+emptyDb : Db
+
+query : Db -> Select -> RowType a -> Result DbError (List a)
+apply : Db -> Change -> Result DbError (Db, Int)
+run : Db -> Stmt -> Result DbError (Db, Outcome)
+```
+
+`Change` is `Insert`, `Update`, `Delete` or `CreateTable`. `apply` returns a new
+database value; nothing is written until the shell commits it. The CLI becomes: parse
+(pure); for a query, `load` then `query`; for a change, `transact path (db => run db
+stmt)`. A read-only statement never acquires `FileWrite`.
+
+The whole-image rewrite stays. Replacing it with in-place page mutation is a feature,
+not a repair, and `apply : Db -> Change -> Result DbError (Db, Int)` is the seam it
+would go behind.
+
+### 5.4 Errors
+
+```medaka-nocheck: the proposed error type; a sketch of its classes, not final constructor names
+public export data DbError =
+  | IoFailed String
+  | NotADatabase String
+  | Corrupt String
+  | Unsupported String
+  | SqlSyntax Int String
+  | NoSuchTable String
+  | NoSuchColumn String
+  | ConstraintFailed String
+  | TypeMismatch String
+```
+
+The lower layers keep `Result String` inside a module where the string is only ever
+shown; the class is attached where a layer's answer crosses into the next. The CLI
+matches on `Unsupported` for its exit code, and the planner falls back to a scan only
+on "no index serves this column", which becomes an `Option`, not an `Err`.
+
+### 5.5 The SQL front end
+
+The syntax tree moves to its own module, so that the parser, the renderer, the builders
+and the engine all import it and none imports another for it. The expression parser
+takes the query parser as an argument (`sqlExprWith : Parser Compound -> Parser
+SqlExpr`), and the statement grammar ties the knot where both are in scope. The
+renderer is one module over the whole tree. Both `Ref`s go, and `Parser a = ParserE <>
+a` becomes true of every parser in the project.
+
+### 5.6 Module map
+
+| layer | module | comes from | may import |
+|---|---|---|---|
+| format | `varint`, `wideint`, `header`, `overflow`, `recordfmt`, `recordenc`, `btree` | unchanged | stdlib, format |
+| format | `image` | `dbwriter`: one builder over table records, `Bytes` out | format, catalog |
+| catalog | `catalog` | new; the model and affinity rules of `schemadef`, the scanners and `SchemaEntry` of `sqlite` | format, `sqltoken` |
+| value | `sqlite` | `sqlite` without the scanners and without `openDb` | format, catalog |
+| SQL | `sqltoken` | unchanged | parsec |
+| SQL | `sqlast` | the tree in `select`, `Stmt` in `sqlstmt` | catalog |
+| SQL | `sqlparse` | `sqlparse` and the grammar of `sqlstmt` | `sqltoken`, `sqlast`, catalog |
+| SQL | `sqlrender` | the two inline renderers | `sqlast` |
+| engine | `eval` | the evaluator and scalar functions in `select` | `sqlast`, format |
+| engine | `plan` | the planner in `select`, `indexlookup` | value, `sqlast`, `eval` |
+| engine | `select` | the join, grouping and set-operation executor | value, `plan`, `eval` |
+| engine | `mutate`, `sqlexec` | the same modules, as functions on `Db` | value, `select`, `image` |
+| typed API | `rowtype`, `sqlbuild`, `writer` | `rowtype`; the builders in `select`; `writer` lowering to catalog tables | `sqlast`, catalog |
+| shell | `dbfile` | `openDb`, every `write*`, every path-taking function | value, engine |
+
+Deleted: `aggregate`, `query`, the placeholder `render`, `schemadef`, `indexlookup`.
+The directory stays flat, as `pds/lib` is; the layer is a column in this table and a
+check in the boundary test.
+
+## 6. Each effect feature, and whether this project should use it
+
+| feature | used | why |
+|---|---|---|
+| a named path, `(path : String) -> <FileRead path>` | yes, every shell function | L2; without it the manifest and the run-time grant are the whole file system |
+| a pattern-ranging binder, `String @FileWrite*` | yes, `commit` and `transact` | a commit writes a sibling of the database; this is the feature's intended case |
+| an arrow with no row as a parameter | yes, the transaction step | states "no IO inside a transaction" in the type |
+| a row variable, `(a -> <e> b) -> <e> c` | not yet | the engine returns lists; a streaming fold over rows would take one, and no consumer needs it |
+| an authority-indexed type, `data DbFile (p : Authority FileWrite*)` | not yet | *probed, works*; a named path does the same job until a program stores a database handle in a record, and the type is ten lines when one does |
+| a label of its own, `effect ...` | no | a label on pure code guards a secret (the PDS's `Sign`). Here the database value is the capability and `FileWrite` at its path is the only way to make a change real; a second label would name nothing the first does not |
+| an effect-indexed type | already, through parsec's `ParserE` | once E6 is gone the `<>` index is honest; nothing to add |
+| `<IO>` | never | L2 |
+| `medaka manifest` as a test | yes | the property this design exists to deliver should be a gate, not a paragraph |
+
+## 7. What does not change
+
+The file format modules, the overflow arithmetic, `RowType`, the phantom `Expr`
+builders, the SQL the engine accepts, the oracle gates, the wasm tandem gate, and the
+whole-image write strategy. No sprint in this design adds a SQL feature.
+
+## 8. Sprint order
+
+| # | sprint | question | closes |
+|---|---|---|---|
+| 1 | `sqlite-one-catalog` | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
+| 2 | `sqlite-one-shell` | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
+| 3 | `sqlite-errors-have-a-class` | A caller never reads a message to decide. | E7 |
+| 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
+| 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
+| 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
+
+Sprint 1 is first because it fixes silent wrong answers and because every later sprint
+reads the database value it defines. Sprint 2 is the effects work and depends only on
+that value. Sprints 3 to 6 are independent of one another after 2.
+
+## 9. Decisions, triaged
+
+| decision | answer | settled by |
+|---|---|---|
+| Which sprint is first | the catalog, then the shell | Q1: the severity rule puts an S0 first, and the shell's `apply` is simpler once `Db` holds a catalog |
+| One tolerant DDL reader, or keep a strict one for statements | one reader plus `writeBlocker` | Q1 (L4) and Q2: SQLite itself parses a statement and a stored schema with one grammar |
+| Does `commit` flush the containing directory | no; atomic, and the last commit may be lost on power failure | Q1: `dirname path` is outside the authority `path*`, and widening the row to the directory defeats L2. A directory handle (`DataDir d`, as the PDS uses) is the durable variant when a consumer needs it |
+| A database label (`effect Sql ...`) | none | Q3: one mechanism; see §6 |
+| `DbFile p` handle | deferred | reversible and internal |
+| Delete `aggregate`, `query`, placeholder `render` | yes, in sprint 5, porting their demos to the unified builders | reversible and internal; each calls itself superseded |
+| Subdirectories under `sqlite/lib/`, or moving the 41 demos | no | the layer table and a boundary test do the job without a move |
+| Keep the whole-image rewrite | yes | replacing it is a feature; the seam is `apply` |
+
+## 10. Open edges
+
+- A power failure can lose the last commit (§9). The database is never torn.
+- B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
+  partially applied constructor.
+- Language findings from this survey are in `sqlite/findings/redesign-survey.md`.
