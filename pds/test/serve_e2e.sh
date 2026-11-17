@@ -1481,6 +1481,100 @@ mkdir -p "$DATA10G"
 refused_unchanged case10g "$RUN" "$DATA10G" 'hosts no account yet' \
   --hostname "$HOSTNAME" --port 0
 
+# ── two hosted accounts: a refusal for one writes nothing for the other ─────
+
+# serve_once <root> <label> <flags...>: start pdsd in <root> (which holds its
+# own secrets/ and data/), wait until it binds, and stop it.
+serve_once() {
+  sroot=$1
+  slabel=$2
+  shift 2
+  (cd "$sroot" && exec "$WORK/pdsd" "$@") \
+    >"$WORK/$slabel.out" 2>"$WORK/$slabel.err" &
+  SERVER_PID=$!
+  wait_for_port "$WORK/$slabel.out" >/dev/null || {
+    cat "$WORK/$slabel.err" >&2
+    fail "$slabel: the start did not bind"
+  }
+  kill "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+}
+
+# Every path under <dir> but the lock, for a refusal that is planned under
+# the lock: what it must leave unchanged is everything the start would write.
+tree_digest_but_lock() {
+  (cd "$1" && find . -path ./.lock -prune -o -print | LC_ALL=C sort \
+    | while IFS= read -r entry; do
+      if [ -f "$entry" ]; then
+        printf '%s %s %s\n' "$entry" "$(file_mode "$entry")" "$(cksum < "$entry")"
+      else
+        printf '%s %s\n' "$entry" "$(file_mode "$entry")"
+      fi
+    done)
+}
+
+# The second account, created by `--init` in a directory of its own and moved
+# into $DID's data directory with its genesis reset to `unplanned`, the way
+# docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md §8 composes two accounts.
+DID2='did:plc:servee2egatefixture00002'
+HANDLE2='bob.test'
+mkdir -p "$WORK/two1/data" "$WORK/two2/data" \
+  "$WORK/two1/secrets/accounts/$DID" "$WORK/two2/secrets/accounts/$DID2"
+cp -p "$WORK/key.hex" "$WORK/password" "$WORK/two1/secrets/accounts/$DID/"
+cp -p "$WORK/key10b.hex" "$WORK/two2/secrets/accounts/$DID2/key.hex"
+cp -p "$WORK/password" "$WORK/two2/secrets/accounts/$DID2/password"
+cp -p "$WORK/token.hex" "$WORK/two1/secrets/token.hex"
+cp -p "$WORK/token.hex" "$WORK/two2/secrets/token.hex"
+serve_once "$WORK/two1" two1 \
+  --init --did "$DID" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+serve_once "$WORK/two2" two2 \
+  --init --did "$DID2" --handle "$HANDLE2" --hostname "$HOSTNAME" --port 0
+rm "$WORK/two1/secrets/accounts/$DID/password"
+cp -Rp "$WORK/two2/data/accounts/$DID2" "$WORK/two1/data/accounts/$DID2"
+cp -Rp "$WORK/two2/secrets/accounts/$DID2" "$WORK/two1/secrets/accounts/$DID2"
+rm "$WORK/two1/secrets/accounts/$DID2/password"
+printf 'unplanned\n' > "$WORK/two1/data/accounts/$DID2/genesis"
+
+# 10h. two accounts whose handles are equal ignoring case are refused before
+#    the lock, in either spelling, and the second account's genesis quartet is
+#    not published under the handle the first one owns.
+for SPELLING in "$HANDLE" "$(printf '%s' "$HANDLE" | tr '[:lower:]' '[:upper:]')"; do
+  rm -rf "$WORK/two10h"
+  cp -Rp "$WORK/two1" "$WORK/two10h"
+  printf '%s\n' "$SPELLING" > "$WORK/two10h/data/accounts/$DID2/handle"
+  refused_unchanged case10h "$WORK/two10h" "$WORK/two10h/data" \
+    "answer to the handle $HANDLE" --hostname "$HOSTNAME" --port 0
+done
+
+# 10i. every refusal a start can read off the disk comes before its first
+#    write for any account. $DID has a pending password replacement (its
+#    credential removed, a new password file) and $DID2's sessions file is
+#    world-readable: the start refuses $DID2 and leaves $DID's credential
+#    unwritten, so once $DID2 is fixed the next start is not refused for a
+#    state the refused one left.
+cp -Rp "$WORK/two1" "$WORK/two10i"
+serve_once "$WORK/two10i" two10i-compose --hostname "$HOSTNAME" --port 0 \
+  --force-lock
+rm "$WORK/two10i/data/accounts/$DID/credential"
+cp -p "$WORK/password" "$WORK/two10i/secrets/accounts/$DID/password"
+printf '' > "$WORK/two10i/data/accounts/$DID2/sessions"
+chmod 644 "$WORK/two10i/data/accounts/$DID2/sessions"
+BEFORE10I=$(tree_digest_but_lock "$WORK/two10i/data")
+run_until_exit "$WORK/two10i" "$WORK/two10i/data" "$WORK/case10i.out" \
+  "$WORK/case10i.err" --hostname "$HOSTNAME" --port 0 --force-lock
+[ "$RC" -ne 0 ] || fail 'case 10i: a world-readable sessions file was accepted'
+grep -F "sessions file data/accounts/$DID2/sessions is mode 0644" \
+  "$WORK/case10i.err" >/dev/null \
+  || fail "case 10i: the refusal does not name the sessions file: $(cat "$WORK/case10i.err")"
+[ "$(tree_digest_but_lock "$WORK/two10i/data")" = "$BEFORE10I" ] \
+  || fail "case 10i: the start refused for $DID2 wrote under data/"
+chmod 600 "$WORK/two10i/data/accounts/$DID2/sessions"
+serve_once "$WORK/two10i" case10i-fixed --hostname "$HOSTNAME" --port 0 \
+  --force-lock
+require_owner_only "$WORK/two10i/data/accounts/$DID/credential" \
+  'case 10i: the credential the fixed start derived'
+
 # 28. `pds keygen` writes the secrets `serve` will not generate, at a mode
 #    `serve` will read back. A key written any wider would be refused by case
 #    25's own check on the next start, so the mode is asserted here directly.

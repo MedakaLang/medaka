@@ -28,8 +28,10 @@
    (`createAccount`). -}
 
 import list.{sort}
-import string.{contains, stripSuffix, toLower}
+import string.{contains, stripSuffix, toLower, trim}
 import bytes.{Bytes}
+import hex.{decode}
+import io.{isPrivateMode}
 import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.genesis_progress.{
@@ -39,6 +41,7 @@ import lib.genesis_progress.{
   genesisUnplanned,
 }
 import lib.hosting.{Account, accountDid, accountHandle, makeAccount}
+import lib.sign.{SecretKey, secretKeyFromBytes}
 import shell.datadir.{DataDir(..), ensureDirIn, replaceDurablyIn}
 import shell.persist.{persistCredential, persistSave}
 
@@ -59,7 +62,9 @@ layoutText = "2\n"
 freshNames : List String
 freshNames = [".lock", "layout.tmp"]
 
--- The name under `accounts/` that holds accounts still being created.
+-- | The name under `accounts/` that holds accounts still being created, and
+-- that no listing of the hosted accounts includes.
+export
 stagingName : String
 stagingName = ".staging"
 
@@ -116,13 +121,26 @@ secretsAccountsDir = DataDir "secrets/accounts/"
 -- bootstrap its credential from.
 export
 accountSecretsDir : Account -> DataDir "secrets/accounts/*"
-accountSecretsDir account = match secretsAccountsDir
-  DataDir root => DataDir "\{root}\{accountDid account}/"
+accountSecretsDir account = accountSecretsIn secretsAccountsDir account
+
+{- | The directory of `account`'s secrets under `keys`, the directory every
+   account's secrets live under: `secretsAccountsDir` for the server, a
+   scratch directory in a test. -}
+export
+accountSecretsIn : DataDir a -> Account -> DataDir a
+accountSecretsIn (DataDir root) account =
+  DataDir "\{root}\{accountDid account}/"
 
 -- | `account`'s signing key, `secrets/accounts/<did>/key.hex`.
 export
 accountKeyPath : Account -> String @"secrets/accounts/*"
-accountKeyPath account = childOf (accountSecretsDir account) "key.hex"
+accountKeyPath account = accountKeyIn secretsAccountsDir account
+
+-- | `account`'s signing key under `keys`, the directory every account's
+-- secrets live under.
+export
+accountKeyIn : DataDir a -> Account -> String @a
+accountKeyIn keys account = childOf (accountSecretsIn keys account) "key.hex"
 
 -- | The password `account`'s credential is bootstrapped from,
 -- `secrets/accounts/<did>/password`.
@@ -133,15 +151,70 @@ accountPasswordPath account = childOf (accountSecretsDir account) "password"
 childOf : DataDir d -> String -> String @d
 childOf (DataDir root) name = "\{root}\{name}"
 
+-- The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
+-- refusal to the `0600` its remedy names without converting anything.
+octalMode : Int -> String
+octalMode mode =
+  let digit = shift => intToString (bitAnd (shiftRight mode shift) 7)
+  "0\{digit 6}\{digit 3}\{digit 0}"
+
+{- | Refuse a secret file any account but its owner can read.
+
+   A refusal, not a warning: a group- or world-readable signing key has
+   already been exposed to every other account on the box for as long as it
+   has been there, and a run that went on anyway would hide that. -}
+export
+requirePrivateMode : String ->
+  (path : String) ->
+  <FileRead path> Result String Unit
+requirePrivateMode label path = do
+  mode <- mapErr
+    (message => "unreadable \{label} \{path}: \{message}")
+    (fileMode path)
+  if isPrivateMode mode then
+    Ok ()
+  else
+    Err
+      "\{label} \{path} is mode \{octalMode mode}, readable by accounts other than its owner; restrict it (chmod 0600 \{path}) and run again"
+
+-- | The hex bytes of the owner-only secret file at `path`. Neither the bytes
+-- nor any part of them reaches a refusal: the mode and read errors name the
+-- path, and `hex.decode`'s own messages do not echo what they were given.
+export
+readHexBytes : String -> (path : String) -> <FileRead path> Result String Bytes
+readHexBytes label path = do
+  () <- requirePrivateMode label path
+  text <- mapErr
+    (message => "unreadable \{label} \{path}: \{message}")
+    (readFile path)
+  mapErr
+    (message => "\{label} \{path} is not hex: \{message}")
+    (decode (trim text))
+
+-- | The signing key at `path`, admitted where it is read: what leaves this
+-- function is a `SecretKey`, which exposes no bytes.
+export
+readSigningKeyAt : (path : String) -> <FileRead path> Result String SecretKey
+readSigningKeyAt path = do
+  bytes <- readHexBytes "signing key" path
+  secretKeyFromBytes bytes
+
+-- | `account`'s signing key under `keys` (`secretsAccountsDir` for the
+-- server), read by `readSigningKeyAt`.
+export
+readAccountKey : DataDir a -> Account -> <FileRead a> Result String SecretKey
+readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
+
 {- | The accounts `dir` hosts, ascending by DID: every directory under
    `accounts/` except `.staging`, each admitted from its name (the DID) and
    its `handle` file through `makeAccount`.
 
    Refused: a name that is not a DID; a directory with no `handle`, or one
    that is not exactly one line; a `genesis` file missing or undecodable
-   (the refusal `readGenesisProgress` gives); and two DIDs that differ only
-   by case, which would be one directory on a case-insensitive filesystem.
-   A directory with no `accounts/` hosts nobody. -}
+   (the refusal `readGenesisProgress` gives); two DIDs that differ only
+   by case, which would be one directory on a case-insensitive filesystem;
+   and two handles equal ignoring case. A directory with no `accounts/`
+   hosts nobody. -}
 export
 hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
 hostedAccounts (dir@(DataDir root)) =
@@ -155,6 +228,7 @@ hostedAccounts (dir@(DataDir root)) =
         (name => hostedAccount dir name)
         (sort (filter (/= stagingName) names))
       () <- refuseCaseCollision accounts hosted
+      () <- refuseHandleCollision accounts hosted
       Ok hosted
 
 -- One directory under `accounts/`, admitted.
@@ -192,6 +266,20 @@ refuseCaseCollision accounts hosted =
     Some name =>
       Err
         "\{accounts} holds two account directories whose DIDs differ only by case (\{name}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+
+-- Two hosted accounts answering to one handle (compared ignoring case, as a
+-- handle is a domain name) would each announce it, and a login by handle
+-- could name either. `lib.hosting`'s `hostingAdmit` refuses the same pair,
+-- but a start reaches it only after writing, and this listing is read
+-- before the lock.
+refuseHandleCollision : String -> List Account -> Result String Unit
+refuseHandleCollision accounts hosted =
+  let lowered = sort (map (account => toLower (accountHandle account)) hosted)
+  match adjacentEqual lowered
+    None => Ok ()
+    Some handle =>
+      Err
+        "\{accounts} holds two account directories that answer to the handle \{handle} (handles compare ignoring case); a handle names one account, so neither can be hosted"
 
 adjacentEqual : List String -> Option String
 adjacentEqual (a :: b :: rest) =

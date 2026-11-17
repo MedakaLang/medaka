@@ -17,9 +17,10 @@
    bare scalar and `lib.scalar`'s `scFromBytes` makes one from bytes.
    `pds/test/lib_boundary_test.mdk` (check 6) refuses an import of either
    outside this module and `lib.secp256k1`, except in the test and vector
-   files its ledger names. `pds/serve.mdk` admits
-   `secrets/accounts/<did>/key.hex` as a `SecretKey` in the function that reads it (`readSigningKey`), so no
-   binding in the server holds the bytes after that read. -}
+   files its ledger names. `pds/shell/layout.mdk` admits
+   `secrets/accounts/<did>/key.hex` as a `SecretKey` in the function that
+   reads it (`readSigningKeyAt`), so no binding in the server holds the bytes
+   after that read. -}
 
 import bytes as B
 import lib.scalar.{Sc, scFromFixedBytesReduce, scSecretCandidate, scToBytes}

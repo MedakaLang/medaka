@@ -56,7 +56,7 @@ import bytes.{Bytes, encodeUtf8, fromU8Array}
 import fs.{mkdirAll, mkdirAllDurably}
 import hex.{decode, encode}
 import json.{Json(..), jObject}
-import list.{lookup, sort}
+import list.{lookup}
 import string.{repeat, stripPrefix, toInt}
 import lib.blob.{admitBlob, blobCid}
 import lib.blockstore.{blockStoreFromBlocks}
@@ -69,7 +69,7 @@ import lib.event_log_record.{
   eventLogEntryName,
   eventLogRetentionSeconds,
 }
-import lib.genesis_progress.{GenesisOwed, genesisUnplanned}
+import lib.genesis_progress.{genesisUnplanned}
 import lib.hosting as H
 import lib.hosting.{Account, makeAccount}
 import lib.repo.{
@@ -135,6 +135,7 @@ import shell.persist.{
 }
 import shell.genesis.{
   GenesisAccount(..),
+  GenesisRow,
   completeAccountsGenesis,
   planAccountsGenesis,
 }
@@ -145,9 +146,11 @@ import shell.layout.{
   hostedAccounts,
   readLayout,
   writeGenesisProgress,
+  writeHandle,
   writeLayout,
 }
 import shell.server.{persistTransition}
+import serve.{recoveryOutcome}
 import lib.pbkdf2.{Kdf}
 
 -- The gate greps every persisted file for this hex and for its raw bytes; it is
@@ -1399,7 +1402,7 @@ runGenesisInit dir =
    quartet is owed. -}
 planStart : String ->
   List (DataDir *, GenesisAccount) ->
-  <FileRead> Result String (EventLogRecovery, Int, List ((DataDir *, GenesisAccount), GenesisOwed))
+  <FileRead> Result String (EventLogRecovery, Int, List (GenesisRow *))
 planStart dir accounts = do
   let log = dataDirAt dir
   recovery <- eventLogPlanRecovery log (map (row => headOf (snd row)) accounts)
@@ -1409,7 +1412,7 @@ planStart dir accounts = do
 
 -- The performing half: recovery, then genesis.
 applyStart : String ->
-  (EventLogRecovery, Int, List ((DataDir *, GenesisAccount), GenesisOwed)) ->
+  (EventLogRecovery, Int, List (GenesisRow *)) ->
   Int ->
   <FileRead, FileWrite> Result String Unit
 applyStart dir (recovery, next, plan) nowSeconds = do
@@ -1440,9 +1443,9 @@ accountsRoot dir = "\{dir}/accounts"
 accountPath : String -> String -> String
 accountPath dir did = "\{accountsRoot dir}/\{did}"
 
-{- | Add account `n` while no server runs: its directory, its repository and
-   a `genesis` file holding `genesisUnplanned`, the state an account is created
-   in. -}
+{- | Add account `n` while no server runs: its directory, its repository, its
+   `handle`, and a `genesis` file holding `genesisUnplanned`, the state an
+   account is created in. -}
 runAccountAdd : String ->
   String ->
   <FileRead, FileWrite, IO, Sign "commit"> Unit
@@ -1458,33 +1461,24 @@ runAccountAdd dir index = match toInt index
         (dataDirAt path)
         (repoCommitCid (repoLatestCommit repo))
         (blocksOf repo)
+      () <- writeHandle (dataDirAt path) (crashAccount n)
       writeGenesisProgress (dataDirAt path) genesisUnplanned
     match added
       Err message => panic "store_persistence: account-add failed: \{message}"
       Ok () => println "ACCOUNT-ADD: OK \{did}"
 
--- Every hosted account's DID: the names under `accounts/`, ascending, but
--- `.staging`, which holds accounts not yet created (`shell.layout`).
-hostedDids : String -> <FileRead> Result String (List String)
-hostedDids dir =
-  if not (fileExists (accountsRoot dir)) then
-    Ok []
-  else
-    map
-      (names => sort (filter (/= ".staging") names))
-      (listDir (accountsRoot dir))
-
 -- One hosted account's directory and repository, loaded as a start loads it.
 loadAccount : String ->
-  String ->
+  Account ->
   <FileRead> Result String (DataDir *, GenesisAccount)
-loadAccount dir did = do
+loadAccount dir hosted = do
+  let did = H.accountDid hosted
   let account = dataDirAt (accountPath dir did)
   (head, blocks) <- persistLoad account
   repo <- repoFromBlocks did mustSecret head blocks
   Ok (
     account,
-    GenesisAccount { did = did, handle = crashHandle did, repo = repo },
+    GenesisAccount { did = did, handle = H.accountHandle hosted, repo = repo },
   )
 
 headOf : GenesisAccount -> String
@@ -1501,22 +1495,17 @@ headOf account = cidToString (repoCommitCid (repoLatestCommit account.repo))
 runMultiStart : String -> <FileRead, FileWrite, IO> Unit
 runMultiStart dir =
   let planned = do
-    dids <- hostedDids dir
-    accounts <- traverse (did => loadAccount dir did) dids
+    hosted <- hostedAccounts (dataDirAt dir)
+    accounts <- traverse (account => loadAccount dir account) hosted
     planStart dir accounts
   match planned
     Err message => println "MULTI-START: REFUSED \{message}"
     Ok (plan@(recovery, _, _)) => match applyStart dir plan eventFixtureTime
       Err message => println "MULTI-START: ERR \{message}"
       Ok () =>
-        let () = println "RECOVERY \{recoveryWord recovery}"
+        let () = println "RECOVERY \{recoveryOutcome recovery}"
         let () = multiSurvey dir
         println "MULTI-START: OK"
-
-recoveryWord : EventLogRecovery -> String
-recoveryWord EventLogSettled = "settled"
-recoveryWord EventLogOwed = "promoted"
-recoveryWord EventLogOrphaned = "discarded"
 
 -- The four kinds a genesis quartet emits, and the body field naming the
 -- account each one is about.
@@ -1565,14 +1554,16 @@ multiSurvey dir = match eventLogRead (dataDirAt dir) 0
     let () = match eventLogNextSequence (dataDirAt dir)
       Err message => println "NEXT unreadable \{message}"
       Ok next => println "NEXT \{intToString next}"
-    match hostedDids dir
+    match hostedAccounts (dataDirAt dir)
       Err message => println "GENESIS-FILE unreadable \{message}"
-      Ok dids =>
+      Ok hosted =>
         each
-          (did => match readFile "\{accountPath dir did}/genesis"
-            Err _ => println "GENESIS-FILE \{did} missing"
-            Ok text => println "GENESIS-FILE \{did} \{debug text}")
-          dids
+          (account =>
+            let did = H.accountDid account
+            match readFile "\{accountPath dir did}/genesis"
+              Err _ => println "GENESIS-FILE \{did} missing"
+              Ok text => println "GENESIS-FILE \{did} \{debug text}")
+          hosted
 
 {- | Stage the entry a commit by account `index` would stage, at the log's
    next sequence: anchored to the head on disk (`head`: the commit
@@ -1602,7 +1593,7 @@ stageAnchor _ "none" _ = Ok None
 stageAnchor dir kind index = match toInt index
   None => Err "stage takes an account index: \{index}"
   Some n => do
-    (_, account) <- loadAccount dir (crashDid n)
+    (_, account) <- loadAccount dir (crashAccount n)
     match kind
       "head" => Ok (Some (headOf account))
       "root" => Ok (Some (cidToString (repoRootCid account.repo)))

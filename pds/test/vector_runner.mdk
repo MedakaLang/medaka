@@ -791,23 +791,31 @@ freshScratch _ = match spawn 60 [] "mktemp" ["-d"]
   Ok (code, _, err) => Err "mktemp -d exited \{intToString code}: \{err}"
   Err e => Err e
 
--- `check` run in a fresh scratch directory, which is removed afterwards.
+-- `body` run in a fresh scratch directory, which is removed afterwards.
 export
-inScratch : (String -> <Exec | e> List String) ->
-  <Exec | e> Result String (List String)
-inScratch check = match freshScratch ()
+inScratch : (String -> <e> a) -> <Exec | e> Result String a
+inScratch body = match freshScratch ()
   Err e => Err "could not make a scratch directory: \{e}"
-  Ok scratch => Ok (reap scratch (check scratch))
+  Ok scratch => Ok (reap scratch (body scratch))
 
--- The scratch directory is the caller's to remove. A cleanup asserts
--- nothing: a failure to reap is not a finding about the gate's subject.
+-- A `test` body run in a fresh scratch directory, which is removed
+-- afterwards; a directory that cannot be made fails the test.
 export
-reap : String -> List String -> <Exec> List String
-reap scratch findings =
+expectInScratch : (String -> <e> Expectation) -> <Exec | e> Expectation
+expectInScratch body = match inScratch body
+  Err e => fail e
+  Ok expectation => expectation
+
+-- Remove the scratch directory `result` was computed in, and answer
+-- `result`. A cleanup asserts nothing: a failure to reap is not a finding
+-- about the gate's subject.
+export
+reap : String -> a -> <Exec> a
+reap scratch result =
   bestEffort
     "each check has a fresh mktemp directory of its own, so one that survives is a leaked temp directory and never read again"
     (spawn 60 [] "rm" ["-rf", scratch])
-  findings
+  result
 
 {- | The row's verdict, for a `test "…"` block in its own module.
 
