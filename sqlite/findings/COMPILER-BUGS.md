@@ -61,7 +61,7 @@ no longer exists, which is how workarounds quietly become permanent architecture
 | bug | site | what to do when it closes |
 |-----|------|---------------------------|
 | **B1w** | `sqlite/lib/sqlparse.mdk` (×2) | ⚠️ **STILL NEEDED — for WasmGC only.** `main`'s `ced6342d` fixed this in the LLVM emitter; the **WasmGC emitter still fails to emit** a partially-applied constructor. Revert the eta-expansions only when B1 is fixed in **both** backends. |
-| **B2** | `sqlite/lib/aggregate.mdk` | ⭐ **B2 IS NOW CLOSED — this revert is OWED.** `AggQuery`'s fields are `aq`-prefixed (`aqFrom`/`aqWhere`/`aqGroupCols`/`aqAggs`/`aqHaving`) **solely** to avoid colliding with `Select`'s `from`/`where_`/`groupBy`/`having`. Rename back to the natural names. ⚠️ **In progress:** a sibling PR is reverting this `aq`-prefix workaround in `aggregate.mdk` now that B2 is confirmed closed — no code touched here, this is a status note only. |
+| **B2** | `sqlite/lib/aggregate.mdk` | B2 is closed; the `aq` prefix is NOT reverted: `aggregate` is deleted in sprint 5 of `docs/design/SQLITE-REDESIGN.md` and the prefixes go with it. |
 | ~~**B5**~~ | `sqlite/lib/select.mdk`, `sqlite/lib/recordfmt.mdk` | ✅ **CLOSED (#316, 2026-07-16).** Root cause was prelude asymmetry — `Eq (Array a)` lived in `array.mdk` while `Debug/Display/Index (Array a)` were in the prelude, so `deriving (Eq)` over an `Array` field check-passed but native-build-failed. Fixed by moving `Eq (Array a)` into `stdlib/core.mdk`. The hand-written `Eq` on `Literal`/`Cell` and their `-- lint-disable-next-line rule-hand-rolled-derivable` were reverted to `deriving (Debug, Eq)` in the same PR. (`verify_compiler_bugs.sh` reports FIXED.) |
 | ~~**MUT**~~ | `sqlite/lib/btree.mdk` | ✅ **REVERTED (#140).** The overflow gather now allocates the payload buffer once (`array.make`) and blits each region into place (`array.blit`) — O(bytes), one copy per payload byte. The pure `slice`+`concat` O(chunks × bytes) dodge is gone; no `<Mut>` (removed 2026-07-14) and no `--allow-internal` (uses the safe `array` wrappers, not the raw externs). |
 | ~~**MUT**~~ | `sqlite/lib/recordenc.mdk` | ✅ **REVERTED (#141).** `beSintBytes` now delegates to stdlib `bytebuilder.emitBeSint` (`newBuilder`/`emitBeSint`/`buildArray`); the hand-rolled two's-complement duplicate and its `beUnsignedNBytes`/`beUnsignedNGo` helpers are deleted. `<Mut>` removal (2026-07-14) mooted the signature concern. |
@@ -146,10 +146,9 @@ an `llvm_fixtures` regression.
 `CVariantUpdate` does), so both emitters guessed from the bare field label, **first-match-wins**.
 Silent on LLVM, `illegal cast` on wasm.
 
-⚠️ **The workaround is still in the tree.** `sqlite/lib/aggregate.mdk:140` still prefixes `AggQuery`'s
-fields with `aq` (`aqFrom`/`aqWhere`/`aqGroupCols`/`aqAggs`/`aqHaving`) **solely** to dodge this bug.
-**Rename them back to the natural names** — otherwise the library keeps paying for a bug that no
-longer exists, which is how workarounds quietly become permanent architecture.
+The workaround is still in the tree and stays: `sqlite/lib/aggregate.mdk:140` prefixes `AggQuery`'s fields with `aq`
+(`aqFrom`/`aqWhere`/`aqGroupCols`/`aqAggs`/`aqHaving`) to dodge this bug. `aggregate` is deleted in sprint 5 of
+`docs/design/SQLITE-REDESIGN.md`, and the prefixes go with it, so there is no rename.
 
 #### (historical) cross-module record **update** writes the wrong slot
 `check` ✓ · `run` ✓ correct · **native binary silently returns the wrong value.**

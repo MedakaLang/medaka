@@ -18,11 +18,7 @@
 -- overflow pages (`lib.overflow` / `lib.dbwriter`) — a multi-KB TEXT or BLOB is
 -- written correctly and reads back in `sqlite3`.
 --
--- Note on field access: the native emitter discovers record field labels by
--- scanning CRecord constructor expressions in the current compilation unit.
--- Cross-module record field dot-access (`col.colName`) therefore panics in the
--- emitter if no CRecord literal for that type appears locally.  We use pattern
--- destructuring throughout to stay emitter-compatible.
+-- Records here are taken apart by pattern, not by dot access.
 
 import lib.dbwriter.{
   buildDatabase,

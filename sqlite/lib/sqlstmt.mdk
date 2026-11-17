@@ -726,8 +726,7 @@ intOf s = match toInt s
 -- Note this goes through `selectFrom` + the `with*` builders rather than
 -- constructing the `Select` record literal directly.  That keeps `lib.select` the
 -- single owner of the record's shape (a new field gets a default from
--- `selectFrom` instead of a type error here), and it keeps this module clear of
--- the cross-module record-field hazards the earlier stages logged.
+-- `selectFrom` instead of a type error here).
 assemble : String ->
   Option String ->
   List (JoinKind, String, Option String, SqlExpr) ->
@@ -1008,9 +1007,8 @@ runSelect db sel rt =
 --     library may write.
 --
 --   Positional, not records: three of these carry a bare `String` table name and
---   a `List SqlExpr`, and giving them record fields would put same-named fields
---   in a module that `lib.mutate` and `lib.sqlexec` both import — the exact shape
---   of the cross-module record-field slot bug logged in `findings/`.
+--   a `List SqlExpr`, and record fields would put same-named fields in a module
+--   that `lib.mutate` and `lib.sqlexec` both import.
 public export data Stmt =
   | SSelect Select
   | SInsert String (Option (List String)) (List (List SqlExpr))

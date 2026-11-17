@@ -257,8 +257,8 @@ public export data SetOp =
 --   `LIMIT` / `OFFSET` that bind to the WHOLE result (SQLite allows these only
 --   once, at the very end — never per-arm).  An empty arm list is just a single
 --   SELECT with its trailing clauses; `runCompound` and `renderCompound` handle
---   both uniformly.  Positional (not a record) to keep its `orderBy`/`limit`/
---   `offset` slots from colliding with `Select`'s same-named record fields.
+--   both uniformly.  Positional (not a record): its `orderBy`/`limit`/`offset`
+--   slots share names with `Select`'s record fields.
 public export data Compound =
   Compound Select (List (SetOp, Select)) (List (SqlExpr, Bool)) (Option Int) (Option Int)
   deriving (Eq, Debug)
