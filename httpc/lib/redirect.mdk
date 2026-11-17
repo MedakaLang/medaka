@@ -74,9 +74,11 @@ decide pinning hops hopUrl request response =
     NoLocation => Deliver
     Unusable why =>
       if pinning == Pinned then Deliver else Refuse (BadLocation why)
-    Target t => match pinning
-      Pinned => decidePinned hops hopUrl t (nextRequest request response)
-      Unpinned => decideUnpinned hops hopUrl t (nextRequest request response)
+    Target t =>
+      let next = nextRequest request response
+      match pinning
+        Pinned => decidePinned hops hopUrl t next
+        Unpinned => decideUnpinned hops hopUrl t next
 
 followedStatuses : List Int
 followedStatuses = [301, 302, 303, 307, 308]

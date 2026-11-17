@@ -8,13 +8,24 @@
    The serializer under `encode` is private. It is a copy of the request half
    of `pds/lib/httpclient.mdk` at `ad9fcfa5e`, lines 22 to 83 and 112 to 195,
    and it is deleted from the PDS in phase 5. The copy differs from the
-   original in three intended ways and nowhere else:
+   original in three ways of behaviour:
 
-   - A4: `content-length` is written when the body is not empty or the method
-     is POST, PUT or PATCH, and left out otherwise (RFC 9110 § 8.6).
-   - A5: `connection: close` is written after the caller's fields, since
+   - `content-length` is written when the body is not empty or the method
+     is POST, PUT or PATCH, and left out otherwise (RFC 9110 § 8.6). The
+     original always writes it.
+   - `connection: close` is written after the caller's fields, since
      nothing reuses a connection yet.
-   - A6: ten framing and connection-management names are reserved, not three.
+   - Ten framing and connection-management names are reserved, not three.
+
+   It also differs in form, with the same results: the parameters `method`,
+   `host` and `body` are `methodName`, `hostValue` and `content`, since the
+   module has bindings of those names; `emitHeaders` and
+   `hasReservedRequestField` fold the list with `each` and `any` where the
+   original recurses; the two entry points are private and the original's
+   doctest is dropped. The error texts keep the original's `httpclient:`
+   prefix, so a caller of this package reads that prefix inside `RequestRefused`.
+   The numeric byte codes of `validTargetByte` are kept so that a diff
+   against the original stays mechanical.
 
    Until phase 5 a defect fixed in one copy must be fixed in the other. -}
 
@@ -56,7 +67,7 @@ export data Request = Request Method (List Header) Bytes
 -- | A request with no fields and no body.
 export
 request : Method -> Request
-request m = Request m [] (encodeUtf8 "")
+request m = Request m [] empty
 
 -- | The method of the request.
 export
@@ -119,10 +130,7 @@ withBody mediaType content (Request m fs _) =
 export
 rewriteToGet : Request -> Request
 rewriteToGet (Request _ fs _) =
-  Request
-    Get
-    (filter (f => not (elem (headerName f) bodyFieldNames)) fs)
-    (encodeUtf8 "")
+  Request Get (filter (f => not (elem (headerName f) bodyFieldNames)) fs) empty
 
 bodyFieldNames : List String
 bodyFieldNames = [
@@ -159,7 +167,13 @@ refuseReserved name =
 
 -- | Where a request goes: the scheme, the host to dial, the port, the value
 -- of the `host` field and the origin-form target.
-export data Destination = Destination String String Int String String
+export data Destination = Destination {
+  scheme : String,
+  dialHost : String,
+  port : Int,
+  hostField : String,
+  target : String,
+}
 
 -- | The destination a URL names. Only `http` and `https` are accepted, and a
 -- URL with userinfo is refused. An empty path is `/`, and the target is the
@@ -177,53 +191,52 @@ destination u = do
   let bracketed = if hostKind h == Ipv6Literal then "[\{dialed}]" else dialed
   let portPart = if p == defaultPortOf (scheme u) then "" else ":\{p}"
   let root = if path u == "" then "/" else path u
-  Ok
-    (Destination
-      (scheme u)
-      dialed
-      p
-      (bracketed ++ portPart)
-      (root ++ option "" ("?" ++ _) (query u)))
+  Ok Destination {
+    scheme = scheme u,
+    dialHost = dialed,
+    port = p,
+    hostField = bracketed ++ portPart,
+    target = root ++ option "" ("?" ++ _) (query u),
+  }
 
 refuseUnless : Bool -> String -> Result HttpError Unit
 refuseUnless ok why = if ok then Ok () else Err (RequestRefused why)
 
+-- `url` keeps its scheme-to-port table private, so this restates it.
 defaultPortOf : String -> Int
 defaultPortOf s = if s == "https" then 443 else 80
 
 -- | The scheme, `http` or `https`.
 export
 destinationScheme : Destination -> String
-destinationScheme (Destination s _ _ _ _) = s
+destinationScheme d = d.scheme
 
 -- | The host to dial: the URL's `hostText`, with no brackets.
 export
 destinationHost : Destination -> String
-destinationHost (Destination _ h _ _ _) = h
+destinationHost d = d.dialHost
 
 -- | The port to dial.
 export
 destinationPort : Destination -> Int
-destinationPort (Destination _ _ p _ _) = p
+destinationPort d = d.port
 
 -- | The origin-form target of the request line.
 export
 destinationTarget : Destination -> String
-destinationTarget (Destination _ _ _ _ t) = t
+destinationTarget d = d.target
 
 -- | The bytes of the request sent to the destination. Fails only for a
 -- target or `host` value the serializer refuses.
 export
 encode : Destination -> Request -> Result HttpError Bytes
-encode (Destination _ _ _ hostField target) (Request m fs b) =
+encode d (Request m fs b) =
   mapFirst
     RequestRefused
-    (serializeRequest (methodToken m) target hostField fs b)
+    (serializeRequest (methodToken m) d.target d.hostField fs b)
 
 -- # The serializer
--- The copy of `pds/lib/httpclient.mdk`. Its differences are in the module
--- header; everything else is the original's, apart from the rewrites the
--- repository's lint forces.
+-- The copy of `pds/lib/httpclient.mdk`; the module header lists how it differs.
 
 byteAt : Bytes -> Int -> Int
 byteAt input i = U8.toInt input[i]

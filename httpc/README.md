@@ -17,10 +17,10 @@ The package depends on `url/` by path and on nothing else outside the stdlib.
 | `httpc/lib/response.mdk` | `Response`, a wrapper over the stdlib parser's result, and its accessors |
 | `httpc/lib/engine.mdk` | `Engine`, `Step`, `start`, `feed`, `peerClosed`, `maxWireBytes`, `maxInterimResponses` |
 | `httpc/lib/redirect.mdk` | `Pinning`, `Decision`, `decide`, `sameOrigin`, `maxHops` |
-| `httpc/lib/error_test.mdk`, `httpc/lib/request_test.mdk`, `httpc/lib/response_test.mdk`, `httpc/lib/engine_test.mdk`, `httpc/lib/redirect_test.mdk` | the tests of the five modules |
-| `httpc/testkit/script.mdk` | feeds byte scripts to the engine in tests, and names a `Step` without its diagnostic text |
+| `httpc/lib/error_test.mdk`, `httpc/lib/request_test.mdk`, `httpc/lib/response_test.mdk`, `httpc/lib/engine_test.mdk`, `httpc/lib/redirect_test.mdk` | the tests of the modules beside them |
+| `httpc/testkit/script.mdk` | feeds byte scripts to the engine in tests, names a `Step` without its diagnostic text, and holds the helpers the tests share: the expected steps, the common scripts, the allocation measurement and the builders of requests and responses |
 | `httpc/testkit/script_test.mdk` | the test of the script kit |
-| `httpc/test/hostile_peer_test.mdk` | the hostile-peer table of design section 6 and the framing cases of the PDS client, held against the engine |
+| `httpc/test/hostile_peer_test.mdk` | what a hostile or broken peer can send, and the framing cases of the PDS client, held against the engine |
 | `httpc/test/engine_cost_test.mdk` | the engine's allocation against the bytes it is fed |
 | `httpc/test/boundary_test.mdk` | the purity test of `httpc/lib` |
 
@@ -133,9 +133,19 @@ A response (`ResponseMalformed`, `CeilingExceeded`, `NoResponse`):
 - **A head or body over the stdlib's ceilings** (`CeilingExceeded
   ParserCeiling`), found before the body arrives when the head alone declares
   it, such as a `content-length` over `maxHttpBodyBytes` in
-  `stdlib/http.mdk`.
+  `stdlib/http.mdk`. A head with no blank line within the longest head the
+  stdlib admits is the same refusal, decided by its size alone.
+- **A framing form the stdlib refuses beyond its numbered rules.** Each is
+  `NeedMore` until the close and `ResponseMalformed` there (L1): a status
+  line with no space after the code (`HTTP/1.1 200`; RFC 9112 section 4
+  requires the space even when the reason is empty), and a list in
+  `transfer-encoding` such as `chunked, chunked` or `gzip, chunked` (RFC 9112
+  section 6.1).
+- **A `1xx`, `204` or `304` head with a `content-length` or
+  `transfer-encoding` field** is `ResponseMalformed` at once (L4).
 - **Anything the stdlib parser calls malformed**, at the close or when a
-  ceiling is reached. See "Where it differs from the stdlib's parser".
+  ceiling is reached. See "Where it differs from the stdlib's parser, and its
+  limits".
 - **No bytes at all** before the close is `NoResponse`.
 
 A redirect (`decide`). Under `Pinned` a response that is not followed is
@@ -216,59 +226,81 @@ refuses what a browser would repair.
 - A target with no fragment takes the hop URL's fragment (RFC 9110 section
   10.2.2).
 
-## Where it differs from the stdlib's parser, and why
+## Where it differs from the stdlib's parser, and its limits
 
 The engine does not parse a response. It finds where a response ends through
 `http.responseBoundaryWithin` and reads it with `http.parseResponseClassified`
 over exactly those bytes, so `stdlib/http.mdk` remains the one owner of
-framing. Two properties of that parser show through the engine.
+framing. Four limits follow, named L1 to L4 as the tests and
+`httpc/lib/engine.mdk` cite them.
 
-- **A malformed head is found at the close or at a ceiling, not when it
+- **L1: a malformed head is found at the close or at a ceiling, not when it
   arrives.** The parser gives an incomplete message and a malformed one the
   same class, and `responseBoundary` answers `None` for both. The engine reads
   only the class that means a ceiling was hit. A peer that sends a bare line
   feed, an obs-fold, both `content-length` and `transfer-encoding`, two
-  differing `content-length` fields or `transfer-encoding: gzip`, and then
-  holds the connection open, gets `NeedMore` until the close. Phase 2's
-  budgets cut it, and as a budget error, not a malformed one.
-- **After the head, each feed costs the head plus the chunk heads.** The
-  boundary call rereads from the start of the response. The engine's total
-  allocation is linear in the bytes fed, and the ledger's cost row holds
-  that, but a peer that drips a body one byte at a time
-  behind a large head costs CPU in proportion to both. Nothing here bounds it
-  except phase 2's deadline.
+  differing `content-length` fields, `transfer-encoding: gzip` or one of the
+  framing forms listed under "What it refuses", and then holds the
+  connection open, gets `NeedMore` until the close. Phase 2's budgets cut it,
+  and as a budget error, not a malformed one.
+- **L2: after the head, each feed costs the head plus the chunk heads.** The
+  boundary call rereads from the start of the response, and the engine
+  cannot skip a call, because only the stdlib knows whether the new bytes end
+  the response. Its cost is linear in the bytes fed for a declared body, and
+  for a head fed in pieces, and quadratic in the number of chunks when they
+  arrive over many feeds, and in the size of the head times the number of
+  feeds. `httpc/test/engine_cost_test.mdk` holds the linear shapes at three
+  times the linear ratio, in "a declared body fed in 1 KiB pieces: 64x the
+  bytes allocate at most 192x" and "a head fed in 64-byte pieces: 10x the
+  bytes allocate at most 30x", and the quadratic one at the bound in
+  "one-byte chunks fed in 1 KiB pieces: 10x the chunks allocate at most
+  150x". Nothing here bounds it except phase 2's deadline.
+- **L3: the serializer is a copy.** See "The copy".
+- **L4: a `1xx`, `204` or `304` response is framed by the stdlib through its
+  `content-length` or `transfer-encoding` field**, where RFC 9112 section
+  6.3 rule 1 ends it at its head. The stdlib would read the peer's next
+  bytes as the body, and the engine cannot correct that without rewriting
+  the peer's head, so it refuses a head of those statuses that carries a
+  field of either name. It reads the field names for this and never a value
+  or a chunk size; where a response ends stays the stdlib's alone. A
+  legitimate `304` with a `content-length` (RFC 9110 section 8.6) is refused
+  too, as it already failed at the close. The refusal is deleted when the
+  stdlib frames these statuses by the status alone.
 
 A follow-up for the stdlib, a response scan with the request side's verdicts,
-would remove both. It has been drafted and is not filed.
+would remove L1 and L2.
 
 ## The copy
 
 The request serializer in `httpc/lib/request.mdk` is a copy of
-`pds/lib/httpclient.mdk` at `ad9fcfa5e`, lines 22 to 83 and 112 to 195, about
-145 lines. Design section 5.1 says the codec is moved here. This sprint could
-change only `httpc/`, so it is copied, and the PDS drops its file in phase 5.
-Only the request half was copied. The PDS's response vocabulary, its
-`findHeader` and its `httpclient:` diagnostics have no twin here, since this
-package has one `Response` and one error sum.
+`pds/lib/httpclient.mdk` at `ad9fcfa5e`, lines 22 to 83 and 112 to 195.
+Design section 5.1 says the codec is moved here. This sprint could change
+only `httpc/`, so it is copied, and the PDS drops its file in phase 5. Only
+the request half was copied. The PDS's response vocabulary, its `findHeader`
+and its response diagnostics have no twin here, since this package has one
+`Response` and one error sum.
 
 What the copy costs:
 
-1. About 145 lines exist twice, and a defect fixed in one must be fixed in
+1. The serializer exists twice, and a defect fixed in one must be fixed in
    the other until phase 5. Nothing catches drift. The cross-file duplicate
    rule of the pre-commit hook scans `compiler`, `stdlib` and `sqlite` only,
    and no test of either project reads the other.
-2. The copies differ on purpose: the `content-length` rule, `connection:
-   close` and the reserved names. Phase 5 therefore changes the PDS's
-   wire bytes, not only its imports.
-3. Phase 5 is a caller migration, not an import swap. Four files of the PDS
-   import `lib.httpclient`, and the PDS's response vocabulary has no twin
-   here.
+2. The copies differ on purpose in the `content-length` rule, in writing
+   `connection: close` and in the reserved names, so phase 5 changes the PDS's
+   wire bytes, not only its imports. They differ in form too, with the same
+   results: renamed parameters, `emitHeaders` and `hasReservedRequestField`
+   written with `each` and `any`, and no doctest. The error texts keep the
+   PDS's `httpclient:` prefix.
+3. Phase 5 is a caller migration, not an import swap: the files of the PDS
+   that import `lib.httpclient` take its response vocabulary from there, and
+   this package has none of it.
 4. The PDS refuses a response followed by excess bytes today, and this engine
    delivers one with the count. That is a quieter behaviour for the PDS
    after phase 5, and phase 2's driver policy has to decide it before then.
 
 The module header of `httpc/lib/request.mdk` carries the same provenance and
-the three differences.
+the differences.
 
 ## How it is held
 
@@ -282,59 +314,64 @@ MEDAKA_ROOT="$PWD" ./medaka test httpc/lib/request_test.mdk
 The same form runs each file in the ledger. The files in `httpc/lib` and
 `httpc/testkit` run under `--engines eval,native`. `httpc/test/hostile_peer_test.mdk`,
 `httpc/test/engine_cost_test.mdk` and `httpc/test/boundary_test.mdk` run
-natively: the first has one row deeper than the interpreter's call stack
+natively: the first has two tests deeper than the interpreter's call stack
 allows, the second measures allocation, and the third spawns `medaka check`.
 
 ### Claims ledger
 
 One row per claim that holds now. The test is where it is checked, by file
 and name. The control is a change made to a copy of the code or to the test
-and reverted, that turned the named test red, with the slice report that
-recorded it; those reports are not in the repository. Where no control was
-run the cell says "none run", and such a row is a review item. A claim with
-no row below is not made.
+and reverted, that turned the named test red, and the cell says what the
+change was. Where no control was run the cell says "none run", and such a row
+is a review item. A claim with no row below is not made.
 
 | Claim | Test (file, name) | Control seen red |
 |---|---|---|
-| Each reserved name, in any case, is refused with `RequestRefused`. | `httpc/lib/request_test.mdk`, "withHeader refuses every reserved name, in any case" | Slice S-httpc-codec, control a: `upgrade` dropped from `reservedNames`; the test went red with "upgrade: accepted" and the other 21 stayed green. The other nine names: none run. |
-| A name that is empty or not a token, and a value with a control or non-ASCII byte, is refused, by `withHeader` and by the serializer under it. | `httpc/lib/request_test.mdk`, "withHeader refuses a name that is empty or not a token", "withHeader refuses a value with a control or non-ASCII byte", "the serializer refuses a method that is not a token, a target that is not origin-form and a bad host" | S-httpc-codec, control b: a line feed let through the serializer's own value check; only the serializer test went red ("a host with a bare LF: accepted"). The `withHeader` rows alone stayed green, because the stdlib's `makeHeader` refuses the line feed a second time. |
+| Each reserved name, in any case, is refused with `RequestRefused`. | `httpc/lib/request_test.mdk`, "withHeader refuses every reserved name, in any case" | `upgrade` dropped from `reservedNames`; the test went red with "upgrade: accepted". The other names: none run. |
+| A name that is empty or not a token, and a value with a control or non-ASCII byte, is refused, by `withHeader` and by the serializer under it. | `httpc/lib/request_test.mdk`, "withHeader refuses a name that is empty or not a token", "withHeader refuses a value with a control or non-ASCII byte", "the serializer refuses a method that is not a token, a target that is not origin-form and a bad host" | A line feed let through the serializer's own value check; only the serializer test went red ("a host with a bare LF: accepted"). The `withHeader` rows alone stayed green, because the stdlib's `makeHeader` refuses the line feed a second time. |
 | `withBody` is refused on a `Get`, and a media type with a control byte is refused. | `httpc/lib/request_test.mdk`, "withBody on a GET is refused", "withBody refuses a media type with a control byte", "withBody sets the body and its content-type on a method that takes one" | none run |
 | `withHeader` replaces, `withoutHeader` removes in any case, and `rewriteToGet` drops the body and the four body fields. | `httpc/lib/request_test.mdk`, "withHeader sets a lowercased field, and a second set replaces it", "withoutHeader removes a field in any case and leaves the rest", "rewriteToGet makes a GET with no body and none of the body's fields" | none run |
-| The serializer's bytes for the PDS doctest's request are the PDS's, with `connection: close` added and `content-length: 0` dropped; the fields keep their order. The rest of the copy is not compared by any test. | `httpc/lib/request_test.mdk`, "encode: the PDS doctest request, with connection: close and no content-length", "encode: host, the caller's fields in order, connection, then content-length" | S-httpc-codec, control c: `content-length: 0` written on a `Get`; the first test went red with the extra field in the bytes. Drift of the rest of the copy against the PDS: checked once by a hand diff in the codec slice, held by no test. |
-| `content-length` is written for a body, or for `Post`, `Put` and `Patch`, and for no other request. | `httpc/lib/request_test.mdk`, "encode: content-length is written for a body, or for POST, PUT and PATCH" | S-httpc-codec, control c: red for the `Get` without a body. |
+| The serializer's bytes for the PDS doctest's request are the PDS's, with `connection: close` added and `content-length: 0` dropped; the fields keep their order. The rest of the copy is not compared by any test. | `httpc/lib/request_test.mdk`, "encode: the PDS doctest request, with connection: close and no content-length", "encode: host, the caller's fields in order, connection, then content-length" | `content-length: 0` written on a `Get`; the first test went red with the extra field in the bytes. |
+| `content-length` is written for a body, or for `Post`, `Put` and `Patch`, and for no other request. | `httpc/lib/request_test.mdk`, "encode: content-length is written for a body, or for POST, PUT and PATCH" | `content-length: 0` written on a `Get`; the row for a `Get` without a body went red. |
 | The destination of a `Url`: scheme, host and port to dial; target as path then query, never the fragment; `host` field without the default port and with an IPv6 host in brackets. | `httpc/lib/request_test.mdk`, "destination: the scheme, the host and the port to dial", "destination: the target is the path then the query, never the fragment", "destination: the host field drops the scheme's default port and brackets IPv6" | none run |
 | `destination` refuses a scheme that is not `http` or `https`, and any userinfo. | `httpc/lib/request_test.mdk`, "destination refuses a scheme that is not http or https", "destination refuses any userinfo" | none run |
-| Every request the property generates, once encoded, is read back by the stdlib's request parser with the same method, target, fields, body and `connection: close`. | `httpc/lib/request_test.mdk`, prop "encode then the stdlib's parseRequestClassified gives the request back", "the round trip oracle accepts a request with fields and a body, and refuses a wrong one" | S-httpc-codec, control c: the property failed and the oracle test went red. |
+| `methodToken` gives each method's token for the request line, and `validTargetByte` accepts `?` and `/` in a query and refuses `[` in a path and in a query. | `httpc/lib/request_test.mdk`, "methodToken is the token of the request line", "validTargetByte reads the path and then the query" | none run |
+| Every request the property generates, once encoded, is read back by the stdlib's request parser with the same method, target, fields, body and `connection: close`. | `httpc/lib/request_test.mdk`, prop "encode then the stdlib's parseRequestClassified gives the request back", "the round trip oracle accepts a request with fields and a body, and refuses a wrong one" | `content-length: 0` written on a `Get`; the property failed and the oracle test went red. |
 | Every `http` or `https` URL without userinfo that `url.parse` accepts has a destination whose `encode` is `Ok`, and the sweep that checks it reaches the claim and rejects a share of its inputs. | `httpc/lib/request_test.mdk`, prop "every URL url.parse accepts without userinfo and with a network scheme encodes", "the sweep reaches the claim, rejects a share of its inputs and every claimed input encodes" | none run |
 | A response's `status`, `reason`, `headers` (order, duplicates, lowercase names), `header`, `headerValues`, `trailers` and `body` are what the stdlib built and parsed, for every body size to 40 bytes. | `httpc/lib/response_test.mdk`, "status, reason and body are what was built", "headers keeps the order and the duplicates, with the names lowercased", "header finds the first field of a name in any case", "headerValues gives every field of a name in received order", "an empty body and a status with no body", "the reason may be empty", "a chunked body has its coding removed and its trailers kept apart", "a body of every size from 0 to 40 bytes reads back whole" | none run |
 | The error sum's constructors are distinct, compare by payload and print as written, and the test's list covers every constructor. | `httpc/lib/error_test.mdk`, "every error is equal to itself", "no two errors in the list are equal", "the same constructor with a different payload differs", "the constructors print as written", "the list covers every constructor of the sum" | none run |
 | Every response in the engine tests ends in the same `Step` fed whole, in 1-byte pieces and in 7-byte pieces. | `httpc/lib/engine_test.mdk`, "split invariance: a declared, a chunked and a bodiless response end the same in every split" | none run |
-| An engine is a value: one `NeedMore` fed two different continuations gives each its own answer, and an empty feed changes nothing. | `httpc/lib/engine_test.mdk`, "persistence: one NeedMore engine fed two different continuations gives each its own answer", "empty feed: an empty chunk changes nothing and is not a close" | S-httpc-engine, control b: a shared buffer with no copy on divergence; both tests went red (`hewor` where `world` was expected). |
-| The engine's allocation is linear in the bytes fed: a declared body at 64 times the size allocates at most 192 times as much, and a head at 10 times the size at most 30 times. The ratios are measured by the test; the bounds are three times the linear ratio. | `httpc/test/engine_cost_test.mdk`, "a declared body fed in 1 KiB pieces: 64x the bytes allocate at most 192x", "a head fed in 64-byte pieces: 10x the bytes allocate at most 30x" | S-httpc-engine, control a: a buffer rebuilt on every feed; both red, at ratios of about 3752 and 86. |
-| A head alone that declares a body over the stdlib's ceiling is `CeilingExceeded ParserCeiling`, before a body byte. | `httpc/lib/engine_test.mdk`, "early ceiling: content-length 5242881 fails with only the head fed"; `httpc/test/hostile_peer_test.mdk`, "HP4: content-length 5242881 fails with the head alone, before any body byte" | S-httpc-engine, control c: the head-only class check removed; the `engine_test` row went red (`NeedMore`). The HP4 row: none run. |
-| Five interim responses then a final one is `Done`, a sixth is `InterimCeiling`, and a `101` is `ResponseMalformed`. | `httpc/lib/engine_test.mdk`, "interim: five interim responses then a final one is Done", "interim: a sixth interim response is CeilingExceeded InterimCeiling", "interim: a 101 is ResponseMalformed"; `httpc/test/hostile_peer_test.mdk`, "HP7: five 100 Continue then a 200 is Done 200 with its body", "HP8: six 100 Continue then a 200 is InterimCeiling", "HP9: a 103 with a link field, then a 200, is Done 200", "HP10: a 101 Switching Protocols is ResponseMalformed" | S-httpc-engine, control d: the bound off by one; the sixth-interim row went red (`Done`). The other rows: none run. |
-| The wire ceiling fails at the first feed past it unless a response ended within it, `start` clamps a larger ceiling, and a close-delimited body ends at the close. | `httpc/lib/engine_test.mdk`, "wire ceiling: a close-delimited body fails at the first feed past start's ceiling", "wire ceiling: a response that ends within the ceiling is Done, whatever follows", "wire ceiling: start clamps a larger ceiling to maxWireBytes", "close: a close-delimited response ends at peerClosed"; `httpc/test/hostile_peer_test.mdk`, "HP5: a close-delimited body past start 4096's ceiling is WireCeiling", "HP15: a response with no length is NeedMore, and Done at the close" | none run |
-| Zero bytes then the close is `NoResponse`; a declared body cut short, a head cut mid-field, a message with `transfer-encoding` and `content-length`, a bare line feed, an obs-fold, differing lengths, `gzip`, and a chunked body missing its last chunk are `NeedMore` and then `ResponseMalformed` at the close. | `httpc/lib/engine_test.mdk`, "close: zero bytes then the close is NoResponse", "close: a declared body cut short at the close is ResponseMalformed"; `httpc/test/hostile_peer_test.mdk`, "HP1: a declared body cut short is NeedMore, and malformed at the close", "HP2: a head cut mid-field is NeedMore, and malformed at the close", "HP3: no bytes, then the close, is NoResponse", "HP13: transfer-encoding and content-length together are NeedMore, and malformed at the close", "HP14: duplicate differing lengths, a bare LF, an obs-fold and a gzip coding are malformed at the close", "HP16: a chunked response missing its zero chunk is NeedMore, and malformed at the close" | S-httpc-engine-cases, control b: `peerClosed` treated as `NeedMore` for a failure; HP1, HP2, HP13, HP14 and HP16 went red. HP3 and the two `engine_test` rows: none run. |
-| 101 fields, and a header section past the stdlib's ceiling, are `CeilingExceeded ParserCeiling`. | `httpc/test/hostile_peer_test.mdk`, "HP6: 101 fields, and a header section past 65,536 bytes, are ParserCeiling" | none run |
-| A response followed by excess bytes is `Done` with their count. | `httpc/lib/engine_test.mdk`, "excess: a declared body plus 5 bytes is Done with 5"; `httpc/test/hostile_peer_test.mdk`, "HP11: a declared body of 2 and 5 more bytes is Done 200 hi with excess 5", "HP12: a complete chunked response then the start of another is Done with excess 17", "HP17: a 204 with no framing then 3 more bytes is Done 204 with excess 3" | S-httpc-engine-cases, control a: the count forced to 0; HP11, HP12 and HP17 went red, in the whole-feed split only (see "Known holes"). The `engine_test` row: none run. |
-| The 16 cases of the PDS client's own test file hold against the engine, each in every split except the cost case, which runs once per size. | `httpc/test/hostile_peer_test.mdk`, the 16 tests named "PDS: ..." (the first is "PDS: chunked-body parse cost grows linearly, not quadratically, with chunk count") | S-httpc-engine-cases, controls a and b: control b turned five of them red ("PDS: unsupported transfer coding remains rejected", "PDS: malformed response keeps the legacy PDS diagnostic and class", "PDS: resource response keeps the legacy PDS diagnostic and class", "PDS: a declared body one byte short of its length has not ended", "PDS: a chunked response still short of its terminator has not ended"), and control a turned red "PDS: a peer that sent on past its response ends where the response did". The other ten: none run. |
+| An engine is a value: one `NeedMore` fed two different continuations gives each its own answer, and an empty feed changes nothing. | `httpc/lib/engine_test.mdk`, "persistence: one NeedMore engine fed two different continuations gives each its own answer", "empty feed: an empty chunk changes nothing and is not a close" | A shared buffer with no copy on divergence; both tests went red (`hewor` where `world` was expected). |
+| The engine's allocation is linear in the bytes fed for a declared body and for the size of a head alone, and each bound is three times the linear ratio. | `httpc/test/engine_cost_test.mdk`, "a declared body fed in 1 KiB pieces: 64x the bytes allocate at most 192x", "a head fed in 64-byte pieces: 10x the bytes allocate at most 30x"; `httpc/test/hostile_peer_test.mdk`, "PDS: chunked-body parse cost grows linearly with the body, at a fixed chunk count" | A scratch engine rebuilt the buffer on every feed (`if written == engine.held then` made `if False then`); the declared-body and head cost tests and the PDS cost row went red. |
+| The engine's allocation in the number of chunks is quadratic (L2), and no worse than the bound. | `httpc/test/engine_cost_test.mdk`, "one-byte chunks fed in 1 KiB pieces: 10x the chunks allocate at most 150x" | none run |
+| A head alone that declares a body over the stdlib's ceiling is `CeilingExceeded ParserCeiling`, before a body byte. | `httpc/lib/engine_test.mdk`, "early ceiling: content-length 5242881 fails with only the head fed"; `httpc/test/hostile_peer_test.mdk`, "content-length 5242881 fails with the head alone, before any body byte" | The head-only class check removed; the `engine_test` row went red (`NeedMore`). The `hostile_peer_test` row: none run. |
+| A head up to the stdlib's longest is read, and a head with no blank line past it is `CeilingExceeded ParserCeiling`. | `httpc/test/hostile_peer_test.mdk`, "head limit: a head of 73,730 bytes is read, and one byte more is ParserCeiling", "101 fields, and a header section past 65,536 bytes, are ParserCeiling" | The limit's `+ 2 +` changed to `+ 0 +` and to `+ 4098 +`; the head-limit test went red both times. The old `headTooLong`, which asks the stdlib about the prefix, turned it red too. |
+| Five interim responses then a final one is `Done`, a sixth is `InterimCeiling`, a `199` is dropped and a `101` is `ResponseMalformed`. | `httpc/lib/engine_test.mdk`, "interim: at most five interim responses", "interim: five interim responses then a final one is Done", "interim: a sixth interim response is CeilingExceeded InterimCeiling", "interim: a 199 is dropped, and the 200 after it is the final response", "interim: a 101 is ResponseMalformed"; `httpc/test/hostile_peer_test.mdk`, "five 100 Continue then a 200 is Done 200 with its body", "six 100 Continue then a 200 is InterimCeiling", "a 103 with a link field, then a 200, is Done 200", "a 101 Switching Protocols is ResponseMalformed" | `maxInterimResponses` made 4 turned the five-interim rows red; the final-response bound `code < 200` made `code < 199` turned the `199` row red. The other rows: none run. |
+| The wire ceiling fails at the first feed past it unless a response ended within it, an interim response's bytes count against it, the diagnostic names the exchange's ceiling, `start` clamps a larger ceiling, and a close-delimited body ends at the close. | `httpc/lib/engine_test.mdk`, "wire ceiling: a close-delimited body fails at the first feed past start's ceiling", "wire ceiling: a response that ends within the ceiling is Done, whatever follows", "wire ceiling: start clamps a larger ceiling to maxWireBytes", "wire ceiling: maxWireBytes is 6,733,824", "wire ceiling: a response that ends past the ceiling within one feed is WireCeiling", "wire ceiling: an interim response's bytes count against it", "wire ceiling: past an interim response, the diagnostic names the exchange's ceiling", "close: a close-delimited response ends at peerClosed"; `httpc/test/hostile_peer_test.mdk`, "a close-delimited body past start 4096's ceiling is WireCeiling", "a response with no length is NeedMore, and Done at the close" | `H.maxHttpChunks * 16` made `* 8` turned the `maxWireBytes` row red; an interim response's bytes not subtracted (`room = engine.room - end,` made `room = engine.room,`) turned the interim-bytes and diagnostic rows red; `min engine.held engine.room` made `engine.held` turned the past-the-ceiling and interim rows red; the diagnostic printing `engine.room` turned its row red. The rows of `hostile_peer_test`: none run. |
+| Zero bytes then the close is `NoResponse`; a declared body cut short, a head cut mid-field, a message with `transfer-encoding` and `content-length`, a bare line feed, an obs-fold, differing lengths, `gzip`, and a chunked body missing its last chunk are `NeedMore` and then `ResponseMalformed` at the close. | `httpc/lib/engine_test.mdk`, "close: zero bytes then the close is NoResponse", "close: a declared body cut short at the close is ResponseMalformed"; `httpc/test/hostile_peer_test.mdk`, "a declared body cut short is NeedMore, and malformed at the close", "a head cut mid-field is NeedMore, and malformed at the close", "no bytes, then the close, is NoResponse", "transfer-encoding and content-length together are NeedMore, and malformed at the close", "duplicate differing lengths, a bare LF and an obs-fold are malformed at the close", "a chunked response missing its zero chunk is NeedMore, and malformed at the close" | `peerClosed` treated as `NeedMore` for a failure; the `hostile_peer_test` rows other than the `NoResponse` row went red. The `NoResponse` row and the two `engine_test` rows: none run. |
+| A status line with no space after its code, and a list in `transfer-encoding`, are `NeedMore` and then `ResponseMalformed` at the close (L1). | `httpc/test/hostile_peer_test.mdk`, "a status line with no space after its code is NeedMore, and malformed at the close", "a list in transfer-encoding is NeedMore, and malformed at the close" | none run (the rows hold the stdlib's behaviour) |
+| A `1xx`, `204` or `304` head with a `content-length` or `transfer-encoding` field name, in any case, is `ResponseMalformed` at once, on the first head and after an interim response, and a field that only contains the name is not refused (L4). | `httpc/test/hostile_peer_test.mdk`, "framing guard: a 100 with a framing field is ResponseMalformed", "framing guard: a 103 with a framing field is ResponseMalformed", "framing guard: a 199 with a framing field is ResponseMalformed", "framing guard: a 204 with a framing field is ResponseMalformed", "framing guard: a 304 with a framing field is ResponseMalformed", "framing guard: a field name is matched in any case", "framing guard: a field that only contains the name does not trigger it", "framing guard: a 100 with content-length, a good 200, then an evil 200 is refused, not Done 200 EVIL"; `httpc/lib/engine_test.mdk`, "framing guard: an interim response's head with content-length is refused before the next response", "framing guard: a head the guard refuses is refused with only its head fed, and after an interim response", "framing guard: a 200 with content-length, and a 204 with a field that only contains the name, are not refused" | The guard removed (`if framedBodiless block headEnd then` made `if False then`): the refusal rows of both files went red. The status test widened to every status: rows of both files that have nothing to do with the guard went red. The name matched as a substring: the two "only contains the name" rows went red. |
+| A response followed by excess bytes is `Done` with their count. | `httpc/lib/engine_test.mdk`, "excess: a declared body plus 5 bytes is Done with 5"; `httpc/test/hostile_peer_test.mdk`, "a declared body of 2 and 5 more bytes is Done 200 hi with excess 5", "a complete chunked response then the start of another is Done with the start as excess", "a 204 with no framing then 3 more bytes is Done 204 with excess 3" | The count forced to 0; the three `hostile_peer_test` rows went red, in the whole-feed split only (see "Known holes"). The `engine_test` row: none run. |
+| The cases of the PDS client's own test file hold against the engine, each in every split except the cost case, which runs once per size. | `httpc/test/hostile_peer_test.mdk`, the tests named "PDS: ..." (the cost case is "PDS: chunked-body parse cost grows linearly with the body, at a fixed chunk count") | `peerClosed` treated as `NeedMore` for a failure turned five of them red ("PDS: unsupported transfer coding remains rejected", "PDS: a truncated status line is ResponseMalformed at the close, and no byte at all is NoResponse", "PDS: a chunk size of 100001 hex is ParserCeiling at the close", "PDS: a declared body one byte short of its length has not ended", "PDS: a chunked response still short of its terminator has not ended"); the count forced to 0 turned red "PDS: a peer that sent on past its response ends where the response did". The other rows: none run. |
 | A response built by the stdlib's `makeResponse` and `serializeResponse` comes back from the engine with its status, reason, fields and body, in every split. | `httpc/test/hostile_peer_test.mdk`, "round trip: a response from makeResponse and serializeResponse comes back in every split" | none run |
-| The script kit cuts in order, counts the pieces after a response's end as excess, stops at a failure and names a `Step` without text. | `httpc/testkit/script_test.mdk`, "pieces cuts in order, the last piece shorter", "feedAll counts the pieces after the response's end as excess", "feedAll stops at a failure", "feedAllThenClose closes only an engine that needs more", "describe names each error's constructor and no text" | none run |
-| RD1, RD2: a status other than the five, or one of the five with no `location`, is delivered under both pinnings. | `httpc/lib/redirect_test.mdk`, "RD1: a status other than 301, 302, 303, 307 and 308 is delivered, location or not", "RD2: a followed status with no location field is delivered" | none run |
-| RD3, RD4, RD5: a `location` that is doubled, not UTF-8 or refused by `join`; a scheme that is not `http` or `https`; a target with userinfo. Each is delivered when pinned and refused with its own constructor when not. | `httpc/lib/redirect_test.mdk`, "RD3: two location fields, a value that is not UTF-8 or one url.join refuses: delivered when pinned, BadLocation when not", "RD4: a target that is not http or https is delivered when pinned, UnsupportedScheme when not", "RD5: a target with userinfo is delivered when pinned, UserinfoInLocation when not" | none run |
-| RD6: a hop from `https` to `http` is delivered when pinned and `Downgrade` when not. | `httpc/lib/redirect_test.mdk`, "RD6: a redirect from https to http is delivered when pinned, Downgrade when not" | S-httpc-redirect, control b: the downgrade refusal removed; RD6 and the refusal-order test went red. |
-| RD7: unpinned, a target on another origin is followed without `authorization`, `cookie` and `proxy-authorization`; pinned it is delivered. | `httpc/lib/redirect_test.mdk`, "RD7: a target on another origin is delivered when pinned; unpinned it is followed without credentials" | S-httpc-redirect, control a: credentials kept across an origin change; RD7 went red (with RD13, RD14, RD15). |
-| RD8: a target on the same origin is followed with the fields kept, an `http` host with no port and with port 80, and an IPv6 host written two ways, being one origin. | `httpc/lib/redirect_test.mdk`, "RD8: a target on the same origin is followed with the fields kept, pinned or not", "sameOrigin: scheme, host and effective port decide, and a URL with no host has no origin" | none run |
-| RD9: the tenth hop is the last, for both pinnings, and the refusals come in the table's order. | `httpc/lib/redirect_test.mdk`, "RD9: the tenth followed hop is the last: n = 10 refuses TooManyHops, pinned or not", "RD9: a chain of redirects ends at the limit with TooManyHops, pinned or not", "refusals come in the order BadLocation, UnsupportedScheme, UserinfoInLocation, Downgrade, TooManyHops" | S-httpc-redirect, control c: `hops > maxHops`; both RD9 tests went red. The order test went red under control b. |
-| RD10, RD11: a `303` answering any method but `Get`, and a `301` or `302` answering `Post`, are followed as a `Get` with no body and without the four body fields, and the encoded rewrite has no `content-length`. | `httpc/lib/redirect_test.mdk`, "RD10: a 303 answering any method but Get is followed as a Get with no body", "RD10: the rewritten request is a Get on the wire with no content-length", "RD11: a 301 or 302 answering Post is followed as a Get with no body" | none run |
-| RD12: a `301` or `302` answering `Put`, `Patch`, `Delete` or `Options`, and every `307` and `308`, keep method, body and fields. | `httpc/lib/redirect_test.mdk`, "RD12: a 301 or 302 answering Put, Patch, Delete or Options, and every 307 and 308, keep method and body" | S-httpc-redirect, control d: a `301` rewriting a `Put`; RD12 went red. |
-| RD13, RD14: a relative `location` is resolved against the hop's URL, and a target with no fragment takes the hop URL's. | `httpc/lib/redirect_test.mdk`, "RD13: a relative location is resolved against the hop's URL", "RD14: a target with no fragment takes the hop URL's, and one with a fragment keeps its own" | S-httpc-redirect, control a: both went red, through the credential fields their requests carry. The resolution and the fragment rule themselves: none run. |
-| RD15: a credential removed at one hop stays removed on a hop back to the first origin. | `httpc/lib/redirect_test.mdk`, "RD15: a credential removed at one hop stays removed on a hop back to the first origin" | S-httpc-redirect, control a: red. |
-| No top-level binding of `httpc/lib` has a host effect in its checked type: `medaka check` prints no `<` row for any binding of any module of `httpc/lib`; no `lib` module imports a test kit, however the line is spaced; no `lib` module re-exports a module from outside `lib` or `url.lib`. The test scans every `lib` module, and a pin names how many. | `httpc/test/boundary_test.mdk`, "real tree: every module is scanned, binding lines are read, and there are no findings", "controls: each leak is exactly one finding, a pure module none", "vacuity: the scan of a copy of the real lib names an added <Clock> binding" | S-httpc-boundary: the row filter made to match nothing; the controls and the vacuity test went red. Removing the `url.testkit` clause from the test-kit check turned control j red, and removing `url.lib.` from the allowed prefixes turned control k red. Each scratch control gives exactly one finding, or none for a pure module. |
+| The script kit cuts in order, counts the pieces after a response's end as excess, stops at a failure, names a `Step` without text, and its shared helpers build and name what they say. | `httpc/testkit/script_test.mdk`, "pieces cuts in order, the last piece shorter", "feedAll counts the pieces after the response's end as excess", "feedAll stops at a failure", "feedAllThenClose closes only an engine that needs more", "describe names each error's constructor and no text", "outcome adds the body's text to a response, and nothing to any other step", "done, needMore and failed spell the steps describe gives", "fed and fedThenClosed run a script in every split, without and with the close", "continue100 is an interim response, and a final one follows it", "measure gives the bytes a run allocated and the step it reached", "errorName and refusalName give a constructor, with the budget, ceiling or refusal", "headerTexts reads each field as name and text, in order", "setAll sets each field in turn, and stops at the first refusal", "responseBytes builds the response the stdlib parses back, with its content-length" | none run |
+| A status other than the five, or one of the five with no `location`, is delivered under both pinnings. | `httpc/lib/redirect_test.mdk`, "a status other than 301, 302, 303, 307 and 308 is delivered, location or not", "a followed status with no location field is delivered" | none run |
+| A `location` that is doubled, not UTF-8 or refused by `join`; a scheme that is not `http` or `https`; a target with userinfo. Each is delivered when pinned and refused with its own constructor when not. | `httpc/lib/redirect_test.mdk`, "two location fields, a value that is not UTF-8 or one url.join refuses: delivered when pinned, BadLocation when not", "a target that is not http or https is delivered when pinned, UnsupportedScheme when not", "a target with userinfo is delivered when pinned, UserinfoInLocation when not" | none run |
+| A hop from `https` to `http` is delivered when pinned and `Downgrade` when not. | `httpc/lib/redirect_test.mdk`, "a redirect from https to http is delivered when pinned, Downgrade when not" | The downgrade refusal removed; this test and the refusal-order test went red. |
+| Unpinned, a target on another origin is followed without `authorization`, `cookie` and `proxy-authorization`; pinned it is delivered. | `httpc/lib/redirect_test.mdk`, "a target on another origin is delivered when pinned; unpinned it is followed without credentials" | Credentials kept across an origin change; this test went red, with the relative-location, fragment and hop-back tests. |
+| A target on the same origin is followed with the fields kept, an `http` host with no port and with port 80, and an IPv6 host written two ways, being one origin. | `httpc/lib/redirect_test.mdk`, "a target on the same origin is followed with the fields kept, pinned or not", "sameOrigin: scheme, host and effective port decide, and a URL with no host has no origin" | none run |
+| The tenth hop is the last, for both pinnings, and the refusals come in the table's order. | `httpc/lib/redirect_test.mdk`, "the tenth followed hop is the last: n = 10 refuses TooManyHops, pinned or not", "a chain of redirects ends at the limit with TooManyHops, pinned or not", "refusals come in the order BadLocation, UnsupportedScheme, UserinfoInLocation, Downgrade, TooManyHops" | The limit `hops >= maxHops` made `hops > maxHops`; both hop-limit tests went red. The order test went red when the downgrade refusal was removed. |
+| A `303` answering any method but `Get`, and a `301` or `302` answering `Post`, are followed as a `Get` with no body and without the four body fields, and the encoded rewrite has no `content-length`. | `httpc/lib/redirect_test.mdk`, "a 303 answering any method but Get is followed as a Get with no body", "the rewritten request is a Get on the wire with no content-length", "a 301 or 302 answering Post is followed as a Get with no body" | none run |
+| A `301` or `302` answering `Put`, `Patch`, `Delete` or `Options`, and every `307` and `308`, keep method, body and fields. | `httpc/lib/redirect_test.mdk`, "a 301 or 302 answering Put, Patch, Delete or Options, and every 307 and 308, keep method and body" | A `301` rewriting a `Put`; this test went red. |
+| A relative `location` is resolved against the hop's URL, and a target with no fragment takes the hop URL's. | `httpc/lib/redirect_test.mdk`, "a relative location is resolved against the hop's URL", "a target with no fragment takes the hop URL's, and one with a fragment keeps its own" | Credentials kept across an origin change; both went red, through the credential fields their requests carry. The resolution and the fragment rule themselves: none run. |
+| A credential removed at one hop stays removed on a hop back to the first origin. | `httpc/lib/redirect_test.mdk`, "a credential removed at one hop stays removed on a hop back to the first origin" | Credentials kept across an origin change; red. |
+| No top-level binding of `httpc/lib` has a host effect in its checked type: `medaka check` prints no `<` row for any binding of any module of `httpc/lib`; no `lib` module imports a test kit, however the line is spaced; a re-export is of `lib.*` or `url.lib.*` only. The test scans every `lib` module, and a pin names how many. | `httpc/test/boundary_test.mdk`, "real tree: every module is scanned, binding lines are read, and there are no findings", "controls: each leak is exactly one finding, a pure module none", "vacuity: the scan of a copy of the real lib names an added <Clock> binding" | The row filter made to match nothing; the controls and the vacuity test went red. Removing the `url.testkit` clause from the test-kit check turned control j red, removing `url.lib.` from the allowed prefixes turned control k red, and `isLibPath` accepting any `url.` prefix turned control n red. Each scratch control gives exactly one finding, or none for a pure module. |
 
 ## Known holes
 
-These are limits of the tests above, not promises.
+These are limits of the tests above, not promises. The engine's own limits,
+L1 to L4, are under "Where it differs from the stdlib's parser, and its
+limits".
 
 - **The boundary test reads top-level binding rows and import lines only.** A
   row written in a `data` field is not seen, and neither is an impl method,
@@ -350,32 +387,34 @@ These are limits of the tests above, not promises.
   fingerprint is one: the extern has no row, so `medaka check` prints none.
 - **The engine's excess count is exercised on the whole-feed split only.**
   `feedAll` adds the pieces after a response's end to its excess, because a
-  `Done` carries no engine to feed on. In the 1-byte and 7-byte splits of
-  HP11, HP12 and HP17 the count therefore comes from the test helper, and
-  only the whole-feed member holds the engine's own count. Control a above
-  went red in that member alone.
-- **One hostile-peer row overflows the interpreter's call stack.** The fourth
-  member of HP6, a header section past 65,536 bytes, dies under the
-  interpreter in the stdlib's per-byte scan (`E-STACK-OVERFLOW`, evaluator
-  call depth exceeded). Every other test of that file passes under the
-  interpreter when run alone. The file is held natively.
+  `Done` carries no engine to feed on. In the 1-byte and 7-byte splits of the
+  excess rows of `hostile_peer_test.mdk` the count therefore comes from the
+  test helper, and only the whole-feed member holds the engine's own count.
+- **Two hostile-peer tests overflow the interpreter's call stack.** "101
+  fields, and a header section past 65,536 bytes, are ParserCeiling" and
+  "head limit: a head of 73,730 bytes is read, and one byte more is
+  ParserCeiling" die under the interpreter in the stdlib's per-byte scan
+  (`E-STACK-OVERFLOW`, evaluator call depth exceeded). The file is held
+  natively.
 - **A close after only interim responses is `NoResponse`.** The peer sent
   bytes, and the engine reports none. No test holds this either way.
 - **The boundary test and the ledger-style checks are copies** of those in
-  the `xcrypto` project, and are replaced by the `xcrypto` project's test kit when the
-  branches meet.
+  the `xcrypto` project, and are replaced by `xcrypto/testkit` when it is
+  importable.
 - **The copy of the serializer is held by no test against its original.**
   See "The copy".
+- **L2 and L4 are limits of the engine, held by tests that pin their
+  current behaviour.** The cost test for the chunk count bounds a quadratic
+  and does not hold it linear, and the refusal of a bodiless status with a
+  framing field is a stand-in for the stdlib's framing.
 - **Most tests have no recorded control.** The ledger says which. A test
   with no control is a claim that the code agrees with the test today, not
   that the test would notice if it stopped.
-- **Time is not tested.** The cost test asserts allocation, and a slow engine
-  that allocates little would pass it.
+- **Time is not tested.** The cost tests assert allocation, and a slow engine
+  that allocates little would pass them.
 
 ## Status
 
 None of these tests is enrolled in a CI gate. `httpc/` has a manifest, so it
-is a project, and a project needs a floor gate and a row in the gate
-registry. Those are written from a cost sample that CI produces, and there is
-no CI on this branch. They are added in one PR after the flag lifts, and the
-project-enrolment check is expected to be red until then.
+is a project, and a project needs a floor gate under `httpc/test/` and a row
+in the gate registry. One PR adds both after the flag lifts.

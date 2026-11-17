@@ -1,14 +1,38 @@
 -- Tests for `testkit/script.mdk`: how `pieces` cuts, how `feedAll` counts the
--- pieces it did not feed, when `feedAllThenClose` closes, and the name
--- `describe` gives each step, and the body text `outcome` adds.
+-- pieces it did not feed, when `feedAllThenClose` closes, the name `describe`
+-- gives each step, the body text `outcome` adds, and the helpers the engine
+-- tests share: the expected steps, the scripts, `measure`, `headerTexts`,
+-- `setAll` and `responseBytes`.
 
 import bytes as B
 import bytes.{Bytes, encodeUtf8}
+import http as H
 import lib.engine.{Step(..), start}
 import lib.error.{Budget(..), Ceiling(..), HttpError(..), RedirectRefusal(..)}
+import lib.request.{Method(..), fields, request}
+import lib.response.{body, fromParsed, headers, reason, status}
 import string.{concat}
-import test.{expectEach, expectEqual}
-import testkit.script.{describe, feedAll, feedAllThenClose, outcome, pieces}
+import test.{expectAtLeast, expectEach, expectEqual, expectErr}
+import testkit.script.{
+  continue100,
+  describe,
+  done,
+  errorName,
+  failed,
+  fed,
+  fedThenClosed,
+  feedAll,
+  feedAllThenClose,
+  final200,
+  headerTexts,
+  measure,
+  needMore,
+  outcome,
+  pieces,
+  refusalName,
+  responseBytes,
+  setAll,
+}
 
 texts : List Bytes -> List (Option String)
 texts = map B.decodeUtf8
@@ -35,7 +59,7 @@ test "pieces cuts in order, the last piece shorter" = expectEach [
     "a size below 1",
     expectEqual [Some "ab"] (texts (pieces 0 (encodeUtf8 "ab"))),
   ),
-  ("no bytes", expectEqual [] (texts (pieces 7 (encodeUtf8 "")))),
+  ("no bytes", expectEqual [] (texts (pieces 7 empty))),
   (
     "the pieces join back to the bytes",
     expectEqual
@@ -139,3 +163,99 @@ test "outcome adds the body's text to a response, and nothing to any other step"
         (outcome (feedAllThenClose [] (start 4096))),
     ),
   ]
+
+test "done, needMore and failed spell the steps describe gives" = expectEach [
+  (
+    "done",
+    expectEqual ("Done 200 body=2 bytes excess=3", Some "hi") (done 200 "hi" 3),
+  ),
+  ("needMore", expectEqual ("NeedMore", None) needMore),
+  (
+    "failed",
+    expectEqual ("Failed NoResponse", None) (failed "NoResponse"),
+  ),
+]
+
+test "fed and fedThenClosed run a script in every split, without and with the close" = expectEach
+  [
+    ("fed, a response", fed final200 (done 200 "hi" 0)),
+    ("fed, a head only", fed continue100 needMore),
+    (
+      "fedThenClosed, a response that runs to the close",
+      fedThenClosed "HTTP/1.1 200 OK\r\n\r\nabc" (done 200 "abc" 0),
+    ),
+    (
+      "fedThenClosed, nothing",
+      fedThenClosed "" (failed "NoResponse"),
+    ),
+  ]
+
+test "continue100 is an interim response, and a final one follows it" =
+  expectEqual
+    (done 200 "hi" 0)
+    (outcome (feedAll [encodeUtf8 (continue100 ++ final200)] (start 4096)))
+
+test "measure gives the bytes a run allocated and the step it reached" = expectEach
+  [
+    (
+      "the step",
+      expectEqual
+        "Done 200 body=2 bytes excess=0"
+        (snd (measure [encodeUtf8 final200])),
+    ),
+    (
+      "something was allocated",
+      expectAtLeast 1.0 (fst (measure [encodeUtf8 final200])),
+    ),
+  ]
+
+test "errorName and refusalName give a constructor, with the budget, ceiling or refusal" = expectEach
+  [
+    ("a plain error", expectEqual "NoResponse" (errorName NoResponse)),
+    (
+      "a budget",
+      expectEqual "BudgetSpent Deadline" (errorName (BudgetSpent Deadline)),
+    ),
+    (
+      "a refusal",
+      expectEqual
+        "RedirectRefused Downgrade"
+        (errorName (RedirectRefused Downgrade)),
+    ),
+    ("refusalName", expectEqual "BadLocation" (refusalName (BadLocation "x"))),
+  ]
+
+test "headerTexts reads each field as name and text, in order" =
+  expectEqual
+    (Ok [("x-a", Some "1"), ("x-b", Some "2")])
+    (map
+      (r => headerTexts (fields r))
+      (setAll (request Get) [("x-a", "1"), ("x-b", "2")]))
+
+test "setAll sets each field in turn, and stops at the first refusal" = expectEach
+  [
+    (
+      "none",
+      expectEqual
+        (Ok [])
+        (map (r => headerTexts (fields r)) (setAll (request Get) [])),
+    ),
+    (
+      "a reserved name",
+      expectErr
+        (map (_ => ()) (setAll (request Get) [("x-a", "1"), ("host", "h")])),
+    ),
+  ]
+
+test "responseBytes builds the response the stdlib parses back, with its content-length" = expectEqual
+  (Ok (200, "OK", [("x-a", Some "1"), ("content-length", Some "2")], Some "hi"))
+  (do
+    bytes <- responseBytes 200 "OK" [("x-a", "1")] "hi"
+    parsed <- H.parseResponse bytes
+    let response = fromParsed parsed
+    Ok (
+      status response,
+      reason response,
+      headerTexts (headers response),
+      B.decodeUtf8 (body response),
+    ))

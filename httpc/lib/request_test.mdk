@@ -31,6 +31,7 @@ import lib.request.{
   withoutHeader,
 }
 import list.{drop, indexed, range, take}
+import math.{floorMod}
 import string.{concat, fromChar, toChars, toUpper}
 import test.{
   Expectation(..),
@@ -38,11 +39,13 @@ import test.{
   expectAtLeast,
   expectEach,
   expectEqual,
+  expectErr,
   expectFalse,
   expectTrue,
   fail,
   pass,
 }
+import testkit.script.{headerTexts, setAll}
 import url.lib.url.{Url, parse, scheme, userinfo}
 
 -- # Helpers
@@ -97,8 +100,7 @@ postHello = withBody "text/plain" hello
 hostAndTarget : String -> Result HttpError (String, String)
 hostAndTarget input = do
   d <- destinationOf input
-  let (Destination _ _ _ hostField target) = d
-  Ok (hostField, target)
+  Ok (d.hostField, d.target)
 
 -- # The wire
 
@@ -136,61 +138,42 @@ test "encode: host, the caller's fields in order, connection, then content-lengt
     ),
   ]
 
--- # A4: content-length
+-- # content-length
 
-test "encode: content-length is written for a body, or for POST, PUT and PATCH" = expectEach
-  [
-    (
-      "GET without a body",
-      expectEqual
-        (Ok (Some "GET / HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n"))
-        (wire Get Ok),
-    ),
-    (
-      "DELETE without a body",
-      expectEqual
-        (Ok (Some "DELETE / HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n"))
-        (wire Delete Ok),
-    ),
-    (
-      "OPTIONS without a body",
-      expectEqual
-        (Ok (Some "OPTIONS / HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\r\n"))
-        (wire Options Ok),
-    ),
-    (
-      "POST without a body",
-      expectEqual
-        (Ok
-          (Some
-            "POST / HTTP/1.1\r\nhost: h\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"))
-        (wire Post Ok),
-    ),
-    (
-      "PUT without a body",
-      expectEqual
-        (Ok
-          (Some
-            "PUT / HTTP/1.1\r\nhost: h\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"))
-        (wire Put Ok),
-    ),
-    (
-      "PATCH without a body",
-      expectEqual
-        (Ok
-          (Some
-            "PATCH / HTTP/1.1\r\nhost: h\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"))
-        (wire Patch Ok),
-    ),
-    (
-      "DELETE with a body",
-      expectEqual
-        (Ok
-          (Some
-            "DELETE / HTTP/1.1\r\nhost: h\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 2\r\n\r\nhi"))
-        (wire Delete postHello),
-    ),
-  ]
+-- The bytes of a request to `http://h/` with no fields of the caller's, as
+-- `encode` writes them, with `framing` after `connection: close`.
+bareWire : Method -> String -> String
+bareWire m framing =
+  "\{methodToken m} / HTTP/1.1\r\nhost: h\r\nconnection: close\r\n\{framing}\r\n"
+
+-- `shape` makes of an empty `m` request the bytes `want`.
+wireIs : String ->
+  Method ->
+  (Request -> Result HttpError Request) ->
+  Expectation
+wireIs want m shape = expectEqual (Ok (Some want)) (wire m shape)
+
+-- The methods that carry a body by default, and so a `content-length`.
+framedMethods : List Method
+framedMethods = [Post, Put, Patch]
+
+test "encode: content-length is written for a body, or for POST, PUT and PATCH" =
+  expectEach
+    (map
+        (m =>
+          let framing =
+            if elem m framedMethods then "content-length: 0\r\n" else ""
+          ("\{methodToken m} without a body", wireIs (bareWire m framing) m Ok))
+        methods
+      ++ [
+        (
+          "DELETE with a body",
+          wireIs
+            "DELETE / HTTP/1.1\r\nhost: h\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 2\r\n\r\nhi"
+            Delete
+            postHello,
+        ),
+      ])
 
 -- # withHeader
 
@@ -218,45 +201,41 @@ mixedCase name =
       (pair => if isEven (fst pair) then toUpper (snd pair) else snd pair)
       (indexed (map fromChar (toList (toChars name)))))
 
+-- Passes when `withHeader name value` is refused on an empty request.
+refusesField : String -> String -> Expectation
+refusesField name value = refused (withHeader name value (request Get))
+
 test "withHeader refuses every reserved name, in any case" =
   expectEach
-    (map
-        (n => ("lower: " ++ n, refused (withHeader n "x" (request Get))))
-        reservedNames
-      ++ map
-        (n =>
-          ("upper: " ++ n, refused (withHeader (toUpper n) "x" (request Get))))
-        reservedNames
-      ++ map
-        (n => (
-          "mixed: " ++ n,
-          refused (withHeader (mixedCase n) "x" (request Get)),
-        ))
-        reservedNames)
+    (flatMap
+      (spelling =>
+        map
+          (n => ("\{fst spelling}: \{n}", refusesField (snd spelling n) "x"))
+          reservedNames)
+      [("lower", identity), ("upper", toUpper), ("mixed", mixedCase)])
 
 test "withHeader refuses a name that is empty or not a token" = expectEach [
-  ("empty", refused (withHeader "" "x" (request Get))),
-  ("a space", refused (withHeader "a b" "x" (request Get))),
-  ("a colon", refused (withHeader "a:b" "x" (request Get))),
-  ("a CR", refused (withHeader "a\rb" "x" (request Get))),
-  ("a slash", refused (withHeader "a/b" "x" (request Get))),
-  ("non-ASCII", refused (withHeader "é" "x" (request Get))),
+  ("empty", refusesField "" "x"),
+  ("a space", refusesField "a b" "x"),
+  ("a colon", refusesField "a:b" "x"),
+  ("a CR", refusesField "a\rb" "x"),
+  ("a slash", refusesField "a/b" "x"),
+  ("non-ASCII", refusesField "é" "x"),
 ]
 
 test "withHeader refuses a value with a control or non-ASCII byte" = expectEach
   [
-    ("CR", refused (withHeader "x-a" "a\rb" (request Get))),
-    ("LF", refused (withHeader "x-a" "a\nb" (request Get))),
-    ("CR LF, a split", refused (withHeader "x-a" "a\r\nx-b: 1" (request Get))),
-    ("NUL", refused (withHeader "x-a" "a\0b" (request Get))),
-    ("a tab", refused (withHeader "x-a" "a\tb" (request Get))),
-    ("byte 0x80 and over", refused (withHeader "x-a" "café" (request Get))),
+    ("CR", refusesField "x-a" "a\rb"),
+    ("LF", refusesField "x-a" "a\nb"),
+    ("CR LF, a split", refusesField "x-a" "a\r\nx-b: 1"),
+    ("NUL", refusesField "x-a" "a\0b"),
+    ("a tab", refusesField "x-a" "a\tb"),
+    ("byte 0x80 and over", refusesField "x-a" "café"),
   ]
 
 -- The names and values of a request's fields, as text.
 fieldTexts : Request -> List (String, Option String)
-fieldTexts req =
-  map (h => (headerName h, B.decodeUtf8 (headerValue h))) (fields req)
+fieldTexts req = headerTexts (fields req)
 
 test "withHeader sets a lowercased field, and a second set replaces it" = expectEach
   [
@@ -359,30 +338,27 @@ test "methodToken is the token of the request line" = expectEach [
 
 -- # destination
 
+-- The scheme, the host and the port to dial of a URL's destination.
+dialOf : String -> Result HttpError (String, String, Int)
+dialOf input =
+  map
+    (d => (destinationScheme d, destinationHost d, destinationPort d))
+    (destinationOf input)
+
 test "destination: the scheme, the host and the port to dial" = expectEach [
   (
     "http, the default port",
-    expectEqual
-      (Ok ("http", "h", 80))
-      (map
-        (d => (destinationScheme d, destinationHost d, destinationPort d))
-        (destinationOf "http://h/")),
+    expectEqual (Ok ("http", "h", 80)) (dialOf "http://h/"),
   ),
   (
     "https, the default port",
-    expectEqual
-      (Ok ("https", "h", 443))
-      (map
-        (d => (destinationScheme d, destinationHost d, destinationPort d))
-        (destinationOf "https://h/")),
+    expectEqual (Ok ("https", "h", 443)) (dialOf "https://h/"),
   ),
   (
     "the scheme and a DNS name are lowercased",
     expectEqual
       (Ok ("http", "example.com", 8080))
-      (map
-        (d => (destinationScheme d, destinationHost d, destinationPort d))
-        (destinationOf "HTTP://EXAMPLE.com:8080/")),
+      (dialOf "HTTP://EXAMPLE.com:8080/"),
   ),
   (
     "an IPv6 host to dial has no brackets",
@@ -440,59 +416,63 @@ test "destination: the target is the path then the query, never the fragment" = 
     ),
   ]
 
-test "destination: the host field drops the scheme's default port and brackets IPv6" = expectEach
-  [
-    ("http, no port", expectEqual (Ok ("h", "/")) (hostAndTarget "http://h/")),
-    (
-      "http, port 80",
-      expectEqual (Ok ("h", "/")) (hostAndTarget "http://h:80/"),
-    ),
-    (
-      "http, an empty port",
-      expectEqual (Ok ("h", "/")) (hostAndTarget "http://h:/"),
-    ),
-    (
-      "https, port 443",
-      expectEqual (Ok ("h", "/")) (hostAndTarget "https://h:443/"),
-    ),
-    (
-      "http, port 443 is not its default",
-      expectEqual (Ok ("h:443", "/")) (hostAndTarget "http://h:443/"),
-    ),
-    (
-      "https, port 80 is not its default",
-      expectEqual (Ok ("h:80", "/")) (hostAndTarget "https://h:80/"),
-    ),
-    (
-      "another port",
-      expectEqual
-        (Ok ("127.0.0.1:8080", "/x"))
-        (hostAndTarget "http://127.0.0.1:8080/x"),
-    ),
-    ("IPv6", expectEqual (Ok ("[::1]", "/")) (hostAndTarget "http://[::1]/")),
-    (
-      "IPv6, the default port",
-      expectEqual (Ok ("[::1]", "/")) (hostAndTarget "http://[::1]:80/"),
-    ),
-    (
-      "IPv6 and a port",
-      expectEqual
-        (Ok ("[2001:db8::1]:8080", "/"))
-        (hostAndTarget "http://[2001:db8::1]:8080/"),
-    ),
-    (
-      "a written IPv6 form is printed in the dial form",
-      expectEqual
-        (Ok ("[2001:db8::1]", "/"))
-        (hostAndTarget "http://[2001:0DB8:0:0:0:0:0:1]/"),
-    ),
-    (
-      "a DNS name is lowercased",
-      expectEqual
-        (Ok ("example.com", "/"))
-        (hostAndTarget "http://EXAMPLE.com/"),
-    ),
-  ]
+-- URLs whose `host` field is the bare host and whose target is `/`.
+bareHostUrls : List (String, String)
+bareHostUrls = [
+  ("http, no port", "http://h/"),
+  ("http, port 80", "http://h:80/"),
+  ("http, an empty port", "http://h:/"),
+  ("https, port 443", "https://h:443/"),
+]
+
+test "destination: the host field drops the scheme's default port and brackets IPv6" =
+  expectEach
+    (map
+        (row =>
+          (fst row, expectEqual (Ok ("h", "/")) (hostAndTarget (snd row))))
+        bareHostUrls
+      ++ [
+        (
+          "http, port 443 is not its default",
+          expectEqual (Ok ("h:443", "/")) (hostAndTarget "http://h:443/"),
+        ),
+        (
+          "https, port 80 is not its default",
+          expectEqual (Ok ("h:80", "/")) (hostAndTarget "https://h:80/"),
+        ),
+        (
+          "another port",
+          expectEqual
+            (Ok ("127.0.0.1:8080", "/x"))
+            (hostAndTarget "http://127.0.0.1:8080/x"),
+        ),
+        (
+          "IPv6",
+          expectEqual (Ok ("[::1]", "/")) (hostAndTarget "http://[::1]/"),
+        ),
+        (
+          "IPv6, the default port",
+          expectEqual (Ok ("[::1]", "/")) (hostAndTarget "http://[::1]:80/"),
+        ),
+        (
+          "IPv6 and a port",
+          expectEqual
+            (Ok ("[2001:db8::1]:8080", "/"))
+            (hostAndTarget "http://[2001:db8::1]:8080/"),
+        ),
+        (
+          "a written IPv6 form is printed in the dial form",
+          expectEqual
+            (Ok ("[2001:db8::1]", "/"))
+            (hostAndTarget "http://[2001:0DB8:0:0:0:0:0:1]/"),
+        ),
+        (
+          "a DNS name is lowercased",
+          expectEqual
+            (Ok ("example.com", "/"))
+            (hostAndTarget "http://EXAMPLE.com/"),
+        ),
+      ])
 
 test "destination refuses a scheme that is not http or https" = expectEach [
   ("ws", refusesDestination "ws://h/"),
@@ -515,54 +495,55 @@ test "destination refuses any userinfo" = expectEach [
 -- Its input is only ever a destination's, so these are reached with text.
 serialized : String -> String -> String -> Result String (Option String)
 serialized m target hostValue =
-  map B.decodeUtf8 (serializeRequest m target hostValue [] (encodeUtf8 ""))
+  map B.decodeUtf8 (serializeRequest m target hostValue [] empty)
 
 test "the serializer refuses a method that is not a token, a target that is not origin-form and a bad host" = expectEach
   [
-    ("a method with a space", expectErr' (serialized "GE T" "/" "h")),
-    ("an empty method", expectErr' (serialized "" "/" "h")),
-    ("an empty target", expectErr' (serialized "GET" "" "h")),
-    ("a target without a slash", expectErr' (serialized "GET" "a" "h")),
-    ("an absolute-form target", expectErr' (serialized "GET" "http://h/" "h")),
-    ("a fragment", expectErr' (serialized "GET" "/a#b" "h")),
-    ("a space in the target", expectErr' (serialized "GET" "/a b" "h")),
-    ("a % without two hex digits", expectErr' (serialized "GET" "/a%4" "h")),
-    ("an empty host", expectErr' (serialized "GET" "/" "")),
+    ("a method with a space", expectErr (serialized "GE T" "/" "h")),
+    ("an empty method", expectErr (serialized "" "/" "h")),
+    ("an empty target", expectErr (serialized "GET" "" "h")),
+    ("a target without a slash", expectErr (serialized "GET" "a" "h")),
+    ("an absolute-form target", expectErr (serialized "GET" "http://h/" "h")),
+    ("a fragment", expectErr (serialized "GET" "/a#b" "h")),
+    ("a space in the target", expectErr (serialized "GET" "/a b" "h")),
+    ("a % without two hex digits", expectErr (serialized "GET" "/a%4" "h")),
+    ("an empty host", expectErr (serialized "GET" "/" "")),
     (
       "a host with a control byte",
-      expectErr' (serialized "GET" "/" "h\r\nx: 1"),
+      expectErr (serialized "GET" "/" "h\r\nx: 1"),
     ),
-    ("a host with a bare LF", expectErr' (serialized "GET" "/" "h\nx: 1")),
-    ("a host with a bare CR", expectErr' (serialized "GET" "/" "h\rx: 1")),
-    ("a host with a NUL", expectErr' (serialized "GET" "/" "h\0")),
-    ("a target with a CR", expectErr' (serialized "GET" "/a\r\nx: 1" "h")),
+    ("a host with a bare LF", expectErr (serialized "GET" "/" "h\nx: 1")),
+    ("a host with a bare CR", expectErr (serialized "GET" "/" "h\rx: 1")),
+    ("a host with a NUL", expectErr (serialized "GET" "/" "h\0")),
+    ("a target with a CR", expectErr (serialized "GET" "/a\r\nx: 1" "h")),
   ]
 
-expectErr' : Result String a -> Expectation
-expectErr' (Err _) = pass
-expectErr' (Ok _) = fail "accepted"
+-- `validTargetByte` over the whole of `target`, an ASCII text, read from its
+-- start as a path: accepts it, or refuses it.
+acceptsTarget : String -> Expectation
+acceptsTarget target =
+  expectTrue (validTargetByte (encodeUtf8 target) 0 (stringLength target) False)
+
+refusesTarget : String -> Expectation
+refusesTarget target =
+  expectFalse
+    (validTargetByte (encodeUtf8 target) 0 (stringLength target) False)
 
 test "validTargetByte reads the path and then the query" = expectEach [
-  (
-    "a query may hold ? and /",
-    expectTrue (validTargetByte (encodeUtf8 "/a?b/c?d") 0 8 False),
-  ),
-  (
-    "a path may not hold [",
-    expectFalse (validTargetByte (encodeUtf8 "/a[") 0 3 False),
-  ),
-  (
-    "a query may not hold [",
-    expectFalse (validTargetByte (encodeUtf8 "/a?[") 0 4 False),
-  ),
+  ("a query may hold ? and /", acceptsTarget "/a?b/c?d"),
+  ("a path may not hold [", refusesTarget "/a["),
+  ("a query may not hold [", refusesTarget "/a?["),
 ]
 
 -- # Properties
 
+-- The character of `chars` that `n` selects, counting round. The stdlib has no
+-- pick by an index taken modulo the length, and `url_test.mdk` writes the same
+-- pair.
 pickFrom : String -> Int -> String
 pickFrom chars n =
   let cs = toChars chars
-  fromChar cs[(n % length cs + length cs) % length cs]
+  fromChar cs[floorMod n (length cs)]
 
 spell : String -> List Int -> String
 spell chars ns = concat (map (pickFrom chars) ns)
@@ -586,22 +567,17 @@ bodyPool = "ab\r\n\0 \"é€"
 fieldsFrom : List Int -> List (String, String)
 fieldsFrom [] = []
 fieldsFrom (k :: rest) =
-  let size = (k % 12 + 12) % 12
+  let size = floorMod k 12
   let nameLen = 1 + size % 3
   let valueLen = size / 3
   let name = "X-\{spell namePool (take nameLen rest)}"
   let value = "v\{spell valuePool (take valueLen (drop nameLen rest))}v"
   (name, value) :: fieldsFrom (drop (nameLen + valueLen) rest)
 
-setAll : Request -> List (String, String) -> Result HttpError Request
-setAll req [] = Ok req
-setAll req ((name, value) :: rest) =
-  flatMap (r => setAll r rest) (withHeader name value req)
-
 -- A request of the `m`-th method with the fields of `ns` and the body of `bs`.
 built : Int -> List Int -> List Int -> Result HttpError Request
 built m ns bs =
-  let chosen = methods[(m % 6 + 6) % 6]
+  let chosen = methods[floorMod m (length methods)]
   let content = encodeUtf8 (spell bodyPool bs)
   flatMap
     (r =>
@@ -696,11 +672,11 @@ pathPool = "abcxyz019-._~!$&'()*+,;=:@/?#%[]\\ {}<>^|\"éHT"
 candidate : List Int -> String
 candidate [] = "http://h/"
 candidate (k :: ns) =
-  let size = (k % 100 + 100) % 100
+  let size = floorMod k 100
   let user = if size % 7 == 0 then "u@" else ""
-  let host = hosts[size / 7 % 6]
-  let port = ports[size / 3 % 6]
-  "\{schemes[size % 5]}://\{user}\{host}\{port}/\{spell pathPool ns}"
+  let host = hosts[size / 7 % length hosts]
+  let port = ports[size / 3 % length ports]
+  "\{schemes[size % length schemes]}://\{user}\{host}\{port}/\{spell pathPool ns}"
 
 -- Whether the rules of `destination` let the URL through to `encode`.
 inClaim : Url -> Bool

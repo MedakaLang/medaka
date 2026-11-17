@@ -3,11 +3,14 @@
 
 import lib.error.{Budget(..), Ceiling(..), HttpError(..), RedirectRefusal(..)}
 import list.{nub}
+import string.{words}
 import test.{expectEach, expectEqual, expectNotEqual}
+import testkit.script.{errorName}
 
 -- Every constructor of `HttpError`, with each payload constructor at each of
--- its values. Adding a constructor to the sum without a row here fails the
--- exhaustive match of `labelOf`.
+-- its values. Adding a constructor to the sum without a row here leaves the
+-- coverage test below red, and `errorName` of the script kit, which `labelOf`
+-- reads, fails its exhaustive match.
 everyError : List HttpError
 everyError = [
   RequestRefused "a",
@@ -28,15 +31,12 @@ everyError = [
   RedirectRefused (UnsupportedScheme "a"),
 ]
 
+-- The constructor of an error, without the budget, ceiling or refusal that
+-- `errorName` appends.
 labelOf : HttpError -> String
-labelOf (RequestRefused _) = "RequestRefused"
-labelOf (ConnectFailed _) = "ConnectFailed"
-labelOf (TransportFailed _) = "TransportFailed"
-labelOf (BudgetSpent _) = "BudgetSpent"
-labelOf NoResponse = "NoResponse"
-labelOf (ResponseMalformed _) = "ResponseMalformed"
-labelOf (CeilingExceeded _ _) = "CeilingExceeded"
-labelOf (RedirectRefused _) = "RedirectRefused"
+labelOf e = match words (errorName e)
+  first :: _ => first
+  [] => ""
 
 test "every error is equal to itself" =
   expectEach (map (e => (debug e, expectEqual e e)) everyError)
