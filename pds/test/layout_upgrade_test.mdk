@@ -72,7 +72,7 @@ import test.{
   fail,
 }
 import test_process.{boundedVerb, underRoot}
-import test.vector_runner.{freshScratch, reap}
+import test.vector_runner.{expectInScratch}
 
 -- # The fixture account
 
@@ -329,15 +329,6 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
 
 -- # Scratch directories
 
-inScratch : (String -> <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation) ->
-  <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation
-inScratch body = match freshScratch ()
-  Err e => fail "could not make a scratch directory: \{e}"
-  Ok dir =>
-    let result = body dir
-    let _ = reap dir []
-    result
-
 fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
 fixtureRoot () = underRoot "pds/fixtures/layout1"
 
@@ -486,7 +477,7 @@ loadedAsServe scratch = do
       Ok (layout, map accountDid hosted, head, progress, sessions)
     _ => Err "expected one hosted account, found \{intToString (length rows)}"
 
-test "the fixture upgrades to a directory serve loads: one account, its repository verified under the moved key, its sessions, genesis complete" = inScratch
+test "the fixture upgrades to a directory serve loads: one account, its repository verified under the moved key, its sessions, genesis complete" = expectInScratch
   (scratch => expectEqual (Ok (
     LayoutAccounts,
     [didOf],
@@ -502,7 +493,7 @@ test "the fixture upgrades to a directory serve loads: one account, its reposito
       Err "result: \{debug result}"
     loadedAsServe scratch))
 
-test "the head, the records and blobs, the preferences, the sessions and the log are byte-for-byte what the layout-1 server left" = inScratch
+test "the head, the records and blobs, the preferences, the sessions and the log are byte-for-byte what the layout-1 server left" = expectInScratch
   (scratch => expectEqual (Ok []) (do
     () <- copyFixture scratch
     let home = "\{scratch}/data/accounts/\{didOf}"
@@ -520,7 +511,7 @@ test "the head, the records and blobs, the preferences, the sessions and the log
           (moved ++ ["events"])
           (zip (before ++ [log]) (after ++ [logAfter]))))))
 
-test "the key is moved, not copied: the only key file left is secrets/accounts/<did>/key.hex, owner-only, with the key's own bytes" = inScratch
+test "the key is moved, not copied: the only key file left is secrets/accounts/<did>/key.hex, owner-only, with the key's own bytes" = expectInScratch
   (scratch => expectEqual (Ok (
     ["accounts/\{didOf}/key.hex", "token.hex"],
     384,
@@ -538,7 +529,7 @@ test "the key is moved, not copied: the only key file left is secrets/accounts/<
       moved == original,
     )))
 
-test "handle and genesis are written: the handle one line, genesis complete past the fourth event" = inScratch
+test "handle and genesis are written: the handle one line, genesis complete past the fourth event" = expectInScratch
   (scratch => expectEqual (Ok ("\{handleOf}\n", "complete\n", "2\n")) (do
     () <- copyFixture scratch
     _ <- upgradeIn False scratch account
@@ -547,7 +538,7 @@ test "handle and genesis are written: the handle one line, genesis complete past
     layout <- readFile "\{scratch}/data/layout"
     Ok (handle, genesis, layout)))
 
-test "D-e on disk: a log whose next sequence is 4 upgrades to genesis `planned 4 4`, so serve emits the one step left" = inScratch
+test "D-e on disk: a log whose next sequence is 4 upgrades to genesis `planned 4 4`, so serve emits the one step left" = expectInScratch
   (scratch => expectEqual (Ok "planned 4 4\n") (do
     () <- copyFixture scratch
     () <- run "sh" [
@@ -557,7 +548,7 @@ test "D-e on disk: a log whose next sequence is 4 upgrades to genesis `planned 4
     _ <- upgradeIn False scratch account
     readFile "\{scratch}/data/accounts/\{didOf}/genesis"))
 
-test "an interruption after each step, then a re-run, reaches the tree an uninterrupted run reaches (UP0-UP13)" = inScratch
+test "an interruption after each step, then a re-run, reaches the tree an uninterrupted run reaches (UP0-UP13)" = expectInScratch
   (scratch => expectEqual (Ok []) (do
     let straightDir = "\{scratch}/straight"
     () <- mkdirAll straightDir
@@ -662,7 +653,7 @@ refusedWith : String ->
   Account ->
   (String -> <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String Unit) ->
   <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Expectation
-refusedWith needle who damage = inScratch (scratch => match (do
+refusedWith needle who damage = expectInScratch (scratch => match (do
   () <- copyFixture scratch
   () <- damage scratch
   refusedAs who scratch)
@@ -672,7 +663,7 @@ refusedWith needle who damage = inScratch (scratch => match (do
     expectTrue unchanged,
   ])
 
-test "X1: a second run over a finished directory is a no-op that takes no lock and writes nothing" = inScratch
+test "X1: a second run over a finished directory is a no-op that takes no lock and writes nothing" = expectInScratch
   (scratch => expectEqual (Ok (AlreadyUpgraded, True)) (do
     () <- copyFixture scratch
     _ <- upgradeIn False scratch account
@@ -681,7 +672,7 @@ test "X1: a second run over a finished directory is a no-op that takes no lock a
     after <- treeDigest False scratch
     Ok (second, before == after)))
 
-test "X2 on disk: a fresh data directory refuses and is left byte-identical" = inScratch
+test "X2 on disk: a fresh data directory refuses and is left byte-identical" = expectInScratch
   (scratch => match (do
     () <- mkdirAll "\{scratch}/data"
     () <- mkdirAll "\{scratch}/secrets"

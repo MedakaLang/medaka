@@ -46,21 +46,10 @@ import test.{
   expectAll,
   expectEqual,
   expectErrContains,
-  fail,
 }
-import test.vector_runner.{freshScratch, reap}
+import test.vector_runner.{expectInScratch, inScratch}
 
 -- # Scratch directories
-
--- `body` over a fresh scratch directory, removed afterwards.
-inScratch : (String -> <Exec, FileRead, FileWrite, Kdf, Sign "commit"> Expectation) ->
-  <Exec, FileRead, FileWrite, Kdf, Sign "commit"> Expectation
-inScratch body = match freshScratch ()
-  Err e => fail "could not make a scratch directory: \{e}"
-  Ok dir =>
-    let result = body dir
-    let _ = reap dir []
-    result
 
 -- Make each path under `root`: a name ending in `/` is a directory, any
 -- other a file holding `text`.
@@ -80,11 +69,9 @@ readPlanted : (String -> <FileRead> Result String a) ->
   List (String, String) ->
   <Exec, FileRead, FileWrite> Result String a
 readPlanted read entries = do
-  dir <- freshScratch ()
-  let result = do
+  result <- inScratch (dir => do
     () <- plant dir entries
-    read dir
-  let _ = reap dir []
+    read dir)
   result
 
 -- The layout of a scratch directory holding `entries`.
@@ -150,7 +137,7 @@ test "a layout file saying exactly 2 is layout 2; any other content is refused" 
     expectErrContains "not layout 2" (layoutOf [("layout", "")]),
   ]
 
-test "writeLayout writes exactly 2 and a newline, and leaves a layout-2 directory alone" = inScratch
+test "writeLayout writes exactly 2 and a newline, and leaves a layout-2 directory alone" = expectInScratch
   (dir =>
     let first = do
       () <- writeLayout (dataDirAt dir)
@@ -298,7 +285,7 @@ createdIn dir = do
   genesis <- readFile "\{dir}/accounts/\{didA}/genesis"
   Ok (sort home, staging, map accountDid hosted, genesis)
 
-test "createAccount publishes the whole account in one rename, leaving .staging empty" = inScratch
+test "createAccount publishes the whole account in one rename, leaving .staging empty" = expectInScratch
   (dir =>
     expectEqual
       (Ok (
@@ -309,7 +296,7 @@ test "createAccount publishes the whole account in one rename, leaving .staging 
       ))
       (createdIn dir))
 
-test "createAccount finishes over what a crashed attempt left under .staging" = inScratch
+test "createAccount finishes over what a crashed attempt left under .staging" = expectInScratch
   (dir => expectEqual (Ok (
     ["blocks", "credential", "genesis", "handle", "head"],
     [],

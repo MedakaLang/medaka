@@ -39,7 +39,7 @@
 import test.vector_runner.{
   buildNative,
   freshScratch,
-  reap,
+  inScratch,
   runSeconds,
   spawn,
   spawnFindings,
@@ -135,20 +135,17 @@ copyTree src dst =
     (_ => ())
     (graded "cp -R \{src}" (spawn runSeconds [] "cp" ["-R", src, dst]))
 
-{- | The test body run against the built driver in a fresh scratch directory,
-   which is removed afterwards. `Err` is the first failed assertion. -}
-inScratch : (String -> String -> <Exec, FileRead, FileWrite, IO> Result String Unit) ->
+{- | The test body run against the built driver in a fresh scratch directory
+   (`inScratch`), which is removed afterwards. `Err` is the first failed
+   assertion. -}
+withDriver : (String -> String -> <Exec, FileRead, FileWrite, IO> Result String Unit) ->
   <Exec, FileRead, FileWrite, IO> Expectation
-inScratch body = match built ()
+withDriver body = match built ()
   Err e => fail "\{gate}: \{e}"
-  Ok bin => match freshScratch ()
-    Err e => fail "\{gate}: could not make a scratch directory: \{e}"
-    Ok dir =>
-      let result = body bin dir
-      let _ = reap dir []
-      match result
-        Ok () => pass
-        Err e => fail "\{gate}: \{e}"
+  Ok bin => match inScratch (dir => body bin dir)
+    Err e => fail "\{gate}: \{e}"
+    Ok (Err e) => fail "\{gate}: \{e}"
+    Ok (Ok ()) => pass
 
 -- # Assertions over output and files
 
@@ -363,7 +360,7 @@ baseSessionsAdmitted bin dir = do
   out <- runRoute bin "sessions-base" dir
   requireLast "SESSIONS BASE: PASS" out "base sessions file was not admitted"
 
-test "resume: the repository, blobs, preferences and sessions persisted by one process are read back by another" = inScratch
+test "resume: the repository, blobs, preferences and sessions persisted by one process are read back by another" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "data"
     p <- persistInto bin dir
@@ -387,7 +384,7 @@ treeHex dir = do
     files
   Ok (join "" chunks)
 
-test "key: no persisted file carries the signing key, raw or as hex text" = inScratch
+test "key: no persisted file carries the signing key, raw or as hex text" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "data"
     _ <- persistInto bin dir
@@ -435,7 +432,7 @@ firstOf what [] = Err "no \{what}"
 isSidecar : String -> Bool
 isSidecar path = isSome (stripSuffix ".mime" path)
 
-test "tamper: a tampered block file and a tampered blob file are refused, not served" = inScratch
+test "tamper: a tampered block file and a tampered blob file are refused, not served" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "data"
     _ <- persistInto bin dir
@@ -462,7 +459,7 @@ test "tamper: a tampered block file and a tampered blob file are refused, not se
 
 -- A fresh directory, so "no blob file exists" is an assertion about this
 -- upload and not about a directory that was already empty of other blobs.
-test "oversize: a blob the pure layer refuses reaches no file at all" = inScratch
+test "oversize: a blob the pure layer refuses reaches no file at all" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "oversize"
     () <- makeDir dir
@@ -572,7 +569,7 @@ blobHalfInterrupted bin scratch dataDir = do
     survey2
     "bytes promoted without their sidecar did not cost exactly their own blob"
 
-test "crash: every half-written repository or blob state serves the previous value or refuses" = inScratch
+test "crash: every half-written repository or blob state serves the previous value or refuses" = withDriver
   (bin scratch => do
     () <- unpromotedHead bin scratch
     let dataDir = joinPath scratch "data"
@@ -597,7 +594,7 @@ test "crash: every half-written repository or blob state serves the previous val
    The unanchored entry is owed whatever `persistLoad` answers, and the
    `EVENTPLANNED` line is the #2906 claim: planning leaves the pending entry
    and the promoted count where the stage left them. -}
-test "event log: a staged entry is finished when its head is on disk, discarded when it is not, and planning writes nothing" = inScratch
+test "event log: a staged entry is finished when its head is on disk, discarded when it is not, and planning writes nothing" = withDriver
   (bin scratch => do
     owed <- runRoute bin "event-recover-owed" (joinPath scratch "event-owed")
     () <- require
@@ -730,7 +727,7 @@ lostPointerRefused bin scratch reference = do
     (not (fileExists pointer))
     "the refused start wrote the pointer it refused over"
 
-test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is finished by the next start, once; a lost pointer is refused" = inScratch
+test "genesis: a creation interrupted after 0, 1, 2 or 3 of its four events is finished by the next start, once; a lost pointer is refused" = withDriver
   (bin scratch => do
     reference <- runRoute bin "genesis-init" (joinPath scratch "genesis-ref")
     () <- requireLine
@@ -954,7 +951,7 @@ crashRowResumed bin scratch ref refOut k (row, keep, pointer, staged, genesis) =
       (logOf again == logOf out)
       "\{row} at step \{intToString k}: a second start changed the log: \{debug (logOf again)}"
 
-test "multi: one account crashed after each write of each genesis step reaches the uninterrupted log, once (G1-G8, G6p)" = inScratch
+test "multi: one account crashed after each write of each genesis step reaches the uninterrupted log, once (G1-G8, G6p)" = withDriver
   (bin scratch => do
     let ref = joinPath scratch "multi-ref"
     refOut <- hostInTurn bin ref [1]
@@ -974,7 +971,7 @@ test "multi: one account crashed after each write of each genesis step reaches t
    2 planned at the log's next number, and A, earlier in DID order, was added
    while the server was stopped. B's remaining steps must come first, so the
    log is the one a server that hosted B alone and then A would have written. -}
-test "multi: an open plan is resolved before an account added while stopped takes a step (M3)" = inScratch
+test "multi: an open plan is resolved before an account added while stopped takes a step (M3)" = withDriver
   (bin scratch => do
     let ref = joinPath scratch "m3-ref"
     refOut <- hostInTurn bin ref [2, 1]
@@ -994,7 +991,7 @@ test "multi: an open plan is resolved before an account added while stopped take
    its `#commit` staged, anchored to its head, and C unplanned; D, first in DID
    order, added while stopped. Recovery over every head finishes B's step 3,
    B finishes, then D and C in DID order. -}
-test "multi: recovery over every head finishes a staged step before the accounts after it (M4)" = inScratch
+test "multi: recovery over every head finishes a staged step before the accounts after it (M4)" = withDriver
   (bin scratch => do
     let ref = joinPath scratch "m4-ref"
     _ <- hostInTurn bin ref [1, 2]
@@ -1052,7 +1049,7 @@ damagedRefused bin scratch ref (row, damage, needles) = do
   () <- damage dir
   refusedUnchanged bin dir row (map (needle => needle dir) needles)
 
-test "multi: every damaged state is refused before any write, naming what it found (G-D1, G-D2, G-D4 to G-D8)" = inScratch
+test "multi: every damaged state is refused before any write, naming what it found (G-D1, G-D2, G-D4 to G-D8)" = withDriver
   (bin scratch => do
     let one = joinPath scratch "damage-ref-one"
     _ <- hostInTurn bin one [1]
@@ -1118,7 +1115,7 @@ entryCount out = count (startsWith "ENTRY ") (lines out)
    to its account's head). R1 anchors to the head of the account SECOND in
    DID order, which is what a recovery asking only the first head would
    discard. -}
-test "multi: recovery owes an entry anchored to any hosted account's head and no other (R1-R5, R9)" = inScratch
+test "multi: recovery owes an entry anchored to any hosted account's head and no other (R1-R5, R9)" = withDriver
   (bin scratch => do
     let ref = joinPath scratch "recover-ref"
     refOut <- hostInTurn bin ref [1, 2]
@@ -1237,7 +1234,7 @@ stagedFiles files =
       ((name, text) => ("accounts/.staging/\{crashDid 1}/\{name}", text))
       files
 
-test "init: a creation crashed after each durable write is refused by a plain start and finished by the next --init (I1-I3, I5, I8)" = inScratch
+test "init: a creation crashed after each durable write is refused by a plain start and finished by the next --init (I1-I3, I5, I8)" = withDriver
   (bin scratch => do
     let refDir = joinPath scratch "init-ref"
     () <- mkdirAll refDir
@@ -1309,7 +1306,7 @@ test "init: a creation crashed after each durable write is refused by a plain st
    accounts created as `--init` creates one, a transition persisted for A the
    way `persistAddressed` persists it, and B's directory byte-compared. The
    commit's event goes to the top-level log, never into A's directory. -}
-test "isolation: a write addressed to account A changes nothing under accounts/B/" = inScratch
+test "isolation: a write addressed to account A changes nothing under accounts/B/" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "two-accounts"
     () <- mkdirAll dir
@@ -1375,7 +1372,7 @@ isDirectory p = match statFile p
    then runs the three sweeps `pds/serve.mdk`'s `configure` runs (#2572,
    #3052). Every plain-file residue must be gone, every stray subdirectory
    untouched, and the legitimate content intact. -}
-test "residue: startup sweeps .staging crash residue and leaves stray subdirectories and real content alone" = inScratch
+test "residue: startup sweeps .staging crash residue and leaves stray subdirectories and real content alone" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "sweep-staging"
     out <- runRoute bin "sweep-staging" dir
@@ -1453,7 +1450,7 @@ strayNamed out (name, store) = do
    both blob readers must pass over; comparing `count` with `blobs` asserts
    that. The event log refuses all three shapes: its listing is its index, so
    an entry routed around would be an undetectable hole in the stream. -}
-test "stray: an entry no store wrote is skipped or refused as its module states, the refusal names it, and no other store moves" = inScratch
+test "stray: an entry no store wrote is skipped or refused as its module states, the refusal names it, and no other store moves" = withDriver
   (bin scratch => do
     out <- runRoute bin "stray-entries" (joinPath scratch "stray")
     () <- requireLast
@@ -1616,7 +1613,7 @@ modesUnder bin scratch mask bytesMode = do
     (isEmpty wrong)
     "under umask \{mask}, \{intToString (length wrong)} file(s) are not at the mode they owe (class mode owed path):\n\{join "\n" wrong}"
 
-test "modes: every text file at 0600 under any umask; block and blob bytes follow the umask" = inScratch
+test "modes: every text file at 0600 under any umask; block and blob bytes follow the umask" = withDriver
   (bin scratch => do
     () <- modesUnder bin scratch "022" 420
     modesUnder bin scratch "077" 384)
@@ -2024,7 +2021,7 @@ traceAll bin scratch = do
     "a rename or a mkdir published a name no barrier had put on disk:\n\{join "\n" violations}"
   pathsExercised everything
 
-test "barriers: every promote and every created directory is barriered, and the halves of one write land in crash order" = inScratch
+test "barriers: every promote and every created directory is barriered, and the halves of one write land in crash order" = withDriver
   (bin scratch => match spawn 60 [] "strace" ["-V"]
     Ok (0, _, _) => traceAll bin scratch
     _ => straceMissing)
@@ -2050,7 +2047,7 @@ areaStamps area dir = do
    moved (#2692). The seed route persists the 99 one transition at a time,
    the way a server does, and stamping between the two processes isolates the
    hundredth. -}
-test "cost: the hundredth upload writes its own blob and sidecar, and no other blob's files" = inScratch
+test "cost: the hundredth upload writes its own blob and sidecar, and no other blob's files" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "churn"
     () <- makeDir dir
@@ -2107,7 +2104,7 @@ stampPath line = match words line
    fresh inode, so every stamp would move. The repository is then reloaded by
    a separate process, which refuses a head whose graph is not wholly on
    disk. -}
-test "cost: one commit writes the blocks it adds, and no block the repository already held" = inScratch
+test "cost: one commit writes the blocks it adds, and no block the repository already held" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "blockchurn"
     () <- makeDir dir
@@ -2149,7 +2146,7 @@ test "cost: one commit writes the blocks it adds, and no block the repository al
    declared MIME type. A transition graded on the count alone writes nothing
    here, and the blob then reads back after a restart under a type it no
    longer declares (#3263). -}
-test "retype: re-declaring a stored blob's MIME type reaches the disk at an unchanged file count" = inScratch
+test "retype: re-declaring a stored blob's MIME type reaches the disk at an unchanged file count" = withDriver
   (bin scratch => do
     let dir = joinPath scratch "retype"
     () <- makeDir dir
