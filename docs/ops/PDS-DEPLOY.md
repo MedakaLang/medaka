@@ -151,7 +151,26 @@ sets it against anything but Caddy on the same box.
      --port 8080'
    ```
 
-   Stop it once it reports readiness (`serve: listening on 127.0.0.1:8080`),
+   `--init` is one of two ways to create the first account. The other is
+   `pdsd account add`, which needs no server running and is also how every
+   later account is added ("Adding an account" below):
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account add \
+     --did <did> --handle <handle> --hostname <hostname>
+   ```
+
+   On a fresh data directory it writes `data/layout` and then the account, and
+   it **removes `secrets/accounts/<did>/password` itself** as its last step,
+   so the deletion this step goes on to describe is not yours to do. It
+   starts nothing: the first start of the server (step 6, with no `--init`)
+   emits the account's genesis events. Both ways build the account through the
+   same code, and both are supported; pick one per account. `--hostname` is
+   the server's own, the value `pds.service`'s `ExecStart` passes, not
+   the account's.
+
+   With `--init`: stop the server once it reports readiness
+   (`serve: listening on 127.0.0.1:8080`),
    then **delete `secrets/accounts/<did>/password`**: the account's directory
    under `data/accounts/<did>/` now holds both the repository and the
    credential, the password itself is never stored, and a start that finds
@@ -1091,6 +1110,254 @@ byte as it was.
 
 A refused `serve` start under systemd restarts every `RestartSec` seconds and
 refuses each time without writing; `systemctl stop pds` ends it.
+
+## Adding an account
+
+A server hosts the accounts `data/accounts/` lists, one directory per DID
+("Upgrading to account directories" says what is in one). `pdsd account add`
+adds one to a data directory **with the server stopped**: the verb takes the
+data-directory lock, so it refuses while a server holds it. It leaves the
+account waiting for its genesis events, and the next start of the server
+emits them: an `#identity`, an `#account`, a `#commit` and a `#sync` event,
+after any account that was already waiting. The sequence is the whole of
+it, from `/opt/pds`; the numbered steps below are the order to run them in.
+
+**Why a hostname of its own.** An account's DID is `did:web:<hostname>`, and
+anyone who has to verify it, a relay included, resolves it by fetching
+`https://<hostname>/.well-known/did.json`. atproto accepts only
+hostname-level `did:web` (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`
+§1), so a second account cannot live at a path under the first one's host:
+each needs a name of its own that reaches this server over TLS. The server
+tells the accounts apart by the request's `Host`, compared without its port
+and case-insensitively (design §4.2); a name that no account answers to gets
+`404`. An account whose handle is a different domain than its DID's host
+resolves its handle by a DNS TXT record, or by routing that domain here too.
+
+1. **DNS.** Point `<hostname>` at this box, as the server's own `--hostname`
+   is. Check from anywhere:
+
+   ```sh
+   getent hosts <hostname>
+   ```
+
+   Do not go on until it names this box's address: Caddy cannot get a
+   certificate for a name that does not reach it.
+
+2. **Add the name to the Caddy site and reload.** `pds/Caddyfile` has ONE site
+   block, and the hostnames are its one comma-separated address list, so every
+   hostname gets the same hardening directives (HSTS, the body limit, the
+   `X-Forwarded-For` pin, the firehose timeouts). Never add a second block:
+   `deploy_config_lint_test` refuses a Caddyfile with more than one.
+
+   ```text
+   pds.example.com, <hostname> {
+   ```
+
+   Then validate and reload:
+
+   ```sh
+   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+   ```
+
+3. **Check the certificate**, with `pds` still running. Caddy gets one for each
+   name in the list when it loads the config; the journal says so
+   (`journalctl -u caddy -n 40 --no-pager`). The name must now reach the
+   server and be answered by it as a name no account holds yet:
+
+   ```sh
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<hostname>/xrpc/_health
+   curl -sS -o /dev/null -w '%{http_code}\n' https://<hostname>/.well-known/did.json
+   ```
+
+   The first prints `200`, from the server; the second prints `404`, because no
+   account answers to the name yet. A TLS error on either means step 1 or 2 is
+   not done.
+
+4. **Stop `pds`**, and wait for it to finish (see "Stopping the server"):
+
+   ```sh
+   systemctl stop pds
+   ```
+
+   `--force-lock` is for a lock a dead server left behind, and does not
+   replace this step. Used against a server that is running, it takes the lock
+   from it: the server's next heartbeat finds the lock gone, prints `serve:
+   data directory data/: this process held data/.lock/gen.9, and
+   data/.lock/gen.10 now holds the directory …` and exits (in a rehearsal, within
+   half a second of the verb starting). Nothing durable is lost, because the
+   server's writes and the verb's touch different paths, but every open request
+   is dropped, every firehose subscriber disconnects, and systemd restarts the
+   server five seconds later.
+
+5. **Generate the account's key**, as the service account, from `/opt/pds`.
+   This is step 3 of "Procedure" for one more account, without
+   `--token-secret`, which already exists:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd keygen \
+     --key --did did:web:<hostname> --handle <handle>
+   ```
+
+   It prints `keygen: wrote signing key
+   secrets/accounts/<did>/key.hex (mode 0600)` and the public key, and
+   refuses to overwrite a key that exists. `--did` must be `did:web:` followed
+   by the hostname **exactly as the server's `--hostname` spells it when they
+   name the same host**, because the comparison that picks the account's
+   `did.json` over the server's is exact ("Procedure" step 3).
+
+6. **Write the password file**, as step 4 of "Procedure" does, including the
+   `chown` and `chmod`:
+
+   ```sh
+   cd /opt/pds && (umask 077 && printf '%s\n' 'the account password' > secrets/accounts/did:web:<hostname>/password)
+   chown pds:pds secrets/accounts/did:web:<hostname>/password && chmod 0600 secrets/accounts/did:web:<hostname>/password
+   ```
+
+   The verb refuses an empty file and one wider than `0600`. One trailing
+   newline is stripped, so `printf 'pw\n'` and `printf 'pw'` are the same
+   password.
+
+7. **Run the verb, as the service account**, from `/opt/pds`:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account add \
+     --did did:web:<hostname> --handle <handle> --hostname <server-hostname>
+   ```
+
+   `--hostname` is the **server's** hostname, the one `pds.service`'s
+   `ExecStart` passes, and not the new account's: the verb needs it to apply
+   the case rule of step 5 before writing anything. It takes about three
+   seconds when a stopped server's lock is still on disk, and says so. It
+   prints three lines and no secret:
+
+   ```text
+   account add: data directory lock: reclaimed after 3s with no heartbeat from the previous holder
+   account add: added did:web:<hostname> with handle <handle>; secrets/accounts/did:web:<hostname>/password was removed, and the next start emits its genesis events
+   account add: did:web:<hostname> is a did:web identity, so <hostname> must route to this server (docs/ops/PDS-DEPLOY.md § "Adding an account")
+   ```
+
+   The password file is gone afterwards, and the account's directory is
+   `data/accounts/did:web:<hostname>/`, holding the credential that replaces it.
+   If the run is interrupted after the account is in place and before the
+   password is removed, the server refuses to start (below); run the same
+   command again and it finishes, printing `… was already added by an
+   interrupted run; … password was removed` and exiting 0. A third run says the
+   account is already hosted and writes nothing.
+
+   🚨 **Run it as the service account, never as root.** A file created by root
+   under `data/accounts/<did>/` or `secrets/accounts/<did>/` is `root:root` at
+   `0600`, which `pds` cannot read, and the next start refuses (measured, with
+   the new account's directory owned by root and the rest by the service
+   account: `serve: unreadable data/accounts/did:web:<hostname>/handle:
+   Permission denied`, exit 1). A refused start stops **every** account, not
+   just the new one, and under systemd it restarts and refuses every
+   `RestartSec` until the ownership is fixed (`chown -R pds:pds data secrets`).
+   The verb cannot refuse a root run for you: the runtime exposes no file
+   owner to check.
+
+8. **Start `pds`**, and wait for `serve: listening on` ("Versioned releases and
+   rollback"):
+
+   ```sh
+   systemctl start pds
+   journalctl -u pds -n 20 --no-pager | grep -E 'serve: (config|event log|stats)'
+   ```
+
+   Expect `serve: config accounts=<n> …` with the count one higher, `serve:
+   event log recovery: settled`, and one `serve: stats account did=<did> …`
+   line per account, the new one among them. As in step 7, a start right after a
+   stop reclaims the old lock and takes about three seconds.
+
+**Verify**, from the box, with the server running. Each `curl` that asks by
+host sends the `Host` header a public request would; swap the `http://127.0.0.1`
+URL for `https://<hostname>` to go through Caddy and TLS as well:
+
+```sh
+curl -sS -H 'Host: <hostname>' http://127.0.0.1:8080/.well-known/did.json
+curl -sS -H 'Host: <hostname>' http://127.0.0.1:8080/.well-known/atproto-did
+curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.repo.describeRepo?repo=<handle>'
+curl -sS http://127.0.0.1:8080/xrpc/com.atproto.sync.listRepos
+```
+
+- `did.json` is the account's document: `id` is the new DID, and the
+  `service` entry's `serviceEndpoint` is `https://<server-hostname>`, the
+  server's own name, not the account's.
+- `atproto-did` prints the DID alone.
+- `describeRepo` names the DID and the handle, with `"handleIsCorrect":true`.
+- `listRepos` lists every hosted account in DID order, the new one included.
+  It pages: `?limit=1` returns one repository and a `cursor` (the last DID it
+  covered), and `?cursor=<that>` returns the rest. The `cursor` is absent on the
+  last page.
+
+**The new account's genesis events on the firehose.** The log from sequence 0
+holds every account's four events, in the order the server emitted them. The
+new account's are the last four, one `#identity`, `#account`, `#commit` and
+`#sync`, each naming its DID. `curl` speaks WebSocket and prints the frames;
+the stream stays open, so `curl` stops at its time limit with exit 28:
+
+```sh
+f=$(mktemp); curl -sS --no-buffer -m 3 \
+  'wss://<server-hostname>/xrpc/com.atproto.sync.subscribeRepos?cursor=0' > "$f"
+grep -a -oE '#(identity|account|commit|sync)' "$f" | tail -4
+grep -a -o 'did:web:<hostname>' "$f" | sort -u
+```
+
+The first `grep` prints the four event names, and the second the DID.
+
+**Tell the relay.** A relay crawls a server by its hostname, and the new
+account is reachable from the server's own name: `did.json`'s
+`serviceEndpoint` above. So a relay already crawling this server needs no
+call for the new account's hostname. With `--relay-port` the server repeats
+its `com.atproto.sync.requestCrawl` at every start ("Discovery: announcing to
+a relay"), which step 8 was. Without it, ask the relay yourself, with the
+**server's** hostname:
+
+```sh
+curl -sS -X POST -H 'Content-Type: application/json' \
+  -d '{"hostname":"<server-hostname>"}' \
+  https://<relay>/xrpc/com.atproto.sync.requestCrawl
+```
+
+**What the verb refuses.** Every refusal below is made before it takes the
+lock or before anything is written, and leaves `data/` and `secrets/` as they
+were, byte for byte; it prints `account add: <message>` on stderr and exits 1.
+The messages are quoted from a run, with the DIDs and paths of that run
+shortened to `<did>` and `<path>`.
+
+| `account add` says | What it means | What to do |
+|---|---|---|
+| `data directory data/ is already locked by a running server (…)` | A server holds the lock. | `systemctl stop pds` (step 4). |
+| `<did> is already hosted (data/accounts/<did>/ exists) and secrets/accounts/<did>/password is not there to finish an interrupted add; there is nothing to add, and nothing was written` | The account exists and was finished. | Nothing; this is the answer to a second run. |
+| `<did> differs only by case from <other>, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written` | A hosted DID spelled with other capitals. | Choose another DID. |
+| `the handle <handle> is already the handle of <did> (handles compare ignoring case), and a handle names one account. Nothing was written` | A hosted account has the handle in any case. | Choose another handle. |
+| `--did <did> and --hostname <host> name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did did:web:<host>)` | The DID's host is the server's, spelled with other capitals. | Spell the DID as `--hostname` does. |
+| `no signing key at secrets/accounts/<did>/key.hex: write it first with `pdsd keygen --key --did <did> --handle <handle>`, giving this run's --handle. Nothing was written` | Step 5 was not run, or named another DID. | Run `keygen --key`. |
+| `signing key <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The key's mode is wider than `0600`. | `chmod 0600`. A key that was ever readable is a leaked key: generate another. |
+| `no password file at <path>: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written` | Step 6 was not run. | Write it. |
+| `password file <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The password file's mode is wider than `0600`. | `chmod 0600`. |
+| `<path>: the password file is empty` | The file has no password in it. | Write one. |
+| `data/ has no layout file and is not fresh (it holds …), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (…); nothing was written` | A directory from before account directories. | "Upgrading to account directories". |
+| `missing required flag --hostname` | A flag is missing (`--did`, `--handle` and `--hostname` are all required). | Pass it. |
+
+The first start after a run that stopped between the account's commit and the
+password's removal refuses with `serve: refusing to start: data/accounts/<did>/credential
+already exists and secrets/accounts/<did>/password is still present; the password is
+never stored, so delete secrets/accounts/<did>/password now that the credential holds
+it (…)`. Running step 7 again is the remedy, since it removes the file only after it
+checks the file against the stored credential; a bare `rm` of that one file also works.
+A password file that does not match the stored credential is refused as such, and
+nothing is removed.
+
+**What has and has not been run.** The verb and the server behind it are graded by
+`pds/test/account_add_test.mdk` and, through the built binary with two and then three
+accounts, by the two-account section of `pds/test/serve_e2e.sh`: both accounts'
+genesis quartets in order, logins, writes and their isolation, `did.json` and
+`atproto-did` by host, `listRepos` paging, a crash and restart, and a third account
+added while the server is stopped. Steps 1 to 3 (DNS, Caddy, the certificate) belong to
+the box and are not exercised there. This section's commands were also run once in
+a scratch directory standing in for `/opt/pds`, with `--hostname` and a `Host`
+header standing in for DNS and Caddy. They have **not** been run against the live
+box: the first real second account is the operator's.
 
 ## Upgrade note: pre-existing secrets at a wider mode
 

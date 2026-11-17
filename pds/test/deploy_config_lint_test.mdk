@@ -43,6 +43,7 @@ import string.{
   lines,
   replace,
   replaceAll,
+  split,
   startsWith,
   stripPrefix,
   stripSuffix,
@@ -51,7 +52,13 @@ import string.{
   unlines,
   words,
 }
-import test.{Expectation(..), expectFindings, expectNoFindings}
+import test.{
+  Expectation(..),
+  expectEqual,
+  expectFindings,
+  expectNoFindings,
+  fail,
+}
 import lib.resource_limits.{maxServerBlobBytes}
 import test_process.{scratchDir, underRoot}
 
@@ -534,6 +541,65 @@ firehoseTimeoutsIn : Result String String ->
 firehoseTimeoutsIn (Err e) = Err e
 firehoseTimeoutsIn (Ok path) = firehoseTimeouts path
 
+{- | The address list of every site a Caddyfile opens at brace depth 0, one
+   list of hostnames per site, in file order. Comment lines are skipped, and
+   so is a depth-0 `{` with no address, which is Caddy's global options
+   block and serves nothing.
+
+   One site block's directives cover every hostname in its address list. A
+   second block would need every directive of the roster again, and a
+   hostname given only to the second would be proxied without the first's
+   HSTS header, body limit and `X-Forwarded-For` pin. -}
+siteAddresses : List String -> List (List String)
+siteAddresses ls = siteAddressesAt 0 (filter (l => not (isComment l)) ls)
+
+siteAddressesAt : Int -> List String -> List (List String)
+siteAddressesAt _ [] = []
+siteAddressesAt depth (line :: rest) =
+  let later = siteAddressesAt (depth + braceDelta line) rest
+  match siteOpening depth line
+    Some hosts => hosts :: later
+    None => later
+
+-- | The hostnames of the site `line` opens, when it opens one.
+siteOpening : Int -> String -> Option (List String)
+siteOpening depth line =
+  let address = trim (optionOr "" (stripSuffix "{" (trim line)))
+  if depth == 0 && braceDelta line > 0 && address /= "" then
+    Some (map trim (split "," address))
+  else
+    None
+
+-- | The site address lists of the file at `path`.
+siteAddressesOf : String -> <FileRead> Result String (List (List String))
+siteAddressesOf path = match readFile path
+  Err e => Err "could not read \{path}: \{e}"
+  Ok content => Ok (siteAddresses (lines content))
+
+siteAddressesIn : Result String String ->
+  <FileRead> Result String (List (List String))
+siteAddressesIn (Err e) = Err e
+siteAddressesIn (Ok path) = siteAddressesOf path
+
+{- | One violation line unless `path` opens exactly one site block. The line
+   names every address list found, so a second block is read off the failure
+   rather than counted. -}
+siteBlockFindings : String -> <FileRead> Result String (List String)
+siteBlockFindings path = do
+  sites <- siteAddressesOf path
+  match sites
+    [_] => Ok []
+    _ => Ok [
+      "\{path}: opens \{intToString (length sites)} site blocks (\{debug sites}), not one: every hostname must share the one block's hardening directives",
+    ]
+
+-- | `siteBlockFindings` over a mutant, with the mutant's own failure
+-- reported as the check's.
+siteBlockFindingsIn : Result String String ->
+  <FileRead> Result String (List String)
+siteBlockFindingsIn (Err e) = Err e
+siteBlockFindingsIn (Ok path) = siteBlockFindings path
+
 {- | One violation line per `--bind` on the unit's command line, in both
    spellings an argument parser takes (`--bind ADDR` and `--bind=ADDR`).
 
@@ -646,6 +712,48 @@ test "Caddyfile has no TCP pass-through in front of pdsd" =
   expectNoFindings
     "pds/Caddyfile carries a layer4 pass-through"
     (presentForbidden (caddyfile ()) caddyForbidden)
+
+test "Caddyfile opens exactly one site block, so every hostname shares its directives" =
+  expectNoFindings
+    "pds/Caddyfile opens more or fewer than one site block"
+    (siteBlockFindings (caddyfile ()))
+
+test "site parser: hostnames in one comma-separated address list are one site" =
+  expectEqual
+    [["a.example.com", "b.example.com"]]
+    (siteAddresses [
+      "# a comment {",
+      "a.example.com, b.example.com {",
+      "\theader {",
+      "\t\tX-One \"1\"",
+      "\t}",
+      "}",
+    ])
+
+test "site parser: two blocks at depth 0 are two sites, in file order" =
+  expectEqual
+    [["a.example.com"], ["b.example.com"]]
+    (siteAddresses [
+      "a.example.com {",
+      "\trespond \"a\"",
+      "}",
+      "",
+      "b.example.com {",
+      "\trespond \"b\"",
+      "}",
+    ])
+
+test "site parser: a global options block is not a site" =
+  expectEqual
+    [["a.example.com"]]
+    (siteAddresses [
+      "{",
+      "\tadmin off",
+      "}",
+      "a.example.com {",
+      "\trespond \"a\"",
+      "}",
+    ])
 
 test "pds.service passes no --bind" =
   expectNoFindings
@@ -1204,6 +1312,56 @@ test "mutation control: the layer4 copy still passes the proxied roster" =
     "the layer4 copy was expected to pass the proxied roster"
     (missingIn (layer4InFront ()) caddyProxiedDirectives)
 
+{- | The Caddyfile with a second site block, for a second hostname, appended.
+
+   The block carries every directive the roster asks for, so the roster and
+   the proxied roster both still pass over this copy and only the one-site
+   check can tell it from the original. Both halves are asserted. -}
+withSecondSite : List String -> List String
+withSecondSite ls =
+  ls
+    ++ [
+      "",
+      "second.example.com {",
+      "\theader {",
+      "\t\tStrict-Transport-Security \"max-age=31536000\"",
+      "\t}",
+      "\trequest_body {",
+      "\t\tmax_size 5242880",
+      "\t}",
+      "\tlog {",
+      "\t\toutput stderr",
+      "\t}",
+      "\treverse_proxy 127.0.0.1:8080 {",
+      "\t\theader_up X-Forwarded-For {remote_host}",
+      "\t\ttransport http {",
+      "\t\t\tread_timeout 30s",
+      "\t\t}",
+      "\t}",
+      "}",
+    ]
+
+secondSiteCopy : Unit -> <Exec, FileRead, FileWrite, IO> Result String String
+secondSiteCopy () =
+  mutantOf (caddyfile ()) "Caddyfile.second-site" withSecondSite
+
+test "mutation control: a second site block in the Caddyfile is caught" =
+  expectFindings
+    "a second site block appended to the Caddyfile"
+    (siteBlockFindingsIn (secondSiteCopy ()))
+
+test "mutation control: the second-site copy still passes the directive roster" =
+  expectNoFindings
+    "the second-site copy was expected to pass the directive roster"
+    (missingIn (secondSiteCopy ()) caddyDirectives)
+
+test "mutation control: the second-site copy has the original's sites plus the second" =
+  match (siteAddressesOf (caddyfile ()), siteAddressesIn (secondSiteCopy ()))
+    (Ok before, Ok after) =>
+      expectEqual (before ++ [["second.example.com"]]) after
+    (Err e, _) => fail "could not read pds/Caddyfile: \{e}"
+    (_, Err e) => fail "could not make the second-site copy: \{e}"
+
 test "mutation control: a dropped egress IPAddressDeny range is caught" =
   expectFindings
     "a dropped egress IPAddressDeny range (172.16.0.0/12)"
@@ -1461,9 +1619,9 @@ declaredAssertions () =
     (readFile (underRoot "pds/test/deploy_config_lint_test.mdk"))
 
 assertionFloor : Int
-assertionFloor = 73
+assertionFloor = 80
 
-test "deploy_config_lint declares at least ASSERTION_FLOOR=73 `test` blocks" =
+test "deploy_config_lint declares at least ASSERTION_FLOOR=80 `test` blocks" =
   let want = ">= \{intToString assertionFloor} `test` blocks"
   match declaredAssertions ()
     Err e =>

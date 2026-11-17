@@ -330,6 +330,14 @@ asleep or otherwise unavailable:
   is not a persistent incident ledger.
 - Any S0/S1 found during recovery restarts the soak clock (step 4) once the
   fix is deployed, not once the service is merely back up.
+- **Do not add an account during an incident.** `pdsd account add` takes the
+  data-directory lock, so it needs the service stopped, and it changes what
+  every later start must accept: a refused start stops every hosted account,
+  not just the new one. A run as root, or a `--force-lock` against a server
+  that is still running, turns one incident into two. Add the account after
+  the service is healthy and acknowledged, by
+  [Adding an account](PDS-DEPLOY.md#adding-an-account), in a maintenance
+  window.
 
 ## 6a. Assume breach: the box is compromised
 

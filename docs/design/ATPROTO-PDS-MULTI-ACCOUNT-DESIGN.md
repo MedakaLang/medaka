@@ -1,15 +1,19 @@
 # atproto PDS: hosting more than one account
 
-**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`) and MA2 (`pds-b-an-account-is-one-directory`) are built on `pds-multi-account`; MA3 onward are not. Work lands on the long-running
+**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`), MA2 (`pds-b-an-account-is-one-directory`) and MA3 (`pds-c-an-operator-can-add-an-account`) are built on `pds-multi-account`; MA4 onward are not. Work lands on the long-running
 branch `pds-multi-account` (cut from `1a46b2288`) until CI is available again. The
-first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below.
+first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below. After MA3 an
+operator can add an account to a stopped server (§6, `docs/ops/PDS-DEPLOY.md`
+§ "Adding an account"), and the server hosts every account `data/accounts/` lists.
 
 The crash matrix that grades the on-disk rules (row IDs G*, M*, R*, E*, UP*, X*; decisions
 D-a to D-o) is [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md).
 
 This amends [`ATPROTO-PDS-DESIGN.md`](ATPROTO-PDS-DESIGN.md): its "Multi-repository
 (P14)" paragraph says the server hosts exactly one account through 0.1.0. That stays
-true of every released binary until MA3 lands. Everything else in that document
+true of every binary released before `pds-multi-account` merges; a binary built from
+that branch hosts the accounts `data/accounts/` lists and has `pdsd account add`.
+Everything else in that document
 (P1–P16) stands, and this design is written to keep P14 in particular: the pure core
 still performs no I/O.
 
@@ -303,7 +307,8 @@ data/
 secrets/
   token.hex                   the server's, optional, as today
   accounts/<did>/key.hex      the account's signing key
-  accounts/<did>/password     bootstrap only, deleted after first start
+  accounts/<did>/password     bootstrap only: `account add` removes it as its last
+                              step; with `serve --init` the operator deletes it
 ```
 
 - **The directory name is the DID.** A DID admits no `/` (`lib.atsyntax`), and it
@@ -345,9 +350,30 @@ secrets/
   refused, not only one with a top-level `head`: a partially upgraded directory
   whose `head` has already moved would otherwise look fresh. A layout-2 directory
   hosting no account is refused naming `--init`, and `--did` and `--handle` are
-  taken only with `--init` (a fresh install creates its first account that way,
-  until MA3's `account add`). Each refusal is decided before the lock is taken and
+  taken only with `--init` (a fresh install creates its first account with `--init`
+  or with `account add`). Each refusal is decided before the lock is taken and
   again under it, and leaves the directory byte-identical.
+- **Adding an account (MA3).** `pdsd account add --did D --handle H --hostname X
+  [--force-lock]`, with the server stopped. `keygen --key --did D --handle H` has
+  already written the account's key, and `secrets/accounts/D/password` holds its
+  password. The verb takes the data lock, so a running server refuses it with the
+  directory untouched, and it refuses, before any write and again under the lock,
+  every account the next start would refuse: a DID already hosted, a DID that
+  differs from a hosted one only by case, a handle that equals a hosted one
+  ignoring case, `requireDidHostnameCase` (which is why `--hostname` is required),
+  a key or password file wider than `0600`, a missing or empty one, and a layout-1
+  directory (which it sends to `upgrade-layout`). It then builds the account under
+  `accounts/.staging/D/` and publishes it with the one `rename` that creates every
+  account (`createAccount`), leaves its `genesis` `unplanned`, and removes the
+  password file last, after the credential that replaces it is durable. The next
+  `serve` emits the account's genesis quartet through the per-account genesis
+  machinery, after any open plan. It neither reads nor writes `events/`. On a fresh
+  data directory it writes `layout` first, so `serve --init` and `account add` are
+  two ways to make the first account, through one `createAccount`. A run
+  interrupted after the commit and before the password's removal is finished by
+  running it again. The row-by-row crash argument is
+  [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md)
+  § 9; `com.atproto.sync.listRepos` pages over the hosted accounts in DID order.
 
 ## 7. Identity and routing
 
@@ -357,6 +383,23 @@ reverse-proxies to the same loopback port with `Host` passed through, which is
 Caddy's default. The server then answers the two well-knowns by host (§4.2). An
 account whose handle is a different domain resolves by DNS TXT, as today, or by
 routing that domain here too.
+
+The Caddy template shows the hostnames as one comma-separated address list on its one
+site block, so every hostname gets the same hardening directives; a second block would
+need each directive again, and `pds/test/deploy_config_lint_test.mdk` refuses a
+Caddyfile with more than one. The operator's steps (DNS, the Caddy address list, the
+certificate, then `keygen`, the password file and `account add`) are
+`docs/ops/PDS-DEPLOY.md` § "Adding an account".
+
+**What was checked.** Through the built `pdsd`, with a `Host` header standing in for
+DNS and Caddy: each account's `did.json` and `atproto-did` answer by host, a `Host`
+that differs from the account's by case (`BOB.example.com`), by a port
+(`bob.example.com:443`) or by a trailing dot (`bob.example.com.`) answers the same
+account, and a host no account holds is `404` on both well-knowns, while
+`/xrpc/_health` answers `200` for it. `did.json`'s `serviceEndpoint` is the server's own
+`--hostname`, not the account's, so a relay that crawls the server needs no request for
+the new hostname. Caddy and DNS themselves are not exercised: those steps are the
+operator's.
 
 A hosted account whose DID is not a `did:web` on a routed hostname gets its
 repository hosted and no document served, which is today's behavior for such a
@@ -453,7 +496,7 @@ Each is one sprint. An account is hostable end to end after MA3.
 |---|---|---|---|
 | **MA1** | Does every request name its account before a handler runs? | `Hosting`, `PdsHost`, addressing, the two-handler seam, cross-account credential resolution, the login decoy, by-host well-knowns, the isolation tests. The shell threads a `Hosting` that holds the one account it loads today. Landed 2026-11-17. | none |
 | **MA2** | Is an account one directory? | The §6 layout, per-account keys and signers, event-log recovery over many heads, per-account genesis progress, the upgrade verb and its rehearsal, the server-wide blob budget. Landed 2026-11-17. | yes |
-| **MA3** | Can the operator add an account? | `pds account add` (offline, takes the data lock), `keygen` per account, `listRepos` paging, the deploy and Caddy documentation, a two-account end-to-end gate. | additive |
+| **MA3** | Can the operator add an account? | `pds account add` (offline, takes the data lock), `keygen` per account, `listRepos` paging, the deploy and Caddy documentation, a two-account end-to-end gate. Landed 2026-11-17. | additive |
 | **MA4** | Can an account stop being hosted? | Deactivate and delete, `#account` events with status, `getRepoStatus` states, backup and restore per account. | additive |
 | **MA5** | Can an account be created over the wire? | `createAccount`, gated by an admin credential or invite codes. Depends on the answer to §1. | additive |
 
