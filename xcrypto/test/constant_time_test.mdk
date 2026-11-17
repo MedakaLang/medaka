@@ -177,8 +177,8 @@ clean : String -> Result String Audit -> Expectation
 clean what audit = expectNoFindings what (findingsOf audit)
 
 -- | The audit ran and one of its findings holds every needle.
-flagged : String -> List String -> Result String Audit -> Expectation
-flagged what needles audit = match findingsOf audit
+redAudit : String -> List String -> Result String Audit -> Expectation
+redAudit what needles audit = match findingsOf audit
   Err e => Fail "\{what}: the audit could not run: \{e}" "findings" "an Err"
   Ok found => expectAll [
     expectFindings what (Ok found),
@@ -269,7 +269,7 @@ test "C2: an if on a secret comparison is red at O0, unseen at O2" = control
   (u32Subject "choose" chooseBody)
   (probe "choose" "choose a b")
   (audit => expectAll [
-    flagged "C2 at O0" ["O0:", "in audited lib.subject.choose"] (audit O0),
+    redAudit "C2 at O0" ["O0:", "in audited lib.subject.choose"] (audit O0),
     clean "C2 at O2" (audit O2),
   ])
 
@@ -277,16 +277,16 @@ test "C3: a panic guard on a secret bit is red at O0 and O2" = control
   (u32Subject "guarded" guardedBody)
   (probe "guarded" "guarded a b")
   (audit => expectAll [
-    flagged "C3 at O0" ["O0:", "in audited lib.subject.guarded"] (audit O0),
-    flagged "C3 at O2" ["O2:", "lib.subject.guarded"] (audit O2),
+    redAudit "C3 at O0" ["O0:", "in audited lib.subject.guarded"] (audit O0),
+    redAudit "C3 at O2" ["O2:", "lib.subject.guarded"] (audit O2),
   ])
 
 test "C4: an array read at a secret index is red at O0 and O2" = control
   (u32Subject "pick" pickBody)
   (probe "pick" "pick a b")
   (audit => expectAll [
-    flagged "C4 at O0" ["O0:", "in audited lib.subject.pick"] (audit O0),
-    flagged "C4 at O2" ["O2:", "lib.subject.pick"] (audit O2),
+    redAudit "C4 at O0" ["O0:", "in audited lib.subject.pick"] (audit O0),
+    redAudit "C4 at O2" ["O2:", "lib.subject.pick"] (audit O2),
   ])
 
 test "C5: Int addition on two secret bytes is red at O0 and O2" =
@@ -294,8 +294,8 @@ test "C5: Int addition on two secret bytes is red at O0 and O2" =
     { u32Subject "addBytes" "a + b" | signature = "Int -> Int -> Int" }
     (probe "addBytes" "U32.truncate (addBytes (ctTaint 200) (ctTaint 3))")
     (audit => expectAll [
-      flagged "C5 at O0" ["O0:", "in audited lib.subject.addBytes"] (audit O0),
-      flagged "C5 at O2" ["O2:", "lib.subject.addBytes"] (audit O2),
+      redAudit "C5 at O0" ["O0:", "in audited lib.subject.addBytes"] (audit O0),
+      redAudit "C5 at O2" ["O2:", "lib.subject.addBytes"] (audit O2),
     ])
 
 test "C6: a division by a public non-literal is red at O0 by the division arm" = control
@@ -304,7 +304,7 @@ test "C6: a division by a public non-literal is red at O0 by the division arm" =
   (audit =>
     let o0 = audit O0
     expectAll [
-      flagged "C6 at O0" ["division:", "lib.subject.scale"] o0,
+      redAudit "C6 at O0" ["division:", "lib.subject.scale"] o0,
       expectEqual (Ok []) (otherArms "division:" o0),
     ])
 
@@ -312,8 +312,8 @@ test "C7: a probe that declassifies before its taint line is red at O0 and O2" =
   (u32Subject "mix" mixBody)
   declassifiedProbe
   (audit => expectAll [
-    flagged "C7 at O0" ["liveness:", "taint r"] (audit O0),
-    flagged "C7 at O2" ["liveness:", "taint r"] (audit O2),
+    redAudit "C7 at O0" ["liveness:", "taint r"] (audit O0),
+    redAudit "C7 at O2" ["liveness:", "taint r"] (audit O2),
   ])
 
 {- | Without `@noinline` Medaka inlines `choose` into the probe, where its
@@ -325,7 +325,7 @@ test "C8: C2's subject inlined into the probe is red at O0" =
     (audit =>
       let o0 = audit O0
       expectAll [
-        flagged "C8 at O0" ["attribution:", "lib.subject.choose"] o0,
+        redAudit "C8 at O0" ["attribution:", "lib.subject.choose"] o0,
         expectEqual (Ok []) (otherArms "attribution:" o0),
       ])
 
@@ -333,16 +333,16 @@ test "C9: a probe that reads an uninitialised byte is red at O0 and O2" = contro
   (u32Subject "mix" mixBody)
   uninitProbe
   (audit => expectAll [
-    flagged "C9 at O0" ["origin:", "traced to a heap allocation"] (audit O0),
-    flagged "C9 at O2" ["origin:", "traced to a heap allocation"] (audit O2),
+    redAudit "C9 at O0" ["origin:", "traced to a heap allocation"] (audit O0),
+    redAudit "C9 at O2" ["origin:", "traced to a heap allocation"] (audit O2),
   ])
 
 test "C10: an allocation sized by a secret is red at O0 and O2" = control
   (u32Subject "sized" sizedBody)
   (probe "sized" "sized a b")
   (audit => expectAll [
-    flagged "C10 at O0" ["O0:", "in audited lib.subject.sized"] (audit O0),
-    flagged "C10 at O2" ["O2:", "lib.subject.sized"] (audit O2),
+    redAudit "C10 at O0" ["O0:", "in audited lib.subject.sized"] (audit O0),
+    redAudit "C10 at O2" ["O2:", "lib.subject.sized"] (audit O2),
   ])
 
 -- | A module the C11 probe does not audit, holding C2's branch.
@@ -376,7 +376,7 @@ test "C11: a secret if reached by a tail call from audited code is red at O0" =
     [("lib/helper.mdk", helperModule), ("lib/subject.mdk", tailedModule)]
     (probe "tailed" "tailed a b")
     (audit => expectAll [
-      flagged
+      redAudit
         "C11 at O0"
         ["O0:", "outside the probe's own code, in lib.helper.pickMax"]
         (audit O0),
@@ -399,7 +399,7 @@ test "C12: a secret if in a where-bound loop of an audited function is red at O0
   (u32Subject "choose" whereLoopBody)
   (probe "choose" "choose a b")
   (audit =>
-    flagged
+    redAudit
       "C12 at O0"
       ["O0:", "in audited go$lib.subject$0$lb", "lib.subject.choose"]
       (audit O0))
@@ -426,7 +426,7 @@ test "C13: a secret bit that decides an addition in a tail-called loop is red at
   (u32Subject "scaled" squareMultiplyBody)
   (probe "scaled" "scaled a b")
   (audit =>
-    flagged "C13 at O0" ["O0:", "in audited go$lib.subject$0$lb"] (audit O0))
+    redAudit "C13 at O0" ["O0:", "in audited go$lib.subject$0$lb"] (audit O0))
 
 -- | C2's branch in a monomorphic tail-called loop.
 tailMonoBody : String
@@ -443,7 +443,7 @@ test "C14: C2's if in a tail-called monomorphic loop is red at O0, unseen at O2"
   (u32Subject "choose" tailMonoBody)
   (probe "choose" "choose a b")
   (audit => expectAll [
-    flagged "C14 at O0" ["O0:", "in audited go$lib.subject$0$lb"] (audit O0),
+    redAudit "C14 at O0" ["O0:", "in audited go$lib.subject$0$lb"] (audit O0),
     clean "C14 at O2" (audit O2),
   ])
 
@@ -479,7 +479,7 @@ test "C15: a secret predicate in the lifted loop of list.findIndex, tail-called,
   println "index \{debug i}"
 """)
     (audit =>
-      flagged
+      redAudit
         "C15 at O0"
         ["O0:", "outside the probe's own code, in go$list$"]
         (audit O0))
@@ -557,7 +557,7 @@ test "C17: a secret if in a loop reached through two private helpers, inlined, i
     [("lib/subject.mdk", twoTailsModule)]
     (probe "choose" "choose a b")
     (audit =>
-      flagged
+      redAudit
         "C17 at O0"
         ["O0:", "in audited go$lib.subject$0$lb$inl"]
         (audit O0))
@@ -590,7 +590,7 @@ test "C18: C13's loop moved into an inlined private helper is red at O0" =
     [("lib/subject.mdk", helperLoopModule)]
     (probe "scaled" "scaled a b")
     (audit =>
-      flagged
+      redAudit
         "C18 at O0"
         ["O0:", "in audited go$lib.subject$0$lb$inl"]
         (audit O0))
@@ -637,7 +637,7 @@ test "C19: a secret if in the loop of an audited impl method the probe applies d
     [("lib/subject.mdk", implLoopModule)]
     (probe "W(..), unwrap" "unwrap (W a + W b)")
     (audit =>
-      flagged
+      redAudit
         "C19 at O0"
         ["O0:", "in audited go$lib.subject$0$lb$inl"]
         (audit O0))
@@ -1069,7 +1069,9 @@ test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
         go (n - 1) (if U32.toInt t.c0.b > 100 then t else t)""",
       ),
     ]
-    (flagged "the ChaCha20 mutant at O0" ["O0:", "in audited go$lib.chacha20$"])
+    (redAudit "the ChaCha20 mutant at O0" [
+      "O0:", "in audited go$lib.chacha20$"
+    ])
 
 -- | The same for the `where`-bound loop of HKDF's `blocks`, branching on the
 -- first byte of each block.
@@ -1089,4 +1091,4 @@ import u8 as U8""",
         "        t :: go (i + 1) (if U8.toInt t[0] > 100 then t else t)",
       ),
     ]
-    (flagged "the HKDF mutant at O0" ["O0:", "in audited go$lib.hkdf$"])
+    (redAudit "the HKDF mutant at O0" ["O0:", "in audited go$lib.hkdf$"])
