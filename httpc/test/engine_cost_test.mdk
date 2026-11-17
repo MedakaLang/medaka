@@ -1,0 +1,74 @@
+{- | The exchange engine's allocation grows linearly with the bytes it is fed.
+
+   Two scalings, each measured as the bytes allocated around one run of
+   `feedAll`, with every script cut into its pieces before the measurement
+   starts. A declared-length response fed in 1 KiB pieces at 64 KiB and at
+   4 MiB is 64 times the bytes: a linear engine allocates about 64 times as
+   much, and one that rebuilds its buffer on every feed about 4096 times. A
+   head of 60 KiB against one of 6 KiB, both in 64-byte pieces, is 10 times
+   the bytes: linear is about 10 times, a rescan of the head on every feed
+   about 100 times. Each bound is three times the linear ratio.
+
+   Runs natively: it is a measurement, and the interpreter allocates and
+   recurses differently. -}
+
+import bytes.{Bytes, encodeUtf8}
+import lib.engine.{maxWireBytes, start}
+import string.{repeat}
+import test.{Expectation, expectAll, expectAtMost, expectEqual}
+import testkit.script.{describe, feedAll, pieces}
+
+-- What one run of `feedAll` over `ps` allocated, with the step it reached.
+measure : List Bytes -> <IO> (Float, String)
+measure ps =
+  let before = allocBytes ()
+  let step = feedAll ps (start maxWireBytes)
+  (allocBytes () - before, describe step)
+
+-- A response whose declared body is `n` bytes.
+declared : Int -> Bytes
+declared n =
+  encodeUtf8
+    "HTTP/1.1 200 OK\r\ncontent-length: \{intToString n}\r\n\r\n\{repeat n "x"}"
+
+-- A response with an empty body whose head carries `n` fields of 1 KiB.
+longHead : Int -> Bytes
+longHead n =
+  encodeUtf8 "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\{repeat n field}\r\n"
+
+-- One field of 1024 bytes, its CRLF included.
+field : String
+field = "x-f: \{repeat 1017 "a"}\r\n"
+
+-- Both runs reach their expected step, and the larger allocates at most
+-- `bound` times what the smaller does.
+scaling : Float ->
+  (String, String) ->
+  List Bytes ->
+  List Bytes ->
+  <IO> Expectation
+scaling bound (wantSmall, wantLarge) small large =
+  let (allocSmall, stepSmall) = measure small
+  let (allocLarge, stepLarge) = measure large
+  expectAll [
+    expectEqual wantSmall stepSmall,
+    expectEqual wantLarge stepLarge,
+    expectAtMost bound (allocLarge / allocSmall),
+  ]
+
+test "a declared body fed in 1 KiB pieces: 64x the bytes allocate at most 192x" =
+  scaling
+    192.0
+    (
+      "Done 200 body=65536 bytes excess=0",
+      "Done 200 body=4194304 bytes excess=0",
+    )
+    (pieces 1024 (declared 65536))
+    (pieces 1024 (declared 4194304))
+
+test "a head fed in 64-byte pieces: 10x the bytes allocate at most 30x" =
+  scaling
+    30.0
+    ("Done 200 body=0 bytes excess=0", "Done 200 body=0 bytes excess=0")
+    (pieces 64 (longHead 6))
+    (pieces 64 (longHead 60))

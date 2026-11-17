@@ -1,0 +1,125 @@
+-- Tests for `testkit/script.mdk`: how `pieces` cuts, how `feedAll` counts the
+-- pieces it did not feed, when `feedAllThenClose` closes, and the name
+-- `describe` gives each step.
+
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import lib.engine.{Step(..), start}
+import lib.error.{Budget(..), Ceiling(..), HttpError(..), RedirectRefusal(..)}
+import string.{concat}
+import test.{expectEach, expectEqual}
+import testkit.script.{describe, feedAll, feedAllThenClose, pieces}
+
+texts : List Bytes -> List (Option String)
+texts = map B.decodeUtf8
+
+response : String
+response = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nhi"
+
+test "pieces cuts in order, the last piece shorter" = expectEach [
+  (
+    "3s",
+    expectEqual
+      [Some "abc", Some "def", Some "g"]
+      (texts (pieces 3 (encodeUtf8 "abcdefg"))),
+  ),
+  (
+    "1s",
+    expectEqual [Some "a", Some "b"] (texts (pieces 1 (encodeUtf8 "ab"))),
+  ),
+  (
+    "longer than the bytes",
+    expectEqual [Some "ab"] (texts (pieces 7 (encodeUtf8 "ab"))),
+  ),
+  (
+    "a size below 1",
+    expectEqual [Some "ab"] (texts (pieces 0 (encodeUtf8 "ab"))),
+  ),
+  ("no bytes", expectEqual [] (texts (pieces 7 (encodeUtf8 "")))),
+  (
+    "the pieces join back to the bytes",
+    expectEqual
+      (Some response)
+      (B.decodeUtf8 (B.concat (pieces 7 (encodeUtf8 response)))),
+  ),
+]
+
+test "feedAll counts the pieces after the response's end as excess" = expectEach
+  [
+    (
+      "excess in the same piece",
+      expectEqual
+        "Done 200 body=2 bytes excess=3"
+        (describe (feedAll [encodeUtf8 "\{response}abc"] (start 4096))),
+    ),
+    (
+      "excess in later pieces",
+      expectEqual
+        "Done 200 body=2 bytes excess=3"
+        (describe
+          (feedAll
+            [encodeUtf8 response, encodeUtf8 "a", encodeUtf8 "bc"]
+            (start 4096))),
+    ),
+    (
+      "no pieces",
+      expectEqual "NeedMore" (describe (feedAll [] (start 4096))),
+    ),
+  ]
+
+test "feedAll stops at a failure" =
+  expectEqual
+    "Failed CeilingExceeded WireCeiling"
+    (describe
+      (feedAll [encodeUtf8 "HTTP/1.1 2", encodeUtf8 response] (start 5)))
+
+test "feedAllThenClose closes only an engine that needs more" = expectEach [
+  (
+    "needs more",
+    expectEqual
+      "Done 200 body=3 bytes excess=0"
+      (describe
+        (feedAllThenClose
+          [encodeUtf8 "HTTP/1.1 200 OK\r\n\r\nabc"]
+          (start 4096))),
+  ),
+  (
+    "already done",
+    expectEqual
+      "Done 200 body=2 bytes excess=0"
+      (describe (feedAllThenClose [encodeUtf8 response] (start 4096))),
+  ),
+  (
+    "nothing",
+    expectEqual
+      "Failed NoResponse"
+      (describe (feedAllThenClose [] (start 4096))),
+  ),
+]
+
+test "describe names each error's constructor and no text" =
+  expectEqual
+    (concat [
+      "Failed RequestRefused|Failed ConnectFailed|Failed TransportFailed|",
+      "Failed BudgetSpent Deadline|Failed NoResponse|Failed ResponseMalformed|",
+      "Failed CeilingExceeded InterimCeiling|Failed RedirectRefused TooManyHops|",
+      "Failed RedirectRefused Downgrade|Failed RedirectRefused UserinfoInLocation|",
+      "Failed RedirectRefused BadLocation|Failed RedirectRefused UnsupportedScheme|",
+    ])
+    (concat
+      (map
+        (e => describe (Failed e) ++ "|")
+        [
+          RequestRefused "a",
+          ConnectFailed "b",
+          TransportFailed "c",
+          BudgetSpent Deadline,
+          NoResponse,
+          ResponseMalformed "d",
+          CeilingExceeded InterimCeiling "e",
+          RedirectRefused TooManyHops,
+          RedirectRefused Downgrade,
+          RedirectRefused UserinfoInLocation,
+          RedirectRefused (BadLocation "f"),
+          RedirectRefused (UnsupportedScheme "g"),
+        ]))
