@@ -2135,13 +2135,14 @@ armCollations db sel = do
 -- any other expression.  `SELECT *` takes every source column's.
 armColumnTypes : Db -> Select -> Result String (List (Option C.ColumnType))
 armColumnTypes db sel = do
-  triples <- sourceTriples db sel
+  scope <- sourceTables db sel
   match sel.columns
-    [] => Ok (flatMap starColumnTypes triples)
-    cols => Ok (map (operandType (mkJoinLookup triples)) cols)
+    [] => Ok (flatMap starColumnTypes scope)
+    cols => Ok (map (operandType (mkJoinLookup scope)) cols)
 
-starColumnTypes : (String, C.Table, Int) -> List (Option C.ColumnType)
-starColumnTypes (_, table, _) = map (c => Some (C.typeOfColumn c)) table.columns
+starColumnTypes : ScopedTable -> List (Option C.ColumnType)
+starColumnTypes (ScopedTable { scopedTable = table }) =
+  map (c => Some (C.typeOfColumn c)) table.columns
 
 collationsOfTypes : List (Option C.ColumnType) -> Result String (List Collation)
 collationsOfTypes types = traverse (t => pairCollation t None) types
@@ -2227,9 +2228,9 @@ resolveResultRefs : Db -> Select -> Result String Select
 resolveResultRefs db sel = match (sel.groupBy, sel.orderBy)
   ([], []) => Ok sel
   _ => do
-    triples <- sourceTriples db sel
-    let lookup = mkJoinLookup triples
-    let results = resultColumns sel triples
+    scope <- sourceTables db sel
+    let lookup = mkJoinLookup scope
+    let results = resultColumns sel scope
     gb <- resolveTerms RefGroupBy lookup results sel.groupBy
     keys <- resolveTerms RefOrderBy lookup results (map fst sel.orderBy)
     let ob = zipKeys keys (map snd sel.orderBy)
@@ -2238,22 +2239,22 @@ resolveResultRefs db sel = match (sel.groupBy, sel.orderBy)
 -- The result columns of a `Select`, each with its alias: the projection list, or
 -- for `SELECT *` every source column in order (named through its table when a
 -- join or an alias could make the bare name ambiguous).
-resultColumns : Select ->
-  List (String, C.Table, Int) ->
-  List (SqlExpr, Option String)
-resultColumns sel triples = match sel.columns
-  [] =>
-    map (e => (e, None)) (flatMap (starExprs (isSingleTableSelect sel)) triples)
+resultColumns : Select -> List ScopedTable -> List (SqlExpr, Option String)
+resultColumns sel scope = match sel.columns
+  [] => map (e => (e, None)) (flatMap (starExprsFor sel) scope)
   cols => zipAliases cols sel.columnAliases
 
-starExprs : Bool -> (String, C.Table, Int) -> List SqlExpr
-starExprs bare (eff, table, _) =
-  map
-    (c => ECol (if bare then
-      bareColumn (columnLabel c)
-    else
-      qualifiedColumn eff (columnLabel c)))
-    table.columns
+starExprsFor : Select -> ScopedTable -> List SqlExpr
+starExprsFor sel =
+  if isSingleTableSelect sel then bareStarExprs else qualifiedStarExprs
+
+bareStarExprs : ScopedTable -> List SqlExpr
+bareStarExprs (ScopedTable { scopedTable = table }) =
+  map (c => ECol (bareColumn (columnLabel c))) table.columns
+
+qualifiedStarExprs : ScopedTable -> List SqlExpr
+qualifiedStarExprs (ScopedTable { scopedName = eff, scopedTable = table }) =
+  map (c => ECol (qualifiedColumn eff (columnLabel c))) table.columns
 
 columnLabel : C.Column -> String
 columnLabel c = c.name
@@ -2541,13 +2542,13 @@ columnTypeOfArm db arm = match arm.columns
     lookup <- selectResolver db arm
     Ok (operandType lookup e)
   [] => do
-    triples <- sourceTriples db arm
-    Ok (onlyColumnType triples)
+    scope <- sourceTables db arm
+    Ok (onlyColumnType scope)
   _ => Ok None
 
 -- `SELECT *` over a source of exactly one column is that column.
-onlyColumnType : List (String, C.Table, Int) -> Option C.ColumnType
-onlyColumnType [(_, table, _)] = match table.columns
+onlyColumnType : List ScopedTable -> Option C.ColumnType
+onlyColumnType [ScopedTable { scopedTable = table }] = match table.columns
   [c] => Some (C.typeOfColumn c)
   _ => None
 onlyColumnType _ = None
@@ -2555,25 +2556,27 @@ onlyColumnType _ = None
 -- The resolver over a `Select`'s own tables (no rows read).
 selectResolver : Db -> Select -> Result String Resolver
 selectResolver db sel = do
-  triples <- sourceTriples db sel
-  Ok (mkJoinLookup triples)
+  scope <- sourceTables db sel
+  Ok (mkJoinLookup scope)
 
-sourceTriples : Db -> Select -> Result String (List (String, C.Table, Int))
-sourceTriples db sel =
-  triplesFrom
+sourceTables : Db -> Select -> Result String (List ScopedTable)
+sourceTables db sel =
+  tablesFrom
     db
     ((sel.from, optOr sel.fromAlias sel.from) :: map joinRefPair sel.joins)
     0
 
-triplesFrom : Db ->
+tablesFrom : Db ->
   List (String, String) ->
   Int ->
-  Result String (List (String, C.Table, Int))
-triplesFrom _ [] _ = Ok []
-triplesFrom db ((real, eff) :: rest) off = do
+  Result String (List ScopedTable)
+tablesFrom _ [] _ = Ok []
+tablesFrom db ((real, eff) :: rest) off = do
   table <- findTable db real
-  more <- triplesFrom db rest (off + viewWidth table)
-  Ok ((eff, table, off) :: more)
+  more <- tablesFrom db rest (off + viewWidth table)
+  Ok
+    (ScopedTable { scopedName = eff, scopedTable = table, scopedOffset = off }
+      :: more)
 
 firstCellOf : List Cell -> Cell
 firstCellOf [] = CNull
@@ -2790,16 +2793,18 @@ runPipelineJoined db sel0 = do
 runJoined : Db -> Select -> Result String (List (List Cell))
 runJoined db (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
-    (lookup, mask, rawRows) <- sourceRows db tbl fa js
+    src <- sourceRows db tbl fa js
+    let lookup = src.rowsLookup
     pred <- compileWhere lookup w
-    let kept = filter pred rawRows
+    let kept = filter pred src.rowsCells
     if isAggregate gb h ob cols then
       runGrouped lookup gb h ob cols kept
     else
-      runFlat mask lookup ob cols kept
+      runFlat src.rowsMask lookup ob cols kept
 
--- FROM + JOINs → (combined column resolver, `SELECT *` mask, materialized wide
--- rows).  A wide row is each table's declared cells and its hidden rowid slot.
+-- FROM + JOINs → the combined column resolver, the `SELECT *` mask and the
+-- materialized wide rows.  A wide row is each table's declared cells and its
+-- hidden rowid slot.
 --
 -- An aliased `from` table with NO joins still routes through the join machinery
 -- (a one-table `mkJoinLookup`) so that `alias.column` resolves and the real name
@@ -2810,13 +2815,24 @@ sourceRows : Db ->
   String ->
   Option String ->
   List Join ->
-  Result String (Resolver, List Bool, List (List Cell))
+  Result String SourceRows
 sourceRows db tbl fromAlias js = do
   let fromRef = (tbl, optOr fromAlias tbl)
   infos <- gatherJoinInfos db (fromRef :: map joinRefPair js) 0 []
   let lookup = mkJoinLookup (map infoLookup infos)
   joined <- runJoins lookup infos js
-  Ok (lookup, joinMask infos, joined)
+  Ok SourceRows {
+    rowsLookup = lookup,
+    rowsMask = joinMask infos,
+    rowsCells = joined,
+  }
+
+-- What `sourceRows` hands the query pipeline.
+data SourceRows = SourceRows {
+  rowsLookup : Resolver,
+  rowsMask : List Bool,
+  rowsCells : List (List Cell),
+}
 
 -- (real table name to scan, effective name to resolve qualified references by).
 joinRefPair : Join -> (String, String)
@@ -3455,6 +3471,15 @@ compileWhere lookup (Some e) = compilePred lookup e
 -- Join execution: gather tables, combined lookup, nested-loop join
 -- ---------------------------------------------------------------------------
 
+-- A table in a query's scope: the name qualified references resolve by (the
+-- alias when there is one), the table, and the slot where its cells start in
+-- the combined row.
+data ScopedTable = ScopedTable {
+  scopedName : String,
+  scopedTable : C.Table,
+  scopedOffset : Int,
+}
+
 -- One table of a FROM clause: the name qualified references resolve by (the
 -- alias when there is one), the table, its rows as a query sees them
 -- (`queryRowsCells`), the slot where its cells start in the combined row and
@@ -3501,9 +3526,10 @@ gatherJoinInfos db ((real, eff) :: rest) off acc = do
       }
       :: acc)
 
--- A source projected to the (name, table, offset) triple the lookup needs.
-infoLookup : JoinSource -> (String, C.Table, Int)
-infoLookup (JoinSource { srcName = n, srcTable = t, srcOffset = o }) = (n, t, o)
+-- A source projected to the scope entry the lookup needs.
+infoLookup : JoinSource -> ScopedTable
+infoLookup (JoinSource { srcName = n, srcTable = t, srcOffset = o }) =
+  ScopedTable { scopedName = n, scopedTable = t, scopedOffset = o }
 
 infoCells : JoinSource -> List (List Cell)
 infoCells (JoinSource { srcRows = rs }) = rs
@@ -3525,20 +3551,17 @@ tableMask table = map (_ => True) table.columns ++ [False]
 -- Build the combined column resolver over the ordered table infos.  A qualified
 -- `table.column` resolves within that table (offset + its column index); a bare
 -- `column` resolves by `lookupBare`.
-mkJoinLookup : List (String, C.Table, Int) -> Resolver
+mkJoinLookup : List ScopedTable -> Resolver
 mkJoinLookup infos (ColumnName { qualifier = (Some tbl), column = col }) =
   lookupQualified infos tbl col
 mkJoinLookup infos (ColumnName { qualifier = None, column = col }) =
   lookupBare infos col
 
-lookupQualified : List (String, C.Table, Int) ->
-  String ->
-  String ->
-  Option C.ColumnRef
+lookupQualified : List ScopedTable -> String -> String -> Option C.ColumnRef
 lookupQualified xs0 tbl col = go xs0
   where
     go [] = None
-    go ((name, table, off) :: rest) =
+    go ((ScopedTable { scopedName = name, scopedTable = table, scopedOffset = off }) :: rest) =
       if toLower name == toLower tbl then
         map (shiftRef off) (C.columnRef table col)
       else
@@ -3548,16 +3571,19 @@ lookupQualified xs0 tbl col = go xs0
 -- declaring it make it ambiguous.  Only when no table declares it can it be a
 -- rowid name, and then only of the one table in scope: with several tables a
 -- bare rowid name is ambiguous even when every table has one.
-lookupBare : List (String, C.Table, Int) -> String -> Option C.ColumnRef
+lookupBare : List ScopedTable -> String -> Option C.ColumnRef
 lookupBare infos col = match filter (declaresColumn col) infos
-  [(_, table, off)] => map (shiftRef off) (C.columnRef table col)
+  [ScopedTable { scopedTable = table, scopedOffset = off }] =>
+    map (shiftRef off) (C.columnRef table col)
   [] => match infos
-    [(_, table, off)] => map (shiftRef off) (C.columnRef table col)
+    [ScopedTable { scopedTable = table, scopedOffset = off }] =>
+      map (shiftRef off) (C.columnRef table col)
     _ => None
   _ => None
 
-declaresColumn : String -> (String, C.Table, Int) -> Bool
-declaresColumn col (_, table, _) = isSome (C.columnIndex table col)
+declaresColumn : String -> ScopedTable -> Bool
+declaresColumn col (ScopedTable { scopedTable = table }) =
+  isSome (C.columnIndex table col)
 
 -- The same reference seen from a row that holds `off` cells before this table.
 shiftRef : Int -> C.ColumnRef -> C.ColumnRef
