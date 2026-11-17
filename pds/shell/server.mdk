@@ -181,7 +181,14 @@ import shell.eventlog.{
   eventLogStage,
 }
 import shell.datadir.{DataDir}
-import shell.layout.{accountDataDir}
+import shell.layout.{
+  AccountPlace,
+  accountDataDir,
+  accountPlace,
+  placeAccount,
+  placeHome,
+  placeLog,
+}
 import shell.rows.{Serve, ServeDeadline, Wire}
 import shell.persist.{
   persistCredential,
@@ -613,13 +620,7 @@ persistAddressed dir nowSeconds before handled = match handled.addressed
     hostingByDid (accountDid account) handled.hosting,
   )
     (Some (_, was), Some (_, now)) =>
-      persistTransition
-        dir
-        (accountDataDir dir account)
-        (accountDid account)
-        nowSeconds
-        was
-        now
+      persistTransition (accountPlace dir account) nowSeconds was now
     _ => Err "the addressed account is not hosted"
 
 {- | Charge the per-DID updateHandle limit a handler's answer owes, if it
@@ -679,26 +680,25 @@ announceIdentity dir nowSeconds did handle =
    reference nothing, are referenced by nothing, and create no directory, so
    their position is free.
 
-   `log` is the data directory whose event log the commit's event goes to,
-   and `account` the directory of the account `did` names, where every half
-   of its `Store` is kept: nothing here writes another account's files. -}
+   `place` holds the data directory whose event log the commit's event goes
+   to, and the directory of the account the event names, where every half of
+   its `Store` is kept: nothing here writes another account's files. -}
 export
-persistTransition : DataDir d ->
-  DataDir d ->
-  String ->
+persistTransition : AccountPlace d ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistTransition log account did nowSeconds before after = do
+persistTransition place nowSeconds before after = do
+  let home = placeHome place
   () <- if blobsMoved before after then
-    persistBlobHalf account before after
+    persistBlobHalf home before after
   else
     Ok ()
-  () <- persistRepoHalf log account did nowSeconds before after
-  () <- persistCredentialHalf account before after
-  () <- persistPreferencesHalf account before after
-  persistSessionsHalf account before after
+  () <- persistRepoHalf place nowSeconds before after
+  () <- persistCredentialHalf home before after
+  () <- persistPreferencesHalf home before after
+  persistSessionsHalf home before after
 
 {- | Persist the open session set when the transition moved it, which the
    three session routes do: createSession opens a family, refreshSession
@@ -782,21 +782,25 @@ repoAdvanced before after = match (storeRepo before, storeRepo after)
    header sets out each crash point. A persist that fails takes the staged
    entry back down with it, so a write the client was told did not happen
    leaves no event behind claiming it did. -}
-persistRepoHalf : DataDir d ->
-  DataDir d ->
-  String ->
+persistRepoHalf : AccountPlace d ->
   Int ->
   Store ->
   Store ->
   <FileRead d, FileWrite d> Result String Unit
-persistRepoHalf log account did nowSeconds before after = match storeRepo after
+persistRepoHalf place nowSeconds before after = match storeRepo after
   None => Ok ()
   Some next =>
     if not (repoAdvanced before after) then
       Ok ()
     else do
-      _ <- stageCommitEvent log did nowSeconds (storeRepo before) next
-      match persistRepo account (storeRepo before) next
+      let log = placeLog place
+      _ <- stageCommitEvent
+        log
+        (accountDid (placeAccount place))
+        nowSeconds
+        (storeRepo before)
+        next
+      match persistRepo (placeHome place) (storeRepo before) next
         Err message => match eventLogDiscardStaged log
           Err _ => Err message
           Ok () => Err message

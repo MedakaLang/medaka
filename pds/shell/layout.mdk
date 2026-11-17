@@ -112,6 +112,57 @@ accountDataDir : DataDir d -> Account -> DataDir d
 accountDataDir (DataDir root) account =
   DataDir "\{root}accounts/\{accountDid account}/"
 
+{- | Where one account's state is kept: the data directory whose event log
+   its events go to, the account's own directory under that directory's
+   `accounts/`, and the `Account` both are for.
+
+   The log and the home are the same type, so a function taking them as two
+   arguments accepts them swapped and writes events into an account
+   directory. A place is built from one account and one data directory
+   (`accountPlace`), so the home it holds is always that account's and the
+   DID its events name is always the one that directory is named by. -}
+export data AccountPlace (d : Authority FileWrite*) = AccountPlace {
+  logDir : DataDir d,
+  homeDir : DataDir d,
+  placed : Account,
+}
+
+-- | The place of `account` under `dir`: `dir`'s event log, and the directory
+-- `accountDataDir` names.
+export
+accountPlace : DataDir d -> Account -> AccountPlace d
+accountPlace dir account = AccountPlace {
+  logDir = dir,
+  homeDir = accountDataDir dir account,
+  placed = account,
+}
+
+{- | A place whose account state and event log share one directory, for a
+   test driver that persists into a scratch directory with no `accounts/`
+   under it. A server never builds one. -}
+export
+flatPlace : DataDir d -> Account -> AccountPlace d
+flatPlace dir account = AccountPlace {
+  logDir = dir,
+  homeDir = dir,
+  placed = account,
+}
+
+-- | The data directory whose event log `place`'s events go to.
+export
+placeLog : AccountPlace d -> DataDir d
+placeLog place = place.logDir
+
+-- | The directory that holds `place`'s account state.
+export
+placeHome : AccountPlace d -> DataDir d
+placeHome place = place.homeDir
+
+-- | The account `place` is for.
+export
+placeAccount : AccountPlace d -> Account
+placeAccount place = place.placed
+
 -- | The directory every account's secrets live under.
 export
 secretsAccountsDir : DataDir "secrets/accounts/*"

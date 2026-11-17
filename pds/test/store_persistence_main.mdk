@@ -111,7 +111,7 @@ import shell.blobfile.{
 -- The gate has to plant INSIDE a shard that really exists for a leaf-level
 -- case to be a leaf-level case, so it names shards the way both stores do.
 import shell.blockfile.{blockFileRead, shardName}
-import shell.datadir.{DataDir, dataDirAt}
+import shell.datadir.{dataDirAt}
 import shell.eventlog.{
   EventLogRecovery(..),
   eventLogApplyRecovery,
@@ -134,16 +134,19 @@ import shell.persist.{
   persistSweepStagedBlocks,
 }
 import shell.genesis.{
-  GenesisAccount(..),
   GenesisRow,
   completeAccountsGenesis,
   planAccountsGenesis,
 }
 import shell.layout.{
+  AccountPlace,
   Layout(..),
   accountDataDir,
+  accountPlace,
   createAccount,
+  flatPlace,
   hostedAccounts,
+  placeHome,
   readLayout,
   writeGenesisProgress,
   writeLayout,
@@ -162,6 +165,13 @@ secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
 
 accountDid : String
 accountDid = "did:plc:persistencefixture000000"
+
+-- The fixture account, admitted, for the drivers that persist or announce it.
+fixtureAccount : Account
+fixtureAccount =
+  resultOrPanic
+    "store_persistence: fixture account not admitted"
+    (makeAccount accountDid genesisHandle)
 
 mustHex : String -> Bytes
 mustHex text = resultOrPanic "store_persistence: malformed hex" (decode text)
@@ -727,9 +737,7 @@ runTransition dir =
   let before = fixtureStore (olderRepo ())
   let after = putBlobs blobFixtures (storeWithRepo (fixtureRepo ()) before)
   match (persistTransition
-    (dataDirAt dir)
-    (dataDirAt dir)
-    accountDid
+    (flatPlace (dataDirAt dir) fixtureAccount)
     eventFixtureTime
     before
     after)
@@ -775,9 +783,7 @@ churnSeed dir index0 limit store0 = go index0 store0
       else
         let next = putBlobs [churnRow index] store
         match (persistTransition
-          (dataDirAt dir)
-          (dataDirAt dir)
-          accountDid
+          (flatPlace (dataDirAt dir) fixtureAccount)
           eventFixtureTime
           store
           next)
@@ -813,9 +819,7 @@ runBlobChurnAdd dir =
   let row = churnRow churnCount
   let after = putBlobs [row] before
   match (persistTransition
-    (dataDirAt dir)
-    (dataDirAt dir)
-    accountDid
+    (flatPlace (dataDirAt dir) fixtureAccount)
     eventFixtureTime
     before
     after)
@@ -881,9 +885,7 @@ runBlockChurnAdd dir =
   let before = fixtureStore prior
   let after = storeWithRepo next before
   match (persistTransition
-    (dataDirAt dir)
-    (dataDirAt dir)
-    accountDid
+    (flatPlace (dataDirAt dir) fixtureAccount)
     eventFixtureTime
     before
     after)
@@ -916,9 +918,7 @@ runBlobRetypeSeed dir =
   let before = fixtureStore (olderRepo ())
   let after = putBlobs [retypeRow retypeFirstType] before
   match (persistTransition
-    (dataDirAt dir)
-    (dataDirAt dir)
-    accountDid
+    (flatPlace (dataDirAt dir) fixtureAccount)
     eventFixtureTime
     before
     after)
@@ -941,9 +941,7 @@ runBlobRetypeAdd dir =
     putBlobs [retypeRow retypeFirstType] (fixtureStore (olderRepo ()))
   let after = putBlobs [retypeRow retypeSecondType] before
   match (persistTransition
-    (dataDirAt dir)
-    (dataDirAt dir)
-    accountDid
+    (flatPlace (dataDirAt dir) fixtureAccount)
     eventFixtureTime
     before
     after)
@@ -1339,12 +1337,7 @@ genesisStart dir nowSeconds = do
   let account = dataDirAt (genesisAccountPath dir)
   (head, blocks) <- persistLoad account
   repo <- repoFromBlocks accountDid mustSecret head blocks
-  let owner = GenesisAccount {
-    did = accountDid,
-    handle = genesisHandle,
-    repo = repo,
-  }
-  planned <- planStart dir [(account, owner)]
+  planned <- planStart dir [(accountPlace (dataDirAt dir) fixtureAccount, repo)]
   applyStart dir planned nowSeconds
 
 runGenesisResume : String -> <IO, FileRead, FileWrite> Unit
@@ -1403,7 +1396,7 @@ runGenesisInit dir =
    it returns is recovery, that next sequence, and what every account's
    quartet is owed. -}
 planStart : String ->
-  List (DataDir *, GenesisAccount) ->
+  List (AccountPlace *, Repo) ->
   <FileRead> Result String (EventLogRecovery, Int, List (GenesisRow *))
 planStart dir accounts = do
   let log = dataDirAt dir
@@ -1502,19 +1495,15 @@ runVerbAdd dir index = match toInt index
 -- One hosted account's directory and repository, loaded as a start loads it.
 loadAccount : String ->
   Account ->
-  <FileRead> Result String (DataDir *, GenesisAccount)
+  <FileRead> Result String (AccountPlace *, Repo)
 loadAccount dir hosted = do
-  let did = H.accountDid hosted
-  let account = dataDirAt (accountPath dir did)
-  (head, blocks) <- persistLoad account
-  repo <- repoFromBlocks did mustSecret head blocks
-  Ok (
-    account,
-    GenesisAccount { did = did, handle = H.accountHandle hosted, repo = repo },
-  )
+  let place = accountPlace (dataDirAt dir) hosted
+  (head, blocks) <- persistLoad (placeHome place)
+  repo <- repoFromBlocks (H.accountDid hosted) mustSecret head blocks
+  Ok (place, repo)
 
-headOf : GenesisAccount -> String
-headOf account = cidToString (repoCommitCid (repoLatestCommit account.repo))
+headOf : Repo -> String
+headOf repo = cidToString (repoCommitCid (repoLatestCommit repo))
 
 {- | A start over every hosted account, in the order the crash matrix fixes
    (§1): load every account, plan recovery against every head, plan every
@@ -1625,10 +1614,10 @@ stageAnchor _ "none" _ = Ok None
 stageAnchor dir kind index = match toInt index
   None => Err "stage takes an account index: \{index}"
   Some n => do
-    (_, account) <- loadAccount dir (crashAccount n)
+    (_, repo) <- loadAccount dir (crashAccount n)
     match kind
-      "head" => Ok (Some (headOf account))
-      "root" => Ok (Some (cidToString (repoRootCid account.repo)))
+      "head" => Ok (Some (headOf repo))
+      "root" => Ok (Some (cidToString (repoRootCid repo)))
       _ => Err "stage takes head, root or none: \{kind}"
 
 -- ── account directories (crash matrix sequence 2, section 3) ───────────────
@@ -1722,7 +1711,11 @@ runLayoutWrite dir index = match toInt index
           (storeWithPreferences
             fixturePrefs
             (putBlobs blobFixtures (storeWithRepo next before)))
-      persistTransition (dataDirAt dir) home did eventFixtureTime before after
+      persistTransition
+        (accountPlace (dataDirAt dir) account)
+        eventFixtureTime
+        before
+        after
     match written
       Err message => panic "store_persistence: layout-write failed: \{message}"
       Ok () => println "LAYOUT-WRITE: OK \{did}"
