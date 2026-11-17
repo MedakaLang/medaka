@@ -16,14 +16,17 @@ import test.{
   expectFalse,
   expectTrue,
 }
-import test.ddl_shapes.{censusShapes, extraShapes}
+import test.ddl_shapes.{censusShapes, extraShapes, keywordNames}
+import parsec.lib.parser.{runParser}
 import lib.catalog.{
+  Affinity(..),
   Column(..),
   Index(..),
   SchemaEntry(..),
   Table(..),
   catalogOf,
   columnIndex,
+  createTableP,
   entries,
   hasIndexes,
   indexServing,
@@ -35,7 +38,7 @@ import lib.catalog.{
   tables,
   unreadableTables,
 }
-import list.{get}
+import list.{get, head, replicate}
 import string.{contains}
 
 -- ── Reading a shape ─────────────────────────────────────────────────────────
@@ -63,6 +66,9 @@ tableNameOf t = t.name
 
 tableColNames : Table -> List String
 tableColNames t = map colNameOf t.columns
+
+tableColTypes : Table -> List String
+tableColTypes t = map colTypeOf t.columns
 
 -- A blocker is graded by the construct it names: `Some "DEFAULT"` holds when the
 -- reason mentions DEFAULT.  A wanted `None` must be `None`.
@@ -452,6 +458,170 @@ test "X21 a primary key with a conflict clause blocks writes" =
 test "X22 a line comment holding ) and , ends at the newline" =
   extra 22 ["a", "b", "d"] ["", "", ""] [] None None
 
+-- The shapes below are graded against `sqlite3` 3.46: `PRAGMA table_xinfo`
+-- gives each type as the dequoted first word of its span (or the span itself
+-- when it starts with a bare word), and `sqlite_master` holds an
+-- autoindex entry exactly when the key is not the rowid alias.
+
+test "X23 a quoted NOT NULL is a type, not a constraint" =
+  extra 23 ["a", "b"] ["\"NOT NULL\"", "TEXT"] [] None None
+
+test "X24 a quoted DEFAULT is a type, not a default" =
+  extra 24 ["a", "b"] ["\"DEFAULT\" INT", "TEXT"] [] None None
+
+test "X25 a quoted PRIMARY KEY is a type, not a key" =
+  extra 25 ["a", "b"] ["\"PRIMARY KEY\"", "TEXT"] [] None None
+
+test "X26 a block comment inside the type blocks writes" =
+  extra
+    26
+    ["id", "a"]
+    ["INTEGER", "VARCHAR X"]
+    []
+    (Some 0)
+    (Some "comment inside the declared type")
+
+test "X27 a line comment inside the type blocks writes" =
+  extra
+    27
+    ["id", "a"]
+    ["INTEGER", "FOO BAR"]
+    []
+    (Some 0)
+    (Some "comment inside the declared type")
+
+test "X28 GENERATED with nothing after it is a type word" =
+  extra 28 ["id", "a"] ["INTEGER", "GENERATED"] [] (Some 0) None
+
+test "X29 SET DEFAULT is a referential action: the key after it is the alias" =
+  extra 29 idName intText [] (Some 0) (Some "REFERENCES")
+
+test "X30 a string-literal INTEGER is the alias" =
+  extra 30 idName ["'INTEGER'", "TEXT"] [] (Some 0) None
+
+test "X31 INTEGER followed by a string is not exactly INTEGER" =
+  extra 31 idName ["INTEGER 'x'", "TEXT"] [] None (Some "not the rowid alias")
+
+test "X32 quoted names that are SQLite keywords" =
+  extra 32 ["group", "values", "limit"] ["INTEGER", "TEXT", ""] [] None None
+
+test "X33 a quoted INTEGER is the alias; a second word undoes it" =
+  extra 33 ["a", "b"] ["\"INTEGER\"", "\"INTEGER\" \"x\""] [] (Some 0) None
+
+test "X34 signed, fractional, hexadecimal and exponent sizes" =
+  extra
+    34
+    ["a", "b", "c", "d", "e"]
+    ["VARCHAR(+1)", "DECIMAL(1, -2)", "X(.5)", "Y(1E+5)", "Z(0X1F)"]
+    []
+    None
+    None
+
+test "X35 keywords sqlite3 takes as type words" =
+  extra 35 ["a", "b", "c"] ["KEY", "ROW(3)", "TEMP"] [] None None
+
+-- ── The type of a column ────────────────────────────────────────────────────
+
+affinityOf : String -> Option Affinity
+affinityOf ddl = match readCreateTable ddl
+  Ok t => map (c => c.affinity) (head t.columns)
+  Err _ => None
+
+-- `sqlite3` takes the affinity of a type that starts with a quoted word from
+-- that word alone, and of any other type from its whole text.
+test "the affinity of a type follows the word sqlite3 dequotes" =
+  expectEqual
+    [Some AffInt, Some AffText, Some AffText, Some AffText, Some AffInt]
+    (map affinityOf [
+      "CREATE TABLE t(a \"x\" CHAR)",
+      "CREATE TABLE t(a x \"CHAR\")",
+      "CREATE TABLE t(a \"CHAR\")",
+      "CREATE TABLE t(a 'CHAR')",
+      "CREATE TABLE t(a \"INT\" CHAR)",
+    ])
+
+aliasOf : String -> Option Int
+aliasOf ddl = match readCreateTable ddl
+  Ok t => t.rowidAlias
+  Err _ => None
+
+test "the rowid alias needs the one word INTEGER, quoted or not" =
+  expectEqual
+    [Some 0, Some 0, Some 0, Some 0, None, None, None, None]
+    (map aliasOf [
+      "CREATE TABLE t(a INTEGER PRIMARY KEY)",
+      "CREATE TABLE t(a \"integer\" PRIMARY KEY)",
+      "CREATE TABLE t(a [INTEGER] PRIMARY KEY)",
+      "CREATE TABLE t(a 'Integer' PRIMARY KEY)",
+      "CREATE TABLE t(a \"INTEGER\" x PRIMARY KEY)",
+      "CREATE TABLE t(a INTEGER \"x\" PRIMARY KEY)",
+      "CREATE TABLE t(a \"INTEGER\"(5) PRIMARY KEY)",
+      "CREATE TABLE t(a \"x\" INTEGER PRIMARY KEY)",
+    ])
+
+test "a comment after the type, before the key, leaves the alias" =
+  expectEqual
+    (Some 0)
+    (aliasOf "CREATE TABLE t(a INTEGER /* the key */ PRIMARY KEY)")
+
+blockerOf : String -> Option String
+blockerOf ddl = match readCreateTable ddl
+  Ok t => t.writeBlocker
+  Err e => Some "Err \{e}"
+
+blockerHas : String -> String -> Bool
+blockerHas needle ddl = match blockerOf ddl
+  Some b => contains needle b
+  None => False
+
+test "a comment between the type's tokens or around its size is a blocker" =
+  expectEqual
+    [True, True, True, False, False]
+    (map (blockerHas "comment inside the declared type") [
+      "CREATE TABLE t(a VARCHAR /* c */ (5))",
+      "CREATE TABLE t(a VARCHAR(5 /* c */))",
+      "CREATE TABLE t(a UNSIGNED -- c\n INT)",
+      "CREATE TABLE t(a /* c */ INT /* c */)",
+      "CREATE TABLE t(a INT /* c */ NOT NULL)",
+    ])
+
+test "a bare keyword ends the type and is not skipped" =
+  expectEqual
+    [True, True]
+    (map (blockerHas "unrecognised 'ORDER'") [
+      "CREATE TABLE t(a INT ORDER)",
+      "CREATE TABLE t(a VARCHAR(5) ORDER BY)",
+    ])
+
+test "an AS with no parenthesis after it is not a generated column" =
+  expectEqual
+    [True, True]
+    (map (blockerHas "unrecognised 'AS'") [
+      "CREATE TABLE t(a INT AS x)", "CREATE TABLE t(a INT GENERATED ALWAYS AS)"
+    ])
+
+test "GENERATED ALWAYS without AS is not a type and not a silent skip" =
+  expectEqual
+    (Ok ["INT"], True)
+    (
+      map
+        tableColTypes
+        (readCreateTable "CREATE TABLE t(a INT GENERATED ALWAYS)"),
+      isSome (blockerOf "CREATE TABLE t(a INT GENERATED ALWAYS)"),
+    )
+
+test "a trailing GENERATED word is not skipped" =
+  expectEqual
+    (Some "unrecognised 'GENERATED' on column 'a'")
+    (blockerOf "CREATE TABLE t(a INT NOT NULL GENERATED)")
+
+test "NOT NULL after GENERATED ALWAYS is still read" =
+  expectEqual
+    ["a"]
+    (match readCreateTable "CREATE TABLE t(a INT GENERATED ALWAYS NOT NULL)"
+      Ok t => notNullNames t
+      Err _ => [])
+
 -- ── Text the reader refuses ─────────────────────────────────────────────────
 
 refused : String -> String -> Expectation
@@ -462,6 +632,39 @@ test "a duplicate column name is refused, folding case" =
 
 test "a table with no column is refused" =
   refused "at least one column" "CREATE TABLE t()"
+
+test "a type size that is not one or two numbers is refused, naming the column" =
+  expectEqual
+    (replicate 7 True)
+    (map
+      (size =>
+        hasErr
+          "column 'a': malformed type size"
+          (readCreateTable "CREATE TABLE t(a VARCHAR\{size})"))
+      ["()", "(abc)", "('x')", "(1,2,3)", "(1,)", "(1 2)", "(1+5)"])
+
+hasErr : String -> Result String Table -> Bool
+hasErr needle (Err e) = contains needle e
+hasErr _ (Ok _) = False
+
+test "a column with two PRIMARY KEY clauses is refused" =
+  refused
+    "more than one primary key"
+    "CREATE TABLE t(a INTEGER PRIMARY KEY PRIMARY KEY, b)"
+
+test "a statement may not name a table sqlite_…, a stored text may" =
+  expectEqual
+    (True, True, True)
+    (
+      hasErr "reserved for internal use" (statement "CREATE TABLE sqlite_x(a)"),
+      hasErr
+        "reserved for internal use"
+        (statement "CREATE TABLE \"SQLite_Master\"(a)"),
+      isOk (readCreateTable "CREATE TABLE sqlite_sequence(name,seq)"),
+    )
+
+statement : String -> Result String Table
+statement text = runParser createTableP text
 
 test "two primary keys are refused" =
   refused
@@ -520,6 +723,36 @@ test "renderCreate writes the canonical text" =
       renderCreate
       (readCreateTable
         "create table users(id integer primary key, name text not null, age)"))
+
+-- Every SQLite keyword, as a table name, a column name and a column type, is
+-- written quoted, so `sqlite3` can read the text back; the reader reads it back
+-- to the same names.
+keywordTable : String -> Table
+keywordTable k = tableOf "CREATE TABLE \"\{k}\"(\"\{k}\" \"\{k}\")"
+
+keywordRendersQuoted : String -> Bool
+keywordRendersQuoted k =
+  let text = renderCreate (keywordTable k)
+  text == "CREATE TABLE \"\{k}\"(\"\{k}\" \"\{k}\")"
+    && roundTrips (keywordTable k)
+
+test "every SQLite keyword renders quoted and reads back" =
+  expectEqual [] (filter (k => not (keywordRendersQuoted k)) keywordNames)
+
+test "a name that is no keyword stays bare" =
+  expectEqual
+    (Ok "CREATE TABLE orders(id INTEGER PRIMARY KEY, grp TEXT)")
+    (map
+      renderCreate
+      (readCreateTable
+        "CREATE TABLE \"orders\"(\"id\" INTEGER PRIMARY KEY, [grp] TEXT)"))
+
+test "renderCreate keeps a quoted type quoted and a string a string" =
+  expectEqual
+    (Ok "CREATE TABLE t(a \"NOT NULL\", b 'x y', c \"q\"\"q\" INT)")
+    (map
+      renderCreate
+      (readCreateTable "CREATE TABLE t(a \"NOT NULL\", b 'x y', c [q\"q] INT)"))
 
 test "renderCreate quotes a name that is not a plain identifier" =
   expectEqual

@@ -26,7 +26,7 @@
 
    Run: `medaka gate run sqlite/test/oracle`. -}
 
-import list.{chunks, indexed, lookup, nubBy, zip, zipWith}
+import list.{chunks, get, indexed, lookup, nubBy, take, zip, zipWith}
 import string.{join, trim}
 import test.{Expectation(..), expectEqual, expectEqualLines}
 import test.ddl_shapes.{censusShapes, extraShapes}
@@ -590,12 +590,14 @@ typedRow = OracleRow {
 -- The catalog's reading of every DDL shape in `test.ddl_shapes`, one table per
 -- shape, against `sqlite3`'s own `PRAGMA table_xinfo`: the table, column,
 -- declared type (uppercased, spaces dropped) and NOT NULL flag of every column.
--- Two shapes are left out because the catalog does not read them by design: D38
--- (`WITHOUT ROWID`) and X11 (a virtual generated column).  The shapes are spread
+-- Four shapes are left out: D38 (`WITHOUT ROWID`) and X11 (a virtual generated
+-- column), which the catalog does not read by design, and X26 and X27, whose
+-- declared type holds a comment that `sqlite3` keeps and the catalog does not
+-- (the column carries a write blocker for it).  The shapes are spread
 -- over several files because `sqlite_master` is read as one leaf page, which
 -- holds about a dozen of these.
 catalogRows : List OracleRow
-catalogRows = zipWith catalogRowOf [1..=6] (chunks 11 catalogShapes)
+catalogRows = zipWith catalogRowOf [1..=7] (chunks 11 catalogShapes)
 
 catalogRowOf : Int -> List String -> OracleRow
 catalogRowOf i seeds = OracleRow {
@@ -612,14 +614,14 @@ catalogRowOf i seeds = OracleRow {
 
 catalogShapes : List String
 catalogShapes =
-  flatMap (seedShape "d" 38) (indexed censusShapes)
-    ++ flatMap (seedShape "x" 11) (indexed extraShapes)
+  flatMap (seedShape "d" [38]) (indexed censusShapes)
+    ++ flatMap (seedShape "x" [11, 26, 27]) (indexed extraShapes)
 
 -- Shape `i` (0-based) as a `CREATE` of the table `<prefix><i+1>`, unless it is
--- the shape left out.
-seedShape : String -> Int -> (Int, String -> String) -> List String
+-- one of the shapes left out.
+seedShape : String -> List Int -> (Int, String -> String) -> List String
 seedShape prefix skipped (i, ddl) =
-  if i + 1 == skipped then [] else [ddl "\{prefix}\{intToString (i + 1)}"]
+  if elem (i + 1) skipped then [] else [ddl "\{prefix}\{intToString (i + 1)}"]
 
 -- The read questions of the DDL census (`census/ddl_census.sh` of the sprint
 -- that made the catalog the one schema reader), asked of every census shape as
@@ -643,7 +645,7 @@ ungradedQuestions 16 = [2, 3]
 ungradedQuestions n = if elem n [10, 14, 15, 17, 37, 42] then [3] else []
 
 readRows : List OracleRow
-readRows = flatMap readRowOf (indexed censusShapes)
+readRows = flatMap readRowOf (indexed censusShapes) ++ extraReadRows
 
 readRowOf : (Int, String -> String) -> List OracleRow
 readRowOf (i, ddl) =
@@ -651,18 +653,32 @@ readRowOf (i, ddl) =
   if n == 38 then
     []
   else
-    let asked = gradedQuestions n
-    [
-      OracleRow {
-        name = "d\{intToString n}",
-        entry = "sqlite/main.mdk",
-        buildFlags = [],
-        seed =
-          [SeedSql "\{ddl "t"}; INSERT INTO t VALUES (7, 'ada'), (9, 'bob');"],
-        pieces = map (q => PRun [q]) asked,
-        expect = map (q => Rows q) asked,
-      },
-    ]
+    [readRowNamed "d\{intToString n}" ddl (gradedQuestions n)]
+
+readRowNamed : String -> (String -> String) -> List String -> OracleRow
+readRowNamed name ddl asked = OracleRow {
+  name = name,
+  entry = "sqlite/main.mdk",
+  buildFlags = [],
+  seed = [SeedSql "\{ddl "t"}; INSERT INTO t VALUES (7, 'ada'), (9, 'bob');"],
+  pieces = map (q => PRun [q]) asked,
+  expect = map (q => Rows q) asked,
+}
+
+-- Shapes beyond the census whose rowid alias the catalog once got wrong, asked
+-- the first two questions: X29 (`SET DEFAULT` before the key, so the key was
+-- swallowed), X30 (a string-literal `INTEGER`, which IS the alias) and X31
+-- (`INTEGER 'x'`, which is not).
+extraReadShapes : List Int
+extraReadShapes = [29, 30, 31]
+
+extraReadRows : List OracleRow
+extraReadRows = flatMap extraReadRowOf extraReadShapes
+
+extraReadRowOf : Int -> List OracleRow
+extraReadRowOf x = match get (x - 1) extraShapes
+  Some ddl => [readRowNamed "x\{intToString x}" ddl (take 2 readQuestions)]
+  None => []
 
 gradedQuestions : Int -> List String
 gradedQuestions n =
@@ -782,7 +798,10 @@ test "catalog 5: table columns match sqlite3's PRAGMA table_xinfo" =
 test "catalog 6: table columns match sqlite3's PRAGMA table_xinfo" =
   oracleExpectation "catalog6"
 
-test "read: every census shape reads as sqlite3 reads it" =
+test "catalog 7: table columns match sqlite3's PRAGMA table_xinfo" =
+  oracleExpectation "catalog7"
+
+test "read: every census shape and every aliasing extra shape reads as sqlite3 reads it" =
   expectEqual [] (readFailures ())
 
 -- # The multipage row's premise

@@ -3,6 +3,8 @@
 -- Reads a real sqlite3-created DB, takes the catalog `openDb` built from its
 -- `sqlite_master` rows, and prints one `table|column|TYPE|notnull` line per column of every
 -- table the catalog can read, with the type uppercased and its spaces dropped.
+-- A declared type that starts with a quoted word or a string is shown as that
+-- word alone with its quotes removed, as `sqlite3` shows it.
 -- Compared with `sqlite3`'s own `PRAGMA table_xinfo` answer by the `catalog`
 -- row of sqlite/test/oracle_test.mdk.
 --
@@ -11,14 +13,30 @@
 
 import lib.sqlite as S
 import lib.catalog.{Column(..), Table(..), tables}
-import string.{replaceAll, toUpper}
+import string.{replaceAll, toUpper, toChars, fromChars}
 
 tableNameOf : Table -> String
 tableNameOf t = t.name
 
 columnLine : String -> Column -> String
 columnLine table c =
-  "\{table}|\{c.name}|\{typeKey c.declaredType}|\{noteNull c.notNull}"
+  "\{table}|\{c.name}|\{typeKey (shownType c.declaredType)}|\{noteNull c.notNull}"
+
+shownType : String -> String
+shownType t = match toList (toChars t)
+  q :: rest =>
+    if q == '"' || q == '\'' then fromChars (quotedWord q rest) else t
+  [] => t
+
+-- The text up to the closing quote, a doubled quote standing for one.
+quotedWord : Char -> List Char -> List Char
+quotedWord _ [] = []
+quotedWord q (a :: rest) =
+  if a /= q then
+    a :: quotedWord q rest
+  else match rest
+    b :: more => if b == q then q :: quotedWord q more else []
+    [] => []
 
 typeKey : String -> String
 typeKey t = replaceAll " " "" (toUpper t)

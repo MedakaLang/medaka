@@ -9,31 +9,38 @@
 -- ## One reader, tolerant on read, strict on write
 --
 -- The reader takes any `CREATE TABLE` / `CREATE INDEX` text that `sqlite3`
--- stores.  A construct it does not know never makes it guess a column: the text
--- is cut into tokens (strings, quoted names, comments and nested parentheses
--- are single units, so a `,` or `)` inside a `DEFAULT` or `CHECK` cannot move a
--- column boundary), split at the top-level commas, and each piece is read as a
--- column definition or a table constraint.
+-- stores.  The text is cut into tokens (strings, quoted names, comments and
+-- nested parentheses are single units, so a `,` or `)` inside a `DEFAULT` or
+-- `CHECK` cannot move a column boundary), split at the top-level commas, and
+-- each piece is read as a column definition or a table constraint.  A column's
+-- name and declared type are read the way `sqlite3` reads them (a type is a run
+-- of name or string tokens and one optional size); a construct the reader does
+-- not know is a write blocker, or makes the table unreadable, and is never read
+-- as a different column.
 --
 -- What the reader cannot place is an `Err`: the text is not a table at all, a
--- name is declared twice, the table is `WITHOUT ROWID` (its rows are not in a
--- table B-tree), or a column is a virtual generated column (its value is not
--- stored in the row, so the stored columns could not be lined up with names).
+-- name is declared twice, a column has a malformed type size or two `PRIMARY
+-- KEY` clauses, the table is `WITHOUT ROWID` (its rows are not in a table
+-- B-tree), or a column is a virtual generated column (its value is not stored
+-- in the row, so the stored columns could not be lined up with names).
 -- What it can place but this library does not ENFORCE on a write is recorded in
 -- `writeBlocker` — the first such thing found, in this order: `WITHOUT ROWID` /
 -- `STRICT` / an unknown table option, then each column's `AUTOINCREMENT`,
 -- `DEFAULT`, `UNIQUE`, `CHECK`, `COLLATE`, `REFERENCES`, `ON CONFLICT`,
--- generated clause or unrecognised text, then each table constraint other than
--- the rowid-alias primary key, then a primary key that is not the rowid alias.
--- `NOT NULL` is enforced and is not a blocker.
+-- generated clause, a comment inside the declared type (`sqlite3` keeps the
+-- comment in the type, so the affinity of the type's words is not its affinity)
+-- or unrecognised text, then each table constraint other than the rowid-alias
+-- primary key, then a primary key that is not the rowid alias.  `NOT NULL` is
+-- enforced and is not a blocker.
 --
 -- ## The rowid alias
 --
 -- SQLite's rule, measured against `sqlite3` 3.46 (`sqlite/findings/`): a rowid
--- table with exactly one primary-key column whose declared type is `INTEGER`
--- compared without case, given as a column constraint without `DESC` or as a
--- table constraint with or without `DESC`.  Any other primary key (`INT`,
--- `INTEGER(10)`, `TEXT`, several columns, a column constraint with `DESC`)
+-- table with exactly one primary-key column whose declared type is the one word
+-- `INTEGER`, compared without case and bare, double-quoted or as a string
+-- literal, given as a column constraint without `DESC` or as a table constraint
+-- with or without `DESC`.  Any other primary key (`INT`, `INTEGER(10)`,
+-- `INTEGER 'x'`, `TEXT`, several columns, a column constraint with `DESC`)
 -- makes an automatic UNIQUE index that this library cannot write, and that
 -- table is not an alias.
 --
@@ -73,9 +80,21 @@ import string.{
   isDigit,
   toChars,
   replaceAll,
+  startsWith,
+  stripPrefix,
 }
 import set as S
-import list.{reverse, get, head, span, drop, findIndex, findMap, mapWithIndex}
+import list.{
+  reverse,
+  get,
+  head,
+  span,
+  drop,
+  take,
+  findIndex,
+  findMap,
+  mapWithIndex,
+}
 
 -- ---------------------------------------------------------------------------
 -- The model
@@ -90,8 +109,11 @@ public export data Affinity =
   | AffBlob
   deriving (Eq, Debug)
 
--- | One column: its name as declared, its DECLARED type uppercased (`""` when
---   the DDL omits it), the affinity that type gives, and whether it is `NOT NULL`.
+-- | One column: its name as declared, its DECLARED type, the affinity that type
+--   gives, and whether it is `NOT NULL`.  The type is the text `sqlite3` would
+--   read back (`""` when the DDL omits it): bare words upper-cased and joined by
+--   one space, a quoted word or a string literal kept quoted, a size as `(n)` or
+--   `(n, m)`.
 public export data Column = Column {
   name : String,
   declaredType : String,
@@ -187,12 +209,19 @@ affinityOfType t =
 -- | Coerce a value toward a column's affinity, exactly as sqlite3 does on the
 --   way in.  NULL is never coerced; a BLOB-affinity column never coerces.
 --
---   Residual (documented, not silent): sqlite3's text→number cast accepts a few
---   shapes Medaka's `toInt`/`toFloat` do not (hex literals, `+5`), so such a
---   value stays TEXT here while sqlite3 would store a number.
+--   A text is converted only when its trimmed form starts like a number (a digit
+--   or `.` after an optional sign) and is not hex: sqlite3 keeps `'0x10'`,
+--   `'inf'` and `'nan'` as TEXT under INTEGER, NUMERIC and REAL affinity, while
+--   Medaka's `toFloat` would read them as 16, infinity and not-a-number.
 --
 -- > applyAffinity AffInt (CText "5")
 -- CInt 5
+-- > applyAffinity AffInt (CText "0x10")
+-- CText "0x10"
+-- > applyAffinity AffReal (CText "-0X10")
+-- CText "-0X10"
+-- > applyAffinity AffInt (CText "inf")
+-- CText "inf"
 -- > applyAffinity AffInt (CText "1.5")
 -- CFloat 1.5
 -- > applyAffinity AffInt (CText "abc")
@@ -250,7 +279,33 @@ intIfExactWithin f lim =
     CFloat f
 
 numFromText : String -> Cell
-numFromText s = intFromText (trimAscii s) s
+numFromText s = numericOr s (t => intFromText t s)
+
+realFromText : String -> Cell
+realFromText s = numericOr s (t => realOfTrimmed t s)
+
+-- A text becomes a number only when its trimmed form starts like one (a digit
+-- or `.` after an optional sign) and is not hex: `inf`, `nan` and `0x10` stay
+-- text, as in sqlite3.
+numericOr : String -> (String -> Cell) -> Cell
+numericOr s convert =
+  let t = trimAscii s
+  if numberLike t then convert t else CText s
+
+numberLike : String -> Bool
+numberLike t =
+  let u = unsigned t
+  startsLikeNumber u && not (startsWith "0x" u || startsWith "0X" u)
+
+startsLikeNumber : String -> Bool
+startsLikeNumber u =
+  let cs = toChars u
+  arrayLength cs > 0 && (isDigit cs[0] || cs[0] == '.')
+
+unsigned : String -> String
+unsigned t = match stripPrefix "-" t
+  Some r => r
+  None => optionOr t (stripPrefix "+" t)
 
 intFromText : String -> String -> Cell
 intFromText t s = match toInt t
@@ -263,9 +318,6 @@ floatOrText : String -> String -> Cell
 floatOrText t s = match toFloat t
   Some f => intIfExact f
   None => CText s
-
-realFromText : String -> Cell
-realFromText s = realOfTrimmed (trimAscii s) s
 
 realOfTrimmed : String -> String -> Cell
 realOfTrimmed t s = match toFloat t
@@ -280,6 +332,9 @@ realOfTrimmed t s = match toFloat t
 -- A quoted name keeps its unquoted content; a string literal likewise.  An
 -- unterminated string or quoted name becomes a `TBad` token, which the reader
 -- refuses, rather than ending the token list early and leaving text unread.
+-- Each token also records whether a comment sits between it and the token
+-- before it: `sqlite3` takes a column's declared type as the source text from
+-- its first type token to its last, comments included.
 
 data TokKind =
   | TWord
@@ -290,7 +345,16 @@ data TokKind =
   | TBad
   deriving (Eq, Debug)
 
-data Tok = Tok TokKind String deriving (Eq, Debug)
+data Tok = Tok TokKind String Bool deriving (Eq, Debug)
+
+plainTok : TokKind -> String -> Tok
+plainTok kind text = Tok kind text False
+
+hasComment : Tok -> Bool
+hasComment (Tok _ _ c) = c
+
+withComment : Bool -> Tok -> Tok
+withComment c (Tok kind text _) = Tok kind text c
 
 isBlank : Char -> Bool
 isBlank c =
@@ -313,12 +377,20 @@ notStar : Char -> Bool
 notStar c = c /= '*'
 
 triviaP : Parser Unit
-triviaP = defer
-  _ <- many triviaItem
-  deferPure ()
+triviaP = deferMap (_ => ()) triviaSeen
 
-triviaItem : Parser Unit
-triviaItem = choice [blankP, lineCommentP, blockCommentP]
+-- White space and comments; `True` when at least one comment was among them.
+triviaSeen : Parser Bool
+triviaSeen = defer
+  items <- many triviaItem
+  deferPure (any (c => c) items)
+
+triviaItem : Parser Bool
+triviaItem = choice [
+  deferMap (_ => False) blankP,
+  deferMap (_ => True) lineCommentP,
+  deferMap (_ => True) blockCommentP,
+]
 
 blankP : Parser Unit
 blankP = deferMap (_ => ()) (satisfy isBlank)
@@ -353,8 +425,9 @@ blockAfterSlash None = blockBodyP
 
 tokenP : Parser Tok
 tokenP = defer
-  _ <- triviaP
-  tokenBodyP
+  commented <- triviaSeen
+  tok <- tokenBodyP
+  deferPure (withComment commented tok)
 
 -- `;` ends the statement and is left unconsumed, so it is the one character no
 -- token accepts.
@@ -373,13 +446,13 @@ wordP : Parser Tok
 wordP = defer
   c <- satisfy isWordStart
   cs <- many (satisfy isWordChar)
-  deferPure (Tok TWord (fromChars (c :: cs)))
+  deferPure (plainTok TWord (fromChars (c :: cs)))
 
 numP : Parser Tok
 numP = defer
   c <- satisfy isDigit
   cs <- many (satisfy isNumChar)
-  deferPure (Tok TNum (fromChars (c :: cs)))
+  deferPure (plainTok TNum (fromChars (c :: cs)))
 
 -- `"a""b"` is the name `a"b`: a doubled quote is one quote.
 quotedP : Char -> TokKind -> Parser Tok
@@ -405,14 +478,14 @@ bracketP = defer
   deferPure (closeTok TQuoted cs close)
 
 closeTok : TokKind -> List Char -> Option Char -> Tok
-closeTok kind cs (Some _) = Tok kind (fromChars cs)
-closeTok _ _ None = Tok TBad "unterminated quoted text"
+closeTok kind cs (Some _) = plainTok kind (fromChars cs)
+closeTok _ _ None = plainTok TBad "unterminated quoted text"
 
 punctP : Parser Tok
 punctP = deferMap punctTok (satisfy (/= ';'))
 
 punctTok : Char -> Tok
-punctTok c = Tok TPunct (fromChars [c])
+punctTok c = plainTok TPunct (fromChars [c])
 
 tokensP : Parser (List Tok)
 tokensP = defer
@@ -425,28 +498,28 @@ tokensP = defer
 -- ---------------------------------------------------------------------------
 
 tokText : Tok -> String
-tokText (Tok _ s) = s
+tokText (Tok _ s _) = s
 
 -- A bare word compared with an upper-case keyword.  A quoted name is never a
 -- keyword.
 isKw : String -> Tok -> Bool
-isKw k (Tok TWord s) = toUpper s == k
+isKw k (Tok TWord s _) = toUpper s == k
 isKw _ _ = False
 
 isPunct : String -> Tok -> Bool
-isPunct p (Tok TPunct s) = s == p
+isPunct p (Tok TPunct s _) = s == p
 isPunct _ _ = False
 
 -- A name: a bare word, a quoted name, or a string literal (SQLite accepts
 -- `'b'` where a column name is expected).
 isNameTok : Tok -> Bool
-isNameTok (Tok TWord _) = True
-isNameTok (Tok TQuoted _) = True
-isNameTok (Tok TStr _) = True
+isNameTok (Tok TWord _ _) = True
+isNameTok (Tok TQuoted _ _) = True
+isNameTok (Tok TStr _ _) = True
 isNameTok _ = False
 
 isBadTok : Tok -> Bool
-isBadTok (Tok TBad _) = True
+isBadTok (Tok TBad _ _) = True
 isBadTok _ = False
 
 headIsKw : String -> List Tok -> Bool
@@ -504,98 +577,337 @@ splitGo (t :: rest) depth cur acc =
 -- Reading a column
 -- ---------------------------------------------------------------------------
 
--- What one column definition said: name, declared type (uppercased), NOT NULL,
--- PRIMARY KEY, whether that primary key is `DESC`, the constraints this library
--- does not enforce (in the order found), and whether the column is a virtual
--- generated one.
-data ColParse = ColParse String String Bool Bool Bool (List String) Bool
+-- What one column definition said: name, declared type, whether it is not null,
+-- whether it is a primary key, whether that key is `DESC`, the constraints this
+-- library does not enforce (in the order found), and whether the column is a
+-- virtual generated one.
+data ColParse = ColParse String TypeSpec Bool Bool Bool (List String) Bool
 
--- The running state of the constraint scan: the not-null flag, the primary-key
--- flag, whether that key is `DESC`,
+-- The running state of the constraint scan: the not-null flag, how many
+-- `PRIMARY KEY` clauses the column carries, whether that key is `DESC`,
 -- blockers (newest first), virtual generated.
-data CAcc = CAcc Bool Bool Bool (List String) Bool
+data CAcc = CAcc Bool Int Bool (List String) Bool
 
 emptyAcc : CAcc
-emptyAcc = CAcc False False False [] False
+emptyAcc = CAcc False 0 False [] False
 
 withNotNull : CAcc -> CAcc
-withNotNull (CAcc _ pk d bs v) = CAcc True pk d bs v
+withNotNull (CAcc _ pks d bs v) = CAcc True pks d bs v
 
 withPk : Bool -> CAcc -> CAcc
-withPk desc (CAcc nn _ _ bs v) = CAcc nn True desc bs v
+withPk desc (CAcc nn pks _ bs v) = CAcc nn (pks + 1) desc bs v
 
 withBlock : String -> CAcc -> CAcc
-withBlock b (CAcc nn pk d bs v) = CAcc nn pk d (b :: bs) v
+withBlock b (CAcc nn pks d bs v) = CAcc nn pks d (b :: bs) v
 
 withVirtual : CAcc -> CAcc
-withVirtual (CAcc nn pk d bs _) = CAcc nn pk d bs True
+withVirtual (CAcc nn pks d bs _) = CAcc nn pks d bs True
 
--- Words that begin a column constraint, so end a declared type.
-isTypeStop : String -> Bool
-isTypeStop w = elem w [
-  "CONSTRAINT",
-  "PRIMARY",
-  "NOT",
-  "NULL",
-  "UNIQUE",
-  "CHECK",
-  "DEFAULT",
-  "COLLATE",
-  "REFERENCES",
-  "GENERATED",
+-- A declared type as `sqlite3` reads it: a run of name or string tokens, then at
+-- most one `(n)` / `(n, m)` size.  Three views of it: the text to store (bare
+-- words upper-cased, a quoted word or a string kept quoted, a size as `(n)` or
+-- `(n, m)`), the text its affinity is taken from, and whether it is exactly the
+-- one word `INTEGER`, which is what makes a primary key the rowid.
+data TypeSpec = TypeSpec String String Bool
+
+noType : TypeSpec
+noType = TypeSpec "" "" False
+
+specText : TypeSpec -> String
+specText (TypeSpec t _ _) = t
+
+specAffinityText : TypeSpec -> String
+specAffinityText (TypeSpec _ a _) = a
+
+specIsInteger : TypeSpec -> Bool
+specIsInteger (TypeSpec _ _ i) = i
+
+-- The words that cannot be a bare type word, because `sqlite3` reads each as the
+-- start of a constraint or as another part of the statement (measured: a
+-- `CREATE TABLE t(a <word> INT)` is a syntax error for exactly these, apart from
+-- `CONSTRAINT`, `DEFAULT` and `REFERENCES`, which `sqlite3` reads as a
+-- constraint).  Any other keyword is a plain identifier there.  A bare word of
+-- this list ends the declared type.
+nonTypeWords : List String
+nonTypeWords = [
+  "ADD",
+  "ALL",
+  "ALTER",
+  "AND",
   "AS",
+  "AUTOINCREMENT",
+  "BETWEEN",
+  "CASE",
+  "CHECK",
+  "COLLATE",
+  "COMMIT",
+  "CONSTRAINT",
+  "CREATE",
+  "CROSS",
+  "DEFAULT",
+  "DEFERRABLE",
+  "DELETE",
+  "DISTINCT",
+  "DROP",
+  "ELSE",
+  "ESCAPE",
+  "EXCEPT",
+  "EXISTS",
+  "FOREIGN",
+  "FROM",
+  "FULL",
+  "GROUP",
+  "HAVING",
+  "IN",
+  "INDEX",
+  "INDEXED",
+  "INNER",
+  "INSERT",
+  "INTERSECT",
+  "INTO",
+  "IS",
+  "ISNULL",
+  "JOIN",
+  "LEFT",
+  "LIMIT",
+  "NATURAL",
+  "NOT",
+  "NOTHING",
+  "NOTNULL",
+  "NULL",
+  "ON",
+  "OR",
+  "ORDER",
+  "OUTER",
+  "PRIMARY",
+  "REFERENCES",
+  "RETURNING",
+  "RIGHT",
+  "SELECT",
+  "SET",
+  "TABLE",
+  "THEN",
+  "TO",
+  "TRANSACTION",
+  "UNION",
+  "UNIQUE",
+  "UPDATE",
+  "USING",
+  "VALUES",
+  "WHEN",
+  "WHERE",
 ]
 
-isTypeWord : Tok -> Bool
-isTypeWord (Tok TWord s) = not (isTypeStop (toUpper s))
-isTypeWord (Tok TQuoted _) = True
-isTypeWord _ = False
-
--- The declared type: its words, then an optional `(n)` / `(n, m)` size,
--- uppercased and normalised to one space between words and `, ` in the size.
-readType : List Tok -> Result String (String, List Tok)
-readType toks = match span isTypeWord toks
-  (words, rest) => typeSize (join " " (map tokText words)) rest
-
-typeSize : String -> List Tok -> Result String (String, List Tok)
-typeSize base rest =
-  if base /= "" && startsGroup rest then do
-    (inner, after) <- splitGroup rest
-    Ok (toUpper "\{base}(\{sizeText inner})", after)
+-- The tokens of the declared type, and what follows them.  `GENERATED` is a
+-- type word unless `ALWAYS` follows it, which is how `sqlite3` reads a
+-- generated column (a type followed by the two words `GENERATED ALWAYS` is
+-- that type alone).
+takeTypeWords : List Tok -> List Tok -> (List Tok, List Tok)
+takeTypeWords [] acc = (reverse acc, [])
+takeTypeWords (toks@(t :: rest)) acc =
+  if isTypeWord t rest then
+    takeTypeWords rest (t :: acc)
   else
-    Ok (toUpper base, rest)
+    (reverse acc, toks)
+
+isTypeWord : Tok -> List Tok -> Bool
+isTypeWord (Tok TWord s _) rest = typeWordOk (toUpper s) rest
+isTypeWord (Tok TQuoted _ _) _ = True
+isTypeWord (Tok TStr _ _) _ = True
+isTypeWord _ _ = False
+
+typeWordOk : String -> List Tok -> Bool
+typeWordOk "GENERATED" rest = not (headIsKw "ALWAYS" rest)
+typeWordOk w _ = not (elem w nonTypeWords)
+
+isQuotedTok : Tok -> Bool
+isQuotedTok (Tok TQuoted _ _) = True
+isQuotedTok (Tok TStr _ _) = True
+isQuotedTok _ = False
+
+-- A type word as stored: a bare word upper-cased, a quoted word in double quotes
+-- and a string in single quotes, the quote character doubled inside.
+wordShown : Tok -> String
+wordShown (Tok TWord s _) = toUpper s
+wordShown (Tok TStr s _) = "'\{replaceAll "'" "''" s}'"
+wordShown (Tok _ s _) = "\"\{replaceAll "\"" "\"\"" s}\""
+
+-- The declared type, read from the tokens after a column's name, and whether a
+-- comment sits inside it.  A malformed size is an `Err` naming the column.
+readType : String -> List Tok -> Result String (TypeSpec, Bool, List Tok)
+readType col toks = match takeTypeWords toks []
+  ([], rest) => Ok (noType, False, rest)
+  (ws, rest) => typeAfterWords col ws rest
+
+typeAfterWords : String ->
+  List Tok ->
+  List Tok ->
+  Result String (TypeSpec, Bool, List Tok)
+typeAfterWords col ws rest = do
+  (size, after) <- typeSize col rest
+  _ <- noTrailingAlways col ws size
+  let spanToks = drop 1 ws ++ take (length rest - length after) rest
+  Ok (specOf ws size, any hasComment spanToks, after)
+
+-- `sqlite3` cuts a trailing `GENERATED ALWAYS` off a type by its character
+-- count, so a type of two or more words ending in a bare `ALWAYS` cannot be
+-- told from one without the source text.
+noTrailingAlways : String -> List Tok -> String -> Result String Unit
+noTrailingAlways col ws size =
+  if size == "" && length ws >= 2 && lastIsAlways ws then
+    Err
+      "column '\{col}': a declared type ending in the word ALWAYS is not supported"
+  else
+    Ok ()
+
+lastIsAlways : List Tok -> Bool
+lastIsAlways ws = match reverse ws
+  t :: _ => isKw "ALWAYS" t
+  [] => False
+
+specOf : List Tok -> String -> TypeSpec
+specOf ws size =
+  TypeSpec
+    "\{join " " (map wordShown ws)}\{size}"
+    (affinityTextOf ws)
+    (size == "" && onlyInteger ws)
+
+-- `sqlite3` dequotes the whole type span as one string, so a span that starts
+-- with a quoted word or a string means that first word alone.
+affinityTextOf : List Tok -> String
+affinityTextOf (first :: more) =
+  if isQuotedTok first then
+    tokText first
+  else
+    join " " (map tokText (first :: more))
+affinityTextOf [] = ""
+
+onlyInteger : List Tok -> Bool
+onlyInteger [t] = toUpper (tokText t) == "INTEGER"
+onlyInteger _ = False
 
 startsGroup : List Tok -> Bool
 startsGroup (t :: _) = isPunct "(" t
 startsGroup [] = False
 
-sizeText : List Tok -> String
-sizeText inner = join "" (map sizePiece inner)
+-- An optional `(n)` / `(n, m)` after the type words, as text.
+typeSize : String -> List Tok -> Result String (String, List Tok)
+typeSize col rest =
+  if startsGroup rest then sizeOfGroup col (splitGroup rest) else Ok ("", rest)
 
-sizePiece : Tok -> String
-sizePiece t = if isPunct "," t then ", " else tokText t
+sizeOfGroup : String ->
+  Result String (List Tok, List Tok) ->
+  Result String (String, List Tok)
+sizeOfGroup col (Ok (inner, after)) = match sizeNumbers (splitTop inner)
+  Some text => Ok ("(\{text})", after)
+  None => Err (badSize col)
+sizeOfGroup col (Err _) = Err (badSize col)
+
+badSize : String -> String
+badSize col = "column '\{col}': malformed type size"
+
+sizeNumbers : List (List Tok) -> Option String
+sizeNumbers [a] = signedNumber a
+sizeNumbers [a, b] = match (signedNumber a, signedNumber b)
+  (Some x, Some y) => Some "\{x}, \{y}"
+  _ => None
+sizeNumbers _ = None
+
+signedNumber : List Tok -> Option String
+signedNumber [] = None
+signedNumber (t :: rest) =
+  if isPunct "+" t || isPunct "-" t then
+    map (n => "\{tokText t}\{n}") (numberText rest)
+  else
+    numberText (t :: rest)
+
+-- One SQLite numeric literal, in the four shapes the lexer cuts one into:
+-- `12`, `.5`, and either with the `+`/`-` of an exponent as a token of its own.
+numberText : List Tok -> Option String
+numberText [Tok TNum a _] = checkedNumber a
+numberText [dot, Tok TNum a _] =
+  if isPunct "." dot then checkedNumber ".\{a}" else None
+numberText [Tok TNum a _, sign, Tok TNum b _] =
+  if isSign sign then checkedNumber "\{a}\{tokText sign}\{b}" else None
+numberText [dot, Tok TNum a _, sign, Tok TNum b _] =
+  if isPunct "." dot && isSign sign then
+    checkedNumber ".\{a}\{tokText sign}\{b}"
+  else
+    None
+numberText _ = None
+
+isSign : Tok -> Bool
+isSign t = isPunct "+" t || isPunct "-" t
+
+checkedNumber : String -> Option String
+checkedNumber s =
+  if isNumberText (toList (toChars s)) then Some (toUpper s) else None
+
+-- A hexadecimal integer, or decimal digits with an optional fraction and an
+-- optional exponent.
+isNumberText : List Char -> Bool
+isNumberText ('0' :: x :: ds) =
+  if x == 'x' || x == 'X' then
+    not (isEmpty ds) && all isHexDigit ds
+  else
+    isDecimal ('0' :: x :: ds)
+isNumberText cs = isDecimal cs
+
+isHexDigit : Char -> Bool
+isHexDigit c =
+  let k = charCode c
+  isDigit c || k >= 97 && k <= 102 || k >= 65 && k <= 70
+
+isDecimal : List Char -> Bool
+isDecimal cs = match span isDigit cs
+  (ds, '.' :: more) => match span isDigit more
+    (fs, after) => (not (isEmpty ds) || not (isEmpty fs)) && exponentOk after
+  (ds, after) => not (isEmpty ds) && exponentOk after
+
+exponentOk : List Char -> Bool
+exponentOk [] = True
+exponentOk (e :: rest) =
+  (e == 'e' || e == 'E')
+    && not (isEmpty (digitsAfterSign rest))
+    && all isDigit (digitsAfterSign rest)
+
+digitsAfterSign : List Char -> List Char
+digitsAfterSign ('+' :: ds) = ds
+digitsAfterSign ('-' :: ds) = ds
+digitsAfterSign ds = ds
 
 readColumn : List Tok -> Result String ColParse
 readColumn [] = Err "empty column definition"
 readColumn (n :: rest) =
   if isNameTok n then do
-    (ty, afterTy) <- readType rest
-    Ok (colParseOf (tokText n) ty (scanCol afterTy emptyAcc))
+    (spec, commented, afterTy) <- readType (tokText n) rest
+    colParseOf (tokText n) spec (scanCol afterTy (typeAcc commented))
   else
     Err "expected a column name, found '\{tokText n}'"
 
-colParseOf : String -> String -> CAcc -> ColParse
-colParseOf name ty (CAcc nn pk d bs v) = ColParse name ty nn pk d (reverse bs) v
+-- A comment inside the declared type is part of the type `sqlite3` stores, so
+-- the affinity of that text is not the affinity of its words.
+typeAcc : Bool -> CAcc
+typeAcc True = withBlock "comment inside the declared type" emptyAcc
+typeAcc False = emptyAcc
 
--- Walk the column constraints.  Every token is either part of a constraint this
--- scan knows, or recorded as unrecognised: nothing is skipped silently, so a
--- constraint the library does not enforce cannot go unnoticed.
+colParseOf : String -> TypeSpec -> CAcc -> Result String ColParse
+colParseOf name spec (CAcc nn pks d bs v) =
+  if pks > 1 then
+    Err "column '\{name}' has more than one primary key"
+  else
+    Ok (ColParse name spec nn (pks == 1) d (reverse bs) v)
+
+-- Walk the column constraints.  A token is part of a constraint this scan knows
+-- or is recorded as unrecognised; what is skipped (the body of a `DEFAULT`, a
+-- `CHECK`, a `REFERENCES` clause, a `COLLATE` name) is skipped with the
+-- constraint that owns it, and that constraint is a write blocker.
 scanCol : List Tok -> CAcc -> CAcc
 scanCol [] acc = acc
 scanCol (t :: rest) acc = scanWord (kwOf t) t rest acc
 
 kwOf : Tok -> String
-kwOf (Tok TWord s) = toUpper s
+kwOf (Tok TWord s _) = toUpper s
 kwOf _ = ""
 
 scanWord : String -> Tok -> List Tok -> CAcc -> CAcc
@@ -622,8 +934,11 @@ scanWord "AUTOINCREMENT" _ rest acc =
   scanCol rest (withBlock "AUTOINCREMENT" acc)
 scanWord "ON" _ rest acc = scanCol (drop 2 rest) (withBlock "ON CONFLICT" acc)
 scanWord "GENERATED" _ rest acc =
-  scanGenerated (if headIsKw "ALWAYS" rest then drop 1 rest else rest) acc
-scanWord "AS" _ rest acc = scanGenerated (Tok TWord "AS" :: rest) acc
+  if headIsKw "ALWAYS" rest && headIsKw "AS" (drop 1 rest) then
+    scanGenerated (drop 2 rest) acc
+  else
+    scanCol rest (withBlock "unrecognised 'GENERATED'" acc)
+scanWord "AS" _ rest acc = scanGenerated rest acc
 scanWord _ t rest acc =
   scanCol rest (withBlock "unrecognised '\{tokText t}'" acc)
 
@@ -637,12 +952,19 @@ scanPk rest acc =
   else
     scanCol rest (withPk False acc)
 
--- `AS (expr)` with an optional `STORED` / `VIRTUAL`.  A stored generated column
--- has its value in the row and reads like any column; a virtual one does not.
+-- What follows the `AS` of a generated clause: `(expr)` with an optional
+-- `STORED` / `VIRTUAL`.  A stored generated column has its value in the row and
+-- reads like any column; a virtual one does not.  An `AS` with no `(` after it
+-- is not a generated clause.
 scanGenerated : List Tok -> CAcc -> CAcc
-scanGenerated [] acc = acc
-scanGenerated (_ :: rest) acc =
-  let after = dropGroup rest
+scanGenerated toks acc =
+  if startsGroup toks then
+    scanGeneratedAfter (dropGroup toks) acc
+  else
+    scanCol toks (withBlock "unrecognised 'AS'" acc)
+
+scanGeneratedAfter : List Tok -> CAcc -> CAcc
+scanGeneratedAfter after acc =
   if headIsKw "STORED" after then
     scanCol (drop 1 after) (withBlock "GENERATED" acc)
   else if headIsKw "VIRTUAL" after then
@@ -664,25 +986,28 @@ dropDefault (toks@(t :: rest)) =
 -- `REFERENCES t [(cols)] [ON DELETE …] [MATCH …] [[NOT] DEFERRABLE …]`: skip to
 -- the next constraint this scan knows.
 dropReferences : List Tok -> List Tok
-dropReferences toks = refSkip (drop 1 toks)
+dropReferences toks = refSkip "" (drop 1 toks)
 
-refSkip : List Tok -> List Tok
-refSkip [] = []
-refSkip (t :: rest) =
+-- `prev` is the upper-cased word just before the token, `""` when it was not a
+-- bare word: a `DEFAULT` that follows `SET` (the referential action) is not the
+-- start of a column `DEFAULT`.
+refSkip : String -> List Tok -> List Tok
+refSkip _ [] = []
+refSkip prev (t :: rest) =
   if isPunct "(" t then
-    refSkip (dropGroup (t :: rest))
-  else if endsReferences t rest then
+    refSkip "" (dropGroup (t :: rest))
+  else if endsReferences prev t rest then
     t :: rest
   else
-    refSkip rest
+    refSkip (kwOf t) rest
 
-endsReferences : Tok -> List Tok -> Bool
-endsReferences t rest = match kwOf t
+endsReferences : String -> Tok -> List Tok -> Bool
+endsReferences prev t rest = match kwOf t
   "CONSTRAINT" => True
   "PRIMARY" => headIsKw "KEY" rest
   "UNIQUE" => True
   "CHECK" => True
-  "DEFAULT" => True
+  "DEFAULT" => prev /= "SET"
   "COLLATE" => True
   "REFERENCES" => True
   "GENERATED" => True
@@ -771,7 +1096,7 @@ data Parsed =
 
 noBadTokens : List Tok -> Result String Unit
 noBadTokens toks = match find isBadTok toks
-  Some (Tok _ why) => Err why
+  Some (Tok _ why _) => Err why
   None => Ok ()
 
 tableOfTokens : List Tok -> Result String Parsed
@@ -907,7 +1232,7 @@ firstDuplicate seen (x :: rest) =
 colName : ColParse -> String
 colName (ColParse n _ _ _ _ _ _) = n
 
-colType : ColParse -> String
+colType : ColParse -> TypeSpec
 colType (ColParse _ t _ _ _ _ _) = t
 
 colIsPk : ColParse -> Bool
@@ -932,8 +1257,8 @@ keysOf alias pk = filter (k => alias /= Some k) (pkIndexes pk)
 columnAt : Bool -> List Int -> Int -> ColParse -> Column
 columnAt keyNotNull keys i (ColParse n t nn _ _ _ _) = Column {
   name = n,
-  declaredType = t,
-  affinity = affinityOfType t,
+  declaredType = specText t,
+  affinity = affinityOfType (specAffinityText t),
   notNull = nn || keyNotNull && elem i keys,
 }
 
@@ -974,15 +1299,16 @@ pkIndex cols (PkPart n _) = match findIndex (c => sameName (colName c) n) cols
   Some i => Ok i
   None => Err "PRIMARY KEY names the unknown column '\{n}'"
 
--- The rowid alias: one primary-key column, declared exactly `INTEGER`, and not a
--- column constraint with `DESC`.
+-- The rowid alias: one primary-key column, declared with the one word `INTEGER`
+-- (bare, quoted or a string, and no size), and not a column constraint with
+-- `DESC`.
 aliasOf : PkSpec -> List ColParse -> Option Int
 aliasOf (PkOn [i] desc) cols =
   if not desc && any (isIntegerCol i) (get i cols) then Some i else None
 aliasOf _ _ = None
 
 isIntegerCol : Int -> ColParse -> Bool
-isIntegerCol _ c = colType c == "INTEGER"
+isIntegerCol _ c = specIsInteger (colType c)
 
 tableBlockers : Bool -> Bool -> List String -> List String
 tableBlockers withoutRowid strict opts =
@@ -1067,7 +1393,17 @@ createTableP : Parser Table
 createTableP = defer
   toks <- tableHeadP
   p <- liftResult (tableOfTokens toks)
+  _ <- liftResult (notInternalName p)
   deferPure (tableOfStatement p)
+
+-- `sqlite3` keeps the prefix sqlite_ (any ASCII case) for its own tables; a
+-- stored text may name one (sqlite_sequence), a statement may not.
+notInternalName : Parsed -> Result String Unit
+notInternalName (Parsed n _ _ _ _) =
+  if startsWith "SQLITE_" (foldName n) then
+    Err "object name reserved for internal use: \{n}"
+  else
+    Ok ()
 
 tableOfStatement : Parsed -> Table
 tableOfStatement p = tableOfParsed p 0 (renderParsed p)
@@ -1340,10 +1676,14 @@ columnNames t = map columnNameOf t.columns
 -- Rendering
 -- ---------------------------------------------------------------------------
 
--- | The canonical `CREATE TABLE` text this library stores for a new table.
---   Types and the `PRIMARY KEY` / `NOT NULL` keywords are upper case; a name that
---   is not a plain identifier is double-quoted.  `readCreateTable` reads it back
---   to the same columns and alias.
+-- | The canonical `CREATE TABLE` text this library stores for a new table: each
+--   column's name, its `declaredType` verbatim, `PRIMARY KEY` for the rowid alias
+--   and `NOT NULL`.  A name that is not a plain identifier, or that is an SQLite
+--   keyword, is double-quoted.  Nothing else of a statement survives, which is
+--   why a table with a constraint or a table option (a write blocker) is never
+--   rendered.  `sqlite3` reads the text back to the same columns and alias: a
+--   type word in it is quoted, a string, or a bare word `sqlite3` takes as a
+--   type name.
 --
 -- > map renderCreate (readCreateTable "create table users(id integer, name text)")
 -- Ok "CREATE TABLE users(id INTEGER, name TEXT)"
@@ -1381,11 +1721,11 @@ nnText : Bool -> String
 nnText False = ""
 nnText True = " NOT NULL"
 
--- A plain identifier stays bare; anything else, and any word the reader treats
--- as a keyword, is double-quoted with `"` doubled.
+-- A plain identifier that is not an SQLite keyword stays bare; anything else is
+-- double-quoted with `"` doubled.
 quoteName : String -> String
 quoteName n =
-  if plainName' n && not (isReservedName n) then
+  if plainName' n && not (isKeyword n) then
     n
   else
     "\"\{replaceAll "\"" "\"\"" n}\""
@@ -1395,29 +1735,160 @@ plainName' n =
   let cs = toChars n
   arrayLength cs > 0 && isWordStart cs[0] && all isWordChar cs
 
-isReservedName : String -> Bool
-isReservedName n = elem (foldName n) [
-  "CREATE",
-  "TABLE",
-  "INDEX",
-  "ON",
-  "IF",
-  "NOT",
-  "NULL",
-  "PRIMARY",
-  "KEY",
-  "UNIQUE",
-  "CHECK",
-  "FOREIGN",
-  "CONSTRAINT",
-  "DEFAULT",
-  "COLLATE",
-  "REFERENCES",
-  "GENERATED",
+isKeyword : String -> Bool
+isKeyword n = elem (foldName n) sqliteKeywords
+
+-- Every keyword of SQLite 3.46.  Most are a syntax error where a name is
+-- expected, and a few that are not (`INDEXED`, `CROSS`) are still no safe
+-- bare name, so a name on this list is quoted whether or not `sqlite3` would
+-- take it bare.
+sqliteKeywords : List String
+sqliteKeywords = [
+  "ABORT",
+  "ACTION",
+  "ADD",
+  "AFTER",
+  "ALL",
+  "ALTER",
+  "ALWAYS",
+  "ANALYZE",
+  "AND",
   "AS",
-  "SELECT",
+  "ASC",
+  "ATTACH",
+  "AUTOINCREMENT",
+  "BEFORE",
+  "BEGIN",
+  "BETWEEN",
+  "BY",
+  "CASCADE",
+  "CASE",
+  "CAST",
+  "CHECK",
+  "COLLATE",
+  "COLUMN",
+  "COMMIT",
+  "CONFLICT",
+  "CONSTRAINT",
+  "CREATE",
+  "CROSS",
+  "CURRENT",
+  "CURRENT_DATE",
+  "CURRENT_TIME",
+  "CURRENT_TIMESTAMP",
+  "DATABASE",
+  "DEFAULT",
+  "DEFERRABLE",
+  "DEFERRED",
+  "DELETE",
+  "DESC",
+  "DETACH",
+  "DISTINCT",
+  "DO",
+  "DROP",
+  "EACH",
+  "ELSE",
+  "END",
+  "ESCAPE",
+  "EXCEPT",
+  "EXCLUDE",
+  "EXCLUSIVE",
+  "EXISTS",
+  "EXPLAIN",
+  "FAIL",
+  "FILTER",
+  "FIRST",
+  "FOLLOWING",
+  "FOR",
+  "FOREIGN",
   "FROM",
+  "FULL",
+  "GENERATED",
+  "GLOB",
+  "GROUP",
+  "GROUPS",
+  "HAVING",
+  "IF",
+  "IGNORE",
+  "IMMEDIATE",
+  "IN",
+  "INDEX",
+  "INDEXED",
+  "INITIALLY",
+  "INNER",
+  "INSERT",
+  "INSTEAD",
+  "INTERSECT",
+  "INTO",
+  "IS",
+  "ISNULL",
+  "JOIN",
+  "KEY",
+  "LAST",
+  "LEFT",
+  "LIKE",
+  "LIMIT",
+  "MATCH",
+  "MATERIALIZED",
+  "NATURAL",
+  "NO",
+  "NOT",
+  "NOTHING",
+  "NOTNULL",
+  "NULL",
+  "NULLS",
+  "OF",
+  "OFFSET",
+  "ON",
+  "OR",
+  "ORDER",
+  "OTHERS",
+  "OUTER",
+  "OVER",
+  "PARTITION",
+  "PLAN",
+  "PRAGMA",
+  "PRECEDING",
+  "PRIMARY",
+  "QUERY",
+  "RAISE",
+  "RANGE",
+  "RECURSIVE",
+  "REFERENCES",
+  "REGEXP",
+  "REINDEX",
+  "RELEASE",
+  "RENAME",
+  "REPLACE",
+  "RESTRICT",
+  "RETURNING",
+  "RIGHT",
+  "ROLLBACK",
+  "ROW",
+  "ROWS",
+  "SAVEPOINT",
+  "SELECT",
+  "SET",
+  "TABLE",
+  "TEMP",
+  "TEMPORARY",
+  "THEN",
+  "TIES",
+  "TO",
+  "TRANSACTION",
+  "TRIGGER",
+  "UNBOUNDED",
+  "UNION",
+  "UNIQUE",
+  "UPDATE",
+  "USING",
+  "VACUUM",
+  "VALUES",
+  "VIEW",
+  "VIRTUAL",
+  "WHEN",
   "WHERE",
+  "WINDOW",
+  "WITH",
   "WITHOUT",
-  "STRICT",
 ]
