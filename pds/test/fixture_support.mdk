@@ -15,14 +15,15 @@ import http.{Request, Response}
 import lib.handlers.{ServerLinks, pdsServer, recordServer, serverLinksEmpty}
 import lib.jwt.{Mint, SessionKey, sessionKeyFromBytes}
 import lib.repo.{Repo, repoCommitCid, repoLatestCommit, repoRootCid}
+import lib.hosting.{Account, makeAccount}
 import lib.server_core.{
-  Account,
+  PdsHost,
   RequestContext(..),
   Server,
   handle,
   handleAnnouncing,
   handleBytes,
-  makeAccount,
+  makeHost,
 }
 import lib.sign.{Sign}
 import lib.store.{Store, storeFromRepo, storeRepo, storeWithServerSecret}
@@ -133,13 +134,23 @@ decBytes bs =
 -- a change to how a server is built or what `handle` returns edits this
 -- section and not each test.
 
--- | The account for a DID, a handle and the PDS's own hostname.
+-- | The PDS's own hostname, admitted.
+export
+fixtureHost : String -> PdsHost
+fixtureHost host =
+  resultOrPanic "fixture_support: host setup failed" (makeHost host)
+
+-- | The account for a DID and a handle, set up beside the PDS hostname it is
+-- served under: a hostname `makeHost` refuses fails the fixture here, as it
+-- does in `fixtureServer`.
 export
 fixtureAccount : String -> String -> String -> Account
-fixtureAccount did handleText host =
-  resultOrPanic
-    "fixture_support: account setup failed"
-    (makeAccount did handleText host)
+fixtureAccount did handleText host = match makeHost host
+  Err message => panic "fixture_support: host setup failed: \{message}"
+  Ok _ =>
+    resultOrPanic
+      "fixture_support: account setup failed"
+      (makeAccount did handleText)
 
 -- | The full-API server for one account, with the operator's server-description
 -- links and the driver's own version stamp for `_health`.
@@ -153,7 +164,11 @@ fixtureServerWith : ServerLinks ->
 fixtureServerWith links label did handleText host =
   resultOrPanic
     "fixture_support: server setup failed"
-    (pdsServer (fixtureAccount did handleText host) links label)
+    (pdsServer
+      (fixtureHost host)
+      (fixtureAccount did handleText host)
+      links
+      label)
 
 -- | The full-API server for one account with no operator links.
 export
@@ -170,7 +185,7 @@ fixtureRecordServer : String -> String -> String -> Server <Sign "commit">
 fixtureRecordServer did handleText host =
   resultOrPanic
     "fixture_support: record server setup failed"
-    (recordServer (fixtureAccount did handleText host))
+    (recordServer (fixtureHost host) (fixtureAccount did handleText host))
 
 -- | The protocol store for one account repository.
 export

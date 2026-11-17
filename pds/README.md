@@ -354,9 +354,9 @@ trailer, and chunk counts. `pds/test/protocol_all_engines_test.mdk` requires exa
 eval/native/Wasm agreement on its hand-authored protocol cells and runs a
 native direct-red mutation of the empty reg-name port cell's expected response.
 
-`pds/lib/server_core.mdk`'s `Account` — the repository owner's DID, the owner's
-handle, and this PDS's hostname — is admitted by `pds/lib/atsyntax.mdk`'s
-validators, which are the ones graded against the official atproto interop
+`pds/lib/hosting.mdk`'s `Account` — the repository owner's DID and the owner's
+handle — and `pds/lib/server_core.mdk`'s `PdsHost` — this PDS's hostname — are
+admitted by `pds/lib/atsyntax.mdk`'s validators, which are the ones graded against the official atproto interop
 corpora. (`pds/lib/repo.mdk` still carries its own older, divergent
 `validateDid`, which wrongly accepts digits in a DID method; record admission
 does not go through it.) The account is configuration on the `Server`, not an
@@ -442,7 +442,7 @@ subject and this URL is where that DID resolves, so it serves the ACCOUNT's
 document — the one `describeRepo` reports as `didDoc`, carrying the repository
 signing key under `#atproto` and an `alsoKnownAs` naming the handle. Under any
 other DID method the two subjects are distinct, and it serves this PDS's own
-did:web document, keyed by the hostname `makeAccount` admitted, which describes
+did:web document, keyed by the hostname `makeHost` admitted, which describes
 the SERVER's atproto service endpoint and carries no key.
 `/.well-known/atproto-did` serves the
 hosted account's DID as bare `text/plain; charset=utf-8`, with no trailing

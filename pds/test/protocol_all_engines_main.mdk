@@ -24,8 +24,9 @@ import lib.resource_limits.{
   maxHttpClientHeaderFields,
   maxHttpClientStatusLineBytes,
 }
+import lib.hosting.{Account}
 import lib.server_core.{
-  Account,
+  PdsHost,
   RequestContext(..),
   Handler,
   Server,
@@ -42,7 +43,12 @@ import lib.xrpc.{
   procedureEndpoint,
   queryEndpoint,
 }
-import test.fixture_support.{fixtureAccount, fixtureHandleBytes, testNonce}
+import test.fixture_support.{
+  fixtureAccount,
+  fixtureHandleBytes,
+  fixtureHost,
+  testNonce,
+}
 import test.request_support.{resourceRequest}
 import test.response_support.{expectedError, expectedTextResponse}
 
@@ -130,6 +136,9 @@ account : Account
 account =
   fixtureAccount "did:plc:medakaprotocoltest" "protocol.example" "pds.example"
 
+host : PdsHost
+host = fixtureHost "pds.example"
+
 {- | The instant every request in this file is placed at. `lib.server_core`
    reads no clock, so each of its callers supplies one. -}
 {- | The per-request nonce every request in this file is placed at. Nothing
@@ -140,7 +149,7 @@ testContext =
   RequestContext { nowSeconds = 1700000000, nonce = testNonce, login = None }
 
 server : Server <>
-server = makeServer account registry handler
+server = makeServer host account registry handler
 
 seedBytes : Bytes
 seedBytes = encodeUtf8 "seed"

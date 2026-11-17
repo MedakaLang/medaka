@@ -57,10 +57,11 @@ import lib.jwt.{
 }
 import lib.proxy.{AppviewTable, makeAppviewRoute, makeAppviewTable}
 import lib.repo.{repoInitFromKeyBytes}
+import lib.hosting.{Account}
 import lib.server_core.{
-  Account,
   AuthOutcome(..),
   Handler,
+  PdsHost,
   ProxyDecision(..),
   RequestContext(..),
   Server,
@@ -97,6 +98,7 @@ import lib.xrpc.{
 }
 import test.fixture_support.{
   fixtureAccount,
+  fixtureHost,
   fixtureHandleBytes,
   fixtureServer,
   fixtureStoreWithSecret,
@@ -144,6 +146,9 @@ testContext =
 
 account : Account
 account = fixtureAccount accountDidText "alice.example" accountHostText
+
+host : PdsHost
+host = fixtureHost accountHostText
 
 -- ── the synthetic subject ───────────────────────────────────────────────────
 
@@ -193,7 +198,7 @@ syntheticHandler _ (ServiceAuthenticated did) store _ =
   (store, mustResponse "service \{did}")
 
 syntheticServer : Server <>
-syntheticServer = makeServer account syntheticRegistry syntheticHandler
+syntheticServer = makeServer host account syntheticRegistry syntheticHandler
 
 -- ── stores ──────────────────────────────────────────────────────────────────
 
@@ -242,7 +247,7 @@ goodRefreshToken () =
   mintRefreshToken
     testKey
     accountDidText
-    (refreshAudience account)
+    (refreshAudience host)
     "good"
     (testInstant - 60)
     (testInstant + 3600)
@@ -441,10 +446,10 @@ test "a token for another audience is refused" =
   expectEqual (gatedWith (bearer (wrongAudienceToken ()))) "401 InvalidToken"
 
 test "the access audience is this PDS's hostname" =
-  expectEqual (accessAudience account) accountHostText
+  expectEqual (accessAudience host) accountHostText
 
 test "the refresh audience is not the access audience" =
-  expectNotEqual (refreshAudience account) (accessAudience account)
+  expectNotEqual (refreshAudience host) (accessAudience host)
 
 test "a token presented without the Bearer scheme is refused" =
   expectEqual
@@ -800,7 +805,7 @@ serviceTokenFor nsid =
     "auth_seam_test: service token"
     (mintServiceToken serviceKey ServiceAuthRequest {
       iss = accountDidText,
-      aud = serverDid account,
+      aud = serverDid host,
       lxm = Some nsid,
       jti = "00112233445566778899aabbccddeeff",
       iat = testInstant,
@@ -952,7 +957,7 @@ mintOutcome (ServiceAuthMinted claims) = "minted lxm=\{debug claims.lxm}"
 mintWith : String -> <Mint {"access", "refresh"}, Sign "commit"> String
 mintWith auth =
   let target =
-    "/xrpc/com.atproto.server.getServiceAuth?aud=\{serverDid account}&lxm=\{uploadBlobNsid}"
+    "/xrpc/com.atproto.server.getServiceAuth?aud=\{serverDid host}&lxm=\{uploadBlobNsid}"
   mintOutcome
     (classifyServiceAuth
       pdsServerValue

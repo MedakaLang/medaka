@@ -98,7 +98,7 @@ sets it against anything but Caddy on the same box.
    account's `--did` is `did:web:<hostname>`, and `--hostname` is what
    serves `/.well-known/did.json` for it.
 
-   ⚠️ **The hostname cannot carry a port.** `makeAccount` grades it with
+   ⚠️ **The hostname cannot carry a port.** `makeHost` grades it with
    `validateHandle` (ASCII domain labels, `[a-zA-Z0-9-]` plus dots), so a
    `host:port` value is refused before the bind and the percent-encoded
    `did:web` form the spec describes for that case cannot arise here.
