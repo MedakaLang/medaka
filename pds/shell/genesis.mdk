@@ -222,9 +222,10 @@ refuseEntriesFrom log next = match eventLogHasEntryFrom log next
 
 {- | Perform a plan `planAccountsGenesis` made against `next`, in its order.
 
-   Refused when recovery has not been applied, or when the log's next
-   sequence is not the one the plan was made against: either is a startup
-   ordering fault, and emitting over it would misplace a step. -}
+   Refused when a row's place sends its events to another log than `log`,
+   when recovery has not been applied, or when the log's next sequence is
+   not the one the plan was made against: each is a startup fault, and
+   emitting over it would misplace a step. -}
 export
 completeAccountsGenesis : DataDir d ->
   Int ->
@@ -232,6 +233,7 @@ completeAccountsGenesis : DataDir d ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
 completeAccountsGenesis log next planned nowSeconds = do
+  () <- requireOneLog log planned
   () <- requireRecoveryApplied log
   actual <- eventLogNextSequence log
   () <- if actual /= next then
@@ -242,6 +244,21 @@ completeAccountsGenesis log next planned nowSeconds = do
   forEach
     (row => completeAccountGenesis row.place row.repo row.owed nowSeconds)
     planned
+
+-- Every row's events are numbered from its own place's log, and only `log`'s
+-- next sequence is checked against the plan, so a row placed under another
+-- log would be numbered against a sequence nothing checked.
+requireOneLog : DataDir d -> List (GenesisRow d) -> Result String Unit
+requireOneLog (DataDir root) planned =
+  match find (row => logRoot row.place /= root) planned
+    None => Ok ()
+    Some row =>
+      Err
+        "genesis: \{accountDid (placeAccount row.place)} was planned into the event log under \{logRoot row.place}, not the one under \{root} whose next sequence the plan was checked against. This is a startup fault in pds/serve.mdk and not damage to this data directory."
+
+logRoot : AccountPlace d -> String
+logRoot place = match placeLog place
+  DataDir root => root
 
 {- | Discharge what one account's quartet is owed, writing its `genesis` file
    around every step: `planned k S` before step `k` is staged at `S`, and
