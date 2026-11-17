@@ -262,7 +262,7 @@ test "writer: report matches sqlite/test/writer.golden" = match writerResult ()
 
 -- # writer_api
 --
--- `sqlite/test/writer_api_oracle.sh`: the P4 API (`writeTable`), one row per
+-- `sqlite/test/writer_api_oracle.sh`: the P4 API (`buildTable` then a commit), one row per
 -- schema (users WITH IPK + NULL, kv WITHOUT IPK, blobs WITH a BLOB column,
 -- reals WITH a REAL column), each checked the same three ways, plus one
 -- combined golden covering all four.
