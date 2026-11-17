@@ -2656,7 +2656,7 @@ clockTermWords = join " " (map (q => "'" ++ q ++ "'") clockTermStatements)
 
 clockTermScript : String
 clockTermScript =
-  "sqlite3 \"$d/seed.db\" 'CREATE TABLE t(x, current_date, current_time, current_timestamp); INSERT INTO t VALUES (1,1,1,1),(2,NULL,NULL,NULL); CREATE TABLE u(y); INSERT INTO u VALUES (1);'; for stmt in \{clockTermWords}; do cp \"$d/seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\"); out=$(\"$d/cli\" \"$d/run.db\" \"$stmt\" 2>&1 || true); after=$(cksum < \"$d/run.db\"); case \"$out\" in *error:*) r=refused;; *) r=ANSWERED;; esac; if [ \"$before\" = \"$after\" ]; then u=unchanged; else u=CHANGED; fi; echo \"$r-$u: $stmt\"; done"
+  "sqlite3 \"$d/seed.db\" 'CREATE TABLE t(x, current_date, current_time, current_timestamp); INSERT INTO t VALUES (1,1,1,1),(2,NULL,NULL,NULL); CREATE TABLE u(y); INSERT INTO u VALUES (1);'; for stmt in \{clockTermWords}; do cp \"$d/seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\"); out=$(\"$d/cli\" \"$d/run.db\" \"$stmt\" 2>&1 || true); after=$(cksum < \"$d/run.db\"); case \"$out\" in *error:*\"no clock\"*) r=refused;; *) r=ANSWERED;; esac; if [ \"$before\" = \"$after\" ]; then u=unchanged; else u=CHANGED; fi; echo \"$r-$u: $stmt\"; done"
 
 test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is refused and leaves the file as it was" =
   scriptTest
