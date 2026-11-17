@@ -1,0 +1,107 @@
+{- | Decides whether a vendored vector directory is what its ledger says.
+
+   The ledger is a TOML file of `[[file]]` rows, each with a `path` (relative
+   to the vector directory), a `sha256` in lowercase hex and a `bytes` count.
+   A finding is a file whose digest or size differs from its row, a file under
+   the directory with no row, and a row with no file. A ledger that cannot be
+   read or parsed, a row missing a field, and a directory that cannot be
+   walked are an `Err`, never an empty report. -}
+
+import bytes as B
+import crypto.sha256.{sha256}
+import fs.{walkFiles}
+import hex.{encode}
+import path.{joinPath}
+import testkit.boundary.{Report(..)}
+import toml.{Toml, getInt, getString, parse, tableCount, tableEntry}
+
+-- | One `[[file]]` row of the ledger.
+data Row = Row { path : String, digest : String, size : Int }
+
+rowAt : Toml -> Int -> Result String Row
+rowAt doc i = match tableEntry "file" i doc
+  None => Err "ledger row \{intToString i} is missing"
+  Some entry => match (
+    getString "path" entry,
+    getString "sha256" entry,
+    getInt "bytes" entry,
+  )
+    (Some p, Some d, Some n) => Ok Row { path = p, digest = d, size = n }
+    _ => Err "ledger row \{intToString i} needs path, sha256 and bytes"
+
+rowsFrom : Toml -> Result String (List Row)
+rowsFrom doc = go 0
+  where
+    n = tableCount "file" doc
+    go i
+      | i >= n = Ok []
+      | otherwise = do
+        row <- rowAt doc i
+        rest <- go (i + 1)
+        Ok (row :: rest)
+
+-- | The findings for one row whose file is present at `full`.
+rowFindings : String -> Row -> <FileRead> Result String (List String)
+rowFindings full row = match readFileBytes full
+  Err e => Err "could not read \{full}: \{e}"
+  Ok raw =>
+    let content = B.fromArrayAssumeByteDomain raw
+    let got = encode (sha256 content)
+    let digestFinding =
+      if got == row.digest then
+        []
+      else
+        ["\{full}: sha256 is \{got}, the ledger says \{row.digest}"]
+    let sizeFinding =
+      if B.length content == row.size then
+        []
+      else
+        [
+          "\{full}: \{intToString (B.length content)} bytes, the ledger says \{intToString row.size}",
+        ]
+    Ok (digestFinding ++ sizeFinding)
+
+-- | The findings for every row, reading only the files present in `present`.
+checkRows : String ->
+  List String ->
+  List Row ->
+  <FileRead> Result String (List String)
+checkRows dir present rows = go rows
+  where
+    go [] = Ok []
+    go (row :: rest) = do
+      let full = joinPath dir row.path
+      found <- if elem full present then
+        rowFindings full row
+      else
+        Ok ["\{full}: the ledger has a row for it, and no such file exists"]
+      others <- go rest
+      Ok (found ++ others)
+
+{- | Checks every file under `dir` against the ledger at `ledger`.
+
+   Row paths are relative to `dir`. `scanned` is the number of rows. -}
+export
+checkLedger : (ledger : String) ->
+  (dir : String) ->
+  <FileRead> Result String Report
+checkLedger ledger dir = match readFile ledger
+  Err e => Err "could not read the ledger \{ledger}: \{e}"
+  Ok src => match parse src
+    Err e => Err "could not parse the ledger \{ledger}: \{e}"
+    Ok doc => match rowsFrom doc
+      Err e => Err "\{ledger}: \{e}"
+      Ok rows => match walkFiles dir
+        Err e => Err "could not walk \{dir}: \{e}"
+        Ok present =>
+          let named = map (row => joinPath dir row.path) rows
+          let orphans =
+            map
+              (p => "\{p}: no row in the ledger")
+              (filter (p => not (elem p named)) present)
+          map
+            (found => Report {
+              scanned = length rows,
+              findings = found ++ orphans,
+            })
+            (checkRows dir present rows)

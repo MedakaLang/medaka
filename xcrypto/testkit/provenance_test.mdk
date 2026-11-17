@@ -1,0 +1,153 @@
+{- | The ledger checker over tiny scratch trees: one control per finding class,
+   the clean case, and the inputs that must be an `Err` rather than an empty
+   report.
+
+   Each tree is a scratch directory holding `ledger.toml` and a `vectors`
+   directory; the ledger is outside the directory it describes, as the real
+   one is. A control asserts the text of its finding and how many findings
+   there are, so a control cannot pass by raising a different one. -}
+import fs.{mkdirAll}
+import path.{dirname}
+import string.{unlines}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEqual,
+  expectErr,
+  expectLineContainsAll,
+  expectNoFindings,
+}
+import test_process.{withScratchDir}
+import testkit.boundary.{Report(..)}
+import testkit.provenance.{checkLedger}
+
+-- # Scratch trees
+
+writeTree : String ->
+  List (String, String) ->
+  <FileRead, FileWrite> Result String Unit
+writeTree _ [] = Ok ()
+writeTree dir ((rel, content) :: rest) =
+  let path = "\{dir}/\{rel}"
+  match mkdirAll (dirname path)
+    Err e => Err "could not create \{dirname path}: \{e}"
+    Ok _ => match writeFile path content
+      Err e => Err "could not write \{path}: \{e}"
+      Ok _ => writeTree dir rest
+
+-- | Builds `files` in a scratch directory and grades `checkLedger` over it.
+withLedger : List (String, String) ->
+  (Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+withLedger files grade = withScratchDir (dir => match writeTree dir files
+  Err e => Fail "could not build the scratch tree: \{e}" "a tree" "none"
+  Ok _ => grade (checkLedger "\{dir}/ledger.toml" "\{dir}/vectors"))
+
+-- | The SHA-256 of `abc`, and the one of `abd`.
+abcDigest : String
+abcDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+abdDigest : String
+abdDigest = "a52d159f262b2c6ddb724a61840befc36eb30c88877a4030b65cbe86298449c9"
+
+row : String -> String -> Int -> String
+row path digest size =
+  "[[file]]\npath = \"\{path}\"\nsha256 = \"\{digest}\"\nbytes = \{intToString size}\n"
+
+ledgerOf : List String -> (String, String)
+ledgerOf rows = ("ledger.toml", unlines rows)
+
+findingsOf : Result String Report -> Result String (List String)
+findingsOf r = map (rep => rep.findings) r
+
+scannedOf : Result String Report -> Result String Int
+scannedOf r = map (rep => rep.scanned) r
+
+-- | The check raised exactly one finding, holding every needle on one line,
+-- over `n` rows.
+oneFinding : Int -> List String -> Result String Report -> Expectation
+oneFinding n needles r = match findingsOf r
+  Err e => Fail "the check could not run: \{e}" "a finding" "an Err"
+  Ok found => expectAll [
+    expectEqual 1 (length found),
+    expectLineContainsAll needles (unlines found),
+    expectEqual (Ok n) (scannedOf r),
+  ]
+
+-- # The controls
+
+test "clean: a file that matches its row" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3],
+      ("vectors/a.txt", "abc"),
+    ]
+    (r => expectAll [
+      expectNoFindings "a matching file" (findingsOf r),
+      expectEqual (Ok 1) (scannedOf r),
+    ])
+
+test "clean: a row naming a file in a subdirectory" =
+  withLedger
+    [
+      ledgerOf [row "sub/a.txt" abcDigest 3],
+      ("vectors/sub/a.txt", "abc"),
+    ]
+    (r => expectAll [
+      expectNoFindings "a nested file" (findingsOf r),
+      expectEqual (Ok 1) (scannedOf r),
+    ])
+
+test "one byte changed: the digest differs and the size does not" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3],
+      ("vectors/a.txt", "abd"),
+    ]
+    (oneFinding 1 ["a.txt", "sha256 is \{abdDigest}", abcDigest])
+
+test "a byte count that differs from the row" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 4],
+      ("vectors/a.txt", "abc"),
+    ]
+    (oneFinding 1 ["a.txt", "3 bytes", "ledger says 4"])
+
+test "a file with no row" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3],
+      ("vectors/a.txt", "abc"),
+      ("vectors/extra.txt", "abc"),
+    ]
+    (oneFinding 1 ["extra.txt", "no row in the ledger"])
+
+test "a row with no file" =
+  withLedger
+    [
+      ledgerOf [row "a.txt" abcDigest 3, row "gone.txt" abcDigest 3],
+      ("vectors/a.txt", "abc"),
+    ]
+    (oneFinding 2 ["gone.txt", "no such file exists"])
+
+-- # Inputs that cannot be checked
+
+test "a missing ledger is an Err" =
+  withLedger [("vectors/a.txt", "abc")] expectErr
+
+test "a ledger that does not parse is an Err" =
+  withLedger
+    [("ledger.toml", "[[file\npath = \n"), ("vectors/a.txt", "abc")]
+    expectErr
+
+test "a row without a sha256 is an Err" =
+  withLedger
+    [
+      ("ledger.toml", "[[file]]\npath = \"a.txt\"\nbytes = 3\n"),
+      ("vectors/a.txt", "abc"),
+    ]
+    expectErr
+
+test "a directory that does not exist is an Err" =
+  withLedger [ledgerOf [row "a.txt" abcDigest 3]] expectErr

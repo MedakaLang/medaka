@@ -1,0 +1,130 @@
+[source]
+repo = "https://github.com/C2SP/wycheproof"
+commit = "65ca494727a52944c204441c860b039e6786b99b"
+licence = "Apache-2.0"
+
+[[file]]
+path = "wycheproof/LICENSE"
+upstream = "LICENSE"
+sha256 = "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+bytes = 11357
+
+[[file]]
+path = "wycheproof/x25519_test.json"
+upstream = "testvectors_v1/x25519_test.json"
+sha256 = "35c3f5231cf25cc640b524d403461deee9e49441d5d915a3a25b2c8ff5adbe7d"
+bytes = 253890
+
+[[file]]
+path = "wycheproof/chacha20_poly1305_test.json"
+upstream = "testvectors_v1/chacha20_poly1305_test.json"
+sha256 = "fe61d25f90e1bde4461d00eafe61049e5f29bd999f36b766df9cda90906ad53d"
+bytes = 241127
+
+[[file]]
+path = "wycheproof/hkdf_sha256_test.json"
+upstream = "testvectors_v1/hkdf_sha256_test.json"
+sha256 = "bb2b462a38b251cb52a2aede706d6d4b62b26864f4e80c95497507ddb07c5f1e"
+bytes = 92505
+
+[[file]]
+path = "wycheproof/ecdsa_secp256r1_sha256_test.json"
+upstream = "testvectors_v1/ecdsa_secp256r1_sha256_test.json"
+sha256 = "182db4f3e230f6f9fa9f800d2a614dede30284b8e8438bbfe1171905402e9332"
+bytes = 327156
+
+[[file]]
+path = "wycheproof/ecdsa_secp384r1_sha384_test.json"
+upstream = "testvectors_v1/ecdsa_secp384r1_sha384_test.json"
+sha256 = "8a5b3ae1760975143414811f13588c24d951d9d8c904195087ba327591dfe9cc"
+bytes = 375442
+
+[[file]]
+path = "wycheproof/rsa_signature_2048_sha256_test.json"
+upstream = "testvectors_v1/rsa_signature_2048_sha256_test.json"
+sha256 = "94a917b01ff50fb874cfc05bf29b4af44868d944a6558201cf18380da93fb393"
+bytes = 211075
+
+[[file]]
+path = "wycheproof/rsa_signature_2048_sha384_test.json"
+upstream = "testvectors_v1/rsa_signature_2048_sha384_test.json"
+sha256 = "c571c105d261c0ff588a2888a529f152563fb3b77894b7620d4e4f8f934f2c1d"
+bytes = 203297
+
+[[file]]
+path = "wycheproof/rsa_signature_2048_sha512_test.json"
+upstream = "testvectors_v1/rsa_signature_2048_sha512_test.json"
+sha256 = "16ea24b039905d054bdb6004f5fd179374e150b7b6d73a7ba654b6d00eab12ef"
+bytes = 207663
+
+[[file]]
+path = "wycheproof/rsa_signature_3072_sha256_test.json"
+upstream = "testvectors_v1/rsa_signature_3072_sha256_test.json"
+sha256 = "0f5f18cabfaad3e2792e82f7e9882f8999049b456714de924b8a5e202f61ca43"
+bytes = 275722
+
+[[file]]
+path = "wycheproof/rsa_signature_3072_sha384_test.json"
+upstream = "testvectors_v1/rsa_signature_3072_sha384_test.json"
+sha256 = "73499ee649d8fb703b3f0f455fa36f7682fde677c590a736958ebce05ab27dae"
+bytes = 270950
+
+[[file]]
+path = "wycheproof/rsa_signature_3072_sha512_test.json"
+upstream = "testvectors_v1/rsa_signature_3072_sha512_test.json"
+sha256 = "09aa3336fdb7be216180ce944ca7b2a052e1de38c210435c19506327d4a36ebd"
+bytes = 276682
+
+[[file]]
+path = "wycheproof/rsa_signature_4096_sha256_test.json"
+upstream = "testvectors_v1/rsa_signature_4096_sha256_test.json"
+sha256 = "957aca128e30bd02c8982f8ca482d6521d16683f4bbc3f193cdfd4c8f04bc667"
+bytes = 336643
+
+[[file]]
+path = "wycheproof/rsa_signature_4096_sha384_test.json"
+upstream = "testvectors_v1/rsa_signature_4096_sha384_test.json"
+sha256 = "bc26f16b9fc9a90628864d3d1111ef48a4bd00b9d4870bfab88ff326e309e073"
+bytes = 337859
+
+[[file]]
+path = "wycheproof/rsa_signature_4096_sha512_test.json"
+upstream = "testvectors_v1/rsa_signature_4096_sha512_test.json"
+sha256 = "9d6e67b1eb0d7040db411835238efd20e9302399a258bdff82de3f38e0f2855a"
+bytes = 337859
+
+[[file]]
+path = "wycheproof/rsa_pss_2048_sha256_mgf1_32_test.json"
+upstream = "testvectors_v1/rsa_pss_2048_sha256_mgf1_32_test.json"
+sha256 = "7f6efafc160f4816b96cbf1c12188a31051d7e3f001e27505d9edb5f2a0e325c"
+bytes = 85280
+
+[[file]]
+path = "wycheproof/rsa_pss_3072_sha256_mgf1_32_test.json"
+upstream = "testvectors_v1/rsa_pss_3072_sha256_mgf1_32_test.json"
+sha256 = "cca48433e6d1accb57f65b3396c4f4dd93c776467101c3f0948e74c283fd4749"
+bytes = 113786
+
+[[file]]
+path = "wycheproof/rsa_pss_4096_sha256_mgf1_32_test.json"
+upstream = "testvectors_v1/rsa_pss_4096_sha256_mgf1_32_test.json"
+sha256 = "e627cbf5139a01e0a446c4fe15911f6268224fdd3ef4a1eb714b3942b5686410"
+bytes = 142295
+
+[[file]]
+path = "wycheproof/rsa_pss_2048_sha384_mgf1_48_test.json"
+upstream = "testvectors_v1/rsa_pss_2048_sha384_mgf1_48_test.json"
+sha256 = "66d464778b0b2f683a1d1a20e94f77e9472b8cc393b45f423fa08a48e677063c"
+bytes = 110184
+
+[[file]]
+path = "wycheproof/rsa_pss_4096_sha384_mgf1_48_test.json"
+upstream = "testvectors_v1/rsa_pss_4096_sha384_mgf1_48_test.json"
+sha256 = "d632649a7630f7c267eda576714ca11cf0ff068d6622f576b8701f923c112577"
+bytes = 184095
+
+[[file]]
+path = "wycheproof/rsa_pss_4096_sha512_mgf1_64_test.json"
+upstream = "testvectors_v1/rsa_pss_4096_sha512_mgf1_64_test.json"
+sha256 = "c93ceaa56a190c9fd4707441c5c6a75839f108202d88aec891697f9623042547"
+bytes = 232338
