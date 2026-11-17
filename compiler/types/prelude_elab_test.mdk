@@ -13,7 +13,7 @@ import frontend.ast.{
   NameRef(..), IfaceMethod(..), ImplMethod(..), InterpPart(..), LetBind(..),
   Lit(..), MethodDefault(..), Pat(..), RecPatField(..), Section(..),
   TyConOrigin(..), Ty(..), UsePath(..), Ident(..), Ns(..), identOriginBuiltin,
-  noBinderId, noDeclLoc
+  noBinderId, noDeclLoc, PropParam(..)
 }
 import frontend.desugar_cache.{desugaredPrelude}
 import string as S
@@ -277,7 +277,7 @@ test "counters that do not describe the rows are refused, each naming its class"
           labelFail
             "N off by one"
             (expectEqual
-              "counters/binders: the binder count or base disagrees with the rows"
+              "counters/binders: the binder count or base disagrees with the trees' minted ids"
               (askWith { pe | peBinderCount = pe.peBinderCount + 1 })),
           labelFail
             "K lowered in the header, digest left alone"
@@ -359,6 +359,45 @@ test "a value whose rows do not fit its counter is not held" =
   }
   seedPreludeElab (7, 8) bad
   expectEqual None (map (p => p.peLocalCounter) (preludeElabHit (7, 8)))
+
+-- A property parameter is minted a binder id but typechecking records no row
+-- for it, so the counters have to describe the trees' ids, not the rows.
+test "the binder counters describe the minted ids of a tree whose property parameter has no row" =
+  let pe =
+    preludeElabOf
+      [
+        DProp
+          False
+          "p"
+          [PropParam "x" noDeclLoc (BinderId "" 4) (TyVar "a")]
+          (EVar "x"),
+      ]
+      []
+      []
+  expectAll [
+    labelFail
+      "the counters are the run's"
+      (expectEqual
+        (Some BinderRun { brFirst = 4, brCount = 1 })
+        (binderSpan pe.peDecls)),
+    labelFail
+      "count and base"
+      (expectEqual (1, 4) (pe.peBinderCount, pe.peBinderBase)),
+    labelFail
+      "the file reads back"
+      (expectEqual "ok" (why (readElabFile (encodeElabFile testKey pe)))),
+  ]
+
+test "the real core value's binder counters are its trees' own run" =
+  match coreElab ()
+    None => fail "could not elaborate core"
+    Some pe =>
+      expectEqual
+        (Some BinderRun {
+          brFirst = pe.peBinderBase,
+          brCount = pe.peBinderCount,
+        })
+        (binderSpan pe.peDecls)
 
 -- ── the binder relocation walk ──────────────────────────────────────────────
 -- One row per arm of `relocDecl`/`relocPat`/`relocExpr` and the walkers under

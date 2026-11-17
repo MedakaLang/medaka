@@ -81,9 +81,17 @@ preludeElabOf decls evidence binders = PreludeElab {
   peBinders = binders,
   peEvCounter = evidenceHighWater evidence,
   peLocalCounter = localHighWater (declsSExp decls),
-  peBinderCount = length binders,
-  peBinderBase = binderBase binders,
+  peBinderCount = (binderRunOf decls binders).brCount,
+  peBinderBase = (binderRunOf decls binders).brFirst,
 }
+
+-- The run the counters describe: the ordinals the trees mint.  Typechecking
+-- records no row for a property parameter's id, so the rows' own count and base
+-- are the answer only for a tree with no such id.
+binderRunOf : List Decl -> List BinderRow -> BinderRun
+binderRunOf decls binders = match binderSpan decls
+  Some run => run
+  None => BinderRun { brFirst = binderBase binders, brCount = length binders }
 
 evidenceHighWater : List EvEntry -> Int
 evidenceHighWater rows =
@@ -312,10 +320,13 @@ decodeBody key counters body =
 -- indexing, so no row, and no tree site of module `""`, may lie outside it.
 countersProblem : PreludeElab -> Option (String, String)
 countersProblem pe
-  | pe.peBinderCount /= length pe.peBinders
-    || pe.peBinderBase /= binderBase pe.peBinders = Some (
+  | binderSpan pe.peDecls
+    /= Some BinderRun {
+      brFirst = pe.peBinderBase,
+      brCount = pe.peBinderCount,
+    } = Some (
     "counters/binders",
-    "the binder count or base disagrees with the rows",
+    "the binder count or base disagrees with the trees' minted ids",
   )
   | pe.peLocalCounter < 0
     || pe.peLocalCounter < localHighWater (declsSExp pe.peDecls) = Some (
