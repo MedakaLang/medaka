@@ -89,13 +89,13 @@ import lib.store.{
   Store,
   storeAccessActive,
   storeEmpty,
-  storeFromRepo,
   storePutBlob,
   storeSessionsPrune,
   storeWithRepo,
   storeWithSessionRows,
 }
 import lib.tid.{Tid, tidEncode, tidParse, tidToString}
+import test.fixture_support.{fixtureStore}
 import shell.blobfile.{
   blobDir,
   blobFileCount,
@@ -697,7 +697,7 @@ putBlobs ((cid, mimeType, bytes) :: rest) store =
    starts tracing, so what the trace holds is this transition alone. -}
 runTransition : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runTransition dir =
-  let before = storeFromRepo (olderRepo ())
+  let before = fixtureStore (olderRepo ())
   let after = putBlobs blobFixtures (storeWithRepo (fixtureRepo ()) before)
   match (persistTransition
     (dataDirAt dir)
@@ -757,7 +757,7 @@ churnSeed dir index0 limit store0 = go index0 store0
 
 runBlobChurnSeed : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlobChurnSeed dir =
-  match churnSeed dir 1 (churnCount - 1) (storeFromRepo (olderRepo ()))
+  match churnSeed dir 1 (churnCount - 1) (fixtureStore (olderRepo ()))
     Err message => panic "store_persistence: churn seed failed: \{message}"
     Ok _ =>
       let () = println "BLOB-CHURN-SEED count \{intToString (churnCount - 1)}"
@@ -780,7 +780,7 @@ reportChurnAdd (cid, mimeType, bytes) =
 runBlobChurnAdd : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlobChurnAdd dir =
   let before =
-    putBlobs (churnRows 1 (churnCount - 1)) (storeFromRepo (olderRepo ()))
+    putBlobs (churnRows 1 (churnCount - 1)) (fixtureStore (olderRepo ()))
   let row = churnRow churnCount
   let after = putBlobs [row] before
   match (persistTransition
@@ -848,7 +848,7 @@ runBlockChurnAdd : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlockChurnAdd dir =
   let prior = blockChurnRepo 1 (olderRepo ())
   let next = blockChurnWrite (blockChurnCount + 1) prior
-  let before = storeFromRepo prior
+  let before = fixtureStore prior
   let after = storeWithRepo next before
   match (persistTransition
     (dataDirAt dir)
@@ -882,7 +882,7 @@ retypeRow mimeType = (blobCid retypeBytes, mimeType, retypeBytes)
 
 runBlobRetypeSeed : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlobRetypeSeed dir =
-  let before = storeFromRepo (olderRepo ())
+  let before = fixtureStore (olderRepo ())
   let after = putBlobs [retypeRow retypeFirstType] before
   match (persistTransition
     (dataDirAt dir)
@@ -906,7 +906,7 @@ runBlobRetypeSeed dir =
 runBlobRetypeAdd : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlobRetypeAdd dir =
   let before =
-    putBlobs [retypeRow retypeFirstType] (storeFromRepo (olderRepo ()))
+    putBlobs [retypeRow retypeFirstType] (fixtureStore (olderRepo ()))
   let after = putBlobs [retypeRow retypeSecondType] before
   match (persistTransition
     (dataDirAt dir)

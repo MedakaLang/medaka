@@ -25,30 +25,25 @@ import hex.{decode}
 import io.{readLines}
 import string.{split, startsWith}
 import lib.dagcbor.{dagCborDecode}
-import lib.handlers.{recordServer}
 import lib.lexjson.{dagCborToLexJson}
 import lib.repo.{
   Repo,
   repoInitFromKeyBytes,
 }
-import lib.server_core.{
-  Account,
-  RequestContext(..),
-  Server,
-  handleBytes,
-  makeAccount,
-}
+import lib.server_core.{RequestContext(..), Server}
 import lib.store.{
   Store,
   sessionFingerprint,
-  storeFromRepo,
   storeSessionOpen,
-  storeWithServerSecret,
 }
 import lib.tid.{Tid, tidParse}
 import test.fixture_support.{
   commitField,
   fieldText,
+  fixtureHandleBytes,
+  fixtureRecordServer,
+  fixtureStore,
+  fixtureStoreWithSecret,
   meaningful,
   storeFingerprint,
   testKey,
@@ -79,15 +74,8 @@ mustRecordJson text = match dagCborDecode (mustHex text)
   Ok value => dagCborToLexJson value
   Err message => panic "record_handlers: malformed record: \{message}"
 
-mustAccount : String -> Account
-mustAccount did =
-  resultOrPanic
-    "record_handlers: account setup failed"
-    (makeAccount did accountHandleText accountHostText)
-
-mustServer : Account -> Server <Sign "commit">
-mustServer account =
-  resultOrPanic "record_handlers: server setup failed" (recordServer account)
+mustServer : String -> Server <Sign "commit">
+mustServer did = fixtureRecordServer did accountHandleText accountHostText
 
 mustRepo : String -> String -> Tid -> <Sign "commit"> Repo
 mustRepo did secretHex rev =
@@ -115,7 +103,7 @@ testContext =
    present it. -}
 authorizedStore : String -> Store -> <Mint "access"> Store
 authorizedStore did store =
-  let next = storeWithServerSecret testKey store
+  let next = fixtureStoreWithSecret testKey store
   storeSessionOpen
     (sessionFingerprint (testToken did))
     (sessionFingerprint "record_handlers: no refresh token in this fixture")
@@ -182,7 +170,7 @@ runStep did server store opLine commitLine = match (
         ("com.atproto.repo.deleteRecord", deleteBody did collection rkey)
       _ => panic "record_handlers: unknown transcript operation \{kind}"
     let (next, responseBytes) =
-      handleBytes
+      fixtureHandleBytes
         server
         testContext
         store
@@ -226,7 +214,7 @@ acceptValidateCell : String ->
 acceptValidateCell label did nsid server store body =
   let before = storeFingerprint store
   let (next, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -262,7 +250,7 @@ rejectCell : String ->
 rejectCell label expectedCode did nsid server store body =
   let before = storeFingerprint store
   let (next, responseBytes) =
-    handleBytes
+    fixtureHandleBytes
       server
       testContext
       store
@@ -382,10 +370,9 @@ runTranscript : List String ->
   String ->
   <IO, Mint "access", Sign "commit"> Unit
 runTranscript ["META", did, secretHex] t0 op1 c1 op2 c2 op3 c3 op4 c4 =
-  let account = mustAccount did
-  let server = mustServer account
+  let server = mustServer did
   let repo = mustRepo did secretHex (initialTidFrom t0)
-  let store = authorizedStore did (storeFromRepo repo)
+  let store = authorizedStore did (fixtureStore repo)
   let s1 = runStep did server store op1 c1
   let s2 = runStep did server s1 op2 c2
   let s3 = runStep did server s2 op3 c3

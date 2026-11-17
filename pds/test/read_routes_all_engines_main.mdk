@@ -52,7 +52,6 @@ import http.{Request, parseRequest, serializeResponse}
 import io.{readLines}
 import json.{Json(..), get}
 import string.{contains, join, split, startsWith, toLower, trim}
-import lib.handlers.{pdsServer, serverLinksEmpty}
 import lib.jwt.{
   Mint,
   ServiceAuthRequest,
@@ -79,8 +78,6 @@ import lib.server_core.{
   accessAudience,
   classifyProxy,
   classifyServiceAuth,
-  handleBytes,
-  makeAccount,
 }
 import lib.store.{
   Store,
@@ -89,9 +86,14 @@ import lib.store.{
   storeRepo,
   storeSessionOpen,
   storeSize,
-  storeWithServerSecret,
 }
-import test.fixture_support.{testNonce}
+import test.fixture_support.{
+  fixtureAccount,
+  fixtureHandleBytes,
+  fixtureServer,
+  fixtureStoreWithSecret,
+  testNonce,
+}
 import test.request_support.{pathRequest}
 import test.response_support.{
   bodyText, hasContentType, headText, jsonBody, textOrHex
@@ -112,16 +114,10 @@ expectedDidDocument =
   "{\"@context\":[\"https://www.w3.org/ns/did/v1\"],\"id\":\"did:web:pds.example\",\"service\":[{\"id\":\"#atproto_pds\",\"type\":\"AtprotoPersonalDataServer\",\"serviceEndpoint\":\"https://pds.example\"}]}"
 
 mustAccount : Account
-mustAccount =
-  resultOrPanic
-    "read_routes: account setup failed"
-    (makeAccount accountDidText accountHandleText accountHostText)
+mustAccount = fixtureAccount accountDidText accountHandleText accountHostText
 
 mustServer : Server <Mint {"access", "refresh"}, Sign "commit">
-mustServer =
-  resultOrPanic
-    "read_routes: server setup failed"
-    (pdsServer mustAccount serverLinksEmpty "test-driver")
+mustServer = fixtureServer accountDidText accountHandleText accountHostText
 
 {- | The instant every request in this file is placed at. `lib.server_core`
    reads no clock, so each of its callers supplies one. -}
@@ -216,7 +212,8 @@ okCell : String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 okCell label request contentType expectedBody =
-  let (next, response) = handleBytes mustServer testContext storeEmpty request
+  let (next, response) =
+    fixtureHandleBytes mustServer testContext storeEmpty request
   let status = statusText response
   let ok =
     status == "200"
@@ -234,7 +231,8 @@ failCell : String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 failCell label request expectedStatus expectedCode =
-  let (next, response) = handleBytes mustServer testContext storeEmpty request
+  let (next, response) =
+    fixtureHandleBytes mustServer testContext storeEmpty request
   let status = statusText response
   let code = errorCode response
   let ok = status == expectedStatus && code == expectedCode && storeIsEmpty next
@@ -249,7 +247,7 @@ preflightCell : String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 preflightCell label target requestedHeaders =
   let (next, response) =
-    handleBytes
+    fixtureHandleBytes
       mustServer
       testContext
       storeEmpty
@@ -284,7 +282,11 @@ preflightDroppedCell : String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 preflightDroppedCell label target =
   let (next, response) =
-    handleBytes mustServer testContext storeEmpty (optionsRequest target "a\tb")
+    fixtureHandleBytes
+      mustServer
+      testContext
+      storeEmpty
+      (optionsRequest target "a\tb")
   let status = statusText response
   let head = headText response
   let ok =
@@ -308,7 +310,7 @@ preflightRepeatedCell : String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 preflightRepeatedCell label target =
   let (next, response) =
-    handleBytes
+    fixtureHandleBytes
       mustServer
       testContext
       storeEmpty
@@ -334,7 +336,8 @@ originOnlyCell : String ->
   String ->
   <IO, Mint {"access", "refresh"}, Sign "commit"> Int
 originOnlyCell label request expectedStatus =
-  let (next, response) = handleBytes mustServer testContext storeEmpty request
+  let (next, response) =
+    fixtureHandleBytes mustServer testContext storeEmpty request
   let status = statusText response
   let head = headText response
   let ok =
@@ -446,7 +449,7 @@ proxyAccessToken () =
 
 proxySessionStore : Unit -> <Mint "access"> Store
 proxySessionStore () =
-  let store = storeWithServerSecret proxySessionKey storeEmpty
+  let store = fixtureStoreWithSecret proxySessionKey storeEmpty
   storeSessionOpen
     (sessionFingerprint (proxyAccessToken ()))
     (sessionFingerprint "read-routes-proxy-refresh")

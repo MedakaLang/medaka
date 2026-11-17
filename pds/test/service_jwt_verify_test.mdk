@@ -24,7 +24,7 @@ import test_process.{medakaRoot, underRoot}
 import lib.jws.{b64uEncode}
 import lib.jwt.{ServiceAuthRequest(..), es256kSignature, mintServiceToken}
 import lib.repo.{repoInitFromKeyBytes, repoPublicKey}
-import lib.server_core.{Account, accountDid, makeAccount, serverDid}
+import lib.server_core.{Account, accountDid, serverDid}
 import lib.service_jwt_verify.{
   ServiceJwtClaims(..),
   ServiceJwtExpectation(..),
@@ -35,7 +35,8 @@ import lib.service_jwt_verify.{
 import lib.sign.{
   PublicKey, SecretKey, Sign, publicKeyFromCompressed, secretKeyFromBytes
 }
-import lib.store.{Store, storeFromRepo, storeRepo}
+import lib.store.{Store, storeRepo}
+import test.fixture_support.{fixtureAccount, fixtureStore}
 import lib.tid.{tidParse}
 
 -- ── the answer key ──────────────────────────────────────────────────────────
@@ -300,10 +301,7 @@ ownDid : String
 ownDid = "did:plc:servicejwtverifytest"
 
 account : Account
-account =
-  resultOrPanic
-    "service_jwt_verify_test: account"
-    (makeAccount ownDid "verify.test" "pds.verify.test")
+account = fixtureAccount ownDid "verify.test" "pds.verify.test"
 
 testInstant : Int
 testInstant = 1700000000
@@ -329,7 +327,7 @@ repoStore : Unit -> <Sign "commit"> Store
 repoStore () =
   let rev =
     resultOrPanic "service_jwt_verify_test: revision" (tidParse "3ke6kg3wk222b")
-  storeFromRepo
+  fixtureStore
     (resultOrPanic
       "service_jwt_verify_test: repository"
       (repoInitFromKeyBytes ownDid keyBytes rev))
