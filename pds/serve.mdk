@@ -121,6 +121,7 @@ import lib.credential.{
   CredentialRecord,
   Password,
   credentialFromParts,
+  credentialVerify,
   defaultIterations,
   makeCredential,
   passwordFromText,
@@ -198,10 +199,19 @@ import shell.keygen.{
   keygenTokenSecret,
   tokenSecretBytes,
 }
+import shell.account_add.{
+  AccountAddRefusal(..),
+  AddOutcome(..),
+  AddPlan(..),
+  NewAccount(..),
+  accountAddRefusalMessage,
+  runAccountAdd,
+}
 import shell.layout.{
   Layout(..),
   accountDataDir,
   accountKeyPath,
+  accountPasswordIn,
   accountPasswordPath,
   createAccount,
   hostedAccounts,
@@ -245,7 +255,9 @@ import string.{
   indexOf,
   join,
   lines,
+  replaceAll,
   startsWith,
+  stripPrefix,
   stripSuffix,
   take,
   toInt,
@@ -347,6 +359,26 @@ upgradeLayoutSpec = spec "upgrade-layout" [
     "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
 ]
 
+{- | `pds account add`'s roster: the account to add, and the hostname the
+   server is started with, which the account's DID is checked against the
+   way a start checks it. -}
+export
+accountAddSpec : ArgSpec
+accountAddSpec = spec "account add" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the account to add; its signing key must already be at secrets/accounts/<did>/key.hex (keygen --key) and its password at secrets/accounts/<did>/password",
+  value ["--handle"] "HANDLE" "the account's handle",
+  value
+    ["--hostname"]
+    "HOST"
+    "the --hostname the server is started with, exactly as its unit gives it",
+  switch
+    ["--force-lock"]
+    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+]
+
 abort : String -> <Stderr> Unit
 abort message =
   let () = ePutStrLn message
@@ -407,7 +439,7 @@ requireDidHostnameCase did hostname =
     Ok ()
   else if toLower did == toLower ownDid then
     Err
-      "refusing to start: --did \{did} and --hostname \{hostname} name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did \{ownDid})"
+      "--did \{did} and --hostname \{hostname} name the same did:web host in different case; the well-known document is served by an exact match, so this configuration would silently keep serving the server document instead of this account's — match the case exactly (e.g. --did \{ownDid})"
   else
     Ok ()
 
@@ -739,8 +771,12 @@ planCredential dir account =
 -- The password `account`'s file supplies, admitted: unreadable or empty is a
 -- rejection here, where nothing has been written yet.
 readPassword : Account -> <FileRead "secrets/accounts/*"> Result String Password
-readPassword account = do
-  let path = accountPasswordPath account
+readPassword account = readPasswordIn secretsAccountsDir account
+
+-- The same, with the account's secrets under `keys`.
+readPasswordIn : DataDir a -> Account -> <FileRead a> Result String Password
+readPasswordIn keys account = do
+  let path = accountPasswordIn keys account
   () <- requirePrivateMode "password file" path
   text <- match readFile path
     Err message => Err "unreadable password file \{path}: \{message}"
@@ -962,14 +998,19 @@ initPassword (StartInit account) =
 
 -- The listing taken under the lock must be the one taken before it: a
 -- directory added or removed in between belongs to a start this one did not
--- plan.
+-- plan, and so does a handle edited in between, since the start hosts the
+-- listing taken before the lock.
+export
 requireSameAccounts : List Account -> List Account -> Result String Unit
 requireSameAccounts before after =
-  if map accountDid before == map accountDid after then
+  if map listed before == map listed after then
     Ok ()
   else
     Err
       "refusing to start: data/accounts/ changed while this start was taking the data directory's lock; start again"
+
+listed : Account -> (String, String)
+listed account = (accountDid account, accountHandle account)
 
 -- `step` over each element in turn, with a lock beat in front of every one,
 -- for the per-account phases whose cost grows with the number of accounts.
@@ -1224,7 +1265,10 @@ configure parsed = do
   hosted <- admitLayout mode dir
   let accounts = startAccounts mode hosted
   () <- forEach
-    (account => requireDidHostnameCase (accountDid account) (hostName host))
+    (account =>
+      mapErr
+        (message => "refusing to start: \{message}")
+        (requireDidHostnameCase (accountDid account) (hostName host)))
     accounts
   keyed <- traverse
     (account =>
@@ -1554,6 +1598,119 @@ runUpgradeLayout parsed = match parsed.positionals
       secretsAccountsDir
       account
 
+{- | `pds account add --did D --handle H --hostname X` — add an account to
+   the data directory, with the server stopped (`shell.account_add`).
+
+   It takes the data lock, so a running server refuses it. Every refusal the
+   next start would make for the account is made first, with nothing
+   written; the account is built under `data/accounts/.staging/`, published
+   by one rename, and its password file removed last, once the credential
+   derived from it is on disk. A run over an add that stopped between the
+   two finishes it. It prints how it took the lock and what it added, and no
+   secret. -}
+accountAdd : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Kdf, Rand, Sign "commit", Stderr, Stdout> Unit
+accountAdd rest = match parseArgs accountAddSpec rest
+  Err message => abort message
+  Ok parsed => match runAccountAddVerb parsed
+    Err refusal => abort "account add: \{accountAddRefusalMessage refusal}"
+    Ok (account, outcome) => each putStrLn (accountAddLines account outcome)
+
+runAccountAddVerb : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Kdf, Rand, Sign "commit"> Result AccountAddRefusal (Account, AddOutcome)
+runAccountAddVerb parsed = do
+  account <- admitAccountAdd parsed
+  () <- mapErr AddDataDir (requireDir dataDir)
+  outcome <- runAccountAdd
+    (flag "--force-lock" parsed)
+    dataDir
+    secretsAccountsDir
+    account
+    (_ => newAccountFor secretsAccountsDir account)
+    (hostedPasswordVerifies secretsAccountsDir account)
+  Ok (account, outcome)
+
+{- | The account `account add`'s flags name, admitted the way a start admits
+   a hosted one: the DID and handle by `makeAccount`, and a `did:web` DID
+   against `--hostname` by `requireDidHostnameCase`. Reads nothing. -}
+export
+admitAccountAdd : Args -> Result AccountAddRefusal Account
+admitAccountAdd parsed = match parsed.positionals
+  stray :: _ =>
+    Err
+      (AddUsage
+        "unexpected argument \{stray}: account add takes --did, --handle and --hostname, and no positional argument")
+  [] => do
+    did <- mapErr AddUsage (required "--did" parsed)
+    handle <- mapErr AddUsage (required "--handle" parsed)
+    hostname <- mapErr AddUsage (required "--hostname" parsed)
+    account <- mapErr AddAccountInvalid (makeAccount did handle)
+    host <- mapErr AddHostnameInvalid (makeHost hostname)
+    () <- mapErr AddDidHostnameCase (requireDidHostnameCase did (hostName host))
+    Ok account
+
+{- | What `account add` writes for `account`, built before the data lock is
+   taken: its key read and admitted, its password read and admitted, the
+   genesis repository signed with the key, and the credential derived from
+   the password. `keys` is the directory every account's secrets live under:
+   `secretsAccountsDir` for the verb, a scratch directory in a test. -}
+export
+newAccountFor : DataDir a ->
+  Account ->
+  <Clock, FileRead a, Kdf, Rand, Sign "commit"> Result AccountAddRefusal NewAccount
+newAccountFor keys account = do
+  key <- mapErr KeyRefused (readAccountKey keys account)
+  password <- mapErr PasswordRefused (readPasswordIn keys account)
+  repo <- mapErr GenesisFailed (genesisRepo account key)
+  blocks <- mapErr GenesisFailed (repoExportBlocks repo)
+  credential <- mapErr CredentialFailed (deriveCredential password)
+  Ok NewAccount {
+    head = repoCommitCid (repoLatestCommit repo),
+    blocks = blocks,
+    credential = credential,
+  }
+
+{- | Whether the password file of `account`, already hosted at `home`,
+   verifies against the credential `home` holds: the test that tells a
+   password an interrupted add left behind from one written since. -}
+export
+hostedPasswordVerifies : DataDir a ->
+  Account ->
+  DataDir d ->
+  <FileRead d, FileRead a, Kdf> Result AccountAddRefusal Bool
+hostedPasswordVerifies keys account home = do
+  record <- mapErr HostedCredentialRefused (loadCredential home)
+  password <- mapErr PasswordRefused (readPasswordIn keys account)
+  Ok (credentialVerify password record)
+
+{- | What `account add` prints on success: how it took the lock, what it did,
+   and for a `did:web` account the hostname that must reach this server. No
+   line carries the key, the password or anything derived from it. -}
+export
+accountAddLines : Account -> AddOutcome -> List String
+accountAddLines account (AddOutcome plan lock) =
+  let did = accountDid account
+  let done = match plan
+    AddFinish =>
+      "account add: \{did} with handle \{accountHandle account} was already added by an interrupted run; secrets/accounts/\{did}/password was removed"
+    AddCreate _ =>
+      "account add: added \{did} with handle \{accountHandle account}; secrets/accounts/\{did}/password was removed, and the next start emits its genesis events"
+  ["account add: data directory lock: \{lock}", done] ++ routeLine account
+
+-- The routing line of a `did:web` account: the host is the method-specific
+-- id up to its first `:` (what follows names a path on that host), with a
+-- `%3A` port separator decoded.
+routeLine : Account -> List String
+routeLine account = match stripPrefix "did:web:" (accountDid account)
+  None => []
+  Some id =>
+    let hostPart = match indexOf ":" id
+      Some at => take at id
+      None => id
+    [
+      "account add: \{accountDid account} is a did:web identity, so \{replaceAll "%3A" ":" hostPart} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
+    ]
+
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
 keygen : List String ->
@@ -1581,15 +1738,20 @@ serve argv = match parseArgs serveSpec argv
   Ok parsed => runAsyncMain (start (configure parsed))
 
 {- | Everything this program may do, which is what `medaka manifest` reports:
-   `serve`'s row, plus the `secrets/` files `keygen` reads and writes and the
-   ones `upgrade-layout` moves.
+   `serve`'s row, plus the `secrets/` files `keygen` reads and writes, the
+   ones `upgrade-layout` moves, and the password file `account add` removes.
 
-   `keygen`, `upgrade-layout` and `--version` each finish inside one
-   synchronous step and never reach `serve`. -}
+   `keygen`, `upgrade-layout`, `account add` and `--version` each finish
+   inside one synchronous step and never reach `serve`. `account` takes one
+   sub-verb, `add`; any other is refused. -}
 main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 main = match args ()
   "keygen" :: rest => keygen rest
   "upgrade-layout" :: rest => upgradeLayout rest
+  "account" :: "add" :: rest => accountAdd rest
+  "account" :: _ =>
+    abort
+      "account: the one sub-verb is `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`"
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
   -- routing it through `parseArgs` would answer a version request with an
   -- unknown-flag rejection.

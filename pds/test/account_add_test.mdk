@@ -1,0 +1,879 @@
+{- | `shell.account_add`: adding one account to a data directory with the
+   server stopped, `pdsd account add`. Rows A0-A14 and NB1-NB23 are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`, section
+   "Sequence (4): `account add`".
+
+   Two halves. The plan is pure and graded row by row, one case per crash
+   state and per refusal, each matched by constructor over an
+   `AddObservation` the case builds; so are the verb's flag admission and its
+   success lines. The verb itself runs whole over scratch directories holding
+   `data/` and `secrets/accounts/`, with `serve`'s own key, password and
+   credential steps: an add to a fresh directory, to layout 2 with no account
+   and with one, each then read back the way a start reads it; every refusal
+   the disk can produce, with both trees byte-identical; an interruption
+   after each durable step followed by a re-run; and a directory changed
+   while a stale lock is waited out.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, and the genesis commit is signed, neither of which the interpreter
+   binds. -}
+
+import args.{parseArgs}
+import bytes.{fromArrayAssumeByteDomain}
+import fs.{isDir, mkdirAll, walkDir}
+import hex.{encode}
+import io.{writeFilePrivate}
+import list.{last, reverse, sort, take}
+import string.{startsWith, stripPrefix}
+import lib.genesis_progress.{GenesisProgress, genesisUnplanned}
+import lib.hosting.{Account, accountDid, makeAccount}
+import lib.pbkdf2.{Kdf}
+import lib.repo.{repoFromBlocks}
+import lib.sign.{Sign}
+import serve.{
+  accountAddLines,
+  accountAddSpec,
+  admitAccountAdd,
+  hostedPasswordVerifies,
+  newAccountFor,
+  requireSameAccounts,
+}
+import shell.account_add.{
+  AccountAddRefusal(..),
+  AddObservation(..),
+  AddOutcome(..),
+  AddPlan(..),
+  AddStep(..),
+  addSteps,
+  applyAccountAdd,
+  planAccountAdd,
+  requireSamePlan,
+  runAccountAdd,
+}
+import shell.datadir.{DataDir, dataDirAt}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  hostedAccounts,
+  readAccountKey,
+  readGenesisProgress,
+}
+import shell.persist.{persistLoad}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue}
+import test.vector_runner.{expectInScratch}
+import test_process.{boundedVerb}
+
+-- # Fixture accounts
+
+mustAccount : String -> String -> Account
+mustAccount did handle =
+  resultOrPanic "account_add_test: fixture account" (makeAccount did handle)
+
+didNew : String
+didNew = "did:web:new.example"
+
+-- The account every case adds.
+newAccount : Account
+newAccount = mustAccount didNew "new.test"
+
+-- An account already hosted.
+alice : Account
+alice = mustAccount "did:web:alice.example" "alice.test"
+
+-- # The plan
+
+-- A fresh data directory, the account's key and password present.
+freshObserved : AddObservation
+freshObserved = AddObservation {
+  layout = Ok LayoutFresh,
+  topNames = [],
+  hosted = Ok [],
+  stagingBlocked = None,
+  key = True,
+  password = True,
+  hostedPassword = None,
+}
+
+-- Layout 2 hosting `alice`.
+hostingAlice : AddObservation
+hostingAlice =
+  { freshObserved | layout = Ok LayoutAccounts, hosted = Ok [alice] }
+
+-- Layout 2 where the account is already hosted beside `alice`.
+alreadyHosted : AddObservation
+alreadyHosted = { hostingAlice | hosted = Ok [alice, newAccount] }
+
+createSteps : List AddStep
+createSteps = [StageAccount, CommitAccount, RemovePassword]
+
+planOf : AddObservation -> Result AccountAddRefusal AddPlan
+planOf = planAccountAdd newAccount
+
+test "A2: a fresh directory plans the layout write, the staged build, the commit, then the password removal" =
+  expectEqual
+    (Ok (AddCreate (WriteLayout :: createSteps)))
+    (planOf freshObserved)
+
+test "A3: layout 2 hosting nobody plans no layout write" =
+  expectEqual
+    (Ok (AddCreate createSteps))
+    (planOf { freshObserved | layout = Ok LayoutAccounts })
+
+test "A4/A9: beside hosted accounts, and over a staged directory an interrupted add left, the plan is the same create" =
+  expectEqual (Ok (AddCreate createSteps)) (planOf hostingAlice)
+
+test "the password file is removed last, after the commit rename, in every plan" =
+  expectEach
+    (map
+      (observed => (
+        "plan of one state",
+        expectEqual
+          (Ok [RemovePassword, CommitAccount])
+          (map (plan => take 2 (reverse (addSteps plan))) (planOf observed)),
+      ))
+      [freshObserved, hostingAlice])
+
+test "A6: an account already hosted whose password file verifies against its credential is finished by removing the file alone" = expectAll
+  [
+    expectEqual
+      (Ok AddFinish)
+      (planOf { alreadyHosted | hostedPassword = Some (Ok True) }),
+    expectEqual [RemovePassword] (addSteps AddFinish),
+  ]
+
+test "A6: a password file that does not verify against the hosted credential is refused, never removed" =
+  expectEqual
+    (Err (HostedPasswordDiffers didNew))
+    (planOf { alreadyHosted | hostedPassword = Some (Ok False) })
+
+test "A6: a hosted credential or password file that cannot be read is refused with its reason" = expectAll
+  [
+    expectEqual
+      (Err (HostedCredentialRefused "torn"))
+      (planOf { alreadyHosted |
+        hostedPassword = Some (Err (HostedCredentialRefused "torn")),
+      }),
+    expectEqual
+      (Err (PasswordRefused "empty"))
+      (planOf { alreadyHosted |
+        hostedPassword = Some (Err (PasswordRefused "empty")),
+      }),
+  ]
+
+test "A8: an account already hosted with no password file is already hosted, whatever else is missing" = expectAll
+  [
+    expectEqual (Err (AlreadyHosted didNew)) (planOf alreadyHosted),
+    expectEqual
+      (Err (AlreadyHosted didNew))
+      (planOf { alreadyHosted | key = False, password = False }),
+  ]
+
+test "an unreadable layout, a legacy directory and a refused listing are refused first (NB21)" = expectAll
+  [
+    expectEqual
+      (Err (UnreadableLayout "layout 3"))
+      (planOf { freshObserved | layout = Err "layout 3" }),
+    expectEqual
+      (Err (LegacyLayout ["head", "blocks"]))
+      (planOf { freshObserved |
+        layout = Ok LayoutLegacy,
+        topNames = ["head", "blocks"],
+      }),
+    expectEqual
+      (Err (ListingRefused "no handle"))
+      (planOf { hostingAlice | hosted = Err "no handle" }),
+  ]
+
+test "NB6: a DID equal to a hosted one ignoring case is refused" =
+  expectEqual
+    (Err (DidCaseCollision didNew "did:web:NEW.example"))
+    (planOf { hostingAlice |
+      hosted = Ok [mustAccount "did:web:NEW.example" "other.test"],
+    })
+
+test "NB20: a handle equal to a hosted one ignoring case is refused, naming the holder" = expectAll
+  [
+    expectEqual
+      (Err (HandleCollision "ALICE.test" "did:web:alice.example"))
+      (planAccountAdd (mustAccount didNew "ALICE.test") hostingAlice),
+    expectEqual
+      (Err (HandleCollision "alice.test" "did:web:alice.example"))
+      (planAccountAdd (mustAccount didNew "alice.test") hostingAlice),
+  ]
+
+test "a staged path that is not a directory, a missing key and a missing password are refused (NB8, NB23)" = expectAll
+  [
+    expectEqual
+      (Err (StagingNotDirectory "data/accounts/.staging"))
+      (planOf { hostingAlice |
+        stagingBlocked = Some "data/accounts/.staging",
+      }),
+    expectEqual
+      (Err (KeyMissing didNew))
+      (planOf { hostingAlice | key = False }),
+    expectEqual
+      (Err (PasswordMissing didNew))
+      (planOf { hostingAlice | password = False }),
+  ]
+
+test "the first refusal in a fixed order wins, so a directory with two problems is told the same one every run" = expectAll
+  [
+    expectEqual
+      (Err (LegacyLayout []))
+      (planOf { freshObserved |
+        layout = Ok LayoutLegacy,
+        key = False,
+        password = False,
+      }),
+    expectEqual
+      (Err (HandleCollision "alice.test" "did:web:alice.example"))
+      (planAccountAdd (mustAccount didNew "alice.test") { hostingAlice |
+        key = False,
+        password = False,
+      }),
+  ]
+
+test "A1/A14: a plan made under the lock that is not the plan made before it is refused" = expectAll
+  [
+    expectEqual
+      (Err AddChangedWhileLocking)
+      (requireSamePlan
+        (AddCreate (WriteLayout :: createSteps))
+        (AddCreate createSteps)),
+    expectEqual
+      (Err AddChangedWhileLocking)
+      (requireSamePlan (AddCreate createSteps) AddFinish),
+    expectEqual (Ok ()) (requireSamePlan AddFinish AddFinish),
+  ]
+
+-- # The flags
+
+-- The constructor of a refusal, so a case can match it without its text.
+refusalName : AccountAddRefusal -> String
+refusalName (AddUsage _) = "AddUsage"
+refusalName (AddAccountInvalid _) = "AddAccountInvalid"
+refusalName (AddHostnameInvalid _) = "AddHostnameInvalid"
+refusalName (AddDidHostnameCase _) = "AddDidHostnameCase"
+refusalName (AddDataDir _) = "AddDataDir"
+refusalName (UnreadableLayout _) = "UnreadableLayout"
+refusalName (LegacyLayout _) = "LegacyLayout"
+refusalName (ListingRefused _) = "ListingRefused"
+refusalName (AlreadyHosted _) = "AlreadyHosted"
+refusalName (HostedPasswordDiffers _) = "HostedPasswordDiffers"
+refusalName (HostedCredentialRefused _) = "HostedCredentialRefused"
+refusalName (DidCaseCollision _ _) = "DidCaseCollision"
+refusalName (HandleCollision _ _) = "HandleCollision"
+refusalName (StagingNotDirectory _) = "StagingNotDirectory"
+refusalName (KeyMissing _) = "KeyMissing"
+refusalName (KeyRefused _) = "KeyRefused"
+refusalName (PasswordMissing _) = "PasswordMissing"
+refusalName (PasswordRefused _) = "PasswordRefused"
+refusalName (GenesisFailed _) = "GenesisFailed"
+refusalName (CredentialFailed _) = "CredentialFailed"
+refusalName (AddLockRefused _) = "AddLockRefused"
+refusalName AddChangedWhileLocking = "AddChangedWhileLocking"
+refusalName (AddLockLost _) = "AddLockLost"
+refusalName (WriteFailed _ _) = "WriteFailed"
+
+-- What `account add` with `argv` admits: the account's DID, or the
+-- constructor of its refusal.
+admitted : List String -> String
+admitted argv = match parseArgs accountAddSpec argv
+  Err message => "parse: \{message}"
+  Ok parsed => match admitAccountAdd parsed
+    Ok account => accountDid account
+    Err refusal => refusalName refusal
+
+test "A0: a missing flag, a stray argument, an inadmissible account or hostname are refused before anything is read" = expectAll
+  [
+    expectEqual "AddUsage" (admitted ["--did", didNew, "--handle", "new.test"]),
+    expectEqual
+      "AddUsage"
+      (admitted [
+        "--did",
+        didNew,
+        "--handle",
+        "new.test",
+        "--hostname",
+        "pds.test",
+        "stray",
+      ]),
+    expectEqual
+      "AddAccountInvalid"
+      (admitted [
+        "--did", "not-a-did", "--handle", "new.test", "--hostname", "pds.test"
+      ]),
+    expectEqual
+      "AddHostnameInvalid"
+      (admitted ["--did", didNew, "--handle", "new.test", "--hostname", ""]),
+    expectEqual
+      didNew
+      (admitted [
+        "--did", didNew, "--handle", "new.test", "--hostname", "pds.test"
+      ]),
+  ]
+
+test "NB7: a did:web DID naming --hostname in another case is refused, and is admitted under another --hostname" = expectAll
+  [
+    expectEqual
+      "AddDidHostnameCase"
+      (admitted [
+        "--did",
+        "did:web:Alice.Example",
+        "--handle",
+        "alice.test",
+        "--hostname",
+        "alice.example",
+      ]),
+    expectEqual
+      "did:web:Alice.Example"
+      (admitted [
+        "--did",
+        "did:web:Alice.Example",
+        "--handle",
+        "alice.test",
+        "--hostname",
+        "pds.test",
+      ]),
+  ]
+
+test "a start refuses a listing whose handles changed under its lock, not only its DIDs" = expectAll
+  [
+    expectEqual (Ok ()) (requireSameAccounts [alice] [alice]),
+    expectTrue
+      (isErr
+        (requireSameAccounts
+          [alice]
+          [mustAccount "did:web:alice.example" "renamed.test"])),
+  ]
+
+-- # The success lines
+
+test "a create prints the lock, the account and that the password file is gone, and a did:web account's host" =
+  expectEqual
+    [
+      "account add: data directory lock: acquired",
+      "account add: added did:web:alice.example%3A8443 with handle alice.test; secrets/accounts/did:web:alice.example%3A8443/password was removed, and the next start emits its genesis events",
+      "account add: did:web:alice.example%3A8443 is a did:web identity, so alice.example:8443 must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
+    ]
+    (accountAddLines
+      (mustAccount "did:web:alice.example%3A8443" "alice.test")
+      (AddOutcome (AddCreate createSteps) "acquired"))
+
+test "a finish says the account was already added, and a did:plc account prints no route" =
+  expectEqual
+    [
+      "account add: data directory lock: taken with --force-lock",
+      "account add: did:plc:accountaddfixture0000001 with handle plc.test was already added by an interrupted run; secrets/accounts/did:plc:accountaddfixture0000001/password was removed",
+    ]
+    (accountAddLines
+      (mustAccount "did:plc:accountaddfixture0000001" "plc.test")
+      (AddOutcome AddFinish "taken with --force-lock"))
+
+test "a did:web DID with a path routes its host, not the path" =
+  expectEqual
+    (Some
+      "account add: did:web:example.com:u:alice is a did:web identity, so example.com must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")")
+    (last
+      (accountAddLines
+        (mustAccount "did:web:example.com:u:alice" "alice.test")
+        (AddOutcome (AddCreate createSteps) "acquired")))
+
+-- # Scratch directories
+
+-- A test-only signing key; every scratch account signs with it.
+keyHex : String
+keyHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+
+fixturePassword : String
+fixturePassword = "correct horse battery staple\n"
+
+dataOf : String -> DataDir *
+dataOf scratch = dataDirAt "\{scratch}/data"
+
+keysOf : String -> DataDir *
+keysOf scratch = dataDirAt "\{scratch}/secrets/accounts"
+
+passwordPath : String -> Account -> String
+passwordPath scratch account =
+  "\{scratch}/secrets/accounts/\{accountDid account}/password"
+
+-- `account`'s key and password written under `scratch`, owner-only, with
+-- `data/` made.
+provision : String -> Account -> <FileWrite> Result String Unit
+provision scratch account = do
+  let home = "\{scratch}/secrets/accounts/\{accountDid account}"
+  () <- mkdirAll "\{scratch}/data"
+  () <- mkdirAll home
+  () <- writeFilePrivate "\{home}/key.hex" keyHex
+  writeFilePrivate "\{home}/password" fixturePassword
+
+-- The verb over `scratch`, with `serve`'s key, password and credential
+-- steps.
+addIn : Bool ->
+  String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result AccountAddRefusal AddOutcome
+addIn force scratch account =
+  let keys = keysOf scratch
+  runAccountAdd
+    force
+    (dataOf scratch)
+    keys
+    account
+    (_ => newAccountFor keys account)
+    (hostedPasswordVerifies keys account)
+
+-- The same, as a setup step that must succeed.
+added : String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit
+added scratch account = do
+  () <- provision scratch account
+  _ <- mapErr refusalName (addIn True scratch account)
+  Ok ()
+
+run : String -> List String -> <Exec> Result String Unit
+run cmd args = match boundedVerb cmd args
+  Err e => Err "\{cmd}: \{e}"
+  Ok (0, _, _) => Ok ()
+  Ok (code, out, err) => Err "\{cmd} exited \{intToString code}: \{out}\{err}"
+
+{- | What the next start reads of `account` after an add, and whether the add
+   removed its password file: the hosted DIDs, the account's genesis
+   progress, its repository loaded and verified under its key (NB10), and
+   whether the password, written back for the check and removed again,
+   verifies against the credential the account holds (NB16, NB17). -}
+loadedAfterAdd : String ->
+  Account ->
+  <FileRead, FileWrite, Kdf> Result String (List String, GenesisProgress, Bool, Bool)
+loadedAfterAdd scratch account = do
+  let dir = dataOf scratch
+  hosted <- hostedAccounts dir
+  let home = accountDataDir dir account
+  progress <- readGenesisProgress home
+  key <- readAccountKey (keysOf scratch) account
+  (head, blocks) <- persistLoad home
+  _ <- repoFromBlocks (accountDid account) key head blocks
+  let gone = not (fileExists (passwordPath scratch account))
+  () <- writeFilePrivate (passwordPath scratch account) fixturePassword
+  verifies <- mapErr
+    refusalName
+    (hostedPasswordVerifies (keysOf scratch) account home)
+  () <- removeFile (passwordPath scratch account)
+  Ok (map accountDid hosted, progress, gone, verifies)
+
+-- # Tree snapshots
+
+-- Every path under `root`, sorted, with its mode and, for a file, its bytes
+-- as hex. `data/.lock` is left out when `skipLock`: a heartbeat is a clock
+-- reading.
+snapshot : Bool -> String -> <FileRead> Result String (List String)
+snapshot skipLock root = do
+  paths <- walkDir root
+  let rels = sort (filterMap (stripPrefix "\{root}/") paths)
+  traverse
+    (rel => snapshotRow "\{root}/\{rel}" rel)
+    (filter (rel => not (skipLock && startsWith "data/.lock" rel)) rels)
+
+snapshotRow : String -> String -> <FileRead> Result String String
+snapshotRow path rel = do
+  mode <- fileMode path
+  directory <- isDir path
+  if directory then
+    Ok "\{rel}/ \{intToString mode}"
+  else
+    map
+      (raw =>
+        "\{rel} \{intToString mode} \{encode (fromArrayAssumeByteDomain raw)}")
+      (readFileBytes path)
+
+-- # Adding
+
+test "an add to a fresh directory writes layout 2 and an account the next start loads, its password file gone (NB10, NB16, NB17)" = expectInScratch
+  (scratch => expectEqual (Ok (
+    AddOutcome (AddCreate (WriteLayout :: createSteps)) "acquired",
+    "2\n",
+    ([didNew], genesisUnplanned, True, True),
+    [],
+  )) (do
+    () <- provision scratch newAccount
+    outcome <- mapErr refusalName (addIn False scratch newAccount)
+    layout <- readFile "\{scratch}/data/layout"
+    loaded <- loadedAfterAdd scratch newAccount
+    staging <- listDir "\{scratch}/data/accounts/.staging"
+    Ok (outcome, layout, loaded, staging)))
+
+test "A2: an add over the residue of an interrupted layout write finishes it" = expectInScratch
+  (scratch => expectEqual (Ok ("2\n", False, [didNew])) (do
+    () <- provision scratch newAccount
+    () <- writeFile "\{scratch}/data/layout.tmp" "torn"
+    _ <- mapErr refusalName (addIn False scratch newAccount)
+    layout <- readFile "\{scratch}/data/layout"
+    hosted <- hostedAccounts (dataOf scratch)
+    Ok (
+      layout,
+      fileExists "\{scratch}/data/layout.tmp",
+      map accountDid hosted,
+    )))
+
+test "A3: an add to layout 2 hosting nobody writes no layout and hosts the account" = expectInScratch
+  (scratch => expectEqual (Ok (
+    AddOutcome (AddCreate createSteps) "acquired",
+    ([didNew], genesisUnplanned, True, True),
+  )) (do
+    () <- provision scratch newAccount
+    () <- writeFile "\{scratch}/data/layout" "2\n"
+    outcome <- mapErr refusalName (addIn False scratch newAccount)
+    loaded <- loadedAfterAdd scratch newAccount
+    Ok (outcome, loaded)))
+
+test "an add beside a hosted account hosts both, and the first is untouched" = expectInScratch
+  (scratch => expectEqual (Ok (
+    ["did:web:alice.example", didNew],
+    genesisUnplanned,
+    True,
+    True,
+    True,
+  )) (do
+    () <- added scratch alice
+    before <- snapshot False "\{scratch}/data/accounts/did:web:alice.example"
+    () <- provision scratch newAccount
+    _ <- mapErr refusalName (addIn True scratch newAccount)
+    after <- snapshot False "\{scratch}/data/accounts/did:web:alice.example"
+    (hosted, progress, gone, verifies) <- loadedAfterAdd scratch newAccount
+    Ok (sort hosted, progress, gone, verifies, before == after)))
+
+test "A9: an add beside another DID's staged residue hosts the new account and leaves the residue" = expectInScratch
+  (scratch => expectEqual (Ok ([didNew], True)) (do
+    () <- provision scratch alice
+    new <- mapErr refusalName (newAccountFor (keysOf scratch) alice)
+    () <- mapErr
+      refusalName
+      (applyAccountAdd (dataOf scratch) (keysOf scratch) alice new [
+        WriteLayout, StageAccount
+      ])
+    () <- provision scratch newAccount
+    _ <- mapErr refusalName (addIn False scratch newAccount)
+    hosted <- hostedAccounts (dataOf scratch)
+    Ok (
+      map accountDid hosted,
+      fileExists
+        "\{scratch}/data/accounts/.staging/did:web:alice.example/credential",
+    )))
+
+-- # Interruptions
+
+-- What the matrix row after `k` steps states, as this test reads it: the
+-- layout file, the hosted DIDs, the staged directory, and the password file.
+data Interrupted = Interrupted {
+  layout : Bool,
+  hosted : List String,
+  staged : Bool,
+  password : Bool,
+} deriving (Eq, Debug)
+
+-- The state after `k` steps of a fresh add, then what the re-run did, then
+-- what the next start reads.
+interruptedAt : String ->
+  Int ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String (Interrupted, Result String AddOutcome, (List String, GenesisProgress, Bool, Bool))
+interruptedAt scratch k = do
+  let root = "\{scratch}/k\{intToString k}"
+  () <- provision root newAccount
+  new <- mapErr refusalName (newAccountFor (keysOf root) newAccount)
+  () <- mapErr
+    refusalName
+    (applyAccountAdd
+      (dataOf root)
+      (keysOf root)
+      newAccount
+      new
+      (take k (WriteLayout :: createSteps)))
+  hosted <- hostedAccounts (dataOf root)
+  let state = Interrupted {
+    layout = fileExists "\{root}/data/layout",
+    hosted = map accountDid hosted,
+    staged = fileExists "\{root}/data/accounts/.staging/\{didNew}",
+    password = fileExists (passwordPath root newAccount),
+  }
+  let rerun = mapErr refusalName (addIn False root newAccount)
+  loaded <- loadedAfterAdd root newAccount
+  Ok (state, rerun, loaded)
+
+-- The tree every run reaches.
+whole : (List String, GenesisProgress, Bool, Bool)
+whole = ([didNew], genesisUnplanned, True, True)
+
+test "an interruption after each durable step, then a re-run, reaches the account the matrix states (A0, A3, A4, A6, A8)" = expectInScratch
+  (scratch =>
+    expectEach
+      (map
+        ((k, state, rerun) => (
+          "after \{intToString k} steps",
+          expectEqual (Ok (state, rerun, whole)) (interruptedAt scratch k),
+        ))
+        [
+          (
+            0,
+            Interrupted {
+              layout = False,
+              hosted = [],
+              staged = False,
+              password = True,
+            },
+            Ok (AddOutcome (AddCreate (WriteLayout :: createSteps)) "acquired"),
+          ),
+          (
+            1,
+            Interrupted {
+              layout = True,
+              hosted = [],
+              staged = False,
+              password = True,
+            },
+            Ok (AddOutcome (AddCreate createSteps) "acquired"),
+          ),
+          (
+            2,
+            Interrupted {
+              layout = True,
+              hosted = [],
+              staged = True,
+              password = True,
+            },
+            Ok (AddOutcome (AddCreate createSteps) "acquired"),
+          ),
+          (
+            3,
+            Interrupted {
+              layout = True,
+              hosted = [didNew],
+              staged = False,
+              password = True,
+            },
+            Ok (AddOutcome AddFinish "acquired"),
+          ),
+          (
+            4,
+            Interrupted {
+              layout = True,
+              hosted = [didNew],
+              staged = False,
+              password = False,
+            },
+            Err "AlreadyHosted",
+          ),
+        ]))
+
+test "A6: finishing an interrupted add removes the password file and changes nothing under data/ but the lock" = expectInScratch
+  (scratch => expectEqual (Ok (
+    Ok (AddOutcome AddFinish "acquired"),
+    True,
+    False,
+  )) (do
+    () <- provision scratch newAccount
+    new <- mapErr refusalName (newAccountFor (keysOf scratch) newAccount)
+    () <- mapErr
+      refusalName
+      (applyAccountAdd
+        (dataOf scratch)
+        (keysOf scratch)
+        newAccount
+        new
+        (WriteLayout :: take 2 createSteps))
+    before <- map (filter (startsWith "data/")) (snapshot True scratch)
+    let outcome = addIn False scratch newAccount
+    after <- map (filter (startsWith "data/")) (snapshot True scratch)
+    Ok (
+      outcome,
+      before == after,
+      fileExists (passwordPath scratch newAccount),
+    )))
+
+-- # Refusals leave both trees byte-identical
+
+-- `setup` applied to a fresh scratch directory, then the verb: the
+-- constructor it refused with, and whether the data and secrets trees, the
+-- lock included, are byte-identical.
+refusedWith : String ->
+  Account ->
+  (String -> <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit) ->
+  <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Expectation
+refusedWith expected account setup = expectInScratch
+  (scratch => expectEqual (Ok (expected, True)) (do
+    () <- setup scratch
+    before <- snapshot False scratch
+    let outcome = addIn False scratch account
+    after <- snapshot False scratch
+    let name = match outcome
+      Err refusal => refusalName refusal
+      Ok result => "accepted: \{debug result}"
+    Ok (name, before == after)))
+
+-- The case-variant of `newAccount`'s DID, hosted with a handle of its own.
+caseVariant : Account
+caseVariant = mustAccount "did:web:NEW.example" "variant.test"
+
+test "A0: a legacy directory is refused with both trees untouched (NB21)" = refusedWith
+  "LegacyLayout"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    writeFile "\{scratch}/data/head" "bafy")
+
+test "A0: a layout file this server does not read is refused with both trees untouched" = refusedWith
+  "UnreadableLayout"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    writeFile "\{scratch}/data/layout" "3\n")
+
+test "A0: a listing the next start would refuse is refused with both trees untouched" = refusedWith
+  "ListingRefused"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    () <- writeFile "\{scratch}/data/layout" "2\n"
+    mkdirAll "\{scratch}/data/accounts/did:web:nohandle.example")
+
+test "A8: a second add of a finished account says already hosted, with both trees untouched" =
+  refusedWith "AlreadyHosted" newAccount (scratch => added scratch newAccount)
+
+test "A6: a password file written since the add is refused, not removed, with both trees untouched" = refusedWith
+  "HostedPasswordDiffers"
+  newAccount
+  (scratch => do
+    () <- added scratch newAccount
+    writeFilePrivate (passwordPath scratch newAccount) "another password\n")
+
+test "A6: a hosted credential that cannot be read is refused with both trees untouched" = refusedWith
+  "HostedCredentialRefused"
+  newAccount
+  (scratch => do
+    () <- added scratch newAccount
+    () <- writeFilePrivate (passwordPath scratch newAccount) fixturePassword
+    writeFilePrivate
+      "\{scratch}/data/accounts/\{didNew}/credential"
+      "not a credential\n")
+
+test "NB6: a DID hosted in another case is refused with both trees untouched" = refusedWith
+  "DidCaseCollision"
+  newAccount
+  (scratch => do
+    () <- added scratch caseVariant
+    provision scratch newAccount)
+
+test "NB20: a handle hosted in another case is refused with both trees untouched" = refusedWith
+  "HandleCollision"
+  (mustAccount didNew "ALICE.test")
+  (scratch => do
+    () <- added scratch alice
+    provision scratch newAccount)
+
+test "a staged path that is a file is refused with both trees untouched" = refusedWith
+  "StagingNotDirectory"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    () <- writeFile "\{scratch}/data/layout" "2\n"
+    () <- mkdirAll "\{scratch}/data/accounts/.staging"
+    writeFile "\{scratch}/data/accounts/.staging/\{didNew}" "")
+
+test "NB8: a missing key is refused with both trees untouched" = refusedWith
+  "KeyMissing"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    removeFile "\{scratch}/secrets/accounts/\{didNew}/key.hex")
+
+test "NB8: a key readable by other accounts is refused with both trees untouched" = refusedWith
+  "KeyRefused"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    run "chmod" ["644", "\{scratch}/secrets/accounts/\{didNew}/key.hex"])
+
+test "NB23: a missing password file is refused with both trees untouched" = refusedWith
+  "PasswordMissing"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    removeFile (passwordPath scratch newAccount))
+
+test "NB23: an empty password file is refused with both trees untouched" = refusedWith
+  "PasswordRefused"
+  newAccount
+  (scratch => do
+    () <- provision scratch newAccount
+    writeFilePrivate (passwordPath scratch newAccount) "")
+
+-- # The lock
+
+-- Plant a lock generation whose holder is gone: an owner file nothing beats.
+staleLock : String -> <FileWrite> Result String Unit
+staleLock scratch = do
+  () <- mkdirAll "\{scratch}/data/.lock/gen.0"
+  writeFile "\{scratch}/data/.lock/gen.0/owner" "0\n"
+
+-- Run `script` in the background, detached from this process's output, so
+-- the verb below it runs while it does.
+background : String -> <Exec> Result String Unit
+background script = run "sh" ["-c", "( \{script} ) >/dev/null 2>&1 &"]
+
+test "A11: an add against a holder that is beating is refused without taking a generation, and nothing else moves" = expectInScratch
+  (scratch => expectEqual (Ok ("AddLockRefused", True, ["gen.0"])) (do
+    () <- provision scratch newAccount
+    () <- staleLock scratch
+    before <- snapshot True scratch
+    () <- background
+      "i=0; while [ ! -e \{scratch}/stop ] && [ $i -lt 150 ]; do echo $i > \{scratch}/data/.lock/gen.0/owner; i=$((i+1)); sleep 0.2; done"
+    let outcome = addIn False scratch newAccount
+    after <- snapshot True scratch
+    generations <- listDir "\{scratch}/data/.lock"
+    () <- writeFile "\{scratch}/stop" ""
+    () <- run "sleep" ["0.5"]
+    let name = match outcome
+      Err refusal => refusalName refusal
+      Ok result => "accepted: \{debug result}"
+    Ok (name, before == after, generations)))
+
+{- | Probe I of the matrix, as a test: a colliding account planted one second
+   into the three-second wait for a stale lock is seen by the plan made under
+   the lock. The run is refused after taking the lock (generation 1 holds
+   it), and nothing was added: the password file is still there and the
+   account has no directory. -}
+test "A14: a colliding account planted while a stale lock is waited out is refused under the lock, and nothing is added" = expectInScratch
+  (scratch => expectEqual (Ok (
+    Err (HandleCollision "new.test" "did:web:planted.example"),
+    ["gen.1"],
+    False,
+    True,
+  )) (do
+    () <- provision scratch newAccount
+    () <- writeFile "\{scratch}/data/layout" "2\n"
+    () <- staleLock scratch
+    let planted = "\{scratch}/data/accounts/did:web:planted.example"
+    () <- background
+      "sleep 1; mkdir -p \{planted} && printf 'NEW.test\\n' > \{planted}/handle && printf 'unplanned\\n' > \{planted}/genesis"
+    let outcome = addIn False scratch newAccount
+    generations <- listDir "\{scratch}/data/.lock"
+    Ok (
+      outcome,
+      generations,
+      fileExists "\{scratch}/data/accounts/\{didNew}",
+      fileExists (passwordPath scratch newAccount),
+    )))
+
+test "A1: a layout written while a stale lock is waited out changes the plan, and the run is refused under the lock" = expectInScratch
+  (scratch => expectEqual (Ok (
+    Err AddChangedWhileLocking,
+    ["gen.1"],
+    False,
+  )) (do
+    () <- provision scratch newAccount
+    () <- staleLock scratch
+    () <- background "sleep 1; printf '2\\n' > \{scratch}/data/layout"
+    let outcome = addIn False scratch newAccount
+    generations <- listDir "\{scratch}/data/.lock"
+    Ok (outcome, generations, fileExists "\{scratch}/data/accounts")))

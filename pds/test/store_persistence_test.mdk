@@ -1072,6 +1072,39 @@ test "multi: recovery over every head finishes a staged step before the accounts
       (logOf out == logOf refOut)
       "the resumed log is not the uninterrupted one: \{debug (logOf out)}")
 
+-- One add through the driver's `verb-add` route, which must succeed.
+verbAdded : String -> String -> Int -> <Exec> Result String Unit
+verbAdded bin dir n = do
+  out <- runRouteWith bin "verb-add" dir (intToString n)
+  requireLast
+    "VERB-ADD: OK \{crashDid n}"
+    out
+    "account add of account \{intToString n} did not finish"
+
+{- | Row AS1 of the crash matrix's sequence (4), through `account add` itself
+   (the driver's `verb-add`): B added over a directory where A is complete
+   takes the next four numbers, and C, earlier in DID order than B, added
+   while B holds an open plan, waits for B's remaining steps. -}
+test "multi: accounts added by account add follow the complete ones and wait for an open plan (AS1)" = withDriver
+  (bin scratch => do
+    let dir = joinPath scratch "verb"
+    () <- verbAdded bin dir 1
+    first <- started bin dir
+    () <- require
+      (labelsOf first == quartetOf 1 1)
+      "the first added account did not emit its quartet: \{debug (labelsOf first)}"
+    () <- verbAdded bin dir 2
+    second <- started bin dir
+    () <- require
+      (labelsOf second == quartetOf 1 1 ++ quartetOf 2 5)
+      "B's quartet did not follow A's, contiguous: \{debug (labelsOf second)}"
+    () <- crashState dir 2 6 6 None "planned 3 7\n"
+    () <- verbAdded bin dir 0
+    out <- started bin dir
+    require
+      (labelsOf out == quartetOf 1 1 ++ quartetOf 2 5 ++ quartetOf 0 9)
+      "B's open plan was not resolved before C's quartet: \{debug (labelsOf out)}")
+
 -- A start over `dir` must refuse, name each of `needles`, and leave every
 -- byte under `dir` as it found it.
 refusedUnchanged : String ->
