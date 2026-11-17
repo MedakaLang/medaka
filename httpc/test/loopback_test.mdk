@@ -1,0 +1,397 @@
+{- | The driver against a loopback peer: what the async calls give for each
+   shape of answer a server can send, and what the blocking call gives when
+   its peer is a program of its own.
+
+   The first group serves scripts from the same process as the client
+   (`testkit.peer`) and calls `shell.client_async` with `testClient`'s
+   budgets. It asserts the error's constructor, never its text, and a timed
+   row asserts that the call took at least the bound that ended it and at
+   most `budgetSlack` more. The second group builds `testkit/peer_main.mdk`
+   once, starts it as a child process, reads its port from its first line of
+   output within a wait, and calls `shell.client`'s blocking `get` on it. A
+   blocking call runs a scheduler of its own and cannot serve its own peer,
+   which is why that peer is another process. The child is reaped on every
+   path of a row: it is waited for, killed when it does not end, and
+   disposed of.
+
+   Runs natively: the interpreter binds no socket or process extern. -}
+
+import async.{Async, liftIO, runAsync}
+import bytes as B
+import bytes.{Bytes, concat, encodeUtf8}
+import http as H
+import lib.client.{deadline, silenceBudget}
+import lib.error.{HttpError}
+import lib.origin.{httpAt}
+import lib.request.{Method(..), Request, request, withBody}
+import lib.response.{Response}
+import list.{replicate}
+import process.{
+  ExitStatus(..),
+  OutputStream(..),
+  GroupChoice(..),
+  PipeChoice(..),
+  ProcessError(..),
+  ProcessSignal(..),
+  SpawnOptions(..),
+  StartError(..),
+  dispose,
+  signal,
+  start,
+}
+import process_async.{
+  ReadResult(..),
+  WaitResult(..),
+  after,
+  newCancelToken,
+  readUntil,
+  waitUntil,
+}
+import shell.client as Blocking
+import shell.client_async as Async
+import string.{contains, lines, repeat, toInt, trim}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectLessThan,
+  expectTrue,
+}
+import test_process.{boundedVerbSeconds, medakaBin, underRoot, withScratchDir}
+import testkit.peer.{
+  Act(..),
+  againstPeer,
+  elapsedMillis,
+  expectSpentOnTime,
+  need,
+  reply,
+  testClient,
+  timedCall,
+}
+import testkit.script.{continue100, final200, responseBytes}
+import time.{Duration, millis, seconds, toMillis}
+
+-- # Helpers
+
+-- A pinned `Get` of `/` on the peer at `port`, with `testClient`'s budgets.
+getRoot : Int -> Async <Clock, Net "127.0.0.1"> (Result HttpError Response)
+getRoot port = Async.get testClient (httpAt "127.0.0.1" port) "/"
+
+-- A script that reads one request and answers with `response`.
+answers : Bytes -> List Act
+answers response = [ReadRequest, Write response]
+
+-- The request targets a peer's scripts read, in order.
+targets : List (List H.Request) -> List String
+targets seen = map H.requestTarget (flatMap (r => r) seen)
+
+-- The text of a response as bytes.
+text : String -> Bytes
+text = encodeUtf8
+
+-- What a peer answers a `Get` with, `n` interim responses first.
+afterInterims : Int -> Bytes
+afterInterims n = concat (replicate n (text continue100)) ++ text final200
+
+-- # Responses of every shape
+
+test "a chunked response with a trailer is delivered with its body decoded" =
+  let chunked =
+    text
+      "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ntrailer: x-sum\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\nx-sum: 11\r\n\r\n"
+  let (got, seen) = need (againstPeer [answers chunked] getRoot)
+  expectAll [
+    expectEqual (Ok (200, Some "hello world")) (reply got),
+    expectEqual ["/"] (targets seen),
+  ]
+
+test "a response written a byte at a time with a pause between is delivered as sent" =
+  let slow = [ReadRequest, Drip (millis 10) (text final200)]
+  let ((got, took), _) =
+    need (againstPeer [slow] (port => timedCall (getRoot port)))
+  expectAll [
+    expectEqual (Ok (200, Some "hi")) (reply got),
+    expectLessThan (toMillis (deadline testClient)) took,
+  ]
+
+test "interim responses up to the limit are skipped and one more is refused" =
+  let (outcomes, _) =
+    need
+      (againstPeer
+        [
+          answers (afterInterims 5),
+          answers (afterInterims 6),
+        ]
+        (port => defer
+          within <- getRoot port
+          past <- getRoot port
+          deferPure (map reply [within, past])))
+  expectEqual
+    [Ok (200, Some "hi"), Err "CeilingExceeded InterimCeiling"]
+    outcomes
+
+-- # Bounded waits
+
+test "a body that stops short of its length is cut by the silence budget" =
+  let short = text "HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nhello"
+  let ((got, took), _) =
+    need
+      (againstPeer
+        [[ReadRequest, Write short, AwaitClose]]
+        (port => timedCall (getRoot port)))
+  expectAll [
+    expectEqual (Err "BudgetSpent SilenceBudget") (reply got),
+    expectSpentOnTime (silenceBudget testClient) took,
+  ]
+
+test "a listener that never accepts is cut by the silence budget" =
+  let (got, took) =
+    fst (need (againstPeer [] (port => timedCall (getRoot port))))
+  expectAll [
+    expectEqual (Err "BudgetSpent SilenceBudget") (reply got),
+    expectSpentOnTime (silenceBudget testClient) took,
+  ]
+
+-- Thirty-two mebibytes: more than the kernel's buffers of a connection nobody
+-- reads can hold.
+hugeBody : Bytes
+hugeBody =
+  concat (replicate 32 (concat (replicate 65536 (text "0123456789abcdef"))))
+
+-- A request of `method` with `payload`.
+withPayload : Method -> Bytes -> Request
+withPayload method payload =
+  need (withBody "application/octet-stream" payload (request method))
+
+test "a write that fills the kernel's buffers is cut by the deadline" =
+  let ((got, took), _) =
+    need
+      (againstPeer [] (port =>
+        timedCall
+          (Async.send
+            testClient
+            (httpAt "127.0.0.1" port)
+            "/"
+            (withPayload Post hugeBody))))
+  expectAll [
+    expectEqual (Err "BudgetSpent Deadline") (reply got),
+    expectSpentOnTime (deadline testClient) took,
+  ]
+
+-- # Ceilings
+
+test "a declared body past the parser's ceiling is refused before the deadline" =
+  let head = text "HTTP/1.1 200 OK\r\ncontent-length: 5242881\r\n\r\n"
+  let ((got, took), _) =
+    need
+      (againstPeer
+        [[ReadRequest, Write head, AwaitClose]]
+        (port => timedCall (getRoot port)))
+  expectAll [
+    expectEqual (Err "CeilingExceeded ParserCeiling") (reply got),
+    expectLessThan (toMillis (deadline testClient)) took,
+  ]
+
+test "a head that never reaches its blank line is refused at the parser's ceiling" =
+  let endless = text ("HTTP/1.1 200 OK\r\n" ++ repeat 20000 "x: ab\r\n")
+  let (got, _) =
+    need (againstPeer [[ReadRequest, Write endless, AwaitClose]] getRoot)
+  expectEqual (Err "CeilingExceeded ParserCeiling") (reply got)
+
+-- # Bodies sent
+
+-- Exactly one mebibyte, each line of it different from the next.
+patterned : Bytes
+patterned =
+  B.take
+    1048576
+    (concat (map (i => text "line \{intToString i}\n") [0..=99999]))
+
+test "a body of a megabyte is received by the peer byte for byte" =
+  let (got, seen) =
+    need
+      (againstPeer
+        [answers (need (responseBytes 200 "OK" [] "stored"))]
+        (port =>
+          Async.send
+            testClient
+            (httpAt "127.0.0.1" port)
+            "/up"
+            (withPayload Put patterned)))
+  let received = map H.requestBody (flatMap (r => r) seen)
+  expectAll [
+    expectEqual (Ok (200, Some "stored")) (reply got),
+    expectEqual ["PUT"] (map H.requestMethod (flatMap (r => r) seen)),
+    expectEqual
+      [(B.length patterned, True)]
+      (map (b => (B.length b, b == patterned)) received),
+  ]
+
+-- # A peer in another process
+
+-- The seconds `medaka build` of the peer may take.
+buildSeconds : Int
+buildSeconds = 180
+
+-- How long a child has to print its port.
+portWait : Duration
+portWait = seconds 10
+
+-- How long a child has to end of its own accord after its scripts, and how
+-- long a kill has to take effect.
+endWait : Duration
+endWait = seconds 5
+
+-- The port a child printed as its first line, or why there is none. The wait
+-- is `limit`, so a child that prints nothing is reported within it.
+readPort : Process p -> Duration -> Async <Clock, Exec p> (Result String Int)
+readPort child limit = deferThen (after limit) (d => go d "")
+  where
+    go d seen = defer
+      step <- readUntil child ChildStdout 64 d (newCancelToken ())
+      match step
+        Ok (Read bytes) =>
+          let soFar = seen ++ B.decodeUtf8Lossy bytes
+          if contains "\n" soFar then deferPure (portOf soFar) else go d soFar
+        Ok EndOfStream =>
+          deferPure (Err "the child ended without printing a port")
+        Ok ReadTimedOut => deferPure (Err "the child printed no port in time")
+        Ok ReadCancelled => deferPure (Err "the read was cancelled")
+        Err _ => deferPure (Err "reading the child failed")
+
+portOf : String -> Result String Int
+portOf soFar = match lines soFar
+  first :: _ => match toInt (trim first)
+    Some port => Ok port
+    None => Err "the first line of the child is not a port: \{first}"
+  [] => Err "the child printed no line"
+
+-- How the child ended, after it is given `grace` to end of its own accord
+-- and killed when it does not; the child is disposed of either way.
+reap : Duration -> Process p -> Async <Clock, Exec p> (Result String ExitStatus)
+reap grace child = defer
+  d <- after grace
+  waited <- waitUntil child d (newCancelToken ())
+  match waited
+    Ok (ChildExited status) => disposed child status
+    _ => defer
+      _ <- liftIO (u => signal child Kill)
+      k <- after endWait
+      killed <- waitUntil child k (newCancelToken ())
+      match killed
+        Ok (ChildExited status) => disposed child status
+        _ => deferPure (Err "the child could not be killed")
+
+disposed : Process p ->
+  ExitStatus ->
+  Async <Clock, Exec p> (Result String ExitStatus)
+disposed child status = liftIO (u => match dispose child
+  Ok _ => Ok status
+  Err _ => Err "the child could not be disposed of")
+
+childOptions : List String -> SpawnOptions
+childOptions scripts = SpawnOptions {
+  argv = scripts,
+  cwd = "/",
+  env = [],
+  stdin = Null,
+  stdout = Piped,
+  stderr = Null,
+  group = OwnGroup,
+}
+
+-- `body` given the port of `program` run with `scripts`, and graded with how
+-- the child ended: it must end with exit 0 of its own accord. The child is
+-- reaped whatever `body` does.
+withChild : String ->
+  List String ->
+  Duration ->
+  (Int -> <Clock, Net> Expectation) ->
+  <Clock, Net, Exec, IO> Expectation
+withChild program scripts wait body = match start program (childOptions scripts)
+  Err e => Fail (startText e) "a child" "none"
+  Ok child =>
+    let port = runAsync (readPort child wait)
+    let graded = match port
+      Err why => Fail why "a port" "none"
+      Ok n => body n
+    let ended = runAsync (reap endWait child)
+    expectAll [graded, endedClean ended]
+
+-- What a failed start says.
+startText : StartError t -> String
+startText (StartRejected (InvalidSpawn why)) = "the child was refused: \{why}"
+startText (StartRejected (SpawnFailed _ code why)) =
+  "the child did not start (\{intToString code}): \{why}"
+startText _ = "the child did not start"
+
+statusText : ExitStatus -> String
+statusText (Exited code) = "exit \{intToString code}"
+statusText (Signalled sig _) = "signal \{intToString sig}"
+
+endedClean : Result String ExitStatus -> Expectation
+endedClean (Ok (Exited 0)) = Pass "exit 0" "exit 0"
+endedClean (Ok other) =
+  Fail "the child did not end cleanly" "exit 0" (statusText other)
+endedClean (Err why) = Fail why "exit 0" "no exit"
+
+-- The row as `expectEach` takes it: a blocking `get` of `/` pinned to `port`.
+blockingGet : Int ->
+  <Clock, Net "127.0.0.1"> (Result String (Int, Option String), Int)
+blockingGet port =
+  let (got, took) =
+    elapsedMillis (u => Blocking.get testClient (httpAt "127.0.0.1" port) "/")
+  (reply got, took)
+
+test "a blocking call is answered by a peer in another process" = withScratchDir
+  (dir =>
+    let peer = "\{dir}/peer_main"
+    match boundedVerbSeconds buildSeconds (medakaBin ()) [
+      "build",
+      underRoot "httpc/testkit/peer_main.mdk",
+      "-o",
+      peer,
+    ]
+      Err e => Fail "could not run medaka build: \{e}" "a binary" "none"
+      Ok (0, _, _) => expectEach [
+        (
+          "a response with a length is delivered at once",
+          withChild
+            peer
+            ["hi"]
+            portWait
+            (port =>
+              let (got, took) = blockingGet port
+              expectAll [
+                expectEqual (Ok (200, Some "hi")) got,
+                expectLessThan (toMillis (silenceBudget testClient)) took,
+              ]),
+        ),
+        (
+          "a redirect on the pinned origin is followed on a second connection",
+          withChild
+            peer
+            ["redirect", "hi"]
+            portWait
+            (port => expectEqual (Ok (200, Some "hi")) (fst (blockingGet port))),
+        ),
+      ]
+      Ok (code, out, err) =>
+        Fail
+          "medaka build exited \{intToString code}: \{debug (out ++ err)}"
+          "exit 0"
+          "exit \{intToString code}")
+
+test "a child that prints no port is reported within the wait" =
+  let wait = millis 300
+  match start "/bin/sleep" (childOptions ["30"])
+    Err e => Fail (startText e) "a child" "none"
+    Ok child =>
+      let (port, took) = elapsedMillis (u => runAsync (readPort child wait))
+      let ended = runAsync (reap (millis 0) child)
+      expectAll [
+        expectEqual (Err "the child printed no port in time") port,
+        expectSpentOnTime wait took,
+        expectTrue (isOk ended),
+      ]

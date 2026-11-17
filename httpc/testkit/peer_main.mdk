@@ -1,0 +1,67 @@
+{- | A scripted loopback server as a program of its own, for a test whose
+   client cannot share a process with its peer.
+
+   It listens on `127.0.0.1` at a port the system chooses and prints that port
+   as the first and only line of its output, then serves one connection for
+   each script its arguments name, in order, as `testkit.peer` does. The
+   scripts: `hi` reads a request and answers `200` with the body `hi`;
+   `redirect` reads a request and answers `302` to `/b`. An argument that
+   names no script ends the program with exit code 2 before it listens.
+
+   It ends when its scripts have, and in any case `peerHoldLimit` after it
+   started, with exit code 0. -}
+
+import async.{
+  Async,
+  awaitAny,
+  deadlineAfter,
+  liftIO,
+  runAsync,
+  spawn,
+  waitFlag,
+}
+import bytes.{Bytes}
+import net as N
+import testkit.peer.{Act(..), peerHoldLimit, serveScripts}
+import testkit.script.{responseBytes}
+
+-- The script an argument names.
+scriptNamed : String -> Option (List Act)
+scriptNamed "hi" = Some [ReadRequest, Write (bytesOf 200 "OK" [] "hi")]
+scriptNamed "redirect" =
+  Some [ReadRequest, Write (bytesOf 302 "Found" [("location", "/b")] "")]
+scriptNamed _ = None
+
+bytesOf : Int -> String -> List (String, String) -> String -> Bytes
+bytesOf code why fields content = match responseBytes code why fields content
+  Ok bytes => bytes
+  Err e => panic "peer_main: a fixed response did not build: \{e}"
+
+-- Serves `scripts` on `lis` and returns when they are done or when
+-- `peerHoldLimit` has passed, whichever comes first.
+serveWithinLimit : N.Listener "127.0.0.1" ->
+  List (List Act) ->
+  Async <Clock, Net "127.0.0.1"> Unit
+serveWithinLimit lis scripts = defer
+  finished <- liftIO (u => Ref False)
+  spawn (defer
+    _ <- serveScripts lis scripts
+    liftIO (u => finished := True))
+  limit <- deadlineAfter peerHoldLimit
+  awaitAny [waitFlag finished, limit]
+  liftIO (u => exit 0)
+
+serve : List (List Act) -> <Stdout, Clock, Net "127.0.0.1"> Unit
+serve scripts = match N.listen "127.0.0.1" 0
+  Err _ => exit 3
+  Ok lis => match N.listenPort lis
+    Err _ => exit 3
+    Ok port =>
+      println (intToString port)
+      flushStdout ()
+      runAsync (serveWithinLimit lis scripts)
+
+main : <Stdout, Clock, Net "127.0.0.1"> Unit
+main = match traverse scriptNamed (args ())
+  Some scripts => serve scripts
+  None => exit 2
