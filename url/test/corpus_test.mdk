@@ -43,6 +43,7 @@ import lib.url.{
   userinfo,
 }
 import lib.url as U
+import lib.query.{encodePairs, pairs}
 import list as L
 import list.{head, last, zip}
 import regex.{Group, Regex, fullMatch, mustCompile}
@@ -712,3 +713,52 @@ test "RFC 3986 § 5.4: 42 examples; 41 resolve to their targets and http:g is re
             [(strictException, strictException, "refused: HostPart at 5")]
             excepted,
         ]
+
+-- # Query pairs (design § 4.3)
+
+-- The key's `searchParams` of a case: `URLSearchParams(search).toString()` of
+-- the expected URL, the serialization of its parsed pairs.
+searchParamsOf : Case -> Option String
+searchParamsOf c = do
+  e <- c.expected
+  e.searchParams
+
+-- The cases that carry `searchParams`, each with the text the key expects.
+withSearchParams : List Case -> List (Case, String)
+withSearchParams cases =
+  flatMap (c => option [] (s => [(c, s)]) (searchParamsOf c)) cases
+
+-- The serialization of our pairs of the case, or `None` when `ours` refuses
+-- the case.
+serialized : Case -> Option (Result UrlError String)
+serialized c = match ours c
+  Ok u => Some (map encodePairs (pairs u))
+  Err _ => None
+
+-- A case ours accepts whose serialized pairs are not the key's.
+differs : (Case, String) -> Bool
+differs (c, expected) = match serialized c
+  Some got => got /= Ok expected
+  None => False
+
+describeSearch : Case -> String -> String
+describeSearch c expected =
+  "\{intToString c.index}: \{debug c.input} base \{debug c.base} expected \{debug expected}"
+
+isCompared : (Case, String) -> Bool
+isCompared (c, _) = isSome (serialized c)
+
+{- Of the 9 cases that carry `searchParams`, how many `ours` accepts (compared)
+   and how many it refuses. -}
+test "searchParams: the cases ours accepts serialize their pairs as the key does" = withCases
+  (cases =>
+    let carried = withSearchParams cases
+    let compared = filter isCompared carried
+    expectAll [
+      expectEqual 9 (length carried),
+      expectEqual
+        []
+        (map (p => describeSearch (fst p) (snd p)) (filter differs carried)),
+      expectEqual 3 (length compared),
+      expectEqual 6 (count (not << isCompared) carried),
+    ])

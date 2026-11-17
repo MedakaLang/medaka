@@ -783,6 +783,24 @@ join base ref = do
   target <- if isUriReference b then uriTarget b else Ok (relativeTarget base b)
   parse (recompose target)
 
+{- | `u` with its query replaced by `q`, which is set as written (nothing is
+   re-encoded) once it passes the query production: a pchar, `/` and `?`,
+   with G1 to G3. `None` removes the query and `Some ""` sets an empty one.
+   A refusal is `QueryPart` at the byte offset in `q`. The scheme, authority,
+   path and fragment are untouched.
+
+   > map toString (flatMap (withQuery (Some "a=1")) (parse "http://h/p#f"))
+   Ok "http://h/p?a=1#f"
+   > map toString (flatMap (withQuery (Some "a b")) (parse "http://h/p"))
+   Err (UrlError QueryPart 1 "byte outside 0x21 to 0x7E (G1)") -}
+export
+withQuery : Option String -> Url -> Result UrlError Url
+withQuery None u = Ok ({ u | urlQuery = None })
+withQuery (Some q) u = do
+  let b = encodeUtf8 q
+  () <- scanRun queryExtra QueryPart b 0 (B.length b)
+  Ok ({ u | urlQuery = Some q })
+
 -- A `:` comes before any `/`, `?` or `#`.
 isUriReference : Bytes -> Bool
 isUriReference b =

@@ -1,0 +1,84 @@
+{- | A URL's query as `application/x-www-form-urlencoded` pairs.
+
+   `pairs` splits the query on `&`, skips an empty segment, splits a segment
+   on its first `=` (without one the value is empty), reads `+` as a space
+   and then percent-decodes, so `%2B` is a plus. `encodePairs` is its
+   inverse: each name and value is percent-encoded with a space written `+`,
+   so a plus is `%2B`. -}
+
+import lib.percent.{
+  Component(..), UrlError(..), decodeComponent, encodeComponent
+}
+import lib.url.{Url, query, withQuery}
+import string.{drop, indexOf, join, replaceAll, split, take}
+
+{- | The pairs of the query of `u`; no query, or an empty one, has none.
+
+   A bad escape, or a decoded part that is not UTF-8, is `QueryPart` at the
+   byte offset in the query string: that of the `%`, or of the start of the
+   part for the encoding. A parsed query is ASCII (G1), so a character count
+   is a byte count.
+ -}
+export
+pairs : Url -> Result UrlError (List (String, String))
+pairs u = match query u
+  None => Ok []
+  Some q => readSegments (split "&" q)
+
+readSegments : List String -> Result UrlError (List (String, String))
+readSegments segments = go 0 segments
+  where
+    go _ [] = Ok []
+    go start ("" :: rest) = go (start + 1) rest
+    go start (segment :: rest) = do
+      pair <- readPair start segment
+      more <- go (start + stringByteLength segment + 1) rest
+      Ok (pair :: more)
+
+-- `start` is the offset of the segment in the query.
+readPair : Int -> String -> Result UrlError (String, String)
+readPair start segment = match indexOf "=" segment
+  None => map (name => (name, "")) (decodePart start segment)
+  Some i => do
+    name <- decodePart start (take i segment)
+    value <- decodePart (start + i + 1) (drop (i + 1) segment)
+    Ok (name, value)
+
+-- `start` is the offset of the part in the query. `+` and a space are one
+-- byte each, so the decoder's offsets still index the part.
+decodePart : Int -> String -> Result UrlError String
+decodePart start part =
+  mapErr (relabel start) (decodeComponent (replaceAll "+" " " part))
+
+-- The decoder names `PathPart` and an offset in its own input.
+relabel : Int -> UrlError -> UrlError
+relabel start (UrlError _ off why) = UrlError QueryPart (start + off) why
+
+{- | `name=value` for each pair, joined by `&`.
+
+   > encodePairs [("a b", "1+1"), ("é", "")]
+   "a+b=1%2B1&%C3%A9=" -}
+export
+encodePairs : List (String, String) -> String
+encodePairs ps = join "&" (map encodePair ps)
+
+encodePair : (String, String) -> String
+encodePair (name, value) = "\{formEncode name}=\{formEncode value}"
+
+-- `encodeComponent` writes a space `%20`; a `%` is always `%25`, so no other
+-- `%20` can occur in its output.
+formEncode : String -> String
+formEncode s = replaceAll "%20" "+" (encodeComponent s)
+
+{- | `u` with its query replaced by the pairs; none removes the query.
+
+   `withQuery` cannot refuse the text of `encodePairs`: it holds only
+   unreserved bytes, `+`, `=`, `&` and `%` before two hex digits, so the
+   `resultOr` default is never taken. -}
+export
+withPairs : List (String, String) -> Url -> Url
+withPairs ps u = resultOr u (withQuery (queryOf ps) u)
+
+queryOf : List (String, String) -> Option String
+queryOf [] = None
+queryOf ps = Some (encodePairs ps)

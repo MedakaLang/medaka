@@ -151,14 +151,14 @@ scanLib dir = do
 libDir : Unit -> <Env "MEDAKA_ROOT"> String
 libDir () = underRoot "url/lib"
 
-{- The modules under `url/lib` at the time of writing: `percent` and `url`. A
-   module added later moves this pin in its own slice. -}
-test "real tree: 2 modules scanned, 102 binding lines read, no findings" =
+{- The modules under `url/lib` at the time of writing: `percent`, `query` and
+   `url`. A module added later moves this pin in its own slice. -}
+test "real tree: 3 modules scanned, 113 binding lines read, no findings" =
   match scanLib (libDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
     Ok report => expectAll [
-      expectEqual 2 report.scanned,
-      expectEqual 102 report.rows,
+      expectEqual 3 report.scanned,
+      expectEqual 113 report.rows,
       expectEqual [] report.findings,
     ]
 

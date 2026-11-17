@@ -1,0 +1,205 @@
+-- Tests for `lib/query.mdk`: the reading rules of `pairs`, the writing rules
+-- of `encodePairs`, and `pairs` undoing `withPairs`.
+
+import lib.percent.{Component(..), UrlError(..)}
+import lib.url.{Url, parse, query, toString}
+import lib.query.{encodePairs, pairs, readSegments, withPairs}
+import list.{range}
+import string.{concat, contains, fromChar, split}
+import test.{Expectation(..), expectAll, expectEach, expectEqual, expectTrue}
+
+-- The pairs of the URL `http://h/?<q>`.
+pairsOf : String -> Result UrlError (List (String, String))
+pairsOf q = pairsOfUrl ("http://h/?" ++ q)
+
+-- The pairs of a URL given whole.
+pairsOfUrl : String -> Result UrlError (List (String, String))
+pairsOfUrl input = flatMap pairs (parse input)
+
+test "pairs: no query and an empty query have no pairs" = expectEach [
+  ("absent", expectEqual (Ok []) (pairsOfUrl "http://h/p")),
+  ("empty", expectEqual (Ok []) (pairsOfUrl "http://h/p?")),
+  ("only separators", expectEqual (Ok []) (pairsOf "&&&")),
+]
+
+test "pairs: split on &, skip empty segments, split on the first =" = expectEach
+  [
+    (
+      "two pairs",
+      expectEqual (Ok [("a", "1"), ("b", "2")]) (pairsOf "a=1&b=2"),
+    ),
+    (
+      "empty segment",
+      expectEqual (Ok [("a", "1"), ("b", "2")]) (pairsOf "a=1&&b=2"),
+    ),
+    ("leading and trailing &", expectEqual (Ok [("a", "1")]) (pairsOf "&a=1&")),
+    ("no =", expectEqual (Ok [("a", "")]) (pairsOf "a")),
+    ("empty name", expectEqual (Ok [("", "v")]) (pairsOf "=v")),
+    ("empty name and value", expectEqual (Ok [("", "")]) (pairsOf "=")),
+    ("first = splits", expectEqual (Ok [("a", "b=c")]) (pairsOf "a=b=c")),
+    ("empty value", expectEqual (Ok [("a", "")]) (pairsOf "a=")),
+    (
+      "repeated name",
+      expectEqual (Ok [("a", "1"), ("a", "2")]) (pairsOf "a=1&a=2"),
+    ),
+  ]
+
+test "pairs: + is a space, then percent-decode" = expectEach [
+  ("plus and %2B", expectEqual (Ok [("a b", "+")]) (pairsOf "a+b=%2B")),
+  ("%20", expectEqual (Ok [("a b", "c d")]) (pairsOf "a%20b=c+d")),
+  ("%2b is a plus too", expectEqual (Ok [("a", "+")]) (pairsOf "a=%2b")),
+  (
+    "%26 and %3D stay in the part",
+    expectEqual (Ok [("a&b", "c=d")]) (pairsOf "a%26b=c%3Dd"),
+  ),
+  ("UTF-8", expectEqual (Ok [("é", "日")]) (pairsOf "%C3%A9=%E6%97%A5")),
+  (
+    "a decoded + after %2B is not re-read",
+    expectEqual (Ok [("a", "+ ")]) (pairsOf "a=%2B+"),
+  ),
+]
+
+-- The decoder's own refusals, which `parse` (G3) keeps out of a `Url`: a
+-- sibling sees the private reader and gives it the text directly.
+test "pairs: a bad escape is QueryPart at the offset of the %" = expectEach [
+  (
+    "in a value",
+    expectEqual
+      (Err (UrlError QueryPart 6 "a `%` must be followed by two hex digits"))
+      (readSegments (split "&" "a=1&b=%zz")),
+  ),
+  (
+    "in a name",
+    expectEqual
+      (Err (UrlError QueryPart 4 "a `%` must be followed by two hex digits"))
+      (readSegments (split "&" "a=1&%z=2")),
+  ),
+  (
+    "after an empty segment",
+    expectEqual
+      (Err (UrlError QueryPart 3 "a `%` must be followed by two hex digits"))
+      (readSegments (split "&" "a&&%")),
+  ),
+  (
+    "at the end of a value",
+    expectEqual
+      (Err (UrlError QueryPart 2 "a `%` must be followed by two hex digits"))
+      (readSegments (split "&" "a=%")),
+  ),
+]
+
+test "pairs: a decoded part that is not UTF-8 is QueryPart at the start of the part" = expectEach
+  [
+    (
+      "%FF as a value",
+      expectEqual
+        (Err (UrlError QueryPart 2 "the decoded bytes are not UTF-8"))
+        (pairsOf "a=%FF"),
+    ),
+    (
+      "%FF as a name",
+      expectEqual
+        (Err (UrlError QueryPart 0 "the decoded bytes are not UTF-8"))
+        (pairsOf "%FF=1"),
+    ),
+    (
+      "a truncated sequence in the second pair's name",
+      expectEqual
+        (Err (UrlError QueryPart 4 "the decoded bytes are not UTF-8"))
+        (pairsOf "x=1&%C3=2"),
+    ),
+  ]
+
+test "encodePairs: name=value joined by &, a space is +, a plus is %2B" = expectEach
+  [
+    ("empty list", expectEqual "" (encodePairs [])),
+    ("one", expectEqual "a=1" (encodePairs [("a", "1")])),
+    ("two", expectEqual "a=1&b=2" (encodePairs [("a", "1"), ("b", "2")])),
+    ("space", expectEqual "a+b=c+d" (encodePairs [("a b", "c d")])),
+    ("plus", expectEqual "a%2Bb=%2B" (encodePairs [("a+b", "+")])),
+    ("delimiters", expectEqual "%26%3D=%26%3D" (encodePairs [("&=", "&=")])),
+    ("literal %20", expectEqual "%2520=%2520" (encodePairs [("%20", "%20")])),
+    ("empty name and value", expectEqual "=" (encodePairs [("", "")])),
+    ("non-ASCII", expectEqual "%C3%A9=%E6%97%A5" (encodePairs [("é", "日")])),
+  ]
+
+test "withPairs: sets the query, removes it for no pairs, and keeps the rest" =
+  match parse "http://u@h:81/p/q?old=1#frag"
+    Err _ => Fail "refused" "an Ok" "an Err"
+    Ok u => expectAll [
+      expectEqual
+        "http://u@h:81/p/q?a=1&b=x+y#frag"
+        (toString (withPairs [("a", "1"), ("b", "x y")] u)),
+      expectEqual "http://u@h:81/p/q#frag" (toString (withPairs [] u)),
+      expectEqual (Some "=") (query (withPairs [("", "")] u)),
+    ]
+
+-- # The round trip
+
+-- The characters the generators draw from: the delimiters the format gives
+-- meaning to, a space, an escape introducer, a sub-delim, and non-ASCII.
+alphabet : Array Char
+alphabet =
+  arrayFromList
+    (flatMap
+      (c => option [] (x => [x]) (charFromCode c))
+      [
+        38,
+        61,
+        43,
+        37,
+        32,
+        233,
+        26085,
+        128512,
+        97,
+        65,
+        48,
+        63,
+        35,
+        47,
+        58,
+        64,
+        33,
+        126,
+      ])
+
+pickChar : Int -> String
+pickChar n =
+  fromChar alphabet[(n % length alphabet + length alphabet) % length alphabet]
+
+textOf : List Int -> String
+textOf ns = concat (map pickChar ns)
+
+pairsFrom : List (List Int, List Int) -> List (String, String)
+pairsFrom = map (p => (textOf (fst p), textOf (snd p)))
+
+base : Result UrlError Url
+base = parse "http://h/p?old#f"
+
+roundTrip : List (String, String) -> Bool
+roundTrip ps = match base
+  Err _ => False
+  Ok u => pairs (withPairs ps u) == Ok ps
+
+prop "pairs undoes withPairs for arbitrary names and values" (xs : List (List Int, List Int)) =
+  roundTrip (pairsFrom xs)
+
+prop "pairs undoes withPairs when the names and values are one character" (ns : List Int) =
+  roundTrip (map (n => (pickChar n, pickChar (n * 7))) ns)
+
+-- A space is written `+` and never `%20`; a literal `%20` in the text is
+-- `%2520`, so the substring never occurs.
+prop "encodePairs writes no %20" (xs : List (List Int, List Int)) =
+  not (contains "%20" (encodePairs (pairsFrom xs)))
+
+-- The properties above are not vacuous: the generator reaches every
+-- delimiter, the empty pair, and the non-ASCII text.
+test "the round trip is over the hard cases too" = expectAll [
+  expectTrue (roundTrip [("", "")]),
+  expectTrue (roundTrip [("", ""), ("", "")]),
+  expectTrue
+    (roundTrip (map (n => (pickChar n, pickChar (n + 1))) (range 0 40))),
+  expectTrue (roundTrip [("&=+% é日😀", "&&==++%%  ")]),
+  expectEqual 18 (length alphabet),
+]
