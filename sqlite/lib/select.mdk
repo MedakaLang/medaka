@@ -17,7 +17,7 @@
 -- collide with `Ord`/`Eq`/`Bool` methods (`gt`/`eq`/`and`/...).
 
 import lib.recordfmt.{
-  Cell(..), nthCell, intCell, cellI64, textView, compareBytesLex
+  Cell(..), Collation(..), nthCell, intCell, cellI64, compareValues
 }
 import lib.wideint as W
 import i64
@@ -131,6 +131,9 @@ public export data SqlExpr =
   | ENotNull SqlExpr
   | ELike SqlExpr SqlExpr
   | EIn SqlExpr (List SqlExpr)
+  -- A membership test over a materialized `IN (SELECT …)` result: the
+  -- subquery's column type is the other operand's, as in `x = y`.
+  | EInSet (Option C.ColumnType) SqlExpr (List SqlExpr)
   | EInSubquery SqlExpr Compound
   | ECase (List (SqlExpr, SqlExpr)) (Option SqlExpr)
   | ECoalesce (List SqlExpr)
@@ -1005,6 +1008,7 @@ renderExpr (EIn x vs) = do
   (xsql, xbinds) <- renderExpr x
   (partsSql, partsBinds) <- renderColumnParts vs
   Ok ("(\{xsql} IN (\{join ", " partsSql}))", xbinds ++ partsBinds)
+renderExpr (EInSet _ x vs) = renderExpr (EIn x vs)
 renderExpr (EInSubquery x q) = do
   (xsql, xbinds) <- renderExpr x
   (qsql, qbinds) <- renderCompoundParam q
@@ -1223,25 +1227,86 @@ boolTri : Bool -> Tri
 boolTri True = TTrue
 boolTri False = TFalse
 
+-- How a column reference resolves: its slot in the row and, when the operand is
+-- a declared column, its affinity and collation.
+export type Resolver = String -> Option C.ColumnRef
+
+-- What a comparison applies to its operands before it orders them: the
+-- affinity both are converted to (`None`: no conversion) and the collation of
+-- the text that is compared.
+data Comparison = Comparison {
+  cmpAffinity : Option C.Affinity,
+  cmpCollation : Collation,
+}
+
+-- The declared type of an operand that is a column; every other expression has
+-- none.
+operandType : Resolver -> SqlExpr -> Option C.ColumnType
+operandType lookup (ECol name) = do
+  r <- lookup name
+  r.columnType
+operandType _ _ = None
+
+typeAffinityOf : C.ColumnType -> C.Affinity
+typeAffinityOf t = t.typeAffinity
+
+-- A column's collation as a built-in; any other name is an error that names it,
+-- raised where a comparison, sort, grouping or DISTINCT needs it.
+columnCollation : C.ColumnType -> Result String Collation
+columnCollation t = match t.typeCollation
+  Ok c => Ok c
+  Err n => Err "no such collation sequence: \{n}"
+
+-- SQLite's rule: the left operand's column decides the collation, else the
+-- right operand's, else BINARY.
+pairCollation : Option C.ColumnType ->
+  Option C.ColumnType ->
+  Result String Collation
+pairCollation (Some t) _ = columnCollation t
+pairCollation None (Some t) = columnCollation t
+pairCollation None None = Ok Binary
+
+comparisonOfTypes : Option C.ColumnType ->
+  Option C.ColumnType ->
+  Result String Comparison
+comparisonOfTypes lt rt = do
+  coll <- pairCollation lt rt
+  Ok Comparison {
+    cmpAffinity =
+      C.comparisonAffinity (map typeAffinityOf lt) (map typeAffinityOf rt),
+    cmpCollation = coll,
+  }
+
+comparisonOf : Resolver -> SqlExpr -> SqlExpr -> Result String Comparison
+comparisonOf lookup l r =
+  comparisonOfTypes (operandType lookup l) (operandType lookup r)
+
+-- The collation a sort, grouping or DISTINCT key orders its text by.
+exprCollation : Resolver -> SqlExpr -> Result String Collation
+exprCollation lookup e = pairCollation (operandType lookup e) None
+
+collationsOf : Resolver -> List SqlExpr -> Result String (List Collation)
+collationsOf _ [] = Ok []
+collationsOf lookup (e :: rest) = do
+  c <- exprCollation lookup e
+  cs <- collationsOf lookup rest
+  Ok (c :: cs)
+
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
 --   on an unknown column name.
 export
-compilePred : (String -> Option Int) ->
-  SqlExpr ->
-  Result String (List Cell -> Bool)
+compilePred : Resolver -> SqlExpr -> Result String (List Cell -> Bool)
 compilePred lookup e = do
   t <- compileTri lookup e
   Ok (cells => t cells == TTrue)
 
 -- The three-valued evaluator.  Everything above the WHERE boundary stays in
 -- `Tri`; only `compilePred` collapses it.
-compileTri : (String -> Option Int) ->
-  SqlExpr ->
-  Result String (List Cell -> Tri)
+compileTri : Resolver -> SqlExpr -> Result String (List Cell -> Tri)
 compileTri lookup (ECol name) = match lookup name
   None => Err "compilePred: unknown column: \{name}"
-  Some i => Ok (cells => cellTri (nthCell cells i))
+  Some r => Ok (cells => cellTri (nthCell cells r.slot))
 compileTri _ (ELit lit) = Ok (_ => litTri lit)
 compileTri _ (EAgg fn _) =
   Err
@@ -1268,7 +1333,13 @@ compileTri lookup (ELike x pat) = do
 compileTri lookup (EIn x vs) = do
   gx <- compileOperand lookup x
   gvs <- compileProjections lookup vs
-  Ok (cells => inTri (gx cells) (map (g => g cells) gvs))
+  cmp <- comparisonOfTypes (operandType lookup x) None
+  Ok (cells => inTri cmp (gx cells) (map (g => g cells) gvs))
+compileTri lookup (EInSet ty x vs) = do
+  gx <- compileOperand lookup x
+  gvs <- compileProjections lookup vs
+  cmp <- comparisonOfTypes (operandType lookup x) ty
+  Ok (cells => inTri cmp (gx cells) (map (g => g cells) gvs))
 -- An `EInSubquery` is lowered to `EIn` by `materializeSelect` BEFORE any predicate
 -- is compiled, so reaching here means materialization was skipped — a bug, not a
 -- user error.  (Kept total; never fires on the real pipeline.)
@@ -1307,7 +1378,7 @@ compileTri lookup (ENotNull inner) = do
 -- Compile a comparison.  Both operands resolve to a `List Cell -> Cell`
 -- accessor; a NULL on either side makes the result UNKNOWN (NOT false), which is
 -- what lets a `NOT` above it stay UNKNOWN rather than flipping to TRUE.
-compileCmp : (String -> Option Int) ->
+compileCmp : Resolver ->
   CmpOp ->
   SqlExpr ->
   SqlExpr ->
@@ -1315,19 +1386,18 @@ compileCmp : (String -> Option Int) ->
 compileCmp lookup op l r = do
   gl <- compileOperand lookup l
   gr <- compileOperand lookup r
-  Ok (cells => cmpCellsTri op (gl cells) (gr cells))
+  cmp <- comparisonOf lookup l r
+  Ok (cells => cmpCellsTri op cmp (gl cells) (gr cells))
 
 -- An operand is a column (resolved to an index accessor), a literal (a constant
 -- cell), or an arithmetic expression (both sides compiled to accessors, then
 -- combined per row via `evalArith`).  Returns a `List Cell -> Cell` accessor.
 -- Exported so `lib.mutate` can evaluate UPDATE SET right-hand sides.
 export
-compileOperand : (String -> Option Int) ->
-  SqlExpr ->
-  Result String (List Cell -> Cell)
+compileOperand : Resolver -> SqlExpr -> Result String (List Cell -> Cell)
 compileOperand lookup (ECol name) = match lookup name
   None => Err "compilePred: unknown column: \{name}"
-  Some i => Ok (cells => nthCell cells i)
+  Some r => Ok (cells => nthCell cells r.slot)
 compileOperand _lookup (ELit lit) = Ok (_ => litToCell lit)
 compileOperand lookup (EArith op l r) = do
   gl <- compileOperand lookup l
@@ -1362,9 +1432,7 @@ compileOperand _lookup (EBin _ _ _ | EAnd _ _ | EOr _ _ | ENot _ | EIsNull _ | E
 -- | Compile any `SqlExpr` value operand to a per-row `List Cell -> Cell`
 --   accessor (an alias of `compileOperand` for the UPDATE SET call site).
 export
-compileValue : (String -> Option Int) ->
-  SqlExpr ->
-  Result String (List Cell -> Cell)
+compileValue : Resolver -> SqlExpr -> Result String (List Cell -> Cell)
 compileValue lookup e = compileOperand lookup e
 
 -- ---------------------------------------------------------------------------
@@ -1378,7 +1446,7 @@ compileValue lookup e = compileOperand lookup e
 -- VALUE operands.
 -- ---------------------------------------------------------------------------
 
-compileCaseWhens : (String -> Option Int) ->
+compileCaseWhens : Resolver ->
   List (SqlExpr, SqlExpr) ->
   Result String (List (List Cell -> Tri, List Cell -> Cell))
 compileCaseWhens _ [] = Ok []
@@ -1388,7 +1456,7 @@ compileCaseWhens lookup ((c, r) :: rest) = do
   rest2 <- compileCaseWhens lookup rest
   Ok ((ct, cr) :: rest2)
 
-compileCaseElseVal : (String -> Option Int) ->
+compileCaseElseVal : Resolver ->
   Option SqlExpr ->
   Result String (List Cell -> Cell)
 compileCaseElseVal _ None = Ok (_ => CNull)
@@ -1420,15 +1488,14 @@ evalCoalesceGo (g :: gs) cells =
 -- none but at least one element (or `x` itself) is NULL; else FALSE.
 -- ---------------------------------------------------------------------------
 
-inTri : Cell -> List Cell -> Tri
-inTri x vs = inTriGo x vs False
-
-inTriGo : Cell -> List Cell -> Bool -> Tri
-inTriGo _ [] sawUnknown = if sawUnknown then TUnknown else TFalse
-inTriGo x (v :: rest) sawUnknown = match cmpCellsTri OpEq x v
-  TTrue => TTrue
-  TFalse => inTriGo x rest sawUnknown
-  TUnknown => inTriGo x rest True
+inTri : Comparison -> Cell -> List Cell -> Tri
+inTri cmp x vs = go vs False
+  where
+    go [] sawUnknown = if sawUnknown then TUnknown else TFalse
+    go (v :: rest) sawUnknown = match cmpCellsTri OpEq cmp x v
+      TTrue => TTrue
+      TFalse => go rest sawUnknown
+      TUnknown => go rest True
 
 -- ---------------------------------------------------------------------------
 -- `||` concatenation and `LIKE` share a coercion rule: SQLite auto-converts a
@@ -1956,29 +2023,23 @@ litToCell (LFloat f) = CFloat f
 litToCell (LBlob b) = CBlob b
 litToCell LNull = CNull
 
--- Compare two cells under `op`.  Any NULL operand ⇒ UNKNOWN (SQL), NOT False —
--- see the `Tri` note above `compilePred`.  Numeric cells (CInt/CFloat) compare
--- numerically across the int/float split.
-cmpCellsTri : CmpOp -> Cell -> Cell -> Tri
-cmpCellsTri op a b =
-  if cellIsNull a || cellIsNull b then
+-- Compare two cells under `op`.  Any NULL operand is UNKNOWN (SQL), not False;
+-- see the `Tri` note above `compilePred`.  Each operand first takes the
+-- comparison's affinity, then the two order by SQLite's one value order
+-- (`compareValues`) under the comparison's collation, so cells of different
+-- storage classes order by class and a `<>` between them is true.
+cmpCellsTri : CmpOp -> Comparison -> Cell -> Cell -> Tri
+cmpCellsTri op cmp a b =
+  let x = convertOperand cmp.cmpAffinity a
+  let y = convertOperand cmp.cmpAffinity b
+  if cellIsNull x || cellIsNull y then
     TUnknown
-  else match cmpOrder a b
-    None => TFalse  -- incomparable shapes ⇒ definitively unequal
-    Some o => boolTri (applyCmp op o)
+  else
+    boolTri (applyCmp op (compareValues cmp.cmpCollation x y))
 
--- A three-way ordering of two non-null cells, or None if the shapes are not comparable.
-cmpOrder : Cell -> Cell -> Option Ordering
-cmpOrder a b = match (textView a, textView b)
-  (CInt x, CInt y) => Some (compare x y)
-  (CFloat x, CFloat y) => Some (compare x y)
-  (CFloat x, _) => map (y => W.compareRealInt x y) (cellI64 b)
-  (_, CFloat y) => map (x => W.compareFloat x y) (cellI64 a)
-  (CText x, CText y) => Some (compare x y)
-  (CBlob x, CBlob y) => Some (compareBytesLex x y)
-  _ => match (cellI64 a, cellI64 b)
-    (Some x, Some y) => Some (compare x y)
-    _ => None
+convertOperand : Option C.Affinity -> Cell -> Cell
+convertOperand None c = c
+convertOperand (Some aff) c = C.applyAffinity aff c
 
 applyCmp : CmpOp -> Ordering -> Bool
 applyCmp op o = match (op, o)
@@ -2077,11 +2138,38 @@ runCompoundCells db (Compound first rest ob lm off) = do
 runArmCells : Db -> Select -> Result String (List (List Cell))
 runArmCells db sel = do
   cells <- runPipeline db sel
-  Ok (if sel.distinct then distinctKeys cells else cells)
+  if sel.distinct then do
+    colls <- armCollations db sel
+    Ok (distinctKeys colls cells)
+  else
+    Ok cells
 
 -- Fold the set-op arms left-to-right over the accumulated rows.  Each arm's
 -- column count must equal the first arm's (`n`); a mismatch is SQLite's
 -- prepare-time error, reproduced verbatim.
+-- The collation each result column of an arm orders its text by: a declared
+-- column's, else BINARY.  `SELECT *` takes every source column's.
+armCollations : Db -> Select -> Result String (List Collation)
+armCollations db sel = do
+  triples <- sourceTriples db sel
+  match sel.columns
+    [] => starCollations triples
+    cols => collationsOf (mkJoinLookup triples) cols
+
+starCollations : List (String, C.Table, Int) -> Result String (List Collation)
+starCollations [] = Ok []
+starCollations ((_, table, _) :: rest) = do
+  here <- tableCollations table.columns
+  more <- starCollations rest
+  Ok (here ++ more)
+
+tableCollations : List C.Column -> Result String (List Collation)
+tableCollations [] = Ok []
+tableCollations (c :: rest) = do
+  coll <- columnCollation (C.typeOfColumn c)
+  more <- tableCollations rest
+  Ok (coll :: more)
+
 foldSetOps : Db ->
   Int ->
   List (List Cell) ->
@@ -2106,10 +2194,11 @@ foldSetOps db n acc0 xs0 = go acc0 xs0
 -- `cellListEq` membership) — the same NULL-equal machinery GROUP BY uses.
 applySetOp : SetOp -> List (List Cell) -> List (List Cell) -> List (List Cell)
 applySetOp OpUnionAll l r = l ++ r
-applySetOp OpUnion l r = distinctKeys (l ++ r)
-applySetOp OpIntersect l r = distinctKeys (filter (row => containsKey row r) l)
+applySetOp OpUnion l r = distinctKeys [] (l ++ r)
+applySetOp OpIntersect l r =
+  distinctKeys [] (filter (row => containsKey [] row r) l)
 applySetOp OpExcept l r =
-  distinctKeys (filter (row => not (containsKey row r)) l)
+  distinctKeys [] (filter (row => not (containsKey [] row r)) l)
 
 -- Apply the compound-level ORDER BY to the combined rows.  Keys resolve against
 -- the FIRST arm's output column names; a bare integer literal `n` is the n-th
@@ -2124,8 +2213,12 @@ applyCompoundOrder names ob rows = do
   sortKeys <- compileSortKeys (outLookup names) ob2
   Ok (map fst (sortPairs sortKeys (map (r => (r, r)) rows)))
 
-outLookup : List String -> String -> Option Int
-outLookup names = name => indexOfString name names
+outLookup : List String -> Resolver
+outLookup names =
+  name =>
+    map
+      (i => C.ColumnRef { slot = i, columnType = None })
+      (indexOfString name names)
 
 -- Rewrite an ordinal ORDER BY term (`ORDER BY 2`) to a reference to that output
 -- column; leave every other term untouched.
@@ -2318,10 +2411,15 @@ materializeExpr db (EIn x vs) = do
   x2 <- materializeExpr db x
   vs2 <- materializeList db vs
   Ok (EIn x2 vs2)
+materializeExpr db (EInSet ty x vs) = do
+  x2 <- materializeExpr db x
+  vs2 <- materializeList db vs
+  Ok (EInSet ty x2 vs2)
 materializeExpr db (EInSubquery x q) = do
   x2 <- materializeExpr db x
   lits <- runInSubquery db q
-  Ok (EIn x2 (map (l => ELit l) lits))
+  ty <- subqueryColumnType db q
+  Ok (EInSet ty x2 (map (l => ELit l) lits))
 materializeExpr db (ECase whens els) = do
   whens2 <- materializeCaseWhens db whens
   els2 <- materializeOpt db els
@@ -2347,6 +2445,50 @@ runInSubquery db q = do
 
 compoundFirstArm : Compound -> Select
 compoundFirstArm (Compound first _ _ _ _) = first
+
+-- The declared type of an `IN (SELECT y …)` column, when `y` is a bare column of
+-- the subquery's tables.  Any other result column has none; so does a compound,
+-- whose columns come from several arms.
+subqueryColumnType : Db -> Compound -> Result String (Option C.ColumnType)
+subqueryColumnType db (Compound first [] _ _ _) = match first.columns
+  [e] => do
+    lookup <- selectResolver db first
+    Ok (operandType lookup e)
+  [] => do
+    triples <- sourceTriples db first
+    Ok (onlyColumnType triples)
+  _ => Ok None
+subqueryColumnType _ _ = Ok None
+
+-- `SELECT *` over a source of exactly one column is that column.
+onlyColumnType : List (String, C.Table, Int) -> Option C.ColumnType
+onlyColumnType [(_, table, _)] = match table.columns
+  [c] => Some (C.typeOfColumn c)
+  _ => None
+onlyColumnType _ = None
+
+-- The resolver over a `Select`'s own tables (no rows read).
+selectResolver : Db -> Select -> Result String Resolver
+selectResolver db sel = do
+  triples <- sourceTriples db sel
+  Ok (mkJoinLookup triples)
+
+sourceTriples : Db -> Select -> Result String (List (String, C.Table, Int))
+sourceTriples db sel =
+  triplesFrom
+    db
+    ((sel.from, optOr sel.fromAlias sel.from) :: map joinRefPair sel.joins)
+    0
+
+triplesFrom : Db ->
+  List (String, String) ->
+  Int ->
+  Result String (List (String, C.Table, Int))
+triplesFrom _ [] _ = Ok []
+triplesFrom db ((real, eff) :: rest) off = do
+  table <- findTable db real
+  more <- triplesFrom db rest (off + length table.columns)
+  Ok ((eff, table, off) :: more)
 
 firstCellOf : List Cell -> Cell
 firstCellOf [] = CNull
@@ -2389,10 +2531,10 @@ isSingleTableSelect (Select { fromAlias = fa, joins = js }) = match (fa, js)
 -- every row the filter would keep — under-planning (falling back to `PlanScan`)
 -- is always safe, and no plan can turn a right answer into a wrong one.
 --
--- That subset property holds only because `cmpOrder` (the filter's comparator)
--- and `compareCellsSqlite` (the seek's comparator, `lib.dbwriter`) agree on
--- equality for every `seekableTarget`; a future change to either comparator
--- must recheck this agreement before widening `seekableTarget`.
+-- That subset property holds because the filter and the seek order by the same
+-- `compareValues`, and because a seek's target takes the affinity the filter
+-- gives the other operand (`planForEquality`); an index on a column that does
+-- not order by bytes serves no seek (`C.indexServing`).
 -- ---------------------------------------------------------------------------
 
 -- | How a single-table query's candidate rows are produced.  `PlanSeekRowid`
@@ -2452,14 +2594,28 @@ planForEquality : C.Table -> String -> Literal -> Plan
 planForEquality table col lit =
   if not (seekableTarget lit) then
     PlanScan
-  else if isRowidColumn table col then match lit
-    -- `id = 5.0` matches under the scan (`cmpOrder` compares CInt and CFloat
-    -- numerically) but a rowid seek takes an `Int`; coercing it here would be
-    -- this planner inventing a value the query never wrote.
-    LInt n => PlanSeekRowid n
+  else match C.columnRef table col
+    None => PlanScan
+    Some ref => planForTarget table col (seekTarget ref lit)
+
+-- The target a seek looks for: the literal after the affinity the filter would
+-- apply to it, as `column = literal`.
+seekTarget : C.ColumnRef -> Literal -> Cell
+seekTarget ref lit =
+  convertOperand
+    (C.comparisonAffinity (map typeAffinityOf ref.columnType) None)
+    (litToCell lit)
+
+planForTarget : C.Table -> String -> Cell -> Plan
+planForTarget table col target =
+  if isRowidColumn table col then match target
+    -- A rowid seek takes an `Int`: a target that is not one after the column's
+    -- affinity (a fractional REAL, a non-numeric text) leaves the scan to say no
+    -- row matches.
+    CInt n => PlanSeekRowid n
     _ => PlanScan
   else
-    PlanSeekIndex col (litToCell lit)
+    PlanSeekIndex col target
 
 -- | Which literal targets a plan may seek on.
 --
@@ -2552,7 +2708,7 @@ sourceRows : Db ->
   String ->
   Option String ->
   List Join ->
-  Result String (String -> Option Int, List (List Cell))
+  Result String (Resolver, List (List Cell))
 sourceRows db tbl fromAlias js = do
   let fromRef = (tbl, optOr fromAlias tbl)
   infos <- gatherJoinInfos db (fromRef :: map joinRefPair js) 0 []
@@ -2587,7 +2743,7 @@ isAggregate gb h ob cols = match (gb, h)
 -- allowance (ORDER BY on a column that is NOT in the select list) working.
 -- ---------------------------------------------------------------------------
 
-runFlat : (String -> Option Int) ->
+runFlat : Resolver ->
   List (SqlExpr, Bool) ->
   List SqlExpr ->
   List (List Cell) ->
@@ -2616,7 +2772,7 @@ runFlat lookup ob cols kept = do
 -- tiebreak instead of leaving equal-ranked groups in an arbitrary order.
 -- ---------------------------------------------------------------------------
 
-runGrouped : (String -> Option Int) ->
+runGrouped : Resolver ->
   List SqlExpr ->
   Option SqlExpr ->
   List (SqlExpr, Bool) ->
@@ -2626,14 +2782,16 @@ runGrouped : (String -> Option Int) ->
 runGrouped lookup gb h ob cols kept = do
   -- 1. GROUP BY: evaluate the key expressions per raw row, bucket, sort by key.
   keyEvals <- compileProjections lookup gb
-  let groups = groupRows gb keyEvals kept
+  keyColls <- collationsOf lookup gb
+  let groups = groupRows gb keyColls keyEvals kept
   -- 2. Reduce every distinct aggregate mentioned anywhere to one cell per group.
   let obExprs = map fst ob
   let aggs = collectAggs (cols ++ optionToList h ++ obExprs)
   aggEvals <- compileAggs lookup aggs
   let synths = map ((k, rows) => k ++ map (f => f rows) aggEvals) groups
   -- 3. Rewrite the post-group expressions against the synthetic row.
-  let slookup = synthLookup (length gb + length aggs)
+  let slookup =
+    synthLookup (map (operandType lookup) gb ++ map (_ => None) aggs)
   hR <- rewriteOptPostGroup gb aggs h
   colsR <- rewriteAllPostGroup gb aggs cols
   obR <- rewriteAllPostGroup gb aggs obExprs
@@ -2649,36 +2807,44 @@ runGrouped lookup gb h ob cols kept = do
 -- return a single `0` row on an empty table.  With keys, an empty input yields
 -- ZERO groups.  Groups are emitted key-ascending.
 groupRows : List SqlExpr ->
+  List Collation ->
   List (List Cell -> Cell) ->
   List (List Cell) ->
   List (List Cell, List (List Cell))
-groupRows [] _ rows = [([], rows)]
-groupRows _ keyEvals rows =
+groupRows [] _ _ rows = [([], rows)]
+groupRows _ colls keyEvals rows =
   let keyed = map (r => (map (g => g r) keyEvals, r)) rows
-  let keys = distinctKeys (map fst keyed)
+  let keys = distinctKeys colls (map fst keyed)
   let grouped =
-    map (k => (k, map snd (filter ((kk, _) => cellListEq kk k) keyed))) keys
+    map
+      (k => (k, map snd (filter ((kk, _) => cellListEq colls kk k) keyed)))
+      keys
   sortBy
     (a b => match (a, b)
-      ((ka, _), (kb, _)) => cellListOrder ka kb)
+      ((ka, _), (kb, _)) => cellListOrder colls ka kb)
     grouped
 
 -- Distinct group keys, in first-encounter order (the sort below fixes the final
 -- order; encounter order just keeps this deterministic).
-distinctKeys : List (List Cell) -> List (List Cell)
-distinctKeys ks = reverse (distinctKeysGo ks [])
+distinctKeys : List Collation -> List (List Cell) -> List (List Cell)
+distinctKeys colls ks = reverse (distinctKeysGo colls ks [])
 
-distinctKeysGo : List (List Cell) -> List (List Cell) -> List (List Cell)
-distinctKeysGo [] acc = acc
-distinctKeysGo (k :: rest) acc =
-  if containsKey k acc then
-    distinctKeysGo rest acc
+distinctKeysGo : List Collation ->
+  List (List Cell) ->
+  List (List Cell) ->
+  List (List Cell)
+distinctKeysGo _ [] acc = acc
+distinctKeysGo colls (k :: rest) acc =
+  if containsKey colls k acc then
+    distinctKeysGo colls rest acc
   else
-    distinctKeysGo rest (k :: acc)
+    distinctKeysGo colls rest (k :: acc)
 
-containsKey : List Cell -> List (List Cell) -> Bool
-containsKey _ [] = False
-containsKey k (x :: xs) = if cellListEq k x then True else containsKey k xs
+containsKey : List Collation -> List Cell -> List (List Cell) -> Bool
+containsKey colls k xs0 = go xs0
+  where
+    go [] = False
+    go (x :: xs) = if cellListEq colls k x then True else go xs
 
 -- ---------------------------------------------------------------------------
 -- Aggregate collection + reduction
@@ -2710,6 +2876,7 @@ aggsIn (EIsNull e) = aggsIn e
 aggsIn (ENotNull e) = aggsIn e
 aggsIn (ELike x p) = aggsIn x ++ aggsIn p
 aggsIn (EIn x vs) = aggsIn x ++ concatAggs vs
+aggsIn (EInSet _ x vs) = aggsIn x ++ concatAggs vs
 -- The subquery is a SEPARATE, non-correlated query; its own aggregates belong to
 -- IT, not the outer query, so we only look in the outer LHS.  (In practice
 -- `materializeSelect` has already turned this into `EIn` before aggregate
@@ -2751,6 +2918,8 @@ containsInSubquery (ENotNull e) = containsInSubquery e
 containsInSubquery (ELike x p) = containsInSubquery x || containsInSubquery p
 containsInSubquery (EIn x vs) =
   containsInSubquery x || any containsInSubquery vs
+containsInSubquery (EInSet _ x vs) =
+  containsInSubquery x || any containsInSubquery vs
 containsInSubquery (EInSubquery _ _) = True
 containsInSubquery (ECase whens els) = any subInPair whens || subInOpt els
 containsInSubquery (ECoalesce es) = any containsInSubquery es
@@ -2764,7 +2933,7 @@ subInOpt None = False
 subInOpt (Some e) = containsInSubquery e
 
 -- Compile each aggregate to a `group rows -> Cell` reducer.
-compileAggs : (String -> Option Int) ->
+compileAggs : Resolver ->
   List SqlExpr ->
   Result String (List (List (List Cell) -> Cell))
 compileAggs _ [] = Ok []
@@ -2775,13 +2944,12 @@ compileAggs lookup (a :: rest) = do
 
 -- COUNT(*) counts ROWS (NULLs included).  Every other aggregate — including
 -- COUNT(e) — evaluates its operand per row and SKIPS NULLs, matching sqlite3.
-compileAgg : (String -> Option Int) ->
-  SqlExpr ->
-  Result String (List (List Cell) -> Cell)
+compileAgg : Resolver -> SqlExpr -> Result String (List (List Cell) -> Cell)
 compileAgg _ (EAgg FnCount None) = Ok (rows => CInt (length rows))
 compileAgg lookup (EAgg fn (Some operand)) = do
   g <- compileOperand lookup operand
-  reduce <- aggReducer fn
+  coll <- exprCollation lookup operand
+  reduce <- aggReducer fn coll
   Ok (rows => reduce (nonNull (map g rows)))
 compileAgg _ (EAgg fn None) =
   Err "\{aggFnSql fn}(*) is not valid — only count(*) may omit its operand"
@@ -2789,12 +2957,12 @@ compileAgg _ _ = Err "internal: compileAgg called on a non-aggregate expression"
 
 -- Reduce a group's non-NULL operand cells to one cell.  Empty (or all-NULL)
 -- group: COUNT = 0, everything else = NULL — sqlite3's rule.
-aggReducer : AggFn -> Result String (List Cell -> Cell)
-aggReducer FnCount = Ok (cs => CInt (length cs))
-aggReducer FnSum = Ok sumCells
-aggReducer FnAvg = Ok avgCells
-aggReducer FnMin = Ok minCells
-aggReducer FnMax = Ok maxCells
+aggReducer : AggFn -> Collation -> Result String (List Cell -> Cell)
+aggReducer FnCount _ = Ok (cs => CInt (length cs))
+aggReducer FnSum _ = Ok sumCells
+aggReducer FnAvg _ = Ok avgCells
+aggReducer FnMin coll = Ok (minCells coll)
+aggReducer FnMax coll = Ok (maxCells coll)
 
 nonNull : List Cell -> List Cell
 nonNull cells = filter (c => not (cellIsNull c)) cells
@@ -2835,15 +3003,15 @@ avgCells : List Cell -> Cell
 avgCells [] = CNull
 avgCells cells = CFloat (sumFloat cells / intToFloat (length cells))
 
-minCells : List Cell -> Cell
-minCells [] = CNull
-minCells (c :: rest) =
-  fold (acc x => if cellOrder x acc == Lt then x else acc) c rest
+minCells : Collation -> List Cell -> Cell
+minCells _ [] = CNull
+minCells coll (c :: rest) =
+  fold (acc x => if compareValues coll x acc == Lt then x else acc) c rest
 
-maxCells : List Cell -> Cell
-maxCells [] = CNull
-maxCells (c :: rest) =
-  fold (acc x => if cellOrder x acc == Gt then x else acc) c rest
+maxCells : Collation -> List Cell -> Cell
+maxCells _ [] = CNull
+maxCells coll (c :: rest) =
+  fold (acc x => if compareValues coll x acc == Gt then x else acc) c rest
 
 isFloatCell : Cell -> Bool
 isFloatCell (CFloat _) = True
@@ -2867,8 +3035,20 @@ cellNumF _ = 0.0
 
 -- Resolve `name` against the synthetic row: the rewrite emits `ECol "0"`,
 -- `ECol "1"`, … so the lookup is just "is this one of my `n` slot names".
-synthLookup : Int -> String -> Option Int
-synthLookup n = name => indexOfString name (slotNames 0 n)
+synthLookup : List (Option C.ColumnType) -> Resolver
+synthLookup types =
+  name =>
+    map
+      (i => C.ColumnRef { slot = i, columnType = typeAtSlot types i })
+      (indexOfString name (slotNames 0 (length types)))
+
+-- A group key keeps the declared type of the column it was, so `HAVING a = 1`
+-- on `GROUP BY a` converts and collates as the column does; an aggregate cell
+-- has none.
+typeAtSlot : List (Option C.ColumnType) -> Int -> Option C.ColumnType
+typeAtSlot types i = match drop i types
+  t :: _ => t
+  [] => None
 
 slotNames : Int -> Int -> List String
 slotNames i n = if i >= n then [] else intToString i :: slotNames (i + 1) n
@@ -2956,6 +3136,10 @@ rewriteInner gb aggs (EIn x vs) = do
   x2 <- rewritePostGroup gb aggs x
   vs2 <- rewriteAllPostGroup gb aggs vs
   Ok (EIn x2 vs2)
+rewriteInner gb aggs (EInSet ty x vs) = do
+  x2 <- rewritePostGroup gb aggs x
+  vs2 <- rewriteAllPostGroup gb aggs vs
+  Ok (EInSet ty x2 vs2)
 -- Only the outer LHS is rewritten against the synthetic group row; the subquery
 -- is a separate query and is left intact.  (`materializeSelect` runs before the
 -- grouped path, so this arm never fires in practice — kept for totality.)
@@ -3017,7 +3201,7 @@ pairRows : List SqlExpr ->
 pairRows [] _ rows = map (r => (r, r)) rows
 pairRows _ evals rows = map (r => (map (g => g r) evals, r)) rows
 
-compileProjections : (String -> Option Int) ->
+compileProjections : Resolver ->
   List SqlExpr ->
   Result String (List (List Cell -> Cell))
 compileProjections _ [] = Ok []
@@ -3029,47 +3213,73 @@ compileProjections lookup (e :: rest) = do
 -- Compile the ORDER BY keys to accessors over the SOURCE row.  Unlike the old
 -- name-based version, an unresolvable key is an `Err` rather than being silently
 -- dropped — a typo'd sort column used to just leave the rows unsorted.
-compileSortKeys : (String -> Option Int) ->
+compileSortKeys : Resolver ->
   List (SqlExpr, Bool) ->
-  Result String (List (List Cell -> Cell, Bool))
+  Result String (List SortKey)
 compileSortKeys _ [] = Ok []
 compileSortKeys lookup ((e, asc) :: rest) = do
   g <- compileValue lookup e
+  coll <- exprCollation lookup e
   gs <- compileSortKeys lookup rest
-  Ok ((g, asc) :: gs)
+  Ok (SortKey { keyEval = g, keyAscending = asc, keyCollation = coll } :: gs)
 
-sortPairs : List (List Cell -> Cell, Bool) ->
+-- One ORDER BY term: how to read the key off a row, its direction, and the
+-- collation its text compares under.
+data SortKey = SortKey {
+  keyEval : List Cell -> Cell,
+  keyAscending : Bool,
+  keyCollation : Collation,
+}
+
+sortPairs : List SortKey ->
   List (List Cell, List Cell) ->
   List (List Cell, List Cell)
 sortPairs [] pairs = pairs
 sortPairs keys pairs = sortBy (a b => comparePairs keys a b) pairs
 
--- Fold the keys left-to-right; the first non-Eq decides.  `asc = False` flips the
--- operands rather than negating the Ordering, so NULL ordering stays consistent.
-comparePairs : List (List Cell -> Cell, Bool) ->
+-- Fold the keys left-to-right; the first non-Eq decides.  A descending key flips
+-- the operands rather than negating the Ordering, so NULL ordering stays
+-- consistent.
+comparePairs : List SortKey ->
   (List Cell, List Cell) ->
   (List Cell, List Cell) ->
   Ordering
 comparePairs [] _ _ = Eq
-comparePairs ((g, asc) :: rest) (pa, sa) (pb, sb) =
-  let o = if asc then cellOrder (g sa) (g sb) else cellOrder (g sb) (g sa)
+comparePairs (k :: rest) (pa, sa) (pb, sb) =
+  let a = k.keyEval sa
+  let b = k.keyEval sb
+  let o =
+    if k.keyAscending then
+      compareValues k.keyCollation a b
+    else
+      compareValues k.keyCollation b a
   match o
     Eq => comparePairs rest (pa, sa) (pb, sb)
     _ => o
 
-cellListEq : List Cell -> List Cell -> Bool
-cellListEq [] [] = True
-cellListEq (a :: xs) (b :: ys) =
-  if cellOrder a b == Eq then cellListEq xs ys else False
-cellListEq _ _ = False
+-- Cells compare position by position, each position under the collation at that
+-- position of the list; a position past its end compares BINARY.
+cellListEq : List Collation -> List Cell -> List Cell -> Bool
+cellListEq _ [] [] = True
+cellListEq colls (a :: xs) (b :: ys) =
+  if compareValues (headCollation colls) a b == Eq then
+    cellListEq (drop 1 colls) xs ys
+  else
+    False
+cellListEq _ _ _ = False
 
-cellListOrder : List Cell -> List Cell -> Ordering
-cellListOrder [] [] = Eq
-cellListOrder [] _ = Lt
-cellListOrder _ [] = Gt
-cellListOrder (a :: xs) (b :: ys) = match cellOrder a b
-  Eq => cellListOrder xs ys
-  o => o
+cellListOrder : List Collation -> List Cell -> List Cell -> Ordering
+cellListOrder _ [] [] = Eq
+cellListOrder _ [] _ = Lt
+cellListOrder _ _ [] = Gt
+cellListOrder colls (a :: xs) (b :: ys) =
+  match compareValues (headCollation colls) a b
+    Eq => cellListOrder (drop 1 colls) xs ys
+    o => o
+
+headCollation : List Collation -> Collation
+headCollation [] = Binary
+headCollation (c :: _) = c
 
 joinTable : Join -> String
 joinTable (Join { table = t }) = t
@@ -3110,12 +3320,10 @@ dropTakeList of_ lm xs =
 -- are aliases of the IPK on a rowid table.  A declared column is tried FIRST,
 -- so a real user column literally named rowid shadows the alias (also SQLite's
 -- rule).  See findings/sql-arith-rowid-coercion.md for the non-IPK edge.
-mkLookup : C.Table -> String -> Option Int
-mkLookup = C.resolveColumn
+mkLookup : C.Table -> Resolver
+mkLookup = C.columnRef
 
-compileWhere : (String -> Option Int) ->
-  Option SqlExpr ->
-  Result String (List Cell -> Bool)
+compileWhere : Resolver -> Option SqlExpr -> Result String (List Cell -> Bool)
 compileWhere _ None = Ok (_ => True)
 compileWhere lookup (Some e) = compilePred lookup e
 
@@ -3164,25 +3372,35 @@ infoWidth (_, _, _, _, w) = w
 -- Build the combined column resolver over the ordered table infos.  A qualified
 -- `table.column` resolves within that table (offset + its column index); a bare
 -- `column` searches tables in `from :: joins` order, first match wins.
-mkJoinLookup : List (String, C.Table, Int) -> String -> Option Int
+mkJoinLookup : List (String, C.Table, Int) -> Resolver
 mkJoinLookup infos =
   name => match countDots (stringToChars name) 0 (stringLength name) 0
     1 => match splitOnDot name
       (tbl, col) => lookupQualified infos tbl col
     _ => lookupBare infos name
 
-lookupQualified : List (String, C.Table, Int) -> String -> String -> Option Int
+lookupQualified : List (String, C.Table, Int) ->
+  String ->
+  String ->
+  Option C.ColumnRef
 lookupQualified xs0 tbl col = go xs0
   where
     go [] = None
     go ((name, table, off) :: rest) =
-      if name == tbl then map (off + _) (C.resolveColumn table col) else go rest
+      if name == tbl then
+        map (shiftRef off) (C.columnRef table col)
+      else
+        go rest
 
-lookupBare : List (String, C.Table, Int) -> String -> Option Int
+lookupBare : List (String, C.Table, Int) -> String -> Option C.ColumnRef
 lookupBare [] _ = None
-lookupBare ((_, table, off) :: rest) col = match C.resolveColumn table col
-  Some i => Some (off + i)
+lookupBare ((_, table, off) :: rest) col = match C.columnRef table col
+  Some r => Some (shiftRef off r)
   None => lookupBare rest col
+
+-- The same reference seen from a row that holds `off` cells before this table.
+shiftRef : Int -> C.ColumnRef -> C.ColumnRef
+shiftRef off r = C.ColumnRef { slot = off + r.slot, columnType = r.columnType }
 
 -- Nested-loop the tables left-to-right: start with the `from` table's rows,
 -- then for each join apply its ON predicate (compiled over the COMBINED lookup)
@@ -3191,7 +3409,7 @@ lookupBare ((_, table, off) :: rest) col = match C.resolveColumn table col
 -- whole product).  The `infos` head is the `from` table; the tail pairs 1:1 with
 -- `joins`.  The accumulated LEFT width is threaded so RIGHT/FULL can null-pad the
 -- left side even when the left side is empty.
-runJoins : (String -> Option Int) ->
+runJoins : Resolver ->
   List (String, C.Table, List (List Cell), Int, Int) ->
   List Join ->
   Result String (List (List Cell))
@@ -3212,7 +3430,7 @@ zipJoins _ [] = []
 zipJoins (j :: js) (info :: infos) =
   (j, infoCells info, infoWidth info) :: zipJoins js infos
 
-nestLoop : (String -> Option Int) ->
+nestLoop : Resolver ->
   List (List Cell) ->
   Int ->
   List (Join, List (List Cell), Int) ->
@@ -3229,7 +3447,7 @@ nestLoop lookup left lw ((j, right, w) :: rest) = do
 -- The ON predicate to apply for one join.  CROSS has no predicate — the product
 -- is unconditional — so its stored placeholder `on` is never compiled; every
 -- other kind compiles its real ON over the combined lookup.
-joinPred : (String -> Option Int) -> Join -> Result String (List Cell -> Bool)
+joinPred : Resolver -> Join -> Result String (List Cell -> Bool)
 joinPred lookup j = match joinKind j
   JCross => Ok (_ => True)
   _ => compilePred lookup (joinOn j)
@@ -3335,39 +3553,6 @@ crossOneMatches onPred l (r :: rights) =
 -- `n` `CNull` cells, used to pad an unmatched LEFT JOIN right side.
 nullPad : Int -> List Cell
 nullPad n = if n <= 0 then [] else CNull :: nullPad (n - 1)
-
--- | Three-way ordering of two Cell values following SQLite's type ordering:
---   NULL < Int/Float (numeric, interleaved) < Text (lexicographic) < Blob.
---   Used by sortRows for ORDER BY.
-cellOrder : Cell -> Cell -> Ordering
-cellOrder CNull CNull = Eq
-cellOrder CNull _ = Lt
-cellOrder _ CNull = Gt
-cellOrder (CTextRaw x) b = cellOrder (textView (CTextRaw x)) b
-cellOrder a (CTextRaw y) = cellOrder a (textView (CTextRaw y))
-cellOrder (CInt x) (CInt y) = compare x y
-cellOrder (CFloat x) (CFloat y) = compare x y
-cellOrder (CInt x) (CFloat y) = W.compareFloat (W.widen x) y
-cellOrder (CFloat x) (CInt y) = W.compareRealInt x (W.widen y)
-cellOrder (CInt64 x) (CFloat y) = W.compareFloat x y
-cellOrder (CFloat x) (CInt64 y) = W.compareRealInt x y
-cellOrder (CText x) (CText y) = compare x y
-cellOrder (CBlob x) (CBlob y) = compareBytesLex x y
-cellOrder a b = match (cellI64 a, cellI64 b)
-  (Some x, Some y) => compare x y
-  _ => compare (cellTypeRank a) (cellTypeRank b)
-
--- Type affinity rank: numeric=1, text=2, blob=3.  Used by cellOrder's catch-all
--- for cross-type comparisons (e.g. Int vs Text, Float vs Blob, Text vs Blob).
--- NULL (rank 0) is already handled explicitly above.
-cellTypeRank : Cell -> Int
-cellTypeRank CNull = 0
-cellTypeRank (CInt _) = 1
-cellTypeRank (CInt64 _) = 1
-cellTypeRank (CFloat _) = 1
-cellTypeRank (CText _) = 2
-cellTypeRank (CTextRaw _) = 2
-cellTypeRank (CBlob _) = 3
 
 -- Drop `offset` rows then keep at most `limit`.
 applyOffsetLimit : Option Int ->

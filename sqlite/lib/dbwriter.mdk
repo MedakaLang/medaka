@@ -107,7 +107,7 @@ import lib.overflow.{
   indexMaxLocalPayload as ovflIndexMaxLocalPayload,
 }
 import lib.recordenc.{encodeRecord}
-import lib.recordfmt.{Cell(..), cellI64, cellTextBytes, compareBytesLex}
+import lib.recordfmt.{Cell(..), Collation(..), compareValues}
 import lib.wideint as W
 import i64
 
@@ -1028,50 +1028,11 @@ blitPages (p :: rest) file off =
 -- `PRAGMA integrity_check` reports as corrupt ("row … missing from index" / "…
 -- out of order"), so the comparison is the load-bearing part of the feature.
 
--- | Storage-class rank, per SQLite's record comparison: NULL(0) < numbers(1) <
---   text(2) < blob(3).
-export
-cellClassRank : Cell -> Int
-cellClassRank CNull = 0
-cellClassRank (CInt _) = 1
-cellClassRank (CInt64 _) = 1
-cellClassRank (CFloat _) = 1
-cellClassRank (CText _) = 2
-cellClassRank (CTextRaw _) = 2
-cellClassRank (CBlob _) = 3
-
--- | Compare two cells in SQLite's record order.  Different storage classes
---   compare by rank; within numbers by numeric value (INTEGER/REAL mixed via
---   Float); within text/blob by lexicographic byte comparison (BINARY collation).
-export
-compareCellsSqlite : Cell -> Cell -> Ordering
-compareCellsSqlite a b =
-  let ra = cellClassRank a
-  let rb = cellClassRank b
-  if ra /= rb then compare ra rb else compareSameClass a b
-
-compareSameClass : Cell -> Cell -> Ordering
-compareSameClass CNull CNull = Eq
-compareSameClass (CInt x) (CInt y) = compare x y
-compareSameClass (CFloat x) (CFloat y) = compare x y
--- An integer against a REAL is SQLite's exact comparison; through a `Float` two
--- different values past 2^53 would tie, and the index would be out of order.
-compareSameClass (CInt x) (CFloat y) = W.compareFloat (W.widen x) y
-compareSameClass (CFloat x) (CInt y) = W.compareRealInt x (W.widen y)
-compareSameClass (CInt64 x) (CFloat y) = W.compareFloat x y
-compareSameClass (CFloat x) (CInt64 y) = W.compareRealInt x y
-compareSameClass (CBlob x) (CBlob y) = compareBytesLex x y
-compareSameClass a b = match (cellTextBytes a, cellTextBytes b)
-  (Some x, Some y) => compareBytesLex x y
-  _ => match (cellI64 a, cellI64 b)
-    (Some x, Some y) => compare x y
-    _ => Eq
-
 -- | Order two index entries `(keyCell, rowid)`: by key first, then by rowid.
 --   Because every row's rowid is distinct, this is a TOTAL order, so the sort is
 --   deterministic even across duplicate keys.
 compareIndexEntry : (Cell, Int) -> (Cell, Int) -> Ordering
-compareIndexEntry (k1, r1) (k2, r2) = match compareCellsSqlite k1 k2
+compareIndexEntry (k1, r1) (k2, r2) = match compareValues Binary k1 k2
   Eq => compare r1 r2
   o => o
 

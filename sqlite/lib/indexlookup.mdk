@@ -29,8 +29,7 @@
 -- answers one), so an index entry carries exactly one key cell.
 
 import lib.btree.{Row}
-import lib.dbwriter.{compareCellsSqlite}
-import lib.recordfmt.{Cell(..)}
+import lib.recordfmt.{Cell(..), Collation(..), compareValues}
 import lib.catalog.{Index, indexName, indexServing}
 import lib.sqlite.{Db, dbCatalog, scanIndexRows, seekTableRow}
 import list.{reverse}
@@ -87,7 +86,7 @@ soleKey ks =
     "index entry carries \{intToString (length ks)} key columns; v1 indexes are single-column"
 
 keyMatches : Cell -> Cell -> Bool
-keyMatches key target = match compareCellsSqlite key target
+keyMatches key target = match compareValues Binary key target
   Eq => True
   _ => False
 
