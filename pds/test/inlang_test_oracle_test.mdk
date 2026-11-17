@@ -118,6 +118,7 @@ suites =
       -- these two spawn the compiler, and the interpreter binds no subprocess extern
       ("authority_pins_test", (14, NativeCapability)),
       ("sandbox_agreement_test", (7, NativeCapability)),
+      ("hosting_test", (13, Eval)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
 
@@ -307,6 +308,7 @@ libExempt = [
   ("did_key", "0 assertions"),
   ("event_log_record", "0 assertions"),
   ("hmac_sha256", "0 assertions"),
+  ("hosting", "0 assertions"),
   ("jwt", "0 assertions"),
   ("lexicon", "0 assertions"),
   ("lexicon_schemas", "0 assertions"),
@@ -357,6 +359,16 @@ libKnownNames = libRosterNames ++ libExemptNames
 libKeyOf : String -> String -> String
 libKeyOf dir name = "\{dir}/\{name}"
 
+-- The cell's value, computed by `compute` on first use and kept; every suite
+-- is spawned once per cell however many assertions grade it.
+memoized : Ref (Option a) -> (Unit -> <Exec, IO> a) -> <Exec, IO> a
+memoized cell compute = match !cell
+  Some v => v
+  None =>
+    let v = compute ()
+    cell := Some v
+    v
+
 -- Every `pds/lib/`/`pds/shell/` module run exactly once under the eval
 -- engine, shared by every assertion below — memoized the same way `results`
 -- is, and spawned in the same batch.
@@ -364,12 +376,7 @@ libResultsCell : Ref (Option (List (String, (Int, Result String Int))))
 libResultsCell = Ref None
 
 libResults : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-libResults () = match !libResultsCell
-  Some v => v
-  None =>
-    let v = resultsOfKind LibRow
-    libResultsCell := Some v
-    v
+libResults () = memoized libResultsCell (unit => resultsOfKind LibRow)
 
 -- Grades one `pds/lib/`/`pds/shell/` module's floor, same shape as
 -- `floorExpectation`.
@@ -539,12 +546,7 @@ resultsCell : Ref (Option (List (String, (Int, Result String Int))))
 resultsCell = Ref None
 
 results : Unit -> <Exec, IO> List (String, (Int, Result String Int))
-results () = match !resultsCell
-  Some v => v
-  None =>
-    let v = resultsOfKind SuiteRow
-    resultsCell := Some v
-    v
+results () = memoized resultsCell (unit => resultsOfKind SuiteRow)
 
 {- | Grades one suite's floor. The message names the file and both numbers
    on a miss; a run that failed outright reports the spawn's own text
@@ -586,6 +588,9 @@ test "pds/test/car_store_test.mdk executed >= 12 assertions" =
 
 test "pds/test/repo_tid_test.mdk executed >= 15 assertions" =
   floorExpectation "repo_tid_test"
+
+test "pds/test/hosting_test.mdk executed >= 13 assertions" =
+  floorExpectation "hosting_test"
 
 test "pds/test/field_test.mdk executed >= 30 assertions" =
   floorExpectation "field_test"
