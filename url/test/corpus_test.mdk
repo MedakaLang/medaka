@@ -13,7 +13,8 @@
    - Classes (design § 4.5): each of the 904 cases is A (WHATWG fails, ours
      refuses), B (both accept and agree on scheme, host, port and the
      normalized URL), S (WHATWG parses, ours refuses), L (WHATWG fails, ours
-     accepts) or D (both accept and differ). Ours is `parse input`, or for a
+     accepts) or D (both accept and differ). Ours refuses the schemes `ftp`
+     and `file` (U1) and an empty userinfo or password (U2). Ours is `parse input`, or for a
      base-relative case (a base, and an input with no scheme) `join` of the
      parse of the base. S and L are claimed by the numbered predicates below,
      which read the input text and the base and never call the parser. An S or
@@ -269,21 +270,23 @@ l1 input = match authorityOf input
     None => False
   None => False
 
--- L2: a `file` URL whose authority has a userinfo or a port.
-l2 : String -> Bool
-l2 input =
-  schemeOf input == Some "file"
-    && (match authorityOf input
-      Some auth => contains "@" auth || contains ":" auth
-      None => False)
+-- U1: the scheme is `ftp` or `file`, whose semantics `parse` does not implement.
+u1 : String -> Bool
+u1 input = schemeOf input == Some "ftp" || schemeOf input == Some "file"
 
--- L3: an `ftp` or `file` host that holds a percent-escape.
-l3 : String -> Bool
-l3 input =
-  (schemeOf input == Some "ftp" || schemeOf input == Some "file")
-    && (match hostPartOf input
-      Some (h, _) => contains "%" h
-      None => False)
+-- U2: the authority has an empty userinfo (`@h`), or a userinfo whose first
+-- `:` is its last character (`u:@h`, `:@h`).
+u2 : String -> Bool
+u2 input = match authorityOf input
+  Some auth => match indexOf "@" auth
+    Some at => emptyUserinfo (take at auth)
+    None => False
+  None => False
+
+emptyUserinfo : String -> Bool
+emptyUserinfo user = match indexOf ":" user
+  Some i => i + 1 == stringByteLength user
+  None => user == ""
 
 -- H: the expected `href` is itself refused by `parse`.
 hRefused : Case -> Bool
@@ -324,6 +327,7 @@ ours c = match c.base
 
 textPredicates : List (String, String -> Bool)
 textPredicates = [
+  ("U2", u2),
   ("G1", g1),
   ("G2", g2),
   ("G3", g3),
@@ -353,23 +357,15 @@ r1 c =
 afterBaseScheme : Case -> String
 afterBaseScheme c = option "" afterScheme c.base
 
--- R2 (RFC 3986 § 3.3): a path with no authority cannot begin with `//`. A
--- reference with no authority of its own, against a base with none, whose text or
--- whose base's text holds a `//`.
-r2 : Case -> Bool
-r2 c =
-  isRelative c
-    && not (startsWith "//" c.input)
-    && not (startsWith "//" (afterBaseScheme c))
-    && (contains "//" c.input || contains "//" (afterBaseScheme c))
-
--- The S predicates in the order they claim: the reference, then the base
--- (named `base:<rule>`), then R1, R2 and H.
+-- The S predicates in the order they claim: U1 on the input and on the base
+-- (U1 reads the input's own scheme, which a reference does not have), then the
+-- reference, then the base (named `base:<rule>`), then R1 and H.
 sPredicates : List (String, Case -> Bool)
 sPredicates =
-  map (p => (fst p, onReference (fst p) (snd p))) textPredicates
+  [("U1", c => u1 c.input), ("base:U1", onBase u1)]
+    ++ map (p => (fst p, onReference (fst p) (snd p))) textPredicates
     ++ map (p => ("base:" ++ fst p, onBase (snd p))) textPredicates
-    ++ [("R1", r1), ("R2", r2), ("H", hRefused)]
+    ++ [("R1", r1), ("H", hRefused)]
 
 -- L4 (RFC 3986 § 5.2, against WHATWG's opaque path): a reference with no scheme
 -- against a base whose path is rootless and has no authority, unless the
@@ -383,8 +379,6 @@ l4 c =
 lPredicates : List (String, Case -> Bool)
 lPredicates = [
   ("L1", c => l1 (viewOf c)),
-  ("L2", c => l2 (viewOf c)),
-  ("L3", c => l3 (viewOf c)),
   ("L4", l4),
 ]
 
@@ -540,15 +534,19 @@ expectedReport : String
 expectedReport = join "\n" [
   "cases: 904",
   "base-relative: 170",
-  "A: 242",
-  "B: 319",
-  "S G1: 100",
-  "S G2: 76",
+  "A: 251",
+  "B: 280",
+  "S U1: 76",
+  "S base:U1: 55",
+  "S U2: 10",
+  "S G1: 96",
+  "S G2: 42",
   "S G3: 9",
   "S N1: 34",
   "S N2: 10",
   "S N3: 10",
   "S N4: 0",
+  "S base:U2: 0",
   "S base:G1: 3",
   "S base:G2: 1",
   "S base:G3: 0",
@@ -556,18 +554,15 @@ expectedReport = join "\n" [
   "S base:N2: 0",
   "S base:N3: 0",
   "S base:N4: 0",
-  "S R1: 9",
-  "S R2: 5",
+  "S R1: 8",
   "S H: 0",
-  "L L1: 10",
-  "L L2: 1",
-  "L L3: 7",
+  "L L1: 9",
   "L L4: 10",
-  "D: 58",
+  "D: 0",
   "D scheme: 0",
-  "D host: 19",
-  "D port: 1",
-  "D href: 38",
+  "D host: 0",
+  "D port: 0",
+  "D href: 0",
   "unclaimed: 0",
 ]
 
@@ -675,7 +670,7 @@ caseStrings : Case -> List String
 caseStrings c = c.input :: option [] (e => [e.href]) c.expected
 
 test "Appendix B compares a known number of strings" =
-  withCases (cases => expectEqual 717 (length (splitCandidates cases)))
+  withCases (cases => expectEqual 569 (length (splitCandidates cases)))
 
 test "Appendix B: every input and href that parse accepts splits as the RFC's expression does" =
   withCases (cases => expectEqual [] (appendixBFindings cases))

@@ -153,12 +153,12 @@ libDir () = underRoot "url/lib"
 
 {- The modules under `url/lib` at the time of writing: `percent` and `url`. A
    module added later moves this pin in its own slice. -}
-test "real tree: 2 modules scanned, 83 binding lines read, no findings" =
+test "real tree: 2 modules scanned, 102 binding lines read, no findings" =
   match scanLib (libDir ())
     Err e => Fail "the scan could not run: \{e}" "a report" "an Err"
     Ok report => expectAll [
       expectEqual 2 report.scanned,
-      expectEqual 83 report.rows,
+      expectEqual 102 report.rows,
       expectEqual [] report.findings,
     ]
 

@@ -71,8 +71,8 @@ test "absent and empty parts are told apart" = expectEach [
       (map (u => map hostText (host u)) (okOf (parse "mailto:a@b.c"))),
   ),
   (
-    "empty userinfo",
-    expectEqual (Some (Some "")) (map userinfo (okOf (parse "http://@h/"))),
+    "userinfo",
+    expectEqual (Some (Some "u")) (map userinfo (okOf (parse "http://u@h/"))),
   ),
   ("no query", expectEqual (Some None) (map query (okOf (parse "http://h/")))),
   (
@@ -114,8 +114,8 @@ test "default ports belong to the four network schemes only" = expectEach [
     expectEqual (Some (Some 443)) (map effectivePort (okOf (parse "wss://h/"))),
   ),
   (
-    "ftp has none",
-    expectEqual (Some None) (map effectivePort (okOf (parse "ftp://h/"))),
+    "another scheme has none",
+    expectEqual (Some None) (map effectivePort (okOf (parse "foo://h/"))),
   ),
   (
     "a written port wins",
@@ -144,8 +144,8 @@ test "toString is the input apart from the case of scheme and, for a network sch
       accepted "http://[2001:db8:0:0:0:0:0:1]/" "http://[2001:DB8:0:0:0:0:0:1]/",
     ),
     (
-      "file with an empty host",
-      accepted "file:///etc/passwd" "file:///etc/passwd",
+      "an empty host",
+      accepted "foo:///etc/passwd" "foo:///etc/passwd",
     ),
     ("opaque path", accepted "mailto:a@b.c" "mailto:a@b.c"),
   ]
@@ -209,8 +209,7 @@ test "N1: a network scheme needs an authority and a non-empty host" = expectEach
     ("an empty host", refusedAt HostPart 7 "http:///x"),
     ("an empty host with a port", refusedAt HostPart 7 "http://:80/"),
     ("ws is a network scheme", refusedAt HostPart 3 "ws:x"),
-    ("ftp may have an empty host", accepted "ftp:///x" "ftp:///x"),
-    ("file may have an empty host", accepted "file:///x" "file:///x"),
+    ("another scheme may have an empty host", accepted "foo:///x" "foo:///x"),
   ]
 
 -- # N2: the host is an address or a DNS name
@@ -551,24 +550,23 @@ test "join: an absolute reference is cleaned of dot segments, and keeps its own 
     ),
   ]
 
-test "join: a path that would print as an authority is refused" = expectEach [
-  (
-    "a merged path",
-    expectEqual "refused: PathPart at 0" (joined "foo:/a" "..//x"),
-  ),
-  (
-    "an absolute reference",
-    expectEqual "refused: PathPart at 0" (joined rfcBase "foo:/..//x"),
-  ),
-  (
-    "a rooted reference",
-    expectEqual "refused: PathPart at 0" (joined "foo:/a" "/.//x"),
-  ),
-  (
-    "with an authority the same path is fine",
-    expectEqual "http://h//x" (joined rfcBase "http://h/..//x"),
-  ),
-]
+test "join: a path that would print as an authority gets a /. prefix" = expectEach
+  [
+    ("a merged path", expectEqual "foo:/.//x" (joined "foo:/a" "..//x")),
+    (
+      "an absolute reference",
+      expectEqual "foo:/.//x" (joined rfcBase "foo:/..//x"),
+    ),
+    ("a rooted reference", expectEqual "foo:/.//x" (joined "foo:/a" "/.//x")),
+    (
+      "a path with dot segments in the middle",
+      expectEqual "non-spec:/.//b" (joined "non-spec:/p" "/a/..//b"),
+    ),
+    (
+      "with an authority the same path is fine",
+      expectEqual "http://h//x" (joined rfcBase "http://h/..//x"),
+    ),
+  ]
 
 test "join: the target is parsed, so the rules apply to it, at offsets of the printed string" = expectEach
   [
@@ -683,8 +681,8 @@ test "normalize, § 6.2.2.3: dot segments are removed after the escapes are deco
       expectEqual "foo:/b" (printedNormal "foo:a/../b"),
     ),
     (
-      "no authority: a result that would print as an authority is left alone",
-      expectEqual "foo:/..//x" (printedNormal "foo:/..//x"),
+      "no authority: a result that would print as an authority gets a /. prefix",
+      expectEqual "foo:/.//x" (printedNormal "foo:/..//x"),
     ),
   ]
 
@@ -712,12 +710,12 @@ test "normalize, § 6.2.3: a default or empty port is dropped and an empty path 
       expectEqual "http://h/?q" (printedNormal "http://h?q"),
     ),
     (
-      "ftp keeps its default port",
-      expectEqual "ftp://h:21/" (printedNormal "ftp://h:21/"),
+      "another scheme keeps a port that is a network default",
+      expectEqual "foo://h:80/" (printedNormal "foo://h:80/"),
     ),
     (
-      "ftp keeps an empty path",
-      expectEqual "ftp://h" (printedNormal "ftp://h"),
+      "another scheme keeps an empty path",
+      expectEqual "foo://h" (printedNormal "foo://h"),
     ),
     (
       "a non-network empty port stays",
@@ -765,7 +763,110 @@ test "normalize leaves userinfo, query and fragment otherwise unchanged and is t
       "an opaque URI",
       expectEqual "mailto:A@B.c" (printedNormal "mailto:A@B.c"),
     ),
-    ("file", expectEqual "file:///etc/x" (printedNormal "file:///etc/./x")),
+    ("no host", expectEqual "foo:///etc/x" (printedNormal "foo:///etc/./x")),
+  ]
+
+-- # The settled cases of the WHATWG corpus: U1, U2 and normal forms D3 to D5
+
+test "U1: the schemes ftp and file are refused, every other scheme is read by the grammar" = expectEach
+  [
+    ("file", refusedAt SchemePart 0 "file:///x"),
+    ("ftp in capitals", refusedAt SchemePart 0 "FTP://h/"),
+    ("file in capitals, no authority", refusedAt SchemePart 0 "FILE:x"),
+    ("a scheme that only starts with ftp", accepted "ftps://h/" "ftps://h/"),
+    ("an empty opaque path", accepted "foo:" "foo:"),
+    (
+      "a reference with the scheme",
+      expectEqual "refused: SchemePart at 0" (joined rfcBase "file:///x"),
+    ),
+    ("a network scheme", accepted "http://h/" "HTTP://h/"),
+  ]
+
+test "U2: an empty userinfo or an empty password is refused, for every scheme" = expectEach
+  [
+    ("empty userinfo", refusedAt UserinfoPart 7 "http://@h/"),
+    ("empty password", refusedAt UserinfoPart 8 "http://u:@h/"),
+    ("empty user and password", refusedAt UserinfoPart 7 "http://:@h/"),
+    ("empty userinfo, another scheme", refusedAt UserinfoPart 6 "foo://@h/"),
+    ("a user and a password", accepted "http://u:p@h/" "http://u:p@h/"),
+    ("an empty user and a password", accepted "http://:p@h/" "http://:p@h/"),
+    ("a user alone", accepted "http://u@h/" "http://u@h/"),
+    ("a colon inside the password", accepted "http://u:p:@h/" "http://u:p:@h/"),
+    (
+      "a reference with an empty userinfo",
+      expectEqual "refused: UserinfoPart at 7" (joined rfcBase "//@h/"),
+    ),
+  ]
+
+test "D3: a path with no authority that would begin with // is printed with a /. prefix" = expectEach
+  [
+    (
+      "normalize",
+      expectEqual "non-spec:/.//b" (printedNormal "non-spec:/a/..//b"),
+    ),
+    (
+      "normalize is its own fixpoint",
+      expectEqual "non-spec:/.//b" (printedNormal "non-spec:/.//b"),
+    ),
+    (
+      "parse accepts the printed form",
+      accepted "non-spec:/.//b" "non-spec:/.//b",
+    ),
+    ("join", expectEqual "non-spec:/.//path" (joined "non-spec:/p" "/.//path")),
+    (
+      "with an authority the path is plain",
+      expectEqual "foo://h//b" (printedNormal "foo://h/a/..//b"),
+    ),
+  ]
+
+test "D4: normalize writes a port as its integer, for every scheme" = expectEach
+  [
+    (
+      "a default port with zeros, dropped",
+      expectEqual "http://h/" (printedNormal "http://h:0080/"),
+    ),
+    (
+      "another port with zeros",
+      expectEqual "http://h:8080/" (printedNormal "http://h:008080/"),
+    ),
+    (
+      "zero with zeros",
+      expectEqual "http://h:0/" (printedNormal "http://h:00000000000000/"),
+    ),
+    (
+      "another scheme",
+      expectEqual "foo://h:80/" (printedNormal "foo://h:0080/"),
+    ),
+    (
+      "an empty port, network",
+      expectEqual "http://h/" (printedNormal "http://h:/"),
+    ),
+    (
+      "an empty port, another scheme",
+      expectEqual "foo://h:" (printedNormal "foo://h:"),
+    ),
+  ]
+
+test "D5: normalize writes ' as %27 in the query of a network scheme only" = expectEach
+  [
+    (
+      "http",
+      expectEqual "http://h/?a=%27b%27" (printedNormal "http://h/?a='b'"),
+    ),
+    ("wss", expectEqual "wss://h/?%27" (printedNormal "wss://h/?'")),
+    (
+      "an escape already there",
+      expectEqual "http://h/?%27" (printedNormal "http://h/?%27"),
+    ),
+    ("another scheme", expectEqual "foo://h/?'" (printedNormal "foo://h/?'")),
+    (
+      "the fragment of a network scheme",
+      expectEqual "http://h/#'" (printedNormal "http://h/#'"),
+    ),
+    (
+      "the path of a network scheme",
+      expectEqual "http://h/'" (printedNormal "http://h/'"),
+    ),
   ]
 
 -- Generated URLs for the normalize properties: a prefix picked by the first

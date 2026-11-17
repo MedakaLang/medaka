@@ -11,6 +11,15 @@
    - N1 to N4: a URL of a network scheme (`http`, `https`, `ws`, `wss`) has a
      non-empty host that is an address or a DNS name whose last label is not
      a number, and a port of at most 65535.
+   - U1: the schemes `ftp` and `file` are refused. They are special schemes
+     whose semantics (authority repair, default port, drive letters, empty
+     host, host escapes) this package does not implement, so a refusal is the
+     honest answer; the four network schemes and every other scheme are read
+     by the grammar alone.
+   - U2: userinfo is not empty and does not end in an empty password
+     (`@h`, `u:@h`, `:@h`). The grammar admits them, but a reader that drops
+     them and one that keeps them name different URLs, and RFC 3986 § 6.2.3
+     licenses neither, so they are refused for every scheme.
 
    A `Url` prints back as it was written, apart from the case of the scheme
    and, for a network scheme, of the host. The parser walks the input's
@@ -182,6 +191,7 @@ parseBytes b = do
   let n = B.length b
   colon <- schemeEnd b n
   let scheme = lowerSub b 0 colon
+  () <- refuseScheme scheme
   let rest = colon + 1
   let hasAuthority =
     rest + 1 < n && byteAt b rest == 47 && byteAt b (rest + 1) == 47
@@ -240,6 +250,18 @@ schemeEnd b n =
     else
       Err (UrlError SchemePart stop "expected `:` after the scheme")
 
+-- U1: `ftp` and `file` carry semantics this package does not implement.
+refuseScheme : String -> Result UrlError Unit
+refuseScheme scheme =
+  if scheme == "ftp" || scheme == "file" then
+    Err
+      (UrlError
+        SchemePart
+        0
+        "this package does not implement the semantics of the `\{scheme}` scheme (U1)")
+  else
+    Ok ()
+
 -- N1: a network scheme has an authority; `registeredHost` refuses its empty host.
 networkRules : String -> Bool -> Result UrlError Unit
 networkRules scheme hasAuthority =
@@ -266,6 +288,7 @@ parseAuthority scheme b lo hi = do
     scanRun userinfoExtra UserinfoPart b lo at
   else
     Ok ()
+  () <- if hasUserinfo then nonEmptyUserinfo b lo at else Ok ()
   let hostLo = if hasUserinfo then at + 1 else lo
   (host, portText) <- hostAndPort scheme b hostLo hi
   Ok (
@@ -273,6 +296,17 @@ parseAuthority scheme b lo hi = do
     Some host,
     portText,
   )
+
+-- U2: the userinfo `[lo, at)` is not empty, and its first `:` is not its last byte.
+nonEmptyUserinfo : Bytes -> Int -> Int -> Result UrlError Unit
+nonEmptyUserinfo b lo at =
+  let colon = findFrom (== 58) b lo at
+  if lo >= at then
+    Err (UrlError UserinfoPart at "the userinfo is empty (U2)")
+  else if colon + 1 == at then
+    Err (UrlError UserinfoPart colon "the password is empty (U2)")
+  else
+    Ok ()
 
 hostAndPort : String ->
   Bytes ->
@@ -666,7 +700,7 @@ export
 scheme : Url -> String
 scheme u = u.urlScheme
 
--- | The userinfo as written, still escaped; `Some ""` for `http://@host`.
+-- | The userinfo as written, still escaped. It is never empty.
 export
 userinfo : Url -> Option String
 userinfo u = u.urlUserinfo
@@ -737,8 +771,8 @@ data Target = Target {
    `UrlError` offset is an offset in that printed string, not in `ref`. The
    fragment is the reference's alone.
 
-   A target with no authority whose path begins with `//` is refused with
-   `PathPart` at offset 0: printed, it would read as an authority.
+   A target with no authority whose path begins with `//` is printed with the
+   path prefixed by `/.`, since printed bare it would read as an authority.
 
    > map toString (flatMap (b => join b "../g") (parse "http://a/b/c/d;p?q"))
    Ok "http://a/b/g" -}
@@ -747,7 +781,6 @@ join : Url -> String -> Result UrlError Url
 join base ref = do
   let b = encodeUtf8 ref
   target <- if isUriReference b then uriTarget b else Ok (relativeTarget base b)
-  () <- refuseSlashPath target
   parse (recompose target)
 
 -- A `:` comes before any `/`, `?` or `#`.
@@ -813,16 +846,11 @@ merge base refPath =
     Some i => S.sliceClamped 0 (i + 1) base.urlPath ++ refPath
     None => refPath
 
-refuseSlashPath : Target -> Result UrlError Unit
-refuseSlashPath t =
-  if t.tAuthority == None && S.startsWith "//" t.tPath then
-    Err
-      (UrlError
-        PathPart
-        0
-        "a path that starts with `//` and has no authority would print as an authority")
-  else
-    Ok ()
+-- A path with no authority that begins with `//` is written `/.` first, which
+-- is the same path with a dot segment, and which `removeDotSegments` takes off again.
+guardPath : Bool -> String -> String
+guardPath hasAuthority p =
+  if not hasAuthority && S.startsWith "//" p then "/." ++ p else p
 
 -- § 5.3.
 recompose : Target -> String
@@ -830,7 +858,7 @@ recompose t = concat [
   t.tScheme,
   ":",
   option "" ("//" ++ _) t.tAuthority,
-  t.tPath,
+  guardPath (isSome t.tAuthority) t.tPath,
   option "" ("?" ++ _) t.tQuery,
   option "" ("#" ++ _) t.tFragment,
 ]
@@ -869,10 +897,15 @@ removeDotSegments p = concat (reverse (go 0 []))
 {- | `u` in normal form: escapes of unreserved bytes decoded, the hex digits of
    the other escapes uppercase, then dot segments removed from the path (so
    `%2e` is a dot segment); the host lowercase, an IPv6 host in brackets in
-   its RFC 5952 form; and, for a network scheme only, a port equal to the
-   scheme's default or empty dropped and an empty path made `/`. A path that
-   would begin with `//` once cleaned, in a URL with no authority, is left
-   with its dots, since printed it would read as an authority.
+   its RFC 5952 form; a port written as its integer, so `:0080` is `:80`; and,
+   for a network scheme only, a port equal to the scheme's default or empty
+   dropped and an empty path made `/`. A path that would begin with `//` once
+   cleaned, in a URL with no authority, is printed with a `/.` prefix, since
+   bare it would read as an authority.
+
+   For a network scheme only, `'` in the query is written `%27`. That is
+   WHATWG's query percent-encode set, not an equivalence of RFC 3986: `'` is
+   a sub-delim, so the RFC allows it raw and gives no rule to rewrite it.
 
    > map (u => toString (normalize u)) (parse "HTTP://h:80/a/./b/%7euser")
    Ok "http://h/a/b/~user" -}
@@ -884,16 +917,20 @@ normalize u = Url {
   urlHost = map (normalizeHost u.urlScheme) u.urlHost,
   urlPortText = normalizePort u.urlScheme u.urlPortText,
   urlPath = normalizePath u,
-  urlQuery = map (normalizeEscapes False) u.urlQuery,
+  urlQuery = map (normalizeQuery u.urlScheme) u.urlQuery,
   urlFragment = map (normalizeEscapes False) u.urlFragment,
 }
+
+normalizeQuery : String -> String -> String
+normalizeQuery scheme q =
+  let escaped = normalizeEscapes False q
+  if isNetworkScheme scheme then S.replaceAll "'" "%27" escaped else escaped
 
 normalizePath : Url -> String
 normalizePath u =
   let escaped = normalizeEscapes False u.urlPath
   let cleaned = removeDotSegments escaped
-  let kept =
-    if u.urlHost == None && S.startsWith "//" cleaned then escaped else cleaned
+  let kept = guardPath (isSome u.urlHost) cleaned
   if isNetworkScheme u.urlScheme && kept == "" then "/" else kept
 
 normalizeHost : String -> Host -> Host
@@ -916,15 +953,12 @@ normalizeHost scheme h =
     }
 
 normalizePort : String -> Option String -> Option String
-normalizePort scheme portText =
-  if isNetworkScheme scheme then do
-    digits <- portText
-    if digits == "" || stringToInt digits == defaultPort scheme then
-      None
-    else
-      Some digits
-  else
-    portText
+normalizePort scheme portText = do
+  digits <- portText
+  match stringToInt digits
+    None => if isNetworkScheme scheme then None else Some digits
+    Some n =>
+      if defaultPort scheme == Some n then None else Some (intToString n)
 
 -- Decodes each `%XX` that stands for an unreserved byte, writes the hex
 -- digits of the other escapes in uppercase, and, with `lower`, lowercases
