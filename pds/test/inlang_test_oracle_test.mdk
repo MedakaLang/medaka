@@ -290,7 +290,7 @@ exemptNames = map fst exempt
 
 libSuites : List (String, String, Int)
 libSuites = [
-  ("lib", "accesslog", 1),
+  ("lib", "accesslog", 4),
   ("lib", "base58", 3),
   ("lib", "blob", 6),
   ("lib", "field", 2),
@@ -408,7 +408,7 @@ libFloorExpectation dir name = match lookup (libKeyOf dir name) (libResults ())
   None => Fail "pds/\{dir}/\{name}.mdk has no `libResults` entry" "" ""
   Some (floor, counted) => expectFloor "pds/\{dir}/\{name}.mdk" floor counted
 
-test "pds/lib/accesslog.mdk executed >= 1 assertions" =
+test "pds/lib/accesslog.mdk executed >= 4 assertions" =
   libFloorExpectation "lib" "accesslog"
 
 test "pds/lib/base58.mdk executed >= 3 assertions" =
