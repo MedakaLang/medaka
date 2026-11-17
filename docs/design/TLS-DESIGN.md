@@ -388,9 +388,13 @@ admitted input the secret-bearing paths have an input-independent number of
 steps, and no branch, early exit or array index chosen by a secret. It is
 verified by a memcheck taint run, `xcrypto/testkit/ct_audit.mdk`, not by the
 PDS's IR audit: the probe is built natively at `-O2`, where every memcheck
-error is a finding, and at `-O0`, where an error outside the probe's own code
-is a finding, because `-O2` turns a short branch into a `cmov` that memcheck
-does not report. A third check reads the kept IR of the `-O0` build for a
+error is a finding, and at `-O0`, where each error's stack is read from the
+innermost frame outward, frames the compiler files under `program` (lifted
+local functions, initialisers, call helpers) other than the probe's `main`
+are passed over, and the error is a finding unless the first frame not passed
+over is the probe's `main` or a function of the probe's own module (an
+unknown frame, or a stack of passed-over frames alone, is a finding), because
+`-O2` turns a short branch into a `cmov` that memcheck does not report. A third check reads the kept IR of the `-O0` build for a
 division whose divisor is not a literal, in the direct-call closure of the
 audited modules. The run also gives a finding when the taint does not reach a
 probe's outputs. `xcrypto/README.md` states what each check holds, the toolchain it was
@@ -458,9 +462,15 @@ Four things are measurements, to be taken when their phase is reached:
   constant-time audit as they stand. Measured: they do. The harness over
   `xcrypto/lib/hkdf.mdk`, with the salt, the input keying material and the PRK
   tainted, found nothing at `-O0` or `-O2` for outputs of 20, 32, 42 and 96
-  bytes and salts of 16, 64 and 65 bytes (`xcrypto/test/constant_time_test.mdk`,
-  the `HKDF` row, on valgrind-3.24.0 and Debian clang 21.1.8, x86_64 Linux), so
-  `lib/` needs no fixed-shape copy of either.
+  bytes and salts of 16, 64 and 65 bytes, and for the rows that reach SHA-256's
+  two-block padding (a message tail of 56 to 63 bytes): `extract` with an
+  input keying material of 56 and of 63 bytes, `expand` block 1 with an `info`
+  of 55 and of 62 bytes and blocks 2 and after with an `info` of 23 and of 30,
+  and a hashed-down salt and PRK of 120 and of 127 bytes, with every `taint`
+  line non-zero (`xcrypto/test/constant_time_test.mdk`, the `HKDF` row, on
+  valgrind-3.24.0 and Debian clang 21.1.8, x86_64 Linux). The outer hash always
+  has a 32-byte tail, so the probe does not reach the class there. So `lib/`
+  needs no fixed-shape copy of either, for those inputs.
 - How many real servers refuse a client that offers only ChaCha20-Poly1305.
   This sets the urgency of phase 7.
 - How long a handshake takes under the interpreter.

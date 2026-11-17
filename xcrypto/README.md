@@ -7,17 +7,24 @@ reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS
 
 ## Status: HKDF-SHA-256, ChaCha20, Poly1305 and the ChaCha20-Poly1305 AEAD
 
-`xcrypto/lib/` holds five modules: `hkdf.mdk`, HKDF-SHA-256 (RFC 5869) over the
+`xcrypto/lib/` holds six modules: `hkdf.mdk`, HKDF-SHA-256 (RFC 5869) over the
 stdlib's HMAC; `chacha20.mdk`, ChaCha20 (RFC 8439 § 2.3 and § 2.4);
 `poly1305.mdk`, Poly1305 (RFC 8439 § 2.5); `words.mdk`, the word-to-bytes
-serialization `chacha20.mdk` and `poly1305.mdk` use; and `chacha20_poly1305.mdk`,
-the AEAD of RFC 8439 § 2.8 that composes the two ciphers.
-`xcrypto/vartime/` does not exist. Beside them is phase 0 (design
-§ 8): the boundary checker that judges `lib/`, the vendored Wycheproof vectors
-with their loader, and the constant-time audit harness (design § 6) with its
-controls, which has now been run over `lib/hkdf.mdk`, `lib/chacha20.mdk`,
-`lib/poly1305.mdk`, `lib/words.mdk` and `lib/chacha20_poly1305.mdk`, and over no
-other primitive.
+serialization `chacha20.mdk` and `poly1305.mdk` use; `chacha20_poly1305.mdk`,
+the AEAD of RFC 8439 § 2.8 that composes the two ciphers; and `refusal.mdk`,
+the `Refusal` type that the entry points of the other five return and the
+length check they share. `xcrypto/vartime/` does not exist. Beside them is
+phase 0 (design § 8): the boundary checker that judges `lib/`, the vendored
+Wycheproof vectors with their loader, and the constant-time audit harness
+(design § 6) with its controls. The audit has been run over `lib/hkdf.mdk`,
+`lib/chacha20.mdk`, `lib/poly1305.mdk`, `lib/words.mdk` and
+`lib/chacha20_poly1305.mdk`, and over no other primitive. `lib/refusal.mdk` is
+not an audited module: it is in the closure of the four that import it, so each
+of their probes runs it, and every value it handles is a public length, size or
+counter.
+
+Each test file below prints its own count of tests with `medaka test <file>`.
+This README states no totals that command gives.
 
 | Path | Holds |
 |---|---|
@@ -26,27 +33,29 @@ other primitive.
 | `xcrypto/lib/poly1305.mdk` | Poly1305: `oneTimeKeyFromBytes`, `mac` and the opaque `OneTimeKey`; the bounds table is in its module doc, section "Bounds" (see "Poly1305") |
 | `xcrypto/lib/chacha20_poly1305.mdk` | the AEAD: `aeadKeyFromBytes`, `aeadNonceFromBytes`, `seal`, `open`, `tagCheck` and the opaque `AeadKey` and `AeadNonce` (see "ChaCha20-Poly1305") |
 | `xcrypto/lib/words.mdk` | little-endian `U32` words to and from bytes with every byte masked: `loadLE`, `storeLE` (see "ChaCha20") |
+| `xcrypto/lib/refusal.mdk` | `Refusal` (`WrongLength`, `TooShort`, `OutOfRange`, `CounterExhausted`), its `Display`, and `exactLength`, the one length check of the key, nonce and one-time-key constructors |
 | `xcrypto/testkit/boundary.mdk` | the boundary checker: decides whether a project's pure directories are pure, and `xcryptoBoundary`, the instance for this project |
-| `xcrypto/testkit/compiler_view.mdk` | what the checker reads: runs `medaka check`, `medaka check --json` and `medaka snapshot` on a module, and reads their output |
+| `xcrypto/testkit/compiler_view.mdk` | what the checker and the audit read: runs `medaka check`, `medaka check --json` and `medaka snapshot` on a module, reads their output, and reads a parse's `DUse` node (`Use`, `useModule`, `strOf`) |
 | `xcrypto/testkit/provenance.mdk` | the ledger check: decides whether vendored vector files are the files their ledger rows name |
-| `xcrypto/testkit/wycheproof.mdk` | the loader: reads a Wycheproof suite into typed cases |
-| `xcrypto/testkit/scratch.mdk` | test support: builds scratch trees and grades a `Report`; imported by the tests only |
+| `xcrypto/testkit/wycheproof.mdk` | the loader: reads a Wycheproof suite into typed cases; and what the vector tests share: grading, counting by verdict and flag, classing a hex field by length, and the public byte patterns |
+| `xcrypto/testkit/scratch.mdk` | test support: builds scratch trees, grades a `Report`, writes a project manifest, and holds `mustRefuse`, the fixture that shows a secret type has no `Eq`, `Debug`, `Display` or `Hashable`; imported by the tests only |
 | `xcrypto/testkit/ct_audit.mdk` | the constant-time audit: builds a probe program against the taint shim, runs it under memcheck, reads its kept IR, and reports which findings the probe's secrets raise |
 | `xcrypto/testkit/ct_shim.c` | the taint shim the audit links into the probe's runtime object: five C functions a probe declares as externs (see "Constant time") |
-| `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors |
+| `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors; `ct_audit_test.mdk` holds the harness's arms one by one, over synthetic memcheck logs, IR and stacks |
 | `xcrypto/test/boundary_test.mdk`, `xcrypto/test/vector_provenance_test.mdk` | the tests that apply the checkers to scratch trees and to the real tree |
-| `xcrypto/test/constant_time_test.mdk` | the audit's controls: eleven scratch subjects, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; and the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over `lib/hkdf.mdk`, `lib/words.mdk`, `lib/chacha20.mdk`, `lib/poly1305.mdk` and `lib/chacha20_poly1305.mdk` |
-| `xcrypto/test/ct/hkdf_probe.mdk` | the probe that row runs: tainted salts, input keying material and PRK, and the length classes of "HKDF-SHA-256" |
+| `xcrypto/test/refusal_test.mdk` | `exactLength` over every length, and the one place the text of each `Refusal` is pinned |
+| `xcrypto/test/constant_time_test.mdk` | the audit's controls: scratch subjects C1 to C12, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over the five audited `lib/` modules; and two mutants of the real modules, `ChaCha20 mutant` and `HKDF mutant` |
+| `xcrypto/test/ct/hkdf_probe.mdk` | the probe of the `HKDF` row: tainted salts, input keying material and PRK, the length classes of "HKDF-SHA-256", and the rows that reach SHA-256's two-block padding |
 | `xcrypto/test/ct/words_probe.mdk` | the probe of the `Words` row: 16 tainted bytes loaded as four words and stored back in three shapes |
 | `xcrypto/test/ct/chacha20_probe.mdk` | the probe of the `ChaCha20` row: a tainted key and tainted messages of 0, 1, 63, 64, 65 and 130 bytes |
 | `xcrypto/test/ct/poly1305_probe.mdk` | the probe of the `Poly1305` row: a tainted one-time key and tainted messages of 0, 1, 15, 16, 17 and 64 bytes |
 | `xcrypto/test/ct/aead_probe.mdk` | the probe of the `AEAD` row: `seal` over a tainted key and plaintext, and `tagCheck` over a tainted key, for plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17 |
-| `xcrypto/test/hkdf_vectors_test.mdk` | grades all 86 cases of `hkdf_sha256_test.json` through the loader, and holds the must-refuse fixture for `Prk` |
-| `xcrypto/test/chacha20_vectors_test.mdk` | grades the 256 valid cases of `chacha20_poly1305_test.json` through the loader (the 69 invalid ones are counted, not graded), and holds the must-refuse fixture for `Key` |
-| `xcrypto/test/poly1305_vectors_test.mdk` | grades the 256 valid cases of `chacha20_poly1305_test.json` through the loader against `mac` over the RFC 8439 § 2.8 input (the 69 invalid ones are counted, not graded), holds the constructed cases of the final reduction, and holds the must-refuse fixture for `OneTimeKey` |
-| `xcrypto/test/aead_vectors_test.mdk` | grades all 325 cases of `chacha20_poly1305_test.json` through the loader: the 256 valid ones `seal` to `ct ++ tag` and `open` back to `msg`, the 9 `InvalidNonceSize` ones are refused by `aeadNonceFromBytes`, the other 60 by `open`; holds the hostile-input tests and the must-refuse fixture for `AeadKey` and `AeadNonce` |
+| `xcrypto/test/hkdf_vectors_test.mdk` | grades every case of `hkdf_sha256_test.json` through the loader, and holds the must-refuse fixture for `Prk` |
+| `xcrypto/test/chacha20_vectors_test.mdk` | grades the valid cases of `chacha20_poly1305_test.json` through the loader (the invalid ones are counted, not graded), and holds the must-refuse fixture for `Key` and `Nonce` |
+| `xcrypto/test/poly1305_vectors_test.mdk` | grades the valid cases of `chacha20_poly1305_test.json` through the loader against `mac` over the RFC 8439 § 2.8 input (the invalid ones are counted, not graded); holds a test-local reference Poly1305 over base-1024 digits, the constructed inputs that reach the final carries and subtraction, and the must-refuse fixture for `OneTimeKey` |
+| `xcrypto/test/aead_vectors_test.mdk` | grades every case of `chacha20_poly1305_test.json` through the loader: the valid ones `seal` to `ct ++ tag` and `open` back to `msg`, the `InvalidNonceSize` ones are refused by `aeadNonceFromBytes`, the rest by `open`; holds the hostile-input tests and the must-refuse fixture for `AeadKey` and `AeadNonce` |
 | `xcrypto/test/VECTORS.toml` | the ledger of the vendored vectors |
-| `xcrypto/test/vectors/wycheproof/` | 20 vendored Wycheproof suites and their `LICENSE` |
+| `xcrypto/test/vectors/wycheproof/` | the vendored Wycheproof suites (`ls` lists them) and their `LICENSE` |
 
 The Wycheproof vectors are at upstream commit
 `65ca494727a52944c204441c860b039e6786b99b` of `C2SP/wycheproof`, directory
@@ -62,7 +71,7 @@ do. Run one by hand from the repository root, with `MEDAKA_ROOT` set to it:
 MEDAKA_ROOT="$PWD" ./medaka test xcrypto/test/boundary_test.mdk
 ```
 
-The same form runs each test file in the ledger below. The boundary tests spawn
+The same form runs each test file in the table above. The boundary tests spawn
 `medaka check` and `medaka snapshot`, so they need the built `./medaka`.
 
 `medaka test --engines eval,native` does not run any of these files under the
@@ -80,28 +89,15 @@ of `xcrypto/testkit/ct_audit_test.mdk` runs `valgrind --version` and
 `clang --version` before it names a tool that does not exist, so it fails
 without those two as well. No other test of that file spawns anything.
 
-Wall times, one run of each file on one box with a built `./medaka`:
-
-| File | Tests | Seconds |
-|---|---|---|
-| `xcrypto/test/constant_time_test.mdk` | 16 | 214 (one run; the harness's own report took 136 for 11 tests) |
-| `xcrypto/test/boundary_test.mdk` | 78 | 65 (earlier: runs took 42, 47, 53, 57 and 64) |
-| `xcrypto/test/hkdf_vectors_test.mdk` | 4 | 3.1 |
-| `xcrypto/test/chacha20_vectors_test.mdk` | 6 | 3.3 |
-| `xcrypto/test/poly1305_vectors_test.mdk` | 7 | 4 |
-| `xcrypto/test/aead_vectors_test.mdk` | 7 | 4 |
-| `xcrypto/test/vector_provenance_test.mdk` | 6 | 4.3 |
-| `xcrypto/testkit/provenance_test.mdk` | 14 | 2.9 |
-| `xcrypto/testkit/wycheproof_test.mdk` | 11 | 2.3 |
-| `xcrypto/testkit/ct_audit_test.mdk` | 13 | 1.7 |
-| `xcrypto/testkit/compiler_view_test.mdk` | 8 | 1.5 |
-| `xcrypto/testkit/boundary_test.mdk` | 40 | 1.5 |
-
-`xcrypto/test/constant_time_test.mdk` builds its toolchain once per test, so a
-single control runs alone with `--filter`, for example
-`MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time_test.mdk`
-or `--filter HKDF`, `--filter Words`, `--filter ChaCha20`, `--filter Poly1305`,
-`--filter AEAD`.
+`xcrypto/test/constant_time_test.mdk` is the one slow file. It builds its
+toolchain once per test, so a single control runs alone with `--filter`, for
+example `MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time_test.mdk`
+or `--filter HKDF:`, `--filter Words`, `--filter ChaCha20:`, `--filter Poly1305`,
+`--filter AEAD`. One run of the whole file took 249 s of wall time, measured
+once with `time` on a 12-core box whose one-minute load average was 4.6 before
+the run and 5.8 after it. Another box or another load moves that figure; the
+harness is the cost of one more primitive, because each adds a row that builds
+and runs two probe binaries.
 
 ## What the checker is
 
@@ -180,7 +176,9 @@ address chosen by a secret. The rules are those of
 - A condition is an `Int` or `U64` that is 0 or 1, combined with `bitAnd`,
   `bitOr` and `bitXor` and used to blend values arithmetically. A secret never
   reaches `if`, `match`, a guard, `&&`, `||` or a `Bool`.
-- No index, length, allocation size or divisor is chosen by a secret.
+- No index, length, allocation size or divisor is chosen by a secret, and no
+  division or remainder has a secret dividend. The harness checks the divisor
+  and not the dividend (see "What the harness does not prove").
 - A loop or recursion bound is a public length. Record lengths and the shape of
   a handshake are public.
 - A verdict a caller must branch on, such as the AEAD tag check, leaves an
@@ -188,12 +186,13 @@ address chosen by a secret. The rules are those of
   that is not audited, and the module doc names that wrapper as the point where
   the verdict is declassified.
 - A secret type is opaque and carries no `impl` and no `deriving`, so `==`,
-  `debug` and string interpolation do not reach it. `Prk` and `Key` are such
-  types today, as are `OneTimeKey` and `AeadKey`, and the must-refuse fixtures
-  of `hkdf_vectors_test.mdk`, `chacha20_vectors_test.mdk`,
+  `debug`, string interpolation and `hash` do not reach it. `Prk` and `Key` are
+  such types today, as are `OneTimeKey` and `AeadKey`, and the must-refuse
+  fixtures of `hkdf_vectors_test.mdk`, `chacha20_vectors_test.mdk`,
   `poly1305_vectors_test.mdk` and `aead_vectors_test.mdk` hold the rule for
-  them. `Nonce` is public and is opaque only so that its length is checked;
-  `AeadNonce` has no impl either, and its fixture is held with `AeadKey`'s.
+  them, over the four interfaces `Eq`, `Debug`, `Display` and `Hashable`.
+  `Nonce` is public and is opaque only so that its length is checked; its
+  fixture is held with `Key`'s, and `AeadNonce`'s with `AeadKey`'s.
 - HKDF returns its output keying material as `Bytes`. `Bytes` carries `Eq`, so
   a caller can compare it with `==`, which branches on its content, and nothing
   here stops that. The typed form of the key schedule is left to the phase that
@@ -203,32 +202,67 @@ The harness does not read source. It reports a branch, an address or a division
 that a probe's secret reaches, so a rule broken in a way that reaches none of
 those, or on a path the probe does not run, is not seen.
 
+No `lib/` module divides a secret. Every division and remainder in `lib/` is by
+a named or literal constant, over a public length:
+
+```sh
+grep -nE ' (/|%) ' xcrypto/lib/*.mdk
+```
+
+finds the one in `hkdf.mdk` (`expand`: the block count, `(size + hashWidth - 1) / hashWidth`),
+the one in `chacha20.mdk` (`encrypt`: `(length + blockLength - 1) / blockLength`),
+the two lines in `poly1305.mdk` (`mac`: `size / blockLength` and
+`size % blockLength`) and the one line in `chacha20_poly1305.mdk` (`padding`:
+the zeros to a multiple of 16, two remainders by 16), and the rest are lines of
+module doc. The same files hold no `div`, `mod`,
+`quot`, `rem` or `divMod`.
+
 ### HKDF-SHA-256
 
 `lib/hkdf.mdk` has three entries: `extract salt ikm` gives a `Prk`,
 `prkFromBytes secret` makes one from a secret of at least 32 bytes (a TLS
 traffic secret, for the phase that needs it), and `expand prk info size` gives
-`size` bytes, or an `Err` for a `size` outside 0 to 8160. The salt, the input
-keying material and the PRK are secret. The lengths of all of them, `info` and
-the block counter are public. The only branches are on public lengths: the
-stdlib's `hmacSha256` hashes a salt of more than 64 bytes down to its digest
-first, and `expand` bounds its loop by its `size`.
+`size` bytes. A `size` outside 0 to 8160 is `OutOfRange "hkdf output length" 0
+8160 size` and a `secret` under 32 bytes is `TooShort "hkdf prk" 32 n`. The
+salt, the input keying material and the PRK are secret. The lengths of all of
+them, `info` and the block counter are public. The only branches are on public
+lengths: the stdlib's `hmacSha256` hashes a salt of more than 64 bytes down to
+its digest first, and `expand` bounds its loop by its `size`.
 
 The audit probe, `xcrypto/test/ct/hkdf_probe.mdk`, taints every byte of the
-salts, the input keying material and a PRK made by `prkFromBytes`. It runs
-outputs of 20, 32, 42 and 96 bytes (below, at, above one 32-byte block, and
+salts, the input keying material and a PRK made by `prkFromBytes`. It prints 19
+`out` lines and 38 `taint` lines (a first and a last byte of each output). It
+runs outputs of 20, 32, 42 and 96 bytes (below, at, above one 32-byte block, and
 three blocks), salts of 16, 64 and 65 bytes (65 is the hash-down branch) and a
-32-byte PRK. The audited modules are `lib.hkdf`, `crypto.hmac` and
-`crypto.sha256`. On the receipt's toolchain it has no finding at `-O0` or at
-`-O2`, every `taint` line is non-zero (255, all eight bits of the first and of
-the last byte of each of the nine outputs) and `gc 0` holds. Its declassified
-outputs equal the library's over the same public inputs in the test's own
-process. That is design § 8 measurement 1: the stdlib's HMAC-SHA-256 and
-SHA-256 pass the audit as they stand, for these inputs.
+32-byte PRK. It also runs SHA-256's two-block padding class, the messages whose
+last block holds 56 to 63 bytes and so leaves no room for the `0x80` byte and
+the length in one block (`padLength` in `stdlib/crypto/sha256.mdk` chooses 128
+bytes of padded region, not 64). Under a key's 64-byte pad block, the message's
+tail is its length mod 64, so the probe reaches the class with:
 
-At `-O0` memcheck also reports five errors that the harness does not judge,
-because their innermost frame is a closure of the probe: the range check on the
-`Int` that `ctTaint` returns, in the probe's `B.map`.
+- `extract`, an `ikm` of 56 and of 63 bytes;
+- `expand` block 1, an `info` of 55 and of 62 bytes;
+- `expand` blocks 2 and after, an `info` of 23 and of 30 bytes (`T(i-1)`, `info`
+  and the counter byte are 33 bytes more than `info`);
+- a salt, and a PRK from `prkFromBytes`, of 120 and of 127 bytes, which
+  `hmacSha256` hashes down on its own.
+
+The outer hash is always 64 + 32 bytes, a tail of 32, so the probe does not
+reach the class there. The audited modules are `lib.hkdf`, `crypto.hmac` and
+`crypto.sha256`. On the receipt's toolchain the probe has no finding at `-O0`
+or at `-O2`, every `taint` line is non-zero (255, all eight bits of the first
+and of the last byte, in the run this README was written from) and `gc 0`
+holds. Its declassified outputs equal the library's over the same public inputs
+in the test's own process. That is design § 8 measurement 1: the stdlib's
+HMAC-SHA-256 and SHA-256 pass the audit as they stand, for these inputs. That
+the probe's messages have a tail of 56 to 63 bytes is held by arithmetic on the
+lengths (the `HKDF` row's second test), not by observing SHA-256's padding
+branch.
+
+At `-O0` memcheck also reports 13 errors that the harness does not judge: in
+each, the walk stops in a lambda of the probe's own module: the range check on
+the `Int` that `ctTaint` returns, in a lambda such as the probe's `B.map`. At `-O2` it reports
+none.
 
 HKDF returns no verdict computed from a secret, so it has no declassification
 wrapper.
@@ -239,36 +273,46 @@ wrapper.
 `nonceFromBytes` (exactly 12) make the opaque `Key` and `Nonce`, `block key
 nonce counter` gives the 64-byte keystream block for a `U32` counter, and
 `encrypt key nonce counter message` xors the message with the keystream from
-block `counter` on, which also decrypts. `encrypt` is an `Err` when the
-message needs a block past 2^32 - 1. The key and the message are secret. The
-nonce, the counter and every length are public. The state is a record of
-four `Quad` columns of `U32` fields, all the arithmetic on it is `U32` `+`,
-`bitXor` and `rotateLeft` by literal amounts, and the only branches are on
-public lengths and the block loop's public count. The keystream and the
-ciphertext are plain `Bytes`, with `Eq`.
+block `counter` on, which also decrypts. A wrong length is `WrongLength
+"chacha20 key" 32 n` or `WrongLength "chacha20 nonce" 12 n`, and `encrypt` is
+`CounterExhausted counter blocks` when the message needs a block past 2^32 - 1.
+The key and the message are secret. The nonce, the counter and every length are
+public. The state is a record of four `Quad` columns of `U32` fields, all the
+arithmetic on it is `U32` `+`, `bitXor` and `rotateLeft` by literal amounts,
+and the only branches are on public lengths and the block loop's public count.
+The keystream and the ciphertext are plain `Bytes`, with `Eq`.
+
+`encrypt` is an unauthenticated stream cipher. It is exported for the vector
+tests and for the AEAD's use, and it returns plaintext or ciphertext with no
+tag: a caller that decrypts with it has verified nothing. A record layer uses
+`lib.chacha20_poly1305`, never `lib.chacha20`'s `encrypt`. Nothing here enforces
+that.
 
 `lib/words.mdk` is the serialization it uses: `loadLE` reads a little-endian
 word and `storeLE` writes words, each byte masked with `U32.bitAnd` and a
-literal. It exists because the stdlib's `U32.toBytesLE` and `U32.fromBytesLE`
-failed this audit on tainted input: `toBytesLE` reaches `Bytes.fromArray`,
-whose range check branches on each byte, and `fromBytesLE` matches `Option`
-values built from the bytes (`U16.fromTwo`, `U32.fromHalves`). Both were
-measured by running the `ChaCha20` and `Words` rows over a copy that called
-them; no committed test holds that, because the committed code does not call
-them. The module doc of `words.mdk` says so. The stdlib is unchanged.
+literal. It exists because the stdlib's `U32.toBytesLE` and `U32.toBytesBE`, and
+`U32.fromBytesLE` and `U32.fromBytesBE`, failed this audit on tainted input:
+`toBytesLE` reaches `Bytes.fromArray`, whose range check branches on each
+byte, and `fromBytesLE` matches `Option` values built from the bytes
+(`U16.fromTwo`, `U32.fromHalves`). Both were measured by running the `ChaCha20`
+and `Words` rows over a copy that called them, in a scratch tree. No committed
+test holds that, because the committed code does not call them, and the BE
+forms were not run: they share the same `bytesOf` and `Option` calls. The
+module doc of `words.mdk` says so. The stdlib is unchanged. A draft of the
+stdlib fix is written up as a followup that is not filed
+(`u32-tobytes-range-check-on-secret`).
 
 The probe, `xcrypto/test/ct/chacha20_probe.mdk`, taints the 32 key bytes and
 every byte of messages of 0, 1, 63, 64, 65 and 130 bytes, and runs the
-keystream block 0 and `encrypt` from counter 1. The audited modules are
-`lib.chacha20`, `lib.words` and `u32`. On the receipt's toolchain it has no
-finding at `-O0` or at `-O2`; every non-empty output has a `taint` line of 255
-for its first and its last byte (the empty message has no byte to carry
-taint, so 12 `taint` lines per level); `gc 0` holds; and the declassified
-outputs equal the library's over the same public inputs. At `-O0` memcheck
-also reports six errors that the harness does not judge, because their
-innermost frame is the probe's own code. `words_probe.mdk` does the
-same for `lib.words` over 16 tainted bytes (three outputs, six `taint` lines
-of 255 per level, one unjudged `-O0` error).
+keystream block 0 and `encrypt` from counter 1. It prints 7 `out` lines and 12
+`taint` lines (the empty message has no byte to carry taint). The audited
+modules are `lib.chacha20`, `lib.words` and `u32`. On the receipt's toolchain it
+has no finding at `-O0` or at `-O2`; every `taint` line is non-zero (255 in the
+run this README was written from); `gc 0` holds; and the declassified outputs
+equal the library's over the same public inputs. At `-O0` memcheck also reports
+6 errors that the harness does not judge, each stopping the walk in a lambda of
+the probe's own module. `words_probe.mdk` does the same for `lib.words` over 16
+tainted bytes (3 `out` lines, 6 `taint` lines, 1 unjudged `-O0` error).
 
 `chacha20_vectors_test.mdk` holds that `encrypt key nonce 1 msg` equals `ct`
 for all 256 valid cases of the Wycheproof ChaCha20-Poly1305 suite (RFC 8439
@@ -303,16 +347,21 @@ module doc of `lib/poly1305.mdk`, section "Bounds", and nowhere else.
 
 The probe, `xcrypto/test/ct/poly1305_probe.mdk`, taints the 32 key bytes and every
 byte of messages of 0, 1, 15, 16, 17 and 64 bytes, each under a freshly tainted
-key. The audited modules are `lib.poly1305`, `lib.words` and `u32`; `u64` is not
-listed, because every function of an audited module is a root of the division
-arm and `u64.decimal` divides by a non-literal radix (the harness reported it
-when `u64` was listed). On the receipt's toolchain the probe has no finding at
-`-O0` or at `-O2`; each of the six tags has a `taint` line of 255 for its first
-and its last byte (12 per level, the empty message included, since its tag is
-the key's pad); `gc 0` holds; and the declassified tags equal the library's over
-the same public inputs. At `-O0` memcheck also reports two errors that the harness
-does not judge, because their innermost frame is the probe's own closure; at
-`-O2` it reports none.
+key. The audited modules are `lib.poly1305`, `lib.words` and `u32`. `u64` cannot
+be in that list: the division arm takes every function of an audited module as
+a root, and `u64.decimal`, which no `lib/` code calls, divides by a non-literal
+radix, so the harness reports it as a finding once `u64` is listed (2 findings
+at `-O0`, a `udiv` and a `urem` in `u64.decimal`, measured over this probe with
+`u64` added, and 0 without; a followup that is not filed,
+`ct-audit-division-roots-every-function-of-an-audited-module`). The `U64`
+operations `lib/poly1305.mdk` calls are judged as callees, by the probe's
+inputs, and not as an audited module. On the receipt's toolchain the probe has
+no finding at `-O0` or at `-O2`; it prints 6 `out` lines and 12 `taint` lines
+(the empty message included, since its tag is the key's pad), every `taint` line
+non-zero (255 in the run this README was written from); `gc 0` holds; and the
+declassified tags equal the library's over the same public inputs. At `-O0`
+memcheck also reports 2 errors that the harness does not judge, each stopping
+the walk in a lambda of the probe's own module; at `-O2` it reports none.
 
 `poly1305_vectors_test.mdk` holds that `mac` over `aad`, zeros to a multiple of 16,
 `ct`, zeros to a multiple of 16 and the two 8-byte little-endian lengths, under
@@ -323,13 +372,29 @@ they belong to the AEAD. The 256 cross as follows, by `ct` length: 0 bytes, 2;
 16). By flag: `EdgeCasePoly1305` 84, `EdgeCasePolyKey` 20, `Ktv` 1. No test types a
 vector byte.
 
-The vectors do not hold the final reduction's subtraction. With the subtraction
-removed (M-P2) all 256 cases still pass, so the suite has no case whose
-accumulator reaches `p`. The test "the final reduction subtracts p exactly when
-the accumulator is at least p" builds both sides from the arithmetic: under the
-key whose `r` is 2 and whose pad is zero, one full block of value `m` leaves
-`2 * (m + 2^128)`, and `m` of `2^128 - 1`, `2^128 - 2` and `2^128 - 3` give 3, 1
-and `2^128 - 6`. That test is what reds M-P2.
+The vectors do not hold the final reduction's subtraction or the final carry
+into limb 1. With the subtraction removed (M-P2) all 256 cases still pass, so
+the suite has no case whose accumulator reaches `p`. Two further tests of the
+file reach both:
+
+- "the final reduction subtracts p exactly when the accumulator is at least p"
+  builds both sides from the arithmetic: under the key whose `r` is 2 and whose
+  pad is zero, one full block of value `m` leaves `2 * (m + 2^128)`, and `m` of
+  `2^128 - 1`, `2^128 - 2` and `2^128 - 3` give 3, 1 and `2^128 - 6`.
+- "constructed inputs reach freeze's b0 carry and the final subtraction on
+  other limbs" builds 12 keys from a public stride pattern and, for each, a
+  block whose tag is a chosen `target` (the block is `target / r` modulo `p`,
+  by Fermat inverse; no tag byte is typed). The first 8 triples were found, by
+  a search over the library's limb schedule, to leave the accumulator in
+  its upper representative before the final reduction and to carry out of limb 1
+  (`b1 = low a1 + high b0`); the last 4 put the subtraction on other limbs than
+  the suite's. The test asserts each tag against a test-local reference
+  Poly1305 over base-1024 digits that shares no limb width, carry chain or mask
+  with the library, and that reference reproduces the suite's own tag for all
+  256 valid cases ("the reference tag is the suite's tag for every valid case").
+  Whether a given triple reaches the carry is not asserted in the test, which
+  would need the limb schedule written a second time: the mutation is the
+  evidence.
 
 Poly1305 returns no verdict computed from a secret, so it has no declassification
 wrapper.
@@ -338,20 +403,23 @@ wrapper.
 
 `lib/chacha20_poly1305.mdk` is the module TLS will call. It has five entries.
 `aeadKeyFromBytes` (exactly 32 bytes) and `aeadNonceFromBytes` (exactly 12)
-return an `Err` naming the length for any other, and are the only constructors
-of the opaque `AeadKey` and `AeadNonce`, each of which wraps the `lib.chacha20`
-type of the same size, so a cipher key is not an AEAD key. `seal key nonce aad
-plaintext` gives `ct ++ tag` (the plaintext's length plus 16 bytes) as a
-`Result String Bytes`: the `Err` is only for a plaintext of more than 2^32 - 1
-blocks of 64 bytes. `open key nonce aad sealed` gives `Some plaintext` or
-`None`, and `None` is the one failure value for every reason: a sealed input
-shorter than 16 bytes, a wrong tag, a wrong `aad`, a wrong key, a wrong nonce.
-No plaintext leaves the module before the tag is verified, and nothing
-exported returns unverified plaintext. The one-time key is the first 32 bytes
-of ChaCha20 block 0, the cipher starts at block 1, and the tag is Poly1305 over
-`aad`, zeros to a multiple of 16, the ciphertext, zeros to a multiple of 16,
-and the 8-byte little-endian lengths of `aad` and of the ciphertext (RFC 8439
-§ 2.8).
+are the only constructors of the opaque `AeadKey` and `AeadNonce`, each of which
+wraps the `lib.chacha20` type of the same size, so a cipher key is not an AEAD
+key. They return the `Refusal` of the wrapped constructor, so a wrong-length key
+is `WrongLength "chacha20 key" 32 n` and a wrong-length nonce `WrongLength
+"chacha20 nonce" 12 n`: the label is the inner constructor's, not the AEAD's.
+`seal key nonce aad plaintext` gives `ct ++ tag` (the plaintext's length plus 16
+bytes) as a `Result Refusal Bytes`: the `Err` is `CounterExhausted`, only for a
+plaintext of more than 2^32 - 1 blocks of 64 bytes. `open key nonce aad sealed`
+gives `Some plaintext` or `None`, and `None` is the one failure value for every
+reason: a sealed input shorter than 16 bytes, a wrong tag, a wrong `aad`, a
+wrong key, a wrong nonce. No plaintext leaves the module before the tag is
+verified, and nothing exported by this module returns unverified plaintext
+(`lib.chacha20.encrypt` does, see "ChaCha20"). The one-time key is the first 32
+bytes of ChaCha20 block 0, the cipher starts at block 1, and the tag is Poly1305
+over `aad`, zeros to a multiple of 16, the ciphertext, zeros to a multiple of
+16, and the 8-byte little-endian lengths of `aad` and of the ciphertext (RFC
+8439 § 2.8).
 
 The tag check is `tagCheck key nonce aad sealed`, an audited entry that returns
 an `Int`, 1 for a verified tag and 0 for any other input (and 0 for a sealed
@@ -390,13 +458,14 @@ last byte changed. It calls `seal` and `tagCheck` and never `open`, whose
 branch on the bit is the declassification point. The audited modules are
 `lib.chacha20_poly1305`, `lib.chacha20`, `lib.poly1305`, `lib.words` and `u32`;
 `u64` is not listed, for the reason given under "Poly1305". On the receipt's
-toolchain the probe has no finding at `-O0` or at `-O2`; its 96 `taint` lines
-per level (the first and last byte of each sealed output, and the two verdict
-bits) are non-zero, the bytes 255 and the bits 1, so the secret reached each;
-`gc 0` holds; and the 72 declassified `out` lines (each sealed output, then the
-bits 1 and 0) equal the library's over the same public inputs. At `-O0`
-memcheck also reports two errors that the harness does not judge, because their
-innermost frame is the probe's own code; at `-O2` it reports none.
+toolchain the probe has no finding at `-O0` or at `-O2`; it prints 72 `out`
+lines and 96 `taint` lines (the first and last byte of each sealed output, and
+the two verdict bits), all non-zero (the bytes 255 and the bits 1 in the run
+this README was written from), so the secret reached each; `gc 0` holds; and the
+`out` lines (each sealed output, then the bits 1 and 0) equal the library's over
+the same public inputs. At `-O0` memcheck also reports 2 errors that the harness
+does not judge, each stopping the walk in a lambda of the probe's own module;
+at `-O2` it reports none.
 
 `aead_vectors_test.mdk` grades all 325 cases of
 `chacha20_poly1305_test.json`: 256 valid cases `seal` to exactly `ct ++ tag` and
@@ -416,6 +485,19 @@ changed `aad`, key or nonce, and the input with its last byte removed each give
 `None`. Seal then open is the identity for twelve plaintext and `aad` length
 classes. No test types a vector byte. Like the other vector suites, it is not
 graded under the interpreter.
+
+### Refusals
+
+Every refusal of a `lib/` entry point is a `Refusal` of `lib/refusal.mdk`, not a
+`String`: `WrongLength what wanted got` (`keyFromBytes`, `nonceFromBytes`,
+`oneTimeKeyFromBytes` and the two AEAD constructors, through `exactLength`),
+`TooShort what least got` (`prkFromBytes`), `OutOfRange what lo hi got`
+(`expand`) and `CounterExhausted counter blocks` (`encrypt`, `seal`). A caller
+branches on the constructor. `display` gives the text, and
+`xcrypto/test/refusal_test.mdk` pins that text once, for each constructor. The
+vector tests and the hostile-input tests compare constructors with
+`expectEqual`, not text. Every length, size and counter a refusal carries is
+public.
 
 ### What the harness decides
 
@@ -447,15 +529,37 @@ from six arms:
 
 - **`O2`: every memcheck error is a finding.** At `-O2` clang turns a short
   source branch into `cmov`, which memcheck does not report, so a branch that
-  survives there is a real one (C3, C4, C5, C10).
-- **`O0`: an error is a finding unless its innermost frame is the probe's own
-  code.** The probe's own code is `mdk_program_main`, a function of the probe's
-  module (the stem of its file name) and a function the IR assigns to
-  `program`. At `-O0` the source branch exists, so a secret `if` is seen (C2).
-  The probe's own code is excused because the `Int` return of an FFI call is
-  range-checked in the caller with a branch, which fires on `ctTaint`'s result.
-  An audited frame is not required, because a tail call removes the caller's
-  frame from the stack (C11).
+  survives there is a real one (C3, C4, C5, C10). An error in the probe's own
+  code is a finding there too ("levelFinding O2: an error in the probe's own
+  code is a finding").
+- **`O0`: the walk.** Each memcheck error carries a stack, innermost frame
+  first. The rule reads it from the innermost frame outward:
+  - A frame the kept IR files under `program`, other than `mdk_program_main`,
+    is passed over. These are a local function a `where` or `let` lifts
+    (`go$<module>$N$lb`, with an empty module segment for core's), a module
+    initialiser, a slot or call helper and a constructor wrapper.
+  - The error is excused only when the first frame not passed over is
+    `mdk_program_main` or a function of the probe's own module (the stem of its
+    file name). The FFI `Int` return of `ctTaint` is range-checked in the
+    caller with a branch, which fires on its result; that is the error excused.
+  - Any other first frame makes the error a finding: an audited module, any
+    other module, an impl, the C runtime or libc (`mdk_alloc`), and a frame
+    memcheck could not unwind (`???`). So does a stack of passed-over frames
+    alone, and an empty stack. The finding names the first audited frame of the
+    stack when it has one, and otherwise the frame the walk stopped at.
+  - `program` cannot stand for the probe's own code, because the probe's `main`
+    is filed there and so is a `where`-bound loop of an audited module. An
+    audited frame is not required, because a tail call removes the caller's
+    frame from the stack (C11). At `-O0` the source branch exists, so a secret
+    `if` is seen (C2).
+
+  The real `program`-owned loops of `lib/` are `twentyRounds.go` in
+  `lib/chacha20.mdk` and `blocks.go` in `lib/hkdf.mdk`. A secret `if` in each,
+  put there in a scratch copy, is red at `-O0` ("ChaCha20 mutant" and "HKDF
+  mutant"), and C12 is the same case in a scratch subject. An impl carries a
+  tag that names its module, interface and type, and no module id, so a finding
+  in an impl an audited module defines reads "outside the probe's own code",
+  not "in audited"; it is still a finding.
 - **Inlining, at `-O0`.** Each function the probe imports by name from an
   audited module must be a `noinline` function in the kept IR and must be
   called directly from a function outside the audited modules. Medaka inlines
@@ -466,24 +570,33 @@ from six arms:
   in any function reached by direct calls from a function of an audited
   module (C6). A divisor counts as computed from literals when it is a literal
   or a register defined by arithmetic, shift, logic or a cast over such
-  values: the `32` in `U32.rotateLeft` is one (C1).
+  values: the `32` in `U32.rotateLeft` is one (C1). Each of the six operations
+  is held by a test of `ct_audit_test.mdk` that was seen red with that
+  operation dropped from the list, except `sdiv`: see "What the harness does not
+  prove". The arm judges the divisor only.
 - **Origin.** An error whose undefined value memcheck traces to something other
-  than the `ctTaint` client request is a finding at either level (C9).
+  than the `ctTaint` client request, or to nothing (`origin` is `None`), is a
+  finding at either level (C9, and "originFinding: an error memcheck traces to
+  no origin is a finding").
 - **Liveness.** Every `taint` line of the probe is non-zero, so the secret
-  reached that output (C7).
-
-The harness also requires exactly one `gc 0` line and exit code 0 from the
-probe, and requires the no-taint run to have no memcheck error and no non-zero
-`taint` line. Those checks, and the check that memcheck's `ERROR SUMMARY`
-count equals the number of errors read from its log, are in the code and no
-control was seen red without them, so they are not claimed.
+  reached that output (C7). The probe must also print exactly one `gc 0` line
+  and exit 0, and its no-taint run must have no memcheck error, no non-zero
+  `taint` line and exit 0. The summary count of memcheck's `ERROR SUMMARY`
+  must equal the number of errors read from its log. Each of these arms is held
+  by a test of `ct_audit_test.mdk` and was seen red with the arm dropped:
+  "livenessFindings: each broken run names its arm" (the `gc` line, the no-taint
+  run's errors and taint, both exit codes, the missing `taint` line),
+  "contextFinding: a summary that disagrees with the errors read, or none",
+  "exitFinding", "taintFinding", "plainTaintFinding" and "rowBits" (the ledger
+  names the controls).
 
 `withToolchain` fails, and does not skip, when `valgrind`,
 `valgrind/memcheck.h` or `clang` is missing, and names it.
 
 The controls were seen red on x86_64 Linux with
 `valgrind-3.24.0` and `Debian clang version 21.1.8 (++20251221033036+2078da43e25a-1~exp1~20251221153213.50)`,
-as `valgrind --version` and `clang --version` print them.
+as `valgrind --version` and `clang --version` print them. Every `Audit` carries
+that receipt, and C1 holds that it names `valgrind-` and `clang version`.
 
 ### What the harness does not prove
 
@@ -502,30 +615,41 @@ as `valgrind --version` and `clang --version` print them.
 - **A branch clang turns into `cmov` at `-O2`.** It is judged by the `-O0`
   build alone (C2, C11). Whether the shipped `-O2` code branches there is not
   read.
+- **A secret dividend over a literal divisor.** The division arm judges the
+  divisor. `a / 7` with `a` secret leaves a `udiv` at `-O0`, which `-O2`
+  strength-reduces, and memcheck reports no error for it: whether a dividend is
+  secret is not in the IR. The contract above says no division has a secret
+  operand; the harness checks less. A scratch subject with that shape had no
+  finding at either level (the sprint's `p10`, not a committed test). No `lib/`
+  module divides a secret (the `grep` under "The contract").
+- **`sdiv`.** The division arm's list names it, and no committed test fails
+  when it is dropped from the list (seen: `ct_audit_test.mdk` stays green). A
+  test that holds it needs a kept-IR fixture with a non-literal `sdiv`.
 - **A division reached other ways.** Division is judged in the kept IR of the
   `-O0` build, over the direct calls from the audited modules' functions.
   Indirect calls, through a closure or a register, are not followed.
+- **A module with a division in a function nobody calls.** The arm roots every
+  function of an audited module, called or not, so `u64` cannot be audited (see
+  "Poly1305"), and nor can any other stdlib module with a non-literal division.
+  `u8` is not audited either, for a different reason (by reading `useEntries`):
+  the probes import it as `u8 as U8`, which names none of its functions, and
+  the inlining arm reports an audited module imported that way as an error. The
+  `U8` operations `lib/` calls on secrets are judged as callees.
 - **A secret the probe did not mark.** `ctTaint` marks the low byte of an
   `Int`, so a secret `Bytes` is marked byte by byte. The harness judges what
   reaches a branch, an address or a division, not what a secret was.
 - **A path the probe did not run.** A probe exercises only the inputs and the
   length classes it runs.
-- **The probe's own code at `-O0`.** An error whose innermost frame is the
-  probe's code is not judged there, and is judged at `-O2`.
-- **A secret branch in a local function an audited function lifts, at `-O0`.**
-  The emitter gives a `where`-bound or `let`-bound function a symbol that does
-  not decode to its module, and the kept IR tags it `program`, which the rule
-  above reads as the probe's own code. Measured on the AEAD: an early-exit
-  compare written as a `where`-bound `go` gave two `Conditional jump` errors
-  with that frame innermost and `lib.chacha20_poly1305.differences` and
-  `tagCheck` below it, and no `O0` finding for them; the mutant was red there
-  only through the liveness arm, the verdict bits having lost their taint, and
-  at `-O2`, where every error is a finding. A secret branch in such a function
-  that keeps the taint on its result would be seen at `-O2` only if clang does
-  not turn it into `cmov`. No test holds the case. The audited `lib/` modules do
-  have local functions (`row` in `lib/chacha20.mdk`, `byte` in `lib/words.mdk`, a
-  `where` in `lib/hkdf.mdk`); no probe has a memcheck error at `-O2`, where every
-  error is a finding, so none of them holds a branch that survives there.
+- **The probe's own code at `-O0`.** An error whose walk stops at
+  `mdk_program_main` or in a function of the probe's module is excused there,
+  and is judged at `-O2`.
+- **A `musttail` into a lifted loop.** The walk passes over a lifted loop and
+  reaches the audited caller's frame, so it relies on that frame being on the
+  stack. Measured in a scratch subject (a `go` that captures nothing, called in
+  tail position): the caller's frame stays and the error is red. If the emitter
+  ever tail-called into a `$lb` loop with the caller's frame removed, the walk
+  would reach `mdk_program_main` and excuse the error. No committed test holds
+  this.
 - **The stdlib's `U32` operations.** They are audited as called from the
   audited modules, by the probe's inputs. They are not proved.
 - **A secret `Bytes` output.** `Bytes` carries `Eq`, so a caller outside the
@@ -533,17 +657,30 @@ as `valgrind --version` and `clang --version` print them.
 - **Security or audit by anyone else.** Nothing here has been audited by
   anyone else.
 
+### What the audit costs
+
+- **Shipped code.** Every secret-bearing entry of an audited `lib/` module is
+  `@noinline`, because the audit needs a frame to find. That includes
+  `lib.words.loadLE` and `storeLE`, which `chacha20` and `poly1305` call per
+  word, so the shipped code makes a call per word that an inliner would remove.
+  Dropping the attribute is reversible; the inlining arm (C8) is then red for
+  every entry.
+- **The harness test.** `xcrypto/test/constant_time_test.mdk` took 249 s of wall
+  time in one run (see "Running the tests"), and each primitive adds a row of two
+  probe builds.
+
 ## Claims ledger
 
 One row per claim that holds now. The test file is where it is checked. The
 control is a change, made to a copy of the code or to the data, that turns the
 test red; each was run red and reverted when this ledger was written. A claim
 with no row below is not made. `K<n>` is the title prefix of a test in
-`xcrypto/test/boundary_test.mdk`, which holds 78 tests: K1 to K73, two pins, a
-pin-reader test, a walk test and the real-tree test. `C<n>` is the title prefix
-of a test in `xcrypto/test/constant_time_test.mdk`, which holds 16 tests: C1 to
-C11, the `HKDF` test, the `Words` test, the `ChaCha20` test, the `Poly1305` test
-and the `AEAD` test.
+`xcrypto/test/boundary_test.mdk`; the other tests of that file are the two pins,
+a pin-reader test, a walk test and the real-tree test. `C<n>` is the title
+prefix of a test in `xcrypto/test/constant_time_test.mdk`, C1 to C12; the other
+tests of that file are the `HKDF` test and its tails test, the `Words`,
+`ChaCha20`, `Poly1305` and `AEAD` tests, and the two mutants of the real
+modules. `medaka test` prints each file's count.
 
 | Claim | Test file | Control that reds |
 |---|---|---|
@@ -575,47 +712,63 @@ and the `AEAD` test.
 | Pin 2: no stdlib `data`, `newtype` or `type` declaration writes a host label in a row, and exactly five of them write a row at all. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | a stdlib module added that holds `type Probe = Unit -> <Clock> Int`: pin 2 goes red. `@deprecated "x"` over `export type Hidden = Unit -> <Clock> Float` added to a copy of a stdlib module: pin 2 goes red. |
 | The pins' own readers see an interface and a type declaration under an attribute, and under two stacked attributes. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. The reader stripping one level only: "pin readers" goes red. |
 | `checkBoundary` is an `Err` when the project has no `medaka.toml` under the root, so a wrong root cannot read as absent pure directories. K40. | `xcrypto/test/boundary_test.mdk` | the manifest test replaced by a test that the project directory exists: K40 goes red. |
-| `xcrypto/lib` holds exactly the `.mdk` modules the real-tree arm names (today `lib/chacha20.mdk`, `lib/chacha20_poly1305.mdk`, `lib/hkdf.mdk`, `lib/poly1305.mdk` and `lib/words.mdk`), the checker scans that many and finds nothing in them, and `xcrypto/vartime` does not exist. A slice that adds a module to `lib/` adds its name to the arm's list. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree" | a fourth module, `lib/zz_extra.mdk`, added under `xcrypto/lib/` and not named: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk` or to `lib/chacha20_poly1305.mdk`: the arm goes red with findings that name the module and `IO`. |
-| `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. |
-| `expand` refuses a size below 0 or above 8160 with an `Err` naming the range, and gives 0 and 8160 bytes for 0 and 8160. `prkFromBytes` refuses fewer than 32 bytes and accepts 32 and 100. | `xcrypto/test/hkdf_vectors_test.mdk`, the tests "expand refuses a size outside 0 to 8160" and "prkFromBytes refuses fewer than 32 bytes" | `maxLength = 8161`: the first goes red. `hashWidth = 0`: the second goes red. |
-| `Prk` has no `Eq`, `Debug` or `Display`: `==`, `debug` and interpolation of one fail `medaka check` with the missing impl named, in a scratch project that holds a copy of `lib/hkdf.mdk` and that checks clean for an honest use. The same three uses check clean once the copy is given the three impls, so the fixture can go red. | `xcrypto/test/hkdf_vectors_test.mdk`, the test "must-refuse" | `impl Eq Prk` added to the real `lib/hkdf.mdk`: that test goes red. (`deriving Eq` does not compile, since `HmacSha256Key` has no `Eq`, so the control is an `impl`.) |
+| `xcrypto/lib` holds exactly the `.mdk` modules the real-tree arm names (today `lib/chacha20.mdk`, `lib/chacha20_poly1305.mdk`, `lib/hkdf.mdk`, `lib/poly1305.mdk`, `lib/refusal.mdk` and `lib/words.mdk`), the checker scans that many and finds nothing in them, and `xcrypto/vartime` does not exist. A slice that adds a module to `lib/` adds its name to the arm's list. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree" | a seventh module, `lib/zz_extra.mdk`, added under `xcrypto/lib/` and not named: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk` or to `lib/chacha20_poly1305.mdk`: the arm goes red with findings that name the module and `IO`. |
+| `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused with `OutOfRange "hkdf output length" 0 8160 8161`, so a refusal for another reason is a finding. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. The size refusal built as `TooShort "hkdf output length" 0 size`: that test and "expand refuses" go red. |
+| `expand` refuses a size below 0 or above 8160 with `OutOfRange "hkdf output length" 0 8160 size`, and gives 0 and 8160 bytes for 0 and 8160. `prkFromBytes` refuses fewer than 32 bytes with `TooShort "hkdf prk" 32 n` and accepts 32 and 100. | `xcrypto/test/hkdf_vectors_test.mdk`, the tests "expand refuses a size outside 0 to 8160 and keeps both ends" and "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" | `maxLength = 8161`: the first goes red. `hashWidth = 0`: the second goes red. The `OutOfRange` built as `TooShort`: the first goes red. |
+| `Prk` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/hkdf.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same four uses check clean once the copy is given the four impls, so the fixture can go red. The fixture is `mustRefuse` of `xcrypto/testkit/scratch.mdk`, the one construction the four vector tests share. | `xcrypto/test/hkdf_vectors_test.mdk`, the test "must-refuse" | `impl Eq Prk` added to the real `lib/hkdf.mdk`: that test goes red, with `no impl of Eq for Prk` missing from the output. (`deriving Eq` does not compile, since `HmacSha256Key` has no `Eq`, so the control is an `impl`.) |
 | `lib/chacha20.mdk` agrees with the Wycheproof ChaCha20-Poly1305 suite: all 325 cases load, and for every one of the 256 valid cases (each with a 96-bit nonce) `encrypt key nonce 1 msg` equals `ct`. The 69 invalid cases are counted, not graded. The counts 325, 256 and 69 are asserted, so a suite that loads empty cannot pass. Native only. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "every valid case of chacha20_poly1305_test.json" | one double round dropped (M-C1, `go 9`): that test goes red. One rotation amount of the quarter round changed, 16 to 12 (M-C2): that test goes red. The byte order of `storeLE` reversed, or of `loadLE`, in `lib/words.mdk`: that test goes red. |
 | The 256 valid cases cross the test by `msg` length (0: 2, 1 to 63: 111, exactly 64: 29, over 64: 114) and by flag (`Pseudorandom` 120, `Ktv` 1, `EdgeCaseCiphertext` 24), so no class is graded over zero cases. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "the valid cases cross by message length class and by flag" | the cases counted over every case, not the valid ones: that test goes red (31, 151, 29, 114 for 2, 111, 29, 114). |
-| `keyFromBytes` accepts exactly 32 bytes and `nonceFromBytes` exactly 12 (31, 33, 0 and 11, 13, 8 are an `Err` naming the length). `encrypt` accepts a message that ends at block 4294967295 and gives an `Err` for one that needs a block past it. `encrypt` of zeros is the keystream of consecutive blocks, cut to the message length. | `xcrypto/test/chacha20_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12", "encrypt refuses a message that runs past block 4294967295" and "encrypt of zeros" | `keyLength` 31: the key test goes red (and the rest of the file with it). The counter bound raised by one: "encrypt refuses" goes red. The block counter's step dropped (`block key nonce counter` for every block): "encrypt of zeros" and the vectors test go red. |
-| `Key` has no `Eq`, `Debug` or `Display`: `==`, `debug` and interpolation of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20.mdk` and `lib/words.mdk` and that checks clean for an honest use. The same three uses check clean once the copy is given the three impls. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "must-refuse" | `impl Eq Key` added to the real `lib/chacha20.mdk`: that test goes red, with `no impl of Eq for Key` missing from the output. |
-| Constant time, HKDF: `extract` and `expand` over a tainted salt (16, 64 and 65 bytes), tainted input keying material and a tainted PRK, for outputs of 20, 32, 42 and 96 bytes, have no finding at `-O0` or `-O2`, every `taint` line is non-zero, and the declassified outputs equal the library's. This answers design § 8 measurement 1 for `crypto.hmac` and `crypto.sha256`. The `HKDF` test. | `xcrypto/test/constant_time_test.mdk` | a secret `if` on the first IKM byte in `extract`: red at `-O0` (three findings in `lib.hkdf.extract`), green at `-O2` (clang makes the branch a `cmov`). A `panic` guard on a secret bit of that byte: red at `-O0` and at `-O2` (three findings each). |
-| Constant time, words: `loadLE` and `storeLE` over 16 tainted bytes, loaded as four words, increased and stored in three shapes, have no finding at `-O0` or `-O2`, every one of the six `taint` lines is 255, and the declassified outputs equal the library's. The `Words` test. | `xcrypto/test/constant_time_test.mdk` | a secret `if` on the fourth byte of a word in `loadLE`: red at `-O0` (four findings in `lib.words.loadLE`) and at `-O2` (four findings), so clang did not turn that branch into a `cmov`. A `panic` guard on that byte (`== 1`, a value the probe's bytes do not hold): red at `-O0` and at `-O2`, four findings each. |
-| Constant time, ChaCha20: `block` and `encrypt` over a tainted key and tainted messages of 0, 1, 63, 64, 65 and 130 bytes have no finding at `-O0` or `-O2`, the 12 `taint` lines are 255, and the declassified outputs equal the library's. The `ChaCha20` test. | `xcrypto/test/constant_time_test.mdk` | a secret `if` on a state word in `quarter` (`if U32.toInt q.b > 100`): red at `-O0` (8 findings in `lib.chacha20.quarter`) and at `-O2` (16). A `panic` guard on a state word (`== 123456789`): red at `-O0` (8 findings) and at `-O2` (16). The same `if` and `panic` mutants in `lib/words.mdk` are red under this row too, at both levels. |
+| `keyFromBytes` accepts exactly 32 bytes and `nonceFromBytes` exactly 12 (31, 33, 0 and 11, 13, 8 are `WrongLength "chacha20 key" 32 n` and `WrongLength "chacha20 nonce" 12 n`). `encrypt` accepts a message that ends at block 4294967295 and gives `CounterExhausted` for one that needs a block past it. `encrypt` of zeros is the keystream of consecutive blocks, cut to the message length. | `xcrypto/test/chacha20_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12 are the only ones accepted", "encrypt refuses a message that runs past block 4294967295" and "encrypt of zeros is the keystream of consecutive blocks, cut to the message" | `keyLength` 31: the key test goes red (and the rest of the file with it). `exactLength` comparing with `wanted + 1`: the key test, the vectors test and "encrypt refuses" go red. The counter bound raised by one: "encrypt refuses" goes red. The block counter's step dropped (`block key nonce counter` for every block): "encrypt of zeros" and the vectors test go red. |
+| `Key` and `Nonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "must-refuse" | `impl Eq Key` added to the real `lib/chacha20.mdk`: that test goes red, with `no impl of Eq for Key` missing from the output. `impl Debug Key` or `impl Display Nonce` alone: the same. |
+| Constant time, HKDF: `extract` and `expand` over a tainted salt (16, 64 and 65 bytes), tainted input keying material and a tainted PRK, for outputs of 20, 32, 42 and 96 bytes, and over the rows that hash a message tail of 56 to 63 bytes (an `ikm` of 56 and 63, an `info` of 55 and 62 for block 1 and of 23 and 30 for blocks 2 and after, a salt and a PRK of 120 and 127), have no finding at `-O0` or `-O2`, every `taint` line is non-zero, and the declassified outputs equal the library's. This answers design § 8 measurement 1 for `crypto.hmac` and `crypto.sha256`, for those inputs. The outer hash is not in the class (a tail of 32). The `HKDF` test. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: extract and expand ..." | a secret `if` on the first IKM byte in `extract`: red at `-O0` (three findings in `lib.hkdf.extract`), green at `-O2` (clang makes the branch a `cmov`). A `panic` guard on a secret bit of that byte: red at `-O0` and at `-O2` (three findings each). The probe's `info` of 55 bytes written as 54: that test goes red (the `info55` `out` line differs from the library's, so a drifted probe does not match). |
+| The HKDF probe's rows reach SHA-256's two-block padding class by the lengths above: the tail, mod 64, of each message the rows hash under a key's pad block (the `ikm`; `info` and the counter byte; `T(i-1)`, `info` and the counter byte; the long salt or PRK itself) is 56 to 63. This is arithmetic on the lengths, not an observation of SHA-256's `padLength`. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: the ten added rows hash a tail of 56 to 63 bytes" | `infoLow` of 55 written as 54: that test goes red (`[55]` for `[]`). |
+| Constant time, words: `loadLE` and `storeLE` over 16 tainted bytes, loaded as four words, increased and stored in three shapes, have no finding at `-O0` or `-O2`, every one of the six `taint` lines is non-zero, and the declassified outputs equal the library's. The `Words` test. | `xcrypto/test/constant_time_test.mdk`, the test "Words: loadLE and storeLE ..." | a secret `if` on the fourth byte of a word in `loadLE`: red at `-O0` (four findings in `lib.words.loadLE`) and at `-O2` (four findings), so clang did not turn that branch into a `cmov`. A `panic` guard on that byte (`== 1`, a value the probe's bytes do not hold): red at `-O0` and at `-O2`, four findings each. The probe's input pattern changed (19 to 20): that test goes red. |
+| Constant time, ChaCha20: `block` and `encrypt` over a tainted key and tainted messages of 0, 1, 63, 64, 65 and 130 bytes have no finding at `-O0` or `-O2`, the 12 `taint` lines are non-zero, and the declassified outputs equal the library's. The `ChaCha20` test. | `xcrypto/test/constant_time_test.mdk`, the test "ChaCha20: block and encrypt ..." | a secret `if` on a state word in `quarter` (`if U32.toInt q.b > 100`): red at `-O0` (8 findings in `lib.chacha20.quarter`) and at `-O2` (16). A `panic` guard on a state word (`== 123456789`): red at `-O0` (8 findings) and at `-O2` (16). The same `if` and `panic` mutants in `lib/words.mdk` are red under this row too, at both levels. |
 | `lib/poly1305.mdk` agrees with the Wycheproof ChaCha20-Poly1305 suite: all 325 cases load, and for every one of the 256 valid cases (each with a 96-bit nonce) `mac` over the RFC 8439 § 2.8 input, under the first 32 bytes of block 0 of `lib/chacha20.mdk`, equals `tag`. The 69 invalid cases are counted, not graded. The counts 325, 256 and 69 are asserted, so a suite that loads empty cannot pass. Native only. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "every valid case of chacha20_poly1305_test.json" | the final reduction always subtracting `p` (M-P1): that test goes red. The clamp of `r` widened to the limb mask `0x3ffffff` in every limb (M-P3): that test goes red. A limb mask widened to 27 bits, or one carry of the chain dropped: that test and the reduction test go red. The final reduction never subtracting (M-P2) leaves it green: see the next row. |
 | The 256 valid cases cross the test by `ct` length (0: 2, 1 to 15: 30, exactly 16: 32, over 16: 192; positive multiples of 16: 167) and by flag (`EdgeCasePoly1305` 84, `EdgeCasePolyKey` 20, `Ktv` 1), so no class is graded over zero cases. The 69 invalid cases are counted. | `xcrypto/test/poly1305_vectors_test.mdk`, the tests "the valid cases cross by ciphertext length class and by flag" and "the invalid cases are counted" | the cases counted over every case, not the valid ones: the crossing test goes red (31, 30, 52, 212, 187 for 2, 30, 32, 192, 167). |
-| The final reduction subtracts `p` exactly when the accumulator is at least `p`: one block under the key whose `r` is 2 and whose pad is zero gives the tags 3, 1 and `2^128 - 6` for `m` of `2^128 - 1`, `2^128 - 2` and `2^128 - 3`. The Wycheproof suite does not hold this. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "the final reduction subtracts p" | the reduction never subtracting (M-P2): that test goes red, alone. Always subtracting (M-P1): it goes red with the vectors and the empty-message test. A carry dropped, or a limb mask widened: it goes red with the vectors. |
-| `oneTimeKeyFromBytes` accepts exactly 32 bytes (31, 33 and 0 are an `Err` naming the length), the tag has 16 bytes, and the tag of the empty message is the key's last 16 bytes (the pad, since the accumulator stays zero). | `xcrypto/test/poly1305_vectors_test.mdk`, the tests "a one-time key of 32 bytes" and "the tag of the empty message" | M-P1 reds the empty-message test (`7e80...` for `7980...`). |
-| `OneTimeKey` has no `Eq`, `Debug` or `Display`: `==`, `debug` and interpolation of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/poly1305.mdk` and `lib/words.mdk` and that checks clean for an honest use. The same three uses check clean once the copy is given the three impls. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "must-refuse" | `impl Eq OneTimeKey` added to the real `lib/poly1305.mdk`: that test goes red, with `no impl of Eq for OneTimeKey` missing from the output. |
-| Constant time, Poly1305: `mac` over a tainted one-time key and tainted messages of 0, 1, 15, 16, 17 and 64 bytes has no finding at `-O0` or `-O2`, the 12 `taint` lines are 255, and the declassified tags equal the library's. The `Poly1305` test. | `xcrypto/test/constant_time_test.mdk` | a secret `if` on the first limb of a message block in `step` (`if U64.toIntTruncating m.l0 > 100`): red at `-O0` (findings in `lib.poly1305.step`). A `panic` guard on that limb (`== 44390821`): red at `-O0` (4 findings in `lib.poly1305.step`) and at `-O2` (4 findings). |
+| The final reduction subtracts `p` exactly when the accumulator is at least `p`: one block under the key whose `r` is 2 and whose pad is zero gives the tags 3, 1 and `2^128 - 6` for `m` of `2^128 - 1`, `2^128 - 2` and `2^128 - 3`. The Wycheproof suite does not hold this. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "the final reduction subtracts p exactly when the accumulator is at least p" | the reduction never subtracting (M-P2): that test and the constructed-inputs test go red, and the 256 vectors stay green. Always subtracting (M-P1): that test goes red with the vectors, the empty-message test and the constructed-inputs test. A carry dropped, or a limb mask widened: it goes red with the vectors. |
+| A Poly1305 written independently of `lib/poly1305.mdk` (base-1024 digits, schoolbook product, `2^130 = 5 (mod p)`, the clamp on bytes; no shared limb width, carry chain or mask) gives the suite's `tag` for all 256 valid cases, so it is a reference and not a second copy of the library's guess. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "the reference tag is the suite's tag for every valid case" | the reference's digit base changed from 1024 to 1000: that test and the constructed-inputs test go red. |
+| Twelve constructed keys and blocks, each with a chosen target tag and no typed byte, give `mac` equal to the reference and to the target. Eight reach the final carry into limb 1 (`b1 = low a1 + high b0`) and four put the final subtraction on limbs other than the suite's. Whether a given triple reaches the carry is not asserted: the mutation is the evidence. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "constructed inputs reach freeze's b0 carry and the final subtraction on other limbs" | the `b0` carry dropped (`b1 = low a1`): that test goes red on member 1 alone, the 256 vectors stay green. The reduction never subtracting (M-P2): that test goes red on member 9 as well as the subtraction test. |
+| The carry chain that adds the pad to the accumulator (`carryWords`) carries between words: dropping it makes `mac` wrong for the suite. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "every valid case of chacha20_poly1305_test.json" | the carry out of each word replaced by 0: that test goes red. |
+| `oneTimeKeyFromBytes` accepts exactly 32 bytes (31, 33 and 0 are `WrongLength "poly1305 one-time key" 32 n`), the tag has 16 bytes, and the tag of the empty message is the key's last 16 bytes (the pad, since the accumulator stays zero). | `xcrypto/test/poly1305_vectors_test.mdk`, the tests "a one-time key of 32 bytes is the only one accepted and the tag has 16" and "the tag of the empty message is the second half of the key" | M-P1 reds the empty-message test (`7e80...` for `7980...`). |
+| `OneTimeKey` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "must-refuse" | `impl Eq OneTimeKey` added to the real `lib/poly1305.mdk`: that test goes red, with `no impl of Eq for OneTimeKey` missing from the output. `impl Hashable OneTimeKey` alone: the same, with `no impl of Hashable for OneTimeKey` missing. |
+| Constant time, Poly1305: `mac` over a tainted one-time key and tainted messages of 0, 1, 15, 16, 17 and 64 bytes has no finding at `-O0` or `-O2`, the 12 `taint` lines are non-zero, and the declassified tags equal the library's. The `Poly1305` test. | `xcrypto/test/constant_time_test.mdk`, the test "Poly1305: mac ..." | a secret `if` on the first limb of a message block in `step` (`if U64.toIntTruncating m.l0 > 100`): red at `-O0` (findings in `lib.poly1305.step`). A `panic` guard on that limb (`== 44390821`): red at `-O0` (4 findings in `lib.poly1305.step`) and at `-O2` (4 findings). |
 | `lib/chacha20_poly1305.mdk` agrees with the Wycheproof ChaCha20-Poly1305 suite: all 325 cases load and are graded. The 256 valid cases `seal` to `ct ++ tag` and `open` it back to `msg`; the 9 `InvalidNonceSize` cases are refused by `aeadNonceFromBytes`; the other 60 invalid cases, all `ModifiedTag`, are refused by `open`. The counts 256, 9, 60 and 325, and the flag counts of the section above, are asserted, so a suite that loads empty cannot pass. Native only. | `xcrypto/test/aead_vectors_test.mdk`, the tests "every case of chacha20_poly1305_test.json" and "the cases cross by result and by flag" | M-A1, the length block of § 2.8 omitted: the first goes red (`tcId 1: seal differs from ct ++ tag`). M-A2, the padding after `aad` omitted: the first goes red. M-A3, `tagCheck` over the first 15 tag bytes only: the first goes red (`tcId 159: an invalid case opened to plaintext`), and the byte-change test too. M-A4, `open` returning the plaintext without the tag check: the first goes red (`tcId 146: an invalid case opened to plaintext`), with the byte-change test and the short-input test. |
-| `aeadKeyFromBytes` accepts exactly 32 bytes and `aeadNonceFromBytes` exactly 12 (every other length from 0 to 200 is an `Err`, the message naming the length). A sealed input of 0 to 16 bytes under a wrong tag gives `None` from `open` and 0 from `tagCheck`. Opening is `None` after any one byte of the 87-byte sealed input, the `aad`, the key or the nonce is changed, or the last byte is removed, and `seal` then `open` is the identity over twelve length classes. | `xcrypto/test/aead_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12", "a sealed input of 0 to 16 bytes", "open returns None when any byte" and "seal then open gives the plaintext back" | M-A3 reds the byte-change test (byte 86, the last tag byte, opens). M-A4 reds the short-input test (`Some (Bytes "")` for `None`). |
-| `AeadKey` and `AeadNonce` have no `Eq`, `Debug` or `Display`: `==`, `debug` and interpolation of either fail `medaka check` with the missing impl named (six messages), in a scratch project that holds copies of `lib/chacha20_poly1305.mdk`, `lib/chacha20.mdk`, `lib/poly1305.mdk` and `lib/words.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. | `xcrypto/test/aead_vectors_test.mdk`, the test "must-refuse" | `impl Eq AeadKey` added to the real `lib/chacha20_poly1305.mdk`: that test goes red. `impl Eq AeadNonce` the same. |
-| Constant time, AEAD: `seal` over a tainted key and a tainted plaintext, and `tagCheck` over a tainted key, for plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17 bytes, have no finding at `-O0` or `-O2`; the 96 `taint` lines are non-zero; and the 72 declassified `out` lines equal the library's, the verdict bits being 1 for the sealed input and 0 for the one with its last byte changed. The `AEAD` test. | `xcrypto/test/constant_time_test.mdk` | a secret `if` in the tag check (`if U32.toInt acc > 255 then 0 else ...` in the reduction of the tag difference to a bit): red at `-O0` (2 findings in `lib.chacha20_poly1305.tagCheck`), none at `-O2`. A `panic` guard on that value (`== 77`): red at `-O0` (2 findings) and at `-O2` (2 findings). An early-exit compare (a top-level recursive function that returns at the first differing byte): red at `-O0` (2 `Conditional jump` findings in `lib.chacha20_poly1305.compareFrom`, and 48 liveness findings, the verdict bits having lost their taint) and at `-O2` (50 findings). The same early-exit compare in a `where`-bound local function is red at `-O0` through the liveness findings alone: see "What the harness does not prove". |
+| `aeadKeyFromBytes` accepts exactly 32 bytes and `aeadNonceFromBytes` exactly 12 (every other length from 0 to 200 is refused with the inner constructor's `WrongLength`: `"chacha20 key"` and `"chacha20 nonce"`). A sealed input of 0 to 16 bytes under a wrong tag gives `None` from `open` and 0 from `tagCheck`. Opening is `None` after any one byte of the 87-byte sealed input, the `aad`, the key or the nonce is changed, or the last byte is removed, and `seal` then `open` is the identity over twelve length classes. | `xcrypto/test/aead_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12 are the only ones accepted", "a sealed input of 0 to 16 bytes under a wrong tag is refused, and tagCheck gives 0", "open returns None when any byte of the sealed input, the aad, the key or the nonce changes" and "seal then open gives the plaintext back for every length class" | M-A3 (`tagCheck` over the first 15 tag bytes only) reds the byte-change test (byte 86, the last tag byte, opens). M-A4 reds the short-input test (`Some (Bytes "")` for `None`). |
+| `AeadKey` and `AeadNonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20_poly1305.mdk`, `lib/chacha20.mdk`, `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. | `xcrypto/test/aead_vectors_test.mdk`, the test "must-refuse" | `impl Eq AeadKey` added to the real `lib/chacha20_poly1305.mdk`: that test goes red. `impl Eq AeadNonce` the same, with `no impl of Eq for AeadNonce` missing from the output. |
+| Constant time, AEAD: `seal` over a tainted key and a tainted plaintext, and `tagCheck` over a tainted key, for plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17 bytes, have no finding at `-O0` or `-O2`; the 96 `taint` lines are non-zero; and the 72 declassified `out` lines equal the library's, the verdict bits being 1 for the sealed input and 0 for the one with its last byte changed. The `AEAD` test. | `xcrypto/test/constant_time_test.mdk`, the test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted key ..." | a secret `if` in the tag check (`if U32.toInt acc > 255 then 0 else ...` in the reduction of the tag difference to a bit): red at `-O0` (2 findings in `lib.chacha20_poly1305.tagCheck`), none at `-O2`. A `panic` guard on that value (`== 77`): red at `-O0` (2 findings) and at `-O2` (2 findings). An early-exit compare (a top-level recursive function that returns at the first differing byte): red at `-O0` (2 `Conditional jump` findings in `lib.chacha20_poly1305.compareFrom`, and 48 liveness findings, the verdict bits having lost their taint) and at `-O2` (50 findings). The same early-exit compare in a `let`-bound local function `go` that returns the differing byte, so that the verdict keeps its taint: red at `-O0` by the walk alone, 2 `O0:` findings in `lib.chacha20_poly1305.differences` and no liveness finding (the first frame is a lambda of the audited module). The `-O0` case of a lifted `$lb` loop is held by C12 and the two mutants of the real modules, not by this row. |
 | A group's keys other than `tests` are in `Group.params`, a case's in `Case.fields`. | `xcrypto/testkit/wycheproof_test.mdk`, the test "a synthetic suite parses to its cases, verdicts and fields" | `params` built without the key `type`: that test goes red. |
 | Every vendored file is the file its ledger row names: same SHA-256 and byte count, no file without a row, no row without a file. The ledger pins the upstream commit and each row's upstream path. 21 files: 20 suites and the `LICENSE`. | `xcrypto/test/vector_provenance_test.mdk`, `xcrypto/testkit/provenance_test.mdk` | one byte of `hkdf_sha256_test.json` changed, a file `extra_test.json` added, `x25519_test.json` removed: each reds "every vendored file is its ledger row". The ledger's `commit` changed: "the ledger pins the upstream commit and each row's upstream path" goes red. |
 | The loader reads all 20 suites into typed cases, and the cases of each suite number its `numberOfTests`. Today those counts sum to 5032; no test asserts the sum. | `xcrypto/testkit/wycheproof_test.mdk` | `x25519_test.json` removed: "20 suites load" goes red. Its `numberOfTests` raised by one: "every suite holds numberOfTests cases" goes red. |
 | The `tcId`s of a suite are unique. | `xcrypto/testkit/wycheproof_test.mdk` | a `tcId` of `x25519_test.json` repeated: "tcIds are unique within every suite" goes red. |
 | A `result` that is not `valid`, `invalid` or `acceptable` is an `Err` naming the suite and the `tcId`. | `xcrypto/testkit/wycheproof_test.mdk` | `verdictOf` made to answer `Acceptable` for an unknown `result`: the two unknown-result controls go red. |
 | Constant time, clean subject: a straight-line `U32` function that rotates (`mix`) has no finding at `-O0` or `-O2`, and its declassified output equals the same function computed in the test process. The division arm does not flag the divisor of `U32.rotateLeft`, which the kept IR computes as a register from the literal 32. C1. | `xcrypto/test/constant_time_test.mdk` | the division arm's constant chase removed, so that only a literal operand is constant: C1 goes red. |
+| Every `Audit` names the toolchain it ran on: its `receipt` holds `valgrind-` and `clang version`, as `valgrind --version` and `clang --version` print them. | `xcrypto/test/constant_time_test.mdk`, C1 | the receipt of every `Audit` emptied: C1 goes red with `valgrind-` missing from the output. |
 | Constant time, `-O0`: a branch on a secret `U32` comparison is a finding that names the audited function (C2). At `-O2` the same subject has no finding, because clang makes the branch a `cmov`; C2 pins that observation. | `xcrypto/test/constant_time_test.mdk` | the `-O0` rule judging no error: C2, C3, C4, C5, C10 and C11 go red. |
 | Constant time, `-O2`: every memcheck error is a finding, for a panic guard on a secret bit (C3), an array read at a secret index (C4), `Int` `+` on two secret bytes (C5) and an allocation sized by a secret byte (C10). Each is a finding at `-O0` too. | `xcrypto/test/constant_time_test.mdk` | the `-O2` rule judging no error: C3, C4, C5 and C10 go red. |
 | Constant time, tail calls: a secret branch in an un-audited helper that audited code tail-calls is a finding at `-O0`, though the tail call removes the audited frame from the stack (C11). At `-O2` the same subject has no finding; C11 pins that. | `xcrypto/test/constant_time_test.mdk` | the `-O0` rule as "an audited frame is required": C11 goes red. |
+| Constant time, lifted loops: a secret `if` in a `where`-bound loop of an audited function is a finding at `-O0` that names the audited function and the lifted loop (`go$lib.subject$...`), although the kept IR files the loop under `program` (C12). The walk passes the loop over and stops at the audited caller. | `xcrypto/test/constant_time_test.mdk`, C12 | the old rule (the innermost frame decides, and `program` counts as the probe's code): C12 goes red. |
+| Constant time, the real `program`-owned loops: a secret `if` put in `twentyRounds`' loop of `lib/chacha20.mdk`, and one in `blocks`' loop of `lib/hkdf.mdk`, each in a scratch copy of the real module, is red at `-O0` under the real probe. These are the two `where`-bound loops of `lib/` the kept IR files under `program`. | `xcrypto/test/constant_time_test.mdk`, the tests "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" and "HKDF mutant: a secret if in blocks' loop is red at O0" | the old rule (innermost frame decides, `program` excused): both go red, with C12 (seen: 0 of 1 for each). |
 | Constant time, division: a division by a public non-literal in an audited function is a finding of the division arm and of no other arm (C6). | `xcrypto/test/constant_time_test.mdk` | the division arm removed: C6 goes red. |
 | Constant time, inlining: an audited entry that is not marked `@noinline` is inlined into the probe, and that is a finding of the inlining arm and of no other arm (C8). | `xcrypto/test/constant_time_test.mdk` | the inlining arm removed: C8 goes red. |
 | Constant time, liveness: a probe whose `taint` line is read after declassifying is a finding at both levels, so a taint lost before the output is not a pass (C7). | `xcrypto/test/constant_time_test.mdk` | the `taint` line check removed: C7 goes red. |
 | Constant time, origin: a probe that reads a byte nobody wrote is a finding at both levels, because memcheck traces it to the allocation and not to the shim (C9). | `xcrypto/test/constant_time_test.mdk` | the origin arm made to accept every error: C9 goes red. |
-| `parseMemcheck` reads each error's first line, its origin and its own stack, in order, and not the stack lines of its origin. | `xcrypto/testkit/ct_audit_test.mdk`, the test "parseMemcheck: each error's kind, origin and own stack, in order" | the stack taken as every line of the error's block: that test goes red. |
+| `parseMemcheck` reads each error's first line, its origin (`Some` text, or `None` when memcheck names none) and its own stack, in order, and not the stack lines of its origin. | `xcrypto/testkit/ct_audit_test.mdk`, the test "parseMemcheck: each error's kind, origin and own stack, in order" | the stack taken as every line of the error's block: that test goes red. `originOf []` giving `Some ""` for `None`: that test goes red. |
 | `decodeSymbol` reads the module id and binding of a `mdk.user` and of a `mdk.worker.raw` symbol. | `xcrypto/testkit/ct_audit_test.mdk`, the test "decodeSymbol: the module id and binding of a raw worker and a wrapper" | the module part decoded with its `m` kept: that test goes red. |
 | `divisionFindings` follows direct calls from the audited modules' functions and flags a non-literal divisor in them and not a literal one. It flags nothing in a function no audited function calls. | `xcrypto/testkit/ct_audit_test.mdk`, the test "divisionFindings: a non-literal divisor in the direct-call closure, not a literal one" | calls not followed: that test goes red. |
 | `entryFindings` accepts a `noinline` entry called from outside the audited modules, and finds one that is not marked `noinline` and one no outside function calls. | `xcrypto/testkit/ct_audit_test.mdk`, the two `entryFindings` tests named "a noinline entry called from the probe is clean" and "an entry not marked noinline and called from no probe code" | the `noinline` check removed: the second test goes red. Symbol decoding broken as above: both go red. |
-| `levelFinding` at `-O0` does not judge an error whose innermost frame is the probe's own code, for `mdk_program_main`, a symbol that names the probe's module and a function the IR attributes to the probe's module. | `xcrypto/testkit/ct_audit_test.mdk`, the test "levelFinding O0: an error whose innermost frame is the probe's is unjudged" | `mdk_program_main` not counted as the probe's: that test goes red. |
-| `levelFinding` at `-O0` judges any other error, and names the audited frame when the stack has one. | `xcrypto/testkit/ct_audit_test.mdk`, the test "levelFinding O0: any other error is a finding, naming an audited frame when it has one" | an audited frame required: that test goes red. |
+| `levelFinding` at `-O0` walks the stack from the innermost frame, passing over each `program` frame other than `mdk_program_main`, and does not judge an error whose first frame not passed over is `mdk_program_main`, a symbol that names the probe's module or a function the IR attributes to the probe's module. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "levelFinding O0: an error whose innermost frame is the probe's is unjudged" and "levelFinding O0: the walk passes over program frames to the probe's code" | `mdk_program_main` not counted as the probe's: the first goes red. The walk replaced by the old rule: the program-loop test and the unknown-frame test go red (2 of 29), as does C12. |
+| `levelFinding` at `-O0` judges any other error and names the audited frame when the stack has one. A `program` loop called from audited code is a finding that names the audited caller (for a lifted local loop and for a core loop through a `vectorcall` helper). An unknown frame (`???`), the C runtime (`mdk_alloc`), a stack of passed-over frames alone and an empty stack are each a finding: the rule fails closed. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "levelFinding O0: any other error is a finding, naming an audited frame when it has one", "levelFinding O0: a program loop called from audited code is a finding" and "levelFinding O0: an unknown frame or a stack of program frames alone is a finding" | an audited frame required: the first goes red. The walk replaced by the old rule: the second and third go red. An unknown-owner frame counted as the probe's: the third goes red. A stack of passed-over frames alone excused (`None`): the third goes red. |
+| `levelFinding` at `-O2` judges every error, including one whose innermost frame is the probe's own. | `xcrypto/testkit/ct_audit_test.mdk`, the test "levelFinding O2: an error in the probe's own code is a finding" | the `-O2` arm excusing the probe's frame: that test goes red. |
+| `divisionFindings` flags a `udiv`, `srem`, `urem`, `fdiv` and `frem` whose divisor is not computed from literals. The closure test holds `udiv` and `srem`, and the second test holds `urem`, `fdiv` and `frem`. No test holds `sdiv` (see "What the harness does not prove"). | `xcrypto/testkit/ct_audit_test.mdk`, the tests "divisionFindings: a non-literal divisor in the direct-call closure, not a literal one" and "divisionFindings: urem, fdiv and frem are divisions" | each of `udiv`, `srem`, `urem`, `fdiv` and `frem` dropped from `divisionOps`, one at a time: 28 of 29 pass, with the named test the FAIL. `sdiv` dropped: 29 of 29 pass. |
+| `originFinding` makes a finding of an error memcheck traces to no origin, or to something other than the shim's client request, at either level. | `xcrypto/testkit/ct_audit_test.mdk`, the test "originFinding: an error memcheck traces to no origin is a finding" | an empty origin accepted: that test goes red. |
+| `livenessFindings` names its arm for each way a run can be broken, and is empty for a tainted run with a quiet no-taint run: no `taint` line; the collector ran (`gc 3`) or no one `gc` line; the tainted run exited non-zero; the no-taint run exited non-zero; the no-taint run has memcheck errors; the no-taint run still carries taint. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "livenessFindings: a tainted run and a quiet no-taint run are clean" and "livenessFindings: each broken run names its arm" | the `gc 0` arm made to give a finding: the clean-run test, "each broken run" and the zero-row test go red. The no-taint-run error check dropped: "each broken run" goes red. `exitFinding` always clean: "each broken run" and "exitFinding" go red. The no-taint-line arm returning `[]`: "each broken run" goes red. The no-taint-run taint check passing a non-zero row: "each broken run" and "plainTaintFinding" go red. |
+| `contextFinding` makes a finding of a memcheck log whose `ERROR SUMMARY` context count disagrees with the errors read, and of a log with no summary line. | `xcrypto/testkit/ct_audit_test.mdk`, the test "contextFinding: a summary that disagrees with the errors read, or none" | the count comparison made always true: that test goes red. |
+| A zero or unreadable `taint` row of the tainted run is a finding, as is an unreadable one of the no-taint run; `rowBits` reads a label and a number and is `None` for anything else; `taintFinding`, `plainTaintFinding` and `exitFinding` each decide as stated. | `xcrypto/testkit/ct_audit_test.mdk`, the tests "livenessFindings: a zero or unreadable taint row ...", "rowBits: ...", "taintFinding: ...", "plainTaintFinding: ..." and "exitFinding: ..." | `taintFinding`'s zero-bit arm returning `None`: 27 of 29 pass, with the first and "taintFinding" the FAIL. `rowBits` returning 1 for every number: four tests go red. |
+| `useModule` reads a `DUse` node as its shape (`UseName`, `UseGroup`, `UseWild`, `UseAlias`), its path segments and the items after the path, and is `None` for any other shape or a path with a non-string; `strOf` reads a string node and no other. The boundary checker and the audit both read imports through it. | `xcrypto/testkit/compiler_view_test.mdk`, the tests "strOf: ..." and "useModule: ...", and the `entryFindings` tests of `ct_audit_test.mdk` and the `spellingFindings` and `rootFindings` tests of `xcrypto/testkit/boundary_test.mdk` | the shape always read as `UseName`: one test of `compiler_view_test`, four `entryFindings` tests of `ct_audit_test` and several `spellingFindings` and `rootFindings` tests of the sibling `boundary_test` go red. |
 | `withToolchain` fails, and does not skip, when `valgrind`, `clang` or `valgrind/memcheck.h` is missing, and the failure names the tool. | `xcrypto/testkit/ct_audit_test.mdk`, the test "withToolchain: a missing valgrind, clang or memcheck.h fails naming it" | a missing tool answering `Pass`: that test goes red. |
+| `exactLength what wanted bytes` is `Ok bytes` for exactly `wanted` bytes and `Err (WrongLength what wanted got)` for every other length; each `Refusal` displays its own values (the one place the text is pinned); refusals with different values are different. | `xcrypto/test/refusal_test.mdk`, the four tests | `exactLength` comparing with `wanted + 1`: two of four go red. `display` of `WrongLength` saying "got" for "not": the display test goes red. |
+| The loader's grading and counting helpers, shared by the vector tests: the valid-case arm grades a valid case in a 96-bit-nonce group, finds a valid case with another nonce and skips the rest; `countsOf`, `countOf`, `countFlag` and `validCases` count by verdict and flag; `entriesOf`, `inClass` and `flaggedCount` class the valid cases by the length of a hex field; `gradeRows` and `loadCases` return every row once; `pattern`, `strided` and `zeros` are the public byte patterns. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "gradeWith96BitNonce: ...", "countsOf, countOf, countFlag and validCases ...", "entriesOf, inClass and flaggedCount ...", and the tests of `gradeRows`, `loadCases` and "pattern, strided and zeros ..." | the nonce arm `bits == 64`: three tests go red (the chacha20 and poly1305 vector tests, and "gradeWith96BitNonce"). `validCases` selecting `Invalid`: "countsOf ...", "entriesOf ..." and two chacha20 vector tests go red. `countOf` with `/=`: "countsOf ..." and the aead cross test go red. `inClass` with `< hi`: "entriesOf ..." goes red. `gradeRows` returning `Ok []`: "gradeRows" and "gradeWith96BitNonce" go red. `pattern` with stride 5: "pattern, strided and zeros" goes red, and no vector test does (a vector test reads a public pattern whose bytes do not matter). |
 
 ## What is not claimed
 
@@ -625,22 +778,43 @@ and the `AEAD` test.
   § 6 and "Constant time" above, and the limits of the audit harness are listed
   there under "What the harness does not prove": native engine only, the
   receipt's toolchain, the collector held off, a non-LTO link, `cmov` accepted
-  at `-O2`, division judged in the IR closure of direct calls, secret `Bytes`
-  outputs carrying `Eq`, and the rest of that list.
+  at `-O2`, division judged in the IR closure of direct calls and by its
+  divisor, secret `Bytes` outputs carrying `Eq`, and the rest of that list.
+- **That the HKDF probe observes SHA-256's two-block padding branch.** The
+  probe's messages have a tail of 56 to 63 bytes by the arithmetic on their
+  lengths, which a test holds. No test observes `padLength` taking its second
+  arm. A coverage run over `stdlib/crypto/sha256.mdk` would hold it.
+- **That no secret reaches a division.** The harness judges the divisor, not a
+  secret dividend over a literal divisor, and `sdiv` is held by no test (see
+  "What the harness does not prove"). No `lib/` module divides a secret, by the
+  `grep` under "The contract", which is a reading of the source and not a test.
+  A control that holds it needs taint at the instruction, which neither the
+  kept IR nor memcheck gives.
+- **That `U32.toBytesLE`, `toBytesBE`, `fromBytesLE` and `fromBytesBE` fail the
+  audit.** Measured once in a scratch copy of the `ChaCha20` and `Words` rows
+  that called them (the BE forms were not run), and held by no committed test,
+  because `lib/` does not call them. A test that holds it would keep a copy of
+  `loadLE` and `storeLE` written with the stdlib calls and expect the audit to
+  find them.
 - **The security or correctness of any primitive.** HKDF agrees with its 83
   valid vectors and refuses its 3 invalid ones, ChaCha20 and Poly1305 each
   agree with the 256 valid ChaCha20-Poly1305 vectors, and the AEAD agrees with
   all 325 of its cases, which shows agreement with those vectors, not that the
-  implementation is safe. The Poly1305 vectors do
-  not reach the final subtraction of `p`; one constructed test does, for one
-  `r`. The bounds table of `lib/poly1305.mdk` is an argument written in a
-  comment, and no test holds it. ChaCha20 is not checked by
-  itself against RFC 8439 § 2.3.2 or against the 69 invalid cases, which
-  belong to the AEAD.
+  implementation is safe. The Poly1305 vectors do not reach the final
+  subtraction of `p` or the carry into limb 1; two constructed tests do, for
+  chosen keys, and agree with a test-local reference. The bounds table of
+  `lib/poly1305.mdk` is an argument written in a comment: the tests hold that
+  those carries and the subtraction are reached and give the reference's tag,
+  and do not hold the table's widths. ChaCha20 is not checked by itself against
+  RFC 8439 § 2.3.2 or against the 69 invalid cases, which belong to the AEAD.
 - **HKDF's, ChaCha20's, Poly1305's or the AEAD's output as a secret.** `expand`,
   `block`, `encrypt`, `mac`, `seal` and `open` return `Bytes`, which carries `Eq`,
   `Debug` and `Hashable`; a caller can compare a tag or a plaintext with `==`.
-  Only `Prk`, `Key`, `OneTimeKey`, `AeadKey` and `AeadNonce` are opaque.
+  Only `Prk`, `Key`, `OneTimeKey`, `AeadKey` and `AeadNonce` are opaque (and
+  `Nonce`, which is public).
+- **That a record layer uses the AEAD and not `lib.chacha20.encrypt`.** `encrypt`
+  is exported and does not verify anything. Nothing enforces which module a
+  caller imports (see "ChaCha20").
 - **Nonce uniqueness or replay protection.** `seal` does not know whether a key
   and nonce were used before. The caller owns that, and a repeated nonce under
   one key breaks the AEAD (see "ChaCha20-Poly1305").
@@ -648,17 +822,23 @@ and the `AEAD` test.
   bit, and a caller sees that branch's outcome by design. The audit does not
   enter `open`, so it holds nothing about it beyond the bit being the only
   thing it branches on, which is read from the source, not tested.
-- **That `lib/` is held to more than the checker's rules and the `HKDF`,
+- **That `lib/` is held to more than the checker's rules, the refusal tests and the `HKDF`,
   `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows.** `vartime/` does not exist.
-  The facts the tests hold about `lib/` are the real-tree row and the rows of
-  those five modules above.
+  The facts the tests hold about `lib/` are the real-tree row, the rows of
+  `lib/refusal.mdk`, and the rows of those five modules above.
 - **`u64` as an audited module.** No row audits it: the harness cannot list it,
   because `u64.decimal` is a division root with a non-literal divisor. The
   `U64` operations `lib/poly1305.mdk` calls are judged as callees, by the
   Poly1305 probe's inputs, and the stdlib is unchanged.
-- **The vectors under the interpreter.** The test files here run natively only,
-  so the interpreter's HKDF, ChaCha20, Poly1305 and AEAD are not graded against the
-  vectors by a test.
+- **The vectors under the interpreter.** The vector tests run natively only
+  (`medaka test`'s eval engine refuses a file whose tests read a file or an
+  environment variable), so the interpreter's HKDF, ChaCha20, Poly1305 and AEAD
+  are not graded against the vectors by a test. One spot check was made outside
+  the tests: `medaka run` and the native binary printed the same bytes for
+  `mac`, `seal` and `open` over public patterns of several length classes (2198
+  bytes each over nine classes when the implementer ran it, and 1527 bytes each
+  over seven when the sprint's review ran it, both `cmp` identical). The script
+  is not in the repository.
 - **That the boundary checker is a proof of purity.** It is a screen over the
   compiler's view of each module, with the stdlib's and the project's file
   lists, and it has the limits below.
