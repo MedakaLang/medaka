@@ -3562,7 +3562,7 @@ tableMask table = map (_ => True) table.columns ++ [False]
 
 -- Build the combined column resolver over the ordered table infos.  A qualified
 -- `table.column` resolves within that table (offset + its column index); a bare
--- `column` searches tables in `from :: joins` order, first match wins.
+-- `column` resolves by `lookupBare`.
 mkJoinLookup : List (String, C.Table, Int) -> Resolver
 mkJoinLookup infos (ColumnName { qualifier = (Some tbl), column = col }) =
   lookupQualified infos tbl col
@@ -3582,11 +3582,20 @@ lookupQualified xs0 tbl col = go xs0
       else
         go rest
 
+-- A bare name is a column DECLARED by exactly one table in scope; two tables
+-- declaring it make it ambiguous.  Only when no table declares it can it be a
+-- rowid name, and then only of the one table in scope: with several tables a
+-- bare rowid name is ambiguous even when every table has one.
 lookupBare : List (String, C.Table, Int) -> String -> Option C.ColumnRef
-lookupBare [] _ = None
-lookupBare ((_, table, off) :: rest) col = match C.columnRef table col
-  Some r => Some (shiftRef off r)
-  None => lookupBare rest col
+lookupBare infos col = match filter (declaresColumn col) infos
+  [(_, table, off)] => map (shiftRef off) (C.columnRef table col)
+  [] => match infos
+    [(_, table, off)] => map (shiftRef off) (C.columnRef table col)
+    _ => None
+  _ => None
+
+declaresColumn : String -> (String, C.Table, Int) -> Bool
+declaresColumn col (_, table, _) = isSome (C.columnIndex table col)
 
 -- The same reference seen from a row that holds `off` cells before this table.
 shiftRef : Int -> C.ColumnRef -> C.ColumnRef
