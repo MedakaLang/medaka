@@ -2601,9 +2601,42 @@ test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is ref
 corpusTimeoutSeconds : Int
 corpusTimeoutSeconds = 1500
 
+-- `$1` is the CLI, `$2` the scratch directory the run builds its databases in
+-- (removed by the caller), `$3` the seed scripts, then `seed statement` pairs.
 corpusDiffScript : String
-corpusDiffScript =
-  "cli=$1; seeds=$2; shift 2; d=$(mktemp -d /tmp/mdk-corpus.XXXXXX); trap 'rm -rf \"$d\"' EXIT; printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'; for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done; n=0; while [ $# -ge 2 ]; do seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"; [ -f \"$b\" ] || : > \"$b\"; cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"; sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?; \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?; if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi; v=AGREE; if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then v=BOTH-REFUSE; elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then v=LOUD; if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi; elif [ $sr -ne 0 ]; then v=CLI-ACCEPTS; else if printf '%s' \"$stmt\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.out\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.out\" > \"$d/m.cmp\"; fi; cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT; sqlite3 \"$d/s.db\" .dump > \"$d/s.dump\" 2>&1; sqlite3 \"$d/m.db\" .dump > \"$d/m.dump\" 2>&1; cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE; [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT; fi; case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac; done; echo \"ran $n\""
+corpusDiffScript = join "\n" [
+  "cli=$1; d=$2; seeds=$3; shift 3",
+  "mkdir -p \"$d\"",
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  "n=0",
+  "while [ $# -ge 2 ]; do",
+  "  seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"",
+  "  [ -f \"$b\" ] || : > \"$b\"",
+  "  cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"",
+  "  sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?",
+  "  \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?",
+  "  if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi",
+  "  v=AGREE",
+  "  if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then",
+  "    v=BOTH-REFUSE",
+  "  elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then",
+  "    v=LOUD",
+  "    if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi",
+  "  elif [ $sr -ne 0 ]; then",
+  "    v=CLI-ACCEPTS",
+  "  else",
+  "    if printf '%s' \"$stmt\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.out\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.out\" > \"$d/m.cmp\"; fi",
+  "    cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT",
+  "    sqlite3 \"$d/s.db\" .dump > \"$d/s.dump\" 2>&1",
+  "    sqlite3 \"$d/m.db\" .dump > \"$d/m.dump\" 2>&1",
+  "    cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE",
+  "    [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT",
+  "  fi",
+  "  case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac",
+  "done",
+  "echo \"ran $n\"",
+]
 
 seedBlob : String
 seedBlob = join "\n" (map (n => "-- SEED \{n}\n\{seedScript n}") seedNames)
@@ -2692,10 +2725,13 @@ caseArgs = flatMap caseWords
 corpusDiffCases : List Case -> <Exec, FileRead, IO> Result String String
 corpusDiffCases cases = do
   cli <- mainBin ()
-  spawnOut
-    corpusTimeoutSeconds
-    "sh"
-    (["-c", corpusDiffScript, "sh", cli, seedBlob] ++ caseArgs cases)
+  dir <- rowScratch "dml-corpus"
+  finishScratch
+    [dir]
+    (spawnOut
+      corpusTimeoutSeconds
+      "sh"
+      (["-c", corpusDiffScript, "sh", cli, dir, seedBlob] ++ caseArgs cases))
 
 corpusDiffFacts : CorpusClass ->
   Int ->
