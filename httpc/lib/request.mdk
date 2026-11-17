@@ -1,0 +1,369 @@
+{- | What to send, never where, and its bytes on the wire.
+
+   A `Request` is built only by `request` and the checked constructors after
+   it, so a value of the type is a method, fields that passed their checks,
+   and a body. A `Destination` is where a `Url` says to dial and what to put
+   on the request line and in `host`. `encode` joins the two.
+
+   The serializer under `encode` is private. It is a copy of the request half
+   of `pds/lib/httpclient.mdk` at `ad9fcfa5e`, lines 22 to 83 and 112 to 195,
+   and it is deleted from the PDS in phase 5. The copy differs from the
+   original in three intended ways and nowhere else:
+
+   - A4: `content-length` is written when the body is not empty or the method
+     is POST, PUT or PATCH, and left out otherwise (RFC 9110 § 8.6).
+   - A5: `connection: close` is written after the caller's fields, since
+     nothing reuses a connection yet.
+   - A6: ten framing and connection-management names are reserved, not three.
+
+   Until phase 5 a defect fixed in one copy must be fixed in the other. -}
+
+import bytebuilder.{Builder, buildBytes, emitBytes, newBuilder}
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import http as H
+import http.{Header, headerName, headerValue, isTokenByte}
+import lib.error.{HttpError(..)}
+import list.{filter}
+import string.{toLower}
+import u8 as U8
+import url.lib.url.{
+  HostKind(..),
+  Url,
+  effectivePort,
+  host,
+  hostKind,
+  hostText,
+  path,
+  query,
+  scheme,
+  userinfo,
+}
+
+-- | The methods a request may carry.
+public export data Method =
+  | Get
+  | Post
+  | Put
+  | Patch
+  | Delete
+  | Options
+  deriving (Eq, Debug)
+
+-- | A method, fields in the order they go on the wire, and a body.
+export data Request = Request Method (List Header) Bytes
+
+-- | A request with no fields and no body.
+export
+request : Method -> Request
+request m = Request m [] (encodeUtf8 "")
+
+-- | The method of the request.
+export
+method : Request -> Method
+method (Request m _ _) = m
+
+-- | The method's token as it goes on the request line.
+export
+methodToken : Method -> String
+methodToken Get = "GET"
+methodToken Post = "POST"
+methodToken Put = "PUT"
+methodToken Patch = "PATCH"
+methodToken Delete = "DELETE"
+methodToken Options = "OPTIONS"
+
+-- | The fields the caller set, names lowercase, in wire order. `encode` adds
+-- `host`, `connection` and `content-length` around them.
+export
+fields : Request -> List Header
+fields (Request _ fs _) = fs
+
+-- | The body, empty when none was set.
+export
+body : Request -> Bytes
+body (Request _ _ b) = b
+
+-- | The request with the field set, replacing every field of that name. The
+-- name is lowercased. The names `reservedNames` lists, a name that is not a
+-- token and a value that is not printable ASCII are refused.
+export
+withHeader : String -> String -> Request -> Result HttpError Request
+withHeader name value (Request m fs b) = do
+  header <- mapFirst RequestRefused (makeRequestHeader name value)
+  () <- refuseReserved (headerName header)
+  Ok
+    (Request
+      m
+      (filter (f => headerName f /= headerName header) fs ++ [header])
+      b)
+
+-- | The request without any field of that name, in any case.
+export
+withoutHeader : String -> Request -> Request
+withoutHeader name (Request m fs b) =
+  Request m (filter (f => headerName f /= toLower name) fs) b
+
+-- | The request with a body and its `content-type`, which replaces one set
+-- before. A `Get` takes no body (RFC 9110 § 9.3.1).
+export
+withBody : String -> Bytes -> Request -> Result HttpError Request
+withBody mediaType content (Request m fs _) =
+  if m == Get then
+    Err (RequestRefused "a GET request carries no body")
+  else
+    withHeader "content-type" mediaType (Request m fs content)
+
+-- | The request a redirect that turns into a `Get` sends: no body, and none
+-- of the fields that describe one.
+export
+rewriteToGet : Request -> Request
+rewriteToGet (Request _ fs _) =
+  Request
+    Get
+    (filter (f => not (elem (headerName f) bodyFieldNames)) fs)
+    (encodeUtf8 "")
+
+bodyFieldNames : List String
+bodyFieldNames = [
+  "content-type",
+  "content-encoding",
+  "content-language",
+  "content-location",
+]
+
+-- The names `encode` writes itself, and the ones that change how a response
+-- is framed or whether the connection is kept.
+reservedNames : List String
+reservedNames = [
+  "host",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "te",
+  "trailer",
+  "upgrade",
+  "expect",
+  "proxy-connection",
+]
+
+refuseReserved : String -> Result HttpError Unit
+refuseReserved name =
+  if elem name reservedNames then
+    Err (RequestRefused "request field is reserved: \{name}")
+  else
+    Ok ()
+
+-- # Destination
+
+-- | Where a request goes: the scheme, the host to dial, the port, the value
+-- of the `host` field and the origin-form target.
+export data Destination = Destination String String Int String String
+
+-- | The destination a URL names. Only `http` and `https` are accepted, and a
+-- URL with userinfo is refused. An empty path is `/`, and the target is the
+-- path then `?` and the query as written. The fragment is never sent.
+export
+destination : Url -> Result HttpError Destination
+destination u = do
+  () <- refuseUnless
+    (scheme u == "http" || scheme u == "https")
+    "the scheme is not http or https"
+  () <- refuseUnless (isNone (userinfo u)) "the URL carries userinfo"
+  h <- toResult (RequestRefused "the URL has no host") (host u)
+  p <- toResult (RequestRefused "the URL has no port") (effectivePort u)
+  let dialed = hostText h
+  let bracketed = if hostKind h == Ipv6Literal then "[\{dialed}]" else dialed
+  let portPart = if p == defaultPortOf (scheme u) then "" else ":\{p}"
+  let root = if path u == "" then "/" else path u
+  Ok
+    (Destination
+      (scheme u)
+      dialed
+      p
+      (bracketed ++ portPart)
+      (root ++ option "" ("?" ++ _) (query u)))
+
+refuseUnless : Bool -> String -> Result HttpError Unit
+refuseUnless ok why = if ok then Ok () else Err (RequestRefused why)
+
+defaultPortOf : String -> Int
+defaultPortOf s = if s == "https" then 443 else 80
+
+-- | The scheme, `http` or `https`.
+export
+destinationScheme : Destination -> String
+destinationScheme (Destination s _ _ _ _) = s
+
+-- | The host to dial: the URL's `hostText`, with no brackets.
+export
+destinationHost : Destination -> String
+destinationHost (Destination _ h _ _ _) = h
+
+-- | The port to dial.
+export
+destinationPort : Destination -> Int
+destinationPort (Destination _ _ p _ _) = p
+
+-- | The origin-form target of the request line.
+export
+destinationTarget : Destination -> String
+destinationTarget (Destination _ _ _ _ t) = t
+
+-- | The bytes of the request sent to the destination. Fails only for a
+-- target or `host` value the serializer refuses.
+export
+encode : Destination -> Request -> Result HttpError Bytes
+encode (Destination _ _ _ hostField target) (Request m fs b) =
+  mapFirst
+    RequestRefused
+    (serializeRequest (methodToken m) target hostField fs b)
+
+-- # The serializer
+-- The copy of `pds/lib/httpclient.mdk`. Its differences are in the module
+-- header; everything else is the original's, apart from the rewrites the
+-- repository's lint forces.
+
+byteAt : Bytes -> Int -> Int
+byteAt input i = U8.toInt input[i]
+
+validTargetByte : Bytes -> Int -> Int -> Bool -> Bool
+validTargetByte input pos0 end query0 = go pos0 query0
+  where
+    go pos query =
+      if pos >= end then
+        True
+      else
+        let byte = byteAt input pos
+        if byte == 37 then
+          pos + 2 < end
+            && isSome (H.hexDigit (byteAt input (pos + 1)))
+            && isSome (H.hexDigit (byteAt input (pos + 2)))
+            && go (pos + 3) query
+        else
+          let unreserved =
+            byte >= 48 && byte <= 57
+              || byte >= 65 && byte <= 90
+              || byte >= 97 && byte <= 122
+              || byte == 45
+              || byte == 46
+              || byte == 95
+              || byte == 126
+          let subDelimiter =
+            byte == 33
+              || byte == 36
+              || byte == 38
+              || byte == 39
+              || byte == 40
+              || byte == 41
+              || byte == 42
+              || byte == 43
+              || byte == 44
+              || byte == 59
+              || byte == 61
+          let pchar = unreserved || subDelimiter || byte == 58 || byte == 64
+          if pchar || byte == 47 || query && byte == 63 then
+            go (pos + 1) query
+          else if not query && byte == 63 then
+            go (pos + 1) True
+          else
+            False
+
+validAsciiValue : Bytes -> Int -> Int -> Bool
+validAsciiValue input i0 end = go i0
+  where
+    go i =
+      if i >= end then
+        True
+      else
+        let byte = byteAt input i
+        byte >= 32 && byte <= 126 && go (i + 1)
+
+emitRequestText : String -> Builder -> Unit
+emitRequestText text out = emitBytes (encodeUtf8 text) out
+
+allTokenBytes : Bytes -> Bool
+allTokenBytes bytes = B.all (byte => isTokenByte (U8.toInt byte)) bytes
+
+hasReservedRequestField : List Header -> Bool
+hasReservedRequestField headers =
+  any (header => elem (headerName header) reservedNames) headers
+
+-- Construct a safe request field. The name is canonicalized to lowercase;
+-- the value must be printable ASCII and therefore cannot smuggle a CR, LF, or
+-- any other control byte into the framed request.
+makeRequestHeader : String -> String -> Result String Header
+makeRequestHeader name value =
+  let nameBytes = encodeUtf8 name
+  if B.length nameBytes == 0 || not (allTokenBytes nameBytes) then
+    Err "httpclient: invalid request header field name"
+  else
+    let valueBytes = encodeUtf8 value
+    if not (validAsciiValue valueBytes 0 (B.length valueBytes)) then
+      Err "httpclient: control or non-ASCII byte in request header field value"
+    else
+      H.makeHeader name valueBytes
+
+emitHeaders : List Header -> Builder -> Unit
+emitHeaders headers out = each (emitField out) headers
+
+emitField : Builder -> Header -> Unit
+emitField out header =
+  emitRequestText (headerName header) out
+  emitRequestText ": " out
+  emitBytes (headerValue header) out
+  emitRequestText "\r\n" out
+
+-- Whether the request carries `content-length`: not for a body-less request
+-- of a method that defines no content, always otherwise.
+framesContent : String -> Bytes -> Bool
+framesContent methodName content =
+  B.length content > 0 || elem methodName ["POST", "PUT", "PATCH"]
+
+-- Serialize a complete, origin-form HTTP/1.1 request: `method` (a token),
+-- `target` (an origin-form path, optionally with a query), `host` (the `Host`
+-- field's value), caller `headers` in their given order, then `connection:
+-- close` and, when the request frames content, exactly one computed
+-- `content-length`. The serializer owns all framing, so a caller cannot
+-- supply `Host`, `Content-Length` or `Transfer-Encoding` itself.
+serializeRequest : String ->
+  String ->
+  String ->
+  List Header ->
+  Bytes ->
+  Result String Bytes
+serializeRequest methodName target hostValue headers content =
+  let methodBytes = encodeUtf8 methodName
+  let targetBytes = encodeUtf8 target
+  let hostBytes = encodeUtf8 hostValue
+  if B.length methodBytes == 0 || not (allTokenBytes methodBytes) then
+    Err "httpclient: invalid request method token"
+  else if B.length targetBytes == 0
+    || byteAt targetBytes 0 /= 47
+    || not (validTargetByte targetBytes 0 (B.length targetBytes) False) then
+    Err
+      "httpclient: request target must be an origin-form ASCII target without a fragment"
+  else if B.length hostBytes == 0
+    || not (validAsciiValue hostBytes 0 (B.length hostBytes)) then
+    Err "httpclient: invalid Host value"
+  else if hasReservedRequestField headers then
+    Err "httpclient: request framing fields are reserved"
+  else
+    let out = newBuilder ()
+    emitRequestText methodName out
+    emitRequestText " " out
+    emitRequestText target out
+    emitRequestText " HTTP/1.1\r\n" out
+    emitRequestText "host: " out
+    emitRequestText hostValue out
+    emitRequestText "\r\n" out
+    emitHeaders headers out
+    emitRequestText "connection: close\r\n" out
+    if framesContent methodName content then
+      emitRequestText "content-length: " out
+      emitRequestText (intToString (B.length content)) out
+      emitRequestText "\r\n" out
+    emitRequestText "\r\n" out
+    emitBytes content out
+    Ok (buildBytes out)

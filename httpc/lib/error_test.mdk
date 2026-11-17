@@ -1,0 +1,101 @@
+-- Tests for `lib/error.mdk`: every constructor of the sum is distinct from
+-- every other, equal to itself and printable, and the sum is whole.
+
+import lib.error.{Budget(..), Ceiling(..), HttpError(..), RedirectRefusal(..)}
+import list.{nub}
+import test.{expectEach, expectEqual, expectNotEqual}
+
+-- Every constructor of `HttpError`, with each payload constructor at each of
+-- its values. Adding a constructor to the sum without a row here fails the
+-- exhaustive match of `labelOf`.
+everyError : List HttpError
+everyError = [
+  RequestRefused "a",
+  ConnectFailed "a",
+  TransportFailed "a",
+  BudgetSpent ConnectBudget,
+  BudgetSpent SilenceBudget,
+  BudgetSpent Deadline,
+  NoResponse,
+  ResponseMalformed "a",
+  CeilingExceeded WireCeiling "a",
+  CeilingExceeded InterimCeiling "a",
+  CeilingExceeded ParserCeiling "a",
+  RedirectRefused TooManyHops,
+  RedirectRefused Downgrade,
+  RedirectRefused UserinfoInLocation,
+  RedirectRefused (BadLocation "a"),
+  RedirectRefused (UnsupportedScheme "a"),
+]
+
+labelOf : HttpError -> String
+labelOf (RequestRefused _) = "RequestRefused"
+labelOf (ConnectFailed _) = "ConnectFailed"
+labelOf (TransportFailed _) = "TransportFailed"
+labelOf (BudgetSpent _) = "BudgetSpent"
+labelOf NoResponse = "NoResponse"
+labelOf (ResponseMalformed _) = "ResponseMalformed"
+labelOf (CeilingExceeded _ _) = "CeilingExceeded"
+labelOf (RedirectRefused _) = "RedirectRefused"
+
+test "every error is equal to itself" =
+  expectEach (map (e => (debug e, expectEqual e e)) everyError)
+
+test "no two errors in the list are equal" =
+  expectEqual
+    []
+    (filter (pair => fst pair == snd pair) (distinctPairs everyError))
+
+-- Every unordered pair of different positions.
+distinctPairs : List a -> List (a, a)
+distinctPairs [] = []
+distinctPairs (x :: rest) = map (y => (x, y)) rest ++ distinctPairs rest
+
+test "the same constructor with a different payload differs" = expectEach [
+  ("text", expectNotEqual (RequestRefused "a") (RequestRefused "b")),
+  (
+    "ceiling",
+    expectNotEqual
+      (CeilingExceeded WireCeiling "a")
+      (CeilingExceeded ParserCeiling "a"),
+  ),
+  (
+    "ceiling text",
+    expectNotEqual
+      (CeilingExceeded WireCeiling "a")
+      (CeilingExceeded WireCeiling "b"),
+  ),
+  ("budget", expectNotEqual (BudgetSpent Deadline) (BudgetSpent ConnectBudget)),
+  (
+    "refusal",
+    expectNotEqual (RedirectRefused Downgrade) (RedirectRefused TooManyHops),
+  ),
+]
+
+test "the constructors print as written" = expectEach [
+  ("nullary", expectEqual "NoResponse" (debug NoResponse)),
+  (
+    "with a ceiling",
+    expectEqual
+      "CeilingExceeded InterimCeiling \"x\""
+      (debug (CeilingExceeded InterimCeiling "x")),
+  ),
+  (
+    "nested",
+    expectEqual "RedirectRefused Downgrade" (debug (RedirectRefused Downgrade)),
+  ),
+]
+
+test "the list covers every constructor of the sum" =
+  expectEqual
+    [
+      "RequestRefused",
+      "ConnectFailed",
+      "TransportFailed",
+      "BudgetSpent",
+      "NoResponse",
+      "ResponseMalformed",
+      "CeilingExceeded",
+      "RedirectRefused",
+    ]
+    (nub (map labelOf everyError))
