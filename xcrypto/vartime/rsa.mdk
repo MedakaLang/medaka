@@ -89,6 +89,11 @@ minExponent = 3
 maxExponentBits : Int
 maxExponentBits = 33
 
+-- | The bit length of `minExponent`: the shortest exponent the constructor
+-- admits.
+minExponentBits : Int
+minExponentBits = 2
+
 -- | The value of a `Nat` of at most 33 bits (five bytes).
 smallValue : Nat -> Int
 smallValue x = match toBytesBE 5 x
@@ -103,7 +108,7 @@ checkedExponent e =
     Err
       (OutOfRange
         "an RSA public exponent in bits"
-        2
+        minExponentBits
         maxExponentBits
         (bitLength e))
   else if smallValue e < minExponent then
@@ -223,20 +228,27 @@ expectedEncoding alg k msg =
     t,
   ]
 
+{- | RSAVP1 (RFC 8017 § 5.2) then I2OSP (§ 4.1) to `width` bytes: `s^e mod n`
+   for the signature `sig`, or `None` when `sig` is not exactly `k` bytes, is
+   not below `n`, or the result does not fit in `width` bytes. -}
+publicOp : RsaPublicKey -> Bytes -> Int -> Option Bytes
+publicOp key sig width =
+  if B.length sig /= key.k then
+    None
+  else
+    let s = fromBytesBE sig
+    if s >= key.n then
+      None
+    else
+      andThen (modPow s key.e key.n) (toBytesBE width)
+
 {- | Whether `sig` is a valid RSASSA-PKCS1-v1_5 signature of `msg` under `key`
    with the hash `alg`. -}
 export
 verifyPkcs1v15 : HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool
-verifyPkcs1v15 alg key msg sig =
-  if B.length sig /= key.k then
-    False
-  else
-    let s = fromBytesBE sig
-    if s >= key.n then
-      False
-    else match andThen (modPow s key.e key.n) (toBytesBE key.k)
-      None => False
-      Some em => em == expectedEncoding alg key.k msg
+verifyPkcs1v15 alg key msg sig = match publicOp key sig key.k
+  None => False
+  Some em => em == expectedEncoding alg key.k msg
 
 -- # RSASSA-PSS
 
@@ -315,13 +327,7 @@ emsaPssVerify alg emBits msg em =
 export
 verifyPss : HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool
 verifyPss alg key msg sig =
-  if B.length sig /= key.k then
-    False
-  else
-    let s = fromBytesBE sig
-    let emBits = bitLength key.n - 1
-    if s >= key.n then
-      False
-    else match andThen (modPow s key.e key.n) (toBytesBE ((emBits + 7) / 8))
-      None => False
-      Some em => emsaPssVerify alg emBits msg em
+  let emBits = bitLength key.n - 1
+  match publicOp key sig ((emBits + 7) / 8)
+    None => False
+    Some em => emsaPssVerify alg emBits msg em

@@ -17,7 +17,14 @@
 import bytes.{Bytes}
 import bytes as B
 import json.{asInt, get}
-import test.{Expectation, expectAll, expectEqual, expectNoFindings}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectLessThan,
+  expectNoFindings,
+}
+import time.{elapsedSince, monotonic}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
@@ -118,4 +125,36 @@ test "digest selects sha256, sha384 and sha512, and digestLength is the digest's
     expectEqual
       (map digestLength algorithms)
       (map (a => B.length (digest a msg)) algorithms),
+  ]
+
+-- # Scaling
+
+-- | The seconds one `sha512` of `msg` takes, with the digest's length so the
+-- hash is computed between the two clock readings.
+timeOnce : Bytes -> <Clock> (Float, Int)
+timeOnce msg =
+  let t0 = monotonic ()
+  let len = B.length (sha512 msg)
+  (elapsedSince t0, len)
+
+-- | The fastest of three runs on `n` public-pattern bytes, with the digest
+-- length.
+bestTime : Int -> <Clock> (Float, Int)
+bestTime n =
+  let msg = pattern 3 n
+  let (a, la) = timeOnce msg
+  let (b, _) = timeOnce msg
+  let (c, _) = timeOnce msg
+  (min a (min b c), la)
+
+-- | A linear hash takes about 16 times as long on 1 MiB as on 64 KiB; one that
+-- copies the rest of the message per word takes more than 100 times (measured
+-- 115). The bound sits between, and compares two runs on one machine, so it
+-- holds under a slow or busy one.
+test "sha512 takes linear time: 1 MiB costs under 40 times 64 KiB" =
+  let (small, lenSmall) = bestTime 65536
+  let (large, lenLarge) = bestTime 1048576
+  expectAll [
+    expectEqual (64, 64) (lenSmall, lenLarge),
+    expectLessThan (40.0 * small) large,
   ]

@@ -3,11 +3,13 @@
    A `Nat` is built by `ofInt`, `fromBytesBE` (OS2IP, RFC 8017 § 4.2), `zero`
    and `one`, and read by `toBytesBE` (I2OSP, § 4.1), `bitLength` and
    `isOdd`. `add`, `sub`, `mul`, `divMod` and `modPow` compute; `Ord`
-   compares, and `==` is value equality. Every export is total: `ofInt` of
-   a negative `Int`, `sub` with a larger second operand, `divMod` and
-   `modPow` by zero, and `toBytesBE` to a negative width or one too short for
-   the value give `None`. `modPow b e m` is `b^e mod m` for any `b`, reduced
-   first, with `b^0 = 1 mod m`, so `modPow b e 1` is zero.
+   compares, and `==` is value equality. Every export returns for every input
+   that fits in memory: `ofInt` of a negative `Int`, `sub` with a larger
+   second operand, `divMod` and `modPow` by zero, and `toBytesBE` to a
+   negative width or one too short for the value give `None`. `toBytesBE`
+   allocates `width` bytes and does not cap the width, so bounding it is the
+   caller's. `modPow b e m` is `b^e mod m` for any `b`, reduced first, with
+   `b^0 = 1 mod m`, so `modPow b e 1` is zero.
 
    # Representation
 
@@ -64,19 +66,19 @@
    quotient limb `q_j`, from the top, is the quotient of the window
    `u_(j..j+n)` by `v`, which is below `B v`. D3 estimates it from the top
    two limbs of the window and the top one of `v`: `qhat = floor((u_(j+n) B
-   + u_(j+n-1)) / v_(n-1))`, and by Theorem B, with `v_(n-1) >= B/2`,
-   `q_j <= qhat <= q_j + 2`. The correction decrements `qhat` while it is
-   `B` or more, or while `qhat v_(n-2) > rhat B + u_(j+n-2)` (the estimate
-   from three limbs over two), adding `v_(n-1)` to the remainder `rhat` and
-   testing again only while `rhat < B`. After it `qhat` is `q_j` or
-   `q_j + 1`: the test leaves `floor(top three limbs / top two limbs of v)`,
-   which is at most one above `q_j` (§ 4.3.1, exercises 19 and 20). D4
-   subtracts `qhat v` from the window.
+   + u_(j+n-1)) / v_(n-1))`, and by Theorem A `q_j <= qhat`, by Theorem B,
+   with `v_(n-1) >= floor(B/2)`, `qhat <= q_j + 2`. The correction
+   decrements `qhat` while it is `B` or more, or while `qhat v_(n-2) > rhat B
+   + u_(j+n-2)` (the estimate from three limbs over two), adding `v_(n-1)` to
+   the remainder `rhat` and testing again only while `rhat < B`. After it
+   `qhat` is `q_j` or `q_j + 1`: the test leaves `floor(top three limbs /
+   top two limbs of v)`, which is at most one above `q_j`. D4 subtracts `qhat
+   v` from the window.
 
    The rare path is D6, the add-back: when `qhat` was `q_j + 1` the window
    went below zero, so `v` is added back once (the final carry cancels the
-   borrow) and the digit is `qhat - 1`. Its probability is near `2 / B`
-   (exercise 21), 2^-23 here, so random operands do not reach it. This pair does,
+   borrow) and the digit is `qhat - 1`. Its probability is of the order
+   `2 / B`, 2^-23 here, so random operands do not reach it. This pair does,
    for any `n >= 3`: `v = 2^23 B^(n-1) + (B - 1)` (top limb `B/2`, zeros,
    low limb `B - 1`) and `u = B^n`. D3 estimates `B / (B/2) = 2` with
    `rhat = 0` and `v_(n-2) = 0`, so no correction applies, but `2v = B^n +
@@ -91,10 +93,7 @@
    # Cost
 
    A product of two `k`-limb numbers is `k^2` limb steps and its remainder
-   about as many, so `modPow` is `O(k^2)` per bit of the exponent. Measured
-   natively, one `modPow` with a full-size odd modulus and base: 2048 bits
-   with `e = 65537` about 5 ms and with a 2048-bit `e` about 1 s; 4096 bits
-   with `e = 65537` about 20 ms and with a 4096-bit `e` about 7 s.
+   about as many, so `modPow` is `O(k^2)` per bit of the exponent.
 
    # Variable time
 
@@ -171,7 +170,10 @@ byteOf a k = bitAnd (shiftRight (limbAt a (k / 3)) (8 * (k % 3))) 255
 
 {- | `n` as exactly `width` big-endian bytes, zero-padded on the left
    (I2OSP, RFC 8017 § 4.1); `None` for a negative width or when `n` needs
-   more bytes. -}
+   more bytes.
+
+   The width is the caller's to bound: the allocation is `O(width)` bytes
+   whatever `n` is, and a width beyond memory aborts. -}
 export
 toBytesBE : Int -> Nat -> Option Bytes
 toBytesBE width (Nat a) =

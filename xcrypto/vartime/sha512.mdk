@@ -7,15 +7,16 @@
 
    There is no incremental form: a message is hashed in one call, and padded
    as a copy (§ 5.1.2). The bit length of a message is read as a 128-bit
-   field whose high half is zero, so the message must be under 2^59 bytes (its bit count is an `Int`).
+   field whose high half is zero, so the message must be under 2^59 bytes
+   (the bit count is an `Int`). The hash is linear in the message length.
 
    # Variable time
 
    This module is in `vartime/`: its only callers hold public data (RSA
-   signature verification and the transcript hash of a handshake whose bytes
-   are on the wire). Every word is a `U64`, so `+` wraps modulo 2^64 as the
-   standard requires; shift and rotate amounts are literals. Nothing here is
-   audited for constant time. -}
+   signature verification, and ECDSA signature verification in the next
+   sprint). Every word is a `U64`, so `+` wraps modulo 2^64 as the standard
+   requires; shift and rotate amounts are literals. Nothing here is audited
+   for constant time. -}
 import array.{make, setInPlace}
 import bytes.{Bytes}
 import bytes as B
@@ -125,7 +126,7 @@ loadWord msg offset =
   B.fold
     (acc b => U64.bitOr (U64.shiftLeft acc 8) (U64.fromU8 b))
     (U64.truncate 0)
-    (B.take 8 (B.drop offset msg))
+    (B.sliceClamped offset (offset + 8) msg)
 
 -- § 5.2.2 step 1: the block's sixteen words, then W[16..79] (§ 6.4.2 step 1).
 fillFirst16 : Array U64 -> Bytes -> Int -> Unit
