@@ -1,12 +1,14 @@
 # atproto PDS: hosting more than one account
 
-**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`), MA2 (`pds-b-an-account-is-one-directory`), MA3 (`pds-c-an-operator-can-add-an-account`) and MA4 (deactivate, activate and delete, without backup and restore of one account) are built on `pds-multi-account`; MA4b and MA5 are not. Work lands on the long-running
+**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`), MA2 (`pds-b-an-account-is-one-directory`), MA3 (`pds-c-an-operator-can-add-an-account`), MA4 (deactivate, activate and delete) and MA4b (`account export` and `account import`) are built on `pds-multi-account`; MA5 is not. Work lands on the long-running
 branch `pds-multi-account` (cut from `1a46b2288`) until CI is available again. The
 first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below. After MA3 an
 operator can add an account to a stopped server (§6, `docs/ops/PDS-DEPLOY.md`
 § "Adding an account"), and the server hosts every account `data/accounts/` lists.
 After MA4 the operator can also deactivate, activate and delete one (§6, § "Deactivating or
 deleting an account").
+After MA4b the operator can export one account to a bundle and import it into this server or
+another (§6, § "Backing up and restoring one account").
 
 The crash matrix that grades the on-disk rules (row IDs G*, M*, R*, E*, UP*, X*; decisions
 D-a to D-o) is [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md).
@@ -328,6 +330,11 @@ secrets/
   accounts/<did>/key.hex      the account's signing key
   accounts/<did>/password     bootstrap only: `account add` removes it as its last
                               step; with `serve --init` the operator deletes it
+exports/                      made by the operator at 0700; only the account verbs read it
+  <did>/data/accounts/<did>/  a bundle: the account's directory as above, without
+                              `sessions`, `password` or residue
+  <did>/secrets/accounts/<did>/key.hex
+                              the account's signing key
 ```
 
 - **The directory name is the DID.** A DID admits no `/` (`lib.atsyntax`), and it
@@ -408,7 +415,12 @@ secrets/
   `<status> complete`, the shape of `genesis`), and the next start emits it through the one
   per-account plan that also orders the genesis quartets: the open plan of either kind
   first, then the quartets, then the status events, each in DID order. An absent `status`
-  is `active complete`, which is what every directory written before this had. A
+  is `active complete`, which is what every directory written before this had. Announcing
+  an account active takes three steps, in this order: `#account` with `active=true`, an
+  `#identity` naming its DID and handle, and a `#sync` of its head; every other status event
+  is one. `deactivate` and `activate` refuse an account whose `status` is `<status> unplanned`,
+  as they refuse an open plan: no start has announced it, and a change over it would either
+  lose that event or repeat it. A
   deactivated account is loaded exactly as an active one is (its key read, its repository
   verified, its sessions admitted), so `activate` is no second loading path, and only the
   seam's answers differ. `delete` takes the account out of the hosted set by one
@@ -423,6 +435,36 @@ secrets/
   nothing purges them. The row-by-row argument is the crash matrix's § 10;
   `docs/ops/PDS-DEPLOY.md` § "Deactivating or deleting an account" is the operator's
   procedure.
+- **Exporting and importing an account (MA4b).** `pdsd account export --did D
+  [--force-lock]` and `pdsd account import --did D --hostname X [--force-lock]`, with the
+  server stopped, in the same shape. `exports/` is made by the operator at `0700`: no
+  primitive gives a directory its mode, and a bundle holds a signing key, so the verbs
+  refuse it if it is absent or wider, and never create it. Its authority is `FileRead` and
+  `FileWrite "exports/*"` for `main` alone; `serve` and `pds.service` do not change, so the
+  running server can never read a bundle. An export reads the account the way a start does
+  (`shell.account_load`: the repository under its key, the blobs, the credential) and
+  writes what those loaders return, never a file copy: the bundle is built under
+  `exports/.staging/D/` and published by one `rename`, with `sessions`, `password` and
+  residue absent by construction. It never overwrites a bundle. An import admits the
+  bundle with the same loaders and refuses what the next start would refuse. It places the
+  key first, builds the account under `accounts/.staging/D/` and publishes it by the one
+  `rename` that creates every account, so a kill at any step is finished by running it
+  again, and a re-run after the publish says the account is hosted. It writes `genesis`
+  `complete` and `status` `<T> unplanned`, where `T` is the bundle's status (`active` when
+  it has none), so the next start announces it as an activation does, and never emits a
+  creation `#commit`: that event's `since` is null and its ops would claim that the latest
+  commit created every record of a repository that was created elsewhere. The bundle's
+  `genesis` and `status` progress, and any `sessions`, are discarded: a session token names
+  the account but is signed by a server's own secret. An import refuses a DID that is
+  hosted, and a DID that is tombstoned in any capitals, naming the remedy (remove the
+  tombstone once its `status` is `deleted complete`, or start the server once if it is not
+  yet); so restoring a hosted account from an older bundle is `delete`, a start, removing
+  the tombstone, `import`, a start, and relays see `deleted` and then the activation. It
+  refuses while `events/.staged` exists, because recovery decides a staged entry by the
+  heads hosted when it runs. A bundle is the deployment's own layout restricted to one
+  account, so one is cut out of a whole-directory backup with `tar -xpf`.
+  `docs/ops/PDS-DEPLOY.md` § "Backing up and restoring one account" is the operator's
+  procedure, and the crash matrix's § 11 the argument.
 
 ## 7. Identity and routing
 
@@ -550,12 +592,15 @@ Each is one sprint. An account is hostable end to end after MA3.
 | **MA2** | Is an account one directory? | The §6 layout, per-account keys and signers, event-log recovery over many heads, per-account genesis progress, the upgrade verb and its rehearsal, the server-wide blob budget. Landed 2026-11-17. | yes |
 | **MA3** | Can the operator add an account? | `pds account add` (offline, takes the data lock), `keygen` per account, `listRepos` paging, the deploy and Caddy documentation, a two-account end-to-end gate. Landed 2026-11-17. | additive |
 | **MA4** | Can an account stop being hosted? | Deactivate, activate and delete as operator verbs, `#account` events with status, the `getRepoStatus`, `listRepos` and session states, the tombstone. Landed 2026-11-17. Backup and restore per account: MA4b. | additive |
-| **MA4b** | Can one account be backed up and restored? | `account export` and `account import`, with the `genesis` reset on import extended to `status`; whether a restore may bring back a tombstoned DID; `takendown` and `suspended` as further `AccountStatus` values. | additive |
+| **MA4b** | Can one account be backed up and restored? | `account export` and `account import`; the bundle under `exports/`; an import writes `genesis` `complete` and `status` `<T> unplanned` instead of resetting `genesis`; activation announces `#account`, `#identity` and `#sync`; a restore brings back a tombstoned DID only after the operator removes the tombstone. Landed 2026-11-18. | additive |
 | **MA5** | Can an account be created over the wire? | `createAccount`, gated by an admin credential or invite codes. Depends on the answer to §1. | additive |
 
 Recorded for later, in no milestone yet: a per-account login rate limit; `did:plc`
 accounts (parent Phase 6); disk-backed blob reads (#4372); loading accounts on
-demand.
+demand; `takendown` and `suspended` as further `AccountStatus` values (nothing
+produces either: no verb or route sets one, the `status` file refuses both words,
+and the event type the server had for `suspended` was deleted, so there is no
+producer to design a state for); a verb that removes a tombstone (hand removal stays).
 
 ## 10. Claims probed while writing this
 

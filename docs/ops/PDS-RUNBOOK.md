@@ -345,7 +345,15 @@ asleep or otherwise unavailable:
   other account serving, keeps the account's directory and key as they were,
   and `activate` undoes it. The service is down for the stop and the start, so
   weigh that against the account's exposure. `delete` removes the content and
-  the signing key and cannot be undone except from a backup.
+  the signing key and cannot be undone except from a backup or an exported
+  bundle.
+- **To restore one account during an incident** from its exported bundle, or
+  from a bundle cut out of a whole backup, with the service stopped: `account
+  delete`, a start, remove the tombstone once it reads `deleted complete`,
+  `account import`, a start. That is two starts, so it is a maintenance-window
+  step, not a first response; the procedure, and what relays see, is
+  [Restoring one account over
+  itself](PDS-DEPLOY.md#restoring-one-account-over-itself).
 - **A start that refuses naming a `status` file** (`serve:
   data/accounts/<did>/status: status: …`) found a file no verb and no start
   wrote: it was edited by hand or came from another tree. The refusal is made
