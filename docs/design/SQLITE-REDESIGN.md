@@ -120,8 +120,8 @@ the typed builders, a renderer, the expression evaluator with SQLite's value
 semantics, the scalar function library, the planner, and the join and grouping
 executor.
 
-**A5. Superseded surfaces are still exported.** `sqlite/lib/aggregate.mdk` calls
-itself a compatibility shim that new code should not use. `sqlite/lib/query.mdk` is the
+**A5. Superseded surfaces are still exported.** `aggregate` calls
+itself a compatibility shim that new code should not use. `query` is the
 phase-one "decode, then filter" scan. `render` (`sqlite/lib/select.mdk:809`) produces
 SQL text with `?` placeholders and a bind list for a server that does not exist; the
 engine executes the tree directly, and a second renderer (in `sqlstmt`, now `sqlite/lib/sqlrender.mdk`)

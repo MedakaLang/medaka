@@ -5,9 +5,7 @@
 -- query, a statement.  Every binary node is parenthesized, so the printed text
 -- pins the tree's shape and `parseStmt . renderStmt` is the identity on `Stmt`
 -- (`lib.sqlparse` holds the round-trip examples; `sqlite/dml_probe.mdk`'s render
--- mode has `sqlite3` grade the renders of the corpus).  `lib.select`'s `render`
--- is the other projection: a `?` placeholder and a bind per literal, which is
--- what a real database is handed, and not re-parseable.
+-- mode has `sqlite3` grade the renders of the corpus).
 --
 -- An `IN (SELECT …)` subquery renders by ordinary recursion: `renderSqlExpr`
 -- and `renderCompound` are one group of functions here.

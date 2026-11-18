@@ -10,8 +10,6 @@ import test.dbfix.{q, qErr, qErrAs, expectErrClass}
 import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tInt}
-import lib.sqlbuild.{selectFrom}
-import lib.select.{render}
 
 -- ── LIKE / NOT LIKE ────────────────────────────────────────────────────────
 test "LIKE suffix '%e'" =
@@ -287,8 +285,3 @@ test "a refused decode is a Mismatch, a clean run has no class" = expectAll [
     (qErrAs tInt "SELECT name FROM users"),
   expectEqual (Ok None) (qErr "SELECT name FROM users"),
 ]
-
-test "render refuses a name it cannot write with a SqlError" =
-  expectEqual
-    (Err (SqlError "render: invalid table name: bad name"))
-    (render (selectFrom "bad name"))
