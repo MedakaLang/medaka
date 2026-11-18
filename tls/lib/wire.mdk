@@ -42,7 +42,9 @@
    A `Bounds` whose floor is negative or above its ceiling, or whose
    ceiling is over 2^32 - 1, and a negative size given to `fixed`, are
    refused as `UnusableField`: no length a four-byte prefix holds can
-   overflow an `Int`, and no caller's bounds go unchecked.
+   overflow an `Int`, and no caller's bounds go unchecked. A `readItems`
+   step that consumes no byte is refused the same way, so the loop always
+   ends.
 
    # Opaque contents
 
@@ -258,7 +260,9 @@ uint16Vector field bounds r = do
 {- | The items of a window read one after the other until it is used up,
    in order. `step` reads one item at the window's start from the state so
    far and returns it, the next state and the rest of the window; its first
-   refusal is the result. -}
+   refusal is the result. A step that consumes no byte would never reach the
+   window's end, so it is refused as `UnusableField` at the window's start,
+   naming `readItems`. -}
 export
 readItems : (s -> Reader -> Result CodecError (a, s, Reader)) ->
   s ->
@@ -277,7 +281,11 @@ readFrom step state r acc =
     Ok (reverse acc)
   else do
     (x, next, rest) <- step state r
-    readFrom step next rest (x :: acc)
+    if offsetOf rest <= offsetOf r then
+      Err
+        (UnusableField (offsetOf r) "readItems" "a step that consumed no byte")
+    else
+      readFrom step next rest (x :: acc)
 
 -- | `readItems` for a `step` that keeps no state.
 export

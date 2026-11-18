@@ -28,6 +28,8 @@ import lib.wire.{
   offsetOf,
   opaqueVector,
   prefixWidth,
+  readEach,
+  readItems,
   readerOf,
   remaining,
   uint16,
@@ -398,6 +400,59 @@ test "domain: bounds below zero, upside down or over 2^32 - 1 are refused by rea
       expectEqual
         (Ok (Seen (asBytes [7]) 5 0))
         (opaqueOf 0 4294967295 [0, 0, 0, 1, 7]),
+    ),
+  ]
+
+-- # Items
+
+-- | `readItems` over a step that reads one byte the first time and none after.
+stalls : Reader -> Result CodecError (List Bytes)
+stalls =
+  readItems
+    (n r =>
+      if n == 0 then
+        map ((x, rest) => (x, 1, rest)) (fixed "e" 1 r)
+      else
+        map ((x, rest) => (x, 1, rest)) (fixed "e" 0 r))
+    0
+
+test "domain: readEach reads one item per step until the window is used up, and a step that consumes no byte is refused at the window's start" = expectRows
+  [
+    (
+      "one-byte steps on 3 bytes",
+      expectEqual
+        (Ok [asBytes [1], asBytes [2], asBytes [3]])
+        (readEach (fixed "e" 1) (rd [1, 2, 3])),
+    ),
+    (
+      "two-byte steps on 4 bytes",
+      expectEqual
+        (Ok [asBytes [1, 2], asBytes [3, 4]])
+        (readEach (fixed "e" 2) (rd [1, 2, 3, 4])),
+    ),
+    (
+      "zero-byte steps on an empty window run no step",
+      expectEqual (Ok []) (readEach (fixed "e" 0) (rd [])),
+    ),
+    (
+      "zero-byte steps on 3 bytes",
+      expectEqual
+        (Err (UnusableField 0 "readItems" "a step that consumed no byte"))
+        (readEach (fixed "e" 0) (rd [1, 2, 3])),
+    ),
+    (
+      "a zero-byte step after one byte is refused at that byte's end",
+      expectEqual
+        (Err (UnusableField 1 "readItems" "a step that consumed no byte"))
+        (stalls (rd [1, 2, 3])),
+    ),
+    (
+      "a zero-byte step inside a window is refused at an offset into the input",
+      expectEqual (Err
+        (UnusableField 2 "readItems" "a step that consumed no byte")) (do
+        (_, after) <- uint8 "a" (rd [7, 3, 1, 2, 3])
+        (w, _) <- vector "v" (bounded 0 255) after
+        readEach (fixed "e" 0) w),
     ),
   ]
 
