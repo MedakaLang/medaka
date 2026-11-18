@@ -24,10 +24,8 @@ import test.{
   Expectation,
   expectAll,
   expectEqual,
-  expectLessThan,
   fail,
 }
-import time.{DateTime(..)}
 import lib.algorithms.{
   AlgorithmIdentifier(..),
   SubjectPublicKeyInfo,
@@ -58,11 +56,12 @@ import testkit.build.{
   extensionOf,
   extensionsOf,
   generalizedTimeOf,
+  identifierOf,
   integerOf,
   nameOf,
   nestedSequences,
   nullOf,
-  oidOf as oidElement,
+  oidElement,
   rdnOf,
   sequenceOf,
   subjectPublicKeyInfo,
@@ -72,52 +71,31 @@ import testkit.build.{
   validityOf,
   versionOf,
 }
-import xcrypto.testkit.timing.{bestOf}
-import xcrypto.testkit.wycheproof.{
-  Group(..),
-  Suite(..),
-  asBytes,
-  expectRows,
-  hexField,
-  loadSuite,
-  pattern,
-  strided,
-  suitePath,
+import testkit.shared.{
+  digest,
+  dt,
+  expectLinear,
+  firstPublicKey,
+  mebibyte,
 }
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern, strided}
 
 -- # Helpers (test-local)
-
--- | The OBJECT IDENTIFIER element of `arcs`; empty bytes when none has them, which no row expects.
-oidEl : List Int -> Bytes
-oidEl arcs = optionOrElse (_ => asBytes []) (oidElement arcs)
 
 -- | The `Oid` of `arcs`; a list of arcs the test typed that no OID has is a fault of the test.
 oidV : List Int -> Oid
 oidV arcs = optionOrPanic "certificate_test: arcs that no OID has" (oidOf arcs)
 
--- | The length and hash of `b`, so a large value is compared without the
--- `Debug` of `Bytes`, which is quadratic.
-digest : Bytes -> (Int, Int)
-digest b = (B.length b, hash b)
-
--- | The offset at which `needle` starts in `input`; -1 when it is absent, which no row expects.
+-- | The offset at which `needle` starts in `input`; a needle that is not there is a fault of the test, which stops.
 at : Bytes -> Bytes -> Int
-at needle input = optionOr (-1) (B.indexOf needle input)
+at needle input =
+  optionOrPanic
+    "certificate_test: a needle that is not in the input"
+    (B.indexOf needle input)
 
 -- | The bytes of `s`, in UTF-8.
 ascii : String -> Bytes
 ascii s = encodeUtf8 s
-
--- | A UTC date and time.
-dt : Int -> Int -> Int -> Int -> Int -> Int -> DateTime
-dt y mo d h mi s = DateTime {
-  year = y,
-  month = mo,
-  day = d,
-  hour = h,
-  minute = mi,
-  second = s,
-}
 
 -- # The base certificate
 
@@ -153,11 +131,12 @@ printableTag = Tag { tagClass = Universal, constructed = False, number = 19 }
 
 -- | An AttributeTypeAndValue of `arcs` holding a UTF8String of `text`.
 utf8Attribute : List Int -> String -> Bytes
-utf8Attribute arcs text = attributeOf (oidEl arcs) (tlv 0x0c (ascii text))
+utf8Attribute arcs text = attributeOf (oidElement arcs) (tlv 0x0c (ascii text))
 
 -- | An AttributeTypeAndValue of `arcs` holding a PrintableString of `text`.
 printableAttribute : List Int -> String -> Bytes
-printableAttribute arcs text = attributeOf (oidEl arcs) (tlv 0x13 (ascii text))
+printableAttribute arcs text =
+  attributeOf (oidElement arcs) (tlv 0x13 (ascii text))
 
 issuerName : Bytes
 issuerName = nameOf [
@@ -173,12 +152,8 @@ baseValidity : Bytes
 baseValidity =
   validityOf (utcTimeOf "250101000000Z") (generalizedTimeOf "20500601120000Z")
 
--- | An AlgorithmIdentifier of `arcs` with no parameters.
-identifier : List Int -> Bytes
-identifier arcs = algorithmIdentifierOf (oidEl arcs) None
-
 signatureAlgorithm : Bytes
-signatureAlgorithm = identifier ecdsaSha256Arcs
+signatureAlgorithm = identifierOf ecdsaSha256Arcs None
 
 -- | The signature bytes of the base certificate, a public pattern.
 signatureBytes : Bytes
@@ -197,15 +172,15 @@ keyUsageValue = asBytes [3, 2, 5, 0xa0]
 basicConstraints : Bytes
 basicConstraints =
   extensionOf
-    (oidEl basicConstraintsArcs)
+    (oidElement basicConstraintsArcs)
     (Some (booleanOf True))
     basicConstraintsValue
 
 keyUsage : Bytes
-keyUsage = extensionOf (oidEl keyUsageArcs) None keyUsageValue
+keyUsage = extensionOf (oidElement keyUsageArcs) None keyUsageValue
 
 subjectAltName : Bytes
-subjectAltName = extensionOf (oidEl subjectAltNameArcs) None (asBytes [])
+subjectAltName = extensionOf (oidElement subjectAltNameArcs) None (asBytes [])
 
 baseExtensions : List Bytes
 baseExtensions = [basicConstraints, keyUsage, subjectAltName]
@@ -301,7 +276,7 @@ expectedIdentifier : List Int -> Int -> AlgorithmIdentifier
 expectedIdentifier arcs offset = AlgorithmIdentifier {
   algorithm = oidV arcs,
   parameters = None,
-  encoding = identifier arcs,
+  encoding = identifierOf arcs None,
   offset = offset,
 }
 
@@ -498,27 +473,32 @@ uniqueIdRows spki =
 extensionRows : Bytes -> List (String, Expectation)
 extensionRows spki =
   let p = baseParts spki
-  let first = extensionOf (oidEl basicConstraintsArcs) None (asBytes [1])
+  let first = extensionOf (oidElement basicConstraintsArcs) None (asBytes [1])
   let second =
     extensionOf
-      (oidEl basicConstraintsArcs)
+      (oidElement basicConstraintsArcs)
       (Some (booleanOf True))
       (asBytes [2])
   let twice = [first, second]
   let withExts exts = { p | trailer = [extensionsOf exts] }
-  let oneExt critical =
-    withExts [extensionOf (oidEl keyUsageArcs) (Some critical) keyUsageValue]
-  let extension = extensionOf (oidEl keyUsageArcs) None keyUsageValue
+  let oneExt critical = withExts [
+    extensionOf (oidElement keyUsageArcs) (Some critical) keyUsageValue,
+  ]
+  let extension = extensionOf (oidElement keyUsageArcs) None keyUsageValue
   let flagExtension =
-    extensionOf (oidEl keyUsageArcs) (Some (booleanByte 1)) keyUsageValue
+    extensionOf (oidElement keyUsageArcs) (Some (booleanByte 1)) keyUsageValue
   let flagged = withExts [flagExtension]
   let secondElement = tlv 0xa3 (B.concat [sequenceOf baseExtensions, nullOf])
   let withSecond = { p | trailer = [secondElement] }
   let fourth = integerOf (asBytes [0x77])
-  let longExtension =
-    sequenceOf [oidEl keyUsageArcs, booleanOf True, tlv 4 keyUsageValue, fourth]
+  let longExtension = sequenceOf [
+    oidElement keyUsageArcs,
+    booleanOf True,
+    tlv 4 keyUsageValue,
+    fourth,
+  ]
   let notOctets = tlv 3 (asBytes [0, 0x5a, 0xa5])
-  let wrongTag = sequenceOf [oidEl keyUsageArcs, notOctets]
+  let wrongTag = sequenceOf [oidElement keyUsageArcs, notOctets]
   let keyUsageOnly critical =
     map extensionsOfCert (certificateFromDer (certOf (oneExt critical)))
   [
@@ -565,7 +545,7 @@ extensionRows spki =
           (certificateFromDer (certOf (withExts [extension])))),
     ),
     (
-      "critical encoded 01 01 00 is read as FALSE (D6)",
+      "critical encoded 01 01 00 is read as FALSE",
       expectEqual
         (Ok [
           Extension {
@@ -594,7 +574,7 @@ extensionRows spki =
         (BadContent
           (at flagExtension (certOf flagged)
             + 2
-            + B.length (oidEl keyUsageArcs)
+            + B.length (oidElement keyUsageArcs)
             + 2)
           "BOOLEAN"
           "neither 00 nor ff")
@@ -637,11 +617,11 @@ algorithmRows spki =
     Mismatch
       (outerAlgorithmAt input alg sig)
       "the signature algorithm of the TBSCertificate and the certificate's"
-  let sha384 = identifier ecdsaSha384Arcs
-  let withNull = algorithmIdentifierOf (oidEl ecdsaSha256Arcs) (Some nullOf)
-  let ed25519 = identifier [1, 3, 101, 112]
+  let sha384 = identifierOf ecdsaSha384Arcs None
+  let withNull = identifierOf ecdsaSha256Arcs (Some nullOf)
+  let ed25519 = identifierOf [1, 3, 101, 112] None
   let strayInside =
-    tlv 0x30 (B.concat [oidEl ecdsaSha256Arcs, nullOf, asBytes [0]])
+    tlv 0x30 (B.concat [oidElement ecdsaSha256Arcs, nullOf, asBytes [0]])
   [
     (
       "outer and inner differ in the last byte of the OID",
@@ -852,7 +832,7 @@ constructedUniversalRule =
 
 -- | An attribute of the common name whose value is the element `value`.
 valueAttribute : Bytes -> Bytes
-valueAttribute value = attributeOf (oidEl commonNameArcs) value
+valueAttribute value = attributeOf (oidElement commonNameArcs) value
 
 -- | The issuer of `p` made of the one attribute whose value is `value`.
 valueName : Bytes -> Bytes
@@ -890,14 +870,14 @@ nameRows spki =
       printableAttribute countryArcs "US",
     ],
   ]
-  let noValue = attributeOf (oidEl commonNameArcs) (asBytes [])
+  let noValue = attributeOf (oidElement commonNameArcs) (asBytes [])
   let noValueName = nameOf [rdnOf [noValue]]
   let extra = integerOf (asBytes [0x77])
   let threeParts =
     tlv
       0x30
       (B.concat [
-        oidEl commonNameArcs,
+        oidElement commonNameArcs,
         tlv 0x0c (ascii "x"),
         extra,
       ])
@@ -1189,7 +1169,7 @@ keyRefusal input = do
 
 keyRows : Bytes -> List (String, Expectation)
 keyRows _ =
-  let edAlgorithm = algorithmIdentifierOf (oidEl [1, 3, 101, 112]) None
+  let edAlgorithm = identifierOf [1, 3, 101, 112] None
   let edKey = pattern 3 32
   let ed25519 = subjectPublicKeyInfo edAlgorithm edKey
   let edAt =
@@ -1287,8 +1267,8 @@ patternKey : Bytes
 patternKey =
   subjectPublicKeyInfo
     (algorithmIdentifierOf
-      (oidEl [1, 2, 840, 10045, 2, 1])
-      (Some (oidEl [1, 2, 840, 10045, 3, 1, 7])))
+      (oidElement [1, 2, 840, 10045, 2, 1])
+      (Some (oidElement [1, 2, 840, 10045, 3, 1, 7])))
     (B.concat [asBytes [4], pattern 5 64])
 
 test "domain: the base certificate parses to every part the builder put in" =
@@ -1329,25 +1309,11 @@ test "domain: extensionNamed finds an extension by OID" =
 
 -- # The vendored keys
 
--- | The first group of the vendored suite `name`.
-firstGroup : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Group
-firstGroup name = do
-  suite <- loadSuite (suitePath name)
-  match (suite : Suite).groups
-    [] => Err "\{name} has no group"
-    g :: _ => Ok g
-
--- | The vendored `publicKeyDer` of the first group of `name`.
-vendoredKey : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Bytes
-vendoredKey name = do
-  g <- firstGroup name
-  hexField "publicKeyDer" g.params
-
 test "vendored: the domain rows over the first vendored P-256, P-384 and RSA keys" =
   match (
-    vendoredKey "ecdsa_secp256r1_sha256_test.json",
-    vendoredKey "ecdsa_secp384r1_sha384_test.json",
-    vendoredKey "rsa_signature_2048_sha256_test.json",
+    firstPublicKey "ecdsa_secp256r1_sha256_test.json",
+    firstPublicKey "ecdsa_secp384r1_sha384_test.json",
+    firstPublicKey "rsa_signature_2048_sha256_test.json",
   )
     (Err e, _, _) => fail "could not read the vendored P-256 key: \{e}"
     (_, Err e, _) => fail "could not read the vendored P-384 key: \{e}"
@@ -1367,7 +1333,9 @@ largeArcs k = [1, 3, 6, 1, 4, 1, k]
 -- | The `n` extensions with distinct OIDs `largeArcs 1` to `largeArcs n`, in that order.
 largeExtensions : Int -> List Bytes
 largeExtensions n =
-  map (k => extensionOf (oidEl (largeArcs k)) None (asBytes [k % 256])) [1..=n]
+  map
+    (k => extensionOf (oidElement (largeArcs k)) None (asBytes [k % 256]))
+    [1..=n]
 
 -- | A certificate with the `n` large extensions.
 largeCertificate : Int -> Bytes
@@ -1406,7 +1374,7 @@ test "large: 10^5 extensions with distinct OIDs are read in order" =
     (extensionShape (largeCertificate n))
 
 test "large: a 1 MiB serial is read as encoded" =
-  let content = B.concat [asBytes [1], strided 1 7 1048575]
+  let content = B.concat [asBytes [1], strided 1 7 (mebibyte - 1)]
   let p = baseParts patternKey
   let input = certOf { p | serial = integerOf content }
   expectEqual (Ok (digest content)) (map digest (fieldOf serialOf input))
@@ -1441,18 +1409,9 @@ extensionCount input =
 
 {- | A linear reader costs 4 times as much for 4 times the extensions. One that
    searched a `List` of the OIDs read so far for each extension would cost
-   about 16 times (C-M8). The bound of 10 sits between the two. -}
+   about 16 times. -}
 test "scaling: 4 times the extensions with distinct OIDs are read in under 10 times the time" =
-  let smallN = 6250
-  let largeN = 25000
-  let small = largeCertificate smallN
-  let large = largeCertificate largeN
-  let (smallTime, smallCount) = bestOf 5 (_ => extensionCount small)
-  let (largeTime, largeCount) = bestOf 5 (_ => extensionCount large)
-  expectAll [
-    expectEqual (Ok smallN, Ok largeN) (smallCount, largeCount),
-    expectLessThan (10.0 * smallTime) largeTime,
-  ]
+  expectLinear largeCertificate extensionCount (n => Ok n) 6250
 
 -- | The length of the serial a certificate holds, or the refusal.
 serialLength : Bytes -> Result ParseError Int
@@ -1467,13 +1426,4 @@ serialCertificate n =
   }
 
 test "scaling: a serial 4 times as long is read in under 10 times the time" =
-  let smallN = 4194304
-  let largeN = 16777216
-  let small = serialCertificate smallN
-  let large = serialCertificate largeN
-  let (smallTime, smallLen) = bestOf 5 (_ => serialLength small)
-  let (largeTime, largeLen) = bestOf 5 (_ => serialLength large)
-  expectAll [
-    expectEqual (Ok smallN, Ok largeN) (smallLen, largeLen),
-    expectLessThan (10.0 * smallTime) largeTime,
-  ]
+  expectLinear serialCertificate serialLength (n => Ok n) (4 * mebibyte)

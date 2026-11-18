@@ -6,7 +6,7 @@
    `2.999.3` is `88 37 03` in X.690 § 8.19.5); none is read back from the
    reader under test. The rows are pure and also run under the interpreter.
    The builder is held against the vendored keys' own encodings in
-   `algorithms_test`, which rebuilds each of the 238 and compares the bytes. -}
+   `algorithms_test`, which rebuilds each of them and compares the bytes. -}
 import bytes.{Bytes}
 import bytes as B
 import list.{replicate}
@@ -23,13 +23,16 @@ import testkit.build.{
   extensionOf,
   extensionsOf,
   generalizedTimeOf,
+  identifierOf,
   integerOf,
   lengthField,
   nameOf,
   nestedSequences,
   nullOf,
   octetStringOf,
+  oidChecked,
   oidContent,
+  oidElement,
   oidOf,
   rdnOf,
   rsaPublicKey,
@@ -174,6 +177,38 @@ test "oidContent and oidOf encode arcs as X.690 § 8.19 does" = expectRows [
 -- | `1.2.840` as an OBJECT IDENTIFIER element.
 someOid : Bytes
 someOid = asBytes [6, 3, 0x2a, 0x86, 0x48]
+
+test "oidChecked refuses arcs no OID has; oidElement and identifierOf take the arcs of an OID" = expectRows
+  [
+    ("1.2.840", expectEqual (Ok someOid) (oidChecked [1, 2, 840])),
+    (
+      "no arcs",
+      expectEqual (Err "no OBJECT IDENTIFIER has the arcs []") (oidChecked []),
+    ),
+    (
+      "one arc",
+      expectEqual (Err "no OBJECT IDENTIFIER has the arcs [1]") (oidChecked [1]),
+    ),
+    (
+      "1.40",
+      expectEqual
+        (Err "no OBJECT IDENTIFIER has the arcs [1, 40]")
+        (oidChecked [1, 40]),
+    ),
+    ("oidElement", expectEqual someOid (oidElement [1, 2, 840])),
+    (
+      "identifierOf, no parameters",
+      expectEqual
+        (algorithmIdentifierOf someOid None)
+        (identifierOf [1, 2, 840] None),
+    ),
+    (
+      "identifierOf, NULL parameters",
+      expectEqual
+        (algorithmIdentifierOf someOid (Some nullOf))
+        (identifierOf [1, 2, 840] (Some nullOf)),
+    ),
+  ]
 
 test "algorithmIdentifier is a SEQUENCE of the OID and the parameters when given" = expectRows
   [

@@ -1,0 +1,95 @@
+{- | Helpers the tests of the x509 project share.
+
+   Like `testkit.build` it imports no module of `x509/lib`, so nothing it
+   makes is produced by the code under test. It takes the stdlib,
+   `xcrypto.testkit.wycheproof` for the vendored suites and
+   `xcrypto.testkit.timing` for the clock. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{Expectation, expectAll, expectEqual, expectLessThan}
+import time.{DateTime(..)}
+import xcrypto.testkit.timing.{bestOf}
+import xcrypto.testkit.wycheproof.{
+  Group(..),
+  Suite(..),
+  hexField,
+  loadSuite,
+  suitePath,
+}
+
+-- # Sizes
+
+-- | 2^20, the size of the large inputs of the `large:` and `scaling:` rows.
+export
+mebibyte : Int
+mebibyte = 1048576
+
+-- # Values
+
+{- | The length and hash of `b`, so a large value is compared without the
+   `Debug` of `Bytes` that `expectEqual` computes, which is quadratic. -}
+export
+digest : Bytes -> (Int, Int)
+digest b = (B.length b, hash b)
+
+-- | A UTC date and time.
+export
+dt : Int -> Int -> Int -> Int -> Int -> Int -> DateTime
+dt y mo d h mi s = DateTime {
+  year = y,
+  month = mo,
+  day = d,
+  hour = h,
+  minute = mi,
+  second = s,
+}
+
+-- # The vendored suites
+
+-- | The first group of the vendored suite `name`.
+export
+firstGroup : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Group
+firstGroup name = do
+  suite <- loadSuite (suitePath name)
+  match (suite : Suite).groups
+    [] => Err "\{name} has no group"
+    g :: _ => Ok g
+
+-- | The vendored `publicKeyDer` of the first group of the suite `name`.
+export
+firstPublicKey : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Bytes
+firstPublicKey name = do
+  g <- firstGroup name
+  hexField "publicKeyDer" g.params
+
+-- # Scaling
+
+{- | A reader is linear when 4 times the input costs under 10 times the time.
+   A reader that rescans what it has read once per element costs 16 times, so
+   the bound sits between the two. -}
+growth : Int
+growth = 4
+
+bound : Float
+bound = 10.0
+
+{- | `read` over `build n` and `build (4 * n)`, each the fastest of five runs:
+   what it returns must equal `answer` at that size, and the large input must
+   cost under 10 times the small one. -}
+export
+expectLinear : (Eq r, Debug r) =>
+  (Int -> a) ->
+  (a -> r) ->
+  (Int -> r) ->
+  Int ->
+  <Clock> Expectation
+expectLinear build read answer smallN =
+  let largeN = growth * smallN
+  let small = build smallN
+  let large = build largeN
+  let (smallTime, smallResult) = bestOf 5 (_ => read small)
+  let (largeTime, largeResult) = bestOf 5 (_ => read large)
+  expectAll [
+    expectEqual (answer smallN, answer largeN) (smallResult, largeResult),
+    expectLessThan (bound * smallTime) largeTime,
+  ]

@@ -1,0 +1,104 @@
+{- | `testkit.shared` against what each helper is for.
+
+   The `domain:` rows are pure and also run under the interpreter. The
+   `vendored:` row reads a file and the `scaling:` rows read a clock, so they
+   run natively only. -}
+import bytes.{Bytes}
+import test.{
+  expectAll,
+  expectEqual,
+  expectErr,
+  expectNotEqual,
+  expectationTag,
+  fail,
+}
+import time.{DateTime(..)}
+import testkit.shared.{
+  digest,
+  dt,
+  expectLinear,
+  firstGroup,
+  firstPublicKey,
+  mebibyte,
+}
+import xcrypto.testkit.wycheproof.{
+  Group(..),
+  Suite(..),
+  asBytes,
+  expectRows,
+  hexField,
+  loadSuite,
+  suitePath,
+}
+
+test "domain: mebibyte is 2^20" = expectEqual (1024 * 1024) mebibyte
+
+test "domain: digest is the length and a hash of the bytes, so equal lengths with other bytes differ" =
+  let a = asBytes [1, 2, 3]
+  let b = asBytes [1, 2, 4]
+  expectRows [
+    ("the length", expectEqual 3 (fst (digest a))),
+    ("the hash is of the bytes", expectEqual (snd (digest a)) (hash a)),
+    ("the same bytes", expectEqual (digest a) (digest (asBytes [1, 2, 3]))),
+    ("other bytes of the same length", expectNotEqual (digest a) (digest b)),
+    ("another length", expectNotEqual (digest a) (digest (asBytes [1, 2]))),
+  ]
+
+test "domain: dt is the date and time of its six fields in order" =
+  expectEqual
+    DateTime {
+      year = 1999,
+      month = 12,
+      day = 31,
+      hour = 23,
+      minute = 59,
+      second = 58,
+    }
+    (dt 1999 12 31 23 59 58)
+
+-- | The `publicKeyDer` of every group of the vendored suite `name`.
+keysOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Bytes)
+keysOf name = do
+  suite <- loadSuite (suitePath name)
+  traverse (g => hexField "publicKeyDer" g.params) (suite : Suite).groups
+
+test "vendored: firstPublicKey is the key of the suite's first group, not of another" =
+  let name = "rsa_signature_2048_sha256_test.json"
+  match (keysOf name, firstPublicKey name)
+    (Err e, _) => fail "could not read the vendored keys: \{e}"
+    (_, Err e) => fail "could not read the first key: \{e}"
+    (Ok (first :: second :: _), Ok key) => expectAll [
+      expectEqual (digest first) (digest key),
+      expectNotEqual (digest second) (digest key),
+    ]
+    (Ok _, Ok _) => fail "\{name} has fewer than two groups"
+
+test "vendored: firstGroup of a suite that does not exist is an error" =
+  expectErr (map (_ => ()) (firstGroup "no_such_suite.json"))
+
+-- | The sum of 1 to `n`, by one pass over them.
+sumTo : Int -> Int
+sumTo n = sum [1..=n]
+
+-- | The sum of 1 to `n`, by counting each prefix again: the square of `n`.
+sumByPrefixes : Int -> Int
+sumByPrefixes n = sum (map (i => length [1..=i]) [1..=n])
+
+-- | The sum of 1 to `n`, from the formula.
+triangle : Int -> Int
+triangle n = n * (n + 1) / 2
+
+test "scaling: expectLinear passes a reader whose cost grows with its input" =
+  expectEqual
+    "Pass"
+    (expectationTag (expectLinear identity sumTo triangle 100000))
+
+test "scaling: expectLinear fails a reader whose cost grows with the square of its input" =
+  expectEqual
+    "Fail"
+    (expectationTag (expectLinear identity sumByPrefixes triangle 1000))
+
+test "scaling: expectLinear fails a reader that answers wrongly" =
+  expectEqual
+    "Fail"
+    (expectationTag (expectLinear identity sumTo (n => triangle n + 1) 100000))

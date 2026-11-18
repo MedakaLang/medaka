@@ -109,14 +109,34 @@ export
 oidOf : List Int -> Option Bytes
 oidOf arcs = map (tlv 0x06) (oidContent arcs)
 
+-- | The OBJECT IDENTIFIER element of `arcs`, or why no OID has them.
+export
+oidChecked : List Int -> Result String Bytes
+oidChecked arcs = match oidOf arcs
+  None => Err "no OBJECT IDENTIFIER has the arcs \{debug arcs}"
+  Some element => Ok element
+
+{- | The OBJECT IDENTIFIER element of `arcs`, for a test that types its arcs:
+   arcs that no OID has are a fault of the test, which stops. -}
+export
+oidElement : List Int -> Bytes
+oidElement arcs = match oidChecked arcs
+  Err why => panic why
+  Ok element => element
+
 -- # Structures
 
 {- | An AlgorithmIdentifier: `oid` (an OBJECT IDENTIFIER element) and, when
    given, `parameters` (one element). -}
 export
 algorithmIdentifierOf : Bytes -> Option Bytes -> Bytes
-algorithmIdentifierOf oid parameters =
-  sequenceOf (oid :: optionOr [] (map (p => [p]) parameters))
+algorithmIdentifierOf oid parameters = sequenceOf (oid :: toList parameters)
+
+-- | An AlgorithmIdentifier of the OID of `arcs` and, when given, `parameters`.
+export
+identifierOf : List Int -> Option Bytes -> Bytes
+identifierOf arcs parameters =
+  algorithmIdentifierOf (oidElement arcs) parameters
 
 {- | An RSAPublicKey: the unsigned INTEGERs of the modulus and the exponent,
    given as big-endian magnitudes. -}
@@ -182,8 +202,7 @@ versionOf n = tlv 0xa0 (integerOf (asBytes [n]))
 export
 extensionOf : Bytes -> Option Bytes -> Bytes -> Bytes
 extensionOf extnId critical value =
-  sequenceOf
-    (extnId :: optionOr [] (map (c => [c]) critical) ++ [octetStringOf value])
+  sequenceOf (extnId :: toList critical ++ [octetStringOf value])
 
 -- | The `[3]` EXPLICIT field holding a SEQUENCE of the given Extension elements.
 export
