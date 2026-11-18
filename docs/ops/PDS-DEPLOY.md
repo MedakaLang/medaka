@@ -634,7 +634,9 @@ What has to be in a backup, and why `getRepo` alone is not one: `data/layout`;
 for each account, under `<data>/accounts/<did>/`, the repository blocks
 (`blocks`), the blobs (`blobs` — not in the CAR; a blob is not part of the
 signed block graph), the head pointer (`head`), the account credential
-(`credential`), `handle`, `genesis`, `preferences` and `sessions`; the event log
+(`credential`), `handle`, `genesis`, `status` (once a verb has written one),
+`preferences` and `sessions`; the tombstone of every account that was deleted
+(`<data>/accounts/.deleted/`); the event log
 (`<data>/events`); the session-token secret (whichever of `secrets/token.hex` or
 `<data>/session-secret` this deployment uses); and **every account's signing
 key** (`secrets/accounts/<did>/key.hex`). Losing a signing key loses the ability
@@ -698,6 +700,17 @@ This procedure is rehearsed by a gate, not only written down: case 33 of
 separate data directory, starts a server on the restored copy, and requires
 that server's `getRepo` export to byte-match the original's, both blobs to come
 back under their declared media types, and a new signed write to be accepted.
+
+**A backup taken before a delete brings the account back.** A whole-directory
+backup holds what the directory held when it was taken: the account's
+repository, its credential and its signing key, and no tombstone. Restored, the
+account is hosted again and ACTIVE, and its past events are in the restored log.
+A relay that saw `deleted` for the DID when the delete was announced has no way
+to know that. After restoring a backup older than a delete, run `pdsd account
+delete --did <did>` against the restored directory again (with the restored
+server stopped), and start it: the next start emits `deleted` once more.
+Backing up and restoring one account at a time is a later milestone; this
+procedure restores the whole directory or nothing.
 
 ## Scheduled encrypted backups
 
@@ -1372,6 +1385,167 @@ the box and are not exercised there. This section's commands were also run once 
 a scratch directory standing in for `/opt/pds`, with `--hostname` and a `Host`
 header standing in for DNS and Caddy. They have **not** been run against the live
 box: the first real second account is the operator's.
+
+## Deactivating or deleting an account
+
+Three verbs change whether the server hosts an account. Each is run **with the
+server stopped**: it takes the data-directory lock, as `account add` does, and
+a running server refuses it with the directory untouched. None of them writes
+the event log; the next start emits the event, once, even if that start is
+killed and run again.
+
+| Verb | What it does | What the next start emits |
+|---|---|---|
+| `pdsd account deactivate --did <did>` | Keeps the account's directory and key, and stops serving its content: reads of its repository answer `RepoDeactivated`, its writes are refused, `getRepoStatus` and `listRepos` say `active: false, status: "deactivated"`, and a login answers with `active: false`. | `#account` with `active=false status=deactivated`, after any account's genesis events that are still owed. |
+| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then a `#sync` of the account's head. |
+| `pdsd account delete --did <did>` | Takes the account out of the hosted set, removes its repository, blobs, sessions, credential and handle, and removes its signing key and password file. Leaves a tombstone. **Not reversible** (see "Backup and restore"). | `#account` with `active=false status=deleted`, once. |
+
+`--force-lock` is the same flag, with the same meaning, as for `account add`
+(step 4 there): for a lock a dead server left behind, never a substitute for
+stopping the server.
+
+**Procedure.** The sequence is the same for each verb, from `/opt/pds`:
+
+1. **Stop `pds`** and wait for it to finish ("Stopping the server"):
+
+   ```sh
+   systemctl stop pds
+   ```
+
+2. **Run the verb, as the service account**, naming the DID:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account deactivate --did did:web:<hostname>
+   ```
+
+   It takes about three seconds when a stopped server's lock is still on disk,
+   and says so. It prints two lines and no secret, here for `deactivate`:
+
+   ```text
+   account deactivate: data directory lock: reclaimed after 3s with no heartbeat from the previous holder
+   account deactivate: did:web:<hostname> is deactivated; the next start emits #account active=false status=deactivated
+   ```
+
+   `activate` prints `… is active; the next start emits #account active=true,
+   then a #sync of its head`. `delete` prints:
+
+   ```text
+   account delete: did:web:<hostname> is deleted: its content, key and password are removed, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; the next start emits #account active=false status=deleted
+   ```
+
+   Running a verb over an account already in the state it asks for exits 0,
+   says `is already deactivated` (or `active`, or `deleted`) and writes
+   nothing, not even the lock. An `activate` run before any start has announced
+   an earlier `deactivate` cancels it: the account is active again and the next
+   start emits nothing for it. `deactivate` over an unannounced `activate` is
+   the mirror.
+
+   🚨 **Run it as the service account, never as root.** This is the mechanism
+   "Adding an account" step 7 measured: a file the verb creates as root under
+   `data/accounts/` is `root:root` at `0600`, which `pds` cannot read, and the
+   next start refuses for **every** account until the ownership is fixed
+   (`chown -R pds:pds data secrets`). That measurement was of `account add`;
+   these verbs write through the same call, and the failure was not separately
+   reproduced for them.
+
+3. **Start `pds`**, wait for `serve: listening on`, and look for the event's
+   effect:
+
+   ```sh
+   systemctl start pds
+   journalctl -u pds -n 20 --no-pager | grep -E 'serve: (config|event log|stats)'
+   ```
+
+   Expect `serve: config accounts=<n> …` (after a `delete`, one fewer),
+   `serve: event log recovery: settled`, and one `serve: stats account did=<did> …`
+   line per hosted account: a deactivated account is still hosted and keeps its
+   line, and a deleted one has none. As in "Adding an account" step 8, a start
+   right after a stop reclaims the old lock and takes about three seconds.
+
+**Verify**, from the box, with the server running. After a `deactivate`:
+
+```sh
+curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepoStatus?did=<did>'
+curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getRepo?did=<did>'
+curl -sS http://127.0.0.1:8080/xrpc/com.atproto.sync.listRepos
+f=$(mktemp); curl -sS --no-buffer -m 3 \
+  'ws://127.0.0.1:8080/xrpc/com.atproto.sync.subscribeRepos?cursor=0' > "$f"
+grep -a -oE 'deactivated|deleted' "$f" | sort | uniq -c
+```
+
+- `getRepoStatus` answers `{"did":"<did>","active":false,"status":"deactivated"}`,
+  with no `rev`.
+- `getRepo` (and `getLatestCommit`, `getRecord`, `describeRepo`) answers `400`
+  `RepoDeactivated`.
+- `listRepos` keeps the account's row, with `"active":false,"status":"deactivated"`.
+- The last command prints `1 deactivated` for the first deactivation in this
+  log: the one `#account` event. (curl stops at its time limit with exit 28, as
+  in "Adding an account".)
+- After `activate`, `getRepoStatus` answers `{"did":"<did>","active":true,"rev":"<rev>"}`,
+  and the log holds an `#account` and a `#sync` event for the DID after the
+  deactivation.
+- After a `delete`, `getRepoStatus` and `getRepo` for the DID answer `400`
+  `RepoNotFound`, as for a DID never hosted; `/.well-known/did.json` and
+  `/.well-known/atproto-did` at the account's host answer `404`; its login
+  answers as an unknown identifier's does; `listRepos` omits it; and the same
+  `grep` prints `1 deleted`.
+
+**The tombstone, and how to host a deleted DID again.** `delete` commits by one
+`rename` of `data/accounts/<did>/` to `data/accounts/.deleted/<did>/`, writes
+that directory's `status` file, removes everything else in it and the account's
+`secrets/accounts/<did>/`, and last of all that key and password. The result,
+once the next start has run, is one file:
+
+```sh
+ls -A data/accounts/.deleted/did:web:<hostname>/        # status
+cat data/accounts/.deleted/did:web:<hostname>/status    # deleted complete
+```
+
+The server hosts the listing of `data/accounts/` minus `.staging` and
+`.deleted`, reads no key for a tombstone, and refuses `account add` of the same
+DID, in any capitals, so a deleted account is never hosted again by accident:
+
+```text
+account add: did:web:<hostname> was deleted from this server, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written
+```
+
+To host the DID again, remove the tombstone as the service account, write a new
+key with `keygen` (the delete removed the old one, so `keygen` does not refuse),
+write the password file, and add the account as in "Adding an account" steps 5
+to 8:
+
+```sh
+cd /opt/pds && runuser -u pds -- rm -r data/accounts/.deleted/did:web:<hostname>
+```
+
+The next start emits a new genesis quartet for it. That is a new repository
+under a new key, not the old one restored. Whether a relay that has seen
+`deleted` for the DID takes it back was not run against a relay.
+
+A delete does not purge the DID's past events: they stay in the event log
+until its retention (three days) sweeps them, which is the time-limited
+backfill window the account lifecycle guide says need not be purged. The
+handle is free the moment the account directory is gone.
+
+**What the verbs refuse.** Every refusal is made before anything is written
+(or, for the lock, before the lock is taken), leaves `data/` and `secrets/`
+byte for byte as they were, prints `account <verb>: <message>` on stderr and
+exits 1. Quoted from a run, with the DIDs shortened to `<did>`:
+
+| The verb says | What it means | What to do |
+|---|---|---|
+| `data directory data/ is already locked by another process (…): a running server, or another process holding the lock. …` | A server or another operator verb holds the lock. | `systemctl stop pds`. `--force-lock` only if no live process holds it. |
+| `<did> is not hosted here: data/accounts/<did>/ does not exist and no tombstone names it. Nothing was written` | The DID is not hosted. | Check the DID (`ls data/accounts`). |
+| `<did> was deleted: data/accounts/.deleted/<did>/ is its tombstone, and a deleted account has no hosting status to change. Nothing was written` | `deactivate` or `activate` over a deleted account. | Nothing; see the tombstone section above to host it again. |
+| `<did>'s genesis file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written` | The account's own events are half announced (`status` instead of `genesis` for a status event; a `delete` is refused over either). | Do as it says: start the server once and stop it. |
+| `data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; nothing was written` | `delete` only: a start was cut off mid-write. | The same. |
+| `<did> is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing was written` | `delete` of the last account. | Add another account first. |
+| `<did> differs only by case from the deleted account whose tombstone is data/accounts/.deleted/<other>/; … Move that tombstone aside first; nothing was written` | `delete` where a tombstone differs from the DID only in capitals. | Move that tombstone aside. |
+| `… The next start would refuse this directory too; nothing was written` | `data/` itself would make a start refuse (a damaged `status` or `genesis` file in any account, say). | Fix what the message names; the start would refuse it the same way. |
+
+A delete cut off partway (the process killed, the lock taken away) leaves the
+account either still hosted, or a tombstone with some of its content left. Run
+the same `delete` again: every step is resumable and a re-run finishes it.
 
 ## Upgrade note: pre-existing secrets at a wider mode
 

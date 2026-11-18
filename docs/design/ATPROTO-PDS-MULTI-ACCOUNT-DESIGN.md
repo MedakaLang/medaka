@@ -1,10 +1,12 @@
 # atproto PDS: hosting more than one account
 
-**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`), MA2 (`pds-b-an-account-is-one-directory`) and MA3 (`pds-c-an-operator-can-add-an-account`) are built on `pds-multi-account`; MA4 onward are not. Work lands on the long-running
+**Status:** PARTIAL (2026-11-17). MA1 (`pds-a-request-names-its-account`), MA2 (`pds-b-an-account-is-one-directory`), MA3 (`pds-c-an-operator-can-add-an-account`) and MA4 (deactivate, activate and delete, without backup and restore of one account) are built on `pds-multi-account`; MA4b and MA5 are not. Work lands on the long-running
 branch `pds-multi-account` (cut from `1a46b2288`) until CI is available again. The
 first sprint, `pds-a-request-names-its-account`, covers milestone MA1 below. After MA3 an
 operator can add an account to a stopped server (§6, `docs/ops/PDS-DEPLOY.md`
 § "Adding an account"), and the server hosts every account `data/accounts/` lists.
+After MA4 the operator can also deactivate, activate and delete one (§6, § "Deactivating or
+deleting an account").
 
 The crash matrix that grades the on-disk rules (row IDs G*, M*, R*, E*, UP*, X*; decisions
 D-a to D-o) is [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md).
@@ -164,13 +166,28 @@ handler is now a pair.
 
 - The **account handler** has today's `Handler` shape plus the addressed account:
   it receives one `Account` and one `Store` and returns a successor `Store`. All of
-  `pds/lib/handlers.mdk`'s `apply*` functions keep their signatures.
+  `pds/lib/handlers.mdk`'s `apply*` functions keep their signatures, except the handlers
+  that report a hosting status (MA4, below).
 - The **server handler** receives the `Hosting` read-only and returns a `Response`.
   It has no successor to return, so a server-wide route cannot transition anything.
 
 After an account handler returns, the seam writes the successor `Store` back under
 the addressed account and reports which account that was, so the shell knows which
 directory to persist.
+
+**The hosting status (MA4).** A hosted account is `Active` or `Deactivated`
+(`AccountStatus` in `lib.hosting`). It is kept in `Hosting` beside the account, and not
+in `Store`, because it is a fact about the host, not about the repository. The seam
+decides what a deactivated account is answered, once, before any handler runs. Each
+endpoint declares, beside its auth policy and its addressing, whether it answers for an
+inactive account (`AnswersWhenInactive`) or refuses (`RefusesWhenInactive`, the default for
+a route that says nothing), because neither of the other two can tell `getSession` from
+`createRecord` or `getRepoStatus` from `getRepo`. The proxy and service-auth path
+addresses an account through `proxyCaller` and makes the same decision there. The
+handlers that report a status (`getRepoStatus`, the `listRepos` row, `createSession`,
+`refreshSession`, `getSession`) are handed it as `ServerView.accountStatus`, which is how
+"all `apply*` keep their signatures" is amended: for exactly those handlers, and for no
+other. The route-by-route answers are the crash matrix's § 10.1.
 
 ### 4.4 Resolving a credential across accounts
 
@@ -304,6 +321,8 @@ data/
     head  blocks/  blobs/     as data/ holds them today
     credential  preferences  sessions
     genesis                   genesis-event progress (§5)
+    status                    the hosting status and its event's progress (absent: active)
+  accounts/.deleted/<did>/    a deleted account's tombstone: its `status` file alone
 secrets/
   token.hex                   the server's, optional, as today
   accounts/<did>/key.hex      the account's signing key
@@ -315,7 +334,8 @@ secrets/
   starts with `did:`, so it is never `.` or `..`. The function that forms the path
   takes an admitted `Account`, not a string. An operator can read the directory
   listing.
-- **The set of hosted accounts is the listing of `data/accounts/`.** There is no
+- **The set of hosted accounts is the listing of `data/accounts/`, minus `.staging`
+  and `.deleted`.** There is no
   separate roster to disagree with it. `--did` and `--handle` leave the unit's
   command line and are accepted only with `--init`; `--hostname` stays. A
   directory whose name is not its account's DID, one without a `handle`, and two
@@ -380,6 +400,29 @@ secrets/
   running it again. The row-by-row crash argument is
   [`ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`](ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md)
   § 9; `com.atproto.sync.listRepos` pages over the hosted accounts in DID order.
+- **Deactivating, activating and deleting (MA4).** `pdsd account deactivate|activate|delete
+  --did D [--force-lock]`, with the server stopped, in `account add`'s shape: observe, plan
+  purely, refuse with nothing written, take the lock, observe and plan again, apply. No
+  verb writes `events/`. Each writes the progress of the event the next start owes into
+  `status`, one LF-terminated line (`<status> unplanned`, `<status> planned <k> <S>` or
+  `<status> complete`, the shape of `genesis`), and the next start emits it through the one
+  per-account plan that also orders the genesis quartets: the open plan of either kind
+  first, then the quartets, then the status events, each in DID order. An absent `status`
+  is `active complete`, which is what every directory written before this had. A
+  deactivated account is loaded exactly as an active one is (its key read, its repository
+  verified, its sessions admitted), so `activate` is no second loading path, and only the
+  seam's answers differ. `delete` takes the account out of the hosted set by one
+  `rename` of its directory to `accounts/.deleted/D/`, writes `status` there, removes the
+  content and then the account's key and password. It refuses while `events/.staged`
+  exists (recovery runs before a directory is removed), and while it is the last hosted
+  account (a start with none is refused). The tombstone is why a deleted DID is never
+  hosted again by accident: `account add` refuses it, naming the tombstone, and to host
+  the DID again the operator removes the tombstone by hand and adds it with a new key. A
+  deleted DID answers as one never hosted (`RepoNotFound`, `404` on the well-knowns, the
+  login decoy). Its past events stay in the log until the three-day retention sweeps them;
+  nothing purges them. The row-by-row argument is the crash matrix's § 10;
+  `docs/ops/PDS-DEPLOY.md` § "Deactivating or deleting an account" is the operator's
+  procedure.
 
 ## 7. Identity and routing
 
@@ -506,7 +549,8 @@ Each is one sprint. An account is hostable end to end after MA3.
 | **MA1** | Does every request name its account before a handler runs? | `Hosting`, `PdsHost`, addressing, the two-handler seam, cross-account credential resolution, the login decoy, by-host well-knowns, the isolation tests. The shell threads a `Hosting` that holds the one account it loads today. Landed 2026-11-17. | none |
 | **MA2** | Is an account one directory? | The §6 layout, per-account keys and signers, event-log recovery over many heads, per-account genesis progress, the upgrade verb and its rehearsal, the server-wide blob budget. Landed 2026-11-17. | yes |
 | **MA3** | Can the operator add an account? | `pds account add` (offline, takes the data lock), `keygen` per account, `listRepos` paging, the deploy and Caddy documentation, a two-account end-to-end gate. Landed 2026-11-17. | additive |
-| **MA4** | Can an account stop being hosted? | Deactivate and delete, `#account` events with status, `getRepoStatus` states, backup and restore per account. | additive |
+| **MA4** | Can an account stop being hosted? | Deactivate, activate and delete as operator verbs, `#account` events with status, the `getRepoStatus`, `listRepos` and session states, the tombstone. Landed 2026-11-17. Backup and restore per account: MA4b. | additive |
+| **MA4b** | Can one account be backed up and restored? | `account export` and `account import`, with the `genesis` reset on import extended to `status`; whether a restore may bring back a tombstoned DID; `takendown` and `suspended` as further `AccountStatus` values. | additive |
 | **MA5** | Can an account be created over the wire? | `createAccount`, gated by an admin credential or invite codes. Depends on the answer to §1. | additive |
 
 Recorded for later, in no milestone yet: a per-account login rate limit; `did:plc`
