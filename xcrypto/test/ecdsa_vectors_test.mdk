@@ -329,7 +329,8 @@ bestVerify sm sig = bestOf 10 (_ => verifyEcdsa sm.key sm.msg sig)
    bytes; a quadratic one, 16. This row does not hold the order of the checks
    (range before arithmetic), because the arithmetic on a number is linear in
    its length too: a verifier that checks the range after the equation passes
-   it. `orderRow` holds the order. -}
+   it. `orderRow` holds that the range check precedes the point
+   multiplication. -}
 scalingRows : Sample -> <Clock> Expectation
 scalingRows sm =
   let bigR x = derOfContents (huge x) (asBytes [1])
@@ -352,12 +353,14 @@ test "an r or s of 512 KiB is refused in linear time: 512 KiB costs under 10 tim
     Ok (p256, p384) => expectAll [scalingRows p256, scalingRows p384]
 
 {- | An `r` of 512 KiB is refused in less time than one in-range verify on the
-   same key: the range check comes before any arithmetic, so the refusal
-   costs the DER read and one comparison. A range check after the equation
-   adds the equation's fixed cost (a digest, a `modPow`, a point
-   multiplication) to arithmetic on 512 KiB, and that is dearer than a verify
-   of an in-range `r`. The key is P-384's, where the verify is dearest
-   against the refusal; P-256's margin is thinner. -}
+   same key: the range check comes before the point multiplication (`mulAdd`,
+   the dominant cost of a verify), so the refusal costs the DER read and one
+   comparison. A range check after `mulAdd` adds a point multiplication to
+   arithmetic on 512 KiB, and that is dearer than a verify of an in-range
+   `r`. This does not pin that the range check precedes the digest or the
+   `modPow`: a check placed after both and before `mulAdd` passes. The key is
+   P-384's, where the verify is dearest against the refusal; P-256's margin is
+   thinner. -}
 orderRow : Sample -> <Clock> Expectation
 orderRow sm =
   let (verify, answerVerify) = bestVerify sm sm.sig
