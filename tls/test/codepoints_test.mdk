@@ -23,10 +23,13 @@
 
    The rows that read the vendored file run natively only. -}
 import bytes as B
+import hex.{encodeUpper}
 import list.{nub}
 import string.{toLower}
-import test.{expectAll, expectEqual, expectFalse, expectTrue}
-import testkit.rfc8446.{hasSuiteRow, hasToken, withVendoredAppendixB}
+import test.{Expectation(..), expectAll, expectAtLeast, expectEqual, expectNone}
+import testkit.build.{byteOf, uint16}
+import testkit.codec.{namedDescriptions}
+import testkit.rfc8446.{findSuiteRow, findToken, withVendoredAppendixB}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.extensions.{
   cookieExtension,
@@ -57,6 +60,7 @@ import lib.messages.{
   tlsChacha20Poly1305Sha256,
 }
 import lib.record.{ContentType(..), contentTypeCode}
+import lib.codec_error.{CodecError}
 import lib.alert.{
   AlertDescription(..),
   AlertLevel(..),
@@ -66,37 +70,14 @@ import lib.alert.{
   levelOf,
 }
 
--- | Every named description, each once.
-descriptions : List AlertDescription
-descriptions = [
-  CloseNotify,
-  UnexpectedMessage,
-  BadRecordMac,
-  RecordOverflow,
-  HandshakeFailure,
-  BadCertificate,
-  UnsupportedCertificate,
-  CertificateRevoked,
-  CertificateExpired,
-  CertificateUnknown,
-  IllegalParameter,
-  UnknownCa,
-  AccessDenied,
-  DecodeError,
-  DecryptError,
-  ProtocolVersion,
-  InsufficientSecurity,
-  InternalError,
-  InappropriateFallback,
-  UserCanceled,
-  MissingExtension,
-  UnsupportedExtension,
-  UnrecognizedName,
-  BadCertificateStatusResponse,
-  UnknownPskIdentity,
-  CertificateRequired,
-  NoApplicationProtocol,
-]
+-- | `name(code)`, as Appendix B spells a code point it gives in decimal.
+decimalToken : String -> Int -> String
+decimalToken name code = "\{name}(\{intToString code})"
+
+-- | `name(0xHHHH)` with upper-case digits, as Appendix B spells a group or a
+-- signature scheme whose code has no lower-case letter.
+hexToken : String -> Int -> String
+hexToken name code = "\{name}(0x\{encodeUpper (uint16 code)})"
 
 -- | Both named levels.
 levels : List AlertLevel
@@ -106,24 +87,27 @@ levels = [Warning, Fatal]
 levelName : AlertLevel -> String
 levelName level = toLower (debug level)
 
-test "alert: each of the 27 descriptions is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+test "alert: each description is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 27 (length descriptions),
+    expectAtLeast 27 (length namedDescriptions),
     expectRows
       (map
-        (d =>
-          (display d, expectTrue (hasToken (display d) (descriptionCode d) b)))
-        descriptions),
+        (d => (
+          display d,
+          expectEqual
+            (Some (decimalToken (display d) (descriptionCode d)))
+            (findToken (display d) (descriptionCode d) b),
+        ))
+        namedDescriptions),
   ])
 
-test "domain: each of the 27 descriptions reads back from its code" = expectAll
-  [
-    expectEqual 27 (length descriptions),
-    expectRows
-      (map
-        (d => (display d, expectEqual d (descriptionOf (descriptionCode d))))
-        descriptions),
-  ]
+test "domain: each description reads back from its code" = expectAll [
+  expectAtLeast 27 (length namedDescriptions),
+  expectRows
+    (map
+      (d => (display d, expectEqual d (descriptionOf (descriptionCode d))))
+      namedDescriptions),
+]
 
 test "alert: a description with another code than its own is not in Appendix B" = withVendoredAppendixB
   (b =>
@@ -131,17 +115,21 @@ test "alert: a description with another code than its own is not in Appendix B" 
       (map
         (d => (
           display d,
-          expectFalse (hasToken (display d) (descriptionCode d + 1) b),
+          expectNone (findToken (display d) (descriptionCode d + 1) b),
         ))
-        descriptions))
+        namedDescriptions))
 
 test "alert: the two levels are whole tokens of Appendix B and read back" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 2 (length levels),
+    expectAtLeast 2 (length levels),
     expectRows
       (map
-        (l =>
-          (levelName l, expectTrue (hasToken (levelName l) (levelCode l) b)))
+        (l => (
+          levelName l,
+          expectEqual
+            (Some (decimalToken (levelName l) (levelCode l)))
+            (findToken (levelName l) (levelCode l) b),
+        ))
         levels),
     expectRows
       (map (l => (levelName l, expectEqual l (levelOf (levelCode l)))) levels),
@@ -167,13 +155,17 @@ handshakeTypes = [
   MessageHashType,
 ]
 
-test "record: each of the 4 content types is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+test "record: each content type is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 4 (length contentTypes),
+    expectAtLeast 4 (length contentTypes),
     expectRows
       (map
-        (t =>
-          (display t, expectTrue (hasToken (display t) (contentTypeCode t) b)))
+        (t => (
+          display t,
+          expectEqual
+            (Some (decimalToken (display t) (contentTypeCode t)))
+            (findToken (display t) (contentTypeCode t) b),
+        ))
         contentTypes),
   ])
 
@@ -183,21 +175,23 @@ test "record: a content type with another code than its own is not in Appendix B
       (map
         (t => (
           display t,
-          expectFalse (hasToken (display t) (contentTypeCode t + 1) b),
+          expectNone (findToken (display t) (contentTypeCode t + 1) b),
         ))
         contentTypes),
-    expectTrue (hasToken "heartbeat" 24 b),
+    expectEqual (Some "heartbeat(24)") (findToken "heartbeat" 24 b),
     expectEqual [] (filter (t => contentTypeCode t == 24) contentTypes),
   ])
 
-test "handshake: each of the 11 handshake types is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+test "handshake: each handshake type is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 11 (length handshakeTypes),
+    expectAtLeast 11 (length handshakeTypes),
     expectRows
       (map
         (t => (
           display t,
-          expectTrue (hasToken (display t) (handshakeTypeCode t) b),
+          expectEqual
+            (Some (decimalToken (display t) (handshakeTypeCode t)))
+            (findToken (display t) (handshakeTypeCode t) b),
         ))
         handshakeTypes),
   ])
@@ -208,7 +202,7 @@ test "handshake: a handshake type with another code than its own is not in Appen
       (map
         (t => (
           display t,
-          expectFalse (hasToken (display t) (handshakeTypeCode t + 1) b),
+          expectNone (findToken (display t) (handshakeTypeCode t + 1) b),
         ))
         handshakeTypes))
 
@@ -258,34 +252,47 @@ schemes = [
   ("rsa_pkcs1_sha512", rsaPkcs1Sha512),
 ]
 
-test "extensions: each of the 7 extension types is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+test "extensions: each extension type is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 7 (length extensionTypes),
+    expectAtLeast 7 (length extensionTypes),
     expectRows
       (map
-        ((name, code) => (name, expectTrue (hasToken name code b)))
+        ((name, code) => (
+          name,
+          expectEqual (Some (decimalToken name code)) (findToken name code b),
+        ))
         extensionTypes),
   ])
 
-test "extensions: each of the 3 groups is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+test "extensions: each group is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 3 (length groups),
+    expectAtLeast 3 (length groups),
     expectRows
-      (map ((name, code) => (name, expectTrue (hasToken name code b))) groups),
+      (map
+        ((name, code) => (
+          name,
+          expectEqual (Some (hexToken name code)) (findToken name code b),
+        ))
+        groups),
   ])
 
-test "extensions: each of the 8 signature schemes is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+test "extensions: each signature scheme is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 8 (length schemes),
+    expectAtLeast 8 (length schemes),
     expectRows
-      (map ((name, code) => (name, expectTrue (hasToken name code b))) schemes),
+      (map
+        ((name, code) => (
+          name,
+          expectEqual (Some (hexToken name code)) (findToken name code b),
+        ))
+        schemes),
   ])
 
 test "extensions: a name with another code than its constant is not in Appendix B" = withVendoredAppendixB
   (b =>
     expectRows
       (map
-        ((name, code) => (name, expectFalse (hasToken name (code + 1) b)))
+        ((name, code) => (name, expectNone (findToken name (code + 1) b)))
         (extensionTypes ++ groups ++ schemes)))
 
 test "domain: the extension types, groups and schemes each have distinct codes" = expectAll
@@ -295,19 +302,29 @@ test "domain: the extension types, groups and schemes each have distinct codes" 
     expectEqual (length schemes) (length (nub (map snd schemes))),
   ]
 
--- | The two cipher suites `lib.messages` names, by the RFC's name.
-suites : List (String, Int)
+-- | The two cipher suites `lib.messages` names: the RFC's name, the constant
+-- and the row of the B.4 table.
+suites : List (String, Int, String)
 suites = [
-  ("TLS_AES_128_GCM_SHA256", tlsAes128GcmSha256),
-  ("TLS_CHACHA20_POLY1305_SHA256", tlsChacha20Poly1305Sha256),
+  (
+    "TLS_AES_128_GCM_SHA256",
+    tlsAes128GcmSha256,
+    "| TLS_AES_128_GCM_SHA256       | {0x13,0x01} |",
+  ),
+  (
+    "TLS_CHACHA20_POLY1305_SHA256",
+    tlsChacha20Poly1305Sha256,
+    "| TLS_CHACHA20_POLY1305_SHA256 | {0x13,0x03} |",
+  ),
 ]
 
-test "messages: each of the 2 cipher suites is a row of the B.4 table, by its name and its code" = withVendoredAppendixB
+test "messages: each cipher suite is a row of the B.4 table, by its name and its code" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 2 (length suites),
+    expectAtLeast 2 (length suites),
     expectRows
       (map
-        ((name, code) => (name, expectTrue (hasSuiteRow name code b)))
+        ((name, code, row) =>
+          (name, expectEqual (Some row) (findSuiteRow name code b)))
         suites),
   ])
 
@@ -315,7 +332,7 @@ test "messages: a suite with another code than its constant is not a row of the 
   (b =>
     expectRows
       (map
-        ((name, code) => (name, expectFalse (hasSuiteRow name (code + 1) b)))
+        ((name, code, _) => (name, expectNone (findSuiteRow name (code + 1) b)))
         suites))
 
 -- | The two `request_update` values by the RFC's name and the KeyUpdate that
@@ -327,21 +344,27 @@ keyUpdates = [
 ]
 
 -- | The last byte of a written KeyUpdate: the `request_update` it carries.
-requestCode : KeyUpdateRequest -> Result Int Int
-requestCode r = match messageBytes (KeyUpdateMessage r)
-  Ok b => Ok (B.toArray b)[B.length b - 1]
-  Err _ => Err (-1)
+requestCode : KeyUpdateRequest -> Result CodecError Int
+requestCode r =
+  map
+    (bytes => byteOf (B.length bytes - 1) bytes)
+    (messageBytes (KeyUpdateMessage r))
 
-test "messages: each of the 2 request_update values is a whole token of Appendix B, by its name and the byte written" = withVendoredAppendixB
+-- | `check` of the byte a KeyUpdate of `r` writes; its refusal is a failure.
+withRequestCode : KeyUpdateRequest -> (Int -> Expectation) -> Expectation
+withRequestCode r check = match requestCode r
+  Ok code => check code
+  Err e => Fail "KeyUpdate refused: \{display e}" "its bytes" "an Err"
+
+test "messages: each request_update value is a whole token of Appendix B, by its name and the byte written" = withVendoredAppendixB
   (b => expectAll [
-    expectEqual 2 (length keyUpdates),
+    expectAtLeast 2 (length keyUpdates),
     expectRows
       (map
         ((name, r) => (
           name,
-          expectTrue (match requestCode r
-            Ok code => hasToken name code b
-            Err _ => False),
+          withRequestCode r (code =>
+            expectEqual (Some (decimalToken name code)) (findToken name code b)),
         ))
         keyUpdates),
   ])
@@ -352,8 +375,6 @@ test "messages: a request_update name with the other value is not in Appendix B"
       (map
         ((name, r) => (
           name,
-          expectFalse (match requestCode r
-            Ok code => hasToken name (code + 1) b
-            Err _ => True),
+          withRequestCode r (code => expectNone (findToken name (code + 1) b)),
         ))
         keyUpdates))

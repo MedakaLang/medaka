@@ -5,7 +5,8 @@
    `tls/lib`: what it builds is never produced by the code it checks. It
    takes the stdlib and `xcrypto.testkit.wycheproof` for a list of byte
    values. Every function builds one field or one structure from parts the
-   caller chose.
+   caller chose; `none`, `u16s` and `byteOf` are the few helpers the tests
+   share that are not a structure.
 
    A length prefix is a field of its own: `prefixed` writes any declared
    length in front of any content, so a row can carry a vector whose length
@@ -14,11 +15,12 @@
    length. -}
 import bytes.{Bytes}
 import bytes as B
+import u8 as U8
 import xcrypto.testkit.wycheproof.{asBytes}
 
 -- # Numbers
 
--- | `n` raised... the largest value that `width` bytes hold, plus one.
+-- | One more than the largest value that `width` bytes hold.
 span : Int -> Int
 span width = if width <= 0 then 1 else 256 * span (width - 1)
 
@@ -61,6 +63,24 @@ uint24 n = number 3 n
 export
 uint32 : Int -> Bytes
 uint32 n = number 4 n
+
+-- | No bytes.
+export
+none : Bytes
+none = B.concat []
+
+-- | The `uint16`s of `xs`, big-endian, joined.
+export
+u16s : List Int -> Bytes
+u16s xs = B.concat (map uint16 xs)
+
+{- | The byte of `b` at `i`, as a number. An index outside `b` is a fault of
+   the test, which stops. -}
+export
+byteOf : Int -> Bytes -> Int
+byteOf i b = match B.get i b
+  None => panic "byte \{intToString i} of \{intToString (B.length b)} bytes"
+  Some byte => U8.toInt byte
 
 -- # Vectors
 

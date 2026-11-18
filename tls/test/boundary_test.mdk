@@ -12,6 +12,11 @@
    runs the real `tlsBoundary` over it: each gets its findings, named, and
    nothing else is found.
 
+   `libModules`, `holdsExpectedLib` and `scratchLib` repeat
+   `x509/test/boundary_test.mdk`'s bodies, with the package name changed: a
+   test file cannot be imported, and the third consumer moves them into
+   `xcrypto.testkit.boundary`.
+
    Runs natively: the checker spawns `medaka`, and the interpreter binds no
    subprocess extern. -}
 import fs.{walkFiles}

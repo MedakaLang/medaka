@@ -13,7 +13,9 @@
    record that carries it; `recordsOf` pairs them.
 
    The kit imports no module of `tls/lib`: what it reads is never decoded by
-   the code it grades. It takes the stdlib only. -}
+   the code it grades. It takes the stdlib and `testkit.build`, and holds the
+   census of the vendored text: each count is typed here once, from the RFC
+   text, and every test compares the loader's data with it. -}
 import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
@@ -40,6 +42,7 @@ import string.{
 }
 import test.{Expectation(..)}
 import test_process.{underRoot}
+import testkit.build.{byteOf}
 
 -- | One labelled hex block: where it stands, its field name, the octet count
 -- the text states for it, and its bytes.
@@ -60,6 +63,63 @@ public export data RecordPair = RecordPair {
   payload : Bytes,
   record : Bytes,
 } deriving (Eq, Debug)
+
+-- # The census of the vendored text
+
+-- | The labelled hex blocks.
+export
+vendoredBlockCount : Int
+vendoredBlockCount = 527
+
+-- | The `payload` and `complete record` pairs.
+export
+vendoredRecordCount : Int
+vendoredRecordCount = 41
+
+-- | The records sent in the clear: change_cipher_spec and handshake.
+export
+plaintextRecordCount : Int
+plaintextRecordCount = 14
+
+-- | The records of type application_data, which carry the protected ones.
+export
+protectedRecordCount : Int
+protectedRecordCount = 27
+
+-- | The records of type change_cipher_spec.
+export
+changeCipherSpecRecordCount : Int
+changeCipherSpecRecordCount = 2
+
+-- | The records of type handshake.
+export
+handshakeRecordCount : Int
+handshakeRecordCount = 12
+
+-- | The records whose legacy version is 0x0301.
+export
+legacy0301RecordCount : Int
+legacy0301RecordCount = 5
+
+-- | The records whose legacy version is 0x0303.
+export
+legacy0303RecordCount : Int
+legacy0303RecordCount = 36
+
+-- | The `payload` blocks that are handshake payloads.
+export
+vendoredPayloadCount : Int
+vendoredPayloadCount = 24
+
+-- | The handshake messages those payloads hold.
+export
+vendoredMessageCount : Int
+vendoredMessageCount = 40
+
+-- | The blocks of the text that are whole handshake messages.
+export
+wholeMessageBlockCount : Int
+wholeMessageBlockCount = 39
 
 -- # Reading lines
 
@@ -107,9 +167,8 @@ isFurniture line =
 
 -- | A `   {client}  text` or `   {server}  text` line: the actor and the text.
 speakerOf : String -> Option (String, String)
-speakerOf line = match speakerNamed "client" line
-  Some found => Some found
-  None => speakerNamed "server" line
+speakerOf line =
+  orElse (speakerNamed "client" line) (speakerNamed "server" line)
 
 speakerNamed : String -> String -> Option (String, String)
 speakerNamed actor line =
@@ -127,12 +186,13 @@ fieldOf line =
     let body = drop 6 line
     do
       at <- indexOf " (" body
-      countOf (take at body) (drop (at + 2) body)
+      fieldAfter (take at body) (drop (at + 2) body)
   else
     None
 
-countOf : String -> String -> Option (String, Int, String)
-countOf name after =
+-- | `fieldOf`'s result once the name is cut off: `after` is what follows it.
+fieldAfter : String -> String -> Option (String, Int, String)
+fieldAfter name after =
   let (digits, rest) = splitDigits after
   match (isFieldName name, toInt digits, tailOf rest)
     (True, Some n, Some text) => Some (name, n, trimLeft text)
@@ -314,7 +374,7 @@ recordsOf _ = []
 -- | Whether `f` is the field name of a handshake message block.
 export
 isMessageField : String -> Bool
-isMessageField f = any (== f) [
+isMessageField f = elem f [
   "ClientHello",
   "ServerHello",
   "EncryptedExtensions",
@@ -331,8 +391,7 @@ isMessageField f = any (== f) [
 export
 isWholeMessage : Bytes -> Bool
 isWholeMessage b =
-  let at i = (B.toArray b)[i]
-  at 1 * 65536 + at 2 * 256 + at 3 == B.length b - 4
+  byteOf 1 b * 65536 + byteOf 2 b * 256 + byteOf 3 b == B.length b - 4
 
 {- | `check` over the blocks of the vendored RFC 8448; a file that cannot be
    read or decoded is a failure. -}

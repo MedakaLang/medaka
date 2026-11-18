@@ -11,21 +11,14 @@
    Only Appendix B is searched: a name the body of the RFC mentions with
    another value (a draft's, or an example's) would not hold a code point.
    The kit imports no module of `tls/lib`. -}
+import bytes as B
+import hex.{encode, encodeUpper}
 import string.{
-  cutBetween,
-  drop,
-  byteLength,
-  indexOf,
-  isAlphaNum,
-  lines,
-  split,
-  take,
-  toChars,
-  toUpper,
-  trim,
+  cutBetween, drop, indexOf, isAlphaNum, lines, split, take, toChars, trim
 }
 import test.{Expectation(..)}
 import test_process.{underRoot}
+import testkit.build.{numberChecked}
 
 -- # The text
 
@@ -49,18 +42,6 @@ appendixB text =
 
 -- # Tokens
 
--- | The digits of `n` in base 16, lowercase.
-hexDigits : Int -> String
-hexDigits n =
-  let digit = take 1 (drop (n % 16) "0123456789abcdef")
-  if n < 16 then digit else hexDigits (n / 16) ++ digit
-
--- | `n` as `0x` and `width` hex digits, lowercase.
-hexForm : Int -> Int -> String
-hexForm width n =
-  let digits = hexDigits n
-  "0x\{take (width - byteLength digits) "00000000"}\{digits}"
-
 -- | Whether the one-character string `s` is a letter, a digit or an underscore.
 isIdentifier : String -> Bool
 isIdentifier s = any (c => isAlphaNum c || c == '_') (toList (toChars s))
@@ -77,28 +58,33 @@ holdsToken token before rest = match indexOf token rest
     else
       True
 
-{- | Whether the text `text` has the whole token `name(value)`, the value in
-   decimal or as `0x` and four hex digits in either case. -}
+{- | The forms of `value` inside the parentheses of a token: decimal, and for
+   a value of two bytes `0x` and four hex digits in either case. -}
+valueForms : Int -> List String
+valueForms value =
+  intToString value
+    :: (match numberChecked 2 value
+      Err _ => []
+      Ok bytes => ["0x\{encode bytes}", "0x\{encodeUpper bytes}"])
+
+{- | The whole token `name(value)` the text `text` has, as it is spelled
+   there, the value in decimal or as `0x` and four hex digits in either case;
+   `None` when it has none. -}
 export
-hasToken : String -> Int -> String -> Bool
-hasToken name value text =
-  let forms = [
-    intToString value,
-    hexForm 4 value,
-    "0x" ++ toUpper (take 4 (drop 2 (hexForm 4 value))),
-  ]
-  let tokens = map (form => "\{name}(\{form})") forms
-  any (line => any (token => holdsToken token "" line) tokens) (lines text)
+findToken : String -> Int -> String -> Option String
+findToken name value text =
+  let tokens = map (form => "\{name}(\{form})") (valueForms value)
+  find (token => any (line => holdsToken token "" line) (lines text)) tokens
 
 -- # Cipher suites
 
--- | The byte `n` as two hex digits, upper case.
-hexByte : Int -> String
-hexByte n = toUpper (drop 2 (hexForm 2 n))
-
--- | The two bytes of `value` as the table cell `{0xHH,0xLL}`.
-suiteCell : Int -> String
-suiteCell value = "{0x\{hexByte (value / 256)},0x\{hexByte (value % 256)}}"
+-- | The two bytes of `value` as the table cell `{0xHH,0xLL}`; `None` when
+-- `value` is not two bytes.
+suiteCell : Int -> Option String
+suiteCell value = match numberChecked 2 value
+  Err _ => None
+  Ok bytes =>
+    Some "{0x\{encodeUpper (B.take 1 bytes)},0x\{encodeUpper (B.drop 1 bytes)}}"
 
 -- | Whether `cells` has `first` then `second`, with a cell before and after.
 holdsPair : String -> String -> List String -> Bool
@@ -107,14 +93,17 @@ holdsPair first second cells = go cells
     go (_ :: rest@(a :: b :: _ :: _)) = a == first && b == second || go rest
     go _ = False
 
-{- | Whether the text `text` has a table row `| name | {0xHH,0xLL} |` for the
-   cipher suite `value`, as RFC 8446 B.4 lists them. -}
+{- | The table row `| name | {0xHH,0xLL} |` the text `text` has for the cipher
+   suite `value`, as RFC 8446 B.4 lists them, trimmed; `None` when it has
+   none. -}
 export
-hasSuiteRow : String -> Int -> String -> Bool
-hasSuiteRow name value text =
-  any
-    (line => holdsPair name (suiteCell value) (map trim (split "|" line)))
+findSuiteRow : String -> Int -> String -> Option String
+findSuiteRow name value text = do
+  cell <- suiteCell value
+  row <- find
+    (line => holdsPair name cell (map trim (split "|" line)))
     (lines text)
+  Some (trim row)
 
 {- | `check` over the Appendix B of the vendored RFC 8446; a file that cannot
    be read, or has no Appendix B, is a failure. -}

@@ -6,10 +6,18 @@
    each works over a scratch copy of RFC 8448 with its row taken from the
    real ledger, and raises exactly one finding.
 
+   `ledgerRows`, `realRow`, `ledgerOf`, `flipOneByte`, `withCopy` and
+   `withGhostRow` repeat the bodies in `xcrypto/test/vector_provenance_test.mdk`:
+   that is a test file, which cannot be imported, and
+   `xcrypto.testkit.provenance` does not export them. A third consumer moves
+   them into that testkit.
+
    Runs natively: it hashes every vendored file through the pure-Medaka
    SHA-256. -}
 import array.{setInPlace}
 import fs.{copyFile, mkdirAll, walkFiles}
+import list.{sort}
+import path.{basename}
 import test.{Expectation(..), expectAll, expectEqual}
 import test_process.{underRoot, withScratchDir}
 import xcrypto.testkit.boundary.{Report}
@@ -23,18 +31,20 @@ ledgerPath () = underRoot "tls/test/VECTORS.toml"
 vectorsDir : Unit -> <Env "MEDAKA_ROOT"> String
 vectorsDir () = underRoot "tls/test/vectors"
 
--- | How many files are vendored: the files under `vectors/` on disk, which the ledger must pin one row each.
-vendoredFiles : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Int
-vendoredFiles () = map length (walkFiles (vectorsDir ()))
+-- | The files vendored: the names of the files under `vectors/` on disk, which the ledger must pin one row each.
+vendoredNames : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
+vendoredNames () =
+  map (paths => sort (map basename paths)) (walkFiles (vectorsDir ()))
 
 -- # The real tree
 
 test "real tree: every vendored file is its ledger row, no findings" =
-  match vendoredFiles ()
-    Err e => Fail "could not walk the vendored files: \{e}" "a count" "an Err"
-    Ok n => expectAll [
-      expectEqual 2 n,
-      clean n (checkLedger (ledgerPath ()) (vectorsDir ())),
+  match vendoredNames ()
+    Err e => Fail "could not walk the vendored files: \{e}" "names" "an Err"
+    Ok names => expectAll [
+      expectEqual ["rfc8446.txt", "rfc8448.txt"] names,
+      clean (length names) (checkLedger (ledgerPath ()) (vectorsDir ())),
     ]
 
 {- | The ledger's own claims: the source, the licence, and for each row the
@@ -50,7 +60,7 @@ test "real tree: the ledger names its source and licence, and the upstream name 
       expectEqual
         (Some "IETF Trust Legal Provisions (BCP 78)")
         (getString "source.licence" doc),
-      expectEqual (vendoredFiles ()) (Ok (length rows)),
+      expectEqual (vendoredNames ()) (Ok (map (r => r.path) rows)),
       expectEqual ["rfc8446.txt", "rfc8448.txt"] (map (r => r.path) rows),
       expectEqual (map (r => r.path) rows) (map (r => r.upstream) rows),
     ]

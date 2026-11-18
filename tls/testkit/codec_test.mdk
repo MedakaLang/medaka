@@ -1,0 +1,95 @@
+{- | `testkit.codec`: the refusal helpers and the extension builder the tests of
+   `lib` share.
+
+   Each helper is shown on the refusal it keeps, on a result it leaves
+   alone, and on an error of another class it must not turn into a refusal
+   or hide. The rows are pure and also run under the interpreter (`medaka
+   test --engines eval,native --filter domain:`). -}
+import test.{expectEqual, expectNotEqual}
+import testkit.codec.{
+  ext,
+  forbidden,
+  forbiddenAt,
+  unencodable,
+  unencodableAt,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+import lib.codec_error.{CodecError(..)}
+import lib.extensions.{Extension(..)}
+
+-- | A writer's refusal with its text.
+aWriterRefusal : Result CodecError Int
+aWriterRefusal = Err (Unencodable 2 "length" 70000 "at most 65535")
+
+-- | A forbidden value with its text.
+aForbiddenValue : Result CodecError Int
+aForbiddenValue = Err (ForbiddenValue 4 "version" 1 "not 1")
+
+-- | An error of neither class.
+aTruncation : Result CodecError Int
+aTruncation = Err (Truncated 0 "random" 32 0)
+
+test "domain: unencodable keeps the offset, field and value of a writer's refusal and drops its text" = expectRows
+  [
+    (
+      "the refusal",
+      expectEqual
+        (Err (unencodableAt 2 "length" 70000))
+        (unencodable aWriterRefusal),
+    ),
+    (
+      "an accepted result",
+      expectEqual (Ok 7) (unencodable (Ok 7 : Result CodecError Int)),
+    ),
+    (
+      "a forbidden value is not a refusal of its class, and keeps its text",
+      expectEqual aForbiddenValue (unencodable aForbiddenValue),
+    ),
+    (
+      "another class of error is returned as it is",
+      expectEqual aTruncation (unencodable aTruncation),
+    ),
+    (
+      "another class never equals a refusal",
+      expectNotEqual
+        (Err (unencodableAt 0 "random" 32))
+        (unencodable aTruncation),
+    ),
+    (
+      "a different offset is a different refusal",
+      expectNotEqual
+        (Err (unencodableAt 3 "length" 70000))
+        (unencodable aWriterRefusal),
+    ),
+  ]
+
+test "domain: forbidden keeps the offset, field and value of a forbidden value and drops its text" = expectRows
+  [
+    (
+      "the forbidden value",
+      expectEqual (Err (forbiddenAt 4 "version" 1)) (forbidden aForbiddenValue),
+    ),
+    (
+      "an accepted result",
+      expectEqual (Ok 7) (forbidden (Ok 7 : Result CodecError Int)),
+    ),
+    (
+      "a writer's refusal is not a forbidden value, and keeps its text",
+      expectEqual aWriterRefusal (forbidden aWriterRefusal),
+    ),
+    (
+      "another class of error is returned as it is",
+      expectEqual aTruncation (forbidden aTruncation),
+    ),
+    (
+      "a different value is a different forbidden value",
+      expectNotEqual
+        (Err (forbiddenAt 4 "version" 2))
+        (forbidden aForbiddenValue),
+    ),
+  ]
+
+test "domain: ext is an extension of its type and the bytes of its data" =
+  expectEqual
+    Extension { extensionType = 43, extensionData = asBytes [3, 4] }
+    (ext 43 [3, 4])

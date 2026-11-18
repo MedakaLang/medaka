@@ -8,6 +8,7 @@
    (`medaka test --engines eval,native --filter domain:`). -}
 import set as S
 import test.{expectAll, expectEqual, expectNotEqual}
+import testkit.codec.{namedDescriptions}
 import xcrypto.testkit.wycheproof.{expectRows}
 import lib.alert.{
   Alert(..),
@@ -19,38 +20,6 @@ import lib.alert.{
   levelCode,
   levelOf,
 }
-
--- | Every named description, each once.
-named : List AlertDescription
-named = [
-  CloseNotify,
-  UnexpectedMessage,
-  BadRecordMac,
-  RecordOverflow,
-  HandshakeFailure,
-  BadCertificate,
-  UnsupportedCertificate,
-  CertificateRevoked,
-  CertificateExpired,
-  CertificateUnknown,
-  IllegalParameter,
-  UnknownCa,
-  AccessDenied,
-  DecodeError,
-  DecryptError,
-  ProtocolVersion,
-  InsufficientSecurity,
-  InternalError,
-  InappropriateFallback,
-  UserCanceled,
-  MissingExtension,
-  UnsupportedExtension,
-  UnrecognizedName,
-  BadCertificateStatusResponse,
-  UnknownPskIdentity,
-  CertificateRequired,
-  NoApplicationProtocol,
-]
 
 -- | Every byte.
 bytes : List Int
@@ -65,7 +34,7 @@ test "domain: every named description reads back from its code" =
   expectRows
     (map
       (d => (display d, expectEqual d (descriptionOf (descriptionCode d))))
-      named)
+      namedDescriptions)
 
 test "domain: every byte read as a description writes back as itself" =
   expectRows
@@ -74,10 +43,10 @@ test "domain: every byte read as a description writes back as itself" =
       bytes)
 
 test "domain: the named descriptions and their codes are distinct, and only their codes read as names" =
-  let codes = map descriptionCode named
+  let codes = map descriptionCode namedDescriptions
   expectAll [
-    expectNotEqual [] named,
-    expectEqual (length named) (S.size (S.fromList codes)),
+    expectNotEqual [] namedDescriptions,
+    expectEqual (length namedDescriptions) (S.size (S.fromList codes)),
     expectEqual codes (filter (n => isNamed (descriptionOf n)) bytes),
   ]
 

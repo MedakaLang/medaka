@@ -1,14 +1,14 @@
 {- | `testkit.rfc8448` against the counts the RFC 8448 text itself gives.
 
-   The vendored rows read the real file: 527 labelled blocks, every byte
-   count equal to the octet count the text states; 41 records, each
-   `complete record` with a length field equal to its bytes, 14 of them
-   plaintext (the fragment is the payload) and 27 protected (the length is
-   the payload and 17); and the server payload of the first trace, 657
-   octets, which the text splits over a page break, read whole. The
-   expected figures are typed here from the census of the RFC text and the
-   loader's own data is what they are compared with, behind a guard that
-   the data is not empty.
+   The vendored rows read the real file: every labelled block holds as many
+   bytes as the octet count the text states; every record, each `complete
+   record`, has a length field equal to its bytes, the plaintext ones carry
+   the payload as the fragment and the protected ones the payload and 17;
+   and the server payload of the first trace, 657 octets, which the text
+   splits over a page break, is read whole. The expected counts are the
+   census `testkit.rfc8448` states from the RFC text, and the loader's own
+   data is what they are compared with, behind a guard that the data is not
+   empty.
 
    The constructed rows are pure and also run under the interpreter
    (`medaka test --engines eval,native --filter domain:`); the vendored rows
@@ -21,9 +21,18 @@ import testkit.rfc8448.{
   Block(..),
   RecordPair(..),
   blocksOf,
+  changeCipherSpecRecordCount,
+  handshakeRecordCount,
+  legacy0301RecordCount,
+  legacy0303RecordCount,
+  plaintextRecordCount,
+  protectedRecordCount,
   recordsOf,
+  vendoredBlockCount,
+  vendoredRecordCount,
   withVendoredBlocks,
 }
+import testkit.build.{byteOf}
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
 -- # Fields of a record
@@ -34,21 +43,15 @@ numbers b = toList (B.toArray b)
 
 -- | The content type of a record's header.
 typeOf : RecordPair -> Int
-typeOf r = match numbers (B.take 1 r.record)
-  [t] => t
-  _ => -1
+typeOf r = byteOf 0 r.record
 
 -- | The legacy record version of a record's header.
 versionOf : RecordPair -> Int
-versionOf r = match numbers (B.sliceClamped 1 3 r.record)
-  [high, low] => high * 256 + low
-  _ => -1
+versionOf r = byteOf 1 r.record * 256 + byteOf 2 r.record
 
 -- | The length field of a record's header.
 lengthOf : RecordPair -> Int
-lengthOf r = match numbers (B.sliceClamped 3 5 r.record)
-  [high, low] => high * 256 + low
-  _ => -1
+lengthOf r = byteOf 3 r.record * 256 + byteOf 4 r.record
 
 -- | Whether the length field says how many bytes follow the header.
 lengthIsHonest : RecordPair -> Bool
@@ -67,10 +70,6 @@ lengthIsPayloadAnd17 r = lengthOf r == B.length r.payload + 17
 statesItsLength : Block -> Bool
 statesItsLength b = B.length b.content == b.stated
 
--- | How many of `xs` satisfy `p`.
-countOf : (a -> Bool) -> List a -> Int
-countOf p xs = count p xs
-
 -- | The type and body length of each handshake message in `payload`.
 messageHeaders : Int -> Bytes -> List (Int, Int)
 messageHeaders at payload = match numbers (B.sliceClamped at (at + 4) payload)
@@ -81,53 +80,57 @@ messageHeaders at payload = match numbers (B.sliceClamped at (at + 4) payload)
 
 -- # The vendored file
 
-test "vendored: 527 labelled blocks, each holding as many bytes as it states" = withVendoredBlocks
+test "vendored: every labelled block holds as many bytes as it states" = withVendoredBlocks
   (blocks => expectAll [
     expectNotEqual 0 (length blocks),
-    expectEqual 527 (length blocks),
-    expectEqual 0 (countOf (b => not (statesItsLength b)) blocks),
+    expectEqual vendoredBlockCount (length blocks),
+    expectEqual 0 (count (b => not (statesItsLength b)) blocks),
   ])
 
-test "vendored: 41 records, each complete record's length field its bytes after the header" = withVendoredBlocks
+test "vendored: each complete record's length field is its bytes after the header" = withVendoredBlocks
   (blocks =>
     let records = recordsOf blocks
     expectAll [
       expectNotEqual 0 (length records),
-      expectEqual 41 (length records),
-      expectEqual 41 (countOf lengthIsHonest records),
+      expectEqual vendoredRecordCount (length records),
+      expectEqual vendoredRecordCount (count lengthIsHonest records),
     ])
 
-test "vendored: 14 plaintext records carry their payload, 27 protected ones the payload and 17" = withVendoredBlocks
+test "vendored: plaintext records carry their payload, protected ones the payload and 17" = withVendoredBlocks
   (blocks =>
     let records = recordsOf blocks
     let plaintext = filter (r => typeOf r /= 23) records
     let protected = filter (r => typeOf r == 23) records
     expectAll [
       expectNotEqual 0 (length records),
-      expectEqual 14 (length plaintext),
-      expectEqual 14 (countOf fragmentIsPayload plaintext),
-      expectEqual 27 (length protected),
-      expectEqual 27 (countOf lengthIsPayloadAnd17 protected),
-      expectEqual 0 (countOf fragmentIsPayload protected),
+      expectEqual plaintextRecordCount (length plaintext),
+      expectEqual plaintextRecordCount (count fragmentIsPayload plaintext),
+      expectEqual protectedRecordCount (length protected),
+      expectEqual protectedRecordCount (count lengthIsPayloadAnd17 protected),
+      expectEqual 0 (count fragmentIsPayload protected),
     ])
 
-test "vendored: 2 change_cipher_spec, 12 handshake and 27 application_data records; versions 0x0301 five times and 0x0303 thirty-six" = withVendoredBlocks
+test "vendored: records by content type, and by legacy version 0x0301 and 0x0303" = withVendoredBlocks
   (blocks =>
     let records = recordsOf blocks
     expectAll [
       expectNotEqual 0 (length records),
       expectEqual
-        (2, 12, 27)
         (
-          countOf (r => typeOf r == 20) records,
-          countOf (r => typeOf r == 22) records,
-          countOf (r => typeOf r == 23) records,
+          changeCipherSpecRecordCount,
+          handshakeRecordCount,
+          protectedRecordCount,
+        )
+        (
+          count (r => typeOf r == 20) records,
+          count (r => typeOf r == 22) records,
+          count (r => typeOf r == 23) records,
         ),
       expectEqual
-        (5, 36)
+        (legacy0301RecordCount, legacy0303RecordCount)
         (
-          countOf (r => versionOf r == 0x0301) records,
-          countOf (r => versionOf r == 0x0303) records,
+          count (r => versionOf r == 0x0301) records,
+          count (r => versionOf r == 0x0303) records,
         ),
     ])
 
@@ -266,7 +269,7 @@ test "domain: a field whose text is not hex opens no block, and the sections and
         "      salt (1 octet):  aa",
       ]))
 
-test "domain: hex that is not pairs of lowercase hex digits is not a block" = expectRows
+test "domain: only hex of lowercase digit pairs, one space apart, makes a block" = expectRows
   [
     ("upper case", expectEqual (Ok []) (blocksOf (oneBlock "AA BB"))),
     ("one digit", expectEqual (Ok []) (blocksOf (oneBlock "a bb"))),

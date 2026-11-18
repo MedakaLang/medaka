@@ -1,0 +1,96 @@
+{- | Helpers the tests of `tls/lib` share that name a type of `lib`.
+
+   It is a module of its own, beside `testkit.build`, because `build` imports
+   no module of `tls/lib`: what it builds is never produced by the code it
+   checks, and the helpers here only classify or list what `lib` returns, so
+   they may not live there.
+
+   `unencodable` and `forbidden` keep the facts of a refusal a row pins (the
+   offset, the field and the value) and drop its explanation text, so a row
+   spells the expected refusal with `unencodableAt` or `forbiddenAt`. Every
+   other result, an error of another class included, is returned as it is:
+   a row that expects a refusal and gets something else fails with what it
+   got, and no value stands in for it.
+
+   `Seen` is what a read shows beside its value: where the rest of the
+   window starts and how many bytes it holds. -}
+import xcrypto.testkit.wycheproof.{asBytes}
+import lib.alert.{AlertDescription(..)}
+import lib.codec_error.{CodecError(..)}
+import lib.extensions.{Extension(..)}
+import lib.wire.{Reader, offsetOf, remaining}
+
+-- | The value a read gave, the offset of the rest of the window and its size.
+public export data Seen a = Seen a Int Int deriving (Eq, Debug)
+
+-- | What a read shows: its value, and the rest's offset and size.
+export
+seen : (a, Reader) -> Seen a
+seen (value, rest) = Seen value (offsetOf rest) (remaining rest)
+
+-- | `seen` of a read that may refuse.
+export
+seenOf : Result CodecError (a, Reader) -> Result CodecError (Seen a)
+seenOf result = map seen result
+
+-- | An extension of the type and data given.
+export
+ext : Int -> List Int -> Extension
+ext t xs = Extension { extensionType = t, extensionData = asBytes xs }
+
+-- | `Unencodable` at `at` for `field` and `value`, with no text.
+export
+unencodableAt : Int -> String -> Int -> CodecError
+unencodableAt at field value = Unencodable at field value ""
+
+-- | `ForbiddenValue` at `at` for `field` and `value`, with no text.
+export
+forbiddenAt : Int -> String -> Int -> CodecError
+forbiddenAt at field value = ForbiddenValue at field value ""
+
+-- | A writer's refusal without its text; any other result unchanged.
+export
+unencodable : Result CodecError a -> Result CodecError a
+unencodable (Err (Unencodable at field value _)) =
+  Err (unencodableAt at field value)
+unencodable result = result
+
+-- | A forbidden value without its text; any other result unchanged.
+export
+forbidden : Result CodecError a -> Result CodecError a
+forbidden (Err (ForbiddenValue at field value _)) =
+  Err (forbiddenAt at field value)
+forbidden result = result
+
+-- | Every named description, each once.
+export
+namedDescriptions : List AlertDescription
+namedDescriptions = [
+  CloseNotify,
+  UnexpectedMessage,
+  BadRecordMac,
+  RecordOverflow,
+  HandshakeFailure,
+  BadCertificate,
+  UnsupportedCertificate,
+  CertificateRevoked,
+  CertificateExpired,
+  CertificateUnknown,
+  IllegalParameter,
+  UnknownCa,
+  AccessDenied,
+  DecodeError,
+  DecryptError,
+  ProtocolVersion,
+  InsufficientSecurity,
+  InternalError,
+  InappropriateFallback,
+  UserCanceled,
+  MissingExtension,
+  UnsupportedExtension,
+  UnrecognizedName,
+  BadCertificateStatusResponse,
+  UnknownPskIdentity,
+  CertificateRequired,
+  NoApplicationProtocol,
+]
