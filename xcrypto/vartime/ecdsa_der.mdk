@@ -1,0 +1,172 @@
+{- | The strict DER reader of an `ECDSA-Sig-Value`.
+
+   `signatureFromDer bytes` is `Ok (r, s)` when `bytes` is exactly the DER
+   encoding of `SEQUENCE { r INTEGER, s INTEGER }` (RFC 5480 § 2.2.3; RFC
+   8446 § 4.2.3 carries an ECDSA signature as this value), and the `Refusal`
+   of the first rule it breaks otherwise. `r` and `s` are returned as read,
+   of any size; whether they are in `[1, n - 1]` is the verifier's check.
+
+   # The decision: strict DER
+
+   BER (ITU-T X.690 § 8) lets an encoder pick among several encodings of one
+   value; DER (§ 10) takes one. The reader accepts only the DER one, and
+   refuses each BER variant, so a signature has exactly one accepted
+   encoding. The rules, each with its section:
+
+   - the tags are `30` (a SEQUENCE, constructed, universal 16) and `02` twice
+     (an INTEGER, universal 2); a tag in the long form or any other byte is
+     refused (§ 8.1.2);
+   - a length is definite and minimal (§ 10.1, § 8.1.3): below 128 it is one
+     byte; from 128 up it is `80 + k` and then `k` bytes with no leading zero
+     byte, and a value below 128 never takes this form. The indefinite form
+     `80` (§ 8.1.3.6) is BER and refused;
+   - an INTEGER holds at least one byte (§ 8.3.1), is two's complement and so
+     negative when its first byte is `80` or more, which a signature's `r`
+     and `s` never are (a leading `00` stands before such a byte), and has no
+     redundant leading `00` (`00` before a byte below `80`) and no redundant
+     leading `ff` (§ 8.3.2; a leading `ff` byte is a negative INTEGER here);
+   - the SEQUENCE's length is the number of bytes after its own length
+     field, which are exactly the two INTEGERs: no byte follows the second
+     INTEGER inside the SEQUENCE, none follows the SEQUENCE, and a third
+     element, a missing one or a SEQUENCE inside are refused.
+
+   # Refusals
+
+   The reader reports what a caller can print, by the class of the rule:
+   `WrongByte` for a tag that is not the one required, `TooShort` for an
+   input that ends where a tag, a length field or an INTEGER's content was
+   due, `WrongLength` for a SEQUENCE whose length is not the bytes that
+   follow, `OutOfRange` for a long-form length with more length bytes than
+   the input could hold, and `NotDer` (with its reason) for each BER variant
+   and for trailing bytes.
+
+   # Bounded and linear
+
+   A long-form length of `k` bytes is read into an `Int` only when `k` is at
+   most the number of bytes of the input's own length (and at most 7, so the
+   value is under 2^56): a length of 2^40 - 1 or 2^64 - 1 in a short input is
+   refused as `OutOfRange` before it is accumulated, because `acc * 256 +
+   byte` panics on `Int` overflow. The input is copied to an array once and
+   read by index; each INTEGER's content is sliced once, so the work is
+   linear in the input.
+
+   # Variable time
+
+   This module is in `vartime/`: a signature is public, and nothing here is
+   audited for constant time. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..)}
+import vartime.nat.{Nat, fromBytesBE}
+
+-- | The tag of a SEQUENCE (universal 16, constructed): X.690 § 8.9.
+sequenceTag : Int
+sequenceTag = 0x30
+
+-- | The tag of an INTEGER (universal 2, primitive): X.690 § 8.3.
+integerTag : Int
+integerTag = 0x02
+
+-- | The length byte of the indefinite form: X.690 § 8.1.3.6.
+indefinite : Int
+indefinite = 0x80
+
+-- | The most length bytes a long form is read from: seven bytes are under
+-- 2^56, which no `Int` operation here overflows.
+maxLengthBytes : Int
+maxLengthBytes = 7
+
+-- | How many bytes the number `n` takes, at least one.
+byteCount : Int -> Int
+byteCount n = if n < 256 then 1 else 1 + byteCount (n / 256)
+
+{- | The byte at `i` after checking it is `wanted`, else the refusal:
+   `TooShort` at the end of the input, `WrongByte` for another byte. -}
+expectTag : String -> Int -> Array Int -> Int -> Result Refusal Unit
+expectTag what wanted raw i =
+  if i >= arrayLength raw then
+    Err (TooShort "the tag of \{what}" 1 0)
+  else if raw[i] /= wanted then
+    Err (WrongByte "the tag of \{what}" wanted raw[i])
+  else
+    Ok ()
+
+{- | The length field at `i` of `raw` as `(length, index after the field)`
+   (X.690 § 8.1.3, § 10.1), else the refusal. A long form is checked for the
+   bytes it names being present, for no leading zero byte, for at most
+   `maxLengthBytes` or as many bytes as `raw` has, and for a value of 128 or
+   more, in that order; only then are its bytes accumulated. -}
+readLength : String -> Array Int -> Int -> Result Refusal (Int, Int)
+readLength what raw i =
+  let total = arrayLength raw
+  let field = "the length of \{what}"
+  if i >= total then
+    Err (TooShort field 1 0)
+  else
+    let first = raw[i]
+    let count = first - indefinite
+    let bound = min maxLengthBytes (byteCount total)
+    if first < indefinite then
+      Ok (first, i + 1)
+    else if first == indefinite then
+      Err (NotDer "an indefinite length")
+    else if count > total - i - 1 then
+      Err (TooShort field count (total - i - 1))
+    else if raw[i + 1] == 0 then
+      Err (NotDer "a long-form length with a leading zero byte")
+    else if count > bound then
+      Err (OutOfRange "the number of length bytes of \{what}" 1 bound count)
+    else
+      let value = fold (acc k => acc * 256 + raw[i + 1 + k]) 0 [0..=count - 1]
+      if value < indefinite then
+        Err (NotDer "a long-form length below 128")
+      else
+        Ok (value, i + 1 + count)
+
+{- | The INTEGER at `i` of `raw` as `(value, index after it)`: its tag, its
+   length, the content inside `raw`, non-empty, not negative and without a
+   redundant leading `00` (X.690 § 8.3.1, § 8.3.2). -}
+readInteger : String -> Bytes -> Array Int -> Int -> Result Refusal (Nat, Int)
+readInteger what sig raw i = do
+  expectTag what integerTag raw i
+  (len, start) <- readLength what raw (i + 1)
+  let room = arrayLength raw - start
+  if len > room then
+    Err (TooShort what len room)
+  else if len == 0 then
+    Err (NotDer "an empty INTEGER")
+  else if raw[start] >= 128 then
+    Err (NotDer "a negative INTEGER")
+  else if len > 1 && raw[start] == 0 && raw[start + 1] < 128 then
+    Err (NotDer "an INTEGER with a redundant leading 00")
+  else
+    Ok (fromBytesBE (B.sliceClamped start (start + len) sig), start + len)
+
+{- | `(r, s)` when `sig` is the DER encoding of `SEQUENCE { r INTEGER, s
+   INTEGER }` and nothing else, else the refusal of the first rule it breaks. -}
+export
+signatureFromDer : Bytes -> Result Refusal (Nat, Nat)
+signatureFromDer sig =
+  let raw = B.toArray sig
+  let total = arrayLength raw
+  do
+    expectTag "the SEQUENCE of an ECDSA signature" sequenceTag raw 0
+    (seqLen, body) <- readLength "the SEQUENCE of an ECDSA signature" raw 1
+    if seqLen /= total - body then
+      Err
+        (WrongLength "the SEQUENCE of an ECDSA signature" seqLen (total - body))
+    else do
+      (r, afterR) <- readInteger
+        "the INTEGER r of an ECDSA signature"
+        sig
+        raw
+        body
+      (s, afterS) <- readInteger
+        "the INTEGER s of an ECDSA signature"
+        sig
+        raw
+        afterR
+      if afterS /= total then
+        Err (NotDer "bytes after the second INTEGER")
+      else
+        Ok (r, s)

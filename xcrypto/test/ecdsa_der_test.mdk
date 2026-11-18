@@ -1,0 +1,661 @@
+{- | `vartime.ecdsa_der` over constructed encodings and over the 988 signatures
+   of the two vendored Wycheproof ECDSA suites.
+
+   The first half builds each encoding from public patterns with a small
+   test-local DER builder (`tlv`, `integerOf`, `seqOf`) and pins the value or
+   the `Refusal` the reader gives, one row for each rule of its module doc:
+   every class of its domain table, the length fields of 2^31 - 1 up to 2^64
+   - 1 and of 127 length bytes (refused before they become an `Int`), and a
+   1 MiB input read in linear time.
+
+   The second half reads `ecdsa_secp256r1_sha256_test.json` and
+   `ecdsa_secp384r1_sha384_test.json`: per suite the reader refuses exactly
+   219 signatures, every refused case is `invalid`, and it reads all the
+   `valid` ones (174 and 194). The 219 and the two read counts are the
+   figures of an independent strict reader written in another language over
+   the same files; the refusal classes below are the reader's own, counted
+   by that reader's port and, where a class lines up, equal to its figures
+   (negative 35, trailing 10, indefinite 11, not an INTEGER where one is due
+   110). The suites are read from disk, so the file runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..)}
+import list.{replicate}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectLessThan,
+  expectNotEqual,
+}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group,
+  SuiteRow(..),
+  Verdict(..),
+  caseAt,
+  gradeSuite,
+  hexField,
+  loadCases,
+  strided,
+}
+import time.{elapsedSince, monotonic}
+import vartime.ecdsa_der.{signatureFromDer}
+import vartime.nat as N
+import vartime.nat.{Nat}
+
+-- # A small DER builder
+
+-- | The bytes of `n`, big-endian and minimal.
+bytesOf : Int -> List Int
+bytesOf n = if n < 256 then [n] else bytesOf (n / 256) ++ [n % 256]
+
+-- | The DER length field of `n`.
+lenField : Int -> List Int
+lenField n =
+  if n < 128 then
+    [n]
+  else
+    let bs = bytesOf n
+    128 + length bs :: bs
+
+-- | A tag, the minimal length of `content`, and `content`.
+tlv : Int -> List Int -> List Int
+tlv tag content = (tag :: lenField (length content)) ++ content
+
+integerOf : List Int -> List Int
+integerOf = tlv 2
+
+seqOf : List Int -> List Int
+seqOf = tlv 0x30
+
+-- | `SEQUENCE { INTEGER r, INTEGER s }` of the given contents.
+sigOf : List Int -> List Int -> List Int
+sigOf r s = seqOf (integerOf r ++ integerOf s)
+
+asBytes : List Int -> Bytes
+asBytes xs = B.fromArrayAssumeByteDomain (arrayFromList xs)
+
+-- | The reader on a list of bytes.
+der : List Int -> Result Refusal (Nat, Nat)
+der xs = signatureFromDer (asBytes xs)
+
+-- | The bytes of `b` as a list.
+bytesList : Bytes -> List Int
+bytesList b = toList (B.toArray b)
+
+-- | `n` bytes of the public pattern `(seed + stride * i) % 256`, as a list.
+patternList : Int -> Int -> Int -> List Int
+patternList seed stride n = bytesList (strided seed stride n)
+
+-- | The `Nat` of a small `Int`.
+natOf : Int -> Nat
+natOf n = optionOr N.zero (N.ofInt n)
+
+-- | The body of the smallest valid signature, r = 5 and s = 7.
+validBody : List Int
+validBody = [2, 1, 5, 2, 1, 7]
+
+-- # The refusals the reader names
+
+seqW : String
+seqW = "the SEQUENCE of an ECDSA signature"
+
+rW : String
+rW = "the INTEGER r of an ECDSA signature"
+
+sW : String
+sW = "the INTEGER s of an ECDSA signature"
+
+tagSeq : String
+tagSeq = "the tag of the SEQUENCE of an ECDSA signature"
+
+tagR : String
+tagR = "the tag of the INTEGER r of an ECDSA signature"
+
+tagS : String
+tagS = "the tag of the INTEGER s of an ECDSA signature"
+
+lenSeq : String
+lenSeq = "the length of the SEQUENCE of an ECDSA signature"
+
+lenR : String
+lenR = "the length of the INTEGER r of an ECDSA signature"
+
+lenS : String
+lenS = "the length of the INTEGER s of an ECDSA signature"
+
+-- | The refusal for a long-form length of `count` length bytes in an input
+-- that bounds them at `bound`.
+tooManyLengthBytes : String -> Int -> Int -> Refusal
+tooManyLengthBytes what bound count =
+  OutOfRange "the number of length bytes of \{what}" 1 bound count
+
+-- | Labelled rows with a non-empty guard.
+rows : List (String, Expectation) -> Expectation
+rows rs = expectAll [expectNotEqual 0 (length rs), expectEach rs]
+
+-- # Accepted encodings
+
+test "a valid encoding is read: one-byte r and s, a needed leading 00, zeros, and long forms" =
+  let wide = 0 :: patternList 0x91 7 32
+  let long = 0 :: patternList 0x85 3 130
+  rows [
+    ("r = 5, s = 7", expectEqual (Ok (natOf 5, natOf 7)) (der (sigOf [5] [7]))),
+    (
+      "r = 0x81 needs a leading 00",
+      expectEqual (Ok (natOf 129, natOf 127)) (der (sigOf [0, 0x81] [0x7f])),
+    ),
+    (
+      "r = 0, s = 0 are read as they are (the verifier's range check refuses them)",
+      expectEqual (Ok (natOf 0, natOf 0)) (der (sigOf [0] [0])),
+    ),
+    (
+      "a 33-byte r with a leading 00 and a 31-byte s",
+      expectEqual
+        (Ok (Some (patternList 0x91 7 32), Some (patternList 0x11 5 31)))
+        (map
+          (rs => (
+            map bytesList (N.toBytesBE 32 (fst rs)),
+            map bytesList (N.toBytesBE 31 (snd rs)),
+          ))
+          (der (sigOf wide (patternList 0x11 5 31)))),
+    ),
+    (
+      "a body over 127 bytes takes the long form of the SEQUENCE length",
+      expectEqual
+        (Ok (Some (patternList 0x85 3 130)))
+        (map
+          (rs => map bytesList (N.toBytesBE 130 (fst rs)))
+          (der (sigOf long [1]))),
+    ),
+  ]
+
+-- # Refused encodings, each with its Refusal
+
+test "the tag and the end of the input: empty, not 30, a bare tag, a tag other than 02" = rows
+  [
+    ("empty input", expectEqual (Err (TooShort tagSeq 1 0)) (der [])),
+    (
+      "first byte 31",
+      expectEqual
+        (Err (WrongByte "the tag of \{seqW}" 0x30 0x31))
+        (der (0x31 :: 6 :: validBody)),
+    ),
+    (
+      "first byte 02",
+      expectEqual
+        (Err (WrongByte "the tag of \{seqW}" 0x30 2))
+        (der (2 :: 6 :: validBody)),
+    ),
+    ("a bare 30", expectEqual (Err (TooShort lenSeq 1 0)) (der [0x30])),
+    (
+      "r tagged 03",
+      expectEqual (Err (WrongByte tagR 2 3)) (der [0x30, 6, 3, 1, 5, 2, 1, 7]),
+    ),
+    (
+      "s tagged 03",
+      expectEqual (Err (WrongByte tagS 2 3)) (der [0x30, 6, 2, 1, 5, 3, 1, 7]),
+    ),
+    (
+      "a SEQUENCE inside where r is due",
+      expectEqual
+        (Err (WrongByte tagR 2 0x30))
+        (der [0x30, 6, 0x30, 1, 5, 2, 1, 7]),
+    ),
+    (
+      "a non-minimal tag 1f where r is due",
+      expectEqual
+        (Err (WrongByte tagR 2 0x1f))
+        (der [0x30, 7, 0x1f, 2, 1, 5, 2, 1, 7]),
+    ),
+    (
+      "a missing element: s is due and the SEQUENCE ends",
+      expectEqual (Err (TooShort tagS 1 0)) (der [0x30, 3, 2, 1, 5]),
+    ),
+  ]
+
+test "the SEQUENCE length is the bytes that follow: more, fewer, and bytes after the SEQUENCE" = rows
+  [
+    (
+      "declares 7, holds 6",
+      expectEqual (Err (WrongLength seqW 7 6)) (der ([0x30, 7] ++ validBody)),
+    ),
+    (
+      "declares 5, holds 6",
+      expectEqual (Err (WrongLength seqW 5 6)) (der ([0x30, 5] ++ validBody)),
+    ),
+    (
+      "a byte after the SEQUENCE",
+      expectEqual
+        (Err (WrongLength seqW 6 7))
+        (der ([0x30, 6] ++ validBody ++ [0])),
+    ),
+  ]
+
+test "bytes after the second INTEGER inside the SEQUENCE: one byte, and a third element" = rows
+  [
+    (
+      "one byte",
+      expectEqual
+        (Err (NotDer "bytes after the second INTEGER"))
+        (der ([0x30, 7] ++ validBody ++ [0])),
+    ),
+    (
+      "a third INTEGER",
+      expectEqual
+        (Err (NotDer "bytes after the second INTEGER"))
+        (der ([0x30, 9] ++ validBody ++ [2, 1, 1])),
+    ),
+  ]
+
+test "a length field in the BER forms is refused: indefinite, a leading zero byte, below 128, cut short" = rows
+  [
+    (
+      "indefinite 80 on the SEQUENCE",
+      expectEqual
+        (Err (NotDer "an indefinite length"))
+        (der ([0x30, 0x80] ++ validBody ++ [0, 0])),
+    ),
+    (
+      "indefinite 80 on an INTEGER",
+      expectEqual
+        (Err (NotDer "an indefinite length"))
+        (der [0x30, 6, 2, 0x80, 5, 2, 1, 7]),
+    ),
+    (
+      "81 00: a leading zero byte",
+      expectEqual
+        (Err (NotDer "a long-form length with a leading zero byte"))
+        (der ([0x30, 0x81, 0] ++ validBody)),
+    ),
+    (
+      "82 00 06: a leading zero byte",
+      expectEqual
+        (Err (NotDer "a long-form length with a leading zero byte"))
+        (der ([0x30, 0x82, 0, 6] ++ validBody)),
+    ),
+    (
+      "81 06: a long form below 128",
+      expectEqual
+        (Err (NotDer "a long-form length below 128"))
+        (der ([0x30, 0x81, 6] ++ validBody)),
+    ),
+    (
+      "81 7f: the largest long form below 128",
+      expectEqual
+        (Err (NotDer "a long-form length below 128"))
+        (der ([0x30, 0x81, 0x7f] ++ validBody)),
+    ),
+    (
+      "a long form of an INTEGER below 128",
+      expectEqual
+        (Err (NotDer "a long-form length below 128"))
+        (der [0x30, 7, 2, 0x81, 1, 5, 2, 1, 7]),
+    ),
+    (
+      "30 82 01: two length bytes named, one present",
+      expectEqual (Err (TooShort lenSeq 2 1)) (der [0x30, 0x82, 1]),
+    ),
+    (
+      "30 81: one length byte named, none present",
+      expectEqual (Err (TooShort lenSeq 1 0)) (der [0x30, 0x81]),
+    ),
+    (
+      "s's length cut short",
+      expectEqual (Err (TooShort lenS 2 0)) (der [0x30, 5, 2, 1, 5, 2, 0x82]),
+    ),
+    (
+      "an INTEGER's length cut short",
+      expectEqual (Err (TooShort lenR 2 1)) (der [0x30, 3, 2, 0x82, 1]),
+    ),
+  ]
+
+-- | A length field and the count of the length bytes it names, as in the
+-- suites' length fields of 2^31 - 1 up to 2^64 - 1.
+hostileLengths : List (String, List Int, Int)
+hostileLengths = [
+  ("2^31 - 1", [0x84, 0x7f, 0xff, 0xff, 0xff], 4),
+  ("2^31", [0x84, 0x80, 0, 0, 0], 4),
+  ("2^32 - 1", [0x84, 0xff, 0xff, 0xff, 0xff], 4),
+  ("2^40 - 1", 0x85 :: replicate 5 0xff, 5),
+  ("2^63 - 1", 0x88 :: 0x7f :: replicate 7 0xff, 8),
+  ("2^64 - 1", 0x88 :: replicate 8 0xff, 8),
+  ("2^64", 0x89 :: 0x01 :: replicate 8 0, 9),
+  ("127 length bytes", 0xff :: replicate 127 0x01, 127),
+]
+
+-- | The three rows of one hostile length: on the SEQUENCE, on `r`, on `s`.
+hostileRows : (String, List Int, Int) -> List (String, Expectation)
+hostileRows (label, field, count) = [
+  (
+    "SEQUENCE length \{label}",
+    expectEqual
+      (Err (tooManyLengthBytes seqW 1 count))
+      (der ((0x30 :: field) ++ validBody)),
+  ),
+  (
+    "INTEGER r length \{label}",
+    expectEqual
+      (Err (tooManyLengthBytes rW 1 count))
+      (der (seqOf ((2 :: field) ++ [5, 2, 1, 7]))),
+  ),
+  (
+    "INTEGER s length \{label}",
+    expectEqual
+      (Err (tooManyLengthBytes sW 1 count))
+      (der (seqOf ([2, 1, 5, 2] ++ field ++ [7]))),
+  ),
+]
+
+test "a length field longer than the input could hold is refused before it becomes an Int" =
+  rows (flatMap hostileRows hostileLengths)
+
+test "the bound follows the input: two length bytes read in 304 bytes, three refused" =
+  let filler = replicate 300 5
+  rows [
+    (
+      "82 ff ff: read, and it disagrees with the input",
+      expectEqual
+        (Err (WrongLength seqW 65535 300))
+        (der ([0x30, 0x82, 0xff, 0xff] ++ filler)),
+    ),
+    (
+      "83 01 00 00: three bytes in 305",
+      expectEqual
+        (Err (tooManyLengthBytes seqW 2 3))
+        (der ([0x30, 0x83, 1, 0, 0] ++ filler)),
+    ),
+  ]
+
+test "an INTEGER holds a content: not empty, not negative, no redundant leading 00, inside the input" = rows
+  [
+    (
+      "empty r",
+      expectEqual
+        (Err (NotDer "an empty INTEGER"))
+        (der [0x30, 5, 2, 0, 2, 1, 7]),
+    ),
+    (
+      "empty s",
+      expectEqual
+        (Err (NotDer "an empty INTEGER"))
+        (der [0x30, 5, 2, 1, 5, 2, 0]),
+    ),
+    (
+      "r = 00 05",
+      expectEqual
+        (Err (NotDer "an INTEGER with a redundant leading 00"))
+        (der (sigOf [0, 5] [7])),
+    ),
+    (
+      "s = 00 7f",
+      expectEqual
+        (Err (NotDer "an INTEGER with a redundant leading 00"))
+        (der (sigOf [5] [0, 0x7f])),
+    ),
+    (
+      "r = 00 00 80",
+      expectEqual
+        (Err (NotDer "an INTEGER with a redundant leading 00"))
+        (der (sigOf [0, 0, 0x80] [7])),
+    ),
+    (
+      "r = 80, a negative INTEGER read as unsigned would be 128",
+      expectEqual (Err (NotDer "a negative INTEGER")) (der (sigOf [0x80] [7])),
+    ),
+    (
+      "r = ff 7f",
+      expectEqual
+        (Err (NotDer "a negative INTEGER"))
+        (der (sigOf [0xff, 0x7f] [7])),
+    ),
+    (
+      "s = 80",
+      expectEqual (Err (NotDer "a negative INTEGER")) (der (sigOf [5] [0x80])),
+    ),
+    (
+      "r declares 5 bytes, 4 follow",
+      expectEqual (Err (TooShort rW 5 4)) (der [0x30, 6, 2, 5, 5, 2, 1, 7]),
+    ),
+    (
+      "s declares 4 bytes, 1 follows",
+      expectEqual (Err (TooShort sW 4 1)) (der [0x30, 6, 2, 1, 5, 2, 4, 7]),
+    ),
+  ]
+
+-- # The vendored signatures
+
+-- | The reader's refusal classes: the constructor and what it names, the
+-- numbers left out.
+classOf : Refusal -> String
+classOf (WrongByte what _ _) = "tag:" ++ what
+classOf (TooShort what _ _) = "short:" ++ what
+classOf (WrongLength what _ _) = "len:" ++ what
+classOf (OutOfRange what _ _ _) = "range:" ++ what
+classOf (NotDer reason) = "not DER: " ++ reason
+classOf _ = "other"
+
+-- | The refusals of the 219 signatures of each suite, by class, from the
+-- independent port of the reader over the same files.
+refusedByClass : List (String, Int)
+refusedByClass = [
+  ("len:the SEQUENCE of an ECDSA signature", 4),
+  ("not DER: a long-form length below 128", 4),
+  ("not DER: a long-form length with a leading zero byte", 3),
+  ("not DER: a negative INTEGER", 35),
+  ("not DER: an INTEGER with a redundant leading 00", 2),
+  ("not DER: an empty INTEGER", 2),
+  ("not DER: an indefinite length", 11),
+  ("not DER: bytes after the second INTEGER", 10),
+  (
+    "range:the number of length bytes of the INTEGER r of an ECDSA signature",
+    7,
+  ),
+  (
+    "range:the number of length bytes of the INTEGER s of an ECDSA signature",
+    7,
+  ),
+  ("range:the number of length bytes of the SEQUENCE of an ECDSA signature", 7),
+  ("short:the INTEGER s of an ECDSA signature", 2),
+  ("short:the length of the INTEGER r of an ECDSA signature", 1),
+  ("short:the length of the INTEGER s of an ECDSA signature", 3),
+  ("short:the length of the SEQUENCE of an ECDSA signature", 3),
+  ("short:the tag of the INTEGER r of an ECDSA signature", 1),
+  ("short:the tag of the INTEGER s of an ECDSA signature", 2),
+  ("short:the tag of the SEQUENCE of an ECDSA signature", 1),
+  ("tag:the tag of the INTEGER r of an ECDSA signature", 47),
+  ("tag:the tag of the INTEGER s of an ECDSA signature", 60),
+  ("tag:the tag of the SEQUENCE of an ECDSA signature", 7),
+]
+
+-- | The classes of `refusedByClass` that the strict reader of the census
+-- counts as one class: its name and its figure.
+censusClasses : List (String, List String, Int)
+censusClasses = [
+  ("negative INTEGER", ["not DER: a negative INTEGER"], 35),
+  ("trailing bytes", ["not DER: bytes after the second INTEGER"], 10),
+  ("indefinite length", ["not DER: an indefinite length"], 11),
+  (
+    "not an INTEGER where one is due",
+    [
+      "tag:the tag of the INTEGER r of an ECDSA signature",
+      "tag:the tag of the INTEGER s of an ECDSA signature",
+      "short:the tag of the INTEGER r of an ECDSA signature",
+      "short:the tag of the INTEGER s of an ECDSA signature",
+    ],
+    110,
+  ),
+]
+
+-- | What the reader does with a suite: how many signatures it refused, how
+-- many `valid` cases it read, each class's count, and how many refusals
+-- fall in no listed class.
+data Summary = Summary {
+  refused : Int,
+  validRead : Int,
+  byClass : List (String, Int),
+  unlisted : Int,
+} deriving (Eq, Debug)
+
+readerOn : (Group, Case) -> Result String (Case, Result Refusal (Nat, Nat))
+readerOn gc =
+  map (sig => (snd gc, signatureFromDer sig)) (hexField "sig" (snd gc).fields)
+
+refusalClass : Result Refusal (Nat, Nat) -> List String
+refusalClass (Ok _) = []
+refusalClass (Err e) = [classOf e]
+
+summaryOf : List (Case, Result Refusal (Nat, Nat)) -> Summary
+summaryOf outcomes =
+  let classes = flatMap (o => refusalClass (snd o)) outcomes
+  Summary {
+    refused = length classes,
+    validRead = count (o => (fst o).verdict == Valid && isOk (snd o)) outcomes,
+    byClass = map (k => (fst k, count (== fst k) classes)) refusedByClass,
+    unlisted = count (c => not (elem c (map fst refusedByClass))) classes,
+  }
+
+{- | The findings for one case: a refusal of a case that is not `invalid`. A
+   `valid` case refused is the reader being too strict; the vendored suites
+   hold no `acceptable` case, so one would be a finding too. -}
+gradeCase : (Group, Case) -> Result String (List String)
+gradeCase gc = do
+  (c, outcome) <- readerOn gc
+  Ok (match outcome
+    Ok _ => []
+    Err e =>
+      if c.verdict == Invalid then
+        []
+      else
+        ["\{caseAt c}: a case not invalid is refused: \{display e}"])
+
+derRow : String -> Int -> Int -> SuiteRow
+derRow file valid invalid = SuiteRow {
+  file = file,
+  counts = Counts {
+    total = valid + invalid,
+    valid = valid,
+    acceptable = 0,
+    invalid = invalid,
+  },
+  flagCounts = [],
+}
+
+gradeDerSuite : SuiteRow -> Int -> <FileRead, Env "MEDAKA_ROOT"> Expectation
+gradeDerSuite row validReads = expectAll [
+  expectNotEqual 0 (length refusedByClass),
+  gradeSuite [] gradeCase row,
+  expectEqual
+    (Ok Summary {
+      refused = 219,
+      validRead = validReads,
+      byClass = refusedByClass,
+      unlisted = 0,
+    })
+    (andThen (loadCases row.file) (cases =>
+      map summaryOf (traverse readerOn cases))),
+]
+
+test "ecdsa_secp256r1_sha256_test.json: 219 signatures refused, every one invalid, all 174 valid ones read" =
+  gradeDerSuite (derRow "ecdsa_secp256r1_sha256_test.json" 174 310) 174
+
+test "ecdsa_secp384r1_sha384_test.json: 219 signatures refused, every one invalid, all 194 valid ones read" =
+  gradeDerSuite (derRow "ecdsa_secp384r1_sha384_test.json" 194 310) 194
+
+-- | The count of `refusedByClass` over the classes of one census class.
+ofCensusClass : (String, List String, Int) -> (Int, Int)
+ofCensusClass (_, keys, figure) = (
+  figure,
+  sum (map snd (filter (kc => elem (fst kc) keys) refusedByClass)),
+)
+
+test "the classes that line up with the census's strict reader have its figures" = expectAll
+  [
+    expectNotEqual 0 (length censusClasses),
+    expectEqual
+      (map (ofCensusClass >> fst) censusClasses)
+      (map (ofCensusClass >> snd) censusClasses),
+  ]
+
+-- # Scaling
+
+-- | The `signatureFromDer` of a SEQUENCE of an INTEGER of `n` bytes of the
+-- public pattern and an INTEGER 1, as bytes.
+bigSig : Int -> Bytes
+bigSig n =
+  let content = strided 3 7 n
+  let intHeader = asBytes (2 :: lenField n)
+  let body = B.concat [intHeader, content, asBytes [2, 1, 1]]
+  B.concat [asBytes (0x30 :: lenField (B.length body)), body]
+
+-- | The seconds one read of `sig` takes, with the bit length of `r` so the
+-- number is built between the two clock readings.
+timeOnce : Bytes -> <Clock> (Float, Int)
+timeOnce sig =
+  let t0 = monotonic ()
+  let bits = match signatureFromDer sig
+    Ok rs => N.bitLength (fst rs)
+    Err _ => -1
+  (elapsedSince t0, bits)
+
+-- | The fastest of five runs; the minimum drops a stall that hits one run.
+bestOfFive : Bytes -> <Clock> (Float, Int)
+bestOfFive sig =
+  let (a, bits) = timeOnce sig
+  let (b, _) = timeOnce sig
+  let (c, _) = timeOnce sig
+  let (d, _) = timeOnce sig
+  let (e, _) = timeOnce sig
+  (min a (min b (min c (min d e))), bits)
+
+-- | The fastest of two rounds of five: a box whose load lasts a whole round
+-- still reads one quiet one.
+bestOfTen : Bytes -> <Clock> (Float, Int)
+bestOfTen sig =
+  let (first, bits) = bestOfFive sig
+  let (second, _) = bestOfFive sig
+  (min first second, bits)
+
+test "a 1 MiB signature: an INTEGER of 1 MiB is read, and a length of 2^31 - 1 or 2^64 - 1 is refused" =
+  let big = bigSig 1048576
+  let hostile = B.concat [
+    asBytes [0x30, 0x84, 0x7f, 0xff, 0xff, 0xff],
+    B.drop 5 big,
+  ]
+  let body = B.concat [
+    asBytes ([2, 0x88] ++ replicate 8 0xff),
+    strided 3 7 1048576,
+  ]
+  let inner = B.concat [asBytes (0x30 :: lenField (B.length body)), body]
+  rows [
+    (
+      "r of 1 MiB",
+      expectEqual
+        (Ok (1048576 * 8 - 6))
+        (map (rs => N.bitLength (fst rs)) (signatureFromDer big)),
+    ),
+    (
+      "a SEQUENCE length of 2^31 - 1 over 1 MiB of bytes",
+      expectEqual (Err (tooManyLengthBytes seqW 3 4)) (signatureFromDer hostile),
+    ),
+    (
+      "an INTEGER length of 2^64 - 1 over 1 MiB of bytes",
+      expectEqual (Err (tooManyLengthBytes rW 3 8)) (signatureFromDer inner),
+    ),
+  ]
+
+{- | A linear reader takes about 4 times as long on 1 MiB as on 256 KiB; one
+   that copies the rest of the input once for every 256 bytes of content
+   takes about 13 times. Copying it once per element does not show: a
+   signature has two elements, so that is two linear copies. The bound
+   compares two runs on one machine. -}
+test "signatureFromDer takes linear time: 1 MiB costs under 10 times 256 KiB" =
+  let (small, bitsSmall) = bestOfTen (bigSig 262144)
+  let (large, bitsLarge) = bestOfTen (bigSig 1048576)
+  expectAll [
+    expectEqual (262144 * 8 - 6, 1048576 * 8 - 6) (bitsSmall, bitsLarge),
+    expectLessThan (10.0 * small) large,
+  ]

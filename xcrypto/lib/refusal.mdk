@@ -2,7 +2,8 @@
    caller: a length that is not the one a type holds, a size or a counter
    outside its range, a number that must be odd and is not, a byte that is
    not the one a format requires, a number too large to hold in an `Int`
-   that is not below its bound, a point that is not on its curve.
+   that is not below its bound, a point that is not on its curve, an
+   encoding that is not DER.
 
    `exactLength what wanted bytes` is `Ok bytes` when `bytes` holds exactly
    `wanted` bytes and `Err (WrongLength what wanted got)` otherwise; it is the
@@ -28,6 +29,7 @@ public export data Refusal =
   | WrongByte String Int Int
   | NotBelow String String
   | NotOnCurve String
+  | NotDer String
   deriving (Eq, Debug)
 
 impl Display Refusal where
@@ -44,6 +46,7 @@ impl Display Refusal where
   display (WrongByte what wanted got) = "\{what} is \{got}, not \{wanted}"
   display (NotBelow what bound) = "\{what} is not below \{bound}"
   display (NotOnCurve curve) = "the point is not on \{curve}"
+  display (NotDer reason) = "not DER: \{reason}"
 
 {- | `bytes` itself when it holds exactly `wanted` bytes, else a
    `WrongLength` that names `what`, `wanted` and the length it saw. -}

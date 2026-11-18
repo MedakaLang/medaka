@@ -55,6 +55,9 @@ test "each refusal displays its values" = expectAll [
     "the x coordinate of a P-384 point is not below p"
     (display (NotBelow "the x coordinate of a P-384 point" "p")),
   expectEqual "the point is not on P-256" (display (NotOnCurve "P-256")),
+  expectEqual
+    "not DER: a negative INTEGER"
+    (display (NotDer "a negative INTEGER")),
 ]
 
 test "refusals with different values are different" = expectAll [
