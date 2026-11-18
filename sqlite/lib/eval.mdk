@@ -207,7 +207,7 @@ declineUnmaterialized decline e =
 
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
---   on an unknown column name.
+--   on a name no column answers to, and on one more than one does.
 --
 --   Precondition, shared by `compilePred`, `compileOperand` and `compileValue`:
 --   the tree holds no `EInSubquery`.  Only `lib.select` runs queries, so it
@@ -451,8 +451,8 @@ isPredicateNode (ECoalesce _) = False
 isPredicateNode (EFn _ _) = False
 
 -- Both operands of a binary node, each compiled with the other beside it, so a
--- predicate on one side that is refused still reports an unknown column on the
--- other (`(b = 1) = nosuch`).
+-- predicate on one side that is refused still reports a name the resolver
+-- refuses on the other (`(b = 1) = nosuch`).
 compileOperandPair : Resolver ->
   SqlExpr ->
   SqlExpr ->
