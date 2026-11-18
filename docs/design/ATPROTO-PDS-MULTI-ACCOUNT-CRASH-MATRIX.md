@@ -1138,8 +1138,9 @@ The test modules named here are the ones the rest of this milestone adds or exte
 [--force-lock]`, operator-run with the server stopped, in `account add`'s shape (§9.1: observe,
 plan purely, refuse with nothing written, take the lock, observe and plan again, apply with a lock
 beat before each step). Neither verb writes `events/`; every event comes from the next start.
-Added with milestone MA4b. File:line references are at `54992136a`. The probes (PR-1 to PR-7) ran
-on a `pdsd` built there, over scratch directories with test-only keys, and every tree a verb
+Added with milestone MA4b. The rows are the spec; a file:line reference below is a pointer that
+drifts, and the function it names is what to read. The probes (PR-1 to PR-7) ran on a `pdsd`
+that had neither verb, over scratch directories with test-only keys, and every tree a verb
 would leave was composed by hand. The model counts come from a throwaway script, not kept, in the
 manner of §10.4's.
 
@@ -1342,7 +1343,8 @@ lock on `data/` (`acquireBeating`), observe and plan again (`ChangedUnderLock`),
 4. **BK-W4, the commit:** `rename <sb> → <b>`, `fsync exports/`, `fsync exports/.staging/`.
 
 The verb writes nothing under `data/` but the lock generation, and nothing under `secrets/`.
-Success prints `account export: exported <D> to exports/<D>/; it holds the account's signing key:
+Success prints how the lock was taken (`account export: data directory lock: <how>`, as every
+verb does), then `account export: exported <D> to exports/<D>/; it holds the account's signing key:
 move it off this machine and delete it here`, and no secret.
 
 | Row | Crash after | On disk | Next `serve` | `export` D again | `import` D | `add` D | `delete` D | `keygen` D |
@@ -1364,11 +1366,14 @@ the names under `<b>`, the bundle key (`readHexBytes`, `readSigningKeyAt`), the 
 the bundle loaders under the bundle key, the blob caps. Refusals, first wins: `ImportUsage`,
 `ImportAccountInvalid`, `ImportHostnameInvalid`, `ImportDidHostnameCase`, `ImportDidWebUnserved`;
 `UnreadableLayout`/`LegacyLayout`/`ListingRefused`; `ImportAlreadyHosted`; `ImportTombstoned`
-(with its remedy); `ImportDidCaseCollision`/`ImportHandleCollision`; `ImportStagedEntry`;
-`StagingNotDirectory`; `ExportsMissing`/`ExportsWide`; `ImportBundleRefused` (names, key, listing,
-links); `ImportRepoRefused`; `ImportCredentialRefused`; `ImportBlobTooLarge`;
+(with its remedy); `ImportStagedEntry`; `StagingNotDirectory`; `ExportsMissing`/`ExportsWide`;
+`ImportBundleRefused` (names, key, listing, links); `ImportRepoRefused`; `ImportCredentialRefused`;
+`ImportDidCaseCollision`/`ImportHandleCollision`; `ImportBlobTooLarge`;
 `ImportAccountBlobsOverCap`/`ImportServerBlobsOverCap`; `ImportKeyDiffers` (names the path and
 says the key there is not the bundle's: move it aside if it is not wanted); `ImportPasswordPresent`.
+The two collisions come after the bundle is admitted because the handle they test comes from the
+bundle; a hosted DID that differs only by case therefore reports a missing bundle first when
+there is none (`planAccountImport` and the header of `pds/shell/account_import.mdk` keep this order).
 Then the lock, observe and plan again, and apply:
 
 1. **RS-W0** (fresh only): `writeLayout` (fs).
@@ -1383,7 +1388,8 @@ Then the lock, observe and plan again, and apply:
 4. **RS-W3, the commit:** `commitAccount` (`layout.mdk:713-722`): `rename <st> → <a>`,
    `fsync accounts/`, `fsync accounts/.staging/`.
 
-The import writes nothing under `exports/`. Success prints `account import: imported <D> with
+The import writes nothing under `exports/`. Success prints how the lock was taken
+(`account import: data directory lock: <how>`), then `account import: imported <D> with
 handle <H>; the next start announces it <active: #account, #identity and #sync | deactivated:
 #account status=deactivated>`, and for a `did:web` the route line `add` prints, and no secret.
 

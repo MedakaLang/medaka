@@ -62,6 +62,7 @@ import shell.datadir.{
   EntryKind(..),
   ensureDirIn,
   entryKindIn,
+  listedEntryKindIn,
   removeEntryIn,
   replaceDurablyIn,
 }
@@ -637,12 +638,12 @@ listingRefusalMessage (ListingFault message) = message
    `accounts/` hosts nobody. -}
 export
 hostedAccounts : DataDir d -> <FileRead d> Result ListingRefusal (List Account)
-hostedAccounts dir =
+hostedAccounts dir = do
   let accountsDir = accountsDirIn dir
-  match accountsEntryKind dir
-    Err refusal => Err refusal
-    Ok EntryAbsent => Ok []
-    Ok _ => match listDir accountsDir
+  kind <- accountsEntryKind dir
+  match kind
+    EntryAbsent => Ok []
+    _ => match listDir accountsDir
       Err message => Err (ListingFault "unreadable \{accountsDir}: \{message}")
       Ok names => do
         hosted <- names
@@ -652,16 +653,17 @@ hostedAccounts dir =
         () <- mapErr ListingFault (refuseCollision accountsDir hosted)
         Ok hosted
 
--- One directory under `accounts/`, admitted. It is listed through `accounts/`
--- before anything under it is read, so a link out of the grant is an `Err`
--- here and never reaches a `fileExists`, which would panic on it.
+-- One directory under `accounts/`, admitted. `name` comes from the one
+-- listing of `accounts/` the caller made, and is graded with `statFile` before
+-- anything under it is read, so a link out of the grant is an `Err` here and
+-- never reaches a `fileExists`, which would panic on it.
 hostedAccount : DataDir d ->
   String ->
   <FileRead d> Result ListingRefusal Account
 hostedAccount (dir@(DataDir root)) name =
   let home = accountDirOf dir name
   let path = rootOf home
-  match entryKindIn (accountsDataDir dir) name
+  match listedEntryKindIn (accountsDataDir dir) name
     Err message => Err (EntryOutsideGrant (accountEntryOf dir name) message)
     Ok EntryDirectory => mapErr ListingFault (admitAccount dir name)
     Ok _ => Err (ListingFault (noHandleMessage path root))
@@ -681,7 +683,7 @@ admitAccount (dir@(DataDir root)) name =
     Ok EntryAbsent => Err (noHandleMessage path root)
     Ok EntryOther =>
       Err
-        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
+        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
     Ok _ => do
       text <- mapErr
         (message => "unreadable \{handlePath}: \{message}")
@@ -833,7 +835,7 @@ readIfPresent home name =
     Ok EntryAbsent => Ok None
     Ok EntryOther =>
       Err
-        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
+        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
     Ok _ =>
       mapErr
         (message => "\{path}: unreadable: \{message}")
@@ -906,10 +908,10 @@ tombstonesIn : DataDir d ->
   <FileRead d> Result ListingRefusal (List (Tombstone d))
 tombstonesIn dir hosted = do
   let deleted = tombstonesDirIn dir
-  match deletedEntryKind dir
-    Err refusal => Err refusal
-    Ok EntryAbsent => Ok []
-    Ok _ => match listDir deleted
+  kind <- deletedEntryKind dir
+  match kind
+    EntryAbsent => Ok []
+    _ => match listDir deleted
       Err message => Err (ListingFault "unreadable \{deleted}: \{message}")
       Ok names =>
         let dids = Set.fromList (map accountDid hosted)
@@ -929,16 +931,18 @@ accountsEntryKind (dir@(DataDir root)) =
 -- What `accounts/.deleted` is: absent when `accounts/` is, since an add into
 -- a fresh directory lists the tombstones before it has created either.
 deletedEntryKind : DataDir d -> <FileRead d> Result ListingRefusal EntryKind
-deletedEntryKind dir = match accountsEntryKind dir
-  Err refusal => Err refusal
-  Ok EntryAbsent => Ok EntryAbsent
-  Ok _ =>
+deletedEntryKind dir = do
+  kind <- accountsEntryKind dir
+  if kind == EntryAbsent then
+    Ok kind
+  else
     mapErr
       (EntryOutsideGrant (tombstonesDirIn dir))
       (entryKindIn (accountsDataDir dir) deletedName)
 
--- One entry of `accounts/.deleted/`, admitted. As for `hostedAccount`, it is
--- listed through its parent before anything under it is read.
+-- One entry of the one listing of `accounts/.deleted/` the caller made,
+-- admitted. As for `hostedAccount`, it is graded before anything under it is
+-- read.
 tombstoneNamed : DataDir d ->
   Set.Set String ->
   String ->
@@ -949,7 +953,7 @@ tombstoneNamed dir hosted name = do
   () <- mapErr
     (message => ListingFault "\{path} is not a tombstone: \{message}")
     (validateDid name)
-  () <- match entryKindIn (tombstonesDataDir dir) name
+  () <- match listedEntryKindIn (tombstonesDataDir dir) name
     Err message => Err (EntryOutsideGrant (tombstoneEntryOf dir name) message)
     Ok EntryFile =>
       Err (ListingFault "\{path} is not a tombstone: it is not a directory")
@@ -1032,10 +1036,10 @@ createAccount dir account head blocks credential = do
 {- | The first half of `createAccount`: `account`'s directory holding `state`,
    written under `accounts/.staging/<did>/`, each file barriered, and nothing
    published. The blobs, the preferences and the `status` file are written
-   only when `state` has them, so a created account's directory holds what it
-   always has. A staged directory an interrupted run left, by this verb or
-   another, is removed first: the directory published is `state` and nothing
-   else. Every account creation goes through here. -}
+   only when `state` has them: a created account has none of the three, so
+   none is written for it. A staged directory an interrupted run left, by this
+   verb or another, is removed first: the directory published is `state` and
+   nothing else. Every account creation goes through here. -}
 export
 stageAccount : DataDir d ->
   Account ->

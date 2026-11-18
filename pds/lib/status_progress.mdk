@@ -5,12 +5,12 @@
    The operator changes an account's hosting status with the server stopped,
    and the next start announces it: `#account active=false
    status=deactivated`; `#account active=true` followed by an `#identity` and a
-   `#sync` of the head; or, from a deleted account's tombstone, `#account active=false
-   status=deleted`. Each announcement is written down before it is emitted,
-   the way a genesis quartet is (`lib.genesis_progress`), in a `status` file:
-   `data/accounts/<did>/status` for a hosted account and
-   `data/accounts/.deleted/<did>/status` for a tombstone. This module is
-   every decision over that value. The files are `pds/shell/layout.mdk`'s and
+   `#sync` of the head; or, from a deleted account's tombstone,
+   `#account active=false status=deleted`. Each announcement is written down
+   before it is emitted, the way a genesis quartet is (`lib.genesis_progress`),
+   in a `status` file: `data/accounts/<did>/status` for a hosted account and
+   `data/accounts/.deleted/<did>/status` for a tombstone. This module is every
+   decision over that value. The files are `pds/shell/layout.mdk`'s and
    the emission is `pds/shell/genesis.mdk`'s.
 
    The rule is genesis's (rows SF and ST of section 10 of

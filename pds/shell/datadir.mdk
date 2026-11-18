@@ -63,18 +63,25 @@ public export data EntryKind =
    points to. -}
 export
 entryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
-entryKindIn (DataDir root) name = do
+entryKindIn (dir@(DataDir root)) name = do
   names <- listDir root
-  if not (elem name names) then
-    Ok EntryAbsent
-  else do
-    (_, isDirectory, isRegular, _) <- statFile "\{root}\{name}"
-    Ok (if isDirectory then
-      EntryDirectory
-    else if isRegular then
-      EntryFile
-    else
-      EntryOther)
+  if not (elem name names) then Ok EntryAbsent else listedEntryKindIn dir name
+
+{- | What the entry `name` of `dir` is, when `name` is known to come from
+   `dir`'s own listing: `entryKindIn` without its own listing. A caller that
+   grades every entry of one listing lists it once and asks this of each name,
+   where `entryKindIn` would list the directory again per name. A name the
+   listing does not hold is an `Err` from the runtime, not `EntryAbsent`. -}
+export
+listedEntryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
+listedEntryKindIn (DataDir root) name = do
+  (_, isDirectory, isRegular, _) <- statFile "\{root}\{name}"
+  Ok (if isDirectory then
+    EntryDirectory
+  else if isRegular then
+    EntryFile
+  else
+    EntryOther)
 
 {- | Refuse the entry `name` of `dir` unless it is absent or a regular file. A
    read opens the entry, and opening a fifo for reading blocks until a writer

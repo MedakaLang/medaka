@@ -55,7 +55,12 @@ import lib.store.{
   storeFromRepo,
 }
 import lib.tid.{Tid, tidEncode}
-import serve.{accountExportLine, hostedPasswordVerifies, newAccountFor}
+import serve.{
+  accountExportLine,
+  accountExportLines,
+  hostedPasswordVerifies,
+  newAccountFor,
+}
 import shell.account_add.{AddOutcome, runAccountAdd}
 import shell.account_export.{
   ExportObservation(..),
@@ -393,6 +398,52 @@ test "the success line names the account and the bundle, says the bundle holds t
       (accountExportLine didExported),
   ]
 
+test "the success output says how the data lock was taken before the account line, as every other verb does" = expectAll
+  [
+    expectEqual
+      [
+        "account export: data directory lock: acquired",
+        accountExportLine didExported,
+      ]
+      (accountExportLines didExported (ExportOutcome bareSteps LockAcquired)),
+    expectEqual
+      [
+        "account export: data directory lock: taken with --force-lock",
+        accountExportLine didExported,
+      ]
+      (accountExportLines didExported (ExportOutcome bareSteps LockForced)),
+    expectEqual
+      [
+        "account export: data directory lock: reclaimed after 3s with no heartbeat from the previous holder",
+        accountExportLine didExported,
+      ]
+      (accountExportLines
+        didExported
+        (ExportOutcome bareSteps (LockReclaimed 3))),
+  ]
+
+test "the key and listing refusals say that nothing was written, once, whatever their message ends in" = expectAll
+  [
+    expectEqual
+      "signing key x is mode 0644. Nothing was written"
+      (accountExportRefusalMessage
+        (ExportKeyRefused "signing key x is mode 0644")),
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing was written"
+      (accountExportRefusalMessage
+        (ExportListingRefused "data/accounts/D/status: unreadable.")),
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing but the lock was written"
+      (accountExportRefusalMessage
+        (ExportRefusedUnderLock
+          (ExportListingRefused "data/accounts/D/status: unreadable"))),
+    expectSatisfies
+      "a link out of the grant ends with the remedy and the sentence"
+      (contains "or remove the link. Nothing was written")
+      (accountExportRefusalMessage
+        (ExportEntryOutside "data/accounts/D" "outside the grant")),
+  ]
+
 test "each account-export refusal renders to the text the operator reads" =
   expectEach
     (map
@@ -419,6 +470,11 @@ test "each account-export refusal renders to the text the operator reads" =
         ("exports absent", ExportsMissing "gone", "install -d -m 0700"),
         ("exports wide", ExportsWide 493, "mode 0755"),
         ("bundle", BundleExists didExported, "never overwrites"),
+        (
+          "an entry where the bundle goes",
+          BundleRefused "x",
+          "run again. Nothing was written",
+        ),
         ("staging", ExportStagingNotDirectory "x", "built there"),
         ("key missing", ExportKeyMissing didExported, "key.hex"),
         (

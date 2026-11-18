@@ -56,7 +56,7 @@
      rather than waiting the window out. -}
 
 import io.{writeFilePrivate}
-import string.{contains, stripPrefix, toInt, trim}
+import string.{contains, stripPrefix, stripSuffix, toInt, trim}
 import time.{Duration, millis, now, sleep}
 import shell.datadir.{DataDir(..)}
 
@@ -104,6 +104,14 @@ export
 writtenSentence : RefusedAt -> String
 writtenSentence BeforeLock = "Nothing was written"
 writtenSentence UnderLock = "Nothing but the lock was written"
+
+{- | A refusal's `message`, then what the refusal left written, as the next
+   sentence: a message that already ends in a full stop is not given a second
+   one. -}
+export
+writtenAfter : RefusedAt -> String -> String
+writtenAfter at message =
+  "\{optionOr message (stripSuffix "." message)}. \{writtenSentence at}"
 
 {- | How often the holder must refresh its heartbeat. `pds/serve.mdk` spawns
    the loop that does it, beside the loop that emits the stats line. -}

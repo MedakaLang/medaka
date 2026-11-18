@@ -4957,12 +4957,14 @@ bk_refused() {
     || fail "backup: the refused $brlabel changed data/, secrets/ or exports/"
 }
 
-# bk_done <label> <what>: the verb succeeded, said <what> on its one stdout
-# line, wrote nothing to stderr and printed no secret.
+# bk_done <label> <what>: the verb succeeded, said how it took the data lock
+# and <what> on its stdout, wrote nothing to stderr and printed no secret.
 bk_done() {
   [ "$RC" -eq 0 ] || fail "backup: $1 refused: $(cat "$WORK/$1.err")"
   grep -Fq -e "$2" "$WORK/$1.out" \
     || fail "backup: $1 did not say '$2': $(cat "$WORK/$1.out")"
+  grep -Eq '^account (export|import): data directory lock: [a-z]' "$WORK/$1.out" \
+    || fail "backup: $1 did not say how it took the data lock: $(cat "$WORK/$1.out")"
   [ ! -s "$WORK/$1.err" ] || fail "backup: $1 wrote to stderr: $(cat "$WORK/$1.err")"
   if grep -Fq -e key.hex -e "$BK_PW_A" -e "$BK_PW_B" -e "$BK_PW_C" "$WORK/$1.out"; then
     fail "backup: $1 printed a secret: $(cat "$WORK/$1.out")"

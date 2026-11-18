@@ -2,9 +2,11 @@
    verified under its key, its blobs and its credential.
 
    A start (`pds/serve.mdk`) and the verbs that move an account between a
-   data directory and a bundle (`shell.account_export`) call these same three
-   functions over the account's directory, so a bundle is never written from
-   an account the next start would refuse. Each is the READ half only: it
+   data directory and a bundle (`shell.account_export`, `shell.account_import`)
+   call these same functions over the account's directory (`loadRepo`,
+   `loadBlobs`, `loadCredential`, and `accountEntriesRefusal` to grade the
+   entries first), so a bundle is never written from, and never hosts, an
+   account the next start would refuse. Each is the READ half only: it
    writes nothing, and what it returns is checked against the disk's bytes
    (a repository's signature under `key`, a blob's bytes against its CID, a
    credential's shape), never trusted. -}
@@ -30,9 +32,9 @@ loadCredential : DataDir d -> <FileRead d> Result String CredentialRecord
 loadCredential dir = do
   () <- requireRegularIn dir "credential"
   () <- requirePrivateMode "credential" (credentialPath dir)
-  text <- match readFile (credentialPath dir)
-    Err message => Err "unreadable credential \{credentialPath dir}: \{message}"
-    Ok given => Ok given
+  text <- mapErr
+    (message => "unreadable credential \{credentialPath dir}: \{message}")
+    (readFile (credentialPath dir))
   match lines (trim text)
     [iterationsText, saltText, digestText] => do
       iterations <- match toInt iterationsText
@@ -107,7 +109,10 @@ accountEntriesRefusal home = do
 requireDirectoryIn : DataDir d -> String -> <FileRead d> Result String Unit
 requireDirectoryIn (home@(DataDir root)) name = match entryKindIn home name
   Err message =>
-    Err "\{root}\{name} is listed but cannot be examined: \{message}"
+    Err
+      "\{root}\{name} is listed but cannot be examined: \{message}; put the real directory there in place of the link, or remove it"
   Ok EntryAbsent => Ok ()
   Ok EntryDirectory => Ok ()
-  Ok _ => Err "\{root}\{name} is not a directory, and a directory is read there"
+  Ok _ =>
+    Err
+      "\{root}\{name} is not a directory, and a directory is read there; move it aside"

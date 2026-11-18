@@ -145,15 +145,49 @@ promoteText (datadir@(DataDir root)) name text = do
    commit has nothing to put there. -}
 export
 eventLogLast : DataDir d -> <FileRead d> Result String (Option Int)
-eventLogLast dir =
-  if not (fileExists (lastPath dir)) then
-    Ok None
-  else match readFile (lastPath dir)
-    Err message => Err "eventlog: unreadable last-entry pointer: \{message}"
-    Ok text => match toInt text
-      Some seq => Ok (Some seq)
-      None =>
-        Err "eventlog: last-entry pointer is not a sequence number: \{text}"
+eventLogLast dir = mapErr lastRefusalMessage (eventLogLastEntry dir)
+
+-- | Why `events/.last` cannot be read as the last promoted sequence number:
+-- the entry is listed but cannot be examined (a link that leaves the data
+-- directory, or one to nothing), is not a regular file, cannot be read, or
+-- does not hold a number.
+public export data LastRefusal =
+  | LastUnexaminable String String
+  | LastNotRegular String EntryKind
+  | LastUnreadable String
+  | LastUndecodable String
+  deriving (Eq, Debug)
+
+-- | The refusal as every reader of the pointer reports it.
+export
+lastRefusalMessage : LastRefusal -> String
+lastRefusalMessage (LastUnexaminable path message) =
+  "eventlog: \{path} is listed but cannot be examined (\{message}), so the last-entry pointer cannot be read; put the real file there, holding the sequence number of the newest file under events/entries/"
+lastRefusalMessage (LastNotRegular path EntryDirectory) =
+  "eventlog: \{path} is a directory, and the last-entry pointer is a file read there; move it aside and put a regular file there holding the sequence number of the newest file under events/entries/"
+lastRefusalMessage (LastNotRegular path _) =
+  "eventlog: \{path} is not a regular file (a fifo, a socket or a device), and reading it would block or fail; move it aside and put a regular file there holding the sequence number of the newest file under events/entries/"
+lastRefusalMessage (LastUnreadable message) =
+  "eventlog: unreadable last-entry pointer: \{message}"
+lastRefusalMessage (LastUndecodable text) =
+  "eventlog: last-entry pointer is not a sequence number: \{text}"
+
+{- | `eventLogLast` with its refusal typed. The pointer's presence and kind are
+   decided from the listings of the data directory and of `events/`, as the
+   pending entry's are (`eventLogStagedEntry`): `fileExists` panics on a link
+   that leaves the authority `d`, and opening a fifo blocks. -}
+export
+eventLogLastEntry : DataDir d -> <FileRead d> Result LastRefusal (Option Int)
+eventLogLastEntry dir = do
+  kind <- eventsEntryKind LastUnexaminable dir lastName
+  match kind
+    EntryAbsent => Ok None
+    EntryFile => match readFile (lastPath dir)
+      Err message => Err (LastUnreadable message)
+      Ok text => match toInt text
+        Some seq => Ok (Some seq)
+        None => Err (LastUndecodable text)
+    other => Err (LastNotRegular (lastPath dir) other)
 
 {- | The sequence number the next emitted event takes.
 
@@ -227,15 +261,25 @@ eventLogStagedEntry dir = do
 -- What `events/.staged` is. A data directory that is absent, or holds no
 -- `events/` directory, holds no pending entry.
 stagedKind : DataDir d -> <FileRead d> Result StagedRefusal EntryKind
-stagedKind (dir@(DataDir root)) =
+stagedKind dir = eventsEntryKind StagedUnexaminable dir stagedName
+
+-- What the entry `name` of `events/` is, graded from the listings of the data
+-- directory and of `events/`. A data directory that is absent, or holds no
+-- `events/` directory, holds no such entry. An entry that is listed but cannot
+-- be examined is `refuse`d with its path and the runtime's message.
+eventsEntryKind : (String -> String -> refusal) ->
+  DataDir d ->
+  String ->
+  <FileRead d> Result refusal EntryKind
+eventsEntryKind refuse (dir@(DataDir root)) name =
   if not (fileExists root) then
     Ok EntryAbsent
   else match entryKindIn dir "events"
-    Err message => Err (StagedUnexaminable (eventLogDir dir) message)
+    Err message => Err (refuse (eventLogDir dir) message)
     Ok EntryDirectory =>
       mapErr
-        (StagedUnexaminable (stagedPath dir))
-        (entryKindIn (DataDir "\{root}events/") stagedName)
+        (refuse "\{root}events/\{name}")
+        (entryKindIn (DataDir "\{root}events/") name)
     Ok _ => Ok EntryAbsent
 
 -- | `eventLogStagedEntry` with its refusal rendered, for the readers that

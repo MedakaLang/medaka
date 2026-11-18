@@ -771,9 +771,11 @@ systemctl stop pds
 cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account export --did did:web:<hostname>
 ```
 
-It prints one line and writes `exports/did:web:<hostname>/`:
+It prints how it took the data lock, then one line, and writes
+`exports/did:web:<hostname>/`:
 
 ```text
+account export: data directory lock: acquired
 account export: exported did:web:<hostname> to exports/did:web:<hostname>/; it holds the account's signing key: move it off this machine and delete it here
 ```
 
@@ -820,9 +822,11 @@ cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account import \
 ```
 
 `--hostname` is the server's, as for `account add`. The handle is the bundle's:
-there is no `--handle`. The verb prints one line and no secret:
+there is no `--handle`. The verb prints how it took the data lock, then one
+line, and no secret:
 
 ```text
+account import: data directory lock: acquired
 account import: imported did:web:<hostname> with handle <handle>; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit; did:web:<hostname> is a did:web identity, so <hostname> must route to this server (docs/ops/PDS-DEPLOY.md § "Adding an account")
 ```
 
