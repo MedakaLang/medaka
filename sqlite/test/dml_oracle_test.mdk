@@ -47,7 +47,8 @@ import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
 import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take, get}
 import string.{
-  contains, join, replaceAll, split, splitAt, startsWith, toUpper, trim, words
+  contains, join, replaceAll, split, splitAt, startsWith, toLower, toUpper,
+  trim, words
 }
 import test.{
   Expectation(..),
@@ -75,13 +76,25 @@ import test.ddl_shapes.{
 import test.sql_corpus.{
   Case(..),
   CorpusClass(..),
+  coalesceArityStatement,
   compoundInRefusals,
+  corruptIndexConjunct,
+  corruptIndexCovering,
+  corruptIndexScans,
+  corruptIndexWrites,
+  corruptSchemaStatements,
   corruptSeeds,
+  corruptTableWrites,
   corpus,
+  declinedGrammar,
+  declinedStatements,
   kwPositions,
   kwPositionCases,
   corpusSeeds,
+  partlyBlockedSeeds,
+  pastInt64Statement,
   seedScript,
+  starGroupByStatement,
   unopenableSeeds,
   writeBlockedSeeds,
 }
@@ -1199,7 +1212,7 @@ writeShape cli prefix (i, ddl) = do
   let sdb = "\{prefix}-s\{intToString n}.db"
   _ <- seedDb mdb [SeedSql (writeSeedSql ddl)]
   before <- readFileBytes mdb
-  (_, out, err) <- spawnRaw queryTimeoutSeconds cli [mdb, writeInsertSql]
+  (code, out, err) <- spawnRaw queryTimeoutSeconds cli [mdb, writeInsertSql]
   after <- readFileBytes mdb
   let said = trim (out ++ err)
   let label = "D\{intToString n}"
@@ -1213,6 +1226,7 @@ writeShape cli prefix (i, ddl) = do
       (labelFail
         label
         (expectAll [
+          expectEqual 0 code,
           expectEqual "" said,
           expectEqual "ok" (trim ic),
           expectEqualLines
@@ -1224,6 +1238,7 @@ writeShape cli prefix (i, ddl) = do
       (labelFail
         label
         (expectAll [
+          expectEqual unsupportedCode code,
           expectTextContainsAll
             ["error:", optionOr "no reason pinned" (lookup n refusedShapes)]
             said,
@@ -1445,15 +1460,19 @@ addColumnCase cli prefix (shape, seed, stmts) = do
   got <- addColumnDump ours
   want <- addColumnDump theirs
   let errors = filter (contains "error:") (map saidText said)
-  Ok (if got == want && isEmpty errors then
+  let codes = filter (/= 0) (map saidCode said)
+  Ok (if got == want && isEmpty errors && isEmpty codes then
     []
   else
     [
-      "\{shape}: the CLI left \{debug got}, sqlite3 \{debug want}, said \{debug errors}",
+      "\{shape}: the CLI left \{debug got}, sqlite3 \{debug want}, said \{debug errors}, exited \{debug codes}",
     ])
 
 saidText : (Int, String, String) -> String
 saidText (_, out, err) = out ++ err
+
+saidCode : (Int, String, String) -> Int
+saidCode (code, _, _) = code
 
 addColumnResult : Unit -> <Exec, FileRead, IO> Result String (List String)
 addColumnResult () = do
@@ -1515,20 +1534,22 @@ utf16Seed : String
 utf16Seed =
   "PRAGMA encoding='UTF-16le'; CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada');"
 
--- What the CLI printed for `sql` on a database seeded by `seed`, and whether the
--- file bytes survived it.
+-- What the CLI exited with and printed for `sql` on a database seeded by `seed`,
+-- and whether the file bytes survived it.
 refusedRun : String ->
   String ->
   String ->
   String ->
-  <Exec, FileRead, IO> Result String (String, Bool)
+  <Exec, FileRead, IO> Result String (Int, String, Bool)
 refusedRun cli db seed sql = do
   _ <- seedDb db [SeedSql seed]
   before <- readFileBytes db
-  (_, out, err) <- spawnRaw queryTimeoutSeconds cli [db, sql]
+  (code, out, err) <- spawnRaw queryTimeoutSeconds cli [db, sql]
   after <- readFileBytes db
-  Ok (out ++ err, before == after)
+  Ok (code, out ++ err, before == after)
 
+-- Each statement of the rows below is one the library declines by design, so
+-- its status is `Unsupported`'s.
 refusalFailure : String ->
   String ->
   String ->
@@ -1536,11 +1557,13 @@ refusalFailure : String ->
   String ->
   <Exec, FileRead, IO> Result String (List String)
 refusalFailure cli db label seed sql = do
-  (said, same) <- refusedRun cli db seed sql
-  Ok (if same && contains "error:" said then
+  (code, said, same) <- refusedRun cli db seed sql
+  Ok (if same && code == unsupportedCode && contains "error:" said then
     []
   else
-    ["\{label}: printed \{debug said}, file unchanged: \{debug same}"])
+    [
+      "\{label}: exited \{intToString code}, printed \{debug said}, file unchanged: \{debug same}",
+    ])
 
 refusalsResult : Unit -> <Exec, FileRead, IO> Result String (List String)
 refusalsResult () = do
@@ -1606,14 +1629,17 @@ utf16Message = "databases with a UTF-16 text encoding are not supported"
 
 test "write: the UTF-16 refusal names the encoding" = match utf16Result ()
   Err e => Fail e "the row did not run" "the row did not run"
-  Ok said => expectTextContainsAll [utf16Message] said
+  Ok (code, said, _) => expectAll [
+    expectEqual unsupportedCode code,
+    expectTextContainsAll [utf16Message] said,
+  ]
 
-utf16Result : Unit -> <Exec, FileRead, IO> Result String String
+utf16Result : Unit -> <Exec, FileRead, IO> Result String (Int, String, Bool)
 utf16Result () = do
   cli <- mainBin ()
   prefix <- rowScratch "dml-utf16"
   let db = "\{prefix}.db"
-  finishScratch [db] (map fst (refusedRun cli db utf16Seed "SELECT * FROM t"))
+  finishScratch [db] (refusedRun cli db utf16Seed "SELECT * FROM t")
 
 -- # CREATE TABLE writes what sqlite3 reads
 --
@@ -1780,7 +1806,7 @@ createCase : String ->
 createCase cli prefix (i, CreateCase ddl tbl cols kind) = do
   let mdb = "\{prefix}-m\{intToString i}.db"
   let sdb = "\{prefix}-s\{intToString i}.db"
-  (_, out, err) <- spawnRaw queryTimeoutSeconds cli [mdb, ddl]
+  (cliCode, out, err) <- spawnRaw queryTimeoutSeconds cli [mdb, ddl]
   (code, _, _) <- spawnRaw queryTimeoutSeconds "sqlite3" [sdb, ddl]
   let said = trim (out ++ err)
   let made = isOk (readFileBytes mdb)
@@ -1791,6 +1817,7 @@ createCase cli prefix (i, CreateCase ddl tbl cols kind) = do
       (labelFail
         ddl
         (expectAll [
+          expectEqual 0 cliCode,
           expectEqual "" said,
           expectSatisfies "sqlite3 accepts the statement" (u => u) (code == 0),
           expectSatisfies "the CLI made the file" (u => u) made,
@@ -1804,12 +1831,17 @@ createCase cli prefix (i, CreateCase ddl tbl cols kind) = do
       (labelFail
         ddl
         (expectAll [
+          expectSatisfies "the CLI refused" (u => u) (cliCode /= 0),
           expectTextContainsAll ["error:"] said,
           expectSatisfies "the CLI left no file" (u => u) (not made),
           expectSatisfies
             "sqlite3 rejects the statement when both must"
             (u => u)
             (kind /= BothRefuse || code /= 0),
+          expectSatisfies
+            "a statement both must refuse is a parse failure for the CLI"
+            (u => u)
+            (kind /= BothRefuse || cliCode == sqlErrorCode),
         ]))
 
 createScratchFiles : String -> Int -> List String
@@ -2792,7 +2824,7 @@ corpusDiffScript = join "\n" [
   "    cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE",
   "    [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT",
   "  fi",
-  "  case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3 %s: %s | cli %s: %s]\\n' \"$v\" \"$seed\" \"$stmt\" $sr \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" $mr \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac",
+  "  case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t%s\\t%s\\t[sqlite3 %s: %s | cli %s: %s]\\n' \"$v\" \"$seed\" \"$stmt\" $sr $mr $sr \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" $mr \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac",
   "done",
   "echo \"ran $n\"",
 ]
@@ -2868,13 +2900,13 @@ test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is
 -- scanned instead and answered `2`.
 corruptSeekScript : String
 corruptSeekScript =
-  "cat > \"$d/seed.sql\" <<'SEED'\n\{optionOr "" (seedScript "corruptindex")}\nSEED\nsqlite3 \"$d/s.db\" < \"$d/seed.sql\" > /dev/null; cp \"$d/s.db\" \"$d/c.db\"; q=\"SELECT a FROM t WHERE b = 'y'\"; s=0; sqlite3 \"$d/s.db\" \"$q\" > /dev/null 2>&1 || s=$?; echo \"sqlite3-exit=$s\"; set +e; out=$(\"$d/cli\" \"$d/c.db\" \"$q\" 2>&1); echo \"exit=$?\"; echo \"$out\""
+  "cat > \"$d/seed.sql\" <<'SEED'\n\{optionOr "" (seedScript "corruptindex")}\nSEED\nsqlite3 \"$d/s.db\" < \"$d/seed.sql\" > /dev/null; cp \"$d/s.db\" \"$d/c.db\"; q=\"SELECT a FROM t WHERE b = 'y'\"; s=0; sqlite3 \"$d/s.db\" \"$q\" > /dev/null 2>&1 || s=$?; echo \"sqlite3-exit=$s\"; set +e; out=$(\"$d/cli\" \"$d/c.db\" \"$q\" 2>&1); echo \"cli-exit=$?\"; echo \"$out\""
 
 test "a seek through a corrupt index is refused, as sqlite3 refuses it, and never answered from a scan" = scriptTest
   corruptSeekScript
   [
-    "sqlite3-exit=11",
-    "exit=\{intToString corruptCode}\n",
+    "sqlite3-exit=\{intToString corruptCode}\n",
+    "\ncli-exit=\{intToString corruptCode}\n",
     "error: index points at rowid 7, which table 't' has no row for",
   ]
 
@@ -3002,172 +3034,87 @@ corpusDiffFacts : CorpusClass ->
 corpusDiffFacts c stride =
   corpus c |> filter inSample |> everyNth stride |> corpusDiffCases
 
--- Statements on which the CLI and `sqlite3` differ and the difference is kept,
--- each as (seed, statement, reason).  The reasons are the kept divergences of
--- `docs/design/SQLITE-REDESIGN.md` section 10.
-keptDivergences : List (String, String, String)
-keptDivergences = [
+-- A statement on which the CLI and `sqlite3` differ and the difference is kept:
+-- the seed it runs on, the statuses each exits with, and the label of the kept
+-- divergence of `docs/design/SQLITE-REDESIGN.md` section 10 that explains it.
+data Kept = Kept {
+  keptSeed : String,
+  keptStatement : String,
+  keptSqlite : Int,
+  keptCli : Int,
+  keptLabel : String,
+} deriving (Eq, Debug)
+
+keptCases : String -> Int -> Int -> List Case -> List Kept
+keptCases label sqlite cli = map ((k : Case) => Kept {
+  keptSeed = k.seed,
+  keptStatement = k.statement,
+  keptSqlite = sqlite,
+  keptCli = cli,
+  keptLabel = label,
+})
+
+keptStatement : String -> String -> Int -> Int -> String -> List Kept
+keptStatement seed statement sqlite cli label = [
+  Kept {
+    keptSeed = seed,
+    keptStatement = statement,
+    keptSqlite = sqlite,
+    keptCli = cli,
+    keptLabel = label,
+  },
+]
+
+-- One reason per label, the kept divergences of section 10.
+keptReasons : List (String, String)
+keptReasons = [
+  ("K1", "an IoError exits 10 where sqlite3 exits 8 or 1"),
   (
-    "starjoin",
-    "SELECT * FROM t JOIN u ON t.k = u.k GROUP BY k",
-    "`SELECT *` with GROUP BY is declined by design (69) where sqlite3 says ambiguous column (1)",
+    "K2",
+    "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (1) and checks the argument count of some functions and not all",
+  ),
+  ("K3", "a statement declined by design (69) where sqlite3 refuses it with 1"),
+  ("K4", "an ambiguous name exits 1 with the text unknown column"),
+  ("K5", "a write to an inaccessible path exits 1"),
+  (
+    "K6",
+    "a table the catalog cannot read is declined (69) where sqlite3 says 11",
   ),
   (
-    "notnull",
-    "SELECT coalesce(a) FROM t",
-    "the parser checks the argument count of some functions and not this one",
+    "K7",
+    "a by-design blocker answers before the statement is read, where sqlite3 says 1, 11, 19 or 20",
   ),
   (
-    "notnull",
-    "INSERT INTO t VALUES (9223372036854775808, 'z', 1)",
-    "K2: an integer literal past int64 is a parse failure (1) where sqlite3 says 20",
-  ),
-  (
-    "corruptindex",
-    "SELECT a FROM t WHERE b >= 'y'",
-    "a read that does not seek the index scans the table and answers",
-  ),
-  (
-    "corruptindex",
-    "SELECT a FROM t WHERE b IN ('y', 'x')",
-    "a read that does not seek the index scans the table and answers",
-  ),
-  (
-    "corruptindex",
-    "SELECT a FROM t ORDER BY b",
-    "a read that does not seek the index scans the table and answers",
-  ),
-  (
-    "corruptindex",
-    "SELECT a FROM t WHERE b > 'a' ORDER BY b",
-    "a read that does not seek the index scans the table and answers",
-  ),
-  (
-    "corruptindex",
-    "DELETE FROM t WHERE b = 'y'",
-    "K7: a by-design blocker answers before the statement is read",
-  ),
-  (
-    "corruptindex",
-    "UPDATE t SET a = 9 WHERE b = 'y'",
-    "K7: a by-design blocker answers before the statement is read",
-  ),
-  (
-    "corrupttable",
-    "INSERT INTO t VALUES (3, 'z')",
-    "K7: a by-design blocker answers before the statement is read",
-  ),
-  (
-    "corrupttable",
-    "UPDATE t SET a = 2",
-    "K7: a by-design blocker answers before the statement is read",
-  ),
-  (
-    "corrupttable",
-    "UPDATE t SET a = 2 WHERE b = 'x'",
-    "K7: a by-design blocker answers before the statement is read",
-  ),
-  (
-    "corruptschema",
-    "SELECT a FROM t",
-    "K6: a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "corruptschema",
-    "SELECT * FROM t",
-    "K6: a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "corruptschema",
-    "SELECT count(*) FROM t",
-    "K6: a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "corruptschema",
-    "INSERT INTO t VALUES (3, 'z')",
-    "K6: a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "corruptschema",
-    "UPDATE t SET a = 2",
-    "K6: a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "corruptschema",
-    "DELETE FROM t",
-    "K6: a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "notnull",
-    "SELECT t.*, count(*) FROM t GROUP BY a",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "SELECT (SELECT max(c) FROM u) FROM t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "SELECT CAST(b AS TEXT) FROM t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "SELECT * FROM t JOIN u USING (a)",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "CREATE TABLE z AS SELECT * FROM t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "SELECT current_date FROM t",
-    "K2: the clock words are a parse refusal (1) where sqlite3 runs them",
-  ),
-  (
-    "notnull",
-    "SELECT * FROM main.t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "DROP TABLE u",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "DROP TABLE t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "CREATE INDEX i ON t(b)",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "CREATE VIEW vw AS SELECT a FROM t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "ALTER TABLE t ADD COLUMN z INT",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "SELECT a FROM t WHERE a COLLATE NOCASE = 'X'",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
-  ),
-  (
-    "notnull",
-    "SELECT +a FROM t",
-    "K2: grammar the parser does not read exits 1 where sqlite3 runs it",
+    "K8",
+    "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (11), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
   ),
 ]
+
+-- The statements on which the CLI and `sqlite3` differ and the design keeps it.
+keptDivergences : List Kept
+keptDivergences =
+  keptStatement "starjoin" starGroupByStatement 1 unsupportedCode "K3"
+    ++ keptStatement "notnull" coalesceArityStatement 1 0 "K2"
+    ++ keptStatement "notnull" pastInt64Statement 20 sqlErrorCode "K2"
+    ++ keptCases "K2" 0 sqlErrorCode declinedGrammar
+    ++ keptCases "K6" corruptCode unsupportedCode corruptSchemaStatements
+    ++ keptCases "K7" corruptCode unsupportedCode corruptIndexWrites
+    ++ keptCases "K7" corruptCode unsupportedCode corruptTableWrites
+    ++ keptCases "K8" corruptCode 0 corruptIndexScans
+    ++ keptCases "K8" 0 corruptCode corruptIndexCovering
+    ++ keptCases "K8" corruptCode 0 corruptIndexConjunct
+
+test "kept divergences: every entry names a label with a reason and a status pair that differs, and none repeats" = expectAll
+  [
+    expectEqual
+      []
+      (filter (k => isNone (lookup k.keptLabel keptReasons)) keptDivergences),
+    expectEqual [] (filter (k => k.keptSqlite == k.keptCli) keptDivergences),
+    expectEqual
+      0
+      (adjacentEqual
+        (sort (map (k => "\{k.keptSeed}\t\{k.keptStatement}") keptDivergences))),
+  ]
 
 isWriteStatement : String -> Bool
 isWriteStatement stmt = match words (toUpper stmt)
@@ -3176,31 +3123,75 @@ isWriteStatement stmt = match words (toUpper stmt)
   ]
   [] => False
 
--- Whether a `FAIL` line of `corpusDiffScript` is a difference the design keeps.
--- A refusal by design is agreement only where `sqlite3` ran the statement (the
--- script's `LOUD-UNSUPPORTED`): a write on a seed whose writes the library
--- declines, any statement on a seed it cannot open, or, with `anywhere`, any
--- statement.
-acceptedFail : Bool -> String -> Bool
-acceptedFail anywhere line = match split "\t" line
+-- The table a write names, lower-cased: `INSERT INTO t ...`, `UPDATE t ...`,
+-- `DELETE FROM t ...`.
+writtenTable : String -> Option String
+writtenTable stmt = match words stmt
+  verb :: rest => match (toUpper verb, rest)
+    ("INSERT", kw :: t :: _) => namedAfter "INTO" kw t
+    ("DELETE", kw :: t :: _) => namedAfter "FROM" kw t
+    ("UPDATE", t :: _) => Some (bareTable t)
+    _ => None
+  [] => None
+
+namedAfter : String -> String -> String -> Option String
+namedAfter want kw t = if toUpper kw == want then Some (bareTable t) else None
+
+-- The name before a column list: `t(a, b)` names `t`.
+bareTable : String -> String
+bareTable t = match split "(" t
+  n :: _ => toLower n
+  [] => toLower t
+
+-- A write is refused by design when its seed blocks writes: any table of the
+-- seed, or, for a seed that blocks some tables only, the table it names.
+writeRefusedByDesign : String -> String -> Bool
+writeRefusedByDesign seed stmt =
+  isWriteStatement stmt
+    && any (== seed) writeBlockedSeeds
+    && (match lookup seed partlyBlockedSeeds
+      None => True
+      Some tables => any (t => writtenTable stmt == Some t) tables)
+
+-- Whether a `FAIL` line of `corpusDiffScript` (verdict, seed, statement,
+-- `sqlite3`'s status, the CLI's) is a difference the design keeps.  A refusal
+-- by design is agreement only where `sqlite3` ran the statement (the script's
+-- `LOUD-UNSUPPORTED`): any statement on a seed the library cannot open, a write
+-- the seed's blockers name, or a statement the corpus lists as declined.
+-- Every other kept difference is a `Kept` whose two statuses are the ones run.
+acceptedFail : String -> Bool
+acceptedFail line = match split "\t" line
   "FAIL" :: "LOUD-UNSUPPORTED" :: seed :: stmt :: _ =>
-    anywhere
-      || any (== seed) unopenableSeeds
-      || isWriteStatement stmt && any (== seed) writeBlockedSeeds
-  "FAIL" :: _ :: seed :: stmt :: _ =>
-    any ((s, q, _) => s == seed && q == stmt) keptDivergences
+    any (== seed) unopenableSeeds
+      || writeRefusedByDesign seed stmt
+      || any
+        ((k : Case) => k.seed == seed && k.statement == stmt)
+        declinedStatements
+  "FAIL" :: verdict :: seed :: stmt :: sqlite :: cli :: _ =>
+    any
+      (k =>
+        k.keptSeed == seed
+          && k.keptStatement == stmt
+          && intToString k.keptSqlite == sqlite
+          && intToString k.keptCli == cli
+          && any (== verdict) keptVerdicts)
+      keptDivergences
   _ => False
+
+-- The verdicts a kept divergence may carry: the two engines refuse with
+-- different statuses, or one refuses and the other answers.  A stream that
+-- breaks the contract, a wrong answer or a damaged file never is one.
+keptVerdicts : List String
+keptVerdicts = ["BOTH-REFUSE-CODE", "CLI-ACCEPTS", "LOUD"]
 
 -- A class row passes when the run printed no `FAIL` line the design does not
 -- keep, and reached its end.
-gradeCorpusRunWith : Bool -> Result String String -> Expectation
-gradeCorpusRunWith _ (Err e) =
+gradeCorpusRun : Result String String -> Expectation
+gradeCorpusRun (Err e) =
   Fail e "the corpus run finished" "the corpus run did not finish"
-gradeCorpusRunWith anywhere (Ok out) =
+gradeCorpusRun (Ok out) =
   let fails =
-    filter
-      (l => startsWith "FAIL" l && not (acceptedFail anywhere l))
-      (outLines out)
+    filter (l => startsWith "FAIL" l && not (acceptedFail l)) (outLines out)
   expectAll [
     expectEqual [] (take 8 fails),
     expectSatisfies
@@ -3208,9 +3199,6 @@ gradeCorpusRunWith anywhere (Ok out) =
       (any (startsWith "ran "))
       (outLines out),
   ]
-
-gradeCorpusRun : Result String String -> Expectation
-gradeCorpusRun = gradeCorpusRunWith False
 
 corpusDiffRow : CorpusClass -> Int -> <Exec, FileRead, IO> Expectation
 corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
@@ -3220,7 +3208,7 @@ corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
 -- `Unsupported`'s code and leaves the file as it was, and no refusal prints on
 -- stdout.  The differences that stay are `keptDivergences`.
 test "corpus: every refusal exits with sqlite3's status or Unsupported's, with its line on stderr and stdout empty" =
-  gradeCorpusRunWith True (corpusDiffCases (corpus Refusal))
+  gradeCorpusRun (corpusDiffCases (corpus Refusal))
 
 test "corpus: quoted, bracketed, backtick and string names in every DML name position answer as sqlite3" =
   corpusDiffRow Name 2

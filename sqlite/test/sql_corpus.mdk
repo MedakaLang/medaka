@@ -1208,6 +1208,11 @@ refCases =
       "SELECT a.v, b.w FROM a JOIN b ON a.k = b.k ORDER BY 2 DESC",
     ]
 
+-- `sqlite3` says ambiguous column name where the library declines the star.
+export
+starGroupByStatement : String
+starGroupByStatement = "SELECT * FROM t JOIN u ON t.k = u.k GROUP BY k"
+
 -- A bare `ORDER BY` name first matches the columns a `*` expands to, and only
 -- then the FROM tables, so a name that two tables declare orders by the first
 -- expanded one; an explicit list, `GROUP BY` and `WHERE` see the ambiguity.
@@ -1249,7 +1254,7 @@ starJoinStatements = [
   "SELECT * FROM t JOIN u ON t.k = u.k ORDER BY k + 1",
   "SELECT * FROM t JOIN u ON t.k = u.k ORDER BY -k",
   "SELECT * FROM t JOIN u ON t.k = u.k WHERE k > 0 ORDER BY k",
-  "SELECT * FROM t JOIN u ON t.k = u.k GROUP BY k",
+  starGroupByStatement,
   "SELECT count(*) FROM t JOIN u ON t.k = u.k GROUP BY k",
   "SELECT * FROM t JOIN u ON t.k = u.k ORDER BY rowid",
   "SELECT * FROM t JOIN u ON t.k = u.k ORDER BY t.rowid",
@@ -1342,6 +1347,20 @@ refusalSeeds = [
       plainTableBuild
       "UPDATE sqlite_master SET rootpage=999 WHERE name='t';",
   ),
+  (
+    "bigindex",
+    "CREATE TABLE t(a, b TEXT); INSERT INTO t(rowid,a,b) VALUES (1,1,'x'),(4611686018427387904,2,'y'); CREATE INDEX ib ON t(b);",
+  ),
+  (
+    "twokey",
+    damagedSeed
+      "CREATE TABLE t(a INT, b TEXT); CREATE INDEX ib ON t(b, a); INSERT INTO t VALUES (1,'x'),(2,'y');"
+      "UPDATE sqlite_master SET sql='CREATE INDEX ib ON t(b)' WHERE name='ib';",
+  ),
+  (
+    "aliasless",
+    "CREATE TABLE v(k, a, b); INSERT INTO v VALUES (1,10,'x'),(2,20,'y'),(3,30,'z');",
+  ),
 ]
 
 -- | The seeds `sqlite3` builds by script that are damaged: `PRAGMA
@@ -1364,10 +1383,22 @@ writeBlockedSeeds =
   map fst addDefaults
     ++ [
       "aff", "cmp", "cmpidx", "coll", "collidx", "compexpr", "compin",
-      "corruptindex", "corrupttable", "idxtext", "mixed", "oneindex",
-      "onetrigger", "oneview", "shortdefault", "utf16", "walmode"
+      "bigindex", "corruptindex", "corrupttable", "idxtext", "mixed",
+      "oneindex", "onetrigger", "oneview", "shortdefault", "twokey", "utf16",
+      "walmode"
     ]
     ++ map shapeSeedName [10, 14, 15, 16, 37, 42]
+
+-- | The write-blocked seeds that hold a table the library writes: the tables
+--   it refuses, as `sqlite3` reports its collations and defaults.  Every other
+--   write-blocked seed refuses a write to any of its tables.
+export
+partlyBlockedSeeds : List (String, List String)
+partlyBlockedSeeds = [
+  ("aff", ["u"]),
+  ("compexpr", ["a", "b", "p", "r"]),
+  ("rid42", ["t"]),
+]
 
 -- | The seeds the library cannot open, so that every statement on them is
 --   refused, reads included: a write-ahead-log database and one whose text is
@@ -1399,6 +1430,10 @@ refusalCases =
     ++ declinedByDesign
     ++ declinedViewAndSchema
     ++ declinedGrammar
+    ++ validIndexReads
+    ++ corruptIndexValidation
+    ++ unblockedWrites
+    ++ aliaslessUpdates
 
 -- `sqlite3` answers 1 for each of these.
 
@@ -1520,6 +1555,11 @@ orderByRange = refuse "notnull" [
   "SELECT a FROM t UNION SELECT a FROM u ORDER BY 2",
 ]
 
+-- The parser checks the argument count of some functions and not this one.
+export
+coalesceArityStatement : String
+coalesceArityStatement = "SELECT coalesce(a) FROM t"
+
 aggregateMisuse : List Case
 aggregateMisuse = refuse "notnull" [
   "SELECT * FROM t WHERE sum(b) > 0",
@@ -1542,7 +1582,7 @@ aggregateMisuse = refuse "notnull" [
   "SELECT length() FROM t",
   "SELECT length(a, b) FROM t",
   "SELECT abs() FROM t",
-  "SELECT coalesce(a) FROM t",
+  coalesceArityStatement,
   "SELECT upper(a, b) FROM t",
   "SELECT nosuch(a) FROM t",
   "SELECT a FROM t GROUP BY a HAVING sum(*) > 0",
@@ -1652,6 +1692,12 @@ uniqueViolations = refuse "notnull" [
   "INSERT INTO t VALUES (2, 'z', 1), (5, 'w', 2)",
 ]
 
+-- An integer literal past int64 is a parse failure here and a mismatch to
+-- `sqlite3`.
+export
+pastInt64Statement : String
+pastInt64Statement = "INSERT INTO t VALUES (9223372036854775808, 'z', 1)"
+
 -- `sqlite3` answers 20 where a rowid alias is given a value that is not an
 -- integer, and for a rowid beyond the 64-bit range.
 datatypeMismatches : List Case
@@ -1664,7 +1710,7 @@ datatypeMismatches =
       "INSERT INTO t VALUES ('1.5', 'z', 1)",
       "INSERT INTO t VALUES (x'01', 'z', 1)",
       "INSERT INTO t VALUES (1e100, 'z', 1)",
-      "INSERT INTO t VALUES (9223372036854775808, 'z', 1)",
+      pastInt64Statement,
       "INSERT INTO t VALUES (3, 'z', 1), ('q', 'w', 2)",
       "INSERT INTO t(id, a) VALUES ('q', 'z')",
       "INSERT INTO t(id, a) VALUES (2.5, 'z')",
@@ -1681,15 +1727,9 @@ datatypeMismatches =
 -- build (a text file, a truncated file) are rows of their own.
 corruptSeedStatements : List Case
 corruptSeedStatements =
-  refuse "corruptindex" [
-      "SELECT a FROM t WHERE b = 'y'",
-      "SELECT a FROM t WHERE b >= 'y'",
-      "SELECT a FROM t WHERE b IN ('y', 'x')",
-      "SELECT a FROM t ORDER BY b",
-      "SELECT a FROM t WHERE b > 'a' ORDER BY b",
-      "DELETE FROM t WHERE b = 'y'",
-      "UPDATE t SET a = 9 WHERE b = 'y'",
-    ]
+  refuse "corruptindex" ["SELECT a FROM t WHERE b = 'y'"]
+    ++ corruptIndexScans
+    ++ corruptIndexWrites
     ++ refuse "corrupttable" [
       "SELECT a FROM t",
       "SELECT * FROM t",
@@ -1697,18 +1737,9 @@ corruptSeedStatements =
       "SELECT a FROM t WHERE b = 'x'",
       "SELECT a FROM t ORDER BY a",
       "SELECT a, count(*) FROM t GROUP BY a",
-      "INSERT INTO t VALUES (3, 'z')",
-      "UPDATE t SET a = 2",
-      "UPDATE t SET a = 2 WHERE b = 'x'",
     ]
-    ++ refuse "corruptschema" [
-      "SELECT a FROM t",
-      "SELECT * FROM t",
-      "SELECT count(*) FROM t",
-      "INSERT INTO t VALUES (3, 'z')",
-      "UPDATE t SET a = 2",
-      "DELETE FROM t",
-    ]
+    ++ corruptTableWrites
+    ++ corruptSchemaStatements
     ++ refuse "corruptroot" [
       "SELECT a FROM t",
       "SELECT * FROM t WHERE a = 1",
@@ -1717,6 +1748,112 @@ corruptSeedStatements =
       "UPDATE t SET a = 2",
       "DELETE FROM t",
     ]
+
+-- Reads of the corrupt index that do not seek it: the library scans the table
+-- and answers where `sqlite3` says 11.
+export
+corruptIndexScans : List Case
+corruptIndexScans = refuse "corruptindex" [
+  "SELECT a FROM t WHERE b >= 'y'",
+  "SELECT a FROM t WHERE b IN ('y', 'x')",
+  "SELECT a FROM t ORDER BY b",
+  "SELECT a FROM t WHERE b > 'a' ORDER BY b",
+]
+
+export
+corruptIndexWrites : List Case
+corruptIndexWrites = refuse "corruptindex" [
+  "DELETE FROM t WHERE b = 'y'",
+  "UPDATE t SET a = 9 WHERE b = 'y'",
+]
+
+export
+corruptTableWrites : List Case
+corruptTableWrites = refuse "corrupttable" [
+  "INSERT INTO t VALUES (3, 'z')",
+  "UPDATE t SET a = 2",
+  "UPDATE t SET a = 2 WHERE b = 'x'",
+]
+
+export
+corruptSchemaStatements : List Case
+corruptSchemaStatements = refuse "corruptschema" [
+  "SELECT a FROM t",
+  "SELECT * FROM t",
+  "SELECT count(*) FROM t",
+  "INSERT INTO t VALUES (3, 'z')",
+  "UPDATE t SET a = 2",
+  "DELETE FROM t",
+]
+
+-- The statement's own errors win over a seek through a corrupt index: `sqlite3`
+-- compiles the whole statement before it reads a page.
+corruptIndexValidation : List Case
+corruptIndexValidation =
+  refuse "corruptindex" [
+      "SELECT x FROM t WHERE b = 'y'",
+      "SELECT a FROM t WHERE b = 'y' AND nosuch = 1",
+      "SELECT a FROM t WHERE b = 'y' GROUP BY b HAVING nosuch",
+      "SELECT a FROM t WHERE b = 'y' AND a = 2",
+    ]
+    ++ corruptIndexCovering
+    ++ corruptIndexConjunct
+
+-- `sqlite3` answers these from the index alone, without reading the table
+-- row the corrupt entry names; the library seeks the index and fetches the row.
+export
+corruptIndexCovering : List Case
+corruptIndexCovering = refuse "corruptindex" [
+  "SELECT count(*) FROM t WHERE b = 'y'",
+  "SELECT b FROM t WHERE b = 'y'",
+  "SELECT 1 FROM t WHERE b = 'y'",
+]
+
+-- The planner seeks on the first equality conjunct only, so this statement
+-- scans where `sqlite3` seeks the index and says 11.
+export
+corruptIndexConjunct : List Case
+corruptIndexConjunct =
+  refuse "corruptindex" ["SELECT a FROM t WHERE a = 2 AND b = 'y'"]
+
+-- A valid file read through its index: a rowid beyond `Int` is refused as the
+-- scan refuses it, and an index with more key columns than its `CREATE INDEX`
+-- names is not served, so the scan answers.
+export
+bigIndexReads : List Case
+bigIndexReads = refuse "bigindex" [
+  "SELECT a FROM t WHERE b = 'x'",
+  "SELECT a FROM t WHERE b = 'y'",
+  "SELECT count(*) FROM t WHERE b = 'y'",
+  "SELECT a FROM t",
+]
+
+validIndexReads : List Case
+validIndexReads =
+  bigIndexReads
+    ++ refuse "twokey" [
+      "SELECT a FROM t WHERE b = 'y'",
+      "SELECT a FROM t WHERE b = 'q'",
+      "SELECT a FROM t WHERE b = 'x' ORDER BY a",
+    ]
+
+-- A write to a table the library writes, on a seed that holds another table it
+-- refuses: `sqlite3` and the library both run it.
+unblockedWrites : List Case
+unblockedWrites =
+  refuse "aff" ["INSERT INTO t VALUES ('2', 2, 2, 2)", "DELETE FROM t"]
+    ++ refuse "rid42" ["INSERT INTO u VALUES (9)", "DELETE FROM u"]
+    ++ refuse "compexpr" ["INSERT INTO e VALUES (2)", "DELETE FROM e"]
+
+-- `UPDATE ... SET rowid` on a table with no alias for it: `sqlite3` moves the
+-- row, and the library declines as it does for the alias itself.
+export
+aliaslessUpdates : List Case
+aliaslessUpdates = refuse "aliasless" [
+  "UPDATE v SET rowid = 7 WHERE k = 1",
+  "UPDATE v SET oid = 9 WHERE k = 2",
+  "UPDATE v SET _rowid_ = 8 WHERE k = 3",
+]
 
 -- A write on a seed the library declines to write, and any statement on a seed
 -- it cannot open: `sqlite3` runs each of them.
@@ -1781,19 +1918,25 @@ declinedByDesign = refuse "notnull" [
   "SELECT id, count(*) FROM t GROUP BY a",
   "SELECT * FROM t GROUP BY a",
   "SELECT * FROM t GROUP BY id",
-  "SELECT t.*, count(*) FROM t GROUP BY a",
   "SELECT a, b, count(*) FROM t GROUP BY a",
   "SELECT t.a, u.c FROM t JOIN u ON t.a = u.a GROUP BY t.a",
   "SELECT a = 'x' FROM t",
   "SELECT b > 1 FROM t",
   "SELECT a IS NULL FROM t",
-  "SELECT (SELECT max(c) FROM u) FROM t",
   "SELECT a FROM t WHERE (a IN (SELECT a FROM u)) = 1",
   "SELECT a FROM t WHERE a IN (SELECT a FROM u) = 1",
   "SELECT a IN (SELECT a FROM u) FROM t",
   "SELECT (a IN (SELECT a FROM u)) + 1 FROM t",
   "SELECT a FROM t ORDER BY a IN (SELECT a FROM u)",
 ]
+
+-- Every statement the library declines by design where `sqlite3` answers, each
+-- with `Unsupported`'s status and the file as it was.  A refusal of any other
+-- statement with that status is a divergence, whatever the seed.
+export
+declinedStatements : List Case
+declinedStatements =
+  declinedByDesign ++ declinedViewAndSchema ++ bigIndexReads ++ aliaslessUpdates
 
 -- A view, or a schema table, named in a `FROM`: `sqlite3` reads both.
 declinedViewAndSchema : List Case
@@ -1807,8 +1950,11 @@ declinedViewAndSchema = refuse "oneview" [
 ]
 
 -- Grammar `sqlite3` reads and the library's parser declines.
+export
 declinedGrammar : List Case
 declinedGrammar = refuse "notnull" [
+  "SELECT t.*, count(*) FROM t GROUP BY a",
+  "SELECT (SELECT max(c) FROM u) FROM t",
   "SELECT CAST(b AS TEXT) FROM t",
   "SELECT * FROM t JOIN u USING (a)",
   "CREATE TABLE z AS SELECT * FROM t",

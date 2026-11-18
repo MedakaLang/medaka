@@ -521,18 +521,19 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 - Refused where `sqlite3` answers, each loud: `SELECT *` together with `GROUP BY` or an aggregate (the library does
   not model which member row `sqlite3` shows); `IN (SELECT <compound>)` whose first and last arms differ in collation or
   affinity class (which member of an equal class survives the dedup is planner-dependent; `UNION ALL` is exempt).
-- Exit status (sprint 3), each a kept divergence from `sqlite3`: `IoError` exits 10 where `sqlite3` exits 8 for a
-  read-only file or 1 for a path it cannot open (the file externs answer a message, not an errno); SQL the parser does
+- Exit status (sprint 3), each a kept divergence from `sqlite3`, labelled K1 to K8: (K1) `IoError` exits 10 where `sqlite3` exits 8 for a
+  read-only file or 1 for a path it cannot open (the file externs answer a message, not an errno); (K2) SQL the parser does
   not read exits 1 where `sqlite3` runs it, including a `CREATE TABLE` the writer cannot write, the double-quoted-string
-  fallback, and a statement `sqlite3` refuses with a code other than 1 at parse (`LIMIT 'x'`); `Unsupported` (69) has no
-  `sqlite3` counterpart; an ambiguous name exits 1 with the text `unknown column` (the resolver answers an `Option`);
-  an inaccessible path reads as missing, so `transact` says `table not found` where the truth is `IoError` (telling
-  ENOENT from EACCES needs a stdlib primitive); an unreadable table is `Unsupported` where `sqlite3` says 11 for a
-  corrupt schema (telling a corrupt schema from a valid one this library cannot read would read the message); a
+  fallback, and a statement `sqlite3` refuses with a code other than 1 at parse (`LIMIT 'x'`); (K3) `Unsupported` (69) has no
+  `sqlite3` counterpart; (K4) an ambiguous name exits 1 with the text `unknown column` (the resolver answers an `Option`);
+  (K5) an inaccessible path reads as missing, so `transact` says `table not found` where the truth is `IoError` (telling
+  ENOENT from EACCES needs a stdlib primitive); (K6) an unreadable table is `Unsupported` where `sqlite3` says 11 for a
+  corrupt schema (telling a corrupt schema from a valid one this library cannot read would read the message); (K7) a
   by-design blocker (an index, a `COLLATE` column, a `DEFAULT` short row) answers before the statement is validated, so
   a wrong statement on a blocked database exits 69 where `sqlite3` exits 1, 19, 20 or 11; a valid multi-page
   `sqlite_master` and a rowid beyond 2^62 are `Unsupported`; a header page-count field that disagrees with the file is
-  ignored; the other reads of a corrupt index that do not seek still answer. One class is decided from text: the
+  ignored; (K8) a corrupt index is noticed only by a seek, so the reads that do not seek still answer and a statement
+  `sqlite3` answers from the index alone is refused (11). One class is decided from text: the
   rowid-range failure reaches `sqlite` from `btree` as a `String` and is matched against a constant `varint` exports;
   it goes when `btree` returns `DbError`.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
