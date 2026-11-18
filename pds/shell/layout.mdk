@@ -406,17 +406,17 @@ readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
 export
 hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
 hostedAccounts dir =
-  let accounts = accountsDirIn dir
-  if not (fileExists accounts) then
+  let accountsDir = accountsDirIn dir
+  if not (fileExists accountsDir) then
     Ok []
-  else match listDir accounts
-    Err message => Err "unreadable \{accounts}: \{message}"
+  else match listDir accountsDir
+    Err message => Err "unreadable \{accountsDir}: \{message}"
     Ok names => do
-      hosted <- traverse
-        (name => hostedAccount dir name)
-        (sort
-          (filter (name => name /= stagingName && name /= deletedName) names))
-      () <- refuseCollision accounts hosted
+      hosted <- names
+        |> filter (name => name /= stagingName && name /= deletedName)
+        |> sort
+        |> traverse (name => hostedAccount dir name)
+      () <- refuseCollision accountsDir hosted
       Ok hosted
 
 -- One directory under `accounts/`, admitted.
@@ -503,13 +503,13 @@ adjacentShare _ _ = None
 -- `hostingAdmit` refuses the same pair, but a start reaches it only after
 -- writing.
 refuseCollision : String -> List Account -> Result String Unit
-refuseCollision accounts hosted = match accountCollision hosted
+refuseCollision accountsDir hosted = match accountCollision hosted
   Some (CaseCollision a _) =>
     Err
-      "\{accounts} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+      "\{accountsDir} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
   Some (SharedHandle a _) =>
     Err
-      "\{accounts} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
+      "\{accountsDir} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
   None => Ok ()
 
 -- | The `genesis` file of the account or tombstone directory `home`.
