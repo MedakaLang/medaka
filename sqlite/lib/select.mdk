@@ -34,7 +34,7 @@ import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
 import lib.rowtype.{RowType, rtDecode}
-import list.{reverse, take, drop, sortBy, nub, get}
+import list.{reverse, take, drop, sortBy, nub, get, zip}
 import string.{
   join,
   split,
@@ -2230,9 +2230,12 @@ resolveResultRefs db sel = match (sel.groupBy, sel.orderBy)
   _ => do
     scope <- sourceTables db sel
     let lookup = mkJoinLookup scope
-    let results = resultColumns sel scope
-    gb <- resolveTerms RefGroupBy lookup results sel.groupBy
-    keys <- resolveTerms RefOrderBy lookup results (map fst sel.orderBy)
+    gb <- resolveTerms RefGroupBy lookup (resultColumns sel scope) sel.groupBy
+    keys <- resolveTerms
+      RefOrderBy
+      lookup
+      (orderResultColumns sel scope)
+      (map fst sel.orderBy)
     let ob = zipKeys keys (map snd sel.orderBy)
     Ok ({ sel | groupBy = gb, orderBy = ob })
 
@@ -2243,6 +2246,21 @@ resultColumns : Select -> List ScopedTable -> List (SqlExpr, Option String)
 resultColumns sel scope = match sel.columns
   [] => map (e => (e, None)) (flatMap (starExprsFor sel) scope)
   cols => zipAliases cols sel.columnAliases
+
+-- The result columns an `ORDER BY` bare name is matched against.  A `*`
+-- expansion names each column by its declared name, so `ORDER BY k` takes the
+-- first expanded `k` even when the join declares `k` in two tables; `GROUP BY`
+-- and `WHERE` get no such rule and still see the ambiguity.  An explicit
+-- projection is named by its alias alone.
+orderResultColumns : Select -> List ScopedTable -> List (SqlExpr, Option String)
+orderResultColumns sel scope = match sel.columns
+  [] =>
+    zip (flatMap (starExprsFor sel) scope) (flatMap starLabels scope)
+      |> map ((e, n) => (e, Some n))
+  _ => resultColumns sel scope
+
+starLabels : ScopedTable -> List String
+starLabels (ScopedTable { scopedTable = table }) = map columnLabel table.columns
 
 starExprsFor : Select -> ScopedTable -> List SqlExpr
 starExprsFor sel =
