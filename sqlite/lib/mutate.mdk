@@ -95,7 +95,7 @@ import lib.catalog.{
   unreadableTables,
 }
 import lib.btree.{rowRowid}
-import lib.dberror.{DbError(..), mapMessage}
+import lib.dberror.{DbError(..), prefixed}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
@@ -252,7 +252,7 @@ rewriteImage verb db table f = do
 targetOf : String -> Db -> String -> Result DbError Table
 targetOf verb db table = match tableNamed (dbCatalog db) table
   Ok t => Ok t
-  Err e => Err (mapMessage (m => "\{verb}: \{m}") e)
+  Err e => Err (prefixed verb e)
 
 -- ---------------------------------------------------------------------------
 -- The target table (the constraint oracle)
@@ -740,8 +740,7 @@ dupKeyName (Some (_, name)) = name
 export
 createTable : Db -> Table -> Result DbError Db
 createTable db t = match writableTable t
-  Err why =>
-    Err (mapMessage (m => "cannot create table \{tableName t}: \{m}") why)
+  Err why => Err (prefixed "cannot create table \{tableName t}" why)
   Ok _ => do
     tbls <- schemaForRewrite db
     _ <- refuseExisting t (dbCatalog db)
