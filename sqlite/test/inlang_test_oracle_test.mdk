@@ -130,6 +130,7 @@ libSuites = [
   ("btree", 1),
   ("catalog", 39),
   ("dberror", 6),
+  ("eval", 18),
   ("header", 5),
   ("overflow", 23),
   ("recordenc", 7),
@@ -160,7 +161,6 @@ libExempt = [
     "no doctests: every function touches a file; tested through the CLI rows of dml_oracle_test and the wasm file probe",
   ),
   ("dbwriter", "0 assertions"),
-  ("eval", "0 assertions"),
   ("mutate", "0 assertions"),
   ("plan", "0 assertions"),
   ("select", "0 assertions: the 26 render doctests left with `render`"),
@@ -202,6 +202,9 @@ test "sqlite/lib/catalog.mdk executed >= 39 assertions" =
 
 test "sqlite/lib/dberror.mdk executed >= 6 assertions" =
   libFloorExpectation "dberror"
+
+test "sqlite/lib/eval.mdk executed >= 18 assertions" =
+  libFloorExpectation "eval"
 
 test "sqlite/lib/header.mdk executed >= 5 assertions" =
   libFloorExpectation "header"
