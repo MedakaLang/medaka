@@ -1,5 +1,5 @@
 -- | In-memory WHERE-arithmetic probe — the stage-C WasmGC tandem oracle for the
--- arithmetic evaluator (`lib.select.compileOperand`'s `EArith` arm).
+-- arithmetic evaluator (`lib.eval.compileOperand`'s `EArith` arm).
 --
 -- Builds a `users` table entirely in memory (`Array Int` image, no file I/O) and
 -- runs `SELECT`s whose WHERE predicate contains arithmetic (`+ - * / %`, over
