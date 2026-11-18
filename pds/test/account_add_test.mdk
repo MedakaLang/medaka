@@ -30,10 +30,12 @@ import lib.pbkdf2.{Kdf}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{Sign}
 import serve.{
+  StartMode(..),
   accountAddLines,
   accountAddSpec,
   admitAccountAdd,
   admitInitAccount,
+  admitLayout,
   hostedPasswordVerifies,
   lockOutcomeText,
   newAccountFor,
@@ -1083,6 +1085,33 @@ test "T9: a DID whose tombstone is left from a delete is refused naming it, with
     let tombstone = "\{scratch}/data/accounts/.deleted/\{didNew}"
     () <- mkdirAll tombstone
     writeFile "\{tombstone}/status" "deleted complete\n")
+
+-- Layout 2 hosting nobody under `scratch`, holding only the tombstone named
+-- `name`, as a delete leaves it.
+graveOnly : String -> String -> <FileWrite> Result String Unit
+graveOnly scratch name = do
+  let tombstone = "\{scratch}/data/accounts/.deleted/\{name}"
+  () <- mkdirAll tombstone
+  () <- writeFile "\{scratch}/data/layout" "2\n"
+  writeFile "\{tombstone}/status" "deleted complete\n"
+
+-- The DIDs a start with `--init` of `account` admits over `scratch` once
+-- `setup` has made it.
+initOver : String ->
+  Account ->
+  (String -> <FileRead, FileWrite> Result String Unit) ->
+  <FileRead, FileWrite> Result String (Result String (List String))
+initOver scratch account setup = do
+  () <- setup scratch
+  Ok (map (map accountDid) (admitLayout (StartInit account) (dataOf scratch)))
+
+test "--init over the tombstone of the DID it would create is refused naming what is true: the account it would create and the tombstone" = expectInScratch
+  (scratch =>
+    expectEqual
+      (Ok
+        (Err
+          "--init refuses \{didNew}: this start would create \{scratch}/data/accounts/\{didNew}/, but its tombstone exists at \{scratch}/data/accounts/.deleted/\{didNew}/; remove the tombstone by hand to host the DID again"))
+      (initOver scratch newAccount (root => graveOnly root didNew)))
 
 test "A6: a password file written since the add is refused, not removed, with both trees untouched" = refusedWith
   (HostedPasswordDiffers didNew)

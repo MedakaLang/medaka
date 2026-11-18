@@ -234,6 +234,7 @@ import shell.layout.{
   accountPasswordIn,
   accountPasswordPath,
   createAccount,
+  deletedName,
   hostedAccounts,
   layoutNames,
   readAccountKey,
@@ -241,6 +242,7 @@ import shell.layout.{
   readLayout,
   requirePrivateMode,
   secretsAccountsDir,
+  tombstoneDid,
   tombstonesIn,
   writeLayout,
 }
@@ -965,7 +967,7 @@ loadRepo dir did secret = do
 -- Not an `Option`: hosting the listing is a start of its own, not the
 -- absence of an account to create.
 -- lint-disable-next-line rule-clone-type
-data StartMode = StartInit Account | StartHosted
+public export data StartMode = StartInit Account | StartHosted
 
 {- | The account `--init` creates, admitted the way `account add` admits one:
    by `makeAccount`, and refused when it is a `did:web` DID whose document no
@@ -1004,10 +1006,12 @@ startMode parsed = match (
    Refused: a legacy directory, whatever the mode (layout 1, or an upgrade
    that did not finish); a fresh directory without `--init`; a layout-2
    directory hosting nobody without `--init`; `--init` over a directory
-   that already hosts an account; and a tombstone under `accounts/.deleted/`
-   that is not one, or that names an account this start would host
+   that already hosts an account, or that holds the tombstone of the DID it
+   would create (`refuseInitTombstone`); and a tombstone under
+   `accounts/.deleted/` that is not one, or that names a hosted account
    (`tombstonesIn`). Run once before the lock, so a refusal takes no lock
    generation, and again under it. -}
+export
 admitLayout : StartMode ->
   DataDir d ->
   <FileRead d> Result String (List Account)
@@ -1024,16 +1028,32 @@ admitLayout mode (dir@(DataDir root)) = do
         "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
     (LayoutAccounts, _) => do
       hosted <- hostedAccounts dir
-      _ <- tombstonesIn dir (startAccounts mode hosted)
+      tombstones <- tombstonesIn dir hosted
       match (hosted, mode)
         ([], StartHosted) =>
           Err
             "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>"
-        ([], StartInit _) => Ok []
+        ([], StartInit account) => do
+          () <- refuseInitTombstone dir account (map tombstoneDid tombstones)
+          Ok []
         (_ :: _, StartInit _) =>
           Err
             "--init refuses \{root}: it already hosts \{intToString (length hosted)} account(s) (\{join ", " (map accountDid hosted)}); start without --init, --did and --handle"
         (_, StartHosted) => Ok hosted
+
+{- | Refuse `--init` of `account` over `dir` when `tombstones`, the DIDs of
+   the tombstones under `accounts/.deleted/`, holds its DID: the account it
+   would create was deleted, and only a hand that removes the tombstone hosts
+   the DID again. -}
+export
+refuseInitTombstone : DataDir d -> Account -> List String -> Result String Unit
+refuseInitTombstone (DataDir root) account tombstones =
+  let did = accountDid account
+  if elem did tombstones then
+    Err
+      "--init refuses \{did}: this start would create \{root}accounts/\{did}/, but its tombstone exists at \{root}accounts/\{deletedName}/\{did}/; remove the tombstone by hand to host the DID again"
+  else
+    Ok ()
 
 -- The accounts this start hosts once it has run: the listing, or the one
 -- `--init` creates.
