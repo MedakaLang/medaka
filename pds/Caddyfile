@@ -12,8 +12,8 @@
 # rest of the procedure — the port here must match `pds serve --port`.
 #
 # Each hosted `did:web` account answers on a hostname of its own, and every
-# one of them must reach this server. Give them ALL to this ONE site block as
-# a single comma-separated address list:
+# one of them must reach this server. Give every one of them to this single
+# site block as a comma-separated address list:
 #
 #   pds.example.com, alice.example.com, bob.example.com {
 #
