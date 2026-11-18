@@ -9,7 +9,6 @@
 import fs.{mkdirAll}
 import list.{sort}
 import string.{startsWith}
-import shell.datadir.{DataDir, dataDirAt}
 import shell.dirlock.{
   LockFault(..),
   LockOutcome(..),
@@ -20,10 +19,7 @@ import shell.dirlock.{
 }
 import test.{expectEqual}
 import test.vector_runner.{expectInScratch}
-
--- The data directory a test runs over.
-dataOf : String -> DataDir *
-dataOf scratch = dataDirAt "\{scratch}/data"
+import scratch_support.{dataOf}
 
 -- Apply step `n` by writing a marker file named for it; step `failing` fails
 -- instead.

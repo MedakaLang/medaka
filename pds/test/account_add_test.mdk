@@ -55,7 +55,6 @@ import shell.account_add.{
   requireServedDid,
   runAccountAdd,
 }
-import shell.datadir.{DataDir, dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..), RefusedAt(..)}
 import shell.layout.{
   Layout(..),
@@ -71,16 +70,18 @@ import test.{
   expectEach,
   expectEqual,
   expectSatisfies,
-  expectTrue,
   fail,
 }
 import test.vector_runner.{expectInScratch}
 import scratch_support.{
+  dataOf,
+  keysOf,
   fixtureKeyHex,
   mustAccount,
   run,
   treeRows,
   treeRowsSansLock,
+  unchangedAround,
 }
 
 -- # Fixture accounts
@@ -743,12 +744,6 @@ test "each account-add refusal renders to the text the operator reads" = expectE
 fixturePassword : String
 fixturePassword = "correct horse battery staple\n"
 
-dataOf : String -> DataDir *
-dataOf scratch = dataDirAt "\{scratch}/data"
-
-keysOf : String -> DataDir *
-keysOf scratch = dataDirAt "\{scratch}/secrets/accounts"
-
 passwordPath : String -> Account -> String
 passwordPath scratch account =
   "\{scratch}/secrets/accounts/\{accountDid account}/password"
@@ -1059,14 +1054,10 @@ refusedBy : (AccountAddRefusal -> Expectation) ->
   <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Expectation
 refusedBy graded account setup = expectInScratch (scratch => match (do
   () <- setup scratch
-  before <- treeRows scratch
-  let outcome = addIn scratch account
-  after <- treeRows scratch
-  Ok (outcome, before == after))
+  unchangedAround scratch (_ => addIn scratch account))
   Err message => fail message
-  Ok (Err refusal, unchanged) =>
-    expectAll [graded refusal, expectTrue unchanged]
-  Ok (Ok result, _) => fail "the run was not refused: \{debug result}")
+  Ok (Err refusal) => graded refusal
+  Ok (Ok result) => fail "the run was not refused: \{debug result}")
 
 refusedWith : AccountAddRefusal ->
   Account ->

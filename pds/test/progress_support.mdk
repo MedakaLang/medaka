@@ -1,0 +1,41 @@
+{- | Values and generators the progress tests share (`lib.genesis_progress`
+   and `lib.status_progress`): a planned value a case needs, and the inputs
+   the encode-and-decode properties range over. Pure, so the suites that use
+   it still run on the interpreter. -}
+
+import string as S
+import lib.genesis_progress.{GenesisProgress, genesisPlanned}
+import lib.status_progress.{StatusProgress, StatusValue, statusPlanned}
+
+-- | A planned genesis value a case needs; one out of range panics.
+export
+genesisAt : Int -> Int -> GenesisProgress
+genesisAt k s =
+  resultOrPanic "progress_support: planned genesis" (genesisPlanned k s)
+
+-- | A planned status value a case needs; one out of range panics.
+export
+plannedStatus : StatusValue -> Int -> Int -> StatusProgress
+plannedStatus status k s =
+  resultOrPanic "progress_support: planned status" (statusPlanned status k s)
+
+-- | Every proper prefix of `text`, the empty one included.
+export
+prefixesOf : String -> List String
+prefixesOf text = map (n => S.take n text) [0..=S.length text - 1]
+
+-- | A random `Int` folded into a sequence, 1 to 10^6.
+export
+seqOf : Int -> Int
+seqOf n = (n % 1000000 + 1000000) % 1000000 + 1
+
+{- | Spellings of one integer that `toInt` reads as the same number, the
+   canonical one first. -}
+export
+spellingsOf : Int -> List String
+spellingsOf n = [
+  intToString n,
+  "0\{intToString n}",
+  "+\{intToString n}",
+  "00\{intToString n}",
+]
