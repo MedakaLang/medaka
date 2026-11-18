@@ -381,7 +381,7 @@ sqliteKeywords = [
 ]
 
 -- | Where a bare name stands.  `sqlite3` refuses a different set of keywords at
---   each (measured on 3.46.1 over all 147, one probe per position):
+--   each:
 --
 --   * `PosColumnDef` — the name of a column in `CREATE TABLE`;
 --   * `PosTableDef` — the name of the table in `CREATE TABLE`;

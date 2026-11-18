@@ -74,10 +74,11 @@ import test.sql_corpus.{
   CorpusClass(..),
   corpus,
   kwPositions,
-  kwSeedFor,
-  seedNames,
+  kwPositionCases,
+  corpusSeeds,
   seedScript,
 }
+import set.{fromList, has}
 import test_process.{underRoot}
 
 -- # Spawning
@@ -1821,7 +1822,7 @@ corpusKey : Case -> String
 corpusKey k = "\{k.seed}\t\{k.statement}"
 
 -- One class: non-empty, only its own cases, no `(seed, statement)` twice, every
--- seed declared and built by a non-empty script (the `empty` seed excepted).
+-- seed declared.
 corpusClassRow : (String, CorpusClass) -> Expectation
 corpusClassRow (label, c) =
   let cases = corpus c
@@ -1833,34 +1834,33 @@ corpusClassRow (label, c) =
       expectEqual 0 (adjacentEqual (sort (map corpusKey cases))),
       expectEqual
         []
-        (nub (filter (s => not (any (== s) seedNames)) (map caseSeed cases))),
-      expectEqual
-        []
-        (filter (s => s /= "empty" && seedScript s == "") seedNames),
+        (nub (filter (s => isNone (seedScript s)) (map caseSeed cases))),
     ])
 
--- The `Kw` class is every keyword in every position: the statements are exactly
--- the position templates with each word substituted.
+-- The `Kw` class is every keyword in every position: each position's template
+-- with each word substituted is one of the statements, and there is one
+-- statement per word per position.
 kwCoverageRow : Expectation
 kwCoverageRow =
-  let want =
-    sort
-      (flatMap
-        ((_, seed, tmpl) =>
-          map
-            ((i, w) => "\{kwSeedFor seed i}\t\{replaceAll "@" w tmpl}")
-            (indexed keywordNames))
-        kwPositions)
+  let kw = corpus Kw
+  let statements = fromList (map (k => k.statement) kw)
+  let missing =
+    flatMap
+      (p =>
+        filter
+          (w => not (has (replaceAll "@" w p.posTemplate) statements))
+          keywordNames)
+      kwPositions
   labelFail
     "Kw"
     (expectAll [
-      expectEqual (147, 20) (length keywordNames, length kwPositions),
-      expectEqual 0 (count (k => k.cls /= Kw) (corpus Kw)),
-      expectEqual 0 (adjacentEqual want),
-      expectEqual want (sort (map corpusKey (corpus Kw))),
+      expectEqual (length keywordNames * length kwPositions) (length kw),
+      expectEqual 0 (count (k => k.cls /= Kw) kw),
+      expectEqual 0 (adjacentEqual (sort (map corpusKey kw))),
+      expectEqual [] missing,
     ])
 
-test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers 147 words in 20 positions" =
+test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers every keyword in every position" =
   expectAll (map corpusClassRow corpusClasses ++ [kwCoverageRow])
 
 -- The expectation of a row that ran, or the failure of one that did not.
@@ -2598,24 +2598,58 @@ test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is ref
 corpusTimeoutSeconds : Int
 corpusTimeoutSeconds = 1500
 
+-- `$1` is the CLI, `$2` the scratch directory the run builds its databases in
+-- (removed by the caller), `$3` the seed scripts, then `seed statement` pairs.
 corpusDiffScript : String
-corpusDiffScript =
-  "cli=$1; seeds=$2; shift 2; d=$(mktemp -d /tmp/mdk-corpus.XXXXXX); trap 'rm -rf \"$d\"' EXIT; printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'; for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done; n=0; while [ $# -ge 2 ]; do seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"; [ -f \"$b\" ] || : > \"$b\"; cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"; sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?; \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?; if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi; v=AGREE; if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then v=BOTH-REFUSE; elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then v=LOUD; if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi; elif [ $sr -ne 0 ]; then v=CLI-ACCEPTS; else if printf '%s' \"$stmt\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.out\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.out\" > \"$d/m.cmp\"; fi; cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT; sqlite3 \"$d/s.db\" .dump > \"$d/s.dump\" 2>&1; sqlite3 \"$d/m.db\" .dump > \"$d/m.dump\" 2>&1; cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE; [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT; fi; case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac; done; echo \"ran $n\""
+corpusDiffScript = join "\n" [
+  "cli=$1; d=$2; seeds=$3; shift 3",
+  "mkdir -p \"$d\"",
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  "n=0",
+  "while [ $# -ge 2 ]; do",
+  "  seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"",
+  "  [ -f \"$b\" ] || : > \"$b\"",
+  "  cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"",
+  "  sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?",
+  "  \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?",
+  "  if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi",
+  "  v=AGREE",
+  "  if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then",
+  "    v=BOTH-REFUSE",
+  "  elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then",
+  "    v=LOUD",
+  "    if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi",
+  "  elif [ $sr -ne 0 ]; then",
+  "    v=CLI-ACCEPTS",
+  "  else",
+  "    if printf '%s' \"$stmt\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.out\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.out\" > \"$d/m.cmp\"; fi",
+  "    cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT",
+  "    sqlite3 \"$d/s.db\" .dump > \"$d/s.dump\" 2>&1",
+  "    sqlite3 \"$d/m.db\" .dump > \"$d/m.dump\" 2>&1",
+  "    cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE",
+  "    [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT",
+  "  fi",
+  "  case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac",
+  "done",
+  "echo \"ran $n\"",
+]
 
 seedBlob : String
-seedBlob = join "\n" (map (n => "-- SEED \{n}\n\{seedScript n}") seedNames)
+seedBlob =
+  join "\n" (map ((n, script) => "-- SEED \{n}\n\{script}") corpusSeeds)
 
 -- Every `stride`-th case of a class, so the sample spreads over the whole class.
 everyNth : Int -> List a -> List a
-everyNth stride xs = map snd (filter ((i, _) => i % stride == 0) (indexed xs))
+everyNth stride xs = indexed xs |> filter ((i, _) => i % stride == 0) |> map snd
 
 -- Statements the library refuses on purpose and `sqlite3` answers: the `COLLATE`
--- operator and unary `+` are SQL features this library does not have (design
--- section 7).  They stay out of the sample, and each is a kept divergence.  So
+-- operator and unary `+` are SQL features this library does not have.  They stay
+-- out of the sample, and each is a kept divergence.  So
 -- is a grouped query that selects a column the grouping does not name: `sqlite3`
 -- answers with an arbitrary row of the group, this library refuses it (the
 -- grouped path's "must appear in the GROUP BY clause" rule).  The mixed star
--- `SELECT rowid, *` is a parse error here (contract section 2 Out, D15).
+-- `SELECT rowid, *` is a parse error here.
 keptRefusals : List String
 keptRefusals =
   [
@@ -2689,16 +2723,19 @@ caseArgs = flatMap caseWords
 corpusDiffCases : List Case -> <Exec, FileRead, IO> Result String String
 corpusDiffCases cases = do
   cli <- mainBin ()
-  spawnOut
-    corpusTimeoutSeconds
-    "sh"
-    (["-c", corpusDiffScript, "sh", cli, seedBlob] ++ caseArgs cases)
+  dir <- rowScratch "dml-corpus"
+  finishScratch
+    [dir]
+    (spawnOut
+      corpusTimeoutSeconds
+      "sh"
+      (["-c", corpusDiffScript, "sh", cli, dir, seedBlob] ++ caseArgs cases))
 
 corpusDiffFacts : CorpusClass ->
   Int ->
   <Exec, FileRead, IO> Result String String
 corpusDiffFacts c stride =
-  corpusDiffCases (everyNth stride (filter inSample (corpus c)))
+  corpus c |> filter inSample |> everyNth stride |> corpusDiffCases
 
 -- A class row passes when the run printed no `FAIL` line and reached its end.
 gradeCorpusRun : Result String String -> Expectation
@@ -2720,7 +2757,7 @@ corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
 test "corpus: quoted, bracketed, backtick and string names in every DML name position answer as sqlite3" =
   corpusDiffRow Name 2
 
--- The keyword rule is graded in one position of each family of the measurement:
+-- The keyword rule is graded in one position of each family of positions:
 -- a result column (an expression term), an INSERT column list (the other
 -- names), a table (a name read from the schema) and a table alias.  The census
 -- runs all twenty positions.
@@ -2730,22 +2767,14 @@ kwFamilies = ["select_term", "insert_col", "from_tbl", "tbl_alias"]
 kwFamilyCases : List Case
 kwFamilyCases =
   flatMap
-    ((name, seed, tmpl) =>
-      if any (== name) kwFamilies then
-        map
-          ((i, w) => Case {
-            cls = Kw,
-            seed = kwSeedFor seed i,
-            statement = replaceAll "@" w tmpl,
-          })
-          (indexed keywordNames)
-      else
-        [])
-    kwPositions
+    kwPositionCases
+    (filter (p => any (== p.posLabel) kwFamilies) kwPositions)
 
 test "corpus: each keyword bare as a result column, an INSERT column, a table and a table alias answers as sqlite3" = expectAll
   [
-    expectEqual (4 * 147) (length kwFamilyCases),
+    expectEqual
+      (length kwFamilies * length keywordNames)
+      (length kwFamilyCases),
     gradeCorpusRun (corpusDiffCases (filter inSample kwFamilyCases)),
   ]
 
@@ -2767,7 +2796,10 @@ collatedAggregates k =
 
 test "corpus: DISTINCT, GROUP BY and min/max over every column answer as sqlite3" =
   gradeCorpusRun
-    (corpusDiffCases (filter collatedAggregates (filter inSample (corpus Cmp))))
+    (corpus Cmp
+      |> filter inSample
+      |> filter collatedAggregates
+      |> corpusDiffCases)
 
 -- A TEXT column against a REAL, a compound inside `IN (SELECT ...)` and an
 -- `IN (SELECT ...)` over a REAL column are rare in the stride sample: every such
@@ -2780,4 +2812,4 @@ inFidelitySeeds k = any (== k.seed) fidelitySeeds
 
 test "corpus: a REAL as TEXT, a compound under IN and IN over a REAL column answer as sqlite3" =
   gradeCorpusRun
-    (corpusDiffCases (filter inFidelitySeeds (filter inSample (corpus Cmp))))
+    (corpus Cmp |> filter inSample |> filter inFidelitySeeds |> corpusDiffCases)

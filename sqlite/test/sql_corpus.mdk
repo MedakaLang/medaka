@@ -59,15 +59,16 @@ corpus Name = nameCases
 corpus Kw = kwCases
 corpus ResultRef = refCases
 
--- | Every seed the corpus uses, by name.
+-- | Every seed the corpus declares: its name and the `sqlite3` script that
+--   builds it.
 export
-seedNames : List String
-seedNames = map ((n, _) => n) seedTable
+corpusSeeds : List (String, String)
+corpusSeeds = seedTable
 
--- | The `sqlite3` script that builds the named seed; empty for an unknown name.
+-- | The script that builds the named seed; `None` for a name no seed has.
 export
-seedScript : String -> String
-seedScript n = optionOr "" (lookup n seedTable)
+seedScript : String -> Option String
+seedScript n = lookup n seedTable
 
 -- # Seeds
 
@@ -75,29 +76,23 @@ seedTable : List (String, String)
 seedTable =
   [
       ("empty", ""),
-      ("f3", f3Seed),
+      ("mixed", mixedSeed),
       (
-        "f3del",
+        "textid",
         "CREATE TABLE t(id TEXT, v INT); INSERT INTO t VALUES('9',1),('10',2);",
       ),
       (
-        "f3join",
+        "textjoin",
         "CREATE TABLE a(k TEXT, v TEXT); CREATE TABLE b(k INTEGER, w TEXT); INSERT INTO a VALUES('1','x'); INSERT INTO b VALUES(1,'y');",
       ),
-      ("f3idx", f3IdxSeed),
+      ("idxtext", idxTextSeed),
       ("coll", collSeed),
       ("collidx", collSeed ++ " CREATE INDEX ni ON t(name);"),
       ("aff", affSeed),
-      ("cmp", cmpSeed False),
-      ("cmpidx", cmpSeed True),
-      (
-        "cmpw",
-        replaceAll
-          " COLLATE NOCASE"
-          ""
-          (replaceAll " COLLATE RTRIM" "" (cmpSeed False)),
-      ),
-      ("r2", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
+      ("cmp", cmpSeed CollatedColumns NoIndexes),
+      ("cmpidx", cmpSeed CollatedColumns WithIndexes),
+      ("cmpw", cmpSeed PlainColumns NoIndexes),
+      ("realint", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
       ("realtext", realTextSeed),
       ("compin", compInSeed),
       ("realin", realInSeed),
@@ -112,16 +107,16 @@ seedTable =
       ),
     ]
     ++ map (c => (kwTabsSeedName c, kwTabsSeed c)) [0..=kwTabsChunks - 1]
-    ++ map ((n, d) => (n, r2DefaultSeed d)) r2Defaults
+    ++ map ((n, d) => (n, addDefaultSeed d)) addDefaults
     ++ ridJoinSeeds
-    ++ map (n => (shapeSeedName n, shapeSeed n)) ridShapeNumbers
+    ++ flatMap shapeSeedEntry ridShapeNumbers
 
-f3Seed : String
-f3Seed =
+mixedSeed : String
+mixedSeed =
   "CREATE TABLE t(id TEXT PRIMARY KEY, name TEXT, n INTEGER, r REAL, nu NUMERIC, b BLOB, x); INSERT INTO t VALUES('9','bob',9,9.0,9,x'39','9'); INSERT INTO t VALUES('10','ann',10,10.5,'10','10',10); INSERT INTO t VALUES('abc','cy',NULL,NULL,'abc',NULL,'abc');"
 
-f3IdxSeed : String
-f3IdxSeed =
+idxTextSeed : String
+idxTextSeed =
   "CREATE TABLE t(id INTEGER PRIMARY KEY, s TEXT, n INTEGER); CREATE INDEX ts ON t(s); CREATE INDEX tn ON t(n); INSERT INTO t VALUES(1,'9',9),(2,'10',10);"
 
 collSeed : String
@@ -144,17 +139,25 @@ ridTextRows = ["'x',1", "'y',2", "'z',3", "'w',4"]
 ridColRows : List String
 ridColRows = ["'x','r1'", "'y','r2'", "'z','r3'", "'w','r4'"]
 
--- The census shapes with no rowid alias (D10, D14 to D17, D37, D42).
+-- The numbers of the census shapes (`censusShapes`, counting from 1) that have
+-- no rowid alias.
 ridShapeNumbers : List Int
 ridShapeNumbers = [10, 14, 15, 16, 17, 37, 42]
 
 shapeSeedName : Int -> String
 shapeSeedName n = "rid\{intToString n}"
 
-shapeSeed : Int -> String
-shapeSeed n = match lookup (n - 1) (indexed censusShapes)
-  Some f => ridSeed (f "t") ["3,'cy'", "5,'bob'", "7,'ada'", "9,'dee'"]
-  None => ""
+-- `None` when the census has no shape of that number.
+shapeSeed : Int -> Option String
+shapeSeed n =
+  map
+    (f => ridSeed (f "t") ["3,'cy'", "5,'bob'", "7,'ada'", "9,'dee'"])
+    (lookup (n - 1) (indexed censusShapes))
+
+shapeSeedEntry : Int -> List (String, String)
+shapeSeedEntry n = match shapeSeed n
+  Some script => [(shapeSeedName n, script)]
+  None => []
 
 -- # Cmp
 
@@ -225,14 +228,38 @@ negations = ["", "NOT "]
 
 -- `m` holds a value of every storage class in each column that can; `o` is a
 -- small join partner of the same shape.  `bl` is the only column with blobs.
-cmpSeed : Bool -> String
-cmpSeed withIndexes =
-  "CREATE TABLE m(id INTEGER PRIMARY KEY, ti TEXT, it INTEGER, re REAL, nu NUMERIC, bl BLOB, no, tn TEXT COLLATE NOCASE, tr TEXT COLLATE RTRIM); CREATE TABLE o(ok INTEGER PRIMARY KEY, ti TEXT, it INTEGER, re REAL, nu NUMERIC, bl BLOB, no, tn TEXT COLLATE NOCASE, tr TEXT COLLATE RTRIM); \{indexScript withIndexes}INSERT INTO m VALUES \{valueTuples cmpRows}; INSERT INTO o VALUES \{valueTuples cmpPartnerRows};"
+cmpSeed : Collating -> Indexing -> String
+cmpSeed collating indexing =
+  let defs = cmpColumnDefs collating
+  "CREATE TABLE m(id INTEGER PRIMARY KEY, \{defs}); CREATE TABLE o(ok INTEGER PRIMARY KEY, \{defs}); \{indexScript indexing}INSERT INTO m VALUES \{valueTuples cmpRows}; INSERT INTO o VALUES \{valueTuples cmpPartnerRows};"
 
-indexScript : Bool -> String
-indexScript True =
+-- Whether the two text columns `tn` and `tr` carry a collation.
+data Collating = CollatedColumns | PlainColumns
+
+-- Whether the seed has plain indexes on `m`.
+data Indexing = WithIndexes | NoIndexes
+
+-- The nine columns after the key, in `cmpColumns` order.
+cmpColumnDefs : Collating -> String
+cmpColumnDefs collating = join ", " [
+  "ti TEXT",
+  "it INTEGER",
+  "re REAL",
+  "nu NUMERIC",
+  "bl BLOB",
+  "no",
+  "tn TEXT" ++ collateIf collating " COLLATE NOCASE",
+  "tr TEXT" ++ collateIf collating " COLLATE RTRIM",
+]
+
+collateIf : Collating -> String -> String
+collateIf CollatedColumns clause = clause
+collateIf PlainColumns _ = ""
+
+indexScript : Indexing -> String
+indexScript WithIndexes =
   "CREATE INDEX mti ON m(ti); CREATE INDEX mit ON m(it); CREATE INDEX mtn ON m(tn); "
-indexScript False = ""
+indexScript NoIndexes = ""
 
 valueTuples : List String -> String
 valueTuples rows = join ", " (map (r => "(\{r})") rows)
@@ -276,8 +303,8 @@ cmpCases =
     ++ map (mkCase Cmp "cmp") (cmpWritesOn ["tn", "tr"])
     ++ map (mkCase Cmp "cmpidx") cmpIndexedReads
     ++ map (mkCase Cmp "cmpidx") cmpIndexedWrites
-    ++ cmpContract
-    ++ cmpResidual2
+    ++ cmpTypedColumnCases
+    ++ cmpIntegerEdgeCases
     ++ cmpRealText
     ++ cmpCompoundIn
     ++ cmpInRealColumn
@@ -287,12 +314,10 @@ cmpCases =
 -- and grouping forms.
 cmpReads : List String
 cmpReads =
-  map
-      ((c, (l, op)) => sel "\{c} \{op} \{l}")
-      (cross cmpColumns (cross cmpLiterals cmpOps))
-    ++ map
-      ((c, (l, op)) => sel "\{l} \{op} \{c}")
-      (cross cmpColumns (cross cmpLiterals cmpOps))
+  let columnLiteralOps = cross cmpColumns (cross cmpLiterals cmpOps)
+  let columnPairs = cross cmpColumns cmpColumns
+  map ((c, (l, op)) => sel "\{c} \{op} \{l}") columnLiteralOps
+    ++ map ((c, (l, op)) => sel "\{l} \{op} \{c}") columnLiteralOps
     ++ map
       (((a, b), op) => sel "\{a} \{op} \{b}")
       (cross (distinctPairs ("id" :: cmpColumns)) cmpOps)
@@ -315,13 +340,13 @@ cmpReads =
       (cross cmpColumns (cross cmpColumns negations))
     ++ map
       ((a, b) => "SELECT m.id, o.ok FROM m JOIN o ON m.\{a} = o.\{b}")
-      (cross cmpColumns cmpColumns)
+      columnPairs
     ++ map
       ((a, b) => "SELECT m.id, o.ok FROM m JOIN o ON o.\{b} = m.\{a}")
-      (cross cmpColumns cmpColumns)
+      columnPairs
     ++ map
       ((a, b) => "SELECT m.id, o.ok FROM m LEFT JOIN o ON m.\{a} = o.\{b}")
-      (cross cmpColumns cmpColumns)
+      columnPairs
     ++ map
       ((c, l) => "SELECT count(*) FROM m GROUP BY \{c} HAVING \{c} = \{l}")
       (cross cmpColumns cmpHaving)
@@ -360,12 +385,11 @@ cmpWriteLiterals = [
 -- The `WHERE` of a write over the given columns.
 cmpWritesOn : List String -> List String
 cmpWritesOn cols =
-  map
-      ((c, (l, op)) => "DELETE FROM m WHERE \{c} \{op} \{l}")
-      (cross cols (cross cmpWriteLiterals ["=", "<"]))
+  let wheres = cross cols (cross cmpWriteLiterals ["=", "<"])
+  map ((c, (l, op)) => "DELETE FROM m WHERE \{c} \{op} \{l}") wheres
     ++ map
       ((c, (l, op)) => "UPDATE m SET no = 'upd' WHERE \{c} \{op} \{l}")
-      (cross cols (cross cmpWriteLiterals ["=", "<"]))
+      wheres
 
 -- The seek-relevant columns on the database with plain indexes on `ti`, `it`
 -- and `tn`, and the rowid alias.
@@ -388,16 +412,17 @@ cmpIndexedWrites =
       ((c, l) => "UPDATE m SET no = 'upd' WHERE \{c} = \{l}")
       (cross cmpIndexedColumns cmpHaving)
 
--- The statements the measurements of the sprint's contract name, as written.
-cmpContract : List Case
-cmpContract =
-  map (mkCase Cmp "f3") (map f3Name f3Wheres ++ f3Extra)
+-- Text against numeric comparisons on mixed-affinity columns, an indexed
+-- table, a join, collations and column affinities.
+cmpTypedColumnCases : List Case
+cmpTypedColumnCases =
+  map (mkCase Cmp "mixed") (map mixedSelect mixedWheres ++ mixedExtra)
     ++ [
-      mkCase Cmp "f3del" "DELETE FROM t WHERE id = 9",
-      mkCase Cmp "f3join" "SELECT v, w FROM a JOIN b ON a.k = b.k",
-      mkCase Cmp "f3join" "SELECT v, w FROM a JOIN b ON b.k = a.k",
+      mkCase Cmp "textid" "DELETE FROM t WHERE id = 9",
+      mkCase Cmp "textjoin" "SELECT v, w FROM a JOIN b ON a.k = b.k",
+      mkCase Cmp "textjoin" "SELECT v, w FROM a JOIN b ON b.k = a.k",
     ]
-    ++ map (mkCase Cmp "f3idx") [
+    ++ map (mkCase Cmp "idxtext") [
       "SELECT id FROM t WHERE s = 9",
       "SELECT id FROM t WHERE n = '9'",
       "SELECT id FROM t WHERE n = 9.0",
@@ -407,11 +432,11 @@ cmpContract =
     ++ map (mkCase Cmp "collidx") collStatements
     ++ map (mkCase Cmp "aff") affStatements
 
-f3Name : String -> String
-f3Name w = "SELECT name FROM t WHERE \{w}"
+mixedSelect : String -> String
+mixedSelect w = "SELECT name FROM t WHERE \{w}"
 
-f3Wheres : List String
-f3Wheres = [
+mixedWheres : List String
+mixedWheres = [
   "id = 9",
   "9 = id",
   "id < 10",
@@ -438,8 +463,8 @@ f3Wheres = [
   "n IN (SELECT id FROM t)",
 ]
 
-f3Extra : List String
-f3Extra = [
+mixedExtra : List String
+mixedExtra = [
   "SELECT name FROM t ORDER BY x",
   "SELECT name FROM t ORDER BY nu",
   "SELECT x FROM t ORDER BY x DESC",
@@ -493,29 +518,29 @@ affStatements = [
   "SELECT min(a), max(a) FROM u",
 ]
 
--- The seeds of residual 2's second half: a table with a row written before
--- `ALTER TABLE ... ADD COLUMN c INT DEFAULT <d>`, so a read shows the default.
+-- A table with a row written before `ALTER TABLE ... ADD COLUMN c INT DEFAULT
+-- <d>`, so a read shows the default.
 -- The seed name and the default it spells.
-r2Defaults : List (String, String)
-r2Defaults = [
-  ("r2def", "-0x8000000000000000"),
-  ("r2defdec", "-9223372036854775808"),
-  ("r2defhex", "0x8000000000000000"),
-  ("r2defbig", "9223372036854775808"),
-  ("r2deffull", "-0xffffffffffffffff"),
-  ("r2defreal", "1e16"),
+addDefaults : List (String, String)
+addDefaults = [
+  ("adddefneghex", "-0x8000000000000000"),
+  ("adddefdec", "-9223372036854775808"),
+  ("adddefhex", "0x8000000000000000"),
+  ("adddefbig", "9223372036854775808"),
+  ("adddeffull", "-0xffffffffffffffff"),
+  ("adddefreal", "1e16"),
 ]
 
-r2DefaultSeed : String -> String
-r2DefaultSeed d =
+addDefaultSeed : String -> String
+addDefaultSeed d =
   "CREATE TABLE t(id INTEGER PRIMARY KEY, b TEXT); INSERT INTO t VALUES(7,'x'); ALTER TABLE t ADD COLUMN c INT DEFAULT \{d};"
 
--- Sprint-1 residual 2: REAL to INTEGER within int64, and a negated hexadecimal
--- default at the int64 edge.
-cmpResidual2 : List Case
-cmpResidual2 =
+-- REAL to INTEGER within int64, and a negated hexadecimal default at the int64
+-- edge.
+cmpIntegerEdgeCases : List Case
+cmpIntegerEdgeCases =
   map
-      (v => mkCase Cmp "r2" "INSERT INTO t VALUES (1, \{v})")
+      (v => mkCase Cmp "realint" "INSERT INTO t VALUES (1, \{v})")
       [
         "1e16", "1e17", "1e18", "5e17", "9.2e18", "'1e16'", "-1e16",
         "9007199254740993.0", "1e15", "9.3e18", "-9.3e18",
@@ -523,7 +548,7 @@ cmpResidual2 =
         "9.223372036854774e18", "-9.223372036854774e18", "'9.2e18'", "'9.3e18'",
         "'-9.2e18'", "'9223372036854775807.0'", "1e19"
       ]
-    ++ map ((n, _) => mkCase Cmp n "SELECT * FROM t") r2Defaults
+    ++ map ((n, _) => mkCase Cmp n "SELECT * FROM t") addDefaults
 
 -- Sqlite3 spells a REAL as TEXT with 15 significant digits: a TEXT column holds
 -- the spelling, and a comparison or a write that converts a REAL to TEXT must
@@ -924,33 +949,45 @@ nameCases =
 
 -- # Kw
 
--- The identifier positions of SQLite's keyword measurement, as complete
+-- The identifier positions a keyword can stand in, as complete
 -- statements (`@` is the word).  A table position runs on `kwtabs`, one table
 -- per keyword; a column position on `kwcols`, whose table `t` has one column
 -- per keyword; a position that creates a table runs on `empty`.
+-- | One identifier position: its label, the seed it runs on, and the statement
+--   with `@` where the keyword goes.
+public export data KwPosition = KwPosition {
+  posLabel : String,
+  posSeed : String,
+  posTemplate : String,
+}
+
+kwPos : String -> String -> String -> KwPosition
+kwPos label seed template =
+  KwPosition { posLabel = label, posSeed = seed, posTemplate = template }
+
 export
-kwPositions : List (String, String, String)
+kwPositions : List KwPosition
 kwPositions = [
-  ("create_col", "empty", "CREATE TABLE t(x INT, @ INT)"),
-  ("create_tbl", "empty", "CREATE TABLE @(x INT)"),
-  ("select_term", "kwcols", "SELECT @ FROM t"),
-  ("where_term", "kwcols", "SELECT x FROM t WHERE @ = 1"),
-  ("where_rhs", "kwcols", "SELECT x FROM t WHERE x = @"),
-  ("qual_col", "kwcols", "SELECT t.@ FROM t"),
-  ("qual_tbl", "kwcols", "SELECT @.x FROM t AS \"@\""),
-  ("from_tbl", "kwtabs", "SELECT x FROM @"),
-  ("insert_tbl", "kwtabs", "INSERT INTO @ VALUES(1)"),
-  ("insert_col", "kwcols", "INSERT INTO t(@) VALUES(1)"),
-  ("update_set", "kwcols", "UPDATE t SET @ = 1"),
-  ("update_tbl", "kwtabs", "UPDATE @ SET x = 1"),
-  ("delete_tbl", "kwtabs", "DELETE FROM @"),
-  ("order_term", "kwcols", "SELECT x FROM t ORDER BY @"),
-  ("group_term", "kwcols", "SELECT x FROM t GROUP BY @"),
-  ("sel_alias", "kwcols", "SELECT x @ FROM t"),
-  ("sel_as", "kwcols", "SELECT x AS @ FROM t"),
-  ("tbl_alias", "kwcols", "SELECT x FROM t @"),
-  ("tbl_as", "kwcols", "SELECT x FROM t AS @"),
-  ("join_on", "kwcols", "SELECT x FROM t JOIN u ON @ = y"),
+  kwPos "create_col" "empty" "CREATE TABLE t(x INT, @ INT)",
+  kwPos "create_tbl" "empty" "CREATE TABLE @(x INT)",
+  kwPos "select_term" "kwcols" "SELECT @ FROM t",
+  kwPos "where_term" "kwcols" "SELECT x FROM t WHERE @ = 1",
+  kwPos "where_rhs" "kwcols" "SELECT x FROM t WHERE x = @",
+  kwPos "qual_col" "kwcols" "SELECT t.@ FROM t",
+  kwPos "qual_tbl" "kwcols" "SELECT @.x FROM t AS \"@\"",
+  kwPos "from_tbl" "kwtabs" "SELECT x FROM @",
+  kwPos "insert_tbl" "kwtabs" "INSERT INTO @ VALUES(1)",
+  kwPos "insert_col" "kwcols" "INSERT INTO t(@) VALUES(1)",
+  kwPos "update_set" "kwcols" "UPDATE t SET @ = 1",
+  kwPos "update_tbl" "kwtabs" "UPDATE @ SET x = 1",
+  kwPos "delete_tbl" "kwtabs" "DELETE FROM @",
+  kwPos "order_term" "kwcols" "SELECT x FROM t ORDER BY @",
+  kwPos "group_term" "kwcols" "SELECT x FROM t GROUP BY @",
+  kwPos "sel_alias" "kwcols" "SELECT x @ FROM t",
+  kwPos "sel_as" "kwcols" "SELECT x AS @ FROM t",
+  kwPos "tbl_alias" "kwcols" "SELECT x FROM t @",
+  kwPos "tbl_as" "kwcols" "SELECT x FROM t AS @",
+  kwPos "join_on" "kwcols" "SELECT x FROM t JOIN u ON @ = y",
 ]
 
 kwQuoted : String -> String
@@ -963,7 +1000,7 @@ kwColsSeed =
     ++ "); INSERT INTO t(x) VALUES (1); CREATE TABLE u(y); INSERT INTO u VALUES (1);"
 
 -- A table position runs on the seed that holds its word's table.  One seed of
--- all 147 tables would outgrow the first page of `sqlite_master`, which the CLI
+-- a table per keyword would outgrow the first page of `sqlite_master`, which the CLI
 -- cannot read past (a database whose schema spans pages is out of scope for
 -- this corpus), so the tables are spread over seeds of `kwTabsChunk` each.
 kwTabsChunk : Int
@@ -977,28 +1014,29 @@ kwTabsSeedName c = "kwtabs\{intToString c}"
 
 kwTabsSeed : Int -> String
 kwTabsSeed c =
-  join
-    " "
-    (map
-      (w =>
-        "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
-      (take kwTabsChunk (drop (c * kwTabsChunk) keywordNames)))
+  drop (c * kwTabsChunk) keywordNames
+    |> take kwTabsChunk
+    |> map (w =>
+      "CREATE TABLE \{kwQuoted w}(x); INSERT INTO \{kwQuoted w} VALUES (1);")
+    |> join " "
 
--- | The seed a position's template runs on, for the word at index `i` of
---   `keywordNames`.
-export
+-- The seed a position's template runs on, for the word at index `i` of
+-- `keywordNames`.
 kwSeedFor : String -> Int -> String
 kwSeedFor "kwtabs" i = kwTabsSeedName (i / kwTabsChunk)
 kwSeedFor seed _ = seed
 
+-- | The statements of one position: its template with each keyword in turn.
+export
+kwPositionCases : KwPosition -> List Case
+kwPositionCases p =
+  map
+    ((i, w) =>
+      mkCase Kw (kwSeedFor p.posSeed i) (replaceAll "@" w p.posTemplate))
+    (indexed keywordNames)
+
 kwCases : List Case
-kwCases =
-  flatMap
-    ((_, seed, tmpl) =>
-      map
-        ((i, w) => mkCase Kw (kwSeedFor seed i) (replaceAll "@" w tmpl))
-        (indexed keywordNames))
-    kwPositions
+kwCases = flatMap kwPositionCases kwPositions
 
 -- # Ref
 
@@ -1008,7 +1046,7 @@ refTerms = ["0", "1", "2", "3", "4", "-1", "-2"]
 refCases : List Case
 refCases =
   map
-      (mkCase ResultRef "f3")
+      (mkCase ResultRef "mixed")
       (flatMap
           (k => [
             "SELECT name FROM t ORDER BY \{k}",
@@ -1041,7 +1079,7 @@ refCases =
           "SELECT DISTINCT x FROM t ORDER BY 1",
           "SELECT id, name FROM t ORDER BY 2 DESC LIMIT 2",
         ])
-    ++ map (mkCase ResultRef "f3idx") [
+    ++ map (mkCase ResultRef "idxtext") [
       "SELECT * FROM t ORDER BY 3 DESC",
       "SELECT * FROM t ORDER BY 2",
       "SELECT * FROM t ORDER BY 4",
@@ -1072,7 +1110,7 @@ refCases =
       "SELECT x AS \"t.x\" FROM t ORDER BY t.x",
       "SELECT count(*) AS \"t.x\" FROM t GROUP BY t.x",
     ]
-    ++ map (mkCase ResultRef "f3join") [
+    ++ map (mkCase ResultRef "textjoin") [
       "SELECT * FROM a JOIN b ON a.k = b.k ORDER BY 3",
       "SELECT * FROM a JOIN b ON a.k = b.k ORDER BY 5",
       "SELECT a.v, b.w FROM a JOIN b ON a.k = b.k ORDER BY 2 DESC",

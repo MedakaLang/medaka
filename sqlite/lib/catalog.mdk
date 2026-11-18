@@ -70,8 +70,8 @@ import parsec.lib.parser.{
 import lib.sqltoken.{
   keyword,
   NamePosition(..),
-  nameStart,
   nameChar,
+  word,
   quotedTail,
   bracketTail,
   quoteName,
@@ -512,10 +512,7 @@ tokenBodyP = choice [
 ]
 
 wordP : Parser Tok
-wordP = defer
-  c <- satisfy nameStart
-  cs <- many (satisfy nameChar)
-  deferPure (plainTok TWord (fromChars (c :: cs)))
+wordP = deferMap (plainTok TWord) word
 
 -- One numeric literal, cut where `sqlite3`'s tokenizer cuts it (measured on
 -- 3.46.1): `0x` and hexadecimal digits, or decimal digits with an optional `.`
@@ -2012,22 +2009,11 @@ serving _ _ (IndexSlot _ (Err _)) = None
 -- binary: the seek that follows then finds no index entry either.
 columnIsBinary : List TableSlot -> String -> String -> Bool
 columnIsBinary ts table column = match find (slotIs table) ts
-  Some (TableSlot _ (Ok t)) => match columnIndex t column
-    Some i => (nthColumn t i).collation == Ok Binary
-    None => True
+  Some (TableSlot _ (Ok t)) =>
+    match find (c => sameName (columnName c) column) t.columns
+      Some c => c.collation == Ok Binary
+      None => True
   _ => True
-
-nthColumn : Table -> Int -> Column
-nthColumn t i = match drop i t.columns
-  c :: _ => c
-  [] => Column {
-    name = "",
-    declaredType = "",
-    affinity = AffBlob,
-    notNull = False,
-    defaultValue = NoDefault,
-    collation = Ok Binary,
-  }
 
 indexIsOn : String -> List String -> Bool
 indexIsOn column [c] = sameName c column
@@ -2115,13 +2101,16 @@ public export data ColumnType = ColumnType {
 export
 columnRef : Table -> String -> Option ColumnRef
 columnRef t n = match columnIndex t n
-  Some i => Some (refOfColumn i (nthColumn t i))
+  Some i => columnRefAt t i
   None =>
     if isRowidName n then match t.rowidAlias
-      Some i => Some (refOfColumn i (nthColumn t i))
+      Some i => columnRefAt t i
       None => Some ColumnRef { slot = rowidSlot t, columnType = Some rowidType }
     else
       None
+
+columnRefAt : Table -> Int -> Option ColumnRef
+columnRefAt t i = map (c => refOfColumn i c) (get i t.columns)
 
 -- | Is this one of the three names SQLite gives a table's rowid?
 export
