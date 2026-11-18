@@ -1425,8 +1425,8 @@ configure parsed = do
     },
   )
 
-{- | How the data lock was taken, in the line `serve`, `upgrade-layout` and
-   `account add` each print. A run that adopted or forced a lock says so,
+{- | How the data lock was taken, as `serve`, `upgrade-layout` and every
+   `account` verb print it. A run that adopted or forced a lock says so,
    because only the operator can tell an abandoned holder from a stalled
    one afterwards. -}
 export
@@ -1851,8 +1851,8 @@ accountDelete rest = accountStatus (deleteIn dataDir secretsAccountsDir) rest
    state it could not export from before anything is written. The bundle is
    built under `exports/.staging/` and published by one rename, so no partial
    bundle is ever visible under its name. It writes nothing under `data/` but
-   the lock generation and nothing under `secrets/`; it prints one line
-   naming the account and the bundle, and no secret. `exports/` is made by
+   the lock generation and nothing under `secrets/`; it prints how it took
+   the lock, then one line naming the account and the bundle, and no secret. `exports/` is made by
    the operator, never by this verb. -}
 accountExport : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "exports/*", Stderr, Stdout> Unit
@@ -1861,10 +1861,10 @@ accountExport rest = match parseArgs accountExportSpec rest
   Ok parsed => match runAccountExportVerb parsed
     Err refusal =>
       abort "account export: \{accountExportRefusalMessage refusal}"
-    Ok did => putStrLn (accountExportLine did)
+    Ok (did, outcome) => each putStrLn (accountExportLines did outcome)
 
 runAccountExportVerb : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "exports/*"> Result ExportRefusal String
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "exports/*"> Result ExportRefusal (String, ExportOutcome)
 runAccountExportVerb parsed = match parsed.positionals
   stray :: _ =>
     Err
@@ -1873,16 +1873,25 @@ runAccountExportVerb parsed = match parsed.positionals
   [] => do
     did <- mapErr ExportUsage (required "--did" parsed)
     () <- mapErr ExportDataDir (requireDir dataDir)
-    _ <- runAccountExport
+    outcome <- runAccountExport
       (flag "--force-lock" parsed)
       dataDir
       secretsAccountsDir
       exportsDir
       did
-    Ok did
+    Ok (did, outcome)
 
-{- | What `account export` prints on success: the account and where its
-   bundle is, and that the bundle holds the signing key. No secret. -}
+{- | What `account export` prints on success: how it took the lock, then the
+   line naming the account and its bundle. No secret. -}
+export
+accountExportLines : String -> ExportOutcome -> List String
+accountExportLines did (ExportOutcome _ lock) = [
+  "account export: data directory lock: \{lockOutcomeText lock}",
+  accountExportLine did,
+]
+
+{- | The account an export wrote and where its bundle is, and that the bundle
+   holds the signing key. No secret. -}
 export
 accountExportLine : String -> String
 accountExportLine did =
@@ -1896,9 +1905,9 @@ accountExportLine did =
    everything the next start would refuse for the account before anything is
    written. The key is placed first, then the account is built under
    `data/accounts/.staging/` and published by one rename. It writes nothing
-   under `exports/`; it prints one line naming the account, what the next
-   start announces for it, and for a `did:web` account the hostname that
-   must reach this server, and no secret. -}
+   under `exports/`; it prints how it took the lock, then one line naming
+   the account, what the next start announces for it, and for a `did:web`
+   account the hostname that must reach this server, and no secret. -}
 accountImport : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
 accountImport rest = match parseArgs accountImportSpec rest
@@ -1906,7 +1915,7 @@ accountImport rest = match parseArgs accountImportSpec rest
   Ok parsed => match runAccountImportVerb parsed
     Err refusal =>
       abort "account import: \{accountImportRefusalMessage refusal}"
-    Ok outcome => putStrLn (accountImportLine outcome)
+    Ok outcome => each putStrLn (accountImportLines outcome)
 
 runAccountImportVerb : Args ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "secrets/accounts/*"> Result ImportRefusal ImportOutcome
@@ -1941,10 +1950,18 @@ admitAccountImport parsed = match parsed.positionals
       (requireDidHostnameCase did (hostName host))
     Ok did
 
-{- | What `account import` prints on success: the account, what the next
-   start announces for it (never a `#commit`), and for a `did:web` account
-   the hostname that must reach this server, as `account add` names it. No
-   secret. -}
+{- | What `account import` prints on success: how it took the lock, then the
+   line naming the account. No secret. -}
+export
+accountImportLines : ImportOutcome -> List String
+accountImportLines (outcome@(ImportOutcome _ _ _ _ lock)) = [
+  "account import: data directory lock: \{lockOutcomeText lock}",
+  accountImportLine outcome,
+]
+
+{- | The account an import hosted, what the next start announces for it (never
+   a `#commit`), and for a `did:web` account the hostname that must reach this
+   server, as `account add` names it. No secret. -}
 export
 accountImportLine : ImportOutcome -> String
 accountImportLine (ImportOutcome did handle status _ _) =

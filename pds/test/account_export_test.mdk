@@ -55,7 +55,12 @@ import lib.store.{
   storeFromRepo,
 }
 import lib.tid.{Tid, tidEncode}
-import serve.{accountExportLine, hostedPasswordVerifies, newAccountFor}
+import serve.{
+  accountExportLine,
+  accountExportLines,
+  hostedPasswordVerifies,
+  newAccountFor,
+}
 import shell.account_add.{AddOutcome, runAccountAdd}
 import shell.account_export.{
   ExportObservation(..),
@@ -391,6 +396,30 @@ test "the success line names the account and the bundle, says the bundle holds t
       "no key material"
       (line => not (contains fixtureKeyHex line))
       (accountExportLine didExported),
+  ]
+
+test "the success output says how the data lock was taken before the account line, as every other verb does" = expectAll
+  [
+    expectEqual
+      [
+        "account export: data directory lock: acquired",
+        accountExportLine didExported,
+      ]
+      (accountExportLines didExported (ExportOutcome bareSteps LockAcquired)),
+    expectEqual
+      [
+        "account export: data directory lock: taken with --force-lock",
+        accountExportLine didExported,
+      ]
+      (accountExportLines didExported (ExportOutcome bareSteps LockForced)),
+    expectEqual
+      [
+        "account export: data directory lock: reclaimed after 3s with no heartbeat from the previous holder",
+        accountExportLine didExported,
+      ]
+      (accountExportLines
+        didExported
+        (ExportOutcome bareSteps (LockReclaimed 3))),
   ]
 
 test "each account-export refusal renders to the text the operator reads" =

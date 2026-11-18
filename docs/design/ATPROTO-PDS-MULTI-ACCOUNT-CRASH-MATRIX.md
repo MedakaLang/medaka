@@ -1342,7 +1342,8 @@ lock on `data/` (`acquireBeating`), observe and plan again (`ChangedUnderLock`),
 4. **BK-W4, the commit:** `rename <sb> → <b>`, `fsync exports/`, `fsync exports/.staging/`.
 
 The verb writes nothing under `data/` but the lock generation, and nothing under `secrets/`.
-Success prints `account export: exported <D> to exports/<D>/; it holds the account's signing key:
+Success prints how the lock was taken (`account export: data directory lock: <how>`, as every
+verb does), then `account export: exported <D> to exports/<D>/; it holds the account's signing key:
 move it off this machine and delete it here`, and no secret.
 
 | Row | Crash after | On disk | Next `serve` | `export` D again | `import` D | `add` D | `delete` D | `keygen` D |
@@ -1386,7 +1387,8 @@ Then the lock, observe and plan again, and apply:
 4. **RS-W3, the commit:** `commitAccount` (`layout.mdk:713-722`): `rename <st> → <a>`,
    `fsync accounts/`, `fsync accounts/.staging/`.
 
-The import writes nothing under `exports/`. Success prints `account import: imported <D> with
+The import writes nothing under `exports/`. Success prints how the lock was taken
+(`account import: data directory lock: <how>`), then `account import: imported <D> with
 handle <H>; the next start announces it <active: #account, #identity and #sync | deactivated:
 #account status=deactivated>`, and for a `did:web` the route line `add` prints, and no secret.
 
