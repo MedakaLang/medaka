@@ -50,6 +50,9 @@ import lib.sqlast.{
   cmpSql,
   arithSql,
   dottedCol,
+  joinKindSql,
+  dirSql,
+  zipAliases,
 }
 import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
@@ -141,15 +144,6 @@ renderColumnAliasedParts ((e, a) :: rest) = do
   (restParts, restBinds) <- renderColumnAliasedParts rest
   Ok ("\{sql}\{suffix}" :: restParts, binds ++ restBinds)
 
--- Pair each expression with its alias, padding a short/empty alias list with
--- `None` so the two lists need not be kept in lockstep by every caller.
-zipAliases : List SqlExpr ->
-  List (Option String) ->
-  List (SqlExpr, Option String)
-zipAliases [] _ = []
-zipAliases (e :: es) [] = (e, None) :: zipAliases es []
-zipAliases (e :: es) (a :: arest) = (e, a) :: zipAliases es arest
-
 -- Render an optional alias as a ` AS <name>` suffix.  The name is identifier-
 -- charset-asserted, exactly like a table/column name, so an illegal alias is an
 -- `Err` rather than injected verbatim.
@@ -193,13 +187,6 @@ renderJoinOn _ e = do
   (onSql, onBinds) <- renderExpr e
   Ok (" ON \{onSql}", onBinds)
 
-joinKindSql : JoinKind -> String
-joinKindSql JInner = "INNER JOIN"
-joinKindSql JLeft = "LEFT JOIN"
-joinKindSql JRight = "RIGHT JOIN"
-joinKindSql JFull = "FULL JOIN"
-joinKindSql JCross = "CROSS JOIN"
-
 -- The limit/offset clause is rendered as text + its (ordered) binds.  We keep
 -- the placeholders parameterized too (LIMIT ? / OFFSET ?) for uniformity.
 -- `limOff` is just the text; binds are appended by the caller.
@@ -229,9 +216,8 @@ renderOrderByParts : List (SqlExpr, Bool) ->
 renderOrderByParts [] = Ok ([], [])
 renderOrderByParts ((e, asc) :: rest) = do
   (sql, binds) <- renderExpr e
-  let dir = if asc then "ASC" else "DESC"
   (restParts, restBinds) <- renderOrderByParts rest
-  Ok ("\{sql} \{dir}" :: restParts, binds ++ restBinds)
+  Ok ("\{sql} \{dirSql asc}" :: restParts, binds ++ restBinds)
 
 limOffSql : String -> String
 limOffSql s = s

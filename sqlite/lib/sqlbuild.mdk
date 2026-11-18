@@ -182,8 +182,8 @@ export
 eFalse : Expr Bool
 eFalse = MkExpr (ELit (LInt 0))
 
--- String scalar functions (SQLite semantics — see the evaluator section below
--- for the exact per-function NULL/coercion rules, verified against `sqlite3`).
+-- String scalar functions (SQLite semantics — `lib.select`'s `compileFnCall`
+-- holds the exact per-function NULL/coercion rules, verified against `sqlite3`).
 export
 eLength : Expr String -> Expr Int
 eLength s = MkExpr (EFn "LENGTH" [unExpr s])
@@ -213,7 +213,7 @@ export
 eSubstr2 : Expr String -> Expr Int -> Expr String
 eSubstr2 s start = MkExpr (EFn "SUBSTR" [unExpr s, unExpr start])
 
--- | `substr(s, start, len)` — see `fnSubstr3`'s doc comment for the exact
+-- | `substr(s, start, len)` — the `substr` section of `lib.select` has the exact
 --   (verified-against-`sqlite3`) rules for zero/negative `start`/`len`.
 export
 eSubstr3 : Expr String -> Expr Int -> Expr Int -> Expr String
@@ -482,7 +482,7 @@ withHavingPred : Expr Bool -> Select -> Select
 withHavingPred e sel = { sel | having = Some (unExpr e) }
 
 -- | Mark the SELECT as DISTINCT: `render` emits `SELECT DISTINCT`, and
---   `queryDistinct` dedups the DECODED, projected rows (see `Select.distinct`
+--   `lib.select.queryDistinct` dedups the DECODED, projected rows (see `Select.distinct`
 --   doc comment for why this needs a separate `Eq a`-constrained entry point
 --   rather than living on plain `query`).
 export

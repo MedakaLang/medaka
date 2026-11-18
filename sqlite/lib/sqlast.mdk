@@ -131,7 +131,7 @@ dottedCol s = ECol (columnNamed s)
 --   just `ENot (ELike ..)`.  `EIn x vs` is `x IN (v1, .., vn)`; `NOT IN` is
 --   `ENot (EIn ..)`.  `EInSubquery x q` is `x IN (SELECT …)` — a NON-CORRELATED
 --   subquery (`q` may not reference outer-row columns): the executor evaluates
---   `q` ONCE (`materializeSelect`, before the outer row scan), requires it to
+--   `q` ONCE (`lib.select.materializeSelect`, before the outer row scan), requires it to
 --   project EXACTLY ONE column, and rewrites the node to an ordinary `EIn x
 --   [literals]` so the same three-valued IN/NULL semantics apply.  `NOT IN
 --   (SELECT …)` is `ENot (EInSubquery ..)`.  There is no `EBetween` — `x BETWEEN a AND b` desugars at
@@ -144,7 +144,7 @@ dottedCol s = ECol (columnNamed s)
 --   parsed as a 2-argument `ECoalesce` — SQLite defines it that way).  `EFn`
 --   is a scalar string-function call (`LENGTH`/`UPPER`/`LOWER`/`SUBSTR`/`TRIM`/
 --   `LTRIM`/`RTRIM`/`REPLACE`); the name is validated at parse time, so
---   `compileFnCall`'s arity fallback is defensive dead code, not a live path.
+--   `lib.select.compileFnCall`'s arity fallback is defensive dead code, not a live path.
 public export data SqlExpr =
   | ECol ColumnName
   | ELit Literal
@@ -205,7 +205,7 @@ public export data Join = Join {
 } deriving (Eq, Debug)
 
 -- | A whole SELECT — the single query ADT.  One `Select`, one executor
---   (`runPipeline`), running the real SQL evaluation order:
+--   (`lib.select.runPipeline`), running the real SQL evaluation order:
 --
 --     FROM → JOIN → WHERE → GROUP BY → HAVING → project (SELECT list)
 --       → DISTINCT → ORDER BY → LIMIT/OFFSET
@@ -240,10 +240,10 @@ public export data Join = Join {
 --   tiebreak, `sortBy` being stable).
 --
 --   `distinct` is a flag only — `render` reads it to emit `SELECT DISTINCT`,
---   but `query` (unconstrained: no `Eq a`) ignores it entirely. DISTINCT
---   *execution* dedups on the DECODED projected values, which needs `Eq a`,
---   so it lives in the separate `queryDistinct` entry point below. Plain
---   `query` MUST stay unconstrained — don't add `Eq a` here.
+--   but `lib.select.query` (unconstrained: no `Eq a`) ignores it entirely.
+--   DISTINCT *execution* dedups on the DECODED projected values, which needs
+--   `Eq a`, so it lives in the separate `lib.select.queryDistinct` entry point.
+--   Plain `query` MUST stay unconstrained — don't add `Eq a` here.
 --   `fromAlias` is the optional alias of the `from` table (`FROM users u` /
 --   `FROM users AS u`).  When `Some`, qualified column references to the `from`
 --   table MUST use the alias (`u.name`), not the real name — SQLite's rule.
@@ -302,6 +302,32 @@ setOpSql OpUnion = "UNION"
 setOpSql OpUnionAll = "UNION ALL"
 setOpSql OpIntersect = "INTERSECT"
 setOpSql OpExcept = "EXCEPT"
+
+-- | The canonical SQL keyword for a join kind.
+export
+joinKindSql : JoinKind -> String
+joinKindSql JInner = "INNER JOIN"
+joinKindSql JLeft = "LEFT JOIN"
+joinKindSql JRight = "RIGHT JOIN"
+joinKindSql JFull = "FULL JOIN"
+joinKindSql JCross = "CROSS JOIN"
+
+-- | The canonical SQL keyword for an `ORDER BY` key's direction (`True` is
+--   ascending).
+export
+dirSql : Bool -> String
+dirSql True = "ASC"
+dirSql False = "DESC"
+
+-- | Pair each column expression with its alias, padding a short or empty alias
+--   list with `None`, so a caller need not keep the two lists in lockstep.
+export
+zipAliases : List SqlExpr ->
+  List (Option String) ->
+  List (SqlExpr, Option String)
+zipAliases [] _ = []
+zipAliases (e :: es) [] = (e, None) :: zipAliases es []
+zipAliases (e :: es) (a :: arest) = (e, a) :: zipAliases es arest
 
 -- ---------------------------------------------------------------------------
 -- The phantom-typed expression
