@@ -45,11 +45,12 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take}
-import string.{contains, join, replaceAll, splitAt, startsWith, trim}
+import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take, get}
+import string.{contains, join, replaceAll, split, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
   expectAll,
+  expectEach,
   expectEqual,
   expectEqualLines,
   expectFalse,
@@ -73,11 +74,14 @@ import test.sql_corpus.{
   Case(..),
   CorpusClass(..),
   compoundInRefusals,
+  corruptSeeds,
   corpus,
   kwPositions,
   kwPositionCases,
   corpusSeeds,
   seedScript,
+  unopenableSeeds,
+  writeBlockedSeeds,
 }
 import set.{fromList, has}
 import test_process.{underRoot}
@@ -1810,6 +1814,7 @@ corpusClasses = [
   ("Name", Name),
   ("Kw", Kw),
   ("ResultRef", ResultRef),
+  ("Refusal", Refusal),
 ]
 
 -- How many neighbours of a sorted list are equal.
@@ -1861,8 +1866,104 @@ kwCoverageRow =
       expectEqual [] missing,
     ])
 
-test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers every keyword in every position" =
-  expectAll (map corpusClassRow corpusClasses ++ [kwCoverageRow])
+test "corpus: every class is non-empty, free of duplicates and on declared seeds, Kw covers every keyword in every position, and the seed lists are what sqlite3 reports about each seed" =
+  expectAll
+    (map corpusClassRow corpusClasses
+      ++ [kwCoverageRow, gradeSeedFacts (seedFactsFacts ())])
+
+-- # The seeds the by-design refusals are keyed on
+--
+-- `sqlite3` builds every seed and answers, per seed, what it holds: an index
+-- (an automatic one included), a `COLLATE` clause, a column `DEFAULT`, an entry
+-- that is no table, a write-ahead log, a text encoding other than UTF-8, and
+-- whether `PRAGMA integrity_check` answers `ok`.  A query `sqlite3` cannot
+-- answer on a damaged schema prints `?`.  `writeBlockedSeeds` and
+-- `unopenableSeeds` are the corpus's claim about the same facts, and each row
+-- below names the seed it fails on.
+
+-- `$1` is the scratch directory, `$2` the seed scripts.  One line per seed:
+-- name, indexes, `COLLATE` tables, defaults, other entries, journal mode,
+-- encoding, the first line of the integrity check.
+seedFactsScript : String
+seedFactsScript = join "\n" [
+  "d=$1; seeds=$2",
+  "mkdir -p \"$d\"",
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  "q() { sqlite3 \"$db\" \"$1\" 2>/dev/null < /dev/null || echo '?'; }",
+  "for f in \"$d\"/seed.*.sql; do",
+  "  n=${f##*/seed.}; n=${n%.sql}; db=\"$d/facts.$n.db\"",
+  "  sqlite3 \"$db\" < \"$f\" > /dev/null 2>&1; [ -f \"$db\" ] || : > \"$db\"",
+  "  ic=$(sqlite3 \"$db\" 'PRAGMA integrity_check' 2>/dev/null < /dev/null | head -n 1)",
+  "  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$n\" \"$(q \"select count(*) from sqlite_master where type='index'\")\" \"$(q \"select count(*) from sqlite_master where type='table' and instr(upper(sql), ' COLLATE ') > 0\")\" \"$(q \"select count(*) from sqlite_master m, pragma_table_xinfo(m.name) c where m.type='table' and c.dflt_value is not null\")\" \"$(q \"select count(*) from sqlite_master where type not in ('table','index')\")\" \"$(q 'PRAGMA journal_mode')\" \"$(q 'PRAGMA encoding')\" \"$ic\"",
+  "done",
+]
+
+seedFactsFacts : Unit -> <Exec, FileRead, IO> Result String String
+seedFactsFacts () = do
+  dir <- rowScratch "dml-seed-facts"
+  finishScratch
+    [dir]
+    (spawnOut corpusTimeoutSeconds "sh" [
+      "-c", seedFactsScript, "sh", dir, seedBlob
+    ])
+
+-- The fields of one seed's line; a missing field reads as `?`.
+factAt : Int -> List String -> String
+factAt i fs = optionOr "?" (get i fs)
+
+holdsCount : String -> Bool
+holdsCount n = n /= "0" && n /= "?"
+
+-- A write-ahead log or a text encoding other than UTF-8: the library cannot
+-- open the seed.
+seedUnopenable : List String -> Bool
+seedUnopenable fs =
+  factAt 5 fs == "wal" || not (any (== factAt 6 fs) ["UTF-8", "?"])
+
+seedWriteBlocked : List String -> Bool
+seedWriteBlocked fs =
+  any holdsCount (map (i => factAt i fs) [1, 2, 3, 4]) || seedUnopenable fs
+
+-- Each seed: listed in `writeBlockedSeeds` exactly when `sqlite3` shows it holds
+-- one of the things the library refuses to write over; listed in
+-- `unopenableSeeds` exactly when it is a log or not UTF-8; listed in
+-- `corruptSeeds` exactly when `integrity_check` does not answer `ok`.
+seedFactRow : List String -> List (String, Expectation)
+seedFactRow fs =
+  let n = factAt 0 fs
+  [
+    (
+      "seed \{n}: writeBlockedSeeds",
+      expectEqual (seedWriteBlocked fs) (any (== n) writeBlockedSeeds),
+    ),
+    (
+      "seed \{n}: unopenableSeeds",
+      expectEqual (seedUnopenable fs) (any (== n) unopenableSeeds),
+    ),
+    (
+      "seed \{n}: corruptSeeds",
+      expectEqual (factAt 7 fs /= "ok") (any (== n) corruptSeeds),
+    ),
+  ]
+
+-- Every name a list gives is a seed the corpus declares.
+seedListRow : List String -> List String -> Expectation
+seedListRow facts names =
+  expectEqual [] (filter (n => not (any (== n) facts)) names)
+
+gradeSeedFacts : Result String String -> Expectation
+gradeSeedFacts (Err e) =
+  Fail e "the seed facts ran" "the seed facts did not run"
+gradeSeedFacts (Ok out) =
+  let rows = map (split "\t") (outLines out)
+  let names = map (factAt 0) rows
+  expectAll [
+    expectEqual (length corpusSeeds) (length rows),
+    seedListRow names writeBlockedSeeds,
+    seedListRow names unopenableSeeds,
+    seedListRow names corruptSeeds,
+    expectEach (flatMap seedFactRow rows),
+  ]
 
 -- The expectation of a row that ran, or the failure of one that did not.
 rowTest : Result String Expectation -> Expectation

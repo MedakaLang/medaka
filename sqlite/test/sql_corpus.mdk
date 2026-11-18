@@ -6,7 +6,7 @@
    under test: the corpus is the oracle's side, so it imports `string`, `list`
    and the shape list only.
 
-   Five classes:
+   Six classes:
 
      * `Cmp`: comparisons (affinity, storage-class order, collation, index and
        rowid seeks, the `WHERE` of a write).
@@ -17,6 +17,10 @@
      * `Kw`: each of SQLite's keywords, bare, in each identifier position.
      * `ResultRef`: `ORDER BY` and `GROUP BY` terms that are result-column numbers or
        aliases.
+     * `Refusal`: statements built to fail, in every family of failure a
+       `sqlite3` script can build: `sqlite3` refuses them with its result code
+       (1, 19, 20 or 11), or the library declines them by design where `sqlite3`
+       answers.  A refusal here is graded by status, never by message.
 
    A statement never projects a BLOB column: the CLI prints a blob as `<blob>`
    where `sqlite3` prints its bytes, a divergence this corpus does not grade. -}
@@ -31,6 +35,7 @@ public export data CorpusClass =
   | Name
   | Kw
   | ResultRef
+  | Refusal
   deriving (Eq, Debug)
 
 public export data Case = Case {
@@ -58,6 +63,7 @@ corpus Rid = ridCases
 corpus Name = nameCases
 corpus Kw = kwCases
 corpus ResultRef = refCases
+corpus Refusal = refusalCases
 
 -- | Every seed the corpus declares: its name and the `sqlite3` script that
 --   builds it.
@@ -112,6 +118,7 @@ seedTable =
     ++ map ((n, d) => (n, addDefaultSeed d)) addDefaults
     ++ ridJoinSeeds
     ++ flatMap shapeSeedEntry ridShapeNumbers
+    ++ refusalSeeds
 
 -- Three tables that all declare `k`.
 starJoinSeed : String
@@ -1246,4 +1253,548 @@ starJoinStatements = [
   "SELECT count(*) FROM t JOIN u ON t.k = u.k GROUP BY k",
   "SELECT * FROM t JOIN u ON t.k = u.k ORDER BY rowid",
   "SELECT * FROM t JOIN u ON t.k = u.k ORDER BY t.rowid",
+]
+
+-- # Refusal
+
+-- A script line that prints, with the output switched off around it: the
+-- shells that build the seeds also show their stdout, which a line that prints
+-- would add to.
+quietly : String -> String
+quietly line = join "\n" [".output /dev/null", line, ".output stdout"]
+
+-- A seed script whose damage needs `PRAGMA writable_schema`: `sqlite_master`
+-- refuses that write unless `.dbconfig defensive off` came first.
+damagedSeed : String -> String -> String
+damagedSeed build damage = join "\n" [
+  quietly ".dbconfig defensive off",
+  build,
+  "PRAGMA writable_schema=ON;",
+  damage,
+]
+
+corruptIndexBuild : String
+corruptIndexBuild =
+  "CREATE TABLE t(a INT, b TEXT); CREATE TABLE u(a INT, b TEXT); CREATE INDEX ib ON t(b); CREATE INDEX iu ON u(b); INSERT INTO t VALUES (1,'x'),(2,'y'); INSERT INTO u(rowid,a,b) VALUES (7,7,'y'),(8,8,'z');"
+
+corruptTableBuild : String
+corruptTableBuild =
+  "CREATE TABLE t(a INT, b TEXT); CREATE INDEX ib ON t(b); INSERT INTO t VALUES (1,'x'),(2,'y');"
+
+plainTableBuild : String
+plainTableBuild =
+  "CREATE TABLE t(a INT, b TEXT); INSERT INTO t VALUES (1,'x'),(2,'y');"
+
+-- A schema row pointing at a page that is not the kind of page it names.
+repoint : String -> String -> String
+repoint what target =
+  "UPDATE sqlite_master SET rootpage=(SELECT rootpage FROM sqlite_master WHERE name='\{target}') WHERE name='\{what}';"
+
+-- The seeds only the refusal class runs on.  Each is named by what it holds.
+refusalSeeds : List (String, String)
+refusalSeeds = [
+  (
+    "notnull",
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT NOT NULL, b INT); INSERT INTO t VALUES (1,'x',1),(2,'y',2); CREATE TABLE u(a TEXT, c INT); INSERT INTO u VALUES ('x',9),('y',8);",
+  ),
+  (
+    "oneindex",
+    "CREATE TABLE t(a INT, b TEXT); CREATE INDEX ib ON t(b); INSERT INTO t VALUES (1,'x'),(2,'y');",
+  ),
+  (
+    "shortdefault",
+    "CREATE TABLE t(id INTEGER PRIMARY KEY, b TEXT); INSERT INTO t VALUES(7,'x'); ALTER TABLE t ADD COLUMN c INT DEFAULT 5;",
+  ),
+  (
+    "oneview",
+    "CREATE TABLE t(a INT); INSERT INTO t VALUES (1); CREATE VIEW v AS SELECT a FROM t;",
+  ),
+  (
+    "onetrigger",
+    "CREATE TABLE t(a INT); INSERT INTO t VALUES (1); CREATE TRIGGER tg AFTER INSERT ON t BEGIN SELECT 1; END;",
+  ),
+  (
+    "walmode",
+    quietly "PRAGMA journal_mode=WAL;"
+      ++ "\nCREATE TABLE t(a INT); INSERT INTO t VALUES (1);",
+  ),
+  (
+    "utf16",
+    "PRAGMA encoding='UTF-16le'; CREATE TABLE t(a INT); INSERT INTO t VALUES (1);",
+  ),
+  (
+    "corruptindex",
+    damagedSeed corruptIndexBuild (repoint "ib" "iu"),
+  ),
+  (
+    "corrupttable",
+    damagedSeed corruptTableBuild (repoint "t" "ib"),
+  ),
+  (
+    "corruptschema",
+    damagedSeed
+      plainTableBuild
+      "UPDATE sqlite_master SET sql='CREATE TABLE t(a INT, b TEXT, ' WHERE name='t';",
+  ),
+  (
+    "corruptroot",
+    damagedSeed
+      plainTableBuild
+      "UPDATE sqlite_master SET rootpage=999 WHERE name='t';",
+  ),
+]
+
+-- | The seeds `sqlite3` builds by script that are damaged: `PRAGMA
+--   integrity_check` does not answer `ok` on any of them.
+export
+corruptSeeds : List String
+corruptSeeds = ["corruptindex", "corrupttable", "corruptschema", "corruptroot"]
+
+-- | The seeds whose WRITES the library refuses by design and `sqlite3` runs:
+--   a seed holding an index (the automatic index of a `UNIQUE` or a non-alias
+--   primary key counts), a view or a trigger, a `COLLATE` clause or a column
+--   `DEFAULT`, or one the library cannot open (`unopenableSeeds`, which the
+--   list includes).  A refusal of a write on one of these, leaving the file as
+--   it was, is the library's design and not a divergence.  A corrupt seed that
+--   holds an index is listed for that reason; one whose schema `sqlite3` cannot
+--   read at all is not.
+export
+writeBlockedSeeds : List String
+writeBlockedSeeds =
+  map fst addDefaults
+    ++ [
+      "aff", "cmp", "cmpidx", "coll", "collidx", "compexpr", "compin",
+      "corruptindex", "corrupttable", "idxtext", "mixed", "oneindex",
+      "onetrigger", "oneview", "shortdefault", "utf16", "walmode"
+    ]
+    ++ map shapeSeedName [10, 14, 15, 16, 37, 42]
+
+-- | The seeds the library cannot open, so that every statement on them is
+--   refused, reads included: a write-ahead-log database and one whose text is
+--   UTF-16.
+export
+unopenableSeeds : List String
+unopenableSeeds = ["walmode", "utf16"]
+
+refuse : String -> List String -> List Case
+refuse seed = map (mkCase Refusal seed)
+
+refusalCases : List Case
+refusalCases =
+  noSuchTable
+    ++ noSuchColumn
+    ++ ambiguousName
+    ++ existingTable
+    ++ valueCount
+    ++ orderByRange
+    ++ aggregateMisuse
+    ++ subSelectWidth
+    ++ duplicateColumn
+    ++ damagedStatements
+    ++ notNullViolations
+    ++ uniqueViolations
+    ++ datatypeMismatches
+    ++ corruptSeedStatements
+    ++ blockedSeedStatements
+    ++ declinedByDesign
+    ++ declinedGrammar
+
+-- `sqlite3` answers 1 for each of these.
+
+noSuchTable : List Case
+noSuchTable =
+  refuse "notnull" [
+      "SELECT * FROM nosuch",
+      "SELECT a FROM nosuch",
+      "SELECT count(*) FROM nosuch",
+      "SELECT * FROM nosuch AS n",
+      "SELECT * FROM t JOIN nosuch ON t.a = nosuch.a",
+      "SELECT * FROM t LEFT JOIN nosuch ON 1",
+      "SELECT * FROM nosuch JOIN t ON 1",
+      "SELECT a FROM t WHERE a IN (SELECT a FROM nosuch)",
+      "SELECT a FROM t UNION SELECT a FROM nosuch",
+      "INSERT INTO nosuch VALUES (1)",
+      "INSERT INTO nosuch(a) VALUES (1)",
+      "UPDATE nosuch SET a = 1",
+      "UPDATE nosuch SET a = 1 WHERE a = 2",
+      "DELETE FROM nosuch",
+      "DELETE FROM nosuch WHERE a = 1",
+    ]
+    ++ refuse "empty" [
+      "SELECT 1 FROM t",
+      "INSERT INTO t VALUES (1)",
+      "UPDATE t SET a = 1",
+      "DELETE FROM t",
+    ]
+
+noSuchColumn : List Case
+noSuchColumn =
+  refuse "notnull" [
+      "SELECT nosuch FROM t",
+      "SELECT a, nosuch FROM t",
+      "SELECT t.nosuch FROM t",
+      "SELECT nosuch.a FROM t",
+      "SELECT u.a FROM t",
+      "SELECT a FROM t WHERE nosuch = 1",
+      "SELECT a FROM t WHERE a = nosuch",
+      "SELECT a FROM t ORDER BY nosuch",
+      "SELECT a FROM t GROUP BY nosuch",
+      "SELECT a FROM t GROUP BY a HAVING nosuch > 0",
+      "SELECT count(nosuch) FROM t",
+      "SELECT a FROM t WHERE a IN (SELECT nosuch FROM u)",
+      "SELECT * FROM t JOIN u ON nosuch = u.a",
+      "UPDATE t SET nosuch = 1",
+      "UPDATE t SET a = nosuch",
+      "UPDATE t SET b = 1 WHERE nosuch = 1",
+      "DELETE FROM t WHERE nosuch = 1",
+      "INSERT INTO t(nosuch) VALUES (1)",
+      "INSERT INTO t(a, nosuch) VALUES ('p', 1)",
+    ]
+    ++ refuse "starjoin" [
+      "SELECT t.z FROM t JOIN u ON t.k = u.k",
+      "SELECT z FROM t JOIN u ON t.k = u.k",
+    ]
+
+-- A bare name that two tables of the `FROM` clause declare.
+ambiguousName : List Case
+ambiguousName =
+  refuse "notnull" [
+      "SELECT a FROM t JOIN u ON t.a = u.a",
+      "SELECT * FROM t JOIN u ON a = a",
+      "SELECT t.b FROM t JOIN u WHERE a = 'x'",
+      "SELECT count(*) FROM t JOIN u ON t.a = u.a GROUP BY a",
+    ]
+    ++ refuse "starjoin" [
+      "SELECT k FROM t JOIN u ON t.k = u.k",
+      "SELECT t.a FROM t JOIN u ON t.k = u.k WHERE k = 1",
+      "SELECT 1 FROM t JOIN u JOIN w ON k = 1",
+      "SELECT count(*) FROM t JOIN u ON t.k = u.k GROUP BY k",
+    ]
+
+existingTable : List Case
+existingTable = refuse "notnull" [
+  "CREATE TABLE t(x)",
+  "CREATE TABLE u(x)",
+  "CREATE TABLE T(x)",
+  "CREATE TABLE t(id INTEGER PRIMARY KEY)",
+  "CREATE TABLE sqlite_master(x)",
+  "CREATE TABLE sqlite_extra(x)",
+]
+
+-- `t` has three columns, `u` two.
+valueCount : List Case
+valueCount = refuse "notnull" [
+  "INSERT INTO t VALUES (1, 2)",
+  "INSERT INTO t VALUES (1, 'x', 1, 4)",
+  "INSERT INTO t VALUES (3)",
+  "INSERT INTO t(a) VALUES ('p', 2)",
+  "INSERT INTO t(a, b) VALUES ('p')",
+  "INSERT INTO t VALUES (3, 'z', 1), (4, 'y')",
+  "INSERT INTO t VALUES (3, 'z', 1), (4, 'y', 2, 3)",
+  "INSERT INTO u VALUES ('p')",
+  "INSERT INTO u VALUES ('p', 1, 2)",
+  "INSERT INTO u(a) VALUES ()",
+]
+
+orderByRange : List Case
+orderByRange = refuse "notnull" [
+  "SELECT a FROM t ORDER BY 2",
+  "SELECT a FROM t ORDER BY 0",
+  "SELECT a FROM t ORDER BY -1",
+  "SELECT * FROM t ORDER BY 4",
+  "SELECT a, b FROM t ORDER BY 1, 3",
+  "SELECT a FROM t ORDER BY 1000000",
+  "SELECT a FROM t GROUP BY 2",
+  "SELECT a FROM t GROUP BY 0",
+  "SELECT count(*) FROM t GROUP BY 5",
+  "SELECT a, count(*) FROM t GROUP BY 1 ORDER BY 3",
+  "SELECT * FROM t JOIN u ON t.a = u.a ORDER BY 6",
+  "SELECT a FROM t UNION SELECT a FROM u ORDER BY 2",
+]
+
+aggregateMisuse : List Case
+aggregateMisuse = refuse "notnull" [
+  "SELECT * FROM t WHERE sum(b) > 0",
+  "SELECT * FROM t WHERE count(*) > 0",
+  "SELECT * FROM t WHERE max(b) = 1",
+  "SELECT a FROM t GROUP BY sum(b)",
+  "SELECT sum(count(b)) FROM t",
+  "SELECT count(sum(b)) FROM t",
+  "SELECT * FROM t JOIN u ON sum(t.b) > 0",
+  "UPDATE t SET b = sum(b)",
+  "UPDATE t SET b = 1 WHERE count(*) > 0",
+  "DELETE FROM t WHERE sum(b) > 0",
+  "DELETE FROM t WHERE count(*) = 1",
+  "INSERT INTO t VALUES (sum(1), 'x', 1)",
+  "SELECT sum(*) FROM t",
+  "SELECT sum() FROM t",
+  "SELECT sum(a, b) FROM t",
+  "SELECT count(a, b) FROM t",
+  "SELECT avg(*) FROM t",
+  "SELECT length() FROM t",
+  "SELECT length(a, b) FROM t",
+  "SELECT abs() FROM t",
+  "SELECT coalesce(a) FROM t",
+  "SELECT upper(a, b) FROM t",
+  "SELECT nosuch(a) FROM t",
+  "SELECT a FROM t GROUP BY a HAVING sum(*) > 0",
+]
+
+subSelectWidth : List Case
+subSelectWidth = refuse "notnull" [
+  "SELECT a FROM t WHERE a IN (SELECT a, c FROM u)",
+  "SELECT a FROM t WHERE a IN (SELECT * FROM u)",
+  "SELECT * FROM t WHERE id IN (SELECT id, a FROM t)",
+  "SELECT (SELECT a, c FROM u) FROM t",
+  "SELECT a FROM t WHERE a = (SELECT a, c FROM u)",
+  "SELECT a FROM t UNION SELECT a, c FROM u",
+  "SELECT a FROM t UNION ALL SELECT * FROM u",
+  "SELECT a FROM t INTERSECT SELECT a, c FROM u",
+  "SELECT a FROM t EXCEPT SELECT * FROM u",
+  "SELECT a, b FROM t WHERE (a, b) IN (SELECT a FROM u)",
+]
+
+duplicateColumn : List Case
+duplicateColumn = refuse "notnull" [
+  "CREATE TABLE d(x, x)",
+  "CREATE TABLE d(x, X)",
+  "CREATE TABLE d(x INT, y, x TEXT)",
+  "CREATE TABLE d(\"x\", [x])",
+]
+
+damagedStatements : List Case
+damagedStatements = refuse "notnull" [
+  "SELEC a FROM t",
+  "SELECT",
+  "SELECT FROM t",
+  "SELECT a FROM",
+  "SELECT a FROM t WHERE",
+  "SELECT a FROM t WHERE a =",
+  "SELECT a, FROM t",
+  "SELECT a FROM t ORDER",
+  "SELECT a FROM t ORDER BY",
+  "SELECT a FROM t GROUP a",
+  "SELECT a FROM t LIMIT",
+  "SELECT a FROM t JOIN u ON",
+  "SELECT * FROM t WHERE a IN (",
+  "SELECT * FROM t WHERE a IN ('x'",
+  "SELECT (1 FROM t",
+  "SELECT 1 +",
+  "SELECT 'unterminated FROM t",
+  "SELECT a FROM t WHERE a = 'x",
+  "SELECT * FROM t WHERE a BETWEEN 1",
+  "SELECT * FROM t WHERE a LIKE",
+  "SELECT count( FROM t",
+  "SELECT a FROM t t t",
+  "SELECT * FROM t WHERE a = = 1",
+  "SELECT a b c FROM t",
+  "INSERT INTO t VALUES (1, 'x'",
+  "INSERT INTO t VALUES",
+  "INSERT INTO t VALUES ()",
+  "INSERT INTO t(a VALUES ('x')",
+  "INSERT t VALUES (3, 'x', 1)",
+  "INSERT INTO VALUES (1)",
+  "INSERT INTO t",
+  "UPDATE t SET",
+  "UPDATE t a = 1",
+  "UPDATE t SET a",
+  "UPDATE t SET a =",
+  "UPDATE SET a = 1",
+  "DELETE t",
+  "DELETE FROM",
+  "DELETE FROM t WHERE",
+  "CREATE TABLE",
+  "CREATE TABLE d",
+  "CREATE TABLE d(",
+  "CREATE TABLE d()",
+  "CREATE TABLE d(x,)",
+  "CREATE TABLE d(x INT",
+  "FROM t SELECT a",
+  "SELECT * FROM t; SELECT *",
+]
+
+-- `sqlite3` answers 19 (NOT NULL) or 19 (UNIQUE on the rowid alias).
+
+notNullViolations : List Case
+notNullViolations = refuse "notnull" [
+  "INSERT INTO t VALUES (3, NULL, 1)",
+  "INSERT INTO t VALUES (NULL, NULL, 1)",
+  "INSERT INTO t(id, b) VALUES (3, 1)",
+  "INSERT INTO t(b) VALUES (1)",
+  "INSERT INTO t(a) VALUES (NULL)",
+  "INSERT INTO t VALUES (3, 'z', 1), (4, NULL, 2)",
+  "INSERT INTO t VALUES (NULL, 'z', 1), (NULL, NULL, 2)",
+  "UPDATE t SET a = NULL",
+  "UPDATE t SET a = NULL WHERE id = 1",
+  "UPDATE t SET a = NULL WHERE b > 1",
+  "UPDATE t SET a = NULL, b = 5",
+  "UPDATE t SET b = 5, a = NULL WHERE id = 2",
+]
+
+uniqueViolations : List Case
+uniqueViolations = refuse "notnull" [
+  "INSERT INTO t VALUES (1, 'z', 1)",
+  "INSERT INTO t VALUES (2, 'z', 1)",
+  "INSERT INTO t(id, a) VALUES (1, 'z')",
+  "INSERT INTO t VALUES (3, 'z', 1), (3, 'w', 2)",
+  "INSERT INTO t VALUES (4, 'a', 1), (1, 'b', 2)",
+  "INSERT INTO t VALUES (1.0, 'z', 1)",
+  "INSERT INTO t VALUES ('1', 'z', 1)",
+  "INSERT INTO t VALUES (' 2', 'z', 1)",
+  "INSERT INTO t VALUES (2, 'z', 1), (5, 'w', 2)",
+]
+
+-- `sqlite3` answers 20 where a rowid alias is given a value that is not an
+-- integer, and for a rowid beyond the 64-bit range.
+datatypeMismatches : List Case
+datatypeMismatches =
+  refuse "notnull" [
+      "INSERT INTO t VALUES ('q', 'z', 1)",
+      "INSERT INTO t VALUES ('', 'z', 1)",
+      "INSERT INTO t VALUES (1.5, 'z', 1)",
+      "INSERT INTO t VALUES (-0.5, 'z', 1)",
+      "INSERT INTO t VALUES ('1.5', 'z', 1)",
+      "INSERT INTO t VALUES (x'01', 'z', 1)",
+      "INSERT INTO t VALUES (1e100, 'z', 1)",
+      "INSERT INTO t VALUES (9223372036854775808, 'z', 1)",
+      "INSERT INTO t VALUES (3, 'z', 1), ('q', 'w', 2)",
+      "INSERT INTO t(id, a) VALUES ('q', 'z')",
+      "INSERT INTO t(id, a) VALUES (2.5, 'z')",
+    ]
+    ++ refuse "realint" [
+      "INSERT INTO t VALUES ('x', 1)",
+      "INSERT INTO t VALUES (0.25, 1)",
+      "INSERT INTO t VALUES (x'', 1)",
+      "INSERT INTO t(id) VALUES ('abc')",
+    ]
+
+-- `sqlite3` answers 11 where a read or a write reaches a page the schema
+-- misnames, or a schema row that does not parse.  The seeds a script cannot
+-- build (a text file, a truncated file) are rows of their own.
+corruptSeedStatements : List Case
+corruptSeedStatements =
+  refuse "corruptindex" [
+      "SELECT a FROM t WHERE b = 'y'",
+      "SELECT a FROM t WHERE b >= 'y'",
+      "SELECT a FROM t WHERE b IN ('y', 'x')",
+      "SELECT a FROM t ORDER BY b",
+      "SELECT a FROM t WHERE b > 'a' ORDER BY b",
+      "DELETE FROM t WHERE b = 'y'",
+      "UPDATE t SET a = 9 WHERE b = 'y'",
+    ]
+    ++ refuse "corrupttable" [
+      "SELECT a FROM t",
+      "SELECT * FROM t",
+      "SELECT * FROM t WHERE a = 1",
+      "SELECT a FROM t WHERE b = 'x'",
+      "SELECT a FROM t ORDER BY a",
+      "SELECT a, count(*) FROM t GROUP BY a",
+      "INSERT INTO t VALUES (3, 'z')",
+      "UPDATE t SET a = 2",
+      "UPDATE t SET a = 2 WHERE b = 'x'",
+    ]
+    ++ refuse "corruptschema" [
+      "SELECT a FROM t",
+      "SELECT * FROM t",
+      "SELECT count(*) FROM t",
+      "INSERT INTO t VALUES (3, 'z')",
+      "UPDATE t SET a = 2",
+      "DELETE FROM t",
+    ]
+    ++ refuse "corruptroot" [
+      "SELECT a FROM t",
+      "SELECT * FROM t WHERE a = 1",
+      "SELECT count(*) FROM t",
+      "INSERT INTO t VALUES (3, 'z')",
+      "UPDATE t SET a = 2",
+      "DELETE FROM t",
+    ]
+
+-- A write on a seed the library declines to write, and any statement on a seed
+-- it cannot open: `sqlite3` runs each of them.
+blockedSeedStatements : List Case
+blockedSeedStatements =
+  refuse "oneindex" (blockedWrites "t" "VALUES (3, 'z')" "a = 5" "a = 1")
+    ++ refuse
+      "coll"
+      (blockedWrites "t" "VALUES (9, 'z', 'z')" "r = 'q'" "id = 7")
+    ++ refuse
+      "shortdefault"
+      (blockedWrites "t" "VALUES (8, 'y', 1)" "b = 'z'" "id = 7")
+    ++ refuse "oneview" (blockedWrites "t" "VALUES (2)" "a = 5" "a = 1")
+    ++ refuse "onetrigger" (blockedWrites "t" "VALUES (2)" "a = 5" "a = 1")
+    ++ map
+      (seed => mkCase Refusal seed "CREATE TABLE fresh(q)")
+      ["oneindex", "oneview", "onetrigger"]
+    ++ refuse "walmode" (everyForm "t" "VALUES (2)" "a = 5" "a = 1")
+    ++ refuse "utf16" (everyForm "t" "VALUES (2)" "a = 5" "a = 1")
+
+-- The forms of a write against a table: an insert, an update with and without
+-- a `WHERE`, a delete with and without one.
+blockedWrites : String -> String -> String -> String -> List String
+blockedWrites t row set cond = [
+  "INSERT INTO \{t} \{row}",
+  "UPDATE \{t} SET \{set}",
+  "UPDATE \{t} SET \{set} WHERE \{cond}",
+  "DELETE FROM \{t}",
+  "DELETE FROM \{t} WHERE \{cond}",
+]
+
+everyForm : String -> String -> String -> String -> List String
+everyForm t row set cond =
+  [
+      "SELECT * FROM \{t}",
+      "SELECT count(*) FROM \{t}",
+      "SELECT a FROM \{t} WHERE \{cond}",
+      "SELECT 1 FROM \{t}",
+    ]
+    ++ blockedWrites t row set cond
+    ++ ["CREATE TABLE fresh(q)"]
+
+-- Statements the library declines on a database it can write, and `sqlite3`
+-- runs: an update of the rowid alias, `IN (SELECT ...)` in a write, a bare
+-- column the grouping does not name, a `*` with `GROUP BY`, a predicate or a
+-- scalar sub-select as a result column.
+declinedByDesign : List Case
+declinedByDesign = refuse "notnull" [
+  "UPDATE t SET id = 5 WHERE id = 1",
+  "UPDATE t SET id = id + 10",
+  "UPDATE t SET id = 7 WHERE id = 2",
+  "UPDATE t SET id = 9, a = 'z' WHERE id = 2",
+  "UPDATE t SET b = 5, id = 7 WHERE id = 1",
+  "INSERT INTO t(a, a) VALUES ('p', 'q')",
+  "INSERT INTO t(a, A) VALUES ('p', 'q')",
+  "UPDATE t SET b = 5 WHERE id IN (SELECT id FROM t)",
+  "UPDATE t SET b = 1 WHERE a IN (SELECT a FROM u)",
+  "DELETE FROM t WHERE id IN (SELECT id FROM t)",
+  "DELETE FROM t WHERE a IN (SELECT a FROM u)",
+  "DELETE FROM t WHERE b NOT IN (SELECT c FROM u)",
+  "SELECT a, b FROM t GROUP BY a",
+  "SELECT id, count(*) FROM t GROUP BY a",
+  "SELECT * FROM t GROUP BY a",
+  "SELECT * FROM t GROUP BY id",
+  "SELECT t.*, count(*) FROM t GROUP BY a",
+  "SELECT a, b, count(*) FROM t GROUP BY a",
+  "SELECT t.a, u.c FROM t JOIN u ON t.a = u.a GROUP BY t.a",
+  "SELECT a = 'x' FROM t",
+  "SELECT b > 1 FROM t",
+  "SELECT a IS NULL FROM t",
+  "SELECT (SELECT max(c) FROM u) FROM t",
+]
+
+-- Grammar `sqlite3` reads and the library's parser declines.
+declinedGrammar : List Case
+declinedGrammar = refuse "notnull" [
+  "SELECT CAST(b AS TEXT) FROM t",
+  "SELECT * FROM t JOIN u USING (a)",
+  "CREATE TABLE z AS SELECT * FROM t",
+  "SELECT current_date FROM t",
+  "SELECT * FROM main.t",
+  "DROP TABLE u",
+  "DROP TABLE t",
+  "CREATE INDEX i ON t(b)",
+  "CREATE VIEW vw AS SELECT a FROM t",
+  "ALTER TABLE t ADD COLUMN z INT",
+  "SELECT a FROM t WHERE a COLLATE NOCASE = 'X'",
+  "SELECT +a FROM t",
 ]
