@@ -1343,11 +1343,15 @@ curl -sS -X POST -H 'Content-Type: application/json' \
   https://<relay>/xrpc/com.atproto.sync.requestCrawl
 ```
 
-**What the verb refuses.** Every refusal below is made before it takes the
-lock or before anything is written, and leaves `data/` and `secrets/` as they
-were, byte for byte; it prints `account add: <message>` on stderr and exits 1.
-The messages are quoted from a run, with the DIDs and paths of that run
-shortened to `<did>` and `<path>`.
+**What the verb refuses.** Every refusal below is made before anything is
+written, prints `account add: <message>` on stderr and exits 1. Made before
+the lock is taken, as each one below was, it leaves `data/` and `secrets/` as
+they were, byte for byte, and says `nothing was written`. The same check is
+made again under the lock, in case `data/` changed while a stale lock was
+waited out; a refusal made there leaves the lock's own generation file
+(`data/.lock/gen.<n>`) and nothing else, and says
+`nothing but the lock was written` instead. The messages are quoted from a
+run, with the DIDs and paths of that run shortened to `<did>` and `<path>`.
 
 | `account add` says | What it means | What to do |
 |---|---|---|
@@ -1528,9 +1532,14 @@ backfill window the account lifecycle guide says need not be purged. The
 handle is free the moment the account directory is gone.
 
 **What the verbs refuse.** Every refusal is made before anything is written
-(or, for the lock, before the lock is taken), leaves `data/` and `secrets/`
-byte for byte as they were, prints `account <verb>: <message>` on stderr and
-exits 1. Quoted from a run, with the DIDs shortened to `<did>`:
+(or, for the lock, before the lock is taken), prints
+`account <verb>: <message>` on stderr and exits 1. One made before the lock,
+as each one below was, leaves `data/` and `secrets/` byte for byte as they
+were. The plan is made again under the lock, in case `data/` changed while a
+stale lock was waited out; a refusal made there leaves `data/` and `secrets/`
+as they were apart from the lock's own generation file (`data/.lock/gen.<n>`),
+and its message ends `nothing but the lock was written` in place of
+`nothing was written`. Quoted from a run, with the DIDs shortened to `<did>`:
 
 | The verb says | What it means | What to do |
 |---|---|---|

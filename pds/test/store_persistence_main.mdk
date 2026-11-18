@@ -156,8 +156,12 @@ import serve.{hostedPasswordVerifies, newAccountFor, recoveryOutcome}
 import shell.account_add as AccountAdd
 import shell.account_add.{accountAddRefusalMessage}
 import shell.account_status.{
+  StatusPlace,
   StatusVerb(..),
   accountStatusRefusalMessage,
+  activateIn,
+  deactivateIn,
+  deleteIn,
   runAccountStatus,
 }
 import io.{writeFilePrivate}
@@ -1498,15 +1502,18 @@ runVerbStatus verb dir index = match toInt index
       () <- writeLayout (dataDirAt dir)
       mapErr
         accountStatusRefusalMessage
-        (runAccountStatus
-          forceLock
-          verb
-          (dataDirAt dir)
-          (dataDirAt "\{dir}.secrets/accounts")
-          (crashDid n))
+        (runAccountStatus forceLock (verbPlace verb dir) (crashDid n))
     match done
       Err message => println "VERB-STATUS: ERR \{message}"
       Ok _ => println "VERB-STATUS: OK \{crashDid n}"
+
+-- Where `verb` runs over `dir`: only a delete's place carries the secrets
+-- directory, `<dir>.secrets/accounts/`.
+verbPlace : StatusVerb -> String -> StatusPlace * *
+verbPlace Deactivate dir = deactivateIn (dataDirAt dir)
+verbPlace Activate dir = activateIn (dataDirAt dir)
+verbPlace Delete dir =
+  deleteIn (dataDirAt dir) (dataDirAt "\{dir}.secrets/accounts")
 
 -- One hosted account and its repository, loaded as a start loads it.
 loadAccount : String -> Account -> <FileRead> Result String (Account, Repo)

@@ -849,6 +849,8 @@ of every verb is read-only. It covers:
 - `hostedAccounts`, plus the tombstone listing;
 - D's `genesis` and `status`;
 - whether `<t>` exists, and any tombstone whose DID equals D ignoring case;
+- for a hosted D, whether `<a>` is a symbolic link (`accountEntryLinked`: the canonical path of
+  `data/accounts/<D>` is not that of `data/accounts/` followed by `<D>`);
 - whether `events/.staged` exists;
 - the number of hosted accounts.
 
@@ -858,7 +860,9 @@ The plan is pure, and its refusals are checked in a fixed order:
    its own tombstone, which is a resume;
 3. `StatusRefused` (SF-D1/SF-D2);
 4. `OpenPlan` (D's own open `status` plan; for `delete`, also D's open `genesis` plan);
-5. for `delete` only: `StagedEntry` (recovery must run before a directory is removed, R4),
+5. for `delete` only: `LinkedAccount` (`<a>` is a symbolic link, which T-2 would move as a
+   link: a relative one then resolves elsewhere or nowhere, and T-4 empties an absolute
+   one's target), `StagedEntry` (recovery must run before a directory is removed, R4),
    `LastAccount`, and `TombstoneCollision` (a tombstone that equals D ignoring case but is
    not D's own spelling).
 
@@ -900,10 +904,16 @@ transition's value (fs: `<a>status.tmp`, fsync, rename, fsync `<a>`).
    then `removeDir`ed and its parent fsynced. A symlink is always unlinked and never followed
    (probe PB5). An entry that neither `removeFile` nor `listDir` accepts refuses the step,
    naming it. The depth is bounded by the account layout: `blocks/<2 hex>/<file>`,
-   `blocks/.staging/`, and `blobs/` likewise (probe PB4).
+   `blocks/.staging/`, and `blobs/` likewise (probe PB4). The removal stays inside D's own
+   tree because `<t>` itself is the directory T-2 moved, never a link: step 5's
+   `LinkedAccount` refuses a linked `<a>` before T-2. Two states are not checked. A link
+   whose target leaves the verb's authority (`data/*`) is never reached: the hosted listing's
+   read of `<a>handle` through it is refused first, as a panic, by every verb and the start
+   alike. A `<t>` made into a link by hand after T-2 is emptied by a resumed T-4 as found.
 5. **T-5:** `removeFile <sec>key.hex`, then `<sec>password`; a file already absent counts as
-   done. Then `removeDir <sec>` and `fsync secrets/accounts/`. A leftover name refuses, naming
-   it. This is LAST: the key signs nothing once the content is gone.
+   done, and one `removeFile` refuses stops the step naming its path. Then `removeDir <sec>`
+   and `fsync secrets/accounts/`. A leftover name refuses, naming it. This is LAST: the key
+   signs nothing once the content is gone.
 
 A partial T-4 leaves a subset of `<t>`'s entries. No reader opens any of them; only `status`
 and, until T-3, `genesis` are read.
@@ -1001,12 +1011,12 @@ derivation) are included.
 | NX4 | two open plans (SF-D3, G-D1) | pre-applied: a verb never writes an open plan, and refuses over its own (`OpenPlan`), so the count cannot rise | the same; T-3 writes `unplanned` or `complete` |
 | NX5 | an open plan's `n` (G-D2, G-D3, G-D4, SF-D4) | directory-level, unchanged: the verbs do not touch `events/` | the same |
 | NX6 | D-f: a layout-2 directory hosting nobody (`pds/serve.mdk:996-998`) | n/a: a deactivated account is hosted | **pre-applied**: `LastAccount` (mutation 10). `--init` over a directory whose only residue is tombstones is admitted as zero hosted (I2), and `startInit` (`pds/serve.mdk:1198-1237`) must plan the tombstones' owed events too |
-| NX7 | NB6, NB20: case and handle collisions | unchanged: the handle is not touched | removes D's handle; its handle becomes free. A tombstone equal to a new DID ignoring case is refused by `add` (`AddTombstoned`, in any spelling) and, when it differs from D only by case, by `delete` (`TombstoneCollision`) |
+| NX7 | NB6, NB20: case and handle collisions | unchanged: the handle is not touched | removes D's handle; its handle becomes free. A tombstone equal to a new DID ignoring case is refused by `add` (`AddTombstoned`, in any spelling) and by `serve --init` (`refuseInitTombstone`), both through `shell.layout`'s `sameDidIn`, and, when it differs from D only by case, by `delete` (`TombstoneCollision`) |
 | NX8 | NB7: `requireDidHostnameCase` (`pds/serve.mdk:1282-1287`) | unchanged | not evaluated for a tombstone |
 | NX9 | NB8: the key read | unchanged: a deactivated account's key is still read | by construction: tombstones are not listed, so no key is read (`pds/serve.mdk:1288-1291`) |
 | NX10 | NB9, NB20: `hostAll` `DidAlreadyHosted` | unchanged | unreachable |
 | NX11 | the recovery plan (R7, G-D8) and `refuseEntriesFrom` | directory-level, unchanged | pre-applied: `StagedEntry` means the plan has no staged input that names D (R3/R4, mutation 9) |
-| NX12 | the tombstone derivation (SF-D5, SF-D6) | n/a | by construction: T-3 precedes T-4, so `genesis` outlives every state without a `deleted` value, and T-2 is one rename |
+| NX12 | the tombstone derivation (SF-D5, SF-D6) | n/a | by construction: T-3 precedes T-4, so `genesis` outlives every state without a `deleted` value, and T-2 is one rename of a directory. **Pre-applied** for a linked `<a>`: `LinkedAccount` refuses it before T-2, since a moved relative link would leave a `<t>` no reader can open |
 | NX13 | `requireSameAccounts` | not about an account | not about an account |
 | NX14 | the session secret, `token.hex`, the lock | unchanged | unchanged |
 | NX15 | NB19, root-owned files | as NB19: run the verb as the service account | the same; a root-owned `<t>` stops T-4 with a refusal that names the entry, and `chown` converges it |

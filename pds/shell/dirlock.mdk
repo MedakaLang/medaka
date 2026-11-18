@@ -87,6 +87,24 @@ public export data LockOutcome =
   | LockForced
   deriving (Eq, Debug)
 
+{- | When a verb's refusal was made: before the data lock was taken, when
+   nothing was written, or under it, when the lock's own generation file
+   was. A plan made under the lock refuses where the one made before it did
+   not when the directory changed while a stale lock was waited out. -}
+public export data RefusedAt = BeforeLock | UnderLock deriving (Eq, Debug)
+
+-- | What a refusal made at `at` leaves written, as a clause.
+export
+writtenClause : RefusedAt -> String
+writtenClause BeforeLock = "nothing was written"
+writtenClause UnderLock = "nothing but the lock was written"
+
+-- | `writtenClause` as a sentence of its own.
+export
+writtenSentence : RefusedAt -> String
+writtenSentence BeforeLock = "Nothing was written"
+writtenSentence UnderLock = "Nothing but the lock was written"
+
 {- | How often the holder must refresh its heartbeat. `pds/serve.mdk` spawns
    the loop that does it, beside the loop that emits the stats line. -}
 export

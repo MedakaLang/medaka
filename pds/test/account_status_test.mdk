@@ -13,8 +13,9 @@
    then the directory read back the way the next start reads it; every
    refusal the disk can produce, with both trees byte-identical, the lock
    included; an interruption after each durable step followed by the row's
-   next action; a symbolic link planted in an account a delete removes; and
-   a run against a holder that is beating.
+   next action; a symbolic link planted in an account a delete removes, and
+   one in place of the account's directory, which a delete refuses; and a
+   run against a holder that is beating.
 
    Native: the scratch directories are made and removed by spawning mktemp
    and rm, and links by ln, which the interpreter does not bind. -}
@@ -43,12 +44,16 @@ import shell.account_status.{
   AccountStatusRefusal(..),
   StatusObservation(..),
   StatusOutcome(..),
+  StatusPlace,
   StatusPlan(..),
   StatusStep(..),
   StatusVerb(..),
   TombstoneObservation(..),
   accountStatusRefusalMessage,
+  activateIn,
   applyAccountStatus,
+  deactivateIn,
+  deleteIn,
   planAccountStatus,
   runAccountStatus,
   statusSteps,
@@ -64,7 +69,15 @@ import shell.layout.{
   tombstoneDid,
   tombstonesIn,
 }
-import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue, fail}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
+}
 import test.vector_runner.{expectInScratch}
 import scratch_support.{fixtureKeyHex, mustAccount, run, treeRows}
 
@@ -110,6 +123,7 @@ hostingBoth = StatusObservation {
   status = Some (Ok statusAbsent),
   genesis = Some (Ok genesisComplete),
   tombstone = None,
+  linked = False,
   staged = False,
 }
 
@@ -280,6 +294,16 @@ test "NX7 TombstoneCollision: a tombstone equal to the DID ignoring case refuses
     expectEqual
       (deletes (statusUnplanned StatusDeleted))
       (deleting { hostingBoth | tombstones = Ok [didC] }),
+  ]
+
+test "LinkedAccount: a delete of an account whose entry is a symbolic link is refused before the commit, and a deactivation of it is not" = expectAll
+  [
+    expectEqual
+      (Err (LinkedAccount didB))
+      (deleting { hostingBoth | linked = True }),
+    expectEqual
+      (writes deactivated)
+      (deactivating { hostingBoth | linked = True }),
   ]
 
 test "ST9/ST11: a delete is not refused over another account's open plan, which the plan does not read" =
@@ -480,10 +504,36 @@ test "each account-status refusal renders to the text the operator reads" = expe
           (TombstoneCollision didB "did:web:BOB.status.test")),
     ),
     (
+      "LinkedAccount",
+      expectEqual
+        "data/accounts/\{didB} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{didB} in place of the link, then run again; nothing was written"
+        (accountStatusRefusalMessage (LinkedAccount didB)),
+    ),
+    (
       "StatusLockRefused",
       expectEqual
         "locked"
         (accountStatusRefusalMessage (StatusLockRefused "locked")),
+    ),
+    (
+      "StatusRefusedUnderLock, an open plan",
+      expectEqual
+        "\{didB}'s status file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing but the lock was written"
+        (accountStatusRefusalMessage
+          (StatusRefusedUnderLock (OpenPlan didB "status"))),
+    ),
+    (
+      "StatusRefusedUnderLock, the last account",
+      expectEqual
+        "\{didB} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing but the lock was written"
+        (accountStatusRefusalMessage
+          (StatusRefusedUnderLock (LastAccount didB))),
+    ),
+    (
+      "StatusRefusedUnderLock, a sentence of its own",
+      expectEqual
+        "\{didB} is not hosted here: data/accounts/\{didB}/ does not exist and no tombstone names it. Nothing but the lock was written"
+        (accountStatusRefusalMessage (StatusRefusedUnderLock (NotHosted didB))),
     ),
     (
       "StatusChangedWhileLocking",
@@ -651,13 +701,19 @@ threeHosted scratch = do
   () <- hostIn scratch bob "complete\n"
   hostIn scratch carol "unplanned\n"
 
+-- Where `verb` runs over `scratch`: only a delete's place carries the
+-- secrets directory.
+placeIn : String -> StatusVerb -> StatusPlace * *
+placeIn scratch Deactivate = deactivateIn (dataOf scratch)
+placeIn scratch Activate = activateIn (dataOf scratch)
+placeIn scratch Delete = deleteIn (dataOf scratch) (keysOf scratch)
+
 -- The verb over `scratch`.
 verbIn : String ->
   StatusVerb ->
   String ->
   <Clock, FileRead, FileWrite> Result AccountStatusRefusal StatusOutcome
-verbIn scratch verb did =
-  runAccountStatus False verb (dataOf scratch) (keysOf scratch) did
+verbIn scratch verb did = runAccountStatus False (placeIn scratch verb) did
 
 -- The same, as a setup step that must succeed.
 verbDone : String ->
@@ -1012,8 +1068,7 @@ deleteStoppedAt scratch k = do
   () <- mapErr
     debug
     (applyAccountStatus
-      (dataOf root)
-      (keysOf root)
+      (placeIn root Delete)
       didB
       (take k (deleteSteps (statusUnplanned StatusDeleted))))
   state <- stoppedIn root
@@ -1121,8 +1176,7 @@ test "T6, T8: a removal stopped inside the content or inside the secrets is fini
     () <- mapErr
       debug
       (applyAccountStatus
-        (dataOf inContent)
-        (keysOf inContent)
+        (placeIn inContent Delete)
         didB
         (take 3 (deleteSteps (statusUnplanned StatusDeleted))))
     () <- removeFile "\{graveDir inContent didB}/blocks/ab/cdef"
@@ -1135,8 +1189,7 @@ test "T6, T8: a removal stopped inside the content or inside the secrets is fini
     () <- mapErr
       debug
       (applyAccountStatus
-        (dataOf inSecrets)
-        (keysOf inSecrets)
+        (placeIn inSecrets Delete)
         didB
         (take 4 (deleteSteps (statusUnplanned StatusDeleted))))
     () <- removeFile "\{secretsOf inSecrets didB}/key.hex"
@@ -1144,6 +1197,23 @@ test "T6, T8: a removal stopped inside the content or inside the secrets is fini
     secrets <- stoppedIn inSecrets
     secretsRead <- readBack inSecrets
     Ok ((content, contentRead), (secrets, secretsRead))))
+
+test "T-5: a key file the removal cannot unlink, here a directory in its place, refuses the step naming the file" = expectInScratch
+  (scratch =>
+    let key = "\{secretsOf scratch didB}/key.hex"
+    match (do
+      () <- threeHosted scratch
+      () <- removeFile key
+      () <- mkdirAll "\{key}/held"
+      Ok (verbIn scratch Delete didB))
+      Err message => fail message
+      Ok (Ok outcome) => fail "the run was not refused: \{debug outcome}"
+      Ok (Err refusal) =>
+        expectTextContainsAll
+          [
+            "removing the account's key and password failed: cannot remove \{key}: ",
+          ]
+          (accountStatusRefusalMessage refusal))
 
 test "DV2: a status write stopped before its rename is redone by a re-run, and the leftover is never read" = expectInScratch
   (scratch => expectEqual (Ok (
@@ -1179,7 +1249,61 @@ test "a symbolic link planted in the account is removed as a name, and neither i
     file <- readFile "\{outside}/file"
     Ok (left, kept, file)))
 
+-- The three accounts, with `bob`'s directory kept at `data/store/<bob>` and
+-- `data/accounts/<bob>` a symbolic link to it spelled `target` (relative to
+-- `data/accounts/`, or absolute).
+linkedBob : (String -> String) ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String Unit
+linkedBob target scratch = do
+  () <- threeHosted scratch
+  () <- mkdirAll "\{scratch}/data/store"
+  () <- rename (homeOf scratch didB) "\{scratch}/data/store/\{didB}"
+  run "ln" ["-s", target scratch, homeOf scratch didB]
+
+test "LinkedAccount: a delete over an account entry that is a relative or an absolute symbolic link is refused with both trees, and the link's target, untouched" = expectEach
+  [
+    (
+      "relative",
+      refusedWith
+        (LinkedAccount didB)
+        Delete
+        didB
+        (linkedBob (_ => "../store/\{didB}")),
+    ),
+    (
+      "absolute",
+      refusedWith
+        (LinkedAccount didB)
+        Delete
+        didB
+        (linkedBob (scratch => "\{scratch}/data/store/\{didB}")),
+    ),
+  ]
+
 -- # The lock
+
+{- | An open plan written into `bob`'s `status` one second into the
+   three-second wait for a stale lock is seen by the plan made under the
+   lock: the run is refused after taking the lock (generation 1 holds it),
+   says so, and writes nothing else. -}
+test "DV1: an open plan written while a stale lock is waited out is refused under the lock, saying the lock was written" = expectInScratch
+  (scratch => expectEqual (Ok (
+    Err (StatusRefusedUnderLock (OpenPlan didB "status")),
+    ["gen.1"],
+    "active planned 2 9\n",
+  )) (do
+    () <- threeHosted scratch
+    () <- mkdirAll "\{scratch}/data/.lock/gen.0"
+    () <- writeFile "\{scratch}/data/.lock/gen.0/owner" "0\n"
+    () <- run "sh" [
+      "-c",
+      "( sleep 1; printf 'active planned 2 9\\n' > \{homeOf scratch didB}/status ) >/dev/null 2>&1 &",
+    ]
+    let outcome = verbIn scratch Deactivate didB
+    generations <- listDir "\{scratch}/data/.lock"
+    status <- readFile "\{homeOf scratch didB}/status"
+    Ok (outcome, generations, status)))
 
 test "a delete against a holder that is beating is refused without taking a generation, and nothing else moves" = expectInScratch
   (scratch => expectEqual (Ok (True, True, ["gen.0"])) (do

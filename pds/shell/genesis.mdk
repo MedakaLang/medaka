@@ -82,12 +82,14 @@ import shell.layout.{
   Tombstone,
   accountDataDir,
   accountPlace,
+  genesisPath,
   placeAccount,
   placeHome,
   placeLog,
   readGenesisProgress,
   readHostedStatus,
   readTombstoneStatus,
+  statusPath,
   tombstoneDid,
   tombstoneHome,
   tombstonesIn,
@@ -315,15 +317,17 @@ openPlans quartets announcements =
     ", "
     (map
         (((place, _), progress) =>
-          planLabel (placeHome place) "genesis" (genesisEncode progress))
+          planLabel (genesisPath (placeHome place)) (genesisEncode progress))
         (filter (row => genesisIsOpen (snd row)) quartets)
       ++ map
         ((announced, progress) =>
-          planLabel (announcedHome announced) "status" (statusEncode progress))
+          planLabel
+            (statusPath (announcedHome announced))
+            (statusEncode progress))
         (filter (row => statusIsOpen (snd row)) announcements))
 
-planLabel : DataDir d -> String -> String -> String
-planLabel (DataDir root) file encoded = "\{root}\{file} (\{trimRight encoded})"
+planLabel : String -> String -> String
+planLabel path encoded = "\{path} (\{trimRight encoded})"
 
 refuseEntriesFrom : DataDir d -> Int -> <FileRead d> Result String Unit
 refuseEntriesFrom log next = match eventLogHasEntryFrom log next

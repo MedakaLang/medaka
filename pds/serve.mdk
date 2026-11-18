@@ -185,10 +185,12 @@ import shell.dirlock.{
   DataLock,
   LockBeat(..),
   LockOutcome(..),
+  RefusedAt(..),
   acquireDataLock,
   holdDataLock,
   lockBeatInterval,
   requireDataLock,
+  writtenClause,
 }
 import shell.egress.{Egress, makeEgress}
 import shell.service_signer.{ServiceSigners, makeServiceSigners}
@@ -220,10 +222,15 @@ import shell.account_add.{
 import shell.account_status.{
   AccountStatusRefusal(..),
   StatusOutcome(..),
+  StatusPlace,
   StatusVerb(..),
   accountStatusRefusalMessage,
+  activateIn,
+  deactivateIn,
+  deleteIn,
   nextStartText,
   runAccountStatus,
+  statusPlaceVerb,
   statusPlanProgress,
   statusVerbName,
 }
@@ -240,7 +247,10 @@ import shell.layout.{
   readHexBytes,
   readLayout,
   requirePrivateMode,
+  sameDidIn,
   secretsAccountsDir,
+  tombstoneDid,
+  tombstoneDirOf,
   tombstonesIn,
   writeLayout,
 }
@@ -965,7 +975,7 @@ loadRepo dir did secret = do
 -- Not an `Option`: hosting the listing is a start of its own, not the
 -- absence of an account to create.
 -- lint-disable-next-line rule-clone-type
-data StartMode = StartInit Account | StartHosted
+public export data StartMode = StartInit Account | StartHosted
 
 {- | The account `--init` creates, admitted the way `account add` admits one:
    by `makeAccount`, and refused when it is a `did:web` DID whose document no
@@ -1004,36 +1014,60 @@ startMode parsed = match (
    Refused: a legacy directory, whatever the mode (layout 1, or an upgrade
    that did not finish); a fresh directory without `--init`; a layout-2
    directory hosting nobody without `--init`; `--init` over a directory
-   that already hosts an account; and a tombstone under `accounts/.deleted/`
-   that is not one, or that names an account this start would host
+   that already hosts an account, or that holds the tombstone of the DID it
+   would create (`refuseInitTombstone`); and a tombstone under
+   `accounts/.deleted/` that is not one, or that names a hosted account
    (`tombstonesIn`). Run once before the lock, so a refusal takes no lock
-   generation, and again under it. -}
-admitLayout : StartMode ->
+   generation, and again under it; `at` says which, for the refusal that
+   says what it wrote. -}
+export
+admitLayout : RefusedAt ->
+  StartMode ->
   DataDir d ->
   <FileRead d> Result String (List Account)
-admitLayout mode (dir@(DataDir root)) = do
+admitLayout at mode (dir@(DataDir root)) = do
   layout <- readLayout dir
   match (layout, mode)
     (LayoutLegacy, _) => do
       names <- layoutNames dir
       Err
-        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; nothing was written"
+        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
     (LayoutFresh, StartInit _) => Ok []
     (LayoutFresh, StartHosted) =>
       Err
         "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
     (LayoutAccounts, _) => do
       hosted <- hostedAccounts dir
-      _ <- tombstonesIn dir (startAccounts mode hosted)
+      tombstones <- tombstonesIn dir hosted
       match (hosted, mode)
         ([], StartHosted) =>
           Err
             "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>"
-        ([], StartInit _) => Ok []
+        ([], StartInit account) => do
+          () <- refuseInitTombstone dir account (map tombstoneDid tombstones)
+          Ok []
         (_ :: _, StartInit _) =>
           Err
             "--init refuses \{root}: it already hosts \{intToString (length hosted)} account(s) (\{join ", " (map accountDid hosted)}); start without --init, --did and --handle"
         (_, StartHosted) => Ok hosted
+
+{- | Refuse `--init` of `account` over `dir` when `tombstones`, the DIDs of
+   the tombstones under `accounts/.deleted/`, holds its DID ignoring case, by
+   the test `account add` refuses with (`sameDidIn`): the account it would
+   create was deleted, or would share a directory with one that was on a
+   case-insensitive filesystem, and only a hand that removes the tombstone
+   hosts the DID. -}
+export
+refuseInitTombstone : DataDir d -> Account -> List String -> Result String Unit
+refuseInitTombstone dir account tombstones =
+  let did = accountDid account
+  match sameDidIn did tombstones
+    None => Ok ()
+    Some name => match (accountDataDir dir account, tombstoneDirOf dir name)
+      (DataDir created, DataDir grave) => Err (if name == did then
+        "--init refuses \{did}: this start would create \{created}, but its tombstone exists at \{grave}; remove the tombstone by hand to host the DID again"
+      else
+        "--init refuses \{did}: this start would create \{created}, but \{grave} is the tombstone of a DID that differs from it only by case, and on a case-insensitive filesystem the two would be one directory; remove the tombstone by hand to host the DID")
 
 -- The accounts this start hosts once it has run: the listing, or the one
 -- `--init` creates.
@@ -1314,7 +1348,7 @@ configure parsed = do
   -- Which accounts this start hosts, decided before the lock so that a
   -- refused directory is left byte-identical, without even a lock
   -- generation.
-  hosted <- admitLayout mode dir
+  hosted <- admitLayout BeforeLock mode dir
   let accounts = startAccounts mode hosted
   () <- forEach
     (account =>
@@ -1363,7 +1397,7 @@ configure parsed = do
   () <- requireDataLock lock
   -- The layout again, under the lock: what was refused or planned above was
   -- read before another process could be excluded.
-  hostedUnder <- admitLayout mode dir
+  hostedUnder <- admitLayout UnderLock mode dir
   () <- requireSameAccounts hosted hostedUnder
   let nowSeconds = floatToInt (now ())
   started <- match (mode, keyed, password)
@@ -1778,20 +1812,19 @@ routeLine account = match stripPrefix "did:web:" (accountDid account)
    keeping its directory, with the server stopped
    (`shell.account_status`). The next start announces it.
 
-   It writes only under `data/`: `deactivate` and `activate` never read or
-   write an account's secrets (only `delete` plans a step there), so the data
-   directory stands in for the secrets directory and their rows name
-   `data/*` alone, which `serve`'s sandbox admits. -}
+   It writes only under `data/`: its place carries no secrets directory
+   (`StatusPlace`), so its rows name `data/*` alone, which `serve`'s sandbox
+   admits. -}
 accountDeactivate : List String ->
   <Clock, FileRead "data/*", FileWrite "data/*", Stderr, Stdout> Unit
-accountDeactivate rest = accountStatus Deactivate dataDir rest
+accountDeactivate rest = accountStatus (deactivateIn dataDir) rest
 
 {- | `pds account activate --did D` — serve a deactivated account again, with
    the server stopped. The next start announces it and re-states its head.
    Like `deactivate`, it writes only under `data/`. -}
 accountActivate : List String ->
   <Clock, FileRead "data/*", FileWrite "data/*", Stderr, Stdout> Unit
-accountActivate rest = accountStatus Activate dataDir rest
+accountActivate rest = accountStatus (activateIn dataDir) rest
 
 {- | `pds account delete --did D` — stop hosting an account for good, with
    the server stopped: one rename turns its directory into a tombstone under
@@ -1801,42 +1834,36 @@ accountActivate rest = accountStatus Activate dataDir rest
    is there. -}
 accountDelete : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
-accountDelete rest = accountStatus Delete secretsAccountsDir rest
+accountDelete rest = accountStatus (deleteIn dataDir secretsAccountsDir) rest
 
--- The three status verbs over `keys`, the directory every account's secrets
--- live under. Each takes the data lock, so a running server refuses it, and
--- prints how it took the lock and what the next start announces, and no
--- secret.
-accountStatus : StatusVerb ->
-  DataDir a ->
+-- The three status verbs, each over its place. Each takes the data lock, so
+-- a running server refuses it, and prints how it took the lock and what the
+-- next start announces, and no secret.
+accountStatus : StatusPlace "data/*" a ->
   List String ->
   <Clock, FileRead "data/*", FileRead a, FileWrite "data/*", FileWrite a, Stderr, Stdout> Unit
-accountStatus verb keys rest = match parseArgs (accountStatusSpec verb) rest
-  Err message => abort message
-  Ok parsed => match runAccountStatusVerb verb keys parsed
-    Err refusal =>
-      abort
-        "account \{statusVerbName verb}: \{accountStatusRefusalMessage refusal}"
-    Ok (did, outcome) => each putStrLn (accountStatusLines verb did outcome)
+accountStatus place rest =
+  let verb = statusPlaceVerb place
+  match parseArgs (accountStatusSpec verb) rest
+    Err message => abort message
+    Ok parsed => match runAccountStatusVerb place parsed
+      Err refusal =>
+        abort
+          "account \{statusVerbName verb}: \{accountStatusRefusalMessage refusal}"
+      Ok (did, outcome) => each putStrLn (accountStatusLines verb did outcome)
 
-runAccountStatusVerb : StatusVerb ->
-  DataDir a ->
+runAccountStatusVerb : StatusPlace "data/*" a ->
   Args ->
   <Clock, FileRead "data/*", FileRead a, FileWrite "data/*", FileWrite a> Result AccountStatusRefusal (String, StatusOutcome)
-runAccountStatusVerb verb keys parsed = match parsed.positionals
+runAccountStatusVerb place parsed = match parsed.positionals
   stray :: _ =>
     Err
       (StatusUsage
-        "unexpected argument \{stray}: account \{statusVerbName verb} takes --did, and no positional argument")
+        "unexpected argument \{stray}: account \{statusVerbName (statusPlaceVerb place)} takes --did, and no positional argument")
   [] => do
     did <- mapErr StatusUsage (required "--did" parsed)
     () <- mapErr StatusDataDir (requireDir dataDir)
-    outcome <- runAccountStatus
-      (flag "--force-lock" parsed)
-      verb
-      dataDir
-      keys
-      did
+    outcome <- runAccountStatus (flag "--force-lock" parsed) place did
     Ok (did, outcome)
 
 {- | What a status verb prints on success: how it took the lock, when it took
