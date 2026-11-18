@@ -42,8 +42,9 @@
    its own. Of the account status verbs, `accountDeactivate` and
    `accountActivate`, which write only under `data/`, must be accepted with
    every read allowed, and `accountDelete`, which removes a key under
-   `secrets/accounts/`, and `accountExport`, which writes a bundle under
-   `exports/`, rejected.
+   `secrets/accounts/`, `accountExport`, which writes a bundle under
+   `exports/`, and `accountImport`, which places a key under
+   `secrets/accounts/`, rejected.
 
    Runs under `medaka test --native`: every assertion but the derivation's
    own spawns `medaka`, and the interpreter binds no subprocess extern. -}
@@ -218,6 +219,7 @@ policyRuns () = [
   ("accountActivate", ("accountActivate", everyReadPolicy ())),
   ("accountDelete", ("accountDelete", everyReadPolicy ())),
   ("accountExport", ("accountExport", everyReadPolicy ())),
+  ("accountImport", ("accountImport", everyReadPolicy ())),
 ]
 
 -- The unit's own policy, and the three variants the controls grade.
@@ -390,6 +392,13 @@ test "control: accountDeactivate and accountActivate, which write only under dat
 -- admits no verb that writes a bundle.
 test "control: accountExport, which writes a bundle under exports/, is rejected with every read allowed" =
   expectEqual (Ok (1, "rejected.")) (verdictNamed "accountExport")
+
+-- `accountImport` places the imported account's signing key under
+-- `secrets/accounts/<did>/` and reads its bundle under `exports/`; the unit
+-- lets the process write neither, and with every read allowed the key's
+-- write is what is left to reject it for.
+test "control: accountImport, which places a key under secrets/accounts/, is rejected with every read allowed" =
+  expectEqual (Ok (1, "rejected.")) (verdictNamed "accountImport")
 
 -- `accountDelete` removes the account's key and password under
 -- `secrets/accounts/<did>/` and flushes that directory, outside the one

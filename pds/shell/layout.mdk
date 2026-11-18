@@ -33,7 +33,7 @@
 
 import list.{sort, sortOn}
 import set as Set
-import string.{toLower, trim}
+import string.{join, toLower, trim}
 import bytes.{Bytes}
 import hex.{decode, encode}
 import io.{isPrivateMode}
@@ -339,6 +339,58 @@ stageBundleDirs exports did =
 export
 stagedBundleBlocker : DataDir e -> String -> <FileRead e> Option String
 stagedBundleBlocker exports did = blockerIn (bundleChainIn exports did)
+
+{- | The first directory of `accounts/.staging/<did>/` under `dir` that is
+   there and is not a directory, or cannot be examined, as
+   `stagedBundleBlocker` finds one: from listings, so a link that leaves
+   `dir` is named rather than panicking a `fileExists`. -}
+export
+stagedAccountBlocker : DataDir d -> String -> <FileRead d> Option String
+stagedAccountBlocker (dir@(DataDir root)) did = blockerIn [
+  (dir, accountsName),
+  (accountsDataDir dir, stagingName),
+  (DataDir "\{root}\{stagingRel}/", did),
+]
+
+{- | Why the bundle of `did` under `exports` does not have a bundle's shape,
+   or `None` when it does. A bundle holds exactly `data/accounts/<did>/` and
+   `secrets/accounts/<did>/`: any other name in `<did>/`, `data/`,
+   `data/accounts/`, `secrets/` or `secrets/accounts/` is refused naming it,
+   as is one of those directories missing, not a directory, or one that cannot
+   be examined (a link that leaves `exports`). What the account's directory
+   and its secrets directory hold is for their readers to grade. -}
+export
+bundleShapeRefusal : DataDir e -> String -> <FileRead e> Option String
+bundleShapeRefusal exports did =
+  let bundle = bundleDirOf exports did
+  let bundleData = bundleDataDir bundle
+  shapeRefusalIn [
+    (bundle, ["data", "secrets"]),
+    (bundleData, [accountsName]),
+    (accountsDataDir bundleData, [did]),
+    (bundleSecretsRoot bundle, [accountsName]),
+    (bundleSecretsDir bundle, [did]),
+  ]
+
+shapeRefusalIn : List (DataDir e, List String) -> <FileRead e> Option String
+shapeRefusalIn [] = None
+shapeRefusalIn ((dir@(DataDir root), expected) :: rest) = match listDir root
+  Err message => Some "\{root} cannot be listed: \{message}"
+  Ok names => match find (name => not (elem name expected)) (sort names)
+    Some extra =>
+      Some
+        "\{root}\{extra} is not part of a bundle, which holds only \{join ", " expected} there"
+    None => match filterMap (name => notDirectoryIn dir name) expected
+      found :: _ => Some found
+      [] => shapeRefusalIn rest
+
+-- Why `name` of `dir` is not a directory a bundle can be read through.
+notDirectoryIn : DataDir e -> String -> <FileRead e> Option String
+notDirectoryIn (dir@(DataDir root)) name = match entryKindIn dir name
+  Err message => Some "\{root}\{name} cannot be examined: \{message}"
+  Ok EntryAbsent => Some "\{root}\{name} is missing"
+  Ok EntryDirectory => None
+  Ok _ => Some "\{root}\{name} is not a directory"
 
 blockerIn : List (DataDir e, String) -> <FileRead e> Option String
 blockerIn [] = None
@@ -678,6 +730,13 @@ accountCollision : List Account -> Option AccountCollision
 accountCollision accounts = match sharedKey didKey accounts
   Some (a, b) => Some (CaseCollision a b)
   None => map ((a, b) => SharedHandle a b) (sharedKey handleKey accounts)
+
+-- | The one of a colliding pair `accountCollision` found that is not
+-- `account`, the account a verb was adding: the account it collides with.
+export
+collisionPartner : Account -> Account -> Account -> Account
+collisionPartner account a b =
+  if accountDid a == accountDid account then b else a
 
 -- The first two accounts with equal `key`s, found by sorting on it.
 sharedKey : (Account -> String) -> List Account -> Option (Account, Account)

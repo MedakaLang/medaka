@@ -36,8 +36,9 @@
    a deleted account's directory is a tombstone under
    `data/accounts/.deleted/`, which no start hosts. `account export` writes
    one hosted account and its signing key to a bundle under `exports/<did>/`,
-   with the server stopped (`shell.account_export`); `exports/` is made by the
-   operator and is never under `data/`. A data directory
+   with the server stopped (`shell.account_export`), and `account import`
+   hosts one from such a bundle (`shell.account_import`); `exports/` is made
+   by the operator and is never under `data/`. A data directory
    without `data/layout` saying 2 that holds anything but the lock is layout
    1 or an upgrade that did not finish, and is refused naming the upgrade,
    before the lock is taken and again under it, so a refused run writes
@@ -165,7 +166,8 @@ import lib.hosting.{
 import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey}
-import lib.status_progress.{statusWord}
+import lib.atsyntax.{validateDid}
+import lib.status_progress.{StatusValue(..), statusWord}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
   Store,
@@ -216,6 +218,12 @@ import shell.account_export.{
   ExportRefusal(..),
   accountExportRefusalMessage,
   runAccountExport,
+}
+import shell.account_import.{
+  ImportOutcome(..),
+  ImportRefusal(..),
+  accountImportRefusalMessage,
+  runAccountImport,
 }
 import shell.account_load.{loadBlobs, loadCredential, loadRepo}
 import shell.account_add.{
@@ -447,6 +455,23 @@ accountExportSpec = spec "account export" [
     ["--did"]
     "DID"
     "the DID of the hosted account to export; its bundle is written to exports/<did>/, which must not exist, with exports/ made beforehand (install -d -m 0700)",
+  forceLockSwitch,
+]
+
+{- | The roster of `pds account import`: the account to host from its bundle,
+   by DID, and the hostname the server is started with, which the DID is
+   checked against the way a start checks it. The handle is the bundle's. -}
+export
+accountImportSpec : ArgSpec
+accountImportSpec = spec "account import" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the account to host; its bundle must be at exports/<did>/, as account export writes it",
+  value
+    ["--hostname"]
+    "HOST"
+    "the --hostname the server is started with, exactly as its unit gives it",
   forceLockSwitch,
 ]
 
@@ -1002,14 +1027,14 @@ admitLayout at mode (dir@(DataDir root)) = do
     (LayoutFresh, StartInit _) => Ok []
     (LayoutFresh, StartHosted) =>
       Err
-        "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
+        "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password, or host one from its bundle with `pdsd account import --did <did> --hostname <host>`"
     (LayoutAccounts, _) => do
       hosted <- mapErr listingRefusalMessage (hostedAccounts dir)
       tombstones <- mapErr listingRefusalMessage (tombstonesIn dir hosted)
       match (hosted, mode)
         ([], StartHosted) =>
           Err
-            "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>"
+            "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>, or host one from its bundle with `pdsd account import --did <did> --hostname <host>`"
         ([], StartInit account) => do
           () <- refuseInitTombstone dir account (map tombstoneDid tombstones)
           Ok []
@@ -1841,6 +1866,75 @@ accountExportLine : String -> String
 accountExportLine did =
   "account export: exported \{did} to exports/\{did}/; it holds the account's signing key: move it off this machine and delete it here"
 
+{- | `pds account import --did D --hostname X` — host one account from its
+   bundle under `exports/D/`, with the server stopped
+   (`shell.account_import`).
+
+   It takes the data lock, so a running server refuses it, and refuses
+   everything the next start would refuse for the account before anything is
+   written. The key is placed first, then the account is built under
+   `data/accounts/.staging/` and published by one rename. It writes nothing
+   under `exports/`; it prints one line naming the account, what the next
+   start announces for it, and for a `did:web` account the hostname that
+   must reach this server, and no secret. -}
+accountImport : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
+accountImport rest = match parseArgs accountImportSpec rest
+  Err message => abort message
+  Ok parsed => match runAccountImportVerb parsed
+    Err refusal =>
+      abort "account import: \{accountImportRefusalMessage refusal}"
+    Ok outcome => putStrLn (accountImportLine outcome)
+
+runAccountImportVerb : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "secrets/accounts/*"> Result ImportRefusal ImportOutcome
+runAccountImportVerb parsed = do
+  did <- admitAccountImport parsed
+  () <- mapErr ImportDataDir (requireDir dataDir)
+  runAccountImport
+    (flag "--force-lock" parsed)
+    dataDir
+    secretsAccountsDir
+    exportsDir
+    did
+
+{- | The DID `account import`'s flags name, admitted the way a start admits a
+   hosted one's: the DID by atproto syntax (the handle is the bundle's, which
+   the import admits with `makeAccount`), and a `did:web` DID against
+   `--hostname` by `requireDidHostnameCase`. Reads nothing. -}
+export
+admitAccountImport : Args -> Result ImportRefusal String
+admitAccountImport parsed = match parsed.positionals
+  stray :: _ =>
+    Err
+      (ImportUsage
+        "unexpected argument \{stray}: account import takes --did and --hostname, and no positional argument")
+  [] => do
+    did <- mapErr ImportUsage (required "--did" parsed)
+    hostname <- mapErr ImportUsage (required "--hostname" parsed)
+    () <- mapErr ImportAccountInvalid (validateDid did)
+    host <- mapErr ImportHostnameInvalid (makeHost hostname)
+    () <- mapErr
+      ImportDidHostnameCase
+      (requireDidHostnameCase did (hostName host))
+    Ok did
+
+{- | What `account import` prints on success: the account, what the next
+   start announces for it (never a `#commit`), and for a `did:web` account
+   the hostname that must reach this server, as `account add` names it. No
+   secret. -}
+export
+accountImportLine : ImportOutcome -> String
+accountImportLine (ImportOutcome did handle status _ _) =
+  let announced = match status
+    StatusDeactivated => "#account active=false status=deactivated"
+    _ => "#account active=true, #identity and #sync of its head"
+  let route = match stripPrefix "did:web:" did
+    Some host =>
+      "; \{did} is a did:web identity, so \{host} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")"
+    None => ""
+  "account import: imported \{did} with handle \{handle}; the next start announces it with \{announced}, and no #commit\{route}"
+
 -- The three status verbs, each over its place. Each takes the data lock, so
 -- a running server refuses it, and prints how it took the lock and what the
 -- next start announces, and no secret.
@@ -1923,9 +2017,9 @@ serve argv = match parseArgs serveSpec argv
 
    `keygen`, `upgrade-layout`, the `account` verbs and `--version` each
    finish inside one synchronous step and never reach `serve`. `account`
-   takes five sub-verbs, `add`, `deactivate`, `activate`, `delete` and
-   `export`; any other is refused. `export` alone reaches `exports/`, which
-   only `main` may read and write. -}
+   takes six sub-verbs, `add`, `deactivate`, `activate`, `delete`, `export`
+   and `import`; any other is refused. `export` and `import` alone reach
+   `exports/`, which only `main` may read and write. -}
 main : <Clock, FileRead "data/*", FileRead "exports/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "exports/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 main = match args ()
   "keygen" :: rest => keygen rest
@@ -1935,9 +2029,10 @@ main = match args ()
   "account" :: "activate" :: rest => accountActivate rest
   "account" :: "delete" :: rest => accountDelete rest
   "account" :: "export" :: rest => accountExport rest
+  "account" :: "import" :: rest => accountImport rest
   "account" :: _ =>
     abort
-      "account: the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]`, `account delete --did <did> [--force-lock]` and `account export --did <did> [--force-lock]`"
+      "account: the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]`, `account delete --did <did> [--force-lock]`, `account export --did <did> [--force-lock]` and `account import --did <did> --hostname <host> [--force-lock]`"
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
   -- routing it through `parseArgs` would answer a version request with an
   -- unknown-flag rejection.
