@@ -64,7 +64,7 @@ import test_process.{
 -- when you add tests; never regenerate all ten from a fresh run.
 suites : List (String, Int)
 suites = [
-  ("expr_test", 30),
+  ("expr_test", 37),
   ("query_test", 13),
   ("roundtrip_test", 8),
   ("arith_rowid_test", 9),
@@ -343,7 +343,7 @@ floorExpectation name = match lookup name (results ())
   None => Fail "sqlite/test/\{name}.mdk has no `results` entry" "" ""
   Some (floor, counted) => expectFloor "sqlite/test/\{name}.mdk" floor counted
 
-test "sqlite/test/expr_test.mdk executed >= 30 assertions" =
+test "sqlite/test/expr_test.mdk executed >= 37 assertions" =
   floorExpectation "expr_test"
 
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
