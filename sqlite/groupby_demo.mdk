@@ -1,8 +1,8 @@
 -- | GROUP BY / aggregates on the UNIFIED query engine — the capability demo.
 --
--- Every query here was IMPOSSIBLE before `lib.select` and `lib.aggregate` were
--- unified: the old `AggQuery` could aggregate but had no joins, no ORDER BY and
--- no LIMIT, while the old `Select` had all three but could not aggregate.  So an
+-- Every query here was IMPOSSIBLE before the aggregate model and `Select` were
+-- unified: the old aggregate query could aggregate but had no joins, no ORDER BY
+-- and no LIMIT, while the old `Select` had all three but could not aggregate.  So an
 -- aggregate over a JOIN, `ORDER BY count(*) DESC LIMIT n`, ORDER BY on a computed
 -- column, and HAVING + ORDER BY + LIMIT were simply not representable.
 --
@@ -13,7 +13,6 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{Db}
 import lib.dbfile.{load}
 import lib.sqlast.{Select, unExpr}
 import lib.sqlbuild.{
@@ -21,9 +20,8 @@ import lib.sqlbuild.{
   innerJoin, selectFrom, withColumns, withGroupCols, withHavingPred, withLimit,
   withOrderBy, withOrderByExpr
 }
-import lib.select.{query}
-import lib.rowtype.{RowType, tInt, tText, tFloat, tOption, t2, t3, t4}
-import demo_support.{printRows}
+import lib.rowtype.{tInt, tText, tFloat, tOption, t2, t3, t4}
+import demo_support.{runQ}
 
 -- Render helpers (NULL → empty, matching sqlite3's default -list output).
 showOptI : Option Int -> String
@@ -33,16 +31,6 @@ showOptI (Some n) = intToString n
 showOptF : Option Float -> String
 showOptF None = ""
 showOptF (Some f) = floatToString f
-
--- ── generic per-query runner ────────────────────────────────────────────────
-runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
--- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
--- lint-disable-next-line rule-duplicate-body
-runQ db label sel rt shw =
-  println label
-  match query db sel rt
-    Err e => println "query error: \{e}"
-    Ok rows => printRows shw rows
 
 -- `users JOIN orders ON users.id = orders.uid` — the base of every joined query.
 joined : Select
@@ -61,7 +49,7 @@ main = match args ()
     Err e => println "open error: \{e}"
     Ok db =>
       -- A. AGGREGATE OVER A JOIN — count(*) and sum() grouped by a joined
-      --    table's column.  The old AggQuery had no joins at all.
+      --    table's column.  A join is part of the one `Select` that aggregates.
       runQ
         db
         "-- join+group name: count* sum(amount) --"

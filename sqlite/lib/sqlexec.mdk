@@ -53,7 +53,8 @@ import lib.sqlast.{
   Expr,
   mkE,
 }
-import lib.select.{Resolver, compileValue, runCompound, query, queryDistinct}
+import lib.eval.{Resolution(..), Resolver, compileValue, declineUnmaterialized}
+import lib.select.{runCompound, query, queryDistinct}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
 
@@ -247,7 +248,9 @@ foldRow (e :: rest) acc = do
 
 -- | Fold one `VALUES` expression to a constant `Cell`.  Literals and constant
 --   arithmetic fold; a column reference, an aggregate, or an operator the value
---   compiler does not handle is a clean `Err` that NAMES the expression.
+--   compiler does not handle is a clean `Err` that NAMES the expression.  An
+--   `IN (SELECT …)` is declined as `Unsupported` once the compile reaches it: only
+--   a SELECT materializes one, so an error before it in the value comes first.
 --
 -- > constCell (ELit (LInt 7))
 -- Ok (CInt 7)
@@ -259,7 +262,12 @@ foldRow (e :: rest) acc = do
 -- Err (SqlError "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES")
 export
 constCell : SqlExpr -> Result DbError Cell
-constCell e = constApply e (compileValue noColumns e)
+constCell e =
+  mapErr
+    (declineUnmaterialized
+      (Unsupported
+        "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"))
+    (constApply e (compileValue noColumns e))
 
 constApply : SqlExpr ->
   Result DbError (List Cell -> Cell) ->
@@ -282,4 +290,4 @@ notConstantText e =
 -- The resolver that knows no columns: it is what makes `compileValue` reject a
 -- column reference inside a VALUES list.
 noColumns : Resolver
-noColumns _ = None
+noColumns _ = NoSuchColumn

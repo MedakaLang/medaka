@@ -64,7 +64,7 @@ import test_process.{
 -- when you add tests; never regenerate all ten from a fresh run.
 suites : List (String, Int)
 suites = [
-  ("expr_test", 26),
+  ("expr_test", 37),
   ("query_test", 13),
   ("roundtrip_test", 8),
   ("arith_rowid_test", 9),
@@ -76,7 +76,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
-  ("engine_test", 41),
+  ("engine_test", 45),
 ]
 
 rosterNames : List String
@@ -130,13 +130,13 @@ libSuites = [
   ("btree", 1),
   ("catalog", 39),
   ("dberror", 6),
+  ("eval", 18),
   ("header", 5),
   ("overflow", 23),
   ("recordenc", 7),
   ("recordfmt", 29),
   ("rowtype", 2),
-  ("select", 26),
-  ("sqlast", 8),
+  ("sqlast", 9),
   ("sqlexec", 7),
   ("sqlparse", 88),
   ("sqlrender", 5),
@@ -156,15 +156,14 @@ libRosterNames = map fst libSuites
    `"summary":{"passed":0,...}`. -}
 libExempt : List (String, String)
 libExempt = [
-  ("aggregate", "0 assertions"),
   (
     "dbfile",
     "no doctests: every function touches a file; tested through the CLI rows of dml_oracle_test and the wasm file probe",
   ),
   ("dbwriter", "0 assertions"),
-  ("indexlookup", "0 assertions"),
   ("mutate", "0 assertions"),
-  ("query", "0 assertions"),
+  ("plan", "0 assertions"),
+  ("select", "0 assertions"),
   ("sqlbuild", "0 assertions"),
   ("sqlite", "0 assertions"),
 ]
@@ -204,6 +203,9 @@ test "sqlite/lib/catalog.mdk executed >= 39 assertions" =
 test "sqlite/lib/dberror.mdk executed >= 6 assertions" =
   libFloorExpectation "dberror"
 
+test "sqlite/lib/eval.mdk executed >= 18 assertions" =
+  libFloorExpectation "eval"
+
 test "sqlite/lib/header.mdk executed >= 5 assertions" =
   libFloorExpectation "header"
 
@@ -219,10 +221,7 @@ test "sqlite/lib/recordfmt.mdk executed >= 29 assertions" =
 test "sqlite/lib/rowtype.mdk executed >= 2 assertions" =
   libFloorExpectation "rowtype"
 
-test "sqlite/lib/select.mdk executed >= 26 assertions" =
-  libFloorExpectation "select"
-
-test "sqlite/lib/sqlast.mdk executed >= 7 assertions" =
+test "sqlite/lib/sqlast.mdk executed >= 9 assertions" =
   libFloorExpectation "sqlast"
 
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
@@ -344,7 +343,7 @@ floorExpectation name = match lookup name (results ())
   None => Fail "sqlite/test/\{name}.mdk has no `results` entry" "" ""
   Some (floor, counted) => expectFloor "sqlite/test/\{name}.mdk" floor counted
 
-test "sqlite/test/expr_test.mdk executed >= 26 assertions" =
+test "sqlite/test/expr_test.mdk executed >= 37 assertions" =
   floorExpectation "expr_test"
 
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
@@ -380,7 +379,7 @@ test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 41 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 45 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity
@@ -888,18 +887,31 @@ importTable = [
       "wideint",
     ],
   ),
+  ("eval", ["catalog", "dberror", "recordfmt", "sqlast", "wideint"]),
+  (
+    "plan",
+    [
+      "btree",
+      "catalog",
+      "dberror",
+      "eval",
+      "recordfmt",
+      "sqlast",
+      "sqlite",
+    ],
+  ),
   (
     "select",
     [
       "btree",
       "catalog",
       "dberror",
-      "indexlookup",
+      "eval",
+      "plan",
       "recordfmt",
       "rowtype",
       "sqlast",
       "sqlite",
-      "sqltoken",
       "wideint",
     ],
   ),
@@ -910,8 +922,8 @@ importTable = [
       "catalog",
       "dberror",
       "dbwriter",
+      "eval",
       "recordfmt",
-      "select",
       "sqlast",
       "sqlite",
       "wideint",
@@ -922,6 +934,7 @@ importTable = [
     [
       "catalog",
       "dberror",
+      "eval",
       "mutate",
       "recordfmt",
       "rowtype",
@@ -1004,16 +1017,13 @@ test "each module of the SQL layer imports only what its row of the import table
 -- `importTable`, so a module added to `sqlite/lib` is named here or given a row.
 outsideSqlLayer : List String
 outsideSqlLayer = [
-  "aggregate",
   "btree",
   "catalog",
   "dberror",
   "dbfile",
   "dbwriter",
   "header",
-  "indexlookup",
   "overflow",
-  "query",
   "recordenc",
   "recordfmt",
   "rowtype",

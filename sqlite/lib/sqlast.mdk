@@ -3,8 +3,8 @@
 -- The one place the tree is defined.  The parser builds it, the renderers print
 -- it, the typed builders assemble it and the engine runs it; none of them
 -- imports another for it.  Also here: the SQL text of the operator keywords
--- (one producer each, so the placeholder renderer and the inline renderer
--- cannot drift), a literal's SQL text, `zipAliases` (a column list paired with
+-- (one producer each, so no two printers of the tree can drift), a
+-- literal's SQL text, `zipAliases` (a column list paired with
 -- its aliases), and `dumpExpr`, an unambiguous dump of a tree for examples and
 -- probes.
 --
@@ -145,7 +145,7 @@ dottedCol s = ECol (columnNamed s)
 --   parsed as a 2-argument `ECoalesce` — SQLite defines it that way).  `EFn`
 --   is a scalar string-function call (`LENGTH`/`UPPER`/`LOWER`/`SUBSTR`/`TRIM`/
 --   `LTRIM`/`RTRIM`/`REPLACE`); the name is validated at parse time, so
---   `lib.select.compileFnCall`'s arity fallback is defensive dead code, not a live path.
+--   `lib.eval.compileFnCall`'s arity fallback is defensive dead code, not a live path.
 public export data SqlExpr =
   | ECol ColumnName
   | ELit Literal
@@ -240,7 +240,7 @@ public export data Join = Join {
 --   default; an explicit `orderBy` sorts on top of that (so it is a deterministic
 --   tiebreak, `sortBy` being stable).
 --
---   `distinct` is a flag only — `render` reads it to emit `SELECT DISTINCT`,
+--   `distinct` is a flag only — `lib.sqlrender` reads it to emit `SELECT DISTINCT`,
 --   but `lib.select.query` (unconstrained: no `Eq a`) ignores it entirely.
 --   DISTINCT *execution* dedups on the DECODED projected values, which needs
 --   `Eq a`, so it lives in the separate `lib.select.queryDistinct` entry point.
@@ -419,9 +419,8 @@ selectWithTail sel ob lm off = { sel |
 -- ---------------------------------------------------------------------------
 
 -- | The canonical SQL name of an aggregate function.  Rendering `EAgg` through
---   this reproduces exactly the strings the legacy `lib.aggregate.aggName` puns
---   on (`count(*)`, `sum(salary)`, …) — so the render output of a shimmed
---   `AggQuery` and a native `Select` agree.
+--   this gives the strings SQLite itself writes for an aggregate call
+--   (`count(*)`, `sum(salary)`, …).
 export
 aggFnSql : AggFn -> String
 aggFnSql FnCount = "count"

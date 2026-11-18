@@ -91,7 +91,6 @@ import test.sql_corpus.{
   frontClockWords,
   frontCore,
   frontGrammar,
-  frontInternal,
   frontLaterItemTexts,
   frontLaterItemsDeclined,
   frontQuotedNames,
@@ -1904,6 +1903,7 @@ corpusClasses = [
   ("ResultRef", ResultRef),
   ("Refusal", Refusal),
   ("Front", Front),
+  ("Engine", Engine),
 ]
 
 -- How many neighbours of a sorted list are equal.
@@ -3130,7 +3130,6 @@ inSample : Case -> Bool
 inSample k =
   not (any (== k.statement) keptRefusals)
     && not (any (== k.statement) clockStatements)
-    && not (any (== k) frontInternal)
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3202,10 +3201,6 @@ keptReasons =
     (
       "K3",
       "a statement declined by design (\{code unsupportedCode}) where sqlite3 refuses it with \{code sqlErrorCode}",
-    ),
-    (
-      "K4",
-      "an ambiguous name exits \{code sqlErrorCode} with the text unknown column",
     ),
     ("K5", "a write to an inaccessible path exits \{code sqlErrorCode}"),
     (
@@ -3381,13 +3376,20 @@ test "corpus: comparisons, affinity, storage-class order, collation, seeks and w
 -- difference is one the design keeps (a clock word, a literal the grammar
 -- declines, a subquery or a chained comparison the engine declines).  Every
 -- statement runs but the quoted names, which are most of the class: every third
--- of them runs, and the census runs all.  The statements that exit with the
--- internal-error status are not graded here (`frontInternal`).
+-- of them runs, and the census runs all.
 test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
   gradeCorpusRun (frontRowCases |> filter inSample |> corpusDiffCases)
 
 frontRowCases : List Case
 frontRowCases = frontCore ++ everyNth 3 frontQuotedNames
+
+-- The engine class: a name that fails to resolve in every clause position of a
+-- join's scope, an alias over an ambiguous column, `IN (SELECT ...)` in the
+-- value of a write, the planner's seeks and the evaluator's functions.  Every
+-- third statement runs, and the census runs all.
+test "corpus: names in every clause position, subqueries in writes, seeks and scalar functions answer as sqlite3 or are refused as the design keeps" =
+  gradeCorpusRun
+    (corpus Engine |> filter inSample |> everyNth 3 |> corpusDiffCases)
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1

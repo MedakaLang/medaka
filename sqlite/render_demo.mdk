@@ -1,17 +1,11 @@
 -- | A PURE (no-IO) demo to confirm `medaka run` == `medaka build`+run
---   byte-identically for the render path of lib.select.
+--   byte-identically for the render path of lib.sqlrender.
 
-import lib.dberror.{DbError}
-import lib.sqlast.{Literal}
 import lib.sqlbuild.{
   eAnd, eColInt, eGt, eLitI, eNotNull, selectFrom, withLimit, withOffset,
   withWhere
 }
-import lib.select.{render}
-
-renderShowLocal : Result DbError (String, List Literal) -> String
-renderShowLocal (Err e) = "ERR \{e}"
-renderShowLocal (Ok (sql, _)) = sql
+import lib.sqlrender.{renderSelect}
 
 main : <Stdout> Unit
 main =
@@ -23,4 +17,4 @@ main =
         (withWhere
           (eAnd (eGt (eColInt "age") (eLitI 18)) (eNotNull (eColInt "email")))
           (selectFrom "users")))
-  println (renderShowLocal (render sel))
+  println (renderSelect sel)
