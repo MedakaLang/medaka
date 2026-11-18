@@ -850,14 +850,16 @@ of every verb is read-only. It covers:
 - D's `genesis` and `status`;
 - whether `<t>` exists, and any tombstone whose DID equals D ignoring case;
 - for a hosted D, whether `<a>` is a symbolic link (`accountEntryLinked`: the canonical path of
-  `data/accounts/<D>` is not that of `data/accounts/` followed by `<D>`);
+  `data/accounts/<D>` is not that of `data/accounts/` followed by `<D>`), and for D's own
+  tombstone, the same of `<t>` (`tombstoneEntryLinked`);
 - whether `events/.staged` exists;
 - the number of hosted accounts.
 
 The plan is pure, and its refusals are checked in a fixed order:
 1. `UnreadableLayout`, `LegacyLayout`, `ListingRefused`;
 2. D not hosted: `Deleted <t>` if tombstoned, else `NotHosted`. The exception is `delete` over
-   its own tombstone, which is a resume;
+   its own tombstone, which is a resume, and refuses first a `<t>` that is a symbolic link
+   (`LinkedTombstone`);
 3. `StatusRefused` (SF-D1/SF-D2);
 4. `OpenPlan` (D's own open `status` plan; for `delete`, also D's open `genesis` plan);
 5. for `delete` only: `LinkedAccount` (`<a>` is a symbolic link, which T-2 would move as a
@@ -906,10 +908,13 @@ transition's value (fs: `<a>status.tmp`, fsync, rename, fsync `<a>`).
    naming it. The depth is bounded by the account layout: `blocks/<2 hex>/<file>`,
    `blocks/.staging/`, and `blobs/` likewise (probe PB4). The removal stays inside D's own
    tree because `<t>` itself is the directory T-2 moved, never a link: step 5's
-   `LinkedAccount` refuses a linked `<a>` before T-2. Two states are not checked. A link
+   `LinkedAccount` refuses a linked `<a>` before T-2, and a resumed delete refuses a `<t>`
+   that is a link (`LinkedTombstone`, by `tombstoneEntryLinked`, the same canonical-path
+   comparison over `data/accounts/.deleted/`): a `<t>` made into a link by hand after T-2
+   would otherwise be emptied, with its target, by T-4. One state is not checked. A link
    whose target leaves the verb's authority (`data/*`) is never reached: the hosted listing's
    read of `<a>handle` through it is refused first, as a panic, by every verb and the start
-   alike. A `<t>` made into a link by hand after T-2 is emptied by a resumed T-4 as found.
+   alike.
 5. **T-5:** `removeFile <sec>key.hex`, then `<sec>password`; a file already absent counts as
    done, and one `removeFile` refuses stops the step naming its path. Then `removeDir <sec>`
    and `fsync secrets/accounts/`. A leftover name refuses, naming it. This is LAST: the key

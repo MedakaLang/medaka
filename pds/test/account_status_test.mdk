@@ -367,6 +367,7 @@ bareGrave = TombstoneObservation {
   written = False,
   content = False,
   secrets = False,
+  linked = False,
 }
 
 -- A tombstone with its `status` written and its content and secrets left.
@@ -424,8 +425,12 @@ test "a resumed delete is refused over its tombstone's open plan and a staged en
           written = True,
           content = True,
           secrets = True,
+          linked = False,
         },
       }),
+    expectEqual
+      (Err (LinkedTombstone didC))
+      (planAccountStatus Delete didC (graveOf { fullGrave | linked = True })),
     expectEqual
       (Err StagedEntry)
       (planAccountStatus Delete didC { graveOf fullGrave |
@@ -517,6 +522,12 @@ test "each account-status refusal renders to the text the operator reads" = expe
       expectEqual
         "data/accounts/\{didB} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{didB} in place of the link, then run again; nothing was written"
         (accountStatusRefusalMessage (LinkedAccount didB)),
+    ),
+    (
+      "LinkedTombstone",
+      expectEqual
+        "data/accounts/.deleted/\{didC} is a symbolic link, not the account's tombstone directory: finishing the delete would remove the content of what it points to. Put the tombstone's own directory at data/accounts/.deleted/\{didC} in place of the link, then run again; nothing was written"
+        (accountStatusRefusalMessage (LinkedTombstone didC)),
     ),
     (
       "StatusLock, the lock refused",
@@ -1279,6 +1290,41 @@ test "LinkedAccount: a delete over an account entry that is a relative or an abs
         Delete
         didB
         (linkedBob (scratch => "\{scratch}/data/store/\{didB}")),
+    ),
+  ]
+
+-- The three accounts, with `carol` deleted, her tombstone kept at
+-- `data/store/<carol>` holding a file the delete's removal would take, and
+-- `data/accounts/.deleted/<carol>` a symbolic link to it spelled `target`
+-- (relative to `data/accounts/.deleted/`, or absolute).
+linkedGrave : (String -> String) ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String Unit
+linkedGrave target scratch = do
+  () <- threeHosted scratch
+  () <- verbDone scratch Delete didC
+  () <- mkdirAll "\{scratch}/data/store"
+  () <- rename (graveDir scratch didC) "\{scratch}/data/store/\{didC}"
+  () <- writeFile "\{scratch}/data/store/\{didC}/precious" "keep\n"
+  run "ln" ["-s", target scratch, graveDir scratch didC]
+
+test "LinkedTombstone: a delete resumed over a tombstone that is a relative or an absolute symbolic link is refused with both trees, and the link's target, untouched" = expectEach
+  [
+    (
+      "relative",
+      refusedWith
+        (LinkedTombstone didC)
+        Delete
+        didC
+        (linkedGrave (_ => "../../store/\{didC}")),
+    ),
+    (
+      "absolute",
+      refusedWith
+        (LinkedTombstone didC)
+        Delete
+        didC
+        (linkedGrave (scratch => "\{scratch}/data/store/\{didC}")),
     ),
   ]
 

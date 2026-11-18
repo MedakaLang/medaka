@@ -49,8 +49,9 @@
    (`accountEntryLinked`, which compares canonical paths); inside it, each
    entry is unlinked first, and only an entry `removeFile` refuses is listed
    as a directory, so a link is removed as a name and its target is never
-   opened. What is not checked: a tombstone made into a link by hand after
-   the commit, which a resumed removal empties as it finds it. -}
+   opened. A resumed delete checks the same of the tombstone it finishes: one
+   made into a link by hand after the commit is refused, since the removal
+   would empty what the link points to. -}
 
 import list.{sort}
 import string.{join, replaceAll}
@@ -99,6 +100,7 @@ import shell.layout.{
   tombstoneDid,
   tombstoneDirOf,
   tombstoneEntryOf,
+  tombstoneEntryLinked,
   tombstoneHome,
   tombstonesDirIn,
   tombstonesIn,
@@ -188,6 +190,7 @@ public export data AccountStatusRefusal =
   | LastAccount String
   | TombstoneCollision String String
   | LinkedAccount String
+  | LinkedTombstone String
   | StatusRefusedUnderLock AccountStatusRefusal
   | StatusLock (LockFault StatusStep)
   deriving (Eq, Debug)
@@ -229,13 +232,15 @@ public export data StatusObservation = StatusObservation {
 {- | What a delete that stopped partway left in the DID's tombstone: its
    progress, whether the tombstone's own `status` file names `deleted` (T-3
    done, or advanced by a start since), whether anything but `status` is
-   left in it (T-4 not finished), and whether the account's secrets
-   directory is still there (T-5 not finished). -}
+   left in it (T-4 not finished), whether the account's secrets directory is
+   still there (T-5 not finished), and whether the tombstone's entry is a
+   symbolic link rather than a directory. -}
 public export data TombstoneObservation = TombstoneObservation {
   progress : Result String StatusProgress,
   written : Bool,
   content : Bool,
   secrets : Bool,
+  linked : Bool,
 }
 
 -- # The plan
@@ -348,6 +353,7 @@ resumePlan : String ->
   TombstoneObservation ->
   Result AccountStatusRefusal StatusPlan
 resumePlan did tombstones staged seen = do
+  () <- if seen.linked then Err (LinkedTombstone did) else Ok ()
   progress <- mapErr StatusRefused seen.progress
   () <- if statusIsOpen progress then Err (OpenPlan did "status") else Ok ()
   () <- deleteRefusals did tombstones staged
@@ -415,6 +421,7 @@ observeAccountStatus place did =
           secrets = match place
             DeleteIn _ keys => fileExists (accountSecretsEntryOf keys did)
             _ => False,
+          linked = tombstoneEntryLinked dir did,
         })
         own,
     linked = isSome target && accountEntryLinked dir did,
@@ -658,5 +665,7 @@ refusalText at (TombstoneCollision did other) =
   "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; \{writtenClause at}"
 refusalText at (LinkedAccount did) =
   "data/accounts/\{did} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{did} in place of the link, then run again; \{writtenClause at}"
+refusalText at (LinkedTombstone did) =
+  "data/accounts/.deleted/\{did} is a symbolic link, not the account's tombstone directory: finishing the delete would remove the content of what it points to. Put the tombstone's own directory at data/accounts/.deleted/\{did} in place of the link, then run again; \{writtenClause at}"
 refusalText _ (StatusRefusedUnderLock refusal) = refusalText UnderLock refusal
 refusalText _ (StatusLock fault) = lockFaultMessage stepName fault
