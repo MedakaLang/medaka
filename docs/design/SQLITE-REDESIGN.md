@@ -483,6 +483,9 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   with the text `unknown column` (the resolver answers an `Option`). Postfix `x ISNULL` and `x NOTNULL` read as `IS NULL` and
   `IS NOT NULL`; the spelling `x NOT NULL` stays refused. `IN (SELECT <compound>)` takes its affinity and collation from the
   last arm, as `sqlite3` does; a compound's own `ORDER BY` and set operators from the first.
+- Refused where `sqlite3` answers, each loud: `SELECT *` together with `GROUP BY` or an aggregate (the library does
+  not model which member row `sqlite3` shows); `IN (SELECT <compound>)` whose first and last arms differ in collation or
+  affinity class (which member of an equal class survives the dedup is planner-dependent; `UNION ALL` is exempt).
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.
