@@ -984,11 +984,11 @@ tableOffenders () =
   traverse
     ((m, allowed) =>
       map
-        (src =>
-          Offenders
-            m
-            (disallowedImports allowed src)
-            (length (importedModules src)))
+        (src => Offenders {
+          offModule = m,
+          offBad = disallowedImports allowed src,
+          offExamined = length (importedModules src),
+        })
         (libSource m))
     importTable
 

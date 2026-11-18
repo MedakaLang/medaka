@@ -1402,7 +1402,7 @@ orderLimitOffset = defer
   ob <- orderByClause
   lm <- afterKeyword "LIMIT" intLit
   off <- afterKeyword "OFFSET" intLit
-  deferPure (Tail ob lm off)
+  deferPure Tail { tailOrder = ob, tailLimit = lm, tailOffset = off }
 
 -- ---------------------------------------------------------------------------
 -- Compound queries: `selectCore ( (UNION [ALL] | INTERSECT | EXCEPT) selectCore )*`
