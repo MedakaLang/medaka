@@ -470,6 +470,11 @@ test "each account-export refusal renders to the text the operator reads" =
         ("exports absent", ExportsMissing "gone", "install -d -m 0700"),
         ("exports wide", ExportsWide 493, "mode 0755"),
         ("bundle", BundleExists didExported, "never overwrites"),
+        (
+          "an entry where the bundle goes",
+          BundleRefused "x",
+          "run again. Nothing was written",
+        ),
         ("staging", ExportStagingNotDirectory "x", "built there"),
         ("key missing", ExportKeyMissing didExported, "key.hex"),
         (

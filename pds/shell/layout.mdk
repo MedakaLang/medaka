@@ -683,7 +683,7 @@ admitAccount (dir@(DataDir root)) name =
     Ok EntryAbsent => Err (noHandleMessage path root)
     Ok EntryOther =>
       Err
-        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
+        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
     Ok _ => do
       text <- mapErr
         (message => "unreadable \{handlePath}: \{message}")
@@ -835,7 +835,7 @@ readIfPresent home name =
     Ok EntryAbsent => Ok None
     Ok EntryOther =>
       Err
-        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
+        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
     Ok _ =>
       mapErr
         (message => "\{path}: unreadable: \{message}")

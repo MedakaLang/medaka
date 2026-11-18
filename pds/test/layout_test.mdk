@@ -330,7 +330,7 @@ test "a fifo at handle, genesis or status refuses the listing rather than blocki
   (dir =>
     expectAll
       (map
-        ((fifo, files) => expectErrContains "not a regular file" (do
+        ((fifo, files) => expectErrContains "would block or fail; remove it" (do
           root <- fifoCase dir fifo files
           refusalOf
             (mapErr listingRefusalMessage (hostedAccounts (dataDirAt root)))))

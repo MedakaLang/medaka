@@ -109,7 +109,10 @@ accountEntriesRefusal home = do
 requireDirectoryIn : DataDir d -> String -> <FileRead d> Result String Unit
 requireDirectoryIn (home@(DataDir root)) name = match entryKindIn home name
   Err message =>
-    Err "\{root}\{name} is listed but cannot be examined: \{message}"
+    Err
+      "\{root}\{name} is listed but cannot be examined: \{message}; put the real directory there in place of the link, or remove it"
   Ok EntryAbsent => Ok ()
   Ok EntryDirectory => Ok ()
-  Ok _ => Err "\{root}\{name} is not a directory, and a directory is read there"
+  Ok _ =>
+    Err
+      "\{root}\{name} is not a directory, and a directory is read there; move it aside"

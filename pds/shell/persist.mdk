@@ -109,7 +109,7 @@ entryPresent : DataDir d -> String -> <FileRead d> Result String Bool
 entryPresent (datadir@(DataDir root)) name = match entryKindIn datadir name
   Err message =>
     Err
-      "persist: \{root}\{name} is listed but cannot be examined (a symbolic link that leaves the data directory or points at nothing, or an entry that cannot be read): \{message}"
+      "persist: \{root}\{name} is listed but cannot be examined (a symbolic link that leaves the data directory or points at nothing, or an entry that cannot be read): \{message}; put the real entry there in place of the link, or remove it"
   Ok EntryAbsent => Ok False
   Ok EntryOther =>
     Err

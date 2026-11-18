@@ -554,8 +554,8 @@ refusalText at (ExportsMissing message) =
   "exports/ is not a directory this run can examine (\{message}). Make it once as the account that runs the verbs, `install -d -m 0700 -o pds -g pds /opt/pds/exports`: no program here can give a directory its mode, and a bundle holds a signing key. \{writtenSentence at}"
 refusalText at (ExportsWide mode) =
   "exports/ is mode \{octalMode mode}, readable by accounts other than its owner, and a bundle holds a signing key; restrict it (chmod 0700 exports) and run again. \{writtenSentence at}"
-refusalText _ (BundleRefused message) =
-  "exports/ holds an entry this run cannot examine where the bundle goes: \{message}"
+refusalText at (BundleRefused message) =
+  "exports/ holds an entry this run cannot examine where the bundle goes: \{message}; move it aside, or put the real directory there, and run again. \{writtenSentence at}"
 refusalText at (BundleExists did) =
   "exports/\{did} already exists, and an export never overwrites a bundle; move it off this machine or remove it, then run again. \{writtenSentence at}"
 refusalText at (ExportStagingNotDirectory path) =
