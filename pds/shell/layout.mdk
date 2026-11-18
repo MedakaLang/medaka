@@ -4,13 +4,14 @@
    Layout 2 is the only one this server reads. `data/layout` holds exactly
    `2\n`, and the accounts the server hosts are the directories under
    `data/accounts/`, each named by its account's DID and holding that
-   account's `handle`, its `genesis` progress, its `status` progress when its
-   hosting status was ever changed, and the six entries one account's state
+   account's `handle`, its `genesis` progress, its `status` progress once
+   its hosting status has changed, and the six entries one account's state
    is: head, blocks/, blobs/, credential, preferences and sessions. A
    deleted account's directory is moved under `data/accounts/.deleted/`,
    where it is a tombstone: no longer hosted, and keeping only the `status`
-   progress of the event that announces its deletion. The event log, the lock and the session secret stay at the top
-   of `data/`, because the server has one of each. Each account's signing key
+   progress of the event that announces its deletion. The event log, the
+   lock and the session secret stay at the top of `data/`, because the
+   server has one of each. Each account's signing key
    is `secrets/accounts/<did>/key.hex`, and a password to bootstrap its
    credential from is `secrets/accounts/<did>/password`.
 
@@ -31,6 +32,7 @@
    (`createAccount`, both halves). -}
 
 import list.{sort, sortOn}
+import set as Set
 import string.{contains, stripSuffix, toLower, trim}
 import bytes.{Bytes}
 import hex.{decode}
@@ -528,10 +530,12 @@ tombstonesIn (dir@(DataDir root)) hosted = do
     Ok []
   else match listDir deleted
     Err message => Err "unreadable \{deleted}: \{message}"
-    Ok names => traverse (name => tombstoneNamed dir hosted name) (sort names)
+    Ok names =>
+      let dids = Set.fromList (map accountDid hosted)
+      traverse (name => tombstoneNamed dir dids name) (sort names)
 
 tombstoneNamed : DataDir d ->
-  List Account ->
+  Set.Set String ->
   String ->
   <FileRead d> Result String (Tombstone d)
 tombstoneNamed (DataDir root) hosted name = do
@@ -539,7 +543,7 @@ tombstoneNamed (DataDir root) hosted name = do
   () <- mapErr
     (message => "\{path} is not a tombstone: \{message}")
     (validateDid name)
-  () <- if any (account => accountDid account == name) hosted then
+  () <- if Set.has name hosted then
     Err
       "\{path} is the tombstone of \{name}, which \{root}accounts/\{name}/ also hosts; one DID cannot be both hosted and deleted, so move one of the two out"
   else
