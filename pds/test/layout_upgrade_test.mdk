@@ -27,11 +27,11 @@
 
 import bytes as B
 import crypto.sha256.{sha256}
-import fs.{isDir, mkdirAll, walkDir, walkFiles}
+import fs.{isDir, mkdirAll, walkFiles}
 import hex.{decode, encode}
 import io.{writeFilePrivate}
 import list.{drop, reverse, sort, take, zip}
-import string.{contains, endsWith, stripPrefix, trim, unlines, unwords}
+import string.{stripPrefix, trim, unlines}
 import lib.cid.{cidToString}
 import lib.event_log_record.{EventLogEntry(..), eventLogFirstSeq}
 import lib.genesis_progress.{
@@ -39,7 +39,7 @@ import lib.genesis_progress.{
   genesisComplete,
   genesisPlanned,
 }
-import lib.hosting.{Account, accountDid, makeAccount}
+import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{secretKeyFromBytes}
 import shell.datadir.{DataDir(..), dataDirAt}
@@ -74,8 +74,16 @@ import test.{
   expectTrue,
   fail,
 }
-import test_process.{boundedVerb, underRoot}
+import test_process.{underRoot}
 import test.vector_runner.{expectInScratch}
+import scratch_support.{
+  fixtureKeyHex,
+  mustAccount,
+  rowOf,
+  run,
+  treeRows,
+  treeRowsSansLock,
+}
 
 -- # The fixture account
 
@@ -84,11 +92,6 @@ didOf = "did:plc:rehearsallayoutone0001"
 
 handleOf : String
 handleOf = "rehearsal.test"
-
-mustAccount : String -> String -> Account
-mustAccount did handle = match makeAccount did handle
-  Ok account => account
-  Err message => panic "layout_upgrade_test: fixture account: \{message}"
 
 account : Account
 account = mustAccount didOf handleOf
@@ -434,14 +437,6 @@ test "each plan refusal renders to the text the operator reads" = expectEach [
 fixtureRoot : Unit -> <Env "MEDAKA_ROOT"> String
 fixtureRoot () = underRoot "pds/fixtures/layout1"
 
--- Run `cmd` and turn a nonzero exit into an `Err`.
-run : String -> List String -> <Exec> Result String Unit
-run cmd args = match boundedVerb cmd args
-  Err e => Err "\{cmd}: \{e}"
-  Ok (0, _, _) => Ok ()
-  Ok (code, out, err) =>
-    Err "\{cmd} \{unwords args} exited \{intToString code}: \{out}\{err}"
-
 -- A scratch copy of the fixture: `data/` and `secrets/` under `scratch`,
 -- with every file owner-only, as the layout-1 server left them (git keeps no
 -- modes, so a checkout does not).
@@ -503,38 +498,11 @@ planIn scratch = do
 
 -- # Tree digests
 
--- One row per path under `root`, sorted: its name relative to `root`, its
--- mode, and for a file the SHA-256 of its bytes. `.lock`, when `skipLock`,
--- is left out: its heartbeat is a clock reading.
-treeRows : Bool -> String -> <FileRead> Result String (List String)
-treeRows skipLock root = do
-  paths <- walkDir root
-  let rels = sort (filterMap (stripPrefix "\{root}/") paths)
-  traverse
-    (rel => rowOf rel "\{root}/\{rel}")
-    (filter
-      (rel =>
-        not (skipLock && (endsWith "/.lock" rel || contains "/.lock/" rel)))
-      rels)
-
--- The row of one path: kind, name, mode and, for a file, a hash of its bytes.
-rowOf : String -> String -> <FileRead> Result String String
-rowOf rel path = do
-  mode <- fileMode path
-  kind <- isDir path
-  if kind then
-    Ok "d \{rel} \{intToString mode}"
-  else do
-    raw <- readFileBytes path
-    match B.fromArray raw
-      Some bytes => Ok "f \{rel} \{intToString mode} \{encode (sha256 bytes)}"
-      None => Err "\{path} is not bytes"
-
 -- The digest of `root` as a single value, so a failure shows two values and
 -- not two listings.
-treeDigest : Bool -> String -> <FileRead> Result String String
-treeDigest skipLock root = do
-  rows <- treeRows skipLock root
+treeDigest : String -> <FileRead> Result String String
+treeDigest root = do
+  rows <- treeRows root
   Ok (encode (sha256 (B.encodeUtf8 (unlines rows))))
 
 -- The digest of a directory's tree, or of a single file.
@@ -542,7 +510,7 @@ pathDigest : String -> <FileRead> Result String String
 pathDigest path = do
   kind <- isDir path
   if kind then
-    treeDigest False path
+    treeDigest path
   else do
     row <- rowOf "" path
     Ok (encode (sha256 (B.encodeUtf8 row)))
@@ -684,8 +652,8 @@ plantResidue scratch = do
 -- `.lock` left out of both.
 rowDiff : String -> String -> <FileRead> Result String (List String)
 rowDiff a b = do
-  rowsA <- treeRows True a
-  rowsB <- treeRows True b
+  rowsA <- treeRowsSansLock a
+  rowsB <- treeRowsSansLock b
   Ok
     (map
         (r => "only in the straight run: \{r}")
@@ -749,9 +717,9 @@ refusedAs : Account ->
   String ->
   <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String (LayoutRefusal, Bool)
 refusedAs who scratch = do
-  before <- treeDigest False scratch
+  before <- treeDigest scratch
   outcome <- Ok (upgradeOutcome False scratch who)
-  after <- treeDigest False scratch
+  after <- treeDigest scratch
   match outcome
     Err refusal => Ok (refusal, before == after)
     Ok result => Err "the run was not refused: \{debug result}"
@@ -792,9 +760,9 @@ test "X1: a second run over a finished directory is a no-op that takes no lock a
   (scratch => expectEqual (Ok (AlreadyUpgraded, True)) (do
     () <- copyFixture scratch
     _ <- upgradeIn False scratch account
-    before <- treeDigest False scratch
+    before <- treeDigest scratch
     second <- upgradeIn False scratch account
-    after <- treeDigest False scratch
+    after <- treeDigest scratch
     Ok (second, before == after)))
 
 test "X2 on disk: a fresh data directory refuses and is left byte-identical" = expectInScratch
@@ -870,9 +838,7 @@ test "X10 on disk: a key that did not sign the repository refuses with the tree 
   didOf
   account
   (scratch =>
-    writeFilePrivate
-      "\{scratch}/secrets/key.hex"
-      "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721\n")
+    writeFilePrivate "\{scratch}/secrets/key.hex" "\{fixtureKeyHex}\n")
 
 test "X10 on disk: a key readable by other accounts refuses with the tree untouched" = refusedUnloadable
   didOf

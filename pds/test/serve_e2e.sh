@@ -1321,13 +1321,13 @@ fi
 DATA25C="$WORK/data25c/data"
 mkdir -p "$DATA25C"
 run_until_exit "$BOOT" "$DATA25C" "$WORK/serve25c.out" "$WORK/serve25c.err" \
-  --did "did:web:PDS.Test" --handle "$HANDLE" --hostname "$HOSTNAME" \
+  --did "did:web:$HOSTNAME" --handle "$HANDLE" --hostname "PDS.Test" \
   --port 0 --init
 [ "$RC" -ne 0 ] || fail 'case 25c: a case-mismatched did:web was accepted'
-grep -F -e "did:web:PDS.Test and --hostname $HOSTNAME name the same did:web host in different case" \
+grep -F -e "did:web:$HOSTNAME and --hostname PDS.Test name the same did:web host in different case" \
   "$WORK/serve25c.err" >/dev/null \
   || fail 'case 25c: the refusal did not name the mismatch'
-grep -F -e "e.g. --did did:web:$HOSTNAME" "$WORK/serve25c.err" >/dev/null \
+grep -F -e "e.g. --did did:web:PDS.Test" "$WORK/serve25c.err" >/dev/null \
   || fail 'case 25c: the refusal did not name the remedy'
 if grep -F 'serve: listening on' "$WORK/serve25c.out" >/dev/null 2>&1; then
   fail 'case 25c: the listener bound before the did:web hostname case was graded'
@@ -1446,6 +1446,18 @@ grep -F 'data/accounts/<did>/' "$WORK/case10b.err" >/dev/null \
   || fail 'case 10b: the refusal does not name the account directory'
 grep -F 'Upgrading to account directories' "$WORK/case10b.err" >/dev/null \
   || fail 'case 10b: the refusal does not name the upgrade'
+
+# 10b'. `--init` over a fresh directory, naming a did:web DID whose document no
+#    request can reach, is refused as `account add` refuses it, and the
+#    directory is left as it was found.
+DATA10G="$WORK/data10g/data"
+mkdir -p "$DATA10G"
+for UNSERVED in 'did:web:Carol.test' 'did:web:carol.test.' 'did:web:carol.test:u:dan' 'did:web:localhost%3A8443'; do
+  refused_unchanged case10g "$WORK/root10a" "$DATA10G" \
+    "--init: $UNSERVED is a did:web identity this server can never serve" \
+    --init --did "$UNSERVED" --handle "$HANDLE" --hostname "$HOSTNAME" --port 0
+  [ -z "$(ls -A "$DATA10G")" ] || fail "case 10g: --init over $UNSERVED wrote into the fresh directory"
+done
 
 # 10c. --init over a directory that already hosts an account is refused before
 #    the lock, naming the account it hosts.
@@ -4245,6 +4257,8 @@ ma_keygen "$MA" "$MA_DID_C" "$MA_HOST_C"
 ma_password "$MA" "$MA_DID_C" "$MA_PW_C"
 ma_add "$MA" ma_add_c "$MA_DID_C" "$MA_HOST_C"
 ma_added ma_add_c "$MA_DID_C" "$MA_HOST_C" "$MA_HOST_C"
+grep -Fq 'account add: data directory lock: reclaimed after 3s with no heartbeat from the previous holder' "$WORK/ma_add_c.out" \
+  || fail "two accounts: the add after a stopped server did not reclaim its stale lock (A13): $(cat "$WORK/ma_add_c.out")"
 ma_start ma_serve3
 grep -Fq 'serve: config accounts=3 ' "$WORK/ma_serve3.out" \
   || fail "two accounts: the start did not host three accounts: $(cat "$WORK/ma_serve3.out")"
@@ -4309,6 +4323,61 @@ for MA_DID in "$MA_DID_OA" "$MA_DID_OB" "$MA_DID_OC"; do
 done
 MA="$MA_SAVED"
 ma_pass "open plan: with $MA_DID_OB holding 'planned 1 5' and $MA_DID_OC (sorting before it) added, one start emitted $MA_DID_OB at seq 5..8 first and $MA_DID_OC at 9..12, all three complete"
+
+# A12: `account add --force-lock` over a LIVE server takes the lock from under
+#    it. The add succeeds; the server finds the directory held by a later
+#    generation at its next beat and ends its run with a refusal naming both
+#    generations; a restart hosts the added account's quartet once.
+MA_SAVED="$MA"
+MA="$WORK/multi-force"
+mkdir -p "$MA/data"
+MA_DID_FA='did:web:a.force.test'
+MA_DID_FB='did:web:b.force.test'
+ma_keygen "$MA" "$MA_DID_FA" a.force.test --token-secret
+ma_password "$MA" "$MA_DID_FA" "$MA_PW_A"
+ma_add "$MA" ma_force_add_a "$MA_DID_FA" a.force.test
+ma_added ma_force_add_a "$MA_DID_FA" a.force.test a.force.test
+ma_start ma_force1
+ma_events ma_force_first 0 4 quiet
+ma_quartet 1 "$MA_DID_FA" > "$WORK/ma_force_first.want"
+cmp -s "$WORK/ma_force_first.events" "$WORK/ma_force_first.want" \
+  || fail "two accounts: the force-lock directory's first quartet: $(cat "$WORK/ma_force_first.events")"
+ma_keygen "$MA" "$MA_DID_FB" b.force.test
+ma_password "$MA" "$MA_DID_FB" "$MA_PW_B"
+RC=0
+(cd "$MA" && exec "$WORK/pdsd" account add --did "$MA_DID_FB" \
+  --handle b.force.test --hostname "$HOSTNAME" --force-lock) \
+  >"$WORK/ma_force_add_b.out" 2>"$WORK/ma_force_add_b.err" || RC=$?
+ma_added ma_force_add_b "$MA_DID_FB" b.force.test b.force.test
+grep -Fq 'account add: data directory lock: taken with --force-lock' "$WORK/ma_force_add_b.out" \
+  || fail "two accounts: the forced add did not say it took the lock: $(cat "$WORK/ma_force_add_b.out")"
+MA_FORCE_START=$(date +%s)
+MA_FORCE_I=0
+while kill -0 "$SERVER_PID" 2>/dev/null && [ "$MA_FORCE_I" -lt 100 ]; do
+  sleep 0.1
+  MA_FORCE_I=$((MA_FORCE_I + 1))
+done
+if kill -0 "$SERVER_PID" 2>/dev/null; then
+  fail 'two accounts: the server still ran ten seconds after its lock was taken'
+fi
+MA_FORCE_SECONDS=$(($(date +%s) - MA_FORCE_START))
+MA_FORCE_RC=0
+wait "$SERVER_PID" || MA_FORCE_RC=$?
+SERVER_PID=""
+[ "$MA_FORCE_RC" -ne 0 ] \
+  || fail 'two accounts: the server whose lock was taken exited 0'
+grep -Fq 'this process held data/.lock/gen.1, and data/.lock/gen.2 now holds the directory' "$WORK/ma_force1.err" \
+  || fail "two accounts: the server's refusal did not name both generations: $(cat "$WORK/ma_force1.err")"
+ma_start ma_force2
+grep -Fq 'serve: config accounts=2 ' "$WORK/ma_force2.out" \
+  || fail "two accounts: the restart did not host two accounts: $(cat "$WORK/ma_force2.out")"
+ma_events ma_force_second 0 8 quiet
+{ ma_quartet 1 "$MA_DID_FA"; ma_quartet 5 "$MA_DID_FB"; } > "$WORK/ma_force_second.want"
+cmp -s "$WORK/ma_force_second.events" "$WORK/ma_force_second.want" \
+  || fail "two accounts: the restart did not emit B's quartet once, after A's: $(cat "$WORK/ma_force_second.events")"
+ma_stop
+MA="$MA_SAVED"
+ma_pass "force-lock over a live server: the add succeeded ('taken with --force-lock'), the server exited $MA_FORCE_RC within ${MA_FORCE_SECONDS}s naming gen.1 and gen.2, and the restart emitted B's quartet once at seq 5..8 behind A's"
 
 # Usage. `account` takes one sub-verb: another, or none, is a usage error
 #    that writes nothing.

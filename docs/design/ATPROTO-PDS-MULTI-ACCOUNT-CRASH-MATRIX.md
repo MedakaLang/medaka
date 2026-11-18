@@ -429,11 +429,13 @@ through the same `createAccount`.
 2. Admit the flags: `makeAccount D H` → `AddAccountInvalid`; `makeHost X` →
    `AddHostnameInvalid`; `requireDidHostnameCase D X` → `AddDidHostnameCase`.
 3. `requireDir data/` → `AddDataDir`. Then `requireServedDid D` → `DidWebUnserved`: a
-   `did:web` whose host has a percent-encoded character (a `%3A` port), a `:` path after it, or
-   an upper-case letter (`unservedDidWeb`, `pds/lib/addressing.mdk`). `addressHost` looks an
-   account up by the lower-cased host without its port and serves no path, so no request
-   reaches that DID's document. A start hosts such an account and serves no document (design
-   §7); the verb that creates one refuses it instead.
+   `did:web` whose host has a percent-encoded character (a `%3A` port), a `:` path after it, a
+   trailing dot, or an upper-case letter (`unservedDidWeb`, `pds/lib/addressing.mdk`).
+   `addressHost` looks an account up by the lower-cased host without its port and without a
+   trailing dot, and serves no path, so no request reaches that DID's document. A start hosts
+   such an account and serves no document (design §7); the two ways of creating one refuse it
+   instead: this verb, and `serve --init` (`admitInitAccount`, before it reads the data
+   directory). Start-time admission does not make the check.
 4. **Observe** (reads only): `readLayout`, plus `layoutNames` for a legacy refusal; on layout 2,
    `hostedAccounts`, which also admits every existing directory; whether `accounts/`,
    `accounts/.staging/` and `<st>` are directories where they exist; whether `<key>` and `<pw>`
@@ -538,7 +540,7 @@ A1–A6), and one between A6 and A8 refuses on (True, True) until the password i
 | `AddHostnameInvalid` | `makeHost` | ✓ | — | none |
 | `AddDidHostnameCase` | `requireDidHostnameCase` | ✓ | — | none |
 | `AddDataDir` | `requireDir` | ✓ | — | none |
-| `DidWebUnserved` | `requireServedDid`: a `did:web` no `Host` reaches (`%3A` port, path, upper case) | ✓ | — | none |
+| `DidWebUnserved` | `requireServedDid`: a `did:web` no `Host` reaches (`%3A` port, path, trailing dot, upper case) | ✓ | — | none |
 | `UnreadableLayout` | `readLayout` Err | ✓ | ✓ | none / lock gen |
 | `LegacyLayout` | a legacy directory, naming `upgrade-layout` | ✓ | ✓ | none / lock gen |
 | `ListingRefused` | `hostedAccounts` Err | ✓ | ✓ | none / lock gen |
@@ -572,7 +574,7 @@ account add: <D> is a did:web identity, so <host> must route to this server (doc
 Finish (A6 → A8): the second line reads `account add: <D> with handle <H> was already added by
 an interrupted run; secrets/accounts/<D>/password was removed`. The third line appears only for
 `did:web`; `<host>` is the method-specific id, which `DidWebUnserved` has already confined to a
-lower-case host with no port and no path.
+lower-case host with no port, no path and no trailing dot.
 
 ### 9.4 The no-brick table
 
@@ -646,10 +648,13 @@ wait — the plan under the lock refused it, after 3018 ms, holding `gen.1`.
 | A4, A6, A8 | "an interruption after each durable step, then a re-run …" (k = 0 to 4); "A6: finishing an interrupted add …"; the A6 and A8 refusals on disk |
 | A9 | "A9: an add beside another DID's staged residue …" |
 | A11 | "A11: an add against a holder that is beating …" |
-| A12 | no test yet: probe P3 measured it, and it needs a live server, so it belongs to `pds/test/serve_e2e.sh` |
+| A5, A7 | argued from the code, power-loss rows: no test. A5 is the rename then `fsync data/accounts/`, A7 the unlink then `fsync secrets/accounts/<D>/`; a test cannot cut the power between them |
+| A10 | "A10: staged residue of the DID beside a hosted DID that differs only by case is refused, and the residue is left" |
+| A12 | `pds/test/serve_e2e.sh`, the case "force-lock over a live server": the forced add succeeds and says `taken with --force-lock`, the server exits non-zero naming `gen.1` and `gen.2`, and a restart emits the added account's quartet once |
+| A13 | `pds/test/serve_e2e.sh`, the third account's add after the server stopped: its output must say `reclaimed after 3s with no heartbeat from the previous holder` |
 | A14 | "A14: a colliding account planted while a stale lock is waited out …" (probe I) |
 | NB6, NB7, NB8, NB20, NB21, NB23 | the plan, flag and on-disk refusal cases named for them |
-| `DidWebUnserved` | "a did:web DID with a port, a path or an upper-case host is refused, …" (pure); "a did:web DID this server can never serve is refused before its key or password is read, …" (on disk, with no key or password present) |
+| `DidWebUnserved` | "a did:web DID with a port, a path, a trailing dot or an upper-case host is refused, …" (pure); "a did:web DID this server can never serve is refused before its key or password is read, …" (on disk, with no key or password present) |
 | NB10, NB16, NB17 | "an add to a fresh directory writes layout 2 and an account the next start loads …" |
 | AS1 | `pds/test/store_persistence_test.mdk`, "multi: accounts added by account add follow the complete ones and wait for an open plan (AS1)" |
 

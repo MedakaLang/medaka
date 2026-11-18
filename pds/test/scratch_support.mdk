@@ -1,0 +1,67 @@
+{- | Fixtures and helpers the layout, layout-upgrade and account-add tests
+   share: a fixture account, the signing key their scratch accounts use, a
+   spawn that must exit 0, and a byte-for-byte digest of a directory tree. -}
+
+import bytes as B
+import crypto.sha256.{sha256}
+import fs.{isDir, walkDir}
+import hex.{encode}
+import list.{sort}
+import string.{contains, endsWith, stripPrefix, unwords}
+import lib.hosting.{Account, makeAccount}
+import test_process.{boundedVerb}
+
+-- | The account `did` with `handle`; a fixture that does not admit panics.
+export
+mustAccount : String -> String -> Account
+mustAccount did handle =
+  resultOrPanic "scratch_support: fixture account" (makeAccount did handle)
+
+-- | A test-only signing key; every scratch account signs with it.
+export
+fixtureKeyHex : String
+fixtureKeyHex =
+  "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+
+-- | Run `cmd` and turn a nonzero exit into an `Err` carrying its output.
+export
+run : String -> List String -> <Exec> Result String Unit
+run cmd args = match boundedVerb cmd args
+  Err e => Err "\{cmd}: \{e}"
+  Ok (0, _, _) => Ok ()
+  Ok (code, out, err) =>
+    Err "\{cmd} \{unwords args} exited \{intToString code}: \{out}\{err}"
+
+{- | One row per path under `root`, sorted: its name relative to `root`, its
+   mode, and for a file the SHA-256 of its bytes. -}
+export
+treeRows : String -> <FileRead> Result String (List String)
+treeRows root = rowsUnder root (_ => True)
+
+{- | `treeRows` with `data/.lock` left out: a heartbeat is a clock reading, so
+   a tree that held a lock is not byte-identical to itself a moment later. -}
+export
+treeRowsSansLock : String -> <FileRead> Result String (List String)
+treeRowsSansLock root =
+  rowsUnder root (rel => not (endsWith "/.lock" rel || contains "/.lock/" rel))
+
+rowsUnder : String -> (String -> Bool) -> <FileRead> Result String (List String)
+rowsUnder root keep = do
+  paths <- walkDir root
+  let rels = sort (filterMap (stripPrefix "\{root}/") paths)
+  traverse (rel => rowOf rel "\{root}/\{rel}") (filter keep rels)
+
+{- | The row of one path: kind, name, mode and, for a file, a hash of its
+   bytes. -}
+export
+rowOf : String -> String -> <FileRead> Result String String
+rowOf rel path = do
+  mode <- fileMode path
+  kind <- isDir path
+  if kind then
+    Ok "d \{rel} \{intToString mode}"
+  else do
+    raw <- readFileBytes path
+    match B.fromArray raw
+      Some bytes => Ok "f \{rel} \{intToString mode} \{encode (sha256 bytes)}"
+      None => Err "\{path} is not bytes"

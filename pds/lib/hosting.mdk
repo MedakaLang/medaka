@@ -181,17 +181,20 @@ export
 hostingAccountsAfter : Option String -> Int -> Hosting -> List Account
 hostingAccountsAfter cursor n hosting =
   let found = M.entriesFrom cursor (Some (n + 1)) hosting.byDid
-  map (hosted => fst (snd hosted)) (take n (dropCursorKey cursor found))
+  found |> dropCursorKey cursor |> take n |> map (hosted => fst (snd hosted))
 
--- `entriesFrom` starts at its key inclusively, while a page cursor is
--- exclusive, so the cursor's own row, when hosted, is dropped.
-dropCursorKey : Option String ->
-  List (String, (Account, Store)) ->
-  List (String, (Account, Store))
-dropCursorKey None found = found
+{- | Drop the entry the cursor itself names. A range resumed at the cursor is
+   inclusive (`entriesFrom`), while a page cursor is exclusive, so the page
+   before it ends on the entry the next page opens on whenever the keyed
+   collection still holds that key. A cursor naming an absent key drops
+   nothing: a cursor is a position in the order rather than a key, and the
+   range already began past it. -}
+export
+dropCursorKey : Option String -> List (String, a) -> List (String, a)
+dropCursorKey None entries = entries
 dropCursorKey _ [] = []
-dropCursorKey (Some cursor) (found@((did, _) :: rest)) =
-  if did == cursor then rest else found
+dropCursorKey (Some cursor) (entries@((key, _) :: rest)) =
+  if key == cursor then rest else entries
 
 -- | How many accounts are hosted.
 export

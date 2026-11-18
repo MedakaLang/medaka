@@ -28,7 +28,8 @@
    The server hosts the accounts `data/accounts/` lists, one directory per
    account named by its DID (`shell.layout`), and no flag names them.
    `--init --did D --handle H` creates the first one in a fresh data
-   directory; without `--init` both flags are refused, because an account a
+   directory, and `account add` adds each later one with the server stopped;
+   without `--init` both flags are refused by `serve`, because an account a
    flag named would be one the directory does not hold. A data directory
    without `data/layout` saying 2 that holds anything but the lock is layout
    1 or an upgrade that did not finish, and is refused naming the upgrade,
@@ -72,13 +73,14 @@
    interactive prompt either — no termios, tty, or echo-suppression primitive
    exists in the runtime or the stdlib, and a prompt that echoed the password
    to the terminal would be worse than the file, not better. The password is
-   read once, by the `--init` run that creates the account (or a run whose
-   account directory holds no credential), turned into a PBKDF2 credential
-   record (`lib.credential`), and never stored: the account's `credential`
-   holds a salt, an iteration count, and a derived key. Once that record
-   exists the password file must be deleted: a run that finds both refuses to
-   start rather than leave a plaintext copy of the password beside the
-   credential derived from it.
+   read once, by the `--init` run that creates the account, or by the
+   `account add` run that does (or a run whose account directory holds no
+   credential), turned into a PBKDF2 credential record (`lib.credential`),
+   and never stored: the account's `credential` holds a salt, an iteration
+   count, and a derived key. Once that record exists the password file must
+   be deleted: `account add` removes it itself, as its last step, and a start
+   that finds both refuses rather than leave a plaintext copy of the password
+   beside the credential derived from it.
 
    Every file this program creates holding a secret — the generated session
    secret and the credential record — is written at mode 0600, and a secret
@@ -101,6 +103,7 @@
 import args.{
   Args,
   ArgSpec,
+  FlagSpec,
   flag,
   flagValue,
   flagValues,
@@ -206,6 +209,7 @@ import shell.account_add.{
   AddPlan(..),
   NewAccount(..),
   accountAddRefusalMessage,
+  requireServedDid,
   runAccountAdd,
 }
 import shell.layout.{
@@ -272,6 +276,13 @@ import string.{
 import time.{Duration, millis, now}
 import u8 as U8
 
+-- | `--force-lock`, the same switch on every verb that takes the data lock.
+forceLockSwitch : FlagSpec
+forceLockSwitch =
+  switch
+    ["--force-lock"]
+    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running"
+
 serveSpec : ArgSpec
 serveSpec = spec "serve" [
   value
@@ -287,9 +298,7 @@ serveSpec = spec "serve" [
   switch
     ["--init"]
     "create the first account, --did and --handle, in a fresh data directory, from its key and password under secrets/accounts/<did>/; refused if the data directory already hosts an account",
-  switch
-    ["--force-lock"]
-    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+  forceLockSwitch,
   switch
     ["--trusted-proxy"]
     "trust this connection's peer to be the reverse proxy in front of it, and read the client identity `X-Forwarded-For` names for rate limiting; without it every request shares one identity bucket",
@@ -359,9 +368,7 @@ upgradeLayoutSpec = spec "upgrade-layout" [
     ["--handle"]
     "HANDLE"
     "that account's handle, written to data/accounts/<did>/handle",
-  switch
-    ["--force-lock"]
-    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+  forceLockSwitch,
 ]
 
 {- | `pds account add`'s roster: the account to add, and the hostname the
@@ -379,9 +386,7 @@ accountAddSpec = spec "account add" [
     ["--hostname"]
     "HOST"
     "the --hostname the server is started with, exactly as its unit gives it",
-  switch
-    ["--force-lock"]
-    "take the data directory's single-writer lock even though another process appears to hold it; for a lock left behind by a server that is gone, never for one that is still running",
+  forceLockSwitch,
 ]
 
 abort : String -> <Stderr> Unit
@@ -932,13 +937,28 @@ loadRepo dir did secret = do
 -- lint-disable-next-line rule-clone-type
 data StartMode = StartInit Account | StartHosted
 
+{- | The account `--init` creates, admitted the way `account add` admits one:
+   by `makeAccount`, and refused when it is a `did:web` DID whose document no
+   request can reach (`requireServedDid`). Reads nothing, and the start runs
+   it before it looks at the data directory, so a refused `--init` leaves it
+   as it was. A start that hosts the listing does not make this check: an
+   account already hosted stays hosted. -}
+export
+admitInitAccount : String -> String -> Result String Account
+admitInitAccount did handle = do
+  account <- makeAccount did handle
+  () <- mapErr
+    (refusal => "--init: \{accountAddRefusalMessage refusal}")
+    (requireServedDid account)
+  Ok account
+
 startMode : Args -> Result String StartMode
 startMode parsed = match (
   flag "--init" parsed,
   flagValue "--did" parsed,
   flagValue "--handle" parsed,
 )
-  (True, Some did, Some handle) => map StartInit (makeAccount did handle)
+  (True, Some did, Some handle) => map StartInit (admitInitAccount did handle)
   (True, _, _) =>
     Err
       "--init needs --did and --handle: they name the account it creates in the fresh data directory"

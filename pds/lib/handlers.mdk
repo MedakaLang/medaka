@@ -204,6 +204,7 @@ import lib.hosting.{
   Hosting,
   accountDid,
   accountHandle,
+  dropCursorKey,
   hostingAccountsAfter,
   hostingByDid,
   hostingByHandle,
@@ -1428,17 +1429,6 @@ requireLimit params = do
         else
           Ok limit
 
-{- | Drop the entry the cursor itself names. A range resumed at the cursor is
-   inclusive, so the page before it ends on the entry the next page opens on
-   whenever the repository still holds that key. A cursor naming a deleted or
-   never-stored rkey drops nothing: a cursor is a position in the order rather
-   than a key, and the range already began past it. -}
-dropCursorEntry : Option String -> List (String, a) -> List (String, a)
-dropCursorEntry None entries = entries
-dropCursorEntry _ [] = []
-dropCursorEntry (Some cursor) (entries@((rkey, _) :: rest)) =
-  if rkey == cursor then rest else entries
-
 lastRkey : String -> List (String, a) -> String
 lastRkey fallback [] = fallback
 lastRkey _ [(rkey, _)] = rkey
@@ -1481,7 +1471,7 @@ applyListRecords account store params = do
     limit = Some (limit + 2),
   }
   rkeys <- pageRkeys (repoEntriesRange query repo)
-  let remaining = dropCursorEntry cursor rkeys
+  let remaining = dropCursorKey cursor rkeys
   let probe = take (limit + 1) remaining
   let keys = take limit probe
   page <- pageRecords repo keys
@@ -1653,7 +1643,7 @@ requireStandardLimit params = do
         else
           Ok limit
 
-{- | Drop the CID the cursor itself names — `dropCursorEntry`'s twin for a
+{- | Drop the CID the cursor itself names — `dropCursorKey`'s twin for a
    listing of bare CID texts. The blob index resumes INCLUSIVELY at the cursor
    while this route's cursor is exclusive, so the CID the previous page ended
    on is the one this page opens on. A cursor naming a blob the account does
