@@ -2628,9 +2628,9 @@ engineCases =
 -- entries; a qualifier that names two entries (a self-join without an alias, an
 -- alias equal to another table's name) and one that names two of which one
 -- declares the column.  `scopeAmbiguous` holds the names `sqlite3` refuses as
--- ambiguous that the library answers, and `scopeFirstEntry` those `sqlite3`
--- answers from the second of two entries named alike that the library refuses:
--- the resolver reads a qualifier as its first entry.
+-- ambiguous, and `scopeFirstEntry` those `sqlite3` answers from the second of
+-- two entries named alike: the resolver looks a qualifier up among every entry
+-- that answers to it.
 data EngineScope = EngineScope {
   scopeFrom : String -> String,
   scopeNames : List String,
@@ -2762,13 +2762,13 @@ engineNames =
     ++ engineAmbiguousNames
     ++ engineFirstEntryNames
 
--- | The statements `sqlite3` refuses as ambiguous that the library answers.
+-- | The statements `sqlite3` refuses as ambiguous.
 export
 engineAmbiguousNames : List Case
 engineAmbiguousNames = scopeCases (sc => sc.scopeAmbiguous)
 
 -- | The statements whose qualifier names two entries, of which the first does
---   not declare the column: `sqlite3` answers, the library refuses.
+--   not declare the column: `sqlite3` answers from the second.
 export
 engineFirstEntryNames : List Case
 engineFirstEntryNames = scopeCases (sc => sc.scopeFirstEntry)
@@ -2836,7 +2836,7 @@ engineAliases =
 
 -- | The statements that group or order by an alias spelled as a column two
 --   entries declare, or by a qualifier two entries answer to: `sqlite3` refuses
---   them as ambiguous and the library answers.
+--   them as ambiguous.
 export
 engineAliasAmbiguous : List Case
 engineAliasAmbiguous = engine "engine" [

@@ -88,9 +88,6 @@ import test.sql_corpus.{
   corpus,
   declinedGrammar,
   declinedStatements,
-  engineAliasAmbiguous,
-  engineAmbiguousNames,
-  engineFirstEntryNames,
   engineInternal,
   frontClockWords,
   frontCore,
@@ -3139,15 +3136,11 @@ inSample k =
     && not (any (== k) engineNotAsSqlite3)
 
 -- The statements of the engine class on which the library and `sqlite3` differ
--- in a way the design has not decided to keep: a name that two entries answer to
--- and the resolver reads as the first, and a statement that ends with the
--- internal-error status.  The census grades each as it stands; these rows do not.
+-- in a way the design has not decided to keep: a statement that ends with the
+-- internal-error status.  The census grades each as it stands; these rows do
+-- not.
 engineNotAsSqlite3 : List Case
-engineNotAsSqlite3 =
-  engineAmbiguousNames
-    ++ engineAliasAmbiguous
-    ++ engineFirstEntryNames
-    ++ engineInternal
+engineNotAsSqlite3 = engineInternal
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3222,7 +3215,7 @@ keptReasons =
     ),
     (
       "K4",
-      "an ambiguous name exits \{code sqlErrorCode} with the text unknown column",
+      "a name no column answers to exits \{code sqlErrorCode} with the text unknown column where sqlite3 says no such column",
     ),
     ("K5", "a write to an inaccessible path exits \{code sqlErrorCode}"),
     (

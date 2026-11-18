@@ -229,6 +229,77 @@ test "a bare column outside GROUP BY is refused, an unknown name is the unknown 
       (q "SELECT count(*), nosuch + 1 FROM users"),
   ]
 
+-- ── a name two entries of the scope answer to ───────────────────────────────
+-- `sqlite3` refuses it as ambiguous, with the name as written; a name no entry
+-- answers to keeps the unknown column text.  One row per place that refuses.
+test "a bare name two entries declare is ambiguous wherever an expression compiles it" =
+  expectAll
+    (map
+      (s => expectEqual (Err (SqlError "ambiguous column name: name")) (q s))
+      [
+        "SELECT users.id FROM users JOIN users AS u2 ON 1 WHERE name",
+        "SELECT name FROM users JOIN users AS u2 ON 1",
+        "SELECT upper(name) FROM users JOIN users AS u2 ON 1",
+        "SELECT users.id FROM users JOIN users AS u2 ON users.id = 1 AND name = 'Bob'",
+        "SELECT users.id FROM users JOIN users AS u2 ON 1 WHERE (users.age = 1) = name",
+        "SELECT users.id FROM users JOIN users AS u2 ON 1 ORDER BY name",
+        "SELECT name, count(*) FROM users JOIN users AS u2 ON 1 GROUP BY users.age",
+        "SELECT users.age FROM users JOIN users AS u2 ON 1 GROUP BY users.age HAVING name = 'x'",
+      ])
+
+test "a qualifier two entries answer to is ambiguous only for a column both have" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "ambiguous column name: users.name"))
+      (q "SELECT users.name FROM users JOIN users ON 1"),
+    expectEqual
+      (q
+        "SELECT users.name FROM orders AS users JOIN users ON users.oid = 10 ORDER BY users.name")
+      (Ok [
+        [CText "Alice"],
+        [CText "Bob"],
+        [CText "Carol"],
+        [CText "Dave"],
+        [CText "Eve"],
+      ]),
+  ]
+
+test "a rowid name is ambiguous over several entries and is the rowid of the one entry it names" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "ambiguous column name: rowid"))
+      (q "SELECT rowid FROM users JOIN orders ON 1"),
+    expectEqual
+      (Err (SqlError "ambiguous column name: users.rowid"))
+      (q "SELECT users.rowid FROM orders AS users JOIN users ON 1"),
+    expectEqual
+      (q
+        "SELECT users.rowid FROM users JOIN orders ON orders.oid = 10 ORDER BY users.rowid")
+      (Ok [[CInt 1], [CInt 2], [CInt 3], [CInt 4], [CInt 5]]),
+  ]
+
+test "GROUP BY an alias over an ambiguous column is refused, ORDER BY still reads the alias" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "ambiguous column name: age"))
+      (q
+        "SELECT users.age AS age FROM users JOIN users AS u2 ON 1 GROUP BY age"),
+    expectEqual
+      (q
+        "SELECT users.age AS age FROM users JOIN users AS u2 ON 1 ORDER BY age DESC LIMIT 2")
+      (Ok [[CInt 30], [CInt 30]]),
+  ]
+
+test "a name no entry answers to keeps the unknown column text beside an ambiguous scope" = expectAll
+  [
+    expectEqual
+      (Err (SqlError "compilePred: unknown column: nosuch"))
+      (q "SELECT nosuch FROM users JOIN orders ON 1"),
+    expectEqual
+      (Err (SqlError "compilePred: unknown column: users.zz"))
+      (q "SELECT users.zz FROM users JOIN users AS u2 ON 1"),
+  ]
+
 -- ── the class of what the engine refuses (`lib.select` answers a `DbError`) ──
 -- The class is the table's: `sqlite3` refuses a wrong statement (SqlError), runs
 -- one this library declines (Unsupported), and a decoder refusal is a Mismatch.
