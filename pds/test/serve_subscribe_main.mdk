@@ -326,6 +326,20 @@ silenceBudget = seconds 3
 armRead : Connection * -> Duration -> <Net> Unit
 armRead conn budget = ignoreResult (setTimeout conn budget)
 
+-- A read that ran out its budget, as `recv` words it on each platform.
+isReadTimeout : String -> Bool
+isReadTimeout message =
+  message == "Resource temporarily unavailable"
+    || message == "Operation timed out"
+
+-- Whether nothing further arrives before the armed read times out. A read
+-- that fails any other way says nothing about silence, so it is an `Err`.
+silentFor : Connection * -> Bytes -> <Net> Result String Bool
+silentFor conn buffered = match nextEvent conn buffered
+  Err message => if isReadTimeout message then Ok True else Err message
+  Ok None => Ok False
+  Ok (Some _) => Ok False
+
 -- # Writing, so a subscriber has something to receive
 
 -- The one HTTP request this driver makes: a record write, which is what
@@ -427,14 +441,13 @@ runGenesis port =
       Err message => report "SUBGENESIS" False message
       Ok detail =>
         let () = armRead conn silenceBudget
-        let quiet = match nextEvent conn after
-          Err _ => True
-          Ok None => False
-          Ok (Some _) => False
-        report
-          "SUBGENESIS"
-          quiet
-          "\{detail}; and nothing else on the stream: \{boolToString quiet}"
+        match silentFor conn after
+          Err message => report "SUBGENESIS" False message
+          Ok quiet =>
+            report
+              "SUBGENESIS"
+              quiet
+              "\{detail}; and nothing else on the stream: \{boolToString quiet}"
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
@@ -463,17 +476,13 @@ runEvents port cursor count ending =
     Ok (events, after) =>
       let () = each eventLine events
       let () = armRead conn silenceBudget
-      let silent =
-        if ending == UntilSilent then match nextEvent conn after
-          Err _ => True
-          Ok None => False
-          Ok (Some _) => False
-        else
-          True
-      report
-        "SUBEVENTS"
-        silent
-        "\{intToString (length events)} events, and nothing further: \{boolToString silent}"
+      match if ending == UntilSilent then silentFor conn after else Ok True
+        Err message => report "SUBEVENTS" False message
+        Ok silent =>
+          report
+            "SUBEVENTS"
+            silent
+            "\{intToString (length events)} events, and nothing further: \{boolToString silent}"
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
@@ -717,15 +726,13 @@ runExactCursor port cursor token did collection rkey =
   let conn = mustConnect port
   let () = armRead conn silenceBudget
   let rest = mustUpgrade conn cursor
-  let quiet = match nextEvent conn rest
-    Err _ => True
-    Ok None => False
-    Ok (Some _) => False
+  let silence = silentFor conn rest
   let () = armRead conn readBudget
   let () = writeRecord port token did collection rkey
-  let () = match commitSeq conn rest
-    Err message => report "SUBEXACT" False message
-    Ok (seq, _) =>
+  let () = match (silence, commitSeq conn rest)
+    (Err message, _) => report "SUBEXACT" False message
+    (_, Err message) => report "SUBEXACT" False message
+    (Ok quiet, Ok (seq, _)) =>
       let wanted = match toInt cursor
         Some n => n + 1
         None => 0 - 1
@@ -1182,8 +1189,7 @@ soakLoop conn buf0 t0 budget events0 commits0 = go buf0 events0 commits0
         Ok (events, commits)
       else match nextEvent conn buffered
         Err message =>
-          if message == "Resource temporarily unavailable"
-            || message == "Operation timed out" then
+          if isReadTimeout message then
             go buffered events commits
           else
             Err message
