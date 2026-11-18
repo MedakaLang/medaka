@@ -13,9 +13,9 @@
    constants are held against this encoder and against the OIDs inside the
    vendored keys. -}
 import array as A
-import bytes.{Bytes}
+import bytes.{Bytes, encodeUtf8}
 import bytes as B
-import list.{reverse}
+import list.{drop, reverse}
 import xcrypto.testkit.wycheproof.{asBytes, lenField}
 
 -- # TLVs
@@ -129,3 +129,115 @@ rsaPublicKey modulus exponent =
 export
 subjectPublicKeyInfo : Bytes -> Bytes -> Bytes
 subjectPublicKeyInfo algorithm key = sequenceOf [algorithm, bitStringOf key]
+
+-- # Names, times and extensions
+
+-- | A BOOLEAN of `b`: `ff` for True, `00` for False.
+export
+booleanOf : Bool -> Bytes
+booleanOf b = tlv 0x01 (asBytes [if b then 0xff else 0])
+
+-- | A BOOLEAN whose one content byte is exactly `content`, with no fix-up.
+export
+booleanByte : Int -> Bytes
+booleanByte content = tlv 0x01 (asBytes [content])
+
+-- | An AttributeTypeAndValue from its OID element and its value element.
+export
+attributeOf : Bytes -> Bytes -> Bytes
+attributeOf typeOid value = sequenceOf [typeOid, value]
+
+-- | An RDN, a SET of the given attributes in the given order.
+export
+rdnOf : List Bytes -> Bytes
+rdnOf attributes = tlv 0x31 (B.concat attributes)
+
+-- | A Name, a SEQUENCE of the given RDNs.
+export
+nameOf : List Bytes -> Bytes
+nameOf rdns = sequenceOf rdns
+
+-- | A UTCTime element with the text `text` as its content.
+export
+utcTimeOf : String -> Bytes
+utcTimeOf text = tlv 0x17 (encodeUtf8 text)
+
+-- | A GeneralizedTime element with the text `text` as its content.
+export
+generalizedTimeOf : String -> Bytes
+generalizedTimeOf text = tlv 0x18 (encodeUtf8 text)
+
+-- | A Validity from its two time elements.
+export
+validityOf : Bytes -> Bytes -> Bytes
+validityOf notBefore notAfter = sequenceOf [notBefore, notAfter]
+
+-- | The `[0]` EXPLICIT version field holding INTEGER `n`, for `n` from 0 to 127.
+export
+versionOf : Int -> Bytes
+versionOf n = tlv 0xa0 (integerOf (asBytes [n]))
+
+{- | An Extension from its OID element, its BOOLEAN element when given, and
+   the bytes its OCTET STRING holds. -}
+export
+extensionOf : Bytes -> Option Bytes -> Bytes -> Bytes
+extensionOf extnId critical value =
+  sequenceOf
+    (extnId :: optionOr [] (map (c => [c]) critical) ++ [octetStringOf value])
+
+-- | The `[3]` EXPLICIT field holding a SEQUENCE of the given Extension elements.
+export
+extensionsOf : List Bytes -> Bytes
+extensionsOf extensions = tlv 0xa3 (sequenceOf extensions)
+
+-- # Certificates
+
+{- | The fields of a TBSCertificate, each already an element, in RFC 5280's
+   order; `trailer` holds what follows the key (unique identifiers, the
+   extensions field, or stray bytes), as given. -}
+public export data TbsParts = TbsParts {
+  version : Bytes,
+  serial : Bytes,
+  signature : Bytes,
+  issuer : Bytes,
+  validity : Bytes,
+  subject : Bytes,
+  publicKey : Bytes,
+  trailer : List Bytes,
+}
+
+-- | The TBSCertificate SEQUENCE of `parts`.
+export
+tbsOf : TbsParts -> Bytes
+tbsOf p =
+  sequenceOf
+    ([
+        p.version,
+        p.serial,
+        p.signature,
+        p.issuer,
+        p.validity,
+        p.subject,
+        p.publicKey,
+      ]
+      ++ p.trailer)
+
+{- | A Certificate from its TBSCertificate element, its signatureAlgorithm
+   element and its signatureValue element. -}
+export
+certificateOf : Bytes -> Bytes -> Bytes -> Bytes
+certificateOf tbs algorithm signature = sequenceOf [tbs, algorithm, signature]
+
+-- | The sizes of nested SEQUENCEs, outermost first, with one more around the head.
+grow : List Int -> List Int
+grow (s :: rest) = s + 1 + length (lenField s) :: s :: rest
+grow [] = [2]
+
+{- | `depth` SEQUENCEs, each the only element of the one around it, the
+   innermost empty: built from the sizes, so its cost is linear in `depth`. -}
+export
+nestedSequences : Int -> Bytes
+nestedSequences depth =
+  let sizes = fold (acc _ => grow acc) [2] [1..=depth - 1]
+  let headers = flatMap (s => 0x30 :: lenField s) (drop 1 sizes)
+  asBytes (headers ++ [0x30, 0])

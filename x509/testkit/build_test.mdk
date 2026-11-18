@@ -12,20 +12,35 @@ import bytes as B
 import list.{replicate}
 import test.{expectAll, expectEqual}
 import testkit.build.{
+  TbsParts(..),
   algorithmIdentifierOf,
+  attributeOf,
   bitStringOf,
   bitStringUnused,
+  booleanByte,
+  booleanOf,
+  certificateOf,
+  extensionOf,
+  extensionsOf,
+  generalizedTimeOf,
   integerOf,
   lengthField,
+  nameOf,
+  nestedSequences,
   nullOf,
   octetStringOf,
   oidContent,
   oidOf,
+  rdnOf,
   rsaPublicKey,
   sequenceOf,
   subjectPublicKeyInfo,
+  tbsOf,
   tlv,
   unsignedInteger,
+  utcTimeOf,
+  validityOf,
+  versionOf,
 }
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
@@ -186,4 +201,176 @@ test "rsaPublicKey is a SEQUENCE of two unsigned INTEGERs; subjectPublicKeyInfo 
       (subjectPublicKeyInfo
         (algorithmIdentifierOf nullOf None)
         (asBytes [1, 2, 3, 4])),
+  ]
+
+test "booleanOf is ff or 00; booleanByte writes the byte it is given" = expectRows
+  [
+    ("True", expectEqual (asBytes [1, 1, 0xff]) (booleanOf True)),
+    ("False", expectEqual (asBytes [1, 1, 0]) (booleanOf False)),
+    ("a byte of 01", expectEqual (asBytes [1, 1, 1]) (booleanByte 1)),
+  ]
+
+-- | The attribute `2.5.4.3` (`55 04 03`) holding the UTF8String `AB`.
+commonName : Bytes
+commonName = asBytes [0x30, 9, 6, 3, 0x55, 4, 3, 0x0c, 2, 0x41, 0x42]
+
+test "attributeOf, rdnOf and nameOf nest a SEQUENCE, a SET and a SEQUENCE" = expectRows
+  [
+    (
+      "an attribute is a SEQUENCE of its type and its value",
+      expectEqual
+        commonName
+        (attributeOf
+          (asBytes [6, 3, 0x55, 4, 3])
+          (asBytes [0x0c, 2, 0x41, 0x42])),
+    ),
+    (
+      "an RDN is a SET of its attributes in the given order",
+      expectEqual
+        (asBytes [0x31, 4, 5, 0, 2, 0])
+        (rdnOf [nullOf, asBytes [2, 0]]),
+    ),
+    ("an empty RDN", expectEqual (asBytes [0x31, 0]) (rdnOf [])),
+    (
+      "a Name is a SEQUENCE of its RDNs",
+      expectEqual
+        (asBytes [
+          0x30, 13, 0x31, 11, 0x30, 9, 6, 3, 0x55, 4, 3, 0x0c, 2, 0x41, 0x42
+        ])
+        (nameOf [rdnOf [commonName]]),
+    ),
+    ("an empty Name", expectEqual (asBytes [0x30, 0]) (nameOf [])),
+  ]
+
+test "utcTimeOf and generalizedTimeOf tag the ASCII text; validityOf and versionOf" = expectRows
+  [
+    (
+      "UTCTime",
+      expectEqual
+        (asBytes [
+          0x17, 13, 0x32, 0x35, 0x30, 0x31, 0x30, 0x31, 0x30, 0x30, 0x30, 0x30,
+          0x30, 0x30, 0x5a
+        ])
+        (utcTimeOf "250101000000Z"),
+    ),
+    (
+      "GeneralizedTime",
+      expectEqual
+        (asBytes [0x18, 3, 0x31, 0x32, 0x33])
+        (generalizedTimeOf "123"),
+    ),
+    (
+      "a Validity is a SEQUENCE of two times",
+      expectEqual
+        (asBytes [0x30, 6, 0x17, 1, 0x31, 0x18, 1, 0x32])
+        (validityOf (utcTimeOf "1") (generalizedTimeOf "2")),
+    ),
+    (
+      "[0] EXPLICIT INTEGER 2",
+      expectEqual (asBytes [0xa0, 3, 2, 1, 2]) (versionOf 2),
+    ),
+    (
+      "[0] EXPLICIT INTEGER 0",
+      expectEqual (asBytes [0xa0, 3, 2, 1, 0]) (versionOf 0),
+    ),
+  ]
+
+test "extensionOf puts the criticality between the OID and the OCTET STRING; extensionsOf is [3] around a SEQUENCE" = expectRows
+  [
+    (
+      "criticality absent",
+      expectEqual
+        (asBytes [0x30, 9, 6, 3, 0x2a, 0x86, 0x48, 4, 2, 1, 2])
+        (extensionOf someOid None (asBytes [1, 2])),
+    ),
+    (
+      "criticality present",
+      expectEqual
+        (asBytes [0x30, 12, 6, 3, 0x2a, 0x86, 0x48, 1, 1, 0xff, 4, 2, 1, 2])
+        (extensionOf someOid (Some (booleanOf True)) (asBytes [1, 2])),
+    ),
+    (
+      "an empty value",
+      expectEqual
+        (asBytes [0x30, 7, 6, 3, 0x2a, 0x86, 0x48, 4, 0])
+        (extensionOf someOid None (asBytes [])),
+    ),
+    (
+      "extensionsOf of two elements",
+      expectEqual
+        (asBytes [0xa3, 6, 0x30, 4, 5, 0, 2, 0])
+        (extensionsOf [nullOf, asBytes [2, 0]]),
+    ),
+    (
+      "extensionsOf of none is an empty SEQUENCE",
+      expectEqual (asBytes [0xa3, 2, 0x30, 0]) (extensionsOf []),
+    ),
+  ]
+
+-- | A TbsParts whose seven fields are the INTEGERs 1 to 7 and whose trailer is `trailer`.
+numberedParts : List Bytes -> TbsParts
+numberedParts trailer = TbsParts {
+  version = integerOf (asBytes [1]),
+  serial = integerOf (asBytes [2]),
+  signature = integerOf (asBytes [3]),
+  issuer = integerOf (asBytes [4]),
+  validity = integerOf (asBytes [5]),
+  subject = integerOf (asBytes [6]),
+  publicKey = integerOf (asBytes [7]),
+  trailer = trailer,
+}
+
+test "tbsOf lists the fields in RFC 5280's order, then the trailer; certificateOf lists tbs, algorithm, signature" = expectRows
+  [
+    (
+      "seven fields and no trailer",
+      expectEqual
+        (asBytes [
+          0x30, 21, 2, 1, 1, 2, 1, 2, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1,
+          7
+        ])
+        (tbsOf (numberedParts [])),
+    ),
+    (
+      "a trailer of an element and a stray byte follows the key as given",
+      expectEqual
+        (asBytes [
+          0x30, 24, 2, 1, 1, 2, 1, 2, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1,
+          7, 5, 0, 0xee
+        ])
+        (tbsOf (numberedParts [nullOf, asBytes [0xee]])),
+    ),
+    (
+      "a field replaced by record update",
+      expectEqual
+        (asBytes [
+          0x30, 20, 2, 1, 1, 5, 0, 2, 1, 3, 2, 1, 4, 2, 1, 5, 2, 1, 6, 2, 1, 7
+        ])
+        (tbsOf { numberedParts [] | serial = nullOf }),
+    ),
+    (
+      "a certificate is a SEQUENCE of its three elements",
+      expectEqual
+        (asBytes [0x30, 7, 2, 1, 9, 5, 0, 3, 0])
+        (certificateOf (asBytes [2, 1, 9]) nullOf (asBytes [3, 0])),
+    ),
+  ]
+
+test "nestedSequences is `depth` SEQUENCEs, each the only element of the one around it" = expectRows
+  [
+    ("1", expectEqual (asBytes [0x30, 0]) (nestedSequences 1)),
+    (
+      "3",
+      expectEqual (asBytes [0x30, 4, 0x30, 2, 0x30, 0]) (nestedSequences 3),
+    ),
+    (
+      "64 SEQUENCEs are 128 bytes with every length short",
+      expectEqual 128 (B.length (nestedSequences 64)),
+    ),
+    (
+      "65 SEQUENCEs: the outermost holds 128 bytes, so its length is 81 80",
+      expectEqual
+        (B.concat [asBytes [0x30, 0x81, 0x80], nestedSequences 64])
+        (nestedSequences 65),
+    ),
   ]

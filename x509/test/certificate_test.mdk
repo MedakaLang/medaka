@@ -1,0 +1,1310 @@
+{- | `lib.certificate` over certificates built from parts, every refusal pinned.
+
+   A base certificate is built with `testkit.build` from public byte patterns
+   and a key: a SubjectPublicKeyInfo built from a public point (the
+   `domain:` tests, pure, also run under the interpreter with `medaka test
+   --engines eval,native --filter domain:`) or the first vendored P-256 and
+   RSA key (the `vendored:` test, which reads files and runs natively only).
+   The base parses to every part the builder put in, and each domain row
+   rebuilds the certificate with one part changed and pins what is read or
+   the `ParseError` refused, with the offset of the byte where the rule
+   broke. No signer is used: the signature is a public pattern, because
+   nothing here verifies it.
+
+   Offsets are found in the certificate the builder made, by the index of
+   the part's own encoding, never taken from the reader. The `large:` rows
+   (10^5 extensions, a 1 MiB serial, a 10^5-deep nesting) and the `scaling:`
+   rows run natively only: the interpreter has no tail calls and stops at its
+   call depth. A large `Bytes` is compared by length and hash, because
+   rendering one for `expectEqual` is quadratic. -}
+import bytes.{Bytes, encodeUtf8}
+import bytes as B
+import list.{last, take}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectLessThan,
+  fail,
+}
+import time.{DateTime(..)}
+import lib.algorithms.{
+  AlgorithmIdentifier(..),
+  SubjectPublicKeyInfo,
+  publicKeyOf,
+  spkiFromDer,
+}
+import lib.certificate.{
+  Attribute(..),
+  Certificate(..),
+  Extension(..),
+  Name(..),
+  Validity(..),
+  certificateFromDer,
+  extensionNamed,
+}
+import lib.der.{Oid, Tag(..), TagClass(..), oidOf}
+import lib.parse_error.{ParseError(..)}
+import testkit.build.{
+  TbsParts(..),
+  algorithmIdentifierOf,
+  attributeOf,
+  bitStringOf,
+  bitStringUnused,
+  booleanByte,
+  booleanOf,
+  certificateOf,
+  extensionOf,
+  extensionsOf,
+  generalizedTimeOf,
+  integerOf,
+  nameOf,
+  nestedSequences,
+  nullOf,
+  oidOf as oidElement,
+  rdnOf,
+  sequenceOf,
+  subjectPublicKeyInfo,
+  tbsOf,
+  tlv,
+  utcTimeOf,
+  validityOf,
+  versionOf,
+}
+import xcrypto.testkit.timing.{bestOf}
+import xcrypto.testkit.wycheproof.{
+  Group(..),
+  Suite(..),
+  asBytes,
+  expectRows,
+  hexField,
+  loadSuite,
+  pattern,
+  strided,
+  suitePath,
+}
+
+-- # Helpers (test-local)
+
+-- | The OBJECT IDENTIFIER element of `arcs`; empty bytes when none has them, which no row expects.
+oidEl : List Int -> Bytes
+oidEl arcs = optionOrElse (_ => asBytes []) (oidElement arcs)
+
+-- | The `Oid` of `arcs`; a list of arcs the test typed that no OID has is a fault of the test.
+oidV : List Int -> Oid
+oidV arcs = optionOrPanic "certificate_test: arcs that no OID has" (oidOf arcs)
+
+-- | The length and hash of `b`, so a large value is compared without the
+-- `Debug` of `Bytes`, which is quadratic.
+digest : Bytes -> (Int, Int)
+digest b = (B.length b, hash b)
+
+-- | The offset at which `needle` starts in `input`; -1 when it is absent, which no row expects.
+at : Bytes -> Bytes -> Int
+at needle input = optionOr (-1) (B.indexOf needle input)
+
+-- | The bytes of `s`, in UTF-8.
+ascii : String -> Bytes
+ascii s = encodeUtf8 s
+
+-- | A UTC date and time.
+dt : Int -> Int -> Int -> Int -> Int -> Int -> DateTime
+dt y mo d h mi s = DateTime {
+  year = y,
+  month = mo,
+  day = d,
+  hour = h,
+  minute = mi,
+  second = s,
+}
+
+-- # The base certificate
+
+commonNameArcs : List Int
+commonNameArcs = [2, 5, 4, 3]
+
+organizationArcs : List Int
+organizationArcs = [2, 5, 4, 10]
+
+countryArcs : List Int
+countryArcs = [2, 5, 4, 6]
+
+basicConstraintsArcs : List Int
+basicConstraintsArcs = [2, 5, 29, 19]
+
+keyUsageArcs : List Int
+keyUsageArcs = [2, 5, 29, 15]
+
+subjectAltNameArcs : List Int
+subjectAltNameArcs = [2, 5, 29, 17]
+
+ecdsaSha256Arcs : List Int
+ecdsaSha256Arcs = [1, 2, 840, 10045, 4, 3, 2]
+
+ecdsaSha384Arcs : List Int
+ecdsaSha384Arcs = [1, 2, 840, 10045, 4, 3, 3]
+
+utf8Tag : Tag
+utf8Tag = Tag { tagClass = Universal, constructed = False, number = 12 }
+
+printableTag : Tag
+printableTag = Tag { tagClass = Universal, constructed = False, number = 19 }
+
+-- | An AttributeTypeAndValue of `arcs` holding a UTF8String of `text`.
+utf8Attribute : List Int -> String -> Bytes
+utf8Attribute arcs text = attributeOf (oidEl arcs) (tlv 0x0c (ascii text))
+
+-- | An AttributeTypeAndValue of `arcs` holding a PrintableString of `text`.
+printableAttribute : List Int -> String -> Bytes
+printableAttribute arcs text = attributeOf (oidEl arcs) (tlv 0x13 (ascii text))
+
+issuerName : Bytes
+issuerName = nameOf [
+  rdnOf [utf8Attribute commonNameArcs "Issuer CA"],
+  rdnOf [printableAttribute organizationArcs "Org"],
+]
+
+subjectName : Bytes
+subjectName = nameOf [rdnOf [utf8Attribute commonNameArcs "Subject"]]
+
+-- | The base validity: notBefore a UTCTime, notAfter a GeneralizedTime.
+baseValidity : Bytes
+baseValidity =
+  validityOf (utcTimeOf "250101000000Z") (generalizedTimeOf "20500601120000Z")
+
+-- | An AlgorithmIdentifier of `arcs` with no parameters.
+identifier : List Int -> Bytes
+identifier arcs = algorithmIdentifierOf (oidEl arcs) None
+
+signatureAlgorithm : Bytes
+signatureAlgorithm = identifier ecdsaSha256Arcs
+
+-- | The signature bytes of the base certificate, a public pattern.
+signatureBytes : Bytes
+signatureBytes = pattern 11 64
+
+signatureValue : Bytes
+signatureValue = bitStringOf signatureBytes
+
+basicConstraintsValue : Bytes
+basicConstraintsValue = asBytes [0x30, 3, 1, 1, 0xff]
+
+keyUsageValue : Bytes
+keyUsageValue = asBytes [3, 2, 5, 0xa0]
+
+-- | The three extensions of the base certificate: critical, no criticality, an empty value.
+basicConstraints : Bytes
+basicConstraints =
+  extensionOf
+    (oidEl basicConstraintsArcs)
+    (Some (booleanOf True))
+    basicConstraintsValue
+
+keyUsage : Bytes
+keyUsage = extensionOf (oidEl keyUsageArcs) None keyUsageValue
+
+subjectAltName : Bytes
+subjectAltName = extensionOf (oidEl subjectAltNameArcs) None (asBytes [])
+
+baseExtensions : List Bytes
+baseExtensions = [basicConstraints, keyUsage, subjectAltName]
+
+-- | The base TBS parts around the key element `spki`.
+baseParts : Bytes -> TbsParts
+baseParts spki = TbsParts {
+  version = versionOf 2,
+  serial = integerOf (asBytes [1, 2, 3]),
+  signature = signatureAlgorithm,
+  issuer = issuerName,
+  validity = baseValidity,
+  subject = subjectName,
+  publicKey = spki,
+  trailer = [extensionsOf baseExtensions],
+}
+
+-- | The certificate of `p` under the base outer algorithm and signature.
+certOf : TbsParts -> Bytes
+certOf p = certificateOf (tbsOf p) signatureAlgorithm signatureValue
+
+-- | The parts of `p`, in order, the trailer last.
+partList : TbsParts -> List Bytes
+partList (TbsParts { version = v, serial = s, signature = g, issuer = i, validity = va, subject = su, publicKey = k, trailer = t }) =
+  [v, s, g, i, va, su, k] ++ t
+
+-- | The offset, in the certificate of `p`, of its `n`th part (from 0, the trailer's elements last).
+partAt : TbsParts -> Int -> Int
+partAt p n =
+  let parts = partList p
+  let header = B.length (tbsOf p) - sum (map B.length parts)
+  at (tbsOf p) (certOf p) + header + sum (map B.length (take n parts))
+
+-- | The offset of the byte after the last byte of `input`'s TBS.
+tbsEnd : TbsParts -> Int
+tbsEnd p = at (tbsOf p) (certOf p) + B.length (tbsOf p)
+
+-- | Whether reading `input` succeeds, as a `Result` with no certificate in it.
+reads : Bytes -> Result ParseError Unit
+reads input = map (_ => ()) (certificateFromDer input)
+
+-- | `Pass` when reading `input` is refused with exactly `err`.
+refusedWith : ParseError -> Bytes -> Expectation
+refusedWith err input = expectEqual (Err err) (reads input)
+
+-- | `Pass` when `input` is read.
+readOk : Bytes -> Expectation
+readOk input = expectEqual (Ok ()) (reads input)
+
+-- # The parts of a read certificate
+
+serialOf : Certificate -> Bytes
+serialOf (Certificate { serial = s }) = s
+
+extensionsOfCert : Certificate -> List Extension
+extensionsOfCert (Certificate { extensions = e }) = e
+
+validityOfCert : Certificate -> Validity
+validityOfCert (Certificate { validity = v }) = v
+
+issuerOfCert : Certificate -> Name
+issuerOfCert (Certificate { issuer = i }) = i
+
+subjectOfCert : Certificate -> Name
+subjectOfCert (Certificate { subject = s }) = s
+
+keyOf : Certificate -> SubjectPublicKeyInfo
+keyOf (Certificate { publicKeyInfo = k }) = k
+
+signatureAlgorithmOf : Certificate -> AlgorithmIdentifier
+signatureAlgorithmOf (Certificate { signatureAlgorithm = a }) = a
+
+signatureOf : Certificate -> Bytes
+signatureOf (Certificate { signature = s }) = s
+
+tbsOfCert : Certificate -> Bytes
+tbsOfCert (Certificate { tbs = t }) = t
+
+-- | A field of the certificate `input` holds.
+fieldOf : (Certificate -> a) -> Bytes -> Result ParseError a
+fieldOf f input = map f (certificateFromDer input)
+
+-- | The expected AlgorithmIdentifier of `arcs` with no parameters, as the builder wrote it.
+expectedIdentifier : List Int -> AlgorithmIdentifier
+expectedIdentifier arcs = AlgorithmIdentifier {
+  algorithm = oidV arcs,
+  parameters = None,
+  encoding = identifier arcs,
+}
+
+-- | The attribute of `arcs` whose value has tag `tag` and content `text`.
+expectedAttribute : List Int -> Tag -> String -> Attribute
+expectedAttribute arcs tag text = Attribute {
+  attributeType = oidV arcs,
+  valueTag = tag,
+  value = ascii text,
+}
+
+expectedIssuer : Name
+expectedIssuer = Name {
+  encoding = issuerName,
+  rdns = [
+    [expectedAttribute commonNameArcs utf8Tag "Issuer CA"],
+    [expectedAttribute organizationArcs printableTag "Org"],
+  ],
+}
+
+expectedSubject : Name
+expectedSubject = Name {
+  encoding = subjectName,
+  rdns = [[expectedAttribute commonNameArcs utf8Tag "Subject"]],
+}
+
+expectedExtensions : List Extension
+expectedExtensions = [
+  Extension {
+    extensionId = oidV basicConstraintsArcs,
+    critical = True,
+    value = basicConstraintsValue,
+  },
+  Extension {
+    extensionId = oidV keyUsageArcs,
+    critical = False,
+    value = keyUsageValue,
+  },
+  Extension {
+    extensionId = oidV subjectAltNameArcs,
+    critical = False,
+    value = asBytes [],
+  },
+]
+
+-- # The base certificate, field by field
+
+-- | One row per field: what the reader holds against the part the builder put in.
+baseRows : Bytes -> List (String, Expectation)
+baseRows spki =
+  let p = baseParts spki
+  let input = certOf p
+  [
+    (
+      "tbs is the whole TBSCertificate TLV the builder made",
+      expectEqual (Ok (tbsOf p)) (fieldOf tbsOfCert input),
+    ),
+    (
+      "serial is the INTEGER's content",
+      expectEqual (Ok (asBytes [1, 2, 3])) (fieldOf serialOf input),
+    ),
+    (
+      "signatureAlgorithm is the identifier, its OID, no parameters and its encoding",
+      expectEqual
+        (Ok (expectedIdentifier ecdsaSha256Arcs))
+        (fieldOf signatureAlgorithmOf input),
+    ),
+    (
+      "issuer is its encoding and its two RDNs",
+      expectEqual (Ok expectedIssuer) (fieldOf issuerOfCert input),
+    ),
+    (
+      "validity is notBefore, a UTCTime, then notAfter, a GeneralizedTime",
+      expectEqual
+        (Ok Validity {
+          notBefore = dt 2025 1 1 0 0 0,
+          notAfter = dt 2050 6 1 12 0 0,
+        })
+        (fieldOf validityOfCert input),
+    ),
+    (
+      "subject is its encoding and its one RDN",
+      expectEqual (Ok expectedSubject) (fieldOf subjectOfCert input),
+    ),
+    (
+      "publicKeyInfo is the SPKI read by lib.algorithms",
+      expectEqual (spkiFromDer spki) (fieldOf keyOf input),
+    ),
+    (
+      "extensions are the three, in order, with criticality and the OCTET STRING's content",
+      expectEqual (Ok expectedExtensions) (fieldOf extensionsOfCert input),
+    ),
+    (
+      "signature is the BIT STRING's bytes",
+      expectEqual (Ok signatureBytes) (fieldOf signatureOf input),
+    ),
+  ]
+
+-- # Domain rows
+
+absentVersion : String
+absentVersion = "version v1, the version field is absent: only v3 is read"
+
+-- | The refusal of the version INTEGER `n`.
+versionRefusal : Int -> String
+versionRefusal n = "version INTEGER \{n}: only v3, INTEGER 2, is read"
+
+versionRows : Bytes -> List (String, Expectation)
+versionRows spki =
+  let p = baseParts spki
+  let two =
+    tlv 0xa0 (B.concat [integerOf (asBytes [2]), integerOf (asBytes [2])])
+  let bad n = Unsupported (partAt p 0 + 2) (versionRefusal n)
+  [
+    (
+      "version absent (a v1 certificate)",
+      refusedWith
+        (Unsupported (partAt { p | version = asBytes [] } 0) absentVersion)
+        (certOf { p | version = asBytes [] }),
+    ),
+    (
+      "[0] INTEGER 0",
+      refusedWith (bad 0) (certOf { p | version = versionOf 0 }),
+    ),
+    (
+      "[0] INTEGER 1",
+      refusedWith (bad 1) (certOf { p | version = versionOf 1 }),
+    ),
+    ("[0] INTEGER 2 is v3", readOk (certOf { p | version = versionOf 2 })),
+    (
+      "[0] INTEGER 3",
+      refusedWith (bad 3) (certOf { p | version = versionOf 3 }),
+    ),
+    (
+      "[0] holding two elements",
+      refusedWith
+        (TrailingBytes (partAt p 0 + 2 + 3))
+        (certOf { p | version = two }),
+    ),
+    (
+      "[0] holding no INTEGER",
+      refusedWith
+        (UnexpectedTag (partAt p 0 + 2) "02" 5)
+        (certOf { p | version = tlv 0xa0 nullOf }),
+    ),
+  ]
+
+-- | A unique identifier element: the context tag byte `tag` over a BIT STRING's three bytes.
+uniqueId : Int -> Bytes
+uniqueId tag = tlv tag (asBytes [0, 1, 2, 3])
+
+uniqueIdRows : Bytes -> List (String, Expectation)
+uniqueIdRows spki =
+  let p = baseParts spki
+  let extensions = extensionsOf baseExtensions
+  let withIds ids = { p | trailer = ids ++ [extensions] }
+  let issuerId = "the issuerUniqueID (RFC 5280 § 4.1.2.8)"
+  let subjectId = "the subjectUniqueID (RFC 5280 § 4.1.2.8)"
+  [
+    (
+      "[1] issuerUniqueID before the extensions",
+      refusedWith
+        (Unsupported (partAt (withIds [uniqueId 0x81]) 7) issuerId)
+        (certOf (withIds [uniqueId 0x81])),
+    ),
+    (
+      "[2] subjectUniqueID before the extensions",
+      refusedWith
+        (Unsupported (partAt (withIds [uniqueId 0x82]) 7) subjectId)
+        (certOf (withIds [uniqueId 0x82])),
+    ),
+    (
+      "[1] and [2] together: the first is refused",
+      refusedWith
+        (Unsupported
+          (partAt (withIds [uniqueId 0x81, uniqueId 0x82]) 7)
+          issuerId)
+        (certOf (withIds [uniqueId 0x81, uniqueId 0x82])),
+    ),
+    (
+      "[1] with no extensions after it",
+      refusedWith
+        (Unsupported (partAt { p | trailer = [uniqueId 0x81] } 7) issuerId)
+        (certOf { p | trailer = [uniqueId 0x81] }),
+    ),
+  ]
+
+extensionRows : Bytes -> List (String, Expectation)
+extensionRows spki =
+  let p = baseParts spki
+  let first = extensionOf (oidEl basicConstraintsArcs) None (asBytes [1])
+  let second =
+    extensionOf
+      (oidEl basicConstraintsArcs)
+      (Some (booleanOf True))
+      (asBytes [2])
+  let twice = [first, second]
+  let withExts exts = { p | trailer = [extensionsOf exts] }
+  let oneExt critical =
+    withExts [extensionOf (oidEl keyUsageArcs) (Some critical) keyUsageValue]
+  let extension = extensionOf (oidEl keyUsageArcs) None keyUsageValue
+  let flagExtension =
+    extensionOf (oidEl keyUsageArcs) (Some (booleanByte 1)) keyUsageValue
+  let flagged = withExts [flagExtension]
+  let secondElement = tlv 0xa3 (B.concat [sequenceOf baseExtensions, nullOf])
+  let withSecond = { p | trailer = [secondElement] }
+  let fourth = integerOf (asBytes [0x77])
+  let longExtension =
+    sequenceOf [oidEl keyUsageArcs, booleanOf True, tlv 4 keyUsageValue, fourth]
+  let notOctets = tlv 3 (asBytes [0, 0x5a, 0xa5])
+  let wrongTag = sequenceOf [oidEl keyUsageArcs, notOctets]
+  let keyUsageOnly critical =
+    map extensionsOfCert (certificateFromDer (certOf (oneExt critical)))
+  [
+    (
+      "extensions absent: an empty list",
+      expectEqual
+        (Ok [])
+        (fieldOf extensionsOfCert (certOf { p | trailer = [] })),
+    ),
+    (
+      "[3] holding an empty SEQUENCE",
+      refusedWith
+        (BadContent
+          (partAt (withExts []) 7 + 2)
+          "Extensions"
+          "an empty SEQUENCE, where SIZE (1..MAX) is due")
+        (certOf (withExts [])),
+    ),
+    (
+      "[3] holding a SEQUENCE and a second element",
+      refusedWith
+        (TrailingBytes
+          (partAt withSecond 7 + B.length secondElement - B.length nullOf))
+        (certOf withSecond),
+    ),
+    (
+      "two extensions of one OID, the second different",
+      refusedWith
+        (Duplicate (at second (certOf (withExts twice))) "extension 2.5.29.19")
+        (certOf (withExts twice)),
+    ),
+    (
+      "criticality absent is FALSE",
+      expectEqual
+        (Ok [
+          Extension {
+            extensionId = oidV keyUsageArcs,
+            critical = False,
+            value = keyUsageValue,
+          },
+        ])
+        (map
+          extensionsOfCert
+          (certificateFromDer (certOf (withExts [extension])))),
+    ),
+    (
+      "critical encoded 01 01 00 is read as FALSE (D6)",
+      expectEqual
+        (Ok [
+          Extension {
+            extensionId = oidV keyUsageArcs,
+            critical = False,
+            value = keyUsageValue,
+          },
+        ])
+        (keyUsageOnly (booleanByte 0)),
+    ),
+    (
+      "critical 01 01 ff is TRUE",
+      expectEqual
+        (Ok [
+          Extension {
+            extensionId = oidV keyUsageArcs,
+            critical = True,
+            value = keyUsageValue,
+          },
+        ])
+        (keyUsageOnly (booleanByte 0xff)),
+    ),
+    (
+      "critical 01 01 01 is not a DER BOOLEAN",
+      refusedWith
+        (BadContent
+          (at flagExtension (certOf flagged)
+            + 2
+            + B.length (oidEl keyUsageArcs)
+            + 2)
+          "BOOLEAN"
+          "neither 00 nor ff")
+        (certOf flagged),
+    ),
+    (
+      "an extension with a fourth element",
+      refusedWith
+        (TrailingBytes
+          (at longExtension (certOf (withExts [longExtension]))
+            + B.length longExtension
+            - B.length fourth))
+        (certOf (withExts [longExtension])),
+    ),
+    (
+      "an extnValue that is not an OCTET STRING",
+      refusedWith
+        (UnexpectedTag
+          (at wrongTag (certOf (withExts [wrongTag]))
+            + B.length wrongTag
+            - B.length notOctets)
+          "04"
+          3)
+        (certOf (withExts [wrongTag])),
+    ),
+  ]
+
+-- | A certificate of `p` under the outer algorithm `alg` and the signature element `sig`.
+certWith : TbsParts -> Bytes -> Bytes -> Bytes
+certWith p alg sig = certificateOf (tbsOf p) alg sig
+
+-- | The offset of the outer algorithm in `certWith p alg sig`.
+outerAlgorithmAt : Bytes -> Bytes -> Bytes -> Int
+outerAlgorithmAt input alg sig = B.length input - B.length sig - B.length alg
+
+algorithmRows : Bytes -> List (String, Expectation)
+algorithmRows spki =
+  let p = baseParts spki
+  let mismatch input alg sig =
+    Mismatch
+      (outerAlgorithmAt input alg sig)
+      "the signature algorithm of the TBSCertificate and the certificate's"
+  let sha384 = identifier ecdsaSha384Arcs
+  let withNull = algorithmIdentifierOf (oidEl ecdsaSha256Arcs) (Some nullOf)
+  let ed25519 = identifier [1, 3, 101, 112]
+  let strayInside =
+    tlv 0x30 (B.concat [oidEl ecdsaSha256Arcs, nullOf, asBytes [0]])
+  [
+    (
+      "outer and inner differ in the last byte of the OID",
+      refusedWith
+        (mismatch (certWith p sha384 signatureValue) sha384 signatureValue)
+        (certWith p sha384 signatureValue),
+    ),
+    (
+      "05 00 present in the outer one and not the inner",
+      refusedWith
+        (mismatch (certWith p withNull signatureValue) withNull signatureValue)
+        (certWith p withNull signatureValue),
+    ),
+    (
+      "05 00 present in the inner one and not the outer",
+      refusedWith
+        (mismatch
+          (certWith
+            { p | signature = withNull }
+            signatureAlgorithm
+            signatureValue)
+          signatureAlgorithm
+          signatureValue)
+        (certWith
+          { p | signature = withNull }
+          signatureAlgorithm
+          signatureValue),
+    ),
+    (
+      "both carrying the same 05 00 are read",
+      readOk (certWith { p | signature = withNull } withNull signatureValue),
+    ),
+    (
+      "both naming an algorithm this client does not know are read",
+      readOk (certWith { p | signature = ed25519 } ed25519 signatureValue),
+    ),
+    (
+      "a byte after the parameters inside the inner identifier",
+      refusedWith
+        (TrailingBytes
+          (at
+              strayInside
+              (certWith
+                { p | signature = strayInside }
+                strayInside
+                signatureValue)
+            + B.length strayInside
+            - 1))
+        (certWith
+          { p | signature = strayInside }
+          signatureAlgorithm
+          signatureValue),
+    ),
+    (
+      "a byte after the parameters inside the outer identifier",
+      refusedWith
+        (TrailingBytes
+          (outerAlgorithmAt
+              (certWith p strayInside signatureValue)
+              strayInside
+              signatureValue
+            + B.length strayInside
+            - 1))
+        (certWith p strayInside signatureValue),
+    ),
+  ]
+
+signatureRows : Bytes -> List (String, Expectation)
+signatureRows spki =
+  let p = baseParts spki
+  let unused = bitStringUnused 1 (B.concat [signatureBytes, asBytes [0]])
+  let octetSignature = tlv 4 signatureBytes
+  let input = certOf p
+  let fourElements =
+    sequenceOf [tbsOf p, signatureAlgorithm, signatureValue, nullOf]
+  [
+    (
+      "a signatureValue with 1 unused bit",
+      refusedWith
+        (Unsupported
+          (B.length (certWith p signatureAlgorithm unused)
+            - B.length unused
+            + 2)
+          "a BIT STRING with unused bits")
+        (certWith p signatureAlgorithm unused),
+    ),
+    (
+      "an empty signatureValue is read as empty",
+      expectEqual
+        (Ok (asBytes []))
+        (fieldOf
+          signatureOf
+          (certWith p signatureAlgorithm (bitStringOf (asBytes [])))),
+    ),
+    (
+      "a signatureValue that is an OCTET STRING",
+      refusedWith
+        (UnexpectedTag
+          (B.length (certWith p signatureAlgorithm octetSignature)
+            - B.length octetSignature)
+          "03"
+          4)
+        (certWith p signatureAlgorithm octetSignature),
+    ),
+    (
+      "one byte after the Certificate",
+      refusedWith
+        (TrailingBytes (B.length input))
+        (B.concat [input, asBytes [0]]),
+    ),
+    (
+      "a Certificate of two elements",
+      refusedWith
+        (Truncated
+          (B.length (sequenceOf [tbsOf p, signatureAlgorithm]))
+          "a tag")
+        (sequenceOf [tbsOf p, signatureAlgorithm]),
+    ),
+    (
+      "a fourth element inside the Certificate",
+      refusedWith
+        (TrailingBytes (B.length fourElements - B.length nullOf))
+        fourElements,
+    ),
+  ]
+
+trailingRows : Bytes -> List (String, Expectation)
+trailingRows spki =
+  let p = baseParts spki
+  let stray = asBytes [0xee]
+  let withStray = { p | trailer = [extensionsOf baseExtensions, stray] }
+  let bare = { p | trailer = [stray] }
+  let threeTimes = sequenceOf [
+    utcTimeOf "250101000000Z",
+    generalizedTimeOf "20500601120000Z",
+    generalizedTimeOf "20990101000000Z",
+  ]
+  let strayInValidity =
+    tlv
+      0x30
+      (B.concat [
+        utcTimeOf "250101000000Z",
+        generalizedTimeOf "20500601120000Z",
+        asBytes [0],
+      ])
+  [
+    (
+      "one byte after the TBS's last field, the extensions",
+      refusedWith (TrailingBytes (tbsEnd withStray - 1)) (certOf withStray),
+    ),
+    (
+      "one byte after the key, with no extensions",
+      refusedWith (TrailingBytes (tbsEnd bare - 1)) (certOf bare),
+    ),
+    (
+      "a Validity of three times: the third is trailing",
+      refusedWith
+        (TrailingBytes
+          (at
+            (generalizedTimeOf "20990101000000Z")
+            (certOf { p | validity = threeTimes })))
+        (certOf { p | validity = threeTimes }),
+    ),
+    (
+      "one byte after the Validity's second time",
+      refusedWith
+        (TrailingBytes
+          (at strayInValidity (certOf { p | validity = strayInValidity })
+            + B.length strayInValidity
+            - 1))
+        (certOf { p | validity = strayInValidity }),
+    ),
+    (
+      "a Validity of one time",
+      refusedWith
+        (Truncated
+          (at
+              (sequenceOf [utcTimeOf "250101000000Z"])
+              (certOf { p | validity = sequenceOf [utcTimeOf "250101000000Z"] })
+            + 2
+            + B.length (utcTimeOf "250101000000Z"))
+          "a tag")
+        (certOf { p | validity = sequenceOf [utcTimeOf "250101000000Z"] }),
+    ),
+  ]
+
+-- | The offset of `needle` plus `plus`, in the certificate of `p`.
+within : TbsParts -> Bytes -> Int -> Int
+within p needle plus = at needle (certOf p) + plus
+
+nameRows : Bytes -> List (String, Expectation)
+nameRows spki =
+  let p = baseParts spki
+  let empty = nameOf []
+  let emptyRdn = nameOf [rdnOf []]
+  let outOfOrder = nameOf [
+    rdnOf [
+      utf8Attribute commonNameArcs "Zed",
+      printableAttribute countryArcs "US",
+    ],
+  ]
+  let noValue = attributeOf (oidEl commonNameArcs) (asBytes [])
+  let noValueName = nameOf [rdnOf [noValue]]
+  let extra = integerOf (asBytes [0x77])
+  let threeParts =
+    tlv
+      0x30
+      (B.concat [
+        oidEl commonNameArcs,
+        tlv 0x0c (ascii "x"),
+        extra,
+      ])
+  let threePartsName = nameOf [rdnOf [threeParts]]
+  let sequenceValue = attributeOf (oidEl commonNameArcs) (sequenceOf [])
+  [
+    (
+      "an empty issuer and an empty subject are read",
+      expectEqual
+        (Ok (
+          Name { encoding = empty, rdns = [] },
+          Name { encoding = empty, rdns = [] },
+        ))
+        (map
+          (c => (issuerOfCert c, subjectOfCert c))
+          (certificateFromDer (certOf { p | issuer = empty, subject = empty }))),
+    ),
+    (
+      "an RDN 31 00 holds no attribute",
+      refusedWith
+        (Truncated (within { p | issuer = emptyRdn } emptyRdn 4) "a tag")
+        (certOf { p | issuer = emptyRdn }),
+    ),
+    (
+      "a multi-valued RDN out of DER order is read as encoded",
+      expectEqual
+        (Ok Name {
+          encoding = outOfOrder,
+          rdns = [
+            [
+              expectedAttribute commonNameArcs utf8Tag "Zed",
+              expectedAttribute countryArcs printableTag "US",
+            ],
+          ],
+        })
+        (fieldOf issuerOfCert (certOf { p | issuer = outOfOrder })),
+    ),
+    (
+      "an attribute without a value",
+      refusedWith
+        (Truncated
+          (within { p | issuer = noValueName } noValue (B.length noValue))
+          "a tag")
+        (certOf { p | issuer = noValueName }),
+    ),
+    (
+      "an attribute of three elements",
+      refusedWith
+        (TrailingBytes (within { p | issuer = threePartsName } extra 0))
+        (certOf { p | issuer = threePartsName }),
+    ),
+    (
+      "a Name element that is not a SEQUENCE",
+      refusedWith
+        (UnexpectedTag (partAt { p | issuer = nullOf } 3) "30" 5)
+        (certOf { p | issuer = nullOf }),
+    ),
+    (
+      "an RDN that is not a SET",
+      refusedWith
+        (UnexpectedTag
+          (partAt { p | issuer = sequenceOf [nullOf] } 3 + 2)
+          "31"
+          5)
+        (certOf { p | issuer = sequenceOf [nullOf] }),
+    ),
+    (
+      "a value of any tag is read: a SEQUENCE holds no content",
+      expectEqual
+        (Ok Name {
+          encoding = nameOf [rdnOf [sequenceValue]],
+          rdns = [
+            [
+              Attribute {
+                attributeType = oidV commonNameArcs,
+                valueTag =
+                  Tag { tagClass = Universal, constructed = True, number = 16 },
+                value = asBytes [],
+              },
+            ],
+          ],
+        })
+        (fieldOf
+          issuerOfCert
+          (certOf { p | issuer = nameOf [rdnOf [sequenceValue]] })),
+    ),
+  ]
+
+validityRows : Bytes -> List (String, Expectation)
+validityRows spki =
+  let p = baseParts spki
+  let readValidity v = fieldOf validityOfCert (certOf { p | validity = v })
+  let notATime = validityOf nullOf (utcTimeOf "250101000000Z")
+  let notATimeParts = { p | validity = notATime }
+  let badMonth =
+    validityOf (utcTimeOf "251301000000Z") (utcTimeOf "250101000000Z")
+  let badMonthParts = { p | validity = badMonth }
+  [
+    (
+      "notBefore later than notAfter is read",
+      expectEqual
+        (Ok Validity {
+          notBefore = dt 2050 6 1 12 0 0,
+          notAfter = dt 2025 1 1 0 0 0,
+        })
+        (readValidity
+          (validityOf
+            (generalizedTimeOf "20500601120000Z")
+            (utcTimeOf "250101000000Z"))),
+    ),
+    (
+      "two GeneralizedTimes are read",
+      expectEqual
+        (Ok Validity {
+          notBefore = dt 1999 12 31 23 59 59,
+          notAfter = dt 2000 1 1 0 0 0,
+        })
+        (readValidity
+          (validityOf
+            (generalizedTimeOf "19991231235959Z")
+            (generalizedTimeOf "20000101000000Z"))),
+    ),
+    (
+      "two UTCTimes are read, the 50 to 99 window in the first",
+      expectEqual
+        (Ok Validity {
+          notBefore = dt 1950 1 1 0 0 0,
+          notAfter = dt 2049 12 31 23 59 59,
+        })
+        (readValidity
+          (validityOf (utcTimeOf "500101000000Z") (utcTimeOf "491231235959Z"))),
+    ),
+    (
+      "a time that is not a time element",
+      refusedWith
+        (UnexpectedTag (at notATime (certOf notATimeParts) + 2) "17 or 18" 5)
+        (certOf notATimeParts),
+    ),
+    (
+      "a time that is not a calendar date",
+      refusedWith
+        (BadContent
+          (at badMonth (certOf badMonthParts) + 6)
+          "UTCTime"
+          "a month outside 1 to 12")
+        (certOf badMonthParts),
+    ),
+  ]
+
+serialRows : Bytes -> List (String, Expectation)
+serialRows spki =
+  let p = baseParts spki
+  let readSerial content =
+    fieldOf serialOf (certOf { p | serial = integerOf content })
+  let twentyOne = B.concat [asBytes [1], pattern 3 20]
+  let redundant = integerOf (asBytes [0, 5])
+  let emptyInteger = integerOf (asBytes [])
+  [
+    (
+      "serial zero",
+      expectEqual (Ok (asBytes [0])) (readSerial (asBytes [0])),
+    ),
+    (
+      "a negative serial",
+      expectEqual (Ok (asBytes [0xff, 1])) (readSerial (asBytes [0xff, 1])),
+    ),
+    (
+      "a serial of 21 bytes",
+      expectEqual (Ok twentyOne) (readSerial twentyOne),
+    ),
+    (
+      "a non-minimal serial",
+      refusedWith
+        (BadContent
+          (within { p | serial = redundant } redundant 2)
+          "INTEGER"
+          "a redundant leading byte")
+        (certOf { p | serial = redundant }),
+    ),
+    (
+      "an empty serial",
+      refusedWith
+        (BadContent
+          (within { p | serial = emptyInteger } emptyInteger 2)
+          "INTEGER"
+          "empty")
+        (certOf { p | serial = emptyInteger }),
+    ),
+    (
+      "a serial that is not an INTEGER",
+      refusedWith
+        (UnexpectedTag (partAt { p | serial = nullOf } 1) "02" 5)
+        (certOf { p | serial = nullOf }),
+    ),
+  ]
+
+-- | The refusal of `publicKeyOf` over the SPKI `input`, with no key in the result.
+publicKeyRefusal : Bytes -> Result ParseError Unit
+publicKeyRefusal input = do
+  spki <- spkiFromDer input
+  _ <- publicKeyOf spki
+  Ok ()
+
+keyRows : Bytes -> List (String, Expectation)
+keyRows _ =
+  let ed25519 =
+    subjectPublicKeyInfo
+      (algorithmIdentifierOf (oidEl [1, 3, 101, 112]) None)
+      (pattern 3 32)
+  let p = baseParts ed25519
+  let read = certificateFromDer (certOf p)
+  [
+    (
+      "an unknown key algorithm is read: the key is kept, publicKeyOf refuses it later",
+      expectAll [
+        expectEqual (spkiFromDer ed25519) (map keyOf read),
+        expectEqual
+          (Err (Unsupported 0 "the public key algorithm 1.3.101.112"))
+          (publicKeyRefusal ed25519),
+      ],
+    ),
+    (
+      "a key that is not a SEQUENCE",
+      refusedWith
+        (UnexpectedTag (partAt { p | publicKey = nullOf } 6) "30" 5)
+        (certOf { p | publicKey = nullOf }),
+    ),
+  ]
+
+-- | The extensions of the base certificate, found by OID.
+namedRows : Bytes -> List (String, Expectation)
+namedRows spki =
+  let p = baseParts spki
+  let found oid c = map (extensionNamed oid) (certificateFromDer c)
+  let basic = Extension {
+    extensionId = oidV basicConstraintsArcs,
+    critical = True,
+    value = basicConstraintsValue,
+  }
+  let altName = Extension {
+    extensionId = oidV subjectAltNameArcs,
+    critical = False,
+    value = asBytes [],
+  }
+  let noExtensions = certOf { p | trailer = [] }
+  [
+    (
+      "the first extension",
+      expectEqual
+        (Ok (Some basic))
+        (found (oidV basicConstraintsArcs) (certOf p)),
+    ),
+    (
+      "the last extension",
+      expectEqual
+        (Ok (Some altName))
+        (found (oidV subjectAltNameArcs) (certOf p)),
+    ),
+    (
+      "an OID the certificate does not hold",
+      expectEqual (Ok None) (found (oidV [2, 5, 29, 99]) (certOf p)),
+    ),
+    (
+      "an OID that is a prefix of one it holds",
+      expectEqual (Ok None) (found (oidV [2, 5, 29]) (certOf p)),
+    ),
+    (
+      "a certificate with no extensions",
+      expectEqual (Ok None) (found (oidV basicConstraintsArcs) noExtensions),
+    ),
+  ]
+
+-- | Every domain row over the key element `spki`.
+domainRows : Bytes -> List (String, Expectation)
+domainRows spki =
+  baseRows spki
+    ++ versionRows spki
+    ++ uniqueIdRows spki
+    ++ extensionRows spki
+    ++ algorithmRows spki
+    ++ signatureRows spki
+    ++ trailingRows spki
+    ++ nameRows spki
+    ++ validityRows spki
+    ++ serialRows spki
+    ++ keyRows spki
+    ++ namedRows spki
+
+-- | A SubjectPublicKeyInfo of an uncompressed-looking P-256 point from a public pattern.
+patternKey : Bytes
+patternKey =
+  subjectPublicKeyInfo
+    (algorithmIdentifierOf
+      (oidEl [1, 2, 840, 10045, 2, 1])
+      (Some (oidEl [1, 2, 840, 10045, 3, 1, 7])))
+    (B.concat [asBytes [4], pattern 5 64])
+
+test "domain: the base certificate parses to every part the builder put in" =
+  expectRows (baseRows patternKey)
+
+test "domain: the version is exactly INTEGER 2; absent, 0, 1, 3 and a [0] of two elements are refused" =
+  expectRows (versionRows patternKey)
+
+test "domain: unique identifiers [1] and [2] are refused" =
+  expectRows (uniqueIdRows patternKey)
+
+test "domain: extensions are distinct, their criticality FALSE when absent or encoded 00, and their value the OCTET STRING's content" =
+  expectRows (extensionRows patternKey)
+
+test "domain: the outer signature algorithm is byte for byte the TBS's, and an identifier ends where it ends" =
+  expectRows (algorithmRows patternKey)
+
+test "domain: the signatureValue is a BIT STRING with no unused bits, and nothing follows the Certificate's three elements" =
+  expectRows (signatureRows patternKey)
+
+test "domain: nothing follows the TBS's last field or the Validity's second time" =
+  expectRows (trailingRows patternKey)
+
+test "domain: a Name is read as encoded: empty, multi-valued out of order, any value tag; an empty RDN or a valueless attribute is refused" =
+  expectRows (nameRows patternKey)
+
+test "domain: validity is two times of either encoding, in any order" =
+  expectRows (validityRows patternKey)
+
+test "domain: the serial is read as encoded: zero, negative, long; a non-minimal one is refused" =
+  expectRows (serialRows patternKey)
+
+test "domain: a key of an unknown algorithm is read" =
+  expectRows (keyRows patternKey)
+
+test "domain: extensionNamed finds an extension by OID" =
+  expectRows (namedRows patternKey)
+
+-- # The vendored keys
+
+-- | The first group of the vendored suite `name`.
+firstGroup : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Group
+firstGroup name = do
+  suite <- loadSuite (suitePath name)
+  match (suite : Suite).groups
+    [] => Err "\{name} has no group"
+    g :: _ => Ok g
+
+-- | The vendored `publicKeyDer` of the first group of `name`.
+vendoredKey : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Bytes
+vendoredKey name = do
+  g <- firstGroup name
+  hexField "publicKeyDer" g.params
+
+test "vendored: the domain rows over the first vendored P-256, P-384 and RSA keys" =
+  match (
+    vendoredKey "ecdsa_secp256r1_sha256_test.json",
+    vendoredKey "ecdsa_secp384r1_sha384_test.json",
+    vendoredKey "rsa_signature_2048_sha256_test.json",
+  )
+    (Err e, _, _) => fail "could not read the vendored P-256 key: \{e}"
+    (_, Err e, _) => fail "could not read the vendored P-384 key: \{e}"
+    (_, _, Err e) => fail "could not read the vendored RSA key: \{e}"
+    (Ok p256, Ok p384, Ok rsa) => expectAll [
+      expectRows (domainRows p256),
+      expectRows (domainRows p384),
+      expectRows (domainRows rsa),
+    ]
+
+-- # Large inputs
+
+-- | The arcs of the OID of the `k`th extension of a large certificate.
+largeArcs : Int -> List Int
+largeArcs k = [1, 3, 6, 1, 4, 1, k]
+
+-- | The `n` extensions with distinct OIDs `largeArcs 1` to `largeArcs n`, in that order.
+largeExtensions : Int -> List Bytes
+largeExtensions n =
+  map (k => extensionOf (oidEl (largeArcs k)) None (asBytes [k % 256])) [1..=n]
+
+-- | A certificate with the `n` large extensions.
+largeCertificate : Int -> Bytes
+largeCertificate n =
+  let p = baseParts patternKey
+  certOf { p | trailer = [extensionsOf (largeExtensions n)] }
+
+-- | How many extensions a certificate holds, and the values of the first and last.
+extensionShape : Bytes ->
+  Result ParseError (Int, Option Extension, Option Extension)
+extensionShape input = do
+  c <- certificateFromDer input
+  let exts = extensionsOfCert c
+  Ok (
+    length exts,
+    extensionNamed (oidV (largeArcs 1)) c,
+    last exts,
+  )
+
+test "large: 10^5 extensions with distinct OIDs are read in order" =
+  let n = 100000
+  expectEqual
+    (Ok (
+      n,
+      Some Extension {
+        extensionId = oidV (largeArcs 1),
+        critical = False,
+        value = asBytes [1],
+      },
+      Some Extension {
+        extensionId = oidV (largeArcs n),
+        critical = False,
+        value = asBytes [n % 256],
+      },
+    ))
+    (extensionShape (largeCertificate n))
+
+test "large: a 1 MiB serial is read as encoded" =
+  let content = B.concat [asBytes [1], strided 1 7 1048575]
+  let p = baseParts patternKey
+  let input = certOf { p | serial = integerOf content }
+  expectEqual (Ok (digest content)) (map digest (fieldOf serialOf input))
+
+test "large: a 10^5-deep nesting where the TBS is due is refused as a missing version, with no stack growth" =
+  let depth = 100000
+  let input =
+    certificateOf (nestedSequences depth) signatureAlgorithm signatureValue
+  let tbsContent =
+    B.length input
+      - B.length signatureAlgorithm
+      - B.length signatureValue
+      - B.length (nestedSequences (depth - 1))
+  refusedWith (Unsupported tbsContent absentVersion) input
+
+-- # Scaling
+
+-- | A certificate's extension count, or the refusal.
+extensionCount : Bytes -> Result ParseError Int
+extensionCount input =
+  map (c => length (extensionsOfCert c)) (certificateFromDer input)
+
+{- | A linear reader costs 4 times as much for 4 times the extensions. One that
+   searched a `List` of the OIDs read so far for each extension would cost
+   about 16 times (C-M8). The bound of 10 sits between the two. -}
+test "scaling: 4 times the extensions with distinct OIDs are read in under 10 times the time" =
+  let smallN = 6250
+  let largeN = 25000
+  let small = largeCertificate smallN
+  let large = largeCertificate largeN
+  let (smallTime, smallCount) = bestOf 5 (_ => extensionCount small)
+  let (largeTime, largeCount) = bestOf 5 (_ => extensionCount large)
+  expectAll [
+    expectEqual (Ok smallN, Ok largeN) (smallCount, largeCount),
+    expectLessThan (10.0 * smallTime) largeTime,
+  ]
+
+-- | The length of the serial a certificate holds, or the refusal.
+serialLength : Bytes -> Result ParseError Int
+serialLength input = map (c => B.length (serialOf c)) (certificateFromDer input)
+
+-- | A certificate whose serial is `n` bytes.
+serialCertificate : Int -> Bytes
+serialCertificate n =
+  let p = baseParts patternKey
+  certOf { p |
+    serial = integerOf (B.concat [asBytes [1], strided 1 7 (n - 1)]),
+  }
+
+test "scaling: a serial 4 times as long is read in under 10 times the time" =
+  let smallN = 4194304
+  let largeN = 16777216
+  let small = serialCertificate smallN
+  let large = serialCertificate largeN
+  let (smallTime, smallLen) = bestOf 5 (_ => serialLength small)
+  let (largeTime, largeLen) = bestOf 5 (_ => serialLength large)
+  expectAll [
+    expectEqual (Ok smallN, Ok largeN) (smallLen, largeLen),
+    expectLessThan (10.0 * smallTime) largeTime,
+  ]

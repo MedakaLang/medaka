@@ -47,7 +47,12 @@ x509Boundary = { xcryptoBoundary |
 -- real-tree test judges. A module in `lib/` that is not listed here makes it
 -- red, as does a listed module that is missing.
 expectedLib : List String
-expectedLib = ["lib/algorithms.mdk", "lib/der.mdk", "lib/parse_error.mdk"]
+expectedLib = [
+  "lib/algorithms.mdk",
+  "lib/certificate.mdk",
+  "lib/der.mdk",
+  "lib/parse_error.mdk",
+]
 
 -- | The `.mdk` files under `lib` of the project at `projectDir`, relative to
 -- it, sorted.

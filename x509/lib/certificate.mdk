@@ -1,0 +1,378 @@
+{- | The X.509 v3 certificate envelope (RFC 5280 § 4.1), read strictly.
+
+   `certificateFromDer` reads `Certificate ::= SEQUENCE { tbsCertificate,
+   signatureAlgorithm, signatureValue BIT STRING }` and nothing after it
+   (§ 4.1.1), and the `TBSCertificate` (§ 4.1.2) field by field, in this
+   order, with nothing after its last field:
+
+   1. `[0] EXPLICIT version`, exactly INTEGER 2 (v3). An absent field, which
+      is v1, and every other number are refused as `Unsupported`.
+   2. The serial number, an INTEGER kept as encoded: zero, a negative number
+      and a long one are read (§ 4.1.2.2 asks users to handle them).
+   3. `signature`, an AlgorithmIdentifier, which must be byte for byte the
+      outer `signatureAlgorithm` (§ 4.1.1.2): a difference is `Mismatch`.
+   4. `issuer` and `subject`, a Name (§ 4.1.2.4): a SEQUENCE of RDNs, each a
+      non-empty SET of attributes, each a SEQUENCE of a type OID and a value of
+      any tag. An empty Name is read. The order inside a SET is not checked.
+   5. `validity`, a SEQUENCE of exactly two times, each UTCTime or
+      GeneralizedTime (§ 4.1.2.5). The order of the two is not checked.
+   6. `subjectPublicKeyInfo`, read through `lib.algorithms`: a key of an
+      algorithm this client does not know is read, and `publicKeyOf` refuses
+      it later.
+   7. `[1]` issuerUniqueID and `[2]` subjectUniqueID, which are refused
+      (`Unsupported`): § 4.1.2.8 says a CA must not generate them.
+   8. The optional `[3]` field of extensions: a non-empty SEQUENCE of
+      extensions, each a SEQUENCE of an OID, an optional BOOLEAN `critical`
+      and an OCTET STRING. An empty SEQUENCE is refused, two extensions of one
+      OID are `Duplicate` (§ 4.2), and a `critical` encoded as FALSE is read as
+      FALSE although X.690 § 11.5 says DER omits a default value: it is
+      unambiguous, and certificates in use carry it. An extension's `value` is
+      the content of its OCTET STRING, not its encoding.
+
+   The signatureValue is a BIT STRING with no unused bits.
+
+   # What is not checked
+
+   This module reads syntax and decides nothing about the certificate's
+   meaning: a serial that is zero or negative, an empty issuer or subject, a
+   notBefore after notAfter, an unknown signature or key algorithm, and the
+   extensions' values are all read as they are encoded. Validation is the
+   caller's.
+
+   # Offsets
+
+   Offsets in a `ParseError` are into the bytes passed to
+   `certificateFromDer`. A `Mismatch` is at the outer algorithm and a
+   `Duplicate` at the second extension. -}
+import bytes.{Bytes}
+import list.{reverse}
+import set.{Set, has, insert}
+import time.{DateTime}
+import lib.algorithms.{
+  AlgorithmIdentifier(..),
+  SubjectPublicKeyInfo,
+  algorithmIdentifier,
+  subjectPublicKeyInfo,
+}
+import lib.der.{
+  Der,
+  Element(..),
+  Oid,
+  Tag,
+  bitStringTag,
+  booleanTag,
+  contextTag,
+  derOf,
+  element,
+  expect,
+  finish,
+  integerTag,
+  octetStringTag,
+  oidTag,
+  oidText,
+  optional,
+  sequenceTag,
+  setTag,
+  windowBytes,
+  windowOffset,
+}
+import lib.der as D
+import lib.parse_error.{ParseError(..)}
+
+-- # Structures
+
+-- | One AttributeTypeAndValue of a Name: its type, the tag of its value, and the value's content.
+public export data Attribute = Attribute {
+  attributeType : Oid,
+  valueTag : Tag,
+  value : Bytes,
+} deriving (Eq, Debug)
+
+-- | A Name: its whole SEQUENCE encoding, and its RDNs in encoded order.
+public export data Name = Name {
+  encoding : Bytes,
+  rdns : List (List Attribute),
+} deriving (Eq, Debug)
+
+-- | The two times of a Validity, as encoded.
+public export data Validity = Validity {
+  notBefore : DateTime,
+  notAfter : DateTime,
+} deriving (Eq, Debug)
+
+-- | An extension: its OID, its criticality, and the content of its OCTET STRING.
+public export data Extension = Extension {
+  extensionId : Oid,
+  critical : Bool,
+  value : Bytes,
+} deriving (Eq, Debug)
+
+{- | A certificate. `tbs` is the whole encoding of the TBSCertificate, the
+   bytes its signature covers; `extensions` are in encoded order and are
+   empty when the field is absent. -}
+public export data Certificate = Certificate {
+  tbs : Bytes,
+  serial : Bytes,
+  signatureAlgorithm : AlgorithmIdentifier,
+  issuer : Name,
+  validity : Validity,
+  subject : Name,
+  publicKeyInfo : SubjectPublicKeyInfo,
+  extensions : List Extension,
+  signature : Bytes,
+} deriving (Eq, Debug)
+
+-- # Names
+
+{- | The attribute at the start of `d` and the rest: a SEQUENCE of an OID and
+   one value of any tag, and nothing after them. -}
+attribute : Der -> Result ParseError (Attribute, Der)
+attribute d = do
+  (seq, rest) <- expect sequenceTag d
+  (typeElement, afterType) <- expect oidTag seq.content
+  attributeType <- D.oid typeElement.content
+  (valueElement, afterValue) <- element afterType
+  finish afterValue
+  Ok (
+    Attribute {
+      attributeType = attributeType,
+      valueTag = valueElement.tag,
+      value = windowBytes valueElement.content,
+    },
+    rest,
+  )
+
+-- | The attributes from `d` to its end, onto `acc` reversed.
+attributesFrom : Der -> List Attribute -> Result ParseError (List Attribute)
+attributesFrom d acc =
+  if D.isEmpty d then
+    Ok (reverse acc)
+  else match attribute d
+    Err err => Err err
+    Ok (a, rest) => attributesFrom rest (a :: acc)
+
+-- | The attributes of one RDN's content: SET SIZE (1..MAX), so at least one.
+rdn : Der -> Result ParseError (List Attribute)
+rdn d = do
+  (first, rest) <- attribute d
+  attributesFrom rest [first]
+
+-- | The RDNs from `d` to its end, onto `acc` reversed.
+rdnsFrom : Der ->
+  List (List Attribute) ->
+  Result ParseError (List (List Attribute))
+rdnsFrom d acc =
+  if D.isEmpty d then
+    Ok (reverse acc)
+  else match expect setTag d
+    Err err => Err err
+    Ok (s, rest) => match rdn s.content
+      Err err => Err err
+      Ok attributes => rdnsFrom rest (attributes :: acc)
+
+-- | The Name at the start of `d` and the rest.
+readName : Der -> Result ParseError (Name, Der)
+readName d = do
+  (seq, rest) <- expect sequenceTag d
+  rdns <- rdnsFrom seq.content []
+  Ok (Name { encoding = windowBytes seq.encoding, rdns = rdns }, rest)
+
+-- # Validity
+
+-- | The Validity at the start of `d` and the rest: exactly two times.
+readValidity : Der -> Result ParseError (Validity, Der)
+readValidity d = do
+  (seq, rest) <- expect sequenceTag d
+  (first, afterFirst) <- element seq.content
+  notBefore <- D.time first
+  (second, afterSecond) <- element afterFirst
+  notAfter <- D.time second
+  finish afterSecond
+  Ok (Validity { notBefore = notBefore, notAfter = notAfter }, rest)
+
+-- # Extensions
+
+-- | The criticality an optional BOOLEAN states: FALSE when it is absent.
+criticalOf : Option Element -> Result ParseError Bool
+criticalOf None = Ok False
+criticalOf (Some e) = D.boolean e.content
+
+-- | The extension at the start of `d` and the rest.
+extension : Der -> Result ParseError (Extension, Der)
+extension d = do
+  (seq, rest) <- expect sequenceTag d
+  (idElement, afterId) <- expect oidTag seq.content
+  extensionId <- D.oid idElement.content
+  (flag, afterFlag) <- optional booleanTag afterId
+  critical <- criticalOf flag
+  (valueElement, afterValue) <- expect octetStringTag afterFlag
+  finish afterValue
+  Ok (
+    Extension {
+      extensionId = extensionId,
+      critical = critical,
+      value = windowBytes valueElement.content,
+    },
+    rest,
+  )
+
+-- | The OID of an extension.
+idOf : Extension -> Oid
+idOf (Extension { extensionId = o }) = o
+
+{- | The extensions from `d` to its end, onto `acc` reversed; `seen` holds the
+   OIDs read so far, so the check for a second one costs `log n`. -}
+extensionsFrom : Der ->
+  Set Oid ->
+  List Extension ->
+  Result ParseError (List Extension)
+extensionsFrom d seen acc =
+  if D.isEmpty d then
+    Ok (reverse acc)
+  else match extension d
+    Err err => Err err
+    Ok (ext, rest) =>
+      if has (idOf ext) seen then
+        Err (Duplicate (windowOffset d) "extension \{oidText (idOf ext)}")
+      else
+        extensionsFrom rest (insert (idOf ext) seen) (ext :: acc)
+
+{- | The `[3]` field at the start of `d`, when there is one, and the rest:
+   the extensions in encoded order, and none when the field is absent. -}
+readExtensions : Der -> Result ParseError (List Extension, Der)
+readExtensions d = do
+  (field, rest) <- optional (contextTag True 3) d
+  match field
+    None => Ok ([], rest)
+    Some e => do
+      (seq, afterSeq) <- expect sequenceTag e.content
+      finish afterSeq
+      if D.isEmpty seq.content then
+        Err
+          (BadContent
+            (windowOffset seq.encoding)
+            "Extensions"
+            "an empty SEQUENCE, where SIZE (1..MAX) is due")
+      else do
+        exts <- extensionsFrom seq.content empty []
+        Ok (exts, rest)
+
+-- # The TBSCertificate
+
+{- | The window after the `[0]` version field at the start of `d`, which must
+   be v3, INTEGER 2. -}
+readVersion : Der -> Result ParseError Der
+readVersion d = do
+  (field, rest) <- optional (contextTag True 0) d
+  match field
+    None =>
+      Err
+        (Unsupported
+          (windowOffset d)
+          "version v1, the version field is absent: only v3 is read")
+    Some e => do
+      (v, afterV) <- expect integerTag e.content
+      finish afterV
+      n <- D.smallInteger v.content
+      if n == 2 then
+        Ok rest
+      else
+        Err
+          (Unsupported
+            (windowOffset v.encoding)
+            "version INTEGER \{n}: only v3, INTEGER 2, is read")
+
+{- | The window after the unique identifier `[n]` when `d` starts with none,
+   else the refusal. -}
+refuseUniqueId : Int -> String -> Der -> Result ParseError Der
+refuseUniqueId n name d = do
+  (field, rest) <- optional (contextTag False n) d
+  match field
+    None => Ok rest
+    Some e =>
+      Err
+        (Unsupported
+          (windowOffset e.encoding)
+          "the \{name} (RFC 5280 § 4.1.2.8)")
+
+-- | The bytes of an AlgorithmIdentifier's encoding.
+encodingOf : AlgorithmIdentifier -> Bytes
+encodingOf (AlgorithmIdentifier { encoding = enc }) = enc
+
+{- | `Ok` when the TBS's `signature` and the outer `signatureAlgorithm` are the
+   same bytes (RFC 5280 § 4.1.1.2); the refusal is at the outer one. -}
+sameAlgorithm : Element ->
+  AlgorithmIdentifier ->
+  AlgorithmIdentifier ->
+  Result ParseError Unit
+sameAlgorithm outerElement inner outer =
+  if encodingOf inner == encodingOf outer then
+    Ok ()
+  else
+    Err
+      (Mismatch
+        (windowOffset outerElement.encoding)
+        "the signature algorithm of the TBSCertificate and the certificate's")
+
+{- | The certificate whose TBSCertificate is `tbsElement`, signed under the
+   outer `outerElement` with `signature`. -}
+readTbs : Element ->
+  Element ->
+  AlgorithmIdentifier ->
+  Bytes ->
+  Result ParseError Certificate
+readTbs tbsElement outerElement outer signature = do
+  afterVersion <- readVersion tbsElement.content
+  (serialElement, afterSerial) <- expect integerTag afterVersion
+  serial <- D.integer serialElement.content
+  (innerElement, afterInner) <- expect sequenceTag afterSerial
+  inner <- algorithmIdentifier innerElement
+  sameAlgorithm outerElement inner outer
+  (issuer, afterIssuer) <- readName afterInner
+  (validity, afterValidity) <- readValidity afterIssuer
+  (subject, afterSubject) <- readName afterValidity
+  (keyElement, afterKey) <- expect sequenceTag afterSubject
+  publicKeyInfo <- subjectPublicKeyInfo keyElement
+  afterIssuerId <- refuseUniqueId 1 "issuerUniqueID" afterKey
+  afterSubjectId <- refuseUniqueId 2 "subjectUniqueID" afterIssuerId
+  (extensions, afterExtensions) <- readExtensions afterSubjectId
+  finish afterExtensions
+  Ok Certificate {
+    tbs = windowBytes tbsElement.encoding,
+    serial = serial,
+    signatureAlgorithm = outer,
+    issuer = issuer,
+    validity = validity,
+    subject = subject,
+    publicKeyInfo = publicKeyInfo,
+    extensions = extensions,
+    signature = signature,
+  }
+
+-- # The Certificate
+
+{- | The one certificate `input` holds, and nothing after it. The outer
+   structure is read first (the three elements, the signature algorithm and
+   the signature BIT STRING), then the TBSCertificate. -}
+export
+certificateFromDer : Bytes -> Result ParseError Certificate
+certificateFromDer input = do
+  (cert, rest) <- expect sequenceTag (derOf input)
+  finish rest
+  (tbsElement, afterTbs) <- expect sequenceTag cert.content
+  (algorithmElement, afterAlgorithm) <- expect sequenceTag afterTbs
+  (signatureElement, afterSignature) <- expect bitStringTag afterAlgorithm
+  finish afterSignature
+  outer <- algorithmIdentifier algorithmElement
+  signature <- D.octets signatureElement.content
+  readTbs tbsElement algorithmElement outer signature
+
+-- | Whether `ext` is the extension with OID `wanted`.
+isNamed : Oid -> Extension -> Bool
+isNamed wanted ext = idOf ext == wanted
+
+-- | The extension of `cert` with the OID `wanted`, which the certificate holds at most once.
+export
+extensionNamed : Oid -> Certificate -> Option Extension
+extensionNamed wanted (Certificate { extensions = exts }) =
+  find (isNamed wanted) exts
