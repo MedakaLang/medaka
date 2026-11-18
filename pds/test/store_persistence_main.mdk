@@ -147,6 +147,7 @@ import shell.layout.{
   deletedName,
   flatPlace,
   hostedAccounts,
+  listingRefusalMessage,
   readLayout,
   writeGenesisProgress,
   writeLayout,
@@ -1533,7 +1534,7 @@ loadAccount dir hosted = do
 runMultiStart : String -> <FileRead, FileWrite, IO> Unit
 runMultiStart dir =
   let planned = do
-    hosted <- hostedAccounts (dataDirAt dir)
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
     accounts <- traverse (account => loadAccount dir account) hosted
     planStart dir accounts
   match planned
@@ -1598,7 +1599,8 @@ multiSurvey dir = match eventLogRead (dataDirAt dir) 0
       Err message => println "NEXT unreadable \{message}"
       Ok next => println "NEXT \{intToString next}"
     match hostedAccounts (dataDirAt dir)
-      Err message => println "GENESIS-FILE unreadable \{message}"
+      Err refusal =>
+        println "GENESIS-FILE unreadable \{listingRefusalMessage refusal}"
       Ok hosted =>
         let () =
           each
@@ -1719,7 +1721,7 @@ runLayoutSurvey dir =
     Err message => println "LAYOUT ERR \{message}"
     Ok layout => println "LAYOUT \{layoutWord layout}"
   let () = match hostedAccounts (dataDirAt dir)
-    Err message => println "HOSTED ERR \{message}"
+    Err refusal => println "HOSTED ERR \{listingRefusalMessage refusal}"
     Ok accounts => println "HOSTED \{debug (map H.accountDid accounts)}"
   println "LAYOUT-SURVEY: OK"
 

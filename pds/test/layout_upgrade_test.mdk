@@ -50,6 +50,7 @@ import shell.layout.{
   Layout(..),
   accountDataDir,
   hostedAccounts,
+  listingRefusalMessage,
   readGenesisProgress,
   readLayout,
 }
@@ -536,7 +537,7 @@ loadedAsServe : String ->
 loadedAsServe scratch = do
   let dir = dataDirAt "\{scratch}/data"
   layout <- readLayout dir
-  hosted <- hostedAccounts dir
+  hosted <- mapErr listingRefusalMessage (hostedAccounts dir)
   rows <- traverse
     (hostedAccount => do
       keyText <- readFile

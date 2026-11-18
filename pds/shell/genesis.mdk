@@ -84,6 +84,7 @@ import shell.layout.{
   accountDataDir,
   accountPlace,
   genesisPath,
+  listingRefusalMessage,
   placeAccount,
   placeHome,
   placeLog,
@@ -278,7 +279,7 @@ planOver : DataDir d ->
   List Account ->
   <FileRead d> Result String (GenesisPlan d)
 planOver log next quartets hosted accounts = do
-  tombstones <- tombstonesIn log accounts
+  tombstones <- mapErr listingRefusalMessage (tombstonesIn log accounts)
   deleted <- traverse
     (tombstone =>
       map

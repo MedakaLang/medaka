@@ -87,6 +87,7 @@ import shell.dirlock.{
 import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   Layout(..),
+  ListingRefusal(..),
   accountDataDir,
   accountDirOf,
   accountEntryLinked,
@@ -97,6 +98,7 @@ import shell.layout.{
   accountsDirIn,
   hostedAccounts,
   layoutNames,
+  listingRefusalMessage,
   readGenesisProgress,
   readHostedStatus,
   readIfPresent,
@@ -104,7 +106,6 @@ import shell.layout.{
   readTombstoneStatus,
   sameDidIn,
   statusName,
-  statusPath,
   tombstoneDid,
   tombstoneDirOf,
   tombstoneEntryOf,
@@ -190,6 +191,7 @@ public export data AccountStatusRefusal =
   | StatusLayoutUnreadable String
   | StatusLayoutLegacy (List String)
   | StatusListingRefused String
+  | StatusEntryOutside String String
   | NotHosted String
   | Deleted String
   | StatusRefused String
@@ -228,8 +230,8 @@ public export data StatusOutcome =
 public export data StatusObservation = StatusObservation {
   layout : Result String Layout,
   topNames : Result String (List String),
-  hosted : Result String (List Account),
-  tombstones : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
   status : Option (Result String StatusProgress),
   genesis : Option (Result String GenesisProgress),
   tombstone : Option TombstoneObservation,
@@ -273,14 +275,20 @@ planAccountStatus verb did o = do
     Err (StatusLayoutLegacy names)
   else
     Ok ()
-  hosted <- mapErr StatusListingRefused o.hosted
-  tombstones <- mapErr StatusListingRefused o.tombstones
+  hosted <- mapErr statusListingRefusal o.hosted
+  tombstones <- mapErr statusListingRefusal o.tombstones
   if any (account => accountDid account == did) hosted then
     hostedPlan verb did hosted tombstones o
   else match o.tombstone
     Some seen if verb == Delete => resumePlan did tombstones o.staged seen
     Some _ => Err (Deleted did)
     None => Err (NotHosted did)
+
+-- The refusal a listing's refusal is.
+statusListingRefusal : ListingRefusal -> AccountStatusRefusal
+statusListingRefusal (EntryOutsideGrant path message) =
+  StatusEntryOutside path message
+statusListingRefusal (ListingFault message) = StatusListingRefused message
 
 -- A hosted account: its progress, its own open plan, then the verb.
 hostedPlan : StatusVerb ->
@@ -445,7 +453,7 @@ observeAccountStatus place did =
 -- from the same file by `readTombstoneStatus`, carries that failure, and
 -- `resumePlan` refuses on it before it consults this answer.
 ownDeletedStatus : DataDir d -> <FileRead d> Bool
-ownDeletedStatus grave = match readIfPresent (statusPath grave)
+ownDeletedStatus grave = match readIfPresent grave statusName
   Ok (Some text) => match statusDecode text
     Ok progress => statusValue progress == StatusDeleted
     Err _ => False
@@ -660,6 +668,8 @@ refusalText at (StatusLayoutLegacy names) =
   "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
 refusalText at (StatusListingRefused message) =
   "\{lineBreaksShown message}. The next start would refuse this directory too; \{writtenClause at}"
+refusalText at (StatusEntryOutside path message) =
+  "\{lineBreaksShown (listingRefusalMessage (EntryOutsideGrant path message))}. The next start would refuse this directory too; \{writtenClause at}"
 refusalText at (NotHosted did) =
   "\{did} is not hosted here: data/accounts/\{did}/ does not exist and no tombstone names it. \{writtenSentence at}"
 refusalText at (Deleted did) =

@@ -43,6 +43,31 @@ export
 dataDirAt : String -> DataDir *
 dataDirAt path = DataDir "\{path}/"
 
+-- | What a name in a directory is: not there, a directory, or anything that is
+-- not a directory (a regular file, a fifo, a socket).
+public export data EntryKind =
+  | EntryAbsent
+  | EntryDirectory
+  | EntryFile
+  deriving (Eq, Debug)
+
+{- | What the entry `name` of the directory `dir` is. Presence is decided from
+   `dir`'s own listing, never from `fileExists`: the runtime has no lstat, and
+   `fileExists` panics on a path whose symbolic link leaves the authority `d`,
+   where `listDir` and `statFile` return `Err`. So an entry that is listed but
+   cannot be examined (a link out of `d`, a dangling link, an unreadable
+   entry) is an `Err` naming the runtime's message, and only a name the
+   listing lacks is `EntryAbsent`. -}
+export
+entryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
+entryKindIn (DataDir root) name = do
+  names <- listDir root
+  if not (elem name names) then
+    Ok EntryAbsent
+  else do
+    (_, isDirectory, _, _) <- statFile "\{root}\{name}"
+    Ok (if isDirectory then EntryDirectory else EntryFile)
+
 {- | Create `path` if it is not there, and barrier the new entry into
    `parent`, the directory that holds it, which must already exist.
 

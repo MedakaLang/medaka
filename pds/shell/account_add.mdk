@@ -67,6 +67,7 @@ import shell.dirlock.{
 import shell.layout.{
   AccountCollision(..),
   Layout(..),
+  ListingRefusal(..),
   accountCollision,
   accountDataDir,
   accountKeyIn,
@@ -77,6 +78,7 @@ import shell.layout.{
   handleKey,
   hostedAccounts,
   layoutNames,
+  listingRefusalMessage,
   sameDidIn,
   tombstoneDid,
   tombstonesIn,
@@ -113,6 +115,7 @@ public export data AccountAddRefusal =
   | UnreadableLayout String
   | LegacyLayout (List String)
   | ListingRefused String
+  | AddEntryOutside String String
   | AlreadyHosted String
   | AddTombstoned String String
   | HostedPasswordDiffers String
@@ -167,8 +170,8 @@ data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
 public export data AddObservation = AddObservation {
   layout : Result String Layout,
   topNames : Result String (List String),
-  hosted : Result String (List Account),
-  tombstones : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
   stagingBlocked : Option String,
   key : Bool,
   password : Bool,
@@ -208,8 +211,8 @@ planAccountAdd account o = do
     Err (LegacyLayout names)
   else
     Ok ()
-  hosted <- mapErr ListingRefused o.hosted
-  tombstones <- mapErr ListingRefused o.tombstones
+  hosted <- mapErr addListingRefusal o.hosted
+  tombstones <- mapErr addListingRefusal o.tombstones
   match find (other => accountDid other == accountDid account) hosted
     Some stored => hostedPlan account stored o
     None => do
@@ -227,6 +230,12 @@ planAccountAdd account o = do
         (AddCreate
           ((if layout == LayoutFresh then [WriteLayout] else [])
             ++ [StageAccount, CommitAccount, RemovePassword]))
+
+-- The refusal a listing's refusal is.
+addListingRefusal : ListingRefusal -> AccountAddRefusal
+addListingRefusal (EntryOutsideGrant path message) =
+  AddEntryOutside path message
+addListingRefusal (ListingFault message) = ListingRefused message
 
 -- An account already listed as `stored`: finish it when its password file
 -- verifies against its credential and `--handle` is the stored handle (A6),
@@ -480,6 +489,8 @@ refusalText _ (UnreadableLayout message) = message
 refusalText at (LegacyLayout names) =
   "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
 refusalText _ (ListingRefused message) = message
+refusalText _ (AddEntryOutside path message) =
+  listingRefusalMessage (EntryOutsideGrant path message)
 refusalText at (AlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and \{writtenClause at}"
 refusalText at (AddTombstoned did name) =

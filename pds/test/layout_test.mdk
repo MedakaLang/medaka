@@ -37,12 +37,14 @@ import shell.account_add.{
 import shell.datadir.{DataDir(..), dataDirAt}
 import shell.layout.{
   Layout(..),
+  ListingRefusal(..),
   accountDataDir,
   accountKeyPath,
   accountPasswordPath,
   accountSecretsDir,
   createAccount,
   hostedAccounts,
+  listingRefusalMessage,
   readLayout,
   tombstoneDid,
   tombstonesIn,
@@ -55,7 +57,7 @@ import test.{
   expectErrContains,
 }
 import test.vector_runner.{expectInScratch, inScratch}
-import scratch_support.{fixtureKeyHex, mustAccount}
+import scratch_support.{fixtureKeyHex, mustAccount, run}
 
 -- # Scratch directories
 
@@ -92,7 +94,10 @@ hostedOf : List (String, String) ->
   <Exec, FileRead, FileWrite> Result String (List String)
 hostedOf entries =
   readPlanted
-    (dir => map (map accountDid) (hostedAccounts (dataDirAt dir)))
+    (dir =>
+      map
+        (map accountDid)
+        (mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))))
     entries
 
 -- The tombstones a scratch directory holding `entries` has, as DIDs, beside
@@ -102,8 +107,10 @@ tombstonesOf : List (String, String) ->
 tombstonesOf entries =
   readPlanted
     (dir => do
-      hosted <- hostedAccounts (dataDirAt dir)
-      tombstones <- tombstonesIn (dataDirAt dir) hosted
+      hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+      tombstones <- mapErr
+        listingRefusalMessage
+        (tombstonesIn (dataDirAt dir) hosted)
       Ok (map tombstoneDid tombstones))
     entries
 
@@ -241,7 +248,46 @@ test "the tombstones are the directories under .deleted, ascending by DID, each 
     expectErrContains
       "no genesis file to derive one from"
       (tombstonesOf [("accounts/.deleted/\{didB}/", "")]),
+    expectErrContains
+      "it is not a directory"
+      (tombstonesOf [
+        ("accounts/.deleted/", ""),
+        ("accounts/.deleted/\{didB}", ""),
+      ]),
   ]
+
+-- The entry a listing refused as unexaminable, if it did.
+refusedEntry : Result ListingRefusal a -> Option String
+refusedEntry (Err (EntryOutsideGrant path _)) = Some path
+refusedEntry _ = None
+
+test "an entry of accounts/ that is listed but cannot be examined is refused naming it, however late it sorts (EntryOutsideGrant)" = expectInScratch
+  (dir => expectEqual (Ok (Some "\{dir}/accounts/zz-link")) (do
+    () <- plant dir (accountFiles didA "a.layout.test" "unplanned\n")
+    () <- run "ln" ["-s", "../nowhere", "\{dir}/accounts/zz-link"]
+    Ok (refusedEntry (hostedAccounts (dataDirAt dir)))))
+
+test "an entry of accounts/.deleted/ that is listed but cannot be examined is refused naming it (EntryOutsideGrant)" = expectInScratch
+  (dir => expectEqual (Ok (Some "\{dir}/accounts/.deleted/\{didB}")) (do
+    () <- plant
+      dir
+      (accountFiles didA "a.layout.test" "unplanned\n"
+        ++ [("accounts/.deleted/", "")])
+    () <- run "ln" ["-s", "../../nowhere", "\{dir}/accounts/.deleted/\{didB}"]
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+    Ok (refusedEntry (tombstonesIn (dataDirAt dir) hosted))))
+
+test "a link that stays inside the data directory is read through" = expectInScratch
+  (dir => expectEqual (Ok [didA]) (do
+    () <- plant dir [
+      ("accounts/", ""),
+      ("store/\{didA}/", ""),
+      ("store/\{didA}/handle", "a.layout.test\n"),
+      ("store/\{didA}/genesis", "unplanned\n"),
+    ]
+    () <- run "ln" ["-s", "../store/\{didA}", "\{dir}/accounts/\{didA}"]
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+    Ok (map accountDid hosted)))
 
 test "a directory whose name is not a DID is refused" =
   expectErrContains
@@ -410,7 +456,7 @@ createdIn dir = do
     (fixtureCredential ())
   home <- listDir "\{dir}/accounts/\{didA}"
   staging <- listDir "\{dir}/accounts/.staging"
-  hosted <- hostedAccounts (dataDirAt dir)
+  hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
   genesis <- readFile "\{dir}/accounts/\{didA}/genesis"
   Ok (sort home, staging, map accountDid hosted, genesis)
 
