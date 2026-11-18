@@ -1666,7 +1666,7 @@ damagedStatements = refuse "notnull" [
   "SELECT * FROM t; SELECT *",
 ]
 
--- `sqlite3` answers 19 (NOT NULL) or 19 (UNIQUE on the rowid alias).
+-- `sqlite3` answers 19 for each: NOT NULL, or UNIQUE on the rowid alias.
 
 notNullViolations : List Case
 notNullViolations = refuse "notnull" [

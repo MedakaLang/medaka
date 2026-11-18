@@ -1,6 +1,6 @@
 -- | In-language test for the database VALUE: `Db` is built from `Bytes`, the
 --   empty `Bytes` and `emptyDb` are the same database, every builder answers
---   `Result String Bytes`, and an image that does not read is refused with the
+--   `Result DbError Bytes`, and an image that does not read is refused with the
 --   class whose code `sqlite3` exits with on the same bytes.
 --
 -- `emptyDb`'s bytes are checked against the real `sqlite3` by the
@@ -228,9 +228,8 @@ scanCode img = mapErr snd (scanRefusedAs img)
 
 -- A header `sqlite3` calls "not a database" (26) is `NotADatabase` whether or
 -- not its 100 bytes parse.  A write version of 3 and a read version of 0 are
--- no refusal, and the page-count field, which `sqlite3` checks against the file
--- (11 for 9 and 9999 here), is not read, so the image answers.  Measured with
--- `sqlite3` 3.46.1 on a real two-page file with the same bytes patched.
+-- no refusal, and the page-count field, which `sqlite3` checks against the file,
+-- is not read, so the image answers.
 test "fromBytes refuses a header sqlite3 calls not-a-database, whether or not it parses" = expectAll
   [
     expectEqual (Err 26) (scanCode (builtPatchedAll [(16, 3), (17, 232)])),

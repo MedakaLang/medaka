@@ -130,8 +130,7 @@ parseHeader = defer
 --   fractions 64, 32, 32 at bytes 21 to 23, a page size that is a power of two
 --   from 512 to 65536 and a usable size of at least 480, where a byte past the
 --   end of a short file reads as 0.  A file that fails this is "not a database"
---   (26); one that passes and still does not read is malformed (11).  Measured
---   on prefixes of a real file: 2 to 23 bytes fail, 24 bytes and more pass.
+--   (26); one that passes and still does not read is malformed (11).
 --
 -- > isDatabaseHeader (fromU8Array [|83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0|])
 -- False

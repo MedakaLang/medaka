@@ -392,8 +392,8 @@ test "a seek through an index naming a missing rowid is Corrupt and the query re
         corruptIndexDb),
   ]
 
--- The planner no longer flattens the seek's refusal: the engine answers it
--- with its class.
+-- The planner does not flatten the seek's refusal: the engine answers it with
+-- its class.
 test "the engine answers the corrupt index seek with Corrupt" =
   expectEqual
     (Ok
