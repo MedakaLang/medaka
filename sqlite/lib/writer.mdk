@@ -29,6 +29,7 @@ import lib.dbwriter.{
   buildDatabaseMultiWithIndexes,
 }
 import bytes.{Bytes}
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import string.{join, toUpper}
@@ -115,14 +116,16 @@ schemaIpkIndex (TableSchema { columns, ... }) =
 -- ---------------------------------------------------------------------------
 
 -- | Validate that every row has exactly `expected` cells.
-validateRows : Int -> List (List Cell) -> Result String Unit
+validateRows : Int -> List (List Cell) -> Result DbError Unit
 validateRows _ [] = Ok ()
 validateRows expected (r :: rest) =
   let got = length r
   if got == expected then
     validateRows expected rest
   else
-    Err "row has \{intToString got} cells, expected \{intToString expected}"
+    Err
+      (SqlError
+        "row has \{intToString got} cells, expected \{intToString expected}")
 
 -- ---------------------------------------------------------------------------
 -- One-shot write API
@@ -143,7 +146,7 @@ validateRows expected (r :: rest) =
 --   no size limit on a TEXT/BLOB value.
 -- * Returns `Err` on a row width mismatch or an IPK type mismatch.
 export
-buildTable : TableSchema -> List (List Cell) -> Result String Bytes
+buildTable : TableSchema -> List (List Cell) -> Result DbError Bytes
 buildTable schema rows = match schema
   TableSchema { schemaTableName = name, columns } => do
     let colCount = length columns
@@ -168,7 +171,7 @@ buildTable schema rows = match schema
 -- validating row width and deriving the CREATE text + IPK index from the
 -- schema.  Pure (Result monad); no effect.
 tableSpec : (TableSchema, List (List Cell)) ->
-  Result String (String, String, Option Int, List (List Cell))
+  Result DbError (String, String, Option Int, List (List Cell))
 tableSpec (schema, rows) = match schema
   TableSchema { schemaTableName = name, columns } => do
     let colCount = length columns
@@ -181,7 +184,7 @@ tableSpec (schema, rows) = match schema
 -- validation error.
 collectSpecs : List (TableSchema, List (List Cell)) ->
   List (String, String, Option Int, List (List Cell)) ->
-  Result String (List (String, String, Option Int, List (List Cell)))
+  Result DbError (List (String, String, Option Int, List (List Cell)))
 collectSpecs [] acc = Ok (reverse acc)
 collectSpecs (t :: rest) acc = do
   spec <- tableSpec t
@@ -192,7 +195,7 @@ collectSpecs (t :: rest) acc = do
 -- same image as `buildTable` (both route through the parameterized page
 -- builder).
 export
-buildTables : List (TableSchema, List (List Cell)) -> Result String Bytes
+buildTables : List (TableSchema, List (List Cell)) -> Result DbError Bytes
 buildTables tables = do
   specs <- collectSpecs tables []
   buildDatabaseMulti specs
@@ -209,19 +212,21 @@ buildTables tables = do
 -- byte-identical to the auto-rowid path.  Rows must be in rowid-ascending order.
 
 -- | Validate that every explicit-rowid row has exactly `expected` cells.
-validateRowsExplicit : Int -> List (Int, List Cell) -> Result String Unit
+validateRowsExplicit : Int -> List (Int, List Cell) -> Result DbError Unit
 validateRowsExplicit _ [] = Ok ()
 validateRowsExplicit expected ((_, r) :: rest) =
   let got = length r
   if got == expected then
     validateRowsExplicit expected rest
   else
-    Err "row has \{intToString got} cells, expected \{intToString expected}"
+    Err
+      (SqlError
+        "row has \{intToString got} cells, expected \{intToString expected}")
 
 -- | Convert one explicit-rowid `(schema, rows)` entry into the low-level
 -- dbwriter spec, validating row width and deriving CREATE text + IPK index.
 tableSpecExplicit : (TableSchema, List (Int, List Cell)) ->
-  Result String (String, String, Option Int, List (Int, List Cell))
+  Result DbError (String, String, Option Int, List (Int, List Cell))
 tableSpecExplicit (schema, rows) = match schema
   TableSchema { schemaTableName = name, columns } => do
     let colCount = length columns
@@ -232,7 +237,7 @@ tableSpecExplicit (schema, rows) = match schema
 
 collectSpecsExplicit : List (TableSchema, List (Int, List Cell)) ->
   List (String, String, Option Int, List (Int, List Cell)) ->
-  Result String (List (String, String, Option Int, List (Int, List Cell)))
+  Result DbError (List (String, String, Option Int, List (Int, List Cell)))
 collectSpecsExplicit [] acc = Ok (reverse acc)
 collectSpecsExplicit (t :: rest) acc = do
   spec <- tableSpecExplicit t
@@ -241,7 +246,7 @@ collectSpecsExplicit (t :: rest) acc = do
 -- | Build the byte image of a multi-table database from explicit-rowid entries.
 export
 buildTablesExplicit : List (TableSchema, List (Int, List Cell)) ->
-  Result String Bytes
+  Result DbError Bytes
 buildTablesExplicit tables = do
   specs <- collectSpecsExplicit tables []
   buildDatabaseMultiExplicit specs
@@ -268,7 +273,7 @@ export
 buildTableWithIndexes : TableSchema ->
   List (List Cell) ->
   List (String, String) ->
-  Result String Bytes
+  Result DbError Bytes
 buildTableWithIndexes schema rows indexes = match schema
   TableSchema { schemaTableName = name, columns } => do
     let colCount = length columns
@@ -285,7 +290,7 @@ collectIndexSpecs : String ->
   List (List Cell) ->
   List (String, String) ->
   List (String, String, String, List (Cell, Int)) ->
-  Result String (List (String, String, String, List (Cell, Int)))
+  Result DbError (List (String, String, String, List (Cell, Int)))
 collectIndexSpecs tbl cols ipk rows xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
@@ -299,7 +304,7 @@ oneIndexSpec : String ->
   List (List Cell) ->
   String ->
   String ->
-  Result String (String, String, String, List (Cell, Int))
+  Result DbError (String, String, String, List (Cell, Int))
 oneIndexSpec tbl cols ipk rows idxName col = do
   colIdx <- requireColumn tbl col (columnIndexOf cols col)
   _ <- refuseIpkIndex tbl col colIdx ipk
@@ -307,16 +312,17 @@ oneIndexSpec tbl cols ipk rows idxName col = do
   let sql = "CREATE INDEX \{idxName} ON \{tbl} (\{col})"
   Ok (idxName, tbl, sql, entries)
 
-requireColumn : String -> String -> Option Int -> Result String Int
+requireColumn : String -> String -> Option Int -> Result DbError Int
 requireColumn _ _ (Some i) = Ok i
 requireColumn tbl col None =
-  Err "cannot index unknown column '\{col}' on table '\{tbl}'"
+  Err (SqlError "cannot index unknown column '\{col}' on table '\{tbl}'")
 
-refuseIpkIndex : String -> String -> Int -> Option Int -> Result String Unit
+refuseIpkIndex : String -> String -> Int -> Option Int -> Result DbError Unit
 refuseIpkIndex tbl col colIdx (Some p) =
   if colIdx == p then
     Err
-      "cannot index the INTEGER PRIMARY KEY column '\{col}' of '\{tbl}' — it is the rowid alias (v1 limitation)"
+      (Unsupported
+        "cannot index the INTEGER PRIMARY KEY column '\{col}' of '\{tbl}' — it is the rowid alias (v1 limitation)")
   else
     Ok ()
 refuseIpkIndex _ _ _ None = Ok ()
@@ -339,7 +345,7 @@ indexEntries : Option Int ->
   Int ->
   List (List Cell) ->
   List (Cell, Int) ->
-  Result String (List (Cell, Int))
+  Result DbError (List (Cell, Int))
 indexEntries ipk colIdx auto0 xs0 acc0 = go auto0 xs0 acc0
   where
     go _ [] acc = Ok (reverse acc)
@@ -348,14 +354,15 @@ indexEntries ipk colIdx auto0 xs0 acc0 = go auto0 xs0 acc0
       let key = keyOf colIdx row
       go (auto + 1) rest ((key, rid) :: acc)
 
-rowidOfRow : Option Int -> Int -> List Cell -> Result String Int
+rowidOfRow : Option Int -> Int -> List Cell -> Result DbError Int
 rowidOfRow None auto _ = Ok auto
 rowidOfRow (Some p) _ cells = match get p cells
   Some (CInt v) => Ok v
-  Some (CInt64 x) => Err (W.rowidRangeMessage x)
+  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
   _ =>
     Err
-      "INTEGER PRIMARY KEY column must be a non-NULL integer to build an index"
+      (Mismatch
+        "INTEGER PRIMARY KEY column must be a non-NULL integer to build an index")
 
 keyOf : Int -> List Cell -> Cell
 keyOf colIdx row = optionOr CNull (get colIdx row)

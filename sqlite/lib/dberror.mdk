@@ -63,3 +63,19 @@ export impl Display DbError where
   display (IoError m) = m
   display (Unsupported m) = m
   display (Internal m) = m
+
+-- | The same class with its message rewritten, for a layer that names the
+-- step a failure happened in without changing what kind of failure it was.
+--
+-- > mapMessage (m => "data page: " ++ m) (Unsupported "table exceeds one page")
+-- Unsupported "data page: table exceeds one page"
+export
+mapMessage : (String -> String) -> DbError -> DbError
+mapMessage f (SqlError m) = SqlError (f m)
+mapMessage f (ConstraintFailed m) = ConstraintFailed (f m)
+mapMessage f (Mismatch m) = Mismatch (f m)
+mapMessage f (Corrupt m) = Corrupt (f m)
+mapMessage f (NotADatabase m) = NotADatabase (f m)
+mapMessage f (IoError m) = IoError (f m)
+mapMessage f (Unsupported m) = Unsupported (f m)
+mapMessage f (Internal m) = Internal (f m)

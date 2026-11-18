@@ -98,6 +98,7 @@ import bytebuilder.{
 }
 import bytes.{Bytes, fromArray, fromU8Array}
 import list.{reverse, get, sortBy}
+import lib.dberror.{DbError(..), mapMessage}
 import lib.header.{magicBytes}
 import lib.varint.{sqVarintBytes}
 import lib.overflow.{
@@ -246,7 +247,7 @@ encodeLeafCell rowid recBytes =
 --   leaf cells (each a full `[len][rowid][record]` byte array), in
 --   rowid-ascending order.  `hdrOff` = 0 for page 2, 100 for page 1.
 --   Returns `Err` if the cells + pointer array overflow the page.
-buildLeafPage : Int -> List (Array Int) -> Result String (Array Int)
+buildLeafPage : Int -> List (Array Int) -> Result DbError (Array Int)
 buildLeafPage hdrOff cells = do
   let nCells = length cells
   let page = arrayMake pageSize 0
@@ -281,7 +282,7 @@ packCells : Array Int ->
   Int ->
   Int ->
   String ->
-  Result String Int
+  Result DbError Int
 packCells page xs0 cpStart contentTop0 floor i0 errMsg = go xs0 contentTop0 i0
   where
     go [] contentTop _i = Ok contentTop
@@ -289,7 +290,7 @@ packCells page xs0 cpStart contentTop0 floor i0 errMsg = go xs0 contentTop0 i0
       let clen = arrayLength cell
       let newTop = contentTop - clen
       if newTop < floor then
-        Err errMsg
+        Err (Unsupported errMsg)
       else
         -- Blit the cell bytes into the page at newTop.
         blit cell 0 page newTop clen
@@ -387,7 +388,7 @@ writeInteriorHeader page nCells contentStart rightmost =
 --   entries plus the right-most child page number.  Returns `Err` if the
 --   interior cells overflow a single interior page (multi-interior trees are
 --   not supported).
-buildInteriorPage : List (Int, Int) -> Int -> Result String (Array Int)
+buildInteriorPage : List (Int, Int) -> Int -> Result DbError (Array Int)
 buildInteriorPage entries rightmost = do
   let nCells = length entries
   let page = arrayMake pageSize 0
@@ -549,10 +550,10 @@ emptyImage =
 
 -- The packed form of a finished image.  An element outside 0..255 is a defect
 -- of the builder, answered as `Err` rather than masked into a wrong database.
-imageBytes : Array Int -> Result String Bytes
+imageBytes : Array Int -> Result DbError Bytes
 imageBytes img =
   toResult
-    "dbwriter: the database image holds an element outside 0..255"
+    (Internal "dbwriter: the database image holds an element outside 0..255")
     (fromArray img)
 
 -- ---------------------------------------------------------------------------
@@ -567,14 +568,15 @@ imageBytes img =
 
 -- | Determine the rowid for a row given the optional IPK column index and the
 --   auto-increment fallback `autoRowid`.
-rowidFor : Option Int -> Int -> List Cell -> Result String Int
+rowidFor : Option Int -> Int -> List Cell -> Result DbError Int
 rowidFor None autoRowid _ = Ok autoRowid
 rowidFor (Some p) _ cells = match get p cells
-  None => Err "IPK column index out of range for row"
+  None => Err (SqlError "IPK column index out of range for row")
   Some (CInt v) => Ok v
-  Some (CInt64 x) => Err (W.rowidRangeMessage x)
-  Some CNull => Err "INTEGER PRIMARY KEY column must be a non-NULL integer"
-  Some _ => Err "INTEGER PRIMARY KEY column must be an integer"
+  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
+  Some CNull =>
+    Err (Mismatch "INTEGER PRIMARY KEY column must be a non-NULL integer")
+  Some _ => Err (Mismatch "INTEGER PRIMARY KEY column must be an integer")
 
 -- | Replace the IPK column with CNull (so it is stored serial-0 in the record).
 nullifyIpk : Option Int -> List Cell -> List Cell
@@ -595,10 +597,10 @@ nullifyGo p idx (c :: rest) =
 encodeRow : Option Int ->
   Int ->
   List Cell ->
-  Result String (Int, Array Int, Array Int)
+  Result DbError (Int, Array Int, Array Int)
 encodeRow ipk autoRowid cells = do
   rowid <- rowidFor ipk autoRowid cells
-  recBytes <- encodeRecord (nullifyIpk ipk cells)
+  recBytes <- mapErr Internal (encodeRecord (nullifyIpk ipk cells))
   let (cell, spill) = encodeLeafCell rowid recBytes
   Ok (rowid, cell, spill)
 
@@ -609,7 +611,7 @@ encodeRows : Option Int ->
   Int ->
   List (List Cell) ->
   List (Int, Array Int, Array Int) ->
-  Result String (List (Int, Array Int, Array Int))
+  Result DbError (List (Int, Array Int, Array Int))
 encodeRows _ _ [] acc = Ok (reverse acc)
 encodeRows ipk autoRowid (row :: rest) acc = do
   prow <- encodeRow ipk autoRowid row
@@ -628,7 +630,7 @@ encodeRows ipk autoRowid (row :: rest) acc = do
 encodeRowsExplicit : Option Int ->
   List (Int, List Cell) ->
   List (Int, Array Int, Array Int) ->
-  Result String (List (Int, Array Int, Array Int))
+  Result DbError (List (Int, Array Int, Array Int))
 encodeRowsExplicit _ [] acc = Ok (reverse acc)
 encodeRowsExplicit ipk ((rid, row) :: rest) acc = do
   prow <- encodeRow ipk rid row
@@ -667,14 +669,15 @@ packLeaves : List (Int, Array Int, Array Int) ->
   List (Int, Array Int, Array Int) ->
   List (List (Int, Array Int, Array Int)) ->
   Int ->
-  Result String (List (List (Int, Array Int, Array Int)))
+  Result DbError (List (List (Int, Array Int, Array Int)))
 packLeaves [] cur done _used = Ok (reverse (reverse cur :: done))
 packLeaves (p :: rest) cur done used =
   let clen = arrayLength (prowCell p)
   let need = clen + 2
   if need > leafCapacity then
     Err
-      "internal: leaf cell of \{intToString clen} bytes exceeds the page (leafCapacity = \{intToString leafCapacity})"
+      (Internal
+        "internal: leaf cell of \{intToString clen} bytes exceeds the page (leafCapacity = \{intToString leafCapacity})")
   else match cur
     [] => packLeaves rest [p] done need
     _ =>
@@ -719,7 +722,7 @@ buildDatabase : String ->
   Int ->
   Option Int ->
   List (List Cell) ->
-  Result String Bytes
+  Result DbError Bytes
 buildDatabase name createSql _colCount ipkColIdx rows =
   buildDatabaseMulti [(name, createSql, ipkColIdx, rows)]
 
@@ -742,10 +745,10 @@ buildDatabase name createSql _colCount ipkColIdx rows =
 
 buildTablePages : Int ->
   List (List (Int, Array Int, Array Int)) ->
-  Result String (List (Array Int))
+  Result DbError (List (Array Int))
 buildTablePages _basePage [single] = do
   leaf <- mapErr
-    (e => "data page: \{e}")
+    (mapMessage (e => "data page: \{e}"))
     (buildLeafPage 0 (map prowCell single))
   Ok [leaf]
 buildTablePages basePage batches = do
@@ -755,7 +758,7 @@ buildTablePages basePage batches = do
   let entries = interiorEntries batches (basePage + 1) []
   let rightmost = basePage + nLeaves
   interior <- mapErr
-    (e => "interior page: \{e}")
+    (mapMessage (e => "interior page: \{e}"))
     (buildInteriorPage entries rightmost)
   Ok (interior :: leafPages)
 
@@ -789,7 +792,7 @@ pageCountOf batches = 1 + length batches
 -- batches (so its page count is known before page assignment).
 export
 buildDatabaseMulti : List (String, String, Option Int, List (List Cell)) ->
-  Result String Bytes
+  Result DbError Bytes
 buildDatabaseMulti specs = do
   plans <- planTables specs []
   img <- assembleImage plans
@@ -799,7 +802,7 @@ buildDatabaseMulti specs = do
 -- plan `(name, createSql, batches)` per table (page count is then known).
 planTables : List (String, String, Option Int, List (List Cell)) ->
   List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Result String (List (String, String, List (List (Int, Array Int, Array Int))))
+  Result DbError (List (String, String, List (List (Int, Array Int, Array Int))))
 planTables [] acc = Ok (reverse acc)
 planTables ((name, sql, ipk, rows) :: rest) acc = do
   dataRows <- encodeRows ipk 1 rows []
@@ -820,7 +823,7 @@ planTables ((name, sql, ipk, rows) :: rest) acc = do
 --   2 .. btreeTotal          the tables' b-trees (unchanged by overflow)
 --   btreeTotal+1 .. endPage-1  the overflow chains, in row order
 assembleImage : List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Result String (Array Int)
+  Result DbError (Array Int)
 assembleImage plans = assembleImageWithIndexes plans []
 
 -- | Assemble the whole file image, adding zero or more single-page secondary
@@ -842,7 +845,7 @@ assembleImage plans = assembleImageWithIndexes plans []
 --   `planIndexes`).
 assembleImageWithIndexes : List (String, String, List (List (Int, Array Int, Array Int))) ->
   List (String, String, String, List (Array Int)) ->
-  Result String (Array Int)
+  Result DbError (Array Int)
 assembleImageWithIndexes plans indexPlans = do
   let btreeTotal = totalPageCount plans 1
   let nIndexes = length indexPlans
@@ -854,7 +857,7 @@ assembleImageWithIndexes plans indexPlans = do
   tablePages <- buildAllTablePages plans 2 []
   indexPages <- buildAllIndexPages indexPlans []
   page1 <- mapErr
-    (e => "sqlite_master overflow: \{e}")
+    (mapMessage (e => "sqlite_master overflow: \{e}"))
     (buildLeafPage fileHeaderSize (map prowCell masterRows))
   let fileHdr = buildFileHeader (endPage - 1)
   let _ = blit fileHdr 0 page1 0 fileHeaderSize
@@ -866,7 +869,7 @@ assembleImageWithIndexes plans indexPlans = do
 buildMasterRowsAll : List (String, String, List (List (Int, Array Int, Array Int))) ->
   List (String, String, String, List (Array Int)) ->
   Int ->
-  Result String (List (Int, Array Int, Array Int))
+  Result DbError (List (Int, Array Int, Array Int))
 buildMasterRowsAll plans indexPlans indexBase = do
   tableRows <- buildMasterRows plans 2 1 []
   indexRows <- buildIndexMasterRows indexPlans indexBase (length plans + 1) []
@@ -879,11 +882,11 @@ buildMasterRows : List (String, String, List (List (Int, Array Int, Array Int)))
   Int ->
   Int ->
   List (Int, Array Int, Array Int) ->
-  Result String (List (Int, Array Int, Array Int))
+  Result DbError (List (Int, Array Int, Array Int))
 buildMasterRows [] _ _ acc = Ok (reverse acc)
 buildMasterRows ((name, sql, batches) :: rest) base rid acc = do
   masterRec <- mapErr
-    (e => "sqlite_master record: \{e}")
+    (e => Internal "sqlite_master record: \{e}")
     (encodeRecord (masterCells name sql base))
   let (cell, spill) = encodeLeafCell rid masterRec
   buildMasterRows
@@ -895,12 +898,13 @@ buildMasterRows ((name, sql, batches) :: rest) base rid acc = do
 -- A `sqlite_master` record that spills would need its own overflow chain AND a
 -- pointer patched before page 1 is assembled.  Multi-page sqlite_master stays
 -- out of scope, so refuse cleanly rather than emit a truncated schema.
-refuseMasterOverflow : List (Int, Array Int, Array Int) -> Result String Unit
+refuseMasterOverflow : List (Int, Array Int, Array Int) -> Result DbError Unit
 refuseMasterOverflow [] = Ok ()
 refuseMasterOverflow (r :: rest) =
   if arrayLength (prowSpill r) > 0 then
     Err
-      "sqlite_master overflow: the CREATE TABLE text is too large to store in one page (multi-page sqlite_master is not supported)"
+      (Unsupported
+        "sqlite_master overflow: the CREATE TABLE text is too large to store in one page (multi-page sqlite_master is not supported)")
   else
     refuseMasterOverflow rest
 
@@ -909,7 +913,7 @@ refuseMasterOverflow (r :: rest) =
 buildAllTablePages : List (String, String, List (List (Int, Array Int, Array Int))) ->
   Int ->
   List (List (Array Int)) ->
-  Result String (List (Array Int))
+  Result DbError (List (Array Int))
 buildAllTablePages [] _ acc = Ok (flattenPages (reverse acc))
 buildAllTablePages ((_, _, batches) :: rest) base acc = do
   pages <- buildTablePages base batches
@@ -934,14 +938,14 @@ buildDatabaseExplicit : String ->
   Int ->
   Option Int ->
   List (Int, List Cell) ->
-  Result String Bytes
+  Result DbError Bytes
 buildDatabaseExplicit name createSql _colCount ipkColIdx rows =
   buildDatabaseMultiExplicit [(name, createSql, ipkColIdx, rows)]
 
 -- | Like `buildDatabaseMulti` but every table's rows carry an explicit rowid.
 export
 buildDatabaseMultiExplicit : List (String, String, Option Int, List (Int, List Cell)) ->
-  Result String Bytes
+  Result DbError Bytes
 buildDatabaseMultiExplicit specs = do
   plans <- planTablesExplicit specs []
   img <- assembleImage plans
@@ -952,7 +956,7 @@ buildDatabaseMultiExplicit specs = do
 -- the rowid source.
 planTablesExplicit : List (String, String, Option Int, List (Int, List Cell)) ->
   List (String, String, List (List (Int, Array Int, Array Int))) ->
-  Result String (List (String, String, List (List (Int, Array Int, Array Int))))
+  Result DbError (List (String, String, List (List (Int, Array Int, Array Int))))
 planTablesExplicit [] acc = Ok (reverse acc)
 planTablesExplicit ((name, sql, ipk, rows) :: rest) acc = do
   dataRows <- encodeRowsExplicit ipk rows []
@@ -977,11 +981,11 @@ flattenPages (p :: rest) = p ++ flattenPages rest
 buildLeafPages : List (List (Int, Array Int, Array Int)) ->
   Int ->
   List (Array Int) ->
-  Result String (List (Array Int))
+  Result DbError (List (Array Int))
 buildLeafPages [] _ acc = Ok (reverse acc)
 buildLeafPages (b :: rest) pageNum acc = do
   page <- mapErr
-    (e => "data page \{intToString pageNum}: \{e}")
+    (mapMessage (e => "data page \{intToString pageNum}: \{e}"))
     (buildLeafPage 0 (map prowCell b))
   buildLeafPages rest (pageNum + 1) (page :: acc)
 
@@ -1040,12 +1044,13 @@ compareIndexEntry (k1, r1) (k2, r2) = match compareValues Binary k1 k2
 --   NO rowid varint (that is a table-leaf-only field — the rowid rides inside the
 --   record as its trailing column).  A record too large to fit locally would need
 --   an overflow chain, which v1 does not emit for indexes, so it is refused.
-encodeIndexLeafCell : Array Int -> Result String (Array Int)
+encodeIndexLeafCell : Array Int -> Result DbError (Array Int)
 encodeIndexLeafCell recBytes =
   let plen = arrayLength recBytes
   if plen > indexMaxLocalPayload usableSize then
     Err
-      "index key record of \{intToString plen} bytes needs an overflow page; multi-page/overflow indexes are not supported in v1"
+      (Unsupported
+        "index key record of \{intToString plen} bytes needs an overflow page; multi-page/overflow indexes are not supported in v1")
   else
     let buf = newBuilder ()
     emitBytes (varintAsBytes plen) buf
@@ -1057,10 +1062,10 @@ encodeIndexLeafCell recBytes =
 --   record `[keyCell, CInt rowid]` wrapped in its `[len][record]` cell.
 encodeIndexCells : List (Cell, Int) ->
   List (Array Int) ->
-  Result String (List (Array Int))
+  Result DbError (List (Array Int))
 encodeIndexCells [] acc = Ok (reverse acc)
 encodeIndexCells ((k, rid) :: rest) acc = do
-  recBytes <- encodeRecord [k, CInt rid]
+  recBytes <- mapErr Internal (encodeRecord [k, CInt rid])
   cell <- encodeIndexLeafCell recBytes
   encodeIndexCells rest (cell :: acc)
 
@@ -1069,7 +1074,7 @@ encodeIndexCells ((k, rid) :: rest) acc = do
 --   page assignment.
 planIndexes : List (String, String, String, List (Cell, Int)) ->
   List (String, String, String, List (Array Int)) ->
-  Result String (List (String, String, String, List (Array Int)))
+  Result DbError (List (String, String, String, List (Array Int)))
 planIndexes [] acc = Ok (reverse acc)
 planIndexes ((name, tbl, sql, entries) :: rest) acc = do
   cells <- encodeIndexCells (sortBy compareIndexEntry entries) []
@@ -1079,7 +1084,7 @@ planIndexes ((name, tbl, sql, entries) :: rest) acc = do
 --   index cells.  Cell pointers are written in the supplied (ascending-key)
 --   order, so the caller MUST pass sorted cells (`planIndexes` does).  Returns
 --   `Err` if the cells overflow one page (multi-page indexes are out of scope).
-buildIndexLeafPage : List (Array Int) -> Result String (Array Int)
+buildIndexLeafPage : List (Array Int) -> Result DbError (Array Int)
 buildIndexLeafPage cells = do
   let nCells = length cells
   let page = arrayMake pageSize 0
@@ -1100,10 +1105,12 @@ buildIndexLeafPage cells = do
 --   `indexBase`-onward page numbering used for their rootpages).
 buildAllIndexPages : List (String, String, String, List (Array Int)) ->
   List (Array Int) ->
-  Result String (List (Array Int))
+  Result DbError (List (Array Int))
 buildAllIndexPages [] acc = Ok (reverse acc)
 buildAllIndexPages ((_, _, _, cells) :: rest) acc = do
-  page <- mapErr (e => "index page: \{e}") (buildIndexLeafPage cells)
+  page <- mapErr
+    (mapMessage (e => "index page: \{e}"))
+    (buildIndexLeafPage cells)
   buildAllIndexPages rest (page :: acc)
 
 -- The five sqlite_master columns of an index row: type='index', the index name,
@@ -1118,11 +1125,11 @@ buildIndexMasterRows : List (String, String, String, List (Array Int)) ->
   Int ->
   Int ->
   List (Int, Array Int, Array Int) ->
-  Result String (List (Int, Array Int, Array Int))
+  Result DbError (List (Int, Array Int, Array Int))
 buildIndexMasterRows [] _ _ acc = Ok (reverse acc)
 buildIndexMasterRows ((name, tbl, sql, _) :: rest) page rid acc = do
   recBytes <- mapErr
-    (e => "sqlite_master index record: \{e}")
+    (e => Internal "sqlite_master index record: \{e}")
     (encodeRecord (indexMasterCells name tbl sql page))
   let (cell, spill) = encodeLeafCell rid recBytes
   buildIndexMasterRows rest (page + 1) (rid + 1) ((rid, cell, spill) :: acc)
@@ -1146,7 +1153,7 @@ buildIndexMasterRows ((name, tbl, sql, _) :: rest) page rid acc = do
 export
 buildDatabaseMultiWithIndexes : List (String, String, Option Int, List (List Cell)) ->
   List (String, String, String, List (Cell, Int)) ->
-  Result String Bytes
+  Result DbError Bytes
 buildDatabaseMultiWithIndexes specs indexSpecs = do
   plans <- planTables specs []
   indexPlans <- planIndexes indexSpecs []
