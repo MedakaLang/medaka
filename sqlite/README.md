@@ -17,3 +17,14 @@ manifests of `notes_demo.mdk`, which shows the narrow one for a program with a l
 `test/inlang_test_oracle_test.mdk` checks that `lib/` has no effect row outside `dbfile` and that
 the manifests are what `medaka manifest` prints.
 
+
+## What the SQL surface answers
+
+A comparison converts its operands by SQLite's affinity rules and orders them by the one value
+order (`lib/recordfmt.mdk` `compareValues`: NULL, numbers, text under the column's collation,
+blob), so `WHERE id = 9` on a TEXT key, an `IN (SELECT …)` across types and a seek through an
+index answer as `sqlite3` does. `rowid`, `_rowid_` and `oid` name a row of any table. Every
+identifier `CREATE TABLE` accepts (quoted, bracketed, backtick, non-ASCII, `$`) works in every
+statement, and a bare keyword is a name wherever `sqlite3` takes it as one (`lib/sqltoken.mdk`).
+The census that grades this is `test/sql_corpus.mdk` run against `sqlite3`; what stays loud on
+purpose is listed in `docs/design/SQLITE-REDESIGN.md` §10.

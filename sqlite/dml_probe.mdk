@@ -1,6 +1,6 @@
 -- | dml_probe — the PARSE-level gate for `lib.sqlstmt`'s DML/DDL grammar.
 --
--- Two corpora, both asserted, neither diffed against sqlite3 (that is
+-- Three corpora, all asserted, none diffed against sqlite3 (that is
 -- `sqlite/test/dml_oracle_test.mdk`'s job — this one needs no database):
 --
 --   1. RENDER — for each `(sql, expected)` pair, `renderStmt (parseStmt sql)` must
@@ -11,6 +11,11 @@
 --
 --   2. REJECT — for each SQL string, `parseStmt` must return `Err`.  These are the
 --      constructs we do not support; a silent accept is a wrong-answer bug.
+--
+--   3. NAMES — for each `(sql, expected)` pair over quoted, bracketed, backtick and
+--      string names, the render must equal `expected` AND `expected` must read back
+--      and render to itself: `parseStmt . renderStmt` is the identity on every
+--      name, so a name holding a `.`, a space, a quote or nothing stays one name.
 --
 -- The verdict is the LAST LINE of stdout, not an exit code (`exit` is
 -- unimplemented in the interpreter — see findings/sql-parser-select.md F2 — so the
@@ -92,6 +97,75 @@ renderCorpus = [
 ]
 
 -- ---------------------------------------------------------------------------
+-- 3. NAMES: quoted spellings of a name, in every position a statement has one
+-- ---------------------------------------------------------------------------
+
+nameCorpus : List (String, String)
+nameCorpus = [
+  -- the INSERT table and column list: each of the four quote forms
+  (
+    "INSERT INTO \"my t\" (\"a b\", [c], `d`, 'e') VALUES (1, 2, 3, 4)",
+    "INSERT INTO \"my t\" (\"a b\", c, d, e) VALUES (1, 2, 3, 4)",
+  ),
+  -- a doubled closing quote is one quote; the empty name is a name
+  (
+    "INSERT INTO \"d\"\"q\" (\"\") VALUES (1)",
+    "INSERT INTO \"d\"\"q\" (\"\") VALUES (1)",
+  ),
+  ("INSERT INTO `a``b` VALUES (1)", "INSERT INTO \"a`b\" VALUES (1)"),
+  -- non-ASCII letters and `$` are plain name characters
+  ("INSERT INTO été (x$y) VALUES (1)", "INSERT INTO été (x$y) VALUES (1)"),
+  -- a quoted name is ONE name: `a.b` is the column `a.b`, `t.c` the qualified `t`, `c`
+  (
+    "UPDATE t SET \"a.b\" = 1 WHERE \"t\".c = 2",
+    "UPDATE t SET \"a.b\" = 1 WHERE (t.c = 2)",
+  ),
+  (
+    "UPDATE [t] SET [a b] = [a b] + 1",
+    "UPDATE t SET \"a b\" = (\"a b\" + 1)",
+  ),
+  (
+    "DELETE FROM 'a.b' WHERE \"c.d\" = 1",
+    "DELETE FROM \"a.b\" WHERE (\"c.d\" = 1)",
+  ),
+  (
+    "SELECT \"a.b\".\"c.d\" FROM \"a.b\"",
+    "SELECT \"a.b\".\"c.d\" FROM \"a.b\"",
+  ),
+  (
+    "SELECT 'a'.[b] FROM x AS 'a'",
+    "SELECT a.b FROM x AS a",
+  ),
+  (
+    "SELECT \"t.c\" FROM t",
+    "SELECT \"t.c\" FROM t",
+  ),
+  -- an alias, with and without `AS`
+  (
+    "SELECT a \"x y\", b AS [z] FROM t `u v`",
+    "SELECT a AS \"x y\", b AS z FROM t AS \"u v\"",
+  ),
+  -- a keyword `sqlite3` takes as a name here stays a name, and prints quoted
+  (
+    "SELECT end, desc FROM t ORDER BY desc",
+    "SELECT \"end\", \"desc\" FROM t ORDER BY \"desc\" ASC",
+  ),
+  (
+    "INSERT INTO t (end, offset) VALUES (1, 2)",
+    "INSERT INTO t (\"end\", \"offset\") VALUES (1, 2)",
+  ),
+  ("SELECT x FROM t offset", "SELECT x FROM t AS \"offset\""),
+  (
+    "SELECT x FROM t JOIN u ON t.k = u.k",
+    "SELECT x FROM t INNER JOIN u ON (t.k = u.k)",
+  ),
+  (
+    "SELECT \"\".\"\" FROM \"\" AS \"\"",
+    "SELECT \"\".\"\" FROM \"\" AS \"\"",
+  ),
+]
+
+-- ---------------------------------------------------------------------------
 -- 2. REJECT: SQL we deliberately do not support
 -- ---------------------------------------------------------------------------
 
@@ -150,6 +224,18 @@ rejectCorpus = [
   "CREATE TEMP TABLE t(a INTEGER)",
   "CREATE TABLE t AS SELECT 1",
   "CREATE TABLE t(a INTEGER GENERATED ALWAYS AS (1) STORED)",
+  -- a bare keyword is no name where `sqlite3` refuses it
+  "INSERT INTO t (select) VALUES (1)",
+  "INSERT INTO table VALUES (1)",
+  "UPDATE t SET from = 1",
+  "UPDATE t SET t.a = 1",
+  "DELETE FROM t WHERE null.x = 1",
+  "SELECT t.from FROM t",
+  "SELECT x AS where FROM t",
+  -- an unterminated quoted name, and a schema in a quoted spelling
+  "INSERT INTO \"a VALUES (1)",
+  "DELETE FROM [a",
+  "DELETE FROM main.\"t\"",
   -- an aggregate is not a per-row value
   "DELETE FROM t WHERE count(*) > 1",
   "UPDATE t SET a = 1 WHERE sum(b) > 2",
@@ -180,19 +266,34 @@ checkReject sql = match parseStmt sql
   Err _ => []
   Ok st => ["NOT REJECTED '\{sql}' — parsed as: \{renderStmt st}"]
 
+-- The rendered text reads back and renders to itself.
+checkFixpoint : (String, String) -> List String
+checkFixpoint (_, want) = match parseStmt want
+  Err e => ["fixpoint '\{want}': parse failed: \{e}"]
+  Ok st => fixpointEq want (renderStmt st)
+
+fixpointEq : String -> String -> List String
+fixpointEq want got =
+  if got == want then [] else ["fixpoint '\{want}':\n    got : \{got}"]
+
 renderFails : List String
 renderFails = flatMap checkRender renderCorpus
+
+nameFails : List String
+nameFails = flatMap checkRender nameCorpus ++ flatMap checkFixpoint nameCorpus
 
 rejectFails : List String
 rejectFails = flatMap checkReject rejectCorpus
 
 allFails : List String
-allFails = renderFails ++ rejectFails
+allFails = renderFails ++ nameFails ++ rejectFails
 
 main : <Stdout> Unit
 main =
   println
     "render : \{intToString (length renderCorpus - length renderFails)}/\{intToString (length renderCorpus)} ok"
+  println
+    "names  : \{intToString (2 * length nameCorpus - length nameFails)}/\{intToString (2 * length nameCorpus)} ok"
   println
     "reject : \{intToString (length rejectCorpus - length rejectFails)}/\{intToString (length rejectCorpus)} ok"
   print (bullet allFails)

@@ -63,13 +63,21 @@ import parsec.lib.parser.{
   choice,
   eof,
   failWith,
-  attempt,
   satisfy,
   char,
   string,
 }
-import lib.sqltoken.{keyword}
-import lib.recordfmt.{Cell(..), intCell}
+import lib.sqltoken.{
+  keyword,
+  NamePosition(..),
+  nameChar,
+  word,
+  quotedTail,
+  bracketTail,
+  quoteName,
+  refusedBare,
+}
+import lib.recordfmt.{Cell(..), Collation(..), intCell, realText}
 import lib.wideint as W
 import i64
 import string.{
@@ -80,8 +88,6 @@ import string.{
   join,
   fromChars,
   trimAscii,
-  isAlpha,
-  isAlphaNum,
   isDigit,
   toChars,
   replaceAll,
@@ -139,6 +145,7 @@ public export data Column = Column {
   affinity : Affinity,
   notNull : Bool,
   defaultValue : ColumnDefault,
+  collation : Result String Collation,
 } deriving (Eq, Debug)
 
 -- | A table: its columns in declaration order, the index of the column that is
@@ -293,10 +300,40 @@ applyAffinity AffText c = textify c
 applyAffinity AffInt c = numify c
 applyAffinity AffReal c = realify c
 
+-- | The affinity to apply to BOTH operands of a comparison (SQLite datatype3
+--   section 4.2), given each operand's: `Some a` for a column, `None` for
+--   anything else (a literal, an expression).  `None` is not `Some AffBlob`: a
+--   TEXT column against a BLOB column converts nothing, but against a literal it
+--   converts the literal.  The numeric answer is `AffInt` (NUMERIC): it converts
+--   a text that reads as a number to the number and touches no other cell.
+--
+-- > comparisonAffinity (Some AffText) None
+-- Some AffText
+-- > comparisonAffinity (Some AffText) (Some AffBlob)
+-- None
+-- > comparisonAffinity (Some AffReal) (Some AffText)
+-- Some AffInt
+-- > comparisonAffinity None (Some AffBlob)
+-- None
+export
+comparisonAffinity : Option Affinity -> Option Affinity -> Option Affinity
+comparisonAffinity a b =
+  if isNumericAff a || isNumericAff b then
+    Some AffInt
+  else if a == Some AffText && b == None || a == None && b == Some AffText then
+    Some AffText
+  else
+    None
+
+isNumericAff : Option Affinity -> Bool
+isNumericAff (Some AffInt) = True
+isNumericAff (Some AffReal) = True
+isNumericAff _ = False
+
 textify : Cell -> Cell
 textify (CInt n) = CText (intToString n)
 textify (CInt64 x) = CText (display x)
-textify (CFloat f) = CText (floatToString f)
+textify (CFloat f) = CText (realText f)
 textify c = c
 
 numify : Cell -> Cell
@@ -310,22 +347,12 @@ realify (CInt64 x) = CFloat (W.toFloat x)
 realify (CText s) = realFromText s
 realify c = c
 
--- A float with no fractional part becomes an INTEGER (SQLite's rule), but only
--- inside the range where `floatToInt` round-trips — outside it the conversion
--- would silently corrupt the value, so the float is kept.
---
--- The bound is built from an INT literal (`intToFloat 9000000000000000`) rather
--- than written as a Float literal: `9.0e15` does not lex, and `fmt --write`
--- rewrites `9000000000000000.0` to `9e+15`, which does not lex either.
+-- A float with no fractional part becomes an INTEGER (SQLite's rule), when it
+-- lies strictly inside the 64-bit range; at or past either end it stays a REAL.
 intIfExact : Float -> Cell
-intIfExact f = intIfExactWithin f (intToFloat 9000000000000000)
-
-intIfExactWithin : Float -> Float -> Cell
-intIfExactWithin f lim =
-  if f > 0.0 - lim && f < lim && intToFloat (floatToInt f) == f then
-    CInt (floatToInt f)
-  else
-    CFloat f
+intIfExact f = match W.exactFloat f
+  Some x => intCell x
+  None => CFloat f
 
 numFromText : String -> Cell
 numFromText s = numericOr s (t => intFromText t s)
@@ -412,12 +439,6 @@ isBlank c =
   let k = charCode c
   k == 32 || k == 9 || k == 10 || k == 12 || k == 13
 
-isWordStart : Char -> Bool
-isWordStart c = isAlpha c || c == '_' || charCode c >= 128
-
-isWordChar : Char -> Bool
-isWordChar c = isAlphaNum c || c == '_' || c == '$' || charCode c >= 128
-
 notNewline : Char -> Bool
 notNewline c = c /= '\n'
 
@@ -491,10 +512,7 @@ tokenBodyP = choice [
 ]
 
 wordP : Parser Tok
-wordP = defer
-  c <- satisfy isWordStart
-  cs <- many (satisfy isWordChar)
-  deferPure (plainTok TWord (fromChars (c :: cs)))
+wordP = deferMap (plainTok TWord) word
 
 -- One numeric literal, cut where `sqlite3`'s tokenizer cuts it (measured on
 -- 3.46.1): `0x` and hexadecimal digits, or decimal digits with an optional `.`
@@ -505,7 +523,7 @@ wordP = defer
 numP : Parser Tok
 numP = defer
   body <- orElse hexNumP decimalNumP
-  rest <- many (satisfy isWordChar)
+  rest <- many (satisfy nameChar)
   deferPure (numTok body rest)
 
 numTok : String -> List Char -> Tok
@@ -581,28 +599,18 @@ underscoreRun ok = defer
 quotedP : Char -> TokKind -> Parser Tok
 quotedP q kind = defer
   _ <- char q
-  cs <- many (quotedChar q)
-  close <- optional (char q)
-  deferPure (closeTok kind cs close)
-
-quotedChar : Char -> Parser Char
-quotedChar q = orElse (satisfy (/= q)) (doubledQuote q)
-
-doubledQuote : Char -> Parser Char
-doubledQuote q = attempt (defer
-  _ <- char q
-  char q)
+  text <- quotedTail q
+  deferPure (closeTok kind text)
 
 bracketP : Parser Tok
 bracketP = defer
   _ <- char '['
-  cs <- many (satisfy (/= ']'))
-  close <- optional (char ']')
-  deferPure (closeTok TQuoted cs close)
+  text <- bracketTail
+  deferPure (closeTok TQuoted text)
 
-closeTok : TokKind -> List Char -> Option Char -> Tok
-closeTok kind cs (Some _) = plainTok kind (fromChars cs)
-closeTok _ _ None = plainTok TBad "unterminated quoted text"
+closeTok : TokKind -> Option String -> Tok
+closeTok kind (Some s) = plainTok kind s
+closeTok _ None = plainTok TBad "unterminated quoted text"
 
 punctP : Parser Tok
 punctP = deferMap punctTok (satisfy (/= ';'))
@@ -713,6 +721,7 @@ data ColParse = ColParse {
   cpBlockers : List String,
   cpVirtual : Bool,
   cpDefault : DefaultSrc,
+  cpCollation : Result String Collation,
 }
 
 -- The running state of the constraint scan: the not-null flag, how many
@@ -725,6 +734,7 @@ data CAcc = CAcc {
   caBlockers : List String,
   caVirtual : Bool,
   caDefault : DefaultSrc,
+  caCollation : Result String Collation,
 }
 
 emptyAcc : CAcc
@@ -735,6 +745,7 @@ emptyAcc = CAcc {
   caBlockers = [],
   caVirtual = False,
   caDefault = DsNone,
+  caCollation = Ok Binary,
 }
 
 withNotNull : CAcc -> CAcc
@@ -748,6 +759,21 @@ withBlock b acc = { acc | caBlockers = b :: acc.caBlockers }
 
 withVirtual : CAcc -> CAcc
 withVirtual acc = { acc | caVirtual = True }
+
+withCollation : Result String Collation -> CAcc -> CAcc
+withCollation c acc = { acc | caCollation = c }
+
+-- The collation a `COLLATE` clause names (the token after the keyword): one of
+-- the three SQLite ships, else `Err` holding the name as written, so that a
+-- statement that needs it can say which one.  An absent name reads as the
+-- default; SQLite refuses such a table, so it never arrives from a file it wrote.
+collationNamed : List Tok -> Result String Collation
+collationNamed [] = Ok Binary
+collationNamed (n :: _) = match toUpper (tokText n)
+  "BINARY" => Ok Binary
+  "NOCASE" => Ok NoCase
+  "RTRIM" => Ok RTrim
+  _ => Err (tokText n)
 
 withDefault : DefaultSrc -> CAcc -> CAcc
 withDefault df acc = { acc | caDefault = df }
@@ -1025,6 +1051,7 @@ colParseOf name spec acc =
       cpBlockers = reverse acc.caBlockers,
       cpVirtual = acc.caVirtual,
       cpDefault = acc.caDefault,
+      cpCollation = acc.caCollation,
     }
 
 -- Walk the column constraints.  A token is part of a constraint this scan knows
@@ -1064,7 +1091,10 @@ scanWord "DEFAULT" _ rest acc =
   let after = dropDefault rest
   let clause = take (length rest - length after) rest
   scanCol after (withDefault (defaultOf clause) (withBlock "DEFAULT" acc))
-scanWord "COLLATE" _ rest acc = scanCol (drop 1 rest) (withBlock "COLLATE" acc)
+scanWord "COLLATE" _ rest acc =
+  scanCol
+    (drop 1 rest)
+    (withCollation (collationNamed rest) (withBlock "COLLATE" acc))
 scanWord "REFERENCES" _ rest acc =
   scanCol (dropReferences rest) (withBlock "REFERENCES" acc)
 scanWord "AUTOINCREMENT" _ rest acc =
@@ -1231,7 +1261,14 @@ hexDefault negative ds =
         (acc c => acc * W.widen 16 + W.widen (hexValue c))
         (W.widen 0)
         significant
-    DsCell (intCell (if negative then W.widen 0 - v else v))
+    if negative then negatedHex v else DsCell (intCell v)
+
+-- `-0x8000000000000000` negates the smallest 64-bit integer, which overflows, so
+-- `sqlite3` reads it as the REAL 2^63; every other value negates exactly.
+negatedHex : I64 -> DefaultSrc
+negatedHex v = match W.checkedSub (W.widen 0) v
+  Some x => DsCell (intCell x)
+  None => DsCell (CFloat (0.0 - W.toFloat v))
 
 integerDefault : String -> DefaultSrc
 integerDefault text = match intFromText text text
@@ -1528,6 +1565,7 @@ columnAt keyNotNull keys i c =
     affinity = aff,
     notNull = c.cpNotNull || keyNotNull && elem i keys,
     defaultValue = resolveDefault aff c.cpDefault,
+    collation = c.cpCollation,
   }
 
 pkIndexes : PkSpec -> List Int
@@ -1676,78 +1714,16 @@ createTableP = defer
   _ <- liftResult (notInternalName p)
   deferPure (guardOf toks, tableOfStatement p)
 
--- The words `sqlite3` refuses as a bare (unquoted) column name, measured on
--- 3.46.1 with `CREATE TABLE t(x INT, <word> INT)` over its 147 keywords.  The
--- same words are refused as a bare table name, plus `IF` and `CONSTRAINT`.  A
--- quoted name is always accepted, and a name read from stored text is never
--- tested: the text was accepted when it was written.
-bareNameRefused : List String
-bareNameRefused = [
-  "ADD",
-  "ALL",
-  "ALTER",
-  "AND",
-  "AS",
-  "AUTOINCREMENT",
-  "BETWEEN",
-  "CASE",
-  "CHECK",
-  "COLLATE",
-  "COMMIT",
-  "CREATE",
-  "DEFAULT",
-  "DEFERRABLE",
-  "DELETE",
-  "DISTINCT",
-  "DROP",
-  "ELSE",
-  "ESCAPE",
-  "EXCEPT",
-  "EXISTS",
-  "FOREIGN",
-  "FROM",
-  "GROUP",
-  "HAVING",
-  "IN",
-  "INDEX",
-  "INSERT",
-  "INTERSECT",
-  "INTO",
-  "IS",
-  "ISNULL",
-  "JOIN",
-  "LIMIT",
-  "NOT",
-  "NOTHING",
-  "NOTNULL",
-  "NULL",
-  "ON",
-  "OR",
-  "ORDER",
-  "PRIMARY",
-  "REFERENCES",
-  "RETURNING",
-  "SELECT",
-  "SET",
-  "TABLE",
-  "THEN",
-  "TO",
-  "TRANSACTION",
-  "UNION",
-  "UNIQUE",
-  "UPDATE",
-  "USING",
-  "VALUES",
-  "WHEN",
-  "WHERE",
-]
-
+-- A bare word `sqlite3` reads as a keyword where a column or table name belongs
+-- (`refusedBare`).  A quoted name is always accepted, and a name read from stored
+-- text is never tested: the text was accepted when it was written.
 refusedAsColumn : Tok -> Bool
-refusedAsColumn (Tok TWord s _) = elem (toUpper s) bareNameRefused
+refusedAsColumn (Tok TWord s _) = refusedBare PosColumnDef s
 refusedAsColumn _ = False
 
 refusedAsTable : Tok -> Bool
-refusedAsTable t = refusedAsColumn t || isKw "IF" t || isKw "CONSTRAINT" t
+refusedAsTable (Tok TWord s _) = refusedBare PosTableDef s
+refusedAsTable _ = False
 
 -- The statement's table name and each column's name, as it spells them, must
 -- not be a bare word `sqlite3` reads as a keyword.  The tokens are known to
@@ -2011,9 +1987,15 @@ unreadableReasonOf (TableSlot stored (Err why)) =
 
 -- | The index that serves equality on `table`.`column`: a readable index over
 --   that single column.  Both names fold ASCII case.
+--   An index on a column whose collation is not BINARY serves nothing: its keys
+--   are in the column's order, and a seek compares bytes.
 export
 indexServing : Catalog -> String -> String -> Option Index
-indexServing (Catalog _ _ ixs) table column = findMap (serving table column) ixs
+indexServing (Catalog _ ts ixs) table column =
+  if columnIsBinary ts table column then
+    findMap (serving table column) ixs
+  else
+    None
 
 serving : String -> String -> IndexSlot -> Option Index
 serving table column (IndexSlot _ (Ok ix)) =
@@ -2022,6 +2004,16 @@ serving table column (IndexSlot _ (Ok ix)) =
   else
     None
 serving _ _ (IndexSlot _ (Err _)) = None
+
+-- Does the column order by bytes?  A column that cannot be found counts as
+-- binary: the seek that follows then finds no index entry either.
+columnIsBinary : List TableSlot -> String -> String -> Bool
+columnIsBinary ts table column = match find (slotIs table) ts
+  Some (TableSlot _ (Ok t)) =>
+    match find (c => sameName (columnName c) column) t.columns
+      Some c => c.collation == Ok Binary
+      None => True
+  _ => True
 
 indexIsOn : String -> List String -> Bool
 indexIsOn column [c] = sameName c column
@@ -2069,18 +2061,73 @@ export
 columnIndex : Table -> String -> Option Int
 columnIndex t n = findIndex (c => sameName (columnName c) n) t.columns
 
--- | `columnIndex`, then `rowid` / `_rowid_` / `oid` as the rowid alias column.
---   A declared column of that name wins, as in SQLite; a table with no alias
---   answers `None`.
+-- | `columnIndex`, then `rowid` / `_rowid_` / `oid` as the rowid alias column,
+--   or on a table with no alias as the hidden slot after the declared columns
+--   (`rowidSlot`).  A declared column of that name wins, as in SQLite, and
+--   shadows only its own name.
 --
 -- > map (t => resolveColumn t "rowid") (readCreateTable "create table t(id integer primary key, name text)")
 -- Ok (Some 0)
+-- > map (t => resolveColumn t "oid") (readCreateTable "create table t(a text, b int)")
+-- Ok (Some 2)
 export
 resolveColumn : Table -> String -> Option Int
-resolveColumn t n = match columnIndex t n
-  Some i => Some i
+resolveColumn t n = map (r => r.slot) (columnRef t n)
+
+-- | Where a query's row holds the rowid when the table has no alias: one slot
+--   after the declared columns.
+export
+rowidSlot : Table -> Int
+rowidSlot t = length t.columns
+
+-- | Where a name points in a row and what a comparison needs to know about it.
+public export data ColumnRef = ColumnRef {
+  slot : Int,
+  columnType : Option ColumnType,
+} deriving (Eq, Debug)
+
+-- | What a comparison needs to know about an operand that is a column: the
+--   affinity its declared type gives and the collation of its `COLLATE` clause.
+public export data ColumnType = ColumnType {
+  typeAffinity : Affinity,
+  typeCollation : Result String Collation,
+} deriving (Eq, Debug)
+
+-- | `resolveColumn`'s answer with the column's affinity and collation.  The
+--   rowid alias and the hidden rowid slot are INTEGER columns ordered by bytes.
+--
+-- > map (t => map (r => r.slot) (columnRef t "oid")) (readCreateTable "create table t(id integer primary key, name text)")
+-- Ok (Some 0)
+export
+columnRef : Table -> String -> Option ColumnRef
+columnRef t n = match columnIndex t n
+  Some i => columnRefAt t i
   None =>
-    if elem (foldName n) ["ROWID", "_ROWID_", "OID"] then t.rowidAlias else None
+    if isRowidName n then match t.rowidAlias
+      Some i => columnRefAt t i
+      None => Some ColumnRef { slot = rowidSlot t, columnType = Some rowidType }
+    else
+      None
+
+columnRefAt : Table -> Int -> Option ColumnRef
+columnRefAt t i = map (c => refOfColumn i c) (get i t.columns)
+
+-- | Is this one of the three names SQLite gives a table's rowid?
+export
+isRowidName : String -> Bool
+isRowidName n = elem (foldName n) ["ROWID", "_ROWID_", "OID"]
+
+rowidType : ColumnType
+rowidType = ColumnType { typeAffinity = AffInt, typeCollation = Ok Binary }
+
+refOfColumn : Int -> Column -> ColumnRef
+refOfColumn i c = ColumnRef { slot = i, columnType = Some (typeOfColumn c) }
+
+-- | The affinity and collation a column carries into a comparison.
+export
+typeOfColumn : Column -> ColumnType
+typeOfColumn c =
+  ColumnType { typeAffinity = c.affinity, typeCollation = c.collation }
 
 -- | The column names, in declaration order.
 --
@@ -2095,7 +2142,8 @@ columnNames t = map columnName t.columns
 --   columns, and `sqlite3` reads each missing one as its column's `DEFAULT`, or
 --   NULL when it has none.  A missing column whose `DEFAULT` this reader does not
 --   evaluate (`OpaqueDefault`) makes the row an `Err`: the cell is not guessed,
---   and nothing written back from it can carry a wrong value.
+--   and nothing written back from it can carry a wrong value.  A REAL column's
+--   whole number reads as a real, as `sqlite3` reads it.
 --
 -- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a, b INT DEFAULT 5, c TEXT)")
 -- Ok (Ok [CInt 7, CInt 5, CNull])
@@ -2105,13 +2153,30 @@ columnNames t = map columnName t.columns
 -- Ok (Err "row of table t has fewer fields than its columns and the DEFAULT of column 'b' cannot be evaluated")
 -- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a, b DEFAULT (1 + 2))")
 -- Ok (Ok [CInt 7, CInt 8])
+-- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a REAL, b INT)")
+-- Ok (Ok [CFloat 7.0, CInt 8])
 export
 padCells : Table -> List Cell -> Result String (List Cell)
 padCells t cells = do
   missing <- traverse
     (columnDefault (tableName t))
     (drop (length cells) t.columns)
-  Ok (cells ++ missing)
+  Ok (readAsColumns t.columns (cells ++ missing))
+
+-- A REAL column stores a whole number as an integer on disk and reads it back as
+-- the real it is; every other column's cell is what the record holds.
+readAsColumns : List Column -> List Cell -> List Cell
+readAsColumns (c :: cols) (cell :: rest) =
+  readAs c cell :: readAsColumns cols rest
+readAsColumns _ cells = cells
+
+readAs : Column -> Cell -> Cell
+readAs c cell = if c.affinity == AffReal then toRealCell cell else cell
+
+toRealCell : Cell -> Cell
+toRealCell (CInt n) = CFloat (intToFloat n)
+toRealCell (CInt64 x) = CFloat (W.toFloat x)
+toRealCell c = c
 
 columnDefault : String -> Column -> Result String Cell
 columnDefault tbl c = match c.defaultValue
@@ -2184,175 +2249,3 @@ pkText True = " PRIMARY KEY"
 nnText : Bool -> String
 nnText False = ""
 nnText True = " NOT NULL"
-
--- A plain identifier that is not an SQLite keyword stays bare; anything else is
--- double-quoted with `"` doubled.
-quoteName : String -> String
-quoteName n =
-  if isPlainIdentifier n && not (isKeyword n) then
-    n
-  else
-    "\"\{replaceAll "\"" "\"\"" n}\""
-
-isPlainIdentifier : String -> Bool
-isPlainIdentifier n =
-  let cs = toChars n
-  arrayLength cs > 0 && isWordStart cs[0] && all isWordChar cs
-
-isKeyword : String -> Bool
-isKeyword n = elem (foldName n) sqliteKeywords
-
--- Every keyword of SQLite 3.46.  Most are a syntax error where a name is
--- expected, and a few that are not (`INDEXED`, `CROSS`) are still no safe
--- bare name, so a name on this list is quoted whether or not `sqlite3` would
--- take it bare.
-sqliteKeywords : List String
-sqliteKeywords = [
-  "ABORT",
-  "ACTION",
-  "ADD",
-  "AFTER",
-  "ALL",
-  "ALTER",
-  "ALWAYS",
-  "ANALYZE",
-  "AND",
-  "AS",
-  "ASC",
-  "ATTACH",
-  "AUTOINCREMENT",
-  "BEFORE",
-  "BEGIN",
-  "BETWEEN",
-  "BY",
-  "CASCADE",
-  "CASE",
-  "CAST",
-  "CHECK",
-  "COLLATE",
-  "COLUMN",
-  "COMMIT",
-  "CONFLICT",
-  "CONSTRAINT",
-  "CREATE",
-  "CROSS",
-  "CURRENT",
-  "CURRENT_DATE",
-  "CURRENT_TIME",
-  "CURRENT_TIMESTAMP",
-  "DATABASE",
-  "DEFAULT",
-  "DEFERRABLE",
-  "DEFERRED",
-  "DELETE",
-  "DESC",
-  "DETACH",
-  "DISTINCT",
-  "DO",
-  "DROP",
-  "EACH",
-  "ELSE",
-  "END",
-  "ESCAPE",
-  "EXCEPT",
-  "EXCLUDE",
-  "EXCLUSIVE",
-  "EXISTS",
-  "EXPLAIN",
-  "FAIL",
-  "FILTER",
-  "FIRST",
-  "FOLLOWING",
-  "FOR",
-  "FOREIGN",
-  "FROM",
-  "FULL",
-  "GENERATED",
-  "GLOB",
-  "GROUP",
-  "GROUPS",
-  "HAVING",
-  "IF",
-  "IGNORE",
-  "IMMEDIATE",
-  "IN",
-  "INDEX",
-  "INDEXED",
-  "INITIALLY",
-  "INNER",
-  "INSERT",
-  "INSTEAD",
-  "INTERSECT",
-  "INTO",
-  "IS",
-  "ISNULL",
-  "JOIN",
-  "KEY",
-  "LAST",
-  "LEFT",
-  "LIKE",
-  "LIMIT",
-  "MATCH",
-  "MATERIALIZED",
-  "NATURAL",
-  "NO",
-  "NOT",
-  "NOTHING",
-  "NOTNULL",
-  "NULL",
-  "NULLS",
-  "OF",
-  "OFFSET",
-  "ON",
-  "OR",
-  "ORDER",
-  "OTHERS",
-  "OUTER",
-  "OVER",
-  "PARTITION",
-  "PLAN",
-  "PRAGMA",
-  "PRECEDING",
-  "PRIMARY",
-  "QUERY",
-  "RAISE",
-  "RANGE",
-  "RECURSIVE",
-  "REFERENCES",
-  "REGEXP",
-  "REINDEX",
-  "RELEASE",
-  "RENAME",
-  "REPLACE",
-  "RESTRICT",
-  "RETURNING",
-  "RIGHT",
-  "ROLLBACK",
-  "ROW",
-  "ROWS",
-  "SAVEPOINT",
-  "SELECT",
-  "SET",
-  "TABLE",
-  "TEMP",
-  "TEMPORARY",
-  "THEN",
-  "TIES",
-  "TO",
-  "TRANSACTION",
-  "TRIGGER",
-  "UNBOUNDED",
-  "UNION",
-  "UNIQUE",
-  "UPDATE",
-  "USING",
-  "VACUUM",
-  "VALUES",
-  "VIEW",
-  "VIRTUAL",
-  "WHEN",
-  "WHERE",
-  "WINDOW",
-  "WITH",
-  "WITHOUT",
-]

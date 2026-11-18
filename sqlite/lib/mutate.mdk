@@ -73,6 +73,7 @@ import lib.sqlite.{
   schemaNotUtf8,
   scanTableRowsIpk,
   tableRowsCells,
+  withRowid,
 }
 import lib.catalog.{
   Catalog,
@@ -85,7 +86,6 @@ import lib.catalog.{
   entries,
   hasIndexes,
   renderCreate,
-  resolveColumn,
   tableAlias,
   tableName,
   tableNamed,
@@ -98,7 +98,9 @@ import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import lib.select.{
   Expr,
+  Resolver,
   SqlExpr,
+  tableResolver,
   unExpr,
   compilePred,
   compileValue,
@@ -324,7 +326,7 @@ deleteRows : Table ->
 deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
   _ <- writableTable t
-  pred <- compilePred (resolveColumn t) whereExpr
+  pred <- compilePred (tableResolver t) whereExpr
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -352,7 +354,7 @@ partitionGo : (List Cell -> Bool) ->
   (List (Int, List Cell), Int)
 partitionGo _ [] acc n = (reverse acc, n)
 partitionGo pred ((rowid, cells) :: rest) acc n =
-  if pred cells then
+  if pred (withRowid rowid cells) then
     partitionGo pred rest acc (n + 1)
   else
     partitionGo pred rest ((rowid, cells) :: acc) n
@@ -401,7 +403,7 @@ updateRows t rows assigns whereExpr = do
   _ <- writableTable t
   -- A SET target is a declared column; an expression may also say `rowid`.
   let target = columnIndex t
-  let lookup = resolveColumn t
+  let lookup = tableResolver t
   _ <- refuseAliasAssign t assigns
   idxedAssign <- resolveAssigns target lookup assigns []
   pred <- compilePred lookup whereExpr
@@ -428,7 +430,7 @@ refuseAliasAssignAt (Some idx) t ((Assign col _) :: rest) =
 -- to a per-row `List Cell -> Cell` accessor (via the exported `compileValue`).
 -- Unknown SET column → Err; a bad column INSIDE the RHS expression → Err too.
 resolveAssigns : (String -> Option Int) ->
-  (String -> Option Int) ->
+  Resolver ->
   List Assign ->
   List (Int, List Cell -> Cell) ->
   Result String (List (Int, List Cell -> Cell))
@@ -463,9 +465,10 @@ applyUpdateGo t pred assigns xs0 acc0 n0 = go xs0 acc0 n0
   where
     go [] acc n = Ok (reverse acc, n)
     go ((rowid, cells) :: rest) acc n =
-      if pred cells then do
-        -- Evaluate every RHS against the ORIGINAL cells first, then apply.
-        resolved <- evalAssignsAt t assigns cells []
+      if pred (withRowid rowid cells) then do
+        -- Evaluate every RHS against the ORIGINAL row first, then apply to the
+        -- declared cells: the rowid slot of the view is never written back.
+        resolved <- evalAssignsAt t assigns (withRowid rowid cells) []
         let newCells = applyCellAssigns resolved cells
         go rest ((rowid, newCells) :: acc) (n + 1)
       else

@@ -45,7 +45,7 @@
 import bytes.{toArray}
 import io.{runVerb}
 import lib.sqlite.{dbBytes, emptyDb}
-import list.{replicate, indexed, lookup, last, sort, nub}
+import list.{replicate, indexed, lookup, last, sort, nub, zip, drop, take}
 import string.{contains, join, replaceAll, splitAt, startsWith, trim}
 import test.{
   Expectation(..),
@@ -69,6 +69,17 @@ import test.ddl_shapes.{
   keywordNames,
   writtenShapes,
 }
+import test.sql_corpus.{
+  Case(..),
+  CorpusClass(..),
+  compoundInRefusals,
+  corpus,
+  kwPositions,
+  kwPositionCases,
+  corpusSeeds,
+  seedScript,
+}
+import set.{fromList, has}
 import test_process.{underRoot}
 
 -- # Spawning
@@ -1790,6 +1801,69 @@ test "create: CREATE TABLE makes a file sqlite3 reads back with the same columns
 test "create: the keyword list is SQLite's 147 words, each once" =
   expectEqual (147, 147) (length keywordNames, length (nub keywordNames))
 
+-- # The statement corpus (`test.sql_corpus`)
+
+corpusClasses : List (String, CorpusClass)
+corpusClasses = [
+  ("Cmp", Cmp),
+  ("Rid", Rid),
+  ("Name", Name),
+  ("Kw", Kw),
+  ("ResultRef", ResultRef),
+]
+
+-- How many neighbours of a sorted list are equal.
+adjacentEqual : List String -> Int
+adjacentEqual ks = count ((a, b) => a == b) (zip ks (drop 1 ks))
+
+caseSeed : Case -> String
+caseSeed k = k.seed
+
+corpusKey : Case -> String
+corpusKey k = "\{k.seed}\t\{k.statement}"
+
+-- One class: non-empty, only its own cases, no `(seed, statement)` twice, every
+-- seed declared.
+corpusClassRow : (String, CorpusClass) -> Expectation
+corpusClassRow (label, c) =
+  let cases = corpus c
+  labelFail
+    label
+    (expectAll [
+      expectSatisfies "cases" (> 0) (length cases),
+      expectEqual 0 (count (k => k.cls /= c) cases),
+      expectEqual 0 (adjacentEqual (sort (map corpusKey cases))),
+      expectEqual
+        []
+        (nub (filter (s => isNone (seedScript s)) (map caseSeed cases))),
+    ])
+
+-- The `Kw` class is every keyword in every position: each position's template
+-- with each word substituted is one of the statements, and there is one
+-- statement per word per position.
+kwCoverageRow : Expectation
+kwCoverageRow =
+  let kw = corpus Kw
+  let statements = fromList (map (k => k.statement) kw)
+  let missing =
+    flatMap
+      (p =>
+        filter
+          (w => not (has (replaceAll "@" w p.posTemplate) statements))
+          keywordNames)
+      kwPositions
+  labelFail
+    "Kw"
+    (expectAll [
+      expectEqual (length keywordNames * length kwPositions) (length kw),
+      expectEqual 0 (count (k => k.cls /= Kw) kw),
+      expectEqual 0 (adjacentEqual (sort (map corpusKey kw))),
+      expectEqual [] missing,
+    ])
+
+test "corpus: every class is non-empty, free of duplicates and on declared seeds, and Kw covers every keyword in every position" =
+  expectAll (map corpusClassRow corpusClasses ++ [kwCoverageRow])
+
 -- The expectation of a row that ran, or the failure of one that did not.
 rowTest : Result String Expectation -> Expectation
 rowTest (Err e) = Fail e "the row did not run" "the row did not run"
@@ -2506,3 +2580,282 @@ guardNotUtf8Script =
 test "commit: IF NOT EXISTS over a database with a name that is not UTF-8 is refused, not skipped" = scriptTest
   guardNotUtf8Script
   ["error:", "not UTF-8", "exit=1", "bytes-unchanged"]
+
+-- # The corpus against `sqlite3`
+--
+-- One shell run per class: it builds each seed's database with `sqlite3`, then
+-- for every sampled statement runs `sqlite3` on one copy and the CLI on another
+-- and prints a `FAIL` line unless the two agree (both refusing is agreement,
+-- and the messages are not compared).  Stdout is compared as sorted lines unless
+-- the statement orders; a statement that wrote is graded by dumping every table
+-- of both files with `sqlite3` (`typeof` shows in the literals) and checking
+-- `integrity_check` on the CLI's file, never by reading it back with the library.
+-- The CLI refuses with an `error:` line and exit status 0, so that line is its
+-- refusal.
+-- The library refuses a write to a table with a `COLLATE` column or to a
+-- database that holds an index, by design, and leaves the file as it was: that
+-- loud refusal counts as agreement.
+
+corpusTimeoutSeconds : Int
+corpusTimeoutSeconds = 1500
+
+-- `$1` is the CLI, `$2` the scratch directory the run builds its databases in
+-- (removed by the caller), `$3` the seed scripts, then `seed statement` pairs.
+corpusDiffScript : String
+corpusDiffScript = join "\n" [
+  "cli=$1; d=$2; seeds=$3; shift 3",
+  "mkdir -p \"$d\"",
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  "n=0",
+  "while [ $# -ge 2 ]; do",
+  "  seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"",
+  "  [ -f \"$b\" ] || : > \"$b\"",
+  "  cp \"$b\" \"$d/m.db\"; cp \"$b\" \"$d/s.db\"",
+  "  sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?",
+  "  \"$cli\" \"$d/m.db\" \"$stmt\" >\"$d/m.out\" 2>\"$d/m.err\"; mr=$?",
+  "  if grep -q '^error:' \"$d/m.out\" \"$d/m.err\"; then mr=1; fi",
+  "  v=AGREE",
+  "  if [ $sr -ne 0 ] && [ $mr -ne 0 ]; then",
+  "    v=BOTH-REFUSE",
+  "  elif [ $sr -eq 0 ] && [ $mr -ne 0 ]; then",
+  "    v=LOUD",
+  "    if grep -q -e 'cannot write to table' -e 'database has indexes' \"$d/m.err\" \"$d/m.out\" && cmp -s \"$b\" \"$d/m.db\"; then v=AGREE; fi",
+  "  elif [ $sr -ne 0 ]; then",
+  "    v=CLI-ACCEPTS",
+  "  else",
+  "    if printf '%s' \"$stmt\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.out\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.out\" > \"$d/m.cmp\"; fi",
+  "    cmp -s \"$d/s.cmp\" \"$d/m.cmp\" || v=SILENT",
+  "    sqlite3 \"$d/s.db\" .dump > \"$d/s.dump\" 2>&1",
+  "    sqlite3 \"$d/m.db\" .dump > \"$d/m.dump\" 2>&1",
+  "    cmp -s \"$d/s.dump\" \"$d/m.dump\" || v=SILENT-WRITE",
+  "    [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check')\" = ok ] || v=CORRUPT",
+  "  fi",
+  "  case $v in AGREE|BOTH-REFUSE) ;; *) printf 'FAIL\\t%s\\t%s\\t%s\\t[sqlite3: %s | cli: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$(head -c 120 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" \"$(head -c 120 \"$d/m.out\" \"$d/m.err\" | tr '\\n' ' ')\" ;; esac",
+  "done",
+  "echo \"ran $n\"",
+]
+
+seedBlob : String
+seedBlob =
+  join "\n" (map ((n, script) => "-- SEED \{n}\n\{script}") corpusSeeds)
+
+-- Every `stride`-th case of a class, so the sample spreads over the whole class.
+everyNth : Int -> List a -> List a
+everyNth stride xs = indexed xs |> filter ((i, _) => i % stride == 0) |> map snd
+
+-- Statements the library refuses on purpose and `sqlite3` answers: the `COLLATE`
+-- operator and unary `+` are SQL features this library does not have.  They stay
+-- out of the sample, and each is a kept divergence.  So
+-- is a grouped query that selects a column the grouping does not name: `sqlite3`
+-- answers with an arbitrary row of the group, this library refuses it (the
+-- grouped path's "must appear in the GROUP BY clause" rule).  The mixed star
+-- `SELECT rowid, *` is a parse error here.
+keptRefusals : List String
+keptRefusals =
+  [
+      "SELECT rowid, * FROM t",
+      "SELECT id FROM t WHERE name = 'ADA' COLLATE BINARY",
+      "SELECT a FROM t WHERE +a = 1",
+      "SELECT id, name FROM t GROUP BY 1 ORDER BY 1",
+      "SELECT id, name FROM t GROUP BY 2 ORDER BY 1",
+    ]
+    ++ clockTermStatements
+    ++ map (k => k.statement) compoundInRefusals
+
+-- A bare `CURRENT_DATE`, `CURRENT_TIME` or `CURRENT_TIMESTAMP` in any term
+-- position is the clock to `sqlite3` and a refusal here, whether or not the table
+-- has a column spelled so.  The row below runs each on a table that has one and
+-- grades the refusal, and that the file is left byte for byte as it was.
+clockTermStatements : List String
+clockTermStatements = [
+  "DELETE FROM t WHERE current_date IS NULL",
+  "DELETE FROM t WHERE CURRENT_TIMESTAMP = 1",
+  "UPDATE t SET x = current_date",
+  "UPDATE t SET x = 5 WHERE current_time IS NULL",
+  "UPDATE t SET current_date = current_date",
+  "SELECT x FROM t WHERE current_date = 1",
+  "SELECT x FROM t WHERE x BETWEEN 0 AND current_timestamp",
+  "SELECT x FROM t JOIN u ON current_time = u.y",
+  "SELECT x FROM t ORDER BY current_date",
+  "SELECT count(*) FROM t GROUP BY current_date",
+  "SELECT x FROM t GROUP BY x HAVING current_date IS NULL",
+  "SELECT count(current_timestamp) FROM t",
+  "SELECT CASE current_date WHEN 1 THEN 2 ELSE 3 END FROM t",
+  "SELECT CASE WHEN x = 1 THEN 2 ELSE current_date END FROM t",
+  "SELECT current_time FROM t",
+  "INSERT INTO t(x) VALUES (current_timestamp)",
+]
+
+-- The statements as shell words, each in single quotes.
+clockTermWords : String
+clockTermWords = join " " (map (q => "'" ++ q ++ "'") clockTermStatements)
+
+clockTermScript : String
+clockTermScript =
+  "sqlite3 \"$d/seed.db\" 'CREATE TABLE t(x, current_date, current_time, current_timestamp); INSERT INTO t VALUES (1,1,1,1),(2,NULL,NULL,NULL); CREATE TABLE u(y); INSERT INTO u VALUES (1);'; for stmt in \{clockTermWords}; do cp \"$d/seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\"); out=$(\"$d/cli\" \"$d/run.db\" \"$stmt\" 2>&1 || true); after=$(cksum < \"$d/run.db\"); case \"$out\" in *error:*\"no clock\"*) r=refused;; *) r=ANSWERED;; esac; if [ \"$before\" = \"$after\" ]; then u=unchanged; else u=CHANGED; fi; echo \"$r-$u: $stmt\"; done"
+
+test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is refused and leaves the file as it was" =
+  scriptTest
+    clockTermScript
+    (map (q => "refused-unchanged: \{q}\n") clockTermStatements)
+
+-- A statement whose answer is the clock: `sqlite3` reads a bare `CURRENT_DATE`,
+-- `CURRENT_TIME` or `CURRENT_TIMESTAMP` as the time of the run, and this library
+-- has no date and time values, so the two cannot agree and the statement is not
+-- sampled.  (Where such a word is no result column its answer does not show the
+-- clock, and the statement stays in.)
+clockStatements : List String
+clockStatements =
+  map
+    (w => "SELECT \{w} FROM t")
+    ["CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP"]
+
+inSample : Case -> Bool
+inSample k =
+  not (any (== k.statement) keptRefusals)
+    && not (any (== k.statement) clockStatements)
+
+caseWords : Case -> List String
+caseWords k = [k.seed, k.statement]
+
+caseArgs : List Case -> List String
+caseArgs = flatMap caseWords
+
+corpusDiffCases : List Case -> <Exec, FileRead, IO> Result String String
+corpusDiffCases cases = do
+  cli <- mainBin ()
+  dir <- rowScratch "dml-corpus"
+  finishScratch
+    [dir]
+    (spawnOut
+      corpusTimeoutSeconds
+      "sh"
+      (["-c", corpusDiffScript, "sh", cli, dir, seedBlob] ++ caseArgs cases))
+
+corpusDiffFacts : CorpusClass ->
+  Int ->
+  <Exec, FileRead, IO> Result String String
+corpusDiffFacts c stride =
+  corpus c |> filter inSample |> everyNth stride |> corpusDiffCases
+
+-- A class row passes when the run printed no `FAIL` line and reached its end.
+gradeCorpusRun : Result String String -> Expectation
+gradeCorpusRun (Err e) =
+  Fail e "the corpus run finished" "the corpus run did not finish"
+gradeCorpusRun (Ok out) =
+  let fails = filter (startsWith "FAIL") (outLines out)
+  expectAll [
+    expectEqual [] (take 8 fails),
+    expectSatisfies
+      "the run reached its end"
+      (any (startsWith "ran "))
+      (outLines out),
+  ]
+
+corpusDiffRow : CorpusClass -> Int -> <Exec, FileRead, IO> Expectation
+corpusDiffRow c stride = gradeCorpusRun (corpusDiffFacts c stride)
+
+test "corpus: quoted, bracketed, backtick and string names in every DML name position answer as sqlite3" =
+  corpusDiffRow Name 2
+
+-- The keyword rule is graded in one position of each family of positions:
+-- a result column (an expression term), an INSERT column list (the other
+-- names), a table (a name read from the schema) and a table alias.  The census
+-- runs all twenty positions.
+kwFamilies : List String
+kwFamilies = ["select_term", "insert_col", "from_tbl", "tbl_alias"]
+
+kwFamilyCases : List Case
+kwFamilyCases =
+  flatMap
+    kwPositionCases
+    (filter (p => any (== p.posLabel) kwFamilies) kwPositions)
+
+test "corpus: each keyword bare as a result column, an INSERT column, a table and a table alias answers as sqlite3" = expectAll
+  [
+    expectEqual
+      (length kwFamilies * length keywordNames)
+      (length kwFamilyCases),
+    gradeCorpusRun (corpusDiffCases (filter inSample kwFamilyCases)),
+  ]
+
+test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
+  corpusDiffRow Cmp 6
+
+test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
+  corpusDiffRow ResultRef 1
+
+test "corpus: rowid, _rowid_ and oid on every table shape answer as sqlite3" =
+  corpusDiffRow Rid 2
+
+-- Sorting, grouping, DISTINCT and min/max under a collation are not sampled by
+-- the stride above, and a dedup that ignores the collation shows only on values
+-- that differ by case or by trailing spaces: every such statement runs.
+collatedAggregates : Case -> Bool
+collatedAggregates k =
+  any (w => contains w k.statement) ["DISTINCT", "GROUP BY", "min(", "max("]
+
+test "corpus: DISTINCT, GROUP BY and min/max over every column answer as sqlite3" =
+  gradeCorpusRun
+    (corpus Cmp
+      |> filter inSample
+      |> filter collatedAggregates
+      |> corpusDiffCases)
+
+-- A TEXT column against a REAL, a compound inside `IN (SELECT ...)` and an
+-- `IN (SELECT ...)` over a REAL column are rare in the stride sample: every such
+-- statement runs.
+fidelitySeeds : List String
+fidelitySeeds = ["realtext", "compin", "compexpr", "realin"]
+
+inFidelitySeeds : Case -> Bool
+inFidelitySeeds k = any (== k.seed) fidelitySeeds
+
+test "corpus: a REAL as TEXT, a compound under IN and IN over a REAL column answer as sqlite3" =
+  gradeCorpusRun
+    (corpus Cmp |> filter inSample |> filter inFidelitySeeds |> corpusDiffCases)
+
+-- # A compound under IN that dedups by a type other than the one IN compares by
+
+-- `$1` is the CLI, `$2` the scratch directory, `$3` the seed scripts, then `seed
+-- statement` pairs.  Each statement runs on a copy of its seed and must print an
+-- `error:` line and leave the file as it was.
+compoundRefusalScript : String
+compoundRefusalScript = join "\n" [
+  "cli=$1; d=$2; seeds=$3; shift 3",
+  "mkdir -p \"$d\"",
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  "while [ $# -ge 2 ]; do",
+  "  seed=$1; stmt=$2; shift 2",
+  "  cp \"$d/base.$seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\")",
+  "  out=$(\"$cli\" \"$d/run.db\" \"$stmt\" 2>&1 || true); after=$(cksum < \"$d/run.db\")",
+  "  case \"$out\" in error:*) r=refused;; *) r=ANSWERED;; esac",
+  "  if [ \"$before\" = \"$after\" ]; then u=unchanged; else u=CHANGED; fi",
+  "  echo \"$r-$u: $stmt\"",
+  "done",
+]
+
+compoundRefusalFacts : Unit -> <Exec, FileRead, IO> Result String String
+compoundRefusalFacts () = do
+  cli <- mainBin ()
+  dir <- rowScratch "dml-compound-in"
+  finishScratch
+    [dir]
+    (spawnOut
+      corpusTimeoutSeconds
+      "sh"
+      (["-c", compoundRefusalScript, "sh", cli, dir, seedBlob]
+        ++ caseArgs compoundInRefusals))
+
+gradeCompoundRefusals : Result String String -> Expectation
+gradeCompoundRefusals (Err e) =
+  Fail e "the refusal run finished" "the refusal run did not finish"
+gradeCompoundRefusals (Ok out) =
+  expectEqual
+    (map (k => "refused-unchanged: \{k.statement}") compoundInRefusals)
+    (outLines out)
+
+test "corpus: IN over a compound that dedups by a type other than IN's is refused and leaves the file as it was" =
+  gradeCompoundRefusals (compoundRefusalFacts ())

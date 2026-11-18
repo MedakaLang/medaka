@@ -29,14 +29,19 @@ import parsec.lib.parser.{runParser}
 import lib.catalog.{
   Affinity(..),
   Column(..),
+  ColumnRef(..),
+  ColumnType(..),
   ColumnDefault(..),
   Index(..),
   SchemaEntry(..),
   Table(..),
   affinityOfWords,
+  applyAffinity,
   catalogOf,
   columnIndex,
   columnName,
+  columnRef,
+  comparisonAffinity,
   createTableP,
   CreateGuard(..),
   tableOrViewNamed,
@@ -53,7 +58,7 @@ import lib.catalog.{
   tables,
   unreadableTables,
 }
-import lib.recordfmt.{Cell(..)}
+import lib.recordfmt.{Cell(..), Collation(..)}
 import list.{get, head, nub, replicate}
 import string.{contains}
 
@@ -1201,10 +1206,12 @@ test "resolveColumn prefers a declared column of that name" =
       (tableOf "CREATE TABLE t(rowid TEXT, id INTEGER PRIMARY KEY)")
       "rowid")
 
-test "resolveColumn on a table with no alias does not invent a column" =
+test "resolveColumn on a table with no alias answers the slot after the columns" =
   expectEqual
-    None
-    (resolveColumn (tableOf "CREATE TABLE t(id TEXT PRIMARY KEY, b)") "rowid")
+    [Some 2, Some 2, Some 2]
+    (map (resolveColumn (tableOf "CREATE TABLE t(id TEXT PRIMARY KEY, b)")) [
+      "rowid", "_RowId_", "OID"
+    ])
 
 -- ── Padding a short row ─────────────────────────────────────────────────────
 
@@ -1497,3 +1504,205 @@ test "a column's default is none, a constant, or one the reader does not evaluat
       "CREATE TABLE t(a, b TEXT DEFAULT 1.50)",
       "CREATE TABLE t(a, b INT DEFAULT -'5')",
     ])
+
+-- A cell as sqlite3's typeof() and the shortest text show it.
+showCell : Cell -> String
+showCell (CInt n) = "integer \{n}"
+showCell (CInt64 x) = "integer \{display x}"
+showCell (CFloat f) = "real \{floatToString f}"
+showCell c = debug c
+
+showDefault : Result String (List ColumnDefault) -> List String
+showDefault (Ok [_, ConstDefault c]) = [showCell c]
+showDefault r = [debug r]
+
+-- Each pair is what `sqlite3` stores for the value in an `INT` column
+-- (`INSERT INTO t VALUES (1, <v>)`, then typeof()): a whole REAL strictly
+-- inside the 64-bit range is an INTEGER, anything at or past either end stays a
+-- REAL.
+test "an INT column stores a whole REAL strictly inside the 64-bit range as an INTEGER" =
+  expectEqual
+    [
+      "integer 10000000000000000",
+      "integer 100000000000000000",
+      "integer 1000000000000000000",
+      "integer 500000000000000000",
+      "integer 9200000000000000000",
+      "integer -10000000000000000",
+      "integer 9007199254740992",
+      "integer 9223372036854773760",
+      "integer -9223372036854773760",
+      "real 9.3e+18",
+      "real -9.3e+18",
+      "real 9.223372036854776e+18",
+      "real -9.223372036854776e+18",
+      "real 1e+19",
+    ]
+    (map
+      (f => showCell (applyAffinity AffInt (CFloat f)))
+      [
+        1e+16, 1e+17, 1e+18, 5e+17, 9.2e+18, -1e+16, 9.007199254740992e+15,
+        9.223372036854774e+18, -9.223372036854774e+18, 9.3e+18, -9.3e+18,
+        9.223372036854776e+18, -9.223372036854776e+18, 1e+19
+      ])
+
+test "an INT column converts a text that reads as a whole REAL the same way" =
+  expectEqual
+    [
+      "integer 10000000000000000",
+      "integer 9200000000000000000",
+      "integer -9200000000000000000",
+      "real 9.3e+18",
+      "real 9.223372036854776e+18",
+      "integer 1",
+    ]
+    (map
+      (t => showCell (applyAffinity AffInt (CText t)))
+      ["1e16", "9.2e18", "-9.2e18", "9.3e18", "9223372036854775807.0", "1e0"])
+
+-- `-0x8000000000000000` negates the smallest 64-bit integer: `sqlite3` reads it
+-- as the REAL 2^63.  A decimal `-9223372036854775808` is the integer, and every
+-- other negated literal is exact.
+test "a negated default that overflows 64 bits is a REAL" =
+  expectEqual
+    [
+      ["real 9.223372036854776e+18"],
+      ["integer -9223372036854775808"],
+      ["integer -9223372036854775807"],
+      ["integer 1"],
+      ["integer -9223372036854775808"],
+      ["real 9.223372036854776e+18"],
+      ["integer 10000000000000000"],
+    ]
+    (map
+      (d => showDefault (defaultsOf "CREATE TABLE t(a, b INT DEFAULT \{d})"))
+      [
+        "-0x8000000000000000", "-9223372036854775808", "-0x7fffffffffffffff",
+        "-0xffffffffffffffff", "0x8000000000000000", "9223372036854775808",
+        "1e16"
+      ])
+
+-- ── Collation and the types a comparison reads ──────────────────────────────
+
+collationsOfDdl : String -> List (Result String Collation)
+collationsOfDdl ddl = map (c => c.collation) (tableOf ddl).columns
+
+test "a column reads the collation its COLLATE clause names" =
+  expectEqual
+    [Ok NoCase, Ok RTrim, Ok Binary, Err "Foo", Ok Binary]
+    (collationsOfDdl
+      "CREATE TABLE t(a TEXT COLLATE NOCASE, b TEXT collate \"rtrim\", c COLLATE BINARY, d COLLATE Foo, e)")
+
+test "the last COLLATE clause of a column wins" =
+  expectEqual
+    [Ok RTrim]
+    (collationsOfDdl "CREATE TABLE t(a TEXT COLLATE NOCASE COLLATE RTRIM)")
+
+test "columnRef answers the slot, the affinity and the collation" =
+  expectEqual
+    (Some ColumnRef {
+      slot = 1,
+      columnType =
+        Some ColumnType { typeAffinity = AffText, typeCollation = Ok NoCase },
+    })
+    (columnRef
+      (tableOf "CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT COLLATE NOCASE)")
+      "A")
+
+test "columnRef answers the rowid alias as an INTEGER ordered by bytes" =
+  expectEqual
+    (Some ColumnType { typeAffinity = AffInt, typeCollation = Ok Binary })
+    (columnRef aliasTable "oid" |> andThenType)
+
+test "columnRef answers a table with no alias's rowid as the slot, INTEGER, by bytes" =
+  expectEqual
+    (Some ColumnRef {
+      slot = 2,
+      columnType =
+        Some ColumnType { typeAffinity = AffInt, typeCollation = Ok Binary },
+    })
+    (columnRef (tableOf "CREATE TABLE t(a TEXT, b)") "Rowid")
+
+test "a declared column named rowid shadows only that name" =
+  expectEqual
+    [Some 1, Some 2, Some 2]
+    (map
+      (n => map (r => r.slot) (columnRef shadowTable n))
+      ["ROWID", "oid", "_rowid_"])
+
+test "the declared column that shadows rowid keeps its own affinity" =
+  expectEqual
+    (Some (Some AffText))
+    (map
+      (r => map (t => t.typeAffinity) r.columnType)
+      (columnRef shadowTable "rowid"))
+
+shadowTable : Table
+shadowTable = tableOf "CREATE TABLE t(a, rowid TEXT)"
+
+andThenType : Option ColumnRef -> Option ColumnType
+andThenType ref = do
+  r <- ref
+  r.columnType
+
+-- datatype3 section 4.2, one row per case: `Some a` is a column, `None` an
+-- expression.  The answer is what both operands are converted to.
+test "comparisonAffinity follows the rules of SQLite's datatype3 section 4.2" =
+  expectEqual
+    [
+      Some AffInt,
+      Some AffInt,
+      Some AffInt,
+      Some AffInt,
+      Some AffText,
+      Some AffText,
+      None,
+      None,
+      None,
+      None,
+    ]
+    [
+      comparisonAffinity (Some AffInt) (Some AffText),
+      comparisonAffinity (Some AffReal) None,
+      comparisonAffinity None (Some AffInt),
+      comparisonAffinity (Some AffBlob) (Some AffInt),
+      comparisonAffinity (Some AffText) None,
+      comparisonAffinity None (Some AffText),
+      comparisonAffinity (Some AffText) (Some AffBlob),
+      comparisonAffinity (Some AffText) (Some AffText),
+      comparisonAffinity (Some AffBlob) None,
+      comparisonAffinity None None,
+    ]
+
+-- The property of `plan_test.mdk` cannot express a collation (`TableSchema` has
+-- none), so this row is what pins `indexServing` to BINARY columns: serving every
+-- column (`columnIsBinary ... || True`) turns the first answer into `Some`.
+test "an index on a NOCASE column serves no seek, one on a BINARY column does" =
+  expectEqual
+    [None, Some ["name"]]
+    [
+      map
+        indexColumns
+        (indexServing
+          (catalogOf [
+            tableEntry
+              "t"
+              2
+              "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT COLLATE NOCASE)",
+            indexEntry "i" "t" 3 "CREATE INDEX i ON t(name)",
+          ])
+          "t"
+          "name"),
+      map
+        indexColumns
+        (indexServing
+          (catalogOf [
+            tableEntry
+              "t"
+              2
+              "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT COLLATE BINARY)",
+            indexEntry "i" "t" 3 "CREATE INDEX i ON t(name)",
+          ])
+          "t"
+          "name"),
+    ]

@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1 and 2 LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1, 2 and 2b LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -212,6 +212,18 @@ case, as a column constraint or a table constraint.
 text `sqlite3` would store. `ipkAgrees`, the three scanners and the strict model are
 deleted.
 
+As landed by sprint 2b: `Column` gains `collation : Result String Collation` (the
+`COLLATE` clause; `Err` holds a collation SQLite does not ship, which a statement that
+needs it refuses by name). A resolved name is a `ColumnRef { slot, columnType }` where
+`columnType` is the affinity and collation of a declared column and `None` for an
+expression's slot. `comparisonAffinity` is SQLite's datatype3 section 4.2 rule over
+`Option Affinity` (`None`, an expression, is not `Some AffBlob`, a column of no type).
+`indexServing` serves no column whose collation is not BINARY. A REAL column's whole
+number reads as a real (`padCells`), as `sqlite3` reads it. The one value order is
+`recordfmt.compareValues`: NULL, numbers (an INTEGER against a REAL compares exactly),
+TEXT under the collation, BLOB; the index writer, the seek and every comparison, sort,
+grouping, `DISTINCT` and `min`/`max` use it.
+
 ### 5.2 The shell
 
 One module, called `dbfile` here, holds every function with a row. The checked program
@@ -345,6 +357,15 @@ SqlExpr`), and the statement grammar ties the knot where both are in scope. The
 renderer is one module over the whole tree. Both `Ref`s go, and `Parser a = ParserE <>
 a` becomes true of every parser in the project.
 
+As landed by sprint 2b, ahead of the move: a column reference is
+`ColumnName { qualifier : Option String, column : String }`, never a dotted string that
+resolution re-splits (the typed builders keep the dotted-string convention and split a
+string with exactly one `.`); `lib.sqltoken` is the one producer of SQLite's name
+lexing (start and continue characters, the quoted forms, the 147 keywords, the
+bare-keyword rule per position, `quoteName`), and every DML name position reads what
+`CREATE TABLE` reads. A query addresses a row as its declared columns then the rowid;
+writes keep the declared columns.
+
 ### 5.6 Module map
 
 | layer | module | comes from | may import |
@@ -394,7 +415,7 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 |---|---|---|---|
 | 1 | `sqlite-one-catalog` (landed 2026-11-17) | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
 | 2 | `sqlite-one-shell` (landed 2026-11-17) | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
-| 2b | `sqlite-sql-fidelity` | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
+| 2b | `sqlite-sql-fidelity` (landed 2026-11-17) | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
 | 3 | `sqlite-errors-have-a-class` | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
@@ -417,6 +438,13 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 | Delete `aggregate`, `query`, placeholder `render` | yes, in sprint 5, porting their demos to the unified builders | reversible and internal; each calls itself superseded |
 | Subdirectories under `sqlite/lib/`, or moving the 41 demos | no | the layer table and a boundary test do the job without a move |
 | Keep the whole-image rewrite | yes | replacing it is a feature; the seam is `apply` |
+| Where the value order lives (sprint 2b D5) | one `compareValues` in `recordfmt`; the three comparators are deleted | Q1: one fact, one producer (L4); a seek that orders differently from the filter is a silent wrong answer |
+| Whose affinity a comparison applies (D6, D7) | `catalog.comparisonAffinity` over `Option Affinity`; `None` is not `Some AffBlob` | Q1: measured on `sqlite3` (a TEXT column against a BLOB column converts nothing, against a literal it converts the literal) |
+| Collation (D1, D8, D9) | built in `BINARY`/`NOCASE`/`RTRIM`; an index on a column that is not BINARY serves no seek; an unknown collation is an `Err` where a statement needs it | Q1: never guess; a plan narrows, declining is always safe |
+| `rowid` on a table with no alias (D10) | a hidden trailing slot of a query's row; writes keep the declared columns | Q3: internal and reversible; writers rebuild from `(rowid, cells)` pairs |
+| A column reference (D11) | `ColumnName` record; typed builders keep dotted strings | R23: a re-split string is a composite string key and a quoted `a.b` would resolve as a qualifier |
+| Names (D12, D13) | `sqltoken` owns lexing, the keyword list and the per-position rule, measured | Q2: sprint 1 took the same rule from the same measurement |
+| The double-quoted-string fallback, the `COLLATE` operator, `CAST`, unary `+` (D14, D15) | not implemented; loud | Q2: SQLite calls the fallback a misfeature; §7 forbids new SQL |
 
 ## 10. Open edges
 
@@ -440,6 +468,24 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   exceeds PATH_MAX cannot be resolved, and a symbolic link there is replaced. A setuid or setcap
   install is also outside the checks (`fileExists` tests the real user). The file's group and ACL
   are not kept, so a database shared by group is locked to its last writer.
+- Kept divergences of sprint 2b, each loud: `COLLATE` as an operator, `CAST` and unary `+`; SQLite's
+  double-quoted-string fallback (`WHERE "zzz" = 'zzz'` is `unknown column`); a bare column that is neither
+  grouped nor aggregated (`sqlite3` answers an arbitrary row's value); an alias or a result-column
+  number inside a larger `ORDER BY` expression, and an alias in `WHERE`; a predicate in a select
+  list (`SELECT x IS NULL`, `x ISNULL`: the executor projects values, not predicates); writes to a table
+  with a `COLLATE` column or to a database that holds an index (the writer's blockers); `UPDATE ... SET rowid` on a
+  table with no alias; a custom collation; a REAL's text (`recordfmt.realText`, used for printing, for `||` and for TEXT affinity) rounds the
+  exact value to fifteen significant digits as `sqlite3` does, and differs from `sqlite3` 3.46.1 on x86-64 in the last
+  digit near a rounding tie (about 1 in 100,000 random doubles: that build generates digits in 80-bit arithmetic); a database whose `sqlite_master` spans more than one page.
+- The clock words `CURRENT_DATE`, `CURRENT_TIME` and `CURRENT_TIMESTAMP` are refused in every expression term (the library
+  has no clock; `sqlite3` answers with the time); quoted, or as a `CREATE TABLE` column name, they are a column. A bare name
+  that two tables of a join both declare, and a bare `rowid` over two or more tables, are refused as `sqlite3` refuses them,
+  with the text `unknown column` (the resolver answers an `Option`). Postfix `x ISNULL` and `x NOTNULL` read as `IS NULL` and
+  `IS NOT NULL`; the spelling `x NOT NULL` stays refused. `IN (SELECT <compound>)` takes its affinity and collation from the
+  last arm, as `sqlite3` does; a compound's own `ORDER BY` and set operators from the first.
+- Refused where `sqlite3` answers, each loud: `SELECT *` together with `GROUP BY` or an aggregate (the library does
+  not model which member row `sqlite3` shows); `IN (SELECT <compound>)` whose first and last arms differ in collation or
+  affinity class (which member of an equal class survives the dedup is planner-dependent; `UNION ALL` is exempt).
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.

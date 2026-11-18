@@ -29,8 +29,11 @@ import lib.varint.{sqVarint}
 import lib.wideint as W
 import i64 as I64
 import list.{reverse}
+import math.{powInt}
 import array
+import array as Arr
 import string.{join, fromUtf8, toUtf8}
+import string as Str
 
 -- | One decoded column value.
 --
@@ -69,6 +72,160 @@ cellI64 (CInt n) = Some (W.widen n)
 cellI64 (CInt64 x) = Some x
 cellI64 _ = None
 
+-- | A REAL as sqlite3 spells it in TEXT: `%!.15g`, so 15 significant digits
+--   rounded half up from the exact binary value, trailing zeros dropped, a
+--   `.0` kept on a whole number, and an exponent form below `1.0e-04` and from
+--   `1.0e+15`.  `floatToString` writes the shortest text that round-trips, which
+--   is a different string once a value needs 16 or 17 digits.  Both zeros are
+--   `0.0`, as in sqlite3; a NaN, which sqlite3 never stores, keeps
+--   `floatToString`'s text.  The rounding is of the exact value.  sqlite3 on
+--   x86-64 derives its digits in 80-bit arithmetic, so for a value within about
+--   1e-18 of a rounding tie (16 digits ending in 5, say) its last digit can come
+--   out one higher or lower.
+--
+-- > realText 1.0e16
+-- "1.0e+16"
+-- > realText 0.30000000000000004
+-- "0.3"
+-- > realText 100.0
+-- "100.0"
+-- > realText 1.0e14
+-- "100000000000000.0"
+-- > realText 1.0e15
+-- "1.0e+15"
+-- > realText 123456789012345.0
+-- "123456789012345.0"
+-- > realText 0.1
+-- "0.1"
+-- > realText 0.0001
+-- "0.0001"
+-- > realText 0.00001
+-- "1.0e-05"
+-- > realText 1.5e-7
+-- "1.5e-07"
+-- > realText 9007199254740993.0
+-- "9.00719925474099e+15"
+-- > realText 4503599627370496.5
+-- "4.5035996273705e+15"
+-- > realText 999999999999998.5
+-- "999999999999999.0"
+-- > realText 99999999999999.25
+-- "99999999999999.3"
+-- > realText (0.0 * (0.0 - 1.0))
+-- "0.0"
+-- > realText (0.0 - 1.0e300)
+-- "-1.0e+300"
+-- > realText 5.0e-324
+-- "4.94065645841247e-324"
+-- > realText (1.0 / (0.0 - 0.0))
+-- "Inf"
+-- > realText (0.0 - 1.0 / (0.0 - 0.0))
+-- "-Inf"
+export
+realText : Float -> String
+realText f =
+  let bs = floatToBytes64 f
+  let negative = bitAnd bs[0] 128 /= 0
+  let biased = bitAnd bs[0] 127 * 16 + shiftRight bs[1] 4
+  let frac =
+    fold
+      (a b => a * 256 + b)
+      (bitAnd bs[1] 15)
+      [bs[2], bs[3], bs[4], bs[5], bs[6], bs[7]]
+  let sign = if negative then "-" else ""
+  if biased == 2047 then
+    if frac == 0 then sign ++ "Inf" else floatToString f
+  else if biased == 0 && frac == 0 then
+    "0.0"
+  else
+    let mant = if biased == 0 then frac else frac + 4503599627370496
+    let exp2 = if biased == 0 then 0 - 1074 else biased - 1075
+    sign ++ positiveRealText mant exp2
+
+-- The text of the positive `mant * 2^exp2`, exact in a base 10^9 digit list
+-- before it is rounded: `mant * 5^k / 10^k` for a negative exponent.
+positiveRealText : Int -> Int -> String
+positiveRealText mant exp2 =
+  let start =
+    if mant >= digitBase then [mant % digitBase, mant / digitBase] else [mant]
+  let (limbs, scale) =
+    if exp2 >= 0 then
+      (mulPow 2 30 exp2 start, 0)
+    else
+      (mulPow 5 13 (0 - exp2) start, 0 - exp2)
+  let digits = limbText limbs
+  let n = stringLength digits
+  let (sig, x) = roundDigits digits (n - 1 - scale)
+  layoutReal (dropZeros sig) x
+
+digitBase : Int
+digitBase = 1000000000
+
+-- `limbs * base^k`, one chunk of `base^chunk` at a time so a factor times a
+-- limb stays inside `Int`.
+mulPow : Int -> Int -> Int -> List Int -> List Int
+mulPow base chunk k0 limbs0 = go k0 limbs0
+  where
+    go k limbs
+      | k <= 0 = limbs
+      | k >= chunk = go (k - chunk) (mulSmall (powInt base chunk) limbs)
+      | otherwise = mulSmall (powInt base k) limbs
+
+mulSmall : Int -> List Int -> List Int
+mulSmall factor limbs = go limbs 0
+  where
+    go [] carry = spill carry
+    go (d :: rest) carry =
+      let t = d * factor + carry
+      t % digitBase :: go rest (t / digitBase)
+    spill 0 = []
+    spill c = c % digitBase :: spill (c / digitBase)
+
+-- The decimal digits of a little-endian base 10^9 number, without leading zeros.
+limbText : List Int -> String
+limbText limbs = match reverse limbs
+  [] => "0"
+  top :: rest =>
+    join
+      ""
+      (intToString top :: map (n => Str.padLeft 9 '0' (intToString n)) rest)
+
+-- The first 15 digits of `digits`, rounded up when the digit after them is 5 or
+-- more, with the decimal exponent of the result; a carry out of the top moves it.
+roundDigits : String -> Int -> (String, Int)
+roundDigits digits x
+  | stringLength digits <= 15 = (digits, x)
+  | Str.take 1 (Str.drop 15 digits) < "5" = (Str.take 15 digits, x)
+  | otherwise =
+    let bumped = intToString (optionOr 0 (Str.toInt (Str.take 15 digits)) + 1)
+    if stringLength bumped > 15 then
+      (Str.take 15 bumped, x + 1)
+    else
+      (bumped, x)
+
+dropZeros : String -> String
+dropZeros s =
+  if stringLength s > 1 && Str.endsWith "0" s then
+    dropZeros (Str.take (stringLength s - 1) s)
+  else
+    s
+
+-- `%!.15g` of the significant digits `ds` (no trailing zeros) at decimal
+-- exponent `x`.
+layoutReal : String -> Int -> String
+layoutReal ds x
+  | x < 0 - 4 || x >= 15 =
+    let sign = if x < 0 then "-" else "+"
+    let power = Str.padLeft 2 '0' (intToString (abs x))
+    "\{Str.take 1 ds}.\{fractionOrZero (Str.drop 1 ds)}e\{sign}\{power}"
+  | x >= 0 =
+    let whole = Str.padRight (x + 1) '0' (Str.take (x + 1) ds)
+    "\{whole}.\{fractionOrZero (Str.drop (x + 1) ds)}"
+  | otherwise = "0.\{Str.repeat (0 - x - 1) "0"}\{ds}"
+
+fractionOrZero : String -> String
+fractionOrZero s = if s == "" then "0" else s
+
 export impl Display Cell where
   display CNull = "NULL"
   display (CInt n) = intToString n
@@ -76,7 +233,7 @@ export impl Display Cell where
   display (CText s) = s
   display (CTextRaw b) = fromUtf8 b
   display (CBlob _) = "<blob>"
-  display (CFloat f) = floatToString f
+  display (CFloat f) = realText f
 
 export
 cellToString : Cell -> String
@@ -86,7 +243,7 @@ cellToString (CInt64 x) = display x
 cellToString (CText s) = s
 cellToString (CTextRaw b) = fromUtf8 b
 cellToString (CBlob _) = "<blob>"
-cellToString (CFloat f) = floatToString f
+cellToString (CFloat f) = realText f
 
 -- A serial type's interpretation.  We keep just enough to drive the body parse.
 public export data SerialType =
@@ -227,14 +384,6 @@ textCell bs = match decodeUtf8 bs
   Some s => CText s
   None => CTextRaw (toArray bs)
 
--- | A TEXT cell's value read as text, `CText` for `CTextRaw` too; every other
---   cell unchanged.  For code that compares or computes on text, where
---   ill-formed bytes read as U+FFFD.
-export
-textView : Cell -> Cell
-textView (CTextRaw b) = CText (fromUtf8 b)
-textView c = c
-
 -- | The bytes a TEXT cell stores; `None` for every other cell.
 export
 cellTextBytes : Cell -> Option (Array Int)
@@ -262,3 +411,72 @@ compareBytesGo a b i0 la lb = go i0
         compare a[i] b[i]
       else
         go (i + 1)
+
+-- | How two TEXT values compare: byte for byte, with ASCII letters folded
+--   (`NoCase`), or with trailing spaces ignored (`RTrim`).  These are SQLite's
+--   three built-in collating sequences.
+public export data Collation = Binary | NoCase | RTrim deriving (Debug, Eq)
+
+-- | SQLite's one order over stored values: NULL, then numbers (an INTEGER
+--   against a REAL compares exactly, as the integer and the real, never through
+--   a lossy conversion), then TEXT (bytes under the collation), then BLOB
+--   (bytes).  Every comparison, sort, grouping, `min`/`max` and index key order
+--   in the library is this one function.
+--
+-- > compareValues Binary (CInt 2) (CFloat 2.5)
+-- Lt
+-- > compareValues Binary (CInt 9) (CText "9")
+-- Lt
+-- > compareValues Binary (CText "9") (CBlob (arrayFromList [57]))
+-- Lt
+-- > compareValues NoCase (CText "ADA") (CText "ada")
+-- Eq
+-- > compareValues RTrim (CText "x  ") (CText "x")
+-- Eq
+-- > compareValues Binary (CText "x ") (CText "x")
+-- Gt
+-- > compareValues NoCase (CText "_") (CText "B")
+-- Lt
+export
+compareValues : Collation -> Cell -> Cell -> Ordering
+compareValues coll a b =
+  let ra = valueClassRank a
+  let rb = valueClassRank b
+  if ra /= rb then compare ra rb else compareWithinClass coll a b
+
+valueClassRank : Cell -> Int
+valueClassRank CNull = 0
+valueClassRank (CInt _) = 1
+valueClassRank (CInt64 _) = 1
+valueClassRank (CFloat _) = 1
+valueClassRank (CText _) = 2
+valueClassRank (CTextRaw _) = 2
+valueClassRank (CBlob _) = 3
+
+compareWithinClass : Collation -> Cell -> Cell -> Ordering
+compareWithinClass _ CNull CNull = Eq
+compareWithinClass _ (CInt x) (CInt y) = compare x y
+compareWithinClass _ (CFloat x) (CFloat y) = compare x y
+compareWithinClass _ (CInt x) (CFloat y) = W.compareFloat (W.widen x) y
+compareWithinClass _ (CFloat x) (CInt y) = W.compareRealInt x (W.widen y)
+compareWithinClass _ (CInt64 x) (CFloat y) = W.compareFloat x y
+compareWithinClass _ (CFloat x) (CInt64 y) = W.compareRealInt x y
+compareWithinClass _ (CBlob x) (CBlob y) = compareBytesLex x y
+compareWithinClass coll a b = match (cellTextBytes a, cellTextBytes b)
+  (Some x, Some y) =>
+    compareBytesLex (collateBytes coll x) (collateBytes coll y)
+  _ => match (cellI64 a, cellI64 b)
+    (Some x, Some y) => compare x y
+    _ => Eq
+
+collateBytes : Collation -> Array Int -> Array Int
+collateBytes Binary bs = bs
+collateBytes NoCase bs = Arr.makeWith (arrayLength bs) (i => foldAscii bs[i])
+collateBytes RTrim bs = Arr.take (trimmedLength bs (arrayLength bs)) bs
+
+foldAscii : Int -> Int
+foldAscii c = if c >= 65 && c <= 90 then c + 32 else c
+
+trimmedLength : Array Int -> Int -> Int
+trimmedLength bs n =
+  if n > 0 && bs[n - 1] == 32 then trimmedLength bs (n - 1) else n

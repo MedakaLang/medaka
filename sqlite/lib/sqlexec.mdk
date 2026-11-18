@@ -43,7 +43,15 @@ import lib.sqlstmt.{
   Stmt(..),
   runSelect,
 }
-import lib.select.{SqlExpr(..), Literal(..), Expr, mkE, compileValue}
+import lib.select.{
+  SqlExpr(..),
+  bareColumn,
+  Literal(..),
+  Expr,
+  Resolver,
+  mkE,
+  compileValue,
+}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
 
@@ -170,7 +178,7 @@ foldRow (e :: rest) acc = do
 -- > constCell (EArith AMul (ELit (LInt 2)) (ELit (LInt 3)))
 -- Ok (CInt 6)
 --
--- > constCell (ECol "x")
+-- > constCell (ECol (bareColumn "x"))
 -- Err "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
 export
 constCell : SqlExpr -> Result String Cell
@@ -184,5 +192,5 @@ constApply _ (Ok g) = Ok (g [])
 
 -- The resolver that knows no columns: it is what makes `compileValue` reject a
 -- column reference inside a VALUES list.
-noColumns : String -> Option Int
+noColumns : Resolver
 noColumns _ = None

@@ -30,12 +30,18 @@ import lib.recordfmt.{Cell(..)}
 import lib.select.{
   Select,
   SqlExpr(..),
+  bareColumn,
+  qualifiedColumn,
   CmpOp(..),
   Literal(..),
   Plan(..),
   selectFrom,
   withWhere,
   mkE,
+  unExpr,
+  columnText,
+  dottedCol,
+  eCol,
   planFor,
   planCandidateRows,
   runPipelineWithPlan,
@@ -212,20 +218,22 @@ test "plan: indexed TEXT equality with duplicates agrees with the forced scan" =
 test "plan: indexed REAL equality agrees with the forced scan" =
   agrees
     mixedDb
-    (whereRaw (EBin OpEq (ECol "r") (ELit (LFloat 1.5))) (selectFrom "mixed"))
+    (whereRaw
+      (EBin OpEq (dottedCol "r") (ELit (LFloat 1.5)))
+      (selectFrom "mixed"))
 
 test "plan: indexed BLOB equality agrees with the forced scan" =
   agrees
     mixedDb
     (whereRaw
-      (EBin OpEq (ECol "b") (ELit (LBlob (arrayFromList [2, 3]))))
+      (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
       (selectFrom "mixed"))
 
 -- `col = NULL` is never true; both arms must produce no rows.
 test "plan: a NULL-targeting equality agrees with the forced scan" =
   agrees
     peopleDb
-    (whereRaw (EBin OpEq (ECol "age") (ELit LNull)) (selectFrom "people"))
+    (whereRaw (EBin OpEq (dottedCol "age") (ELit LNull)) (selectFrom "people"))
 
 -- The planned conjunct narrows; the OTHER conjunct still has to be applied.
 test "plan: a residual conjunct still filters the seeked rows" =
@@ -241,7 +249,9 @@ test "plan: a residual conjunct still filters the seeked rows" =
 test "plan: `literal = column` agrees with the forced scan" =
   agrees
     peopleDb
-    (whereRaw (EBin OpEq (ELit (LInt 25)) (ECol "age")) (selectFrom "people"))
+    (whereRaw
+      (EBin OpEq (ELit (LInt 25)) (dottedCol "age"))
+      (selectFrom "people"))
 
 -- A column with no index: the plan names a seek, row production falls back.
 test "plan: an unindexed column falls back and agrees with the forced scan" =
@@ -253,15 +263,17 @@ test "plan: an unindexed column falls back and agrees with the forced scan" =
 test "plan: a range predicate agrees with the forced scan" =
   agrees
     peopleDb
-    (whereRaw (EBin OpGt (ECol "age") (ELit (LInt 25))) (selectFrom "people"))
+    (whereRaw
+      (EBin OpGt (dottedCol "age") (ELit (LInt 25)))
+      (selectFrom "people"))
 
 test "plan: a top-level OR agrees with the forced scan" =
   agrees
     peopleDb
     (whereRaw
       (EOr
-        (EBin OpEq (ECol "age") (ELit (LInt 25)))
-        (EBin OpEq (ECol "name") (ELit (LText "bob"))))
+        (EBin OpEq (dottedCol "age") (ELit (LInt 25)))
+        (EBin OpEq (dottedCol "name") (ELit (LText "bob"))))
       (selectFrom "people"))
 
 test "plan: no WHERE clause at all agrees with the forced scan" =
@@ -303,15 +315,16 @@ test "planFor: a non-rowid column equality is an index seek" =
       peopleDb
       (withWhere (eEq (eColInt "age") (eLitI 25)) (selectFrom "people")))
 
--- A float against the rowid matches under the scan (`cmpOrder` compares CInt
--- and CFloat numerically) but is not an Int, so it is never coerced into a seek.
-test "planFor: a FLOAT literal against the rowid stays a scan" =
+-- A float against the rowid matches under the scan (an INTEGER and a REAL
+-- compare by value), and a whole REAL is what the rowid's INTEGER affinity
+-- converts to the integer it names, so it seeks that rowid.
+test "planFor: a whole FLOAT literal against the rowid seeks that rowid" =
   expectEqual
-    (Ok PlanScan)
+    (Ok (PlanSeekRowid 4))
     (chosen
       peopleDb
       (whereRaw
-        (EBin OpEq (ECol "id") (ELit (LFloat 4.0)))
+        (EBin OpEq (dottedCol "id") (ELit (LFloat 4.0)))
         (selectFrom "people")))
 
 -- Blob targets stay unplanned.  No end-to-end test runs a planned blob plan
@@ -323,7 +336,7 @@ test "planFor: a BLOB target stays a scan" =
     (chosen
       mixedDb
       (whereRaw
-        (EBin OpEq (ECol "b") (ELit (LBlob (arrayFromList [2, 3]))))
+        (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
         (selectFrom "mixed")))
 
 -- A `PlanSeekIndex` on "b", forced BY HAND (bypassing `planFor`, through the
@@ -335,7 +348,7 @@ test "planFor: a BLOB target stays a scan" =
 forcedBlobSelect : Select
 forcedBlobSelect =
   whereRaw
-    (EBin OpEq (ECol "b") (ELit (LBlob (arrayFromList [2, 3]))))
+    (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
     (selectFrom "mixed")
 
 forcedBlobSeekRows : Result String (List (List Cell))
@@ -370,8 +383,8 @@ test "planFor: a top-level OR stays a scan" =
       peopleDb
       (whereRaw
         (EOr
-          (EBin OpEq (ECol "age") (ELit (LInt 25)))
-          (EBin OpEq (ECol "name") (ELit (LText "bob"))))
+          (EBin OpEq (dottedCol "age") (ELit (LInt 25)))
+          (EBin OpEq (dottedCol "name") (ELit (LText "bob"))))
         (selectFrom "people")))
 
 -- ---------------------------------------------------------------------------
@@ -417,7 +430,7 @@ test "narrowing: an unindexed column presents every row" =
       (withWhere (eEq (eColText "city") (eLitT "nyc")) (selectFrom "people")))
 
 test "narrowing: a rowid seek on a lower-case alias presents one candidate row" = expectEqual
-  (Ok [[CInt 2, CText "b"]])
+  (Ok [[CInt 2, CText "b", CInt 2]])
   (do
     db <- lowerDb
     let sel = withWhere (eEq (eColInt "id") (eLitI 2)) (selectFrom "t")
@@ -425,3 +438,181 @@ test "narrowing: a rowid seek on a lower-case alias presents one candidate row" 
 
 test "narrowing: a plain scan presents every row" =
   expectEqual (Ok 6) (candidateCount peopleDb (selectFrom "people"))
+
+-- ---------------------------------------------------------------------------
+-- A seek answers as the scan does
+--
+-- A plan narrows the candidate rows and the filter then runs unchanged, so the
+-- rows a planned query returns must equal the full scan's for every equality,
+-- whatever storage class the column holds and whatever the literal's class and
+-- spelling: the seek target takes the affinity the filter gives the literal.
+-- ---------------------------------------------------------------------------
+
+affinitySchema : TableSchema
+affinitySchema = TableSchema {
+  schemaTableName = "m",
+  columns = [
+    Column { colName = "id", colType = TInteger, isPrimaryKey = True },
+    Column { colName = "ti", colType = TText, isPrimaryKey = False },
+    Column { colName = "it", colType = TInteger, isPrimaryKey = False },
+    Column { colName = "re", colType = TReal, isPrimaryKey = False },
+  ],
+}
+
+affinityRows : List (List Cell)
+affinityRows = [
+  [CInt 1, CText "9", CInt 9, CFloat 9.0],
+  [CInt 2, CText "10", CInt 10, CFloat 9.5],
+  [CInt 3, CText "09", CInt 0, CFloat 10.0],
+  [CInt 4, CText " 9 ", CInt (-9), CFloat 0.5],
+  [CInt 5, CText "9.0", CInt 9, CFloat 9.0],
+  [CInt 6, CText "abc", CInt 90, CFloat 90.0],
+  [CInt 7, CText "", CInt 1, CFloat 1.0],
+]
+
+affinityDb : Result String Db
+affinityDb = buildDb affinitySchema affinityRows [
+  ("idx_ti", "ti"),
+  ("idx_it", "it"),
+  ("idx_re", "re"),
+]
+
+-- The same rows in a table with no rowid alias: no column is a key, so `rowid`
+-- names the hidden slot and `id` is an ordinary column.
+hiddenSchema : TableSchema
+hiddenSchema = TableSchema {
+  schemaTableName = "m",
+  columns = [
+    Column { colName = "id", colType = TInteger, isPrimaryKey = False },
+    Column { colName = "ti", colType = TText, isPrimaryKey = False },
+    Column { colName = "it", colType = TInteger, isPrimaryKey = False },
+    Column { colName = "re", colType = TReal, isPrimaryKey = False },
+  ],
+}
+
+hiddenDb : Result String Db
+hiddenDb = buildDb hiddenSchema affinityRows [
+  ("idx_ti", "ti"),
+  ("idx_it", "it"),
+  ("idx_re", "re"),
+]
+
+seekTargets : List Literal
+seekTargets = [
+  LInt 9,
+  LInt 10,
+  LInt 0,
+  LInt 4,
+  LText "9",
+  LText "09",
+  LText " 9 ",
+  LText "9.0",
+  LText "abc",
+  LText "",
+  LFloat 9.0,
+  LFloat 9.5,
+  LFloat 0.5,
+  LFloat 4.0,
+  LNull,
+]
+
+seekColumns : List String
+seekColumns = ["id", "rowid", "ti", "it", "re"]
+
+seekSelect : String -> Literal -> Select
+seekSelect col lit =
+  whereRaw (EBin OpEq (dottedCol col) (ELit lit)) (selectFrom "m")
+
+-- The planned rows and the scan's rows of `col = lit` over `dbr`, or the error
+-- that stopped either.
+seekVersusScan : Result String Db ->
+  String ->
+  Literal ->
+  Result String (List (List Cell), List (List Cell))
+seekVersusScan dbr col lit = do
+  db <- dbr
+  let sel = seekSelect col lit
+  planned <- runPipelineWithPlan db (planFor db sel) sel
+  scanned <- runPipelineWithPlan db PlanScan sel
+  Ok (planned, scanned)
+
+seekCasesOf : String -> List (String, Literal)
+seekCasesOf col = map (lit => (col, lit)) seekTargets
+
+seekDisagreement : Result String Db -> (String, Literal) -> Option String
+seekDisagreement dbr (col, lit) = match seekVersusScan dbr col lit
+  Err e => Some "\{col} = \{debug lit}: \{e}"
+  Ok (planned, scanned) =>
+    if planned == scanned then
+      None
+    else
+      Some
+        "\{col} = \{debug lit}: planned \{debug planned}, scan \{debug scanned}"
+
+seekDisagreements : Result String Db -> List String
+seekDisagreements dbr =
+  filterMap (seekDisagreement dbr) (flatMap seekCasesOf seekColumns)
+
+-- The fixtures cover a plain column, an index on a column of each affinity and a
+-- rowid alias.  A NOCASE index cannot be expressed by `TableSchema`: the collidx
+-- seed of the `Cmp` rows of `dml_oracle_test.mdk` is what covers a seek through
+-- an index on a NOCASE column.
+test "plan: a seek equals the scan for every equality over every affinity and literal class" =
+  expectEqual [] (seekDisagreements affinityDb)
+
+-- With no rowid alias `rowid` and `_rowid_` are the hidden slot, and a plan must
+-- not seek on it.
+test "plan: a seek equals the scan over a table with no rowid alias" =
+  expectEqual [] (seekDisagreements hiddenDb)
+
+planOf : String -> Literal -> Result String Plan
+planOf col lit = map (db => planFor db (seekSelect col lit)) affinityDb
+
+hiddenPlanOf : String -> Literal -> Result String Plan
+hiddenPlanOf col lit = map (db => planFor db (seekSelect col lit)) hiddenDb
+
+-- The rows a query over the hidden-slot fixture answers, through the plan.
+hiddenRows : String -> Literal -> Result String (List (List Cell))
+hiddenRows col lit = do
+  db <- hiddenDb
+  let sel = seekSelect col lit
+  runPipelineWithPlan db (planFor db sel) sel
+
+test "plan: the seek property exercises real seeks, not only scans" =
+  expectEqual
+    [
+      Ok (PlanSeekIndex "ti" (CText "9")),
+      Ok (PlanSeekIndex "it" (CInt 9)),
+      Ok (PlanSeekRowid 9),
+    ]
+    [planOf "ti" (LInt 9), planOf "it" (LText "9"), planOf "id" (LText "9")]
+
+test "plan: rowid and _rowid_ over a table with no alias scan and answer by the hidden slot" = expectAll
+  [
+    expectEqual
+      [Ok PlanScan, Ok PlanScan]
+      [hiddenPlanOf "rowid" (LInt 3), hiddenPlanOf "_rowid_" (LInt 3)],
+    expectEqual
+      (Ok [[CInt 3, CText "09", CInt 0, CFloat 10.0]])
+      (hiddenRows "rowid" (LInt 3)),
+    expectEqual
+      (Ok [[CInt 3, CText "09", CInt 0, CFloat 10.0]])
+      (hiddenRows "_rowid_" (LText "3")),
+  ]
+
+-- The typed builders' dotted-string convention: one `.` splits into
+-- qualifier and column; a lone name is unqualified.  A builder that stopped
+-- splitting would resolve `t.c` as one bare name and break every join that
+-- spells a column through a builder.
+test "ColumnName: columnText prints a reference as SQL writes it" = expectAll [
+  expectEqual "t.c" (columnText (qualifiedColumn "t" "c")),
+  expectEqual "c" (columnText (bareColumn "c")),
+]
+
+test "ColumnName: the typed builders split a dotted string at its dot" = expectAll
+  [
+    expectEqual (ECol (qualifiedColumn "t" "c")) (unExpr (eCol "t.c")),
+    expectEqual (ECol (bareColumn "c")) (unExpr (eCol "c")),
+    expectEqual (ECol (qualifiedColumn "t" "c")) (dottedCol "t.c"),
+    expectEqual (ECol (bareColumn "a.b.c")) (dottedCol "a.b.c"),
+  ]
