@@ -23,6 +23,7 @@
 import fs.{mkdirAll}
 import io.{writeFilePrivate}
 import list.{sort, take, zip}
+import string.{endsWith}
 import lib.genesis_progress.{
   ProgressFile(..),
   genesisComplete,
@@ -60,7 +61,9 @@ import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
   Layout(..),
   accountDataDir,
+  ListingRefusal(..),
   hostedAccounts,
+  listingRefusalMessage,
   readHostedStatus,
   readTombstoneStatus,
   tombstoneDid,
@@ -329,7 +332,7 @@ test "an unreadable layout, a legacy directory, a refused listing and an unreada
       (Err (StatusLayoutUnreadable "layout 3"))
       (deactivating { hostingBoth |
         layout = Err "layout 3",
-        hosted = Err "no handle",
+        hosted = Err (ListingFault "no handle"),
       }),
     expectEqual
       (Err (StatusLayoutLegacy ["head"]))
@@ -340,12 +343,17 @@ test "an unreadable layout, a legacy directory, a refused listing and an unreada
     expectEqual
       (Err (StatusListingRefused "no handle"))
       (deactivating { hostingBoth |
-        hosted = Err "no handle",
-        tombstones = Err "not a DID",
+        hosted = Err (ListingFault "no handle"),
+        tombstones = Err (ListingFault "not a DID"),
       }),
     expectEqual
       (Err (StatusListingRefused "not a DID"))
-      (deleting { hostingBoth | tombstones = Err "not a DID" }),
+      (deleting { hostingBoth | tombstones = Err (ListingFault "not a DID") }),
+    expectEqual
+      (Err (StatusEntryOutside "data/accounts/x" "gone"))
+      (deleting { hostingBoth |
+        hosted = Err (EntryOutsideGrant "data/accounts/x" "gone"),
+      }),
     expectEqual
       (Err (StatusRefused "status: torn"))
       (activating { hostingBoth | status = Some (Err "status: torn") }),
@@ -474,6 +482,14 @@ test "each account-status refusal renders to the text the operator reads" = expe
         "status: \"x\\r\\n\" is torn. The next start would refuse this directory too; nothing was written"
         (accountStatusRefusalMessage
           (StatusListingRefused "status: \"x\r\n\" is torn")),
+    ),
+    (
+      "StatusEntryOutside",
+      expectEqual
+        (listingRefusalMessage (EntryOutsideGrant "data/accounts/x" "gone")
+          ++ ". The next start would refuse this directory too; nothing was written")
+        (accountStatusRefusalMessage
+          (StatusEntryOutside "data/accounts/x" "gone")),
     ),
     (
       "NotHosted",
@@ -752,11 +768,11 @@ data Read = Read {
 readBack : String -> <FileRead> Result String Read
 readBack scratch = do
   let dir = dataOf scratch
-  accounts <- hostedAccounts dir
+  accounts <- mapErr listingRefusalMessage (hostedAccounts dir)
   statuses <- traverse
     (account => readHostedStatus (accountDataDir dir account))
     accounts
-  listed <- tombstonesIn dir accounts
+  listed <- mapErr listingRefusalMessage (tombstonesIn dir accounts)
   progress <- traverse readTombstoneStatus listed
   Ok Read {
     hosted = zip (map accountDid accounts) statuses,
@@ -1036,6 +1052,64 @@ test "a directory the next start would refuse is refused by every verb with both
           ("activate", "\{scratch}/av", Activate),
           ("delete", "\{scratch}/t", Delete),
         ]))
+
+-- Whether a run was refused because an entry of `accounts/` or
+-- `accounts/.deleted/` cannot be examined: the entry named is the one under
+-- `suffix`.
+isEntryOutside : String -> Result AccountStatusRefusal a -> Bool
+isEntryOutside suffix (Err (StatusEntryOutside path _)) = endsWith suffix path
+isEntryOutside _ _ = False
+
+-- `verb` over `did` in a scratch directory `setup` has built, with whether
+-- the run was refused for the entry under `suffix` and whether it took the
+-- data lock. `treeRows` cannot hash a link to nothing, so "nothing was
+-- written" is the absent lock here and the whole tree in the driver's route.
+refusedForEntry : String ->
+  StatusVerb ->
+  (String -> <Clock, Exec, FileRead, FileWrite> Result String Unit) ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String (Bool, Bool)
+refusedForEntry suffix verb setup scratch = do
+  () <- setup scratch
+  let outcome = verbIn scratch verb didB
+  Ok (isEntryOutside suffix outcome, fileExists "\{scratch}/data/.lock")
+
+test "StatusEntryOutside: an entry of accounts/ or accounts/.deleted/ that is listed but cannot be examined is refused by every verb, naming it, before the lock" = expectInScratch
+  (scratch =>
+    expectEach
+      (flatMap
+        (verb => [
+          (
+            "\{debug verb} over accounts/",
+            expectEqual
+              (Ok (True, False))
+              (refusedForEntry
+                "/accounts/zz-link"
+                verb
+                (r => do
+                  () <- threeHosted r
+                  run "ln" ["-s", "../nowhere", "\{r}/data/accounts/zz-link"])
+                "\{scratch}/\{debug verb}-a"),
+          ),
+          (
+            "\{debug verb} over accounts/.deleted/",
+            expectEqual
+              (Ok (True, False))
+              (refusedForEntry
+                "/accounts/.deleted/did:web:gone.status.test"
+                verb
+                (r => do
+                  () <- threeHosted r
+                  () <- mkdirAll "\{r}/data/accounts/.deleted"
+                  run "ln" [
+                    "-s",
+                    "../../nowhere",
+                    graveDir r "did:web:gone.status.test",
+                  ])
+                "\{scratch}/\{debug verb}-d"),
+          ),
+        ])
+        [Deactivate, Activate, Delete]))
 
 -- # Interruptions
 

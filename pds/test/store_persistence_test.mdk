@@ -1136,6 +1136,37 @@ refusedUnchanged bin dir row needles = do
   after <- treeImage dir
   require (after == before) "\{row}: the refused start changed the directory"
 
+{- | The names at the top of `dir`, the names under its `accounts/`, and the
+   whole of account 1's directory. A link to nothing cannot be hashed, so this
+   is the image of a tree that holds one: the entry itself is a name. -}
+linkedImage : String ->
+  <FileRead> Result String (List String, List String, List String)
+linkedImage dir = do
+  top <- listDir dir
+  accounts <- listDir (joinPath dir "accounts")
+  first <- treeImage (accountDir dir 1)
+  Ok (sort top, sort accounts, first)
+
+{- | An entry of `accounts/` that is listed but cannot be examined (a link to
+   nothing) and sorts after an account whose quartet is still owed is refused
+   before the start writes the owed quartet, naming the entry. -}
+test "multi: an entry of accounts/ that cannot be examined, sorting after an account with a quartet owed, is refused before any write" = withDriver
+  (bin scratch => do
+    let dir = joinPath scratch "linked"
+    let entry = joinPath dir "accounts/zz-link"
+    () <- verbAdded bin dir 1
+    _ <- graded "ln -s" (spawn runSeconds [] "ln" ["-s", "../nowhere", entry])
+    before <- linkedImage dir
+    out <- runRoute bin "multi-start" dir
+    () <- require
+      (startsWith "MULTI-START: REFUSED " (lastLine out))
+      "the start was not refused: \{debug out}"
+    () <- require
+      (contains "\{entry} cannot be read" out)
+      "the refusal does not name \{entry}: \{debug out}"
+    after <- linkedImage dir
+    require (after == before) "the refused start changed the directory")
+
 -- One damage row: a copy of `ref`, damaged by `damage`, refused.
 damagedRefused : String ->
   String ->

@@ -56,7 +56,13 @@ import lib.status_progress.{
   statusEncode,
   tombstoneStatus,
 }
-import shell.datadir.{DataDir(..), ensureDirIn, replaceDurablyIn}
+import shell.datadir.{
+  DataDir(..),
+  EntryKind(..),
+  ensureDirIn,
+  entryKindIn,
+  replaceDurablyIn,
+}
 import shell.persist.{persistCredential, persistSave}
 
 -- | Which layout a data directory holds: none yet (fresh), layout 1 or a
@@ -101,7 +107,20 @@ stagedAccountRel account = "\{stagingRel}/\{accountDid account}"
 -- staging directory beside them.
 export
 accountsDirIn : DataDir d -> String @d
-accountsDirIn dir = childOf dir "accounts"
+accountsDirIn dir = childOf dir accountsName
+
+-- The name under a data directory that holds the accounts.
+accountsName : String
+accountsName = "accounts"
+
+-- `accounts/` under `dir` as a data directory, for listing its entries.
+accountsDataDir : DataDir d -> DataDir d
+accountsDataDir (DataDir root) = DataDir "\{root}\{accountsName}/"
+
+-- `accounts/.deleted/` under `dir` as a data directory.
+tombstonesDataDir : DataDir d -> DataDir d
+tombstonesDataDir (DataDir root) =
+  DataDir "\{root}\{accountsName}/\{deletedName}/"
 
 -- | `accounts/.staging/` under `dir`, where an account is built before it is
 -- published.
@@ -201,7 +220,9 @@ tombstoneDirOf (DataDir root) did =
    `accounts/` followed by its name. A link that leaves the authority `d` is
    not answered: resolving it is refused, as every other read through it is.
    The runtime offers no lstat call, and this is the one answer it gives
-   about the entry itself rather than about what it points to. -}
+   about the entry itself rather than about what it points to. The caller has
+   already read the entry through a `Result` (`hostedAccounts` listed it), so
+   a link that leaves `d` has been refused before this resolves it. -}
 export
 accountEntryLinked : DataDir d -> String -> <FileRead d> Bool
 accountEntryLinked dir did =
@@ -210,7 +231,8 @@ accountEntryLinked dir did =
 
 {- | `accountEntryLinked` for the tombstone `accounts/.deleted/<did>`: a link
    put there by hand after the commit rename would be emptied, with what it
-   points to, by a resumed removal. -}
+   points to, by a resumed removal. As for `accountEntryLinked`, the caller
+   has already listed the tombstone (`tombstonesIn`). -}
 export
 tombstoneEntryLinked : DataDir d -> String -> <FileRead d> Bool
 tombstoneEntryLinked dir did =
@@ -392,53 +414,90 @@ export
 readAccountKey : DataDir a -> Account -> <FileRead a> Result String SecretKey
 readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
 
+{- | Why a listing of `accounts/` or `accounts/.deleted/` is refused: an entry
+   the grant does not let this server read (a symbolic link whose target
+   leaves it, a dangling one), with its path and the runtime's message, or
+   any other fault, as its message. -}
+public export data ListingRefusal =
+  | EntryOutsideGrant String String
+  | ListingFault String
+  deriving (Eq, Debug)
+
+-- | The refusal as an operator reads it, the one place an `EntryOutsideGrant`
+-- is worded.
+export
+listingRefusalMessage : ListingRefusal -> String
+listingRefusalMessage (EntryOutsideGrant path message) =
+  "\{path} cannot be read: \{message}. A symbolic link there must point inside data/, and this one does not, or points at nothing; put the real directory at \{path} in place of the link, or remove the link"
+listingRefusalMessage (ListingFault message) = message
+
 {- | The accounts `dir` hosts, ascending by DID: every directory under
    `accounts/` except `.staging` and `.deleted`, each admitted from its name
    (the DID) and its `handle` file through `makeAccount`.
 
-   Refused: a name that is not a DID; a directory with no `handle`, or one
-   that is not exactly one line; a `genesis` file missing or undecodable
-   (the refusal `readGenesisProgress` gives); a `status` file undecodable
-   or naming `deleted` (`readHostedStatus`); two DIDs that differ only
-   by case, which would be one directory on a case-insensitive filesystem;
-   and two handles equal ignoring case. A directory with no `accounts/`
-   hosts nobody. -}
+   Refused: an entry the grant does not let this server read
+   (`EntryOutsideGrant`); a name that is not a DID; a directory with no
+   `handle`, or one that is not exactly one line; a `genesis` file missing or
+   undecodable (the refusal `readGenesisProgress` gives); a `status` file
+   undecodable or naming `deleted` (`readHostedStatus`); two DIDs that differ
+   only by case, which would be one directory on a case-insensitive
+   filesystem; and two handles equal ignoring case. A directory with no
+   `accounts/` hosts nobody. -}
 export
-hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
+hostedAccounts : DataDir d -> <FileRead d> Result ListingRefusal (List Account)
 hostedAccounts dir =
   let accountsDir = accountsDirIn dir
-  if not (fileExists accountsDir) then
-    Ok []
-  else match listDir accountsDir
-    Err message => Err "unreadable \{accountsDir}: \{message}"
-    Ok names => do
-      hosted <- names
-        |> filter (name => name /= stagingName && name /= deletedName)
-        |> sort
-        |> traverse (name => hostedAccount dir name)
-      () <- refuseCollision accountsDir hosted
-      Ok hosted
+  match accountsEntryKind dir
+    Err refusal => Err refusal
+    Ok EntryAbsent => Ok []
+    Ok _ => match listDir accountsDir
+      Err message => Err (ListingFault "unreadable \{accountsDir}: \{message}")
+      Ok names => do
+        hosted <- names
+          |> filter (name => name /= stagingName && name /= deletedName)
+          |> sort
+          |> traverse (name => hostedAccount dir name)
+        () <- mapErr ListingFault (refuseCollision accountsDir hosted)
+        Ok hosted
 
--- One directory under `accounts/`, admitted.
-hostedAccount : DataDir d -> String -> <FileRead d> Result String Account
+-- One directory under `accounts/`, admitted. It is listed through `accounts/`
+-- before anything under it is read, so a link out of the grant is an `Err`
+-- here and never reaches a `fileExists`, which would panic on it.
+hostedAccount : DataDir d ->
+  String ->
+  <FileRead d> Result ListingRefusal Account
 hostedAccount (dir@(DataDir root)) name =
   let home = accountDirOf dir name
   let path = rootOf home
+  match entryKindIn (accountsDataDir dir) name
+    Err message => Err (EntryOutsideGrant (accountEntryOf dir name) message)
+    Ok EntryDirectory => mapErr ListingFault (admitAccount dir name)
+    Ok _ => Err (ListingFault (noHandleMessage path root))
+
+-- The refusal of a directory under `accounts/` with no `handle` file.
+noHandleMessage : String -> String -> String
+noHandleMessage path root =
+  "\{path} is not an account directory: it has no `handle` file. Every directory under \{root}accounts/ is one hosted account, named by its DID; move anything else out of it."
+
+admitAccount : DataDir d -> String -> <FileRead d> Result String Account
+admitAccount (dir@(DataDir root)) name =
+  let home = accountDirOf dir name
+  let path = rootOf home
   let handlePath = childOf home "handle"
-  if not (fileExists handlePath) then
-    Err
-      "\{path} is not an account directory: it has no `handle` file. Every directory under \{root}accounts/ is one hosted account, named by its DID; move anything else out of it."
-  else do
-    text <- mapErr
-      (message => "unreadable \{handlePath}: \{message}")
-      (readFile handlePath)
-    handle <- lineOf handlePath text
-    account <- mapErr
-      (message => "\{path} is not an account directory: \{message}")
-      (makeAccount name handle)
-    _ <- readGenesisProgress home
-    _ <- readHostedStatus home
-    Ok account
+  match entryKindIn home "handle"
+    Err message => Err "unreadable \{handlePath}: \{message}"
+    Ok EntryAbsent => Err (noHandleMessage path root)
+    Ok _ => do
+      text <- mapErr
+        (message => "unreadable \{handlePath}: \{message}")
+        (readFile handlePath)
+      handle <- lineOf handlePath text
+      account <- mapErr
+        (message => "\{path} is not an account directory: \{message}")
+        (makeAccount name handle)
+      _ <- readGenesisProgress home
+      _ <- readHostedStatus home
+      Ok account
 
 -- The content of a one-line file, its single LF removed.
 lineOf : String -> String -> Result String String
@@ -527,12 +586,12 @@ export
 readGenesisProgress : DataDir d -> <FileRead d> Result String GenesisProgress
 readGenesisProgress account =
   let path = genesisPath account
-  if not (fileExists path) then
-    Err
-      "genesis: \{path} is missing. Write `unplanned` (one line) into it if this log has never announced the account, or `complete` if it already holds the account's four genesis events."
-  else match readFile path
-    Err message => Err "genesis: \{path}: unreadable: \{message}"
-    Ok text => match genesisDecode text
+  match readIfPresent account genesisName
+    Err message => Err "genesis: \{message}"
+    Ok None =>
+      Err
+        "genesis: \{path} is missing. Write `unplanned` (one line) into it if this log has never announced the account, or `complete` if it already holds the account's four genesis events."
+    Ok (Some text) => match genesisDecode text
       Err refusal => Err "\{path}: \{progressRefusalMessage refusal}"
       Ok progress => Ok progress
 
@@ -558,16 +617,22 @@ replaceNamedIn : DataDir d ->
 replaceNamedIn (DataDir root) name content =
   replaceDurablyIn root "\{root}\{name}.tmp" "\{root}\{name}" content
 
--- | The content of the file at `path`, or `None` when there is none.
+{- | The content of the file `name` of the directory `home`, or `None` when
+   `home`'s listing lacks it. An entry that is listed but cannot be read (a
+   link out of the grant) is an `Err` naming its path. -}
 export
-readIfPresent : (path : String) -> <FileRead path> Result String (Option String)
-readIfPresent path =
-  if fileExists path then
-    mapErr
-      (message => "\{path}: unreadable: \{message}")
-      (map Some (readFile path))
-  else
-    Ok None
+readIfPresent : DataDir d ->
+  String ->
+  <FileRead d> Result String (Option String)
+readIfPresent home name =
+  let path = childOf home name
+  match entryKindIn home name
+    Err message => Err "\{path}: unreadable: \{message}"
+    Ok EntryAbsent => Ok None
+    Ok _ =>
+      mapErr
+        (message => "\{path}: unreadable: \{message}")
+        (map Some (readFile path))
 
 -- | The name of the `status` file in an account or tombstone directory.
 export
@@ -587,7 +652,7 @@ export
 readHostedStatus : DataDir d -> <FileRead d> Result String StatusProgress
 readHostedStatus account = do
   let path = statusPath account
-  text <- readIfPresent path
+  text <- readIfPresent account statusName
   mapErr
     (refusal => "\{path}: \{progressRefusalMessage refusal}")
     (hostedStatusDecode text)
@@ -625,41 +690,73 @@ tombstoneHome tombstone = tombstone.tombHome
    with its progress readable (`readTombstoneStatus`). None when there is no
    such directory.
 
-   Refused (rows SF-D5 and SF-D6): a name that is not a DID; a DID that is
+   Refused (rows SF-D5 and SF-D6): an entry the grant does not let this
+   server read (`EntryOutsideGrant`); a name that is not a DID; a DID that is
    also in `hosted`, the accounts this start hosts, since one DID cannot be
    both hosted and deleted; and a tombstone whose progress cannot be read
    or derived. -}
 export
 tombstonesIn : DataDir d ->
   List Account ->
-  <FileRead d> Result String (List (Tombstone d))
+  <FileRead d> Result ListingRefusal (List (Tombstone d))
 tombstonesIn dir hosted = do
   let deleted = tombstonesDirIn dir
-  if not (fileExists deleted) then
-    Ok []
-  else match listDir deleted
-    Err message => Err "unreadable \{deleted}: \{message}"
-    Ok names =>
-      let dids = Set.fromList (map accountDid hosted)
-      traverse (name => tombstoneNamed dir dids name) (sort names)
+  match deletedEntryKind dir
+    Err refusal => Err refusal
+    Ok EntryAbsent => Ok []
+    Ok _ => match listDir deleted
+      Err message => Err (ListingFault "unreadable \{deleted}: \{message}")
+      Ok names =>
+        let dids = Set.fromList (map accountDid hosted)
+        traverse (name => tombstoneNamed dir dids name) (sort names)
 
+-- What `accounts/` is under `dir`. A data directory that is itself absent
+-- holds nothing; `dir`'s root is the authority, so asking for it cannot panic.
+accountsEntryKind : DataDir d -> <FileRead d> Result ListingRefusal EntryKind
+accountsEntryKind (dir@(DataDir root)) =
+  if not (fileExists root) then
+    Ok EntryAbsent
+  else
+    mapErr
+      (EntryOutsideGrant (accountsDirIn dir))
+      (entryKindIn dir accountsName)
+
+-- What `accounts/.deleted` is: absent when `accounts/` is, since an add into
+-- a fresh directory lists the tombstones before it has created either.
+deletedEntryKind : DataDir d -> <FileRead d> Result ListingRefusal EntryKind
+deletedEntryKind dir = match accountsEntryKind dir
+  Err refusal => Err refusal
+  Ok EntryAbsent => Ok EntryAbsent
+  Ok _ =>
+    mapErr
+      (EntryOutsideGrant (tombstonesDirIn dir))
+      (entryKindIn (accountsDataDir dir) deletedName)
+
+-- One entry of `accounts/.deleted/`, admitted. As for `hostedAccount`, it is
+-- listed through its parent before anything under it is read.
 tombstoneNamed : DataDir d ->
   Set.Set String ->
   String ->
-  <FileRead d> Result String (Tombstone d)
+  <FileRead d> Result ListingRefusal (Tombstone d)
 tombstoneNamed dir hosted name = do
   let home = tombstoneDirOf dir name
   let path = rootOf home
   () <- mapErr
-    (message => "\{path} is not a tombstone: \{message}")
+    (message => ListingFault "\{path} is not a tombstone: \{message}")
     (validateDid name)
+  () <- match entryKindIn (tombstonesDataDir dir) name
+    Err message => Err (EntryOutsideGrant (tombstoneEntryOf dir name) message)
+    Ok EntryFile =>
+      Err (ListingFault "\{path} is not a tombstone: it is not a directory")
+    Ok _ => Ok ()
   () <- if Set.has name hosted then
     Err
-      "\{path} is the tombstone of \{name}, which \{rootOf (accountDirOf dir name)} also hosts; one DID cannot be both hosted and deleted, so move one of the two out"
+      (ListingFault
+        "\{path} is the tombstone of \{name}, which \{rootOf (accountDirOf dir name)} also hosts; one DID cannot be both hosted and deleted, so move one of the two out")
   else
     Ok ()
   let tombstone = Tombstone { tombDid = name, tombHome = home }
-  _ <- readTombstoneStatus tombstone
+  _ <- mapErr ListingFault (readTombstoneStatus tombstone)
   Ok tombstone
 
 {- | A tombstone's progress: its own `deleted` value, or, while it has none,
@@ -669,8 +766,8 @@ export
 readTombstoneStatus : Tombstone d -> <FileRead d> Result String StatusProgress
 readTombstoneStatus tombstone = do
   let home = tombstoneHome tombstone
-  status <- readIfPresent (statusPath home)
-  genesis <- readIfPresent (genesisPath home)
+  status <- readIfPresent home statusName
+  genesis <- readIfPresent home genesisName
   mapErr
     (refusal => "\{statusPath home}: \{progressRefusalMessage refusal}")
     (tombstoneStatus status genesis)

@@ -247,6 +247,7 @@ import shell.layout.{
   createAccount,
   hostedAccounts,
   layoutNames,
+  listingRefusalMessage,
   readAccountKey,
   readHexBytes,
   readLayout,
@@ -1041,8 +1042,8 @@ admitLayout at mode (dir@(DataDir root)) = do
       Err
         "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
     (LayoutAccounts, _) => do
-      hosted <- hostedAccounts dir
-      tombstones <- tombstonesIn dir hosted
+      hosted <- mapErr listingRefusalMessage (hostedAccounts dir)
+      tombstones <- mapErr listingRefusalMessage (tombstonesIn dir hosted)
       match (hosted, mode)
         ([], StartHosted) =>
           Err
