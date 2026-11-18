@@ -122,12 +122,10 @@ import async.{Async, liftIO, runAsyncMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir}
-import hex.{decode, encode}
-import lib.blob.{validMimeShape}
+import hex.{encode}
 import lib.credential.{
   CredentialRecord,
   Password,
-  credentialFromParts,
   credentialVerify,
   defaultIterations,
   makeCredential,
@@ -143,7 +141,6 @@ import lib.repo.{
   Repo,
   repoCommitCid,
   repoExportBlocks,
-  repoFromBlocks,
   repoInit,
   repoLatestCommit,
 }
@@ -166,11 +163,9 @@ import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey}
 import lib.status_progress.{statusWord}
-import lib.cid.{Cid, cidToString}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
   Store,
-  storePutBlob,
   storeFromRepo,
   storeWithCredential,
   storeSessionsPrune,
@@ -179,7 +174,7 @@ import lib.store.{
 }
 import lib.tid.{Tid, tidEncode}
 import net.{Listener, listenPort}
-import shell.blobfile.{blobFileRead, blobFileSweepStaging}
+import shell.blobfile.{blobFileSweepStaging}
 import shell.crawl.{RelayTarget, makeRelayTarget, requestCrawl}
 import shell.datadir.{DataDir(..), dataDir, replaceDurablyIn}
 import shell.dirlock.{
@@ -213,6 +208,7 @@ import shell.keygen.{
   keygenTokenSecret,
   tokenSecretBytes,
 }
+import shell.account_load.{loadBlobs, loadCredential, loadRepo}
 import shell.account_add.{
   AccountAddRefusal(..),
   AddOutcome(..),
@@ -269,7 +265,6 @@ import shell.rows.{Serve, Wire}
 import shell.persist.{
   credentialPath,
   persistCredential,
-  persistLoad,
   persistLoadPreferences,
   persistLoadSessions,
   persistSessionsPresent,
@@ -297,14 +292,12 @@ import string.{
   drop,
   indexOf,
   join,
-  lines,
   startsWith,
   stripPrefix,
   stripSuffix,
   take,
   toInt,
   toLower,
-  trim,
 }
 import time.{Duration, millis, now}
 import u8 as U8
@@ -774,26 +767,6 @@ bootstrapCredential dir password = do
   () <- persistCredential dir record
   Ok record
 
-loadCredential : DataDir d -> <FileRead d> Result String CredentialRecord
-loadCredential dir = do
-  () <- requirePrivateMode "credential" (credentialPath dir)
-  text <- match readFile (credentialPath dir)
-    Err message => Err "unreadable credential \{credentialPath dir}: \{message}"
-    Ok given => Ok given
-  match lines (trim text)
-    [iterationsText, saltText, digestText] => do
-      iterations <- match toInt iterationsText
-        None =>
-          Err
-            "credential \{credentialPath dir}: first line is not an iteration count"
-        Some given => Ok given
-      salt <- decode saltText
-      digest <- decode digestText
-      credentialFromParts salt iterations digest
-    _ =>
-      Err
-        "credential \{credentialPath dir}: expected three lines (iterations, salt, derived key)"
-
 {- | Where an account's password credential comes from: the one its
    directory `dir` already holds, else the password its password file
    supplies.
@@ -936,40 +909,6 @@ genesisRepo : Account -> SecretKey -> <Clock, Sign "commit"> Result String Repo
 genesisRepo account key = do
   genesis <- genesisTid ()
   repoInit (accountDid account) key genesis
-
-{- | Every persisted blob, read back into the initial `Store` before a single
-   connection is accepted.
-
-   Bytes off disk are untrusted exactly as the repository's blocks are, and are
-   re-checked the same way: `storePutBlob` verifies each row against the CID its
-   file name spells (`blockStorePut`, the very check `blockStoreFromBlocks`
-   folds over the repository half), so a tampered blob file refuses the whole
-   startup rather than being served. -}
-loadBlobs : Store -> DataDir d -> <FileRead d> Result String Store
-loadBlobs store dir = do
-  rows <- blobFileRead dir
-  admitBlobRows rows store
-
-{- | This is the seam a declared MIME type crosses from the disk into the
-   `Store`, and the only place it is checked on the way in: nothing downstream
-   re-reads a sidecar, and `sync.getBlob` puts the stored type straight into a
-   response header, where a value carrying a control byte is refused far too
-   late to answer with. `admitBlob` applies the same shape check to the upload
-   path, so a value that reaches here and fails it came from a tampered file
-   and belongs to no blob this server can serve. -}
-admitBlobRows : List (Cid, String, Bytes) -> Store -> Result String Store
-admitBlobRows [] store = Ok store
-admitBlobRows ((cid, mimeType, bytes) :: rest) store =
-  if not (validMimeShape mimeType) then
-    admitBlobRows rest store
-  else match storePutBlob cid mimeType bytes store
-    Err message => Err "persisted blob \{cidToString cid} rejected: \{message}"
-    Ok next => admitBlobRows rest next
-
-loadRepo : DataDir d -> String -> SecretKey -> <FileRead d> Result String Repo
-loadRepo dir did secret = do
-  (head, blocks) <- persistLoad dir
-  repoFromBlocks did secret head blocks
 
 {- | What a start was asked to do about accounts: create the one `--init`
    names, or host the ones `data/accounts/` lists.

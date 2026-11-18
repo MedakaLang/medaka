@@ -365,6 +365,7 @@ libExempt = [
   ("layout", "0 assertions"),
   ("layout_upgrade", "0 assertions"),
   ("account_add", "0 assertions"),
+  ("account_load", "0 assertions"),
   ("account_status", "0 assertions"),
   ("persist", "0 assertions"),
   ("rows", "0 assertions"),
