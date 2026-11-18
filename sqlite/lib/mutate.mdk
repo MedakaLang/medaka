@@ -110,7 +110,6 @@ import lib.select.{
 }
 import list.{reverse, get, head, sortBy, zip}
 import set as S
-import string.{startsWith}
 import bytes.{Bytes, fromArrayAssumeByteDomain}
 import hex.{encodeUpper}
 
@@ -135,17 +134,7 @@ refuseNotUtf8Schema [] = Ok ()
 refuseNotUtf8Schema (name :: _) =
   Err
     (Unsupported
-      "\{schemaNotUtf8Refusal} the entry named x'\{encodeUpper (fromArrayAssumeByteDomain name)}' has a name or CREATE text that is not UTF-8, and rewriting the file would change it")
-
--- The opening of the refusal above, which the CLI answers with a non-zero
--- exit where every other statement error exits 0.
-schemaNotUtf8Refusal : String
-schemaNotUtf8Refusal = "cannot mutate: the schema is not UTF-8:"
-
--- | Whether a mutation's `Err` is the refusal of a schema that is not UTF-8.
-export
-isSchemaNotUtf8Refusal : String -> Bool
-isSchemaNotUtf8Refusal e = startsWith schemaNotUtf8Refusal e
+      "cannot mutate: the schema is not UTF-8: the entry named x'\{encodeUpper (fromArrayAssumeByteDomain name)}' has a name or CREATE text that is not UTF-8, and rewriting the file would change it")
 
 -- Refuse a database the rewrite would damage: an index or any other entry that
 -- is not a table is not carried through it, and a table the catalog could not
