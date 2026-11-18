@@ -2,7 +2,7 @@
 
 **Status:** Landed with MA2.
 
-The row IDs below (G*, M*, R*, E*, UP*, X*, and §9's A*, NB*, AS*) are cited by source comments and test labels. The decision letters (D-a to D-o) are defined in "Decisions" at the end.
+The row IDs below (G*, M*, R*, E*, UP*, X*, §9's A*, NB*, AS*, and §10's SB*, SF*, DV*, AV*, T*, ST*, NX*) are cited by source comments and test labels. The decision letters (D-a to D-t) are defined in "Decisions" at the end.
 
 Written 2026-11-17 against the layout-1 baseline, commit `61784331a` (the `pds-multi-account`
 tip before MA2). Companion to [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
@@ -664,6 +664,442 @@ the commit: "the password file is removed last …" and the interruption test go
 `sandbox_agreement_test`'s `accountAdd` control goes red (accepted) when `serve`'s policy is
 given `FileWrite=secrets/accounts/*`.
 
+## 10. Sequence (5)–(7): `account deactivate`, `activate`, `delete`
+
+`pdsd account deactivate|activate|delete --did D [--force-lock]`, operator-run with the server
+stopped, in `account add`'s shape (§9.1: observe, plan purely, refuse with nothing written, take
+the lock, observe and plan again, apply with a lock beat before each step). No verb writes
+`events/`: every event comes from the next start. Added with milestone MA4. File:line references
+are at `55e519b7b`. The probes (PB1–PB5) ran on a `pdsd` built there, over scratch directories
+with test-only keys; a tree a verb would leave was composed by hand. The model counts come from
+a throwaway script, not kept, in the manner of MA2's.
+
+Row prefixes: SB (served behaviour), SF (the `status` file), DV (`deactivate`), AV (`activate`),
+T (`delete` and the tombstone), ST (the start after a verb), NX (no-brick, extended), PB
+(probes).
+
+**Verdict.**
+- **No row is blocking.** Every crash point of the three verbs and of the start after each has
+  a rule that converges, in the model at 1, 2 and 3 accounts (§10.4) and in the rows below.
+- **Open-plan-first across kinds is the only guard for a one-step event.** A genesis step that
+  loses its turn is caught by "S or S+1", because the foreign quartet moves `n` by four. A
+  status or tombstone event is one step: if another account's one-step event takes `S`, the
+  open plan reads `n = S+1` as "emitted" and the event is **lost silently** (model:
+  2999 histories at 3 accounts, ST13). Its mutation control must use a one-step foreign event.
+- **Deleting the last hosted account bricks the next start** (D-f, `pds/serve.mdk:996-998`).
+  The verb refuses it (`LastAccount`, NX6).
+- **`deactivate`/`activate` must refuse over the account's own open status plan.** Overwriting
+  it with a new plan loses or duplicates events (model mutation 7). This narrows the "not
+  refused" half of the open-plan hypothesis (§10.7, D-r).
+- **The seam has a second call site.** Proxying and `getServiceAuth` address an account through
+  `proxyCaller` (`pds/lib/server_core.mdk:1101-1113`), not `address`. The status decision must
+  be made there as well (SB5, SB6).
+- **The route class alone cannot carry the decision.** `getSession` and `createRecord` are both
+  `AuthenticatedRoute`/`BySubject`, and `getRepoStatus` and `getRepo` are both `ByDidParam`. The
+  endpoint declaration needs one more attribute, "answers for an inactive account" (§10.1).
+
+### 10.1 Served behaviour: a deactivated account and a deleted DID
+
+Sources were fetched 2026-11-17: the lexicons under `bluesky-social/atproto` `lexicons/com/atproto/`,
+the account lifecycle guide (`atproto.com/guides/account-lifecycle`), the account spec
+(`atproto.com/specs/account`), and the reference PDS under `packages/pds/src/`. The reference
+is cited where a lexicon or the guide is silent. "Today's" answer is the one a hosted, active
+account gets at `55e519b7b`. The registry is `pds/lib/handlers.mdk:1157-1180`
+(writes), `:2067-2074` (identity), `:2524-2531` (sessions), `:2538-2546` (preferences) and
+`:2776-2810` (reads). The well-knowns and `_health` are routed by path. Every class goes through
+`address` (`pds/lib/addressing.mdk:79-94`, called at `pds/lib/server_core.mdk:687-694`), except
+two routes that go through `proxyCaller`.
+
+`AccountDeactivated` below is `401`, `{"error":"AccountDeactivated","message":"Account is
+deactivated"}`; the reference raises it in `auth-verifier.ts` (`AuthRequiredError`, under
+`checkDeactivated`). `RepoDeactivated` is `400`, `InvalidRequest` class, as `RepoNotFound` is
+(`pds/lib/xrpc.mdk:332-333`).
+
+| Row | Route (policy, class) | Deactivated D | Deleted D | Source |
+|---|---|---|---|---|
+| SB1 | `repo.createRecord`, `putRecord`, `deleteRecord`, `applyWrites` (Authenticated, BySubject) | `AccountDeactivated`; no handler runs, nothing persisted, no event | `401 InvalidToken`: the token's `sub` is not hosted (`server_core.mdk:367-368`) | reference `repo/{createRecord,putRecord,deleteRecord,applyWrites}.ts`: `findAccount(…, {checkDeactivated: true, checkTakedown: true})`; guide: "`#commit` events should not be emitted" |
+| SB2 | `repo.uploadBlob` (AccessOrService, BySubject) | `AccountDeactivated` | `401 InvalidToken`, by session or service token (`:399-400`) | hypothesis; reference `uploadBlob.ts` sets `checkTakedown` only (**unforeseen**) |
+| SB3 | `identity.updateHandle` (Authenticated, BySubject) | `AccountDeactivated`; no `#identity` | `401 InvalidToken` | hypothesis; reference `updateHandle.ts` sets `checkTakedown` only (**unforeseen**) |
+| SB4 | `app.bsky.actor.getPreferences`, `putPreferences` (Authenticated, BySubject) | `AccountDeactivated` | `401 InvalidToken` | hypothesis; reference `getPreferences.ts` no check, `putPreferences.ts` `checkTakedown` only (**unforeseen**) |
+| SB5 | `server.getServiceAuth`, through `classifyServiceAuth` → `proxyCaller` (`server_core.mdk:1528-1550`) | `AccountDeactivated`, decided in `proxyCaller` | `401 InvalidToken` (`:1110-1112`) | hypothesis; reference `getServiceAuth.ts` has no deactivation check (**unforeseen**: the call site, and the divergence) |
+| SB6 | any proxied NSID, through `classifyProxy` → `proxyCaller` (`:1176-1203`) | `AccountDeactivated`, decided in `proxyCaller` | `401 InvalidToken` | hypothesis; reference `pipethrough.ts` authorizes without `checkDeactivated` (**unforeseen**) |
+| SB7 | `server.createSession` (Public, ByLogin) | `200`, today's body plus `active: false, status: "deactivated"`; the derivation is unchanged (`classifyLogin`/`loginCheckFor`, `:1583-1611`) | `401 AuthenticationRequired "Invalid identifier or password"` after the decoy derivation (`addressing.mdk:169-171`, `server_core.mdk:1606-1611`): byte-identical to an unknown identifier (I5) | `createSession.json` status knownValues `takendown, suspended, deactivated`; reference `createSession.ts` returns `formatAccountStatus` |
+| SB8 | `server.refreshSession` (Refresh, BySubject) | `200` with `active: false, status: "deactivated"` | `401 InvalidToken` | `refreshSession.json`: status "Hosting status of the account. If not specified, then assume 'active'."; reference `refreshSession.ts` has no deactivation check |
+| SB9 | `server.getSession` (Authenticated, BySubject) | `200 {did, handle, active: false, status: "deactivated"}` | `401 InvalidToken` | `getSession.json` status knownValues `takendown, suspended, deactivated`; reference `getSession.ts` (`includeDeactivated: true`) |
+| SB10 | `server.deleteSession` (Refresh, BySubject) | `200`: the logout is let through | `401 InvalidToken` | reference `deleteSession.ts`: `refresh({allowExpired: true})`, no status check (**unforeseen**: the hypothesis refused it) |
+| SB11 | `sync.getRepo`, `getLatestCommit`, `getBlob`, `listBlobs`, `sync.getRecord`, `getBlocks` (Public, ByDidParam) | `RepoDeactivated` | `400 RepoNotFound "This server does not host the repository '<did>'"` (`request_fields.mdk:56-58`; probe PB3) | each lexicon lists `RepoDeactivated`; reference `sync/util.ts` `assertRepoAvailability` |
+| SB12 | `repo.getRecord`, `listRecords`, `describeRepo` (Public, ByRepoParam) | `RepoDeactivated` | `400 RepoNotFound` | hypothesis. `repo/getRecord.json` lists only `RecordNotFound`; `listRecords.json` and `describeRepo.json` list no errors. Reference: `describeRepo.ts` → `RepoDeactivated`; `getRecord.ts` falls back to the appview; `listRecords.ts` → `InvalidRequest "Could not find repo"` (**unforeseen**) |
+| SB13 | `sync.getRepoStatus` (Public, ByDidParam) | `200 {did, active: false, status: "deactivated"}`, no `rev` | `400 RepoNotFound` | `getRepoStatus.json` (`rev` "when `active` is true"; errors `RepoNotFound` only); reference `getRepoStatus.ts`: `assertRepoAvailability(…, true)`, `rev` only if active |
+| SB14 | `sync.listRepos` (Public, ServerWide) | the row stays: `{did, head, rev, active: false, status: "deactivated"}` | no row | `listRepos.json` `#repo` requires `did, head, rev`; reference `listRepos.ts` (no filter on `deactivatedAt`); `account-manager/helpers/account.ts` `deleteAccount` removes the rows |
+| SB15 | `identity.resolveHandle` (Public, ServerWide) | `200 {did}`: identity is not hosting | `400 HandleNotFound` (`handlers.mdk:1920-1922`) | hypothesis; reference `resolveHandle.ts` `getAccount(handle)` defaults exclude a deactivated account (**unforeseen**) |
+| SB16 | `/.well-known/did.json` (ByHost) | `200`, the document, unchanged | `404` (`addressing.mdk:203-209`) | design §7; the reference serves no `did:web` document |
+| SB17 | `/.well-known/atproto-did` (ByHost) | `200`, the DID, unchanged | `404` (`addressing.mdk:210-212`) | hypothesis; reference `well-known.ts` `getAccount(handle)` defaults → `404 "User not found"` (**unforeseen**) |
+| SB18 | `server.describeServer`, `/xrpc/_health` (ServerWide) | unchanged | unchanged | no account is named |
+| SB19 | `sync.subscribeRepos` (ServerWide) | unchanged; carries D's `#account active=false status=deactivated` once | carries D's `#account active=false status=deleted` once; D's past events stay until retention sweeps them (3 days, `pds/lib/event_log_record.mdk:132-133`) | `subscribeRepos.json` `#account` status knownValues include `deactivated` and `deleted`; guide: "The firehose backfill window does not need to be immediately purged of commit events for the repo"; `pds/shell/subscribe.mdk:198`, `:399` read the log and never `Hosting` (probe PB3) |
+| SB20 | another account's credential on a Public route to D (`outcomeFor`, `server_core.mdk:653-664`) | as SB11–SB17 | as SB11–SB17 | unchanged |
+
+**Cells the hypothesis did not foresee** (the hypothesis is kept for each unless the row says
+otherwise):
+1. **SB10:** `deleteSession` is let through. Refusing a logout leaves a session the account
+   cannot close. This replaces the hypothesis.
+2. **SB5, SB6:** the decision has a second call site, `proxyCaller`.
+3. **SB2–SB6, SB15, SB17:** the reference lets a deactivated account upload blobs, read and
+   write preferences, mint service auth, proxy and update its handle, and it hides the account
+   from handle resolution. It does the first five so that the official client can call
+   `activateAccount`, which is MA5 here. With no reactivation over XRPC, none of these serves a
+   deactivated client. Refusing is the louder answer, and one rule per declared attribute stays
+   one rule. MA5 reconsiders the list when `activateAccount` lands.
+4. **SB12:** `RepoDeactivated` is not a declared error of the three `repo.*` lexicons.
+   XRPC error names are open, and one answer for every content route is kept.
+5. **SB11:** the reference lets the account itself, or an admin, read its own deactivated
+   repository (`isAdminOrSelf`). Public routes here do not distinguish callers, so it is refused
+   for everyone.
+6. **SB14:** `head` and `rev` stay in an inactive row, because the lexicon requires them.
+7. **The decision's input.** Policy × addressing does not separate SB9 from SB1 or SB13 from
+   SB11. The endpoint declaration gains one attribute: whether the route answers for an
+   inactive account. These routes do: `createSession`, `refreshSession`, `deleteSession`,
+   `getSession`, `getRepoStatus`, every ServerWide route and both well-knowns.
+8. **Stats.** A deactivated account is hosted, so it keeps its `serve: stats account` line
+   (`pds/shell/server.mdk:1868-1880`). A tombstone has none.
+
+### 10.2 The `status` file
+
+**Where.** `data/accounts/<D>/status` in a hosted directory, and
+`data/accounts/.deleted/<D>/status` in a tombstone.
+
+**Bytes.** These follow the `genesis` convention of §5: ASCII, one line, one LF, canonical
+decimal (E8).
+
+| Progress | Exact bytes |
+|---|---|
+| status `T` owed, not planned | `<T> unplanned\n` |
+| step `k` of `T`'s event planned at `S` | `<T> planned <k> <S>\n` |
+| `T` announced | `<T> complete\n` |
+
+- `T` is `active` or `deactivated` in a hosted directory, and only `deleted` in a tombstone.
+- Steps: `deactivated` 1 (`#account active=false status=deactivated`), `deleted` 1
+  (`#account active=false status=deleted`), `active` 2 (`#account active=true`, then the `#sync`
+  of the head: the guide calls re-stating the head after reactivation "best practice").
+- `k` ranges over those steps, and `S` is at least `eventLogFirstSeq`.
+
+**Decode.**
+1. Strip exactly one trailing LF, then refuse a CR or LF in what remains.
+2. Split on a single space: `[T, "unplanned"]`, `[T, "complete"]` or `[T, "planned", k, S]`,
+   with `canonical k` and `canonical S`.
+3. Range-check `T` against the directory kind, `k` against `T`'s steps, and `S`.
+4. Anything else is an `Err` that names the file and the bytes.
+
+The properties are §5's: a round trip, one encoding per value, every proper prefix refused.
+
+**Absent means `active complete`.** A hosted directory without the file is active and owes no
+status event. No directory at base contradicts this:
+- no writer of a `status` file exists in `pds/shell/` or `pds/serve.mdk` (grep `"status`,
+  `}status`, `/status` → nothing);
+- `hostedAccount` reads only `handle` and `genesis` (`pds/shell/layout.mdk:293-309`);
+- probe PB2 shows a base start ignoring a planted `status`.
+
+A tombstone without a `deleted` value (absent, or the hosted value the commit rename carried) has
+its progress derived from its `genesis` (T4).
+
+**Owed** (`statusOwed`, the analogue of `genesisOwed`), against the predicted post-recovery `n`:
+- `unplanned` → from step 1;
+- `complete` → nothing;
+- `planned k S`:
+  - `n = S` → from `k`;
+  - `n = S+1` → `k+1`, or **close** (write `complete`, emit nothing) at the last step;
+  - anything else → refuse.
+
+The `n = S` branch also requires no entry numbered `S` (G-D4).
+
+**The verbs' transition** (`T` is the current status and `prog` its progress; absent counts as
+`active complete`):
+
+| Current | `deactivate` | `activate` |
+|---|---|---|
+| `active complete` / absent | `deactivated unplanned` | exit 0, "already active", nothing written |
+| `active unplanned` (reactivation not yet announced) | `deactivated complete`: cancels, emits nothing | exit 0, nothing written |
+| `deactivated complete` | exit 0, "already deactivated", nothing written | `active unplanned` |
+| `deactivated unplanned` | exit 0, nothing written | `active complete`: cancels, emits nothing |
+| `T planned k S` | refused: `OpenPlan`, "start the server once and stop it" | refused: `OpenPlan` |
+
+The cancelling rows rest on one fact: `unplanned` means the log's last word for D is the other
+status. They never produce an announced state that differs from the one on disk. An open plan
+cannot be cancelled that way, because nothing on disk says whether its step was emitted
+(mutation 7, §10.4).
+
+**Damage rows** (not crash-reachable). Each is refused before any write, naming the file and the
+bytes.
+
+| Row | On disk | Why |
+|---|---|---|
+| SF-D1 | `status` undecodable (truncated, CRLF, `012`, step 3 of `deactivated`, an extra field) | §5's argument: no crash tears a file written by `replaceDurablyIn` |
+| SF-D2 | `deleted …` in a hosted directory | only a tombstone holds `deleted`; the hosted directory was edited by hand |
+| SF-D3 | an open plan in two places, in any two of the `genesis`, `status` and tombstone files | G-D1, across kinds |
+| SF-D4 | an open status or tombstone plan with predicted `n ≥ S+2`, or `n < S` | G-D2/G-D3. **The "past S" control for status plans uses this row**: crash-only histories never reach it (model mutation 3: 0 failures) |
+| SF-D5 | a tombstone with no `deleted` value and no decodable `genesis` | T4 cannot derive it, and only a hand edit removes `genesis` before the verb's T-3 |
+| SF-D6 | D both hosted and tombstoned, or a name under `.deleted/` that is not a DID | a hand restore or a hand edit; the rename never leaves two copies |
+
+### 10.3 Write orders and rows
+
+`<a>` = `data/accounts/<D>/`, `<t>` = `data/accounts/.deleted/<D>/`, `<sec>` =
+`secrets/accounts/<D>/`, and "fs" = `replaceDurablyIn`. "Next start" means a start that follows
+this section: it skips `.deleted` in the hosted listing and reads tombstones (§10.5). The **observation**
+of every verb is read-only. It covers:
+- `readLayout`;
+- `hostedAccounts`, plus the tombstone listing;
+- D's `genesis` and `status`;
+- whether `<t>` exists, and any tombstone whose DID equals D ignoring case;
+- whether `events/.staged` exists;
+- the number of hosted accounts.
+
+The plan is pure, and its refusals are checked in a fixed order:
+1. `UnreadableLayout`, `LegacyLayout`, `ListingRefused`;
+2. D not hosted: `Deleted <t>` if tombstoned, else `NotHosted`. The exception is `delete` over
+   its own tombstone, which is a resume;
+3. `StatusRefused` (SF-D1/SF-D2);
+4. `OpenPlan` (D's own open `status` plan; for `delete`, also D's open `genesis` plan);
+5. for `delete` only: `StagedEntry` (recovery must run before a directory is removed, R4),
+   `LastAccount`, and `TombstoneCollision` (`<t>`
+   exists for a hosted D, or a tombstone equals D ignoring case).
+
+The lock, re-observation and `ChangedWhileLocking` are as in §9.1 steps 7–8.
+
+**`deactivate` / `activate`** each make one durable write, DV-W/AV-W: `<a>status` ← the
+transition's value (fs: `<a>status.tmp`, fsync, rename, fsync `<a>`).
+
+| Row | Crash after | On disk | Next start | Same verb | The other two verbs | `account add` D |
+|---|---|---|---|---|---|---|
+| DV0 / AV0 | a refusal, or "already …" (exit 0) before the lock | unchanged, `.lock` included | as before | the same answer | independent | `AlreadyHosted` |
+| DV1 / AV1 | the lock, or a refusal under it | plus `.lock/gen.<n+1>` | as before | starts over | independent | `AlreadyHosted` |
+| DV2 / AV2 | inside the write, before its rename | plus `<a>status.tmp` | as before (`.tmp` is never read) | redoes the write | as before | `AlreadyHosted` |
+| DV3 / AV3 | the rename, before the fsync of `<a>`, then power loss | DV2 or DV4 | as DV2 or DV4 | as DV2 or DV4 | as DV2 or DV4 | `AlreadyHosted` |
+| DV4 | the write: `deactivated unplanned` | `<a>` whole, status written | hosts D as an active account is hosted (key read, repository verified, sessions admitted), serves SB, and emits `#account active=false status=deactivated` once, after every genesis quartet (ST rows) | exit 0, "already deactivated" | `activate` → `active complete` (cancel); `delete` → T rows (tombstone `deleted unplanned`; the unannounced deactivation is superseded) | `AlreadyHosted` |
+| DV4c | the write: `deactivated complete` (cancelling an unannounced activation) | as DV4 | hosts D deactivated; emits nothing | exit 0 | `activate` → `active unplanned` | `AlreadyHosted` |
+| AV4 | the write: `active unplanned` | as DV4 | emits `#account active=true`, then `#sync` of D's head (two steps, ST rows); D serves as active from this start | exit 0, "already active" | `deactivate` → `deactivated complete` (cancel); `delete` → T rows | `AlreadyHosted` |
+| AV4c | the write: `active complete` (cancelling an unannounced deactivation) | as DV4 | emits nothing for D's status | exit 0 | `deactivate` → `deactivated unplanned` | `AlreadyHosted` |
+
+**`delete`** (D-r, D-s). The steps are T-1 to T-5.
+1. **T-1:** `ensureDirIn accounts accounts/.deleted` (a mkdir and an fsync of `accounts/`).
+2. **T-2, the commit:** `rename <a> → <t>`, then `fsync accounts/`, then
+   `fsync accounts/.deleted/`. This is §3 step 5's shape.
+3. **T-3:** `<t>status` ← `deleted complete\n` if D's `genesis` was `unplanned` (nothing was
+   announced, so there is nothing to retract), else `deleted unplanned\n` (fs into `<t>`). It is skipped when `<t>status`
+   already decodes as a `deleted` value, because a start may have advanced it.
+4. **T-4, content removal:** every entry of `<t>` except `status`, one at a time, in sorted
+   order, then `fsync <t>`. Each entry is **unlinked first**. Only an entry that `removeFile`
+   refuses (a directory: `EISDIR` on Linux, `EPERM` on macOS) is listed, emptied the same way,
+   then `removeDir`ed and its parent fsynced. A symlink is always unlinked and never followed
+   (probe PB5). An entry that neither `removeFile` nor `listDir` accepts refuses the step,
+   naming it. The depth is bounded by the account layout: `blocks/<2 hex>/<file>`,
+   `blocks/.staging/`, and `blobs/` likewise (probe PB4).
+5. **T-5:** `removeFile <sec>key.hex`, then `<sec>password`; a file already absent counts as
+   done. Then `removeDir <sec>` and `fsync secrets/accounts/`. A leftover name refuses, naming
+   it. This is LAST: the key signs nothing once the content is gone.
+
+A partial T-4 leaves a subset of `<t>`'s entries. No reader opens any of them; only `status`
+and, until T-3, `genesis` are read.
+
+| Row | Crash after | On disk | Next start | `delete` D again | `deactivate`/`activate` D | `account add` D |
+|---|---|---|---|---|---|---|
+| T0 | a refusal before the lock (including "already deleted", exit 0) | unchanged, `.lock` included | as before | the same answer | independent | as before |
+| T1 | the lock, or a refusal under it | plus `.lock/gen.<n+1>` | as before | starts over | independent | as before |
+| T2 | T-1 | `accounts/.deleted/` exists (empty, or other tombstones) | as before: `.deleted` is skipped. **At base it refuses: probe PB1, the deletion victim** | redoes T-1 (a no-op) and continues | as before | as before |
+| T3 | T-2's rename, before `fsync accounts/`, then power loss | T2 or T4 (E9) | as T2 or T4 | as T2 or T4 | as T2 or T4 | as T2 or T4 |
+| T4 | T-2 | `<t>` holds the whole account, with no `deleted` value in its `status`; `<sec>` intact | D is not hosted: no key read (`configure` reads keys only for listed accounts, `pds/serve.mdk:1288-1291`), and tokens and login are refused as in SB. Its progress is **derived** from `<t>genesis`: `complete` → `deleted unplanned` (emits `#account active=false status=deleted` once, writing `<t>status` around the step); `unplanned` → `deleted complete` (emits nothing) | resumes: T-3 (skipped if a start already wrote it), T-4, T-5 | `Deleted <t>` | refused, the new `AccountAddRefusal` constructor naming `<t>` |
+| T5 | T-3 | as T4, with `<t>status` explicit | as T4, read off `status` | T-4, T-5 | `Deleted` | refused (tombstone) |
+| T6 | inside T-4 | `<t>` holds `status` and some subset of the rest | as T5; nothing else in `<t>` is read | finishes T-4, then T-5 | `Deleted` | refused |
+| T7 | T-4 | `<t>` holds `status` only | as T5 | T-5 | `Deleted` | refused |
+| T8 | inside T-5 | a subset of `<sec>`'s two files, mode 0600 as before | as T5 (`secrets/` is not read for a tombstone) | finishes T-5 | `Deleted` | refused |
+| T9 | T-5 | `<t>status` only; `<sec>` gone | as T5 | exit 0, "already deleted", nothing written | `Deleted` | refused, naming `<t>`; after the operator removes `<t>` by hand, `keygen` and the add start from a new key (`pds/shell/keygen.mdk:126-145`) and the next start emits a new quartet |
+
+No row converges by refusing the start. The secrets window (T4–T8) widens no access: the key,
+`credential` and `sessions` keep mode 0600 and move only within the trees whose labels already
+admitted them.
+
+**The start after each verb.** These are the ST rows: one status or tombstone event's emission,
+at each crash point. Each step is `[p]` (write `planned k S` into `<a>status` or `<t>status`),
+`[s]`, `[e]`, `[l]`, `[u]`, and `[c]` after the last step, as in §1.
+
+| Row | Crash after | Next start | Why |
+|---|---|---|---|
+| ST1 | before `[p]` of step 1 (`T unplanned`) | owes from 1, after the open plan and every genesis quartet, in DID order | nothing was announced |
+| ST2 | `[p]` | `n = S`: emit `k` at `S`, first (open plan) | G2 |
+| ST3–ST5 | `[s]`, `[e]`, `[l]` | recovery: unanchored, so owed; predicted `n = S+1`; then `k+1` or close | G3–G5 |
+| ST6 | `[u]` | `n = S+1`: `k+1`, or close | G6 |
+| ST6p | `[u]`, then power loss | the resurrected `.staged` (`seq = S`) is re-promoted idempotently | G6p |
+| ST7 | `[u]` of the last step, before `[c]` | **close**: write `complete`, emit nothing | G7; model mutation 5 shows the wedge without it |
+| ST8 | `[c]` | nothing | — |
+| ST9 | A holds an open genesis plan; B owes a status event | A's remaining steps, then quartets, then B's event | open plan first |
+| ST10 | B holds an open status plan; A (< B) owes a quartet | B's step, then A's quartet | M3 across kinds |
+| ST11 | a tombstone holds an open plan; others owe anything | the tombstone's step first | the plan lives in `<t>status`, and the open-plan count includes tombstones |
+| ST12 | D added and deactivated before any start (`genesis unplanned`, `status deactivated unplanned`) | D's quartet, then `#account active=false status=deactivated` | genesis before status: the final announced state is the one on disk (mutation 6 announces `active` last) |
+| ST13 | B open at `deactivated planned 1 S`, `n = S`; A owes a one-step status event | B first | without it A takes `S`, B reads `n = S+1` as emitted, and B's event is **lost** with no refusal (mutation 2) |
+| ST14 | a runtime write's `#commit` for D staged, then a verb on D | `deactivate`/`activate`: recovery promotes it before D's status event. `delete`: refused (`StagedEntry`) | R3/R4: removing the directory would orphan an entry whose file may already be beside the pointer (mutation 9) |
+
+### 10.4 The extended model
+
+The model has these atomic writes: genesis, status and tombstone plan writes, `[s]`, `[e]`,
+`[l]`, `[u]`, close, a runtime write (stage, head, `[e]`, `[l]`, `[u]`), and `delete`'s commit
+rename and T-3 as two writes.
+- It crashes between any two writes, with the power-loss variant for the last unbarriered
+  unlink.
+- Between starts it runs the verbs: `add` (any DID of the pool, in any order), `deactivate`,
+  `activate` and `delete`, each refusing as §10.3 says. At most 3 status verbs, 4 starts,
+  2 crashes and 1 runtime write are allowed.
+- At each completed start it checks:
+  - the sequence is contiguous, and no number is written twice;
+  - each hosted or tombstoned account has genesis steps 1–4 exactly once, or none when it was
+    deleted unannounced;
+  - the last `#account` per DID equals the status on disk;
+  - no `#account` value repeats back to back;
+  - a reactivation is followed by a `#sync`;
+  - a persisted write is announced exactly once;
+  - a crash-only history never refuses.
+
+"Starts" counts every start executed, crashed ones included. The "Grades" column names the row
+that grades each mutation.
+
+| Rule or mutation | 1 account | 2 accounts | 3 accounts | Grades |
+|---|---|---|---|---|
+| **rule**: open plan first across kinds, `S`/`S+1`, close, genesis before status | 775 starts, **0 failures** | 52251, **0** | 1336883, **0** | — |
+| 2. open-first only for genesis plans | 775, 0 | 55505, 3030 (391 n∉{S,S+1}, 2526 two open plans, **107 lost status events**, 6 missing `#sync`) | 1479020, 138062 (**2999 lost**) | ST13, ST10 |
+| 3. "past S" for status/tombstone plans | 775, 0 | 52251, 0 | 1336883, 0 (invisible) | **SF-D4** (damage row) |
+| 2+3 together | 775, 0 | 55505, 2778 (**234 lost**) | 1479020, 128284 (**9340 lost**) | ST13 |
+| 5. last step resolved without close | 781, 5 refused | 55342, 2993 refused | 1463915, 125061 refused | ST7 |
+| 6. status events before genesis quartets | 926, 274 | 66055, 21447 | 1625914, 549818 (414890 announce the wrong final state) | ST12 |
+| 7. `deactivate`/`activate` overwrite their own open plan | 998, 164 | 57525, 3982 (368 lost, 3078 duplicated) | 1407410, 53295 | DV/AV refusal `OpenPlan` |
+| 8. `delete` over its own open plan | 775, 0 | 57598, 5347 (5114 partial quartets) | 1484990, 148095 | T0 `OpenPlan` |
+| 9. `delete` with `events/.staged` present | 775, 0 | 60842, 468 refused (`refuseEntriesFrom`, a wedge) | 1623438, 11340 refused | ST14 |
+| 10. `delete` of the last hosted account allowed | 967, 192 refused (D-f) | 55391, 3140 | 1355549, 18666 | NX6 |
+| 11. a never-announced tombstone owes the event | 775, 0 | 53687, 4112 | 1394402, 171351 | T4 (derivation), T-3 |
+
+At 2 accounts, crash depth 3 explores 74478 starts with 0 failures (depth 2: 52251). The model
+does not cover content removal, keys, handles or a re-add after a tombstone is removed. Those
+are T rows argued from the code and graded on disk (§10.8).
+
+### 10.5 No-brick, extended
+
+The table lists each refusal a start can raise (`configure`, `admitLayout`, `hostedAccounts`,
+`startHosted`, `startInit`, `hostAll`, genesis and status planning) against each verb's
+successful result. The start's new reads (the `status` decode, the tombstone listing and
+derivation) are included.
+
+| # | Refusal | After `deactivate`/`activate` | After `delete` |
+|---|---|---|---|
+| NX1 | NB1–NB5, NB10, NB16–NB18: D's directory admission and load | by construction: only `<a>status` changes, and D is loaded as before | by construction: D is no longer listed |
+| NX2 | `.deleted` read as an account directory (`layout.mdk:277-299`, "not an account directory") | n/a | **by construction once the skip set gains `.deleted`**; at base it refuses: PB1, the victim |
+| NX3 | the `status` decode (SF-D1, SF-D2) | by construction: written by fs from an encoded value | by construction: T-3 writes by fs; the rename carries a hosted value, which T4 reads as "derive" |
+| NX4 | two open plans (SF-D3, G-D1) | pre-applied: a verb never writes an open plan, and refuses over its own (`OpenPlan`), so the count cannot rise | the same; T-3 writes `unplanned` or `complete` |
+| NX5 | an open plan's `n` (G-D2, G-D3, G-D4, SF-D4) | directory-level, unchanged: the verbs do not touch `events/` | the same |
+| NX6 | D-f: a layout-2 directory hosting nobody (`pds/serve.mdk:996-998`) | n/a: a deactivated account is hosted | **pre-applied**: `LastAccount` (mutation 10). `--init` over a directory whose only residue is tombstones is admitted as zero hosted (I2), and `startInit` (`pds/serve.mdk:1198-1237`) must plan the tombstones' owed events too |
+| NX7 | NB6, NB20: case and handle collisions | unchanged: the handle is not touched | removes D's handle; its handle becomes free. A tombstone equal to a new DID ignoring case is refused by `add` and `delete` (`TombstoneCollision`) |
+| NX8 | NB7: `requireDidHostnameCase` (`pds/serve.mdk:1282-1287`) | unchanged | not evaluated for a tombstone |
+| NX9 | NB8: the key read | unchanged: a deactivated account's key is still read | by construction: tombstones are not listed, so no key is read (`pds/serve.mdk:1288-1291`) |
+| NX10 | NB9, NB20: `hostAll` `DidAlreadyHosted` | unchanged | unreachable |
+| NX11 | the recovery plan (R7, G-D8) and `refuseEntriesFrom` | directory-level, unchanged | pre-applied: `StagedEntry` means the plan has no staged input that names D (R3/R4, mutation 9) |
+| NX12 | the tombstone derivation (SF-D5, SF-D6) | n/a | by construction: T-3 precedes T-4, so `genesis` outlives every state without a `deleted` value, and T-2 is one rename |
+| NX13 | `requireSameAccounts` | not about an account | not about an account |
+| NX14 | the session secret, `token.hex`, the lock | unchanged | unchanged |
+| NX15 | NB19, root-owned files | as NB19: run the verb as the service account | the same; a root-owned `<t>` stops T-4 with a refusal that names the entry, and `chown` converges it |
+
+### 10.6 Probes at base
+
+Outputs are trimmed. Each tree is A = `did:web:a.spike.test` and B = `did:web:b.spike.test`, both
+added by `account add`, followed by one start that emitted A at 1–4 and B at 5–8.
+
+- **PB1 (the deletion victim).** `accounts/B` was moved to `accounts/.deleted/B`. The start
+  exits 1 with
+  `serve: data/accounts/.deleted/ is not an account directory: it has no `handle` file. …`.
+  `data/` is byte-identical with the lock aside, and the lock generations are unchanged (`gen.2`).
+  An empty `accounts/.deleted/` gets the same refusal and exit code.
+- **PB2.** `accounts/B/status` = `deactivated unplanned\n`. The start serves `accounts=2`.
+  `getRepoStatus?did=B` answers `200 {"did":"did:web:b.spike.test","active":true,"rev":…}` and
+  `getLatestCommit` answers `200`. The firehose from 0 holds 8 events, and the file is left
+  byte-identical. The base start ignores the file.
+- **PB3 (an event for a DID that is not hosted, through a composed log).**
+  - Composed: `accounts/B` removed, entries 5–8 removed, `.last` = 4, and B's seq-5
+    `#identity` entry copied into `events/.staged`.
+  - The start reports `event log recovery: promoted`.
+  - The firehose from 0 holds `event 1–4 … a.spike.test`, then
+    `event 5 #identity did:web:b.spike.test`.
+  - `getRepoStatus?did=B` answers `400 {"error":"RepoNotFound",…}`.
+  - A second start adds nothing (5 events).
+
+  Nothing on the start or the stream path reads the log by hosted DID. A tombstone's event
+  passes through as any other does.
+- **PB4.** The account directory after a start holds `blocks/`, `blocks/.staging/`,
+  `blocks/<2 hex>/<file>`, `credential`, `genesis`, `handle` and `head`. `blobs/`,
+  `preferences` and `sessions` appear once they are written. This bounds T-4's depth at 3.
+- **PB5 (removal and symlinks).** A program built at base, under a `t/*` grant, with
+  `t/link → outside/` and `t/realdir/f`:
+  - `isDir t/link` → `Err t/link is outside the granted authority ["t/*"]`;
+  - `removeFile t/realdir` → `Err Is a directory`;
+  - `removeFile t/link` → `Ok ()`;
+  - `outside/precious` is still present.
+
+  `statFile` follows symlinks (`runtime/medaka_rt.c:4161-4172`), and `removeFile` is `unlink(2)`
+  confined in entry mode (`:3797-3803`, `:3306-3344`). So unlink-first never follows a link, and
+  a stat through a link that leaves the grant is refused.
+
+### 10.7 Verdict on the hypotheses
+
+The five hypotheses this section was written to test, each confirmed or replaced:
+
+- **One served answer per route for a non-active account, decided at the seam (D-t): confirmed,
+  with one replacement and three precisions.** The replacement: `deleteSession` is let through
+  (SB10). The precisions:
+  - the decision has a second call site, `proxyCaller` (SB5, SB6);
+  - its input is the endpoint declaration plus one attribute, not the class alone (§10.1, cell 7);
+  - the error names are `AccountDeactivated` (`401`) for gated routes and `RepoDeactivated`
+    (`400`) for content.
+- **A deleted account leaves a tombstone and is not hosted (D-s): confirmed, with precisions.**
+  - The commit is `rename <a> → <t>` (T-2).
+  - The tombstone's `status` holds the delete event's progress. Until T-3, that progress is
+    derived from the tombstone's `genesis` (T4).
+  - Content removal keeps `status`, unlinks first and never follows a link (PB5).
+  - The skip set gains `.deleted` (PB1, the victim).
+  - `delete` and `add` also refuse a tombstone equal to D ignoring case.
+- **Status progress follows the genesis pattern and joins the one-open-plan rule (D-p, D-q):
+  confirmed.**
+  - The file is in §10.2, and absent means `active complete`.
+  - The owed order is the one open plan of any kind (genesis, status or tombstone), then genesis
+    quartets in DID order, then status and tombstone events in DID order.
+  - The model: 0 failures at 1, 2 and 3 accounts. Status-before-genesis announces the wrong final
+    state (mutation 6). Without open-first, events are lost (mutation 2).
+- **`delete` is refused over an open plan, and `deactivate`/`activate` are not (D-r): replaced
+  in its second half.**
+  - `delete` is refused over D's own open genesis or status plan (mutation 8).
+  - `deactivate` and `activate` are refused over D's **own open status plan** too (mutation 7).
+    They are not refused over a genesis plan or over another account's plan.
+  - `delete` of B while A holds an open plan is not refused. A's plan is resolved first, and B's
+    tombstone owes `unplanned`, which owes the same against any `n` (ST9, ST11).
+- **Deleting an account that was never started emits nothing (D-s): confirmed.** T-3 writes
+  `deleted complete` for `genesis unplanned`. Without that, 4112 histories at 2 accounts
+  announce a DID that was never announced (mutation 11).
+
+### 10.8 Where each row is graded
+
+The test modules named here are the ones the rest of this milestone adds or extends.
+
+| Rows | Test |
+|---|---|
+| SB1–SB20 | `pds/test/account_isolation_test.mdk` / `pds/test/hosting_test.mdk`: one `test` per row against a `Hosting` with A active and B deactivated, plus the unknown-DID twin for each "Deleted" cell; `pds/test/serve_e2e.sh` "an account stops being hosted" scenarios 1 and 3 through the binary |
+| SF (encoding, decode, `statusOwed`, SF-D1–SF-D6) | the new `status_progress_test` (pure); SF-D1, SF-D3, SF-D4, SF-D6 also as on-disk refusals in `pds/test/store_persistence_test.mdk`, byte-identical |
+| DV0–DV4c, AV0–AV4c | the new `account_status_test`: the transition table (pure, by constructor), every refusal on disk byte-identical, and an interruption after the write. DV3/AV3 are argued power-loss rows |
+| T0–T9 | the new `account_status_test`: an interruption after each of T-1 to T-5, then each row's next action; a planted symlink in `<a>` whose target survives; the `account add` refusal in `pds/test/account_add_test.mdk`. T3 is an argued power-loss row |
+| ST1–ST14 | `pds/test/store_persistence_test.mdk` routes built like `windBack`; `statusOwed` and the order in the new `status_progress_test`; ST13 is the open-first control with a one-step foreign event |
+| NX1–NX15 | the new `account_status_test` for the pre-applied refusals (`OpenPlan`, `StagedEntry`, `LastAccount`, `TombstoneCollision`); the store_persistence routes for the by-construction rows; NX2 is the deletion-victim check (PB1 refuses at `55e519b7b`; the same tree is hosted once the skip set gains `.deleted`) |
+| PB3 | `pds/test/serve_e2e.sh` scenario 3: the deleted event, through the firehose, for a DID no longer hosted |
+
+**Mutation controls.** Each control's red output is recorded with the test that grades it.
+1. Open-first dropped for status plans: ST13, which loses the event. ST10 refuses it.
+2. "Past S" for status plans: SF-D4.
+3. A status plan resolved without its close: ST7.
+4. `delete` without the staged-entry refusal: ST14.
+5. `deactivate` overwriting its own open plan: the DV `OpenPlan` case.
+6. `delete` of the last account: NX6.
+7. A never-announced tombstone owing its event: T4 with `genesis unplanned`.
+
 ## Tests this matrix demands
 
 **Pure, in `pds/test/genesis_progress_test.mdk`:**
@@ -734,3 +1170,8 @@ The letters cited by source comments and test labels. Each is a rule the impleme
 | D-m | A `genesis` file is meaningful only against the log it was planned on; importing a directory resets it to `unplanned` (a rule for the later delete/import work). |
 | D-n | The stats server line keeps `active= unframed= subscriptions=` and gains `accounts=N`; `rev= blocks= blobs=` move to one `serve: stats account did=<did> ...` line per account. |
 | D-o | `upgrade-layout` refuses a directory with no `credential` or with `secrets/password` present. |
+| D-p | A hosted account's `status` file is one line: `<status> unplanned`, `planned <k> <S>` or `complete`, with `<status>` `active` or `deactivated`; an absent file is `active complete`. A tombstone's holds `deleted …` (§10.2). |
+| D-q | One order for every owed event. The start emits the one open plan first, of any kind (genesis, status or tombstone). Then it emits the genesis quartets in DID order, then the status and tombstone events in DID order. At most one open plan exists across all three kinds (§10.3, §10.4). |
+| D-r | No offline verb writes `events/` or an open plan. `deactivate`, `activate` and `delete` refuse over D's own open status plan. `delete` also refuses over D's open genesis plan, over a staged event-log entry, and over the last hosted account (§10.3, §10.5). |
+| D-s | `delete` follows a fixed order. It commits with one `rename` into `accounts/.deleted/<did>`, then writes the tombstone's `status`. It then removes the content, unlinking each entry first and never following a link. The key and password files go last. An account whose `genesis` was `unplanned` gets a tombstone already `deleted complete`, and no event. Until the tombstone holds a `deleted` value, its progress is derived from its `genesis`. Nothing but the operator removes a tombstone (§10.3 T rows). |
+| D-t | A non-active account's answer is decided once, from the endpoint's declaration, in both places a request is addressed to an account: `address` and `proxyCaller` (§10.1). |
