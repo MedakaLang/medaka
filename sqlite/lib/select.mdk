@@ -9,7 +9,7 @@
 --   * Untyped core (`Literal`/`CmpOp`/`SqlExpr`/`Select`) — ships execution.
 --   * Phantom `Expr a` smart-constructor layer — zero-cost type safety
 --     (`eEq (eColInt "age") (eLitT "x")` is a `medaka check` ERROR).
---   * `render : Select -> Result String (String, List Literal)` — an
+--   * `render : Select -> Result DbError (String, List Literal)` — an
 --     injection-safe SQL-string projection for the oracle/display (every literal
 --     becomes a `?` placeholder with its value pushed to the ordered bind list).
 --
@@ -33,6 +33,7 @@ import lib.catalog as C
 import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
+import lib.dberror.{DbError(..)}
 import lib.rowtype.{RowType, rtDecode}
 import list.{reverse, take, drop, sortBy, nub, get, zip, findMap}
 import string.{
@@ -866,10 +867,10 @@ withColumnsAliased cols sel =
 --   Identifiers (table + column names) are charset-asserted (`[A-Za-z0-9_]`);
 --   an illegal identifier yields `Err`.
 export
-render : Select -> Result String (String, List Literal)
+render : Select -> Result DbError (String, List Literal)
 render (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, limit = lm, offset = of_, distinct = dst, columns = cols, columnAliases = cas }) =
   if not (isPlainName tbl) then
-    Err "render: invalid table name: \{tbl}"
+    Err (SqlError "render: invalid table name: \{tbl}")
   else do
     fromAliasSql <- renderAliasSuffix fa
     (joinSql, joinBinds) <- renderJoins js
@@ -895,7 +896,7 @@ render (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = g
     )
 
 -- Render the GROUP BY clause (comma-joined key expressions).  Empty ⇒ no clause.
-renderGroupBy : List SqlExpr -> Result String (String, List Literal)
+renderGroupBy : List SqlExpr -> Result DbError (String, List Literal)
 renderGroupBy [] = Ok ("", [])
 renderGroupBy gb =
   map
@@ -903,7 +904,7 @@ renderGroupBy gb =
     (renderColumnParts gb)
 
 -- Render the HAVING clause (with leading " HAVING ") and collect its binds.
-renderHaving : Option SqlExpr -> Result String (String, List Literal)
+renderHaving : Option SqlExpr -> Result DbError (String, List Literal)
 renderHaving None = Ok ("", [])
 renderHaving (Some e) =
   map ((sql, binds) => (" HAVING \{sql}", binds)) (renderExpr e)
@@ -913,7 +914,7 @@ renderHaving (Some e) =
 -- `cols` and may be shorter (missing tail ⇒ no alias).  Empty `cols` ⇒ `*`.
 renderColumnsA : List SqlExpr ->
   List (Option String) ->
-  Result String (String, List Literal)
+  Result DbError (String, List Literal)
 renderColumnsA [] _ = Ok ("*", [])
 renderColumnsA cols cas =
   map
@@ -921,7 +922,7 @@ renderColumnsA cols cas =
     (renderColumnAliasedParts (zipAliases cols cas))
 
 renderColumnAliasedParts : List (SqlExpr, Option String) ->
-  Result String (List String, List Literal)
+  Result DbError (List String, List Literal)
 renderColumnAliasedParts [] = Ok ([], [])
 renderColumnAliasedParts ((e, a) :: rest) = do
   (sql, binds) <- renderExpr e
@@ -941,12 +942,15 @@ zipAliases (e :: es) (a :: arest) = (e, a) :: zipAliases es arest
 -- Render an optional alias as a ` AS <name>` suffix.  The name is identifier-
 -- charset-asserted, exactly like a table/column name, so an illegal alias is an
 -- `Err` rather than injected verbatim.
-renderAliasSuffix : Option String -> Result String String
+renderAliasSuffix : Option String -> Result DbError String
 renderAliasSuffix None = Ok ""
 renderAliasSuffix (Some a) =
-  if isPlainName a then Ok " AS \{a}" else Err "render: invalid alias: \{a}"
+  if isPlainName a then
+    Ok " AS \{a}"
+  else
+    Err (SqlError "render: invalid alias: \{a}")
 
-renderColumnParts : List SqlExpr -> Result String (List String, List Literal)
+renderColumnParts : List SqlExpr -> Result DbError (List String, List Literal)
 renderColumnParts [] = Ok ([], [])
 renderColumnParts (e :: rest) = do
   (sql, binds) <- renderExpr e
@@ -956,11 +960,11 @@ renderColumnParts (e :: rest) = do
 -- Render the JOIN clauses (in order), each " INNER JOIN <table> ON <expr>" or
 -- " LEFT JOIN <table> ON <expr>" per its `kind`, accumulating their
 -- ON-expression binds left-to-right.  Empty ⇒ no clause.
-renderJoins : List Join -> Result String (String, List Literal)
+renderJoins : List Join -> Result DbError (String, List Literal)
 renderJoins [] = Ok ("", [])
 renderJoins ((Join { table = t, kind = k, alias = a, on = e }) :: rest) =
   if not (isPlainName t) then
-    Err "render: invalid join table name: \{t}"
+    Err (SqlError "render: invalid join table name: \{t}")
   else do
     aliasSql <- renderAliasSuffix a
     (onSql, onBinds) <- renderJoinOn k e
@@ -972,7 +976,7 @@ renderJoins ((Join { table = t, kind = k, alias = a, on = e }) :: rest) =
 
 -- The ON clause of a rendered join: empty for CROSS (no predicate), " ON <expr>"
 -- otherwise.  The leading space is included so the caller concatenates uniformly.
-renderJoinOn : JoinKind -> SqlExpr -> Result String (String, List Literal)
+renderJoinOn : JoinKind -> SqlExpr -> Result DbError (String, List Literal)
 renderJoinOn JCross _ = Ok ("", [])
 renderJoinOn _ e = do
   (onSql, onBinds) <- renderExpr e
@@ -1002,7 +1006,7 @@ renderLimitOffset lm of_ =
 -- `renderExpr` (a bare `age` column still renders as plain `age`, keeping every
 -- pre-unification rendering byte-identical) and may carry binds — e.g.
 -- `ORDER BY (price * ?)`.  Empty key list ⇒ no clause at all.
-renderOrderBy : List (SqlExpr, Bool) -> Result String (String, List Literal)
+renderOrderBy : List (SqlExpr, Bool) -> Result DbError (String, List Literal)
 renderOrderBy [] = Ok ("", [])
 renderOrderBy keys =
   map
@@ -1010,7 +1014,7 @@ renderOrderBy keys =
     (renderOrderByParts keys)
 
 renderOrderByParts : List (SqlExpr, Bool) ->
-  Result String (List String, List Literal)
+  Result DbError (List String, List Literal)
 renderOrderByParts [] = Ok ([], [])
 renderOrderByParts ((e, asc) :: rest) = do
   (sql, binds) <- renderExpr e
@@ -1032,25 +1036,26 @@ limOffBinds _ lm of_ =
   lb ++ ob
 
 -- Render the WHERE clause (with leading " WHERE ") and collect its binds.
-renderWhere : Option SqlExpr -> Result String (String, List Literal)
+renderWhere : Option SqlExpr -> Result DbError (String, List Literal)
 renderWhere None = Ok ("", [])
 renderWhere (Some e) =
   map ((sql, binds) => (" WHERE \{sql}", binds)) (renderExpr e)
 
 -- Render an expression to (sql, binds).  Binds accumulate left-to-right.
-renderExpr : SqlExpr -> Result String (String, List Literal)
+renderExpr : SqlExpr -> Result DbError (String, List Literal)
 renderExpr (ECol name) =
   if validColumnName name then
     Ok (columnText name, [])
   else
-    Err "render: invalid column name: \{columnText name}"
+    Err (SqlError "render: invalid column name: \{columnText name}")
 renderExpr (ELit lit) = Ok ("?", [lit])
 renderExpr (EAgg FnCount None) = Ok ("count(*)", [])
 renderExpr (EAgg fn (Some operand)) =
   map ((sql, binds) => ("\{aggFnSql fn}(\{sql})", binds)) (renderExpr operand)
 renderExpr (EAgg fn None) =
   Err
-    "render: \{aggFnSql fn}(*) is not valid — only count(*) may omit its operand"
+    (SqlError
+      "render: \{aggFnSql fn}(*) is not valid — only count(*) may omit its operand")
 renderExpr (EBin op l r) = renderBinary (cmpSql op) l r
 renderExpr (EArith op l r) = renderBinary (arithSql op) l r
 renderExpr (EConcat l r) = renderBinary "||" l r
@@ -1084,7 +1089,7 @@ renderExpr (EFn name args) = do
   Ok ("\{toLower name}(\{join ", " partsSql})", partsBinds)
 
 renderCaseWhens : List (SqlExpr, SqlExpr) ->
-  Result String (String, List Literal)
+  Result DbError (String, List Literal)
 renderCaseWhens [] = Ok ("", [])
 renderCaseWhens ((c, r) :: rest) = do
   (csql, cbinds) <- renderExpr c
@@ -1092,7 +1097,7 @@ renderCaseWhens ((c, r) :: rest) = do
   (restSql, restBinds) <- renderCaseWhens rest
   Ok ("WHEN \{csql} THEN \{rsql} \{restSql}", cbinds ++ rbinds ++ restBinds)
 
-renderCaseElse : Option SqlExpr -> Result String (String, List Literal)
+renderCaseElse : Option SqlExpr -> Result DbError (String, List Literal)
 renderCaseElse None = Ok ("", [])
 renderCaseElse (Some e) = do
   (sql, binds) <- renderExpr e
@@ -1101,7 +1106,7 @@ renderCaseElse (Some e) = do
 renderBinary : String ->
   SqlExpr ->
   SqlExpr ->
-  Result String (String, List Literal)
+  Result DbError (String, List Literal)
 renderBinary opSql l r = do
   (lsql, lbinds) <- renderExpr l
   (rsql, rbinds) <- renderExpr r
@@ -1111,7 +1116,7 @@ renderBinary opSql l r = do
 -- the `EInSubquery` case of the injection-safe `render`/`renderExpr` projection.
 -- The INLINE round-trip renderer lives in lib.sqlstmt (`renderCompound`); this is
 -- its `?`-placeholder sibling, kept here so `render` stays TOTAL on a subquery.
-renderCompoundParam : Compound -> Result String (String, List Literal)
+renderCompoundParam : Compound -> Result DbError (String, List Literal)
 renderCompoundParam (Compound first rest ob lm off) = do
   (fsql, fbinds) <- render first
   (asql, abinds) <- renderSetArmsParam rest
@@ -1123,7 +1128,7 @@ renderCompoundParam (Compound first rest ob lm off) = do
   )
 
 renderSetArmsParam : List (SetOp, Select) ->
-  Result String (String, List Literal)
+  Result DbError (String, List Literal)
 renderSetArmsParam [] = Ok ("", [])
 renderSetArmsParam ((op, sel) :: rest) = do
   (ssql, sbinds) <- render sel
@@ -1269,23 +1274,23 @@ typeAffinityOf t = t.typeAffinity
 
 -- A column's collation as a built-in; any other name is an error that names it,
 -- raised where a comparison, sort, grouping or DISTINCT needs it.
-columnCollation : C.ColumnType -> Result String Collation
+columnCollation : C.ColumnType -> Result DbError Collation
 columnCollation t = match t.typeCollation
   Ok c => Ok c
-  Err n => Err "no such collation sequence: \{n}"
+  Err n => Err (SqlError "no such collation sequence: \{n}")
 
 -- SQLite's rule: the left operand's column decides the collation, else the
 -- right operand's, else BINARY.
 pairCollation : Option C.ColumnType ->
   Option C.ColumnType ->
-  Result String Collation
+  Result DbError Collation
 pairCollation (Some t) _ = columnCollation t
 pairCollation None (Some t) = columnCollation t
 pairCollation None None = Ok Binary
 
 comparisonOfTypes : Option C.ColumnType ->
   Option C.ColumnType ->
-  Result String Comparison
+  Result DbError Comparison
 comparisonOfTypes lt rt = do
   coll <- pairCollation lt rt
   Ok Comparison {
@@ -1294,15 +1299,15 @@ comparisonOfTypes lt rt = do
     cmpCollation = coll,
   }
 
-comparisonOf : Resolver -> SqlExpr -> SqlExpr -> Result String Comparison
+comparisonOf : Resolver -> SqlExpr -> SqlExpr -> Result DbError Comparison
 comparisonOf lookup l r =
   comparisonOfTypes (operandType lookup l) (operandType lookup r)
 
 -- The collation a sort, grouping or DISTINCT key orders its text by.
-exprCollation : Resolver -> SqlExpr -> Result String Collation
+exprCollation : Resolver -> SqlExpr -> Result DbError Collation
 exprCollation lookup e = pairCollation (operandType lookup e) None
 
-collationsOf : Resolver -> List SqlExpr -> Result String (List Collation)
+collationsOf : Resolver -> List SqlExpr -> Result DbError (List Collation)
 collationsOf lookup es = traverse (exprCollation lookup) es
 
 -- The refusal of a name the resolver does not know.
@@ -1313,21 +1318,22 @@ unknownColumnText name = "compilePred: unknown column: \{columnText name}"
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
 --   on an unknown column name.
 export
-compilePred : Resolver -> SqlExpr -> Result String (List Cell -> Bool)
+compilePred : Resolver -> SqlExpr -> Result DbError (List Cell -> Bool)
 compilePred lookup e = do
   t <- compileTri lookup e
   Ok (cells => t cells == TTrue)
 
 -- The three-valued evaluator.  Everything above the WHERE boundary stays in
 -- `Tri`; only `compilePred` collapses it.
-compileTri : Resolver -> SqlExpr -> Result String (List Cell -> Tri)
+compileTri : Resolver -> SqlExpr -> Result DbError (List Cell -> Tri)
 compileTri lookup (ECol name) = match lookup name
-  None => Err (unknownColumnText name)
+  None => Err (SqlError (unknownColumnText name))
   Some r => Ok (cells => cellTri (nthCell cells r.slot))
 compileTri _ (ELit lit) = Ok (_ => litTri lit)
 compileTri _ (EAgg fn _) =
   Err
-    "\{aggFnSql fn}(...): aggregate functions are not allowed in WHERE or a JOIN's ON — put the condition in HAVING"
+    (SqlError
+      "\{aggFnSql fn}(...): aggregate functions are not allowed in WHERE or a JOIN's ON — put the condition in HAVING")
 compileTri lookup (EBin op l r) = compileCmp lookup op l r
 compileTri lookup (EArith op l r) = do
   g <- compileOperand lookup (EArith op l r)
@@ -1363,7 +1369,8 @@ compileTri lookup (EInSet ty x vs) = do
 -- user error.  (Kept total; never fires on the real pipeline.)
 compileTri _ (EInSubquery _ _) =
   Err
-    "internal: IN-subquery reached compileTri unmaterialized (materializeSelect must run first)"
+    (Internal
+      "internal: IN-subquery reached compileTri unmaterialized (materializeSelect must run first)")
 compileTri lookup (ECase whens els) = do
   g <- compileOperand lookup (ECase whens els)
   Ok (cells => cellTri (g cells))
@@ -1400,7 +1407,7 @@ compileCmp : Resolver ->
   CmpOp ->
   SqlExpr ->
   SqlExpr ->
-  Result String (List Cell -> Tri)
+  Result DbError (List Cell -> Tri)
 compileCmp lookup op l r = do
   (gl, gr) <- compileOperandPair lookup l r
   cmp <- comparisonOf lookup l r
@@ -1411,9 +1418,9 @@ compileCmp lookup op l r = do
 -- combined per row via `evalArith`).  Returns a `List Cell -> Cell` accessor.
 -- Exported so `lib.mutate` can evaluate UPDATE SET right-hand sides.
 export
-compileOperand : Resolver -> SqlExpr -> Result String (List Cell -> Cell)
+compileOperand : Resolver -> SqlExpr -> Result DbError (List Cell -> Cell)
 compileOperand lookup (ECol name) = match lookup name
-  None => Err (unknownColumnText name)
+  None => Err (SqlError (unknownColumnText name))
   Some r => Ok (cells => nthCell cells r.slot)
 compileOperand _lookup (ELit lit) = Ok (_ => litToCell lit)
 compileOperand lookup (EArith op l r) = do
@@ -1436,7 +1443,8 @@ compileOperand lookup (EFn name args) = do
 -- WHERE/ON, or nested inside another aggregate's operand.  Both are SQL errors.
 compileOperand _ (EAgg fn _) =
   Err
-    "\{aggFnSql fn}(...): aggregate functions cannot be nested or used per-row — they are only valid in the SELECT list, HAVING, or ORDER BY of a grouped query"
+    (SqlError
+      "\{aggFnSql fn}(...): aggregate functions cannot be nested or used per-row — they are only valid in the SELECT list, HAVING, or ORDER BY of a grouped query")
 -- Every other node is a predicate (`EBin`/`EAnd`/`EOr`/`ENot`/`EIsNull`/
 -- `ENotNull`/`ELike`/`EIn`/`EInSet`/`EInSubquery`), and a predicate is not a
 -- VALUE operand here: real SQLite treats a boolean as an Int 0/1/NULL value,
@@ -1447,11 +1455,11 @@ compileOperand lookup e = refusePredicateValue lookup [] e
 -- A predicate used as a value is refused, unless it, or an operand beside it,
 -- names a column the resolver does not know: that is the statement's own
 -- error, and the one `sqlite3` reports.
-refusePredicateValue : Resolver -> List SqlExpr -> SqlExpr -> Result String a
+refusePredicateValue : Resolver -> List SqlExpr -> SqlExpr -> Result DbError a
 refusePredicateValue lookup beside e =
   match findMap (unresolvedIn lookup) (e :: beside)
-    Some name => Err (unknownColumnText name)
-    None => Err "compilePred: operand must be a column or literal"
+    Some name => Err (SqlError (unknownColumnText name))
+    None => Err (Unsupported "compilePred: operand must be a column or literal")
 
 -- The first column of `e` (a subquery's own columns excluded) that the resolver
 -- does not know.
@@ -1500,7 +1508,7 @@ isPredicateNode _ = False
 compileOperandPair : Resolver ->
   SqlExpr ->
   SqlExpr ->
-  Result String (List Cell -> Cell, List Cell -> Cell)
+  Result DbError (List Cell -> Cell, List Cell -> Cell)
 compileOperandPair lookup l r = do
   gl <- compileBeside lookup r l
   gr <- compileBeside lookup l r
@@ -1509,7 +1517,7 @@ compileOperandPair lookup l r = do
 compileBeside : Resolver ->
   SqlExpr ->
   SqlExpr ->
-  Result String (List Cell -> Cell)
+  Result DbError (List Cell -> Cell)
 compileBeside lookup sibling e =
   if isPredicateNode e then
     refusePredicateValue lookup [sibling] e
@@ -1519,7 +1527,7 @@ compileBeside lookup sibling e =
 -- | Compile any `SqlExpr` value operand to a per-row `List Cell -> Cell`
 --   accessor (an alias of `compileOperand` for the UPDATE SET call site).
 export
-compileValue : Resolver -> SqlExpr -> Result String (List Cell -> Cell)
+compileValue : Resolver -> SqlExpr -> Result DbError (List Cell -> Cell)
 compileValue lookup e = compileOperand lookup e
 
 -- ---------------------------------------------------------------------------
@@ -1535,7 +1543,7 @@ compileValue lookup e = compileOperand lookup e
 
 compileCaseWhens : Resolver ->
   List (SqlExpr, SqlExpr) ->
-  Result String (List (List Cell -> Tri, List Cell -> Cell))
+  Result DbError (List (List Cell -> Tri, List Cell -> Cell))
 compileCaseWhens _ [] = Ok []
 compileCaseWhens lookup ((c, r) :: rest) = do
   ct <- compileTri lookup c
@@ -1545,7 +1553,7 @@ compileCaseWhens lookup ((c, r) :: rest) = do
 
 compileCaseElseVal : Resolver ->
   Option SqlExpr ->
-  Result String (List Cell -> Cell)
+  Result DbError (List Cell -> Cell)
 compileCaseElseVal _ None = Ok (_ => CNull)
 compileCaseElseVal lookup (Some e) = compileOperand lookup e
 
@@ -1667,7 +1675,7 @@ likeMatchStar tc tn ti0 pc pn pi = go ti0
 
 compileFnCall : String ->
   List (List Cell -> Cell) ->
-  Result String (List Cell -> Cell)
+  Result DbError (List Cell -> Cell)
 compileFnCall "LENGTH" [g] = Ok (cells => fnLength (g cells))
 compileFnCall "UPPER" [g] = Ok (cells => fnUpperSql (g cells))
 compileFnCall "LOWER" [g] = Ok (cells => fnLowerSql (g cells))
@@ -1681,7 +1689,8 @@ compileFnCall "SUBSTR" [g1, g2, g3] =
   Ok (cells => fnSubstr3 (g1 cells) (g2 cells) (g3 cells))
 -- Unreachable: the parser validates name+arity before ever building an `EFn`
 -- node.  Kept so `compileFnCall` stays total rather than panicking.
-compileFnCall name _ = Err "internal: bad arity for function '\{name}'"
+compileFnCall name _ =
+  Err (Internal "internal: bad arity for function '\{name}'")
 
 fnLength : Cell -> Cell
 fnLength c = match cellToTextOp c
@@ -2121,7 +2130,7 @@ applyCmp op o = match (op, o)
 -- | Execute a `Select` and decode each result row via `rt`.  Ignores `distinct`
 --   (see `queryDistinct`).  A decode error on any row aborts the whole query.
 export
-query : Db -> Select -> RowType a -> Result String (List a)
+query : Db -> Select -> RowType a -> Result DbError (List a)
 query db sel rt = do
   rows <- runPipeline db sel
   decodeCells rt (applyOffsetLimit (selOffset sel) (selLimit sel) rows) []
@@ -2133,7 +2142,7 @@ query db sel rt = do
 --   first, as cells; `nub` then collapses what decodes alike.  Both are stable, so
 --   the ORDER BY ordering survives the dedup.
 export
-queryDistinct : Eq a => Db -> Select -> RowType a -> Result String (List a)
+queryDistinct : Eq a => Db -> Select -> RowType a -> Result DbError (List a)
 queryDistinct db sel rt = do
   rows <- runPipeline db sel
   colls <- armCollations db sel
@@ -2160,7 +2169,7 @@ queryDistinct db sel rt = do
 --   multi-arm compound folds the arms left with the set operator.  Arm-level
 --   `SELECT DISTINCT` is honoured (deduped in cell-land).  No `Eq a` needed.
 export
-runCompound : Db -> Compound -> RowType a -> Result String (List a)
+runCompound : Db -> Compound -> RowType a -> Result DbError (List a)
 runCompound db comp rt = do
   finalCells <- runCompoundCells db comp
   decodeCells rt finalCells []
@@ -2171,7 +2180,7 @@ runCompound db comp rt = do
 --   decode, exposed so `materializeSelect` can evaluate an `IN (SELECT …)`
 --   subquery straight to cells without inventing a decoder.
 export
-runCompoundCells : Db -> Compound -> Result String (List (List Cell))
+runCompoundCells : Db -> Compound -> Result DbError (List (List Cell))
 runCompoundCells db (Compound first rest ob lm off) = do
   n0 <- selectColumnCount db first
   firstCells <- runArmCells db first
@@ -2184,7 +2193,7 @@ runCompoundCells db (Compound first rest ob lm off) = do
 
 -- Run one arm to its projected cell rows, deduping when the arm says DISTINCT
 -- (cell-level dedup, so no `Eq a`; NULLs compare equal, matching SQLite).
-runArmCells : Db -> Select -> Result String (List (List Cell))
+runArmCells : Db -> Select -> Result DbError (List (List Cell))
 runArmCells db sel = do
   cells <- runPipeline db sel
   if sel.distinct then do
@@ -2198,14 +2207,14 @@ runArmCells db sel = do
 -- prepare-time error, reproduced verbatim.
 -- The collation each result column of an arm orders its text by: a declared
 -- column's, else BINARY.  `SELECT *` takes every source column's.
-armCollations : Db -> Select -> Result String (List Collation)
+armCollations : Db -> Select -> Result DbError (List Collation)
 armCollations db sel = do
   types <- armColumnTypes db sel
   collationsOfTypes types
 
 -- The declared type of each result column of an arm: a column's own, none for
 -- any other expression.  `SELECT *` takes every source column's.
-armColumnTypes : Db -> Select -> Result String (List (Option C.ColumnType))
+armColumnTypes : Db -> Select -> Result DbError (List (Option C.ColumnType))
 armColumnTypes db sel = do
   scope <- sourceTables db sel
   match sel.columns
@@ -2219,7 +2228,7 @@ armColumnTypes db sel = do
 compoundColumnTypes : Db ->
   Select ->
   List Select ->
-  Result String (List (Option C.ColumnType))
+  Result DbError (List (Option C.ColumnType))
 compoundColumnTypes db first rest = do
   firstTypes <- armColumnTypes db first
   restTypes <- traverse (armColumnTypes db) rest
@@ -2237,7 +2246,8 @@ starColumnTypes : ScopedTable -> List (Option C.ColumnType)
 starColumnTypes (ScopedTable { scopedTable = table }) =
   map (c => Some (C.typeOfColumn c)) table.columns
 
-collationsOfTypes : List (Option C.ColumnType) -> Result String (List Collation)
+collationsOfTypes : List (Option C.ColumnType) ->
+  Result DbError (List Collation)
 collationsOfTypes types = traverse (t => pairCollation t None) types
 
 foldSetOps : Db ->
@@ -2245,7 +2255,7 @@ foldSetOps : Db ->
   List Collation ->
   List (List Cell) ->
   List (SetOp, Select) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 foldSetOps db n colls acc0 xs0 = go acc0 xs0
   where
     go acc [] = Ok acc
@@ -2253,7 +2263,8 @@ foldSetOps db n colls acc0 xs0 = go acc0 xs0
       m <- selectColumnCount db sel
       if m /= n then
         Err
-          "SELECTs to the left and right of \{setOpSql op} do not have the same number of result columns"
+          (SqlError
+            "SELECTs to the left and right of \{setOpSql op} do not have the same number of result columns")
       else do
         rhs <- runArmCells db sel
         go (applySetOp colls op acc rhs) rest
@@ -2286,7 +2297,7 @@ applyCompoundOrder : List String ->
   List (Option C.ColumnType) ->
   List (SqlExpr, Bool) ->
   List (List Cell) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 applyCompoundOrder _ _ [] rows = Ok rows
 applyCompoundOrder names types ob rows = do
   let lookup = outLookup names types
@@ -2317,7 +2328,7 @@ outLookup names types =
 data RefClause = RefOrderBy | RefGroupBy
 
 -- | Resolve a `Select`'s `ORDER BY` and `GROUP BY` terms to expressions.
-resolveResultRefs : Db -> Select -> Result String Select
+resolveResultRefs : Db -> Select -> Result DbError Select
 resolveResultRefs db sel = match (sel.groupBy, sel.orderBy)
   ([], []) => Ok sel
   _ => do
@@ -2374,7 +2385,7 @@ resolveTerms : RefClause ->
   Resolver ->
   List (SqlExpr, Option String) ->
   List SqlExpr ->
-  Result String (List SqlExpr)
+  Result DbError (List SqlExpr)
 resolveTerms clause lookup results terms =
   traverse (resolveTerm clause lookup results) terms
 
@@ -2386,7 +2397,7 @@ resolveTerm : RefClause ->
   Resolver ->
   List (SqlExpr, Option String) ->
   SqlExpr ->
-  Result String SqlExpr
+  Result DbError SqlExpr
 resolveTerm clause _ results (ELit (LInt k)) =
   match get (k - 1) (map fst results)
     Some e => Ok e
@@ -2400,13 +2411,14 @@ resolveTerm _ _ _ term = Ok term
 outOfRange : RefClause ->
   List (SqlExpr, Option String) ->
   Int ->
-  Result String SqlExpr
+  Result DbError SqlExpr
 outOfRange clause results k =
   if k > 2147483647 || k < -2147483647 then
     Ok (ELit (LInt k))
   else
     Err
-      "\{clauseName clause} BY term out of range - should be between 1 and \{length results}"
+      (SqlError
+        "\{clauseName clause} BY term out of range - should be between 1 and \{length results}")
 
 clauseName : RefClause -> String
 clauseName RefOrderBy = "ORDER"
@@ -2430,7 +2442,7 @@ aliasIs _ _ = False
 -- | The number of result columns a `Select` produces — for the cross-arm
 --   agreement check.  Explicit projection ⇒ its length; `SELECT *` ⇒ the source
 --   width (from table plus each joined table).
-selectColumnCount : Db -> Select -> Result String Int
+selectColumnCount : Db -> Select -> Result DbError Int
 selectColumnCount db sel = map length (compoundOutputNames db sel)
 
 -- | The output column NAMES of a `Select` (for compound ORDER BY resolution and
@@ -2438,7 +2450,7 @@ selectColumnCount db sel = map length (compoundOutputNames db sel)
 --   column name, else `""` for an unnameable computed column (still counted).
 --   `SELECT *` ⇒ the source column names (from table, then each joined table in
 --   order).
-compoundOutputNames : Db -> Select -> Result String (List String)
+compoundOutputNames : Db -> Select -> Result DbError (List String)
 compoundOutputNames db (Select { from = tbl, joins = js, columns = cols, columnAliases = cas }) =
   match cols
     [] => starColumnNames db tbl js
@@ -2449,15 +2461,15 @@ outName (_, Some a) = a
 outName (ECol name, None) = columnText name
 outName (_, None) = ""
 
-starColumnNames : Db -> String -> List Join -> Result String (List String)
+starColumnNames : Db -> String -> List Join -> Result DbError (List String)
 starColumnNames db tbl js = do
-  base <- mapErr display (columnNames db tbl)
+  base <- columnNames db tbl
   joinCols <- joinColumnNames db js
   Ok (base ++ joinCols)
 
-joinColumnNames : Db -> List Join -> Result String (List String)
+joinColumnNames : Db -> List Join -> Result DbError (List String)
 joinColumnNames db js = do
-  cols <- traverse (j => mapErr display (columnNames db (joinTable j))) js
+  cols <- traverse (j => columnNames db (joinTable j)) js
   Ok (flatMap identity cols)
 
 selLimit : Select -> Option Int
@@ -2499,7 +2511,7 @@ cellToLiteral (CBlob b) = LBlob b
 -- Rewrite every `EInSubquery` in a `Select` (WHERE, join ONs, GROUP BY, HAVING,
 -- ORDER BY, projection) into an `EIn` value list.  After this the Select holds no
 -- `EInSubquery`, so the rest of the pipeline needs no subquery awareness.
-materializeSelect : Db -> Select -> Result String Select
+materializeSelect : Db -> Select -> Result DbError Select
 materializeSelect db sel = do
   w2 <- materializeOpt db sel.where_
   js2 <- materializeJoins db sel.joins
@@ -2517,23 +2529,23 @@ materializeSelect db sel = do
   }
   Ok sel2
 
-materializeJoins : Db -> List Join -> Result String (List Join)
+materializeJoins : Db -> List Join -> Result DbError (List Join)
 materializeJoins _ [] = Ok []
 materializeJoins db (j :: rest) = do
   j2 <- materializeJoin db j
   rest2 <- materializeJoins db rest
   Ok (j2 :: rest2)
 
-materializeJoin : Db -> Join -> Result String Join
+materializeJoin : Db -> Join -> Result DbError Join
 materializeJoin db (Join { table = t, kind = k, alias = a, on = e }) = do
   e2 <- materializeExpr db e
   Ok Join { table = t, kind = k, alias = a, on = e2 }
 
-materializeOpt : Db -> Option SqlExpr -> Result String (Option SqlExpr)
+materializeOpt : Db -> Option SqlExpr -> Result DbError (Option SqlExpr)
 materializeOpt _ None = Ok None
 materializeOpt db (Some e) = map Some (materializeExpr db e)
 
-materializeList : Db -> List SqlExpr -> Result String (List SqlExpr)
+materializeList : Db -> List SqlExpr -> Result DbError (List SqlExpr)
 materializeList _ [] = Ok []
 materializeList db (e :: rest) = do
   e2 <- materializeExpr db e
@@ -2542,7 +2554,7 @@ materializeList db (e :: rest) = do
 
 materializeOrder : Db ->
   List (SqlExpr, Bool) ->
-  Result String (List (SqlExpr, Bool))
+  Result DbError (List (SqlExpr, Bool))
 materializeOrder _ [] = Ok []
 materializeOrder db ((e, asc) :: rest) = do
   e2 <- materializeExpr db e
@@ -2551,7 +2563,7 @@ materializeOrder db ((e, asc) :: rest) = do
 
 materializeCaseWhens : Db ->
   List (SqlExpr, SqlExpr) ->
-  Result String (List (SqlExpr, SqlExpr))
+  Result DbError (List (SqlExpr, SqlExpr))
 materializeCaseWhens _ [] = Ok []
 materializeCaseWhens db ((c, r) :: rest) = do
   c2 <- materializeExpr db c
@@ -2563,7 +2575,7 @@ materializeCaseWhens db ((c, r) :: rest) = do
 -- other node structurally identical (but with materialized children).  Every
 -- constructor is rebuilt via FULL application (never a partially-applied
 -- constructor passed as a value — see the WasmGC B1w workaround in lib.sqlparse).
-materializeExpr : Db -> SqlExpr -> Result String SqlExpr
+materializeExpr : Db -> SqlExpr -> Result DbError SqlExpr
 materializeExpr _ (ECol name) = Ok (ECol name)
 materializeExpr _ (ELit lit) = Ok (ELit lit)
 materializeExpr db (EAgg fn operand) = do
@@ -2624,11 +2636,11 @@ materializeExpr db (EFn name args) = do
 -- Run a subquery `q` to its single-column result set, returned as `Literal`s.
 -- Rejects a subquery that projects a number of columns other than one, with
 -- SQLite's own message shape.
-runInSubquery : Db -> Compound -> Result String (List Literal)
+runInSubquery : Db -> Compound -> Result DbError (List Literal)
 runInSubquery db q = do
   n <- selectColumnCount db (compoundFirstArm q)
   if n /= 1 then
-    Err "sub-select returns \{n} columns - expected 1"
+    Err (SqlError "sub-select returns \{n} columns - expected 1")
   else do
     rows <- runCompoundCells db q
     Ok (map (row => cellToLiteral (firstCellOf row)) rows)
@@ -2640,7 +2652,7 @@ compoundFirstArm (Compound first _ _ _ _) = first
 -- the subquery's tables.  Any other result column has none.  A compound's
 -- column is the one of its LAST arm, as sqlite3 takes both the affinity and the
 -- collation of an `IN` over a compound from the arm written last.
-subqueryColumnType : Db -> Compound -> Result String (Option C.ColumnType)
+subqueryColumnType : Db -> Compound -> Result DbError (Option C.ColumnType)
 subqueryColumnType db (Compound first rest _ _ _) =
   columnTypeOfArm db (lastArm first (map snd rest))
 
@@ -2652,7 +2664,7 @@ subqueryColumnType db (Compound first rest _ _ _) =
 checkInRepresentative : Db ->
   Compound ->
   Option C.ColumnType ->
-  Result String Unit
+  Result DbError Unit
 checkInRepresentative db (Compound first rest _ _ _) inType =
   if all (arm => fst arm == OpUnionAll) rest then
     Ok ()
@@ -2664,7 +2676,8 @@ checkInRepresentative db (Compound first rest _ _ _) inType =
     if dedupColl /= inColl
       || affinityClass dedupType /= affinityClass inType then
       Err
-        "IN (SELECT ...) over a compound whose arms differ in collation or affinity is not supported: which of two equal rows it keeps is not specified"
+        (Unsupported
+          "IN (SELECT ...) over a compound whose arms differ in collation or affinity is not supported: which of two equal rows it keeps is not specified")
     else
       Ok ()
 
@@ -2684,7 +2697,7 @@ lastArm : Select -> List Select -> Select
 lastArm arm [] = arm
 lastArm _ (x :: xs) = lastArm x xs
 
-columnTypeOfArm : Db -> Select -> Result String (Option C.ColumnType)
+columnTypeOfArm : Db -> Select -> Result DbError (Option C.ColumnType)
 columnTypeOfArm db arm = match arm.columns
   [e] => do
     lookup <- selectResolver db arm
@@ -2702,12 +2715,12 @@ onlyColumnType [ScopedTable { scopedTable = table }] = match table.columns
 onlyColumnType _ = None
 
 -- The resolver over a `Select`'s own tables (no rows read).
-selectResolver : Db -> Select -> Result String Resolver
+selectResolver : Db -> Select -> Result DbError Resolver
 selectResolver db sel = do
   scope <- sourceTables db sel
   Ok (mkJoinLookup scope)
 
-sourceTables : Db -> Select -> Result String (List ScopedTable)
+sourceTables : Db -> Select -> Result DbError (List ScopedTable)
 sourceTables db sel =
   tablesFrom
     db
@@ -2717,10 +2730,10 @@ sourceTables db sel =
 tablesFrom : Db ->
   List (String, String) ->
   Int ->
-  Result String (List ScopedTable)
+  Result DbError (List ScopedTable)
 tablesFrom _ [] _ = Ok []
 tablesFrom db ((real, eff) :: rest) off = do
-  table <- mapErr display (findTable db real)
+  table <- findTable db real
   more <- tablesFrom db rest (off + viewWidth table)
   Ok
     (ScopedTable { scopedName = eff, scopedTable = table, scopedOffset = off }
@@ -2738,12 +2751,12 @@ firstCellOf (c :: _) = c
 -- independent of the outer row scan — the whole point of "non-correlated").  So
 -- everything downstream (`compileWhere`/`compileTri`/the grouped rewrite) only
 -- ever sees `EIn`, never `EInSubquery`.
-runPipeline : Db -> Select -> Result String (List (List Cell))
+runPipeline : Db -> Select -> Result DbError (List (List Cell))
 runPipeline db sel0 = do
   sel <- materializeSelect db sel0
   runPipelineCore db sel
 
-runPipelineCore : Db -> Select -> Result String (List (List Cell))
+runPipelineCore : Db -> Select -> Result DbError (List (List Cell))
 runPipelineCore db sel =
   if isSingleTableSelect sel then
     runPipelineWithPlan db (planFor db sel) sel
@@ -2879,37 +2892,37 @@ isRowidColumn table name = match C.resolveColumn table name
 --   WHERE filter sees, before it runs: each row's declared cells, then its
 --   rowid.  Exposed so a test can count them.
 export
-planCandidateRows : Db -> Plan -> Select -> Result String (List (List Cell))
+planCandidateRows : Db -> Plan -> Select -> Result DbError (List (List Cell))
 planCandidateRows db plan (Select { from = tbl }) = do
-  table <- mapErr display (findTable db tbl)
+  table <- findTable db tbl
   planRowCells db plan tbl table
 
 planRowCells : Db ->
   Plan ->
   String ->
   C.Table ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 planRowCells db plan tbl table = do
   rows <- planRows db plan tbl
-  mapErr display (queryRowsCells table rows)
+  queryRowsCells table rows
 
 -- A seek no index serves (none, or one whose form this library does not model)
 -- falls back to the full scan: narrowing is an optimization, never a
 -- precondition.  A seek that fails is the index contradicting the table, and
 -- a scan would answer what the index does not hold, so the failure stands.
-planRows : Db -> Plan -> String -> Result String (List Row)
+planRows : Db -> Plan -> String -> Result DbError (List Row)
 planRows db x0 tbl = go x0
   where
     go PlanScan = do
-      (_, rows) <- mapErr display (scanTableRowsIpk db tbl)
+      (_, rows) <- scanTableRowsIpk db tbl
       Ok rows
     go (PlanSeekRowid rid) = do
-      found <- mapErr display (seekTableRow db tbl rid)
+      found <- seekTableRow db tbl rid
       match found
         None => Ok []
         Some row => Ok [row]
     go (PlanSeekIndex col target) = do
-      seeked <- mapErr display (seekByIndex db tbl col target)
+      seeked <- seekByIndex db tbl col target
       match seeked
         Some rows => Ok rows
         None => go PlanScan
@@ -2918,15 +2931,15 @@ planRows db x0 tbl = go x0
 --   same errors as the joined path (`findTable` → row production →
 --   `compileWhere`); only the row source differs.
 export
-runPipelineWithPlan : Db -> Plan -> Select -> Result String (List (List Cell))
+runPipelineWithPlan : Db -> Plan -> Select -> Result DbError (List (List Cell))
 runPipelineWithPlan db plan sel0 = do
   sel <- resolveResultRefs db sel0
   runPlanned db plan sel
 
-runPlanned : Db -> Plan -> Select -> Result String (List (List Cell))
+runPlanned : Db -> Plan -> Select -> Result DbError (List (List Cell))
 runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
-    table <- mapErr display (findTable db tbl)
+    table <- findTable db tbl
     let lookup = planLookup tbl table
     rawRows <- planRowCells db plan tbl table
     pred <- compileWhere lookup w
@@ -2936,12 +2949,12 @@ runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, o
     else
       runFlat (tableMask table) lookup ob cols kept
 
-runPipelineJoined : Db -> Select -> Result String (List (List Cell))
+runPipelineJoined : Db -> Select -> Result DbError (List (List Cell))
 runPipelineJoined db sel0 = do
   sel <- resolveResultRefs db sel0
   runJoined db sel
 
-runJoined : Db -> Select -> Result String (List (List Cell))
+runJoined : Db -> Select -> Result DbError (List (List Cell))
 runJoined db (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
     src <- sourceRows db tbl fa js
@@ -2966,7 +2979,7 @@ sourceRows : Db ->
   String ->
   Option String ->
   List Join ->
-  Result String SourceRows
+  Result DbError SourceRows
 sourceRows db tbl fromAlias js = do
   let fromRef = (tbl, optOr fromAlias tbl)
   infos <- gatherJoinInfos db (fromRef :: map joinRefPair js) 0 []
@@ -3017,7 +3030,7 @@ runFlat : List Bool ->
   List (SqlExpr, Bool) ->
   List SqlExpr ->
   List (List Cell) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 runFlat mask lookup ob cols kept = do
   projEvals <- compileProjections lookup cols
   sortKeys <- compileSortKeys lookup ob
@@ -3048,7 +3061,7 @@ runGrouped : Resolver ->
   List (SqlExpr, Bool) ->
   List SqlExpr ->
   List (List Cell) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 runGrouped lookup gb h ob cols kept = do
   _ <- refuseStarGroup cols
   -- 1. GROUP BY: evaluate the key expressions per raw row, bucket, sort by key.
@@ -3076,9 +3089,11 @@ runGrouped lookup gb h ob cols kept = do
 -- `SELECT *` over groups would show a row per group made of the group keys
 -- only; `sqlite3` shows an arbitrary member row of each group, which this
 -- library does not model, so the combination is refused.
-refuseStarGroup : List SqlExpr -> Result String Unit
+refuseStarGroup : List SqlExpr -> Result DbError Unit
 refuseStarGroup [] =
-  Err "SELECT * cannot be used with GROUP BY or an aggregate: list the columns"
+  Err
+    (Unsupported
+      "SELECT * cannot be used with GROUP BY or an aggregate: list the columns")
 refuseStarGroup _ = Ok ()
 
 -- Bucket rows by their group key.  NO group-by keys ⇒ exactly ONE group over the
@@ -3211,7 +3226,7 @@ subInOpt (Some e) = containsInSubquery e
 -- Compile each aggregate to a `group rows -> Cell` reducer.
 compileAggs : Resolver ->
   List SqlExpr ->
-  Result String (List (List (List Cell) -> Cell))
+  Result DbError (List (List (List Cell) -> Cell))
 compileAggs _ [] = Ok []
 compileAggs lookup (a :: rest) = do
   f <- compileAgg lookup a
@@ -3220,7 +3235,7 @@ compileAggs lookup (a :: rest) = do
 
 -- COUNT(*) counts ROWS (NULLs included).  Every other aggregate — including
 -- COUNT(e) — evaluates its operand per row and SKIPS NULLs, matching sqlite3.
-compileAgg : Resolver -> SqlExpr -> Result String (List (List Cell) -> Cell)
+compileAgg : Resolver -> SqlExpr -> Result DbError (List (List Cell) -> Cell)
 compileAgg _ (EAgg FnCount None) = Ok (rows => CInt (length rows))
 compileAgg lookup (EAgg fn (Some operand)) = do
   g <- compileOperand lookup operand
@@ -3228,12 +3243,15 @@ compileAgg lookup (EAgg fn (Some operand)) = do
   reduce <- aggReducer fn coll
   Ok (rows => reduce (nonNull (map g rows)))
 compileAgg _ (EAgg fn None) =
-  Err "\{aggFnSql fn}(*) is not valid — only count(*) may omit its operand"
-compileAgg _ _ = Err "internal: compileAgg called on a non-aggregate expression"
+  Err
+    (SqlError
+      "\{aggFnSql fn}(*) is not valid — only count(*) may omit its operand")
+compileAgg _ _ =
+  Err (Internal "internal: compileAgg called on a non-aggregate expression")
 
 -- Reduce a group's non-NULL operand cells to one cell.  Empty (or all-NULL)
 -- group: COUNT = 0, everything else = NULL — sqlite3's rule.
-aggReducer : AggFn -> Collation -> Result String (List Cell -> Cell)
+aggReducer : AggFn -> Collation -> Result DbError (List Cell -> Cell)
 aggReducer FnCount _ = Ok (cs => CInt (length cs))
 aggReducer FnSum _ = Ok sumCells
 aggReducer FnAvg _ = Ok avgCells
@@ -3342,7 +3360,7 @@ rewriteAllPostGroup : Resolver ->
   List SqlExpr ->
   List SqlExpr ->
   List SqlExpr ->
-  Result String (List SqlExpr)
+  Result DbError (List SqlExpr)
 rewriteAllPostGroup lookup gb aggs xs0 = go xs0
   where
     go [] = Ok []
@@ -3355,7 +3373,7 @@ rewriteOptPostGroup : Resolver ->
   List SqlExpr ->
   List SqlExpr ->
   Option SqlExpr ->
-  Result String (Option SqlExpr)
+  Result DbError (Option SqlExpr)
 rewriteOptPostGroup _ _ _ None = Ok None
 rewriteOptPostGroup lookup gb aggs (Some e) =
   map Some (rewritePostGroup lookup gb aggs e)
@@ -3364,7 +3382,7 @@ rewriteCaseWhens : Resolver ->
   List SqlExpr ->
   List SqlExpr ->
   List (SqlExpr, SqlExpr) ->
-  Result String (List (SqlExpr, SqlExpr))
+  Result DbError (List (SqlExpr, SqlExpr))
 rewriteCaseWhens lookup gb aggs xs0 = go xs0
   where
     go [] = Ok []
@@ -3381,7 +3399,7 @@ rewritePostGroup : Resolver ->
   List SqlExpr ->
   List SqlExpr ->
   SqlExpr ->
-  Result String SqlExpr
+  Result DbError SqlExpr
 rewritePostGroup lookup gb aggs e = match indexOfExpr e gb
   Some i => Ok (ECol (bareColumn (intToString i)))
   None => rewriteInner lookup gb aggs e
@@ -3390,20 +3408,22 @@ rewriteInner : Resolver ->
   List SqlExpr ->
   List SqlExpr ->
   SqlExpr ->
-  Result String SqlExpr
+  Result DbError SqlExpr
 rewriteInner _ gb aggs (EAgg fn operand) =
   match indexOfExpr (EAgg fn operand) aggs
     Some j => Ok (ECol (bareColumn (intToString (length gb + j))))
-    None => Err "internal: aggregate was not collected before the rewrite"
+    None =>
+      Err (Internal "internal: aggregate was not collected before the rewrite")
 rewriteInner _ _ _ (ELit lit) = Ok (ELit lit)
 -- THE rule: in an aggregate query a bare column must be a GROUP BY key or sit
 -- inside an aggregate.  sqlite is lenient here (it silently picks an arbitrary
 -- row from the group); we reject, because "silently returns garbage" is worse.
 rewriteInner lookup _ _ (ECol name) = match lookup name
-  None => Err (unknownColumnText name)
+  None => Err (SqlError (unknownColumnText name))
   Some _ =>
     Err
-      "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function"
+      (Unsupported
+        "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function")
 rewriteInner lookup gb aggs (EBin op l r) = do
   l2 <- rewritePostGroup lookup gb aggs l
   r2 <- rewritePostGroup lookup gb aggs r
@@ -3510,17 +3530,17 @@ keepMasked _ _ = []
 
 compileProjections : Resolver ->
   List SqlExpr ->
-  Result String (List (List Cell -> Cell))
+  Result DbError (List (List Cell -> Cell))
 compileProjections lookup es = traverse (compileValue lookup) es
 
 -- Compile the ORDER BY keys to accessors over the SOURCE row.  An unresolvable
 -- key is an `Err`, never a key that is silently dropped from the sort.
 compileSortKeys : Resolver ->
   List (SqlExpr, Bool) ->
-  Result String (List SortKey)
+  Result DbError (List SortKey)
 compileSortKeys lookup keys = traverse (compileSortKey lookup) keys
 
-compileSortKey : Resolver -> (SqlExpr, Bool) -> Result String SortKey
+compileSortKey : Resolver -> (SqlExpr, Bool) -> Result DbError SortKey
 compileSortKey lookup (e, asc) = do
   g <- compileValue lookup e
   coll <- exprCollation lookup e
@@ -3627,7 +3647,7 @@ planLookup _ table (ColumnName { qualifier = None, column = col }) =
 planLookup tbl table (ColumnName { qualifier = (Some q), column = col }) =
   if toLower q == toLower tbl then C.columnRef table col else None
 
-compileWhere : Resolver -> Option SqlExpr -> Result String (List Cell -> Bool)
+compileWhere : Resolver -> Option SqlExpr -> Result DbError (List Cell -> Bool)
 compileWhere _ None = Ok (_ => True)
 compileWhere lookup (Some e) = compilePred lookup e
 
@@ -3671,11 +3691,11 @@ gatherJoinInfos : Db ->
   List (String, String) ->
   Int ->
   List JoinSource ->
-  Result String (List JoinSource)
+  Result DbError (List JoinSource)
 gatherJoinInfos _ [] _ acc = Ok (reverse acc)
 gatherJoinInfos db ((real, eff) :: rest) off acc = do
-  (table, rows) <- mapErr display (scanTableRowsIpk db real)
-  cellsRows <- mapErr display (queryRowsCells table rows)
+  (table, rows) <- scanTableRowsIpk db real
+  cellsRows <- queryRowsCells table rows
   let width = viewWidth table
   gatherJoinInfos
     db
@@ -3763,7 +3783,7 @@ shiftRef off r = C.ColumnRef { slot = off + r.slot, columnType = r.columnType }
 runJoins : Resolver ->
   List JoinSource ->
   List Join ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 runJoins _ [] _ = Ok []
 runJoins lookup (headInfo :: tailInfos) js =
   nestLoop
@@ -3783,7 +3803,7 @@ nestLoop : Resolver ->
   List (List Cell) ->
   Int ->
   List (Join, List (List Cell), Int) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 nestLoop _ left _ [] = Ok left
 nestLoop lookup left lw ((j, right, w) :: rest) = do
   onPred <- joinPred lookup j
@@ -3796,7 +3816,7 @@ nestLoop lookup left lw ((j, right, w) :: rest) = do
 -- The ON predicate to apply for one join.  CROSS has no predicate — the product
 -- is unconditional — so its stored placeholder `on` is never compiled; every
 -- other kind compiles its real ON over the combined lookup.
-joinPred : Resolver -> Join -> Result String (List Cell -> Bool)
+joinPred : Resolver -> Join -> Result DbError (List Cell -> Bool)
 joinPred lookup j = match joinKind j
   JCross => Ok (_ => True)
   _ => compilePred lookup (joinOn j)
@@ -3916,10 +3936,10 @@ applyOffsetLimit of_ lm rows =
     Some n => take n afterOffset
     None => afterOffset
 
-decodeCells : RowType a -> List (List Cell) -> List a -> Result String (List a)
+decodeCells : RowType a -> List (List Cell) -> List a -> Result DbError (List a)
 decodeCells _ [] acc = Ok (reverse acc)
 decodeCells rt (cells :: rest) acc = do
-  v <- rtDecode rt cells
+  v <- mapErr Mismatch (rtDecode rt cells)
   decodeCells rt rest (v :: acc)
 
 -- ---------------------------------------------------------------------------
@@ -4067,7 +4087,7 @@ decodeCells rt (cells :: rest) acc = do
 -- > renderShow (render (withColumns [unExpr (eUpper (eColText "name"))] (selectFrom "users")))
 -- "SELECT upper(name) FROM users ## []"
 export
-renderShow : Result String (String, List Literal) -> String
+renderShow : Result DbError (String, List Literal) -> String
 renderShow (Err e) = "ERR \{e}"
 renderShow (Ok (sql, binds)) = "\{sql} ## \{showBinds binds}"
 

@@ -922,7 +922,7 @@ queryString db sql rt = do
 runCompoundNonDistinct : Db -> Compound -> RowType a -> Result String (List a)
 runCompoundNonDistinct db (Compound first rest ob lm off) rt = match rest
   [] => runNonDistinct db (applyTail first ob lm off) rt
-  _ => runCompound db (Compound first rest ob lm off) rt
+  _ => mapErr display (runCompound db (Compound first rest ob lm off) rt)
 
 runNonDistinct : Db -> Select -> RowType a -> Result String (List a)
 runNonDistinct db sel rt =
@@ -930,7 +930,7 @@ runNonDistinct db sel rt =
     Err
       "SELECT DISTINCT needs queryStringDistinct (dedup runs on the DECODED rows, which requires Eq a)"
   else
-    query db sel rt
+    mapErr display (query db sel rt)
 
 -- | Parse `sql` and run it, HONOURING `SELECT DISTINCT`: the decoded rows are
 --   deduped (stably, so an ORDER BY survives) only when the statement actually
@@ -955,7 +955,7 @@ queryStringDistinct db sql rt = do
 runCompoundQ : Eq a => Db -> Compound -> RowType a -> Result String (List a)
 runCompoundQ db (Compound first rest ob lm off) rt = match rest
   [] => runSelect db (applyTail first ob lm off) rt
-  _ => runCompound db (Compound first rest ob lm off) rt
+  _ => mapErr display (runCompound db (Compound first rest ob lm off) rt)
 
 -- | Run an already-parsed `Select`, honouring its `DISTINCT` flag (dedup on the
 --   DECODED rows, hence the `Eq a`).  This is what `lib.sqlexec` dispatches a
@@ -965,8 +965,10 @@ runCompoundQ db (Compound first rest ob lm off) rt = match rest
 --   `sqlite/test/sql_oracle.sh` and `sqlite/test/dml_oracle_test.mdk`.)
 export
 runSelect : Eq a => Db -> Select -> RowType a -> Result String (List a)
-runSelect db sel rt =
-  if sel.distinct then queryDistinct db sel rt else query db sel rt
+runSelect db sel rt = mapErr display (if sel.distinct then
+  queryDistinct db sel rt
+else
+  query db sel rt)
 
 -- ---------------------------------------------------------------------------
 -- The whole-statement ADT

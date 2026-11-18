@@ -182,7 +182,7 @@ foldRow (e :: rest) acc = do
 -- Err "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
 export
 constCell : SqlExpr -> Result String Cell
-constCell e = constApply e (compileValue noColumns e)
+constCell e = constApply e (mapErr display (compileValue noColumns e))
 
 constApply : SqlExpr -> Result String (List Cell -> Cell) -> Result String Cell
 constApply e (Err _) =
