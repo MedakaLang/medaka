@@ -320,13 +320,12 @@ syncIdentityFrame seq time did handle =
 
    This is a wider set than `lib.hosting`'s `AccountStatus`, which is what a
    hosted account can be: a deleted account is no longer hosted, yet its last
-   event states `deleted`. `takendown` and `suspended` are moderation states
-   this server never reaches; they are here because the lexicon lists them and
-   the reference's own corpus row grades the shape. -}
+   event states `deleted`. `takendown` is a moderation state this server
+   never reaches; it is here because the reference's own corpus row grades
+   its shape (`pds/test/activation_event_vectors_main.mdk`). -}
 public export data AccountEventStatus =
   | EventActive
   | EventTakendown
-  | EventSuspended
   | EventDeactivated
   | EventDeleted
   deriving (Eq, Debug)
@@ -347,7 +346,6 @@ export
 accountEventStatusText : AccountEventStatus -> Option String
 accountEventStatusText EventActive = None
 accountEventStatusText EventTakendown = Some "takendown"
-accountEventStatusText EventSuspended = Some "suspended"
 accountEventStatusText EventDeactivated = Some "deactivated"
 accountEventStatusText EventDeleted = Some "deleted"
 
