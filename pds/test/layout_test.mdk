@@ -34,11 +34,14 @@ import shell.account_add.{
   AddObservation(..),
   planAccountAdd,
 }
-import shell.datadir.{DataDir(..), dataDirAt}
+import shell.account_load.{loadCredential}
+import shell.datadir.{DataDir(..), dataDirAt, requireRegularIn}
+import shell.persist.{persistLoad, persistLoadPreferences}
 import shell.layout.{
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
+  accountDirOf,
   accountKeyPath,
   accountPasswordPath,
   accountSecretsDir,
@@ -288,6 +291,86 @@ test "a link that stays inside the data directory is read through" = expectInScr
     () <- run "ln" ["-s", "../store/\{didA}", "\{dir}/accounts/\{didA}"]
     hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
     Ok (map accountDid hosted)))
+
+-- A data directory under `dir/fifo` holding account A with `files` written and
+-- a fifo at the name `fifo` in its directory; the data directory's path.
+fifoCase : String ->
+  String ->
+  List (String, String) ->
+  <Exec, FileWrite> Result String String
+fifoCase dir fifo files = do
+  let root = "\{dir}/\{fifo}"
+  () <- plant
+    root
+    ([("accounts/\{didA}/", "")]
+      ++ map ((name, text) => ("accounts/\{didA}/\{name}", text)) files)
+  () <- run "mkfifo" ["\{root}/accounts/\{didA}/\{fifo}"]
+  Ok root
+
+-- A result with its value dropped, for a case graded by its refusal alone.
+refusalOf : Result String a -> Result String Unit
+refusalOf result = map (_ => ()) result
+
+aHandle : (String, String)
+aHandle = ("handle", "a.layout.test\n")
+
+aGenesis : (String, String)
+aGenesis = ("genesis", "complete\n")
+
+test "a fifo at handle, genesis or status refuses the listing rather than blocking on a read" = expectInScratch
+  (dir =>
+    expectAll
+      (map
+        ((fifo, files) => expectErrContains "not a regular file" (do
+          root <- fifoCase dir fifo files
+          refusalOf
+            (mapErr listingRefusalMessage (hostedAccounts (dataDirAt root)))))
+        [
+          ("handle", [aGenesis]),
+          ("genesis", [aHandle]),
+          ("status", [aHandle, aGenesis]),
+        ]))
+
+test "a fifo at head, credential or preferences is refused by the loader that would read it" = expectInScratch
+  (dir => expectAll [
+    expectErrContains "not a regular file" (do
+      root <- fifoCase dir "head" []
+      refusalOf (persistLoad (accountDirOf (dataDirAt root) didA))),
+    expectErrContains "not a regular file" (do
+      root <- fifoCase dir "credential" []
+      refusalOf (loadCredential (accountDirOf (dataDirAt root) didA))),
+    expectErrContains "not a regular file" (do
+      root <- fifoCase dir "preferences" []
+      refusalOf (persistLoadPreferences (accountDirOf (dataDirAt root) didA))),
+  ])
+
+test "a fifo as a tombstone is refused as not a directory" = expectInScratch
+  (dir => expectErrContains "it is not a directory" (do
+    () <- plant
+      dir
+      (accountFiles didA "a.layout.test" "complete\n"
+        ++ [("accounts/.deleted/", "")])
+    () <- run "mkfifo" ["\{dir}/accounts/.deleted/\{didB}"]
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
+    refusalOf
+      (mapErr listingRefusalMessage (tombstonesIn (dataDirAt dir) hosted))))
+
+test "requireRegularIn accepts an absent name and a file, and refuses a directory, a fifo and a link to nothing" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok ()) (requireRegularIn (dataDirAt dir) "absent"),
+    expectEqual (Ok ()) (do
+      () <- plant dir [("file", "x")]
+      requireRegularIn (dataDirAt dir) "file"),
+    expectErrContains "is a directory" (do
+      () <- plant dir [("sub/", "")]
+      requireRegularIn (dataDirAt dir) "sub"),
+    expectErrContains "not a regular file" (do
+      () <- run "mkfifo" ["\{dir}/fifo"]
+      requireRegularIn (dataDirAt dir) "fifo"),
+    expectErrContains "cannot be examined" (do
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
+      requireRegularIn (dataDirAt dir) "dangling"),
+  ])
 
 test "a directory whose name is not a DID is refused" =
   expectErrContains

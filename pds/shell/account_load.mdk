@@ -18,7 +18,7 @@ import lib.repo.{Repo, repoFromBlocks}
 import lib.sign.{SecretKey}
 import lib.store.{Store, storePutBlob}
 import shell.blobfile.{blobFileRead}
-import shell.datadir.{DataDir}
+import shell.datadir.{DataDir, requireRegularIn}
 import shell.layout.{requirePrivateMode}
 import shell.persist.{credentialPath, persistLoad}
 import string.{lines, toInt, trim}
@@ -28,6 +28,7 @@ import string.{lines, toInt, trim}
 export
 loadCredential : DataDir d -> <FileRead d> Result String CredentialRecord
 loadCredential dir = do
+  () <- requireRegularIn dir "credential"
   () <- requirePrivateMode "credential" (credentialPath dir)
   text <- match readFile (credentialPath dir)
     Err message => Err "unreadable credential \{credentialPath dir}: \{message}"

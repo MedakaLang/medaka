@@ -48,7 +48,13 @@ import lib.credential.{
 }
 import lib.store.{SessionRow(..)}
 import shell.blockfile.{blockFileRead, blockFileSweepStaging, blockFileWrite}
-import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn, replaceDurablyIn}
+import shell.datadir.{
+  DataDir(..),
+  EntryKind(..),
+  entryKindIn,
+  replaceDurablyIn,
+  requireRegularIn,
+}
 
 {- | Remove every block file staged beneath `blocks/.staging` and never
    promoted or cleaned up — see `blockFileSweepStaging`'s doc comment for what
@@ -105,6 +111,9 @@ entryPresent (datadir@(DataDir root)) name = match entryKindIn datadir name
     Err
       "persist: \{root}\{name} is listed but cannot be examined (a symbolic link that leaves the data directory or points at nothing, or an entry that cannot be read): \{message}"
   Ok EntryAbsent => Ok False
+  Ok EntryOther =>
+    Err
+      "persist: \{root}\{name} is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
   Ok _ => Ok True
 
 {- | Whether the account's directory already holds a persisted head pointer.
@@ -144,6 +153,7 @@ persistSave (datadir@(DataDir root)) head blocks = do
 export
 persistLoad : DataDir d -> <FileRead d> Result String (Cid, List (Cid, Bytes))
 persistLoad datadir = do
+  () <- requireRegularIn datadir "head"
   text <- mapErr
     (message => "persist: unreadable head file: \{message}")
     (readFile (headPath datadir))

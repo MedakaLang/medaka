@@ -487,6 +487,9 @@ admitAccount (dir@(DataDir root)) name =
   match entryKindIn home "handle"
     Err message => Err "unreadable \{handlePath}: \{message}"
     Ok EntryAbsent => Err (noHandleMessage path root)
+    Ok EntryOther =>
+      Err
+        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
     Ok _ => do
       text <- mapErr
         (message => "unreadable \{handlePath}: \{message}")
@@ -629,6 +632,9 @@ readIfPresent home name =
   match entryKindIn home name
     Err message => Err "\{path}: unreadable: \{message}"
     Ok EntryAbsent => Ok None
+    Ok EntryOther =>
+      Err
+        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
     Ok _ =>
       mapErr
         (message => "\{path}: unreadable: \{message}")
@@ -747,6 +753,8 @@ tombstoneNamed dir hosted name = do
   () <- match entryKindIn (tombstonesDataDir dir) name
     Err message => Err (EntryOutsideGrant (tombstoneEntryOf dir name) message)
     Ok EntryFile =>
+      Err (ListingFault "\{path} is not a tombstone: it is not a directory")
+    Ok EntryOther =>
       Err (ListingFault "\{path} is not a tombstone: it is not a directory")
     Ok _ => Ok ()
   () <- if Set.has name hosted then
