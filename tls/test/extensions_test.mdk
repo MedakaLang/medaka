@@ -1,0 +1,1304 @@
+{- | `lib.extensions`: the extension block and the typed bodies of
+   server_name, supported_groups, signature_algorithms, supported_versions,
+   cookie and key_share.
+
+   Every input is built by `testkit.build` from parts, so no hex message is
+   typed here, and each expected value is worked by hand from RFC 8446
+   Appendix B.3.1 and RFC 6066 § 3: nothing is read back from the code under
+   test. Each refusal sits beside the accepted input one step away. The
+   vendored ClientHellos, ServerHellos and HelloRetryRequest are read through
+   these bodies by the tests of the messages. Rows titled `domain:` are pure
+   and also run under the interpreter (`medaka test --engines eval,native
+   --filter domain:`); rows over 2^16 bytes or of 2^14 elements are `large:`
+   and the timed ones `scaling:`, native only. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{expectAll, expectEqual}
+import testkit.build.{
+  extensionBlockOf,
+  extensionOf,
+  prefixed,
+  uint16,
+  uint8,
+  vectorOf,
+}
+import x509.testkit.shared.{digest, expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.codec_error.{CodecError(..)}
+import lib.extensions.{
+  Extension(..),
+  KeyShareEntry(..),
+  cookie,
+  cookieBytes,
+  ecdsaSecp256r1Sha256,
+  ecdsaSecp384r1Sha384,
+  emptyBody,
+  extensionBlock,
+  extensionBlockBytes,
+  extensionNamed,
+  keyShareRetry,
+  keyShareRetryBytes,
+  keyShareSelected,
+  keyShareSelectedBytes,
+  keySharesOffered,
+  keySharesOfferedBytes,
+  namedGroups,
+  namedGroupsBytes,
+  rsaPkcs1Sha256,
+  rsaPkcs1Sha384,
+  rsaPkcs1Sha512,
+  rsaPssRsaeSha256,
+  rsaPssRsaeSha384,
+  rsaPssRsaeSha512,
+  serverNames,
+  serverNamesBytes,
+  signatureSchemes,
+  signatureSchemesBytes,
+  tls13,
+  versionSelected,
+  versionSelectedBytes,
+  versionsOffered,
+  versionsOfferedBytes,
+  x25519,
+  secp256r1,
+  secp384r1,
+}
+import lib.wire.{Bounds(..), offsetOf, readerOf, remaining}
+
+-- # Helpers (test-local)
+
+-- | `<floor..ceiling>`.
+bnd : Int -> Int -> Bounds
+bnd lo hi = Bounds { minLength = lo, maxLength = hi }
+
+-- | The bounds of an extension block that holds up to 2^16 - 1 bytes.
+open16 : Bounds
+open16 = bnd 0 65535
+
+-- | The bounds of an extension block with a three-byte prefix.
+open24 : Bounds
+open24 = bnd 0 16777215
+
+-- | No bytes.
+none : Bytes
+none = B.concat []
+
+-- | The first `n` bytes of the public pattern.
+pat : Int -> Bytes
+pat n = pattern 1 n
+
+-- | An extension of the type and data given.
+ext : Int -> List Int -> Extension
+ext t xs = Extension { extensionType = t, extensionData = asBytes xs }
+
+-- | An extension block of `(type, data)` pairs, behind a two-byte length.
+blockOf : List (Int, List Int) -> Bytes
+blockOf parts =
+  extensionBlockOf (map ((t, xs) => extensionOf t (asBytes xs)) parts)
+
+-- | The extensions of the block at the start of `input` under `bounds`, and
+-- the rest's offset and size.
+look : Bounds -> Bytes -> Result CodecError (List Extension, Int, Int)
+look bounds input =
+  map
+    ((exts, rest) => (exts, offsetOf rest, remaining rest))
+    (extensionBlock "extensions" bounds (readerOf input))
+
+-- | The offset, field and value of a writer's refusal, or the result.
+unencodable : Result CodecError a -> Result (Int, String, Int) a
+unencodable (Ok x) = Ok x
+unencodable (Err (Unencodable at field v _)) = Err (at, field, v)
+unencodable (Err _) = Err (-1, "not a writer refusal", 0)
+
+-- | The offset, field and value of a forbidden value, or the result.
+forbidden : Result CodecError a -> Result (Int, String, Int) a
+forbidden (Ok x) = Ok x
+forbidden (Err (ForbiddenValue at field v _)) = Err (at, field, v)
+forbidden (Err _) = Err (-1, "not a forbidden value", 0)
+
+-- | The `uint16`s of `xs`, big-endian, joined.
+u16s : List Int -> Bytes
+u16s xs = B.concat (map uint16 xs)
+
+-- | A host_name entry of a ServerNameList: the name type and the name.
+nameEntry : Int -> Bytes -> Bytes
+nameEntry t host = B.concat [uint8 t, vectorOf 2 host]
+
+-- | A ServerNameList of entries.
+nameList : List Bytes -> Bytes
+nameList entries = vectorOf 2 (B.concat entries)
+
+-- | A KeyShareEntry: the group and the key behind a two-byte length.
+shareEntry : Int -> Bytes -> Bytes
+shareEntry g key = B.concat [uint16 g, vectorOf 2 key]
+
+-- | A key share list of entries behind a two-byte length.
+shareList : List Bytes -> Bytes
+shareList entries = vectorOf 2 (B.concat entries)
+
+-- | A KeyShareEntry value.
+share : Int -> List Int -> KeyShareEntry
+share g xs = KeyShareEntry { group = g, keyExchange = asBytes xs }
+
+-- | The block of `exts` under `bounds` written, then read back.
+roundTrip : Bounds -> List Extension -> Result CodecError (List Extension)
+roundTrip bounds exts = do
+  b <- extensionBlockBytes "extensions" bounds exts
+  (back, _) <- extensionBlock "extensions" bounds (readerOf b)
+  Ok back
+
+-- # The extension block
+
+test "domain: a block of 0, 1 and 3 extensions is read in order, and the window after it starts where it ends" = expectRows
+  [
+    (
+      "00 00",
+      expectEqual (Ok ([], 2, 0)) (look open16 (blockOf [])),
+    ),
+    (
+      "one extension of type 43 with data 03 04",
+      expectEqual
+        (Ok ([ext 43 [3, 4]], 8, 0))
+        (look open16 (blockOf [(43, [3, 4])])),
+    ),
+    (
+      "three, types 51, 43, 0 in that order, one byte after the block",
+      expectEqual
+        (Ok ([ext 51 [1], ext 43 [], ext 0 [9, 9, 9]], 18, 1))
+        (look
+          open16
+          (B.concat [
+            blockOf [(51, [1]), (43, []), (0, [9, 9, 9])],
+            asBytes [0xff],
+          ])),
+    ),
+  ]
+
+test "domain: two extensions of one type are refused at the second, wherever it is, beside the same block with distinct types" = expectRows
+  [
+    (
+      "43 and 44",
+      expectEqual
+        (Ok ([ext 43 [3, 4], ext 44 []], 12, 0))
+        (look open16 (blockOf [(43, [3, 4]), (44, [])])),
+    ),
+    (
+      "43 and 43 (same data)",
+      expectEqual
+        (Err (Duplicate 8 "extension_type" 43))
+        (look open16 (blockOf [(43, [3, 4]), (43, [3, 4])])),
+    ),
+    (
+      "43 and 43 (other data)",
+      expectEqual
+        (Err (Duplicate 8 "extension_type" 43))
+        (look open16 (blockOf [(43, [3, 4]), (43, [])])),
+    ),
+    (
+      "43, 44, 43 (not adjacent)",
+      expectEqual
+        (Err (Duplicate 12 "extension_type" 43))
+        (look open16 (blockOf [(43, [3, 4]), (44, []), (43, [5])])),
+    ),
+    (
+      "0, 0 (type zero twice)",
+      expectEqual
+        (Err (Duplicate 6 "extension_type" 0))
+        (look open16 (blockOf [(0, []), (0, [])])),
+    ),
+  ]
+
+test "domain: an extension's data is read inside the block, never into the bytes after it" = expectRows
+  [
+    (
+      "type 43, 5 data bytes, all inside the block",
+      expectEqual
+        (Ok ([ext 43 [1, 2, 3, 4, 5]], 11, 0))
+        (look open16 (blockOf [(43, [1, 2, 3, 4, 5])])),
+    ),
+    (
+      "type 43 declaring 5 data bytes, the block ends after the length, 5 bytes follow",
+      expectEqual
+        (Err (Truncated 4 "extension_data" 7 2))
+        (look
+          open16
+          (B.concat [
+            vectorOf 2 (B.concat [uint16 43, uint16 5]),
+            pat 5,
+          ])),
+    ),
+    (
+      "a type cut by the end of the block",
+      expectEqual
+        (Err (Truncated 2 "extension_type" 2 1))
+        (look open16 (B.concat [uint16 1, asBytes [0], pat 4])),
+    ),
+  ]
+
+test "domain: the block's own bounds decide its length prefix and its floor" = expectRows
+  [
+    (
+      "floor 2 given 00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "extensions" 0 2 65535))
+        (look (bnd 2 65535) (blockOf [])),
+    ),
+    (
+      "floor 2 given one extension of type 43 with no data",
+      expectEqual
+        (Ok ([ext 43 []], 6, 0))
+        (look (bnd 2 65535) (blockOf [(43, [])])),
+    ),
+    (
+      "floor 2 given 00 02 00 2b: the length is allowed, the extension is cut",
+      expectEqual
+        (Err (Truncated 4 "extension_data" 2 0))
+        (look (bnd 2 65535) (B.concat [uint16 2, uint16 43])),
+    ),
+    (
+      "ceiling 255: a one-byte prefix",
+      expectEqual
+        (Ok ([ext 43 [3, 4]], 7, 0))
+        (look (bnd 0 255) (B.concat [uint8 6, extensionOf 43 (asBytes [3, 4])])),
+    ),
+    (
+      "ceiling 255 declaring 7 bytes with 6 present",
+      expectEqual
+        (Err (Truncated 0 "extensions" 8 7))
+        (look (bnd 0 255) (B.concat [uint8 7, extensionOf 43 (asBytes [3, 4])])),
+    ),
+    (
+      "ceiling 2^16 - 1 declaring 65535 bytes with 3 present",
+      expectEqual
+        (Err (Truncated 0 "extensions" 65537 5))
+        (look open16 (B.concat [uint16 65535, pat 3])),
+    ),
+  ]
+
+test "domain: extensionNamed finds the extension of a type, and nothing when the block has none" = expectAll
+  [
+    expectEqual
+      (Some (ext 43 [3, 4]))
+      (extensionNamed 43 [ext 51 [1], ext 43 [3, 4]]),
+    expectEqual None (extensionNamed 44 [ext 51 [1], ext 43 [3, 4]]),
+    expectEqual None (extensionNamed 43 []),
+  ]
+
+test "domain: the block writer gives the bytes the builder builds, and the reader reads them back" = expectRows
+  [
+    (
+      "no extensions",
+      expectEqual (Ok (blockOf [])) (extensionBlockBytes "extensions" open16 []),
+    ),
+    (
+      "three extensions in their order",
+      expectEqual
+        (Ok (blockOf [(51, [1]), (43, []), (0, [9, 9, 9])]))
+        (extensionBlockBytes "extensions" open16 [
+          ext 51 [1],
+          ext 43 [],
+          ext 0 [9, 9, 9],
+        ]),
+    ),
+    (
+      "read back",
+      expectEqual
+        (Ok [ext 51 [1], ext 43 [], ext 0 [9, 9, 9]])
+        (roundTrip open16 [ext 51 [1], ext 43 [], ext 0 [9, 9, 9]]),
+    ),
+  ]
+
+test "domain: the block writer refuses a repeated type, a block outside its bounds and a field it cannot hold" = expectRows
+  [
+    (
+      "43 and 44",
+      expectEqual
+        (Ok (blockOf [(43, [3, 4]), (44, [])]))
+        (unencodable
+          (extensionBlockBytes "extensions" open16 [ext 43 [3, 4], ext 44 []])),
+    ),
+    (
+      "43 and 43",
+      expectEqual
+        (Err (8, "extension_type", 43))
+        (unencodable
+          (extensionBlockBytes "extensions" open16 [ext 43 [3, 4], ext 43 [5]])),
+    ),
+    (
+      "43, 44, 43",
+      expectEqual
+        (Err (12, "extension_type", 43))
+        (unencodable
+          (extensionBlockBytes "extensions" open16 [
+            ext 43 [3, 4],
+            ext 44 [],
+            ext 43 [5],
+          ])),
+    ),
+    (
+      "no extensions where the floor is 2",
+      expectEqual
+        (Err (0, "extensions", 0))
+        (unencodable (extensionBlockBytes "extensions" (bnd 2 65535) [])),
+    ),
+    (
+      "one extension where the floor is 2",
+      expectEqual
+        (Ok (blockOf [(43, [])]))
+        (unencodable
+          (extensionBlockBytes "extensions" (bnd 2 65535) [ext 43 []])),
+    ),
+    (
+      "a type of 65536",
+      expectEqual
+        (Err (2, "extension_type", 65536))
+        (unencodable (extensionBlockBytes "extensions" open16 [ext 65536 []])),
+    ),
+    (
+      "a type of 65535",
+      expectEqual
+        (Ok (blockOf [(65535, [])]))
+        (unencodable (extensionBlockBytes "extensions" open16 [ext 65535 []])),
+    ),
+    (
+      "a type of -1",
+      expectEqual
+        (Err (2, "extension_type", -1))
+        (unencodable (extensionBlockBytes "extensions" open16 [ext (-1) []])),
+    ),
+    (
+      "a second extension of type 65536 starts at 6",
+      expectEqual
+        (Err (8, "extension_type", 65536))
+        (unencodable
+          (extensionBlockBytes "extensions" open16 [
+            ext 43 [3, 4],
+            ext 65536 [],
+          ])),
+    ),
+  ]
+
+-- | `n` extensions of types 0 to n - 1, none with data, as a block of three-byte prefix.
+distinctBlock : Int -> Bytes
+distinctBlock n =
+  prefixed 3 (4 * n) (B.concat (map (i => extensionOf i none) [0..n]))
+
+-- | The extensions of types 0 to n - 1, none with data.
+distinctExtensions : Int -> List Extension
+distinctExtensions n =
+  map (i => Extension { extensionType = i, extensionData = none }) [0..n]
+
+-- | The count, the types and whether every data is empty, of the block read.
+summary : Bytes -> Result CodecError (Int, List Int, Bool, Int)
+summary input =
+  map
+    ((exts, rest) => (
+      length exts,
+      map (e => e.extensionType) exts,
+      all (e => B.length e.extensionData == 0) exts,
+      remaining rest,
+    ))
+    (extensionBlock "extensions" open24 (readerOf input))
+
+test "large: a block of 2^14 distinct extensions is read in order and written back, and one of 2^14 empty extensions is a byte over the 2^16 - 1 ceiling" = expectRows
+  [
+    (
+      "2^14 extensions of types 0 to 16383, three-byte prefix",
+      expectEqual
+        (Ok (16384, [0..16384], True, 0))
+        (summary (distinctBlock 16384)),
+    ),
+    (
+      "the writer gives the same 65539 bytes",
+      expectEqual
+        (Ok (digest (distinctBlock 16384)))
+        (map
+          digest
+          (extensionBlockBytes "extensions" open24 (distinctExtensions 16384))),
+    ),
+    (
+      "2^14 - 1 extensions fit under the two-byte prefix (65532 bytes)",
+      expectEqual
+        (Ok (
+          65534,
+          digest (extensionBlockOf (map (i => extensionOf i none) [0..16383])),
+        ))
+        (map
+          (b => (B.length b, digest b))
+          (unencodable
+            (extensionBlockBytes
+              "extensions"
+              open16
+              (distinctExtensions 16383)))),
+    ),
+    (
+      "2^14 extensions are 65536 bytes: refused under the two-byte prefix",
+      expectEqual
+        (Err (0, "extensions", 65536))
+        (unencodable
+          (extensionBlockBytes "extensions" open16 (distinctExtensions 16384))),
+    ),
+  ]
+
+-- # server_name
+
+-- | The host name `a`.
+hostA : Bytes
+hostA = asBytes [0x61]
+
+-- | The host name `b`.
+hostB : Bytes
+hostB = asBytes [0x62]
+
+test "domain: a ServerNameList of one host name is read, and an entry of another type, a second host name and an empty one are refused beside it" = expectRows
+  [
+    (
+      "one host_name entry",
+      expectEqual (Ok [hostA]) (serverNames (nameList [nameEntry 0 hostA])),
+    ),
+    (
+      "a host name of 11 bytes",
+      expectEqual (Ok [pat 11]) (serverNames (nameList [nameEntry 0 (pat 11)])),
+    ),
+    (
+      "a type-1 entry",
+      expectEqual
+        (Err (2, "name_type", 1))
+        (forbidden (serverNames (nameList [nameEntry 1 hostA]))),
+    ),
+    (
+      "a host name then a type-1 entry",
+      expectEqual
+        (Err (6, "name_type", 1))
+        (forbidden
+          (serverNames (nameList [nameEntry 0 hostA, nameEntry 1 hostB]))),
+    ),
+    (
+      "two host names",
+      expectEqual
+        (Err (Duplicate 6 "name_type" 0))
+        (serverNames (nameList [nameEntry 0 hostA, nameEntry 0 hostB])),
+    ),
+    (
+      "an empty host name",
+      expectEqual
+        (Err (LengthOutOfRange 3 "host_name" 0 1 65535))
+        (serverNames (nameList [nameEntry 0 none])),
+    ),
+    (
+      "an empty list",
+      expectEqual
+        (Err (LengthOutOfRange 0 "server_name_list" 0 1 65535))
+        (serverNames (nameList [])),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 6 "server_name_list"))
+        (serverNames (B.concat [nameList [nameEntry 0 hostA], asBytes [0xff]])),
+    ),
+    (
+      "a list declaring 10 bytes with 4 present",
+      expectEqual
+        (Err (Truncated 0 "server_name_list" 12 6))
+        (serverNames (prefixed 2 10 (nameEntry 0 hostA))),
+    ),
+    (
+      "a host name declaring 5 bytes with 1 present",
+      expectEqual
+        (Err (Truncated 3 "host_name" 7 3))
+        (serverNames (vectorOf 2 (B.concat [uint8 0, prefixed 2 5 hostA]))),
+    ),
+    (
+      "a type byte alone in the list",
+      expectEqual
+        (Err (Truncated 3 "host_name" 2 0))
+        (serverNames (vectorOf 2 (uint8 0))),
+    ),
+  ]
+
+test "domain: the empty server_name body of EncryptedExtensions holds no byte" = expectAll
+  [
+    expectEqual (Ok ()) (emptyBody "server_name" none),
+    expectEqual
+      (Err (TrailingBytes 0 "server_name"))
+      (emptyBody "server_name" (asBytes [0])),
+  ]
+
+test "large: a ServerNameList holds a host name of 2^16 - 4 bytes and no more" = expectRows
+  [
+    (
+      "a host name of 65532 bytes in a list of 65535",
+      expectEqual
+        (Ok [(65532, digest (pat 65532))])
+        (map
+          (hosts => map (h => (B.length h, digest h)) hosts)
+          (serverNames (nameList [nameEntry 0 (pat 65532)]))),
+    ),
+    (
+      "a host name declaring 65533 bytes in a list of 65535",
+      expectEqual
+        (Err (Truncated 3 "host_name" 65535 65534))
+        (serverNames (prefixed 2 65535 (nameEntry 0 (pat 65533)))),
+    ),
+    (
+      "the writer writes the host name of 65532 bytes",
+      expectEqual
+        (Ok (digest (nameList [nameEntry 0 (pat 65532)])))
+        (map digest (serverNamesBytes [pat 65532])),
+    ),
+    (
+      "the writer refuses one of 65533 bytes",
+      expectEqual
+        (Err (0, "server_name_list", 65536))
+        (unencodable (serverNamesBytes [pat 65533])),
+    ),
+  ]
+
+test "domain: the ServerNameList writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "one host name",
+      expectEqual (Ok (nameList [nameEntry 0 hostA])) (serverNamesBytes [hostA]),
+    ),
+    (
+      "read back",
+      expectEqual
+        (Ok [pat 11])
+        (serverNamesBytes [pat 11] |> flatMap serverNames),
+    ),
+    (
+      "no host name",
+      expectEqual
+        (Err (0, "server_name_list", 0))
+        (unencodable (serverNamesBytes [])),
+    ),
+    (
+      "an empty host name",
+      expectEqual
+        (Err (0, "host_name", 0))
+        (unencodable (serverNamesBytes [none])),
+    ),
+    (
+      "two host names",
+      expectEqual
+        (Err (6, "name_type", 0))
+        (unencodable (serverNamesBytes [hostA, hostB])),
+    ),
+  ]
+
+-- # supported_groups
+
+test "domain: a supported_groups body is read at its floor, in order, with every code point kept, and refused outside <2..2^16-1>" = expectRows
+  [
+    (
+      "00 02 00 1d (the floor)",
+      expectEqual (Ok [x25519]) (namedGroups (vectorOf 2 (u16s [x25519]))),
+    ),
+    (
+      "three groups in their order",
+      expectEqual
+        (Ok [x25519, secp256r1, secp384r1])
+        (namedGroups (vectorOf 2 (u16s [x25519, secp256r1, secp384r1]))),
+    ),
+    (
+      "unassigned and reserved code points are kept",
+      expectEqual
+        (Ok [0, 0xffff, 0x1234, 0x0001])
+        (namedGroups (vectorOf 2 (u16s [0, 0xffff, 0x1234, 1]))),
+    ),
+    (
+      "00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "named_group_list" 0 2 65535))
+        (namedGroups (vectorOf 2 none)),
+    ),
+    (
+      "declared 1",
+      expectEqual
+        (Err (LengthOutOfRange 0 "named_group_list" 1 2 65535))
+        (namedGroups (prefixed 2 1 (asBytes [0]))),
+    ),
+    (
+      "an odd length of 3",
+      expectEqual
+        (Err (PartialElement 0 "named_group_list" 3 2))
+        (namedGroups (prefixed 2 3 (asBytes [0, 0x1d, 0]))),
+    ),
+    (
+      "ff ff: the odd ceiling",
+      expectEqual
+        (Err (PartialElement 0 "named_group_list" 65535 2))
+        (namedGroups (asBytes [0xff, 0xff])),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 4 "named_group_list"))
+        (namedGroups (B.concat [vectorOf 2 (u16s [x25519]), asBytes [0xff]])),
+    ),
+    (
+      "declaring 4 bytes with 2 present",
+      expectEqual
+        (Err (Truncated 0 "named_group_list" 6 4))
+        (namedGroups (prefixed 2 4 (u16s [x25519]))),
+    ),
+  ]
+
+test "large: a supported_groups body holds 32767 groups and no more" = expectRows
+  [
+    (
+      "65534 bytes of groups",
+      expectEqual
+        (Ok 32767)
+        (map
+          length
+          (namedGroups (vectorOf 2 (u16s (map (_ => secp256r1) [0..32767]))))),
+    ),
+    (
+      "the writer refuses 32768 groups",
+      expectEqual
+        (Err (0, "named_group_list", 65536))
+        (unencodable (namedGroupsBytes (map (_ => secp256r1) [0..32768]))),
+    ),
+  ]
+
+test "domain: the supported_groups writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "three groups",
+      expectEqual
+        (Ok (vectorOf 2 (u16s [x25519, secp256r1, secp384r1])))
+        (namedGroupsBytes [x25519, secp256r1, secp384r1]),
+    ),
+    (
+      "read back",
+      expectEqual
+        (Ok [x25519, 0xffff, 0])
+        (namedGroupsBytes [x25519, 0xffff, 0] |> flatMap namedGroups),
+    ),
+    (
+      "no group",
+      expectEqual
+        (Err (0, "named_group_list", 0))
+        (unencodable (namedGroupsBytes [])),
+    ),
+    (
+      "a group of 65536, second element",
+      expectEqual
+        (Err (4, "named_group_list", 65536))
+        (unencodable (namedGroupsBytes [x25519, 65536])),
+    ),
+    (
+      "a group of -1",
+      expectEqual
+        (Err (2, "named_group_list", -1))
+        (unencodable (namedGroupsBytes [-1])),
+    ),
+  ]
+
+-- # signature_algorithms
+
+-- | The eight schemes this client offers.
+offeredSchemes : List Int
+offeredSchemes = [
+  ecdsaSecp256r1Sha256,
+  ecdsaSecp384r1Sha384,
+  rsaPssRsaeSha256,
+  rsaPssRsaeSha384,
+  rsaPssRsaeSha512,
+  rsaPkcs1Sha256,
+  rsaPkcs1Sha384,
+  rsaPkcs1Sha512,
+]
+
+-- | The DSA code points RFC 8446 reserves and RFC 8448's ClientHellos offer
+-- (erratum 5720).
+dsaSchemes : List Int
+dsaSchemes = [0x0402, 0x0502, 0x0602, 0x0202]
+
+test "domain: a signature_algorithms body is read at its floor, in order, with every code point kept, and refused outside <2..2^16-2>" = expectRows
+  [
+    (
+      "00 02 04 03 (the floor)",
+      expectEqual
+        (Ok [ecdsaSecp256r1Sha256])
+        (signatureSchemes (vectorOf 2 (u16s [ecdsaSecp256r1Sha256]))),
+    ),
+    (
+      "the eight schemes of the client",
+      expectEqual
+        (Ok offeredSchemes)
+        (signatureSchemes (vectorOf 2 (u16s offeredSchemes))),
+    ),
+    (
+      "the four DSA code points",
+      expectEqual
+        (Ok dsaSchemes)
+        (signatureSchemes (vectorOf 2 (u16s dsaSchemes))),
+    ),
+    (
+      "a reserved range, a private use and an unassigned code point",
+      expectEqual
+        (Ok [0, 0x0200, 0xfe00, 0xffff, 0x1234])
+        (signatureSchemes
+          (vectorOf 2 (u16s [0, 0x0200, 0xfe00, 0xffff, 0x1234]))),
+    ),
+    (
+      "00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "supported_signature_algorithms" 0 2 65534))
+        (signatureSchemes (vectorOf 2 none)),
+    ),
+    (
+      "declared 1",
+      expectEqual
+        (Err (LengthOutOfRange 0 "supported_signature_algorithms" 1 2 65534))
+        (signatureSchemes (prefixed 2 1 (asBytes [4]))),
+    ),
+    (
+      "an odd length of 3",
+      expectEqual
+        (Err (PartialElement 0 "supported_signature_algorithms" 3 2))
+        (signatureSchemes (prefixed 2 3 (asBytes [4, 3, 4]))),
+    ),
+    (
+      "ff ff: above the ceiling and odd, a length out of range first",
+      expectEqual
+        (Err
+          (LengthOutOfRange 0 "supported_signature_algorithms" 65535 2 65534))
+        (signatureSchemes (asBytes [0xff, 0xff])),
+    ),
+    (
+      "ff fe: the even ceiling, cut for want of bytes",
+      expectEqual
+        (Err (Truncated 0 "supported_signature_algorithms" 65536 2))
+        (signatureSchemes (asBytes [0xff, 0xfe])),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 4 "supported_signature_algorithms"))
+        (signatureSchemes
+          (B.concat [vectorOf 2 (u16s [ecdsaSecp256r1Sha256]), asBytes [0xff]])),
+    ),
+  ]
+
+test "large: a signature_algorithms body holds 32767 schemes and no more" = expectRows
+  [
+    (
+      "65534 bytes of schemes",
+      expectEqual
+        (Ok 32767)
+        (map
+          length
+          (signatureSchemes
+            (vectorOf 2 (u16s (map (_ => rsaPssRsaeSha256) [0..32767]))))),
+    ),
+    (
+      "the writer refuses 32768 schemes",
+      expectEqual
+        (Err (0, "supported_signature_algorithms", 65536))
+        (unencodable
+          (signatureSchemesBytes (map (_ => rsaPssRsaeSha256) [0..32768]))),
+    ),
+  ]
+
+test "domain: the signature_algorithms writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "the eight schemes",
+      expectEqual
+        (Ok (vectorOf 2 (u16s offeredSchemes)))
+        (signatureSchemesBytes offeredSchemes),
+    ),
+    (
+      "read back, with the DSA code points",
+      expectEqual
+        (Ok (offeredSchemes ++ dsaSchemes))
+        (signatureSchemesBytes (offeredSchemes ++ dsaSchemes)
+          |> flatMap signatureSchemes),
+    ),
+    (
+      "no scheme",
+      expectEqual
+        (Err (0, "supported_signature_algorithms", 0))
+        (unencodable (signatureSchemesBytes [])),
+    ),
+    (
+      "a scheme of 65536",
+      expectEqual
+        (Err (2, "supported_signature_algorithms", 65536))
+        (unencodable (signatureSchemesBytes [65536])),
+    ),
+  ]
+
+-- # supported_versions
+
+test "domain: versionsOffered reads the ClientHello form 02 03 04 and 04 03 04 03 03" = expectRows
+  [
+    (
+      "versionsOffered on 02 03 04",
+      expectEqual (Ok [tls13]) (versionsOffered (vectorOf 1 (u16s [tls13]))),
+    ),
+    (
+      "versionsOffered on 04 03 04 03 03",
+      expectEqual
+        (Ok [tls13, 0x0303])
+        (versionsOffered (vectorOf 1 (u16s [tls13, 0x0303]))),
+    ),
+  ]
+
+test "domain: versionSelected reads the ServerHello form 03 04" =
+  expectEqual (Ok tls13) (versionSelected (u16s [tls13]))
+
+test "domain: versionsOffered refuses the selected form 03 04" =
+  expectEqual
+    (Err (PartialElement 0 "versions" 3 2))
+    (versionsOffered (u16s [tls13]))
+
+test "domain: versionSelected refuses the offered form 02 03 04" =
+  expectEqual
+    (Err (TrailingBytes 2 "selected_version"))
+    (versionSelected (vectorOf 1 (u16s [tls13])))
+
+test "domain: a versions list is refused outside <2..254> and a selected version outside exactly two bytes" = expectRows
+  [
+    (
+      "00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "versions" 0 2 254))
+        (versionsOffered (vectorOf 1 none)),
+    ),
+    (
+      "declared 1",
+      expectEqual
+        (Err (LengthOutOfRange 0 "versions" 1 2 254))
+        (versionsOffered (prefixed 1 1 (asBytes [3]))),
+    ),
+    (
+      "an odd length of 3",
+      expectEqual
+        (Err (PartialElement 0 "versions" 3 2))
+        (versionsOffered (prefixed 1 3 (asBytes [3, 4, 3]))),
+    ),
+    (
+      "ff: one above the ceiling",
+      expectEqual
+        (Err (LengthOutOfRange 0 "versions" 255 2 254))
+        (versionsOffered (asBytes [0xff])),
+    ),
+    (
+      "254 bytes: 127 versions, the ceiling",
+      expectEqual
+        (Ok 127)
+        (map
+          length
+          (versionsOffered (vectorOf 1 (u16s (map (_ => tls13) [0..127]))))),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 3 "versions"))
+        (versionsOffered (B.concat [vectorOf 1 (u16s [tls13]), asBytes [0xff]])),
+    ),
+    (
+      "declaring 4 bytes with 3 present",
+      expectEqual
+        (Err (Truncated 0 "versions" 5 4))
+        (versionsOffered (prefixed 1 4 (asBytes [3, 4, 3]))),
+    ),
+    (
+      "versionSelected on one byte",
+      expectEqual
+        (Err (Truncated 0 "selected_version" 2 1))
+        (versionSelected (asBytes [3])),
+    ),
+    (
+      "versionSelected on no byte",
+      expectEqual
+        (Err (Truncated 0 "selected_version" 2 0))
+        (versionSelected none),
+    ),
+    (
+      "versionSelected on a third byte",
+      expectEqual
+        (Err (TrailingBytes 2 "selected_version"))
+        (versionSelected (B.concat [u16s [tls13], asBytes [0]])),
+    ),
+  ]
+
+test "domain: the supported_versions writers give the bytes the builder builds, and refuse what the readers refuse" = expectRows
+  [
+    (
+      "versionsOfferedBytes of 0x0304",
+      expectEqual
+        (Ok (vectorOf 1 (u16s [tls13])))
+        (versionsOfferedBytes [tls13]),
+    ),
+    (
+      "versionSelectedBytes of 0x0304",
+      expectEqual (Ok (u16s [tls13])) (versionSelectedBytes tls13),
+    ),
+    (
+      "versions read back",
+      expectEqual
+        (Ok [tls13, 0x0303])
+        (versionsOfferedBytes [tls13, 0x0303] |> flatMap versionsOffered),
+    ),
+    (
+      "selected read back",
+      expectEqual
+        (Ok 0x0303)
+        (versionSelectedBytes 0x0303 |> flatMap versionSelected),
+    ),
+    (
+      "no version offered",
+      expectEqual
+        (Err (0, "versions", 0))
+        (unencodable (versionsOfferedBytes [])),
+    ),
+    (
+      "127 versions",
+      expectEqual
+        (Ok 255)
+        (map
+          B.length
+          (unencodable (versionsOfferedBytes (map (_ => tls13) [0..127])))),
+    ),
+    (
+      "128 versions",
+      expectEqual
+        (Err (0, "versions", 256))
+        (unencodable (versionsOfferedBytes (map (_ => tls13) [0..128]))),
+    ),
+    (
+      "a selected version of 65536",
+      expectEqual
+        (Err (0, "selected_version", 65536))
+        (unencodable (versionSelectedBytes 65536)),
+    ),
+    (
+      "a selected version of -1",
+      expectEqual
+        (Err (0, "selected_version", -1))
+        (unencodable (versionSelectedBytes (-1))),
+    ),
+  ]
+
+-- # cookie
+
+test "domain: a cookie is read at its floor of one byte and refused when empty, cut or followed by a byte" = expectRows
+  [
+    (
+      "00 01 aa (the floor)",
+      expectEqual (Ok (asBytes [0xaa])) (cookie (vectorOf 2 (asBytes [0xaa]))),
+    ),
+    (
+      "a cookie of 114 bytes, as RFC 8448's HelloRetryRequest holds",
+      expectEqual (Ok (pat 114)) (cookie (vectorOf 2 (pat 114))),
+    ),
+    (
+      "00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "cookie" 0 1 65535))
+        (cookie (vectorOf 2 none)),
+    ),
+    (
+      "a byte after the cookie",
+      expectEqual
+        (Err (TrailingBytes 3 "cookie"))
+        (cookie (B.concat [vectorOf 2 (asBytes [0xaa]), asBytes [0xbb]])),
+    ),
+    (
+      "declaring 2 bytes with 1 present",
+      expectEqual
+        (Err (Truncated 0 "cookie" 4 3))
+        (cookie (prefixed 2 2 (asBytes [0xaa]))),
+    ),
+  ]
+
+test "large: a cookie holds 65535 bytes" =
+  expectEqual
+    (Ok (65535, digest (pat 65535)))
+    (map (c => (B.length c, digest c)) (cookie (vectorOf 2 (pat 65535))))
+
+test "domain: the cookie writer gives the bytes the builder builds, and refuses what the reader refuses" = expectRows
+  [
+    (
+      "one byte",
+      expectEqual
+        (Ok (vectorOf 2 (asBytes [0xaa])))
+        (cookieBytes (asBytes [0xaa])),
+    ),
+    (
+      "read back",
+      expectEqual (Ok (pat 114)) (cookieBytes (pat 114) |> flatMap cookie),
+    ),
+    (
+      "an empty cookie",
+      expectEqual (Err (0, "cookie", 0)) (unencodable (cookieBytes none)),
+    ),
+  ]
+
+-- # key_share
+
+-- | A 3-byte key.
+key3 : Bytes
+key3 = asBytes [0xaa, 0xbb, 0xcc]
+
+test "domain: a ClientHello key_share is read with its entries in order, and refused with a repeated group, an empty key or a cut entry" = expectRows
+  [
+    (
+      "no entry: 00 00",
+      expectEqual (Ok []) (keySharesOffered (shareList [])),
+    ),
+    (
+      "one x25519 entry",
+      expectEqual
+        (Ok [share 0x1d [0xaa, 0xbb, 0xcc]])
+        (keySharesOffered (shareList [shareEntry 0x1d key3])),
+    ),
+    (
+      "x25519 then secp256r1",
+      expectEqual
+        (Ok [share 0x1d [1], share 0x17 [2, 3]])
+        (keySharesOffered
+          (shareList [
+            shareEntry 0x1d (asBytes [1]),
+            shareEntry 0x17 (asBytes [2, 3]),
+          ])),
+    ),
+    (
+      "two entries of group 0x001d",
+      expectEqual
+        (Err (Duplicate 7 "group" 0x1d))
+        (keySharesOffered
+          (shareList [
+            shareEntry 0x1d (asBytes [1]),
+            shareEntry 0x1d (asBytes [2]),
+          ])),
+    ),
+    (
+      "0x001d, 0x0017, 0x001d",
+      expectEqual
+        (Err (Duplicate 12 "group" 0x1d))
+        (keySharesOffered
+          (shareList [
+            shareEntry 0x1d (asBytes [1]),
+            shareEntry 0x17 (asBytes [2]),
+            shareEntry 0x1d (asBytes [3]),
+          ])),
+    ),
+    (
+      "an empty key",
+      expectEqual
+        (Err (LengthOutOfRange 4 "key_exchange" 0 1 65535))
+        (keySharesOffered (shareList [shareEntry 0x1d none])),
+    ),
+    (
+      "a byte after the list",
+      expectEqual
+        (Err (TrailingBytes 9 "client_shares"))
+        (keySharesOffered
+          (B.concat [shareList [shareEntry 0x1d key3], asBytes [0xff]])),
+    ),
+    (
+      "an entry cut after its group",
+      expectEqual
+        (Err (Truncated 4 "key_exchange" 2 1))
+        (keySharesOffered (prefixed 2 3 (asBytes [0, 0x1d, 0]))),
+    ),
+    (
+      "an entry cut inside its group",
+      expectEqual
+        (Err (Truncated 2 "group" 2 1))
+        (keySharesOffered (prefixed 2 1 (asBytes [0]))),
+    ),
+  ]
+
+-- | The group, key length and key digest of each entry.
+shapeOf : List KeyShareEntry -> List (Int, Int, (Int, Int))
+shapeOf entries =
+  map (e => (e.group, B.length e.keyExchange, digest e.keyExchange)) entries
+
+-- | A one-entry list of group 0x001d and a key of `n` bytes.
+bigEntry : Int -> List KeyShareEntry
+bigEntry n = [KeyShareEntry { group = 0x1d, keyExchange = pat n }]
+
+test "large: a ClientHello key_share holds a key of 65531 bytes and no more" = expectRows
+  [
+    (
+      "a key of 65531 bytes in a list of 65535",
+      expectEqual
+        (Ok [(0x1d, 65531, digest (pat 65531))])
+        (map
+          shapeOf
+          (keySharesOffered (shareList [shareEntry 0x1d (pat 65531)]))),
+    ),
+    (
+      "a key declaring 65532 bytes in a list of 65535",
+      expectEqual
+        (Err (Truncated 4 "key_exchange" 65534 65533))
+        (keySharesOffered (prefixed 2 65535 (shareEntry 0x1d (pat 65532)))),
+    ),
+    (
+      "the writer writes the key of 65531 bytes",
+      expectEqual
+        (Ok (digest (shareList [shareEntry 0x1d (pat 65531)])))
+        (map digest (keySharesOfferedBytes (bigEntry 65531))),
+    ),
+    (
+      "the writer refuses a key of 65532 bytes",
+      expectEqual
+        (Err (0, "client_shares", 65536))
+        (unencodable (keySharesOfferedBytes (bigEntry 65532))),
+    ),
+    (
+      "the writer refuses a key of 65536 bytes",
+      expectEqual
+        (Err (2, "key_exchange", 65536))
+        (unencodable (keySharesOfferedBytes (bigEntry 65536))),
+    ),
+  ]
+
+test "domain: a ServerHello key_share is one entry that fills the body, and a HelloRetryRequest key_share is the group alone" = expectRows
+  [
+    (
+      "keyShareSelected on 00 1d 00 03 aa bb cc",
+      expectEqual
+        (Ok (share 0x1d [0xaa, 0xbb, 0xcc]))
+        (keyShareSelected (shareEntry 0x1d key3)),
+    ),
+    (
+      "keyShareSelected on 00 17 (truncated)",
+      expectEqual
+        (Err (Truncated 2 "key_exchange" 2 0))
+        (keyShareSelected (u16s [0x17])),
+    ),
+    (
+      "keyShareSelected on 00 1d 00 00 (an empty key)",
+      expectEqual
+        (Err (LengthOutOfRange 2 "key_exchange" 0 1 65535))
+        (keyShareSelected (shareEntry 0x1d none)),
+    ),
+    (
+      "keyShareSelected on an entry and a byte",
+      expectEqual
+        (Err (TrailingBytes 7 "server_share"))
+        (keyShareSelected (B.concat [shareEntry 0x1d key3, asBytes [0]])),
+    ),
+    (
+      "keyShareSelected on the ClientHello list form",
+      expectEqual
+        (Err (Truncated 2 "key_exchange" 31 7))
+        (keyShareSelected (shareList [shareEntry 0x1d key3])),
+    ),
+    (
+      "keyShareRetry on 00 17",
+      expectEqual (Ok 0x17) (keyShareRetry (u16s [0x17])),
+    ),
+    (
+      "keyShareRetry on a ServerHello entry",
+      expectEqual
+        (Err (TrailingBytes 2 "selected_group"))
+        (keyShareRetry (shareEntry 0x1d key3)),
+    ),
+    (
+      "keyShareRetry on one byte",
+      expectEqual
+        (Err (Truncated 0 "selected_group" 2 1))
+        (keyShareRetry (asBytes [0])),
+    ),
+    (
+      "keyShareRetry on no byte",
+      expectEqual (Err (Truncated 0 "selected_group" 2 0)) (keyShareRetry none),
+    ),
+  ]
+
+test "domain: the key_share writers give the bytes the builder builds, and refuse what the readers refuse" = expectRows
+  [
+    (
+      "a ClientHello list of two",
+      expectEqual
+        (Ok
+          (shareList [
+            shareEntry 0x1d (asBytes [1]),
+            shareEntry 0x17 (asBytes [2, 3]),
+          ]))
+        (keySharesOfferedBytes [share 0x1d [1], share 0x17 [2, 3]]),
+    ),
+    (
+      "an empty list",
+      expectEqual (Ok (shareList [])) (keySharesOfferedBytes []),
+    ),
+    (
+      "a ClientHello list read back",
+      expectEqual
+        (Ok [share 0x1d [1], share 0x17 [2, 3]])
+        (keySharesOfferedBytes [share 0x1d [1], share 0x17 [2, 3]]
+          |> flatMap keySharesOffered),
+    ),
+    (
+      "a repeated group",
+      expectEqual
+        (Err (7, "group", 0x1d))
+        (unencodable (keySharesOfferedBytes [share 0x1d [1], share 0x1d [2]])),
+    ),
+    (
+      "an empty key",
+      expectEqual
+        (Err (2, "key_exchange", 0))
+        (unencodable (keySharesOfferedBytes [share 0x1d []])),
+    ),
+    (
+      "a group of 65536",
+      expectEqual
+        (Err (2, "group", 65536))
+        (unencodable (keySharesOfferedBytes [share 65536 [1]])),
+    ),
+    (
+      "a ServerHello entry",
+      expectEqual
+        (Ok (shareEntry 0x1d key3))
+        (keyShareSelectedBytes (share 0x1d [0xaa, 0xbb, 0xcc])),
+    ),
+    (
+      "a ServerHello entry read back",
+      expectEqual
+        (Ok (share 0x17 [7]))
+        (keyShareSelectedBytes (share 0x17 [7]) |> flatMap keyShareSelected),
+    ),
+    (
+      "a ServerHello entry with an empty key",
+      expectEqual
+        (Err (0, "key_exchange", 0))
+        (unencodable (keyShareSelectedBytes (share 0x1d []))),
+    ),
+    (
+      "a HelloRetryRequest group",
+      expectEqual (Ok (u16s [0x17])) (keyShareRetryBytes 0x17),
+    ),
+    (
+      "a HelloRetryRequest group read back",
+      expectEqual (Ok 0x18) (keyShareRetryBytes 0x18 |> flatMap keyShareRetry),
+    ),
+    (
+      "a HelloRetryRequest group of 65536",
+      expectEqual
+        (Err (0, "selected_group", 65536))
+        (unencodable (keyShareRetryBytes 65536)),
+    ),
+  ]
+
+-- # Scaling
+
+-- | The count of extensions of a block and the bytes left after it.
+countOf : Bytes -> Result CodecError (Int, Int)
+countOf input =
+  map
+    ((exts, rest) => (length exts, remaining rest))
+    (extensionBlock "extensions" open24 (readerOf input))
+
+test "scaling: a block of 2^14 distinct extensions is read in linear time: 4 times the extensions cost under 10 times" =
+  expectLinear distinctBlock countOf (n => Ok (n, 0)) 4096

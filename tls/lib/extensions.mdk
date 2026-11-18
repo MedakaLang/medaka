@@ -1,0 +1,554 @@
+{- | The extension block of RFC 8446 § 4.2 and the typed bodies of the
+   extensions a client sends or reads (Appendix B.3.1, RFC 6066 § 3), with
+   their code points.
+
+   # The block
+
+   `Extension` is `extension_type` and `extension_data<0..2^16-1>` (§ 4.2).
+   `extensionBlock` reads a vector of them under the `Bounds` its caller
+   gives, because the block's bounds vary with the message that holds it
+   (Appendix B.3). Each extension's data is read inside the block's window,
+   so data running past the block is `Truncated` even when the input goes
+   on. "There MUST NOT be more than one extension of the same type in a given
+   extension block" (§ 4.2): a repeated type is `Duplicate`, found with a
+   `Set`, so the check is logarithmic per extension. The order of the
+   extensions is kept. `extensionBlockBytes` refuses what the reader refuses:
+   a repeated type, a block outside its bounds, an extension whose data
+   cannot be written.
+
+   # The bodies
+
+   A reader takes an extension's `extension_data` and gives the typed value;
+   a writer gives the data. Every reader refuses bytes left after the
+   structure (`TrailingBytes`), and a writer's encoding reads back as the
+   value it was given. An offset a reader reports is into the data it was
+   given. A writer's refusal inside one element names where that element
+   starts in the encoding.
+
+   - server_name (RFC 6066 § 3): a `ServerNameList<1..2^16-1>` of
+     `ServerName` entries, a one-byte `name_type` and a `HostName<1..2^16-1>`.
+     Only `host_name(0)` is defined, so any other type is `ForbiddenValue`
+     and a second entry is `Duplicate` ("MUST NOT contain more than one name
+     of the same name_type"). The host name is kept as bytes: its form
+     (lower case, no trailing dot, no address literal) is not judged here.
+     In EncryptedExtensions the extension's data is empty, which
+     `emptyBody` checks.
+   - supported_groups (§ 4.2.7) and signature_algorithms (§ 4.2.3): lists of
+     `uint16` under `<2..2^16-1>` and `<2..2^16-2>`. Every code point is
+     kept, assigned or not, reserved or not: the three DSA code points the
+     RFC 8448 ClientHellos offer (erratum 5720) are read.
+   - supported_versions (§ 4.2.1): two forms. A ClientHello offers
+     `versions<2..254>`; a ServerHello or HelloRetryRequest selects exactly
+     one `uint16`. Each reader refuses the other's form.
+   - cookie (§ 4.2.2): `cookie<1..2^16-1>`.
+   - key_share (§ 4.2.8): three forms. A ClientHello offers
+     `client_shares<0..2^16-1>` of `KeyShareEntry`, whose groups are
+     distinct (the codec applies the server's MAY of § 4.2.8 to every
+     reader of this form) and whose `key_exchange` is `<1..2^16-1>`; a
+     ServerHello selects one `KeyShareEntry`; a HelloRetryRequest names only
+     the group.
+
+   What a value means beside what was offered, or in which message an
+   extension may appear, is the engine's: the readers here judge a body by
+   its own bytes. PSK, early data, padding and the rest have no typed reader;
+   such an extension is an `Extension` whose bytes the caller keeps.
+
+   The extension types, groups and signature schemes this codec names are
+   constants with their Appendix B citation; `codepoints_test` holds each
+   against the vendored text. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import set.{Set, has, insert}
+import lib.codec_error.{CodecError(..)}
+import lib.wire.{
+  Bounds(..),
+  Reader,
+  atEnd,
+  finish,
+  offsetOf,
+  opaqueVector,
+  prefixWidth,
+  readerOf,
+  uint16,
+  uint16Bytes,
+  uint16Vector,
+  uint16VectorBytes,
+  uint8,
+  uint8Bytes,
+  vector,
+  vectorBytes,
+}
+
+-- # Code points
+
+-- | server_name (RFC 6066; RFC 8446 B.3.1: `server_name(0)`).
+export
+serverNameExtension : Int
+serverNameExtension = 0
+
+-- | supported_groups (RFC 8446 B.3.1: `supported_groups(10)`).
+export
+supportedGroupsExtension : Int
+supportedGroupsExtension = 10
+
+-- | signature_algorithms (RFC 8446 B.3.1: `signature_algorithms(13)`).
+export
+signatureAlgorithmsExtension : Int
+signatureAlgorithmsExtension = 13
+
+-- | supported_versions (RFC 8446 B.3.1: `supported_versions(43)`).
+export
+supportedVersionsExtension : Int
+supportedVersionsExtension = 43
+
+-- | cookie (RFC 8446 B.3.1: `cookie(44)`).
+export
+cookieExtension : Int
+cookieExtension = 44
+
+-- | signature_algorithms_cert (RFC 8446 B.3.1: `signature_algorithms_cert(50)`).
+export
+signatureAlgorithmsCertExtension : Int
+signatureAlgorithmsCertExtension = 50
+
+-- | key_share (RFC 8446 B.3.1: `key_share(51)`).
+export
+keyShareExtension : Int
+keyShareExtension = 51
+
+-- | The group x25519 (RFC 8446 B.3.1.4: `x25519(0x001D)`).
+export
+x25519 : Int
+x25519 = 0x001d
+
+-- | The group secp256r1 (RFC 8446 B.3.1.4: `secp256r1(0x0017)`).
+export
+secp256r1 : Int
+secp256r1 = 0x0017
+
+-- | The group secp384r1 (RFC 8446 B.3.1.4: `secp384r1(0x0018)`).
+export
+secp384r1 : Int
+secp384r1 = 0x0018
+
+-- | ecdsa_secp256r1_sha256 (RFC 8446 B.3.1.3: `ecdsa_secp256r1_sha256(0x0403)`).
+export
+ecdsaSecp256r1Sha256 : Int
+ecdsaSecp256r1Sha256 = 0x0403
+
+-- | ecdsa_secp384r1_sha384 (RFC 8446 B.3.1.3: `ecdsa_secp384r1_sha384(0x0503)`).
+export
+ecdsaSecp384r1Sha384 : Int
+ecdsaSecp384r1Sha384 = 0x0503
+
+-- | rsa_pss_rsae_sha256 (RFC 8446 B.3.1.3: `rsa_pss_rsae_sha256(0x0804)`).
+export
+rsaPssRsaeSha256 : Int
+rsaPssRsaeSha256 = 0x0804
+
+-- | rsa_pss_rsae_sha384 (RFC 8446 B.3.1.3: `rsa_pss_rsae_sha384(0x0805)`).
+export
+rsaPssRsaeSha384 : Int
+rsaPssRsaeSha384 = 0x0805
+
+-- | rsa_pss_rsae_sha512 (RFC 8446 B.3.1.3: `rsa_pss_rsae_sha512(0x0806)`).
+export
+rsaPssRsaeSha512 : Int
+rsaPssRsaeSha512 = 0x0806
+
+-- | rsa_pkcs1_sha256 (RFC 8446 B.3.1.3: `rsa_pkcs1_sha256(0x0401)`).
+export
+rsaPkcs1Sha256 : Int
+rsaPkcs1Sha256 = 0x0401
+
+-- | rsa_pkcs1_sha384 (RFC 8446 B.3.1.3: `rsa_pkcs1_sha384(0x0501)`).
+export
+rsaPkcs1Sha384 : Int
+rsaPkcs1Sha384 = 0x0501
+
+-- | rsa_pkcs1_sha512 (RFC 8446 B.3.1.3: `rsa_pkcs1_sha512(0x0601)`).
+export
+rsaPkcs1Sha512 : Int
+rsaPkcs1Sha512 = 0x0601
+
+-- | TLS 1.3 as a protocol version (RFC 8446 § 4.2.1, 0x0304).
+export
+tls13 : Int
+tls13 = 0x0304
+
+-- | The only defined name type (RFC 6066 § 3: `host_name(0)`).
+hostName : Int
+hostName = 0
+
+-- # Bounds
+
+-- | `<floor..ceiling>`.
+bounded : Int -> Int -> Bounds
+bounded lo hi = Bounds { minLength = lo, maxLength = hi }
+
+-- | `extension_data<0..2^16-1>` (RFC 8446 § 4.2).
+dataBounds : Bounds
+dataBounds = bounded 0 65535
+
+-- | `server_name_list<1..2^16-1>` (RFC 6066 § 3).
+listBounds : Bounds
+listBounds = bounded 1 65535
+
+-- | `HostName<1..2^16-1>` (RFC 6066 § 3).
+hostBounds : Bounds
+hostBounds = bounded 1 65535
+
+-- | `named_group_list<2..2^16-1>` (RFC 8446 B.3.1.4).
+groupBounds : Bounds
+groupBounds = bounded 2 65535
+
+-- | `supported_signature_algorithms<2..2^16-2>` (RFC 8446 B.3.1.3).
+schemeBounds : Bounds
+schemeBounds = bounded 2 65534
+
+-- | `versions<2..254>` (RFC 8446 B.3.1.1).
+versionBounds : Bounds
+versionBounds = bounded 2 254
+
+-- | `cookie<1..2^16-1>` (RFC 8446 B.3.1.2).
+cookieBounds : Bounds
+cookieBounds = bounded 1 65535
+
+-- | `client_shares<0..2^16-1>` (RFC 8446 B.3.1.8).
+sharesBounds : Bounds
+sharesBounds = bounded 0 65535
+
+-- | `key_exchange<1..2^16-1>` (RFC 8446 B.3.1.8).
+exchangeBounds : Bounds
+exchangeBounds = bounded 1 65535
+
+-- # The extension block
+
+-- | An extension: its type and its data, as the block holds them (RFC 8446 § 4.2).
+public export data Extension = Extension {
+  extensionType : Int,
+  extensionData : Bytes,
+} deriving (Eq, Debug)
+
+-- | The extensions of a window, in order, with the types seen so far.
+readExtensions : Reader ->
+  Set Int ->
+  List Extension ->
+  Result CodecError (List Extension)
+readExtensions r seen acc =
+  if atEnd r then
+    Ok (reverse acc)
+  else match uint16 "extension_type" r
+    Err e => Err e
+    Ok (t, afterType) =>
+      if has t seen then
+        Err (Duplicate (offsetOf r) "extension_type" t)
+      else match opaqueVector "extension_data" dataBounds afterType
+        Err e => Err e
+        Ok (d, rest) =>
+          readExtensions
+            rest
+            (insert t seen)
+            (Extension { extensionType = t, extensionData = d } :: acc)
+
+{- | An extension block under `bounds`: its extensions in order, and the rest
+   of the window after the block. `field` names the block in a refusal. -}
+export
+extensionBlock : String ->
+  Bounds ->
+  Reader ->
+  Result CodecError (List Extension, Reader)
+extensionBlock field bounds r = do
+  (window, rest) <- vector field bounds r
+  exts <- readExtensions window empty []
+  Ok (exts, rest)
+
+-- | A refusal of a writer, placed at `at` in the encoding being written.
+placed : Int -> CodecError -> CodecError
+placed at (Unencodable _ field v what) = Unencodable at field v what
+placed _ e = e
+
+-- | One extension as `extension_type` and its data behind a two-byte length.
+extensionBytes : Extension -> Result CodecError Bytes
+extensionBytes e = do
+  t <- uint16Bytes "extension_type" e.extensionType
+  d <- vectorBytes "extension_data" dataBounds e.extensionData
+  Ok (B.concat [t, d])
+
+-- | The encodings of `exts`; `at` is where the next one starts.
+encodeExtensions : List Extension ->
+  Set Int ->
+  Int ->
+  List Bytes ->
+  Result CodecError (List Bytes)
+encodeExtensions [] _ _ acc = Ok (reverse acc)
+encodeExtensions (e :: rest) seen at acc =
+  if has e.extensionType seen then
+    Err
+      (Unencodable
+        at
+        "extension_type"
+        e.extensionType
+        "an extension type once in a block")
+  else match extensionBytes e
+    Err err => Err (placed at err)
+    Ok piece =>
+      encodeExtensions
+        rest
+        (insert e.extensionType seen)
+        (at + B.length piece)
+        (piece :: acc)
+
+{- | The block of `exts` under `bounds`: a repeated type and a block outside
+   its bounds are refused, so every encoding reads back as `exts`. -}
+export
+extensionBlockBytes : String ->
+  Bounds ->
+  List Extension ->
+  Result CodecError Bytes
+extensionBlockBytes field bounds exts = do
+  pieces <- encodeExtensions exts empty (prefixWidth bounds) []
+  vectorBytes field bounds (B.concat pieces)
+
+-- | The first extension of type `t`, if the block has one.
+export
+extensionNamed : Int -> List Extension -> Option Extension
+extensionNamed t exts = find (e => e.extensionType == t) exts
+
+-- # Bodies
+
+-- | A `uint16` list under `bounds` filling `body`.
+uint16List : String -> Bounds -> Bytes -> Result CodecError (List Int)
+uint16List field bounds body = do
+  (xs, rest) <- uint16Vector field bounds (readerOf body)
+  finish field rest
+  Ok xs
+
+-- | A single `uint16` filling `body`.
+uint16Alone : String -> Bytes -> Result CodecError Int
+uint16Alone field body = do
+  (n, rest) <- uint16 field (readerOf body)
+  finish field rest
+  Ok n
+
+-- | An extension whose data is empty (server_name in EncryptedExtensions,
+-- RFC 6066 § 3): `Ok` when `body` holds no byte.
+export
+emptyBody : String -> Bytes -> Result CodecError Unit
+emptyBody field body = finish field (readerOf body)
+
+-- ## server_name
+
+-- | The host names of a window of entries, with whether one was read.
+readServerNames : Reader -> Bool -> List Bytes -> Result CodecError (List Bytes)
+readServerNames r seen acc =
+  if atEnd r then
+    Ok (reverse acc)
+  else match uint8 "name_type" r
+    Err e => Err e
+    Ok (t, afterType) =>
+      if t /= hostName then
+        Err
+          (ForbiddenValue
+            (offsetOf r)
+            "name_type"
+            t
+            "only host_name(0) is defined (RFC 6066 section 3)")
+      else if seen then
+        Err (Duplicate (offsetOf r) "name_type" t)
+      else match opaqueVector "host_name" hostBounds afterType
+        Err e => Err e
+        Ok (h, rest) => readServerNames rest True (h :: acc)
+
+{- | The host names of a ServerNameList (RFC 6066 § 3). An entry of a type
+   other than host_name is refused, and so is a second entry. -}
+export
+serverNames : Bytes -> Result CodecError (List Bytes)
+serverNames body = do
+  (entries, rest) <- vector "server_name_list" listBounds (readerOf body)
+  hosts <- readServerNames entries False []
+  finish "server_name_list" rest
+  Ok hosts
+
+-- | One ServerName: the type `host_name(0)` and the name behind a two-byte length.
+hostNameEntry : Bytes -> Result CodecError Bytes
+hostNameEntry host = do
+  t <- uint8Bytes "name_type" hostName
+  h <- vectorBytes "host_name" hostBounds host
+  Ok (B.concat [t, h])
+
+{- | A ServerNameList of the host names given: one, since a second entry of
+   the one defined type is refused, as is none. -}
+export
+serverNamesBytes : List Bytes -> Result CodecError Bytes
+serverNamesBytes [] = vectorBytes "server_name_list" listBounds (B.concat [])
+serverNamesBytes [host] = do
+  entry <- hostNameEntry host
+  vectorBytes "server_name_list" listBounds entry
+serverNamesBytes (host :: _) = do
+  entry <- hostNameEntry host
+  Err
+    (Unencodable
+      (prefixWidth listBounds + B.length entry)
+      "name_type"
+      hostName
+      "a list holds one host_name entry")
+
+-- ## supported_groups, signature_algorithms, supported_versions
+
+-- | The groups of a supported_groups body (RFC 8446 § 4.2.7), all kept.
+export
+namedGroups : Bytes -> Result CodecError (List Int)
+namedGroups body = uint16List "named_group_list" groupBounds body
+
+-- | A supported_groups body.
+export
+namedGroupsBytes : List Int -> Result CodecError Bytes
+namedGroupsBytes groups =
+  uint16VectorBytes "named_group_list" groupBounds groups
+
+{- | The schemes of a signature_algorithms or signature_algorithms_cert body
+   (RFC 8446 § 4.2.3), unknown and reserved code points kept. -}
+export
+signatureSchemes : Bytes -> Result CodecError (List Int)
+signatureSchemes body =
+  uint16List "supported_signature_algorithms" schemeBounds body
+
+-- | A signature_algorithms body.
+export
+signatureSchemesBytes : List Int -> Result CodecError Bytes
+signatureSchemesBytes schemes =
+  uint16VectorBytes "supported_signature_algorithms" schemeBounds schemes
+
+-- | The versions a ClientHello offers (RFC 8446 § 4.2.1).
+export
+versionsOffered : Bytes -> Result CodecError (List Int)
+versionsOffered body = uint16List "versions" versionBounds body
+
+-- | The ClientHello form of supported_versions.
+export
+versionsOfferedBytes : List Int -> Result CodecError Bytes
+versionsOfferedBytes versions =
+  uint16VectorBytes "versions" versionBounds versions
+
+-- | The version a ServerHello or HelloRetryRequest selects: exactly two bytes.
+export
+versionSelected : Bytes -> Result CodecError Int
+versionSelected body = uint16Alone "selected_version" body
+
+-- | The ServerHello form of supported_versions.
+export
+versionSelectedBytes : Int -> Result CodecError Bytes
+versionSelectedBytes version = uint16Bytes "selected_version" version
+
+-- ## cookie
+
+-- | The cookie (RFC 8446 § 4.2.2).
+export
+cookie : Bytes -> Result CodecError Bytes
+cookie body = do
+  (c, rest) <- opaqueVector "cookie" cookieBounds (readerOf body)
+  finish "cookie" rest
+  Ok c
+
+-- | A cookie body.
+export
+cookieBytes : Bytes -> Result CodecError Bytes
+cookieBytes c = vectorBytes "cookie" cookieBounds c
+
+-- ## key_share
+
+-- | One share of a key_share extension (RFC 8446 § 4.2.8).
+public export data KeyShareEntry = KeyShareEntry {
+  group : Int,
+  keyExchange : Bytes,
+} deriving (Eq, Debug)
+
+-- | A `KeyShareEntry` at the window's start, and the rest of the window.
+readEntry : Reader -> Result CodecError (KeyShareEntry, Reader)
+readEntry r = do
+  (g, afterGroup) <- uint16 "group" r
+  (key, rest) <- opaqueVector "key_exchange" exchangeBounds afterGroup
+  Ok (KeyShareEntry { group = g, keyExchange = key }, rest)
+
+-- | The entries of a window, in order, with the groups seen so far.
+readEntries : Reader ->
+  Set Int ->
+  List KeyShareEntry ->
+  Result CodecError (List KeyShareEntry)
+readEntries r seen acc =
+  if atEnd r then
+    Ok (reverse acc)
+  else match readEntry r
+    Err e => Err e
+    Ok (entry, rest) =>
+      if has entry.group seen then
+        Err (Duplicate (offsetOf r) "group" entry.group)
+      else
+        readEntries rest (insert entry.group seen) (entry :: acc)
+
+-- | The shares a ClientHello offers, groups distinct.
+export
+keySharesOffered : Bytes -> Result CodecError (List KeyShareEntry)
+keySharesOffered body = do
+  (shares, rest) <- vector "client_shares" sharesBounds (readerOf body)
+  entries <- readEntries shares empty []
+  finish "client_shares" rest
+  Ok entries
+
+-- | One `KeyShareEntry`: the group and the key behind a two-byte length.
+entryBytes : KeyShareEntry -> Result CodecError Bytes
+entryBytes entry = do
+  g <- uint16Bytes "group" entry.group
+  key <- vectorBytes "key_exchange" exchangeBounds entry.keyExchange
+  Ok (B.concat [g, key])
+
+-- | The encodings of `entries`; `at` is where the next one starts.
+encodeEntries : List KeyShareEntry ->
+  Set Int ->
+  Int ->
+  List Bytes ->
+  Result CodecError (List Bytes)
+encodeEntries [] _ _ acc = Ok (reverse acc)
+encodeEntries (entry :: rest) seen at acc =
+  if has entry.group seen then
+    Err (Unencodable at "group" entry.group "a key share per group in a list")
+  else match entryBytes entry
+    Err err => Err (placed at err)
+    Ok piece =>
+      encodeEntries
+        rest
+        (insert entry.group seen)
+        (at + B.length piece)
+        (piece :: acc)
+
+-- | A ClientHello key_share body: a repeated group is refused.
+export
+keySharesOfferedBytes : List KeyShareEntry -> Result CodecError Bytes
+keySharesOfferedBytes entries = do
+  pieces <- encodeEntries entries empty (prefixWidth sharesBounds) []
+  vectorBytes "client_shares" sharesBounds (B.concat pieces)
+
+-- | The share a ServerHello selects: one entry filling the body.
+export
+keyShareSelected : Bytes -> Result CodecError KeyShareEntry
+keyShareSelected body = do
+  (entry, rest) <- readEntry (readerOf body)
+  finish "server_share" rest
+  Ok entry
+
+-- | A ServerHello key_share body.
+export
+keyShareSelectedBytes : KeyShareEntry -> Result CodecError Bytes
+keyShareSelectedBytes entry = entryBytes entry
+
+-- | The group a HelloRetryRequest selects: exactly two bytes, no key.
+export
+keyShareRetry : Bytes -> Result CodecError Int
+keyShareRetry body = uint16Alone "selected_group" body
+
+-- | A HelloRetryRequest key_share body.
+export
+keyShareRetryBytes : Int -> Result CodecError Bytes
+keyShareRetryBytes selected = uint16Bytes "selected_group" selected

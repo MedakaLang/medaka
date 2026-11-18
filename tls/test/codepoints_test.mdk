@@ -13,12 +13,38 @@
    code. `heartbeat(24)` is a content type of Appendix B that no constructor
    names, and the row for it holds that no constructor has its code.
 
+   The extension types, the three groups and the eight signature schemes of
+   `lib.extensions` are held the same way, each by the RFC's name typed here
+   beside the constant it must equal. `tls13` (0x0304) has no `name(value)`
+   token in Appendix B: the vendored ServerHellos hold it, in the tests of
+   the messages.
+
    The rows that read the vendored file run natively only. -}
 import list.{nub}
 import string.{toLower}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import testkit.rfc8446.{hasToken, withVendoredAppendixB}
 import xcrypto.testkit.wycheproof.{expectRows}
+import lib.extensions.{
+  cookieExtension,
+  ecdsaSecp256r1Sha256,
+  ecdsaSecp384r1Sha384,
+  keyShareExtension,
+  rsaPkcs1Sha256,
+  rsaPkcs1Sha384,
+  rsaPkcs1Sha512,
+  rsaPssRsaeSha256,
+  rsaPssRsaeSha384,
+  rsaPssRsaeSha512,
+  secp256r1,
+  secp384r1,
+  serverNameExtension,
+  signatureAlgorithmsCertExtension,
+  signatureAlgorithmsExtension,
+  supportedGroupsExtension,
+  supportedVersionsExtension,
+  x25519,
+}
 import lib.handshake.{HandshakeType(..), handshakeTypeCode}
 import lib.record.{ContentType(..), contentTypeCode}
 import lib.alert.{
@@ -187,4 +213,74 @@ test "domain: the content types have distinct codes, and so have the handshake t
     expectEqual
       (length handshakeTypes)
       (length (nub (map display handshakeTypes))),
+  ]
+
+-- | The seven extension types `lib.extensions` names, by the RFC's name.
+extensionTypes : List (String, Int)
+extensionTypes = [
+  ("server_name", serverNameExtension),
+  ("supported_groups", supportedGroupsExtension),
+  ("signature_algorithms", signatureAlgorithmsExtension),
+  ("supported_versions", supportedVersionsExtension),
+  ("cookie", cookieExtension),
+  ("signature_algorithms_cert", signatureAlgorithmsCertExtension),
+  ("key_share", keyShareExtension),
+]
+
+-- | The three groups `lib.extensions` names, by the RFC's name.
+groups : List (String, Int)
+groups = [
+  ("x25519", x25519),
+  ("secp256r1", secp256r1),
+  ("secp384r1", secp384r1),
+]
+
+-- | The eight signature schemes `lib.extensions` names, by the RFC's name.
+schemes : List (String, Int)
+schemes = [
+  ("ecdsa_secp256r1_sha256", ecdsaSecp256r1Sha256),
+  ("ecdsa_secp384r1_sha384", ecdsaSecp384r1Sha384),
+  ("rsa_pss_rsae_sha256", rsaPssRsaeSha256),
+  ("rsa_pss_rsae_sha384", rsaPssRsaeSha384),
+  ("rsa_pss_rsae_sha512", rsaPssRsaeSha512),
+  ("rsa_pkcs1_sha256", rsaPkcs1Sha256),
+  ("rsa_pkcs1_sha384", rsaPkcs1Sha384),
+  ("rsa_pkcs1_sha512", rsaPkcs1Sha512),
+]
+
+test "extensions: each of the 7 extension types is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 7 (length extensionTypes),
+    expectRows
+      (map
+        ((name, code) => (name, expectTrue (hasToken name code b)))
+        extensionTypes),
+  ])
+
+test "extensions: each of the 3 groups is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 3 (length groups),
+    expectRows
+      (map ((name, code) => (name, expectTrue (hasToken name code b))) groups),
+  ])
+
+test "extensions: each of the 8 signature schemes is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 8 (length schemes),
+    expectRows
+      (map ((name, code) => (name, expectTrue (hasToken name code b))) schemes),
+  ])
+
+test "extensions: a name with another code than its constant is not in Appendix B" = withVendoredAppendixB
+  (b =>
+    expectRows
+      (map
+        ((name, code) => (name, expectFalse (hasToken name (code + 1) b)))
+        (extensionTypes ++ groups ++ schemes)))
+
+test "domain: the extension types, groups and schemes each have distinct codes" = expectAll
+  [
+    expectEqual (length extensionTypes) (length (nub (map snd extensionTypes))),
+    expectEqual (length groups) (length (nub (map snd groups))),
+    expectEqual (length schemes) (length (nub (map snd schemes))),
   ]
