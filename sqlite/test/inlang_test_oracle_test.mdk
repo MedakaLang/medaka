@@ -164,6 +164,7 @@ libExempt = [
   ("indexlookup", "0 assertions"),
   ("mutate", "0 assertions"),
   ("query", "0 assertions"),
+  ("sqlbuild", "0 assertions"),
   ("sqlite", "0 assertions"),
   (
     "sqlstmt",

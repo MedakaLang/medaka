@@ -61,14 +61,14 @@ import lib.sqlast.{
   mkE,
   unExpr,
 }
-import lib.select.{
+import lib.sqlbuild.{
   selectFrom,
   withWhere,
   withColumns,
   withGroupExprs,
   withHavingPred,
-  query,
 }
+import lib.select.{query}
 
 -- ---------------------------------------------------------------------------
 -- Aggregate descriptors (unchanged public surface)
