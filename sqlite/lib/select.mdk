@@ -1275,9 +1275,8 @@ typeAffinityOf t = t.typeAffinity
 -- A column's collation as a built-in; any other name is an error that names it,
 -- raised where a comparison, sort, grouping or DISTINCT needs it.
 columnCollation : C.ColumnType -> Result DbError Collation
-columnCollation t = match t.typeCollation
-  Ok c => Ok c
-  Err n => Err (SqlError "no such collation sequence: \{n}")
+columnCollation t =
+  mapErr (n => SqlError "no such collation sequence: \{n}") t.typeCollation
 
 -- SQLite's rule: the left operand's column decides the collation, else the
 -- right operand's, else BINARY.

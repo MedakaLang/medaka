@@ -216,10 +216,7 @@ builtPatchedAll ps = match builtImage
   Err _ => None
 
 patchedAll : List (Int, Int) -> Bytes -> Option Bytes
-patchedAll [] b = Some b
-patchedAll ((offset, v) :: rest) b = do
-  b2 <- patched offset v b
-  patchedAll rest b2
+patchedAll ps b0 = foldThen (b (offset, v) => patched offset v b) b0 ps
 
 -- The code of the class of an image `fromBytes` or the scan of `t` refuses, and
 -- the number of rows when neither does.

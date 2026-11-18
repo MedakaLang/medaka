@@ -199,10 +199,6 @@ replaceSpec [] _ _ = []
 replaceSpec ((n, s, p, rs) :: rest) tbl new =
   if n == tbl then new :: rest else (n, s, p, rs) :: replaceSpec rest tbl new
 
-requireSome : String -> Option a -> Result DbError a
-requireSome _ (Some x) = Ok x
-requireSome msg None = Err (Internal msg)
-
 -- ---------------------------------------------------------------------------
 -- The shared read-transform-rewrite engine
 -- ---------------------------------------------------------------------------
@@ -239,8 +235,8 @@ rewriteImage verb db table f = do
   specs <- collectTableSpecs db tbls []
   target <- targetOf verb db table
   let stored = tableName target
-  (_, sql, pkIdx, rows) <- requireSome
-    "\{verb}: table not found: \{table}"
+  (_, sql, pkIdx, rows) <- toResult
+    (Internal "\{verb}: table not found: \{table}")
     (findSpecByName specs stored)
   (newRows, cnt) <- f target rows
   let newSpecs = replaceSpec specs stored (stored, sql, pkIdx, newRows)
@@ -250,9 +246,8 @@ rewriteImage verb db table f = do
 -- The catalog's table of that name (ASCII case folded), its error prefixed
 -- with the statement's verb.
 targetOf : String -> Db -> String -> Result DbError Table
-targetOf verb db table = match tableNamed (dbCatalog db) table
-  Ok t => Ok t
-  Err e => Err (prefixed verb e)
+targetOf verb db table =
+  mapErr (prefixed verb) (tableNamed (dbCatalog db) table)
 
 -- ---------------------------------------------------------------------------
 -- The target table (the constraint oracle)
