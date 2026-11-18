@@ -157,13 +157,13 @@ renderAliasText (Some a) = " AS \{quoteName a}"
 --   `SELECT *` (the empty projection) yields `[]`, since the names then come
 --   from the table schema, which a bare `Select` does not carry.
 --
--- > selectColumnNames (withColumns [(ECol (bareColumn "a"), Some "x"), (ECol (bareColumn "b"), Some "y"), (EAgg FnCount None, Some "n")])
+-- > selectColumnNames (columnsSelect [(ECol (bareColumn "a"), Some "x"), (ECol (bareColumn "b"), Some "y"), (EAgg FnCount None, Some "n")])
 -- ["x", "y", "n"]
 --
 -- Unaliased columns keep their own name; a computed column with no alias is
 -- named by its rendered text, exactly as `sqlite3` names it:
 --
--- > selectColumnNames (withColumns [(ECol (bareColumn "name"), None), (EArith AAdd (ECol (bareColumn "age")) (ELit (LInt 1)), None)])
+-- > selectColumnNames (columnsSelect [(ECol (bareColumn "name"), None), (EArith AAdd (ECol (bareColumn "age")) (ELit (LInt 1)), None)])
 -- ["name", "(age + 1)"]
 --
 -- > selectColumnNames (selectFromAs "t" None)
@@ -179,8 +179,8 @@ colName (ECol name, None) = columnText name
 colName (e, None) = renderSqlExpr e
 
 -- A SELECT over `t` projecting `cols`, for the examples.
-withColumns : List (SqlExpr, Option String) -> Select
-withColumns cols =
+columnsSelect : List (SqlExpr, Option String) -> Select
+columnsSelect cols =
   let base = selectFromAs "t" None
   { base | columns = map fst cols, columnAliases = map snd cols }
 

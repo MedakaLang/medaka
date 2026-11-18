@@ -453,6 +453,12 @@ literalSql LNull = "NULL"
 --
 -- > dumpExpr (EBin OpGt (ECol (bareColumn "age")) (ELit (LInt 18)))
 -- "EBin OpGt (ECol age) (ELit (LInt 18))"
+--
+-- The resolved set form of `IN (SELECT …)` (the engine's, never the parser's)
+-- shows its column type, its operand and its set:
+--
+-- > dumpExpr (EInSet None (ECol (bareColumn "a")) [ELit (LInt 1), ELit LNull])
+-- "EInSet None (ECol a) [ELit (LInt 1), ELit (LNull)]"
 export
 dumpExpr : SqlExpr -> String
 dumpExpr (ECol name) = "ECol \{columnText name}"
@@ -470,6 +476,8 @@ dumpExpr (EAgg fn None) = "EAgg \{debug fn} None"
 dumpExpr (EAgg fn (Some e)) = "EAgg \{debug fn} (Some (\{dumpExpr e}))"
 dumpExpr (ELike x pat) = "ELike (\{dumpExpr x}) (\{dumpExpr pat})"
 dumpExpr (EIn x vs) = "EIn (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
+dumpExpr (EInSet ty x vs) =
+  "EInSet \{debug ty} (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
 dumpExpr (EInSubquery x q) = "EInSubquery (\{dumpExpr x}) (\{debug q})"
 dumpExpr (ECase whens els) =
   "ECase [\{dumpCaseWhens whens}] \{dumpCaseElse els}"
