@@ -110,6 +110,45 @@ public export data StatusVerb =
   | Delete
   deriving (Eq, Debug)
 
+{- | One run of a verb and the directories it may touch: the data directory,
+   and, for `delete` alone, the directory every account's secrets live under.
+   A `deactivate` or `activate` carries no secrets directory, so nothing it
+   runs can read or write one; its place is made by `deactivateIn` or
+   `activateIn`, at the data directory's own authority. -}
+export data StatusPlace (d : Authority FileWrite*) (a : Authority FileWrite*) =
+  | DeactivateIn (DataDir d)
+  | ActivateIn (DataDir d)
+  | DeleteIn (DataDir d) (DataDir a)
+
+-- | `deactivate` over `dir`.
+export
+deactivateIn : DataDir d -> StatusPlace d d
+deactivateIn dir = DeactivateIn dir
+
+-- | `activate` over `dir`.
+export
+activateIn : DataDir d -> StatusPlace d d
+activateIn dir = ActivateIn dir
+
+-- | `delete` over `dir`, with `keys` the directory every account's secrets
+-- live under.
+export
+deleteIn : DataDir d -> DataDir a -> StatusPlace d a
+deleteIn dir keys = DeleteIn dir keys
+
+-- | The verb a place runs.
+export
+statusPlaceVerb : StatusPlace d a -> StatusVerb
+statusPlaceVerb (DeactivateIn _) = Deactivate
+statusPlaceVerb (ActivateIn _) = Activate
+statusPlaceVerb (DeleteIn _ _) = Delete
+
+-- The data directory a place runs over.
+placeDir : StatusPlace d a -> DataDir d
+placeDir (DeactivateIn dir) = dir
+placeDir (ActivateIn dir) = dir
+placeDir (DeleteIn dir _) = dir
+
 -- | One durable step of a verb, in the order they run.
 public export data StatusStep =
   | WriteStatus StatusProgress
@@ -328,16 +367,14 @@ statusSteps (StatusSteps steps _) = steps
 
 -- # Observing
 
-{- | Read what the plan needs for `did` over `dir`, with the account secrets
-   under `keys`. Writes nothing. The secrets are looked at only for a
-   `delete` over the DID's own tombstone. -}
+{- | Read what the plan needs for `did` over `place`. Writes nothing. The
+   secrets are looked at only for a `delete` over the DID's own tombstone. -}
 export
-observeAccountStatus : StatusVerb ->
-  DataDir d ->
-  DataDir a ->
+observeAccountStatus : StatusPlace d a ->
   String ->
   <FileRead d, FileRead a> StatusObservation
-observeAccountStatus verb dir keys did =
+observeAccountStatus place did =
+  let dir = placeDir place
   let layout = readLayout dir
   let hosted = match layout
     Ok LayoutAccounts => hostedAccounts dir
@@ -368,8 +405,9 @@ observeAccountStatus verb dir keys did =
           progress = readTombstoneStatus grave,
           written = ownDeletedStatus (tombstoneHome grave),
           content = holdsMoreThanStatus (tombstoneHome grave),
-          secrets =
-            verb == Delete && fileExists (accountSecretsEntryOf keys did),
+          secrets = match place
+            DeleteIn _ keys => fileExists (accountSecretsEntryOf keys did)
+            _ => False,
         })
         own,
     linked = isSome target && accountEntryLinked dir did,
@@ -406,37 +444,43 @@ holdsMoreThanStatus (DataDir root) = match listDir root
 -- with steps exists only for one of those. A tombstone has no handle left to
 -- admit an `Account` from, so the paths are the DID-named ones.
 
-{- | Perform `steps` for `did`, in order, stopping at the first that fails.
-   `steps` is a prefix of a plan in a test that interrupts a verb, and a whole
-   plan otherwise; no step reads the directory to decide whether to run. -}
+{- | Perform `steps` for `did` over `place`, in order, stopping at the first
+   that fails. `steps` is a prefix of a plan in a test that interrupts a
+   verb, and a whole plan otherwise; no step reads the directory to decide
+   whether to run. -}
 export
-applyAccountStatus : DataDir d ->
-  DataDir a ->
+applyAccountStatus : StatusPlace d a ->
   String ->
   List StatusStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountStatusRefusal Unit
-applyAccountStatus dir keys did steps =
+applyAccountStatus place did steps =
   forEach
-    (step => mapErr (StatusWriteFailed step) (applyStep dir keys did step))
+    (step => mapErr (StatusWriteFailed step) (applyStep place did step))
     steps
 
-applyStep : DataDir d ->
-  DataDir a ->
+-- Only a `delete` plans `RemoveSecrets`, and only its place has a secrets
+-- directory; over any other place the step has nothing it could remove.
+applyStep : StatusPlace d a ->
   String ->
   StatusStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
-applyStep dir _ did (WriteStatus progress) =
-  writeStatusProgress (accountDirOf dir did) progress
-applyStep dir _ _ MakeTombstones =
-  ensureDirIn (accountsDirIn dir) (tombstonesDirIn dir)
-applyStep dir _ did CommitDelete = do
+applyStep place did (WriteStatus progress) =
+  writeStatusProgress (accountDirOf (placeDir place) did) progress
+applyStep place _ MakeTombstones =
+  ensureDirIn
+    (accountsDirIn (placeDir place))
+    (tombstonesDirIn (placeDir place))
+applyStep place did CommitDelete = do
+  let dir = placeDir place
   () <- rename (accountEntryOf dir did) (tombstoneEntryOf dir did)
   () <- fsync (accountsDirIn dir)
   fsync (tombstonesDirIn dir)
-applyStep dir _ did (WriteTombstone progress) =
-  writeStatusProgress (tombstoneDirOf dir did) progress
-applyStep dir _ did RemoveContent = removeContent (tombstoneDirOf dir did)
-applyStep _ keys did RemoveSecrets = removeSecrets keys did
+applyStep place did (WriteTombstone progress) =
+  writeStatusProgress (tombstoneDirOf (placeDir place) did) progress
+applyStep place did RemoveContent =
+  removeContent (tombstoneDirOf (placeDir place) did)
+applyStep (DeleteIn _ keys) did RemoveSecrets = removeSecrets keys did
+applyStep _ _ RemoveSecrets = Err "only a delete removes an account's secrets"
 
 {- | Remove every entry of the tombstone `grave` but `status`, one at a time
    in sorted order, then flush it (T-4). -}
@@ -500,38 +544,39 @@ removeIfPresent path =
 
 -- # The verb
 
-{- | Run `verb` for `did` over `dir`, the operator's way: plan with nothing
+{- | Run `place`'s verb for `did`, the operator's way: plan with nothing
    written (so a refused run, and one with nothing to do, leaves the data and
    secrets trees and the lock byte-identical), take the data lock, plan again
    under it, and apply, with a beat in front of every step so a lock lost to
    another process stops the run.
 
-   `force` is `--force-lock`. `keys` is the directory every account's secrets
-   live under; only `delete` reads or writes it. A plan made under the lock
-   that differs from the one made before it refuses with nothing written but
-   the lock generation. -}
+   `force` is `--force-lock`. Only a `delete`'s place carries the directory
+   every account's secrets live under. A plan made under the lock that
+   differs from the one made before it refuses with nothing written but the
+   lock generation. -}
 export
 runAccountStatus : Bool ->
-  StatusVerb ->
-  DataDir d ->
-  DataDir a ->
+  StatusPlace d a ->
   String ->
   <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountStatusRefusal StatusOutcome
-runAccountStatus force verb dir keys did = do
-  before <- planAccountStatus verb did (observeAccountStatus verb dir keys did)
+runAccountStatus force place did = do
+  let verb = statusPlaceVerb place
+  before <- planAccountStatus verb did (observeAccountStatus place did)
   match before
     StatusAlready progress => Ok (StatusUnchanged progress)
     StatusSteps _ _ => do
-      (lock, outcome) <- mapErr StatusLockRefused (acquireDataLock force dir)
+      (lock, outcome) <- mapErr
+        StatusLockRefused
+        (acquireDataLock force (placeDir place))
       () <- mapErr StatusLockLost (requireDataLock lock)
       under <- mapErr
         StatusRefusedUnderLock
-        (planAccountStatus verb did (observeAccountStatus verb dir keys did))
+        (planAccountStatus verb did (observeAccountStatus place did))
       () <- if under == before then Ok () else Err StatusChangedWhileLocking
       () <- forEach
         (step => do
           () <- mapErr StatusLockLost (requireDataLock lock)
-          mapErr (StatusWriteFailed step) (applyStep dir keys did step))
+          mapErr (StatusWriteFailed step) (applyStep place did step))
         (statusSteps under)
       Ok (StatusApplied under outcome)
 

@@ -44,12 +44,16 @@ import shell.account_status.{
   AccountStatusRefusal(..),
   StatusObservation(..),
   StatusOutcome(..),
+  StatusPlace,
   StatusPlan(..),
   StatusStep(..),
   StatusVerb(..),
   TombstoneObservation(..),
   accountStatusRefusalMessage,
+  activateIn,
   applyAccountStatus,
+  deactivateIn,
+  deleteIn,
   planAccountStatus,
   runAccountStatus,
   statusSteps,
@@ -697,13 +701,19 @@ threeHosted scratch = do
   () <- hostIn scratch bob "complete\n"
   hostIn scratch carol "unplanned\n"
 
+-- Where `verb` runs over `scratch`: only a delete's place carries the
+-- secrets directory.
+placeIn : String -> StatusVerb -> StatusPlace * *
+placeIn scratch Deactivate = deactivateIn (dataOf scratch)
+placeIn scratch Activate = activateIn (dataOf scratch)
+placeIn scratch Delete = deleteIn (dataOf scratch) (keysOf scratch)
+
 -- The verb over `scratch`.
 verbIn : String ->
   StatusVerb ->
   String ->
   <Clock, FileRead, FileWrite> Result AccountStatusRefusal StatusOutcome
-verbIn scratch verb did =
-  runAccountStatus False verb (dataOf scratch) (keysOf scratch) did
+verbIn scratch verb did = runAccountStatus False (placeIn scratch verb) did
 
 -- The same, as a setup step that must succeed.
 verbDone : String ->
@@ -1058,8 +1068,7 @@ deleteStoppedAt scratch k = do
   () <- mapErr
     debug
     (applyAccountStatus
-      (dataOf root)
-      (keysOf root)
+      (placeIn root Delete)
       didB
       (take k (deleteSteps (statusUnplanned StatusDeleted))))
   state <- stoppedIn root
@@ -1167,8 +1176,7 @@ test "T6, T8: a removal stopped inside the content or inside the secrets is fini
     () <- mapErr
       debug
       (applyAccountStatus
-        (dataOf inContent)
-        (keysOf inContent)
+        (placeIn inContent Delete)
         didB
         (take 3 (deleteSteps (statusUnplanned StatusDeleted))))
     () <- removeFile "\{graveDir inContent didB}/blocks/ab/cdef"
@@ -1181,8 +1189,7 @@ test "T6, T8: a removal stopped inside the content or inside the secrets is fini
     () <- mapErr
       debug
       (applyAccountStatus
-        (dataOf inSecrets)
-        (keysOf inSecrets)
+        (placeIn inSecrets Delete)
         didB
         (take 4 (deleteSteps (statusUnplanned StatusDeleted))))
     () <- removeFile "\{secretsOf inSecrets didB}/key.hex"

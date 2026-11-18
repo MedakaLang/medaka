@@ -222,10 +222,15 @@ import shell.account_add.{
 import shell.account_status.{
   AccountStatusRefusal(..),
   StatusOutcome(..),
+  StatusPlace,
   StatusVerb(..),
   accountStatusRefusalMessage,
+  activateIn,
+  deactivateIn,
+  deleteIn,
   nextStartText,
   runAccountStatus,
+  statusPlaceVerb,
   statusPlanProgress,
   statusVerbName,
 }
@@ -1807,20 +1812,19 @@ routeLine account = match stripPrefix "did:web:" (accountDid account)
    keeping its directory, with the server stopped
    (`shell.account_status`). The next start announces it.
 
-   It writes only under `data/`: `deactivate` and `activate` never read or
-   write an account's secrets (only `delete` plans a step there), so the data
-   directory stands in for the secrets directory and their rows name
-   `data/*` alone, which `serve`'s sandbox admits. -}
+   It writes only under `data/`: its place carries no secrets directory
+   (`StatusPlace`), so its rows name `data/*` alone, which `serve`'s sandbox
+   admits. -}
 accountDeactivate : List String ->
   <Clock, FileRead "data/*", FileWrite "data/*", Stderr, Stdout> Unit
-accountDeactivate rest = accountStatus Deactivate dataDir rest
+accountDeactivate rest = accountStatus (deactivateIn dataDir) rest
 
 {- | `pds account activate --did D` — serve a deactivated account again, with
    the server stopped. The next start announces it and re-states its head.
    Like `deactivate`, it writes only under `data/`. -}
 accountActivate : List String ->
   <Clock, FileRead "data/*", FileWrite "data/*", Stderr, Stdout> Unit
-accountActivate rest = accountStatus Activate dataDir rest
+accountActivate rest = accountStatus (activateIn dataDir) rest
 
 {- | `pds account delete --did D` — stop hosting an account for good, with
    the server stopped: one rename turns its directory into a tombstone under
@@ -1830,42 +1834,36 @@ accountActivate rest = accountStatus Activate dataDir rest
    is there. -}
 accountDelete : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
-accountDelete rest = accountStatus Delete secretsAccountsDir rest
+accountDelete rest = accountStatus (deleteIn dataDir secretsAccountsDir) rest
 
--- The three status verbs over `keys`, the directory every account's secrets
--- live under. Each takes the data lock, so a running server refuses it, and
--- prints how it took the lock and what the next start announces, and no
--- secret.
-accountStatus : StatusVerb ->
-  DataDir a ->
+-- The three status verbs, each over its place. Each takes the data lock, so
+-- a running server refuses it, and prints how it took the lock and what the
+-- next start announces, and no secret.
+accountStatus : StatusPlace "data/*" a ->
   List String ->
   <Clock, FileRead "data/*", FileRead a, FileWrite "data/*", FileWrite a, Stderr, Stdout> Unit
-accountStatus verb keys rest = match parseArgs (accountStatusSpec verb) rest
-  Err message => abort message
-  Ok parsed => match runAccountStatusVerb verb keys parsed
-    Err refusal =>
-      abort
-        "account \{statusVerbName verb}: \{accountStatusRefusalMessage refusal}"
-    Ok (did, outcome) => each putStrLn (accountStatusLines verb did outcome)
+accountStatus place rest =
+  let verb = statusPlaceVerb place
+  match parseArgs (accountStatusSpec verb) rest
+    Err message => abort message
+    Ok parsed => match runAccountStatusVerb place parsed
+      Err refusal =>
+        abort
+          "account \{statusVerbName verb}: \{accountStatusRefusalMessage refusal}"
+      Ok (did, outcome) => each putStrLn (accountStatusLines verb did outcome)
 
-runAccountStatusVerb : StatusVerb ->
-  DataDir a ->
+runAccountStatusVerb : StatusPlace "data/*" a ->
   Args ->
   <Clock, FileRead "data/*", FileRead a, FileWrite "data/*", FileWrite a> Result AccountStatusRefusal (String, StatusOutcome)
-runAccountStatusVerb verb keys parsed = match parsed.positionals
+runAccountStatusVerb place parsed = match parsed.positionals
   stray :: _ =>
     Err
       (StatusUsage
-        "unexpected argument \{stray}: account \{statusVerbName verb} takes --did, and no positional argument")
+        "unexpected argument \{stray}: account \{statusVerbName (statusPlaceVerb place)} takes --did, and no positional argument")
   [] => do
     did <- mapErr StatusUsage (required "--did" parsed)
     () <- mapErr StatusDataDir (requireDir dataDir)
-    outcome <- runAccountStatus
-      (flag "--force-lock" parsed)
-      verb
-      dataDir
-      keys
-      did
+    outcome <- runAccountStatus (flag "--force-lock" parsed) place did
     Ok (did, outcome)
 
 {- | What a status verb prints on success: how it took the lock, when it took
