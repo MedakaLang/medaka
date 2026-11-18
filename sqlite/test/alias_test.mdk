@@ -12,6 +12,7 @@
 
 import test.{expectEqual}
 import test.dbfix.{q}
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
 import lib.sqlstmt.{parseSelect, renderSelect}
 
@@ -89,4 +90,4 @@ test "NATURAL JOIN is rejected, not swallowed as a table alias" =
     (map
       renderSelect
       (parseSelect "SELECT a FROM t NATURAL JOIN u ON t.x = u.y"))
-    (Err "unsupported SQL: 'NATURAL' at 24")
+    (Err (SqlError "unsupported SQL: 'NATURAL' at 24"))

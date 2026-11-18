@@ -75,7 +75,7 @@ run n out =
   let tables =
     [(usersSchema, usersRows), (bigSchema, bigRows 1 n []), (kvSchema, kvRows)]
   let res = do
-    img <- mapErr display (buildTables tables)
+    img <- buildTables tables
     commit out img
   match res
     Err e => println "Error: \{e}"

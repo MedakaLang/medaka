@@ -9,6 +9,7 @@ import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{RowType, tCells}
 import lib.dberror.{DbError}
+import test.{Expectation, expectAll, expectEqual, expectErrContains}
 import lib.select.{runCompound}
 import lib.sqlstmt.{parseQuery, queryString, queryStringDistinct}
 
@@ -54,29 +55,32 @@ db = do
 -- | Run a SELECT against the fixture, decoding every row to raw `Cell`s.
 --   Threads any build/parse error into the `Result` so a test sees it as a FAIL.
 export
-q : String -> Result String (List (List Cell))
+q : String -> Result DbError (List (List Cell))
 q sql = do
-  d <- mapErr display db
+  d <- db
   queryString d sql tCells
 
 -- | Like `q`, but honours `SELECT DISTINCT` (dedup on decoded rows).
 export
-qd : String -> Result String (List (List Cell))
+qd : String -> Result DbError (List (List Cell))
 qd sql = do
-  d <- mapErr display db
+  d <- db
   queryStringDistinct d sql tCells
 
 -- | The error the ENGINE (`lib.select`, which answers a `DbError`) gives a
 --   SELECT run on `d`, decoded by `rt`; `None` when the statement does not
---   parse or the engine answers rows.  A test pins the class with it, which
---   `q`'s `Result String` has already lost.
+--   parse or the engine answers rows.  `q` answers the class of a parse error
+--   as well; this pins the engine's alone.
 export
 engineErrOn : Db -> RowType a -> String -> Option DbError
 engineErrOn d rt sql = match engineRun d rt sql
   Ok (Err e) => Some e
   _ => None
 
-engineRun : Db -> RowType a -> String -> Result String (Result DbError (List a))
+engineRun : Db ->
+  RowType a ->
+  String ->
+  Result DbError (Result DbError (List a))
 engineRun d rt sql = do
   c <- parseQuery sql
   Ok (runCompound d c rt)
@@ -92,3 +96,22 @@ qErrAs rt sql = match db
 export
 qErr : String -> Option DbError
 qErr = qErrAs tCells
+
+-- | The error of a result, or `None` for an `Ok`.
+export
+errOnly : Result DbError a -> Option DbError
+errOnly (Err e) = Some e
+errOnly (Ok _) = None
+
+-- | `expectErrContains`, and the error is of the class `cls` builds (a
+--   constructor: `SqlError`, `Unsupported`, ...).
+export
+expectErrClass : Debug a =>
+  (String -> DbError) ->
+  String ->
+  Result DbError a ->
+  Expectation
+expectErrClass cls needle r = expectAll [
+  expectErrContains needle r,
+  expectEqual (map (e => cls (display e)) (errOnly r)) (errOnly r),
+]

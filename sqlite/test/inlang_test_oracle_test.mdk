@@ -760,7 +760,7 @@ test "transact's step parameter prints with no effect row" = whenSpawned
   (signaturesOfKind "lib")
   (rows => match filter (startsWith "transact : ") (map snd rows)
     [sig] => expectAll [
-      expectTrue (contains "(Db -> Result String (Db, a)) ->" sig),
+      expectTrue (contains "(Db -> Result DbError (Db, a)) ->" sig),
       expectEqual [["FileRead path", "FileWrite path"]] (rowsOf sig),
     ]
     other =>
@@ -786,7 +786,7 @@ test "a step that prints is refused by transact, as its only error" =
   match refusalsOf "fixture/transact_step_io" "sqlite/test/transact_step_io.mdk"
     Err e => Fail e "a refusal" "an accepted program"
     Ok errs =>
-      expectEqual [":23:27: performs <Stdout> where only <> is allowed"] errs
+      expectEqual [":24:27: performs <Stdout> where only <> is allowed"] errs
 
 test "the phantom Expr layer refuses a mistyped query with both its errors" =
   match refusalsOf "fixture/select_typeerror" "sqlite/test/select_typeerror.mdk"

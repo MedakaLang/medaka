@@ -143,7 +143,7 @@ main = match args ()
 doWrite : String -> List (List Cell) -> <Stdout, FileRead, FileWrite> Unit
 doWrite out rows =
   let res = do
-    img <- mapErr display (buildDatabase tableName createSql 4 ipkIdx rows)
+    img <- buildDatabase tableName createSql 4 ipkIdx rows
     commit out img
   match res
     Err e => println "Error: \{e}"
@@ -166,15 +166,15 @@ doUpdate : String -> Int -> Int -> <Stdout, FileRead, FileWrite> Unit
 doUpdate path rid newSize =
   let sets = [assign "t" (eLitT (textOf newSize)), assign "n" (eLitI newSize)]
   let res = transact path (db =>
-    mapErr display (update db tableName sets (eEq (eColInt "id") (eLitI rid))))
+    update db tableName sets (eEq (eColInt "id") (eLitI rid)))
   match res
     Err e => println "Error: \{e}"
     Ok n => println "updated \{intToString n}"
 
 doDelete : String -> Int -> <Stdout, FileRead, FileWrite> Unit
 doDelete path rid =
-  let res = transact path (db =>
-    mapErr display (delete db tableName (eEq (eColInt "id") (eLitI rid))))
+  let res =
+    transact path (db => delete db tableName (eEq (eColInt "id") (eLitI rid)))
   match res
     Err e => println "Error: \{e}"
     Ok n => println "deleted \{intToString n}"
