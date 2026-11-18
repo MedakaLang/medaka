@@ -580,13 +580,31 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   in a non-first item (a later IN-list item, a later function argument, a `CASE` arm after the first `WHEN`,
   `coalesce(count(*), w)`) now gets the no-clock message instead of `expected ')'` (48 statements). The ambiguous-name
   text (K4) is sprint 5's.
-- Sprint 5's moved answers (text unless stated): (M4) an ambiguous name says `ambiguous column name: X` where it said
-  `compilePred: unknown column: X` (about 1,700 corpus statements, status 1 both); a qualifier answered by two entries
-  now resolves through whichever declares the column (68 statements the CLI refused now answer as `sqlite3` does); one
-  statement (`SELECT count(*) AS k FROM t JOIN u ON t.k = u.k GROUP BY k`) changes its refusal from the aggregate-nesting
-  text to the ambiguity text; (M5) `IN (SELECT ...)` in an `UPDATE` value or `VALUES` row exits 69 with the existing
-  UPDATE/DELETE text or a new INSERT text, where it exited 2 (60 statements); (M6) the output of `render_demo`
-  changes because the placeholder renderer it printed is deleted.
+- Sprint 5's moved answers: (M4) an ambiguous name says `ambiguous column name: X` where it said
+  `compilePred: unknown column: X` (about 1,480 corpus statements, status 1 both: rule C1); three shapes the CLI
+  answered and `sqlite3` refuses as ambiguous (a self-join qualifier, an alias equal to another table's name, a
+  `GROUP BY` alias over an ambiguous column) now refuse (214 statements, accept to status 1: rule C2); a qualifier
+  answered by two entries now resolves through whichever declares the column (68 statements the CLI refused now answer
+  as `sqlite3` does: rule C3). Consequences of the same rules that the corpus does not hold and the end review
+  measured: 24 statements move from 69 (the "must appear in the GROUP BY clause" decline) to 1 (the ambiguity
+  error), about 30 change text only (a `count(*) AS k ... GROUP BY k` over an ambiguous `k`, and similar), 4 move from 1
+  to 69, and 3 base silent wrong answers become correct (`SELECT k FROM t WHERE k IN (SELECT o.oid FROM t AS o JOIN
+  o ON 1)` returned 1,2,3, now no rows as `sqlite3`); statements with two errors name the other error first in about
+  1,100 cases (status 1 both). (M5) `IN (SELECT ...)` in an `UPDATE` value or `VALUES` row is refused with the existing
+  UPDATE/DELETE text or a new INSERT text, status 69, where it exited 2 (60 statements), and 232 further statements
+  (rule C2 of M5) change text only; the refusal answers after the value's own compile errors, as the base ordered
+  them. (M6) the output of `render_demo` changes because the placeholder renderer it printed is deleted.
+- Kept by sprint 5 (K9): `SELECT *` over scope entries that share a name is expanded without asking the resolver,
+  so `SELECT * FROM t JOIN u AS T ON 1 ORDER BY c` is accepted where `sqlite3` refuses it as ambiguous (the base
+  refused it with `unknown column`, by accident). `sqlite3` accepts the same shape when the two same-named entries
+  share no column, and about 54 other accepts of this family are older than the sprint, so closing it needs a move
+  list of its own: it is the first item of the fidelity work noted below.
+- Pre-existing and not moved by sprint 5 (listed for the fidelity work, each a silent wrong answer unless noted):
+  `substr` with a TEXT number argument returns NULL; a duplicate `SET` target keeps the first assignment where
+  `sqlite3` keeps the last; `--` is not read as a comment; `%` on a REAL operand returns an integer; TEXT truthiness,
+  `sum`/`avg` over TEXT and `LIKE` on BLOB differ; `sum` overflow panics (loud); `coalesce` with one argument is
+  accepted; a grouped query whose result column is spelled otherwise than its `GROUP BY` term (`SELECT t.k FROM t
+  GROUP BY k`) is refused (loud).
 - Owed to the PR that merges `sqlite-redesign` into `main`: `make docs-links` is red until the two-line edit of
   `test/DOC-LINK-EXCEPTIONS.txt` (delete the stale `sqlite/lib/plan.mdk` exception, add one for the deleted
   `aggregate.mdk`) and the four citations of `aggregate.mdk` in `compiler/EMITTER-GAPS.md` and
