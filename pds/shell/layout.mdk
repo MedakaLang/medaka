@@ -161,8 +161,38 @@ writeLayout (dir@(DataDir root)) = match readLayout dir
 -- | The directory of `account` under `dir`'s `accounts/`.
 export
 accountDataDir : DataDir d -> Account -> DataDir d
-accountDataDir (DataDir root) account =
-  DataDir "\{root}accounts/\{accountDid account}/"
+accountDataDir dir account = accountDirOf dir (accountDid account)
+
+{- | The directory under `dir`'s `accounts/` named `did`: `accountDataDir`
+   for a caller that holds the DID a listing admitted rather than an
+   `Account`, as a verb over a tombstone does. -}
+export
+accountDirOf : DataDir d -> String -> DataDir d
+accountDirOf (DataDir root) did = DataDir "\{root}accounts/\{did}/"
+
+-- | The entry `accounts/<did>` under `dir` itself, with no trailing
+-- separator: the name a `rename` moves, which a link is moved as.
+export
+accountEntryOf : DataDir d -> String -> String @d
+accountEntryOf (DataDir root) did = "\{root}accounts/\{did}"
+
+-- | `accounts/.deleted/` under `dir`, which holds the tombstones.
+export
+tombstonesDirIn : DataDir d -> String @d
+tombstonesDirIn (DataDir root) = "\{root}accounts/\{deletedName}"
+
+-- | The tombstone of `did` under `dir`'s `accounts/.deleted/`, as an entry:
+-- the name the commit of a delete renames the account onto.
+export
+tombstoneEntryOf : DataDir d -> String -> String @d
+tombstoneEntryOf (DataDir root) did = "\{root}accounts/\{deletedName}/\{did}"
+
+-- | The tombstone of `did` under `dir`'s `accounts/.deleted/`, as a
+-- directory.
+export
+tombstoneDirOf : DataDir d -> String -> DataDir d
+tombstoneDirOf (DataDir root) did =
+  DataDir "\{root}accounts/\{deletedName}/\{did}/"
 
 {- | Whether the entry `accounts/<did>` under `dir` is a symbolic link rather
    than a directory: its canonical path is not the canonical path of
@@ -172,9 +202,9 @@ accountDataDir (DataDir root) account =
    about the entry itself rather than about what it points to. -}
 export
 accountEntryLinked : DataDir d -> String -> <FileRead d> Bool
-accountEntryLinked (dir@(DataDir root)) did =
-  let entry = "\{root}accounts/\{did}"
-  canonicalizePath entry /= "\{canonicalizePath (accountsDirIn dir)}/\{did}"
+accountEntryLinked dir did =
+  canonicalizePath (accountEntryOf dir did)
+    /= "\{canonicalizePath (accountsDirIn dir)}/\{did}"
 
 {- | Where one account's state is kept: the data directory whose event log
    its events go to, the account's own directory under that directory's
@@ -243,8 +273,19 @@ accountSecretsDir account = accountSecretsIn secretsAccountsDir account
    scratch directory in a test. -}
 export
 accountSecretsIn : DataDir a -> Account -> DataDir a
-accountSecretsIn (DataDir root) account =
-  DataDir "\{root}\{accountDid account}/"
+accountSecretsIn keys account = accountSecretsOf keys (accountDid account)
+
+-- | `accountSecretsIn` for the account hosted as `did`, which a tombstone
+-- names with no `Account` left to admit.
+export
+accountSecretsOf : DataDir a -> String -> DataDir a
+accountSecretsOf (DataDir root) did = DataDir "\{root}\{did}/"
+
+-- | The directory `accountSecretsOf` names, as an entry with no trailing
+-- separator: what is tested for, listed and removed.
+export
+accountSecretsEntryOf : DataDir a -> String -> String @a
+accountSecretsEntryOf (DataDir root) did = "\{root}\{did}"
 
 -- | `account`'s signing key, `secrets/accounts/<did>/key.hex`.
 export
@@ -255,7 +296,12 @@ accountKeyPath account = accountKeyIn secretsAccountsDir account
 -- secrets live under.
 export
 accountKeyIn : DataDir a -> Account -> String @a
-accountKeyIn keys account = childOf (accountSecretsIn keys account) "key.hex"
+accountKeyIn keys account = accountKeyOf keys (accountDid account)
+
+-- | The signing key of the account hosted as `did`, under `keys`.
+export
+accountKeyOf : DataDir a -> String -> String @a
+accountKeyOf keys did = childOf (accountSecretsOf keys did) "key.hex"
 
 -- | The password `account`'s credential is bootstrapped from,
 -- `secrets/accounts/<did>/password`.
@@ -267,11 +313,19 @@ accountPasswordPath account = accountPasswordIn secretsAccountsDir account
 -- secrets live under.
 export
 accountPasswordIn : DataDir a -> Account -> String @a
-accountPasswordIn keys account =
-  childOf (accountSecretsIn keys account) "password"
+accountPasswordIn keys account = accountPasswordOf keys (accountDid account)
+
+-- | The password file of the account hosted as `did`, under `keys`.
+export
+accountPasswordOf : DataDir a -> String -> String @a
+accountPasswordOf keys did = childOf (accountSecretsOf keys did) "password"
 
 childOf : DataDir d -> String -> String @d
 childOf (DataDir root) name = "\{root}\{name}"
+
+-- The path of `dir` itself, with its trailing separator, for a message.
+rootOf : DataDir d -> String @d
+rootOf (DataDir root) = root
 
 -- The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
 -- refusal to the `0600` its remedy names without converting anything.
@@ -356,9 +410,10 @@ hostedAccounts dir =
 
 -- One directory under `accounts/`, admitted.
 hostedAccount : DataDir d -> String -> <FileRead d> Result String Account
-hostedAccount (DataDir root) name =
-  let path = "\{root}accounts/\{name}/"
-  let handlePath = "\{path}handle"
+hostedAccount (dir@(DataDir root)) name =
+  let home = accountDirOf dir name
+  let path = rootOf home
+  let handlePath = childOf home "handle"
   if not (fileExists handlePath) then
     Err
       "\{path} is not an account directory: it has no `handle` file. Every directory under \{root}accounts/ is one hosted account, named by its DID; move anything else out of it."
@@ -370,8 +425,8 @@ hostedAccount (DataDir root) name =
     account <- mapErr
       (message => "\{path} is not an account directory: \{message}")
       (makeAccount name handle)
-    _ <- readGenesisProgress (DataDir path)
-    _ <- readHostedStatus (DataDir path)
+    _ <- readGenesisProgress home
+    _ <- readHostedStatus home
     Ok account
 
 -- The content of a one-line file, its single LF removed.
@@ -445,8 +500,10 @@ refuseCollision accounts hosted = match accountCollision hosted
       "\{accounts} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
   None => Ok ()
 
+-- | The `genesis` file of the account or tombstone directory `home`.
+export
 genesisPath : DataDir d -> String @d
-genesisPath (DataDir root) = "\{root}genesis"
+genesisPath home = childOf home "genesis"
 
 {- | The progress recorded in an account directory's `genesis` file.
 
@@ -490,8 +547,15 @@ readIfPresent path =
   else
     Ok None
 
+-- | The name of the `status` file in an account or tombstone directory.
+export
+statusName : String
+statusName = "status"
+
+-- | The `status` file of the account or tombstone directory `home`.
+export
 statusPath : DataDir d -> String @d
-statusPath (DataDir root) = "\{root}status"
+statusPath home = childOf home statusName
 
 {- | The progress recorded in a hosted account directory's `status` file:
    `lib.status_progress`'s `hostedStatusDecode` over its bytes, so a missing
@@ -514,8 +578,8 @@ writeStatusProgress : DataDir d ->
 writeStatusProgress (DataDir root) progress =
   replaceDurablyIn
     root
-    "\{root}status.tmp"
-    "\{root}status"
+    "\{root}\{statusName}.tmp"
+    "\{root}\{statusName}"
     (statusEncode progress)
 
 {- | A deleted account's directory under `accounts/.deleted/`, named by the
@@ -549,8 +613,8 @@ export
 tombstonesIn : DataDir d ->
   List Account ->
   <FileRead d> Result String (List (Tombstone d))
-tombstonesIn (dir@(DataDir root)) hosted = do
-  let deleted = "\{root}accounts/\{deletedName}"
+tombstonesIn dir hosted = do
+  let deleted = tombstonesDirIn dir
   if not (fileExists deleted) then
     Ok []
   else match listDir deleted
@@ -563,17 +627,18 @@ tombstoneNamed : DataDir d ->
   Set.Set String ->
   String ->
   <FileRead d> Result String (Tombstone d)
-tombstoneNamed (DataDir root) hosted name = do
-  let path = "\{root}accounts/\{deletedName}/\{name}/"
+tombstoneNamed dir hosted name = do
+  let home = tombstoneDirOf dir name
+  let path = rootOf home
   () <- mapErr
     (message => "\{path} is not a tombstone: \{message}")
     (validateDid name)
   () <- if Set.has name hosted then
     Err
-      "\{path} is the tombstone of \{name}, which \{root}accounts/\{name}/ also hosts; one DID cannot be both hosted and deleted, so move one of the two out"
+      "\{path} is the tombstone of \{name}, which \{rootOf (accountDirOf dir name)} also hosts; one DID cannot be both hosted and deleted, so move one of the two out"
   else
     Ok ()
-  let tombstone = Tombstone { tombDid = name, tombHome = DataDir path }
+  let tombstone = Tombstone { tombDid = name, tombHome = home }
   _ <- readTombstoneStatus tombstone
   Ok tombstone
 
@@ -638,12 +703,12 @@ stageAccount (dir@(DataDir root)) account head blocks credential = do
 -- flushed.
 export
 commitAccount : DataDir d -> Account -> <FileWrite d> Result String Unit
-commitAccount (dir@(DataDir root)) account = do
+commitAccount dir account = do
   let accounts = accountsDirIn dir
   let staging = stagingDirIn dir
   () <- rename
     (stagedAccountDirIn dir account)
-    "\{root}accounts/\{accountDid account}"
+    (accountEntryOf dir (accountDid account))
   () <- fsync accounts
   fsync staging
 

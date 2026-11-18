@@ -53,7 +53,7 @@
    the commit, which a resumed removal empties as it finds it. -}
 
 import list.{sort}
-import string.{join, replaceAll, toLower}
+import string.{join, replaceAll}
 import lib.genesis_progress.{GenesisProgress, genesisIsOpen, genesisUnplanned}
 import lib.hosting.{Account, accountDid}
 import lib.status_progress.{
@@ -78,16 +78,27 @@ import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   Layout(..),
   accountDataDir,
+  accountDirOf,
   accountEntryLinked,
-  deletedName,
+  accountEntryOf,
+  accountKeyOf,
+  accountPasswordOf,
+  accountSecretsEntryOf,
+  accountsDirIn,
   hostedAccounts,
   layoutNames,
   readGenesisProgress,
   readHostedStatus,
   readLayout,
   readTombstoneStatus,
+  sameDidIn,
+  statusName,
+  statusPath,
   tombstoneDid,
+  tombstoneDirOf,
+  tombstoneEntryOf,
   tombstoneHome,
+  tombstonesDirIn,
   tombstonesIn,
   writeStatusProgress,
 }
@@ -279,8 +290,7 @@ deleteRefusals : String ->
   Result AccountStatusRefusal Unit
 deleteRefusals did tombstones staged = do
   () <- if staged then Err StagedEntry else Ok ()
-  let collides = name => name /= did && toLower name == toLower did
-  match find collides tombstones
+  match sameDidIn did (filter (/= did) tombstones)
     Some other => Err (TombstoneCollision did other)
     None => Ok ()
 
@@ -358,7 +368,8 @@ observeAccountStatus verb dir keys did =
           progress = readTombstoneStatus grave,
           written = ownDeletedStatus (tombstoneHome grave),
           content = holdsMoreThanStatus (tombstoneHome grave),
-          secrets = verb == Delete && fileExists (secretsPathOf keys did),
+          secrets =
+            verb == Delete && fileExists (accountSecretsEntryOf keys did),
         })
         own,
     linked = isSome target && accountEntryLinked dir did,
@@ -370,8 +381,8 @@ observeAccountStatus verb dir keys did =
 -- Whether a tombstone's own `status` file names `deleted`, rather than the
 -- hosted value the commit rename carried or nothing.
 ownDeletedStatus : DataDir d -> <FileRead d> Bool
-ownDeletedStatus (DataDir root) =
-  let path = "\{root}status"
+ownDeletedStatus grave =
+  let path = statusPath grave
   if fileExists path then match readFile path
     Ok text => match statusDecode text
       Ok progress => statusValue progress == StatusDeleted
@@ -384,32 +395,16 @@ ownDeletedStatus (DataDir root) =
 -- fails says it does, so the removal step runs and reports the failure.
 holdsMoreThanStatus : DataDir d -> <FileRead d> Bool
 holdsMoreThanStatus (DataDir root) = match listDir root
-  Ok names => any (/= "status") names
+  Ok names => any (/= statusName) names
   Err _ => True
 
--- # Where a delete writes
-
--- These are built from a DID the plan found hosted (an admitted `Account`'s)
--- or listed as a tombstone (admitted by `tombstonesIn`), never from the
--- string the operator typed alone: a plan with steps exists only for one of
--- those. A tombstone has no handle left to admit an `Account` from, so the
--- secrets directory is spelled here, in `shell.layout`'s `accountSecretsIn`
--- shape.
-
-secretsPathOf : DataDir a -> String -> String @a
-secretsPathOf (DataDir root) did = "\{root}\{did}"
-
-tombstonesPathOf : DataDir d -> String @d
-tombstonesPathOf (DataDir root) = "\{root}accounts/\{deletedName}"
-
-tombstonePathOf : DataDir d -> String -> String @d
-tombstonePathOf (DataDir root) did = "\{root}accounts/\{deletedName}/\{did}"
-
-tombstoneDirOf : DataDir d -> String -> DataDir d
-tombstoneDirOf (DataDir root) did =
-  DataDir "\{root}accounts/\{deletedName}/\{did}/"
-
 -- # Applying
+
+-- Every path a step writes is `shell.layout`'s, built from a DID the plan
+-- found hosted (an admitted `Account`'s) or listed as a tombstone (admitted
+-- by `tombstonesIn`), never from the string the operator typed alone: a plan
+-- with steps exists only for one of those. A tombstone has no handle left to
+-- admit an `Account` from, so the paths are the DID-named ones.
 
 {- | Perform `steps` for `did`, in order, stopping at the first that fails.
    `steps` is a prefix of a plan in a test that interrupts a verb, and a whole
@@ -430,14 +425,14 @@ applyStep : DataDir d ->
   String ->
   StatusStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
-applyStep (DataDir root) _ did (WriteStatus progress) =
-  writeStatusProgress (DataDir "\{root}accounts/\{did}/") progress
-applyStep (dir@(DataDir root)) _ _ MakeTombstones =
-  ensureDirIn "\{root}accounts" (tombstonesPathOf dir)
-applyStep (dir@(DataDir root)) _ did CommitDelete = do
-  () <- rename "\{root}accounts/\{did}" (tombstonePathOf dir did)
-  () <- fsync "\{root}accounts"
-  fsync (tombstonesPathOf dir)
+applyStep dir _ did (WriteStatus progress) =
+  writeStatusProgress (accountDirOf dir did) progress
+applyStep dir _ _ MakeTombstones =
+  ensureDirIn (accountsDirIn dir) (tombstonesDirIn dir)
+applyStep dir _ did CommitDelete = do
+  () <- rename (accountEntryOf dir did) (tombstoneEntryOf dir did)
+  () <- fsync (accountsDirIn dir)
+  fsync (tombstonesDirIn dir)
 applyStep dir _ did (WriteTombstone progress) =
   writeStatusProgress (tombstoneDirOf dir did) progress
 applyStep dir _ did RemoveContent = removeContent (tombstoneDirOf dir did)
@@ -448,7 +443,7 @@ applyStep _ keys did RemoveSecrets = removeSecrets keys did
 removeContent : DataDir d -> <FileRead d, FileWrite d> Result String Unit
 removeContent (grave@(DataDir root)) = do
   names <- mapErr (message => "unreadable \{root}: \{message}") (listDir root)
-  () <- forEach (removeEntry grave) (sort (filter (/= "status") names))
+  () <- forEach (removeEntry grave) (sort (filter (/= statusName) names))
   fsync root
 
 {- | Remove the entry `name` of `parent`. It is unlinked first, which removes
@@ -479,13 +474,13 @@ removeEntry (DataDir root) name =
 removeSecrets : DataDir a ->
   String ->
   <FileRead a, FileWrite a> Result String Unit
-removeSecrets (DataDir root) did = do
-  let home = "\{root}\{did}"
+removeSecrets (keys@(DataDir root)) did = do
+  let home = accountSecretsEntryOf keys did
   if not (fileExists home) then
     Ok ()
   else do
-    () <- removeIfPresent "\{home}/key.hex"
-    () <- removeIfPresent "\{home}/password"
+    () <- removeIfPresent (accountKeyOf keys did)
+    () <- removeIfPresent (accountPasswordOf keys did)
     left <- listDir home
     () <- match sort left
       [] => Ok ()

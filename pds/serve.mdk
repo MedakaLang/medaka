@@ -236,7 +236,6 @@ import shell.layout.{
   accountPasswordIn,
   accountPasswordPath,
   createAccount,
-  deletedName,
   hostedAccounts,
   layoutNames,
   readAccountKey,
@@ -246,6 +245,7 @@ import shell.layout.{
   sameDidIn,
   secretsAccountsDir,
   tombstoneDid,
+  tombstoneDirOf,
   tombstonesIn,
   writeLayout,
 }
@@ -1054,14 +1054,15 @@ admitLayout at mode (dir@(DataDir root)) = do
    hosts the DID. -}
 export
 refuseInitTombstone : DataDir d -> Account -> List String -> Result String Unit
-refuseInitTombstone (DataDir root) account tombstones =
+refuseInitTombstone dir account tombstones =
   let did = accountDid account
   match sameDidIn did tombstones
     None => Ok ()
-    Some name => Err (if name == did then
-      "--init refuses \{did}: this start would create \{root}accounts/\{did}/, but its tombstone exists at \{root}accounts/\{deletedName}/\{did}/; remove the tombstone by hand to host the DID again"
-    else
-      "--init refuses \{did}: this start would create \{root}accounts/\{did}/, but \{root}accounts/\{deletedName}/\{name}/ is the tombstone of a DID that differs from it only by case, and on a case-insensitive filesystem the two would be one directory; remove the tombstone by hand to host the DID")
+    Some name => match (accountDataDir dir account, tombstoneDirOf dir name)
+      (DataDir created, DataDir grave) => Err (if name == did then
+        "--init refuses \{did}: this start would create \{created}, but its tombstone exists at \{grave}; remove the tombstone by hand to host the DID again"
+      else
+        "--init refuses \{did}: this start would create \{created}, but \{grave} is the tombstone of a DID that differs from it only by case, and on a case-insensitive filesystem the two would be one directory; remove the tombstone by hand to host the DID")
 
 -- The accounts this start hosts once it has run: the listing, or the one
 -- `--init` creates.
