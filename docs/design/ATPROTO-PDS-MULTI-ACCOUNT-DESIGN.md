@@ -358,11 +358,17 @@ secrets/
   already written the account's key, and `secrets/accounts/D/password` holds its
   password. The verb takes the data lock, so a running server refuses it with the
   directory untouched, and it refuses, before any write and again under the lock,
-  every account the next start would refuse: a DID already hosted, a DID that
-  differs from a hosted one only by case, a handle that equals a hosted one
-  ignoring case, `requireDidHostnameCase` (which is why `--hostname` is required),
-  a key or password file wider than `0600`, a missing or empty one, and a layout-1
-  directory (which it sends to `upgrade-layout`). It then builds the account under
+  every refusal the next start would make that names or depends on the added
+  account: a DID already hosted, a DID that differs from a hosted one only by case,
+  a handle that equals a hosted one ignoring case, `requireDidHostnameCase` (which
+  is why `--hostname` is required), a key or password file wider than `0600`, a
+  missing or empty one, and a layout-1 directory (which it sends to
+  `upgrade-layout`). Two refusals are not made in full: the hostname-case check runs only
+  against the verb's own `--hostname`, because `data/` does not record the
+  server's (NB7), and files an add run as root writes cannot be told from the
+  service account's (NB19). One refusal goes beyond the next start's: a `did:web`
+  DID whose document this server can never serve, because a start would host it
+  and serve no document for it (§7). It then builds the account under
   `accounts/.staging/D/` and publishes it with the one `rename` that creates every
   account (`createAccount`), leaves its `genesis` `unplanned`, and removes the
   password file last, after the credential that replaces it is durable. The next
@@ -397,9 +403,12 @@ that differs from the account's by case (`BOB.example.com`), by a port
 (`bob.example.com:443`) or by a trailing dot (`bob.example.com.`) answers the same
 account, and a host no account holds is `404` on both well-knowns, while
 `/xrpc/_health` answers `200` for it. `did.json`'s `serviceEndpoint` is the server's own
-`--hostname`, not the account's, so a relay that crawls the server needs no request for
-the new hostname. Caddy and DNS themselves are not exercised: those steps are the
-operator's.
+`--hostname`, not the account's. Caddy and DNS themselves are not exercised: those
+steps are the operator's.
+
+**Inferred, not run against a relay.** Because `serviceEndpoint` names the server's own
+`--hostname`, a relay that crawls the server should need no request for the new
+hostname. No relay was run to check it.
 
 A hosted account whose DID is not a `did:web` on a routed hostname gets its
 repository hosted and no document served, which is today's behavior for such a

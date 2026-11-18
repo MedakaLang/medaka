@@ -1317,8 +1317,9 @@ The first `grep` prints the four event names, and the second the DID.
 
 **Tell the relay.** A relay crawls a server by its hostname, and the new
 account is reachable from the server's own name: `did.json`'s
-`serviceEndpoint` above. So a relay already crawling this server needs no
-call for the new account's hostname. With `--relay-port` the server repeats
+`serviceEndpoint` above. So a relay already crawling this server should need
+no call for the new account's hostname. That is inferred from
+`serviceEndpoint`, not run against a relay. With `--relay-port` the server repeats
 its `com.atproto.sync.requestCrawl` at every start ("Discovery: announcing to
 a relay"), which step 8 was. Without it, ask the relay yourself, with the
 **server's** hostname:
