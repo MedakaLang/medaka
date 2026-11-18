@@ -157,11 +157,7 @@ import shell.account_add as AccountAdd
 import shell.account_add.{accountAddRefusalMessage}
 import io.{writeFilePrivate}
 import lib.pbkdf2.{Kdf}
-
--- The gate greps every persisted file for this hex and for its raw bytes; it is
--- the signing key the adapter must never be able to write.
-secretHex : String
-secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
+import scratch_support.{fixtureKeyHex}
 
 accountDid : String
 accountDid = "did:plc:persistencefixture000000"
@@ -186,7 +182,7 @@ mustSecret =
   resultOrPanic
     "store_persistence: malformed secret"
     (secretKeyFromBytes
-      (resultOrPanic "store_persistence: malformed hex" (decode secretHex)))
+      (resultOrPanic "store_persistence: malformed hex" (decode fixtureKeyHex)))
 
 mustTid : String -> Tid
 mustTid text = resultOrPanic "store_persistence: malformed TID" (tidParse text)
@@ -221,7 +217,7 @@ olderRepo () =
     mustRepo
       (repoInitFromKeyBytes
         accountDid
-        (mustHex secretHex)
+        (mustHex fixtureKeyHex)
         (mustTid "3lba2s5ykxs2a"))
   let one =
     write "app.bsky.feed.post/3lba2s5ykxs2b" "first" "3lba2s5ykxs2b" base
@@ -1413,7 +1409,7 @@ crashHandle did = "\{optionOr did (stripPrefix "did:plc:" did)}.fixture.test"
 crashRepo : String -> <Sign "commit"> Repo
 crashRepo did =
   mustRepo
-    (repoInitFromKeyBytes did (mustHex secretHex) (mustTid "3lba2s5ykxs2a"))
+    (repoInitFromKeyBytes did (mustHex fixtureKeyHex) (mustTid "3lba2s5ykxs2a"))
 
 accountsRoot : String -> String
 accountsRoot dir = "\{dir}/accounts"
@@ -1461,7 +1457,7 @@ runVerbAdd dir index = match toInt index
     let forceLock = True
     let added = do
       () <- mkdirAll home
-      () <- writeFilePrivate "\{home}/key.hex" secretHex
+      () <- writeFilePrivate "\{home}/key.hex" fixtureKeyHex
       () <- writeFilePrivate "\{home}/password" "verb add fixture password\n"
       mapErr
         accountAddRefusalMessage

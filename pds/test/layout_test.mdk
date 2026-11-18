@@ -53,7 +53,7 @@ import test.{
   expectErrContains,
 }
 import test.vector_runner.{expectInScratch, inScratch}
-import scratch_support.{mustAccount}
+import scratch_support.{fixtureKeyHex, mustAccount}
 
 -- # Scratch directories
 
@@ -295,16 +295,13 @@ test "each account's directory and secrets are one component named by its DID" =
 
 -- # Creating an account
 
-secretHex : String
-secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
-
 fixtureRepo : String -> <Sign "commit"> Repo
 fixtureRepo did =
   resultOrPanic
     "layout_test: fixture repository"
     (repoInitFromKeyBytes
       did
-      (resultOrPanic "layout_test: hex" (decode secretHex))
+      (resultOrPanic "layout_test: hex" (decode fixtureKeyHex))
       (resultOrPanic "layout_test: tid" (tidParse "3lba2s5ykxs2a")))
 
 fixtureCredential : Unit -> <Kdf> CredentialRecord

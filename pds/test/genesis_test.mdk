@@ -18,6 +18,7 @@ import shell.datadir.{dataDirAt}
 import shell.genesis.{GenesisRow(..), completeAccountsGenesis}
 import shell.layout.{accountPlace}
 import test.{expectErrContains}
+import scratch_support.{fixtureKeyHex}
 
 test "a plan whose row is placed under another data directory's log is refused before anything is read" =
   let account =
@@ -29,10 +30,7 @@ test "a plan whose row is placed under another data directory's log is refused b
       "genesis_test: repository"
       (repoInitFromKeyBytes
         "did:web:genesis.example"
-        (resultOrPanic
-          "genesis_test: hex"
-          (decode
-            "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
+        (resultOrPanic "genesis_test: hex" (decode fixtureKeyHex))
         (resultOrPanic "genesis_test: tid" (tidParse "3lba2s5ykxs2a")))
   let planned = [
     GenesisRow {
