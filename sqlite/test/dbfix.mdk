@@ -85,16 +85,16 @@ engineRun d rt sql = do
   c <- parseQuery sql
   Ok (runCompound d c rt)
 
--- | `engineErrOn` over the shared fixture, decoded by `rt`.
+-- | `engineErrOn` over the shared fixture, decoded by `rt`.  A fixture that does
+--   not build is an `Err`, so a row that expects no engine error cannot pass on
+--   a broken fixture.
 export
-qErrAs : RowType a -> String -> Option DbError
-qErrAs rt sql = match db
-  Ok d => engineErrOn d rt sql
-  Err _ => None
+qErrAs : RowType a -> String -> Result DbError (Option DbError)
+qErrAs rt sql = map (d => engineErrOn d rt sql) db
 
 -- | `qErrAs` decoding to raw cells.
 export
-qErr : String -> Option DbError
+qErr : String -> Result DbError (Option DbError)
 qErr = qErrAs tCells
 
 -- | The error of a result, or `None` for an `Ok`.
