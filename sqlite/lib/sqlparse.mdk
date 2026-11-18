@@ -1,16 +1,14 @@
--- | sqlite.lib.sqlparse — a SQL *expression* parser: `String -> SqlExpr`.
+-- | sqlite.lib.sqlparse — the SQL parser: SQL text to the tree of `lib.sqlast`.
 --
--- This is the INVERSE of `lib.select`'s `render`: `render` projects a `SqlExpr`
--- to SQL text (with `?` placeholders), and this module reads SQL text back into
--- a `SqlExpr`.  It is stage 1 of the SQL front end — stage 2 (the full `SELECT`
--- statement parser) is meant to be built ON TOP of the sub-parsers exported
--- here (`sqlExpr`, `literal`, `column`, `keyword`, `symbol`, `lexeme`), not by
--- forking them.
+-- One grammar: the expression levels and the statement grammar (`SELECT`, a
+-- compound query, `INSERT`, `UPDATE`, `DELETE`, `CREATE TABLE`) are one module,
+-- so `x IN (SELECT …)` reaches the query grammar by ordinary recursion and every
+-- entry point answers the same whatever ran before it.
 --
 -- Built on the `parsec` dogfood library (`parsec/lib/parser.mdk`) via a
 -- cross-project dependency (see `sqlite/medaka.toml`).
 --
--- ## Grammar (loosest binding first — standard SQL precedence)
+-- ## Expression grammar (loosest binding first — standard SQL precedence)
 --
 -- ```
 -- expr    := orExpr
@@ -23,6 +21,7 @@
 --            | ISNULL | NOTNULL
 --            | [NOT] LIKE addExpr
 --            | [NOT] IN '(' expr (',' expr)* ')'
+--            | [NOT] IN '(' query ')'
 --            | [NOT] BETWEEN addExpr AND addExpr
 -- addExpr := mulExpr ((+ | -) mulExpr)*         -- left-assoc
 -- mulExpr := concatExpr ((* | / | %) concatExpr)*  -- left-assoc
@@ -77,6 +76,10 @@
 --   Each level starts its `defer` block with `_ <- deferPure ()`, or reaches its
 --   back-edge inside a `defer` continuation, so the recursive reference is read
 --   only when the parser runs.  See `sqlite/findings/sql-parser-expr.md` (F3).
+--   The statement grammar joins the same group (`x IN (SELECT …)` reaches
+--   `compoundP` from `inSubqueryTail`), so its values in the group
+--   (`compoundP`, `orderLimitOffset`, `selectList`, `selItem`, `orderKey`)
+--   start the same way.
 --
 -- ## Aggregate calls (stage 2)
 --
@@ -90,11 +93,71 @@
 --
 -- ## Deliberately out of scope
 --
--- Sub-queries (`IN (SELECT ...)`), the `LIKE ... ESCAPE '..'` clause, non-
--- aggregate/non-scalar function calls, `GLOB`/`MATCH`/`REGEXP`, `COLLATE`,
+-- Sub-queries other than `IN (SELECT ...)`, the `LIKE ... ESCAPE '..'` clause,
+-- non-aggregate/non-scalar function calls, `GLOB`/`MATCH`/`REGEXP`, `COLLATE`,
 -- the `->`/`->>` JSON arrow operators, bare `.5` / `1.` float forms, and
 -- text→number coercion in arithmetic (`1 + '2'`).
 -- Each is a clean parse-time `Err`, never a silent wrong answer.
+--
+-- ## Statement grammar
+--
+-- ```
+-- stmt    := select | insert | update | delete | create
+--
+-- query   := selectCore (setOp selectCore)*             -- `parseQuery` → Compound
+--            [ORDER BY orderKey (',' orderKey)*]         --   binds to the whole
+--            [LIMIT int] [OFFSET int]                    --   compound, once
+-- setOp   := UNION [ALL] | INTERSECT | EXCEPT           -- same precedence, left-assoc
+-- selectCore := SELECT [DISTINCT] selList               -- one arm; no order/limit
+--            FROM tableRef join* [WHERE expr]
+--            [GROUP BY expr (',' expr)*] [HAVING expr]
+--
+-- select  := selectCore                                 -- `parseSelect` → Select
+--            [ORDER BY orderKey (',' orderKey)*]         --   a bare single SELECT
+--            [LIMIT int] [OFFSET int]
+-- selList  := '*' | selItem (',' selItem)*
+-- selItem  := expr [alias]                        -- optional output-column alias
+-- tableRef := ident [alias]                       -- optional table alias
+-- alias    := [AS] ident                          -- AS optional; a bare ident
+--                                                  --   after the expr/table is
+--                                                  --   the alias (as in SQLite)
+-- join     := [INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN tableRef ON expr
+--           | CROSS JOIN tableRef                     -- no ON (cartesian product)
+-- orderKey := expr [ASC | DESC]
+--
+-- insert  := INSERT INTO ident [ '(' ident (',' ident)* ')' ]
+--            VALUES row (',' row)*
+-- row     := '(' expr (',' expr)* ')'
+-- update  := UPDATE ident SET ident '=' expr (',' ident '=' expr)* [WHERE expr]
+-- delete  := DELETE FROM ident [WHERE expr]
+-- create  := CREATE TABLE [guard] [main '.'] ident
+--            '(' item (',' item)* ')' [option (',' option)*]   -- lib.catalog
+-- guard   := if not exists           item   := colDef | tableConstraint
+-- option  := without rowid | strict  (both read in any case)
+-- ```
+--
+-- Every statement tolerates a trailing `;`.  `SELECT *` yields the empty
+-- `columns` list, the `Select` record's "no projection" encoding.
+--
+-- The whole statement must be consumed: after the optional `;` the parser
+-- demands end of input, so anything it cannot represent is an `Err`, never a
+-- dropped clause.  Rejected, each with a message: a set operation in
+-- `parseSelect` / `parseStmt` (use `parseQuery`); CTEs (`WITH`) and a set-op arm
+-- with no FROM; `NATURAL` joins and `JOIN ... USING (...)`; an aggregate in
+-- WHERE or in a join's ON; `SELECT *, expr`; a schema-qualified table name;
+-- `INSERT … SELECT`, an insert with a conflict clause or an upsert, `RETURNING`,
+-- default values; `UPDATE … FROM`, `ORDER BY` / `LIMIT` on an update or a
+-- delete; every DDL that is not `CREATE TABLE`, and a `CREATE TABLE` whose table
+-- has a `writeBlocker` (a constraint the write path does not enforce).
+--
+-- Every optional clause is parsed as "speculative head, then mandatory tail":
+-- `optional (keyword "WHERE")` and, once that matched, a non-optional `sqlExpr`
+-- underneath it.  The naive `optional (do { keyword "WHERE"; sqlExpr })` would
+-- swallow a broken WHERE whole and blame the failure on a far-away "expected end
+-- of input" (parsec's F5 limitation: a succeeding alternative discards the
+-- deeper failure explored beneath it).  `afterKeyword` / `commaSep1` (both from
+-- `lib.sqltoken`) / `joinClauses` / `groupByClause` / `orderByClause` all follow
+-- this shape.
 
 import parsec.lib.parser.{
   Parser,
@@ -123,15 +186,26 @@ import lib.sqltoken.{
   afterKeyword,
   keyword,
   NamePosition(..),
+  nameAt,
+  nameAtLabelled,
   qualifiedName,
   stringQualified,
   quoteName,
+  commaSep1,
 }
+import lib.catalog.{createTableP}
 import lib.dberror.{DbError(..)}
 export import lib.sqlast.{dumpExpr}
 import lib.sqlast.{
   SqlExpr(..),
-  Compound,
+  Select(..),
+  Join(..),
+  JoinKind(..),
+  SetOp(..),
+  Compound(..),
+  Stmt(..),
+  selectFromAs,
+  selectWithTail,
   bareColumn,
   qualifiedColumn,
   ColumnName(..),
@@ -160,36 +234,11 @@ import lib.wideint as W
 import i64
 
 -- ---------------------------------------------------------------------------
--- IN-subquery forward references — the sqlparse ⇄ sqlstmt knot
---
--- `expr IN (SELECT …)` needs the SELECT grammar, which lives in lib.sqlstmt —
--- and lib.sqlstmt imports THIS module (a one-way module dependency).  Both the
--- PARSE and the INLINE-RENDER back-edges are therefore tied at RUN time through
--- these two holes, which lib.sqlstmt installs from its entry points.  A hole
--- read always sits inside a run-time continuation (a `map` / `=>` lambda), so
--- building any parser or renderer here never forces the sqlstmt-side value at
--- construction (which would re-enter the module cycle).  See
--- findings/sql-in-subquery.md for why a raw deferring `Parser` (the obvious
--- approach) is NOT available: parsec does not export its `Parser` / `POk`
--- constructors, so the only way to defer is through the combinators.
+-- The inline-render back-edge into lib.sqlstmt, tied at run time
 -- ---------------------------------------------------------------------------
-
-subqueryParserHole : Ref (Parser Compound)
-subqueryParserHole =
-  Ref
-    (failWith
-      "IN (SELECT …) subqueries require the statement parser (lib.sqlstmt)")
 
 subqueryRenderHole : Ref (Compound -> String)
 subqueryRenderHole = Ref (_ => "<IN-subquery renderer not installed>")
-
--- | Install the compound-query parser used by `expr IN (SELECT …)`.  Sequenced as
---   the first step of each lib.sqlstmt parse entry.  The write lands in `map`'s
---   run-time continuation, so constructing `setSubqueryParser p` never forces `p`
---   (which would re-enter the parse cycle).
-export
-setSubqueryParser : Parser Compound -> Parser Unit
-setSubqueryParser p = deferMap (_ => subqueryParserHole := p) (deferPure ())
 
 -- | Install the compound-query INLINE renderer used by `renderSqlExpr` for an
 --   `EInSubquery` node.  Called (via a strict `let`) at each lib.sqlstmt render
@@ -197,13 +246,6 @@ setSubqueryParser p = deferMap (_ => subqueryParserHole := p) (deferPure ())
 export
 setSubqueryRenderer : (Compound -> String) -> Unit
 setSubqueryRenderer f = subqueryRenderHole := f
-
--- A parser that DEFERS to the installed compound-query parser at RUN time: the
--- hole read sits inside `map`'s continuation, so it reflects the latest install.
-subqueryParser : Parser Compound
-subqueryParser = defer
-  p <- deferMap (_ => subqueryParserHole.value) (deferPure ())
-  p
 
 -- ---------------------------------------------------------------------------
 -- Entry point
@@ -643,10 +685,10 @@ cmpSuffixTail l (Some (HCmp op)) = defer
 cmpSuffixTail l (Some (HLike neg)) = defer
   p <- addExpr
   cmpSuffixes (negateIf neg (ELike l p))
--- After `IN (` the tail is EITHER a subquery (`SELECT …`, possibly a compound) or
+-- After `IN (` the tail is either a subquery (`SELECT …`, possibly a compound) or
 -- the existing value list (`1, 2, 3`).  `inSubqueryTail` is tried first: its
--- `subqueryParser` begins with an `attempt`-wrapped `keyword "SELECT"`, so on a
--- value list it fails WITHOUT consuming and `orElse` falls cleanly to
+-- `compoundP` begins with an `attempt`-wrapped `keyword "SELECT"`, so on a
+-- value list it fails without consuming and `orElse` falls cleanly to
 -- `inValuesTail`.  A `SELECT` present-but-broken commits and its deeper failure
 -- wins parsec's farthest-failure race.
 cmpSuffixTail l (Some (HIn neg)) = defer
@@ -663,12 +705,13 @@ cmpSuffixTail l (Some (HBetween neg)) = defer
   hi <- addExpr
   cmpSuffixes (negateIf neg (EAnd (EBin OpGe l lo) (EBin OpLe l hi)))
 
--- `IN ( SELECT … )` — a non-correlated subquery.  `subqueryParser` defers to the
--- statement parser's compound-query grammar (installed via `setSubqueryParser`),
--- so `IN (SELECT … UNION SELECT …)` works too.
+-- `IN ( SELECT … )` — a non-correlated subquery, read by the compound-query
+-- grammar, so `IN (SELECT … UNION SELECT …)` works too.  A function of the
+-- left operand, so the reference to `compoundP` is read when the comparison
+-- loop runs, never while the grammar values initialise.
 inSubqueryTail : SqlExpr -> Parser SqlExpr
 inSubqueryTail l = defer
-  q <- subqueryParser
+  q <- compoundP
   _ <- symbol ")"
   deferPure (EInSubquery l q)
 
@@ -1076,6 +1119,527 @@ hasAggPair (c, r) = hasAgg c || hasAgg r
 hasAggOpt : Option SqlExpr -> Bool
 hasAggOpt None = False
 hasAggOpt (Some e) = hasAgg e
+
+-- ---------------------------------------------------------------------------
+-- Statement entry points
+-- ---------------------------------------------------------------------------
+
+-- | Parse a whole `SELECT` statement into a `Select`.  A trailing `;` is
+--   tolerated; anything else left over is an error (never a silently dropped
+--   clause).
+export
+parseSelect : String -> Result DbError Select
+parseSelect s = mapErr SqlError (runParser statement s)
+
+-- Skip leading space, read the SELECT, tolerate `;`, then demand end of input.
+statement : Parser Select
+statement = defer
+  _ <- spaces
+  sel <- selectStmt
+  _ <- optional (symbol ";")
+  _ <- endOfStatement
+  deferPure sel
+
+-- | Parse a compound (set-operation) query.  A bare single SELECT parses to a
+--   `Compound` with no arms; each `UNION [ALL]` / `INTERSECT` / `EXCEPT`
+--   appends a left-associative arm; a trailing ORDER BY / LIMIT / OFFSET binds
+--   to the whole compound.  A trailing `;` is tolerated; anything left over is
+--   an error.
+export
+parseQuery : String -> Result DbError Compound
+parseQuery s = mapErr SqlError (runParser queryStatement s)
+
+queryStatement : Parser Compound
+queryStatement = defer
+  _ <- spaces
+  q <- compoundP
+  _ <- optional (symbol ";")
+  _ <- endOfStatement
+  deferPure q
+
+-- | Parse any supported statement.  A trailing `;` is tolerated; anything left
+--   over is an error, never a silently dropped clause.
+export
+parseStmt : String -> Result DbError Stmt
+parseStmt s = mapErr SqlError (runParser statementAny s)
+
+statementAny : Parser Stmt
+statementAny = defer
+  _ <- spaces
+  st <- stmtBody
+  _ <- optional (symbol ";")
+  _ <- endOfStatement
+  deferPure st
+
+-- Demand end of input; if something is left, name it.  `orElse` keeps the
+-- farther failure, and `unsupportedTail` fails after consuming the offending
+-- word, so its message wins whenever the leftover starts with a word (`UNION`,
+-- `AS`, `RIGHT`, …).  When the leftover is punctuation, `word` fails at the same
+-- position as `eof` did, the tie goes left, and the plain "expected end of input"
+-- stands.
+endOfStatement : Parser Unit
+endOfStatement = orElse eof unsupportedTail
+
+unsupportedTail : Parser Unit
+unsupportedTail = defer
+  w <- lexeme word
+  failWith "unsupported SQL: '\{w}'"
+
+-- ---------------------------------------------------------------------------
+-- SELECT
+-- ---------------------------------------------------------------------------
+
+-- A full single SELECT: a `selectCore` (SELECT … HAVING) plus its trailing
+-- ORDER BY / LIMIT / OFFSET.  A trailing set operator (`UNION`, …) is not
+-- consumed here, so `parseSelect "… UNION …"` stops and `endOfStatement`
+-- reports the unsupported tail.
+selectStmt : Parser Select
+selectStmt = defer
+  core <- selectCore
+  (ob, lm, off) <- orderLimitOffset
+  deferPure (selectWithTail core ob lm off)
+
+-- `SELECT [DISTINCT] selList FROM tableRef join* [WHERE] [GROUP BY] [HAVING]` —
+-- one arm of a compound.  It leaves out ORDER BY / LIMIT / OFFSET: in a
+-- compound those bind to the whole query and appear only after the last arm
+-- (SQLite's rule).
+selectCore : Parser Select
+selectCore = defer
+  _ <- keyword "SELECT"
+  dist <- optional (keyword "DISTINCT")
+  cols <- selectList
+  _ <- keyword "FROM"
+  (tbl, tblAlias) <- tableRef
+  js <- joinClauses
+  w <- afterKeyword "WHERE" (predicate "WHERE")
+  gb <- groupByClause
+  h <- afterKeyword "HAVING" sqlExpr
+  deferPure (assemble tbl tblAlias js (isSome dist) cols w gb h)
+
+-- The compound-level trailing clauses (also a single SELECT's own tail):
+-- `[ORDER BY …] [LIMIT n] [OFFSET n]`, each optional, in this order.
+orderLimitOffset : Parser (List (SqlExpr, Bool), Option Int, Option Int)
+orderLimitOffset = defer
+  _ <- deferPure ()
+  ob <- orderByClause
+  lm <- afterKeyword "LIMIT" intLit
+  off <- afterKeyword "OFFSET" intLit
+  deferPure (ob, lm, off)
+
+-- ---------------------------------------------------------------------------
+-- Compound queries: `selectCore ( (UNION [ALL] | INTERSECT | EXCEPT) selectCore )*`
+-- with a single trailing ORDER BY / LIMIT / OFFSET binding to the whole result.
+-- ---------------------------------------------------------------------------
+
+compoundP : Parser Compound
+compoundP = defer
+  _ <- deferPure ()
+  first <- selectCore
+  arms <- setOpArms
+  (ob, lm, off) <- orderLimitOffset
+  deferPure (Compound first arms ob lm off)
+
+-- A committed loop of `setOp selectCore` arms — "speculative head, then
+-- mandatory tail", like every other clause loop in this module: once a set
+-- operator matched, the `selectCore` under it is non-optional, so a broken arm
+-- is a real error rather than a silent backtrack.
+setOpArms : Parser (List (SetOp, Select))
+setOpArms = defer
+  m <- optional setOpHead
+  setOpArmsStep m
+
+setOpArmsStep : Option SetOp -> Parser (List (SetOp, Select))
+setOpArmsStep None = deferPure []
+setOpArmsStep (Some op) = defer
+  sel <- selectCore
+  rest <- setOpArms
+  deferPure ((op, sel) :: rest)
+
+-- `UNION [ALL] | INTERSECT | EXCEPT`.  `keyword` is `attempt`-wrapped (fails
+-- without consuming), so `choice` and the enclosing `optional` decline cleanly
+-- when the next token is ORDER BY / end-of-input instead.
+setOpHead : Parser SetOp
+setOpHead = choice [unionHead, intersectHead, exceptHead]
+
+unionHead : Parser SetOp
+unionHead = defer
+  _ <- keyword "UNION"
+  allKw <- optional (keyword "ALL")
+  deferPure (unionOp allKw)
+
+unionOp : Option Unit -> SetOp
+unionOp (Some _) = OpUnionAll
+unionOp None = OpUnion
+
+intersectHead : Parser SetOp
+intersectHead = defer
+  _ <- keyword "INTERSECT"
+  deferPure OpIntersect
+
+exceptHead : Parser SetOp
+exceptHead = defer
+  _ <- keyword "EXCEPT"
+  deferPure OpExcept
+
+-- `SELECT *` (⇒ the empty projection list) or a comma-separated list of projection
+-- items, each an expression with an optional output alias (`expr [AS] name`).
+-- The mixed `SELECT *, expr` form is not accepted: `starList` succeeds on the
+-- `*`, and the `,` then fails against `FROM`.  The `Select` record has no way
+-- to say "all columns and these extras".
+selectList : Parser (List (SqlExpr, Option String))
+selectList = defer
+  _ <- deferPure ()
+  orElse starList (commaSep1 selItem)
+
+starList : Parser (List (SqlExpr, Option String))
+starList = defer
+  _ <- symbol "*"
+  deferPure []
+
+-- One projection item: an expression, then an optional output alias.  `AS` is
+-- optional — a bare identifier after the expression is the alias (`count(*) n`),
+-- exactly as in SQLite.
+selItem : Parser (SqlExpr, Option String)
+selItem = defer
+  _ <- deferPure ()
+  e <- sqlExpr
+  a <- aliasOpt PosSelectAlias
+  deferPure (e, a)
+
+-- ---------------------------------------------------------------------------
+-- Aliases (shared by projection items, the FROM table, and each JOIN table)
+--
+-- `AS` is optional: `x AS y` and `x y` both alias `x` as `y`.  Parsed with the
+-- "optional head, then mandatory tail" discipline so a committed `AS` with a
+-- missing alias is a real error rather than a silent backtrack:
+--
+--   * if `AS` is present, an alias identifier is mandatory (`aliasWord`, no
+--     `orElse` fallback beneath it, so its failure propagates);
+--   * if `AS` is absent, the alias is a speculative bare word — `aliasWord` is
+--     `attempt`-wrapped, so a reserved word / clause keyword (`WHERE`, `JOIN`,
+--     `FROM`, `ON`, …) or punctuation backtracks cleanly to "no alias".
+-- ---------------------------------------------------------------------------
+
+-- `bare` is where a bare alias stands (a result column or a table): after `AS`
+-- any name `sqlite3` takes there is one.
+aliasOpt : NamePosition -> Parser (Option String)
+aliasOpt bare = defer
+  hasAs <- optional (keyword "AS")
+  aliasAfterAs bare hasAs
+
+aliasAfterAs : NamePosition -> Option Unit -> Parser (Option String)
+aliasAfterAs _ (Some _) = deferMap Some (aliasWord PosName)
+aliasAfterAs bare None = optional (aliasWord bare)
+
+-- An unqualified alias: a quoted name, a string, or a bare word the position
+-- does not read as a keyword.  `nameAtLabelled` is `attempt`-wrapped, so a
+-- keyword (`WHERE`, `JOIN`, `FROM`, `ON`, …) or punctuation backtracks cleanly
+-- to "no alias".
+aliasWord : NamePosition -> Parser String
+aliasWord pos = nameAtLabelled "expected an alias name" pos
+
+-- A table reference: a table name with an optional alias (users, `users u`,
+-- `users AS u`).
+tableRef : Parser (String, Option String)
+tableRef = defer
+  tbl <- tableName
+  a <- aliasOpt PosTableAlias
+  deferPure (tbl, a)
+
+-- A table name: one name, quoted or a bare word `sqlite3` takes there.  A
+-- schema-qualified `main.users` is rejected — `Select.from` is a single table
+-- name and the engine has no schema concept, so accepting it would silently
+-- ignore the schema.  A quoted `"main.users"` is the one table of that name.
+tableName : Parser String
+tableName = defer
+  parts <- qualifiedName PosName PosName PosName
+  tableNameCheck parts
+
+tableNameCheck : (Option String, String) -> Parser String
+tableNameCheck (Some q, n) =
+  failWith "schema-qualified table name '\{q}.\{n}' is not supported"
+tableNameCheck (None, n) = deferPure n
+
+-- A predicate slot (WHERE / ON) — an expression that may not contain an
+-- aggregate.  SQL forbids it (an aggregate is not a per-row value), and catching
+-- it here beats letting the executor discover it three phases later.
+predicate : String -> Parser SqlExpr
+predicate slot = defer
+  e <- sqlExpr
+  predicateCheck slot e
+
+predicateCheck : String -> SqlExpr -> Parser SqlExpr
+predicateCheck slot e =
+  if hasAgg e then
+    failWith "aggregate functions are not allowed in \{slot} — use HAVING"
+  else
+    deferPure e
+
+-- ---------------------------------------------------------------------------
+-- JOIN clauses (a committed loop)
+-- ---------------------------------------------------------------------------
+
+joinClauses : Parser (List Join)
+joinClauses = defer
+  k <- optional joinHead
+  joinClausesStep k
+
+joinClausesStep : Option JoinKind -> Parser (List Join)
+joinClausesStep None = deferPure []
+joinClausesStep (Some k) = defer
+  (tbl, alias) <- tableRef
+  e <- joinCondition k
+  rest <- joinClauses
+  deferPure (Join { table = tbl, kind = k, alias = alias, on = e } :: rest)
+
+-- A join's condition.  Every kind but CROSS requires an `ON` predicate; a CROSS
+-- join takes none (SQL's unconditional cartesian product), so it parses no `ON`
+-- and carries a placeholder `1` that the executor and renderers both ignore.  A
+-- stray `ON` after `CROSS JOIN tbl` is then left unconsumed and surfaces as a
+-- loud parse error downstream, rather than being silently accepted.
+joinCondition : JoinKind -> Parser SqlExpr
+joinCondition JCross = deferPure (ELit (LInt 1))
+joinCondition _ = defer
+  _ <- joinOnKeyword
+  predicate "a JOIN's ON"
+
+-- A join's condition keyword.  Only `ON` is supported; a `USING (...)` clause is
+-- named explicitly as unsupported (as `NATURAL` is), rather than
+-- surfacing the bare "expected keyword 'ON'".  `usingReject` consumes `USING`
+-- before failing, so its (deeper) message wins `orElse`'s farthest-failure race.
+joinOnKeyword : Parser Unit
+joinOnKeyword = orElse usingReject (keyword "ON")
+
+usingReject : Parser Unit
+usingReject = defer
+  _ <- keyword "USING"
+  failWith
+    "JOIN ... USING (...) is not supported — use an explicit ON predicate"
+
+-- `[INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER] | CROSS] JOIN`.  A bare
+-- `JOIN` is an inner join, as in SQL; SQLite canonicalizes a right or full outer
+-- join to `RIGHT`/`FULL`, so `OUTER` is parsed and discarded.  `attempt`
+-- rewinds the reported position so that "no join here" does not out-rank a real
+-- failure further along.
+joinHead : Parser JoinKind
+joinHead =
+  attempt
+    (choice [innerHead, leftHead, rightHead, fullHead, crossHead, plainHead])
+
+innerHead : Parser JoinKind
+innerHead = defer
+  _ <- keyword "INNER"
+  _ <- keyword "JOIN"
+  deferPure JInner
+
+leftHead : Parser JoinKind
+leftHead = defer
+  _ <- keyword "LEFT"
+  _ <- optional (keyword "OUTER")
+  _ <- keyword "JOIN"
+  deferPure JLeft
+
+rightHead : Parser JoinKind
+rightHead = defer
+  _ <- keyword "RIGHT"
+  _ <- optional (keyword "OUTER")
+  _ <- keyword "JOIN"
+  deferPure JRight
+
+fullHead : Parser JoinKind
+fullHead = defer
+  _ <- keyword "FULL"
+  _ <- optional (keyword "OUTER")
+  _ <- keyword "JOIN"
+  deferPure JFull
+
+crossHead : Parser JoinKind
+crossHead = defer
+  _ <- keyword "CROSS"
+  _ <- keyword "JOIN"
+  deferPure JCross
+
+plainHead : Parser JoinKind
+plainHead = defer
+  _ <- keyword "JOIN"
+  deferPure JInner
+
+-- ---------------------------------------------------------------------------
+-- GROUP BY / ORDER BY / LIMIT / OFFSET
+-- ---------------------------------------------------------------------------
+
+groupByClause : Parser (List SqlExpr)
+groupByClause = defer
+  k <- optional groupByHead
+  groupByStep k
+
+groupByHead : Parser Unit
+groupByHead = attempt (defer
+  _ <- keyword "GROUP"
+  keyword "BY")
+
+groupByStep : Option Unit -> Parser (List SqlExpr)
+groupByStep None = deferPure []
+groupByStep (Some _) = commaSep1 sqlExpr
+
+orderByClause : Parser (List (SqlExpr, Bool))
+orderByClause = defer
+  k <- optional orderByHead
+  orderByStep k
+
+orderByHead : Parser Unit
+orderByHead = attempt (defer
+  _ <- keyword "ORDER"
+  keyword "BY")
+
+orderByStep : Option Unit -> Parser (List (SqlExpr, Bool))
+orderByStep None = deferPure []
+orderByStep (Some _) = commaSep1 orderKey
+
+-- `expr [ASC | DESC]`; the direction defaults to ASC, as in SQL.
+orderKey : Parser (SqlExpr, Bool)
+orderKey = defer
+  _ <- deferPure ()
+  e <- sqlExpr
+  d <- optional sortDir
+  deferPure (e, ascOf d)
+
+sortDir : Parser Bool
+sortDir = orElse ascKw descKw
+
+ascKw : Parser Bool
+ascKw = defer
+  _ <- keyword "ASC"
+  deferPure True
+
+descKw : Parser Bool
+descKw = defer
+  _ <- keyword "DESC"
+  deferPure False
+
+ascOf : Option Bool -> Bool
+ascOf None = True
+ascOf (Some b) = b
+
+-- A bare non-negative integer (LIMIT / OFFSET).  Not `literal`: a `LIMIT 'x'`
+-- must be an error, not a silently-ignored text bind.  (Nor is it an
+-- expression: SQLite allows `LIMIT expr`, `Select.limit` is an `Option Int`.)
+intLit : Parser Int
+intLit = label "expected a non-negative integer" (attempt (lexeme intDigits))
+
+intDigits : Parser Int
+intDigits = defer
+  ds <- many1 digit
+  intOf (fromChars ds)
+
+intOf : String -> Parser Int
+intOf s = match toInt s
+  Some n => deferPure n
+  None => failWith "malformed integer '\{s}'"
+
+-- The parsed pieces of one `selectCore` as a `Select`: the record's one default
+-- (`selectFromAs`) updated with each clause.
+assemble : String ->
+  Option String ->
+  List Join ->
+  Bool ->
+  List (SqlExpr, Option String) ->
+  Option SqlExpr ->
+  List SqlExpr ->
+  Option SqlExpr ->
+  Select
+assemble tbl tblAlias js dist cols w gb h =
+  let base = selectFromAs tbl tblAlias
+  { base |
+    joins = js,
+    columns = map fst cols,
+    columnAliases = map snd cols,
+    distinct = dist,
+    where_ = w,
+    groupBy = gb,
+    having = h,
+  }
+
+-- ---------------------------------------------------------------------------
+-- INSERT / UPDATE / DELETE / CREATE TABLE
+-- ---------------------------------------------------------------------------
+
+-- The dispatcher.  `label` only rewrites a failure that consumed nothing, so a
+-- statement that picked its branch and then failed deeper (a broken VALUES list,
+-- say) keeps its own, more specific message.
+stmtBody : Parser Stmt
+stmtBody =
+  label
+    "expected SELECT, INSERT, UPDATE, DELETE or CREATE TABLE"
+    (choice [
+      selectBranch, insertBranch, updateBranch, deleteBranch, createBranch
+    ])
+
+selectBranch : Parser Stmt
+selectBranch = defer
+  sel <- selectStmt
+  deferPure (SSelect sel)
+
+createBranch : Parser Stmt
+createBranch = defer
+  (guard, t) <- createTableP
+  _ <- refuseBlocked t.writeBlocker
+  deferPure (SCreate guard t)
+
+-- The reader accepts a table with a constraint this library does not enforce;
+-- as a statement it is refused, so a parsed `SCreate` is always writable and
+-- `renderStmt` never drops a clause.
+refuseBlocked : Option String -> Parser Unit
+refuseBlocked None = deferPure ()
+refuseBlocked (Some why) = failWith why
+
+insertBranch : Parser Stmt
+insertBranch = defer
+  _ <- keyword "INSERT"
+  _ <- keyword "INTO"
+  tbl <- tableName
+  cols <- optional insertCols
+  _ <- keyword "VALUES"
+  rows <- commaSep1 valuesRow
+  deferPure (SInsert tbl cols rows)
+
+insertCols : Parser (List String)
+insertCols = defer
+  _ <- symbol "("
+  ns <- commaSep1 (nameAt PosName)
+  _ <- symbol ")"
+  deferPure ns
+
+valuesRow : Parser (List SqlExpr)
+valuesRow = defer
+  _ <- symbol "("
+  es <- commaSep1 sqlExpr
+  _ <- symbol ")"
+  deferPure es
+
+updateBranch : Parser Stmt
+updateBranch = defer
+  _ <- keyword "UPDATE"
+  tbl <- tableName
+  _ <- keyword "SET"
+  asgs <- commaSep1 setAssign
+  w <- afterKeyword "WHERE" (predicate "WHERE")
+  deferPure (SUpdate tbl asgs w)
+
+setAssign : Parser (String, SqlExpr)
+setAssign = defer
+  col <- nameAt PosName
+  _ <- symbol "="
+  e <- sqlExpr
+  deferPure (col, e)
+
+deleteBranch : Parser Stmt
+deleteBranch = defer
+  _ <- keyword "DELETE"
+  _ <- keyword "FROM"
+  tbl <- tableName
+  w <- afterKeyword "WHERE" (predicate "WHERE")
+  deferPure (SDelete tbl w)
 
 -- ---------------------------------------------------------------------------
 -- renderSqlExpr : the inverse projection (literals INLINED)

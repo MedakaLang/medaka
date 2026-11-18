@@ -372,6 +372,21 @@ selectFromAs tbl alias = Select {
   columnAliases = [],
 }
 
+-- | A single SELECT with a compound's trailing clauses attached: the ORDER BY
+--   keys appended, the LIMIT and OFFSET set where given.  A one-arm `Compound`
+--   is this `Select`; the parser and the executor both fold it this way.
+export
+selectWithTail : Select ->
+  List (SqlExpr, Bool) ->
+  Option Int ->
+  Option Int ->
+  Select
+selectWithTail sel ob lm off = { sel |
+  orderBy = sel.orderBy ++ ob,
+  limit = orElse lm sel.limit,
+  offset = orElse off sel.offset,
+}
+
 -- ---------------------------------------------------------------------------
 -- The SQL text of the keywords and literals
 -- ---------------------------------------------------------------------------
