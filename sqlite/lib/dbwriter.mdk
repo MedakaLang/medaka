@@ -573,7 +573,7 @@ rowidFor None autoRowid _ = Ok autoRowid
 rowidFor (Some p) _ cells = match get p cells
   None => Err (SqlError "IPK column index out of range for row")
   Some (CInt v) => Ok v
-  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
+  Some (CInt64 x) => Err (W.rowidRangeError x)
   Some CNull =>
     Err (Mismatch "INTEGER PRIMARY KEY column must be a non-NULL integer")
   Some _ => Err (Mismatch "INTEGER PRIMARY KEY column must be an integer")

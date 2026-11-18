@@ -358,7 +358,7 @@ rowidOfRow : Option Int -> Int -> List Cell -> Result DbError Int
 rowidOfRow None auto _ = Ok auto
 rowidOfRow (Some p) _ cells = match get p cells
   Some (CInt v) => Ok v
-  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
+  Some (CInt64 x) => Err (W.rowidRangeError x)
   _ =>
     Err
       (Mismatch

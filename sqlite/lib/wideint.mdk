@@ -9,6 +9,7 @@
 
 import i64 as I64
 import string.{toChars}
+import lib.dberror.{DbError(..)}
 
 -- | The `I64` an `Int` spells.
 export
@@ -220,9 +221,11 @@ bytesGo _ 0 acc = acc
 bytesGo x k acc =
   bytesGo (I64.shiftRight x 8) (k - 1) (small (I64.bitAnd x 255) :: acc)
 
--- | Why an integer primary key outside `Int` is refused: the library carries a
---   rowid as an `Int`, so it reads and writes the 63-bit part of SQLite's range.
+-- | The refusal of an integer primary key outside `Int`: the library carries a
+--   rowid as an `Int`, so it reads and writes the 63-bit part of SQLite's range,
+--   and `sqlite3` runs the rest (`Unsupported`, not a wrong statement).
 export
-rowidRangeMessage : I64 -> String
-rowidRangeMessage x =
-  "INTEGER PRIMARY KEY \{x} is outside the rowid range this library supports (-4611686018427387904 .. 4611686018427387903)"
+rowidRangeError : I64 -> DbError
+rowidRangeError x =
+  Unsupported
+    "INTEGER PRIMARY KEY \{x} is outside the rowid range this library supports (-4611686018427387904 .. 4611686018427387903)"

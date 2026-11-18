@@ -683,7 +683,7 @@ rowWithRowid t (Some (i, name)) next cells = match get i cells
     Err (Internal "internal: IPK column \{intToString i} missing from row")
   Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
   Some (CInt v) => Ok (v, cells)
-  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
+  Some (CInt64 x) => Err (W.rowidRangeError x)
   Some _ =>
     Err
       (Mismatch
