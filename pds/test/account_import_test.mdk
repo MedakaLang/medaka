@@ -87,7 +87,6 @@ import shell.account_import.{
   ImportObservation(..),
   ImportOutcome(..),
   ImportRefusal(..),
-  ImportSource(..),
   ImportStep(..),
   KeyHere(..),
   accountImportRefusalMessage,
@@ -98,7 +97,9 @@ import shell.account_import.{
   requireServedImport,
   runAccountImport,
 }
-import shell.account_load.{loadBlobs, loadCredential, loadRepo}
+import shell.account_load.{
+  LoadedAccount(..), loadBlobs, loadCredential, loadRepo
+}
 import shell.account_status.{
   AccountStatusRefusal(..),
   activateIn,
@@ -111,6 +112,7 @@ import shell.datadir.{DataDir, dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.keygen.{keygenRefusePath}
 import shell.layout.{
+  AccountState(..),
   ExportsState(..),
   Layout(..),
   ListingRefusal(..),
@@ -176,21 +178,23 @@ fixtureCredential = resultOrPanic "account_import_test: fixture credential" (do
   credentialFromParts salt 1 digest)
 
 -- A bundle with nothing optional: no blobs, no preferences, active.
-bareSource : ImportSource
-bareSource = ImportSource {
+bareSource : LoadedAccount
+bareSource = LoadedAccount {
   account = importer,
-  head = cidForRaw (encodeUtf8 "imported head"),
-  blocks = [],
-  blobs = [],
-  credential = fixtureCredential,
-  preferences = [],
-  genesis = genesisComplete,
-  status = statusUnplanned StatusActive,
+  state = AccountState {
+    head = cidForRaw (encodeUtf8 "imported head"),
+    blocks = [],
+    blobs = [],
+    credential = fixtureCredential,
+    preferences = [],
+    genesis = genesisComplete,
+    status = Some (statusUnplanned StatusActive),
+  },
 }
 
 -- `bareSource` holding `blobs`.
-withBlobs : List (Cid, String, Bytes) -> ImportSource
-withBlobs blobs = { bareSource | blobs = blobs }
+withBlobs : List (Cid, String, Bytes) -> LoadedAccount
+withBlobs blobs = { bareSource | state = { bareSource.state | blobs = blobs } }
 
 -- Layout 2 hosting `resident`, no tombstone, nothing staged, `exports/` at
 -- 0700, a bundle that loads, no blob on the server, no key and no password

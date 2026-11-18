@@ -52,18 +52,14 @@
 
 import bytes as B
 import bytes.{Bytes}
-import json.{Json}
 import lib.addressing.{
   UnservedDidWeb,
   unservedDidWeb,
   unservedDidWebMessage,
 }
-import lib.blockstore.{blockStoreEntries}
 import lib.cid.{Cid, cidToString}
-import lib.credential.{CredentialRecord}
 import lib.genesis_progress.{GenesisProgress, progressRefusalMessage}
 import lib.hosting.{Account, accountDid, accountHandle}
-import lib.repo.{repoCommitCid, repoLatestCommit, repoStore}
 import lib.resource_limits.{
   maxAccountBlobBytes,
   maxBlobBytes,
@@ -76,17 +72,12 @@ import lib.status_progress.{
   statusComplete,
   statusValue,
 }
-import lib.store.{
-  Store,
-  storeBlobEntries,
-  storeBlobMimeType,
-  storeFromRepo,
-}
 import shell.account_load.{
+  LoadFault(..),
+  LoadedAccount(..),
   accountEntriesRefusal,
-  loadBlobs,
-  loadCredential,
-  loadRepo,
+  loadAccountState,
+  loadFaultDetail,
 }
 import shell.blobfile.{blobFileBytes, blobFileNonRegular}
 import shell.datadir.{
@@ -111,7 +102,6 @@ import shell.dirlock.{
 import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   AccountCollision(..),
-  AccountState(..),
   ExportsState(..),
   KeyFile(..),
   Layout(..),
@@ -154,7 +144,6 @@ import shell.layout.{
   writeAccountKeyOf,
   writeLayout,
 }
-import shell.persist.{persistLoadPreferences}
 import string.{join}
 
 -- | One durable step of an import, in the order they run.
@@ -211,22 +200,6 @@ public export data ImportOutcome =
   ImportOutcome String String StatusValue (List ImportStep) LockOutcome
   deriving (Eq, Debug)
 
-{- | What a bundle holds, as the start's loaders admitted it: the account its
-   listing admitted, the repository's head and every block its directory
-   holds, the blobs with their declared types, the credential, the
-   preferences, and the `genesis` and `status` progress the import writes in
-   place of the bundle's (`importedProgress`). -}
-public export data ImportSource = ImportSource {
-  account : Account,
-  head : Cid,
-  blocks : List (Cid, Bytes),
-  blobs : List (Cid, String, Bytes),
-  credential : CredentialRecord,
-  preferences : List Json,
-  genesis : GenesisProgress,
-  status : StatusProgress,
-}
-
 {- | Why a bundle cannot be hosted: its repository does not load under its
    key, its credential is missing or refused, or anything else about it (its
    shape, its key, its listing, its blobs, its preferences, its progress). -}
@@ -263,7 +236,7 @@ public export data ImportObservation = ImportObservation {
   staged : Bool,
   staging : Option String,
   exports : ExportsState,
-  bundle : Result BundleFault ImportSource,
+  bundle : Result BundleFault LoadedAccount,
   serverBlobs : Result String Int,
   key : KeyHere,
   password : Bool,
@@ -309,7 +282,7 @@ planAccountImport did o = do
     ExportsOver mode => Err (ImportExportsWide mode)
   source <- mapErr bundleRefusal o.bundle
   () <- refuseCollision source.account hosted
-  () <- refuseBlobs source.blobs o.serverBlobs
+  () <- refuseBlobs source.state.blobs o.serverBlobs
   () <- match o.key
     KeyHereUnreadable message => Err (ImportKeyUnreadable message)
     OtherKeyHere => Err (ImportKeyDiffers did)
@@ -446,7 +419,9 @@ blobBytesOf dir account = blobFileBytes (accountDataDir dir account)
    would drop without a word), the key, the listing, and the loaders under the
    key. -}
 export
-loadBundle : DataDir e -> String -> <FileRead e> Result BundleFault ImportSource
+loadBundle : DataDir e ->
+  String ->
+  <FileRead e> Result BundleFault LoadedAccount
 loadBundle exports did = do
   let bundle = bundleDirOf exports did
   let home = accountDirOf (bundleDataDir bundle) did
@@ -470,24 +445,26 @@ loadBundle exports did = do
   () <- mapErr BundleUnfit (requireRegularIn secrets keyFileName)
   key <- mapErr BundleUnfit (readSigningKeyAt (bundleKeyOf exports did))
   account <- mapErr BundleUnfit (bundleAccount bundle did)
-  repo <- mapErr BundleRepository (loadRepo home did key)
-  store <- mapErr BundleUnfit (loadBlobs (storeFromRepo repo) home)
-  credential <- mapErr BundleCredential (loadCredential home)
-  preferences <- mapErr BundleUnfit (persistLoadPreferences home)
-  statusText <- mapErr BundleUnfit (readIfPresent home statusName)
+  state <- mapErr bundleLoadFault (loadAccountState home did key bundleProgress)
+  Ok LoadedAccount { account = account, state = state }
+
+-- The refusal of the loader that refused the bundle's state.
+bundleLoadFault : LoadFault -> BundleFault
+bundleLoadFault (LoadRepository message) = BundleRepository message
+bundleLoadFault (LoadCredential message) = BundleCredential message
+bundleLoadFault fault = BundleUnfit (loadFaultDetail fault)
+
+-- The `genesis` and `status` an imported account holds: the bundle's own
+-- `status` text decides them (`importedProgress`), and the bundle's `genesis`
+-- is not read.
+bundleProgress : DataDir e ->
+  <FileRead e> Result String (GenesisProgress, Option StatusProgress)
+bundleProgress home = do
+  statusText <- readIfPresent home statusName
   (genesis, status) <- mapErr
-    (refusal => BundleUnfit (progressRefusalMessage refusal))
+    progressRefusalMessage
     (importedProgress statusText)
-  Ok ImportSource {
-    account = account,
-    head = repoCommitCid (repoLatestCommit repo),
-    blocks = blockStoreEntries (repoStore repo),
-    blobs = blobRows store,
-    credential = credential,
-    preferences = preferences,
-    genesis = genesis,
-    status = status,
-  }
+  Ok (genesis, Some status)
 
 -- The one account the bundle's `data/` hosts, admitted by `hostedAccounts`
 -- (the handle through `makeAccount`, `genesis` and `status` decoded); its
@@ -503,14 +480,6 @@ bundleAccount bundle did = match hostedAccounts (bundleDataDir bundle)
   Ok accounts =>
     Err
       "the bundle's data/accounts/ hosts \{join ", " (map accountDid accounts)}, not exactly \{did}"
-
--- The blobs a store holds, each with the type it declared.
-blobRows : Store -> List (Cid, String, Bytes)
-blobRows store =
-  filterMap
-    ((cid, bytes) =>
-      map (mimeType => (cid, mimeType, bytes)) (storeBlobMimeType cid store))
-    (storeBlobEntries store)
 
 -- What is at `did`'s key path under `keys`, against the bundle's key. Each
 -- directory on the way is graded from its parent's listing; a `secrets/
@@ -567,7 +536,7 @@ export
 applyAccountImport : DataDir d ->
   DataDir a ->
   DataDir e ->
-  ImportSource ->
+  LoadedAccount ->
   List ImportStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a, FileRead e> Result ImportRefusal Unit
 applyAccountImport dir keys exports source steps =
@@ -581,7 +550,7 @@ applyAccountImport dir keys exports source steps =
 applyStep : DataDir d ->
   DataDir a ->
   DataDir e ->
-  ImportSource ->
+  LoadedAccount ->
   ImportStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a, FileRead e> Result String Unit
 applyStep dir keys exports source step =
@@ -592,21 +561,8 @@ applyStep dir keys exports source step =
       () <- ensureDirIn (rootOf keys) (accountSecretsEntryOf keys did)
       bytes <- readHexBytes "signing key" (bundleKeyOf exports did)
       writeAccountKeyOf keys did bytes
-    StageImportedAccount => stageAccount dir source.account (stateOf source)
+    StageImportedAccount => stageAccount dir source.account source.state
     CommitImportedAccount => commitAccount dir source.account
-
--- What the stager writes for `source`: everything the loaders admitted, and
--- the progress `importedProgress` decided.
-stateOf : ImportSource -> AccountState
-stateOf source = AccountState {
-  head = source.head,
-  blocks = source.blocks,
-  blobs = source.blobs,
-  credential = source.credential,
-  preferences = source.preferences,
-  genesis = source.genesis,
-  status = Some source.status,
-}
 
 -- # The verb
 
@@ -643,9 +599,16 @@ runAccountImport force dir keys exports did = do
     (ImportOutcome
       (accountDid source.account)
       (accountHandle source.account)
-      (statusValue source.status)
+      (announcedValue source)
       under
       outcome)
+
+-- The status the next start announces for the imported account: the one
+-- `importedProgress` decided. A state with no `status` file is active.
+announcedValue : LoadedAccount -> StatusValue
+announcedValue source = match source.state.status
+  Some progress => statusValue progress
+  None => StatusActive
 
 -- # Rendering
 
