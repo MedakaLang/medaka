@@ -1,0 +1,1139 @@
+{- | `shell.account_export`: writing one hosted account, with its key, to a
+   bundle under `exports/<did>/` with the server stopped, `pdsd account
+   export`. Rows BK0-BK4 are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`, section
+   "Sequence (8)-(9): `account export`, `account import`".
+
+   Two halves. The plan is pure and graded row by row, one case per refusal,
+   each matched by constructor over an `ExportObservation` the case builds;
+   so are the refusal texts. The verb itself runs whole over scratch
+   directories holding `data/`, `secrets/accounts/` and `exports/`, whose
+   account is made by `account add` and then given records, blobs,
+   preferences, sessions and a status: the bundle read back through
+   `shell.account_load` equals the source, holds no sessions, and holds its
+   key and files at mode 0600; every refusal the disk can produce leaves the
+   three trees byte-identical, the lock included; and an interruption after
+   each durable step followed by a re-run reaches the bundle an
+   uninterrupted run writes.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, links and fifos by ln and mkfifo, and the genesis commit is
+   signed, none of which the interpreter binds. -}
+
+import bytes.{Bytes, encodeUtf8}
+import fs.{mkdirAll}
+import hex.{decode, encode}
+import io.{writeFilePrivate}
+import json.{Json(..), jArray, jObject, stringify}
+import list.{endsWith, sort, take, zip}
+import string.{contains, lines, startsWith, trim}
+import time.{now}
+import lib.cid.{cidForRaw, cidToString}
+import lib.credential.{CredentialRecord, credentialFromParts}
+import lib.dagcbor.{DagCbor(..)}
+import lib.genesis_progress.{GenesisProgress, genesisComplete}
+import lib.hosting.{Account, accountDid}
+import lib.pbkdf2.{Kdf}
+import lib.repo.{
+  repoCommitCid,
+  repoCreate,
+  repoExportBlocks,
+  repoLatestCommit,
+  repoMutationState,
+}
+import lib.sign.{Sign}
+import lib.status_progress.{
+  StatusProgress,
+  StatusValue(..),
+  statusComplete,
+}
+import lib.store.{
+  Store,
+  SessionRow(..),
+  storeBlobEntries,
+  storeBlobMimeType,
+  storeFromRepo,
+}
+import lib.tid.{Tid, tidEncode}
+import serve.{accountExportLine, hostedPasswordVerifies, newAccountFor}
+import shell.account_add.{AddOutcome, runAccountAdd}
+import shell.account_export.{
+  ExportObservation(..),
+  ExportOutcome(..),
+  ExportRefusal(..),
+  ExportSource(..),
+  ExportStep(..),
+  ExportsState(..),
+  KeyState(..),
+  accountExportRefusalMessage,
+  applyAccountExport,
+  observeAccountExport,
+  planAccountExport,
+  requireSamePlan,
+  runAccountExport,
+}
+import shell.account_load.{loadBlobs, loadCredential, loadRepo}
+import shell.blobfile.{blobFileWrite}
+import shell.datadir.{DataDir, EntryKind(..), dataDirAt}
+import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.layout.{
+  Layout(..),
+  ListingRefusal(..),
+  accountDataDir,
+  accountDirOf,
+  bundleDataDir,
+  bundleDirOf,
+  readAccountKey,
+  readGenesisProgress,
+  readHostedStatus,
+  readSigningKeyAt,
+  writeStatusProgress,
+}
+import shell.persist.{
+  credentialPath,
+  persistLoad,
+  persistLoadPreferences,
+  persistPreferences,
+  persistSave,
+  persistSessions,
+}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectSatisfies,
+  expectTrue,
+  fail,
+}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{
+  dataOf,
+  fixtureKeyHex,
+  keysOf,
+  mustAccount,
+  run,
+  treeRows,
+  treeRowsSansLock,
+}
+
+-- # Fixture accounts
+
+didExported : String
+didExported = "did:web:export.example"
+
+-- The account every case exports.
+exporter : Account
+exporter = mustAccount didExported "export.test"
+
+-- A hosted account that is not exported.
+bystander : Account
+bystander = mustAccount "did:web:bystander.example" "bystander.test"
+
+-- # The plan
+
+-- A credential no login is graded against, built from fixed parts.
+fixtureCredential : CredentialRecord
+fixtureCredential = resultOrPanic "account_export_test: fixture credential" (do
+  salt <- decode "00000000000000000000000000000000"
+  digest <- decode
+    "0000000000000000000000000000000000000000000000000000000000000000"
+  credentialFromParts salt 1 digest)
+
+-- A source with nothing optional: no `status`, no blobs, no preferences.
+bareSource : ExportSource
+bareSource = ExportSource {
+  account = exporter,
+  head = cidForRaw (encodeUtf8 "head"),
+  blocks = [],
+  blobs = [],
+  credential = fixtureCredential,
+  preferences = [],
+  genesis = genesisComplete,
+  status = None,
+}
+
+-- A source with everything optional.
+fullSource : ExportSource
+fullSource = { bareSource |
+  blobs = [(cidForRaw (encodeUtf8 "blob"), "image/png", encodeUtf8 "blob")],
+  preferences = [JString "p"],
+  status = Some (statusComplete StatusActive),
+}
+
+-- A source with blobs only.
+blobSource : ExportSource
+blobSource = { bareSource | blobs = fullSource.blobs }
+
+-- Layout 2 hosting the account, `exports/` ready, no bundle, a usable key.
+readyObserved : ExportObservation
+readyObserved = ExportObservation {
+  layout = Ok LayoutAccounts,
+  topNames = Ok [],
+  hosted = Ok [exporter, bystander],
+  tombstones = Ok [],
+  linked = False,
+  exports = ExportsReady,
+  bundle = Ok EntryAbsent,
+  staging = None,
+  key = KeyUsable,
+  password = False,
+  source = Some (Ok bareSource),
+}
+
+planOf : ExportObservation -> Result ExportRefusal (List ExportStep)
+planOf o = planAccountExport didExported o
+
+bareSteps : List ExportStep
+bareSteps = [
+  MakeStagedDirs,
+  WriteHandle,
+  WriteGenesis,
+  WriteRepository,
+  WriteCredential,
+  WriteKey,
+  PublishBundle,
+]
+
+test "BK-W1 to BK-W4: the plan makes the staged directories, writes the account's files, then the key, and publishes last" =
+  expectEqual (Ok bareSteps) (planOf readyObserved)
+
+test "the status, the blobs and the preferences are written only when the source has them, in the account's own order" = expectAll
+  [
+    expectEqual
+      (Ok [
+        MakeStagedDirs,
+        WriteHandle,
+        WriteGenesis,
+        WriteStatus,
+        WriteRepository,
+        WriteBlobs,
+        WriteCredential,
+        WritePreferences,
+        WriteKey,
+        PublishBundle,
+      ])
+      (planOf { readyObserved | source = Some (Ok fullSource) }),
+    expectEqual
+      (Ok [
+        MakeStagedDirs,
+        WriteHandle,
+        WriteGenesis,
+        WriteRepository,
+        WriteBlobs,
+        WriteCredential,
+        WriteKey,
+        PublishBundle,
+      ])
+      (planOf { readyObserved | source = Some (Ok blobSource) }),
+  ]
+
+test "the key is the last file and the rename the last step, in every plan" =
+  expectAll
+    (map
+      (source =>
+        expectSatisfies
+          "ends with the key and the publishing rename"
+          (steps => match steps
+            Ok given => endsWith [WriteKey, PublishBundle] given
+            Err _ => False)
+          (planOf { readyObserved | source = Some (Ok source) }))
+      [bareSource, fullSource])
+
+test "an unreadable layout, a legacy directory and a refused listing are refused first" = expectAll
+  [
+    expectEqual
+      (Err (ExportLayoutUnreadable "bad layout"))
+      (planOf { readyObserved | layout = Err "bad layout" }),
+    expectEqual
+      (Err (ExportLegacyLayout ["head"]))
+      (planOf { readyObserved |
+        layout = Ok LayoutLegacy,
+        topNames = Ok ["head"],
+      }),
+    expectEqual
+      (Err (ExportListingRefused "listing"))
+      (planOf { readyObserved | hosted = Err (ListingFault "listing") }),
+    expectEqual
+      (Err (ExportEntryOutside "data/accounts/zz" "outside"))
+      (planOf { readyObserved |
+        tombstones = Err (EntryOutsideGrant "data/accounts/zz" "outside"),
+      }),
+  ]
+
+test "BK0: an account that is not hosted is refused, and a tombstoned one is refused naming its tombstone, in any case" = expectAll
+  [
+    expectEqual
+      (Err (ExportNotHosted didExported))
+      (planOf { readyObserved | hosted = Ok [bystander] }),
+    expectEqual
+      (Err (ExportDeleted didExported didExported))
+      (planOf { readyObserved |
+        hosted = Ok [bystander],
+        tombstones = Ok [didExported],
+      }),
+    expectEqual
+      (Err (ExportDeleted didExported "did:web:EXPORT.example"))
+      (planOf { readyObserved |
+        hosted = Ok [bystander],
+        tombstones = Ok ["did:web:EXPORT.example"],
+      }),
+  ]
+
+test "an account entry that is a symbolic link is refused" =
+  expectEqual
+    (Err (ExportLinkedAccount didExported))
+    (planOf { readyObserved | linked = True })
+
+test "exports/ absent or wider than 0700 is refused, and 0700 and narrower are not" = expectAll
+  [
+    expectEqual
+      (Err (ExportsMissing "gone"))
+      (planOf { readyObserved | exports = ExportsAbsent "gone" }),
+    expectEqual
+      (Err (ExportsWide 493))
+      (planOf { readyObserved | exports = ExportsOver 493 }),
+    expectEqual (Ok bareSteps) (planOf readyObserved),
+  ]
+
+test "BK4: a bundle already there is never overwritten, whatever it is" = expectAll
+  [
+    expectEqual
+      (Err (BundleExists didExported))
+      (planOf { readyObserved | bundle = Ok EntryDirectory }),
+    expectEqual
+      (Err (BundleExists didExported))
+      (planOf { readyObserved | bundle = Ok EntryFile }),
+    expectEqual
+      (Err (BundleExists didExported))
+      (planOf { readyObserved | bundle = Ok EntryOther }),
+    expectEqual
+      (Err (BundleRefused "outside"))
+      (planOf { readyObserved | bundle = Err "outside" }),
+  ]
+
+test "a staged path that is not a directory is refused naming it" =
+  expectEqual
+    (Err (ExportStagingNotDirectory "exports/.staging"))
+    (planOf { readyObserved | staging = Some "exports/.staging" })
+
+test "a key that is missing or one the start would refuse is refused" = expectAll
+  [
+    expectEqual
+      (Err (ExportKeyMissing didExported))
+      (planOf { readyObserved | key = KeyAbsent }),
+    expectEqual
+      (Err (ExportKeyRefused "mode 0644"))
+      (planOf { readyObserved | key = KeyUnusable "mode 0644" }),
+  ]
+
+test "a password file beside the credential is refused: the next start would refuse it" =
+  expectEqual
+    (Err (ExportPasswordPresent didExported))
+    (planOf { readyObserved | password = True })
+
+test "an account the loaders refuse is refused with their reason, so no bundle is written from it" = expectAll
+  [
+    expectEqual
+      (Err (AccountRefused "repo: does not verify"))
+      (planOf { readyObserved | source = Some (Err "repo: does not verify") }),
+    expectEqual
+      (Err (AccountRefused "the account was not loaded"))
+      (planOf { readyObserved | source = None }),
+  ]
+
+test "the first refusal in a fixed order wins, so a directory with two problems is told the same one every run" = expectAll
+  [
+    expectEqual
+      (Err (ExportNotHosted didExported))
+      (planOf { readyObserved |
+        hosted = Ok [],
+        exports = ExportsAbsent "gone",
+        key = KeyAbsent,
+      }),
+    expectEqual
+      (Err (ExportsMissing "gone"))
+      (planOf { readyObserved |
+        exports = ExportsAbsent "gone",
+        bundle = Ok EntryDirectory,
+        key = KeyAbsent,
+      }),
+    expectEqual
+      (Err (BundleExists didExported))
+      (planOf { readyObserved |
+        bundle = Ok EntryDirectory,
+        staging = Some "x",
+        key = KeyAbsent,
+      }),
+    expectEqual
+      (Err (ExportKeyMissing didExported))
+      (planOf { readyObserved |
+        key = KeyAbsent,
+        password = True,
+        source = Some (Err "x"),
+      }),
+  ]
+
+test "A14: a plan made under the lock that is not the plan made before it is refused" = expectAll
+  [
+    expectEqual (Ok ()) (requireSamePlan bareSteps bareSteps),
+    expectEqual
+      (Err (ExportLock ChangedUnderLock))
+      (requireSamePlan bareSteps (take 3 bareSteps)),
+  ]
+
+test "the success line names the account and the bundle, says the bundle holds the key, and carries no secret" = expectAll
+  [
+    expectEqual
+      "account export: exported \{didExported} to exports/\{didExported}/; it holds the account's signing key: move it off this machine and delete it here"
+      (accountExportLine didExported),
+    expectSatisfies
+      "no key material"
+      (line => not (contains fixtureKeyHex line))
+      (accountExportLine didExported),
+  ]
+
+test "each account-export refusal renders to the text the operator reads" =
+  expectEach
+    (map
+      ((name, refusal, fragment) => (
+        name,
+        expectSatisfies
+          "the text names what is wrong"
+          (text => contains fragment text)
+          (accountExportRefusalMessage refusal),
+      ))
+      [
+        ("not hosted", ExportNotHosted didExported, "is not hosted"),
+        (
+          "tombstoned",
+          ExportDeleted didExported didExported,
+          "its tombstone",
+        ),
+        (
+          "tombstoned in another case",
+          ExportDeleted didExported "did:web:EXPORT.example",
+          "differs from it only by case",
+        ),
+        ("linked", ExportLinkedAccount didExported, "symbolic link"),
+        ("exports absent", ExportsMissing "gone", "install -d -m 0700"),
+        ("exports wide", ExportsWide 493, "mode 0755"),
+        ("bundle", BundleExists didExported, "never overwrites"),
+        ("staging", ExportStagingNotDirectory "x", "built there"),
+        ("key missing", ExportKeyMissing didExported, "key.hex"),
+        (
+          "password",
+          ExportPasswordPresent didExported,
+          "the next start refuses",
+        ),
+        ("account", AccountRefused "boom", "boom"),
+        (
+          "under the lock",
+          ExportRefusedUnderLock (ExportNotHosted didExported),
+          "nothing but the lock was written",
+        ),
+        (
+          "lock",
+          ExportLock (StepFailed WriteKey "disk full"),
+          "writing the bundle's signing key failed: disk full",
+        ),
+      ])
+
+-- # Scratch directories
+
+-- `exports/` under `scratch`.
+exportsAt : String -> DataDir *
+exportsAt scratch = dataDirAt "\{scratch}/exports"
+
+-- The signing key, password and `data/` of `account`, written under
+-- `scratch`, owner-only.
+provision : String -> Account -> <FileWrite> Result String Unit
+provision scratch account = do
+  let home = "\{scratch}/secrets/accounts/\{accountDid account}"
+  () <- mkdirAll "\{scratch}/data"
+  () <- mkdirAll home
+  () <- writeFilePrivate "\{home}/key.hex" fixtureKeyHex
+  writeFilePrivate "\{home}/password" "correct horse battery staple\n"
+
+-- `account` added to `scratch`, as the operator adds it.
+addTo : String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String AddOutcome
+addTo scratch account = do
+  () <- provision scratch account
+  let keys = keysOf scratch
+  mapErr
+    debug
+    (runAccountAdd
+      True
+      (dataOf scratch)
+      keys
+      account
+      (_ => newAccountFor keys account)
+      (hostedPasswordVerifies keys account))
+
+-- A TID later than the genesis commit's, `step` records on.
+laterTid : Int -> <Clock> Tid
+laterTid step =
+  resultOrPanic
+    "account_export_test: tid"
+    (tidEncode (floatToInt (now () * 1000000.0) + 1000000 * step) 0)
+
+-- The blob every case's account holds.
+blobBytes : Bytes
+blobBytes = encodeUtf8 "a blob the bundle carries"
+
+-- `exporter` hosted in `scratch` with two records, a blob, preferences, open
+-- sessions and a status file, beside `bystander`, and an `exports/` made at
+-- 0700 as the operator makes it.
+hostedIn : String ->
+  <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit
+hostedIn scratch = do
+  _ <- addTo scratch bystander
+  _ <- addTo scratch exporter
+  let home = accountDataDir (dataOf scratch) exporter
+  key <- readAccountKey (keysOf scratch) exporter
+  repo <- loadRepo home didExported key
+  let post =
+    text => DcMap [
+      ("$type", DcString "app.bsky.feed.post"),
+      ("text", DcString text),
+      ("createdAt", DcString "2026-09-02T00:00:00.000Z"),
+    ]
+  first <- repoCreate
+    (encodeUtf8 "app.bsky.feed.post/3lba2s5ykxs2b")
+    (post "first")
+    (laterTid 1)
+    repo
+  second <- repoCreate
+    (encodeUtf8 "app.bsky.feed.post/3lba2s5ykxs2c")
+    (post "second")
+    (laterTid 2)
+    (repoMutationState first)
+  let written = repoMutationState second
+  blocks <- repoExportBlocks written
+  () <- persistSave home (repoCommitCid (repoLatestCommit written)) blocks
+  () <- blobFileWrite home [(cidForRaw blobBytes, "image/png", blobBytes)]
+  () <- persistPreferences home [
+    jObject [("$type", JString "app.bsky.actor.defs#adultContentPref")],
+  ]
+  () <- persistSessions home [
+    OpenSessionRow
+      (encodeUtf8 "access")
+      (encodeUtf8 "refresh")
+      4000000000
+      (encodeUtf8 "family"),
+  ]
+  () <- writeStatusProgress home (statusComplete StatusActive)
+  run "mkdir" ["-m", "700", "\{scratch}/exports"]
+
+-- The verb over `scratch`.
+exportIn : String ->
+  <Clock, FileRead, FileWrite> Result ExportRefusal ExportOutcome
+exportIn scratch =
+  runAccountExport
+    True
+    (dataOf scratch)
+    (keysOf scratch)
+    (exportsAt scratch)
+    didExported
+
+-- The steps an outcome applied.
+stepsOf : ExportOutcome -> List ExportStep
+stepsOf (ExportOutcome steps _) = steps
+
+-- The same, over another DID.
+exportOf : String ->
+  String ->
+  <Clock, FileRead, FileWrite> Result ExportRefusal ExportOutcome
+exportOf scratch did =
+  runAccountExport
+    True
+    (dataOf scratch)
+    (keysOf scratch)
+    (exportsAt scratch)
+    did
+
+-- # What a bundle holds
+
+-- What an account directory holds, as the loaders read it.
+data Image = Image {
+  head : String,
+  blocks : List (String, String),
+  blobs : List (String, String, String),
+  preferences : String,
+  credential : String,
+  genesis : GenesisProgress,
+  status : StatusProgress,
+} deriving (Eq, Debug)
+
+blobImage : Store -> List (String, String, String)
+blobImage store =
+  sort
+    (map
+      ((cid, bytes) => (
+        cidToString cid,
+        debug (storeBlobMimeType cid store),
+        encode bytes,
+      ))
+      (storeBlobEntries store))
+
+{- | The account directory `home` read the way a start reads it: the
+   repository verified under the key at `keyPath`, its blobs and credential
+   through `shell.account_load`, the preferences and the progress files. -}
+imageOf : DataDir * -> String -> <FileRead> Result String Image
+imageOf home keyPath = do
+  secret <- readSigningKeyAt keyPath
+  repo <- loadRepo home didExported secret
+  (head, blocks) <- persistLoad home
+  store <- loadBlobs (storeFromRepo repo) home
+  _ <- loadCredential home
+  preferences <- persistLoadPreferences home
+  credential <- readFile (credentialPath home)
+  genesis <- readGenesisProgress home
+  status <- readHostedStatus home
+  Ok Image {
+    head = cidToString head,
+    blocks =
+      sort (map ((cid, bytes) => (cidToString cid, encode bytes)) blocks),
+    blobs = blobImage store,
+    preferences = stringify (jArray preferences),
+    credential = credential,
+    genesis = genesis,
+    status = status,
+  }
+
+-- The source account's image under `scratch`.
+sourceImage : String -> <FileRead> Result String Image
+sourceImage scratch =
+  imageOf
+    (accountDataDir (dataOf scratch) exporter)
+    "\{scratch}/secrets/accounts/\{didExported}/key.hex"
+
+-- The bundle's account directory, and its key, under `scratch`.
+bundleHome : String -> DataDir *
+bundleHome scratch =
+  accountDirOf
+    (bundleDataDir (bundleDirOf (exportsAt scratch) didExported))
+    didExported
+
+bundleKeyPath : String -> String
+bundleKeyPath scratch =
+  "\{scratch}/exports/\{didExported}/secrets/accounts/\{didExported}/key.hex"
+
+bundleImage : String -> <FileRead> Result String Image
+bundleImage scratch = imageOf (bundleHome scratch) (bundleKeyPath scratch)
+
+-- What an export leaves: what it did, whether the bundle loads back equal to
+-- the source, what it holds and at what mode, and whether the data and
+-- secrets trees are as they were.
+data Exported = Exported {
+  outcome : Result ExportRefusal (List ExportStep),
+  source : Image,
+  bundle : Image,
+  blockCount : Int,
+  blobCount : Int,
+  preferencesHeld : Bool,
+  accountNames : List String,
+  secretsNames : List String,
+  bundleNames : List String,
+  exportsNames : List String,
+  stagingNames : List String,
+  modes : List (String, Int),
+  keyIsSourceKey : Bool,
+  sourceTreesUnchanged : Bool,
+} deriving (Eq, Debug)
+
+modeOf : String -> <FileRead> Result String (String, Int)
+modeOf path = map (mode => (path, mode)) (fileMode path)
+
+-- The data and secrets trees of `scratch`, the lock left out.
+sourceRows : String -> <FileRead> Result String (List String)
+sourceRows scratch =
+  map
+    (filter (row =>
+      startsWith "d data" row
+        || startsWith "f data" row
+        || startsWith "d secrets" row
+        || startsWith "f secrets" row))
+    (treeRowsSansLock scratch)
+
+exported : String ->
+  <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Exported
+exported scratch = do
+  () <- hostedIn scratch
+  before <- sourceRows scratch
+  source <- sourceImage scratch
+  let outcome = map stepsOf (exportIn scratch)
+  after <- sourceRows scratch
+  bundle <- bundleImage scratch
+  let home = "\{scratch}/exports/\{didExported}/data/accounts/\{didExported}"
+  let secrets =
+    "\{scratch}/exports/\{didExported}/secrets/accounts/\{didExported}"
+  accountNames <- map sort (listDir home)
+  secretsNames <- listDir secrets
+  bundleNames <- map sort (listDir "\{scratch}/exports/\{didExported}")
+  exportsNames <- map sort (listDir "\{scratch}/exports")
+  stagingNames <- listDir "\{scratch}/exports/.staging"
+  modes <- traverse modeOf [
+    "\{secrets}/key.hex",
+    "\{home}/credential",
+    "\{home}/handle",
+    "\{home}/head",
+    "\{home}/genesis",
+    "\{home}/status",
+    "\{home}/preferences",
+  ]
+  keyText <- readFile "\{secrets}/key.hex"
+  sourceKey <- decode fixtureKeyHex
+  bundleKey <- decode (trim keyText)
+  Ok Exported {
+    outcome = outcome,
+    source = source,
+    bundle = bundle,
+    blockCount = length bundle.blocks,
+    blobCount = length bundle.blobs,
+    preferencesHeld = bundle.preferences /= "[]",
+    accountNames = accountNames,
+    secretsNames = secretsNames,
+    bundleNames = bundleNames,
+    exportsNames = exportsNames,
+    stagingNames = stagingNames,
+    modes = modes,
+    keyIsSourceKey = bundleKey == sourceKey,
+    sourceTreesUnchanged = before == after,
+  }
+
+allSteps : List ExportStep
+allSteps = [
+  MakeStagedDirs,
+  WriteHandle,
+  WriteGenesis,
+  WriteStatus,
+  WriteRepository,
+  WriteBlobs,
+  WriteCredential,
+  WritePreferences,
+  WriteKey,
+  PublishBundle,
+]
+
+test "BK4: an export writes a bundle that loads back equal to the account, key included, with the data and secrets trees untouched" = expectInScratch
+  (scratch => match exported scratch
+    Err message => fail message
+    Ok facts => expectAll [
+      expectEqual (Ok allSteps) facts.outcome,
+      expectEqual facts.source facts.bundle,
+      expectSatisfies
+        "the repository holds the genesis commit and both records"
+        (> 4)
+        facts.blockCount,
+      expectEqual 1 facts.blobCount,
+      expectTrue facts.preferencesHeld,
+      expectTrue facts.keyIsSourceKey,
+      expectTrue facts.sourceTreesUnchanged,
+    ])
+
+test "the bundle holds exactly the account's files and its key, no sessions, no residue, every file at mode 0600" = expectInScratch
+  (scratch => match exported scratch
+    Err message => fail message
+    Ok facts => expectAll [
+      expectEqual
+        [
+          "blobs",
+          "blocks",
+          "credential",
+          "genesis",
+          "handle",
+          "head",
+          "preferences",
+          "status",
+        ]
+        facts.accountNames,
+      expectEqual ["key.hex"] facts.secretsNames,
+      expectEqual ["data", "secrets"] facts.bundleNames,
+      expectEqual [".staging", didExported] facts.exportsNames,
+      expectEqual [] facts.stagingNames,
+      expectEach
+        (map ((path, mode) => (path, expectEqual 384 mode)) facts.modes),
+    ])
+
+test "a blob whose sidecar is a fifo is skipped as the start skips a blob with no sidecar, and never opened" = expectInScratch
+  (scratch => expectEqual (Ok (Ok (filter (/= WriteBlobs) allSteps))) (do
+    () <- hostedIn scratch
+    () <- leafReplacedByFifo "\{homeIn scratch}/blobs" ".mime"
+    Ok (map stepsOf (exportIn scratch))))
+
+-- # Every refusal leaves the three trees byte-identical
+
+-- A copy of `base` at `root`, every mode kept.
+copyOf : String -> String -> <Exec> Result String Unit
+copyOf base root = run "cp" ["-a", base, root]
+
+-- The account's directory in `root`.
+homeIn : String -> String
+homeIn root = "\{root}/data/accounts/\{didExported}"
+
+-- The names under `root`, sorted, as `find` lists them without following a
+-- link: a tree that holds a fifo or a link to nothing has no byte image,
+-- since reading either blocks or fails.
+namesUnder : String -> <Exec, FileRead, FileWrite> Result String (List String)
+namesUnder root = do
+  () <- run "sh" ["-c", "find \{root} -print | sort > \{root}.names"]
+  text <- readFile "\{root}.names"
+  Ok (lines text)
+
+-- A tree's image around a run: every file's mode and hash, or only the names
+-- where the tree holds an entry that cannot be read.
+imageAround : Bool ->
+  String ->
+  <Exec, FileRead, FileWrite> Result String (List String)
+imageAround named root = if named then namesUnder root else treeRows root
+
+-- One refusal of the disk: a name for the scratch directory and the row, a
+-- flag for an image of names, the DID asked for, the change to make to a
+-- copy of the exported account's tree, and the refusal expected.
+refusals : List (String, Bool, String, String -> <Exec, FileRead, FileWrite> Result String Unit, ExportRefusal -> Bool)
+refusals = [
+  ("unknown", False, "did:web:unknown.example", root => Ok (), isNotHosted),
+  (
+    "tombstoned",
+    False,
+    didExported,
+    root => do
+      () <- run "mkdir" ["-p", "\{root}/data/accounts/.deleted"]
+      run "mv" [homeIn root, "\{root}/data/accounts/.deleted/\{didExported}"],
+    isDeleted,
+  ),
+  (
+    "legacy",
+    False,
+    didExported,
+    root => run "rm" ["\{root}/data/layout"],
+    isLegacy,
+  ),
+  (
+    "linked",
+    False,
+    didExported,
+    root => do
+      () <- run "mkdir" ["-p", "\{root}/data/store"]
+      () <- run "mv" [homeIn root, "\{root}/data/store/\{didExported}"]
+      run "ln" ["-s", "../store/\{didExported}", homeIn root],
+    isLinked,
+  ),
+  (
+    "exports-absent",
+    False,
+    didExported,
+    root => run "rm" ["-rf", "\{root}/exports"],
+    isMissing,
+  ),
+  (
+    "exports-file",
+    False,
+    didExported,
+    root => do
+      () <- run "rm" ["-rf", "\{root}/exports"]
+      writeFile "\{root}/exports" "",
+    isMissing,
+  ),
+  (
+    "exports-wide",
+    False,
+    didExported,
+    root => run "chmod" ["755", "\{root}/exports"],
+    isWide,
+  ),
+  (
+    "bundle-exists",
+    False,
+    didExported,
+    root => run "mkdir" ["\{root}/exports/\{didExported}"],
+    isBundleExists,
+  ),
+  (
+    "bundle-dangling-link",
+    True,
+    didExported,
+    root => run "ln" ["-s", "../nowhere", "\{root}/exports/\{didExported}"],
+    isBundleRefused,
+  ),
+  (
+    "staging-file",
+    False,
+    didExported,
+    root => writeFile "\{root}/exports/.staging" "",
+    isStagingBlocked,
+  ),
+  (
+    "staged-dangling-link",
+    True,
+    didExported,
+    root => do
+      () <- run "mkdir" ["\{root}/exports/.staging"]
+      run "ln" ["-s", "../nowhere", "\{root}/exports/.staging/\{didExported}"],
+    isStagingBlocked,
+  ),
+  (
+    "key-missing",
+    False,
+    didExported,
+    root => run "rm" ["\{root}/secrets/accounts/\{didExported}/key.hex"],
+    isKeyMissing,
+  ),
+  (
+    "key-wide",
+    False,
+    didExported,
+    root =>
+      run "chmod" ["644", "\{root}/secrets/accounts/\{didExported}/key.hex"],
+    isKeyRefused,
+  ),
+  (
+    "key-fifo",
+    True,
+    didExported,
+    root => do
+      let key = "\{root}/secrets/accounts/\{didExported}/key.hex"
+      () <- run "rm" [key]
+      run "mkfifo" [key],
+    isKeyRefused,
+  ),
+  (
+    "password-present",
+    False,
+    didExported,
+    root =>
+      writeFilePrivate
+        "\{root}/secrets/accounts/\{didExported}/password"
+        "left behind\n",
+    isPasswordPresent,
+  ),
+  (
+    "fifo-at-handle",
+    True,
+    didExported,
+    root => replacedByFifo (homeIn root) "handle",
+    isListingRefused,
+  ),
+  (
+    "fifo-at-preferences",
+    True,
+    didExported,
+    root => replacedByFifo (homeIn root) "preferences",
+    isAccountRefused,
+  ),
+  (
+    "fifo-at-head",
+    True,
+    didExported,
+    root => replacedByFifo (homeIn root) "head",
+    isAccountRefused,
+  ),
+  (
+    "fifo-at-credential",
+    True,
+    didExported,
+    root => replacedByFifo (homeIn root) "credential",
+    isAccountRefused,
+  ),
+  (
+    "block-leaf-fifo",
+    True,
+    didExported,
+    root => leafReplacedByFifo "\{homeIn root}/blocks" "",
+    isAccountRefused,
+  ),
+  (
+    "blobs-dangling-link",
+    True,
+    didExported,
+    root => do
+      () <- run "rm" ["-rf", "\{homeIn root}/blobs"]
+      run "ln" ["-s", "../../../../nowhere", "\{homeIn root}/blobs"],
+    isAccountRefused,
+  ),
+  (
+    "blocks-file",
+    False,
+    didExported,
+    root => do
+      () <- run "rm" ["-rf", "\{homeIn root}/blocks"]
+      writeFile "\{homeIn root}/blocks" "",
+    isAccountRefused,
+  ),
+  (
+    "repository-under-another-key",
+    False,
+    didExported,
+    root =>
+      writeFilePrivate
+        "\{root}/secrets/accounts/\{didExported}/key.hex"
+        "1111111111111111111111111111111111111111111111111111111111111111\n",
+    isAccountRefused,
+  ),
+]
+
+-- The first regular file under `dir` whose name ends in `suffix`, made a fifo
+-- in its place.
+leafReplacedByFifo : String -> String -> <Exec> Result String Unit
+leafReplacedByFifo dir suffix = run "sh" [
+  "-c",
+  "f=$(find \{dir} -type f -name '*\{suffix}' | sort | head -1) && rm -f \"$f\" && mkfifo \"$f\"",
+]
+
+-- `name` of `dir` made a fifo in place of what was there.
+replacedByFifo : String -> String -> <Exec> Result String Unit
+replacedByFifo dir name = do
+  () <- run "rm" ["-rf", "\{dir}/\{name}"]
+  run "mkfifo" ["\{dir}/\{name}"]
+
+isNotHosted : ExportRefusal -> Bool
+isNotHosted (ExportNotHosted _) = True
+isNotHosted _ = False
+
+isDeleted : ExportRefusal -> Bool
+isDeleted (ExportDeleted _ _) = True
+isDeleted _ = False
+
+isLegacy : ExportRefusal -> Bool
+isLegacy (ExportLegacyLayout _) = True
+isLegacy _ = False
+
+isLinked : ExportRefusal -> Bool
+isLinked (ExportLinkedAccount _) = True
+isLinked _ = False
+
+isMissing : ExportRefusal -> Bool
+isMissing (ExportsMissing _) = True
+isMissing _ = False
+
+isWide : ExportRefusal -> Bool
+isWide (ExportsWide _) = True
+isWide _ = False
+
+isBundleExists : ExportRefusal -> Bool
+isBundleExists (BundleExists _) = True
+isBundleExists _ = False
+
+isBundleRefused : ExportRefusal -> Bool
+isBundleRefused (BundleRefused _) = True
+isBundleRefused _ = False
+
+isStagingBlocked : ExportRefusal -> Bool
+isStagingBlocked (ExportStagingNotDirectory _) = True
+isStagingBlocked _ = False
+
+isKeyMissing : ExportRefusal -> Bool
+isKeyMissing (ExportKeyMissing _) = True
+isKeyMissing _ = False
+
+isKeyRefused : ExportRefusal -> Bool
+isKeyRefused (ExportKeyRefused _) = True
+isKeyRefused _ = False
+
+isPasswordPresent : ExportRefusal -> Bool
+isPasswordPresent (ExportPasswordPresent _) = True
+isPasswordPresent _ = False
+
+isListingRefused : ExportRefusal -> Bool
+isListingRefused (ExportListingRefused _) = True
+isListingRefused _ = False
+
+isAccountRefused : ExportRefusal -> Bool
+isAccountRefused (AccountRefused _) = True
+isAccountRefused _ = False
+
+-- The refusal row `name` makes, over a copy of `base`: the run is refused as
+-- the row says, and the tree, the lock included, is as it was.
+refusalRow : String ->
+  (String, Bool, String, String -> <Exec, FileRead, FileWrite> Result String Unit, ExportRefusal -> Bool) ->
+  <Clock, Exec, FileRead, FileWrite> (String, Expectation)
+refusalRow scratch (name, named, did, setup, kind) =
+  let root = "\{scratch}/\{name}"
+  (
+    name,
+    match (do
+      () <- copyOf "\{scratch}/base" root
+      () <- setup root
+      before <- imageAround named root
+      let outcome = exportOf root did
+      after <- imageAround named root
+      Ok (outcome, before == after))
+      Err message => fail message
+      Ok (outcome, unchanged) => expectAll [
+        expectSatisfies
+          "the refusal the row names"
+          (result => match result
+            Err refusal => kind refusal
+            Ok _ => False)
+          outcome,
+        expectTrue unchanged,
+      ],
+  )
+
+test "BK0: every refusal the disk can produce, a fifo or a link that leaves exports/ included, leaves data/, secrets/ and exports/ byte-identical, the lock too" = expectInScratch
+  (scratch => match hostedIn "\{scratch}/base"
+    Err message => fail message
+    Ok () => expectEach (map (refusalRow scratch) refusals))
+
+-- # An interruption after each durable step
+
+-- The tree under `exports/` once the steps `k` of an export were applied and
+-- the verb was run again, and what was visible between the two.
+interruptedAt : String ->
+  Int ->
+  <Clock, Exec, FileRead, FileWrite> Result String (Bool, Bool, Result ExportRefusal (List ExportStep), List String)
+interruptedAt scratch k = do
+  let root = "\{scratch}/k\{intToString k}"
+  () <- copyOf "\{scratch}/base" root
+  let observed =
+    observeAccountExport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      didExported
+  source <- match observed.source
+    Some (Ok given) => Ok given
+    _ => Err "the account was not loaded"
+  () <- mapErr
+    debug
+    (applyAccountExport (keysOf root) (exportsAt root) source (take k allSteps))
+  let published = fileExists "\{root}/exports/\{didExported}"
+  let staged = fileExists "\{root}/exports/.staging/\{didExported}"
+  let rerun = map stepsOf (exportIn root)
+  rows <- treeRows "\{root}/exports"
+  Ok (published, staged, rerun, rows)
+
+test "BK1 to BK4: an interruption after each durable step, then a re-run, reaches the bundle an uninterrupted run writes, and a bundle is never visible half made" = expectInScratch
+  (scratch => match (do
+    () <- hostedIn "\{scratch}/base"
+    () <- copyOf "\{scratch}/base" "\{scratch}/reference"
+    _ <- mapErr debug (exportIn "\{scratch}/reference")
+    reference <- treeRows "\{scratch}/reference/exports"
+    seen <- traverse (interruptedAt scratch) (rangeTo (length allSteps))
+    Ok (reference, seen))
+    Err message => fail message
+    Ok (reference, seen) =>
+      expectEach
+        (map
+          ((k, (published, staged, rerun, rows)) => (
+            "after \{intToString k} steps",
+            expectEqual
+              (
+                k == length allSteps,
+                k >= 1 && k < length allSteps,
+                if k == length allSteps then
+                  Err (BundleExists didExported)
+                else
+                  Ok allSteps,
+                reference,
+              )
+              (published, staged, rerun, rows),
+          ))
+          (zip (rangeTo (length allSteps)) seen)))
+
+-- `0` through `n`.
+rangeTo : Int -> List Int
+rangeTo n = [0..=n]

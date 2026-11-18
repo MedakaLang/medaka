@@ -35,7 +35,7 @@ import list.{sort, sortOn}
 import set as Set
 import string.{toLower, trim}
 import bytes.{Bytes}
-import hex.{decode}
+import hex.{decode, encode}
 import io.{isPrivateMode}
 import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
@@ -239,6 +239,112 @@ tombstoneEntryLinked dir did =
   canonicalizePath (tombstoneEntryOf dir did)
     /= "\{canonicalizePath (tombstonesDirIn dir)}/\{did}"
 
+-- # Bundles
+--
+-- A bundle is the deployment's own layout restricted to one account, under
+-- `exports/<did>/`: `data/accounts/<did>/` and
+-- `secrets/accounts/<did>/key.hex`. It is built under `exports/.staging/<did>/`
+-- and published by one `rename`. `exports/` itself is made by the operator.
+
+-- | The directory every bundle lives under, `exports/`.
+export
+exportsDir : DataDir "exports/*"
+exportsDir = DataDir "exports/"
+
+-- | The bundle of `did` under `exports`, as an entry with no trailing
+-- separator: the name the publishing `rename` gives a finished bundle.
+export
+bundleEntryOf : DataDir e -> String -> String @e
+bundleEntryOf (DataDir root) did = "\{root}\{did}"
+
+-- | The bundle of `did` under `exports`, as a directory: its root, from which
+-- `bundleDataDir` and `bundleSecretsDir` name the two trees it holds.
+export
+bundleDirOf : DataDir e -> String -> DataDir e
+bundleDirOf (DataDir root) did = DataDir "\{root}\{did}/"
+
+-- | `exports/.staging/` under `exports`, where a bundle is built before it is
+-- published.
+export
+bundleStagingIn : DataDir e -> String @e
+bundleStagingIn exports = childOf exports stagingName
+
+-- | Where the bundle of `did` is built, as an entry with no trailing
+-- separator: the name the publishing `rename` moves.
+export
+stagedBundleEntryOf : DataDir e -> String -> String @e
+stagedBundleEntryOf (DataDir root) did = "\{root}\{stagingName}/\{did}"
+
+-- | Where the bundle of `did` is built, as a directory.
+export
+stagedBundleDirOf : DataDir e -> String -> DataDir e
+stagedBundleDirOf (DataDir root) did = DataDir "\{root}\{stagingName}/\{did}/"
+
+-- | The data directory of one bundle (`bundle` is `bundleDirOf` or
+-- `stagedBundleDirOf`): `accountDirOf` of it is the account's directory.
+export
+bundleDataDir : DataDir e -> DataDir e
+bundleDataDir (DataDir root) = DataDir "\{root}data/"
+
+-- | The directory every account's secrets live under in one bundle:
+-- `accountKeyOf` of it is the bundle's key.
+export
+bundleSecretsDir : DataDir e -> DataDir e
+bundleSecretsDir (DataDir root) = DataDir "\{root}secrets/accounts/"
+
+-- `exports/.staging/` as a directory, and one bundle's `secrets/`.
+bundleStagingDir : DataDir e -> DataDir e
+bundleStagingDir (DataDir root) = DataDir "\{root}\{stagingName}/"
+
+bundleSecretsRoot : DataDir e -> DataDir e
+bundleSecretsRoot (DataDir root) = DataDir "\{root}secrets/"
+
+-- The directories a bundle of `did` is built from, outermost first, each as
+-- the directory that holds it and its own name.
+bundleChainIn : DataDir e -> String -> List (DataDir e, String)
+bundleChainIn exports did =
+  let staged = stagedBundleDirOf exports did
+  let bundleData = bundleDataDir staged
+  [
+    (exports, stagingName),
+    (bundleStagingDir exports, did),
+    (staged, "data"),
+    (bundleData, accountsName),
+    (accountsDataDir bundleData, did),
+    (staged, "secrets"),
+    (bundleSecretsRoot staged, accountsName),
+    (bundleSecretsDir staged, did),
+  ]
+
+{- | Create `exports/.staging/<did>/` and every directory below it that a
+   bundle holds, each barriered into its parent. A directory already there is
+   reused, so the build an interrupted run left is continued. `exports/`
+   itself must exist: it is made by the operator, at a mode no primitive here
+   can give a directory. -}
+export
+stageBundleDirs : DataDir e ->
+  String ->
+  <FileRead e, FileWrite e> Result String Unit
+stageBundleDirs exports did =
+  forEach
+    ((DataDir parent, name) => ensureDirIn parent "\{parent}\{name}")
+    (bundleChainIn exports did)
+
+{- | The first directory of a staged bundle of `did` that is there and is not a
+   directory, or cannot be examined (a link that leaves `exports/`). Nothing
+   below a directory that is absent is looked at. `None` when the chain is as
+   a build needs it, or not yet made. -}
+export
+stagedBundleBlocker : DataDir e -> String -> <FileRead e> Option String
+stagedBundleBlocker exports did = blockerIn (bundleChainIn exports did)
+
+blockerIn : List (DataDir e, String) -> <FileRead e> Option String
+blockerIn [] = None
+blockerIn ((dir, name) :: rest) = match entryKindIn dir name
+  Ok EntryAbsent => None
+  Ok EntryDirectory => blockerIn rest
+  _ => Some "\{rootOf dir}\{name}"
+
 {- | Where one account's state is kept: the data directory whose event log
    its events go to, the account's own directory under that directory's
    `accounts/`, and the `Account` both are for.
@@ -336,6 +442,24 @@ export
 accountKeyOf : DataDir a -> String -> String @a
 accountKeyOf keys did = childOf (accountSecretsOf keys did) "key.hex"
 
+{- | Write `bytes` as the signing key of the account hosted as `did` under
+   `keys`: its hex on one line, as `keygen` writes it, staged at mode 0600,
+   flushed, and renamed onto `key.hex`, so that a crash leaves the old file or
+   the new one and never a torn key, which a resumed run would read as a
+   different key. The account's secrets directory must already exist. -}
+export
+writeAccountKeyOf : DataDir a ->
+  String ->
+  Bytes ->
+  <FileWrite a> Result String Unit
+writeAccountKeyOf keys did bytes = match accountSecretsOf keys did
+  DataDir home =>
+    replaceDurablyIn
+      home
+      "\{home}key.hex.tmp"
+      (accountKeyOf keys did)
+      "\{encode bytes}\n"
+
 -- | The password `account`'s credential is bootstrapped from,
 -- `secrets/accounts/<did>/password`.
 export
@@ -360,8 +484,9 @@ childOf (DataDir root) name = "\{root}\{name}"
 rootOf : DataDir d -> String @d
 rootOf (DataDir root) = root
 
--- The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
+-- | The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
 -- refusal to the `0600` its remedy names without converting anything.
+export
 octalMode : Int -> String
 octalMode mode =
   let digit = shift => intToString (bitAnd (shiftRight mode shift) 7)
@@ -487,6 +612,9 @@ admitAccount (dir@(DataDir root)) name =
   match entryKindIn home "handle"
     Err message => Err "unreadable \{handlePath}: \{message}"
     Ok EntryAbsent => Err (noHandleMessage path root)
+    Ok EntryOther =>
+      Err
+        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
     Ok _ => do
       text <- mapErr
         (message => "unreadable \{handlePath}: \{message}")
@@ -629,6 +757,9 @@ readIfPresent home name =
   match entryKindIn home name
     Err message => Err "\{path}: unreadable: \{message}"
     Ok EntryAbsent => Ok None
+    Ok EntryOther =>
+      Err
+        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail"
     Ok _ =>
       mapErr
         (message => "\{path}: unreadable: \{message}")
@@ -747,6 +878,8 @@ tombstoneNamed dir hosted name = do
   () <- match entryKindIn (tombstonesDataDir dir) name
     Err message => Err (EntryOutsideGrant (tombstoneEntryOf dir name) message)
     Ok EntryFile =>
+      Err (ListingFault "\{path} is not a tombstone: it is not a directory")
+    Ok EntryOther =>
       Err (ListingFault "\{path} is not a tombstone: it is not a directory")
     Ok _ => Ok ()
   () <- if Set.has name hosted then

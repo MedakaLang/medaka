@@ -1,0 +1,113 @@
+{- | Admitting one account directory as a start hosts it: the repository
+   verified under its key, its blobs and its credential.
+
+   A start (`pds/serve.mdk`) and the verbs that move an account between a
+   data directory and a bundle (`shell.account_export`) call these same three
+   functions over the account's directory, so a bundle is never written from
+   an account the next start would refuse. Each is the READ half only: it
+   writes nothing, and what it returns is checked against the disk's bytes
+   (a repository's signature under `key`, a blob's bytes against its CID, a
+   credential's shape), never trusted. -}
+
+import bytes.{Bytes}
+import hex.{decode}
+import lib.blob.{validMimeShape}
+import lib.cid.{Cid, cidToString}
+import lib.credential.{CredentialRecord, credentialFromParts}
+import lib.repo.{Repo, repoFromBlocks}
+import lib.sign.{SecretKey}
+import lib.store.{Store, storePutBlob}
+import shell.blobfile.{blobFileRead}
+import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn, requireRegularIn}
+import shell.layout.{requirePrivateMode}
+import shell.persist.{credentialPath, persistLoad}
+import string.{lines, toInt, trim}
+
+{- | The credential `dir` holds: three lines (iterations, salt, derived key),
+   in a file no account but its owner can read. -}
+export
+loadCredential : DataDir d -> <FileRead d> Result String CredentialRecord
+loadCredential dir = do
+  () <- requireRegularIn dir "credential"
+  () <- requirePrivateMode "credential" (credentialPath dir)
+  text <- match readFile (credentialPath dir)
+    Err message => Err "unreadable credential \{credentialPath dir}: \{message}"
+    Ok given => Ok given
+  match lines (trim text)
+    [iterationsText, saltText, digestText] => do
+      iterations <- match toInt iterationsText
+        None =>
+          Err
+            "credential \{credentialPath dir}: first line is not an iteration count"
+        Some given => Ok given
+      salt <- decode saltText
+      digest <- decode digestText
+      credentialFromParts salt iterations digest
+    _ =>
+      Err
+        "credential \{credentialPath dir}: expected three lines (iterations, salt, derived key)"
+
+{- | Every persisted blob, read back into `store` before a single connection
+   is accepted.
+
+   Bytes off disk are untrusted exactly as the repository's blocks are, and are
+   re-checked the same way: `storePutBlob` verifies each row against the CID its
+   file name spells (`blockStorePut`, the very check `blockStoreFromBlocks`
+   folds over the repository half), so a tampered blob file refuses the whole
+   startup rather than being served. -}
+export
+loadBlobs : Store -> DataDir d -> <FileRead d> Result String Store
+loadBlobs store dir = do
+  rows <- blobFileRead dir
+  admitBlobRows rows store
+
+{- | This is the seam a declared MIME type crosses from the disk into the
+   `Store`, and the only place it is checked on the way in: nothing downstream
+   re-reads a sidecar, and `sync.getBlob` puts the stored type straight into a
+   response header, where a value carrying a control byte is refused far too
+   late to answer with. `admitBlob` applies the same shape check to the upload
+   path, so a value that reaches here and fails it came from a tampered file
+   and belongs to no blob this server can serve. -}
+admitBlobRows : List (Cid, String, Bytes) -> Store -> Result String Store
+admitBlobRows [] store = Ok store
+admitBlobRows ((cid, mimeType, bytes) :: rest) store =
+  if not (validMimeShape mimeType) then
+    admitBlobRows rest store
+  else match storePutBlob cid mimeType bytes store
+    Err message => Err "persisted blob \{cidToString cid} rejected: \{message}"
+    Ok next => admitBlobRows rest next
+
+{- | The repository `dir` holds, rehydrated for `did` and verified under
+   `secret`: its head and every block that head reaches, with the head's
+   signature checked. -}
+export
+loadRepo : DataDir d -> String -> SecretKey -> <FileRead d> Result String Repo
+loadRepo dir did secret = do
+  (head, blocks) <- persistLoad dir
+  repoFromBlocks did secret head blocks
+
+{- | Refuse an entry of the account directory `home` that a loader above reads
+   and that is not the kind of entry it reads: a fifo, a socket or a directory
+   where a file is read, a file or a fifo where `blocks/` or `blobs/` is
+   listed, and any entry the grant does not let this server examine (a link
+   that leaves it). The loaders open these without grading them first, so a
+   fifo would block them and a link out of the grant would panic one; a verb
+   that reads an account it did not create grades the directory with this
+   first, and the refusal names the entry. An entry that is absent is left to
+   the loader that needs it. -}
+export
+accountEntriesRefusal : DataDir d -> <FileRead d> Result String Unit
+accountEntriesRefusal home = do
+  () <- forEach (requireRegularIn home) [
+    "handle", "genesis", "status", "head", "credential", "preferences"
+  ]
+  forEach (requireDirectoryIn home) ["blocks", "blobs"]
+
+-- `name` of `home` is absent or a directory, and can be examined.
+requireDirectoryIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireDirectoryIn (home@(DataDir root)) name = match entryKindIn home name
+  Err message =>
+    Err "\{root}\{name} is listed but cannot be examined: \{message}"
+  Ok EntryAbsent => Ok ()
+  Ok EntryDirectory => Ok ()
+  Ok _ => Err "\{root}\{name} is not a directory, and a directory is read there"

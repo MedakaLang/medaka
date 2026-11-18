@@ -4379,7 +4379,7 @@ ma_stop
 MA="$MA_SAVED"
 ma_pass "force-lock over a live server: the add succeeded ('taken with --force-lock'), the server exited $MA_FORCE_RC within ${MA_FORCE_SECONDS}s naming gen.1 and gen.2, and the restart emitted B's quartet once at seq 5..8 behind A's"
 
-# Usage. `account` takes four sub-verbs: another, or none, is a usage error
+# Usage. `account` takes five sub-verbs: another, or none, is a usage error
 #    that writes nothing.
 mubefore=$(ma_state)
 for MA_ARGS in 'bogus' ''; do
@@ -4387,12 +4387,12 @@ for MA_ARGS in 'bogus' ''; do
   (cd "$MA" && exec "$WORK/pdsd" account $MA_ARGS) \
     >"$WORK/ma_usage.out" 2>"$WORK/ma_usage.err" || MA_RC=$?
   [ "$MA_RC" -eq 1 ] || fail "two accounts: 'account $MA_ARGS' exited $MA_RC, not 1"
-  grep -Fq 'the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]` and `account delete --did <did> [--force-lock]`' "$WORK/ma_usage.err" \
-    || fail "two accounts: 'account $MA_ARGS' did not name the four sub-verbs: $(cat "$WORK/ma_usage.err")"
+  grep -Fq 'the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]`, `account delete --did <did> [--force-lock]` and `account export --did <did> [--force-lock]`' "$WORK/ma_usage.err" \
+    || fail "two accounts: 'account $MA_ARGS' did not name the five sub-verbs: $(cat "$WORK/ma_usage.err")"
   [ ! -s "$WORK/ma_usage.out" ] || fail "two accounts: 'account $MA_ARGS' printed to stdout"
 done
 [ "$(ma_state)" = "$mubefore" ] || fail 'two accounts: an unknown account sub-verb changed the tree'
-ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming add, deactivate, activate and delete, print nothing on stdout and change nothing"
+ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming add, deactivate, activate, delete and export, print nothing on stdout and change nothing"
 
 # ── an account stops being hosted, driven through the built binary ──────────
 #

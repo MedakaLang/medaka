@@ -43,12 +43,13 @@ export
 dataDirAt : String -> DataDir *
 dataDirAt path = DataDir "\{path}/"
 
--- | What a name in a directory is: not there, a directory, or anything that is
--- not a directory (a regular file, a fifo, a socket).
+-- | What a name in a directory is: not there, a directory, a regular file, or
+-- anything else (a fifo, a socket, a device).
 public export data EntryKind =
   | EntryAbsent
   | EntryDirectory
   | EntryFile
+  | EntryOther
   deriving (Eq, Debug)
 
 {- | What the entry `name` of the directory `dir` is. Presence is decided from
@@ -57,7 +58,8 @@ public export data EntryKind =
    where `listDir` and `statFile` return `Err`. So an entry that is listed but
    cannot be examined (a link out of `d`, a dangling link, an unreadable
    entry) is an `Err` naming the runtime's message, and only a name the
-   listing lacks is `EntryAbsent`. -}
+   listing lacks is `EntryAbsent`. A link that stays inside `d` is what it
+   points to. -}
 export
 entryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
 entryKindIn (DataDir root) name = do
@@ -65,8 +67,30 @@ entryKindIn (DataDir root) name = do
   if not (elem name names) then
     Ok EntryAbsent
   else do
-    (_, isDirectory, _, _) <- statFile "\{root}\{name}"
-    Ok (if isDirectory then EntryDirectory else EntryFile)
+    (_, isDirectory, isRegular, _) <- statFile "\{root}\{name}"
+    Ok (if isDirectory then
+      EntryDirectory
+    else if isRegular then
+      EntryFile
+    else
+      EntryOther)
+
+{- | Refuse the entry `name` of `dir` unless it is absent or a regular file. A
+   read opens the entry, and opening a fifo for reading blocks until a writer
+   appears, so a file a loader is about to read is graded first. An entry that
+   is listed but cannot be examined is refused too, naming it. -}
+export
+requireRegularIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireRegularIn (dir@(DataDir root)) name = match entryKindIn dir name
+  Err message =>
+    Err "\{root}\{name} is listed but cannot be examined: \{message}"
+  Ok EntryDirectory =>
+    Err
+      "\{root}\{name} is a directory, and a regular file is read there; move it aside"
+  Ok EntryOther =>
+    Err
+      "\{root}\{name} is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
+  Ok _ => Ok ()
 
 {- | Create `path` if it is not there, and barrier the new entry into
    `parent`, the directory that holds it, which must already exist.
