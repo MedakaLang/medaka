@@ -63,13 +63,15 @@ import shell.layout.{
   accountKeyIn,
   accountPasswordIn,
   accountSecretsIn,
+  accountsDirIn,
   commitAccount,
   handleKey,
   hostedAccounts,
   layoutNames,
   readLayout,
   stageAccount,
-  stagingName,
+  stagedAccountDirIn,
+  stagingDirIn,
   writeLayout,
 }
 import list.{head}
@@ -282,10 +284,10 @@ observeAccountAdd place verify =
   let listed = match hosted
     Ok accounts => elem (accountDid account) (map accountDid accounts)
     Err _ => False
-  let blocked = filterMap (nonDirectoryUnder dir) [
-    "accounts",
-    "accounts/\{stagingName}",
-    "accounts/\{stagingName}/\{accountDid account}",
+  let blocked = filterMap nonDirectory [
+    accountsDirIn dir,
+    stagingDirIn dir,
+    stagedAccountDirIn dir account,
   ]
   AddObservation {
     layout = layout,
@@ -305,10 +307,9 @@ observeAccountAdd place verify =
         None,
   }
 
--- `rel` under `dir`, when it exists and is not a directory.
-nonDirectoryUnder : DataDir d -> String -> <FileRead d> Option String
-nonDirectoryUnder (DataDir root) rel =
-  let path = "\{root}\{rel}"
+-- `path`, when it exists and is not a directory.
+nonDirectory : (path : String) -> <FileRead path> Option String
+nonDirectory path =
   if fileExists path && isDir path /= Ok True then Some path else None
 
 -- # Applying

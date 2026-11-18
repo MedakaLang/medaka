@@ -68,6 +68,40 @@ export
 stagingName : String
 stagingName = ".staging"
 
+-- Where an account is built, relative to the data directory: `accounts/`, the
+-- staging directory beside the hosted accounts, and one account's directory
+-- in it.
+stagingRel : String
+stagingRel = "accounts/\{stagingName}"
+
+stagedAccountRel : Account -> String
+stagedAccountRel account = "\{stagingRel}/\{accountDid account}"
+
+-- | `accounts/` under `dir`: one directory per hosted account, and the
+-- staging directory beside them.
+export
+accountsDirIn : DataDir d -> String @d
+accountsDirIn dir = childOf dir "accounts"
+
+-- | `accounts/.staging/` under `dir`, where an account is built before it is
+-- published.
+export
+stagingDirIn : DataDir d -> String @d
+stagingDirIn dir = childOf dir stagingRel
+
+-- | Where `account` is built before it is published onto
+-- `accounts/<did>`.
+export
+stagedAccountDirIn : DataDir d -> Account -> String @d
+stagedAccountDirIn dir account = childOf dir (stagedAccountRel account)
+
+-- | `stagedAccountDirIn` as a data directory, for writing the account's files
+-- into.
+export
+stagedAccountDataDir : DataDir d -> Account -> DataDir d
+stagedAccountDataDir (DataDir root) account =
+  DataDir "\{root}\{stagedAccountRel account}/"
+
 {- | The layout `dir` holds. A `layout` file must say exactly `2\n`: any
    other content is an `Err`, since a version this server does not know is
    not one it can read. With no `layout` file, the directory is fresh when
@@ -275,8 +309,8 @@ readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
    hosts nobody. -}
 export
 hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
-hostedAccounts (dir@(DataDir root)) =
-  let accounts = "\{root}accounts"
+hostedAccounts dir =
+  let accounts = accountsDirIn dir
   if not (fileExists accounts) then
     Ok []
   else match listDir accounts
@@ -430,14 +464,14 @@ stageAccount : DataDir d ->
   List (Cid, Bytes) ->
   CredentialRecord ->
   <FileRead d, FileWrite d> Result String Unit
-stageAccount (DataDir root) account head blocks credential = do
-  let did = accountDid account
-  let accounts = "\{root}accounts"
-  let staging = "\{root}accounts/\{stagingName}"
+stageAccount (dir@(DataDir root)) account head blocks credential = do
+  let accounts = accountsDirIn dir
+  let staging = stagingDirIn dir
+  let staged = stagedAccountDirIn dir account
   () <- ensureDirIn root accounts
   () <- ensureDirIn accounts staging
-  () <- ensureDirIn staging "\{root}accounts/\{stagingName}/\{did}"
-  let stagedDir = DataDir "\{root}accounts/\{stagingName}/\{did}/"
+  () <- ensureDirIn staging staged
+  let stagedDir = stagedAccountDataDir dir account
   () <- writeHandle stagedDir account
   () <- writeGenesisProgress stagedDir genesisUnplanned
   () <- persistSave stagedDir head blocks
@@ -448,11 +482,12 @@ stageAccount (DataDir root) account head blocks credential = do
 -- flushed.
 export
 commitAccount : DataDir d -> Account -> <FileWrite d> Result String Unit
-commitAccount (DataDir root) account = do
-  let did = accountDid account
-  let accounts = "\{root}accounts"
-  let staging = "\{root}accounts/\{stagingName}"
-  () <- rename "\{root}accounts/\{stagingName}/\{did}" "\{root}accounts/\{did}"
+commitAccount (dir@(DataDir root)) account = do
+  let accounts = accountsDirIn dir
+  let staging = stagingDirIn dir
+  () <- rename
+    (stagedAccountDirIn dir account)
+    "\{root}accounts/\{accountDid account}"
   () <- fsync accounts
   fsync staging
 
