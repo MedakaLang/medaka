@@ -648,7 +648,10 @@ wait — the plan under the lock refused it, after 3018 ms, holding `gen.1`.
 | A4, A6, A8 | "an interruption after each durable step, then a re-run …" (k = 0 to 4); "A6: finishing an interrupted add …"; the A6 and A8 refusals on disk |
 | A9 | "A9: an add beside another DID's staged residue …" |
 | A11 | "A11: an add against a holder that is beating …" |
-| A12 | no test yet: probe P3 measured it, and it needs a live server, so it belongs to `pds/test/serve_e2e.sh` |
+| A5, A7 | argued from the code, power-loss rows: no test. A5 is the rename then `fsync data/accounts/`, A7 the unlink then `fsync secrets/accounts/<D>/`; a test cannot cut the power between them |
+| A10 | "A10: staged residue of the DID beside a hosted DID that differs only by case is refused, and the residue is left" |
+| A12 | `pds/test/serve_e2e.sh`, the case "force-lock over a live server": the forced add succeeds and says `taken with --force-lock`, the server exits non-zero naming `gen.1` and `gen.2`, and a restart emits the added account's quartet once |
+| A13 | `pds/test/serve_e2e.sh`, the third account's add after the server stopped: its output must say `reclaimed after 3s with no heartbeat from the previous holder` |
 | A14 | "A14: a colliding account planted while a stale lock is waited out …" (probe I) |
 | NB6, NB7, NB8, NB20, NB21, NB23 | the plan, flag and on-disk refusal cases named for them |
 | `DidWebUnserved` | "a did:web DID with a port, a path, a trailing dot or an upper-case host is refused, …" (pure); "a did:web DID this server can never serve is refused before its key or password is read, …" (on disk, with no key or password present) |
