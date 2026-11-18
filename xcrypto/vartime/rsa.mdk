@@ -1,0 +1,219 @@
+{- | RSA public keys and RSASSA-PKCS1-v1_5 signature verification (RFC 8017
+   § 8.2.2) on public data.
+
+   `publicKeyFromParts modulus exponent` reads both as unsigned big-endian
+   (leading zero bytes allowed) and gives an `RsaPublicKey` or a `Refusal`.
+   `verifyPkcs1v15 alg key msg sig` is `True` exactly when `sig` is a valid
+   signature of `msg` under `key` with the hash `alg` names. It takes the
+   message, never a digest, so a caller cannot pair a digest with the wrong
+   hash. The key holds the modulus `n`, the exponent `e` and `k`, the byte
+   length of `n`; an `RsaPublicKey` exists only through the constructor.
+
+   # Key bounds
+
+   The constructor refuses a modulus of fewer than 2048 or more than 8192
+   bits, an even modulus, an exponent that is even, below 3 or at least 2^33
+   (an odd exponent `3 <= e < 2^33` is what ring's `RSA_PKCS1_2048_8192_*`
+   verifiers require). The bounds also cap the work a hostile key can cause:
+   the largest `modPow` is an 8192-bit modulus with a 33-bit exponent.
+
+   # Verification
+
+   RFC 8017 § 8.2.2 and § 5.2 (RSAVP1), as encode-and-compare, with the
+   steps in this order: the signature's length is exactly `k`, else `False`
+   (§ 8.2.2 step 1); `s < n`, else `False` (§ 5.2 step 1); `m = s^e mod n`;
+   `EM = I2OSP(m, k)` (§ 4.1); `EM'` is `00 01 PS 00 T` (§ 9.2 step 4, `PS`
+   all `ff` and at least 8 bytes, `T` the `DigestInfo` of the message's
+   digest); the answer is `EM == EM'`. Nothing in `EM` is parsed, so a
+   padding with BER lengths, trailing bytes or a `DigestInfo` without its
+   NULL parameters cannot match: the `DigestInfo` prefix of each hash is the
+   one RFC 8017 § 9.2 note 1 gives, with NULL parameters. `k` is at least 256
+   for every key the constructor accepts, so `PS` is far above 8 bytes.
+
+   # Variable time
+
+   This module is in `vartime/`: its keys, messages and signatures are
+   public, and nothing here is audited for constant time. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..)}
+import vartime.digest.{HashAlg(..), digest}
+import vartime.nat.{
+  Nat,
+  bitLength,
+  fromBytesBE,
+  isOdd,
+  modPow,
+  toBytesBE,
+}
+
+{- | An RSA public key: the modulus `n`, the public exponent `e`, and `k`, the
+   byte length of `n`. -}
+export data RsaPublicKey = RsaPublicKey {
+  n : Nat,
+  e : Nat,
+  k : Int,
+} deriving (Eq, Debug)
+
+-- | The smallest and largest modulus the constructor admits, in bits.
+minModulusBits : Int
+minModulusBits = 2048
+
+maxModulusBits : Int
+maxModulusBits = 8192
+
+-- | The exponent bound: `3 <= e < 2^33`, so at most 33 bits.
+minExponent : Int
+minExponent = 3
+
+maxExponentBits : Int
+maxExponentBits = 33
+
+-- | The value of a `Nat` of at most 33 bits (five bytes).
+smallValue : Nat -> Int
+smallValue x = match toBytesBE 5 x
+  None => 0
+  Some bs => fold (acc b => acc * 256 + b) 0 (toList (B.toArray bs))
+
+{- | The exponent as a `Nat` when `3 <= e < 2^33` and odd, else the refusal
+   naming which bound it broke. -}
+checkedExponent : Nat -> Result Refusal Nat
+checkedExponent e =
+  if bitLength e > maxExponentBits then
+    Err
+      (OutOfRange
+        "an RSA public exponent in bits"
+        2
+        maxExponentBits
+        (bitLength e))
+  else if smallValue e < minExponent then
+    Err
+      (OutOfRange
+        "an RSA public exponent"
+        minExponent
+        (shiftLeft 1 maxExponentBits - 1)
+        (smallValue e))
+  else if isOdd e then
+    Ok e
+  else
+    Err (NotOdd "an RSA public exponent")
+
+{- | The key for the unsigned big-endian `modulus` and `exponent`, or the
+   `Refusal` of the first bound they break. -}
+export
+publicKeyFromParts : Bytes -> Bytes -> Result Refusal RsaPublicKey
+publicKeyFromParts modulus exponent =
+  let n = fromBytesBE modulus
+  let bits = bitLength n
+  if bits < minModulusBits || bits > maxModulusBits then
+    Err (OutOfRange "an RSA modulus in bits" minModulusBits maxModulusBits bits)
+  else if not (isOdd n) then
+    Err (NotOdd "an RSA modulus")
+  else
+    map
+      (e => RsaPublicKey { n = n, e = e, k = (bits + 7) / 8 })
+      (checkedExponent (fromBytesBE exponent))
+
+-- | The length of the key's modulus in bits.
+export
+modulusBits : RsaPublicKey -> Int
+modulusBits key = bitLength key.n
+
+-- # The DigestInfo prefixes
+
+{- | The DER prefix of the `DigestInfo` of `alg`, with NULL parameters: RFC
+   8017 § 9.2 note 1. Each is a SEQUENCE holding the AlgorithmIdentifier
+   (`30 0d 06 09 <the hash's OID 2.16.840.1.101.3.4.2.n> 05 00`) and an OCTET
+   STRING header for the digest. -}
+digestInfoPrefix : HashAlg -> Bytes
+digestInfoPrefix Sha256 = B.fromArrayAssumeByteDomain [|
+  0x30,
+  0x31,
+  0x30,
+  0x0d,
+  0x06,
+  0x09,
+  0x60,
+  0x86,
+  0x48,
+  0x01,
+  0x65,
+  0x03,
+  0x04,
+  0x02,
+  0x01,
+  0x05,
+  0x00,
+  0x04,
+  0x20,
+|]
+digestInfoPrefix Sha384 = B.fromArrayAssumeByteDomain [|
+  0x30,
+  0x41,
+  0x30,
+  0x0d,
+  0x06,
+  0x09,
+  0x60,
+  0x86,
+  0x48,
+  0x01,
+  0x65,
+  0x03,
+  0x04,
+  0x02,
+  0x02,
+  0x05,
+  0x00,
+  0x04,
+  0x30,
+|]
+digestInfoPrefix Sha512 = B.fromArrayAssumeByteDomain [|
+  0x30,
+  0x51,
+  0x30,
+  0x0d,
+  0x06,
+  0x09,
+  0x60,
+  0x86,
+  0x48,
+  0x01,
+  0x65,
+  0x03,
+  0x04,
+  0x02,
+  0x03,
+  0x05,
+  0x00,
+  0x04,
+  0x40,
+|]
+
+{- | `EM'` of RFC 8017 § 9.2 step 4: `00 01 PS 00 T` in `k` bytes, `T` the
+   `DigestInfo` of `msg`'s digest. -}
+expectedEncoding : HashAlg -> Int -> Bytes -> Bytes
+expectedEncoding alg k msg =
+  let t = B.concat [digestInfoPrefix alg, digest alg msg]
+  let ps = B.fromArrayAssumeByteDomain (arrayMake (k - B.length t - 3) 255)
+  B.concat [
+    B.fromArrayAssumeByteDomain [|0, 1|],
+    ps,
+    B.fromArrayAssumeByteDomain [|0|],
+    t,
+  ]
+
+{- | Whether `sig` is a valid RSASSA-PKCS1-v1_5 signature of `msg` under `key`
+   with the hash `alg`. -}
+export
+verifyPkcs1v15 : HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool
+verifyPkcs1v15 alg key msg sig =
+  if B.length sig /= key.k then
+    False
+  else
+    let s = fromBytesBE sig
+    if s >= key.n then
+      False
+    else match andThen (modPow s key.e key.n) (toBytesBE key.k)
+      None => False
+      Some em => em == expectedEncoding alg key.k msg

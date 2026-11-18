@@ -1,0 +1,502 @@
+{- | `vartime.rsa`'s `verifyPkcs1v15` against every case of the nine vendored
+   Wycheproof PKCS #1 v1.5 suites, `rsa_signature_{2048,3072,4096}_sha{256,384,512}_test.json`,
+   and the domain table of `publicKeyFromParts` and `verifyPkcs1v15`.
+
+   Every case is graded, with no vector byte typed here. A `valid` case must
+   verify (the e = 3 groups' valid cases included). An `acceptable` case, in
+   these suites the one `MissingNull` case of each file, must not: the
+   verifier compares against the `DigestInfo` with NULL parameters only (RFC
+   8017 § 8.2.2 and § 9.2 note 1). An `invalid` case must not verify. The
+   counts are asserted per suite by verdict and by flag, and over the nine
+   together, so a suite that loads empty or loses a group cannot pass.
+
+   The domain table runs `publicKeyFromParts` over modulus and exponent byte
+   patterns built here (public, odd or even, of chosen bit lengths), and
+   `verifyPkcs1v15` over signatures derived from a vendored valid case: every
+   length around `k`, the values `n`, `n + 1`, `n - 1`, 0, 1, a signature
+   not reduced modulo `n`, every `HashAlg` against every key, and messages of
+   0 and 300 bytes. No signature is ever made here, so a 300-byte message is
+   only ever refused. The file reads the suites from disk and runs
+   natively. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..)}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectNoFindings,
+  expectNotEqual,
+}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group(..),
+  Verdict(..),
+  caseAt,
+  countFlag,
+  countsOf,
+  entriesOf,
+  gradeRows,
+  groupSha,
+  hexField,
+  inClass,
+  loadCases,
+  pattern,
+  rsaKeyParts,
+  zeros,
+}
+import vartime.digest.{HashAlg(..)}
+import vartime.nat.{Nat, add, fromBytesBE, one, sub, toBytesBE}
+import vartime.rsa.{
+  RsaPublicKey,
+  modulusBits,
+  publicKeyFromParts,
+  verifyPkcs1v15,
+}
+
+-- # Grading the suites
+
+hashOf : String -> Result String HashAlg
+hashOf "SHA-256" = Ok Sha256
+hashOf "SHA-384" = Ok Sha384
+hashOf "SHA-512" = Ok Sha512
+hashOf other = Err "unknown hash \"\{other}\""
+
+-- | The key of a group, or an `Err` naming the refusal.
+keyOf : Group -> Result String RsaPublicKey
+keyOf g = do
+  parts <- rsaKeyParts g
+  mapErr display (publicKeyFromParts (fst parts) (snd parts))
+
+-- | The findings of one case: valid verifies, acceptable and invalid do not.
+gradeCase : (Group, Case) -> Result String (List String)
+gradeCase (g, c) = do
+  name <- groupSha g
+  alg <- hashOf name
+  key <- keyOf g
+  msg <- hexField "msg" c.fields
+  sig <- hexField "sig" c.fields
+  let accepted = verifyPkcs1v15 alg key msg sig
+  Ok (match c.verdict
+    Valid =>
+      if accepted then [] else ["\{caseAt c}: a valid signature is refused"]
+    Acceptable =>
+      if accepted then
+        ["\{caseAt c}: an acceptable signature (\{debug c.flags}) is accepted"]
+      else
+        []
+    Invalid =>
+      if accepted then
+        ["\{caseAt c}: an invalid signature (\{debug c.comment}) is accepted"]
+      else
+        [])
+
+-- | The flags counted per suite, in the order of `SuiteRow.flagCounts`.
+flagNames : List String
+flagNames = [
+  "MissingNull",
+  "BerEncodedPadding",
+  "InvalidAsnInPadding",
+  "ModifiedPadding",
+  "WrongHash",
+  "ShortPadding",
+  "SignatureMalleability",
+  "SmallPublicKey",
+]
+
+-- | A vendored suite file, its counts by verdict, and its count of each of `flagNames`.
+data SuiteRow = SuiteRow {
+  file : String,
+  counts : Counts,
+  flagCounts : List Int,
+}
+
+suiteRows : List SuiteRow
+suiteRows = [
+  SuiteRow {
+    file = "rsa_signature_2048_sha256_test.json",
+    counts = Counts { total = 259, valid = 9, acceptable = 1, invalid = 249 },
+    flagCounts = [1, 14, 117, 75, 21, 1, 3, 2],
+  },
+  SuiteRow {
+    file = "rsa_signature_2048_sha384_test.json",
+    counts = Counts { total = 258, valid = 7, acceptable = 1, invalid = 250 },
+    flagCounts = [1, 14, 119, 74, 20, 1, 3, 0],
+  },
+  SuiteRow {
+    file = "rsa_signature_2048_sha512_test.json",
+    counts = Counts { total = 259, valid = 8, acceptable = 1, invalid = 250 },
+    flagCounts = [1, 14, 119, 74, 20, 1, 3, 1],
+  },
+  SuiteRow {
+    file = "rsa_signature_3072_sha256_test.json",
+    counts = Counts { total = 259, valid = 8, acceptable = 1, invalid = 250 },
+    flagCounts = [1, 14, 117, 76, 21, 1, 3, 1],
+  },
+  SuiteRow {
+    file = "rsa_signature_3072_sha384_test.json",
+    counts = Counts { total = 259, valid = 7, acceptable = 1, invalid = 251 },
+    flagCounts = [1, 14, 119, 75, 20, 1, 3, 0],
+  },
+  SuiteRow {
+    file = "rsa_signature_3072_sha512_test.json",
+    counts = Counts { total = 260, valid = 8, acceptable = 1, invalid = 251 },
+    flagCounts = [1, 14, 119, 75, 20, 1, 3, 1],
+  },
+  SuiteRow {
+    file = "rsa_signature_4096_sha256_test.json",
+    counts = Counts { total = 258, valid = 7, acceptable = 1, invalid = 250 },
+    flagCounts = [1, 14, 117, 76, 21, 1, 3, 0],
+  },
+  SuiteRow {
+    file = "rsa_signature_4096_sha384_test.json",
+    counts = Counts { total = 259, valid = 7, acceptable = 1, invalid = 251 },
+    flagCounts = [1, 14, 119, 75, 20, 1, 3, 0],
+  },
+  SuiteRow {
+    file = "rsa_signature_4096_sha512_test.json",
+    counts = Counts { total = 259, valid = 7, acceptable = 1, invalid = 251 },
+    flagCounts = [1, 14, 119, 75, 20, 1, 3, 0],
+  },
+]
+
+gradeSuite : SuiteRow -> <FileRead, Env "MEDAKA_ROOT"> Expectation
+gradeSuite row =
+  let rows = loadCases row.file
+  expectAll [
+    expectEqual (Ok row.counts) (map countsOf rows),
+    expectEqual
+      (Ok row.flagCounts)
+      (map (rs => map (f => countFlag f rs) flagNames) rows),
+    expectNoFindings row.file (andThen rows (gradeRows gradeCase)),
+  ]
+
+test "rsa_signature_2048_sha256_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[0]
+
+test "rsa_signature_2048_sha384_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[1]
+
+test "rsa_signature_2048_sha512_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[2]
+
+test "rsa_signature_3072_sha256_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[3]
+
+test "rsa_signature_3072_sha384_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[4]
+
+test "rsa_signature_3072_sha512_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[5]
+
+test "rsa_signature_4096_sha256_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[6]
+
+test "rsa_signature_4096_sha384_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[7]
+
+test "rsa_signature_4096_sha512_test.json: valid verify, acceptable and invalid do not" =
+  gradeSuite suiteRows[8]
+
+-- | Every row of every suite in `suiteRows`, in order.
+allRows : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
+allRows () = map (flatMap identity) (traverse (r => loadCases r.file) suiteRows)
+
+-- | The suites together hold 2330 cases: 68 valid, 9 acceptable, 2253 invalid.
+test "the nine suites together: 2330 cases, 68 valid, 9 acceptable, 2253 invalid" = expectAll
+  [
+    expectEqual 9 (length suiteRows),
+    expectEqual
+      (Ok Counts { total = 2330, valid = 68, acceptable = 9, invalid = 2253 })
+      (map countsOf (allRows ())),
+  ]
+
+-- | The e = 3 groups of the suites hold one valid case each, and all verify:
+-- `gradeCase` reports a refused valid case, and the groups are found by
+-- their exponent here so that the check cannot pass over none.
+test "the e = 3 groups' valid cases verify" =
+  let exponentOf g = map snd (rsaKeyParts g)
+  let isSmall (g, _) = exponentOf g == Ok (B.fromArrayAssumeByteDomain [|3|])
+  let small =
+    map (filter (r => isSmall r && (snd r).verdict == Valid)) (allRows ())
+  expectAll [
+    expectEqual (Ok 5) (map length small),
+    expectNoFindings "e = 3" (andThen small (gradeRows gradeCase)),
+  ]
+
+-- # The domain table: publicKeyFromParts
+
+{- | `bits` of a public odd (or, when `odd` is false, even) modulus pattern: a
+   byte string of `(bits + 7) / 8` bytes whose top set bit is bit `bits - 1`. -}
+modulusPattern : Int -> Bool -> Bytes
+modulusPattern bits odd =
+  let len = (bits + 7) / 8
+  let pat i = (91 + 7 * i) % 256
+  let byteAt i =
+    if i == 0 then
+      shiftLeft 1 ((bits - 1) % 8)
+    else if i == len - 1 then
+      if odd then bitOr (pat i) 1 else bitAnd (pat i) 254
+    else
+      pat i
+  B.fromArrayAssumeByteDomain (arrayMakeWith len byteAt)
+
+-- | A 2048-bit odd modulus, a key that passes every check but the one a row aims at.
+goodModulus : Bytes
+goodModulus = modulusPattern 2048 True
+
+-- | The exponent bytes of `x`, big-endian, of `len` bytes.
+exponentBytes : Int -> Int -> Bytes
+exponentBytes len x =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith len (i => bitAnd (shiftRight x (8 * (len - 1 - i))) 255))
+
+-- | The refusal or the modulus length of a key, so a row compares one value.
+bitsOrRefusal : Result Refusal RsaPublicKey -> Result Refusal Int
+bitsOrRefusal = map modulusBits
+
+modulusRefusal : Int -> Refusal
+modulusRefusal bits = OutOfRange "an RSA modulus in bits" 2048 8192 bits
+
+test "publicKeyFromParts: a modulus outside 2048 to 8192 bits, or even, is refused" =
+  let withExponent m = publicKeyFromParts m (exponentBytes 3 65537)
+  expectEach [
+    (
+      "empty",
+      expectEqual (Err (modulusRefusal 0)) (bitsOrRefusal (withExponent empty)),
+    ),
+    (
+      "all zero bytes",
+      expectEqual
+        (Err (modulusRefusal 0))
+        (bitsOrRefusal (withExponent (zeros 256))),
+    ),
+    (
+      "2047 bits",
+      expectEqual
+        (Err (modulusRefusal 2047))
+        (bitsOrRefusal (withExponent (modulusPattern 2047 True))),
+    ),
+    (
+      "2048 bits",
+      expectEqual (Ok 2048) (bitsOrRefusal (withExponent goodModulus)),
+    ),
+    (
+      "8192 bits",
+      expectEqual
+        (Ok 8192)
+        (bitsOrRefusal (withExponent (modulusPattern 8192 True))),
+    ),
+    (
+      "8193 bits",
+      expectEqual
+        (Err (modulusRefusal 8193))
+        (bitsOrRefusal (withExponent (modulusPattern 8193 True))),
+    ),
+    (
+      "even, 2048 bits",
+      expectEqual
+        (Err (NotOdd "an RSA modulus"))
+        (bitsOrRefusal (withExponent (modulusPattern 2048 False))),
+    ),
+    (
+      "leading zero bytes",
+      expectEqual
+        (Ok 2048)
+        (bitsOrRefusal (withExponent (B.concat [zeros 5, goodModulus]))),
+    ),
+  ]
+
+test "publicKeyFromParts: an exponent that is even, below 3 or at least 2^33 is refused" =
+  let withExponent e = publicKeyFromParts goodModulus e
+  let small x = OutOfRange "an RSA public exponent" 3 8589934591 x
+  let long bits = OutOfRange "an RSA public exponent in bits" 2 33 bits
+  let accepted e = map (k => modulusBits k) (withExponent e)
+  expectEach [
+    ("empty", expectEqual (Err (small 0)) (accepted empty)),
+    ("1", expectEqual (Err (small 1)) (accepted (exponentBytes 1 1))),
+    ("2", expectEqual (Err (small 2)) (accepted (exponentBytes 1 2))),
+    ("3", expectEqual (Ok 2048) (accepted (exponentBytes 1 3))),
+    ("65537", expectEqual (Ok 2048) (accepted (exponentBytes 3 65537))),
+    (
+      "2^33 - 1",
+      expectEqual
+        (Ok 2048)
+        (accepted (B.fromArrayAssumeByteDomain [|1, 255, 255, 255, 255|])),
+    ),
+    (
+      "2^33",
+      expectEqual
+        (Err (long 34))
+        (accepted (B.fromArrayAssumeByteDomain [|2, 0, 0, 0, 0|])),
+    ),
+    (
+      "even, 4",
+      expectEqual
+        (Err (NotOdd "an RSA public exponent"))
+        (accepted (exponentBytes 1 4)),
+    ),
+    (
+      "even, 2^32",
+      expectEqual
+        (Err (NotOdd "an RSA public exponent"))
+        (accepted (B.fromArrayAssumeByteDomain [|1, 0, 0, 0, 0|])),
+    ),
+    (
+      "leading zero bytes",
+      expectEqual (Ok 2048) (accepted (B.concat [zeros 4, exponentBytes 1 3])),
+    ),
+    (
+      "a 1000-byte exponent",
+      expectEqual
+        (Err (long 8000))
+        (accepted (B.concat [exponentBytes 1 255, zeros 999])),
+    ),
+  ]
+
+-- # The domain table: verifyPkcs1v15
+
+-- | One valid case of a vendored suite with the key it verifies under.
+data Sample = Sample {
+  alg : HashAlg,
+  key : RsaPublicKey,
+  modulus : Bytes,
+  msg : Bytes,
+  sig : Bytes,
+}
+
+-- | The first valid case of the suite `file` with a non-empty message, read
+-- through the loader.
+sampleOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
+sampleOf file = do
+  rows <- loadCases file
+  let hasMessage r = map B.length (hexField "msg" (snd r).fields) /= Ok 0
+  row <- toResult
+    "\{file}: no valid case with a message"
+    (find (r => (snd r).verdict == Valid && hasMessage r) rows)
+  name <- groupSha (fst row)
+  alg <- hashOf name
+  key <- keyOf (fst row)
+  parts <- rsaKeyParts (fst row)
+  msg <- hexField "msg" (snd row).fields
+  sig <- hexField "sig" (snd row).fields
+  Ok Sample {
+    alg = alg,
+    key = key,
+    modulus = fst parts,
+    msg = msg,
+    sig = sig,
+  }
+
+sample2048 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
+sample2048 () = sampleOf "rsa_signature_2048_sha256_test.json"
+
+-- | The answers of `verifyPkcs1v15` over `sigs` for the sample's hash, key and message.
+answers : Sample -> List Bytes -> List Bool
+answers s sigs = map (sg => verifyPkcs1v15 s.alg s.key s.msg sg) sigs
+
+-- | The sample's `k`: its signature's length.
+test "verifyPkcs1v15: a signature of length 0, k - 1, k, k + 1 (a leading zero or a trailing one)" =
+  let lengths s = answers s [
+    empty,
+    B.drop 1 s.sig,
+    s.sig,
+    B.concat [zeros 1, s.sig],
+    B.concat [s.sig, zeros 1],
+  ]
+  expectAll [
+    expectEqual
+      (Ok [False, False, True, False, False])
+      (map lengths (sample2048 ())),
+    expectEqual (Ok 256) (map (s => B.length s.sig) (sample2048 ())),
+  ]
+
+-- | `x` as `k` bytes, or empty when it does not fit.
+asK : Sample -> Nat -> Bytes
+asK s x = optionOr empty (toBytesBE (B.length s.sig) x)
+
+test "verifyPkcs1v15: signatures of value n, n + 1, n - 1, 0, 1 and all ones are refused" =
+  let values s =
+    let n = fromBytesBE s.modulus
+    answers s [
+      asK s n,
+      asK s (add n one),
+      asK s (optionOr n (sub n one)),
+      zeros (B.length s.sig),
+      B.concat [zeros (B.length s.sig - 1), B.fromArrayAssumeByteDomain [|1|]],
+      B.fromArrayAssumeByteDomain (arrayMake (B.length s.sig) 255),
+    ]
+  expectEqual
+    (Ok [False, False, False, False, False, False])
+    (map values (sample2048 ()))
+
+-- | The answer for the signature plus the modulus of a valid case, when that
+-- sum still fits in `k` bytes: the same value modulo `n`, not reduced.
+unreducedAnswers : (Group, Case) -> Result String (List Bool)
+unreducedAnswers (g, c) = do
+  name <- groupSha g
+  alg <- hashOf name
+  key <- keyOf g
+  parts <- rsaKeyParts g
+  msg <- hexField "msg" c.fields
+  sig <- hexField "sig" c.fields
+  let sum = add (fromBytesBE sig) (fromBytesBE (fst parts))
+  Ok (match toBytesBE (B.length sig) sum
+    None => []
+    Some unreduced => [verifyPkcs1v15 alg key msg unreduced])
+
+test "verifyPkcs1v15: a valid signature plus n, where it still fits in k bytes, is refused" =
+  let answered =
+    map
+      (flatMap identity)
+      (andThen
+        (map (rs => filter (r => (snd r).verdict == Valid) rs) (allRows ()))
+        (traverse unreducedAnswers))
+  expectAll [
+    expectEqual (Ok []) (map (filter identity) answered),
+    expectNotEqual (Ok 0) (map length answered),
+  ]
+
+test "verifyPkcs1v15: the same signature under every HashAlg is accepted only for the hash it was made with" =
+  let matrix file =
+    map
+      (s =>
+        map (a => verifyPkcs1v15 a s.key s.msg s.sig) [Sha256, Sha384, Sha512])
+      (sampleOf file)
+  expectEach [
+    (
+      "sha256",
+      expectEqual
+        (Ok [True, False, False])
+        (matrix "rsa_signature_2048_sha256_test.json"),
+    ),
+    (
+      "sha384",
+      expectEqual
+        (Ok [False, True, False])
+        (matrix "rsa_signature_3072_sha384_test.json"),
+    ),
+    (
+      "sha512",
+      expectEqual
+        (Ok [False, False, True])
+        (matrix "rsa_signature_4096_sha512_test.json"),
+    ),
+  ]
+
+test "verifyPkcs1v15: a message of 0 or of 300 bytes does not verify under another message's signature, and the suites hold an empty valid message" =
+  let others s =
+    map (m => verifyPkcs1v15 s.alg s.key m s.sig) [empty, pattern 9 300, s.msg]
+  let emptyMessages =
+    map
+      (inClass 0 0)
+      (andThen
+        (loadCases "rsa_signature_2048_sha256_test.json")
+        (entriesOf "msg"))
+  expectAll [
+    expectEqual (Ok [False, False, True]) (map others (sample2048 ())),
+    expectNotEqual (Ok 0) emptyMessages,
+  ]

@@ -1,6 +1,6 @@
 {- | The refusals of the `lib/` entry points that take their input from a
    caller: a length that is not the one a type holds, a size or a counter
-   outside its range.
+   outside its range, a number that must be odd and is not.
 
    `exactLength what wanted bytes` is `Ok bytes` when `bytes` holds exactly
    `wanted` bytes and `Err (WrongLength what wanted got)` otherwise; it is the
@@ -20,6 +20,7 @@ public export data Refusal =
   | WrongLength String Int Int
   | TooShort String Int Int
   | OutOfRange String Int Int Int
+  | NotOdd String
   | CounterExhausted Int Int
   | ZeroSharedSecret
   deriving (Eq, Debug)
@@ -31,6 +32,7 @@ impl Display Refusal where
     "\{what} holds at least \{least} bytes, not \{got}"
   display (OutOfRange what lo hi got) =
     "\{what} \{got} is outside \{lo} to \{hi}"
+  display (NotOdd what) = "\{what} is not odd"
   display (CounterExhausted counter blocks) =
     "\{blocks} blocks from counter \{counter} pass the 32-bit counter"
   display ZeroSharedSecret = "the shared secret is all zero"

@@ -43,6 +43,7 @@ test "each refusal displays its values" = expectAll [
   expectEqual
     "an output length 8161 is outside 0 to 8160"
     (display (OutOfRange "an output length" 0 8160 8161)),
+  expectEqual "an RSA modulus is not odd" (display (NotOdd "an RSA modulus")),
   expectEqual
     "2 blocks from counter 4294967295 pass the 32-bit counter"
     (display (CounterExhausted 4294967295 2)),
@@ -54,4 +55,5 @@ test "refusals with different values are different" = expectAll [
   expectNotEqual (WrongLength "a key" 32 31) (WrongLength "a nonce" 32 31),
   expectNotEqual (TooShort "a key" 32 31) (WrongLength "a key" 32 31),
   expectNotEqual ZeroSharedSecret (CounterExhausted 0 0),
+  expectNotEqual (NotOdd "a modulus") (NotOdd "an exponent"),
 ]

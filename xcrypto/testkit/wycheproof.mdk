@@ -177,6 +177,23 @@ gradeWith96BitNonce grade (g, c) = match c.verdict
       Ok ["\{caseAt c}: a valid case with a \{intToString bits}-bit nonce"]
   _ => Ok []
 
+{- | The modulus and the public exponent of an RSA group, from its nested
+   `publicKey` object: the bytes of its `modulus` and `publicExponent` hex
+   strings, as the suite gives them (the modulus with a leading `00` byte).
+   `Err` when the key, either field or its hex is missing or malformed. -}
+export
+rsaKeyParts : Group -> Result String (Bytes, Bytes)
+rsaKeyParts g = do
+  key <- required Some "an RSA group" "publicKey" g.params
+  modulus <- hexField "modulus" key
+  exponent <- hexField "publicExponent" key
+  Ok (modulus, exponent)
+
+-- | The hash name of an RSA group (`SHA-256`, `SHA-384`, `SHA-512`).
+export
+groupSha : Group -> Result String String
+groupSha g = required asString "an RSA group" "sha" g.params
+
 -- | The name a finding gives `c`: `tcId` and its number.
 export
 caseAt : Case -> String

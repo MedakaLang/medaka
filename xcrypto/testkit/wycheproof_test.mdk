@@ -34,6 +34,7 @@ import testkit.wycheproof.{
   flaggedCount,
   gradeRows,
   gradeWith96BitNonce,
+  groupSha,
   hexField,
   inClass,
   loadCases,
@@ -41,6 +42,7 @@ import testkit.wycheproof.{
   nonceBits,
   parseSuite,
   pattern,
+  rsaKeyParts,
   strided,
   suiteCases,
   suitePath,
@@ -361,3 +363,56 @@ test "pattern, strided and zeros give the public byte patterns" = expectAll [
   expectEqual [|0, 0, 0|] (toArray (zeros 3)),
   expectEqual [||] (toArray (zeros 0)),
 ]
+
+-- # The RSA group reader
+
+-- | An RSA group with the hash `sha` and a `publicKey` holding `keyFields`.
+rsaGroupJson : String -> List (String, Json) -> Json
+rsaGroupJson sha keyFields = jObject [
+  ("type", JString "RsassaPkcs1Verify"),
+  ("sha", JString sha),
+  ("publicKey", jObject keyFields),
+  ("tests", jArray []),
+]
+
+rsaGroups : List Json -> Result String (List Group)
+rsaGroups gs = map (s => s.groups) (parseSuite (suiteOfGroups 0 gs))
+
+-- | The two byte strings of a group's key, as lists of bytes.
+keyBytes : Group -> Result String (List Int, List Int)
+keyBytes g =
+  map
+    (kp => (toList (toArray (fst kp)), toList (toArray (snd kp))))
+    (rsaKeyParts g)
+
+test "rsaKeyParts and groupSha read the nested publicKey and the sha of a group" =
+  let groups = rsaGroups [
+    rsaGroupJson "SHA-384" [
+      ("modulus", JString "00c0ffee"),
+      ("publicExponent", JString "03"),
+    ],
+  ]
+  expectAll [
+    expectEqual
+      (Ok [([0, 192, 255, 238], [3])])
+      (andThen groups (traverse keyBytes)),
+    expectEqual (Ok ["SHA-384"]) (andThen groups (traverse groupSha)),
+  ]
+
+test "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err naming them; groupSha without a sha is an Err" =
+  let withKey fields = rsaGroups [rsaGroupJson "SHA-256" fields]
+  let bare = rsaGroups [jObject [("tests", jArray [])]]
+  expectAll [
+    expectErrContains
+      "no key \"publicKey\""
+      (andThen bare (traverse rsaKeyParts)),
+    expectErrContains
+      "no key \"publicExponent\""
+      (andThen (withKey [("modulus", JString "00ff")]) (traverse rsaKeyParts)),
+    expectErrContains
+      "invalid hex digit"
+      (andThen
+        (withKey [("modulus", JString "zz"), ("publicExponent", JString "03")])
+        (traverse rsaKeyParts)),
+    expectErrContains "no key \"sha\"" (andThen bare (traverse groupSha)),
+  ]
