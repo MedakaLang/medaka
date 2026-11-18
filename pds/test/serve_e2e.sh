@@ -4394,4 +4394,498 @@ done
 [ "$(ma_state)" = "$mubefore" ] || fail 'two accounts: an unknown account sub-verb changed the tree'
 ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming add, deactivate, activate and delete, print nothing on stdout and change nothing"
 
-echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds, and two accounts made by `pdsd account add` (a fresh directory, then layout 2) refused every unadmittable third with the tree untouched, started with both quartets in one contiguous log, logged in by handle and by DID, wrote into their own repositories and no other, answered did.json and atproto-did by Host, paged listRepos by an exclusive cursor, survived a SIGKILL with no second quartet, took a third account added while stopped exactly once, and resolved an open genesis plan before an added account that sorts ahead of it'
+# ── an account stops being hosted, driven through the built binary ──────────
+#
+# Three accounts made by `pdsd account add`, then the three operator verbs run
+# with the server stopped, each followed by the start that emits its event.
+# Every case that grades what a start emitted also grades the serving path
+# through the same binary for the same account, because the event log and the
+# routes read the status from different places. The firehose is read with the
+# `events-detail` mode, which states the hosting status an `#account` event
+# carries; each case prints one PASS line carrying the values it graded.
+
+SA_T0=$(date +%s)
+MA="$WORK/multi-stop"
+SA_PW_A='alpha stop-account password'
+SA_PW_B='bravo stop-account password'
+SA_PW_C='charlie stop-account password'
+SA_PW_C2='charlie again stop-account password'
+SA_DID_A='did:web:a.stop.test'
+SA_DID_B='did:web:b.stop.test'
+SA_DID_C='did:web:c.stop.test'
+SA_TOMB_C="data/accounts/.deleted/$SA_DID_C"
+mkdir -p "$MA/data"
+
+sa_pass() {
+  printf 'PASS: an account stops being hosted, %s\n' "$1"
+}
+
+# sa_verb <label> <verb> <did> [flags...]: one `pdsd account <verb> --did <did>`
+# over $MA; its status in RC and its streams in $WORK/<label>.{out,err}.
+sa_verb() {
+  savlabel=$1
+  savverb=$2
+  savdid=$3
+  shift 3
+  RC=0
+  (cd "$MA" && exec "$WORK/pdsd" account "$savverb" --did "$savdid" "$@") \
+    >"$WORK/$savlabel.out" 2>"$WORK/$savlabel.err" || RC=$?
+}
+
+# sa_done <label> <verb> <did> <what>: the verb succeeded, said <what> on its
+# one line, wrote nothing to stderr and printed no secret.
+sa_done() {
+  [ "$RC" -eq 0 ] || fail "account status: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq "account $2: $3 $4" "$WORK/$1.out" \
+    || fail "account status: $1 did not say '$3 $4': $(cat "$WORK/$1.out")"
+  [ ! -s "$WORK/$1.err" ] || fail "account status: $1 wrote to stderr: $(cat "$WORK/$1.err")"
+  if grep -Fq -e key.hex -e "$SA_PW_A" -e "$SA_PW_B" -e "$SA_PW_C" "$WORK/$1.out"; then
+    fail "account status: $1 printed a secret: $(cat "$WORK/$1.out")"
+  fi
+}
+
+# sa_whole: every byte of data/ and secrets/, the lock included.
+sa_whole() {
+  tree_digest "$MA/data"
+  tree_digest "$MA/secrets"
+}
+
+# sa_refused <label> <needle> <verb> <did> [flags...]: the verb is refused,
+# names <needle>, prints no success line, and leaves data/ and secrets/ as
+# found. The lock's heartbeat is left out (a running server rewrites it), then
+# which generations exist.
+sa_refused() {
+  srlabel=$1
+  srneedle=$2
+  shift 2
+  srbefore=$(ma_state)
+  sa_verb "$srlabel" "$@"
+  [ "$RC" -ne 0 ] || fail "account status: $srlabel was accepted: $(cat "$WORK/$srlabel.out")"
+  grep -Fq -e "$srneedle" "$WORK/$srlabel.err" \
+    || fail "account status: $srlabel does not say '$srneedle': $(cat "$WORK/$srlabel.err")"
+  [ ! -s "$WORK/$srlabel.out" ] || fail "account status: refused $srlabel printed to stdout: $(cat "$WORK/$srlabel.out")"
+  [ "$(ma_state)" = "$srbefore" ] \
+    || fail "account status: the refused $srlabel changed data/ or secrets/"
+}
+
+# sa_noop <label> <verb> <did> <state>: "already in that state" is exit 0, said
+# so, and not one byte of data/ or secrets/ (the lock included) differs.
+sa_noop() {
+  snbefore=$(sa_whole)
+  sa_verb "$1" "$2" "$3"
+  [ "$RC" -eq 0 ] || fail "account status: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq "account $2: $3 is already $4; nothing was written" "$WORK/$1.out" \
+    || fail "account status: $1 did not say '$3 is already $4': $(cat "$WORK/$1.out")"
+  [ "$(sa_whole)" = "$snbefore" ] || fail "account status: the no-op $1 changed the tree"
+}
+
+# sa_quartet <first seq> <did>: an account's creation events as the detailed
+# subscription prints them.
+sa_quartet() {
+  printf 'event %s #identity %s\nevent %s #account %s active=true\nevent %s #commit %s\nevent %s #sync %s\n' \
+    "$1" "$2" "$(($1 + 1))" "$2" "$(($1 + 2))" "$2" "$(($1 + 3))" "$2"
+}
+
+# sa_events <label> <cursor> <count> [quiet]: the next <count> events, as
+# `event <seq> <kind> <did>` plus an `#account` event's `active` and `status`.
+sa_events() {
+  saelabel=$1
+  saerc=0
+  subclient events-detail "$MA_PORT" "$2" "$3" ${4:+"$4"} \
+    >"$WORK/$saelabel.out" 2>"$WORK/$saelabel.err" || saerc=$?
+  [ "$saerc" -eq 0 ] \
+    || fail "account status: reading $3 events ($saelabel) failed: $(cat "$WORK/$saelabel.out" "$WORK/$saelabel.err")"
+  grep '^event ' "$WORK/$saelabel.out" > "$WORK/$saelabel.events" || true
+}
+
+# sa_log <label> <want file>: the whole log from cursor 0 is <want file>, and
+# nothing follows it.
+sa_log() {
+  sa_events "$1" 0 "$(wc -l < "$2" | tr -d ' ')" quiet
+  cmp -s "$WORK/$1.events" "$2" \
+    || fail "account status: the log ($1) is not the expected one: $(cat "$WORK/$1.events") (wanted $(cat "$2"))"
+}
+
+# sa_get <label> <path>: a GET at the server's own host; the `status=<n>` line
+# and the body are in $WORK/<label>.got.
+sa_get() {
+  client get "$MA_PORT" "$HOSTNAME" "$2" > "$WORK/$1.got" \
+    || fail "account status: GET $2 ($1)"
+}
+
+# sa_graded <label> <status> <needle> [absent]: <label>'s answer has that
+# status and its body names <needle>, and does not name [absent].
+sa_graded() {
+  [ "$(sed -n 1p "$WORK/$1.got")" = "status=$2" ] \
+    || fail "account status: $1 is not status $2: $(cat "$WORK/$1.got")"
+  grep -Fq -e "$3" "$WORK/$1.got" \
+    || fail "account status: $1 does not say '$3': $(cat "$WORK/$1.got")"
+  if [ -n "${4:-}" ] && grep -Fq -e "$4" "$WORK/$1.got"; then
+    fail "account status: $1 says '$4': $(cat "$WORK/$1.got")"
+  fi
+}
+
+# sa_login <label> <identifier> <password>: createSession; the status line and
+# body are in $WORK/<label>.got.
+sa_login() {
+  printf '{"identifier":"%s","password":"%s"}' "$2" "$3" > "$WORK/sa_login.json"
+  client post-body "$MA_PORT" '' /xrpc/com.atproto.server.createSession "$WORK/sa_login.json" \
+    > "$WORK/$1.got" || fail "account status: createSession ($1)"
+}
+
+# sa_token <label>: the access token a 200 login put in <label>.got.
+sa_token() {
+  sed -n 's/.*"accessJwt":"\([^"]*\)".*/\1/p' "$WORK/$1.got" | head -1
+}
+
+# sa_create <label> <did> <host> <password> [--token-secret]: key, password,
+# then `account add`, the way an operator does it.
+sa_create() {
+  ma_keygen "$MA" "$2" "$3" ${5:+"$5"}
+  ma_password "$MA" "$2" "$4"
+  ma_add "$MA" "$1" "$2" "$3"
+  ma_added "$1" "$2" "$3" "$3"
+}
+
+# sa_stats <label>: the first stats report of the server whose output is
+# $WORK/<label>.out; the DIDs of its `serve: stats account` lines go to
+# $WORK/<label>.stats.
+sa_stats() {
+  sai=0
+  until [ "$(grep -c '^serve: stats active=' "$WORK/$1.out")" -ge 1 ]; do
+    sai=$((sai + 1))
+    [ "$sai" -lt 100 ] || fail "account status: no stats report from $1 within 10s"
+    sleep 0.1
+  done
+  sleep 0.4
+  awk '/^serve: stats active=/ { n += 1 } n == 1 && /^serve: stats account / { print $4 }' \
+    "$WORK/$1.out" > "$WORK/$1.stats"
+}
+
+# ── create three accounts and start ─────────────────────────────────────────
+sa_create sa_add_a "$SA_DID_A" a.stop.test "$SA_PW_A" --token-secret
+sa_create sa_add_b "$SA_DID_B" b.stop.test "$SA_PW_B"
+sa_create sa_add_c "$SA_DID_C" c.stop.test "$SA_PW_C"
+ma_start sa_serve1
+require_empty "$WORK/sa_serve1.err" 'account status: first start'
+{ sa_quartet 1 "$SA_DID_A"; sa_quartet 5 "$SA_DID_B"; sa_quartet 9 "$SA_DID_C"; } > "$WORK/sa_want"
+sa_log sa_first "$WORK/sa_want"
+sa_get sa_b_before "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_b_before 200 '"active":true'
+grep -Fq '"rev":"' "$WORK/sa_b_before.got" \
+  || fail "account status: an active account's getRepoStatus carries no rev: $(cat "$WORK/sa_b_before.got")"
+ma_stop
+sa_pass "created by account add: A, B and C each emitted one quartet on the first start, seq 1..12 contiguous and nothing after, every #account active=true, and B's getRepoStatus said active with a rev"
+
+# ── 1. deactivate B, then the start ─────────────────────────────────────────
+sa_verb sa_deact_b deactivate "$SA_DID_B"
+sa_done sa_deact_b deactivate "$SA_DID_B" 'is deactivated; the next start emits #account active=false status=deactivated'
+grep -Fq 'account deactivate: data directory lock: ' "$WORK/sa_deact_b.out" \
+  || fail "account status: deactivate did not say what it did with the lock: $(cat "$WORK/sa_deact_b.out")"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: B's status file is not 'deactivated unplanned': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+[ ! -e "$MA/data/accounts/$SA_DID_A/status" ] && [ ! -e "$MA/data/accounts/$SA_DID_C/status" ] \
+  || fail 'account status: deactivating B wrote a status file for another account'
+ma_start sa_serve2
+require_empty "$WORK/sa_serve2.err" 'account status: the start after deactivate'
+printf 'event 13 #account %s active=false status=deactivated\n' "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_deact_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated complete' ] \
+  || fail "account status: B's status file after the start is not 'deactivated complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+# The same account through the serving path of the same binary.
+sa_get sa_b_status "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+[ "$(sed -n 2p "$WORK/sa_b_status.got")" = "{\"did\":\"$SA_DID_B\",\"active\":false,\"status\":\"deactivated\"}" ] \
+  || fail "account status: getRepoStatus for the deactivated B: $(cat "$WORK/sa_b_status.got")"
+sa_graded sa_b_status 200 '"status":"deactivated"' '"rev"'
+for SA_PATH in "/xrpc/com.atproto.sync.getRepo?did=$SA_DID_B" "/xrpc/com.atproto.sync.getLatestCommit?did=$SA_DID_B" \
+  "/xrpc/com.atproto.repo.getRecord?repo=$SA_DID_B&collection=$COLLECTION&rkey=anything" \
+  "/xrpc/com.atproto.repo.describeRepo?repo=$SA_DID_B"; do
+  sa_get sa_b_content "$SA_PATH"
+  sa_graded sa_b_content 400 '"error":"RepoDeactivated"'
+done
+sa_get sa_listed '/xrpc/com.atproto.sync.listRepos'
+sa_graded sa_listed 200 "{\"did\":\"$SA_DID_B\""
+grep -o "{\"did\":\"$SA_DID_B\"[^}]*}" "$WORK/sa_listed.got" | grep -Fq '"active":false,"status":"deactivated"' \
+  || fail "account status: B's listRepos row does not say deactivated: $(cat "$WORK/sa_listed.got")"
+grep -o "{\"did\":\"$SA_DID_A\"[^}]*}" "$WORK/sa_listed.got" | grep -Fq '"active":true' \
+  || fail "account status: A's listRepos row does not say active: $(cat "$WORK/sa_listed.got")"
+sa_login sa_b_login "$SA_DID_B" "$SA_PW_B"
+sa_graded sa_b_login 200 '"active":false'
+grep -Fq '"status":"deactivated"' "$WORK/sa_b_login.got" \
+  || fail 'account status: the deactivated B'"'"'s login does not carry status deactivated'
+SA_TOKEN_B=$(sa_token sa_b_login)
+client get-auth "$MA_PORT" "$SA_TOKEN_B" /xrpc/com.atproto.server.getSession > "$WORK/sa_b_session.got" \
+  || fail 'account status: getSession for the deactivated B'
+sa_graded sa_b_session 200 '"active":false'
+SA_B_DIGEST=$(tree_digest "$MA/data/accounts/$SA_DID_B")
+printf '{"repo":"%s","collection":"%s","rkey":"e2estopb","record":{"$type":"app.bsky.feed.post","text":"refused","createdAt":"2026-09-02T00:00:00.000Z"},"validate":false}' \
+  "$SA_DID_B" "$COLLECTION" > "$WORK/sa_write_b.json"
+client post-body "$MA_PORT" "$SA_TOKEN_B" /xrpc/com.atproto.repo.createRecord "$WORK/sa_write_b.json" > "$WORK/sa_b_write.got" \
+  || fail 'account status: createRecord for the deactivated B'
+sa_graded sa_b_write 401 '"error":"AccountDeactivated"'
+sa_login sa_a_login "$SA_DID_A" "$SA_PW_A"
+sa_graded sa_a_login 200 '"accessJwt"' '"active":false'
+SA_TOKEN_A=$(sa_token sa_a_login)
+ma_live sa_live_a "$SA_TOKEN_A" "$SA_DID_A" e2estopa1
+[ "$(cat "$WORK/sa_live_a.events")" = "event 14 #commit $SA_DID_A" ] \
+  || fail "account status: A's write was not A's #commit at seq 14: $(cat "$WORK/sa_live_a.events")"
+[ "$(tree_digest "$MA/data/accounts/$SA_DID_B")" = "$SA_B_DIGEST" ] \
+  || fail "account status: B's refused write, or A's write, changed accounts/$SA_DID_B/"
+printf 'event 14 #commit %s\n' "$SA_DID_A" >> "$WORK/sa_want"
+sa_stats sa_serve2
+ma_stop
+mv "$WORK/sa_serve2.stats" "$WORK/sa_stats_deactivated"
+ma_start sa_serve3
+sa_log sa_deact_again "$WORK/sa_want"
+ma_stop
+sa_pass "deactivate B: the next start emitted '#account active=false status=deactivated' for B once at seq 13 behind the three quartets (B's status file went deactivated unplanned -> deactivated complete) and a further start added nothing; through the same binary getRepoStatus said active:false/deactivated with no rev, getRepo, getLatestCommit, getRecord and describeRepo were RepoDeactivated 400, listRepos kept B's row as active:false/deactivated beside A's active:true, B's login and getSession said active:false, B's createRecord was 401 AccountDeactivated, A's write landed as #commit seq 14, and accounts/B/ stayed byte-identical through both"
+
+# ── 2. activate B, then the start ───────────────────────────────────────────
+sa_verb sa_act_b activate "$SA_DID_B"
+sa_done sa_act_b activate "$SA_DID_B" 'is active'
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active unplanned' ] \
+  || fail "account status: B's status file is not 'active unplanned': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+ma_start sa_serve4
+require_empty "$WORK/sa_serve4.err" 'account status: the start after activate'
+printf 'event 15 #account %s active=true\nevent 16 #sync %s\n' "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_act_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
+  || fail "account status: B's status file after the start is not 'active complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_get sa_b_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_b_status2 200 '"active":true' '"status"'
+grep -Fq '"rev":"' "$WORK/sa_b_status2.got" \
+  || fail "account status: the reactivated B's getRepoStatus has no rev: $(cat "$WORK/sa_b_status2.got")"
+sa_get sa_b_commit "/xrpc/com.atproto.sync.getLatestCommit?did=$SA_DID_B"
+sa_graded sa_b_commit 200 '"cid"' 'RepoDeactivated'
+sa_login sa_b_login2 "$SA_DID_B" "$SA_PW_B"
+sa_graded sa_b_login2 200 '"accessJwt"' '"active":false'
+SA_TOKEN_B=$(sa_token sa_b_login2)
+ma_live sa_live_b "$SA_TOKEN_B" "$SA_DID_B" e2estopb1
+[ "$(cat "$WORK/sa_live_b.events")" = "event 17 #commit $SA_DID_B" ] \
+  || fail "account status: B's write after activation was not B's #commit at seq 17: $(cat "$WORK/sa_live_b.events")"
+printf 'event 17 #commit %s\n' "$SA_DID_B" >> "$WORK/sa_want"
+ma_stop
+sa_pass "activate B: the next start emitted '#account active=true' then '#sync' for B at seq 15 and 16 (status file active unplanned -> active complete); getRepoStatus said active:true with a rev, getLatestCommit was served, B's login no longer said active:false, and B's createRecord landed as #commit seq 17"
+
+# ── 3. delete C, then the start ─────────────────────────────────────────────
+SA_C_KEY_OLD=$(cat "$MA/secrets/accounts/$SA_DID_C/key.hex")
+sa_verb sa_del_c delete "$SA_DID_C"
+sa_done sa_del_c delete "$SA_DID_C" "is deleted: its content, key and password are removed, and $SA_TOMB_C/ is its tombstone; the next start emits #account active=false status=deleted"
+[ ! -e "$MA/secrets/accounts/$SA_DID_C" ] || fail 'account status: delete left secrets/accounts/C behind'
+[ ! -e "$MA/data/accounts/$SA_DID_C" ] || fail 'account status: delete left data/accounts/C in the hosted listing'
+[ "$(ls -A "$MA/$SA_TOMB_C")" = status ] \
+  || fail "account status: the tombstone holds more than its status file: $(ls -A "$MA/$SA_TOMB_C")"
+[ "$(cat "$MA/$SA_TOMB_C/status")" = 'deleted unplanned' ] \
+  || fail "account status: the tombstone's status is not 'deleted unplanned': $(cat "$MA/$SA_TOMB_C/status")"
+# Run again: already deleted is exit 0 and nothing written; a status verb over
+# a deleted DID is refused.
+sa_noop sa_del_c_again delete "$SA_DID_C" deleted
+sa_refused sa_deact_c 'was deleted' deactivate "$SA_DID_C"
+ma_start sa_serve5
+require_empty "$WORK/sa_serve5.err" 'account status: the start after delete'
+grep -Fq 'serve: config accounts=2 ' "$WORK/sa_serve5.out" \
+  || fail "account status: the start after delete did not host two accounts: $(cat "$WORK/sa_serve5.out")"
+printf 'event 18 #account %s active=false status=deleted\n' "$SA_DID_C" >> "$WORK/sa_want"
+sa_log sa_del_log "$WORK/sa_want"
+[ "$(cat "$MA/$SA_TOMB_C/status")" = 'deleted complete' ] \
+  || fail "account status: the tombstone's status after the start is not 'deleted complete': $(cat "$MA/$SA_TOMB_C/status")"
+for SA_PATH in "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_C" "/xrpc/com.atproto.sync.getRepo?did=$SA_DID_C" \
+  "/xrpc/com.atproto.repo.getRecord?repo=$SA_DID_C&collection=$COLLECTION&rkey=anything"; do
+  sa_get sa_c_content "$SA_PATH"
+  sa_graded sa_c_content 400 '"error":"RepoNotFound"' 'Deactivated'
+done
+for SA_PATH in /.well-known/did.json /.well-known/atproto-did; do
+  client get "$MA_PORT" c.stop.test "$SA_PATH" > "$WORK/sa_c_wk.got" || fail "account status: GET $SA_PATH at C's host"
+  [ "$(sed -n 1p "$WORK/sa_c_wk.got")" = status=404 ] \
+    || fail "account status: $SA_PATH at C's host is not 404: $(cat "$WORK/sa_c_wk.got")"
+done
+for SA_ID in c.stop.test "$SA_DID_C"; do
+  sa_login sa_c_login "$SA_ID" "$SA_PW_C"
+  sa_graded sa_c_login 401 '"error":"AuthenticationRequired"'
+  sa_login sa_nobody_login "$(printf '%s' "$SA_ID" | sed 's/c\.stop\.test/nobody.stop.test/')" "$SA_PW_C"
+  cmp -s "$WORK/sa_c_login.got" "$WORK/sa_nobody_login.got" \
+    || fail "account status: C's login by $SA_ID is not byte-identical to an unknown identifier's: $(cat "$WORK/sa_c_login.got") / $(cat "$WORK/sa_nobody_login.got")"
+done
+sa_get sa_listed2 '/xrpc/com.atproto.sync.listRepos'
+sa_graded sa_listed2 200 "{\"did\":\"$SA_DID_B\"" "$SA_DID_C"
+grep -Fq "\"did\":\"$SA_DID_A\"" "$WORK/sa_listed2.got" \
+  || fail "account status: listRepos lost A: $(cat "$WORK/sa_listed2.got")"
+sa_stats sa_serve5
+mv "$WORK/sa_serve5.stats" "$WORK/sa_stats_deleted"
+ma_stop
+ma_start sa_serve6
+sa_log sa_del_again "$WORK/sa_want"
+ma_stop
+sa_pass "delete C: the verb removed secrets/accounts/C and left a tombstone holding only its status (deleted unplanned), running it again was 'already deleted' with a byte-identical tree, and deactivate over the tombstone was refused; the next start emitted '#account active=false status=deleted' for C once at seq 18 (tombstone status deleted complete) and a further start added nothing; through the binary getRepoStatus, getRepo and getRecord for C were RepoNotFound 400, did.json and atproto-did at C's host were 404, C's login by handle and by DID was byte-identical to an unknown identifier's, and listRepos omitted C"
+
+# ── 4. re-add C ─────────────────────────────────────────────────────────────
+ma_keygen "$MA" "$SA_DID_C" c.stop.test
+ma_password "$MA" "$SA_DID_C" "$SA_PW_C2"
+[ "$(cat "$MA/secrets/accounts/$SA_DID_C/key.hex")" != "$SA_C_KEY_OLD" ] \
+  || fail 'account status: keygen after the delete wrote the deleted account'"'"'s key again'
+ma_refused sa_readd_refused "was deleted from this server, and $SA_TOMB_C/ is its tombstone" "$SA_DID_C" c.stop.test
+rm -rf "$MA/data/accounts/.deleted/$SA_DID_C"
+ma_add "$MA" sa_readd "$SA_DID_C" c.stop.test
+ma_added sa_readd "$SA_DID_C" c.stop.test c.stop.test
+ma_start sa_serve7
+require_empty "$WORK/sa_serve7.err" 'account status: the start after the re-add'
+grep -Fq 'serve: config accounts=3 ' "$WORK/sa_serve7.out" \
+  || fail "account status: the start after the re-add did not host three accounts: $(cat "$WORK/sa_serve7.out")"
+sa_quartet 19 "$SA_DID_C" >> "$WORK/sa_want"
+sa_log sa_readd_log "$WORK/sa_want"
+sa_login sa_c_login2 "$SA_DID_C" "$SA_PW_C2"
+sa_graded sa_c_login2 200 '"accessJwt"' '"active":false'
+sa_get sa_c_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_C"
+sa_graded sa_c_status2 200 '"active":true'
+ma_stop
+sa_pass "re-add C: account add was refused naming $SA_TOMB_C/ with data/ and secrets/ byte-identical; once that tombstone was removed by hand, and a new key made by keygen, the add succeeded and the next start emitted C's new quartet at seq 19..22 behind the deleted event; C logged in with the new password and getRepoStatus said active:true"
+
+# ── 5. the refusals ─────────────────────────────────────────────────────────
+# Each leaves data/ and secrets/ byte-identical. (The verbs against a running
+# server are graded in case 6, whose restart leaves B deactivated: a verb that
+# is already done exits 0 before it asks for the lock.)
+# A staged event-log entry refuses delete: recovery must run before a
+# directory is removed.
+SA_LAST=$(ls -1 "$MA/data/events/entries" | tail -1)
+cp "$MA/data/events/entries/$SA_LAST" "$MA/data/events/.staged"
+SA_STAGED_BEFORE=$(sa_whole)
+sa_refused sa_staged 'data/events/.staged holds an event-log entry the last start did not finish promoting' delete "$SA_DID_B"
+[ "$(sa_whole)" = "$SA_STAGED_BEFORE" ] || fail 'account status: the delete refused over a staged entry changed the tree'
+rm -f "$MA/data/events/.staged"
+# An account's own open plan: a genesis plan refuses delete, and a status plan
+# refuses all three verbs. Hand-composed, since a start cut between a plan and
+# its emission cannot be timed from outside.
+cp -p "$MA/data/accounts/$SA_DID_B/genesis" "$WORK/sa_genesis.saved"
+cp -p "$MA/data/accounts/$SA_DID_B/status" "$WORK/sa_status.saved"
+printf 'planned 1 23\n' > "$MA/data/accounts/$SA_DID_B/genesis"
+sa_refused sa_open_genesis "$SA_DID_B's genesis file holds a planned event the last start did not finish announcing" delete "$SA_DID_B"
+cp -p "$WORK/sa_genesis.saved" "$MA/data/accounts/$SA_DID_B/genesis"
+printf 'deactivated planned 1 23\n' > "$MA/data/accounts/$SA_DID_B/status"
+for SA_VERB in deactivate activate delete; do
+  sa_refused "sa_open_status_$SA_VERB" "$SA_DID_B's status file holds a planned event the last start did not finish announcing" "$SA_VERB" "$SA_DID_B"
+done
+cp -p "$WORK/sa_status.saved" "$MA/data/accounts/$SA_DID_B/status"
+# A DID this server never hosted.
+for SA_VERB in deactivate activate delete; do
+  sa_refused "sa_unknown_$SA_VERB" 'did:web:nobody.stop.test is not hosted here' "$SA_VERB" did:web:nobody.stop.test
+done
+# Already in that state: exit 0 and not one byte differs. B's deactivation
+# changes the tree once; a second run, and the activation that cancels it
+# before any start announced it, follow.
+sa_noop sa_act_a_again activate "$SA_DID_A" active
+sa_verb sa_deact_b2 deactivate "$SA_DID_B"
+sa_done sa_deact_b2 deactivate "$SA_DID_B" 'is deactivated'
+sa_noop sa_deact_b_again deactivate "$SA_DID_B" deactivated
+sa_verb sa_cancel_b activate "$SA_DID_B"
+[ "$RC" -eq 0 ] || fail "account status: activate over an unannounced deactivation refused: $(cat "$WORK/sa_cancel_b.err")"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
+  || fail "account status: the cancelling activate wrote '$(cat "$MA/data/accounts/$SA_DID_B/status")', not 'active complete'"
+sa_noop sa_act_b_again activate "$SA_DID_B" active
+sa_pass "refusals, each leaving data/ and secrets/ byte-identical: delete over a staged event-log entry, delete over B's open genesis plan, all three verbs over B's open status plan, and an unknown DID for each verb; 'already in that state' exits 0 with the whole tree (lock included) byte-identical for activate over active A, a second deactivate of B and a second activate, and an activate over B's unannounced deactivation cancels it (status active complete)"
+
+# ── 6. SIGKILL during the start that emits a status event ───────────────────
+# sa_kill_start <label> <status before>: start pdsd over $MA and SIGKILL it as
+# soon as B's status file stops reading <status before> (the start has written
+# its plan and is emitting), or after 6s; B's status file and the number of
+# promoted entries the kill left are in SA_KILLED.
+sa_kill_start() {
+  (cd "$MA" && exec "$WORK/pdsd" --hostname "$HOSTNAME" --port 0 \
+    --stats-interval-ms 300) \
+    >"$WORK/$1.out" 2>"$WORK/$1.err" &
+  SERVER_PID=$!
+  ski=0
+  while [ "$(cat "$MA/data/accounts/$SA_DID_B/status" 2>/dev/null)" = "$2" ] && [ "$ski" -lt 600 ]; do
+    ski=$((ski + 1))
+    sleep 0.01
+  done
+  kill -9 "$SERVER_PID" 2>/dev/null || true
+  wait "$SERVER_PID" 2>/dev/null || true
+  SERVER_PID=""
+  SA_KILLED="'$(cat "$MA/data/accounts/$SA_DID_B/status")' with $(ls -1 "$MA/data/events/entries" | wc -l | tr -d ' ') entries"
+}
+sa_verb sa_kill_deact deactivate "$SA_DID_B"
+sa_done sa_kill_deact deactivate "$SA_DID_B" 'is deactivated'
+sa_kill_start sa_kill1 'deactivated unplanned'
+SA_KILLS="[$SA_KILLED]"
+ma_start sa_kill1b
+printf 'event 23 #account %s active=false status=deactivated\n' "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_kill1_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated complete' ] \
+  || fail "account status: after the kill and restart B's status is not 'deactivated complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_get sa_kill_status "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_kill_status 200 '"active":false,"status":"deactivated"' '"rev"'
+sa_get sa_kill_repo "/xrpc/com.atproto.sync.getRepo?did=$SA_DID_B"
+sa_graded sa_kill_repo 400 '"error":"RepoDeactivated"'
+# The verbs against this running server: its lock refuses each one that has
+# something to write (B is deactivated, so activate and delete do; A is active,
+# so deactivate does).
+sa_refused sa_lock_activate 'is already locked by another process' activate "$SA_DID_B"
+sa_refused sa_lock_delete 'is already locked by another process' delete "$SA_DID_B"
+sa_refused sa_lock_deactivate 'is already locked by another process' deactivate "$SA_DID_A"
+kill -0 "$SERVER_PID" 2>/dev/null || fail 'account status: a refused verb stopped the running server'
+sa_pass "refused against a running server: activate and delete over the deactivated B and deactivate over the active A each said 'is already locked by another process', the server stayed up, and data/ and secrets/ were byte-identical (lock heartbeat aside) each time"
+ma_stop
+sa_verb sa_kill_act activate "$SA_DID_B"
+sa_done sa_kill_act activate "$SA_DID_B" 'is active'
+sa_kill_start sa_kill2 'active unplanned'
+SA_KILLS="$SA_KILLS [$SA_KILLED]"
+ma_start sa_kill2b
+printf 'event 24 #account %s active=true\nevent 25 #sync %s\n' "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
+sa_log sa_kill2_log "$WORK/sa_want"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
+  || fail "account status: after the kill and restart B's status is not 'active complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
+sa_get sa_kill_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
+sa_graded sa_kill_status2 200 '"active":true' '"status"'
+ma_stop
+sa_pass "SIGKILL during the start that emits a status event: killed with B's status file and the promoted entries at $SA_KILLS, a restart converged each time and the log from 0 holds '#account active=false status=deactivated' for B once (seq 23), then '#account active=true' and '#sync' once each (seq 24, 25), nothing after; each status file ended complete, and the restarted server served B as deactivated, then as active"
+
+# ── 7. stats ────────────────────────────────────────────────────────────────
+# Read from the first report of the start with B deactivated (a hosted account
+# keeps its line) and of the start after C's delete (a tombstone has none).
+[ "$(sort "$WORK/sa_stats_deactivated" | tr '\n' ' ')" = "did=$SA_DID_A did=$SA_DID_B did=$SA_DID_C " ] \
+  || fail "account status: the stats report with B deactivated is not one line per hosted account: $(cat "$WORK/sa_stats_deactivated")"
+[ "$(sort "$WORK/sa_stats_deleted" | tr '\n' ' ')" = "did=$SA_DID_A did=$SA_DID_B " ] \
+  || fail "account status: the stats report after C's delete is not one line for A and one for B: $(cat "$WORK/sa_stats_deleted")"
+grep -Eq '^serve: stats active=[0-9]+ unframed=[0-9]+ subscriptions=[0-9]+ accounts=2$' "$WORK/sa_serve5.out" \
+  || fail 'account status: the stats line after the delete does not say accounts=2'
+sa_pass "stats: the first report with B deactivated carries one 'serve: stats account' line for each of A, B and C (a deactivated account is still hosted), and the first report after C's delete carries one each for A and B, none for the tombstone, and says accounts=2"
+
+# ── 8. an open plan resolves first, across kinds ────────────────────────────
+# B holds an open status plan (composed by hand: a start cut between a plan and
+# its emission cannot be timed from outside) while A, which sorts before it,
+# owes a one-step status event. B's plan keeps the next sequence number: were A
+# to take it, B would read the following number as already emitted and its
+# event would be lost without a refusal.
+MA_SAVED="$MA"
+MA="$WORK/multi-stop-open"
+mkdir -p "$MA/data"
+SA_DID_XA='did:web:a.xo.test'
+SA_DID_XB='did:web:b.xo.test'
+SA_DID_XC='did:web:c.xo.test'
+sa_create sa_xo_add_a "$SA_DID_XA" a.xo.test "$SA_PW_A" --token-secret
+sa_create sa_xo_add_b "$SA_DID_XB" b.xo.test "$SA_PW_B"
+sa_create sa_xo_add_c "$SA_DID_XC" c.xo.test "$SA_PW_C"
+ma_start sa_xo1
+{ sa_quartet 1 "$SA_DID_XA"; sa_quartet 5 "$SA_DID_XB"; sa_quartet 9 "$SA_DID_XC"; } > "$WORK/sa_xo_want"
+sa_log sa_xo_first "$WORK/sa_xo_want"
+ma_stop
+sa_verb sa_xo_deact_a deactivate "$SA_DID_XA"
+sa_done sa_xo_deact_a deactivate "$SA_DID_XA" 'is deactivated'
+printf 'deactivated planned 1 13\n' > "$MA/data/accounts/$SA_DID_XB/status"
+ma_start sa_xo2
+require_empty "$WORK/sa_xo2.err" 'account status: the open-plan start'
+printf 'event 13 #account %s active=false status=deactivated\nevent 14 #account %s active=false status=deactivated\n' \
+  "$SA_DID_XB" "$SA_DID_XA" >> "$WORK/sa_xo_want"
+sa_log sa_xo_second "$WORK/sa_xo_want"
+for SA_DID in "$SA_DID_XA" "$SA_DID_XB"; do
+  [ "$(cat "$MA/data/accounts/$SA_DID/status")" = 'deactivated complete' ] \
+    || fail "account status: $SA_DID is not 'deactivated complete' after the start"
+  sa_get sa_xo_status "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID"
+  sa_graded sa_xo_status 200 '"active":false,"status":"deactivated"'
+done
+ma_stop
+MA="$MA_SAVED"
+sa_pass "open plan first across kinds: with B holding 'deactivated planned 1 13' and A, which sorts before it, deactivated by the verb, one start emitted B's '#account active=false status=deactivated' at seq 13 and A's at seq 14, both status files complete and both served as deactivated, nothing lost"
+echo "serve_e2e: the account-status section took $(($(date +%s) - SA_T0))s"
+
+echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds, and two accounts made by `pdsd account add` (a fresh directory, then layout 2) refused every unadmittable third with the tree untouched, started with both quartets in one contiguous log, logged in by handle and by DID, wrote into their own repositories and no other, answered did.json and atproto-did by Host, paged listRepos by an exclusive cursor, survived a SIGKILL with no second quartet, took a third account added while stopped exactly once, and resolved an open genesis plan before an added account that sorts ahead of it, and then stopped hosting accounts through the operator verbs: a deactivation emitting one #account active=false status=deactivated once while getRepoStatus, getRepo, listRepos and the session routes agreed with it and the account'"'"'s directory stayed untouched, an activation emitting #account and #sync, a delete leaving a tombstone, no secret and an answer indistinguishable from an unknown DID'"'"'s, a re-add refused until that tombstone was removed, every refusal leaving both trees byte-identical, a SIGKILL during the start that emits a status event converging with the event once, and an open plan resolved first across kinds'
