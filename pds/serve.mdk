@@ -261,6 +261,7 @@ import shell.layout.{
   exportsDir,
   hostedAccounts,
   layoutNames,
+  legacyLayoutMessage,
   listingRefusalMessage,
   readAccountKey,
   readHexBytes,
@@ -1023,7 +1024,7 @@ admitLayout at mode (dir@(DataDir root)) = do
     (LayoutLegacy, _) => do
       names <- layoutNames dir
       Err
-        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
+        "refusing to start: \{legacyLayoutMessage root "" names}. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
     (LayoutFresh, StartInit _) => Ok []
     (LayoutFresh, StartHosted) =>
       Err

@@ -1071,6 +1071,77 @@ readTombstoneStatus tombstone = do
     (refusal => "\{statusPath home}: \{progressRefusalMessage refusal}")
     (tombstoneStatus status genesis)
 
+{- | What the top of a data directory holds, as every account verb reads it
+   before it plans: the layout, the names at the top (read only for a legacy
+   directory), the hosted accounts, and the DIDs of the tombstones (read only
+   for a layout-2 directory). -}
+public export data DirectoryView = DirectoryView {
+  layout : Result String Layout,
+  topNames : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
+}
+
+{- | The view of `dir`, with the tombstones it listed (none when a listing was
+   refused, which the view's own `Result` says). Writes nothing. -}
+export
+observeDirectory : DataDir d -> <FileRead d> (DirectoryView, List (Tombstone d))
+observeDirectory dir =
+  let layout = readLayout dir
+  let hosted = match layout
+    Ok LayoutAccounts => hostedAccounts dir
+    _ => Ok []
+  let listed = match hosted
+    Ok accounts => tombstonesIn dir accounts
+    Err _ => Ok []
+  let view = DirectoryView {
+    layout = layout,
+    topNames = match layout
+      Ok LayoutLegacy => layoutNames dir
+      _ => Ok [],
+    hosted = hosted,
+    tombstones = map (map tombstoneDid) listed,
+  }
+  match listed
+    Ok graves => (view, graves)
+    Err _ => (view, [])
+
+{- | The layout a verb plans over: `unreadable` when the layout cannot be read,
+   or the listing of a legacy directory cannot, and `legacy` with the names a
+   legacy directory holds. -}
+export
+requireNamedLayout : (String -> refusal) ->
+  (List String -> refusal) ->
+  Result String Layout ->
+  Result String (List String) ->
+  Result refusal Layout
+requireNamedLayout unreadable legacy layout topNames = do
+  found <- mapErr unreadable layout
+  () <- if found == LayoutLegacy then do
+    names <- mapErr
+      (message => unreadable "unreadable data directory listing: \{message}")
+      topNames
+    Err (legacy names)
+  else
+    Ok ()
+  Ok found
+
+{- | Why a directory with no layout file is refused, as the start and the verbs
+   say it: it holds `names` and is not fresh. `root` is how the directory is
+   named, and `note` follows the fact before the sentence ends. -}
+export
+legacyLayoutMessage : String -> String -> List String -> String
+legacyLayoutMessage root note names =
+  "\{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish\{note}"
+
+{- | `legacyLayoutMessage` for `data/` as an account verb says it, with the
+   remedy: the command that finishes the upgrade. The verb ends the sentence
+   with its own clause about what was written. -}
+export
+legacyLayoutVerbMessage : String -> List String -> String
+legacyLayoutVerbMessage note names =
+  "\{legacyLayoutMessage "data/" note names}. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+
 {- | What a new account directory holds when it is published: the repository
    whose head is `head` and whose blocks are `blocks`, the blobs with their
    declared types, the credential, the preferences, the `genesis` progress,
