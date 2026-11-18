@@ -309,13 +309,19 @@ rejectFails () = flatMap checkReject rejectCorpus
 -- three corpora run.
 main : <Stdout> Unit
 main = match args ()
-  "render" :: statements => println (join "\n" (map renderLine statements))
+  "render" :: statements =>
+    println
+      (join "\n" (map (sql => optionOr noRender (renderLine sql)) statements))
   _ => runCorpora ()
 
-renderLine : String -> String
+-- What a `render` line holds where the statement does not parse.
+noRender : String
+noRender = "-"
+
+renderLine : String -> Option String
 renderLine sql = match parseStmt sql
-  Err _ => "-"
-  Ok st => renderStmt st
+  Err _ => None
+  Ok st => Some (renderStmt st)
 
 runCorpora : Unit -> <Stdout> Unit
 runCorpora () =

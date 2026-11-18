@@ -3520,8 +3520,12 @@ renderJudgeScript = join "\n" [
 renderTriples : List Case -> List String -> List String
 renderTriples cases renders = flatMap renderTriple (zip cases renders)
 
+-- The line `dml_probe render` prints for a statement that does not parse.
+noRender : String
+noRender = "-"
+
 renderTriple : (Case, String) -> List String
-renderTriple (k, r) = if r == "-" then [] else [caseSeed k, k.statement, r]
+renderTriple (k, r) = if r == noRender then [] else [caseSeed k, k.statement, r]
 
 renderJudgeFacts : Unit -> <Exec, FileRead, IO> Result String String
 renderJudgeFacts () = do
