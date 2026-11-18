@@ -1,0 +1,396 @@
+{- | The NIST curves P-256 and P-384 and their group law, on public points.
+
+   Both are `y^2 = x^3 - 3x + b` over the prime field of `p`, with a
+   generator `G` of prime order `n` and cofactor 1. Their constants are NIST
+   SP 800-186 § 3.2.1.3 (P-256) and § 3.2.1.4 (P-384), which FIPS 186-5
+   cites; each is written once below.
+
+   A `Point` is a curve and affine coordinates `x`, `y` in `[0, p)` on that
+   curve; the point at infinity is never a `Point`, so `add` and `mulAdd`
+   give `None` where a sum is infinity. `pointFromSec1` is the one way in
+   from bytes: SEC 1 § 2.3.4 for the uncompressed form only, `04 || X || Y`
+   with each coordinate exactly `coordinateLength` bytes. It refuses, in this
+   order, another length (`WrongLength`), another first byte (`WrongByte`:
+   `00` the infinity encoding, `02` and `03` compressed, any other), a
+   coordinate that is not below `p` (`NotBelow`), and a point off the curve
+   (`NotOnCurve`). The range check comes before the equation because the
+   equation is read modulo `p`: `(p, y)` satisfies it whenever `(0, y)`
+   does, and `(0, y0)` with `y0 = b^((p+1)/4) mod p` is on both curves.
+
+   # Why no check that `n Q` is infinity
+
+   Both curves have cofactor 1 (SP 800-186 § 3.2.1.3, § 3.2.1.4): the group
+   of points has prime order `n`, so every point on the curve other than
+   infinity has order `n`, and the on-curve check is the whole of a public
+   key's validation (SP 800-56A's partial validation equals the full one).
+
+   # The group law
+
+   Inside, a point is Jacobian `(X, Y, Z)` for the affine `(X / Z^2, Y /
+   Z^3)`, and `Z = 0` is the point at infinity. Both formulas are from one
+   source, the Explicit-Formulas Database's "shortw-jacobian-3" (short
+   Weierstrass, `a = -3`): doubling `dbl-2001-b` (Bernstein 2001) and
+   addition `add-2007-bl` (Bernstein-Lange 2007). Addition takes three cases
+   before its formula, each needed because the formula is wrong there:
+
+   - an operand at infinity gives the other operand. The formula reads
+     `Z = 0` as a number and returns `Z3 = 0`, infinity, whatever the other
+     operand was; `mulAdd`'s accumulator starts at infinity.
+   - `H = U2 - U1 = 0` and `r = 2 (S2 - S1) = 0`: the operands are equal,
+     and the formula gives `(0, 0, 0)`; the sum is the double.
+   - `H = 0` and `r != 0`: the operands are inverses, and the sum is
+     infinity.
+
+   Doubling takes one: infinity doubles to infinity. Its other special
+   point, `y = 0`, is not reached: a point with `y = 0` has order 2, and on
+   a curve of odd prime order no point does. Nothing tests that case, and
+   the formula's `Z3 = (Y + Z)^2 - Y^2 - Z^2 = 2 Y Z` would give infinity
+   there.
+
+   # Multiplication
+
+   `mulAdd a P b Q` is `a P + b Q` by Shamir's simultaneous method: both
+   scalars are reduced modulo `n` first, then one pass from the top bit of
+   the longer down doubles the accumulator and adds `P`, `Q` or `P + Q` by
+   the two bits. `P + Q` is computed once beforehand by the same addition,
+   so `Q = P` takes the doubling case and `Q = -P` gives infinity, which the
+   pass then adds as nothing. The reduction makes a scalar of any length
+   cost one division and at most the bit length of `n` steps; the scalars
+   are equal modulo `n` in value, since `n P` is infinity.
+
+   # Field arithmetic
+
+   Field elements are `vartime.nat` numbers in `[0, p)`: a product is
+   reduced by `divMod`, a sum or difference by one subtraction or addition
+   of `p`, and the inverse that returns to affine coordinates is Fermat's,
+   `z^(p-2)` by `modPow`. No field value is an `Int`, so the bounds are
+   `nat`'s; `Int` holds only byte counts, bit indices and bytes.
+
+   # Variable time
+
+   This module is in `vartime/`: its points and scalars are public (ECDSA
+   verification), every branch and loop depends on them, and nothing here
+   is audited for constant time. -}
+import bytes.{Bytes}
+import bytes as B
+import hex as H
+import lib.refusal.{Refusal(..)}
+import vartime.nat as N
+
+-- | The two curves.
+public export data Curve = P256 | P384 deriving (Eq, Debug)
+
+-- | A point on a curve other than the point at infinity: affine `x` and `y`
+-- in `[0, p)`.
+export data Point = Point Curve N.Nat N.Nat deriving (Eq, Debug)
+
+-- | A curve's constants: the field prime `p`, the coefficient `b`, the order
+-- `n` of the generator `(gx, gy)`, and the byte length of `p` and of `n`.
+data Params = Params {
+  p : N.Nat,
+  b : N.Nat,
+  n : N.Nat,
+  gx : N.Nat,
+  gy : N.Nat,
+  len : Int,
+}
+
+-- | The number a hexadecimal literal of this module spells.
+natOfHex : String -> N.Nat
+natOfHex s = match H.decode s
+  Ok bs => N.fromBytesBE bs
+  Err _ => N.zero
+
+-- | P-256: NIST SP 800-186 § 3.2.1.3.
+p256 : Params
+p256 = Params {
+  p =
+    natOfHex "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+  b =
+    natOfHex "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+  n =
+    natOfHex "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+  gx =
+    natOfHex "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+  gy =
+    natOfHex "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+  len = 32,
+}
+
+-- | P-384: NIST SP 800-186 § 3.2.1.4.
+p384 : Params
+p384 = Params {
+  p =
+    natOfHex
+      "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+  b =
+    natOfHex
+      "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+  n =
+    natOfHex
+      "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+  gx =
+    natOfHex
+      "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+  gy =
+    natOfHex
+      "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",
+  len = 48,
+}
+
+params : Curve -> Params
+params P256 = p256
+params P384 = p384
+
+curveName : Curve -> String
+curveName P256 = "P-256"
+curveName P384 = "P-384"
+
+-- | The curve a point is on.
+export
+pointCurve : Point -> Curve
+pointCurve (Point c _ _) = c
+
+-- | The byte length of the curve's `p` and of its `n`: 32 and 48.
+export
+coordinateLength : Curve -> Int
+coordinateLength c = (params c).len
+
+-- | The generator `G`.
+export
+generator : Curve -> Point
+generator c =
+  let k = params c
+  Point c k.gx k.gy
+
+-- | The order `n` of the generator.
+export
+order : Curve -> N.Nat
+order c = (params c).n
+
+-- # The field
+
+-- | `x - y` for `x >= y`.
+minus : N.Nat -> N.Nat -> N.Nat
+minus x y = optionOr N.zero (N.sub x y)
+
+-- | `x mod p`.
+reduce : Params -> N.Nat -> N.Nat
+reduce k x = match N.divMod x k.p
+  Some (_, r) => r
+  None => N.zero
+
+fmul : Params -> N.Nat -> N.Nat -> N.Nat
+fmul k x y = reduce k (N.mul x y)
+
+fsquare : Params -> N.Nat -> N.Nat
+fsquare k x = fmul k x x
+
+fadd : Params -> N.Nat -> N.Nat -> N.Nat
+fadd k x y =
+  let s = N.add x y
+  if s >= k.p then minus s k.p else s
+
+fsub : Params -> N.Nat -> N.Nat -> N.Nat
+fsub k x y = if x >= y then minus x y else minus (N.add x k.p) y
+
+fdouble : Params -> N.Nat -> N.Nat
+fdouble k x = fadd k x x
+
+-- | `1 / x` for `x != 0`: Fermat's `x^(p-2)`.
+finverse : Params -> N.Nat -> N.Nat
+finverse k x = match N.modPow x (minus k.p (N.add N.one N.one)) k.p
+  Some r => r
+  None => N.zero
+
+-- | Whether `y^2 = x^3 - 3x + b` modulo `p`.
+onCurve : Params -> N.Nat -> N.Nat -> Bool
+onCurve k x y =
+  let threeX = fadd k (fdouble k x) x
+  fsquare k y == fadd k (fsub k (fmul k (fsquare k x) x) threeX) k.b
+
+-- # Encoding
+
+-- | `x` as exactly `len` big-endian bytes; `x` is below `p` or `n`, so it
+-- fits.
+coordinateBytes : Int -> N.Nat -> Bytes
+coordinateBytes len x = match N.toBytesBE len x
+  Some bs => bs
+  None => B.fromArrayAssumeByteDomain (arrayMake len 0)
+
+{- | The point SEC 1 § 2.3.4 encodes in `bytes` on `c`, uncompressed only;
+   else the refusal of the first check it fails: the length, the first
+   byte, each coordinate below `p`, the curve's equation. -}
+export
+pointFromSec1 : Curve -> Bytes -> Result Refusal Point
+pointFromSec1 c bytes =
+  let k = params c
+  let name = curveName c
+  let wanted = 1 + 2 * k.len
+  if B.length bytes /= wanted then
+    Err (WrongLength "a \{name} point" wanted (B.length bytes))
+  else
+    let raw = B.toArray bytes
+    let x = N.fromBytesBE (B.sliceClamped 1 (1 + k.len) bytes)
+    let y = N.fromBytesBE (B.sliceClamped (1 + k.len) (1 + 2 * k.len) bytes)
+    if raw[0] /= 4 then
+      Err (WrongByte "the first byte of a \{name} point" 4 raw[0])
+    else if x >= k.p then
+      Err (NotBelow "the x coordinate of a \{name} point" "p")
+    else if y >= k.p then
+      Err (NotBelow "the y coordinate of a \{name} point" "p")
+    else if not (onCurve k x y) then
+      Err (NotOnCurve name)
+    else
+      Ok (Point c x y)
+
+-- | SEC 1 § 2.3.3's uncompressed encoding, `04 || X || Y`.
+export
+pointToSec1 : Point -> Bytes
+pointToSec1 (Point c x y) =
+  let len = (params c).len
+  B.concat [
+    B.fromArrayAssumeByteDomain [|4|],
+    coordinateBytes len x,
+    coordinateBytes len y,
+  ]
+
+-- | `-P = (x, p - y)`.
+export
+negate : Point -> Point
+negate (Point c x y) = Point c x (fsub (params c) N.zero y)
+
+-- # Jacobian coordinates
+
+-- | `(X, Y, Z)` for the affine `(X / Z^2, Y / Z^3)`; `Z = 0` is infinity.
+data Jacobian = Jacobian N.Nat N.Nat N.Nat
+
+infinity : Jacobian
+infinity = Jacobian N.one N.one N.zero
+
+jacobianOf : Point -> Jacobian
+jacobianOf (Point _ x y) = Jacobian x y N.one
+
+-- | The affine point, or `None` for infinity.
+affineOf : Curve -> Jacobian -> Option Point
+affineOf c (Jacobian x y z) =
+  if z == N.zero then
+    None
+  else
+    let k = params c
+    let zi = finverse k z
+    let zi2 = fsquare k zi
+    Some (Point c (fmul k x zi2) (fmul k y (fmul k zi2 zi)))
+
+-- | `2 P` by `dbl-2001-b`; infinity doubles to infinity.
+double : Params -> Jacobian -> Jacobian
+double k (Jacobian x y z) =
+  if z == N.zero then
+    infinity
+  else
+    let delta = fsquare k z
+    let gamma = fsquare k y
+    let beta = fmul k x gamma
+    let alpha0 = fmul k (fsub k x delta) (fadd k x delta)
+    let alpha = fadd k (fdouble k alpha0) alpha0
+    let beta4 = fdouble k (fdouble k beta)
+    let x3 = fsub k (fsquare k alpha) (fdouble k beta4)
+    let z3 = fsub k (fsub k (fsquare k (fadd k y z)) gamma) delta
+    let gamma8 = fdouble k (fdouble k (fdouble k (fsquare k gamma)))
+    let y3 = fsub k (fmul k alpha (fsub k beta4 x3)) gamma8
+    Jacobian x3 y3 z3
+
+{- | `P + Q` by `add-2007-bl`, after its three cases: an operand at
+   infinity, `P = Q` (the double), `P = -Q` (infinity). -}
+addJacobian : Params -> Jacobian -> Jacobian -> Jacobian
+addJacobian k (Jacobian x1 y1 z1) (Jacobian x2 y2 z2) =
+  if z1 == N.zero then
+    Jacobian x2 y2 z2
+  else if z2 == N.zero then
+    Jacobian x1 y1 z1
+  else
+    let z1z1 = fsquare k z1
+    let z2z2 = fsquare k z2
+    let u1 = fmul k x1 z2z2
+    let u2 = fmul k x2 z1z1
+    let s1 = fmul k y1 (fmul k z2 z2z2)
+    let s2 = fmul k y2 (fmul k z1 z1z1)
+    let h = fsub k u2 u1
+    let r = fdouble k (fsub k s2 s1)
+    if h == N.zero then
+      if r == N.zero then double k (Jacobian x1 y1 z1) else infinity
+    else
+      let i = fsquare k (fdouble k h)
+      let j = fmul k h i
+      let v = fmul k u1 i
+      let x3 = fsub k (fsub k (fsquare k r) j) (fdouble k v)
+      let y3 = fsub k (fmul k r (fsub k v x3)) (fdouble k (fmul k s1 j))
+      let z3 = fmul k (fsub k (fsub k (fsquare k (fadd k z1 z2)) z1z1) z2z2) h
+      Jacobian x3 y3 z3
+
+-- | `P + Q`, or `None` when the sum is infinity (`P = -Q`) or the points are
+-- on different curves.
+export
+add : Point -> Point -> Option Point
+add pt qt =
+  let c = pointCurve pt
+  if c /= pointCurve qt then
+    None
+  else
+    affineOf c (addJacobian (params c) (jacobianOf pt) (jacobianOf qt))
+
+-- # Multiplication
+
+-- | `a mod n`.
+modOrder : Params -> N.Nat -> N.Nat
+modOrder k a = match N.divMod a k.n
+  Some (_, r) => r
+  None => N.zero
+
+-- | Bit `i` of the big-endian bytes `bs`, counted from the least significant.
+bitAt : Array Int -> Int -> Bool
+bitAt bs i = bitAnd (shiftRight bs[length bs - 1 - i / 8] (i % 8)) 1 == 1
+
+{- | `a P + b Q`, both scalars reduced modulo `n` first; `None` when the sum
+   is infinity (`a` and `b` both `0 mod n`, or `a P = -b Q`) or `P` and `Q`
+   are on different curves. -}
+export
+mulAdd : N.Nat -> Point -> N.Nat -> Point -> Option Point
+mulAdd a pt b qt =
+  let c = pointCurve pt
+  if c /= pointCurve qt then
+    None
+  else
+    let k = params c
+    let ra = modOrder k a
+    let rb = modOrder k b
+    let bitsOf r = B.toArray (coordinateBytes k.len r)
+    let top = max (N.bitLength ra) (N.bitLength rb) - 1
+    affineOf
+      c
+      (shamir k (bitsOf ra) (bitsOf rb) (jacobianOf pt) (jacobianOf qt) top)
+
+{- | Shamir's pass from bit `top` of the scalars' bytes `u` and `v` down: at
+   each bit double the accumulator, then add `P`, `Q` or the precomputed
+   `P + Q` by the two bits. -}
+shamir : Params ->
+  Array Int ->
+  Array Int ->
+  Jacobian ->
+  Jacobian ->
+  Int ->
+  Jacobian
+shamir k u v pj qj top = go top infinity
+  where
+    pq = addJacobian k pj qj
+    go i r =
+      if i < 0 then
+        r
+      else
+        let d = double k r
+        let next = match (bitAt u i, bitAt v i)
+          (True, True) => addJacobian k d pq
+          (True, False) => addJacobian k d pj
+          (False, True) => addJacobian k d qj
+          (False, False) => d
+        go (i - 1) next

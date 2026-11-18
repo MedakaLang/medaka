@@ -48,6 +48,13 @@ test "each refusal displays its values" = expectAll [
     "2 blocks from counter 4294967295 pass the 32-bit counter"
     (display (CounterExhausted 4294967295 2)),
   expectEqual "the shared secret is all zero" (display ZeroSharedSecret),
+  expectEqual
+    "the first byte of a P-256 point is 2, not 4"
+    (display (WrongByte "the first byte of a P-256 point" 4 2)),
+  expectEqual
+    "the x coordinate of a P-384 point is not below p"
+    (display (NotBelow "the x coordinate of a P-384 point" "p")),
+  expectEqual "the point is not on P-256" (display (NotOnCurve "P-256")),
 ]
 
 test "refusals with different values are different" = expectAll [

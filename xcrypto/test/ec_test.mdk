@@ -1,0 +1,653 @@
+{- | `vartime.ec` against a test-local affine reference over `testkit.refnum`.
+
+   The reference adds two points with the chord-and-tangent formulas in
+   affine coordinates: one function, with an explicit case for `P = -Q`,
+   that divides by its own Fermat inversion (square and multiply over
+   `refnum.divMod`, which has no power modulo these primes). It shares no
+   formula, coordinate system or number representation with the module
+   (Jacobian coordinates, `dbl-2001-b` and `add-2007-bl`, `vartime.nat`).
+   An inversion there costs tens of milliseconds, so the reference checks
+   single additions and multiplications by short scalars; full-size scalars
+   are checked by group identities, which hold only when the arithmetic
+   does.
+
+   The constants are checked by derivation, never typed: `p` from its
+   formula in powers of two, against the module's `-G`; `b` computed by the
+   reference from `G` and the curve's equation, against the module's
+   acceptance of `G` and of `(0, y0)` with `y0 = b^((p+1)/4) mod p`; `n` as
+   the order of `G`, by `(n - 1) G = -G` and `(n - 1) G + G` at infinity.
+   The second point of the generic rows is `(0, y0)`, which the reference
+   builds; no vector byte is typed here. -}
+import array as A
+import bytes.{Bytes}
+import bytes as B
+import lib.refusal.{Refusal(..)}
+import list.{dropWhile, reverse}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectLessThan,
+  expectNotEqual,
+  expectOkThen,
+}
+import testkit.refnum as R
+import time.{elapsedSince, monotonic}
+import vartime.ec as E
+import vartime.ec.{Curve(..), Point}
+import vartime.nat as N
+
+-- # The reference
+
+-- | A point of the reference: affine, or the point at infinity.
+data RefPoint = Infinity | Affine R.Whole R.Whole deriving (Eq, Debug)
+
+zeroW : R.Whole
+zeroW = R.ofInt 0
+
+-- | `x mod p`.
+modP : R.Whole -> R.Whole -> R.Whole
+modP p x = match R.divMod x p
+  Some (_, r) => r
+  None => x
+
+timesP : R.Whole -> R.Whole -> R.Whole -> R.Whole
+timesP p x y = modP p (R.times x y)
+
+plusP : R.Whole -> R.Whole -> R.Whole -> R.Whole
+plusP p x y = modP p (R.plus x y)
+
+-- | `x - y mod p` for `y` below `p`.
+minusP : R.Whole -> R.Whole -> R.Whole -> R.Whole
+minusP p x y = modP p (R.minus (R.plus x p) y)
+
+-- | `x^e mod p`, square and multiply from the top bit of `e`'s 64 low
+-- bytes, leading zero bits skipped.
+powP : R.Whole -> R.Whole -> R.Whole -> R.Whole
+powP p x e =
+  let bits =
+    R.toBytesLE 64 e
+      |> B.toArray
+      |> A.reverse
+      |> toList
+      |> flatMap (v =>
+        map (i => bitAnd (shiftRight v i) 1 == 1) [7, 6, 5, 4, 3, 2, 1, 0])
+      |> dropWhile not
+  let step acc bit =
+    let sq = timesP p acc acc
+    if bit then timesP p sq x else sq
+  fold step (R.ofInt 1) bits
+
+-- | `1 / x mod p` for `x` not zero: `x^(p-2)`.
+invP : R.Whole -> R.Whole -> R.Whole
+invP p x = powP p x (R.minus p (R.ofInt 2))
+
+{- | `P + Q` in affine coordinates, `a = -3`: infinity is the identity, `P =
+   -Q` (equal `x`, `y`s summing to zero) is infinity, equal points take the
+   tangent's slope `(3 x^2 - 3) / (2 y)` and others the chord's. -}
+refAdd : R.Whole -> RefPoint -> RefPoint -> RefPoint
+refAdd _ Infinity q = q
+refAdd _ q Infinity = q
+refAdd p (Affine x1 y1) (Affine x2 y2) =
+  if x1 == x2 && plusP p y1 y2 == zeroW then
+    Infinity
+  else
+    let slope =
+      if x1 == x2 then
+        timesP
+          p
+          (minusP p (modP p (R.timesSmall 3 (timesP p x1 x1))) (R.ofInt 3))
+          (invP p (plusP p y1 y1))
+      else
+        timesP p (minusP p y2 y1) (invP p (minusP p x2 x1))
+    let x3 = minusP p (minusP p (timesP p slope slope) x1) x2
+    Affine x3 (minusP p (timesP p slope (minusP p x1 x3)) y1)
+
+refNeg : R.Whole -> RefPoint -> RefPoint
+refNeg _ Infinity = Infinity
+refNeg p (Affine x y) = Affine x (minusP p zeroW y)
+
+-- | `k P` for a short `k`, `0 <= k < 2^16`, double and add from the top bit.
+refTimes : R.Whole -> Int -> RefPoint -> RefPoint
+refTimes p k pt =
+  let step acc i =
+    let d = refAdd p acc acc
+    if bitAnd (shiftRight k i) 1 == 1 then refAdd p d pt else d
+  fold step Infinity (reverse [0..=15])
+
+-- # Between the reference and the module
+
+-- | The reference's number with the big-endian bytes `bs`.
+wholeOfBE : Bytes -> R.Whole
+wholeOfBE bs =
+  R.fromBytesLE (B.fromArrayAssumeByteDomain (A.reverse (B.toArray bs)))
+
+-- | `x` as `len` big-endian bytes.
+bytesBE : Int -> R.Whole -> Bytes
+bytesBE len x =
+  B.fromArrayAssumeByteDomain (A.reverse (B.toArray (R.toBytesLE len x)))
+
+byteOf : Int -> Bytes
+byteOf v = B.fromArrayAssumeByteDomain [|v|]
+
+-- | SEC 1's uncompressed `04 || X || Y`, each coordinate `len` bytes.
+sec1 : Int -> R.Whole -> R.Whole -> Bytes
+sec1 len x y = B.concat [byteOf 4, bytesBE len x, bytesBE len y]
+
+-- | The reference's point as SEC 1 bytes, `None` for infinity.
+encode : Int -> RefPoint -> Option Bytes
+encode _ Infinity = None
+encode len (Affine x y) = Some (sec1 len x y)
+
+-- | A module point's coordinates in the reference, read from its encoding.
+refOf : Int -> Point -> RefPoint
+refOf len q =
+  let bs = E.pointToSec1 q
+  Affine
+    (wholeOfBE (B.sliceClamped 1 (1 + len) bs))
+    (wholeOfBE (B.sliceClamped (1 + len) (1 + 2 * len) bs))
+
+-- | A reference number as a `Nat`, through `len` big-endian bytes.
+natOf : Int -> R.Whole -> N.Nat
+natOf len x = N.fromBytesBE (bytesBE len x)
+
+-- | A short scalar as a `Nat`.
+small : Int -> N.Nat
+small k = natOf 2 (R.ofInt k)
+
+-- | The module's sum is the reference's: the same encoding, both `None` at
+-- infinity.
+agrees : Int -> RefPoint -> Option Point -> Expectation
+agrees len ref got = expectEqual (encode len ref) (map E.pointToSec1 got)
+
+-- # The curves
+
+-- | The two curves, with the name their refusals carry.
+curves : List (Curve, String)
+curves = [(P256, "P-256"), (P384, "P-384")]
+
+-- | `p` from its formula: P-256 `2^256 - 2^224 + 2^192 + 2^96 - 1`, P-384
+-- `2^384 - 2^128 - 2^96 + 2^32 - 1` (SP 800-186 § 3.2.1.3, § 3.2.1.4).
+primeOf : Curve -> R.Whole
+primeOf P256 =
+  R.minus
+    (R.plus (R.plus (R.pow2 256) (R.pow2 192)) (R.pow2 96))
+    (R.plus (R.pow2 224) (R.ofInt 1))
+primeOf P384 =
+  R.minus
+    (R.plus (R.pow2 384) (R.pow2 32))
+    (R.plus (R.plus (R.pow2 128) (R.pow2 96)) (R.ofInt 1))
+
+-- | What the tests know of a curve, derived from `p`'s formula and the
+-- module's `G`, `n` and `coordinateLength`.
+data Fixture = Fixture {
+  curve : Curve,
+  name : String,
+  len : Int,
+  p : R.Whole,
+  g : RefPoint,
+  b : R.Whole,
+  y0 : R.Whole,
+  n : N.Nat,
+}
+
+fixture : (Curve, String) -> Fixture
+fixture (c, name) =
+  let len = E.coordinateLength c
+  let p = primeOf c
+  let g = refOf len (E.generator c)
+  let b = match g
+    Affine x y =>
+      minusP
+        p
+        (plusP p (timesP p y y) (modP p (R.timesSmall 3 x)))
+        (timesP p x (timesP p x x))
+    Infinity => zeroW
+  let quarter = match R.divMod (R.plus p (R.ofInt 1)) (R.ofInt 4)
+    Some (q, _) => q
+    None => zeroW
+  Fixture {
+    curve = c,
+    name = name,
+    len = len,
+    p = p,
+    g = g,
+    b = b,
+    y0 = powP p b quarter,
+    n = E.order c,
+  }
+
+-- | `(0, y0)` on the fixture's curve, as SEC 1 bytes.
+zeroY0 : Fixture -> Bytes
+zeroY0 fx = sec1 fx.len zeroW fx.y0
+
+-- | The reference's `(0, y0)`.
+refZeroY0 : Fixture -> RefPoint
+refZeroY0 fx = Affine zeroW fx.y0
+
+otherCurve : Curve -> Curve
+otherCurve P256 = P384
+otherCurve P384 = P256
+
+-- | `check` on each curve, one labelled row per curve.
+eachCurve : (Fixture -> Expectation) -> Expectation
+eachCurve check = expectAll [
+  expectNotEqual 0 (length curves),
+  expectEach (map (cn => (snd cn, check (fixture cn))) curves),
+]
+
+-- | `check` on each curve with the module's `(0, y0)`, which must be accepted.
+eachCurveWithQ : (Fixture -> Point -> Expectation) -> Expectation
+eachCurveWithQ check = eachCurve (fx =>
+  expectOkThen (check fx) (E.pointFromSec1 fx.curve (zeroY0 fx)))
+
+-- | Labelled rows with a non-empty guard.
+rows : List (String, Expectation) -> Expectation
+rows rs = expectAll [expectNotEqual 0 (length rs), expectEach rs]
+
+-- | `a - b` for `a >= b`.
+less : N.Nat -> N.Nat -> N.Nat
+less a b = optionOr N.zero (N.sub a b)
+
+-- # The constants
+
+test "the constants: p by its formula, b from G a square, G and -G accepted, (n - 1) G = -G, n G at infinity" = eachCurve
+  (fx =>
+    let g = E.generator fx.curve
+    let nMinus1 = less fx.n N.one
+    rows [
+      (
+        "-G is (gx, p - gy) with p by its formula",
+        agrees fx.len (refNeg fx.p fx.g) (Some (E.negate g)),
+      ),
+      (
+        "G round-trips",
+        expectEqual (Ok g) (E.pointFromSec1 fx.curve (E.pointToSec1 g)),
+      ),
+      ("y0^2 = b: b is a square", expectEqual fx.b (timesP fx.p fx.y0 fx.y0)),
+      (
+        "(0, y0) accepted",
+        expectEqual
+          (Ok (zeroY0 fx))
+          (map E.pointToSec1 (E.pointFromSec1 fx.curve (zeroY0 fx))),
+      ),
+      (
+        "(n - 1) G = -G",
+        expectEqual (Some (E.negate g)) (E.mulAdd nMinus1 g N.zero g),
+      ),
+      (
+        "(n - 1) G + G at infinity",
+        expectEqual None (andThen (E.mulAdd nMinus1 g N.zero g) (E.add g)),
+      ),
+      ("n G at infinity", expectEqual None (E.mulAdd fx.n g N.zero g)),
+      ("n has 8 len bits", expectEqual (8 * fx.len) (N.bitLength fx.n)),
+    ])
+
+test "coordinateLength is 32 and 48, the byte length of p" = expectAll [
+  expectEqual [32, 48] (map (cn => E.coordinateLength (fst cn)) curves),
+  eachCurve (fx =>
+    expectEqual
+      (Some fx.p)
+      (map wholeOfBE (N.toBytesBE fx.len (natOf (fx.len + 1) fx.p)))),
+]
+
+-- # pointFromSec1: the domain table
+
+test "pointFromSec1: every class of the domain table, each refusal pinned" = eachCurve
+  (fx =>
+    let decode = E.pointFromSec1 fx.curve
+    let wanted = 1 + 2 * fx.len
+    let lengthRefusal got = Err (WrongLength "a \{fx.name} point" wanted got)
+    let (gx, gy) = match fx.g
+      Affine x y => (x, y)
+      Infinity => (zeroW, zeroW)
+    let whole = sec1 fx.len gx gy
+    let firstByte v = B.concat [byteOf v, B.drop 1 whole]
+    let byteRefusal v =
+      Err (WrongByte "the first byte of a \{fx.name} point" 4 v)
+    let other = E.pointToSec1 (E.generator (otherCurve fx.curve))
+    let accepted bs = expectEqual (Ok bs) (map E.pointToSec1 (decode bs))
+    let ones = B.fromArrayAssumeByteDomain (arrayMake (2 * fx.len) 255)
+    rows [
+      ("empty", expectEqual (lengthRefusal 0) (decode (B.concat []))),
+      (
+        "00, the infinity encoding",
+        expectEqual (lengthRefusal 1) (decode (byteOf 0)),
+      ),
+      (
+        "02, compressed",
+        expectEqual
+          (lengthRefusal (1 + fx.len))
+          (decode (B.concat [byteOf 2, bytesBE fx.len gx])),
+      ),
+      (
+        "03, compressed",
+        expectEqual
+          (lengthRefusal (1 + fx.len))
+          (decode (B.concat [byteOf 3, bytesBE fx.len gx])),
+      ),
+      (
+        "full length, first byte 00",
+        expectEqual (byteRefusal 0) (decode (firstByte 0)),
+      ),
+      (
+        "full length, first byte 02",
+        expectEqual (byteRefusal 2) (decode (firstByte 2)),
+      ),
+      (
+        "full length, first byte 03",
+        expectEqual (byteRefusal 3) (decode (firstByte 3)),
+      ),
+      (
+        "full length, first byte 05",
+        expectEqual (byteRefusal 5) (decode (firstByte 5)),
+      ),
+      (
+        "one byte short",
+        expectEqual
+          (lengthRefusal (wanted - 1))
+          (decode (B.take (wanted - 1) whole)),
+      ),
+      (
+        "one byte long",
+        expectEqual
+          (lengthRefusal (wanted + 1))
+          (decode (B.concat [whole, byteOf 0])),
+      ),
+      (
+        "the other curve's length",
+        expectEqual (lengthRefusal (B.length other)) (decode other),
+      ),
+      ("G", accepted whole),
+      ("-G", accepted (sec1 fx.len gx (minusP fx.p zeroW gy))),
+      (
+        "(gx, gy + 1), off the curve",
+        expectEqual
+          (Err (NotOnCurve fx.name))
+          (decode (sec1 fx.len gx (R.plus gy (R.ofInt 1)))),
+      ),
+      ("(0, y0), on the curve", accepted (zeroY0 fx)),
+      (
+        "(p, y0)",
+        expectEqual
+          (Err (NotBelow "the x coordinate of a \{fx.name} point" "p"))
+          (decode (sec1 fx.len fx.p fx.y0)),
+      ),
+      (
+        "(gx, p)",
+        expectEqual
+          (Err (NotBelow "the y coordinate of a \{fx.name} point" "p"))
+          (decode (sec1 fx.len gx fx.p)),
+      ),
+      (
+        "all-zero coordinates, off the curve",
+        expectEqual
+          (Err (NotOnCurve fx.name))
+          (decode (sec1 fx.len zeroW zeroW)),
+      ),
+      (
+        "all-ff coordinates",
+        expectEqual
+          (Err (NotBelow "the x coordinate of a \{fx.name} point" "p"))
+          (decode (B.concat [byteOf 4, ones])),
+      ),
+    ])
+
+-- # add against the reference
+
+test "add: generic, P = Q, P = -Q, G + -G, G + G, 2G + G equal the reference; mixed curves None" = eachCurveWithQ
+  (fx q =>
+    let g = E.generator fx.curve
+    let refQ = refZeroY0 fx
+    let ref2G = refAdd fx.p fx.g fx.g
+    let twoG = match encode fx.len ref2G
+      Some bs => E.pointFromSec1 fx.curve bs
+      None => Err (NotOnCurve fx.name)
+    rows [
+      (
+        "generic: G + (0, y0)",
+        agrees fx.len (refAdd fx.p fx.g refQ) (E.add g q),
+      ),
+      (
+        "generic: (0, y0) + G",
+        agrees fx.len (refAdd fx.p refQ fx.g) (E.add q g),
+      ),
+      (
+        "P = Q: (0, y0) doubled",
+        agrees fx.len (refAdd fx.p refQ refQ) (E.add q q),
+      ),
+      (
+        "P = -Q: (0, y0) + -(0, y0)",
+        expectAll [
+          expectEqual Infinity (refAdd fx.p refQ (refNeg fx.p refQ)),
+          expectEqual None (E.add q (E.negate q)),
+        ],
+      ),
+      (
+        "G + -G",
+        expectAll [
+          expectEqual Infinity (refAdd fx.p fx.g (refNeg fx.p fx.g)),
+          expectEqual None (E.add g (E.negate g)),
+        ],
+      ),
+      ("G + G", agrees fx.len ref2G (E.add g g)),
+      (
+        "2G + G",
+        expectOkThen
+          (p2 => agrees fx.len (refAdd fx.p ref2G fx.g) (E.add p2 g))
+          twoG,
+      ),
+      (
+        "mixed curves",
+        expectAll [
+          expectEqual None (E.add g (E.generator (otherCurve fx.curve))),
+          expectEqual None (E.add (E.generator (otherCurve fx.curve)) g),
+        ],
+      ),
+    ])
+
+-- # mulAdd against the reference, short scalars
+
+{- | The short scalar pairs `(a, b)` checked against the reference: both
+   zero, each alone, bits set in both at once (the precomputed `P + Q`),
+   the longer scalar either one, and equal scalars. -}
+shortPairs : List (Int, Int)
+shortPairs = [
+  (0, 0),
+  (1, 0),
+  (0, 1),
+  (1, 1),
+  (2, 3),
+  (3, 2),
+  (5, 7),
+  (12, 1),
+  (1, 12),
+  (13, 11),
+  (6, 6),
+]
+
+-- | `mulAdd a P b Q` equals the reference's `a P + b Q` over `shortPairs`.
+shortRows : Fixture -> RefPoint -> Point -> RefPoint -> Point -> Expectation
+shortRows fx refP pt refQ qt =
+  rows
+    (map
+      ((a, b) => (
+        "(\{a}, \{b})",
+        agrees
+          fx.len
+          (refAdd fx.p (refTimes fx.p a refP) (refTimes fx.p b refQ))
+          (E.mulAdd (small a) pt (small b) qt),
+      ))
+      shortPairs)
+
+test "mulAdd a G b (0, y0) equals the reference over the short scalars" = eachCurveWithQ
+  (fx q => shortRows fx fx.g (E.generator fx.curve) (refZeroY0 fx) q)
+
+test "mulAdd a G b G (Q = P) equals the reference over the short scalars" = eachCurve
+  (fx =>
+    let g = E.generator fx.curve
+    shortRows fx fx.g g fx.g g)
+
+test "mulAdd a G b (-G) (Q = -P) equals the reference over the short scalars" = eachCurve
+  (fx =>
+    let g = E.generator fx.curve
+    shortRows fx fx.g g (refNeg fx.p fx.g) (E.negate g))
+
+-- # mulAdd: the domain table and full-size scalars by identity
+
+-- | A scalar of exactly `bits` bits: a public pattern with its top bit set.
+patternScalar : Int -> Int -> N.Nat
+patternScalar seed bits =
+  let top = shiftLeft 1 ((bits + 7) % 8)
+  N.fromBytesBE
+    (B.fromArrayAssumeByteDomain
+      (A.makeWith ((bits + 7) / 8) (i =>
+        if i == 0 then
+          bitOr top (bitAnd seed (top - 1))
+        else
+          (seed + 29 * i) % 256)))
+
+test "mulAdd: (0, 0), (1, 0), (0, 1), (n, 0), (n - 1, 0), (n + 1, 0), mixed curves" = eachCurveWithQ
+  (fx q =>
+    let g = E.generator fx.curve
+    let other = E.generator (otherCurve fx.curve)
+    rows [
+      ("(0, 0)", expectEqual None (E.mulAdd N.zero q N.zero g)),
+      ("(1, 0) is P", expectEqual (Some q) (E.mulAdd N.one q N.zero g)),
+      ("(0, 1) is Q", expectEqual (Some g) (E.mulAdd N.zero q N.one g)),
+      ("(n, 0)", expectEqual None (E.mulAdd fx.n q N.zero g)),
+      (
+        "(n - 1, 0) is -P",
+        expectEqual (Some (E.negate q)) (E.mulAdd (less fx.n N.one) q N.zero g),
+      ),
+      (
+        "(n + 1, 0) is P",
+        expectEqual (Some q) (E.mulAdd (N.add fx.n N.one) q N.zero g),
+      ),
+      (
+        "mixed curves",
+        expectAll [
+          expectEqual None (E.mulAdd N.one g N.one other),
+          expectEqual None (E.mulAdd N.one other N.zero g),
+        ],
+      ),
+    ])
+
+test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalars >= n, a 1000-bit scalar" = eachCurveWithQ
+  (fx q =>
+    let g = E.generator fx.curve
+    let bits = 8 * fx.len
+    let a = patternScalar 91 bits
+    let b = patternScalar 37 (bits - 3)
+    let reduced x = match N.divMod x fx.n
+      Some (_, r) => r
+      None => x
+    let times k pt = E.mulAdd k pt N.zero pt
+    let big = patternScalar 5 1000
+    let bigModN =
+      match R.divMod (wholeOfBE (bytesOfNat big)) (wholeOfBE (bytesOfNat fx.n))
+        Some (_, r) => natOf fx.len r
+        None => N.zero
+    rows [
+      ("the 1000-bit scalar is 1000 bits", expectEqual 1000 (N.bitLength big)),
+      (
+        "Q = P: aG + bG = (a + b) G",
+        expectEqual (times (N.add a b) g) (E.mulAdd a g b g),
+      ),
+      (
+        "aG + bG is add (aG) (bG)",
+        expectEqual
+          (E.mulAdd a g b g)
+          (andThen (times a g) (ag => andThen (times b g) (E.add ag))),
+      ),
+      (
+        "Q = -P: aG + b(-G) = (a + n - (b mod n)) G",
+        expectEqual
+          (times (N.add a (less fx.n (reduced b))) g)
+          (E.mulAdd a g b (E.negate g)),
+      ),
+      (
+        "Q = P, a = b: 2aG",
+        expectEqual (times (N.add a a) g) (E.mulAdd a g a g),
+      ),
+      (
+        "aP = -bQ: a G + (n - a mod n) G at infinity",
+        expectEqual None (E.mulAdd a g (less fx.n (reduced a)) g),
+      ),
+      (
+        "scalars >= n: (a + n) (0, y0) + (b + 2n) G = a (0, y0) + b G",
+        expectEqual
+          (E.mulAdd a q b g)
+          (E.mulAdd (N.add a fx.n) q (N.add b (N.add fx.n fx.n)) g),
+      ),
+      (
+        "a 1000-bit scalar is its value mod n",
+        expectEqual (times bigModN q) (times big q),
+      ),
+      ("a full-size product is a point", expectNotEqual None (E.mulAdd a q b g)),
+    ])
+
+-- | `x` as big-endian bytes of the length it needs.
+bytesOfNat : N.Nat -> Bytes
+bytesOfNat x = match N.toBytesBE ((N.bitLength x + 7) / 8) x
+  Some bs => bs
+  None => B.concat []
+
+-- # negate, pointToSec1, generator, order
+
+test "negate twice is the point; pointToSec1 round-trips; pointCurve names the curve" = eachCurveWithQ
+  (fx q =>
+    let g = E.generator fx.curve
+    let points = [g, E.negate g, q, E.negate q]
+    rows [
+      (
+        "negate (negate q) = q",
+        expectEqual points (map (pt => E.negate (E.negate pt)) points),
+      ),
+      (
+        "pointFromSec1 (pointToSec1 q) = Ok q",
+        expectEqual
+          (map Ok points)
+          (map (pt => E.pointFromSec1 fx.curve (E.pointToSec1 pt)) points),
+      ),
+      (
+        "pointCurve",
+        expectEqual (map (_ => fx.curve) points) (map E.pointCurve points),
+      ),
+    ])
+
+-- # The cost of a scalar past n
+
+-- | The seconds one `mulAdd k G 0 G` on P-256 takes, with the length of the
+-- result's encoding so the product is computed between the clock readings.
+timeOnce : N.Nat -> <Clock> (Float, Int)
+timeOnce k =
+  let g = E.generator P256
+  let t0 = monotonic ()
+  let len = match E.mulAdd k g N.zero g
+    Some pt => B.length (E.pointToSec1 pt)
+    None => 0
+  (elapsedSince t0, len)
+
+-- | The fastest of five runs; the minimum drops a stall that hits one run.
+bestOfFive : N.Nat -> <Clock> (Float, Int)
+bestOfFive k =
+  let (t1, len) = timeOnce k
+  let (t2, _) = timeOnce k
+  let (t3, _) = timeOnce k
+  let (t4, _) = timeOnce k
+  let (t5, _) = timeOnce k
+  (min t1 (min t2 (min t3 (min t4 t5))), len)
+
+{- | A scalar of 10^5 bits is reduced modulo `n` first, so it costs one
+   division more than a 256-bit one; without the reduction the pass would
+   run over all its bits, about 390 times as many. The bound sits between
+   and compares two runs on one machine. -}
+test "mulAdd reduces its scalars: a 10^5-bit scalar costs under 4 times a 256-bit one" =
+  let (full, lenFull) = bestOfFive (patternScalar 91 256)
+  let (huge, lenHuge) = bestOfFive (patternScalar 91 100000)
+  expectAll [
+    expectEqual (65, 65) (lenFull, lenHuge),
+    expectLessThan (4.0 * full) huge,
+  ]
