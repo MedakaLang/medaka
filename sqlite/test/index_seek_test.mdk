@@ -24,6 +24,7 @@ import lib.writer.{
   ColType(..),
   buildTableWithIndexes,
 }
+import lib.dberror.{DbError}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.btree.{Row, rowRowid, rowCells}
 import lib.indexlookup.{seekByIndex}
@@ -54,7 +55,7 @@ peopleRows = [
   [CInt 5, CText "dave", CInt 25],
 ]
 
-peopleDb : Result String Db
+peopleDb : Result DbError Db
 peopleDb = do
   bytes <- buildTableWithIndexes peopleSchema peopleRows [
     ("idx_name", "name"),
@@ -90,7 +91,7 @@ mixedRows = [
   [CInt 6, CFloat 1.5, CBlob (arrayFromList [2, 3])],
 ]
 
-mixedDb : Result String Db
+mixedDb : Result DbError Db
 mixedDb = do
   bytes <- buildTableWithIndexes mixedSchema mixedRows [
     ("idx_r", "r"),
@@ -106,7 +107,7 @@ mixedDb = do
 -- record-order equality the seek uses, so the two arms differ ONLY in HOW they
 -- reach the rows — never in what "equal" means.  A NULL target keeps nothing,
 -- which is what a real WHERE clause does.
-scanRowids : Db -> String -> Int -> Cell -> Result String (List Int)
+scanRowids : Db -> String -> Int -> Cell -> Result DbError (List Int)
 scanRowids db table colIdx target = do
   rows <- scanTableRows db table
   Ok (sort (map rowRowid (filter (rowMatches colIdx target) rows)))
@@ -122,19 +123,28 @@ cellEq a b = match compareValues Binary a b
   Eq => True
   _ => False
 
-seekRowids : Db -> String -> String -> Cell -> Result String (List Int)
+-- `None` when no index serves the column.
+seekRowids : Db ->
+  String ->
+  String ->
+  Cell ->
+  Result DbError (Option (List Int))
 seekRowids db table column target =
-  map (rows => sort (map rowRowid rows)) (seekByIndex db table column target)
+  map (map sortedRowids) (seekByIndex db table column target)
+
+sortedRowids : List Row -> List Int
+sortedRowids rows = sort (map rowRowid rows)
 
 -- One agreement case: seek and scan must return the SAME rowid set.  Both
 -- sides are sorted, so the comparison is order-independent.
-agrees : Result String Db -> String -> String -> Int -> Cell -> Expectation
+agrees : Result DbError Db -> String -> String -> Int -> Cell -> Expectation
 agrees (Err e) _ _ _ _ = fail "fixture failed to build: \{e}"
 agrees (Ok db) table column colIdx target = match (
   seekRowids db table column target,
   scanRowids db table colIdx target,
 )
-  (Ok got, Ok want) => expectEqual want got
+  (Ok (Some got), Ok want) => expectEqual want got
+  (Ok None, _) => fail "no index served the seek on \{table}.\{column}"
   (Err e, _) => fail "seek errored: \{e}"
   (_, Err e) => fail "scan errored: \{e}"
 
@@ -184,17 +194,17 @@ test "index seek: BLOB target present in no row returns no rows" =
 -- CNull` is `Eq` — so without the explicit guard in `seekByIndex` this query
 -- would return row 3.  SQL says `age = NULL` is never true, so it must not.
 
-nullSeek : Result String (List Int)
+nullSeek : Result DbError (Option (List Int))
 nullSeek = do
   db <- peopleDb
   seekRowids db "people" "age" CNull
 
 test "index seek: a NULL target matches nothing, though the index stores NULL" =
-  expectEqual (Ok []) nullSeek
+  expectEqual (Ok (Some [])) nullSeek
 
 -- Corroborates that the NULL key really is in the index, so the assertion
 -- above is not vacuously green on an index that never held one.
-nullKeyIsIndexed : Result String Bool
+nullKeyIsIndexed : Result DbError Bool
 nullKeyIsIndexed = do
   db <- peopleDb
   rows <- scanTableRows db "people"
@@ -209,33 +219,29 @@ test "index seek fixture: the age column really does hold a NULL" =
   expectEqual (Ok True) nullKeyIsIndexed
 
 -- ---------------------------------------------------------------------------
--- No index is an error, not an empty result
+-- No index is `None`: not an empty result, and not an error
 -- ---------------------------------------------------------------------------
 --
--- The planner must be able to tell "seek unavailable, go scan" from "seeked,
--- found nothing".  `people.id` carries no secondary index (it is the rowid
--- alias, which v1 refuses to index at all).
-
--- Must be specifically the "no index on this column" error
--- (`lib.indexlookup.servingGo`'s fixed message shape), not any `Err` at all —
--- a table-not-found, a schema-parse failure, or an arity error must not be
--- able to pass this test by accident.
-unservedColumn : Result String (Result String (List Row))
+-- The planner must be able to tell "no index, go scan" from "seeked, found
+-- nothing" and from "the index is corrupt", the one answer it must not scan
+-- past.  `people.id` carries no secondary index (it is the rowid alias, which
+-- v1 refuses to index at all).
+unservedColumn : Result DbError (Result DbError (Option (List Int)))
 unservedColumn = do
   db <- peopleDb
-  Ok (seekByIndex db "people" "id" (CInt 1))
+  Ok (seekRowids db "people" "id" (CInt 1))
 
-test "index seek: an unindexed column is the no-index Err, not any other Err" =
-  expectEqual (Ok (Err "no index on people.id")) unservedColumn
+test "index seek: an unindexed column is None, not an empty result or an Err" =
+  expectEqual (Ok (Ok None)) unservedColumn
 
 -- ---------------------------------------------------------------------------
 -- Identifier case folds, as it does for a table name
 -- ---------------------------------------------------------------------------
 
-caseFolded : Result String (List Int)
+caseFolded : Result DbError (Option (List Int))
 caseFolded = do
   db <- peopleDb
   seekRowids db "PEOPLE" "NaMe" (CText "bob")
 
 test "index seek: table and column names fold ASCII case" =
-  expectEqual (Ok [1, 4]) caseFolded
+  expectEqual (Ok (Some [1, 4])) caseFolded

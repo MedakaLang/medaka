@@ -11,7 +11,14 @@
 --
 -- Run: `medaka test sqlite/test/index_decode_test.mdk` from the sqlite root.
 
-import test.{expectEqual}
+import test.{expectEqual, expectSatisfies}
+import bytes.{fromU8Array}
+import lib.btree.{
+  decodeIndexLeafCell,
+  decodeLeafCell,
+  isRowidRangeFailure,
+}
+import lib.dberror.{DbError}
 import lib.dbwriter.{buildDatabaseMultiWithIndexes}
 import lib.sqlite.{Db, fromBytes, scanIndexRows}
 import lib.recordfmt.{Cell(..)}
@@ -43,7 +50,7 @@ ageEntries : List (Cell, Int)
 ageEntries =
   [(CInt 30, 1), (CInt 25, 2), (CNull, 3), (CInt 40, 4), (CInt 25, 5)]
 
-fixture : Result String Db
+fixture : Result DbError Db
 fixture = do
   bytes <- buildDatabaseMultiWithIndexes
     [("people", peopleSql, Some 0, peopleRows)]
@@ -79,7 +86,7 @@ expectedAge = [
   ([CInt 40], 4),
 ]
 
-decodeIndex : String -> Result String (List (List Cell, Int))
+decodeIndex : String -> Result DbError (List (List Cell, Int))
 decodeIndex name = do
   db <- fixture
   scanIndexRows db name
@@ -89,3 +96,30 @@ test "index decode: TEXT-keyed idx_name round-trips in SQLite record order" =
 
 test "index decode: INT-keyed idx_age round-trips (NULL first, ties by rowid)" =
   expectEqual (decodeIndex "idx_age") (Ok expectedAge)
+
+-- A rowid outside `Int` is a file `sqlite3` reads, so its failure must be the
+-- one `isRowidRangeFailure` names, whichever page family reaches it.  The
+-- first rowid below is 2^62 as a nine-byte varint.
+isRangeFailure : Result String a -> Bool
+isRangeFailure (Err m) = isRowidRangeFailure m
+isRangeFailure _ = False
+
+test "rowid range: the varint's own failure is the one isRowidRangeFailure matches" =
+  expectSatisfies
+    "a table-leaf cell whose rowid varint is 2^62 fails as a rowid range"
+    isRangeFailure
+    (decodeLeafCell
+      (fromU8Array [|1, 160, 128, 128, 128, 128, 128, 128, 128, 0|])
+      4096
+      4096
+      0)
+
+test "rowid range: an index entry whose trailing rowid is 2^62 fails as a rowid range" =
+  expectSatisfies
+    "an index-leaf cell: key NULL, rowid 2^62 as an eight-byte integer"
+    isRangeFailure
+    (decodeIndexLeafCell
+      (fromU8Array [|11, 3, 0, 6, 64, 0, 0, 0, 0, 0, 0, 0|])
+      4096
+      4096
+      0)

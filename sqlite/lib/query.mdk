@@ -6,13 +6,14 @@
 -- (decode-then-filter — phase 1).  WHERE push-down is the phase-2 ADT model and
 -- is out of scope here.
 --
--- Everything is `Result String _`: a decode failure on ANY row aborts the whole
+-- Everything is `Result DbError _`: a decode failure on ANY row aborts the whole
 -- query with that row's error (fail-fast), so a caller never sees a partially
 -- typed result.  No panics.
 
 import lib.sqlite.{Db, scanTableRowsIpk, tableRowCells}
 import lib.catalog.{Table}
 import lib.btree.{Row}
+import lib.dberror.{DbError(..)}
 import lib.rowtype.{RowType, rtDecode}
 import list.{reverse}
 
@@ -29,14 +30,14 @@ import list.{reverse}
 -- so `tInt` sees the real key value rather than NULL, and a row written before an
 -- `ADD COLUMN` is padded to the table's width.
 export
-scanTable : Db -> String -> (r -> Bool) -> RowType r -> Result String (List r)
+scanTable : Db -> String -> (r -> Bool) -> RowType r -> Result DbError (List r)
 scanTable db table keep rt = do
   (t, rows) <- scanTableRowsIpk db table
   decodeRows rt keep t rows []
 
 -- | Convenience: every row, no filter.
 export
-fetchAll : Db -> String -> RowType r -> Result String (List r)
+fetchAll : Db -> String -> RowType r -> Result DbError (List r)
 fetchAll db table rt = scanTable db table (_ => True) rt
 
 decodeRows : RowType r ->
@@ -44,11 +45,11 @@ decodeRows : RowType r ->
   Table ->
   List Row ->
   List r ->
-  Result String (List r)
+  Result DbError (List r)
 decodeRows rt keep table xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
     go (row :: rest) acc = do
       cells <- tableRowCells table row
-      v <- rtDecode rt cells
+      v <- mapErr Mismatch (rtDecode rt cells)
       if keep v then go rest (v :: acc) else go rest acc

@@ -37,9 +37,12 @@
 -- ## Errors
 --
 -- A bad statement, an unsupported construct, or a constraint violation prints one
--- `error: <message>` line and exits 0 — never a panic, never a partial write.
--- The one exception exits 1: a write refused because a schema entry's name or
--- CREATE text is not UTF-8, which leaves the file byte-identical.
+-- `error: <message>` line on stderr and exits with the SQLite result code of its
+-- class (the table is `lib.dberror.resultCode`) — never a panic, never a partial
+-- write.  The dump forms print `Error: <message>` and an
+-- unopenable file `Error opening <path>: <message>`, likewise on stderr with the
+-- class's code; the usage line goes to stderr and exits 1.  Success exits 0 and
+-- stdout carries rows only.
 -- (`lib.mutate` builds the whole new image in memory and writes nothing;
 -- `lib.dbfile.transact` commits it once, by rename, so a refused statement
 -- cannot leave a half-written database behind.)
@@ -68,8 +71,9 @@ import lib.recordfmt.{Cell(..), cellToString}
 import lib.sqlexec.{ExecOut(..), outRows, run}
 import lib.sqlstmt.{Stmt(..), parseStmt}
 import lib.dbfile.{load, transact}
-import lib.mutate.{isSchemaNotUtf8Refusal}
+import lib.dberror.{DbError, resultCode}
 import bytes as B
+import io.{eprintln}
 import list.{intersperse}
 import string.{toUpper, words}
 
@@ -87,23 +91,23 @@ printCellLine cells =
         ++ [B.encodeUtf8 "\n"]))
 
 -- Dump the stored CREATE statement + all rows of a table.
-dumpTable : Db -> String -> <Stdout> Unit
+dumpTable : Db -> String -> <Stdout, Stderr> Unit
 dumpTable db table = match scanTableRowsIpk db table
-  Err e => println "Error: \{e}"
+  Err e => fail "Error: \{e}" e
   Ok (t, rows) => printRows t rows
 
-printRows : Table -> List Row -> <Stdout> Unit
+printRows : Table -> List Row -> <Stdout, Stderr> Unit
 printRows _ [] = ()
 printRows t (r :: rest) = match tableRowCells t r
-  Err e => println "Error: \{e}"
+  Err e => fail "Error: \{e}" e
   Ok cells =>
     printCellLine cells
     printRows t rest
 
 -- Dump the schema (type|name|rootpage) — the schema gate.
-dumpSchema : Db -> <Stdout> Unit
+dumpSchema : Db -> <Stdout, Stderr> Unit
 dumpSchema db = match readSchema db
-  Err e => println "Error: \{e}"
+  Err e => fail "Error: \{e}" e
   Ok entries => printSchema entries
 
 printSchema : List SchemaEntry -> <Stdout> Unit
@@ -132,27 +136,28 @@ notATableName _ = True
 -- Run one statement and print its rows (nothing, for a non-SELECT).  A SELECT
 -- only reads the file; every other statement is one `transact`, so a refused
 -- statement writes nothing.
-runSql : String -> String -> <Stdout, FileRead, FileWrite> Unit
+runSql : String -> String -> <Stdout, Stderr, FileRead, FileWrite> Unit
 runSql path sql = match parseStmt sql
   Err e => failed e
   Ok st => match runStmt path st
     Err e => failed e
     Ok out => printCellRows (outRows out)
 
-runStmt : String -> Stmt -> <FileRead, FileWrite> Result String ExecOut
+runStmt : String -> Stmt -> <FileRead, FileWrite> Result DbError ExecOut
 runStmt path (SSelect sel) = do
   db <- load path
   (_, out) <- run db (SSelect sel)
   Ok out
 runStmt path st = transact path (db => run db st)
 
-failed : String -> <Stdout> Unit
-failed e =
-  println "error: \{e}"
-  -- A schema that is not UTF-8 is not a mistake in the statement: no
-  -- statement can write this file without renaming the entry, so the
-  -- refusal also fails the process.
-  if isSchemaNotUtf8Refusal e then exit 1
+failed : DbError -> <Stderr> Unit
+failed e = fail "error: \{e}" e
+
+-- Print a refusal's line on stderr and end the process with its class's code.
+fail : String -> DbError -> <Stderr> Unit
+fail line e =
+  eprintln line
+  exit (resultCode e)
 
 printCellRows : List (List Cell) -> <Stdout> Unit
 printCellRows [] = ()
@@ -162,20 +167,24 @@ printCellRows (cells :: rest) =
 
 -- ---------------------------------------------------------------------------
 
-main : <Stdout, FileRead, FileWrite> Unit
+main : <Stdout, Stderr, FileRead, FileWrite> Unit
 main = match args ()
   [path] => runOpen path dumpSchema
   path :: arg :: _ => runArg path arg
-  _ => println "usage: sqlite_cli <db> [<table> | \"<SQL>\"]"
+  _ =>
+    eprintln "usage: sqlite_cli <db> [<table> | \"<SQL>\"]"
+    exit 1
 
-runArg : String -> String -> <Stdout, FileRead, FileWrite> Unit
+runArg : String -> String -> <Stdout, Stderr, FileRead, FileWrite> Unit
 runArg path arg =
   if isStatement arg then
     runSql path arg
   else
     runOpen path (db => dumpTable db arg)
 
-runOpen : String -> (Db -> <Stdout> Unit) -> <Stdout, FileRead> Unit
+runOpen : String ->
+  (Db -> <Stdout, Stderr> Unit) ->
+  <Stdout, Stderr, FileRead> Unit
 runOpen path k = match load path
-  Err e => println "Error opening \{path}: \{e}"
+  Err e => fail "Error opening \{path}: \{e}" e
   Ok db => k db

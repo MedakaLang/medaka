@@ -39,11 +39,11 @@
 
 import bytes.{Bytes, concat, fromU8Array, length as bytesLength}
 import byteparser.{BResult(..), runBP}
-import lib.varint.{sqVarint}
+import lib.varint.{sqVarint, outOfRangeMessage}
 import lib.overflow.{localPayloadSize, localPayloadSizeIndex, overflowCapacity}
 import lib.recordfmt.{Cell(..), parseRecord}
 import list.{reverse, init, last}
-import string.{join}
+import string.{join, contains}
 import u8 as U8
 
 -- ---------------------------------------------------------------------------
@@ -131,6 +131,28 @@ pageIndexLeaf = 10
 export
 pageType : Bytes -> Int -> Result String Int
 pageType bytes hdrOffset = byteAt bytes hdrOffset
+
+-- | Whether a read failure is a rowid (of a leaf or an interior cell, or the
+--   trailing rowid of an index entry) whose
+--   varint holds a value outside `Int`'s range: a file `sqlite3` reads and
+--   this library declines, unlike a varint that is truncated.
+export
+isRowidRangeFailure : String -> Bool
+isRowidRangeFailure msg = contains "rowid varint: \{outOfRangeMessage}" msg
+
+-- | Whether the page whose B-tree header starts at `hdrOffset` is a
+--   table-interior page: its type byte says so and its right-most child names
+--   a page of the file (2 to `pages`).  A damaged page that carries the
+--   interior type byte alone is not one.
+export
+isTableInteriorPage : Bytes -> Int -> Int -> Bool
+isTableInteriorPage bytes hdrOffset pages = match (
+  pageType bytes hdrOffset,
+  beU32 bytes (hdrOffset + leafHeaderSize),
+)
+  (Ok pt, Ok rightmost) =>
+    pt == pageTableInterior && rightmost >= 2 && rightmost <= pages
+  _ => False
 
 -- | Read the cell count from a page B-tree header at `hdrOffset`.
 export
@@ -334,6 +356,8 @@ requireBytes bytes need what =
 splitIndexRecord : List Cell -> Result String (List Cell, Int)
 splitIndexRecord cells = match (init cells, last cells)
   (Some ks, Some (CInt rid)) => Ok (ks, rid)
+  (Some _, Some (CInt64 _)) =>
+    Err "index record: rowid varint: \{outOfRangeMessage}"
   (Some _, Some other) =>
     Err "index record: trailing rowid cell is not an integer (\{display other})"
   _ => Err "index record: empty record has no rowid column"

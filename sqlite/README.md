@@ -17,6 +17,16 @@ manifests of `notes_demo.mdk`, which shows the narrow one for a program with a l
 `test/inlang_test_oracle_test.mdk` checks that `lib/` has no effect row outside `dbfile` and that
 the manifests are what `medaka manifest` prints.
 
+## The command line
+
+`main.mdk` takes `<db>` (the schema), `<db> <table>` (its rows) or `<db> "<SQL>"` (one
+statement). Success exits 0 and stdout carries rows only. A refusal prints one line on stderr
+(`error: <message>`; the schema and table forms print `Error: <message>`, an unopenable file
+`Error opening <path>: <message>`) and exits with the SQLite result code of its class, as
+`sqlite3` does: 1 a wrong statement, 19 a constraint, 20 a datatype mismatch, 11 a corrupt file,
+26 not a database, 10 a host failure, 2 an internal fault. 69 is the library's own: a valid
+statement it declines by design and `sqlite3` runs. The usage line goes to stderr and exits 1.
+Callers decide by the status, never by the text (`lib/dberror.mdk`).
 
 ## What the SQL surface answers
 

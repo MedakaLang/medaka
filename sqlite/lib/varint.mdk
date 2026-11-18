@@ -84,7 +84,13 @@ ninthByte acc b pos =
   if x < 0x4000000000000000 || x >= 0xC000000000000000 then
     BOk (U64.toIntTruncating x) (pos + 1)
   else
-    BErr "varint: value does not fit Int" pos
+    BErr outOfRangeMessage pos
+
+-- | The failure of a well-formed 9-byte varint that holds a value outside
+--   `Int`'s range (+-2^62): a value `sqlite3` reads, not a malformed varint.
+export
+outOfRangeMessage : String
+outOfRangeMessage = "varint: value does not fit Int"
 
 sqVarintLoop : Bytes -> Int -> Int -> Int -> Int -> BResult Int
 sqVarintLoop input pos end acc byteNum

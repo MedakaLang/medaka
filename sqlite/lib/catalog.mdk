@@ -77,6 +77,7 @@ import lib.sqltoken.{
   quoteName,
   refusedBare,
 }
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..), Collation(..), intCell, realText}
 import lib.wideint as W
 import i64
@@ -1942,15 +1943,29 @@ export
 entries : Catalog -> List SchemaEntry
 entries (Catalog es _ _) = es
 
--- | The table named `n`, folding ASCII case.  `Err` when there is none, and
---   `Err` naming the reason when the entry's text could not be read.
+-- | The table named `n`, folding ASCII case.  `SqlError` when there is none,
+--   `Unsupported` when `n` is a view of the catalog or one of the schema
+--   tables (`sqlite3` reads both and this library does not), and
+--   `Unsupported` naming the reason when the entry's text could not be
+--   read: the reader cannot tell a text it does not model from a malformed
+--   one, and `sqlite3` runs the first.
 export
-tableNamed : Catalog -> String -> Result String Table
-tableNamed (Catalog _ ts _) n = match find (slotIs n) ts
-  None => Err "table not found: \{n}"
+tableNamed : Catalog -> String -> Result DbError Table
+tableNamed (Catalog es ts _) n = match find (slotIs n) ts
+  None =>
+    if any (isViewNamed n) es || isSchemaTableName n then
+      Err (Unsupported "table not found: \{n}")
+    else
+      Err (SqlError "table not found: \{n}")
   Some (TableSlot _ (Ok t)) => Ok t
   Some (TableSlot stored (Err why)) =>
-    Err "table \{stored} cannot be read: \{why}"
+    Err (Unsupported "table \{stored} cannot be read: \{why}")
+
+-- The names `sqlite3` resolves to the schema table without a `CREATE`.
+isSchemaTableName : String -> Bool
+isSchemaTableName n = any (sameName n) [
+  "sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"
+]
 
 slotIs : String -> TableSlot -> Bool
 slotIs n (TableSlot stored _) = sameName stored n
@@ -2150,13 +2165,13 @@ columnNames t = map columnName t.columns
 -- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a)")
 -- Ok (Ok [CInt 7])
 -- > map (t => padCells t [CInt 7]) (readCreateTable "CREATE TABLE t(a, b DEFAULT (1 + 2))")
--- Ok (Err "row of table t has fewer fields than its columns and the DEFAULT of column 'b' cannot be evaluated")
+-- Ok (Err (Unsupported "row of table t has fewer fields than its columns and the DEFAULT of column 'b' cannot be evaluated"))
 -- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a, b DEFAULT (1 + 2))")
 -- Ok (Ok [CInt 7, CInt 8])
 -- > map (t => padCells t [CInt 7, CInt 8]) (readCreateTable "CREATE TABLE t(a REAL, b INT)")
 -- Ok (Ok [CFloat 7.0, CInt 8])
 export
-padCells : Table -> List Cell -> Result String (List Cell)
+padCells : Table -> List Cell -> Result DbError (List Cell)
 padCells t cells = do
   missing <- traverse
     (columnDefault (tableName t))
@@ -2178,13 +2193,14 @@ toRealCell (CInt n) = CFloat (intToFloat n)
 toRealCell (CInt64 x) = CFloat (W.toFloat x)
 toRealCell c = c
 
-columnDefault : String -> Column -> Result String Cell
+columnDefault : String -> Column -> Result DbError Cell
 columnDefault tbl c = match c.defaultValue
   NoDefault => Ok CNull
   ConstDefault v => Ok v
   OpaqueDefault =>
     Err
-      "row of table \{tbl} has fewer fields than its columns and the DEFAULT of column '\{columnName c}' cannot be evaluated"
+      (Unsupported
+        "row of table \{tbl} has fewer fields than its columns and the DEFAULT of column '\{columnName c}' cannot be evaluated")
 
 -- ---------------------------------------------------------------------------
 -- Rendering

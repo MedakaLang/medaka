@@ -41,6 +41,7 @@ import test.oracle_support.{
   outLines,
   seedDb,
   spawnOut,
+  spawnRaw,
   typedUserLine,
 }
 import test_process.{scratchDir, underRoot}
@@ -104,6 +105,13 @@ pieceLines : String -> String -> Piece -> <Exec, IO> Result String (List String)
 pieceLines _ _ (PLine l) = Ok [l]
 pieceLines bin db (PRun extra) =
   map outLines (spawnOut queryTimeoutSeconds bin (db :: extra))
+pieceLines bin db (PRefused want extra) = do
+  (code, out, err) <- spawnRaw queryTimeoutSeconds bin (db :: extra)
+  if code == want && out == "" then
+    Ok (outLines err)
+  else
+    Err
+      "expected a refusal with exit \{intToString want} and nothing on stdout, got exit \{intToString code}, stdout \{debug out}"
 
 sqlite3Rows : String -> List String -> <Exec, IO> Result String String
 sqlite3Rows db args = spawnOut queryTimeoutSeconds "sqlite3" (db :: args)
@@ -791,8 +799,8 @@ addColumnDefaultRow (name, column) = addColumnRowOf (
 )
 
 -- A DEFAULT the reader does not evaluate, read on rows written before it: the
--- CLI prints its `error:` line where `sqlite3` prints the constant `-5`.  The row
--- reads nothing it cannot place.
+-- CLI refuses (`Unsupported`, exit 69) with its `error:` line on stderr where
+-- `sqlite3` prints the constant `-5`.  The row reads nothing it cannot place.
 opaqueDefaultRow : OracleRow
 opaqueDefaultRow = OracleRow {
   name = "addcol_opaque_default",
@@ -802,7 +810,7 @@ opaqueDefaultRow = OracleRow {
     SeedSql
       "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT); INSERT INTO t VALUES (7, 'ada'); ALTER TABLE t ADD COLUMN c INT DEFAULT (-(5));",
   ],
-  pieces = [PRun ["SELECT * FROM t"]],
+  pieces = [PRefused 69 ["SELECT * FROM t"]],
   expect = [
     Line
       "error: row of table t has fewer fields than its columns and the DEFAULT of column 'c' cannot be evaluated",

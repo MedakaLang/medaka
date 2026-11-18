@@ -20,10 +20,12 @@
 -- `usableOf` derives from the parsed file header.
 
 import byteparser.{runByteParser}
-import bytes.{Bytes, isEmpty}
+import bytes.{Bytes, isEmpty, length as bytesLength}
+import lib.dberror.{DbError(..)}
 import lib.dbwriter.{emptyImage}
 import lib.header.{
   DbHeader,
+  isDatabaseHeader,
   parseHeader,
   headerPageSize,
   headerReadVersion,
@@ -35,6 +37,8 @@ import lib.btree.{
   rowRowid,
   rowCells,
   decodeLeafPage,
+  isTableInteriorPage,
+  isRowidRangeFailure,
   scanTablePage,
   seekTablePage,
   scanIndexPage,
@@ -103,24 +107,46 @@ emptyDb =
 -- | Parse a whole-file byte image into a `Db`.  PURE — no IO.
 --
 -- The empty `Bytes` is `emptyDb` (`sqlite3` opens a 0-byte file as an empty
--- database).  A `sqlite_master` page that does not decode fails here, as
--- `Err "sqlite_master: ..."`.
+-- database).  Bytes that are not a database's header by `sqlite3`'s test
+-- (`isDatabaseHeader`) are `NotADatabase` whether or not the header parses; a
+-- header that passes it and a page 1 that does not read is `Corrupt`, or
+-- `Unsupported` when page 1 is the interior page of a schema spanning several
+-- pages.  The class comes from the bytes, never from the parser's message,
+-- which says the same for both.  A `sqlite_master` page that does not decode
+-- fails here, as `"sqlite_master: ..."`.
 export
-fromBytes : Bytes -> Result String Db
+fromBytes : Bytes -> Result DbError Db
 fromBytes bytes =
   if isEmpty bytes then
     Ok emptyDb
   else match runByteParser parseHeader bytes
-    Err e => Err "header: \{e}"
+    Err e => Err (unreadable bytes "header: \{e}")
     Ok h =>
-      if headerReadVersion h == 2 then
-        Err "WAL-mode databases are not supported (read version 2)"
+      if not (isDatabaseHeader bytes) then
+        Err (NotADatabase "header: not a SQLite database header")
+      else if headerReadVersion h == 2 then
+        Err
+          (Unsupported "WAL-mode databases are not supported (read version 2)")
       else if headerEncoding h /= 0 && headerEncoding h /= 1 then
-        Err "databases with a UTF-16 text encoding are not supported"
+        Err
+          (Unsupported
+            "databases with a UTF-16 text encoding are not supported")
       else do
         rows <- schemaRows h bytes
         es <- traverse schemaOfRow rows
         Ok (Db h bytes (C.catalogOf es) (flatMap notUtf8Entry rows))
+
+-- The class of a file whose header or first page does not read.
+unreadable : Bytes -> String -> DbError
+unreadable bytes msg =
+  if isDatabaseHeader bytes then Corrupt msg else NotADatabase msg
+
+-- The class of a read the format modules refused: `Corrupt`, except a rowid
+-- outside `Int`'s range, which `sqlite3` reads and this library declines, as
+-- its writer declines the same rowid.
+readFailure : String -> DbError
+readFailure msg =
+  if isRowidRangeFailure msg then Unsupported msg else Corrupt msg
 
 -- The absolute byte offset of the start of page N (1-indexed).
 pageBaseOf : Db -> Int -> Int
@@ -144,12 +170,12 @@ usableOf db = headerPageSize (dbHeader db) - headerReserved (dbHeader db)
 -- | The schema entries (all rows of sqlite_master on page 1), as `fromBytes`
 --   read them.
 export
-readSchema : Db -> Result String (List C.SchemaEntry)
+readSchema : Db -> Result DbError (List C.SchemaEntry)
 readSchema db = Ok (C.entries (dbCatalog db))
 
 -- The rows of sqlite_master: page 1 is decoded as one leaf, its B-tree header
 -- after the 100-byte file header.
-schemaRows : DbHeader -> Bytes -> Result String (List Row)
+schemaRows : DbHeader -> Bytes -> Result DbError (List Row)
 schemaRows h bytes =
   match (decodeLeafPage
     bytes
@@ -157,15 +183,30 @@ schemaRows h bytes =
     (headerPageSize h - headerReserved h)
     0
     100)
-    Err e => Err "sqlite_master: \{e}"
+    Err e =>
+      if schemaIsInterior h bytes then
+        Err (Unsupported "sqlite_master: \{e}")
+      else
+        Err (unreadable bytes "sqlite_master: \{e}")
     Ok rows => Ok rows
+
+-- Whether page 1 of a file with a database header is a table-interior page: a
+-- schema that spans more than one page, which `sqlite3` reads and this library
+-- decodes only as one leaf.
+schemaIsInterior : DbHeader -> Bytes -> Bool
+schemaIsInterior h bytes =
+  isDatabaseHeader bytes
+    && isTableInteriorPage
+      bytes
+      100
+      ((bytesLength bytes + headerPageSize h - 1) / headerPageSize h)
 
 -- | The stored name bytes of every schema entry whose type, name, table name
 --   or CREATE text is not UTF-8.  `SchemaEntry` holds those as strings, which
 --   read such bytes as U+FFFD, so an entry listed here cannot be written back
 --   from its `SchemaEntry` without being renamed.
 export
-schemaNotUtf8 : Db -> Result String (List (Array Int))
+schemaNotUtf8 : Db -> Result DbError (List (Array Int))
 schemaNotUtf8 db = Ok (dbNotUtf8 db)
 
 notUtf8Entry : Row -> List (Array Int)
@@ -182,7 +223,7 @@ isRawText (CTextRaw _) = True
 isRawText _ = False
 
 -- Convert one sqlite_master row into a SchemaEntry.
-schemaOfRow : Row -> Result String C.SchemaEntry
+schemaOfRow : Row -> Result DbError C.SchemaEntry
 schemaOfRow row = match rowCells row
   [tc, nc, tnc, rpc, sqlc] => Ok C.SchemaEntry {
     etype = cellText tc,
@@ -191,7 +232,7 @@ schemaOfRow row = match rowCells row
     rootPage = cellInt rpc,
     sql = cellText sqlc,
   }
-  _ => Err "sqlite_master row: expected 5 columns"
+  _ => Err (Corrupt "sqlite_master row: expected 5 columns")
 
 cellText : Cell -> String
 cellText (CText s) = s
@@ -209,7 +250,7 @@ cellInt _ = 0
 --   it.  A table whose `CREATE` text the catalog could not read answers `Err`
 --   naming the table and the reason.
 export
-findTable : Db -> String -> Result String C.Table
+findTable : Db -> String -> Result DbError C.Table
 findTable db name = C.tableNamed (dbCatalog db) name
 
 -- | Scan all rows of a table B-tree, handling both single-leaf and multi-page
@@ -219,37 +260,38 @@ findTable db name = C.tableNamed (dbCatalog db) name
 -- then the right-most child — and table-leaf pages (0x0D) directly, returning
 -- all rows in rowid order across all pages.
 export
-scanTableRows : Db -> String -> Result String (List Row)
+scanTableRows : Db -> String -> Result DbError (List Row)
 scanTableRows db name = do
   table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
   let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
-  scanTablePage bytes ps (usableOf db) n hdrOff
+  mapErr readFailure (scanTablePage bytes ps (usableOf db) n hdrOff)
 
 -- | Seek a single row of a table B-tree by rowid, descending the tree along
 --   the one root-to-leaf path that can contain it instead of visiting every
 --   page (`scanTableRows`/`scanTableRowsIpk`).  `Ok None` means no row with
 --   that rowid exists — not an error.
 export
-seekTableRow : Db -> String -> Int -> Result String (Option Row)
+seekTableRow : Db -> String -> Int -> Result DbError (Option Row)
 seekTableRow db name target = do
   table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
   let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
-  seekTablePage bytes ps (usableOf db) n hdrOff target
+  mapErr readFailure (seekTablePage bytes ps (usableOf db) n hdrOff target)
 
 -- | Find an index by name in the schema (`etype == "index"`).  Case-sensitive
 --   — unlike `findTable`, an index name is never referenced from ordinary SQL,
 --   so there is no user-facing case-fold to honour here.
 export
-findIndex : Db -> String -> Result String C.SchemaEntry
-findIndex db name = match find (isIndexNamed name) (C.entries (dbCatalog db))
-  Some e => Ok e
-  None => Err "index not found: \{name}"
+findIndex : Db -> String -> Result DbError C.SchemaEntry
+findIndex db name =
+  toResult
+    (SqlError "index not found: \{name}")
+    (find (isIndexNamed name) (C.entries (dbCatalog db)))
 
 isIndexNamed : String -> C.SchemaEntry -> Bool
 isIndexNamed name e = e.etype == "index" && e.ename == name
@@ -259,31 +301,31 @@ isIndexNamed name e = e.etype == "index" && e.ename == name
 --   the index-page family (`lib.btree.scanIndexPage`); entries come back as
 --   `(key cells, rowid)` in key order.
 export
-scanIndexRows : Db -> String -> Result String (List (List Cell, Int))
+scanIndexRows : Db -> String -> Result DbError (List (List Cell, Int))
 scanIndexRows db name = do
   entry <- findIndex db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
   let n = schemaRootPage entry
   let hdrOff = hdrOffsetOf db n
-  scanIndexPage bytes ps (usableOf db) n hdrOff
+  mapErr readFailure (scanIndexPage bytes ps (usableOf db) n hdrOff)
 
 -- | Like `scanTableRows` but also returns the table the catalog read, so the
 --   caller can turn each row into its cells with `tableRowCells`.
 export
-scanTableRowsIpk : Db -> String -> Result String (C.Table, List Row)
+scanTableRowsIpk : Db -> String -> Result DbError (C.Table, List Row)
 scanTableRowsIpk db name = do
   table <- findTable db name
   let bytes = dbBytes db
   let ps = headerPageSize (dbHeader db)
   let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
-  rows <- scanTablePage bytes ps (usableOf db) n hdrOff
+  rows <- mapErr readFailure (scanTablePage bytes ps (usableOf db) n hdrOff)
   Ok (table, rows)
 
 -- | All column names of a table, in declaration order.
 export
-columnNames : Db -> String -> Result String (List String)
+columnNames : Db -> String -> Result DbError (List String)
 columnNames db name = map C.columnNames (findTable db name)
 
 -- | The cells of a stored row, as a query sees them: the row's fields, padded
@@ -293,14 +335,14 @@ columnNames db name = map C.columnNames (findTable db name)
 --   this function or `tableRowsCells`.  An `Err` is a row that needs a `DEFAULT`
 --   the catalog does not evaluate.
 export
-tableRowCells : C.Table -> Row -> Result String (List Cell)
+tableRowCells : C.Table -> Row -> Result DbError (List Cell)
 tableRowCells table row = do
   padded <- C.padCells table (rowCells row)
   Ok (substituteAlias (C.tableAlias table) 0 (rowRowid row) padded)
 
 -- | `tableRowCells` over every row, in order; the first `Err` is the answer.
 export
-tableRowsCells : C.Table -> List Row -> Result String (List (List Cell))
+tableRowsCells : C.Table -> List Row -> Result DbError (List (List Cell))
 tableRowsCells table rows = traverse (tableRowCells table) rows
 
 -- | A stored row as a query addresses it: `tableRowCells`'s cells followed by one
@@ -309,14 +351,14 @@ tableRowsCells table rows = traverse (tableRowCells table) rows
 --   `tableRowCells`: they rebuild a row from its declared cells, and a slot
 --   appended there would be written.
 export
-queryRowCells : C.Table -> Row -> Result String (List Cell)
+queryRowCells : C.Table -> Row -> Result DbError (List Cell)
 queryRowCells table row = do
   cells <- tableRowCells table row
   Ok (withRowid (rowRowid row) cells)
 
 -- | `queryRowCells` over every row, in order; the first `Err` is the answer.
 export
-queryRowsCells : C.Table -> List Row -> Result String (List (List Cell))
+queryRowsCells : C.Table -> List Row -> Result DbError (List (List Cell))
 queryRowsCells table rows = traverse (queryRowCells table) rows
 
 -- | The declared cells of a row followed by its rowid, as a query sees it.

@@ -63,19 +63,19 @@ import test_process.{
 -- when you add tests; never regenerate all ten from a fresh run.
 suites : List (String, Int)
 suites = [
-  ("expr_test", 19),
+  ("expr_test", 26),
   ("query_test", 13),
   ("roundtrip_test", 7),
   ("arith_rowid_test", 9),
   ("alias_test", 9),
-  ("index_decode_test", 2),
+  ("index_decode_test", 4),
   ("rowid_seek_test", 5),
   ("index_seek_test", 15),
   ("plan_test", 29),
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
-  ("engine_test", 18),
+  ("engine_test", 41),
 ]
 
 rosterNames : List String
@@ -128,7 +128,8 @@ libSuites : List (String, Int)
 libSuites = [
   ("btree", 1),
   ("catalog", 39),
-  ("header", 2),
+  ("dberror", 6),
+  ("header", 5),
   ("overflow", 23),
   ("recordenc", 7),
   ("recordfmt", 29),
@@ -197,7 +198,10 @@ test "sqlite/lib/btree.mdk executed >= 1 assertions" =
 test "sqlite/lib/catalog.mdk executed >= 39 assertions" =
   libFloorExpectation "catalog"
 
-test "sqlite/lib/header.mdk executed >= 2 assertions" =
+test "sqlite/lib/dberror.mdk executed >= 6 assertions" =
+  libFloorExpectation "dberror"
+
+test "sqlite/lib/header.mdk executed >= 5 assertions" =
   libFloorExpectation "header"
 
 test "sqlite/lib/overflow.mdk executed >= 23 assertions" =
@@ -334,7 +338,7 @@ floorExpectation name = match lookup name (results ())
   None => Fail "sqlite/test/\{name}.mdk has no `results` entry" "" ""
   Some (floor, counted) => expectFloor "sqlite/test/\{name}.mdk" floor counted
 
-test "sqlite/test/expr_test.mdk executed >= 19 assertions" =
+test "sqlite/test/expr_test.mdk executed >= 26 assertions" =
   floorExpectation "expr_test"
 
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
@@ -349,7 +353,7 @@ test "sqlite/test/arith_rowid_test.mdk executed >= 9 assertions" =
 test "sqlite/test/alias_test.mdk executed >= 9 assertions" =
   floorExpectation "alias_test"
 
-test "sqlite/test/index_decode_test.mdk executed >= 2 assertions" =
+test "sqlite/test/index_decode_test.mdk executed >= 4 assertions" =
   floorExpectation "index_decode_test"
 
 test "sqlite/test/rowid_seek_test.mdk executed >= 5 assertions" =
@@ -370,7 +374,7 @@ test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 16 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 41 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity
@@ -756,7 +760,7 @@ test "transact's step parameter prints with no effect row" = whenSpawned
   (signaturesOfKind "lib")
   (rows => match filter (startsWith "transact : ") (map snd rows)
     [sig] => expectAll [
-      expectTrue (contains "(Db -> Result String (Db, a)) ->" sig),
+      expectTrue (contains "(Db -> Result DbError (Db, a)) ->" sig),
       expectEqual [["FileRead path", "FileWrite path"]] (rowsOf sig),
     ]
     other =>
@@ -782,7 +786,7 @@ test "a step that prints is refused by transact, as its only error" =
   match refusalsOf "fixture/transact_step_io" "sqlite/test/transact_step_io.mdk"
     Err e => Fail e "a refusal" "an accepted program"
     Ok errs =>
-      expectEqual [":23:27: performs <Stdout> where only <> is allowed"] errs
+      expectEqual [":24:27: performs <Stdout> where only <> is allowed"] errs
 
 test "the phantom Expr layer refuses a mistyped query with both its errors" =
   match refusalsOf "fixture/select_typeerror" "sqlite/test/select_typeerror.mdk"

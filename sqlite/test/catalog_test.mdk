@@ -16,6 +16,7 @@ import test.{
   expectFalse,
   expectTrue,
 }
+import test.dbfix.{expectErrClass}
 import test.ddl_shapes.{
   bareRefusedColumnNames,
   bareRefusedTableNames,
@@ -58,6 +59,7 @@ import lib.catalog.{
   tables,
   unreadableTables,
 }
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..), Collation(..)}
 import list.{get, head, nub, replicate}
 import string.{contains}
@@ -1000,25 +1002,37 @@ test "tableNamed folds case and keeps the stored name, page and text" =
       summary
       (tableNamed (catalogOf [tableEntry "Users" 2 (userSql "Users")]) "uSERS"))
 
-test "a name that is no table is an Err naming it" =
-  expectErrContains
-    "table not found: nope"
-    (tableNamed (catalogOf [tableEntry "users" 2 (userSql "users")]) "nope")
+test "a name that is no table is a SqlError naming it" =
+  expectEqual
+    (Err (SqlError "table not found: nope"))
+    (map
+      summary
+      (tableNamed (catalogOf [tableEntry "users" 2 (userSql "users")]) "nope"))
 
-test "a view is not a table" =
-  expectErrContains
-    "table not found: v"
-    (tableNamed
-      (catalogOf [
-        SchemaEntry {
-          etype = "view",
-          ename = "v",
-          tblName = "v",
-          rootPage = 0,
-          sql = "CREATE VIEW v AS SELECT 1",
-        },
+test "a view is not a table, and is a refusal of the library (Unsupported)" =
+  expectEqual
+    (Err (Unsupported "table not found: V"))
+    (map summary (tableNamed (catalogOf [viewEntry "v"]) "V"))
+
+test "the schema tables are Unsupported in any case; a typo stays a SqlError" =
+  let cat = catalogOf [tableEntry "users" 2 (userSql "users")]
+  expectEqual
+    [
+      Err (Unsupported "table not found: Sqlite_Master"),
+      Err (Unsupported "table not found: sqlite_schema"),
+      Err (Unsupported "table not found: sqlite_temp_master"),
+      Err (Unsupported "table not found: SQLITE_TEMP_SCHEMA"),
+      Err (SqlError "table not found: sqlite_masters"),
+    ]
+    (map
+      (n => map summary (tableNamed cat n))
+      [
+        "Sqlite_Master",
+        "sqlite_schema",
+        "sqlite_temp_master",
+        "SQLITE_TEMP_SCHEMA",
+        "sqlite_masters",
       ])
-      "v")
 
 viewEntry : String -> SchemaEntry
 viewEntry n = SchemaEntry {
@@ -1046,10 +1060,12 @@ withoutRowidCatalog = [
   tableEntry "ok" 3 (userSql "ok"),
 ]
 
-test "a WITHOUT ROWID table is an Err naming it; the others are unaffected" =
-  expectErrContains
-    "table w cannot be read"
-    (tableNamed (catalogOf withoutRowidCatalog) "w")
+test "a WITHOUT ROWID table is Unsupported, naming it; the others are unaffected" =
+  expectEqual
+    (Err
+      (Unsupported
+        "table w cannot be read: WITHOUT ROWID tables are not supported"))
+    (map summary (tableNamed (catalogOf withoutRowidCatalog) "w"))
 
 test "an unreadable table leaves the other tables readable" =
   expectEqual
@@ -1064,10 +1080,13 @@ test "tables lists the readable tables; unreadableTables lists the rest" =
       length (unreadableTables (catalogOf withoutRowidCatalog)),
     )
 
-test "a virtual generated column makes the table unreadable" =
-  expectErrContains
+test "a virtual generated column makes the table unreadable: Unsupported" =
+  expectErrClass
+    Unsupported
     "virtual generated column"
-    (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 11)]) "g")
+    (map
+      summary
+      (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 11)]) "g"))
 
 test "a stored generated column is readable" =
   expectEqual
@@ -1076,10 +1095,13 @@ test "a stored generated column is readable" =
       tableColNames
       (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 10)]) "g"))
 
-test "text that is not a table makes that entry unreadable" =
-  expectErrContains
+test "text that is not a table makes that entry unreadable: Unsupported" =
+  expectErrClass
+    Unsupported
     "table x cannot be read"
-    (tableNamed (catalogOf [tableEntry "x" 2 "not sql at all"]) "x")
+    (map
+      summary
+      (tableNamed (catalogOf [tableEntry "x" 2 "not sql at all"]) "x"))
 
 test "entries returns the rows it was built from" =
   expectEqual
@@ -1417,7 +1439,7 @@ padFailure (name, ddl, stored, want) = match readCreateTable ddl
       None
     else
       Some
-        "\{name}: padded to \{debug (padCells t stored)}, expected \{debug (Ok want : Result String (List Cell))}"
+        "\{name}: padded to \{debug (padCells t stored)}, expected \{debug (Ok want : Result DbError (List Cell))}"
 
 -- A missing column whose DEFAULT the reader does not evaluate is an `Err`
 -- naming the table and the column; the cell is never guessed.  Each case: its
@@ -1471,7 +1493,8 @@ padErrFailure (name, ddl, stored, column) = match readCreateTable ddl
   Ok t =>
     if padCells t stored
       == Err
-        "row of table t has fewer fields than its columns and the DEFAULT of column '\{column}' cannot be evaluated" then
+        (Unsupported
+          "row of table t has fewer fields than its columns and the DEFAULT of column '\{column}' cannot be evaluated") then
       None
     else
       Some "\{name}: padded to \{debug (padCells t stored)}"
