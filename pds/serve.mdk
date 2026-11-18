@@ -143,9 +143,9 @@ import lib.repo.{
   repoInit,
   repoLatestCommit,
 }
-import lib.genesis_progress.{genesisUnplanned}
 import lib.hosting.{
   Account,
+  AccountStatus,
   Hosting,
   accountDid,
   accountHandle,
@@ -155,6 +155,7 @@ import lib.hosting.{
   hostingRefusalMessage,
   hostingSize,
   hostingWithServerSecret,
+  hostingWithStatus,
   makeAccount,
 }
 import lib.resource_limits.{maxServerBlobBytes}
@@ -218,7 +219,6 @@ import shell.layout.{
   accountKeyPath,
   accountPasswordIn,
   accountPasswordPath,
-  accountPlace,
   createAccount,
   hostedAccounts,
   layoutNames,
@@ -227,6 +227,7 @@ import shell.layout.{
   readLayout,
   requirePrivateMode,
   secretsAccountsDir,
+  tombstonesIn,
   writeLayout,
 }
 import shell.layout_upgrade.{
@@ -247,8 +248,9 @@ import shell.persist.{
 }
 import shell.genesis.{
   completeAccountsGenesis,
-  genesisRows,
   planAccountsGenesis,
+  planInitGenesis,
+  plannedStatuses,
 }
 import shell.server.{
   Serving,
@@ -974,9 +976,11 @@ startMode parsed = match (
 
    Refused: a legacy directory, whatever the mode (layout 1, or an upgrade
    that did not finish); a fresh directory without `--init`; a layout-2
-   directory hosting nobody without `--init`; and `--init` over a directory
-   that already hosts an account. Run once before the lock, so a refusal
-   takes no lock generation, and again under it. -}
+   directory hosting nobody without `--init`; `--init` over a directory
+   that already hosts an account; and a tombstone under `accounts/.deleted/`
+   that is not one, or that names an account this start would host
+   (`tombstonesIn`). Run once before the lock, so a refusal takes no lock
+   generation, and again under it. -}
 admitLayout : StartMode ->
   DataDir d ->
   <FileRead d> Result String (List Account)
@@ -993,6 +997,7 @@ admitLayout mode (dir@(DataDir root)) = do
         "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
     (LayoutAccounts, _) => do
       hosted <- hostedAccounts dir
+      _ <- tombstonesIn dir (startAccounts mode hosted)
       match (hosted, mode)
         ([], StartHosted) =>
           Err
@@ -1115,6 +1120,7 @@ data Started = Started {
   secretSource : SessionSecretSource,
   sessionSecret : SessionKey,
   stores : List (Account, Store),
+  statuses : List (Account, AccountStatus),
 }
 
 {- | A plain start over the accounts `data/accounts/` lists, in ascending DID
@@ -1161,10 +1167,7 @@ startHosted lock dir token keyed nowSeconds = do
   -- `completeAccountsGenesis` below perform what it decided.
   recovery <- eventLogPlanRecovery dir (map (row => headText (snd row)) repos)
   next <- eventLogNextAfterPlan dir recovery
-  genesis <- planAccountsGenesis
-    dir
-    next
-    (map ((account, repo) => (accountPlace dir account, repo)) repos)
+  genesis <- planAccountsGenesis dir next repos
   supplied <- suppliedSessionSecret dir token
   planned <- beatEach
     lock
@@ -1175,12 +1178,13 @@ startHosted lock dir token keyed nowSeconds = do
   stores <- traverse (establishAccount dir) planned
   () <- requireDataLock lock
   () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
-  () <- completeAccountsGenesis dir next genesis nowSeconds
+  () <- completeAccountsGenesis genesis nowSeconds
   Ok Started {
     recovery = recovery,
     secretSource = secretSource,
     sessionSecret = sessionSecret,
     stores = stores,
+    statuses = plannedStatuses genesis,
   }
 
 {- | `--init`: create the account it names in a fresh data directory (or a
@@ -1192,7 +1196,8 @@ startHosted lock dir token keyed nowSeconds = do
    directory every start reads as layout 2 hosting nobody, which `--init` may
    finish; then the account is built under `accounts/.staging/` and
    published by one rename (`createAccount`); then the session secret, and
-   the four genesis events. -}
+   the four genesis events, followed by whatever the tombstones a directory
+   hosting nobody may hold still owe. -}
 startInit : DataLock "data/*" ->
   DataDir "data/*" ->
   Option SessionKey ->
@@ -1204,12 +1209,9 @@ startInit lock dir token (account, key) password nowSeconds = do
   () <- eventLogSweepStaging dir
   recovery <- eventLogPlanRecovery dir []
   next <- eventLogNextAfterPlan dir recovery
-  _ <- planAccountsGenesis dir next []
   repo <- genesisRepo account key
   let created = accountDataDir dir account
-  genesis <- genesisRows next [
-    ((accountPlace dir account, repo), genesisUnplanned),
-  ]
+  genesis <- planInitGenesis dir next (account, repo)
   supplied <- suppliedSessionSecret dir token
   credential <- deriveCredential password
   blocks <- repoExportBlocks repo
@@ -1226,21 +1228,31 @@ startInit lock dir token (account, key) password nowSeconds = do
   let store = storeWithCredential credential loaded
   () <- requireDataLock lock
   () <- eventLogApplyRecovery dir recovery eventLogRetentionSeconds nowSeconds
-  () <- completeAccountsGenesis dir next genesis nowSeconds
+  () <- completeAccountsGenesis genesis nowSeconds
   Ok Started {
     recovery = recovery,
     secretSource = secretSource,
     sessionSecret = sessionSecret,
     stores = [(account, store)],
+    statuses = plannedStatuses genesis,
   }
 
--- Every started account admitted into one `Hosting`.
-hostAll : Hosting -> List (Account, Store) -> Result String Hosting
-hostAll hosting [] = Ok hosting
-hostAll hosting ((account, store) :: rest) =
+-- Every started account admitted into one `Hosting`, then given the status
+-- its `status` file names.
+hostAll : Hosting ->
+  List (Account, Store) ->
+  List (Account, AccountStatus) ->
+  Result String Hosting
+hostAll hosting [] statuses = Ok (withStatuses hosting statuses)
+hostAll hosting ((account, store) :: rest) statuses =
   match hostingAdmit account store hosting
     Err refusal => Err (hostingRefusalMessage refusal)
-    Ok next => hostAll next rest
+    Ok next => hostAll next rest statuses
+
+withStatuses : Hosting -> List (Account, AccountStatus) -> Hosting
+withStatuses hosting [] = hosting
+withStatuses hosting ((account, status) :: rest) =
+  withStatuses (hostingWithStatus account status hosting) rest
 
 {- | Everything the server needs, or the first reason it may not run: the
    configured server, its initial store, the data directory, the port, where
@@ -1339,6 +1351,7 @@ configure parsed = do
   hosting <- hostAll
     (hostingWithServerSecret started.sessionSecret hostingEmpty)
     started.stores
+    started.statuses
   Ok (
     server,
     hosting,

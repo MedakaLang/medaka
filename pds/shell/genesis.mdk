@@ -1,41 +1,46 @@
-{- | Emitting each hosted account's genesis quartet at startup, resumable
-   across crashes.
+{- | Emitting every event a start owes, resumable across crashes: each hosted
+   account's genesis quartet, and each status announcement an operator verb
+   left for the next start (a hosted account deactivated or activated, or a
+   deleted account's tombstone).
 
-   Each account's progress is kept in the `genesis` file of its own
-   directory (`lib.genesis_progress` decides over it, `shell.layout` reads
-   and writes it), not read off the log's next sequence number: another
-   account's quartet may have taken the numbers in between, so any number of
-   accounts can share the log only this way:
+   Each account's progress is kept in files of its own directory, not read
+   off the log's next sequence number: `genesis` for the quartet and
+   `status` for an announcement (`lib.genesis_progress` and
+   `lib.status_progress` decide over them, `shell.layout` reads and writes
+   them). Another account's events may have taken the numbers in between,
+   so any number of accounts can share the log only this way:
 
-   - `planAccountsGenesis` decides, before anything is written, what every
-     account's quartet is owed and in which order, against the log's next
-     sequence as it will be once recovery has run. Every refusal is here.
-   - `completeAccountsGenesis` performs that plan; `completeAccountGenesis`
-     is its step for one account.
+   - `planAccountsGenesis` (and `planInitGenesis` for `--init`) decides,
+     before anything is written, every event the start owes and their one
+     order, against the log's next sequence as it will be once recovery has
+     run. Every refusal is here.
+   - `completeAccountsGenesis` performs that plan.
 
    The split is `eventLogPlanRecovery`/`eventLogApplyRecovery`'s, for the
    same reason (#2659, #2906): a start that refuses must have written
    nothing, so the deciding half runs before the first write of the start
    and the performing half after the last step that can refuse.
 
-   Each step is written down before it is taken: the account's file says
-   `planned k S` before step `k` is staged at sequence `S`, and
-   `genesisComplete` after step 4. A crash between any two writes leaves a
-   state the next plan reads back (`lib.genesis_progress` gives the rule).
+   Each step is written down before it is taken: the file says `planned k S`
+   before step `k` is staged at sequence `S`, and says the event is complete
+   after its last step. A crash between any two writes leaves a state the next plan reads
+   back. At most one plan is open across every file, of either kind, and the
+   plan resolves it first (`lib.status_progress`'s `planOwed`).
 
    Nothing can interleave: this runs inside `configure`, before the listener
    is bound. -}
 
 import bytes.{Bytes}
 import lib.event_log_record.{eventLogRetentionSeconds}
+import list.{sortOn}
 import lib.genesis_progress.{
   GenesisOwed(..),
   GenesisProgress,
   genesisComplete,
   genesisEncode,
   genesisIsOpen,
-  genesisPlan,
   genesisPlanned,
+  genesisUnplanned,
   lastStep,
 }
 import lib.repo.{
@@ -44,6 +49,18 @@ import lib.repo.{
   repoCommitSignedBytes,
   repoCommitTid,
   repoLatestCommit,
+}
+import lib.status_progress.{
+  OwedEvent(..),
+  StatusProgress,
+  StatusValue(..),
+  planOwed,
+  statusComplete,
+  statusEncode,
+  statusIsOpen,
+  statusPlanned,
+  statusSteps,
+  statusValue,
 }
 import lib.sync_event.{
   AccountEventStatus(..),
@@ -59,14 +76,23 @@ import shell.eventlog.{
   eventLogPromote,
   eventLogStaged,
 }
-import lib.hosting.{accountDid, accountHandle}
+import lib.hosting.{Account, AccountStatus(..), accountDid, accountHandle}
 import shell.layout.{
   AccountPlace,
+  Tombstone,
+  accountDataDir,
+  accountPlace,
   placeAccount,
   placeHome,
   placeLog,
   readGenesisProgress,
+  readHostedStatus,
+  readTombstoneStatus,
+  tombstoneDid,
+  tombstoneHome,
+  tombstonesIn,
   writeGenesisProgress,
+  writeStatusProgress,
 }
 import shell.server.{emitUnanchored, stageCommitEvent}
 import string.{join, trimRight}
@@ -154,69 +180,150 @@ headSyncFrame did repo seq time =
     (repoCommitCid commit)
     (repoCommitSignedBytes commit)
 
--- | One account's row of a start's genesis plan: where it is kept (whose DID
--- and handle its quartet announces), the repository whose head the quartet
--- describes, and what the start owes it.
-public export data GenesisRow (d : Authority FileWrite*) = GenesisRow {
-  place : AccountPlace d,
-  repo : Repo,
-  owed : GenesisOwed,
+-- Whose status an announcement states: a hosted account (where it is kept,
+-- and the repository whose head an activation states again), or a deleted
+-- account's tombstone.
+data Announced (d : Authority FileWrite*) =
+  | HostedAnnounced (AccountPlace d) Repo
+  | TombstoneAnnounced (Tombstone d)
+
+announcedDid : Announced d -> String
+announcedDid (HostedAnnounced place _) = accountDid (placeAccount place)
+announcedDid (TombstoneAnnounced tombstone) = tombstoneDid tombstone
+
+-- The directory whose `status` file records the announcement.
+announcedHome : Announced d -> DataDir d
+announcedHome (HostedAnnounced place _) = placeHome place
+announcedHome (TombstoneAnnounced tombstone) = tombstoneHome tombstone
+
+{- | A start's plan: the event log it was made against, that log's next
+   sequence once recovery has run, every owed event in the order it is
+   emitted, and the status each hosted account is served with.
+
+   Every place in it is built here from `log` (`accountPlace`), and the
+   constructor is not exported, so no event can be numbered from a log other
+   than the one whose sequence the plan was checked against. -}
+export data GenesisPlan (d : Authority FileWrite*) = GenesisPlan {
+  log : DataDir d,
+  next : Int,
+  owed : List (OwedEvent (AccountPlace d, Repo) (Announced d)),
+  served : List (Account, AccountStatus),
 }
 
-{- | What every account's quartet is owed, in the order it must be emitted,
-   decided with nothing written.
+-- | The status each hosted account the plan was made over is served with:
+-- the one its `status` file names.
+export
+plannedStatuses : GenesisPlan d -> List (Account, AccountStatus)
+plannedStatuses plan = plan.served
+
+{- | Every event a start over `accounts` owes, in the order it must be
+   emitted, decided with nothing written: each account's quartet (its
+   `genesis` file), each account's status announcement (its `status` file),
+   and each tombstone's `deleted` announcement.
 
    `next` is the log's next sequence number as it will be once recovery has
    run (`eventLogNextAfterPlan`). The refusals, each before the first write
-   of the start: a `genesis` file missing or undecodable; two open plans; an
-   open plan the log has moved past or fallen behind; and an entry numbered
-   `next` or later, which means the last-promoted pointer was lost or rolled
-   back and the next step would number a second entry the same as one in
-   the log. -}
+   of the start: a `genesis` or `status` file missing where it must exist or
+   undecodable; a tombstone that is not one (`tombstonesIn`); two open plans
+   across every file; an open plan the log has moved past or fallen behind;
+   and an entry numbered `next` or later, which means the last-promoted
+   pointer was lost or rolled back and the next step would number a second
+   entry the same as one in the log. -}
 export
 planAccountsGenesis : DataDir d ->
   Int ->
-  List (AccountPlace d, Repo) ->
-  <FileRead d> Result String (List (GenesisRow d))
+  List (Account, Repo) ->
+  <FileRead d> Result String (GenesisPlan d)
 planAccountsGenesis log next accounts = do
   () <- refuseEntriesFrom log next
-  rows <- traverse
-    ((place, repo) =>
+  quartets <- traverse
+    ((account, repo) =>
       map
-        (progress => ((place, repo), progress))
-        (readGenesisProgress (placeHome place)))
+        (progress => ((accountPlace log account, repo), progress))
+        (readGenesisProgress (accountDataDir log account)))
     accounts
-  mapErr (message => "\{openPlans rows}: \{message}") (genesisRows next rows)
+  hosted <- traverse
+    ((account, repo) =>
+      map
+        (progress =>
+          (HostedAnnounced (accountPlace log account) repo, progress))
+        (readHostedStatus (accountDataDir log account)))
+    accounts
+  planOver log next quartets hosted (map fst accounts)
 
-{- | `lib.genesis_progress`'s `genesisPlan` over accounts read off disk: what
-   each account's quartet is owed, given its progress and the log's next
-   sequence once recovery has run, in the order a start emits it. -}
+{- | The plan of a `--init` start: the quartet of the account it creates,
+   which is not on disk yet and so owes all four steps, and whatever the
+   tombstones already under `log` owe. -}
 export
-genesisRows : Int ->
-  List ((AccountPlace d, Repo), GenesisProgress) ->
-  Result String (List (GenesisRow d))
-genesisRows next rows =
-  map
-    (map (((place, repo), owed) => GenesisRow {
-      place = place,
-      repo = repo,
-      owed = owed,
-    }))
-    (genesisPlan next rows)
+planInitGenesis : DataDir d ->
+  Int ->
+  (Account, Repo) ->
+  <FileRead d> Result String (GenesisPlan d)
+planInitGenesis log next (account, repo) = do
+  () <- refuseEntriesFrom log next
+  planOver
+    log
+    next
+    [((accountPlace log account, repo), genesisUnplanned)]
+    []
+    [account]
 
--- The `genesis` files that hold an open plan, for a refusal that is about
--- them.
-openPlans : List ((AccountPlace d, Repo), GenesisProgress) -> String
-openPlans rows =
+planOver : DataDir d ->
+  Int ->
+  List ((AccountPlace d, Repo), GenesisProgress) ->
+  List (Announced d, StatusProgress) ->
+  List Account ->
+  <FileRead d> Result String (GenesisPlan d)
+planOver log next quartets hosted accounts = do
+  tombstones <- tombstonesIn log accounts
+  deleted <- traverse
+    (tombstone =>
+      map
+        (progress => (TombstoneAnnounced tombstone, progress))
+        (readTombstoneStatus tombstone))
+    tombstones
+  let announcements = sortOn (row => announcedDid (fst row)) (hosted ++ deleted)
+  served <- traverse servedStatus hosted
+  owed <- mapErr
+    (message => "\{openPlans quartets announcements}: \{message}")
+    (planOwed next quartets announcements)
+  Ok GenesisPlan { log = log, next = next, owed = owed, served = served }
+
+-- The status a hosted account is served with. `readHostedStatus` refuses a
+-- `deleted` value, so that arm is a fault in this module's caller, not a
+-- state of the directory.
+servedStatus : (Announced d, StatusProgress) ->
+  Result String (Account, AccountStatus)
+servedStatus (HostedAnnounced place _, progress) =
+  let account = placeAccount place
+  match statusValue progress
+    StatusActive => Ok (account, Active)
+    StatusDeactivated => Ok (account, Deactivated)
+    StatusDeleted =>
+      Err
+        "status: \{accountDid account} is hosted with a `deleted` status; only a tombstone holds one"
+servedStatus (TombstoneAnnounced tombstone, _) =
+  Err
+    "status: the tombstone of \{tombstoneDid tombstone} is not a hosted account"
+
+-- Every file that holds an open plan, for a refusal that is about them.
+openPlans : List ((AccountPlace d, Repo), GenesisProgress) ->
+  List (Announced d, StatusProgress) ->
+  String
+openPlans quartets announcements =
   join
     ", "
     (map
-      (((place, _), progress) => planLabel (placeHome place) progress)
-      (filter (row => genesisIsOpen (snd row)) rows))
+        (((place, _), progress) =>
+          planLabel (placeHome place) "genesis" (genesisEncode progress))
+        (filter (row => genesisIsOpen (snd row)) quartets)
+      ++ map
+        ((announced, progress) =>
+          planLabel (announcedHome announced) "status" (statusEncode progress))
+        (filter (row => statusIsOpen (snd row)) announcements))
 
-planLabel : DataDir d -> GenesisProgress -> String
-planLabel (DataDir root) progress =
-  "\{root}genesis (\{trimRight (genesisEncode progress)})"
+planLabel : DataDir d -> String -> String -> String
+planLabel (DataDir root) file encoded = "\{root}\{file} (\{trimRight encoded})"
 
 refuseEntriesFrom : DataDir d -> Int -> <FileRead d> Result String Unit
 refuseEntriesFrom log next = match eventLogHasEntryFrom log next
@@ -227,45 +334,33 @@ refuseEntriesFrom log next = match eventLogHasEntryFrom log next
     Err
       "\{path}: the log holds an entry numbered \{intToString next} or later, but its last-promoted pointer says the next event is \{intToString next}. Emitting there would give a second event a number the log already holds. Compare \{path}/.last against \{path}/entries before starting again."
 
-{- | Perform a plan `planAccountsGenesis` made against `next`, in its order.
+{- | Perform a plan, in its order.
 
-   Refused when a row's place sends its events to another log than `log`,
-   when recovery has not been applied, or when the log's next sequence is
-   not the one the plan was made against: each is a startup fault, and
-   emitting over it would misplace a step. -}
+   Refused when recovery has not been applied, or when the log's next
+   sequence is not the one the plan was made against: either is a startup
+   ordering fault, and emitting over it would misplace a step. -}
 export
-completeAccountsGenesis : DataDir d ->
-  Int ->
-  List (GenesisRow d) ->
+completeAccountsGenesis : GenesisPlan d ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
-completeAccountsGenesis log next planned nowSeconds = do
-  () <- requireOneLog log planned
-  () <- requireRecoveryApplied log
-  actual <- eventLogNextSequence log
-  () <- if actual /= next then
+completeAccountsGenesis plan nowSeconds = do
+  () <- requireRecoveryApplied plan.log
+  actual <- eventLogNextSequence plan.log
+  () <- if actual /= plan.next then
     Err
-      "\{eventLogDir log}: genesis was planned against next sequence \{intToString next}, but the log's next sequence is \{intToString actual}. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
+      "\{eventLogDir plan.log}: genesis was planned against next sequence \{intToString plan.next}, but the log's next sequence is \{intToString actual}. This is a startup ordering fault in pds/serve.mdk and not damage to this data directory."
   else
     Ok ()
-  forEach
-    (row => completeAccountGenesis row.place row.repo row.owed nowSeconds)
-    planned
+  forEach (event => completeOwed plan.log event nowSeconds) plan.owed
 
--- Every row's events are numbered from its own place's log, and only `log`'s
--- next sequence is checked against the plan, so a row placed under another
--- log would be numbered against a sequence nothing checked.
-requireOneLog : DataDir d -> List (GenesisRow d) -> Result String Unit
-requireOneLog (DataDir root) planned =
-  match find (row => logRoot row.place /= root) planned
-    None => Ok ()
-    Some row =>
-      Err
-        "genesis: \{accountDid (placeAccount row.place)} was planned into the event log under \{logRoot row.place}, not the one under \{root} whose next sequence the plan was checked against. This is a startup fault in pds/serve.mdk and not damage to this data directory."
-
-logRoot : AccountPlace d -> String
-logRoot place = match placeLog place
-  DataDir root => root
+completeOwed : DataDir d ->
+  OwedEvent (AccountPlace d, Repo) (Announced d) ->
+  Int ->
+  <FileRead d, FileWrite d> Result String Unit
+completeOwed _ (OwedQuartet (place, repo) owed) nowSeconds =
+  completeAccountGenesis place repo owed nowSeconds
+completeOwed log (OwedStatus announced status owed) nowSeconds =
+  completeAnnouncement log announced status owed nowSeconds
 
 {- | Discharge what one account's quartet is owed, writing its `genesis` file
    around every step: `planned k S` before step `k` is staged at `S`, and
@@ -304,3 +399,57 @@ emitStepsFrom first place repo nowSeconds = go first
           nowSeconds
           repo
         go (step + 1)
+
+{- | Discharge what one status announcement is owed, writing its `status`
+   file around every step: `<status> planned k S` before step `k` is staged
+   at `S`, and `<status> complete` after the last step. -}
+completeAnnouncement : DataDir d ->
+  Announced d ->
+  StatusValue ->
+  GenesisOwed ->
+  Int ->
+  <FileRead d, FileWrite d> Result String Unit
+completeAnnouncement _ _ _ GenesisOwesNothing _ = Ok ()
+completeAnnouncement _ announced status GenesisOwesClose _ =
+  writeStatusProgress (announcedHome announced) (statusComplete status)
+completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds = go first
+  where
+    go step =
+      if step > statusSteps status then
+        writeStatusProgress (announcedHome announced) (statusComplete status)
+      else do
+        seq <- eventLogNextSequence log
+        progress <- statusPlanned status step seq
+        () <- writeStatusProgress (announcedHome announced) progress
+        () <- announcementStep step log announced status nowSeconds
+        go (step + 1)
+
+{- | Emit step `step` of an announcement at the log's next sequence number:
+   the `#account` stating the status, then, for an activation only, the
+   `#sync` of the repository's head. Neither anchors: no repository mutation
+   is announced. -}
+announcementStep : Int ->
+  DataDir d ->
+  Announced d ->
+  StatusValue ->
+  Int ->
+  <FileRead d, FileWrite d> Result String Unit
+announcementStep 1 log announced status nowSeconds = emitUnanchored
+  log
+  nowSeconds
+  (seq time =>
+    syncAccountFrame seq time (announcedDid announced) (eventStatus status))
+announcementStep 2 log (HostedAnnounced place repo) StatusActive nowSeconds =
+  emitUnanchored
+    log
+    nowSeconds
+    (headSyncFrame (accountDid (placeAccount place)) repo)
+announcementStep step _ announced status _ =
+  Err
+    "status: \{intToString step} is not a step of \{announcedDid announced}'s announcement (1 to \{intToString (statusSteps status)})"
+
+-- The `#account` status a file's status announces.
+eventStatus : StatusValue -> AccountEventStatus
+eventStatus StatusActive = EventActive
+eventStatus StatusDeactivated = EventDeactivated
+eventStatus StatusDeleted = EventDeleted
