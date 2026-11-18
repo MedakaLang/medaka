@@ -188,6 +188,23 @@ hostedStatusDecode (Some text) = do
   else
     Ok progress
 
+{- | What `account import` writes into an account's `genesis` and `status`
+   files, from the bundle's `status` file bytes (`None` when it has none):
+   `complete` and `<T> unplanned`, where `T` is the status the bundle names,
+   absent reading `active`. The next start then owes `T`'s announcement and
+   no quartet. The bundle's own progress is discarded, its `genesis` file
+   included: a plan names a sequence of another log, and an unplanned
+   `genesis` would make the quartet's `#commit` claim that the repository's
+   latest commit created every record (crash-matrix section 11.3, D-w).
+   Refused as a hosted directory's `status` is: bytes that do not decode,
+   and `deleted`. -}
+export
+importedProgress : Option String ->
+  Result ProgressRefusal (GenesisProgress, StatusProgress)
+importedProgress text = do
+  progress <- hostedStatusDecode text
+  Ok (genesisComplete, StatusUnplanned (statusValue progress))
+
 {- | A tombstone's progress, from its `status` file's bytes and its `genesis`
    file's bytes, either absent.
 

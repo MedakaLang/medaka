@@ -1,10 +1,12 @@
 {- | A status announcement's progress (`pds/lib/status_progress.mdk`): the
    `status` file's bytes, what a start owes an announcement, a tombstone's
-   derived progress, and the one order of every owed event.
+   derived progress, the one order of every owed event, and the progress an
+   import writes.
 
    Each case names the crash-matrix row it grades, from section 10 of
-   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` (SF, ST, T4); the
-   on-disk rows are `store_persistence_test.mdk`'s. -}
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` (SF, ST, T4), or
+   the row of section 11.3's table; the on-disk rows are
+   `store_persistence_test.mdk`'s. -}
 
 import test.{expectEach, expectEqual}
 import progress_support.{
@@ -19,6 +21,7 @@ import lib.genesis_progress.{
   GenesisProgress,
   ProgressFile(..),
   ProgressRefusal(..),
+  genesisComplete,
   genesisUnplanned,
 }
 import lib.status_progress.{
@@ -26,6 +29,7 @@ import lib.status_progress.{
   StatusProgress,
   StatusValue(..),
   hostedStatusDecode,
+  importedProgress,
   planOwed,
   statusAbsent,
   statusComplete,
@@ -654,3 +658,45 @@ test "SF-D4: an open announcement the log has moved past refuses the whole plan"
       12
       [("A", genesisUnplanned)]
       [("B", plannedStatus StatusDeactivated 1 9)])
+
+-- # What an import writes (section 11.3, D-w)
+
+-- The pair an import writes for a bundle whose status is `status`.
+imported : StatusValue ->
+  Result ProgressRefusal (GenesisProgress, StatusProgress)
+imported status = Ok (genesisComplete, statusUnplanned status)
+
+test "11.3: a bundle with no status file is imported as active and owes the activation, not a quartet" =
+  expectEqual (imported StatusActive) (importedProgress None)
+
+test "11.3: a bundle whose status is active, at any progress, is imported as active unplanned" =
+  expectEach
+    (map
+      (text => (
+        text,
+        expectEqual (imported StatusActive) (importedProgress (Some text)),
+      ))
+      ["active complete\n", "active unplanned\n", "active planned 2 9\n"])
+
+test "11.3: a bundle whose status is deactivated, at any progress, is imported as deactivated unplanned" =
+  expectEach
+    (map
+      (text => (
+        text,
+        expectEqual (imported StatusDeactivated) (importedProgress (Some text)),
+      ))
+      [
+        "deactivated complete\n",
+        "deactivated unplanned\n",
+        "deactivated planned 1 27\n",
+      ])
+
+test "11.3: a bundle whose status names deleted is refused (SF-D2)" =
+  expectEqual
+    (Err (DeletedWhileHosted "deleted complete\n"))
+    (importedProgress (Some "deleted complete\n"))
+
+test "11.3: a bundle whose status does not decode is refused (SF-D1)" =
+  expectEqual
+    (Err (NotAProgressValue StatusFile "suspended\n"))
+    (importedProgress (Some "suspended\n"))
