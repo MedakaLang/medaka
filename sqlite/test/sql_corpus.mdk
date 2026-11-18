@@ -1966,6 +1966,7 @@ declinedStatements =
     ++ bigIndexReads
     ++ aliaslessUpdates
     ++ frontDeclined
+    ++ engineDeclined
 
 -- A view, or a schema table, named in a `FROM`: `sqlite3` reads both.
 declinedViewAndSchema : List Case

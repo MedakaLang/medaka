@@ -88,6 +88,10 @@ import test.sql_corpus.{
   corpus,
   declinedGrammar,
   declinedStatements,
+  engineAliasAmbiguous,
+  engineAmbiguousNames,
+  engineFirstEntryNames,
+  engineInternal,
   frontClockWords,
   frontCore,
   frontGrammar,
@@ -1904,6 +1908,7 @@ corpusClasses = [
   ("ResultRef", ResultRef),
   ("Refusal", Refusal),
   ("Front", Front),
+  ("Engine", Engine),
 ]
 
 -- How many neighbours of a sorted list are equal.
@@ -3131,6 +3136,18 @@ inSample k =
   not (any (== k.statement) keptRefusals)
     && not (any (== k.statement) clockStatements)
     && not (any (== k) frontInternal)
+    && not (any (== k) engineNotAsSqlite3)
+
+-- The statements of the engine class on which the library and `sqlite3` differ
+-- in a way the design has not decided to keep: a name that two entries answer to
+-- and the resolver reads as the first, and a statement that ends with the
+-- internal-error status.  The census grades each as it stands; these rows do not.
+engineNotAsSqlite3 : List Case
+engineNotAsSqlite3 =
+  engineAmbiguousNames
+    ++ engineAliasAmbiguous
+    ++ engineFirstEntryNames
+    ++ engineInternal
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3388,6 +3405,14 @@ test "corpus: IN subqueries, clock words, literals, operators, aliases, names an
 
 frontRowCases : List Case
 frontRowCases = frontCore ++ everyNth 3 frontQuotedNames
+
+-- The engine class: a name that fails to resolve in every clause position of a
+-- join's scope, an alias over an ambiguous column, `IN (SELECT ...)` in the
+-- value of a write, the planner's seeks and the evaluator's functions.  Every
+-- third statement runs, and the census runs all.
+test "corpus: names in every clause position, subqueries in writes, seeks and scalar functions answer as sqlite3 or are refused as the design keeps" =
+  gradeCorpusRun
+    (corpus Engine |> filter inSample |> everyNth 3 |> corpusDiffCases)
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
