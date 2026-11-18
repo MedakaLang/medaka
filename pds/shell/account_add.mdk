@@ -56,14 +56,14 @@ import lib.hosting.{Account, accountDid, accountHandle}
 import shell.datadir.{DataDir(..)}
 import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
 import shell.layout.{
+  AccountCollision(..),
   Layout(..),
+  accountCollision,
   accountDataDir,
   accountKeyIn,
   accountPasswordIn,
   accountSecretsIn,
   commitAccount,
-  didCaseCollision,
-  handleCollision,
   handleKey,
   hostedAccounts,
   layoutNames,
@@ -224,14 +224,24 @@ hostedPlan account stored o = match o.hostedPassword
   None => Err (AlreadyHosted (accountDid account))
 
 -- The two collisions `hostedAccounts` refuses at the next start, checked for
--- the listing plus this account (NB6, NB20).
+-- the listing plus this account by the same function (NB6, NB20).
 refuseCollision : Account -> List Account -> Result AccountAddRefusal Unit
-refuseCollision account hosted = match didCaseCollision account hosted
-  Some other => Err (DidCaseCollision (accountDid account) (accountDid other))
-  None => match handleCollision account hosted
-    Some other =>
-      Err (HandleCollision (accountHandle account) (accountDid other))
-    None => Ok ()
+refuseCollision account hosted = match accountCollision (account :: hosted)
+  Some (CaseCollision a b) =>
+    Err
+      (DidCaseCollision
+        (accountDid account)
+        (accountDid (partnerOf account a b)))
+  Some (SharedHandle a b) =>
+    Err
+      (HandleCollision
+        (accountHandle account)
+        (accountDid (partnerOf account a b)))
+  None => Ok ()
+
+-- The one of a colliding pair that is not `account`.
+partnerOf : Account -> Account -> Account -> Account
+partnerOf account a b = if accountDid a == accountDid account then b else a
 
 {- | The plan made under the lock must be the one made before it. What was
    built before the lock was built for that plan, and a directory that
