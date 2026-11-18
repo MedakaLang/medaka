@@ -1,0 +1,739 @@
+{- | `lib.algorithms` over the vendored Wycheproof keys and over structures
+   built from their parts, every refusal pinned.
+
+   The vendored rows read every `publicKeyDer` of the vendored RSA and ECDSA
+   suites with `spkiFromDer` and `publicKeyOf`, and hold the key to the
+   fields of its own group (the RSA modulus and exponent with the leading
+   `00` byte of the modulus removed; the EC curve and uncompressed point),
+   to `xcrypto`'s own acceptance (`publicKeyFromParts`, `pointFromSec1`),
+   and to the bytes themselves: `testkit.build` rebuilds each SPKI from the
+   group's parts and its own OID encoder, and the result must equal the
+   vendored bytes, which holds the OID constants of the module and the
+   builder against the OIDs inside the vendored keys. The counts of RSA, P-256
+   and P-384 groups are derived from the data, with a non-empty guard, and
+   held to the census figures 20, 113 and 105.
+
+   The domain rows start from a key's parts, either a public byte pattern
+   (the `domain:` tests, pure, also run under the interpreter) or the first
+   vendored 2048-bit RSA key and the first P-256 and P-384 keys (the
+   `vendored:` tests, which read files and run natively only), rebuild the
+   SPKI with one part changed, and pin the refusal. No signer is used and no
+   key is typed. The `large:` and `scaling:` rows build 1 MiB inputs and time
+   two runs; they run natively. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{zip}
+import test.{
+  Expectation,
+  expectAll,
+  expectEqual,
+  expectLessThan,
+  expectNoFindings,
+  expectNotEqual,
+  fail,
+  pass,
+}
+import lib.algorithms.{
+  AlgorithmIdentifier(..),
+  NamedCurve(..),
+  PublicKey(..),
+  SignatureAlgorithm(..),
+  SubjectPublicKeyInfo(..),
+  algorithmIdentifier,
+  publicKeyOf,
+  signatureAlgorithmOf,
+  spkiFromDer,
+}
+import lib.der.{derOf, element}
+import lib.parse_error.{ParseError(..)}
+import testkit.build.{
+  algorithmIdentifierOf,
+  bitStringOf,
+  bitStringUnused,
+  integerOf,
+  nullOf,
+  octetStringOf,
+  oidOf,
+  rsaPublicKey,
+  sequenceOf,
+  subjectPublicKeyInfo,
+  unsignedInteger,
+}
+import xcrypto.lib.refusal.{Refusal}
+import xcrypto.testkit.timing.{bestOf}
+import xcrypto.testkit.wycheproof.{
+  Group(..),
+  Suite(..),
+  asBytes,
+  ecKeyParts,
+  expectRows,
+  hexField,
+  loadSuite,
+  pattern,
+  patternBits,
+  rsaKeyParts,
+  strided,
+  suitePath,
+  vendoredSuites,
+}
+import xcrypto.vartime.ec.{Curve(..), pointFromSec1}
+import xcrypto.vartime.rsa.{publicKeyFromParts}
+
+-- # Helpers (test-local)
+
+-- | The OBJECT IDENTIFIER element of `arcs`; empty bytes when none has them, which no row expects to read.
+oid : List Int -> Bytes
+oid arcs = optionOrElse (_ => asBytes []) (oidOf arcs)
+
+-- | The OIDs of RFC 3279, 5480, 5758 and 4055 as arcs, for the builder.
+rsaEncryptionArcs : List Int
+rsaEncryptionArcs = [1, 2, 840, 113549, 1, 1, 1]
+
+idEcPublicKeyArcs : List Int
+idEcPublicKeyArcs = [1, 2, 840, 10045, 2, 1]
+
+secp256r1Arcs : List Int
+secp256r1Arcs = [1, 2, 840, 10045, 3, 1, 7]
+
+secp384r1Arcs : List Int
+secp384r1Arcs = [1, 3, 132, 0, 34]
+
+-- | The identifier of `arcs` with `params`.
+identifier : List Int -> Option Bytes -> Bytes
+identifier arcs params = algorithmIdentifierOf (oid arcs) params
+
+-- | An RSA SPKI with `params`, the unsigned modulus `n` and exponent `e`.
+rsaSpki : Option Bytes -> Bytes -> Bytes -> Bytes
+rsaSpki params n e =
+  subjectPublicKeyInfo (identifier rsaEncryptionArcs params) (rsaPublicKey n e)
+
+-- | An EC SPKI on the curve of `curveArcs` with `point` as its key bytes.
+ecSpki : List Int -> Bytes -> Bytes
+ecSpki curveArcs point = ecSpkiWith (Some (oid curveArcs)) point
+
+-- | An EC SPKI with `params` as its parameters.
+ecSpkiWith : Option Bytes -> Bytes -> Bytes
+ecSpkiWith params point =
+  subjectPublicKeyInfo (identifier idEcPublicKeyArcs params) point
+
+-- | The key an SPKI holds.
+readKey : Bytes -> Result ParseError PublicKey
+readKey input = do
+  spki <- spkiFromDer input
+  publicKeyOf spki
+
+-- | The identifier `input` holds as an element.
+readIdentifier : Bytes -> Result ParseError AlgorithmIdentifier
+readIdentifier input = do
+  (e, _) <- element (derOf input)
+  algorithmIdentifier e
+
+-- | The scheme an identifier names.
+readScheme : Bytes -> Result ParseError SignatureAlgorithm
+readScheme input = do
+  alg <- readIdentifier input
+  signatureAlgorithmOf alg
+
+-- | An identifier's parameters and encoding.
+partsOf : AlgorithmIdentifier -> (Option Bytes, Bytes)
+partsOf (AlgorithmIdentifier { parameters = params, encoding = enc }) =
+  (params, enc)
+
+-- | `Pass` when `xcrypto` refused, else a `Fail` naming `what`.
+refused : String -> Result Refusal a -> Expectation
+refused what (Ok _) = fail "xcrypto accepted \{what}"
+refused _ (Err _) = pass
+
+-- | The length and hash of `b`, so a large value is compared without the
+-- `Debug` of `Bytes`, which is quadratic.
+digest : Bytes -> (Int, Int)
+digest b = (B.length b, hash b)
+
+-- | `Unsupported` at 0 with `text`.
+unsupported : String -> Result ParseError a
+unsupported text = Err (Unsupported 0 text)
+
+-- # RSA keys
+
+-- | The key `n` and `e` under the usual parameters.
+rsaKey : Bytes -> Bytes -> Result ParseError PublicKey
+rsaKey n e = Ok RsaKey { modulus = n, exponent = e }
+
+rsaNeedsNull : String
+rsaNeedsNull = "the parameters, other than NULL, of 1.2.840.113549.1.1.1"
+
+{- | The domain rows of an RSA SPKI built from the unsigned modulus `n` and
+   exponent `e`. -}
+rsaRows : Bytes -> Bytes -> List (String, Expectation)
+rsaRows n e =
+  let key = rsaPublicKey n e
+  let nullAlg = identifier rsaEncryptionArcs (Some nullOf)
+  let expInt = unsignedInteger e
+  let third = sequenceOf [unsignedInteger n, expInt, expInt]
+  let negContent = B.concat [asBytes [0x80], B.drop 1 n]
+  let negN = integerOf negContent
+  let negKey = sequenceOf [negN, expInt]
+  let negE = integerOf (asBytes [0x80])
+  let negExpKey = sequenceOf [unsignedInteger n, negE]
+  let spki k = subjectPublicKeyInfo nullAlg k
+  let padded = B.concat [key, asBytes [0]]
+  let unusedSpki = sequenceOf [nullAlg, bitStringUnused 1 padded]
+  [
+    (
+      "the base key is read as its parts",
+      expectEqual (rsaKey n e) (readKey (rsaSpki (Some nullOf) n e)),
+    ),
+    (
+      "A-M1: parameters absent",
+      expectEqual (unsupported rsaNeedsNull) (readKey (rsaSpki None n e)),
+    ),
+    (
+      "A-M2: parameters 05 01 00",
+      expectEqual
+        (unsupported rsaNeedsNull)
+        (readKey (rsaSpki (Some (asBytes [5, 1, 0])) n e)),
+    ),
+    (
+      "parameters 02 01 00",
+      expectEqual
+        (unsupported rsaNeedsNull)
+        (readKey (rsaSpki (Some (asBytes [2, 1, 0])) n e)),
+    ),
+    (
+      "a third INTEGER in the RSAPublicKey",
+      expectEqual
+        (Err (TrailingBytes (B.length third - B.length expInt)))
+        (readKey (spki third)),
+    ),
+    (
+      "trailing bytes after the RSAPublicKey",
+      expectEqual
+        (Err (TrailingBytes (B.length key)))
+        (readKey (spki (B.concat [key, asBytes [0]]))),
+    ),
+    (
+      "A-M4: a negative modulus, 02 .. 80 ..",
+      expectEqual
+        (Err
+          (Unsupported
+            (B.length negKey
+              - B.length negN
+              - B.length expInt
+              + B.length negN
+              - B.length negContent)
+            "a negative INTEGER"))
+        (readKey (spki negKey)),
+    ),
+    (
+      "a negative exponent",
+      expectEqual
+        (Err (Unsupported (B.length negExpKey - 1) "a negative INTEGER"))
+        (readKey (spki negExpKey)),
+    ),
+    (
+      "modulus zero is read; xcrypto refuses it",
+      expectAll [
+        expectEqual
+          (rsaKey (asBytes []) e)
+          (readKey (spki (rsaPublicKey (asBytes []) e))),
+        refused "a zero modulus" (publicKeyFromParts (asBytes []) e),
+      ],
+    ),
+    (
+      "a BIT STRING with 1 unused bit",
+      expectEqual
+        (Err
+          (Unsupported
+            (B.length unusedSpki - 1 - B.length padded)
+            "a BIT STRING with unused bits"))
+        (readKey unusedSpki),
+    ),
+  ]
+
+-- # EC keys
+
+ecNeedsCurve : String
+ecNeedsCurve = "the parameters, not a named curve, of 1.2.840.10045.2.1"
+
+-- | The EC key on `curve` with `point`.
+ecKey : NamedCurve -> Bytes -> Result ParseError PublicKey
+ecKey curve point = Ok EcKey { curve = curve, point = point }
+
+-- | An uncompressed-looking point of `bytes` coordinate bytes, from a public pattern.
+pointOf : Int -> Bytes
+pointOf coordinateBytes =
+  B.concat [asBytes [4], pattern 5 (2 * coordinateBytes)]
+
+{- | The domain rows of EC SPKIs built from the P-256 point `p256` and the
+   P-384 point `p384`. -}
+ecRows : Bytes -> Bytes -> List (String, Expectation)
+ecRows p256 p384 =
+  let compressed = B.concat [asBytes [2], pattern 9 32]
+  let sequenceParams = Some (asBytes [0x30, 3, 2, 1, 1])
+  [
+    (
+      "the base P-256 key",
+      expectEqual (ecKey Secp256r1 p256) (readKey (ecSpki secp256r1Arcs p256)),
+    ),
+    (
+      "the base P-384 key",
+      expectEqual (ecKey Secp384r1 p384) (readKey (ecSpki secp384r1Arcs p384)),
+    ),
+    (
+      "parameters absent",
+      expectEqual
+        (unsupported "the absent parameters of 1.2.840.10045.2.1")
+        (readKey (ecSpkiWith None p256)),
+    ),
+    (
+      "parameters 05 00 (implicitCurve)",
+      expectEqual
+        (unsupported ecNeedsCurve)
+        (readKey (ecSpkiWith (Some nullOf) p256)),
+    ),
+    (
+      "A-M7: parameters 30 03 02 01 01 (specifiedCurve)",
+      expectEqual
+        (unsupported ecNeedsCurve)
+        (readKey (ecSpkiWith sequenceParams p256)),
+    ),
+    (
+      "A-M6: P-521, 1.3.132.0.35",
+      expectEqual
+        (unsupported "the curve 1.3.132.0.35")
+        (readKey (ecSpki [1, 3, 132, 0, 35] p256)),
+    ),
+    (
+      "secp256k1, 1.3.132.0.10",
+      expectEqual
+        (unsupported "the curve 1.3.132.0.10")
+        (readKey (ecSpki [1, 3, 132, 0, 10] p256)),
+    ),
+    (
+      "P-192, 1.2.840.10045.3.1.1",
+      expectEqual
+        (unsupported "the curve 1.2.840.10045.3.1.1")
+        (readKey (ecSpki [1, 2, 840, 10045, 3, 1, 1] p256)),
+    ),
+    (
+      "a compressed point is read; xcrypto refuses it",
+      expectAll [
+        expectEqual
+          (ecKey Secp256r1 compressed)
+          (readKey (ecSpki secp256r1Arcs compressed)),
+        refused "a compressed point" (pointFromSec1 P256 compressed),
+      ],
+    ),
+    (
+      "an empty point is read; xcrypto refuses it",
+      expectAll [
+        expectEqual
+          (ecKey Secp256r1 (asBytes []))
+          (readKey (ecSpki secp256r1Arcs (asBytes []))),
+        refused "an empty point" (pointFromSec1 P256 (asBytes [])),
+      ],
+    ),
+    (
+      "an Ed25519 key, 1.3.101.112",
+      expectEqual
+        (unsupported "the public key algorithm 1.3.101.112")
+        (readKey
+          (subjectPublicKeyInfo
+            (identifier [1, 3, 101, 112] None)
+            (pattern 3 32))),
+    ),
+    (
+      "a DSA key, 1.2.840.10040.4.1",
+      expectEqual
+        (unsupported "the public key algorithm 1.2.840.10040.4.1")
+        (readKey
+          (subjectPublicKeyInfo
+            (identifier
+              [1, 2, 840, 10040, 4, 1]
+              (Some
+                (sequenceOf [
+                  unsignedInteger (pattern 1 20),
+                  unsignedInteger (pattern 2 20),
+                  unsignedInteger (pattern 3 20),
+                ])))
+            (integerOf (pattern 4 20)))),
+    ),
+  ]
+
+-- # Shapes of identifiers and SPKIs
+
+test "domain: an RSA key is read as unsigned bytes, and every other RSAPublicKey or parameter shape is refused" =
+  expectRows (rsaRows (patternBits 3 7 2048) (asBytes [1, 0, 1]))
+
+test "domain: an EC key is read as its curve and point, and every other curve or parameter encoding is refused" =
+  expectRows (ecRows (pointOf 32) (pointOf 48))
+
+test "domain: an AlgorithmIdentifier is a SEQUENCE of an OID and at most one more element" =
+  let params = Some nullOf
+  let plain = identifier rsaEncryptionArcs params
+  let wrongFirst = sequenceOf [nullOf]
+  let three = sequenceOf [oid rsaEncryptionArcs, nullOf, nullOf]
+  expectRows [
+    (
+      "OID and NULL: the parameters and the encoding are kept",
+      expectEqual (Ok (params, plain)) (map partsOf (readIdentifier plain)),
+    ),
+    (
+      "OID alone: no parameters",
+      expectEqual
+        (Ok (None, identifier rsaEncryptionArcs None))
+        (map partsOf (readIdentifier (identifier rsaEncryptionArcs None))),
+    ),
+    (
+      "30 00",
+      expectEqual
+        (Err (Truncated 2 "a tag"))
+        (readIdentifier (asBytes [0x30, 0])),
+    ),
+    (
+      "three elements",
+      expectEqual
+        (Err (TrailingBytes (B.length three - B.length nullOf)))
+        (readIdentifier three),
+    ),
+    (
+      "a NULL where the OID is due",
+      expectEqual (Err (UnexpectedTag 2 "06" 5)) (readIdentifier wrongFirst),
+    ),
+    (
+      "an OCTET STRING where the SEQUENCE is due",
+      expectEqual
+        (Err (UnexpectedTag 0 "30" 4))
+        (readIdentifier (octetStringOf (asBytes [1]))),
+    ),
+  ]
+
+test "domain: an SPKI is one SEQUENCE of an identifier and a BIT STRING with no unused bits, and nothing after it" =
+  let key = rsaPublicKey (patternBits 3 7 2048) (asBytes [1, 0, 1])
+  let spki = rsaSpki (Some nullOf) (patternBits 3 7 2048) (asBytes [1, 0, 1])
+  let alg = identifier rsaEncryptionArcs (Some nullOf)
+  let noBits = sequenceOf [alg]
+  let octetKey = sequenceOf [alg, octetStringOf key]
+  let extra = sequenceOf [alg, bitStringOf key, nullOf]
+  expectRows [
+    (
+      "A-M11: one trailing byte after the SPKI",
+      expectEqual
+        (Err (TrailingBytes (B.length spki)))
+        (map (_ => ()) (spkiFromDer (B.concat [spki, asBytes [0]]))),
+    ),
+    (
+      "the SPKI alone, and its bit-string key bytes",
+      expectEqual (Ok key) (map publicKeyBytes (spkiFromDer spki)),
+    ),
+    (
+      "the SPKI keeps its identifier and its own encoding",
+      expectEqual
+        (Ok ((Some nullOf, alg), spki))
+        (map spkiShape (spkiFromDer spki)),
+    ),
+    (
+      "no BIT STRING",
+      expectEqual
+        (Err (Truncated (B.length noBits) "a tag"))
+        (map (_ => ()) (spkiFromDer noBits)),
+    ),
+    (
+      "an OCTET STRING where the BIT STRING is due",
+      expectEqual
+        (Err
+          (UnexpectedTag
+            (B.length octetKey - B.length (octetStringOf key))
+            "03"
+            4))
+        (map (_ => ()) (spkiFromDer octetKey)),
+    ),
+    (
+      "an element after the BIT STRING",
+      expectEqual
+        (Err (TrailingBytes (B.length extra - B.length nullOf)))
+        (map (_ => ()) (spkiFromDer extra)),
+    ),
+  ]
+
+-- | The BIT STRING bytes of an SPKI.
+publicKeyBytes : SubjectPublicKeyInfo -> Bytes
+publicKeyBytes (SubjectPublicKeyInfo { publicKey = key }) = key
+
+-- | An SPKI's identifier (its parameters and encoding) and its own encoding.
+spkiShape : SubjectPublicKeyInfo -> ((Option Bytes, Bytes), Bytes)
+spkiShape (SubjectPublicKeyInfo { algorithm = alg, encoding = enc }) =
+  (partsOf alg, enc)
+
+-- # Signature algorithms
+
+-- | The OIDs of RFC 5758 § 3.2 and RFC 4055 § 5, as arcs, with their schemes.
+ecdsaSchemes : List (List Int, SignatureAlgorithm, String)
+ecdsaSchemes = [
+  ([1, 2, 840, 10045, 4, 3, 2], EcdsaSha256, "1.2.840.10045.4.3.2"),
+  ([1, 2, 840, 10045, 4, 3, 3], EcdsaSha384, "1.2.840.10045.4.3.3"),
+  ([1, 2, 840, 10045, 4, 3, 4], EcdsaSha512, "1.2.840.10045.4.3.4"),
+]
+
+pkcs1Schemes : List (List Int, SignatureAlgorithm, String)
+pkcs1Schemes = [
+  ([1, 2, 840, 113549, 1, 1, 11], RsaPkcs1Sha256, "1.2.840.113549.1.1.11"),
+  ([1, 2, 840, 113549, 1, 1, 12], RsaPkcs1Sha384, "1.2.840.113549.1.1.12"),
+  ([1, 2, 840, 113549, 1, 1, 13], RsaPkcs1Sha512, "1.2.840.113549.1.1.13"),
+]
+
+-- | The identifiers this client does not take, with their dotted text.
+refusedSchemes : List (String, List Int, String)
+refusedSchemes = [
+  (
+    "sha1WithRSAEncryption",
+    [1, 2, 840, 113549, 1, 1, 5],
+    "1.2.840.113549.1.1.5",
+  ),
+  ("ecdsa-with-SHA1", [1, 2, 840, 10045, 4, 1], "1.2.840.10045.4.1"),
+  (
+    "md5WithRSAEncryption",
+    [1, 2, 840, 113549, 1, 1, 4],
+    "1.2.840.113549.1.1.4",
+  ),
+  ("RSASSA-PSS", [1, 2, 840, 113549, 1, 1, 10], "1.2.840.113549.1.1.10"),
+  ("Ed25519", [1, 3, 101, 112], "1.3.101.112"),
+]
+
+-- | The rows of an ECDSA scheme: no parameters is read, `05 00` is refused.
+ecdsaRows : (List Int, SignatureAlgorithm, String) -> List (String, Expectation)
+ecdsaRows (arcs, scheme, dotted) = [
+  (
+    "\{dotted}: no parameters",
+    expectEqual (Ok scheme) (readScheme (identifier arcs None)),
+  ),
+  (
+    "A-M8: \{dotted} with 05 00",
+    expectEqual
+      (unsupported "the parameters of the ECDSA identifier \{dotted}")
+      (readScheme (identifier arcs (Some nullOf))),
+  ),
+]
+
+-- | The rows of a PKCS #1 scheme: NULL and no parameters are read, `05 01 00` is refused.
+pkcs1Rows : (List Int, SignatureAlgorithm, String) -> List (String, Expectation)
+pkcs1Rows (arcs, scheme, dotted) = [
+  (
+    "\{dotted}: NULL parameters",
+    expectEqual (Ok scheme) (readScheme (identifier arcs (Some nullOf))),
+  ),
+  (
+    "A-M9: \{dotted}: no parameters",
+    expectEqual (Ok scheme) (readScheme (identifier arcs None)),
+  ),
+  (
+    "\{dotted} with 05 01 00",
+    expectEqual
+      (unsupported "the parameters, other than NULL or none, of \{dotted}")
+      (readScheme (identifier arcs (Some (asBytes [5, 1, 0])))),
+  ),
+]
+
+-- | The rows of an identifier this client does not take, with and without parameters.
+refusedRows : (String, List Int, String) -> List (String, Expectation)
+refusedRows (name, arcs, dotted) = [
+  (
+    name,
+    expectEqual
+      (unsupported "the signature algorithm \{dotted}")
+      (readScheme (identifier arcs None)),
+  ),
+  (
+    "\{name} with NULL parameters",
+    expectEqual
+      (unsupported "the signature algorithm \{dotted}")
+      (readScheme (identifier arcs (Some nullOf))),
+  ),
+]
+
+test "domain: each signature identifier is read with its parameter rule, and every other identifier is refused with its OID named" =
+  expectRows
+    (flatMap ecdsaRows ecdsaSchemes
+      ++ flatMap pkcs1Rows pkcs1Schemes
+      ++ flatMap refusedRows refusedSchemes)
+
+-- # The vendored keys
+
+-- | The file of the vendored suite `name`, read as a suite's groups.
+groupsOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Group)
+groupsOf name = map (s => (s : Suite).groups) (loadSuite (suitePath name))
+
+-- | Every group of the vendored RSA suites, and of the vendored ECDSA suites.
+vendoredGroups : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List Group, List Group)
+vendoredGroups () = do
+  rsaNames <- vendoredSuites "rsa_"
+  ecNames <- vendoredSuites "ecdsa_"
+  rsa <- traverse groupsOf rsaNames
+  ec <- traverse groupsOf ecNames
+  Ok (flat rsa, flat ec)
+
+-- | `bytes` without one leading zero byte, when it has one: how a suite's
+-- modulus hex reads as an unsigned number.
+withoutSign : Bytes -> Bytes
+withoutSign bytes =
+  let raw = B.toArray bytes
+  if arrayLength raw > 0 && raw[0] == 0 then B.drop 1 bytes else bytes
+
+-- | The curve, its arcs and `xcrypto`'s name for a Wycheproof curve string.
+curveOf : String -> Result String (NamedCurve, List Int, Curve)
+curveOf "secp256r1" = Ok (Secp256r1, secp256r1Arcs, P256)
+curveOf "secp384r1" = Ok (Secp384r1, secp384r1Arcs, P384)
+curveOf other = Err "an unknown curve \"\{other}\""
+
+-- | The findings of one RSA SPKI: what is read, what `xcrypto` holds, what the builder makes.
+rsaVerdict : Bytes -> Bytes -> Bytes -> List String
+rsaVerdict spki modulus exponent = match readKey spki
+  Err err => ["refused: \{err}"]
+  Ok (EcKey { curve = _ }) => ["read as an EC key"]
+  Ok (RsaKey { modulus = m, exponent = x }) =>
+    (if m == modulus && x == exponent then [] else ["a field differs"])
+      ++ (match publicKeyFromParts m x
+        Err r => ["xcrypto refuses it: \{r}"]
+        Ok _ => [])
+      ++ (if rsaSpki (Some nullOf) modulus exponent == spki then
+        []
+      else
+        ["the builder's bytes differ"])
+
+-- | The findings of one EC SPKI.
+ecVerdict : Bytes -> NamedCurve -> Curve -> List Int -> Bytes -> List String
+ecVerdict spki curve xcCurve arcs point = match readKey spki
+  Err err => ["refused: \{err}"]
+  Ok (RsaKey { modulus = _ }) => ["read as an RSA key"]
+  Ok (EcKey { curve = c, point = p }) =>
+    (if c == curve && p == point then [] else ["a field differs"])
+      ++ (match pointFromSec1 xcCurve p
+        Err r => ["xcrypto refuses it: \{r}"]
+        Ok _ => [])
+      ++ (if ecSpki arcs point == spki then
+        []
+      else
+        ["the builder's bytes differ"])
+
+-- | The findings of one RSA group.
+rsaFindings : Group -> Result String (List String)
+rsaFindings g = do
+  spki <- hexField "publicKeyDer" g.params
+  (n, e) <- rsaKeyParts g
+  Ok (rsaVerdict spki (withoutSign n) (withoutSign e))
+
+-- | The findings of one EC group.
+ecFindings : Group -> Result String (List String)
+ecFindings g = do
+  spki <- hexField "publicKeyDer" g.params
+  (name, point) <- ecKeyParts g
+  (curve, arcs, xcCurve) <- curveOf name
+  Ok (ecVerdict spki curve xcCurve arcs point)
+
+-- | The findings of every group, each prefixed with its place in the list; an
+-- `Err` when the numbering does not reach every group.
+findingsOver : (Group -> Result String (List String)) ->
+  List Group ->
+  Result String (List String)
+findingsOver f groups =
+  let numbered = zip [1..=length groups] groups
+  if length numbered /= length groups then
+    Err "the numbering skipped a group"
+  else
+    map
+      flat
+      (traverse
+        (indexed => map (map ("group \{fst indexed}: " ++ _)) (f (snd indexed)))
+        numbered)
+
+-- | Whether a group's EC key is on the curve named `name`.
+onCurve : String -> Group -> Bool
+onCurve name g = map fst (ecKeyParts g) == Ok name
+
+test "vendored: every SPKI of the 20 RSA, 113 P-256 and 105 P-384 groups is read as its group's key, accepted by xcrypto, and rebuilt byte for byte" =
+  match vendoredGroups ()
+    Err e => fail "could not read the vendored suites: \{e}"
+    Ok (rsa, ec) =>
+      let p256 = filter (onCurve "secp256r1") ec
+      let p384 = filter (onCurve "secp384r1") ec
+      expectAll [
+        expectNotEqual 0 (length rsa),
+        expectNotEqual 0 (length p256),
+        expectNotEqual 0 (length p384),
+        expectEqual (20, 113, 105) (length rsa, length p256, length p384),
+        expectEqual 238 (length rsa + length p256 + length p384),
+        expectEqual (length ec) (length p256 + length p384),
+        expectNoFindings "the RSA SPKIs" (findingsOver rsaFindings rsa),
+        expectNoFindings "the P-256 SPKIs" (findingsOver ecFindings p256),
+        expectNoFindings "the P-384 SPKIs" (findingsOver ecFindings p384),
+      ]
+
+-- | The first group of the vendored suite `name`, as its key parts.
+firstRsa : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (Bytes, Bytes)
+firstRsa () = do
+  groups <- groupsOf "rsa_signature_2048_sha256_test.json"
+  match groups
+    [] => Err "rsa_signature_2048_sha256_test.json has no group"
+    g :: _ => do
+      (n, e) <- rsaKeyParts g
+      Ok (withoutSign n, withoutSign e)
+
+-- | The point of the first group of the vendored EC suite `name`.
+firstPoint : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Bytes
+firstPoint name = do
+  groups <- groupsOf name
+  match groups
+    [] => Err "\{name} has no group"
+    g :: _ => map snd (ecKeyParts g)
+
+test "vendored: the domain rows of an RSA SPKI rebuilt from the first vendored 2048-bit key" =
+  match firstRsa ()
+    Err e => fail "could not read the vendored key: \{e}"
+    Ok (n, e) => expectRows (rsaRows n e)
+
+test "vendored: the domain rows of EC SPKIs rebuilt from the first vendored P-256 and P-384 keys" =
+  match (
+    firstPoint "ecdsa_secp256r1_sha256_test.json",
+    firstPoint "ecdsa_secp384r1_sha384_test.json",
+  )
+    (Err e, _) => fail "could not read the vendored P-256 key: \{e}"
+    (_, Err e) => fail "could not read the vendored P-384 key: \{e}"
+    (Ok p256, Ok p384) => expectRows (ecRows p256 p384)
+
+-- # Large inputs
+
+-- | The length of a read RSA modulus, or the refusal.
+modulusLength : Result ParseError PublicKey -> Result ParseError Int
+modulusLength (Ok (RsaKey { modulus = m })) = Ok (B.length m)
+modulusLength (Ok (EcKey { curve = _ })) = Ok (-1)
+modulusLength (Err e) = Err e
+
+-- | An RSA SPKI whose modulus is `n` bytes, the first of them 1.
+bigRsa : Int -> Bytes
+bigRsa n = rsaSpki (Some nullOf) (strided 1 7 n) (asBytes [1, 0, 1])
+
+test "large: a 1 MiB modulus is read, and held as its bytes" =
+  let n = 1048576
+  expectEqual
+    (Ok (digest (strided 1 7 n)))
+    (map
+      (key => match key
+        RsaKey { modulus = m } => digest m
+        EcKey { curve = _ } => (0, 0))
+      (readKey (bigRsa n)))
+
+{- | A linear reader's cost grows with the modulus, so 4 times the bytes cost
+   4 times. A reader that copied the rest of the key once per byte would grow
+   with the square. -}
+test "scaling: a modulus 4 times as long is read in under 10 times the time" =
+  let smallN = 1048576
+  let largeN = 4194304
+  let small = bigRsa smallN
+  let large = bigRsa largeN
+  let (smallTime, smallLen) = bestOf 5 (_ => modulusLength (readKey small))
+  let (largeTime, largeLen) = bestOf 5 (_ => modulusLength (readKey large))
+  expectAll [
+    expectEqual (Ok smallN, Ok largeN) (smallLen, largeLen),
+    expectLessThan (10.0 * smallTime) largeTime,
+  ]

@@ -1,0 +1,288 @@
+{- | AlgorithmIdentifier and SubjectPublicKeyInfo (RFC 5280 § 4.1.1.2,
+   § 4.1.2.7), and what they mean for the algorithms this client knows.
+
+   # What is taken
+
+   - An RSA key (RFC 3279 § 2.3.1): `rsaEncryption` with parameters that are
+     exactly the NULL `05 00`, and a BIT STRING that holds one
+     `RSAPublicKey ::= SEQUENCE { modulus INTEGER, publicExponent INTEGER }`
+     and nothing after it, both INTEGERs non-negative. The modulus and the
+     exponent are returned as unsigned big-endian bytes with no leading zero
+     byte. Their size and parity are the caller's (`xcrypto`).
+   - An EC key (RFC 5480 § 2.1.1): `id-ecPublicKey` with parameters that are
+     exactly one OBJECT IDENTIFIER, `secp256r1` or `secp384r1`. A SEQUENCE
+     there is specifiedCurve and a NULL is implicitCurve, which RFC 5480
+     forbids in PKIX; both are refused with the other parameter encodings.
+     The BIT STRING's bytes are the point, passed through: its form and
+     whether it is on the curve are the caller's (`xcrypto`).
+   - A signature algorithm identifier (RFC 5758 § 3.2, RFC 4055 § 5):
+     `ecdsa-with-SHA256`, `-SHA384` and `-SHA512` with no parameters;
+     sha256WithRSAEncryption, sha384WithRSAEncryption and
+     sha512WithRSAEncryption with a NULL or no parameters.
+
+   Anything else (another algorithm, another curve, another parameter
+   encoding) is an `Unsupported` refusal whose text names the dotted OID.
+
+   # Offsets
+
+   `algorithmIdentifier`, `subjectPublicKeyInfo` and `spkiFromDer` refuse with
+   offsets into the input they read. The records keep their parts as `Bytes`,
+   so `publicKeyOf` and `signatureAlgorithmOf` refuse with an offset into the
+   bytes the refused part lives in: 0 for a refused algorithm, curve or
+   parameters, and an offset into `publicKey` for a refused `RSAPublicKey`. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.der.{
+  Element(..),
+  Oid,
+  bitStringTag,
+  derOf,
+  element,
+  expect,
+  finish,
+  integerTag,
+  oidOf,
+  oidTag,
+  oidText,
+  sequenceTag,
+  unsigned,
+  windowBytes,
+}
+import lib.der as D
+import list.{lookup}
+import lib.parse_error.{ParseError(..)}
+
+-- # Identifiers and keys
+
+-- | An AlgorithmIdentifier: its OID, its parameters' whole encoding when present, and its own encoding.
+public export data AlgorithmIdentifier = AlgorithmIdentifier {
+  algorithm : Oid,
+  parameters : Option Bytes,
+  encoding : Bytes,
+} deriving (Eq, Debug)
+
+-- | A SubjectPublicKeyInfo: the key's algorithm, the BIT STRING's bytes, and its own encoding.
+public export data SubjectPublicKeyInfo = SubjectPublicKeyInfo {
+  algorithm : AlgorithmIdentifier,
+  publicKey : Bytes,
+  encoding : Bytes,
+} deriving (Eq, Debug)
+
+-- | The named curves this client knows.
+public export data NamedCurve = Secp256r1 | Secp384r1 deriving (Eq, Debug)
+
+-- | A public key as the parts `xcrypto` takes: an RSA key's unsigned modulus and exponent, an EC key's curve and point.
+public export data PublicKey =
+  | RsaKey { modulus : Bytes, exponent : Bytes }
+  | EcKey { curve : NamedCurve, point : Bytes }
+  deriving (Eq, Debug)
+
+-- | The signature schemes this client knows.
+public export data SignatureAlgorithm =
+  | EcdsaSha256
+  | EcdsaSha384
+  | EcdsaSha512
+  | RsaPkcs1Sha256
+  | RsaPkcs1Sha384
+  | RsaPkcs1Sha512
+  deriving (Eq, Debug)
+
+-- # The OIDs, each built once from its arcs
+
+-- | rsaEncryption (RFC 3279 § 2.3.1).
+rsaEncryption : Option Oid
+rsaEncryption = oidOf [1, 2, 840, 113549, 1, 1, 1]
+
+-- | id-ecPublicKey (RFC 5480 § 2.1.1).
+idEcPublicKey : Option Oid
+idEcPublicKey = oidOf [1, 2, 840, 10045, 2, 1]
+
+-- | secp256r1 (RFC 5480 § 2.1.1).
+secp256r1 : Option Oid
+secp256r1 = oidOf [1, 2, 840, 10045, 3, 1, 7]
+
+-- | secp384r1 (RFC 5480 § 2.1.1).
+secp384r1 : Option Oid
+secp384r1 = oidOf [1, 3, 132, 0, 34]
+
+-- | ecdsa-with-SHA256 (RFC 5758 § 3.2).
+ecdsaWithSha256 : Option Oid
+ecdsaWithSha256 = oidOf [1, 2, 840, 10045, 4, 3, 2]
+
+-- | ecdsa-with-SHA384 (RFC 5758 § 3.2).
+ecdsaWithSha384 : Option Oid
+ecdsaWithSha384 = oidOf [1, 2, 840, 10045, 4, 3, 3]
+
+-- | ecdsa-with-SHA512 (RFC 5758 § 3.2).
+ecdsaWithSha512 : Option Oid
+ecdsaWithSha512 = oidOf [1, 2, 840, 10045, 4, 3, 4]
+
+-- | sha256WithRSAEncryption (RFC 4055 § 5).
+sha256WithRsa : Option Oid
+sha256WithRsa = oidOf [1, 2, 840, 113549, 1, 1, 11]
+
+-- | sha384WithRSAEncryption (RFC 4055 § 5).
+sha384WithRsa : Option Oid
+sha384WithRsa = oidOf [1, 2, 840, 113549, 1, 1, 12]
+
+-- | sha512WithRSAEncryption (RFC 4055 § 5).
+sha512WithRsa : Option Oid
+sha512WithRsa = oidOf [1, 2, 840, 113549, 1, 1, 13]
+
+-- | The curve of each named-curve OID.
+curves : List (Option Oid, NamedCurve)
+curves = [(secp256r1, Secp256r1), (secp384r1, Secp384r1)]
+
+-- | The scheme of each signature algorithm OID.
+schemes : List (Option Oid, SignatureAlgorithm)
+schemes = [
+  (ecdsaWithSha256, EcdsaSha256),
+  (ecdsaWithSha384, EcdsaSha384),
+  (ecdsaWithSha512, EcdsaSha512),
+  (sha256WithRsa, RsaPkcs1Sha256),
+  (sha384WithRsa, RsaPkcs1Sha384),
+  (sha512WithRsa, RsaPkcs1Sha512),
+]
+
+-- | Whether `o` is the OID `known`.
+isOid : Option Oid -> Oid -> Bool
+isOid known o = known == Some o
+
+-- | The encoding of a NULL: the parameters RSA keys and PKCS #1 identifiers carry.
+nullEncoding : Bytes
+nullEncoding = B.fromArrayAssumeByteDomain [|0x05, 0x00|]
+
+-- # Reading
+
+-- | The parameters after the OID, absent or one element, as that element's whole encoding.
+readParameters : D.Der -> Result ParseError (Option Bytes, D.Der)
+readParameters d =
+  if D.isEmpty d then
+    Ok (None, d)
+  else do
+    (p, rest) <- element d
+    Ok (Some (windowBytes p.encoding), rest)
+
+{- | The AlgorithmIdentifier an element holds: a SEQUENCE of an OID and at
+   most one more element, and nothing after them. -}
+export
+algorithmIdentifier : Element -> Result ParseError AlgorithmIdentifier
+algorithmIdentifier e = do
+  (seq, _) <- expect sequenceTag e.encoding
+  (o, rest) <- expect oidTag seq.content
+  alg <- D.oid o.content
+  (params, after) <- readParameters rest
+  finish after
+  Ok AlgorithmIdentifier {
+    algorithm = alg,
+    parameters = params,
+    encoding = windowBytes e.encoding,
+  }
+
+{- | The SubjectPublicKeyInfo an element holds: a SEQUENCE of an
+   AlgorithmIdentifier and a BIT STRING with no unused bits, and nothing
+   after them. Its encoding is kept. -}
+export
+subjectPublicKeyInfo : Element -> Result ParseError SubjectPublicKeyInfo
+subjectPublicKeyInfo e = do
+  (seq, _) <- expect sequenceTag e.encoding
+  (algElement, rest) <- expect sequenceTag seq.content
+  alg <- algorithmIdentifier algElement
+  (keyElement, after) <- expect bitStringTag rest
+  key <- D.octets keyElement.content
+  finish after
+  Ok SubjectPublicKeyInfo {
+    algorithm = alg,
+    publicKey = key,
+    encoding = windowBytes e.encoding,
+  }
+
+-- | The one SubjectPublicKeyInfo `input` holds, and nothing after it.
+export
+spkiFromDer : Bytes -> Result ParseError SubjectPublicKeyInfo
+spkiFromDer input = do
+  (e, rest) <- element (derOf input)
+  finish rest
+  subjectPublicKeyInfo e
+
+-- # Keys
+
+-- | The refusal of an algorithm, curve or parameter encoding, naming the OID.
+unsupported : String -> Oid -> ParseError
+unsupported what o = Unsupported 0 "\{what} \{oidText o}"
+
+-- | The RSAPublicKey in `key`: one SEQUENCE of two non-negative INTEGERs.
+rsaPublicKey : AlgorithmIdentifier -> Bytes -> Result ParseError PublicKey
+rsaPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params }) key =
+  if params /= Some nullEncoding then
+    Err (unsupported "the parameters, other than NULL, of" o)
+  else do
+    (seq, rest) <- expect sequenceTag (derOf key)
+    finish rest
+    (n, afterN) <- expect integerTag seq.content
+    (e, afterE) <- expect integerTag afterN
+    finish afterE
+    modulus <- unsigned n.content
+    exponent <- unsigned e.content
+    Ok RsaKey { modulus = modulus, exponent = exponent }
+
+-- | The curve a parameters element names: exactly one OID, a known curve.
+namedCurve : Oid -> Bytes -> Result ParseError NamedCurve
+namedCurve algOid params = match expect oidTag (derOf params)
+  Err _ => Err (unsupported "the parameters, not a named curve, of" algOid)
+  Ok (e, _) => do
+    curveOid <- D.oid e.content
+    toResult (unsupported "the curve" curveOid) (lookup (Some curveOid) curves)
+
+-- | The EC key in `key` under `alg`: a known curve and the bytes as the point.
+ecPublicKey : AlgorithmIdentifier -> Bytes -> Result ParseError PublicKey
+ecPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params }) key =
+  match params
+    None => Err (unsupported "the absent parameters of" o)
+    Some p => do
+      c <- namedCurve o p
+      Ok EcKey { curve = c, point = key }
+
+{- | The key a SubjectPublicKeyInfo holds, when its algorithm is RSA or
+   an EC key on P-256 or P-384 and its parameters and key are encoded as
+   this module takes them. -}
+export
+publicKeyOf : SubjectPublicKeyInfo -> Result ParseError PublicKey
+publicKeyOf (SubjectPublicKeyInfo { algorithm = alg, publicKey = key }) =
+  match alg
+    AlgorithmIdentifier { algorithm = o } =>
+      if isOid rsaEncryption o then
+        rsaPublicKey alg key
+      else if isOid idEcPublicKey o then
+        ecPublicKey alg key
+      else
+        Err (unsupported "the public key algorithm" o)
+
+-- # Signature algorithms
+
+-- | Whether `s` is an ECDSA scheme, whose identifier carries no parameters.
+isEcdsa : SignatureAlgorithm -> Bool
+isEcdsa EcdsaSha256 = True
+isEcdsa EcdsaSha384 = True
+isEcdsa EcdsaSha512 = True
+isEcdsa _ = False
+
+{- | The scheme an AlgorithmIdentifier names: ECDSA with no parameters (RFC
+   5758 § 3.2), or PKCS #1 v1.5 with a NULL or no parameters (RFC 4055
+   § 5). -}
+export
+signatureAlgorithmOf : AlgorithmIdentifier ->
+  Result ParseError SignatureAlgorithm
+signatureAlgorithmOf (AlgorithmIdentifier { algorithm = o, parameters = params }) =
+  match lookup (Some o) schemes
+    None => Err (unsupported "the signature algorithm" o)
+    Some scheme =>
+      if isEcdsa scheme then
+        if params == None then
+          Ok scheme
+        else
+          Err (unsupported "the parameters of the ECDSA identifier" o)
+      else if params == None || params == Some nullEncoding then
+        Ok scheme
+      else
+        Err (unsupported "the parameters, other than NULL or none, of" o)

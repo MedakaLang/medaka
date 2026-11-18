@@ -1,0 +1,131 @@
+{- | A DER and OID builder for the tests of the x509 project.
+
+   It writes the bytes a reader is graded against, so it imports no module of
+   `x509/lib`: what it builds is never produced by the code it checks. It
+   takes the stdlib and, for the minimal length field and the bytes of a
+   list, `xcrypto.testkit.wycheproof`. Every function builds one TLV or one
+   structure of RFC 5280, from parts the caller chose, and builds no
+   signature: a test starts from a vendored key's parts, or from a public
+   byte pattern, and rebuilds the structure with a part changed.
+
+   Lengths are the minimal definite form. An OBJECT IDENTIFIER is built from
+   its arcs here, by its own base-128 encoder, so the OIDs a reader holds as
+   constants are held against this encoder and against the OIDs inside the
+   vendored keys. -}
+import array as A
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import xcrypto.testkit.wycheproof.{asBytes, lenField}
+
+-- # TLVs
+
+-- | The minimal DER length field of `n` (X.690 § 10.1).
+export
+lengthField : Int -> Bytes
+lengthField n = asBytes (lenField n)
+
+-- | An element: the identifier byte `tag`, the minimal length of `content`, and `content`.
+export
+tlv : Int -> Bytes -> Bytes
+tlv tag content =
+  B.concat [asBytes [tag], lengthField (B.length content), content]
+
+-- | A SEQUENCE of `parts`, each already an element.
+export
+sequenceOf : List Bytes -> Bytes
+sequenceOf parts = tlv 0x30 (B.concat parts)
+
+-- | An INTEGER whose content is exactly `content`, with no minimality fix-up.
+export
+integerOf : Bytes -> Bytes
+integerOf content = tlv 0x02 content
+
+-- | The index of the first byte of `raw` from `i` that is not zero, else its length.
+firstNonZero : Array Int -> Int -> Int
+firstNonZero raw i =
+  if i >= arrayLength raw || raw[i] /= 0 then i else firstNonZero raw (i + 1)
+
+{- | A non-negative INTEGER from its big-endian magnitude: leading zero bytes
+   dropped, and one zero byte added when the top bit would read as a sign; no
+   magnitude is zero. -}
+export
+unsignedInteger : Bytes -> Bytes
+unsignedInteger magnitude =
+  let raw = B.toArray magnitude
+  let skip = firstNonZero raw 0
+  let digits =
+    B.fromArrayAssumeByteDomain (A.sliceClamped skip (arrayLength raw) raw)
+  if skip == arrayLength raw then
+    integerOf (asBytes [0])
+  else if raw[skip] >= 0x80 then
+    integerOf (B.concat [asBytes [0], digits])
+  else
+    integerOf digits
+
+-- | A BIT STRING of `bytes` with `unused` unused bits in the last byte, not checked.
+export
+bitStringUnused : Int -> Bytes -> Bytes
+bitStringUnused unused bytes = tlv 0x03 (B.concat [asBytes [unused], bytes])
+
+-- | A BIT STRING of `bytes` with no unused bits.
+export
+bitStringOf : Bytes -> Bytes
+bitStringOf bytes = bitStringUnused 0 bytes
+
+-- | An OCTET STRING of `bytes`.
+export
+octetStringOf : Bytes -> Bytes
+octetStringOf bytes = tlv 0x04 bytes
+
+-- | NULL.
+export
+nullOf : Bytes
+nullOf = tlv 0x05 (asBytes [])
+
+-- # OBJECT IDENTIFIER
+
+-- | The base-128 bytes of `n`, most significant first, every byte but the last with its top bit set.
+base128 : Int -> List Int
+base128 n = reverse (low n :: highs (n / 128))
+  where
+    low m = m % 128
+    highs m = if m == 0 then [] else m % 128 + 128 :: highs (m / 128)
+
+-- | The content of the OBJECT IDENTIFIER of `arcs`, `None` when no OID has them.
+export
+oidContent : List Int -> Option Bytes
+oidContent (first :: second :: rest) =
+  if first < 0 || first > 2 || second < 0 || first < 2 && second >= 40 then
+    None
+  else if any (< 0) rest then
+    None
+  else
+    Some (asBytes (flatMap base128 (first * 40 + second :: rest)))
+oidContent _ = None
+
+-- | The OBJECT IDENTIFIER element of `arcs`.
+export
+oidOf : List Int -> Option Bytes
+oidOf arcs = map (tlv 0x06) (oidContent arcs)
+
+-- # Structures
+
+{- | An AlgorithmIdentifier: `oid` (an OBJECT IDENTIFIER element) and, when
+   given, `parameters` (one element). -}
+export
+algorithmIdentifierOf : Bytes -> Option Bytes -> Bytes
+algorithmIdentifierOf oid parameters =
+  sequenceOf (oid :: optionOr [] (map (p => [p]) parameters))
+
+{- | An RSAPublicKey: the unsigned INTEGERs of the modulus and the exponent,
+   given as big-endian magnitudes. -}
+export
+rsaPublicKey : Bytes -> Bytes -> Bytes
+rsaPublicKey modulus exponent =
+  sequenceOf [unsignedInteger modulus, unsignedInteger exponent]
+
+-- | A SubjectPublicKeyInfo: an AlgorithmIdentifier element and the BIT STRING of `key`.
+export
+subjectPublicKeyInfo : Bytes -> Bytes -> Bytes
+subjectPublicKeyInfo algorithm key = sequenceOf [algorithm, bitStringOf key]

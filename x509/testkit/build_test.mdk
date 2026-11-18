@@ -1,0 +1,189 @@
+{- | `testkit.build` against the encodings X.690 and RFC 5280 give, each
+   function with its own rows.
+
+   Every expected value is the bytes written in the standard's own examples
+   or worked by hand from its rule (a length of 128 is `81 80`, the OID
+   `2.999.3` is `88 37 03` in X.690 § 8.19.5); none is read back from the
+   reader under test. The rows are pure and also run under the interpreter.
+   The builder is held against the vendored keys' own encodings in
+   `algorithms_test`, which rebuilds each of the 238 and compares the bytes. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{replicate}
+import test.{expectAll, expectEqual}
+import testkit.build.{
+  algorithmIdentifierOf,
+  bitStringOf,
+  bitStringUnused,
+  integerOf,
+  lengthField,
+  nullOf,
+  octetStringOf,
+  oidContent,
+  oidOf,
+  rsaPublicKey,
+  sequenceOf,
+  subjectPublicKeyInfo,
+  tlv,
+  unsignedInteger,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+
+test "lengthField is the minimal definite form" = expectRows [
+  ("0", expectEqual (asBytes [0]) (lengthField 0)),
+  ("127", expectEqual (asBytes [0x7f]) (lengthField 127)),
+  ("128", expectEqual (asBytes [0x81, 0x80]) (lengthField 128)),
+  ("255", expectEqual (asBytes [0x81, 0xff]) (lengthField 255)),
+  ("256", expectEqual (asBytes [0x82, 1, 0]) (lengthField 256)),
+  ("65535", expectEqual (asBytes [0x82, 0xff, 0xff]) (lengthField 65535)),
+  ("65536", expectEqual (asBytes [0x83, 1, 0, 0]) (lengthField 65536)),
+]
+
+test "tlv is the tag, the length of the content, and the content" = expectRows [
+  ("empty content", expectEqual (asBytes [4, 0]) (tlv 4 (asBytes []))),
+  (
+    "two bytes",
+    expectEqual (asBytes [0x80, 2, 7, 8]) (tlv 0x80 (asBytes [7, 8])),
+  ),
+  (
+    "128 bytes take a long length",
+    expectEqual
+      (asBytes ([4, 0x81, 0x80] ++ replicate 128 9))
+      (tlv 4 (asBytes (replicate 128 9))),
+  ),
+]
+
+test "sequenceOf concatenates its parts under 30" = expectRows [
+  ("none", expectEqual (asBytes [0x30, 0]) (sequenceOf [])),
+  (
+    "two",
+    expectEqual
+      (asBytes [0x30, 5, 2, 1, 5, 5, 0])
+      (sequenceOf [integerOf (asBytes [5]), nullOf]),
+  ),
+]
+
+test "integerOf keeps its content; unsignedInteger drops leading zeros and guards the sign bit" = expectRows
+  [
+    (
+      "integerOf 80",
+      expectEqual (asBytes [2, 1, 0x80]) (integerOf (asBytes [0x80])),
+    ),
+    (
+      "0x7f",
+      expectEqual (asBytes [2, 1, 0x7f]) (unsignedInteger (asBytes [0x7f])),
+    ),
+    (
+      "0x80 gets a zero byte",
+      expectEqual (asBytes [2, 2, 0, 0x80]) (unsignedInteger (asBytes [0x80])),
+    ),
+    (
+      "00 80 keeps one",
+      expectEqual
+        (asBytes [2, 2, 0, 0x80])
+        (unsignedInteger (asBytes [0, 0x80])),
+    ),
+    (
+      "00 00 05 loses both",
+      expectEqual (asBytes [2, 1, 5]) (unsignedInteger (asBytes [0, 0, 5])),
+    ),
+    (
+      "empty is zero",
+      expectEqual (asBytes [2, 1, 0]) (unsignedInteger (asBytes [])),
+    ),
+    (
+      "00 is zero",
+      expectEqual (asBytes [2, 1, 0]) (unsignedInteger (asBytes [0])),
+    ),
+  ]
+
+test "bitStringOf puts the unused count first; octetStringOf and nullOf" = expectRows
+  [
+    (
+      "no unused bits",
+      expectEqual
+        (asBytes [3, 3, 0, 0xaa, 0xbb])
+        (bitStringOf (asBytes [0xaa, 0xbb])),
+    ),
+    ("empty", expectEqual (asBytes [3, 1, 0]) (bitStringOf (asBytes []))),
+    (
+      "1 unused bit, as asked",
+      expectEqual (asBytes [3, 2, 1, 0xaa]) (bitStringUnused 1 (asBytes [0xaa])),
+    ),
+    (
+      "an unused count of 8 is not checked",
+      expectEqual (asBytes [3, 2, 8, 0xaa]) (bitStringUnused 8 (asBytes [0xaa])),
+    ),
+    (
+      "octetStringOf",
+      expectEqual (asBytes [4, 2, 1, 2]) (octetStringOf (asBytes [1, 2])),
+    ),
+    ("nullOf", expectEqual (asBytes [5, 0]) nullOf),
+  ]
+
+test "oidContent and oidOf encode arcs as X.690 § 8.19 does" = expectRows [
+  (
+    "1.2.840",
+    expectEqual (Some (asBytes [0x2a, 0x86, 0x48])) (oidContent [1, 2, 840]),
+  ),
+  (
+    "2.999.3 (X.690 § 8.19.5)",
+    expectEqual (Some (asBytes [0x88, 0x37, 3])) (oidContent [2, 999, 3]),
+  ),
+  (
+    "1.2.840.113549: a three-byte arc",
+    expectEqual
+      (Some (asBytes [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d]))
+      (oidContent [1, 2, 840, 113549]),
+  ),
+  ("0.39", expectEqual (Some (asBytes [39])) (oidContent [0, 39])),
+  ("2.0", expectEqual (Some (asBytes [80])) (oidContent [2, 0])),
+  ("2.40", expectEqual (Some (asBytes [120])) (oidContent [2, 40])),
+  (
+    "an arc of 0 after the first two",
+    expectEqual (Some (asBytes [0x2a, 0])) (oidContent [1, 2, 0]),
+  ),
+  (
+    "oidOf adds the tag and the length",
+    expectEqual (Some (asBytes [6, 3, 0x2a, 0x86, 0x48])) (oidOf [1, 2, 840]),
+  ),
+  ("no arcs", expectEqual None (oidContent [])),
+  ("one arc", expectEqual None (oidContent [1])),
+  ("first arc 3", expectEqual None (oidContent [3, 1])),
+  ("1.40", expectEqual None (oidContent [1, 40])),
+  ("a negative second arc", expectEqual None (oidContent [0, -1])),
+  ("a negative later arc", expectEqual None (oidContent [1, 2, -3])),
+  ("oidOf of no arcs", expectEqual None (oidOf [])),
+]
+
+-- | `1.2.840` as an OBJECT IDENTIFIER element.
+someOid : Bytes
+someOid = asBytes [6, 3, 0x2a, 0x86, 0x48]
+
+test "algorithmIdentifier is a SEQUENCE of the OID and the parameters when given" = expectRows
+  [
+    (
+      "no parameters",
+      expectEqual
+        (asBytes [0x30, 5, 6, 3, 0x2a, 0x86, 0x48])
+        (algorithmIdentifierOf someOid None),
+    ),
+    (
+      "NULL parameters",
+      expectEqual
+        (asBytes [0x30, 7, 6, 3, 0x2a, 0x86, 0x48, 5, 0])
+        (algorithmIdentifierOf someOid (Some nullOf)),
+    ),
+  ]
+
+test "rsaPublicKey is a SEQUENCE of two unsigned INTEGERs; subjectPublicKeyInfo wraps an identifier and a BIT STRING" = expectAll
+  [
+    expectEqual
+      (asBytes [0x30, 9, 2, 2, 0, 0xc3, 2, 3, 1, 0, 1])
+      (rsaPublicKey (asBytes [0xc3]) (asBytes [1, 0, 1])),
+    expectEqual
+      (asBytes [0x30, 11, 0x30, 2, 5, 0, 3, 5, 0, 1, 2, 3, 4])
+      (subjectPublicKeyInfo
+        (algorithmIdentifierOf nullOf None)
+        (asBytes [1, 2, 3, 4])),
+  ]
