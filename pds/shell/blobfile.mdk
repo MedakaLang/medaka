@@ -208,6 +208,15 @@ sidecarOk path leaf = match stripSuffix mimeSuffix leaf
   None => Err "blobfile: \{path}: not a MIME sidecar"
   Some base => map (_ => ()) (cidForName path base)
 
+-- The text of the sidecar at `path`, which must be a regular file: opening a
+-- fifo for reading blocks until a writer appears, and a sidecar that is not a
+-- file is as good as one that is missing.
+readSidecar : (path : String) -> <FileRead path> Result String String
+readSidecar path = match statFile path
+  Ok (_, _, True, _) => readFile path
+  Ok _ => Err "\{path} is not a regular file"
+  Err message => Err message
+
 readLeaves : (shardPath : String @FileRead*) ->
   List String ->
   List (Cid, String, Bytes) ->
@@ -220,7 +229,7 @@ readLeaves shardPath (leaf :: rest) acc =
     Ok () => readLeaves shardPath rest acc
   else match cidForName path leaf
     Err message => Err message
-    Ok cid => match readFile "\{path}\{mimeSuffix}"
+    Ok cid => match readSidecar "\{path}\{mimeSuffix}"
       -- The bytes are here and the type they were stored under is not, so
       -- there is nothing to serve this blob AS. It is skipped as residue; see
       -- the module's "Residue" note for why that is not a failed read.

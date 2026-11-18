@@ -138,7 +138,7 @@ suites =
       ("account_status_test", (38, NativeCapability)),
       -- spawns mktemp, rm, cp, ln, mkfifo and chmod for its scratch
       -- directories, and signs a genesis commit through `buildCommit`
-      ("account_export_test", (20, NativeCapability)),
+      ("account_export_test", (21, NativeCapability)),
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
       -- spawns mktemp and rm for its scratch directories
@@ -654,7 +654,7 @@ test "pds/test/account_add_test.mdk executed >= 51 assertions" =
 test "pds/test/account_status_test.mdk executed >= 38 assertions" =
   floorExpectation "account_status_test"
 
-test "pds/test/account_export_test.mdk executed >= 20 assertions" =
+test "pds/test/account_export_test.mdk executed >= 21 assertions" =
   floorExpectation "account_export_test"
 
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =

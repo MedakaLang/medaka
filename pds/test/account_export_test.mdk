@@ -758,6 +758,12 @@ test "the bundle holds exactly the account's files and its key, no sessions, no 
         (map ((path, mode) => (path, expectEqual 384 mode)) facts.modes),
     ])
 
+test "a blob whose sidecar is a fifo is skipped as the start skips a blob with no sidecar, and never opened" = expectInScratch
+  (scratch => expectEqual (Ok (Ok (filter (/= WriteBlobs) allSteps))) (do
+    () <- hostedIn scratch
+    () <- leafReplacedByFifo "\{homeIn scratch}/blobs" ".mime"
+    Ok (map stepsOf (exportIn scratch))))
+
 -- # Every refusal leaves the three trees byte-identical
 
 -- A copy of `base` at `root`, every mode kept.
@@ -933,6 +939,13 @@ refusals = [
     isAccountRefused,
   ),
   (
+    "block-leaf-fifo",
+    True,
+    didExported,
+    root => leafReplacedByFifo "\{homeIn root}/blocks" "",
+    isAccountRefused,
+  ),
+  (
     "blobs-dangling-link",
     True,
     didExported,
@@ -960,6 +973,14 @@ refusals = [
         "1111111111111111111111111111111111111111111111111111111111111111\n",
     isAccountRefused,
   ),
+]
+
+-- The first regular file under `dir` whose name ends in `suffix`, made a fifo
+-- in its place.
+leafReplacedByFifo : String -> String -> <Exec> Result String Unit
+leafReplacedByFifo dir suffix = run "sh" [
+  "-c",
+  "f=$(find \{dir} -type f -name '*\{suffix}' | sort | head -1) && rm -f \"$f\" && mkfifo \"$f\"",
 ]
 
 -- `name` of `dir` made a fifo in place of what was there.
