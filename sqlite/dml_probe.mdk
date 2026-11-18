@@ -25,6 +25,7 @@
 --     medaka build sqlite/dml_probe.mdk -o /tmp/dmlprobe && /tmp/dmlprobe
 
 import lib.sqlstmt.{parseStmt, renderStmt}
+import string.{join}
 import demo_support.{bullet, verdict}
 
 -- ---------------------------------------------------------------------------
@@ -288,8 +289,22 @@ rejectFails = flatMap checkReject rejectCorpus
 allFails : List String
 allFails = renderFails ++ nameFails ++ rejectFails
 
+-- With the word `render` and statements as arguments, one line per statement: the
+-- text `renderStmt` gives its parse, or `-` where it does not parse.  The render
+-- row of `dml_oracle_test` hands these texts to `sqlite3`.  With no arguments the
+-- three corpora run.
 main : <Stdout> Unit
-main =
+main = match args ()
+  "render" :: statements => println (join "\n" (map renderLine statements))
+  _ => runCorpora ()
+
+renderLine : String -> String
+renderLine sql = match parseStmt sql
+  Err _ => "-"
+  Ok st => renderStmt st
+
+runCorpora : Unit -> <Stdout> Unit
+runCorpora () =
   println
     "render : \{intToString (length renderCorpus - length renderFails)}/\{intToString (length renderCorpus)} ok"
   println

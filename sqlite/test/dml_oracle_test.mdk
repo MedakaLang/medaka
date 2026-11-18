@@ -88,6 +88,12 @@ import test.sql_corpus.{
   corpus,
   declinedGrammar,
   declinedStatements,
+  frontClockWords,
+  frontCore,
+  frontGrammar,
+  frontInternal,
+  frontQuotedNames,
+  frontRenderDivergences,
   kwPositions,
   kwPositionCases,
   corpusSeeds,
@@ -158,6 +164,7 @@ sharedDemos = [
   ("sqlite/update_demo.mdk", []),
   ("sqlite/update_expr_demo.mdk", ["--allow-internal"]),
   ("sqlite/dml_probe.mdk", []),
+  ("sqlite/sqlparse_probe.mdk", []),
 ]
 
 sharedBuildsCell : Ref (Option (List (String, Result String String)))
@@ -1894,6 +1901,7 @@ corpusClasses = [
   ("Kw", Kw),
   ("ResultRef", ResultRef),
   ("Refusal", Refusal),
+  ("Front", Front),
 ]
 
 -- How many neighbours of a sorted list are equal.
@@ -3072,6 +3080,7 @@ inSample : Case -> Bool
 inSample k =
   not (any (== k.statement) keptRefusals)
     && not (any (== k.statement) clockStatements)
+    && not (any (== k) frontInternal)
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3170,6 +3179,8 @@ keptDivergences =
     ++ keptStatement "notnull" coalesceArityStatement 1 0 "K2"
     ++ keptStatement "notnull" pastInt64Statement 20 sqlErrorCode "K2"
     ++ keptCases "K2" 0 sqlErrorCode declinedGrammar
+    ++ keptCases "K2" 0 sqlErrorCode frontGrammar
+    ++ keptCases "K2" 0 sqlErrorCode frontClockWords
     ++ keptCases "K6" corruptCode unsupportedCode corruptSchemaStatements
     ++ keptCases "K7" corruptCode unsupportedCode corruptIndexWrites
     ++ keptCases "K7" corruptCode unsupportedCode corruptTableWrites
@@ -3310,6 +3321,18 @@ test "corpus: each keyword bare as a result column, an INSERT column, a table an
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
   corpusDiffRow Cmp 6
 
+-- The front-end class: `sqlite3` and the CLI agree, both refuse alike, or the
+-- difference is one the design keeps (a clock word, a literal the grammar
+-- declines, a subquery or a chained comparison the engine declines).  Every
+-- statement runs but the quoted names, which are most of the class: every third
+-- of them runs, and the census runs all.  The statements that exit with the
+-- internal-error status are not graded here (`frontInternal`).
+test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
+  gradeCorpusRun (corpusDiffCases (filter inSample frontRowCases))
+
+frontRowCases : List Case
+frontRowCases = frontCore ++ everyNth 3 frontQuotedNames
+
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
 
@@ -3386,3 +3409,126 @@ gradeCompoundRefusals (Ok out) =
 
 test "corpus: IN over a compound that dedups by a type other than IN's is refused and leaves the file as it was" =
   gradeCompoundRefusals (compoundRefusalFacts ())
+
+-- # A render graded by `sqlite3`
+--
+-- `dml_probe render` prints, for each statement it is given, the text `renderStmt`
+-- gives its parse.  `sqlite3` runs the statement and then its render, each on a copy
+-- of the statement's seed, and the two must answer alike: a render that changed what
+-- the statement means shows in `sqlite3`'s answer, which the library's own reader
+-- never judges.  The front-end class runs as its corpus row does, and every
+-- fourteenth statement of each other class.
+
+renderRowCases : List Case
+renderRowCases =
+  frontRowCases
+    ++ flatMap
+      (c => everyNth 14 (corpus c))
+      [Cmp, Rid, Name, Kw, ResultRef, Refusal]
+
+-- The query that writes, for a database, one `SELECT` per table printing every cell
+-- with its storage class.  The schema text itself is not compared: a render quotes
+-- names the statement wrote bare.
+tableDumpSql : String
+tableDumpSql =
+  "select 'select '||quote(m.name)||', _rowid_, '||coalesce((select group_concat('quote(\"'||replace(c.name,'\"','\"\"')||'\"), typeof(\"'||replace(c.name,'\"','\"\"')||'\")', ', ') from pragma_table_info(m.name) c), '1')||' from \"'||replace(m.name,'\"','\"\"')||'\" order by _rowid_;' from sqlite_master m where m.type='table' order by m.name;"
+
+-- `$1` is the scratch directory, `$2` the seed scripts, `$3` the table dump query,
+-- then `seed statement render` triples.  A statement and its render must exit alike,
+-- and where both ran, answer alike and leave the same tables.
+renderJudgeScript : String
+renderJudgeScript = join "\n" [
+  "d=$1; seeds=$2; gen=$3; shift 3",
+  "mkdir -p \"$d\"",
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  "dump() { sqlite3 \"$1\" \"$gen\" > \"$d/gen.sql\" 2>&1; { cat \"$d/gen.sql\"; echo 'PRAGMA integrity_check;'; } | sqlite3 \"$1\" 2>&1; }",
+  "n=0",
+  "while [ $# -ge 3 ]; do",
+  "  seed=$1; stmt=$2; render=$3; shift 3; n=$((n+1)); b=\"$d/base.$seed.db\"",
+  "  [ -f \"$b\" ] || : > \"$b\"",
+  "  cp \"$b\" \"$d/s.db\"; cp \"$b\" \"$d/r.db\"",
+  "  sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?",
+  "  sqlite3 \"$d/r.db\" \"$render\" >\"$d/r.out\" 2>\"$d/r.err\"; rr=$?",
+  "  v=SAME",
+  "  if [ $sr -ne $rr ]; then v=STATUS",
+  "  elif [ $sr -eq 0 ]; then",
+  "    if printf '%s\\n%s' \"$stmt\" \"$render\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/r.out\" \"$d/r.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/r.out\" > \"$d/r.cmp\"; fi",
+  "    cmp -s \"$d/s.cmp\" \"$d/r.cmp\" || v=ANSWER",
+  "    dump \"$d/s.db\" > \"$d/s.dump\"",
+  "    dump \"$d/r.db\" > \"$d/r.dump\"",
+  "    cmp -s \"$d/s.dump\" \"$d/r.dump\" || v=TABLES",
+  "  fi",
+  "  [ $v = SAME ] || printf 'FAIL\\t%s\\t%s\\t%s\\t%s\\t[sqlite3 on the statement %s: %s | on the render %s: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$render\" $sr \"$(head -c 80 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" $rr \"$(head -c 80 \"$d/r.out\" \"$d/r.err\" | tr '\\n' ' ')\"",
+  "done",
+  "echo \"ran $n\"",
+]
+
+-- The statements the library parses, each with its seed and its render.
+renderTriples : List Case -> List String -> List String
+renderTriples cases renders = flatMap renderTriple (zip cases renders)
+
+renderTriple : (Case, String) -> List String
+renderTriple (k, r) = if r == "-" then [] else [caseSeed k, k.statement, r]
+
+renderJudgeFacts : Unit -> <Exec, FileRead, IO> Result String String
+renderJudgeFacts () = do
+  probe <- dmlProbeBin ()
+  dir <- rowScratch "dml-render"
+  let statements = map (k => k.statement) renderRowCases
+  said <- spawnOut corpusTimeoutSeconds probe ("render" :: statements)
+  let renders = outLines said
+  finishScratch
+    [dir]
+    (if length renders == length statements then
+      spawnOut
+        corpusTimeoutSeconds
+        "sh"
+        (["-c", renderJudgeScript, "sh", dir, seedBlob, tableDumpSql]
+          ++ renderTriples renderRowCases renders)
+    else
+      Err
+        "dml_probe render printed \{intToString (length renders)} lines for \{intToString (length statements)} statements")
+
+-- The statement of a `FAIL` line: verdict, seed, statement, render.
+failedStatement : String -> String
+failedStatement line = match split "\t" line
+  _ :: _ :: _ :: stmt :: _ => stmt
+  _ => line
+
+-- The statements whose render `sqlite3` reads differently are the ones
+-- `frontRenderDivergences` lists, no more and no fewer: a render that is fixed
+-- leaves the list.
+gradeRenders : Result String String -> Expectation
+gradeRenders (Err e) =
+  Fail e "the render run finished" "the render run did not finish"
+gradeRenders (Ok out) = expectAll [
+  expectEqual
+    (sort (map (k => k.statement) frontRenderDivergences))
+    (sort (map failedStatement (filter (startsWith "FAIL") (outLines out)))),
+  expectSatisfies
+    "the run reached its end"
+    (any (startsWith "ran "))
+    (outLines out),
+]
+
+test "render: sqlite3 answers the render of each statement the library parses as it answers the statement" =
+  gradeRenders (renderJudgeFacts ())
+
+-- # The expression probe
+
+-- `sqlite/sqlparse_probe.mdk` round-trips and precedence-checks the expression
+-- grammar; like `dml_probe` it prints its verdict on the last line.
+sqlparseProbeFacts : Unit -> <Exec, IO> Result String String
+sqlparseProbeFacts () = do
+  probe <- sharedBin () "sqlite/sqlparse_probe.mdk"
+  spawnOut queryTimeoutSeconds probe []
+
+test "sqlparse probe: every expression round-trips and every precedence case is the tree it should be" =
+  match sqlparseProbeFacts ()
+    Err e => Fail e "the probe ran" "the probe did not run"
+    Ok out =>
+      if contains "TOTAL: PASS" out then
+        Pass "TOTAL: PASS" "TOTAL: PASS"
+      else
+        Fail (trim out) "TOTAL: PASS" (trim out)
