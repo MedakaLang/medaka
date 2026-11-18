@@ -1,0 +1,133 @@
+{- | A builder of TLS presentation-language bytes (RFC 8446 § 3) for the tests
+   of the `tls` project.
+
+   It writes the bytes a reader is graded against, so it imports no module of
+   `tls/lib`: what it builds is never produced by the code it checks. It
+   takes the stdlib and `xcrypto.testkit.wycheproof` for a list of byte
+   values. Every function builds one field or one structure from parts the
+   caller chose.
+
+   A length prefix is a field of its own: `prefixed` writes any declared
+   length in front of any content, so a row can carry a vector whose length
+   is above its ceiling, below its floor, or longer than the bytes that
+   follow. `vectorOf` is the honest case, whose prefix is the content's own
+   length. -}
+import bytes.{Bytes}
+import bytes as B
+import xcrypto.testkit.wycheproof.{asBytes}
+
+-- # Numbers
+
+-- | `n` raised... the largest value that `width` bytes hold, plus one.
+span : Int -> Int
+span width = if width <= 0 then 1 else 256 * span (width - 1)
+
+-- | The bytes of `n` in `width` bytes, big-endian; `Err` when `width` is not
+-- 1 to 4 or `n` does not fit in `width` bytes.
+export
+numberChecked : Int -> Int -> Result String Bytes
+numberChecked width n =
+  if width < 1 || width > 4 then
+    Err "a number is 1 to 4 bytes, not \{intToString width}"
+  else if n < 0 || n >= span width then
+    Err "\{intToString n} does not fit in \{intToString width} bytes"
+  else
+    Ok (asBytes (map (i => n / span (width - 1 - i) % 256) [0..width]))
+
+{- | The bytes of `n` in `width` bytes, big-endian. A value that does not fit
+   is a fault of the test, which stops. -}
+export
+number : Int -> Int -> Bytes
+number width n = match numberChecked width n
+  Err why => panic why
+  Ok bytes => bytes
+
+-- | A `uint8`.
+export
+uint8 : Int -> Bytes
+uint8 n = number 1 n
+
+-- | A `uint16`.
+export
+uint16 : Int -> Bytes
+uint16 n = number 2 n
+
+-- | A `uint24`.
+export
+uint24 : Int -> Bytes
+uint24 n = number 3 n
+
+-- | A `uint32`.
+export
+uint32 : Int -> Bytes
+uint32 n = number 4 n
+
+-- # Vectors
+
+{- | `content` behind a length prefix of `width` bytes that says `declared`,
+   whatever `content` holds. -}
+export
+prefixed : Int -> Int -> Bytes -> Bytes
+prefixed width declared content = B.concat [number width declared, content]
+
+-- | `content` behind a `width`-byte prefix of its own length.
+export
+vectorOf : Int -> Bytes -> Bytes
+vectorOf width content = prefixed width (B.length content) content
+
+-- | The vector of `parts`, concatenated, behind a `width`-byte prefix.
+export
+vectorOfParts : Int -> List Bytes -> Bytes
+vectorOfParts width parts = vectorOf width (B.concat parts)
+
+-- # Structures
+
+{- | A handshake message: the type byte, and `body` behind a three-byte
+   length (RFC 8446 § 4). -}
+export
+handshakeOf : Int -> Bytes -> Bytes
+handshakeOf msgType body = B.concat [uint8 msgType, vectorOf 3 body]
+
+{- | A record: the content type, the legacy version, and `fragment` behind a
+   two-byte length (RFC 8446 § 5.1). -}
+export
+recordOf : Int -> Int -> Bytes -> Bytes
+recordOf contentType version fragment =
+  B.concat [uint8 contentType, uint16 version, vectorOf 2 fragment]
+
+-- | An extension: its type and its data behind a two-byte length (§ 4.2).
+export
+extensionOf : Int -> Bytes -> Bytes
+extensionOf extType extData = B.concat [uint16 extType, vectorOf 2 extData]
+
+-- | An extension block: `extensions` behind a two-byte length.
+export
+extensionBlockOf : List Bytes -> Bytes
+extensionBlockOf extensions = vectorOfParts 2 extensions
+
+{- | A ServerHello body (RFC 8446 § 4.1.3): the legacy version, the 32-byte
+   `random`, the session id echoed, the cipher suite, the compression byte
+   and the extension block. -}
+export
+serverHelloBody : Int -> Bytes -> Bytes -> Int -> Int -> List Bytes -> Bytes
+serverHelloBody version random sessionId suite compression extensions = B.concat
+  [
+    uint16 version,
+    random,
+    vectorOf 1 sessionId,
+    uint16 suite,
+    uint8 compression,
+    extensionBlockOf extensions,
+  ]
+
+{- | A Certificate body (RFC 8446 § 4.4.2): the request context, and the
+   entries, each a certificate (cert_data in the RFC) and its extension block. -}
+export
+certificateBody : Bytes -> List (Bytes, List Bytes) -> Bytes
+certificateBody context entries = B.concat [
+  vectorOf 1 context,
+  vectorOfParts 3 (map entry entries),
+]
+  where
+    entry (certData, extensions) =
+      B.concat [vectorOf 3 certData, extensionBlockOf extensions]

@@ -1,0 +1,104 @@
+{- | The code points `lib` names, held against RFC 8446 Appendix B.
+
+   Each `AlertDescription` is named by its `Display` (the RFC's own name) and
+   numbered by its `descriptionCode`, and the two levels by the lower-cased
+   name of their constructor; the pair is looked up as a whole token
+   `name(value)` in the Appendix B of the vendored RFC. So no table of codes
+   is typed here: a code moved in `lib.alert` is a token the RFC does not
+   have. The reading direction is held too: `descriptionOf` and `levelOf` of
+   each code give back the value that named it.
+
+   Every row reads the vendored file, so this runs natively only. -}
+import string.{toLower}
+import test.{expectAll, expectEqual, expectFalse, expectTrue}
+import testkit.rfc8446.{hasToken, withVendoredAppendixB}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.alert.{
+  AlertDescription(..),
+  AlertLevel(..),
+  descriptionCode,
+  descriptionOf,
+  levelCode,
+  levelOf,
+}
+
+-- | Every named description, each once.
+descriptions : List AlertDescription
+descriptions = [
+  CloseNotify,
+  UnexpectedMessage,
+  BadRecordMac,
+  RecordOverflow,
+  HandshakeFailure,
+  BadCertificate,
+  UnsupportedCertificate,
+  CertificateRevoked,
+  CertificateExpired,
+  CertificateUnknown,
+  IllegalParameter,
+  UnknownCa,
+  AccessDenied,
+  DecodeError,
+  DecryptError,
+  ProtocolVersion,
+  InsufficientSecurity,
+  InternalError,
+  InappropriateFallback,
+  UserCanceled,
+  MissingExtension,
+  UnsupportedExtension,
+  UnrecognizedName,
+  BadCertificateStatusResponse,
+  UnknownPskIdentity,
+  CertificateRequired,
+  NoApplicationProtocol,
+]
+
+-- | Both named levels.
+levels : List AlertLevel
+levels = [Warning, Fatal]
+
+-- | The RFC's name of a level: its constructor's name in lower case.
+levelName : AlertLevel -> String
+levelName level = toLower (debug level)
+
+test "alert: each of the 27 descriptions is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 27 (length descriptions),
+    expectRows
+      (map
+        (d =>
+          (display d, expectTrue (hasToken (display d) (descriptionCode d) b)))
+        descriptions),
+  ])
+
+test "domain: each of the 27 descriptions reads back from its code" = expectAll
+  [
+    expectEqual 27 (length descriptions),
+    expectRows
+      (map
+        (d => (display d, expectEqual d (descriptionOf (descriptionCode d))))
+        descriptions),
+  ]
+
+test "alert: a description with another code than its own is not in Appendix B" = withVendoredAppendixB
+  (b =>
+    expectRows
+      (map
+        (d => (
+          display d,
+          expectFalse (hasToken (display d) (descriptionCode d + 1) b),
+        ))
+        descriptions))
+
+test "alert: the two levels are whole tokens of Appendix B and read back" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 2 (length levels),
+    expectRows
+      (map
+        (l =>
+          (levelName l, expectTrue (hasToken (levelName l) (levelCode l) b)))
+        levels),
+    expectRows
+      (map (l => (levelName l, expectEqual l (levelOf (levelCode l)))) levels),
+  ])

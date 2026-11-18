@@ -1,0 +1,319 @@
+{- | `testkit.rfc8448` against the counts the RFC 8448 text itself gives.
+
+   The vendored rows read the real file: 527 labelled blocks, every byte
+   count equal to the octet count the text states; 41 records, each
+   `complete record` with a length field equal to its bytes, 14 of them
+   plaintext (the fragment is the payload) and 27 protected (the length is
+   the payload and 17); and the server payload of the first trace, 657
+   octets, which the text splits over a page break, read whole. The
+   expected figures are typed here from the census of the RFC text and the
+   loader's own data is what they are compared with, behind a guard that
+   the data is not empty.
+
+   The constructed rows are pure and also run under the interpreter
+   (`medaka test --engines eval,native --filter domain:`); the vendored rows
+   read a file and run natively only. -}
+import bytes.{Bytes}
+import bytes as B
+import string.{unlines}
+import test.{expectAll, expectEqual, expectNotEqual}
+import testkit.rfc8448.{
+  Block(..),
+  RecordPair(..),
+  blocksOf,
+  recordsOf,
+  withVendoredBlocks,
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+
+-- # Fields of a record
+
+-- | The bytes of `b`, as numbers.
+numbers : Bytes -> List Int
+numbers b = toList (B.toArray b)
+
+-- | The content type of a record's header.
+typeOf : RecordPair -> Int
+typeOf r = match numbers (B.take 1 r.record)
+  [t] => t
+  _ => -1
+
+-- | The legacy record version of a record's header.
+versionOf : RecordPair -> Int
+versionOf r = match numbers (B.sliceClamped 1 3 r.record)
+  [high, low] => high * 256 + low
+  _ => -1
+
+-- | The length field of a record's header.
+lengthOf : RecordPair -> Int
+lengthOf r = match numbers (B.sliceClamped 3 5 r.record)
+  [high, low] => high * 256 + low
+  _ => -1
+
+-- | Whether the length field says how many bytes follow the header.
+lengthIsHonest : RecordPair -> Bool
+lengthIsHonest r = lengthOf r == B.length r.record - 5
+
+-- | Whether the record's fragment is its payload.
+fragmentIsPayload : RecordPair -> Bool
+fragmentIsPayload r = B.drop 5 r.record == r.payload
+
+-- | Whether the length field is the payload and a 16-byte tag and the
+-- inner content type (RFC 8446 § 5.2).
+lengthIsPayloadAnd17 : RecordPair -> Bool
+lengthIsPayloadAnd17 r = lengthOf r == B.length r.payload + 17
+
+-- | Whether the block says as many octets as it holds.
+statesItsLength : Block -> Bool
+statesItsLength b = B.length b.content == b.stated
+
+-- | How many of `xs` satisfy `p`.
+countOf : (a -> Bool) -> List a -> Int
+countOf p xs = count p xs
+
+-- | The type and body length of each handshake message in `payload`.
+messageHeaders : Int -> Bytes -> List (Int, Int)
+messageHeaders at payload = match numbers (B.sliceClamped at (at + 4) payload)
+  [msgType, a, b, c] =>
+    let n = a * 65536 + b * 256 + c
+    (msgType, n) :: messageHeaders (at + 4 + n) payload
+  _ => []
+
+-- # The vendored file
+
+test "vendored: 527 labelled blocks, each holding as many bytes as it states" = withVendoredBlocks
+  (blocks => expectAll [
+    expectNotEqual 0 (length blocks),
+    expectEqual 527 (length blocks),
+    expectEqual 0 (countOf (b => not (statesItsLength b)) blocks),
+  ])
+
+test "vendored: 41 records, each complete record's length field its bytes after the header" = withVendoredBlocks
+  (blocks =>
+    let records = recordsOf blocks
+    expectAll [
+      expectNotEqual 0 (length records),
+      expectEqual 41 (length records),
+      expectEqual 41 (countOf lengthIsHonest records),
+    ])
+
+test "vendored: 14 plaintext records carry their payload, 27 protected ones the payload and 17" = withVendoredBlocks
+  (blocks =>
+    let records = recordsOf blocks
+    let plaintext = filter (r => typeOf r /= 23) records
+    let protected = filter (r => typeOf r == 23) records
+    expectAll [
+      expectNotEqual 0 (length records),
+      expectEqual 14 (length plaintext),
+      expectEqual 14 (countOf fragmentIsPayload plaintext),
+      expectEqual 27 (length protected),
+      expectEqual 27 (countOf lengthIsPayloadAnd17 protected),
+      expectEqual 0 (countOf fragmentIsPayload protected),
+    ])
+
+test "vendored: 2 change_cipher_spec, 12 handshake and 27 application_data records; versions 0x0301 five times and 0x0303 thirty-six" = withVendoredBlocks
+  (blocks =>
+    let records = recordsOf blocks
+    expectAll [
+      expectNotEqual 0 (length records),
+      expectEqual
+        (2, 12, 27)
+        (
+          countOf (r => typeOf r == 20) records,
+          countOf (r => typeOf r == 22) records,
+          countOf (r => typeOf r == 23) records,
+        ),
+      expectEqual
+        (5, 36)
+        (
+          countOf (r => versionOf r == 0x0301) records,
+          countOf (r => versionOf r == 0x0303) records,
+        ),
+    ])
+
+{- | The first trace's server payload of 657 octets, and the 679-octet record
+   that carries it, which the text breaks with the footer and header of page
+   9 (the seventh trace holds the same two). Read whole, the payload holds
+   EncryptedExtensions (36 bytes), Certificate (441), CertificateVerify (132)
+   and Finished (32), which with their headers are 657 bytes. -}
+test "vendored: the 657-octet server payload and the 679-octet record that page 9 breaks are read whole" = withVendoredBlocks
+  (blocks =>
+    let big =
+      filter (r => r.trace == 3 && B.length r.payload == 657) (recordsOf blocks)
+    expectAll [
+      expectEqual 1 (length big),
+      expectEqual
+        [(8, 36), (11, 441), (15, 132), (20, 32)]
+        (flatMap (r => messageHeaders 0 r.payload) big),
+      expectEqual [679] (map (r => B.length r.record) big),
+      expectEqual
+        [(3, 657, True), (7, 657, True)]
+        (map
+          (b => (b.section, b.stated, statesItsLength b))
+          (filter (b => b.stated == 657 && b.field == "payload") blocks)),
+      expectEqual
+        [(3, 679, True), (7, 679, True)]
+        (map
+          (b => (b.section, b.stated, statesItsLength b))
+          (filter
+            (b => b.stated == 679 && b.field == "complete record")
+            blocks)),
+    ])
+
+-- # Constructed text
+
+-- | The page break of the RFC text: a footer, a form feed and a header, with
+-- blank lines around them.
+pageBreak : List String
+pageBreak = [
+  "",
+  "Thomson                       Informational                     [Page 9]",
+  "\u{0c}",
+  "RFC 8448                     TLS 1.3 Traces                 January 2019",
+  "",
+]
+
+section3Server : String
+section3Server =
+  unlines
+    ([
+        "3.  Simple 1-RTT Handshake",
+        "",
+        "   {server}  send handshake record:",
+        "",
+        "      payload (6 octets):  01 02 03",
+        "         04",
+      ]
+      ++ pageBreak
+      ++ [
+        "         05 06",
+        "",
+        "      complete record (11 octets):  16 03 03 00 06 01 02 03",
+        "         04 05 06",
+      ])
+
+test "domain: a block runs across a page footer and header" =
+  expectEqual
+    (Ok [
+      Block {
+        section = 3,
+        actor = "server",
+        step = "send handshake record:",
+        field = "payload",
+        stated = 6,
+        content = asBytes [1, 2, 3, 4, 5, 6],
+      },
+      Block {
+        section = 3,
+        actor = "server",
+        step = "send handshake record:",
+        field = "complete record",
+        stated = 11,
+        content = asBytes [0x16, 3, 3, 0, 6, 1, 2, 3, 4, 5, 6],
+      },
+    ])
+    (blocksOf section3Server)
+
+test "domain: a line of prose ends the block, and the hex after it belongs to no block" =
+  expectEqual
+    (Ok [
+      Block {
+        section = 4,
+        actor = "client",
+        step = "send handshake record:",
+        field = "payload",
+        stated = 2,
+        content = asBytes [1, 2],
+      },
+    ])
+    (blocksOf
+      (unlines [
+        "4.  Resumption",
+        "   {client}  send handshake record:",
+        "      payload (2 octets):  01 02",
+        "   Some prose here.",
+        "         03 04",
+      ]))
+
+test "domain: a field whose text is not hex opens no block, and the sections and steps are tracked" =
+  expectEqual
+    (Ok [
+      Block {
+        section = 2,
+        actor = "client",
+        step = "derive:",
+        field = "info",
+        stated = 2,
+        content = asBytes [0, 0x20],
+      },
+      Block {
+        section = 5,
+        actor = "server",
+        step = "again:",
+        field = "salt",
+        stated = 1,
+        content = asBytes [0xaa],
+      },
+    ])
+    (blocksOf
+      (unlines [
+        "2.  Overview",
+        "   {client}  derive:",
+        "      hash (0 octets):  (empty)",
+        "      info (2 octets):  00 20",
+        "5.  Later",
+        "   {server}  again:",
+        "      salt (1 octet):  aa",
+      ]))
+
+test "domain: hex that is not pairs of lowercase hex digits is not a block" = expectRows
+  [
+    ("upper case", expectEqual (Ok []) (blocksOf (oneBlock "AA BB"))),
+    ("one digit", expectEqual (Ok []) (blocksOf (oneBlock "a bb"))),
+    ("two spaces", expectEqual (Ok []) (blocksOf (oneBlock "aa  bb"))),
+    (
+      "lower case pairs",
+      expectEqual
+        (Ok [
+          Block {
+            section = 1,
+            actor = "client",
+            step = "s:",
+            field = "x",
+            stated = 2,
+            content = asBytes [0xaa, 0xbb],
+          },
+        ])
+        (blocksOf (oneBlock "aa bb")),
+    ),
+  ]
+
+-- | A trace of one block whose text is `hex`.
+oneBlock : String -> String
+oneBlock hex = unlines [
+  "1.  S",
+  "   {client}  s:",
+  "      x (2 octets):  \{hex}",
+]
+
+test "domain: a payload is paired with the complete record right after it, and with no other block" =
+  expectEqual
+    [asBytes [1, 2, 3, 4, 5, 6]]
+    (map
+      (r => r.payload)
+      (recordsOf
+        ([aBlock "payload" [9, 9]]
+          ++ [aBlock "info" [1]]
+          ++ [aBlock "payload" [1, 2, 3, 4, 5, 6]]
+          ++ [aBlock "complete record" [7]])))
+
+-- | A block of the field `field` holding `values`.
+aBlock : String -> List Int -> Block
+aBlock field values = Block {
+  section = 1,
+  actor = "client",
+  step = "s:",
+  field = field,
+  stated = length values,
+  content = asBytes values,
+}

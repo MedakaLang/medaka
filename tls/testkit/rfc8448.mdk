@@ -1,0 +1,320 @@
+{- | The labelled hex blocks of the vendored RFC 8448 ("Example Handshake
+   Traces for TLS 1.3"), and its records.
+
+   A block is a field line, `      name (N octets):  hex ...`, and the lines
+   of hex that continue it, inside a section (`3.  Simple 1-RTT
+   Handshake`) and under one `{client}` or `{server}` step. A block runs
+   across a page break: the page footer and header lines, and the blank
+   lines between them, are skipped and do not end it, so a block of 657
+   octets that the text splits over two pages is read whole. A field line
+   whose text is not hex (`hash (0 octets):  (empty)`) opens no block.
+
+   Every `payload` block is followed by the `complete record` block of the
+   record that carries it; `recordsOf` pairs them.
+
+   The kit imports no module of `tls/lib`: what it reads is never decoded by
+   the code it grades. It takes the stdlib only. -}
+import bytes.{Bytes}
+import hex.{decode}
+import list.{reverse, takeWhile}
+import string.{
+  byteLength,
+  contains,
+  drop,
+  endsWith,
+  indexOf,
+  isAlpha,
+  isDigit,
+  join,
+  lines,
+  replaceAll,
+  splitAt,
+  startsWith,
+  take,
+  toChars,
+  toInt,
+  trimLeft,
+  trimRight,
+  words,
+}
+import test.{Expectation(..)}
+import test_process.{underRoot}
+
+-- | One labelled hex block: where it stands, its field name, the octet count
+-- the text states for it, and its bytes.
+public export data Block = Block {
+  section : Int,
+  actor : String,
+  step : String,
+  field : String,
+  stated : Int,
+  content : Bytes,
+} deriving (Eq, Debug)
+
+-- | A `payload` block with the `complete record` block that follows it.
+public export data RecordPair = RecordPair {
+  trace : Int,
+  sender : String,
+  sending : String,
+  payload : Bytes,
+  record : Bytes,
+} deriving (Eq, Debug)
+
+-- # Reading lines
+
+-- | What a line of the text is.
+data Line =
+  | Furniture
+  | Heading Int
+  | Speaker String String
+  | FieldLine String Int String
+  | HexLine String
+  | Blank
+  | Other
+
+-- | Whether `text` is hex byte pairs, each pair after a single space.
+isHexText : String -> Bool
+isHexText text =
+  let ws = words text
+  not (isEmpty ws) && all isHexPair ws && join " " ws == trimRight text
+
+isHexPair : String -> Bool
+isHexPair w =
+  length (toList (toChars w)) == 2 && all isHexChar (toList (toChars w))
+
+isHexChar : Char -> Bool
+isHexChar c = isDigit c || c >= 'a' && c <= 'f'
+
+-- | The digits `s` starts with, and the rest.
+splitDigits : String -> (String, String)
+splitDigits s = splitAt (length (takeWhile isDigit (toList (toChars s)))) s
+
+-- | The section number of a heading line such as `3.  Simple 1-RTT Handshake`.
+headingOf : String -> Option Int
+headingOf line =
+  let (digits, rest) = splitDigits line
+  if startsWith "." rest && startsWith " " (drop 1 rest) then
+    toInt digits
+  else
+    None
+
+-- | The page footer and header lines that fall inside a block.
+isFurniture : String -> Bool
+isFurniture line =
+  startsWith "Thomson" line && contains "[Page " line && endsWith "]" line
+    || startsWith "RFC 8448" line && endsWith "January 2019" line
+
+-- | A `   {client}  text` or `   {server}  text` line: the actor and the text.
+speakerOf : String -> Option (String, String)
+speakerOf line = match speakerNamed "client" line
+  Some found => Some found
+  None => speakerNamed "server" line
+
+speakerNamed : String -> String -> Option (String, String)
+speakerNamed actor line =
+  let opener = "   {" ++ actor ++ "}"
+  if startsWith opener line
+    && startsWith " " (drop (byteLength opener) line) then
+    Some (actor, trimLeft (drop (byteLength opener) line))
+  else
+    None
+
+-- | A `      name (N octets):  text` line: the name, N and the text.
+fieldOf : String -> Option (String, Int, String)
+fieldOf line =
+  if startsWith "      " line then
+    let body = drop 6 line
+    do
+      at <- indexOf " (" body
+      countOf (take at body) (drop (at + 2) body)
+  else
+    None
+
+countOf : String -> String -> Option (String, Int, String)
+countOf name after =
+  let (digits, rest) = splitDigits after
+  match (isFieldName name, toInt digits, tailOf rest)
+    (True, Some n, Some text) => Some (name, n, trimLeft text)
+    _ => None
+
+-- | What follows `octets):` or `octet):`, when `r` starts with one of them.
+tailOf : String -> Option String
+tailOf r =
+  if startsWith " octets):" r then
+    Some (drop 9 r)
+  else if startsWith " octet):" r then
+    Some (drop 8 r)
+  else
+    None
+
+-- | A field name: a letter, then letters, spaces and underscores.
+isFieldName : String -> Bool
+isFieldName name = match toList (toChars name)
+  [] => False
+  c :: cs => isAlpha c && all (x => isAlpha x || x == ' ' || x == '_') cs
+
+-- | A line of hex nine spaces in, which continues the block before it.
+hexLineOf : String -> Option String
+hexLineOf line =
+  if startsWith "         " line then
+    let text = drop 9 line
+    if not (startsWith " " text) && isHexText text then
+      Some (trimRight text)
+    else
+      None
+  else
+    None
+
+classify : String -> Line
+classify raw =
+  let line = replaceAll "\u{0c}" "" raw
+  if isFurniture line then
+    Furniture
+  else match headingOf line
+    Some n => Heading n
+    None => match speakerOf line
+      Some (actor, text) => Speaker actor text
+      None => match fieldOf line
+        Some (name, n, text) => FieldLine name n text
+        None => match hexLineOf line
+          Some text => HexLine text
+          None => if trimRight (trimLeft line) == "" then Blank else Other
+
+-- # Scanning
+
+-- | A block that is still being read: its hex lines, last first.
+data Open = Open { field : String, stated : Int, hexLines : List String }
+
+-- | Where the scan is: the section and step, the open block, the blocks read.
+data Scan = Scan {
+  section : Int,
+  actor : String,
+  step : String,
+  open : Option Open,
+  done : List RawBlock,
+}
+
+-- | A closed block whose hex is not yet decoded.
+data RawBlock = RawBlock {
+  section : Int,
+  actor : String,
+  step : String,
+  field : String,
+  stated : Int,
+  hexText : String,
+}
+
+startScan : Scan
+startScan = Scan {
+  section = 0,
+  actor = "",
+  step = "",
+  open = None,
+  done = [],
+}
+
+-- | `scan` with its open block, if any, closed.
+closeOpen : Scan -> Scan
+closeOpen scan = match scan.open
+  None => scan
+  Some o => { scan |
+    open = None,
+    done =
+      RawBlock {
+          section = scan.section,
+          actor = scan.actor,
+          step = scan.step,
+          field = o.field,
+          stated = o.stated,
+          hexText = join " " (reverse o.hexLines),
+        }
+        :: scan.done,
+  }
+
+-- | One line more of the text.
+scanLine : Scan -> String -> Scan
+scanLine scan raw = match classify raw
+  Furniture => scan
+  Blank => scan
+  Heading n => { closeOpen scan | section = n }
+  Speaker actor text => { closeOpen scan | actor = actor, step = text }
+  FieldLine name n text =>
+    let closed = closeOpen scan
+    if isHexText text then
+      { closed |
+        open = Some Open {
+          field = name,
+          stated = n,
+          hexLines = [trimRight text],
+        },
+      }
+    else
+      closed
+  HexLine text => match scan.open
+    Some o => { scan | open = Some ({ o | hexLines = text :: o.hexLines }) }
+    None => scan
+  Other => closeOpen scan
+
+rawBlocksOf : String -> List RawBlock
+rawBlocksOf text =
+  reverse (closeOpen (fold scanLine startScan (lines text))).done
+
+blockOf : RawBlock -> Result String Block
+blockOf raw =
+  map
+    (bytes => Block {
+      section = raw.section,
+      actor = raw.actor,
+      step = raw.step,
+      field = raw.field,
+      stated = raw.stated,
+      content = bytes,
+    })
+    (decode (replaceAll " " "" raw.hexText))
+
+-- # Exports
+
+-- | Every labelled hex block of the RFC 8448 text `text`, in order.
+export
+blocksOf : String -> Result String (List Block)
+blocksOf text = traverse blockOf (rawBlocksOf text)
+
+-- | The vendored RFC 8448 text.
+export
+vendoredText : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String String
+vendoredText () = readFile (underRoot "tls/test/vectors/rfc8448.txt")
+
+-- | The blocks of the vendored RFC 8448.
+export
+vendoredBlocks : Unit ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List Block)
+vendoredBlocks () = do
+  text <- vendoredText ()
+  blocksOf text
+
+{- | Each `payload` block with the `complete record` block right after it, in
+   order. -}
+export
+recordsOf : List Block -> List RecordPair
+recordsOf (p :: c :: rest) =
+  if p.field == "payload" && c.field == "complete record" then
+    RecordPair {
+        trace = p.section,
+        sender = p.actor,
+        sending = p.step,
+        payload = p.content,
+        record = c.content,
+      }
+      :: recordsOf rest
+  else
+    recordsOf (c :: rest)
+recordsOf _ = []
+
+{- | `check` over the blocks of the vendored RFC 8448; a file that cannot be
+   read or decoded is a failure. -}
+export
+withVendoredBlocks : (List Block -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVendoredBlocks check = match vendoredBlocks ()
+  Err e => Fail "could not read the vendored RFC 8448: \{e}" "blocks" "an Err"
+  Ok blocks => check blocks

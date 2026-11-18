@@ -1,0 +1,318 @@
+{- | `testkit.build` against the bytes RFC 8446 gives, each function with its
+   own rows.
+
+   Every expected value is the bytes of the RFC's presentation language
+   worked by hand (§ 3.3: a `uint24` is three bytes, big-endian; § 3.4: a
+   vector's prefix is as wide as its ceiling needs), or, for the vendored
+   rows, the bytes the RFC 8448 trace prints: the first trace's ServerHello
+   and Certificate are rebuilt from their decoded fields, and every
+   message and record of the text is rebuilt from its type, its version and
+   its body. None is read back from the code under test. The constructed rows
+   are pure and also run under the interpreter
+   (`medaka test --engines eval,native --filter domain:`); the vendored
+   rows read a file and run natively only. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{Expectation(..), expectAll, expectEqual, expectTrue}
+import testkit.build.{
+  certificateBody,
+  extensionBlockOf,
+  extensionOf,
+  handshakeOf,
+  number,
+  numberChecked,
+  prefixed,
+  recordOf,
+  serverHelloBody,
+  uint16,
+  uint24,
+  uint32,
+  uint8,
+  vectorOf,
+  vectorOfParts,
+}
+import testkit.rfc8448.{
+  Block(..), RecordPair(..), recordsOf, withVendoredBlocks
+}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows}
+
+-- # Numbers
+
+test "domain: a number is its big-endian bytes, and a value its width cannot hold is refused" = expectRows
+  [
+    ("uint8 255", expectEqual (asBytes [0xff]) (uint8 255)),
+    ("uint8 256 refused", expectTrue (isErr (numberChecked 1 256))),
+    ("uint8 -1 refused", expectTrue (isErr (numberChecked 1 (-1)))),
+    ("uint16 258", expectEqual (asBytes [1, 2]) (uint16 258)),
+    ("uint16 65535", expectEqual (asBytes [0xff, 0xff]) (uint16 65535)),
+    ("uint16 65536 refused", expectTrue (isErr (numberChecked 2 65536))),
+    ("uint24 66051", expectEqual (asBytes [1, 2, 3]) (uint24 66051)),
+    (
+      "uint24 16777215",
+      expectEqual (asBytes [0xff, 0xff, 0xff]) (uint24 16777215),
+    ),
+    (
+      "uint24 16777216 refused",
+      expectTrue (isErr (numberChecked 3 16777216)),
+    ),
+    ("uint32 16909060", expectEqual (asBytes [1, 2, 3, 4]) (uint32 16909060)),
+    (
+      "uint32 4294967295",
+      expectEqual (asBytes [0xff, 0xff, 0xff, 0xff]) (uint32 4294967295),
+    ),
+    (
+      "uint32 4294967296 refused",
+      expectTrue (isErr (numberChecked 4 4294967296)),
+    ),
+    ("a width of 0 refused", expectTrue (isErr (numberChecked 0 0))),
+    ("a width of 5 refused", expectTrue (isErr (numberChecked 5 0))),
+    ("number 3 is uint24", expectEqual (uint24 513) (number 3 513)),
+  ]
+
+-- # Vectors
+
+test "domain: a vector's prefix is its own length, in the width asked for" = expectRows
+  [
+    (
+      "1 byte, 3 bytes",
+      expectEqual (asBytes [3, 7, 8, 9]) (vectorOf 1 (asBytes [7, 8, 9])),
+    ),
+    ("1 byte, empty", expectEqual (asBytes [0]) (vectorOf 1 (asBytes []))),
+    (
+      "2 bytes, 2 bytes",
+      expectEqual (asBytes [0, 2, 7, 8]) (vectorOf 2 (asBytes [7, 8])),
+    ),
+    (
+      "3 bytes, 2 bytes",
+      expectEqual (asBytes [0, 0, 2, 7, 8]) (vectorOf 3 (asBytes [7, 8])),
+    ),
+    (
+      "3 bytes, 256 bytes",
+      expectEqual
+        (B.concat [asBytes [0, 1, 0], B.concat (replicate256 (asBytes [5]))])
+        (vectorOf 3 (B.concat (replicate256 (asBytes [5])))),
+    ),
+    (
+      "the parts, concatenated",
+      expectEqual
+        (asBytes [0, 3, 1, 2, 3])
+        (vectorOfParts 2 [asBytes [1], asBytes [2, 3]]),
+    ),
+  ]
+
+-- | 256 copies of `b`.
+replicate256 : Bytes -> List Bytes
+replicate256 b = map (_ => b) [1..=256]
+
+test "domain: a declared length is written as given, true or not" = expectRows [
+  (
+    "above a ceiling of 32",
+    expectEqual (asBytes [0x21, 7]) (prefixed 1 33 (asBytes [7])),
+  ),
+  (
+    "longer than what follows",
+    expectEqual (asBytes [0, 5, 7]) (prefixed 2 5 (asBytes [7])),
+  ),
+  (
+    "a three-byte prefix at its maximum",
+    expectEqual
+      (asBytes [0xff, 0xff, 0xff, 7])
+      (prefixed 3 16777215 (asBytes [7])),
+  ),
+  (
+    "zero ahead of bytes",
+    expectEqual (asBytes [0, 7]) (prefixed 1 0 (asBytes [7])),
+  ),
+  (
+    "the true length is what vectorOf writes",
+    expectEqual (prefixed 2 2 (asBytes [7, 8])) (vectorOf 2 (asBytes [7, 8])),
+  ),
+]
+
+-- # Structures
+
+test "domain: a handshake message, a record and an extension are a type, a length and a body" = expectRows
+  [
+    (
+      "Finished with a 2-byte body",
+      expectEqual
+        (asBytes [20, 0, 0, 2, 0xaa, 0xbb])
+        (handshakeOf 20 (asBytes [0xaa, 0xbb])),
+    ),
+    (
+      "a handshake record of version 0x0303",
+      expectEqual
+        (asBytes [22, 3, 3, 0, 2, 0xaa, 0xbb])
+        (recordOf 22 0x0303 (asBytes [0xaa, 0xbb])),
+    ),
+    (
+      "a handshake record of version 0x0301",
+      expectEqual
+        (asBytes [22, 3, 1, 0, 1, 0xaa])
+        (recordOf 22 0x0301 (asBytes [0xaa])),
+    ),
+    (
+      "supported_versions selecting 0x0304",
+      expectEqual (asBytes [0, 43, 0, 2, 3, 4]) (extensionOf 43 (uint16 0x0304)),
+    ),
+    (
+      "an extension block of two",
+      expectEqual
+        (asBytes [0, 11, 0, 43, 0, 2, 3, 4, 0, 44, 0, 1, 9])
+        (extensionBlockOf [
+          extensionOf 43 (uint16 0x0304),
+          extensionOf 44 (asBytes [9]),
+        ]),
+    ),
+    (
+      "an empty extension block",
+      expectEqual (asBytes [0, 0]) (extensionBlockOf []),
+    ),
+  ]
+
+test "domain: a ServerHello body is its fields in order, and a Certificate body its entries" = expectRows
+  [
+    (
+      "a ServerHello body of 0 extensions",
+      expectEqual
+        (B.concat [
+          asBytes [3, 3],
+          asBytes [1, 2, 3],
+          asBytes [1, 0xee],
+          asBytes [0x13, 1],
+          asBytes [0],
+          asBytes [0, 0],
+        ])
+        (serverHelloBody
+          0x0303
+          (asBytes [1, 2, 3])
+          (asBytes [0xee])
+          0x1301
+          0
+          []),
+    ),
+    (
+      "a Certificate body of one entry",
+      expectEqual
+        (asBytes [0, 0, 0, 8, 0, 0, 3, 7, 8, 9, 0, 0])
+        (certificateBody (asBytes []) [(asBytes [7, 8, 9], [])]),
+    ),
+    (
+      "a Certificate body with an entry extension",
+      expectEqual
+        (asBytes [2, 0xaa, 0xbb, 0, 0, 10, 0, 0, 1, 7, 0, 4, 0, 1, 0, 0])
+        (certificateBody (asBytes [0xaa, 0xbb]) [
+          (asBytes [7], [extensionOf 1 (asBytes [])]),
+        ]),
+    ),
+  ]
+
+-- # The vendored traces
+
+-- | The bytes of the blocks of `field` in section `n` that `actor` sends.
+blocksNamed : Int -> String -> String -> List Block -> List Bytes
+blocksNamed n actor field blocks =
+  map
+    (b => b.content)
+    (filter
+      (b => b.section == n && b.actor == actor && b.field == field)
+      blocks)
+
+{- | The first trace's ServerHello, from the fields the RFC decodes: version
+   0x0303, the 32 bytes of random it prints at offset 6, no session id,
+   TLS_AES_128_GCM_SHA256, no compression, and the extensions key_share (the
+   server's `public key` block of that trace, x25519) and supported_versions
+   (0x0304). -}
+test "vendored: the first trace's ServerHello is rebuilt from its decoded fields, byte for byte" = withVendoredBlocks
+  (blocks => match (
+    blocksNamed 3 "server" "ServerHello" blocks,
+    blocksNamed 3 "server" "public key" blocks,
+  )
+    ([hello], [key]) =>
+      expectEqual
+        hello
+        (handshakeOf
+          2
+          (serverHelloBody 0x0303 (B.sliceClamped 6 38 hello) (asBytes
+            []) 0x1301 0 [
+            extensionOf 51 (B.concat [uint16 0x001d, vectorOf 2 key]),
+            extensionOf 43 (uint16 0x0304),
+          ]))
+    (hellos, keys) =>
+      Fail
+        "the first trace's ServerHello and server public key"
+        "one of each"
+        "\{intToString (length hellos)} and \{intToString (length keys)}")
+
+{- | Every Certificate of the traces holds one entry with no extensions (the
+   census of RFC 8448): the message is rebuilt from its certificate, the
+   bytes between its 11-byte prefix and the 2-byte extension block. -}
+test "vendored: the five Certificate messages are rebuilt from their entries, byte for byte" = withVendoredBlocks
+  (blocks =>
+    let certificates = filter (b => b.field == "Certificate") blocks
+    expectAll [
+      expectEqual 5 (length certificates),
+      expectEqual
+        (map (b => b.content) certificates)
+        (map
+          (b =>
+            handshakeOf
+              11
+              (certificateBody (asBytes []) [
+                (B.sliceClamped 11 (B.length b.content - 2) b.content, []),
+              ]))
+          certificates),
+    ])
+
+test "vendored: every complete record is rebuilt from its type, its version and its fragment" = withVendoredBlocks
+  (blocks =>
+    let records = recordsOf blocks
+    expectAll [
+      expectEqual 41 (length records),
+      expectEqual
+        (map (r => r.record) records)
+        (map
+          (r =>
+            recordOf
+              (byteOf 0 r.record)
+              (byteOf 1 r.record * 256 + byteOf 2 r.record)
+              (B.drop 5 r.record))
+          records),
+    ])
+
+-- | The byte of `b` at `i`.
+byteOf : Int -> Bytes -> Int
+byteOf i b = (B.toArray b)[i]
+
+{- | The 39 blocks that are whole handshake messages (the 40th named block, the
+   477-octet ClientHello of the fourth trace, stops before its binders) are
+   rebuilt from their type and their body. -}
+test "vendored: the 39 whole message blocks are rebuilt from their type and body, byte for byte" = withVendoredBlocks
+  (blocks =>
+    let named = filter (b => isMessageField b.field) blocks
+    let whole = filter (b => isWhole b.content) named
+    expectAll [
+      expectEqual 40 (length named),
+      expectEqual 39 (length whole),
+      expectEqual
+        (map (b => b.content) whole)
+        (map (b => handshakeOf (byteOf 0 b.content) (B.drop 4 b.content)) whole),
+    ])
+
+-- | Whether `b` is the field name of a handshake message block.
+isMessageField : String -> Bool
+isMessageField f = any (== f) [
+  "ClientHello",
+  "ServerHello",
+  "EncryptedExtensions",
+  "Certificate",
+  "CertificateRequest",
+  "CertificateVerify",
+  "Finished",
+  "NewSessionTicket",
+  "EndOfEarlyData",
+]
+
+-- | Whether the length in the header of `b` is the bytes after the header.
+isWhole : Bytes -> Bool
+isWhole b = byteOf 1 b * 65536 + byteOf 2 b * 256 + byteOf 3 b == B.length b - 4
