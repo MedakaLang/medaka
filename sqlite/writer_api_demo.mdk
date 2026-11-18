@@ -126,7 +126,7 @@ run : TableSchema ->
   <Stdout, FileRead, FileWrite> Unit
 run schema rows out =
   let res = do
-    img <- buildTable schema rows
+    img <- mapErr display (buildTable schema rows)
     commit out img
   match res
     Err e => println "Error: \{e}"

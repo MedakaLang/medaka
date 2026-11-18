@@ -12,6 +12,7 @@
 -- Run: `medaka test sqlite/test/index_decode_test.mdk` from the sqlite root.
 
 import test.{expectEqual}
+import lib.dberror.{DbError}
 import lib.dbwriter.{buildDatabaseMultiWithIndexes}
 import lib.sqlite.{Db, fromBytes, scanIndexRows}
 import lib.recordfmt.{Cell(..)}
@@ -43,7 +44,7 @@ ageEntries : List (Cell, Int)
 ageEntries =
   [(CInt 30, 1), (CInt 25, 2), (CNull, 3), (CInt 40, 4), (CInt 25, 5)]
 
-fixture : Result String Db
+fixture : Result DbError Db
 fixture = do
   bytes <- buildDatabaseMultiWithIndexes
     [("people", peopleSql, Some 0, peopleRows)]
@@ -56,7 +57,7 @@ fixture = do
       ),
       ("idx_age", "people", "CREATE INDEX idx_age ON people(age)", ageEntries),
     ]
-  mapErr display (fromBytes bytes)
+  fromBytes bytes
 
 -- Hand-sorted BINARY text order; ties (both "bob") broken by rowid ascending.
 expectedName : List (List Cell, Int)
@@ -79,10 +80,10 @@ expectedAge = [
   ([CInt 40], 4),
 ]
 
-decodeIndex : String -> Result String (List (List Cell, Int))
+decodeIndex : String -> Result DbError (List (List Cell, Int))
 decodeIndex name = do
   db <- fixture
-  mapErr display (scanIndexRows db name)
+  scanIndexRows db name
 
 test "index decode: TEXT-keyed idx_name round-trips in SQLite record order" =
   expectEqual (decodeIndex "idx_name") (Ok expectedName)

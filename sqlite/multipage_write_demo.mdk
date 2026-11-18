@@ -37,7 +37,7 @@ run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let rows = mkRows 1 n []
   let res = do
-    img <- buildDatabase tableName createSql 2 (Some 0) rows
+    img <- mapErr display (buildDatabase tableName createSql 2 (Some 0) rows)
     commit out img
   match res
     Err e => println "Error: \{e}"

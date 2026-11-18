@@ -39,7 +39,7 @@ runOne : String ->
   String ->
   <Stdout, FileRead, FileWrite> Unit
 runOne path table asgns where_ label =
-  match transact path (db => update db table asgns where_)
+  match transact path (db => mapErr display (update db table asgns where_))
     Err e => println "\{label}: Error: \{e}"
     Ok n => println "\{label}: updated \{n} rows"
 

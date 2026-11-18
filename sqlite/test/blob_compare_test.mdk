@@ -8,6 +8,7 @@
 -- Run: `medaka test test/blob_compare_test.mdk` from the sqlite root.
 
 import test.{expectAll, expectEqual}
+import lib.dberror.{DbError}
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
@@ -31,14 +32,14 @@ rows = [
   [CInt 6, CBlob (arrayFromList [1])],
 ]
 
-fixture : Result String Db
+fixture : Result DbError Db
 fixture = do
   bytes <- buildDatabaseMulti [("b", createSql, Some 0, rows)]
-  mapErr display (fromBytes bytes)
+  fromBytes bytes
 
 q : String -> Result String (List (List Cell))
 q sql = do
-  d <- fixture
+  d <- mapErr display fixture
   queryString d sql tCells
 
 test "BLOB equality matches content, not length" = expectAll [

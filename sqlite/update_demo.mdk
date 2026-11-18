@@ -37,7 +37,7 @@ runUpdate path table asgn whereCol op whereVal =
     "gt" => eGt (eColInt whereCol) (eLitI whereVal)
     "ge" => eGe (eColInt whereCol) (eLitI whereVal)
     _ => eEq (eColInt whereCol) (eLitI whereVal)
-  match transact path (db => update db table [asgn] expr)
+  match transact path (db => mapErr display (update db table [asgn] expr))
     Err e => println "Error: \{e}"
     Ok n => println "updated \{n} rows"
 

@@ -18,6 +18,7 @@
 -- Run: `medaka test sqlite/test/plan_test.mdk` from the sqlite root.
 
 import test.{Expectation, expectAll, expectEqual, fail}
+import lib.dberror.{DbError}
 import lib.writer.{
   TableSchema,
   Column,
@@ -62,10 +63,10 @@ import lib.select.{
 buildDb : TableSchema ->
   List (List Cell) ->
   List (String, String) ->
-  Result String Db
+  Result DbError Db
 buildDb sch rows indexes = do
   bytes <- buildTableWithIndexes sch rows indexes
-  mapErr display (fromBytes bytes)
+  fromBytes bytes
 
 -- ---------------------------------------------------------------------------
 -- Fixture A — people(id, name, age, city)
@@ -97,7 +98,7 @@ peopleRows = [
   [CInt 6, CText "erin", CInt 30, CText "sfo"],
 ]
 
-peopleDb : Result String Db
+peopleDb : Result DbError Db
 peopleDb =
   buildDb peopleSchema peopleRows [("idx_name", "name"), ("idx_age", "age")]
 
@@ -123,7 +124,7 @@ mixedRows = [
   [CInt 4, CFloat 3.5, CBlob (arrayFromList [4, 5])],
 ]
 
-mixedDb : Result String Db
+mixedDb : Result DbError Db
 mixedDb = buildDb mixedSchema mixedRows [("idx_r", "r"), ("idx_b", "b")]
 
 -- ---------------------------------------------------------------------------
@@ -139,7 +140,7 @@ emptySchema = TableSchema {
   ],
 }
 
-emptyDb : Result String Db
+emptyDb : Result DbError Db
 emptyDb = buildDb emptySchema [] [("idx_blank_name", "name")]
 
 -- ---------------------------------------------------------------------------
@@ -150,7 +151,7 @@ emptyDb = buildDb emptySchema [] [("idx_blank_name", "name")]
 -- The rowid alias is column 0 all the same.
 -- ---------------------------------------------------------------------------
 
-lowerDb : Result String Db
+lowerDb : Result DbError Db
 lowerDb = do
   bytes <- buildDatabaseMultiExplicit [
     (
@@ -164,7 +165,7 @@ lowerDb = do
       ],
     ),
   ]
-  mapErr display (fromBytes bytes)
+  fromBytes bytes
 
 -- ---------------------------------------------------------------------------
 -- Query construction
@@ -180,7 +181,7 @@ whereRaw e sel = withWhere (mkE e) sel
 -- The law: the chosen plan and a forced full scan agree, in order
 -- ---------------------------------------------------------------------------
 
-agrees : Result String Db -> Select -> Expectation
+agrees : Result DbError Db -> Select -> Expectation
 agrees (Err e) _ = fail "fixture failed to build: \{e}"
 agrees (Ok db) sel =
   expectEqual
@@ -291,7 +292,7 @@ test "plan: an equality on an empty table agrees with the forced scan" =
 -- plan itself is asserted directly.
 -- ---------------------------------------------------------------------------
 
-chosen : Result String Db -> Select -> Result String Plan
+chosen : Result DbError Db -> Select -> Result DbError Plan
 chosen dbr sel = map (db => planFor db sel) dbr
 
 test "planFor: an INTEGER PRIMARY KEY equality is a rowid seek" =
@@ -351,20 +352,18 @@ forcedBlobSelect =
     (EBin OpEq (dottedCol "b") (ELit (LBlob (arrayFromList [2, 3]))))
     (selectFrom "mixed")
 
-forcedBlobSeekRows : Result String (List (List Cell))
+forcedBlobSeekRows : Result DbError (List (List Cell))
 forcedBlobSeekRows = do
   db <- mixedDb
-  mapErr
-    display
-    (runPipelineWithPlan
-      db
-      (PlanSeekIndex "b" (CBlob (arrayFromList [2, 3])))
-      forcedBlobSelect)
+  runPipelineWithPlan
+    db
+    (PlanSeekIndex "b" (CBlob (arrayFromList [2, 3])))
+    forcedBlobSelect
 
-forcedBlobScanRows : Result String (List (List Cell))
+forcedBlobScanRows : Result DbError (List (List Cell))
 forcedBlobScanRows = do
   db <- mixedDb
-  mapErr display (runPipelineWithPlan db PlanScan forcedBlobSelect)
+  runPipelineWithPlan db PlanScan forcedBlobSelect
 
 test "plan: a forced BLOB index seek agrees with the forced scan" = expectAll [
   expectEqual
@@ -393,16 +392,16 @@ test "planFor: a top-level OR stays a scan" =
 -- Narrowing: fewer rows reach the filter than the table holds
 -- ---------------------------------------------------------------------------
 
-candidateCount : Result String Db -> Select -> Result String Int
+candidateCount : Result DbError Db -> Select -> Result DbError Int
 candidateCount dbr sel = do
   db <- dbr
-  rows <- mapErr display (planCandidateRows db (planFor db sel) sel)
+  rows <- planCandidateRows db (planFor db sel) sel
   Ok (length rows)
 
-tableRowCount : Result String Db -> String -> Result String Int
+tableRowCount : Result DbError Db -> String -> Result DbError Int
 tableRowCount dbr table = do
   db <- dbr
-  rows <- mapErr display (scanTableRows db table)
+  rows <- scanTableRows db table
   Ok (length rows)
 
 test "narrowing fixture: people holds six rows" =
@@ -436,7 +435,7 @@ test "narrowing: a rowid seek on a lower-case alias presents one candidate row" 
   (do
     db <- lowerDb
     let sel = withWhere (eEq (eColInt "id") (eLitI 2)) (selectFrom "t")
-    mapErr display (planCandidateRows db (planFor db sel) sel))
+    planCandidateRows db (planFor db sel) sel)
 
 test "narrowing: a plain scan presents every row" =
   expectEqual (Ok 6) (candidateCount peopleDb (selectFrom "people"))
@@ -472,7 +471,7 @@ affinityRows = [
   [CInt 7, CText "", CInt 1, CFloat 1.0],
 ]
 
-affinityDb : Result String Db
+affinityDb : Result DbError Db
 affinityDb = buildDb affinitySchema affinityRows [
   ("idx_ti", "ti"),
   ("idx_it", "it"),
@@ -492,7 +491,7 @@ hiddenSchema = TableSchema {
   ],
 }
 
-hiddenDb : Result String Db
+hiddenDb : Result DbError Db
 hiddenDb = buildDb hiddenSchema affinityRows [
   ("idx_ti", "ti"),
   ("idx_it", "it"),
@@ -527,21 +526,21 @@ seekSelect col lit =
 
 -- The planned rows and the scan's rows of `col = lit` over `dbr`, or the error
 -- that stopped either.
-seekVersusScan : Result String Db ->
+seekVersusScan : Result DbError Db ->
   String ->
   Literal ->
-  Result String (List (List Cell), List (List Cell))
+  Result DbError (List (List Cell), List (List Cell))
 seekVersusScan dbr col lit = do
   db <- dbr
   let sel = seekSelect col lit
-  planned <- mapErr display (runPipelineWithPlan db (planFor db sel) sel)
-  scanned <- mapErr display (runPipelineWithPlan db PlanScan sel)
+  planned <- runPipelineWithPlan db (planFor db sel) sel
+  scanned <- runPipelineWithPlan db PlanScan sel
   Ok (planned, scanned)
 
 seekCasesOf : String -> List (String, Literal)
 seekCasesOf col = map (lit => (col, lit)) seekTargets
 
-seekDisagreement : Result String Db -> (String, Literal) -> Option String
+seekDisagreement : Result DbError Db -> (String, Literal) -> Option String
 seekDisagreement dbr (col, lit) = match seekVersusScan dbr col lit
   Err e => Some "\{col} = \{debug lit}: \{e}"
   Ok (planned, scanned) =>
@@ -551,7 +550,7 @@ seekDisagreement dbr (col, lit) = match seekVersusScan dbr col lit
       Some
         "\{col} = \{debug lit}: planned \{debug planned}, scan \{debug scanned}"
 
-seekDisagreements : Result String Db -> List String
+seekDisagreements : Result DbError Db -> List String
 seekDisagreements dbr =
   filterMap (seekDisagreement dbr) (flatMap seekCasesOf seekColumns)
 
@@ -567,18 +566,18 @@ test "plan: a seek equals the scan for every equality over every affinity and li
 test "plan: a seek equals the scan over a table with no rowid alias" =
   expectEqual [] (seekDisagreements hiddenDb)
 
-planOf : String -> Literal -> Result String Plan
+planOf : String -> Literal -> Result DbError Plan
 planOf col lit = map (db => planFor db (seekSelect col lit)) affinityDb
 
-hiddenPlanOf : String -> Literal -> Result String Plan
+hiddenPlanOf : String -> Literal -> Result DbError Plan
 hiddenPlanOf col lit = map (db => planFor db (seekSelect col lit)) hiddenDb
 
 -- The rows a query over the hidden-slot fixture answers, through the plan.
-hiddenRows : String -> Literal -> Result String (List (List Cell))
+hiddenRows : String -> Literal -> Result DbError (List (List Cell))
 hiddenRows col lit = do
   db <- hiddenDb
   let sel = seekSelect col lit
-  mapErr display (runPipelineWithPlan db (planFor db sel) sel)
+  runPipelineWithPlan db (planFor db sel) sel
 
 test "plan: the seek property exercises real seeks, not only scans" =
   expectEqual
