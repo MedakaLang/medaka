@@ -39,15 +39,13 @@ import testkit.wycheproof.{
   Group(..),
   SuiteRow(..),
   Verdict(..),
-  countsOf,
+  expectSuitesTogether,
   gradeRows,
   gradeSuite,
   groupSha,
   hexField,
   rowsCases,
   rsaKeyParts,
-  sumCounts,
-  vendoredSuites,
   zeros,
 }
 import vartime.nat.{add, fromBytesBE, toBytesBE}
@@ -159,15 +157,8 @@ allRows () = rowsCases suiteRows
 
 -- | The suites together hold the sum of the rows' counts, and every vendored
 -- `rsa_signature_` suite has a row.
-test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" = expectAll
-  [
-    expectEqual
-      (Ok (length suiteRows))
-      (map length (vendoredSuites "rsa_signature_")),
-    expectEqual
-      (Ok (sumCounts (map (r => r.counts) suiteRows)))
-      (map countsOf (allRows ())),
-  ]
+test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" =
+  expectSuitesTogether "rsa_signature_" suiteRows
 
 -- | The e = 3 groups of the suites hold one valid case each, and all verify:
 -- `gradeCase` reports a refused valid case, and the groups are found by

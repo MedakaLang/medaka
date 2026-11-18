@@ -1,0 +1,53 @@
+{- | `testkit.timing`: `faster` over fixed pairs, and `bestOf` over thunks whose
+   work is set by the call: it runs `n` times, returns the fastest run and
+   that run's result, and a slower computation reads slower. The work
+   differs by a factor of a million between the runs, so a stall cannot
+   reorder them. -}
+import list.{replicate}
+import test.{expectAll, expectAtLeast, expectEqual, expectLessThan}
+import testkit.timing.{bestOf, faster, timed}
+
+-- | The sum of `1..=k`.
+work : Int -> Int
+work k = fold (+) 0 [1..=k]
+
+-- | The work of each call of a thunk in order: the call count, then a sum.
+scheduled : Ref Int -> List Int -> Unit -> (Int, Int)
+scheduled calls sizes () =
+  let i = !calls
+  calls := i + 1
+  (i, work sizes[i])
+
+test "faster picks the smaller time, and the first of two equal times" = expectAll
+  [
+    expectEqual (1.0, "b") (faster (2.0, "a") (1.0, "b")),
+    expectEqual (1.0, "a") (faster (1.0, "a") (2.0, "b")),
+    expectEqual (1.0, "a") (faster (1.0, "a") (1.0, "b")),
+  ]
+
+-- | How many times `bestOf n` called its thunk, and the index of the call it kept.
+runsOf : Int -> <Clock> (Int, Int)
+runsOf n =
+  let calls = Ref 0
+  let (_, (kept, _)) = bestOf n (scheduled calls (replicate 10 1))
+  (!calls, kept)
+
+test "bestOf runs the thunk n times, and once when n is below 1" =
+  expectEqual [5, 1, 1] (map fst [runsOf 5, runsOf 1, runsOf 0])
+
+test "bestOf returns the minimum: the result of the quickest of three runs" =
+  let calls = Ref 0
+  let (_, (index, total)) = bestOf 3 (scheduled calls [1000000, 0, 1000000])
+  expectEqual (1, 0) (index, total)
+
+test "a computation a million times larger reads slower" =
+  let (small, answerSmall) = bestOf 3 (_ => work 1)
+  let (large, answerLarge) = bestOf 3 (_ => work 1000000)
+  expectAll [
+    expectEqual (1, 500000500000) (answerSmall, answerLarge),
+    expectLessThan large small,
+  ]
+
+test "timed returns the thunk's result with a time that is not negative" =
+  let (seconds, answer) = timed (_ => work 10)
+  expectAll [expectEqual 55 answer, expectAtLeast 0.0 seconds]

@@ -6,10 +6,10 @@
    `refnum.divMod`, which has no power modulo these primes). It shares no
    formula, coordinate system or number representation with the module
    (Jacobian coordinates, `dbl-2001-b` and `add-2007-bl`, `vartime.nat`).
-   An inversion there costs tens of milliseconds, so the reference checks
-   single additions and multiplications by short scalars; full-size scalars
-   are checked by group identities, which hold only when the arithmetic
-   does.
+   An inversion there is a square and multiply over schoolbook arithmetic,
+   so the reference checks single additions and multiplications by short
+   scalars; full-size scalars are checked by group identities, which hold
+   only when the arithmetic does.
 
    The constants are checked by derivation, never typed: `p` from its
    formula in powers of two, against the module's `-G`; `b` computed by the
@@ -33,8 +33,8 @@ import test.{
   expectOkThen,
 }
 import testkit.refnum as R
-import testkit.wycheproof.{expectRows}
-import time.{elapsedSince, monotonic}
+import testkit.timing.{bestOf}
+import testkit.wycheproof.{expectRows, patternBits}
 import vartime.ec as E
 import vartime.ec.{Curve(..), Point}
 import vartime.nat as N
@@ -49,9 +49,7 @@ zeroW = R.ofInt 0
 
 -- | `x mod p`.
 modP : R.Whole -> R.Whole -> R.Whole
-modP p x = match R.divMod x p
-  Some (_, r) => r
-  None => x
+modP p x = optionOr x (map snd (R.divMod x p))
 
 timesP : R.Whole -> R.Whole -> R.Whole -> R.Whole
 timesP p x y = modP p (R.times x y)
@@ -119,22 +117,12 @@ refTimes p k pt =
 
 -- # Between the reference and the module
 
--- | The reference's number with the big-endian bytes `bs`.
-wholeOfBE : Bytes -> R.Whole
-wholeOfBE bs =
-  R.fromBytesLE (B.fromArrayAssumeByteDomain (A.reverse (B.toArray bs)))
-
--- | `x` as `len` big-endian bytes.
-bytesBE : Int -> R.Whole -> Bytes
-bytesBE len x =
-  B.fromArrayAssumeByteDomain (A.reverse (B.toArray (R.toBytesLE len x)))
-
 byteOf : Int -> Bytes
 byteOf v = B.fromArrayAssumeByteDomain [|v|]
 
 -- | SEC 1's uncompressed `04 || X || Y`, each coordinate `len` bytes.
 sec1 : Int -> R.Whole -> R.Whole -> Bytes
-sec1 len x y = B.concat [byteOf 4, bytesBE len x, bytesBE len y]
+sec1 len x y = B.concat [byteOf 4, R.toBytesBE len x, R.toBytesBE len y]
 
 -- | The reference's point as SEC 1 bytes, `None` for infinity.
 encode : Int -> RefPoint -> Option Bytes
@@ -146,12 +134,12 @@ refOf : Int -> Point -> RefPoint
 refOf len q =
   let bs = E.pointToSec1 q
   Affine
-    (wholeOfBE (B.sliceClamped 1 (1 + len) bs))
-    (wholeOfBE (B.sliceClamped (1 + len) (1 + 2 * len) bs))
+    (R.fromBytesBE (B.sliceClamped 1 (1 + len) bs))
+    (R.fromBytesBE (B.sliceClamped (1 + len) (1 + 2 * len) bs))
 
 -- | A reference number as a `Nat`, through `len` big-endian bytes.
 natOf : Int -> R.Whole -> N.Nat
-natOf len x = N.fromBytesBE (bytesBE len x)
+natOf len x = N.fromBytesBE (R.toBytesBE len x)
 
 -- | A short scalar as a `Nat`.
 small : Int -> N.Nat
@@ -205,9 +193,8 @@ fixture (c, name) =
         (plusP p (timesP p y y) (modP p (R.timesSmall 3 x)))
         (timesP p x (timesP p x x))
     Infinity => zeroW
-  let quarter = match R.divMod (R.plus p (R.ofInt 1)) (R.ofInt 4)
-    Some (q, _) => q
-    None => zeroW
+  let quarter =
+    optionOr zeroW (map fst (R.divMod (R.plus p (R.ofInt 1)) (R.ofInt 4)))
   Fixture {
     curve = c,
     name = name,
@@ -243,16 +230,16 @@ eachCurveWithQ : (Fixture -> Point -> Expectation) -> Expectation
 eachCurveWithQ check = eachCurve (fx =>
   expectOkThen (check fx) (E.pointFromSec1 fx.curve (zeroY0 fx)))
 
--- | `a - b` for `a >= b`.
-less : N.Nat -> N.Nat -> N.Nat
-less a b = optionOr N.zero (N.sub a b)
+-- | `a - b`, saturating: zero when `b` is above `a`.
+minus : N.Nat -> N.Nat -> N.Nat
+minus a b = optionOr N.zero (N.sub a b)
 
 -- # The constants
 
 test "the constants: p by its formula, b from G a square, G and -G accepted, (n - 1) G = -G, n G at infinity" = eachCurve
   (fx =>
     let g = E.generator fx.curve
-    let nMinus1 = less fx.n N.one
+    let nMinus1 = minus fx.n N.one
     expectRows [
       (
         "-G is (gx, p - gy) with p by its formula",
@@ -286,7 +273,7 @@ test "coordinateLength is 32 and 48, the byte length of p" = expectAll [
   eachCurve (fx =>
     expectEqual
       (Some fx.p)
-      (map wholeOfBE (N.toBytesBE fx.len (natOf (fx.len + 1) fx.p)))),
+      (map R.fromBytesBE (N.toBytesBE fx.len (natOf (fx.len + 1) fx.p)))),
 ]
 
 -- # pointFromSec1: the domain table
@@ -316,13 +303,13 @@ test "pointFromSec1: every class of the domain table, each refusal pinned" = eac
         "02, compressed",
         expectEqual
           (lengthRefusal (1 + fx.len))
-          (decode (B.concat [byteOf 2, bytesBE fx.len gx])),
+          (decode (B.concat [byteOf 2, R.toBytesBE fx.len gx])),
       ),
       (
         "03, compressed",
         expectEqual
           (lengthRefusal (1 + fx.len))
-          (decode (B.concat [byteOf 3, bytesBE fx.len gx])),
+          (decode (B.concat [byteOf 3, R.toBytesBE fx.len gx])),
       ),
       (
         "full length, first byte 00",
@@ -495,15 +482,7 @@ test "mulAdd a G b (-G) (Q = -P) equals the reference over the short scalars" = 
 
 -- | A scalar of exactly `bits` bits: a public pattern with its top bit set.
 patternScalar : Int -> Int -> N.Nat
-patternScalar seed bits =
-  let top = shiftLeft 1 ((bits + 7) % 8)
-  N.fromBytesBE
-    (B.fromArrayAssumeByteDomain
-      (A.makeWith ((bits + 7) / 8) (i =>
-        if i == 0 then
-          bitOr top (bitAnd seed (top - 1))
-        else
-          (seed + 29 * i) % 256)))
+patternScalar seed bits = N.fromBytesBE (patternBits seed 29 bits)
 
 test "mulAdd: (0, 0), (1, 0), (0, 1), (n, 0), (n - 1, 0), (n + 1, 0), mixed curves" = eachCurveWithQ
   (fx q =>
@@ -516,7 +495,7 @@ test "mulAdd: (0, 0), (1, 0), (0, 1), (n, 0), (n - 1, 0), (n + 1, 0), mixed curv
       ("(n, 0)", expectEqual None (E.mulAdd fx.n q N.zero g)),
       (
         "(n - 1, 0) is -P",
-        expectEqual (Some (E.negate q)) (E.mulAdd (less fx.n N.one) q N.zero g),
+        expectEqual (Some (E.negate q)) (E.mulAdd (minus fx.n N.one) q N.zero g),
       ),
       (
         "(n + 1, 0) is P",
@@ -537,15 +516,15 @@ test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalar
     let bits = 8 * fx.len
     let a = patternScalar 91 bits
     let b = patternScalar 37 (bits - 3)
-    let reduced x = match N.divMod x fx.n
-      Some (_, r) => r
-      None => x
+    let reduced x = optionOr x (map snd (N.divMod x fx.n))
     let times k pt = E.mulAdd k pt N.zero pt
     let big = patternScalar 5 1000
     let bigModN =
-      match R.divMod (wholeOfBE (bytesOfNat big)) (wholeOfBE (bytesOfNat fx.n))
-        Some (_, r) => natOf fx.len r
-        None => N.zero
+      R.divMod
+          (R.fromBytesBE (bytesOfNat big))
+          (R.fromBytesBE (bytesOfNat fx.n))
+        |> map (qr => natOf fx.len (snd qr))
+        |> optionOr N.zero
     expectRows [
       ("the 1000-bit scalar is 1000 bits", expectEqual 1000 (N.bitLength big)),
       (
@@ -561,7 +540,7 @@ test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalar
       (
         "Q = -P: aG + b(-G) = (a + n - (b mod n)) G",
         expectEqual
-          (times (N.add a (less fx.n (reduced b))) g)
+          (times (N.add a (minus fx.n (reduced b))) g)
           (E.mulAdd a g b (E.negate g)),
       ),
       (
@@ -570,7 +549,7 @@ test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalar
       ),
       (
         "aP = -bQ: a G + (n - a mod n) G at infinity",
-        expectEqual None (E.mulAdd a g (less fx.n (reduced a)) g),
+        expectEqual None (E.mulAdd a g (minus fx.n (reduced a)) g),
       ),
       (
         "scalars >= n: (a + n) (0, y0) + (b + 2n) G = a (0, y0) + b G",
@@ -587,9 +566,7 @@ test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalar
 
 -- | `x` as big-endian bytes of the length it needs.
 bytesOfNat : N.Nat -> Bytes
-bytesOfNat x = match N.toBytesBE ((N.bitLength x + 7) / 8) x
-  Some bs => bs
-  None => B.concat []
+bytesOfNat x = optionOr empty (N.toBytesBE ((N.bitLength x + 7) / 8) x)
 
 -- # negate, pointToSec1, generator, order
 
@@ -616,35 +593,23 @@ test "negate twice is the point; pointToSec1 round-trips; pointCurve names the c
 
 -- # The cost of a scalar past n
 
--- | The seconds one `mulAdd k G 0 G` on P-256 takes, with the length of the
--- result's encoding so the product is computed between the clock readings.
-timeOnce : N.Nat -> <Clock> (Float, Int)
-timeOnce k =
-  let g = E.generator P256
-  let t0 = monotonic ()
-  let len = match E.mulAdd k g N.zero g
-    Some pt => B.length (E.pointToSec1 pt)
-    None => 0
-  (elapsedSince t0, len)
+-- | The length of the encoding of `k g`, which the timed run computes.
+encodedLength : Point -> N.Nat -> Option Int
+encodedLength g k =
+  map (pt => B.length (E.pointToSec1 pt)) (E.mulAdd k g N.zero g)
 
--- | The fastest of five runs; the minimum drops a stall that hits one run.
-bestOfFive : N.Nat -> <Clock> (Float, Int)
-bestOfFive k =
-  let (t1, len) = timeOnce k
-  let (t2, _) = timeOnce k
-  let (t3, _) = timeOnce k
-  let (t4, _) = timeOnce k
-  let (t5, _) = timeOnce k
-  (min t1 (min t2 (min t3 (min t4 t5))), len)
-
-{- | A scalar of 10^5 bits is reduced modulo `n` first, so it costs one
-   division more than a 256-bit one; without the reduction the pass would
-   run over all its bits, about 390 times as many. The bound sits between
-   and compares two runs on one machine. -}
+{- | A scalar of 10^5 bits is reduced modulo `n` first, so it costs the pass
+   over 256 bits and one division; without the reduction the pass would run
+   over all its bits, 100000 / 256 times as many as for a 256-bit scalar. The
+   bound of 4 sits between those two costs and compares two runs on one
+   machine. -}
 test "mulAdd reduces its scalars: a 10^5-bit scalar costs under 4 times a 256-bit one" =
-  let (full, lenFull) = bestOfFive (patternScalar 91 256)
-  let (huge, lenHuge) = bestOfFive (patternScalar 91 100000)
+  let g = E.generator P256
+  let fullScalar = patternScalar 91 256
+  let hugeScalar = patternScalar 91 100000
+  let (full, lenFull) = bestOf 5 (_ => encodedLength g fullScalar)
+  let (huge, lenHuge) = bestOf 5 (_ => encodedLength g hugeScalar)
   expectAll [
-    expectEqual (65, 65) (lenFull, lenHuge),
+    expectEqual (Some 65, Some 65) (lenFull, lenHuge),
     expectLessThan (4.0 * full) huge,
   ]

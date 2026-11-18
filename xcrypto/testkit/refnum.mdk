@@ -183,6 +183,20 @@ lowBytes width ds =
       (reverse ds)
   r :: lowBytes (width - 1) (reverse q)
 
+reversedBytes : Bytes -> Bytes
+reversedBytes bs = B.fromArrayAssumeByteDomain (A.reverse (B.toArray bs))
+
+-- | The number whose big-endian bytes are `bs`; the empty bytes are zero.
+export
+fromBytesBE : Bytes -> Whole
+fromBytesBE bs = fromBytesLE (reversedBytes bs)
+
+-- | The low `width` bytes of `n`, big-endian: zero-padded when `n` is
+-- shorter, cut when it is longer.
+export
+toBytesBE : Int -> Whole -> Bytes
+toBytesBE width n = reversedBytes (toBytesLE width n)
+
 -- | `x + y`.
 export
 plus : Whole -> Whole -> Whole

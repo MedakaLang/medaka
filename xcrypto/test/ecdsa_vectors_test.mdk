@@ -30,14 +30,13 @@ import test.{
   expectEqual,
   expectLessThan,
   expectFalse,
-  expectNotEqual,
   expectOkThen,
   expectTrue,
   fail,
 }
+import testkit.timing.{bestOf}
 import testkit.wycheproof.{
   Case(..),
-  Counts(..),
   Group,
   SuiteRow(..),
   Verdict(..),
@@ -45,21 +44,22 @@ import testkit.wycheproof.{
   caseAt,
   countsOf,
   ecKeyParts,
+  ecdsaFlagNames,
+  ecdsaP256Row,
+  ecdsaP384Row,
   expectRows,
+  expectSuitesTogether,
   gradeRows,
   gradeSuite,
   groupSha,
   hexField,
-  lenField,
   loadCases,
   pattern,
   rowsCases,
+  sigOf,
   strided,
-  sumCounts,
-  vendoredSuites,
   zeros,
 }
-import time.{elapsedSince, monotonic}
 import vartime.ec.{
   Curve(..),
   Point,
@@ -74,28 +74,6 @@ import vartime.nat.{Nat, add, bitLength, sub, toBytesBE, zero}
 
 -- # Grading the suites
 
--- | The flags counted per suite, in the order of `SuiteRow.flagCounts`.
-flagNames : List String
-flagNames = [
-  "ArithmeticError",
-  "BerEncodedSignature",
-  "EdgeCasePublicKey",
-  "EdgeCaseShamirMultiplication",
-  "IntegerOverflow",
-  "InvalidEncoding",
-  "InvalidSignature",
-  "InvalidTypesInSignature",
-  "MissingZero",
-  "ModifiedInteger",
-  "ModifiedSignature",
-  "ModularInverse",
-  "PointDuplication",
-  "RangeCheck",
-  "SmallRandS",
-  "SpecialCaseHash",
-  "ValidSignature",
-]
-
 -- | A vendored suite with the curve name and the hash name every one of its
 -- groups must carry.
 data EcSuite = EcSuite { row : SuiteRow, curveName : String, shaName : String }
@@ -103,22 +81,12 @@ data EcSuite = EcSuite { row : SuiteRow, curveName : String, shaName : String }
 ecSuites : List EcSuite
 ecSuites = [
   EcSuite {
-    row = SuiteRow {
-      file = "ecdsa_secp256r1_sha256_test.json",
-      counts =
-        Counts { total = 484, valid = 174, acceptable = 0, invalid = 310 },
-      flagCounts = [98, 7, 24, 1, 5, 92, 64, 63, 1, 5, 48, 15, 7, 6, 8, 54, 10],
-    },
+    row = ecdsaP256Row,
     curveName = "secp256r1",
     shaName = "SHA-256",
   },
   EcSuite {
-    row = SuiteRow {
-      file = "ecdsa_secp384r1_sha384_test.json",
-      counts =
-        Counts { total = 504, valid = 194, acceptable = 0, invalid = 310 },
-      flagCounts = [92, 7, 18, 1, 5, 92, 64, 63, 1, 5, 48, 15, 7, 6, 6, 86, 10],
-    },
+    row = ecdsaP384Row,
     curveName = "secp384r1",
     shaName = "SHA-384",
   },
@@ -182,20 +150,19 @@ findingsOf verify suite =
   andThen (loadCases suite.row.file) (gradeRows (gradeCase verify suite))
 
 test "ecdsa_secp256r1_sha256_test.json: valid verify, invalid do not, every group is secp256r1 with SHA-256" =
-  gradeSuite flagNames (gradeCase verifyEcdsa ecSuites[0]) suiteRows[0]
+  gradeSuite ecdsaFlagNames (gradeCase verifyEcdsa ecSuites[0]) suiteRows[0]
 
 test "ecdsa_secp384r1_sha384_test.json: valid verify, invalid do not, every group is secp384r1 with SHA-384" =
-  gradeSuite flagNames (gradeCase verifyEcdsa ecSuites[1]) suiteRows[1]
+  gradeSuite ecdsaFlagNames (gradeCase verifyEcdsa ecSuites[1]) suiteRows[1]
 
 -- | The suites together hold the sum of the rows' counts, no case is
 -- `acceptable`, and every vendored `ecdsa_` suite has a row.
-test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" =
-  let together = map countsOf (rowsCases suiteRows)
-  expectAll [
-    expectNotEqual 0 (length suiteRows),
-    expectEqual (Ok (length suiteRows)) (map length (vendoredSuites "ecdsa_")),
-    expectEqual (Ok (sumCounts (map (r => r.counts) suiteRows))) together,
-    expectEqual (Ok 0) (map (c => c.acceptable) together),
+test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" = expectAll
+  [
+    expectSuitesTogether "ecdsa_" suiteRows,
+    expectEqual
+      (Ok 0)
+      (map (countsOf >> (c => c.acceptable)) (rowsCases suiteRows)),
   ]
 
 -- | A verifier that is wrong everywhere cannot pass: one that refuses
@@ -272,17 +239,16 @@ contentOf x =
 -- | `SEQUENCE { INTEGER r, INTEGER s }` of the two INTEGERs' contents.
 derOfContents : Bytes -> Bytes -> Bytes
 derOfContents r s =
-  let element c = B.concat [asBytes (2 :: lenField (B.length c)), c]
-  let body = B.concat [element r, element s]
-  B.concat [asBytes (0x30 :: lenField (B.length body)), body]
+  let listOf c = toList (B.toArray c)
+  asBytes (sigOf (listOf r) (listOf s))
 
 -- | The strict DER encoding of `(r, s)`.
 derOf : Nat -> Nat -> Bytes
 derOf r s = derOfContents (contentOf r) (contentOf s)
 
--- | `a - b` for `a >= b`.
-less : Nat -> Nat -> Nat
-less a b = optionOr zero (sub a b)
+-- | `a - b`, saturating: zero when `b` is above `a`.
+minus : Nat -> Nat -> Nat
+minus a b = optionOr zero (sub a b)
 
 test "tcId 1 verifies, and so does its high-s twin (r, n - s) re-encoded as strict DER" = eachSample
   (sm _ => expectRows [
@@ -301,7 +267,7 @@ test "tcId 1 verifies, and so does its high-s twin (r, n - s) re-encoded as stri
         (verifyEcdsa
           sm.key
           sm.msg
-          (derOf sm.rValue (less (order sm.curve) sm.sValue))),
+          (derOf sm.rValue (minus (order sm.curve) sm.sValue))),
     ),
   ])
 
@@ -315,7 +281,7 @@ test "signatures that do not verify: swapped, out of range, zero, one trailing b
       refused "(s, r)" (derOf s r),
       refused "(r + n, s)" (derOf (add r n) s),
       refused "(r, s + n)" (derOf r (add s n)),
-      refused "(n - r, s)" (derOf (less n r) s),
+      refused "(n - r, s)" (derOf (minus n r) s),
       refused "(0, s)" (derOf zero s),
       refused "(r, 0)" (derOf r zero),
       refused "(n, s)" (derOf n s),
@@ -353,31 +319,9 @@ test "the signature does not verify under the other suite's key, under G or unde
 huge : Int -> Bytes
 huge n = B.concat [zeros 1, strided 0x83 7 n]
 
--- | The seconds one verify of `sig` takes, with its answer so the verify is
--- finished between the two clock readings.
-timeOnce : Sample -> Bytes -> <Clock> (Float, Bool)
-timeOnce sm sig =
-  let t0 = monotonic ()
-  let accepted = verifyEcdsa sm.key sm.msg sig
-  (elapsedSince t0, accepted)
-
--- | The fastest of five runs; the minimum drops a stall that hits one run.
-bestOfFive : Sample -> Bytes -> <Clock> (Float, Bool)
-bestOfFive sm sig =
-  let (a, accepted) = timeOnce sm sig
-  let (b, _) = timeOnce sm sig
-  let (c, _) = timeOnce sm sig
-  let (d, _) = timeOnce sm sig
-  let (e, _) = timeOnce sm sig
-  (min a (min b (min c (min d e))), accepted)
-
--- | The fastest of two rounds of five: a box whose load lasts a whole round
--- still reads one quiet one.
-bestOfTen : Sample -> Bytes -> <Clock> (Float, Bool)
-bestOfTen sm sig =
-  let (first, accepted) = bestOfFive sm sig
-  let (second, _) = bestOfFive sm sig
-  (min first second, accepted)
+-- | The fastest of ten verifies of `sig` on `sm`, with the answer.
+bestVerify : Sample -> Bytes -> <Clock> (Float, Bool)
+bestVerify sm sig = bestOf 10 (_ => verifyEcdsa sm.key sm.msg sig)
 
 {- | `r` or `s` as an INTEGER of 128 KiB and of 512 KiB is refused, and the
    longer costs under 10 times the shorter: the work that grows with the
@@ -390,10 +334,10 @@ scalingRows : Sample -> <Clock> Expectation
 scalingRows sm =
   let bigR x = derOfContents (huge x) (asBytes [1])
   let bigS x = derOfContents (asBytes [1]) (huge x)
-  let (smallR, answerSmallR) = bestOfTen sm (bigR 131072)
-  let (largeR, answerLargeR) = bestOfTen sm (bigR 524288)
-  let (smallS, answerSmallS) = bestOfTen sm (bigS 131072)
-  let (largeS, answerLargeS) = bestOfTen sm (bigS 524288)
+  let (smallR, answerSmallR) = bestVerify sm (bigR 131072)
+  let (largeR, answerLargeR) = bestVerify sm (bigR 524288)
+  let (smallS, answerSmallS) = bestVerify sm (bigS 131072)
+  let (largeS, answerLargeS) = bestVerify sm (bigS 524288)
   expectAll [
     expectEqual
       [False, False, False, False]
@@ -416,9 +360,9 @@ test "an r or s of 512 KiB is refused in linear time: 512 KiB costs under 10 tim
    against the refusal; P-256's margin is thinner. -}
 orderRow : Sample -> <Clock> Expectation
 orderRow sm =
-  let (verify, answerVerify) = bestOfTen sm sm.sig
+  let (verify, answerVerify) = bestVerify sm sm.sig
   let (refusal, answerRefusal) =
-    bestOfTen sm (derOfContents (huge 524288) (asBytes [1]))
+    bestVerify sm (derOfContents (huge 524288) (asBytes [1]))
   expectAll [
     expectEqual [True, False] [answerVerify, answerRefusal],
     expectLessThan verify refusal,

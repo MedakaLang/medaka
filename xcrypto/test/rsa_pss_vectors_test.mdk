@@ -41,14 +41,11 @@ import testkit.wycheproof.{
   Group(..),
   Suite(..),
   SuiteRow(..),
-  countsOf,
+  expectSuitesTogether,
   gradeSuite,
   groupSha,
   loadSuite,
-  rowsCases,
-  sumCounts,
   suitePath,
-  vendoredSuites,
 }
 import vartime.digest.{digestLength}
 import vartime.nat.{add, fromBytesBE}
@@ -117,15 +114,8 @@ test "rsa_pss_4096_sha512_mgf1_64_test.json: valid verify, invalid do not" =
 
 -- | The suites together hold the sum of the rows' counts, and every vendored
 -- `rsa_pss_` suite has a row.
-test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" = expectAll
-  [
-    expectEqual
-      (Ok (length suiteRows))
-      (map length (vendoredSuites "rsa_pss_")),
-    expectEqual
-      (Ok (sumCounts (map (r => r.counts) suiteRows)))
-      (map countsOf (rowsCases suiteRows)),
-  ]
+test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" =
+  expectSuitesTogether "rsa_pss_" suiteRows
 
 -- | The finding for a group whose `sLen` is not the hash length or whose
 -- `mgfSha` is not its `sha`, none for a group with the parameters

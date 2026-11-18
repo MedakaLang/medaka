@@ -29,7 +29,7 @@ import test.{
   expectTrue,
 }
 import testkit.refnum as R
-import testkit.wycheproof.{strided}
+import testkit.wycheproof.{patternBits, strided}
 import vartime.nat.{
   Nat,
   add,
@@ -48,16 +48,9 @@ import vartime.nat.{
 
 -- # The reference
 
-reversed : Bytes -> Bytes
-reversed bs = B.fromArrayAssumeByteDomain (A.reverse (B.toArray bs))
-
--- | The reference's number with the big-endian bytes `bs`.
-wholeOf : Bytes -> R.Whole
-wholeOf bs = R.fromBytesLE (reversed bs)
-
 -- | `n` in the reference, read through `toBytesBE` at the length it needs.
 asWhole : Nat -> Option R.Whole
-asWhole n = map wholeOf (toBytesBE ((bitLength n + 7) / 8) n)
+asWhole n = map R.fromBytesBE (toBytesBE ((bitLength n + 7) / 8) n)
 
 -- | The reference's order of two numbers.
 refOrder : R.Whole -> R.Whole -> Ordering
@@ -83,16 +76,9 @@ refModPow base e m =
 
 -- # The operands
 
--- | A number of exactly `k` bits: a public pattern with its top bit set.
-patternBits : Int -> Int -> Bytes
-patternBits seed k =
-  let top = shiftLeft 1 ((k + 7) % 8)
-  B.fromArrayAssumeByteDomain
-    (A.makeWith ((k + 7) / 8) (i =>
-      if i == 0 then
-        bitOr top (bitAnd seed (top - 1))
-      else
-        (seed + 13 * i) % 256))
+-- | A number of exactly `k` bits: a public pattern of stride 13 with its top bit set.
+operandBits : Int -> Int -> Bytes
+operandBits seed k = patternBits seed 13 k
 
 -- | `2^k - 1`: `k` one bits, every limb `B - 1` when `k` is a multiple of 24.
 onesBits : Int -> Bytes
@@ -119,13 +105,13 @@ known label bs = Known {
   label = label,
   bytes = bs,
   n = fromBytesBE bs,
-  w = wholeOf bs,
+  w = R.fromBytesBE bs,
 }
 
 -- | The operands' bytes, none with a leading zero byte.
 sampleBytes : List (String, Bytes)
 sampleBytes =
-  map (k => ("pattern \{k}", patternBits k k)) sampleBits
+  map (k => ("pattern \{k}", operandBits k k)) sampleBits
     ++ map (k => ("ones \{k}", onesBits k)) [24, 48, 2064, 8184]
     ++ map (k => ("2^\{k}", powerBits k)) [24, 2064]
 
@@ -151,7 +137,7 @@ test "fromBytesBE, toBytesBE, bitLength and isOdd agree with the reference on ev
   expectAll [
     expectNotEqual 0 (length sampleBytes),
     expectEqual
-      (map (lb => Some (wholeOf (snd lb))) sampleBytes)
+      (map (lb => Some (R.fromBytesBE (snd lb))) sampleBytes)
       (map (lb => asWhole (fromBytesBE (snd lb))) sampleBytes),
     expectEqual
       (map (lb => Some (snd lb)) sampleBytes)
@@ -160,7 +146,7 @@ test "fromBytesBE, toBytesBE, bitLength and isOdd agree with the reference on ev
         sampleBytes),
     expectEqual
       sampleBits
-      (map (k => bitLength (fromBytesBE (patternBits k k))) sampleBits),
+      (map (k => bitLength (fromBytesBE (operandBits k k))) sampleBits),
     expectEqual
       (map (lb => oddLast (snd lb)) sampleBytes)
       (map (lb => isOdd (fromBytesBE (snd lb))) sampleBytes),
@@ -311,11 +297,11 @@ test "two corrections (D3): (2^23 - 1) B^3 over 2^23 B^2 + (B - 1) B" =
 
 -- | A 2048-bit odd modulus.
 modulus2048 : Known
-modulus2048 = known "odd m" (withLowBit 1 (patternBits 77 2048))
+modulus2048 = known "odd m" (withLowBit 1 (operandBits 77 2048))
 
 -- | A 2040-bit base, below `modulus2048`.
 base2040 : Known
-base2040 = known "base" (patternBits 91 2040)
+base2040 = known "base" (operandBits 91 2040)
 
 -- | `bs` with the low bit of its last byte set to `bit`.
 withLowBit : Int -> Bytes -> Bytes
@@ -343,7 +329,7 @@ test "modPow at 2048 bits agrees with the reference: e = 65537" =
   modPowAgrees (limbBytes [65537])
 
 test "modPow at 2048 bits agrees with the reference: a 2048-bit e" =
-  modPowAgrees (patternBits 55 2048)
+  modPowAgrees (operandBits 55 2048)
 
 -- # The domain table
 
@@ -364,27 +350,27 @@ test "fromBytesBE: empty, all zero bytes, leading zeros then a value, 1025 bytes
     (
       "leading zeros",
       expectEqual
-        (fromBytesBE (patternBits 5 40))
-        (fromBytesBE (B.concat [strided 0 0 7, patternBits 5 40])),
+        (fromBytesBE (operandBits 5 40))
+        (fromBytesBE (B.concat [strided 0 0 7, operandBits 5 40])),
     ),
     (
       "1025 bytes",
-      expectEqual (Some (wholeOf long)) (asWhole (fromBytesBE long)),
+      expectEqual (Some (R.fromBytesBE long)) (asWhole (fromBytesBE long)),
     ),
   ]
 
 test "toBytesBE: width -1, 0 for zero and for one, exact, one short, longer" =
-  let x = fromBytesBE (patternBits 9 23)
+  let x = fromBytesBE (operandBits 9 23)
   expectEach [
     ("width -1", expectEqual None (toBytesBE (-1) x)),
     ("0 with zero", expectEqual (Some (B.concat [])) (toBytesBE 0 zero)),
     ("0 with one", expectEqual None (toBytesBE 0 one)),
-    ("exact", expectEqual (Some (patternBits 9 23)) (toBytesBE 3 x)),
+    ("exact", expectEqual (Some (operandBits 9 23)) (toBytesBE 3 x)),
     ("one short", expectEqual None (toBytesBE 2 x)),
     (
       "longer, left-padded",
       expectEqual
-        (Some (B.concat [strided 0 0 5, patternBits 9 23]))
+        (Some (B.concat [strided 0 0 5, operandBits 9 23]))
         (toBytesBE 8 x),
     ),
   ]
@@ -393,7 +379,7 @@ test "toBytesBE: width -1, 0 for zero and for one, exact, one short, longer" =
 subPair : (Nat, Nat)
 subPair =
   let b = fromBytesBE (powerBits 2064)
-  (add b (fromBytesBE (patternBits 3 30)), b)
+  (add b (fromBytesBE (operandBits 3 30)), b)
 
 test "sub: a < b and a = b" =
   let (a, b) = subPair
@@ -406,32 +392,32 @@ test "sub: a < b and a = b" =
    `==` and by `compare` it is the same number read from bytes. -}
 test "sub: a > b equals the difference read from bytes, by == and by compare" =
   let (a, b) = subPair
-  let d = fromBytesBE (patternBits 3 30)
+  let d = fromBytesBE (operandBits 3 30)
   expectEach [
     ("==", expectEqual (Some d) (sub a b)),
     ("compare", expectEqual (Some Eq) (map (x => compare x d) (sub a b))),
   ]
 
 test "divMod: zero, one, a < b, a = b, one limb, many limbs with top limb 1 and max" =
-  let a = fromBytesBE (patternBits 21 4096)
-  let b = fromBytesBE (patternBits 22 2047)
+  let a = fromBytesBE (operandBits 21 4096)
+  let b = fromBytesBE (operandBits 22 2047)
   let byRef d = divModAgrees a d
   expectEach [
     ("divisor zero", expectEqual None (divMod a zero)),
     ("divisor one", expectEqual (Some (a, zero)) (divMod a one)),
     ("a < b", expectEqual (Some (zero, b)) (divMod b a)),
     ("a = b", expectEqual (Some (one, zero)) (divMod a a)),
-    ("one limb", byRef (fromBytesBE (patternBits 23 23))),
-    ("top limb 1", byRef (fromBytesBE (patternBits 24 2017))),
+    ("one limb", byRef (fromBytesBE (operandBits 23 23))),
+    ("top limb 1", byRef (fromBytesBE (operandBits 24 2017))),
     ("top limb max", byRef (fromBytesBE (onesBits 2040))),
   ]
 
 test "modPow: m = 0, m = 1, even m, e = 0, base >= m, base 0" =
   let m = modulus2048
-  let even = known "even m" (withLowBit 0 (patternBits 78 2048))
+  let even = known "even m" (withLowBit 0 (operandBits 78 2048))
   let base = base2040
-  let above = known "above" (patternBits 92 3000)
-  let e = known "e" (patternBits 17 64)
+  let above = known "above" (operandBits 92 3000)
+  let e = known "e" (operandBits 17 64)
   let byRef b mm = modPowAgreesOn b e mm
   expectEach [
     ("m = 0", expectEqual None (modPow base.n e.n zero)),

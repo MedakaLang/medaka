@@ -18,7 +18,7 @@ import bytes.{Bytes}
 import bytes as B
 import json.{asInt, get}
 import test.{Expectation, expectAll, expectEqual, expectLessThan}
-import time.{elapsedSince, monotonic}
+import testkit.timing.{bestOf}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
@@ -122,32 +122,19 @@ test "digest selects sha256, sha384 and sha512, and digestLength is the digest's
 
 -- # Scaling
 
--- | The seconds one `sha512` of `msg` takes, with the digest's length so the
--- hash is computed between the two clock readings.
-timeOnce : Bytes -> <Clock> (Float, Int)
-timeOnce msg =
-  let t0 = monotonic ()
-  let len = B.length (sha512 msg)
-  (elapsedSince t0, len)
-
--- | The fastest of five runs on `n` public-pattern bytes, with the digest
--- length. The minimum drops a stall that hits one run.
-bestTime : Int -> <Clock> (Float, Int)
-bestTime n =
+-- | The fastest of five `sha512` of `n` public-pattern bytes, with the digest's length.
+hashTime : Int -> <Clock> (Float, Int)
+hashTime n =
   let msg = pattern 3 n
-  let (a, la) = timeOnce msg
-  let (b, _) = timeOnce msg
-  let (c, _) = timeOnce msg
-  let (d, _) = timeOnce msg
-  let (e, _) = timeOnce msg
-  (min a (min b (min c (min d e))), la)
+  bestOf 5 (_ => B.length (sha512 msg))
 
--- | A linear hash takes about 4 times as long on 1 MiB as on 256 KiB; one that
--- copies the rest of the message per word takes more than 14 times. The bound
--- sits between, and compares two runs on one machine.
+-- | A linear hash costs 4 times as much on 1 MiB as on 256 KiB; one that
+-- copies the rest of the message per word grows with the square of the
+-- length and costs 16 times. The bound of 10 sits between and compares two
+-- runs on one machine.
 test "sha512 takes linear time: 1 MiB costs under 10 times 256 KiB" =
-  let (small, lenSmall) = bestTime 262144
-  let (large, lenLarge) = bestTime 1048576
+  let (small, lenSmall) = hashTime 262144
+  let (large, lenLarge) = hashTime 1048576
   expectAll [
     expectEqual (64, 64) (lenSmall, lenLarge),
     expectLessThan (10.0 * small) large,

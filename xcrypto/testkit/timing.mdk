@@ -1,0 +1,31 @@
+{- | The seconds a computation takes, for the tests that compare two runs.
+
+   A scaling test compares the time of a computation on a large input with
+   its time on a small one, on one machine. A stall that hits one run (the
+   box is shared) would fail it for no fault of the code, so `bestOf` takes
+   the minimum of several runs: a stall adds time and never removes it. The
+   computation is a thunk whose result the caller reads afterwards, so the
+   work is finished between the two clock readings and a test can assert
+   that it computed the answer it was timed for. It imports only the stdlib. -}
+import time.{elapsedSince, monotonic}
+
+-- | `run ()` and the seconds it took, the result computed before the second reading.
+export
+timed : (Unit -> a) -> <Clock> (Float, a)
+timed run =
+  let t0 = monotonic ()
+  let result = run ()
+  (elapsedSince t0, result)
+
+-- | The run with fewer seconds; the first on a tie.
+export
+faster : (Float, a) -> (Float, a) -> (Float, a)
+faster x y = if fst y < fst x then y else x
+
+{- | The fastest of `n` runs of `run` (one run when `n` is below 1), with the
+   result of that run. -}
+export
+bestOf : Int -> (Unit -> a) -> <Clock> (Float, a)
+bestOf n run =
+  let first = timed run
+  if n <= 1 then first else faster first (bestOf (n - 1) run)

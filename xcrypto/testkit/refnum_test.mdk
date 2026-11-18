@@ -12,6 +12,7 @@ import testkit.refnum.{
   Whole,
   decodeLE255,
   divMod,
+  fromBytesBE,
   fromBytesLE,
   inverse,
   inverseP25519,
@@ -26,6 +27,7 @@ import testkit.refnum.{
   reduceMersenne,
   times,
   timesSmall,
+  toBytesBE,
   toBytesLE,
 }
 
@@ -204,6 +206,18 @@ test "fromBytesLE is little-endian and toBytesLE inverts it, with zero bytes kep
       (bytesFrom [1, 2])
       (toBytesLE 2 (fromBytesLE (bytesFrom [1, 2, 3]))),
     expectEqual (bytesFrom []) (toBytesLE 0 (ofInt 513)),
+  ]
+
+test "fromBytesBE and toBytesBE are the little-endian pair over the reversed bytes" = expectAll
+  [
+    expectEqual (ofInt 513) (fromBytesBE (bytesFrom [2, 1])),
+    expectEqual (ofInt 0) (fromBytesBE (bytesFrom [])),
+    expectEqual (ofInt 5) (fromBytesBE (bytesFrom [0, 0, 5])),
+    expectEqual (bytesFrom [0, 0, 2, 1]) (toBytesBE 4 (ofInt 513)),
+    expectEqual
+      (bytesFrom [2, 1])
+      (toBytesBE 2 (fromBytesBE (bytesFrom [3, 2, 1]))),
+    expectEqual (bytesFrom []) (toBytesBE 0 (ofInt 513)),
   ]
 
 test "divMod agrees with Int's quotient and remainder below 2^30, and refuses zero" =

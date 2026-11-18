@@ -26,6 +26,7 @@ import testkit.wycheproof.{
   Counts(..),
   Group(..),
   Suite(..),
+  SuiteRow(..),
   Verdict(..),
   aeadSuite,
   asBytes,
@@ -33,9 +34,12 @@ import testkit.wycheproof.{
   countFlag,
   countOf,
   countsOf,
+  ecdsaP256Row,
+  ecdsaP384Row,
   ecKeyParts,
   entriesOf,
   expectRows,
+  expectSuitesTogether,
   flaggedCount,
   gradeRows,
   gradeWith96BitNonce,
@@ -47,6 +51,7 @@ import testkit.wycheproof.{
   loadSuite,
   nonceBits,
   parseSuite,
+  patternBits,
   pattern,
   rsaKeyParts,
   seqOf,
@@ -515,4 +520,34 @@ test "vendoredSuites: the vendored files whose name starts with a prefix" = expe
   [
     expectEqual (Ok ["x25519_test.json"]) (vendoredSuites "x25519"),
     expectEqual (Ok []) (vendoredSuites "no_such_suite"),
+  ]
+
+test "expectSuitesTogether passes the rows of every vendored suite, and fails on a missing row, no rows or a wrong count" =
+  let wrongCount = { ecdsaP384Row |
+    counts = Counts { total = 504, valid = 193, acceptable = 1, invalid = 310 },
+  }
+  expectEqual
+    ["Pass", "Fail", "Fail", "Fail"]
+    (map expectationTag [
+      expectSuitesTogether "ecdsa_" [ecdsaP256Row, ecdsaP384Row],
+      expectSuitesTogether "ecdsa_" [ecdsaP256Row],
+      expectSuitesTogether "ecdsa_" [],
+      expectSuitesTogether "ecdsa_" [ecdsaP256Row, wrongCount],
+    ])
+
+test "patternBits: a number of exactly that many bits, the first byte keeping seed's low bits, the rest the stride" = expectRows
+  [
+    (
+      "24 bits, seed 0x91, stride 29",
+      expectEqual [0x91, 0xae, 0xcb] (toList (toArray (patternBits 0x91 29 24))),
+    ),
+    (
+      "23 bits, seed 0x91, stride 13",
+      expectEqual [0x51, 0x9e, 0xab] (toList (toArray (patternBits 0x91 13 23))),
+    ),
+    (
+      "1 bit",
+      expectEqual [1] (toList (toArray (patternBits 0x91 13 1))),
+    ),
+    ("0 bits", expectEqual [] (toList (toArray (patternBits 0x91 13 0)))),
   ]
