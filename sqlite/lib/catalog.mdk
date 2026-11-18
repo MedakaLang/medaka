@@ -1944,16 +1944,28 @@ entries : Catalog -> List SchemaEntry
 entries (Catalog es _ _) = es
 
 -- | The table named `n`, folding ASCII case.  `SqlError` when there is none,
---   and `Unsupported` naming the reason when the entry's text could not be
+--   `Unsupported` when `n` is a view of the catalog or one of the schema
+--   tables (`sqlite3` reads both and this library does not), and
+--   `Unsupported` naming the reason when the entry's text could not be
 --   read: the reader cannot tell a text it does not model from a malformed
 --   one, and `sqlite3` runs the first.
 export
 tableNamed : Catalog -> String -> Result DbError Table
-tableNamed (Catalog _ ts _) n = match find (slotIs n) ts
-  None => Err (SqlError "table not found: \{n}")
+tableNamed (Catalog es ts _) n = match find (slotIs n) ts
+  None =>
+    if any (isViewNamed n) es || isSchemaTableName n then
+      Err (Unsupported "table not found: \{n}")
+    else
+      Err (SqlError "table not found: \{n}")
   Some (TableSlot _ (Ok t)) => Ok t
   Some (TableSlot stored (Err why)) =>
     Err (Unsupported "table \{stored} cannot be read: \{why}")
+
+-- The names `sqlite3` resolves to the schema table without a `CREATE`.
+isSchemaTableName : String -> Bool
+isSchemaTableName n = any (sameName n) [
+  "sqlite_master", "sqlite_schema", "sqlite_temp_master", "sqlite_temp_schema"
+]
 
 slotIs : String -> TableSlot -> Bool
 slotIs n (TableSlot stored _) = sameName stored n
