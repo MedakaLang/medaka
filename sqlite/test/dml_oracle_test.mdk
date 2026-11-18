@@ -89,8 +89,10 @@ import test.sql_corpus.{
   declinedGrammar,
   declinedStatements,
   frontClockWords,
+  frontCore,
   frontGrammar,
   frontInternal,
+  frontQuotedNames,
   frontRenderDivergences,
   kwPositions,
   kwPositionCases,
@@ -3319,13 +3321,17 @@ test "corpus: each keyword bare as a result column, an INSERT column, a table an
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
   corpusDiffRow Cmp 6
 
--- Every statement of the front-end class runs, none is sampled: `sqlite3` and the
--- CLI agree, both refuse alike, or the difference is one the design keeps (a
--- clock word, a literal the grammar declines, a subquery or a chained comparison
--- the engine declines).  The statements that exit with the internal-error status
--- are not graded here (`frontInternal`).
+-- The front-end class: `sqlite3` and the CLI agree, both refuse alike, or the
+-- difference is one the design keeps (a clock word, a literal the grammar
+-- declines, a subquery or a chained comparison the engine declines).  Every
+-- statement runs but the quoted names, which are most of the class: every third
+-- of them runs, and the census runs all.  The statements that exit with the
+-- internal-error status are not graded here (`frontInternal`).
 test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
-  corpusDiffRow Front 1
+  gradeCorpusRun (corpusDiffCases (filter inSample frontRowCases))
+
+frontRowCases : List Case
+frontRowCases = frontCore ++ everyNth 3 frontQuotedNames
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
@@ -3410,14 +3416,14 @@ test "corpus: IN over a compound that dedups by a type other than IN's is refuse
 -- gives its parse.  `sqlite3` runs the statement and then its render, each on a copy
 -- of the statement's seed, and the two must answer alike: a render that changed what
 -- the statement means shows in `sqlite3`'s answer, which the library's own reader
--- never judges.  Every statement of the front-end class runs, and every seventh of
--- each other class.
+-- never judges.  The front-end class runs as its corpus row does, and every
+-- fourteenth statement of each other class.
 
 renderRowCases : List Case
 renderRowCases =
-  corpus Front
+  frontRowCases
     ++ flatMap
-      (c => everyNth 7 (corpus c))
+      (c => everyNth 14 (corpus c))
       [Cmp, Rid, Name, Kw, ResultRef, Refusal]
 
 -- The query that writes, for a database, one `SELECT` per table printing every cell

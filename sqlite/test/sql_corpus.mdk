@@ -1375,12 +1375,12 @@ refusalSeeds = [
 --   integrity_check` does not answer `ok` on any of them.
 export
 corruptSeeds : List String
-corruptSeeds = corruptReadableSeeds ++ ["corruptschema", "corruptroot"]
+corruptSeeds =
+  corruptReadableSeeds ++ ["corruptschema", "corruptroot", "corruptidxroot"]
 
 -- The damaged seeds whose schema `sqlite3` still reads.
 corruptReadableSeeds : List String
-corruptReadableSeeds =
-  ["corruptindex", "corrupttable", "corruptidxroot", "corruptidxpage"]
+corruptReadableSeeds = ["corruptindex", "corrupttable", "corruptidxpage"]
 
 -- | The seeds whose WRITES the library refuses by design and `sqlite3` runs:
 --   a seed holding an index (the automatic index of a `UNIQUE` or a non-alias
@@ -2031,13 +2031,17 @@ front : String -> List String -> List Case
 front seed = map (mkCase Front seed)
 
 frontCases : List Case
-frontCases =
+frontCases = frontCore ++ frontQuotedNames
+
+-- | Every statement of the class but the quoted names, which are most of it.
+export
+frontCore : List Case
+frontCore =
   frontSubqueries
     ++ frontClockWords
     ++ frontLiterals
     ++ frontOperators
     ++ frontAliases
-    ++ frontQuotedNames
     ++ frontUnblockedWrites
     ++ frontCorruptIndexReads
 
@@ -2445,6 +2449,8 @@ quotedColumnStatements q = [
   "UPDATE c SET \{q} = \{q} + 1 WHERE \{q} IN (1, 2)",
 ]
 
+-- | Each spelling of each odd name in the positions the `Name` class leaves.
+export
 frontQuotedNames : List Case
 frontQuotedNames =
   front
