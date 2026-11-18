@@ -1445,8 +1445,7 @@ compileOperand _ (EAgg fn _) =
   Err
     (SqlError
       "\{aggFnSql fn}(...): aggregate functions cannot be nested or used per-row — they are only valid in the SELECT list, HAVING, or ORDER BY of a grouped query")
--- Every other node is a predicate (`EBin`/`EAnd`/`EOr`/`ENot`/`EIsNull`/
--- `ENotNull`/`ELike`/`EIn`/`EInSet`/`EInSubquery`), and a predicate is not a
+-- Every other node is a predicate (`isPredicateNode`), and a predicate is not a
 -- VALUE operand here: real SQLite treats a boolean as an Int 0/1/NULL value,
 -- this engine does not, for ANY of them.  The final arm is a catch-all so a
 -- node added later is a refusal, never a runtime match failure.
@@ -1469,6 +1468,8 @@ unresolvedIn lookup (ECol name) = match lookup name
   Some _ => None
 unresolvedIn lookup e = findMap (unresolvedIn lookup) (subExprs e)
 
+-- The expressions a node is built from, in order: the one walk of the tree
+-- (a subquery's own query is not among them).
 subExprs : SqlExpr -> List SqlExpr
 subExprs (ECol _) = []
 subExprs (ELit _) = []
@@ -1485,7 +1486,7 @@ subExprs (ELike x p) = [x, p]
 subExprs (EIn x vs) = x :: vs
 subExprs (EInSet _ x vs) = x :: vs
 subExprs (EInSubquery x _) = [x]
-subExprs (ECase whens els) = aggsCasePairs whens ++ optionToList els
+subExprs (ECase whens els) = casePairs whens ++ optionToList els
 subExprs (ECoalesce es) = es
 subExprs (EFn _ args) = args
 
@@ -1500,7 +1501,14 @@ isPredicateNode (ELike _ _) = True
 isPredicateNode (EIn _ _) = True
 isPredicateNode (EInSet _ _ _) = True
 isPredicateNode (EInSubquery _ _) = True
-isPredicateNode _ = False
+isPredicateNode (ECol _) = False
+isPredicateNode (ELit _) = False
+isPredicateNode (EAgg _ _) = False
+isPredicateNode (EArith _ _ _) = False
+isPredicateNode (EConcat _ _) = False
+isPredicateNode (ECase _ _) = False
+isPredicateNode (ECoalesce _) = False
+isPredicateNode (EFn _ _) = False
 
 -- Both operands of a binary node, each compiled with the other beside it, so a
 -- predicate on one side that is refused still reports an unknown column on the
@@ -3177,33 +3185,16 @@ concatAggs (e :: rest) = aggsIn e ++ concatAggs rest
 -- The aggregate nodes inside an expression.  Does NOT descend into an aggregate's
 -- own operand — a nested aggregate is an error, caught later by `compileOperand`.
 aggsIn : SqlExpr -> List SqlExpr
-aggsIn (ECol _) = []
-aggsIn (ELit _) = []
 aggsIn (EAgg fn operand) = [EAgg fn operand]
-aggsIn (EBin _ l r) = aggsIn l ++ aggsIn r
-aggsIn (EArith _ l r) = aggsIn l ++ aggsIn r
-aggsIn (EConcat l r) = aggsIn l ++ aggsIn r
-aggsIn (EAnd l r) = aggsIn l ++ aggsIn r
-aggsIn (EOr l r) = aggsIn l ++ aggsIn r
-aggsIn (ENot e) = aggsIn e
-aggsIn (EIsNull e) = aggsIn e
-aggsIn (ENotNull e) = aggsIn e
-aggsIn (ELike x p) = aggsIn x ++ aggsIn p
-aggsIn (EIn x vs) = aggsIn x ++ concatAggs vs
-aggsIn (EInSet _ x vs) = aggsIn x ++ concatAggs vs
--- The subquery is a SEPARATE, non-correlated query; its own aggregates belong to
--- IT, not the outer query, so we only look in the outer LHS.  (In practice
--- `materializeSelect` has already turned this into `EIn` before aggregate
--- collection runs.)
-aggsIn (EInSubquery x _) = aggsIn x
-aggsIn (ECase whens els) =
-  concatAggs (aggsCasePairs whens) ++ concatAggs (optionToList els)
-aggsIn (ECoalesce es) = concatAggs es
-aggsIn (EFn _ args) = concatAggs args
+-- A subquery is a SEPARATE, non-correlated query; its own aggregates belong to
+-- IT, not the outer query, so only its outer LHS is searched (`subExprs`).
+-- (In practice `materializeSelect` has already turned it into `EIn` before
+-- aggregate collection runs.)
+aggsIn e = concatAggs (subExprs e)
 
-aggsCasePairs : List (SqlExpr, SqlExpr) -> List SqlExpr
-aggsCasePairs [] = []
-aggsCasePairs ((c, r) :: rest) = c :: r :: aggsCasePairs rest
+casePairs : List (SqlExpr, SqlExpr) -> List SqlExpr
+casePairs [] = []
+casePairs ((c, r) :: rest) = c :: r :: casePairs rest
 
 containsAgg : List SqlExpr -> Bool
 containsAgg es = match concatAggs es
@@ -3216,35 +3207,8 @@ containsAgg es = match concatAggs es
 --   rather than reaching `compileTri`'s internal-error arm.
 export
 containsInSubquery : SqlExpr -> Bool
-containsInSubquery (ECol _) = False
-containsInSubquery (ELit _) = False
-containsInSubquery (EAgg _ operand) = match operand
-  None => False
-  Some e => containsInSubquery e
-containsInSubquery (EBin _ l r) = containsInSubquery l || containsInSubquery r
-containsInSubquery (EArith _ l r) = containsInSubquery l || containsInSubquery r
-containsInSubquery (EConcat l r) = containsInSubquery l || containsInSubquery r
-containsInSubquery (EAnd l r) = containsInSubquery l || containsInSubquery r
-containsInSubquery (EOr l r) = containsInSubquery l || containsInSubquery r
-containsInSubquery (ENot e) = containsInSubquery e
-containsInSubquery (EIsNull e) = containsInSubquery e
-containsInSubquery (ENotNull e) = containsInSubquery e
-containsInSubquery (ELike x p) = containsInSubquery x || containsInSubquery p
-containsInSubquery (EIn x vs) =
-  containsInSubquery x || any containsInSubquery vs
-containsInSubquery (EInSet _ x vs) =
-  containsInSubquery x || any containsInSubquery vs
 containsInSubquery (EInSubquery _ _) = True
-containsInSubquery (ECase whens els) = any subInPair whens || subInOpt els
-containsInSubquery (ECoalesce es) = any containsInSubquery es
-containsInSubquery (EFn _ args) = any containsInSubquery args
-
-subInPair : (SqlExpr, SqlExpr) -> Bool
-subInPair (c, r) = containsInSubquery c || containsInSubquery r
-
-subInOpt : Option SqlExpr -> Bool
-subInOpt None = False
-subInOpt (Some e) = containsInSubquery e
+containsInSubquery e = any containsInSubquery (subExprs e)
 
 -- Compile each aggregate to a `group rows -> Cell` reducer.
 compileAggs : Resolver ->
