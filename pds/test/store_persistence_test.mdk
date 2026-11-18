@@ -1168,8 +1168,8 @@ test "multi: an entry of accounts/ that cannot be examined, sorting after an acc
     require (after == before) "the refused start changed the directory")
 
 {- | A `preferences` or `sessions` entry that is listed but cannot be examined (a
-   link to nothing) is refused naming it, where it was read as an absent file;
-   a directory without either still loads as empty. -}
+   link to nothing) is refused naming it, not read as an absent file; a
+   directory without either still loads as empty. -}
 test "persist: a preferences or sessions entry that is listed but cannot be examined is refused naming it, and an absent one is empty" = withDriver
   (bin scratch => do
     let absent = joinPath scratch "entry-absent"

@@ -1035,10 +1035,10 @@ createAccount dir account head blocks credential = do
 {- | The first half of `createAccount`: `account`'s directory holding `state`,
    written under `accounts/.staging/<did>/`, each file barriered, and nothing
    published. The blobs, the preferences and the `status` file are written
-   only when `state` has them, so a created account's directory holds what it
-   always has. A staged directory an interrupted run left, by this verb or
-   another, is removed first: the directory published is `state` and nothing
-   else. Every account creation goes through here. -}
+   only when `state` has them: a created account has none of the three, so
+   none is written for it. A staged directory an interrupted run left, by this
+   verb or another, is removed first: the directory published is `state` and
+   nothing else. Every account creation goes through here. -}
 export
 stageAccount : DataDir d ->
   Account ->

@@ -198,8 +198,9 @@ isShardName name = match decode name
    or a device among a shard's entries is residue this module could not have
    written, and dropping it here loses no block. A fifo in particular must
    never be read: opening one blocks until a writer appears. An entry that
-   cannot be examined at all is kept, so that the read refuses it naming it. Applied once, for the whole shard, so that every later pass
-   over those leaves is looking at the same set.
+   cannot be examined at all is kept, so that the read refuses it naming it.
+   Applied once, for the whole shard, so that every later pass over those
+   leaves is looking at the same set.
 
    Exported for `shell.blobfile` for `isShardName`'s reason: a blob's bytes
    and its sidecar are leaf files in the same sense, and the two stores must
