@@ -1730,16 +1730,13 @@ applyListRepos hosting params = do
   let page = take limit probe
   let rows = jArray (flatMap (listingRows hosting) page)
   match last page
-    Some lastAccount =>
-      if length probe > length page then
-        Ok
-          (jObject [
-            ("repos", rows),
-            ("cursor", JString (accountDid lastAccount)),
-          ])
-      else
-        Ok (jObject [("repos", rows)])
-    None => Ok (jObject [("repos", rows)])
+    Some lastAccount if length probe > length page =>
+      Ok
+        (jObject [
+          ("repos", rows),
+          ("cursor", JString (accountDid lastAccount)),
+        ])
+    _ => Ok (jObject [("repos", rows)])
 
 -- One account's listing row, or none while it has no repository.
 listingRows : Hosting -> Account -> List Json
