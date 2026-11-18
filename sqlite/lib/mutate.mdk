@@ -99,12 +99,10 @@ import lib.dberror.{DbError(..), prefixed}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
+import lib.sqlast.{Expr, SqlExpr, unExpr}
 import lib.select.{
-  Expr,
   Resolver,
-  SqlExpr,
   tableResolver,
-  unExpr,
   compilePred,
   compileValue,
   containsInSubquery,

@@ -129,12 +129,12 @@ import lib.sqltoken.{
 }
 import lib.catalog.{
   CreateGuard(..),
-  Table,
   createTableP,
   renderCreate,
   renderCreateIfNotExists,
 }
-import lib.select.{
+export import lib.sqlast.{Stmt(..)}
+import lib.sqlast.{
   Select,
   SqlExpr(..),
   columnText,
@@ -145,8 +145,11 @@ import lib.select.{
   SetOp(..),
   Compound,
   setOpSql,
-  runCompound,
   selectFromAs,
+  mkE,
+}
+import lib.select.{
+  runCompound,
   innerJoinAs,
   leftJoinAs,
   rightJoinAs,
@@ -160,7 +163,6 @@ import lib.select.{
   withOffset,
   withDistinct,
   withColumnsAliased,
-  mkE,
   query,
   queryDistinct,
 }
@@ -971,32 +973,8 @@ runSelect db sel rt =
   if sel.distinct then queryDistinct db sel rt else query db sel rt
 
 -- ---------------------------------------------------------------------------
--- The whole-statement ADT
+-- The whole-statement entry point
 -- ---------------------------------------------------------------------------
-
--- | Any statement this library can execute.  One constructor per SQL statement
---   kind; `lib.sqlexec` is the executor that discriminates on it.
---
---   * `SSelect sel` — a query (`lib.select`'s ADT).
---   * `SInsert tbl cols rows` — `cols` is `None` for the column-list-less form
---     (values map POSITIONALLY against the schema) and `Some names` otherwise
---     (values map BY NAME, omitted columns get NULL).  `rows` is the `VALUES`
---     list; each row is a list of value EXPRESSIONS (a constant expression like
---     `2 * 3` is folded by the executor; a column reference is an error there).
---   * `SUpdate tbl assigns where_` — "assigns" is the `SET` list in source order.
---   * `SDelete tbl where_`.
---   * `SCreate guard t` — the catalog's `Table` read from a `CREATE TABLE`, one
---     this library may write, and whether the text carried the guard.
---
---   Positional, not records: three of these carry a bare `String` table name and
---   a `List SqlExpr`, and record fields would put same-named fields in a module
---   that `lib.mutate` and `lib.sqlexec` both import.
-public export data Stmt =
-  | SSelect Select
-  | SInsert String (Option (List String)) (List (List SqlExpr))
-  | SUpdate String (List (String, SqlExpr)) (Option SqlExpr)
-  | SDelete String (Option SqlExpr)
-  | SCreate CreateGuard Table
 
 -- | Parse ANY supported statement.  A trailing `;` is tolerated; anything left
 --   over is an error, never a silently dropped clause.
