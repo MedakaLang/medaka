@@ -2103,7 +2103,7 @@ runCompoundCells : Db -> Compound -> Result String (List (List Cell))
 runCompoundCells db (Compound first rest ob lm off) = do
   n0 <- selectColumnCount db first
   firstCells <- runArmCells db first
-  types <- armColumnTypes db first
+  types <- compoundColumnTypes db first (map snd rest)
   colls <- collationsOfTypes types
   combined <- foldSetOps db n0 colls firstCells rest
   names <- compoundOutputNames db first
@@ -2140,6 +2140,27 @@ armColumnTypes db sel = do
     [] => Ok (flatMap starColumnTypes scope)
     cols => Ok (map (operandType (mkJoinLookup scope)) cols)
 
+-- The declared type of each result column of a compound: the first arm, in arm
+-- order, whose column at that position is a declared column.  An expression arm
+-- has none and hands the choice to the next arm; a declared column decides even
+-- when it names no collation.
+compoundColumnTypes : Db ->
+  Select ->
+  List Select ->
+  Result String (List (Option C.ColumnType))
+compoundColumnTypes db first rest = do
+  firstTypes <- armColumnTypes db first
+  restTypes <- traverse (armColumnTypes db) rest
+  Ok (fold firstDeclared firstTypes restTypes)
+
+firstDeclared : List (Option C.ColumnType) ->
+  List (Option C.ColumnType) ->
+  List (Option C.ColumnType)
+firstDeclared [] _ = []
+firstDeclared acc [] = acc
+firstDeclared ((Some t) :: ts) (_ :: us) = Some t :: firstDeclared ts us
+firstDeclared (None :: ts) (u :: us) = u :: firstDeclared ts us
+
 starColumnTypes : ScopedTable -> List (Option C.ColumnType)
 starColumnTypes (ScopedTable { scopedTable = table }) =
   map (c => Some (C.typeOfColumn c)) table.columns
@@ -2166,7 +2187,7 @@ foldSetOps db n colls acc0 xs0 = go acc0 xs0
         go (applySetOp colls op acc rhs) rest
 
 -- The set operator over two projected row sets, comparing rows under the
--- collations of the FIRST arm's result columns (`colls`).  UNION ALL
+-- collations of the compound's result columns (`colls`).  UNION ALL
 -- concatenates; UNION concatenates then dedups; INTERSECT keeps left rows also
 -- present on the right; EXCEPT keeps left rows absent from the right.  The three
 -- deduping ops reuse `distinctKeys` (stable, first-occurrence) and
@@ -2187,7 +2208,7 @@ applySetOp colls OpExcept l r =
 
 -- Apply the compound-level ORDER BY to the combined rows.  Keys resolve against
 -- the FIRST arm's output column names and positions (`resolveTerms`), and sort
--- under the collation of the first arm's column of that position (`types`).
+-- under the collation of the compound's column of that position (`types`).
 -- Empty ⇒ rows unchanged.
 applyCompoundOrder : List String ->
   List (Option C.ColumnType) ->
@@ -2513,8 +2534,9 @@ materializeExpr db (EInSet ty x vs) = do
   Ok (EInSet ty x2 vs2)
 materializeExpr db (EInSubquery x q) = do
   x2 <- materializeExpr db x
-  lits <- runInSubquery db q
   ty <- subqueryColumnType db q
+  checkInRepresentative db q ty
+  lits <- runInSubquery db q
   Ok (EInSet ty x2 (map (l => ELit l) lits))
 materializeExpr db (ECase whens els) = do
   whens2 <- materializeCaseWhens db whens
@@ -2549,6 +2571,42 @@ compoundFirstArm (Compound first _ _ _ _) = first
 subqueryColumnType : Db -> Compound -> Result String (Option C.ColumnType)
 subqueryColumnType db (Compound first rest _ _ _) =
   columnTypeOfArm db (lastArm first (map snd rest))
+
+-- Which member of a class of equal rows a deduping compound keeps shows under
+-- `IN` once the type the compound dedups by (`compoundColumnTypes`) differs from
+-- the type `IN` compares by (the last arm's own), in collation or in affinity
+-- class.  `sqlite3`'s choice there is planner-dependent, so the subquery is
+-- refused rather than guessed.  `UNION ALL` keeps every row, so it never dedups.
+checkInRepresentative : Db ->
+  Compound ->
+  Option C.ColumnType ->
+  Result String Unit
+checkInRepresentative db (Compound first rest _ _ _) inType =
+  if all (arm => fst arm == OpUnionAll) rest then
+    Ok ()
+  else do
+    dedupTypes <- compoundColumnTypes db first (map snd rest)
+    let dedupType = optionOr None (get 0 dedupTypes)
+    dedupColl <- pairCollation dedupType None
+    inColl <- pairCollation inType None
+    if dedupColl /= inColl
+      || affinityClass dedupType /= affinityClass inType then
+      Err
+        "IN (SELECT ...) over a compound whose arms differ in collation or affinity is not supported: which of two equal rows it keeps is not specified"
+    else
+      Ok ()
+
+-- SQLite's affinity families: INTEGER, REAL and NUMERIC columns are one, TEXT is
+-- another, and BLOB, no declared type and any expression are the third.
+data AffinityClass = ClassNumeric | ClassText | ClassOther deriving (Eq)
+
+affinityClass : Option C.ColumnType -> AffinityClass
+affinityClass ty = match map typeAffinityOf ty
+  Some C.AffInt => ClassNumeric
+  Some C.AffReal => ClassNumeric
+  Some C.AffText => ClassText
+  Some C.AffBlob => ClassOther
+  None => ClassOther
 
 lastArm : Select -> List Select -> Select
 lastArm arm [] = arm

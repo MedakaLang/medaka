@@ -95,6 +95,7 @@ seedTable =
       ("realint", "CREATE TABLE t(id INTEGER PRIMARY KEY, a INT);"),
       ("realtext", realTextSeed),
       ("compin", compInSeed),
+      ("compexpr", compExprSeed),
       ("realin", realInSeed),
       ("ridgap", ridSeed "CREATE TABLE t(a TEXT, b INT)" ridTextRows),
       ("ridcol", ridSeed "CREATE TABLE t(a TEXT, rowid TEXT)" ridColRows),
@@ -313,6 +314,8 @@ cmpCases =
     ++ cmpIntegerEdgeCases
     ++ cmpRealText
     ++ cmpCompoundIn
+    ++ cmpCompoundExpr
+    ++ compoundInRefusals
     ++ cmpInRealColumn
 
 -- Each column against each literal kind under each operator, both operand
@@ -594,29 +597,104 @@ cmpRealText = map (mkCase Cmp "realtext") [
 
 -- # Compound subqueries
 
--- Two tables whose first columns carry a collation: a compound subquery takes the
--- affinity and collation of its first arm's columns.
+-- Two tables whose first columns carry a collation.
 compInSeed : String
 compInSeed =
   "CREATE TABLE t(k INTEGER, n TEXT COLLATE NOCASE, i INT, x TEXT); INSERT INTO t VALUES (1,'ada',9,'9'),(2,'ADA',10,'10'),(3,'Bob',11,'abc'); CREATE TABLE u(m TEXT COLLATE NOCASE, j INT, y TEXT); INSERT INTO u VALUES ('BOB',9,'10'),('ada',1,'x');"
+
+-- A compound dedups by the type of its first declared column and `IN` compares
+-- by the type of the last arm: these arms agree in both.
+compInSame : String -> List String
+compInSame op = [
+  "SELECT k FROM t WHERE 'bob' IN (SELECT m FROM u \{op} SELECT m FROM u)",
+  "SELECT k FROM t WHERE 'bob' NOT IN (SELECT m FROM u \{op} SELECT m FROM u)",
+  "SELECT k FROM t WHERE n IN (SELECT m FROM u \{op} SELECT m FROM u)",
+]
+
+-- These arms differ in collation or affinity class, so only `UNION ALL`, which
+-- keeps every row, is answered.
+compInMixed : String -> List String
+compInMixed op = [
+  "SELECT k FROM t WHERE 'bob' IN (SELECT y FROM u \{op} SELECT m FROM u)",
+  "SELECT k FROM t WHERE 'bob' IN (SELECT m FROM u \{op} SELECT y FROM u)",
+  "SELECT k FROM t WHERE x IN (SELECT j FROM u \{op} SELECT y FROM u)",
+  "SELECT k FROM t WHERE x IN (SELECT y FROM u \{op} SELECT j FROM u)",
+  "SELECT k FROM t WHERE i IN (SELECT y FROM u \{op} SELECT j FROM u)",
+  "SELECT k FROM t WHERE 'ADA ' IN (SELECT m FROM u \{op} SELECT y FROM u)",
+]
 
 cmpCompoundIn : List Case
 cmpCompoundIn =
   map
     (mkCase Cmp "compin")
+    (flatMap compInSame compoundOps ++ compInMixed "UNION ALL")
+
+-- Tables whose compound arms are columns of NOCASE, RTRIM and no collation, so
+-- that an arm that is an expression can hand the collation to a later arm.
+compExprSeed : String
+compExprSeed =
+  "CREATE TABLE a(c TEXT COLLATE NOCASE, n INT); CREATE TABLE b(c TEXT COLLATE NOCASE); INSERT INTO a VALUES ('A',1),('x',2); INSERT INTO b VALUES ('a'); CREATE TABLE g(c TEXT); INSERT INTO g VALUES ('a'),('A'),('X'); CREATE TABLE r(c TEXT COLLATE RTRIM); INSERT INTO r VALUES ('a '),('a'),('Q'); CREATE TABLE e(z); INSERT INTO e VALUES (1); CREATE TABLE p(x TEXT COLLATE NOCASE); INSERT INTO p VALUES ('b'),('B'); CREATE TABLE q(y TEXT); INSERT INTO q VALUES ('z'); CREATE TABLE one(k); INSERT INTO one VALUES (1); CREATE TABLE l(s TEXT); INSERT INTO l VALUES ('1'),('1.0'); CREATE TABLE n(i INTEGER); INSERT INTO n VALUES (1); CREATE TABLE m(j TEXT); INSERT INTO m VALUES ('1.0');"
+
+compoundOps : List String
+compoundOps = ["UNION", "UNION ALL", "EXCEPT", "INTERSECT"]
+
+-- An expression arm names no collation, so the compound takes the collation of
+-- the first arm that is a column; `IN` compares by the last arm's own column.
+-- Here the two agree, and each answer is graded against `sqlite3`.
+cmpCompoundExpr : List Case
+cmpCompoundExpr =
+  map
+    (mkCase Cmp "compexpr")
     (flatMap
-      (op => [
-        "SELECT k FROM t WHERE 'bob' IN (SELECT m FROM u \{op} SELECT m FROM u)",
-        "SELECT k FROM t WHERE 'bob' NOT IN (SELECT m FROM u \{op} SELECT m FROM u)",
-        "SELECT k FROM t WHERE 'bob' IN (SELECT y FROM u \{op} SELECT m FROM u)",
-        "SELECT k FROM t WHERE 'bob' IN (SELECT m FROM u \{op} SELECT y FROM u)",
-        "SELECT k FROM t WHERE n IN (SELECT m FROM u \{op} SELECT m FROM u)",
-        "SELECT k FROM t WHERE x IN (SELECT j FROM u \{op} SELECT y FROM u)",
-        "SELECT k FROM t WHERE x IN (SELECT y FROM u \{op} SELECT j FROM u)",
-        "SELECT k FROM t WHERE i IN (SELECT y FROM u \{op} SELECT j FROM u)",
-        "SELECT k FROM t WHERE 'ADA ' IN (SELECT m FROM u \{op} SELECT y FROM u)",
+        (op => [
+          "SELECT z FROM e WHERE 'A' IN (SELECT c || '' FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'a' IN (SELECT c || '' FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'X' IN (SELECT c || '' FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' NOT IN (SELECT c || '' FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT upper(c) FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT coalesce(c, 'q') FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT CASE WHEN n > 0 THEN c END FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT trim(c) FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT substr(c, 1) FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT replace(c, 'z', 'y') FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT ifnull(c, 'y') FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT c || '' FROM g \{op} SELECT c || '' FROM a \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT c || '' FROM a \{op} SELECT c || '' FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT c || '' FROM a \{op} SELECT c FROM b ORDER BY 1)",
+          "SELECT z FROM e WHERE 'a ' IN (SELECT c || '' FROM r \{op} SELECT c FROM r)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT c FROM a \{op} SELECT c FROM b)",
+          "SELECT k FROM one WHERE 'B' IN (SELECT x FROM p \{op} SELECT x FROM p)",
+          "SELECT s FROM l WHERE s IN (SELECT i FROM n \{op} SELECT i FROM n)",
+        ])
+        compoundOps
+      ++ [
+        "SELECT z FROM e WHERE 'A' IN (SELECT c FROM b UNION ALL SELECT c || '' FROM a)",
+        "SELECT z FROM e WHERE 'a' IN (SELECT c FROM b UNION ALL SELECT c || '' FROM a)",
+        "SELECT z FROM e WHERE 'A' IN (SELECT c FROM g UNION ALL SELECT c FROM b)",
+        "SELECT k FROM one WHERE 'B' IN (SELECT x FROM p UNION ALL SELECT y FROM q)",
+        "SELECT s FROM l WHERE s IN (SELECT i FROM n UNION ALL SELECT j + 0 FROM m)",
       ])
-      ["UNION", "UNION ALL", "EXCEPT", "INTERSECT"])
+
+-- A compound that dedups, whose dedup type differs from the type `IN` compares
+-- by in collation or in affinity class.  Which of two equal rows `sqlite3` keeps
+-- then shows in the answer and is not specified, so the CLI refuses these where
+-- `sqlite3` answers.
+export
+compoundInRefusals : List Case
+compoundInRefusals =
+  flatMap
+    (op =>
+      map (mkCase Cmp "compexpr") [
+          "SELECT z FROM e WHERE 'A' IN (SELECT c FROM b \{op} SELECT c || '' FROM a)",
+          "SELECT z FROM e WHERE 'a' IN (SELECT c FROM a \{op} SELECT c || '' FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT c FROM g \{op} SELECT c FROM b)",
+          "SELECT z FROM e WHERE 'A' IN (SELECT c FROM b \{op} SELECT c FROM g)",
+          "SELECT k FROM one WHERE 'B' IN (SELECT x FROM p \{op} SELECT y FROM q)",
+          "SELECT k FROM one WHERE 'b' IN (SELECT x FROM p \{op} SELECT y FROM q)",
+          "SELECT s FROM l WHERE s IN (SELECT i FROM n \{op} SELECT j + 0 FROM m)",
+        ]
+        ++ map (mkCase Cmp "compin") (compInMixed op))
+    ["UNION", "EXCEPT", "INTERSECT"]
 
 -- # IN over a REAL column
 
