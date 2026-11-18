@@ -45,21 +45,14 @@
    key and never lies under `data/`. Nothing here writes `events/`, and
    nothing under `data/` but the lock generation. -}
 
-import bytes.{Bytes}
-import json.{Json}
-import lib.blockstore.{blockStoreEntries}
-import lib.cid.{Cid}
-import lib.credential.{CredentialRecord}
 import lib.genesis_progress.{GenesisProgress}
 import lib.hosting.{Account, accountDid}
-import lib.repo.{repoCommitCid, repoLatestCommit, repoStore}
 import lib.status_progress.{StatusProgress}
-import lib.store.{Store, storeBlobEntries, storeBlobMimeType, storeFromRepo}
 import shell.account_load.{
+  LoadedAccount(..),
   accountEntriesRefusal,
-  loadBlobs,
-  loadCredential,
-  loadRepo,
+  loadAccountState,
+  loadFaultDetail,
 }
 import shell.blobfile.{blobFileWrite}
 import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn}
@@ -117,9 +110,7 @@ import shell.layout.{
   writeHandle,
   writeStatusProgress,
 }
-import shell.persist.{
-  persistCredential, persistLoadPreferences, persistPreferences, persistSave
-}
+import shell.persist.{persistCredential, persistPreferences, persistSave}
 import string.{join}
 
 -- | One durable step of an export, in the order they run.
@@ -179,22 +170,6 @@ public export data KeyState =
   | KeyUsable
   deriving (Eq, Debug)
 
-{- | What the loaders admitted of one hosted account, which the bundle is
-   written from: the repository's head and every block its directory holds,
-   the blobs with their declared types, the credential, the preferences, and the
-   `genesis` and `status` progress as this server read them. `status` is
-   `None` when the account has no `status` file. -}
-public export data ExportSource = ExportSource {
-  account : Account,
-  head : Cid,
-  blocks : List (Cid, Bytes),
-  blobs : List (Cid, String, Bytes),
-  credential : CredentialRecord,
-  preferences : List Json,
-  genesis : GenesisProgress,
-  status : Option StatusProgress,
-}
-
 {- | What the data directory, the secrets and `exports/` hold for one DID, as
    far as the plan reads them. `topNames` is read only for a legacy
    directory, and `tombstones` (the DIDs under `accounts/.deleted/`) only
@@ -215,7 +190,7 @@ public export data ExportObservation = ExportObservation {
   staging : Option String,
   key : KeyState,
   password : Bool,
-  source : Option (Result String ExportSource),
+  source : Option (Result String LoadedAccount),
 }
 
 -- # The plan
@@ -276,14 +251,14 @@ exportListingRefusal (ListingFault message) = ExportListingRefused message
 
 -- What the bundle needs written for `source`: the status, the blobs and the
 -- preferences only when the source has some.
-stepsFor : ExportSource -> List ExportStep
+stepsFor : LoadedAccount -> List ExportStep
 stepsFor source =
   [MakeStagedDirs, WriteHandle, WriteGenesis]
-    ++ (if isSome source.status then [WriteStatus] else [])
+    ++ (if isSome source.state.status then [WriteStatus] else [])
     ++ [WriteRepository]
-    ++ (if isEmpty source.blobs then [] else [WriteBlobs])
+    ++ (if isEmpty source.state.blobs then [] else [WriteBlobs])
     ++ [WriteCredential]
-    ++ (if isEmpty source.preferences then [] else [WritePreferences])
+    ++ (if isEmpty source.state.preferences then [] else [WritePreferences])
     ++ [WriteKey, PublishBundle]
 
 {- | The plan made under the lock must be the one made before it: the listing
@@ -360,44 +335,32 @@ keyState keys did = match entryKindIn keys did
       Ok _ => KeyUsable
   Ok _ => KeyUnusable "secrets/accounts/\{did} is not a directory"
 
--- The account as the start admits it: the shape of its directory graded, its
--- repository verified under its key, its blobs, its credential and its
--- preferences, then the progress files read as they stand.
+-- The account as the start admits it: the shape of its directory graded, then
+-- its state loaded under its key, with the progress files read as they stand.
 loadSource : DataDir d ->
   DataDir a ->
   Account ->
-  <FileRead d, FileRead a> Result String ExportSource
+  <FileRead d, FileRead a> Result String LoadedAccount
 loadSource dir keys account = do
   let home = accountDataDir dir account
   () <- accountEntriesRefusal home
   key <- readSigningKeyAt (accountKeyIn keys account)
-  repo <- loadRepo home (accountDid account) key
-  store <- loadBlobs (storeFromRepo repo) home
-  credential <- loadCredential home
-  preferences <- persistLoadPreferences home
+  state <- mapErr
+    loadFaultDetail
+    (loadAccountState home (accountDid account) key hostedProgress)
+  Ok LoadedAccount { account = account, state = state }
+
+-- The `genesis` and `status` an account directory holds, as they stand; an
+-- account with no `status` file has none.
+hostedProgress : DataDir d ->
+  <FileRead d> Result String (GenesisProgress, Option StatusProgress)
+hostedProgress home = do
   genesis <- readGenesisProgress home
   present <- readIfPresent home statusName
   status <- match present
     Some _ => map Some (readHostedStatus home)
     None => Ok None
-  Ok ExportSource {
-    account = account,
-    head = repoCommitCid (repoLatestCommit repo),
-    blocks = blockStoreEntries (repoStore repo),
-    blobs = blobRows store,
-    credential = credential,
-    preferences = preferences,
-    genesis = genesis,
-    status = status,
-  }
-
--- The blobs a store holds, each with the type it declared.
-blobRows : Store -> List (Cid, String, Bytes)
-blobRows store =
-  filterMap
-    ((cid, bytes) =>
-      map (mimeType => (cid, mimeType, bytes)) (storeBlobMimeType cid store))
-    (storeBlobEntries store)
+  Ok (genesis, status)
 
 -- # Applying
 
@@ -408,7 +371,7 @@ blobRows store =
 export
 applyAccountExport : DataDir a ->
   DataDir e ->
-  ExportSource ->
+  LoadedAccount ->
   List ExportStep ->
   <FileRead a, FileRead e, FileWrite e> Result ExportRefusal Unit
 applyAccountExport keys exports source steps =
@@ -421,7 +384,7 @@ applyAccountExport keys exports source steps =
 
 applyStep : DataDir a ->
   DataDir e ->
-  ExportSource ->
+  LoadedAccount ->
   ExportStep ->
   <FileRead a, FileRead e, FileWrite e> Result String Unit
 applyStep keys exports source step =
@@ -431,14 +394,14 @@ applyStep keys exports source step =
   match step
     MakeStagedDirs => stageBundleDirs exports did
     WriteHandle => writeHandle home source.account
-    WriteGenesis => writeGenesisProgress home source.genesis
-    WriteStatus => match source.status
+    WriteGenesis => writeGenesisProgress home source.state.genesis
+    WriteStatus => match source.state.status
       Some progress => writeStatusProgress home progress
       None => Ok ()
-    WriteRepository => persistSave home source.head source.blocks
-    WriteBlobs => blobFileWrite home source.blobs
-    WriteCredential => persistCredential home source.credential
-    WritePreferences => persistPreferences home source.preferences
+    WriteRepository => persistSave home source.state.head source.state.blocks
+    WriteBlobs => blobFileWrite home source.state.blobs
+    WriteCredential => persistCredential home source.state.credential
+    WritePreferences => persistPreferences home source.state.preferences
     WriteKey => do
       bytes <- readHexBytes "signing key" (accountKeyIn keys source.account)
       writeAccountKeyOf (bundleSecretsDir staged) did bytes

@@ -66,7 +66,6 @@ import shell.account_export.{
   ExportObservation(..),
   ExportOutcome(..),
   ExportRefusal(..),
-  ExportSource(..),
   ExportStep(..),
   KeyState(..),
   accountExportRefusalMessage,
@@ -76,11 +75,14 @@ import shell.account_export.{
   requireSamePlan,
   runAccountExport,
 }
-import shell.account_load.{loadBlobs, loadCredential, loadRepo}
+import shell.account_load.{
+  LoadedAccount(..), loadBlobs, loadCredential, loadRepo
+}
 import shell.blobfile.{blobFileWrite}
 import shell.datadir.{DataDir, EntryKind(..), dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
+  AccountState(..),
   ExportsState(..),
   Layout(..),
   ListingRefusal(..),
@@ -146,29 +148,34 @@ fixtureCredential = resultOrPanic "account_export_test: fixture credential" (do
   credentialFromParts salt 1 digest)
 
 -- A source with nothing optional: no `status`, no blobs, no preferences.
-bareSource : ExportSource
-bareSource = ExportSource {
+bareSource : LoadedAccount
+bareSource = LoadedAccount {
   account = exporter,
-  head = cidForRaw (encodeUtf8 "head"),
-  blocks = [],
-  blobs = [],
-  credential = fixtureCredential,
-  preferences = [],
-  genesis = genesisComplete,
-  status = None,
+  state = AccountState {
+    head = cidForRaw (encodeUtf8 "head"),
+    blocks = [],
+    blobs = [],
+    credential = fixtureCredential,
+    preferences = [],
+    genesis = genesisComplete,
+    status = None,
+  },
 }
 
 -- A source with everything optional.
-fullSource : ExportSource
+fullSource : LoadedAccount
 fullSource = { bareSource |
-  blobs = [(cidForRaw (encodeUtf8 "blob"), "image/png", encodeUtf8 "blob")],
-  preferences = [JString "p"],
-  status = Some (statusComplete StatusActive),
+  state = { bareSource.state |
+    blobs = [(cidForRaw (encodeUtf8 "blob"), "image/png", encodeUtf8 "blob")],
+    preferences = [JString "p"],
+    status = Some (statusComplete StatusActive),
+  },
 }
 
 -- A source with blobs only.
-blobSource : ExportSource
-blobSource = { bareSource | blobs = fullSource.blobs }
+blobSource : LoadedAccount
+blobSource =
+  { bareSource | state = { bareSource.state | blobs = fullSource.state.blobs } }
 
 -- Layout 2 hosting the account, `exports/` ready, no bundle, a usable key.
 readyObserved : ExportObservation
