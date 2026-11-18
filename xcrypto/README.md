@@ -5,12 +5,14 @@ client written in Medaka. It is a separate project, outside the stdlib, so
 nothing here reads as a recommendation to depend on it. The design, and the
 reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md).
 
-## Status: the constant-time set, and RSA signature verification on variable-time arithmetic
+## Status: the constant-time set, and RSA and ECDSA signature verification on variable-time arithmetic
 
 Two directories hold code. `xcrypto/lib/` holds the constant-time set: HKDF-SHA-256,
 ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD and X25519. `xcrypto/vartime/`
 holds the modules that may only ever be given public data: natural numbers,
-SHA-384 and SHA-512, and RSA signature verification (see "Variable time").
+SHA-384 and SHA-512, RSA signature verification, and ECDSA signature
+verification over P-256 with SHA-256 and over P-384 with SHA-384 (see
+"Variable time").
 
 `xcrypto/lib/` holds eight modules: `hkdf.mdk`, HKDF-SHA-256 (RFC 5869) over the
 stdlib's HMAC; `chacha20.mdk`, ChaCha20 (RFC 8439 § 2.3 and § 2.4);
@@ -20,11 +22,15 @@ serialization `chacha20.mdk`, `poly1305.mdk` and `field25519.mdk` use;
 ciphers; `field25519.mdk`, arithmetic modulo 2^255 - 19; `x25519.mdk`, X25519
 (RFC 7748 § 5) over that field and the key-agreement step TLS 1.3 calls; and
 `refusal.mdk`, the `Refusal` type that the entry points of `hkdf`, `chacha20`,
-`poly1305`, `chacha20_poly1305` and `x25519` return and the length check they
-share. `xcrypto/vartime/` holds four modules: `nat.mdk`, natural numbers of
+`poly1305`, `chacha20_poly1305` and `x25519` return, that `vartime/rsa.mdk`,
+`vartime/ec.mdk` and `vartime/ecdsa_der.mdk` return, and the length check the
+`lib/` entry points share. `xcrypto/vartime/` holds `nat.mdk`, natural numbers of
 any size; `sha512.mdk`, SHA-512 and SHA-384; `digest.mdk`, the selector of the
-hash a signature names; and `rsa.mdk`, RSA public keys and PKCS #1 v1.5 and
-PSS verification. `vartime/` reaches `lib/` only through `lib/refusal.mdk`.
+hash a signature names; `rsa.mdk`, RSA public keys and PKCS #1 v1.5 and
+PSS verification; `ec.mdk`, the curves P-256 and P-384, SEC 1 public keys and
+the group law; `ecdsa_der.mdk`, the strict DER reader of an `ECDSA-Sig-Value`;
+and `ecdsa.mdk`, ECDSA verification (FIPS 186-5 § 6.4.2). `vartime/` reaches
+`lib/` only through `lib/refusal.mdk`.
 Beside them is phase 0 (design § 8):
 the boundary checker that judges `lib/` and `vartime/`, the vendored Wycheproof
 vectors with their loader, and the constant-time audit harness (design § 6) with its
@@ -49,22 +55,25 @@ This README states no totals that command gives.
 | `xcrypto/lib/x25519.mdk` | X25519: `privateKeyFromBytes`, `publicKeyFromBytes`, `publicKeyBytes`, `publicKey`, `scalarMult`, `zeroCheck`, `sharedSecret` and the opaque `PrivateKey` and `PublicKey` (see "X25519") |
 | `xcrypto/lib/field25519.mdk` | arithmetic modulo 2^255 - 19 on ten limbs: `fromBytes`, `toBytes`, `add`, `sub`, `mul`, `square`, `mulSmall`, `invert`, `cswap` and the opaque `Fe`; the bounds table is in its module doc, section "Bounds" (see "Field arithmetic modulo 2^255 - 19") |
 | `xcrypto/lib/words.mdk` | little-endian `U32` words to and from bytes with every byte masked: `loadLE`, `storeLE` (see "ChaCha20"); and `isZero`, the bit that is 1 exactly when a `U32` accumulator is 0, which `tagCheck` and `zeroCheck` end in (see "ChaCha20-Poly1305", "X25519") |
-| `xcrypto/lib/refusal.mdk` | `Refusal` (`WrongLength`, `TooShort`, `OutOfRange`, `NotOdd`, `CounterExhausted`, `ZeroSharedSecret`), its `Display`, and `exactLength`, the one length check of the key, nonce and one-time-key constructors. The one `lib/` file `vartime/` loads |
+| `xcrypto/lib/refusal.mdk` | `Refusal` (`WrongLength`, `TooShort`, `OutOfRange`, `NotOdd`, `CounterExhausted`, `ZeroSharedSecret`, `WrongByte`, `NotBelow`, `NotOnCurve`, `NotDer`), its `Display`, and `exactLength`, the one length check of the key, nonce and one-time-key constructors. The one `lib/` file `vartime/` loads |
 | `xcrypto/vartime/nat.mdk` | natural numbers of any size on public data: the opaque `Nat`, `zero`, `one`, `ofInt`, `fromBytesBE`, `toBytesBE`, `bitLength`, `isOdd`, `add`, `sub`, `mul`, `divMod`, `modPow` and `impl Ord Nat`; the bounds table is in its module doc, section "Bounds" (see "Natural numbers") |
 | `xcrypto/vartime/sha512.mdk` | `sha512` and `sha384` (FIPS 180-4 § 6.4 and § 6.5) (see "SHA-384 and SHA-512") |
 | `xcrypto/vartime/digest.mdk` | `HashAlg` (`Sha256`, `Sha384`, `Sha512`), `digest` and `digestLength`: the hash a signature names; SHA-256 is the stdlib's `crypto.sha256` |
 | `xcrypto/vartime/rsa.mdk` | RSA public keys and verification: the opaque `RsaPublicKey`, `publicKeyFromParts`, `modulusBits`, `verifyPkcs1v15` and `verifyPss` (see "RSA verification") |
+| `xcrypto/vartime/ec.mdk` | the curves P-256 and P-384 and their group law on public points: `Curve` (`P256`, `P384`), the opaque `Point`, `pointFromSec1`, `pointToSec1`, `pointCurve`, `coordinateLength`, `generator`, `order`, `negate`, `add` and `mulAdd`; the module doc states the formulas' sources, the special cases and the cofactor argument (see "Elliptic curves") |
+| `xcrypto/vartime/ecdsa_der.mdk` | the strict DER reader of an `ECDSA-Sig-Value`: `signatureFromDer`; the module doc lists the X.690 rule behind each refusal (see "ECDSA signatures") |
+| `xcrypto/vartime/ecdsa.mdk` | ECDSA verification, FIPS 186-5 § 6.4.2: `curveHash` and `verifyEcdsa`; the module doc lists the steps in order and the checks no input holds (see "ECDSA signatures") |
 | `xcrypto/testkit/boundary.mdk` | the boundary checker: decides whether a project's pure directories are pure, and `xcryptoBoundary`, the instance for this project |
 | `xcrypto/testkit/compiler_view.mdk` | what the checker and the audit read: runs `medaka check`, `medaka check --json` and `medaka snapshot` on a module, reads their output, and reads a parse's `DUse` node (`Use`, `useModule`, `strOf`) |
 | `xcrypto/testkit/provenance.mdk` | the ledger check: decides whether vendored vector files are the files their ledger rows name |
-| `xcrypto/testkit/wycheproof.mdk` | the loader: reads a Wycheproof suite into typed cases; and what the vector tests share: where the vendored suites live (`suiteDir`, `suitePath`, `vendoredSuites`, the file names that start with a prefix), grading, counting by verdict (`valid`, `acceptable`, `invalid`) and flag (`Counts`, `countsOf`, `sumCounts`), the `SuiteRow` a test grades a suite by (`gradeSuite`, `rowsCases`), classing a hex field by length, naming a case by its `tcId` (`caseAt`), the RSA group reader (`rsaKeyParts`, `groupSha`) and the public byte patterns. It imports no verifier and no module of `vartime/`: a vector test of `lib/` that imports it loads none |
+| `xcrypto/testkit/wycheproof.mdk` | the loader: reads a Wycheproof suite into typed cases; and what the vector tests share: where the vendored suites live (`suiteDir`, `suitePath`, `vendoredSuites`, the file names that start with a prefix), grading, counting by verdict (`valid`, `acceptable`, `invalid`) and flag (`Counts`, `countsOf`, `sumCounts`), the `SuiteRow` a test grades a suite by (`gradeSuite`, `rowsCases`), classing a hex field by length, naming a case by its `tcId` (`caseAt`), the RSA group reader (`rsaKeyParts`, `groupSha`), the EC group reader (`ecKeyParts`: a group's curve name and its `uncompressed` point), labelled rows with a non-empty guard (`expectRows`), the small DER builder the ECDSA signature tests share (`bytesOf`, `lenField`, `tlv`, `integerOf`, `seqOf`, `sigOf`, `asBytes`) and the public byte patterns. It imports no verifier and no module of `vartime/`: a vector test of `lib/` that imports it loads none |
 | `xcrypto/testkit/rsa_grading.mdk` | what the two RSA vector tests share and that needs a verifier: the Wycheproof hash name as a `HashAlg` (`hashOf`), a group's `RsaPublicKey` (`keyOf`), the grading of one case under a verifier (`Verifier`, `gradeRsaCase`), one valid case of a vendored suite with its key, message and signature (`Sample`, `sampleOf`), and the domain rows both tests state once: `answers`, `asK` and `expectLengthRows`, `expectValueRows`, `expectMessageRows` and `expectHashMatrix`. It imports `vartime.digest`, `vartime.nat` and `vartime.rsa`, so only the two RSA vector tests and its own sibling load them through it |
 | `xcrypto/testkit/refnum.mdk` | the one test-only whole-number reference: little-endian digit lists in base 1024, which shares no width with any limb of `lib/` or `vartime/`; `Whole`, `ofInt`, `fromBytesLE`, `toBytesLE`, `plus`, `minus`, `times`, `timesSmall`, `divMod` (general quotient and remainder, shift and subtract), `pow2`, `reduceMersenne` (modulo `2^k - c`), `power`, `powerNum` and `inverse`, and for `2^255 - 19` the names `p25519`, `modP25519`, `inverseP25519` and `decodeLE255` (32 bytes with bit 255 masked, not reduced); equality is the derived `Eq` of `Whole`. The Poly1305, field and X25519 tests and `nat_test.mdk` compare against it |
 | `xcrypto/testkit/scratch.mdk` | test support: builds scratch trees, grades a `Report`, writes a project manifest, and holds `mustRefuse`, the fixture of a secret type. It shows the type has none of the interfaces a list names (`forbiddenInterfaces`: `Eq`, `Debug`, `Display`, `Hashable`; `arithmeticInterfaces`: `Num`, `Ord`), the list being a parameter, and that no module under any pure directory (`lib/` and `vartime/`) has an `impl` of any interface or a `deriving` for the type or for an alias of it (`implFreeIn`, which takes the list of directories and reads the compiler's parse of every `.mdk` there); imported by the tests only |
 | `xcrypto/testkit/ct_rows.mdk` | test support for the audit rows: reads an `Audit` (`findingsOf`, `clean`, `redAudit`, `stdoutLines`), grades the row of one audited primitive (`primitiveRow`, `primitiveRowWith`) and a mutant of a real module in a scratch copy (`mutantAudit`); imported by `constant_time_test.mdk` and `constant_time_x25519_test.mdk` |
 | `xcrypto/testkit/ct_audit.mdk` | the constant-time audit: builds a probe program against the taint shim, runs it under memcheck, reads its kept IR, and reports which findings the probe's secrets raise |
 | `xcrypto/testkit/ct_shim.c` | the taint shim the audit links into the probe's runtime object: five C functions a probe declares as externs (see "Constant time") |
-| `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `rsa_grading_test.mdk`, `refnum_test.mdk`, `scratch_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors; `refnum_test.mdk` checks each operation, `divMod` included, against `Int` arithmetic below 2^30 and against identities above it; `wycheproof_test.mdk` also holds the RSA group reader and the helpers that count and find vendored suites; `rsa_grading_test.mdk` holds the tests of `hashOf`, `keyOf`, `gradeRsaCase` and `sampleOf` over groups built in the test, and the domain rows are exercised by the two RSA vector tests that call them; `scratch_test.mdk` holds the no-impl check of `scratch.mdk` over synthetic libs, in one pure directory and in a second; `ct_audit_test.mdk` holds the harness's arms one by one, over synthetic memcheck logs, IR and stacks |
+| `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `rsa_grading_test.mdk`, `refnum_test.mdk`, `scratch_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors; `refnum_test.mdk` checks each operation, `divMod` included, against `Int` arithmetic below 2^30 and against identities above it; `wycheproof_test.mdk` also holds the RSA and EC group readers, `expectRows`, the DER builder and the helpers that count and find vendored suites; `rsa_grading_test.mdk` holds the tests of `hashOf`, `keyOf`, `gradeRsaCase` and `sampleOf` over groups built in the test, and the domain rows are exercised by the two RSA vector tests that call them; `scratch_test.mdk` holds the no-impl check of `scratch.mdk` over synthetic libs, in one pure directory and in a second; `ct_audit_test.mdk` holds the harness's arms one by one, over synthetic memcheck logs, IR and stacks |
 | `xcrypto/test/boundary_test.mdk`, `xcrypto/test/vector_provenance_test.mdk` | the tests that apply the checkers to scratch trees and to the real tree; `boundary_test.mdk` also holds the real-tree test of what each `vartime/` module loads of `lib/` and its control (see "Variable time") |
 | `xcrypto/test/refusal_test.mdk` | `exactLength` over every length, and the one place the text of each `Refusal` is pinned |
 | `xcrypto/test/constant_time_test.mdk` | the audit's controls: scratch subjects C1 to C19, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over the five audited `lib/` modules; and two mutants of the real modules, `ChaCha20 mutant` and `HKDF mutant` |
@@ -87,6 +96,9 @@ This README states no totals that command gives.
 | `xcrypto/test/sha512_vectors_test.mdk` | grades `vartime/sha512.mdk` through a test-local HMAC against every case of `hmac_sha384_test.json` and `hmac_sha512_test.json`, holds that `vartime/digest.mdk` selects the hash it names, and holds that `sha512` takes linear time (see "SHA-384 and SHA-512") |
 | `xcrypto/test/rsa_pkcs1_vectors_test.mdk` | grades `verifyPkcs1v15` against the nine `rsa_signature_*` suites, and holds the domain table of `publicKeyFromParts` and `verifyPkcs1v15`, whose signature, message and hash rows are the shared ones of `testkit/rsa_grading.mdk` (see "RSA verification") |
 | `xcrypto/test/rsa_pss_vectors_test.mdk` | grades `verifyPss` against the six `rsa_pss_*` suites, asserts every group's `sLen` and `mgfSha`, and holds the PSS domain rows, the same shared rows as the PKCS #1 file (see "RSA verification") |
+| `xcrypto/test/ec_test.mdk` | grades `vartime/ec.mdk` against a test-local affine reference over `testkit.refnum` (single additions and multiplications by short scalars), by group identities for full-size scalars, and by derivation for the constants; holds the domain table of `pointFromSec1`, `add` and `mulAdd` with each `Refusal` pinned, and the scaling row of `mulAdd`'s scalar reduction (see "Elliptic curves") |
+| `xcrypto/test/ecdsa_der_test.mdk` | grades `vartime/ecdsa_der.mdk` over encodings built in the test, one row for each rule of its module doc, and over the signatures of both vendored ECDSA suites; holds the scaling row of the reader (see "ECDSA signatures") |
+| `xcrypto/test/ecdsa_vectors_test.mdk` | grades `verifyEcdsa` against every case of both vendored ECDSA suites, with the counts by verdict and flag per suite, and holds the domain rows built from one valid case of each suite and the scaling row of the range checks (see "ECDSA signatures") |
 | `xcrypto/test/VECTORS.toml` | the ledger of the vendored vectors |
 | `xcrypto/test/vectors/wycheproof/` | the vendored Wycheproof suites and their `LICENSE`; the table under "The vendored suites" names what reads each |
 
@@ -113,9 +125,9 @@ No count of files or of suites is typed in a test or written here. The number of
 vendored files is the length of the directory walk of
 `xcrypto/test/vector_provenance_test.mdk`, which the ledger's rows must equal;
 the number of `.json` suites is the loader's, compared with the directory's; and
-for each RSA family the number of suite rows and the sum of the rows' counts by
-verdict are compared with the directory and with the loaded cases (see "RSA
-verification"). What is typed is each suite's own split of its cases by verdict
+for each RSA family, and for the ECDSA family, the number of suite rows and the
+sum of the rows' counts by verdict are compared with the directory and with the
+loaded cases (see "RSA verification" and "ECDSA signatures"). What is typed is each suite's own split of its cases by verdict
 and flag: the vendored data's, in one `SuiteRow` per suite.
 
 | Files | Cases | Read by |
@@ -126,10 +138,11 @@ and flag: the vendored data's, in one `SuiteRow` per suite.
 | `hmac_sha384_test.json`, `hmac_sha512_test.json` | 174 each | `sha512_vectors_test.mdk` |
 | the nine `rsa_signature_{2048,3072,4096}_sha{256,384,512}_test.json` | 2330 | `rsa_pkcs1_vectors_test.mdk` |
 | the six `rsa_pss_*_test.json` | 785 | `rsa_pss_vectors_test.mdk` |
-| `ecdsa_secp256r1_sha256_test.json`, `ecdsa_secp384r1_sha384_test.json` | 484 and 504 | no test; the loader tests and the ledger read them |
+| `ecdsa_secp256r1_sha256_test.json`, `ecdsa_secp384r1_sha384_test.json` | 484 and 504 | `ecdsa_der_test.mdk` (the signatures), `ecdsa_vectors_test.mdk` (every case) |
 
-The ECDSA suites are vendored for the phase that verifies ECDSA, which is not
-built.
+Both ECDSA suites carry DER signatures (schema `ecdsa_verify_schema_v1.json`).
+The other ECDSA suites at the pinned commit (other hash pairs, and the P1363
+signature forms) are not vendored.
 
 ## Running the tests
 
@@ -177,22 +190,34 @@ five tests alone. `xcrypto/test/rsa_pkcs1_vectors_test.mdk` runs one suite with
 `--filter publicKeyFromParts` and `--filter verifyPkcs1v15`;
 `xcrypto/test/rsa_pss_vectors_test.mdk` one suite with `--filter rsa_pss_4096_sha512`.
 `xcrypto/test/boundary_test.mdk` runs the two real-tree tests, the arm and the
-closure test, with `--filter "real tree"`. The wall times below were each
-measured once, one file after another, under `nice`, on a 12-core box shared with
-other work (its load average was between 2.8 and 42 during the run, so these are
-not quiet-box figures), including `medaka test`'s own compile of the file:
+closure test, with `--filter "real tree"` (10 s).
+`xcrypto/test/ec_test.mdk` spends most of its time in the reference's Fermat
+inversions; its key and domain rows run with `--filter pointFromSec1` (2 s), the
+constants with `--filter "the constants"` (3 s) and the scalar-reduction row
+with `--filter "mulAdd reduces"` (3 s). `xcrypto/test/ecdsa_der_test.mdk` runs
+the two vendored suites with `--filter "219 signatures"` (3 s) and its scaling
+row with `--filter "linear time"` (2 s). `xcrypto/test/ecdsa_vectors_test.mdk`
+runs one suite with `--filter ecdsa_secp256r1_sha256` (11 s) or
+`--filter ecdsa_secp384r1_sha384` (26 s), and its scaling row with
+`--filter "512 KiB"` (3 s). The wall times below were each measured once, one
+file after another, under `nice`, on a 12-core box shared with other work (so
+these are not quiet-box figures), including `medaka test`'s own compile of the
+file; the `--filter` times above are of the same kind:
 
 | File | Wall time |
 |---|---|
-| `xcrypto/test/constant_time_test.mdk`, the whole file | 276 s |
-| `xcrypto/test/constant_time_x25519_test.mdk`, the whole file | 72 s |
-| `xcrypto/test/ct_matrix_test.mdk`, the whole file | 43 s |
-| `xcrypto/test/x25519_vectors_test.mdk`, the whole file | 27 s |
-| `xcrypto/test/nat_test.mdk`, the whole file | 74 s |
-| `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the whole file | 36 s |
-| `xcrypto/test/rsa_pss_vectors_test.mdk`, the whole file | 14 s |
-| `xcrypto/test/boundary_test.mdk`, the whole file | 58 s |
-| `xcrypto/test/sha512_vectors_test.mdk`, the whole file | 4 s |
+| `xcrypto/test/constant_time_test.mdk`, the whole file | 346 s |
+| `xcrypto/test/constant_time_x25519_test.mdk`, the whole file | 87 s |
+| `xcrypto/test/ct_matrix_test.mdk`, the whole file | 36 s |
+| `xcrypto/test/x25519_vectors_test.mdk`, the whole file | 45 s |
+| `xcrypto/test/nat_test.mdk`, the whole file | 160 s |
+| `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the whole file | 45 s |
+| `xcrypto/test/rsa_pss_vectors_test.mdk`, the whole file | 13 s |
+| `xcrypto/test/boundary_test.mdk`, the whole file | 67 s |
+| `xcrypto/test/sha512_vectors_test.mdk`, the whole file | 10 s |
+| `xcrypto/test/ec_test.mdk`, the whole file | 48 s |
+| `xcrypto/test/ecdsa_der_test.mdk`, the whole file | 3 s |
+| `xcrypto/test/ecdsa_vectors_test.mdk`, the whole file | 42 s |
 
 Another box or another load moves those figures. The harness is the cost of
 one more primitive, because each adds a row that builds and runs two probe
@@ -845,12 +870,20 @@ Every refusal of a `lib/` entry point is a `Refusal` of `lib/refusal.mdk`, not a
 constructors, through `exactLength`), `TooShort what least got`
 (`prkFromBytes`), `OutOfRange what lo hi got` (`expand`, and the bit length of
 an RSA modulus or exponent, and an exponent below 3, in
-`vartime/rsa.mdk`'s `publicKeyFromParts`), `NotOdd what` (an even RSA modulus
-or exponent, from `publicKeyFromParts`),
-`CounterExhausted counter blocks` (`encrypt`, `seal`) and `ZeroSharedSecret`
+`vartime/rsa.mdk`'s `publicKeyFromParts`; and the number of length bytes of a
+DER length field, from `vartime/ecdsa_der.mdk`), `NotOdd what` (an even RSA
+modulus or exponent, from `publicKeyFromParts`),
+`CounterExhausted counter blocks` (`encrypt`, `seal`), `ZeroSharedSecret`
 (`sharedSecret`, for an all-zero result; it carries no value, and the
-refused secret is not returned with it). The verification functions of
-`vartime/rsa.mdk` return `Bool`, not a `Refusal`. A caller branches on the constructor.
+refused secret is not returned with it), `WrongByte what wanted got` (a SEC 1
+point's first byte, from `pointFromSec1`; a DER tag, from `signatureFromDer`),
+`NotBelow what bound` (a point's coordinate that is not below `p`; it carries
+the bound's name, not a number, because the coordinate does not fit an `Int`),
+`NotOnCurve curve` (`pointFromSec1`) and `NotDer reason` (each BER variant and
+trailing bytes, from `signatureFromDer`). `TooShort` and `WrongLength` also
+serve `signatureFromDer`, and `WrongLength` the length of a SEC 1 point. The
+verification functions of `vartime/rsa.mdk` and `vartime/ecdsa.mdk` return
+`Bool`, not a `Refusal`. A caller branches on the constructor.
 `display` gives the text, and `xcrypto/test/refusal_test.mdk` pins that text
 once, for each constructor. The vector tests and the hostile-input tests
 compare constructors with `expectEqual`, not text. Every length, size and
@@ -1171,7 +1204,8 @@ level for the blend; "Running the tests" gives the wall time.
 ## Variable time
 
 `xcrypto/vartime/` holds the modules that verify signatures: natural numbers,
-SHA-384 and SHA-512, the hash selector and RSA. Signature verification handles
+SHA-384 and SHA-512, the hash selector, RSA, the elliptic curves P-256 and
+P-384, the ECDSA signature reader and ECDSA. Signature verification handles
 the server's public key, the signature and the message, all of which are on the
 wire (design § 5.2), so these modules branch on values and loop to the length of
 their operands. The contract for the directory is design § 3: modules in
@@ -1211,10 +1245,14 @@ What is not held:
   `fromBytesBE`, `verifyPkcs1v15` or `verifyPss`: `Bytes` is one type, so the
   half of the contract that says what the caller hands over is not
   representable. Only the other half is held, that `vartime/` cannot name a
-  `lib/` secret type.
+  `lib/` secret type. The exports that take a `Bytes` are `sha512`, `sha384`,
+  `digest`, `fromBytesBE`, `verifyPkcs1v15`, `verifyPss`, `pointFromSec1`,
+  `signatureFromDer` and `verifyEcdsa`.
 - **Any timing property of `vartime/`.** No module of it is audited: no probe,
   no row of `constant_time_test.mdk`, `constant_time_x25519_test.mdk` or
-  `ct_matrix_test.mdk`; `vartime/` is outside all three.
+  `ct_matrix_test.mdk`; `vartime/` is outside all three. That includes
+  `ec.mdk`, `ecdsa_der.mdk` and `ecdsa.mdk`, which branch and loop on a key,
+  a message and a signature, all public.
 
 ### Natural numbers
 
@@ -1441,6 +1479,194 @@ including its front end (stdlib prelude, `vartime.*`, parse and check); the
 native run took 0.005 s. The interpreter figure was not split between the front
 end and the three verifies. The program is not in the repository.
 
+### Elliptic curves
+
+`vartime/ec.mdk` holds the curves P-256 and P-384 (`y^2 = x^3 - 3x + b` over a
+prime field, cofactor 1) and their group law on public points. The constants
+are NIST SP 800-186 § 3.2.1.3 and § 3.2.1.4, which FIPS 186-5 cites, each
+written once in the module with its citation. A field element is a
+`vartime.nat` number: a product is reduced by `divMod`, and the inverse that
+returns a point to affine coordinates is Fermat's, `z^(p-2)` by `modPow`. No
+field value is an `Int`. A `Point` is a curve and affine coordinates below `p`
+that satisfy its equation; the point at infinity is never a `Point`, so `add`
+and `mulAdd` give `None` where a sum is infinity, and where the two points are
+on different curves.
+
+**Keys.** `pointFromSec1 curve bytes` reads SEC 1 § 2.3.4's uncompressed form
+`04 || X || Y`, each coordinate exactly `coordinateLength` bytes (32 and 48),
+and nothing else. It refuses, in this order and each with its own `Refusal`:
+another length (`WrongLength`), another first byte (`WrongByte`: `00`, the
+infinity encoding, `02` and `03`, the compressed forms, and any other),
+an `x` and then a `y` that is not below `p` (`NotBelow`), and a point off the
+curve (`NotOnCurve`). The range check comes before the equation because the
+equation is read modulo `p`: `(p, y0)` satisfies it whenever `(0, y0)` does,
+and `(0, y0)` with `y0 = b^((p+1)/4) mod p` is on both curves, so it is
+accepted and `(p, y0)` is refused. There is no check that `n Q` is infinity.
+The module doc argues that both curves have cofactor 1 (SP 800-186), so every
+point on the curve but infinity has order `n`; no test holds that (see "What is
+not claimed"). `pointToSec1` is the encoding back: `pointFromSec1 c
+(pointToSec1 q)` is `Ok q`.
+
+**The group law** is Jacobian `(X, Y, Z)`, `Z = 0` the point at infinity, with
+both formulas from one source, the Explicit-Formulas Database's
+"shortw-jacobian-3": doubling `dbl-2001-b` and addition `add-2007-bl`.
+Addition takes three cases before its formula, each needed because the formula
+is wrong there:
+
+- an operand at infinity gives the other operand (the formula reads `Z = 0` as
+  a number and returns infinity); `mulAdd`'s accumulator starts at infinity,
+  so every `mulAdd` row reaches this case;
+- `H = 0` and `r = 0`, `P = Q`: the sum is the double (the formula gives
+  `(0, 0, 0)`);
+- `H = 0` and `r != 0`, `P = -Q`: the sum is infinity.
+
+Doubling takes one case, infinity doubles to infinity. Its other special
+point, `y = 0`, is not reached: a point with `y = 0` has order 2, and on a
+curve of odd prime order there is none. No input reaches it, so no test holds
+it (see "What is not claimed").
+
+**Multiplication.** `mulAdd a P b Q` is `a P + b Q` by Shamir's simultaneous
+method. Both scalars are reduced modulo `n` first, then one pass from the top
+bit of the longer one down doubles the accumulator and adds `P`, `Q` or the
+precomputed `P + Q` by the two bits. `P + Q` comes from the same addition, so
+`Q = P` takes the doubling case and `Q = -P` gives infinity, which the pass
+then adds as nothing. The reduction makes a scalar of any length cost one
+division and at most the bit length of `n` steps.
+
+**The oracle.** `ec_test.mdk` has a test-local affine reference over
+`testkit.refnum`: chord and tangent in one function, with a case for `P = -Q`
+and its own Fermat inversion (square and multiply over `refnum.divMod`). It
+shares no formula, coordinate system or number representation with the
+module. An inversion costs tens of milliseconds there, so the reference checks
+single additions and multiplications by the short scalars the test lists;
+full-size scalars are checked by group identities, which hold only when the
+arithmetic does: `a G + b G = (a + b) G`, `Q = P`, `Q = -P`, `a P + (n - a) P`
+at infinity, scalars of `n` and above, and a 1000-bit scalar equal to its value
+mod `n`. No curve constant and no vector byte is typed in the test: `p` is
+written as its formula in powers of two, `b` is computed by the reference from
+`G` and the equation, and the second point of the generic rows is `(0, y0)`,
+which the reference builds.
+
+**The constants** are held by consistency rows and by the vendored signatures,
+not by a comparison with the standard. `b` is derived from the module's own
+`G`, so the rows hold that the module's `b` agrees with its `G` (it accepts
+`G` and `(0, y0)`), that `p` equals its formula (the module's `-G` has
+`p - Gy` as its `y`), and that `n` is the order of `G` (`(n - 1) G = -G` and
+`(n - 1) G + G` is infinity). Their agreement with SP 800-186's values was
+recomputed outside the tree, once, in a script that is not committed: a limit,
+and not a held claim.
+
+**Cost**, measured natively once with a built probe and held by no test: one
+`mulAdd` with both scalars of full size takes 8.25 ms at P-256 and 19.6 ms at
+P-384 (the fastest of ten runs), and one verification of `tcId 1` of each
+suite, with process start and key decoding included, takes about 20 ms at
+P-256 and 28 ms at P-384. The scaling row of `ec_test.mdk` holds a ratio, not
+a time.
+
+### ECDSA signatures
+
+**The reader.** `vartime/ecdsa_der.mdk`'s `signatureFromDer` is `Ok (r, s)`,
+with `r` and `s` as read and of any size, exactly when its input is the DER
+encoding of `SEQUENCE { r INTEGER, s INTEGER }` (RFC 5480 § 2.2.3; RFC 8446
+§ 4.2.3 carries an ECDSA signature as this value), and the `Refusal` of the
+first rule it breaks otherwise. BER lets an encoder choose among encodings of
+one value and DER takes one; the reader accepts the DER one only, so a
+signature has exactly one accepted encoding. The rules are ITU-T X.690's:
+
+- the tags are `30` and then `02` twice (§ 8.1.2); another byte is `WrongByte`,
+  and an input that ends where a tag, a length field or an INTEGER's content
+  is due is `TooShort`;
+- a length is definite and minimal (§ 10.1, § 8.1.3): one byte below 128, else
+  `80 + k` and `k` bytes with no leading zero byte, and a value below 128 never
+  takes the long form; the indefinite `80` (§ 8.1.3.6) is refused; each of
+  these is `NotDer` with its reason;
+- an INTEGER holds at least one byte (§ 8.3.1), is not negative (its first
+  byte is below `80`: two's complement) and has no redundant leading `00`
+  (§ 8.3.2): `NotDer`;
+- the SEQUENCE's length is the number of bytes after its own length field
+  (`WrongLength` if not), and those bytes are exactly the two INTEGERs: a third
+  element, or a byte after the second INTEGER inside the SEQUENCE, is `NotDer`,
+  and a byte after the SEQUENCE makes its length differ from the rest, which
+  is `WrongLength`.
+
+A long-form length of `k` bytes is read into an `Int` only when `k` is at most
+the number of bytes of the input's own length and at most 7 (so the value is
+under 2^56): a length field of 2^31 up to 2^64 - 1 in a short input is
+`OutOfRange` before it is accumulated, because `acc * 256 + byte` panics on
+`Int` overflow. The input is copied to an array once and read by index, and
+each INTEGER's content is sliced once, so the work is linear in the input.
+
+The reader refuses exactly 219 signatures of each ECDSA suite, every one
+`invalid`, and reads every `valid` one. The 219 and the two read counts are the
+figures of an independent strict reader written in another language over the
+same files; they are typed in `ecdsa_der_test.mdk`, a census of the vendored
+data and not a derived count. The 219 fall into 21 classes of the reader's own,
+each pinned in the test; four of them equal the independent reader's figures
+(negative INTEGERs 35, bytes after the second INTEGER 10, indefinite lengths 11,
+and a tag other than `02` where an INTEGER is due 110).
+
+**The verifier.** `vartime/ecdsa.mdk`'s `verifyEcdsa key msg sig` is FIPS 186-5
+§ 6.4.2, in this order: `signatureFromDer`, else `False`; `1 <= r < n` and
+`1 <= s < n`, else `False`; `e`, the integer of the curve's hash of the
+message; `w = s^(n-2) mod n` (`n` is prime); `u1 = e w mod n` and
+`u2 = r w mod n`; `R = u1 G + u2 Q` by `mulAdd`, with infinity giving `False`;
+and `True` exactly when `x(R) mod n = r`. The key is an `ec.Point`, so
+`pointFromSec1` is the whole of its validation. The function takes the message,
+never a digest, and `curveHash` is the one hash a curve is verified with:
+SHA-256 for P-256, SHA-384 for P-384, the two curve-matched schemes of RFC 8446
+§ 4.2.3. There is no hash parameter. The digest is exactly `coordinateLength`
+bytes and `n` has exactly `8 coordinateLength` bits, so FIPS 186-5's truncation
+is the identity and is not built; another pairing of hash and curve would need
+it. The range checks come before any arithmetic, so a signature whose `r` or
+`s` is a 512 KiB INTEGER costs the DER read and one comparison, and they come
+before the equation because `mulAdd` reduces its scalars modulo `n`, so
+`(r + n, s)` would give the `R` of `(r, s)`. The comparison reduces `x(R)`
+modulo `n` because the signer's `r` is `x mod n` and `x` lies in `[0, p)`, which
+can reach past `n`. High `s` is accepted: a signature and its twin `(r, n - s)`
+both verify (FIPS 186-5 has no low-`s` rule), and a caller that wants one
+encoding per message adds that rule.
+
+Both suites are graded under `valid` is `True` and `invalid` is `False`; the
+suites hold no `acceptable` case at this pin, and the typed counts assert it.
+Every group is asserted to name the curve-matched pair of its suite, so a
+re-pinned suite with another pairing is a finding, not a skipped group. The
+typed rows, one `SuiteRow` per suite, are the vendored data's split by verdict
+and, in `flagNames` order, by each of the 17 flags:
+
+| ECDSA suite | Cases | `valid` | `acceptable` | `invalid` |
+|---|---|---|---|---|
+| `ecdsa_secp256r1_sha256` | 484 | 174 | 0 | 310 |
+| `ecdsa_secp384r1_sha384` | 504 | 194 | 0 | 310 |
+
+The two together are not typed: they are `sumCounts` of the rows, compared with
+the counts of the cases the loader reads, and the number of rows is compared
+with the number of vendored `ecdsa_` files. A suite that loads empty, a
+vendored suite with no row, a row with no suite and a suite whose counts differ
+from its row each fail.
+
+No signature is made anywhere in these tests. The domain rows build theirs from
+the valid case `tcId 1` of each suite (an empty message): the case verifies,
+re-encoding `(r, s)` verifies, and `(r, n - s)` re-encoded verifies (the
+constructed row for high `s`); `(s, r)`, `(r + n, s)`, `(r, s + n)`,
+`(n - r, s)`, `(0, s)`, `(r, 0)`, `(n, s)`, the signature with one trailing
+byte, the signature under the other suite's key, under `G` and under `-Q`, over
+the message `00` and over a 1 MiB message, are each refused. The other suite's
+own signature over its own message verifies, so the refusals cannot all pass
+because the verifier refuses everything.
+
+**What the vectors do not reach.** The suites' keys equal to `G` and to `-G`
+occur only in `invalid` cases (`tcId` 444 to 447 of the P-256 suite, by an
+independent census of the file, not by a test), so the precomputation
+`P + Q` with `Q = G` is held by the constructed `mulAdd a G b G` rows and not
+by the vectors (E-M3 in the ledger).
+
+**The interpreter.** The vector tests run natively only. One spot check was
+made outside the tests: `medaka run` of a scratch program that verifies `tcId 1`
+of the P-256 suite from typed hex printed `True`, as did the native build of the
+same program. `medaka run` took 28.6 s including its front end (the module
+closure's load and check dominate); the native build took 2.4 s and its run
+0.02 s. It is not a committed test and the program is not in the repository.
+
 ## Claims ledger
 
 One row per claim that holds now. The test file is where it is checked. The
@@ -1454,7 +1680,11 @@ tests of that file are the `HKDF` test and its tails test, the `Words`,
 `ChaCha20`, `Poly1305` and `AEAD` tests, and the two mutants of the real
 modules. The `Field25519` and `X25519` tests and their four mutants are in
 `xcrypto/test/constant_time_x25519_test.mdk`, and the matrix is
-`xcrypto/test/ct_matrix_test.mdk`. `medaka test` prints each file's count.
+`xcrypto/test/ct_matrix_test.mdk`. `E-M<n>`, `D-M<n>` and `V-M<n>` name the
+changes to a copy of `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` and
+`vartime/ecdsa.mdk` that the rows of those modules cite; E-M9 and E-M10 are the
+`P = -Q` case returning the double and `pointToSec1` writing a first byte of 5.
+`medaka test` prints each file's count.
 
 | Claim | Test file | Control that reds |
 |---|---|---|
@@ -1486,8 +1716,8 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 | Pin 2: no stdlib `data`, `newtype` or `type` declaration writes a host label in a row, and exactly five of them write a row at all. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | a stdlib module added that holds `type Probe = Unit -> <Clock> Int`: pin 2 goes red. `@deprecated "x"` over `export type Hidden = Unit -> <Clock> Float` added to a copy of a stdlib module: pin 2 goes red. |
 | The pins' own readers see an interface and a type declaration under an attribute, and under two stacked attributes. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. The reader stripping one level only: "pin readers" goes red. |
 | `checkBoundary` is an `Err` when the project has no `medaka.toml` under the root, so a wrong root cannot read as absent pure directories. K40. | `xcrypto/test/boundary_test.mdk` | the manifest test replaced by a test that the project directory exists: K40 goes red. |
-| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (today in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. A slice that adds a module to either directory adds its name to the arm's list. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A new `vartime/` module the list does not name (B-M3): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/impl_probe.mdk", ...]`, and the closure test below goes red too (`expected Ok 4 but got Ok 5`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk` or `vartime/rsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding. |
-| Every `vartime/` module loads no file under `lib/` but `lib/refusal.mdk`, read from the files `medaka check --json` lists for the module, and the test read one view per listed module. The test's control is a scratch project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak` imports `lib.other` and `vartime/via` reaches `lib/other.mdk` only through `vartime.leak`: exactly the last two are named. | `xcrypto/test/boundary_test.mdk`, the tests "real tree: every vartime module loads no lib file but lib/refusal.mdk" and "closure control: a lib file other than refusal is named, directly and through another vartime module" | `import lib.x25519.{publicKey}` added to `vartime/digest.mdk` (B-M1): the real-tree test goes red (`vartime/digest.mdk` loads `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`), and the arm above stays green, since the checker allows `vartime/` to load `lib/`. The same import in `vartime/nat.mdk` and in `vartime/rsa.mdk`: the same test goes red. |
+| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (today in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `ec.mdk`, `ecdsa.mdk`, `ecdsa_der.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. A slice that adds a module to either directory adds its name to the arm's list. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A `vartime/` module the list does not name (B-M3, `vartime/ecdsa.mdk` dropped from the list): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/ecdsa.mdk", ...]`, and the closure test below goes red too (`expected Ok 6 but got Ok 7`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` or `vartime/ecdsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding (`vartime/ec.mdk: names Clock in stamp : Unit -> <Clock> Float`). |
+| Every `vartime/` module loads no file under `lib/` but `lib/refusal.mdk`, read from the files `medaka check --json` lists for the module, and the test read one view per listed module. The test's control is a scratch project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak` imports `lib.other` and `vartime/via` reaches `lib/other.mdk` only through `vartime.leak`: exactly the last two are named. | `xcrypto/test/boundary_test.mdk`, the tests "real tree: every vartime module loads no lib file but lib/refusal.mdk" and "closure control: a lib file other than refusal is named, directly and through another vartime module" | `import lib.x25519.{publicKey}` added to `vartime/digest.mdk` (B-M1): the real-tree test goes red (`vartime/digest.mdk` loads `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`), and the arm above stays green, since the checker allows `vartime/` to load `lib/`. The same import in `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`: the same test goes red (with the import in `vartime/ecdsa_der.mdk`, it names `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`, which imports it, each loading `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`). |
 | The no-impl check reads every pure directory: an `impl` of any interface for a secret type of `lib/`, or for an alias of one, written in a `vartime/` module is a finding, though the compiler accepts it (`medaka check` of such a module exits 0). `implFreeIn` takes the list of directories, `mustRefuse` passes `lib/` and `vartime/` derived from `xcryptoBoundary`'s `pureDirs`, and a directory that does not exist is a finding. | `xcrypto/testkit/scratch_test.mdk`, the tests "implFreeIn: an impl of the type in a second pure directory", "implFreeIn: an impl for an alias of the type in a second pure directory", "implFreeIn: a second pure directory without an impl of the type is clean", "implFreeIn: a second pure directory that does not exist" and "mustRefuseIn: an impl in a second pure directory refuses a lib that is otherwise sound"; and `xcrypto/test/x25519_vectors_test.mdk`, "must-refuse" | `libParses` reading only the directory that ends `/lib`: four tests of `scratch_test.mdk` go red (16 of 20 pass): the impl and the alias impl in a second directory, the directory that does not exist, and "mustRefuseIn: an impl in a second pure directory ...". A new `vartime/` module holding `impl Debug PrivateKey` (B-M2): "must-refuse" of `x25519_vectors_test.mdk` goes red, `member 1 of 4: expected [] but got ["vartime/impl_probe: \`impl Debug\` of \`PrivateKey\`"]`. |
 | `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused with `OutOfRange "hkdf output length" 0 8160 8161`, so a refusal for another reason is a finding. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. The size refusal built as `TooShort "hkdf output length" 0 size`: that test and "expand refuses" go red. |
 | `expand` refuses a size below 0 or above 8160 with `OutOfRange "hkdf output length" 0 8160 size`, and gives 0 and 8160 bytes for 0 and 8160. `prkFromBytes` refuses fewer than 32 bytes with `TooShort "hkdf prk" 32 n` and accepts 32 and 100. | `xcrypto/test/hkdf_vectors_test.mdk`, the tests "expand refuses a size outside 0 to 8160 and keeps both ends" and "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" | `maxLength = 8161`: the first goes red. `hashWidth = 0`: the second goes red. The `OutOfRange` built as `TooShort`: the first goes red. |
@@ -1567,7 +1797,7 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 | `withToolchain` fails, and does not skip, when `valgrind`, `clang` or `valgrind/memcheck.h` is missing, and the failure names the tool. | `xcrypto/testkit/ct_audit_test.mdk`, the test "withToolchain: a missing valgrind, clang or memcheck.h fails naming it" | a missing tool answering `Pass`: that test goes red. |
 | The no-impl check of the must-refuse fixtures, `implFreeIn`, convicts an `impl` of any interface whose head names the secret type: written directly, of an interface the lib declares, through a `type` alias or an alias of an alias, in another module of the lib, through an alias declared in one module and used in another, nested in a tuple or a `List`, and as a bare type variable; and a `deriving` on the type. It is clean for a lib with an alias impl of an unrelated type. It fails, and does not pass, for a type with no `data` in any module, a module that does not parse, a lib with no module and a lib directory that does not exist. `mustRefuseIn` refuses a lib that is sound but for one alias impl. | `xcrypto/testkit/scratch_test.mdk`, the tests named `implFreeIn: ...` and `mustRefuseIn: ...`, over synthetic libs in scratch trees | the `impl` scan dropped from `implFindings`: 12 of 20 go red (8 pass). The alias resolution dropped (`secret = types`): the three alias tests, the alias test in a second directory and `mustRefuseIn: a lib that is sound but for an alias impl is refused` go red (15 pass). The `deriving` check made empty: "a deriving on the type" goes red (19 pass). `implFreeIn` removed from `mustRefuseIn`: "mustRefuseIn: a lib that is sound but for an alias impl is refused" and "mustRefuseIn: an impl in a second pure directory ..." go red (18 pass). |
 | Every primitive row of the constant-time files (`primitiveRow` and `primitiveRowWith` of `xcrypto/testkit/ct_rows.mdk`) asserts, besides its two clean audits, that the probe's `out` lines equal the library's and are not empty, that it printed the expected number of `taint` lines, and that the collector did not run at either level (`gc 0`). | `xcrypto/test/constant_time_test.mdk` and `xcrypto/test/constant_time_x25519_test.mdk`, each row | the `gc` check at `-O2` expecting `gc 1`: the `Words` row goes red (`member 9 of 10: expected Ok ["gc 1"] but got Ok ["gc 0"]`); only the `Words` row was run with it. |
-| `exactLength what wanted bytes` is `Ok bytes` for exactly `wanted` bytes and `Err (WrongLength what wanted got)` for every other length; each `Refusal`, `ZeroSharedSecret` and `NotOdd` included, displays its own values (the one place the text is pinned); refusals with different values are different. | `xcrypto/test/refusal_test.mdk`, the four tests | `exactLength` comparing with `wanted + 1`: two of four go red. `display` of `WrongLength` saying "got" for "not": the display test goes red. The text of `ZeroSharedSecret` changed (`the shared secret is zero`): the display test goes red (3 of 4 pass). The text of `NotOdd` changed (`is even` for `is not odd`): the display test goes red (3 of 4 pass). |
+| `exactLength what wanted bytes` is `Ok bytes` for exactly `wanted` bytes and `Err (WrongLength what wanted got)` for every other length; each `Refusal`, `ZeroSharedSecret`, `NotOdd`, `WrongByte`, `NotBelow`, `NotOnCurve` and `NotDer` included, displays its own values (the one place the text is pinned); refusals with different values are different. | `xcrypto/test/refusal_test.mdk`, the four tests | `exactLength` comparing with `wanted + 1`: two of four go red. `display` of `WrongLength` saying "got" for "not": the display test goes red. The text of `ZeroSharedSecret` changed (`the shared secret is zero`): the display test goes red (3 of 4 pass). The text of `NotOdd` changed (`is even` for `is not odd`): the display test goes red (3 of 4 pass). The text of `NotOnCurve` changed (`is off` for `is not on`): the display test goes red (`expected "the point is not on P-256" but got "the point is off P-256"`, 3 of 4 pass). The values of `WrongByte`, `NotBelow`, `NotOnCurve` and `NotDer` are pinned where they are produced, by `ec_test.mdk` and `ecdsa_der_test.mdk` (see their rows). |
 | The loader's grading and counting helpers, shared by the vector tests: the valid-case arm grades a valid case in a 96-bit-nonce group, finds a valid case with another nonce and skips the rest; `countsOf`, `countOf`, `countFlag` and `validCases` count by verdict (`Counts` holds `total`, `valid`, `acceptable` and `invalid`) and flag; `entriesOf`, `inClass` and `flaggedCount` class the valid cases by the length of a hex field; `gradeRows` and `loadCases` return every row once; `caseAt` names a case `tcId <n>`, as the findings of every vector test print it; `pattern`, `strided` and `zeros` are the public byte patterns; `sumCounts` adds the counts of several suites, and `vendoredSuites` lists the vendored files whose name starts with a prefix, in `suiteDir`, so the RSA tests take the number of their suites and the total of their rows from the directory and the rows. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "gradeWith96BitNonce: ...", "caseAt names a case by its tcId", "countsOf, countOf, countFlag and validCases ...", "entriesOf, inClass and flaggedCount ...", the tests of `gradeRows`, `loadCases` and "pattern, strided and zeros ...", "sumCounts adds each verdict's count over the suites" and "vendoredSuites: the vendored files whose name starts with a prefix" | the nonce arm `bits == 64`: three tests go red (the chacha20 and poly1305 vector tests, and "gradeWith96BitNonce"). `validCases` selecting `Invalid`: "countsOf ...", "entriesOf ..." and two chacha20 vector tests go red. `countOf` with `/=`: "countsOf ..." and the aead cross test go red. `inClass` with `< hi`: "entriesOf ..." goes red. `gradeRows` returning `Ok []`: "gradeRows" and "gradeWith96BitNonce" go red. `pattern` with stride 5: "pattern, strided and zeros" goes red, and no vector test does (a vector test reads a public pattern whose bytes do not matter). `Counts.acceptable` made 0: "countsOf, countOf, countFlag and validCases ..." goes red. `caseAt` writing `case <n>`: "caseAt names a case by its tcId" and "gradeWith96BitNonce ..." go red, and so does "gradeRsaCase ..." of `rsa_grading_test.mdk`. `sumCounts` with `acceptable = 0`: "sumCounts adds ..." goes red, and the PKCS #1 test "the suites together ..." with it (its nine `acceptable` cases). `vendoredSuites` keeping every file whatever the prefix: its test goes red, and so does "the suites together ..." of the PSS file (it expected the six suites and got every vendored file). |
 | The RSA group reader: `rsaKeyParts` reads a group's modulus and exponent from its nested `publicKey` (an `Err` naming a missing key, a missing field or a malformed hex) and `groupSha` its hash name. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "rsaKeyParts and groupSha read the nested publicKey and the sha of a group" and "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err naming them; groupSha without a sha is an Err" | `rsaKeyParts` returning `(exponent, modulus)`: the reader test goes red (`expected Ok [([0, 192, 255, 238], [3])] but got Ok [([3], [0, 192, 255, 238])]`). |
 | What the two RSA vector tests share and that needs a verifier, in `xcrypto/testkit/rsa_grading.mdk`: `hashOf` maps `SHA-256`, `SHA-384` and `SHA-512` to `HashAlg` and any other name to an `Err`, `keyOf` is a group's `RsaPublicKey` or an `Err` naming the constructor's refusal, `gradeRsaCase` finds a valid case that is refused and an acceptable or invalid case that is accepted, and `sampleOf` reads the first valid case of a suite file with a message, with its key and signature. The loader, `testkit/wycheproof.mdk`, imports no verifier. | `xcrypto/testkit/rsa_grading_test.mdk`, the tests "hashOf maps the three Wycheproof hash names, and anything else is an Err", "keyOf: a group's key, an Err naming the refusal for a key the constructor refuses", "gradeRsaCase: ..." and "sampleOf: ..." | `hashOf "SHA-384"` written `Ok Sha256`: the `hashOf` test goes red (`expected Ok [Sha256, Sha384, Sha512] but got Ok [Sha256, Sha256, Sha512]`), and the three SHA-384 PKCS #1 suites with it. The valid arm of `gradeRsaCase` returning `[]`: the `gradeRsaCase` test goes red (`expected Ok ["tcId 1: a valid signature is refused"] but got Ok []`). |
@@ -1585,6 +1815,20 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 | `verifyPss` agrees with the six Wycheproof PSS suites, as the second table under "RSA verification" counts them: every `valid` case verifies and every `invalid` case does not; the counts by verdict and flag are asserted per suite, the sum of the rows is compared with the loaded cases, and every group has `sLen` equal to the hash length and `mgfSha` equal to `sha`. | `xcrypto/test/rsa_pss_vectors_test.mdk`, the six tests "rsa_pss_<bits>_sha<bits>_mgf1_<n>_test.json: valid verify, invalid do not", "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" and "every PSS group has sLen equal to the hash length and mgfSha equal to sha" | P-M1, the top `8 emLen - emBits` bits of `maskedDB` not checked, input "bit 7 of masked_db not cleared": red in only two of the six suites (`3072_sha256` `tcId 94`, `4096_sha512` `tcId 164`); in the other four the case is still refused, by a later step (see "What is not claimed"). P-M2, the salt length recovered from `DB` in place of fixed, input the `s_len changed to ...` cases: red in all six suites, 39 cases accepted. P-M3, `PS` not required zero: all six suites go red (30 cases: `first byte of ps modified`, `all bytes of ps changed to 0xff`, ...). P-M4, the `0xbc` trailer not checked, input "last byte in em modified": all six suites go red. P-M5, MGF1's counter starting at 1: all six suites go red, every valid case. A group's `sLen` written 20 in a vendored file: the group-parameter test goes red. |
 | The domain rows of `verifyPss`, the same shared rows as the PKCS #1 file and on the PSS sample `rsa_pss_2048_sha256_mgf1_32_test.json`: a signature of length 0, `k - 1`, `k`, and `k + 1` (a leading zero and a trailing zero) verifies only at `k`; the `k`-byte values `n`, `n + 1`, `n - 1`, 0, 1 and all ones are refused; the valid signature plus `n` is refused; the sample's signature over a message of 0 bytes and of 300 bytes is refused and over its own verifies, the suites holding a valid empty message and none over 32 bytes, so the 300-byte class is only refused; each `HashAlg` accepts only the signature made with it, over the samples of the SHA-256, SHA-384 and SHA-512 suites. | `xcrypto/test/rsa_pss_vectors_test.mdk`, the tests "verifyPss: a signature of length 0, k - 1, k, k + 1 (a leading zero or a trailing one)", "verifyPss: signatures of value n, n + 1, n - 1, 0, 1 and all ones are refused", "verifyPss: a k-byte signature that is the valid one plus n is refused", "verifyPss: a message of 0 or of 300 bytes does not verify under another message's signature, and the suites hold an empty valid message" and "verifyPss: the same signature under every HashAlg is accepted only for the hash it was made with" | The verifier wrapped as `realVerifier a k m s || <condition>`, over a copy of the file, each with the other tests of the file green: a signature of length 0 accepted: the length test goes red (`expected Ok [False, False, True, False, False] but got Ok [True, False, True, False, False]`); an all-zero `k`-byte signature accepted: the value test goes red; a message of 0 bytes accepted: the message test goes red (`expected Ok [False, False, True] but got Ok [True, False, True]`); a message of 300 bytes accepted: the message test goes red (`but got Ok [False, True, True]`); every hash tried: the `HashAlg` test goes red (`sha256: expected Ok [True, False, False] but got Ok [True, True, True]`). `s < n` not checked: only "a k-byte signature that is the valid one plus n is refused" goes red, so no suite holds the range rule. |
 | `publicOp` (RFC 8017 § 5.2 RSAVP1 and § 4.1 I2OSP), the one place the two verifiers share: a signature that is not `k` bytes, one that is not below `n`, and a result that does not fit the width the caller names are each `None`, which both verifiers turn into `False`; `verifyPkcs1v15` passes `k` and `verifyPss` passes `emLen`. | `xcrypto/test/rsa_pkcs1_vectors_test.mdk` and `xcrypto/test/rsa_pss_vectors_test.mdk`, the suite tests and the domain rows above | the guard `s >= n` made `False`: the PKCS #1 file goes red in four suite tests and the "plus n" test, and the PSS file in "a k-byte signature that is the valid one plus n is refused". The width written `width + 1`: the PKCS #1 file goes red in all nine suite tests, the e = 3 test and three domain tests, and the PSS file aborts in its first test with `E-PANIC` (`shiftLeft: negative shift -1`), so no PSS test is reported. |
+| `pointFromSec1` on each curve accepts `G`, `-G` and `(0, y0)` (`y0 = b^((p+1)/4) mod p`, computed in the test), and refuses, each with its own value: an empty input and a one-byte `00` (`WrongLength` with the wanted 65 or 97 and the length read), a 33- or 49-byte `02` or `03` (`WrongLength`), a full-length input whose first byte is `00`, `02`, `03` or `05` (`WrongByte "the first byte of a P-256 point" 4 b`), one byte short, one byte long and the other curve's length (`WrongLength`), `(p, y0)` and all-`ff` coordinates (`NotBelow` on `x`), `(gx, p)` (`NotBelow` on `y`), and `(gx, gy + 1)` and all-zero coordinates (`NotOnCurve`). | `xcrypto/test/ec_test.mdk`, the test "pointFromSec1: every class of the domain table, each refusal pinned" | E-M4, the on-curve check removed, input `(gx, gy + 1)`: red (`expected Err (NotOnCurve "P-256") but got Ok (Point P256 ...)`). E-M5, both range checks removed, input `(p, y0)` (on the curve modulo `p` because `b` is a square, so only the range check refuses it): red (`(p, y0): expected Err (NotBelow "the x coordinate of a P-256 point" "p") but got Ok (Point P256 ...)`). E-M6, `02` and `03` read as `04` while `00` and `05` stay refused, input the full-length `02` row: red (`expected Err (WrongByte "the first byte of a P-256 point" 4 2) but got Ok (Point P256 ...)`); with no first-byte check at all the first red row is the `00` one. The test reports the first failing row of its list only. |
+| `add` equals the reference for a generic pair in both orders (`G` and `(0, y0)`), for `P = Q` and `G + G` (the double) and for `2G + G`, and is `None` for `P = -Q`, for `G + -G` and for points of different curves in both orders. | `xcrypto/test/ec_test.mdk`, the test "add: generic, P = Q, P = -Q, G + -G, G + G, 2G + G equal the reference; mixed curves None" | E-M1, the case `H = 0` and `r = 0` giving infinity, input `P = Q` (`(0, y0)` doubled): red. E-M2, the infinity-operand cases removed, input any `mulAdd` row, whose accumulator starts at infinity: this test stays green, and the five `mulAdd` tests, the constants test and the scaling row go red (7 of 11 fail). E-M9, the `P = -Q` case returning the double, input `(0, y0) + -(0, y0)`: red (`expected None but got Some (Point P256 ...)`), and so are `(n - 1) G + G` in the constants test, the `Q = -G` short-scalar rows (`(1, 1): expected None but got Some`) and the `Q = -P` identity row (4 of 11 fail). |
+| `mulAdd` equals the reference over the short scalars `(0, 0)`, `(1, 0)`, `(0, 1)`, `(1, 1)`, `(2, 3)`, `(3, 2)`, `(5, 7)`, `(12, 1)`, `(1, 12)`, `(13, 11)` and `(6, 6)`, three ways: with `Q = (0, y0)`, with `Q = G` (`Q = P`, the doubling case of the precomputed `P + Q`) and with `Q = -G` (`Q = -P`, its infinity case); and gives `None` for `(0, 0)`, `(n, 0)` and points of different curves, `P` for `(1, 0)` and `(n + 1, 0)`, `Q` for `(0, 1)` and `-P` for `(n - 1, 0)`. | `xcrypto/test/ec_test.mdk`, the tests "mulAdd a G b (0, y0) equals the reference over the short scalars", "mulAdd a G b G (Q = P) equals the reference over the short scalars", "mulAdd a G b (-G) (Q = -P) equals the reference over the short scalars" and "mulAdd: (0, 0), (1, 0), (0, 1), (n, 0), (n - 1, 0), (n + 1, 0), mixed curves" | E-M2 above, input `(1, 0)`: red in all four (`expected Some (Bytes "046b17...") but got None`). E-M3, the precomputed `P + Q` taken by the plain formula with no special case, input `mulAdd 1 G 1 G`: only the `Q = P` test goes red (`(1, 1): expected Some ... but got None`), because the plain formula gives `Z3 = 0` for `P = Q`. E-M3 is held by `mulAdd a G b G` alone: the `Q = -G` rows stay green under it, since the plain formula gives infinity for `P = -Q`, the right answer; and no vendored case holds it (`ecdsa_vectors_test.mdk` stays 8 of 8 green under it, because the suites' keys equal to `G` or `-G` occur only in `invalid` cases). |
+| `mulAdd` by group identity over full-size scalars (a pattern of the curve's byte length, different per curve): `a G + b G = (a + b) G` and equals `add (a G) (b G)` (`Q = P`), `a G + b (-G) = (a + n - b mod n) G` (`Q = -P`), `a = b` gives `2 a G`, `a G + (n - a mod n) G` is `None`, scalars of `a + n` and `b + 2n` equal the scalars below `n`, a 1000-bit scalar equals its value mod `n` (the reduction done by `refnum.divMod`), and a full-size product is a point. | `xcrypto/test/ec_test.mdk`, the test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalars >= n, a 1000-bit scalar" | E-M1 (`P = Q` gives infinity), the `Q = P` rows `aG + bG = (a + b) G`: red. E-M3, the same rows: red. E-M2: red (`a full-size product is a point: expected values to differ but both were None`). A full-size scalar is not checked against the reference, which costs about 10 s a multiplication at P-256 (see "What is not claimed"). |
+| `mulAdd` reduces its scalars modulo `n` first: a scalar of 10^5 bits costs under 4 times a scalar of 256 bits (the fastest of five runs each). | `xcrypto/test/ec_test.mdk`, the test "mulAdd reduces its scalars: a 10^5-bit scalar costs under 4 times a 256-bit one" | E-M8, `modOrder k a = a` with the scalar bytes as long as the longer scalar, input the 10^5-bit scalar: red (`expected 11.277069600764662 < 0.1276251096278429`, about 11.3 s against 0.03 s, a ratio near 350). Unmutated, the ratio was 0.85, 1.21 and 0.99 in three runs of a built probe, so the bound of 4 separates the two. The row is a ratio on one machine and holds no absolute time. |
+| The constants agree with each other: `p` equals its formula in powers of two (the module's `-G` is `(gx, p - gy)`), `G` and `(0, y0)` are accepted (the module's `b` equals the one the reference derives from `G`, and `y0^2 = b`), `(n - 1) G = -G` and `(n - 1) G + G` is `None`, `n` has `8 coordinateLength` bits, and `coordinateLength` is 32 and 48 and holds `p`. Nothing here types a constant. | `xcrypto/test/ec_test.mdk`, the tests "the constants: p by its formula, b from G a square, G and -G accepted, (n - 1) G = -G, n G at infinity" and "coordinateLength is 32 and 48, the byte length of p", and the domain row `(n - 1, 0)` | E-M7, `G`'s `y` with its low bit flipped, P-256 or P-384: 4 of 11 pass, `G` is refused by `pointFromSec1` (`expected Ok but got Err (the point is not on P-256)`) and so is `(0, y0)`, built from a `b` derived from the mutated `G`. E-M7, `n`'s low bit flipped, P-256 or P-384: 8 of 11 pass; red are `(n - 1) G = -G` (`expected Some ... but got Some (Point P256 <other>)`), the domain row `(n - 1, 0) is -P` and the full-size `Q = P, a = b` identity. The row `n G` is `None` stays green under the `n` mutant, because `n'G` reduces to `0 G`: `mulAdd` alone cannot see `n`, and the `(n - 1) G` rows are the ones that do. |
+| `negate (negate q)` is `q`, `pointToSec1` round trips through `pointFromSec1`, and `pointCurve` names the curve, for `G`, `-G`, `(0, y0)` and `-(0, y0)` on each curve. | `xcrypto/test/ec_test.mdk`, the test "negate twice is the point; pointToSec1 round-trips; pointCurve names the curve" | `pointToSec1` writing the first byte 5 in place of 4 (E-M10): that test goes red, and so do the tests that decode what the module encodes. |
+| `signatureFromDer` reads `SEQUENCE { INTEGER, INTEGER }` in DER and refuses each rule's breach with the `Refusal` the test pins: a one-byte `r` and `s`, a needed leading `00`, zeros and the long forms are read; an empty input, a first byte other than `30`, a bare tag and a tag other than `02` are `TooShort` or `WrongByte`; a SEQUENCE length that disagrees with the input, and bytes after the SEQUENCE, are `WrongLength`; a byte after the second INTEGER and a third element are `NotDer "bytes after the second INTEGER"`; the indefinite `80`, a long-form length with a leading zero byte, one below 128, and a long-form length cut short are refused; an empty INTEGER, a negative INTEGER, a redundant leading `00` and an INTEGER past the input are refused. | `xcrypto/test/ecdsa_der_test.mdk`, the tests "a valid encoding is read: one-byte r and s, a needed leading 00, zeros, and long forms", "the tag and the end of the input: empty, not 30, a bare tag, a tag other than 02", "the SEQUENCE length is the bytes that follow: more, fewer, and bytes after the SEQUENCE", "bytes after the second INTEGER inside the SEQUENCE: one byte, and a third element", "a length field in the BER forms is refused: indefinite, a leading zero byte, below 128, cut short" and "an INTEGER holds a content: not empty, not negative, no redundant leading 00, inside the input" | Each control also reds the vendored refusal count below. D-M1, bytes after the SEQUENCE and after the second INTEGER ignored (both length comparisons made `>`), input one trailing byte: red; newly read vendored tcIds 11, 23, 25, 26, 47, 55 to 59, 62 and 117. D-M2, a redundant leading `00` accepted, input `r = 00 05`: red; newly read 84 and 128. D-M3, a negative INTEGER read as unsigned, input `r = 80 ...`: red; 26 of the 35 negative cases are newly read, `tcId 6` (`MissingZero`) among them. D-M4, a long-form length not required minimal (the leading-zero and below-128 checks removed), input `81 00` and `82 00 06`: red; newly read 8, 67 and 114, while 9, 68 and 115 stay refused by a second rule of the reader (the length they name does not equal the bytes that follow), so only the constructed rows hold the leading-zero rule beyond the vendored count. D-M5, the SEQUENCE length not compared with the input, input a length 7 over 6 bytes: red; newly read 10 and 11 only (12 to 18 stay refused by the length-byte bound, 23, 25 and 26 by other rules). D-M6, the indefinite `80` read as "to the end", input `80` on the SEQUENCE with `00 00` after the INTEGERs: red; newly read 20 and 126, while `tcId 48` stays refused because its end-of-contents octets are bytes after the second INTEGER. |
+| A length field longer than the input could hold is refused as `OutOfRange` before it becomes an `Int`: lengths of 2^31 - 1 up to 2^64 - 1 on the SEQUENCE and on an INTEGER, and of 127 length bytes, are each a `Refusal` and no panic; the bound follows the input (two length bytes are read in 304 bytes, three are refused); a 1 MiB INTEGER is read. | `xcrypto/test/ecdsa_der_test.mdk`, the tests "a length field longer than the input could hold is refused before it becomes an Int", "the bound follows the input: two length bytes read in 304 bytes, three refused" and "a 1 MiB signature: an INTEGER of 1 MiB is read, and a length of 2^31 - 1 or 2^64 - 1 is refused" | D-M7, the check on the number of length bytes removed, so the bytes are accumulated as `acc * 256 + byte`: red as a panic (`E-INT-OVERFLOW`, `72057594037927936 * 256 overflows Int`), on each of the vendored tcIds 13, 18, 72 and 77 run alone; in the test file 5 of 13 pass and 8 error, because a panic aborts the native run at the first panicking row. |
+| The reader refuses exactly 219 signatures of each ECDSA suite, every one `invalid`, and reads all 174 and 194 `valid` ones; the 219 are pinned per class of the reader's own (21 classes), four of which equal an independent strict reader's figures. The figures are typed: the vendored data's census. | `xcrypto/test/ecdsa_der_test.mdk`, the tests "ecdsa_secp256r1_sha256_test.json: 219 signatures refused, every one invalid, all 174 valid ones read", "ecdsa_secp384r1_sha384_test.json: 219 signatures refused, every one invalid, all 194 valid ones read" and "the classes that line up with the census's strict reader have its figures" | each of D-M1 to D-M7 above moves the count; D-M4 moves it to 216. |
+| `signatureFromDer` takes linear time: the fastest of ten runs on a 1 MiB signature costs under 10 times the fastest of ten on 256 KiB (a linear reader costs about 4 times as much). The test holds no absolute time. | `xcrypto/test/ecdsa_der_test.mdk`, the test "signatureFromDer takes linear time: 1 MiB costs under 10 times 256 KiB" | a copy of the rest of the input per 64 bytes of an INTEGER's content in `readInteger` (`B.drop` in a check over `[0..=len / 64]`): red (`expected 0.686 < 0.340`, a ratio of 20 in one run), and in 6 of 6 earlier runs, ratios of 13 to 16. A `B.drop` per element is not seen red (see "What is not claimed"). |
+| `verifyEcdsa` agrees with both vendored suites: every `valid` case verifies and every `invalid` case does not, with 0 `acceptable` cases; the counts by verdict and by each of the 17 flags are asserted per suite from one typed `SuiteRow`, the sum of the rows is compared with the loaded cases, a vendored `ecdsa_` file without a row and a row without a file fail, and every group is asserted to name `secp256r1` with SHA-256 or `secp384r1` with SHA-384. A verifier that refuses everything has a finding for each `valid` case, and one that accepts everything for each `invalid` one. | `xcrypto/test/ecdsa_vectors_test.mdk`, the tests "ecdsa_secp256r1_sha256_test.json: valid verify, invalid do not, every group is secp256r1 with SHA-256", "ecdsa_secp384r1_sha384_test.json: valid verify, invalid do not, every group is secp384r1 with SHA-384", "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" and "a verifier that refuses every signature, or accepts every one, is found by the grading" | V-M1, `r` reduced mod `n` in place of refused: red on exactly P-256 tcIds 152, 154, 351, 363 and 477 and P-384 tcIds 152, 154, 383, 393 and 497 (`a signature graded Invalid (...) is accepted`). V-M2, `s >= n` not refused: red on exactly P-256 `tcId 364` and P-384 `tcId 394`. V-M3, `x(R)` compared with `r` without the reduction mod `n`: red on exactly P-256 tcIds 350 and 479 and P-384 tcIds 382 and 499 (`a valid signature is refused`). V-M4, the hash swapped (P-256 with SHA-384, P-384 with SHA-256): every `valid` case of both suites is refused. V-M5, `r >= 1` and `s >= 1` dropped together with an infinity read as `x = 0`: red on `tcId 168` of both suites and nothing else. V-M6, the DER reader lenient (D-M1): red on exactly tcIds 11, 23, 25, 26, 47, 55 to 59 and 62 of both suites; `tcId 117`, which D-M1 reads, stays refused at the verdict level, for a reason not investigated. |
+| The domain rows of `verifyEcdsa`, from `tcId 1` of each suite (an empty message): the case, its re-encoding and its high-`s` twin `(r, n - s)` re-encoded verify; `(s, r)`, `(r + n, s)`, `(r, s + n)`, `(n - r, s)`, `(0, s)`, `(r, 0)`, `(n, s)` and one trailing byte are refused; the signature under the other suite's key, under `G`, under `-Q`, over the message `00` and over a 1 MiB message is refused, and the other suite's own signature over its own message verifies. | `xcrypto/test/ecdsa_vectors_test.mdk`, the tests "tcId 1 verifies, and so does its high-s twin (r, n - s) re-encoded as strict DER", "signatures that do not verify: swapped, out of range, zero, one trailing byte" and "the signature does not verify under the other suite's key, under G or under -Q, or over another message" | V-M2, input `(r, s + n)`: red (`expected False but got True`). V-M1, input `(r + n, s)`: red. V-M6, input one trailing byte: red. V-M4: the `tcId 1` row and the other suite's own signature go red. |
+| The ECDSA group reader: `ecKeyParts` reads a group's curve name and its `uncompressed` point (not `wx` and `wy`, whose hex carries a leading `00` or is short) from the nested `publicKey`, and is an `Err` naming a missing key, curve or point and a malformed hex. `expectRows` passes rows that pass, and fails on a failing row and on an empty list. The DER builder (`bytesOf`, `lenField`, `tlv`, `integerOf`, `seqOf`, `sigOf`, `asBytes`) writes minimal length fields, a SEQUENCE of two INTEGERs and bytes. The loader still imports no verifier. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "ecKeyParts reads the curve and the uncompressed point, not wx and wy", "ecKeyParts: a missing key, curve or point and a malformed hex are an Err naming them", "expectRows passes rows that pass, and fails on a failing row or on none" and "the DER builder: minimal length fields, a SEQUENCE of two INTEGERs, bytes" | `ecKeyParts` reading `wx` in place of `uncompressed` (input a group whose `wx` differs): both reader tests go red (`expected Ok [("secp256r1", [4, 170, 187])] but got Ok [("secp256r1", [0, 255])]`), and `ecdsa_vectors_test.mdk` with them (`a P-256 point holds 65 bytes, not 32`). `expectRows rs = expectEach rs`, the non-empty guard removed, input an empty list: the `expectRows` test goes red (`expected ["Pass", "Fail", "Fail"] but got ["Pass", "Fail", "Pass"]`). `lenField` writing `129 + length bs` for the long form: the builder test goes red (`expected [129, 128] but got [130, 128]`); `seqOf` tagged `0x31`: red (`expected [48, 6, 2, 1, 5, 2, 1, 7] but got [49, 6, ...]`). |
 
 ## What is not claimed
 
@@ -1650,7 +1894,7 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   The facts the tests hold about `lib/` are the real-tree row, the rows of
   `lib/refusal.mdk`, and the rows of those seven modules above. The facts
   about `vartime/` are the real-tree row, the closure row and the rows of its
-  four modules in the ledger.
+  modules in the ledger.
 - **`u64` as an audited module.** No row audits it: the harness cannot list it,
   because `u64.decimal` is a division root with a non-literal divisor. The
   `U64` operations `lib/poly1305.mdk`, `lib/field25519.mdk` and
@@ -1739,8 +1983,9 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 - **The vectors under the interpreter.** The vector tests run natively only
   (`medaka test`'s eval engine refuses a file whose tests read a file or an
   environment variable), so the interpreter's HKDF, ChaCha20, Poly1305, AEAD,
-  X25519, SHA-384, SHA-512 and RSA are not graded against the vectors by a test.
-  The RSA spot check is under "RSA verification", and is not a test. One spot check was made outside
+  X25519, SHA-384, SHA-512, RSA and ECDSA are not graded against the vectors by
+  a test. The RSA spot check is under "RSA verification" and the ECDSA one
+  under "ECDSA signatures"; neither is a test. One spot check was made outside
   the tests: `medaka run` and the native binary printed the same bytes for
   `mac`, `seal` and `open` over public patterns of several length classes (2198
   bytes each over nine classes when the implementer ran it, and 1527 bytes each
@@ -1841,8 +2086,12 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   name a `lib/` secret type is held (the closure row); that a caller passes it
   no secret is not, because a `Bytes` from `lib/` (an HKDF output, the X25519
   shared secret) is accepted by `sha512`, `digest`, `fromBytesBE`,
-  `verifyPkcs1v15` and `verifyPss`. A test that held it would need `Bytes` to
-  carry a secrecy mark, which it does not.
+  `verifyPkcs1v15`, `verifyPss`, `pointFromSec1`, `signatureFromDer` and
+  `verifyEcdsa`. A test that held it would need `Bytes` to carry a secrecy
+  mark, which it does not. There is no timing claim for `ec.mdk`,
+  `ecdsa_der.mdk` or `ecdsa.mdk`: the cost figures under "Elliptic curves" were
+  measured once and are held by no test, and the scaling rows compare two sizes
+  on one machine.
 - **That the natural numbers' bounds table holds row by row.** The table in the
   module doc of `vartime/nat.mdk` is an argument written in a comment, and so is
   its statement that no `Int` operation overflows for operands of up to 2^56
@@ -1916,12 +2165,92 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   names such parameters is refused by the caller that reads it. A key's DER
   (`SubjectPublicKeyInfo`, `RSAPublicKey`) is not read, SHA-1 and MD5 are not
   refused here, and key usage and the hash a certificate allows are `x509`'s.
-- **ECDSA.** P-256 and P-384 verification is not built. The two suites for them
-  are vendored and read by no test, and `vartime/nat.mdk` and the hash selector
-  are what it would use.
-- **The security of anything in `vartime/`.** The RSA verifier agrees with the
-  vendored suites and with the constructed rows, which shows agreement with
-  those cases, not that the implementation is safe. Nothing in `vartime/` has
-  been audited by anyone else.
+- **A hash other than the curve's, and FIPS 186-5's truncation.** `verifyEcdsa`
+  has no hash parameter. P-256 with SHA-384 or SHA-512 and P-384 with SHA-256
+  or SHA-512 are not verified, and the truncation of a digest longer than `n`
+  is not built. That the truncation is the identity for the two pairs that are
+  built is the module doc's argument (the digest is exactly `coordinateLength`
+  bytes and `n` has exactly `8 coordinateLength` bits); nothing holds it but
+  the vectors' agreement. What would hold another pairing is one more export
+  over the same `mulAdd` and the upstream suites at the pinned commit that
+  grade it, vendored with ledger rows: `ecdsa_secp384r1_sha256`,
+  `ecdsa_secp256r1_sha512` and `ecdsa_secp384r1_sha512` exist there, and
+  `ecdsa_secp256r1_sha384` does not.
+- **Compressed points, P-521, P1363 signatures and DER keys.** A compressed key
+  and the infinity encoding are refused (`WrongLength` or `WrongByte`), not
+  decoded. P-521 is not built. The P1363 signature form (`r || s` at a fixed
+  width) is not read, and its suites at the pinned commit are not vendored. A
+  `SubjectPublicKeyInfo` and an `ECParameters` are not read: a key is built
+  from the SEC 1 bytes that a certificate's `subjectPublicKey` holds
+  (RFC 5480 § 2.2), and reading the certificate is `x509`'s.
+- **ECDSA signing, key generation and ECDH.** Nothing here signs, generates a
+  key or agrees a key on P-256 or P-384; the client's one group is X25519.
+- **That a key `pointFromSec1` accepts has order `n`.** There is no `n Q`
+  check. The module doc argues from SP 800-186 that both curves have cofactor
+  1, so every point of the curve but infinity has order `n`, and no test holds
+  it. `mulAdd` cannot test it: it reduces the scalar `n` to 0, so `n Q` is
+  `None` for any point. A test that held it for chosen keys would check that
+  `add (mulAdd (n - 1) Q 0 Q) Q` is `None`, which covers those keys and not
+  the curve's cofactor.
+- **That the curve constants are SP 800-186's.** `p`, `b`, `G` and `n` are held
+  by the consistency rows of `ec_test.mdk` and by the vendored signatures
+  (every `valid` case verifies, which needs the right `G` and `n`), and no test
+  types a constant to compare with the standard. Their agreement with SP
+  800-186 was recomputed outside the tree, once, with `n G` at infinity and `G`
+  on the curve; no committed test repeats it.
+- **That `mulAdd` equals an independent multiplication at full size.** The
+  reference multiplies by short scalars only: a full-size scalar costs it a
+  Fermat inversion per operation, about 10 s a multiplication at P-256 by the
+  measured cost of its field product, which was not run. Full-size scalars are
+  held by group identities, which hold only when the arithmetic does and could
+  pass an error that preserves them, and by the `valid` signatures of both
+  suites, each of which verifies only when `x(R)` is right.
+- **That the vectors hold the precomputed `P + Q`.** E-M3, `P + Q` taken by
+  the plain formula, leaves every vendored case green: the suites' keys equal
+  to `G` or to `-G` occur only in `invalid` cases. Only the constructed
+  `mulAdd a G b G` rows (`Q = P`) hold it. The `Q = -G` rows do not, because
+  the plain formula gives infinity for `P = -Q`, the right answer.
+- **That doubling's `y = 0` case is held (E-U1).** A point with `y = 0` has
+  order 2, and no point of a curve of odd prime order does, so no input reaches
+  the case and a change to it is not observable.
+- **Each of `r < n`, `r >= 1`, `s >= 1` and the refusal of infinity, alone
+  (V-U1, V-U2).** `verifyEcdsa` makes each check and no test sees one removed
+  by itself: each leaves all of `ecdsa_vectors_test.mdk` green. `r >= n` never
+  equals `x(R) mod n`, which is below `n`; `s = 0` gives `w = 0`, `u1 = u2 = 0`
+  and an infinity `R`, which the infinity refusal turns into `False`; `r = 0`
+  needs `x(R) = 0 mod n`, which no case reaches; infinity read as `x = 0`
+  compares `0` with an `r >= 1`. Only the three removed together are seen
+  (V-M5, `tcId 168`).
+- **That the range checks come before the arithmetic.** The scaling row of
+  `ecdsa_vectors_test.mdk` compares an `r` or `s` of 512 KiB with one of 128
+  KiB. A verifier that ran the digest and `modPow` before the range check
+  would also refuse both, at a cost both sizes pay, so the ratio does not see
+  it; no mutant that moves the check was seen red, and no mutant of the DER
+  read was run against this row. A bound on the time of the 512 KiB signature
+  alone would hold it, since a verify costs 20 to 30 ms, and it depends on the
+  machine; none is written.
+- **That the DER reader's scaling row sees a copy per element.** A reader that
+  slices by `B.drop` once per element costs two linear copies of a
+  two-element structure, and passes: the ratio was 3.8 to 4.6 for it and for
+  the real reader. The control seen red is the copy per 64 bytes in the ledger
+  row, not a per-element copy.
+- **That every vendored tcId a DER rule names is held by that rule alone.**
+  Under D-M4, D-M5 and D-M6 some of the tcIds that the rule's class names stay
+  refused by a second rule of the reader (9, 68 and 115; 12 to 18, 23, 25 and
+  26; 48), so those hold nothing for that control. The newly read tcIds in the
+  ledger row and the constructed rows hold it. The 219 and the two read counts
+  are an independent reader's figures typed in the test, a census of the
+  vendored data and not a derived count; that reader, written in another
+  language, is not in the tree. At the verdict level `tcId 117`, which the
+  lenient reader of D-M1 reads, stays refused for a reason that was not
+  investigated, so V-M6 does not see it.
+- **ECDSA verification beyond the suites and the constructed rows.** No
+  signature is made anywhere in these tests, so a message longer than 20 bytes
+  is only ever refused (the suites' messages run from 0 to 20 bytes) and a
+  signature from an independent signer is held by no test.
+- **The security of anything in `vartime/`.** The RSA and ECDSA verifiers agree
+  with the vendored suites and with the constructed rows, which shows agreement
+  with those cases, not that the implementation is safe. Nothing in `vartime/`
+  has been audited by anyone else.
 - **That this runs in CI.** No gate or workflow names `xcrypto`. See "Running
   the tests".

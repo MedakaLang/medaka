@@ -358,16 +358,23 @@ server's public key, the signature and the transcript hash, so it can use
 plain variable-time arithmetic.
 
 The variable-time set is `xcrypto/vartime/`: `nat.mdk` (natural numbers),
-`sha512.mdk` (SHA-384 and SHA-512), `digest.mdk` (the hash a signature names)
-and `rsa.mdk` (RSA verification, PKCS #1 v1.5 and PSS). The directory is the
+`sha512.mdk` (SHA-384 and SHA-512), `digest.mdk` (the hash a signature names),
+`rsa.mdk` (RSA verification, PKCS #1 v1.5 and PSS), `ec.mdk` (the curves P-256
+and P-384 and their group law on public points), `ecdsa_der.mdk` (the strict
+DER reader of an `ECDSA-Sig-Value`) and `ecdsa.mdk` (ECDSA verification). The
+directory is the
 contract (§ 3). It reaches `lib/` only through `lib/refusal.mdk`, which a
 real-tree test holds by reading the files `medaka check --json` lists for each
 module, so no export of `vartime/` can name a secret type of `lib/`. The other
 half of "only ever given public data" is not held: a `Bytes` that came from
 `lib/` (an HKDF output, the X25519 shared secret) can still be passed to
 `sha512` or to a verify function, because `Bytes` is one type. Nothing in
-`vartime/` is audited for constant time. ECDSA verification, which this row
-also lists, is not built; it needs `nat`, SHA-384 and a DER signature reader.
+`vartime/` is audited for constant time. ECDSA verification takes a SEC 1
+uncompressed public key, the message and a strict-DER signature, and verifies
+with the curve's own hash only (P-256 with SHA-256, P-384 with SHA-384, the two
+schemes RFC 8446 § 4.2.3 defines); a certificate chain that pairs a curve with
+another hash needs one more export and the upstream suites that grade the
+truncation, and is phase 3's.
 
 Field arithmetic modulo 2^255 - 19 is `xcrypto/lib/field25519.mdk`: ten limbs of
 alternately 26 and 25 bits, held in `U64`, so that every limb product is one
@@ -471,6 +478,20 @@ then grade both hashes end to end over the Wycheproof cases, with messages of
 at most 32 bytes. Their `acceptable` cases, the `DigestInfo` without NULL
 parameters, are refused.
 
+ECDSA is graded by Wycheproof's `ecdsa_secp256r1_sha256_test.json` and
+`ecdsa_secp384r1_sha384_test.json`, the two DER-signature suites for the curve
+and hash pairs of RFC 8446 § 4.2.3, vendored from the same commit with a ledger
+row each. A `valid` case must verify and an `invalid` one must not; the suites
+hold no `acceptable` case at this commit, and a test asserts it. The curve
+arithmetic is checked against an affine reference written in the test over
+`testkit.refnum`, for single operations and short scalars, by group identities
+for full-size scalars, and at full size through the suites' `valid` signatures;
+the curve constants are derived in the test, never typed. The strict DER reader
+is held to the figure of an independent strict reader over the same suites
+(typed as a census of the vendored data, with every refused signature
+`invalid`). The upstream suites for other pairings of curve and hash, and the
+P1363 forms, are not vendored.
+
 The pure layers run under the interpreter and native. A live handshake against
 real sites is a manual probe and never a gate.
 
@@ -480,7 +501,7 @@ real sites is a manual probe and never a gate.
 |---|---|---|
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
-| 2 | variable-time set: natural numbers, RSA verify (PKCS #1 v1.5 and PSS), SHA-384 and SHA-512 are built; ECDSA verify, P-256 and P-384, remains | 0 |
+| 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
 | 3 | the `x509` project: DER, parsing, name matching, path validation, trust stores | 2 |
 | 4 | the `tls` project and its engine: records, handshake codec, key schedule, state machine | 1 |
 | 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |
