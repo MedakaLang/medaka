@@ -588,7 +588,7 @@ can raise for one hosted account.
 | NB3 | `handle` not one LF-terminated line (`:246`) | by construction | `makeAccount` admits no CR or LF in H; written `H\n` |
 | NB4 | name not a DID, or handle refused, by `makeAccount` (`:247-249`) | pre-applied: `AddAccountInvalid` | the same `makeAccount D H` |
 | NB5 | `genesis` missing or undecodable (`:250`) | by construction | `unplanned\n` through fs |
-| NB6 | two DIDs equal ignoring case (`refuseCaseCollision`) | pre-applied: `DidCaseCollision`, before the lock and under it | `didCaseCollision` over the listing plus D |
+| NB6 | two DIDs equal ignoring case (`accountCollision`, `CaseCollision`, which `refuseCollision` applies to a start's listing) | pre-applied: `DidCaseCollision`, before the lock and under it | `accountCollision` over the listing plus D |
 | NB7 | `requireDidHostnameCase` (`pds/serve.mdk:403-412`, at `:1226-1228`) | pre-applied ONLY against the verb's `--hostname` | `data/` does not record serve's `--hostname`. Probe P4: one directory accepted under `pds.test` and refused under `alice.example`. It fires only for a `did:web` whose host equals serve's hostname ignoring case and not exactly; the refusal is before the lock and names its remedy, so it converges without a write |
 | NB8 | key missing, wider than 0600, not hex, not a key (`readAccountKey`) | pre-applied: `KeyMissing`, `KeyRefused` | the verb reads the key through the same `readAccountKey`, because it signs the genesis commit with it. A key changed after the add is the operator's action |
 | NB9 | `makeServiceSigners` "DID listed twice" | unreachable | directory names are distinct, and an exact D is `AlreadyHosted` |
@@ -602,7 +602,7 @@ can raise for one hosted account.
 | NB17 | `loadCredential`: mode, unreadable, not three lines, bad hex, `credentialFromParts` | by construction | `persistCredential` writes a `makeCredential` record at 0600 |
 | NB18 | `accountStore`: blob rows, preferences, sessions | by construction | none of the three exists for a new account |
 | NB19 | any "unreadable" refusal (NB2, NB8, NB10, NB17) when the add ran as root | **cannot be pre-applied** | the runtime exposes no owner or uid (`statFile` returns size, isDir, isFile and mtime). The refusal names the path, every account stops (design §5), and `chown` converges it. The deploy procedure runs the verb as the service account and says why |
-| NB20 | `hostingAdmit` `DidAlreadyHosted`/`HandleAlreadyHosted` (via `hostAll`) | subsumed by NB6, NB9 and `HandleCollision` | the same exact-DID check and the same lowercase handle comparison (`handleCollision`) |
+| NB20 | `hostingAdmit` `DidAlreadyHosted`/`HandleAlreadyHosted` (via `hostAll`) | subsumed by NB6, NB9 and `HandleCollision` | the same exact-DID check and the same lowercase handle comparison (`accountCollision`, `SharedHandle`) |
 | NB21 | `admitLayout`: legacy, fresh without `--init`, zero accounts | removed by the add for fresh and zero; legacy pre-applied: `LegacyLayout` | — |
 | NB22 | `requireSameAccounts` | not about an account | a start-time race |
 | NB23 | the password file: empty, a trailing newline, mode | not a start refusal after the add (the file is gone); for the add itself: `PasswordRefused` / `PasswordMissing` | `passwordOf` strips exactly one trailing LF and refuses empty, so `printf 'pw\n'` and `printf 'pw'` derive the same credential |
