@@ -136,7 +136,7 @@ libSuites = [
   ("recordfmt", 29),
   ("rowtype", 2),
   ("select", 26),
-  ("sqlast", 7),
+  ("sqlast", 8),
   ("sqlexec", 7),
   ("sqlparse", 88),
   ("sqlrender", 5),
