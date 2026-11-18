@@ -653,3 +653,21 @@ test "queryString declines SELECT DISTINCT as Unsupported" =
     "queryStringDistinct"
     (whenUsers (db =>
       map (_ => ()) (queryString db "SELECT DISTINCT name FROM users" tCells)))
+
+-- An INSERT column that spells the rowid is a statement `sqlite3` runs and this
+-- library declines; any other unknown column is a statement error.
+test "an INSERT column naming the rowid is Unsupported, another unknown column a SqlError" = expectAll
+  [
+    expectErrClass
+      Unsupported
+      "has no column named 'rowid'"
+      (whenUsers (db =>
+        refusal
+          (insert db "users" (Some ["rowid", "name"]) [[CInt 9, CText "x"]]))),
+    expectErrClass
+      SqlError
+      "has no column named 'nosuch'"
+      (whenUsers (db =>
+        refusal
+          (insert db "users" (Some ["nosuch", "name"]) [[CInt 9, CText "x"]]))),
+  ]

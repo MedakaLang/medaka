@@ -447,6 +447,15 @@ unknownSetTarget col =
   else
     SqlError "update: unknown column: \{col}"
 
+-- An INSERT column no column answers to.  A spelling of the rowid is a
+-- statement `sqlite3` runs and this library declines, as for an UPDATE target.
+noInsertColumn : String -> String -> DbError
+noInsertColumn table col =
+  if isRowidName col then
+    Unsupported "table \{table} has no column named '\{col}'"
+  else
+    SqlError "table \{table} has no column named '\{col}'"
+
 -- Apply the resolved assignments to all rows matching the predicate.
 -- Returns the (possibly-modified) row list and the count of rows changed.
 -- Each RHS accessor is evaluated against the row's ORIGINAL (pre-update) cells,
@@ -622,7 +631,7 @@ namedRow t names vals want got =
 resolveColNames : Table -> List String -> List Int -> Result DbError (List Int)
 resolveColNames _ [] acc = Ok (reverse acc)
 resolveColNames t (n :: rest) acc = match columnIndex t n
-  None => Err (SqlError "table \{tableName t} has no column named '\{n}'")
+  None => Err (noInsertColumn (tableName t) n)
   Some i =>
     -- Bound: `acc` holds distinct column indexes of one table, so at most its column count.
     -- lint-disable-next-line rule-list-as-set
