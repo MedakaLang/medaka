@@ -15,13 +15,8 @@
 -- Usage: medaka build sqlite/distinct_demo.mdk -o /tmp/ddemo && /tmp/ddemo <db>
 
 import lib.dbfile.{load}
-import lib.select.{
-  selectFrom,
-  withOrderBy,
-  withLimit,
-  withDistinct,
-  queryDistinct,
-}
+import lib.sqlbuild.{selectFrom, withDistinct, withLimit, withOrderBy}
+import lib.select.{queryDistinct}
 import lib.rowtype.{tInt, t2}
 import demo_support.{printInts, printPairs}
 

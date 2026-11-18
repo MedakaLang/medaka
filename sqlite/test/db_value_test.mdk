@@ -27,7 +27,7 @@ import lib.sqlite.{
   readSchema,
   scanTableRows,
 }
-import lib.sqlstmt.{queryString}
+import lib.sqlexec.{queryString}
 
 -- The header fields a `Db` carries, in declaration order, as one list.
 headerFields : DbHeader -> List Int

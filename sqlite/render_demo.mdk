@@ -2,19 +2,12 @@
 --   byte-identically for the render path of lib.select.
 
 import lib.dberror.{DbError}
-import lib.select.{
-  Literal,
-  selectFrom,
-  withWhere,
-  withLimit,
-  withOffset,
-  render,
-  eGt,
-  eAnd,
-  eNotNull,
-  eColInt,
-  eLitI,
+import lib.sqlast.{Literal}
+import lib.sqlbuild.{
+  eAnd, eColInt, eGt, eLitI, eNotNull, selectFrom, withLimit, withOffset,
+  withWhere
 }
+import lib.select.{render}
 
 renderShowLocal : Result DbError (String, List Literal) -> String
 renderShowLocal (Err e) = "ERR \{e}"

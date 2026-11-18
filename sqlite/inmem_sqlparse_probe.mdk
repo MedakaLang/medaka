@@ -1,5 +1,5 @@
 -- | In-memory SQL-STRING probe — the stage-C WasmGC tandem oracle for the SQL
--- statement parser (`lib.sqlstmt`) + the unified query engine.
+-- statement parser (`lib.sqlparse`) + the unified query engine.
 --
 -- Builds TWO tables (`users`, `orders`) entirely in memory (`buildDatabaseMulti`
 -- → `fromBytes`, no file I/O) and then drives the engine from SQL TEXT: every
@@ -29,7 +29,7 @@ import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryStringDistinct}
+import lib.sqlexec.{queryStringDistinct}
 import demo_support.{printRows, showCellRow}
 
 usersSql : String

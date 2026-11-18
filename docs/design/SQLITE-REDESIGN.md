@@ -65,7 +65,7 @@ the database, which it does not say.
 query grammar for `IN (SELECT ...)` and the query grammar needs the expression grammar,
 and they sit in two modules. The cycle is closed by `subqueryParserHole` and
 `subqueryRenderHole` (`sqlite/lib/sqlparse.mdk:159`), which each entry point of
-`sqlite/lib/sqlstmt.mdk` must remember to fill. `Parser a` is `ParserE <> a`, a
+the statement parser's module (`sqlstmt`, since merged into `sqlparse`) must remember to fill. `Parser a` is `ParserE <> a`, a
 computation the type says performs nothing, and one of them writes a global. Mutation
 is not an effect in Medaka, so nothing reports it; a caller that renders an expression
 without the install gets the text `<IN-subquery renderer not installed>`. The lesson
@@ -124,7 +124,7 @@ executor.
 itself a compatibility shim that new code should not use. `sqlite/lib/query.mdk` is the
 phase-one "decode, then filter" scan. `render` (`sqlite/lib/select.mdk:809`) produces
 SQL text with `?` placeholders and a bind list for a server that does not exist; the
-engine executes the tree directly, and a second renderer in `sqlite/lib/sqlstmt.mdk`
+engine executes the tree directly, and a second renderer (in `sqlstmt`, now `sqlite/lib/sqlrender.mdk`)
 prints the same tree with literals inline.
 
 **A6. Types are shaped by compiler bugs that are fixed.** `ColDef`, `CreateTable`,

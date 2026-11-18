@@ -21,8 +21,9 @@
 -- file-local parser/comparator.  The genuinely shared reporters (`bullet`,
 -- `verdict`) DID move to demo_support.
 
-import lib.sqlparse.{parseSqlExpr, renderSqlExpr, dumpExpr}
-import lib.select.{SqlExpr}
+import lib.sqlast.{SqlExpr, dumpExpr}
+import lib.sqlparse.{parseSqlExpr}
+import lib.sqlrender.{renderSqlExpr}
 import demo_support.{bullet, verdict}
 
 -- ---------------------------------------------------------------------------

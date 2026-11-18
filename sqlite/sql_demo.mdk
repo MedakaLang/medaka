@@ -1,6 +1,6 @@
 -- | sql_demo — run a SQL string against a real `.sqlite` file.
 --
--- THE differential harness for `lib.sqlstmt`: the same SQL TEXT that goes to the
+-- THE differential harness for `lib.sqlparse`: the same SQL TEXT that goes to the
 -- `sqlite3` CLI goes to this binary, and `sqlite/test/sql_oracle.sh` diffs the two
 -- row-by-row.  One input language, two engines.
 --
@@ -23,7 +23,7 @@
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
 import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryStringDistinct}
+import lib.sqlexec.{queryStringDistinct}
 import demo_support.{printRows, showCellRow}
 
 runSql : Db -> String -> <Stdout> Unit

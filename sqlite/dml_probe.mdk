@@ -1,4 +1,4 @@
--- | dml_probe — the PARSE-level gate for `lib.sqlstmt`'s DML/DDL grammar.
+-- | dml_probe — the PARSE-level gate for `lib.sqlparse`'s DML/DDL grammar.
 --
 -- Three corpora, all asserted, none diffed against sqlite3 (that is
 -- `sqlite/test/dml_oracle_test.mdk`'s job — this one needs no database):
@@ -28,9 +28,8 @@
 --     medaka run sqlite/dml_probe.mdk
 --     medaka build sqlite/dml_probe.mdk -o /tmp/dmlprobe && /tmp/dmlprobe
 
-import lib.sqlstmt.{parseStmt, renderStmt}
-import lib.sqlparse.{parseSqlExpr}
-import lib.sqlrender.{renderSqlExpr}
+import lib.sqlparse.{parseSqlExpr, parseStmt}
+import lib.sqlrender.{renderSqlExpr, renderStmt}
 import string.{join}
 import demo_support.{bullet, verdict}
 

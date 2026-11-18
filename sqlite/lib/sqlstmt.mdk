@@ -1,8 +1,0 @@
--- | sqlite.lib.sqlstmt — the statement entry points under one import:
--- the parser's (`lib.sqlparse`), the renderer's (`lib.sqlrender`) and the run
--- helpers (`lib.sqlexec`), re-exported for the programs that import them here.
-
-export import lib.sqlast.{Stmt(..)}
-export import lib.sqlparse.{parseSelect, parseQuery, parseStmt}
-export import lib.sqlrender.{renderSelect, renderStmt}
-export import lib.sqlexec.{queryString, queryStringDistinct}

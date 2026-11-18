@@ -21,7 +21,7 @@ import lib.aggregate.{
   eCountStar,
   queryAgg,
 }
-import lib.select.{eGt, eLitI}
+import lib.sqlbuild.{eGt, eLitI}
 import lib.rowtype.{RowType, tInt, tText, tFloat, tOption, t2, t3}
 import demo_support.{printRows}
 

@@ -10,7 +10,8 @@ import test.dbfix.{q, qErr, qErrAs, expectErrClass}
 import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tInt}
-import lib.select.{selectFrom, render}
+import lib.sqlbuild.{selectFrom}
+import lib.select.{render}
 
 -- ── LIKE / NOT LIKE ────────────────────────────────────────────────────────
 test "LIKE suffix '%e'" =

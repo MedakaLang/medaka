@@ -1,4 +1,4 @@
--- | sql_probe — the correctness evidence for `lib.sqlstmt` that needs no database.
+-- | sql_probe — the correctness evidence for `lib.sqlparse` that needs no database.
 --
 -- Three independent proofs, all pure (no `.sqlite` file, no I/O):
 --
@@ -25,9 +25,9 @@
 -- NOTE on the two renderers.  `lib.select.render` projects a `Select` to
 -- PARAMETERIZED SQL (`?` placeholders + an ordered bind list) — the injection-safe
 -- thing to hand a database.  Its output is deliberately NOT re-parseable (a `?` is
--- not a literal).  `lib.sqlstmt.renderSelect` is the other projection: literals
+-- not a literal).  `lib.sqlrender.renderSelect` is the other projection: literals
 -- INLINED, so `parseSelect ∘ renderSelect == id`.  That is the round trip, and it
--- mirrors `lib.sqlparse.renderSqlExpr` at the expression level.
+-- mirrors `lib.sqlrender.renderSqlExpr` at the expression level.
 --
 -- Run:  ./medaka run sqlite/sql_probe.mdk    (or build it — test/sql_oracle.sh does)
 
@@ -36,8 +36,9 @@
 -- file-local parser/comparator.  The genuinely shared reporters (`bullet`,
 -- `verdict`) live in demo_support.
 
-import lib.sqlstmt.{parseSelect, renderSelect}
-import lib.select.{Select}
+import lib.sqlast.{Select}
+import lib.sqlparse.{parseSelect}
+import lib.sqlrender.{renderSelect}
 import demo_support.{bullet, verdict}
 
 -- ---------------------------------------------------------------------------

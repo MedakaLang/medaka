@@ -13,26 +13,12 @@
 import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
-import lib.select.{
-  Select,
-  selectFrom,
-  withWhere,
-  withOrderBy,
-  query,
-  eGt,
-  eGe,
-  eEq,
-  eLt,
-  eAdd,
-  eSub,
-  eMul,
-  eDiv,
-  eMod,
-  eColInt,
-  eColFloat,
-  eLitI,
-  eLitF,
+import lib.sqlast.{Select}
+import lib.sqlbuild.{
+  eAdd, eColFloat, eColInt, eDiv, eEq, eGe, eGt, eLitF, eLitI, eLt, eMod, eMul,
+  eSub, selectFrom, withOrderBy, withWhere
 }
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, tFloat, t4, tCustom}
 
 usersSql : String
