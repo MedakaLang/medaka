@@ -1,11 +1,11 @@
 -- | sqlite.lib.sqlexec — the statement EXECUTOR:
 -- `Db -> Stmt -> Result DbError (Db, ExecOut)`.
 --
--- Stage 3 of the SQL front end, and the last one.  `lib.sqlstmt` turns SQL text
+-- Stage 3 of the SQL front end, and the last one.  `lib.sqlparse` turns SQL text
 -- into a `Stmt`; this module runs a `Stmt` on a database value, in memory, by
 -- dispatching it to the engine that already exists:
 --
---   `SSelect` → `lib.sqlstmt.runSelect` (the query engine, `lib.select`)
+--   `SSelect` → `runSelect` (the query engine, `lib.select`)
 --   `SInsert` → `lib.mutate.insert`
 --   `SUpdate` → `lib.mutate.update`
 --   `SDelete` → `lib.mutate.delete`
@@ -37,12 +37,15 @@
 import lib.sqlite.{Db, dbCatalog, schemaNotUtf8}
 import lib.dberror.{DbError(..)}
 import lib.catalog.{CreateGuard(..), Table, tableName, tableOrViewNamed}
-import lib.rowtype.{tCells}
+import lib.rowtype.{RowType, tCells}
 import lib.recordfmt.{Cell}
-import lib.sqlparse.{renderSqlExpr}
-import lib.sqlstmt.{runSelect}
+import lib.sqlparse.{parseQuery}
+import lib.sqlrender.{renderSqlExpr}
 import lib.sqlast.{
   Stmt(..),
+  Select,
+  Compound(..),
+  selectWithTail,
   SqlExpr(..),
   bareColumn,
   Literal(..),
@@ -50,7 +53,7 @@ import lib.sqlast.{
   Expr,
   mkE,
 }
-import lib.select.{Resolver, compileValue}
+import lib.select.{Resolver, compileValue, runCompound, query, queryDistinct}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
 
@@ -148,6 +151,81 @@ toAssign (col, e) = Assign col e
 predOf : Option SqlExpr -> Expr Bool
 predOf None = mkE (ELit (LInt 1))
 predOf (Some e) = mkE e
+
+-- ---------------------------------------------------------------------------
+-- SQL text to rows
+-- ---------------------------------------------------------------------------
+
+-- | Parse `sql` and run it, decoding each row with `rt`.  The whole `String →
+--   rows` path in one call.
+--
+--   `SELECT DISTINCT` is refused here, deliberately: DISTINCT dedups on the
+--   decoded rows, which needs `Eq a`, a constraint `query` does not carry (see
+--   `lib.select`).  Rather than parse a `DISTINCT` and then silently ignore it
+--   (a wrong-answer bug), this errors and points at `queryStringDistinct`.
+--
+--   (No doctest: it needs a live `Db`.  Both entry points, the DISTINCT
+--   refusal included, are exercised end-to-end against `sqlite3` by
+--   `sqlite/test/sql_oracle.sh` and on both backends by
+--   `sqlite/inmem_sqlparse_probe.mdk`.)
+export
+queryString : Db -> String -> RowType a -> Result DbError (List a)
+queryString db sql rt = do
+  q <- parseQuery sql
+  runCompoundNonDistinct db q rt
+
+-- Single-arm: the single-SELECT path (DISTINCT refused here, since plain
+-- `query` cannot dedup decoded rows without `Eq a`).  Multi-arm: the compound
+-- executor, whose set-op dedup is on cells and needs no `Eq a`.
+runCompoundNonDistinct : Db -> Compound -> RowType a -> Result DbError (List a)
+runCompoundNonDistinct db (Compound first rest ob lm off) rt = match rest
+  [] => runNonDistinct db (selectWithTail first ob lm off) rt
+  _ => runCompound db (Compound first rest ob lm off) rt
+
+runNonDistinct : Db -> Select -> RowType a -> Result DbError (List a)
+runNonDistinct db sel rt =
+  if sel.distinct then
+    Err
+      (Unsupported
+        "SELECT DISTINCT needs queryStringDistinct (dedup runs on the DECODED rows, which requires Eq a)")
+  else
+    query db sel rt
+
+-- | Parse `sql` and run it, honouring `SELECT DISTINCT`: the decoded rows are
+--   deduped (stably, so an ORDER BY survives) only when the statement actually
+--   said `DISTINCT`.  This is the entry point to reach for whenever the SQL is
+--   not known at compile time; it costs one `Eq a`.
+--
+--   (It is better-behaved than the raw `lib.select.queryDistinct`, which dedups
+--   unconditionally and leaves honouring the flag to its caller.)
+export
+queryStringDistinct : Eq a =>
+  Db ->
+  String ->
+  RowType a ->
+  Result DbError (List a)
+queryStringDistinct db sql rt = do
+  q <- parseQuery sql
+  runCompoundQ db q rt
+
+-- Single-arm: the single-SELECT path (`runSelect` honours DISTINCT by deduping
+-- the decoded rows).  Multi-arm: the compound executor (arm-level DISTINCT and
+-- set-op dedup both run on cells).
+runCompoundQ : Eq a => Db -> Compound -> RowType a -> Result DbError (List a)
+runCompoundQ db (Compound first rest ob lm off) rt = match rest
+  [] => runSelect db (selectWithTail first ob lm off) rt
+  _ => runCompound db (Compound first rest ob lm off) rt
+
+-- | Run an already-parsed `Select`, honouring its `DISTINCT` flag (dedup on the
+--   decoded rows, hence the `Eq a`).  `run` dispatches a `SSelect` here;
+--   `queryStringDistinct` is the same thing with the parse in front.
+--
+--   (No doctest: it needs a live `Db`.  Gated end-to-end by
+--   `sqlite/test/sql_oracle.sh` and `sqlite/test/dml_oracle_test.mdk`.)
+export
+runSelect : Eq a => Db -> Select -> RowType a -> Result DbError (List a)
+runSelect db sel rt =
+  if sel.distinct then queryDistinct db sel rt else query db sel rt
 
 -- ---------------------------------------------------------------------------
 -- VALUES → cells

@@ -1,0 +1,254 @@
+-- | sqlite.lib.sqlrender — the tree of `lib.sqlast` back to SQL text, literals
+-- inline.
+--
+-- One renderer over the whole tree: an expression, a `Select`, a compound
+-- query, a statement.  Every binary node is parenthesized, so the printed text
+-- pins the tree's shape and `parseStmt . renderStmt` is the identity on `Stmt`
+-- (`lib.sqlparse` holds the round-trip examples; `sqlite/dml_probe.mdk`'s render
+-- mode has `sqlite3` grade the renders of the corpus).  `lib.select`'s `render`
+-- is the other projection: a `?` placeholder and a bind per literal, which is
+-- what a real database is handed, and not re-parseable.
+--
+-- An `IN (SELECT …)` subquery renders by ordinary recursion: `renderSqlExpr`
+-- and `renderCompound` are one group of functions here.
+
+import lib.sqlast.{
+  SqlExpr(..),
+  Select(..),
+  Join(..),
+  JoinKind(..),
+  SetOp(..),
+  Compound(..),
+  Stmt(..),
+  ColumnName(..),
+  AggFn(..),
+  ArithOp(..),
+  Literal(..),
+  bareColumn,
+  columnText,
+  dottedCol,
+  selectFromAs,
+  setOpSql,
+  aggFnSql,
+  cmpSql,
+  arithSql,
+  literalSql,
+}
+import lib.sqltoken.{quoteName}
+import lib.catalog.{CreateGuard(..), renderCreate, renderCreateIfNotExists}
+import string.{toLower, join}
+
+-- ---------------------------------------------------------------------------
+-- Expressions
+-- ---------------------------------------------------------------------------
+
+-- | Render a `SqlExpr` with literals inlined and every binary node
+--   parenthesized.  A subquery renders inline through `renderCompound`:
+--
+-- > renderSqlExpr (EInSubquery (ECol (bareColumn "a")) (Compound (selectFromNamed "u" "x") [] [] None None))
+-- "(a IN (SELECT x FROM u))"
+export
+renderSqlExpr : SqlExpr -> String
+renderSqlExpr (ECol name) = renderColumnRef name
+renderSqlExpr (ELit l) = literalSql l
+renderSqlExpr (EBin op l r) =
+  "(\{renderSqlExpr l} \{cmpSql op} \{renderSqlExpr r})"
+renderSqlExpr (EArith op l r) =
+  "(\{renderSqlExpr l} \{arithSql op} \{renderSqlExpr r})"
+renderSqlExpr (EConcat l r) = "(\{renderSqlExpr l} || \{renderSqlExpr r})"
+renderSqlExpr (EAnd l r) = "(\{renderSqlExpr l} AND \{renderSqlExpr r})"
+renderSqlExpr (EOr l r) = "(\{renderSqlExpr l} OR \{renderSqlExpr r})"
+renderSqlExpr (ENot e) = "(NOT \{renderSqlExpr e})"
+renderSqlExpr (EIsNull e) = "(\{renderSqlExpr e} IS NULL)"
+renderSqlExpr (ENotNull e) = "(\{renderSqlExpr e} IS NOT NULL)"
+renderSqlExpr (EAgg fn None) = "\{aggFnSql fn}(*)"
+renderSqlExpr (EAgg fn (Some e)) = "\{aggFnSql fn}(\{renderSqlExpr e})"
+renderSqlExpr (ELike x pat) = "(\{renderSqlExpr x} LIKE \{renderSqlExpr pat})"
+renderSqlExpr (EIn x vs) =
+  "(\{renderSqlExpr x} IN (\{join ", " (map renderSqlExpr vs)}))"
+renderSqlExpr (EInSubquery x q) =
+  "(\{renderSqlExpr x} IN (\{renderCompound q}))"
+renderSqlExpr (ECase whens els) =
+  "(CASE \{renderCaseWhensText whens}\{renderCaseElseText els}END)"
+renderSqlExpr (ECoalesce es) = "coalesce(\{join ", " (map renderSqlExpr es)})"
+-- `EFn` stores the name upper-case; render it lower-case, matching `aggFnSql`.
+renderSqlExpr (EFn name args) =
+  "\{toLower name}(\{join ", " (map renderSqlExpr args)})"
+
+-- A column reference as a statement spells it: each part quoted when it has to
+-- be, so `"a.b"` stays one name and a keyword stays a name.
+renderColumnRef : ColumnName -> String
+renderColumnRef (ColumnName { qualifier = None, column = c }) = quoteName c
+renderColumnRef (ColumnName { qualifier = (Some t), column = c }) =
+  "\{quoteName t}.\{quoteName c}"
+
+renderCaseWhensText : List (SqlExpr, SqlExpr) -> String
+renderCaseWhensText [] = ""
+renderCaseWhensText ((c, r) :: rest) =
+  "WHEN \{renderSqlExpr c} THEN \{renderSqlExpr r} \{renderCaseWhensText rest}"
+
+renderCaseElseText : Option SqlExpr -> String
+renderCaseElseText None = ""
+renderCaseElseText (Some e) = "ELSE \{renderSqlExpr e} "
+
+-- ---------------------------------------------------------------------------
+-- Queries
+-- ---------------------------------------------------------------------------
+
+-- | Render a `Select` with literals inlined and every expression fully
+--   parenthesized.  `parseSelect . renderSelect` is the identity on `Select`.
+export
+renderSelect : Select -> String
+renderSelect (Select { from = tbl, fromAlias = fa, joins = js, where_ = w, groupBy = gb, having = h, orderBy = ob, limit = lm, offset = off, distinct = dist, columns = cols, columnAliases = cas }) =
+  let kw = if dist then "SELECT DISTINCT" else "SELECT"
+  "\{kw} \{renderCols cols cas} FROM \{quoteName tbl}\{renderAliasText fa}\{renderJoinList js}\{renderOpt " WHERE " w}\{renderGroup gb}\{renderOpt " HAVING " h}\{renderOrder ob}\{renderInt " LIMIT " lm}\{renderInt " OFFSET " off}"
+
+-- | Render a `Compound` with literals inlined, the inverse of `parseQuery`.
+--   Each arm renders through `renderSelect` (its own ORDER BY / LIMIT / OFFSET
+--   are empty on an arm, so nothing extra prints); the set operators join them
+--   left-to-right; the compound-level ORDER BY / LIMIT / OFFSET render once, at
+--   the end.
+--
+-- > renderCompound (Compound (selectFromNamed "t" "a") [(OpUnion, selectFromNamed "u" "b")] [] None None)
+-- "SELECT a FROM t UNION SELECT b FROM u"
+export
+renderCompound : Compound -> String
+renderCompound (Compound first rest ob lm off) =
+  "\{renderSelect first}\{renderSetArms rest}\{renderOrder ob}\{renderInt " LIMIT " lm}\{renderInt " OFFSET " off}"
+
+renderSetArms : List (SetOp, Select) -> String
+renderSetArms arms = join "" (map renderSetArm arms)
+
+renderSetArm : (SetOp, Select) -> String
+renderSetArm (op, sel) = " \{setOpSql op} \{renderSelect sel}"
+
+-- A one-column single-table SELECT, for the examples (keeps them from having to
+-- spell out the whole `Select` record).
+selectFromNamed : String -> String -> Select
+selectFromNamed tbl col =
+  let base = selectFromAs tbl None
+  { base | columns = [dottedCol col], columnAliases = [None] }
+
+-- Render the projection list, each item with its optional `AS <name>` output
+-- alias.  Empty ⇒ `*`.  `cas` is positionally parallel to `cols` and may be
+-- short/empty (missing tail ⇒ no alias).
+renderCols : List SqlExpr -> List (Option String) -> String
+renderCols [] _ = "*"
+renderCols cols cas = join ", " (map renderColItem (zipCols cols cas))
+
+renderColItem : (SqlExpr, Option String) -> String
+renderColItem (e, a) = "\{renderSqlExpr e}\{renderAliasText a}"
+
+zipCols : List SqlExpr -> List (Option String) -> List (SqlExpr, Option String)
+zipCols [] _ = []
+zipCols (e :: es) [] = (e, None) :: zipCols es []
+zipCols (e :: es) (a :: arest) = (e, a) :: zipCols es arest
+
+-- An alias as a canonical ` AS <name>` suffix (round-trips: the parser accepts
+-- the optional `AS`, this always emits it).
+renderAliasText : Option String -> String
+renderAliasText None = ""
+renderAliasText (Some a) = " AS \{quoteName a}"
+
+-- | The output column names of a `Select`, honouring aliases: this is where a
+--   column alias becomes the result column's name.  Each projection column is
+--   named by its `AS` alias when present, else by the column name for a bare
+--   `ECol`, else by the rendered expression text (SQLite's own default naming).
+--   `SELECT *` (the empty projection) yields `[]`, since the names then come
+--   from the table schema, which a bare `Select` does not carry.
+--
+-- > selectColumnNames (withColumns [(ECol (bareColumn "a"), Some "x"), (ECol (bareColumn "b"), Some "y"), (EAgg FnCount None, Some "n")])
+-- ["x", "y", "n"]
+--
+-- Unaliased columns keep their own name; a computed column with no alias is
+-- named by its rendered text, exactly as `sqlite3` names it:
+--
+-- > selectColumnNames (withColumns [(ECol (bareColumn "name"), None), (EArith AAdd (ECol (bareColumn "age")) (ELit (LInt 1)), None)])
+-- ["name", "(age + 1)"]
+--
+-- > selectColumnNames (selectFromAs "t" None)
+-- []
+export
+selectColumnNames : Select -> List String
+selectColumnNames (Select { columns = cols, columnAliases = cas }) =
+  map colName (zipCols cols cas)
+
+colName : (SqlExpr, Option String) -> String
+colName (_, Some a) = a
+colName (ECol name, None) = columnText name
+colName (e, None) = renderSqlExpr e
+
+-- A SELECT over `t` projecting `cols`, for the examples.
+withColumns : List (SqlExpr, Option String) -> Select
+withColumns cols =
+  let base = selectFromAs "t" None
+  { base | columns = map fst cols, columnAliases = map snd cols }
+
+renderJoinList : List Join -> String
+renderJoinList js = join "" (map renderJoin js)
+
+renderJoin : Join -> String
+renderJoin (Join { table = tbl, kind = k, alias = a, on = e }) =
+  " \{joinKindText k} \{quoteName tbl}\{renderAliasText a}\{renderJoinOnText k e}"
+
+-- A CROSS join renders with no `ON`; every other kind renders `ON <expr>`.
+renderJoinOnText : JoinKind -> SqlExpr -> String
+renderJoinOnText JCross _ = ""
+renderJoinOnText _ e = " ON \{renderSqlExpr e}"
+
+joinKindText : JoinKind -> String
+joinKindText JInner = "INNER JOIN"
+joinKindText JLeft = "LEFT JOIN"
+joinKindText JRight = "RIGHT JOIN"
+joinKindText JFull = "FULL JOIN"
+joinKindText JCross = "CROSS JOIN"
+
+renderOpt : String -> Option SqlExpr -> String
+renderOpt _ None = ""
+renderOpt kw (Some e) = "\{kw}\{renderSqlExpr e}"
+
+renderGroup : List SqlExpr -> String
+renderGroup [] = ""
+renderGroup gb = " GROUP BY \{join ", " (map renderSqlExpr gb)}"
+
+renderOrder : List (SqlExpr, Bool) -> String
+renderOrder [] = ""
+renderOrder ob = " ORDER BY \{join ", " (map renderOrderKey ob)}"
+
+renderOrderKey : (SqlExpr, Bool) -> String
+renderOrderKey (e, asc) = "\{renderSqlExpr e} \{dirText asc}"
+
+dirText : Bool -> String
+dirText True = "ASC"
+dirText False = "DESC"
+
+renderInt : String -> Option Int -> String
+renderInt _ None = ""
+renderInt kw (Some n) = "\{kw}\{n}"
+
+-- ---------------------------------------------------------------------------
+-- Statements
+-- ---------------------------------------------------------------------------
+
+-- | Render any `Stmt` with literals inlined.
+export
+renderStmt : Stmt -> String
+renderStmt (SSelect sel) = renderSelect sel
+renderStmt (SCreate FailIfExists t) = renderCreate t
+renderStmt (SCreate SkipIfExists t) = renderCreateIfNotExists t
+renderStmt (SInsert tbl cols rows) =
+  "INSERT INTO \{quoteName tbl}\{renderInsertCols cols} VALUES \{join ", " (map renderValuesRow rows)}"
+renderStmt (SUpdate tbl asgs w) =
+  "UPDATE \{quoteName tbl} SET \{join ", " (map renderAssign asgs)}\{renderOpt " WHERE " w}"
+renderStmt (SDelete tbl w) =
+  "DELETE FROM \{quoteName tbl}\{renderOpt " WHERE " w}"
+
+renderInsertCols : Option (List String) -> String
+renderInsertCols None = ""
+renderInsertCols (Some ns) = " (\{join ", " (map quoteName ns)})"
+
+renderValuesRow : List SqlExpr -> String
+renderValuesRow es = "(\{join ", " (map renderSqlExpr es)})"
+
+renderAssign : (String, SqlExpr) -> String
+renderAssign (col, e) = "\{quoteName col} = \{renderSqlExpr e}"

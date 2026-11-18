@@ -819,7 +819,7 @@ renderBinary opSql l r = do
 
 -- Render a subquery `Compound` to PLACEHOLDER SQL (reusing `render` per arm), for
 -- the `EInSubquery` case of the injection-safe `render`/`renderExpr` projection.
--- The INLINE round-trip renderer lives in lib.sqlstmt (`renderCompound`); this is
+-- The INLINE round-trip renderer lives in lib.sqlrender (`renderCompound`); this is
 -- its `?`-placeholder sibling, kept here so `render` stays TOTAL on a subquery.
 renderCompoundParam : Compound -> Result DbError (String, List Literal)
 renderCompoundParam (Compound first rest ob lm off) = do

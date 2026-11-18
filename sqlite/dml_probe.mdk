@@ -17,6 +17,10 @@
 --      and render to itself: `parseStmt . renderStmt` is the identity on every
 --      name, so a name holding a `.`, a space, a quote or nothing stays one name.
 --
+-- Before the three, an `IN (SELECT …)` read by the expression parser must render
+-- whole while no statement has yet been parsed or rendered in the process: a
+-- parse or render answer may not depend on what ran before it.
+--
 -- The verdict is the LAST LINE of stdout, not an exit code (`exit` is
 -- unimplemented in the interpreter — see findings/sql-parser-select.md F2 — so the
 -- probe stays runnable under BOTH `medaka run` and a native build).
@@ -25,6 +29,8 @@
 --     medaka build sqlite/dml_probe.mdk -o /tmp/dmlprobe && /tmp/dmlprobe
 
 import lib.sqlstmt.{parseStmt, renderStmt}
+import lib.sqlparse.{parseSqlExpr}
+import lib.sqlrender.{renderSqlExpr}
 import string.{join}
 import demo_support.{bullet, verdict}
 
@@ -277,17 +283,26 @@ fixpointEq : String -> String -> List String
 fixpointEq want got =
   if got == want then [] else ["fixpoint '\{want}':\n    got : \{got}"]
 
-renderFails : List String
-renderFails = flatMap checkRender renderCorpus
+-- The expression `IN (SELECT …)` check, run first in the process.
+checkSubqueryFirst : Unit -> List String
+checkSubqueryFirst () = match parseSqlExpr subquerySql
+  Err e => ["expression '\{subquerySql}': parse failed: \{e}"]
+  Ok e => renderEq subquerySql "(a IN (SELECT x FROM u))" (renderSqlExpr e)
 
-nameFails : List String
-nameFails = flatMap checkRender nameCorpus ++ flatMap checkFixpoint nameCorpus
+subquerySql : String
+subquerySql = "a IN (SELECT x FROM u)"
 
-rejectFails : List String
-rejectFails = flatMap checkReject rejectCorpus
+-- Functions, so `runCorpora` decides that the expression check runs before any
+-- statement is parsed.
+renderFails : Unit -> List String
+renderFails () = flatMap checkRender renderCorpus
 
-allFails : List String
-allFails = renderFails ++ nameFails ++ rejectFails
+nameFails : Unit -> List String
+nameFails () =
+  flatMap checkRender nameCorpus ++ flatMap checkFixpoint nameCorpus
+
+rejectFails : Unit -> List String
+rejectFails () = flatMap checkReject rejectCorpus
 
 -- With the word `render` and statements as arguments, one line per statement: the
 -- text `renderStmt` gives its parse, or `-` where it does not parse.  The render
@@ -305,11 +320,17 @@ renderLine sql = match parseStmt sql
 
 runCorpora : Unit -> <Stdout> Unit
 runCorpora () =
+  let first = checkSubqueryFirst ()
+  println "first  : \{intToString (1 - length first)}/1 ok"
+  let rendered = renderFails ()
   println
-    "render : \{intToString (length renderCorpus - length renderFails)}/\{intToString (length renderCorpus)} ok"
+    "render : \{intToString (length renderCorpus - length rendered)}/\{intToString (length renderCorpus)} ok"
+  let named = nameFails ()
   println
-    "names  : \{intToString (2 * length nameCorpus - length nameFails)}/\{intToString (2 * length nameCorpus)} ok"
+    "names  : \{intToString (2 * length nameCorpus - length named)}/\{intToString (2 * length nameCorpus)} ok"
+  let rejected = rejectFails ()
   println
-    "reject : \{intToString (length rejectCorpus - length rejectFails)}/\{intToString (length rejectCorpus)} ok"
+    "reject : \{intToString (length rejectCorpus - length rejected)}/\{intToString (length rejectCorpus)} ok"
+  let allFails = first ++ rendered ++ named ++ rejected
   print (bullet allFails)
   println "TOTAL: \{verdict (length allFails)}"
