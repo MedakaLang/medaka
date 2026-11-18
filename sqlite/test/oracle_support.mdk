@@ -56,11 +56,16 @@ public export data Seed = SeedSql String | SeedFile String
 
 {- | One piece of a row's ACTUAL output: a literal line the retired script
    printed itself, or one run of the built demo with these arguments appended
-   after the database path. -}
+   after the database path.  `PRefused` is a run that must refuse: it exits
+   with the given status, prints nothing on stdout, and its stderr lines are the
+   output. -}
 -- `Result`'s shape again, and again not its meaning: a literal line and a
 -- command to run are two kinds of output, not a success and a failure.
 -- lint-disable-next-line rule-clone-type
-public export data Piece = PLine String | PRun (List String)
+public export data Piece =
+  | PLine String
+  | PRun (List String)
+  | PRefused Int (List String)
 
 {- | One piece of a row's EXPECTED output.
 
