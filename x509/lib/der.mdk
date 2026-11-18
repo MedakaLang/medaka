@@ -88,6 +88,8 @@
    rules above without knowing its type:
 
    - A universal tag number 0, the end-of-contents octets of BER, is refused.
+   - A primitive universal element of a type that is always constructed
+     (SEQUENCE, SET and the types of tag numbers 8, 11 and 29) is refused.
    - A primitive universal element is read by its type's content reader
      (`boolean`, `integer`, `null`, `oid`, `bitString`, `utcTime`,
      `generalizedTime`); the character string types are taken primitive with
@@ -804,6 +806,11 @@ universalContent 23 d = map (_ => ()) (utcTime d)
 universalContent 24 d = map (_ => ()) (generalizedTime d)
 universalContent _ _ = Ok ()
 
+-- | Whether the universal type `number` is always constructed: SEQUENCE and
+-- SET (X.690 § 8.9.1, § 8.12.1), and the types of tag numbers 8, 11 and 29.
+constructedOnly : Int -> Bool
+constructedOnly number = elem number [8, 11, 16, 17, 29]
+
 -- | The refusal of the element at `at`, whose class is `what`.
 badElement : Int -> String -> ParseError
 badElement at what = BadContent at "element" what
@@ -826,6 +833,11 @@ elementWellFormed level e =
           "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)")
     else
       contentWellFormed (level + 1) e.content
+  else if universal && constructedOnly e.tag.number then
+    Err
+      (badElement
+        at
+        "a primitive universal type that is always constructed (X.690 § 8.9.1, § 8.12.1)")
   else if universal then
     universalContent e.tag.number e.content
   else

@@ -830,6 +830,11 @@ constructedUniversalRule : String
 constructedUniversalRule =
   "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)"
 
+-- | The refusal text of a primitive universal element that DER encodes only constructed.
+primitiveConstructedRule : String
+primitiveConstructedRule =
+  "a primitive universal type that is always constructed (X.690 § 8.9.1, § 8.12.1)"
+
 -- | An attribute of the common name whose value is the element `value`.
 valueAttribute : Bytes -> Bytes
 valueAttribute value = attributeOf (oidElement commonNameArcs) value
@@ -1004,6 +1009,21 @@ nameRows spki =
       "a value that is a constructed UTF8String of a valid UTF8String, 2c 05 0c 03",
       refusedValue p (tlv 0x2c (tlv 0x0c (ascii "abc"))) (start =>
         BadContent start "element" constructedUniversalRule),
+    ),
+    (
+      "a value that is a primitive SEQUENCE, 10 00",
+      refusedValue p (asBytes [0x10, 0]) (start =>
+        BadContent start "element" primitiveConstructedRule),
+    ),
+    (
+      "a value that is a primitive SET, 11 00",
+      refusedValue p (asBytes [0x11, 0]) (start =>
+        BadContent start "element" primitiveConstructedRule),
+    ),
+    (
+      "a value that is a primitive CHARACTER STRING, 1d 01 61",
+      refusedValue p (asBytes [0x1d, 1, 0x61]) (start =>
+        BadContent start "element" primitiveConstructedRule),
     ),
     (
       "a value that is a context-specific [12] whose content is not elements, ac 04",

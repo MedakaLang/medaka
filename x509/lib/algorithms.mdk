@@ -28,8 +28,10 @@
    `algorithmIdentifier`, `subjectPublicKeyInfo` and `spkiFromDer` refuse with
    offsets into the input they read. An `AlgorithmIdentifier` keeps the offset
    of its encoding in that input, and `publicKeyOf` and `signatureAlgorithmOf`
-   refuse an algorithm, a curve or parameters at it. A refused `RSAPublicKey`
-   is at an offset into `publicKey`, which the record keeps as `Bytes`. Two
+   refuse an algorithm, a curve or parameters at it, except an EC curve OID
+   that is not a valid object identifier, which is refused at the byte of the
+   input where its content breaks. A refused `RSAPublicKey` is at an offset
+   into `publicKey`, which the record keeps as `Bytes`. Two
    identifiers are equal when their parts are, wherever they were read. -}
 import bytes.{Bytes}
 import bytes as B
@@ -239,23 +241,30 @@ rsaPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params, offset =
     exponent <- unsigned e.content
     Ok RsaKey { modulus = modulus, exponent = exponent }
 
--- | The curve a parameters element names: exactly one OID, a known curve.
-namedCurve : Int -> Oid -> Bytes -> Result ParseError NamedCurve
-namedCurve at algOid params = match expect oidTag (derOf params)
+{- | The curve a parameters element names: exactly one OID, a known curve.
+   `at` is the identifier's offset and `paramsAt` the offset of `params`, a
+   copy that its own readers number from 0, in the caller's input. -}
+namedCurve : Int -> Int -> Oid -> Bytes -> Result ParseError NamedCurve
+namedCurve at paramsAt algOid params = match expect oidTag (derOf params)
   Err _ => Err (unsupported at "the parameters, not a named curve, of" algOid)
   Ok (e, _) => do
-    curveOid <- D.oid e.content
+    curveOid <- mapErr (inInput paramsAt) (D.oid e.content)
     toResult
       (unsupported at "the curve" curveOid)
       (lookup (Some curveOid) curves)
 
+-- | A refusal of an OID's content, numbered from 0 in a copy that starts at `start` in the input.
+inInput : Int -> ParseError -> ParseError
+inInput start (BadContent at what rule) = BadContent (start + at) what rule
+inInput _ err = err
+
 -- | The EC key in `key` under `alg`: a known curve and the bytes as the point.
 ecPublicKey : AlgorithmIdentifier -> Bytes -> Result ParseError PublicKey
-ecPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params, offset = at }) key =
+ecPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params, encoding = enc, offset = at }) key =
   match params
     None => Err (unsupported at "the absent parameters of" o)
     Some p => do
-      c <- namedCurve at o p
+      c <- namedCurve at (at + B.length enc - B.length p) o p
       Ok EcKey { curve = c, point = key }
 
 {- | The key a SubjectPublicKeyInfo holds, when its algorithm is RSA or

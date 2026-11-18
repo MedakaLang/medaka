@@ -157,6 +157,13 @@ rsaAt params n e =
 ecAt : Option Bytes -> Bytes -> Int
 ecAt params point = algorithmAt (identifierOf idEcPublicKeyArcs params) point
 
+-- | The offset of `params`, the parameters of an EC identifier, in the SPKI built from them and `point`.
+ecParamsAt : Bytes -> Bytes -> Int
+ecParamsAt params point =
+  ecAt (Some params) point
+    + B.length (identifierOf idEcPublicKeyArcs (Some params))
+    - B.length params
+
 -- # RSA keys
 
 -- | The key `n` and `e` under the usual parameters.
@@ -275,6 +282,7 @@ pointOf coordinateBytes =
 ecRows : Bytes -> Bytes -> List (String, Expectation)
 ecRows p256 p384 =
   let compressed = B.concat [asBytes [2], pattern 9 32]
+  let truncatedCurve = asBytes [0x06, 2, 0x2a, 0x86]
   let sequenceParams = Some (asBytes [0x30, 3, 2, 1, 1])
   let dsaIdentifier =
     identifierOf
@@ -313,6 +321,16 @@ ecRows p256 p384 =
       expectEqual
         (unsupported (ecAt sequenceParams p256) ecNeedsCurve)
         (readKey (ecSpkiWith sequenceParams p256)),
+    ),
+    (
+      "a curve OID that ends inside a subidentifier is refused at that byte of the input",
+      expectEqual
+        (Err
+          (BadContent
+            (ecParamsAt truncatedCurve p256 + B.length truncatedCurve - 1)
+            "OBJECT IDENTIFIER"
+            "ends inside a subidentifier"))
+        (readKey (ecSpkiWith (Some truncatedCurve) p256)),
     ),
     (
       "P-521, 1.3.132.0.35",

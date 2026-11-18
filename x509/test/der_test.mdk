@@ -913,6 +913,15 @@ test "domain: time reads either type by the element's tag and refuses another" =
 
 -- # A value of any type
 
+-- | The refusal at `at` of a primitive universal type that DER encodes only constructed.
+primitiveOnlyConstructed : Int -> Result ParseError Unit
+primitiveOnlyConstructed at =
+  Err
+    (BadContent
+      at
+      "element"
+      "a primitive universal type that is always constructed (X.690 § 8.9.1, § 8.12.1)")
+
 -- | The refusal of a constructed universal type other than SEQUENCE and SET at `at`.
 constructedUniversal : Int -> Result ParseError Unit
 constructedUniversal at =
@@ -1030,6 +1039,32 @@ test "domain: wellFormed refuses what BER allows and DER does not, each at its e
       expectEqual
         (constructedUniversal 0)
         (valueOf (tlv 0x37 (ascii "250101000000Z"))),
+    ),
+    (
+      "a primitive SEQUENCE, 10 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x10, 0]),
+    ),
+    (
+      "a primitive SET, 11 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x11, 0]),
+    ),
+    (
+      "a primitive CHARACTER STRING, 1d 01 61",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x1d, 1, 0x61]),
+    ),
+    (
+      "a primitive EXTERNAL, 08 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x08, 0]),
+    ),
+    (
+      "a primitive EMBEDDED PDV, 0b 00",
+      expectEqual (primitiveOnlyConstructed 0) (valueOf [0x0b, 0]),
+    ),
+    (
+      "a primitive SEQUENCE inside a SEQUENCE, at its own offset",
+      expectEqual
+        (primitiveOnlyConstructed 2)
+        (valueOf [0x30, 4, 0x10, 2, 0xff, 0xff]),
     ),
     (
       "a constructed string inside a SET, at its own offset",
