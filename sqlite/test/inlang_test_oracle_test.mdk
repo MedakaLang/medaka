@@ -1069,9 +1069,9 @@ spaceOut : List String -> String -> String
 spaceOut [] t = t
 spaceOut (p :: ps) t = spaceOut ps (replaceAll p " " t)
 
--- The name and the words of each `data` declaration of a source: its line and
--- the indented lines after it (or the closing `}` of a record), comments
--- dropped.
+-- The name and the words of each `data` or `newtype` declaration of a source:
+-- its line and the indented lines after it (or the closing `}` of a record),
+-- comments dropped.
 dataDecls : List String -> List (String, List String)
 dataDecls [] = []
 dataDecls (l :: rest) = match dataName l
@@ -1084,6 +1084,7 @@ dataDecls (l :: rest) = match dataName l
 dataName : String -> Option String
 dataName l = match dropWhileWord ["public", "export"] (words l)
   "data" :: n :: _ => Some n
+  "newtype" :: n :: _ => Some n
   _ => None
 
 dropWhileWord : List String -> List String -> List String
@@ -1096,8 +1097,8 @@ uncommented l = match split "--" l
   before :: _ => before
   [] => l
 
--- The names of the types that hold a `Ref`: `Ref` and every `data` type whose
--- constructors name one of them, through any depth of `data`.
+-- The names of the types that hold a `Ref`: `Ref` and every `data` or `newtype`
+-- type whose constructors name one of them, through any depth of either.
 refTypes : List (String, List String) -> List String -> List String
 refTypes decls known =
   let found =
@@ -1152,6 +1153,28 @@ test "no sqlite/lib binding has a Ref type and no top-level value holds a Ref or
       expectTrue (length rows >= 250),
       expectTrue (elem "Ref" refs),
     ])
+
+test "the Ref-holding type scan reads a data type and a newtype alike, and passes a clean one" =
+  let scan = src => refTypes (dataDecls (lines src)) ["Ref"]
+  expectAll [
+    expectEqual ["Ref", "Hole"] (scan "data Hole = Hole (Ref Int)"),
+    expectEqual ["Ref", "Hole"] (scan "newtype Hole = Hole (Ref Int)"),
+    expectEqual
+      ["Ref", "Hole", "Wrap"]
+      (scan
+        "public export newtype Wrap = Wrap { inner : Hole }\ndata Hole = Hole (Ref Int)"),
+    expectEqual
+      ["Ref"]
+      (scan "newtype Id = Id Int\ndata Box = Box Int -- Ref in a comment"),
+    expectEqual
+      ["hole : Hole"]
+      (filter (holdsMutable (scan "newtype Hole = Hole (Ref Int)")) [
+        "hole : Hole", "id : Int"
+      ]),
+    expectEqual
+      []
+      (filter (holdsMutable (scan "newtype Id = Id Int")) ["id : Id"]),
+  ]
 
 test "the mutable-state detector flags a top-level Ref, a value of a type that holds one and a top-level Array" =
   whenSpawned
