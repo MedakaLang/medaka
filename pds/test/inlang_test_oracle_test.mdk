@@ -132,7 +132,7 @@ suites =
       ("layout_upgrade_test", (37, NativeCapability)),
       -- spawns mktemp, rm, chmod and a background sh for its scratch
       -- directories, and signs a genesis commit through `buildCommit`
-      ("account_add_test", (46, NativeCapability)),
+      ("account_add_test", (49, NativeCapability)),
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
     ]
@@ -633,7 +633,7 @@ test "pds/test/layout_test.mdk executed >= 12 assertions" =
 test "pds/test/layout_upgrade_test.mdk executed >= 37 assertions" =
   floorExpectation "layout_upgrade_test"
 
-test "pds/test/account_add_test.mdk executed >= 46 assertions" =
+test "pds/test/account_add_test.mdk executed >= 49 assertions" =
   floorExpectation "account_add_test"
 
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =
