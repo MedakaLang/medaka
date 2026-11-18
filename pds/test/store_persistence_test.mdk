@@ -1446,7 +1446,7 @@ added bin dir n =
 startedOnce : String -> String -> <Exec> Result String Unit
 startedOnce bin dir = map (_ => ()) (started bin dir)
 
-test "status: the one open plan is resolved first across kinds, both ways round in DID order (ST9, ST10, ST11, ST13)" = withDriver
+test "status: an open genesis plan is resolved before a status announcement, both ways round in DID order (ST9)" = withDriver
   (bin scratch => do
     () <- orderedLike
       bin
@@ -1463,7 +1463,7 @@ test "status: the one open plan is resolved first across kinds, both ways round 
         () <- startedOnce bin dir
         () <- crashState dir 2 5 5 None "planned 2 6\n"
         writeFile (accountStatus dir 1) "deactivated unplanned\n")
-    () <- orderedLike
+    orderedLike
       bin
       scratch
       "ST9-A-open"
@@ -1477,7 +1477,10 @@ test "status: the one open plan is resolved first across kinds, both ways round 
         () <- added bin dir 1
         () <- startedOnce bin dir
         () <- crashState dir 1 5 5 None "planned 2 6\n"
-        writeFile (accountStatus dir 2) "deactivated unplanned\n")
+        writeFile (accountStatus dir 2) "deactivated unplanned\n"))
+
+test "status: an open status plan is resolved before a quartet, both ways round in DID order (ST10)" = withDriver
+  (bin scratch => do
     () <- orderedLike
       bin
       scratch
@@ -1491,7 +1494,7 @@ test "status: the one open plan is resolved first across kinds, both ways round 
         () <- hosted bin dir [2]
         () <- writeFile (accountStatus dir 2) "deactivated planned 1 5\n"
         added bin dir 1)
-    () <- orderedLike
+    orderedLike
       bin
       scratch
       "ST10-A-open"
@@ -1503,7 +1506,14 @@ test "status: the one open plan is resolved first across kinds, both ways round 
       (dir => do
         () <- hosted bin dir [1]
         () <- writeFile (accountStatus dir 1) "deactivated planned 1 5\n"
-        added bin dir 2)
+        added bin dir 2))
+
+{- | The open-first control for announcements: another account's ONE-step
+   announcement must not take the open plan's sequence, because a crash right
+   after it would leave the open plan reading `S + 1` as "emitted", and its
+   event would be lost with no refusal (crash-matrix row ST13). -}
+test "status: an open one-step announcement is resolved before another one-step announcement, both ways round in DID order (ST13)" = withDriver
+  (bin scratch => do
     () <- orderedLike
       bin
       scratch
@@ -1517,7 +1527,7 @@ test "status: the one open plan is resolved first across kinds, both ways round 
         () <- hosted bin dir [1, 2]
         () <- writeFile (accountStatus dir 2) "deactivated planned 1 9\n"
         writeFile (accountStatus dir 1) "deactivated unplanned\n")
-    () <- orderedLike
+    orderedLike
       bin
       scratch
       "ST13-A-open"
@@ -1529,7 +1539,10 @@ test "status: the one open plan is resolved first across kinds, both ways round 
       (dir => do
         () <- hosted bin dir [1, 2]
         () <- writeFile (accountStatus dir 1) "deactivated planned 1 9\n"
-        writeFile (accountStatus dir 2) "deactivated unplanned\n")
+        writeFile (accountStatus dir 2) "deactivated unplanned\n"))
+
+test "status: a tombstone's open plan is resolved before an earlier account's announcement (ST11)" = withDriver
+  (bin scratch =>
     orderedLike
       bin
       scratch
