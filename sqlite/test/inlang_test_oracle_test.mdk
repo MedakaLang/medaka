@@ -63,7 +63,7 @@ import test_process.{
 -- when you add tests; never regenerate all ten from a fresh run.
 suites : List (String, Int)
 suites = [
-  ("expr_test", 19),
+  ("expr_test", 26),
   ("query_test", 13),
   ("roundtrip_test", 7),
   ("arith_rowid_test", 9),
@@ -75,7 +75,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
-  ("engine_test", 18),
+  ("engine_test", 30),
 ]
 
 rosterNames : List String
@@ -338,7 +338,7 @@ floorExpectation name = match lookup name (results ())
   None => Fail "sqlite/test/\{name}.mdk has no `results` entry" "" ""
   Some (floor, counted) => expectFloor "sqlite/test/\{name}.mdk" floor counted
 
-test "sqlite/test/expr_test.mdk executed >= 19 assertions" =
+test "sqlite/test/expr_test.mdk executed >= 26 assertions" =
   floorExpectation "expr_test"
 
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
@@ -374,7 +374,7 @@ test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 16 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 30 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity

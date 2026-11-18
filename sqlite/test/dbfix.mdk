@@ -7,8 +7,10 @@
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
-import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryString, queryStringDistinct}
+import lib.rowtype.{RowType, tCells}
+import lib.dberror.{DbError}
+import lib.select.{runCompound}
+import lib.sqlstmt.{parseQuery, queryString, queryStringDistinct}
 
 usersSql : String
 usersSql =
@@ -63,3 +65,30 @@ qd : String -> Result String (List (List Cell))
 qd sql = do
   d <- db
   queryStringDistinct d sql tCells
+
+-- | The error the ENGINE (`lib.select`, which answers a `DbError`) gives a
+--   SELECT run on `d`, decoded by `rt`; `None` when the statement does not
+--   parse or the engine answers rows.  A test pins the class with it, which
+--   `q`'s `Result String` has already lost.
+export
+engineErrOn : Db -> RowType a -> String -> Option DbError
+engineErrOn d rt sql = match engineRun d rt sql
+  Ok (Err e) => Some e
+  _ => None
+
+engineRun : Db -> RowType a -> String -> Result String (Result DbError (List a))
+engineRun d rt sql = do
+  c <- parseQuery sql
+  Ok (runCompound d c rt)
+
+-- | `engineErrOn` over the shared fixture, decoded by `rt`.
+export
+qErrAs : RowType a -> String -> Option DbError
+qErrAs rt sql = match db
+  Ok d => engineErrOn d rt sql
+  Err _ => None
+
+-- | `qErrAs` decoding to raw cells.
+export
+qErr : String -> Option DbError
+qErr = qErrAs tCells
