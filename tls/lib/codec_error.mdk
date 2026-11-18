@@ -94,6 +94,14 @@ errorOffset (MessageTooLarge at _ _ _) = at
 errorOffset (Unencodable at _ _ _) = at
 errorOffset (UnusableField at _ _) = at
 
+-- | `e` with the offset of a writer's refusal moved on by `at`, where the
+-- value refused sits in a larger encoding; any other class is unchanged.
+export
+shiftOffset : Int -> CodecError -> CodecError
+shiftOffset at (Unencodable o field v what) = Unencodable (at + o) field v what
+shiftOffset at (UnusableField o field what) = UnusableField (at + o) field what
+shiftOffset _ e = e
+
 -- | The alert RFC 8446 § 6 prescribes for the refusal.
 export
 alertOf : CodecError -> AlertDescription

@@ -125,8 +125,13 @@ maxMessage CertificateType = 262144
 maxMessage _ = 65536
 
 -- | The bytes before a message's body: type and length.
+export
 headerSize : Int
 headerSize = 4
+
+-- | The offset of the length field in a message.
+lengthOffset : Int
+lengthOffset = 1
 
 -- | The largest body a `uint24` length holds.
 maxLength : Int
@@ -192,7 +197,7 @@ judgeHeader at code len = match wireTypeOf code
   None => Err (UnexpectedHandshakeType at "msg_type" code)
   Some t =>
     if len > maxMessage t then
-      Err (MessageTooLarge (at + 1) "length" len (maxMessage t))
+      Err (MessageTooLarge (at + lengthOffset) "length" len (maxMessage t))
     else
       Ok t
 
@@ -292,7 +297,7 @@ cut n skipped (f :: fs) acc =
 -- | `j` with the back as its front, when the front has been used up.
 refill : Joiner -> Joiner
 refill j = match j.ahead
-  [] => { j | ahead = reverse j.behind, behind = [], aheadSize = j.buffered }
+  [] => mergeAll j
   _ => j
 
 -- | Whether no byte is buffered (RFC 8446 § 5.1: a key change may not
@@ -311,11 +316,12 @@ frameBytes : HandshakeType -> Bytes -> Result CodecError Bytes
 frameBytes t body =
   let len = B.length body
   if len > maxLength then
-    Err (Unencodable 1 "length" len "a uint24 holds 0 to \{maxLength}")
+    Err
+      (Unencodable lengthOffset "length" len "a uint24 holds 0 to \{maxLength}")
   else if len > maxMessage t then
     Err
       (Unencodable
-        1
+        lengthOffset
         "length"
         len
         "a body of at most \{maxMessage t} bytes for this message type")

@@ -54,16 +54,20 @@
 import bytes.{Bytes}
 import bytes as B
 import crypto.sha256.{sha256}
-import list.{reverse}
 import lib.codec_error.{CodecError(..)}
 import lib.extensions.{Extension, extensionBlock, extensionBlockBytes}
 import lib.handshake.{
-  Frame(..), HandshakeType(..), frameBytes, handshakeTypeCode
+  Frame(..),
+  HandshakeType(..),
+  frameBytes,
+  handshakeTypeCode,
+  headerSize,
 }
 import lib.wire.{
   Bounds(..),
   Reader,
-  atEnd,
+  bounded,
+  encodeEach,
   fixed,
   finish,
   offsetOf,
@@ -79,6 +83,7 @@ import lib.wire.{
   uint32Bytes,
   uint8,
   uint8Bytes,
+  readEach,
   readerOf,
   vector,
   vectorBytes,
@@ -182,15 +187,7 @@ tlsChacha20Poly1305Sha256 = 0x1303
 randomSize : Int
 randomSize = 32
 
--- | The bytes before a message's body: type and length.
-headerSize : Int
-headerSize = 4
-
 -- # Bounds
-
--- | `<floor..ceiling>`.
-bounded : Int -> Int -> Bounds
-bounded lo hi = Bounds { minLength = lo, maxLength = hi }
 
 -- | `legacy_session_id<0..32>` and `legacy_session_id_echo<0..32>`.
 sessionBounds : Bounds
@@ -363,23 +360,12 @@ certificateEntry r = do
   (exts, r2) <- extensionBlock "extensions" openExtensionBounds r1
   Ok (CertificateEntry { certData = cert, extensions = exts }, r2)
 
--- | The entries of a `certificate_list` window, in order.
-certificateEntries : Reader ->
-  List CertificateEntry ->
-  Result CodecError (List CertificateEntry)
-certificateEntries r acc =
-  if atEnd r then
-    Ok (reverse acc)
-  else match certificateEntry r
-    Err e => Err e
-    Ok (entry, rest) => certificateEntries rest (entry :: acc)
-
 -- | A Certificate body.
 certificate : Reader -> Result CodecError Certificate
 certificate r = do
   (context, r1) <- opaqueVector "certificate_request_context" contextBounds r
   (list, r2) <- vector "certificate_list" listBounds r1
-  found <- certificateEntries list []
+  found <- readEach certificateEntry list
   finish "Certificate" r2
   Ok Certificate { requestContext = context, entries = found }
 
@@ -465,28 +451,16 @@ messageOf hashLength frame = do
 
 -- # Writing
 
--- | `e` with the offset of a writer's refusal moved on by `at`.
-shifted : Int -> CodecError -> CodecError
-shifted at (Unencodable o field v what) = Unencodable (at + o) field v what
-shifted at (UnusableField o field what) = UnusableField (at + o) field what
-shifted _ e = e
-
 -- | The pieces, joined, the first refusal placed `at` bytes on from its piece.
-joinPieces : Int ->
-  List (Result CodecError Bytes) ->
-  List Bytes ->
-  Result CodecError Bytes
-joinPieces _ [] acc = Ok (B.concat (reverse acc))
-joinPieces at (piece :: rest) acc = match piece
-  Err e => Err (shifted at e)
-  Ok b => joinPieces (at + B.length b) rest (b :: acc)
+joinPieces : Int -> List (Result CodecError Bytes) -> Result CodecError Bytes
+joinPieces at pieces = map B.concat (encodeEach (piece => piece) at pieces)
 
 -- | A message of type `t` whose body is `pieces` one after the other.
 framed : HandshakeType ->
   List (Result CodecError Bytes) ->
   Result CodecError Bytes
 framed t pieces = do
-  body <- joinPieces headerSize pieces []
+  body <- joinPieces headerSize pieces
   frameBytes t body
 
 -- | `b` when it holds exactly `n` bytes, else a refusal naming `field`.
@@ -547,26 +521,10 @@ serverHelloBytes retry h = framed ServerHelloType [
 
 -- | One certificate entry's bytes.
 certificateEntryBytes : CertificateEntry -> Result CodecError Bytes
-certificateEntryBytes e = framedPieces [
+certificateEntryBytes e = joinPieces 0 [
   vectorBytes "cert_data" certDataBounds e.certData,
   extensionBlockBytes "extensions" openExtensionBounds e.extensions,
 ]
-
--- | `pieces` joined, a refusal placed from the start of the first.
-framedPieces : List (Result CodecError Bytes) -> Result CodecError Bytes
-framedPieces pieces = joinPieces 0 pieces []
-
--- | The entries' encodings, `at` being where the next one starts.
-certificateEntriesBytes : List CertificateEntry ->
-  Int ->
-  List Bytes ->
-  Result CodecError (List Bytes)
-certificateEntriesBytes [] _ acc = Ok (reverse acc)
-certificateEntriesBytes (entry :: rest) at acc =
-  match certificateEntryBytes entry
-    Err e => Err (shifted at e)
-    Ok piece =>
-      certificateEntriesBytes rest (at + B.length piece) (piece :: acc)
 
 -- | A Certificate message.
 certificateBytes : Certificate -> Result CodecError Bytes
@@ -578,7 +536,7 @@ certificateBytes c = framed CertificateType [
 -- | The `certificate_list` of `found`; a refusal is placed from its prefix.
 certificateListBytes : List CertificateEntry -> Result CodecError Bytes
 certificateListBytes found = do
-  pieces <- certificateEntriesBytes found (prefixWidth listBounds) []
+  pieces <- encodeEach certificateEntryBytes (prefixWidth listBounds) found
   vectorBytes "certificate_list" listBounds (B.concat pieces)
 
 -- | A Finished message: the verify data, which may not be empty.

@@ -58,17 +58,18 @@
    against the vendored text. -}
 import bytes.{Bytes}
 import bytes as B
-import list.{reverse}
 import set.{Set, has, insert}
 import lib.codec_error.{CodecError(..)}
 import lib.wire.{
   Bounds(..),
   Reader,
-  atEnd,
+  bounded,
+  encodeAll,
   finish,
   offsetOf,
   opaqueVector,
   prefixWidth,
+  readItems,
   readerOf,
   uint16,
   uint16Bytes,
@@ -183,10 +184,6 @@ hostName = 0
 
 -- # Bounds
 
--- | `<floor..ceiling>`.
-bounded : Int -> Int -> Bounds
-bounded lo hi = Bounds { minLength = lo, maxLength = hi }
-
 -- | `extension_data<0..2^16-1>` (RFC 8446 § 4.2).
 dataBounds : Bounds
 dataBounds = bounded 0 65535
@@ -231,26 +228,17 @@ public export data Extension = Extension {
   extensionData : Bytes,
 } deriving (Eq, Debug)
 
--- | The extensions of a window, in order, with the types seen so far.
-readExtensions : Reader ->
-  Set Int ->
-  List Extension ->
-  Result CodecError (List Extension)
-readExtensions r seen acc =
-  if atEnd r then
-    Ok (reverse acc)
-  else match uint16 "extension_type" r
-    Err e => Err e
-    Ok (t, afterType) =>
-      if has t seen then
-        Err (Duplicate (offsetOf r) "extension_type" t)
-      else match opaqueVector "extension_data" dataBounds afterType
-        Err e => Err e
-        Ok (d, rest) =>
-          readExtensions
-            rest
-            (insert t seen)
-            (Extension { extensionType = t, extensionData = d } :: acc)
+-- | The extension at the window's start, with the types seen so far.
+readExtension : Set Int ->
+  Reader ->
+  Result CodecError (Extension, Set Int, Reader)
+readExtension seen r = do
+  (t, afterType) <- uint16 "extension_type" r
+  if has t seen then
+    Err (Duplicate (offsetOf r) "extension_type" t)
+  else do
+    (d, rest) <- opaqueVector "extension_data" dataBounds afterType
+    Ok (Extension { extensionType = t, extensionData = d }, insert t seen, rest)
 
 {- | An extension block under `bounds`: its extensions in order, and the rest
    of the window after the block. `field` names the block in a refusal. -}
@@ -261,13 +249,26 @@ extensionBlock : String ->
   Result CodecError (List Extension, Reader)
 extensionBlock field bounds r = do
   (window, rest) <- vector field bounds r
-  exts <- readExtensions window empty []
+  exts <- readItems readExtension empty window
   Ok (exts, rest)
 
--- | A refusal of a writer, placed at `at` in the encoding being written.
-placed : Int -> CodecError -> CodecError
-placed at (Unencodable _ field v what) = Unencodable at field v what
-placed _ e = e
+{- | One item of a block whose items have distinct keys: its encoding, and
+   the keys seen with its own. A key seen before is refused, with `what` the
+   rule, at the start of the item. -}
+distinctStep : String ->
+  String ->
+  (a -> Int) ->
+  (a -> Result CodecError Bytes) ->
+  Set Int ->
+  a ->
+  Result CodecError (Bytes, Set Int)
+distinctStep field what key encode seen x =
+  let k = key x
+  if has k seen then
+    Err (Unencodable 0 field k what)
+  else do
+    piece <- encode x
+    Ok (piece, insert k seen)
 
 -- | One extension as `extension_type` and its data behind a two-byte length.
 extensionBytes : Extension -> Result CodecError Bytes
@@ -276,29 +277,16 @@ extensionBytes e = do
   d <- vectorBytes "extension_data" dataBounds e.extensionData
   Ok (B.concat [t, d])
 
--- | The encodings of `exts`; `at` is where the next one starts.
-encodeExtensions : List Extension ->
-  Set Int ->
-  Int ->
-  List Bytes ->
-  Result CodecError (List Bytes)
-encodeExtensions [] _ _ acc = Ok (reverse acc)
-encodeExtensions (e :: rest) seen at acc =
-  if has e.extensionType seen then
-    Err
-      (Unencodable
-        at
-        "extension_type"
-        e.extensionType
-        "an extension type once in a block")
-  else match extensionBytes e
-    Err err => Err (placed at err)
-    Ok piece =>
-      encodeExtensions
-        rest
-        (insert e.extensionType seen)
-        (at + B.length piece)
-        (piece :: acc)
+-- | One extension of a block, its type not seen before.
+extensionStep : Set Int -> Extension -> Result CodecError (Bytes, Set Int)
+extensionStep seen e =
+  distinctStep
+    "extension_type"
+    "an extension type once in a block"
+    (x => x.extensionType)
+    extensionBytes
+    seen
+    e
 
 {- | The block of `exts` under `bounds`: a repeated type and a block outside
    its bounds are refused, so every encoding reads back as `exts`. -}
@@ -308,7 +296,7 @@ extensionBlockBytes : String ->
   List Extension ->
   Result CodecError Bytes
 extensionBlockBytes field bounds exts = do
-  pieces <- encodeExtensions exts empty (prefixWidth bounds) []
+  pieces <- encodeAll extensionStep empty (prefixWidth bounds) exts
   vectorBytes field bounds (B.concat pieces)
 
 -- | The first extension of type `t`, if the block has one.
@@ -340,26 +328,22 @@ emptyBody field body = finish field (readerOf body)
 
 -- ## server_name
 
--- | The host names of a window of entries, with whether one was read.
-readServerNames : Reader -> Bool -> List Bytes -> Result CodecError (List Bytes)
-readServerNames r seen acc =
-  if atEnd r then
-    Ok (reverse acc)
-  else match uint8 "name_type" r
-    Err e => Err e
-    Ok (t, afterType) =>
-      if t /= hostName then
-        Err
-          (ForbiddenValue
-            (offsetOf r)
-            "name_type"
-            t
-            "only host_name(0) is defined (RFC 6066 section 3)")
-      else if seen then
-        Err (Duplicate (offsetOf r) "name_type" t)
-      else match opaqueVector "host_name" hostBounds afterType
-        Err e => Err e
-        Ok (h, rest) => readServerNames rest True (h :: acc)
+-- | The entry at the window's start, and whether one was read before it.
+readServerName : Bool -> Reader -> Result CodecError (Bytes, Bool, Reader)
+readServerName seen r = do
+  (t, afterType) <- uint8 "name_type" r
+  if t /= hostName then
+    Err
+      (ForbiddenValue
+        (offsetOf r)
+        "name_type"
+        t
+        "only host_name(0) is defined (RFC 6066 section 3)")
+  else if seen then
+    Err (Duplicate (offsetOf r) "name_type" t)
+  else do
+    (h, rest) <- opaqueVector "host_name" hostBounds afterType
+    Ok (h, True, rest)
 
 {- | The host names of a ServerNameList (RFC 6066 § 3). An entry of a type
    other than host_name is refused, and so is a second entry. -}
@@ -367,7 +351,7 @@ export
 serverNames : Bytes -> Result CodecError (List Bytes)
 serverNames body = do
   (entries, rest) <- vector "server_name_list" listBounds (readerOf body)
-  hosts <- readServerNames entries False []
+  hosts <- readItems readServerName False entries
   finish "server_name_list" rest
   Ok hosts
 
@@ -472,28 +456,23 @@ readEntry r = do
   (key, rest) <- opaqueVector "key_exchange" exchangeBounds afterGroup
   Ok (KeyShareEntry { group = g, keyExchange = key }, rest)
 
--- | The entries of a window, in order, with the groups seen so far.
-readEntries : Reader ->
-  Set Int ->
-  List KeyShareEntry ->
-  Result CodecError (List KeyShareEntry)
-readEntries r seen acc =
-  if atEnd r then
-    Ok (reverse acc)
-  else match readEntry r
-    Err e => Err e
-    Ok (entry, rest) =>
-      if has entry.group seen then
-        Err (Duplicate (offsetOf r) "group" entry.group)
-      else
-        readEntries rest (insert entry.group seen) (entry :: acc)
+-- | The entry at the window's start, with the groups seen so far.
+readShare : Set Int ->
+  Reader ->
+  Result CodecError (KeyShareEntry, Set Int, Reader)
+readShare seen r = do
+  (entry, rest) <- readEntry r
+  if has entry.group seen then
+    Err (Duplicate (offsetOf r) "group" entry.group)
+  else
+    Ok (entry, insert entry.group seen, rest)
 
 -- | The shares a ClientHello offers, groups distinct.
 export
 keySharesOffered : Bytes -> Result CodecError (List KeyShareEntry)
 keySharesOffered body = do
   (shares, rest) <- vector "client_shares" sharesBounds (readerOf body)
-  entries <- readEntries shares empty []
+  entries <- readItems readShare empty shares
   finish "client_shares" rest
   Ok entries
 
@@ -504,30 +483,22 @@ entryBytes entry = do
   key <- vectorBytes "key_exchange" exchangeBounds entry.keyExchange
   Ok (B.concat [g, key])
 
--- | The encodings of `entries`; `at` is where the next one starts.
-encodeEntries : List KeyShareEntry ->
-  Set Int ->
-  Int ->
-  List Bytes ->
-  Result CodecError (List Bytes)
-encodeEntries [] _ _ acc = Ok (reverse acc)
-encodeEntries (entry :: rest) seen at acc =
-  if has entry.group seen then
-    Err (Unencodable at "group" entry.group "a key share per group in a list")
-  else match entryBytes entry
-    Err err => Err (placed at err)
-    Ok piece =>
-      encodeEntries
-        rest
-        (insert entry.group seen)
-        (at + B.length piece)
-        (piece :: acc)
+-- | One share of a key_share list, its group not seen before.
+entryStep : Set Int -> KeyShareEntry -> Result CodecError (Bytes, Set Int)
+entryStep seen e =
+  distinctStep
+    "group"
+    "a key share per group in a list"
+    (x => x.group)
+    entryBytes
+    seen
+    e
 
 -- | A ClientHello key_share body: a repeated group is refused.
 export
 keySharesOfferedBytes : List KeyShareEntry -> Result CodecError Bytes
 keySharesOfferedBytes entries = do
-  pieces <- encodeEntries entries empty (prefixWidth sharesBounds) []
+  pieces <- encodeAll entryStep empty (prefixWidth sharesBounds) entries
   vectorBytes "client_shares" sharesBounds (B.concat pieces)
 
 -- | The share a ServerHello selects: one entry filling the body.

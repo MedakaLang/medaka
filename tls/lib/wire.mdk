@@ -62,8 +62,9 @@
 import array.{findIndex}
 import bytes.{Bytes}
 import bytes as B
+import list.{reverse}
 import u8 as U8
-import lib.codec_error.{CodecError(..)}
+import lib.codec_error.{CodecError(..), shiftOffset}
 
 -- # Windows
 
@@ -99,21 +100,31 @@ windowBytes (Reader input start end) = B.sliceClamped start end input
 byteAt : Bytes -> Int -> Int
 byteAt input i = U8.toInt input[i]
 
--- | The bytes `[from, to)` of `input` as a big-endian number; at most four.
-bigEndian : Bytes -> Int -> Int -> Int
-bigEndian input from to = go from 0
+-- | The `width` bytes at the window's start as a big-endian number; at most
+-- four, which the caller has checked the window holds.
+bigEndian : Int -> Reader -> Int
+bigEndian width (Reader input start _) = go start 0
   where
-    go i acc = if i >= to then acc else go (i + 1) (acc * 256 + byteAt input i)
+    stop = start + width
+    go i acc =
+      if i >= stop then acc else go (i + 1) (acc * 256 + byteAt input i)
+
+-- | The window `[from, to)` of the input of `r`.
+windowOf : Int -> Int -> Reader -> Reader
+windowOf from to (Reader input _ _) = Reader input from to
 
 -- # Numbers
 
 -- | An unsigned number of `width` bytes at the window's start.
 number : Int -> String -> Reader -> Result CodecError (Int, Reader)
-number width field (Reader input start end) =
-  if end - start < width then
-    Err (Truncated start field width (end - start))
+number width field r =
+  if remaining r < width then
+    Err (Truncated (offsetOf r) field width (remaining r))
   else
-    Ok (bigEndian input start (start + width), Reader input (start + width) end)
+    Ok (
+      bigEndian width r,
+      windowOf (offsetOf r + width) (offsetOf r + remaining r) r,
+    )
 
 -- | A `uint8` (RFC 8446 § 3.3).
 export
@@ -138,13 +149,16 @@ uint32 field r = number 4 field r
 -- | An `opaque T[n]`: exactly `n` bytes, copied (RFC 8446 § 3.4).
 export
 fixed : String -> Int -> Reader -> Result CodecError (Bytes, Reader)
-fixed field n (Reader input start end) =
+fixed field n r =
   if n < 0 then
-    Err (UnusableField start field "a negative size \{n}")
-  else if end - start < n then
-    Err (Truncated start field n (end - start))
+    Err (UnusableField (offsetOf r) field "a negative size \{n}")
+  else if remaining r < n then
+    Err (Truncated (offsetOf r) field n (remaining r))
   else
-    Ok (B.sliceClamped start (start + n) input, Reader input (start + n) end)
+    Ok (
+      windowBytes (windowOf (offsetOf r) (offsetOf r + n) r),
+      windowOf (offsetOf r + n) (offsetOf r + remaining r) r,
+    )
 
 -- # Vectors
 
@@ -153,6 +167,11 @@ public export data Bounds = Bounds {
   minLength : Int,
   maxLength : Int,
 } deriving (Eq, Debug)
+
+-- | `<floor..ceiling>`.
+export
+bounded : Int -> Int -> Bounds
+bounded lo hi = Bounds { minLength = lo, maxLength = hi }
 
 -- | The largest ceiling a vector here may have: the most a four-byte prefix holds.
 maxCeiling : Int
@@ -192,22 +211,26 @@ prefixed : String ->
   Int ->
   Reader ->
   Result CodecError (Reader, Reader)
-prefixed field bounds size (Reader input start end) = do
+prefixed field bounds size r = do
+  let start = offsetOf r
   usableBounds start field bounds
   let width = prefixWidth bounds
-  if end - start < width then
-    Err (Truncated start field width (end - start))
+  if remaining r < width then
+    Err (Truncated start field width (remaining r))
   else
-    let len = bigEndian input start (start + width)
+    let len = bigEndian width r
     let from = start + width
     if len < bounds.minLength || len > bounds.maxLength then
       Err (LengthOutOfRange start field len bounds.minLength bounds.maxLength)
     else if len % size /= 0 then
       Err (PartialElement start field len size)
-    else if len > end - from then
-      Err (Truncated start field (width + len) (end - start))
+    else if len > remaining r - width then
+      Err (Truncated start field (width + len) (remaining r))
     else
-      Ok (Reader input from (from + len), Reader input (from + len) end)
+      Ok (
+        windowOf from (from + len) r,
+        windowOf (from + len) (start + remaining r) r,
+      )
 
 -- | A vector's contents as a window, and the rest of the window after it.
 export
@@ -221,13 +244,6 @@ opaqueVector field bounds r = do
   (contents, rest) <- prefixed field bounds 1 r
   Ok (windowBytes contents, rest)
 
--- | The `uint16`s of a window whose length is even, in order.
-uint16sOf : Reader -> List Int
-uint16sOf (Reader input start end) = go (end - 2) []
-  where
-    go i acc =
-      if i < start then acc else go (i - 2) (bigEndian input i (i + 2) :: acc)
-
 -- | A vector of `uint16` elements, and the rest of the window after it.
 export
 uint16Vector : String ->
@@ -236,7 +252,40 @@ uint16Vector : String ->
   Result CodecError (List Int, Reader)
 uint16Vector field bounds r = do
   (contents, rest) <- prefixed field bounds 2 r
-  Ok (uint16sOf contents, rest)
+  xs <- readEach (uint16 field) contents
+  Ok (xs, rest)
+
+{- | The items of a window read one after the other until it is used up,
+   in order. `step` reads one item at the window's start from the state so
+   far and returns it, the next state and the rest of the window; its first
+   refusal is the result. -}
+export
+readItems : (s -> Reader -> Result CodecError (a, s, Reader)) ->
+  s ->
+  Reader ->
+  Result CodecError (List a)
+readItems step state r = readFrom step state r []
+
+-- | `readItems` with `acc` the items so far, newest first.
+readFrom : (s -> Reader -> Result CodecError (a, s, Reader)) ->
+  s ->
+  Reader ->
+  List a ->
+  Result CodecError (List a)
+readFrom step state r acc =
+  if atEnd r then
+    Ok (reverse acc)
+  else do
+    (x, next, rest) <- step state r
+    readFrom step next rest (x :: acc)
+
+-- | `readItems` for a `step` that keeps no state.
+export
+readEach : (Reader -> Result CodecError (a, Reader)) ->
+  Reader ->
+  Result CodecError (List a)
+readEach step r =
+  readItems (_ w => map ((x, rest) => (x, (), rest)) (step w)) () r
 
 -- | `Ok` when the window is used up, else the bytes after its last field.
 export
@@ -327,3 +376,38 @@ uint16VectorBytes field bounds xs = do
       let body = arrayMakeWith len (i =>
         bitAnd (shiftRight elements[i / 2] (8 * (1 - i % 2))) 0xff)
       Ok (B.concat [prefix, B.fromArrayAssumeByteDomain body])
+
+{- | The encodings of `items` in order, `at` being where the first starts.
+   `step` encodes one item from the state so far and returns its encoding
+   and the next state, with a refusal's offset relative to the item; the
+   first refusal is the result, its offset moved on to where its item
+   starts. -}
+export
+encodeAll : (s -> a -> Result CodecError (Bytes, s)) ->
+  s ->
+  Int ->
+  List a ->
+  Result CodecError (List Bytes)
+encodeAll step state at items = encodeFrom step state at items []
+
+-- | `encodeAll` with `acc` the encodings so far, newest first.
+encodeFrom : (s -> a -> Result CodecError (Bytes, s)) ->
+  s ->
+  Int ->
+  List a ->
+  List Bytes ->
+  Result CodecError (List Bytes)
+encodeFrom _ _ _ [] acc = Ok (reverse acc)
+encodeFrom step state at (x :: xs) acc = match step state x
+  Err e => Err (shiftOffset at e)
+  Ok (piece, next) =>
+    encodeFrom step next (at + B.length piece) xs (piece :: acc)
+
+-- | `encodeAll` for an `encode` that keeps no state.
+export
+encodeEach : (a -> Result CodecError Bytes) ->
+  Int ->
+  List a ->
+  Result CodecError (List Bytes)
+encodeEach encode at items =
+  encodeAll (_ x => map (piece => (piece, ())) (encode x)) () at items

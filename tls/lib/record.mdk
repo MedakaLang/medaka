@@ -45,7 +45,7 @@ import lib.alert.{
   levelCode,
   levelOf,
 }
-import lib.codec_error.{CodecError(..)}
+import lib.codec_error.{CodecError(..), shiftOffset}
 import lib.wire.{
   Reader,
   fixed,
@@ -100,9 +100,17 @@ export
 maxCiphertext : Int
 maxCiphertext = 16640
 
+-- | The offset of `legacy_record_version`, after the one-byte content type.
+versionOffset : Int
+versionOffset = 1
+
+-- | The offset of the length, after the two-byte version.
+lengthOffset : Int
+lengthOffset = versionOffset + 2
+
 -- | The five bytes before a fragment: type, version and length.
 headerSize : Int
-headerSize = 5
+headerSize = lengthOffset + 2
 
 -- | The type a code names; `None` for any other code.
 contentTypeOf : Int -> Option ContentType
@@ -135,9 +143,9 @@ nextRecord r =
     (code, afterType) <- uint8 "content_type" r
     (version, afterVersion) <- uint16 "legacy_record_version" afterType
     (len, body) <- uint16 "length" afterVersion
-    ct <- match contentTypeOf code
-      None => Err (UnknownContentType (offsetOf r) "content_type" code)
-      Some t => Ok t
+    ct <- toResult
+      (UnknownContentType (offsetOf r) "content_type" code)
+      (contentTypeOf code)
     judgeLength ct (offsetOf afterVersion) len
     if remaining body < len then
       Ok None
@@ -153,15 +161,25 @@ nextRecord r =
           rest,
         ))
 
+-- | How a fragment length is refused for its type.
+data LengthFault = OverLimit | NotAllowedEmpty
+
+-- | Why a fragment of `len` bytes is not allowed for the type, if it is not.
+lengthFault : ContentType -> Int -> Option LengthFault
+lengthFault ct len =
+  if len > limitOf ct then
+    Some OverLimit
+  else if len == 0 && mustNotBeEmpty ct then
+    Some NotAllowedEmpty
+  else
+    None
+
 -- | `Ok` when a fragment of `len` bytes is allowed for the type.
 judgeLength : ContentType -> Int -> Int -> Result CodecError Unit
-judgeLength ct at len =
-  if len > limitOf ct then
-    Err (RecordTooLong at "length" len (limitOf ct))
-  else if len == 0 && mustNotBeEmpty ct then
-    Err (EmptyRecord at "length" (contentTypeCode ct))
-  else
-    Ok ()
+judgeLength ct at len = match lengthFault ct len
+  Some OverLimit => Err (RecordTooLong at "length" len (limitOf ct))
+  Some NotAllowedEmpty => Err (EmptyRecord at "length" (contentTypeCode ct))
+  None => Ok ()
 
 {- | A record: the type, the `legacy_record_version` to write, and the
    fragment. Refused: a version outside 0 to 65535, a fragment over the
@@ -170,28 +188,28 @@ export
 recordBytes : ContentType -> Int -> Bytes -> Result CodecError Bytes
 recordBytes ct version fragment = do
   typeByte <- uint8Bytes "content_type" (contentTypeCode ct)
-  versionBytes <- match uint16Bytes "legacy_record_version" version
-    Err (Unencodable _ f v what) => Err (Unencodable 1 f v what)
-    Err e => Err e
-    Ok bytes => Ok bytes
+  versionBytes <- mapErr
+    (shiftOffset versionOffset)
+    (uint16Bytes "legacy_record_version" version)
   let len = B.length fragment
-  if len > limitOf ct then
-    Err
-      (Unencodable
-        3
-        "length"
-        len
-        "a fragment of at most \{limitOf ct} bytes for this content type")
-  else if len == 0 && mustNotBeEmpty ct then
-    Err
-      (Unencodable
-        3
-        "length"
-        0
-        "a fragment of at least one byte for this content type")
-  else do
-    lengthBytes <- uint16Bytes "length" len
-    Ok (B.concat [typeByte, versionBytes, lengthBytes, fragment])
+  match lengthFault ct len
+    Some OverLimit =>
+      Err
+        (Unencodable
+          lengthOffset
+          "length"
+          len
+          "a fragment of at most \{limitOf ct} bytes for this content type")
+    Some NotAllowedEmpty =>
+      Err
+        (Unencodable
+          lengthOffset
+          "length"
+          0
+          "a fragment of at least one byte for this content type")
+    None => do
+      lengthBytes <- uint16Bytes "length" len
+      Ok (B.concat [typeByte, versionBytes, lengthBytes, fragment])
 
 {- | The pieces of `payload`, each at most 2^14 bytes, in order; none for
    empty input. -}
