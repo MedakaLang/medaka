@@ -157,13 +157,13 @@ test "DV4, AV4: deactivate over an announced active account owes the deactivatio
       (activating (bobAt (statusComplete StatusDeactivated))),
   ]
 
-test "DV4c, AV4c: over an announcement never made, each verb cancels it and owes nothing" = expectAll
+test "DV4c, AV4c: over an announcement never made, each verb is refused as Unannounced, naming the status owed" = expectAll
   [
     expectEqual
-      (writes (statusComplete StatusDeactivated))
+      (Err (Unannounced didB StatusActive))
       (deactivating (bobAt (statusUnplanned StatusActive))),
     expectEqual
-      (writes (statusComplete StatusActive))
+      (Err (Unannounced didB StatusDeactivated))
       (activating (bobAt deactivated)),
   ]
 
@@ -516,6 +516,12 @@ test "each account-status refusal renders to the text the operator reads" = expe
         (accountStatusRefusalMessage (OpenPlan didB GenesisFile)),
     ),
     (
+      "Unannounced",
+      expectEqual
+        "\{didB}'s status file holds deactivated, which no start has announced yet, and changing it now would make the account's hosting status disagree with what the event log has said of it. The next start announces deactivated; start the server once and stop it, then run again; nothing was written"
+        (accountStatusRefusalMessage (Unannounced didB StatusDeactivated)),
+    ),
+    (
       "StagedEntry",
       expectEqual
         "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; nothing was written"
@@ -635,22 +641,6 @@ test "a verb that wrote prints the lock and one line naming the account and what
           (StatusApplied
             (StatusSteps [WriteStatus deactivated] deactivated)
             LockAcquired)),
-    ),
-    (
-      "activate, cancelling",
-      expectEqual
-        [
-          "account activate: data directory lock: \{lockOutcomeText LockForced}",
-          "account activate: \{didB} is active; the next start emits nothing for it",
-        ]
-        (accountStatusLines
-          Activate
-          didB
-          (StatusApplied
-            (StatusSteps
-              [WriteStatus (statusComplete StatusActive)]
-              (statusComplete StatusActive))
-            LockForced)),
     ),
     (
       "activate",
@@ -806,23 +796,36 @@ test "DV4: deactivate writes the account's status alone, and the next start host
     after <- treeRows (homeOf scratch didA)
     Ok (outcome, status, read, before == after)))
 
-test "AV4, AV4c, DV4c: activate owes the activation over an announced deactivation, and each verb cancels an unannounced one" = expectInScratch
+test "AV4: activate owes the activation over an announced deactivation" = expectInScratch
   (scratch => expectEqual (Ok (
-    ["deactivated complete\n", "active unplanned\n", "active complete\n"],
-    threeWith (statusComplete StatusActive),
+    "active unplanned\n",
+    threeWith (statusUnplanned StatusActive),
   )) (do
     () <- threeHosted scratch
     let status = "\{homeOf scratch didB}/status"
-    () <- writeFile status "active unplanned\n"
-    () <- verbDone scratch Deactivate didB
-    cancelled <- readFile status
+    () <- writeFile status "deactivated complete\n"
     () <- verbDone scratch Activate didB
     owed <- readFile status
-    () <- writeFile status "deactivated unplanned\n"
-    () <- verbDone scratch Activate didB
-    restored <- readFile status
     read <- readBack scratch
-    Ok ([cancelled, owed, restored], read)))
+    Ok (owed, read)))
+
+test "DV4c, AV4c: each verb over an announcement never made is refused as Unannounced with both trees untouched" = expectEach
+  [
+    (
+      "deactivate over active unplanned",
+      refusedWith (Unannounced didB StatusActive) Deactivate didB (scratch => do
+        () <- threeHosted scratch
+        writeFile "\{homeOf scratch didB}/status" "active unplanned\n"),
+    ),
+    (
+      "activate over deactivated unplanned",
+      refusedWith (Unannounced
+        didB
+        StatusDeactivated) Activate didB (scratch => do
+        () <- threeHosted scratch
+        writeFile "\{homeOf scratch didB}/status" "deactivated unplanned\n"),
+    ),
+  ]
 
 test "T-1 to T-5: delete leaves a tombstone holding only its status, the secrets gone, and the other accounts hosted and untouched" = expectInScratch
   (scratch => expectEqual (Ok (

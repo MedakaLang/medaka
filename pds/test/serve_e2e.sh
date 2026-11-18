@@ -4770,18 +4770,20 @@ for SA_VERB in deactivate activate delete; do
   sa_refused "sa_unknown_$SA_VERB" 'did:web:nobody.stop.test is not hosted here' "$SA_VERB" did:web:nobody.stop.test
 done
 # Already in that state: exit 0 and not one byte differs. B's deactivation
-# changes the tree once; a second run, and the activation that cancels it
-# before any start announced it, follow.
+# changes the tree once; a second run follows, then each verb over a status
+# no start has announced, which is refused.
 sa_noop sa_act_a_again activate "$SA_DID_A" active
 sa_verb sa_deact_b2 deactivate "$SA_DID_B"
 sa_done sa_deact_b2 deactivate "$SA_DID_B" 'is deactivated'
 sa_noop sa_deact_b_again deactivate "$SA_DID_B" deactivated
-sa_verb sa_cancel_b activate "$SA_DID_B"
-[ "$RC" -eq 0 ] || fail "account status: activate over an unannounced deactivation refused: $(cat "$WORK/sa_cancel_b.err")"
-[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
-  || fail "account status: the cancelling activate wrote '$(cat "$MA/data/accounts/$SA_DID_B/status")', not 'active complete'"
-sa_noop sa_act_b_again activate "$SA_DID_B" active
-sa_pass "refusals, each leaving data/ and secrets/ byte-identical: delete over a staged event-log entry, delete over B's open genesis plan, all three verbs over B's open status plan, and an unknown DID for each verb; 'already in that state' exits 0 with the whole tree (lock included) byte-identical for activate over active A, a second deactivate of B and a second activate, and an activate over B's unannounced deactivation cancels it (status active complete)"
+sa_refused sa_unannounced_activate "$SA_DID_B's status file holds deactivated, which no start has announced yet" activate "$SA_DID_B"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: the refused activate left '$(cat "$MA/data/accounts/$SA_DID_B/status")', not 'deactivated unplanned'"
+cp -p "$MA/data/accounts/$SA_DID_B/status" "$WORK/sa_status.unplanned"
+printf 'active unplanned\n' > "$MA/data/accounts/$SA_DID_B/status"
+sa_refused sa_unannounced_deactivate "$SA_DID_B's status file holds active, which no start has announced yet" deactivate "$SA_DID_B"
+cp -p "$WORK/sa_status.unplanned" "$MA/data/accounts/$SA_DID_B/status"
+sa_pass "refusals, each leaving data/ and secrets/ byte-identical: delete over a staged event-log entry, delete over B's open genesis plan, all three verbs over B's open status plan, and an unknown DID for each verb; 'already in that state' exits 0 with the whole tree (lock included) byte-identical for activate over active A and a second deactivate of B; and, over a status no start has announced, activate over B's deactivated unplanned and deactivate over an active unplanned, each refused as unannounced"
 
 # ── 6. SIGKILL during the start that emits a status event ───────────────────
 # sa_kill_start <label> <status before>: start pdsd over $MA and SIGKILL it as
@@ -4803,8 +4805,8 @@ sa_kill_start() {
   SERVER_PID=""
   SA_KILLED="'$(cat "$MA/data/accounts/$SA_DID_B/status")' with $(ls -1 "$MA/data/events/entries" | wc -l | tr -d ' ') entries"
 }
-sa_verb sa_kill_deact deactivate "$SA_DID_B"
-sa_done sa_kill_deact deactivate "$SA_DID_B" 'is deactivated'
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: B's status file is not the unannounced deactivation section 5 left: $(cat "$MA/data/accounts/$SA_DID_B/status")"
 sa_kill_start sa_kill1 'deactivated unplanned'
 SA_KILLS="[$SA_KILLED]"
 ma_start sa_kill1b

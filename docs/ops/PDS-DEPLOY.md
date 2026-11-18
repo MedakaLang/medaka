@@ -1439,10 +1439,12 @@ stopping the server.
 
    Running a verb over an account already in the state it asks for exits 0,
    says `is already deactivated` (or `active`, or `deleted`) and writes
-   nothing, not even the lock. An `activate` run before any start has announced
-   an earlier `deactivate` cancels it: the account is active again and the next
-   start emits nothing for it. `deactivate` over an unannounced `activate` is
-   the mirror.
+   nothing, not even the lock. `activate` over a `deactivate`, or `deactivate`
+   over an `activate`, that no start has announced yet is refused with nothing
+   written: the account's `status` file holds the status the next start is to
+   announce, and it says so (`… status file holds deactivated, which no start has
+   announced yet …`). Start the server once and stop it, then run the verb
+   again.
 
    🚨 **Run it as the service account, never as root.** This is the mechanism
    "Adding an account" step 7 measured: a file the verb creates as root under
