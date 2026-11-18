@@ -1790,6 +1790,9 @@ declinedByDesign = refuse "notnull" [
   "SELECT (SELECT max(c) FROM u) FROM t",
   "SELECT a FROM t WHERE (a IN (SELECT a FROM u)) = 1",
   "SELECT a FROM t WHERE a IN (SELECT a FROM u) = 1",
+  "SELECT a IN (SELECT a FROM u) FROM t",
+  "SELECT (a IN (SELECT a FROM u)) + 1 FROM t",
+  "SELECT a FROM t ORDER BY a IN (SELECT a FROM u)",
 ]
 
 -- A view, or a schema table, named in a `FROM`: `sqlite3` reads both.
