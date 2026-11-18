@@ -778,7 +778,9 @@ account export: exported did:web:<hostname> to exports/did:web:<hostname>/; it h
 ```
 
 The bundle is built in `exports/.staging/` and published by one rename, so
-`exports/<did>/` is either absent or whole. An export never overwrites a bundle:
+`exports/<did>/` is either absent or whole. A re-run after an interrupted export
+removes what it left in `exports/.staging/<did>/` and builds the bundle again
+from the account as it is then. An export never overwrites a bundle:
 move the old one off the box or remove it first. It refuses a DID this server
 does not host, a deleted one (naming the tombstone), an account whose directory
 is a link, an account the next start would refuse (it reads the account the way
@@ -844,13 +846,16 @@ swapping the genesis events for the announcement below.
 
 **An interrupted import.** If the verb is killed, or the box loses power, **run
 the same command again**: each step is resumable (the key is placed first, then
-the account is staged, then published), and a re-run finishes the import. If the
+the account is staged, then published), and a re-run finishes the import. The
+re-run removes what the first run staged under `data/accounts/.staging/<did>/`
+and builds the account again from the bundle as it is then. If the
 first run had already published the account, the re-run says
 `… is already hosted` and writes nothing, and the next start announces the
 account once. Do not `account add` the same DID before the re-run: an add in that
-window (with a password file written by hand) creates a new, empty account under
-the bundle's key, and the re-run then says `already hosted`, so what is served
-is the new empty repository and not the bundle's.
+window (with a password file written by hand) removes what the import staged and
+creates a new, empty account under the bundle's key, and the re-run then says
+`already hosted`, so what is served is the new empty repository and not the
+bundle's.
 
 ### What relays see
 

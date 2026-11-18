@@ -72,6 +72,12 @@
    alternative is `listDir` on a non-directory or `readFileBytes` on a
    directory, i.e. a refused startup blamed on an unreadable shard.
 
+   A fifo, a socket or a device where a blob's bytes or sidecar belongs is
+   skipped too, and never opened: opening a fifo blocks until a writer
+   appears. It is not silent, because unlike the three above it stands where a
+   blob was: `blobFileNonRegular` names it, the start logs it, and an import
+   refuses a bundle holding one.
+
    What is NOT residue is a plain FILE under a shard whose name does not spell
    a CID, sidecar suffix stripped: this module did not write it, so it is
    refused rather than skipped, naming the path. The asymmetry with the
@@ -105,11 +111,18 @@ import hex.{decode, encode}
 import string.{endsWith, stripSuffix}
 import fs.{isDir}
 import io.{writeFilePrivate}
+import list.{sort}
 import lib.cid.{Cid, cidFromBytes, cidToBytes}
 import lib.resource_limits.{checkBlobBytes}
 -- The shard layout is `shell.blockfile`'s, so the two predicates that decide
 -- which entries beneath it a store can own are its too — see `isShardName`.
-import shell.blockfile.{ensureShard, fileLeaves, isShardName, shardName}
+import shell.blockfile.{
+  ensureShard,
+  fileLeaves,
+  isShardName,
+  otherLeaves,
+  shardName,
+}
 import shell.datadir.{DataDir(..), ensureDirIn}
 
 -- Temporary writes are promoted out of this directory, which is therefore the
@@ -285,6 +298,35 @@ blobFileRead (DataDir root) =
   else match listDir dir
     Err message => Err "blobfile: \{dir}: unreadable blob directory: \{message}"
     Ok shards => readShards dir shards []
+
+{- | Every entry under a shard of `blobs/` that is neither a regular file nor
+   a directory (a fifo, a socket or a device), as a path, sorted. The reader
+   skips such an entry without opening it, and the blob it belongs to is then
+   not served, whether it stands for the bytes or for the sidecar; a caller
+   that must say so names the entry from here. A directory that cannot be
+   listed adds nothing: `blobFileRead` refuses it. -}
+export
+blobFileNonRegular : DataDir d -> <FileRead d> List String
+blobFileNonRegular (DataDir root) =
+  let dir = "\{root}blobs"
+  match listDir dir
+    Err _ => []
+    Ok shards => nonRegularShards dir (sort shards)
+
+nonRegularShards : (dir : String @FileRead*) ->
+  List String ->
+  <FileRead dir> List String
+nonRegularShards _ [] = []
+nonRegularShards dir (shard :: rest) =
+  let path = "\{dir}/\{shard}"
+  let here =
+    if shard == stagingName || not (isShardName shard) then
+      []
+    else match listDir path
+      Err _ => []
+      Ok leaves =>
+        map (leaf => "\{path}/\{leaf}") (otherLeaves path (sort leaves))
+  here ++ nonRegularShards dir rest
 
 -- Bytes files among one shard's FILE leaves that also have a sidecar present
 -- in the SAME list, i.e. every leaf but the mime sidecars and the bytes files

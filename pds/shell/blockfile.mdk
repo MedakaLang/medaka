@@ -213,6 +213,22 @@ fileLeaves shardPath (leaf :: rest) = match statFile "\{shardPath}/\{leaf}"
   Ok (_, _, False, _) => fileLeaves shardPath rest
   _ => leaf :: fileLeaves shardPath rest
 
+{- | The entries of one shard that `fileLeaves` drops and that are not
+   directories: a fifo, a socket or a device. A directory where a leaf belongs
+   is residue no write path produces, skipped quietly; one of these is what a
+   hand or a tool put in place of a file, so a reader that skips it says so.
+   Exported for `shell.blobfile`, whose reader drops a blob over one. -}
+export
+otherLeaves : (shardPath : String @FileRead*) ->
+  List String ->
+  <FileRead shardPath> List String
+otherLeaves shardPath leaves =
+  filter
+    (leaf => match statFile "\{shardPath}/\{leaf}"
+      Ok (_, False, False, _) => True
+      _ => False)
+    leaves
+
 readLeaves : (shardPath : String @FileRead*) ->
   List String ->
   List (Cid, Bytes) ->

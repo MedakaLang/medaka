@@ -35,6 +35,7 @@ import shell.account_add.{
   planAccountAdd,
 }
 import shell.account_load.{loadCredential}
+import shell.blobfile.{blobFileNonRegular}
 import shell.datadir.{DataDir(..), dataDirAt, requireRegularIn}
 import shell.persist.{persistLoad, persistLoadPreferences}
 import shell.layout.{
@@ -344,6 +345,24 @@ test "a fifo at head, credential or preferences is refused by the loader that wo
       refusalOf (persistLoadPreferences (accountDirOf (dataDirAt root) didA))),
   ])
 
+test "a fifo where a blob's bytes or sidecar is, and no other entry, is named by blobFileNonRegular" = expectInScratch
+  (dir => expectEqual (Ok [
+    "\{dir}/blobs/0a/0155",
+    "\{dir}/blobs/0a/0156.mime",
+  ]) (do
+    () <- plant dir [
+      ("blobs/0a/", ""),
+      ("blobs/0a/0157", "bytes"),
+      ("blobs/0a/0157.mime", "image/png"),
+      ("blobs/0a/0158/", ""),
+      ("blobs/.staging/", ""),
+      ("blobs/zz/", ""),
+    ]
+    () <- forEach
+      (name => run "mkfifo" ["\{dir}/blobs/\{name}"])
+      ["0a/0156.mime", "0a/0155", ".staging/0159", "zz/0160"]
+    Ok (blobFileNonRegular (dataDirAt dir))))
+
 test "a fifo as a tombstone is refused as not a directory" = expectInScratch
   (dir => expectErrContains "it is not a directory" (do
     () <- plant
@@ -566,5 +585,23 @@ test "createAccount finishes over what a crashed attempt left under .staging" = 
       ("accounts/.staging/\{didA}/handle", "a.layout.test\n"),
       ("accounts/.staging/\{didA}/head.tmp", "torn"),
       ("accounts/.staging/\{didA}/genesis", "complete\n"),
+    ]
+    createdIn dir))
+
+test "createAccount builds anew over what an import left under .staging, so no entry the created state lacks is published" = expectInScratch
+  (dir => expectEqual (Ok (
+    ["blocks", "credential", "genesis", "handle", "head"],
+    [],
+    [didA],
+    "unplanned\n",
+  )) (do
+    () <- plant dir [
+      ("accounts/.staging/\{didA}/", ""),
+      ("accounts/.staging/\{didA}/genesis", "complete\n"),
+      ("accounts/.staging/\{didA}/status", "active unplanned\n"),
+      ("accounts/.staging/\{didA}/preferences", "[]"),
+      ("accounts/.staging/\{didA}/blobs/0a/", ""),
+      ("accounts/.staging/\{didA}/blobs/0a/0155", "stale"),
+      ("accounts/.staging/\{didA}/sessions", "[]"),
     ]
     createdIn dir))

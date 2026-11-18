@@ -16,9 +16,11 @@
    of `shell.layout` name its files. It is built under
    `exports/.staging/<did>/` and published by one `rename`, so a bundle under
    its final name is always whole, and a run that stopped partway leaves a
-   build the next run continues. The steps are the crash story, and fixed:
+   build the next run removes and makes again from the account as it is then.
+   The steps are the crash story, and fixed:
 
-   1. the staged directories (BK-W1);
+   1. the staged directories, after the build an interrupted run left is
+      removed (BK-W1);
    2. the account's files, written by the writers the account itself uses
       (BK-W2): `handle`, `genesis`, `status` when the source has one, the
       repository, the blobs, the credential, and the preferences when there
