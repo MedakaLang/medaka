@@ -1136,6 +1136,66 @@ refusedUnchanged bin dir row needles = do
   after <- treeImage dir
   require (after == before) "\{row}: the refused start changed the directory"
 
+{- | The names at the top of `dir`, the names under its `accounts/`, and the
+   whole of account 1's directory. A link to nothing cannot be hashed, so this
+   is the image of a tree that holds one: the entry itself is a name. -}
+linkedImage : String ->
+  <FileRead> Result String (List String, List String, List String)
+linkedImage dir = do
+  top <- listDir dir
+  accounts <- listDir (joinPath dir "accounts")
+  first <- treeImage (accountDir dir 1)
+  Ok (sort top, sort accounts, first)
+
+{- | An entry of `accounts/` that is listed but cannot be examined (a link to
+   nothing) and sorts after an account whose quartet is still owed is refused
+   before the start writes the owed quartet, naming the entry. -}
+test "multi: an entry of accounts/ that cannot be examined, sorting after an account with a quartet owed, is refused before any write" = withDriver
+  (bin scratch => do
+    let dir = joinPath scratch "linked"
+    let entry = joinPath dir "accounts/zz-link"
+    () <- verbAdded bin dir 1
+    _ <- graded "ln -s" (spawn runSeconds [] "ln" ["-s", "../nowhere", entry])
+    before <- linkedImage dir
+    out <- runRoute bin "multi-start" dir
+    () <- require
+      (startsWith "MULTI-START: REFUSED " (lastLine out))
+      "the start was not refused: \{debug out}"
+    () <- require
+      (contains "\{entry} cannot be read" out)
+      "the refusal does not name \{entry}: \{debug out}"
+    after <- linkedImage dir
+    require (after == before) "the refused start changed the directory")
+
+{- | A `preferences` or `sessions` entry that is listed but cannot be examined (a
+   link to nothing) is refused naming it, not read as an absent file; a
+   directory without either still loads as empty. -}
+test "persist: a preferences or sessions entry that is listed but cannot be examined is refused naming it, and an absent one is empty" = withDriver
+  (bin scratch => do
+    let absent = joinPath scratch "entry-absent"
+    absentOut <- runRoute bin "entry-load" absent
+    () <- require
+      (absentOut == "PREFS: OK 0\nSESSIONS: OK 0\n")
+      "absent entries did not load as empty: \{debug absentOut}"
+    eachOk
+      (name => do
+        let dir = joinPath scratch "entry-\{name}"
+        () <- mkdirAll dir
+        let entry = joinPath dir name
+        _ <- graded
+          "ln -s"
+          (spawn runSeconds [] "ln" ["-s", "../nowhere", entry])
+        out <- runRoute bin "entry-load" dir
+        let prefix = if name == "preferences" then "PREFS" else "SESSIONS"
+        let refused = filter (startsWith "\{prefix}: REFUSED ") (lines out)
+        () <- require
+          (length refused == 1)
+          "\{name}: not exactly one refusal: \{debug out}"
+        require
+          (all (contains "\{entry} is listed but cannot be examined") refused)
+          "\{name}: the refusal does not name \{entry}: \{debug out}")
+      ["preferences", "sessions"])
+
 -- One damage row: a copy of `ref`, damaged by `damage`, refused.
 damagedRefused : String ->
   String ->
@@ -1379,9 +1439,10 @@ test "status: an announcement crashed after each write of each step reaches the 
           ++ [
             statusEvent 5 "deactivated" 1,
             "6 #account \{crashDid 1}",
-            "7 #sync \{crashDid 1}",
+            "7 #identity \{crashDid 1}",
+            "8 #sync \{crashDid 1}",
           ])
-      "an activation was not announced by #account then #sync: \{debug (labelsOf activated)}"
+      "an activation was not announced by #account, #identity, then #sync: \{debug (labelsOf activated)}"
     activatedDone <- snapshot scratch ref "status-activated-done"
     () <- eachOk
       (announcementResumed
@@ -1396,19 +1457,19 @@ test "status: an announcement crashed after each write of each step reaches the 
       (k =>
         eachOk
           (announcementResumed bin scratch activatedDone activated "active" k)
-          (announcementRowsAt "active" 2 k (5 + k)))
-      [1, 2]
+          (announcementRowsAt "active" 3 k (5 + k)))
+      [1, 2, 3]
     announcementResumed
       bin
       scratch
       activatedDone
       activated
       "active"
-      2
+      3
       CrashRow {
         row = "ST8",
-        keep = 7,
-        pointer = 7,
+        keep = 8,
+        pointer = 8,
         staged = None,
         genesis = "active complete\n",
       })
@@ -1540,6 +1601,32 @@ test "status: an open one-step announcement is resolved before another one-step 
         () <- hosted bin dir [1, 2]
         () <- writeFile (accountStatus dir 1) "deactivated planned 1 9\n"
         writeFile (accountStatus dir 2) "deactivated unplanned\n"))
+
+{- | ST13 at three steps: B's activation is open at step 2 (its `#account`
+   emitted, its `#identity` planned at `S`) while A, earlier in DID order, owes
+   a one-step event. A taking `S` would leave B reading `S + 1` as "step 2
+   emitted", and B's `#identity` would never be sent. -}
+test "status: an activation open at step 2 is resolved before another account's one-step announcement (ST13, three steps)" = withDriver
+  (bin scratch => do
+    let activatedB =
+      ref => do
+        () <- hosted bin ref [1, 2]
+        () <- writeFile (accountStatus ref 2) "deactivated unplanned\n"
+        () <- startedOnce bin ref
+        () <- writeFile (accountStatus ref 2) "active unplanned\n"
+        startedOnce bin ref
+    orderedLike
+      bin
+      scratch
+      "ST13-three-steps"
+      (ref => do
+        () <- activatedB ref
+        writeFile (accountStatus ref 1) "deactivated unplanned\n")
+      (dir => do
+        () <- activatedB dir
+        () <- crashLog dir 10 10 None
+        () <- writeFile (accountStatus dir 2) "active planned 2 11\n"
+        writeFile (accountStatus dir 1) "deactivated unplanned\n"))
 
 test "status: a tombstone's open plan is resolved before an earlier account's announcement (ST11)" = withDriver
   (bin scratch =>
@@ -1702,7 +1789,11 @@ test "verbs: each verb, then the next start, reaches the log its status file rea
       "activate"
       2
       (r => writeFile (accountStatus r 2) "active unplanned\n")
-      ["14 #account \{crashDid 2}", "15 #sync \{crashDid 2}"]
+      [
+        "14 #account \{crashDid 2}",
+        "15 #identity \{crashDid 2}",
+        "16 #sync \{crashDid 2}",
+      ]
     verbThenStart
       bin
       ref
@@ -1712,7 +1803,7 @@ test "verbs: each verb, then the next start, reaches the log its status file rea
       (r => do
         () <- entomb r 3
         writeFile (joinPath (tombstoneDir r 3) "status") "deleted unplanned\n")
-      [statusEvent 16 "deleted" 3])
+      [statusEvent 17 "deleted" 3])
 
 {- | A delete or a deactivation of B while A, earlier in DID order, holds an
    open genesis plan is not refused (rows ST9, ST11): the plan is A's, and
@@ -1738,6 +1829,159 @@ test "verbs: a delete or a deactivation while another account holds an open gene
           (logOf again == logOf out)
           "\{verb}: a second start changed the log: \{debug (labelsOf again)}")
       [("delete", "deleted"), ("deactivate", "deactivated")])
+
+{- | The start after an import (crash-matrix section 11.5, rows RA): account
+   `n` exported from one directory by the driver's `verb-export` route, its
+   bundle copied into another's `exports/`, and imported there by
+   `verb-import`. Each directory's `exports/` is `<dir>.exports`, made at
+   0700 as the operator makes it. -}
+
+-- `<dir>.exports`, made at 0700 when absent.
+exportsMade : String -> <Exec> Result String Unit
+exportsMade dir =
+  map
+    (_ => ())
+    (graded
+      "mkdir \{dir}.exports"
+      (spawn runSeconds [] "mkdir" ["-p", "-m", "700", "\{dir}.exports"]))
+
+-- The driver's `verb-export` or `verb-import` route for account `n`, which
+-- must succeed, printing `label`.
+bundleVerb : String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  <Exec> Result String Unit
+bundleVerb bin dir route label n = do
+  out <- runRouteWith bin route dir (intToString n)
+  requireLast
+    "\{label}: OK \{crashDid n}"
+    out
+    "\{route} of account \{intToString n} did not finish"
+
+-- Account `n` exported from `dir` into `<dir>.exports/`.
+exported : String -> String -> Int -> <Exec> Result String Unit
+exported bin dir n = do
+  () <- exportsMade dir
+  bundleVerb bin dir "verb-export" "VERB-EXPORT" n
+
+-- Account `n` imported into `dst` from the bundle `src` exported, copied
+-- into `dst`'s exports with its modes.
+importedFrom : String -> String -> String -> Int -> <Exec> Result String Unit
+importedFrom bin src dst n = do
+  () <- exportsMade dst
+  _ <- graded
+    "cp -a the bundle of \{crashDid n}"
+    (spawn runSeconds [] "cp" [
+      "-a",
+      "\{src}.exports/\{crashDid n}",
+      "\{dst}.exports/\{crashDid n}",
+    ])
+  bundleVerb bin dst "verb-import" "VERB-IMPORT" n
+
+-- The activation of account `n` from sequence `first`: three events.
+activationOf : Int -> Int -> List String
+activationOf n first = [
+  "\{intToString first} #account \{crashDid n}",
+  "\{intToString (first + 1)} #identity \{crashDid n}",
+  "\{intToString (first + 2)} #sync \{crashDid n}",
+]
+
+test "import: the start after an import announces #account, #identity and #sync once, and no quartet and no #commit (RA1, RA8, D-w, D-y)" = withDriver
+  (bin scratch => do
+    let src = joinPath scratch "import-src"
+    let dst = joinPath scratch "import-dst"
+    () <- hosted bin src [1, 2]
+    () <- exported bin src 2
+    () <- hosted bin dst [1]
+    () <- importedFrom bin src dst 2
+    out <- started bin dst
+    () <- require
+      (labelsOf out == quartetOf 1 1 ++ activationOf 2 5)
+      "RA1: the imported account was not announced by its activation alone: \{debug (labelsOf out)}"
+    () <- requireLine
+      "GENESIS-FILE \{crashDid 2} \"complete\\n\""
+      out
+      "D-w: the imported account's genesis is not complete"
+    () <- requireLine
+      "STATUS-FILE \{crashDid 2} \"active complete\\n\""
+      out
+      "RA8: the announced activation was not recorded complete"
+    again <- started bin dst
+    require
+      (logOf again == logOf out)
+      "RA8: a second start after the import changed the log: \{debug (labelsOf again)}")
+
+test "import: an import while another account holds an open genesis plan is announced after that plan resolves (RA9)" = withDriver
+  (bin scratch => do
+    let src = joinPath scratch "ra9-src"
+    () <- hosted bin src [2]
+    () <- exported bin src 2
+    orderedLike
+      bin
+      scratch
+      "RA9"
+      (ref => do
+        () <- hosted bin ref [1]
+        () <- added bin ref 3
+        () <- startedOnce bin ref
+        importedFrom bin src ref 2)
+      (dir => do
+        () <- hosted bin dir [1]
+        () <- added bin dir 3
+        () <- startedOnce bin dir
+        () <- crashState dir 3 5 5 None "planned 2 6\n"
+        importedFrom bin src dir 2))
+
+test "import: a deactivated bundle is announced by one #account status=deactivated and nothing else (RA12)" = withDriver
+  (bin scratch => do
+    let src = joinPath scratch "ra12-src"
+    let dst = joinPath scratch "ra12-dst"
+    () <- hosted bin src [1, 2]
+    () <- writeFile (accountStatus src 2) "deactivated unplanned\n"
+    () <- startedOnce bin src
+    () <- exported bin src 2
+    () <- hosted bin dst [1]
+    () <- importedFrom bin src dst 2
+    out <- started bin dst
+    () <- require
+      (labelsOf out == quartetOf 1 1 ++ [statusEvent 5 "deactivated" 2])
+      "RA12: a deactivated import was not announced by one #account: \{debug (labelsOf out)}"
+    again <- started bin dst
+    require
+      (logOf again == logOf out)
+      "RA12: a second start after the import changed the log: \{debug (labelsOf again)}")
+
+{- | The damage row R3 (crash-matrix section 11.6, mutations 8 and 9): account
+   2's directory removed by hand while its write's entry is staged, anchored
+   to the head its own bundle holds. No crash-only history reaches this, so
+   only this route grades the import's staged-entry refusal: imported before
+   a start has run recovery, the head would be hosted again and the staged
+   entry owed as a `#commit` before the account's announcement. The remedy
+   the refusal names, a start, discards the entry; the import then announces
+   the activation alone (NR17, RA15). -}
+test "import: over an account removed by hand while its write was staged, its own bundle is refused until a start has run recovery, and is then announced with no #commit (NR17, RA15)" = withDriver
+  (bin scratch => do
+    let dir = joinPath scratch "r3"
+    () <- hosted bin dir [1, 2]
+    _ <- runRouteWith bin "stage-head" dir "2"
+    () <- exported bin dir 2
+    () <- removeTree (accountDir dir 2)
+    refused <- runRouteWith bin "verb-import" dir "2"
+    () <- require
+      (contains "VERB-IMPORT: ERR data/events/.staged holds" refused)
+      "NR17: an import over a staged entry was not refused: \{refused}"
+    remedy <- started bin dir
+    () <- require
+      (elem "RECOVERY discarded" (lines remedy))
+      "R3: the start did not discard the orphaned entry: \{remedy}"
+    () <- bundleVerb bin dir "verb-import" "VERB-IMPORT" 2
+    out <- started bin dir
+    let labels = labelsOf out
+    require
+      (labels == quartetOf 1 1 ++ quartetOf 2 5 ++ activationOf 2 9)
+      "RA15: the import over the damage row did not announce the activation alone: \{debug labels}")
 
 test "status: every damaged status or tombstone is refused before any write, naming what it found (SF-D1 to SF-D6)" = withDriver
   (bin scratch => do
@@ -2706,10 +2950,16 @@ test "cost: the hundredth upload writes its own blob and sidecar, and no other b
       "BLOB-CHURN-SEED: PASS"
       seed
       "the churn seed route did not pass"
+    seeded <- match map words (tagged "BLOB-CHURN-SEED count " seed)
+      (s :: _) :: _ => match toInt s
+        Some n => Ok n
+        None =>
+          Err "the seed route reported a blob count that is not a number: \{s}"
+      _ => Err "the seed route did not report its blob count"
     before <- areaStamps "blobs" dir
     () <- require
-      (length before == 198)
-      "the seed left \{intToString (length before)} blob files, not the 198 that 99 blobs and their sidecars are"
+      (length before == 2 * seeded)
+      "the seed left \{intToString (length before)} blob files, not the \{intToString (2 * seeded)} that \{intToString seeded} blobs and their sidecars are"
     add <- runRoute bin "blob-churn-add" dir
     () <- requireLast
       "BLOB-CHURN-ADD: PASS"
@@ -2717,8 +2967,8 @@ test "cost: the hundredth upload writes its own blob and sidecar, and no other b
       "the churn add route did not pass"
     after <- areaStamps "blobs" dir
     () <- require
-      (length after == 200)
-      "the account holds \{intToString (length after)} blob files after the hundredth upload, not 200"
+      (length after == 2 * seeded + 2)
+      "the account holds \{intToString (length after)} blob files after one more upload, not \{intToString (2 * seeded + 2)}"
     let written = filter (l => not (elem l before)) after
     let writtenBytes =
       sum

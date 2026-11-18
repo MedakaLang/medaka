@@ -34,7 +34,11 @@
    deactivate`, `activate` and `delete` change one account's hosting status,
    or stop hosting it, with the server stopped too (`shell.account_status`);
    a deleted account's directory is a tombstone under
-   `data/accounts/.deleted/`, which no start hosts. A data directory
+   `data/accounts/.deleted/`, which no start hosts. `account export` writes
+   one hosted account and its signing key to a bundle under `exports/<did>/`,
+   with the server stopped (`shell.account_export`), and `account import`
+   hosts one from such a bundle (`shell.account_import`); `exports/` is made
+   by the operator and is never under `data/`. A data directory
    without `data/layout` saying 2 that holds anything but the lock is layout
    1 or an upgrade that did not finish, and is refused naming the upgrade,
    before the lock is taken and again under it, so a refused run writes
@@ -122,12 +126,10 @@ import async.{Async, liftIO, runAsyncMain, sleep, spawn}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir}
-import hex.{decode, encode}
-import lib.blob.{validMimeShape}
+import hex.{encode}
 import lib.credential.{
   CredentialRecord,
   Password,
-  credentialFromParts,
   credentialVerify,
   defaultIterations,
   makeCredential,
@@ -143,7 +145,6 @@ import lib.repo.{
   Repo,
   repoCommitCid,
   repoExportBlocks,
-  repoFromBlocks,
   repoInit,
   repoLatestCommit,
 }
@@ -165,12 +166,11 @@ import lib.hosting.{
 import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey}
-import lib.status_progress.{statusWord}
-import lib.cid.{Cid, cidToString}
+import lib.atsyntax.{validateDid}
+import lib.status_progress.{StatusValue(..), statusWord}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
   Store,
-  storePutBlob,
   storeFromRepo,
   storeWithCredential,
   storeSessionsPrune,
@@ -179,7 +179,7 @@ import lib.store.{
 }
 import lib.tid.{Tid, tidEncode}
 import net.{Listener, listenPort}
-import shell.blobfile.{blobFileRead, blobFileSweepStaging}
+import shell.blobfile.{blobFileNonRegular, blobFileSweepStaging}
 import shell.crawl.{RelayTarget, makeRelayTarget, requestCrawl}
 import shell.datadir.{DataDir(..), dataDir, replaceDurablyIn}
 import shell.dirlock.{
@@ -213,6 +213,19 @@ import shell.keygen.{
   keygenTokenSecret,
   tokenSecretBytes,
 }
+import shell.account_export.{
+  ExportOutcome(..),
+  ExportRefusal(..),
+  accountExportRefusalMessage,
+  runAccountExport,
+}
+import shell.account_import.{
+  ImportOutcome(..),
+  ImportRefusal(..),
+  accountImportRefusalMessage,
+  runAccountImport,
+}
+import shell.account_load.{loadBlobs, loadCredential, loadRepo}
 import shell.account_add.{
   AccountAddRefusal(..),
   AddOutcome(..),
@@ -245,8 +258,11 @@ import shell.layout.{
   accountPasswordIn,
   accountPasswordPath,
   createAccount,
+  exportsDir,
   hostedAccounts,
   layoutNames,
+  legacyLayoutMessage,
+  listingRefusalMessage,
   readAccountKey,
   readHexBytes,
   readLayout,
@@ -268,9 +284,9 @@ import shell.rows.{Serve, Wire}
 import shell.persist.{
   credentialPath,
   persistCredential,
-  persistLoad,
   persistLoadPreferences,
   persistLoadSessions,
+  persistSessionsPresent,
   sessionsPath,
   persistSweepStagedBlocks,
 }
@@ -295,14 +311,12 @@ import string.{
   drop,
   indexOf,
   join,
-  lines,
   startsWith,
   stripPrefix,
   stripSuffix,
   take,
   toInt,
   toLower,
-  trim,
 }
 import time.{Duration, millis, now}
 import u8 as U8
@@ -430,6 +444,35 @@ accountStatusSpec verb = spec "account \{statusVerbName verb}" [
     ["--did"]
     "DID"
     "the DID of the account, as data/accounts/<did>/ names it",
+  forceLockSwitch,
+]
+
+{- | The roster of `pds account export`: the hosted account to write a bundle
+   of, by DID. -}
+export
+accountExportSpec : ArgSpec
+accountExportSpec = spec "account export" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the hosted account to export; its bundle is written to exports/<did>/, which must not exist, with exports/ made beforehand (install -d -m 0700)",
+  forceLockSwitch,
+]
+
+{- | The roster of `pds account import`: the account to host from its bundle,
+   by DID, and the hostname the server is started with, which the DID is
+   checked against the way a start checks it. The handle is the bundle's. -}
+export
+accountImportSpec : ArgSpec
+accountImportSpec = spec "account import" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the account to host; its bundle must be at exports/<did>/, as account export writes it",
+  value
+    ["--hostname"]
+    "HOST"
+    "the --hostname the server is started with, exactly as its unit gives it",
   forceLockSwitch,
 ]
 
@@ -772,26 +815,6 @@ bootstrapCredential dir password = do
   () <- persistCredential dir record
   Ok record
 
-loadCredential : DataDir d -> <FileRead d> Result String CredentialRecord
-loadCredential dir = do
-  () <- requirePrivateMode "credential" (credentialPath dir)
-  text <- match readFile (credentialPath dir)
-    Err message => Err "unreadable credential \{credentialPath dir}: \{message}"
-    Ok given => Ok given
-  match lines (trim text)
-    [iterationsText, saltText, digestText] => do
-      iterations <- match toInt iterationsText
-        None =>
-          Err
-            "credential \{credentialPath dir}: first line is not an iteration count"
-        Some given => Ok given
-      salt <- decode saltText
-      digest <- decode digestText
-      credentialFromParts salt iterations digest
-    _ =>
-      Err
-        "credential \{credentialPath dir}: expected three lines (iterations, salt, derived key)"
-
 {- | Where an account's password credential comes from: the one its
    directory `dir` already holds, else the password its password file
    supplies.
@@ -935,40 +958,6 @@ genesisRepo account key = do
   genesis <- genesisTid ()
   repoInit (accountDid account) key genesis
 
-{- | Every persisted blob, read back into the initial `Store` before a single
-   connection is accepted.
-
-   Bytes off disk are untrusted exactly as the repository's blocks are, and are
-   re-checked the same way: `storePutBlob` verifies each row against the CID its
-   file name spells (`blockStorePut`, the very check `blockStoreFromBlocks`
-   folds over the repository half), so a tampered blob file refuses the whole
-   startup rather than being served. -}
-loadBlobs : Store -> DataDir d -> <FileRead d> Result String Store
-loadBlobs store dir = do
-  rows <- blobFileRead dir
-  admitBlobRows rows store
-
-{- | This is the seam a declared MIME type crosses from the disk into the
-   `Store`, and the only place it is checked on the way in: nothing downstream
-   re-reads a sidecar, and `sync.getBlob` puts the stored type straight into a
-   response header, where a value carrying a control byte is refused far too
-   late to answer with. `admitBlob` applies the same shape check to the upload
-   path, so a value that reaches here and fails it came from a tampered file
-   and belongs to no blob this server can serve. -}
-admitBlobRows : List (Cid, String, Bytes) -> Store -> Result String Store
-admitBlobRows [] store = Ok store
-admitBlobRows ((cid, mimeType, bytes) :: rest) store =
-  if not (validMimeShape mimeType) then
-    admitBlobRows rest store
-  else match storePutBlob cid mimeType bytes store
-    Err message => Err "persisted blob \{cidToString cid} rejected: \{message}"
-    Ok next => admitBlobRows rest next
-
-loadRepo : DataDir d -> String -> SecretKey -> <FileRead d> Result String Repo
-loadRepo dir did secret = do
-  (head, blocks) <- persistLoad dir
-  repoFromBlocks did secret head blocks
-
 {- | What a start was asked to do about accounts: create the one `--init`
    names, or host the ones `data/accounts/` lists.
 
@@ -1035,18 +1024,18 @@ admitLayout at mode (dir@(DataDir root)) = do
     (LayoutLegacy, _) => do
       names <- layoutNames dir
       Err
-        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
+        "refusing to start: \{legacyLayoutMessage root "" names}. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
     (LayoutFresh, StartInit _) => Ok []
     (LayoutFresh, StartHosted) =>
       Err
-        "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password"
+        "refusing to start: \{root} hosts no account yet; create the first with --init --did <did> --handle <handle>, its signing key at secrets/accounts/<did>/key.hex and its password at secrets/accounts/<did>/password, or host one from its bundle with `pdsd account import --did <did> --hostname <host>`"
     (LayoutAccounts, _) => do
-      hosted <- hostedAccounts dir
-      tombstones <- tombstonesIn dir hosted
+      hosted <- mapErr listingRefusalMessage (hostedAccounts dir)
+      tombstones <- mapErr listingRefusalMessage (tombstonesIn dir hosted)
       match (hosted, mode)
         ([], StartHosted) =>
           Err
-            "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>"
+            "refusing to start: \{root}accounts/ hosts no account; create one with --init --did <did> --handle <handle>, or host one from its bundle with `pdsd account import --did <did> --hostname <host>`"
         ([], StartInit account) => do
           () <- refuseInitTombstone dir account (map tombstoneDid tombstones)
           Ok []
@@ -1130,7 +1119,8 @@ accountStore : DataDir d -> Repo -> Int -> <FileRead d> Result String Store
 accountStore dir repo nowSeconds = do
   withBlobs <- loadBlobs (storeFromRepo repo) dir
   prefs <- persistLoadPreferences dir
-  () <- if fileExists (sessionsPath dir) then
+  hasSessions <- persistSessionsPresent dir
+  () <- if hasSessions then
     requirePrivateMode "sessions file" (sessionsPath dir)
   else
     Ok ()
@@ -1317,7 +1307,7 @@ hostAll hosting stores =
    after the banner, so that a log still begins by saying which build produced
    everything under it. -}
 configure : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", StartupReport)
 configure parsed = do
   mode <- startMode parsed
   hostname <- required "--hostname" parsed
@@ -1419,17 +1409,25 @@ configure parsed = do
     relay,
     statsInterval,
     lock,
-    [
-      "serve: config accounts=\{intToString (hostingSize hosting)} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
-      "serve: data directory lock: \{lockOutcomeText lockOutcome}",
-      "serve: event log recovery: \{recoveryOutcome started.recovery}",
-      sessionSecretLine dir started.secretSource,
-      blobUsageLine hosting,
-    ],
+    StartupReport {
+      notes = [
+        "serve: config accounts=\{intToString (hostingSize hosting)} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
+        "serve: data directory lock: \{lockOutcomeText lockOutcome}",
+        "serve: event log recovery: \{recoveryOutcome started.recovery}",
+        sessionSecretLine dir started.secretSource,
+        blobUsageLine hosting,
+      ],
+      warnings =
+        map
+          skippedBlobLine
+          (flatMap
+            (account => blobFileNonRegular (accountDataDir dir account))
+            accounts),
+    },
   )
 
-{- | How the data lock was taken, in the line `serve`, `upgrade-layout` and
-   `account add` each print. A run that adopted or forced a lock says so,
+{- | How the data lock was taken, as `serve`, `upgrade-layout` and every
+   `account` verb print it. A run that adopted or forced a lock says so,
    because only the operator can tell an abandoned holder from a stalled
    one afterwards. -}
 export
@@ -1502,14 +1500,28 @@ versionString _ =
 banner : Unit -> <Stdout> Unit
 banner _ = putStrLn "serve: \{versionString ()}"
 
+-- | The start's report under the banner: the notes on stdout, and a warning
+-- on stderr for each thing the server holds and does not serve.
+data StartupReport = StartupReport {
+  notes : List String,
+  warnings : List String,
+}
+
 -- The configuration summary and the event-log recovery outcome, under the
--- banner and above the readiness line. `configure` rendered them; this only
--- writes them.
-startupLines : List String -> <Stdout> Unit
-startupLines [] = ()
-startupLines (line :: rest) =
-  let () = putStrLn line
-  startupLines rest
+-- banner and above the readiness line, then the warnings. `configure`
+-- rendered them; this only writes them.
+startupLines : StartupReport -> <Stderr, Stdout> Unit
+startupLines report =
+  let () = each putStrLn report.notes
+  each ePutStrLn report.warnings
+
+{- | The warning for an entry under an account's `blobs/` that is neither a
+   regular file nor a directory: the reader skips it without opening it, so
+   the blob it stands for is not served. -}
+export
+skippedBlobLine : String -> String
+skippedBlobLine path =
+  "serve: \{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to is not served; remove it, or put the blob's file there"
 
 -- The readiness line is flushed explicitly: stdout is block-buffered when it is
 -- a pipe or a file, and a supervisor that waits for this line before connecting
@@ -1644,13 +1656,13 @@ reportBeat (LockBeatFailed message) =
 reportBeat (LockLost message) =
   ePutStrLn "serve: data directory lock lost: \{message}"
 
-start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
+start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", StartupReport) ->
   Serve "127.0.0.1" "data/*" <Mint {"access", "refresh"}, Sign "commit"> Unit
 start (Err message) = liftIO (u => abort "serve: \{message}")
-start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)) =
+start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, report)) =
   defer
     _ <- liftIO (u => banner ())
-    _ <- liftIO (u => startupLines lines)
+    _ <- liftIO (u => startupLines report)
     _ <- spawn (lockBeatLoop lock (servingStopping serving))
     listener <- liftIO (u => bindAddress port)
     bound server store dir serving relay statsInterval listener
@@ -1833,6 +1845,136 @@ accountDelete : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
 accountDelete rest = accountStatus (deleteIn dataDir secretsAccountsDir) rest
 
+{- | `pds account export --did D` — write one hosted account and its signing
+   key to `exports/D/`, with the server stopped (`shell.account_export`).
+
+   It takes the data lock, so a running server refuses it, and refuses every
+   state it could not export from before anything is written. The bundle is
+   built under `exports/.staging/` and published by one rename, so no partial
+   bundle is ever visible under its name. It writes nothing under `data/` but
+   the lock generation and nothing under `secrets/`; it prints how it took
+   the lock, then one line naming the account and the bundle, and no secret. `exports/` is made by
+   the operator, never by this verb. -}
+accountExport : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "exports/*", Stderr, Stdout> Unit
+accountExport rest = match parseArgs accountExportSpec rest
+  Err message => abort message
+  Ok parsed => match runAccountExportVerb parsed
+    Err refusal =>
+      abort "account export: \{accountExportRefusalMessage refusal}"
+    Ok (did, outcome) => each putStrLn (accountExportLines did outcome)
+
+runAccountExportVerb : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "exports/*"> Result ExportRefusal (String, ExportOutcome)
+runAccountExportVerb parsed = match parsed.positionals
+  stray :: _ =>
+    Err
+      (ExportUsage
+        "unexpected argument \{stray}: account export takes --did, and no positional argument")
+  [] => do
+    did <- mapErr ExportUsage (required "--did" parsed)
+    () <- mapErr ExportDataDir (requireDir dataDir)
+    outcome <- runAccountExport
+      (flag "--force-lock" parsed)
+      dataDir
+      secretsAccountsDir
+      exportsDir
+      did
+    Ok (did, outcome)
+
+{- | What `account export` prints on success: how it took the lock, then the
+   line naming the account and its bundle. No secret. -}
+export
+accountExportLines : String -> ExportOutcome -> List String
+accountExportLines did (ExportOutcome _ lock) = [
+  "account export: data directory lock: \{lockOutcomeText lock}",
+  accountExportLine did,
+]
+
+{- | The account an export wrote and where its bundle is, and that the bundle
+   holds the signing key. No secret. -}
+export
+accountExportLine : String -> String
+accountExportLine did =
+  "account export: exported \{did} to exports/\{did}/; it holds the account's signing key: move it off this machine and delete it here"
+
+{- | `pds account import --did D --hostname X` — host one account from its
+   bundle under `exports/D/`, with the server stopped
+   (`shell.account_import`).
+
+   It takes the data lock, so a running server refuses it, and refuses
+   everything the next start would refuse for the account before anything is
+   written. The key is placed first, then the account is built under
+   `data/accounts/.staging/` and published by one rename. It writes nothing
+   under `exports/`; it prints how it took the lock, then one line naming
+   the account, what the next start announces for it, and for a `did:web`
+   account the hostname that must reach this server, and no secret. -}
+accountImport : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
+accountImport rest = match parseArgs accountImportSpec rest
+  Err message => abort message
+  Ok parsed => match runAccountImportVerb parsed
+    Err refusal =>
+      abort "account import: \{accountImportRefusalMessage refusal}"
+    Ok outcome => each putStrLn (accountImportLines outcome)
+
+runAccountImportVerb : Args ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "exports/*", FileWrite "data/*", FileWrite "secrets/accounts/*"> Result ImportRefusal ImportOutcome
+runAccountImportVerb parsed = do
+  did <- admitAccountImport parsed
+  () <- mapErr ImportDataDir (requireDir dataDir)
+  runAccountImport
+    (flag "--force-lock" parsed)
+    dataDir
+    secretsAccountsDir
+    exportsDir
+    did
+
+{- | The DID `account import`'s flags name, admitted the way a start admits a
+   hosted one's: the DID by atproto syntax (the handle is the bundle's, which
+   the import admits with `makeAccount`), and a `did:web` DID against
+   `--hostname` by `requireDidHostnameCase`. Reads nothing. -}
+export
+admitAccountImport : Args -> Result ImportRefusal String
+admitAccountImport parsed = match parsed.positionals
+  stray :: _ =>
+    Err
+      (ImportUsage
+        "unexpected argument \{stray}: account import takes --did and --hostname, and no positional argument")
+  [] => do
+    did <- mapErr ImportUsage (required "--did" parsed)
+    hostname <- mapErr ImportUsage (required "--hostname" parsed)
+    () <- mapErr ImportAccountInvalid (validateDid did)
+    host <- mapErr ImportHostnameInvalid (makeHost hostname)
+    () <- mapErr
+      ImportDidHostnameCase
+      (requireDidHostnameCase did (hostName host))
+    Ok did
+
+{- | What `account import` prints on success: how it took the lock, then the
+   line naming the account. No secret. -}
+export
+accountImportLines : ImportOutcome -> List String
+accountImportLines (outcome@(ImportOutcome _ _ _ _ lock)) = [
+  "account import: data directory lock: \{lockOutcomeText lock}",
+  accountImportLine outcome,
+]
+
+{- | The account an import hosted, what the next start announces for it (never
+   a `#commit`), and for a `did:web` account the hostname that must reach this
+   server, as `account add` names it. No secret. -}
+export
+accountImportLine : ImportOutcome -> String
+accountImportLine (ImportOutcome did handle status _ _) =
+  let announced = match status
+    StatusDeactivated => "#account active=false status=deactivated"
+    _ => "#account active=true, #identity and #sync of its head"
+  let route = match stripPrefix "did:web:" did
+    Some host =>
+      "; \{did} is a did:web identity, so \{host} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")"
+    None => ""
+  "account import: imported \{did} with handle \{handle}; the next start announces it with \{announced}, and no #commit\{route}"
+
 -- The three status verbs, each over its place. Each takes the data lock, so
 -- a running server refuses it, and prints how it took the lock and what the
 -- next start announces, and no secret.
@@ -1915,9 +2057,10 @@ serve argv = match parseArgs serveSpec argv
 
    `keygen`, `upgrade-layout`, the `account` verbs and `--version` each
    finish inside one synchronous step and never reach `serve`. `account`
-   takes four sub-verbs, `add`, `deactivate`, `activate` and `delete`; any
-   other is refused. -}
-main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
+   takes six sub-verbs, `add`, `deactivate`, `activate`, `delete`, `export`
+   and `import`; any other is refused. `export` and `import` alone reach
+   `exports/`, which only `main` may read and write. -}
+main : <Clock, FileRead "data/*", FileRead "exports/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "exports/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 main = match args ()
   "keygen" :: rest => keygen rest
   "upgrade-layout" :: rest => upgradeLayout rest
@@ -1925,9 +2068,11 @@ main = match args ()
   "account" :: "deactivate" :: rest => accountDeactivate rest
   "account" :: "activate" :: rest => accountActivate rest
   "account" :: "delete" :: rest => accountDelete rest
+  "account" :: "export" :: rest => accountExport rest
+  "account" :: "import" :: rest => accountImport rest
   "account" :: _ =>
     abort
-      "account: the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]` and `account delete --did <did> [--force-lock]`"
+      "account: the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]`, `account delete --did <did> [--force-lock]`, `account export --did <did> [--force-lock]` and `account import --did <did> --hostname <host> [--force-lock]`"
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
   -- routing it through `parseArgs` would answer a version request with an
   -- unknown-flag rejection.

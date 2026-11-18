@@ -708,9 +708,231 @@ account is hosted again and ACTIVE, and its past events are in the restored log.
 A relay that saw `deleted` for the DID when the delete was announced has no way
 to know that. After restoring a backup older than a delete, run `pdsd account
 delete --did <did>` against the restored directory again (with the restored
-server stopped), and start it: the next start emits `deleted` once more.
-Backing up and restoring one account at a time is a later milestone; this
-procedure restores the whole directory or nothing.
+server stopped), and start it: the next start emits `deleted` once more. This
+procedure restores the whole directory or nothing. To bring back **one account**
+from a backup, cut its bundle out of the archive and import it into the live
+directory: "Backing up and restoring one account" below does that, and its
+restore-over-itself procedure makes the relays hear `deleted` first.
+
+## Backing up and restoring one account
+
+"Backup and restore" above takes the whole directory: every account, the event
+log and the secrets, or nothing. Two verbs move **one** account instead:
+
+- `pdsd account export --did <did>` writes the account's repository, blobs,
+  preferences, credential and signing key to a bundle under `exports/<did>/`;
+- `pdsd account import --did <did> --hostname <server-hostname>` hosts the
+  account from a bundle under `exports/<did>/`, in this data directory or in
+  another server's.
+
+Both are run **with the server stopped**, as the service account and from
+`/opt/pds`, like `account add`: each takes the data-directory lock, and a
+running server refuses it with everything as it was. `--force-lock` means what
+it means for `account add` (step 4 there). Neither verb prints a secret.
+
+**The bundle.** It is the deployment's own layout restricted to one account, so
+the same paths name the same things:
+
+```text
+exports/<did>/data/accounts/<did>/     blobs  blocks  credential  genesis  handle  head  preferences  status
+exports/<did>/secrets/accounts/<did>/key.hex
+```
+
+`preferences` and `status` are there when the account has them. The bundle holds what a start would
+serve for the account and nothing else: no `sessions`, no `password` file, no
+leftover `*.tmp` or `blocks/.staging`, no tombstone and none of the event log.
+An import writes the account from the bundle's values and never copies a file
+across, so none of those can reach the server it is imported into.
+
+A blob is carried only if a start would serve it. A blob whose `.mime` sidecar
+is not a media type of the shape `type/subtype` is dropped, silently, every time
+the server loads its blobs, so an export does not write it and an import cannot
+bring it back. "Byte-identical blobs" holds for the blobs the server was serving.
+
+**A bundle holds the account's signing key.** Whoever has the bundle can sign
+commits as the account. So `exports/` is made **once, by the operator, at
+`0700`**, and the verbs refuse it if it is missing or readable by any other
+account (they cannot create it: nothing in the language can give a directory its
+mode). Move each bundle off the machine as soon as it is written, encrypt it
+where it is kept, and delete it here:
+
+```sh
+install -d -m 0700 -o pds -g pds /opt/pds/exports
+```
+
+`exports/` may be a symbolic link to a directory on another disk: the verbs
+follow a link at `exports/` itself (the `0700` they check is the target's), and
+refuse any link below it that leaves `exports/`.
+
+### Export
+
+```sh
+systemctl stop pds
+cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account export --did did:web:<hostname>
+```
+
+It prints how it took the data lock, then one line, and writes
+`exports/did:web:<hostname>/`:
+
+```text
+account export: data directory lock: acquired
+account export: exported did:web:<hostname> to exports/did:web:<hostname>/; it holds the account's signing key: move it off this machine and delete it here
+```
+
+The bundle is built in `exports/.staging/` and published by one rename, so
+`exports/<did>/` is either absent or whole. A re-run after an interrupted export
+removes what it left in `exports/.staging/<did>/` and builds the bundle again
+from the account as it is then. An export never overwrites a bundle:
+move the old one off the box or remove it first. It refuses a DID this server
+does not host, a deleted one (naming the tombstone), an account whose directory
+is a link, an account the next start would refuse (it reads the account the way
+a start does), and a `secrets/accounts/<did>/password` still lying beside the
+credential. Every refusal is made before anything is written.
+
+Start the server again (`systemctl start pds`): an export changes nothing the
+server serves.
+
+### Import
+
+An import needs a server that can hold the account:
+
+1. **A session-token secret, a `secrets/accounts/` directory and `exports/`.** A
+   server that has run `keygen` has the first two. A data directory that has not
+   needs them first, because the import places the account's key under
+   `secrets/accounts/` and will not make that directory; `exports/` is made at
+   `0700` as above:
+
+   ```sh
+   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd keygen --token-secret
+   install -d -o pds -g pds /opt/pds/secrets/accounts
+   install -d -m 0700 -o pds -g pds /opt/pds/exports
+   ```
+
+2. **The bundle at `exports/<did>/`**, with its modes kept (the key is `0600` and
+   a wider one is refused): see "Migrating to another server" and "Cutting a
+   bundle from a whole backup" below.
+3. **For a `did:web` account, its hostname reaching this server**: steps 1 to 3
+   of "Adding an account" (DNS, the Caddy site, the certificate).
+
+Then, with the server stopped:
+
+```sh
+cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd account import \
+  --did did:web:<hostname> --hostname <server-hostname>
+```
+
+`--hostname` is the server's, as for `account add`. The handle is the bundle's:
+there is no `--handle`. The verb prints how it took the data lock, then one
+line, and no secret:
+
+```text
+account import: data directory lock: acquired
+account import: imported did:web:<hostname> with handle <handle>; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit; did:web:<hostname> is a did:web identity, so <hostname> must route to this server (docs/ops/PDS-DEPLOY.md § "Adding an account")
+```
+
+It places the key at `secrets/accounts/<did>/key.hex`, builds the account under
+`data/accounts/.staging/<did>/` and publishes it by one rename. The account is
+then in the state the next start announces: its `genesis` file says `complete`
+(the repository already exists, so there is no genesis `#commit` to emit) and
+its `status` file says `active unplanned`, or `deactivated unplanned` if the
+bundle was deactivated. The bundle's sessions and its progress are never
+carried: an imported account has no session, and its users log in again with
+their password.
+
+An import refuses what the next start would refuse, before it writes anything:
+a DID that is already hosted, a bundle whose repository does not load under its
+own key, a handle another account holds, a staged event-log entry
+(`data/events/.staged`: start the server once and stop it), a key already in
+place that is not the bundle's, and blobs over the server's caps.
+
+Start the server (`systemctl start pds`) and verify as in "Adding an account",
+swapping the genesis events for the announcement below.
+
+**An interrupted import.** If the verb is killed, or the box loses power, **run
+the same command again**: each step is resumable (the key is placed first, then
+the account is staged, then published), and a re-run finishes the import. The
+re-run removes what the first run staged under `data/accounts/.staging/<did>/`
+and builds the account again from the bundle as it is then. If the
+first run had already published the account, the re-run says
+`… is already hosted` and writes nothing, and the next start announces the
+account once. Do not `account add` the same DID before the re-run: an add in that
+window (with a password file written by hand) removes what the import staged and
+creates a new, empty account under the bundle's key, and the re-run then says
+`already hosted`, so what is served is the new empty repository and not the
+bundle's.
+
+### What relays see
+
+The next start after an import emits, in this order, `#account` with
+`active=true`, `#identity` and `#sync` of the account's head, and no `#commit`
+(an imported deactivated account emits `#account` with `active=false
+status=deactivated` alone). The `#sync`'s `rev` is the rev of the head the
+bundle carried, and `getRepoStatus` says the same `rev`. A write after the
+import is a `#commit` whose `since` is that `rev`. That is the sequence the
+reference PDS emits for an account that is activated after its repository is
+imported; it is inferred from that code and **was not run against a relay**.
+The activation of a deactivated account (`account activate`) emits the same
+three events.
+
+### Restoring one account over itself
+
+A bundle, or an older whole backup cut into a bundle, restores an account that
+is still hosted. The import refuses a DID that is hosted, so the account is
+deleted first, and the relays are told so: they see `deleted`, then the
+activation, rather than meeting a `#sync` whose head is older than the one they
+hold (inferred from the protocol; not run against a relay). With the server
+stopped, as the service account and from `/opt/pds`:
+
+```sh
+systemctl stop pds
+runuser -u pds -- /opt/pds/current/pdsd account delete --did <did>
+systemctl start pds       # emits '#account active=false status=deleted' once
+systemctl stop pds
+cat data/accounts/.deleted/<did>/status        # deleted complete
+runuser -u pds -- rm -r data/accounts/.deleted/<did>
+runuser -u pds -- /opt/pds/current/pdsd account import --did <did> --hostname <server-hostname>
+systemctl start pds       # emits #account active=true, #identity, #sync
+```
+
+Remove the tombstone **only once its `status` reads `deleted complete`**. The
+import refuses a tombstone in any capitals, and says which remedy applies: for a
+deletion no start has announced yet it asks for a start first, because removing
+the tombstone then would lose the `deleted` event for good; for an announced one
+it asks for the tombstone to be removed by hand.
+
+### Migrating to another server
+
+The other server has its own data directory, event log and session-token secret.
+Export on this one, copy the bundle to the other with its modes (`tar` over
+`ssh` does; so does `rsync -a`), and import there:
+
+```sh
+cd /opt/pds && tar -C exports -cpf - did:web:<hostname> \
+  | ssh <other-box> 'cd /opt/pds && runuser -u pds -- tar -xpf - -C exports'
+```
+
+On the other box, prepare it as under "Import" and run `account import` with
+**its** `--hostname`. The imported account is announced there as a new
+`#account`, `#identity` and `#sync`, from that server's log. A session token
+minted by the first server is refused by the second (a different secret), and
+its holders log in again. Both servers serve the account until the first one
+runs `account delete` for it; do not leave both reachable under one hostname.
+
+### Cutting a bundle from a whole backup
+
+A whole-directory backup (`tar -cpf … -C /opt/pds data secrets`, "Backup and
+restore") holds each account's directory and key at the bundle's own paths, so
+one account's bundle is two members of it:
+
+```sh
+cd /opt/pds && runuser -u pds -- mkdir exports/did:web:<hostname>
+runuser -u pds -- tar -xpf /backup/pds-<stamp>.tar -C exports/did:web:<hostname> \
+  data/accounts/did:web:<hostname> secrets/accounts/did:web:<hostname>/key.hex
+```
+
+`-p` keeps the key at `0600`. The account's `sessions` file comes out with it
+and is ignored by the import. Then import as above, into this data directory
+(after the delete under "Restoring one account over itself") or another's.
 
 ## Scheduled encrypted backups
 
@@ -1143,6 +1365,10 @@ emits them: an `#identity`, an `#account`, a `#commit` and a `#sync` event,
 after any account that was already waiting. The sequence is the whole of
 it, from `/opt/pds`; the numbered steps below are the order to run them in.
 
+`account add` makes a new, empty repository under a new key. To host an account
+that already has one, from a bundle or from a backup, see "Backing up and
+restoring one account".
+
 **Why a hostname of its own.** An account's DID is `did:web:<hostname>`, and
 anyone who has to verify it, a relay included, resolves it by fetching
 `https://<hostname>/.well-known/did.json`. atproto accepts only
@@ -1401,8 +1627,8 @@ killed and run again.
 | Verb | What it does | What the next start emits |
 |---|---|---|
 | `pdsd account deactivate --did <did>` | Keeps the account's directory and key, and stops serving its content: reads of its repository answer `RepoDeactivated`, its writes are refused, `getRepoStatus` and `listRepos` say `active: false, status: "deactivated"`, and a login answers with `active: false`. | `#account` with `active=false status=deactivated`, after any account's genesis events that are still owed. |
-| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then a `#sync` of the account's head. |
-| `pdsd account delete --did <did>` | Takes the account out of the hosted set, removes its repository, blobs, sessions, credential and handle, and removes its signing key and password file. Leaves a tombstone. **Not reversible** (see "Backup and restore"). | `#account` with `active=false status=deleted`, once. |
+| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then an `#identity` naming the account's DID and handle, then a `#sync` of the account's head. |
+| `pdsd account delete --did <did>` | Takes the account out of the hosted set, removes its repository, blobs, sessions, credential and handle, and removes its signing key and password file. Leaves a tombstone. **Not reversible on this server** except from a bundle or a backup ("Backing up and restoring one account"). | `#account` with `active=false status=deleted`, once. |
 
 `--force-lock` is the same flag, with the same meaning, as for `account add`
 (step 4 there): for a lock a dead server left behind, never a substitute for
@@ -1431,7 +1657,7 @@ stopping the server.
    ```
 
    `activate` prints `… is active; the next start emits #account active=true,
-   then a #sync of its head`. `delete` prints:
+   then an #identity and a #sync of its head`. `delete` prints:
 
    ```text
    account delete: did:web:<hostname> is deleted: its content, key and password are removed, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; the next start emits #account active=false status=deleted
@@ -1439,10 +1665,12 @@ stopping the server.
 
    Running a verb over an account already in the state it asks for exits 0,
    says `is already deactivated` (or `active`, or `deleted`) and writes
-   nothing, not even the lock. An `activate` run before any start has announced
-   an earlier `deactivate` cancels it: the account is active again and the next
-   start emits nothing for it. `deactivate` over an unannounced `activate` is
-   the mirror.
+   nothing, not even the lock. `activate` over a `deactivate`, or `deactivate`
+   over an `activate`, that no start has announced yet is refused with nothing
+   written: the account's `status` file holds the status the next start is to
+   announce, and it says so (`… status file holds deactivated, which no start has
+   announced yet …`). Start the server once and stop it, then run the verb
+   again.
 
    🚨 **Run it as the service account, never as root.** This is the mechanism
    "Adding an account" step 7 measured: a file the verb creates as root under
@@ -1486,8 +1714,8 @@ grep -a -oE 'deactivated|deleted' "$f" | sort | uniq -c
   log: the one `#account` event. (curl stops at its time limit with exit 28, as
   in "Adding an account".)
 - After `activate`, `getRepoStatus` answers `{"did":"<did>","active":true,"rev":"<rev>"}`,
-  and the log holds an `#account` and a `#sync` event for the DID after the
-  deactivation.
+  and the log holds an `#account`, an `#identity` and a `#sync` event for the
+  DID after the deactivation.
 - After a `delete`, `getRepoStatus` and `getRepo` for the DID answer `400`
   `RepoNotFound`, as for a DID never hosted; `/.well-known/did.json` and
   `/.well-known/atproto-did` at the account's host answer `404`; its login
@@ -1525,6 +1753,13 @@ cd /opt/pds && runuser -u pds -- rm -r data/accounts/.deleted/did:web:<hostname>
 The next start emits a new genesis quartet for it. That is a new repository
 under a new key, not the old one restored. Whether a relay that has seen
 `deleted` for the DID takes it back was not run against a relay.
+
+To host the DID again with its **old** repository, key and credential, restore it
+from a bundle or a backup instead: remove the tombstone as above, once its
+`status` reads `deleted complete`, and run `account import` ("Backing up and
+restoring one account"). The import refuses the DID while the tombstone exists,
+in any capitals, and names which of the two remedies applies. The next start
+then emits `#account`, `#identity` and `#sync`, and no genesis quartet.
 
 A delete does not purge the DID's past events: they stay in the event log
 until its retention (three days) sweeps them, which is the time-limited

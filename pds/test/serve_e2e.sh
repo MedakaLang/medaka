@@ -4379,7 +4379,7 @@ ma_stop
 MA="$MA_SAVED"
 ma_pass "force-lock over a live server: the add succeeded ('taken with --force-lock'), the server exited $MA_FORCE_RC within ${MA_FORCE_SECONDS}s naming gen.1 and gen.2, and the restart emitted B's quartet once at seq 5..8 behind A's"
 
-# Usage. `account` takes four sub-verbs: another, or none, is a usage error
+# Usage. `account` takes six sub-verbs: another, or none, is a usage error
 #    that writes nothing.
 mubefore=$(ma_state)
 for MA_ARGS in 'bogus' ''; do
@@ -4387,12 +4387,12 @@ for MA_ARGS in 'bogus' ''; do
   (cd "$MA" && exec "$WORK/pdsd" account $MA_ARGS) \
     >"$WORK/ma_usage.out" 2>"$WORK/ma_usage.err" || MA_RC=$?
   [ "$MA_RC" -eq 1 ] || fail "two accounts: 'account $MA_ARGS' exited $MA_RC, not 1"
-  grep -Fq 'the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]` and `account delete --did <did> [--force-lock]`' "$WORK/ma_usage.err" \
-    || fail "two accounts: 'account $MA_ARGS' did not name the four sub-verbs: $(cat "$WORK/ma_usage.err")"
+  grep -Fq 'the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]`, `account delete --did <did> [--force-lock]`, `account export --did <did> [--force-lock]` and `account import --did <did> --hostname <host> [--force-lock]`' "$WORK/ma_usage.err" \
+    || fail "two accounts: 'account $MA_ARGS' did not name the six sub-verbs: $(cat "$WORK/ma_usage.err")"
   [ ! -s "$WORK/ma_usage.out" ] || fail "two accounts: 'account $MA_ARGS' printed to stdout"
 done
 [ "$(ma_state)" = "$mubefore" ] || fail 'two accounts: an unknown account sub-verb changed the tree'
-ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming add, deactivate, activate and delete, print nothing on stdout and change nothing"
+ma_pass "usage: 'pdsd account bogus' and bare 'pdsd account' exit 1 naming add, deactivate, activate, delete, export and import, print nothing on stdout and change nothing"
 
 # ── an account stops being hosted, driven through the built binary ──────────
 #
@@ -4647,7 +4647,7 @@ sa_done sa_act_b activate "$SA_DID_B" 'is active'
   || fail "account status: B's status file is not 'active unplanned': $(cat "$MA/data/accounts/$SA_DID_B/status")"
 ma_start sa_serve4
 require_empty "$WORK/sa_serve4.err" 'account status: the start after activate'
-printf 'event 15 #account %s active=true\nevent 16 #sync %s\n' "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
+printf 'event 15 #account %s active=true\nevent 16 #identity %s\nevent 17 #sync %s\n' "$SA_DID_B" "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
 sa_log sa_act_log "$WORK/sa_want"
 [ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
   || fail "account status: B's status file after the start is not 'active complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
@@ -4661,11 +4661,11 @@ sa_login sa_b_login2 "$SA_DID_B" "$SA_PW_B"
 sa_graded sa_b_login2 200 '"accessJwt"' '"active":false'
 SA_TOKEN_B=$(sa_token sa_b_login2)
 ma_live sa_live_b "$SA_TOKEN_B" "$SA_DID_B" e2estopb1
-[ "$(cat "$WORK/sa_live_b.events")" = "event 17 #commit $SA_DID_B" ] \
-  || fail "account status: B's write after activation was not B's #commit at seq 17: $(cat "$WORK/sa_live_b.events")"
-printf 'event 17 #commit %s\n' "$SA_DID_B" >> "$WORK/sa_want"
+[ "$(cat "$WORK/sa_live_b.events")" = "event 18 #commit $SA_DID_B" ] \
+  || fail "account status: B's write after activation was not B's #commit at seq 18: $(cat "$WORK/sa_live_b.events")"
+printf 'event 18 #commit %s\n' "$SA_DID_B" >> "$WORK/sa_want"
 ma_stop
-sa_pass "activate B: the next start emitted '#account active=true' then '#sync' for B at seq 15 and 16 (status file active unplanned -> active complete); getRepoStatus said active:true with a rev, getLatestCommit was served, B's login no longer said active:false, and B's createRecord landed as #commit seq 17"
+sa_pass "activate B: the next start emitted '#account active=true', '#identity' and '#sync' for B at seq 15, 16 and 17 (status file active unplanned -> active complete); getRepoStatus said active:true with a rev, getLatestCommit was served, B's login no longer said active:false, and B's createRecord landed as #commit seq 18"
 
 # ── 3. delete C, then the start ─────────────────────────────────────────────
 SA_C_KEY_OLD=$(cat "$MA/secrets/accounts/$SA_DID_C/key.hex")
@@ -4685,7 +4685,7 @@ ma_start sa_serve5
 require_empty "$WORK/sa_serve5.err" 'account status: the start after delete'
 grep -Fq 'serve: config accounts=2 ' "$WORK/sa_serve5.out" \
   || fail "account status: the start after delete did not host two accounts: $(cat "$WORK/sa_serve5.out")"
-printf 'event 18 #account %s active=false status=deleted\n' "$SA_DID_C" >> "$WORK/sa_want"
+printf 'event 19 #account %s active=false status=deleted\n' "$SA_DID_C" >> "$WORK/sa_want"
 sa_log sa_del_log "$WORK/sa_want"
 [ "$(cat "$MA/$SA_TOMB_C/status")" = 'deleted complete' ] \
   || fail "account status: the tombstone's status after the start is not 'deleted complete': $(cat "$MA/$SA_TOMB_C/status")"
@@ -4716,7 +4716,7 @@ ma_stop
 ma_start sa_serve6
 sa_log sa_del_again "$WORK/sa_want"
 ma_stop
-sa_pass "delete C: the verb removed secrets/accounts/C and left a tombstone holding only its status (deleted unplanned), running it again was 'already deleted' with a byte-identical tree, and deactivate over the tombstone was refused; the next start emitted '#account active=false status=deleted' for C once at seq 18 (tombstone status deleted complete) and a further start added nothing; through the binary getRepoStatus, getRepo and getRecord for C were RepoNotFound 400, did.json and atproto-did at C's host were 404, C's login by handle and by DID was byte-identical to an unknown identifier's, and listRepos omitted C"
+sa_pass "delete C: the verb removed secrets/accounts/C and left a tombstone holding only its status (deleted unplanned), running it again was 'already deleted' with a byte-identical tree, and deactivate over the tombstone was refused; the next start emitted '#account active=false status=deleted' for C once at seq 19 (tombstone status deleted complete) and a further start added nothing; through the binary getRepoStatus, getRepo and getRecord for C were RepoNotFound 400, did.json and atproto-did at C's host were 404, C's login by handle and by DID was byte-identical to an unknown identifier's, and listRepos omitted C"
 
 # ── 4. re-add C ─────────────────────────────────────────────────────────────
 ma_keygen "$MA" "$SA_DID_C" c.stop.test
@@ -4731,14 +4731,14 @@ ma_start sa_serve7
 require_empty "$WORK/sa_serve7.err" 'account status: the start after the re-add'
 grep -Fq 'serve: config accounts=3 ' "$WORK/sa_serve7.out" \
   || fail "account status: the start after the re-add did not host three accounts: $(cat "$WORK/sa_serve7.out")"
-sa_quartet 19 "$SA_DID_C" >> "$WORK/sa_want"
+sa_quartet 20 "$SA_DID_C" >> "$WORK/sa_want"
 sa_log sa_readd_log "$WORK/sa_want"
 sa_login sa_c_login2 "$SA_DID_C" "$SA_PW_C2"
 sa_graded sa_c_login2 200 '"accessJwt"' '"active":false'
 sa_get sa_c_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_C"
 sa_graded sa_c_status2 200 '"active":true'
 ma_stop
-sa_pass "re-add C: account add was refused naming $SA_TOMB_C/ with data/ and secrets/ byte-identical; once that tombstone was removed by hand, and a new key made by keygen, the add succeeded and the next start emitted C's new quartet at seq 19..22 behind the deleted event; C logged in with the new password and getRepoStatus said active:true"
+sa_pass "re-add C: account add was refused naming $SA_TOMB_C/ with data/ and secrets/ byte-identical; once that tombstone was removed by hand, and a new key made by keygen, the add succeeded and the next start emitted C's new quartet at seq 20..23 behind the deleted event; C logged in with the new password and getRepoStatus said active:true"
 
 # ── 5. the refusals ─────────────────────────────────────────────────────────
 # Each leaves data/ and secrets/ byte-identical. (The verbs against a running
@@ -4770,18 +4770,20 @@ for SA_VERB in deactivate activate delete; do
   sa_refused "sa_unknown_$SA_VERB" 'did:web:nobody.stop.test is not hosted here' "$SA_VERB" did:web:nobody.stop.test
 done
 # Already in that state: exit 0 and not one byte differs. B's deactivation
-# changes the tree once; a second run, and the activation that cancels it
-# before any start announced it, follow.
+# changes the tree once; a second run follows, then each verb over a status
+# no start has announced, which is refused.
 sa_noop sa_act_a_again activate "$SA_DID_A" active
 sa_verb sa_deact_b2 deactivate "$SA_DID_B"
 sa_done sa_deact_b2 deactivate "$SA_DID_B" 'is deactivated'
 sa_noop sa_deact_b_again deactivate "$SA_DID_B" deactivated
-sa_verb sa_cancel_b activate "$SA_DID_B"
-[ "$RC" -eq 0 ] || fail "account status: activate over an unannounced deactivation refused: $(cat "$WORK/sa_cancel_b.err")"
-[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
-  || fail "account status: the cancelling activate wrote '$(cat "$MA/data/accounts/$SA_DID_B/status")', not 'active complete'"
-sa_noop sa_act_b_again activate "$SA_DID_B" active
-sa_pass "refusals, each leaving data/ and secrets/ byte-identical: delete over a staged event-log entry, delete over B's open genesis plan, all three verbs over B's open status plan, and an unknown DID for each verb; 'already in that state' exits 0 with the whole tree (lock included) byte-identical for activate over active A, a second deactivate of B and a second activate, and an activate over B's unannounced deactivation cancels it (status active complete)"
+sa_refused sa_unannounced_activate "$SA_DID_B's status file holds deactivated, which no start has announced yet" activate "$SA_DID_B"
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: the refused activate left '$(cat "$MA/data/accounts/$SA_DID_B/status")', not 'deactivated unplanned'"
+cp -p "$MA/data/accounts/$SA_DID_B/status" "$WORK/sa_status.unplanned"
+printf 'active unplanned\n' > "$MA/data/accounts/$SA_DID_B/status"
+sa_refused sa_unannounced_deactivate "$SA_DID_B's status file holds active, which no start has announced yet" deactivate "$SA_DID_B"
+cp -p "$WORK/sa_status.unplanned" "$MA/data/accounts/$SA_DID_B/status"
+sa_pass "refusals, each leaving data/ and secrets/ byte-identical: delete over a staged event-log entry, delete over B's open genesis plan, all three verbs over B's open status plan, and an unknown DID for each verb; 'already in that state' exits 0 with the whole tree (lock included) byte-identical for activate over active A and a second deactivate of B; and, over a status no start has announced, activate over B's deactivated unplanned and deactivate over an active unplanned, each refused as unannounced"
 
 # ── 6. SIGKILL during the start that emits a status event ───────────────────
 # sa_kill_start <label> <status before>: start pdsd over $MA and SIGKILL it as
@@ -4803,12 +4805,12 @@ sa_kill_start() {
   SERVER_PID=""
   SA_KILLED="'$(cat "$MA/data/accounts/$SA_DID_B/status")' with $(ls -1 "$MA/data/events/entries" | wc -l | tr -d ' ') entries"
 }
-sa_verb sa_kill_deact deactivate "$SA_DID_B"
-sa_done sa_kill_deact deactivate "$SA_DID_B" 'is deactivated'
+[ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated unplanned' ] \
+  || fail "account status: B's status file is not the unannounced deactivation section 5 left: $(cat "$MA/data/accounts/$SA_DID_B/status")"
 sa_kill_start sa_kill1 'deactivated unplanned'
 SA_KILLS="[$SA_KILLED]"
 ma_start sa_kill1b
-printf 'event 23 #account %s active=false status=deactivated\n' "$SA_DID_B" >> "$WORK/sa_want"
+printf 'event 24 #account %s active=false status=deactivated\n' "$SA_DID_B" >> "$WORK/sa_want"
 sa_log sa_kill1_log "$WORK/sa_want"
 [ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'deactivated complete' ] \
   || fail "account status: after the kill and restart B's status is not 'deactivated complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
@@ -4830,14 +4832,14 @@ sa_done sa_kill_act activate "$SA_DID_B" 'is active'
 sa_kill_start sa_kill2 'active unplanned'
 SA_KILLS="$SA_KILLS [$SA_KILLED]"
 ma_start sa_kill2b
-printf 'event 24 #account %s active=true\nevent 25 #sync %s\n' "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
+printf 'event 25 #account %s active=true\nevent 26 #identity %s\nevent 27 #sync %s\n' "$SA_DID_B" "$SA_DID_B" "$SA_DID_B" >> "$WORK/sa_want"
 sa_log sa_kill2_log "$WORK/sa_want"
 [ "$(cat "$MA/data/accounts/$SA_DID_B/status")" = 'active complete' ] \
   || fail "account status: after the kill and restart B's status is not 'active complete': $(cat "$MA/data/accounts/$SA_DID_B/status")"
 sa_get sa_kill_status2 "/xrpc/com.atproto.sync.getRepoStatus?did=$SA_DID_B"
 sa_graded sa_kill_status2 200 '"active":true' '"status"'
 ma_stop
-sa_pass "SIGKILL during the start that emits a status event: killed with B's status file and the promoted entries at $SA_KILLS, a restart converged each time and the log from 0 holds '#account active=false status=deactivated' for B once (seq 23), then '#account active=true' and '#sync' once each (seq 24, 25), nothing after; each status file ended complete, and the restarted server served B as deactivated, then as active"
+sa_pass "SIGKILL during the start that emits a status event: killed with B's status file and the promoted entries at $SA_KILLS, a restart converged each time and the log from 0 holds '#account active=false status=deactivated' for B once (seq 24), then '#account active=true', '#identity' and '#sync' once each (seq 25, 26, 27), nothing after; each status file ended complete, and the restarted server served B as deactivated, then as active"
 
 # ── 7. stats ────────────────────────────────────────────────────────────────
 # Read from the first report of the start with B deactivated (a hosted account
@@ -4888,4 +4890,658 @@ MA="$MA_SAVED"
 sa_pass "open plan first across kinds: with B holding 'deactivated planned 1 13' and A, which sorts before it, deactivated by the verb, one start emitted B's '#account active=false status=deactivated' at seq 13 and A's at seq 14, both status files complete and both served as deactivated, nothing lost"
 echo "serve_e2e: the account-status section took $(($(date +%s) - SA_T0))s"
 
-echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds, and two accounts made by `pdsd account add` (a fresh directory, then layout 2) refused every unadmittable third with the tree untouched, started with both quartets in one contiguous log, logged in by handle and by DID, wrote into their own repositories and no other, answered did.json and atproto-did by Host, paged listRepos by an exclusive cursor, survived a SIGKILL with no second quartet, took a third account added while stopped exactly once, and resolved an open genesis plan before an added account that sorts ahead of it, and then stopped hosting accounts through the operator verbs: a deactivation emitting one #account active=false status=deactivated once while getRepoStatus, getRepo, listRepos and the session routes agreed with it and the account'"'"'s directory stayed untouched, an activation emitting #account and #sync, a delete leaving a tombstone, no secret and an answer indistinguishable from an unknown DID'"'"'s, a re-add refused until that tombstone was removed, every refusal leaving both trees byte-identical, a SIGKILL during the start that emits a status event converging with the event once, and an open plan resolved first across kinds'
+# ── one account is backed up and restored, driven through the built binary ──
+#
+# Three accounts made by `pdsd account add`, each scenario run with the server
+# stopped between its verbs, as an operator runs them. Every scenario that
+# grades what a start emitted also grades the serving path through the same
+# binary for the same account, because the event log and the routes read the
+# account's state from different places. The firehose is read with the
+# `events-revs` mode, which states an `#account` event's hosting status and the
+# revision a `#commit` or `#sync` event carries; each scenario prints one PASS
+# line carrying the values it graded.
+
+BK_T0=$(date +%s)
+BK="$WORK/backup-one"
+BK2="$WORK/backup-two"
+BK_DID_A='did:web:a.bk.test'
+BK_DID_B='did:web:b.bk.test'
+BK_DID_C='did:web:c.bk.test'
+BK_PW_A='alpha backup password'
+BK_PW_B='bravo backup password'
+BK_PW_C='charlie backup password'
+mkdir -p "$BK/data"
+MA="$BK"
+
+bk_pass() {
+  printf 'PASS: one account is backed up and restored, %s\n' "$1"
+}
+
+# bk_state: what a refused verb must leave as found: data/ (the lock aside, a
+# running server rewrites its heartbeat), secrets/ and exports/.
+bk_state() {
+  ma_state
+  if [ -d "$MA/exports" ]; then
+    tree_digest "$MA/exports/"
+  else
+    echo 'no exports/'
+  fi
+}
+
+# bk_content: data/ without its lock, secrets/ and exports/: what a verb that
+# only reads the account leaves as found, the lock generation it takes aside.
+bk_content() {
+  tree_digest_but_lock "$MA/data"
+  tree_digest "$MA/secrets"
+  if [ -d "$MA/exports" ]; then
+    tree_digest "$MA/exports/"
+  else
+    echo 'no exports/'
+  fi
+}
+
+# bk_refused <label> <needle> <verb> <did> [flags...]: the verb is refused,
+# names <needle>, prints nothing on stdout, and leaves data/, secrets/ and
+# exports/ as found.
+bk_refused() {
+  brlabel=$1
+  brneedle=$2
+  shift 2
+  brbefore=$(bk_state)
+  sa_verb "$brlabel" "$@"
+  [ "$RC" -ne 0 ] || fail "backup: $brlabel was accepted: $(cat "$WORK/$brlabel.out")"
+  grep -Fq -e "$brneedle" "$WORK/$brlabel.err" \
+    || fail "backup: $brlabel does not say '$brneedle': $(cat "$WORK/$brlabel.err")"
+  [ ! -s "$WORK/$brlabel.out" ] || fail "backup: refused $brlabel printed to stdout: $(cat "$WORK/$brlabel.out")"
+  [ "$(bk_state)" = "$brbefore" ] \
+    || fail "backup: the refused $brlabel changed data/, secrets/ or exports/"
+}
+
+# bk_done <label> <what>: the verb succeeded, said how it took the data lock
+# and <what> on its stdout, wrote nothing to stderr and printed no secret.
+bk_done() {
+  [ "$RC" -eq 0 ] || fail "backup: $1 refused: $(cat "$WORK/$1.err")"
+  grep -Fq -e "$2" "$WORK/$1.out" \
+    || fail "backup: $1 did not say '$2': $(cat "$WORK/$1.out")"
+  grep -Eq '^account (export|import): data directory lock: [a-z]' "$WORK/$1.out" \
+    || fail "backup: $1 did not say how it took the data lock: $(cat "$WORK/$1.out")"
+  [ ! -s "$WORK/$1.err" ] || fail "backup: $1 wrote to stderr: $(cat "$WORK/$1.err")"
+  if grep -Fq -e key.hex -e "$BK_PW_A" -e "$BK_PW_B" -e "$BK_PW_C" "$WORK/$1.out"; then
+    fail "backup: $1 printed a secret: $(cat "$WORK/$1.out")"
+  fi
+}
+
+# bk_log <label> <want file>: the whole log from cursor 0 is <want file> once
+# each line's rev= and since= are set aside, and nothing follows it. The
+# revisions are in $WORK/<label>.full, for bk_field.
+bk_log() {
+  blcount=$(wc -l < "$2" | tr -d ' ')
+  blrc=0
+  subclient events-revs "$MA_PORT" 0 "$blcount" quiet \
+    >"$WORK/$1.out" 2>"$WORK/$1.err" || blrc=$?
+  [ "$blrc" -eq 0 ] \
+    || fail "backup: reading $blcount events ($1) failed: $(cat "$WORK/$1.out" "$WORK/$1.err")"
+  grep '^event ' "$WORK/$1.out" > "$WORK/$1.full" || true
+  sed -e 's/ rev=[^ ]*//' -e 's/ since=[^ ]*//' "$WORK/$1.full" > "$WORK/$1.events"
+  cmp -s "$WORK/$1.events" "$2" \
+    || fail "backup: the log ($1) is not the expected one: $(cat "$WORK/$1.events") (wanted $(cat "$2"))"
+}
+
+# bk_field <label> <seq> <field>: the value of <field> (rev or since) on event
+# <seq> of the log bk_log read as <label>.
+bk_field() {
+  awk -v s="$2" -v f="$3=" '$2 == s { for (i = 1; i <= NF; i++) if (index($i, f) == 1) print substr($i, length(f) + 1) }' \
+    "$WORK/$1.full"
+}
+
+# bk_status_rev <label>: the rev a getRepoStatus answer (sa_get) carries.
+bk_status_rev() {
+  sed -n 's/.*"rev":"\([^"]*\)".*/\1/p' "$WORK/$1.got" | head -1
+}
+
+# bk_serves <label> <did> <host or -> <password> <getRepo digest>: the serving
+# path answers for an ACTIVE account the way its record says: getRepo's digest
+# is <digest>, getRepoStatus is active with a rev (in $WORK/<label>.rev),
+# did.json and atproto-did answer at <host> (a did:web account's), and the
+# password logs in by DID, the access and refresh tokens it returns in
+# BK_ACCESS and BK_REFRESH.
+bk_serves() {
+  bsrepo=$(client repo-digest "$MA_PORT" "$2") \
+    || fail "backup: $1: getRepo for $2 failed"
+  [ "$bsrepo" = "$5" ] \
+    || fail "backup: $1: getRepo for $2 is '$bsrepo', not the '$5' it was before"
+  sa_get "$1_status" "/xrpc/com.atproto.sync.getRepoStatus?did=$2"
+  sa_graded "$1_status" 200 '"active":true' '"status"'
+  bk_status_rev "$1_status" > "$WORK/$1.rev"
+  [ -s "$WORK/$1.rev" ] || fail "backup: $1: getRepoStatus for $2 carries no rev: $(cat "$WORK/$1_status.got")"
+  if [ "$3" != - ]; then
+    client get "$MA_PORT" "$3" /.well-known/did.json > "$WORK/$1.didjson" \
+      || fail "backup: $1: GET did.json at $3"
+    [ "$(sed -n 1p "$WORK/$1.didjson")" = status=200 ] && grep -Fq "\"id\":\"$2\"" "$WORK/$1.didjson" \
+      || fail "backup: $1: did.json at $3 is not $2's: $(cat "$WORK/$1.didjson")"
+    client get "$MA_PORT" "$3" /.well-known/atproto-did > "$WORK/$1.atdid" \
+      || fail "backup: $1: GET atproto-did at $3"
+    [ "$(sed -n 1p "$WORK/$1.atdid")" = status=200 ] && grep -Fq "$2" "$WORK/$1.atdid" \
+      || fail "backup: $1: atproto-did at $3 is not $2: $(cat "$WORK/$1.atdid")"
+  fi
+  bspair=$(client login "$MA_PORT" "$2" "$4") \
+    || fail "backup: $1: the password does not log in to $2"
+  BK_ACCESS=${bspair%% *}
+  BK_REFRESH=${bspair#* }
+}
+
+# bk_refresh <token>: refreshSession presented with <token>; the status line
+# and the body are in $WORK/bk_refresh.got.
+bk_refresh() {
+  : > "$WORK/bk_empty.json"
+  client post-body "$MA_PORT" "$1" /xrpc/com.atproto.server.refreshSession "$WORK/bk_empty.json" \
+    > "$WORK/bk_refresh.got" || fail 'backup: refreshSession could not be sent'
+}
+
+# bk_ls <dir>: the names in <dir>, dot names included, in byte order, on one
+# line.
+bk_ls() {
+  LC_ALL=C ls -A "$1" | tr '\n' ' '
+}
+
+# ── set up: three accounts, records, a blob and preferences ─────────────────
+sa_create bk_add_a "$BK_DID_A" a.bk.test "$BK_PW_A" --token-secret
+sa_create bk_add_b "$BK_DID_B" b.bk.test "$BK_PW_B"
+sa_create bk_add_c "$BK_DID_C" c.bk.test "$BK_PW_C"
+ma_start bk_serve1
+require_empty "$WORK/bk_serve1.err" 'backup: first start'
+{ sa_quartet 1 "$BK_DID_A"; sa_quartet 5 "$BK_DID_B"; sa_quartet 9 "$BK_DID_C"; } > "$WORK/bk_want"
+bk_log bk_first "$WORK/bk_want"
+BK_B_PAIR=$(client login "$MA_PORT" "$BK_DID_B" "$BK_PW_B") || fail 'backup: B did not log in'
+BK_B_ACCESS=${BK_B_PAIR%% *}
+BK_B_REFRESH=${BK_B_PAIR#* }
+BK_C_PAIR=$(client login "$MA_PORT" "$BK_DID_C" "$BK_PW_C") || fail 'backup: C did not log in'
+BK_C_ACCESS=${BK_C_PAIR%% *}
+BK_C_REFRESH=${BK_C_PAIR#* }
+BK_A_PAIR=$(client login "$MA_PORT" "$BK_DID_A" "$BK_PW_A") || fail 'backup: A did not log in'
+BK_A_ACCESS=${BK_A_PAIR%% *}
+ma_write "$BK_A_ACCESS" "$BK_DID_A" bka1 200
+ma_write "$BK_B_ACCESS" "$BK_DID_B" bkb1 200
+ma_write "$BK_B_ACCESS" "$BK_DID_B" bkb2 200
+ma_write "$BK_C_ACCESS" "$BK_DID_C" bkc1 200
+BK_B_BLOB='backup blob of B, under a declared type'
+BK_C_BLOB='backup blob of C'
+BK_B_CID=$(client upload-blob "$MA_PORT" "$BK_B_ACCESS" text/plain "$BK_B_BLOB") \
+  || fail 'backup: B blob upload'
+BK_C_CID=$(client upload-blob "$MA_PORT" "$BK_C_ACCESS" application/x-bk-c "$BK_C_BLOB") \
+  || fail 'backup: C blob upload'
+client put-preferences "$MA_PORT" "$BK_B_ACCESS" 200 || fail 'backup: B preferences'
+client get-blob "$MA_PORT" "$BK_DID_B" "$BK_B_CID" text/plain "$BK_B_BLOB" || fail 'backup: B blob before'
+printf 'event 13 #commit %s\nevent 14 #commit %s\nevent 15 #commit %s\nevent 16 #commit %s\n' \
+  "$BK_DID_A" "$BK_DID_B" "$BK_DID_B" "$BK_DID_C" >> "$WORK/bk_want"
+BK_A_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_A") || fail 'backup: A getRepo before'
+BK_B_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_B") || fail 'backup: B getRepo before'
+BK_C_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_C") || fail 'backup: C getRepo before'
+sa_get bk_b_status0 "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_B"
+BK_B_REV0=$(bk_status_rev bk_b_status0)
+client get "$MA_PORT" b.bk.test /.well-known/did.json > "$WORK/bk_b_didjson0" || fail 'backup: B did.json before'
+client get "$MA_PORT" b.bk.test /.well-known/atproto-did > "$WORK/bk_b_atdid0" || fail 'backup: B atproto-did before'
+client get "$MA_PORT" c.bk.test /.well-known/did.json > "$WORK/bk_c_didjson0" || fail 'backup: C did.json before'
+bk_log bk_written "$WORK/bk_want"
+[ "$(bk_field bk_written 15 rev)" = "$BK_B_REV0" ] \
+  || fail "backup: B's getRepoStatus rev $BK_B_REV0 is not its last #commit's rev $(bk_field bk_written 15 rev)"
+ma_stop
+BK_A_BEFORE=$({ tree_digest "$BK/data/accounts/$BK_DID_A"; tree_digest "$BK/secrets/accounts/$BK_DID_A"; })
+BK_C_BEFORE=$({ tree_digest "$BK/data/accounts/$BK_DID_C"; tree_digest "$BK/secrets/accounts/$BK_DID_C"; })
+bk_pass "set up: A, B and C made by account add and started (seq 1..12), then one record for A, two for B and one for C (seq 13..16), a blob and preferences for B, a blob for C; B's getRepoStatus rev $BK_B_REV0 is the rev of its last #commit"
+
+# ── 1. export B ─────────────────────────────────────────────────────────────
+# exports/ is made by the operator at 0700: no verb creates it.
+install -d -m 0700 "$BK/exports"
+BK_CONTENT_BEFORE=$(tree_digest_but_lock "$BK/data"; tree_digest "$BK/secrets")
+sa_verb bk_export_b export "$BK_DID_B"
+bk_done bk_export_b "account export: exported $BK_DID_B to exports/$BK_DID_B/; it holds the account's signing key: move it off this machine and delete it here"
+[ "$(tree_digest_but_lock "$BK/data"; tree_digest "$BK/secrets")" = "$BK_CONTENT_BEFORE" ] \
+  || fail 'backup: the export changed data/ or secrets/ beyond the lock'
+BK_BUNDLE="$BK/exports/$BK_DID_B"
+BK_B_NAMES=$(bk_ls "$BK_BUNDLE/data/accounts/$BK_DID_B")
+[ "$BK_B_NAMES" = 'blobs blocks credential genesis handle head preferences ' ] \
+  || fail "backup: the bundle's account directory holds '$BK_B_NAMES'"
+[ -s "$BK/data/accounts/$BK_DID_B/sessions" ] \
+  || fail 'backup: B has no open sessions in the source, so the bundle proves nothing about them'
+[ "$(bk_ls "$BK_BUNDLE")" = 'data secrets ' ] || fail "backup: the bundle holds more than data and secrets: $(bk_ls "$BK_BUNDLE")"
+[ "$(bk_ls "$BK_BUNDLE/secrets/accounts/$BK_DID_B")" = 'key.hex ' ] \
+  || fail "backup: the bundle's secrets hold more than the key: $(bk_ls "$BK_BUNDLE/secrets/accounts/$BK_DID_B")"
+[ "$(file_mode "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex")" = 600 ] \
+  || fail "backup: the bundle's key is mode $(file_mode "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex")"
+# Blocks and blobs are public content and are written at the mode the store
+# gives them (0644); every other file the bundle holds is owner-only.
+[ -z "$(find "$BK_BUNDLE" -type f ! -perm 600 ! -path '*/blocks/*' ! -path '*/blobs/*')" ] \
+  || fail "backup: a bundle file is not 0600: $(find "$BK_BUNDLE" -type f ! -perm 600 ! -path '*/blocks/*' ! -path '*/blobs/*')"
+cmp -s "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex" "$BK/secrets/accounts/$BK_DID_B/key.hex" \
+  || fail "backup: the bundle's key is not B's key"
+[ "$(file_mode "$BK/exports")" = 700 ] || fail "backup: exports/ is mode $(file_mode "$BK/exports")"
+[ -z "$(bk_ls "$BK/exports/.staging")" ] || fail "backup: exports/.staging is not empty: $(bk_ls "$BK/exports/.staging")"
+[ "$(bk_ls "$BK/exports")" = ".staging $BK_DID_B " ] \
+  || fail "backup: exports/ holds '$(bk_ls "$BK/exports")'"
+bk_pass "export B: the verb printed its one line and no secret, the bundle holds data/accounts/B ($BK_B_NAMES) and secrets/accounts/B/key.hex alone, B's open sessions and no password were left behind, every file but the public blocks and blobs is 0600 under an exports/ at 0700 with an empty .staging, the key is B's own, and data/ and secrets/ are byte-identical apart from the lock"
+
+# ── 2. restore B over itself: delete, start, remove the tombstone, import ───
+# A bundle cut out of a whole backup carries the account's sessions file; B's
+# is copied in so that the import is graded on leaving it behind.
+cp -p "$BK/data/accounts/$BK_DID_B/sessions" "$BK_BUNDLE/data/accounts/$BK_DID_B/sessions"
+BK_EXPORTS_BEFORE=$(tree_digest "$BK/exports/")
+sa_verb bk_del_b delete "$BK_DID_B"
+sa_done bk_del_b delete "$BK_DID_B" "is deleted: its content, key and password are removed, and data/accounts/.deleted/$BK_DID_B/ is its tombstone; the next start emits #account active=false status=deleted"
+ma_start bk_serve2
+require_empty "$WORK/bk_serve2.err" 'backup: the start after the delete'
+printf 'event 17 #account %s active=false status=deleted\n' "$BK_DID_B" >> "$WORK/bk_want"
+bk_log bk_deleted_log "$WORK/bk_want"
+sa_get bk_b_gone "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_B"
+sa_graded bk_b_gone 400 '"error":"RepoNotFound"'
+ma_stop
+[ "$(cat "$BK/data/accounts/.deleted/$BK_DID_B/status")" = 'deleted complete' ] \
+  || fail "backup: B's tombstone is not 'deleted complete' after the start: $(cat "$BK/data/accounts/.deleted/$BK_DID_B/status")"
+rm -r "$BK/data/accounts/.deleted/$BK_DID_B"
+sa_verb bk_import_b import "$BK_DID_B" --hostname "$HOSTNAME"
+bk_done bk_import_b "account import: imported $BK_DID_B with handle b.bk.test; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit"
+[ "$(tree_digest "$BK/exports/")" = "$BK_EXPORTS_BEFORE" ] || fail 'backup: the import changed exports/'
+BK_B_NAMES=$(bk_ls "$BK/data/accounts/$BK_DID_B")
+[ "$BK_B_NAMES" = 'blobs blocks credential genesis handle head preferences status ' ] \
+  || fail "backup: the imported account directory holds '$BK_B_NAMES' (the planted sessions file must not be carried)"
+[ "$(cat "$BK/data/accounts/$BK_DID_B/genesis")" = complete ] \
+  || fail "backup: the imported genesis file is not 'complete': $(cat "$BK/data/accounts/$BK_DID_B/genesis")"
+[ "$(cat "$BK/data/accounts/$BK_DID_B/status")" = 'active unplanned' ] \
+  || fail "backup: the imported status file is not 'active unplanned': $(cat "$BK/data/accounts/$BK_DID_B/status")"
+[ "$(file_mode "$BK/secrets/accounts/$BK_DID_B/key.hex")" = 600 ] \
+  || fail "backup: the imported key is mode $(file_mode "$BK/secrets/accounts/$BK_DID_B/key.hex")"
+cmp -s "$BK/secrets/accounts/$BK_DID_B/key.hex" "$BK_BUNDLE/secrets/accounts/$BK_DID_B/key.hex" \
+  || fail "backup: the imported key is not the bundle's"
+ma_start bk_serve3
+require_empty "$WORK/bk_serve3.err" 'backup: the start after the import'
+printf 'event 18 #account %s active=true\nevent 19 #identity %s\nevent 20 #sync %s\n' \
+  "$BK_DID_B" "$BK_DID_B" "$BK_DID_B" >> "$WORK/bk_want"
+bk_log bk_import_log "$WORK/bk_want"
+BK_SYNC_REV=$(bk_field bk_import_log 20 rev)
+[ "$BK_SYNC_REV" = "$BK_B_REV0" ] \
+  || fail "backup: the #sync's rev '$BK_SYNC_REV' is not the head's rev '$BK_B_REV0' it had before the export"
+bk_serves bk_b_restored "$BK_DID_B" b.bk.test "$BK_PW_B" "$BK_B_REPO"
+[ "$(cat "$WORK/bk_b_restored.rev")" = "$BK_SYNC_REV" ] \
+  || fail "backup: getRepoStatus rev $(cat "$WORK/bk_b_restored.rev") is not the #sync's rev $BK_SYNC_REV"
+cmp -s "$WORK/bk_b_didjson0" "$WORK/bk_b_restored.didjson" || fail "backup: B's did.json is not what it was before the export"
+cmp -s "$WORK/bk_b_atdid0" "$WORK/bk_b_restored.atdid" || fail "backup: B's atproto-did is not what it was before the export"
+client get-blob "$MA_PORT" "$BK_DID_B" "$BK_B_CID" text/plain "$BK_B_BLOB" || fail 'backup: the restored B lost its blob or its media type'
+client get-preferences "$MA_PORT" "$BK_ACCESS" fixture || fail "backup: the restored B lost its preferences"
+bk_refresh "$BK_B_REFRESH"
+[ "$(sed -n 1p "$WORK/bk_refresh.got")" = status=401 ] \
+  || fail "backup: B's refresh token from before the export was not refused: $(cat "$WORK/bk_refresh.got")"
+ma_write "$BK_ACCESS" "$BK_DID_B" bkb3 200
+printf 'event 21 #commit %s\n' "$BK_DID_B" >> "$WORK/bk_want"
+bk_log bk_after_write "$WORK/bk_want"
+[ "$(bk_field bk_after_write 21 since)" = "$BK_SYNC_REV" ] \
+  || fail "backup: B's first write after the restore has since '$(bk_field bk_after_write 21 since)', not the imported head's rev $BK_SYNC_REV"
+[ "$(bk_field bk_after_write 21 rev)" != "$BK_SYNC_REV" ] || fail "backup: B's write did not move its rev"
+bk_refresh "$BK_REFRESH"
+[ "$(sed -n 1p "$WORK/bk_refresh.got")" = status=200 ] \
+  || fail "backup: the refresh token of a new login was not accepted: $(cat "$WORK/bk_refresh.got")"
+ma_stop
+[ "$({ tree_digest "$BK/data/accounts/$BK_DID_A"; tree_digest "$BK/secrets/accounts/$BK_DID_A"; })" = "$BK_A_BEFORE" ] \
+  || fail 'backup: restoring B changed A'
+[ "$({ tree_digest "$BK/data/accounts/$BK_DID_C"; tree_digest "$BK/secrets/accounts/$BK_DID_C"; })" = "$BK_C_BEFORE" ] \
+  || fail 'backup: restoring B changed C'
+bk_pass "restore B over itself: delete, a start that emitted '#account active=false status=deleted' once (seq 17) and left a 'deleted complete' tombstone, the tombstone removed by hand, then import and a start that emitted '#account active=true', '#identity' and '#sync' for B once each (seq 18, 19, 20) and no #commit, with a sessions file planted in the bundle not carried (genesis complete, status 'active unplanned', key 0600); through the binary getRepo is byte-identical to its digest before the export, getRepoStatus is active with the #sync's rev $BK_SYNC_REV, did.json and atproto-did are byte-identical to before, the blob is back under text/plain, the preferences are back, B's password logs in, its pre-export refresh token is refused 401 and a new one is accepted, B's next write is #commit seq 21 whose since is $BK_SYNC_REV, and A and C are byte-identical throughout"
+
+# ── 3. migrate C to a second server: its own data directory, log and secret ─
+sa_verb bk_export_c export "$BK_DID_C"
+bk_done bk_export_c "account export: exported $BK_DID_C to exports/$BK_DID_C/; it holds the account's signing key: move it off this machine and delete it here"
+# The second server's directory is prepared as an operator prepares one: its
+# own session-token secret, secrets/accounts/ (an import places the key there
+# and never makes the directory), exports/ at 0700, and the bundle moved in.
+mkdir -p "$BK2/data"
+(cd "$BK2" && "$WORK/pdsd" keygen --token-secret) >"$WORK/bk_keygen2.out" 2>"$WORK/bk_keygen2.err" \
+  || fail "backup: the second server's keygen --token-secret failed: $(cat "$WORK/bk_keygen2.err")"
+mkdir -p "$BK2/secrets/accounts"
+install -d -m 0700 "$BK2/exports"
+cp -Rp "$BK/exports/$BK_DID_C" "$BK2/exports/"
+if cmp -s "$BK/secrets/token.hex" "$BK2/secrets/token.hex"; then
+  fail 'backup: the two servers share a session-token secret'
+fi
+MA="$BK2"
+sa_verb bk_import_c import "$BK_DID_C" --hostname "$HOSTNAME"
+bk_done bk_import_c "account import: imported $BK_DID_C with handle c.bk.test; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit"
+[ ! -e "$BK2/data/accounts/$BK_DID_C/sessions" ] || fail 'backup: the migrated account carries a sessions file'
+ma_start bk_serve_second
+require_empty "$WORK/bk_serve_second.err" 'backup: the second server start'
+printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' \
+  "$BK_DID_C" "$BK_DID_C" "$BK_DID_C" > "$WORK/bk_want2"
+bk_log bk_second_log "$WORK/bk_want2"
+bk_serves bk_c_migrated "$BK_DID_C" c.bk.test "$BK_PW_C" "$BK_C_REPO"
+[ "$(cat "$WORK/bk_c_migrated.rev")" = "$(bk_field bk_second_log 3 rev)" ] \
+  || fail "backup: the second server's getRepoStatus rev is not its #sync's rev"
+[ "$(bk_field bk_second_log 3 rev)" = "$(bk_field bk_written 16 rev)" ] \
+  || fail "backup: the #sync of the migrated C is not at the rev of its last #commit on the first server"
+cmp -s "$WORK/bk_c_didjson0" "$WORK/bk_c_migrated.didjson" || fail "backup: C's did.json is not what the first server answered"
+client get-blob "$MA_PORT" "$BK_DID_C" "$BK_C_CID" application/x-bk-c "$BK_C_BLOB" || fail 'backup: the migrated C lost its blob'
+client get-auth "$MA_PORT" "$BK_C_ACCESS" /xrpc/com.atproto.server.getSession > "$WORK/bk_foreign.got" \
+  || fail "backup: getSession with the first server's access token could not be sent"
+[ "$(sed -n 1p "$WORK/bk_foreign.got")" = status=401 ] \
+  || fail "backup: the second server admitted an access token the first one minted: $(cat "$WORK/bk_foreign.got")"
+bk_refresh "$BK_C_REFRESH"
+[ "$(sed -n 1p "$WORK/bk_refresh.got")" = status=401 ] \
+  || fail "backup: the second server admitted a refresh token the first one minted: $(cat "$WORK/bk_refresh.got")"
+client get-auth "$MA_PORT" "$BK_ACCESS" /xrpc/com.atproto.server.getSession > "$WORK/bk_own.got" \
+  || fail "backup: getSession with the second server's own token"
+[ "$(sed -n 1p "$WORK/bk_own.got")" = status=200 ] \
+  || fail "backup: the second server refused its own token: $(cat "$WORK/bk_own.got")"
+sa_get bk_a_elsewhere "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_A"
+sa_graded bk_a_elsewhere 400 '"error":"RepoNotFound"'
+ma_stop
+MA="$BK"
+[ "$({ tree_digest "$BK/data/accounts/$BK_DID_C"; tree_digest "$BK/secrets/accounts/$BK_DID_C"; })" = "$BK_C_BEFORE" ] \
+  || fail 'backup: migrating C changed C on the first server'
+bk_pass "migrate C: exported from the first server and imported into a second data directory with its own session-token secret and no history, whose first start emitted '#account active=true', '#identity' and '#sync' for C alone (seq 1, 2, 3, no #commit); through the second server getRepo is byte-identical to the first server's, getRepoStatus carries the #sync's rev, which is the rev of C's last #commit on the first server, did.json is byte-identical, the blob is back under application/x-bk-c, C's password logs in, an access token and a refresh token minted by the first server are each refused 401 while the second server's own is admitted, A is not hosted there, and C on the first server is byte-identical"
+
+# ── 4. a deactivated bundle, restored over itself ───────────────────────────
+sa_verb bk_deact_a deactivate "$BK_DID_A"
+sa_done bk_deact_a deactivate "$BK_DID_A" 'is deactivated; the next start emits #account active=false status=deactivated'
+ma_start bk_serve4
+printf 'event 22 #account %s active=false status=deactivated\n' "$BK_DID_A" >> "$WORK/bk_want"
+bk_log bk_deact_log "$WORK/bk_want"
+ma_stop
+sa_verb bk_export_a export "$BK_DID_A"
+bk_done bk_export_a "account export: exported $BK_DID_A to exports/$BK_DID_A/; it holds the account's signing key: move it off this machine and delete it here"
+[ "$(cat "$BK/exports/$BK_DID_A/data/accounts/$BK_DID_A/status")" = 'deactivated complete' ] \
+  || fail "backup: the bundle's status is not 'deactivated complete': $(cat "$BK/exports/$BK_DID_A/data/accounts/$BK_DID_A/status")"
+sa_verb bk_del_a delete "$BK_DID_A"
+sa_done bk_del_a delete "$BK_DID_A" "is deleted: its content, key and password are removed, and data/accounts/.deleted/$BK_DID_A/ is its tombstone; the next start emits #account active=false status=deleted"
+ma_start bk_serve5
+printf 'event 23 #account %s active=false status=deleted\n' "$BK_DID_A" >> "$WORK/bk_want"
+bk_log bk_del_a_log "$WORK/bk_want"
+ma_stop
+rm -r "$BK/data/accounts/.deleted/$BK_DID_A"
+sa_verb bk_import_a import "$BK_DID_A" --hostname "$HOSTNAME"
+bk_done bk_import_a "account import: imported $BK_DID_A with handle a.bk.test; the next start announces it with #account active=false status=deactivated, and no #commit"
+[ "$(cat "$BK/data/accounts/$BK_DID_A/status")" = 'deactivated unplanned' ] \
+  || fail "backup: the imported status is not 'deactivated unplanned': $(cat "$BK/data/accounts/$BK_DID_A/status")"
+ma_start bk_serve6
+require_empty "$WORK/bk_serve6.err" 'backup: the start after the deactivated import'
+printf 'event 24 #account %s active=false status=deactivated\n' "$BK_DID_A" >> "$WORK/bk_want"
+bk_log bk_deact_import_log "$WORK/bk_want"
+sa_get bk_a_status "/xrpc/com.atproto.sync.getRepoStatus?did=$BK_DID_A"
+sa_graded bk_a_status 200 '"active":false,"status":"deactivated"' '"rev"'
+sa_get bk_a_repo "/xrpc/com.atproto.sync.getRepo?did=$BK_DID_A"
+sa_graded bk_a_repo 400 '"error":"RepoDeactivated"'
+sa_login bk_a_login "$BK_DID_A" "$BK_PW_A"
+sa_graded bk_a_login 200 '"accessJwt"'
+BK_A_TOKEN=$(sa_token bk_a_login)
+client write "$MA_PORT" "$BK_A_TOKEN" "$BK_DID_A" "$COLLECTION" bka2 401 >/dev/null \
+  || fail "backup: a write to the restored deactivated A was not refused 401"
+ma_stop
+ma_start bk_serve7
+bk_log bk_deact_import_again "$WORK/bk_want"
+ma_stop
+[ "$(cat "$BK/data/accounts/$BK_DID_A/status")" = 'deactivated complete' ] \
+  || fail "backup: A's status after the start is not 'deactivated complete': $(cat "$BK/data/accounts/$BK_DID_A/status")"
+bk_pass "a deactivated bundle: A deactivated (seq 22), exported with status 'deactivated complete', deleted (seq 23) and imported over itself, whose start emitted one '#account active=false status=deactivated' (seq 24) and no #identity or #sync, and a further start added nothing; through the binary getRepoStatus said active:false/deactivated with no rev, getRepo was RepoDeactivated 400, A's password logged in and a write was refused 401"
+
+# ── 5. the refusals, through the binary ─────────────────────────────────────
+# Each leaves data/, secrets/ and exports/ byte-identical. D is a did:plc
+# account, added here to be deleted: its tombstone is what the import's
+# tombstone refusals are graded over, in the DID's own case and in another.
+BK_DID_D='did:plc:abcdefghijklmnopqrstuvwx'
+BK_DID_D_UPPER='did:plc:ABCDEFGHIJKLMNOPQRSTUVWX'
+BK_PW_D='delta backup password'
+
+# bk_says <label> <needle>: the refusal <label> also says <needle>.
+bk_says() {
+  grep -Fq -e "$2" "$WORK/$1.err" || fail "backup: $1 does not also say '$2': $(cat "$WORK/$1.err")"
+}
+
+bk_refused bk_ref_export_exists "exports/$BK_DID_B already exists, and an export never overwrites a bundle" export "$BK_DID_B"
+bk_refused bk_ref_export_unknown 'did:web:nobody.bk.test is not hosted by this data directory' export did:web:nobody.bk.test
+bk_refused bk_ref_import_hosted "$BK_DID_B is already hosted (data/accounts/$BK_DID_B/ exists), and an import never replaces a hosted account" import "$BK_DID_B" --hostname "$HOSTNAME"
+bk_says bk_ref_import_hosted 'To restore it from this bundle, delete it, start the server once and stop it, remove its tombstone, then import'
+chmod 755 "$BK/exports"
+bk_refused bk_ref_export_wide 'exports/ is mode 0755, readable by accounts other than its owner' export "$BK_DID_C"
+bk_refused bk_ref_import_wide 'exports/ is mode 0755, readable by accounts other than its owner' import "$BK_DID_D" --hostname "$HOSTNAME"
+chmod 700 "$BK/exports"
+mv "$BK/exports" "$BK/exports.aside"
+bk_refused bk_ref_export_no_exports 'exports/ is not a directory this run can examine' export "$BK_DID_C"
+bk_says bk_ref_export_no_exports 'install -d -m 0700 -o pds -g pds /opt/pds/exports'
+bk_refused bk_ref_import_no_exports 'exports/ is not a directory this run can examine' import "$BK_DID_D" --hostname "$HOSTNAME"
+mv "$BK/exports.aside" "$BK/exports"
+
+ma_keygen "$MA" "$BK_DID_D" d.bk.test
+ma_password "$MA" "$BK_DID_D" "$BK_PW_D"
+ma_add "$MA" bk_add_d "$BK_DID_D" d.bk.test
+[ "$RC" -eq 0 ] || fail "backup: account add of D refused: $(cat "$WORK/bk_add_d.err")"
+ma_start bk_serve8
+require_empty "$WORK/bk_serve8.err" 'backup: the start that announces D'
+{ sa_quartet 25 "$BK_DID_D"; } > "$WORK/bk_want_d"
+cat "$WORK/bk_want_d" >> "$WORK/bk_want"
+bk_log bk_d_log "$WORK/bk_want"
+BK_D_REPO=$(client repo-digest "$MA_PORT" "$BK_DID_D") || fail 'backup: D getRepo before'
+ma_stop
+sa_verb bk_export_d export "$BK_DID_D"
+bk_done bk_export_d "account export: exported $BK_DID_D to exports/$BK_DID_D/; it holds the account's signing key: move it off this machine and delete it here"
+sa_verb bk_del_d delete "$BK_DID_D"
+sa_done bk_del_d delete "$BK_DID_D" "is deleted: its content, key and password are removed, and data/accounts/.deleted/$BK_DID_D/ is its tombstone; the next start emits #account active=false status=deleted"
+# The tombstone's deletion has not been announced yet: the remedy is a start.
+bk_refused bk_ref_tomb_unannounced "$BK_DID_D was deleted from this server, and data/accounts/.deleted/$BK_DID_D/ is its tombstone" import "$BK_DID_D" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_unannounced 'Its deletion has not been announced yet: start the server once and stop it, so it is, then remove that tombstone by hand and import again.'
+bk_refused bk_ref_tomb_case_unannounced "$BK_DID_D_UPPER differs only by case from the deleted account whose tombstone is data/accounts/.deleted/$BK_DID_D/" import "$BK_DID_D_UPPER" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_case_unannounced 'Its deletion has not been announced yet: start the server once and stop it'
+ma_start bk_serve9
+require_empty "$WORK/bk_serve9.err" 'backup: the start that announces the delete of D'
+printf 'event 29 #account %s active=false status=deleted\n' "$BK_DID_D" >> "$WORK/bk_want"
+bk_log bk_d_deleted_log "$WORK/bk_want"
+ma_stop
+[ "$(cat "$BK/data/accounts/.deleted/$BK_DID_D/status")" = 'deleted complete' ] \
+  || fail "backup: D's tombstone is not 'deleted complete': $(cat "$BK/data/accounts/.deleted/$BK_DID_D/status")"
+bk_refused bk_ref_tomb_announced "$BK_DID_D was deleted from this server, and data/accounts/.deleted/$BK_DID_D/ is its tombstone" import "$BK_DID_D" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_announced 'Its deletion has been announced: to host the DID again, remove that tombstone by hand, then import again.'
+bk_refused bk_ref_tomb_case_announced "$BK_DID_D_UPPER differs only by case from the deleted account whose tombstone is data/accounts/.deleted/$BK_DID_D/" import "$BK_DID_D_UPPER" --hostname "$HOSTNAME"
+bk_says bk_ref_tomb_case_announced 'Its deletion has been announced: to host the DID again, remove that tombstone by hand, then import again.'
+bk_refused bk_ref_export_tombstoned "$BK_DID_D was deleted from this server, and data/accounts/.deleted/$BK_DID_D/ is its tombstone; a deleted account has no content left to export" export "$BK_DID_D"
+rm -r "$BK/data/accounts/.deleted/$BK_DID_D"
+# A staged event-log entry: recovery decides it by the heads hosted when it
+# runs, which an import would change.
+BK_LAST=$(ls -1 "$BK/data/events/entries" | tail -1)
+cp "$BK/data/events/entries/$BK_LAST" "$BK/data/events/.staged"
+bk_refused bk_ref_staged 'data/events/.staged holds an event-log entry the last start did not finish promoting' import "$BK_DID_D" --hostname "$HOSTNAME"
+rm -f "$BK/data/events/.staged"
+# A bundle whose key does not verify its repository: B's key in D's bundle.
+BK_D_KEY="$BK/exports/$BK_DID_D/secrets/accounts/$BK_DID_D/key.hex"
+cp -p "$BK_D_KEY" "$WORK/bk_key_d.saved"
+cp "$BK/secrets/accounts/$BK_DID_B/key.hex" "$BK_D_KEY"
+bk_refused bk_ref_wrong_key "the bundle's repository does not load under the bundle's signing key the way a start loads it" import "$BK_DID_D" --hostname "$HOSTNAME"
+cp "$WORK/bk_key_d.saved" "$BK_D_KEY"
+# A bundle with a link that leaves exports/*.
+BK_D_HANDLE="$BK/exports/$BK_DID_D/data/accounts/$BK_DID_D/handle"
+mv "$BK_D_HANDLE" "$WORK/bk_handle_d.saved"
+cp -p "$WORK/bk_handle_d.saved" "$WORK/bk_outside_handle"
+ln -s "$WORK/bk_outside_handle" "$BK_D_HANDLE"
+bk_refused bk_ref_link_out 'is outside the granted authority' import "$BK_DID_D" --hostname "$HOSTNAME"
+rm "$BK_D_HANDLE"
+mv "$WORK/bk_handle_d.saved" "$BK_D_HANDLE"
+# Each verb against a running server: the lock refuses both, which reach it
+# because the DIDs are ones the plan accepts (C has no bundle, D is neither
+# hosted nor tombstoned).
+rm -r "$BK/exports/$BK_DID_C"
+ma_start bk_serve10
+bk_refused bk_ref_export_running 'is already locked by another process' export "$BK_DID_C"
+bk_refused bk_ref_import_running 'is already locked by another process' import "$BK_DID_D" --hostname "$HOSTNAME"
+kill -0 "$SERVER_PID" 2>/dev/null || fail 'backup: a refused verb stopped the running server'
+ma_stop
+bk_pass "the refusals, each leaving data/, secrets/ and exports/ byte-identical: export over an existing bundle, of an unknown DID and of a tombstoned one, import of a hosted DID (naming the delete-first procedure), exports/ at 0755 for each verb and exports/ absent for each (naming the install command), import over a tombstone in the DID's own case and in another, each with the remedy for a deletion not yet announced (start once) and for one announced (remove it by hand), import over a staged event-log entry, over a bundle whose key does not verify its repository, and over a bundle holding a link out of exports/*, and each verb against a running server, which said 'is already locked by another process' while the server stayed up"
+
+# ── 6. SIGKILL at each durable step of the import, and during the start ─────
+# B's bundle is imported into fresh data directories, each killed the moment
+# the next durable step shows on disk: the layout, the key, the staged
+# account, the published account. The import is then run again, as the
+# operator is told to, and the server started: it hosts B, announces it once,
+# and serves it. A verb cannot be cut at a chosen instruction from outside, so
+# what each kill left is recorded and the steps' order is graded by the
+# directory listings.
+
+# bk_fresh <dir>: an operator's fresh data directory: its own session-token
+# secret, secrets/accounts/, exports/ at 0700 holding B's bundle.
+bk_fresh() {
+  mkdir -p "$1/data"
+  (cd "$1" && "$WORK/pdsd" keygen --token-secret) >"$WORK/bk_keygen.out" 2>"$WORK/bk_keygen.err" \
+    || fail "backup: keygen --token-secret failed: $(cat "$WORK/bk_keygen.err")"
+  mkdir -p "$1/secrets/accounts"
+  install -d -m 0700 "$1/exports"
+  cp -Rp "$BK/exports/$BK_DID_B" "$1/exports/"
+}
+
+# bk_kill_import <label> <path under $MA>: run the import of B and SIGKILL it
+# as soon as <path> exists; BK_KILLED says what it left.
+bk_kill_import() {
+  (cd "$MA" && exec "$WORK/pdsd" account import --did "$BK_DID_B" --hostname "$HOSTNAME") \
+    >"$WORK/$1.out" 2>"$WORK/$1.err" &
+  bkkpid=$!
+  bkki=0
+  while [ ! -e "$MA/$2" ] && kill -0 "$bkkpid" 2>/dev/null && [ "$bkki" -lt 1000000 ]; do
+    bkki=$((bkki + 1))
+  done
+  kill -9 "$bkkpid" 2>/dev/null || true
+  wait "$bkkpid" 2>/dev/null || true
+  BK_KILLED="layout=$([ -e "$MA/data/layout" ] && echo yes || echo no) key=$([ -e "$MA/secrets/accounts/$BK_DID_B/key.hex" ] && echo yes || echo no) staged=$([ -e "$MA/data/accounts/.staging/$BK_DID_B" ] && echo yes || echo no) hosted=$([ -e "$MA/data/accounts/$BK_DID_B" ] && echo yes || echo no)"
+}
+
+# bk_converge <label>: the import run again and then a start, over a
+# directory a kill left: B is hosted, announced once, and served.
+bk_converge() {
+  sa_verb "$1_rerun" import "$BK_DID_B" --hostname "$HOSTNAME"
+  if [ "$RC" -eq 0 ]; then
+    BK_RERUN='the re-run imported it'
+  else
+    grep -Fq "$BK_DID_B is already hosted" "$WORK/$1_rerun.err" \
+      || fail "backup: the re-run after the kill ($1) neither imported nor said 'already hosted': $(cat "$WORK/$1_rerun.err")"
+    BK_RERUN='the re-run said it was already hosted'
+  fi
+  ma_start "$1_start"
+  require_empty "$WORK/$1_start.err" "backup: the start after the kill ($1)"
+  printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' \
+    "$BK_DID_B" "$BK_DID_B" "$BK_DID_B" > "$WORK/$1_want"
+  bk_log "$1_log" "$WORK/$1_want"
+  bk_serves "$1_serves" "$BK_DID_B" b.bk.test "$BK_PW_B" "$BK_B_REPO"
+  [ "$(cat "$WORK/$1_serves.rev")" = "$(bk_field "$1_log" 3 rev)" ] \
+    || fail "backup: after the kill ($1) getRepoStatus rev is not the #sync's rev"
+  cmp -s "$WORK/bk_b_didjson0" "$WORK/$1_serves.didjson" || fail "backup: after the kill ($1) B's did.json differs from before the export"
+  ma_stop
+  [ "$(cat "$MA/data/accounts/$BK_DID_B/status")" = 'active complete' ] \
+    || fail "backup: after the kill ($1) B's status is not 'active complete': $(cat "$MA/data/accounts/$BK_DID_B/status")"
+}
+
+BK_KILLS=''
+BK_UNHOSTED=0
+for BK_POINT in data/layout "secrets/accounts/$BK_DID_B/key.hex" "data/accounts/.staging/$BK_DID_B" "data/accounts/$BK_DID_B"; do
+  BK3="$WORK/backup-kill-$(printf '%s' "$BK_POINT" | tr '/:' '--')"
+  bk_fresh "$BK3"
+  MA="$BK3"
+  bk_kill_import bk_kill_import "$BK_POINT"
+  BK_KILLS="$BK_KILLS [at $BK_POINT: $BK_KILLED"
+  case "$BK_KILLED" in *hosted=no) BK_UNHOSTED=$((BK_UNHOSTED + 1)) ;; esac
+  bk_converge bk_kill_import
+  BK_KILLS="$BK_KILLS; $BK_RERUN]"
+  echo "backup: killed at $BK_POINT: $BK_KILLED; $BK_RERUN"
+done
+MA="$BK"
+[ "$BK_UNHOSTED" -ge 1 ] || fail "backup: every kill landed after the import published the account, so none of them cut it short:$BK_KILLS"
+
+# During the start that emits the announcement: the import is complete, the
+# start is killed as soon as B's status file stops reading 'active unplanned'.
+BK4="$WORK/backup-kill-start"
+bk_fresh "$BK4"
+MA="$BK4"
+sa_verb bk_kill_start_import import "$BK_DID_B" --hostname "$HOSTNAME"
+bk_done bk_kill_start_import "account import: imported $BK_DID_B"
+(cd "$MA" && exec "$WORK/pdsd" --hostname "$HOSTNAME" --port 0 --stats-interval-ms 300) \
+  >"$WORK/bk_kill_start.out" 2>"$WORK/bk_kill_start.err" &
+SERVER_PID=$!
+BK_I=0
+while [ "$(cat "$MA/data/accounts/$BK_DID_B/status" 2>/dev/null)" = 'active unplanned' ] && [ "$BK_I" -lt 600 ]; do
+  BK_I=$((BK_I + 1))
+  sleep 0.01
+done
+kill -9 "$SERVER_PID" 2>/dev/null || true
+wait "$SERVER_PID" 2>/dev/null || true
+SERVER_PID=""
+BK_START_KILLED="status '$(cat "$MA/data/accounts/$BK_DID_B/status")' with $(ls -1 "$MA/data/events/entries" 2>/dev/null | wc -l | tr -d ' ') entries"
+ma_start bk_kill_start2
+printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' \
+  "$BK_DID_B" "$BK_DID_B" "$BK_DID_B" > "$WORK/bk_kill_start_want"
+bk_log bk_kill_start_log "$WORK/bk_kill_start_want"
+bk_serves bk_kill_start_serves "$BK_DID_B" b.bk.test "$BK_PW_B" "$BK_B_REPO"
+ma_stop
+[ "$(cat "$MA/data/accounts/$BK_DID_B/status")" = 'active complete' ] \
+  || fail "backup: after the kill during the start B's status is not 'active complete': $(cat "$MA/data/accounts/$BK_DID_B/status")"
+MA="$BK"
+bk_pass "SIGKILL: the import of B into a fresh data directory killed as each durable step showed, then run again and started, converged every time to one '#account active=true', '#identity' and '#sync' for B (seq 1..3, no #commit), served through the binary with getRepo byte-identical, a rev equal to the #sync's and B's did.json as before:$BK_KILLS; and a start killed with B's status file at $BK_START_KILLED restarted to the same three events once and 'active complete'"
+
+# ── 7. a bundle cut from a whole-directory backup ───────────────────────────
+# Case 33's backup (a stopped server's data/ and the account's key) is made an
+# archive laid out as the deployment documents, `data` and `secrets` side by
+# side, and the account's bundle is cut out of it with `tar -xpf`, into an
+# exports/ that is a symbolic link to a directory elsewhere: the grant's root
+# is that directory. The data directory it is imported into has never seen
+# the account.
+BK_WHOLE="$WORK/backup-whole"
+mkdir -p "$BK_WHOLE/root/secrets/accounts/$DID"
+cp -Rp "$BACKUP/data" "$BK_WHOLE/root/data"
+cp -p "$BACKUP/key.hex" "$BK_WHOLE/root/secrets/accounts/$DID/key.hex"
+cp -p "$BACKUP/token.hex" "$BK_WHOLE/root/secrets/token.hex"
+tar -cpf "$BK_WHOLE/whole.tar" -C "$BK_WHOLE/root" data secrets
+BK_SESSIONS_IN_BACKUP=$(tar -tf "$BK_WHOLE/whole.tar" | grep -c "accounts/$DID/sessions\$" || true)
+BK5="$WORK/backup-from-whole"
+BK_ELSEWHERE="$WORK/backup-exports-elsewhere"
+mkdir -p "$BK5/data"
+(cd "$BK5" && "$WORK/pdsd" keygen --token-secret) >"$WORK/bk_keygen5.out" 2>"$WORK/bk_keygen5.err" \
+  || fail "backup: keygen --token-secret failed: $(cat "$WORK/bk_keygen5.err")"
+mkdir -p "$BK5/secrets/accounts"
+install -d -m 0700 "$BK_ELSEWHERE"
+ln -s "$BK_ELSEWHERE" "$BK5/exports"
+mkdir "$BK5/exports/$DID"
+tar -xpf "$BK_WHOLE/whole.tar" -C "$BK5/exports/$DID" "data/accounts/$DID" "secrets/accounts/$DID/key.hex"
+MA="$BK5"
+sa_verb bk_import_whole import "$DID" --hostname "$HOSTNAME"
+bk_done bk_import_whole "account import: imported $DID with handle $HANDLE; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit"
+BK_W_NAMES=$(bk_ls "$BK5/data/accounts/$DID")
+[ "$BK_W_NAMES" = 'blobs blocks credential genesis handle head preferences status ' ] \
+  || [ "$BK_W_NAMES" = 'blobs blocks credential genesis handle head status ' ] \
+  || fail "backup: the account imported from the backup holds '$BK_W_NAMES' (a sessions file must not be carried)"
+[ -L "$BK5/exports" ] || fail 'backup: exports/ is no longer a symbolic link'
+ma_start bk_serve_whole
+require_empty "$WORK/bk_serve_whole.err" 'backup: the start over the account cut from a backup'
+printf 'event 1 #account %s active=true\nevent 2 #identity %s\nevent 3 #sync %s\n' "$DID" "$DID" "$DID" > "$WORK/bk_want_whole"
+bk_log bk_whole_log "$WORK/bk_want_whole"
+bk_serves bk_whole_serves "$DID" - "$PASSWORD" "$ORIGINAL_REPO"
+[ "$(cat "$WORK/bk_whole_serves.rev")" = "$(bk_field bk_whole_log 3 rev)" ] \
+  || fail "backup: the getRepoStatus rev of the account cut from a backup is not its #sync's rev"
+client login "$MA_PORT" "$HANDLE" "$PASSWORD" >/dev/null || fail "backup: the handle $HANDLE does not log in to the account cut from a backup"
+client get-blob "$MA_PORT" "$DID" "$BLOB_CID" "$BLOB_MIME" "$BLOB_TEXT" || fail 'backup: the first blob did not survive the cut'
+client get-blob "$MA_PORT" "$DID" "$BLOB2_CID" "$BLOB2_MIME" "$BLOB2_TEXT" || fail 'backup: the second blob did not survive the cut'
+ma_stop
+MA="$BK"
+bk_pass "a bundle cut from a whole-directory backup: tar -xpf of data/accounts/<did> and its key into an exports/ that is a symbolic link to a directory elsewhere, the backup's sessions file ($BK_SESSIONS_IN_BACKUP in the archive) not carried, imported into a data directory that had never seen the account; its start emitted '#account active=true', '#identity' and '#sync' once (seq 1..3), and through the binary getRepo is byte-identical to the case 33 original's ($ORIGINAL_REPO), getRepoStatus carries the #sync's rev, the password logs in by DID and by handle, and both blobs are back under their declared types"
+
+# ── 8. an export follows a symbolic exports/ ────────────────────────────────
+# The second server (hosting C, imported in section 3) exports C again, into an
+# exports/ that is a link to a directory elsewhere; the bundle it writes holds
+# what the first server's export of C held, but for the status file the second
+# server's start wrote.
+MA="$BK2"
+BK_ELSEWHERE2="$WORK/backup-exports-elsewhere2"
+mv "$BK2/exports/$BK_DID_C" "$WORK/bk_c_bundle_first"
+rm -r "$BK2/exports"
+install -d -m 0700 "$BK_ELSEWHERE2"
+ln -s "$BK_ELSEWHERE2" "$BK2/exports"
+sa_verb bk_export_link export "$BK_DID_C"
+bk_done bk_export_link "account export: exported $BK_DID_C to exports/$BK_DID_C/; it holds the account's signing key: move it off this machine and delete it here"
+[ -d "$BK_ELSEWHERE2/$BK_DID_C" ] || fail 'backup: the export did not write through the symbolic exports/'
+[ -L "$BK2/exports" ] || fail 'backup: exports/ is no longer a symbolic link'
+diff -r -x status "$WORK/bk_c_bundle_first" "$BK_ELSEWHERE2/$BK_DID_C" > "$WORK/bk_bundle_diff.out" \
+  || fail "backup: the migrated account's bundle differs from the first server's: $(cat "$WORK/bk_bundle_diff.out")"
+MA="$BK"
+bk_pass "an export follows a symbolic exports/: the second server's export of C wrote its bundle into the directory exports/ links to, and that bundle is identical to the one the first server wrote for C but for its status file"
+echo "serve_e2e: the backup-and-restore section took $(($(date +%s) - BK_T0))s"
+# ── end: one account is backed up and restored
+
+echo 'PASS: serve_e2e — query, pipeline, keep-alive, chunked write, every remaining route, login, getSession, wrong-password refusal, session lifecycle, refresh rotation and a grace-window replay, malformed, over-cap, idle timeout, un-framed connection flood answered rather than shutting other callers out, a stalled-body flood (#2815, the body-phase half of #2772) answered rather than shutting other callers out, restart-and-resume, sync.getRecord answering a rooted CAR carrying a record the repository holds and a same-status proof of ABSENCE for a key it does not, sync.getBlocks answering a CAR with an EMPTY roots list carrying exactly the block asked for, and a partly-missing block set refused whole with every absent CID named, a freshly created repository announcing itself with #identity, #account, #commit and #sync at seq 1-4 and nothing else before its first write, a subscribeRepos subscription receiving live events in order, a future cursor refused, a negative and an unparsable one each refused at the handshake under their own distinct wording, and an outdated one told it has a gap before its replay, a cursor at the newest delivered event replaying nothing and then receiving the next event once, updateHandle naming the current handle announcing exactly one #identity event per accepted call while every refused call emits nothing, the subscription ceiling refusing a 33rd attempt without completing an upgrade while an ordinary route is still answered, a subscriber silent past requestTimeout not reaped, blob upload and cross-restart fetch, blob residue skipped rather than refusing startup, a backup restored into a SEPARATE data directory whose server exports a byte-identical repository, serves both blobs under their declared types, and accepts a new signed write, init-overwrite-refusal, first-run bootstrap, rate limiting refuses one identity per class while a second identity is still served, repository export bounded by its own class, 400-answered traffic charged rather than free, every secret the server writes owner-only, a world-readable signing key refused before the bind, a secrets/password left beside an existing credential refused before the bind, a rejected configuration leaving no generated secret behind, a constant session-token secret refused before the bind, every removed secret-path flag and --data refused as an unknown flag, keygen writing an owner-only key and token secret that serve then runs on, keygen refusing to overwrite and refusing a stray path argument, a credential re-derived at the shipped iteration count by one successful login and left untouched by a failed one, a --bind invocation refused as an unknown flag, a proxied read returning a stub appview'"'"'s own status and body under a credential whose aud and lxm the appview itself logged, a header naming a service OF the configured DID proxied with the fragment stripped from aud, a fresh 32-hex jti per call, an unauthenticated proxied read refused 401 without the appview being called at all and the same request with a credential still forwarded, an upper-case nsid authority forwarded under the canonical spelling of the method rather than the client'"'"'s, a confused-deputy refusal for an unconfigured audience and for a method this server neither serves nor forwards — neither reaching the appview, proven live by the call that immediately followed — while a method this server registers is answered locally under the same header, a proxied POST whose body, content-type and accept-language all reached the appview and whose atproto-repo-rev response field came back to the client, a read carrying NO atproto-proxy header forwarded to the configured appview, an appview that accepts and never answers blocking neither an open subscribeRepos subscription nor an unrelated read while still being owed its own 502, the proxied-call class refusing one identity without refusing that identity'"'"'s plain reads or a second identity, a proxy whose accept queue is full leaving a dial stuck without blocking an unrelated read and still being owed its own 502, a ninth concurrent proxied call refused 503 ProxyLimitExceeded once its wait runs out while eight are stuck dialling and ordinary reads are still answered, the slots those eight held given back, a twelve-call fan-out against an upstream that answers none of the first eight until all eight have arrived served in full rather than four of it refused, and a read past the in-flight ceiling AND a full admission queue refused 503 ProxyLimitExceeded within 300ms rather than after the queue'"'"'s own two-second deadline, a second large proxied answer refused 503 ProxyEgressLimitExceeded while a first holds the egress byte budget, with an ordinary read still answered and the budget given back once the first is relayed, an unauthenticated requestCrawl announcing this server'"'"'s own hostname to a configured relay, and startup and ordinary service surviving a relay that is unreachable, a SECOND configured audience on its own egress port receiving the reads a header audiences for it while the appview sees none of them and the converse also holding, a chat.bsky.* method routed by the audience the header named rather than by its own namespace, an audience in neither row still refused with neither proxy reached, and an additional audience row missing either half, given without a default pair, or repeating a DID already configured refused before the bind, and a client asking for the credential ITSELF handed one the chat service reads as naming that service and the requested method, which appears nowhere in this server'"'"'s own output, and a stamped build reporting its own commit and build date on --version, and one access-log line per request — a routed 401, an unparsable buffer and a framer-refused over-cap body each logged as surely as a served read, with the query string stripped and neither the account password nor an access token anywhere in the log — under a startup that reports its configuration and its event-log recovery outcome, and a periodic stats line carrying active/un-framed connections, open subscriptions, the account repo'"'"'s revision, and blocks and blobs on disk, at an operator-configurable interval, and a second server over a LIVE data directory refused before its sweep could delete the staged file the live one had in flight while that live one kept answering, a lock its killed holder left behind taken by --force-lock and reclaimed with no flag at all once its heartbeat stopped, and a lost last-promoted pointer over a still-owed staged entry recovered into a clean start rather than refused, which is the startup order the genesis guard depends on, eight servers started at once over a directory whose holder is gone leaving exactly one of them holding it five rounds running, a stray file beside the lock ignored rather than wedging the directory while a .lock that is not a directory at all is refused by a message naming the path and the remedy and then cured by that remedy, and a holder whose lock is forced away under it ending its run rather than going on writing beneath the directory, and a read answered in a fraction of the time a concurrent login spends deriving, a login flood past the derivation ceiling refused 429 without deriving while reads are still answered, and of two logins graded against one credential record only the first let in once that record was replaced, and a wrong-password flood from one forwarded-for identity capped at its own per-identity derivation ceiling while a different identity'"'"'s legitimate login still succeeds, and two accounts made by `pdsd account add` (a fresh directory, then layout 2) refused every unadmittable third with the tree untouched, started with both quartets in one contiguous log, logged in by handle and by DID, wrote into their own repositories and no other, answered did.json and atproto-did by Host, paged listRepos by an exclusive cursor, survived a SIGKILL with no second quartet, took a third account added while stopped exactly once, and resolved an open genesis plan before an added account that sorts ahead of it, and then stopped hosting accounts through the operator verbs: a deactivation emitting one #account active=false status=deactivated once while getRepoStatus, getRepo, listRepos and the session routes agreed with it and the account'"'"'s directory stayed untouched, an activation emitting #account, #identity and #sync, a delete leaving a tombstone, no secret and an answer indistinguishable from an unknown DID'"'"'s, a re-add refused until that tombstone was removed, every refusal leaving both trees byte-identical, a SIGKILL during the start that emits a status event converging with the event once, and an open plan resolved first across kinds, and then one account backed up and restored: an export holding the account'"'"'s repository, blobs, preferences and key and no session, a restore over itself by delete, start, tombstone removal, import and start announcing it with #account, #identity and #sync and no #commit while the account was served as before and its old refresh token refused, a migration to a second server with its own log and secret, a deactivated account restored deactivated, every refusal leaving data/, secrets/ and exports/ byte-identical, an import killed at each durable step and a start killed mid-announcement each converging with the announcement once, and a bundle cut from a whole-directory backup served byte-identically'

@@ -35,6 +35,7 @@ import test.{
   expectFalse, expectOk, expectTrue, fail, pass
 }
 import test_process.{scratchDir}
+import scratch_support.{run}
 import lib.cid.{cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborDecode, dagCborEncode}
 import lib.event_log_record.{
@@ -64,11 +65,17 @@ import lib.repo.{
 }
 import lib.sync_event.{syncCommitEventFor, syncCommitFrame}
 import lib.tid.{Tid, tidEncode}
-import shell.datadir.{DataDir, dataDirAt}
+import shell.datadir.{DataDir, EntryKind(..), dataDirAt}
 import shell.eventlog.{
   EventLogRecovery(..),
+  LastRefusal(..),
+  StagedRefusal(..),
+  eventLogStagedEntry,
+  lastRefusalMessage,
+  stagedRefusalMessage,
   eventLogApplyRecovery,
   eventLogLast,
+  eventLogLastEntry,
   eventLogNextSequence,
   eventLogPlanRecovery,
   eventLogPromote,
@@ -404,6 +411,156 @@ caseDir name =
   match mkdirAll path
     Err message => panic "event_log_test: cannot create \{path}: \{message}"
     Ok () => dataDirAt path
+
+-- Whether `eventLogStagedEntry` read an entry, or its refusal.
+stagedShape : Result StagedRefusal (Option EventLogEntry) ->
+  Result StagedRefusal Bool
+stagedShape read = map isSome read
+
+-- What `eventLogStagedEntry` answers over a case directory whose
+-- `events/.staged` `make` made, beside that entry's path.
+stagedMadeBy : String ->
+  (String -> <Exec, FileWrite> Result String Unit) ->
+  <Exec, FileRead, FileWrite, IO> (String, Result StagedRefusal Bool)
+stagedMadeBy name make =
+  let root = "\{scratch ()}/\{name}"
+  let staged = "\{root}/events/.staged"
+  match (do
+    () <- mkdirAll "\{root}/events"
+    make staged)
+    Err message => panic "event_log_test: cannot make \{staged}: \{message}"
+    Ok () => (staged, stagedShape (eventLogStagedEntry (dataDirAt root)))
+
+test "an entry at events/.staged that is not a regular file is refused by its kind and never opened, and a link to nothing is refused, not panicked on" =
+  let (fifo, fifoRead) =
+    stagedMadeBy "staged-fifo" (path => run "mkfifo" [path])
+  let (directory, directoryRead) = stagedMadeBy "staged-directory" mkdirAll
+  let (dangling, danglingRead) =
+    stagedMadeBy "staged-dangling" (path => run "ln" ["-s", "../nowhere", path])
+  expectEach [
+    (
+      "a fifo",
+      expectEqual (Err (StagedNotRegular fifo EntryOther)) fifoRead,
+    ),
+    (
+      "a directory",
+      expectEqual
+        (Err (StagedNotRegular directory EntryDirectory))
+        directoryRead,
+    ),
+    (
+      "a link to nothing",
+      expectSatisfies
+        "StagedUnexaminable naming the entry"
+        (read => match read
+          Err (StagedUnexaminable path _) => path == dangling
+          _ => False)
+        danglingRead,
+    ),
+    (
+      "no events/ at all",
+      expectEqual
+        (Ok False)
+        (stagedShape (eventLogStagedEntry (caseDir "staged-no-log"))),
+    ),
+  ]
+
+test "each refusal of the pending entry renders naming the entry and its remedy" = expectEach
+  [
+    (
+      "unexaminable",
+      expectEqual
+        "eventlog: data/events/.staged is listed but cannot be examined (outside the grant), so the pending entry cannot be read; put the real file there, or remove the link"
+        (stagedRefusalMessage
+          (StagedUnexaminable "data/events/.staged" "outside the grant")),
+    ),
+    (
+      "a directory",
+      expectEqual
+        "eventlog: data/events/.staged is a directory, and the pending entry is a file read there; remove it"
+        (stagedRefusalMessage
+          (StagedNotRegular "data/events/.staged" EntryDirectory)),
+    ),
+    (
+      "a fifo",
+      expectEqual
+        "eventlog: data/events/.staged is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
+        (stagedRefusalMessage
+          (StagedNotRegular "data/events/.staged" EntryOther)),
+    ),
+  ]
+
+-- What `eventLogLastEntry` answers over a case directory whose `events/.last`
+-- `make` made, beside that entry's path.
+lastMadeBy : String ->
+  (String -> <Exec, FileWrite> Result String Unit) ->
+  <Exec, FileRead, FileWrite, IO> (String, Result LastRefusal (Option Int))
+lastMadeBy name make =
+  let root = "\{scratch ()}/\{name}"
+  let last = "\{root}/events/.last"
+  match (do
+    () <- mkdirAll "\{root}/events"
+    make last)
+    Err message => panic "event_log_test: cannot make \{last}: \{message}"
+    Ok () => (last, eventLogLastEntry (dataDirAt root))
+
+test "events/.last that is not a regular file is refused by its kind and never opened, a link to nothing is refused, not panicked on, and a regular file is read" =
+  let (fifo, fifoRead) = lastMadeBy "last-fifo" (path => run "mkfifo" [path])
+  let (directory, directoryRead) = lastMadeBy "last-directory" mkdirAll
+  let (dangling, danglingRead) =
+    lastMadeBy "last-dangling" (path => run "ln" ["-s", "../nowhere", path])
+  let (_, numberRead) = lastMadeBy "last-number" (path => writeFile path "7")
+  let (_, absentRead) = lastMadeBy "last-absent" (_ => Ok ())
+  let (_, garbageRead) = lastMadeBy "last-garbage" (path => writeFile path "x")
+  expectEach [
+    ("a fifo", expectEqual (Err (LastNotRegular fifo EntryOther)) fifoRead),
+    (
+      "a directory",
+      expectEqual (Err (LastNotRegular directory EntryDirectory)) directoryRead,
+    ),
+    (
+      "a link to nothing",
+      expectSatisfies
+        "LastUnexaminable naming the entry"
+        (read => match read
+          Err (LastUnexaminable path _) => path == dangling
+          _ => False)
+        danglingRead,
+    ),
+    ("a number", expectEqual (Ok (Some 7)) numberRead),
+    ("not a number", expectEqual (Err (LastUndecodable "x")) garbageRead),
+    (
+      "no events/ at all",
+      expectEqual (Ok None) (eventLogLastEntry (caseDir "last-no-log")),
+    ),
+    (
+      "no pointer yet",
+      expectEqual (Ok None) absentRead,
+    ),
+  ]
+
+test "each refusal of the last-entry pointer renders naming the entry and its remedy" = expectEach
+  [
+    (
+      "unexaminable",
+      expectEqual
+        "eventlog: data/events/.last is listed but cannot be examined (outside the grant), so the last-entry pointer cannot be read; put the real file there, holding the sequence number of the newest file under events/entries/"
+        (lastRefusalMessage
+          (LastUnexaminable "data/events/.last" "outside the grant")),
+    ),
+    (
+      "a fifo",
+      expectEqual
+        "eventlog: data/events/.last is not a regular file (a fifo, a socket or a device), and reading it would block or fail; move it aside and put a regular file there holding the sequence number of the newest file under events/entries/"
+        (lastRefusalMessage (LastNotRegular "data/events/.last" EntryOther)),
+    ),
+    (
+      "undecodable",
+      expectEqual
+        "eventlog: last-entry pointer is not a sequence number: x"
+        (lastRefusalMessage (LastUndecodable "x")),
+    ),
+  ]
 
 -- An append as the server performs one: assign off disk, stage, promote.
 appendAt : DataDir d ->

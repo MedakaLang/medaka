@@ -1,0 +1,1636 @@
+{- | `shell.account_import`: hosting one account from its bundle under
+   `exports/<did>/` with the server stopped, `pdsd account import`. Rows
+   RS0-RS9 and NR1-NR24 are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`, section
+   "Sequence (8)-(9): `account export`, `account import`".
+
+   Two halves. The plan is pure and graded row by row, one case per refusal,
+   each matched by constructor over an `ImportObservation` the case builds;
+   so are the refusal texts, the admission of the flags and the success line.
+   The verb itself runs whole over scratch directories: a source hosts an
+   account made by `account add` and given records, a blob, preferences,
+   sessions and a status, `account export` writes its bundle, and the bundle
+   is copied into a destination's `exports/`. The imported account read back
+   through `hostedAccounts` and `shell.account_load` equals the source, holds
+   no sessions, and owes the activation; every refusal the disk can produce
+   leaves `data/`, `secrets/` and `exports/` byte-identical, the lock
+   included; an interruption after each durable step is followed by the
+   row's next actions; and the status verbs refuse an imported account no
+   start has announced (RS9).
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, links and fifos by ln and mkfifo, and the genesis commit is
+   signed, none of which the interpreter binds. -}
+
+import array as A
+import bytes as B
+import bytes.{Bytes, encodeUtf8}
+import fs.{mkdirAll}
+import hex.{decode, encode}
+import io.{writeFilePrivate}
+import json.{Json(..), jArray, jObject, stringify}
+import list.{sort, take, zip}
+import string.{contains, lines, trim}
+import time.{now}
+import args.{parseArgs}
+import lib.addressing.{UnservedDidWeb(..)}
+import lib.cid.{cidForRaw, cidToBytes, cidToString}
+import lib.credential.{CredentialRecord, credentialFromParts}
+import lib.dagcbor.{DagCbor(..)}
+import lib.genesis_progress.{
+  GenesisProgress,
+  genesisComplete,
+  genesisUnplanned,
+}
+import lib.hosting.{Account, accountDid}
+import lib.pbkdf2.{Kdf}
+import lib.repo.{
+  repoCommitCid,
+  repoCreate,
+  repoExportBlocks,
+  repoLatestCommit,
+  repoMutationState,
+}
+import lib.resource_limits.{
+  maxAccountBlobBytes,
+  maxBlobBytes,
+  maxServerBlobBytes,
+}
+import lib.sign.{Sign}
+import lib.status_progress.{
+  StatusProgress,
+  StatusValue(..),
+  statusComplete,
+  statusUnplanned,
+}
+import lib.store.{
+  SessionRow(..),
+  Store,
+  storeBlobEntries,
+  storeBlobMimeType,
+  storeFromRepo,
+}
+import lib.tid.{Tid, tidEncode}
+import serve.{
+  accountImportLine,
+  accountImportLines,
+  accountImportSpec,
+  admitAccountImport,
+  hostedPasswordVerifies,
+  newAccountFor,
+  skippedBlobLine,
+}
+import shell.account_add.{AccountAddRefusal(..), AddOutcome, runAccountAdd}
+import shell.account_export.{runAccountExport}
+import shell.account_import.{
+  BundleDefect(..),
+  BundleFault(..),
+  ImportObservation(..),
+  ImportOutcome(..),
+  ImportRefusal(..),
+  ImportStep(..),
+  KeyHere(..),
+  accountImportRefusalMessage,
+  applyAccountImport,
+  observeAccountImport,
+  planAccountImport,
+  requireServedImport,
+  runAccountImport,
+}
+import shell.account_load.{
+  LoadedAccount(..), loadBlobs, loadCredential, loadRepo
+}
+import shell.account_status.{
+  AccountStatusRefusal(..),
+  activateIn,
+  deactivateIn,
+  runAccountStatus,
+}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
+import shell.blockfile.{shardName}
+import shell.datadir.{DataDir, dataDirAt}
+import shell.dirlock.{LockFault(..), LockOutcome(..), requireSamePlan}
+import shell.keygen.{keygenRefusePath}
+import shell.layout.{
+  AccountState(..),
+  ExportsState(..),
+  Layout(..),
+  ListingRefusal(..),
+  accountDataDir,
+  hostedAccounts,
+  readAccountKey,
+  readGenesisProgress,
+  readHostedStatus,
+  readSigningKeyAt,
+  writeStatusProgress,
+}
+import shell.persist.{
+  credentialPath,
+  persistLoad,
+  persistLoadPreferences,
+  persistLoadSessions,
+  persistPreferences,
+  persistSave,
+  persistSessions,
+}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectNotEqual,
+  expectSatisfies,
+  expectTrue,
+  fail,
+}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{
+  dataOf,
+  fixtureKeyHex,
+  keysOf,
+  mustAccount,
+  run,
+  treeRows,
+  treeRowsSansLock,
+}
+
+-- # Fixture accounts
+
+didImported : String
+didImported = "did:web:import.example"
+
+-- The account every case imports, as its bundle names it.
+importer : Account
+importer = mustAccount didImported "import.test"
+
+-- An account the destination already hosts.
+resident : Account
+resident = mustAccount "did:web:resident.example" "resident.test"
+
+-- # The plan
+
+-- A credential no login is graded against, built from fixed parts.
+fixtureCredential : CredentialRecord
+fixtureCredential = resultOrPanic "account_import_test: fixture credential" (do
+  salt <- decode "11111111111111111111111111111111"
+  digest <- decode
+    "1111111111111111111111111111111111111111111111111111111111111111"
+  credentialFromParts salt 1 digest)
+
+-- A bundle with nothing optional: no blobs, no preferences, active.
+bareSource : LoadedAccount
+bareSource = LoadedAccount {
+  account = importer,
+  state = AccountState {
+    head = cidForRaw (encodeUtf8 "imported head"),
+    blocks = [],
+    blobs = [],
+    credential = fixtureCredential,
+    preferences = [],
+    genesis = genesisComplete,
+    status = Some (statusUnplanned StatusActive),
+  },
+}
+
+-- `bareSource` holding `blobs`.
+withBlobs : List BlobRow -> LoadedAccount
+withBlobs blobs = { bareSource | state = { bareSource.state | blobs = blobs } }
+
+-- Layout 2 hosting `resident`, no tombstone, nothing staged, `exports/` at
+-- 0700, a bundle that loads, no blob on the server, no key and no password
+-- where the account's would be.
+readyObserved : ImportObservation
+readyObserved = ImportObservation {
+  layout = Ok LayoutAccounts,
+  topNames = Ok [],
+  hosted = Ok [resident],
+  tombstones = Ok [],
+  staged = False,
+  staging = None,
+  exports = ExportsReady,
+  bundle = Ok bareSource,
+  serverBlobs = Ok 0,
+  key = NoKeyHere,
+  password = False,
+}
+
+planOf : ImportObservation -> Result ImportRefusal (List ImportStep)
+planOf o = planAccountImport didImported o
+
+allSteps : List ImportStep
+allSteps = [WriteImportKey, StageImportedAccount, CommitImportedAccount]
+
+-- One blob of `size` bytes, all zero.
+blobOf : Int -> BlobRow
+blobOf size =
+  let bytes =
+    resultOrPanic
+      "account_import_test: blob bytes"
+      (toResult "not bytes" (B.fromArray (A.make size 0)))
+  BlobRow { cid = cidForRaw bytes, mimeType = "image/png", bytes = bytes }
+
+test "RS-W1 to RS-W3: the key is placed before the account is staged, and the commit is last" =
+  expectEqual (Ok allSteps) (planOf readyObserved)
+
+test "RS-W0: a fresh directory gets its layout file first" =
+  expectEqual
+    (Ok (WriteImportLayout :: allSteps))
+    (planOf { readyObserved | layout = Ok LayoutFresh, hosted = Ok [] })
+
+test "D-x: a key already there that is the bundle's is a step already done; one that differs is refused, never overwritten" = expectAll
+  [
+    expectEqual
+      (Ok [StageImportedAccount, CommitImportedAccount])
+      (planOf { readyObserved | key = SameKeyHere }),
+    expectEqual
+      (Err (ImportKeyDiffers didImported))
+      (planOf { readyObserved | key = OtherKeyHere }),
+    expectEqual
+      (Err (ImportKeyUnreadable "secrets/accounts/x is not a directory"))
+      (planOf { readyObserved |
+        key = KeyHereUnreadable "secrets/accounts/x is not a directory",
+      }),
+  ]
+
+test "NR1, NR3: an unreadable layout, a legacy directory and a refused listing are refused first" = expectAll
+  [
+    expectEqual
+      (Err (ImportLayoutUnreadable "bad layout"))
+      (planOf { readyObserved | layout = Err "bad layout" }),
+    expectEqual
+      (Err (ImportLegacyLayout ["head"]))
+      (planOf { readyObserved |
+        layout = Ok LayoutLegacy,
+        topNames = Ok ["head"],
+      }),
+    expectEqual
+      (Err (ImportListing (ListingFault "listing")))
+      (planOf { readyObserved | hosted = Err (ListingFault "listing") }),
+    expectEqual
+      (Err (ImportListing (EntryOutsideGrant "data/accounts/zz" "outside")))
+      (planOf { readyObserved |
+        tombstones = Err (EntryOutsideGrant "data/accounts/zz" "outside"),
+      }),
+  ]
+
+test "RS8, NR19: an account already hosted is refused" =
+  expectEqual
+    (Err (ImportAlreadyHosted didImported))
+    (planOf { readyObserved | hosted = Ok [resident, importer] })
+
+test "NR6: a tombstone of the DID, in any case, is refused naming it and whether its deletion was announced" = expectAll
+  [
+    expectEqual
+      (Err (ImportTombstoned didImported didImported True))
+      (planOf { readyObserved | tombstones = Ok [(didImported, True)] }),
+    expectEqual
+      (Err (ImportTombstoned didImported didImported False))
+      (planOf { readyObserved | tombstones = Ok [(didImported, False)] }),
+    expectEqual
+      (Err (ImportTombstoned didImported "did:web:IMPORT.example" False))
+      (planOf { readyObserved |
+        tombstones = Ok [("did:web:IMPORT.example", False)],
+      }),
+  ]
+
+test "NR17: a staged event-log entry is refused" =
+  expectEqual (Err ImportStagedEntry) (planOf { readyObserved | staged = True })
+
+test "a staged path that is not a directory is refused naming it" =
+  expectEqual
+    (Err (ImportStagingNotDirectory "data/accounts/.staging"))
+    (planOf { readyObserved | staging = Some "data/accounts/.staging" })
+
+test "exports/ absent or wider than 0700 is refused, and a ready one is not" = expectAll
+  [
+    expectEqual
+      (Err (ImportExportsMissing "gone"))
+      (planOf { readyObserved | exports = ExportsAbsent "gone" }),
+    expectEqual
+      (Err (ImportExportsWide 493))
+      (planOf { readyObserved | exports = ExportsOver 493 }),
+    expectEqual (Ok allSteps) (planOf readyObserved),
+  ]
+
+test "NR10, NR12, NR22, NR23: a bundle its loaders refuse is refused by what refused it" = expectAll
+  [
+    expectEqual
+      (Err (ImportBundleRefused (BundleShape "extra")))
+      (planOf { readyObserved |
+        bundle = Err (BundleUnfit (BundleShape "extra")),
+      }),
+    expectEqual
+      (Err (ImportRepoRefused "does not verify"))
+      (planOf { readyObserved |
+        bundle = Err (BundleRepository "does not verify"),
+      }),
+    expectEqual
+      (Err (ImportCredentialRefused "missing"))
+      (planOf { readyObserved | bundle = Err (BundleCredential "missing") }),
+  ]
+
+test "NR5: a hosted DID equal ignoring case, and a hosted handle equal ignoring case, are refused naming the other account" = expectAll
+  [
+    expectEqual
+      (Err (ImportDidCaseCollision didImported "did:web:Import.example"))
+      (planOf { readyObserved |
+        hosted = Ok [mustAccount "did:web:Import.example" "twin.test"],
+      }),
+    expectEqual
+      (Err (ImportHandleCollision "import.test" "did:web:twin.example"))
+      (planOf { readyObserved |
+        hosted = Ok [mustAccount "did:web:twin.example" "IMPORT.test"],
+      }),
+  ]
+
+test "NR14: a blob over the per-blob cap is refused, and one at the cap is not" =
+  let blob = blobOf (maxBlobBytes + 1)
+  expectAll [
+    expectEqual
+      (Err (ImportBlobTooLarge (cidToString blob.cid) (maxBlobBytes + 1)))
+      (planOf { readyObserved |
+        bundle = Ok (withBlobs [blobOf (maxBlobBytes + 1)]),
+      }),
+    expectEqual
+      (Ok allSteps)
+      (planOf { readyObserved |
+        bundle = Ok (withBlobs [blobOf maxBlobBytes]),
+      }),
+  ]
+
+test "NR15: the account's blobs over their cap, and the server's after the import over its cap, are refused naming the numbers" =
+  let one = blobOf maxBlobBytes
+  let many = map (_ => one) [1..=21]
+  let small = [blobOf 16]
+  expectAll [
+    expectEqual
+      (Err (ImportAccountBlobsOverCap (21 * maxBlobBytes)))
+      (planOf { readyObserved | bundle = Ok (withBlobs many) }),
+    expectEqual
+      (Err
+        (ImportServerBlobsOverCap
+          (maxServerBlobBytes - 8)
+          (maxServerBlobBytes + 8)))
+      (planOf { readyObserved |
+        bundle = Ok (withBlobs small),
+        serverBlobs = Ok (maxServerBlobBytes - 8),
+      }),
+    expectEqual
+      (Ok allSteps)
+      (planOf { readyObserved |
+        bundle = Ok (withBlobs small),
+        serverBlobs = Ok (maxServerBlobBytes - 16),
+      }),
+    expectEqual (20 * maxBlobBytes) maxAccountBlobBytes,
+  ]
+
+test "NR11: a password file where the account's would be is refused" =
+  expectEqual
+    (Err (ImportPasswordPresent didImported))
+    (planOf { readyObserved | password = True })
+
+test "NR8: a did:web DID no request can reach is refused before anything is read" = expectAll
+  [
+    expectEqual
+      (Err (ImportDidWebUnserved "did:web:Import.example" DidWebUpperCase))
+      (requireServedImport "did:web:Import.example"),
+    expectEqual (Ok ()) (requireServedImport didImported),
+    expectEqual (Ok ()) (requireServedImport "did:plc:abcdefghijklmnopqrstuvwx"),
+  ]
+
+test "the first refusal in a fixed order wins, so a directory with two problems is told the same one every run" = expectAll
+  [
+    expectEqual
+      (Err (ImportAlreadyHosted didImported))
+      (planOf { readyObserved |
+        hosted = Ok [importer],
+        staged = True,
+        exports = ExportsAbsent "gone",
+      }),
+    expectEqual
+      (Err ImportStagedEntry)
+      (planOf { readyObserved |
+        staged = True,
+        exports = ExportsAbsent "gone",
+        key = OtherKeyHere,
+      }),
+    expectEqual
+      (Err (ImportExportsMissing "gone"))
+      (planOf { readyObserved |
+        exports = ExportsAbsent "gone",
+        bundle = Err (BundleUnfit (BundleShape "x")),
+      }),
+    expectEqual
+      (Err (ImportBundleRefused (BundleShape "x")))
+      (planOf { readyObserved |
+        bundle = Err (BundleUnfit (BundleShape "x")),
+        key = OtherKeyHere,
+        password = True,
+      }),
+    expectEqual
+      (Err (ImportKeyDiffers didImported))
+      (planOf { readyObserved | key = OtherKeyHere, password = True }),
+  ]
+
+test "a plan made under the lock that is not the plan made before it is refused" = expectAll
+  [
+    expectEqual (Ok ()) (mapErr ImportLock (requireSamePlan allSteps allSteps)),
+    expectEqual
+      (Err (ImportLock ChangedUnderLock))
+      (mapErr ImportLock (requireSamePlan allSteps (take 2 allSteps))),
+  ]
+
+-- `graded` applied to what `account import` with `argv` admits.
+admission : (Result ImportRefusal String -> Expectation) ->
+  List String ->
+  Expectation
+admission graded argv = match parseArgs accountImportSpec argv
+  Err message => fail "the arguments did not parse: \{message}"
+  Ok parsed => graded (admitAccountImport parsed)
+
+-- Whether `result` is the refusal `kind` accepts.
+refusedBy : (ImportRefusal -> Bool) -> Result ImportRefusal String -> Bool
+refusedBy kind (Err refusal) = kind refusal
+refusedBy _ (Ok _) = False
+
+isUsage : ImportRefusal -> Bool
+isUsage (ImportUsage _) = True
+isUsage _ = False
+
+isAccountInvalid : ImportRefusal -> Bool
+isAccountInvalid (ImportAccountInvalid _) = True
+isAccountInvalid _ = False
+
+isHostnameInvalid : ImportRefusal -> Bool
+isHostnameInvalid (ImportHostnameInvalid _) = True
+isHostnameInvalid _ = False
+
+isDidHostnameCase : ImportRefusal -> Bool
+isDidHostnameCase (ImportDidHostnameCase _) = True
+isDidHostnameCase _ = False
+
+test "NR7: a missing flag, a stray argument, an inadmissible DID or hostname, and a did:web DID naming the hostname in another case are refused before anything is read" = expectAll
+  [
+    admission (expectSatisfies "a usage refusal" (refusedBy isUsage)) [
+      "--did", didImported
+    ],
+    admission (expectSatisfies "a usage refusal" (refusedBy isUsage)) [
+      "--did", didImported, "--hostname", "pds.test", "stray"
+    ],
+    admission (expectSatisfies "an invalid DID" (refusedBy isAccountInvalid)) [
+      "--did", "not-a-did", "--hostname", "pds.test"
+    ],
+    admission (expectSatisfies
+      "an invalid hostname"
+      (refusedBy isHostnameInvalid)) [
+      "--did", didImported, "--hostname", ""
+    ],
+    admission (expectSatisfies
+      "a case mismatch"
+      (refusedBy isDidHostnameCase)) [
+      "--did", "did:web:PDS.test", "--hostname", "pds.test"
+    ],
+    admission (expectEqual (Ok didImported)) [
+      "--did", didImported, "--hostname", "pds.test"
+    ],
+  ]
+
+test "the success line names the account, what the next start announces and no #commit, the route of a did:web, and no secret" = expectAll
+  [
+    expectEqual
+      "account import: imported \{didImported} with handle import.test; the next start announces it with #account active=true, #identity and #sync of its head, and no #commit; \{didImported} is a did:web identity, so import.example must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")"
+      (accountImportLine
+        (ImportOutcome
+          didImported
+          "import.test"
+          StatusActive
+          allSteps
+          LockAcquired)),
+    expectEqual
+      "account import: imported did:plc:abcdefghijklmnopqrstuvwx with handle plc.test; the next start announces it with #account active=false status=deactivated, and no #commit"
+      (accountImportLine
+        (ImportOutcome
+          "did:plc:abcdefghijklmnopqrstuvwx"
+          "plc.test"
+          StatusDeactivated
+          allSteps
+          LockAcquired)),
+    expectSatisfies
+      "no key material"
+      (line => not (contains fixtureKeyHex line))
+      (accountImportLine
+        (ImportOutcome
+          didImported
+          "import.test"
+          StatusActive
+          allSteps
+          LockAcquired)),
+  ]
+
+test "the listing and key refusals say that nothing was written, once, whatever their message ends in" = expectAll
+  [
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing was written"
+      (accountImportRefusalMessage
+        (ImportListing (ListingFault "data/accounts/D/status: unreadable."))),
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing but the lock was written"
+      (accountImportRefusalMessage
+        (ImportRefusedUnderLock
+          (ImportListing (ListingFault "data/accounts/D/status: unreadable")))),
+    expectSatisfies
+      "a link out of the grant ends with the remedy and the sentence"
+      (contains "or remove the link. Nothing was written")
+      (accountImportRefusalMessage
+        (ImportListing
+          (EntryOutsideGrant "data/accounts/D" "outside the grant"))),
+  ]
+
+test "a secrets/accounts/ that cannot be listed is named as the directory, not as the account's entry under it" = expectInScratch
+  (dir =>
+    let keys = dataDirAt "\{dir}/secrets/accounts"
+    let observed =
+      observeAccountImport
+        (dataDirAt "\{dir}/data")
+        keys
+        (dataDirAt "\{dir}/exports")
+        didImported
+    match observed.key
+      KeyHereUnreadable message => expectAll [
+        expectSatisfies
+          "the directory is named"
+          (contains "\{dir}/secrets/accounts/ cannot be listed")
+          message,
+        expectSatisfies
+          "the account's entry is not"
+          (text => not (contains didImported text))
+          message,
+      ]
+      other => fail "expected KeyHereUnreadable, got \{debug other}")
+
+test "the success output says how the data lock was taken before the account line, as every other verb does" =
+  expectAll
+    (map
+      ((lock, text) =>
+        expectEqual
+          [
+            "account import: data directory lock: \{text}",
+            accountImportLine
+              (ImportOutcome
+                didImported
+                "import.test"
+                StatusActive
+                allSteps
+                lock),
+          ]
+          (accountImportLines
+            (ImportOutcome
+              didImported
+              "import.test"
+              StatusActive
+              allSteps
+              lock)))
+      [
+        (LockAcquired, "acquired"),
+        (LockForced, "taken with --force-lock"),
+        (
+          LockReclaimed 3,
+          "reclaimed after 3s with no heartbeat from the previous holder",
+        ),
+      ])
+
+test "each account-import refusal renders to the text the operator reads" =
+  expectEach
+    (map
+      ((name, refusal, fragment) => (
+        name,
+        expectSatisfies
+          "the text names what is wrong"
+          (text => contains fragment text)
+          (accountImportRefusalMessage refusal),
+      ))
+      [
+        ("hosted", ImportAlreadyHosted didImported, "remove its tombstone"),
+        (
+          "tombstone announced",
+          ImportTombstoned didImported didImported True,
+          "remove that tombstone by hand, then import again",
+        ),
+        (
+          "tombstone not announced",
+          ImportTombstoned didImported didImported False,
+          "start the server once and stop it",
+        ),
+        (
+          "tombstone in another case",
+          ImportTombstoned didImported "did:web:IMPORT.example" False,
+          "differs only by case",
+        ),
+        ("staged", ImportStagedEntry, "Start the server once and stop it"),
+        ("exports absent", ImportExportsMissing "gone", "install -d -m 0700"),
+        ("exports wide", ImportExportsWide 493, "mode 0755"),
+        (
+          "bundle",
+          ImportBundleRefused (BundleShape "extra"),
+          "cannot be hosted: extra",
+        ),
+        ("repository", ImportRepoRefused "boom", "signing key"),
+        ("credential", ImportCredentialRefused "boom", "credential"),
+        ("blob", ImportBlobTooLarge "bafy" 9, "5242880"),
+        ("account blobs", ImportAccountBlobsOverCap 9, "104857600"),
+        ("server blobs", ImportServerBlobsOverCap 1 9, "268435456"),
+        ("key differs", ImportKeyDiffers didImported, "never overwrites a key"),
+        ("password", ImportPasswordPresent didImported, "delete it"),
+        (
+          "unserved",
+          ImportDidWebUnserved "did:web:Import.example" DidWebUpperCase,
+          "upper-case",
+        ),
+        (
+          "under the lock",
+          ImportRefusedUnderLock (ImportAlreadyHosted didImported),
+          "nothing but the lock was written",
+        ),
+        (
+          "lock",
+          ImportLock (StepFailed WriteImportKey "disk full"),
+          "placing the account's signing key under secrets/accounts/ failed: disk full",
+        ),
+      ])
+
+-- # Scratch directories
+
+-- `exports/` under `root`.
+exportsAt : String -> DataDir *
+exportsAt root = dataDirAt "\{root}/exports"
+
+-- `account` added to `root` by `account add`, its key and password written
+-- first, owner-only.
+addedTo : String ->
+  Account ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String AddOutcome
+addedTo root account = do
+  let secrets = "\{root}/secrets/accounts/\{accountDid account}"
+  () <- mkdirAll "\{root}/data"
+  () <- mkdirAll secrets
+  () <- writeFilePrivate "\{secrets}/key.hex" fixtureKeyHex
+  () <- writeFilePrivate "\{secrets}/password" "an import fixture password\n"
+  let keys = keysOf root
+  mapErr
+    debug
+    (runAccountAdd
+      True
+      (dataOf root)
+      keys
+      account
+      (_ => newAccountFor keys account)
+      (hostedPasswordVerifies keys account))
+
+-- A TID later than the genesis commit's, `step` records on.
+laterTid : Int -> <Clock> Tid
+laterTid step =
+  resultOrPanic
+    "account_import_test: tid"
+    (tidEncode (floatToInt (now () * 1000000.0) + 1000000 * step) 0)
+
+-- The blob the source account holds.
+sourceBlob : Bytes
+sourceBlob = encodeUtf8 "a blob an import carries"
+
+-- A post record.
+postOf : String -> DagCbor
+postOf text = DcMap [
+  ("$type", DcString "app.bsky.feed.post"),
+  ("text", DcString text),
+  ("createdAt", DcString "2026-09-03T00:00:00.000Z"),
+]
+
+-- `importer` hosted at `root` with two records, a blob, preferences, an open
+-- session and a status file, and an `exports/` at 0700, as the operator
+-- makes it.
+sourceAt : String ->
+  <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit
+sourceAt root = do
+  _ <- addedTo root importer
+  let home = accountDataDir (dataOf root) importer
+  key <- readAccountKey (keysOf root) importer
+  repo <- loadRepo home didImported key
+  first <- repoCreate
+    (encodeUtf8 "app.bsky.feed.post/3lba2s5ykxs3b")
+    (postOf "first")
+    (laterTid 1)
+    repo
+  second <- repoCreate
+    (encodeUtf8 "app.bsky.feed.post/3lba2s5ykxs3c")
+    (postOf "second")
+    (laterTid 2)
+    (repoMutationState first)
+  let written = repoMutationState second
+  blocks <- repoExportBlocks written
+  () <- persistSave home (repoCommitCid (repoLatestCommit written)) blocks
+  () <- blobFileWrite home [
+    BlobRow {
+      cid = cidForRaw sourceBlob,
+      mimeType = "image/jpeg",
+      bytes = sourceBlob,
+    },
+  ]
+  () <- persistPreferences home [
+    jObject [("$type", JString "app.bsky.actor.defs#savedFeedsPref")],
+  ]
+  () <- persistSessions home [
+    OpenSessionRow
+      (encodeUtf8 "access")
+      (encodeUtf8 "refresh")
+      4000000000
+      (encodeUtf8 "family"),
+  ]
+  () <- writeStatusProgress home (statusComplete StatusActive)
+  run "mkdir" ["-m", "700", "\{root}/exports"]
+
+{- | The scratch trees every case starts from: `<scratch>/src`, whose account
+   `account export` wrote a bundle of, and `<scratch>/dst`, hosting
+   `resident`, with that bundle copied into its `exports/`. -}
+baseAt : String ->
+  <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Unit
+baseAt scratch = do
+  let src = "\{scratch}/src"
+  let dst = "\{scratch}/dst"
+  () <- sourceAt src
+  _ <- mapErr
+    debug
+    (runAccountExport
+      True
+      (dataOf src)
+      (keysOf src)
+      (exportsAt src)
+      didImported)
+  _ <- addedTo dst resident
+  () <- run "mkdir" ["-m", "700", "\{dst}/exports"]
+  run "cp" ["-a", bundleRoot src, bundleRoot dst]
+
+-- The bundle's root under `root`.
+bundleRoot : String -> String
+bundleRoot root = "\{root}/exports/\{didImported}"
+
+-- The bundle's account directory, and its secrets directory, under `root`.
+bundleHomeAt : String -> String
+bundleHomeAt root = "\{bundleRoot root}/data/accounts/\{didImported}"
+
+bundleSecretsAt : String -> String
+bundleSecretsAt root = "\{bundleRoot root}/secrets/accounts/\{didImported}"
+
+-- The imported account's directory, and its secrets directory, under `root`.
+homeAt : String -> String
+homeAt root = "\{root}/data/accounts/\{didImported}"
+
+secretsAt : String -> String
+secretsAt root = "\{root}/secrets/accounts/\{didImported}"
+
+-- The verb over `root`, for `did`.
+importOf : String ->
+  String ->
+  <Clock, FileRead, FileWrite> Result ImportRefusal ImportOutcome
+importOf root did =
+  runAccountImport True (dataOf root) (keysOf root) (exportsAt root) did
+
+-- The steps an outcome applied.
+stepsOf : ImportOutcome -> List ImportStep
+stepsOf (ImportOutcome _ _ _ steps _) = steps
+
+-- The status the next start announces, as an outcome names it.
+statusOf : ImportOutcome -> StatusValue
+statusOf (ImportOutcome _ _ status _ _) = status
+
+-- # What an imported account holds
+
+-- What an account directory holds, as the loaders read it.
+data Image = Image {
+  head : String,
+  blocks : List (String, String),
+  blobs : List (String, String, String),
+  preferences : String,
+  credential : String,
+} deriving (Eq, Debug)
+
+blobImage : Store -> List (String, String, String)
+blobImage store =
+  sort
+    (map
+      ((cid, bytes) => (
+        cidToString cid,
+        debug (storeBlobMimeType cid store),
+        encode bytes,
+      ))
+      (storeBlobEntries store))
+
+{- | The account directory `home` read the way a start reads it: the
+   repository verified under the key at `keyPath`, its blobs and credential
+   through `shell.account_load`, and the preferences. -}
+imageOf : DataDir * -> String -> <FileRead> Result String Image
+imageOf home keyPath = do
+  secret <- readSigningKeyAt keyPath
+  repo <- loadRepo home didImported secret
+  (head, blocks) <- persistLoad home
+  store <- loadBlobs (storeFromRepo repo) home
+  _ <- loadCredential home
+  preferences <- persistLoadPreferences home
+  credential <- readFile (credentialPath home)
+  Ok Image {
+    head = cidToString head,
+    blocks =
+      sort (map ((cid, bytes) => (cidToString cid, encode bytes)) blocks),
+    blobs = blobImage store,
+    preferences = stringify (jArray preferences),
+    credential = credential,
+  }
+
+-- What an import leaves: what it did, the imported account against the
+-- source, what the destination hosts and holds, and whether `exports/` is as
+-- it was.
+data Imported = Imported {
+  outcome : Result ImportRefusal (List ImportStep),
+  source : Image,
+  imported : Image,
+  hosted : Result ListingRefusal (List String),
+  accountNames : List String,
+  progress : (GenesisProgress, StatusProgress),
+  sessions : Int,
+  keyIsSourceKey : Bool,
+  keyMode : Int,
+  exportsUnchanged : Bool,
+} deriving (Eq, Debug)
+
+importedAt : String ->
+  <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result String Imported
+importedAt scratch = do
+  () <- baseAt scratch
+  let src = "\{scratch}/src"
+  let dst = "\{scratch}/dst"
+  source <- imageOf
+    (accountDataDir (dataOf src) importer)
+    "\{secretsAt src}/key.hex"
+  exportsBefore <- treeRows "\{dst}/exports"
+  let outcome = map stepsOf (importOf dst didImported)
+  exportsAfter <- treeRows "\{dst}/exports"
+  let home = accountDataDir (dataOf dst) importer
+  imported <- imageOf home "\{secretsAt dst}/key.hex"
+  accountNames <- map sort (listDir (homeAt dst))
+  genesis <- readGenesisProgress home
+  status <- readHostedStatus home
+  sessions <- persistLoadSessions home
+  keyText <- readFile "\{secretsAt dst}/key.hex"
+  keyBytes <- decode (trim keyText)
+  sourceKey <- decode fixtureKeyHex
+  keyMode <- fileMode "\{secretsAt dst}/key.hex"
+  Ok Imported {
+    outcome = outcome,
+    source = source,
+    imported = imported,
+    hosted = map (map accountDid) (hostedAccounts (dataOf dst)),
+    accountNames = accountNames,
+    progress = (genesis, status),
+    sessions = length sessions,
+    keyIsSourceKey = keyBytes == sourceKey,
+    keyMode = keyMode,
+    exportsUnchanged = exportsBefore == exportsAfter,
+  }
+
+test "RS8: an import of an export hosts the account it was cut from, equal in head, blocks, blobs, preferences and credential, with no sessions, its key placed at 0600, owing the activation and no quartet, and exports/ untouched" = expectInScratch
+  (scratch => match importedAt scratch
+    Err message => fail message
+    Ok facts => expectAll [
+      expectEqual (Ok allSteps) facts.outcome,
+      expectEqual facts.source facts.imported,
+      expectEqual 1 (length facts.imported.blobs),
+      expectNotEqual "[]" facts.imported.preferences,
+      expectEqual (Ok [didImported, accountDid resident]) facts.hosted,
+      expectEqual
+        [
+          "blobs",
+          "blocks",
+          "credential",
+          "genesis",
+          "handle",
+          "head",
+          "preferences",
+          "status",
+        ]
+        facts.accountNames,
+      expectEqual
+        (genesisComplete, statusUnplanned StatusActive)
+        facts.progress,
+      expectEqual 0 facts.sessions,
+      expectTrue facts.keyIsSourceKey,
+      expectEqual 384 facts.keyMode,
+      expectTrue facts.exportsUnchanged,
+    ])
+
+-- `sessions` written into the bundle's account directory, as a bundle cut
+-- from a whole-directory backup holds it (PR-6).
+sessionsInBundle : String -> <FileWrite> Result String Unit
+sessionsInBundle root = persistSessions (dataDirAt (bundleHomeAt root)) [
+  OpenSessionRow
+    (encodeUtf8 "old access")
+    (encodeUtf8 "old refresh, revoked since")
+    4000000000
+    (encodeUtf8 "old family"),
+]
+
+test "D-w: a bundle cut from a backup that holds sessions is imported without them, so no refresh token from before comes back" = expectInScratch
+  (scratch => expectEqual (Ok (Ok allSteps, Ok 0, False)) (do
+    () <- baseAt scratch
+    let dst = "\{scratch}/dst"
+    () <- sessionsInBundle dst
+    let outcome = map stepsOf (importOf dst didImported)
+    names <- listDir (homeAt dst)
+    Ok (
+      outcome,
+      map length (persistLoadSessions (accountDataDir (dataOf dst) importer)),
+      elem "sessions" names,
+    )))
+
+test "D-w: a deactivated bundle is imported deactivated and unannounced, whatever its progress said" = expectInScratch
+  (scratch => expectEqual (Ok (
+    Ok StatusDeactivated,
+    genesisComplete,
+    statusUnplanned StatusDeactivated,
+  )) (do
+    () <- baseAt scratch
+    let dst = "\{scratch}/dst"
+    () <- writeFile "\{bundleHomeAt dst}/status" "deactivated planned 1 27\n"
+    () <- writeFile "\{bundleHomeAt dst}/genesis" "planned 3 41\n"
+    let outcome = map statusOf (importOf dst didImported)
+    let home = accountDataDir (dataOf dst) importer
+    genesis <- readGenesisProgress home
+    status <- readHostedStatus home
+    Ok (outcome, genesis, status)))
+
+-- # Every refusal leaves the three trees byte-identical
+
+-- A copy of `base` at `root`, every mode kept.
+copyOf : String -> String -> <Exec> Result String Unit
+copyOf base root = run "cp" ["-a", base, root]
+
+-- The names under `root`, sorted, as `find` lists them without following a
+-- link: a tree that holds a fifo or a link to nothing has no byte image,
+-- since reading either blocks or fails.
+namesUnder : String -> <Exec, FileRead, FileWrite> Result String (List String)
+namesUnder root = do
+  () <- run "sh" ["-c", "find \{root} -print | sort > \{root}.names"]
+  text <- readFile "\{root}.names"
+  Ok (lines text)
+
+-- A tree's image around a run: every file's mode and hash, or only the names
+-- where the tree holds an entry that cannot be read.
+imageAround : Bool ->
+  String ->
+  <Exec, FileRead, FileWrite> Result String (List String)
+imageAround named root = if named then namesUnder root else treeRows root
+
+-- `name` of `dir` made a fifo in place of what was there.
+fifoAt : String -> String -> <Exec> Result String Unit
+fifoAt dir name = do
+  () <- run "rm" ["-rf", "\{dir}/\{name}"]
+  run "mkfifo" ["\{dir}/\{name}"]
+
+-- A blob over the per-blob cap planted in the bundle's account directory where
+-- the blob store keeps one, its sidecar beside it, since the store itself
+-- refuses to write one.
+oversizeBlobIn : String -> <Exec, FileWrite> Result String Unit
+oversizeBlobIn root = do
+  let blob = blobOf (maxBlobBytes + 1)
+  let shard = "\{bundleHomeAt root}/blobs/\{shardName blob.cid}"
+  let name = encode (cidToBytes blob.cid)
+  () <- mkdirAll shard
+  () <- writeFileBytes "\{shard}/\{name}" (B.toArray blob.bytes)
+  writeFilePrivate "\{shard}/\{name}.mime" blob.mimeType
+
+-- An account directory `twin` beside `resident`'s, a copy of it answering to
+-- `handle`.
+twinWith : String -> String -> String -> <Exec, FileWrite> Result String Unit
+twinWith root twin handle = do
+  let accounts = "\{root}/data/accounts"
+  () <- run "cp" [
+    "-a",
+    "\{accounts}/\{accountDid resident}",
+    "\{accounts}/\{twin}",
+  ]
+  writeFilePrivate "\{accounts}/\{twin}/handle" "\{handle}\n"
+
+-- A tombstone of `name` whose `status` file holds `status`.
+tombstoneAt : String -> String -> String -> <FileWrite> Result String Unit
+tombstoneAt root name status = do
+  let grave = "\{root}/data/accounts/.deleted/\{name}"
+  () <- mkdirAll grave
+  writeFilePrivate "\{grave}/status" status
+
+-- Another valid signing key, for a key that is not the bundle's.
+otherKeyHex : String
+otherKeyHex =
+  "1111111111111111111111111111111111111111111111111111111111111111\n"
+
+-- One refusal of the disk: a name for the scratch directory and the row, a
+-- flag for an image of names, the DID asked for, the change to make to a
+-- copy of the destination, and the refusal expected.
+refusals : String ->
+  List (String, Bool, String, String -> <Exec, FileRead, FileWrite> Result String Unit, ImportRefusal -> Bool)
+refusals scratch = [
+  (
+    "unserved",
+    False,
+    "did:web:Import.example",
+    _ => Ok (),
+    (== ImportDidWebUnserved "did:web:Import.example" DidWebUpperCase),
+  ),
+  (
+    "legacy",
+    False,
+    didImported,
+    root => run "rm" ["\{root}/data/layout"],
+    refusal => match refusal
+      ImportLegacyLayout _ => True
+      _ => False,
+  ),
+  (
+    "hosted",
+    False,
+    didImported,
+    root => run "cp" ["-a", homeAt "\{scratch}/base/src", homeAt root],
+    (== ImportAlreadyHosted didImported),
+  ),
+  (
+    "tombstoned",
+    False,
+    didImported,
+    root => tombstoneAt root didImported "deleted complete\n",
+    (== ImportTombstoned didImported didImported True),
+  ),
+  (
+    "tombstoned-in-another-case",
+    False,
+    didImported,
+    root => tombstoneAt root "did:web:IMPORT.example" "deleted unplanned\n",
+    (== ImportTombstoned didImported "did:web:IMPORT.example" False),
+  ),
+  (
+    "staged-entry",
+    False,
+    didImported,
+    root => do
+      () <- mkdirAll "\{root}/data/events"
+      writeFilePrivate "\{root}/data/events/.staged" "an entry\n",
+    (== ImportStagedEntry),
+  ),
+  (
+    "staging-file",
+    False,
+    didImported,
+    root => do
+      () <- run "rm" ["-rf", "\{root}/data/accounts/.staging"]
+      writeFilePrivate "\{root}/data/accounts/.staging" "",
+    refusal => match refusal
+      ImportStagingNotDirectory _ => True
+      _ => False,
+  ),
+  (
+    "staged-account-dangling-link",
+    True,
+    didImported,
+    root => do
+      () <- mkdirAll "\{root}/data/accounts/.staging"
+      run "ln" [
+        "-s",
+        "../nowhere",
+        "\{root}/data/accounts/.staging/\{didImported}",
+      ],
+    refusal => match refusal
+      ImportStagingNotDirectory _ => True
+      _ => False,
+  ),
+  (
+    "exports-absent",
+    False,
+    didImported,
+    root => run "rm" ["-rf", "\{root}/exports"],
+    refusal => match refusal
+      ImportExportsMissing _ => True
+      _ => False,
+  ),
+  (
+    "exports-wide",
+    False,
+    didImported,
+    root => run "chmod" ["755", "\{root}/exports"],
+    (== ImportExportsWide 493),
+  ),
+  (
+    "no-bundle",
+    False,
+    didImported,
+    root => run "rm" ["-rf", bundleRoot root],
+    (== ImportBundleRefused (BundleMissing didImported)),
+  ),
+  (
+    "bundle-extra-name",
+    False,
+    didImported,
+    root => writeFilePrivate "\{bundleRoot root}/notes" "",
+    isBundleShape,
+  ),
+  (
+    "bundle-names-another-did",
+    False,
+    didImported,
+    root => run "mv" [
+      bundleHomeAt root,
+      "\{bundleRoot root}/data/accounts/did:web:another.example",
+    ],
+    isBundleShape,
+  ),
+  (
+    "bundle-data-dangling-link",
+    True,
+    didImported,
+    root => do
+      () <- run "rm" ["-rf", "\{bundleRoot root}/data"]
+      run "ln" ["-s", "../nowhere", "\{bundleRoot root}/data"],
+    isBundleShape,
+  ),
+  (
+    "bundle-key-wide",
+    False,
+    didImported,
+    root => run "chmod" ["644", "\{bundleSecretsAt root}/key.hex"],
+    isBundleKey,
+  ),
+  (
+    "bundle-key-fifo",
+    True,
+    didImported,
+    root => fifoAt (bundleSecretsAt root) "key.hex",
+    isBundleKeyFile,
+  ),
+  (
+    "bundle-handle-fifo",
+    True,
+    didImported,
+    root => fifoAt (bundleHomeAt root) "handle",
+    isBundleEntries,
+  ),
+  (
+    "bundle-status-deleted",
+    False,
+    didImported,
+    root => writeFilePrivate "\{bundleHomeAt root}/status" "deleted complete\n",
+    isBundleAccount,
+  ),
+  (
+    "bundle-genesis-undecodable",
+    False,
+    didImported,
+    root => writeFilePrivate "\{bundleHomeAt root}/genesis" "halfway\n",
+    isBundleAccount,
+  ),
+  (
+    "bundle-truncated-block",
+    False,
+    didImported,
+    root => run "sh" [
+      "-c",
+      "f=$(find \{bundleHomeAt root}/blocks -type f | sort | head -1) && : > \"$f\"",
+    ],
+    refusal => match refusal
+      ImportRepoRefused _ => True
+      ImportBundleRefused _ => True
+      _ => False,
+  ),
+  (
+    "repository-under-another-key",
+    False,
+    didImported,
+    root => writeFilePrivate "\{bundleSecretsAt root}/key.hex" otherKeyHex,
+    refusal => match refusal
+      ImportRepoRefused _ => True
+      _ => False,
+  ),
+  (
+    "credential-missing",
+    False,
+    didImported,
+    root => run "rm" ["\{bundleHomeAt root}/credential"],
+    refusal => match refusal
+      ImportCredentialRefused _ => True
+      _ => False,
+  ),
+  (
+    "bundle-blob-bytes-fifo",
+    True,
+    didImported,
+    root => blobLeafFifo root "! -name '*.mime'",
+    isBlobEntryRefused,
+  ),
+  (
+    "bundle-blob-sidecar-fifo",
+    True,
+    didImported,
+    root => blobLeafFifo root "-name '*.mime'",
+    isBlobEntryRefused,
+  ),
+  (
+    "blob-too-large",
+    False,
+    didImported,
+    oversizeBlobIn,
+    refusal => match refusal
+      ImportBlobTooLarge _ size => size == maxBlobBytes + 1
+      _ => False,
+  ),
+  (
+    "handle-collision",
+    False,
+    didImported,
+    root => twinWith root "did:web:twin.example" "IMPORT.test",
+    (== ImportHandleCollision "import.test" "did:web:twin.example"),
+  ),
+  (
+    "key-differs",
+    False,
+    didImported,
+    root => do
+      () <- mkdirAll (secretsAt root)
+      writeFilePrivate "\{secretsAt root}/key.hex" otherKeyHex,
+    (== ImportKeyDiffers didImported),
+  ),
+  (
+    "secrets-not-a-directory",
+    False,
+    didImported,
+    root => writeFilePrivate (secretsAt root) "",
+    refusal => match refusal
+      ImportKeyUnreadable _ => True
+      _ => False,
+  ),
+  (
+    "password-present",
+    False,
+    didImported,
+    root => do
+      () <- mkdirAll (secretsAt root)
+      writeFilePrivate "\{secretsAt root}/password" "left behind\n",
+    (== ImportPasswordPresent didImported),
+  ),
+]
+
+isBundleShape : ImportRefusal -> Bool
+isBundleShape (ImportBundleRefused (BundleShape _)) = True
+isBundleShape _ = False
+
+isBundleKey : ImportRefusal -> Bool
+isBundleKey (ImportBundleRefused (BundleKey _)) = True
+isBundleKey _ = False
+
+isBundleKeyFile : ImportRefusal -> Bool
+isBundleKeyFile (ImportBundleRefused (BundleKeyFile _)) = True
+isBundleKeyFile _ = False
+
+isBundleEntries : ImportRefusal -> Bool
+isBundleEntries (ImportBundleRefused (BundleEntries _)) = True
+isBundleEntries _ = False
+
+isBundleAccount : ImportRefusal -> Bool
+isBundleAccount (ImportBundleRefused (BundleAccount _)) = True
+isBundleAccount _ = False
+
+-- The bundle refused naming an entry under its `blobs/` that is not a
+-- regular file.
+isBlobEntryRefused : ImportRefusal -> Bool
+isBlobEntryRefused (ImportBundleRefused (BundleBlobNotRegular path)) =
+  contains "/blobs/" path
+isBlobEntryRefused _ = False
+
+-- What the start says of such an entry in a hosted account, which it skips
+-- rather than refuses: one line on stderr naming it.
+test "a start warns once per blob entry that is not a regular file, naming it" =
+  expectEqual
+    "serve: data/accounts/D/blobs/0a/0155 is not a regular file (a fifo, a socket or a device), so the blob it belongs to is not served; remove it, or put the blob's file there"
+    (skippedBlobLine "data/accounts/D/blobs/0a/0155")
+
+-- The first file under the bundle's `blobs/` that `find` selects with
+-- `predicate`, made a fifo in its place.
+blobLeafFifo : String -> String -> <Exec> Result String Unit
+blobLeafFifo root predicate = run "sh" [
+  "-c",
+  "f=$(find \{bundleHomeAt root}/blobs -type f \{predicate} ! -path '*/.staging/*' | sort | head -1) && rm -f \"$f\" && mkfifo \"$f\"",
+]
+
+-- The refusal row `name` makes, over a copy of the destination: the run is
+-- refused as the row says, and the tree, the lock included, is as it was.
+refusalRow : String ->
+  (String, Bool, String, String -> <Exec, FileRead, FileWrite> Result String Unit, ImportRefusal -> Bool) ->
+  <Clock, Exec, FileRead, FileWrite> (String, Expectation)
+refusalRow scratch (name, named, did, setup, kind) =
+  let root = "\{scratch}/\{name}"
+  (
+    name,
+    match (do
+      () <- copyOf "\{scratch}/base/dst" root
+      () <- setup root
+      before <- imageAround named root
+      let outcome = importOf root did
+      after <- imageAround named root
+      Ok (outcome, before == after))
+      Err message => fail message
+      Ok (outcome, unchanged) => expectAll [
+        expectSatisfies
+          "the refusal the row names"
+          (result => match result
+            Err refusal => kind refusal
+            Ok _ => False)
+          outcome,
+        expectTrue unchanged,
+      ],
+  )
+
+test "RS0, NR rows: every refusal the disk can produce, a fifo or a dangling link in the bundle included, leaves data/, secrets/ and exports/ byte-identical, the lock too" = expectInScratch
+  (scratch => match baseAt "\{scratch}/base"
+    Err message => fail message
+    Ok () => expectEach (map (refusalRow scratch) (refusals scratch)))
+
+-- # An interruption after each durable step
+
+-- A destination that hosts nothing yet: an empty `data/`, `secrets/accounts/`
+-- and the bundle in `exports/`, under `root`.
+freshFrom : String -> String -> <Exec, FileWrite> Result String Unit
+freshFrom scratch root = do
+  () <- mkdirAll "\{root}/data"
+  () <- mkdirAll "\{root}/secrets/accounts"
+  () <- run "mkdir" ["-m", "700", "\{root}/exports"]
+  run "cp" ["-a", bundleRoot "\{scratch}/base/src", bundleRoot root]
+
+-- The four steps an import into a fresh directory applies.
+freshSteps : List ImportStep
+freshSteps = WriteImportLayout :: allSteps
+
+-- What an interrupted import leaves, and what a re-run answers.
+data Interrupted = Interrupted {
+  keysRead : Bool,
+  hosted : Result ListingRefusal (List String),
+  keyPlaced : Bool,
+  staged : Bool,
+  rerun : Result ImportRefusal (List ImportStep),
+  rows : List String,
+} deriving (Eq, Debug)
+
+-- What the first `k` steps of the plan for an import into a fresh directory
+-- leave, then what the row's next actions answer: whether every hosted
+-- account's key reads (a start reads each one, and refuses on any that does
+-- not), what is hosted, whether the key and the staged account are there,
+-- and the import run again with the tree it reaches.
+interruptedAt : String ->
+  Int ->
+  <Clock, Exec, FileRead, FileWrite> Result String Interrupted
+interruptedAt scratch k = do
+  let root = "\{scratch}/k\{intToString k}"
+  () <- freshFrom scratch root
+  let observed =
+    observeAccountImport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      didImported
+  source <- mapErr debug observed.bundle
+  steps <- mapErr debug (planAccountImport didImported observed)
+  () <- mapErr
+    debug
+    (applyAccountImport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      source
+      (take k steps))
+  let hosted = hostedAccounts (dataOf root)
+  let keysRead = match hosted
+    Ok accounts =>
+      all (account => isOk (readAccountKey (keysOf root) account)) accounts
+    Err _ => False
+  let keyPlaced = fileExists "\{secretsAt root}/key.hex"
+  let staged = fileExists "\{root}/data/accounts/.staging/\{didImported}"
+  let rerun = map stepsOf (importOf root didImported)
+  rows <- treeRowsSansLock root
+  Ok Interrupted {
+    keysRead = keysRead,
+    hosted = map (map accountDid) hosted,
+    keyPlaced = keyPlaced,
+    staged = staged,
+    rerun = rerun,
+    rows = rows,
+  }
+
+-- What a re-run plans after `k` steps: everything left, the key skipped once
+-- it is the bundle's, and a refusal once the account is hosted.
+rerunAfter : Int -> Result ImportRefusal (List ImportStep)
+rerunAfter 0 = Ok freshSteps
+rerunAfter 1 = Ok allSteps
+rerunAfter 4 = Err (ImportAlreadyHosted didImported)
+rerunAfter _ = Ok [StageImportedAccount, CommitImportedAccount]
+
+test "RS1 to RS8: an interruption after each durable step leaves every hosted account with its key, and a re-run reaches the tree an uninterrupted import writes" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let reference = "\{scratch}/reference"
+    () <- freshFrom scratch reference
+    _ <- mapErr debug (importOf reference didImported)
+    rows <- treeRowsSansLock reference
+    seen <- traverse (interruptedAt scratch) [0..=4]
+    Ok (rows, seen))
+    Err message => fail message
+    Ok (reference, seen) =>
+      expectEach
+        (map
+          ((k, after) => (
+            "after \{intToString k} steps",
+            expectEqual
+              Interrupted {
+                keysRead = True,
+                hosted = Ok (if k == 4 then [didImported] else []),
+                keyPlaced = k >= 2,
+                staged = k == 3,
+                rerun = rerunAfter k,
+                rows = reference,
+              }
+              after,
+          ))
+          (zip [0..=4] seen)))
+
+-- An import into a fresh `root` stopped inside the stager (RS6): every step
+-- but the commit applied.
+stagedImportAt : String ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String Unit
+stagedImportAt scratch root = do
+  () <- freshFrom scratch root
+  let observed =
+    observeAccountImport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      didImported
+  source <- mapErr debug observed.bundle
+  mapErr
+    debug
+    (applyAccountImport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      source
+      (filter (/= CommitImportedAccount) freshSteps))
+
+-- The bundle under `root` without its preferences and its blobs.
+bundleWithoutOptional : String -> <Exec> Result String Unit
+bundleWithoutOptional root = run "rm" [
+  "-rf",
+  "\{bundleHomeAt root}/preferences",
+  "\{bundleHomeAt root}/blobs",
+]
+
+test "RS6 over a changed bundle: a re-run hosts the bundle as it is then, never preferences or blobs an interrupted run staged" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let reference = "\{scratch}/reference"
+    () <- freshFrom scratch reference
+    () <- bundleWithoutOptional reference
+    _ <- mapErr debug (importOf reference didImported)
+    expected <- treeRowsSansLock reference
+    let root = "\{scratch}/rerun"
+    () <- stagedImportAt scratch root
+    () <- bundleWithoutOptional root
+    rerun <- mapErr debug (importOf root didImported)
+    rows <- treeRowsSansLock root
+    names <- listDir (homeAt root)
+    Ok (expected, stepsOf rerun, rows, sort names))
+    Err message => fail message
+    Ok (expected, steps, rows, names) => expectAll [
+      expectEqual [StageImportedAccount, CommitImportedAccount] steps,
+      expectEqual
+        ["blocks", "credential", "genesis", "handle", "head", "status"]
+        names,
+      expectEqual expected rows,
+    ])
+
+test "RS6, then add: an account added over an interrupted import is a created account, with no status or preferences the import staged" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let root = "\{scratch}/added"
+    () <- stagedImportAt scratch root
+    () <- writeFilePrivate "\{secretsAt root}/password" "written by hand\n"
+    _ <- mapErr debug (addOver root)
+    names <- listDir (homeAt root)
+    genesis <- readGenesisProgress (accountDataDir (dataOf root) importer)
+    Ok (sort names, genesis))
+    Err message => fail message
+    Ok facts =>
+      expectEqual
+        (
+          ["blocks", "credential", "genesis", "handle", "head"],
+          genesisUnplanned,
+        )
+        facts)
+
+-- `account add` of the imported DID over `root`, with its secrets as they are.
+addOver : String ->
+  <Clock, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Result AccountAddRefusal AddOutcome
+addOver root =
+  let keys = keysOf root
+  runAccountAdd
+    True
+    (dataOf root)
+    keys
+    importer
+    (_ => newAccountFor keys importer)
+    (hostedPasswordVerifies keys importer)
+
+isPasswordMissing : Result AccountAddRefusal AddOutcome -> Bool
+isPasswordMissing (Err (PasswordMissing _)) = True
+isPasswordMissing _ = False
+
+test "RS5, the key-first window: keygen refuses the key, add answers PasswordMissing, and an add given a password by hand wins, after which the import answers ImportAlreadyHosted" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let root = "\{scratch}/window"
+    () <- freshFrom scratch root
+    let observed =
+      observeAccountImport
+        (dataOf root)
+        (keysOf root)
+        (exportsAt root)
+        didImported
+    source <- mapErr debug observed.bundle
+    () <- mapErr
+      debug
+      (applyAccountImport
+        (dataOf root)
+        (keysOf root)
+        (exportsAt root)
+        source
+        (take 2 freshSteps))
+    let keygen = keygenRefusePath "signing key" "\{secretsAt root}/key.hex"
+    let withoutPassword = addOver root
+    () <- writeFilePrivate "\{secretsAt root}/password" "written by hand\n"
+    let withPassword = map (_ => ()) (addOver root)
+    let importAfter = map stepsOf (importOf root didImported)
+    Ok (
+      isOk keygen,
+      isPasswordMissing withoutPassword,
+      withPassword,
+      importAfter,
+    ))
+    Err message => fail message
+    Ok facts =>
+      expectEqual
+        (False, True, Ok (), Err (ImportAlreadyHosted didImported))
+        facts)
+
+test "RS4: inside the key's write keygen would write a key, which the import then finds is not the bundle's" = expectInScratch
+  (scratch => expectEqual (Ok (True, Err (ImportKeyDiffers didImported))) (do
+    () <- baseAt "\{scratch}/base"
+    let root = "\{scratch}/rs4"
+    () <- freshFrom scratch root
+    () <- mkdirAll (secretsAt root)
+    () <- writeFilePrivate "\{secretsAt root}/key.hex.tmp" "torn"
+    let keygen = keygenRefusePath "signing key" "\{secretsAt root}/key.hex"
+    () <- writeFilePrivate "\{secretsAt root}/key.hex" otherKeyHex
+    Ok (isOk keygen, map stepsOf (importOf root didImported))))
+
+-- # Before any start (RS9, D-z)
+
+isUnannounced : StatusValue -> Result AccountStatusRefusal a -> Bool
+isUnannounced status (Err (Unannounced did given)) =
+  did == didImported && given == status
+isUnannounced _ _ = False
+
+test "RS9: before any start, deactivate refuses an imported active account and activate an imported deactivated one, as unannounced, with nothing written" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let active = "\{scratch}/active"
+    () <- copyOf "\{scratch}/base/dst" active
+    _ <- mapErr debug (importOf active didImported)
+    beforeActive <- treeRowsSansLock active
+    let deactivated =
+      runAccountStatus True (deactivateIn (dataOf active)) didImported
+    afterActive <- treeRowsSansLock active
+    let idle = "\{scratch}/deactivated"
+    () <- copyOf "\{scratch}/base/dst" idle
+    () <- writeFile "\{bundleHomeAt idle}/status" "deactivated complete\n"
+    _ <- mapErr debug (importOf idle didImported)
+    beforeIdle <- treeRowsSansLock idle
+    let activated = runAccountStatus True (activateIn (dataOf idle)) didImported
+    afterIdle <- treeRowsSansLock idle
+    Ok (
+      isUnannounced StatusActive deactivated,
+      isUnannounced StatusDeactivated activated,
+      beforeActive == afterActive,
+      beforeIdle == afterIdle,
+    ))
+    Err message => fail message
+    Ok facts => expectEqual (True, True, True, True) facts)

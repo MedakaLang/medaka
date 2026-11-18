@@ -45,7 +45,7 @@
    axes in that order.
 
    An entry whose TYPE contradicts the level it sits at — a plain file where a
-   shard belongs, a directory where a block belongs — is residue an editor, a
+   shard belongs, a directory or a fifo where a block belongs — is residue an editor, a
    backup tool or an operator left behind, and it is SKIPPED. So is a
    directory beneath `dir` whose name is not a shard name. Skipping any of the
    three can lose no block, because a block's shard and file name are both
@@ -194,10 +194,13 @@ isShardName name = match decode name
   Ok bytes => B.length bytes == 1 && encode bytes == name
 
 {- | The entries of one shard that are plain files. Every block is promoted
-   into a shard as a leaf FILE (`writeOne`), so a directory among a shard's
-   entries is residue this module could not have written, and dropping it here
-   loses no block. Applied once, for the whole shard, so that every later pass
-   over those leaves is looking at the same set.
+   into a shard as a leaf FILE (`writeOne`), so a directory, a fifo, a socket
+   or a device among a shard's entries is residue this module could not have
+   written, and dropping it here loses no block. A fifo in particular must
+   never be read: opening one blocks until a writer appears. An entry that
+   cannot be examined at all is kept, so that the read refuses it naming it.
+   Applied once, for the whole shard, so that every later pass over those
+   leaves is looking at the same set.
 
    Exported for `shell.blobfile` for `isShardName`'s reason: a blob's bytes
    and its sidecar are leaf files in the same sense, and the two stores must
@@ -207,9 +210,25 @@ fileLeaves : (shardPath : String @FileRead*) ->
   List String ->
   <FileRead shardPath> List String
 fileLeaves _ [] = []
-fileLeaves shardPath (leaf :: rest) = match isDir "\{shardPath}/\{leaf}"
-  Ok True => fileLeaves shardPath rest
+fileLeaves shardPath (leaf :: rest) = match statFile "\{shardPath}/\{leaf}"
+  Ok (_, _, False, _) => fileLeaves shardPath rest
   _ => leaf :: fileLeaves shardPath rest
+
+{- | The entries of one shard that `fileLeaves` drops and that are not
+   directories: a fifo, a socket or a device. A directory where a leaf belongs
+   is residue no write path produces, skipped quietly; one of these is what a
+   hand or a tool put in place of a file, so a reader that skips it says so.
+   Exported for `shell.blobfile`, whose reader drops a blob over one. -}
+export
+otherLeaves : (shardPath : String @FileRead*) ->
+  List String ->
+  <FileRead shardPath> List String
+otherLeaves shardPath leaves =
+  filter
+    (leaf => match statFile "\{shardPath}/\{leaf}"
+      Ok (_, False, False, _) => True
+      _ => False)
+    leaves
 
 readLeaves : (shardPath : String @FileRead*) ->
   List String ->

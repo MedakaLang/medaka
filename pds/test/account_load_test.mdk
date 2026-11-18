@@ -1,0 +1,133 @@
+{- | `shell.account_load`: admitting one account directory as a start does,
+   the READ half the start and the export and import verbs share.
+
+   Each loader is graded over a scratch account directory: the credential file
+   in every shape it can be refused for, the blobs a start serves and the three
+   it drops or refuses (a sidecar whose type is malformed, bytes that do not
+   hash to their name), and the entries `accountEntriesRefusal` grades before
+   any loader opens them.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, and the fifo and the link by mkfifo and ln, which the interpreter
+   does not bind. -}
+
+import fs.{mkdirAll}
+import hex.{decode, encode}
+import io.{writeFilePrivate}
+import lib.cid.{cidForRaw, cidToBytes}
+import lib.sign.{secretKeyFromBytes}
+import lib.store.{storeBlobEntries, storeBlobMimeType, storeEmpty}
+import shell.account_load.{
+  accountEntriesRefusal,
+  loadBlobs,
+  loadCredential,
+  loadRepo,
+}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
+import shell.blockfile.{shardName}
+import shell.datadir.{dataDirAt}
+import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{fixtureKeyHex, run}
+
+-- A credential file's three lines: iterations, a 16-byte salt, a 32-byte key.
+credentialText : String -> String
+credentialText iterations =
+  "\{iterations}\n00000000000000000000000000000000\n0000000000000000000000000000000000000000000000000000000000000000\n"
+
+test "loadCredential reads three lines at an owner-only mode, and refuses a file of any other shape" = expectInScratch
+  (dir => expectAll [
+    expectSatisfies "a well-formed credential" isOk (do
+      () <- writeFilePrivate "\{dir}/credential" (credentialText "1")
+      discard (loadCredential (dataDirAt dir))),
+    expectErrContains
+      "is mode 0644, readable by accounts other than its owner"
+      (do
+        () <- mkdirAll "\{dir}/wide"
+        () <- writeFile "\{dir}/wide/credential" (credentialText "1")
+        () <- run "chmod" ["644", "\{dir}/wide/credential"]
+        discard (loadCredential (dataDirAt "\{dir}/wide"))),
+    expectErrContains "first line is not an iteration count" (do
+      () <- mkdirAll "\{dir}/count"
+      () <- writeFilePrivate "\{dir}/count/credential" (credentialText "many")
+      discard (loadCredential (dataDirAt "\{dir}/count"))),
+    expectErrContains "expected three lines" (do
+      () <- mkdirAll "\{dir}/short"
+      () <- writeFilePrivate "\{dir}/short/credential" "1\nonly\n"
+      discard (loadCredential (dataDirAt "\{dir}/short"))),
+    expectErrContains "credential: iteration count must be at least 1" (do
+      () <- mkdirAll "\{dir}/zero"
+      () <- writeFilePrivate "\{dir}/zero/credential" (credentialText "0")
+      discard (loadCredential (dataDirAt "\{dir}/zero"))),
+    expectErrContains "not a regular file" (do
+      () <- mkdirAll "\{dir}/fifo"
+      () <- run "mkfifo" ["\{dir}/fifo/credential"]
+      discard (loadCredential (dataDirAt "\{dir}/fifo"))),
+  ])
+
+-- The blob whose bytes are the hex `text`, stored under `dir` as `image/png`
+-- by `blobFileWrite`: the path of its bytes file.
+storeBlob : String -> String -> <Exec, FileRead, FileWrite> Result String String
+storeBlob dir text = do
+  bytes <- decode text
+  let cid = cidForRaw bytes
+  () <- blobFileWrite (dataDirAt dir) [
+    BlobRow { cid = cid, mimeType = "image/png", bytes = bytes },
+  ]
+  Ok "\{dir}/blobs/\{shardName cid}/\{encode (cidToBytes cid)}"
+
+test "loadBlobs serves every blob with its declared type, drops one whose type is malformed, and refuses bytes that do not hash to their name" = expectInScratch
+  (dir => expectAll [
+    expectEqual
+      (Ok 0)
+      (map (length << storeBlobEntries) (loadBlobs storeEmpty (dataDirAt dir))),
+    expectEqual (Ok [("010203", Some "image/png")]) (do
+      () <- mkdirAll "\{dir}/kept"
+      _ <- storeBlob "\{dir}/kept" "010203"
+      store <- loadBlobs storeEmpty (dataDirAt "\{dir}/kept")
+      Ok
+        (map
+          ((cid, bytes) => (encode bytes, storeBlobMimeType cid store))
+          (storeBlobEntries store))),
+    expectEqual (Ok 0) (do
+      () <- mkdirAll "\{dir}/dropped"
+      path <- storeBlob "\{dir}/dropped" "010203"
+      () <- writeFile "\{path}.mime" "not a type\nat all"
+      store <- loadBlobs storeEmpty (dataDirAt "\{dir}/dropped")
+      Ok (length (storeBlobEntries store))),
+    expectErrContains "rejected" (do
+      () <- mkdirAll "\{dir}/tampered"
+      path <- storeBlob "\{dir}/tampered" "010203"
+      () <- writeFile path "other bytes"
+      discard (loadBlobs storeEmpty (dataDirAt "\{dir}/tampered"))),
+  ])
+
+test "accountEntriesRefusal accepts an account directory the loaders can open and names an entry that would block or panic one" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok ()) (do
+      () <- mkdirAll "\{dir}/ok/blocks"
+      () <- mkdirAll "\{dir}/ok/blobs"
+      () <- writeFile "\{dir}/ok/head" "x"
+      accountEntriesRefusal (dataDirAt "\{dir}/ok")),
+    expectEqual (Err
+      "\{dir}/fifo/head is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it") (do
+      () <- mkdirAll "\{dir}/fifo"
+      () <- run "mkfifo" ["\{dir}/fifo/head"]
+      accountEntriesRefusal (dataDirAt "\{dir}/fifo")),
+    expectEqual (Err
+      "\{dir}/file/blocks is not a directory, and a directory is read there; move it aside") (do
+      () <- mkdirAll "\{dir}/file"
+      () <- writeFile "\{dir}/file/blocks" "x"
+      accountEntriesRefusal (dataDirAt "\{dir}/file")),
+    expectErrContains "\{dir}/link/blobs is listed but cannot be examined" (do
+      () <- mkdirAll "\{dir}/link"
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/link/blobs"]
+      accountEntriesRefusal (dataDirAt "\{dir}/link")),
+  ])
+
+test "loadRepo refuses a directory with no head, before it consults the key" = expectInScratch
+  (dir => expectSatisfies "an Err" isErr (do
+    key <- decode fixtureKeyHex
+    secret <- secretKeyFromBytes key
+    () <- mkdirAll "\{dir}/empty"
+    discard (loadRepo (dataDirAt "\{dir}/empty") "did:web:a.load.test" secret)))

@@ -2,7 +2,7 @@
 
 **Status:** Landed with MA2.
 
-The row IDs below (G*, M*, R*, E*, UP*, X*, §9's A*, NB*, AS*, and §10's SB*, SF*, DV*, AV*, T*, ST*, NX*) are cited by source comments and test labels. The decision letters (D-a to D-t) are defined in "Decisions" at the end.
+The row IDs below (G*, M*, R*, E*, UP*, X*, §9's A*, NB*, AS*, §10's SB*, SF*, DV*, AV*, T*, ST*, NX*, and §11's BK*, RS*, RA*, NR*) are cited by source comments and test labels. The decision letters (D-a to D-z) are defined in "Decisions" at the end.
 
 Written 2026-11-17 against the layout-1 baseline, commit `61784331a` (the `pds-multi-account`
 tip before MA2). Companion to [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
@@ -141,7 +141,7 @@ one of G1–G8, and the same row applies.
 
 | Row | On disk | Next start | Why |
 |---|---|---|---|
-| G-D1 | two accounts with `P` (e.g. one imported without D-m's reset) | refuse, naming both files | `genesisResumeOrder` → `Err`. No order is safe: whichever runs first appends at the other's `S` |
+| G-D1 | two accounts with `P` (e.g. one copied in with its progress, which an import never does, D-w) | refuse, naming both files | `genesisResumeOrder` → `Err`. No order is safe: whichever runs first appends at the other's `S` |
 | **G-D2** | `P k S` with predicted `n ≥ S+2` (log from a later backup, or an imported plan) | refuse | **the "past S" mutation control.** "Past S" would call step k emitted on no evidence |
 | G-D3 | `P k S` with `n < S` (log restored from an older backup) | refuse | the log lost events the plan saw |
 | G-D4 | `P k S`, `n = S`, but `entries/` holds a name with seq `S` (pointer lost or rolled back) | refuse | generalized `refuseLostPointer`; "S" would re-emit k (a duplicate) |
@@ -168,7 +168,8 @@ one of G1–G8, and the same row applies.
 2. **`data/layout` ← `2\n`** (fs: staged `data/layout.tmp`, barrier `data/`). Skipped if it
    already says 2.
 3. `ensureDirIn data/ data/accounts`, `ensureDirIn data/accounts data/accounts/.staging`,
-   `ensureDirIn … <st>`. An existing `<st>` from an interrupted run is reused.
+   `ensureDirIn … <st>`. An existing `<st>` from an interrupted run is removed first and built
+   again.
 4. Into `<st>`, each fs or barriered:
    - `handle` ← `H\n`;
    - `genesis` ← `unplanned\n`;
@@ -186,7 +187,7 @@ one of G1–G8, and the same row applies.
 | I0 | refused in step 0 | unchanged (no lock generation) | — | — | refusal before the lock (E10) |
 | I1 | step 1 (lock), or inside step 2 before its rename | `.lock/` (+ `layout.tmp`) | `LayoutFresh` → refuse, "use --init" | proceeds from step 1 | fresh = only `.lock`, `layout.tmp` |
 | I2 | step 2 | `layout`=2, no accounts | D-f refusal naming `--init` | layout 2 with zero accounts → proceeds from step 3 | nothing hosted, nothing emitted |
-| I3 | inside step 3 or 4 (any subset of `<st>` files, `*.tmp` residue) | `layout`, `accounts/.staging/D/…` | D-f refusal (staging is not hosted) | reuses `<st>`, overwrites each file (new TID, new salt), commits | nothing published; leftover blocks from attempt 1 are unreachable and harmless (blocks are never removed today either) |
+| I3 | inside step 3 or 4 (any subset of `<st>` files, `*.tmp` residue) | `layout`, `accounts/.staging/D/…` | D-f refusal (staging is not hosted) | removes `<st>`, builds it again (new TID, new salt), commits | nothing published; nothing from attempt 1 is carried |
 | I4 | the rename in step 5, before its fsync, then power loss | I3 or I5 (the rename is atomic) | as I3 or I5 | as I3 or I5 | — |
 | I5 | step 5 | `<a>` complete with `genesis` `unplanned`; no session secret; password still present | `planCredential` (True, True) → refuse "delete secrets/password" (**today's documented post-init step**); then serve: generates the secret, emits the quartet | refuse: "already hosts an account; start without --init" | the account is committed; the quartet is owed by the general rule |
 | I6 | step 6 | I5 plus `session-secret` (whole, thanks to fs) | as I5 | as I5 | at the baseline a torn secret would refuse with a misleading message (E7) |
@@ -370,8 +371,10 @@ New guard G-D8 (amended): an owed entry with `staged.seq < n−1` refuses; `stag
   - These are not MA3's: the operator-run `account add` (§9) creates an account while the
     server is stopped, runs no step inside `applyRequest`, and neither reads nor writes
     `events/`.
-- **MA4:** apply recovery before deleting an account directory (R4). Reset an imported
-  directory's `genesis` to `unplanned\n` (D-m).
+- **MA4:** apply recovery before deleting an account directory (R4). An imported directory's
+  `genesis` is written `complete\n` and its `status` `<T> unplanned\n`, where `T` is the bundle's
+  status value, so the next start announces it as an activation does and never emits a creation
+  `#commit` for it (D-w, §11.3; this replaces D-m's reset to `unplanned`).
 
 ## 8. Notes rows (deviations from the design text)
 
@@ -476,7 +479,8 @@ absent and `gen.<n+1>/owner`, and discards older generations.
    `AddLock (StepFailed step message)`:
    - **WriteLayout**: `writeLayout` (`layout.tmp`, fs into `data/`).
    - **StageAccount** (`stageAccount`): `ensureDirIn` for `accounts/`, `accounts/.staging/` and
-     `<st>`, each a mkdir plus an fsync of the parent; then into `<st>`: `handle` (fs), `genesis`
+     `<st>`, each a mkdir plus an fsync of the parent, an existing `<st>` removed before its
+     `ensureDirIn`; then into `<st>`: `handle` (fs), `genesis`
      = `unplanned\n` (fs), `blocks/` and `head` (`persistSave`), `credential` (fs, mode 0600).
    - **CommitAccount** (`commitAccount`): `rename <st> → <a>`, `fsync data/accounts`,
      `fsync data/accounts/.staging`. `createAccount`, which `--init` uses, is the two halves.
@@ -492,7 +496,7 @@ absent and `gen.<n+1>/owner`, and discards older generations.
 | A1 | the lock (step 7), or a refusal under it | before-state plus `.lock/gen.<n+1>` | as before, the lock reclaimed after 3 s | starts over | independent | as before | a lock generation is never read as data (E10); byte-identical except `.lock` |
 | A2 | inside WriteLayout, before its rename (fresh only) | `.lock`, `layout.tmp` | `LayoutFresh` → refuses "hosts no account yet" | reads `LayoutFresh` → Create from WriteLayout | the same, for D2 | proceeds (I1) | fresh admits `layout.tmp`, and the redo truncates it |
 | A3 | WriteLayout | `layout` = 2, nothing under `accounts/` | D-f: "hosts no account; create one with --init" | layout 2 with zero accounts → Create without WriteLayout | the same for D2 | proceeds (I2) | nothing is hosted and nothing is emitted |
-| A4 | inside StageAccount (any subset of `<st>` files, `*.tmp`, block residue) | `<st>` partial; `<pw>` present | `hostedAccounts` skips `.staging`: zero hosted → D-f; otherwise the others serve (probe P1) | reuses `<st>` (`ensureDirIn` is a no-op on an existing directory), overwrites `handle`, `genesis`, `head` and `credential` (new TID, new salt), commits (probe P1b: head and credential rewritten, the old blocks left unreachable) | builds `.staging/D2` and commits it; `.staging/D` stays as residue (I8) | zero hosted → proceeds with its own DID; otherwise "already hosts" | nothing is published before the rename; leftover blocks are unreachable and harmless (I3) |
+| A4 | inside StageAccount (any subset of `<st>` files, `*.tmp`, block residue) | `<st>` partial; `<pw>` present | `hostedAccounts` skips `.staging`: zero hosted → D-f; otherwise the others serve (probe P1) | removes `<st>`, whoever left it (an add, `--init` or an import), and builds it again: `handle`, `genesis`, `head` and `credential` (new TID, new salt), commits (probe P1b, at the time a reuse: head and credential rewritten, the old blocks left unreachable) | builds `.staging/D2` and commits it; `.staging/D` stays as residue (I8) | zero hosted → proceeds with its own DID; otherwise "already hosts" | nothing is published before the rename, and nothing an earlier attempt staged is published after it (I3) |
 | A5 | the rename, before `fsync data/accounts`, then power loss | A4 or A6 (the rename is atomic) | as A4 or A6 | as A4 or A6 | as A4 or A6 | as A4 or A6 | E9 |
 | A6 | CommitAccount | `<a>` complete with `genesis` `unplanned`; **`<pw>` still present** | refuses: `planCredential` (True, True), "delete secrets/accounts/D/password now that the credential holds it"; it names its own remedy | **Finish**: D is listed and `<pw>` verifies against `<a>credential` → RemovePassword only, then the success lines. A password that does not verify → `HostedPasswordDiffers` (never delete a password the operator wrote since); an H other than the stored handle → `HostedHandleDiffers`, the password kept | D2 proceeds; the start still refuses on D's password until D is finished | refuses: "already hosts" | the account is committed and its quartet is owed by the general rule (F5); Finish or a hand `rm` both reach A8 |
 | A7 | the unlink, before the fsync of `secrets/accounts/<D>/` | A6 or A8 (a power cut may undo the unlink) | as A6 or A8 | as A6 or A8 | as A6 or A8 | refuses | only an unbarriered unlink can be undone, which is why the fsync follows it |
@@ -502,7 +506,7 @@ absent and `gen.<n+1>/owner`, and discards older generations.
 
 | Row | State | Next | Why |
 |---|---|---|---|
-| A9 | `.staging/D1` residue (an add or `--init` of D1 cut at A4), then `account add D2` | D2 is staged and committed beside it; `.staging/D1` stays; a start hosts only the committed accounts | the verb touches only `.staging/<its DID>`, and listings skip `.staging`. There is no recursive remove (E11), so residue is documented and not swept. A later add of D1 reuses and overwrites it (A4). The residue holds a `credential` (a PBKDF2 verifier, mode 0600, under `data/`) that nothing removes until then: low severity |
+| A9 | `.staging/D1` residue (an add or `--init` of D1 cut at A4), then `account add D2` | D2 is staged and committed beside it; `.staging/D1` stays; a start hosts only the committed accounts | the verb touches only `.staging/<its DID>`, and listings skip `.staging`. There is no recursive remove in the runtime (E11), and the verb sweeps no other DID's residue, so residue is documented and not swept. A later add of D1 removes it and builds anew (A4). The residue holds a `credential` (a PBKDF2 verifier, mode 0600, under `data/`) that nothing removes until then: low severity |
 | A10 | `.staging/D` residue, where a DID differing from D only by case is hosted | the add of D → `DidCaseCollision`, before any write | residue is not hosted and is not consulted for collisions |
 
 **Concurrency and the lock.**
@@ -778,8 +782,10 @@ decimal (E8).
 
 - `T` is `active` or `deactivated` in a hosted directory, and only `deleted` in a tombstone.
 - Steps: `deactivated` 1 (`#account active=false status=deactivated`), `deleted` 1
-  (`#account active=false status=deleted`), `active` 2 (`#account active=true`, then the `#sync`
-  of the head: the guide calls re-stating the head after reactivation "best practice").
+  (`#account active=false status=deleted`), `active` 3 (`#account active=true`, then
+  `#identity`, then the `#sync` of the head: the guide calls re-stating the head after
+  reactivation "best practice", and the reference's `sequenceAccountActivation` emits the three;
+  amended by D-y, §11.5).
 - `k` ranges over those steps, and `S` is at least `eventLogFirstSeq`.
 
 **Decode.**
@@ -817,15 +823,17 @@ The `n = S` branch also requires no entry numbered `S` (G-D4).
 | Current | `deactivate` | `activate` |
 |---|---|---|
 | `active complete` / absent | `deactivated unplanned` | exit 0, "already active", nothing written |
-| `active unplanned` (reactivation not yet announced) | `deactivated complete`: cancels, emits nothing | exit 0, nothing written |
+| `active unplanned` (reactivation or import not yet announced) | refused: `Unannounced`, "start the server once and stop it" (D-z) | exit 0, nothing written |
 | `deactivated complete` | exit 0, "already deactivated", nothing written | `active unplanned` |
-| `deactivated unplanned` | exit 0, nothing written | `active complete`: cancels, emits nothing |
+| `deactivated unplanned` | exit 0, nothing written | refused: `Unannounced` (D-z) |
 | `T planned k S` | refused: `OpenPlan`, "start the server once and stop it" | refused: `OpenPlan` |
 
-The cancelling rows rest on one fact: `unplanned` means the log's last word for D is the other
-status. They never produce an announced state that differs from the one on disk. An open plan
-cannot be cancelled that way, because nothing on disk says whether its step was emitted
-(mutation 7, §10.4).
+An open plan cannot be overwritten, because nothing on disk says whether its step was emitted
+(mutation 7, §10.4). As landed with MA4, the two `unplanned` rows cancelled the announcement
+(`deactivated complete`, `active complete`) on the premise that `unplanned` means the log's last
+word for D is the other status. An import writes `<T> unplanned` for an account this log may
+never have announced, so the premise fails, and the verb cannot tell the two cases apart. D-z
+replaces the cancels with a refusal (§11.5, §11.6 mutation 7).
 
 **Damage rows** (not crash-reachable). Each is refused before any write, naming the file and the
 bytes.
@@ -888,10 +896,10 @@ transition's value (fs: `<a>status.tmp`, fsync, rename, fsync `<a>`).
 | DV1 / AV1 | the lock, or a refusal under it | plus `.lock/gen.<n+1>` | as before | starts over | independent | `AlreadyHosted` |
 | DV2 / AV2 | inside the write, before its rename | plus `<a>status.tmp` | as before (`.tmp` is never read) | redoes the write | as before | `AlreadyHosted` |
 | DV3 / AV3 | the rename, before the fsync of `<a>`, then power loss | DV2 or DV4 | as DV2 or DV4 | as DV2 or DV4 | as DV2 or DV4 | `AlreadyHosted` |
-| DV4 | the write: `deactivated unplanned` | `<a>` whole, status written | hosts D as an active account is hosted (key read, repository verified, sessions admitted), serves SB, and emits `#account active=false status=deactivated` once, after every genesis quartet (ST rows) | exit 0, "already deactivated" | `activate` → `active complete` (cancel); `delete` → T rows (tombstone `deleted unplanned`; the unannounced deactivation is superseded) | `AlreadyHosted` |
-| DV4c | the write: `deactivated complete` (cancelling an unannounced activation) | as DV4 | hosts D deactivated; emits nothing | exit 0 | `activate` → `active unplanned` | `AlreadyHosted` |
-| AV4 | the write: `active unplanned` | as DV4 | emits `#account active=true`, then `#sync` of D's head (two steps, ST rows); D serves as active from this start | exit 0, "already active" | `deactivate` → `deactivated complete` (cancel); `delete` → T rows | `AlreadyHosted` |
-| AV4c | the write: `active complete` (cancelling an unannounced deactivation) | as DV4 | emits nothing for D's status | exit 0 | `deactivate` → `deactivated unplanned` | `AlreadyHosted` |
+| DV4 | the write: `deactivated unplanned` | `<a>` whole, status written | hosts D as an active account is hosted (key read, repository verified, sessions admitted), serves SB, and emits `#account active=false status=deactivated` once, after every genesis quartet (ST rows) | exit 0, "already deactivated" | `activate` → refused, `Unannounced` (D-z); `delete` → T rows (tombstone `deleted unplanned`; the unannounced deactivation is superseded) | `AlreadyHosted` |
+| DV4c | removed by D-z: `deactivate` over an unannounced activation is refused | — | — | — | — | — |
+| AV4 | the write: `active unplanned` | as DV4 | emits `#account active=true`, then `#identity`, then `#sync` of D's head (three steps, D-y; ST and RA rows); D serves as active from this start | exit 0, "already active" | `deactivate` → refused, `Unannounced` (D-z); `delete` → T rows | `AlreadyHosted` |
+| AV4c | removed by D-z: `activate` over an unannounced deactivation is refused | — | — | — | — | — |
 
 **`delete`** (D-r, D-s). The steps are T-1 to T-5.
 1. **T-1:** `ensureDirIn accounts accounts/.deleted` (a mkdir and an fsync of `accounts/`).
@@ -1124,6 +1132,456 @@ The test modules named here are the ones the rest of this milestone adds or exte
 6. `delete` of the last account: NX6.
 7. A never-announced tombstone owing its event: T4 with `genesis unplanned`.
 
+## 11. Sequence (8)–(9): `account export`, `account import`
+
+`pdsd account export --did D [--force-lock]` and `pdsd account import --did D --hostname X
+[--force-lock]`, operator-run with the server stopped, in `account add`'s shape (§9.1: observe,
+plan purely, refuse with nothing written, take the lock, observe and plan again, apply with a lock
+beat before each step). Neither verb writes `events/`; every event comes from the next start.
+Added with milestone MA4b. The rows are the spec; a file:line reference below is a pointer that
+drifts, and the function it names is what to read. The probes (PR-1 to PR-7) ran on a `pdsd`
+that had neither verb, over scratch directories with test-only keys, and every tree a verb
+would leave was composed by hand. The model counts come from a throwaway script, not kept, in the
+manner of §10.4's.
+
+`<a>` = `data/accounts/<D>/`, `<st>` = `data/accounts/.staging/<D>/`, `<sec>` =
+`secrets/accounts/<D>/`, `<b>` = `exports/<D>/`, `<sb>` = `exports/.staging/<D>/`, and "fs" =
+`replaceDurablyIn` (tmp at mode 0600, fsync, rename, fsync of the parent;
+`pds/shell/datadir.mdk:69-78`).
+
+Row prefixes: BK (`export`), RS (`import`), RA (the start after an import), NR (no-brick for
+import), PR (probes).
+
+**Verdict.**
+- **No row is blocking.** Every crash point of both verbs, and of the start that announces an
+  import, has a rule that converges: in the model at 1, 2 and 3 accounts (§11.6) and in the rows
+  below.
+- **D-m is replaced (D-w).** An import writes `genesis` `complete` and `status` `<T> unplanned`,
+  where `T` is the bundle's status value. The bundle's genesis and status *progress* are
+  discarded. D-m's literal reset turns the next start's quartet into a creation `#commit` for a
+  repository with history: `since` null, every record an op, and past 200 ops `tooBig` with every
+  block still in the CAR (PR-2: 20 records → 20 ops in 2999 bytes; 250 records → `tooBig`, 0 ops,
+  51817 bytes).
+- **Activation is three steps (D-y):** `#account active=true`, `#identity`, then the `#sync` of
+  the head. Without the `#identity`, an imported account's first `#sync` names a DID this log never
+  identified (PR-6: `#account` at 5 and `#sync` at 6, no `#identity`; model mutation 5).
+- **MA4's cancel transitions do not survive an import (D-z).** `activate` over `deactivated
+  unplanned` writes `active complete` and emits nothing, on the premise that the log's last word
+  for D is `active`. After an import that premise is false: the log's last word is nothing (or
+  another host's, or `deleted`). An imported deactivated bundle activated before any start would
+  then serve as active with nothing announced. `deactivate` and `activate` therefore refuse over
+  an unannounced status, as they already refuse over an open plan (model mutation 7).
+- **The key goes first, and by fs (D-x).** A key written after the commit leaves a hosted account
+  without a key, which refuses every start until the operator acts (model mutation 2). A key
+  written by a bare `writeFileMode` can be torn by a crash, and a resumed import would then read
+  it as a different key and refuse to overwrite it.
+- **The staged-entry refusal is invisible to crash-only histories.** With `delete`'s own refusal
+  (D-r), no crash-only history leaves a staged entry anchored to a head an import can bring back
+  (model mutation 4: 0 failures). The refusal stays, because a directory removed by hand while
+  an entry was staged (R3) is a state an operator reaches. Its mutation control must start from
+  that damage row (model mutations 8 and 9).
+- **The import admits the bundle with the start's loaders and `account add`'s predicates (D-v),
+  and pre-applies three refusals the next start does not make:** a blob over the per-blob cap
+  (`blobFileWrite` refuses to persist one, so the stager would fail half-way), and the per-account
+  and server blob budgets (a start over budget serves and refuses uploads, D-g; an operator verb
+  that would arrive there is refused loudly instead).
+
+### 11.1 The bundle
+
+The bundle is the deployment's own layout, restricted to one account (D-u):
+
+| Path under `<b>` | Written by `export` with | Mode | Notes |
+|---|---|---|---|
+| `data/accounts/D/handle` | `writeHandle` (fs) | 0600 | `pds/shell/layout.mdk:725-732` |
+| `data/accounts/D/genesis` | `writeGenesisProgress` (fs), the value `readGenesisProgress` admitted | 0600 | re-encoded, so a bundle never holds bytes the source would refuse; the import discards it (D-w) |
+| `data/accounts/D/status` | `writeStatusProgress` (fs), only when the source has one | 0600 | the import reads only its status value `T` |
+| `data/accounts/D/head`, `blocks/` | `persistSave` (`pds/shell/persist.mdk:118-124`) | `head` 0600; block bytes follow the umask | blocks first, then `head`; `blocks/.staging/` is created empty |
+| `data/accounts/D/blobs/` | `blobFileWrite` (`pds/shell/blobfile.mdk:186`) | `.mime` 0600 (`:157`); bytes follow the umask (`:163`) | only the rows `loadBlobs` admitted |
+| `data/accounts/D/credential` | `persistCredential` (`persist.mdk:80`) | 0600 | |
+| `data/accounts/D/preferences` | `persistPreferences` (`persist.mdk:149`), only when the source has rows | 0600 | |
+| `secrets/accounts/D/key.hex` | fs into `<sb>secrets/accounts/D/` | 0600 | the hex the source's file holds, re-encoded as `keygen` writes it (`pds/shell/keygen.mdk:190`): one line |
+
+**Never in a bundle:** `sessions` (D-w; a token is signed by the server's own secret, MA-D6),
+`secrets/accounts/D/password`, any `*.tmp`, and anything inside `blocks/.staging/` or
+`blobs/.staging/`. The export writes from the values the loaders returned, never by copying
+files, so residue cannot reach a bundle.
+
+**Directories.** Every directory the verb creates is a `makeDir` plus an fsync of its parent
+(`ensureDirIn`, `pds/shell/datadir.mdk:53-62`), at the runtime's default mode before the umask: no
+primitive sets a directory's mode (`stdlib/runtime.mdk:145`; PDS-DEPLOY "Procedure" step 5 says
+the same of `data/`). So **the verb never creates `exports/` itself.** The operator creates it once,
+`install -d -m 0700 -o pds -g pds /opt/pds/exports`, and both verbs refuse an `exports/` that is
+absent, not a directory, or wider than 0700 (`isPrivateMode` over `fileMode`, the test
+`requirePrivateMode` makes, `pds/shell/layout.mdk:351-363`). Inside it, the verb's directories
+inherit the umask of a run made as the deployment's other verbs are (`runuser -u pds -- sh -c
+'umask 077 && …'`). A bundle holds a signing key, so `exports/` is never under `data/`:
+the running server's authority is `data/*` and `secrets/accounts/*` read-only, and `exports/*`
+is granted to `main` alone.
+
+**Publication.** The export builds `<sb>` and publishes it with one `rename <sb> → <b>`, then
+`fsync exports/`, then `fsync exports/.staging/`: §3 step 5's shape. Both are under `exports/`,
+so the rename never crosses a filesystem (E9). The import never renames between `exports/` and
+`data/`: those may be different filesystems, so the account enters `data/` by being written.
+
+**A bundle cut from a whole-directory backup** is the same tree (PR-6):
+
+```sh
+mkdir -p /opt/pds/exports/<did>
+tar -xpf /backup/pds-<stamp>.tar -C /opt/pds/exports/<did> \
+  data/accounts/<did> secrets/accounts/<did>/key.hex
+```
+
+The cut also carries `sessions`, `genesis` progress from the backup's log, and any residue. The
+import reads none of it beyond what §11.2 admits: residue and `sessions` are not carried, and the
+progress is replaced (§11.3).
+
+**What `exports/<D>/` may hold, for an import.** Exactly `data/accounts/D/` and
+`secrets/accounts/D/key.hex`. Any other name in `<b>`, `<b>data/`, `<b>data/accounts/`,
+`<b>secrets/` or `<b>secrets/accounts/` is refused, naming it. An entry inside the account
+directory that no loader reads is ignored, as the start ignores it, and is not carried.
+
+### 11.2 The import's admission (NR rows)
+
+Every refusal a start can raise (`configure`, `admitLayout`, `hostedAccounts`, `tombstonesIn`,
+`startHosted`, `hostAll`, genesis and status planning), against an imported account, mapped to the
+import's refusal that pre-applies it. "Bundle loaders" means `loadRepo`, `loadBlobs` and
+`loadCredential` (at base in `pds/serve.mdk:775`, `:946`, `:967`; they move to one shell module that the start and both verbs call) plus
+`persistLoadPreferences`, run over `DataDir "exports/D/data/accounts/D/"` with the bundle's key.
+
+| # | Start refusal | For the imported account | How |
+|---|---|---|---|
+| NR1 | `admitLayout`: legacy (`pds/serve.mdk:1035-1038`) | pre-applied: `LegacyLayout`, naming `upgrade-layout` | `readLayout`, as `account add` |
+| NR2 | `admitLayout`: fresh, or layout 2 hosting nobody (D-f, `:1040-1049`) | removed by the import: `WriteLayout` on a fresh directory first, as `add`'s A2/A3 | the start after RS3 still refuses D-f, whose message names only `--init` (`:1049`); it could name `account import` too |
+| NR3 | `hostedAccounts`/`tombstonesIn` over the other entries | pre-applied: `ListingRefused` wraps either listing's `Err` | the same functions; a directory the next start refuses is refused before the import writes |
+| NR4 | D's own directory: no `handle`, a `handle` not one line, `makeAccount`, a `genesis` or `status` missing or undecodable (`pds/shell/layout.mdk:421-439`) | by construction | the stager writes `handle` (fs) from the `Account` admitted, `genesis complete` and `status <T> unplanned` (fs) |
+| NR5 | a hosted DID equal to D ignoring case, a hosted handle equal to the bundle's ignoring case (`accountCollision`, `:484-488`) | pre-applied: `ImportDidCaseCollision`, `ImportHandleCollision` | `accountCollision (account :: hosted)`, the one function `add` uses (`pds/shell/account_add.mdk:255-267`) |
+| NR6 | D both hosted and tombstoned (SF-D6), and the tombstone answer itself | pre-applied: `ImportTombstoned` for a tombstone equal to D ignoring case, through `sameDidIn` (`layout.mdk:461-463`), the predicate `add` (`account_add.mdk:273-278`) and `--init` (`pds/serve.mdk:1064-1074`) use. The refusal names the remedy (D-v) | a tombstone in any spelling: an exact one is "deleted", a case-different one would be the same directory on a case-insensitive filesystem |
+| NR7 | `requireDidHostnameCase` (`pds/serve.mdk:489-498`, at `:1344-1349`) | pre-applied ONLY against the import's `--hostname` | NB7: `data/` does not record serve's `--hostname` |
+| NR8 | (not a start refusal) a `did:web` no `Host` reaches (`unservedDidWeb`) | refused: `ImportDidWebUnserved`, as `add`'s `DidWebUnserved` (`account_add.mdk:297-300`) | a start hosts such an account and serves no document; the two creating verbs refuse it, and so does the third |
+| NR9 | the key: missing, wider than 0600, not hex, not a key (`readAccountKey`, `:1350-1352`) | by construction | the import reads the bundle's key through `readSigningKeyAt` (mode, hex, key; `layout.mdk:381-385`) and writes the same bytes by fs at 0600 (D-x) |
+| NR10 | `loadRepo`: head unreadable, blocks unreadable, commit DID ≠ the directory name, signature not under the key (`pds/serve.mdk:967-970`; `pds/lib/repo.mdk:337-340`, `:350-354`) | pre-applied: `ImportRepoRefused` from the bundle loaders under the bundle's key | PR-4: the start refuses `repo: persisted commit does not verify under the configured signing key`, exit 1, `data/` byte-identical |
+| NR11 | `planCredential` (True, True): a credential and `<sec>password` both present (`pds/serve.mdk:817-819`) | pre-applied: `ImportPasswordPresent`, naming `<sec>password` | the import never writes a password; one left by an earlier `keygen`/add attempt would refuse the start |
+| NR12 | `planCredential` (False, False), `loadCredential` (mode, three lines, hex, `credentialFromParts`, `:775-793`) | pre-applied: `ImportCredentialRefused` (bundle without one, or one the loader refuses) | the stager writes the loaded record by `persistCredential` |
+| NR13 | `accountStore`: a blob row whose bytes do not match its CID, preferences undecodable, `sessions` (`:1129-1141`) | pre-applied for blobs and preferences (bundle loaders); `sessions` by construction | the import writes no `sessions` file (D-w). A blob whose `.mime` sidecar fails `validMimeShape` is skipped by the loader (`:961-962`), so it is not carried: a round trip is byte-identical only for blobs a start would serve |
+| NR14 | (not a start refusal) a blob over `maxBlobBytes` (5242880, `pds/lib/resource_limits.mdk:27-28`) | refused: `ImportBlobTooLarge` | `blobFileWrite` refuses to persist one (`pds/shell/blobfile.mdk:134-138`, `:153`), so the stager would fail at `<st>`. A start loads such a blob without a size check |
+| NR15 | (not a start refusal) the account's blob bytes over `maxAccountBlobBytes` (104857600), or the server's after the import over `maxServerBlobBytes` (268435456) (`resource_limits.mdk:31-40`) | refused: `ImportAccountBlobsOverCap`, `ImportServerBlobsOverCap`, each naming the numbers | a start over either budget serves, logs `serve: blob usage …` and refuses uploads (D-g; caps are checked only at upload, `pds/lib/blob.mdk:120-130`). An import would carry the server past them with no upload ever refused, and every blob is held in memory under `MemoryMax=512M` (`pds/pds.service`) |
+| NR16 | the recovery plan (R7, G-D8) and `refuseEntriesFrom` | directory-level, unchanged: the import does not touch `events/` | — |
+| NR17 | a staged entry whose anchor becomes a hosted head (R1 vs R3) | pre-applied: `ImportStagedEntry` while `events/.staged` exists, naming "start the server once and stop it" | D-r's mirror; invisible to crash-only histories, kept for the damage row (§11.6 mutation 9) |
+| NR18 | two open plans, an open plan's `n` (G-D1 to G-D4, SF-D3, SF-D4) | by construction | the import writes no open plan; a bundle's open plan is discarded (PR-5 shows a carried one refused) |
+| NR19 | `hostAll` `DidAlreadyHosted`/`HandleAlreadyHosted` | subsumed by NR5 and `ImportAlreadyHosted` | the same comparisons |
+| NR20 | a hosted entry that is a link leaving `data/*` | inherited from the listing: refused by name once the listing decides presence by a `Result` read; at base it panics (PR-3) | the import observes through `hostedAccounts` |
+| NR21 | NB19, root-owned files | as NB19 | run the verb as the service account |
+| NR22 | a bundle entry that is a link | out of grant (`exports/*`): refused by the first `Result` read, naming the entry; in grant: followed, since the import writes the values the loaders return and no link reaches `data/` | `listDir`, `statFile`, `readFile` and `readFileBytes` return `Err` outside the grant, while `fileExists` and `canonicalizePath` panic (`runtime/medaka_rt.c:3254-3256`). `ensureDirIn` tests with `fileExists` (`pds/shell/datadir.mdk:57`), so each verb decides `exports/`, `<sb>`, `<b>` and `<st>` by a `Result` read before it calls `ensureDirIn` on them |
+| NR23 | (not a start refusal) a bundle whose names disagree: `exports/D/` for `--did D`, the one directory `exports/D/data/accounts/<name>`, the key `exports/D/secrets/accounts/D/key.hex` | refused: `ImportBundleRefused`, naming the name | the import lists `<b>data/` with `hostedAccounts` (`DataDir "exports/D/data/"`), which must answer exactly `[D]`; the repository's commit DID is then checked by `loadRepo` (NR10). `makeAccount` ties no DID to a handle (`pds/lib/hosting.mdk:35-41`), so the handle is admitted, not matched |
+| NR24 | a bundle `status` naming `deleted` (SF-D2) or undecodable (SF-D1) | refused, through the bundle listing's `readHostedStatus` | the import reads `T` from that decode |
+
+**The tombstone answer (D-v).** An import refuses a DID that is hosted (`ImportAlreadyHosted`), or
+tombstoned in any spelling (`ImportTombstoned`). The refusal names the remedy from the
+tombstone's own progress (`readTombstoneStatus`): `deleted complete`, remove
+`data/accounts/.deleted/<name>/` by hand and import again; anything else, start the server once
+and stop it, so that the `deleted` announcement is made, then remove the tombstone. Restoring a
+hosted account from an older bundle takes the same route: `delete`, start, stop, remove the
+tombstone, `import`, start. A relay then sees `deleted`, followed by the activation announcement,
+rather than a `#sync` whose head is older than one it already holds.
+
+**Fresh directory.** On `LayoutFresh` the import writes `layout` first (`WriteLayout`, fs), as
+`add` does (§9 A2/A3), so a crash anywhere after leaves a directory every start reads as layout 2.
+
+### 11.3 The progress rule (D-w, replacing D-m)
+
+The import discards the bundle's progress and writes:
+
+| Bundle `genesis` | Bundle `status` | Import writes `genesis` | Import writes `status` | The next start emits for D |
+|---|---|---|---|---|
+| `complete`, `unplanned`, or `planned k S` (any `S`: another log's) | absent | `complete` | `active unplanned` | `#account active=true`, `#identity`, `#sync` of the head |
+| any | `active complete`, `active unplanned` or `active planned k S` | `complete` | `active unplanned` | the same |
+| any | `deactivated complete`, `deactivated unplanned` or `deactivated planned 1 S` | `complete` | `deactivated unplanned` | `#account active=false status=deactivated` |
+| any | `deleted …` | refused (NR24, SF-D2) | — | — |
+| missing or undecodable | any | refused (the bundle listing, G-D6/G-D7) | — | — |
+| any | undecodable | refused (NR24, SF-D1) | — | — |
+
+Why each column:
+- **`genesis complete`.** Genesis step 3 is the creation commit, `stageCommitEvent dir did
+  nowSeconds None repo` (`pds/shell/genesis.mdk:164-166`; the header at `:135-138` says so). With
+  no prior repository, `syncCommitEventFor` diffs the tree from `mstEmpty`, so every record is an
+  op, and `since`/`prevData` come from `None` (`pds/lib/sync_event.mdk:523-548`). Past 200 ops the
+  body goes `tooBig` with no ops, and the CAR still carries every added block (`:238-241`). The
+  lexicon caps `blocks` at 2000000 bytes and calls `tooBig` "DEPRECATED -- replaced by #sync event
+  and data limits" (`subscribeRepos.json`, fetched 2026-11-18). For a repository with history that
+  event is false: it claims the latest commit created every record. **PR-2 is D-m's victim.**
+- **`status <T> unplanned`.** The announcement is the one an activation makes (D-y), which is what
+  the reference emits for a migrated account: `sequenceAccountActivation` sequences
+  `formatSeqAccountEvt(did, status)`, `formatSeqIdentityEvt(did, handle)`,
+  `formatSeqSyncEvt(did, syncData)` atomically, in that order, with no `#commit`
+  (`packages/pds/src/sequencer/sequencer.ts`, fetched 2026-11-18). A deactivated bundle announces
+  its status once and nothing else: it is hosted, and not active.
+- **Progress discarded.** A `planned k S` names a sequence of another log. Carried, it is G-D2/G-D3
+  damage that refuses every start (PR-5), or a second open plan (SF-D3). An `unplanned` status is
+  rewritten to `unplanned` anyway, and a `complete` one is not true of this log.
+
+### 11.4 Write orders and rows
+
+**`export`.** Observation (read-only): `readLayout`, `hostedAccounts`, the tombstones; whether D is
+hosted (exact) or tombstoned (`sameDidIn`); `exports/` (present, a directory, mode at most 0700);
+`<b>` (must be absent); `<sb>` and `exports/.staging/` (directories where they exist); `<sec>key.hex`
+read by `readSigningKeyAt`; D's account loaded by the bundle loaders' twins over `<a>` with the key
+(the start's own admission), `readGenesisProgress`, `readHostedStatus`. Refusals, first
+wins: `ExportUsage`; `UnreadableLayout`/`LegacyLayout`/`ListingRefused`; `ExportDeleted <t>`
+(tombstoned) or `ExportNotHosted`; `ExportsMissing`/`ExportsWide`; `BundleExists <b>`;
+`StagingNotDirectory`; `KeyMissing`/`KeyRefused`; `AccountRefused` (a loader's `Err`). Then the
+lock on `data/` (`acquireBeating`), observe and plan again (`ChangedUnderLock`), and apply:
+
+1. **BK-W1:** `ensureDirIn exports/ exports/.staging/`, then `<sb>`, `<sb>data/`,
+   `<sb>data/accounts/`, `<sb>data/accounts/D/`, `<sb>secrets/`, `<sb>secrets/accounts/`,
+   `<sb>secrets/accounts/D/`. An existing `<sb>` from an interrupted run is removed first
+   (`removeEntryIn`: each entry unlinked, a directory emptied the same way, its parent flushed), so
+   `<sb>` holds only what this run writes.
+2. **BK-W2:** into `<sb>data/accounts/D/`, each fs or barriered: `handle`, `genesis`, `status`
+   (if any), `persistSave`, `blobFileWrite`, `persistCredential`, `persistPreferences` (if any).
+   The order within `<sb>` is free: nothing reads it.
+3. **BK-W3:** `<sb>secrets/accounts/D/key.hex`, fs (D-x).
+4. **BK-W4, the commit:** `rename <sb> → <b>`, `fsync exports/`, `fsync exports/.staging/`.
+
+The verb writes nothing under `data/` but the lock generation, and nothing under `secrets/`.
+Success prints how the lock was taken (`account export: data directory lock: <how>`, as every
+verb does), then `account export: exported <D> to exports/<D>/; it holds the account's signing key:
+move it off this machine and delete it here`, and no secret.
+
+| Row | Crash after | On disk | Next `serve` | `export` D again | `import` D | `add` D | `delete` D | `keygen` D |
+|---|---|---|---|---|---|---|---|---|
+| BK0 | a refusal before the lock | unchanged, `.lock` included | as before | the same answer | `ImportAlreadyHosted` | `AlreadyHosted` | T rows | refuses (key exists) |
+| BK1 | the lock, or a refusal under it | plus `.lock/gen.<n+1>` | as before; `exports/` is never read (PR-1) | starts over | as BK0 | as BK0 | T rows | refuses |
+| BK2 | inside BK-W1 to BK-W3 | `<sb>` partial (any subset, `*.tmp` residue, block residue) | as BK1 | removes `<sb>`, builds it again from the account as it is then, commits: a file the account has dropped since is not published | as BK0 | as BK0 | T rows; `<sb>` stays as residue | refuses |
+| BK3 | BK-W4's rename, then power loss | BK2 or BK4 (E9) | as BK1 | as BK2 or BK4 | as BK0 | as BK0 | T rows | refuses |
+| BK4 | BK-W4 | `<b>` complete; `data/` and `secrets/` as before but the lock generation | as BK1 | `BundleExists` (never overwrites) | as BK0 | as BK0 | T rows; the bundle predates the delete (the restore-over route) | refuses |
+
+An export of a hosted D with an open plan or an unannounced status is admitted: the import
+discards progress (§11.3), and the export changes nothing the start reads.
+
+**`import`.** Observation (read-only), §11.2's inputs: `readLayout` (+ names), `hostedAccounts`
+and the tombstones; collisions and `sameDidIn`; `eventLogStaged`; `<st>` and its parents
+(directories where they exist); the destination key (absent, equal to the bundle's by decoded
+bytes, different, or unreadable) and `<sec>password` (present?); the bundle: `exports/` mode,
+the names under `<b>`, the bundle key (`readHexBytes`, `readSigningKeyAt`), the bundle listing,
+the bundle loaders under the bundle key, the blob caps. Refusals, first wins: `ImportUsage`,
+`ImportAccountInvalid`, `ImportHostnameInvalid`, `ImportDidHostnameCase`, `ImportDidWebUnserved`;
+`UnreadableLayout`/`LegacyLayout`/`ListingRefused`; `ImportAlreadyHosted`; `ImportTombstoned`
+(with its remedy); `ImportStagedEntry`; `StagingNotDirectory`; `ExportsMissing`/`ExportsWide`;
+`ImportBundleRefused` (names, key, listing, links); `ImportRepoRefused`; `ImportCredentialRefused`;
+`ImportDidCaseCollision`/`ImportHandleCollision`; `ImportBlobTooLarge`;
+`ImportAccountBlobsOverCap`/`ImportServerBlobsOverCap`; `ImportKeyDiffers` (names the path and
+says the key there is not the bundle's: move it aside if it is not wanted); `ImportPasswordPresent`.
+The two collisions come after the bundle is admitted because the handle they test comes from the
+bundle; a hosted DID that differs only by case therefore reports a missing bundle first when
+there is none (`planAccountImport` and the header of `pds/shell/account_import.mdk` keep this order).
+Then the lock, observe and plan again, and apply:
+
+1. **RS-W0** (fresh only): `writeLayout` (fs).
+2. **RS-W1, the key:** `ensureDirIn` for `secrets/accounts/` and `<sec>`, then
+   `<sec>key.hex` by fs (`key.hex.tmp` at 0600, fsync, rename, fsync `<sec>`). Skipped when the
+   key there equals the bundle's.
+3. **RS-W2, the stager:** `stageAccount`, generalized to take the account's initial state:
+   `ensureDirIn` for `accounts/` and `.staging/`, an existing `<st>` removed (as BK-W1 removes
+   `<sb>`), `ensureDirIn` for `<st>`; then `handle`, `genesis complete`,
+   `status <T> unplanned`, `persistSave`, `blobFileWrite`, `persistCredential`,
+   `persistPreferences` (if any). No `sessions`.
+4. **RS-W3, the commit:** `commitAccount` (`layout.mdk:713-722`): `rename <st> → <a>`,
+   `fsync accounts/`, `fsync accounts/.staging/`.
+
+The import writes nothing under `exports/`. Success prints how the lock was taken
+(`account import: data directory lock: <how>`), then `account import: imported <D> with
+handle <H>; the next start announces it <active: #account, #identity and #sync | deactivated:
+#account status=deactivated>`, and for a `did:web` the route line `add` prints, and no secret.
+
+| Row | Crash after | On disk | Next `serve` | `import` D again | `export` D | `add` D | `delete` D | `keygen` D |
+|---|---|---|---|---|---|---|---|---|
+| RS0 | a refusal before the lock | `data/`, `secrets/`, `exports/` and `.lock` byte-identical | as before | the same answer | `ExportNotHosted` | as before | `NotHosted` | as before |
+| RS1 | the lock, or a refusal under it | plus `.lock/gen.<n+1>` | as before | starts over | `ExportNotHosted` | as before | `NotHosted` | as before |
+| RS2 | inside RS-W0 (fresh only) | `.lock`, `layout.tmp` | `LayoutFresh`: "hosts no account yet" | Fresh → from RS-W0 | `ExportNotHosted` | A2 | `NotHosted` | writes a key, which RS-W1 then finds different: `ImportKeyDiffers` |
+| RS3 | RS-W0 | `layout` = 2, nothing hosted | D-f, naming `--init` | layout 2 zero accounts → from RS-W1 | `ExportNotHosted` | A3 | `NotHosted` | writes a key, which RS-W1 then finds different: `ImportKeyDiffers` |
+| RS4 | inside RS-W1 | `<sec>` may exist, `key.hex.tmp` residue, no `key.hex` | D not listed, so its key is not read (`pds/serve.mdk:1350-1352`); the others serve, or D-f | rewrites the key by fs | `ExportNotHosted` | `KeyMissing` | `NotHosted` | writes a key (`key.hex` absent; `keygenRefusePath`, `pds/shell/keygen.mdk:139-147`, tests that path only), and the import then refuses `ImportKeyDiffers` |
+| RS5 | RS-W1: **the key-first window** | `<sec>key.hex` = the bundle's key; no account | as RS4 | the key equals the bundle's → skip RS-W1, continue | `ExportNotHosted` | `PasswordMissing`; with a password written by hand, `add` creates a fresh D under the bundle's key (its genesis quartet), and the import then answers `ImportAlreadyHosted` | `NotHosted` | refuses: the key exists |
+| RS6 | inside RS-W2 | as RS5, plus `<st>` partial | `hostedAccounts` skips `.staging`: as RS4 | removes `<st>`, builds it again from the bundle as it is then, commits (A4): preferences or blobs a changed bundle no longer holds are not published | `ExportNotHosted` | as RS5; an add removes `<st>` and builds a created account, with none of the import's `status`, preferences or blobs (A4) | `NotHosted` | refuses |
+| RS7 | RS-W3's rename, then power loss | RS6 or RS8 | as RS6 or RS8 | as RS6 or RS8 | as RS6 or RS8 | as RS6 or RS8 | as RS6 or RS8 | refuses |
+| RS8 | RS-W3 | `<a>` with `genesis complete`, `status <T> unplanned`, no `sessions`; the key | hosts D: key read, repository verified, no sessions; emits D's announcement after the open plan and the quartets (§11.5) | `ImportAlreadyHosted` | proceeds (the bundle holds `status <T> unplanned`, which an import reads as `T`) | `AlreadyHosted` | T rows; T-3 writes `deleted unplanned` (`genesis` is `complete`), so the next start announces `deleted` for a DID this log may never have announced, which is harmless | refuses |
+
+**RS9.** At RS8, before a start, `deactivate` and `activate` of D are refused (`Unannounced`,
+D-z: "start the server once and stop it"), with nothing written.
+
+No row converges by refusing the start, except the fresh and D-f refusals of RS2/RS3, which a
+re-run of the import clears (A2/A3's shape). The key-first window (RS5) widens no access: the key is 0600 under
+`secrets/accounts/*`, the label that already admits it, and no account is hosted under it. The
+mirror order (key after the commit) leaves RS8 without a key, which refuses every start
+(`readAccountKey` for every listed account), while the import, seeing D hosted, refuses to
+resume (model mutation 2).
+
+### 11.5 The start after an import (RA rows) and the activation (D-y)
+
+Activation is three steps: 1 `#account active=true`, 2 `#identity` (D's DID and handle,
+`syncIdentityFrame`, as genesis step 1), 3 the `#sync` of D's head. `statusSteps StatusActive`
+becomes 3 (`pds/lib/status_progress.mdk:70-74`) and `announcementStep` (`pds/shell/genesis.mdk:435-453`)
+gains the middle step. A reactivation and an imported active account emit the same three.
+
+| Row | Crash after | Next start | Why |
+|---|---|---|---|
+| RA1 | RS8, before `[p]` of step 1 | owes from 1, after the open plan and every genesis quartet, in DID order among the announcements (D-q) | nothing was announced |
+| RA2 | `[p]` of step `k` (`active planned k S`, k ∈ 1..3) | `n = S`: emit `k` at `S`, first (open plan) | G2 |
+| RA3–RA5 | `[s]`, `[e]`, `[l]` | recovery: unanchored, so owed; predicted `n = S+1`; then `k+1` or close | G3–G5 |
+| RA6 | `[u]` | `n = S+1`: `k+1`, or close after step 3 | G6 |
+| RA6p | `[u]`, then power loss | the resurrected `.staged` (`seq = S`) is re-promoted idempotently | G6p |
+| RA7 | `[u]` of step 3, before `[c]` | **close**: write `active complete`, emit nothing | G7 |
+| RA8 | `[c]` | nothing; a second start emits nothing (PR-7: 7 entries before and after) | — |
+| RA9 | an import while A holds an open genesis plan | A's remaining steps, then the quartets, then D's announcement | open plan first (D-q) |
+| RA10 | an import while B holds an open status plan, of either status, at any of its steps | B's step first | the same |
+| RA11 | ST13 at three steps: B open at `active planned 2 S`, `n = S`; another account owes a one-step event | B first | without open-first the one-step event takes `S`, B reads `n = S+1` as "step 2 emitted", and B's `#identity` is **lost** with no refusal (model mutation 6) |
+| RA12 | a deactivated import | one step, as ST1–ST8 | — |
+| RA13 | an import, then `delete` before any start | the tombstone's `deleted unplanned` (T-3 over `genesis complete`) emits `#account active=false status=deleted` only | the activation was never emitted; the `deleted` is harmless to a relay that never saw D |
+| RA14 | the first runtime write after the announcement | a `#commit` with `since` = the imported head's `rev`, which is the `#sync`'s (PR-6: `since='3n2lbkpti2i22'`) | the write's diff is against the imported tree |
+| RA15 | a staged entry anchored to the imported head | unreachable: the import refuses `events/.staged` (NR17) | §11.6 mutations 8 and 9 |
+
+**The amended AV rows (§10.3).** AV4 emits `#account active=true`, then `#identity`, then the
+`#sync` of D's head: three steps. The ST rows hold for it with `k` ∈ 1..3. **The amended
+transition table (§10.2, D-z).** `deactivate` over `active unplanned` and `activate` over
+`deactivated unplanned` are refused (`Unannounced`, "the next start announces <T>; start the
+server once and stop it"), as `T planned k S` already is (`OpenPlan`). DV4c and AV4c (the cancels)
+no longer exist. The cancel's premise, "`unplanned` means the log's last word for D is the other
+status", is false of an imported account, and the verb cannot tell the two apart: both read
+`<T> unplanned`.
+
+### 11.6 The extended model run
+
+§10.4's model, extended:
+- activation at three steps (`#account`, `#identity`, `#sync`);
+- `export` (a snapshot of a hosted account's head, progress and sessions), hand removal of a
+  tombstone that reads `deleted complete` (the remedy), and `import` of an own bundle (the
+  restore-over route) or of a foreign one (another log's progress: `complete` and no status;
+  `complete` and `deactivated complete`; `planned 2 7` and `active planned 1 3`), refused over a
+  hosted DID, a tombstone or a staged entry; its writes are the key, then the commit rename, a
+  crash between them allowed. The stager is one atomic write here, so residue an interrupted run
+  leaves in `<st>` or `<sb>`, and a re-run over a changed account or bundle, are a blind spot of the
+  model; the BK2 and RS6 rows grade them (`account_export_test`, `account_import_test`);
+- `deactivate`/`activate` refused over an unannounced status (D-z);
+- runtime login and logout (a logout revokes the token);
+- per-DID lives: a life starts when the DID enters the directory (add or import), so a DID
+  deleted, forgotten and imported again is checked per life.
+
+At each completed start it checks §10.4's invariants per life, plus:
+- **no `#commit` and no genesis step for an imported account before its first runtime write**;
+- no `#sync` or `#commit` before an `#identity` in the same life;
+- a hosted account's sessions hold no revoked token;
+- a hosted account has a key.
+
+Three configurations, because one run over everything does not fit in memory: **foreign** (foreign
+bundles, no export, one runtime write; 4 starts, 2 crashes, 3 status verbs), **restore** (own
+bundles by export; 4 starts, 1 crash, 3 verbs, one runtime write) and **sessions** (own bundles,
+login and logout, no writes; 4 starts, 1 crash). At 3 accounts the budgets shrink as the table
+says. "Starts" counts every start executed, crashed ones included.
+
+Each cell is starts, failures; "f" is the foreign configuration, "r" restore, "s" sessions. At 3
+accounts, foreign runs with 1 crash, 2 status verbs and one foreign shape (`complete`, no status),
+and sessions with no crash and 2 verbs: the full budgets exceed 7 GB.
+
+| # | Rule or mutation | 1 account | 2 accounts | 3 accounts | Grades |
+|---|---|---|---|---|---|
+| 0 | **rule** (§11.2–§11.5, D-w to D-z) | f 1295, **0**; r 1736, **0** (no import: one account cannot be deleted); s 1747, **0** | f 376580, **0**; r 512987, **0**; s 612828, **0** | f 731415, **0**; s 617457, **0** | — |
+| 1 | D-m's literal reset (`genesis unplanned`, the bundle's `status` kept) | f 982, 433 (430 genesis steps for an import, 3 refused n∉{S,S+1}) | f 255147, 89629 (84936 genesis steps for an import; 2043 refused n∉{S,S+1}; 707 two open plans); r 510159, 12887 (12323 genesis steps) | f 573122, 64578 (62571 genesis steps) | RA rows (§11.9 control 1) |
+| 2 | the key written after the commit | f 1103, 2 refused (key missing) | f 376450, 4066 refused; r 513087, 755 refused | f 731469, 2400 refused | RS8 (§11.9 control 2) |
+| 3 | `sessions` carried | s 1747, 0 (one account cannot be deleted, so nothing is restored) | s 612924, **48 revoked tokens re-admitted** | s 617505, **42** | `serve_e2e.sh` scenario 2 (control 3) |
+| 4 | the staged-entry refusal dropped, crash-only | f 1295, 0 | f 391197, **0 (invisible)** | f 743148, 0 | NR17, through row 9 |
+| 5 | activation at two steps | f 720, 175 (`#sync` before any `#identity`) | f 252339, 37583; r 492036, 6537 | f 565887, 42058 | RA route, D-y (control 6) |
+| 6 | open-first only for genesis plans, three-step activation | f 1295, 0 | f 394635, 16347 (14072 two open plans, 1856 n∉{S,S+1}, 247 the wrong final `#account`, 80 nothing announced, 42 `#sync` before `#identity`, 50 a reactivation with no `#sync`) | f 737808, 0 (the reduced budget does not reach it) | RA11 / ST13 |
+| 7 | MA4's cancel transitions kept | f 1659, 4 (an imported account hosted with nothing announced) | f 403089, 3956; r 598099, 450 | f 748917, 1854 | D-z (control 7) |
+| 8 | rule, from the damage row (R3: B's directory removed by hand while its write's `#commit` is staged, B's own bundle at that head) | n/a | f 400143, **0** | f 745274, **0** | — |
+| 9 | the staged-entry refusal dropped, from the damage row | n/a | f 415778, **704** (a `#commit` for the imported account before its first runtime write) | f 757253, **129** | NR17 (control 5) |
+
+### 11.7 Probes at base
+
+Each tree is A = `did:web:a.spike.test` (20 or 250 records), B = `did:web:b.spike.test`, both
+added by `account add` and started once; the destination holds C = `did:web:c.spike.test`, added
+and started once (C at 1–4).
+
+- **PR-1 (`exports/` beside `data/`).** A bundle of A planted at `exports/A/`, then a start of the
+  destination: `serve: config accounts=1`, empty stderr, 4 log entries, and `exports/`
+  byte-identical after the start. The start never reads it.
+- **PR-2 (D-m's victim).** A's directory and key copied in with `genesis` set to `unplanned`:
+  - 20 records: `seq 5 #identity`, `seq 6 #account active=True`, `seq 7 #commit since=None ops=20
+    tooBig=False blocks=2999 bytes rev=3n2lbkpti2i22`, `seq 8 #sync`. A second start adds nothing.
+  - 250 records (two `applyWrites` of 125, so the source log held `#commit` 9 and 10 with
+    `since` set and 125 ops each): `seq 7 #commit since=None ops=0 tooBig=True blocks=51817 bytes
+    rev=3n2lbmwfrvv22`.
+- **PR-3 (a link under `data/accounts/` leaving `data/*`).** An absolute and a relative link: both
+  exit 1 with `runtime error [E-PANIC]: data/accounts/did:web:x.spike.test/handle is outside the
+  granted authority ["data/*"]`, `data/` byte-identical (the lock aside).
+- **PR-4 (blocks signed by another key).** A's directory with B's key at A's key path: exit 1,
+  `serve: repo: persisted commit does not verify under the configured signing key`, `data/`
+  byte-identical.
+- **PR-5 (another log's open plan carried).** `genesis` = `planned 3 27` over a log at next 5:
+  exit 1, `…genesis (planned 3 27): genesis: step 3 was planned at sequence 27, but the event
+  log's next sequence is 5. …`.
+- **PR-6 (a bundle cut from a whole-directory backup, and a round trip by hand).** `tar -cpf` of
+  the stopped source's `data secrets`, then the documented `tar -xpf … data/accounts/<A>
+  secrets/accounts/<A>/key.hex` into `exports/<A>/`: the tree is exactly §11.1's, plus the
+  backup's `sessions`; `key.hex` and `credential` are 0600. Composed import: the account directory
+  and key copied, `genesis complete`, `status active unplanned`, `sessions` removed. The start:
+  `accounts=2`, recovery `settled`, empty stderr; `repo-digest` of A identical to the source's
+  (`2999 9e2199a3…`); `getRepoStatus` `{"did":"did:web:a.spike.test","active":true,"rev":"3n2lbkpti2i22"}`;
+  A's password logs in; a write answers 200. The log: `seq 5 #account active=True`, `seq 6 #sync
+  rev=3n2lbkpti2i22`, `seq 7 #commit since='3n2lbkpti2i22' ops=1`. **No `#identity` for A
+  anywhere in this log**: the base activation announces a DID it never identified (D-y). The
+  `status` reads `active complete` after the start.
+- **PR-7 (after the round trip).** `/.well-known/did.json` and `atproto-did` for `a.spike.test`
+  answer 200 with A's document and DID; `getRepoStatus` reports the post-write `rev`; a further
+  start leaves 7 entries; a refresh token minted by the source server is refused by the restored
+  one: `401 {"error":"InvalidToken","message":"Token could not be verified"}` (a different
+  session secret, MA-D6).
+
+### 11.8 Verdict on the hypotheses
+
+- **D-m replaced by "genesis complete, status `<T>` unplanned" (D-w): confirmed.** PR-2 is the
+  victim; the model's D-m mutation fails (§11.6 mutation 1). Precisions: the bundle's `genesis`
+  and `status` must still decode (the bundle listing admits them), and only `T` is read.
+- **Activation at three steps (D-y): confirmed** against `sequenceAccountActivation` (fetched
+  2026-11-18). Mutation 5 fails only through an import: a reactivation's DID was identified by its
+  own quartet in the same life. Precision: the cancel transitions go (D-z).
+- **The bundle is the deployment's layout restricted to one account (D-u): confirmed**, with three
+  precisions: `exports/` is created by the operator at 0700 and the verbs refuse it absent or
+  wider; the bundle's `genesis`/`status` are re-encoded from the admitted values; the key is
+  written by fs. PR-6 cuts one from a backup.
+- **The bundle carries the key, placed before the commit (D-x): confirmed**, with a precision: both
+  verbs write the key by fs, never by a bare `writeFileMode`, so a crash leaves the old file or
+  none and never a torn key that a resume would read as different. Equality is by decoded bytes.
+- **An import refuses while `events/.staged` exists: confirmed as a rule, invisible to crash-only
+  histories.** Its control starts from the damage row (R3: a directory removed by hand while its
+  write's `#commit` is staged, then its own bundle imported).
+
+### 11.9 Where each row is graded
+
+The test modules named here are the ones the rest of this milestone adds or extends.
+
+| Rows | Test |
+|---|---|
+| §11.1 (bundle layout, modes, no `sessions`) | the new `account_export_test`: an export of an account with records, blobs and preferences, read back through the loader module; the key and `credential` at 0600; no `sessions`; `ExportsMissing`/`ExportsWide` on disk |
+| BK0–BK4 | `account_export_test`: every refusal byte-identical across `data/`, `secrets/` and `exports/`; an interruption after each of BK-W1 to BK-W4, then a re-run reaching the same bundle; BK2 again with the source's `status`, blobs and preferences dropped before the re-run; BK3 is an argued power-loss row |
+| NR1–NR24 | the new `account_import_test`: one pure plan case per refusal, by constructor, and its on-disk twin byte-identical (`.lock` included before the lock); NR10 with another key's bundle; NR14/NR15 with a planted oversize blob; `pds/test/serve_e2e.sh` "one account is backed up and restored" scenario 5 through the binary |
+| §11.3 (progress rule) | `status_progress_test`: the pure function from the bundle's status value to the `(GenesisProgress, StatusProgress)` pair, one case per row of the table |
+| RS0–RS9 | `account_import_test`: an interruption after each of RS-W0 to RS-W3, then each row's next action; RS6 again with the bundle's preferences and blobs dropped before the re-run, and with an `add` in place of the re-run; the key-first window (RS5) with `keygen` and `add`; RS7 is an argued power-loss row; RS9 in `account_status_test` |
+| RA1–RA15 | `pds/test/store_persistence_test.mdk` routes: import B and start (three events once, no `#commit`); an import while A holds an open genesis plan; a deactivated bundle; RA11 is the open-first control with a three-step plan and a one-step foreign event; `serve_e2e.sh` scenario 6 (SIGKILL at each step) |
+| AV4, D-y | `status_progress_test` (`statusSteps`), `store_persistence_test` and `account_status_test` rows, each moved only by a `#identity` inserted after its `#account active=true` and later sequence numbers shifted by one; `serve_e2e.sh` activation expectations |
+| D-z | `account_status_test`: `deactivate` over `active unplanned` and `activate` over `deactivated unplanned` refused, byte-identical |
+| PR-1–PR-7 | `serve_e2e.sh` scenarios 2, 3 and 7 (round trip, migration, a bundle cut from the case 33 archive); PR-3 is the linked-entry refusal's case in `pds/test/layout_test.mdk` |
+| sandbox | `pds/test/sandbox_agreement_test.mdk`: `accountExport` and `accountImport` rejected under `serve`'s unit list |
+
+**Mutation controls.** Each control's red output is recorded with the test that grades it.
+1. D-m's literal reset (`genesis unplanned`): RA rows, a `#commit` with `since` null appears.
+2. The key written after the commit, with a crash between: RS rows, the next start refuses.
+3. `sessions` carried: `serve_e2e.sh` scenario 2, a refresh token revoked after the export is
+   admitted again.
+4. The tombstone check made exact-case: NR6's case-different row.
+5. The staged-entry refusal dropped: NR17 from the damage row (R3 plus an own bundle).
+6. Activation at two steps: the RA route's `#identity` is missing.
+7. The cancel transitions kept: D-z's on-disk case, then a start that announces nothing for an
+   active imported account.
+
 ## Tests this matrix demands
 
 **Pure, in `pds/test/genesis_progress_test.mdk`:**
@@ -1191,7 +1649,7 @@ The letters cited by source comments and test labels. Each is a rule the impleme
 | D-j | Accounts load in ascending DID order, with a lock beat between accounts. |
 | D-k | An account directory holds six entries: `head`, `blocks/`, `blobs/`, `credential`, `preferences`, `sessions` (plus `*.tmp` residue of an interrupted replace). |
 | D-l | `serve` refuses any non-fresh directory without a `layout` file, not only one with a top-level `head`. Fresh holds nothing but `.lock` (and `layout.tmp`). |
-| D-m | A `genesis` file is meaningful only against the log it was planned on; importing a directory resets it to `unplanned` (a rule for the later delete/import work). |
+| D-m | A `genesis` file is meaningful only against the log it was planned on. Replaced for imports by D-w: an import does not reset it to `unplanned`, because the genesis `#commit` is a creation commit and an imported repository was not created here (§11.3). |
 | D-n | The stats server line keeps `active= unframed= subscriptions=` and gains `accounts=N`; `rev= blocks= blobs=` move to one `serve: stats account did=<did> ...` line per account. |
 | D-o | `upgrade-layout` refuses a directory with no `credential` or with `secrets/password` present. |
 | D-p | A hosted account's `status` file is one line: `<status> unplanned`, `planned <k> <S>` or `complete`, with `<status>` `active` or `deactivated`; an absent file is `active complete`. A tombstone's holds `deleted …` (§10.2). |
@@ -1199,3 +1657,9 @@ The letters cited by source comments and test labels. Each is a rule the impleme
 | D-r | No offline verb writes `events/` or an open plan. `deactivate`, `activate` and `delete` refuse over D's own open status plan. `delete` also refuses over D's open genesis plan, over a staged event-log entry, and over the last hosted account (§10.3, §10.5). |
 | D-s | `delete` follows a fixed order. It commits with one `rename` into `accounts/.deleted/<did>`, then writes the tombstone's `status`. It then removes the content, unlinking each entry first and never following a link. The key and password files go last. An account whose `genesis` was `unplanned` gets a tombstone already `deleted complete`, and no event. Until the tombstone holds a `deleted` value, its progress is derived from its `genesis`. Nothing but the operator removes a tombstone (§10.3 T rows). |
 | D-t | A non-active account's answer is decided once, from the endpoint's declaration, in both places a request is addressed to an account: `address` and `proxyCaller` (§10.1). |
+| D-u | A bundle is `exports/<did>/`, holding `data/accounts/<did>/` and `secrets/accounts/<did>/key.hex` at the deployment's own relative paths, and never `sessions`, a password or residue. `export` builds it under `exports/.staging/<did>/` and publishes it with one `rename`; it never overwrites a bundle. The operator creates `exports/` at 0700, and both verbs refuse it absent or wider (§11.1). |
+| D-v | An import admits the bundle with the start's own loaders under the bundle's key, and with `account add`'s predicates (`makeAccount`, the hostname case, `unservedDidWeb`, `accountCollision`, `sameDidIn` against the tombstones, naming the remedy). It also refuses a password left at `secrets/accounts/<did>/password`, a staged event-log entry, a different key already in place, a blob over the per-blob cap, and the per-account and server blob budgets (§11.2). |
+| D-w | An import writes `genesis complete` and `status <T> unplanned`, `T` the bundle's status value (absent reads `active`), and discards the bundle's progress. It never carries `sessions` (§11.3). |
+| D-x | An import places the key before the commit rename, by fs; a key already there equal to the bundle's (by decoded bytes) counts as done, and a different one is refused. `export` writes the bundle's key by fs too (§11.4). |
+| D-y | Activation is three steps: `#account active=true`, `#identity`, then the `#sync` of the head. An imported active account owes the same announcement (§11.5). |
+| D-z | `deactivate` and `activate` refuse over D's own unannounced status (`<T> unplanned`), as they refuse over an open plan: an import writes `<T> unplanned` for an account the log may never have announced, so cancelling it could leave an active account never announced (§10.2, §11.5). |

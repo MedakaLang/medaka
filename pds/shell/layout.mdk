@@ -25,18 +25,19 @@
    atproto admission (`lib.hosting`'s `makeAccount`). A DID admits no `/`,
    so an account's directory is always one component under `accounts/`.
 
-   `serve --init` and `pdsd account add` (`shell.account_add`) create an
-   account the same way: built under `accounts/.staging/<did>/`
-   (`stageAccount`) and published by one directory `rename`
-   (`commitAccount`), so a crash leaves either no account or a whole one
-   (`createAccount`, both halves). -}
+   `serve --init`, `pdsd account add` (`shell.account_add`) and `pdsd account
+   import` (`shell.account_import`) create an account the same way: built
+   under `accounts/.staging/<did>/` (`stageAccount`, from an `AccountState`)
+   and published by one directory `rename` (`commitAccount`), so a crash
+   leaves either no account or a whole one (`createAccount`, both halves). -}
 
 import list.{sort, sortOn}
 import set as Set
-import string.{contains, stripSuffix, toLower, trim}
+import string.{join, toLower, trim}
 import bytes.{Bytes}
-import hex.{decode}
+import hex.{decode, encode}
 import io.{isPrivateMode}
+import json.{Json}
 import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.genesis_progress.{
@@ -44,6 +45,8 @@ import lib.genesis_progress.{
   genesisDecode,
   genesisEncode,
   genesisUnplanned,
+  oneLine,
+  progressRefusalMessage,
 }
 import lib.atsyntax.{validateDid}
 import lib.hosting.{Account, accountDid, accountHandle, makeAccount}
@@ -54,8 +57,19 @@ import lib.status_progress.{
   statusEncode,
   tombstoneStatus,
 }
-import shell.datadir.{DataDir(..), ensureDirIn, replaceDurablyIn}
-import shell.persist.{persistCredential, persistSave}
+import shell.datadir.{
+  DataDir(..),
+  EntryKind(..),
+  ensureDirIn,
+  entryFaultReason,
+  entryKindIn,
+  listedEntryKindIn,
+  readableEntryIn,
+  removeEntryIn,
+  replaceDurablyIn,
+}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
+import shell.persist.{persistCredential, persistPreferences, persistSave}
 
 -- | Which layout a data directory holds: none yet (fresh), layout 1 or a
 -- partial upgrade from it (legacy), or account directories.
@@ -99,7 +113,20 @@ stagedAccountRel account = "\{stagingRel}/\{accountDid account}"
 -- staging directory beside them.
 export
 accountsDirIn : DataDir d -> String @d
-accountsDirIn dir = childOf dir "accounts"
+accountsDirIn dir = childOf dir accountsName
+
+-- The name under a data directory that holds the accounts.
+accountsName : String
+accountsName = "accounts"
+
+-- `accounts/` under `dir` as a data directory, for listing its entries.
+accountsDataDir : DataDir d -> DataDir d
+accountsDataDir (DataDir root) = DataDir "\{root}\{accountsName}/"
+
+-- `accounts/.deleted/` under `dir` as a data directory.
+tombstonesDataDir : DataDir d -> DataDir d
+tombstonesDataDir (DataDir root) =
+  DataDir "\{root}\{accountsName}/\{deletedName}/"
 
 -- | `accounts/.staging/` under `dir`, where an account is built before it is
 -- published.
@@ -199,7 +226,9 @@ tombstoneDirOf (DataDir root) did =
    `accounts/` followed by its name. A link that leaves the authority `d` is
    not answered: resolving it is refused, as every other read through it is.
    The runtime offers no lstat call, and this is the one answer it gives
-   about the entry itself rather than about what it points to. -}
+   about the entry itself rather than about what it points to. The caller has
+   already read the entry through a `Result` (`hostedAccounts` listed it), so
+   a link that leaves `d` has been refused before this resolves it. -}
 export
 accountEntryLinked : DataDir d -> String -> <FileRead d> Bool
 accountEntryLinked dir did =
@@ -208,12 +237,234 @@ accountEntryLinked dir did =
 
 {- | `accountEntryLinked` for the tombstone `accounts/.deleted/<did>`: a link
    put there by hand after the commit rename would be emptied, with what it
-   points to, by a resumed removal. -}
+   points to, by a resumed removal. As for `accountEntryLinked`, the caller
+   has already listed the tombstone (`tombstonesIn`). -}
 export
 tombstoneEntryLinked : DataDir d -> String -> <FileRead d> Bool
 tombstoneEntryLinked dir did =
   canonicalizePath (tombstoneEntryOf dir did)
     /= "\{canonicalizePath (tombstonesDirIn dir)}/\{did}"
+
+-- # Bundles
+--
+-- A bundle is the deployment's own layout restricted to one account, under
+-- `exports/<did>/`: `data/accounts/<did>/` and
+-- `secrets/accounts/<did>/key.hex`. It is built under `exports/.staging/<did>/`
+-- and published by one `rename`. `exports/` itself is made by the operator.
+
+-- | The directory every bundle lives under, `exports/`.
+export
+exportsDir : DataDir "exports/*"
+exportsDir = DataDir "exports/"
+
+-- | The state of `exports/`, which the operator makes.
+public export data ExportsState =
+  | ExportsReady
+  | ExportsAbsent String
+  | ExportsOver Int
+  deriving (Eq, Debug)
+
+{- | `exports/`: a directory this process can examine, at a mode no wider than
+   0700. The grant has no authority over the directory that holds `exports/`,
+   so its absence and an entry that cannot be examined are one answer. -}
+export
+exportsStateIn : DataDir e -> <FileRead e> ExportsState
+exportsStateIn (DataDir root) = match statFile root
+  Err message => ExportsAbsent message
+  Ok (_, True, _, _) => match fileMode root
+    Err message => ExportsAbsent message
+    Ok mode => if isPrivateMode mode then ExportsReady else ExportsOver mode
+  Ok _ => ExportsAbsent "\{root} is not a directory"
+
+-- | The start of the refusal for an `exports/` this run cannot examine.
+export
+exportsAbsentMessage : String -> String
+exportsAbsentMessage message =
+  "exports/ is not a directory this run can examine (\{message})"
+
+-- | The command that makes `exports/` as the verbs need it.
+export
+exportsInstallCommand : String
+exportsInstallCommand = "`install -d -m 0700 -o pds -g pds /opt/pds/exports`"
+
+-- | The refusal for an `exports/` at a mode `mode` wider than 0700.
+export
+exportsOverMessage : Int -> String
+exportsOverMessage mode =
+  "exports/ is mode \{octalMode mode}, readable by accounts other than its owner, and a bundle holds a signing key; restrict it (chmod 0700 exports) and run again"
+
+{- | The refusal for the first directory of a staged build of `what` (the
+   bundle, the account) that is something other than a directory. -}
+export
+stagingBlockedMessage : String -> String -> String
+stagingBlockedMessage what path =
+  "\{path} is not a directory (or cannot be examined), and the \{what} is built there before it is published; move it aside and run again"
+
+-- | The bundle of `did` under `exports`, as an entry with no trailing
+-- separator: the name the publishing `rename` gives a finished bundle.
+export
+bundleEntryOf : DataDir e -> String -> String @e
+bundleEntryOf (DataDir root) did = "\{root}\{did}"
+
+-- | The bundle of `did` under `exports`, as a directory: its root, from which
+-- `bundleDataDir` and `bundleSecretsDir` name the two trees it holds.
+export
+bundleDirOf : DataDir e -> String -> DataDir e
+bundleDirOf (DataDir root) did = DataDir "\{root}\{did}/"
+
+-- | `exports/.staging/` under `exports`, where a bundle is built before it is
+-- published.
+export
+bundleStagingIn : DataDir e -> String @e
+bundleStagingIn exports = childOf exports stagingName
+
+-- | Where the bundle of `did` is built, as an entry with no trailing
+-- separator: the name the publishing `rename` moves.
+export
+stagedBundleEntryOf : DataDir e -> String -> String @e
+stagedBundleEntryOf (DataDir root) did = "\{root}\{stagingName}/\{did}"
+
+-- | Where the bundle of `did` is built, as a directory.
+export
+stagedBundleDirOf : DataDir e -> String -> DataDir e
+stagedBundleDirOf (DataDir root) did = DataDir "\{root}\{stagingName}/\{did}/"
+
+-- | The data directory of one bundle (`bundle` is `bundleDirOf` or
+-- `stagedBundleDirOf`): `accountDirOf` of it is the account's directory.
+export
+bundleDataDir : DataDir e -> DataDir e
+bundleDataDir (DataDir root) = DataDir "\{root}\{bundleDataName}/"
+
+-- The names of a bundle's two trees.
+bundleDataName : String
+bundleDataName = "data"
+
+bundleSecretsName : String
+bundleSecretsName = "secrets"
+
+-- | The directory every account's secrets live under in one bundle:
+-- `accountKeyOf` of it is the bundle's key.
+export
+bundleSecretsDir : DataDir e -> DataDir e
+bundleSecretsDir (DataDir root) =
+  DataDir "\{root}\{bundleSecretsName}/\{accountsName}/"
+
+-- `exports/.staging/` as a directory, and one bundle's `secrets/`.
+bundleStagingDir : DataDir e -> DataDir e
+bundleStagingDir (DataDir root) = DataDir "\{root}\{stagingName}/"
+
+bundleSecretsRoot : DataDir e -> DataDir e
+bundleSecretsRoot (DataDir root) = DataDir "\{root}\{bundleSecretsName}/"
+
+-- The directories a bundle of `did` is built from, outermost first, each as
+-- the directory that holds it and its own name.
+bundleChainIn : DataDir e -> String -> List (DataDir e, String)
+bundleChainIn exports did =
+  let staged = stagedBundleDirOf exports did
+  let bundleData = bundleDataDir staged
+  [
+    (exports, stagingName),
+    (bundleStagingDir exports, did),
+    (staged, bundleDataName),
+    (bundleData, accountsName),
+    (accountsDataDir bundleData, did),
+    (staged, bundleSecretsName),
+    (bundleSecretsRoot staged, accountsName),
+    (bundleSecretsDir staged, did),
+  ]
+
+{- | Create `exports/.staging/<did>/` and every directory below it that a
+   bundle holds, each barriered into its parent. A staged bundle an
+   interrupted run left is removed first, so the bundle holds only what this
+   run writes, never a file the account no longer has. `exports/` itself must
+   exist: it is made by the operator, at a mode no primitive here can give a
+   directory. -}
+export
+stageBundleDirs : DataDir e ->
+  String ->
+  <FileRead e, FileWrite e> Result String Unit
+stageBundleDirs (exports@(DataDir root)) did = do
+  () <- ensureDirIn root (bundleStagingIn exports)
+  () <- removeLeftover (bundleStagingDir exports) did
+  forEach
+    ((DataDir parent, name) => ensureDirIn parent "\{parent}\{name}")
+    (bundleChainIn exports did)
+
+-- `name` of `dir` removed with everything under it, when `dir` lists it: what
+-- an interrupted build left, which a build starts again from nothing.
+removeLeftover : DataDir d ->
+  String ->
+  <FileRead d, FileWrite d> Result String Unit
+removeLeftover dir name = match entryKindIn dir name
+  Ok EntryAbsent => Ok ()
+  _ => removeEntryIn dir name
+
+{- | The first directory of a staged bundle of `did` that is there and is not a
+   directory, or cannot be examined (a link that leaves `exports/`). Nothing
+   below a directory that is absent is looked at. `None` when the chain is as
+   a build needs it, or not yet made. -}
+export
+stagedBundleBlocker : DataDir e -> String -> <FileRead e> Option String
+stagedBundleBlocker exports did = blockerIn (bundleChainIn exports did)
+
+{- | The first directory of `accounts/.staging/<did>/` under `dir` that is
+   there and is not a directory, or cannot be examined, as
+   `stagedBundleBlocker` finds one: from listings, so a link that leaves
+   `dir` is named rather than panicking a `fileExists`. -}
+export
+stagedAccountBlocker : DataDir d -> String -> <FileRead d> Option String
+stagedAccountBlocker (dir@(DataDir root)) did = blockerIn [
+  (dir, accountsName),
+  (accountsDataDir dir, stagingName),
+  (DataDir "\{root}\{stagingRel}/", did),
+]
+
+{- | Why the bundle of `did` under `exports` does not have a bundle's shape,
+   or `None` when it does. A bundle holds exactly `data/accounts/<did>/` and
+   `secrets/accounts/<did>/`: any other name in `<did>/`, `data/`,
+   `data/accounts/`, `secrets/` or `secrets/accounts/` is refused naming it,
+   as is one of those directories missing, not a directory, or one that cannot
+   be examined (a link that leaves `exports`). What the account's directory
+   and its secrets directory hold is for their readers to grade. -}
+export
+bundleShapeRefusal : DataDir e -> String -> <FileRead e> Option String
+bundleShapeRefusal exports did =
+  let bundle = bundleDirOf exports did
+  let bundleData = bundleDataDir bundle
+  shapeRefusalIn [
+    (bundle, [bundleDataName, bundleSecretsName]),
+    (bundleData, [accountsName]),
+    (accountsDataDir bundleData, [did]),
+    (bundleSecretsRoot bundle, [accountsName]),
+    (bundleSecretsDir bundle, [did]),
+  ]
+
+shapeRefusalIn : List (DataDir e, List String) -> <FileRead e> Option String
+shapeRefusalIn [] = None
+shapeRefusalIn ((dir@(DataDir root), expected) :: rest) = match listDir root
+  Err message => Some "\{root} cannot be listed: \{message}"
+  Ok names => match find (name => not (elem name expected)) (sort names)
+    Some extra =>
+      Some
+        "\{root}\{extra} is not part of a bundle, which holds only \{join ", " expected} there"
+    None => match filterMap (name => notDirectoryIn dir name) expected
+      found :: _ => Some found
+      [] => shapeRefusalIn rest
+
+-- Why `name` of `dir` is not a directory a bundle can be read through.
+notDirectoryIn : DataDir e -> String -> <FileRead e> Option String
+notDirectoryIn (dir@(DataDir root)) name = match entryKindIn dir name
+  Err message => Some "\{root}\{name} cannot be examined: \{message}"
+  Ok EntryAbsent => Some "\{root}\{name} is missing"
+  Ok EntryDirectory => None
+  Ok _ => Some "\{root}\{name} is not a directory"
+
+blockerIn : List (DataDir e, String) -> <FileRead e> Option String
+blockerIn [] = None
+blockerIn ((dir, name) :: rest) = match entryKindIn dir name
+  Ok EntryAbsent => None
+  Ok EntryDirectory => blockerIn rest
+  _ => Some "\{rootOf dir}\{name}"
 
 {- | Where one account's state is kept: the data directory whose event log
    its events go to, the account's own directory under that directory's
@@ -310,7 +561,50 @@ accountKeyIn keys account = accountKeyOf keys (accountDid account)
 -- | The signing key of the account hosted as `did`, under `keys`.
 export
 accountKeyOf : DataDir a -> String -> String @a
-accountKeyOf keys did = childOf (accountSecretsOf keys did) "key.hex"
+accountKeyOf keys did = childOf (accountSecretsOf keys did) keyFileName
+
+-- | The name of a signing key's file in an account's secrets directory.
+export
+keyFileName : String
+keyFileName = "key.hex"
+
+-- | What is at the key path of the account hosted as `did` under `keys`, below
+-- the secrets directory's own entry.
+public export data KeyFile =
+  | KeyFileAbsent
+  | KeyFileRefused String
+  | KeyFileRegular
+  deriving (Eq, Debug)
+
+{- | The kind of `did`'s key file, graded from its directory's listing: absent,
+   a regular file, or refused with the message naming the path. The file is
+   not opened, so a fifo is refused and never read. -}
+export
+keyFileIn : DataDir a -> String -> <FileRead a> KeyFile
+keyFileIn keys did = match entryKindIn (accountSecretsOf keys did) keyFileName
+  Err message =>
+    KeyFileRefused "\{accountKeyOf keys did} cannot be examined: \{message}"
+  Ok EntryAbsent => KeyFileAbsent
+  Ok EntryFile => KeyFileRegular
+  Ok _ => KeyFileRefused "\{accountKeyOf keys did} is not a regular file"
+
+{- | Write `bytes` as the signing key of the account hosted as `did` under
+   `keys`: its hex on one line, as `keygen` writes it, staged at mode 0600,
+   flushed, and renamed onto `key.hex`, so that a crash leaves the old file or
+   the new one and never a torn key, which a resumed run would read as a
+   different key. The account's secrets directory must already exist. -}
+export
+writeAccountKeyOf : DataDir a ->
+  String ->
+  Bytes ->
+  <FileWrite a> Result String Unit
+writeAccountKeyOf keys did bytes = match accountSecretsOf keys did
+  DataDir home =>
+    replaceDurablyIn
+      home
+      "\{home}key.hex.tmp"
+      (accountKeyOf keys did)
+      "\{encode bytes}\n"
 
 -- | The password `account`'s credential is bootstrapped from,
 -- `secrets/accounts/<did>/password`.
@@ -327,7 +621,23 @@ accountPasswordIn keys account = accountPasswordOf keys (accountDid account)
 -- | The password file of the account hosted as `did`, under `keys`.
 export
 accountPasswordOf : DataDir a -> String -> String @a
-accountPasswordOf keys did = childOf (accountSecretsOf keys did) "password"
+accountPasswordOf keys did = childOf (accountSecretsOf keys did) passwordName
+
+-- The name of a password file in an account's secrets directory.
+passwordName : String
+passwordName = "password"
+
+{- | Whether a password file sits where `did`'s would be under `keys`, or an
+   entry there cannot be examined: the start refuses a password beside a
+   credential, and reads it with `fileExists`, which panics on a link out of
+   the grant, so neither is an account to host. -}
+export
+passwordBeside : DataDir a -> String -> <FileRead a> Bool
+passwordBeside keys did = match entryKindIn keys did
+  Ok EntryDirectory =>
+    entryKindIn (accountSecretsOf keys did) passwordName /= Ok EntryAbsent
+  Ok EntryAbsent => False
+  _ => True
 
 childOf : DataDir d -> String -> String @d
 childOf (DataDir root) name = "\{root}\{name}"
@@ -336,8 +646,9 @@ childOf (DataDir root) name = "\{root}\{name}"
 rootOf : DataDir d -> String @d
 rootOf (DataDir root) = root
 
--- The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
+-- | The mode as `chmod` and `stat -c %a` spell it, so an operator can compare a
 -- refusal to the `0600` its remedy names without converting anything.
+export
 octalMode : Int -> String
 octalMode mode =
   let digit = shift => intToString (bitAnd (shiftRight mode shift) 7)
@@ -390,59 +701,98 @@ export
 readAccountKey : DataDir a -> Account -> <FileRead a> Result String SecretKey
 readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
 
+{- | Why a listing of `accounts/` or `accounts/.deleted/` is refused: an entry
+   the grant does not let this server read (a symbolic link whose target
+   leaves it, a dangling one), with its path and the runtime's message, or
+   any other fault, as its message. -}
+public export data ListingRefusal =
+  | EntryOutsideGrant String String
+  | ListingFault String
+  deriving (Eq, Debug)
+
+-- | The refusal as an operator reads it, the one place an `EntryOutsideGrant`
+-- is worded.
+export
+listingRefusalMessage : ListingRefusal -> String
+listingRefusalMessage (EntryOutsideGrant path message) =
+  "\{path} cannot be read: \{message}. A symbolic link there must point inside data/, and this one does not, or points at nothing; put the real directory at \{path} in place of the link, or remove the link"
+listingRefusalMessage (ListingFault message) = message
+
 {- | The accounts `dir` hosts, ascending by DID: every directory under
    `accounts/` except `.staging` and `.deleted`, each admitted from its name
    (the DID) and its `handle` file through `makeAccount`.
 
-   Refused: a name that is not a DID; a directory with no `handle`, or one
-   that is not exactly one line; a `genesis` file missing or undecodable
-   (the refusal `readGenesisProgress` gives); a `status` file undecodable
-   or naming `deleted` (`readHostedStatus`); two DIDs that differ only
-   by case, which would be one directory on a case-insensitive filesystem;
-   and two handles equal ignoring case. A directory with no `accounts/`
-   hosts nobody. -}
+   Refused: an entry the grant does not let this server read
+   (`EntryOutsideGrant`); a name that is not a DID; a directory with no
+   `handle`, or one that is not exactly one line; a `genesis` file missing or
+   undecodable (the refusal `readGenesisProgress` gives); a `status` file
+   undecodable or naming `deleted` (`readHostedStatus`); two DIDs that differ
+   only by case, which would be one directory on a case-insensitive
+   filesystem; and two handles equal ignoring case. A directory with no
+   `accounts/` hosts nobody. -}
 export
-hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
-hostedAccounts dir =
-  let accounts = accountsDirIn dir
-  if not (fileExists accounts) then
-    Ok []
-  else match listDir accounts
-    Err message => Err "unreadable \{accounts}: \{message}"
-    Ok names => do
-      hosted <- traverse
-        (name => hostedAccount dir name)
-        (sort
-          (filter (name => name /= stagingName && name /= deletedName) names))
-      () <- refuseCollision accounts hosted
-      Ok hosted
+hostedAccounts : DataDir d -> <FileRead d> Result ListingRefusal (List Account)
+hostedAccounts dir = do
+  let accountsDir = accountsDirIn dir
+  kind <- accountsEntryKind dir
+  match kind
+    EntryAbsent => Ok []
+    _ => match listDir accountsDir
+      Err message => Err (ListingFault "unreadable \{accountsDir}: \{message}")
+      Ok names => do
+        hosted <- names
+          |> filter (name => name /= stagingName && name /= deletedName)
+          |> sort
+          |> traverse (name => hostedAccount dir name)
+        () <- mapErr ListingFault (refuseCollision accountsDir hosted)
+        Ok hosted
 
--- One directory under `accounts/`, admitted.
-hostedAccount : DataDir d -> String -> <FileRead d> Result String Account
+-- One directory under `accounts/`, admitted. `name` comes from the one
+-- listing of `accounts/` the caller made, and is graded with `statFile` before
+-- anything under it is read, so a link out of the grant is an `Err` here and
+-- never reaches a `fileExists`, which would panic on it.
+hostedAccount : DataDir d ->
+  String ->
+  <FileRead d> Result ListingRefusal Account
 hostedAccount (dir@(DataDir root)) name =
   let home = accountDirOf dir name
   let path = rootOf home
+  match listedEntryKindIn (accountsDataDir dir) name
+    Err message => Err (EntryOutsideGrant (accountEntryOf dir name) message)
+    Ok EntryDirectory => mapErr ListingFault (admitAccount dir name)
+    Ok _ => Err (ListingFault (noHandleMessage path root))
+
+-- The refusal of a directory under `accounts/` with no `handle` file.
+noHandleMessage : String -> String -> String
+noHandleMessage path root =
+  "\{path} is not an account directory: it has no `handle` file. Every directory under \{root}accounts/ is one hosted account, named by its DID; move anything else out of it."
+
+admitAccount : DataDir d -> String -> <FileRead d> Result String Account
+admitAccount (dir@(DataDir root)) name =
+  let home = accountDirOf dir name
+  let path = rootOf home
   let handlePath = childOf home "handle"
-  if not (fileExists handlePath) then
-    Err
-      "\{path} is not an account directory: it has no `handle` file. Every directory under \{root}accounts/ is one hosted account, named by its DID; move anything else out of it."
-  else do
-    text <- mapErr
-      (message => "unreadable \{handlePath}: \{message}")
-      (readFile handlePath)
-    handle <- lineOf handlePath text
-    account <- mapErr
-      (message => "\{path} is not an account directory: \{message}")
-      (makeAccount name handle)
-    _ <- readGenesisProgress home
-    _ <- readHostedStatus home
-    Ok account
+  match readableEntryIn home "handle"
+    Err fault => Err "unreadable \{handlePath}: \{entryFaultReason fault}"
+    Ok False => Err (noHandleMessage path root)
+    Ok True => do
+      text <- mapErr
+        (message => "unreadable \{handlePath}: \{message}")
+        (readFile handlePath)
+      handle <- lineOf handlePath text
+      account <- mapErr
+        (message => "\{path} is not an account directory: \{message}")
+        (makeAccount name handle)
+      _ <- readGenesisProgress home
+      _ <- readHostedStatus home
+      Ok account
 
 -- The content of a one-line file, its single LF removed.
 lineOf : String -> String -> Result String String
-lineOf path text = match stripSuffix "\n" text
-  Some line if not (contains "\n" line || contains "\r" line) => Ok line
-  _ => Err "\{path} holds \{debug text}, not one line ending in a newline"
+lineOf path text =
+  toResult
+    "\{path} holds \{debug text}, not one line ending in a newline"
+    (oneLine text)
 
 -- Two hosted DIDs that lowercase to one name would be one directory on a
 -- case-insensitive filesystem, so neither can be told which files are its.
@@ -487,6 +837,13 @@ accountCollision accounts = match sharedKey didKey accounts
   Some (a, b) => Some (CaseCollision a b)
   None => map ((a, b) => SharedHandle a b) (sharedKey handleKey accounts)
 
+-- | The one of a colliding pair `accountCollision` found that is not
+-- `account`, the account a verb was adding: the account it collides with.
+export
+collisionPartner : Account -> Account -> Account -> Account
+collisionPartner account a b =
+  if accountDid a == accountDid account then b else a
+
 -- The first two accounts with equal `key`s, found by sorting on it.
 sharedKey : (Account -> String) -> List Account -> Option (Account, Account)
 sharedKey key accounts = adjacentShare key (sortOn key accounts)
@@ -500,19 +857,19 @@ adjacentShare _ _ = None
 -- `hostingAdmit` refuses the same pair, but a start reaches it only after
 -- writing.
 refuseCollision : String -> List Account -> Result String Unit
-refuseCollision accounts hosted = match accountCollision hosted
+refuseCollision accountsDir hosted = match accountCollision hosted
   Some (CaseCollision a _) =>
     Err
-      "\{accounts} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+      "\{accountsDir} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
   Some (SharedHandle a _) =>
     Err
-      "\{accounts} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
+      "\{accountsDir} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
   None => Ok ()
 
 -- | The `genesis` file of the account or tombstone directory `home`.
 export
 genesisPath : DataDir d -> String @d
-genesisPath home = childOf home "genesis"
+genesisPath home = childOf home genesisName
 
 {- | The progress recorded in an account directory's `genesis` file.
 
@@ -524,13 +881,13 @@ export
 readGenesisProgress : DataDir d -> <FileRead d> Result String GenesisProgress
 readGenesisProgress account =
   let path = genesisPath account
-  if not (fileExists path) then
-    Err
-      "genesis: \{path} is missing. Write `unplanned` (one line) into it if this log has never announced the account, or `complete` if it already holds the account's four genesis events."
-  else match readFile path
-    Err message => Err "genesis: \{path}: unreadable: \{message}"
-    Ok text => match genesisDecode text
-      Err message => Err "\{path}: \{message}"
+  match readIfPresent account genesisName
+    Err message => Err "genesis: \{message}"
+    Ok None =>
+      Err
+        "genesis: \{path} is missing. Write `unplanned` (one line) into it if this log has never announced the account, or `complete` if it already holds the account's four genesis events."
+    Ok (Some text) => match genesisDecode text
+      Err refusal => Err "\{path}: \{progressRefusalMessage refusal}"
       Ok progress => Ok progress
 
 -- | Replace an account directory's `genesis` file, so that a crash leaves
@@ -539,22 +896,38 @@ export
 writeGenesisProgress : DataDir d ->
   GenesisProgress ->
   <FileWrite d> Result String Unit
-writeGenesisProgress (DataDir root) progress =
-  replaceDurablyIn
-    root
-    "\{root}genesis.tmp"
-    "\{root}genesis"
-    (genesisEncode progress)
+writeGenesisProgress home progress =
+  replaceNamedIn home genesisName (genesisEncode progress)
 
--- The content of the file at `path`, or `None` when there is none.
-readIfPresent : (path : String) -> <FileRead path> Result String (Option String)
-readIfPresent path =
-  if fileExists path then
-    mapErr
-      (message => "\{path}: unreadable: \{message}")
-      (map Some (readFile path))
-  else
-    Ok None
+-- The name of the `genesis` file in an account or tombstone directory.
+genesisName : String
+genesisName = "genesis"
+
+-- Replace the file `name` of a directory by `content`, so that a crash leaves
+-- the old content or the new one and never a torn file.
+replaceNamedIn : DataDir d ->
+  String ->
+  String ->
+  <FileWrite d> Result String Unit
+replaceNamedIn (DataDir root) name content =
+  replaceDurablyIn root "\{root}\{name}.tmp" "\{root}\{name}" content
+
+{- | The content of the file `name` of the directory `home`, or `None` when
+   `home`'s listing lacks it. An entry that is listed but cannot be read (a
+   link out of the grant) is an `Err` naming its path. -}
+export
+readIfPresent : DataDir d ->
+  String ->
+  <FileRead d> Result String (Option String)
+readIfPresent home name =
+  let path = childOf home name
+  match readableEntryIn home name
+    Err fault => Err "\{path}: unreadable: \{entryFaultReason fault}"
+    Ok False => Ok None
+    Ok True =>
+      mapErr
+        (message => "\{path}: unreadable: \{message}")
+        (map Some (readFile path))
 
 -- | The name of the `status` file in an account or tombstone directory.
 export
@@ -574,8 +947,10 @@ export
 readHostedStatus : DataDir d -> <FileRead d> Result String StatusProgress
 readHostedStatus account = do
   let path = statusPath account
-  text <- readIfPresent path
-  mapErr (message => "\{path}: \{message}") (hostedStatusDecode text)
+  text <- readIfPresent account statusName
+  mapErr
+    (refusal => "\{path}: \{progressRefusalMessage refusal}")
+    (hostedStatusDecode text)
 
 {- | Replace a directory's `status` file (a hosted account's, or a
    tombstone's), so that a crash leaves the old value or the new one and
@@ -584,12 +959,8 @@ export
 writeStatusProgress : DataDir d ->
   StatusProgress ->
   <FileWrite d> Result String Unit
-writeStatusProgress (DataDir root) progress =
-  replaceDurablyIn
-    root
-    "\{root}\{statusName}.tmp"
-    "\{root}\{statusName}"
-    (statusEncode progress)
+writeStatusProgress home progress =
+  replaceNamedIn home statusName (statusEncode progress)
 
 {- | A deleted account's directory under `accounts/.deleted/`, named by the
    DID it was hosted as. The name is admitted as a DID where the tombstone
@@ -614,41 +985,77 @@ tombstoneHome tombstone = tombstone.tombHome
    with its progress readable (`readTombstoneStatus`). None when there is no
    such directory.
 
-   Refused (rows SF-D5 and SF-D6): a name that is not a DID; a DID that is
+   Refused (rows SF-D5 and SF-D6): an entry the grant does not let this
+   server read (`EntryOutsideGrant`); a name that is not a DID; a DID that is
    also in `hosted`, the accounts this start hosts, since one DID cannot be
    both hosted and deleted; and a tombstone whose progress cannot be read
    or derived. -}
 export
 tombstonesIn : DataDir d ->
   List Account ->
-  <FileRead d> Result String (List (Tombstone d))
+  <FileRead d> Result ListingRefusal (List (Tombstone d))
 tombstonesIn dir hosted = do
   let deleted = tombstonesDirIn dir
-  if not (fileExists deleted) then
-    Ok []
-  else match listDir deleted
-    Err message => Err "unreadable \{deleted}: \{message}"
-    Ok names =>
-      let dids = Set.fromList (map accountDid hosted)
-      traverse (name => tombstoneNamed dir dids name) (sort names)
+  kind <- deletedEntryKind dir
+  match kind
+    EntryAbsent => Ok []
+    _ => match listDir deleted
+      Err message => Err (ListingFault "unreadable \{deleted}: \{message}")
+      Ok names =>
+        let dids = Set.fromList (map accountDid hosted)
+        traverse (name => tombstoneNamed dir dids name) (sort names)
 
+-- What `accounts/` is under `dir`. A data directory that is itself absent
+-- holds nothing; `dir`'s root is the authority, so asking for it cannot panic.
+accountsEntryKind : DataDir d -> <FileRead d> Result ListingRefusal EntryKind
+accountsEntryKind (dir@(DataDir root)) =
+  if not (fileExists root) then
+    Ok EntryAbsent
+  else
+    mapErr
+      (EntryOutsideGrant (accountsDirIn dir))
+      (entryKindIn dir accountsName)
+
+-- What `accounts/.deleted` is: absent when `accounts/` is, since an add into
+-- a fresh directory lists the tombstones before it has created either.
+deletedEntryKind : DataDir d -> <FileRead d> Result ListingRefusal EntryKind
+deletedEntryKind dir = do
+  kind <- accountsEntryKind dir
+  if kind == EntryAbsent then
+    Ok kind
+  else
+    mapErr
+      (EntryOutsideGrant (tombstonesDirIn dir))
+      (entryKindIn (accountsDataDir dir) deletedName)
+
+-- One entry of the one listing of `accounts/.deleted/` the caller made,
+-- admitted. As for `hostedAccount`, it is graded before anything under it is
+-- read.
 tombstoneNamed : DataDir d ->
   Set.Set String ->
   String ->
-  <FileRead d> Result String (Tombstone d)
+  <FileRead d> Result ListingRefusal (Tombstone d)
 tombstoneNamed dir hosted name = do
   let home = tombstoneDirOf dir name
   let path = rootOf home
   () <- mapErr
-    (message => "\{path} is not a tombstone: \{message}")
+    (message => ListingFault "\{path} is not a tombstone: \{message}")
     (validateDid name)
+  () <- match listedEntryKindIn (tombstonesDataDir dir) name
+    Err message => Err (EntryOutsideGrant (tombstoneEntryOf dir name) message)
+    Ok EntryFile =>
+      Err (ListingFault "\{path} is not a tombstone: it is not a directory")
+    Ok EntryOther =>
+      Err (ListingFault "\{path} is not a tombstone: it is not a directory")
+    Ok _ => Ok ()
   () <- if Set.has name hosted then
     Err
-      "\{path} is the tombstone of \{name}, which \{rootOf (accountDirOf dir name)} also hosts; one DID cannot be both hosted and deleted, so move one of the two out"
+      (ListingFault
+        "\{path} is the tombstone of \{name}, which \{rootOf (accountDirOf dir name)} also hosts; one DID cannot be both hosted and deleted, so move one of the two out")
   else
     Ok ()
   let tombstone = Tombstone { tombDid = name, tombHome = home }
-  _ <- readTombstoneStatus tombstone
+  _ <- mapErr ListingFault (readTombstoneStatus tombstone)
   Ok tombstone
 
 {- | A tombstone's progress: its own `deleted` value, or, while it has none,
@@ -658,21 +1065,121 @@ export
 readTombstoneStatus : Tombstone d -> <FileRead d> Result String StatusProgress
 readTombstoneStatus tombstone = do
   let home = tombstoneHome tombstone
-  status <- readIfPresent (statusPath home)
-  genesis <- readIfPresent (genesisPath home)
+  status <- readIfPresent home statusName
+  genesis <- readIfPresent home genesisName
   mapErr
-    (message => "\{statusPath home}: \{message}")
+    (refusal => "\{statusPath home}: \{progressRefusalMessage refusal}")
     (tombstoneStatus status genesis)
+
+{- | What the top of a data directory holds, as every account verb reads it
+   before it plans: the layout, the names at the top (read only for a legacy
+   directory), the hosted accounts, and the DIDs of the tombstones (read only
+   for a layout-2 directory). -}
+public export data DirectoryView = DirectoryView {
+  layout : Result String Layout,
+  topNames : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
+}
+
+{- | The view of `dir`, with the tombstones it listed (none when a listing was
+   refused, which the view's own `Result` says). Writes nothing. -}
+export
+observeDirectory : DataDir d -> <FileRead d> (DirectoryView, List (Tombstone d))
+observeDirectory dir =
+  let layout = readLayout dir
+  let hosted = match layout
+    Ok LayoutAccounts => hostedAccounts dir
+    _ => Ok []
+  let listed = match hosted
+    Ok accounts => tombstonesIn dir accounts
+    Err _ => Ok []
+  let view = DirectoryView {
+    layout = layout,
+    topNames = match layout
+      Ok LayoutLegacy => layoutNames dir
+      _ => Ok [],
+    hosted = hosted,
+    tombstones = map (map tombstoneDid) listed,
+  }
+  match listed
+    Ok graves => (view, graves)
+    Err _ => (view, [])
+
+{- | The layout a verb plans over: `unreadable` when the layout cannot be read,
+   or the listing of a legacy directory cannot, and `legacy` with the names a
+   legacy directory holds. -}
+export
+requireNamedLayout : (String -> refusal) ->
+  (List String -> refusal) ->
+  Result String Layout ->
+  Result String (List String) ->
+  Result refusal Layout
+requireNamedLayout unreadable legacy layout topNames = do
+  found <- mapErr unreadable layout
+  () <- if found == LayoutLegacy then do
+    names <- mapErr
+      (message => unreadable "unreadable data directory listing: \{message}")
+      topNames
+    Err (legacy names)
+  else
+    Ok ()
+  Ok found
+
+{- | Why a directory with no layout file is refused, as the start and the verbs
+   say it: it holds `names` and is not fresh. `root` is how the directory is
+   named, and `note` follows the fact before the sentence ends. -}
+export
+legacyLayoutMessage : String -> String -> List String -> String
+legacyLayoutMessage root note names =
+  "\{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish\{note}"
+
+{- | `legacyLayoutMessage` for `data/` as an account verb says it, with the
+   remedy: the command that finishes the upgrade. The verb ends the sentence
+   with its own clause about what was written. -}
+export
+legacyLayoutVerbMessage : String -> List String -> String
+legacyLayoutVerbMessage note names =
+  "\{legacyLayoutMessage "data/" note names}. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+
+{- | What a new account directory holds when it is published: the repository
+   whose head is `head` and whose blocks are `blocks`, the blobs with their
+   declared types, the credential, the preferences, the `genesis` progress,
+   and the `status` progress, `None` for no `status` file. -}
+public export data AccountState = AccountState {
+  head : Cid,
+  blocks : List (Cid, Bytes),
+  blobs : List BlobRow,
+  credential : CredentialRecord,
+  preferences : List Json,
+  genesis : GenesisProgress,
+  status : Option StatusProgress,
+}
+
+{- | A created account's state: a repository and a credential, no blobs and
+   no preferences, an unplanned `genesis`, which every log state owes the same
+   quartet, and no `status` file. `--init` and `account add` create this. -}
+export
+createdState : Cid -> List (Cid, Bytes) -> CredentialRecord -> AccountState
+createdState head blocks credential = AccountState {
+  head = head,
+  blocks = blocks,
+  blobs = [],
+  credential = credential,
+  preferences = [],
+  genesis = genesisUnplanned,
+  status = None,
+}
 
 {- | Create `account`'s directory under `dir`, holding its handle, an
    unplanned `genesis`, the repository whose head is `head` and whose blocks
-   are `blocks`, and `credential`.
+   are `blocks`, and `credential` (`createdState`).
 
    Everything is written under `accounts/.staging/<did>/` first, each file
    barriered, and the directory is then published by one `rename` onto
    `accounts/<did>`. A crash before the rename leaves no hosted account
-   (`hostedAccounts` skips `.staging`) and a later `--init` or
-   `account add` reuses the staged directory, overwriting each file; a crash
+   (`hostedAccounts` skips `.staging`), and a later `--init` or
+   `account add` removes the staged directory and builds it again; a crash
    after it leaves the whole account. `accounts/<did>` must not exist yet. -}
 export
 createAccount : DataDir d ->
@@ -682,30 +1189,45 @@ createAccount : DataDir d ->
   CredentialRecord ->
   <FileRead d, FileWrite d> Result String Unit
 createAccount dir account head blocks credential = do
-  () <- stageAccount dir account head blocks credential
+  () <- stageAccount dir account (createdState head blocks credential)
   commitAccount dir account
 
--- | The first half of `createAccount`: everything written under
--- `accounts/.staging/<did>/`, each file barriered, and nothing published.
+{- | The first half of `createAccount`: `account`'s directory holding `state`,
+   written under `accounts/.staging/<did>/`, each file barriered, and nothing
+   published. The blobs, the preferences and the `status` file are written
+   only when `state` has them: a created account has none of the three, so
+   none is written for it. A staged directory an interrupted run left, by this
+   verb or another, is removed first: the directory published is `state` and
+   nothing else. Every account creation goes through here. -}
 export
 stageAccount : DataDir d ->
   Account ->
-  Cid ->
-  List (Cid, Bytes) ->
-  CredentialRecord ->
+  AccountState ->
   <FileRead d, FileWrite d> Result String Unit
-stageAccount (dir@(DataDir root)) account head blocks credential = do
+stageAccount (dir@(DataDir root)) account state = do
   let accounts = accountsDirIn dir
   let staging = stagingDirIn dir
   let staged = stagedAccountDirIn dir account
   () <- ensureDirIn root accounts
   () <- ensureDirIn accounts staging
+  () <- removeLeftover (DataDir "\{root}\{stagingRel}/") (accountDid account)
   () <- ensureDirIn staging staged
   let stagedDir = stagedAccountDataDir dir account
   () <- writeHandle stagedDir account
-  () <- writeGenesisProgress stagedDir genesisUnplanned
-  () <- persistSave stagedDir head blocks
-  persistCredential stagedDir credential
+  () <- writeGenesisProgress stagedDir state.genesis
+  () <- match state.status
+    Some progress => writeStatusProgress stagedDir progress
+    None => Ok ()
+  () <- persistSave stagedDir state.head state.blocks
+  () <- if isEmpty state.blobs then
+    Ok ()
+  else
+    blobFileWrite stagedDir state.blobs
+  () <- persistCredential stagedDir state.credential
+  if isEmpty state.preferences then
+    Ok ()
+  else
+    persistPreferences stagedDir state.preferences
 
 -- | The second half of `createAccount`: the staged directory published onto
 -- `accounts/<did>` by one `rename`, then both directories it touched

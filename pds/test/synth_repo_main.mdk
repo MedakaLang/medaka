@@ -33,7 +33,7 @@ import lib.sign.{
 }
 import lib.tid.{Tid, tidParse, tidToString}
 import crypto.sha256.{sha256}
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.datadir.{dataDirAt}
 import shell.persist.{persistSave}
 import scratch_support.{fixtureKeyHex}
@@ -186,19 +186,19 @@ blobBytesFor seed j =
 mimeFor : Int -> String
 mimeFor j = if isEven j then "text/plain" else "application/octet-stream"
 
-buildBlobRowsGo : Int ->
-  Int ->
-  List (Cid, String, Bytes) ->
-  List (Cid, String, Bytes)
+buildBlobRowsGo : Int -> Int -> List BlobRow -> List BlobRow
 buildBlobRowsGo seed j acc =
   if j < 0 then
     acc
   else
     let bytes = blobBytesFor seed j
     let cid = blobCid bytes
-    buildBlobRowsGo seed (j - 1) ((cid, mimeFor j, bytes) :: acc)
+    buildBlobRowsGo
+      seed
+      (j - 1)
+      (BlobRow { cid = cid, mimeType = mimeFor j, bytes = bytes } :: acc)
 
-buildBlobRows : Int -> Int -> List (Cid, String, Bytes)
+buildBlobRows : Int -> Int -> List BlobRow
 buildBlobRows seed blobCount = buildBlobRowsGo seed (blobCount - 1) []
 
 -- ── driver ───────────────────────────────────────────────────────────────────

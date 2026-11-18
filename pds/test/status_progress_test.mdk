@@ -1,12 +1,14 @@
 {- | A status announcement's progress (`pds/lib/status_progress.mdk`): the
    `status` file's bytes, what a start owes an announcement, a tombstone's
-   derived progress, and the one order of every owed event.
+   derived progress, the one order of every owed event, and the progress an
+   import writes.
 
    Each case names the crash-matrix row it grades, from section 10 of
-   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` (SF, ST, T4); the
-   on-disk rows are `store_persistence_test.mdk`'s. -}
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` (SF, ST, T4), or
+   the row of section 11.3's table; the on-disk rows are
+   `store_persistence_test.mdk`'s. -}
 
-import test.{expectEach, expectEqual, expectErr, expectErrContains}
+import test.{expectEach, expectEqual}
 import progress_support.{
   genesisAt,
   plannedStatus,
@@ -17,6 +19,9 @@ import progress_support.{
 import lib.genesis_progress.{
   GenesisOwed(..),
   GenesisProgress,
+  ProgressFile(..),
+  ProgressRefusal(..),
+  genesisComplete,
   genesisUnplanned,
 }
 import lib.status_progress.{
@@ -24,6 +29,7 @@ import lib.status_progress.{
   StatusProgress,
   StatusValue(..),
   hostedStatusDecode,
+  importedProgress,
   planOwed,
   statusAbsent,
   statusComplete,
@@ -132,7 +138,7 @@ test "SF: an absent file is active and announced" = expectEach [
 ]
 
 test "SF: each status has its own number of steps" = expectEach [
-  ("active", expectEqual 2 (statusSteps StatusActive)),
+  ("active", expectEqual 3 (statusSteps StatusActive)),
   ("deactivated", expectEqual 1 (statusSteps StatusDeactivated)),
   ("deleted", expectEqual 1 (statusSteps StatusDeleted)),
 ]
@@ -142,75 +148,136 @@ test "SF: a plan out of range is not a value, and the refusal names which part" 
     (
       "step 0",
       expectEqual
-        (Err "status: step 0 is not a step of the active announcement (1 to 2)")
+        (Err (StepOutOfRange StatusFile "the active announcement" 0 3))
         (statusPlanned StatusActive 0 1),
     ),
     (
-      "step 3 of active",
+      "step 4 of active",
       expectEqual
-        (Err "status: step 3 is not a step of the active announcement (1 to 2)")
-        (statusPlanned StatusActive 3 1),
+        (Err (StepOutOfRange StatusFile "the active announcement" 4 3))
+        (statusPlanned StatusActive 4 1),
     ),
     (
       "step 2 of deactivated",
       expectEqual
-        (Err
-          "status: step 2 is not a step of the deactivated announcement (1 to 1)")
+        (Err (StepOutOfRange StatusFile "the deactivated announcement" 2 1))
         (statusPlanned StatusDeactivated 2 1),
     ),
     (
       "step 2 of deleted",
       expectEqual
-        (Err
-          "status: step 2 is not a step of the deleted announcement (1 to 1)")
+        (Err (StepOutOfRange StatusFile "the deleted announcement" 2 1))
         (statusPlanned StatusDeleted 2 1),
     ),
     (
       "sequence 0",
       expectEqual
-        (Err "status: sequence 0 precedes the log's first sequence")
+        (Err (SequenceBeforeLog StatusFile 0))
         (statusPlanned StatusDeleted 1 0),
     ),
   ]
 
-test "SF-D1, E8: every non-canonical or damaged spelling is refused" =
+-- Each damaged spelling and the refusal it gets, by constructor.
+damagedSpellings : List (String, ProgressRefusal)
+damagedSpellings = [
+  (
+    "deactivated planned 01 9\n",
+    NotCanonical StatusFile "deactivated planned 01 9\n",
+  ),
+  (
+    "deactivated planned 1 09\n",
+    NotCanonical StatusFile "deactivated planned 1 09\n",
+  ),
+  (
+    "deactivated planned +1 9\n",
+    NotCanonical StatusFile "deactivated planned +1 9\n",
+  ),
+  (
+    "deactivated planned 1 +9\n",
+    NotCanonical StatusFile "deactivated planned 1 +9\n",
+  ),
+  (
+    "deactivated planned -0 9\n",
+    NotCanonical StatusFile "deactivated planned -0 9\n",
+  ),
+  (
+    "deactivated planned 2 9\n",
+    PlannedRefused
+      (StepOutOfRange StatusFile "the deactivated announcement" 2 1)
+      "deactivated planned 2 9\n",
+  ),
+  (
+    "active planned 4 9\n",
+    PlannedRefused
+      (StepOutOfRange StatusFile "the active announcement" 4 3)
+      "active planned 4 9\n",
+  ),
+  (
+    "deactivated planned 1 0\n",
+    PlannedRefused (SequenceBeforeLog StatusFile 0) "deactivated planned 1 0\n",
+  ),
+  (
+    "deactivated complete\r\n",
+    NotOneLine StatusFile "deactivated complete\r\n",
+  ),
+  (
+    "deactivated  complete\n",
+    NotAProgressValue StatusFile "deactivated  complete\n",
+  ),
+  (
+    "deactivated complete \n",
+    NotAProgressValue StatusFile "deactivated complete \n",
+  ),
+  (
+    " deactivated complete\n",
+    NotAProgressValue StatusFile " deactivated complete\n",
+  ),
+  (
+    "deactivated complete extra\n",
+    NotAProgressValue StatusFile "deactivated complete extra\n",
+  ),
+  (
+    "deactivated planned 1 9 9\n",
+    NotAProgressValue StatusFile "deactivated planned 1 9 9\n",
+  ),
+  (
+    "deactivated planned 1\n",
+    NotAProgressValue StatusFile "deactivated planned 1\n",
+  ),
+  ("deactivated\n", NotAProgressValue StatusFile "deactivated\n"),
+  ("complete\n", NotAProgressValue StatusFile "complete\n"),
+  ("unplanned\n", NotAProgressValue StatusFile "unplanned\n"),
+  (
+    "Deactivated complete\n",
+    UnknownStatusWord "Deactivated" "Deactivated complete\n",
+  ),
+  (
+    "takendown complete\n",
+    UnknownStatusWord "takendown" "takendown complete\n",
+  ),
+  (
+    "deactivated unplanned\n\n",
+    NotOneLine StatusFile "deactivated unplanned\n\n",
+  ),
+  ("deactivated complete", NotOneLine StatusFile "deactivated complete"),
+  ("", NotOneLine StatusFile ""),
+]
+
+test "SF-D1, E8: every non-canonical or damaged spelling is refused, each as its own kind of damage" =
   expectEach
     (map
-      (text => (debug text, expectErr (statusDecode text)))
-      [
-        "deactivated planned 01 9\n",
-        "deactivated planned 1 09\n",
-        "deactivated planned +1 9\n",
-        "deactivated planned 1 +9\n",
-        "deactivated planned -0 9\n",
-        "deactivated planned 2 9\n",
-        "active planned 3 9\n",
-        "deactivated planned 1 0\n",
-        "deactivated complete\r\n",
-        "deactivated  complete\n",
-        "deactivated complete \n",
-        " deactivated complete\n",
-        "deactivated complete extra\n",
-        "deactivated planned 1 9 9\n",
-        "deactivated planned 1\n",
-        "deactivated\n",
-        "complete\n",
-        "unplanned\n",
-        "Deactivated complete\n",
-        "takendown complete\n",
-        "deactivated unplanned\n\n",
-        "deactivated complete",
-        "",
-      ])
+      (row => (
+        debug (fst row),
+        expectEqual (Err (snd row)) (statusDecode (fst row)),
+      ))
+      damagedSpellings)
 
 test "SF: a truncated file is refused: no proper prefix of an encoding decodes" =
   expectEach
     (map
       (text => (
         debug text,
-        expectEqual
-          (Err "status: not one newline-terminated line: \{debug text}")
-          (statusDecode text),
+        expectEqual (Err (NotOneLine StatusFile text)) (statusDecode text),
       ))
       (flatMap
         (value => prefixesOf (statusEncode value))
@@ -227,8 +294,8 @@ test "SF-D2: a hosted directory's file naming deleted is refused" =
     (map
       (text => (
         debug text,
-        expectErrContains
-          "only a tombstone under accounts/.deleted/ holds that"
+        expectEqual
+          (Err (DeletedWhileHosted text))
           (hostedStatusDecode (Some text)),
       ))
       ["deleted unplanned\n", "deleted planned 1 9\n", "deleted complete\n"])
@@ -304,12 +371,28 @@ test "ST2: a plan the log stands at owes its own step" = expectEach [
       (Ok (GenesisOwesFrom 2))
       (statusOwed (plannedStatus StatusActive 2 9) 9),
   ),
+  (
+    "active step 3 at S",
+    expectEqual
+      (Ok (GenesisOwesFrom 3))
+      (statusOwed (plannedStatus StatusActive 3 9) 9),
+  ),
 ]
 
-test "ST6: a plan the log moved one past owes the next step" =
-  expectEqual
-    (Ok (GenesisOwesFrom 2))
-    (statusOwed (plannedStatus StatusActive 1 9) 10)
+test "ST6: a plan the log moved one past owes the next step" = expectEach [
+  (
+    "active step 1",
+    expectEqual
+      (Ok (GenesisOwesFrom 2))
+      (statusOwed (plannedStatus StatusActive 1 9) 10),
+  ),
+  (
+    "active step 2",
+    expectEqual
+      (Ok (GenesisOwesFrom 3))
+      (statusOwed (plannedStatus StatusActive 2 9) 10),
+  ),
+]
 
 test "ST7: past the last step only the close is owed" = expectEach [
   (
@@ -325,10 +408,10 @@ test "ST7: past the last step only the close is owed" = expectEach [
       (statusOwed (plannedStatus StatusDeleted 1 9) 10),
   ),
   (
-    "active step 2",
+    "active step 3",
     expectEqual
       (Ok GenesisOwesClose)
-      (statusOwed (plannedStatus StatusActive 2 9) 10),
+      (statusOwed (plannedStatus StatusActive 3 9) 10),
   ),
 ]
 
@@ -339,26 +422,26 @@ test "SF-D4: a plan the log moved two past, or fell behind, is refused" = expect
   [
     (
       "S + 2",
-      expectErrContains
-        "planned at sequence 9, but the event log's next sequence is 11"
+      expectEqual
+        (Err (PlanMismatch StatusFile "the deactivated announcement" 1 9 11))
         (statusOwed (plannedStatus StatusDeactivated 1 9) 11),
     ),
     (
       "S + 5",
-      expectErrContains
-        "planned at sequence 9, but the event log's next sequence is 14"
+      expectEqual
+        (Err (PlanMismatch StatusFile "the deleted announcement" 1 9 14))
         (statusOwed (plannedStatus StatusDeleted 1 9) 14),
     ),
     (
-      "S + 2 at step 2",
-      expectErrContains
-        "step 2 of the active announcement was planned at sequence 9, but the event log's next sequence is 11"
-        (statusOwed (plannedStatus StatusActive 2 9) 11),
+      "S + 2 at step 3",
+      expectEqual
+        (Err (PlanMismatch StatusFile "the active announcement" 3 9 11))
+        (statusOwed (plannedStatus StatusActive 3 9) 11),
     ),
     (
       "S - 1",
-      expectErrContains
-        "planned at sequence 9, but the event log's next sequence is 8"
+      expectEqual
+        (Err (PlanMismatch StatusFile "the deactivated announcement" 1 9 8))
         (statusOwed (plannedStatus StatusDeactivated 1 9) 8),
     ),
   ]
@@ -418,26 +501,24 @@ test "SF-D5: a tombstone with neither a deleted value nor a genesis to derive fr
   [
     (
       "no genesis",
-      expectErrContains
-        "no genesis file to derive one from"
-        (tombstoneStatus None None),
+      expectEqual (Err TombstoneWithoutGenesis) (tombstoneStatus None None),
     ),
     (
       "undecodable genesis",
       expectEqual
-        (Err "genesis: not one newline-terminated line: \"complete\"")
+        (Err (NotOneLine GenesisFile "complete"))
         (tombstoneStatus None (Some "complete")),
     ),
     (
       "an open genesis plan",
-      expectErrContains
-        "its genesis plan is still open"
+      expectEqual
+        (Err (TombstoneGenesisOpen "planned 2 6\n"))
         (tombstoneStatus None (Some "planned 2 6\n")),
     ),
     (
       "undecodable status",
       expectEqual
-        (Err "status: not a status progress value: \"deleted\\n\"")
+        (Err (NotAProgressValue StatusFile "deleted\n"))
         (tombstoneStatus (Some "deleted\n") (Some "complete\n")),
     ),
   ]
@@ -518,6 +599,20 @@ test "ST13: an open one-step announcement goes before another account's one-step
     ),
   ]
 
+{- | The three-step activation is the case the one-step rows cannot show: were
+   A's one-step event to take `S`, B's plan at step 2 would read `S + 1` as
+   "step 2 emitted" and the `#identity` would never be sent. -}
+test "ST13: an activation open at step 2 goes before another account's one-step announcement" =
+  expectEqual
+    (Ok [
+      OwedStatus "B" StatusActive (GenesisOwesFrom 2),
+      OwedStatus "A" StatusDeactivated (GenesisOwesFrom 1),
+    ])
+    (planOwed 9 noQuartets [
+      ("A", statusUnplanned StatusDeactivated),
+      ("B", plannedStatus StatusActive 2 9),
+    ])
+
 test "ST12: an account added and deactivated before any start owes its quartet before its status" =
   expectEqual
     (Ok [
@@ -532,8 +627,8 @@ test "ST12: an account added and deactivated before any start owes its quartet b
 test "SF-D3: two open plans are refused, whatever their kinds" = expectEach [
   (
     "genesis and status",
-    expectErrContains
-      "2 plans are open across the genesis and status files"
+    expectEqual
+      (Err (PlansOpenAcrossFiles 2))
       (planOwed
         6
         [("A", genesisAt 2 6)]
@@ -542,8 +637,7 @@ test "SF-D3: two open plans are refused, whatever their kinds" = expectEach [
   (
     "two announcements",
     expectEqual
-      (Err
-        "2 plans are open across the genesis and status files; at most one can")
+      (Err (PlansOpenAcrossFiles 2))
       (planOwed 6 noQuartets [
         ("A", plannedStatus StatusDeleted 1 6),
         ("B", plannedStatus StatusDeactivated 1 6),
@@ -552,16 +646,57 @@ test "SF-D3: two open plans are refused, whatever their kinds" = expectEach [
   (
     "two quartets",
     expectEqual
-      (Err
-        "2 plans are open across the genesis and status files; at most one can")
+      (Err (PlansOpenAcrossFiles 2))
       (planOwed 6 [("A", genesisAt 1 5), ("B", genesisAt 2 6)] noAnnouncements),
   ),
 ]
 
 test "SF-D4: an open announcement the log has moved past refuses the whole plan" =
-  expectErrContains
-    "step 1 of the deactivated announcement was planned at sequence 9, but the event log's next sequence is 12"
+  expectEqual
+    (Err (PlanMismatch StatusFile "the deactivated announcement" 1 9 12))
     (planOwed
       12
       [("A", genesisUnplanned)]
       [("B", plannedStatus StatusDeactivated 1 9)])
+
+-- # What an import writes (section 11.3, D-w)
+
+-- The pair an import writes for a bundle whose status is `status`.
+imported : StatusValue ->
+  Result ProgressRefusal (GenesisProgress, StatusProgress)
+imported status = Ok (genesisComplete, statusUnplanned status)
+
+test "11.3: a bundle with no status file is imported as active and owes the activation, not a quartet" =
+  expectEqual (imported StatusActive) (importedProgress None)
+
+test "11.3: a bundle whose status is active, at any progress, is imported as active unplanned" =
+  expectEach
+    (map
+      (text => (
+        text,
+        expectEqual (imported StatusActive) (importedProgress (Some text)),
+      ))
+      ["active complete\n", "active unplanned\n", "active planned 2 9\n"])
+
+test "11.3: a bundle whose status is deactivated, at any progress, is imported as deactivated unplanned" =
+  expectEach
+    (map
+      (text => (
+        text,
+        expectEqual (imported StatusDeactivated) (importedProgress (Some text)),
+      ))
+      [
+        "deactivated complete\n",
+        "deactivated unplanned\n",
+        "deactivated planned 1 27\n",
+      ])
+
+test "11.3: a bundle whose status names deleted is refused (SF-D2)" =
+  expectEqual
+    (Err (DeletedWhileHosted "deleted complete\n"))
+    (importedProgress (Some "deleted complete\n"))
+
+test "11.3: a bundle whose status does not decode is refused (SF-D1)" =
+  expectEqual
+    (Err (NotAProgressValue StatusFile "suspended\n"))
+    (importedProgress (Some "suspended\n"))

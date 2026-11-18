@@ -25,6 +25,7 @@
    touch instead of the bare labels. -}
 
 import io.{ownerOnlyMode}
+import list.{sort}
 import string.{contains}
 
 -- | A data directory at the authority `d`: the root path, with its trailing
@@ -42,6 +43,121 @@ dataDir = DataDir "data/"
 export
 dataDirAt : String -> DataDir *
 dataDirAt path = DataDir "\{path}/"
+
+-- | What a name in a directory is: not there, a directory, a regular file, or
+-- anything else (a fifo, a socket, a device).
+public export data EntryKind =
+  | EntryAbsent
+  | EntryDirectory
+  | EntryFile
+  | EntryOther
+  deriving (Eq, Debug)
+
+{- | What the entry `name` of the directory `dir` is. Presence is decided from
+   `dir`'s own listing, never from `fileExists`: the runtime has no lstat, and
+   `fileExists` panics on a path whose symbolic link leaves the authority `d`,
+   where `listDir` and `statFile` return `Err`. So an entry that is listed but
+   cannot be examined (a link out of `d`, a dangling link, an unreadable
+   entry) is an `Err` naming the runtime's message, and only a name the
+   listing lacks is `EntryAbsent`. A link that stays inside `d` is what it
+   points to. -}
+export
+entryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
+entryKindIn (dir@(DataDir root)) name = do
+  names <- listDir root
+  if not (elem name names) then Ok EntryAbsent else listedEntryKindIn dir name
+
+{- | What the entry `name` of `dir` is, when `name` is known to come from
+   `dir`'s own listing: `entryKindIn` without its own listing. A caller that
+   grades every entry of one listing lists it once and asks this of each name,
+   where `entryKindIn` would list the directory again per name. A name the
+   listing does not hold is an `Err` from the runtime, not `EntryAbsent`. -}
+export
+listedEntryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
+listedEntryKindIn (DataDir root) name = do
+  (_, isDirectory, isRegular, _) <- statFile "\{root}\{name}"
+  Ok (if isDirectory then
+    EntryDirectory
+  else if isRegular then
+    EntryFile
+  else
+    EntryOther)
+
+{- | Why an entry cannot be read, as a refusal ends: it is a fifo, a socket or
+   a device, and opening one for reading blocks or fails. The one place the
+   sentence is worded. -}
+export
+notRegularReason : String
+notRegularReason =
+  "not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
+
+-- | Why an entry that is listed cannot be opened for reading.
+-- Not an `Option String`: the two faults are worded by their callers, and a
+-- caller matches on which one it was.
+-- lint-disable-next-line rule-clone-type
+public export data EntryFault =
+  | EntryUnexamined String
+  | EntryNotRegular
+  deriving (Eq, Debug)
+
+-- | The fault as the sentence a refusal quotes: the runtime's own message for
+-- an entry that cannot be examined, `notRegularReason` for a fifo, a socket or
+-- a device.
+export
+entryFaultReason : EntryFault -> String
+entryFaultReason (EntryUnexamined message) = message
+entryFaultReason EntryNotRegular = notRegularReason
+
+{- | Whether the entry `name` of `dir` is there to be read: `False` when it is
+   absent, `True` when it is a regular file or a directory (a read of a
+   directory fails by itself, naming it), and a fault when it is listed but
+   cannot be examined or is a fifo, a socket or a device. The caller words the
+   refusal; presence comes from the listing, as `entryKindIn` decides it. -}
+export
+readableEntryIn : DataDir d -> String -> <FileRead d> Result EntryFault Bool
+readableEntryIn dir name = match entryKindIn dir name
+  Err message => Err (EntryUnexamined message)
+  Ok EntryAbsent => Ok False
+  Ok EntryOther => Err EntryNotRegular
+  Ok _ => Ok True
+
+{- | Refuse the entry `name` of `dir` unless it is absent or a regular file. A
+   read opens the entry, and opening a fifo for reading blocks until a writer
+   appears, so a file a loader is about to read is graded first. An entry that
+   is listed but cannot be examined is refused too, naming it. -}
+export
+requireRegularIn : DataDir d -> String -> <FileRead d> Result String Unit
+requireRegularIn (dir@(DataDir root)) name = match entryKindIn dir name
+  Err message =>
+    Err "\{root}\{name} is listed but cannot be examined: \{message}"
+  Ok EntryDirectory =>
+    Err
+      "\{root}\{name} is a directory, and a regular file is read there; move it aside"
+  Ok EntryOther => Err "\{root}\{name} is \{notRegularReason}"
+  Ok _ => Ok ()
+
+{- | Remove the entry `name` of `dir` and everything under it. It is unlinked
+   first, which removes a file and a symbolic link alike and never opens a
+   link's target; only an entry `removeFile` refuses is listed, emptied the
+   same way, removed, and `dir` flushed. An entry that is neither is refused,
+   naming it. -}
+export
+removeEntryIn : DataDir d ->
+  String ->
+  <FileRead d, FileWrite d> Result String Unit
+removeEntryIn (DataDir root) name =
+  let path = "\{root}\{name}"
+  match removeFile path
+    Ok () => Ok ()
+    Err unlinked => match listDir path
+      Err listed =>
+        Err
+          "\{path} can be neither removed (\{unlinked}) nor listed as a directory (\{listed})"
+      Ok children => do
+        let inner = DataDir "\{path}/"
+        () <- forEach (removeEntryIn inner) (sort children)
+        () <- removeDir path
+        fsync root
 
 {- | Create `path` if it is not there, and barrier the new entry into
    `parent`, the directory that holds it, which must already exist.

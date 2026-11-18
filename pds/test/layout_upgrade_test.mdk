@@ -38,6 +38,7 @@ import lib.genesis_progress.{
   GenesisProgress,
   genesisComplete,
   genesisPlanned,
+  progressRefusalMessage,
 }
 import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
@@ -49,6 +50,7 @@ import shell.layout.{
   Layout(..),
   accountDataDir,
   hostedAccounts,
+  listingRefusalMessage,
   readGenesisProgress,
   readLayout,
 }
@@ -245,7 +247,7 @@ test "D-e: the genesis step the plan writes is the log's next sequence, complete
   let plannedAt =
     n => match genesisPlanned n n
       Ok progress => progress
-      Err message => panic message
+      Err refusal => panic (progressRefusalMessage refusal)
   expectAll [
     expectEqual [WriteGenesis (plannedAt 1)] (genesisFor 1),
     expectEqual [WriteGenesis (plannedAt 2)] (genesisFor 2),
@@ -535,7 +537,7 @@ loadedAsServe : String ->
 loadedAsServe scratch = do
   let dir = dataDirAt "\{scratch}/data"
   layout <- readLayout dir
-  hosted <- hostedAccounts dir
+  hosted <- mapErr listingRefusalMessage (hostedAccounts dir)
   rows <- traverse
     (hostedAccount => do
       keyText <- readFile

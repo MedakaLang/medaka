@@ -304,3 +304,23 @@ unservedDidWeb did = do
     Some DidWebUpperCase
   else
     None
+
+{- | The refusal of an operator verb that would host `did`, whose document is
+   never served for `reason`: the verbs that create an account (`account add`,
+   `account import`) refuse such a DID rather than name a route that cannot
+   work. The verb appends what it wrote. -}
+export
+unservedDidWebMessage : String -> UnservedDidWeb -> String
+unservedDidWebMessage did reason =
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc"
+
+-- Why the DID's document is never served, in the refusal.
+unservedReason : UnservedDidWeb -> String
+unservedReason DidWebEncoded =
+  "its host carries a percent-encoded character, such as a %3A port, and a request's host never does"
+unservedReason DidWebPath =
+  "it names a path after its host, and no did.json is served below /.well-known/"
+unservedReason DidWebTrailingDot =
+  "its host ends in a dot, which the server drops from a request's host before it looks the account up"
+unservedReason DidWebUpperCase =
+  "its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one"

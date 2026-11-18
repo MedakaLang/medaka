@@ -23,7 +23,9 @@
 import fs.{mkdirAll}
 import io.{writeFilePrivate}
 import list.{sort, take, zip}
+import string.{endsWith}
 import lib.genesis_progress.{
+  ProgressFile(..),
   genesisComplete,
   genesisUnplanned,
 }
@@ -58,8 +60,11 @@ import shell.account_status.{
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
   Layout(..),
+  legacyLayoutVerbMessage,
   accountDataDir,
+  ListingRefusal(..),
   hostedAccounts,
+  listingRefusalMessage,
   readHostedStatus,
   readTombstoneStatus,
   tombstoneDid,
@@ -153,13 +158,13 @@ test "DV4, AV4: deactivate over an announced active account owes the deactivatio
       (activating (bobAt (statusComplete StatusDeactivated))),
   ]
 
-test "DV4c, AV4c: over an announcement never made, each verb cancels it and owes nothing" = expectAll
+test "DV4c, AV4c: over an announcement never made, each verb is refused as Unannounced, naming the status owed" = expectAll
   [
     expectEqual
-      (writes (statusComplete StatusDeactivated))
+      (Err (Unannounced didB StatusActive))
       (deactivating (bobAt (statusUnplanned StatusActive))),
     expectEqual
-      (writes (statusComplete StatusActive))
+      (Err (Unannounced didB StatusDeactivated))
       (activating (bobAt deactivated)),
   ]
 
@@ -180,10 +185,10 @@ test "DV0, AV0: an account already in the state asked for, announced or not, has
 test "DV/AV OpenPlan: a status plan of the account's own refuses both verbs, and an open genesis plan refuses neither" = expectAll
   [
     expectEqual
-      (Err (OpenPlan didB "status"))
+      (Err (OpenPlan didB StatusFile))
       (deactivating (bobAt (plannedStatus StatusActive 2 7))),
     expectEqual
-      (Err (OpenPlan didB "status"))
+      (Err (OpenPlan didB StatusFile))
       (activating (bobAt (plannedStatus StatusDeactivated 1 5))),
     expectEqual
       (writes deactivated)
@@ -249,10 +254,10 @@ test "the commit rename comes first and the key and password last, in every dele
 test "T0 OpenPlan: a delete is refused over the account's own open plan of either kind" = expectAll
   [
     expectEqual
-      (Err (OpenPlan didB "status"))
+      (Err (OpenPlan didB StatusFile))
       (deleting (bobAt (plannedStatus StatusActive 1 9))),
     expectEqual
-      (Err (OpenPlan didB "genesis"))
+      (Err (OpenPlan didB GenesisFile))
       (deleting { hostingBoth |
         genesis = Some (Ok (genesisAt 4 8)),
       }),
@@ -328,7 +333,7 @@ test "an unreadable layout, a legacy directory, a refused listing and an unreada
       (Err (StatusLayoutUnreadable "layout 3"))
       (deactivating { hostingBoth |
         layout = Err "layout 3",
-        hosted = Err "no handle",
+        hosted = Err (ListingFault "no handle"),
       }),
     expectEqual
       (Err (StatusLayoutLegacy ["head"]))
@@ -337,14 +342,19 @@ test "an unreadable layout, a legacy directory, a refused listing and an unreada
         topNames = Ok ["head"],
       }),
     expectEqual
-      (Err (StatusListingRefused "no handle"))
+      (Err (StatusListing (ListingFault "no handle")))
       (deactivating { hostingBoth |
-        hosted = Err "no handle",
-        tombstones = Err "not a DID",
+        hosted = Err (ListingFault "no handle"),
+        tombstones = Err (ListingFault "not a DID"),
       }),
     expectEqual
-      (Err (StatusListingRefused "not a DID"))
-      (deleting { hostingBoth | tombstones = Err "not a DID" }),
+      (Err (StatusListing (ListingFault "not a DID")))
+      (deleting { hostingBoth | tombstones = Err (ListingFault "not a DID") }),
+    expectEqual
+      (Err (StatusListing (EntryOutsideGrant "data/accounts/x" "gone")))
+      (deleting { hostingBoth |
+        hosted = Err (EntryOutsideGrant "data/accounts/x" "gone"),
+      }),
     expectEqual
       (Err (StatusRefused "status: torn"))
       (activating { hostingBoth | status = Some (Err "status: torn") }),
@@ -418,7 +428,7 @@ test "T4-T9: a delete over its own tombstone resumes what is left, and over a fi
 test "a resumed delete is refused over its tombstone's open plan and a staged entry" = expectAll
   [
     expectEqual
-      (Err (OpenPlan didC "status"))
+      (Err (OpenPlan didC StatusFile))
       (planAccountStatus Delete didC { graveOf fullGrave |
         tombstone = Some TombstoneObservation {
           progress = Ok (plannedStatus StatusDeleted 1 9),
@@ -464,15 +474,23 @@ test "each account-status refusal renders to the text the operator reads" = expe
     (
       "StatusLayoutLegacy",
       expectEqual
-        "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+        "\{legacyLayoutVerbMessage ", and it hosts no account this verb can name" ["head", "blocks"]}; nothing was written"
         (accountStatusRefusalMessage (StatusLayoutLegacy ["head", "blocks"])),
     ),
     (
-      "StatusListingRefused",
+      "StatusListing, a fault",
       expectEqual
         "status: \"x\\r\\n\" is torn. The next start would refuse this directory too; nothing was written"
         (accountStatusRefusalMessage
-          (StatusListingRefused "status: \"x\r\n\" is torn")),
+          (StatusListing (ListingFault "status: \"x\r\n\" is torn"))),
+    ),
+    (
+      "StatusListing, an entry outside the grant",
+      expectEqual
+        (listingRefusalMessage (EntryOutsideGrant "data/accounts/x" "gone")
+          ++ ". The next start would refuse this directory too; nothing was written")
+        (accountStatusRefusalMessage
+          (StatusListing (EntryOutsideGrant "data/accounts/x" "gone"))),
     ),
     (
       "NotHosted",
@@ -496,7 +514,13 @@ test "each account-status refusal renders to the text the operator reads" = expe
       "OpenPlan",
       expectEqual
         "\{didB}'s genesis file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written"
-        (accountStatusRefusalMessage (OpenPlan didB "genesis")),
+        (accountStatusRefusalMessage (OpenPlan didB GenesisFile)),
+    ),
+    (
+      "Unannounced",
+      expectEqual
+        "\{didB}'s status file holds deactivated, which no start has announced yet, and changing it now would make the account's hosting status disagree with what the event log has said of it. The next start announces deactivated; start the server once and stop it, then run again; nothing was written"
+        (accountStatusRefusalMessage (Unannounced didB StatusDeactivated)),
     ),
     (
       "StagedEntry",
@@ -540,7 +564,7 @@ test "each account-status refusal renders to the text the operator reads" = expe
       expectEqual
         "\{didB}'s status file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing but the lock was written"
         (accountStatusRefusalMessage
-          (StatusRefusedUnderLock (OpenPlan didB "status"))),
+          (StatusRefusedUnderLock (OpenPlan didB StatusFile))),
     ),
     (
       "StatusRefusedUnderLock, the last account",
@@ -620,27 +644,11 @@ test "a verb that wrote prints the lock and one line naming the account and what
             LockAcquired)),
     ),
     (
-      "activate, cancelling",
-      expectEqual
-        [
-          "account activate: data directory lock: \{lockOutcomeText LockForced}",
-          "account activate: \{didB} is active; the next start emits nothing for it",
-        ]
-        (accountStatusLines
-          Activate
-          didB
-          (StatusApplied
-            (StatusSteps
-              [WriteStatus (statusComplete StatusActive)]
-              (statusComplete StatusActive))
-            LockForced)),
-    ),
-    (
       "activate",
       expectEqual
         [
           "account activate: data directory lock: \{lockOutcomeText LockAcquired}",
-          "account activate: \{didB} is active; the next start emits #account active=true, then a #sync of its head",
+          "account activate: \{didB} is active; the next start emits #account active=true, then an #identity and a #sync of its head",
         ]
         (accountStatusLines
           Activate
@@ -751,11 +759,11 @@ data Read = Read {
 readBack : String -> <FileRead> Result String Read
 readBack scratch = do
   let dir = dataOf scratch
-  accounts <- hostedAccounts dir
+  accounts <- mapErr listingRefusalMessage (hostedAccounts dir)
   statuses <- traverse
     (account => readHostedStatus (accountDataDir dir account))
     accounts
-  listed <- tombstonesIn dir accounts
+  listed <- mapErr listingRefusalMessage (tombstonesIn dir accounts)
   progress <- traverse readTombstoneStatus listed
   Ok Read {
     hosted = zip (map accountDid accounts) statuses,
@@ -789,23 +797,36 @@ test "DV4: deactivate writes the account's status alone, and the next start host
     after <- treeRows (homeOf scratch didA)
     Ok (outcome, status, read, before == after)))
 
-test "AV4, AV4c, DV4c: activate owes the activation over an announced deactivation, and each verb cancels an unannounced one" = expectInScratch
+test "AV4: activate owes the activation over an announced deactivation" = expectInScratch
   (scratch => expectEqual (Ok (
-    ["deactivated complete\n", "active unplanned\n", "active complete\n"],
-    threeWith (statusComplete StatusActive),
+    "active unplanned\n",
+    threeWith (statusUnplanned StatusActive),
   )) (do
     () <- threeHosted scratch
     let status = "\{homeOf scratch didB}/status"
-    () <- writeFile status "active unplanned\n"
-    () <- verbDone scratch Deactivate didB
-    cancelled <- readFile status
+    () <- writeFile status "deactivated complete\n"
     () <- verbDone scratch Activate didB
     owed <- readFile status
-    () <- writeFile status "deactivated unplanned\n"
-    () <- verbDone scratch Activate didB
-    restored <- readFile status
     read <- readBack scratch
-    Ok ([cancelled, owed, restored], read)))
+    Ok (owed, read)))
+
+test "DV4c, AV4c: each verb over an announcement never made is refused as Unannounced with both trees untouched" = expectEach
+  [
+    (
+      "deactivate over active unplanned",
+      refusedWith (Unannounced didB StatusActive) Deactivate didB (scratch => do
+        () <- threeHosted scratch
+        writeFile "\{homeOf scratch didB}/status" "active unplanned\n"),
+    ),
+    (
+      "activate over deactivated unplanned",
+      refusedWith (Unannounced
+        didB
+        StatusDeactivated) Activate didB (scratch => do
+        () <- threeHosted scratch
+        writeFile "\{homeOf scratch didB}/status" "deactivated unplanned\n"),
+    ),
+  ]
 
 test "T-1 to T-5: delete leaves a tombstone holding only its status, the secrets gone, and the other accounts hosted and untouched" = expectInScratch
   (scratch => expectEqual (Ok (
@@ -927,7 +948,7 @@ refusedWith expected verb did setup = expectInScratch (scratch => match (do
 -- Whether a run was refused for its listing, the trees untouched; the text is
 -- the listing's own.
 isListingRefused : Result String (Result AccountStatusRefusal a) -> Bool
-isListingRefused (Ok (Err (StatusListingRefused _))) = True
+isListingRefused (Ok (Err (StatusListing (ListingFault _)))) = True
 isListingRefused _ = False
 
 test "an unknown DID is refused by every verb with both trees untouched" =
@@ -959,14 +980,14 @@ test "DV/AV OpenPlan: each verb is refused over the account's own open status pl
     (map
       (verb => (
         debug verb,
-        refusedWith (OpenPlan didB "status") verb didB (scratch => do
+        refusedWith (OpenPlan didB StatusFile) verb didB (scratch => do
           () <- threeHosted scratch
           writeFile "\{homeOf scratch didB}/status" "active planned 2 9\n"),
       ))
       [Deactivate, Activate, Delete])
 
 test "T0 OpenPlan: a delete over the account's own open genesis plan is refused with both trees untouched" = refusedWith
-  (OpenPlan didB "genesis")
+  (OpenPlan didB GenesisFile)
   Delete
   didB
   (scratch => do
@@ -1035,6 +1056,65 @@ test "a directory the next start would refuse is refused by every verb with both
           ("activate", "\{scratch}/av", Activate),
           ("delete", "\{scratch}/t", Delete),
         ]))
+
+-- Whether a run was refused because an entry of `accounts/` or
+-- `accounts/.deleted/` cannot be examined: the entry named is the one under
+-- `suffix`.
+isEntryOutside : String -> Result AccountStatusRefusal a -> Bool
+isEntryOutside suffix (Err (StatusListing (EntryOutsideGrant path _))) =
+  endsWith suffix path
+isEntryOutside _ _ = False
+
+-- `verb` over `did` in a scratch directory `setup` has built, with whether
+-- the run was refused for the entry under `suffix` and whether it took the
+-- data lock. `treeRows` cannot hash a link to nothing, so "nothing was
+-- written" is the absent lock here and the whole tree in the driver's route.
+refusedForEntry : String ->
+  StatusVerb ->
+  (String -> <Clock, Exec, FileRead, FileWrite> Result String Unit) ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String (Bool, Bool)
+refusedForEntry suffix verb setup scratch = do
+  () <- setup scratch
+  let outcome = verbIn scratch verb didB
+  Ok (isEntryOutside suffix outcome, fileExists "\{scratch}/data/.lock")
+
+test "StatusEntryOutside: an entry of accounts/ or accounts/.deleted/ that is listed but cannot be examined is refused by every verb, naming it, before the lock" = expectInScratch
+  (scratch =>
+    expectEach
+      (flatMap
+        (verb => [
+          (
+            "\{debug verb} over accounts/",
+            expectEqual
+              (Ok (True, False))
+              (refusedForEntry
+                "/accounts/zz-link"
+                verb
+                (r => do
+                  () <- threeHosted r
+                  run "ln" ["-s", "../nowhere", "\{r}/data/accounts/zz-link"])
+                "\{scratch}/\{debug verb}-a"),
+          ),
+          (
+            "\{debug verb} over accounts/.deleted/",
+            expectEqual
+              (Ok (True, False))
+              (refusedForEntry
+                "/accounts/.deleted/did:web:gone.status.test"
+                verb
+                (r => do
+                  () <- threeHosted r
+                  () <- mkdirAll "\{r}/data/accounts/.deleted"
+                  run "ln" [
+                    "-s",
+                    "../../nowhere",
+                    graveDir r "did:web:gone.status.test",
+                  ])
+                "\{scratch}/\{debug verb}-d"),
+          ),
+        ])
+        [Deactivate, Activate, Delete]))
 
 -- # Interruptions
 
@@ -1355,7 +1435,7 @@ test "LinkedTombstone: a delete resumed over a tombstone that is a relative or a
    says so, and writes nothing else. -}
 test "DV1: an open plan written while a stale lock is waited out is refused under the lock, saying the lock was written" = expectInScratch
   (scratch => expectEqual (Ok (
-    Err (StatusRefusedUnderLock (OpenPlan didB "status")),
+    Err (StatusRefusedUnderLock (OpenPlan didB StatusFile)),
     ["gen.1"],
     "active planned 2 9\n",
   )) (do

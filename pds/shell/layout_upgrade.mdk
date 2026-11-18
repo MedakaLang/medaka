@@ -40,7 +40,11 @@
    literals, and the rows of its verb name exactly those. -}
 
 import lib.cid.{cidFromString}
-import lib.genesis_progress.{GenesisProgress, genesisFromLegacyLog}
+import lib.genesis_progress.{
+  GenesisProgress,
+  genesisFromLegacyLog,
+  progressRefusalMessage,
+}
 import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{SecretKey}
@@ -162,7 +166,9 @@ remainingSteps : Account ->
   Observation ->
   Result LayoutRefusal (List UpgradeStep)
 remainingSteps account o = do
-  progress <- mapErr LegacyLogRefused (genesisFromLegacyLog o.nextSeq)
+  progress <- mapErr
+    (refusal => LegacyLogRefused (progressRefusalMessage refusal))
+    (genesisFromLegacyLog o.nextSeq)
   Ok
     ((if o.legacyKey then [MoveKey] else [])
       ++ (if elem (accountDid account) o.hostedNames then [] else [MakeDirs])

@@ -15,10 +15,10 @@
    No verb writes `events/`, and no verb emits anything: each writes the
    progress of the event it owes into a `status` file
    (`lib.status_progress`), and the next start announces it. `deactivate`
-   and `activate` make one durable write, the account's `status`; over an
-   announcement that was never made they cancel it, recording the status
-   asked for as announced, so the next start says nothing (DV4c, AV4c). An account already in the state
-   asked for is reported, and nothing is written, the lock included.
+   and `activate` make one durable write, the account's `status`, and refuse
+   over an announcement that was never made (`Unannounced`, as over an open
+   plan: the next start must announce it first). An account already in the
+   state asked for is reported, and nothing is written, the lock included.
 
    `delete` runs in this order, and the order is the crash story:
 
@@ -55,7 +55,13 @@
 
 import list.{sort}
 import string.{join, replaceAll}
-import lib.genesis_progress.{GenesisProgress, genesisIsOpen, genesisUnplanned}
+import lib.genesis_progress.{
+  GenesisProgress,
+  ProgressFile(..),
+  genesisIsOpen,
+  genesisUnplanned,
+  progressFileName,
+}
 import lib.hosting.{Account, accountDid}
 import lib.status_progress.{
   StatusProgress,
@@ -65,8 +71,9 @@ import lib.status_progress.{
   statusIsOpen,
   statusUnplanned,
   statusValue,
+  statusWord,
 }
-import shell.datadir.{DataDir(..), ensureDirIn}
+import shell.datadir.{DataDir(..), ensureDirIn, removeEntryIn}
 import shell.dirlock.{
   LockFault(..),
   LockOutcome,
@@ -74,12 +81,14 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  requireSamePlan,
   writtenClause,
   writtenSentence,
 }
 import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   Layout(..),
+  ListingRefusal(..),
   accountDataDir,
   accountDirOf,
   accountEntryLinked,
@@ -88,22 +97,22 @@ import shell.layout.{
   accountPasswordOf,
   accountSecretsEntryOf,
   accountsDirIn,
-  hostedAccounts,
-  layoutNames,
+  legacyLayoutVerbMessage,
+  listingRefusalMessage,
+  observeDirectory,
   readGenesisProgress,
   readHostedStatus,
-  readLayout,
+  readIfPresent,
   readTombstoneStatus,
+  requireNamedLayout,
   sameDidIn,
   statusName,
-  statusPath,
   tombstoneDid,
   tombstoneDirOf,
   tombstoneEntryOf,
   tombstoneEntryLinked,
   tombstoneHome,
   tombstonesDirIn,
-  tombstonesIn,
   writeStatusProgress,
 }
 
@@ -181,11 +190,12 @@ public export data AccountStatusRefusal =
   | StatusDataDir String
   | StatusLayoutUnreadable String
   | StatusLayoutLegacy (List String)
-  | StatusListingRefused String
+  | StatusListing ListingRefusal
   | NotHosted String
   | Deleted String
   | StatusRefused String
-  | OpenPlan String String
+  | OpenPlan String ProgressFile
+  | Unannounced String StatusValue
   | StagedEntry
   | LastAccount String
   | TombstoneCollision String String
@@ -220,8 +230,8 @@ public export data StatusOutcome =
 public export data StatusObservation = StatusObservation {
   layout : Result String Layout,
   topNames : Result String (List String),
-  hosted : Result String (List Account),
-  tombstones : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
   status : Option (Result String StatusProgress),
   genesis : Option (Result String GenesisProgress),
   tombstone : Option TombstoneObservation,
@@ -256,17 +266,13 @@ planAccountStatus : StatusVerb ->
   StatusObservation ->
   Result AccountStatusRefusal StatusPlan
 planAccountStatus verb did o = do
-  layout <- mapErr StatusLayoutUnreadable o.layout
-  () <- if layout == LayoutLegacy then do
-    names <- mapErr
-      (message =>
-        StatusLayoutUnreadable "unreadable data directory listing: \{message}")
-      o.topNames
-    Err (StatusLayoutLegacy names)
-  else
-    Ok ()
-  hosted <- mapErr StatusListingRefused o.hosted
-  tombstones <- mapErr StatusListingRefused o.tombstones
+  _ <- requireNamedLayout
+    StatusLayoutUnreadable
+    StatusLayoutLegacy
+    o.layout
+    o.topNames
+  hosted <- mapErr StatusListing o.hosted
+  tombstones <- mapErr StatusListing o.tombstones
   if any (account => accountDid account == did) hosted then
     hostedPlan verb did hosted tombstones o
   else match o.tombstone
@@ -282,16 +288,16 @@ hostedPlan : StatusVerb ->
   StatusObservation ->
   Result AccountStatusRefusal StatusPlan
 hostedPlan verb did hosted tombstones o = do
-  current <- mapErr StatusRefused (observed did "status" o.status)
-  genesis <- mapErr StatusRefused (observed did "genesis" o.genesis)
-  () <- if statusIsOpen current then Err (OpenPlan did "status") else Ok ()
+  current <- mapErr StatusRefused (observed did StatusFile o.status)
+  genesis <- mapErr StatusRefused (observed did GenesisFile o.genesis)
+  () <- if statusIsOpen current then Err (OpenPlan did StatusFile) else Ok ()
   match verb
-    Deactivate => Ok (transition (verbStatus verb) current)
-    Activate => Ok (transition (verbStatus verb) current)
+    Deactivate => transition did (verbStatus verb) current
+    Activate => transition did (verbStatus verb) current
     Delete => do
       () <- if o.linked then Err (LinkedAccount did) else Ok ()
       () <- if genesisIsOpen genesis then
-        Err (OpenPlan did "genesis")
+        Err (OpenPlan did GenesisFile)
       else
         Ok ()
       () <- deleteRefusals did tombstones o.staged
@@ -314,24 +320,33 @@ hostedPlan verb did hosted tombstones o = do
 
 -- A read the observation makes for every hosted account; its absence for a
 -- hosted one is a fault in the caller, refused rather than guessed.
-observed : String -> String -> Option (Result String a) -> Result String a
+observed : String -> ProgressFile -> Option (Result String a) -> Result String a
 observed _ _ (Some result) = result
-observed did file None = Err "the \{file} of \{did} was not read"
+observed did file None =
+  Err "the \{progressFileName file} of \{did} was not read"
 
 {- | The transition table for `deactivate` (`target` deactivated) and
    `activate` (`target` active), over a progress with no open plan. Already
    in `target`, announced or not: nothing to write. Announced in the other
-   status: `target` owed. Owed in the other status and never announced: the
-   announcement is cancelled, since the log's last word for the account is
-   already `target` (DV4c, AV4c). -}
-transition : StatusValue -> StatusProgress -> StatusPlan
-transition target current =
+   status: `target` owed. Owed in the other status and never announced:
+   refused. Cancelling the owed announcement would record the log's last word
+   for the account as `target`, and a start that has not announced it cannot
+   know that: an account imported from another log is owed its status and the
+   log has said nothing about it. -}
+transition : String ->
+  StatusValue ->
+  StatusProgress ->
+  Result AccountStatusRefusal StatusPlan
+transition did target current =
   if statusValue current == target then
-    StatusAlready current
+    Ok (StatusAlready current)
   else if current == statusComplete (statusValue current) then
-    StatusSteps [WriteStatus (statusUnplanned target)] (statusUnplanned target)
+    Ok
+      (StatusSteps
+        [WriteStatus (statusUnplanned target)]
+        (statusUnplanned target))
   else
-    StatusSteps [WriteStatus (statusComplete target)] (statusComplete target)
+    Err (Unannounced did (statusValue current))
 
 -- `delete`'s refusals over a directory: a staged entry recovery has not
 -- applied, and a tombstone that is the DID's in another case.
@@ -355,7 +370,7 @@ resumePlan : String ->
 resumePlan did tombstones staged seen = do
   () <- if seen.linked then Err (LinkedTombstone did) else Ok ()
   progress <- mapErr StatusRefused seen.progress
-  () <- if statusIsOpen progress then Err (OpenPlan did "status") else Ok ()
+  () <- if statusIsOpen progress then Err (OpenPlan did StatusFile) else Ok ()
   () <- deleteRefusals did tombstones staged
   let steps =
     (if seen.written then [] else [WriteTombstone progress])
@@ -388,26 +403,16 @@ observeAccountStatus : StatusPlace d a ->
   <FileRead d, FileRead a> StatusObservation
 observeAccountStatus place did =
   let dir = placeDir place
-  let layout = readLayout dir
-  let hosted = match layout
-    Ok LayoutAccounts => hostedAccounts dir
-    _ => Ok []
-  let listed = match hosted
-    Ok accounts => tombstonesIn dir accounts
-    Err _ => Ok []
-  let target = match hosted
+  let (view, graves) = observeDirectory dir
+  let target = match view.hosted
     Ok accounts => find (account => accountDid account == did) accounts
     Err _ => None
-  let own = match listed
-    Ok graves => find (grave => tombstoneDid grave == did) graves
-    Err _ => None
+  let own = find (grave => tombstoneDid grave == did) graves
   StatusObservation {
-    layout = layout,
-    topNames = match layout
-      Ok LayoutLegacy => layoutNames dir
-      _ => Ok [],
-    hosted = hosted,
-    tombstones = map (map tombstoneDid) listed,
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones = view.tombstones,
     status =
       map (account => readHostedStatus (accountDataDir dir account)) target,
     genesis =
@@ -431,17 +436,16 @@ observeAccountStatus place did =
   }
 
 -- Whether a tombstone's own `status` file names `deleted`, rather than the
--- hosted value the commit rename carried or nothing.
+-- hosted value the commit rename carried or nothing. A file that cannot be
+-- read or decoded answers `False` and is not reported here: `progress`, read
+-- from the same file by `readTombstoneStatus`, carries that failure, and
+-- `resumePlan` refuses on it before it consults this answer.
 ownDeletedStatus : DataDir d -> <FileRead d> Bool
-ownDeletedStatus grave =
-  let path = statusPath grave
-  if fileExists path then match readFile path
-    Ok text => match statusDecode text
-      Ok progress => statusValue progress == StatusDeleted
-      Err _ => False
+ownDeletedStatus grave = match readIfPresent grave statusName
+  Ok (Some text) => match statusDecode text
+    Ok progress => statusValue progress == StatusDeleted
     Err _ => False
-  else
-    False
+  _ => False
 
 -- Whether a tombstone holds anything but its `status` file. A listing that
 -- fails says it does, so the removal step runs and reports the failure.
@@ -504,29 +508,8 @@ applyStep _ _ RemoveSecrets = Err "only a delete removes an account's secrets"
 removeContent : DataDir d -> <FileRead d, FileWrite d> Result String Unit
 removeContent (grave@(DataDir root)) = do
   names <- mapErr (message => "unreadable \{root}: \{message}") (listDir root)
-  () <- forEach (removeEntry grave) (sort (filter (/= statusName) names))
+  () <- forEach (removeEntryIn grave) (sort (filter (/= statusName) names))
   fsync root
-
-{- | Remove the entry `name` of `parent`. It is unlinked first, which removes
-   a file and a symbolic link alike and never opens a link's target; only an
-   entry `removeFile` refuses is listed, emptied the same way, removed, and
-   its parent flushed. An entry that is neither is refused, naming it. -}
-removeEntry : DataDir d ->
-  String ->
-  <FileRead d, FileWrite d> Result String Unit
-removeEntry (DataDir root) name =
-  let path = "\{root}\{name}"
-  match removeFile path
-    Ok () => Ok ()
-    Err unlinked => match listDir path
-      Err listed =>
-        Err
-          "\{path} can be neither removed (\{unlinked}) nor listed as a directory (\{listed})"
-      Ok children => do
-        let inner = DataDir "\{path}/"
-        () <- forEach (removeEntry inner) (sort children)
-        () <- removeDir path
-        fsync root
 
 {- | Remove `did`'s key and password under `keys`, then their directory, and
    flush `keys` (T-5). A file already gone is a step already done, and one
@@ -591,7 +574,7 @@ runAccountStatus force place did = do
       under <- mapErr
         StatusRefusedUnderLock
         (planAccountStatus verb did (observeAccountStatus place did))
-      () <- if under == before then Ok () else Err (StatusLock ChangedUnderLock)
+      () <- mapErr StatusLock (requireSamePlan before under)
       _ <- mapErr
         StatusLock
         (applyBeating lock (applyStep place did) (statusSteps under))
@@ -631,7 +614,7 @@ nextStartText progress =
     "the next start emits nothing for it"
   else match statusValue progress
     StatusActive =>
-      "the next start emits #account active=true, then a #sync of its head"
+      "the next start emits #account active=true, then an #identity and a #sync of its head"
     StatusDeactivated =>
       "the next start emits #account active=false status=deactivated"
     StatusDeleted => "the next start emits #account active=false status=deleted"
@@ -649,9 +632,9 @@ refusalText _ (StatusUsage message) = message
 refusalText _ (StatusDataDir message) = message
 refusalText _ (StatusLayoutUnreadable message) = lineBreaksShown message
 refusalText at (StatusLayoutLegacy names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText at (StatusListingRefused message) =
-  "\{lineBreaksShown message}. The next start would refuse this directory too; \{writtenClause at}"
+  "\{legacyLayoutVerbMessage ", and it hosts no account this verb can name" names}; \{writtenClause at}"
+refusalText at (StatusListing refusal) =
+  "\{lineBreaksShown (listingRefusalMessage refusal)}. The next start would refuse this directory too; \{writtenClause at}"
 refusalText at (NotHosted did) =
   "\{did} is not hosted here: data/accounts/\{did}/ does not exist and no tombstone names it. \{writtenSentence at}"
 refusalText at (Deleted did) =
@@ -659,7 +642,9 @@ refusalText at (Deleted did) =
 refusalText at (StatusRefused message) =
   "\{lineBreaksShown message}. \{writtenSentence at}"
 refusalText at (OpenPlan did file) =
-  "\{did}'s \{file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; \{writtenClause at}"
+  "\{did}'s \{progressFileName file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; \{writtenClause at}"
+refusalText at (Unannounced did status) =
+  "\{did}'s status file holds \{statusWord status}, which no start has announced yet, and changing it now would make the account's hosting status disagree with what the event log has said of it. The next start announces \{statusWord status}; start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at StagedEntry =
   "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at (LastAccount did) =

@@ -49,7 +49,11 @@
 
 import bytes.{Bytes}
 import fs.{isDir}
-import lib.addressing.{UnservedDidWeb(..), unservedDidWeb}
+import lib.addressing.{
+  UnservedDidWeb,
+  unservedDidWeb,
+  unservedDidWebMessage,
+}
 import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.hosting.{Account, accountDid, accountHandle}
@@ -61,33 +65,35 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  requireSamePlan,
   writtenClause,
   writtenSentence,
 }
 import shell.layout.{
   AccountCollision(..),
   Layout(..),
+  ListingRefusal(..),
   accountCollision,
   accountDataDir,
   accountKeyIn,
   accountPasswordIn,
   accountSecretsIn,
   accountsDirIn,
+  collisionPartner,
   commitAccount,
+  createdState,
   handleKey,
-  hostedAccounts,
-  layoutNames,
+  legacyLayoutVerbMessage,
+  listingRefusalMessage,
+  observeDirectory,
+  requireNamedLayout,
   sameDidIn,
-  tombstoneDid,
-  tombstonesIn,
-  readLayout,
   stageAccount,
   stagedAccountDirIn,
   stagingDirIn,
   writeLayout,
 }
 import list.{head}
-import string.{join}
 
 -- | One durable step of an add, in the order they run.
 public export data AddStep =
@@ -112,7 +118,7 @@ public export data AccountAddRefusal =
   | AddDataDir String
   | UnreadableLayout String
   | LegacyLayout (List String)
-  | ListingRefused String
+  | AddListing ListingRefusal
   | AlreadyHosted String
   | AddTombstoned String String
   | HostedPasswordDiffers String
@@ -167,8 +173,8 @@ data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
 public export data AddObservation = AddObservation {
   layout : Result String Layout,
   topNames : Result String (List String),
-  hosted : Result String (List Account),
-  tombstones : Result String (List String),
+  hosted : Result ListingRefusal (List Account),
+  tombstones : Result ListingRefusal (List String),
   stagingBlocked : Option String,
   key : Bool,
   password : Bool,
@@ -199,17 +205,9 @@ public export data AddOutcome =
 export
 planAccountAdd : Account -> AddObservation -> Result AccountAddRefusal AddPlan
 planAccountAdd account o = do
-  layout <- mapErr UnreadableLayout o.layout
-  () <- if layout == LayoutLegacy then do
-    names <- mapErr
-      (message =>
-        UnreadableLayout "unreadable data directory listing: \{message}")
-      o.topNames
-    Err (LegacyLayout names)
-  else
-    Ok ()
-  hosted <- mapErr ListingRefused o.hosted
-  tombstones <- mapErr ListingRefused o.tombstones
+  layout <- requireNamedLayout UnreadableLayout LegacyLayout o.layout o.topNames
+  hosted <- mapErr AddListing o.hosted
+  tombstones <- mapErr AddListing o.tombstones
   match find (other => accountDid other == accountDid account) hosted
     Some stored => hostedPlan account stored o
     None => do
@@ -258,12 +256,12 @@ refuseCollision account hosted = match accountCollision (account :: hosted)
     Err
       (DidCaseCollision
         (accountDid account)
-        (accountDid (partnerOf account a b)))
+        (accountDid (collisionPartner account a b)))
   Some (SharedHandle a b) =>
     Err
       (HandleCollision
         (accountHandle account)
-        (accountDid (partnerOf account a b)))
+        (accountDid (collisionPartner account a b)))
   None => Ok ()
 
 -- A deleted account's DID is never hosted again by an add: its tombstone
@@ -276,19 +274,6 @@ refuseTombstone account tombstones =
   match sameDidIn did tombstones
     Some name => Err (AddTombstoned did name)
     None => Ok ()
-
--- The one of a colliding pair that is not `account`.
-partnerOf : Account -> Account -> Account -> Account
-partnerOf account a b = if accountDid a == accountDid account then b else a
-
-{- | The plan made under the lock must be the one made before it. What was
-   built before the lock was built for that plan, and a directory that
-   changed while a stale lock was waited out (A14) belongs to a run that has
-   not looked at it. -}
-export
-requireSamePlan : AddPlan -> AddPlan -> Result AccountAddRefusal Unit
-requireSamePlan before under =
-  if under == before then Ok () else Err (AddLock ChangedUnderLock)
 
 {- | Refuse a `did:web` DID whose document no request can reach
    (`unservedDidWeb`). Pure, so it is made before the key, the password and
@@ -312,15 +297,9 @@ observeAccountAdd place verify =
   let dir = place.dir
   let keys = place.keys
   let account = place.account
-  let layout = readLayout dir
-  let hosted = match layout
-    Ok LayoutAccounts => hostedAccounts dir
-    _ => Ok []
-  let tombstones = match hosted
-    Ok accounts => map (map tombstoneDid) (tombstonesIn dir accounts)
-    Err _ => Ok []
+  let (view, _) = observeDirectory dir
   let password = fileExists (accountPasswordIn keys account)
-  let listed = match hosted
+  let listed = match view.hosted
     Ok accounts => elem (accountDid account) (map accountDid accounts)
     Err _ => False
   let blocked = filterMap nonDirectory [
@@ -329,12 +308,10 @@ observeAccountAdd place verify =
     stagedAccountDirIn dir account,
   ]
   AddObservation {
-    layout = layout,
-    topNames = match layout
-      Ok LayoutLegacy => layoutNames dir
-      _ => Ok [],
-    hosted = hosted,
-    tombstones = tombstones,
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones = view.tombstones,
     stagingBlocked = head blocked,
     key = fileExists (accountKeyIn keys account),
     password = password,
@@ -378,7 +355,10 @@ applyStep : AddPlace d a ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
 applyStep place _ WriteLayout = writeLayout place.dir
 applyStep place new StageAccount =
-  stageAccount place.dir place.account new.head new.blocks new.credential
+  stageAccount
+    place.dir
+    place.account
+    (createdState new.head new.blocks new.credential)
 applyStep place _ CommitAccount = commitAccount place.dir place.account
 applyStep place _ RemovePassword = removePassword place
 
@@ -436,22 +416,11 @@ appliedUnderLock force place verify before apply = do
   under <- mapErr
     AddRefusedUnderLock
     (planAccountAdd place.account (observeAccountAdd place verify))
-  () <- requireSamePlan before under
+  () <- mapErr AddLock (requireSamePlan before under)
   _ <- mapErr AddLock (applyBeating lock apply (addSteps under))
   Ok (AddOutcome under outcome)
 
 -- # Rendering
-
--- Why the DID's document is never served, in the refusal.
-unservedReason : UnservedDidWeb -> String
-unservedReason DidWebEncoded =
-  "its host carries a percent-encoded character, such as a %3A port, and a request's host never does"
-unservedReason DidWebPath =
-  "it names a path after its host, and no did.json is served below /.well-known/"
-unservedReason DidWebTrailingDot =
-  "its host ends in a dot, which the server drops from a request's host before it looks the account up"
-unservedReason DidWebUpperCase =
-  "its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one"
 
 -- The step's name in a refusal.
 stepName : AddStep -> String
@@ -474,12 +443,12 @@ refusalText _ (AddAccountInvalid message) = message
 refusalText _ (AddHostnameInvalid message) = "--hostname: \{message}"
 refusalText _ (AddDidHostnameCase message) = message
 refusalText at (DidWebUnserved did reason) =
-  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; \{writtenClause at}"
+  "\{unservedDidWebMessage did reason}; \{writtenClause at}"
 refusalText _ (AddDataDir message) = message
 refusalText _ (UnreadableLayout message) = message
 refusalText at (LegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText _ (ListingRefused message) = message
+  "\{legacyLayoutVerbMessage "" names}; \{writtenClause at}"
+refusalText _ (AddListing refusal) = listingRefusalMessage refusal
 refusalText at (AlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and \{writtenClause at}"
 refusalText at (AddTombstoned did name) =

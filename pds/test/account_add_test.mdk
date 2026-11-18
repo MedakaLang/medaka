@@ -22,7 +22,7 @@ import args.{parseArgs}
 import fs.{mkdirAll}
 import io.{writeFilePrivate}
 import list.{reverse, sort, take}
-import string.{startsWith}
+import string.{endsWith, startsWith}
 import lib.addressing.{UnservedDidWeb(..)}
 import lib.genesis_progress.{GenesisProgress, genesisUnplanned}
 import lib.hosting.{Account, accountDid}
@@ -51,15 +51,22 @@ import shell.account_add.{
   addSteps,
   applyAccountAdd,
   planAccountAdd,
-  requireSamePlan,
   requireServedDid,
   runAccountAdd,
 }
-import shell.dirlock.{LockFault(..), LockOutcome(..), RefusedAt(..)}
+import shell.dirlock.{
+  LockFault(..),
+  LockOutcome(..),
+  RefusedAt(..),
+  requireSamePlan,
+}
 import shell.layout.{
   Layout(..),
+  legacyLayoutVerbMessage,
   accountDataDir,
+  ListingRefusal(..),
   hostedAccounts,
+  listingRefusalMessage,
   readAccountKey,
   readGenesisProgress,
 }
@@ -229,8 +236,13 @@ test "an unreadable layout, a legacy directory and a refused listing are refused
         topNames = Err "no access",
       }),
     expectEqual
-      (Err (ListingRefused "no handle"))
-      (planOf { hostingAlice | hosted = Err "no handle" }),
+      (Err (AddListing (ListingFault "no handle")))
+      (planOf { hostingAlice | hosted = Err (ListingFault "no handle") }),
+    expectEqual
+      (Err (AddListing (EntryOutsideGrant "data/accounts/x" "gone")))
+      (planOf { hostingAlice |
+        tombstones = Err (EntryOutsideGrant "data/accounts/x" "gone"),
+      }),
   ]
 
 test "NB6: a DID equal to a hosted one ignoring case is refused" =
@@ -262,8 +274,10 @@ test "T9, NX7: a deleted DID is refused naming its tombstone, in any case, and a
       (Ok (AddCreate createSteps))
       (planOf { hostingAlice | tombstones = Ok ["did:web:gone.example"] }),
     expectEqual
-      (Err (ListingRefused "not a tombstone"))
-      (planOf { hostingAlice | tombstones = Err "not a tombstone" }),
+      (Err (AddListing (ListingFault "not a tombstone")))
+      (planOf { hostingAlice |
+        tombstones = Err (ListingFault "not a tombstone"),
+      }),
   ]
 
 test "a staged path that is not a directory, a missing key and a missing password are refused (NB8, NB23)" = expectAll
@@ -302,13 +316,15 @@ test "A1/A14: a plan made under the lock that is not the plan made before it is 
   [
     expectEqual
       (Err (AddLock ChangedUnderLock))
-      (requireSamePlan
-        (AddCreate (WriteLayout :: createSteps))
-        (AddCreate createSteps)),
+      (mapErr
+        AddLock
+        (requireSamePlan
+          (AddCreate (WriteLayout :: createSteps))
+          (AddCreate createSteps))),
     expectEqual
       (Err (AddLock ChangedUnderLock))
-      (requireSamePlan (AddCreate createSteps) AddFinish),
-    expectEqual (Ok ()) (requireSamePlan AddFinish AddFinish),
+      (mapErr AddLock (requireSamePlan (AddCreate createSteps) AddFinish)),
+    expectEqual (Ok ()) (mapErr AddLock (requireSamePlan AddFinish AddFinish)),
   ]
 
 -- # The flags
@@ -339,8 +355,13 @@ isUnreadableLayout (UnreadableLayout _) = True
 isUnreadableLayout _ = False
 
 isListingRefused : AccountAddRefusal -> Bool
-isListingRefused (ListingRefused _) = True
+isListingRefused (AddListing (ListingFault _)) = True
 isListingRefused _ = False
+
+isEntryOutside : AccountAddRefusal -> Bool
+isEntryOutside (AddListing (EntryOutsideGrant path _)) =
+  endsWith "/accounts/zz-link" path
+isEntryOutside _ = False
 
 isHostedCredentialRefused : AccountAddRefusal -> Bool
 isHostedCredentialRefused (HostedCredentialRefused _) = True
@@ -576,14 +597,21 @@ test "each account-add refusal renders to the text the operator reads" = expectE
     (
       "LegacyLayout",
       expectEqual
-        "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+        "\{legacyLayoutVerbMessage "" ["head", "blocks"]}; nothing was written"
         (accountAddRefusalMessage (LegacyLayout ["head", "blocks"])),
     ),
     (
-      "ListingRefused",
+      "AddListing, a fault",
       expectEqual
         "no handle"
-        (accountAddRefusalMessage (ListingRefused "no handle")),
+        (accountAddRefusalMessage (AddListing (ListingFault "no handle"))),
+    ),
+    (
+      "AddListing, an entry outside the grant",
+      expectEqual
+        (listingRefusalMessage (EntryOutsideGrant "data/accounts/x" "gone"))
+        (accountAddRefusalMessage
+          (AddListing (EntryOutsideGrant "data/accounts/x" "gone"))),
     ),
     (
       "AlreadyHosted",
@@ -823,7 +851,7 @@ loadedAfterAdd : String ->
   <FileRead, FileWrite, Kdf> Result String Loaded
 loadedAfterAdd scratch account = do
   let dir = dataOf scratch
-  hosted <- hostedAccounts dir
+  hosted <- mapErr listingRefusalMessage (hostedAccounts dir)
   let home = accountDataDir dir account
   progress <- readGenesisProgress home
   key <- readAccountKey (keysOf scratch) account
@@ -864,7 +892,7 @@ test "A2: an add over the residue of an interrupted layout write finishes it" = 
     () <- writeFile "\{scratch}/data/layout.tmp" "torn"
     _ <- mapErr debug (addIn scratch newAccount)
     layout <- readFile "\{scratch}/data/layout"
-    hosted <- hostedAccounts (dataOf scratch)
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataOf scratch))
     Ok (
       layout,
       fileExists "\{scratch}/data/layout.tmp",
@@ -906,7 +934,7 @@ test "A9: an add beside another DID's staged residue hosts the new account and l
       ])
     () <- provision scratch newAccount
     _ <- mapErr debug (addIn scratch newAccount)
-    hosted <- hostedAccounts (dataOf scratch)
+    hosted <- mapErr listingRefusalMessage (hostedAccounts (dataOf scratch))
     Ok (
       map accountDid hosted,
       fileExists
@@ -941,7 +969,7 @@ interruptedAt scratch k = do
       newAccount
       new
       (take k (WriteLayout :: createSteps)))
-  hosted <- hostedAccounts (dataOf root)
+  hosted <- mapErr listingRefusalMessage (hostedAccounts (dataOf root))
   let state = Interrupted {
     layout = fileExists "\{root}/data/layout",
     hosted = map accountDid hosted,
@@ -1099,6 +1127,20 @@ test "A0: a listing the next start would refuse is refused with both trees untou
     () <- provision scratch newAccount
     () <- writeFile "\{scratch}/data/layout" "2\n"
     mkdirAll "\{scratch}/data/accounts/did:web:nohandle.example")
+
+test "A0: an entry of accounts/ that is listed but cannot be examined is refused naming it, before the lock" = expectInScratch
+  (scratch => expectEqual (Ok (True, False)) (do
+    () <- provision scratch newAccount
+    () <- writeFile "\{scratch}/data/layout" "2\n"
+    () <- mkdirAll "\{scratch}/data/accounts"
+    () <- run "ln" ["-s", "../nowhere", "\{scratch}/data/accounts/zz-link"]
+    let outcome = addIn scratch newAccount
+    Ok (
+      match outcome
+        Err refusal => isEntryOutside refusal
+        Ok _ => False,
+      fileExists "\{scratch}/data/.lock",
+    )))
 
 test "A8: a second add of a finished account says already hosted, with both trees untouched" = refusedWith
   (AlreadyHosted didNew)

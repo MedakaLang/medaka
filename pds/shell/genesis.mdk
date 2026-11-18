@@ -42,6 +42,7 @@ import lib.genesis_progress.{
   genesisPlanned,
   genesisUnplanned,
   lastStep,
+  progressRefusalMessage,
 }
 import lib.repo.{
   Repo,
@@ -83,6 +84,7 @@ import shell.layout.{
   accountDataDir,
   accountPlace,
   genesisPath,
+  listingRefusalMessage,
   placeAccount,
   placeHome,
   placeLog,
@@ -277,7 +279,7 @@ planOver : DataDir d ->
   List Account ->
   <FileRead d> Result String (GenesisPlan d)
 planOver log next quartets hosted accounts = do
-  tombstones <- tombstonesIn log accounts
+  tombstones <- mapErr listingRefusalMessage (tombstonesIn log accounts)
   deleted <- traverse
     (tombstone =>
       map
@@ -287,7 +289,8 @@ planOver log next quartets hosted accounts = do
   let announcements = sortOn (row => announcedDid (fst row)) (hosted ++ deleted)
   served <- traverse servedStatus hosted
   owed <- mapErr
-    (message => "\{openPlans quartets announcements}: \{message}")
+    (refusal =>
+      "\{openPlans quartets announcements}: \{progressRefusalMessage refusal}")
     (planOwed next quartets announcements)
   Ok GenesisPlan { log = log, next = next, owed = owed, served = served }
 
@@ -386,23 +389,21 @@ emitStepsFrom : Int ->
   Repo ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
-emitStepsFrom first place repo nowSeconds = go first
-  where
-    go step =
-      if step > lastStep then
-        writeGenesisProgress (placeHome place) genesisComplete
-      else do
-        seq <- eventLogNextSequence (placeLog place)
-        progress <- genesisPlanned step seq
-        () <- writeGenesisProgress (placeHome place) progress
-        () <- genesisStep
-          step
-          (placeLog place)
-          (accountDid (placeAccount place))
-          (accountHandle (placeAccount place))
-          nowSeconds
-          repo
-        go (step + 1)
+emitStepsFrom first place repo nowSeconds = do
+  () <- forEach
+    (step => do
+      seq <- eventLogNextSequence (placeLog place)
+      progress <- mapErr progressRefusalMessage (genesisPlanned step seq)
+      () <- writeGenesisProgress (placeHome place) progress
+      genesisStep
+        step
+        (placeLog place)
+        (accountDid (placeAccount place))
+        (accountHandle (placeAccount place))
+        nowSeconds
+        repo)
+    [first..=lastStep]
+  writeGenesisProgress (placeHome place) genesisComplete
 
 {- | Discharge what one status announcement is owed, writing its `status`
    file around every step: `<status> planned k S` before step `k` is staged
@@ -416,22 +417,26 @@ completeAnnouncement : DataDir d ->
 completeAnnouncement _ _ _ GenesisOwesNothing _ = Ok ()
 completeAnnouncement _ announced status GenesisOwesClose _ =
   writeStatusProgress (announcedHome announced) (statusComplete status)
-completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds = go first
-  where
-    go step =
-      if step > statusSteps status then
-        writeStatusProgress (announcedHome announced) (statusComplete status)
-      else do
+completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds =
+  do
+    () <- forEach
+      (step => do
         seq <- eventLogNextSequence log
-        progress <- statusPlanned status step seq
+        progress <- mapErr
+          progressRefusalMessage
+          (statusPlanned status step seq)
         () <- writeStatusProgress (announcedHome announced) progress
-        () <- announcementStep step log announced status nowSeconds
-        go (step + 1)
+        announcementStep step log announced status nowSeconds)
+      [first..=statusSteps status]
+    writeStatusProgress (announcedHome announced) (statusComplete status)
 
 {- | Emit step `step` of an announcement at the log's next sequence number:
    the `#account` stating the status, then, for an activation only, the
-   `#sync` of the repository's head. Neither anchors: no repository mutation
-   is announced. -}
+   `#identity` naming the account's DID and handle and the `#sync` of the
+   repository's head. A relay is told who the account is before it is told
+   where the repository stands, because an account hosted here again may
+   never have been identified by this log. None anchors: no repository
+   mutation is announced. -}
 announcementStep : Int ->
   DataDir d ->
   Announced d ->
@@ -443,7 +448,16 @@ announcementStep 1 log announced status nowSeconds = emitUnanchored
   nowSeconds
   (seq time =>
     syncAccountFrame seq time (announcedDid announced) (eventStatus status))
-announcementStep 2 log (HostedAnnounced place repo) StatusActive nowSeconds =
+announcementStep 2 log (HostedAnnounced place _) StatusActive nowSeconds = emitUnanchored
+  log
+  nowSeconds
+  (seq time =>
+    syncIdentityFrame
+      seq
+      time
+      (accountDid (placeAccount place))
+      (accountHandle (placeAccount place)))
+announcementStep 3 log (HostedAnnounced place repo) StatusActive nowSeconds =
   emitUnanchored
     log
     nowSeconds
