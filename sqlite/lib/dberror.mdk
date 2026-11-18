@@ -1,0 +1,65 @@
+-- | sqlite.lib.dberror — the class of every error the library returns.
+--
+-- A caller decides by matching the class, never by reading the message: the
+-- message is for a person, and `Display` prints it alone, byte for byte as the
+-- library writes it.  `resultCode` is the SQLite primary result code of the
+-- class (the CLI's exit status); `Unsupported` has no SQLite counterpart, since
+-- `sqlite3` runs what it refuses, and takes 69 (sysexits' `EX_UNAVAILABLE`) so a
+-- script can tell it from a wrong statement.
+--
+-- A leaf: it imports nothing under `sqlite/`, so every layer can name the type.
+
+-- | The eight classes, each carrying the message.
+public export data DbError =
+  -- The statement is wrong for this database, or not in the grammar this
+  -- library reads.
+  | SqlError String
+  -- A NOT NULL or UNIQUE constraint.
+  | ConstraintFailed String
+  -- A value of the wrong storage class where one class is required.
+  | Mismatch String
+  -- The file contradicts the format or itself.
+  | Corrupt String
+  -- The file has no SQLite header.
+  | NotADatabase String
+  -- The host refused a read, a write, a flush or a rename.
+  | IoError String
+  -- A valid statement on a valid database that this library declines and
+  -- `sqlite3` runs.
+  | Unsupported String
+  -- An invariant of this library broke.
+  | Internal String
+  deriving (Eq, Debug)
+
+-- | The SQLite primary result code of the class.
+--
+-- > map resultCode [SqlError "", ConstraintFailed "", Mismatch "", Corrupt ""]
+-- [1, 19, 20, 11]
+-- > map resultCode [NotADatabase "", IoError "", Unsupported "", Internal ""]
+-- [26, 10, 69, 2]
+export
+resultCode : DbError -> Int
+resultCode (SqlError _) = 1
+resultCode (ConstraintFailed _) = 19
+resultCode (Mismatch _) = 20
+resultCode (Corrupt _) = 11
+resultCode (NotADatabase _) = 26
+resultCode (IoError _) = 10
+resultCode (Unsupported _) = 69
+resultCode (Internal _) = 2
+
+-- | The message alone, without the class.
+--
+-- > display (ConstraintFailed "NOT NULL constraint failed: t.a")
+-- "NOT NULL constraint failed: t.a"
+-- > "error: \{Corrupt "scanTablePage: unexpected page type 10 on page 3"}"
+-- "error: scanTablePage: unexpected page type 10 on page 3"
+export impl Display DbError where
+  display (SqlError m) = m
+  display (ConstraintFailed m) = m
+  display (Mismatch m) = m
+  display (Corrupt m) = m
+  display (NotADatabase m) = m
+  display (IoError m) = m
+  display (Unsupported m) = m
+  display (Internal m) = m
