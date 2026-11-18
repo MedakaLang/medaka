@@ -25,18 +25,19 @@
    atproto admission (`lib.hosting`'s `makeAccount`). A DID admits no `/`,
    so an account's directory is always one component under `accounts/`.
 
-   `serve --init` and `pdsd account add` (`shell.account_add`) create an
-   account the same way: built under `accounts/.staging/<did>/`
-   (`stageAccount`) and published by one directory `rename`
-   (`commitAccount`), so a crash leaves either no account or a whole one
-   (`createAccount`, both halves). -}
+   `serve --init`, `pdsd account add` (`shell.account_add`) and `pdsd account
+   import` (`shell.account_import`) create an account the same way: built
+   under `accounts/.staging/<did>/` (`stageAccount`, from an `AccountState`)
+   and published by one directory `rename` (`commitAccount`), so a crash
+   leaves either no account or a whole one (`createAccount`, both halves). -}
 
 import list.{sort, sortOn}
 import set as Set
-import string.{toLower, trim}
+import string.{join, toLower, trim}
 import bytes.{Bytes}
 import hex.{decode, encode}
 import io.{isPrivateMode}
+import json.{Json}
 import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.genesis_progress.{
@@ -63,7 +64,8 @@ import shell.datadir.{
   entryKindIn,
   replaceDurablyIn,
 }
-import shell.persist.{persistCredential, persistSave}
+import shell.blobfile.{blobFileWrite}
+import shell.persist.{persistCredential, persistPreferences, persistSave}
 
 -- | Which layout a data directory holds: none yet (fresh), layout 1 or a
 -- partial upgrade from it (legacy), or account directories.
@@ -337,6 +339,58 @@ stageBundleDirs exports did =
 export
 stagedBundleBlocker : DataDir e -> String -> <FileRead e> Option String
 stagedBundleBlocker exports did = blockerIn (bundleChainIn exports did)
+
+{- | The first directory of `accounts/.staging/<did>/` under `dir` that is
+   there and is not a directory, or cannot be examined, as
+   `stagedBundleBlocker` finds one: from listings, so a link that leaves
+   `dir` is named rather than panicking a `fileExists`. -}
+export
+stagedAccountBlocker : DataDir d -> String -> <FileRead d> Option String
+stagedAccountBlocker (dir@(DataDir root)) did = blockerIn [
+  (dir, accountsName),
+  (accountsDataDir dir, stagingName),
+  (DataDir "\{root}\{stagingRel}/", did),
+]
+
+{- | Why the bundle of `did` under `exports` does not have a bundle's shape,
+   or `None` when it does. A bundle holds exactly `data/accounts/<did>/` and
+   `secrets/accounts/<did>/`: any other name in `<did>/`, `data/`,
+   `data/accounts/`, `secrets/` or `secrets/accounts/` is refused naming it,
+   as is one of those directories missing, not a directory, or one that cannot
+   be examined (a link that leaves `exports`). What the account's directory
+   and its secrets directory hold is for their readers to grade. -}
+export
+bundleShapeRefusal : DataDir e -> String -> <FileRead e> Option String
+bundleShapeRefusal exports did =
+  let bundle = bundleDirOf exports did
+  let bundleData = bundleDataDir bundle
+  shapeRefusalIn [
+    (bundle, ["data", "secrets"]),
+    (bundleData, [accountsName]),
+    (accountsDataDir bundleData, [did]),
+    (bundleSecretsRoot bundle, [accountsName]),
+    (bundleSecretsDir bundle, [did]),
+  ]
+
+shapeRefusalIn : List (DataDir e, List String) -> <FileRead e> Option String
+shapeRefusalIn [] = None
+shapeRefusalIn ((dir@(DataDir root), expected) :: rest) = match listDir root
+  Err message => Some "\{root} cannot be listed: \{message}"
+  Ok names => match find (name => not (elem name expected)) (sort names)
+    Some extra =>
+      Some
+        "\{root}\{extra} is not part of a bundle, which holds only \{join ", " expected} there"
+    None => match filterMap (name => notDirectoryIn dir name) expected
+      found :: _ => Some found
+      [] => shapeRefusalIn rest
+
+-- Why `name` of `dir` is not a directory a bundle can be read through.
+notDirectoryIn : DataDir e -> String -> <FileRead e> Option String
+notDirectoryIn (dir@(DataDir root)) name = match entryKindIn dir name
+  Err message => Some "\{root}\{name} cannot be examined: \{message}"
+  Ok EntryAbsent => Some "\{root}\{name} is missing"
+  Ok EntryDirectory => None
+  Ok _ => Some "\{root}\{name} is not a directory"
 
 blockerIn : List (DataDir e, String) -> <FileRead e> Option String
 blockerIn [] = None
@@ -677,6 +731,13 @@ accountCollision accounts = match sharedKey didKey accounts
   Some (a, b) => Some (CaseCollision a b)
   None => map ((a, b) => SharedHandle a b) (sharedKey handleKey accounts)
 
+-- | The one of a colliding pair `accountCollision` found that is not
+-- `account`, the account a verb was adding: the account it collides with.
+export
+collisionPartner : Account -> Account -> Account -> Account
+collisionPartner account a b =
+  if accountDid a == accountDid account then b else a
+
 -- The first two accounts with equal `key`s, found by sorting on it.
 sharedKey : (Account -> String) -> List Account -> Option (Account, Account)
 sharedKey key accounts = adjacentShare key (sortOn key accounts)
@@ -905,9 +966,38 @@ readTombstoneStatus tombstone = do
     (refusal => "\{statusPath home}: \{progressRefusalMessage refusal}")
     (tombstoneStatus status genesis)
 
+{- | What a new account directory holds when it is published: the repository
+   whose head is `head` and whose blocks are `blocks`, the blobs with their
+   declared types, the credential, the preferences, the `genesis` progress,
+   and the `status` progress, `None` for no `status` file. -}
+public export data AccountState = AccountState {
+  head : Cid,
+  blocks : List (Cid, Bytes),
+  blobs : List (Cid, String, Bytes),
+  credential : CredentialRecord,
+  preferences : List Json,
+  genesis : GenesisProgress,
+  status : Option StatusProgress,
+}
+
+{- | A created account's state: a repository and a credential, no blobs and
+   no preferences, an unplanned `genesis`, which every log state owes the same
+   quartet, and no `status` file. `--init` and `account add` create this. -}
+export
+createdState : Cid -> List (Cid, Bytes) -> CredentialRecord -> AccountState
+createdState head blocks credential = AccountState {
+  head = head,
+  blocks = blocks,
+  blobs = [],
+  credential = credential,
+  preferences = [],
+  genesis = genesisUnplanned,
+  status = None,
+}
+
 {- | Create `account`'s directory under `dir`, holding its handle, an
    unplanned `genesis`, the repository whose head is `head` and whose blocks
-   are `blocks`, and `credential`.
+   are `blocks`, and `credential` (`createdState`).
 
    Everything is written under `accounts/.staging/<did>/` first, each file
    barriered, and the directory is then published by one `rename` onto
@@ -923,19 +1013,20 @@ createAccount : DataDir d ->
   CredentialRecord ->
   <FileRead d, FileWrite d> Result String Unit
 createAccount dir account head blocks credential = do
-  () <- stageAccount dir account head blocks credential
+  () <- stageAccount dir account (createdState head blocks credential)
   commitAccount dir account
 
--- | The first half of `createAccount`: everything written under
--- `accounts/.staging/<did>/`, each file barriered, and nothing published.
+{- | The first half of `createAccount`: `account`'s directory holding `state`,
+   written under `accounts/.staging/<did>/`, each file barriered, and nothing
+   published. The blobs, the preferences and the `status` file are written
+   only when `state` has them, so a created account's directory holds what it
+   always has. Every account creation goes through here. -}
 export
 stageAccount : DataDir d ->
   Account ->
-  Cid ->
-  List (Cid, Bytes) ->
-  CredentialRecord ->
+  AccountState ->
   <FileRead d, FileWrite d> Result String Unit
-stageAccount (dir@(DataDir root)) account head blocks credential = do
+stageAccount (dir@(DataDir root)) account state = do
   let accounts = accountsDirIn dir
   let staging = stagingDirIn dir
   let staged = stagedAccountDirIn dir account
@@ -944,9 +1035,20 @@ stageAccount (dir@(DataDir root)) account head blocks credential = do
   () <- ensureDirIn staging staged
   let stagedDir = stagedAccountDataDir dir account
   () <- writeHandle stagedDir account
-  () <- writeGenesisProgress stagedDir genesisUnplanned
-  () <- persistSave stagedDir head blocks
-  persistCredential stagedDir credential
+  () <- writeGenesisProgress stagedDir state.genesis
+  () <- match state.status
+    Some progress => writeStatusProgress stagedDir progress
+    None => Ok ()
+  () <- persistSave stagedDir state.head state.blocks
+  () <- if isEmpty state.blobs then
+    Ok ()
+  else
+    blobFileWrite stagedDir state.blobs
+  () <- persistCredential stagedDir state.credential
+  if isEmpty state.preferences then
+    Ok ()
+  else
+    persistPreferences stagedDir state.preferences
 
 -- | The second half of `createAccount`: the staged directory published onto
 -- `accounts/<did>` by one `rename`, then both directories it touched

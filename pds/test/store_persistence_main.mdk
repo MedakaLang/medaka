@@ -156,6 +156,8 @@ import shell.server.{headText, persistTransition}
 import serve.{hostedPasswordVerifies, newAccountFor, recoveryOutcome}
 import shell.account_add as AccountAdd
 import shell.account_add.{accountAddRefusalMessage}
+import shell.account_export.{accountExportRefusalMessage, runAccountExport}
+import shell.account_import.{accountImportRefusalMessage, runAccountImport}
 import shell.account_status.{
   StatusPlace,
   StatusVerb(..),
@@ -1520,6 +1522,59 @@ runVerbStatus verb dir index = match toInt index
       Err message => println "VERB-STATUS: ERR \{message}"
       Ok _ => println "VERB-STATUS: OK \{crashDid n}"
 
+{- | Write account `n`'s bundle the way `pdsd account export` does:
+   `shell.account_export`'s `runAccountExport` over `dir`, into
+   `<dir>.exports/`, which the gate makes at 0700 first, as the operator
+   does. The key is written under `<dir>.secrets/accounts/<did>/` first:
+   `account-add` composes no secrets. The layout file is written first, as
+   `verb-deactivate` writes it. -}
+runVerbExport : String -> String -> <Clock, FileRead, FileWrite, IO> Unit
+runVerbExport dir index = match toInt index
+  None => panic "store_persistence: verb-export takes an index: \{index}"
+  Some n =>
+    let home = "\{dir}.secrets/accounts/\{crashDid n}"
+    let forceLock = True
+    let done = do
+      () <- writeLayout (dataDirAt dir)
+      () <- mkdirAll home
+      () <- writeFilePrivate "\{home}/key.hex" fixtureKeyHex
+      mapErr
+        accountExportRefusalMessage
+        (runAccountExport
+          forceLock
+          (dataDirAt dir)
+          (dataDirAt "\{dir}.secrets/accounts")
+          (dataDirAt "\{dir}.exports")
+          (crashDid n))
+    match done
+      Err message => println "VERB-EXPORT: ERR \{message}"
+      Ok _ => println "VERB-EXPORT: OK \{crashDid n}"
+
+{- | Host account `n` from its bundle the way `pdsd account import` does:
+   `shell.account_import`'s `runAccountImport` over `dir`, from
+   `<dir>.exports/`, with the destination's secrets under
+   `<dir>.secrets/accounts/`, made first when absent. The layout file is
+   written first, as `verb-deactivate` writes it. -}
+runVerbImport : String -> String -> <Clock, FileRead, FileWrite, IO> Unit
+runVerbImport dir index = match toInt index
+  None => panic "store_persistence: verb-import takes an index: \{index}"
+  Some n =>
+    let forceLock = True
+    let done = do
+      () <- writeLayout (dataDirAt dir)
+      () <- mkdirAll "\{dir}.secrets/accounts"
+      mapErr
+        accountImportRefusalMessage
+        (runAccountImport
+          forceLock
+          (dataDirAt dir)
+          (dataDirAt "\{dir}.secrets/accounts")
+          (dataDirAt "\{dir}.exports")
+          (crashDid n))
+    match done
+      Err message => println "VERB-IMPORT: ERR \{message}"
+      Ok _ => println "VERB-IMPORT: OK \{crashDid n}"
+
 -- Where `verb` runs over `dir`: only a delete's place carries the secrets
 -- directory, `<dir>.secrets/accounts/`.
 verbPlace : StatusVerb -> String -> StatusPlace * *
@@ -1794,7 +1849,7 @@ main = match args ()
 
 usage : String
 usage =
-  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|entry-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|verb-deactivate|verb-activate|verb-delete|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
+  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|entry-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|verb-deactivate|verb-activate|verb-delete|verb-export|verb-import|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
 
 runMode : String -> String -> <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 runMode "save" dir = runSave dir
@@ -1844,6 +1899,8 @@ runModeWith "verb-add" dir index = runVerbAdd dir index
 runModeWith "verb-deactivate" dir index = runVerbStatus Deactivate dir index
 runModeWith "verb-activate" dir index = runVerbStatus Activate dir index
 runModeWith "verb-delete" dir index = runVerbStatus Delete dir index
+runModeWith "verb-export" dir index = runVerbExport dir index
+runModeWith "verb-import" dir index = runVerbImport dir index
 runModeWith "layout-init" dir index = runLayoutInit dir index
 runModeWith "layout-write" dir index = runLayoutWrite dir index
 runModeWith "stage-head" dir index = runStage dir "head" index

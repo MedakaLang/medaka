@@ -1830,6 +1830,159 @@ test "verbs: a delete or a deactivation while another account holds an open gene
           "\{verb}: a second start changed the log: \{debug (labelsOf again)}")
       [("delete", "deleted"), ("deactivate", "deactivated")])
 
+{- | The start after an import (crash-matrix section 11.5, rows RA): account
+   `n` exported from one directory by the driver's `verb-export` route, its
+   bundle copied into another's `exports/`, and imported there by
+   `verb-import`. Each directory's `exports/` is `<dir>.exports`, made at
+   0700 as the operator makes it. -}
+
+-- `<dir>.exports`, made at 0700 when absent.
+exportsMade : String -> <Exec> Result String Unit
+exportsMade dir =
+  map
+    (_ => ())
+    (graded
+      "mkdir \{dir}.exports"
+      (spawn runSeconds [] "mkdir" ["-p", "-m", "700", "\{dir}.exports"]))
+
+-- The driver's `verb-export` or `verb-import` route for account `n`, which
+-- must succeed, printing `label`.
+bundleVerb : String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  <Exec> Result String Unit
+bundleVerb bin dir route label n = do
+  out <- runRouteWith bin route dir (intToString n)
+  requireLast
+    "\{label}: OK \{crashDid n}"
+    out
+    "\{route} of account \{intToString n} did not finish"
+
+-- Account `n` exported from `dir` into `<dir>.exports/`.
+exported : String -> String -> Int -> <Exec> Result String Unit
+exported bin dir n = do
+  () <- exportsMade dir
+  bundleVerb bin dir "verb-export" "VERB-EXPORT" n
+
+-- Account `n` imported into `dst` from the bundle `src` exported, copied
+-- into `dst`'s exports with its modes.
+importedFrom : String -> String -> String -> Int -> <Exec> Result String Unit
+importedFrom bin src dst n = do
+  () <- exportsMade dst
+  _ <- graded
+    "cp -a the bundle of \{crashDid n}"
+    (spawn runSeconds [] "cp" [
+      "-a",
+      "\{src}.exports/\{crashDid n}",
+      "\{dst}.exports/\{crashDid n}",
+    ])
+  bundleVerb bin dst "verb-import" "VERB-IMPORT" n
+
+-- The activation of account `n` from sequence `first`: three events.
+activationOf : Int -> Int -> List String
+activationOf n first = [
+  "\{intToString first} #account \{crashDid n}",
+  "\{intToString (first + 1)} #identity \{crashDid n}",
+  "\{intToString (first + 2)} #sync \{crashDid n}",
+]
+
+test "import: the start after an import announces #account, #identity and #sync once, and no quartet and no #commit (RA1, RA8, D-w, D-y)" = withDriver
+  (bin scratch => do
+    let src = joinPath scratch "import-src"
+    let dst = joinPath scratch "import-dst"
+    () <- hosted bin src [1, 2]
+    () <- exported bin src 2
+    () <- hosted bin dst [1]
+    () <- importedFrom bin src dst 2
+    out <- started bin dst
+    () <- require
+      (labelsOf out == quartetOf 1 1 ++ activationOf 2 5)
+      "RA1: the imported account was not announced by its activation alone: \{debug (labelsOf out)}"
+    () <- requireLine
+      "GENESIS-FILE \{crashDid 2} \"complete\\n\""
+      out
+      "D-w: the imported account's genesis is not complete"
+    () <- requireLine
+      "STATUS-FILE \{crashDid 2} \"active complete\\n\""
+      out
+      "RA8: the announced activation was not recorded complete"
+    again <- started bin dst
+    require
+      (logOf again == logOf out)
+      "RA8: a second start after the import changed the log: \{debug (labelsOf again)}")
+
+test "import: an import while another account holds an open genesis plan is announced after that plan resolves (RA9)" = withDriver
+  (bin scratch => do
+    let src = joinPath scratch "ra9-src"
+    () <- hosted bin src [2]
+    () <- exported bin src 2
+    orderedLike
+      bin
+      scratch
+      "RA9"
+      (ref => do
+        () <- hosted bin ref [1]
+        () <- added bin ref 3
+        () <- startedOnce bin ref
+        importedFrom bin src ref 2)
+      (dir => do
+        () <- hosted bin dir [1]
+        () <- added bin dir 3
+        () <- startedOnce bin dir
+        () <- crashState dir 3 5 5 None "planned 2 6\n"
+        importedFrom bin src dir 2))
+
+test "import: a deactivated bundle is announced by one #account status=deactivated and nothing else (RA12)" = withDriver
+  (bin scratch => do
+    let src = joinPath scratch "ra12-src"
+    let dst = joinPath scratch "ra12-dst"
+    () <- hosted bin src [1, 2]
+    () <- writeFile (accountStatus src 2) "deactivated unplanned\n"
+    () <- startedOnce bin src
+    () <- exported bin src 2
+    () <- hosted bin dst [1]
+    () <- importedFrom bin src dst 2
+    out <- started bin dst
+    () <- require
+      (labelsOf out == quartetOf 1 1 ++ [statusEvent 5 "deactivated" 2])
+      "RA12: a deactivated import was not announced by one #account: \{debug (labelsOf out)}"
+    again <- started bin dst
+    require
+      (logOf again == logOf out)
+      "RA12: a second start after the import changed the log: \{debug (labelsOf again)}")
+
+{- | The damage row R3 (crash-matrix section 11.6, mutations 8 and 9): account
+   2's directory removed by hand while its write's entry is staged, anchored
+   to the head its own bundle holds. No crash-only history reaches this, so
+   only this route grades the import's staged-entry refusal: imported before
+   a start has run recovery, the head would be hosted again and the staged
+   entry owed as a `#commit` before the account's announcement. The remedy
+   the refusal names, a start, discards the entry; the import then announces
+   the activation alone (NR17, RA15). -}
+test "import: over an account removed by hand while its write was staged, its own bundle is refused until a start has run recovery, and is then announced with no #commit (NR17, RA15)" = withDriver
+  (bin scratch => do
+    let dir = joinPath scratch "r3"
+    () <- hosted bin dir [1, 2]
+    _ <- runRouteWith bin "stage-head" dir "2"
+    () <- exported bin dir 2
+    () <- removeTree (accountDir dir 2)
+    refused <- runRouteWith bin "verb-import" dir "2"
+    () <- require
+      (contains "VERB-IMPORT: ERR data/events/.staged holds" refused)
+      "NR17: an import over a staged entry was not refused: \{refused}"
+    remedy <- started bin dir
+    () <- require
+      (elem "RECOVERY discarded" (lines remedy))
+      "R3: the start did not discard the orphaned entry: \{remedy}"
+    () <- bundleVerb bin dir "verb-import" "VERB-IMPORT" 2
+    out <- started bin dir
+    let labels = labelsOf out
+    require
+      (labels == quartetOf 1 1 ++ quartetOf 2 5 ++ activationOf 2 9)
+      "RA15: the import over the damage row did not announce the activation alone: \{debug labels}")
+
 test "status: every damaged status or tombstone is refused before any write, naming what it found (SF-D1 to SF-D6)" = withDriver
   (bin scratch => do
     let two = joinPath scratch "status-damage-two"
