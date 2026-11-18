@@ -54,12 +54,18 @@ import shell.layout.{
   accountKeyPath,
   accountPasswordPath,
   accountSecretsDir,
+  bundleShapeRefusal,
   createAccount,
   hostedAccounts,
   listingRefusalMessage,
+  readIfPresent,
   readLayout,
+  stageBundleDirs,
+  stagedAccountBlocker,
+  stagedBundleBlocker,
   tombstoneDid,
   tombstonesIn,
+  writeAccountKeyOf,
   writeLayout,
 }
 import test.{
@@ -650,3 +656,83 @@ test "createAccount builds anew over what an import left under .staging, so no e
       ("accounts/.staging/\{didA}/sessions", "[]"),
     ]
     createdIn dir))
+
+-- # Bundles and entries read from listings
+
+-- `exports/` of a scratch directory.
+exportsAt : String -> DataDir *
+exportsAt dir = dataDirAt "\{dir}/exports"
+
+test "stageBundleDirs makes the staged chain of a bundle and removes what an interrupted build left in it" = expectInScratch
+  (dir => expectEqual (Ok (Ok [], None, Ok [])) (do
+    () <- mkdirAll
+      "\{dir}/exports/.staging/\{didA}/data/accounts/\{didA}/blocks"
+    () <- writeFile
+      "\{dir}/exports/.staging/\{didA}/data/accounts/\{didA}/leftover"
+      "x"
+    () <- stageBundleDirs (exportsAt dir) didA
+    let home = "\{dir}/exports/.staging/\{didA}/data/accounts/\{didA}"
+    let keys = "\{dir}/exports/.staging/\{didA}/secrets/accounts/\{didA}"
+    Ok (listDir home, stagedBundleBlocker (exportsAt dir) didA, listDir keys)))
+
+test "stagedBundleBlocker and stagedAccountBlocker name the first directory of the chain that is not one, and nothing below an absent one" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok None) (do
+      () <- mkdirAll "\{dir}/exports"
+      Ok (stagedBundleBlocker (exportsAt dir) didA)),
+    expectEqual (Ok (Some "\{dir}/exports/.staging/\{didA}")) (do
+      () <- mkdirAll "\{dir}/exports/.staging"
+      () <- writeFile "\{dir}/exports/.staging/\{didA}" "x"
+      Ok (stagedBundleBlocker (exportsAt dir) didA)),
+    expectEqual None (stagedAccountBlocker (dataDirAt dir) didA),
+    expectEqual (Ok (Some "\{dir}/accounts/.staging/\{didB}")) (do
+      () <- mkdirAll "\{dir}/accounts/.staging"
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/accounts/.staging/\{didB}"]
+      Ok (stagedAccountBlocker (dataDirAt dir) didB)),
+  ])
+
+test "bundleShapeRefusal accepts exactly data/accounts/<did> and secrets/accounts/<did>, and names an extra entry, a missing directory or a file" = expectInScratch
+  (dir =>
+    let bundle = "\{dir}/exports/\{didA}"
+    expectAll [
+      expectEqual (Ok None) (do
+        () <- mkdirAll "\{bundle}/data/accounts/\{didA}"
+        () <- mkdirAll "\{bundle}/secrets/accounts/\{didA}"
+        Ok (bundleShapeRefusal (exportsAt dir) didA)),
+      expectEqual (Ok
+        (Some
+          "\{bundle}/notes is not part of a bundle, which holds only data, secrets there")) (do
+        () <- writeFile "\{bundle}/notes" "x"
+        Ok (bundleShapeRefusal (exportsAt dir) didA)),
+      expectEqual (Ok (Some "\{bundle}/secrets/accounts is missing")) (do
+        () <- run "rm" ["-rf", "\{bundle}/notes", "\{bundle}/secrets/accounts"]
+        () <- mkdirAll "\{bundle}/secrets"
+        Ok (bundleShapeRefusal (exportsAt dir) didA)),
+    ])
+
+test "writeAccountKeyOf writes the key's hex on one line at 0600 and replaces a key already there" = expectInScratch
+  (dir => expectEqual (Ok ("0102\n", 384, "0304\n")) (do
+    () <- mkdirAll "\{dir}/\{didA}"
+    first <- decode "0102"
+    second <- decode "0304"
+    () <- writeAccountKeyOf (dataDirAt dir) didA first
+    let path = "\{dir}/\{didA}/key.hex"
+    written <- readFile path
+    mode <- fileMode path
+    () <- writeAccountKeyOf (dataDirAt dir) didA second
+    replaced <- readFile path
+    Ok (written, mode, replaced)))
+
+test "readIfPresent answers a file's text, None for a name the listing lacks, and refuses a fifo and a link to nothing naming the entry" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (Some "text"), Ok None]) (do
+      () <- writeFile "\{dir}/file" "text"
+      Ok (map (readIfPresent (dataDirAt dir)) ["file", "absent"])),
+    expectEqual (Err
+      "\{dir}/fifo: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it") (do
+      () <- run "mkfifo" ["\{dir}/fifo"]
+      readIfPresent (dataDirAt dir) "fifo"),
+    expectErrContains "\{dir}/dangling: unreadable" (do
+      () <- run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
+      discard (readIfPresent (dataDirAt dir) "dangling")),
+  ])

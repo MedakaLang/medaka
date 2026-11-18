@@ -1,0 +1,103 @@
+{- | `shell.datadir`: what an entry of a directory is, graded from the
+   directory's own listing, and the removal that never opens a link's target.
+
+   Each case is read off a scratch directory holding one of every shape an
+   entry can have: a regular file, a directory, a fifo, a link to nothing, and
+   a name the listing lacks. Nothing here opens a fifo: the probes stat it.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, and the fifo and the link by mkfifo and ln, which the interpreter
+   does not bind. -}
+
+import fs.{mkdirAll}
+import shell.datadir.{
+  EntryKind(..),
+  dataDirAt,
+  entryKindIn,
+  listedEntryKindIn,
+  removeEntryIn,
+  requireRegularIn,
+}
+import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{run}
+
+-- One of each shape under `dir`: `file`, `sub/`, a fifo, and a link to nothing.
+shapes : String -> <Exec, FileWrite> Result String Unit
+shapes dir = do
+  () <- writeFile "\{dir}/file" "x"
+  () <- mkdirAll "\{dir}/sub"
+  () <- run "mkfifo" ["\{dir}/fifo"]
+  run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
+
+test "entryKindIn names a file, a directory, a fifo and an absent name, and refuses a link to nothing" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [
+      Ok EntryFile,
+      Ok EntryDirectory,
+      Ok EntryOther,
+      Ok EntryAbsent,
+    ]) (do
+      () <- shapes dir
+      Ok (map (entryKindIn (dataDirAt dir)) ["file", "sub", "fifo", "absent"])),
+    expectSatisfies
+      "a link to nothing is listed but cannot be examined"
+      isErr
+      (entryKindIn (dataDirAt dir) "dangling"),
+    expectSatisfies
+      "a directory that cannot be listed answers no kind"
+      isErr
+      (entryKindIn (dataDirAt "\{dir}/missing") "file"),
+  ])
+
+test "listedEntryKindIn grades a listed name without listing again, and refuses a name the directory lacks" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok EntryFile, Ok EntryDirectory, Ok EntryOther]) (do
+      () <- shapes dir
+      Ok (map (listedEntryKindIn (dataDirAt dir)) ["file", "sub", "fifo"])),
+    expectSatisfies
+      "a link to nothing"
+      isErr
+      (listedEntryKindIn (dataDirAt dir) "dangling"),
+    expectSatisfies
+      "a name no listing holds is an Err, not EntryAbsent"
+      isErr
+      (listedEntryKindIn (dataDirAt dir) "absent"),
+  ])
+
+test "requireRegularIn accepts an absent name and a file, and refuses the rest naming the entry and the remedy" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok (), Ok ()]) (do
+      () <- shapes dir
+      Ok (map (requireRegularIn (dataDirAt dir)) ["file", "absent"])),
+    expectEqual
+      (Err
+        "\{dir}/sub is a directory, and a regular file is read there; move it aside")
+      (requireRegularIn (dataDirAt dir) "sub"),
+    expectEqual
+      (Err
+        "\{dir}/fifo is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it")
+      (requireRegularIn (dataDirAt dir) "fifo"),
+    expectErrContains
+      "\{dir}/dangling is listed but cannot be examined"
+      (requireRegularIn (dataDirAt dir) "dangling"),
+  ])
+
+test "removeEntryIn removes a directory tree, unlinks a link and never opens its target, and refuses an entry that is not there" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok (Ok EntryAbsent, Ok EntryFile)) (do
+      () <- mkdirAll "\{dir}/victim/a/b"
+      () <- mkdirAll "\{dir}/keep"
+      () <- writeFile "\{dir}/victim/a/b/leaf" "x"
+      () <- writeFile "\{dir}/victim/top" "x"
+      () <- writeFile "\{dir}/keep/precious" "x"
+      () <- run "ln" ["-s", "\{dir}/keep", "\{dir}/victim/link"]
+      () <- removeEntryIn (dataDirAt dir) "victim"
+      Ok (
+        entryKindIn (dataDirAt dir) "victim",
+        entryKindIn (dataDirAt "\{dir}/keep") "precious",
+      )),
+    expectErrContains
+      "can be neither removed"
+      (removeEntryIn (dataDirAt dir) "absent"),
+  ])
