@@ -1970,6 +1970,20 @@ test "corpus: every class is non-empty, free of duplicates and on declared seeds
 -- `unopenableSeeds` are the corpus's claim about the same facts, and each row
 -- below names the seed it fails on.
 
+-- The shell lines every seed-driven script starts with, run with `d` the scratch
+-- directory and `seeds` the seed scripts (`-- SEED <name>` headers): split the
+-- scripts into `seed.<name>.sql` files, then build `base.<name>.db` from each.
+seedSplitLine : String
+seedSplitLine =
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'"
+
+seedPreamble : String
+seedPreamble = join "\n" [
+  "mkdir -p \"$d\"",
+  seedSplitLine,
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+]
+
 -- `$1` is the scratch directory, `$2` the seed scripts.  One line per seed:
 -- name, indexes, `COLLATE` tables, defaults, other entries, journal mode,
 -- encoding, the first line of the integrity check.
@@ -1977,7 +1991,7 @@ seedFactsScript : String
 seedFactsScript = join "\n" [
   "d=$1; seeds=$2",
   "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  seedSplitLine,
   "q() { sqlite3 \"$db\" \"$1\" 2>/dev/null < /dev/null || echo '?'; }",
   "for f in \"$d\"/seed.*.sql; do",
   "  n=${f##*/seed.}; n=${n%.sql}; db=\"$d/facts.$n.db\"",
@@ -2861,9 +2875,7 @@ corpusTimeoutSeconds = 1500
 corpusDiffScript : String
 corpusDiffScript = join "\n" [
   "cli=$1; d=$2; seeds=$3; shift 3",
-  "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
-  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  seedPreamble,
   "n=0",
   "while [ $# -ge 2 ]; do",
   "  seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"",
@@ -3307,6 +3319,14 @@ acceptedFail line = match split "\t" line
 keptVerdicts : List String
 keptVerdicts = ["BOTH-REFUSE-CODE", "CLI-ACCEPTS", "LOUD"]
 
+-- A run reached its end when it printed its closing `ran` line.
+ranToEnd : String -> Expectation
+ranToEnd out =
+  expectSatisfies
+    "the run reached its end"
+    (any (startsWith "ran "))
+    (outLines out)
+
 -- A class row passes when the run printed no `FAIL` line the design does not
 -- keep, and reached its end.
 gradeCorpusRun : Result String String -> Expectation
@@ -3317,10 +3337,7 @@ gradeCorpusRun (Ok out) =
     filter (l => startsWith "FAIL" l && not (acceptedFail l)) (outLines out)
   expectAll [
     expectEqual [] (take 8 fails),
-    expectSatisfies
-      "the run reached its end"
-      (any (startsWith "ran "))
-      (outLines out),
+    ranToEnd out,
   ]
 
 corpusDiffRow : CorpusClass -> Int -> <Exec, FileRead, IO> Expectation
@@ -3354,7 +3371,7 @@ test "corpus: each keyword bare as a result column, an INSERT column, a table an
     expectEqual
       (length kwFamilies * length keywordNames)
       (length kwFamilyCases),
-    gradeCorpusRun (corpusDiffCases (filter inSample kwFamilyCases)),
+    gradeCorpusRun (kwFamilyCases |> filter inSample |> corpusDiffCases),
   ]
 
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
@@ -3367,7 +3384,7 @@ test "corpus: comparisons, affinity, storage-class order, collation, seeks and w
 -- of them runs, and the census runs all.  The statements that exit with the
 -- internal-error status are not graded here (`frontInternal`).
 test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
-  gradeCorpusRun (corpusDiffCases (filter inSample frontRowCases))
+  gradeCorpusRun (frontRowCases |> filter inSample |> corpusDiffCases)
 
 frontRowCases : List Case
 frontRowCases = frontCore ++ everyNth 3 frontQuotedNames
@@ -3413,9 +3430,7 @@ test "corpus: a REAL as TEXT, a compound under IN and IN over a REAL column answ
 compoundRefusalScript : String
 compoundRefusalScript = join "\n" [
   "cli=$1; d=$2; seeds=$3; shift 3",
-  "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
-  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  seedPreamble,
   "while [ $# -ge 2 ]; do",
   "  seed=$1; stmt=$2; shift 2",
   "  cp \"$d/base.$seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\")",
@@ -3478,9 +3493,7 @@ tableDumpSql =
 renderJudgeScript : String
 renderJudgeScript = join "\n" [
   "d=$1; seeds=$2; gen=$3; shift 3",
-  "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
-  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  seedPreamble,
   "dump() { sqlite3 \"$1\" \"$gen\" > \"$d/gen.sql\" 2>&1; { cat \"$d/gen.sql\"; echo 'PRAGMA integrity_check;'; } | sqlite3 \"$1\" 2>&1; }",
   "n=0",
   "while [ $# -ge 3 ]; do",
@@ -3544,11 +3557,8 @@ gradeRenders (Err e) =
 gradeRenders (Ok out) = expectAll [
   expectEqual
     (sort (map (k => k.statement) frontRenderDivergences))
-    (sort (map failedStatement (filter (startsWith "FAIL") (outLines out)))),
-  expectSatisfies
-    "the run reached its end"
-    (any (startsWith "ran "))
-    (outLines out),
+    (outLines out |> filter (startsWith "FAIL") |> map failedStatement |> sort),
+  ranToEnd out,
 ]
 
 test "render: sqlite3 answers the render of each statement the library parses as it answers the statement" =
@@ -3558,16 +3568,12 @@ test "render: sqlite3 answers the render of each statement the library parses as
 
 -- `sqlite/sqlparse_probe.mdk` round-trips and precedence-checks the expression
 -- grammar; like `dml_probe` it prints its verdict on the last line.
-sqlparseProbeFacts : Unit -> <Exec, IO> Result String String
-sqlparseProbeFacts () = do
+sqlparseProbeExpectation : Unit -> <Exec, IO> Result String Expectation
+sqlparseProbeExpectation () = do
   probe <- sharedBin () "sqlite/sqlparse_probe.mdk"
-  spawnOut queryTimeoutSeconds probe []
+  parseProbeExpectation probe
 
 test "sqlparse probe: every expression round-trips and every precedence case is the tree it should be" =
-  match sqlparseProbeFacts ()
+  match sqlparseProbeExpectation ()
     Err e => Fail e "the probe ran" "the probe did not run"
-    Ok out =>
-      if contains "TOTAL: PASS" out then
-        Pass "TOTAL: PASS" "TOTAL: PASS"
-      else
-        Fail (trim out) "TOTAL: PASS" (trim out)
+    Ok graded => graded
