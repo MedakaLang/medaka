@@ -1,13 +1,14 @@
-{- | RSA public keys and RSASSA-PKCS1-v1_5 signature verification (RFC 8017
-   § 8.2.2) on public data.
+{- | RSA public keys and RSASSA-PKCS1-v1_5 and RSASSA-PSS signature
+   verification (RFC 8017 § 8.2.2 and § 8.1.2) on public data.
 
    `publicKeyFromParts modulus exponent` reads both as unsigned big-endian
    (leading zero bytes allowed) and gives an `RsaPublicKey` or a `Refusal`.
-   `verifyPkcs1v15 alg key msg sig` is `True` exactly when `sig` is a valid
-   signature of `msg` under `key` with the hash `alg` names. It takes the
-   message, never a digest, so a caller cannot pair a digest with the wrong
-   hash. The key holds the modulus `n`, the exponent `e` and `k`, the byte
-   length of `n`; an `RsaPublicKey` exists only through the constructor.
+   `verifyPkcs1v15 alg key msg sig` and `verifyPss alg key msg sig` are `True`
+   exactly when `sig` is a valid signature of `msg` under `key` with the hash
+   `alg` names. They take the message, never a digest, so a caller cannot pair
+   a digest with the wrong hash. The key holds the modulus `n`, the exponent
+   `e` and `k`, the byte length of `n`; an `RsaPublicKey` exists only through
+   the constructor.
 
    # Key bounds
 
@@ -30,6 +31,25 @@
    one RFC 8017 § 9.2 note 1 gives, with NULL parameters. `k` is at least 256
    for every key the constructor accepts, so `PS` is far above 8 bytes.
 
+   # PSS verification
+
+   RFC 8017 § 8.1.2 (RSASSA-PSS-VERIFY) over § 9.1.2 (EMSA-PSS-VERIFY), steps
+   in the RFC's order: the signature's length is exactly `k`, else `False`;
+   `s < n`, else `False`; `m = s^e mod n`; `EM = I2OSP(m, emLen)` with
+   `emBits = modBits - 1` and `emLen = ceil(emBits / 8)` (a `m` that does not
+   fit is `False`); then § 9.1.2: mHash; `emLen >= hLen + sLen + 2`; the
+   trailer byte `0xbc`; the split of `EM` into maskedDB and `H`; the top
+   `8 emLen - emBits` bits of maskedDB zero; `dbMask = MGF1(H, emLen - hLen
+   - 1)` (§ B.2.1); `DB = maskedDB xor dbMask` with those top bits cleared;
+   the first `emLen - hLen - sLen - 2` bytes of `DB` zero and the next `0x01`;
+   `salt` the last sLen bytes of `DB`; and the hash of eight zero bytes ++
+   mHash ++ salt equals `H`. Every failed step is `False`.
+
+   The salt length is the hash length and MGF1 runs over the same hash, as RFC
+   8446 § 4.2.3 requires of `rsa_pss_rsae_*` and `rsa_pss_pss_*` signatures;
+   no parameter selects another, and a certificate that names other
+   parameters is refused by the caller that reads it.
+
    # Variable time
 
    This module is in `vartime/`: its keys, messages and signatures are
@@ -37,7 +57,7 @@
 import bytes.{Bytes}
 import bytes as B
 import lib.refusal.{Refusal(..)}
-import vartime.digest.{HashAlg(..), digest}
+import vartime.digest.{HashAlg(..), digest, digestLength}
 import vartime.nat.{
   Nat,
   bitLength,
@@ -217,3 +237,91 @@ verifyPkcs1v15 alg key msg sig =
     else match andThen (modPow s key.e key.n) (toBytesBE key.k)
       None => False
       Some em => em == expectedEncoding alg key.k msg
+
+-- # RSASSA-PSS
+
+-- | `I2OSP(i, 4)`, the MGF1 counter (RFC 8017 § B.2.1).
+counterBytes : Int -> Bytes
+counterBytes i = B.fromArrayAssumeByteDomain [|
+  bitAnd (shiftRight i 24) 255,
+  bitAnd (shiftRight i 16) 255,
+  bitAnd (shiftRight i 8) 255,
+  bitAnd i 255,
+|]
+
+{- | `MGF1(seed, len)` with the hash `alg` (RFC 8017 § B.2.1): the digests of
+   `seed ++ I2OSP(counter, 4)` for the counter from 0, concatenated and cut to
+   `len` bytes. -}
+mgf1 : HashAlg -> Bytes -> Int -> Bytes
+mgf1 alg seed len =
+  let blocks = (len + digestLength alg - 1) / digestLength alg
+  B.take
+    len
+    (B.concat
+      (map
+        (c => digest alg (B.concat [seed, counterBytes c]))
+        [0..=blocks - 1]))
+
+{- | The salt of maskedDB under `h`: `DB = maskedDB xor MGF1(h)` with its top
+   `excess` bits cleared, whose first bytes are zero, then `0x01`, then the
+   salt of the hash length; `None` when the zero bytes or the `0x01` are not
+   there. maskedDB is at least one byte longer than a hash. -}
+saltOf : HashAlg -> Int -> Bytes -> Bytes -> Option Bytes
+saltOf alg excess masked h =
+  let hLen = digestLength alg
+  let dbLen = B.length masked
+  let psLen = dbLen - hLen - 1
+  let maskedArr = B.toArray masked
+  let mask = B.toArray (mgf1 alg h dbLen)
+  let dbAt i =
+    let x = bitXor maskedArr[i] mask[i]
+    if i == 0 then bitAnd x (shiftRight 255 excess) else x
+  let db = arrayMakeWith dbLen dbAt
+  if all (i => db[i] == 0) [0..=psLen - 1] && db[psLen] == 1 then
+    Some (B.drop (psLen + 1) (B.fromArrayAssumeByteDomain db))
+  else
+    None
+
+{- | EMSA-PSS-VERIFY (RFC 8017 § 9.1.2) of `em`, of `emBits` bits, against
+   `msg`, with the salt length the hash length. -}
+emsaPssVerify : HashAlg -> Int -> Bytes -> Bytes -> Bool
+emsaPssVerify alg emBits msg em =
+  let hLen = digestLength alg
+  let emLen = B.length em
+  let excess = 8 * emLen - emBits
+  let topMask = bitAnd 255 (shiftLeft 255 (8 - excess))
+  let masked = B.take (emLen - hLen - 1) em
+  let h = B.take hLen (B.drop (emLen - hLen - 1) em)
+  if emLen < hLen + hLen + 2 then
+    False
+  else if B.drop (emLen - 1) em /= B.fromArrayAssumeByteDomain [|0xbc|] then
+    False
+  else if bitAnd (B.toArray masked)[0] topMask /= 0 then
+    False
+  else match saltOf alg excess masked h
+    None => False
+    Some salt =>
+      digest
+          alg
+          (B.concat [
+            B.fromArrayAssumeByteDomain (arrayMake 8 0),
+            digest alg msg,
+            salt,
+          ])
+        == h
+
+{- | Whether `sig` is a valid RSASSA-PSS signature of `msg` under `key` with
+   the hash `alg`, salt length the hash length and MGF1 over `alg`. -}
+export
+verifyPss : HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool
+verifyPss alg key msg sig =
+  if B.length sig /= key.k then
+    False
+  else
+    let s = fromBytesBE sig
+    let emBits = bitLength key.n - 1
+    if s >= key.n then
+      False
+    else match andThen (modPow s key.e key.n) (toBytesBE ((emBits + 7) / 8))
+      None => False
+      Some em => emsaPssVerify alg emBits msg em

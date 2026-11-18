@@ -7,7 +7,9 @@
    string is an `Err`. The last section holds the helpers the vector tests
    share, each over a synthetic suite. -}
 import bytes.{toArray}
+import bytes as B
 import fs.{walkFiles}
+import hex.{encode}
 import json.{Json(..), jArray, jObject, stringify}
 import list.{group, sort, take}
 import string.{endsWith}
@@ -19,6 +21,8 @@ import test.{
   expectNoFindings,
 }
 import test_process.{underRoot}
+import vartime.digest.{HashAlg(..)}
+import vartime.rsa.{modulusBits}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
@@ -33,16 +37,20 @@ import testkit.wycheproof.{
   entriesOf,
   flaggedCount,
   gradeRows,
+  gradeRsaCase,
   gradeWith96BitNonce,
   groupSha,
+  hashOf,
   hexField,
   inClass,
+  keyOf,
   loadCases,
   loadSuite,
   nonceBits,
   parseSuite,
   pattern,
   rsaKeyParts,
+  sampleOf,
   strided,
   suiteCases,
   suitePath,
@@ -415,4 +423,104 @@ test "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err
         (withKey [("modulus", JString "zz"), ("publicExponent", JString "03")])
         (traverse rsaKeyParts)),
     expectErrContains "no key \"sha\"" (andThen bare (traverse groupSha)),
+  ]
+
+-- # The RSA grading shared by the PKCS #1 and PSS tests
+
+test "hashOf maps the three Wycheproof hash names, and anything else is an Err" = expectAll
+  [
+    expectEqual
+      (Ok [Sha256, Sha384, Sha512])
+      (traverse hashOf ["SHA-256", "SHA-384", "SHA-512"]),
+    expectErrContains "unknown hash \"SHA-1\"" (hashOf "SHA-1"),
+  ]
+
+-- | The hex of a 2048-bit odd modulus pattern with a leading `00` byte.
+modulusHex : String
+modulusHex =
+  encode
+    (B.concat [
+      B.fromArrayAssumeByteDomain [|0|],
+      B.fromArrayAssumeByteDomain
+        (arrayMakeWith 256 (i =>
+          if i == 0 then 128 else if i == 255 then 1 else 7 * i % 256)),
+    ])
+
+-- | A group with the hash `sha`, a key and three cases (valid, invalid, acceptable) with `msg` and `sig` hex fields.
+rsaCasesGroup : String -> String -> String -> Json
+rsaCasesGroup sha modulus exponent = jObject [
+  ("sha", JString sha),
+  (
+    "publicKey",
+    jObject [
+      ("modulus", JString modulus),
+      ("publicExponent", JString exponent),
+    ],
+  ),
+  (
+    "tests",
+    jArray
+      (map
+        (n => jObject [
+          ("tcId", JInt n),
+          ("comment", JString "a comment"),
+          ("flags", jArray [JString "Flag"]),
+          ("result", JString ["valid", "invalid", "acceptable"][n - 1]),
+          ("msg", JString "00ff"),
+          ("sig", JString "0102"),
+        ])
+        [1, 2, 3]),
+  ),
+]
+
+rsaCaseRows : String -> String -> String -> Result String (List (Group, Case))
+rsaCaseRows sha modulus exponent =
+  map
+    suiteCases
+    (parseSuite (suiteOfGroups 3 [rsaCasesGroup sha modulus exponent]))
+
+test "keyOf: a group's key, an Err naming the refusal for a key the constructor refuses" = expectAll
+  [
+    expectEqual
+      (Ok [2048])
+      (andThen (rsaCaseRows "SHA-256" modulusHex "03") (rs =>
+        traverse (r => map modulusBits (keyOf (fst r))) (take 1 rs))),
+    expectErrContains
+      "an RSA modulus in bits"
+      (andThen (rsaCaseRows "SHA-256" "00c0ffee" "03") (rs =>
+        keyOf (fst rs[0]))),
+  ]
+
+test "gradeRsaCase: a valid case must verify, an invalid or acceptable one must not, and a group with an unknown hash is an Err" = expectAll
+  [
+    expectEqual
+      (Ok ["tcId 1: a valid signature is refused"])
+      (andThen
+        (rsaCaseRows "SHA-384" modulusHex "03")
+        (gradeRows (gradeRsaCase (a k m s => False)))),
+    expectEqual
+      (Ok [
+        "tcId 2: an invalid signature (\"a comment\") is accepted",
+        "tcId 3: an acceptable signature ([\"Flag\"]) is accepted",
+      ])
+      (andThen
+        (rsaCaseRows "SHA-512" modulusHex "03")
+        (gradeRows (gradeRsaCase (a k m s => True)))),
+    expectErrContains
+      "unknown hash"
+      (andThen
+        (rsaCaseRows "SHA-1" modulusHex "03")
+        (gradeRows (gradeRsaCase (a k m s => True)))),
+  ]
+
+test "sampleOf: the first valid case with a message of a vendored suite, with its key, message and signature; an Err for a missing suite" = expectAll
+  [
+    expectEqual
+      (Ok (Sha256, 257, 256, True))
+      (map
+        (s => (s.alg, B.length s.modulus, B.length s.sig, B.length s.msg > 0))
+        (sampleOf "rsa_pss_2048_sha256_mgf1_32_test.json")),
+    expectErrContains
+      "no_such_suite.json"
+      (map (s => s.msg) (sampleOf "no_such_suite.json")),
   ]

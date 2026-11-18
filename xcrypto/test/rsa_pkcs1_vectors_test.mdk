@@ -22,7 +22,6 @@ import bytes.{Bytes}
 import bytes as B
 import lib.refusal.{Refusal(..)}
 import test.{
-  Expectation,
   expectAll,
   expectEach,
   expectEqual,
@@ -33,17 +32,23 @@ import testkit.wycheproof.{
   Case(..),
   Counts(..),
   Group(..),
+  Sample(..),
+  SuiteRow(..),
   Verdict(..),
-  caseAt,
-  countFlag,
   countsOf,
   entriesOf,
   gradeRows,
+  gradeRsaCase,
+  gradeSuite,
   groupSha,
+  hashOf,
   hexField,
   inClass,
+  keyOf,
   loadCases,
   pattern,
+  rowsCases,
+  sampleOf,
   rsaKeyParts,
   zeros,
 }
@@ -58,40 +63,8 @@ import vartime.rsa.{
 
 -- # Grading the suites
 
-hashOf : String -> Result String HashAlg
-hashOf "SHA-256" = Ok Sha256
-hashOf "SHA-384" = Ok Sha384
-hashOf "SHA-512" = Ok Sha512
-hashOf other = Err "unknown hash \"\{other}\""
-
--- | The key of a group, or an `Err` naming the refusal.
-keyOf : Group -> Result String RsaPublicKey
-keyOf g = do
-  parts <- rsaKeyParts g
-  mapErr display (publicKeyFromParts (fst parts) (snd parts))
-
--- | The findings of one case: valid verifies, acceptable and invalid do not.
 gradeCase : (Group, Case) -> Result String (List String)
-gradeCase (g, c) = do
-  name <- groupSha g
-  alg <- hashOf name
-  key <- keyOf g
-  msg <- hexField "msg" c.fields
-  sig <- hexField "sig" c.fields
-  let accepted = verifyPkcs1v15 alg key msg sig
-  Ok (match c.verdict
-    Valid =>
-      if accepted then [] else ["\{caseAt c}: a valid signature is refused"]
-    Acceptable =>
-      if accepted then
-        ["\{caseAt c}: an acceptable signature (\{debug c.flags}) is accepted"]
-      else
-        []
-    Invalid =>
-      if accepted then
-        ["\{caseAt c}: an invalid signature (\{debug c.comment}) is accepted"]
-      else
-        [])
+gradeCase = gradeRsaCase verifyPkcs1v15
 
 -- | The flags counted per suite, in the order of `SuiteRow.flagCounts`.
 flagNames : List String
@@ -105,13 +78,6 @@ flagNames = [
   "SignatureMalleability",
   "SmallPublicKey",
 ]
-
--- | A vendored suite file, its counts by verdict, and its count of each of `flagNames`.
-data SuiteRow = SuiteRow {
-  file : String,
-  counts : Counts,
-  flagCounts : List Int,
-}
 
 suiteRows : List SuiteRow
 suiteRows = [
@@ -162,48 +128,37 @@ suiteRows = [
   },
 ]
 
-gradeSuite : SuiteRow -> <FileRead, Env "MEDAKA_ROOT"> Expectation
-gradeSuite row =
-  let rows = loadCases row.file
-  expectAll [
-    expectEqual (Ok row.counts) (map countsOf rows),
-    expectEqual
-      (Ok row.flagCounts)
-      (map (rs => map (f => countFlag f rs) flagNames) rows),
-    expectNoFindings row.file (andThen rows (gradeRows gradeCase)),
-  ]
-
 test "rsa_signature_2048_sha256_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[0]
+  gradeSuite flagNames gradeCase suiteRows[0]
 
 test "rsa_signature_2048_sha384_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[1]
+  gradeSuite flagNames gradeCase suiteRows[1]
 
 test "rsa_signature_2048_sha512_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[2]
+  gradeSuite flagNames gradeCase suiteRows[2]
 
 test "rsa_signature_3072_sha256_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[3]
+  gradeSuite flagNames gradeCase suiteRows[3]
 
 test "rsa_signature_3072_sha384_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[4]
+  gradeSuite flagNames gradeCase suiteRows[4]
 
 test "rsa_signature_3072_sha512_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[5]
+  gradeSuite flagNames gradeCase suiteRows[5]
 
 test "rsa_signature_4096_sha256_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[6]
+  gradeSuite flagNames gradeCase suiteRows[6]
 
 test "rsa_signature_4096_sha384_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[7]
+  gradeSuite flagNames gradeCase suiteRows[7]
 
 test "rsa_signature_4096_sha512_test.json: valid verify, acceptable and invalid do not" =
-  gradeSuite suiteRows[8]
+  gradeSuite flagNames gradeCase suiteRows[8]
 
 -- | Every row of every suite in `suiteRows`, in order.
 allRows : Unit ->
   <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
-allRows () = map (flatMap identity) (traverse (r => loadCases r.file) suiteRows)
+allRows () = rowsCases suiteRows
 
 -- | The suites together hold 2330 cases: 68 valid, 9 acceptable, 2253 invalid.
 test "the nine suites together: 2330 cases, 68 valid, 9 acceptable, 2253 invalid" = expectAll
@@ -358,38 +313,6 @@ test "publicKeyFromParts: an exponent that is even, below 3 or at least 2^33 is 
   ]
 
 -- # The domain table: verifyPkcs1v15
-
--- | One valid case of a vendored suite with the key it verifies under.
-data Sample = Sample {
-  alg : HashAlg,
-  key : RsaPublicKey,
-  modulus : Bytes,
-  msg : Bytes,
-  sig : Bytes,
-}
-
--- | The first valid case of the suite `file` with a non-empty message, read
--- through the loader.
-sampleOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
-sampleOf file = do
-  rows <- loadCases file
-  let hasMessage r = map B.length (hexField "msg" (snd r).fields) /= Ok 0
-  row <- toResult
-    "\{file}: no valid case with a message"
-    (find (r => (snd r).verdict == Valid && hasMessage r) rows)
-  name <- groupSha (fst row)
-  alg <- hashOf name
-  key <- keyOf (fst row)
-  parts <- rsaKeyParts (fst row)
-  msg <- hexField "msg" (snd row).fields
-  sig <- hexField "sig" (snd row).fields
-  Ok Sample {
-    alg = alg,
-    key = key,
-    modulus = fst parts,
-    msg = msg,
-    sig = sig,
-  }
 
 sample2048 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
 sample2048 () = sampleOf "rsa_signature_2048_sha256_test.json"

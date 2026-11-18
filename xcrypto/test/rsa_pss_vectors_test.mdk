@@ -1,0 +1,209 @@
+{- | `vartime.rsa`'s `verifyPss` against every case of the six vendored
+   Wycheproof RSASSA-PSS suites,
+   `rsa_pss_{2048,3072,4096}_sha{256,384,512}_mgf1_{32,48,64}_test.json`, and
+   the domain table of `verifyPss`.
+
+   Every case is graded, with no vector byte typed here. A `valid` case must
+   verify; an `invalid` case must not; the suites hold no `acceptable` case,
+   and one would have to be refused, as `rsa_pkcs1_vectors_test` grades it.
+   The counts are asserted per suite by verdict and by flag, and over the six
+   together, so a suite that loads empty or loses a group cannot pass. Every
+   group must name the parameters `verifyPss` fixes (RFC 8446 § 4.2.3): a
+   salt length equal to the hash length and MGF1 over the group's hash. A
+   group that differs is a failure, not a skipped group.
+
+   The domain table runs `verifyPss` over signatures derived from a vendored
+   valid case: lengths `k - 1`, `k + 1` (a leading zero, value preserved) and
+   a `k`-byte value at least `n`. No signature is ever made here. The file
+   reads the suites from disk and runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import json.{asInt, asString, get}
+import test.{expectAll, expectEach, expectEqual, expectNoFindings}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group(..),
+  Suite(..),
+  Sample(..),
+  SuiteRow(..),
+  Verdict(..),
+  countsOf,
+  gradeRsaCase,
+  gradeSuite,
+  groupSha,
+  hashOf,
+  loadSuite,
+  rowsCases,
+  sampleOf,
+  suitePath,
+  zeros,
+}
+import vartime.digest.{HashAlg(..), digestLength}
+import vartime.nat.{add, fromBytesBE, toBytesBE}
+import vartime.rsa.{verifyPss}
+
+-- # Grading the suites
+
+gradeCase : (Group, Case) -> Result String (List String)
+gradeCase = gradeRsaCase verifyPss
+
+-- | The flags counted per suite, in the order of `SuiteRow.flagCounts`.
+flagNames : List String
+flagNames = ["Normal", "SpecialCaseHash", "ModifiedSignature", "WrongPrimitive"]
+
+suiteRows : List SuiteRow
+suiteRows = [
+  SuiteRow {
+    file = "rsa_pss_2048_sha256_mgf1_32_test.json",
+    counts = Counts { total = 108, valid = 63, acceptable = 0, invalid = 45 },
+    flagCounts = [7, 54, 46, 1],
+  },
+  SuiteRow {
+    file = "rsa_pss_2048_sha384_mgf1_48_test.json",
+    counts = Counts { total = 141, valid = 95, acceptable = 0, invalid = 46 },
+    flagCounts = [7, 86, 46, 2],
+  },
+  SuiteRow {
+    file = "rsa_pss_3072_sha256_mgf1_32_test.json",
+    counts = Counts { total = 108, valid = 63, acceptable = 0, invalid = 45 },
+    flagCounts = [7, 54, 46, 1],
+  },
+  SuiteRow {
+    file = "rsa_pss_4096_sha256_mgf1_32_test.json",
+    counts = Counts { total = 108, valid = 63, acceptable = 0, invalid = 45 },
+    flagCounts = [7, 54, 46, 1],
+  },
+  SuiteRow {
+    file = "rsa_pss_4096_sha384_mgf1_48_test.json",
+    counts = Counts { total = 141, valid = 95, acceptable = 0, invalid = 46 },
+    flagCounts = [7, 86, 46, 2],
+  },
+  SuiteRow {
+    file = "rsa_pss_4096_sha512_mgf1_64_test.json",
+    counts = Counts { total = 179, valid = 132, acceptable = 0, invalid = 47 },
+    flagCounts = [7, 123, 47, 2],
+  },
+]
+
+test "rsa_pss_2048_sha256_mgf1_32_test.json: valid verify, invalid do not" =
+  gradeSuite flagNames gradeCase suiteRows[0]
+
+test "rsa_pss_2048_sha384_mgf1_48_test.json: valid verify, invalid do not" =
+  gradeSuite flagNames gradeCase suiteRows[1]
+
+test "rsa_pss_3072_sha256_mgf1_32_test.json: valid verify, invalid do not" =
+  gradeSuite flagNames gradeCase suiteRows[2]
+
+test "rsa_pss_4096_sha256_mgf1_32_test.json: valid verify, invalid do not" =
+  gradeSuite flagNames gradeCase suiteRows[3]
+
+test "rsa_pss_4096_sha384_mgf1_48_test.json: valid verify, invalid do not" =
+  gradeSuite flagNames gradeCase suiteRows[4]
+
+test "rsa_pss_4096_sha512_mgf1_64_test.json: valid verify, invalid do not" =
+  gradeSuite flagNames gradeCase suiteRows[5]
+
+-- | The six suites together hold 785 cases: 511 valid, 0 acceptable, 274 invalid.
+test "the six suites together: 785 cases, 511 valid, 0 acceptable, 274 invalid" = expectAll
+  [
+    expectEqual 6 (length suiteRows),
+    expectEqual
+      (Ok Counts { total = 785, valid = 511, acceptable = 0, invalid = 274 })
+      (map countsOf (rowsCases suiteRows)),
+  ]
+
+-- | The finding for a group whose `sLen` is not the hash length or whose
+-- `mgfSha` is not its `sha`, none for a group with the parameters
+-- `verifyPss` fixes.
+parameterFindings : Group -> Result String (List String)
+parameterFindings g = do
+  name <- groupSha g
+  alg <- hashOf name
+  sLen <- toResult
+    "a PSS group has no integer \"sLen\""
+    (andThen (get "sLen" g.params) asInt)
+  mgfSha <- toResult
+    "a PSS group has no string \"mgfSha\""
+    (andThen (get "mgfSha" g.params) asString)
+  Ok
+    ((if sLen == digestLength alg then
+        []
+      else
+        ["\{name}: sLen \{intToString sLen} is not the hash length"])
+      ++ (if mgfSha == name then
+        []
+      else
+        ["\{name}: mgfSha \"\{mgfSha}\" is not the group's hash"]))
+
+-- | The groups of every suite in `suiteRows`, in order.
+suiteGroups : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Group)
+suiteGroups () =
+  map
+    (flatMap identity)
+    (traverse
+      (r => map (s => s.groups) (loadSuite (suitePath r.file)))
+      suiteRows)
+
+test "every PSS group has sLen equal to the hash length and mgfSha equal to sha" = expectAll
+  [
+    expectNoFindings
+      "PSS parameters"
+      (andThen (suiteGroups ()) (gs =>
+        map (flatMap identity) (traverse parameterFindings gs))),
+    expectEqual (Ok 6) (map length (suiteGroups ())),
+  ]
+
+-- # The domain table: verifyPss
+
+sample2048 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
+sample2048 () = sampleOf "rsa_pss_2048_sha256_mgf1_32_test.json"
+
+-- | The answers of `verifyPss` over `sigs` for the sample's hash, key and message.
+answers : Sample -> List Bytes -> List Bool
+answers s sigs = map (sg => verifyPss s.alg s.key s.msg sg) sigs
+
+test "verifyPss: a signature of length k - 1, k, k + 1 (a leading zero) and a k-byte value of n or more" =
+  let withValues s =
+    let n = fromBytesBE s.modulus
+    let asK x = optionOr empty (toBytesBE (B.length s.sig) x)
+    answers s [
+      B.drop 1 s.sig,
+      s.sig,
+      B.concat [zeros 1, s.sig],
+      asK n,
+      asK (add (fromBytesBE s.sig) n),
+      B.fromArrayAssumeByteDomain (arrayMake (B.length s.sig) 255),
+    ]
+  expectAll [
+    expectEqual
+      (Ok [False, True, False, False, False, False])
+      (map withValues (sample2048 ())),
+    expectEqual (Ok 256) (map (s => B.length s.sig) (sample2048 ())),
+  ]
+
+test "verifyPss: the same signature under every HashAlg is accepted only for the hash it was made with" =
+  let matrix file =
+    map
+      (s => map (a => verifyPss a s.key s.msg s.sig) [Sha256, Sha384, Sha512])
+      (sampleOf file)
+  expectEach [
+    (
+      "sha256",
+      expectEqual
+        (Ok [True, False, False])
+        (matrix "rsa_pss_2048_sha256_mgf1_32_test.json"),
+    ),
+    (
+      "sha384",
+      expectEqual
+        (Ok [False, True, False])
+        (matrix "rsa_pss_4096_sha384_mgf1_48_test.json"),
+    ),
+    (
+      "sha512",
+      expectEqual
+        (Ok [False, False, True])
+        (matrix "rsa_pss_4096_sha512_mgf1_64_test.json"),
+    ),
+  ]

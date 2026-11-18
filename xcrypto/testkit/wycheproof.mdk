@@ -17,7 +17,10 @@ import bytes.{Bytes}
 import bytes as B
 import hex.{decode}
 import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
+import test.{Expectation, expectAll, expectEqual, expectNoFindings}
 import test_process.{underRoot}
+import vartime.digest.{HashAlg(..)}
+import vartime.rsa.{RsaPublicKey, publicKeyFromParts}
 
 -- | What a suite expects of the implementation under test.
 public export data Verdict = Valid | Invalid | Acceptable deriving (Eq, Debug)
@@ -193,6 +196,112 @@ rsaKeyParts g = do
 export
 groupSha : Group -> Result String String
 groupSha g = required asString "an RSA group" "sha" g.params
+
+-- | The `HashAlg` a Wycheproof hash name (`SHA-256`, `SHA-384`, `SHA-512`) stands for.
+export
+hashOf : String -> Result String HashAlg
+hashOf "SHA-256" = Ok Sha256
+hashOf "SHA-384" = Ok Sha384
+hashOf "SHA-512" = Ok Sha512
+hashOf other = Err "unknown hash \"\{other}\""
+
+-- | The key of an RSA group, or an `Err` naming the refusal.
+export
+keyOf : Group -> Result String RsaPublicKey
+keyOf g = do
+  parts <- rsaKeyParts g
+  mapErr display (publicKeyFromParts (fst parts) (snd parts))
+
+{- | The findings of one RSA case under `verify` (a hash, a key, a message and
+   a signature): a valid signature must verify, an acceptable or invalid one
+   must not. -}
+export
+gradeRsaCase : (HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool) ->
+  (Group, Case) ->
+  Result String (List String)
+gradeRsaCase verify (g, c) = do
+  name <- groupSha g
+  alg <- hashOf name
+  key <- keyOf g
+  msg <- hexField "msg" c.fields
+  sig <- hexField "sig" c.fields
+  let accepted = verify alg key msg sig
+  Ok (match c.verdict
+    Valid =>
+      if accepted then [] else ["\{caseAt c}: a valid signature is refused"]
+    Acceptable =>
+      if accepted then
+        ["\{caseAt c}: an acceptable signature (\{debug c.flags}) is accepted"]
+      else
+        []
+    Invalid =>
+      if accepted then
+        ["\{caseAt c}: an invalid signature (\{debug c.comment}) is accepted"]
+      else
+        [])
+
+-- | A vendored RSA suite file, its counts by verdict, and its count of each of a list of flag names.
+public export data SuiteRow = SuiteRow {
+  file : String,
+  counts : Counts,
+  flagCounts : List Int,
+} deriving (Eq, Debug)
+
+-- | Every case of every suite in `rows`, in order.
+export
+rowsCases : List SuiteRow ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
+rowsCases rows = map (flatMap identity) (traverse (r => loadCases r.file) rows)
+
+{- | The suite `row` read from disk: its counts by verdict equal `row.counts`,
+   its count of each flag of `flagNames` equals `row.flagCounts`, and `grade`
+   finds nothing in any case. -}
+export
+gradeSuite : List String ->
+  ((Group, Case) -> Result String (List String)) ->
+  SuiteRow ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+gradeSuite flagNames grade row =
+  let rows = loadCases row.file
+  expectAll [
+    expectEqual (Ok row.counts) (map countsOf rows),
+    expectEqual
+      (Ok row.flagCounts)
+      (map (rs => map (f => countFlag f rs) flagNames) rows),
+    expectNoFindings row.file (andThen rows (gradeRows grade)),
+  ]
+
+-- | One valid RSA case of a vendored suite with the key it verifies under, the key's modulus bytes, the message and the signature.
+public export data Sample = Sample {
+  alg : HashAlg,
+  key : RsaPublicKey,
+  modulus : Bytes,
+  msg : Bytes,
+  sig : Bytes,
+}
+
+-- | The first valid case of the suite `file` with a non-empty message, read through the loader.
+export
+sampleOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
+sampleOf file = do
+  rows <- loadCases file
+  let hasMessage r = map B.length (hexField "msg" (snd r).fields) /= Ok 0
+  row <- toResult
+    "\{file}: no valid case with a message"
+    (find (r => (snd r).verdict == Valid && hasMessage r) rows)
+  name <- groupSha (fst row)
+  alg <- hashOf name
+  key <- keyOf (fst row)
+  parts <- rsaKeyParts (fst row)
+  msg <- hexField "msg" (snd row).fields
+  sig <- hexField "sig" (snd row).fields
+  Ok Sample {
+    alg = alg,
+    key = key,
+    modulus = fst parts,
+    msg = msg,
+    sig = sig,
+  }
 
 -- | The name a finding gives `c`: `tcId` and its number.
 export
