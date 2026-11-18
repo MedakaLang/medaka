@@ -314,7 +314,9 @@ main = match args ()
       (join "\n" (map (sql => optionOr noRender (renderLine sql)) statements))
   _ => runCorpora ()
 
--- What a `render` line holds where the statement does not parse.
+-- What a `render` line holds where the statement does not parse.  The twin is
+-- `noRender` in `test/dml_oracle_test.mdk`: the probe is a separate process and
+-- the two agree only through this text.
 noRender : String
 noRender = "-"
 

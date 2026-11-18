@@ -3153,9 +3153,9 @@ decodeCells rt (cells :: rest) acc = do
 -- > renderShow (render ({ selectFromAs "users" None | limit = Some 5, orderBy = [(dottedCol "age", True)] }))
 -- "SELECT * FROM users ORDER BY age ASC LIMIT ? ## [LInt 5]"
 --
--- Multi-column ORDER BY: each `withOrderBy` call appends a key, so chaining
--- `withOrderBy "age" True` then `withOrderBy "name" False` renders "age ASC,
--- name DESC" — primary key first, comma-separated.
+-- Multi-column ORDER BY: each pair of `orderBy` is one key, `True` for ASC, so
+-- `[(age, True), (name, False)]` renders "age ASC, name DESC" — primary key
+-- first, comma-separated.
 --
 -- > renderShow (render ({ selectFromAs "users" None | orderBy = [(dottedCol "age", True), (dottedCol "name", False)] }))
 -- "SELECT * FROM users ORDER BY age ASC, name DESC ## []"
@@ -3171,7 +3171,7 @@ decodeCells rt (cells :: rest) acc = do
 -- > renderShow (render ({ selectFromAs "ta" None | joins = [Join { table = "tb", kind = JInner, alias = None, on = EBin OpEq (dottedCol "ta.aid") (dottedCol "tb.aref") }, Join { table = "tc", kind = JInner, alias = None, on = EBin OpEq (dottedCol "tb.bid") (dottedCol "tc.bref") }], orderBy = [(dottedCol "tc.cid", True)] }))
 -- "SELECT * FROM ta INNER JOIN tb ON (ta.aid = tb.aref) INNER JOIN tc ON (tb.bid = tc.bref) ORDER BY tc.cid ASC ## []"
 --
--- `withDistinct` inserts `DISTINCT` right after `SELECT`; the rest of the
+-- `distinct = True` inserts `DISTINCT` right after `SELECT`; the rest of the
 -- clause order (WHERE, ORDER BY, LIMIT/OFFSET) is unaffected. Note `render`
 -- ONLY affects the emitted SQL text (for the oracle/display) — execution of
 -- DISTINCT semantics goes through `queryDistinct`, not `render`/`query`.
@@ -3179,7 +3179,7 @@ decodeCells rt (cells :: rest) acc = do
 -- > renderShow (render ({ selectFromAs "users" None | distinct = True, orderBy = [(dottedCol "age", True)] }))
 -- "SELECT DISTINCT * FROM users ORDER BY age ASC ## []"
 --
--- A non-empty `withColumns` list renders `SELECT <e1>, <e2>, …` (comma-joined,
+-- A non-empty `columns` list renders `SELECT <e1>, <e2>, …` (comma-joined,
 -- each via the expr renderer) instead of `SELECT *`; column binds precede WHERE
 -- binds. Empty (`SELECT *`) is unchanged (all doctests above).
 --

@@ -3520,7 +3520,9 @@ renderJudgeScript = join "\n" [
 renderTriples : List Case -> List String -> List String
 renderTriples cases renders = flatMap renderTriple (zip cases renders)
 
--- The line `dml_probe render` prints for a statement that does not parse.
+-- The line `dml_probe render` prints for a statement that does not parse.  The
+-- twin is `noRender` in `dml_probe.mdk`: the probe is a separate process and the
+-- two agree only through this text.
 noRender : String
 noRender = "-"
 
