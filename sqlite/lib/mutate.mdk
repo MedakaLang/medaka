@@ -122,7 +122,7 @@ import hex.{encodeUpper}
 -- which would rename it.
 schemaForRewrite : Db -> Result String (List Table)
 schemaForRewrite db = do
-  notUtf8 <- schemaNotUtf8 db
+  notUtf8 <- mapErr display (schemaNotUtf8 db)
   _ <- refuseNotUtf8Schema notUtf8
   let cat = dbCatalog db
   _ <- refuseIfUnsupported cat
@@ -178,8 +178,8 @@ collectTableSpecs : Db ->
   Result String (List (String, String, Option Int, List (Int, List Cell)))
 collectTableSpecs _ [] acc = Ok (reverse acc)
 collectTableSpecs db (t :: rest) acc = do
-  (_, rows) <- scanTableRowsIpk db (tableName t)
-  cells <- tableRowsCells t rows
+  (_, rows) <- mapErr display (scanTableRowsIpk db (tableName t))
+  cells <- mapErr display (tableRowsCells t rows)
   let explicitRows = zip (map rowRowid rows) cells
   collectTableSpecs
     db
@@ -228,7 +228,7 @@ rewriteTable : String ->
   Result String (Db, Int)
 rewriteTable verb db table f = do
   (img, cnt) <- rewriteImage verb db table f
-  next <- fromBytes img
+  next <- mapErr display (fromBytes img)
   Ok (next, cnt)
 
 -- Build the new database image.  Pure-ish: only `buildDatabaseMultiExplicit`
@@ -256,7 +256,7 @@ rewriteImage verb db table f = do
 targetOf : String -> Db -> String -> Result String Table
 targetOf verb db table = match tableNamed (dbCatalog db) table
   Ok t => Ok t
-  Err e => Err "\{verb}: \{e}"
+  Err e => Err "\{verb}: \{display e}"
 
 -- ---------------------------------------------------------------------------
 -- The target table (the constraint oracle)
@@ -727,7 +727,7 @@ createTable db t = match writableTable t
     _ <- refuseExisting t (dbCatalog db)
     specs <- collectTableSpecs db tbls []
     img <- buildDatabaseMultiExplicit (specs ++ [newSpec t])
-    fromBytes img
+    mapErr display (fromBytes img)
 
 newSpec : Table -> (String, String, Option Int, List (Int, List Cell))
 newSpec t = (tableName t, renderCreate t, tableAlias t, [])

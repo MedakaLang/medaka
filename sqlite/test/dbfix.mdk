@@ -47,7 +47,7 @@ export
 db : Result String Db
 db = do
   bytes <- buildDatabaseMulti specs
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 -- | Run a SELECT against the fixture, decoding every row to raw `Cell`s.
 --   Threads any build/parse error into the `Result` so a test sees it as a FAIL.

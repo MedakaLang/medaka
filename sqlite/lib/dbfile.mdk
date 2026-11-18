@@ -69,7 +69,7 @@ load : (path : String) -> <FileRead path> Result String Db
 load path = do
   raw <- mapErr (e => "readFileBytes: \{e}") (readFileBytes path)
   bytes <- toResult "readFileBytes: an element outside 0..255" (fromArray raw)
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches

@@ -60,7 +60,7 @@ rows = map mkRow [1..=n]
 fixture : Result String Db
 fixture = do
   bytes <- buildDatabaseMulti [(tableName, createSql, Some 0, rows)]
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 -- The B-tree header offset for a page: page 1 is displaced by the 100-byte
 -- file header, every other page's header starts at its page base
@@ -75,7 +75,7 @@ hdrOffsetFor db pageNum =
 rootPageType : Result String Int
 rootPageType = do
   db <- fixture
-  table <- findTable db tableName
+  table <- mapErr display (findTable db tableName)
   pageType (dbBytes db) (hdrOffsetFor db (tableRootPage table))
 
 test "rowid seek fixture: root page is a real table-interior page (0x05)" =
@@ -94,7 +94,7 @@ checkRowid db row = match seekTableRow db tableName (rowRowid row)
 allRowsMatch : Result String Expectation
 allRowsMatch = do
   db <- fixture
-  scanned <- scanTableRows db tableName
+  scanned <- mapErr display (scanTableRows db tableName)
   Ok (expectAll (map (checkRowid db) scanned))
 
 test "rowid seek: agrees with full scan for every rowid present in the fixture" =
@@ -105,7 +105,7 @@ test "rowid seek: agrees with full scan for every rowid present in the fixture" 
 scannedRowCount : Result String Int
 scannedRowCount = do
   db <- fixture
-  scanned <- scanTableRows db tableName
+  scanned <- mapErr display (scanTableRows db tableName)
   Ok (length scanned)
 
 test "rowid seek fixture: t holds thirty rows" =
@@ -120,12 +120,12 @@ expectNoneRow (Err e) = fail "unexpected error: \{e}"
 belowRange : Result String (Option Row)
 belowRange = do
   db <- fixture
-  seekTableRow db tableName 0
+  mapErr display (seekTableRow db tableName 0)
 
 aboveRange : Result String (Option Row)
 aboveRange = do
   db <- fixture
-  seekTableRow db tableName (n + 1)
+  mapErr display (seekTableRow db tableName (n + 1))
 
 test "rowid seek: below the first present rowid returns Ok None" =
   expectNoneRow belowRange

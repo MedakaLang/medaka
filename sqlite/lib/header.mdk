@@ -22,7 +22,8 @@ import byteparser.{
   failWith,
   anyByte,
 }
-import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array}
+import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array, get, startsWith}
+import u8 as U8
 
 -- | The parsed header fields the read path uses.
 public export data DbHeader = DbHeader {
@@ -123,6 +124,36 @@ parseHeader = defer
     schemaCookie = schemaCookie,
     readVersion = readVer,
   }
+
+-- | Whether `sqlite3` takes the bytes for a database file at all, as SQLite's
+--   page-1 check decides: the magic, a read version of at most 2, the payload
+--   fractions 64, 32, 32 at bytes 21 to 23, a page size that is a power of two
+--   from 512 to 65536 and a usable size of at least 480, where a byte past the
+--   end of a short file reads as 0.  A file that fails this is "not a database"
+--   (26); one that passes and still does not read is malformed (11).  Measured
+--   on prefixes of a real file: 2 to 23 bytes fail, 24 bytes and more pass.
+--
+-- > isDatabaseHeader (fromU8Array [|83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0|])
+-- False
+-- > isDatabaseHeader (fromU8Array [|83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0, 16, 0, 1, 1, 0, 64, 32, 32|])
+-- True
+-- > isDatabaseHeader (fromU8Array [|83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0, 0, 3, 1, 1, 0, 64, 32, 32|])
+-- False
+export
+isDatabaseHeader : Bytes -> Bool
+isDatabaseHeader bytes =
+  let rawSize = byteOrZero bytes 16 * 256 + byteOrZero bytes 17
+  let pageSize = if rawSize == 1 then 65536 else rawSize
+  startsWith magicBytes bytes
+    && byteOrZero bytes 19 <= 2
+    && byteOrZero bytes 21 == 64
+    && byteOrZero bytes 22 == 32
+    && byteOrZero bytes 23 == 32
+    && elem pageSize [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536]
+    && pageSize - byteOrZero bytes 20 >= 480
+
+byteOrZero : Bytes -> Int -> Int
+byteOrZero bytes i = option 0 U8.toInt (get i bytes)
 
 -- | Render a parsed header (or error) as "pageSize|pageCount|encoding" for
 --   doctests.

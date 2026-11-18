@@ -26,6 +26,7 @@ import lib.sqlite.{
   tableRowsCells,
 }
 import lib.catalog.{SchemaEntry}
+import lib.dberror.{DbError}
 import lib.btree.{rowRowid}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.dbfile.{load, commit}
@@ -36,7 +37,7 @@ import list.{reverse, zip}
 -- `rows` are (rowid, cells) in rowid-ascending order.
 specOf : Db ->
   SchemaEntry ->
-  Result String (String, String, Option Int, List (Int, List Cell))
+  Result DbError (String, String, Option Int, List (Int, List Cell))
 specOf db entry = do
   let name = schemaName entry
   (table, rows) <- scanTableRowsIpk db name
@@ -48,7 +49,7 @@ specOf db entry = do
 specsOf : Db ->
   List SchemaEntry ->
   List (String, String, Option Int, List (Int, List Cell)) ->
-  Result String (List (String, String, Option Int, List (Int, List Cell)))
+  Result DbError (List (String, String, Option Int, List (Int, List Cell)))
 specsOf _ [] acc = Ok (reverse acc)
 specsOf db (e :: rest) acc =
   if schemaType e == "table" then do

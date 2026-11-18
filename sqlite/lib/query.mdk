@@ -31,7 +31,7 @@ import list.{reverse}
 export
 scanTable : Db -> String -> (r -> Bool) -> RowType r -> Result String (List r)
 scanTable db table keep rt = do
-  (t, rows) <- scanTableRowsIpk db table
+  (t, rows) <- mapErr display (scanTableRowsIpk db table)
   decodeRows rt keep t rows []
 
 -- | Convenience: every row, no filter.
@@ -49,6 +49,6 @@ decodeRows rt keep table xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
     go (row :: rest) acc = do
-      cells <- tableRowCells table row
+      cells <- mapErr display (tableRowCells table row)
       v <- rtDecode rt cells
       if keep v then go rest (v :: acc) else go rest acc
