@@ -124,6 +124,7 @@ suites =
       ("account_isolation_test", (18, NativeCapability)),
       ("service_signer_test", (6, NativeSpeed)),
       ("genesis_progress_test", (22, Eval)),
+      ("status_progress_test", (25, Eval)),
       -- spawns mktemp and rm for its scratch directories and builds a
       -- repository through `buildCommit`
       ("layout_test", (12, NativeCapability)),
@@ -343,6 +344,7 @@ libExempt = [
   ("server_core", "0 assertions"),
   ("sha1", "0 assertions"),
   ("sign", "0 assertions"),
+  ("status_progress", "0 assertions"),
   ("store", "0 assertions"),
   ("sync_event", "0 assertions"),
   ("tid", "0 assertions"),
@@ -626,6 +628,9 @@ test "pds/test/service_signer_test.mdk executed >= 6 assertions" =
 
 test "pds/test/genesis_progress_test.mdk executed >= 22 assertions" =
   floorExpectation "genesis_progress_test"
+
+test "pds/test/status_progress_test.mdk executed >= 25 assertions" =
+  floorExpectation "status_progress_test"
 
 test "pds/test/layout_test.mdk executed >= 12 assertions" =
   floorExpectation "layout_test"
