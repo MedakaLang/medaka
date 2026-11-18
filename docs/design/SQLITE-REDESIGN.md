@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1, 2 and 2b LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1, 2, 2b and 3 LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -71,10 +71,10 @@ is not an effect in Medaka, so nothing reports it; a caller that renders an expr
 without the install gets the text `<IN-subquery renderer not installed>`. The lesson
 for the design is that module wiring must not go through state the row cannot see.
 
-**E7. Failure is a string.** Every function returns `Result String`. The CLI decides
+**E7. Failure is a string.** (CLOSED by sprint 3: see §5.4.) Every function returned `Result String`. The CLI decided
 its exit code with `startsWith` on the message (`isSchemaNotUtf8Refusal`,
-`sqlite/lib/mutate.mdk:146`), and the planner treats every `Err` from an index seek as
-"no index, scan instead" (`sqlite/lib/select.mdk:2516`), which makes a corrupt index
+`sqlite/lib/mutate.mdk:146`), and the planner treated every `Err` from an index seek as
+"no index, scan instead" (`sqlite/lib/select.mdk:2516`), which made a corrupt index
 indistinguishable from an absent one.
 
 ## 3. What is wrong: architecture
@@ -348,6 +348,34 @@ shown; the class is attached where a layer's answer crosses into the next. The C
 matches on `Unsupported` for its exit code, and the planner falls back to a scan only
 on "no index serves this column", which becomes an `Option`, not an `Err`.
 
+As landed by sprint 3: one `DbError` in the leaf module `lib.dberror` (it imports the
+standard library only), eight classes numbered by SQLite's primary result codes:
+
+| class | exit status | meaning |
+|---|---|---|
+| `SqlError` | 1 | the statement is wrong for this database, or is not in the grammar this library reads |
+| `ConstraintFailed` | 19 | NOT NULL, UNIQUE |
+| `Mismatch` | 20 | a value of the wrong storage class where one class is required |
+| `Corrupt` | 11 | the file contradicts the format or itself |
+| `NotADatabase` | 26 | the file has no SQLite header |
+| `IoError` | 10 | the host refused a read, a write, a flush or a rename |
+| `Internal` | 2 | an invariant of this library broke |
+| `Unsupported` | 69 | a valid statement on a valid database that this library declines and `sqlite3` runs |
+
+`Display` prints the message alone, byte for byte what the library returned as a
+`String`; there is no second accessor. The class is attached at the producer for a
+module whose failures span classes (`sqlite`, `catalog`'s lookups, the engine, the
+write path, `sqlparse`'s and `sqlstmt`'s entry points, `dbfile`); the format layer
+(`btree`, `recordfmt`, `recordenc`, `varint`, `overflow`, `wideint`, `header`), the
+parsec grammars and `rowtype`'s decoders keep `Result String`. `fromBytes` classes a bad
+header from the bytes. `seekByIndex` answers `Ok None` when no index serves a column,
+and an `Err` (a corrupt index) propagates: the planner never scans past it. The CLI
+prints a refusal on standard error with the text unchanged and exits with the class's
+code; the usage line exits 1; rows are the only thing on standard output. The
+class of every `Err` site of `sqlite/lib` was assigned once, by the rule above, in
+the sprint's class table, and a test of a converted module names the class. Not done, by decision: the context half of the proposal (a structured
+prefix for the 21 re-wraps), which stays message text because no consumer reads it.
+
 ### 5.5 The SQL front end
 
 The syntax tree moves to its own module, so that the parser, the renderer, the builders
@@ -371,6 +399,7 @@ writes keep the declared columns.
 | layer | module | comes from | may import |
 |---|---|---|---|
 | format | `varint`, `wideint`, `header`, `overflow`, `recordfmt`, `recordenc`, `btree` | unchanged | stdlib, format |
+| error | `dberror` | new (sprint 3); the class, the exit code and the text of every refusal | stdlib only |
 | format | `image` | `dbwriter`: one builder over table records, `Bytes` out | format, catalog |
 | catalog | `catalog` | new; the model and affinity rules of `schemadef`, the scanners and `SchemaEntry` of `sqlite` | format, `sqltoken` |
 | value | `sqlite` | `sqlite` without the scanners and without `openDb` | format, catalog |
@@ -416,7 +445,7 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | 1 | `sqlite-one-catalog` (landed 2026-11-17) | The schema is parsed once and has one reader. | A1 (the S0), A2, the model half of A6 |
 | 2 | `sqlite-one-shell` (landed 2026-11-17) | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
 | 2b | `sqlite-sql-fidelity` (landed 2026-11-17) | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
-| 3 | `sqlite-errors-have-a-class` | A caller never reads a message to decide. | E7 |
+| 3 | `sqlite-errors-have-a-class` (landed 2026-11-17) | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
 | 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
@@ -438,6 +467,12 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 | Delete `aggregate`, `query`, placeholder `render` | yes, in sprint 5, porting their demos to the unified builders | reversible and internal; each calls itself superseded |
 | Subdirectories under `sqlite/lib/`, or moving the 41 demos | no | the layer table and a boundary test do the job without a move |
 | Keep the whole-image rewrite | yes | replacing it is a feature; the seam is `apply` |
+| One error type or one per layer (sprint 3 D4) | one `DbError` in a leaf module | Q2: SQLite has one result-code space across its layers; a per-layer set would need a conversion at every boundary |
+| The classes (D5) and their codes (D1, D11, D19) | eight, by SQLite's result codes plus `Unsupported` 69 (outside SQLite's 0 to 28, the shell's 126 and up, with `EX_UNAVAILABLE` as the precedent) | Q1: a script must tell "this library declines a valid statement" from "the statement is wrong" without reading text |
+| The planner's fallback (D9) | `Ok None` scans; an `Err` propagates | Q1: a plan narrows and never decides; a corrupt index is not "no plan" |
+| A parse failure (D10) | `SqlError`, including grammar the library recognises and declines | Q1: parsec carries the reason as text, so a finer class would be read from it |
+| Error text (D3) | byte-identical; `error: ` stays the CLI's prefix | the class sits beside the message; a changed text is a defect |
+| Migration (D7) | bottom-up by layer with a `mapErr display` bridge at an unconverted caller; never a bridge from `String` to `DbError` | each slice lands green and census-identical; a bridge from text would class by text |
 | Where the value order lives (sprint 2b D5) | one `compareValues` in `recordfmt`; the three comparators are deleted | Q1: one fact, one producer (L4); a seek that orders differently from the filter is a silent wrong answer |
 | Whose affinity a comparison applies (D6, D7) | `catalog.comparisonAffinity` over `Option Affinity`; `None` is not `Some AffBlob` | Q1: measured on `sqlite3` (a TEXT column against a BLOB column converts nothing, against a literal it converts the literal) |
 | Collation (D1, D8, D9) | built in `BINARY`/`NOCASE`/`RTRIM`; an index on a column that is not BINARY serves no seek; an unknown collation is an `Err` where a statement needs it | Q1: never guess; a plan narrows, declining is always safe |
@@ -486,6 +521,20 @@ that value. Sprints 3 to 6 are independent of one another after 2.
 - Refused where `sqlite3` answers, each loud: `SELECT *` together with `GROUP BY` or an aggregate (the library does
   not model which member row `sqlite3` shows); `IN (SELECT <compound>)` whose first and last arms differ in collation or
   affinity class (which member of an equal class survives the dedup is planner-dependent; `UNION ALL` is exempt).
+- Exit status (sprint 3), each a kept divergence from `sqlite3`: `IoError` exits 10 where `sqlite3` exits 8 for a
+  read-only file or 1 for a path it cannot open (the file externs answer a message, not an errno); SQL the parser does
+  not read exits 1 where `sqlite3` runs it, including a `CREATE TABLE` the writer cannot write, the double-quoted-string
+  fallback, and a statement `sqlite3` refuses with a code other than 1 at parse (`LIMIT 'x'`); `Unsupported` (69) has no
+  `sqlite3` counterpart; an ambiguous name exits 1 with the text `unknown column` (the resolver answers an `Option`);
+  an inaccessible path reads as missing, so `transact` says `table not found` where the truth is `IoError` (telling
+  ENOENT from EACCES needs a stdlib primitive); an unreadable table is `Unsupported` where `sqlite3` says 11 for a
+  corrupt schema (telling a corrupt schema from a valid one this library cannot read would read the message); a
+  by-design blocker (an index, a `COLLATE` column, a `DEFAULT` short row) answers before the statement is validated, so
+  a wrong statement on a blocked database exits 69 where `sqlite3` exits 1, 19, 20 or 11; a valid multi-page
+  `sqlite_master` and a rowid beyond 2^62 are `Unsupported`; a header page-count field that disagrees with the file is
+  ignored; the other reads of a corrupt index that do not seek still answer. One class is decided from text: the
+  rowid-range failure reaches `sqlite` from `btree` as a `String` and is matched against a constant `varint` exports;
+  it goes when `btree` returns `DbError`.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.
