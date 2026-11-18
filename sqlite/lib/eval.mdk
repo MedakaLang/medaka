@@ -3,8 +3,9 @@
 -- join's scope) and how it evaluates (three-valued logic, comparison under
 -- affinity and collation, arithmetic, the scalar functions).
 --
--- Nothing here reads a database: a `Resolver` maps a column name to a slot, and
--- the `compile*` entries turn an expression into a closure over a row's cells.
+-- Nothing here reads a database: a `Resolver` maps a column name to a
+-- `Resolution`, and the `compile*` entries turn an expression into a closure
+-- over a row's cells.
 
 import lib.recordfmt.{
   Cell(..), Collation(..), nthCell, intCell, cellI64, compareValues, realText

@@ -264,7 +264,7 @@ test "a qualifier two entries answer to is ambiguous only for a column both have
       ]),
   ]
 
-test "a rowid name over several entries is ambiguous, one a declared column is not" = expectAll
+test "a rowid name is ambiguous over several entries and is the rowid of the one entry it names" = expectAll
   [
     expectEqual
       (Err (SqlError "ambiguous column name: rowid"))
@@ -272,6 +272,10 @@ test "a rowid name over several entries is ambiguous, one a declared column is n
     expectEqual
       (Err (SqlError "ambiguous column name: users.rowid"))
       (q "SELECT users.rowid FROM orders AS users JOIN users ON 1"),
+    expectEqual
+      (q
+        "SELECT users.rowid FROM users JOIN orders ON orders.oid = 10 ORDER BY users.rowid")
+      (Ok [[CInt 1], [CInt 2], [CInt 3], [CInt 4], [CInt 5]]),
   ]
 
 test "GROUP BY an alias over an ambiguous column is refused, ORDER BY still reads the alias" = expectAll
