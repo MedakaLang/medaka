@@ -5,11 +5,21 @@
 -- cross-checked against the real sqlite3 CLI by `sqlite/test/sql_oracle.sh`.
 -- Run with: `medaka test sqlite/test/expr_test.mdk` from the sqlite project root.
 
-import test.{expectEqual, expectAll}
+import test.{Expectation, expectEqual, expectAll}
 import test.dbfix.{q, qErr, qErrAs, expectErrClass}
 import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tInt}
+import lib.sqlast.{Select, unExpr, Expr}
+import lib.sqlparse.{parseSqlExpr, parseSelect}
+import lib.sqlbuild.{
+  eColInt, eColText, eLitI, eLitT, eEq, eGt, eNot, eConcat, eLike, eNotLike,
+  eIn, eNotIn, eBetween, eNotBetween, eCoalesce, eIfNull, eCase, eTrue, eFalse,
+  eLength, eUpper, eLower, eTrimSql, eLtrim, eRtrim, eSubstr2, eSubstr3,
+  eReplaceSql, aCount, eDiv, selectFrom, withColumns, withFromAlias,
+  innerJoinAs, leftJoinAs, rightJoin, rightJoinAs, fullJoin, fullJoinAs,
+  crossJoin, crossJoinAs, withGroupExprs, withColumnsAliased
+}
 
 -- ── LIKE / NOT LIKE ────────────────────────────────────────────────────────
 test "LIKE suffix '%e'" =
@@ -356,3 +366,126 @@ test "a refused decode is a Mismatch, a clean run has no class" = expectAll [
     (qErrAs tInt "SELECT name FROM users"),
   expectEqual (Ok None) (qErr "SELECT name FROM users"),
 ]
+
+-- ── the typed builders against the parser ──────────────────────────────────
+-- Two producers, neither grading itself: the tree a builder makes is the tree
+-- `lib.sqlparse` reads from the SQL that spells the same thing.
+sameExpr : String -> Expr a -> Expectation
+sameExpr sql e = expectEqual (Ok (unExpr e)) (parseSqlExpr sql)
+
+sameSelect : String -> Select -> Expectation
+sameSelect sql sel = expectEqual (Ok sel) (parseSelect sql)
+
+test "the string and pattern builders build the parser's tree" = expectAll [
+  sameExpr "name || 'x'" (eConcat (eColText "name") (eLitT "x")),
+  sameExpr "name LIKE 'A%'" (eLike (eColText "name") (eLitT "A%")),
+  sameExpr "name NOT LIKE 'A%'" (eNotLike (eColText "name") (eLitT "A%")),
+]
+
+test "the membership and range builders build the parser's tree" = expectAll [
+  sameExpr "age IN (25, 30)" (eIn (eColInt "age") [eLitI 25, eLitI 30]),
+  sameExpr "age NOT IN (25, 30)" (eNotIn (eColInt "age") [eLitI 25, eLitI 30]),
+  sameExpr
+    "age BETWEEN 25 AND 29"
+    (eBetween (eColInt "age") (eLitI 25) (eLitI 29)),
+  sameExpr
+    "age NOT BETWEEN 25 AND 29"
+    (eNotBetween (eColInt "age") (eLitI 25) (eLitI 29)),
+]
+
+test "the NULL, CASE and literal builders build the parser's tree" = expectAll [
+  sameExpr "coalesce(city, 'none')" (eCoalesce [eColText "city", eLitT "none"]),
+  sameExpr "ifnull(age, 0)" (eIfNull (eColInt "age") (eLitI 0)),
+  sameExpr
+    "CASE WHEN age > 28 THEN 'old' WHEN age = 25 THEN 'mid' ELSE 'young' END"
+    (eCase
+      [
+        (eGt (eColInt "age") (eLitI 28), eLitT "old"),
+        (eEq (eColInt "age") (eLitI 25), eLitT "mid"),
+      ]
+      (Some (eLitT "young"))),
+  sameExpr
+    "CASE WHEN age > 28 THEN 'old' END"
+    (eCase [(eGt (eColInt "age") (eLitI 28), eLitT "old")] None),
+  sameExpr "TRUE" eTrue,
+  sameExpr "FALSE" eFalse,
+  sameExpr "NOT age = 1" (eNot (eEq (eColInt "age") (eLitI 1))),
+]
+
+test "the scalar function builders build the parser's tree" = expectAll [
+  sameExpr "length(name)" (eLength (eColText "name")),
+  sameExpr "upper(name)" (eUpper (eColText "name")),
+  sameExpr "lower(name)" (eLower (eColText "name")),
+  sameExpr "trim(name)" (eTrimSql (eColText "name")),
+  sameExpr "ltrim(name)" (eLtrim (eColText "name")),
+  sameExpr "rtrim(name)" (eRtrim (eColText "name")),
+  sameExpr "substr(name, 2)" (eSubstr2 (eColText "name") (eLitI 2)),
+  sameExpr "substr(name, -2)" (eSubstr2 (eColText "name") (eLitI (-2))),
+  sameExpr
+    "substr(name, 2, 3)"
+    (eSubstr3 (eColText "name") (eLitI 2) (eLitI 3)),
+  sameExpr
+    "replace(name, 'a', 'X')"
+    (eReplaceSql (eColText "name") (eLitT "a") (eLitT "X")),
+]
+
+test "aCount builds the parser's tree" =
+  sameSelect
+    "SELECT count(age) FROM users"
+    (selectFrom "users" |> withColumns [unExpr (aCount (eColInt "age"))])
+
+test "the aliased FROM and the join builders build the parser's tree" = expectAll
+  [
+    sameSelect
+      "SELECT * FROM users AS u"
+      (selectFrom "users" |> withFromAlias (Some "u")),
+    sameSelect
+      "SELECT * FROM users INNER JOIN orders AS o ON users.id = o.uid"
+      (selectFrom "users" |> innerJoinAs "orders" (Some "o") onUid),
+    sameSelect
+      "SELECT * FROM users LEFT JOIN orders AS o ON users.id = o.uid"
+      (selectFrom "users" |> leftJoinAs "orders" (Some "o") onUid),
+    sameSelect
+      "SELECT * FROM users RIGHT JOIN orders ON users.id = orders.uid"
+      (selectFrom "users" |> rightJoin "orders" onOrders),
+    sameSelect
+      "SELECT * FROM users RIGHT JOIN orders AS o ON users.id = o.uid"
+      (selectFrom "users" |> rightJoinAs "orders" (Some "o") onUid),
+    sameSelect
+      "SELECT * FROM users FULL JOIN orders ON users.id = orders.uid"
+      (selectFrom "users" |> fullJoin "orders" onOrders),
+    sameSelect
+      "SELECT * FROM users FULL JOIN orders AS o ON users.id = o.uid"
+      (selectFrom "users" |> fullJoinAs "orders" (Some "o") onUid),
+    sameSelect
+      "SELECT * FROM users CROSS JOIN orders"
+      (selectFrom "users" |> crossJoin "orders"),
+    sameSelect
+      "SELECT * FROM users CROSS JOIN orders AS o"
+      (selectFrom "users" |> crossJoinAs "orders" (Some "o")),
+  ]
+
+-- The ON predicates of the join rows above, spelled by the builders.
+onUid : Expr Bool
+onUid = eEq (eColInt "users.id") (eColInt "o.uid")
+
+onOrders : Expr Bool
+onOrders = eEq (eColInt "users.id") (eColInt "orders.uid")
+
+test "the GROUP BY expression and aliased column builders build the parser's tree" = expectAll
+  [
+    sameSelect
+      "SELECT * FROM users GROUP BY age / 10, city"
+      (selectFrom "users"
+        |> withGroupExprs [
+          unExpr (eDiv (eColInt "age") (eLitI 10)),
+          unExpr (eColText "city"),
+        ]),
+    sameSelect
+      "SELECT age AS a, name FROM users"
+      (selectFrom "users"
+        |> withColumnsAliased [
+          (unExpr (eColInt "age"), Some "a"),
+          (unExpr (eColText "name"), None),
+        ]),
+  ]

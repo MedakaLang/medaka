@@ -194,6 +194,41 @@ ambiguousColumnText name = "ambiguous column name: \{columnText name}"
 --   materializes each `IN (SELECT …)` into an `EInSet` first; any other caller
 --   checks `containsInSubquery` and declines the statement.  The `EInSubquery`
 --   arm of `compileTri` is an invariant guard and answers `Internal`.
+--
+-- LIKE is case-insensitive and `_` matches one character; a NULL operand is unknown, and a row
+-- is kept only when the predicate is true (`'Alice' LIKE 'a%'`, `'_LICE'`, `'b%'`,
+-- `NOT LIKE 'a%'`, `NULL LIKE 'a'`, `NOT (NULL LIKE 'a')`, `'abc' LIKE 'a_'`):
+-- > map (map (p => p [])) (traverse (compilePred (_ => NoSuchColumn)) [ELike (ELit (LText "Alice")) (ELit (LText "a%")), ELike (ELit (LText "Alice")) (ELit (LText "_LICE")), ELike (ELit (LText "Alice")) (ELit (LText "b%")), ENot (ELike (ELit (LText "Alice")) (ELit (LText "a%"))), ELike (ELit LNull) (ELit (LText "a")), ENot (ELike (ELit LNull) (ELit (LText "a"))), ELike (ELit (LText "abc")) (ELit (LText "a_"))])
+-- Ok [True, True, False, False, False, False, False]
+--
+-- An IN list holding NULL is unknown, not false, for a value it does not match; `NOT` leaves
+-- unknown unknown (`5 IN (1, NULL)`, `1 IN (1, NULL)`, `NOT (5 IN (1, NULL))`,
+-- `NOT (5 IN (1, 2))`, `5 IN (1, 2)`):
+-- > map (map (p => p [])) (traverse (compilePred (_ => NoSuchColumn)) [EIn (ELit (LInt 5)) [ELit (LInt 1), ELit LNull], EIn (ELit (LInt 1)) [ELit (LInt 1), ELit LNull], ENot (EIn (ELit (LInt 5)) [ELit (LInt 1), ELit LNull]), ENot (EIn (ELit (LInt 5)) [ELit (LInt 1), ELit (LInt 2)]), EIn (ELit (LInt 5)) [ELit (LInt 1), ELit (LInt 2)]])
+-- Ok [False, True, False, True, False]
+--
+-- AND, OR and NOT follow the three-valued tables: `NULL AND 0` is false and `NULL OR 1` is
+-- true, the rest unknown; `NOT` tells the two apart (`NULL AND 0`, `NULL AND 1`, `NULL OR 1`,
+-- `NULL OR 0`, `NOT NULL`, `NOT (NULL AND 0)`, `NOT (NULL AND 1)`, `NOT (NULL OR 1)`, `NOT (NULL OR 0)`):
+-- > map (map (p => p [])) (traverse (compilePred (_ => NoSuchColumn)) [EAnd (ELit LNull) (ELit (LInt 0)), EAnd (ELit LNull) (ELit (LInt 1)), EOr (ELit LNull) (ELit (LInt 1)), EOr (ELit LNull) (ELit (LInt 0)), ENot (ELit LNull), ENot (EAnd (ELit LNull) (ELit (LInt 0))), ENot (EAnd (ELit LNull) (ELit (LInt 1))), ENot (EOr (ELit LNull) (ELit (LInt 1))), ENot (EOr (ELit LNull) (ELit (LInt 0)))])
+-- Ok [False, False, True, False, False, True, False, False, False]
+--
+-- A comparison converts its operands by the affinity of a column operand: against an INTEGER
+-- column holding 10, `a = '10'`, `a = '10.0'`, `a = 'x10'` and `a < '9'`:
+-- > map (map (p => p [CInt 10])) (traverse (compilePred (_ => Resolved (C.ColumnRef { slot = 0, columnType = Some (C.ColumnType { typeAffinity = C.AffInt, typeCollation = Ok Binary }) }))) [EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LText "10")), EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LText "10.0")), EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LText "x10")), EBin OpLt (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LText "9"))])
+-- Ok [True, True, False, False]
+--
+-- Against a TEXT column holding '10', `a = 10` and `a = 10.0`:
+-- > map (map (p => p [CText "10"])) (traverse (compilePred (_ => Resolved (C.ColumnRef { slot = 0, columnType = Some (C.ColumnType { typeAffinity = C.AffText, typeCollation = Ok Binary }) }))) [EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LInt 10)), EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LFloat 10.0))])
+-- Ok [True, False]
+--
+-- Against a column with no affinity holding '10', `a = 10` and `a = '10'`:
+-- > map (map (p => p [CText "10"])) (traverse (compilePred (_ => Resolved (C.ColumnRef { slot = 0, columnType = Some (C.ColumnType { typeAffinity = C.AffBlob, typeCollation = Ok Binary }) }))) [EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LInt 10)), EBin OpEq (ECol (ColumnName { qualifier = None, column = "a" })) (ELit (LText "10"))])
+-- Ok [False, True]
+--
+-- Two literals carry no affinity (`10 = '10'`):
+-- > map (map (p => p [])) (traverse (compilePred (_ => NoSuchColumn)) [EBin OpEq (ELit (LInt 10)) (ELit (LText "10"))])
+-- Ok [False]
 export
 compilePred : Resolver -> SqlExpr -> Result DbError (List Cell -> Bool)
 compilePred lookup e = do
@@ -416,6 +451,59 @@ compileBeside lookup sibling e =
 
 -- | Compile any `SqlExpr` value operand to a per-row `List Cell -> Cell`
 --   accessor (an alias of `compileOperand` for the UPDATE SET call site).
+--
+-- Arithmetic coerces a text operand as `sqlite3` does (`1 + 2`, `'3' + 4`, `'3.5' + 1`,
+-- `'abc' + 1`, `1 + NULL`, `'7' * '6'`):
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EArith AAdd (ELit (LInt 1)) (ELit (LInt 2)), EArith AAdd (ELit (LText "3")) (ELit (LInt 4)), EArith AAdd (ELit (LText "3.5")) (ELit (LInt 1)), EArith AAdd (ELit (LText "abc")) (ELit (LInt 1)), EArith AAdd (ELit (LInt 1)) (ELit LNull), EArith AMul (ELit (LText "7")) (ELit (LText "6"))])
+-- Ok [CInt 3, CInt 7, CFloat 4.5, CInt 1, CNull, CInt 42]
+--
+-- Integer division truncates, and `/` or `%` by zero is NULL, not an error
+-- (`7 / 2`, `7.0 / 2`, `7 / 0`, `7 % 0`, `-7 % 3`, `7 % 3`):
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EArith ADiv (ELit (LInt 7)) (ELit (LInt 2)), EArith ADiv (ELit (LFloat 7.0)) (ELit (LInt 2)), EArith ADiv (ELit (LInt 7)) (ELit (LInt 0)), EArith AMod (ELit (LInt 7)) (ELit (LInt 0)), EArith AMod (ELit (LInt (-7))) (ELit (LInt 3)), EArith AMod (ELit (LInt 7)) (ELit (LInt 3))])
+-- Ok [CInt 3, CFloat 3.5, CNull, CNull, CInt (-1), CInt 1]
+--
+-- The string functions (`upper('abc')`, `lower('ABC')`, `upper(NULL)`, `length('hello')`,
+-- `length(NULL)`, `length(123)`, `length('')`):
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EFn "UPPER" [ELit (LText "abc")], EFn "LOWER" [ELit (LText "ABC")], EFn "UPPER" [ELit LNull], EFn "LENGTH" [ELit (LText "hello")], EFn "LENGTH" [ELit LNull], EFn "LENGTH" [ELit (LInt 123)], EFn "LENGTH" [ELit (LText "")]])
+-- Ok [CText "ABC", CText "abc", CNull, CInt 5, CNull, CInt 3, CInt 0]
+--
+-- `trim`, `ltrim` and `rtrim` of `'  hi  '`, and `replace('banana', 'an', 'AN')`,
+-- `replace('banana', 'x', 'y')`, `replace(NULL, 'a', 'b')`:
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EFn "TRIM" [ELit (LText "  hi  ")], EFn "LTRIM" [ELit (LText "  hi  ")], EFn "RTRIM" [ELit (LText "  hi  ")], EFn "REPLACE" [ELit (LText "banana"), ELit (LText "an"), ELit (LText "AN")], EFn "REPLACE" [ELit (LText "banana"), ELit (LText "x"), ELit (LText "y")], EFn "REPLACE" [ELit LNull, ELit (LText "a"), ELit (LText "b")]])
+-- Ok [CText "hi", CText "hi  ", CText "  hi", CText "bANANa", CText "banana", CNull]
+--
+-- `substr` with two arguments: the start counts from 1, and a negative start counts
+-- from the end (`substr('hello', 2)`, `-2`, `0`, `9`, `-9`):
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 2)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt (-2))], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 0)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 9)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt (-9))]])
+-- Ok [CText "ello", CText "lo", CText "hello", CText "", CText "hello"]
+--
+-- `substr` with three arguments: `(2, 3)`, `(0, 3)`, `(-3, 2)`, a negative length
+-- `(2, -1)` and `(3, -2)`, `(-9, 3)` and `(2, 0)`; a NULL argument gives NULL:
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 2), ELit (LInt 3)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 0), ELit (LInt 3)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt (-3)), ELit (LInt 2)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 2), ELit (LInt (-1))], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 3), ELit (LInt (-2))], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt (-9)), ELit (LInt 3)], EFn "SUBSTR" [ELit (LText "hello"), ELit (LInt 2), ELit (LInt 0)], EFn "SUBSTR" [ELit LNull, ELit (LInt 1)], EFn "SUBSTR" [ELit (LText "hello"), ELit LNull]])
+-- Ok [CText "ell", CText "he", CText "ll", CText "h", CText "he", CText "", CText "", CNull, CNull]
+--
+-- `||` turns a number into text, and NULL on either side is NULL (`'a' || 1`,
+-- `'a' || NULL`, `1 || 2`, `1.5 || 'x'`):
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [EConcat (ELit (LText "a")) (ELit (LInt 1)), EConcat (ELit (LText "a")) (ELit LNull), EConcat (ELit (LInt 1)) (ELit (LInt 2)), EConcat (ELit (LFloat 1.5)) (ELit (LText "x"))])
+-- Ok [CText "a1", CNull, CText "12", CText "1.5x"]
+--
+-- A CASE takes the first branch whose condition is true; no branch and no ELSE is NULL,
+-- and a NULL condition is not taken:
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [ECase [(EBin OpEq (ELit (LInt 1)) (ELit (LInt 2)), ELit (LText "a")), (EBin OpEq (ELit (LInt 2)) (ELit (LInt 2)), ELit (LText "b"))] None, ECase [(EBin OpEq (ELit (LInt 1)) (ELit (LInt 2)), ELit (LText "a"))] None, ECase [(ELit LNull, ELit (LText "a"))] (Some (ELit (LText "b")))])
+-- Ok [CText "b", CNull, CText "b"]
+--
+-- COALESCE and IFNULL (a two-argument COALESCE) answer the first non-NULL argument:
+-- > map (map (f => f [])) (compileProjections (_ => NoSuchColumn) [ECoalesce [ELit LNull, ELit LNull, ELit (LInt 3)], ECoalesce [ELit LNull, ELit LNull], ECoalesce [ELit LNull, ELit (LText "x")], ECoalesce [ELit (LInt 1), ELit (LInt 2)]])
+-- Ok [CInt 3, CNull, CText "x", CInt 1]
+--
+-- A name two columns in scope answer to is refused as `sqlite3` refuses it, with the name
+-- as written; a name no column answers to is refused too (the text is this library's,
+-- `no such column` in `sqlite3`):
+--
+-- > map (f => f []) (compileValue (_ => Ambiguous) (ECol (ColumnName { qualifier = None, column = "name" })))
+-- Err (SqlError "ambiguous column name: name")
+-- > isErr (compileValue (_ => NoSuchColumn) (ECol (ColumnName { qualifier = None, column = "name" })))
+-- True
 export
 compileValue : Resolver -> SqlExpr -> Result DbError (List Cell -> Cell)
 compileValue lookup e = compileOperand lookup e
