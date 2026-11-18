@@ -62,6 +62,7 @@ import shell.datadir.{
   EntryKind(..),
   ensureDirIn,
   entryKindIn,
+  listedEntryKindIn,
   removeEntryIn,
   replaceDurablyIn,
 }
@@ -652,16 +653,17 @@ hostedAccounts dir =
         () <- mapErr ListingFault (refuseCollision accountsDir hosted)
         Ok hosted
 
--- One directory under `accounts/`, admitted. It is listed through `accounts/`
--- before anything under it is read, so a link out of the grant is an `Err`
--- here and never reaches a `fileExists`, which would panic on it.
+-- One directory under `accounts/`, admitted. `name` comes from the one
+-- listing of `accounts/` the caller made, and is graded with `statFile` before
+-- anything under it is read, so a link out of the grant is an `Err` here and
+-- never reaches a `fileExists`, which would panic on it.
 hostedAccount : DataDir d ->
   String ->
   <FileRead d> Result ListingRefusal Account
 hostedAccount (dir@(DataDir root)) name =
   let home = accountDirOf dir name
   let path = rootOf home
-  match entryKindIn (accountsDataDir dir) name
+  match listedEntryKindIn (accountsDataDir dir) name
     Err message => Err (EntryOutsideGrant (accountEntryOf dir name) message)
     Ok EntryDirectory => mapErr ListingFault (admitAccount dir name)
     Ok _ => Err (ListingFault (noHandleMessage path root))
@@ -937,8 +939,9 @@ deletedEntryKind dir = match accountsEntryKind dir
       (EntryOutsideGrant (tombstonesDirIn dir))
       (entryKindIn (accountsDataDir dir) deletedName)
 
--- One entry of `accounts/.deleted/`, admitted. As for `hostedAccount`, it is
--- listed through its parent before anything under it is read.
+-- One entry of the one listing of `accounts/.deleted/` the caller made,
+-- admitted. As for `hostedAccount`, it is graded before anything under it is
+-- read.
 tombstoneNamed : DataDir d ->
   Set.Set String ->
   String ->
@@ -949,7 +952,7 @@ tombstoneNamed dir hosted name = do
   () <- mapErr
     (message => ListingFault "\{path} is not a tombstone: \{message}")
     (validateDid name)
-  () <- match entryKindIn (tombstonesDataDir dir) name
+  () <- match listedEntryKindIn (tombstonesDataDir dir) name
     Err message => Err (EntryOutsideGrant (tombstoneEntryOf dir name) message)
     Ok EntryFile =>
       Err (ListingFault "\{path} is not a tombstone: it is not a directory")
