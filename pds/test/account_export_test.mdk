@@ -78,7 +78,7 @@ import shell.account_export.{
 import shell.account_load.{
   LoadedAccount(..), loadBlobs, loadCredential, loadRepo
 }
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.datadir.{DataDir, EntryKind(..), dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
@@ -166,7 +166,13 @@ bareSource = LoadedAccount {
 fullSource : LoadedAccount
 fullSource = { bareSource |
   state = { bareSource.state |
-    blobs = [(cidForRaw (encodeUtf8 "blob"), "image/png", encodeUtf8 "blob")],
+    blobs = [
+      BlobRow {
+        cid = cidForRaw (encodeUtf8 "blob"),
+        mimeType = "image/png",
+        bytes = encodeUtf8 "blob",
+      },
+    ],
     preferences = [JString "p"],
     status = Some (statusComplete StatusActive),
   },
@@ -576,7 +582,13 @@ hostedIn scratch = do
   let written = repoMutationState second
   blocks <- repoExportBlocks written
   () <- persistSave home (repoCommitCid (repoLatestCommit written)) blocks
-  () <- blobFileWrite home [(cidForRaw blobBytes, "image/png", blobBytes)]
+  () <- blobFileWrite home [
+    BlobRow {
+      cid = cidForRaw blobBytes,
+      mimeType = "image/png",
+      bytes = blobBytes,
+    },
+  ]
   () <- persistPreferences home [
     jObject [("$type", JString "app.bsky.actor.defs#adultContentPref")],
   ]
