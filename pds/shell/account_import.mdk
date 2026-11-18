@@ -95,6 +95,7 @@ import shell.datadir.{
   EntryKind(..),
   ensureDirIn,
   entryKindIn,
+  listedEntryKindIn,
   requireRegularIn,
 }
 import shell.dirlock.{
@@ -104,6 +105,7 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  writtenAfter,
   writtenClause,
   writtenSentence,
 }
@@ -514,13 +516,22 @@ blobRows store =
 -- What is at `did`'s key path under `keys`, against the bundle's key. Each
 -- directory on the way is graded from its parent's listing; a `secrets/
 -- accounts/` that cannot be listed is unreadable, since the key is placed
--- under it.
+-- under it, and the refusal names that directory, not the account's entry.
 keyHere : DataDir a -> DataDir e -> String -> <FileRead a, FileRead e> KeyHere
-keyHere keys exports did = match entryKindIn keys did
+keyHere keys exports did = match listDir (rootOf keys)
+  Err message => KeyHereUnreadable "\{rootOf keys} cannot be listed: \{message}"
+  Ok names =>
+    if not (elem did names) then NoKeyHere else keyHereListed keys exports did
+
+-- `keyHere` for an account directory the listing of `keys` holds.
+keyHereListed : DataDir a ->
+  DataDir e ->
+  String ->
+  <FileRead a, FileRead e> KeyHere
+keyHereListed keys exports did = match listedEntryKindIn keys did
   Err message =>
     KeyHereUnreadable
       "\{accountSecretsEntryOf keys did} cannot be examined: \{message}"
-  Ok EntryAbsent => NoKeyHere
   Ok EntryDirectory =>
     let secrets = accountSecretsOf keys did
     match entryKindIn secrets "key.hex"
@@ -683,9 +694,9 @@ refusalText _ (ImportDataDir message) = message
 refusalText _ (ImportLayoutUnreadable message) = message
 refusalText at (ImportLegacyLayout names) =
   "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText _ (ImportListingRefused message) = message
-refusalText _ (ImportEntryOutside path message) =
-  listingRefusalMessage (EntryOutsideGrant path message)
+refusalText at (ImportListingRefused message) = writtenAfter at message
+refusalText at (ImportEntryOutside path message) =
+  writtenAfter at (listingRefusalMessage (EntryOutsideGrant path message))
 refusalText at (ImportAlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists), and an import never replaces a hosted account. To restore it from this bundle, delete it, start the server once and stop it, remove its tombstone, then import; \{writtenClause at}"
 refusalText at (ImportTombstoned did name announcedHere) =

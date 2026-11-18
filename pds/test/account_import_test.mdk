@@ -520,6 +520,46 @@ test "the success line names the account, what the next start announces and no #
           LockAcquired)),
   ]
 
+test "the listing and key refusals say that nothing was written, once, whatever their message ends in" = expectAll
+  [
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing was written"
+      (accountImportRefusalMessage
+        (ImportListingRefused "data/accounts/D/status: unreadable.")),
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing but the lock was written"
+      (accountImportRefusalMessage
+        (ImportRefusedUnderLock
+          (ImportListingRefused "data/accounts/D/status: unreadable"))),
+    expectSatisfies
+      "a link out of the grant ends with the remedy and the sentence"
+      (contains "or remove the link. Nothing was written")
+      (accountImportRefusalMessage
+        (ImportEntryOutside "data/accounts/D" "outside the grant")),
+  ]
+
+test "a secrets/accounts/ that cannot be listed is named as the directory, not as the account's entry under it" = expectInScratch
+  (dir =>
+    let keys = dataDirAt "\{dir}/secrets/accounts"
+    let observed =
+      observeAccountImport
+        (dataDirAt "\{dir}/data")
+        keys
+        (dataDirAt "\{dir}/exports")
+        didImported
+    match observed.key
+      KeyHereUnreadable message => expectAll [
+        expectSatisfies
+          "the directory is named"
+          (contains "\{dir}/secrets/accounts/ cannot be listed")
+          message,
+        expectSatisfies
+          "the account's entry is not"
+          (text => not (contains didImported text))
+          message,
+      ]
+      other => fail "expected KeyHereUnreadable, got \{debug other}")
+
 test "the success output says how the data lock was taken before the account line, as every other verb does" =
   expectAll
     (map
