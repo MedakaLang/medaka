@@ -1982,42 +1982,78 @@ seedFactsFacts () = do
       "-c", seedFactsScript, "sh", dir, seedBlob
     ])
 
--- The fields of one seed's line; a missing field reads as `?`.
-factAt : Int -> List String -> String
-factAt i fs = optionOr "?" (get i fs)
+-- What `sqlite3` answered for one seed; a field it could not answer (`?`, or a
+-- short line) is `None`.
+data SeedFacts = SeedFacts {
+  factSeed : String,
+  factIndexes : Option String,
+  factCollations : Option String,
+  factDefaults : Option String,
+  factEntries : Option String,
+  factJournal : Option String,
+  factEncoding : Option String,
+  factIntegrity : Option String,
+}
 
-holdsCount : String -> Bool
-holdsCount n = n /= "0" && n /= "?"
+-- The tab-separated line of `seedFactsScript`, read once.
+parseSeedFacts : List String -> SeedFacts
+parseSeedFacts fs = SeedFacts {
+  factSeed = optionOr "" (get 0 fs),
+  factIndexes = answered (get 1 fs),
+  factCollations = answered (get 2 fs),
+  factDefaults = answered (get 3 fs),
+  factEntries = answered (get 4 fs),
+  factJournal = answered (get 5 fs),
+  factEncoding = answered (get 6 fs),
+  factIntegrity = answered (get 7 fs),
+}
+
+answered : Option String -> Option String
+answered (Some "?") = None
+answered a = a
+
+holdsCount : Option String -> Bool
+holdsCount None = False
+holdsCount (Some n) = n /= "0"
 
 -- A write-ahead log or a text encoding other than UTF-8: the library cannot
 -- open the seed.
-seedUnopenable : List String -> Bool
-seedUnopenable fs =
-  factAt 5 fs == "wal" || not (any (== factAt 6 fs) ["UTF-8", "?"])
+seedUnopenable : SeedFacts -> Bool
+seedUnopenable f =
+  f.factJournal == Some "wal"
+    || (match f.factEncoding
+      None => False
+      Some enc => enc /= "UTF-8")
 
-seedWriteBlocked : List String -> Bool
-seedWriteBlocked fs =
-  any holdsCount (map (i => factAt i fs) [1, 2, 3, 4]) || seedUnopenable fs
+seedWriteBlocked : SeedFacts -> Bool
+seedWriteBlocked f =
+  any holdsCount [
+      f.factIndexes,
+      f.factCollations,
+      f.factDefaults,
+      f.factEntries,
+    ]
+    || seedUnopenable f
 
 -- Each seed: listed in `writeBlockedSeeds` exactly when `sqlite3` shows it holds
 -- one of the things the library refuses to write over; listed in
 -- `unopenableSeeds` exactly when it is a log or not UTF-8; listed in
 -- `corruptSeeds` exactly when `integrity_check` does not answer `ok`.
-seedFactRow : List String -> List (String, Expectation)
-seedFactRow fs =
-  let n = factAt 0 fs
+seedFactRow : SeedFacts -> List (String, Expectation)
+seedFactRow f =
+  let n = f.factSeed
   [
     (
       "seed \{n}: writeBlockedSeeds",
-      expectEqual (seedWriteBlocked fs) (any (== n) writeBlockedSeeds),
+      expectEqual (seedWriteBlocked f) (any (== n) writeBlockedSeeds),
     ),
     (
       "seed \{n}: unopenableSeeds",
-      expectEqual (seedUnopenable fs) (any (== n) unopenableSeeds),
+      expectEqual (seedUnopenable f) (any (== n) unopenableSeeds),
     ),
     (
       "seed \{n}: corruptSeeds",
-      expectEqual (factAt 7 fs /= "ok") (any (== n) corruptSeeds),
+      expectEqual (f.factIntegrity /= Some "ok") (any (== n) corruptSeeds),
     ),
   ]
 
@@ -2030,8 +2066,8 @@ gradeSeedFacts : Result String String -> Expectation
 gradeSeedFacts (Err e) =
   Fail e "the seed facts ran" "the seed facts did not run"
 gradeSeedFacts (Ok out) =
-  let rows = map (split "\t") (outLines out)
-  let names = map (factAt 0) rows
+  let rows = map (l => parseSeedFacts (split "\t" l)) (outLines out)
+  let names = map (f => f.factSeed) rows
   expectAll [
     expectEqual (length corpusSeeds) (length rows),
     seedListRow names writeBlockedSeeds,
