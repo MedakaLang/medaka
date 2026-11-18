@@ -11,7 +11,7 @@
 
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.sqlast.{CmpOp(..), Select, SqlExpr(..)}
+import lib.sqlast.{Select}
 import lib.sqlbuild.{
   eAdd, eAnd, eColInt, eColText, eDiv, eEq, eGe, eGt, eIsNull, eLitI, eLitT,
   eLt, eMod, eMul, eNotNull, eOr, selectFrom, withLimit, withOffset,

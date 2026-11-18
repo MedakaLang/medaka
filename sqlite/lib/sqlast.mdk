@@ -489,9 +489,8 @@ export
 dumpExpr : SqlExpr -> String
 dumpExpr (ECol name) = "ECol \{columnText name}"
 dumpExpr (ELit l) = "ELit (\{dumpLiteral l})"
-dumpExpr (EBin op l r) = "EBin \{dumpCmp op} (\{dumpExpr l}) (\{dumpExpr r})"
-dumpExpr (EArith op l r) =
-  "EArith \{dumpArith op} (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (EBin op l r) = "EBin \{debug op} (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (EArith op l r) = "EArith \{debug op} (\{dumpExpr l}) (\{dumpExpr r})"
 dumpExpr (EConcat l r) = "EConcat (\{dumpExpr l}) (\{dumpExpr r})"
 dumpExpr (EAnd l r) = "EAnd (\{dumpExpr l}) (\{dumpExpr r})"
 dumpExpr (EOr l r) = "EOr (\{dumpExpr l}) (\{dumpExpr r})"
@@ -511,10 +510,10 @@ dumpExpr (ECoalesce es) = "ECoalesce [\{join ", " (map dumpExpr es)}]"
 dumpExpr (EFn name args) = "EFn \{name} [\{join ", " (map dumpExpr args)}]"
 
 dumpCaseWhens : List (SqlExpr, SqlExpr) -> String
-dumpCaseWhens [] = ""
-dumpCaseWhens [(c, r)] = "((\{dumpExpr c}), (\{dumpExpr r}))"
-dumpCaseWhens ((c, r) :: rest) =
-  "((\{dumpExpr c}), (\{dumpExpr r})), \{dumpCaseWhens rest}"
+dumpCaseWhens whens = join ", " (map dumpWhen whens)
+
+dumpWhen : (SqlExpr, SqlExpr) -> String
+dumpWhen (c, r) = "((\{dumpExpr c}), (\{dumpExpr r}))"
 
 dumpCaseElse : Option SqlExpr -> String
 dumpCaseElse None = "None"
@@ -538,18 +537,3 @@ dumpLiteral (LFloat f) = "LFloat \{f}"
 dumpLiteral (LText s) = "LText \{literalSql (LText s)}"
 dumpLiteral (LBlob b) = "LBlob \{literalSql (LBlob b)}"
 dumpLiteral LNull = "LNull"
-
-dumpCmp : CmpOp -> String
-dumpCmp OpEq = "OpEq"
-dumpCmp OpNe = "OpNe"
-dumpCmp OpLt = "OpLt"
-dumpCmp OpLe = "OpLe"
-dumpCmp OpGt = "OpGt"
-dumpCmp OpGe = "OpGe"
-
-dumpArith : ArithOp -> String
-dumpArith AAdd = "AAdd"
-dumpArith ASub = "ASub"
-dumpArith AMul = "AMul"
-dumpArith ADiv = "ADiv"
-dumpArith AMod = "AMod"

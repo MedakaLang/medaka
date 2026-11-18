@@ -39,7 +39,6 @@ import lib.sqlast.{
   Join(..),
   Select(..),
   Compound(..),
-  Expr(..),
   bareColumn,
   qualifiedColumn,
   columnText,
