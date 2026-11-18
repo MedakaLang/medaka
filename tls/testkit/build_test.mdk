@@ -32,7 +32,8 @@ import testkit.build.{
   vectorOfParts,
 }
 import testkit.rfc8448.{
-  Block(..), RecordPair(..), recordsOf, withVendoredBlocks
+  Block(..), RecordPair(..), isMessageField, isWholeMessage, recordsOf,
+  withVendoredBlocks
 }
 import xcrypto.testkit.wycheproof.{asBytes, expectRows}
 
@@ -290,7 +291,7 @@ byteOf i b = (B.toArray b)[i]
 test "vendored: the 39 whole message blocks are rebuilt from their type and body, byte for byte" = withVendoredBlocks
   (blocks =>
     let named = filter (b => isMessageField b.field) blocks
-    let whole = filter (b => isWhole b.content) named
+    let whole = filter (b => isWholeMessage b.content) named
     expectAll [
       expectEqual 40 (length named),
       expectEqual 39 (length whole),
@@ -298,21 +299,3 @@ test "vendored: the 39 whole message blocks are rebuilt from their type and body
         (map (b => b.content) whole)
         (map (b => handshakeOf (byteOf 0 b.content) (B.drop 4 b.content)) whole),
     ])
-
--- | Whether `b` is the field name of a handshake message block.
-isMessageField : String -> Bool
-isMessageField f = any (== f) [
-  "ClientHello",
-  "ServerHello",
-  "EncryptedExtensions",
-  "Certificate",
-  "CertificateRequest",
-  "CertificateVerify",
-  "Finished",
-  "NewSessionTicket",
-  "EndOfEarlyData",
-]
-
--- | Whether the length in the header of `b` is the bytes after the header.
-isWhole : Bytes -> Bool
-isWhole b = byteOf 1 b * 65536 + byteOf 2 b * 256 + byteOf 3 b == B.length b - 4

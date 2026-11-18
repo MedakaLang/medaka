@@ -1,0 +1,889 @@
+{- | `lib.handshake`: the message header, the size bounds and the reassembly
+   of messages from fragments.
+
+   The vendored rows feed the 24 handshake payloads of RFC 8448 to a
+   `Joiner` whole, one byte at a time and cut at every offset, and hold the
+   frames against the 39 whole message blocks the text prints. A payload's
+   expected messages are cut from its own header bytes by a splitter in this
+   file, so nothing is read back from the code under test. The constructed
+   rows are RFC 8446 § 4 and § 5.1 and the size bounds of the codec at their
+   edges, each refusal beside the accepted input one step away. Rows titled
+   `domain:` are pure and also run under the interpreter (`medaka test
+   --engines eval,native --filter domain:`); rows that read a vendored file
+   are `vendored:`, rows over 2^16 bytes are `large:` and the timed ones
+   `scaling:`, native only. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{indexed, reverse}
+import test.{Expectation, expectAll, expectEqual, expectTrue}
+import testkit.build.{handshakeOf}
+import testkit.rfc8448.{
+  Block(..), RecordPair(..), isMessageField, isWholeMessage, recordsOf,
+  withVendoredBlocks
+}
+import x509.testkit.shared.{digest, expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.codec_error.{CodecError(..)}
+import lib.handshake.{
+  Frame(..),
+  HandshakeType(..),
+  Joiner,
+  emptyJoiner,
+  frameBytes,
+  handshakeTypeCode,
+  isAligned,
+  maxMessage,
+  popFrame,
+  pushFragment,
+}
+
+-- # The census of RFC 8448 (the vendored text)
+
+-- | The handshake payloads of the vendored text.
+vendoredPayloadCount : Int
+vendoredPayloadCount = 24
+
+-- | The messages those payloads hold.
+vendoredMessageCount : Int
+vendoredMessageCount = 40
+
+-- | The blocks of the text that are whole handshake messages.
+wholeMessageBlockCount : Int
+wholeMessageBlockCount = 39
+
+-- # Helpers (test-local)
+
+-- | The ten types a message may have on the wire.
+wireTypes : List HandshakeType
+wireTypes = [
+  ClientHelloType,
+  ServerHelloType,
+  NewSessionTicketType,
+  EndOfEarlyDataType,
+  EncryptedExtensionsType,
+  CertificateType,
+  CertificateRequestType,
+  CertificateVerifyType,
+  FinishedType,
+  KeyUpdateType,
+]
+
+-- | The first `n` bytes of the public pattern.
+pat : Int -> Bytes
+pat n = pattern 1 n
+
+-- | The byte of `b` at `i`.
+byteOf : Int -> Bytes -> Int
+byteOf i b = (B.toArray b)[i]
+
+-- | Every fragment pushed in order.
+pushAll : List Bytes -> Joiner -> Result CodecError Joiner
+pushAll [] j = Ok j
+pushAll (f :: fs) j = match pushFragment f j
+  Err e => Err e
+  Ok j2 => pushAll fs j2
+
+-- | Every frame the joiner holds, in order, and the joiner after them.
+popAll : Joiner -> List Frame -> Result CodecError (List Frame, Joiner)
+popAll j acc = match popFrame j
+  Err e => Err e
+  Ok None => Ok (reverse acc, j)
+  Ok (Some (f, rest)) => popAll rest (f :: acc)
+
+-- | The frames of `fragments` pushed in order and popped to the end, and
+-- whether nothing is left buffered.
+framesOf : List Bytes -> Result CodecError (List Frame, Bool)
+framesOf fragments = do
+  j <- pushAll fragments emptyJoiner
+  (frames, rest) <- popAll j []
+  Ok (frames, isAligned rest)
+
+-- | A frame as numbers and bytes: the type's code, the body, the encoding.
+shape : Frame -> (Int, Bytes, Bytes)
+shape f = (handshakeTypeCode f.msgType, f.body, f.encoding)
+
+-- | `framesOf` with every frame as `shape`.
+shapesOf : List Bytes -> Result CodecError (List (Int, Bytes, Bytes), Bool)
+shapesOf fragments =
+  map ((frames, aligned) => (map shape frames, aligned)) (framesOf fragments)
+
+-- | `framesOf` with every frame as the digest of its encoding.
+digestsOf : List Bytes -> Result CodecError (List (Int, (Int, Int)), Bool)
+digestsOf fragments =
+  map
+    ((frames, aligned) => (
+      map (f => (handshakeTypeCode f.msgType, digest f.encoding)) frames,
+      aligned,
+    ))
+    (framesOf fragments)
+
+-- | The shape of the message whose encoding is `enc`, from its own header.
+shapeOfEncoding : Bytes -> (Int, Bytes, Bytes)
+shapeOfEncoding enc = (byteOf 0 enc, B.drop 4 enc, enc)
+
+-- | The messages of a payload cut by their own headers: byte 0 is the
+-- type, bytes 1 to 3 the length.
+splitMessages : Bytes -> List Bytes
+splitMessages b =
+  if B.length b == 0 then
+    []
+  else
+    let size = 4 + byteOf 1 b * 65536 + byteOf 2 b * 256 + byteOf 3 b
+    B.take size b :: splitMessages (B.drop size b)
+
+-- | The error of a push, or the frames and alignment of what was pushed.
+pushed : List Bytes -> Result CodecError Bool
+pushed fragments = map isAligned (pushAll fragments emptyJoiner)
+
+-- | `b` as `n`-byte fragments, the last one the shorter.
+chunksOf : Int -> Bytes -> List Bytes
+chunksOf n b =
+  map
+    (i => B.sliceClamped (i * n) ((i + 1) * n) b)
+    [0..(B.length b + n - 1) / n]
+
+-- | `b` as one-byte fragments.
+oneByteFragments : Bytes -> List Bytes
+oneByteFragments b = chunksOf 1 b
+
+-- | A message of a type, from its code and its body's bytes.
+messageOf : HandshakeType -> List Int -> Bytes
+messageOf t xs = handshakeOf (handshakeTypeCode t) (asBytes xs)
+
+-- # The header and its bounds
+
+test "domain: the ten types of Appendix B.3 read from their headers, with their bodies and encodings" =
+  expectRows
+    (map
+      (t => (
+        display t,
+        expectEqual
+          (Ok (
+            [(handshakeTypeCode t, asBytes [7, 8, 9], messageOf t [7, 8, 9])],
+            True,
+          ))
+          (shapesOf [messageOf t [7, 8, 9]]),
+      ))
+      wireTypes)
+
+test "domain: a header whose type is not one of the ten, or whose length is over its bound, is refused as soon as the four bytes are there" = expectRows
+  [
+    (
+      "01 ff ff ff (ClientHello of 2^24 - 1)",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 16777215 65536))
+        (pushed [asBytes [0x01, 0xff, 0xff, 0xff]]),
+    ),
+    (
+      "0b 04 00 01 (Certificate of 2^18 + 1)",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 262145 262144))
+        (pushed [asBytes [0x0b, 4, 0, 1]]),
+    ),
+    (
+      "08 01 00 01 (EncryptedExtensions of 2^16 + 1)",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 65537 65536))
+        (pushed [asBytes [0x08, 1, 0, 1]]),
+    ),
+    (
+      "01 01 00 01 (ClientHello of 2^16 + 1)",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 65537 65536))
+        (pushed [asBytes [0x01, 1, 0, 1]]),
+    ),
+    (
+      "fe 00 00 20 (message_hash, never on the wire)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 254))
+        (pushed [asBytes [0xfe, 0, 0, 0x20]]),
+    ),
+    (
+      "fe 00 00 20 + 32 bytes in one fragment",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 254))
+        (pushed [B.concat [asBytes [0xfe, 0, 0, 0x20], pat 32]]),
+    ),
+    (
+      "a message_hash that frameBytes wrote",
+      expectEqual (Err (UnexpectedHandshakeType 0 "msg_type" 254)) (do
+        bytes <- frameBytes MessageHashType (pat 32)
+        pushed [bytes]),
+    ),
+    (
+      "03 00 00 00 (hello_verify_request, reserved)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 3))
+        (pushed [asBytes [3, 0, 0, 0]]),
+    ),
+    (
+      "06 00 00 00 (hello_retry_request, reserved)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 6))
+        (pushed [asBytes [6, 0, 0, 0]]),
+    ),
+    (
+      "00 00 00 00 (hello_request, reserved)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 0))
+        (pushed [asBytes [0, 0, 0, 0]]),
+    ),
+    (
+      "ff 00 00 00",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 255))
+        (pushed [asBytes [0xff, 0, 0, 0]]),
+    ),
+    (
+      "09 00 00 00 (unassigned)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 9))
+        (pushed [asBytes [9, 0, 0, 0]]),
+    ),
+    (
+      "0e 00 00 00 (server_hello_done, reserved)",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 14))
+        (pushed [asBytes [0x0e, 0, 0, 0]]),
+    ),
+  ]
+
+test "domain: a header whose length is at its bound is accepted, and nothing is judged before four bytes are there" = expectRows
+  [
+    (
+      "01 00 ff ff (ClientHello of 2^16 - 1), header alone",
+      expectEqual (Ok False) (pushed [asBytes [0x01, 0, 0xff, 0xff]]),
+    ),
+    (
+      "01 01 00 00 (ClientHello of 2^16), header alone",
+      expectEqual (Ok False) (pushed [asBytes [0x01, 1, 0, 0]]),
+    ),
+    (
+      "0b 04 00 00 (Certificate of 2^18), header alone",
+      expectEqual (Ok False) (pushed [asBytes [0x0b, 4, 0, 0]]),
+    ),
+    (
+      "08 01 00 00 (EncryptedExtensions of 2^16), header alone",
+      expectEqual (Ok False) (pushed [asBytes [0x08, 1, 0, 0]]),
+    ),
+    (
+      "0b 03 ff ff (Certificate of 2^18 - 1), header alone",
+      expectEqual (Ok False) (pushed [asBytes [0x0b, 3, 0xff, 0xff]]),
+    ),
+    (
+      "fe 00 00, three bytes of a type that is never accepted",
+      expectEqual (Ok False) (pushed [asBytes [0xfe, 0, 0]]),
+    ),
+    (
+      "01 ff ff, three bytes of a length over its bound",
+      expectEqual (Ok False) (pushed [asBytes [0x01, 0xff, 0xff]]),
+    ),
+    (
+      "14 00 00 00 (Finished of 0), a whole message",
+      expectEqual (Ok False) (pushed [asBytes [0x14, 0, 0, 0]]),
+    ),
+  ]
+
+test "domain: the bound of each type is 2^16, and 2^18 for Certificate" = expectAll
+  [
+    expectEqual 262144 (maxMessage CertificateType),
+    expectRows
+      (map
+        (t => (display t, expectEqual 65536 (maxMessage t)))
+        [
+          ClientHelloType,
+          ServerHelloType,
+          NewSessionTicketType,
+          EndOfEarlyDataType,
+          EncryptedExtensionsType,
+          CertificateRequestType,
+          CertificateVerifyType,
+          FinishedType,
+          KeyUpdateType,
+          MessageHashType,
+        ]),
+  ]
+
+test "large: a Certificate of 2^18 bytes and an EncryptedExtensions of 2^16 are read whole, one byte over each is refused" = expectRows
+  [
+    (
+      "0b 04 00 00 + 2^18 bytes",
+      expectEqual
+        (Ok ([(11, digest (handshakeOf 11 (pat 262144)))], True))
+        (digestsOfEncodings [handshakeOf 11 (pat 262144)]),
+    ),
+    (
+      "08 01 00 00 + 2^16 bytes",
+      expectEqual
+        (Ok ([(8, digest (handshakeOf 8 (pat 65536)))], True))
+        (digestsOfEncodings [handshakeOf 8 (pat 65536)]),
+    ),
+    (
+      "0b 04 00 01 + 2^18 + 1 bytes",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 262145 262144))
+        (pushed [handshakeOf 11 (pat 262145)]),
+    ),
+    (
+      "08 01 00 01 + 2^16 + 1 bytes",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 65537 65536))
+        (pushed [handshakeOf 8 (pat 65537)]),
+    ),
+  ]
+
+-- | `digestsOf` with the type's code only.
+digestsOfEncodings : List Bytes ->
+  Result CodecError (List (Int, (Int, Int)), Bool)
+digestsOfEncodings = digestsOf
+
+-- # Reassembly
+
+test "domain: a message is whole when its last byte arrives, however the bytes were split" = expectRows
+  [
+    (
+      "the header, then the body",
+      expectEqual
+        (Ok ([(20, asBytes [1, 2], messageOf FinishedType [1, 2])], True))
+        (shapesOf [asBytes [0x14, 0, 0, 2], asBytes [1, 2]]),
+    ),
+    (
+      "the header and one body byte, then the last",
+      expectEqual
+        (Ok ([(20, asBytes [1, 2], messageOf FinishedType [1, 2])], True))
+        (shapesOf [asBytes [0x14, 0, 0, 2, 1], asBytes [2]]),
+    ),
+    (
+      "a header split 1 + 1 + 2, the body after",
+      expectEqual
+        (Ok ([(20, asBytes [1, 2], messageOf FinishedType [1, 2])], True))
+        (shapesOf [asBytes [0x14], asBytes [0], asBytes [0, 2], asBytes [1, 2]]),
+    ),
+    (
+      "a header split 1 + 1 + 2 with its body in the last fragment",
+      expectEqual
+        (Ok ([(20, asBytes [1, 2], messageOf FinishedType [1, 2])], True))
+        (shapesOf [asBytes [0x14], asBytes [0], asBytes [0, 2, 1, 2]]),
+    ),
+    (
+      "a header split 3 + 1",
+      expectEqual
+        (Ok ([(20, asBytes [1, 2], messageOf FinishedType [1, 2])], True))
+        (shapesOf [asBytes [0x14, 0, 0], asBytes [2, 1, 2]]),
+    ),
+    (
+      "a header split 2 + 2 with an empty fragment between",
+      expectEqual
+        (Ok ([(20, asBytes [1, 2], messageOf FinishedType [1, 2])], True))
+        (shapesOf [
+          asBytes [0x14, 0],
+          asBytes [],
+          asBytes [0, 2],
+          asBytes [1, 2],
+        ]),
+    ),
+    (
+      "a message ends where its fragment ends, and one begins in the next",
+      expectEqual
+        (Ok (
+          [
+            (20, asBytes [1, 2], messageOf FinishedType [1, 2]),
+            (20, asBytes [3], messageOf FinishedType [3]),
+          ],
+          True,
+        ))
+        (shapesOf [
+          asBytes [0x14, 0, 0, 2, 1, 2],
+          asBytes [0x14, 0, 0, 1, 3],
+        ]),
+    ),
+    (
+      "two messages and a half in one fragment",
+      expectEqual
+        (Ok (
+          [
+            (20, asBytes [1, 2], messageOf FinishedType [1, 2]),
+            (24, asBytes [1], messageOf KeyUpdateType [1]),
+          ],
+          False,
+        ))
+        (shapesOf [asBytes [0x14, 0, 0, 2, 1, 2, 0x18, 0, 0, 1, 1, 0x14, 0, 0]]),
+    ),
+    (
+      "a message with no body",
+      expectEqual
+        (Ok ([(20, asBytes [], asBytes [0x14, 0, 0, 0])], True))
+        (shapesOf [asBytes [0x14, 0, 0, 0]]),
+    ),
+    (
+      "nothing pushed",
+      expectEqual (Ok ([], True)) (shapesOf []),
+    ),
+    (
+      "empty fragments only",
+      expectEqual (Ok ([], True)) (shapesOf [asBytes [], asBytes []]),
+    ),
+  ]
+
+test "domain: a header split over three fragments is judged when its fourth byte arrives, and not before" = expectRows
+  [
+    (
+      "01 ff ff ff split 1 + 1 + 2: the first two pushes are accepted",
+      expectEqual (Ok False) (pushed [asBytes [1], asBytes [0xff]]),
+    ),
+    (
+      "the third push, with three header bytes, is accepted",
+      expectEqual
+        (Ok False)
+        (pushed [asBytes [1], asBytes [0xff], asBytes [0xff]]),
+    ),
+    (
+      "the fourth byte is refused",
+      expectEqual
+        (Err (MessageTooLarge 1 "length" 16777215 65536))
+        (pushed [asBytes [1], asBytes [0xff], asBytes [0xff, 0xff]]),
+    ),
+    (
+      "fe 00 00 20 split 1 + 1 + 2: refused with the last fragment",
+      expectEqual
+        (Err (UnexpectedHandshakeType 0 "msg_type" 254))
+        (pushed [asBytes [0xfe], asBytes [0], asBytes [0, 0x20]]),
+    ),
+    (
+      "fe pushed alone is not judged yet",
+      expectEqual (Ok False) (pushed [asBytes [0xfe]]),
+    ),
+    (
+      "01 00 ff ff split the same way is accepted",
+      expectEqual
+        (Ok False)
+        (pushed [asBytes [1], asBytes [0], asBytes [0xff, 0xff]]),
+    ),
+  ]
+
+test "domain: a header that follows a popped message is judged when it comes to the front, with its offset in the stream" = expectRows
+  [
+    (
+      "a bad type after a whole message: the push is accepted, the second pop refuses",
+      expectEqual
+        (Err (UnexpectedHandshakeType 4 "msg_type" 255))
+        (framesOf [asBytes [0x14, 0, 0, 0, 0xff, 0, 0, 0]]),
+    ),
+    (
+      "a length over its bound after a whole message",
+      expectEqual
+        (Err (MessageTooLarge 5 "length" 16777215 65536))
+        (framesOf [asBytes [0x14, 0, 0, 0, 0x01, 0xff, 0xff, 0xff]]),
+    ),
+    (
+      "the same after a message of 3 body bytes, at offset 7",
+      expectEqual
+        (Err (UnexpectedHandshakeType 7 "msg_type" 254))
+        (framesOf [asBytes [0x14, 0, 0, 3, 1, 2, 3, 0xfe, 0, 0, 0x20]]),
+    ),
+    (
+      "a good header after a whole message is read",
+      expectEqual
+        (Ok (
+          [
+            (20, asBytes [], asBytes [0x14, 0, 0, 0]),
+            (24, asBytes [1], asBytes [0x18, 0, 0, 1, 1]),
+          ],
+          True,
+        ))
+        (shapesOf [asBytes [0x14, 0, 0, 0, 0x18, 0, 0, 1, 1]]),
+    ),
+  ]
+
+test "domain: isAligned is true only when no byte is buffered" = expectRows [
+  (
+    "nothing pushed",
+    expectEqual (Ok True) (pushed []),
+  ),
+  (
+    "one header byte",
+    expectEqual (Ok False) (pushed [asBytes [0x0f]]),
+  ),
+  (
+    "two header bytes",
+    expectEqual (Ok False) (pushed [asBytes [0x0f, 0]]),
+  ),
+  (
+    "three header bytes",
+    expectEqual (Ok False) (pushed [asBytes [0x0f, 0, 0]]),
+  ),
+  (
+    "the four header bytes of a message with a body",
+    expectEqual (Ok False) (pushed [asBytes [0x0f, 0, 0, 2]]),
+  ),
+  (
+    "all but one byte of the message",
+    expectEqual (Ok False) (pushed [asBytes [0x0f, 0, 0, 2, 0xaa]]),
+  ),
+  (
+    "the whole message pushed and not yet popped",
+    expectEqual (Ok False) (pushed [asBytes [0x0f, 0, 0, 2, 0xaa, 0xbb]]),
+  ),
+  (
+    "the whole message popped",
+    expectEqual
+      (Ok (1, True))
+      (map
+        ((frames, aligned) => (length frames, aligned))
+        (framesOf [asBytes [0x0f, 0, 0, 2, 0xaa, 0xbb]])),
+  ),
+  (
+    "a whole message and one byte of the next, both popped that can be",
+    expectEqual
+      (Ok (1, False))
+      (map
+        ((frames, aligned) => (length frames, aligned))
+        (framesOf [asBytes [0x0f, 0, 0, 2, 0xaa, 0xbb, 0x14]])),
+  ),
+  (
+    "the empty joiner",
+    expectTrue (isAligned emptyJoiner),
+  ),
+]
+
+test "domain: popFrame gives nothing until the message is whole and changes nothing when it gives nothing" = expectRows
+  [
+    (
+      "an empty joiner",
+      expectEqual (Ok None) (map (map shapeOfPop) (popFrame emptyJoiner)),
+    ),
+    (
+      "the header and half the body, popped twice",
+      expectEqual (Ok [None, None]) (do
+        j <- pushFragment (asBytes [0x14, 0, 0, 2, 1]) emptyJoiner
+        first <- popFrame j
+        second <- popFrame j
+        Ok [map shapeOfPop first, map shapeOfPop second]),
+    ),
+    (
+      "then the last byte, popped once, then none",
+      expectEqual (Ok [
+        Some (20, asBytes [1, 2], messageOf FinishedType [1, 2]),
+        None,
+      ]) (do
+        j <- pushFragment (asBytes [0x14, 0, 0, 2, 1]) emptyJoiner
+        whole <- pushFragment (asBytes [2]) j
+        first <- popFrame whole
+        match first
+          None => Ok [None]
+          Some (f, rest) => do
+            second <- popFrame rest
+            Ok [Some (shape f), map shapeOfPop second]),
+    ),
+    (
+      "the joiner pushed to is not changed by the push",
+      expectEqual (Ok (
+        None,
+        Some (20, asBytes [], asBytes [0x14, 0, 0, 0]),
+      )) (do
+        before <- pushFragment (asBytes [0x14, 0]) emptyJoiner
+        after <- pushFragment (asBytes [0, 0]) before
+        a <- popFrame before
+        b <- popFrame after
+        Ok (map shapeOfPop a, map shapeOfPop b)),
+    ),
+  ]
+
+-- | A pop's frame as a shape, its joiner left out.
+shapeOfPop : (Frame, Joiner) -> (Int, Bytes, Bytes)
+shapeOfPop (f, _) = shape f
+
+-- # Writing
+
+test "domain: frameBytes writes the type, a three-byte length and the body" = expectRows
+  [
+    (
+      "Finished with an empty body",
+      expectEqual
+        (Ok (asBytes [0x14, 0, 0, 0]))
+        (frameBytes FinishedType (asBytes [])),
+    ),
+    (
+      "Finished with 32 bytes",
+      expectEqual
+        (Ok (B.concat [asBytes [0x14, 0, 0, 0x20], pat 32]))
+        (frameBytes FinishedType (pat 32)),
+    ),
+    (
+      "KeyUpdate with one byte",
+      expectEqual
+        (Ok (asBytes [0x18, 0, 0, 1, 1]))
+        (frameBytes KeyUpdateType (asBytes [1])),
+    ),
+    (
+      "message_hash with 32 bytes, for the key schedule",
+      expectEqual
+        (Ok (B.concat [asBytes [0xfe, 0, 0, 0x20], pat 32]))
+        (frameBytes MessageHashType (pat 32)),
+    ),
+    (
+      "a body of 300 bytes has the length 00 01 2c",
+      expectEqual
+        (Ok (B.concat [asBytes [0x01, 0, 1, 0x2c], pat 300]))
+        (frameBytes ClientHelloType (pat 300)),
+    ),
+  ]
+
+test "large: frameBytes writes a body of 2^16 bytes behind the length 01 00 00" =
+  expectEqual
+    (Ok (digest (B.concat [asBytes [0x0b, 1, 0, 0], pat 65536])))
+    (map digest (frameBytes CertificateType (pat 65536)))
+
+test "domain: what frameBytes writes for each wire type, a joiner reads back with the type and the body" =
+  expectRows
+    (map
+      (t => (
+        display t,
+        expectEqual (Ok (
+          [(handshakeTypeCode t, pat 300, messageOf' t)],
+          True,
+        )) (do
+          bytes <- frameBytes t (pat 300)
+          shapesOf [bytes]),
+      ))
+      wireTypes)
+
+-- | The encoding of a message of `t` with 300 bytes of the pattern.
+messageOf' : HandshakeType -> Bytes
+messageOf' t = B.concat [asBytes [handshakeTypeCode t, 0, 1, 0x2c], pat 300]
+
+test "large: frameBytes refuses a body of 2^24 bytes and writes one of 2^24 - 1" = expectRows
+  [
+    (
+      "2^24 bytes",
+      expectEqual
+        (Err (1, "length", 16777216))
+        (refusal (frameBytes CertificateType (pat 16777216))),
+    ),
+    (
+      "2^24 - 1 bytes",
+      expectEqual
+        (Ok (16777215 + 4))
+        (map B.length (refusal (frameBytes CertificateType (pat 16777215)))),
+    ),
+  ]
+
+-- | The offset, field and value of a writer's refusal, or what it wrote.
+refusal : Result CodecError a -> Result (Int, String, Int) a
+refusal (Ok x) = Ok x
+refusal (Err (Unencodable at field v _)) = Err (at, field, v)
+refusal (Err _) = Err (-1, "not a writer refusal", 0)
+
+-- # The vendored payloads
+
+-- | The handshake payloads of the vendored text, in order.
+withPayloads : (List Bytes -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withPayloads check = withVendoredBlocks (blocks =>
+  check
+    (map
+      (p => p.payload)
+      (filter (p => p.sending == "send handshake record:") (recordsOf blocks))))
+
+-- | The shapes of every message of `payload`, cut by its own headers.
+expectedShapes : Bytes -> List (Int, Bytes, Bytes)
+expectedShapes payload = map shapeOfEncoding (splitMessages payload)
+
+-- | `payload` cut in two at `k`.
+splitAt2 : Bytes -> Int -> List Bytes
+splitAt2 payload k = [B.take k payload, B.drop k payload]
+
+test "vendored: the 24 handshake payloads hold 40 messages, each cut from its header's own bytes" = withPayloads
+  (payloads => expectAll [
+    expectEqual vendoredPayloadCount (length payloads),
+    expectEqual
+      vendoredMessageCount
+      (sum (map (p => length (splitMessages p)) payloads)),
+  ])
+
+test "vendored: each payload fed whole gives its messages, with the type, body and encoding of each" = withPayloads
+  (payloads => expectAll [
+    expectEqual vendoredPayloadCount (length payloads),
+    expectRows
+      (map
+        ((i, p) => (
+          "payload \{intToString (i + 1)} of \{intToString (B.length p)} bytes",
+          expectEqual (Ok (expectedShapes p, True)) (shapesOf [p]),
+        ))
+        (indexed payloads)),
+  ])
+
+test "vendored: each payload fed one byte at a time gives the same messages" = withPayloads
+  (payloads => expectAll [
+    expectEqual vendoredPayloadCount (length payloads),
+    expectRows
+      (map
+        ((i, p) => (
+          "payload \{intToString (i + 1)} of \{intToString (B.length p)} bytes",
+          expectEqual
+            (Ok (expectedShapes p, True))
+            (shapesOf (oneByteFragments p)),
+        ))
+        (indexed payloads)),
+  ])
+
+test "vendored: each payload cut in two at every offset gives the same messages" = withPayloads
+  (payloads => expectAll [
+    expectEqual vendoredPayloadCount (length payloads),
+    expectRows
+      (map
+        ((i, p) => (
+          "payload \{intToString (i + 1)} of \{intToString (B.length p)} bytes",
+          expectEqual
+            (map (_ => Ok (expectedShapes p, True)) [0..=B.length p])
+            (map (k => shapesOf (splitAt2 p k)) [0..=B.length p]),
+        ))
+        (indexed payloads)),
+  ])
+
+test "vendored: each payload in fragments of 2, 3, 7 and 64 bytes gives the same messages" = withPayloads
+  (payloads => expectAll [
+    expectEqual vendoredPayloadCount (length payloads),
+    expectRows
+      (map
+        ((i, p) => (
+          "payload \{intToString (i + 1)} of \{intToString (B.length p)} bytes",
+          expectEqual
+            (map (_ => Ok (expectedShapes p, True)) [2, 3, 7, 64])
+            (map (n => shapesOf (chunksOf n p)) [2, 3, 7, 64]),
+        ))
+        (indexed payloads)),
+  ])
+
+-- | The whole message blocks of the vendored text, in order.
+wholeMessageBlocks : List Block -> List Bytes
+wholeMessageBlocks blocks =
+  map
+    (b => b.content)
+    (filter (b => isMessageField b.field && isWholeMessage b.content) blocks)
+
+test "vendored: the 39 whole message blocks are the frames' encodings, in order, and the one frame left is the ClientHello of the fourth trace" = withVendoredBlocks
+  (blocks =>
+    let named = filter (b => isMessageField b.field) blocks
+    let whole = wholeMessageBlocks blocks
+    let payloads =
+      map
+        (p => p.payload)
+        (filter (p => p.sending == "send handshake record:") (recordsOf blocks))
+    let encodings = flatMap splitMessages payloads
+    let matched = filter (e => any (== e) whole) encodings
+    let unmatched = filter (e => not (any (== e) whole)) encodings
+    let prefixes = filter (b => not (isWholeMessage b.content)) named
+    expectAll [
+      expectEqual vendoredMessageCount (length named),
+      expectEqual wholeMessageBlockCount (length whole),
+      expectEqual vendoredMessageCount (length encodings),
+      expectEqual whole matched,
+      expectEqual 1 (length unmatched),
+      expectEqual 1 (length prefixes),
+      expectEqual
+        (map
+          (b => B.take (B.length b.content) (B.take 477 (B.concat unmatched)))
+          prefixes)
+        (map (b => b.content) prefixes),
+    ])
+
+-- | The encodings of the frames the fragments give.
+encodingsOf : List Bytes -> Result CodecError (List Bytes)
+encodingsOf fragments =
+  map ((frames, _) => map (f => f.encoding) frames) (framesOf fragments)
+
+test "vendored: through a joiner, each frame's encoding is its message block's bytes" = withVendoredBlocks
+  (blocks =>
+    let whole = wholeMessageBlocks blocks
+    let payloads =
+      map
+        (p => p.payload)
+        (filter (p => p.sending == "send handshake record:") (recordsOf blocks))
+    let framed =
+      map
+        (fss => flatMap (xs => xs) fss)
+        (traverse (p => encodingsOf (oneByteFragments p)) payloads)
+    expectAll [
+      expectEqual wholeMessageBlockCount (length whole),
+      expectEqual (Ok (length whole + 1)) (map length framed),
+      expectEqual
+        (Ok whole)
+        (map (encs => filter (e => any (== e) whole) encs) framed),
+    ])
+
+test "vendored: the 477-byte ClientHello prefix of the fourth trace gives no frame, and the 35 bytes after it complete the message" = withVendoredBlocks
+  (blocks =>
+    let prefixes =
+      filter
+        (b => isMessageField b.field && not (isWholeMessage b.content))
+        blocks
+    let payloads =
+      map
+        (p => p.payload)
+        (filter (p => p.sending == "send handshake record:") (recordsOf blocks))
+    match (
+      prefixes,
+      filter
+        (p =>
+          byteOf 0 p == 1 && B.length p == 512 && isPrefixOfPayload prefixes p)
+        payloads,
+    )
+      ([prefix], [payload]) => expectAll [
+        expectEqual 477 (B.length prefix.content),
+        expectEqual 512 (B.length payload),
+        expectEqual (Ok ([], False)) (framesOf [prefix.content]),
+        expectEqual
+          (Ok ([], False))
+          (framesOf (oneByteFragments prefix.content)),
+        expectEqual
+          (Ok ([(1, B.drop 4 payload, payload)], True))
+          (shapesOf [prefix.content, B.drop 477 payload]),
+        expectEqual 35 (B.length (B.drop 477 payload)),
+      ]
+      (ps, qs) =>
+        expectEqual
+          "one prefix and one payload"
+          "\{intToString (length ps)} and \{intToString (length qs)}")
+
+-- | Whether a payload starts with one of the prefix blocks.
+isPrefixOfPayload : List Block -> Bytes -> Bool
+isPrefixOfPayload prefixes payload =
+  any (b => B.take (B.length b.content) payload == b.content) prefixes
+
+-- # Reading in linear time
+
+{- | A Certificate with `n` body bytes, as one-byte fragments. A Certificate
+   may hold 2^18 bytes, so the large size is the bound itself. -}
+oneByteMessage : Int -> List Bytes
+oneByteMessage n = oneByteFragments (handshakeOf 11 (pat n))
+
+-- | The digest of the one frame the fragments give.
+digestOfOne : List Bytes -> Result CodecError (Option (Int, Int))
+digestOfOne fragments = do
+  j <- pushAll fragments emptyJoiner
+  found <- popFrame j
+  Ok (map ((f, _) => digest f.encoding) found)
+
+test "scaling: a message of 2^18 bytes in one-byte fragments is joined in linear time: 4 times the bytes cost under 10 times" =
+  expectLinear
+    oneByteMessage
+    digestOfOne
+    (n => Ok (Some (digest (handshakeOf 11 (pat n)))))
+    65536
+
+-- | `n` messages of four bytes, `14 00 00 00`, in one fragment.
+fourByteMessages : Int -> Bytes
+fourByteMessages n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (4 * n) (i => if i % 4 == 0 then 20 else 0))
+
+-- | The number of frames popped from one fragment, and whether none is left.
+countPopped : Bytes -> Result CodecError (Int, Bool)
+countPopped fragment = do
+  j <- pushFragment fragment emptyJoiner
+  (frames, rest) <- popAll j []
+  Ok (length frames, isAligned rest)
+
+test "scaling: 2^16 messages of four bytes in one fragment are popped to the end in linear time: 4 times the messages cost under 10 times" =
+  expectLinear fourByteMessages countPopped (n => Ok (n, True)) 16384

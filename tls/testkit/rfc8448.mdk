@@ -15,6 +15,7 @@
    The kit imports no module of `tls/lib`: what it reads is never decoded by
    the code it grades. It takes the stdlib only. -}
 import bytes.{Bytes}
+import bytes as B
 import hex.{decode}
 import list.{reverse, takeWhile}
 import string.{
@@ -309,6 +310,29 @@ recordsOf (p :: c :: rest) =
   else
     recordsOf (c :: rest)
 recordsOf _ = []
+
+-- | Whether `f` is the field name of a handshake message block.
+export
+isMessageField : String -> Bool
+isMessageField f = any (== f) [
+  "ClientHello",
+  "ServerHello",
+  "EncryptedExtensions",
+  "Certificate",
+  "CertificateRequest",
+  "CertificateVerify",
+  "Finished",
+  "NewSessionTicket",
+  "EndOfEarlyData",
+]
+
+-- | Whether the length in the header of `b`, a message, is the number of
+-- bytes after the header: a block that stops short of it is a prefix.
+export
+isWholeMessage : Bytes -> Bool
+isWholeMessage b =
+  let at i = (B.toArray b)[i]
+  at 1 * 65536 + at 2 * 256 + at 3 == B.length b - 4
 
 {- | `check` over the blocks of the vendored RFC 8448; a file that cannot be
    read or decoded is a failure. -}

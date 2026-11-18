@@ -8,11 +8,19 @@
    have. The reading direction is held too: `descriptionOf` and `levelOf` of
    each code give back the value that named it.
 
-   Every row reads the vendored file, so this runs natively only. -}
+   The record content types and the handshake types are held the same way:
+   each is named by the `Display` of its constructor and numbered by its
+   code. `heartbeat(24)` is a content type of Appendix B that no constructor
+   names, and the row for it holds that no constructor has its code.
+
+   The rows that read the vendored file run natively only. -}
+import list.{nub}
 import string.{toLower}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import testkit.rfc8446.{hasToken, withVendoredAppendixB}
 import xcrypto.testkit.wycheproof.{expectRows}
+import lib.handshake.{HandshakeType(..), handshakeTypeCode}
+import lib.record.{ContentType(..), contentTypeCode}
 import lib.alert.{
   AlertDescription(..),
   AlertLevel(..),
@@ -102,3 +110,81 @@ test "alert: the two levels are whole tokens of Appendix B and read back" = with
     expectRows
       (map (l => (levelName l, expectEqual l (levelOf (levelCode l)))) levels),
   ])
+
+-- | Every record content type, each once.
+contentTypes : List ContentType
+contentTypes = [ChangeCipherSpec, AlertContent, Handshake, ApplicationData]
+
+-- | Every handshake type, each once, with message_hash.
+handshakeTypes : List HandshakeType
+handshakeTypes = [
+  ClientHelloType,
+  ServerHelloType,
+  NewSessionTicketType,
+  EndOfEarlyDataType,
+  EncryptedExtensionsType,
+  CertificateType,
+  CertificateRequestType,
+  CertificateVerifyType,
+  FinishedType,
+  KeyUpdateType,
+  MessageHashType,
+]
+
+test "record: each of the 4 content types is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 4 (length contentTypes),
+    expectRows
+      (map
+        (t =>
+          (display t, expectTrue (hasToken (display t) (contentTypeCode t) b)))
+        contentTypes),
+  ])
+
+test "record: a content type with another code than its own is not in Appendix B, and heartbeat(24) is in it with no constructor" = withVendoredAppendixB
+  (b => expectAll [
+    expectRows
+      (map
+        (t => (
+          display t,
+          expectFalse (hasToken (display t) (contentTypeCode t + 1) b),
+        ))
+        contentTypes),
+    expectTrue (hasToken "heartbeat" 24 b),
+    expectEqual [] (filter (t => contentTypeCode t == 24) contentTypes),
+  ])
+
+test "handshake: each of the 11 handshake types is a whole token of Appendix B, by its name and its code" = withVendoredAppendixB
+  (b => expectAll [
+    expectEqual 11 (length handshakeTypes),
+    expectRows
+      (map
+        (t => (
+          display t,
+          expectTrue (hasToken (display t) (handshakeTypeCode t) b),
+        ))
+        handshakeTypes),
+  ])
+
+test "handshake: a handshake type with another code than its own is not in Appendix B" = withVendoredAppendixB
+  (b =>
+    expectRows
+      (map
+        (t => (
+          display t,
+          expectFalse (hasToken (display t) (handshakeTypeCode t + 1) b),
+        ))
+        handshakeTypes))
+
+test "domain: the content types have distinct codes, and so have the handshake types" = expectAll
+  [
+    expectEqual
+      (length contentTypes)
+      (length (nub (map contentTypeCode contentTypes))),
+    expectEqual
+      (length handshakeTypes)
+      (length (nub (map handshakeTypeCode handshakeTypes))),
+    expectEqual
+      (length handshakeTypes)
+      (length (nub (map display handshakeTypes))),
+  ]

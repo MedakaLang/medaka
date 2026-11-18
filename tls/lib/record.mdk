@@ -1,0 +1,265 @@
+{- | The record layer's framing, without protection (RFC 8446 § 5, § 5.1,
+   § 5.2), and the two payloads of a record that this layer reads: alert
+   (§ 6, Appendix B.2) and change_cipher_spec (§ 5).
+
+   # Records
+
+   A record is a content type, a `legacy_record_version` and a fragment of
+   at most 2^14 bytes (§ 5.1: handshake, alert and change_cipher_spec) or
+   2^14 + 256 (§ 5.2: the ciphertext of an `application_data` record). The
+   header is five bytes, so `nextRecord` judges the type and the length as
+   soon as those five are in the window, before any of the fragment has
+   arrived: an unassigned type is unexpected_message, a length over the
+   type's limit is record_overflow, and a zero-length handshake or alert
+   record is refused (§ 5.1: "Implementations MUST NOT send zero-length
+   fragments of Handshake types" and "Zero-length fragments of Application
+   Data MAY be sent", and an alert carries two bytes). A zero-length
+   `application_data` record is read here: a ciphertext too short to hold
+   its inner content type is the protection layer's to refuse.
+   `change_cipher_spec` is read at either length, and its payload is judged
+   by `readChangeCipherSpec`.
+
+   `legacy_record_version` is read and kept, never judged (§ 5.1: it "MUST
+   be ignored for all purposes"); the writer takes it as an argument.
+
+   # Offsets
+
+   A reader's offset is into the input `readerOf` was given, and names
+   where the refused field starts, as in `lib.wire`: the content type at the
+   record's first byte, the length two bytes after the version. A writer's
+   offset is into the record being written.
+
+   # Writers
+
+   `recordBytes` and `alertBytes` refuse what `nextRecord` and `readAlert`
+   would refuse and what a field cannot hold, and never truncate or wrap. -}
+import bytes.{Bytes}
+import bytes as B
+import lib.alert.{
+  Alert(..),
+  AlertDescription(..),
+  AlertLevel(..),
+  descriptionCode,
+  descriptionOf,
+  levelCode,
+  levelOf,
+}
+import lib.codec_error.{CodecError(..)}
+import lib.wire.{
+  Reader,
+  fixed,
+  offsetOf,
+  remaining,
+  uint16,
+  uint16Bytes,
+  uint8,
+  uint8Bytes,
+  finish,
+  readerOf,
+}
+
+-- | A record's content type (RFC 8446 § 5.1, Appendix B.1). `AlertContent`
+-- is the `alert` type; `heartbeat(24)` is not assigned here.
+public export data ContentType =
+  | ChangeCipherSpec
+  | AlertContent
+  | Handshake
+  | ApplicationData
+  deriving (Eq, Debug)
+
+-- | The type's name in RFC 8446 Appendix B.1.
+export impl Display ContentType where
+  display ChangeCipherSpec = "change_cipher_spec"
+  display AlertContent = "alert"
+  display Handshake = "handshake"
+  display ApplicationData = "application_data"
+
+-- | The type's code.
+export
+contentTypeCode : ContentType -> Int
+contentTypeCode ChangeCipherSpec = 20
+contentTypeCode AlertContent = 21
+contentTypeCode Handshake = 22
+contentTypeCode ApplicationData = 23
+
+-- | One record: its type, its `legacy_record_version` as read, its fragment.
+public export data Record = Record {
+  contentType : ContentType,
+  legacyVersion : Int,
+  fragment : Bytes,
+} deriving (Eq, Debug)
+
+-- | The longest plaintext fragment, 2^14 bytes (RFC 8446 § 5.1).
+export
+maxPlaintext : Int
+maxPlaintext = 16384
+
+-- | The longest protected fragment, 2^14 + 256 bytes (RFC 8446 § 5.2).
+export
+maxCiphertext : Int
+maxCiphertext = 16640
+
+-- | The five bytes before a fragment: type, version and length.
+headerSize : Int
+headerSize = 5
+
+-- | The type a code names; `None` for any other code.
+contentTypeOf : Int -> Option ContentType
+contentTypeOf 20 = Some ChangeCipherSpec
+contentTypeOf 21 = Some AlertContent
+contentTypeOf 22 = Some Handshake
+contentTypeOf 23 = Some ApplicationData
+contentTypeOf _ = None
+
+-- | The longest fragment a record of this type may carry.
+limitOf : ContentType -> Int
+limitOf ApplicationData = maxCiphertext
+limitOf _ = maxPlaintext
+
+-- | Whether a record of this type may not be empty.
+mustNotBeEmpty : ContentType -> Bool
+mustNotBeEmpty Handshake = True
+mustNotBeEmpty AlertContent = True
+mustNotBeEmpty _ = False
+
+{- | The record at the start of the window and the window after it, or
+   `None` while the window does not hold one whole record. The type and the
+   length are judged once the five header bytes are there. -}
+export
+nextRecord : Reader -> Result CodecError (Option (Record, Reader))
+nextRecord r =
+  if remaining r < headerSize then
+    Ok None
+  else do
+    (code, afterType) <- uint8 "content_type" r
+    (version, afterVersion) <- uint16 "legacy_record_version" afterType
+    (len, body) <- uint16 "length" afterVersion
+    ct <- match contentTypeOf code
+      None => Err (UnknownContentType (offsetOf r) "content_type" code)
+      Some t => Ok t
+    judgeLength ct (offsetOf afterVersion) len
+    if remaining body < len then
+      Ok None
+    else do
+      (bytes, rest) <- fixed "fragment" len body
+      Ok
+        (Some (
+          Record {
+            contentType = ct,
+            legacyVersion = version,
+            fragment = bytes,
+          },
+          rest,
+        ))
+
+-- | `Ok` when a fragment of `len` bytes is allowed for the type.
+judgeLength : ContentType -> Int -> Int -> Result CodecError Unit
+judgeLength ct at len =
+  if len > limitOf ct then
+    Err (RecordTooLong at "length" len (limitOf ct))
+  else if len == 0 && mustNotBeEmpty ct then
+    Err (EmptyRecord at "length" (contentTypeCode ct))
+  else
+    Ok ()
+
+{- | A record: the type, the `legacy_record_version` to write, and the
+   fragment. Refused: a version outside 0 to 65535, a fragment over the
+   type's limit, and an empty handshake or alert fragment. -}
+export
+recordBytes : ContentType -> Int -> Bytes -> Result CodecError Bytes
+recordBytes ct version fragment = do
+  typeByte <- uint8Bytes "content_type" (contentTypeCode ct)
+  versionBytes <- match uint16Bytes "legacy_record_version" version
+    Err (Unencodable _ f v what) => Err (Unencodable 1 f v what)
+    Err e => Err e
+    Ok bytes => Ok bytes
+  let len = B.length fragment
+  if len > limitOf ct then
+    Err
+      (Unencodable
+        3
+        "length"
+        len
+        "a fragment of at most \{limitOf ct} bytes for this content type")
+  else if len == 0 && mustNotBeEmpty ct then
+    Err
+      (Unencodable
+        3
+        "length"
+        0
+        "a fragment of at least one byte for this content type")
+  else do
+    lengthBytes <- uint16Bytes "length" len
+    Ok (B.concat [typeByte, versionBytes, lengthBytes, fragment])
+
+{- | The pieces of `payload`, each at most 2^14 bytes, in order; none for
+   empty input. -}
+export
+fragments : Bytes -> List Bytes
+fragments payload =
+  let n = B.length payload
+  map
+    (i =>
+      B.sliceClamped
+        (i * maxPlaintext)
+        (min n ((i + 1) * maxPlaintext))
+        payload)
+    [0..(n + maxPlaintext - 1) / maxPlaintext]
+
+{- | The alert in a payload of exactly two bytes: level, then description.
+   No level and no description is refused; an unassigned one is kept as
+   `OtherLevel` and `OtherDescription` (RFC 8446 § 6). -}
+export
+readAlert : Bytes -> Result CodecError Alert
+readAlert payload = do
+  (lvl, afterLevel) <- uint8 "alert_level" (readerOf payload)
+  (desc, end) <- uint8 "alert_description" afterLevel
+  finish "alert" end
+  Ok Alert { level = levelOf lvl, description = descriptionOf desc }
+
+-- | `Ok` when `n` is a byte that no named value of the same enumeration uses.
+unnamedByte : Int -> Int -> String -> Bool -> Result CodecError Unit
+unnamedByte at n field named =
+  if n < 0 || n > 255 then
+    Err (Unencodable at field n "a byte")
+  else if named then
+    Err (Unencodable at field n "a code that a named value already has")
+  else
+    Ok ()
+
+-- | The two bytes of an alert; refused for an `Other` value that is not a
+-- byte or that names an assigned code, which would read back as another value.
+export
+alertBytes : Alert -> Result CodecError Bytes
+alertBytes (Alert { level = lvl, description = desc }) = do
+  levelByte <- levelByteOf lvl
+  descByte <- descriptionByteOf desc
+  Ok (B.concat [levelByte, descByte])
+
+levelByteOf : AlertLevel -> Result CodecError Bytes
+levelByteOf lvl = do
+  unnamedByte 0 (levelCode lvl) "alert_level" (levelOf (levelCode lvl) /= lvl)
+  uint8Bytes "alert_level" (levelCode lvl)
+
+descriptionByteOf : AlertDescription -> Result CodecError Bytes
+descriptionByteOf desc = do
+  unnamedByte
+    1
+    (descriptionCode desc)
+    "alert_description"
+    (descriptionOf (descriptionCode desc) /= desc)
+  uint8Bytes "alert_description" (descriptionCode desc)
+
+-- | `Ok` for the payload `01` and for no other (RFC 8446 § 5).
+export
+readChangeCipherSpec : Bytes -> Result CodecError Unit
+readChangeCipherSpec payload =
+  if payload == changeCipherSpecPayload then
+    Ok ()
+  else
+    Err (BadChangeCipherSpec 0 "change_cipher_spec" (B.length payload))
+
+-- | The one byte `01` of a change_cipher_spec record (RFC 8446 § 5).
+export
+changeCipherSpecPayload : Bytes
+changeCipherSpecPayload = B.fromArrayAssumeByteDomain (arrayMakeWith 1 (_ => 1))

@@ -1,0 +1,1191 @@
+{- | `lib.record`: the record layer's framing, the alert payload and the
+   change_cipher_spec payload.
+
+   The vendored rows read every record of RFC 8448 (the 41 `complete record`
+   blocks) and write the plaintext ones back byte for byte. Their expected
+   values are the header's own bytes, worked by hand: nothing is read back
+   from the code under test. The constructed rows are the RFC 8446 § 5.1,
+   § 5.2 and § 6 rules at their edges, each refusal beside the accepted
+   input one step away. Rows titled `domain:` are pure and also run under
+   the interpreter (`medaka test --engines eval,native --filter domain:`);
+   rows that read a vendored file are `vendored:`, rows over 2^16 bytes are
+   `large:` and the timed ones `scaling:`, native only. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{get, indexed, nub, reverse}
+import test.{Expectation, expectAll, expectEqual, expectNotEqual}
+import testkit.build.{recordOf}
+import testkit.rfc8448.{RecordPair(..), recordsOf, withVendoredBlocks}
+import x509.testkit.shared.{digest, expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.alert.{Alert(..), AlertDescription(..), AlertLevel(..)}
+import lib.codec_error.{CodecError(..)}
+import lib.record.{
+  ContentType(..),
+  Record(..),
+  alertBytes,
+  changeCipherSpecPayload,
+  contentTypeCode,
+  fragments,
+  maxCiphertext,
+  maxPlaintext,
+  nextRecord,
+  readAlert,
+  readChangeCipherSpec,
+  recordBytes,
+}
+import lib.wire.{Reader, offsetOf, readerOf, remaining}
+
+-- # The census of RFC 8448 (the vendored text)
+
+-- | The `payload` and `complete record` pairs of the vendored text.
+vendoredRecordCount : Int
+vendoredRecordCount = 41
+
+-- | The records sent in the clear: change_cipher_spec and handshake.
+plaintextRecordCount : Int
+plaintextRecordCount = 14
+
+-- | The records of type application_data, which carry the protected ones.
+protectedRecordCount : Int
+protectedRecordCount = 27
+
+-- # Helpers (test-local)
+
+-- | A record.
+aRecord : ContentType -> Int -> List Int -> Record
+aRecord ct version xs =
+  Record { contentType = ct, legacyVersion = version, fragment = asBytes xs }
+
+-- | What reading the record at the start of `input` shows: the record, and
+-- the rest's offset and size.
+look : Bytes -> Result CodecError (Option (Record, Int, Int))
+look input =
+  map
+    (found => map ((r, rest) => (r, offsetOf rest, remaining rest)) found)
+    (nextRecord (readerOf input))
+
+-- | `look` of a record whose fragment is large: the digest of the fragment.
+lookBig : Bytes -> Result CodecError (Option (Int, Int, (Int, Int), Int))
+lookBig input =
+  map
+    (found =>
+      map
+        ((r, rest) => (
+          contentTypeCode r.contentType,
+          r.legacyVersion,
+          digest r.fragment,
+          remaining rest,
+        ))
+        found)
+    (nextRecord (readerOf input))
+
+-- | The first `n` bytes of the public pattern.
+pat : Int -> Bytes
+pat n = pattern 1 n
+
+-- | The five header bytes of a record of version 0x0303 and length `len`.
+header : Int -> Int -> Bytes
+header ct len = asBytes [ct, 3, 3, len / 256, len % 256]
+
+-- | A header and a body of the public pattern, as a record of `len` bytes.
+withBody : Int -> Int -> Bytes
+withBody ct len = B.concat [header ct len, pat len]
+
+-- | The offset, field and value of a writer's refusal, or the bytes.
+refusal : Result CodecError a -> Result (Int, String, Int) a
+refusal (Ok x) = Ok x
+refusal (Err (Unencodable at field v _)) = Err (at, field, v)
+refusal (Err _) = Err (-1, "not a writer refusal", 0)
+
+-- | Every record of the window in order, and the bytes left after the last
+-- whole one.
+readAll : Reader -> List Record -> Result CodecError (List Record, Int)
+readAll r acc = match nextRecord r
+  Err e => Err e
+  Ok None => Ok (reverse acc, remaining r)
+  Ok (Some (found, rest)) => readAll rest (found :: acc)
+
+-- | The byte of `b` at `i`.
+byteOf : Int -> Bytes -> Int
+byteOf i b = (B.toArray b)[i]
+
+-- # Reading a record
+
+test "domain: a record is its header and its fragment, and the window after it starts where it ends" = expectRows
+  [
+    (
+      "16 03 03 00 02 aa bb",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0x0303 [0xaa, 0xbb], 7, 0)))
+        (look (asBytes [0x16, 3, 3, 0, 2, 0xaa, 0xbb])),
+    ),
+    (
+      "the same with two bytes after it",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0x0303 [0xaa, 0xbb], 7, 2)))
+        (look (asBytes [0x16, 3, 3, 0, 2, 0xaa, 0xbb, 0xcc, 0xdd])),
+    ),
+    (
+      "17 03 03 00 01 00",
+      expectEqual
+        (Ok (Some (aRecord ApplicationData 0x0303 [0], 6, 0)))
+        (look (asBytes [0x17, 3, 3, 0, 1, 0])),
+    ),
+    (
+      "15 03 03 00 02 01 00",
+      expectEqual
+        (Ok (Some (aRecord AlertContent 0x0303 [1, 0], 7, 0)))
+        (look (asBytes [0x15, 3, 3, 0, 2, 1, 0])),
+    ),
+    (
+      "14 03 03 00 01 01",
+      expectEqual
+        (Ok (Some (aRecord ChangeCipherSpec 0x0303 [1], 6, 0)))
+        (look (asBytes [0x14, 3, 3, 0, 1, 1])),
+    ),
+  ]
+
+test "domain: no record is whole until its header and its fragment are all there" = expectRows
+  [
+    ("empty", expectEqual (Ok None) (look (asBytes []))),
+    ("1 header byte", expectEqual (Ok None) (look (asBytes [0x16]))),
+    ("2 header bytes", expectEqual (Ok None) (look (asBytes [0x16, 3]))),
+    ("3 header bytes", expectEqual (Ok None) (look (asBytes [0x16, 3, 3]))),
+    ("4 header bytes", expectEqual (Ok None) (look (asBytes [0x16, 3, 3, 0]))),
+    (
+      "the header, no fragment",
+      expectEqual (Ok None) (look (asBytes [0x16, 3, 3, 0, 2])),
+    ),
+    (
+      "the header, one byte of two",
+      expectEqual (Ok None) (look (asBytes [0x16, 3, 3, 0, 2, 0xaa])),
+    ),
+    (
+      "the header, both bytes",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0x0303 [0xaa, 0xbb], 7, 0)))
+        (look (asBytes [0x16, 3, 3, 0, 2, 0xaa, 0xbb])),
+    ),
+    (
+      "an unassigned type is not judged until the five header bytes are there: 18 03 03 00",
+      expectEqual (Ok None) (look (asBytes [0x18, 3, 3, 0])),
+    ),
+    (
+      "an overlong length is not judged before its two bytes are there: 16 03 03 40",
+      expectEqual (Ok None) (look (asBytes [0x16, 3, 3, 0x40])),
+    ),
+  ]
+
+test "domain: an unassigned content type is refused as soon as the five header bytes show it" = expectRows
+  [
+    (
+      "18 03 03 00 01 00 (heartbeat, 24)",
+      expectEqual
+        (Err (UnknownContentType 0 "content_type" 24))
+        (look (asBytes [0x18, 3, 3, 0, 1, 0])),
+    ),
+    (
+      "18 03 03 00 01 (no fragment at all)",
+      expectEqual
+        (Err (UnknownContentType 0 "content_type" 24))
+        (look (asBytes [0x18, 3, 3, 0, 1])),
+    ),
+    (
+      "00 03 03 00 01 00",
+      expectEqual
+        (Err (UnknownContentType 0 "content_type" 0))
+        (look (asBytes [0, 3, 3, 0, 1, 0])),
+    ),
+    (
+      "13 03 03 00 01 00",
+      expectEqual
+        (Err (UnknownContentType 0 "content_type" 19))
+        (look (asBytes [0x13, 3, 3, 0, 1, 0])),
+    ),
+    (
+      "ff 03 03 00 01 00",
+      expectEqual
+        (Err (UnknownContentType 0 "content_type" 255))
+        (look (asBytes [0xff, 3, 3, 0, 1, 0])),
+    ),
+    (
+      "17 03 03 00 01 00 is read",
+      expectEqual
+        (Ok (Some (aRecord ApplicationData 0x0303 [0], 6, 0)))
+        (look (asBytes [0x17, 3, 3, 0, 1, 0])),
+    ),
+  ]
+
+test "domain: a zero-length handshake or alert record is refused, and the other types are read empty" = expectRows
+  [
+    (
+      "16 03 03 00 00",
+      expectEqual
+        (Err (EmptyRecord 3 "length" 22))
+        (look (asBytes [0x16, 3, 3, 0, 0])),
+    ),
+    (
+      "15 03 03 00 00",
+      expectEqual
+        (Err (EmptyRecord 3 "length" 21))
+        (look (asBytes [0x15, 3, 3, 0, 0])),
+    ),
+    (
+      "17 03 03 00 00",
+      expectEqual
+        (Ok (Some (aRecord ApplicationData 0x0303 [], 5, 0)))
+        (look (asBytes [0x17, 3, 3, 0, 0])),
+    ),
+    (
+      "14 03 03 00 00",
+      expectEqual
+        (Ok (Some (aRecord ChangeCipherSpec 0x0303 [], 5, 0)))
+        (look (asBytes [0x14, 3, 3, 0, 0])),
+    ),
+    (
+      "16 03 03 00 01 aa",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0x0303 [0xaa], 6, 0)))
+        (look (asBytes [0x16, 3, 3, 0, 1, 0xaa])),
+    ),
+    (
+      "15 03 03 00 01 aa",
+      expectEqual
+        (Ok (Some (aRecord AlertContent 0x0303 [0xaa], 6, 0)))
+        (look (asBytes [0x15, 3, 3, 0, 1, 0xaa])),
+    ),
+  ]
+
+test "domain: the plaintext limit is 2^14 for handshake, alert and change_cipher_spec, refused from the header alone" = expectRows
+  [
+    (
+      "16 03 03 40 01 (16385), no body",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 16385 16384))
+        (look (header 0x16 16385)),
+    ),
+    (
+      "15 03 03 40 01 (16385), no body",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 16385 16384))
+        (look (header 0x15 16385)),
+    ),
+    (
+      "14 03 03 40 01 (16385), no body",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 16385 16384))
+        (look (header 0x14 16385)),
+    ),
+    (
+      "16 03 03 ff ff, no body",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 65535 16384))
+        (look (header 0x16 65535)),
+    ),
+    (
+      "16 03 03 40 00 (16384), no body yet",
+      expectEqual (Ok None) (look (header 0x16 16384)),
+    ),
+  ]
+
+test "domain: the ciphertext limit is 2^14 + 256 for application_data, refused from the header alone" = expectRows
+  [
+    (
+      "17 03 03 41 01 (16641), no body",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 16641 16640))
+        (look (header 0x17 16641)),
+    ),
+    (
+      "17 03 03 ff ff, no body",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 65535 16640))
+        (look (header 0x17 65535)),
+    ),
+    (
+      "17 03 03 41 00 (16640), no body yet",
+      expectEqual (Ok None) (look (header 0x17 16640)),
+    ),
+    (
+      "17 03 03 40 01 (16385), no body yet",
+      expectEqual (Ok None) (look (header 0x17 16385)),
+    ),
+  ]
+
+test "domain: records at the limits are read whole: 2^14 of type 22, 2^14 + 256 of type 23" = expectRows
+  [
+    (
+      "16 03 03 40 00 + 16384",
+      expectEqual
+        (Ok (Some (22, 0x0303, digest (pat 16384), 0)))
+        (lookBig (withBody 0x16 16384)),
+    ),
+    (
+      "15 03 03 40 00 + 16384",
+      expectEqual
+        (Ok (Some (21, 0x0303, digest (pat 16384), 0)))
+        (lookBig (withBody 0x15 16384)),
+    ),
+    (
+      "17 03 03 41 00 + 16640",
+      expectEqual
+        (Ok (Some (23, 0x0303, digest (pat 16640), 0)))
+        (lookBig (withBody 0x17 16640)),
+    ),
+    (
+      "17 03 03 40 01 + 16385 (over 2^14, under 2^14 + 256)",
+      expectEqual
+        (Ok (Some (23, 0x0303, digest (pat 16385), 0)))
+        (lookBig (withBody 0x17 16385)),
+    ),
+    (
+      "16 03 03 40 01 + 16385 is refused",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 16385 16384))
+        (look (withBody 0x16 16385)),
+    ),
+    (
+      "17 03 03 41 01 + 16641 is refused",
+      expectEqual
+        (Err (RecordTooLong 3 "length" 16641 16640))
+        (look (withBody 0x17 16641)),
+    ),
+  ]
+
+test "domain: legacy_record_version is read and kept, never judged" = expectRows
+  [
+    (
+      "16 00 00 00 01 01",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0 [1], 6, 0)))
+        (look (asBytes [0x16, 0, 0, 0, 1, 1])),
+    ),
+    (
+      "16 03 01 00 01 01",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0x0301 [1], 6, 0)))
+        (look (asBytes [0x16, 3, 1, 0, 1, 1])),
+    ),
+    (
+      "16 03 04 00 01 01",
+      expectEqual
+        (Ok (Some (aRecord Handshake 0x0304 [1], 6, 0)))
+        (look (asBytes [0x16, 3, 4, 0, 1, 1])),
+    ),
+    (
+      "17 ff ff 00 01 01",
+      expectEqual
+        (Ok (Some (aRecord ApplicationData 0xffff [1], 6, 0)))
+        (look (asBytes [0x17, 0xff, 0xff, 0, 1, 1])),
+    ),
+  ]
+
+test "domain: a change_cipher_spec record is read at its type, and its payload is judged by readChangeCipherSpec" = expectRows
+  [
+    (
+      "14 03 03 00 01 02 is read as a record",
+      expectEqual
+        (Ok (Some (aRecord ChangeCipherSpec 0x0303 [2], 6, 0)))
+        (look (asBytes [0x14, 3, 3, 0, 1, 2])),
+    ),
+    (
+      "and its payload 02 is refused",
+      expectEqual
+        (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1))
+        (readChangeCipherSpec (asBytes [2])),
+    ),
+  ]
+
+test "domain: records read one after the other from one buffer, each at its offset" = expectRows
+  [
+    (
+      "three records of different types",
+      expectEqual
+        (Ok (
+          [
+            aRecord Handshake 0x0303 [1, 2],
+            aRecord ChangeCipherSpec 0x0303 [1],
+            aRecord ApplicationData 0x0303 [],
+          ],
+          0,
+        ))
+        (readAll
+          (readerOf
+            (B.concat [
+              recordOf 22 0x0303 (asBytes [1, 2]),
+              recordOf 20 0x0303 (asBytes [1]),
+              recordOf 23 0x0303 (asBytes []),
+            ]))
+          []),
+    ),
+    (
+      "a whole record and half of another leave the half",
+      expectEqual
+        (Ok ([aRecord Handshake 0x0303 [1, 2]], 4))
+        (readAll
+          (readerOf
+            (B.concat [
+              recordOf 22 0x0303 (asBytes [1, 2]),
+              B.take 4 (recordOf 22 0x0303 (asBytes [3, 4])),
+            ]))
+          []),
+    ),
+    (
+      "a refusal after a whole record is the refusal",
+      expectEqual
+        (Err (UnknownContentType 7 "content_type" 24))
+        (readAll
+          (readerOf
+            (B.concat [
+              recordOf 22 0x0303 (asBytes [1, 2]),
+              asBytes [0x18, 3, 3, 0, 1, 0],
+            ]))
+          []),
+    ),
+  ]
+
+test "domain: a record cut at every offset is not whole until its last byte" =
+  expectRows
+    (map
+      (k => (
+        "\{intToString k} of 12 bytes",
+        expectEqual
+          (if k == 12 then
+            Ok (Some (aRecord Handshake 0x0303 [1, 2, 3, 4, 5, 6, 7], 12, 0))
+          else
+            Ok None)
+          (look (B.take k (recordOf 22 0x0303 (asBytes [1, 2, 3, 4, 5, 6, 7])))),
+      ))
+      [0..=12])
+
+-- # Writing a record
+
+test "domain: recordBytes writes the type, the version it is given, the length and the fragment" = expectRows
+  [
+    (
+      "a handshake record of version 0x0303",
+      expectEqual
+        (Ok (asBytes [0x16, 3, 3, 0, 2, 0xaa, 0xbb]))
+        (recordBytes Handshake 0x0303 (asBytes [0xaa, 0xbb])),
+    ),
+    (
+      "a handshake record of version 0x0301",
+      expectEqual
+        (Ok (asBytes [0x16, 3, 1, 0, 1, 0xaa]))
+        (recordBytes Handshake 0x0301 (asBytes [0xaa])),
+    ),
+    (
+      "an application_data record of version 0x0303",
+      expectEqual
+        (Ok (asBytes [0x17, 3, 3, 0, 1, 0xaa]))
+        (recordBytes ApplicationData 0x0303 (asBytes [0xaa])),
+    ),
+    (
+      "an alert record",
+      expectEqual
+        (Ok (asBytes [0x15, 3, 3, 0, 2, 1, 0]))
+        (recordBytes AlertContent 0x0303 (asBytes [1, 0])),
+    ),
+    (
+      "a change_cipher_spec record",
+      expectEqual
+        (Ok (asBytes [0x14, 3, 3, 0, 1, 1]))
+        (recordBytes ChangeCipherSpec 0x0303 changeCipherSpecPayload),
+    ),
+    (
+      "an empty application_data record",
+      expectEqual
+        (Ok (asBytes [0x17, 3, 3, 0, 0]))
+        (recordBytes ApplicationData 0x0303 (asBytes [])),
+    ),
+    (
+      "version 0 is written as given",
+      expectEqual
+        (Ok (asBytes [0x16, 0, 0, 0, 1, 1]))
+        (recordBytes Handshake 0 (asBytes [1])),
+    ),
+    (
+      "version 0xffff is written as given",
+      expectEqual
+        (Ok (asBytes [0x16, 0xff, 0xff, 0, 1, 1]))
+        (recordBytes Handshake 0xffff (asBytes [1])),
+    ),
+  ]
+
+test "domain: recordBytes refuses a version outside 0 to 65535 and an empty handshake or alert fragment, never writing another value" = expectRows
+  [
+    (
+      "version 65536",
+      expectEqual
+        (Err (1, "legacy_record_version", 65536))
+        (refusal (recordBytes Handshake 65536 (asBytes [1]))),
+    ),
+    (
+      "version -1",
+      expectEqual
+        (Err (1, "legacy_record_version", -1))
+        (refusal (recordBytes Handshake (-1) (asBytes [1]))),
+    ),
+    (
+      "an empty handshake fragment",
+      expectEqual
+        (Err (3, "length", 0))
+        (refusal (recordBytes Handshake 0x0303 (asBytes []))),
+    ),
+    (
+      "an empty alert fragment",
+      expectEqual
+        (Err (3, "length", 0))
+        (refusal (recordBytes AlertContent 0x0303 (asBytes []))),
+    ),
+    (
+      "a one-byte handshake fragment is written",
+      expectEqual
+        (Ok (asBytes [0x16, 3, 3, 0, 1, 7]))
+        (refusal (recordBytes Handshake 0x0303 (asBytes [7]))),
+    ),
+  ]
+
+test "domain: recordBytes refuses a fragment over its type's limit and writes one at it" = expectRows
+  [
+    (
+      "16385 bytes of type 22",
+      expectEqual
+        (Err (3, "length", 16385))
+        (refusal (recordBytes Handshake 0x0303 (pat 16385))),
+    ),
+    (
+      "16385 bytes of type 21",
+      expectEqual
+        (Err (3, "length", 16385))
+        (refusal (recordBytes AlertContent 0x0303 (pat 16385))),
+    ),
+    (
+      "16385 bytes of type 20",
+      expectEqual
+        (Err (3, "length", 16385))
+        (refusal (recordBytes ChangeCipherSpec 0x0303 (pat 16385))),
+    ),
+    (
+      "16641 bytes of type 23",
+      expectEqual
+        (Err (3, "length", 16641))
+        (refusal (recordBytes ApplicationData 0x0303 (pat 16641))),
+    ),
+    (
+      "16384 bytes of type 22",
+      expectEqual
+        (Ok (digest (withBody 0x16 16384)))
+        (map digest (refusal (recordBytes Handshake 0x0303 (pat 16384)))),
+    ),
+    (
+      "16640 bytes of type 23",
+      expectEqual
+        (Ok (digest (withBody 0x17 16640)))
+        (map digest (refusal (recordBytes ApplicationData 0x0303 (pat 16640)))),
+    ),
+    (
+      "16385 bytes of type 23",
+      expectEqual
+        (Ok (digest (withBody 0x17 16385)))
+        (map digest (refusal (recordBytes ApplicationData 0x0303 (pat 16385)))),
+    ),
+  ]
+
+test "domain: what recordBytes writes, nextRecord reads back, for each type and version" =
+  expectRows
+    (flatMap
+      (ct =>
+        map
+          (v => (
+            "\{display ct} \{intToString v}",
+            expectEqual (Ok
+              (Some (
+                Record {
+                  contentType = ct,
+                  legacyVersion = v,
+                  fragment = asBytes [9, 8, 7],
+                },
+                8,
+                0,
+              ))) (do
+              bytes <- recordBytes ct v (asBytes [9, 8, 7])
+              look bytes),
+          ))
+          [0, 0x0301, 0x0303, 0xffff])
+      [ChangeCipherSpec, AlertContent, Handshake, ApplicationData])
+
+-- # Fragmenting
+
+-- | The lengths of the pieces of `n` bytes of the public pattern.
+pieceSizes : Int -> List Int
+pieceSizes n = map B.length (fragments (pat n))
+
+test "domain: fragments cuts a payload into pieces of at most 2^14 bytes, in order, and gives none for none" = expectRows
+  [
+    ("0 bytes", expectEqual [] (pieceSizes 0)),
+    ("1 byte", expectEqual [1] (pieceSizes 1)),
+    ("2^14 - 1 bytes", expectEqual [16383] (pieceSizes 16383)),
+    ("2^14 bytes", expectEqual [16384] (pieceSizes 16384)),
+    ("2^14 + 1 bytes", expectEqual [16384, 1] (pieceSizes 16385)),
+    ("2 * 2^14 bytes", expectEqual [16384, 16384] (pieceSizes 32768)),
+    ("3 * 2^14 bytes", expectEqual [16384, 16384, 16384] (pieceSizes 49152)),
+    (
+      "3 * 2^14 + 5 bytes",
+      expectEqual [16384, 16384, 16384, 5] (pieceSizes 49157),
+    ),
+    (
+      "the pieces joined are the payload, 2^14 + 1 bytes",
+      expectEqual
+        (digest (pat 16385))
+        (digest (B.concat (fragments (pat 16385)))),
+    ),
+    (
+      "the second piece of 2^14 + 1 bytes is its last byte",
+      expectEqual
+        (Some (B.drop 16384 (pat 16385)))
+        (get 1 (fragments (pat 16385))),
+    ),
+  ]
+
+test "large: the pieces of 3 * 2^14 bytes joined are the payload" =
+  expectEqual (digest (pat 49152)) (digest (B.concat (fragments (pat 49152))))
+
+test "domain: every piece fragments gives is a record recordBytes writes and nextRecord reads" = expectRows
+  [
+    (
+      "3 * 2^14 + 5 bytes as handshake records",
+      expectEqual
+        (Ok [16384, 16384, 16384, 5])
+        (traverse
+          (piece => do
+            bytes <- recordBytes Handshake 0x0303 piece
+            found <- look bytes
+            match found
+              Some (r, _, _) => Ok (B.length r.fragment)
+              None => Ok (-1))
+          (fragments (pat 49157))),
+    ),
+  ]
+
+-- # The alert payload
+
+test "domain: an alert is two bytes, a level and a description, and no refusal of a level or description" = expectRows
+  [
+    (
+      "01 00",
+      expectEqual
+        (Ok Alert { level = Warning, description = CloseNotify })
+        (readAlert (asBytes [1, 0])),
+    ),
+    (
+      "02 32",
+      expectEqual
+        (Ok Alert { level = Fatal, description = DecodeError })
+        (readAlert (asBytes [2, 0x32])),
+    ),
+    (
+      "02 0a",
+      expectEqual
+        (Ok Alert { level = Fatal, description = UnexpectedMessage })
+        (readAlert (asBytes [2, 0x0a])),
+    ),
+    (
+      "03 ff is OtherLevel 3 and OtherDescription 255",
+      expectEqual
+        (Ok Alert { level = OtherLevel 3, description = OtherDescription 255 })
+        (readAlert (asBytes [3, 0xff])),
+    ),
+    (
+      "02 15 is the reserved 21",
+      expectEqual
+        (Ok Alert { level = Fatal, description = OtherDescription 21 })
+        (readAlert (asBytes [2, 0x15])),
+    ),
+    (
+      "00 00 is OtherLevel 0",
+      expectEqual
+        (Ok Alert { level = OtherLevel 0, description = CloseNotify })
+        (readAlert (asBytes [0, 0])),
+    ),
+  ]
+
+test "domain: an alert payload of other than two bytes is refused at its first missing or extra byte" = expectRows
+  [
+    (
+      "01 00 01 00 (two alerts in one record)",
+      expectEqual
+        (Err (TrailingBytes 2 "alert"))
+        (readAlert (asBytes [1, 0, 1, 0])),
+    ),
+    (
+      "01 00 01",
+      expectEqual
+        (Err (TrailingBytes 2 "alert"))
+        (readAlert (asBytes [1, 0, 1])),
+    ),
+    (
+      "01",
+      expectEqual
+        (Err (Truncated 1 "alert_description" 1 0))
+        (readAlert (asBytes [1])),
+    ),
+    (
+      "empty",
+      expectEqual (Err (Truncated 0 "alert_level" 1 0)) (readAlert (asBytes [])),
+    ),
+    (
+      "01 00 is read",
+      expectEqual
+        (Ok Alert { level = Warning, description = CloseNotify })
+        (readAlert (asBytes [1, 0])),
+    ),
+  ]
+
+test "domain: alertBytes writes the two bytes readAlert reads, for every level and every description byte" = expectRows
+  [
+    (
+      "Fatal DecodeError",
+      expectEqual
+        (Ok (asBytes [2, 0x32]))
+        (alertBytes Alert { level = Fatal, description = DecodeError }),
+    ),
+    (
+      "Warning CloseNotify",
+      expectEqual
+        (Ok (asBytes [1, 0]))
+        (alertBytes Alert { level = Warning, description = CloseNotify }),
+    ),
+    (
+      "OtherLevel 3, OtherDescription 255",
+      expectEqual
+        (Ok (asBytes [3, 0xff]))
+        (alertBytes Alert {
+          level = OtherLevel 3,
+          description = OtherDescription 255,
+        }),
+    ),
+    (
+      "OtherDescription 21, the reserved one",
+      expectEqual
+        (Ok (asBytes [2, 21]))
+        (alertBytes Alert { level = Fatal, description = OtherDescription 21 }),
+    ),
+    (
+      "all 256 descriptions under Fatal",
+      expectEqual
+        (map (n => Ok (asBytes [2, n])) [0..=255])
+        (map
+          (n => alertBytes Alert {
+            level = Fatal,
+            description = descriptionOfByte n,
+          })
+          [0..=255]),
+    ),
+    (
+      "all 256 levels under CloseNotify",
+      expectEqual
+        (map (n => Ok (asBytes [n, 0])) [0..=255])
+        (map
+          (n => alertBytes Alert {
+            level = levelOfByte n,
+            description = CloseNotify,
+          })
+          [0..=255]),
+    ),
+    (
+      "every byte pair read from two bytes is written back",
+      expectEqual
+        (map (n => Ok (asBytes [n, 255 - n])) [0..=255])
+        (map (n => rewriteAlert (asBytes [n, 255 - n])) [0..=255]),
+    ),
+  ]
+
+-- | The description a payload `02 n` reads as.
+descriptionOfByte : Int -> AlertDescription
+descriptionOfByte n = match readAlert (asBytes [2, n])
+  Ok a => a.description
+  Err _ => OtherDescription (-1)
+
+-- | The level a payload `n 00` reads as.
+levelOfByte : Int -> AlertLevel
+levelOfByte n = match readAlert (asBytes [n, 0])
+  Ok a => a.level
+  Err _ => OtherLevel (-1)
+
+-- | A payload read and written back.
+rewriteAlert : Bytes -> Result CodecError Bytes
+rewriteAlert payload = do
+  a <- readAlert payload
+  alertBytes a
+
+test "domain: alertBytes refuses an Other value that is not a byte or that names an assigned code, never writing another value" = expectRows
+  [
+    (
+      "OtherDescription 300",
+      expectEqual
+        (Err (1, "alert_description", 300))
+        (refusal
+          (alertBytes Alert {
+            level = Fatal,
+            description = OtherDescription 300,
+          })),
+    ),
+    (
+      "OtherDescription 10 (unexpected_message)",
+      expectEqual
+        (Err (1, "alert_description", 10))
+        (refusal
+          (alertBytes Alert {
+            level = Fatal,
+            description = OtherDescription 10,
+          })),
+    ),
+    (
+      "OtherDescription -1",
+      expectEqual
+        (Err (1, "alert_description", -1))
+        (refusal
+          (alertBytes Alert {
+            level = Fatal,
+            description = OtherDescription (-1),
+          })),
+    ),
+    (
+      "OtherDescription 0 (close_notify)",
+      expectEqual
+        (Err (1, "alert_description", 0))
+        (refusal
+          (alertBytes Alert {
+            level = Fatal,
+            description = OtherDescription 0,
+          })),
+    ),
+    (
+      "OtherLevel 2 (fatal)",
+      expectEqual
+        (Err (0, "alert_level", 2))
+        (refusal
+          (alertBytes Alert {
+            level = OtherLevel 2,
+            description = CloseNotify,
+          })),
+    ),
+    (
+      "OtherLevel 1 (warning)",
+      expectEqual
+        (Err (0, "alert_level", 1))
+        (refusal
+          (alertBytes Alert {
+            level = OtherLevel 1,
+            description = CloseNotify,
+          })),
+    ),
+    (
+      "OtherLevel 256",
+      expectEqual
+        (Err (0, "alert_level", 256))
+        (refusal
+          (alertBytes Alert {
+            level = OtherLevel 256,
+            description = CloseNotify,
+          })),
+    ),
+    (
+      "OtherDescription 255 is written",
+      expectEqual
+        (Ok (asBytes [2, 255]))
+        (refusal
+          (alertBytes Alert {
+            level = Fatal,
+            description = OtherDescription 255,
+          })),
+    ),
+  ]
+
+-- # The change_cipher_spec payload
+
+test "domain: a change_cipher_spec payload is exactly 01" = expectRows [
+  ("01", expectEqual (Ok ()) (readChangeCipherSpec (asBytes [1]))),
+  (
+    "02",
+    expectEqual
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1))
+      (readChangeCipherSpec (asBytes [2])),
+  ),
+  (
+    "00",
+    expectEqual
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1))
+      (readChangeCipherSpec (asBytes [0])),
+  ),
+  (
+    "01 01",
+    expectEqual
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 2))
+      (readChangeCipherSpec (asBytes [1, 1])),
+  ),
+  (
+    "empty",
+    expectEqual
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 0))
+      (readChangeCipherSpec (asBytes [])),
+  ),
+  (
+    "the payload the writer gives is read",
+    expectEqual (Ok ()) (readChangeCipherSpec changeCipherSpecPayload),
+  ),
+  (
+    "and is the byte 01",
+    expectEqual (asBytes [1]) changeCipherSpecPayload,
+  ),
+]
+
+-- # The limits
+
+test "domain: the two limits are 2^14 and 2^14 + 256" = expectAll [
+  expectEqual 16384 maxPlaintext,
+  expectEqual 16640 maxCiphertext,
+]
+
+-- # The vendored records
+
+-- | The vendored records, as pairs, behind a non-empty guard.
+withPairs : (List RecordPair -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withPairs check = withVendoredBlocks (blocks => check (recordsOf blocks))
+
+-- | What reading one vendored record shows, against what its header says:
+-- the type, version, length and fragment the five header bytes and the bytes
+-- after them give, and nothing left over.
+headerFacts : Bytes -> (Int, Int, Bytes, Int)
+headerFacts raw =
+  (byteOf 0 raw, byteOf 1 raw * 256 + byteOf 2 raw, B.drop 5 raw, 0)
+
+-- | The same, as `nextRecord` reads it.
+readFacts : Bytes -> Result CodecError (Option (Int, Int, Bytes, Int))
+readFacts raw =
+  map
+    (found =>
+      map
+        ((r, rest) => (
+          contentTypeCode r.contentType,
+          r.legacyVersion,
+          r.fragment,
+          remaining rest,
+        ))
+        found)
+    (nextRecord (readerOf raw))
+
+test "vendored: all 41 records are read, each one's type, version, length and fragment equal to its header's bytes" = withPairs
+  (pairs => expectAll [
+    expectEqual vendoredRecordCount (length pairs),
+    expectRows
+      (map
+        ((i, p) => (
+          "record \{intToString (i + 1)}: trace \{intToString p.trace} \{p.sender}",
+          expectAll [
+            expectEqual (Ok (Some (headerFacts p.record))) (readFacts p.record),
+            expectEqual
+              (byteOf 3 p.record * 256 + byteOf 4 p.record)
+              (B.length p.record - 5),
+          ],
+        ))
+        (indexed pairs)),
+  ])
+
+-- | The type and the version of a vendored record as `nextRecord` reads them.
+factsOf : Bytes -> (Int, Int)
+factsOf raw = match readFacts raw
+  Ok (Some (code, version, _, _)) => (code, version)
+  _ => (-1, -1)
+
+test "vendored: the records are 2 change_cipher_spec, 12 handshake and 27 application_data, 5 of version 0x0301 and 36 of 0x0303" = withPairs
+  (pairs =>
+    let facts = map (p => factsOf p.record) pairs
+    let ofType code = count (f => fst f == code) facts
+    let ofVersion v = count (f => snd f == v) facts
+    expectAll [
+      expectEqual vendoredRecordCount (length pairs),
+      expectEqual (2, 12, 27) (ofType 20, ofType 22, ofType 23),
+      expectEqual (5, 36) (ofVersion 0x0301, ofVersion 0x0303),
+    ])
+
+test "vendored: the 14 plaintext records are written back byte for byte by recordBytes, with the version each carries" = withPairs
+  (pairs =>
+    let plaintext = filter (p => byteOf 0 p.record /= 23) pairs
+    expectAll [
+      expectEqual plaintextRecordCount (length plaintext),
+      expectEqual
+        protectedRecordCount
+        (count (p => byteOf 0 p.record == 23) pairs),
+      expectRows
+        (map
+          ((i, p) => (
+            "plaintext record \{intToString (i + 1)}: trace \{intToString p.trace} \{p.sender}",
+            expectEqual (Ok (Some p.record)) (rewritten p.record),
+          ))
+          (indexed plaintext)),
+    ])
+
+-- | A vendored record read and written back.
+rewritten : Bytes -> Result CodecError (Option Bytes)
+rewritten raw = do
+  found <- nextRecord (readerOf raw)
+  match found
+    None => Ok None
+    Some (r, _) => do
+      bytes <- recordBytes r.contentType r.legacyVersion r.fragment
+      Ok (Some bytes)
+
+test "vendored: the five records of version 0x0301 are rewritten with that version, and with 0x0303 they differ in the version bytes only" = withPairs
+  (pairs =>
+    let old =
+      filter (p => byteOf 1 p.record == 3 && byteOf 2 p.record == 1) pairs
+    expectAll [
+      expectEqual 5 (length old),
+      expectRows
+        (map
+          ((i, p) => (
+            "record \{intToString (i + 1)}",
+            expectEqual
+              (Ok
+                (Some
+                  (B.concat [
+                    B.take 1 p.record,
+                    asBytes [3, 3],
+                    B.drop 3 p.record,
+                  ])))
+              (rewrittenAs 0x0303 p.record),
+          ))
+          (indexed old)),
+    ])
+
+-- | A vendored record read and written with another version.
+rewrittenAs : Int -> Bytes -> Result CodecError (Option Bytes)
+rewrittenAs version raw = do
+  found <- nextRecord (readerOf raw)
+  match found
+    None => Ok None
+    Some (r, _) => do
+      bytes <- recordBytes r.contentType version r.fragment
+      Ok (Some bytes)
+
+-- | The records of one direction of one trace, in order, as one buffer.
+directionBuffer : List RecordPair -> (Int, String) -> Bytes
+directionBuffer pairs (trace, sender) =
+  B.concat
+    (map
+      (p => p.record)
+      (filter (p => p.trace == trace && p.sender == sender) pairs))
+
+test "vendored: each trace's records of one direction in one buffer are read back in order, all of them and nothing left" = withPairs
+  (pairs =>
+    let directions = nub (map (p => (p.trace, p.sender)) pairs)
+    expectAll [
+      expectNotEqual [] directions,
+      expectRows
+        (map
+          ((trace, sender) => (
+            "trace \{intToString trace} \{sender}",
+            expectEqual
+              (Ok (
+                map
+                  (p => B.drop 5 p.record)
+                  (filter (p => p.trace == trace && p.sender == sender) pairs),
+                0,
+              ))
+              (map
+                ((rs, left) => (map (r => r.fragment) rs, left))
+                (readAll (readerOf (directionBuffer pairs (trace, sender))) [])),
+          ))
+          directions),
+    ])
+
+test "vendored: a handshake record, the ServerHello record of the first trace, is not whole at any offset before its last byte" = withPairs
+  (pairs => match filter (p => p.trace == 3 && p.sender == "server") pairs
+    first :: _ => cutAtEveryOffset first.record
+    [] => expectEqual "a record" "none")
+
+-- | `raw`, a whole record, cut at every offset from 0 to its length.
+cutAtEveryOffset : Bytes -> Expectation
+cutAtEveryOffset raw = expectAll [
+  expectEqual 95 (B.length raw),
+  expectRows
+    (map
+      (k => (
+        "\{intToString k} of \{intToString (B.length raw)} bytes",
+        expectEqual
+          (if k == B.length raw then
+            Ok (Some (22, 0x0303, B.drop 5 raw, 0))
+          else
+            Ok None)
+          (readFacts (B.take k raw)),
+      ))
+      [0..=B.length raw]),
+]
+
+test "vendored: every alert payload is 01 00 and every change_cipher_spec payload is 01" = withPairs
+  (pairs =>
+    let alerts = filter (p => p.sending == "send alert record:") pairs
+    let specs =
+      filter (p => p.sending == "send change_cipher_spec record:") pairs
+    expectAll [
+      expectEqual 10 (length alerts),
+      expectEqual 2 (length specs),
+      expectRows
+        (map
+          (p => (
+            "alert of trace \{intToString p.trace} \{p.sender}",
+            expectEqual
+              (Ok Alert { level = Warning, description = CloseNotify })
+              (readAlert p.payload),
+          ))
+          alerts),
+      expectRows
+        (map
+          (p => (
+            "change_cipher_spec of trace \{intToString p.trace} \{p.sender}",
+            expectEqual (Ok ()) (readChangeCipherSpec p.payload),
+          ))
+          specs),
+    ])
+
+-- # Reading in linear time
+
+-- | Byte `i` of `n` one-byte application_data records of version 0x0303:
+-- the header's five bytes, then the record's number modulo 256.
+recordByte : Int -> Int
+recordByte i = match i % 6
+  0 => 23
+  1 => 3
+  2 => 3
+  3 => 0
+  4 => 1
+  _ => i / 6 % 256
+
+-- | `n` one-byte application_data records of version 0x0303, the byte of
+-- record `i` being `i % 256`.
+oneByteRecords : Int -> Bytes
+oneByteRecords n =
+  B.fromArrayAssumeByteDomain (arrayMakeWith (6 * n) recordByte)
+
+-- | The count of records, the sum of their bytes and the bytes left over.
+countAndSum : Bytes -> Result CodecError (Int, Int, Int)
+countAndSum input = sumFrom (readerOf input) 0 0
+
+-- | `count` and `total` plus the records of the window.
+sumFrom : Reader -> Int -> Int -> Result CodecError (Int, Int, Int)
+sumFrom r count total = match nextRecord r
+  Err e => Err e
+  Ok None => Ok (count, total, remaining r)
+  Ok (Some (found, rest)) =>
+    sumFrom rest (count + 1) (total + byteOf 0 found.fragment)
+
+-- | The sum of `i % 256` for `i` from 0 to `n - 1`.
+expectedSum : Int -> Int
+expectedSum n = n / 256 * 32640 + n % 256 * (n % 256 - 1) / 2
+
+test "scaling: 2^18 one-byte application_data records in one buffer are read to the end in linear time: 4 times the records cost under 10 times" =
+  expectLinear oneByteRecords countAndSum (n => Ok (n, expectedSum n, 0)) 65536

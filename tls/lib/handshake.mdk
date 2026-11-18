@@ -1,0 +1,312 @@
+{- | The handshake message header (RFC 8446 § 4, Appendix B.3) and the
+   reassembly of messages from record fragments (§ 5.1).
+
+   # Header
+
+   A message is a one-byte type, a `uint24` length and that many bytes. On
+   the wire the types are the ten of Appendix B.3 other than
+   `message_hash(254)`, which exists only as the synthetic message the key
+   schedule hashes (§ 4.4.1): `MessageHashType` is for `frameBytes`, and
+   `254`, every reserved type and every unassigned code read from bytes are
+   refused as unexpected_message. A message longer than `maxMessage` is
+   refused as soon as its header is whole, before any of its body is
+   buffered: 2^16 bytes of body, 2^18 for a Certificate. These bounds are
+   this codec's policy, not the RFC's.
+
+   # Reassembly
+
+   A message may be split over records and records may hold several
+   messages (§ 5.1), so a `Joiner` takes fragments in order and gives
+   frames. The fragments are kept as they came: a push adds one to a queue
+   and copies none of what is buffered; a pop copies the one message it
+   returns, once, and leaves the rest of the queue as it was (the first
+   fragment of the rest is the same fragment, read from a later offset). The
+   header may straddle fragments. Both operations are linear in the bytes
+   they handle, and no operation re-reads what an earlier one consumed.
+
+   The queue is two lists, the front in order and the back newest first. The
+   back joins the front (reversed, once per fragment) only when the front
+   is too short for the header being read or the message being returned.
+
+   # Offsets
+
+   A `CodecError` of a `Joiner` names where the refused field starts in the
+   stream of fragments pushed: the type at the first byte of its message,
+   the length one byte after it.
+
+   `isAligned` is true when no byte is buffered: the buffer ends where a
+   message ended and every message pushed has been popped, which is what a
+   key change requires (§ 5.1). -}
+import bytes.{Bytes}
+import bytes as B
+import list.{reverse}
+import u8 as U8
+import lib.codec_error.{CodecError(..)}
+import lib.wire.{uint24Bytes, uint8Bytes}
+
+-- | A handshake message type (RFC 8446 Appendix B.3). `MessageHashType` is
+-- the key schedule's synthetic message and is never read from the wire.
+public export data HandshakeType =
+  | ClientHelloType
+  | ServerHelloType
+  | NewSessionTicketType
+  | EndOfEarlyDataType
+  | EncryptedExtensionsType
+  | CertificateType
+  | CertificateRequestType
+  | CertificateVerifyType
+  | FinishedType
+  | KeyUpdateType
+  | MessageHashType
+  deriving (Eq, Ord, Debug)
+
+-- | The type's name in RFC 8446 Appendix B.3.
+export impl Display HandshakeType where
+  display ClientHelloType = "client_hello"
+  display ServerHelloType = "server_hello"
+  display NewSessionTicketType = "new_session_ticket"
+  display EndOfEarlyDataType = "end_of_early_data"
+  display EncryptedExtensionsType = "encrypted_extensions"
+  display CertificateType = "certificate"
+  display CertificateRequestType = "certificate_request"
+  display CertificateVerifyType = "certificate_verify"
+  display FinishedType = "finished"
+  display KeyUpdateType = "key_update"
+  display MessageHashType = "message_hash"
+
+-- | The type's code.
+export
+handshakeTypeCode : HandshakeType -> Int
+handshakeTypeCode ClientHelloType = 1
+handshakeTypeCode ServerHelloType = 2
+handshakeTypeCode NewSessionTicketType = 4
+handshakeTypeCode EndOfEarlyDataType = 5
+handshakeTypeCode EncryptedExtensionsType = 8
+handshakeTypeCode CertificateType = 11
+handshakeTypeCode CertificateRequestType = 13
+handshakeTypeCode CertificateVerifyType = 15
+handshakeTypeCode FinishedType = 20
+handshakeTypeCode KeyUpdateType = 24
+handshakeTypeCode MessageHashType = 254
+
+-- | The type a code names on the wire; `None` for `message_hash` and for
+-- every reserved or unassigned code.
+wireTypeOf : Int -> Option HandshakeType
+wireTypeOf 1 = Some ClientHelloType
+wireTypeOf 2 = Some ServerHelloType
+wireTypeOf 4 = Some NewSessionTicketType
+wireTypeOf 5 = Some EndOfEarlyDataType
+wireTypeOf 8 = Some EncryptedExtensionsType
+wireTypeOf 11 = Some CertificateType
+wireTypeOf 13 = Some CertificateRequestType
+wireTypeOf 15 = Some CertificateVerifyType
+wireTypeOf 20 = Some FinishedType
+wireTypeOf 24 = Some KeyUpdateType
+wireTypeOf _ = None
+
+-- | One message: its type, its body, and its encoding, the header and the
+-- body, which is the bytes the transcript hashes.
+public export data Frame = Frame {
+  msgType : HandshakeType,
+  body : Bytes,
+  encoding : Bytes,
+} deriving (Eq, Debug)
+
+-- | The most body bytes a message of this type may have: 2^18 for a
+-- Certificate, 2^16 for every other type.
+export
+maxMessage : HandshakeType -> Int
+maxMessage CertificateType = 262144
+maxMessage _ = 65536
+
+-- | The bytes before a message's body: type and length.
+headerSize : Int
+headerSize = 4
+
+-- | The largest body a `uint24` length holds.
+maxLength : Int
+maxLength = 16777215
+
+-- | The fragments pushed and not yet consumed.
+export data Joiner = Joiner {
+  ahead : List Bytes,
+  aheadSize : Int,
+  skip : Int,
+  behind : List Bytes,
+  buffered : Int,
+  consumed : Int,
+}
+
+-- | A joiner with nothing buffered.
+export
+emptyJoiner : Joiner
+emptyJoiner = Joiner {
+  ahead = [],
+  aheadSize = 0,
+  skip = 0,
+  behind = [],
+  buffered = 0,
+  consumed = 0,
+}
+
+-- # Reading the header
+
+{- | The first `n` bytes of the fragments after the first `skip` bytes of the
+   first fragment, as numbers; fewer when the fragments hold fewer. -}
+leading : Int -> Int -> List Bytes -> List Int
+leading 0 _ _ = []
+leading _ _ [] = []
+leading n skipped (f :: fs) =
+  let here = min n (B.length f - skipped)
+  map (i => U8.toInt f[skipped + i]) [0..here] ++ leading (n - here) 0 fs
+
+-- | `j` with the back moved behind the front, so the front holds everything.
+mergeAll : Joiner -> Joiner
+mergeAll j = { j |
+  ahead = j.ahead ++ reverse j.behind,
+  behind = [],
+  aheadSize = j.buffered,
+}
+
+{- | The type code and the length in the header of the first buffered
+   message, once four bytes are buffered, and `j` with its front long enough
+   to have held them. -}
+headerOf : Joiner -> (Option (Int, Int), Joiner)
+headerOf j =
+  if j.buffered < headerSize then
+    (None, j)
+  else if j.aheadSize < headerSize then
+    headerOf (mergeAll j)
+  else match leading headerSize j.skip j.ahead
+    [t, a, b, c] => (Some (t, a * 65536 + b * 256 + c), j)
+    _ => (None, j)
+
+-- | `Ok` when the header names a wire type whose length is within its bound.
+judgeHeader : Int -> Int -> Int -> Result CodecError HandshakeType
+judgeHeader at code len = match wireTypeOf code
+  None => Err (UnexpectedHandshakeType at "msg_type" code)
+  Some t =>
+    if len > maxMessage t then
+      Err (MessageTooLarge (at + 1) "length" len (maxMessage t))
+    else
+      Ok t
+
+-- # Pushing
+
+{- | `j` with `fragment` added after what is buffered, or `Err` when the
+   header of the first buffered message is whole and names a type or a
+   length the codec refuses. An empty fragment changes nothing. -}
+export
+pushFragment : Bytes -> Joiner -> Result CodecError Joiner
+pushFragment fragment j =
+  if B.length fragment == 0 then
+    Ok j
+  else do
+    let added = append fragment j
+    let (header, settled) = headerOf added
+    match header
+      None => Ok settled
+      Some (code, len) => do
+        _ <- judgeHeader settled.consumed code len
+        Ok settled
+
+-- | `j` with `fragment`, which is not empty, queued last.
+append : Bytes -> Joiner -> Joiner
+append fragment j =
+  if j.buffered == 0 then
+    { j |
+      ahead = [fragment],
+      aheadSize = B.length fragment,
+      skip = 0,
+      buffered = B.length fragment,
+    }
+  else
+    { j |
+      behind = fragment :: j.behind,
+      buffered = j.buffered + B.length fragment,
+    }
+
+-- # Popping
+
+{- | The next whole message and the joiner without it, `None` while the
+   buffered bytes do not hold one, or `Err` when its header is refused. -}
+export
+popFrame : Joiner -> Result CodecError (Option (Frame, Joiner))
+popFrame j = match headerOf j
+  (None, _) => Ok None
+  (Some (code, len), settled) => do
+    t <- judgeHeader settled.consumed code len
+    if settled.buffered < headerSize + len then
+      Ok None
+    else
+      Ok (Some (takeMessage t (headerSize + len) settled))
+
+-- | The first `n` buffered bytes as one frame, and the rest of the queue.
+takeMessage : HandshakeType -> Int -> Joiner -> (Frame, Joiner)
+takeMessage t n j0 =
+  let j = if j0.aheadSize < n then mergeAll j0 else j0
+  let (pieces, newSkip, rest) = cut n j.skip j.ahead []
+  let encoding = B.concat pieces
+  (
+    Frame {
+      msgType = t,
+      body = B.drop headerSize encoding,
+      encoding = encoding,
+    },
+    refill { j |
+      ahead = rest,
+      aheadSize = j.aheadSize - n,
+      skip = newSkip,
+      buffered = j.buffered - n,
+      consumed = j.consumed + n,
+    },
+  )
+
+{- | The pieces holding the first `n` bytes of the fragments after `skipped` bytes
+   of the first, the bytes of the last fragment already taken, and the
+   fragments not wholly taken. A piece is a fragment itself when all of it
+   is taken. -}
+cut : Int -> Int -> List Bytes -> List Bytes -> (List Bytes, Int, List Bytes)
+cut _ _ [] acc = (reverse acc, 0, [])
+cut n skipped (f :: fs) acc =
+  let avail = B.length f - skipped
+  if n < avail then
+    (
+      reverse (B.sliceClamped skipped (skipped + n) f :: acc),
+      skipped + n,
+      f :: fs,
+    )
+  else
+    let piece =
+      if skipped == 0 then f else B.sliceClamped skipped (B.length f) f
+    if n == avail then
+      (reverse (piece :: acc), 0, fs)
+    else
+      cut (n - avail) 0 fs (piece :: acc)
+
+-- | `j` with the back as its front, when the front has been used up.
+refill : Joiner -> Joiner
+refill j = match j.ahead
+  [] => { j | ahead = reverse j.behind, behind = [], aheadSize = j.buffered }
+  _ => j
+
+-- | Whether no byte is buffered (RFC 8446 § 5.1: a key change may not
+-- leave handshake data buffered).
+export
+isAligned : Joiner -> Bool
+isAligned j = j.buffered == 0
+
+-- # Writing
+
+{- | A message: the type's byte, the body's length as a `uint24`, and the
+   body. A body over 2^24 - 1 bytes is refused. -}
+export
+frameBytes : HandshakeType -> Bytes -> Result CodecError Bytes
+frameBytes t body =
+  let len = B.length body
+  if len > maxLength then
+    Err (Unencodable 1 "length" len "a uint24 holds 0 to \{maxLength}")
+  else do
+    typeByte <- uint8Bytes "msg_type" (handshakeTypeCode t)
+    lengthBytes <- uint24Bytes "length" len
+    Ok (B.concat [typeByte, lengthBytes, body])
