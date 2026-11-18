@@ -102,6 +102,7 @@ freshObserved = AddObservation {
   layout = Ok LayoutFresh,
   topNames = Ok [],
   hosted = Ok [],
+  tombstones = Ok [],
   stagingBlocked = None,
   key = True,
   password = True,
@@ -233,6 +234,22 @@ test "NB20: a handle equal to a hosted one ignoring case is refused, naming the 
     expectEqual
       (Err (HandleCollision "alice.test" "did:web:alice.example"))
       (planAccountAdd (mustAccount didNew "alice.test") hostingAlice),
+  ]
+
+test "T9, NX7: a deleted DID is refused naming its tombstone, in any case, and another DID's tombstone refuses nothing" = expectAll
+  [
+    expectEqual
+      (Err (AddTombstoned didNew didNew))
+      (planOf { hostingAlice | tombstones = Ok [didNew] }),
+    expectEqual
+      (Err (AddTombstoned didNew "did:web:NEW.example"))
+      (planOf { hostingAlice | tombstones = Ok ["did:web:NEW.example"] }),
+    expectEqual
+      (Ok (AddCreate createSteps))
+      (planOf { hostingAlice | tombstones = Ok ["did:web:gone.example"] }),
+    expectEqual
+      (Err (ListingRefused "not a tombstone"))
+      (planOf { hostingAlice | tombstones = Err "not a tombstone" }),
   ]
 
 test "a staged path that is not a directory, a missing key and a missing password are refused (NB8, NB23)" = expectAll
@@ -559,6 +576,12 @@ test "each account-add refusal renders to the text the operator reads" = expectE
       expectEqual
         "\{didNew} is already hosted (data/accounts/\{didNew}/ exists) and secrets/accounts/\{didNew}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
         (accountAddRefusalMessage (AlreadyHosted didNew)),
+    ),
+    (
+      "AddTombstoned",
+      expectEqual
+        "\{didNew} was deleted from this server, and data/accounts/.deleted/\{didNew}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
+        (accountAddRefusalMessage (AddTombstoned didNew didNew)),
     ),
     (
       "HostedPasswordDiffers",
@@ -1050,6 +1073,16 @@ test "A8: a second add of a finished account says already hosted, with both tree
   (AlreadyHosted didNew)
   newAccount
   (scratch => added scratch newAccount)
+
+test "T9: a DID whose tombstone is left from a delete is refused naming it, with both trees untouched" = refusedWith
+  (AddTombstoned didNew didNew)
+  newAccount
+  (scratch => do
+    () <- added scratch alice
+    () <- provision scratch newAccount
+    let tombstone = "\{scratch}/data/accounts/.deleted/\{didNew}"
+    () <- mkdirAll tombstone
+    writeFile "\{tombstone}/status" "deleted complete\n")
 
 test "A6: a password file written since the add is refused, not removed, with both trees untouched" = refusedWith
   (HostedPasswordDiffers didNew)

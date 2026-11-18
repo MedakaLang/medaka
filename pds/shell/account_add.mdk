@@ -68,6 +68,8 @@ import shell.layout.{
   handleKey,
   hostedAccounts,
   layoutNames,
+  tombstoneDid,
+  tombstonesIn,
   readLayout,
   stageAccount,
   stagedAccountDirIn,
@@ -75,7 +77,7 @@ import shell.layout.{
   writeLayout,
 }
 import list.{head}
-import string.{join}
+import string.{join, toLower}
 
 -- | One durable step of an add, in the order they run.
 public export data AddStep =
@@ -99,6 +101,7 @@ public export data AccountAddRefusal =
   | LegacyLayout (List String)
   | ListingRefused String
   | AlreadyHosted String
+  | AddTombstoned String String
   | HostedPasswordDiffers String
   | HostedHandleDiffers String String String
   | HostedCredentialRefused String
@@ -145,7 +148,8 @@ data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
 
 {- | What the data directory and the account's secrets hold, as far as the
    plan reads them. `topNames` is read only for a legacy directory, and
-   `hosted` only for a layout-2 one. `stagingBlocked` names a path the staged
+   `hosted` and `tombstones` (the DIDs under `accounts/.deleted/`) only for
+   a layout-2 one. `stagingBlocked` names a path the staged
    build needs as a directory and finds as something else. `hostedPassword`
    is checked only when the account is already hosted and its password file
    is present: whether that file verifies against the stored credential. -}
@@ -153,6 +157,7 @@ public export data AddObservation = AddObservation {
   layout : Result String Layout,
   topNames : Result String (List String),
   hosted : Result String (List Account),
+  tombstones : Result String (List String),
   stagingBlocked : Option String,
   key : Bool,
   password : Bool,
@@ -193,9 +198,11 @@ planAccountAdd account o = do
   else
     Ok ()
   hosted <- mapErr ListingRefused o.hosted
+  tombstones <- mapErr ListingRefused o.tombstones
   match find (other => accountDid other == accountDid account) hosted
     Some stored => hostedPlan account stored o
     None => do
+      () <- refuseTombstone account tombstones
       () <- refuseCollision account hosted
       () <- match o.stagingBlocked
         Some path => Err (StagingNotDirectory path)
@@ -248,6 +255,17 @@ refuseCollision account hosted = match accountCollision (account :: hosted)
         (accountDid (partnerOf account a b)))
   None => Ok ()
 
+-- A deleted account's DID is never hosted again by an add: its tombstone
+-- stays until the operator removes it by hand, and one equal to the DID
+-- ignoring case would be the same directory on a case-insensitive
+-- filesystem.
+refuseTombstone : Account -> List String -> Result AccountAddRefusal Unit
+refuseTombstone account tombstones =
+  let did = accountDid account
+  match find (name => toLower name == toLower did) tombstones
+    Some name => Err (AddTombstoned did name)
+    None => Ok ()
+
 -- The one of a colliding pair that is not `account`.
 partnerOf : Account -> Account -> Account -> Account
 partnerOf account a b = if accountDid a == accountDid account then b else a
@@ -287,6 +305,9 @@ observeAccountAdd place verify =
   let hosted = match layout
     Ok LayoutAccounts => hostedAccounts dir
     _ => Ok []
+  let tombstones = match hosted
+    Ok accounts => map (map tombstoneDid) (tombstonesIn dir accounts)
+    Err _ => Ok []
   let password = fileExists (accountPasswordIn keys account)
   let listed = match hosted
     Ok accounts => elem (accountDid account) (map accountDid accounts)
@@ -302,6 +323,7 @@ observeAccountAdd place verify =
       Ok LayoutLegacy => layoutNames dir
       _ => Ok [],
     hosted = hosted,
+    tombstones = tombstones,
     stagingBlocked = head blocked,
     key = fileExists (accountKeyIn keys account),
     password = password,
@@ -443,6 +465,8 @@ accountAddRefusalMessage (LegacyLayout names) =
 accountAddRefusalMessage (ListingRefused message) = message
 accountAddRefusalMessage (AlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
+accountAddRefusalMessage (AddTombstoned did name) =
+  "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
 accountAddRefusalMessage (HostedPasswordDiffers did) =
   "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
 accountAddRefusalMessage (HostedHandleDiffers did given stored) =

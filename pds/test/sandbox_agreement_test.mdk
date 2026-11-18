@@ -39,14 +39,17 @@
    writes under `secrets/`, with every read allowed: it must be rejected for
    its writes alone. The fourth allows every one of those writes but the
    per-account signing key's, `secrets/accounts/*`, which must be rejected on
-   its own.
+   its own. Of the account status verbs, `accountDeactivate` and
+   `accountActivate`, which write only under `data/`, must be accepted with
+   every read allowed, and `accountDelete`, which removes a key under
+   `secrets/accounts/`, rejected.
 
    Runs under `medaka test --native`: every assertion but the derivation's
    own spawns `medaka`, and the interpreter binds no subprocess extern. -}
 
 import list.{lookup, zip, zipWith}
 import string.{join, lines, startsWith, stripPrefix, unwords, words}
-import test.{Expectation(..), expectEqual, expectEqualLines}
+import test.{Expectation(..), expectAll, expectEqual, expectEqualLines}
 import test_process.{medakaBin, spawnTimeoutSeconds, testJobs, underRoot}
 
 -- # The subject
@@ -210,6 +213,9 @@ policyRuns () = [
     ("upgradeLayout", upgradeOtherWritesPolicy ()),
   ),
   ("accountAdd", ("accountAdd", everyReadPolicy ())),
+  ("accountDeactivate", ("accountDeactivate", everyReadPolicy ())),
+  ("accountActivate", ("accountActivate", everyReadPolicy ())),
+  ("accountDelete", ("accountDelete", everyReadPolicy ())),
 ]
 
 -- The unit's own policy, and the three variants the controls grade.
@@ -365,3 +371,20 @@ test "control: upgradeLayout's layout-1 key row alone is rejected" =
 -- reject it for, so `serve`'s sandbox admits no account-adding verb.
 test "control: accountAdd, which removes a password file under secrets/accounts/, is rejected with every read allowed" =
   expectEqual (Ok (1, "rejected.")) (verdictNamed "accountAdd")
+
+-- `accountDeactivate` and `accountActivate` write one account's `status` file
+-- under `data/` and nothing else, so `serve`'s sandbox, with every read
+-- allowed, admits them: the control that the status verbs' rows stay inside
+-- the one writable directory.
+test "control: accountDeactivate and accountActivate, which write only under data/, are accepted with every read allowed" = expectAll
+  [
+    expectEqual (Ok (0, "accepted.")) (verdictNamed "accountDeactivate"),
+    expectEqual (Ok (0, "accepted.")) (verdictNamed "accountActivate"),
+  ]
+
+-- `accountDelete` removes the account's key and password under
+-- `secrets/accounts/<did>/` and flushes that directory, outside the one
+-- directory the unit lets the process write. With every read allowed, that
+-- write is the only thing left to reject it for.
+test "control: accountDelete, which removes a key and password under secrets/accounts/, is rejected with every read allowed" =
+  expectEqual (Ok (1, "rejected.")) (verdictNamed "accountDelete")

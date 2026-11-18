@@ -1,0 +1,589 @@
+{- | Changing one hosted account's hosting status, or deleting it, with the
+   server stopped: the operator's `pdsd account deactivate|activate|delete
+   --did D`.
+
+   The verbs have `account add`'s shape (`shell.account_add`):
+   `observeAccountStatus` reads what the plan needs and writes nothing;
+   `planAccountStatus` decides, purely, what is left to do, that nothing is,
+   or why the verb is refused; `runAccountStatus` observes and plans with
+   nothing written, takes the data lock, observes and plans again under it,
+   refuses a plan that changed, then applies with a lock beat before each
+   step. The matrix rows cited below are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`, section
+   "Sequence (5)-(7)".
+
+   No verb writes `events/`, and no verb emits anything: each writes the
+   progress of the event it owes into a `status` file
+   (`lib.status_progress`), and the next start announces it. `deactivate`
+   and `activate` make one durable write, the account's `status`; over an
+   announcement that was never made they cancel it, recording the status
+   asked for as announced, so the next start says nothing (DV4c, AV4c). An account already in the state
+   asked for is reported, and nothing is written, the lock included.
+
+   `delete` runs in this order, and the order is the crash story:
+
+   1. `accounts/.deleted/` made (T-1);
+   2. the commit: one `rename` of `accounts/<did>` onto
+      `accounts/.deleted/<did>`, after which the account is no longer hosted
+      and its directory is a tombstone (T-2);
+   3. the tombstone's `status`: `deleted complete` when the account's genesis
+      quartet was never planned, since a DID nobody was told about has
+      nothing to retract, and `deleted unplanned` otherwise (T-3);
+   4. everything in the tombstone but `status` removed (T-4);
+   5. the account's key and password removed, LAST, once nothing it signed is
+      left to serve (T-5).
+
+   A run over a tombstone finishes what an interrupted delete left. Before
+   the commit, `delete` refuses every state the commit would make
+   unrecoverable: the account's own open plan (a half-emitted event whose
+   record would be renamed away), a staged event-log entry (recovery must
+   run before an account's directory is removed, R4), the only hosted
+   account (a directory hosting nobody refuses to start, NX6), and a
+   tombstone whose DID equals the account's ignoring case.
+
+   The removal never follows a symbolic link: each entry is unlinked first,
+   and only an entry `removeFile` refuses is listed as a directory, so a link
+   is removed as a name and its target is never opened. -}
+
+import list.{sort}
+import string.{join, replaceAll, toLower}
+import lib.genesis_progress.{GenesisProgress, genesisIsOpen, genesisUnplanned}
+import lib.hosting.{Account, accountDid}
+import lib.status_progress.{
+  StatusProgress,
+  StatusValue(..),
+  statusComplete,
+  statusDecode,
+  statusIsOpen,
+  statusUnplanned,
+  statusValue,
+}
+import shell.datadir.{DataDir(..), ensureDirIn}
+import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
+import shell.eventlog.{eventLogStaged}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  deletedName,
+  hostedAccounts,
+  layoutNames,
+  readGenesisProgress,
+  readHostedStatus,
+  readLayout,
+  readTombstoneStatus,
+  tombstoneDid,
+  tombstoneHome,
+  tombstonesIn,
+  writeStatusProgress,
+}
+
+-- | What the operator asked for.
+public export data StatusVerb =
+  | Deactivate
+  | Activate
+  | Delete
+  deriving (Eq, Debug)
+
+-- | One durable step of a verb, in the order they run.
+public export data StatusStep =
+  | WriteStatus StatusProgress
+  | MakeTombstones
+  | CommitDelete
+  | WriteTombstone StatusProgress
+  | RemoveContent
+  | RemoveSecrets
+  deriving (Eq, Debug)
+
+{- | Why a verb cannot run. Each refusal before `StatusLockRefused` is made
+   with nothing written, the lock included; the ones after it leave the lock
+   generation the run took, and `StatusWriteFailed` and `StatusLockLost` the
+   steps before them. -}
+public export data AccountStatusRefusal =
+  | StatusUsage String
+  | StatusDataDir String
+  | StatusLayoutUnreadable String
+  | StatusLayoutLegacy (List String)
+  | StatusListingRefused String
+  | NotHosted String
+  | Deleted String
+  | StatusRefused String
+  | OpenPlan String String
+  | StagedEntry
+  | LastAccount String
+  | TombstoneCollision String String
+  | StatusLockRefused String
+  | StatusChangedWhileLocking
+  | StatusLockLost String
+  | StatusWriteFailed StatusStep String
+  deriving (Eq, Debug)
+
+{- | What a verb has to do: nothing, because the account is already in the
+   state asked for, or these steps. Either way it carries the progress the
+   next start reads once the verb is done, which is what it announces. -}
+public export data StatusPlan =
+  | StatusAlready StatusProgress
+  | StatusSteps (List StatusStep) StatusProgress
+  deriving (Eq, Debug)
+
+{- | What a finished run did: nothing, with the progress the next start reads,
+   or the plan it applied and how it took the data lock. -}
+public export data StatusOutcome =
+  | StatusUnchanged StatusProgress
+  | StatusApplied StatusPlan LockOutcome
+  deriving (Eq, Debug)
+
+{- | What the data directory holds for one DID, as far as the plan reads it.
+   `topNames` is read only for a legacy directory. `status` and `genesis` are
+   the account's own, read only when it is hosted; `tombstone` is read only
+   when `accounts/.deleted/<did>/` is listed, and the secrets it names only
+   for `delete`. `staged` says whether
+   `events/.staged` holds an entry, or one that cannot be read. -}
+public export data StatusObservation = StatusObservation {
+  layout : Result String Layout,
+  topNames : Result String (List String),
+  hosted : Result String (List Account),
+  tombstones : Result String (List String),
+  status : Option (Result String StatusProgress),
+  genesis : Option (Result String GenesisProgress),
+  tombstone : Option TombstoneObservation,
+  staged : Bool,
+}
+
+{- | What a delete that stopped partway left in the DID's tombstone: its
+   progress, whether the tombstone's own `status` file names `deleted` (T-3
+   done, or advanced by a start since), whether anything but `status` is
+   left in it (T-4 not finished), and whether the account's secrets
+   directory is still there (T-5 not finished). -}
+public export data TombstoneObservation = TombstoneObservation {
+  progress : Result String StatusProgress,
+  written : Bool,
+  content : Bool,
+  secrets : Bool,
+}
+
+-- # The plan
+
+{- | What `verb` needs for `did` over `o`, or why it is refused.
+
+   Pure. The refusals are checked in a fixed order and the first one wins:
+   the directory (layout, listings), the DID (hosted, tombstoned, unknown),
+   its progress, its open plan, then `delete`'s own refusals. -}
+export
+planAccountStatus : StatusVerb ->
+  String ->
+  StatusObservation ->
+  Result AccountStatusRefusal StatusPlan
+planAccountStatus verb did o = do
+  layout <- mapErr StatusLayoutUnreadable o.layout
+  () <- if layout == LayoutLegacy then do
+    names <- mapErr
+      (message =>
+        StatusLayoutUnreadable "unreadable data directory listing: \{message}")
+      o.topNames
+    Err (StatusLayoutLegacy names)
+  else
+    Ok ()
+  hosted <- mapErr StatusListingRefused o.hosted
+  tombstones <- mapErr StatusListingRefused o.tombstones
+  if any (account => accountDid account == did) hosted then
+    hostedPlan verb did hosted tombstones o
+  else match o.tombstone
+    Some seen if verb == Delete => resumePlan did tombstones o.staged seen
+    Some _ => Err (Deleted did)
+    None => Err (NotHosted did)
+
+-- A hosted account: its progress, its own open plan, then the verb.
+hostedPlan : StatusVerb ->
+  String ->
+  List Account ->
+  List String ->
+  StatusObservation ->
+  Result AccountStatusRefusal StatusPlan
+hostedPlan verb did hosted tombstones o = do
+  current <- mapErr StatusRefused (observed did "status" o.status)
+  genesis <- mapErr StatusRefused (observed did "genesis" o.genesis)
+  () <- if statusIsOpen current then Err (OpenPlan did "status") else Ok ()
+  match verb
+    Deactivate => Ok (transition StatusDeactivated current)
+    Activate => Ok (transition StatusActive current)
+    Delete => do
+      () <- if genesisIsOpen genesis then
+        Err (OpenPlan did "genesis")
+      else
+        Ok ()
+      () <- deleteRefusals did tombstones o.staged
+      () <- if length hosted == 1 then Err (LastAccount did) else Ok ()
+      let tombstone =
+        if genesis == genesisUnplanned then
+          statusComplete StatusDeleted
+        else
+          statusUnplanned StatusDeleted
+      Ok
+        (StatusSteps
+          [
+            MakeTombstones,
+            CommitDelete,
+            WriteTombstone tombstone,
+            RemoveContent,
+            RemoveSecrets,
+          ]
+          tombstone)
+
+-- A read the observation makes for every hosted account; its absence for a
+-- hosted one is a fault in the caller, refused rather than guessed.
+observed : String -> String -> Option (Result String a) -> Result String a
+observed _ _ (Some result) = result
+observed did file None = Err "the \{file} of \{did} was not read"
+
+{- | The transition table for `deactivate` (`target` deactivated) and
+   `activate` (`target` active), over a progress with no open plan. Already
+   in `target`, announced or not: nothing to write. Announced in the other
+   status: `target` owed. Owed in the other status and never announced: the
+   announcement is cancelled, since the log's last word for the account is
+   already `target` (DV4c, AV4c). -}
+transition : StatusValue -> StatusProgress -> StatusPlan
+transition target current =
+  if statusValue current == target then
+    StatusAlready current
+  else if current == statusComplete (statusValue current) then
+    StatusSteps [WriteStatus (statusUnplanned target)] (statusUnplanned target)
+  else
+    StatusSteps [WriteStatus (statusComplete target)] (statusComplete target)
+
+-- `delete`'s refusals over a directory: a staged entry recovery has not
+-- applied, and a tombstone that is the DID's in another case.
+deleteRefusals : String ->
+  List String ->
+  Bool ->
+  Result AccountStatusRefusal Unit
+deleteRefusals did tombstones staged = do
+  () <- if staged then Err StagedEntry else Ok ()
+  let collides = name => name /= did && toLower name == toLower did
+  match find collides tombstones
+    Some other => Err (TombstoneCollision did other)
+    None => Ok ()
+
+-- A delete that stopped after its commit: what is left of T-3 to T-5, or
+-- nothing (T9).
+resumePlan : String ->
+  List String ->
+  Bool ->
+  TombstoneObservation ->
+  Result AccountStatusRefusal StatusPlan
+resumePlan did tombstones staged seen = do
+  progress <- mapErr StatusRefused seen.progress
+  () <- if statusIsOpen progress then Err (OpenPlan did "status") else Ok ()
+  () <- deleteRefusals did tombstones staged
+  let steps =
+    (if seen.written then [] else [WriteTombstone progress])
+      ++ (if seen.content then [RemoveContent] else [])
+      ++ (if seen.secrets then [RemoveSecrets] else [])
+  Ok (if isEmpty steps then
+    StatusAlready progress
+  else
+    StatusSteps steps progress)
+
+-- | The progress the next start reads once a plan is done.
+export
+statusPlanProgress : StatusPlan -> StatusProgress
+statusPlanProgress (StatusAlready progress) = progress
+statusPlanProgress (StatusSteps _ progress) = progress
+
+-- | The steps a plan applies.
+export
+statusSteps : StatusPlan -> List StatusStep
+statusSteps (StatusAlready _) = []
+statusSteps (StatusSteps steps _) = steps
+
+-- # Observing
+
+{- | Read what the plan needs for `did` over `dir`, with the account secrets
+   under `keys`. Writes nothing. The secrets are looked at only for a
+   `delete` over the DID's own tombstone. -}
+export
+observeAccountStatus : StatusVerb ->
+  DataDir d ->
+  DataDir a ->
+  String ->
+  <FileRead d, FileRead a> StatusObservation
+observeAccountStatus verb dir keys did =
+  let layout = readLayout dir
+  let hosted = match layout
+    Ok LayoutAccounts => hostedAccounts dir
+    _ => Ok []
+  let listed = match hosted
+    Ok accounts => tombstonesIn dir accounts
+    Err _ => Ok []
+  let target = match hosted
+    Ok accounts => find (account => accountDid account == did) accounts
+    Err _ => None
+  let own = match listed
+    Ok graves => find (grave => tombstoneDid grave == did) graves
+    Err _ => None
+  StatusObservation {
+    layout = layout,
+    topNames = match layout
+      Ok LayoutLegacy => layoutNames dir
+      _ => Ok [],
+    hosted = hosted,
+    tombstones = map (map tombstoneDid) listed,
+    status =
+      map (account => readHostedStatus (accountDataDir dir account)) target,
+    genesis =
+      map (account => readGenesisProgress (accountDataDir dir account)) target,
+    tombstone =
+      map
+        (grave => TombstoneObservation {
+          progress = readTombstoneStatus grave,
+          written = ownDeletedStatus (tombstoneHome grave),
+          content = holdsMoreThanStatus (tombstoneHome grave),
+          secrets = verb == Delete && fileExists (secretsPathOf keys did),
+        })
+        own,
+    staged = match eventLogStaged dir
+      Ok None => False
+      _ => True,
+  }
+
+-- Whether a tombstone's own `status` file names `deleted`, rather than the
+-- hosted value the commit rename carried or nothing.
+ownDeletedStatus : DataDir d -> <FileRead d> Bool
+ownDeletedStatus (DataDir root) =
+  let path = "\{root}status"
+  if fileExists path then match readFile path
+    Ok text => match statusDecode text
+      Ok progress => statusValue progress == StatusDeleted
+      Err _ => False
+    Err _ => False
+  else
+    False
+
+-- Whether a tombstone holds anything but its `status` file. A listing that
+-- fails says it does, so the removal step runs and reports the failure.
+holdsMoreThanStatus : DataDir d -> <FileRead d> Bool
+holdsMoreThanStatus (DataDir root) = match listDir root
+  Ok names => any (/= "status") names
+  Err _ => True
+
+-- # Where a delete writes
+
+-- These are built from a DID the plan found hosted (an admitted `Account`'s)
+-- or listed as a tombstone (admitted by `tombstonesIn`), never from the
+-- string the operator typed alone: a plan with steps exists only for one of
+-- those. A tombstone has no handle left to admit an `Account` from, so the
+-- secrets directory is spelled here, in `shell.layout`'s `accountSecretsIn`
+-- shape.
+
+secretsPathOf : DataDir a -> String -> String @a
+secretsPathOf (DataDir root) did = "\{root}\{did}"
+
+tombstonesPathOf : DataDir d -> String @d
+tombstonesPathOf (DataDir root) = "\{root}accounts/\{deletedName}"
+
+tombstonePathOf : DataDir d -> String -> String @d
+tombstonePathOf (DataDir root) did = "\{root}accounts/\{deletedName}/\{did}"
+
+tombstoneDirOf : DataDir d -> String -> DataDir d
+tombstoneDirOf (DataDir root) did =
+  DataDir "\{root}accounts/\{deletedName}/\{did}/"
+
+-- # Applying
+
+{- | Perform `steps` for `did`, in order, stopping at the first that fails.
+   `steps` is a prefix of a plan in a test that interrupts a verb, and a whole
+   plan otherwise; no step reads the directory to decide whether to run. -}
+export
+applyAccountStatus : DataDir d ->
+  DataDir a ->
+  String ->
+  List StatusStep ->
+  <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountStatusRefusal Unit
+applyAccountStatus dir keys did steps =
+  forEach
+    (step => mapErr (StatusWriteFailed step) (applyStep dir keys did step))
+    steps
+
+applyStep : DataDir d ->
+  DataDir a ->
+  String ->
+  StatusStep ->
+  <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
+applyStep (DataDir root) _ did (WriteStatus progress) =
+  writeStatusProgress (DataDir "\{root}accounts/\{did}/") progress
+applyStep (dir@(DataDir root)) _ _ MakeTombstones =
+  ensureDirIn "\{root}accounts" (tombstonesPathOf dir)
+applyStep (dir@(DataDir root)) _ did CommitDelete = do
+  () <- rename "\{root}accounts/\{did}" (tombstonePathOf dir did)
+  () <- fsync "\{root}accounts"
+  fsync (tombstonesPathOf dir)
+applyStep dir _ did (WriteTombstone progress) =
+  writeStatusProgress (tombstoneDirOf dir did) progress
+applyStep dir _ did RemoveContent = removeContent (tombstoneDirOf dir did)
+applyStep _ keys did RemoveSecrets = removeSecrets keys did
+
+{- | Remove every entry of the tombstone `grave` but `status`, one at a time
+   in sorted order, then flush it (T-4). -}
+removeContent : DataDir d -> <FileRead d, FileWrite d> Result String Unit
+removeContent (grave@(DataDir root)) = do
+  names <- mapErr (message => "unreadable \{root}: \{message}") (listDir root)
+  () <- forEach (removeEntry grave) (sort (filter (/= "status") names))
+  fsync root
+
+{- | Remove the entry `name` of `parent`. It is unlinked first, which removes
+   a file and a symbolic link alike and never opens a link's target; only an
+   entry `removeFile` refuses is listed, emptied the same way, removed, and
+   its parent flushed. An entry that is neither is refused, naming it. -}
+removeEntry : DataDir d ->
+  String ->
+  <FileRead d, FileWrite d> Result String Unit
+removeEntry (DataDir root) name =
+  let path = "\{root}\{name}"
+  match removeFile path
+    Ok () => Ok ()
+    Err unlinked => match listDir path
+      Err listed =>
+        Err
+          "\{path} can be neither removed (\{unlinked}) nor listed as a directory (\{listed})"
+      Ok children => do
+        let inner = DataDir "\{path}/"
+        () <- forEach (removeEntry inner) (sort children)
+        () <- removeDir path
+        fsync root
+
+{- | Remove `did`'s key and password under `keys`, then their directory, and
+   flush `keys` (T-5). A file already gone is a step already done; any other
+   name left in the directory is refused, naming it, and never removed. -}
+removeSecrets : DataDir a ->
+  String ->
+  <FileRead a, FileWrite a> Result String Unit
+removeSecrets (DataDir root) did = do
+  let home = "\{root}\{did}"
+  if not (fileExists home) then
+    Ok ()
+  else do
+    () <- removeIfPresent "\{home}/key.hex"
+    () <- removeIfPresent "\{home}/password"
+    left <- listDir home
+    () <- match sort left
+      [] => Ok ()
+      names =>
+        Err
+          "\{home}/ still holds \{join ", " names}, which a delete does not remove; move it aside and run again"
+    () <- removeDir home
+    fsync root
+
+removeIfPresent : (path : String) ->
+  <FileRead path, FileWrite path> Result String Unit
+removeIfPresent path = if fileExists path then removeFile path else Ok ()
+
+-- # The verb
+
+{- | Run `verb` for `did` over `dir`, the operator's way: plan with nothing
+   written (so a refused run, and one with nothing to do, leaves the data and
+   secrets trees and the lock byte-identical), take the data lock, plan again
+   under it, and apply, with a beat in front of every step so a lock lost to
+   another process stops the run.
+
+   `force` is `--force-lock`. `keys` is the directory every account's secrets
+   live under; only `delete` reads or writes it. A plan made under the lock
+   that differs from the one made before it refuses with nothing written but
+   the lock generation. -}
+export
+runAccountStatus : Bool ->
+  StatusVerb ->
+  DataDir d ->
+  DataDir a ->
+  String ->
+  <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountStatusRefusal StatusOutcome
+runAccountStatus force verb dir keys did = do
+  before <- planAccountStatus verb did (observeAccountStatus verb dir keys did)
+  match before
+    StatusAlready progress => Ok (StatusUnchanged progress)
+    StatusSteps _ _ => do
+      (lock, outcome) <- mapErr StatusLockRefused (acquireDataLock force dir)
+      () <- mapErr StatusLockLost (requireDataLock lock)
+      under <- planAccountStatus
+        verb
+        did
+        (observeAccountStatus verb dir keys did)
+      () <- if under == before then Ok () else Err StatusChangedWhileLocking
+      () <- forEach
+        (step => do
+          () <- mapErr StatusLockLost (requireDataLock lock)
+          mapErr (StatusWriteFailed step) (applyStep dir keys did step))
+        (statusSteps under)
+      Ok (StatusApplied under outcome)
+
+-- # Rendering
+
+-- The verb as the operator typed it.
+export
+statusVerbName : StatusVerb -> String
+statusVerbName Deactivate = "deactivate"
+statusVerbName Activate = "activate"
+statusVerbName Delete = "delete"
+
+-- The step's name in a refusal.
+stepName : StatusStep -> String
+stepName (WriteStatus _) = "writing the account's status file"
+stepName MakeTombstones = "making data/accounts/.deleted/"
+stepName CommitDelete = "moving the account under data/accounts/.deleted/"
+stepName (WriteTombstone _) = "writing the tombstone's status file"
+stepName RemoveContent = "removing the account's content from its tombstone"
+stepName RemoveSecrets = "removing the account's key and password"
+
+-- A refusal passed through from a file read names the bytes it found; a line
+-- break in them is shown lineBreaksShown, so the refusal stays one line.
+lineBreaksShown : String -> String
+lineBreaksShown message = replaceAll "\r" "\\r" (replaceAll "\n" "\\n" message)
+
+{- | What the next start announces for an account whose progress is
+   `progress`, for the verb's success line. -}
+export
+nextStartText : StatusProgress -> String
+nextStartText progress =
+  if statusIsOpen progress then
+    "the next start finishes the announcement its status file holds"
+  else if progress == statusComplete (statusValue progress) then
+    "the next start emits nothing for it"
+  else match statusValue progress
+    StatusActive =>
+      "the next start emits #account active=true, then a #sync of its head"
+    StatusDeactivated =>
+      "the next start emits #account active=false status=deactivated"
+    StatusDeleted => "the next start emits #account active=false status=deleted"
+
+{- | The refusal as the verb prints it after `account <verb>: `. A refusal made
+   before the lock says that nothing was written; one made under it, that
+   only the lock was. -}
+export
+accountStatusRefusalMessage : AccountStatusRefusal -> String
+accountStatusRefusalMessage (StatusUsage message) = message
+accountStatusRefusalMessage (StatusDataDir message) = message
+accountStatusRefusalMessage (StatusLayoutUnreadable message) =
+  lineBreaksShown message
+accountStatusRefusalMessage (StatusLayoutLegacy names) =
+  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+accountStatusRefusalMessage (StatusListingRefused message) =
+  "\{lineBreaksShown message}. The next start would refuse this directory too; nothing was written"
+accountStatusRefusalMessage (NotHosted did) =
+  "\{did} is not hosted here: data/accounts/\{did}/ does not exist and no tombstone names it. Nothing was written"
+accountStatusRefusalMessage (Deleted did) =
+  "\{did} was deleted: data/accounts/.deleted/\{did}/ is its tombstone, and a deleted account has no hosting status to change. Nothing was written"
+accountStatusRefusalMessage (StatusRefused message) =
+  "\{lineBreaksShown message}. Nothing was written"
+accountStatusRefusalMessage (OpenPlan did file) =
+  "\{did}'s \{file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written"
+accountStatusRefusalMessage StagedEntry =
+  "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; nothing was written"
+accountStatusRefusalMessage (LastAccount did) =
+  "\{did} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing was written"
+accountStatusRefusalMessage (TombstoneCollision did other) =
+  "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; nothing was written"
+accountStatusRefusalMessage (StatusLockRefused message) = message
+accountStatusRefusalMessage StatusChangedWhileLocking =
+  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+accountStatusRefusalMessage (StatusLockLost message) =
+  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
+accountStatusRefusalMessage (StatusWriteFailed step message) =
+  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
