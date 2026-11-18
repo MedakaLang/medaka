@@ -197,13 +197,19 @@ expectedError status reason code message =
   encodeUtf8
     "HTTP/1.1 \{intToString status} \{reason}\r\naccess-control-allow-origin: *\r\ncontent-type: application/json\r\ncontent-length: \{intToString (B.length (encodeUtf8 body))}\r\n\r\n\{body}"
 
+-- | One string field of a response body, or `None` if absent, not a string,
+-- or the body is not UTF-8 JSON.
+export
+optionalStringField : String -> Bytes -> Option String
+optionalStringField name bytes = match map (get name) (jsonBody bytes)
+  Some (Some (JString value)) => Some value
+  _ => None
+
 -- | One string field of a response body, or `""` if absent or the body is
 -- not UTF-8 JSON.
 export
 stringField : String -> Bytes -> String
-stringField name bytes = match map (get name) (jsonBody bytes)
-  Some (Some (JString value)) => value
-  _ => ""
+stringField name bytes = optionOr "" (optionalStringField name bytes)
 
 ignoreResult : Result a b -> Unit
 ignoreResult (Ok _) = ()
