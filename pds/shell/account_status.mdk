@@ -93,6 +93,7 @@ import shell.layout.{
   layoutNames,
   readGenesisProgress,
   readHostedStatus,
+  readIfPresent,
   readLayout,
   readTombstoneStatus,
   sameDidIn,
@@ -439,17 +440,16 @@ observeAccountStatus place did =
   }
 
 -- Whether a tombstone's own `status` file names `deleted`, rather than the
--- hosted value the commit rename carried or nothing.
+-- hosted value the commit rename carried or nothing. A file that cannot be
+-- read or decoded answers `False` and is not reported here: `progress`, read
+-- from the same file by `readTombstoneStatus`, carries that failure, and
+-- `resumePlan` refuses on it before it consults this answer.
 ownDeletedStatus : DataDir d -> <FileRead d> Bool
-ownDeletedStatus grave =
-  let path = statusPath grave
-  if fileExists path then match readFile path
-    Ok text => match statusDecode text
-      Ok progress => statusValue progress == StatusDeleted
-      Err _ => False
+ownDeletedStatus grave = match readIfPresent (statusPath grave)
+  Ok (Some text) => match statusDecode text
+    Ok progress => statusValue progress == StatusDeleted
     Err _ => False
-  else
-    False
+  _ => False
 
 -- Whether a tombstone holds anything but its `status` file. A listing that
 -- fails says it does, so the removal step runs and reports the failure.

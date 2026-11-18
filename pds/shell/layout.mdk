@@ -546,7 +546,8 @@ writeGenesisProgress (DataDir root) progress =
     "\{root}genesis"
     (genesisEncode progress)
 
--- The content of the file at `path`, or `None` when there is none.
+-- | The content of the file at `path`, or `None` when there is none.
+export
 readIfPresent : (path : String) -> <FileRead path> Result String (Option String)
 readIfPresent path =
   if fileExists path then
