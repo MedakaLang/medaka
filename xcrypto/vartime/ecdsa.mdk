@@ -95,7 +95,8 @@ curveHash P384 = Sha384
 inRange : Nat -> Nat -> Bool
 inRange n x = x > zero && x < n
 
--- | `x mod n`.
+-- | `x mod n`, `None` for a zero `n`, which `equationHolds` reads as a refusal.
+-- The remainder in `ec` is not exported, and panics on a zero modulus.
 modOrder : Nat -> Nat -> Option Nat
 modOrder n x = map snd (divMod x n)
 

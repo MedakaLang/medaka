@@ -346,10 +346,12 @@ test "the signature does not verify under the other suite's key, under G or unde
 
 -- # Scaling
 
--- | An INTEGER content of `n` bytes below a leading `00`: a number far above
--- `n`.
+-- | The strict-DER content of an INTEGER of `n + 1` bytes: a `00` before a
+-- first byte of 128 or more (a first byte below 128 after the `00` is a
+-- redundant `00`, which the reader refuses before any range check), a number
+-- far above `n`.
 huge : Int -> Bytes
-huge n = B.concat [zeros 1, strided 3 7 n]
+huge n = B.concat [zeros 1, strided 0x83 7 n]
 
 -- | The seconds one verify of `sig` takes, with its answer so the verify is
 -- finished between the two clock readings.
@@ -377,11 +379,13 @@ bestOfTen sm sig =
   let (second, _) = bestOfFive sm sig
   (min first second, accepted)
 
-{- | `r` or `s` as a INTEGER of 128 KiB and of 512 KiB is refused, and the
-   longer costs under 10 times the shorter: the range check comes before any
-   arithmetic, so only the DER read and one comparison depend on the length. A
-   linear check costs 4 times as much on 4 times the bytes; a quadratic one,
-   16. -}
+{- | `r` or `s` as an INTEGER of 128 KiB and of 512 KiB is refused, and the
+   longer costs under 10 times the shorter: the work that grows with the
+   length is linear. A linear check costs 4 times as much on 4 times the
+   bytes; a quadratic one, 16. This row does not hold the order of the checks
+   (range before arithmetic), because the arithmetic on a number is linear in
+   its length too: a verifier that checks the range after the equation passes
+   it. `orderRow` holds the order. -}
 scalingRows : Sample -> <Clock> Expectation
 scalingRows sm =
   let bigR x = derOfContents (huge x) (asBytes [1])
@@ -402,3 +406,25 @@ test "an r or s of 512 KiB is refused in linear time: 512 KiB costs under 10 tim
   match samples ()
     Err e => fail e
     Ok (p256, p384) => expectAll [scalingRows p256, scalingRows p384]
+
+{- | An `r` of 512 KiB is refused in less time than one in-range verify on the
+   same key: the range check comes before any arithmetic, so the refusal
+   costs the DER read and one comparison. A range check after the equation
+   adds the equation's fixed cost (a digest, a `modPow`, a point
+   multiplication) to arithmetic on 512 KiB, and that is dearer than a verify
+   of an in-range `r`. The key is P-384's, where the verify is dearest
+   against the refusal; P-256's margin is thinner. -}
+orderRow : Sample -> <Clock> Expectation
+orderRow sm =
+  let (verify, answerVerify) = bestOfTen sm sm.sig
+  let (refusal, answerRefusal) =
+    bestOfTen sm (derOfContents (huge 524288) (asBytes [1]))
+  expectAll [
+    expectEqual [True, False] [answerVerify, answerRefusal],
+    expectLessThan verify refusal,
+  ]
+
+test "an r of 512 KiB is refused in less time than an in-range verify on the same P-384 key" =
+  match samples ()
+    Err e => fail e
+    Ok (_, p384) => orderRow p384

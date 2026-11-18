@@ -83,8 +83,9 @@ rW = "the INTEGER r of an ECDSA signature"
 sW : String
 sW = "the INTEGER s of an ECDSA signature"
 
-tagSeq : String
-tagSeq = "the tag of the SEQUENCE of an ECDSA signature"
+-- | What an input that ends where the tag of `what` was due names.
+fromTag : String -> String
+fromTag what = "the input from the tag of \{what}"
 
 tagR : String
 tagR = "the tag of the INTEGER r of an ECDSA signature"
@@ -105,7 +106,11 @@ lenS = "the length of the INTEGER s of an ECDSA signature"
 -- that bounds them at `bound`.
 tooManyLengthBytes : String -> Int -> Int -> Refusal
 tooManyLengthBytes what bound count =
-  OutOfRange "the number of length bytes of \{what}" 1 bound count
+  OutOfRange
+    "the number of length bytes in the long-form length of \{what}:"
+    1
+    bound
+    count
 
 -- # Accepted encodings
 
@@ -147,7 +152,7 @@ test "a valid encoding is read: one-byte r and s, a needed leading 00, zeros, an
 
 test "the tag and the end of the input: empty, not 30, a bare tag, a tag other than 02" = expectRows
   [
-    ("empty input", expectEqual (Err (TooShort tagSeq 1 0)) (der [])),
+    ("empty input", expectEqual (Err (TooShort (fromTag seqW) 1 0)) (der [])),
     (
       "first byte 31",
       expectEqual
@@ -183,7 +188,25 @@ test "the tag and the end of the input: empty, not 30, a bare tag, a tag other t
     ),
     (
       "a missing element: s is due and the SEQUENCE ends",
-      expectEqual (Err (TooShort tagS 1 0)) (der [0x30, 3, 2, 1, 5]),
+      expectEqual (Err (TooShort (fromTag sW) 1 0)) (der [0x30, 3, 2, 1, 5]),
+    ),
+  ]
+
+test "the two refusals that took their words from a template read as English" = expectRows
+  [
+    (
+      "an input that ends where the tag of s was due",
+      expectEqual
+        (Err
+          "the input from the tag of the INTEGER s of an ECDSA signature holds at least 1 byte, not 0")
+        (mapErr display (der [0x30, 3, 2, 1, 5])),
+    ),
+    (
+      "127 length bytes, in an input of 300",
+      expectEqual
+        (Err
+          "the number of length bytes in the long-form length of the SEQUENCE of an ECDSA signature: 127 is outside 1 to 2")
+        (mapErr display (der ([0x30, 0xff] ++ map (_ => 1) [1..=298]))),
     ),
   ]
 
@@ -421,21 +444,24 @@ refusedByClass = [
   ("not DER: an indefinite length", 11),
   ("not DER: bytes after the second INTEGER", 10),
   (
-    "range:the number of length bytes of the INTEGER r of an ECDSA signature",
+    "range:the number of length bytes in the long-form length of the INTEGER r of an ECDSA signature:",
     7,
   ),
   (
-    "range:the number of length bytes of the INTEGER s of an ECDSA signature",
+    "range:the number of length bytes in the long-form length of the INTEGER s of an ECDSA signature:",
     7,
   ),
-  ("range:the number of length bytes of the SEQUENCE of an ECDSA signature", 7),
+  (
+    "range:the number of length bytes in the long-form length of the SEQUENCE of an ECDSA signature:",
+    7,
+  ),
   ("short:the INTEGER s of an ECDSA signature", 2),
   ("short:the length of the INTEGER r of an ECDSA signature", 1),
   ("short:the length of the INTEGER s of an ECDSA signature", 3),
   ("short:the length of the SEQUENCE of an ECDSA signature", 3),
-  ("short:the tag of the INTEGER r of an ECDSA signature", 1),
-  ("short:the tag of the INTEGER s of an ECDSA signature", 2),
-  ("short:the tag of the SEQUENCE of an ECDSA signature", 1),
+  ("short:the input from the tag of the INTEGER r of an ECDSA signature", 1),
+  ("short:the input from the tag of the INTEGER s of an ECDSA signature", 2),
+  ("short:the input from the tag of the SEQUENCE of an ECDSA signature", 1),
   ("tag:the tag of the INTEGER r of an ECDSA signature", 47),
   ("tag:the tag of the INTEGER s of an ECDSA signature", 60),
   ("tag:the tag of the SEQUENCE of an ECDSA signature", 7),
@@ -453,8 +479,8 @@ censusClasses = [
     [
       "tag:the tag of the INTEGER r of an ECDSA signature",
       "tag:the tag of the INTEGER s of an ECDSA signature",
-      "short:the tag of the INTEGER r of an ECDSA signature",
-      "short:the tag of the INTEGER s of an ECDSA signature",
+      "short:the input from the tag of the INTEGER r of an ECDSA signature",
+      "short:the input from the tag of the INTEGER s of an ECDSA signature",
     ],
     110,
   ),

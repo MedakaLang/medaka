@@ -40,6 +40,10 @@ test "each refusal displays its values" = expectAll [
   expectEqual
     "a prk holds at least 32 bytes, not 7"
     (display (TooShort "a prk" 32 7)),
+  expectEqual "a tag holds 1 byte, not 0" (display (WrongLength "a tag" 1 0)),
+  expectEqual
+    "a tag holds at least 1 byte, not 0"
+    (display (TooShort "a tag" 1 0)),
   expectEqual
     "an output length 8161 is outside 0 to 8160"
     (display (OutOfRange "an output length" 0 8160 8161)),

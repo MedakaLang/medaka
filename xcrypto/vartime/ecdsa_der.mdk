@@ -71,6 +71,11 @@ integerTag = 0x02
 indefinite : Int
 indefinite = 0x80
 
+-- | The first byte of an INTEGER's content that makes it negative, in two's
+-- complement: X.690 § 8.3.2.
+negativeFrom : Int
+negativeFrom = 0x80
+
 -- | The most length bytes a long form is read from: seven bytes are under
 -- 2^56, which no `Int` operation here overflows.
 maxLengthBytes : Int
@@ -85,7 +90,7 @@ byteCount n = if n < 256 then 1 else 1 + byteCount (n / 256)
 expectTag : String -> Int -> Array Int -> Int -> Result Refusal Unit
 expectTag what wanted raw i =
   if i >= arrayLength raw then
-    Err (TooShort "the tag of \{what}" 1 0)
+    Err (TooShort "the input from the tag of \{what}" 1 0)
   else if raw[i] /= wanted then
     Err (WrongByte "the tag of \{what}" wanted raw[i])
   else
@@ -115,7 +120,12 @@ readLength what raw i =
     else if raw[i + 1] == 0 then
       Err (NotDer "a long-form length with a leading zero byte")
     else if count > bound then
-      Err (OutOfRange "the number of length bytes of \{what}" 1 bound count)
+      Err
+        (OutOfRange
+          "the number of length bytes in the long-form length of \{what}:"
+          1
+          bound
+          count)
     else
       let value = fold (acc k => acc * 256 + raw[i + 1 + k]) 0 [0..=count - 1]
       if value < indefinite then
@@ -135,9 +145,9 @@ readInteger what sig raw i = do
     Err (TooShort what len room)
   else if len == 0 then
     Err (NotDer "an empty INTEGER")
-  else if raw[start] >= 128 then
+  else if raw[start] >= negativeFrom then
     Err (NotDer "a negative INTEGER")
-  else if len > 1 && raw[start] == 0 && raw[start + 1] < 128 then
+  else if len > 1 && raw[start] == 0 && raw[start + 1] < negativeFrom then
     Err (NotDer "an INTEGER with a redundant leading 00")
   else
     Ok (fromBytesBE (B.sliceClamped start (start + len) sig), start + len)

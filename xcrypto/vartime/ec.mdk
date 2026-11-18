@@ -95,11 +95,18 @@ data Params = Params {
   len : Int,
 }
 
--- | The number a hexadecimal literal of this module spells.
+-- | The number a hexadecimal literal of this module spells. A malformed
+-- literal is a typo in a curve constant, and it panics on first use rather
+-- than become a zero `p` or `n`; the literals below are fixed, so no input
+-- reaches this.
 natOfHex : String -> N.Nat
 natOfHex s = match H.decode s
   Ok bs => N.fromBytesBE bs
-  Err _ => N.zero
+  Err _ => panic "vartime.ec: a curve constant is not hexadecimal: \{s}"
+
+-- | The first byte of SEC 1 § 2.3.3's uncompressed point encoding.
+uncompressedByte : Int
+uncompressedByte = 4
 
 -- | P-256: NIST SP 800-186 § 3.2.1.3.
 p256 : Params
@@ -174,14 +181,14 @@ order c = (params c).n
 minus : N.Nat -> N.Nat -> N.Nat
 minus x y = optionOr N.zero (N.sub x y)
 
--- | `x mod p`.
-reduce : Params -> N.Nat -> N.Nat
-reduce k x = match N.divMod x k.p
-  Some (_, r) => r
-  None => N.zero
+-- | `x mod m` for a `m` that is `p` or `n` of a curve, never zero; a zero
+-- `m` panics rather than give a remainder.
+modulo : N.Nat -> N.Nat -> N.Nat
+modulo m x =
+  snd (optionOrPanic "vartime.ec: a curve constant is zero" (N.divMod x m))
 
 fmul : Params -> N.Nat -> N.Nat -> N.Nat
-fmul k x y = reduce k (N.mul x y)
+fmul k x y = modulo k.p (N.mul x y)
 
 fsquare : Params -> N.Nat -> N.Nat
 fsquare k x = fmul k x x
@@ -199,9 +206,10 @@ fdouble k x = fadd k x x
 
 -- | `1 / x` for `x != 0`: Fermat's `x^(p-2)`.
 finverse : Params -> N.Nat -> N.Nat
-finverse k x = match N.modPow x (minus k.p (N.add N.one N.one)) k.p
-  Some r => r
-  None => N.zero
+finverse k x =
+  optionOrPanic
+    "vartime.ec: a curve constant is zero"
+    (N.modPow x (minus k.p (N.add N.one N.one)) k.p)
 
 -- | Whether `y^2 = x^3 - 3x + b` modulo `p`.
 onCurve : Params -> N.Nat -> N.Nat -> Bool
@@ -214,9 +222,10 @@ onCurve k x y =
 -- | `x` as exactly `len` big-endian bytes; `x` is below `p` or `n`, so it
 -- fits.
 coordinateBytes : Int -> N.Nat -> Bytes
-coordinateBytes len x = match N.toBytesBE len x
-  Some bs => bs
-  None => B.fromArrayAssumeByteDomain (arrayMake len 0)
+coordinateBytes len x =
+  optionOrPanic
+    "vartime.ec: a coordinate or scalar is not below p or n"
+    (N.toBytesBE len x)
 
 {- | The point SEC 1 § 2.3.4 encodes in `bytes` on `c`, uncompressed only;
    else the refusal of the first check it fails: the length, the first
@@ -233,8 +242,9 @@ pointFromSec1 c bytes =
     let raw = B.toArray bytes
     let x = N.fromBytesBE (B.sliceClamped 1 (1 + k.len) bytes)
     let y = N.fromBytesBE (B.sliceClamped (1 + k.len) (1 + 2 * k.len) bytes)
-    if raw[0] /= 4 then
-      Err (WrongByte "the first byte of a \{name} point" 4 raw[0])
+    if raw[0] /= uncompressedByte then
+      Err
+        (WrongByte "the first byte of a \{name} point" uncompressedByte raw[0])
     else if x >= k.p then
       Err (NotBelow "the x coordinate of a \{name} point" "p")
     else if y >= k.p then
@@ -250,7 +260,7 @@ pointToSec1 : Point -> Bytes
 pointToSec1 (Point c x y) =
   let len = (params c).len
   B.concat [
-    B.fromArrayAssumeByteDomain [|4|],
+    B.fromArrayAssumeByteDomain [|uncompressedByte|],
     coordinateBytes len x,
     coordinateBytes len y,
   ]
@@ -341,12 +351,6 @@ add pt qt =
 
 -- # Multiplication
 
--- | `a mod n`.
-modOrder : Params -> N.Nat -> N.Nat
-modOrder k a = match N.divMod a k.n
-  Some (_, r) => r
-  None => N.zero
-
 -- | Bit `i` of the big-endian bytes `bs`, counted from the least significant.
 bitAt : Array Int -> Int -> Bool
 bitAt bs i = bitAnd (shiftRight bs[length bs - 1 - i / 8] (i % 8)) 1 == 1
@@ -362,8 +366,8 @@ mulAdd a pt b qt =
     None
   else
     let k = params c
-    let ra = modOrder k a
-    let rb = modOrder k b
+    let ra = modulo k.n a
+    let rb = modulo k.n b
     let bitsOf r = B.toArray (coordinateBytes k.len r)
     let top = max (N.bitLength ra) (N.bitLength rb) - 1
     affineOf
