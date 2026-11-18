@@ -3104,9 +3104,10 @@ groupedStage lookup gb h ob cols = do
   -- 3. Rewrite the post-group expressions against the synthetic row.
   let slookup =
     synthLookup (map (operandType lookup) gb ++ map (_ => None) aggs)
-  hR <- rewriteOptPostGroup lookup gb aggs h
-  colsR <- rewriteAllPostGroup lookup gb aggs cols
-  obR <- rewriteAllPostGroup lookup gb aggs obExprs
+  let pg = PostGroup { pgLookup = lookup, pgKeys = gb, pgAggs = aggs }
+  hR <- rewriteOptPostGroup pg h
+  colsR <- rewriteAllPostGroup pg cols
+  obR <- rewriteAllPostGroup pg obExprs
   -- 4. HAVING → project → ORDER BY, all over the synthetic row.
   hpred <- compileWhere slookup hR
   projEvals <- compileProjections slookup colsR
@@ -3343,128 +3344,117 @@ indexOfStringGo _ [] _ = None
 indexOfStringGo name (x :: rest) i =
   if name == x then Some i else indexOfStringGo name rest (i + 1)
 
-rewriteAllPostGroup : Resolver ->
-  List SqlExpr ->
-  List SqlExpr ->
-  List SqlExpr ->
-  Result DbError (List SqlExpr)
-rewriteAllPostGroup lookup gb aggs xs0 = go xs0
+-- What the post-group rewrite resolves names against: the resolver of the raw
+-- rows, the GROUP BY key expressions, and the aggregates collected from the
+-- statement.
+data PostGroup = PostGroup {
+  pgLookup : Resolver,
+  pgKeys : List SqlExpr,
+  pgAggs : List SqlExpr,
+}
+
+rewriteAllPostGroup : PostGroup -> List SqlExpr -> Result DbError (List SqlExpr)
+rewriteAllPostGroup pg xs0 = go xs0
   where
     go [] = Ok []
     go (e :: rest) = do
-      e2 <- rewritePostGroup lookup gb aggs e
+      e2 <- rewritePostGroup pg e
       rest2 <- go rest
       Ok (e2 :: rest2)
 
-rewriteOptPostGroup : Resolver ->
-  List SqlExpr ->
-  List SqlExpr ->
+rewriteOptPostGroup : PostGroup ->
   Option SqlExpr ->
   Result DbError (Option SqlExpr)
-rewriteOptPostGroup _ _ _ None = Ok None
-rewriteOptPostGroup lookup gb aggs (Some e) =
-  map Some (rewritePostGroup lookup gb aggs e)
+rewriteOptPostGroup _ None = Ok None
+rewriteOptPostGroup pg (Some e) = map Some (rewritePostGroup pg e)
 
-rewriteCaseWhens : Resolver ->
-  List SqlExpr ->
-  List SqlExpr ->
+rewriteCaseWhens : PostGroup ->
   List (SqlExpr, SqlExpr) ->
   Result DbError (List (SqlExpr, SqlExpr))
-rewriteCaseWhens lookup gb aggs xs0 = go xs0
+rewriteCaseWhens pg xs0 = go xs0
   where
     go [] = Ok []
     go ((c, r) :: rest) = do
-      c2 <- rewritePostGroup lookup gb aggs c
-      r2 <- rewritePostGroup lookup gb aggs r
+      c2 <- rewritePostGroup pg c
+      r2 <- rewritePostGroup pg r
       rest2 <- go rest
       Ok ((c2, r2) :: rest2)
 
 -- A whole sub-expression that IS a GROUP BY key resolves to that key's slot —
 -- checked FIRST, so `GROUP BY (a + b)` makes `SELECT a + b` legal.  Otherwise we
 -- recurse structurally.
-rewritePostGroup : Resolver ->
-  List SqlExpr ->
-  List SqlExpr ->
-  SqlExpr ->
-  Result DbError SqlExpr
-rewritePostGroup lookup gb aggs e = match indexOfExpr e gb
+rewritePostGroup : PostGroup -> SqlExpr -> Result DbError SqlExpr
+rewritePostGroup pg e = match indexOfExpr e pg.pgKeys
   Some i => Ok (ECol (bareColumn (intToString i)))
-  None => rewriteInner lookup gb aggs e
+  None => rewriteInner pg e
 
-rewriteInner : Resolver ->
-  List SqlExpr ->
-  List SqlExpr ->
-  SqlExpr ->
-  Result DbError SqlExpr
-rewriteInner _ gb aggs (EAgg fn operand) =
-  match indexOfExpr (EAgg fn operand) aggs
-    Some j => Ok (ECol (bareColumn (intToString (length gb + j))))
+rewriteInner : PostGroup -> SqlExpr -> Result DbError SqlExpr
+rewriteInner pg (EAgg fn operand) =
+  match indexOfExpr (EAgg fn operand) pg.pgAggs
+    Some j => Ok (ECol (bareColumn (intToString (length pg.pgKeys + j))))
     None =>
       Err (Internal "internal: aggregate was not collected before the rewrite")
-rewriteInner _ _ _ (ELit lit) = Ok (ELit lit)
+rewriteInner _ (ELit lit) = Ok (ELit lit)
 -- THE rule: in an aggregate query a bare column must be a GROUP BY key or sit
 -- inside an aggregate.  sqlite is lenient here (it silently picks an arbitrary
 -- row from the group); we reject, because "silently returns garbage" is worse.
-rewriteInner lookup _ _ (ECol name) = match lookup name
+rewriteInner pg (ECol name) = match pg.pgLookup name
   None => Err (SqlError (unknownColumnText name))
   Some _ =>
     Err
       (Unsupported
         "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function")
-rewriteInner lookup gb aggs (EBin op l r) = do
-  l2 <- rewritePostGroup lookup gb aggs l
-  r2 <- rewritePostGroup lookup gb aggs r
+rewriteInner pg (EBin op l r) = do
+  l2 <- rewritePostGroup pg l
+  r2 <- rewritePostGroup pg r
   Ok (EBin op l2 r2)
-rewriteInner lookup gb aggs (EArith op l r) = do
-  l2 <- rewritePostGroup lookup gb aggs l
-  r2 <- rewritePostGroup lookup gb aggs r
+rewriteInner pg (EArith op l r) = do
+  l2 <- rewritePostGroup pg l
+  r2 <- rewritePostGroup pg r
   Ok (EArith op l2 r2)
-rewriteInner lookup gb aggs (EConcat l r) = do
-  l2 <- rewritePostGroup lookup gb aggs l
-  r2 <- rewritePostGroup lookup gb aggs r
+rewriteInner pg (EConcat l r) = do
+  l2 <- rewritePostGroup pg l
+  r2 <- rewritePostGroup pg r
   Ok (EConcat l2 r2)
-rewriteInner lookup gb aggs (ELike x p) = do
-  x2 <- rewritePostGroup lookup gb aggs x
-  p2 <- rewritePostGroup lookup gb aggs p
+rewriteInner pg (ELike x p) = do
+  x2 <- rewritePostGroup pg x
+  p2 <- rewritePostGroup pg p
   Ok (ELike x2 p2)
-rewriteInner lookup gb aggs (EIn x vs) = do
-  x2 <- rewritePostGroup lookup gb aggs x
-  vs2 <- rewriteAllPostGroup lookup gb aggs vs
+rewriteInner pg (EIn x vs) = do
+  x2 <- rewritePostGroup pg x
+  vs2 <- rewriteAllPostGroup pg vs
   Ok (EIn x2 vs2)
-rewriteInner lookup gb aggs (EInSet ty x vs) = do
-  x2 <- rewritePostGroup lookup gb aggs x
-  vs2 <- rewriteAllPostGroup lookup gb aggs vs
+rewriteInner pg (EInSet ty x vs) = do
+  x2 <- rewritePostGroup pg x
+  vs2 <- rewriteAllPostGroup pg vs
   Ok (EInSet ty x2 vs2)
 -- Only the outer LHS is rewritten against the synthetic group row; the subquery
 -- is a separate query and is left intact.  (`materializeSelect` runs before the
 -- grouped path, so this arm never fires in practice — kept for totality.)
-rewriteInner lookup gb aggs (EInSubquery x q) = do
-  x2 <- rewritePostGroup lookup gb aggs x
+rewriteInner pg (EInSubquery x q) = do
+  x2 <- rewritePostGroup pg x
   Ok (EInSubquery x2 q)
-rewriteInner lookup gb aggs (ECase whens els) = do
-  whens2 <- rewriteCaseWhens lookup gb aggs whens
-  els2 <- rewriteOptPostGroup lookup gb aggs els
+rewriteInner pg (ECase whens els) = do
+  whens2 <- rewriteCaseWhens pg whens
+  els2 <- rewriteOptPostGroup pg els
   Ok (ECase whens2 els2)
-rewriteInner lookup gb aggs (ECoalesce es) = do
-  es2 <- rewriteAllPostGroup lookup gb aggs es
+rewriteInner pg (ECoalesce es) = do
+  es2 <- rewriteAllPostGroup pg es
   Ok (ECoalesce es2)
-rewriteInner lookup gb aggs (EFn name args) = do
-  args2 <- rewriteAllPostGroup lookup gb aggs args
+rewriteInner pg (EFn name args) = do
+  args2 <- rewriteAllPostGroup pg args
   Ok (EFn name args2)
-rewriteInner lookup gb aggs (EAnd l r) = do
-  l2 <- rewritePostGroup lookup gb aggs l
-  r2 <- rewritePostGroup lookup gb aggs r
+rewriteInner pg (EAnd l r) = do
+  l2 <- rewritePostGroup pg l
+  r2 <- rewritePostGroup pg r
   Ok (EAnd l2 r2)
-rewriteInner lookup gb aggs (EOr l r) = do
-  l2 <- rewritePostGroup lookup gb aggs l
-  r2 <- rewritePostGroup lookup gb aggs r
+rewriteInner pg (EOr l r) = do
+  l2 <- rewritePostGroup pg l
+  r2 <- rewritePostGroup pg r
   Ok (EOr l2 r2)
-rewriteInner lookup gb aggs (ENot e) =
-  map ENot (rewritePostGroup lookup gb aggs e)
-rewriteInner lookup gb aggs (EIsNull e) =
-  map EIsNull (rewritePostGroup lookup gb aggs e)
-rewriteInner lookup gb aggs (ENotNull e) =
-  map ENotNull (rewritePostGroup lookup gb aggs e)
+rewriteInner pg (ENot e) = map ENot (rewritePostGroup pg e)
+rewriteInner pg (EIsNull e) = map EIsNull (rewritePostGroup pg e)
+rewriteInner pg (ENotNull e) = map ENotNull (rewritePostGroup pg e)
 
 indexOfExpr : SqlExpr -> List SqlExpr -> Option Int
 indexOfExpr e es = indexOfExprGo e es 0
