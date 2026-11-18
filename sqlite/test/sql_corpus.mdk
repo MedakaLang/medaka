@@ -2269,6 +2269,16 @@ frontLiterals : List Case
 frontLiterals =
   front "frontlit" (flatMap literalStatements literalForms) ++ frontGrammar
 
+-- | The statements whose render `sqlite3` reads differently from the statement.  A
+--   float past the double range renders as `inf`, which `sqlite3` takes for a
+--   column; and the parser reads `=` and `<` as one level, left to right, where
+--   `sqlite3` binds `<` tighter, so `b = id < 2` renders as `((b = id) < 2)`.
+export
+frontRenderDivergences : List Case
+frontRenderDivergences =
+  front "front" ["SELECT id FROM t WHERE b = id < 2"]
+    ++ front "frontlit" (flatMap literalStatements ["1e400", "-1e400"])
+
 -- ## Operators
 
 comparisonOperators : List String
