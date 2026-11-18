@@ -1138,8 +1138,9 @@ The test modules named here are the ones the rest of this milestone adds or exte
 [--force-lock]`, operator-run with the server stopped, in `account add`'s shape (§9.1: observe,
 plan purely, refuse with nothing written, take the lock, observe and plan again, apply with a lock
 beat before each step). Neither verb writes `events/`; every event comes from the next start.
-Added with milestone MA4b. File:line references are at `54992136a`. The probes (PR-1 to PR-7) ran
-on a `pdsd` built there, over scratch directories with test-only keys, and every tree a verb
+Added with milestone MA4b. The rows are the spec; a file:line reference below is a pointer that
+drifts, and the function it names is what to read. The probes (PR-1 to PR-7) ran on a `pdsd`
+that had neither verb, over scratch directories with test-only keys, and every tree a verb
 would leave was composed by hand. The model counts come from a throwaway script, not kept, in the
 manner of §10.4's.
 
