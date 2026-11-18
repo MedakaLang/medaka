@@ -1,0 +1,139 @@
+{- | The one error type of the TLS codec.
+
+   Every reader and writer of `tls/lib` refuses with a `CodecError`, and each
+   constructor is one class of refusal, so a caller branches on the
+   constructor and never on the text. Every constructor carries first the
+   byte offset and then the name of the field refused. A reader's offset is
+   into the bytes the outermost reader was given, and names where the
+   refused field starts (a vector's length prefix, a number's first byte),
+   or for `TrailingBytes` the first byte left over. A writer's offset is
+   into the encoding it was asked to write, where the refused value would
+   start. The other payloads are `Int`s and `String`s, so this module
+   depends on no reader.
+
+   `alertOf` names the alert RFC 8446 § 6 prescribes for each class: a
+   message that cannot be parsed by the syntax is `DecodeError`; one that
+   parses but holds a value a rule forbids is `IllegalParameter` (§ 6,
+   the note on parse failures); a record over its length limit is
+   `RecordOverflow` (§ 5.1, § 5.2); an unknown record content type, a
+   change_cipher_spec payload other than `01` and a handshake type not sent
+   on the wire are `UnexpectedMessage` (§ 5); a refusal of the codec's own
+   caller is `InternalError`.
+
+   The classes, each with its alert:
+
+   - `Truncated` (`DecodeError`): the window ends inside a field; the
+     payloads are the bytes the field needs and the bytes the window has
+     from its start.
+   - `LengthOutOfRange` (`DecodeError`): a vector's length outside its
+     `<floor..ceiling>` (§ 3.4); the length, the floor and the ceiling.
+   - `PartialElement` (`DecodeError`): a vector's length not a multiple of
+     its element's size (§ 3.4); the length and the size.
+   - `TrailingBytes` (`DecodeError`): bytes after the last field of a
+     window; the field named is the window's.
+   - `ForbiddenValue` (`IllegalParameter`): a value a rule of the message
+     alone forbids; the value and the rule.
+   - `Duplicate` (`IllegalParameter`): a second extension of one type, a
+     second key share of one group, or a second server name of one type;
+     the repeated code.
+   - `UnknownContentType` (`UnexpectedMessage`): a record content type
+     that is not assigned; the type.
+   - `RecordTooLong` (`RecordOverflow`): a record length over its type's
+     limit; the length and the limit.
+   - `EmptyRecord` (`DecodeError`): a zero-length handshake or alert
+     record; the content type.
+   - `BadChangeCipherSpec` (`UnexpectedMessage`): a change_cipher_spec
+     payload other than the single byte `01`; the payload's length.
+   - `UnexpectedHandshakeType` (`UnexpectedMessage`): a handshake type
+     that is unassigned or never sent on the wire; the type.
+   - `MessageTooLarge` (`DecodeError`): a handshake message over its size
+     bound; the length and the bound.
+   - `Unencodable` (`InternalError`): a writer given a value its field
+     cannot hold; the value and what the field holds.
+   - `UnusableField` (`InternalError`): a reader or writer given a field
+     description it cannot use (a negative size, bounds outside
+     `0 <= floor <= ceiling <= 2^32 - 1`); what is wrong with it. -}
+import lib.alert.{AlertDescription(..)}
+
+-- | Why the codec refused; the first payload is the offset, the second the field.
+public export data CodecError =
+  | Truncated Int String Int Int
+  | LengthOutOfRange Int String Int Int Int
+  | PartialElement Int String Int Int
+  | TrailingBytes Int String
+  | ForbiddenValue Int String Int String
+  | Duplicate Int String Int
+  | UnknownContentType Int String Int
+  | RecordTooLong Int String Int Int
+  | EmptyRecord Int String Int
+  | BadChangeCipherSpec Int String Int
+  | UnexpectedHandshakeType Int String Int
+  | MessageTooLarge Int String Int Int
+  | Unencodable Int String Int String
+  | UnusableField Int String String
+  deriving (Eq, Debug)
+
+-- | The byte offset where the refused field starts.
+export
+errorOffset : CodecError -> Int
+errorOffset (Truncated at _ _ _) = at
+errorOffset (LengthOutOfRange at _ _ _ _) = at
+errorOffset (PartialElement at _ _ _) = at
+errorOffset (TrailingBytes at _) = at
+errorOffset (ForbiddenValue at _ _ _) = at
+errorOffset (Duplicate at _ _) = at
+errorOffset (UnknownContentType at _ _) = at
+errorOffset (RecordTooLong at _ _ _) = at
+errorOffset (EmptyRecord at _ _) = at
+errorOffset (BadChangeCipherSpec at _ _) = at
+errorOffset (UnexpectedHandshakeType at _ _) = at
+errorOffset (MessageTooLarge at _ _ _) = at
+errorOffset (Unencodable at _ _ _) = at
+errorOffset (UnusableField at _ _) = at
+
+-- | The alert RFC 8446 § 6 prescribes for the refusal.
+export
+alertOf : CodecError -> AlertDescription
+alertOf (Truncated _ _ _ _) = DecodeError
+alertOf (LengthOutOfRange _ _ _ _ _) = DecodeError
+alertOf (PartialElement _ _ _ _) = DecodeError
+alertOf (TrailingBytes _ _) = DecodeError
+alertOf (ForbiddenValue _ _ _ _) = IllegalParameter
+alertOf (Duplicate _ _ _) = IllegalParameter
+alertOf (UnknownContentType _ _ _) = UnexpectedMessage
+alertOf (RecordTooLong _ _ _ _) = RecordOverflow
+alertOf (EmptyRecord _ _ _) = DecodeError
+alertOf (BadChangeCipherSpec _ _ _) = UnexpectedMessage
+alertOf (UnexpectedHandshakeType _ _ _) = UnexpectedMessage
+alertOf (MessageTooLarge _ _ _ _) = DecodeError
+alertOf (Unencodable _ _ _ _) = InternalError
+alertOf (UnusableField _ _ _) = InternalError
+
+export impl Display CodecError where
+  display (Truncated at field due left) =
+    "byte \{at}: the input ends inside \{field}: \{due} bytes due, \{left} left"
+  display (LengthOutOfRange at field len floor ceiling) =
+    "byte \{at}: \{field} has length \{len}, outside <\{floor}..\{ceiling}>"
+  display (PartialElement at field len size) =
+    "byte \{at}: \{field} has length \{len}, not a multiple of its \{size}-byte element"
+  display (TrailingBytes at field) =
+    "byte \{at}: bytes after the last field of \{field}"
+  display (ForbiddenValue at field v rule) =
+    "byte \{at}: \{field} is \{v}: \{rule}"
+  display (Duplicate at field code) = "byte \{at}: a second \{field} \{code}"
+  display (UnknownContentType at field code) =
+    "byte \{at}: \{field} \{code} is not a record content type"
+  display (RecordTooLong at field len limit) =
+    "byte \{at}: \{field} \{len} is over the record limit \{limit}"
+  display (EmptyRecord at field ct) =
+    "byte \{at}: \{field} is 0 in a record of content type \{ct}, which may not be empty"
+  display (BadChangeCipherSpec at field len) =
+    "byte \{at}: \{field} of \{len} bytes is not the single byte 01"
+  display (UnexpectedHandshakeType at field code) =
+    "byte \{at}: \{field} \{code} is not a handshake type sent on the wire"
+  display (MessageTooLarge at field len bound) =
+    "byte \{at}: \{field} \{len} is over the message bound \{bound}"
+  display (Unencodable at field v what) =
+    "byte \{at} of the encoding: \{field} cannot hold \{v}: \{what}"
+  display (UnusableField at field what) =
+    "byte \{at}: \{field} cannot be read or written: \{what}"

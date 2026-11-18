@@ -1,0 +1,700 @@
+{- | `lib.wire` over constructed inputs: every row of its domain table, each
+   refusal's `CodecError` pinned with its offset and paired with an input
+   the same reader accepts, the round trips, and the scaling rows.
+
+   The inputs are written as bytes here or built from the public pattern
+   of `xcrypto.testkit.wycheproof`; no input is made by a writer of
+   `lib.wire` except in the round-trip rows. Every test whose name starts
+   `domain:` is pure and also runs under the interpreter
+   (`medaka test --engines eval,native --filter domain:`). The others run
+   natively only: the `large:` rows recurse once per element or byte of an
+   input of 2^15 elements or 2^16 bytes (the hash `digest` takes is one such
+   loop), past the interpreter's call depth, and the `scaling:` rows time
+   two runs. -}
+import bytes.{Bytes}
+import bytes as B
+import test.{expectAll, expectEqual, expectNotEqual}
+import x509.testkit.shared.{digest, expectLinear, mebibyte}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.codec_error.{CodecError(..)}
+import lib.wire.{
+  Bounds(..),
+  Reader,
+  atEnd,
+  finish,
+  fixed,
+  offsetOf,
+  opaqueVector,
+  prefixWidth,
+  readerOf,
+  remaining,
+  uint16,
+  uint16Bytes,
+  uint16Vector,
+  uint16VectorBytes,
+  uint24,
+  uint24Bytes,
+  uint32,
+  uint32Bytes,
+  uint8,
+  uint8Bytes,
+  vector,
+  vectorBytes,
+  windowBytes,
+}
+
+-- # Helpers (test-local)
+
+-- | The whole of `xs` as a reader.
+rd : List Int -> Reader
+rd xs = readerOf (asBytes xs)
+
+-- | The bounds `<lo..hi>`.
+bnd : Int -> Int -> Bounds
+bnd lo hi = Bounds { minLength = lo, maxLength = hi }
+
+-- | What a number read shows: the number, and the rest's offset and size.
+num : Result CodecError (Int, Reader) -> Result CodecError (Int, Int, Int)
+num res = map ((n, rest) => (n, offsetOf rest, remaining rest)) res
+
+-- | What a window read shows: the window's offset and bytes, and the rest's
+-- offset and size.
+win : Result CodecError (Reader, Reader) ->
+  Result CodecError (Int, Bytes, Int, Int)
+win res =
+  map
+    ((w, rest) => (offsetOf w, windowBytes w, offsetOf rest, remaining rest))
+    res
+
+-- | What a copying read shows: the bytes, and the rest's offset and size.
+copied : Result CodecError (a, Reader) -> Result CodecError (a, Int, Int)
+copied res = map ((v, rest) => (v, offsetOf rest, remaining rest)) res
+
+-- | `n` bytes of the public pattern, as a list.
+patternList : Int -> List Int
+patternList n = toList (B.toArray (pattern 1 n))
+
+-- | The opaque vector `<lo..hi>` of `xs` read from the whole of `input`.
+opaqueOf : Int -> Int -> List Int -> Result CodecError (Bytes, Int, Int)
+opaqueOf lo hi input = copied (opaqueVector "v" (bnd lo hi) (rd input))
+
+-- | 2^24 - 1, the ceiling of a three-byte prefix.
+max24 : Int
+max24 = 16777215
+
+-- # Numbers
+
+test "domain: uint8, uint16, uint24 and uint32 read big-endian and refuse a window that ends inside them" = expectRows
+  [
+    (
+      "uint8 on empty",
+      expectEqual (Err (Truncated 0 "n" 1 0)) (num (uint8 "n" (rd []))),
+    ),
+    ("uint8 on 07", expectEqual (Ok (7, 1, 0)) (num (uint8 "n" (rd [7])))),
+    (
+      "uint16 on 01",
+      expectEqual (Err (Truncated 0 "n" 2 1)) (num (uint16 "n" (rd [1]))),
+    ),
+    (
+      "uint16 on 01 02",
+      expectEqual (Ok (258, 2, 0)) (num (uint16 "n" (rd [1, 2]))),
+    ),
+    (
+      "uint24 on 01 02",
+      expectEqual (Err (Truncated 0 "n" 3 2)) (num (uint24 "n" (rd [1, 2]))),
+    ),
+    (
+      "uint24 on 01 02 03",
+      expectEqual (Ok (66051, 3, 0)) (num (uint24 "n" (rd [1, 2, 3]))),
+    ),
+    (
+      "uint24 on ff ff ff",
+      expectEqual
+        (Ok (16777215, 3, 0))
+        (num (uint24 "n" (rd [0xff, 0xff, 0xff]))),
+    ),
+    (
+      "uint32 on ff ff ff",
+      expectEqual
+        (Err (Truncated 0 "n" 4 3))
+        (num (uint32 "n" (rd [0xff, 0xff, 0xff]))),
+    ),
+    (
+      "uint32 on ff ff ff ff",
+      expectEqual
+        (Ok (4294967295, 4, 0))
+        (num (uint32 "n" (rd [0xff, 0xff, 0xff, 0xff]))),
+    ),
+    (
+      "uint32 on 01 02 03 04 05 (RFC 8446 § 3.3's example, one byte left)",
+      expectEqual (Ok (16909060, 4, 1)) (num (uint32 "n" (rd [1, 2, 3, 4, 5]))),
+    ),
+  ]
+
+{- | A `uint16` read after a `uint8` inside a vector's window: `02 aa bb cc`
+   gives the window `aa bb`, which ends one byte before the input does. -}
+afterByteIn : List Int -> Result CodecError (Int, Int, Int)
+afterByteIn input = num (do
+  (w, _) <- vector "outer" (bnd 0 255) (rd input)
+  (_, rest) <- uint8 "a" w
+  uint16 "b" rest)
+
+test "domain: a number is truncated at its window's end, not read past it into the input" = expectRows
+  [
+    (
+      "02 aa bb cc",
+      expectEqual
+        (Err (Truncated 2 "b" 2 1))
+        (afterByteIn [2, 0xaa, 0xbb, 0xcc]),
+    ),
+    (
+      "03 aa bb cc",
+      expectEqual (Ok (0xbbcc, 4, 0)) (afterByteIn [3, 0xaa, 0xbb, 0xcc]),
+    ),
+  ]
+
+test "domain: fixed reads exactly n bytes and refuses fewer" = expectRows [
+  (
+    "32 of 31",
+    expectEqual
+      (Err (Truncated 0 "random" 32 31))
+      (copied (fixed "random" 32 (rd (patternList 31)))),
+  ),
+  (
+    "32 of 33",
+    expectEqual
+      (Ok (asBytes (patternList 32), 32, 1))
+      (copied (fixed "random" 32 (rd (patternList 33)))),
+  ),
+  (
+    "0 of 2",
+    expectEqual (Ok (asBytes [], 0, 2)) (copied (fixed "random" 0 (rd [1, 2]))),
+  ),
+  (
+    "-1",
+    expectEqual
+      (Err (UnusableField 0 "random" "a negative size -1"))
+      (copied (fixed "random" (-1) (rd [1, 2]))),
+  ),
+]
+
+-- # Vectors
+
+test "domain: prefixWidth is the bytes that hold the ceiling, whatever the floor" = expectRows
+  [
+    ("0..32", expectEqual 1 (prefixWidth (bnd 0 32))),
+    ("0..255", expectEqual 1 (prefixWidth (bnd 0 255))),
+    ("0..256", expectEqual 2 (prefixWidth (bnd 0 256))),
+    (
+      "300..400 (RFC 8446 § 3.4's example)",
+      expectEqual 2 (prefixWidth (bnd 300 400)),
+    ),
+    ("0..65534", expectEqual 2 (prefixWidth (bnd 0 65534))),
+    ("0..65535", expectEqual 2 (prefixWidth (bnd 0 65535))),
+    ("0..65536", expectEqual 3 (prefixWidth (bnd 0 65536))),
+    ("1..2^24-1", expectEqual 3 (prefixWidth (bnd 1 max24))),
+    ("0..2^24", expectEqual 4 (prefixWidth (bnd 0 (max24 + 1)))),
+    ("0..2^32-1", expectEqual 4 (prefixWidth (bnd 0 4294967295))),
+  ]
+
+test "domain: a vector <0..32> takes a one-byte length from 0 to 32 and refuses one past the ceiling or past the input" = expectRows
+  [
+    ("00", expectEqual (Ok (asBytes [], 1, 0)) (opaqueOf 0 32 [0])),
+    (
+      "20 + 32",
+      expectEqual
+        (Ok (asBytes (patternList 32), 33, 0))
+        (opaqueOf 0 32 (0x20 :: patternList 32)),
+    ),
+    (
+      "21 + 33",
+      expectEqual
+        (Err (LengthOutOfRange 0 "v" 33 0 32))
+        (opaqueOf 0 32 (0x21 :: patternList 33)),
+    ),
+    (
+      "05 + 3",
+      expectEqual (Err (Truncated 0 "v" 6 4)) (opaqueOf 0 32 [5, 1, 2, 3]),
+    ),
+    (
+      "05 + 5",
+      expectEqual
+        (Ok (asBytes [1, 2, 3, 4, 5], 6, 0))
+        (opaqueOf 0 32 [5, 1, 2, 3, 4, 5]),
+    ),
+  ]
+
+test "domain: a vector <2..2^16-2> takes a two-byte length and refuses one below the floor" = expectRows
+  [
+    (
+      "00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "v" 0 2 65534))
+        (opaqueOf 2 65534 [0, 0]),
+    ),
+    (
+      "00 01 + 1",
+      expectEqual
+        (Err (LengthOutOfRange 0 "v" 1 2 65534))
+        (opaqueOf 2 65534 [0, 1, 9]),
+    ),
+    (
+      "00 02 + 2",
+      expectEqual (Ok (asBytes [9, 8], 4, 0)) (opaqueOf 2 65534 [0, 2, 9, 8]),
+    ),
+    (
+      "00",
+      expectEqual (Err (Truncated 0 "v" 2 1)) (opaqueOf 2 65534 [0]),
+    ),
+  ]
+
+test "domain: a vector <1..2^24-1> takes a three-byte length, and refuses 2^24 - 1 on a four-byte input before copying" = expectRows
+  [
+    (
+      "00 00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "v" 0 1 max24))
+        (opaqueOf 1 max24 [0, 0, 0]),
+    ),
+    (
+      "ff ff ff + 1",
+      expectEqual
+        (Err (Truncated 0 "v" (3 + max24) 4))
+        (opaqueOf 1 max24 [0xff, 0xff, 0xff, 7]),
+    ),
+    (
+      "00 00 01 + 1",
+      expectEqual (Ok (asBytes [7], 4, 0)) (opaqueOf 1 max24 [0, 0, 1, 7]),
+    ),
+  ]
+
+test "large: a vector <8..2^16-1> of 65535 bytes is read whole" =
+  let contents = pattern 3 65535
+  let input = B.concat [asBytes [0xff, 0xff], contents]
+  expectEqual
+    (Ok (digest contents, 65537, 0))
+    (map
+      ((b, rest) => (digest b, offsetOf rest, remaining rest))
+      (opaqueVector "v" (bnd 8 65535) (readerOf input)))
+
+test "domain: vector returns the contents' window at its offset into the input, and the rest after it" = expectRows
+  [
+    (
+      "aa 02 bb cc dd",
+      expectEqual
+        (Ok (2, asBytes [0xbb, 0xcc], 4, 1))
+        (win (do
+          (_, r) <- uint8 "a" (rd [0xaa, 2, 0xbb, 0xcc, 0xdd])
+          vector "v" (bnd 0 255) r)),
+    ),
+  ]
+
+test "domain: a vector of uint16 elements takes whole elements and refuses a length that is not a multiple of two" = expectRows
+  [
+    (
+      "00 04 13 01 13 03",
+      expectEqual
+        (Ok ([0x1301, 0x1303], 6, 0))
+        (copied
+          (uint16Vector
+            "cipher_suites"
+            (bnd 2 65534)
+            (rd [0, 4, 0x13, 1, 0x13, 3]))),
+    ),
+    (
+      "00 03 13 01 13",
+      expectEqual
+        (Err (PartialElement 0 "cipher_suites" 3 2))
+        (copied
+          (uint16Vector
+            "cipher_suites"
+            (bnd 2 65534)
+            (rd [0, 3, 0x13, 1, 0x13]))),
+    ),
+    (
+      "00 00",
+      expectEqual
+        (Err (LengthOutOfRange 0 "cipher_suites" 0 2 65534))
+        (copied (uint16Vector "cipher_suites" (bnd 2 65534) (rd [0, 0]))),
+    ),
+  ]
+
+test "domain: finish takes an empty window and refuses one with a byte left, at that byte" = expectRows
+  [
+    ("empty", expectEqual (Ok ()) (finish "s" (rd []))),
+    (
+      "05 00 after a uint8",
+      expectEqual (Err (TrailingBytes 1 "s")) (do
+        (_, rest) <- uint8 "a" (rd [5, 0])
+        finish "s" rest),
+    ),
+    (
+      "05 after a uint8",
+      expectEqual (Ok ()) (do
+        (_, rest) <- uint8 "a" (rd [5])
+        finish "s" rest),
+    ),
+  ]
+
+{- | Three vectors `<0..255>`, each inside the one before. With
+   `0c 06 07 ...` (13 bytes) the innermost's 7 bytes would run from offset 3
+   to 10, past its parent's window `[2, 8)` but not past the input. -}
+nested : List Int -> Result CodecError (Int, Bytes, Int, Int)
+nested input = win (do
+  (outer, _) <- vector "outer" (bnd 0 255) (rd input)
+  (middle, _) <- vector "middle" (bnd 0 255) outer
+  vector "inner" (bnd 0 255) middle)
+
+test "domain: a vector inside a vector inside a vector is truncated at its parent's window, at its offset in the input" = expectRows
+  [
+    (
+      "0c 06 07 + 10",
+      expectEqual
+        (Err (Truncated 2 "inner" 8 6))
+        (nested [12, 6, 7, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+    ),
+    (
+      "0c 06 05 + 10",
+      expectEqual
+        (Ok (3, asBytes [1, 2, 3, 4, 5], 8, 0))
+        (nested [12, 6, 5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+    ),
+  ]
+
+test "domain: bounds below zero, upside down or over 2^32 - 1 are refused by readers and writers" = expectRows
+  [
+    (
+      "<5..4> read",
+      expectEqual
+        (Err
+          (UnusableField
+            0
+            "v"
+            "the bounds <5..4>, not 0 <= floor <= ceiling <= 2^32 - 1"))
+        (opaqueOf 5 4 [4, 1, 2, 3, 4]),
+    ),
+    (
+      "<-1..4> written",
+      expectEqual
+        (Err
+          (UnusableField
+            0
+            "v"
+            "the bounds <-1..4>, not 0 <= floor <= ceiling <= 2^32 - 1"))
+        (vectorBytes "v" (bnd (-1) 4) (asBytes [1])),
+    ),
+    (
+      "<0..2^32> read",
+      expectEqual
+        (Err
+          (UnusableField
+            0
+            "v"
+            "the bounds <0..4294967296>, not 0 <= floor <= ceiling <= 2^32 - 1"))
+        (opaqueOf 0 4294967296 [0, 0, 0, 0, 0]),
+    ),
+    (
+      "<0..2^32-1> read",
+      expectEqual
+        (Ok (asBytes [7], 5, 0))
+        (opaqueOf 0 4294967295 [0, 0, 0, 1, 7]),
+    ),
+  ]
+
+-- # Writers
+
+test "domain: the number writers refuse a value their field cannot hold, never truncating it" = expectRows
+  [
+    (
+      "uint8 256",
+      expectEqual
+        (Err (Unencodable 0 "n" 256 "a uint8 holds 0 to 255"))
+        (uint8Bytes "n" 256),
+    ),
+    (
+      "uint8 -1",
+      expectEqual
+        (Err (Unencodable 0 "n" (-1) "a uint8 holds 0 to 255"))
+        (uint8Bytes "n" (-1)),
+    ),
+    ("uint8 255", expectEqual (Ok (asBytes [0xff])) (uint8Bytes "n" 255)),
+    ("uint8 0", expectEqual (Ok (asBytes [0])) (uint8Bytes "n" 0)),
+    (
+      "uint16 65536",
+      expectEqual
+        (Err (Unencodable 0 "n" 65536 "a uint16 holds 0 to 65535"))
+        (uint16Bytes "n" 65536),
+    ),
+    (
+      "uint16 65535",
+      expectEqual (Ok (asBytes [0xff, 0xff])) (uint16Bytes "n" 65535),
+    ),
+    (
+      "uint24 2^24",
+      expectEqual
+        (Err (Unencodable 0 "n" (max24 + 1) "a uint24 holds 0 to 16777215"))
+        (uint24Bytes "n" (max24 + 1)),
+    ),
+    (
+      "uint24 66051",
+      expectEqual (Ok (asBytes [1, 2, 3])) (uint24Bytes "n" 66051),
+    ),
+    (
+      "uint32 2^32",
+      expectEqual
+        (Err (Unencodable 0 "n" 4294967296 "a uint32 holds 0 to 4294967295"))
+        (uint32Bytes "n" 4294967296),
+    ),
+    (
+      "uint32 2^32 - 1",
+      expectEqual
+        (Ok (asBytes [0xff, 0xff, 0xff, 0xff]))
+        (uint32Bytes "n" 4294967295),
+    ),
+  ]
+
+-- | The digest of a written vector, so a large one is compared by length and hash.
+digestOf : Result CodecError Bytes -> Result CodecError (Int, Int)
+digestOf res = map digest res
+
+test "domain: vectorBytes writes the prefix the ceiling fixes and refuses a length outside the bounds" = expectRows
+  [
+    (
+      "<0..32> with 33",
+      expectEqual
+        (Err (Unencodable 0 "v" 33 "a vector length within <0..32>"))
+        (vectorBytes "v" (bnd 0 32) (pattern 1 33)),
+    ),
+    (
+      "<0..32> with 32",
+      expectEqual
+        (Ok (asBytes (0x20 :: patternList 32)))
+        (vectorBytes "v" (bnd 0 32) (pattern 1 32)),
+    ),
+    (
+      "<2..2^16-2> with 1",
+      expectEqual
+        (Err (Unencodable 0 "v" 1 "a vector length within <2..65534>"))
+        (vectorBytes "v" (bnd 2 65534) (pattern 1 1)),
+    ),
+  ]
+
+test "large: vectorBytes refuses a length one past a two-byte ceiling and writes the length at it, and a three-byte prefix for 2^16" = expectRows
+  [
+    (
+      "<2..2^16-2> with 65535",
+      expectEqual
+        (Err (Unencodable 0 "v" 65535 "a vector length within <2..65534>"))
+        (digestOf (vectorBytes "v" (bnd 2 65534) (pattern 1 65535))),
+    ),
+    (
+      "<2..2^16-2> with 65534",
+      expectEqual
+        (Ok (digest (B.concat [asBytes [0xff, 0xfe], pattern 1 65534])))
+        (digestOf (vectorBytes "v" (bnd 2 65534) (pattern 1 65534))),
+    ),
+    (
+      "<0..2^16-1> with 65536",
+      expectEqual
+        (Err (Unencodable 0 "v" 65536 "a vector length within <0..65535>"))
+        (digestOf (vectorBytes "v" (bnd 0 65535) (pattern 1 65536))),
+    ),
+    (
+      "<0..2^16-1> with 65535",
+      expectEqual
+        (Ok (digest (B.concat [asBytes [0xff, 0xff], pattern 1 65535])))
+        (digestOf (vectorBytes "v" (bnd 0 65535) (pattern 1 65535))),
+    ),
+    (
+      "<1..2^24-1> with 65536",
+      expectEqual
+        (Ok (digest (B.concat [asBytes [1, 0, 0], pattern 1 65536])))
+        (digestOf (vectorBytes "v" (bnd 1 max24) (pattern 1 65536))),
+    ),
+  ]
+
+test "domain: uint16VectorBytes writes whole elements and refuses a length below the floor or an element past 65535" = expectRows
+  [
+    (
+      "<2..2^16-2> with []",
+      expectEqual
+        (Err
+          (Unencodable 0 "cipher_suites" 0 "a vector length within <2..65534>"))
+        (uint16VectorBytes "cipher_suites" (bnd 2 65534) []),
+    ),
+    (
+      "<2..2^16-2> with [0x1301, 0x1303]",
+      expectEqual
+        (Ok (asBytes [0, 4, 0x13, 1, 0x13, 3]))
+        (uint16VectorBytes "cipher_suites" (bnd 2 65534) [0x1301, 0x1303]),
+    ),
+    (
+      "<2..2^16-2> with [1, 65536]",
+      expectEqual
+        (Err (Unencodable 4 "cipher_suites" 65536 "a uint16 holds 0 to 65535"))
+        (uint16VectorBytes "cipher_suites" (bnd 2 65534) [1, 65536]),
+    ),
+    (
+      "<2..2^16-2> with [-1]",
+      expectEqual
+        (Err (Unencodable 2 "cipher_suites" (-1) "a uint16 holds 0 to 65535"))
+        (uint16VectorBytes "cipher_suites" (bnd 2 65534) [-1]),
+    ),
+  ]
+
+-- # Round trips
+
+-- | `contents` written as a vector `<lo..hi>` and read back: the contents and
+-- the bytes left.
+opaqueRoundTrip : Int -> Int -> Bytes -> Result CodecError ((Int, Int), Int)
+opaqueRoundTrip lo hi contents = do
+  encoded <- vectorBytes "v" (bnd lo hi) contents
+  (back, rest) <- opaqueVector "v" (bnd lo hi) (readerOf encoded)
+  Ok (digest back, remaining rest)
+
+test "domain: reading what vectorBytes wrote gives the contents back, for each prefix width" =
+  let cases = [
+    (0, 32, 0),
+    (0, 32, 32),
+    (2, 65534, 2),
+    (2, 65534, 300),
+    (1, max24, 1),
+  ]
+  expectAll [
+    expectNotEqual [] cases,
+    expectEqual
+      (map ((_, _, n) => Ok (digest (pattern 5 n), 0)) cases)
+      (map ((lo, hi, n) => opaqueRoundTrip lo hi (pattern 5 n)) cases),
+  ]
+
+test "large: reading what vectorBytes wrote gives 70000 and 65535 bytes back" =
+  let cases = [(1, max24, 70000), (0, 65535, 65535)]
+  expectAll [
+    expectNotEqual [] cases,
+    expectEqual
+      (map ((_, _, n) => Ok (digest (pattern 5 n), 0)) cases)
+      (map ((lo, hi, n) => opaqueRoundTrip lo hi (pattern 5 n)) cases),
+  ]
+
+test "domain: reading what the number and uint16 vector writers wrote gives the value back, and writing what was read gives the bytes back" = expectRows
+  [
+    (
+      "uint8",
+      expectEqual
+        (Ok (Ok (200, 1, 0)))
+        (map (b => num (uint8 "n" (readerOf b))) (uint8Bytes "n" 200)),
+    ),
+    (
+      "uint16",
+      expectEqual
+        (Ok (Ok (40000, 2, 0)))
+        (map (b => num (uint16 "n" (readerOf b))) (uint16Bytes "n" 40000)),
+    ),
+    (
+      "uint24",
+      expectEqual
+        (Ok (Ok (max24, 3, 0)))
+        (map (b => num (uint24 "n" (readerOf b))) (uint24Bytes "n" max24)),
+    ),
+    (
+      "uint32",
+      expectEqual
+        (Ok (Ok (3000000000, 4, 0)))
+        (map (b => num (uint32 "n" (readerOf b))) (uint32Bytes "n" 3000000000)),
+    ),
+    (
+      "uint16 vector",
+      expectEqual
+        (Ok (Ok ([0x1301, 0x1303, 0xffff, 0], 10, 0)))
+        (map
+          (b => copied (uint16Vector "v" (bnd 2 65534) (readerOf b)))
+          (uint16VectorBytes "v" (bnd 2 65534) [0x1301, 0x1303, 0xffff, 0])),
+    ),
+    (
+      "a uint16 vector read and written",
+      expectEqual (Ok (asBytes [0, 4, 0x13, 1, 0x13, 3])) (do
+        (xs, _) <- uint16Vector "v" (bnd 2 65534) (rd [0, 4, 0x13, 1, 0x13, 3])
+        uint16VectorBytes "v" (bnd 2 65534) xs),
+    ),
+    (
+      "an opaque vector read and written",
+      expectEqual (Ok (asBytes [0, 0, 2, 9, 8])) (do
+        (b, _) <- opaqueVector "v" (bnd 1 max24) (rd [0, 0, 2, 9, 8])
+        vectorBytes "v" (bnd 1 max24) b),
+    ),
+  ]
+
+-- # Large and scaling rows
+
+-- | The bytes of `n`, big-endian, in `width` bytes.
+beBytes : Int -> Int -> List Int
+beBytes width n =
+  map (k => n / shiftLeft 1 (8 * (width - 1 - k)) % 256) [0..width]
+
+-- | A vector with a `width`-byte prefix of `n` uint16 elements 0, 1, ..., n - 1.
+uint16sIn : Int -> Int -> Bytes
+uint16sIn width n = B.concat [
+  asBytes (beBytes width (2 * n)),
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith (2 * n) (i => if isEven i then i / 2 / 256 else i / 2 % 256)),
+]
+
+-- | A vector `<0..2^24-1>` of `n` uint16 elements 0, 1, ..., n - 1.
+uint16sInput : Int -> Bytes
+uint16sInput n = uint16sIn 3 n
+
+-- | The count and sum of the uint16 vector at the start of `input`.
+countAndSum : Bytes -> Result CodecError (Int, Int)
+countAndSum input =
+  map
+    ((xs, _) => (length xs, sum xs))
+    (uint16Vector "v" (bnd 0 max24) (readerOf input))
+
+-- | The count and sum of 0, 1, ..., n - 1.
+expectedSum : Int -> Result CodecError (Int, Int)
+expectedSum n = Ok (n, n * (n - 1) / 2)
+
+-- | `acc` plus the `uint16`s of the window, read one at a time.
+sumFrom : Reader -> Int -> Result CodecError Int
+sumFrom r acc =
+  if atEnd r then
+    Ok acc
+  else match uint16 "e" r
+    Err e => Err e
+    Ok (n, rest) => sumFrom rest (acc + n)
+
+{- | The sum of the uint16 vector at the start of `input`, read one `uint16`
+   at a time from the vector's window, as a later reader reads its fields. -}
+sumByReads : Bytes -> Result CodecError Int
+sumByReads input = do
+  (w, _) <- vector "v" (bnd 0 max24) (readerOf input)
+  sumFrom w 0
+
+test "large: a vector of 32767 uint16 elements, 2^16 - 2 bytes, is read whole" =
+  expectEqual
+    (expectedSum 32767)
+    (map
+      ((xs, _) => (length xs, sum xs))
+      (uint16Vector "v" (bnd 2 65534) (readerOf (uint16sIn 2 32767))))
+
+-- | A vector `<0..2^24-1>` of `n` bytes of the public pattern.
+opaqueInput : Int -> Bytes
+opaqueInput n = B.concat [asBytes (beBytes 3 n), pattern 1 n]
+
+-- | The digest of the opaque vector at the start of `input`.
+opaqueDigest : Bytes -> Result CodecError (Int, Int)
+opaqueDigest input =
+  map ((b, _) => digest b) (opaqueVector "v" (bnd 0 max24) (readerOf input))
+
+test "scaling: a 2^20-byte opaque vector is read in linear time: 4 times the bytes cost under 10 times" =
+  expectLinear
+    opaqueInput
+    opaqueDigest
+    (n => Ok (digest (pattern 1 n)))
+    (mebibyte / 4)
+
+test "scaling: a 2^15-element uint16 vector is read in linear time: 4 times the elements cost under 10 times" =
+  expectLinear uint16sInput countAndSum expectedSum 8192
+
+test "scaling: 2^15 uint16s read one at a time from a window are read in linear time: 4 times the elements cost under 10 times" =
+  expectLinear uint16sInput sumByReads (n => Ok (n * (n - 1) / 2)) 8192

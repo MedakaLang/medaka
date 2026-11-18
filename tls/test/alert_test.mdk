@@ -1,0 +1,114 @@
+{- | `lib.alert`: the two enumerations read and written as codes.
+
+   The codes themselves are checked against RFC 8446 Appendix B.2 by the
+   code-point test over the vendored RFC; here every code from 0 to 255
+   reads back to itself, every named description writes the code it reads
+   from, and the names are distinct and their codes too. Every test is pure
+   and titled `domain:`, so it also runs under the interpreter
+   (`medaka test --engines eval,native --filter domain:`). -}
+import set as S
+import test.{expectAll, expectEqual, expectNotEqual}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.alert.{
+  Alert(..),
+  AlertDescription(..),
+  AlertLevel(..),
+  descriptionCode,
+  descriptionOf,
+  fatal,
+  levelCode,
+  levelOf,
+}
+
+-- | Every named description, each once.
+named : List AlertDescription
+named = [
+  CloseNotify,
+  UnexpectedMessage,
+  BadRecordMac,
+  RecordOverflow,
+  HandshakeFailure,
+  BadCertificate,
+  UnsupportedCertificate,
+  CertificateRevoked,
+  CertificateExpired,
+  CertificateUnknown,
+  IllegalParameter,
+  UnknownCa,
+  AccessDenied,
+  DecodeError,
+  DecryptError,
+  ProtocolVersion,
+  InsufficientSecurity,
+  InternalError,
+  InappropriateFallback,
+  UserCanceled,
+  MissingExtension,
+  UnsupportedExtension,
+  UnrecognizedName,
+  BadCertificateStatusResponse,
+  UnknownPskIdentity,
+  CertificateRequired,
+  NoApplicationProtocol,
+]
+
+-- | Every byte.
+bytes : List Int
+bytes = [0..=255]
+
+-- | Whether `d` is one of the named descriptions.
+isNamed : AlertDescription -> Bool
+isNamed (OtherDescription _) = False
+isNamed _ = True
+
+test "domain: every named description reads back from its code" =
+  expectRows
+    (map
+      (d => (display d, expectEqual d (descriptionOf (descriptionCode d))))
+      named)
+
+test "domain: every byte read as a description writes back as itself" =
+  expectRows
+    (map
+      (n => (intToString n, expectEqual n (descriptionCode (descriptionOf n))))
+      bytes)
+
+test "domain: the named descriptions and their codes are distinct, and only their codes read as names" =
+  let codes = map descriptionCode named
+  expectAll [
+    expectNotEqual [] named,
+    expectEqual (length named) (S.size (S.fromList codes)),
+    expectEqual codes (filter (n => isNamed (descriptionOf n)) bytes),
+  ]
+
+test "domain: the seven reserved codes and the bytes past the last name read as OtherDescription" =
+  let other = [21, 30, 41, 60, 100, 111, 114, 121, 255]
+  expectAll [
+    expectNotEqual [] other,
+    expectEqual (map OtherDescription other) (map descriptionOf other),
+  ]
+
+test "domain: display gives the RFC's name, and an OtherDescription's number" = expectAll
+  [
+    expectEqual "close_notify" (display CloseNotify),
+    expectEqual "decode_error" (display DecodeError),
+    expectEqual
+      "bad_certificate_status_response"
+      (display BadCertificateStatusResponse),
+    expectEqual "no_application_protocol" (display NoApplicationProtocol),
+    expectEqual "21" (display (OtherDescription 21)),
+  ]
+
+test "domain: levels 1 and 2 are named, every byte reads back as itself" = expectAll
+  [
+    expectEqual
+      [Warning, Fatal, OtherLevel 0, OtherLevel 3, OtherLevel 255]
+      (map levelOf [1, 2, 0, 3, 255]),
+    expectEqual [1, 2] (map levelCode [Warning, Fatal]),
+    expectEqual bytes (map (n => levelCode (levelOf n)) bytes),
+  ]
+
+test "domain: fatal is the fatal level and the description given" =
+  expectEqual
+    Alert { level = Fatal, description = DecodeError }
+    (fatal DecodeError)

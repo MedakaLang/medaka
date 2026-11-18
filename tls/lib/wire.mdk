@@ -1,0 +1,329 @@
+{- | The presentation language of RFC 8446 § 3: big-endian numbers (§ 3.3),
+   fixed-length opaque fields and variable-length vectors (§ 3.4), read by
+   index from one input and written.
+
+   # Windows and offsets
+
+   A `Reader` is one input and a window `[start, end)` of it. `readerOf`
+   takes the whole input without copying it. Every reader indexes the input
+   inside its window and returns windows of the same input: a number and
+   the rest of the window, or a vector's window and the rest after it. No
+   read copies the input; `windowBytes`, `fixed` and `opaqueVector` copy the
+   one field they return. Every offset a `CodecError` carries is an offset
+   into the input `readerOf` was given, never into a window, and names
+   where the refused field starts: a number's first byte, a vector's length
+   prefix, or, for `finish`, the first byte left over.
+
+   A window is the whole of what a reader may read: a field that runs past
+   the end of its window is `Truncated` even when the input goes on, so a
+   vector's contents can never reach into the field after the vector.
+
+   # The rules, each with its section
+
+   - Numbers (§ 3.1, § 3.3): `uint8`, `uint16`, `uint24` and `uint32` are
+     1, 2, 3 and 4 bytes, big-endian, unsigned. A window with fewer bytes
+     left is `Truncated`.
+   - Fixed-length opaque (§ 3.4, `opaque T[n]`): exactly `n` bytes; fewer
+     is `Truncated`.
+   - Variable-length vectors (§ 3.4, `T T'<floor..ceiling>`): the length
+     precedes the contents "in the form of a number consuming as many bytes
+     as required to hold the vector's specified maximum (ceiling) length",
+     so the prefix width follows from the ceiling alone (`prefixWidth`): 1
+     byte up to 255, 2 up to 65535, 3 up to 2^24 - 1, 4 up to 2^32 - 1. The
+     length counts bytes, not elements; a length outside `<floor..ceiling>`
+     is `LengthOutOfRange`, and one that is not "an exact multiple of the
+     length of a single element" is `PartialElement`. Both are checked, and
+     then the length against the bytes left in the window (`Truncated`),
+     before any byte of the contents is copied, so a prefix of 2^24 - 1 on
+     a four-byte input is refused without allocating.
+   - `finish` refuses a window with anything left in it (`TrailingBytes`):
+     a structure's fields fill its window exactly.
+
+   A `Bounds` whose floor is negative or above its ceiling, or whose
+   ceiling is over 2^32 - 1, and a negative size given to `fixed`, are
+   refused as `UnusableField`: no length a four-byte prefix holds can
+   overflow an `Int`, and no caller's bounds go unchecked.
+
+   # Opaque contents
+
+   The readers here interpret no byte inside a vector: `opaqueVector` and
+   `fixed` return the contents as given, and `vector` returns their window
+   for the caller to read with these readers, one level at a time. Nothing
+   here recurses on the input's nesting.
+
+   # Writers
+
+   Each writer is total and refuses, as `Unencodable`, a value its field
+   cannot hold: a number outside `0 .. 2^(8 * width) - 1`, a vector length
+   outside its bounds, an element outside `0 .. 65535`. A writer never
+   truncates or wraps, so every encoding it returns reads back under the
+   same bounds as the value it was given. A vector's encoding is built as
+   a list of pieces joined once. -}
+import array.{findIndex}
+import bytes.{Bytes}
+import bytes as B
+import u8 as U8
+import lib.codec_error.{CodecError(..)}
+
+-- # Windows
+
+-- | One input and a window `[start, end)` of it.
+export data Reader = Reader Bytes Int Int
+
+-- | The whole of `input`, without copying it.
+export
+readerOf : Bytes -> Reader
+readerOf input = Reader input 0 (B.length input)
+
+-- | The window's start, an offset into the input.
+export
+offsetOf : Reader -> Int
+offsetOf (Reader _ start _) = start
+
+-- | The bytes left in the window.
+export
+remaining : Reader -> Int
+remaining (Reader _ start end) = end - start
+
+-- | Whether the window holds no byte.
+export
+atEnd : Reader -> Bool
+atEnd (Reader _ start end) = start >= end
+
+-- | A copy of the window's bytes.
+export
+windowBytes : Reader -> Bytes
+windowBytes (Reader input start end) = B.sliceClamped start end input
+
+-- | The byte at `i` of `input`, which the caller has bounds-checked.
+byteAt : Bytes -> Int -> Int
+byteAt input i = U8.toInt input[i]
+
+-- | The bytes `[from, to)` of `input` as a big-endian number; at most four.
+bigEndian : Bytes -> Int -> Int -> Int
+bigEndian input from to = go from 0
+  where
+    go i acc = if i >= to then acc else go (i + 1) (acc * 256 + byteAt input i)
+
+-- # Numbers
+
+-- | An unsigned number of `width` bytes at the window's start.
+number : Int -> String -> Reader -> Result CodecError (Int, Reader)
+number width field (Reader input start end) =
+  if end - start < width then
+    Err (Truncated start field width (end - start))
+  else
+    Ok (bigEndian input start (start + width), Reader input (start + width) end)
+
+-- | A `uint8` (RFC 8446 § 3.3).
+export
+uint8 : String -> Reader -> Result CodecError (Int, Reader)
+uint8 field r = number 1 field r
+
+-- | A `uint16`, big-endian (RFC 8446 § 3.3).
+export
+uint16 : String -> Reader -> Result CodecError (Int, Reader)
+uint16 field r = number 2 field r
+
+-- | A `uint24`, big-endian (RFC 8446 § 3.3).
+export
+uint24 : String -> Reader -> Result CodecError (Int, Reader)
+uint24 field r = number 3 field r
+
+-- | A `uint32`, big-endian (RFC 8446 § 3.3).
+export
+uint32 : String -> Reader -> Result CodecError (Int, Reader)
+uint32 field r = number 4 field r
+
+-- | An `opaque T[n]`: exactly `n` bytes, copied (RFC 8446 § 3.4).
+export
+fixed : String -> Int -> Reader -> Result CodecError (Bytes, Reader)
+fixed field n (Reader input start end) =
+  if n < 0 then
+    Err (UnusableField start field "a negative size \{n}")
+  else if end - start < n then
+    Err (Truncated start field n (end - start))
+  else
+    Ok (B.sliceClamped start (start + n) input, Reader input (start + n) end)
+
+-- # Vectors
+
+-- | A vector's `<floor..ceiling>` in bytes (RFC 8446 § 3.4).
+public export data Bounds = Bounds {
+  minLength : Int,
+  maxLength : Int,
+} deriving (Eq, Debug)
+
+-- | The largest ceiling a vector here may have: the most a four-byte prefix holds.
+maxCeiling : Int
+maxCeiling = 4294967295
+
+-- | The bytes needed to hold `n`, counting from `width`.
+bytesHolding : Int -> Int -> Int
+bytesHolding n width =
+  if n < 256 then width else bytesHolding (n / 256) (width + 1)
+
+{- | The width of a vector's length prefix: the bytes that hold its ceiling
+   (RFC 8446 § 3.4), at least one. The floor plays no part. -}
+export
+prefixWidth : Bounds -> Int
+prefixWidth bounds = bytesHolding bounds.maxLength 1
+
+-- | `Ok` when the bounds are `0 <= floor <= ceiling <= 2^32 - 1`.
+usableBounds : Int -> String -> Bounds -> Result CodecError Unit
+usableBounds at field bounds =
+  if bounds.minLength < 0
+    || bounds.minLength > bounds.maxLength
+    || bounds.maxLength > maxCeiling then
+    Err
+      (UnusableField
+        at
+        field
+        "the bounds <\{bounds.minLength}..\{bounds.maxLength}>, not 0 <= floor <= ceiling <= 2^32 - 1")
+  else
+    Ok ()
+
+{- | The window of a vector of `size`-byte elements at the window's start,
+   and the rest after it. The length is checked against the bounds, the
+   element size and the bytes left, in that order, before anything is
+   copied; every refusal names the prefix's offset. -}
+prefixed : String ->
+  Bounds ->
+  Int ->
+  Reader ->
+  Result CodecError (Reader, Reader)
+prefixed field bounds size (Reader input start end) = do
+  usableBounds start field bounds
+  let width = prefixWidth bounds
+  if end - start < width then
+    Err (Truncated start field width (end - start))
+  else
+    let len = bigEndian input start (start + width)
+    let from = start + width
+    if len < bounds.minLength || len > bounds.maxLength then
+      Err (LengthOutOfRange start field len bounds.minLength bounds.maxLength)
+    else if len % size /= 0 then
+      Err (PartialElement start field len size)
+    else if len > end - from then
+      Err (Truncated start field (width + len) (end - start))
+    else
+      Ok (Reader input from (from + len), Reader input (from + len) end)
+
+-- | A vector's contents as a window, and the rest of the window after it.
+export
+vector : String -> Bounds -> Reader -> Result CodecError (Reader, Reader)
+vector field bounds r = prefixed field bounds 1 r
+
+-- | An opaque vector's contents, copied, and the rest of the window.
+export
+opaqueVector : String -> Bounds -> Reader -> Result CodecError (Bytes, Reader)
+opaqueVector field bounds r = do
+  (contents, rest) <- prefixed field bounds 1 r
+  Ok (windowBytes contents, rest)
+
+-- | The `uint16`s of a window whose length is even, in order.
+uint16sOf : Reader -> List Int
+uint16sOf (Reader input start end) = go (end - 2) []
+  where
+    go i acc =
+      if i < start then acc else go (i - 2) (bigEndian input i (i + 2) :: acc)
+
+-- | A vector of `uint16` elements, and the rest of the window after it.
+export
+uint16Vector : String ->
+  Bounds ->
+  Reader ->
+  Result CodecError (List Int, Reader)
+uint16Vector field bounds r = do
+  (contents, rest) <- prefixed field bounds 2 r
+  Ok (uint16sOf contents, rest)
+
+-- | `Ok` when the window is used up, else the bytes after its last field.
+export
+finish : String -> Reader -> Result CodecError Unit
+finish field (Reader _ start end) =
+  if start >= end then Ok () else Err (TrailingBytes start field)
+
+-- # Writers
+
+-- | The largest number `width` bytes hold.
+largest : Int -> Int
+largest width = shiftLeft 1 (8 * width) - 1
+
+-- | `n`, which `width` bytes hold, as `width` big-endian bytes.
+bigEndianBytes : Int -> Int -> Bytes
+bigEndianBytes width n =
+  B.fromArrayAssumeByteDomain
+    (arrayMakeWith width (i =>
+      bitAnd (shiftRight n (8 * (width - 1 - i))) 0xff))
+
+-- | `n` as `width` big-endian bytes, refused when they cannot hold it.
+numberBytes : Int -> String -> Int -> Result CodecError Bytes
+numberBytes width field n =
+  if n < 0 || n > largest width then
+    Err (Unencodable 0 field n "a uint\{8 * width} holds 0 to \{largest width}")
+  else
+    Ok (bigEndianBytes width n)
+
+-- | A `uint8`'s byte.
+export
+uint8Bytes : String -> Int -> Result CodecError Bytes
+uint8Bytes field n = numberBytes 1 field n
+
+-- | A `uint16`'s two bytes, big-endian.
+export
+uint16Bytes : String -> Int -> Result CodecError Bytes
+uint16Bytes field n = numberBytes 2 field n
+
+-- | A `uint24`'s three bytes, big-endian.
+export
+uint24Bytes : String -> Int -> Result CodecError Bytes
+uint24Bytes field n = numberBytes 3 field n
+
+-- | A `uint32`'s four bytes, big-endian.
+export
+uint32Bytes : String -> Int -> Result CodecError Bytes
+uint32Bytes field n = numberBytes 4 field n
+
+-- | The length prefix of a vector of `len` bytes, refused outside the bounds.
+prefixBytes : String -> Bounds -> Int -> Result CodecError Bytes
+prefixBytes field bounds len = do
+  usableBounds 0 field bounds
+  if len < bounds.minLength || len > bounds.maxLength then
+    Err
+      (Unencodable
+        0
+        field
+        len
+        "a vector length within <\{bounds.minLength}..\{bounds.maxLength}>")
+  else
+    Ok (bigEndianBytes (prefixWidth bounds) len)
+
+-- | An opaque vector: its length prefix and its contents.
+export
+vectorBytes : String -> Bounds -> Bytes -> Result CodecError Bytes
+vectorBytes field bounds contents = do
+  prefix <- prefixBytes field bounds (B.length contents)
+  Ok (B.concat [prefix, contents])
+
+{- | A vector of `uint16` elements: its length prefix and the elements,
+   big-endian. The length is checked before the elements; an element
+   outside 0 to 65535 is refused at its offset in the encoding. -}
+export
+uint16VectorBytes : String -> Bounds -> List Int -> Result CodecError Bytes
+uint16VectorBytes field bounds xs = do
+  let elements = arrayFromList xs
+  let len = 2 * arrayLength elements
+  prefix <- prefixBytes field bounds len
+  match findIndex (n => n < 0 || n > largest 2) elements
+    Some i =>
+      Err
+        (Unencodable
+          (B.length prefix + 2 * i)
+          field
+          elements[i]
+          "a uint16 holds 0 to \{largest 2}")
+    None =>
+      let body = arrayMakeWith len (i =>
+        bitAnd (shiftRight elements[i / 2] (8 * (1 - i % 2))) 0xff)
+      Ok (B.concat [prefix, B.fromArrayAssumeByteDomain body])

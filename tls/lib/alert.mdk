@@ -1,0 +1,177 @@
+{- | The two enumerations of the alert protocol and their codes (RFC 8446
+   § 6, Appendix B.2).
+
+   `AlertLevel` and `AlertDescription` hold the RFC's names, and one more
+   constructor each for any other byte: RFC 8446 § 6 says unknown alert
+   types MUST be treated as error alerts, so an alert of an unassigned or
+   reserved code must be readable to be acted on. The seven `_RESERVED`
+   descriptions of B.2 (21, 30, 41, 60, 100, 111, 114) have no name here and
+   read as `OtherDescription`.
+
+   `levelOf` and `descriptionOf` are total over every `Int`; `levelCode` and
+   `descriptionCode` return the code of a named value, and the `Int` of an
+   `Other` one as given. Reading a byte and writing its code is the
+   identity for every byte; a writer that must emit a byte refuses an
+   `Other` value that names an assigned code or lies outside 0 to 255. -}
+
+-- | An alert's level (RFC 8446 B.2: `warning(1)`, `fatal(2)`).
+public export data AlertLevel =
+  | Warning
+  | Fatal
+  | OtherLevel Int
+  deriving (Eq, Debug)
+
+-- | An alert's description: the 27 assigned names of RFC 8446 B.2, and
+-- `OtherDescription` for any other code.
+public export data AlertDescription =
+  | CloseNotify
+  | UnexpectedMessage
+  | BadRecordMac
+  | RecordOverflow
+  | HandshakeFailure
+  | BadCertificate
+  | UnsupportedCertificate
+  | CertificateRevoked
+  | CertificateExpired
+  | CertificateUnknown
+  | IllegalParameter
+  | UnknownCa
+  | AccessDenied
+  | DecodeError
+  | DecryptError
+  | ProtocolVersion
+  | InsufficientSecurity
+  | InternalError
+  | InappropriateFallback
+  | UserCanceled
+  | MissingExtension
+  | UnsupportedExtension
+  | UnrecognizedName
+  | BadCertificateStatusResponse
+  | UnknownPskIdentity
+  | CertificateRequired
+  | NoApplicationProtocol
+  | OtherDescription Int
+  deriving (Eq, Debug)
+
+-- | An alert: its level and its description (RFC 8446 § 6).
+public export data Alert = Alert {
+  level : AlertLevel,
+  description : AlertDescription,
+} deriving (Eq, Debug)
+
+-- | The code of a level.
+export
+levelCode : AlertLevel -> Int
+levelCode Warning = 1
+levelCode Fatal = 2
+levelCode (OtherLevel n) = n
+
+-- | The level of a code: 1 and 2 are named, any other is `OtherLevel`.
+export
+levelOf : Int -> AlertLevel
+levelOf 1 = Warning
+levelOf 2 = Fatal
+levelOf n = OtherLevel n
+
+-- | The code of a description, as RFC 8446 Appendix B.2 assigns it.
+export
+descriptionCode : AlertDescription -> Int
+descriptionCode CloseNotify = 0
+descriptionCode UnexpectedMessage = 10
+descriptionCode BadRecordMac = 20
+descriptionCode RecordOverflow = 22
+descriptionCode HandshakeFailure = 40
+descriptionCode BadCertificate = 42
+descriptionCode UnsupportedCertificate = 43
+descriptionCode CertificateRevoked = 44
+descriptionCode CertificateExpired = 45
+descriptionCode CertificateUnknown = 46
+descriptionCode IllegalParameter = 47
+descriptionCode UnknownCa = 48
+descriptionCode AccessDenied = 49
+descriptionCode DecodeError = 50
+descriptionCode DecryptError = 51
+descriptionCode ProtocolVersion = 70
+descriptionCode InsufficientSecurity = 71
+descriptionCode InternalError = 80
+descriptionCode InappropriateFallback = 86
+descriptionCode UserCanceled = 90
+descriptionCode MissingExtension = 109
+descriptionCode UnsupportedExtension = 110
+descriptionCode UnrecognizedName = 112
+descriptionCode BadCertificateStatusResponse = 113
+descriptionCode UnknownPskIdentity = 115
+descriptionCode CertificateRequired = 116
+descriptionCode NoApplicationProtocol = 120
+descriptionCode (OtherDescription n) = n
+
+-- | The description of a code (RFC 8446 Appendix B.2): an assigned code is
+-- named, any other code, a reserved one included, is `OtherDescription`.
+export
+descriptionOf : Int -> AlertDescription
+descriptionOf 0 = CloseNotify
+descriptionOf 10 = UnexpectedMessage
+descriptionOf 20 = BadRecordMac
+descriptionOf 22 = RecordOverflow
+descriptionOf 40 = HandshakeFailure
+descriptionOf 42 = BadCertificate
+descriptionOf 43 = UnsupportedCertificate
+descriptionOf 44 = CertificateRevoked
+descriptionOf 45 = CertificateExpired
+descriptionOf 46 = CertificateUnknown
+descriptionOf 47 = IllegalParameter
+descriptionOf 48 = UnknownCa
+descriptionOf 49 = AccessDenied
+descriptionOf 50 = DecodeError
+descriptionOf 51 = DecryptError
+descriptionOf 70 = ProtocolVersion
+descriptionOf 71 = InsufficientSecurity
+descriptionOf 80 = InternalError
+descriptionOf 86 = InappropriateFallback
+descriptionOf 90 = UserCanceled
+descriptionOf 109 = MissingExtension
+descriptionOf 110 = UnsupportedExtension
+descriptionOf 112 = UnrecognizedName
+descriptionOf 113 = BadCertificateStatusResponse
+descriptionOf 115 = UnknownPskIdentity
+descriptionOf 116 = CertificateRequired
+descriptionOf 120 = NoApplicationProtocol
+descriptionOf n = OtherDescription n
+
+-- | A fatal alert of the description `d`: RFC 8446 § 6.2 sends every error
+-- alert at the fatal level.
+export
+fatal : AlertDescription -> Alert
+fatal d = Alert { level = Fatal, description = d }
+
+-- | The RFC's name of a description, and the number of an `OtherDescription`.
+export impl Display AlertDescription where
+  display CloseNotify = "close_notify"
+  display UnexpectedMessage = "unexpected_message"
+  display BadRecordMac = "bad_record_mac"
+  display RecordOverflow = "record_overflow"
+  display HandshakeFailure = "handshake_failure"
+  display BadCertificate = "bad_certificate"
+  display UnsupportedCertificate = "unsupported_certificate"
+  display CertificateRevoked = "certificate_revoked"
+  display CertificateExpired = "certificate_expired"
+  display CertificateUnknown = "certificate_unknown"
+  display IllegalParameter = "illegal_parameter"
+  display UnknownCa = "unknown_ca"
+  display AccessDenied = "access_denied"
+  display DecodeError = "decode_error"
+  display DecryptError = "decrypt_error"
+  display ProtocolVersion = "protocol_version"
+  display InsufficientSecurity = "insufficient_security"
+  display InternalError = "internal_error"
+  display InappropriateFallback = "inappropriate_fallback"
+  display UserCanceled = "user_canceled"
+  display MissingExtension = "missing_extension"
+  display UnsupportedExtension = "unsupported_extension"
+  display UnrecognizedName = "unrecognized_name"
+  display BadCertificateStatusResponse = "bad_certificate_status_response"
+  display UnknownPskIdentity = "unknown_psk_identity"
+  display CertificateRequired = "certificate_required"
+  display NoApplicationProtocol = "no_application_protocol"
+  display (OtherDescription n) = intToString n

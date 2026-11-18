@@ -1,0 +1,97 @@
+{- | `lib.codec_error`: one row per class, pinning its alert, its offset and
+   its text.
+
+   Every test is pure and titled `domain:`, so it also runs under the
+   interpreter (`medaka test --engines eval,native --filter domain:`). -}
+import test.{expectAll, expectEqual, expectNotEqual}
+import xcrypto.testkit.wycheproof.{expectRows}
+import lib.alert.{AlertDescription(..)}
+import lib.codec_error.{CodecError(..), alertOf, errorOffset}
+
+-- | One error of each class, its alert and its text.
+classes : List (CodecError, AlertDescription, String)
+classes = [
+  (
+    Truncated 3 "cipher_suites" 6 2,
+    DecodeError,
+    "byte 3: the input ends inside cipher_suites: 6 bytes due, 2 left",
+  ),
+  (
+    LengthOutOfRange 4 "legacy_session_id" 33 0 32,
+    DecodeError,
+    "byte 4: legacy_session_id has length 33, outside <0..32>",
+  ),
+  (
+    PartialElement 5 "cipher_suites" 3 2,
+    DecodeError,
+    "byte 5: cipher_suites has length 3, not a multiple of its 2-byte element",
+  ),
+  (
+    TrailingBytes 6 "ServerHello",
+    DecodeError,
+    "byte 6: bytes after the last field of ServerHello",
+  ),
+  (
+    ForbiddenValue 7 "request_update" 2 "neither 0 nor 1",
+    IllegalParameter,
+    "byte 7: request_update is 2: neither 0 nor 1",
+  ),
+  (
+    Duplicate 8 "extension type" 43,
+    IllegalParameter,
+    "byte 8: a second extension type 43",
+  ),
+  (
+    UnknownContentType 9 "ContentType" 24,
+    UnexpectedMessage,
+    "byte 9: ContentType 24 is not a record content type",
+  ),
+  (
+    RecordTooLong 10 "length" 16385 16384,
+    RecordOverflow,
+    "byte 10: length 16385 is over the record limit 16384",
+  ),
+  (
+    EmptyRecord 11 "length" 22,
+    DecodeError,
+    "byte 11: length is 0 in a record of content type 22, which may not be empty",
+  ),
+  (
+    BadChangeCipherSpec 12 "change_cipher_spec" 2,
+    UnexpectedMessage,
+    "byte 12: change_cipher_spec of 2 bytes is not the single byte 01",
+  ),
+  (
+    UnexpectedHandshakeType 13 "msg_type" 254,
+    UnexpectedMessage,
+    "byte 13: msg_type 254 is not a handshake type sent on the wire",
+  ),
+  (
+    MessageTooLarge 14 "length" 65537 65536,
+    DecodeError,
+    "byte 14: length 65537 is over the message bound 65536",
+  ),
+  (
+    Unencodable 15 "uint8" 256 "a uint8 holds 0 to 255",
+    InternalError,
+    "byte 15 of the encoding: uint8 cannot hold 256: a uint8 holds 0 to 255",
+  ),
+  (
+    UnusableField 16 "fixed" "a negative size -1",
+    InternalError,
+    "byte 16: fixed cannot be read or written: a negative size -1",
+  ),
+]
+
+test "domain: alertOf maps each class to the alert RFC 8446 § 6 prescribes" =
+  expectRows
+    (map ((e, alert, text) => (text, expectEqual alert (alertOf e))) classes)
+
+test "domain: display pins one text per class" =
+  expectRows
+    (map ((e, _, text) => (text, expectEqual text (display e))) classes)
+
+test "domain: errorOffset is each class's first payload" = expectAll [
+  expectNotEqual [] classes,
+  expectEqual [3..=16] (map ((e, _, _) => errorOffset e) classes),
+]
