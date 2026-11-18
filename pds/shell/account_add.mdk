@@ -75,6 +75,7 @@ import shell.layout.{
   accountSecretsIn,
   accountsDirIn,
   commitAccount,
+  createdState,
   handleKey,
   hostedAccounts,
   layoutNames,
@@ -387,7 +388,10 @@ applyStep : AddPlace d a ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
 applyStep place _ WriteLayout = writeLayout place.dir
 applyStep place new StageAccount =
-  stageAccount place.dir place.account new.head new.blocks new.credential
+  stageAccount
+    place.dir
+    place.account
+    (createdState new.head new.blocks new.credential)
 applyStep place _ CommitAccount = commitAccount place.dir place.account
 applyStep place _ RemovePassword = removePassword place
 
