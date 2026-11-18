@@ -1,0 +1,608 @@
+{- | The handshake messages of RFC 8446 § 4 (Appendix B.3) as one sum type,
+   read from a `Frame` and written as a framed message.
+
+   # What is judged here
+
+   The syntax of a message and the rules a message alone carries: every
+   vector's bounds, the element sizes, no byte after the last field, one
+   extension of a type per block, 32-byte randoms, a ServerHello's
+   `legacy_compression_method` of 0 (§ 4.1.3), a KeyUpdate's 0 or 1 (§ 4.6.3)
+   and a Finished of exactly the hash length. The bounds are Appendix B.3 as
+   amended by erratum 8423, which lowers the ClientHello extension floor from
+   8 to 7 (a ClientHello that offers supported_versions alone has 7 bytes of
+   extensions). Erratum 5682, held for document update, would let a
+   CertificateRequest carry no extensions: the floor stays at the RFC text's
+   2. A refusal names the alert of its class (`codec_error`).
+
+   # What is not judged here
+
+   Anything that compares a message with what was offered or with the state
+   of the handshake belongs to the engine: version negotiation and the
+   downgrade sentinels in the random, the selected cipher suite and group,
+   the echo of the session id, which extension may appear in which message,
+   extensions nobody asked for, and the length of a key share for its group.
+   A `legacy_compression_methods` vector of a ClientHello is kept as bytes
+   (its rule is a server's and depends on the version).
+
+   # The sum and the HelloRetryRequest
+
+   A HelloRetryRequest is a ServerHello whose `random` is the SHA-256 of
+   "HelloRetryRequest" (§ 4.1.3). It has its own arm, chosen by that random,
+   and the writers keep the two arms disjoint: a `ServerHelloMessage` whose
+   random is the constant and a `HelloRetryRequestMessage` whose random is
+   not are refused, so no value of one arm is written as the other.
+   `helloRetryRequestRandom` is computed, never typed.
+
+   # Reading and writing
+
+   `messageOf` reads from a frame's `encoding`, so an offset of an error is
+   an offset into the encoding and the header is bytes 0 to 3. A frame is
+   what `lib.handshake` gives: its `encoding` is the header and the body.
+   A reader copies the fields it returns and nothing else, so a Certificate
+   of 2^14 entries is read in time linear in its bytes. `messageBytes`
+   refuses every value `messageOf` would refuse, and an offset of its
+   refusal is where the value would start in the framed message. -}
+import bytes.{Bytes}
+import bytes as B
+import crypto.sha256.{sha256}
+import list.{reverse}
+import lib.codec_error.{CodecError(..)}
+import lib.extensions.{Extension, extensionBlock, extensionBlockBytes}
+import lib.handshake.{Frame(..), HandshakeType(..), frameBytes}
+import lib.wire.{
+  Bounds(..),
+  Reader,
+  atEnd,
+  fixed,
+  finish,
+  offsetOf,
+  opaqueVector,
+  prefixWidth,
+  uint16,
+  uint16Bytes,
+  uint16Vector,
+  uint16VectorBytes,
+  uint32,
+  uint32Bytes,
+  uint8,
+  uint8Bytes,
+  readerOf,
+  vector,
+  vectorBytes,
+}
+
+-- # Messages
+
+-- | A ClientHello (RFC 8446 § 4.1.2); the compression methods are kept raw.
+public export data ClientHello = ClientHello {
+  legacyVersion : Int,
+  random : Bytes,
+  legacySessionId : Bytes,
+  cipherSuites : List Int,
+  legacyCompressionMethods : Bytes,
+  extensions : List Extension,
+} deriving (Eq, Debug)
+
+-- | A ServerHello or HelloRetryRequest (§ 4.1.3). Its compression method is
+-- 0 and is not stored.
+public export data ServerHello = ServerHello {
+  legacyVersion : Int,
+  random : Bytes,
+  legacySessionIdEcho : Bytes,
+  cipherSuite : Int,
+  extensions : List Extension,
+} deriving (Eq, Debug)
+
+-- | One certificate of a Certificate message and its extensions (§ 4.4.2).
+public export data CertificateEntry = CertificateEntry {
+  certData : Bytes,
+  extensions : List Extension,
+} deriving (Eq, Debug)
+
+-- | A Certificate (§ 4.4.2); `cert_data` is opaque here.
+public export data Certificate = Certificate {
+  requestContext : Bytes,
+  entries : List CertificateEntry,
+} deriving (Eq, Debug)
+
+-- | A CertificateRequest (§ 4.3.2).
+public export data CertificateRequest = CertificateRequest {
+  requestContext : Bytes,
+  extensions : List Extension,
+} deriving (Eq, Debug)
+
+-- | A CertificateVerify (§ 4.4.3): the signature scheme and the signature.
+public export data CertificateVerify = CertificateVerify {
+  scheme : Int,
+  signature : Bytes,
+} deriving (Eq, Debug)
+
+-- | A NewSessionTicket (§ 4.6.1).
+public export data NewSessionTicket = NewSessionTicket {
+  lifetime : Int,
+  ageAdd : Int,
+  nonce : Bytes,
+  ticket : Bytes,
+  extensions : List Extension,
+} deriving (Eq, Debug)
+
+-- | The `request_update` of a KeyUpdate (§ 4.6.3).
+public export data KeyUpdateRequest =
+  | UpdateNotRequested
+  | UpdateRequested
+  deriving (Eq, Debug)
+
+-- | A handshake message, one arm per message the codec reads.
+public export data HandshakeMessage =
+  | ClientHelloMessage ClientHello
+  | ServerHelloMessage ServerHello
+  | HelloRetryRequestMessage ServerHello
+  | EncryptedExtensionsMessage (List Extension)
+  | CertificateRequestMessage CertificateRequest
+  | CertificateMessage Certificate
+  | CertificateVerifyMessage CertificateVerify
+  | FinishedMessage Bytes
+  | NewSessionTicketMessage NewSessionTicket
+  | EndOfEarlyDataMessage
+  | KeyUpdateMessage KeyUpdateRequest
+  deriving (Eq, Debug)
+
+-- # Constants
+
+{- | The `random` of a HelloRetryRequest: the SHA-256 of the ASCII string
+   "HelloRetryRequest" (RFC 8446 § 4.1.3). -}
+export
+helloRetryRequestRandom : Bytes
+helloRetryRequestRandom = sha256 (B.encodeUtf8 "HelloRetryRequest")
+
+-- | `TLS_AES_128_GCM_SHA256` (RFC 8446 B.4: `{0x13,0x01}`).
+export
+tlsAes128GcmSha256 : Int
+tlsAes128GcmSha256 = 0x1301
+
+-- | `TLS_CHACHA20_POLY1305_SHA256` (RFC 8446 B.4: `{0x13,0x03}`).
+export
+tlsChacha20Poly1305Sha256 : Int
+tlsChacha20Poly1305Sha256 = 0x1303
+
+-- | The bytes of a `Random` (RFC 8446 § 4.1.2).
+randomSize : Int
+randomSize = 32
+
+-- | The bytes before a message's body: type and length.
+headerSize : Int
+headerSize = 4
+
+-- # Bounds
+
+-- | `<floor..ceiling>`.
+bounded : Int -> Int -> Bounds
+bounded lo hi = Bounds { minLength = lo, maxLength = hi }
+
+-- | `legacy_session_id<0..32>` and `legacy_session_id_echo<0..32>`.
+sessionBounds : Bounds
+sessionBounds = bounded 0 32
+
+-- | `cipher_suites<2..2^16-2>`.
+suiteBounds : Bounds
+suiteBounds = bounded 2 65534
+
+-- | `legacy_compression_methods<1..2^8-1>`.
+compressionBounds : Bounds
+compressionBounds = bounded 1 255
+
+-- | A ClientHello's `extensions<7..2^16-1>` (RFC 8446 B.3, erratum 8423).
+clientExtensionBounds : Bounds
+clientExtensionBounds = bounded 7 65535
+
+-- | A ServerHello's `extensions<6..2^16-1>`.
+serverExtensionBounds : Bounds
+serverExtensionBounds = bounded 6 65535
+
+-- | EncryptedExtensions' `extensions<0..2^16-1>`, and a certificate entry's.
+openExtensionBounds : Bounds
+openExtensionBounds = bounded 0 65535
+
+-- | A CertificateRequest's `extensions<2..2^16-1>`.
+requestExtensionBounds : Bounds
+requestExtensionBounds = bounded 2 65535
+
+-- | `certificate_request_context<0..2^8-1>`.
+contextBounds : Bounds
+contextBounds = bounded 0 255
+
+-- | `certificate_list<0..2^24-1>`.
+listBounds : Bounds
+listBounds = bounded 0 16777215
+
+-- | `cert_data<1..2^24-1>`.
+certDataBounds : Bounds
+certDataBounds = bounded 1 16777215
+
+-- | `signature<0..2^16-1>`.
+signatureBounds : Bounds
+signatureBounds = bounded 0 65535
+
+-- | `ticket_nonce<0..255>`.
+nonceBounds : Bounds
+nonceBounds = bounded 0 255
+
+-- | `ticket<1..2^16-1>`.
+ticketBounds : Bounds
+ticketBounds = bounded 1 65535
+
+-- | A NewSessionTicket's `extensions<0..2^16-2>`.
+ticketExtensionBounds : Bounds
+ticketExtensionBounds = bounded 0 65534
+
+-- # Reading
+
+-- | The window of a frame's body, after the four header bytes of its encoding.
+bodyReader : Frame -> Result CodecError Reader
+bodyReader frame = do
+  (_, body) <- fixed "handshake_header" headerSize (readerOf frame.encoding)
+  Ok body
+
+-- | A ClientHello body.
+clientHello : Reader -> Result CodecError ClientHello
+clientHello r = do
+  (version, r1) <- uint16 "legacy_version" r
+  (rnd, r2) <- fixed "random" randomSize r1
+  (session, r3) <- opaqueVector "legacy_session_id" sessionBounds r2
+  (suites, r4) <- uint16Vector "cipher_suites" suiteBounds r3
+  (compression, r5) <- opaqueVector
+    "legacy_compression_methods"
+    compressionBounds
+    r4
+  (exts, r6) <- extensionBlock "extensions" clientExtensionBounds r5
+  finish "ClientHello" r6
+  Ok ClientHello {
+    legacyVersion = version,
+    random = rnd,
+    legacySessionId = session,
+    cipherSuites = suites,
+    legacyCompressionMethods = compression,
+    extensions = exts,
+  }
+
+-- | `Ok` when the ServerHello's compression method, at `at`, is 0 (§ 4.1.3).
+zeroCompression : Int -> Int -> Result CodecError Unit
+zeroCompression at method =
+  if method == 0 then
+    Ok ()
+  else
+    Err
+      (ForbiddenValue
+        at
+        "legacy_compression_method"
+        method
+        "must be 0 (RFC 8446 section 4.1.3)")
+
+-- | A ServerHello or HelloRetryRequest body.
+serverHello : Reader -> Result CodecError ServerHello
+serverHello r = do
+  (version, r1) <- uint16 "legacy_version" r
+  (rnd, r2) <- fixed "random" randomSize r1
+  (echo, r3) <- opaqueVector "legacy_session_id_echo" sessionBounds r2
+  (suite, r4) <- uint16 "cipher_suite" r3
+  (method, r5) <- uint8 "legacy_compression_method" r4
+  zeroCompression (offsetOf r4) method
+  (exts, r6) <- extensionBlock "extensions" serverExtensionBounds r5
+  finish "ServerHello" r6
+  Ok ServerHello {
+    legacyVersion = version,
+    random = rnd,
+    legacySessionIdEcho = echo,
+    cipherSuite = suite,
+    extensions = exts,
+  }
+
+-- | The arm of a ServerHello body: a HelloRetryRequest when its random says so.
+serverArm : Reader -> Result CodecError HandshakeMessage
+serverArm r = do
+  hello <- serverHello r
+  match hello
+    ServerHello { random = rnd } =>
+      if rnd == helloRetryRequestRandom then
+        Ok (HelloRetryRequestMessage hello)
+      else
+        Ok (ServerHelloMessage hello)
+
+-- | An EncryptedExtensions body.
+encryptedExtensions : Reader -> Result CodecError (List Extension)
+encryptedExtensions r = do
+  (exts, rest) <- extensionBlock "extensions" openExtensionBounds r
+  finish "EncryptedExtensions" rest
+  Ok exts
+
+-- | A CertificateRequest body.
+certificateRequest : Reader -> Result CodecError CertificateRequest
+certificateRequest r = do
+  (context, r1) <- opaqueVector "certificate_request_context" contextBounds r
+  (exts, r2) <- extensionBlock "extensions" requestExtensionBounds r1
+  finish "CertificateRequest" r2
+  Ok CertificateRequest { requestContext = context, extensions = exts }
+
+-- | One certificate entry and the rest of the window.
+certificateEntry : Reader -> Result CodecError (CertificateEntry, Reader)
+certificateEntry r = do
+  (cert, r1) <- opaqueVector "cert_data" certDataBounds r
+  (exts, r2) <- extensionBlock "extensions" openExtensionBounds r1
+  Ok (CertificateEntry { certData = cert, extensions = exts }, r2)
+
+-- | The entries of a `certificate_list` window, in order.
+certificateEntries : Reader ->
+  List CertificateEntry ->
+  Result CodecError (List CertificateEntry)
+certificateEntries r acc =
+  if atEnd r then
+    Ok (reverse acc)
+  else match certificateEntry r
+    Err e => Err e
+    Ok (entry, rest) => certificateEntries rest (entry :: acc)
+
+-- | A Certificate body.
+certificate : Reader -> Result CodecError Certificate
+certificate r = do
+  (context, r1) <- opaqueVector "certificate_request_context" contextBounds r
+  (list, r2) <- vector "certificate_list" listBounds r1
+  found <- certificateEntries list []
+  finish "Certificate" r2
+  Ok Certificate { requestContext = context, entries = found }
+
+-- | A CertificateVerify body.
+certificateVerify : Reader -> Result CodecError CertificateVerify
+certificateVerify r = do
+  (algorithm, r1) <- uint16 "algorithm" r
+  (sig, r2) <- opaqueVector "signature" signatureBounds r1
+  finish "CertificateVerify" r2
+  Ok CertificateVerify { scheme = algorithm, signature = sig }
+
+-- | A Finished body of exactly `hashLength` bytes (§ 4.4.4).
+finished : Int -> Reader -> Result CodecError Bytes
+finished hashLength r =
+  if hashLength < 1 then
+    Err
+      (UnusableField
+        (offsetOf r)
+        "verify_data"
+        "a hash length of \{hashLength}, not 1 or more")
+  else do
+    (verify, rest) <- fixed "verify_data" hashLength r
+    finish "Finished" rest
+    Ok verify
+
+-- | A NewSessionTicket body.
+newSessionTicket : Reader -> Result CodecError NewSessionTicket
+newSessionTicket r = do
+  (life, r1) <- uint32 "ticket_lifetime" r
+  (add, r2) <- uint32 "ticket_age_add" r1
+  (nonceBytes, r3) <- opaqueVector "ticket_nonce" nonceBounds r2
+  (tick, r4) <- opaqueVector "ticket" ticketBounds r3
+  (exts, r5) <- extensionBlock "extensions" ticketExtensionBounds r4
+  finish "NewSessionTicket" r5
+  Ok NewSessionTicket {
+    lifetime = life,
+    ageAdd = add,
+    nonce = nonceBytes,
+    ticket = tick,
+    extensions = exts,
+  }
+
+-- | A KeyUpdate body: `update_not_requested(0)` or `update_requested(1)`.
+keyUpdate : Reader -> Result CodecError KeyUpdateRequest
+keyUpdate r = do
+  (code, rest) <- uint8 "request_update" r
+  finish "KeyUpdate" rest
+  match code
+    0 => Ok UpdateNotRequested
+    1 => Ok UpdateRequested
+    _ =>
+      Err
+        (ForbiddenValue
+          (offsetOf r)
+          "request_update"
+          code
+          "must be 0 or 1 (RFC 8446 section 4.6.3)")
+
+{- | The message of `frame`. `hashLength` is the length of the hash of the
+   cipher suite in use, which is what a Finished holds; it matters for that
+   message only. A frame of the synthetic message_hash type is refused:
+   it is never read from the wire. -}
+export
+messageOf : Int -> Frame -> Result CodecError HandshakeMessage
+messageOf hashLength frame = do
+  r <- bodyReader frame
+  match frame.msgType
+    ClientHelloType => map ClientHelloMessage (clientHello r)
+    ServerHelloType => serverArm r
+    NewSessionTicketType => map NewSessionTicketMessage (newSessionTicket r)
+    EndOfEarlyDataType => do
+      finish "EndOfEarlyData" r
+      Ok EndOfEarlyDataMessage
+    EncryptedExtensionsType =>
+      map EncryptedExtensionsMessage (encryptedExtensions r)
+    CertificateType => map CertificateMessage (certificate r)
+    CertificateRequestType =>
+      map CertificateRequestMessage (certificateRequest r)
+    CertificateVerifyType => map CertificateVerifyMessage (certificateVerify r)
+    FinishedType => map FinishedMessage (finished hashLength r)
+    KeyUpdateType => map KeyUpdateMessage (keyUpdate r)
+    MessageHashType => Err (UnexpectedHandshakeType 0 "msg_type" 254)
+
+-- # Writing
+
+-- | `e` with the offset of a writer's refusal moved on by `at`.
+shifted : Int -> CodecError -> CodecError
+shifted at (Unencodable o field v what) = Unencodable (at + o) field v what
+shifted at (UnusableField o field what) = UnusableField (at + o) field what
+shifted _ e = e
+
+-- | The pieces, joined, the first refusal placed `at` bytes on from its piece.
+joinPieces : Int ->
+  List (Result CodecError Bytes) ->
+  List Bytes ->
+  Result CodecError Bytes
+joinPieces _ [] acc = Ok (B.concat (reverse acc))
+joinPieces at (piece :: rest) acc = match piece
+  Err e => Err (shifted at e)
+  Ok b => joinPieces (at + B.length b) rest (b :: acc)
+
+-- | A message of type `t` whose body is `pieces` one after the other.
+framed : HandshakeType ->
+  List (Result CodecError Bytes) ->
+  Result CodecError Bytes
+framed t pieces = do
+  body <- joinPieces headerSize pieces []
+  frameBytes t body
+
+-- | `b` when it holds exactly `n` bytes, else a refusal naming `field`.
+exactly : String -> Int -> Bytes -> Result CodecError Bytes
+exactly field n b =
+  if B.length b == n then
+    Ok b
+  else
+    Err (Unencodable 0 field (B.length b) "exactly \{n} bytes")
+
+{- | A server `random`: 32 bytes that are the HelloRetryRequest constant when
+   `retry`, and are not when not. -}
+serverRandom : Bool -> Bytes -> Result CodecError Bytes
+serverRandom retry rnd = do
+  checked <- exactly "random" randomSize rnd
+  let isRetry = checked == helloRetryRequestRandom
+  if isRetry == retry then
+    Ok checked
+  else if retry then
+    Err
+      (Unencodable
+        0
+        "random"
+        (B.length checked)
+        "the HelloRetryRequest random of RFC 8446 section 4.1.3")
+  else
+    Err
+      (Unencodable
+        0
+        "random"
+        (B.length checked)
+        "any random but the HelloRetryRequest random")
+
+-- | A ClientHello message.
+clientHelloBytes : ClientHello -> Result CodecError Bytes
+clientHelloBytes h = framed ClientHelloType [
+  uint16Bytes "legacy_version" h.legacyVersion,
+  exactly "random" randomSize h.random,
+  vectorBytes "legacy_session_id" sessionBounds h.legacySessionId,
+  uint16VectorBytes "cipher_suites" suiteBounds h.cipherSuites,
+  vectorBytes
+    "legacy_compression_methods"
+    compressionBounds
+    h.legacyCompressionMethods,
+  extensionBlockBytes "extensions" clientExtensionBounds h.extensions,
+]
+
+-- | A ServerHello message (`retry` False) or HelloRetryRequest (`retry` True).
+serverHelloBytes : Bool -> ServerHello -> Result CodecError Bytes
+serverHelloBytes retry h = framed ServerHelloType [
+  uint16Bytes "legacy_version" h.legacyVersion,
+  serverRandom retry h.random,
+  vectorBytes "legacy_session_id_echo" sessionBounds h.legacySessionIdEcho,
+  uint16Bytes "cipher_suite" h.cipherSuite,
+  uint8Bytes "legacy_compression_method" 0,
+  extensionBlockBytes "extensions" serverExtensionBounds h.extensions,
+]
+
+-- | One certificate entry's bytes.
+certificateEntryBytes : CertificateEntry -> Result CodecError Bytes
+certificateEntryBytes e = framedPieces [
+  vectorBytes "cert_data" certDataBounds e.certData,
+  extensionBlockBytes "extensions" openExtensionBounds e.extensions,
+]
+
+-- | `pieces` joined, a refusal placed from the start of the first.
+framedPieces : List (Result CodecError Bytes) -> Result CodecError Bytes
+framedPieces pieces = joinPieces 0 pieces []
+
+-- | The entries' encodings, `at` being where the next one starts.
+certificateEntriesBytes : List CertificateEntry ->
+  Int ->
+  List Bytes ->
+  Result CodecError (List Bytes)
+certificateEntriesBytes [] _ acc = Ok (reverse acc)
+certificateEntriesBytes (entry :: rest) at acc =
+  match certificateEntryBytes entry
+    Err e => Err (shifted at e)
+    Ok piece =>
+      certificateEntriesBytes rest (at + B.length piece) (piece :: acc)
+
+-- | A Certificate message.
+certificateBytes : Certificate -> Result CodecError Bytes
+certificateBytes c = framed CertificateType [
+  vectorBytes "certificate_request_context" contextBounds c.requestContext,
+  certificateListBytes c.entries,
+]
+
+-- | The `certificate_list` of `found`; a refusal is placed from its prefix.
+certificateListBytes : List CertificateEntry -> Result CodecError Bytes
+certificateListBytes found = do
+  pieces <- certificateEntriesBytes found (prefixWidth listBounds) []
+  vectorBytes "certificate_list" listBounds (B.concat pieces)
+
+-- | A Finished message: the verify data, which may not be empty.
+finishedBytes : Bytes -> Result CodecError Bytes
+finishedBytes verify =
+  if B.length verify == 0 then
+    Err (Unencodable headerSize "verify_data" 0 "at least one byte")
+  else
+    framed FinishedType [Ok verify]
+
+-- | A KeyUpdate message.
+keyUpdateBytes : KeyUpdateRequest -> Result CodecError Bytes
+keyUpdateBytes UpdateNotRequested =
+  framed KeyUpdateType [uint8Bytes "request_update" 0]
+keyUpdateBytes UpdateRequested =
+  framed KeyUpdateType [uint8Bytes "request_update" 1]
+
+-- | A CertificateRequest message.
+certificateRequestBytes : CertificateRequest -> Result CodecError Bytes
+certificateRequestBytes q = framed CertificateRequestType [
+  vectorBytes "certificate_request_context" contextBounds q.requestContext,
+  extensionBlockBytes "extensions" requestExtensionBounds q.extensions,
+]
+
+-- | A CertificateVerify message.
+certificateVerifyBytes : CertificateVerify -> Result CodecError Bytes
+certificateVerifyBytes v = framed CertificateVerifyType [
+  uint16Bytes "algorithm" v.scheme,
+  vectorBytes "signature" signatureBounds v.signature,
+]
+
+-- | A NewSessionTicket message.
+newSessionTicketBytes : NewSessionTicket -> Result CodecError Bytes
+newSessionTicketBytes t = framed NewSessionTicketType [
+  uint32Bytes "ticket_lifetime" t.lifetime,
+  uint32Bytes "ticket_age_add" t.ageAdd,
+  vectorBytes "ticket_nonce" nonceBounds t.nonce,
+  vectorBytes "ticket" ticketBounds t.ticket,
+  extensionBlockBytes "extensions" ticketExtensionBounds t.extensions,
+]
+
+{- | The framed message of `message`: the header and the body, which
+   `messageOf` reads back as `message`. A value `messageOf` would refuse, a
+   ServerHello with the HelloRetryRequest random and a HelloRetryRequest
+   with any other, is refused. -}
+export
+messageBytes : HandshakeMessage -> Result CodecError Bytes
+messageBytes (ClientHelloMessage hello) = clientHelloBytes hello
+messageBytes (ServerHelloMessage hello) = serverHelloBytes False hello
+messageBytes (HelloRetryRequestMessage hello) = serverHelloBytes True hello
+messageBytes (EncryptedExtensionsMessage exts) = framed
+  EncryptedExtensionsType
+  [extensionBlockBytes "extensions" openExtensionBounds exts]
+messageBytes (CertificateRequestMessage q) = certificateRequestBytes q
+messageBytes (CertificateMessage cert) = certificateBytes cert
+messageBytes (CertificateVerifyMessage v) = certificateVerifyBytes v
+messageBytes (FinishedMessage verify) = finishedBytes verify
+messageBytes (NewSessionTicketMessage t) = newSessionTicketBytes t
+messageBytes EndOfEarlyDataMessage = framed EndOfEarlyDataType []
+messageBytes (KeyUpdateMessage request) = keyUpdateBytes request

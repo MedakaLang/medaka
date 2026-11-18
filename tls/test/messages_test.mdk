@@ -1,0 +1,1999 @@
+{- | `lib.messages`: the handshake messages, read from a frame and written
+   as a framed message.
+
+   The vendored rows read the 24 handshake payloads of RFC 8448 through a
+   `Joiner`, so the frames are what the reassembly gives, and hold each
+   message against the arm its own header names, rewrite it byte for byte,
+   and read its typed extensions against the RFC's own key blocks: each
+   ClientHello's key share is the latest `public key` block of the client
+   before it, each ServerHello's the server's. The constructed rows are built
+   by `testkit.build` from parts, and each expected value is worked by hand
+   from RFC 8446 Appendix B.3 as amended by erratum 8423; each refusal sits
+   beside the accepted input one step away. Rows titled `domain:` are pure
+   and also run under the interpreter (`medaka test --engines eval,native
+   --filter domain:`); rows that read a vendored file are `vendored:`, rows
+   over 2^16 bytes are `large:` and the timed ones `scaling:`, native only. -}
+import bytes.{Bytes}
+import bytes as B
+import list.{indexed, nub}
+import test.{
+  Expectation(..), expectAll, expectEqual, expectNotEqual, expectTrue
+}
+import testkit.build.{
+  certificateBody,
+  extensionBlockOf,
+  extensionOf,
+  handshakeOf,
+  prefixed,
+  serverHelloBody,
+  uint16,
+  uint32,
+  uint8,
+  vectorOf,
+}
+import testkit.rfc8448.{Block(..), withVendoredBlocks}
+import x509.testkit.shared.{digest, expectLinear}
+import xcrypto.testkit.wycheproof.{asBytes, expectRows, pattern}
+import lib.codec_error.{CodecError(..)}
+import lib.extensions.{
+  Extension(..),
+  KeyShareEntry(..),
+  cookie,
+  cookieExtension,
+  extensionNamed,
+  keyShareExtension,
+  keyShareRetry,
+  keyShareSelected,
+  keySharesOffered,
+  namedGroups,
+  secp256r1,
+  serverNameExtension,
+  serverNames,
+  signatureAlgorithmsExtension,
+  signatureSchemes,
+  supportedGroupsExtension,
+  supportedVersionsExtension,
+  tls13,
+  versionSelected,
+  versionsOffered,
+}
+import lib.handshake.{
+  Frame(..),
+  HandshakeType(..),
+  Joiner,
+  emptyJoiner,
+  handshakeTypeCode,
+  popFrame,
+  pushFragment,
+}
+import lib.messages.{
+  Certificate(..),
+  CertificateEntry(..),
+  CertificateRequest(..),
+  CertificateVerify(..),
+  ClientHello(..),
+  HandshakeMessage(..),
+  KeyUpdateRequest(..),
+  NewSessionTicket(..),
+  ServerHello(..),
+  helloRetryRequestRandom,
+  messageBytes,
+  messageOf,
+  tlsAes128GcmSha256,
+  tlsChacha20Poly1305Sha256,
+}
+
+-- # The census of RFC 8448 (the vendored text)
+
+-- | The messages of the 24 handshake payloads, by arm.
+vendoredArms : List (String, Int)
+vendoredArms = [
+  ("ClientHello", 6),
+  ("ServerHello", 5),
+  ("HelloRetryRequest", 1),
+  ("EncryptedExtensions", 5),
+  ("CertificateRequest", 1),
+  ("Certificate", 5),
+  ("CertificateVerify", 5),
+  ("Finished", 10),
+  ("NewSessionTicket", 1),
+  ("EndOfEarlyData", 1),
+]
+
+-- | The messages the arms add up to.
+vendoredMessageCount : Int
+vendoredMessageCount = 40
+
+-- | The length of the hash of the suites RFC 8448 negotiates, SHA-256.
+hashLength : Int
+hashLength = 32
+
+-- # Helpers (test-local)
+
+-- | No bytes.
+none : Bytes
+none = B.concat []
+
+-- | The first `n` bytes of the public pattern.
+pat : Int -> Bytes
+pat n = pattern 1 n
+
+-- | The byte of `b` at `i`.
+byteOf : Int -> Bytes -> Int
+byteOf i b = (B.toArray b)[i]
+
+-- | An extension of the type and data given.
+ext : Int -> List Int -> Extension
+ext t xs = Extension { extensionType = t, extensionData = asBytes xs }
+
+-- | An extension's encoding.
+extBytes : Extension -> Bytes
+extBytes e = extensionOf e.extensionType e.extensionData
+
+-- | The `uint16`s of `xs`, big-endian, joined.
+u16s : List Int -> Bytes
+u16s xs = B.concat (map uint16 xs)
+
+-- | supported_versions offering TLS 1.3 alone: 7 bytes, the shortest block a
+-- ClientHello may have (erratum 8423).
+sevenByteBlock : Bytes
+sevenByteBlock = extensionBlockOf [extensionOf 43 (asBytes [2, 3, 4])]
+
+-- | A ClientHello body: version, random, session id, suites, compression
+-- methods and an extension block, each as given.
+clientHelloBody : Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes
+clientHelloBody rnd session suites compression block = B.concat [
+  uint16 0x0303,
+  rnd,
+  session,
+  suites,
+  compression,
+  block,
+]
+
+-- | A ClientHello message of those parts.
+clientHelloOf : Bytes -> Bytes -> Bytes -> Bytes -> Bytes -> Bytes
+clientHelloOf rnd session suites compression block =
+  handshakeOf 1 (clientHelloBody rnd session suites compression block)
+
+-- | A ClientHello message with an empty session id, one suite and the
+-- compression method 00; `block` is the extension block as given.
+plainClientHello : Bytes -> Bytes
+plainClientHello block =
+  clientHelloOf
+    (pat 32)
+    (vectorOf 1 none)
+    (vectorOf 2 (u16s [0x1301]))
+    (vectorOf 1 (asBytes [0]))
+    block
+
+-- | A ServerHello message: no session id echo, suite 0x1301, compression
+-- `compression` and `block` as its extension block.
+plainServerHello : Bytes -> Int -> Bytes -> Bytes
+plainServerHello rnd compression block =
+  handshakeOf
+    2
+    (B.concat [
+      uint16 0x0303,
+      rnd,
+      vectorOf 1 none,
+      uint16 0x1301,
+      uint8 compression,
+      block,
+    ])
+
+-- | A NewSessionTicket body of the parts given.
+ticketBody : Int -> Int -> Bytes -> Bytes -> Bytes -> Bytes
+ticketBody life add nonce ticket block = B.concat [
+  uint32 life,
+  uint32 add,
+  vectorOf 1 nonce,
+  vectorOf 2 ticket,
+  block,
+]
+
+-- | A frame of `t` over `body`, with the header a joiner would have kept.
+frameWith : HandshakeType -> Bytes -> Frame
+frameWith t body = Frame {
+  msgType = t,
+  body = body,
+  encoding = handshakeOf (handshakeTypeCode t) body,
+}
+
+-- | The one frame in `enc`, as a joiner gives it.
+frameOf : Bytes -> Result CodecError Frame
+frameOf enc = do
+  j <- pushFragment enc emptyJoiner
+  found <- popFrame j
+  match found
+    None => Err (Truncated 0 "the test's own bytes" 0 0)
+    Some (f, _) => Ok f
+
+-- | The message in the bytes `enc`, read with the hash length `n`.
+readWith : Int -> Bytes -> Result CodecError HandshakeMessage
+readWith n enc = do
+  f <- frameOf enc
+  messageOf n f
+
+-- | The message in the bytes `enc`, with SHA-256 for the hash.
+readMsg : Bytes -> Result CodecError HandshakeMessage
+readMsg enc = readWith hashLength enc
+
+-- | A message written and read back.
+roundTrip : HandshakeMessage -> Result CodecError HandshakeMessage
+roundTrip m = do
+  enc <- messageBytes m
+  readMsg enc
+
+-- | The offset, field and value of a writer's refusal, or what it wrote.
+unencodable : Result CodecError a -> Result (Int, String, Int) a
+unencodable (Ok x) = Ok x
+unencodable (Err (Unencodable at field v _)) = Err (at, field, v)
+unencodable (Err _) = Err (-1, "not a writer refusal", 0)
+
+-- | The offset, field and value of a forbidden value, or what was read.
+forbidden : Result CodecError a -> Result (Int, String, Int) a
+forbidden (Ok x) = Ok x
+forbidden (Err (ForbiddenValue at field v _)) = Err (at, field, v)
+forbidden (Err _) = Err (-1, "not a forbidden value", 0)
+
+-- | The RFC's name of the arm of a message.
+armName : HandshakeMessage -> String
+armName (ClientHelloMessage _) = "ClientHello"
+armName (ServerHelloMessage _) = "ServerHello"
+armName (HelloRetryRequestMessage _) = "HelloRetryRequest"
+armName (EncryptedExtensionsMessage _) = "EncryptedExtensions"
+armName (CertificateRequestMessage _) = "CertificateRequest"
+armName (CertificateMessage _) = "Certificate"
+armName (CertificateVerifyMessage _) = "CertificateVerify"
+armName (FinishedMessage _) = "Finished"
+armName (NewSessionTicketMessage _) = "NewSessionTicket"
+armName EndOfEarlyDataMessage = "EndOfEarlyData"
+armName (KeyUpdateMessage _) = "KeyUpdate"
+
+-- | The name `finish` gives a message in a `TrailingBytes`.
+trailingName : HandshakeMessage -> String
+trailingName (HelloRetryRequestMessage _) = "ServerHello"
+trailingName m = armName m
+
+-- | The cipher suites a ClientHello offers; none for another arm.
+suitesOf : HandshakeMessage -> List Int
+suitesOf (ClientHelloMessage (ClientHello { cipherSuites = cs })) = cs
+suitesOf _ = []
+
+-- | The extensions a message holds, where it has a block of them.
+extensionsOf : HandshakeMessage -> List Extension
+extensionsOf (ClientHelloMessage (ClientHello { extensions = es })) = es
+extensionsOf (ServerHelloMessage (ServerHello { extensions = es })) = es
+extensionsOf (HelloRetryRequestMessage (ServerHello { extensions = es })) = es
+extensionsOf (EncryptedExtensionsMessage es) = es
+extensionsOf (CertificateRequestMessage (CertificateRequest { extensions = es })) =
+  es
+extensionsOf (NewSessionTicketMessage (NewSessionTicket { extensions = es })) =
+  es
+extensionsOf _ = []
+
+-- | A message whose extension bodies are read by the typed readers: the
+-- body of the extension of type `t`, or a failure naming the type.
+bodyOf : Int -> HandshakeMessage -> Result String Bytes
+bodyOf t m = match extensionNamed t (extensionsOf m)
+  None => Err "no extension of type \{t} in a \{armName m}"
+  Some e => Ok e.extensionData
+
+-- | `bodyOf` as a failed or checked expectation: `check` of the body.
+withBody : Int -> HandshakeMessage -> (Bytes -> Expectation) -> Expectation
+withBody t m check = match bodyOf t m
+  Err why => Fail why "an extension" "none"
+  Ok body => check body
+
+-- | The arms that hold a ServerHello or a ClientHello, as functions: a record
+-- update does not follow a constructor name.
+clientMsg : ClientHello -> HandshakeMessage
+clientMsg h = ClientHelloMessage h
+
+serverMsg : ServerHello -> HandshakeMessage
+serverMsg h = ServerHelloMessage h
+
+retryMsg : ServerHello -> HandshakeMessage
+retryMsg h = HelloRetryRequestMessage h
+
+-- | The writer's result for each of those.
+writeClient : ClientHello -> Result CodecError Bytes
+writeClient h = messageBytes (ClientHelloMessage h)
+
+writeServer : ServerHello -> Result CodecError Bytes
+writeServer h = messageBytes (ServerHelloMessage h)
+
+writeRetry : ServerHello -> Result CodecError Bytes
+writeRetry h = messageBytes (HelloRetryRequestMessage h)
+
+-- # Constructed messages, one per arm
+
+-- | A ClientHello value.
+aClientHello : ClientHello
+aClientHello = ClientHello {
+  legacyVersion = 0x0303,
+  random = pat 32,
+  legacySessionId = pat 5,
+  cipherSuites = [tlsAes128GcmSha256, tlsChacha20Poly1305Sha256],
+  legacyCompressionMethods = asBytes [0],
+  extensions = [ext 43 [2, 3, 4], ext 51 [0, 0]],
+}
+
+-- | A ServerHello value, not a HelloRetryRequest.
+aServerHello : ServerHello
+aServerHello = ServerHello {
+  legacyVersion = 0x0303,
+  random = pat 32,
+  legacySessionIdEcho = pat 32,
+  cipherSuite = tlsChacha20Poly1305Sha256,
+  extensions = [ext 43 [3, 4]],
+}
+
+-- | `aServerHello` with the HelloRetryRequest random.
+aSwapped : ServerHello
+aSwapped = { aServerHello | random = helloRetryRequestRandom }
+
+-- | A HelloRetryRequest value.
+aRetryRequest : ServerHello
+aRetryRequest = ServerHello {
+  legacyVersion = 0x0303,
+  random = helloRetryRequestRandom,
+  legacySessionIdEcho = none,
+  cipherSuite = tlsAes128GcmSha256,
+  extensions = [ext 43 [3, 4], ext 51 [0, 23]],
+}
+
+-- | One message of every arm, each a value its reader accepts.
+everyArm : List HandshakeMessage
+everyArm = [
+  ClientHelloMessage aClientHello,
+  ServerHelloMessage aServerHello,
+  HelloRetryRequestMessage aRetryRequest,
+  EncryptedExtensionsMessage [ext 0 [], ext 10 [0, 2, 0, 29]],
+  CertificateRequestMessage CertificateRequest {
+    requestContext = pat 3,
+    extensions = [ext 13 [0, 2, 4, 3]],
+  },
+  CertificateMessage Certificate {
+    requestContext = none,
+    entries = [
+      CertificateEntry { certData = pat 40, extensions = [] },
+      CertificateEntry { certData = pat 1, extensions = [ext 5 [9]] },
+    ],
+  },
+  CertificateVerifyMessage CertificateVerify {
+    scheme = 0x0804,
+    signature = pat 64,
+  },
+  FinishedMessage (pat 32),
+  NewSessionTicketMessage NewSessionTicket {
+    lifetime = 604800,
+    ageAdd = 4294967295,
+    nonce = pat 8,
+    ticket = pat 100,
+    extensions = [ext 42 [0, 0, 0, 0]],
+  },
+  EndOfEarlyDataMessage,
+  KeyUpdateMessage UpdateRequested,
+]
+
+-- # Constructed rows: every arm written and read back
+
+test "domain: a message of every arm is written, read back as the same arm and value, and written again to the same bytes" =
+  expectRows
+    (map
+      (m => (
+        armName m,
+        expectAll [
+          expectEqual (Ok m) (roundTrip m),
+          expectEqual (messageBytes m) (do
+            back <- roundTrip m
+            messageBytes back),
+        ],
+      ))
+      everyArm)
+
+test "domain: the arms of the sum are 11, one per message, with a HelloRetryRequest apart from a ServerHello" = expectAll
+  [
+    expectEqual 11 (length everyArm),
+    expectEqual 11 (length (nub (map armName everyArm))),
+  ]
+
+-- | Whether the header of `b` names a body of the bytes that follow it.
+headerFits : Bytes -> Bool
+headerFits b =
+  byteOf 1 b * 65536 + byteOf 2 b * 256 + byteOf 3 b == B.length b - 4
+
+test "domain: what is written begins with a header whose length is the body's" =
+  expectRows
+    (map
+      (m =>
+        (armName m, expectEqual (Ok True) (map headerFits (messageBytes m))))
+      everyArm)
+
+-- # HelloRetryRequest and ServerHello
+
+test "domain: a ServerHello whose random is SHA-256(HelloRetryRequest) is the HelloRetryRequest arm, any other random the ServerHello arm" = expectRows
+  [
+    (
+      "the constant",
+      expectEqual
+        (Ok (retryMsg { aRetryRequest | extensions = [ext 43 [3, 4]] }))
+        (readMsg
+          (plainServerHello
+            helloRetryRequestRandom
+            0
+            (extensionBlockOf [extensionOf 43 (asBytes [3, 4])]))),
+    ),
+    (
+      "a pattern",
+      expectEqual
+        (Ok 1)
+        (map
+          (m => match m
+            ServerHelloMessage _ => 1
+            _ => 0)
+          (readMsg
+            (plainServerHello
+              (pat 32)
+              0
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+    (
+      "the constant with its last byte changed",
+      expectEqual
+        (Ok 1)
+        (map
+          (m => match m
+            ServerHelloMessage _ => 1
+            _ => 0)
+          (readMsg
+            (plainServerHello
+              (B.concat [B.take 31 helloRetryRequestRandom, asBytes [0]])
+              0
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+  ]
+
+test "domain: helloRetryRequestRandom is 32 bytes and differs from a public pattern" = expectAll
+  [
+    expectEqual 32 (B.length helloRetryRequestRandom),
+    expectNotEqual helloRetryRequestRandom (pat 32),
+  ]
+
+test "domain: a ServerHello with the compression method 01 is refused beside the same ServerHello with 00" = expectRows
+  [
+    (
+      "00",
+      expectEqual
+        (Ok 1)
+        (map
+          (_ => 1)
+          (readMsg
+            (plainServerHello
+              (pat 32)
+              0
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+    (
+      "01",
+      expectEqual
+        (Err (41, "legacy_compression_method", 1))
+        (forbidden
+          (readMsg
+            (plainServerHello
+              (pat 32)
+              1
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+    (
+      "ff",
+      expectEqual
+        (Err (41, "legacy_compression_method", 255))
+        (forbidden
+          (readMsg
+            (plainServerHello
+              (pat 32)
+              255
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+    (
+      "a HelloRetryRequest with 01",
+      expectEqual
+        (Err (41, "legacy_compression_method", 1))
+        (forbidden
+          (readMsg
+            (plainServerHello
+              helloRetryRequestRandom
+              1
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+  ]
+
+test "domain: a ServerHello's extension block holds 6 bytes at least: an empty one is refused, one of exactly 6 read" = expectRows
+  [
+    (
+      "00 00",
+      expectEqual
+        (Err (LengthOutOfRange 42 "extensions" 0 6 65535))
+        (readMsg (plainServerHello (pat 32) 0 (extensionBlockOf []))),
+    ),
+    (
+      "one extension of 2 bytes of data: 6 bytes",
+      expectEqual
+        (Ok 1)
+        (map
+          (_ => 1)
+          (readMsg
+            (plainServerHello
+              (pat 32)
+              0
+              (extensionBlockOf [extensionOf 43 (asBytes [3, 4])])))),
+    ),
+    (
+      "one extension of 1 byte of data: 5 bytes",
+      expectEqual
+        (Err (LengthOutOfRange 42 "extensions" 5 6 65535))
+        (readMsg
+          (plainServerHello
+            (pat 32)
+            0
+            (extensionBlockOf [extensionOf 43 (asBytes [3])]))),
+    ),
+  ]
+
+test "domain: a ServerHello with a 33-byte session id echo is refused beside one of 32 bytes" = expectRows
+  [
+    (
+      "32 bytes",
+      expectEqual
+        (Ok (ServerHelloMessage aServerHello))
+        (readMsg
+          (handshakeOf
+            2
+            (serverHelloBody 0x0303 (pat 32) (pat
+              32) tlsChacha20Poly1305Sha256 0 [
+              extensionOf 43 (asBytes [3, 4]),
+            ]))),
+    ),
+    (
+      "33 bytes",
+      expectEqual
+        (Err (LengthOutOfRange 38 "legacy_session_id_echo" 33 0 32))
+        (readMsg
+          (handshakeOf
+            2
+            (serverHelloBody 0x0303 (pat 32) (pat
+              33) tlsChacha20Poly1305Sha256 0 [
+              extensionOf 43 (asBytes [3, 4]),
+            ]))),
+    ),
+  ]
+
+-- # ClientHello
+
+test "domain: a ClientHello's extension block holds 7 bytes at least (erratum 8423): one of 7 is read, one of 6 refused" = expectRows
+  [
+    (
+      "supported_versions offering 0x0304 alone: 7 bytes",
+      expectEqual
+        (Ok [ext 43 [2, 3, 4]])
+        (map (m => extensionsOf m) (readMsg (plainClientHello sevenByteBlock))),
+    ),
+    (
+      "one extension of 2 bytes of data: 6 bytes",
+      expectEqual
+        (Err (LengthOutOfRange 45 "extensions" 6 7 65535))
+        (readMsg
+          (plainClientHello
+            (extensionBlockOf [extensionOf 43 (asBytes [3, 4])]))),
+    ),
+    (
+      "an empty block",
+      expectEqual
+        (Err (LengthOutOfRange 45 "extensions" 0 7 65535))
+        (readMsg (plainClientHello (extensionBlockOf []))),
+    ),
+    (
+      "8 bytes (the RFC text before the erratum accepts from here)",
+      expectEqual
+        (Ok [ext 43 [2, 3, 4, 3]])
+        (map
+          (m => extensionsOf m)
+          (readMsg
+            (plainClientHello
+              (extensionBlockOf [extensionOf 43 (asBytes [2, 3, 4, 3])])))),
+    ),
+  ]
+
+test "domain: a ClientHello's session id is 32 bytes at most: 33 is refused beside 32 and 0" = expectRows
+  [
+    (
+      "0 bytes",
+      expectEqual
+        (Ok 1)
+        (map (_ => 1) (readMsg (plainClientHello sevenByteBlock))),
+    ),
+    (
+      "32 bytes",
+      expectEqual
+        (Ok [pat 32])
+        (map
+          (m => match m
+            ClientHelloMessage (ClientHello { legacySessionId = s }) => [s]
+            _ => [])
+          (readMsg
+            (clientHelloOf
+              (pat 32)
+              (vectorOf 1 (pat 32))
+              (vectorOf 2 (u16s [0x1301]))
+              (vectorOf 1 (asBytes [0]))
+              sevenByteBlock))),
+    ),
+    (
+      "33 bytes",
+      expectEqual
+        (Err (LengthOutOfRange 38 "legacy_session_id" 33 0 32))
+        (readMsg
+          (clientHelloOf
+            (pat 32)
+            (vectorOf 1 (pat 33))
+            (vectorOf 2 (u16s [0x1301]))
+            (vectorOf 1 (asBytes [0]))
+            sevenByteBlock)),
+    ),
+    (
+      "a prefix of 255 on a short input",
+      expectEqual
+        (Err (LengthOutOfRange 38 "legacy_session_id" 255 0 32))
+        (readMsg
+          (handshakeOf
+            1
+            (B.concat [uint16 0x0303, pat 32, prefixed 1 255 (pat 4)]))),
+    ),
+  ]
+
+test "domain: a ClientHello's cipher suites are whole pairs, 2 at least: an odd vector or an empty one is refused" = expectRows
+  [
+    (
+      "00 04 13 01 13 03",
+      expectEqual
+        (Ok [tlsAes128GcmSha256, tlsChacha20Poly1305Sha256])
+        (map
+          (m => match m
+            ClientHelloMessage (ClientHello { cipherSuites = cs }) => cs
+            _ => [])
+          (readMsg
+            (clientHelloOf
+              (pat 32)
+              (vectorOf 1 none)
+              (vectorOf 2 (u16s [0x1301, 0x1303]))
+              (vectorOf 1 (asBytes [0]))
+              sevenByteBlock))),
+    ),
+    (
+      "00 03 13 01 13: an odd length",
+      expectEqual
+        (Err (PartialElement 39 "cipher_suites" 3 2))
+        (readMsg
+          (clientHelloOf
+            (pat 32)
+            (vectorOf 1 none)
+            (vectorOf 2 (asBytes [0x13, 0x01, 0x13]))
+            (vectorOf 1 (asBytes [0]))
+            sevenByteBlock)),
+    ),
+    (
+      "00 00: empty",
+      expectEqual
+        (Err (LengthOutOfRange 39 "cipher_suites" 0 2 65534))
+        (readMsg
+          (clientHelloOf
+            (pat 32)
+            (vectorOf 1 none)
+            (vectorOf 2 none)
+            (vectorOf 1 (asBytes [0]))
+            sevenByteBlock)),
+    ),
+  ]
+
+test "domain: a ClientHello's compression methods are kept raw, 1 byte at least: 01 is read, an empty vector refused" = expectRows
+  [
+    (
+      "01 02 03",
+      expectEqual
+        (Ok (asBytes [1, 2, 3]))
+        (map
+          (m => match m
+            ClientHelloMessage (ClientHello { legacyCompressionMethods = c }) =>
+              c
+            _ => none)
+          (readMsg
+            (clientHelloOf
+              (pat 32)
+              (vectorOf 1 none)
+              (vectorOf 2 (u16s [0x1301]))
+              (vectorOf 1 (asBytes [1, 2, 3]))
+              sevenByteBlock))),
+    ),
+    (
+      "empty",
+      expectEqual
+        (Err (LengthOutOfRange 43 "legacy_compression_methods" 0 1 255))
+        (readMsg
+          (clientHelloOf
+            (pat 32)
+            (vectorOf 1 none)
+            (vectorOf 2 (u16s [0x1301]))
+            (vectorOf 1 none)
+            sevenByteBlock)),
+    ),
+  ]
+
+test "domain: a ClientHello with two extensions of one type is refused as illegal_parameter beside the same with distinct types" = expectRows
+  [
+    (
+      "43 and 51",
+      expectEqual
+        (Ok 2)
+        (map
+          (m => length (extensionsOf m))
+          (readMsg
+            (plainClientHello
+              (extensionBlockOf [
+                extensionOf 43 (asBytes [2, 3, 4]),
+                extensionOf 51 (asBytes [0, 0]),
+              ])))),
+    ),
+    (
+      "43 and 43",
+      expectEqual
+        (Err (Duplicate 54 "extension_type" 43))
+        (readMsg
+          (plainClientHello
+            (extensionBlockOf [
+              extensionOf 43 (asBytes [2, 3, 4]),
+              extensionOf 43 (asBytes [2, 3, 4]),
+            ]))),
+    ),
+  ]
+
+test "domain: a random is 32 bytes: a body that ends inside it is refused, beside one that ends after it" = expectRows
+  [
+    (
+      "ClientHello, 31 bytes of random",
+      expectEqual
+        (Err (Truncated 6 "random" 32 31))
+        (readMsg (handshakeOf 1 (B.concat [uint16 0x0303, pat 31]))),
+    ),
+    (
+      "ClientHello, 32 bytes of random and nothing after",
+      expectEqual
+        (Err (Truncated 38 "legacy_session_id" 1 0))
+        (readMsg (handshakeOf 1 (B.concat [uint16 0x0303, pat 32]))),
+    ),
+    (
+      "ServerHello, 31 bytes of random",
+      expectEqual
+        (Err (Truncated 6 "random" 32 31))
+        (readMsg (handshakeOf 2 (B.concat [uint16 0x0303, pat 31]))),
+    ),
+    (
+      "ServerHello, 32 bytes of random and nothing after",
+      expectEqual
+        (Err (Truncated 38 "legacy_session_id_echo" 1 0))
+        (readMsg (handshakeOf 2 (B.concat [uint16 0x0303, pat 32]))),
+    ),
+  ]
+
+-- # The other arms
+
+test "domain: Finished is exactly the hash length: 32 on a 36-byte frame is read, 48 and a 31-byte body refused, a 33-byte body has trailing bytes" = expectRows
+  [
+    (
+      "hash 32 on 36 bytes",
+      expectEqual
+        (Ok (FinishedMessage (pat 32)))
+        (readWith 32 (handshakeOf 20 (pat 32))),
+    ),
+    (
+      "hash 48 on 36 bytes",
+      expectEqual
+        (Err (Truncated 4 "verify_data" 48 32))
+        (readWith 48 (handshakeOf 20 (pat 32))),
+    ),
+    (
+      "hash 48 on 52 bytes",
+      expectEqual
+        (Ok (FinishedMessage (pat 48)))
+        (readWith 48 (handshakeOf 20 (pat 48))),
+    ),
+    (
+      "hash 32 on a 31-byte body",
+      expectEqual
+        (Err (Truncated 4 "verify_data" 32 31))
+        (readWith 32 (handshakeOf 20 (pat 31))),
+    ),
+    (
+      "hash 32 on a 33-byte body",
+      expectEqual
+        (Err (TrailingBytes 36 "Finished"))
+        (readWith 32 (handshakeOf 20 (pat 33))),
+    ),
+    (
+      "hash 32 on an empty body",
+      expectEqual
+        (Err (Truncated 4 "verify_data" 32 0))
+        (readWith 32 (handshakeOf 20 none)),
+    ),
+    (
+      "a hash length of 0",
+      expectEqual
+        (Err
+          (UnusableField 4 "verify_data" "a hash length of 0, not 1 or more"))
+        (readWith 0 (handshakeOf 20 none)),
+    ),
+    (
+      "a negative hash length",
+      expectEqual
+        (Err
+          (UnusableField 4 "verify_data" "a hash length of -1, not 1 or more"))
+        (readWith (-1) (handshakeOf 20 (pat 32))),
+    ),
+  ]
+
+test "domain: KeyUpdate is one byte, 0 or 1: 00 and 01 are read, 02 and 255 are illegal_parameter, none and two bytes are refused" = expectRows
+  [
+    (
+      "00",
+      expectEqual
+        (Ok (KeyUpdateMessage UpdateNotRequested))
+        (readMsg (handshakeOf 24 (asBytes [0]))),
+    ),
+    (
+      "01",
+      expectEqual
+        (Ok (KeyUpdateMessage UpdateRequested))
+        (readMsg (handshakeOf 24 (asBytes [1]))),
+    ),
+    (
+      "02",
+      expectEqual
+        (Err (4, "request_update", 2))
+        (forbidden (readMsg (handshakeOf 24 (asBytes [2])))),
+    ),
+    (
+      "ff",
+      expectEqual
+        (Err (4, "request_update", 255))
+        (forbidden (readMsg (handshakeOf 24 (asBytes [255])))),
+    ),
+    (
+      "empty",
+      expectEqual
+        (Err (Truncated 4 "request_update" 1 0))
+        (readMsg (handshakeOf 24 none)),
+    ),
+    (
+      "00 00",
+      expectEqual
+        (Err (TrailingBytes 5 "KeyUpdate"))
+        (readMsg (handshakeOf 24 (asBytes [0, 0]))),
+    ),
+  ]
+
+test "domain: EndOfEarlyData has no body: an empty one is read, one with a body byte has trailing bytes" = expectRows
+  [
+    (
+      "empty",
+      expectEqual (Ok EndOfEarlyDataMessage) (readMsg (handshakeOf 5 none)),
+    ),
+    (
+      "one byte",
+      expectEqual
+        (Err (TrailingBytes 4 "EndOfEarlyData"))
+        (readMsg (handshakeOf 5 (asBytes [0]))),
+    ),
+  ]
+
+test "domain: a CertificateRequest's extension block is 2 bytes at least: an empty one is refused, erratum 5682 not being applied" = expectRows
+  [
+    (
+      "one signature_algorithms extension",
+      expectEqual
+        (Ok
+          (CertificateRequestMessage CertificateRequest {
+            requestContext = none,
+            extensions = [ext 13 [0, 2, 4, 3]],
+          }))
+        (readMsg
+          (handshakeOf
+            13
+            (B.concat [
+              vectorOf 1 none,
+              extensionBlockOf [extensionOf 13 (vectorOf 2 (u16s [0x0403]))],
+            ]))),
+    ),
+    (
+      "an empty block",
+      expectEqual
+        (Err (LengthOutOfRange 5 "extensions" 0 2 65535))
+        (readMsg
+          (handshakeOf 13 (B.concat [vectorOf 1 none, extensionBlockOf []]))),
+    ),
+    (
+      "a block of 1 byte",
+      expectEqual
+        (Err (LengthOutOfRange 5 "extensions" 1 2 65535))
+        (readMsg
+          (handshakeOf
+            13
+            (B.concat [vectorOf 1 none, prefixed 2 1 (asBytes [0])]))),
+    ),
+  ]
+
+test "domain: EncryptedExtensions may have an empty extension block" = expectRows
+  [
+    (
+      "00 00",
+      expectEqual
+        (Ok (EncryptedExtensionsMessage []))
+        (readMsg (handshakeOf 8 (extensionBlockOf []))),
+    ),
+    (
+      "one extension",
+      expectEqual
+        (Ok (EncryptedExtensionsMessage [ext 0 []]))
+        (readMsg (handshakeOf 8 (extensionBlockOf [extensionOf 0 none]))),
+    ),
+  ]
+
+test "domain: a Certificate entry's cert_data is 1 byte at least: an empty one is refused beside one of 1 byte" = expectRows
+  [
+    (
+      "one entry of 1 byte",
+      expectEqual
+        (Ok
+          (CertificateMessage Certificate {
+            requestContext = none,
+            entries = [
+              CertificateEntry {
+                certData = asBytes [7],
+                extensions = [],
+              },
+            ],
+          }))
+        (readMsg (handshakeOf 11 (certificateBody none [(asBytes [7], [])]))),
+    ),
+    (
+      "one entry of 0 bytes",
+      expectEqual
+        (Err (LengthOutOfRange 8 "cert_data" 0 1 16777215))
+        (readMsg (handshakeOf 11 (certificateBody none [(none, [])]))),
+    ),
+    (
+      "an empty list",
+      expectEqual
+        (Ok
+          (CertificateMessage Certificate {
+            requestContext = none,
+            entries = [],
+          }))
+        (readMsg (handshakeOf 11 (certificateBody none []))),
+    ),
+    (
+      "the second entry empty",
+      expectEqual
+        (Err (LengthOutOfRange 14 "cert_data" 0 1 16777215))
+        (readMsg
+          (handshakeOf
+            11
+            (certificateBody none [(asBytes [7], []), (none, [])]))),
+    ),
+    (
+      "an entry whose extensions repeat a type",
+      expectEqual
+        (Err (Duplicate 18 "extension_type" 5))
+        (readMsg
+          (handshakeOf
+            11
+            (certificateBody none [
+              (asBytes [7], [extensionOf 5 none, extensionOf 5 none]),
+            ]))),
+    ),
+  ]
+
+test "domain: a Certificate keeps its request context and each entry's extensions" =
+  expectEqual
+    (Ok
+      (CertificateMessage Certificate {
+        requestContext = pat 3,
+        entries = [
+          CertificateEntry { certData = pat 9, extensions = [ext 5 [1, 2]] },
+          CertificateEntry { certData = pat 2, extensions = [] },
+        ],
+      }))
+    (readMsg
+      (handshakeOf
+        11
+        (certificateBody (pat 3) [
+          (pat 9, [extensionOf 5 (asBytes [1, 2])]),
+          (pat 2, []),
+        ])))
+
+test "domain: a NewSessionTicket's ticket is 1 byte at least: an empty one is refused beside one of 1 byte" = expectRows
+  [
+    (
+      "a ticket of 1 byte",
+      expectEqual
+        (Ok
+          (NewSessionTicketMessage NewSessionTicket {
+            lifetime = 7200,
+            ageAdd = 4294967295,
+            nonce = none,
+            ticket = asBytes [1],
+            extensions = [],
+          }))
+        (readMsg
+          (handshakeOf
+            4
+            (ticketBody
+              7200
+              4294967295
+              none
+              (asBytes [1])
+              (extensionBlockOf [])))),
+    ),
+    (
+      "an empty ticket",
+      expectEqual
+        (Err (LengthOutOfRange 13 "ticket" 0 1 65535))
+        (readMsg
+          (handshakeOf 4 (ticketBody 7200 1 none none (extensionBlockOf [])))),
+    ),
+    (
+      "an extension block of 65535 bytes: over the ceiling 2^16 - 2",
+      expectEqual
+        (Err (LengthOutOfRange 16 "extensions" 65535 0 65534))
+        (readMsg
+          (handshakeOf
+            4
+            (ticketBody 7200 1 none (asBytes [1]) (prefixed 2 65535 none)))),
+    ),
+    (
+      "a nonce of 255 bytes",
+      expectEqual
+        (Ok 255)
+        (map
+          (m => match m
+            NewSessionTicketMessage (NewSessionTicket { nonce = n }) =>
+              B.length n
+            _ => 0)
+          (readMsg
+            (handshakeOf
+              4
+              (ticketBody 0 0 (pat 255) (asBytes [1]) (extensionBlockOf []))))),
+    ),
+  ]
+
+test "domain: a CertificateVerify is a scheme and a signature of 0 to 65535 bytes" = expectRows
+  [
+    (
+      "scheme 0804 and 3 bytes",
+      expectEqual
+        (Ok
+          (CertificateVerifyMessage CertificateVerify {
+            scheme = 0x0804,
+            signature = pat 3,
+          }))
+        (readMsg
+          (handshakeOf 15 (B.concat [uint16 0x0804, vectorOf 2 (pat 3)]))),
+    ),
+    (
+      "an empty signature",
+      expectEqual
+        (Ok
+          (CertificateVerifyMessage CertificateVerify {
+            scheme = 0x0804,
+            signature = none,
+          }))
+        (readMsg (handshakeOf 15 (B.concat [uint16 0x0804, vectorOf 2 none]))),
+    ),
+    (
+      "a signature running past the body",
+      expectEqual
+        (Err (Truncated 6 "signature" 7 3))
+        (readMsg
+          (handshakeOf 15 (B.concat [uint16 0x0804, prefixed 2 5 (pat 1)]))),
+    ),
+  ]
+
+test "domain: a message_hash frame, which a joiner never gives, is refused" =
+  expectEqual
+    (Err (UnexpectedHandshakeType 0 "msg_type" 254))
+    (messageOf hashLength (frameWith MessageHashType (pat 32)))
+
+-- # Constructed rows: the writers
+
+test "domain: the writers refuse a 31-byte or 33-byte random and a 33-byte session id, each at the offset where it would start" = expectRows
+  [
+    (
+      "ClientHello random of 31 bytes",
+      expectEqual
+        (Err (6, "random", 31))
+        (unencodable (writeClient { aClientHello | random = pat 31 })),
+    ),
+    (
+      "ClientHello random of 33 bytes",
+      expectEqual
+        (Err (6, "random", 33))
+        (unencodable (writeClient { aClientHello | random = pat 33 })),
+    ),
+    (
+      "ClientHello session id of 33 bytes",
+      expectEqual
+        (Err (38, "legacy_session_id", 33))
+        (unencodable
+          (writeClient { aClientHello |
+            legacySessionId = pat 33,
+          })),
+    ),
+    (
+      "ClientHello session id of 32 bytes",
+      expectEqual
+        (Ok 1)
+        (map
+          (_ => 1)
+          (writeClient { aClientHello |
+            legacySessionId = pat 32,
+          })),
+    ),
+    (
+      "ServerHello random of 31 bytes",
+      expectEqual
+        (Err (6, "random", 31))
+        (unencodable (writeServer { aServerHello | random = pat 31 })),
+    ),
+    (
+      "ServerHello echo of 33 bytes",
+      expectEqual
+        (Err (38, "legacy_session_id_echo", 33))
+        (unencodable
+          (writeServer { aServerHello |
+            legacySessionIdEcho = pat 33,
+          })),
+    ),
+  ]
+
+test "domain: the writers keep the ServerHello and HelloRetryRequest arms disjoint: each refuses the other's random" = expectRows
+  [
+    (
+      "a ServerHello with the HelloRetryRequest random",
+      expectEqual
+        (Err (6, "random", 32))
+        (unencodable
+          (writeServer { aServerHello |
+            random = helloRetryRequestRandom,
+          })),
+    ),
+    (
+      "a HelloRetryRequest with another random",
+      expectEqual
+        (Err (6, "random", 32))
+        (unencodable
+          (writeRetry { aRetryRequest |
+            random = pat 32,
+          })),
+    ),
+    (
+      "a ServerHello with another random",
+      expectEqual
+        (Ok 1)
+        (map (_ => 1) (messageBytes (ServerHelloMessage aServerHello))),
+    ),
+    (
+      "a HelloRetryRequest with its random",
+      expectEqual
+        (Ok 1)
+        (map (_ => 1) (messageBytes (HelloRetryRequestMessage aRetryRequest))),
+    ),
+    (
+      "the two arms with the same other fields differ in the random alone",
+      expectEqual (Ok True) (do
+        a <- messageBytes (HelloRetryRequestMessage aSwapped)
+        b <- messageBytes (ServerHelloMessage aServerHello)
+        Ok (B.length a == B.length b && a /= b)),
+    ),
+  ]
+
+test "domain: a Finished of the hash length of the suite, 48 for SHA-384, is written and read back at that length" = expectAll
+  [
+    expectEqual (Ok (FinishedMessage (pat 48))) (do
+      enc <- messageBytes (FinishedMessage (pat 48))
+      readWith 48 enc),
+    expectEqual (Err (TrailingBytes 36 "Finished")) (do
+      enc <- messageBytes (FinishedMessage (pat 48))
+      readWith 32 enc),
+  ]
+
+test "domain: the writers refuse what the readers refuse: floors and ceilings of each field, at the offset where the value would start" = expectRows
+  [
+    (
+      "ClientHello with no cipher suite",
+      expectEqual
+        (Err (39, "cipher_suites", 0))
+        (unencodable
+          (writeClient { aClientHello |
+            cipherSuites = [],
+            legacySessionId = none,
+          })),
+    ),
+    (
+      "ClientHello with a cipher suite over 65535",
+      expectEqual
+        (Err (41, "cipher_suites", 65536))
+        (unencodable
+          (writeClient { aClientHello |
+            cipherSuites = [65536],
+            legacySessionId = none,
+          })),
+    ),
+    (
+      "ClientHello with no compression method",
+      expectEqual
+        (Err (43, "legacy_compression_methods", 0))
+        (unencodable
+          (writeClient { aClientHello |
+            cipherSuites = [0x1301],
+            legacySessionId = none,
+            legacyCompressionMethods = none,
+          })),
+    ),
+    (
+      "ClientHello with an extension block of 6 bytes",
+      expectEqual
+        (Err (45, "extensions", 6))
+        (unencodable
+          (writeClient { aClientHello |
+            cipherSuites = [0x1301],
+            legacySessionId = none,
+            extensions = [ext 43 [3, 4]],
+          })),
+    ),
+    (
+      "ClientHello with an extension block of 7 bytes",
+      expectEqual
+        (Ok 1)
+        (map
+          (_ => 1)
+          (writeClient { aClientHello |
+            cipherSuites = [0x1301],
+            legacySessionId = none,
+            extensions = [ext 43 [2, 3, 4]],
+          })),
+    ),
+    (
+      "ClientHello with two extensions of type 43",
+      expectEqual
+        (Err (54, "extension_type", 43))
+        (unencodable
+          (writeClient { aClientHello |
+            cipherSuites = [0x1301],
+            legacySessionId = none,
+            extensions = [ext 43 [2, 3, 4], ext 43 [2, 3, 4]],
+          })),
+    ),
+    (
+      "ClientHello with a version of 65536",
+      expectEqual
+        (Err (4, "legacy_version", 65536))
+        (unencodable
+          (writeClient { aClientHello |
+            legacyVersion = 65536,
+          })),
+    ),
+    (
+      "ServerHello with an empty extension block",
+      expectEqual
+        (Err (74, "extensions", 0))
+        (unencodable (writeServer { aServerHello | extensions = [] })),
+    ),
+    (
+      "ServerHello with a suite of -1",
+      expectEqual
+        (Err (71, "cipher_suite", -1))
+        (unencodable (writeServer { aServerHello | cipherSuite = -1 })),
+    ),
+    (
+      "CertificateRequest with no extensions",
+      expectEqual
+        (Err (5, "extensions", 0))
+        (unencodable
+          (messageBytes
+            (CertificateRequestMessage CertificateRequest {
+              requestContext = none,
+              extensions = [],
+            }))),
+    ),
+    (
+      "CertificateRequest with a context of 256 bytes",
+      expectEqual
+        (Err (4, "certificate_request_context", 256))
+        (unencodable
+          (messageBytes
+            (CertificateRequestMessage CertificateRequest {
+              requestContext = pat 256,
+              extensions = [ext 13 [0, 2, 4, 3]],
+            }))),
+    ),
+    (
+      "Certificate with an empty cert_data",
+      expectEqual
+        (Err (8, "cert_data", 0))
+        (unencodable
+          (messageBytes
+            (CertificateMessage Certificate {
+              requestContext = none,
+              entries = [CertificateEntry { certData = none, extensions = [] }],
+            }))),
+    ),
+    (
+      "Certificate whose second entry has an empty cert_data",
+      expectEqual
+        (Err (14, "cert_data", 0))
+        (unencodable
+          (messageBytes
+            (CertificateMessage Certificate {
+              requestContext = none,
+              entries = [
+                CertificateEntry { certData = pat 1, extensions = [] },
+                CertificateEntry { certData = none, extensions = [] },
+              ],
+            }))),
+    ),
+    (
+      "Certificate with an empty list",
+      expectEqual
+        (Ok 1)
+        (map
+          (_ => 1)
+          (messageBytes
+            (CertificateMessage Certificate {
+              requestContext = none,
+              entries = [],
+            }))),
+    ),
+    (
+      "CertificateVerify with a scheme of 65536",
+      expectEqual
+        (Err (4, "algorithm", 65536))
+        (unencodable
+          (messageBytes
+            (CertificateVerifyMessage CertificateVerify {
+              scheme = 65536,
+              signature = none,
+            }))),
+    ),
+    (
+      "an empty Finished",
+      expectEqual
+        (Err (4, "verify_data", 0))
+        (unencodable (messageBytes (FinishedMessage none))),
+    ),
+    (
+      "NewSessionTicket with an empty ticket",
+      expectEqual
+        (Err (13, "ticket", 0))
+        (unencodable
+          (messageBytes
+            (NewSessionTicketMessage NewSessionTicket {
+              lifetime = 1,
+              ageAdd = 1,
+              nonce = none,
+              ticket = none,
+              extensions = [],
+            }))),
+    ),
+    (
+      "NewSessionTicket with a lifetime of 2^32",
+      expectEqual
+        (Err (4, "ticket_lifetime", 4294967296))
+        (unencodable
+          (messageBytes
+            (NewSessionTicketMessage NewSessionTicket {
+              lifetime = 4294967296,
+              ageAdd = 1,
+              nonce = none,
+              ticket = pat 1,
+              extensions = [],
+            }))),
+    ),
+    (
+      "NewSessionTicket with a nonce of 256 bytes",
+      expectEqual
+        (Err (12, "ticket_nonce", 256))
+        (unencodable
+          (messageBytes
+            (NewSessionTicketMessage NewSessionTicket {
+              lifetime = 1,
+              ageAdd = 1,
+              nonce = pat 256,
+              ticket = pat 1,
+              extensions = [],
+            }))),
+    ),
+  ]
+
+test "domain: what the writers write is what the readers read, for the empty and the full of each optional field" =
+  expectRows
+    (map
+      (m => (armName m, expectEqual (Ok m) (roundTrip m)))
+      [
+        clientMsg { aClientHello |
+          legacySessionId = none,
+          legacyVersion = 0x0301,
+        },
+        clientMsg { aClientHello | legacySessionId = pat 32 },
+        serverMsg { aServerHello | legacySessionIdEcho = none },
+        EncryptedExtensionsMessage [],
+        CertificateMessage Certificate {
+          requestContext = pat 255,
+          entries = [],
+        },
+        CertificateVerifyMessage CertificateVerify {
+          scheme = 0,
+          signature = none,
+        },
+        KeyUpdateMessage UpdateNotRequested,
+        NewSessionTicketMessage NewSessionTicket {
+          lifetime = 0,
+          ageAdd = 0,
+          nonce = none,
+          ticket = pat 1,
+          extensions = [],
+        },
+      ])
+
+-- # The code points the messages name
+
+test "domain: the two cipher suites are the pair of bytes 13 01 and 13 03 as written" = expectAll
+  [
+    expectEqual
+      (Ok (asBytes [0x13, 0x01]))
+      (map
+        (b => B.take 2 (B.drop 41 b))
+        (writeClient { aClientHello |
+          cipherSuites = [tlsAes128GcmSha256],
+          legacySessionId = none,
+        })),
+    expectEqual
+      (Ok (asBytes [0x13, 0x03]))
+      (map
+        (b => B.take 2 (B.drop 41 b))
+        (writeClient { aClientHello |
+          cipherSuites = [tlsChacha20Poly1305Sha256],
+          legacySessionId = none,
+        })),
+  ]
+
+test "domain: a KeyUpdate is written with 00 for update_not_requested and 01 for update_requested" = expectAll
+  [
+    expectEqual
+      (Ok (asBytes [24, 0, 0, 1, 0]))
+      (messageBytes (KeyUpdateMessage UpdateNotRequested)),
+    expectEqual
+      (Ok (asBytes [24, 0, 0, 1, 1]))
+      (messageBytes (KeyUpdateMessage UpdateRequested)),
+    expectEqual (Ok (asBytes [5, 0, 0, 0])) (messageBytes EndOfEarlyDataMessage),
+  ]
+
+-- # Large inputs
+
+-- | A ClientHello value of `n` cipher suites, each 0x1301.
+helloOfSuites : Int -> ClientHello
+helloOfSuites n = { aClientHello |
+  legacySessionId = none,
+  cipherSuites = map (_ => 0x1301) [0..n],
+}
+
+-- | A ClientHello frame of `n` cipher suites, each 0x1301. 32767 suites make
+-- a body over the 2^16 bytes a joiner gives, so the frame is made whole here.
+manySuites : Int -> Frame
+manySuites n =
+  frameWith
+    ClientHelloType
+    (clientHelloBody
+      (pat 32)
+      (vectorOf 1 none)
+      (prefixed 2 (2 * n) (u16s (map (_ => 0x1301) [0..n])))
+      (vectorOf 1 (asBytes [0]))
+      sevenByteBlock)
+
+-- | The frame of a message's encoding, as a joiner would give it were its
+-- bound no obstacle.
+frameOfEncoding : HandshakeType -> Bytes -> Frame
+frameOfEncoding t enc =
+  Frame { msgType = t, body = B.drop 4 enc, encoding = enc }
+
+-- | A ClientHello message whose cipher_suites declares `n` bytes and has none.
+overSuites : Int -> Bytes
+overSuites n =
+  handshakeOf
+    1
+    (clientHelloBody
+      (pat 32)
+      (vectorOf 1 none)
+      (prefixed 2 n none)
+      (vectorOf 1 (asBytes [0]))
+      sevenByteBlock)
+
+-- | The number of suites a ClientHello message holds.
+suiteCount : Result CodecError HandshakeMessage -> Result CodecError Int
+suiteCount = map (m => match m
+  ClientHelloMessage (ClientHello { cipherSuites = cs }) => length cs
+  _ => -1)
+
+test "large: a ClientHello of 32767 cipher suites is read, 32768 is refused over the ceiling, and 32767 is written and read back" = expectRows
+  [
+    (
+      "32767 suites",
+      expectEqual
+        (Ok 32767)
+        (suiteCount (messageOf hashLength (manySuites 32767))),
+    ),
+    (
+      "a declared length of 65535 (2^16 - 1, over the ceiling 2^16 - 2)",
+      expectEqual
+        (Err (LengthOutOfRange 39 "cipher_suites" 65535 2 65534))
+        (readMsg (overSuites 65535)),
+    ),
+    (
+      "32767 suites written, and read back",
+      expectEqual (Ok (32767, True)) (do
+        enc <- messageBytes (ClientHelloMessage (helloOfSuites 32767))
+        back <- messageOf hashLength (frameOfEncoding ClientHelloType enc)
+        Ok (match back
+          ClientHelloMessage (ClientHello { cipherSuites = cs }) =>
+            (length cs, all (== 0x1301) cs)
+          _ => (-1, False))),
+    ),
+    (
+      "32768 suites written",
+      expectEqual
+        (Err (39, "cipher_suites", 65536))
+        (unencodable (messageBytes (ClientHelloMessage (helloOfSuites 32768)))),
+    ),
+  ]
+
+-- | A Certificate frame of `n` entries of one byte and no extensions.
+certificateOf : Int -> Frame
+certificateOf n =
+  frameWith
+    CertificateType
+    (certificateBody none (map (_ => (asBytes [7], [])) [0..n]))
+
+-- | The number of entries of a Certificate frame, or the refusal.
+entryCount : Frame -> Result CodecError Int
+entryCount f =
+  map
+    (m => match m
+      CertificateMessage (Certificate { entries = es }) => length es
+      _ => -1)
+    (messageOf hashLength f)
+
+test "large: a Certificate of 2^14 entries is read, written and read back" = expectAll
+  [
+    expectEqual (Ok 16384) (entryCount (certificateOf 16384)),
+    expectEqual (Ok (digest (certificateOf 16384).encoding)) (do
+      m <- messageOf hashLength (certificateOf 16384)
+      b <- messageBytes m
+      Ok (digest b)),
+  ]
+
+test "scaling: a Certificate of 2^14 and one of 2^16 entries are read in linear time: 4 times the entries cost under 10 times" =
+  expectLinear certificateOf entryCount (n => Ok n) 16384
+
+-- # The vendored messages
+
+-- | One message of the vendored text, with what the text says around it.
+data Vendored = Vendored {
+  fromTrace : Int,
+  senderKey : Bytes,
+  isRetryRequest : Bool,
+  frame : Frame,
+}
+
+-- | The vendored handshake payloads in order, each with the latest `public
+-- key` block of its sender before it.
+payloadsWithKeys : Bytes -> Bytes -> List Block -> List (Block, Bytes)
+payloadsWithKeys _ _ [] = []
+payloadsWithKeys clientKey serverKey (b :: bs) =
+  if b.field == "public key" then
+    if b.actor == "client" then
+      payloadsWithKeys b.content serverKey bs
+    else
+      payloadsWithKeys clientKey b.content bs
+  else if b.field == "payload" && b.step == "send handshake record:" then
+    (b, if b.actor == "client" then clientKey else serverKey)
+      :: payloadsWithKeys clientKey serverKey bs
+  else
+    payloadsWithKeys clientKey serverKey bs
+
+-- | Every frame a joiner gives from `payload` pushed whole.
+framesIn : Bytes -> Result CodecError (List Frame)
+framesIn payload = do
+  j <- pushFragment payload emptyJoiner
+  popAll j
+
+-- | The frames a joiner holds, in order.
+popAll : Joiner -> Result CodecError (List Frame)
+popAll j = match popFrame j
+  Err e => Err e
+  Ok None => Ok []
+  Ok (Some (f, rest)) => map (f :: _) (popAll rest)
+
+-- | The messages of one payload, the first of the payload that RFC 8448
+-- section 5's server sends first being the HelloRetryRequest.
+vendoredIn : Option (Block, Bytes) ->
+  (Block, Bytes) ->
+  Result CodecError (List Vendored)
+vendoredIn firstRetry (b, key) = do
+  frames <- framesIn b.content
+  Ok
+    (map
+      ((i, f) => Vendored {
+        fromTrace = b.section,
+        senderKey = key,
+        isRetryRequest = i == 0 && firstRetry == Some (b, key),
+        frame = f,
+      })
+      (indexed frames))
+
+-- | The vendored messages in order.
+vendoredOf : List Block -> Result CodecError (List Vendored)
+vendoredOf blocks =
+  let entries = payloadsWithKeys none none blocks
+  let firstRetry =
+    find (e => (fst e).section == 5 && (fst e).actor == "server") entries
+  map (flatMap (xs => xs)) (traverse (vendoredIn firstRetry) entries)
+
+-- | `check` over the vendored messages, each read with the SHA-256 hash length.
+withVendored : (List (Vendored, HandshakeMessage) -> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+withVendored check = withVendoredBlocks (blocks => match vendoredOf blocks
+  Err e =>
+    Fail "could not cut the vendored payloads: \{debug e}" "frames" "an Err"
+  Ok vs =>
+    match traverse (v => map (m => (v, m)) (messageOf hashLength v.frame)) vs
+      Err e =>
+        Fail "a vendored message was refused: \{debug e}" "40 messages" "an Err"
+      Ok pairs => check pairs)
+
+-- | The arm the header of a vendored message names.
+expectedArm : Vendored -> String
+expectedArm v = match byteOf 0 v.frame.encoding
+  1 => "ClientHello"
+  2 => if v.isRetryRequest then "HelloRetryRequest" else "ServerHello"
+  4 => "NewSessionTicket"
+  5 => "EndOfEarlyData"
+  8 => "EncryptedExtensions"
+  11 => "Certificate"
+  13 => "CertificateRequest"
+  15 => "CertificateVerify"
+  20 => "Finished"
+  24 => "KeyUpdate"
+  _ => "an unknown type"
+
+-- | How many of `pairs` are of the arm named.
+countArm : String -> List (Vendored, HandshakeMessage) -> Int
+countArm name pairs = count ((_, m) => armName m == name) pairs
+
+test "vendored: the 40 messages are read, each to the arm its header names, in the counts RFC 8448 has" = withVendored
+  (pairs => expectAll [
+    expectEqual vendoredMessageCount (length pairs),
+    expectEqual vendoredMessageCount (sum (map snd vendoredArms)),
+    expectRows
+      (map
+        ((name, n) => (name, expectEqual n (countArm name pairs)))
+        vendoredArms),
+    expectRows
+      (map
+        ((i, (v, m)) => (
+          "message \{intToString (i + 1)}",
+          expectEqual (expectedArm v) (armName m),
+        ))
+        (indexed pairs)),
+  ])
+
+test "vendored: the HelloRetryRequest is the one ServerHello of section 5 that names the HelloRetryRequest random, and it is not the ServerHello arm" = withVendored
+  (pairs => expectAll [
+    expectEqual
+      [True]
+      (map
+        ((v, _) => v.isRetryRequest)
+        (filter ((v, _) => v.isRetryRequest) pairs)),
+    expectEqual 1 (countArm "HelloRetryRequest" pairs),
+    expectEqual
+      0
+      (count
+        ((v, m) => v.isRetryRequest && armName m /= "HelloRetryRequest")
+        pairs),
+    expectEqual
+      5
+      (count
+        ((v, m) => not v.isRetryRequest && armName m == "ServerHello")
+        pairs),
+  ])
+
+test "vendored: every message is rewritten by messageBytes to the bytes of its frame" = withVendored
+  (pairs =>
+    expectRows
+      (map
+        ((i, (v, m)) => (
+          "message \{intToString (i + 1)}, \{armName m}",
+          expectEqual (Ok v.frame.encoding) (messageBytes m),
+        ))
+        (indexed pairs)))
+
+test "vendored: each ClientHello's key_share entry is the latest public key of the client before it (6, one of them a P-256 key of 65 bytes)" = withVendored
+  (pairs =>
+    let hellos = filter ((_, m) => armName m == "ClientHello") pairs
+    expectAll [
+      expectEqual 6 (length hellos),
+      expectEqual
+        [32, 32, 32, 65, 32, 32]
+        (map ((v, _) => B.length v.senderKey) hellos),
+      expectRows
+        (map
+          ((i, (v, m)) => (
+            "ClientHello \{intToString (i + 1)}",
+            withBody keyShareExtension m (body =>
+              expectEqual
+                (Ok [v.senderKey])
+                (map
+                  (entries => map (e => e.keyExchange) entries)
+                  (keySharesOffered body))),
+          ))
+          (indexed hellos)),
+    ])
+
+test "vendored: each ServerHello's key_share entry is the latest public key of the server before it (5)" = withVendored
+  (pairs =>
+    let hellos = filter ((_, m) => armName m == "ServerHello") pairs
+    expectAll [
+      expectEqual 5 (length hellos),
+      expectRows
+        (map
+          ((i, (v, m)) => (
+            "ServerHello \{intToString (i + 1)}",
+            withBody keyShareExtension m (body =>
+              expectEqual
+                (Ok v.senderKey)
+                (map (e => e.keyExchange) (keyShareSelected body))),
+          ))
+          (indexed hellos)),
+    ])
+
+test "vendored: the HelloRetryRequest asks for group 0x0017, and its cookie is 114 bytes" = withVendored
+  (pairs =>
+    let retries = filter ((_, m) => armName m == "HelloRetryRequest") pairs
+    expectAll [
+      expectEqual 1 (length retries),
+      expectRows
+        (map
+          ((_, m) => (
+            "the HelloRetryRequest",
+            expectAll [
+              withBody keyShareExtension m (body =>
+                expectEqual (Ok secp256r1) (keyShareRetry body)),
+              withBody cookieExtension m (body =>
+                expectEqual (Ok 114) (map B.length (cookie body))),
+              expectEqual
+                [keyShareExtension, cookieExtension, supportedVersionsExtension]
+                (map (e => e.extensionType) (extensionsOf m)),
+            ],
+          ))
+          retries),
+    ])
+
+test "vendored: every ServerHello and the HelloRetryRequest select TLS 1.3 (0x0304 is held here by the vendored hellos: it is not a token of Appendix B)" = withVendored
+  (pairs =>
+    let servers =
+      filter
+        ((_, m) =>
+          armName m == "ServerHello" || armName m == "HelloRetryRequest")
+        pairs
+    expectAll [
+      expectEqual 6 (length servers),
+      expectRows
+        (map
+          ((i, (_, m)) => (
+            "\{armName m} \{intToString (i + 1)}",
+            withBody supportedVersionsExtension m (body =>
+              expectEqual (Ok tls13) (versionSelected body)),
+          ))
+          (indexed servers)),
+    ])
+
+test "vendored: every ClientHello offers TLS 1.3 alone, the three suites, and the groups and server name the trace shows" = withVendored
+  (pairs =>
+    let hellos = filter ((_, m) => armName m == "ClientHello") pairs
+    expectRows
+      (map
+        ((i, (_, m)) => (
+          "ClientHello \{intToString (i + 1)}",
+          expectAll [
+            expectEqual
+              [tlsAes128GcmSha256, tlsChacha20Poly1305Sha256, 0x1302]
+              (suitesOf m),
+            withBody supportedVersionsExtension m (body =>
+              expectEqual (Ok [tls13]) (versionsOffered body)),
+            withBody serverNameExtension m (body =>
+              expectEqual (Ok [B.encodeUtf8 "server"]) (serverNames body)),
+            withBody
+              supportedGroupsExtension
+              m
+              (body => expectTrue (match namedGroups body
+                Ok (29 :: _) => True
+                _ => False)),
+          ],
+        ))
+        (indexed hellos)))
+
+test "vendored: every ClientHello's signature_algorithms keeps the DSA code points of erratum 5720 (0x0402, 0x0502, 0x0602, 0x0202)" = withVendored
+  (pairs =>
+    let hellos = filter ((_, m) => armName m == "ClientHello") pairs
+    expectRows
+      (map
+        ((i, (_, m)) => (
+          "ClientHello \{intToString (i + 1)}",
+          withBody
+            signatureAlgorithmsExtension
+            m
+            (body => match signatureSchemes body
+              Err e => Fail "refused: \{debug e}" "the schemes" "an Err"
+              Ok schemes => expectAll [
+                expectEqual 15 (length schemes),
+                expectEqual
+                  [0x0402, 0x0502, 0x0602, 0x0202]
+                  (filter
+                    (s => any (== s) [0x0402, 0x0502, 0x0602, 0x0202])
+                    schemes),
+              ]),
+        ))
+        (indexed hellos)))
+
+test "vendored: each message with one byte appended inside its body, the header length one more, is refused as trailing bytes beside the message read" = withVendored
+  (pairs =>
+    expectRows
+      (map
+        ((i, (v, m)) => (
+          "message \{intToString (i + 1)}, \{armName m}",
+          expectAll [
+            expectEqual (Ok m) (readMsg v.frame.encoding),
+            expectEqual
+              (Err (TrailingBytes (B.length v.frame.encoding) (trailingName m)))
+              (readMsg
+                (handshakeOf
+                  (byteOf 0 v.frame.encoding)
+                  (B.concat [v.frame.body, asBytes [0]]))),
+          ],
+        ))
+        (indexed pairs)))
+
+-- | Whether the frame `f` cut to `k` bytes of its encoding is read.
+cutIsRead : Frame -> Int -> Bool
+cutIsRead f k =
+  let cut = Frame {
+    msgType = f.msgType,
+    body = f.body,
+    encoding = B.take k f.encoding,
+  }
+  match messageOf hashLength cut
+    Ok _ => True
+    Err _ => False
+
+test "vendored: each message cut short at every offset, its header kept, is refused" = withVendored
+  (pairs =>
+    expectRows
+      (map
+        ((i, (v, m)) => (
+          "message \{intToString (i + 1)}, \{armName m}",
+          expectEqual
+            []
+            (filter (cutIsRead v.frame) [0..B.length v.frame.encoding]),
+        ))
+        (indexed pairs)))
+
+-- | The first vendored message of the arm named.
+firstOf : String ->
+  List (Vendored, HandshakeMessage) ->
+  Option (Vendored, HandshakeMessage)
+firstOf name pairs = find ((_, m) => armName m == name) pairs
+
+test "vendored: the section 3 ServerHello is rebuilt from its fields with compression 00, and with 01 it is refused" = withVendored
+  (pairs => match firstOf "ServerHello" pairs
+    None => Fail "no ServerHello" "one" "none"
+    Some (v, ServerHelloMessage hello) => match hello
+      ServerHello { legacyVersion = version, random = rnd, legacySessionIdEcho = echo, cipherSuite = suite, extensions = exts } =>
+        let rebuilt =
+          c =>
+            handshakeOf
+              2
+              (serverHelloBody version rnd echo suite c (map extBytes exts))
+        expectAll [
+          expectEqual v.frame.encoding (rebuilt 0),
+          expectEqual (Ok (ServerHelloMessage hello)) (readMsg (rebuilt 0)),
+          expectEqual
+            (Err (41 + B.length echo, "legacy_compression_method", 1))
+            (forbidden (readMsg (rebuilt 1))),
+        ]
+    Some _ => Fail "not a ServerHello" "one" "another arm")
+
+test "vendored: the section 3 ServerHello with the HelloRetryRequest random is a HelloRetryRequest, and the HelloRetryRequest with one random byte changed is a ServerHello" = withVendored
+  (pairs => match (
+    firstOf "ServerHello" pairs,
+    firstOf "HelloRetryRequest" pairs,
+  )
+    (Some (_, ServerHelloMessage hello), Some (rv, HelloRetryRequestMessage retry)) =>
+      match (hello, retry)
+        (ServerHello { random = rnd, extensions = exts }, ServerHello { random = retryRandom, extensions = retryExts }) => expectAll
+          [
+            expectEqual retryRandom (B.drop 6 (B.take 38 rv.frame.encoding)),
+            expectEqual
+              (Ok (retryMsg { hello | random = retryRandom }))
+              (readMsg
+                (plainServerHello
+                  retryRandom
+                  0
+                  (extensionBlockOf (map extBytes exts)))),
+            expectEqual
+              (Ok (serverMsg { retry | random = rnd }))
+              (readMsg
+                (plainServerHello
+                  rnd
+                  0
+                  (extensionBlockOf (map extBytes retryExts)))),
+          ]
+    _ => Fail "the vendored hellos were not found" "both" "fewer")
+
+test "vendored: a Finished is read at hash length 32, refused at 48, and refused at 32 with a body of 31 or 33 bytes" = withVendored
+  (pairs =>
+    let finished = filter ((_, m) => armName m == "Finished") pairs
+    expectAll [
+      expectEqual 10 (length finished),
+      expectRows
+        (map
+          ((i, (v, m)) => (
+            "Finished \{intToString (i + 1)}",
+            expectAll [
+              expectEqual 36 (B.length v.frame.encoding),
+              expectEqual (Ok m) (messageOf 32 v.frame),
+              expectEqual
+                (Err (Truncated 4 "verify_data" 48 32))
+                (messageOf 48 v.frame),
+              expectEqual
+                (Err (Truncated 4 "verify_data" 32 31))
+                (readWith 32 (handshakeOf 20 (B.take 31 v.frame.body))),
+              expectEqual
+                (Err (TrailingBytes 36 "Finished"))
+                (readWith
+                  32
+                  (handshakeOf 20 (B.concat [v.frame.body, asBytes [0]]))),
+            ],
+          ))
+          (indexed finished)),
+    ])
+
+test "vendored: the vendored extension blocks and every other typed field read back to the bytes they came from" = withVendored
+  (pairs =>
+    expectRows
+      (map
+        ((i, (v, m)) => (
+          "message \{intToString (i + 1)}, \{armName m}",
+          expectEqual (Ok v.frame.encoding) (do
+            again <- readMsg v.frame.encoding
+            messageBytes again),
+        ))
+        (indexed pairs)))

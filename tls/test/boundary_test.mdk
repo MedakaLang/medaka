@@ -52,6 +52,7 @@ expectedLib = [
   "lib/codec_error.mdk",
   "lib/extensions.mdk",
   "lib/handshake.mdk",
+  "lib/messages.mdk",
   "lib/record.mdk",
   "lib/wire.mdk",
 ]
