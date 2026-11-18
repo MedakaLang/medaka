@@ -6,7 +6,7 @@
 --
 -- Run: `medaka test test/engine_test.mdk` from the sqlite root.
 
-import test.{expectAll, expectEqual}
+import test.{Expectation, expectAll, expectEqual}
 import list.{take, sort}
 import string.{toLower}
 import test.dbfix.{engineErrOn, errOnly, expectErrClass}
@@ -645,6 +645,75 @@ test "a VALUES expression that is not constant keeps its class and reads as one 
         (Unsupported
           "VALUES: '(1 = 1)' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"))
       (constValueOf "1 = 1"),
+  ]
+
+-- `IN (SELECT …)` is materialized only by a SELECT: in an UPDATE's SET value or
+-- an INSERT's VALUES row it is declined as `Unsupported` whatever expression
+-- holds it, and a check that answers earlier still answers first.
+subquerySql : String
+subquerySql = "SELECT id FROM users"
+
+updateSubqueryRefusal : String -> Expectation
+updateSubqueryRefusal value =
+  expectErrClass
+    Unsupported
+    "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)"
+    (whenUsers (db =>
+      map (_ => ()) (runOut "UPDATE users SET name = \{value}" db)))
+
+insertSubqueryRefusal : String -> Expectation
+insertSubqueryRefusal value =
+  expectErrClass
+    Unsupported
+    "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"
+    (whenUsers (db =>
+      map (_ => ()) (runOut "INSERT INTO users VALUES (\{value}, 'x')" db)))
+
+subqueryValues : List String
+subqueryValues = [
+  "(1 IN (\{subquerySql}))",
+  "CASE WHEN 1 IN (\{subquerySql}) THEN 'a' ELSE 'b' END",
+  "CASE WHEN 1 = 2 THEN 'a' WHEN 1 IN (\{subquerySql}) THEN 'b' END",
+  "CASE WHEN 1 = 1 THEN CASE WHEN 1 IN (\{subquerySql}) THEN 'a' ELSE 'b' END ELSE 'c' END",
+  "coalesce((1 IN (\{subquerySql})), 0)",
+  "length((1 IN (\{subquerySql})))",
+]
+
+test "an IN (SELECT) in an UPDATE value is declined in every expression position" =
+  expectAll (map updateSubqueryRefusal subqueryValues)
+
+test "an IN (SELECT) in an INSERT VALUES row is declined in every expression position" =
+  expectAll (map insertSubqueryRefusal subqueryValues)
+
+test "an UPDATE or INSERT answers its earlier refusals before the subquery" = expectAll
+  [
+    expectErrClass
+      SqlError
+      "update: unknown column: nosuch"
+      (whenUsers (db =>
+        map
+          (_ => ())
+          (runOut
+            "UPDATE users SET nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
+            db))),
+    expectErrClass
+      SqlError
+      "VALUES: 'nosuch' is not a constant expression"
+      (whenUsers (db =>
+        map
+          (_ => ())
+          (runOut
+            "INSERT INTO users VALUES (nosuch, CASE WHEN 1 IN (\{subquerySql}) THEN 1 END)"
+            db))),
+    expectErrClass
+      SqlError
+      "update: unknown column: nosuch"
+      (whenUsers (db =>
+        map
+          (_ => ())
+          (runOut
+            "UPDATE users SET name = 'q', nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
+            db))),
   ]
 
 -- `queryString` cannot dedup decoded rows: a valid statement it declines.

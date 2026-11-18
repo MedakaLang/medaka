@@ -53,7 +53,7 @@ import lib.sqlast.{
   Expr,
   mkE,
 }
-import lib.eval.{Resolution(..), Resolver, compileValue}
+import lib.eval.{Resolution(..), Resolver, compileValue, containsInSubquery}
 import lib.select.{runCompound, query, queryDistinct}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
@@ -248,7 +248,9 @@ foldRow (e :: rest) acc = do
 
 -- | Fold one `VALUES` expression to a constant `Cell`.  Literals and constant
 --   arithmetic fold; a column reference, an aggregate, or an operator the value
---   compiler does not handle is a clean `Err` that NAMES the expression.
+--   compiler does not handle is a clean `Err` that NAMES the expression.  An
+--   `IN (SELECT …)` anywhere in it is declined as `Unsupported` first: only a
+--   SELECT materializes one, and the value compiler requires a tree without one.
 --
 -- > constCell (ELit (LInt 7))
 -- Ok (CInt 7)
@@ -260,7 +262,13 @@ foldRow (e :: rest) acc = do
 -- Err (SqlError "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES")
 export
 constCell : SqlExpr -> Result DbError Cell
-constCell e = constApply e (compileValue noColumns e)
+constCell e =
+  if containsInSubquery e then
+    Err
+      (Unsupported
+        "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)")
+  else
+    constApply e (compileValue noColumns e)
 
 constApply : SqlExpr ->
   Result DbError (List Cell -> Cell) ->

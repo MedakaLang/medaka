@@ -2093,19 +2093,13 @@ subqueryDeclined s = [
   "SELECT CASE (a IN (\{s})) WHEN 1 THEN 'in' ELSE 'out' END FROM t",
   "SELECT id FROM t ORDER BY a IN (\{s})",
   "UPDATE t SET b = (a IN (\{s}))",
+  "UPDATE t SET b = CASE WHEN a IN (\{s}) THEN 1 ELSE 0 END",
   "UPDATE t SET b = 1 WHERE a IN (\{s})",
   "DELETE FROM t WHERE a IN (\{s})",
   "DELETE FROM t WHERE b > 0 AND a NOT IN (\{s})",
   "INSERT INTO ins VALUES (1, 'r' IN (\{s}))",
   "INSERT INTO ins VALUES (1 IN (\{s}), 2)",
   "INSERT INTO ins VALUES (0, 1), ('x' IN (\{s}), 2)",
-]
-
--- A subquery under a `CASE` in the value of an `UPDATE` or a `VALUES` row: the
--- statement exits with the internal-error status where `sqlite3` runs it.
-subqueryInternal : String -> List String
-subqueryInternal s = [
-  "UPDATE t SET b = CASE WHEN a IN (\{s}) THEN 1 ELSE 0 END",
   "INSERT INTO ins(q) VALUES (CASE WHEN 'x' IN (\{s}) THEN 1 ELSE 0 END)",
 ]
 
@@ -2124,17 +2118,10 @@ frontDeclined : List Case
 frontDeclined =
   front "front" (flatMap subqueryDeclined subqueryBodies ++ chainedComparisons)
 
--- | The statements that exit with the internal-error status where `sqlite3` runs
---   them.
-export
-frontInternal : List Case
-frontInternal = front "front" (flatMap subqueryInternal subqueryBodies)
-
 frontSubqueries : List Case
 frontSubqueries =
   front "front" (flatMap subqueryReads subqueryBodies ++ nestedSubqueries)
     ++ frontDeclined
-    ++ frontInternal
 
 -- ## The clock words
 
@@ -2994,21 +2981,15 @@ insertValueCases shapes =
           (shapes "1" s))
       engineSubqueryBodies)
 
--- | The statements with a subquery in the condition of a `WHEN` in the value of
---   an `UPDATE` or a `VALUES` row, which `sqlite3` runs and the library ends
---   with the internal-error status.
-export
-engineInternal : List Case
-engineInternal =
-  updateValueCases subqueryWhenShapes ++ insertValueCases subqueryWhenShapes
-
 -- | The statements with a subquery in a value or a condition of a write that the
 --   library declines by design where `sqlite3` runs them, and the grouped
 --   forms it declines.
 export
 engineDeclined : List Case
 engineDeclined =
-  updateValueCases subqueryOtherShapes
+  updateValueCases subqueryWhenShapes
+    ++ insertValueCases subqueryWhenShapes
+    ++ updateValueCases subqueryOtherShapes
     ++ insertValueCases subqueryOtherShapes
     ++ engineWriteWheres
     ++ engineGroupedDeclined
