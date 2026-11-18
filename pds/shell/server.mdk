@@ -170,7 +170,7 @@ import lib.xrpc.{
 }
 import net.{Connection, Listener, listen}
 import net_async as A
-import shell.blobfile.{blobFileCount, blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileCount, blobFileWrite}
 import shell.egress.{Egress, egressAppviews, egressCall}
 import shell.service_signer.{ServiceSigners, signServiceAuth}
 import shell.eventlog.{
@@ -898,10 +898,7 @@ blobWriteOwed before after cid =
 -- only a blob actually being written has its bytes copied at all. A CID the
 -- blob half lists and then cannot produce bytes for would be a torn store, so
 -- it refuses the persist rather than promoting a blob file over an empty one.
-blobRowsOwed : Store ->
-  Store ->
-  List Cid ->
-  Result String (List (Cid, String, Bytes))
+blobRowsOwed : Store -> Store -> List Cid -> Result String (List BlobRow)
 blobRowsOwed before after xs0 = go xs0
   where
     go [] = Ok []
@@ -912,7 +909,13 @@ blobRowsOwed before after xs0 = go xs0
             "blob \{cidToString cid} is listed by the blob half but holds no bytes"
         Some bytes => do
           tail <- go rest
-          Ok ((cid, declaredMimeType after cid, bytes) :: tail)
+          Ok
+            (BlobRow {
+                cid = cid,
+                mimeType = declaredMimeType after cid,
+                bytes = bytes,
+              }
+              :: tail)
       else
         go rest
 

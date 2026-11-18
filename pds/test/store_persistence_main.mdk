@@ -102,6 +102,7 @@ import lib.store.{
 import lib.tid.{Tid, tidEncode, tidParse, tidToString}
 import test.fixture_support.{fixtureStore}
 import shell.blobfile.{
+  BlobRow(..),
   blobDir,
   blobFileCount,
   blobFileRead,
@@ -329,29 +330,30 @@ blobBytes text = encodeUtf8 text
 {- | The blobs the `blob-save` route persists: two, with DIFFERENT declared
    MIME types, because the type is the part content addressing does not carry
    and is therefore the part a restart can lose silently. -}
-blobFixtures : List (Cid, String, Bytes)
+blobFixtures : List BlobRow
 blobFixtures =
   let first = blobBytes "store_persistence blob fixture one"
   let second = blobBytes "store_persistence blob fixture two, a different type"
   [
-    (blobCid first, "text/plain", first),
-    (blobCid second, "application/octet-stream", second),
+    BlobRow { cid = blobCid first, mimeType = "text/plain", bytes = first },
+    BlobRow {
+      cid = blobCid second,
+      mimeType = "application/octet-stream",
+      bytes = second,
+    },
   ]
 
-blobSummary : String -> (Cid, String, Bytes) -> <IO> Unit
-blobSummary label (cid, mimeType, bytes) =
+blobSummary : String -> BlobRow -> <IO> Unit
+blobSummary label row =
   println
-    "\{label} blob \{cidToString cid} \{mimeType} \{intToString (B.length bytes)} \{encode (sha256 bytes)}"
+    "\{label} blob \{cidToString row.cid} \{row.mimeType} \{intToString (B.length row.bytes)} \{encode (sha256 row.bytes)}"
 
-findBlob : Cid -> List (Cid, String, Bytes) -> Option (Cid, String, Bytes)
+findBlob : Cid -> List BlobRow -> Option BlobRow
 findBlob _ [] = None
-findBlob wanted ((cid, mimeType, bytes) :: rest) =
-  if cidEqual wanted cid then
-    Some (cid, mimeType, bytes)
-  else
-    findBlob wanted rest
+findBlob wanted (row :: rest) =
+  if cidEqual wanted row.cid then Some row else findBlob wanted rest
 
-printBlobs : String -> List (Cid, String, Bytes) -> <IO> Unit
+printBlobs : String -> List BlobRow -> <IO> Unit
 printBlobs _ [] = ()
 printBlobs label (row :: rest) =
   let () = blobSummary label row
@@ -367,22 +369,20 @@ runBlobSave dir = match blobFileWrite (dataDirAt dir) blobFixtures
 
 -- The rows are unverified disk bytes until this runs, exactly as the
 -- repository's are until `repoFromBlocks` runs.
-verifiedBlobs : String -> <FileRead> Result String (List (Cid, String, Bytes))
+verifiedBlobs : String -> <FileRead> Result String (List BlobRow)
 verifiedBlobs dir = do
   rows <- blobFileRead (dataDirAt dir)
-  _ <- blockStoreFromBlocks (map ((cid, _, bytes) => (cid, bytes)) rows)
+  _ <- blockStoreFromBlocks (map (row => (row.cid, row.bytes)) rows)
   Ok rows
 
 -- Each fixture is reported in FIXTURE order, not disk order (`blobFileRead`
 -- promises none), so the gate can compare the two summaries line for line.
-reportBlobs : List (Cid, String, Bytes) ->
-  List (Cid, String, Bytes) ->
-  <IO> Unit
+reportBlobs : List BlobRow -> List BlobRow -> <IO> Unit
 reportBlobs _ [] = ()
-reportBlobs loaded ((cid, _, _) :: rest) = match findBlob cid loaded
+reportBlobs loaded (wanted :: rest) = match findBlob wanted.cid loaded
   None =>
     panic
-      "store_persistence: blob \{cidToString cid} did not survive the restart"
+      "store_persistence: blob \{cidToString wanted.cid} did not survive the restart"
   Some row =>
     let () = blobSummary "BLOBLOAD" row
     reportBlobs loaded rest
@@ -735,10 +735,10 @@ frameFor (Some _) = "a1"
 
 -- ── both halves of one transition, in one process ───────────────────────────
 
-putBlobs : List (Cid, String, Bytes) -> Store -> Store
+putBlobs : List BlobRow -> Store -> Store
 putBlobs [] store = store
-putBlobs ((cid, mimeType, bytes) :: rest) store =
-  match storePutBlob cid mimeType bytes store
+putBlobs (row :: rest) store =
+  match storePutBlob row.cid row.mimeType row.bytes store
     Err message => panic "store_persistence: blob fixture rejected: \{message}"
     Ok next => putBlobs rest next
 
@@ -780,12 +780,16 @@ churnBytes : Int -> Bytes
 churnBytes index =
   encodeUtf8 "\{repeat 35 "store-persistence-churn-blob-"}\{intToString index}"
 
-churnRow : Int -> (Cid, String, Bytes)
+churnRow : Int -> BlobRow
 churnRow index =
   let bytes = churnBytes index
-  (blobCid bytes, "application/octet-stream", bytes)
+  BlobRow {
+    cid = blobCid bytes,
+    mimeType = "application/octet-stream",
+    bytes = bytes,
+  }
 
-churnRows : Int -> Int -> List (Cid, String, Bytes)
+churnRows : Int -> Int -> List BlobRow
 churnRows index limit =
   if index > limit then [] else churnRow index :: churnRows (index + 1) limit
 
@@ -815,11 +819,11 @@ runBlobChurnSeed dir =
       let () = println "BLOB-CHURN-SEED count \{intToString (churnCount - 1)}"
       println "BLOB-CHURN-SEED: PASS"
 
-reportChurnAdd : (Cid, String, Bytes) -> <IO> Unit
-reportChurnAdd (cid, mimeType, bytes) =
-  let () = println "BLOB-CHURN-ADD cid \{cidToString cid}"
-  let () = println "BLOB-CHURN-ADD size \{intToString (B.length bytes)}"
-  let () = println "BLOB-CHURN-ADD mime \{mimeType}"
+reportChurnAdd : BlobRow -> <IO> Unit
+reportChurnAdd row =
+  let () = println "BLOB-CHURN-ADD cid \{cidToString row.cid}"
+  let () = println "BLOB-CHURN-ADD size \{intToString (B.length row.bytes)}"
+  let () = println "BLOB-CHURN-ADD mime \{row.mimeType}"
   println "BLOB-CHURN-ADD: PASS"
 
 {- | The last upload alone, against the store the seed route left on disk.
@@ -919,8 +923,12 @@ retypeFirstType = "text/plain"
 retypeSecondType : String
 retypeSecondType = "application/json"
 
-retypeRow : String -> (Cid, String, Bytes)
-retypeRow mimeType = (blobCid retypeBytes, mimeType, retypeBytes)
+retypeRow : String -> BlobRow
+retypeRow mimeType = BlobRow {
+  cid = blobCid retypeBytes,
+  mimeType = mimeType,
+  bytes = retypeBytes,
+}
 
 runBlobRetypeSeed : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlobRetypeSeed dir =
@@ -1154,7 +1162,7 @@ cidName cid = encode (cidToBytes cid)
 
 firstBlobCid : Cid
 firstBlobCid = match blobFixtures
-  (cid, _, _) :: _ => cid
+  row :: _ => row.cid
   [] => panic "store_persistence: no blob fixture to shard on"
 
 -- A shard name nothing under `parent` occupies, so a directory planted under

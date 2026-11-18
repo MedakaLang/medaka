@@ -34,7 +34,7 @@ import string.{contains, lines, trim}
 import time.{now}
 import args.{parseArgs}
 import lib.addressing.{UnservedDidWeb(..)}
-import lib.cid.{Cid, cidForRaw, cidToBytes, cidToString}
+import lib.cid.{cidForRaw, cidToBytes, cidToString}
 import lib.credential.{CredentialRecord, credentialFromParts}
 import lib.dagcbor.{DagCbor(..)}
 import lib.genesis_progress.{
@@ -106,7 +106,7 @@ import shell.account_status.{
   deactivateIn,
   runAccountStatus,
 }
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.blockfile.{shardName}
 import shell.datadir.{DataDir, dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
@@ -193,7 +193,7 @@ bareSource = LoadedAccount {
 }
 
 -- `bareSource` holding `blobs`.
-withBlobs : List (Cid, String, Bytes) -> LoadedAccount
+withBlobs : List BlobRow -> LoadedAccount
 withBlobs blobs = { bareSource | state = { bareSource.state | blobs = blobs } }
 
 -- Layout 2 hosting `resident`, no tombstone, nothing staged, `exports/` at
@@ -221,13 +221,13 @@ allSteps : List ImportStep
 allSteps = [WriteImportKey, StageImportedAccount, CommitImportedAccount]
 
 -- One blob of `size` bytes, all zero.
-blobOf : Int -> (Cid, String, Bytes)
+blobOf : Int -> BlobRow
 blobOf size =
   let bytes =
     resultOrPanic
       "account_import_test: blob bytes"
       (toResult "not bytes" (B.fromArray (A.make size 0)))
-  (cidForRaw bytes, "image/png", bytes)
+  BlobRow { cid = cidForRaw bytes, mimeType = "image/png", bytes = bytes }
 
 test "RS-W1 to RS-W3: the key is placed before the account is staged, and the commit is last" =
   expectEqual (Ok allSteps) (planOf readyObserved)
@@ -342,10 +342,10 @@ test "NR5: a hosted DID equal ignoring case, and a hosted handle equal ignoring 
   ]
 
 test "NR14: a blob over the per-blob cap is refused, and one at the cap is not" =
-  let (cid, _, _) = blobOf (maxBlobBytes + 1)
+  let blob = blobOf (maxBlobBytes + 1)
   expectAll [
     expectEqual
-      (Err (ImportBlobTooLarge (cidToString cid) (maxBlobBytes + 1)))
+      (Err (ImportBlobTooLarge (cidToString blob.cid) (maxBlobBytes + 1)))
       (planOf { readyObserved |
         bundle = Ok (withBlobs [blobOf (maxBlobBytes + 1)]),
       }),
@@ -721,7 +721,13 @@ sourceAt root = do
   let written = repoMutationState second
   blocks <- repoExportBlocks written
   () <- persistSave home (repoCommitCid (repoLatestCommit written)) blocks
-  () <- blobFileWrite home [(cidForRaw sourceBlob, "image/jpeg", sourceBlob)]
+  () <- blobFileWrite home [
+    BlobRow {
+      cid = cidForRaw sourceBlob,
+      mimeType = "image/jpeg",
+      bytes = sourceBlob,
+    },
+  ]
   () <- persistPreferences home [
     jObject [("$type", JString "app.bsky.actor.defs#savedFeedsPref")],
   ]
@@ -986,12 +992,12 @@ fifoAt dir name = do
 -- refuses to write one.
 oversizeBlobIn : String -> <Exec, FileWrite> Result String Unit
 oversizeBlobIn root = do
-  let (cid, mimeType, bytes) = blobOf (maxBlobBytes + 1)
-  let shard = "\{bundleHomeAt root}/blobs/\{shardName cid}"
-  let name = encode (cidToBytes cid)
+  let blob = blobOf (maxBlobBytes + 1)
+  let shard = "\{bundleHomeAt root}/blobs/\{shardName blob.cid}"
+  let name = encode (cidToBytes blob.cid)
   () <- mkdirAll shard
-  () <- writeFileBytes "\{shard}/\{name}" (B.toArray bytes)
-  writeFilePrivate "\{shard}/\{name}.mime" mimeType
+  () <- writeFileBytes "\{shard}/\{name}" (B.toArray blob.bytes)
+  writeFilePrivate "\{shard}/\{name}.mime" blob.mimeType
 
 -- An account directory `twin` beside `resident`'s, a copy of it answering to
 -- `handle`.

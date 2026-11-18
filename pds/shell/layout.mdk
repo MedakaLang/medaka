@@ -68,7 +68,7 @@ import shell.datadir.{
   removeEntryIn,
   replaceDurablyIn,
 }
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.persist.{persistCredential, persistPreferences, persistSave}
 
 -- | Which layout a data directory holds: none yet (fresh), layout 1 or a
@@ -1078,7 +1078,7 @@ readTombstoneStatus tombstone = do
 public export data AccountState = AccountState {
   head : Cid,
   blocks : List (Cid, Bytes),
-  blobs : List (Cid, String, Bytes),
+  blobs : List BlobRow,
   credential : CredentialRecord,
   preferences : List Json,
   genesis : GenesisProgress,

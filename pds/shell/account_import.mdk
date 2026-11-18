@@ -51,13 +51,12 @@
    grant is refused by name rather than panicking a `fileExists`. -}
 
 import bytes as B
-import bytes.{Bytes}
 import lib.addressing.{
   UnservedDidWeb,
   unservedDidWeb,
   unservedDidWebMessage,
 }
-import lib.cid.{Cid, cidToString}
+import lib.cid.{cidToString}
 import lib.genesis_progress.{GenesisProgress, progressRefusalMessage}
 import lib.hosting.{Account, accountDid, accountHandle}
 import lib.resource_limits.{
@@ -79,7 +78,7 @@ import shell.account_load.{
   loadAccountState,
   loadFaultDetail,
 }
-import shell.blobfile.{blobFileBytes, blobFileNonRegular}
+import shell.blobfile.{BlobRow(..), blobFileBytes, blobFileNonRegular}
 import shell.datadir.{
   DataDir(..),
   EntryKind(..),
@@ -325,15 +324,13 @@ refuseCollision account hosted = match accountCollision (account :: hosted)
 -- The blob caps an upload is held to, which a start does not enforce: one
 -- blob, the account's, and the server's once the account is added (NR14,
 -- NR15). A blob over the per-blob cap could not be written at all.
-refuseBlobs : List (Cid, String, Bytes) ->
-  Result String Int ->
-  Result ImportRefusal Unit
+refuseBlobs : List BlobRow -> Result String Int -> Result ImportRefusal Unit
 refuseBlobs blobs serverBlobs = do
-  () <- match find ((_, _, bytes) => B.length bytes > maxBlobBytes) blobs
-    Some (cid, _, bytes) =>
-      Err (ImportBlobTooLarge (cidToString cid) (B.length bytes))
+  () <- match find (blob => B.length blob.bytes > maxBlobBytes) blobs
+    Some blob =>
+      Err (ImportBlobTooLarge (cidToString blob.cid) (B.length blob.bytes))
     None => Ok ()
-  let accountBytes = sum (map ((_, _, bytes) => B.length bytes) blobs)
+  let accountBytes = sum (map (blob => B.length blob.bytes) blobs)
   () <- if accountBytes > maxAccountBlobBytes then
     Err (ImportAccountBlobsOverCap accountBytes)
   else
