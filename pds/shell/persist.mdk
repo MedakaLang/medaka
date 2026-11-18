@@ -50,8 +50,9 @@ import lib.store.{SessionRow(..)}
 import shell.blockfile.{blockFileRead, blockFileSweepStaging, blockFileWrite}
 import shell.datadir.{
   DataDir(..),
-  EntryKind(..),
-  entryKindIn,
+  EntryFault(..),
+  notRegularReason,
+  readableEntryIn,
   replaceDurablyIn,
   requireRegularIn,
 }
@@ -106,15 +107,12 @@ headPath (DataDir root) = "\{root}head"
    absent file. An entry that is listed but cannot be examined is refused,
    naming it. -}
 entryPresent : DataDir d -> String -> <FileRead d> Result String Bool
-entryPresent (datadir@(DataDir root)) name = match entryKindIn datadir name
-  Err message =>
+entryPresent (datadir@(DataDir root)) name = match readableEntryIn datadir name
+  Err (EntryUnexamined message) =>
     Err
       "persist: \{root}\{name} is listed but cannot be examined (a symbolic link that leaves the data directory or points at nothing, or an entry that cannot be read): \{message}; put the real entry there in place of the link, or remove it"
-  Ok EntryAbsent => Ok False
-  Ok EntryOther =>
-    Err
-      "persist: \{root}\{name} is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
-  Ok _ => Ok True
+  Err EntryNotRegular => Err "persist: \{root}\{name} is \{notRegularReason}"
+  Ok present => Ok present
 
 {- | Whether the account's directory already holds a persisted head pointer.
 

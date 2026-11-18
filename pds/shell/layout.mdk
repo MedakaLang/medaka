@@ -61,8 +61,10 @@ import shell.datadir.{
   DataDir(..),
   EntryKind(..),
   ensureDirIn,
+  entryFaultReason,
   entryKindIn,
   listedEntryKindIn,
+  readableEntryIn,
   removeEntryIn,
   replaceDurablyIn,
 }
@@ -255,6 +257,49 @@ export
 exportsDir : DataDir "exports/*"
 exportsDir = DataDir "exports/"
 
+-- | The state of `exports/`, which the operator makes.
+public export data ExportsState =
+  | ExportsReady
+  | ExportsAbsent String
+  | ExportsOver Int
+  deriving (Eq, Debug)
+
+{- | `exports/`: a directory this process can examine, at a mode no wider than
+   0700. The grant has no authority over the directory that holds `exports/`,
+   so its absence and an entry that cannot be examined are one answer. -}
+export
+exportsStateIn : DataDir e -> <FileRead e> ExportsState
+exportsStateIn (DataDir root) = match statFile root
+  Err message => ExportsAbsent message
+  Ok (_, True, _, _) => match fileMode root
+    Err message => ExportsAbsent message
+    Ok mode => if isPrivateMode mode then ExportsReady else ExportsOver mode
+  Ok _ => ExportsAbsent "\{root} is not a directory"
+
+-- | The start of the refusal for an `exports/` this run cannot examine.
+export
+exportsAbsentMessage : String -> String
+exportsAbsentMessage message =
+  "exports/ is not a directory this run can examine (\{message})"
+
+-- | The command that makes `exports/` as the verbs need it.
+export
+exportsInstallCommand : String
+exportsInstallCommand = "`install -d -m 0700 -o pds -g pds /opt/pds/exports`"
+
+-- | The refusal for an `exports/` at a mode `mode` wider than 0700.
+export
+exportsOverMessage : Int -> String
+exportsOverMessage mode =
+  "exports/ is mode \{octalMode mode}, readable by accounts other than its owner, and a bundle holds a signing key; restrict it (chmod 0700 exports) and run again"
+
+{- | The refusal for the first directory of a staged build of `what` (the
+   bundle, the account) that is something other than a directory. -}
+export
+stagingBlockedMessage : String -> String -> String
+stagingBlockedMessage what path =
+  "\{path} is not a directory (or cannot be examined), and the \{what} is built there before it is published; move it aside and run again"
+
 -- | The bundle of `did` under `exports`, as an entry with no trailing
 -- separator: the name the publishing `rename` gives a finished bundle.
 export
@@ -288,20 +333,28 @@ stagedBundleDirOf (DataDir root) did = DataDir "\{root}\{stagingName}/\{did}/"
 -- `stagedBundleDirOf`): `accountDirOf` of it is the account's directory.
 export
 bundleDataDir : DataDir e -> DataDir e
-bundleDataDir (DataDir root) = DataDir "\{root}data/"
+bundleDataDir (DataDir root) = DataDir "\{root}\{bundleDataName}/"
+
+-- The names of a bundle's two trees.
+bundleDataName : String
+bundleDataName = "data"
+
+bundleSecretsName : String
+bundleSecretsName = "secrets"
 
 -- | The directory every account's secrets live under in one bundle:
 -- `accountKeyOf` of it is the bundle's key.
 export
 bundleSecretsDir : DataDir e -> DataDir e
-bundleSecretsDir (DataDir root) = DataDir "\{root}secrets/accounts/"
+bundleSecretsDir (DataDir root) =
+  DataDir "\{root}\{bundleSecretsName}/\{accountsName}/"
 
 -- `exports/.staging/` as a directory, and one bundle's `secrets/`.
 bundleStagingDir : DataDir e -> DataDir e
 bundleStagingDir (DataDir root) = DataDir "\{root}\{stagingName}/"
 
 bundleSecretsRoot : DataDir e -> DataDir e
-bundleSecretsRoot (DataDir root) = DataDir "\{root}secrets/"
+bundleSecretsRoot (DataDir root) = DataDir "\{root}\{bundleSecretsName}/"
 
 -- The directories a bundle of `did` is built from, outermost first, each as
 -- the directory that holds it and its own name.
@@ -312,10 +365,10 @@ bundleChainIn exports did =
   [
     (exports, stagingName),
     (bundleStagingDir exports, did),
-    (staged, "data"),
+    (staged, bundleDataName),
     (bundleData, accountsName),
     (accountsDataDir bundleData, did),
-    (staged, "secrets"),
+    (staged, bundleSecretsName),
     (bundleSecretsRoot staged, accountsName),
     (bundleSecretsDir staged, did),
   ]
@@ -379,7 +432,7 @@ bundleShapeRefusal exports did =
   let bundle = bundleDirOf exports did
   let bundleData = bundleDataDir bundle
   shapeRefusalIn [
-    (bundle, ["data", "secrets"]),
+    (bundle, [bundleDataName, bundleSecretsName]),
     (bundleData, [accountsName]),
     (accountsDataDir bundleData, [did]),
     (bundleSecretsRoot bundle, [accountsName]),
@@ -508,7 +561,32 @@ accountKeyIn keys account = accountKeyOf keys (accountDid account)
 -- | The signing key of the account hosted as `did`, under `keys`.
 export
 accountKeyOf : DataDir a -> String -> String @a
-accountKeyOf keys did = childOf (accountSecretsOf keys did) "key.hex"
+accountKeyOf keys did = childOf (accountSecretsOf keys did) keyFileName
+
+-- | The name of a signing key's file in an account's secrets directory.
+export
+keyFileName : String
+keyFileName = "key.hex"
+
+-- | What is at the key path of the account hosted as `did` under `keys`, below
+-- the secrets directory's own entry.
+public export data KeyFile =
+  | KeyFileAbsent
+  | KeyFileRefused String
+  | KeyFileRegular
+  deriving (Eq, Debug)
+
+{- | The kind of `did`'s key file, graded from its directory's listing: absent,
+   a regular file, or refused with the message naming the path. The file is
+   not opened, so a fifo is refused and never read. -}
+export
+keyFileIn : DataDir a -> String -> <FileRead a> KeyFile
+keyFileIn keys did = match entryKindIn (accountSecretsOf keys did) keyFileName
+  Err message =>
+    KeyFileRefused "\{accountKeyOf keys did} cannot be examined: \{message}"
+  Ok EntryAbsent => KeyFileAbsent
+  Ok EntryFile => KeyFileRegular
+  Ok _ => KeyFileRefused "\{accountKeyOf keys did} is not a regular file"
 
 {- | Write `bytes` as the signing key of the account hosted as `did` under
    `keys`: its hex on one line, as `keygen` writes it, staged at mode 0600,
@@ -543,7 +621,23 @@ accountPasswordIn keys account = accountPasswordOf keys (accountDid account)
 -- | The password file of the account hosted as `did`, under `keys`.
 export
 accountPasswordOf : DataDir a -> String -> String @a
-accountPasswordOf keys did = childOf (accountSecretsOf keys did) "password"
+accountPasswordOf keys did = childOf (accountSecretsOf keys did) passwordName
+
+-- The name of a password file in an account's secrets directory.
+passwordName : String
+passwordName = "password"
+
+{- | Whether a password file sits where `did`'s would be under `keys`, or an
+   entry there cannot be examined: the start refuses a password beside a
+   credential, and reads it with `fileExists`, which panics on a link out of
+   the grant, so neither is an account to host. -}
+export
+passwordBeside : DataDir a -> String -> <FileRead a> Bool
+passwordBeside keys did = match entryKindIn keys did
+  Ok EntryDirectory =>
+    entryKindIn (accountSecretsOf keys did) passwordName /= Ok EntryAbsent
+  Ok EntryAbsent => False
+  _ => True
 
 childOf : DataDir d -> String -> String @d
 childOf (DataDir root) name = "\{root}\{name}"
@@ -678,13 +772,10 @@ admitAccount (dir@(DataDir root)) name =
   let home = accountDirOf dir name
   let path = rootOf home
   let handlePath = childOf home "handle"
-  match entryKindIn home "handle"
-    Err message => Err "unreadable \{handlePath}: \{message}"
-    Ok EntryAbsent => Err (noHandleMessage path root)
-    Ok EntryOther =>
-      Err
-        "unreadable \{handlePath}: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
-    Ok _ => do
+  match readableEntryIn home "handle"
+    Err fault => Err "unreadable \{handlePath}: \{entryFaultReason fault}"
+    Ok False => Err (noHandleMessage path root)
+    Ok True => do
       text <- mapErr
         (message => "unreadable \{handlePath}: \{message}")
         (readFile handlePath)
@@ -830,13 +921,10 @@ readIfPresent : DataDir d ->
   <FileRead d> Result String (Option String)
 readIfPresent home name =
   let path = childOf home name
-  match entryKindIn home name
-    Err message => Err "\{path}: unreadable: \{message}"
-    Ok EntryAbsent => Ok None
-    Ok EntryOther =>
-      Err
-        "\{path}: unreadable: not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
-    Ok _ =>
+  match readableEntryIn home name
+    Err fault => Err "\{path}: unreadable: \{entryFaultReason fault}"
+    Ok False => Ok None
+    Ok True =>
       mapErr
         (message => "\{path}: unreadable: \{message}")
         (map Some (readFile path))
