@@ -10,8 +10,9 @@ import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{RowType, tCells}
 import lib.dberror.{DbError, resultCode}
 import test.{Expectation, expectAll, expectEqual, expectErrContains}
+import lib.sqlparse.{parseQuery}
+import lib.sqlexec.{queryString, queryStringDistinct}
 import lib.select.{runCompound}
-import lib.sqlstmt.{parseQuery, queryString, queryStringDistinct}
 
 usersSql : String
 usersSql =

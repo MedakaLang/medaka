@@ -13,7 +13,7 @@
 
 import lib.mutate.{update, Assign, assign}
 import lib.dbfile.{transact}
-import lib.select.{eColInt, eLitI, eLitT, eEq, eNe, eLt, eLe, eGt, eGe}
+import lib.sqlbuild.{eColInt, eEq, eGe, eGt, eLe, eLitI, eLitT, eLt, eNe}
 import string.{toInt}
 
 makeAssign : String -> String -> String -> Option Assign

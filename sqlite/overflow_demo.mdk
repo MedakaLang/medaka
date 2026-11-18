@@ -32,7 +32,7 @@ import lib.dbwriter.{buildDatabase}
 import lib.mutate.{delete, update, assign}
 import lib.dbfile.{transact, load, commit}
 import lib.recordfmt.{Cell(..), nthCell}
-import lib.select.{eColInt, eEq, eLitI, eLitT}
+import lib.sqlbuild.{eColInt, eEq, eLitI, eLitT}
 import lib.sqlite.{Db, scanTableRowsIpk, tableRowCells}
 import lib.catalog.{Table}
 import lib.btree.{Row}

@@ -47,7 +47,8 @@ rejects corpus, `sql_oracle.sh` REJECTS array), the third is off-limits.
 - **Positive: extending a `deriving (Eq, Debug)` ADT and threading it through `match`
   was frictionless.** Adding `JRight`/`JFull`/`JCross` to `JoinKind` and letting the
   exhaustiveness checker point me at every `match joinKind` / `joinKindText` /
-  `joinKindSql` arm that needed a new case is exactly the dogfood story you want —
+  `joinKindSql` arm (the two have since become the one `joinKindSql` in `sqlast`)
+  that needed a new case is exactly the dogfood story you want —
   the type system did the "did I miss a site?" bookkeeping. No silent fall-through.
 
 - **`medaka check <single-library-file>` dumps the whole inferred interface to
@@ -85,7 +86,7 @@ mine at the same path — used a private subdir after that.)
 
 ## What was verified (all green, on the freshly cold-bootstrapped binary)
 
-- `medaka test sqlite/lib/sqlstmt.mdk` → 38/38 (incl. new RIGHT/FULL/CROSS
+- `medaka test` on the statement parser (then `sqlstmt`, now in `sqlite/lib/sqlparse.mdk`) → 38/38 (incl. new RIGHT/FULL/CROSS
   round-trip doctests); `sqlite/lib/select.mdk` → 26/26.
 - `sql_oracle.sh` → **192 queries / 0 diffs** vs `sqlite3`, 35 rejections clean,
   round-trip 82/82, shape 12/12. The +16 new JOIN-family queries cover: CROSS

@@ -12,8 +12,8 @@
 -- (`bad1`/`bad2` ARE the test subject — they exist to be REJECTED by `check`,
 -- so their being unreferenced is the whole point.)
 
-import lib.select.{
-  Expr,
+import lib.sqlast.{Expr}
+import lib.sqlbuild.{
   eEq,
   eAnd,
   eColInt,

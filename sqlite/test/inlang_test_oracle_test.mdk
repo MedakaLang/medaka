@@ -23,10 +23,11 @@
    check` and `medaka manifest` over the tree; see the last section. -}
 
 import io.{readLines}
-import list.{drop, lookup, nub, zip, zipWith}
+import list.{drop, head, lookup, nub, sort, takeWhile, zip, zipWith}
 import string.{
   contains,
   lines,
+  replaceAll,
   split,
   startsWith,
   stripPrefix,
@@ -65,7 +66,7 @@ suites : List (String, Int)
 suites = [
   ("expr_test", 26),
   ("query_test", 13),
-  ("roundtrip_test", 7),
+  ("roundtrip_test", 8),
   ("arith_rowid_test", 9),
   ("alias_test", 9),
   ("index_decode_test", 4),
@@ -135,9 +136,10 @@ libSuites = [
   ("recordfmt", 29),
   ("rowtype", 2),
   ("select", 26),
+  ("sqlast", 8),
   ("sqlexec", 7),
-  ("sqlparse", 57),
-  ("sqlstmt", 42),
+  ("sqlparse", 88),
+  ("sqlrender", 5),
   ("sqltoken", 53),
   ("varint", 11),
   ("wideint", 24),
@@ -163,6 +165,7 @@ libExempt = [
   ("indexlookup", "0 assertions"),
   ("mutate", "0 assertions"),
   ("query", "0 assertions"),
+  ("sqlbuild", "0 assertions"),
   ("sqlite", "0 assertions"),
 ]
 
@@ -219,14 +222,17 @@ test "sqlite/lib/rowtype.mdk executed >= 2 assertions" =
 test "sqlite/lib/select.mdk executed >= 26 assertions" =
   libFloorExpectation "select"
 
+test "sqlite/lib/sqlast.mdk executed >= 7 assertions" =
+  libFloorExpectation "sqlast"
+
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 57 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 88 assertions" =
   libFloorExpectation "sqlparse"
 
-test "sqlite/lib/sqlstmt.mdk executed >= 41 assertions" =
-  libFloorExpectation "sqlstmt"
+test "sqlite/lib/sqlrender.mdk executed >= 5 assertions" =
+  libFloorExpectation "sqlrender"
 
 test "sqlite/lib/sqltoken.mdk executed >= 49 assertions" =
   libFloorExpectation "sqltoken"
@@ -344,7 +350,7 @@ test "sqlite/test/expr_test.mdk executed >= 26 assertions" =
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
   floorExpectation "query_test"
 
-test "sqlite/test/roundtrip_test.mdk executed >= 7 assertions" =
+test "sqlite/test/roundtrip_test.mdk executed >= 8 assertions" =
   floorExpectation "roundtrip_test"
 
 test "sqlite/test/arith_rowid_test.mdk executed >= 9 assertions" =
@@ -506,10 +512,19 @@ exportedBindings (a :: b :: rest) =
     more
 exportedBindings _ = []
 
--- A row graded on what its spawns gave; a spawn that did not run fails it.
+-- A row graded on what a step gave; a step that failed fails it, saying what the
+-- row wanted and what it got.
+whenOk : String ->
+  String ->
+  Result String a ->
+  (a -> Expectation) ->
+  Expectation
+whenOk wanted got (Err e) _ = Fail e wanted got
+whenOk _ _ (Ok x) grade = grade x
+
+-- A row graded on what its spawns gave.
 whenSpawned : Result String a -> (a -> Expectation) -> Expectation
-whenSpawned (Err e) _ = Fail e "every module checked" "a spawn failed"
-whenSpawned (Ok x) grade = grade x
+whenSpawned r grade = whenOk "every module checked" "a spawn failed" r grade
 
 -- One export of a value module, with the signature `medaka check` printed for
 -- it: empty when it printed none.
@@ -620,6 +635,10 @@ effectSpawns () = do
         (
           "fixture/select_typeerror",
           ["check", underRoot "sqlite/test/select_typeerror.mdk"],
+        ),
+        (
+          "fixture/ref_binding",
+          ["check", underRoot "sqlite/test/ref_binding.mdk"],
         ),
       ])
 
@@ -835,3 +854,386 @@ test "the sqlite CLI's manifest grants no IO" = match manifestOf "manifest/main"
     expectEqual [] (filter (startsWith "IO") (lines out)),
     expectTrue (contains "FileWrite = true" out),
   ]
+
+{- # The SQL layer's boundary
+
+   docs/design/SQLITE-REDESIGN.md §5.6: the syntax tree is one module that
+   its readers import and nothing re-exports it, and no module is wired
+   through a `Ref`. Three laws, each read off the source or off `medaka
+   check`'s printed signatures and each paired with a subject its detector
+   must flag.
+
+   - B1: a module of the SQL layer imports only the `sqlite/lib` modules of
+     its row in `importTable` (and `parsec` only where the row lists it).
+   - B2: no `sqlite/lib` module has an `export import`.
+   - B3: no `sqlite/lib` binding has a `Ref` type, and no top-level value
+     holds a `Ref` (in a `data` type's constructor too) or is an `Array`. -}
+
+-- Each module of the SQL layer with the `sqlite/lib` modules (and `parsec`)
+-- it may import. The standard library is not counted.
+importTable : List (String, List String)
+importTable = [
+  ("sqlast", ["catalog"]),
+  ("sqlbuild", ["sqlast"]),
+  ("sqlrender", ["catalog", "sqlast", "sqltoken"]),
+  (
+    "sqlparse",
+    [
+      "catalog",
+      "dberror",
+      "parsec",
+      "sqlast",
+      "sqlrender",
+      "sqltoken",
+      "wideint",
+    ],
+  ),
+  (
+    "select",
+    [
+      "btree",
+      "catalog",
+      "dberror",
+      "indexlookup",
+      "recordfmt",
+      "rowtype",
+      "sqlast",
+      "sqlite",
+      "sqltoken",
+      "wideint",
+    ],
+  ),
+  (
+    "mutate",
+    [
+      "btree",
+      "catalog",
+      "dberror",
+      "dbwriter",
+      "recordfmt",
+      "select",
+      "sqlast",
+      "sqlite",
+      "wideint",
+    ],
+  ),
+  (
+    "sqlexec",
+    [
+      "catalog",
+      "dberror",
+      "mutate",
+      "recordfmt",
+      "rowtype",
+      "select",
+      "sqlast",
+      "sqlite",
+      "sqlparse",
+      "sqlrender",
+    ],
+  ),
+]
+
+-- The `sqlite/lib` module (or `parsec`) a source line imports, if it is an
+-- `import` or an `export import` of one.
+importedModule : String -> Option String
+importedModule line = do
+  body <- stripPrefix "import " (optionOr line (stripPrefix "export " line))
+  w <- head (words body)
+  let path = optionOr w (head (split ".{" w))
+  match stripPrefix "lib." path
+    Some m => Some m
+    None => if startsWith "parsec" path then Some "parsec" else None
+
+-- The modules a source imports, once each.
+importedModules : List String -> List String
+importedModules src = nub (filterMap importedModule src)
+
+-- The modules of `src` that `allowed` does not list.
+disallowedImports : List String -> List String -> List String
+disallowedImports allowed src =
+  filter (m => not (elem m allowed)) (importedModules src)
+
+-- The `export import` lines of a source.
+exportImports : List String -> List String
+exportImports src = filter (startsWith "export import ") src
+
+-- The source of one `sqlite/lib` module.
+libSource : String -> <FileRead, IO> Result String (List String)
+libSource m = readLines (underRoot "sqlite/lib/\{m}.mdk")
+
+-- The imports `importTable` allows the module (none for a module it omits).
+allowedFor : String -> List String
+allowedFor m = optionOr [] (lookup m importTable)
+
+-- No row names an offender.
+noOffenders : List (String, List String) -> Expectation
+noOffenders rows =
+  expectEqual [] (filter ((_, found) => not (isEmpty found)) rows)
+
+-- One module of `importTable`: the imports it makes that its row disallows, and
+-- how many imports were examined.
+data Offenders = Offenders {
+  offModule : String,
+  offBad : List String,
+  offExamined : Int,
+}
+
+tableOffenders : Unit -> <FileRead, IO> Result String (List Offenders)
+tableOffenders () =
+  traverse
+    ((m, allowed) =>
+      map
+        (src => Offenders {
+          offModule = m,
+          offBad = disallowedImports allowed src,
+          offExamined = length (importedModules src),
+        })
+        (libSource m))
+    importTable
+
+test "each module of the SQL layer imports only what its row of the import table allows" =
+  match tableOffenders ()
+    Err e => Fail e "readable modules" "a read failed"
+    Ok rows => expectAll [
+      noOffenders (map (r => (r.offModule, r.offBad)) rows),
+      expectTrue (sum (map (r => r.offExamined) rows) >= 40),
+    ]
+
+-- The `sqlite/lib` modules the import law does not cover: no row in
+-- `importTable`, so a module added to `sqlite/lib` is named here or given a row.
+outsideSqlLayer : List String
+outsideSqlLayer = [
+  "aggregate",
+  "btree",
+  "catalog",
+  "dberror",
+  "dbfile",
+  "dbwriter",
+  "header",
+  "indexlookup",
+  "overflow",
+  "query",
+  "recordenc",
+  "recordfmt",
+  "rowtype",
+  "sqlite",
+  "sqltoken",
+  "varint",
+  "wideint",
+  "writer",
+]
+
+test "the import table and the outside list together name every sqlite/lib module, each once" =
+  match stemsIn "sqlite/lib"
+    Err e => Fail e "a listable sqlite/lib" "a directory listing failed"
+    Ok stems =>
+      expectEqual (sort stems) (sort (map fst importTable ++ outsideSqlLayer))
+
+test "the import detector flags an import outside the table" = expectAll [
+  expectEqual
+    ["select"]
+    (disallowedImports (allowedFor "sqlparse") [
+      "import lib.select.{query}", "import lib.sqlast.{Stmt(..)}"
+    ]),
+  expectEqual
+    ["sqlbuild"]
+    (disallowedImports (allowedFor "sqlast") [
+      "export import lib.sqlbuild.{eEq}", "import lib.catalog as C"
+    ]),
+  expectEqual
+    ["parsec"]
+    (disallowedImports (allowedFor "sqlrender") [
+      "import parsec.lib.parser.{Parser}", "import string.{join}"
+    ]),
+]
+
+test "the import detector flags a real module read against another module's row" = whenOk
+  "a readable module"
+  "a read failed"
+  (libSource "sqlparse")
+  (src =>
+    let bad = disallowedImports (allowedFor "sqlast") src
+    expectAll [
+      expectTrue (elem "sqlrender" bad),
+      expectTrue (elem "parsec" bad),
+      expectTrue (not (elem "catalog" bad)),
+    ])
+
+-- Every `sqlite/lib` module with its `export import` lines.
+libExportImports : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List (String, List String))
+libExportImports () = do
+  names <- stemsIn "sqlite/lib"
+  traverse (m => map (src => (m, exportImports src)) (libSource m)) names
+
+test "no sqlite/lib module has an export import" = match libExportImports ()
+  Err e => Fail e "readable modules" "a read failed"
+  Ok rows => expectAll [
+    noOffenders rows,
+    expectTrue (length rows >= 20),
+  ]
+
+test "the export-import detector flags an export import and nothing else" = expectAll
+  [
+    expectEqual
+      ["export import lib.sqlast.{Stmt(..)}"]
+      (exportImports [
+        "import lib.sqlast.{Stmt(..)}",
+        "export import lib.sqlast.{Stmt(..)}",
+        "-- export import lib.sqlast.{Stmt(..)}",
+      ]),
+  ]
+
+-- The punctuation of types and constructors.
+typePunctuation : List String
+typePunctuation = ["->", ",", ")", "(", "{", "}", ":", "=", "|"]
+
+-- The words of a type or of a declaration's text, with each of the strings
+-- given blanked out.
+wordsWithout : List String -> String -> List String
+wordsWithout seps t = words (spaceOut seps t)
+
+spaceOut : List String -> String -> String
+spaceOut [] t = t
+spaceOut (p :: ps) t = spaceOut ps (replaceAll p " " t)
+
+-- The name and the words of each `data` or `newtype` declaration of a source:
+-- its line and the indented lines after it (or the closing `}` of a record),
+-- comments dropped.
+dataDecls : List String -> List (String, List String)
+dataDecls [] = []
+dataDecls (l :: rest) = match dataName l
+  None => dataDecls rest
+  Some n =>
+    let body = takeWhile (x => startsWith " " x || startsWith "}" x) rest
+    (n, flatMap (x => wordsWithout typePunctuation (uncommented x)) (l :: body))
+      :: dataDecls (drop (length body) rest)
+
+dataName : String -> Option String
+dataName l = match dropWhileWord ["public", "export"] (words l)
+  "data" :: n :: _ => Some n
+  "newtype" :: n :: _ => Some n
+  _ => None
+
+dropWhileWord : List String -> List String -> List String
+dropWhileWord skip (w :: ws)
+  | elem w skip = dropWhileWord skip ws
+dropWhileWord _ ws = ws
+
+uncommented : String -> String
+uncommented l = match split "--" l
+  before :: _ => before
+  [] => l
+
+-- The names of the types that hold a `Ref`: `Ref` and every `data` or `newtype`
+-- type whose constructors name one of them, through any depth of either.
+refTypes : List (String, List String) -> List String -> List String
+refTypes decls known =
+  let found =
+    nub
+      (known ++ map fst (filter ((_, ws) => any (w => elem w known) ws) decls))
+  if length found == length known then known else refTypes decls found
+
+-- Whether a type's words open with an `Array`, past the types that cannot
+-- carry one in a way that matters (`List`, `Option`, `Result` and the
+-- scalars).  A value of a `data` type that holds an `Array` is not found: a
+-- `Cell` holds one for a blob, and nearly every tree type holds a `Cell`.
+isArrayValue : List String -> Bool
+isArrayValue ("Array" :: _) = True
+isArrayValue (w :: ws)
+  | elem w arrayCarriers = isArrayValue ws
+isArrayValue _ = False
+
+arrayCarriers : List String
+arrayCarriers =
+  ["List", "Option", "Result", "String", "Int", "Float", "Bool", "Unit", "Char"]
+
+-- Whether a printed signature `name : type` of a top-level binding holds
+-- mutable state: a `Ref` anywhere in its type (`ColumnRef` is not one), or, in
+-- a type that is not a function's, a value of a type in `refs` or an `Array`.
+-- A function that builds a fresh `Array` answers each call alone, and an
+-- `Array` is mutable though no effect marks it: `arraySetUnsafe` writes in place.
+holdsMutable : List String -> String -> Bool
+holdsMutable refs sig = match split " : " sig
+  _ :: ty :: _ =>
+    let ws = wordsWithout typePunctuation ty
+    elem "Ref" ws
+      || not (contains "->" ty)
+        && (any (w => elem w refs) ws || isArrayValue ws)
+  _ => False
+
+-- The types of `sqlite/lib` that hold a `Ref`.
+libRefTypes : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List String)
+libRefTypes () = do
+  names <- stemsIn "sqlite/lib"
+  srcs <- traverse libSource names
+  Ok (refTypes (flatMap dataDecls srcs) ["Ref"])
+
+test "no sqlite/lib binding has a Ref type and no top-level value holds a Ref or an Array" =
+  whenSpawned
+    (do
+      rows <- signaturesOfKind "lib"
+      refs <- libRefTypes ()
+      Ok (rows, refs))
+    ((rows, refs) => expectAll [
+      expectEqual [] (filter (r => holdsMutable refs (snd r)) rows),
+      expectTrue (length rows >= 250),
+    ])
+
+test "the Ref-holding type scan reads a data type and a newtype alike, and passes a clean one" =
+  let scan = src => refTypes (dataDecls (lines src)) ["Ref"]
+  expectAll [
+    expectEqual ["Ref", "Hole"] (scan "data Hole = Hole (Ref Int)"),
+    expectEqual ["Ref", "Hole"] (scan "newtype Hole = Hole (Ref Int)"),
+    expectEqual
+      ["Ref", "Hole", "Wrap"]
+      (scan
+        "public export newtype Wrap = Wrap { inner : Hole }\ndata Hole = Hole (Ref Int)"),
+    expectEqual
+      ["Ref"]
+      (scan "newtype Id = Id Int\ndata Box = Box Int -- Ref in a comment"),
+    expectEqual
+      ["hole : Hole"]
+      (filter (holdsMutable (scan "newtype Hole = Hole (Ref Int)")) [
+        "hole : Hole", "id : Int"
+      ]),
+    expectEqual
+      []
+      (filter (holdsMutable (scan "newtype Id = Id Int")) ["id : Id"]),
+  ]
+
+test "the mutable-state detector flags a top-level Ref, a value of a type that holds one and a top-level Array" =
+  whenSpawned
+    (do
+      sigs <- printedSignatures "fixture/ref_binding"
+      src <- readLines (underRoot "sqlite/test/ref_binding.mdk")
+      Ok (sigs, refTypes (dataDecls src) ["Ref"]))
+    ((sigs, refs) => expectAll [
+      expectEqual
+        ["cell : Ref Int", "hole : Hole", "arr : Array Int"]
+        (filter (holdsMutable refs) sigs),
+      expectEqual ["Ref", "Hole"] refs,
+      expectEqual
+        []
+        (filter (holdsMutable refs) [
+          "x : ColumnRef -> Int",
+          "mk : Int -> Array Int",
+          "mkHole : Int -> Hole",
+          "n : Int",
+          "tBlob : RowType (Array Int)",
+        ]),
+      expectEqual
+        [
+          "h : (Ref (Parser Compound), Int)", "ys : List (Array Int)",
+          "p : (Array Int, Int)"
+        ]
+        (filter (holdsMutable refs) [
+          "h : (Ref (Parser Compound), Int)", "ys : List (Array Int)",
+          "p : (Array Int, Int)"
+        ]),
+      expectEqual
+        ["f : Int -> Ref Int"]
+        (filter (holdsMutable refs) ["f : Int -> Ref Int"]),
+    ])

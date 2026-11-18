@@ -13,7 +13,7 @@ import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryString}
+import lib.sqlexec.{queryString}
 
 createSql : String
 createSql = "CREATE TABLE b(id INTEGER PRIMARY KEY, c BLOB)"

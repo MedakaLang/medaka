@@ -38,3 +38,7 @@ identifier `CREATE TABLE` accepts (quoted, bracketed, backtick, non-ASCII, `$`) 
 statement, and a bare keyword is a name wherever `sqlite3` takes it as one (`lib/sqltoken.mdk`).
 The census that grades this is `test/sql_corpus.mdk` run against `sqlite3`; what stays loud on
 purpose is listed in `docs/design/SQLITE-REDESIGN.md` §10.
+
+## The front end
+
+The syntax tree, `Stmt`, `dumpExpr` and the operator texts are in `lib/sqlast.mdk`; the one grammar is `lib/sqlparse.mdk` (`parseStmt`, `parseQuery`, `parseSqlExpr`); both inline renderers are `lib/sqlrender.mdk`; the typed builders (`eCol`, `withWhere`, …) are `lib/sqlbuild.mdk`; `lib/select.mdk`, `mutate.mdk` and `sqlexec.mdk` run a tree against a `Db`, and `queryString` lives in `sqlexec`. No module re-exports another's names, and a boundary row in `test/inlang_test_oracle_test.mdk` fails when the parser imports the engine.

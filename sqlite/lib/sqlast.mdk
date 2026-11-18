@@ -1,0 +1,547 @@
+-- | sqlite.lib.sqlast — the SQL syntax tree: what a statement is as data.
+--
+-- The one place the tree is defined.  The parser builds it, the renderers print
+-- it, the typed builders assemble it and the engine runs it; none of them
+-- imports another for it.  Also here: the SQL text of the operator keywords
+-- (one producer each, so the placeholder renderer and the inline renderer
+-- cannot drift), a literal's SQL text, `zipAliases` (a column list paired with
+-- its aliases), and `dumpExpr`, an unambiguous dump of a tree for examples and
+-- probes.
+--
+-- Imports `lib.catalog` (a column type in `EInSet`, a table in `SCreate`) and the
+-- standard library, nothing else under `sqlite/`.
+
+import lib.catalog as C
+import i64
+import bytes.{fromArrayAssumeByteDomain}
+import hex.{encodeUpper}
+import string.{split, join, replaceAll}
+import array.{fromList}
+
+-- ---------------------------------------------------------------------------
+-- The tree
+-- ---------------------------------------------------------------------------
+
+-- | A literal value that can appear in a query.  Mirrors `Cell` minus the
+--   "decoded from a column" provenance.
+public export data Literal =
+  | LInt Int
+  -- An integer literal outside `Int` (above 2^62 - 1 or below -2^62); every
+  -- other integer literal is `LInt`, as with `CInt64`.
+  | LInt64 I64
+  | LText String
+  | LFloat Float
+  | LBlob (Array Int)
+  | LNull
+  deriving (Debug, Eq)
+
+-- | A comparison operator.
+public export data CmpOp =
+  | OpEq
+  | OpNe
+  | OpLt
+  | OpLe
+  | OpGt
+  | OpGe
+  deriving (Eq, Debug)
+
+-- | An arithmetic operator: `+`, `-`, `*`, `/` (division), `%` (modulo).
+public export data ArithOp =
+  | AAdd
+  | ASub
+  | AMul
+  | ADiv
+  | AMod
+  deriving (Eq, Debug)
+
+-- | An aggregate function.  `FnCount` is the only one that may appear with NO
+--   operand — that is `COUNT(*)`.
+public export data AggFn =
+  | FnCount
+  | FnSum
+  | FnAvg
+  | FnMin
+  | FnMax
+  deriving (Eq, Debug)
+
+-- | A column reference: the table (or alias) it is qualified by, if any, and
+--   the column.  `t.c` is `qualifiedColumn "t" "c"`; a lone `c` is
+--   `bareColumn "c"`.  Resolution matches the two parts; it never re-splits a
+--   string.  Build and match it in record syntax: the eval engine does not
+--   take a record type's constructor positionally.
+public export data ColumnName = ColumnName {
+  qualifier : Option String,
+  column : String,
+} deriving (Eq, Debug)
+
+-- | An unqualified reference.
+export
+bareColumn : String -> ColumnName
+bareColumn c = ColumnName { qualifier = None, column = c }
+
+-- | A reference qualified by a table name or alias.
+export
+qualifiedColumn : String -> String -> ColumnName
+qualifiedColumn t c = ColumnName { qualifier = Some t, column = c }
+
+-- | The reference as SQL writes it: `t.c`, or `c` when unqualified.  Every
+--   renderer and every error that names a column prints this.
+export
+columnText : ColumnName -> String
+columnText (ColumnName { qualifier = None, column = c }) = c
+columnText (ColumnName { qualifier = (Some t), column = c }) = "\{t}.\{c}"
+
+-- | The column of an unqualified reference; `None` for a qualified one.
+export
+unqualified : ColumnName -> Option String
+unqualified (ColumnName { qualifier = None, column = c }) = Some c
+unqualified (ColumnName { qualifier = (Some _) }) = None
+
+-- | The reference a typed builder's dotted string denotes: `"t.c"` (exactly
+--   one `.`) is `qualifiedColumn "t" "c"`; any other string is one unqualified
+--   column name.
+export
+columnNamed : String -> ColumnName
+columnNamed s = match split "." s
+  [t, c] => qualifiedColumn t c
+  _ => bareColumn s
+
+-- | `ECol` over a typed builder's dotted string (`columnNamed`).
+export
+dottedCol : String -> SqlExpr
+dottedCol s = ECol (columnNamed s)
+
+-- | An untyped boolean/value expression tree.  `ECol`/`ELit` are leaves;
+--   `EBin` is a comparison; `EArith` is a numeric binary op; `EAnd`/`EOr`/`ENot`
+--   are logical; `EIsNull`/`ENotNull` are the null tests.
+--
+--   `EAgg fn operand` is a REAL aggregate node: `EAgg FnCount None` is
+--   `COUNT(*)` (the `None` operand is what encodes the `*`), `EAgg FnSum (Some e)`
+--   is `SUM(e)`.  Because the operand is a full `SqlExpr` — not a bare column
+--   name — `sum(price * qty)` is expressible.  An aggregate is legal in the
+--   SELECT list, in HAVING, and in ORDER BY; it is REJECTED in WHERE and in a
+--   JOIN's ON (compile-time `Err`), and it may not nest inside another aggregate.
+--
+--   `Eq SqlExpr` is derived: the executor uses structural equality to (a) match a
+--   projection/ORDER BY/HAVING sub-expression against a GROUP BY key and (b)
+--   dedup the aggregate list, so `count(*)` mentioned in both the select list and
+--   ORDER BY is computed once.
+--   `EConcat` is `||` string concatenation (NULL if either side is NULL;
+--   numbers are coerced to text — SQLite semantics).  `ELike x pat` is `x LIKE
+--   pat` (case-insensitive for ASCII only, `%`/`_` wildcards); `NOT LIKE` is
+--   just `ENot (ELike ..)`.  `EIn x vs` is `x IN (v1, .., vn)`; `NOT IN` is
+--   `ENot (EIn ..)`.  `EInSubquery x q` is `x IN (SELECT …)` — a NON-CORRELATED
+--   subquery (`q` may not reference outer-row columns): the executor evaluates
+--   `q` ONCE (`lib.select.materializeSelect`, before the outer row scan), requires it to
+--   project EXACTLY ONE column, and rewrites the node to an ordinary `EIn x
+--   [literals]` so the same three-valued IN/NULL semantics apply.  `NOT IN
+--   (SELECT …)` is `ENot (EInSubquery ..)`.  There is no `EBetween` — `x BETWEEN a AND b` desugars at
+--   PARSE time to `EAnd (EBin OpGe x a) (EBin OpLe x b)` (exactly SQLite's own
+--   definition), so it needs no new evaluator code and renders/round-trips
+--   through the existing AND/comparison machinery.  `ECase` is CASE/WHEN/THEN/
+--   ELSE/END (the simple `CASE x WHEN v THEN r` form desugars at parse time to
+--   `WHEN x = v THEN r`, so only the searched form is a real node).
+--   `ECoalesce` backs both `COALESCE(a, b, ..)` and `IFNULL(a, b)` (`IFNULL` is
+--   parsed as a 2-argument `ECoalesce` — SQLite defines it that way).  `EFn`
+--   is a scalar string-function call (`LENGTH`/`UPPER`/`LOWER`/`SUBSTR`/`TRIM`/
+--   `LTRIM`/`RTRIM`/`REPLACE`); the name is validated at parse time, so
+--   `lib.select.compileFnCall`'s arity fallback is defensive dead code, not a live path.
+public export data SqlExpr =
+  | ECol ColumnName
+  | ELit Literal
+  | EAgg AggFn (Option SqlExpr)
+  | EBin CmpOp SqlExpr SqlExpr
+  | EArith ArithOp SqlExpr SqlExpr
+  | EConcat SqlExpr SqlExpr
+  | EAnd SqlExpr SqlExpr
+  | EOr SqlExpr SqlExpr
+  | ENot SqlExpr
+  | EIsNull SqlExpr
+  | ENotNull SqlExpr
+  | ELike SqlExpr SqlExpr
+  | EIn SqlExpr (List SqlExpr)
+  -- A membership test over a materialized `IN (SELECT …)` result: the
+  -- subquery's column type is the other operand's, as in `x = y`.
+  | EInSet (Option C.ColumnType) SqlExpr (List SqlExpr)
+  | EInSubquery SqlExpr Compound
+  | ECase (List (SqlExpr, SqlExpr)) (Option SqlExpr)
+  | ECoalesce (List SqlExpr)
+  | EFn String (List SqlExpr)
+  deriving (Eq, Debug)
+
+-- | The join kind, selecting WHICH rows of the nested loop survive (the combined
+--   column layout — `from`-cols then join-cols — is identical for every kind):
+--
+--     * `JInner` — keep only matched pairs; unmatched rows drop.
+--     * `JLeft`  — keep every left row, null-padding the RIGHT side when no match
+--                  is found (a left outer join).
+--     * `JRight` — mirror of `JLeft`: keep every right row, null-padding the LEFT
+--                  side when no match is found (a right outer join).
+--     * `JFull`  — union of `JLeft` and `JRight`: matched pairs, plus each
+--                  unmatched left (right null) and unmatched right (left null),
+--                  once each (a full outer join).
+--     * `JCross` — the unconditional cartesian product (a cross join); it has
+--                  no `ON` predicate (the stored `on` is an unused placeholder).
+public export data JoinKind =
+  | JInner
+  | JLeft
+  | JRight
+  | JFull
+  | JCross
+  deriving (Eq, Debug)
+
+-- | A single JOIN clause: the joined table, its kind, its optional alias, and
+--   its ON predicate.  The ON expression references columns by qualified name
+--   (`table.column`, or `alias.column` when the table is aliased) or by an
+--   unambiguous bare column name; it is compiled over the COMBINED row (all
+--   tables concatenated, `from`-table columns first, then each join's columns in
+--   `joins` order).  `alias` is `None` for `JOIN orders …` and `Some "o"` for
+--   `JOIN orders o …` / `JOIN orders AS o …`; when set, qualified references to
+--   this table MUST use the alias (SQLite's rule — the real name is then hidden).
+public export data Join = Join {
+  table : String,
+  kind : JoinKind,
+  alias : Option String,
+  on : SqlExpr,
+} deriving (Eq, Debug)
+
+-- | A whole SELECT — the single query ADT.  One `Select`, one executor
+--   (`lib.select.runPipeline`), running the real SQL evaluation order:
+--
+--     FROM → JOIN → WHERE → GROUP BY → HAVING → project (SELECT list)
+--       → DISTINCT → ORDER BY → LIMIT/OFFSET
+--
+--   The COMBINED row (when `joins` is non-empty) lays out cells as: all of the
+--   `from` table's columns, then each join table's columns in `joins` order.
+--
+--   `columns` is the PROJECTION expression list (SELECT a+b, count(*) FROM t).
+--   The default `[]` means `SELECT *`: in an UNGROUPED query the raw cells pass
+--   through decode unchanged (so every pre-unification query stays
+--   byte-identical); in a GROUPED query it means the synthetic group row —
+--   group-key cells (in `groupBy` order) followed by the aggregate cells.  The
+--   `RowType` passed to `query` decodes the PROJECTED row positionally, so it
+--   must match the projection's cell order/types.
+--
+--   `groupBy` is a list of key EXPRESSIONS (not just column names).  A query is
+--   AGGREGATE when `groupBy` is non-empty, OR `having` is set, OR an `EAgg`
+--   appears anywhere in `columns`/`having`/`orderBy` — matching SQL.  In an
+--   aggregate query every non-aggregate projection/HAVING/ORDER BY expression
+--   must be built from GROUP BY keys and literals; a bare column that is not a
+--   key is an `Err` (SQL's "must appear in the GROUP BY clause" rule) rather
+--   than silent garbage.  With no GROUP BY there is exactly ONE group over the
+--   whole filtered table (`SELECT count(*) FROM t` = one row, 0 on empty).
+--
+--   `orderBy` keys are EXPRESSIONS too, so ORDER BY can name an original column,
+--   a computed column, or an aggregate — the v1 "ORDER BY cannot reference a
+--   computed column" limitation is gone.  Sort keys are evaluated against the
+--   pre-projection row (raw row when ungrouped, synthetic group row when
+--   grouped), which is exactly what lets `ORDER BY count(*) DESC` work whether
+--   or not `count(*)` is in the select list.  Grouped output is key-ascending by
+--   default; an explicit `orderBy` sorts on top of that (so it is a deterministic
+--   tiebreak, `sortBy` being stable).
+--
+--   `distinct` is a flag only — `render` reads it to emit `SELECT DISTINCT`,
+--   but `lib.select.query` (unconstrained: no `Eq a`) ignores it entirely.
+--   DISTINCT *execution* dedups on the DECODED projected values, which needs
+--   `Eq a`, so it lives in the separate `lib.select.queryDistinct` entry point.
+--   Plain `query` MUST stay unconstrained — don't add `Eq a` here.
+--   `fromAlias` is the optional alias of the `from` table (`FROM users u` /
+--   `FROM users AS u`).  When `Some`, qualified column references to the `from`
+--   table MUST use the alias (`u.name`), not the real name — SQLite's rule.
+--
+--   `columnAliases` is a per-projection output name (`SELECT a AS x` ⇒ `Some
+--   "x"`), positionally parallel to `columns`: the alias at index `i` names the
+--   projection at index `i`.  It is `[]` when nothing is aliased (and may be
+--   shorter than `columns`, in which case the missing tail is all-`None`).  The
+--   executor ignores it entirely — it affects only rendering and
+--   `selectColumnNames` (output-column naming), never the computed cells.
+public export data Select = Select {
+  from : String,
+  fromAlias : Option String,
+  joins : List Join,
+  where_ : Option SqlExpr,
+  groupBy : List SqlExpr,
+  having : Option SqlExpr,
+  orderBy : List (SqlExpr, Bool),
+  limit : Option Int,
+  offset : Option Int,
+  distinct : Bool,
+  columns : List SqlExpr,
+  columnAliases : List (Option String),
+} deriving (Eq, Debug)
+
+-- | A SQL set operator combining two `selectCore`s.  `OpUnionAll` concatenates
+--   (duplicates kept); `OpUnion` concatenates then dedups; `OpIntersect` keeps
+--   the rows present in BOTH (deduped); `OpExcept` keeps the left rows absent
+--   from the right (deduped).  All four are the SAME precedence and associate
+--   LEFT — exactly SQLite.  Row identity is full-row equality with NULLs equal
+--   (`cellListEq`), matching SQLite's set-operation semantics.
+public export data SetOp =
+  | OpUnion
+  | OpUnionAll
+  | OpIntersect
+  | OpExcept
+  deriving (Eq, Debug)
+
+-- | A compound query: a first `selectCore`, a (possibly empty) left-associative
+--   list of `(setOp, selectCore)` arms, and the compound-level `ORDER BY` /
+--   `LIMIT` / `OFFSET` that bind to the WHOLE result (SQLite allows these only
+--   once, at the very end — never per-arm).  An empty arm list is just a single
+--   SELECT with its trailing clauses; `runCompound` and `renderCompound` handle
+--   both uniformly.  Positional (not a record): its `orderBy`/`limit`/`offset`
+--   slots share names with `Select`'s record fields.
+public export data Compound =
+  Compound Select (List (SetOp, Select)) (List (SqlExpr, Bool)) (Option Int) (Option Int)
+  deriving (Eq, Debug)
+
+-- | The canonical SQL keyword for a set operator (`UNION ALL` is two words).
+--   Shared by `runCompound`'s column-count error message and the compound
+--   renderer so the two never drift.
+export
+setOpSql : SetOp -> String
+setOpSql OpUnion = "UNION"
+setOpSql OpUnionAll = "UNION ALL"
+setOpSql OpIntersect = "INTERSECT"
+setOpSql OpExcept = "EXCEPT"
+
+-- | The canonical SQL keyword for a join kind.
+export
+joinKindSql : JoinKind -> String
+joinKindSql JInner = "INNER JOIN"
+joinKindSql JLeft = "LEFT JOIN"
+joinKindSql JRight = "RIGHT JOIN"
+joinKindSql JFull = "FULL JOIN"
+joinKindSql JCross = "CROSS JOIN"
+
+-- | The canonical SQL keyword for an `ORDER BY` key's direction (`True` is
+--   ascending).
+export
+dirSql : Bool -> String
+dirSql True = "ASC"
+dirSql False = "DESC"
+
+-- | Pair each column expression with its alias, padding a short or empty alias
+--   list with `None`, so a caller need not keep the two lists in lockstep.
+export
+zipAliases : List SqlExpr ->
+  List (Option String) ->
+  List (SqlExpr, Option String)
+zipAliases [] _ = []
+zipAliases (e :: es) [] = (e, None) :: zipAliases es []
+zipAliases (e :: es) (a :: arest) = (e, a) :: zipAliases es arest
+
+-- ---------------------------------------------------------------------------
+-- The phantom-typed expression
+--
+-- `Expr a` is a zero-cost wrapper around `SqlExpr`; the phantom `a` exists only
+-- for the type checker.  The typed builders decide it (a comparison forces both
+-- sides to the same `a`, a column witness fixes `a`, the logical operators force
+-- `Expr Bool`); the engine's typed verbs take it and unwrap it.
+-- ---------------------------------------------------------------------------
+
+public export data Expr a = MkExpr SqlExpr
+
+-- | Recover the untyped expression (e.g. to put it in `where_`).
+export
+unExpr : Expr a -> SqlExpr
+unExpr (MkExpr x) = x
+
+-- | Wrap an untyped expression at an arbitrary phantom type.
+export
+mkE : SqlExpr -> Expr a
+mkE x = MkExpr x
+
+-- ---------------------------------------------------------------------------
+-- The whole statement
+-- ---------------------------------------------------------------------------
+
+-- | Any statement this library can execute.  One constructor per SQL statement
+--   kind; `lib.sqlexec` is the executor that discriminates on it.
+--
+--   * `SSelect sel` — a query (`Select`).
+--   * `SInsert tbl cols rows` — the column list is `None` for the column-list-less form
+--     (values map POSITIONALLY against the schema) and `Some names` otherwise
+--     (values map BY NAME, omitted columns get NULL).  `rows` is the `VALUES`
+--     list; each row is a list of value EXPRESSIONS (a constant expression like
+--     `2 * 3` is folded by the executor; a column reference is an error there).
+--   * `SUpdate tbl assigns where_` — "assigns" is the `SET` list in source order.
+--   * `SDelete tbl where_`.
+--   * `SCreate guard t` — the catalog's `Table` read from a `CREATE TABLE`, one
+--     this library may write, and whether the text carried the guard.
+--
+--   Positional, not records: two records of one module that share a field name
+--   make a lambda over that field ambiguous, and three of these constructors
+--   would share `name`.
+public export data Stmt =
+  | SSelect Select
+  | SInsert String (Option (List String)) (List (List SqlExpr))
+  | SUpdate String (List (String, SqlExpr)) (Option SqlExpr)
+  | SDelete String (Option SqlExpr)
+  | SCreate C.CreateGuard C.Table
+
+-- | A bare SELECT over a table with an optional alias (`FROM tbl AS a`): no
+--   WHERE, no GROUP BY, no ORDER BY, no limit or offset.  The record's one
+--   default; the parser and the builders start from it.
+export
+selectFromAs : String -> Option String -> Select
+selectFromAs tbl alias = Select {
+  from = tbl,
+  fromAlias = alias,
+  joins = [],
+  where_ = None,
+  groupBy = [],
+  having = None,
+  orderBy = [],
+  limit = None,
+  offset = None,
+  distinct = False,
+  columns = [],
+  columnAliases = [],
+}
+
+-- | A single SELECT with a compound's trailing clauses attached: the ORDER BY
+--   keys appended, the LIMIT and OFFSET set where given.  A one-arm `Compound`
+--   is this `Select`; the parser and the executor both fold it this way.
+export
+selectWithTail : Select ->
+  List (SqlExpr, Bool) ->
+  Option Int ->
+  Option Int ->
+  Select
+selectWithTail sel ob lm off = { sel |
+  orderBy = sel.orderBy ++ ob,
+  limit = orElse lm sel.limit,
+  offset = orElse off sel.offset,
+}
+
+-- ---------------------------------------------------------------------------
+-- The SQL text of the keywords and literals
+-- ---------------------------------------------------------------------------
+
+-- | The canonical SQL name of an aggregate function.  Rendering `EAgg` through
+--   this reproduces exactly the strings the legacy `lib.aggregate.aggName` puns
+--   on (`count(*)`, `sum(salary)`, …) — so the render output of a shimmed
+--   `AggQuery` and a native `Select` agree.
+export
+aggFnSql : AggFn -> String
+aggFnSql FnCount = "count"
+aggFnSql FnSum = "sum"
+aggFnSql FnAvg = "avg"
+aggFnSql FnMin = "min"
+aggFnSql FnMax = "max"
+
+-- | The SQL spelling of an arithmetic operator.
+export
+arithSql : ArithOp -> String
+arithSql AAdd = "+"
+arithSql ASub = "-"
+arithSql AMul = "*"
+arithSql ADiv = "/"
+arithSql AMod = "%"
+
+-- | The SQL spelling of a comparison operator (`OpNe` is `<>`).
+export
+cmpSql : CmpOp -> String
+cmpSql OpEq = "="
+cmpSql OpNe = "<>"
+cmpSql OpLt = "<"
+cmpSql OpLe = "<="
+cmpSql OpGt = ">"
+cmpSql OpGe = ">="
+
+-- | A literal as SQL writes it, inlined (not a `?` placeholder).
+--
+-- > literalSql (LText "it's")
+-- "'it''s'"
+-- > literalSql LNull
+-- "NULL"
+export
+literalSql : Literal -> String
+literalSql (LInt n) = "\{n}"
+literalSql (LInt64 x) = display x
+literalSql (LFloat f) = "\{f}"
+literalSql (LText s) = "'\{replaceAll "'" "''" s}'"
+literalSql (LBlob b) = "X'\{encodeUpper (fromArrayAssumeByteDomain b)}'"
+literalSql LNull = "NULL"
+
+-- ---------------------------------------------------------------------------
+-- dumpExpr : an unambiguous CONSTRUCTOR-level dump of a tree
+--
+-- The derived `Debug` does not parenthesize nested constructor arguments, so
+-- `EBin OpEq (ECol "a") (ELit (LInt 1))` prints as `EBin OpEq ECol "a" ELit LInt
+-- 1`, which several distinct trees share: useless as a precedence proof.
+-- `dumpExpr` parenthesizes every nested node and quotes strings with SQL single
+-- quotes, so the output stays free of `"` and reads cleanly inside a doctest.
+-- ---------------------------------------------------------------------------
+
+-- | An unambiguous, fully-parenthesized constructor dump of a `SqlExpr`: the
+--   tree-shape oracle behind the precedence doctests of `lib.sqlparse` and
+--   `sqlite/sqlparse_probe.mdk`.
+--
+-- > dumpExpr (EBin OpGt (ECol (bareColumn "age")) (ELit (LInt 18)))
+-- "EBin OpGt (ECol age) (ELit (LInt 18))"
+--
+-- The resolved set form of `IN (SELECT …)` (the engine's, never the parser's)
+-- shows its column type, its operand and its set:
+--
+-- > dumpExpr (EInSet None (ECol (bareColumn "a")) [ELit (LInt 1), ELit LNull])
+-- "EInSet None (ECol a) [ELit (LInt 1), ELit (LNull)]"
+--
+-- > dumpExpr (EInSet (Some (C.ColumnType { typeAffinity = C.AffInt, typeCollation = Err "x" })) (ECol (bareColumn "a")) [ELit (LInt 1)])
+-- "EInSet (Some (ColumnType { typeAffinity = AffInt, typeCollation = Err \"x\" })) (ECol a) [ELit (LInt 1)]"
+export
+dumpExpr : SqlExpr -> String
+dumpExpr (ECol name) = "ECol \{columnText name}"
+dumpExpr (ELit l) = "ELit (\{dumpLiteral l})"
+dumpExpr (EBin op l r) = "EBin \{debug op} (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (EArith op l r) = "EArith \{debug op} (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (EConcat l r) = "EConcat (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (EAnd l r) = "EAnd (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (EOr l r) = "EOr (\{dumpExpr l}) (\{dumpExpr r})"
+dumpExpr (ENot e) = "ENot (\{dumpExpr e})"
+dumpExpr (EIsNull e) = "EIsNull (\{dumpExpr e})"
+dumpExpr (ENotNull e) = "ENotNull (\{dumpExpr e})"
+dumpExpr (EAgg fn None) = "EAgg \{debug fn} None"
+dumpExpr (EAgg fn (Some e)) = "EAgg \{debug fn} (Some (\{dumpExpr e}))"
+dumpExpr (ELike x pat) = "ELike (\{dumpExpr x}) (\{dumpExpr pat})"
+dumpExpr (EIn x vs) = "EIn (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
+dumpExpr (EInSet ty x vs) =
+  "EInSet \{dumpColumnType ty} (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
+dumpExpr (EInSubquery x q) = "EInSubquery (\{dumpExpr x}) (\{debug q})"
+dumpExpr (ECase whens els) =
+  "ECase [\{dumpCaseWhens whens}] \{dumpCaseElse els}"
+dumpExpr (ECoalesce es) = "ECoalesce [\{join ", " (map dumpExpr es)}]"
+dumpExpr (EFn name args) = "EFn \{name} [\{join ", " (map dumpExpr args)}]"
+
+dumpColumnType : Option C.ColumnType -> String
+dumpColumnType None = "None"
+dumpColumnType (Some ty) = "(Some (\{debug ty}))"
+
+dumpCaseWhens : List (SqlExpr, SqlExpr) -> String
+dumpCaseWhens whens = join ", " (map dumpWhen whens)
+
+dumpWhen : (SqlExpr, SqlExpr) -> String
+dumpWhen (c, r) = "((\{dumpExpr c}), (\{dumpExpr r}))"
+
+dumpCaseElse : Option SqlExpr -> String
+dumpCaseElse None = "None"
+dumpCaseElse (Some e) = "(Some (\{dumpExpr e}))"
+
+-- | An unambiguous constructor dump of a `Literal`.
+--
+-- > dumpLiteral (LInt (-7))
+-- "LInt -7"
+-- > dumpLiteral (LFloat 3.5)
+-- "LFloat 3.5"
+-- > dumpLiteral (LText "it's")
+-- "LText 'it''s'"
+-- > dumpLiteral (LBlob (fromList [65, 66]))
+-- "LBlob X'4142'"
+export
+dumpLiteral : Literal -> String
+dumpLiteral (LInt n) = "LInt \{n}"
+dumpLiteral (LInt64 x) = "LInt64 \{x}"
+dumpLiteral (LFloat f) = "LFloat \{f}"
+dumpLiteral (LText s) = "LText \{literalSql (LText s)}"
+dumpLiteral (LBlob b) = "LBlob \{literalSql (LBlob b)}"
+dumpLiteral LNull = "LNull"

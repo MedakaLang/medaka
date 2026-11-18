@@ -4,7 +4,7 @@
 --
 --   * varint  encode ∘ decode = identity            (lib.varint)
 --   * record  encode ∘ decode = identity            (lib.recordenc / lib.recordfmt)
---   * parse ∘ render ∘ parse is stable              (lib.sqlstmt)
+--   * parse ∘ render ∘ parse is stable              (lib.sqlparse)
 --   * SELECT DISTINCT is idempotent (no dup rows)   (fixture)
 --   * ORDER BY yields a sorted permutation          (fixture)
 --
@@ -24,7 +24,8 @@ import byteparser.{runByteParser}
 import lib.varint.{sqVarint, sqVarintBytes}
 import lib.recordenc.{encodeRecord}
 import lib.recordfmt.{Cell(..), parseRecord}
-import lib.sqlstmt.{parseSelect, renderSelect}
+import lib.sqlparse.{parseQuery, parseSelect, parseStmt}
+import lib.sqlrender.{renderCompound, renderSelect, renderStmt}
 
 -- ── varint: sqVarintBytes ∘ sqVarint = identity (over the ≤ 8-byte range) ───
 -- Mask to 56 non-negative bits (0 .. 2^56-1): guaranteed ≥ 0 and below the
@@ -127,3 +128,23 @@ test "ORDER BY ASC is a sorted, count-preserving permutation" =
         ])
         (q "SELECT age FROM users WHERE age IS NOT NULL"))
     (q "SELECT age FROM users WHERE age IS NOT NULL ORDER BY age ASC")
+
+-- ── exact renders the parser's doctests cannot pin ─────────────────────────
+-- A doctest line with three upper-case words in a row trips the comment-shout
+-- rule, so the keyword-heavy expected values live here.
+test "renders keep IS NOT NULL, UNION ALL and column constraints exactly" = expectAll
+  [
+    expectEqual
+      (Ok "SELECT a FROM t WHERE (a IS NOT NULL)")
+      (map renderSelect (parseSelect "select a from t where a is not null;")),
+    expectEqual
+      (Ok "SELECT a FROM t UNION ALL SELECT b FROM u")
+      (map
+        renderCompound
+        (parseQuery "SELECT a FROM t union all SELECT b FROM u")),
+    expectEqual
+      (Ok "CREATE TABLE t(id INTEGER PRIMARY KEY, n TEXT NOT NULL)")
+      (map
+        renderStmt
+        (parseStmt "create table t(id integer primary key, n text not null)")),
+  ]

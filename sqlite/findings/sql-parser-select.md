@@ -1,4 +1,4 @@
-# Findings — SQL `SELECT` statement parser (`lib.sqlstmt`)
+# Findings — SQL `SELECT` statement parser (now `lib.sqlparse`)
 
 **Status:** CLOSED RECORD. Dated sqlite-dogfood write-up; kept for provenance, not current guidance.
 

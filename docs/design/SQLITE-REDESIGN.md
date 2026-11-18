@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1, 2, 2b and 3 LANDED 2026-11-17 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1, 2, 2b, 3 and 4 LANDED 2026-11-17 and 2026-11-18 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -61,11 +61,11 @@ the database, which it does not say.
 (`sqlite/main.mdk:154`). `IO` already contains the other two. What the CLI performs is
 `<Stdout, FileRead, FileWrite>`.
 
-**E6. Two top-level `Ref`s wire modules together.** The expression grammar needs the
+**E6. Two top-level `Ref`s wire modules together.** (CLOSED by sprint 4: see §5.5.) The expression grammar needed the
 query grammar for `IN (SELECT ...)` and the query grammar needs the expression grammar,
 and they sit in two modules. The cycle is closed by `subqueryParserHole` and
 `subqueryRenderHole` (`sqlite/lib/sqlparse.mdk:159`), which each entry point of
-`sqlite/lib/sqlstmt.mdk` must remember to fill. `Parser a` is `ParserE <> a`, a
+the statement parser's module (`sqlstmt`, since merged into `sqlparse`) must remember to fill. `Parser a` is `ParserE <> a`, a
 computation the type says performs nothing, and one of them writes a global. Mutation
 is not an effect in Medaka, so nothing reports it; a caller that renders an expression
 without the install gets the text `<IN-subquery renderer not installed>`. The lesson
@@ -124,7 +124,7 @@ executor.
 itself a compatibility shim that new code should not use. `sqlite/lib/query.mdk` is the
 phase-one "decode, then filter" scan. `render` (`sqlite/lib/select.mdk:809`) produces
 SQL text with `?` placeholders and a bind list for a server that does not exist; the
-engine executes the tree directly, and a second renderer in `sqlite/lib/sqlstmt.mdk`
+engine executes the tree directly, and a second renderer (in `sqlstmt`, now `sqlite/lib/sqlrender.mdk`)
 prints the same tree with literals inline.
 
 **A6. Types are shaped by compiler bugs that are fixed.** `ColDef`, `CreateTable`,
@@ -133,8 +133,8 @@ destructuring, and `AggQuery`'s fields carry an `aq` prefix, each with a comment
 a cross-module record defect. *Probed:* two modules with records that share field
 names, read by dot access and written by record update, give the right answer on all
 three engines; `sqlite/findings/verify_compiler_bugs.sh` reports B2 fixed. One
-workaround is still needed: a partially applied constructor does not emit on wasm (B1w,
-two sites in `sqlite/lib/sqlparse.mdk`).
+workaround was still needed when this was written: a partially applied constructor did not emit on wasm (B1w, two
+sites in `sqlite/lib/sqlparse.mdk`). The wasm emitter has since been fixed and sprint 4 removed the workaround.
 
 **A7. `Array Int` at the boundary.** `fromBytes` takes an `Array Int` and converts
 it; the builders return one. `Bytes` is the type for this everywhere else.
@@ -385,6 +385,20 @@ SqlExpr`), and the statement grammar ties the knot where both are in scope. The
 renderer is one module over the whole tree. Both `Ref`s go, and `Parser a = ParserE <>
 a` becomes true of every parser in the project.
 
+As landed by sprint 4 (amending the argument above): the two grammars sit in ONE module, `sqlparse`, as
+§5.6 says, so `IN (SELECT ...)` reaches the query grammar by ordinary recursion inside a `defer` continuation
+and no parser is passed as an argument; five statement values start their `defer` block with `deferPure`, the
+module's rule for its expression grammar, after the compiler refused the cyclic value group without it. A fallback
+`sqlExprWith` was licensed and not needed. Both `Ref`s and their `install` calls are gone: `parseSqlExpr` answers
+the same on its first call and its thousandth, on `run`, native and wasm (before, one call gave three different
+answers depending on what ran earlier, and the CLI printed `<IN-subquery renderer not installed>` inside a
+`VALUES` message). The tree, `Stmt`, `dumpExpr` and the operator texts live in `sqlast`; both inline renderers
+and the select-list names in `sqlrender`; the typed builders in `sqlbuild`; `queryString`, `queryStringDistinct`
+and `runSelect` in `sqlexec`; `sqlstmt` is deleted and no module re-exports another's names. A boundary row in the
+oracle test fails when `sqlparse` imports `select`, a library module holds a top-level `Ref`, or one re-exports
+by `export import`. The resolver still answers an `Option`: saying WHY a bare name is ambiguous is the engine's
+(sprint 5), because changing it moves about 978 recorded message texts.
+
 As landed by sprint 2b, ahead of the move: a column reference is
 `ColumnName { qualifier : Option String, column : String }`, never a dotted string that
 resolution re-splits (the typed builders keep the dotted-string convention and split a
@@ -404,14 +418,14 @@ writes keep the declared columns.
 | catalog | `catalog` | new; the model and affinity rules of `schemadef`, the scanners and `SchemaEntry` of `sqlite` | format, `sqltoken` |
 | value | `sqlite` | `sqlite` without the scanners and without `openDb` | format, catalog |
 | SQL | `sqltoken` | unchanged | parsec |
-| SQL | `sqlast` | the tree in `select`, `Stmt` in `sqlstmt` | catalog |
-| SQL | `sqlparse` | `sqlparse` and the grammar of `sqlstmt` | `sqltoken`, `sqlast`, catalog |
-| SQL | `sqlrender` | the two inline renderers | `sqlast` |
+| SQL | `sqlast` | the tree in `select`, `Stmt` in `sqlstmt`, `dumpExpr` (landed sprint 4) | catalog |
+| SQL | `sqlparse` | `sqlparse` and the grammar of `sqlstmt` (landed sprint 4: one grammar module) | `sqltoken`, `sqlast`, catalog |
+| SQL | `sqlrender` | the two inline renderers (landed sprint 4) | `sqlast` |
 | engine | `eval` | the evaluator and scalar functions in `select` | `sqlast`, format |
 | engine | `plan` | the planner in `select`, `indexlookup` | value, `sqlast`, `eval` |
 | engine | `select` | the join, grouping and set-operation executor | value, `plan`, `eval` |
 | engine | `mutate`, `sqlexec` | the same modules, as functions on `Db` | value, `select`, `image` |
-| typed API | `rowtype`, `sqlbuild`, `writer` | `rowtype`; the builders in `select`; `writer` lowering to catalog tables | `sqlast`, catalog |
+| typed API | `rowtype`, `sqlbuild`, `writer` | `rowtype`; the builders in `select` (`sqlbuild` landed sprint 4); `writer` lowering to catalog tables | `sqlast`, catalog |
 | shell | `dbfile` | `openDb`, every `write*`, every path-taking function | value, engine |
 
 Deleted: `aggregate`, `query`, the placeholder `render`, `schemadef`, `indexlookup`.
@@ -446,7 +460,7 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | 2 | `sqlite-one-shell` (landed 2026-11-17) | The engine is a function on a database value, and one module touches the file. | E1 to E5, A7; L1 to L3 gated |
 | 2b | `sqlite-sql-fidelity` (landed 2026-11-17) | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
 | 3 | `sqlite-errors-have-a-class` (landed 2026-11-17) | A caller never reads a message to decide. | E7 |
-| 4 | `sqlite-front-end-without-holes` | The parser and renderer are wired by arguments. | E6, the tree's move |
+| 4 | `sqlite-front-end-without-holes` (landed 2026-11-18) | The parser and renderer are wired by arguments. | E6, the tree's move |
 | 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
 | 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
 
@@ -551,6 +565,9 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   schema bytes (a name that is not UTF-8, an entry type with a stray byte, an encoding field of 2, 3 or 0xff) are 69 or 1
   where `sqlite3` says 11; a missing file is `IoError` (10) for a read and the dump form where `sqlite3` says 1 and 0,
   and an empty database for a write.
-- B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
-  partially applied constructor.
+- Sprint 4's two moved answers, both text only (status 1 or unchanged): a message that held
+  `<IN-subquery renderer not installed>` now holds the rendered subquery (6 corpus statements), and a clock word
+  in a non-first item (a later IN-list item, a later function argument, a `CASE` arm after the first `WHEN`,
+  `coalesce(count(*), w)`) now gets the no-clock message instead of `expected ')'` (48 statements). The ambiguous-name
+  text (K4) is sprint 5's.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.

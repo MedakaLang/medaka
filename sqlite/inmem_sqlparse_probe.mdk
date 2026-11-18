@@ -1,5 +1,5 @@
 -- | In-memory SQL-STRING probe — the stage-C WasmGC tandem oracle for the SQL
--- statement parser (`lib.sqlstmt`) + the unified query engine.
+-- statement parser (`lib.sqlparse`) + the unified query engine.
 --
 -- Builds TWO tables (`users`, `orders`) entirely in memory (`buildDatabaseMulti`
 -- → `fromBytes`, no file I/O) and then drives the engine from SQL TEXT: every
@@ -29,7 +29,9 @@ import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryStringDistinct}
+import lib.sqlexec.{queryStringDistinct}
+import lib.sqlparse.{parseSqlExpr}
+import lib.sqlrender.{renderSqlExpr}
 import demo_support.{printRows, showCellRow}
 
 usersSql : String
@@ -115,6 +117,9 @@ queries = [
   "SELECT name, age FROM users ORDER BY age ASC, name DESC",
   "SELECT amount, qty FROM orders ORDER BY amount * qty DESC, id ASC",
   "SELECT uid, count(*) FROM orders GROUP BY uid ORDER BY count(*) DESC, uid ASC",
+  -- `||` chains left to right and binds tighter than `=`; a NULL operand gives NULL
+  "SELECT name || '-' || city FROM users ORDER BY id",
+  "SELECT name FROM users WHERE name || 'x' = 'adax'",
   -- LIMIT / OFFSET
   "SELECT id, name FROM users ORDER BY id LIMIT 2 OFFSET 1",
   "SELECT uid, count(*) FROM orders GROUP BY uid ORDER BY count(*) DESC, uid ASC LIMIT 1",
@@ -138,6 +143,22 @@ queries = [
   -- this probe's real schema instead:
   "SELECT name FROM users WHERE city = 'pdx' UNION SELECT name FROM users WHERE age = 24 ORDER BY name",
 ]
+
+-- Expressions parsed and rendered back: the render shows which node the parser
+-- built, so `||` read as another operator changes a line.
+exprs : List String
+exprs = ["'a' || b || 'c'", "a || 'x' = 'ax'"]
+
+printExpr : String -> <Stdout> Unit
+printExpr src = match parseSqlExpr src
+  Err e => println "\{src} => error: \{e}"
+  Ok e => println "\{src} => \{renderSqlExpr e}"
+
+printExprs : List String -> <Stdout> Unit
+printExprs [] = ()
+printExprs (src :: rest) =
+  printExpr src
+  printExprs rest
 
 -- Unsupported SQL: each MUST come back as a clean `error: ...`.
 rejects : List String
@@ -173,5 +194,7 @@ main =
       Err e => println "fromBytes error: \{e}"
       Ok db =>
         runAll db queries
+        println "-- EXPRESSIONS (parse + render) --"
+        printExprs exprs
         println "-- REJECTIONS (each must be a clean error) --"
         runAll db rejects

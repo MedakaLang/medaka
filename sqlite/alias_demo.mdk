@@ -7,7 +7,7 @@
 --
 --   NOT enrolled in any gate's fixture list (see `test/wasm/diff_sqlite.sh`,
 --   which names its probes explicitly) — it is a runnable dogfood demo; the
---   alias regression backbone is the round-trip doctests in `lib.sqlstmt`.
+--   alias regression backbone is the round-trip doctests in `lib.sqlparse` and `lib.sqlrender`.
 
 -- The in-memory `specs` fixture is deliberately the same shape every sqlite probe
 -- builds; sharing it across probes would couple unrelated demos.
@@ -16,7 +16,7 @@ import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
-import lib.sqlstmt.{queryStringDistinct}
+import lib.sqlexec.{queryStringDistinct}
 import demo_support.{printRows, showCellRow}
 
 usersSql : String

@@ -1,0 +1,21 @@
+-- | Fixture for the boundary row on top-level mutable bindings in
+-- `inlang_test_oracle_test.mdk`: `medaka check` prints `cell : Ref Int`,
+-- `hole : Hole` (a type whose constructor holds a `Ref`) and `arr : Array Int`,
+-- the shapes the row's detector must flag in a `sqlite/lib` module.
+
+cell : Ref Int
+cell = Ref 0
+
+data Hole = Hole (Ref Int)
+
+hole : Hole
+hole = Hole (Ref 0)
+
+arr : Array Int
+arr = arrayFromList [1, 2]
+
+main : <IO> Unit
+main = println (intToString (!cell + heldValue hole + arrayLength arr))
+
+heldValue : Hole -> Int
+heldValue (Hole r) = !r

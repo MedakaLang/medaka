@@ -11,33 +11,13 @@
 
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.select.{
-  Select,
-  SqlExpr(..),
-  CmpOp(..),
-  selectFrom,
-  withWhere,
-  withLimit,
-  withOffset,
-  withOrderBy,
-  query,
-  eGt,
-  eGe,
-  eLt,
-  eEq,
-  eAnd,
-  eOr,
-  eIsNull,
-  eNotNull,
-  eAdd,
-  eMul,
-  eDiv,
-  eMod,
-  eColInt,
-  eColText,
-  eLitI,
-  eLitT,
+import lib.sqlast.{Select}
+import lib.sqlbuild.{
+  eAdd, eAnd, eColInt, eColText, eDiv, eEq, eGe, eGt, eIsNull, eLitI, eLitT,
+  eLt, eMod, eMul, eNotNull, eOr, selectFrom, withLimit, withOffset,
+  withOrderBy, withWhere
 }
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, tOption, t3, tCustom}
 
 data User = User { id : Int, name : String, age : Option Int }

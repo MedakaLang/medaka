@@ -11,7 +11,7 @@
 
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.select.{eEq, eGt, eColText, eLitT, eLitI}
+import lib.sqlbuild.{eColText, eEq, eGt, eLitI, eLitT}
 import lib.aggregate.{
   Agg(..),
   AggQuery,

@@ -6,15 +6,12 @@
 -- then `offset`/`limit`, then decode survivors via a `RowType a`.
 --
 -- Three public surfaces:
---   * Untyped core (`Literal`/`CmpOp`/`SqlExpr`/`Select`) — ships execution.
---   * Phantom `Expr a` smart-constructor layer — zero-cost type safety
---     (`eEq (eColInt "age") (eLitT "x")` is a `medaka check` ERROR).
+--   * Untyped core (`Literal`/`CmpOp`/`SqlExpr`/`Select`, from `lib.sqlast`) — ships execution.
+--   * Phantom `Expr a` smart-constructor layer, in `lib.sqlbuild`; this module's
+--     doctests import the builders they use.
 --   * `render : Select -> Result DbError (String, List Literal)` — an
 --     injection-safe SQL-string projection for the oracle/display (every literal
 --     becomes a `?` placeholder with its value pushed to the ordered bind list).
---
--- Names are deliberately OFF the prelude (`eGt`/`eEq`/`eAnd`/...) so they never
--- collide with `Ord`/`Eq`/`Bool` methods (`gt`/`eq`/`and`/...).
 
 import lib.recordfmt.{
   Cell(..), Collation(..), nthCell, intCell, cellI64, compareValues, realText
@@ -30,6 +27,32 @@ import lib.sqlite.{
   seekTableRow,
 }
 import lib.catalog as C
+import lib.sqlast.{
+  Literal(..),
+  CmpOp(..),
+  ArithOp(..),
+  AggFn(..),
+  SetOp(..),
+  JoinKind(..),
+  ColumnName(..),
+  SqlExpr(..),
+  Join(..),
+  Select(..),
+  Compound(..),
+  bareColumn,
+  qualifiedColumn,
+  columnText,
+  unqualified,
+  selectFromAs,
+  setOpSql,
+  aggFnSql,
+  cmpSql,
+  arithSql,
+  dottedCol,
+  joinKindSql,
+  dirSql,
+  zipAliases,
+}
 import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
@@ -38,7 +61,6 @@ import lib.rowtype.{RowType, rtDecode}
 import list.{reverse, take, drop, sortBy, nub, get, zip, findMap}
 import string.{
   join,
-  split,
   fromChars,
   fromUtf8,
   replaceAll,
@@ -47,815 +69,6 @@ import string.{
   toUpper,
   toLower,
 }
-
--- ---------------------------------------------------------------------------
--- Untyped core
--- ---------------------------------------------------------------------------
-
--- | A literal value that can appear in a query.  Mirrors `Cell` minus the
---   "decoded from a column" provenance.
-public export data Literal =
-  | LInt Int
-  -- An integer literal outside `Int` (above 2^62 - 1 or below -2^62); every
-  -- other integer literal is `LInt`, as with `CInt64`.
-  | LInt64 I64
-  | LText String
-  | LFloat Float
-  | LBlob (Array Int)
-  | LNull
-  deriving (Debug, Eq)
-
--- | A comparison operator.
-public export data CmpOp =
-  | OpEq
-  | OpNe
-  | OpLt
-  | OpLe
-  | OpGt
-  | OpGe
-  deriving (Eq, Debug)
-
--- | An arithmetic operator: `+`, `-`, `*`, `/` (division), `%` (modulo).
-public export data ArithOp =
-  | AAdd
-  | ASub
-  | AMul
-  | ADiv
-  | AMod
-  deriving (Eq, Debug)
-
--- | An aggregate function.  `FnCount` is the only one that may appear with NO
---   operand — that is `COUNT(*)`.
-public export data AggFn =
-  | FnCount
-  | FnSum
-  | FnAvg
-  | FnMin
-  | FnMax
-  deriving (Eq, Debug)
-
--- | A column reference: the table (or alias) it is qualified by, if any, and
---   the column.  `t.c` is `qualifiedColumn "t" "c"`; a lone `c` is
---   `bareColumn "c"`.  Resolution matches the two parts; it never re-splits a
---   string.  Build and match it in record syntax: the eval engine does not
---   take a record type's constructor positionally.
-public export data ColumnName = ColumnName {
-  qualifier : Option String,
-  column : String,
-} deriving (Eq, Debug)
-
--- | An unqualified reference.
-export
-bareColumn : String -> ColumnName
-bareColumn c = ColumnName { qualifier = None, column = c }
-
--- | A reference qualified by a table name or alias.
-export
-qualifiedColumn : String -> String -> ColumnName
-qualifiedColumn t c = ColumnName { qualifier = Some t, column = c }
-
--- | The reference as SQL writes it: `t.c`, or `c` when unqualified.  Every
---   renderer and every error that names a column prints this.
-export
-columnText : ColumnName -> String
-columnText (ColumnName { qualifier = None, column = c }) = c
-columnText (ColumnName { qualifier = (Some t), column = c }) = "\{t}.\{c}"
-
--- | The column of an unqualified reference; `None` for a qualified one.
-export
-unqualified : ColumnName -> Option String
-unqualified (ColumnName { qualifier = None, column = c }) = Some c
-unqualified (ColumnName { qualifier = (Some _) }) = None
-
--- | The reference a typed builder's dotted string denotes: `"t.c"` (exactly
---   one `.`) is `qualifiedColumn "t" "c"`; any other string is one unqualified
---   column name.
-export
-columnNamed : String -> ColumnName
-columnNamed s = match split "." s
-  [t, c] => qualifiedColumn t c
-  _ => bareColumn s
-
--- | `ECol` over a typed builder's dotted string (`columnNamed`).
-export
-dottedCol : String -> SqlExpr
-dottedCol s = ECol (columnNamed s)
-
--- | An untyped boolean/value expression tree.  `ECol`/`ELit` are leaves;
---   `EBin` is a comparison; `EArith` is a numeric binary op; `EAnd`/`EOr`/`ENot`
---   are logical; `EIsNull`/`ENotNull` are the null tests.
---
---   `EAgg fn operand` is a REAL aggregate node: `EAgg FnCount None` is
---   `COUNT(*)` (the `None` operand is what encodes the `*`), `EAgg FnSum (Some e)`
---   is `SUM(e)`.  Because the operand is a full `SqlExpr` — not a bare column
---   name — `sum(price * qty)` is expressible.  An aggregate is legal in the
---   SELECT list, in HAVING, and in ORDER BY; it is REJECTED in WHERE and in a
---   JOIN's ON (compile-time `Err`), and it may not nest inside another aggregate.
---
---   `Eq SqlExpr` is derived: the executor uses structural equality to (a) match a
---   projection/ORDER BY/HAVING sub-expression against a GROUP BY key and (b)
---   dedup the aggregate list, so `count(*)` mentioned in both the select list and
---   ORDER BY is computed once.
---   `EConcat` is `||` string concatenation (NULL if either side is NULL;
---   numbers are coerced to text — SQLite semantics).  `ELike x pat` is `x LIKE
---   pat` (case-insensitive for ASCII only, `%`/`_` wildcards); `NOT LIKE` is
---   just `ENot (ELike ..)`.  `EIn x vs` is `x IN (v1, .., vn)`; `NOT IN` is
---   `ENot (EIn ..)`.  `EInSubquery x q` is `x IN (SELECT …)` — a NON-CORRELATED
---   subquery (`q` may not reference outer-row columns): the executor evaluates
---   `q` ONCE (`materializeSelect`, before the outer row scan), requires it to
---   project EXACTLY ONE column, and rewrites the node to an ordinary `EIn x
---   [literals]` so the same three-valued IN/NULL semantics apply.  `NOT IN
---   (SELECT …)` is `ENot (EInSubquery ..)`.  There is no `EBetween` — `x BETWEEN a AND b` desugars at
---   PARSE time to `EAnd (EBin OpGe x a) (EBin OpLe x b)` (exactly SQLite's own
---   definition), so it needs no new evaluator code and renders/round-trips
---   through the existing AND/comparison machinery.  `ECase` is CASE/WHEN/THEN/
---   ELSE/END (the simple `CASE x WHEN v THEN r` form desugars at parse time to
---   `WHEN x = v THEN r`, so only the searched form is a real node).
---   `ECoalesce` backs both `COALESCE(a, b, ..)` and `IFNULL(a, b)` (`IFNULL` is
---   parsed as a 2-argument `ECoalesce` — SQLite defines it that way).  `EFn`
---   is a scalar string-function call (`LENGTH`/`UPPER`/`LOWER`/`SUBSTR`/`TRIM`/
---   `LTRIM`/`RTRIM`/`REPLACE`); the name is validated at parse time, so
---   `compileFnCall`'s arity fallback is defensive dead code, not a live path.
-public export data SqlExpr =
-  | ECol ColumnName
-  | ELit Literal
-  | EAgg AggFn (Option SqlExpr)
-  | EBin CmpOp SqlExpr SqlExpr
-  | EArith ArithOp SqlExpr SqlExpr
-  | EConcat SqlExpr SqlExpr
-  | EAnd SqlExpr SqlExpr
-  | EOr SqlExpr SqlExpr
-  | ENot SqlExpr
-  | EIsNull SqlExpr
-  | ENotNull SqlExpr
-  | ELike SqlExpr SqlExpr
-  | EIn SqlExpr (List SqlExpr)
-  -- A membership test over a materialized `IN (SELECT …)` result: the
-  -- subquery's column type is the other operand's, as in `x = y`.
-  | EInSet (Option C.ColumnType) SqlExpr (List SqlExpr)
-  | EInSubquery SqlExpr Compound
-  | ECase (List (SqlExpr, SqlExpr)) (Option SqlExpr)
-  | ECoalesce (List SqlExpr)
-  | EFn String (List SqlExpr)
-  deriving (Eq, Debug)
-
--- | The join kind, selecting WHICH rows of the nested loop survive (the combined
---   column layout — `from`-cols then join-cols — is identical for every kind):
---
---     * `JInner` — keep only matched pairs (SQL INNER JOIN); unmatched rows drop.
---     * `JLeft`  — keep every left row, null-padding the RIGHT side when no match
---                  is found (SQL LEFT [OUTER] JOIN).
---     * `JRight` — mirror of `JLeft`: keep every right row, null-padding the LEFT
---                  side when no match is found (SQL RIGHT [OUTER] JOIN).
---     * `JFull`  — union of `JLeft` and `JRight`: matched pairs, plus each
---                  unmatched left (right null) and unmatched right (left null),
---                  once each (SQL FULL [OUTER] JOIN).
---     * `JCross` — the unconditional cartesian product (SQL CROSS JOIN); it has
---                  NO `ON` predicate (the stored `on` is an unused placeholder).
-public export data JoinKind =
-  | JInner
-  | JLeft
-  | JRight
-  | JFull
-  | JCross
-  deriving (Eq, Debug)
-
--- | A single JOIN clause: the joined table, its kind, its optional alias, and
---   its ON predicate.  The ON expression references columns by qualified name
---   (`table.column`, or `alias.column` when the table is aliased) or by an
---   unambiguous bare column name; it is compiled over the COMBINED row (all
---   tables concatenated, `from`-table columns first, then each join's columns in
---   `joins` order).  `alias` is `None` for `JOIN orders …` and `Some "o"` for
---   `JOIN orders o …` / `JOIN orders AS o …`; when set, qualified references to
---   this table MUST use the alias (SQLite's rule — the real name is then hidden).
-public export data Join = Join {
-  table : String,
-  kind : JoinKind,
-  alias : Option String,
-  on : SqlExpr,
-} deriving (Eq, Debug)
-
--- | A whole SELECT — the single query ADT.  One `Select`, one executor
---   (`runPipeline`), running the real SQL evaluation order:
---
---     FROM → JOIN → WHERE → GROUP BY → HAVING → project (SELECT list)
---       → DISTINCT → ORDER BY → LIMIT/OFFSET
---
---   The COMBINED row (when `joins` is non-empty) lays out cells as: all of the
---   `from` table's columns, then each join table's columns in `joins` order.
---
---   `columns` is the PROJECTION expression list (SELECT a+b, count(*) FROM t).
---   The default `[]` means `SELECT *`: in an UNGROUPED query the raw cells pass
---   through decode unchanged (so every pre-unification query stays
---   byte-identical); in a GROUPED query it means the synthetic group row —
---   group-key cells (in `groupBy` order) followed by the aggregate cells.  The
---   `RowType` passed to `query` decodes the PROJECTED row positionally, so it
---   must match the projection's cell order/types.
---
---   `groupBy` is a list of key EXPRESSIONS (not just column names).  A query is
---   AGGREGATE when `groupBy` is non-empty, OR `having` is set, OR an `EAgg`
---   appears anywhere in `columns`/`having`/`orderBy` — matching SQL.  In an
---   aggregate query every non-aggregate projection/HAVING/ORDER BY expression
---   must be built from GROUP BY keys and literals; a bare column that is not a
---   key is an `Err` (SQL's "must appear in the GROUP BY clause" rule) rather
---   than silent garbage.  With no GROUP BY there is exactly ONE group over the
---   whole filtered table (`SELECT count(*) FROM t` = one row, 0 on empty).
---
---   `orderBy` keys are EXPRESSIONS too, so ORDER BY can name an original column,
---   a computed column, or an aggregate — the v1 "ORDER BY cannot reference a
---   computed column" limitation is gone.  Sort keys are evaluated against the
---   pre-projection row (raw row when ungrouped, synthetic group row when
---   grouped), which is exactly what lets `ORDER BY count(*) DESC` work whether
---   or not `count(*)` is in the select list.  Grouped output is key-ascending by
---   default; an explicit `orderBy` sorts on top of that (so it is a deterministic
---   tiebreak, `sortBy` being stable).
---
---   `distinct` is a flag only — `render` reads it to emit `SELECT DISTINCT`,
---   but `query` (unconstrained: no `Eq a`) ignores it entirely. DISTINCT
---   *execution* dedups on the DECODED projected values, which needs `Eq a`,
---   so it lives in the separate `queryDistinct` entry point below. Plain
---   `query` MUST stay unconstrained — don't add `Eq a` here.
---   `fromAlias` is the optional alias of the `from` table (`FROM users u` /
---   `FROM users AS u`).  When `Some`, qualified column references to the `from`
---   table MUST use the alias (`u.name`), not the real name — SQLite's rule.
---
---   `columnAliases` is a per-projection output name (`SELECT a AS x` ⇒ `Some
---   "x"`), positionally parallel to `columns`: the alias at index `i` names the
---   projection at index `i`.  It is `[]` when nothing is aliased (and may be
---   shorter than `columns`, in which case the missing tail is all-`None`).  The
---   executor ignores it entirely — it affects only rendering and
---   `selectColumnNames` (output-column naming), never the computed cells.
-public export data Select = Select {
-  from : String,
-  fromAlias : Option String,
-  joins : List Join,
-  where_ : Option SqlExpr,
-  groupBy : List SqlExpr,
-  having : Option SqlExpr,
-  orderBy : List (SqlExpr, Bool),
-  limit : Option Int,
-  offset : Option Int,
-  distinct : Bool,
-  columns : List SqlExpr,
-  columnAliases : List (Option String),
-} deriving (Eq, Debug)
-
--- | A SQL set operator combining two `selectCore`s.  `OpUnionAll` concatenates
---   (duplicates kept); `OpUnion` concatenates then dedups; `OpIntersect` keeps
---   the rows present in BOTH (deduped); `OpExcept` keeps the left rows absent
---   from the right (deduped).  All four are the SAME precedence and associate
---   LEFT — exactly SQLite.  Row identity is full-row equality with NULLs equal
---   (`cellListEq`), matching SQLite's set-operation semantics.
-public export data SetOp =
-  | OpUnion
-  | OpUnionAll
-  | OpIntersect
-  | OpExcept
-  deriving (Eq, Debug)
-
--- | A compound query: a first `selectCore`, a (possibly empty) left-associative
---   list of `(setOp, selectCore)` arms, and the compound-level `ORDER BY` /
---   `LIMIT` / `OFFSET` that bind to the WHOLE result (SQLite allows these only
---   once, at the very end — never per-arm).  An empty arm list is just a single
---   SELECT with its trailing clauses; `runCompound` and `renderCompound` handle
---   both uniformly.  Positional (not a record): its `orderBy`/`limit`/`offset`
---   slots share names with `Select`'s record fields.
-public export data Compound =
-  Compound Select (List (SetOp, Select)) (List (SqlExpr, Bool)) (Option Int) (Option Int)
-  deriving (Eq, Debug)
-
--- | The canonical SQL keyword for a set operator (`UNION ALL` is two words).
---   Shared by `runCompound`'s column-count error message and the compound
---   renderer so the two never drift.
-export
-setOpSql : SetOp -> String
-setOpSql OpUnion = "UNION"
-setOpSql OpUnionAll = "UNION ALL"
-setOpSql OpIntersect = "INTERSECT"
-setOpSql OpExcept = "EXCEPT"
-
--- ---------------------------------------------------------------------------
--- Phantom type-safe layer: Expr a
---
--- `Expr a` is a zero-cost wrapper around `SqlExpr`; the phantom `a` exists only
--- for the type checker.  Users NEVER construct `MkExpr` directly — the smart
--- constructors below are the entire public surface, and they alone decide the
--- phantom type.  This buys: a comparison forces both sides to the same `a`, a
--- column witness fixes `a`, and the logical ops force `Expr Bool`.
--- ---------------------------------------------------------------------------
-
-public export data Expr a = MkExpr SqlExpr
-
--- | Recover the untyped expression (e.g. to put it in `where_`).
-export
-unExpr : Expr a -> SqlExpr
-unExpr (MkExpr x) = x
-
--- | Wrap an untyped expression at an arbitrary phantom type (internal).
-export
-mkE : SqlExpr -> Expr a
-mkE x = MkExpr x
-
--- Column references, each fixing the phantom witness type.
-export
-eColInt : String -> Expr Int
-eColInt name = MkExpr (dottedCol name)
-
-export
-eColText : String -> Expr String
-eColText name = MkExpr (dottedCol name)
-
-export
-eColFloat : String -> Expr Float
-eColFloat name = MkExpr (dottedCol name)
-
--- | An untyped column reference (when you don't want a witness).
-export
-eCol : String -> Expr a
-eCol name = MkExpr (dottedCol name)
-
--- Literals.
-export
-eLitI : Int -> Expr Int
-eLitI n = MkExpr (ELit (LInt n))
-
-export
-eLitT : String -> Expr String
-eLitT s = MkExpr (ELit (LText s))
-
-export
-eLitF : Float -> Expr Float
-eLitF f = MkExpr (ELit (LFloat f))
-
--- Comparisons: both operands share the phantom `a`, result is `Expr Bool`.
-export
-eEq : Expr a -> Expr a -> Expr Bool
-eEq l r = MkExpr (EBin OpEq (unExpr l) (unExpr r))
-
-export
-eNe : Expr a -> Expr a -> Expr Bool
-eNe l r = MkExpr (EBin OpNe (unExpr l) (unExpr r))
-
-export
-eLt : Expr a -> Expr a -> Expr Bool
-eLt l r = MkExpr (EBin OpLt (unExpr l) (unExpr r))
-
-export
-eLe : Expr a -> Expr a -> Expr Bool
-eLe l r = MkExpr (EBin OpLe (unExpr l) (unExpr r))
-
-export
-eGt : Expr a -> Expr a -> Expr Bool
-eGt l r = MkExpr (EBin OpGt (unExpr l) (unExpr r))
-
-export
-eGe : Expr a -> Expr a -> Expr Bool
-eGe l r = MkExpr (EBin OpGe (unExpr l) (unExpr r))
-
--- Arithmetic combinators: both operands share the phantom `a`, result is
--- `Expr a` (the value stays in the same numeric domain for the type checker).
-export
-eAdd : Expr a -> Expr a -> Expr a
-eAdd l r = MkExpr (EArith AAdd (unExpr l) (unExpr r))
-
-export
-eSub : Expr a -> Expr a -> Expr a
-eSub l r = MkExpr (EArith ASub (unExpr l) (unExpr r))
-
-export
-eMul : Expr a -> Expr a -> Expr a
-eMul l r = MkExpr (EArith AMul (unExpr l) (unExpr r))
-
-export
-eDiv : Expr a -> Expr a -> Expr a
-eDiv l r = MkExpr (EArith ADiv (unExpr l) (unExpr r))
-
-export
-eMod : Expr a -> Expr a -> Expr a
-eMod l r = MkExpr (EArith AMod (unExpr l) (unExpr r))
-
--- | `||` string concatenation.  Typed `String -> String -> String` (the typed
---   layer does not model SQLite's number-to-text coercion — that is a runtime
---   behavior of the untyped evaluator, not something the phantom layer should
---   pretend is type-safe).
-export
-eConcat : Expr String -> Expr String -> Expr String
-eConcat l r = MkExpr (EConcat (unExpr l) (unExpr r))
-
--- | `x LIKE pattern` / `x NOT LIKE pattern` — case-insensitive (ASCII only).
-export
-eLike : Expr String -> Expr String -> Expr Bool
-eLike x pat = MkExpr (ELike (unExpr x) (unExpr pat))
-
-export
-eNotLike : Expr String -> Expr String -> Expr Bool
-eNotLike x pat = MkExpr (ENot (ELike (unExpr x) (unExpr pat)))
-
--- | `x IN (v1, .., vn)` / `x NOT IN (v1, .., vn)`.
-export
-eIn : Expr a -> List (Expr a) -> Expr Bool
-eIn x vs = MkExpr (EIn (unExpr x) (map unExpr vs))
-
-export
-eNotIn : Expr a -> List (Expr a) -> Expr Bool
-eNotIn x vs = MkExpr (ENot (EIn (unExpr x) (map unExpr vs)))
-
--- | `x BETWEEN lo AND hi` / `x NOT BETWEEN lo AND hi` — inclusive, exactly
---   `lo <= x AND x <= hi` (SQLite's own definition; there is no `EBetween`
---   node, see the `SqlExpr` doc comment).
-export
-eBetween : Expr a -> Expr a -> Expr a -> Expr Bool
-eBetween x lo hi =
-  MkExpr
-    (EAnd (EBin OpGe (unExpr x) (unExpr lo)) (EBin OpLe (unExpr x) (unExpr hi)))
-
-export
-eNotBetween : Expr a -> Expr a -> Expr a -> Expr Bool
-eNotBetween x lo hi =
-  MkExpr
-    (ENot
-      (EAnd
-        (EBin OpGe (unExpr x) (unExpr lo))
-        (EBin OpLe (unExpr x) (unExpr hi))))
-
--- | `COALESCE(a, b, ..)` — the first non-NULL argument, or NULL if all are.
-export
-eCoalesce : List (Expr a) -> Expr a
-eCoalesce es = MkExpr (ECoalesce (map unExpr es))
-
--- | `IFNULL(a, b)` — SQLite defines this as exactly `COALESCE(a, b)`.
-export
-eIfNull : Expr a -> Expr a -> Expr a
-eIfNull a b = MkExpr (ECoalesce [unExpr a, unExpr b])
-
--- | Searched `CASE WHEN c1 THEN r1 .. [ELSE re] END`.  There is no typed
---   builder for the simple `CASE x WHEN v THEN r` form — build the equivalent
---   `eEq x v` conditions directly, exactly what the SQL parser desugars to.
-export
-eCase : List (Expr Bool, Expr a) -> Option (Expr a) -> Expr a
-eCase whens els = MkExpr (ECase (map unExprPair whens) (map unExpr els))
-
-unExprPair : (Expr Bool, Expr a) -> (SqlExpr, SqlExpr)
-unExprPair (c, r) = (unExpr c, unExpr r)
-
--- | `TRUE` / `FALSE` — SQLite represents both as the integer literals `1`/`0`.
-export
-eTrue : Expr Bool
-eTrue = MkExpr (ELit (LInt 1))
-
-export
-eFalse : Expr Bool
-eFalse = MkExpr (ELit (LInt 0))
-
--- String scalar functions (SQLite semantics — see the evaluator section below
--- for the exact per-function NULL/coercion rules, verified against `sqlite3`).
-export
-eLength : Expr String -> Expr Int
-eLength s = MkExpr (EFn "LENGTH" [unExpr s])
-
-export
-eUpper : Expr String -> Expr String
-eUpper s = MkExpr (EFn "UPPER" [unExpr s])
-
-export
-eLower : Expr String -> Expr String
-eLower s = MkExpr (EFn "LOWER" [unExpr s])
-
-export
-eTrimSql : Expr String -> Expr String
-eTrimSql s = MkExpr (EFn "TRIM" [unExpr s])
-
-export
-eLtrim : Expr String -> Expr String
-eLtrim s = MkExpr (EFn "LTRIM" [unExpr s])
-
-export
-eRtrim : Expr String -> Expr String
-eRtrim s = MkExpr (EFn "RTRIM" [unExpr s])
-
--- | `substr(s, start)` — 1-indexed, negative `start` counts from the end.
-export
-eSubstr2 : Expr String -> Expr Int -> Expr String
-eSubstr2 s start = MkExpr (EFn "SUBSTR" [unExpr s, unExpr start])
-
--- | `substr(s, start, len)` — see `fnSubstr3`'s doc comment for the exact
---   (verified-against-`sqlite3`) rules for zero/negative `start`/`len`.
-export
-eSubstr3 : Expr String -> Expr Int -> Expr Int -> Expr String
-eSubstr3 s start len =
-  MkExpr (EFn "SUBSTR" [unExpr s, unExpr start, unExpr len])
-
-export
-eReplaceSql : Expr String -> Expr String -> Expr String -> Expr String
-eReplaceSql s from to =
-  MkExpr (EFn "REPLACE" [unExpr s, unExpr from, unExpr to])
-
--- Logical combinators: force `Expr Bool` operands and result.
-export
-eAnd : Expr Bool -> Expr Bool -> Expr Bool
-eAnd l r = MkExpr (EAnd (unExpr l) (unExpr r))
-
-export
-eOr : Expr Bool -> Expr Bool -> Expr Bool
-eOr l r = MkExpr (EOr (unExpr l) (unExpr r))
-
-export
-eNot : Expr Bool -> Expr Bool
-eNot e = MkExpr (ENot (unExpr e))
-
--- Null tests over any column type.
-export
-eIsNull : Expr a -> Expr Bool
-eIsNull e = MkExpr (EIsNull (unExpr e))
-
-export
-eNotNull : Expr a -> Expr Bool
-eNotNull e = MkExpr (ENotNull (unExpr e))
-
--- Aggregate constructors.  These build a REAL `EAgg` node — unlike the legacy
--- `lib.aggregate` `eCountStar`/`eSum`/… builders, which fake an aggregate as an
--- `ECol` whose *name* happens to read "count(*)".  Each takes a full `Expr a`
--- operand, so `aSum (eMul (eColInt "price") (eColInt "qty"))` is `SUM(price*qty)`.
--- The phantom result type follows SQL: COUNT is an Int, AVG is a Float, and
--- SUM/MIN/MAX stay in the operand's domain.
-
--- | `COUNT(*)` — counts rows, NULLs included.  The only operand-less aggregate.
-export
-aCountStar : Expr Int
-aCountStar = MkExpr (EAgg FnCount None)
-
--- | `COUNT(e)` — counts the rows where `e` is non-NULL.
-export
-aCount : Expr a -> Expr Int
-aCount e = MkExpr (EAgg FnCount (Some (unExpr e)))
-
-export
-aSum : Expr a -> Expr a
-aSum e = MkExpr (EAgg FnSum (Some (unExpr e)))
-
-export
-aAvg : Expr a -> Expr Float
-aAvg e = MkExpr (EAgg FnAvg (Some (unExpr e)))
-
-export
-aMin : Expr a -> Expr a
-aMin e = MkExpr (EAgg FnMin (Some (unExpr e)))
-
-export
-aMax : Expr a -> Expr a
-aMax e = MkExpr (EAgg FnMax (Some (unExpr e)))
-
--- ---------------------------------------------------------------------------
--- Select builders
--- ---------------------------------------------------------------------------
-
--- | A bare SELECT over a table: no WHERE, no GROUP BY, no ORDER BY, no
---   limit/offset.
-export
-selectFrom : String -> Select
-selectFrom tbl = selectFromAs tbl None
-
--- | A bare SELECT over a table with an optional alias (`FROM tbl AS a`).
---   `selectFrom tbl` is `selectFromAs tbl None`.
-export
-selectFromAs : String -> Option String -> Select
-selectFromAs tbl alias = Select {
-  from = tbl,
-  fromAlias = alias,
-  joins = [],
-  where_ = None,
-  groupBy = [],
-  having = None,
-  orderBy = [],
-  limit = None,
-  offset = None,
-  distinct = False,
-  columns = [],
-  columnAliases = [],
-}
-
--- | Attach an alias to the `from` table of an existing `Select`.
-export
-withFromAlias : Option String -> Select -> Select
-withFromAlias alias sel = { sel | fromAlias = alias }
-
--- | Append an INNER JOIN of `tbl` with the type-safe `on` predicate.  Joins are
---   applied in call order (each appends), so the combined row lays out the
---   `from` columns first, then each joined table's columns in this order.  The
---   phantom `Expr Bool` is stripped here, exactly like `withWhere`.
-export
-innerJoin : String -> Expr Bool -> Select -> Select
-innerJoin tbl onExpr sel = innerJoinAs tbl None onExpr sel
-
--- | Append an INNER JOIN with an optional table alias (`JOIN tbl AS a ON …`).
---   `innerJoin` is `innerJoinAs tbl None`.  When aliased, the `on` predicate (and
---   the rest of the query) references this table's columns through the alias.
-export
-innerJoinAs : String -> Option String -> Expr Bool -> Select -> Select
-innerJoinAs tbl alias onExpr sel = { sel |
-  joins =
-    sel.joins
-      ++ [
-        Join {
-          table = tbl,
-          kind = JInner,
-          alias = alias,
-          on = unExpr onExpr,
-        },
-      ],
-}
-
--- | Append a LEFT [OUTER] JOIN of `tbl` with the type-safe `on` predicate.
---   Every row of the accumulated left side is kept: when no right row matches
---   `on`, the joined table's columns are null-padded instead of dropping the
---   row.  Decode a LEFT-joined table's columns via `tOption` (see
---   `lib.rowtype`) since they may be `CNull` when unmatched.
-export
-leftJoin : String -> Expr Bool -> Select -> Select
-leftJoin tbl onExpr sel = leftJoinAs tbl None onExpr sel
-
--- | Append a LEFT [OUTER] JOIN with an optional table alias.  `leftJoin` is
---   `leftJoinAs tbl None`.
-export
-leftJoinAs : String -> Option String -> Expr Bool -> Select -> Select
-leftJoinAs tbl alias onExpr sel = { sel |
-  joins =
-    sel.joins
-      ++ [
-        Join {
-          table = tbl,
-          kind = JLeft,
-          alias = alias,
-          on = unExpr onExpr,
-        },
-      ],
-}
-
--- | Append a RIGHT [OUTER] JOIN of `tbl` with the type-safe `on` predicate.
---   The mirror of `leftJoin`: every row of `tbl` is kept, and when no row of the
---   accumulated left side matches `on`, the LEFT columns are null-padded instead
---   of dropping the row.  The combined column layout is unchanged (`from` columns
---   first, then this table's) — only which side goes NULL differs from `leftJoin`.
-export
-rightJoin : String -> Expr Bool -> Select -> Select
-rightJoin tbl onExpr sel = rightJoinAs tbl None onExpr sel
-
--- | Append a RIGHT [OUTER] JOIN with an optional table alias.  `rightJoin` is
---   `rightJoinAs tbl None`.
-export
-rightJoinAs : String -> Option String -> Expr Bool -> Select -> Select
-rightJoinAs tbl alias onExpr sel = { sel |
-  joins =
-    sel.joins
-      ++ [
-        Join {
-          table = tbl,
-          kind = JRight,
-          alias = alias,
-          on = unExpr onExpr,
-        },
-      ],
-}
-
--- | Append a FULL [OUTER] JOIN of `tbl` with the type-safe `on` predicate — the
---   union of `leftJoin` and `rightJoin`: matched pairs, every unmatched left row
---   (right null-padded), and every unmatched right row (left null-padded), once
---   each.  Combined column layout is unchanged.
-export
-fullJoin : String -> Expr Bool -> Select -> Select
-fullJoin tbl onExpr sel = fullJoinAs tbl None onExpr sel
-
--- | Append a FULL [OUTER] JOIN with an optional table alias.  `fullJoin` is
---   `fullJoinAs tbl None`.
-export
-fullJoinAs : String -> Option String -> Expr Bool -> Select -> Select
-fullJoinAs tbl alias onExpr sel = { sel |
-  joins =
-    sel.joins
-      ++ [
-        Join {
-          table = tbl,
-          kind = JFull,
-          alias = alias,
-          on = unExpr onExpr,
-        },
-      ],
-}
-
--- | Append a CROSS JOIN of `tbl` — the unconditional cartesian product, with NO
---   `ON` predicate.  A placeholder `on` (`ELit (LInt 1)`) is stored but never
---   evaluated (the executor produces the full product for `JCross`) and never
---   rendered (the SQL/round-trip renderers omit `ON` for a CROSS join).
-export
-crossJoin : String -> Select -> Select
-crossJoin tbl sel = crossJoinAs tbl None sel
-
--- | Append a CROSS JOIN with an optional table alias.  `crossJoin` is
---   `crossJoinAs tbl None`.
-export
-crossJoinAs : String -> Option String -> Select -> Select
-crossJoinAs tbl alias sel = { sel |
-  joins =
-    sel.joins
-      ++ [
-        Join {
-          table = tbl,
-          kind = JCross,
-          alias = alias,
-          on = ELit (LInt 1),
-        },
-      ],
-}
-
--- | Attach a typed `Expr Bool` predicate as the WHERE clause.  The phantom
---   wrapper is stripped here — this is the type-safe boundary at which an
---   `Expr Bool` becomes an untyped `SqlExpr`.
-export
-withWhere : Expr Bool -> Select -> Select
-withWhere e sel = { sel | where_ = Some (unExpr e) }
-
-export
-withLimit : Int -> Select -> Select
-withLimit n sel = { sel | limit = Some n }
-
-export
-withOffset : Int -> Select -> Select
-withOffset n sel = { sel | offset = Some n }
-
--- | Order the results by `col`, ascending when `asc = True`, descending when
---   `asc = False`.  Sorting applies BEFORE offset/limit, matching SQL semantics.
---   Multi-column ORDER BY: each call APPENDS a key, so the first call is the
---   primary sort key, the second breaks ties on the first, etc. — matching
---   `ORDER BY a ASC, b DESC` when chained `withOrderBy "a" True |> withOrderBy "b" False`.
---   Sugar for `withOrderByExpr (dottedCol col)`.
-export
-withOrderBy : String -> Bool -> Select -> Select
-withOrderBy col asc sel =
-  { sel | orderBy = sel.orderBy ++ [(dottedCol col, asc)] }
-
--- | Order by an arbitrary EXPRESSION — a computed column (`ORDER BY price*qty`)
---   or an aggregate (`ORDER BY count(*) DESC`).  Appends, exactly like
---   `withOrderBy`.  In an aggregate query the expression must be built from
---   GROUP BY keys, aggregates, and literals; otherwise it is an `Err` at
---   execution, matching SQL.  The key need NOT appear in the select list.
-export
-withOrderByExpr : SqlExpr -> Bool -> Select -> Select
-withOrderByExpr e asc sel = { sel | orderBy = sel.orderBy ++ [(e, asc)] }
-
--- | GROUP BY the named columns (left-to-right key order).  Sugar for
---   `withGroupExprs (map dottedCol cols)`.
-export
-withGroupCols : List String -> Select -> Select
-withGroupCols cols sel = { sel | groupBy = map dottedCol cols }
-
--- | GROUP BY arbitrary key EXPRESSIONS (e.g. `GROUP BY salary / 1000`).  Any
---   non-aggregate projection / HAVING / ORDER BY expression must then be built
---   from these keys (structurally) plus literals.
-export
-withGroupExprs : List SqlExpr -> Select -> Select
-withGroupExprs es sel = { sel | groupBy = es }
-
--- | Attach a HAVING predicate — a filter over the GROUPED rows, so it may
---   reference aggregates (`aCountStar`, `aSum …`) and GROUP BY keys.  Setting a
---   HAVING makes the query an aggregate query even with no GROUP BY, matching SQL.
---
---   NAME: deliberately NOT `withHaving` — `lib.aggregate` already exports that
---   for the legacy `AggQuery`, and a module importing both would collide.
-export
-withHavingPred : Expr Bool -> Select -> Select
-withHavingPred e sel = { sel | having = Some (unExpr e) }
-
--- | Mark the SELECT as DISTINCT: `render` emits `SELECT DISTINCT`, and
---   `queryDistinct` dedups the DECODED, projected rows (see `Select.distinct`
---   doc comment for why this needs a separate `Eq a`-constrained entry point
---   rather than living on plain `query`).
-export
-withDistinct : Select -> Select
-withDistinct sel = { sel | distinct = True }
-
--- | Set the PROJECTION column list (`SELECT <e1>, <e2>, … FROM …`).  The list is
---   heterogeneous (a projection may mix `Expr Int`, `Expr String`, …), so it
---   takes UNTYPED `SqlExpr`s rather than `List (Expr a)` — the caller erases the
---   phantom with `unExpr` (or the `col`-style helpers). The `RowType` passed to
---   `query` is the type-safe decode boundary and MUST match this list
---   positionally (same count, same cell types, same order). An empty list keeps
---   the default `SELECT *` behaviour (raw cells pass through unchanged).
---
---   Example: `withColumns [unExpr (eAdd (eColInt "a") (eColInt "b")), unExpr (eColText "name")]`.
-export
-withColumns : List SqlExpr -> Select -> Select
-withColumns cols sel =
-  { sel | columns = cols, columnAliases = map (_ => None) cols }
-
--- | Set the PROJECTION column list WITH per-column output aliases (`SELECT e1 AS
---   x, e2 FROM …`).  Each element is `(expr, Some name)` for an aliased column or
---   `(expr, None)` for an unaliased one; the alias flows into rendering and
---   `selectColumnNames` but the executor treats the projection exactly as
---   `withColumns` would.
-export
-withColumnsAliased : List (SqlExpr, Option String) -> Select -> Select
-withColumnsAliased cols sel =
-  { sel | columns = map fst cols, columnAliases = map snd cols }
 
 -- ---------------------------------------------------------------------------
 -- render : injection-safe SQL projection
@@ -930,15 +143,6 @@ renderColumnAliasedParts ((e, a) :: rest) = do
   (restParts, restBinds) <- renderColumnAliasedParts rest
   Ok ("\{sql}\{suffix}" :: restParts, binds ++ restBinds)
 
--- Pair each expression with its alias, padding a short/empty alias list with
--- `None` so the two lists need not be kept in lockstep by every caller.
-zipAliases : List SqlExpr ->
-  List (Option String) ->
-  List (SqlExpr, Option String)
-zipAliases [] _ = []
-zipAliases (e :: es) [] = (e, None) :: zipAliases es []
-zipAliases (e :: es) (a :: arest) = (e, a) :: zipAliases es arest
-
 -- Render an optional alias as a ` AS <name>` suffix.  The name is identifier-
 -- charset-asserted, exactly like a table/column name, so an illegal alias is an
 -- `Err` rather than injected verbatim.
@@ -982,13 +186,6 @@ renderJoinOn _ e = do
   (onSql, onBinds) <- renderExpr e
   Ok (" ON \{onSql}", onBinds)
 
-joinKindSql : JoinKind -> String
-joinKindSql JInner = "INNER JOIN"
-joinKindSql JLeft = "LEFT JOIN"
-joinKindSql JRight = "RIGHT JOIN"
-joinKindSql JFull = "FULL JOIN"
-joinKindSql JCross = "CROSS JOIN"
-
 -- The limit/offset clause is rendered as text + its (ordered) binds.  We keep
 -- the placeholders parameterized too (LIMIT ? / OFFSET ?) for uniformity.
 -- `limOff` is just the text; binds are appended by the caller.
@@ -1018,9 +215,8 @@ renderOrderByParts : List (SqlExpr, Bool) ->
 renderOrderByParts [] = Ok ([], [])
 renderOrderByParts ((e, asc) :: rest) = do
   (sql, binds) <- renderExpr e
-  let dir = if asc then "ASC" else "DESC"
   (restParts, restBinds) <- renderOrderByParts rest
-  Ok ("\{sql} \{dir}" :: restParts, binds ++ restBinds)
+  Ok ("\{sql} \{dirSql asc}" :: restParts, binds ++ restBinds)
 
 limOffSql : String -> String
 limOffSql s = s
@@ -1114,7 +310,7 @@ renderBinary opSql l r = do
 
 -- Render a subquery `Compound` to PLACEHOLDER SQL (reusing `render` per arm), for
 -- the `EInSubquery` case of the injection-safe `render`/`renderExpr` projection.
--- The INLINE round-trip renderer lives in lib.sqlstmt (`renderCompound`); this is
+-- The INLINE round-trip renderer lives in lib.sqlrender (`renderCompound`); this is
 -- its `?`-placeholder sibling, kept here so `render` stays TOTAL on a subquery.
 renderCompoundParam : Compound -> Result DbError (String, List Literal)
 renderCompoundParam (Compound first rest ob lm off) = do
@@ -1134,33 +330,6 @@ renderSetArmsParam ((op, sel) :: rest) = do
   (ssql, sbinds) <- render sel
   (rsql, rbinds) <- renderSetArmsParam rest
   Ok (" \{setOpSql op} \{ssql}\{rsql}", sbinds ++ rbinds)
-
--- | The canonical SQL name of an aggregate function.  Rendering `EAgg` through
---   this reproduces exactly the strings the legacy `lib.aggregate.aggName` puns
---   on (`count(*)`, `sum(salary)`, …) — so the render output of a shimmed
---   `AggQuery` and a native `Select` agree.
-export
-aggFnSql : AggFn -> String
-aggFnSql FnCount = "count"
-aggFnSql FnSum = "sum"
-aggFnSql FnAvg = "avg"
-aggFnSql FnMin = "min"
-aggFnSql FnMax = "max"
-
-arithSql : ArithOp -> String
-arithSql AAdd = "+"
-arithSql ASub = "-"
-arithSql AMul = "*"
-arithSql ADiv = "/"
-arithSql AMod = "%"
-
-cmpSql : CmpOp -> String
-cmpSql OpEq = "="
-cmpSql OpNe = "<>"
-cmpSql OpLt = "<"
-cmpSql OpLe = "<="
-cmpSql OpGt = ">"
-cmpSql OpGe = ">="
 
 -- | A valid (possibly qualified) column reference for the placeholder render:
 --   the column, and the qualifier when there is one, each a plain name (the
@@ -3928,13 +3097,13 @@ decodeCells rt (cells :: rest) acc = do
 
 -- | A simple WHERE with one comparison: the literal becomes `?` + one bind.
 --
--- > renderShow (render (withWhere (eGt (eColInt "age") (eLitI 18)) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EBin OpGt (dottedCol "age") (ELit (LInt 18))) }))
 -- "SELECT * FROM users WHERE (age > ?) ## [LInt 18]"
 --
 -- Arithmetic in a WHERE comparison renders parenthesized, inner op first; each
 -- literal is a `?` bind, ordered left-to-right (the `+` operand before the `>`).
 --
--- > renderShow (render (withWhere (eGt (eAdd (eColInt "age") (eLitI 5)) (eLitI 30)) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EBin OpGt (EArith AAdd (dottedCol "age") (ELit (LInt 5))) (ELit (LInt 30))) }))
 -- "SELECT * FROM users WHERE ((age + ?) > ?) ## [LInt 5, LInt 30]"
 --
 -- Nested AND with a NOT NULL test, plus LIMIT/OFFSET — binds are ordered
@@ -3950,77 +3119,77 @@ decodeCells rt (cells :: rest) acc = do
 --
 -- A bare select (no where/limit/offset) has empty binds.
 --
--- > renderShow (render (selectFrom "notes"))
+-- > renderShow (render (selectFromAs "notes" None))
 -- "SELECT * FROM notes ## []"
 --
 -- A table alias renders as ` AS <name>`, and a per-column output alias too; the
 -- literal is still a `?` bind, never inlined.
 --
--- > renderShow (render (withWhere (eGt (eCol "u.age") (eLitI 20)) (withColumnsAliased [(unExpr (eColText "name"), Some "who")] (selectFromAs "users" (Some "u")))))
+-- > renderShow (render ({ selectFromAs "users" (Some "u") | where_ = Some (EBin OpGt (dottedCol "u.age") (ELit (LInt 20))), columns = [dottedCol "name"], columnAliases = [Some "who"] }))
 -- "SELECT name AS who FROM users AS u WHERE (u.age > ?) ## [LInt 20]"
 --
 -- An invalid alias is rejected exactly like any other identifier.
 --
--- > renderShow (render (withColumnsAliased [(unExpr (eColText "name"), Some "bad name")] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [dottedCol "name"], columnAliases = [Some "bad name"] }))
 -- "ERR render: invalid alias: bad name"
 --
 -- An invalid identifier is rejected (never inlined).
 --
--- > renderShow (render (selectFrom "bad name"))
+-- > renderShow (render (selectFromAs "bad name" None))
 -- "ERR render: invalid table name: bad name"
 --
 -- ORDER BY ASC: clause appears after WHERE, before LIMIT/OFFSET.
 --
--- > renderShow (render (withOrderBy "age" True (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | orderBy = [(dottedCol "age", True)] }))
 -- "SELECT * FROM users ORDER BY age ASC ## []"
 --
 -- ORDER BY DESC combined with WHERE: ORDER BY follows WHERE.
 --
--- > renderShow (render (withOrderBy "age" False (withWhere (eGt (eColInt "age") (eLitI 0)) (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EBin OpGt (dottedCol "age") (ELit (LInt 0))), orderBy = [(dottedCol "age", False)] }))
 -- "SELECT * FROM users WHERE (age > ?) ORDER BY age DESC ## [LInt 0]"
 --
 -- ORDER BY before LIMIT (proves clause ordering: WHERE ORDER LIMIT OFFSET).
 --
--- > renderShow (render (withOrderBy "age" True (withLimit 5 (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | limit = Some 5, orderBy = [(dottedCol "age", True)] }))
 -- "SELECT * FROM users ORDER BY age ASC LIMIT ? ## [LInt 5]"
 --
--- Multi-column ORDER BY: each `withOrderBy` call appends a key, so chaining
--- `withOrderBy "age" True` then `withOrderBy "name" False` renders "age ASC,
--- name DESC" — primary key first, comma-separated.
+-- Multi-column ORDER BY: each pair of `orderBy` is one key, `True` for ASC, so
+-- `[(age, True), (name, False)]` renders "age ASC, name DESC" — primary key
+-- first, comma-separated.
 --
--- > renderShow (render (withOrderBy "name" False (withOrderBy "age" True (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | orderBy = [(dottedCol "age", True), (dottedCol "name", False)] }))
 -- "SELECT * FROM users ORDER BY age ASC, name DESC ## []"
 --
 -- A 2-table INNER JOIN renders the join clause (with a qualified-column ON)
 -- before WHERE; ON binds precede WHERE binds.
 --
--- > renderShow (render (withWhere (eGt (eColInt "orders.amount") (eLitI 100)) (innerJoin "orders" (eEq (eColInt "users.id") (eColInt "orders.uid")) (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | joins = [Join { table = "orders", kind = JInner, alias = None, on = EBin OpEq (dottedCol "users.id") (dottedCol "orders.uid") }], where_ = Some (EBin OpGt (dottedCol "orders.amount") (ELit (LInt 100))) }))
 -- "SELECT * FROM users INNER JOIN orders ON (users.id = orders.uid) WHERE (orders.amount > ?) ## [LInt 100]"
 --
 -- A 3-table chained INNER JOIN renders both join clauses in order, then ORDER BY.
 --
--- > renderShow (render (withOrderBy "tc.cid" True (innerJoin "tc" (eEq (eColInt "tb.bid") (eColInt "tc.bref")) (innerJoin "tb" (eEq (eColInt "ta.aid") (eColInt "tb.aref")) (selectFrom "ta")))))
+-- > renderShow (render ({ selectFromAs "ta" None | joins = [Join { table = "tb", kind = JInner, alias = None, on = EBin OpEq (dottedCol "ta.aid") (dottedCol "tb.aref") }, Join { table = "tc", kind = JInner, alias = None, on = EBin OpEq (dottedCol "tb.bid") (dottedCol "tc.bref") }], orderBy = [(dottedCol "tc.cid", True)] }))
 -- "SELECT * FROM ta INNER JOIN tb ON (ta.aid = tb.aref) INNER JOIN tc ON (tb.bid = tc.bref) ORDER BY tc.cid ASC ## []"
 --
--- `withDistinct` inserts `DISTINCT` right after `SELECT`; the rest of the
+-- `distinct = True` inserts `DISTINCT` right after `SELECT`; the rest of the
 -- clause order (WHERE, ORDER BY, LIMIT/OFFSET) is unaffected. Note `render`
 -- ONLY affects the emitted SQL text (for the oracle/display) — execution of
 -- DISTINCT semantics goes through `queryDistinct`, not `render`/`query`.
 --
--- > renderShow (render (withOrderBy "age" True (withDistinct (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | distinct = True, orderBy = [(dottedCol "age", True)] }))
 -- "SELECT DISTINCT * FROM users ORDER BY age ASC ## []"
 --
--- A non-empty `withColumns` list renders `SELECT <e1>, <e2>, …` (comma-joined,
+-- A non-empty `columns` list renders `SELECT <e1>, <e2>, …` (comma-joined,
 -- each via the expr renderer) instead of `SELECT *`; column binds precede WHERE
 -- binds. Empty (`SELECT *`) is unchanged (all doctests above).
 --
--- > renderShow (render (withColumns [unExpr (eAdd (eColInt "a") (eColInt "b")), unExpr (eColText "name")] (selectFrom "t")))
+-- > renderShow (render ({ selectFromAs "t" None | columns = [EArith AAdd (dottedCol "a") (dottedCol "b"), dottedCol "name"], columnAliases = [None, None] }))
 -- "SELECT (a + b), name FROM t ## []"
 --
 -- An aggregate renders as its canonical SQL text: `count(*)` for the operand-less
 -- `EAgg FnCount None`, `sum(<expr>)` for the rest. GROUP BY follows WHERE.
 --
--- > renderShow (render (withColumns [unExpr (eColText "dept"), unExpr aCountStar] (withGroupCols ["dept"] (selectFrom "emp"))))
+-- > renderShow (render ({ selectFromAs "emp" None | groupBy = [dottedCol "dept"], columns = [dottedCol "dept", EAgg FnCount None], columnAliases = [None, None] }))
 -- "SELECT dept, count(*) FROM emp GROUP BY dept ## []"
 --
 -- Full clause order: SELECT … FROM … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT.
@@ -4032,35 +3201,35 @@ decodeCells rt (cells :: rest) acc = do
 -- ORDER BY on a COMPUTED column — the retired v1 limitation. Sort keys are
 -- expressions, so they render (and carry binds) exactly like any other.
 --
--- > renderShow (render (withOrderByExpr (unExpr (eMul (eColInt "price") (eColInt "qty"))) False (selectFrom "orders")))
+-- > renderShow (render ({ selectFromAs "orders" None | orderBy = [(EArith AMul (dottedCol "price") (dottedCol "qty"), False)] }))
 -- "SELECT * FROM orders ORDER BY (price * qty) DESC ## []"
 --
 -- An aggregate over an EXPRESSION (`sum(price * qty)`) — the legacy `Agg` could
 -- only aggregate a bare column name.
 --
--- > renderShow (render (withColumns [unExpr (aSum (eMul (eColInt "price") (eColInt "qty")))] (selectFrom "orders")))
+-- > renderShow (render ({ selectFromAs "orders" None | columns = [EAgg FnSum (Some (EArith AMul (dottedCol "price") (dottedCol "qty")))], columnAliases = [None] }))
 -- "SELECT sum((price * qty)) FROM orders ## []"
 --
 -- `||` concatenation, `LIKE`, `IN`, `BETWEEN` (which renders as the AND-of-
 -- comparisons it desugars to — see the `SqlExpr` doc comment), `COALESCE`, and
 -- a scalar string function all render with their own `?`-bind literals.
 --
--- > renderShow (render (withColumns [unExpr (eConcat (eColText "first") (eLitT " "))] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [EConcat (dottedCol "first") (ELit (LText " "))], columnAliases = [None] }))
 -- "SELECT (first || ?) FROM users ## [LText  ]"
 --
--- > renderShow (render (withWhere (eLike (eColText "name") (eLitT "a%")) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (ELike (dottedCol "name") (ELit (LText "a%"))) }))
 -- "SELECT * FROM users WHERE (name LIKE ?) ## [LText a%]"
 --
--- > renderShow (render (withWhere (eIn (eColInt "age") [eLitI 20, eLitI 30]) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EIn (dottedCol "age") [ELit (LInt 20), ELit (LInt 30)]) }))
 -- "SELECT * FROM users WHERE (age IN (?, ?)) ## [LInt 20, LInt 30]"
 --
--- > renderShow (render (withWhere (eBetween (eColInt "age") (eLitI 20) (eLitI 30)) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EAnd (EBin OpGe (dottedCol "age") (ELit (LInt 20))) (EBin OpLe (dottedCol "age") (ELit (LInt 30)))) }))
 -- "SELECT * FROM users WHERE ((age >= ?) AND (age <= ?)) ## [LInt 20, LInt 30]"
 --
--- > renderShow (render (withColumns [unExpr (eCoalesce [eColText "nick", eColText "name"])] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [ECoalesce [dottedCol "nick", dottedCol "name"]], columnAliases = [None] }))
 -- "SELECT coalesce(nick, name) FROM users ## []"
 --
--- > renderShow (render (withColumns [unExpr (eUpper (eColText "name"))] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [EFn "UPPER" [dottedCol "name"]], columnAliases = [None] }))
 -- "SELECT upper(name) FROM users ## []"
 export
 renderShow : Result DbError (String, List Literal) -> String
@@ -4068,41 +3237,39 @@ renderShow (Err e) = "ERR \{e}"
 renderShow (Ok (sql, binds)) = "\{sql} ## \{showBinds binds}"
 
 andLimitSel : Select
-andLimitSel =
-  withOffset
-    5
-    (withLimit
-      10
-      (withWhere
-        (eAnd (eGt (eColInt "age") (eLitI 18)) (eNotNull (eColInt "email")))
-        (selectFrom "users")))
+andLimitSel = { selectFromAs "users" None |
+  where_ =
+    Some
+      (EAnd
+        (EBin OpGt (dottedCol "age") (ELit (LInt 18)))
+        (ENotNull (dottedCol "email"))),
+  limit = Some 10,
+  offset = Some 5,
+}
 
 -- `SELECT dept, count(*) FROM emp WHERE active = 1 GROUP BY dept
 --  HAVING count(*) > 2 ORDER BY count(*) DESC LIMIT 5` — every clause at once.
 topDepts : Select
-topDepts =
-  withLimit
-    5
-    (withOrderByExpr
-      (unExpr aCountStar)
-      False
-      (withHavingPred
-        (eGt aCountStar (eLitI 2))
-        (withColumns
-          [unExpr (eColText "dept"), unExpr aCountStar]
-          (withGroupCols
-            ["dept"]
-            (withWhere
-              (eEq (eColInt "active") (eLitI 1))
-              (selectFrom "emp"))))))
+topDepts = { selectFromAs "emp" None |
+  columns = [dottedCol "dept", EAgg FnCount None],
+  columnAliases = [None, None],
+  where_ = Some (EBin OpEq (dottedCol "active") (ELit (LInt 1))),
+  groupBy = [dottedCol "dept"],
+  having = Some (EBin OpGt (EAgg FnCount None) (ELit (LInt 2))),
+  orderBy = [(EAgg FnCount None, False)],
+  limit = Some 5,
+}
 
 orNullSel : Select
-orNullSel =
-  withWhere
-    (eAnd
-      (eOr (eEq (eColText "a") (eLitT "hi")) (eLt (eColInt "b") (eLitI 3)))
-      (eIsNull (eColInt "c")))
-    (selectFrom "t")
+orNullSel = { selectFromAs "t" None |
+  where_ =
+    Some
+      (EAnd
+        (EOr
+          (EBin OpEq (dottedCol "a") (ELit (LText "hi")))
+          (EBin OpLt (dottedCol "b") (ELit (LInt 3))))
+        (EIsNull (dottedCol "c"))),
+}
 
 -- Render a bind list as `[LInt 18, LInt 10]` (Debug-independent).
 showBinds : List Literal -> String

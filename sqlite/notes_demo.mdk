@@ -11,10 +11,11 @@
 import lib.dbfile.{load, transact}
 import lib.recordfmt.{Cell}
 import lib.rowtype.{tCells}
-import lib.sqlexec.{run}
+import lib.sqlast.{Stmt}
+import lib.sqlparse.{parseStmt}
+import lib.sqlexec.{queryString, run}
 import lib.sqlite.{Db}
 import lib.dberror.{DbError}
-import lib.sqlstmt.{Stmt, parseStmt, queryString}
 import demo_support.{showCellRow}
 
 -- The statements that record the note: the table is created when the file has

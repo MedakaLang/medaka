@@ -88,6 +88,14 @@ import test.sql_corpus.{
   corpus,
   declinedGrammar,
   declinedStatements,
+  frontClockWords,
+  frontCore,
+  frontGrammar,
+  frontInternal,
+  frontLaterItemTexts,
+  frontLaterItemsDeclined,
+  frontQuotedNames,
+  frontRenderDivergences,
   kwPositions,
   kwPositionCases,
   corpusSeeds,
@@ -158,6 +166,7 @@ sharedDemos = [
   ("sqlite/update_demo.mdk", []),
   ("sqlite/update_expr_demo.mdk", ["--allow-internal"]),
   ("sqlite/dml_probe.mdk", []),
+  ("sqlite/sqlparse_probe.mdk", []),
 ]
 
 sharedBuildsCell : Ref (Option (List (String, Result String String)))
@@ -1894,6 +1903,7 @@ corpusClasses = [
   ("Kw", Kw),
   ("ResultRef", ResultRef),
   ("Refusal", Refusal),
+  ("Front", Front),
 ]
 
 -- How many neighbours of a sorted list are equal.
@@ -1960,6 +1970,20 @@ test "corpus: every class is non-empty, free of duplicates and on declared seeds
 -- `unopenableSeeds` are the corpus's claim about the same facts, and each row
 -- below names the seed it fails on.
 
+-- The shell lines every seed-driven script starts with, run with `d` the scratch
+-- directory and `seeds` the seed scripts (`-- SEED <name>` headers): split the
+-- scripts into `seed.<name>.sql` files, then build `base.<name>.db` from each.
+seedSplitLine : String
+seedSplitLine =
+  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'"
+
+seedPreamble : String
+seedPreamble = join "\n" [
+  "mkdir -p \"$d\"",
+  seedSplitLine,
+  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+]
+
 -- `$1` is the scratch directory, `$2` the seed scripts.  One line per seed:
 -- name, indexes, `COLLATE` tables, defaults, other entries, journal mode,
 -- encoding, the first line of the integrity check.
@@ -1967,7 +1991,7 @@ seedFactsScript : String
 seedFactsScript = join "\n" [
   "d=$1; seeds=$2",
   "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
+  seedSplitLine,
   "q() { sqlite3 \"$db\" \"$1\" 2>/dev/null < /dev/null || echo '?'; }",
   "for f in \"$d\"/seed.*.sql; do",
   "  n=${f##*/seed.}; n=${n%.sql}; db=\"$d/facts.$n.db\"",
@@ -2851,9 +2875,7 @@ corpusTimeoutSeconds = 1500
 corpusDiffScript : String
 corpusDiffScript = join "\n" [
   "cli=$1; d=$2; seeds=$3; shift 3",
-  "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
-  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  seedPreamble,
   "n=0",
   "while [ $# -ge 2 ]; do",
   "  seed=$1; stmt=$2; shift 2; n=$((n+1)); b=\"$d/base.$seed.db\"",
@@ -2914,7 +2936,9 @@ keptRefusals =
 -- A bare `CURRENT_DATE`, `CURRENT_TIME` or `CURRENT_TIMESTAMP` in any term
 -- position is the clock to `sqlite3` and a refusal here, whether or not the table
 -- has a column spelled so.  The row below runs each on a table that has one and
--- grades the refusal, and that the file is left byte for byte as it was.
+-- grades the refusal, and that the file is left byte for byte as it was.  The
+-- later items of an `IN` list, of a function's arguments and of a `CASE` are
+-- terms too: the refusal is the one the first item gets, not a parse error.
 clockTermStatements : List String
 clockTermStatements = [
   "DELETE FROM t WHERE current_date IS NULL",
@@ -2933,6 +2957,18 @@ clockTermStatements = [
   "SELECT CASE WHEN x = 1 THEN 2 ELSE current_date END FROM t",
   "SELECT current_time FROM t",
   "INSERT INTO t(x) VALUES (current_timestamp)",
+  "SELECT x FROM t WHERE x IN (1, current_date)",
+  "SELECT x FROM t WHERE x NOT IN (1, 2, current_time)",
+  "SELECT x FROM t WHERE coalesce(x, current_timestamp) = 1",
+  "SELECT x FROM t WHERE ifnull(x, current_date) = 1",
+  "SELECT x FROM t WHERE substr(x, 1, current_date) = 1",
+  "SELECT x FROM t WHERE replace(x, x, current_time) = 1",
+  "SELECT x FROM t WHERE CASE WHEN x = 1 THEN 2 WHEN x = 2 THEN current_date END = 1",
+  "SELECT x FROM t WHERE CASE x WHEN 1 THEN 2 WHEN current_date THEN 3 END = 1",
+  "SELECT count(*) FROM t GROUP BY x HAVING coalesce(count(*), current_date) = 1",
+  "DELETE FROM t WHERE x IN (1, current_date)",
+  "UPDATE t SET x = coalesce(1, current_date)",
+  "INSERT INTO t(x) VALUES (coalesce(1, current_timestamp))",
 ]
 
 -- The statements as shell words, each in single quotes.
@@ -2947,6 +2983,28 @@ test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is
   scriptTest
     clockTermScript
     (map (q => "refused-unchanged: \{q}\n") clockTermStatements)
+
+-- A list item, a function argument or a `CASE` arm after the first that fails on
+-- its own is refused with that item's text and status 1, and the file is left as
+-- it was.
+laterItemWords : String
+laterItemWords = join " " (map ((q, _) => "'" ++ q ++ "'") frontLaterItemTexts)
+
+laterItemScript : String
+laterItemScript = join "\n" [
+  "cat > \"$d/seed.sql\" <<'SEED'",
+  optionOr "" (seedScript "front"),
+  "SEED",
+  "sqlite3 \"$d/seed.db\" < \"$d/seed.sql\" > /dev/null",
+  "for stmt in \{laterItemWords}; do cp \"$d/seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\"); set +e; out=$(\"$d/cli\" \"$d/run.db\" \"$stmt\" 2>&1); rc=$?; set -e; after=$(cksum < \"$d/run.db\"); if [ \"$before\" = \"$after\" ]; then u=unchanged; else u=CHANGED; fi; echo \"$rc $u $out :: $stmt\"; done",
+]
+
+test "later items: a failing list item, function argument or CASE arm reports its own refusal, status 1, and leaves the file as it was" =
+  scriptTest
+    laterItemScript
+    (map
+      ((q, text) => "1 unchanged error: \{text} :: \{q}\n")
+      frontLaterItemTexts)
 
 -- The corpus's `corruptindex` seed: `sqlite3` builds `t` with index `ib`, then
 -- points `ib` at another table's index, whose entry for 'y' names rowid 7, a
@@ -3072,6 +3130,7 @@ inSample : Case -> Bool
 inSample k =
   not (any (== k.statement) keptRefusals)
     && not (any (== k.statement) clockStatements)
+    && not (any (== k) frontInternal)
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3170,6 +3229,9 @@ keptDivergences =
     ++ keptStatement "notnull" coalesceArityStatement 1 0 "K2"
     ++ keptStatement "notnull" pastInt64Statement 20 sqlErrorCode "K2"
     ++ keptCases "K2" 0 sqlErrorCode declinedGrammar
+    ++ keptCases "K2" 0 sqlErrorCode frontGrammar
+    ++ keptCases "K2" 0 sqlErrorCode frontClockWords
+    ++ keptCases "K2" 0 sqlErrorCode frontLaterItemsDeclined
     ++ keptCases "K6" corruptCode unsupportedCode corruptSchemaStatements
     ++ keptCases "K7" corruptCode unsupportedCode corruptIndexWrites
     ++ keptCases "K7" corruptCode unsupportedCode corruptTableWrites
@@ -3257,6 +3319,14 @@ acceptedFail line = match split "\t" line
 keptVerdicts : List String
 keptVerdicts = ["BOTH-REFUSE-CODE", "CLI-ACCEPTS", "LOUD"]
 
+-- A run reached its end when it printed its closing `ran` line.
+ranToEnd : String -> Expectation
+ranToEnd out =
+  expectSatisfies
+    "the run reached its end"
+    (any (startsWith "ran "))
+    (outLines out)
+
 -- A class row passes when the run printed no `FAIL` line the design does not
 -- keep, and reached its end.
 gradeCorpusRun : Result String String -> Expectation
@@ -3267,10 +3337,7 @@ gradeCorpusRun (Ok out) =
     filter (l => startsWith "FAIL" l && not (acceptedFail l)) (outLines out)
   expectAll [
     expectEqual [] (take 8 fails),
-    expectSatisfies
-      "the run reached its end"
-      (any (startsWith "ran "))
-      (outLines out),
+    ranToEnd out,
   ]
 
 corpusDiffRow : CorpusClass -> Int -> <Exec, FileRead, IO> Expectation
@@ -3304,11 +3371,23 @@ test "corpus: each keyword bare as a result column, an INSERT column, a table an
     expectEqual
       (length kwFamilies * length keywordNames)
       (length kwFamilyCases),
-    gradeCorpusRun (corpusDiffCases (filter inSample kwFamilyCases)),
+    gradeCorpusRun (kwFamilyCases |> filter inSample |> corpusDiffCases),
   ]
 
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
   corpusDiffRow Cmp 6
+
+-- The front-end class: `sqlite3` and the CLI agree, both refuse alike, or the
+-- difference is one the design keeps (a clock word, a literal the grammar
+-- declines, a subquery or a chained comparison the engine declines).  Every
+-- statement runs but the quoted names, which are most of the class: every third
+-- of them runs, and the census runs all.  The statements that exit with the
+-- internal-error status are not graded here (`frontInternal`).
+test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
+  gradeCorpusRun (frontRowCases |> filter inSample |> corpusDiffCases)
+
+frontRowCases : List Case
+frontRowCases = frontCore ++ everyNth 3 frontQuotedNames
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
@@ -3351,9 +3430,7 @@ test "corpus: a REAL as TEXT, a compound under IN and IN over a REAL column answ
 compoundRefusalScript : String
 compoundRefusalScript = join "\n" [
   "cli=$1; d=$2; seeds=$3; shift 3",
-  "mkdir -p \"$d\"",
-  "printf '%s\\n' \"$seeds\" | awk -v d=\"$d\" '/^-- SEED /{f=d\"/seed.\"$3\".sql\"; printf \"\" > f; next} {print > f}'",
-  "for f in \"$d\"/seed.*.sql; do n=${f##*/seed.}; n=${n%.sql}; sqlite3 \"$d/base.$n.db\" < \"$f\" 2>/dev/null; done",
+  seedPreamble,
   "while [ $# -ge 2 ]; do",
   "  seed=$1; stmt=$2; shift 2",
   "  cp \"$d/base.$seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\")",
@@ -3386,3 +3463,123 @@ gradeCompoundRefusals (Ok out) =
 
 test "corpus: IN over a compound that dedups by a type other than IN's is refused and leaves the file as it was" =
   gradeCompoundRefusals (compoundRefusalFacts ())
+
+-- # A render graded by `sqlite3`
+--
+-- `dml_probe render` prints, for each statement it is given, the text `renderStmt`
+-- gives its parse.  `sqlite3` runs the statement and then its render, each on a copy
+-- of the statement's seed, and the two must answer alike: a render that changed what
+-- the statement means shows in `sqlite3`'s answer, which the library's own reader
+-- never judges.  The front-end class runs as its corpus row does, and every
+-- fourteenth statement of each other class.
+
+renderRowCases : List Case
+renderRowCases =
+  frontRowCases
+    ++ flatMap
+      (c => everyNth 14 (corpus c))
+      [Cmp, Rid, Name, Kw, ResultRef, Refusal]
+
+-- The query that writes, for a database, one `SELECT` per table printing every cell
+-- with its storage class.  The schema text itself is not compared: a render quotes
+-- names the statement wrote bare.
+tableDumpSql : String
+tableDumpSql =
+  "select 'select '||quote(m.name)||', _rowid_, '||coalesce((select group_concat('quote(\"'||replace(c.name,'\"','\"\"')||'\"), typeof(\"'||replace(c.name,'\"','\"\"')||'\")', ', ') from pragma_table_info(m.name) c), '1')||' from \"'||replace(m.name,'\"','\"\"')||'\" order by _rowid_;' from sqlite_master m where m.type='table' order by m.name;"
+
+-- `$1` is the scratch directory, `$2` the seed scripts, `$3` the table dump query,
+-- then `seed statement render` triples.  A statement and its render must exit alike,
+-- and where both ran, answer alike and leave the same tables.
+renderJudgeScript : String
+renderJudgeScript = join "\n" [
+  "d=$1; seeds=$2; gen=$3; shift 3",
+  seedPreamble,
+  "dump() { sqlite3 \"$1\" \"$gen\" > \"$d/gen.sql\" 2>&1; { cat \"$d/gen.sql\"; echo 'PRAGMA integrity_check;'; } | sqlite3 \"$1\" 2>&1; }",
+  "n=0",
+  "while [ $# -ge 3 ]; do",
+  "  seed=$1; stmt=$2; render=$3; shift 3; n=$((n+1)); b=\"$d/base.$seed.db\"",
+  "  [ -f \"$b\" ] || : > \"$b\"",
+  "  cp \"$b\" \"$d/s.db\"; cp \"$b\" \"$d/r.db\"",
+  "  sqlite3 \"$d/s.db\" \"$stmt\" >\"$d/s.out\" 2>\"$d/s.err\"; sr=$?",
+  "  sqlite3 \"$d/r.db\" \"$render\" >\"$d/r.out\" 2>\"$d/r.err\"; rr=$?",
+  "  v=SAME",
+  "  if [ $sr -ne $rr ]; then v=STATUS",
+  "  elif [ $sr -eq 0 ]; then",
+  "    if printf '%s\\n%s' \"$stmt\" \"$render\" | grep -qi 'order by'; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/r.out\" \"$d/r.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/r.out\" > \"$d/r.cmp\"; fi",
+  "    cmp -s \"$d/s.cmp\" \"$d/r.cmp\" || v=ANSWER",
+  "    dump \"$d/s.db\" > \"$d/s.dump\"",
+  "    dump \"$d/r.db\" > \"$d/r.dump\"",
+  "    cmp -s \"$d/s.dump\" \"$d/r.dump\" || v=TABLES",
+  "  fi",
+  "  [ $v = SAME ] || printf 'FAIL\\t%s\\t%s\\t%s\\t%s\\t[sqlite3 on the statement %s: %s | on the render %s: %s]\\n' \"$v\" \"$seed\" \"$stmt\" \"$render\" $sr \"$(head -c 80 \"$d/s.out\" \"$d/s.err\" | tr '\\n' ' ')\" $rr \"$(head -c 80 \"$d/r.out\" \"$d/r.err\" | tr '\\n' ' ')\"",
+  "done",
+  "echo \"ran $n\"",
+]
+
+-- The statements the library parses, each with its seed and its render.
+renderTriples : List Case -> List String -> List String
+renderTriples cases renders = flatMap renderTriple (zip cases renders)
+
+-- The line `dml_probe render` prints for a statement that does not parse.  The
+-- twin is `noRender` in `dml_probe.mdk`: the probe is a separate process and the
+-- two agree only through this text.
+noRender : String
+noRender = "-"
+
+renderTriple : (Case, String) -> List String
+renderTriple (k, r) = if r == noRender then [] else [caseSeed k, k.statement, r]
+
+renderJudgeFacts : Unit -> <Exec, FileRead, IO> Result String String
+renderJudgeFacts () = do
+  probe <- dmlProbeBin ()
+  dir <- rowScratch "dml-render"
+  let statements = map (k => k.statement) renderRowCases
+  said <- spawnOut corpusTimeoutSeconds probe ("render" :: statements)
+  let renders = outLines said
+  finishScratch
+    [dir]
+    (if length renders == length statements then
+      spawnOut
+        corpusTimeoutSeconds
+        "sh"
+        (["-c", renderJudgeScript, "sh", dir, seedBlob, tableDumpSql]
+          ++ renderTriples renderRowCases renders)
+    else
+      Err
+        "dml_probe render printed \{intToString (length renders)} lines for \{intToString (length statements)} statements")
+
+-- The statement of a `FAIL` line: verdict, seed, statement, render.
+failedStatement : String -> String
+failedStatement line = match split "\t" line
+  _ :: _ :: _ :: stmt :: _ => stmt
+  _ => line
+
+-- The statements whose render `sqlite3` reads differently are the ones
+-- `frontRenderDivergences` lists, no more and no fewer: a render that is fixed
+-- leaves the list.
+gradeRenders : Result String String -> Expectation
+gradeRenders (Err e) =
+  Fail e "the render run finished" "the render run did not finish"
+gradeRenders (Ok out) = expectAll [
+  expectEqual
+    (sort (map (k => k.statement) frontRenderDivergences))
+    (outLines out |> filter (startsWith "FAIL") |> map failedStatement |> sort),
+  ranToEnd out,
+]
+
+test "render: sqlite3 answers the render of each statement the library parses as it answers the statement" =
+  gradeRenders (renderJudgeFacts ())
+
+-- # The expression probe
+
+-- `sqlite/sqlparse_probe.mdk` round-trips and precedence-checks the expression
+-- grammar; like `dml_probe` it prints its verdict on the last line.
+sqlparseProbeExpectation : Unit -> <Exec, IO> Result String Expectation
+sqlparseProbeExpectation () = do
+  probe <- sharedBin () "sqlite/sqlparse_probe.mdk"
+  parseProbeExpectation probe
+
+test "sqlparse probe: every expression round-trips and every precedence case is the tree it should be" =
+  match sqlparseProbeExpectation ()
+    Err e => Fail e "the probe ran" "the probe did not run"
+    Ok graded => graded
