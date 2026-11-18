@@ -230,26 +230,29 @@ tagByte : Tag -> Int
 tagByte t =
   classBits t.tagClass + (if t.constructed then 0x20 else 0) + t.number
 
--- | The tag number that marks the high-tag-number form (X.690 § 8.1.2.4).
-highTagNumber : Int
-highTagNumber = 31
+-- | The five low bits of an identifier byte, which hold the tag number (X.690 § 8.1.2.2).
+tagNumberMask : Int
+tagNumberMask = 0x1f
 
-{- | The tag at `i`, inside a window ending at `end`, else the refusal: the
-   window ends where the tag is due, or the tag is in the high-tag-number
-   form. -}
-readTag : Array Int -> Int -> Int -> Result ParseError Tag
-readTag raw i end =
+-- | The tag number that marks the high-tag-number form: all five bits set (X.690 § 8.1.2.4).
+highTagNumber : Int
+highTagNumber = tagNumberMask
+
+{- | The tag at the start of the window, else the refusal: the window is
+   empty where the tag is due, or the tag is in the high-tag-number form. -}
+readTag : Der -> Result ParseError Tag
+readTag (Der raw i end) =
   if i >= end then
     Err (Truncated i "a tag")
   else
     let b = raw[i]
-    if bitAnd b 0x1f == highTagNumber then
+    if bitAnd b tagNumberMask == highTagNumber then
       Err (HighTagNumber i)
     else
       Ok Tag {
         tagClass = classOf (shiftRight b 6),
         constructed = bitAnd b 0x20 /= 0,
-        number = bitAnd b 0x1f,
+        number = bitAnd b tagNumberMask,
       }
 
 -- # Lengths
@@ -258,25 +261,18 @@ readTag raw i end =
 longForm : Int
 longForm = 0x80
 
--- | The most length bytes a long form may have: four bytes hold every
--- length under 4 GiB, and their value never overflows an `Int`.
+{- | The most length bytes a long form may have: four bytes hold every
+   length under 4 GiB, and their value never overflows an `Int`. The refusal's
+   text, pinned by the tests, says "four". -}
 maxLengthBytes : Int
 maxLengthBytes = 4
 
--- | The big-endian value of the `count` bytes from `i`.
-lengthValue : Array Int -> Int -> Int -> Int -> Int
-lengthValue raw i count acc =
-  if count == 0 then
-    acc
-  else
-    lengthValue raw (i + 1) (count - 1) (acc * 256 + raw[i])
-
-{- | The length field at `i`, inside a window ending at `end`, as `(length,
-   index after the field)`, else the refusal. The count of a long form's
-   length bytes is checked against `maxLengthBytes` and against the bytes
-   left before any of them is accumulated. -}
-readLength : Array Int -> Int -> Int -> Result ParseError (Int, Int)
-readLength raw i end =
+{- | The length field at the start of the window, as `(length, index after
+   the field)`, else the refusal. The count of a long form's length bytes is
+   checked against `maxLengthBytes` and against the bytes left before any of
+   them is accumulated. -}
+readLength : Der -> Result ParseError (Int, Int)
+readLength (Der raw i end) =
   if i >= end then
     Err (Truncated i "a length")
   else
@@ -293,9 +289,9 @@ readLength raw i end =
     else if raw[i + 1] == 0 then
       Err (ForbiddenLength i "a long form with a leading zero byte")
     else
-      let value = lengthValue raw (i + 1) count 0
+      let value = bigEndian (Der raw (i + 1) (i + 1 + count)) 0
       if value < longForm then
-        Err (ForbiddenLength i "a long form below 128")
+        Err (ForbiddenLength i "a long form below \{longForm}")
       else
         Ok (value, i + 1 + count)
 
@@ -311,9 +307,9 @@ public export data Element = Element {
 -- | The next element of the window and the rest of the window after it.
 export
 element : Der -> Result ParseError (Element, Der)
-element (Der raw start end) = do
-  t <- readTag raw start end
-  (len, from) <- readLength raw (start + 1) end
+element (d@(Der raw start end)) = do
+  t <- readTag d
+  (len, from) <- readLength (Der raw (start + 1) end)
   if len > end - from then
     Err (Truncated from "the content")
   else
@@ -334,12 +330,12 @@ tagHex t = byteHex (tagByte t)
 -- | The next element when its tag is `wanted`; another tag is refused.
 export
 expect : Tag -> Der -> Result ParseError (Element, Der)
-expect wanted (Der raw start end) = do
-  found <- readTag raw start end
+expect wanted d = do
+  found <- readTag d
   if found /= wanted then
-    Err (UnexpectedTag start (tagHex wanted) (tagByte found))
+    Err (UnexpectedTag (windowOffset d) (tagHex wanted) (tagByte found))
   else
-    element (Der raw start end)
+    element d
 
 {- | The next element when its tag is `wanted`; `None` and the window
    unchanged when the window is empty or its next tag is another. The tag is
@@ -347,15 +343,15 @@ expect wanted (Der raw start end) = do
    whose tag is `wanted` is refused when it is malformed. -}
 export
 optional : Tag -> Der -> Result ParseError (Option Element, Der)
-optional wanted (Der raw start end) =
-  if start >= end then
-    Ok (None, Der raw start end)
+optional wanted d =
+  if isEmpty d then
+    Ok (None, d)
   else do
-    found <- readTag raw start end
+    found <- readTag d
     if found /= wanted then
-      Ok (None, Der raw start end)
+      Ok (None, d)
     else do
-      (e, rest) <- element (Der raw start end)
+      (e, rest) <- element d
       Ok (Some e, rest)
 
 -- | `Ok` when the window is empty, else the bytes after its last element.
@@ -404,35 +400,35 @@ integer d = do
    byte; zero is the empty `Bytes`. A negative one is `Unsupported`. -}
 export
 unsigned : Der -> Result ParseError Bytes
-unsigned (Der raw start end) = do
-  checkInteger (Der raw start end)
+unsigned (d@(Der raw start end)) = do
+  checkInteger d
   if raw[start] >= 0x80 then
     Err (Unsupported start "a negative INTEGER")
   else if raw[start] == 0 then
     Ok (windowBytes (Der raw (start + 1) end))
   else
-    Ok (windowBytes (Der raw start end))
+    Ok (windowBytes d)
 
 -- | The most content bytes `smallInteger` reads: seven bytes are under 2^56.
 maxSmallBytes : Int
 maxSmallBytes = 7
 
--- | The bytes `[from, end)` accumulated big-endian onto `top`.
-signedValue : Array Int -> Int -> Int -> Int -> Int
-signedValue raw from end top = go from top
+-- | The bytes of the window accumulated big-endian onto `top`.
+bigEndian : Der -> Int -> Int
+bigEndian (Der raw from end) top = go from top
   where
     go i acc = if i >= end then acc else go (i + 1) (acc * 256 + raw[i])
 
 -- | An INTEGER of at most seven content bytes, as an `Int`.
 export
 smallInteger : Der -> Result ParseError Int
-smallInteger (Der raw start end) = do
-  checkInteger (Der raw start end)
+smallInteger (d@(Der raw start end)) = do
+  checkInteger d
   if end - start > maxSmallBytes then
-    Err (Unsupported start "an INTEGER of more than 7 bytes")
+    Err (Unsupported start "an INTEGER of more than \{maxSmallBytes} bytes")
   else
     let top = if raw[start] >= 0x80 then raw[start] - 256 else raw[start]
-    Ok (signedValue raw (start + 1) end top)
+    Ok (bigEndian (Der raw (start + 1) end) top)
 
 -- | A NULL's content: empty (X.690 § 8.8).
 export
@@ -448,8 +444,8 @@ export data Oid = Oid Bytes deriving (Eq, Ord, Debug)
 {- | The first fault of the subidentifiers of `[start, end)`, with its
    offset: a leading `80` byte, or the content ending inside a
    subidentifier. `go`'s `from` is where the current subidentifier began. -}
-arcFault : Array Int -> Int -> Int -> Option (Int, String)
-arcFault raw start end = go start start
+arcFault : Der -> Option (Int, String)
+arcFault (Der raw start end) = go start start
   where
     go i from =
       if i >= end then
@@ -464,12 +460,12 @@ arcFault raw start end = go start start
 -- | An OBJECT IDENTIFIER's content (X.690 § 8.19).
 export
 oid : Der -> Result ParseError Oid
-oid (Der raw start end) =
-  if start >= end then
-    Err (BadContent start "OBJECT IDENTIFIER" "empty")
-  else match arcFault raw start end
+oid d =
+  if isEmpty d then
+    Err (BadContent (windowOffset d) "OBJECT IDENTIFIER" "empty")
+  else match arcFault d
     Some (at, rule) => Err (BadContent at "OBJECT IDENTIFIER" rule)
-    None => Ok (Oid (windowBytes (Der raw start end)))
+    None => Ok (Oid (windowBytes d))
 
 -- | The base-128 digits of `n`, at least zero, least significant first.
 digits128 : Int -> List Int
@@ -516,30 +512,30 @@ maxSmallArcBytes = 8
 arcOverflowTop : Int
 arcOverflowTop = 64
 
--- | The value of the subidentifier `[from, end)`, at most nine bytes.
-arcValue : Array Int -> Int -> Int -> Int
-arcValue raw from end = go from 0
+-- | The value of the subidentifier in the window, at most nine bytes.
+arcValue : Der -> Int
+arcValue (Der raw from end) = go from 0
   where
     go i acc =
       if i >= end then acc else go (i + 1) (acc * 128 + bitAnd raw[i] 0x7f)
 
-{- | The value of the subidentifier `[from, end)` less `less`, when that fits
+{- | The value of the subidentifier in the window less `less`, when that fits
    an `Int`. A subidentifier has no leading `80` byte, so one of at most
    eight bytes is below 2^56, one of nine is below 2^62 when its first byte's
    seven bits are below 64, and a longer one is at least 2^63. A nine-byte
    one that reaches 2^62 fits after the subtraction when its low 56 bits are
    below `less`; the result is computed from `intMaxBound` so that no sum
    leaves an `Int`. -}
-arcLess : Array Int -> Int -> Int -> Int -> Option Int
-arcLess raw from end less =
+arcLess : Der -> Int -> Option Int
+arcLess (d@(Der raw from end)) less =
   let bytes = end - from
   if bytes <= maxSmallArcBytes then
-    Some (arcValue raw from end - less)
+    Some (arcValue d - less)
   else if bytes == maxSmallArcBytes + 1 then
     let top = bitAnd raw[from] 0x7f
-    let low = arcValue raw (from + 1) end
+    let low = arcValue (Der raw (from + 1) end)
     if top < arcOverflowTop then
-      Some (arcValue raw from end - less)
+      Some (arcValue d - less)
     else if top == arcOverflowTop && low < less then
       Some (intMaxBound - (less - 1 - low))
     else
@@ -568,12 +564,12 @@ hexText ds =
     digits => digits
   "0x" ++ fromChars (filterMap toDigit shown)
 
-{- | The hex digits, least significant first, of the subidentifier
-   `[from, end)`. Its `7 * (end - from)` bits are read most significant
+{- | The hex digits, least significant first, of the subidentifier in the
+   window. Its `7 * (end - from)` bits are read most significant
    first behind `pad` zero bits, which make the count a multiple of 4; `go`'s
    `acc` holds the `bits` read and not yet emitted. -}
-arcNibbles : Array Int -> Int -> Int -> List Int
-arcNibbles raw from end = go from 0 pad []
+arcNibbles : Der -> List Int
+arcNibbles (Der raw from end) = go from 0 pad []
   where
     pad = (4 - 7 * (end - from) % 4) % 4
     go i acc bits out =
@@ -586,20 +582,20 @@ arcNibbles raw from end = go from 0 pad []
       else
         go (i + 1) (acc * 128 + bitAnd raw[i] 0x7f) (bits + 7) out
 
--- | The text of the subidentifier `[from, end)` that is not the first.
-arcText : Array Int -> Int -> Int -> String
-arcText raw from end = match arcLess raw from end 0
+-- | The text of the subidentifier in the window, which is not the first.
+arcText : Der -> String
+arcText d = match arcLess d 0
   Some n => intToString n
-  None => hexText (arcNibbles raw from end)
+  None => hexText (arcNibbles d)
 
--- | The text of the first subidentifier `[from, end)`: the first two arcs.
-firstArcsText : Array Int -> Int -> Int -> String
-firstArcsText raw from end = match arcLess raw from end 0
+-- | The text of the first subidentifier, in the window: the first two arcs.
+firstArcsText : Der -> String
+firstArcsText d = match arcLess d 0
   Some v =>
     if v < 40 then "0.\{v}" else if v < 80 then "1.\{v - 40}" else "2.\{v - 80}"
-  None => match arcLess raw from end 80
+  None => match arcLess d 80
     Some second => "2.\{second}"
-    None => "2." ++ hexText (minusNibbles 80 (arcNibbles raw from end))
+    None => "2." ++ hexText (minusNibbles 80 (arcNibbles d))
 
 {- | The OID in dotted decimal. An arc that does not fit an `Int` is `0x` and
    its value in hex, so the text is linear in the OID's length. `go` collects
@@ -619,9 +615,9 @@ oidText (Oid bytes) = join "." (reverse (go 0 0 []))
       else
         let text =
           if from == 0 then
-            firstArcsText raw from (i + 1)
+            firstArcsText (Der raw from (i + 1))
           else
-            arcText raw from (i + 1)
+            arcText (Der raw from (i + 1))
         go (i + 1) (i + 1) (text :: out)
 
 -- # BIT STRING
@@ -678,39 +674,41 @@ daysIn _ 9 = 30
 daysIn _ 11 = 30
 daysIn _ _ = 31
 
--- | The first index of `[from, end)` whose byte is not an ASCII digit.
-firstNonDigit : Array Int -> Int -> Int -> Option Int
-firstNonDigit raw from end = go from
+-- | The ASCII byte of the digit 0.
+digitZero : Int
+digitZero = 0x30
+
+-- | The ASCII byte of the digit 9.
+digitNine : Int
+digitNine = 0x39
+
+-- | The first index of the window whose byte is not an ASCII digit.
+firstNonDigit : Der -> Option Int
+firstNonDigit (Der raw from end) = go from
   where
     go i =
       if i >= end then
         None
-      else if raw[i] < 0x30 || raw[i] > 0x39 then
+      else if raw[i] < digitZero || raw[i] > digitNine then
         Some i
       else
         go (i + 1)
 
 -- | The two digits at `i`.
 twoDigits : Array Int -> Int -> Int
-twoDigits raw i = (raw[i] - 0x30) * 10 + raw[i + 1] - 0x30
+twoDigits raw i = (raw[i] - digitZero) * 10 + raw[i + 1] - digitZero
 
 -- | The ASCII `Z` a time ends with.
 zulu : Int
 zulu = 0x5a
 
-{- | `Ok` when the window `[start, end)` is `digits` digits and a `Z`, the
-   form `rule` names, else the refusal for the type `what`. -}
-timeForm : String ->
-  String ->
-  Int ->
-  Array Int ->
-  Int ->
-  Int ->
-  Result ParseError Unit
-timeForm what rule digits raw start end =
+{- | `Ok` when the window is `digits` digits and a `Z`, the form `rule`
+   names, else the refusal for the type `what`. -}
+timeForm : String -> String -> Int -> Der -> Result ParseError Unit
+timeForm what rule digits (Der raw start end) =
   if end - start /= digits + 1 then
     Err (BadContent start what "not \{rule}")
-  else match firstNonDigit raw start (end - 1)
+  else match firstNonDigit (Der raw start (end - 1))
     Some at => Err (BadContent at what "a byte that is not a digit")
     None =>
       if raw[end - 1] /= zulu then
@@ -754,8 +752,8 @@ utcCenturyPivot = 50
 -- | A UTCTime's content, `YYMMDDHHMMSSZ` (X.690 § 11.8; RFC 5280 § 4.1.2.5.1).
 export
 utcTime : Der -> Result ParseError DateTime
-utcTime (Der raw start end) = do
-  timeForm "UTCTime" "YYMMDDHHMMSSZ" 12 raw start end
+utcTime (d@(Der raw start _)) = do
+  timeForm "UTCTime" "YYMMDDHHMMSSZ" 12 d
   let yy = twoDigits raw start
   let year = if yy >= utcCenturyPivot then 1900 + yy else 2000 + yy
   calendar "UTCTime" year raw (start + 2)
@@ -763,8 +761,8 @@ utcTime (Der raw start end) = do
 -- | A GeneralizedTime's content, `YYYYMMDDHHMMSSZ` (X.690 § 11.7; RFC 5280 § 4.1.2.5.2).
 export
 generalizedTime : Der -> Result ParseError DateTime
-generalizedTime (Der raw start end) = do
-  timeForm "GeneralizedTime" "YYYYMMDDHHMMSSZ" 14 raw start end
+generalizedTime (d@(Der raw start _)) = do
+  timeForm "GeneralizedTime" "YYYYMMDDHHMMSSZ" 14 d
   let year = twoDigits raw start * 100 + twoDigits raw (start + 2)
   calendar "GeneralizedTime" year raw (start + 4)
 
