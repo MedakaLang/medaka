@@ -17,8 +17,9 @@
    (`lib.status_progress`), and the next start announces it. `deactivate`
    and `activate` make one durable write, the account's `status`; over an
    announcement that was never made they cancel it, recording the status
-   asked for as announced, so the next start says nothing (DV4c, AV4c). An account already in the state
-   asked for is reported, and nothing is written, the lock included.
+   asked for as announced, so the next start says nothing (DV4c, AV4c). An
+   account already in the state asked for is reported, and nothing is written,
+   the lock included.
 
    `delete` runs in this order, and the order is the crash story:
 
