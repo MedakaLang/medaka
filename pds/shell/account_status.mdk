@@ -647,7 +647,7 @@ nextStartText progress =
     "the next start emits nothing for it"
   else match statusValue progress
     StatusActive =>
-      "the next start emits #account active=true, then a #sync of its head"
+      "the next start emits #account active=true, then an #identity and a #sync of its head"
     StatusDeactivated =>
       "the next start emits #account active=false status=deactivated"
     StatusDeleted => "the next start emits #account active=false status=deleted"

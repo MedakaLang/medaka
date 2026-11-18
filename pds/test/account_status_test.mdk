@@ -657,7 +657,7 @@ test "a verb that wrote prints the lock and one line naming the account and what
       expectEqual
         [
           "account activate: data directory lock: \{lockOutcomeText LockAcquired}",
-          "account activate: \{didB} is active; the next start emits #account active=true, then a #sync of its head",
+          "account activate: \{didB} is active; the next start emits #account active=true, then an #identity and a #sync of its head",
         ]
         (accountStatusLines
           Activate

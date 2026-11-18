@@ -360,7 +360,7 @@ asleep or otherwise unavailable:
     with the file removed the start emits nothing, the account is served as
     active while relays still believe it deactivated, and `account activate`
     answers `already active; nothing was written`. With `active unplanned`
-    the next start emits `#account` active and a `#sync` of its head once,
+    the next start emits `#account` active, an `#identity` and a `#sync` of its head once,
     and the one after emits nothing.
   - A tombstone's file (`data/accounts/.deleted/<did>/status`) is not
     removed: write `deleted unplanned` and a newline into it. Not `deleted

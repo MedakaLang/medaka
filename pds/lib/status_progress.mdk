@@ -4,8 +4,8 @@
 
    The operator changes an account's hosting status with the server stopped,
    and the next start announces it: `#account active=false
-   status=deactivated`; `#account active=true` followed by a `#sync` of the
-   head; or, from a deleted account's tombstone, `#account active=false
+   status=deactivated`; `#account active=true` followed by an `#identity` and a
+   `#sync` of the head; or, from a deleted account's tombstone, `#account active=false
    status=deleted`. Each announcement is written down before it is emitted,
    the way a genesis quartet is (`lib.genesis_progress`), in a `status` file:
    `data/accounts/<did>/status` for a hosted account and
@@ -18,7 +18,7 @@
    `<status> planned <k> <S>` before step `k` takes sequence `S`, and
    `<status> complete` after the last step. At most one plan is open across
    every `genesis` and `status` file, and a start resolves it before anything
-   else takes a step (`planOwed`). A status event is one or two steps, so
+   else takes a step (`planOwed`). A status event is one to three steps, so
    this is the only guard it has: if another account's one-step event took
    `S`, the open plan would read `S + 1` as "emitted" and lose its event
    with no refusal.
@@ -67,12 +67,12 @@ statusOfWord "deleted" = Some StatusDeleted
 statusOfWord _ = None
 
 {- | How many events announce a status: `deactivated` and `deleted` are one
-   `#account` each; `active` is the `#account` and then a `#sync` of the
-   head, because a relay that saw the account go inactive is told where its
-   repository stands now. -}
+   `#account` each; `active` is the `#account`, an `#identity` for the DID and
+   handle, and a `#sync` of the head, because a relay that saw the account go
+   inactive is told who it is and where its repository stands now. -}
 export
 statusSteps : StatusValue -> Int
-statusSteps StatusActive = 2
+statusSteps StatusActive = 3
 statusSteps StatusDeactivated = 1
 statusSteps StatusDeleted = 1
 

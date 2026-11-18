@@ -1410,9 +1410,10 @@ test "status: an announcement crashed after each write of each step reaches the 
           ++ [
             statusEvent 5 "deactivated" 1,
             "6 #account \{crashDid 1}",
-            "7 #sync \{crashDid 1}",
+            "7 #identity \{crashDid 1}",
+            "8 #sync \{crashDid 1}",
           ])
-      "an activation was not announced by #account then #sync: \{debug (labelsOf activated)}"
+      "an activation was not announced by #account, #identity, then #sync: \{debug (labelsOf activated)}"
     activatedDone <- snapshot scratch ref "status-activated-done"
     () <- eachOk
       (announcementResumed
@@ -1427,19 +1428,19 @@ test "status: an announcement crashed after each write of each step reaches the 
       (k =>
         eachOk
           (announcementResumed bin scratch activatedDone activated "active" k)
-          (announcementRowsAt "active" 2 k (5 + k)))
-      [1, 2]
+          (announcementRowsAt "active" 3 k (5 + k)))
+      [1, 2, 3]
     announcementResumed
       bin
       scratch
       activatedDone
       activated
       "active"
-      2
+      3
       CrashRow {
         row = "ST8",
-        keep = 7,
-        pointer = 7,
+        keep = 8,
+        pointer = 8,
         staged = None,
         genesis = "active complete\n",
       })
@@ -1571,6 +1572,32 @@ test "status: an open one-step announcement is resolved before another one-step 
         () <- hosted bin dir [1, 2]
         () <- writeFile (accountStatus dir 1) "deactivated planned 1 9\n"
         writeFile (accountStatus dir 2) "deactivated unplanned\n"))
+
+{- | ST13 at three steps: B's activation is open at step 2 (its `#account`
+   emitted, its `#identity` planned at `S`) while A, earlier in DID order, owes
+   a one-step event. A taking `S` would leave B reading `S + 1` as "step 2
+   emitted", and B's `#identity` would never be sent. -}
+test "status: an activation open at step 2 is resolved before another account's one-step announcement (ST13, three steps)" = withDriver
+  (bin scratch => do
+    let activatedB =
+      ref => do
+        () <- hosted bin ref [1, 2]
+        () <- writeFile (accountStatus ref 2) "deactivated unplanned\n"
+        () <- startedOnce bin ref
+        () <- writeFile (accountStatus ref 2) "active unplanned\n"
+        startedOnce bin ref
+    orderedLike
+      bin
+      scratch
+      "ST13-three-steps"
+      (ref => do
+        () <- activatedB ref
+        writeFile (accountStatus ref 1) "deactivated unplanned\n")
+      (dir => do
+        () <- activatedB dir
+        () <- crashLog dir 10 10 None
+        () <- writeFile (accountStatus dir 2) "active planned 2 11\n"
+        writeFile (accountStatus dir 1) "deactivated unplanned\n"))
 
 test "status: a tombstone's open plan is resolved before an earlier account's announcement (ST11)" = withDriver
   (bin scratch =>
@@ -1733,7 +1760,11 @@ test "verbs: each verb, then the next start, reaches the log its status file rea
       "activate"
       2
       (r => writeFile (accountStatus r 2) "active unplanned\n")
-      ["14 #account \{crashDid 2}", "15 #sync \{crashDid 2}"]
+      [
+        "14 #account \{crashDid 2}",
+        "15 #identity \{crashDid 2}",
+        "16 #sync \{crashDid 2}",
+      ]
     verbThenStart
       bin
       ref
@@ -1743,7 +1774,7 @@ test "verbs: each verb, then the next start, reaches the log its status file rea
       (r => do
         () <- entomb r 3
         writeFile (joinPath (tombstoneDir r 3) "status") "deleted unplanned\n")
-      [statusEvent 16 "deleted" 3])
+      [statusEvent 17 "deleted" 3])
 
 {- | A delete or a deactivation of B while A, earlier in DID order, holds an
    open genesis plan is not refused (rows ST9, ST11): the plan is A's, and

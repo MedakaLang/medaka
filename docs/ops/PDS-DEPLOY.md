@@ -1401,7 +1401,7 @@ killed and run again.
 | Verb | What it does | What the next start emits |
 |---|---|---|
 | `pdsd account deactivate --did <did>` | Keeps the account's directory and key, and stops serving its content: reads of its repository answer `RepoDeactivated`, its writes are refused, `getRepoStatus` and `listRepos` say `active: false, status: "deactivated"`, and a login answers with `active: false`. | `#account` with `active=false status=deactivated`, after any account's genesis events that are still owed. |
-| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then a `#sync` of the account's head. |
+| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then an `#identity` naming the account's DID and handle, then a `#sync` of the account's head. |
 | `pdsd account delete --did <did>` | Takes the account out of the hosted set, removes its repository, blobs, sessions, credential and handle, and removes its signing key and password file. Leaves a tombstone. **Not reversible** (see "Backup and restore"). | `#account` with `active=false status=deleted`, once. |
 
 `--force-lock` is the same flag, with the same meaning, as for `account add`
@@ -1431,7 +1431,7 @@ stopping the server.
    ```
 
    `activate` prints `… is active; the next start emits #account active=true,
-   then a #sync of its head`. `delete` prints:
+   then an #identity and a #sync of its head`. `delete` prints:
 
    ```text
    account delete: did:web:<hostname> is deleted: its content, key and password are removed, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; the next start emits #account active=false status=deleted
@@ -1486,8 +1486,8 @@ grep -a -oE 'deactivated|deleted' "$f" | sort | uniq -c
   log: the one `#account` event. (curl stops at its time limit with exit 28, as
   in "Adding an account".)
 - After `activate`, `getRepoStatus` answers `{"did":"<did>","active":true,"rev":"<rev>"}`,
-  and the log holds an `#account` and a `#sync` event for the DID after the
-  deactivation.
+  and the log holds an `#account`, an `#identity` and a `#sync` event for the
+  DID after the deactivation.
 - After a `delete`, `getRepoStatus` and `getRepo` for the DID answer `400`
   `RepoNotFound`, as for a DID never hosted; `/.well-known/did.json` and
   `/.well-known/atproto-did` at the account's host answer `404`; its login
