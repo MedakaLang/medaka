@@ -468,7 +468,11 @@ that grades against it. The DER half of phase 3 is graded against the 238
 `publicKeyDer` keys of the vendored Wycheproof suites and against certificates
 the tests build from parts (`x509/README.md`). The RFC 8448
 traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
-until then they check the secrets, which depend only on the hash.
+until then they check the secrets, which depend only on the hash. The phase-4
+codec vendors RFC 8446 and RFC 8448 whole under `tls/test/vectors/`, and reads
+and rewrites every vendored plaintext record and every vendored handshake
+message byte for byte (`tls/README.md`); it does not check the traces' secrets
+or their protected records, which need the key schedule and record protection.
 
 SHA-384 and SHA-512 are graded by Wycheproof's `hmac_sha384_test.json` and
 `hmac_sha512_test.json`, vendored from the same commit with a ledger row each
@@ -508,7 +512,7 @@ sites is a manual probe and never a gate.
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
 | 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope (`x509/README.md`). Not built: name matching, path validation, trust stores, PEM | 2 |
-| 4 | the `tls` project and its engine: records, handshake codec, key schedule, state machine | 1 |
+| 4 | the `tls` project and its engine. Built: the codec, which is record framing, handshake framing and reassembly, and the extension and message readers and writers, against vendored RFC 8446 and RFC 8448 (`tls/README.md`). Not built: record protection, the key schedule, the transcript, the state machine and the engine | 1 |
 | 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
 | 7 | AES-128-GCM in constant time, then the full RFC 8448 replay | 6 |
@@ -517,8 +521,10 @@ A project is created with its first module, and its boundary test with it, so
 no project ever holds a gate that scans nothing.
 
 Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
-DER half of 3 is built, in `x509/lib`; name matching, path validation, trust
-stores and PEM are not. The
+DER half of 3 is built, in `x509/lib`, and so is the codec half of 4, in
+`tls/lib`; name matching, path validation, trust stores and PEM are not, and
+neither are record protection, the key schedule, the transcript, the state
+machine and the engine. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.
