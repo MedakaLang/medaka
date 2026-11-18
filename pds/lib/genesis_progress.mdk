@@ -170,21 +170,27 @@ genesisEncode GenesisComplete = "complete\n"
    is refused here rather than read as a shorter value. -}
 export
 genesisDecode : String -> Result ProgressRefusal GenesisProgress
-genesisDecode text = match stripSuffix "\n" text
+genesisDecode text = match oneLine text
   None => Err (NotOneLine GenesisFile text)
-  Some body =>
-    if contains "\n" body || contains "\r" body then
-      Err (NotOneLine GenesisFile text)
-    else match split " " body
-      ["unplanned"] => Ok GenesisUnplanned
-      ["complete"] => Ok GenesisComplete
-      ["planned", stepText, seqText] => match (
-        canonicalInt stepText,
-        canonicalInt seqText,
-      )
-        (Some k, Some s) => genesisPlanned k s
-        _ => Err (NotCanonical GenesisFile text)
-      _ => Err (NotAProgressValue GenesisFile text)
+  Some body => match split " " body
+    ["unplanned"] => Ok GenesisUnplanned
+    ["complete"] => Ok GenesisComplete
+    ["planned", stepText, seqText] => match (
+      canonicalInt stepText,
+      canonicalInt seqText,
+    )
+      (Some k, Some s) => genesisPlanned k s
+      _ => Err (NotCanonical GenesisFile text)
+    _ => Err (NotAProgressValue GenesisFile text)
+
+{- | The content of a text that is one line ending in one LF, the LF removed:
+   no other LF and no CR. The one reading of "one line" every progress file
+   and `handle` file is decoded by. -}
+export
+oneLine : String -> Option String
+oneLine text = match stripSuffix "\n" text
+  Some body if not (contains "\n" body || contains "\r" body) => Some body
+  _ => None
 
 {- | The integer `text` spells in canonical decimal, the one spelling
    `intToString` gives back, or `None`. -}

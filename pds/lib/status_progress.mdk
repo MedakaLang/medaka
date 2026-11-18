@@ -25,7 +25,7 @@
 
    Pure: nothing here reads a file. -}
 
-import string.{contains, split, stripSuffix}
+import string.{split}
 import lib.event_log_record.{eventLogFirstSeq}
 import lib.genesis_progress.{
   GenesisOwed(..),
@@ -38,6 +38,7 @@ import lib.genesis_progress.{
   genesisIsOpen,
   genesisPlan,
   genesisUnplanned,
+  oneLine,
   owedFromPlan,
 }
 
@@ -154,23 +155,20 @@ statusEncode (StatusComplete status) = "\{statusWord status} complete\n"
    back through `intToString` unchanged. -}
 export
 statusDecode : String -> Result ProgressRefusal StatusProgress
-statusDecode text = match stripSuffix "\n" text
+statusDecode text = match oneLine text
   None => Err (NotOneLine StatusFile text)
-  Some body =>
-    if contains "\n" body || contains "\r" body then
-      Err (NotOneLine StatusFile text)
-    else match split " " body
-      [word, "unplanned"] => map StatusUnplanned (statusNamed word text)
-      [word, "complete"] => map StatusComplete (statusNamed word text)
-      [word, "planned", stepText, seqText] => do
-        status <- statusNamed word text
-        match (canonicalInt stepText, canonicalInt seqText)
-          (Some k, Some s) =>
-            mapErr
-              (refusal => PlannedRefused refusal text)
-              (statusPlanned status k s)
-          _ => Err (NotCanonical StatusFile text)
-      _ => Err (NotAProgressValue StatusFile text)
+  Some body => match split " " body
+    [word, "unplanned"] => map StatusUnplanned (statusNamed word text)
+    [word, "complete"] => map StatusComplete (statusNamed word text)
+    [word, "planned", stepText, seqText] => do
+      status <- statusNamed word text
+      match (canonicalInt stepText, canonicalInt seqText)
+        (Some k, Some s) =>
+          mapErr
+            (refusal => PlannedRefused refusal text)
+            (statusPlanned status k s)
+        _ => Err (NotCanonical StatusFile text)
+    _ => Err (NotAProgressValue StatusFile text)
 
 statusNamed : String -> String -> Result ProgressRefusal StatusValue
 statusNamed word text =

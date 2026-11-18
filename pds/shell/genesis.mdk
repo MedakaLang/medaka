@@ -388,23 +388,21 @@ emitStepsFrom : Int ->
   Repo ->
   Int ->
   <FileRead d, FileWrite d> Result String Unit
-emitStepsFrom first place repo nowSeconds = go first
-  where
-    go step =
-      if step > lastStep then
-        writeGenesisProgress (placeHome place) genesisComplete
-      else do
-        seq <- eventLogNextSequence (placeLog place)
-        progress <- mapErr progressRefusalMessage (genesisPlanned step seq)
-        () <- writeGenesisProgress (placeHome place) progress
-        () <- genesisStep
-          step
-          (placeLog place)
-          (accountDid (placeAccount place))
-          (accountHandle (placeAccount place))
-          nowSeconds
-          repo
-        go (step + 1)
+emitStepsFrom first place repo nowSeconds = do
+  () <- forEach
+    (step => do
+      seq <- eventLogNextSequence (placeLog place)
+      progress <- mapErr progressRefusalMessage (genesisPlanned step seq)
+      () <- writeGenesisProgress (placeHome place) progress
+      genesisStep
+        step
+        (placeLog place)
+        (accountDid (placeAccount place))
+        (accountHandle (placeAccount place))
+        nowSeconds
+        repo)
+    [first..=lastStep]
+  writeGenesisProgress (placeHome place) genesisComplete
 
 {- | Discharge what one status announcement is owed, writing its `status`
    file around every step: `<status> planned k S` before step `k` is staged
@@ -418,19 +416,18 @@ completeAnnouncement : DataDir d ->
 completeAnnouncement _ _ _ GenesisOwesNothing _ = Ok ()
 completeAnnouncement _ announced status GenesisOwesClose _ =
   writeStatusProgress (announcedHome announced) (statusComplete status)
-completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds = go first
-  where
-    go step =
-      if step > statusSteps status then
-        writeStatusProgress (announcedHome announced) (statusComplete status)
-      else do
+completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds =
+  do
+    () <- forEach
+      (step => do
         seq <- eventLogNextSequence log
         progress <- mapErr
           progressRefusalMessage
           (statusPlanned status step seq)
         () <- writeStatusProgress (announcedHome announced) progress
-        () <- announcementStep step log announced status nowSeconds
-        go (step + 1)
+        announcementStep step log announced status nowSeconds)
+      [first..=statusSteps status]
+    writeStatusProgress (announcedHome announced) (statusComplete status)
 
 {- | Emit step `step` of an announcement at the log's next sequence number:
    the `#account` stating the status, then, for an activation only, the
