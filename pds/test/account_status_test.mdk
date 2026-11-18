@@ -1,0 +1,1202 @@
+{- | `shell.account_status`: deactivating, activating and deleting one
+   account with the server stopped, `pdsd account deactivate|activate|delete`.
+   Rows DV, AV, T, ST and NX are those of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`, section
+   "Sequence (5)-(7)".
+
+   Two halves. The plan is pure and graded row by row, one case per state
+   of the transition table, per delete state and per refusal, each matched by
+   constructor over a `StatusObservation` the case builds; so are the
+   refusal texts and the success lines. The verb itself runs whole over
+   scratch directories holding `data/` and `secrets/accounts/`, whose
+   accounts are composed by hand the way a start leaves them: each verb,
+   then the directory read back the way the next start reads it; every
+   refusal the disk can produce, with both trees byte-identical, the lock
+   included; an interruption after each durable step followed by the row's
+   next action; a symbolic link planted in an account a delete removes; and
+   a run against a holder that is beating.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, and links by ln, which the interpreter does not bind. -}
+
+import fs.{mkdirAll}
+import io.{writeFilePrivate}
+import list.{sort, take, zip}
+import lib.genesis_progress.{
+  GenesisProgress,
+  genesisComplete,
+  genesisPlanned,
+  genesisUnplanned,
+}
+import lib.hosting.{Account, accountDid, accountHandle}
+import lib.status_progress.{
+  StatusProgress,
+  StatusValue(..),
+  statusAbsent,
+  statusComplete,
+  statusPlanned,
+  statusUnplanned,
+}
+import serve.{accountStatusLines, accountStatusSpec, lockOutcomeText}
+import args.{parseArgs}
+import shell.account_status.{
+  AccountStatusRefusal(..),
+  StatusObservation(..),
+  StatusOutcome(..),
+  StatusPlan(..),
+  StatusStep(..),
+  StatusVerb(..),
+  TombstoneObservation(..),
+  accountStatusRefusalMessage,
+  applyAccountStatus,
+  planAccountStatus,
+  runAccountStatus,
+  statusSteps,
+}
+import shell.datadir.{DataDir, dataDirAt}
+import shell.dirlock.{LockOutcome(..)}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  hostedAccounts,
+  readHostedStatus,
+  readTombstoneStatus,
+  tombstoneDid,
+  tombstonesIn,
+}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue, fail}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{fixtureKeyHex, mustAccount, run, treeRows}
+
+-- # Fixture accounts
+
+didA : String
+didA = "did:web:alice.status.test"
+
+didB : String
+didB = "did:web:bob.status.test"
+
+didC : String
+didC = "did:web:carol.status.test"
+
+alice : Account
+alice = mustAccount didA "alice.test"
+
+bob : Account
+bob = mustAccount didB "bob.test"
+
+carol : Account
+carol = mustAccount didC "carol.test"
+
+-- A planned value the case needs; one out of range panics.
+plannedStatus : StatusValue -> Int -> Int -> StatusProgress
+plannedStatus status k s =
+  resultOrPanic "account_status_test: planned status" (statusPlanned status k s)
+
+plannedGenesis : Int -> Int -> GenesisProgress
+plannedGenesis k s =
+  resultOrPanic "account_status_test: planned genesis" (genesisPlanned k s)
+
+-- # The plan
+
+-- Layout 2 hosting `alice` and `bob`, both announced, `bob` active with no
+-- `status` file: what the plan sees for `bob`.
+hostingBoth : StatusObservation
+hostingBoth = StatusObservation {
+  layout = Ok LayoutAccounts,
+  topNames = Ok [],
+  hosted = Ok [alice, bob],
+  tombstones = Ok [],
+  status = Some (Ok statusAbsent),
+  genesis = Some (Ok genesisComplete),
+  tombstone = None,
+  staged = False,
+}
+
+-- `bob`'s status is `progress`.
+bobAt : StatusProgress -> StatusObservation
+bobAt progress = { hostingBoth | status = Some (Ok progress) }
+
+-- The plan of each verb for `bob`.
+deactivating : StatusObservation -> Result AccountStatusRefusal StatusPlan
+deactivating = planAccountStatus Deactivate didB
+
+activating : StatusObservation -> Result AccountStatusRefusal StatusPlan
+activating = planAccountStatus Activate didB
+
+deleting : StatusObservation -> Result AccountStatusRefusal StatusPlan
+deleting = planAccountStatus Delete didB
+
+-- The plan that writes `progress` as `bob`'s status.
+writes : StatusProgress -> Result AccountStatusRefusal StatusPlan
+writes progress = Ok (StatusSteps [WriteStatus progress] progress)
+
+deactivated : StatusProgress
+deactivated = statusUnplanned StatusDeactivated
+
+test "DV4, AV4: deactivate over an announced active account owes the deactivation, and activate over an announced deactivation owes the activation" = expectAll
+  [
+    expectEqual (writes deactivated) (deactivating hostingBoth),
+    expectEqual
+      (writes (statusUnplanned StatusActive))
+      (activating (bobAt (statusComplete StatusDeactivated))),
+  ]
+
+test "DV4c, AV4c: over an announcement never made, each verb cancels it and owes nothing" = expectAll
+  [
+    expectEqual
+      (writes (statusComplete StatusDeactivated))
+      (deactivating (bobAt (statusUnplanned StatusActive))),
+    expectEqual
+      (writes (statusComplete StatusActive))
+      (activating (bobAt deactivated)),
+  ]
+
+test "DV0, AV0: an account already in the state asked for, announced or not, has nothing to write" = expectAll
+  [
+    expectEqual
+      (Ok (StatusAlready (statusComplete StatusDeactivated)))
+      (deactivating (bobAt (statusComplete StatusDeactivated))),
+    expectEqual
+      (Ok (StatusAlready deactivated))
+      (deactivating (bobAt deactivated)),
+    expectEqual (Ok (StatusAlready statusAbsent)) (activating hostingBoth),
+    expectEqual
+      (Ok (StatusAlready (statusUnplanned StatusActive)))
+      (activating (bobAt (statusUnplanned StatusActive))),
+  ]
+
+test "DV/AV OpenPlan: a status plan of the account's own refuses both verbs, and an open genesis plan refuses neither" = expectAll
+  [
+    expectEqual
+      (Err (OpenPlan didB "status"))
+      (deactivating (bobAt (plannedStatus StatusActive 2 7))),
+    expectEqual
+      (Err (OpenPlan didB "status"))
+      (activating (bobAt (plannedStatus StatusDeactivated 1 5))),
+    expectEqual
+      (writes deactivated)
+      (deactivating { hostingBoth |
+        genesis = Some (Ok (plannedGenesis 2 6)),
+      }),
+  ]
+
+-- The five steps of a delete from a hosted account, with the tombstone's
+-- progress `tombstone`.
+deleteSteps : StatusProgress -> List StatusStep
+deleteSteps tombstone = [
+  MakeTombstones,
+  CommitDelete,
+  WriteTombstone tombstone,
+  RemoveContent,
+  RemoveSecrets,
+]
+
+deletes : StatusProgress -> Result AccountStatusRefusal StatusPlan
+deletes tombstone = Ok (StatusSteps (deleteSteps tombstone) tombstone)
+
+test "T-1 to T-5: a delete of an announced account plans the commit, a tombstone owing the deletion, the content, then the secrets" =
+  expectEqual (deletes (statusUnplanned StatusDeleted)) (deleting hostingBoth)
+
+test "T4/T-3: a delete of an account never announced writes its tombstone complete, owing nothing, whatever its status" = expectAll
+  [
+    expectEqual
+      (deletes (statusComplete StatusDeleted))
+      (deleting { hostingBoth | genesis = Some (Ok genesisUnplanned) }),
+    expectEqual
+      (deletes (statusComplete StatusDeleted))
+      (deleting { hostingBoth |
+        genesis = Some (Ok genesisUnplanned),
+        status = Some (Ok deactivated),
+      }),
+    expectEqual
+      (deletes (statusUnplanned StatusDeleted))
+      (deleting (bobAt deactivated)),
+  ]
+
+test "the commit rename comes first and the key and password last, in every delete plan" =
+  expectEach
+    (map
+      ((label, observed) => (
+        label,
+        expectEqual
+          (Ok (CommitDelete, RemoveContent, RemoveSecrets))
+          (map
+            (plan => match statusSteps plan
+              [_, commit, _, content, secrets] => (commit, content, secrets)
+              _ => (MakeTombstones, MakeTombstones, MakeTombstones))
+            (deleting observed)),
+      ))
+      [
+        ("announced", hostingBoth),
+        (
+          "never announced",
+          { hostingBoth | genesis = Some (Ok genesisUnplanned) },
+        ),
+      ])
+
+test "T0 OpenPlan: a delete is refused over the account's own open plan of either kind" = expectAll
+  [
+    expectEqual
+      (Err (OpenPlan didB "status"))
+      (deleting (bobAt (plannedStatus StatusActive 1 9))),
+    expectEqual
+      (Err (OpenPlan didB "genesis"))
+      (deleting { hostingBoth |
+        genesis = Some (Ok (plannedGenesis 4 8)),
+      }),
+  ]
+
+test "ST14/R4: a staged entry refuses a delete, and neither deactivate nor activate" = expectAll
+  [
+    expectEqual (Err StagedEntry) (deleting { hostingBoth | staged = True }),
+    expectEqual
+      (writes deactivated)
+      (deactivating { hostingBoth | staged = True }),
+    expectEqual
+      (writes (statusUnplanned StatusActive))
+      (activating { bobAt (statusComplete StatusDeactivated) |
+        staged = True,
+      }),
+  ]
+
+test "NX6 LastAccount: a delete of the only hosted account is refused, and a deactivation of it is not" = expectAll
+  [
+    expectEqual
+      (Err (LastAccount didB))
+      (deleting { hostingBoth | hosted = Ok [bob] }),
+    expectEqual
+      (writes deactivated)
+      (deactivating { hostingBoth | hosted = Ok [bob] }),
+  ]
+
+test "NX7 TombstoneCollision: a tombstone equal to the DID ignoring case refuses a delete, and another DID's does not" = expectAll
+  [
+    expectEqual
+      (Err (TombstoneCollision didB "did:web:BOB.status.test"))
+      (deleting { hostingBoth |
+        tombstones = Ok ["did:web:BOB.status.test"],
+      }),
+    expectEqual
+      (deletes (statusUnplanned StatusDeleted))
+      (deleting { hostingBoth | tombstones = Ok [didC] }),
+  ]
+
+test "ST9/ST11: a delete is not refused over another account's open plan, which the plan does not read" =
+  expectEqual (deletes (statusUnplanned StatusDeleted)) (deleting hostingBoth)
+
+test "an unknown DID, and a deleted one for deactivate and activate, are refused" = expectAll
+  [
+    expectEqual
+      (Err (NotHosted "did:web:nobody.status.test"))
+      (planAccountStatus Deactivate "did:web:nobody.status.test" hostingBoth),
+    expectEqual
+      (Err (NotHosted "did:web:nobody.status.test"))
+      (planAccountStatus Delete "did:web:nobody.status.test" hostingBoth),
+    expectEqual
+      (Err (Deleted didC))
+      (planAccountStatus Deactivate didC (graveOf False False False)),
+    expectEqual
+      (Err (Deleted didC))
+      (planAccountStatus Activate didC (graveOf True False False)),
+  ]
+
+test "an unreadable layout, a legacy directory, a refused listing and an unreadable status are refused, in that order" = expectAll
+  [
+    expectEqual
+      (Err (StatusLayoutUnreadable "layout 3"))
+      (deactivating { hostingBoth |
+        layout = Err "layout 3",
+        hosted = Err "no handle",
+      }),
+    expectEqual
+      (Err (StatusLayoutLegacy ["head"]))
+      (deleting { hostingBoth |
+        layout = Ok LayoutLegacy,
+        topNames = Ok ["head"],
+      }),
+    expectEqual
+      (Err (StatusListingRefused "no handle"))
+      (deactivating { hostingBoth |
+        hosted = Err "no handle",
+        tombstones = Err "not a DID",
+      }),
+    expectEqual
+      (Err (StatusListingRefused "not a DID"))
+      (deleting { hostingBoth | tombstones = Err "not a DID" }),
+    expectEqual
+      (Err (StatusRefused "status: torn"))
+      (activating { hostingBoth | status = Some (Err "status: torn") }),
+  ]
+
+-- `carol`'s tombstone beside hosted `alice` and `bob`: whether its own
+-- `status` names `deleted`, whether anything else is left in it, and whether
+-- its secrets are; its progress is `deleted unplanned` when written and
+-- derived otherwise.
+graveOf : Bool -> Bool -> Bool -> StatusObservation
+graveOf written content secrets = { hostingBoth |
+  tombstones = Ok [didC],
+  status = None,
+  genesis = None,
+  tombstone = Some TombstoneObservation {
+    progress = Ok (statusUnplanned StatusDeleted),
+    written = written,
+    content = content,
+    secrets = secrets,
+  },
+}
+
+graveSteps : List StatusStep -> Result AccountStatusRefusal StatusPlan
+graveSteps steps = Ok (StatusSteps steps (statusUnplanned StatusDeleted))
+
+test "T4-T9: a delete over its own tombstone resumes what is left, and over a finished one writes nothing" = expectEach
+  [
+    (
+      "T4: the commit only",
+      expectEqual
+        (graveSteps [
+          WriteTombstone (statusUnplanned StatusDeleted),
+          RemoveContent,
+          RemoveSecrets,
+        ])
+        (planAccountStatus Delete didC (graveOf False True True)),
+    ),
+    (
+      "T5/T6: the tombstone status written",
+      expectEqual
+        (graveSteps [RemoveContent, RemoveSecrets])
+        (planAccountStatus Delete didC (graveOf True True True)),
+    ),
+    (
+      "T7/T8: the content removed",
+      expectEqual
+        (graveSteps [RemoveSecrets])
+        (planAccountStatus Delete didC (graveOf True False True)),
+    ),
+    (
+      "T9: finished",
+      expectEqual
+        (Ok (StatusAlready (statusUnplanned StatusDeleted)))
+        (planAccountStatus Delete didC (graveOf True False False)),
+    ),
+  ]
+
+test "a resumed delete is refused over its tombstone's open plan and a staged entry" = expectAll
+  [
+    expectEqual
+      (Err (OpenPlan didC "status"))
+      (planAccountStatus Delete didC { graveOf True True True |
+        tombstone = Some TombstoneObservation {
+          progress = Ok (plannedStatus StatusDeleted 1 9),
+          written = True,
+          content = True,
+          secrets = True,
+        },
+      }),
+    expectEqual
+      (Err StagedEntry)
+      (planAccountStatus Delete didC { graveOf True True True |
+        staged = True,
+      }),
+  ]
+
+-- # The refusal text
+
+test "each account-status refusal renders to the text the operator reads" = expectEach
+  [
+    (
+      "StatusUsage",
+      expectEqual
+        "--did is required"
+        (accountStatusRefusalMessage (StatusUsage "--did is required")),
+    ),
+    (
+      "StatusDataDir",
+      expectEqual
+        "data/ is not a directory"
+        (accountStatusRefusalMessage (StatusDataDir "data/ is not a directory")),
+    ),
+    (
+      "StatusLayoutUnreadable, a line break shown escaped",
+      expectEqual
+        "data/layout holds \"3\\n\""
+        (accountStatusRefusalMessage
+          (StatusLayoutUnreadable "data/layout holds \"3\n\"")),
+    ),
+    (
+      "StatusLayoutLegacy",
+      expectEqual
+        "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+        (accountStatusRefusalMessage (StatusLayoutLegacy ["head", "blocks"])),
+    ),
+    (
+      "StatusListingRefused",
+      expectEqual
+        "status: \"x\\r\\n\" is torn. The next start would refuse this directory too; nothing was written"
+        (accountStatusRefusalMessage
+          (StatusListingRefused "status: \"x\r\n\" is torn")),
+    ),
+    (
+      "NotHosted",
+      expectEqual
+        "\{didB} is not hosted here: data/accounts/\{didB}/ does not exist and no tombstone names it. Nothing was written"
+        (accountStatusRefusalMessage (NotHosted didB)),
+    ),
+    (
+      "Deleted",
+      expectEqual
+        "\{didC} was deleted: data/accounts/.deleted/\{didC}/ is its tombstone, and a deleted account has no hosting status to change. Nothing was written"
+        (accountStatusRefusalMessage (Deleted didC)),
+    ),
+    (
+      "StatusRefused",
+      expectEqual
+        "status: torn. Nothing was written"
+        (accountStatusRefusalMessage (StatusRefused "status: torn")),
+    ),
+    (
+      "OpenPlan",
+      expectEqual
+        "\{didB}'s genesis file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written"
+        (accountStatusRefusalMessage (OpenPlan didB "genesis")),
+    ),
+    (
+      "StagedEntry",
+      expectEqual
+        "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; nothing was written"
+        (accountStatusRefusalMessage StagedEntry),
+    ),
+    (
+      "LastAccount",
+      expectEqual
+        "\{didB} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing was written"
+        (accountStatusRefusalMessage (LastAccount didB)),
+    ),
+    (
+      "TombstoneCollision",
+      expectEqual
+        "\{didB} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/did:web:BOB.status.test/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; nothing was written"
+        (accountStatusRefusalMessage
+          (TombstoneCollision didB "did:web:BOB.status.test")),
+    ),
+    (
+      "StatusLockRefused",
+      expectEqual
+        "locked"
+        (accountStatusRefusalMessage (StatusLockRefused "locked")),
+    ),
+    (
+      "StatusChangedWhileLocking",
+      expectEqual
+        "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+        (accountStatusRefusalMessage StatusChangedWhileLocking),
+    ),
+    (
+      "StatusLockLost",
+      expectEqual
+        "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
+        (accountStatusRefusalMessage
+          (StatusLockLost "data/.lock/gen.1 now holds the directory")),
+    ),
+    (
+      "StatusWriteFailed, the commit",
+      expectEqual
+        "moving the account under data/accounts/.deleted/ failed: disk full. Run again to finish: every step is resumable"
+        (accountStatusRefusalMessage
+          (StatusWriteFailed CommitDelete "disk full")),
+    ),
+    (
+      "StatusWriteFailed, the secrets",
+      expectEqual
+        "removing the account's key and password failed: busy. Run again to finish: every step is resumable"
+        (accountStatusRefusalMessage (StatusWriteFailed RemoveSecrets "busy")),
+    ),
+  ]
+
+-- # The flags and the success lines
+
+test "the status verbs take --did and --force-lock, and nothing else" = expectAll
+  [
+    expectTrue (isOk (parseArgs (accountStatusSpec Delete) ["--did", didB])),
+    expectTrue
+      (isOk
+        (parseArgs (accountStatusSpec Deactivate) [
+          "--did", didB, "--force-lock"
+        ])),
+    expectTrue
+      (isErr
+        (parseArgs (accountStatusSpec Activate) [
+          "--did", didB, "--handle", "bob.test"
+        ])),
+  ]
+
+test "a verb that wrote prints the lock and one line naming the account and what the next start emits, and no secret" = expectEach
+  [
+    (
+      "deactivate",
+      expectEqual
+        [
+          "account deactivate: data directory lock: \{lockOutcomeText LockAcquired}",
+          "account deactivate: \{didB} is deactivated; the next start emits #account active=false status=deactivated",
+        ]
+        (accountStatusLines
+          Deactivate
+          didB
+          (StatusApplied
+            (StatusSteps [WriteStatus deactivated] deactivated)
+            LockAcquired)),
+    ),
+    (
+      "activate, cancelling",
+      expectEqual
+        [
+          "account activate: data directory lock: \{lockOutcomeText LockForced}",
+          "account activate: \{didB} is active; the next start emits nothing for it",
+        ]
+        (accountStatusLines
+          Activate
+          didB
+          (StatusApplied
+            (StatusSteps
+              [WriteStatus (statusComplete StatusActive)]
+              (statusComplete StatusActive))
+            LockForced)),
+    ),
+    (
+      "activate",
+      expectEqual
+        [
+          "account activate: data directory lock: \{lockOutcomeText LockAcquired}",
+          "account activate: \{didB} is active; the next start emits #account active=true, then a #sync of its head",
+        ]
+        (accountStatusLines
+          Activate
+          didB
+          (StatusApplied
+            (StatusSteps
+              [WriteStatus (statusUnplanned StatusActive)]
+              (statusUnplanned StatusActive))
+            LockAcquired)),
+    ),
+    (
+      "delete",
+      expectEqual
+        [
+          "account delete: data directory lock: \{lockOutcomeText LockAcquired}",
+          "account delete: \{didB} is deleted: its content, key and password are removed, and data/accounts/.deleted/\{didB}/ is its tombstone; the next start emits #account active=false status=deleted",
+        ]
+        (accountStatusLines
+          Delete
+          didB
+          (StatusApplied
+            (StatusSteps
+              (deleteSteps (statusUnplanned StatusDeleted))
+              (statusUnplanned StatusDeleted))
+            LockAcquired)),
+    ),
+    (
+      "already",
+      expectEqual
+        [
+          "account delete: \{didC} is already deleted; nothing was written, and the next start emits nothing for it",
+        ]
+        (accountStatusLines
+          Delete
+          didC
+          (StatusUnchanged (statusComplete StatusDeleted))),
+    ),
+  ]
+
+-- # Scratch directories
+
+dataOf : String -> DataDir *
+dataOf scratch = dataDirAt "\{scratch}/data"
+
+keysOf : String -> DataDir *
+keysOf scratch = dataDirAt "\{scratch}/secrets/accounts"
+
+homeOf : String -> String -> String
+homeOf scratch did = "\{scratch}/data/accounts/\{did}"
+
+graveDir : String -> String -> String
+graveDir scratch did = "\{scratch}/data/accounts/.deleted/\{did}"
+
+secretsOf : String -> String -> String
+secretsOf scratch did = "\{scratch}/secrets/accounts/\{did}"
+
+{- | `account` hosted under `scratch` as a start leaves it, composed by hand:
+   layout 2, the account's handle and `genesis` bytes, a repository-shaped
+   tree two directories deep (as `blocks/<2 hex>/` is), a credential, and
+   its key and a password under `secrets/accounts/<did>/`. -}
+hostIn : String -> Account -> String -> <FileWrite> Result String Unit
+hostIn scratch account genesis = do
+  let home = homeOf scratch (accountDid account)
+  let secrets = secretsOf scratch (accountDid account)
+  () <- mkdirAll "\{home}/blocks/ab"
+  () <- mkdirAll "\{home}/blocks/.staging"
+  () <- mkdirAll secrets
+  () <- writeFile "\{scratch}/data/layout" "2\n"
+  () <- writeFile "\{home}/handle" "\{accountHandle account}\n"
+  () <- writeFile "\{home}/genesis" genesis
+  () <- writeFile "\{home}/head" "bafyhead\n"
+  () <- writeFile "\{home}/blocks/ab/cdef" "block"
+  () <- writeFilePrivate "\{home}/credential" "credential\n"
+  () <- writeFilePrivate "\{secrets}/key.hex" fixtureKeyHex
+  writeFilePrivate "\{secrets}/password" "a password\n"
+
+-- `alice` and `bob` announced, `carol` added and never started.
+threeHosted : String -> <FileWrite> Result String Unit
+threeHosted scratch = do
+  () <- hostIn scratch alice "complete\n"
+  () <- hostIn scratch bob "complete\n"
+  hostIn scratch carol "unplanned\n"
+
+-- The verb over `scratch`.
+verbIn : String ->
+  StatusVerb ->
+  String ->
+  <Clock, FileRead, FileWrite> Result AccountStatusRefusal StatusOutcome
+verbIn scratch verb did =
+  runAccountStatus False verb (dataOf scratch) (keysOf scratch) did
+
+-- The same, as a setup step that must succeed.
+verbDone : String ->
+  StatusVerb ->
+  String ->
+  <Clock, FileRead, FileWrite> Result String Unit
+verbDone scratch verb did = do
+  _ <- mapErr debug (verbIn scratch verb did)
+  Ok ()
+
+{- | What the next start reads of `scratch` after a verb: the hosted DIDs and
+   each one's status, and the tombstones with each one's progress. -}
+data Read = Read {
+  hosted : List (String, StatusProgress),
+  graves : List (String, StatusProgress),
+} deriving (Eq, Debug)
+
+readBack : String -> <FileRead> Result String Read
+readBack scratch = do
+  let dir = dataOf scratch
+  accounts <- hostedAccounts dir
+  statuses <- traverse
+    (account => readHostedStatus (accountDataDir dir account))
+    accounts
+  listed <- tombstonesIn dir accounts
+  progress <- traverse readTombstoneStatus listed
+  Ok Read {
+    hosted = zip (map accountDid accounts) statuses,
+    graves = zip (map tombstoneDid listed) progress,
+  }
+
+-- What `readBack` gives for the three accounts with `bob`'s status `b` and no
+-- tombstone.
+threeWith : StatusProgress -> Read
+threeWith b = Read {
+  hosted = [(didA, statusAbsent), (didB, b), (didC, statusAbsent)],
+  graves = [],
+}
+
+-- # Each verb
+
+test "DV4: deactivate writes the account's status alone, and the next start hosts it, deactivated and owing the event" = expectInScratch
+  (scratch => expectEqual (Ok (
+    StatusApplied
+      (StatusSteps [WriteStatus deactivated] deactivated)
+      LockAcquired,
+    "deactivated unplanned\n",
+    threeWith deactivated,
+    True,
+  )) (do
+    () <- threeHosted scratch
+    before <- treeRows (homeOf scratch didA)
+    outcome <- mapErr debug (verbIn scratch Deactivate didB)
+    status <- readFile "\{homeOf scratch didB}/status"
+    read <- readBack scratch
+    after <- treeRows (homeOf scratch didA)
+    Ok (outcome, status, read, before == after)))
+
+test "AV4, AV4c, DV4c: activate owes the activation over an announced deactivation, and each verb cancels an unannounced one" = expectInScratch
+  (scratch => expectEqual (Ok (
+    ["deactivated complete\n", "active unplanned\n", "active complete\n"],
+    threeWith (statusComplete StatusActive),
+  )) (do
+    () <- threeHosted scratch
+    let status = "\{homeOf scratch didB}/status"
+    () <- writeFile status "active unplanned\n"
+    () <- verbDone scratch Deactivate didB
+    cancelled <- readFile status
+    () <- verbDone scratch Activate didB
+    owed <- readFile status
+    () <- writeFile status "deactivated unplanned\n"
+    () <- verbDone scratch Activate didB
+    restored <- readFile status
+    read <- readBack scratch
+    Ok ([cancelled, owed, restored], read)))
+
+test "T-1 to T-5: delete leaves a tombstone holding only its status, the secrets gone, and the other accounts hosted and untouched" = expectInScratch
+  (scratch => expectEqual (Ok (
+    StatusApplied
+      (StatusSteps
+        (deleteSteps (statusUnplanned StatusDeleted))
+        (statusUnplanned StatusDeleted))
+      LockAcquired,
+    Read {
+      hosted = [(didA, statusAbsent), (didC, statusAbsent)],
+      graves = [(didB, statusUnplanned StatusDeleted)],
+    },
+    (["status"], "deleted unplanned\n", False, False),
+    True,
+  )) (do
+    () <- threeHosted scratch
+    before <- treeRows "\{scratch}/data/accounts/\{didA}"
+    others <- treeRows (secretsOf scratch didC)
+    outcome <- mapErr debug (verbIn scratch Delete didB)
+    read <- readBack scratch
+    left <- listDir (graveDir scratch didB)
+    status <- readFile "\{graveDir scratch didB}/status"
+    after <- treeRows "\{scratch}/data/accounts/\{didA}"
+    othersAfter <- treeRows (secretsOf scratch didC)
+    Ok (
+      outcome,
+      read,
+      (
+        left,
+        status,
+        fileExists (secretsOf scratch didB),
+        fileExists (homeOf scratch didB),
+      ),
+      before == after && others == othersAfter,
+    )))
+
+test "T-3: deleting an account added and never started leaves a tombstone owing nothing" = expectInScratch
+  (scratch => expectEqual (Ok (
+    "deleted complete\n",
+    [(didC, statusComplete StatusDeleted)],
+  )) (do
+    () <- threeHosted scratch
+    () <- verbDone scratch Delete didC
+    status <- readFile "\{graveDir scratch didC}/status"
+    read <- readBack scratch
+    Ok (status, read.graves)))
+
+-- Run `second` over the directory `first` left, with both trees and the lock
+-- compared around it.
+rerunUnchanged : String ->
+  (String -> <Clock, FileRead, FileWrite> Result String Unit) ->
+  StatusVerb ->
+  String ->
+  <Clock, FileRead, FileWrite> Result String (Result AccountStatusRefusal StatusOutcome, Bool)
+rerunUnchanged scratch first verb did = do
+  () <- first scratch
+  before <- treeRows scratch
+  let outcome = verbIn scratch verb did
+  after <- treeRows scratch
+  Ok (outcome, before == after)
+
+test "DV0, AV0, T9: each verb run again over its own result is already done, exits clean and writes nothing, the lock included" = expectInScratch
+  (scratch => expectEach [
+    (
+      "deactivate twice",
+      expectEqual
+        (Ok (Ok (StatusUnchanged deactivated), True))
+        (rerunUnchanged
+          "\{scratch}/dv"
+          (root => do
+            () <- threeHosted root
+            verbDone root Deactivate didB)
+          Deactivate
+          didB),
+    ),
+    (
+      "activate twice",
+      expectEqual
+        (Ok (Ok (StatusUnchanged (statusUnplanned StatusActive)), True))
+        (rerunUnchanged
+          "\{scratch}/av"
+          (root => do
+            () <- threeHosted root
+            () <- writeFile
+              "\{homeOf root didB}/status"
+              "deactivated complete\n"
+            verbDone root Activate didB)
+          Activate
+          didB),
+    ),
+    (
+      "delete twice",
+      expectEqual
+        (Ok (Ok (StatusUnchanged (statusUnplanned StatusDeleted)), True))
+        (rerunUnchanged
+          "\{scratch}/t"
+          (root => do
+            () <- threeHosted root
+            verbDone root Delete didB)
+          Delete
+          didB),
+    ),
+  ])
+
+-- # Refusals leave both trees byte-identical
+
+-- `setup` applied to a fresh scratch directory, then `verb` for `did`: the
+-- refusal must be `expected`, and the data and secrets trees, the lock
+-- included, byte-identical.
+refusedWith : AccountStatusRefusal ->
+  StatusVerb ->
+  String ->
+  (String -> <Clock, Exec, FileRead, FileWrite> Result String Unit) ->
+  <Clock, Exec, FileRead, FileWrite> Expectation
+refusedWith expected verb did setup = expectInScratch (scratch => match (do
+  () <- setup scratch
+  before <- treeRows scratch
+  let outcome = verbIn scratch verb did
+  after <- treeRows scratch
+  Ok (outcome, before == after))
+  Err message => fail message
+  Ok (Err refusal, unchanged) =>
+    expectAll [expectEqual expected refusal, expectTrue unchanged]
+  Ok (Ok outcome, _) => fail "the run was not refused: \{debug outcome}")
+
+-- Whether a refusal is a refused listing; its text is the listing's own.
+isListingRefused : Result AccountStatusRefusal a -> Bool
+isListingRefused (Err (StatusListingRefused _)) = True
+isListingRefused _ = False
+
+test "an unknown DID is refused by every verb with both trees untouched" =
+  expectEach
+    (map
+      (verb => (
+        debug verb,
+        refusedWith
+          (NotHosted "did:web:nobody.status.test")
+          verb
+          "did:web:nobody.status.test"
+          threeHosted,
+      ))
+      [Deactivate, Activate, Delete])
+
+test "deactivate and activate of a deleted DID are refused naming its tombstone, with both trees untouched" =
+  expectEach
+    (map
+      (verb => (
+        debug verb,
+        refusedWith (Deleted didB) verb didB (scratch => do
+          () <- threeHosted scratch
+          verbDone scratch Delete didB),
+      ))
+      [Deactivate, Activate])
+
+test "DV/AV OpenPlan: each verb is refused over the account's own open status plan, with both trees untouched" =
+  expectEach
+    (map
+      (verb => (
+        debug verb,
+        refusedWith (OpenPlan didB "status") verb didB (scratch => do
+          () <- threeHosted scratch
+          writeFile "\{homeOf scratch didB}/status" "active planned 2 9\n"),
+      ))
+      [Deactivate, Activate, Delete])
+
+test "T0 OpenPlan: a delete over the account's own open genesis plan is refused with both trees untouched" = refusedWith
+  (OpenPlan didB "genesis")
+  Delete
+  didB
+  (scratch => do
+    () <- threeHosted scratch
+    writeFile "\{homeOf scratch didB}/genesis" "planned 3 7\n")
+
+-- A staged entry the last start left: the verb reads only that one exists.
+stageEntry : String -> <FileWrite> Result String Unit
+stageEntry scratch = do
+  () <- mkdirAll "\{scratch}/data/events"
+  writeFile "\{scratch}/data/events/.staged" "an entry\n"
+
+test "ST14/R4: a delete with a staged event-log entry is refused with both trees untouched" = refusedWith
+  StagedEntry
+  Delete
+  didB
+  (scratch => do
+    () <- threeHosted scratch
+    stageEntry scratch)
+
+test "ST14: a deactivation with a staged entry is not refused, and leaves events/ as it was" = expectInScratch
+  (scratch => expectEqual (Ok ("deactivated unplanned\n", True)) (do
+    () <- threeHosted scratch
+    () <- stageEntry scratch
+    before <- treeRows "\{scratch}/data/events"
+    () <- verbDone scratch Deactivate didB
+    status <- readFile "\{homeOf scratch didB}/status"
+    after <- treeRows "\{scratch}/data/events"
+    Ok (status, before == after)))
+
+test "NX6 LastAccount: a delete of the only hosted account is refused with both trees untouched" = refusedWith
+  (LastAccount didA)
+  Delete
+  didA
+  (scratch => hostIn scratch alice "complete\n")
+
+test "NX7 TombstoneCollision: a delete beside a tombstone of the DID in another case is refused with both trees untouched" = refusedWith
+  (TombstoneCollision didB "did:web:BOB.status.test")
+  Delete
+  didB
+  (scratch => do
+    () <- threeHosted scratch
+    let grave = graveDir scratch "did:web:BOB.status.test"
+    () <- mkdirAll grave
+    writeFile "\{grave}/status" "deleted complete\n")
+
+test "a directory the next start would refuse is refused by every verb with both trees untouched" = expectInScratch
+  (scratch =>
+    expectEach
+      (map
+        ((label, root, verb) => (
+          label,
+          expectTrue (match (rerunUnchanged
+            root
+            (r => do
+              () <- threeHosted r
+              writeFile "\{homeOf r didA}/status" "deleted complete\n")
+            verb
+            didB)
+            Ok (outcome, True) => isListingRefused outcome
+            _ => False),
+        ))
+        [
+          ("deactivate", "\{scratch}/dv", Deactivate),
+          ("activate", "\{scratch}/av", Activate),
+          ("delete", "\{scratch}/t", Delete),
+        ]))
+
+-- # Interruptions
+
+-- What the matrix row after `k` steps of a delete states, as this test reads
+-- it: whether the account is hosted, its tombstone, the tombstone's entries
+-- and the secrets' entries.
+data Stopped = Stopped {
+  stillHosted : Bool,
+  graveNames : List String,
+  secretNames : List String,
+} deriving (Eq, Debug)
+
+-- The names under `path`, or none when it does not exist.
+namesUnder : String -> <FileRead> Result String (List String)
+namesUnder path = if fileExists path then map sort (listDir path) else Ok []
+
+stoppedIn : String -> <FileRead> Result String Stopped
+stoppedIn root = do
+  grave <- namesUnder (graveDir root didB)
+  secrets <- namesUnder (secretsOf root didB)
+  Ok Stopped {
+    stillHosted = fileExists (homeOf root didB),
+    graveNames = grave,
+    secretNames = secrets,
+  }
+
+-- The whole account as the commit moves it.
+wholeAccount : List String
+wholeAccount = ["blocks", "credential", "genesis", "handle", "head"]
+
+bothSecrets : List String
+bothSecrets = ["key.hex", "password"]
+
+{- | The state after `k` steps of a delete of `bob`, then what deactivating
+   it answers, then what a re-run of the delete does, then the tree the
+   re-run leaves. -}
+deleteStoppedAt : String ->
+  Int ->
+  <Clock, FileRead, FileWrite> Result String (Stopped, Bool, Result AccountStatusRefusal StatusOutcome, Stopped, Read)
+deleteStoppedAt scratch k = do
+  let root = "\{scratch}/k\{intToString k}"
+  () <- threeHosted root
+  () <- mapErr
+    debug
+    (applyAccountStatus
+      (dataOf root)
+      (keysOf root)
+      didB
+      (take k (deleteSteps (statusUnplanned StatusDeleted))))
+  state <- stoppedIn root
+  -- A deactivation of an account already moved is refused, so it writes
+  -- nothing; before the commit it is independent and is not tried here.
+  let refusedAsDeleted =
+    k >= 2
+      && (match verbIn root Deactivate didB
+        Err (Deleted _) => True
+        _ => False)
+  let rerun = verbIn root Delete didB
+  final <- stoppedIn root
+  read <- readBack root
+  Ok (state, refusedAsDeleted, rerun, final, read)
+
+-- Every row's delete reaches this.
+finished : (Stopped, Read)
+finished = (
+  Stopped { stillHosted = False, graveNames = ["status"], secretNames = [] },
+  Read {
+    hosted = [(didA, statusAbsent), (didC, statusAbsent)],
+    graves = [(didB, statusUnplanned StatusDeleted)],
+  },
+)
+
+-- A re-run that applied `steps`.
+resumed : List StatusStep -> Result AccountStatusRefusal StatusOutcome
+resumed steps =
+  Ok
+    (StatusApplied
+      (StatusSteps steps (statusUnplanned StatusDeleted))
+      LockAcquired)
+
+test "T1-T9: an interruption after each durable step of a delete, then a re-run, reaches the tree the matrix states" = expectInScratch
+  (scratch =>
+    expectEach
+      (map
+        ((k, state, deletedAlready, rerun) => (
+          "after \{intToString k} steps",
+          expectEqual
+            (Ok (state, deletedAlready, rerun, fst finished, snd finished))
+            (deleteStoppedAt scratch k),
+        ))
+        [
+          (
+            1,
+            Stopped {
+              stillHosted = True,
+              graveNames = [],
+              secretNames = bothSecrets,
+            },
+            False,
+            resumed (deleteSteps (statusUnplanned StatusDeleted)),
+          ),
+          (
+            2,
+            Stopped {
+              stillHosted = False,
+              graveNames = wholeAccount,
+              secretNames = bothSecrets,
+            },
+            True,
+            resumed [
+              WriteTombstone (statusUnplanned StatusDeleted),
+              RemoveContent,
+              RemoveSecrets,
+            ],
+          ),
+          (
+            3,
+            Stopped {
+              stillHosted = False,
+              graveNames = sort ("status" :: wholeAccount),
+              secretNames = bothSecrets,
+            },
+            True,
+            resumed [RemoveContent, RemoveSecrets],
+          ),
+          (
+            4,
+            Stopped {
+              stillHosted = False,
+              graveNames = ["status"],
+              secretNames = bothSecrets,
+            },
+            True,
+            resumed [RemoveSecrets],
+          ),
+          (
+            5,
+            Stopped {
+              stillHosted = False,
+              graveNames = ["status"],
+              secretNames = [],
+            },
+            True,
+            Ok (StatusUnchanged (statusUnplanned StatusDeleted)),
+          ),
+        ]))
+
+test "T6, T8: a removal stopped inside the content or inside the secrets is finished by a re-run" = expectInScratch
+  (scratch => expectEqual (Ok (finished, finished)) (do
+    let inContent = "\{scratch}/t6"
+    () <- threeHosted inContent
+    () <- mapErr
+      debug
+      (applyAccountStatus
+        (dataOf inContent)
+        (keysOf inContent)
+        didB
+        (take 3 (deleteSteps (statusUnplanned StatusDeleted))))
+    () <- removeFile "\{graveDir inContent didB}/blocks/ab/cdef"
+    () <- removeFile "\{graveDir inContent didB}/credential"
+    () <- verbDone inContent Delete didB
+    content <- stoppedIn inContent
+    contentRead <- readBack inContent
+    let inSecrets = "\{scratch}/t8"
+    () <- threeHosted inSecrets
+    () <- mapErr
+      debug
+      (applyAccountStatus
+        (dataOf inSecrets)
+        (keysOf inSecrets)
+        didB
+        (take 4 (deleteSteps (statusUnplanned StatusDeleted))))
+    () <- removeFile "\{secretsOf inSecrets didB}/key.hex"
+    () <- verbDone inSecrets Delete didB
+    secrets <- stoppedIn inSecrets
+    secretsRead <- readBack inSecrets
+    Ok ((content, contentRead), (secrets, secretsRead))))
+
+test "DV2: a status write stopped before its rename is redone by a re-run, and the leftover is never read" = expectInScratch
+  (scratch => expectEqual (Ok (
+    threeWith statusAbsent,
+    "deactivated unplanned\n",
+    False,
+  )) (do
+    () <- threeHosted scratch
+    () <- writeFile "\{homeOf scratch didB}/status.tmp" "deactivated unpl"
+    before <- readBack scratch
+    () <- verbDone scratch Deactivate didB
+    status <- readFile "\{homeOf scratch didB}/status"
+    Ok (before, status, fileExists "\{homeOf scratch didB}/status.tmp")))
+
+-- # Links
+
+test "a symbolic link planted in the account is removed as a name, and neither its directory target nor its file target is touched" = expectInScratch
+  (scratch => expectEqual (Ok (["status"], ["precious"], "keep\n")) (do
+    () <- threeHosted scratch
+    let outside = "\{scratch}/outside"
+    () <- mkdirAll "\{outside}/dir"
+    () <- writeFile "\{outside}/dir/precious" "keep\n"
+    () <- writeFile "\{outside}/file" "keep\n"
+    () <- run "ln" ["-s", "\{outside}/dir", "\{homeOf scratch didB}/linkdir"]
+    () <- run "ln" [
+      "-s",
+      "\{outside}/file",
+      "\{homeOf scratch didB}/blocks/ab/linkfile",
+    ]
+    () <- verbDone scratch Delete didB
+    left <- listDir (graveDir scratch didB)
+    kept <- listDir "\{outside}/dir"
+    file <- readFile "\{outside}/file"
+    Ok (left, kept, file)))
+
+-- # The lock
+
+test "a delete against a holder that is beating is refused without taking a generation, and nothing else moves" = expectInScratch
+  (scratch => expectEqual (Ok (True, True, ["gen.0"])) (do
+    () <- threeHosted scratch
+    () <- mkdirAll "\{scratch}/data/.lock/gen.0"
+    () <- writeFile "\{scratch}/data/.lock/gen.0/owner" "0\n"
+    before <- treeRows "\{scratch}/data/accounts"
+    () <- run "sh" [
+      "-c",
+      "( i=0; while [ ! -e \{scratch}/stop ] && [ $i -lt 150 ]; do echo $i > \{scratch}/data/.lock/gen.0/owner; i=$((i+1)); sleep 0.2; done ) >/dev/null 2>&1 &",
+    ]
+    let outcome = verbIn scratch Delete didB
+    after <- treeRows "\{scratch}/data/accounts"
+    generations <- listDir "\{scratch}/data/.lock"
+    () <- writeFile "\{scratch}/stop" ""
+    () <- run "sleep" ["0.5"]
+    let held = match outcome
+      Err (StatusLockRefused _) => True
+      _ => False
+    Ok (held, before == after, generations)))

@@ -117,7 +117,7 @@ suites =
       ("lexicon_write_test", (21, NativeCapability)),
       -- these two spawn the compiler, and the interpreter binds no subprocess extern
       ("authority_pins_test", (14, NativeCapability)),
-      ("sandbox_agreement_test", (9, NativeCapability)),
+      ("sandbox_agreement_test", (13, NativeCapability)),
       ("hosting_test", (13, Eval)),
       ("addressing_test", (17, Eval)),
       -- builds two repositories through `buildCommit`, which the interpreter binds no extern for
@@ -133,7 +133,9 @@ suites =
       ("layout_upgrade_test", (37, NativeCapability)),
       -- spawns mktemp, rm, chmod and a background sh for its scratch
       -- directories, and signs a genesis commit through `buildCommit`
-      ("account_add_test", (49, NativeCapability)),
+      ("account_add_test", (51, NativeCapability)),
+      -- spawns mktemp, rm, ln and a background sh for its scratch directories
+      ("account_status_test", (38, NativeCapability)),
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
     ]
@@ -361,6 +363,7 @@ libExempt = [
   ("layout", "0 assertions"),
   ("layout_upgrade", "0 assertions"),
   ("account_add", "0 assertions"),
+  ("account_status", "0 assertions"),
   ("persist", "0 assertions"),
   ("rows", "0 assertions"),
   ("server", "0 assertions"),
@@ -638,8 +641,11 @@ test "pds/test/layout_test.mdk executed >= 12 assertions" =
 test "pds/test/layout_upgrade_test.mdk executed >= 37 assertions" =
   floorExpectation "layout_upgrade_test"
 
-test "pds/test/account_add_test.mdk executed >= 49 assertions" =
+test "pds/test/account_add_test.mdk executed >= 51 assertions" =
   floorExpectation "account_add_test"
+
+test "pds/test/account_status_test.mdk executed >= 38 assertions" =
+  floorExpectation "account_status_test"
 
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =
   floorExpectation "genesis_test"
@@ -716,7 +722,7 @@ test "pds/test/lexicon_write_test.mdk executed >= 21 assertions" =
 test "pds/test/authority_pins_test.mdk executed >= 14 assertions" =
   floorExpectation "authority_pins_test"
 
-test "pds/test/sandbox_agreement_test.mdk executed >= 9 assertions" =
+test "pds/test/sandbox_agreement_test.mdk executed >= 13 assertions" =
   floorExpectation "sandbox_agreement_test"
 
 -- # Non-vacuity

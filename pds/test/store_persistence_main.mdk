@@ -155,6 +155,11 @@ import shell.server.{headText, persistTransition}
 import serve.{hostedPasswordVerifies, newAccountFor, recoveryOutcome}
 import shell.account_add as AccountAdd
 import shell.account_add.{accountAddRefusalMessage}
+import shell.account_status.{
+  StatusVerb(..),
+  accountStatusRefusalMessage,
+  runAccountStatus,
+}
 import io.{writeFilePrivate}
 import lib.pbkdf2.{Kdf}
 import scratch_support.{fixtureKeyHex}
@@ -1475,6 +1480,34 @@ runVerbAdd dir index = match toInt index
       Err message => println "VERB-ADD: ERR \{message}"
       Ok _ => println "VERB-ADD: OK \{crashDid n}"
 
+{- | Run `verb` over account `n` the way `pdsd account deactivate`,
+   `activate` or `delete` does: `shell.account_status`'s `runAccountStatus`
+   over `dir`, with the account secrets under `<dir>.secrets/accounts/`. The
+   accounts `account-add` composes leave no `layout` file, and the verb
+   refuses a directory without one as layout 1, so it is written first. The
+   lock is taken with `--force-lock`, as `verb-add` takes it. -}
+runVerbStatus : StatusVerb ->
+  String ->
+  String ->
+  <Clock, FileRead, FileWrite, IO> Unit
+runVerbStatus verb dir index = match toInt index
+  None => panic "store_persistence: a status verb takes an index: \{index}"
+  Some n =>
+    let forceLock = True
+    let done = do
+      () <- writeLayout (dataDirAt dir)
+      mapErr
+        accountStatusRefusalMessage
+        (runAccountStatus
+          forceLock
+          verb
+          (dataDirAt dir)
+          (dataDirAt "\{dir}.secrets/accounts")
+          (crashDid n))
+    match done
+      Err message => println "VERB-STATUS: ERR \{message}"
+      Ok _ => println "VERB-STATUS: OK \{crashDid n}"
+
 -- One hosted account and its repository, loaded as a start loads it.
 loadAccount : String -> Account -> <FileRead> Result String (Account, Repo)
 loadAccount dir hosted = do
@@ -1740,7 +1773,7 @@ main = match args ()
 
 usage : String
 usage =
-  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
+  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|verb-deactivate|verb-activate|verb-delete|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
 
 runMode : String -> String -> <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 runMode "save" dir = runSave dir
@@ -1786,6 +1819,9 @@ runModeWith : String ->
   <Clock, FileRead, FileWrite, IO, Kdf, Rand, Sign "commit"> Unit
 runModeWith "account-add" dir index = runCreateAccount dir index
 runModeWith "verb-add" dir index = runVerbAdd dir index
+runModeWith "verb-deactivate" dir index = runVerbStatus Deactivate dir index
+runModeWith "verb-activate" dir index = runVerbStatus Activate dir index
+runModeWith "verb-delete" dir index = runVerbStatus Delete dir index
 runModeWith "layout-init" dir index = runLayoutInit dir index
 runModeWith "layout-write" dir index = runLayoutWrite dir index
 runModeWith "stage-head" dir index = runStage dir "head" index

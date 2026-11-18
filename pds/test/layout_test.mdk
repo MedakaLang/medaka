@@ -312,6 +312,7 @@ addRefusal account hosted = match planAccountAdd account AddObservation {
   layout = Ok LayoutAccounts,
   topNames = Ok [],
   hosted = Ok hosted,
+  tombstones = Ok [],
   stagingBlocked = None,
   key = True,
   password = True,

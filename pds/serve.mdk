@@ -30,7 +30,11 @@
    `--init --did D --handle H` creates the first one in a fresh data
    directory, and `account add` adds each later one with the server stopped;
    without `--init` both flags are refused by `serve`, because an account a
-   flag named would be one the directory does not hold. A data directory
+   flag named would be one the directory does not hold. `account
+   deactivate`, `activate` and `delete` change one account's hosting status,
+   or stop hosting it, with the server stopped too (`shell.account_status`);
+   a deleted account's directory is a tombstone under
+   `data/accounts/.deleted/`, which no start hosts. A data directory
    without `data/layout` saying 2 that holds anything but the lock is layout
    1 or an upgrade that did not finish, and is refused naming the upgrade,
    before the lock is taken and again under it, so a refused run writes
@@ -213,6 +217,16 @@ import shell.account_add.{
   requireServedDid,
   runAccountAdd,
 }
+import shell.account_status.{
+  AccountStatusRefusal(..),
+  StatusOutcome(..),
+  StatusVerb(..),
+  accountStatusRefusalMessage,
+  nextStartText,
+  runAccountStatus,
+  statusPlanProgress,
+  statusVerbName,
+}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -389,6 +403,19 @@ accountAddSpec = spec "account add" [
     ["--hostname"]
     "HOST"
     "the --hostname the server is started with, exactly as its unit gives it",
+  forceLockSwitch,
+]
+
+{- | The roster of `pds account deactivate`, `activate` and `delete`: the
+   account, by DID alone, since the verb finds it hosted or tombstoned
+   whatever its handle. -}
+export
+accountStatusSpec : StatusVerb -> ArgSpec
+accountStatusSpec verb = spec "account \{statusVerbName verb}" [
+  value
+    ["--did"]
+    "DID"
+    "the DID of the account, as data/accounts/<did>/ names it",
   forceLockSwitch,
 ]
 
@@ -1747,6 +1774,96 @@ routeLine account = match stripPrefix "did:web:" (accountDid account)
     "account add: \{accountDid account} is a did:web identity, so \{host} must route to this server (docs/ops/PDS-DEPLOY.md § \"Adding an account\")",
   ]
 
+{- | `pds account deactivate --did D` — stop serving an account's content,
+   keeping its directory, with the server stopped
+   (`shell.account_status`). The next start announces it.
+
+   It writes only under `data/`: `deactivate` and `activate` never read or
+   write an account's secrets (only `delete` plans a step there), so the data
+   directory stands in for the secrets directory and their rows name
+   `data/*` alone, which `serve`'s sandbox admits. -}
+accountDeactivate : List String ->
+  <Clock, FileRead "data/*", FileWrite "data/*", Stderr, Stdout> Unit
+accountDeactivate rest = accountStatus Deactivate dataDir rest
+
+{- | `pds account activate --did D` — serve a deactivated account again, with
+   the server stopped. The next start announces it and re-states its head.
+   Like `deactivate`, it writes only under `data/`. -}
+accountActivate : List String ->
+  <Clock, FileRead "data/*", FileWrite "data/*", Stderr, Stdout> Unit
+accountActivate rest = accountStatus Activate dataDir rest
+
+{- | `pds account delete --did D` — stop hosting an account for good, with
+   the server stopped: one rename turns its directory into a tombstone under
+   `data/accounts/.deleted/`, its content is removed from it, and its key and
+   password under `secrets/accounts/<did>/` are removed last. The next start
+   announces the deletion; `account add` refuses the DID while the tombstone
+   is there. -}
+accountDelete : List String ->
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileWrite "data/*", FileWrite "secrets/accounts/*", Stderr, Stdout> Unit
+accountDelete rest = accountStatus Delete secretsAccountsDir rest
+
+-- The three status verbs over `keys`, the directory every account's secrets
+-- live under. Each takes the data lock, so a running server refuses it, and
+-- prints how it took the lock and what the next start announces, and no
+-- secret.
+accountStatus : StatusVerb ->
+  DataDir a ->
+  List String ->
+  <Clock, FileRead "data/*", FileRead a, FileWrite "data/*", FileWrite a, Stderr, Stdout> Unit
+accountStatus verb keys rest = match parseArgs (accountStatusSpec verb) rest
+  Err message => abort message
+  Ok parsed => match runAccountStatusVerb verb keys parsed
+    Err refusal =>
+      abort
+        "account \{statusVerbName verb}: \{accountStatusRefusalMessage refusal}"
+    Ok (did, outcome) => each putStrLn (accountStatusLines verb did outcome)
+
+runAccountStatusVerb : StatusVerb ->
+  DataDir a ->
+  Args ->
+  <Clock, FileRead "data/*", FileRead a, FileWrite "data/*", FileWrite a> Result AccountStatusRefusal (String, StatusOutcome)
+runAccountStatusVerb verb keys parsed = match parsed.positionals
+  stray :: _ =>
+    Err
+      (StatusUsage
+        "unexpected argument \{stray}: account \{statusVerbName verb} takes --did, and no positional argument")
+  [] => do
+    did <- mapErr StatusUsage (required "--did" parsed)
+    () <- mapErr StatusDataDir (requireDir dataDir)
+    outcome <- runAccountStatus
+      (flag "--force-lock" parsed)
+      verb
+      dataDir
+      keys
+      did
+    Ok (did, outcome)
+
+{- | What a status verb prints on success: how it took the lock, when it took
+   one, then one line naming the account and what the next start announces.
+   No line carries a key or a password. -}
+export
+accountStatusLines : StatusVerb -> String -> StatusOutcome -> List String
+accountStatusLines verb did (StatusUnchanged progress) = [
+  "account \{statusVerbName verb}: \{did} is already \{statusWord verb}; nothing was written, and \{nextStartText progress}",
+]
+accountStatusLines verb did (StatusApplied plan lock) = [
+  "account \{statusVerbName verb}: data directory lock: \{lockOutcomeText lock}",
+  "account \{statusVerbName verb}: \{did} \{statusDone verb did}; \{nextStartText (statusPlanProgress plan)}",
+]
+
+-- The state each verb leaves an account in, as its success line names it.
+statusWord : StatusVerb -> String
+statusWord Deactivate = "deactivated"
+statusWord Activate = "active"
+statusWord Delete = "deleted"
+
+statusDone : StatusVerb -> String -> String
+statusDone Deactivate _ = "is deactivated"
+statusDone Activate _ = "is active"
+statusDone Delete did =
+  "is deleted: its content, key and password are removed, and data/accounts/.deleted/\{did}/ is its tombstone"
+
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
 keygen : List String ->
@@ -1775,19 +1892,24 @@ serve argv = match parseArgs serveSpec argv
 
 {- | Everything this program may do, which is what `medaka manifest` reports:
    `serve`'s row, plus the `secrets/` files `keygen` reads and writes, the
-   ones `upgrade-layout` moves, and the password file `account add` removes.
+   ones `upgrade-layout` moves, the password file `account add` removes, and
+   the key and password `account delete` removes.
 
-   `keygen`, `upgrade-layout`, `account add` and `--version` each finish
-   inside one synchronous step and never reach `serve`. `account` takes one
-   sub-verb, `add`; any other is refused. -}
+   `keygen`, `upgrade-layout`, the `account` verbs and `--version` each
+   finish inside one synchronous step and never reach `serve`. `account`
+   takes four sub-verbs, `add`, `deactivate`, `activate` and `delete`; any
+   other is refused. -}
 main : <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", FileWrite "secrets/token.hex", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 main = match args ()
   "keygen" :: rest => keygen rest
   "upgrade-layout" :: rest => upgradeLayout rest
   "account" :: "add" :: rest => accountAdd rest
+  "account" :: "deactivate" :: rest => accountDeactivate rest
+  "account" :: "activate" :: rest => accountActivate rest
+  "account" :: "delete" :: rest => accountDelete rest
   "account" :: _ =>
     abort
-      "account: the one sub-verb is `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`"
+      "account: the sub-verbs are `account add --did <did> --handle <handle> --hostname <host> [--force-lock]`, `account deactivate --did <did> [--force-lock]`, `account activate --did <did> [--force-lock]` and `account delete --did <did> [--force-lock]`"
   -- Read off raw argv, like `keygen`: `--version` is not a `serve` flag, so
   -- routing it through `parseArgs` would answer a version request with an
   -- unknown-flag rejection.
