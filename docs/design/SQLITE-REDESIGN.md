@@ -1,6 +1,6 @@
 # SQLite library redesign: a pure engine, one catalog, one shell
 
-**Status:** sprints 1, 2, 2b, 3 and 4 LANDED 2026-11-17 and 2026-11-18 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
+**Status:** sprints 1, 2, 2b, 3, 4 and 5 LANDED 2026-11-17 and 2026-11-18 on the branch `sqlite-redesign` (`sqlite-one-catalog`, `sqlite-one-shell`, `sqlite-sql-fidelity`, `sqlite-errors-have-a-class`, `sqlite-front-end-without-holes`, `sqlite-engine-split`); the later sprints are PROPOSED. A re-evaluation of the `sqlite/` dogfood project against
 the language as it is now, with a target architecture and a sprint order. The later
 sprints are outlined in §8. The decisions in §9 were run
 through the `decision-triage` skill and none is brought to Val; she can overturn any of
@@ -115,12 +115,12 @@ drops indexes, and so every mutation refuses any database that has one
 (`sqlite/lib/mutate.mdk:151`), although the library can both write an index and seek
 through one.
 
-**A4. One module is six.** `sqlite/lib/select.mdk` is 3,613 lines: the syntax tree,
+**A4. One module is six.** (CLOSED by sprint 5: `eval`, `plan` and `select` are three modules, see §5.6.) `sqlite/lib/select.mdk` was 3,613 lines: the syntax tree,
 the typed builders, a renderer, the expression evaluator with SQLite's value
 semantics, the scalar function library, the planner, and the join and grouping
 executor.
 
-**A5. Superseded surfaces are still exported.** `aggregate` calls
+**A5. Superseded surfaces are still exported.** (CLOSED by sprint 5: `aggregate`, `query`, `indexlookup` and the placeholder `render` are deleted and their demos and probes ported.) `aggregate` called
 itself a compatibility shim that new code should not use. `query` is the
 phase-one "decode, then filter" scan. `render` (`sqlite/lib/select.mdk:809`) produces
 SQL text with `?` placeholders and a bind list for a server that does not exist; the
@@ -396,8 +396,18 @@ answers depending on what ran earlier, and the CLI printed `<IN-subquery rendere
 and the select-list names in `sqlrender`; the typed builders in `sqlbuild`; `queryString`, `queryStringDistinct`
 and `runSelect` in `sqlexec`; `sqlstmt` is deleted and no module re-exports another's names. A boundary row in the
 oracle test fails when `sqlparse` imports `select`, a library module holds a top-level `Ref`, or one re-exports
-by `export import`. The resolver still answers an `Option`: saying WHY a bare name is ambiguous is the engine's
-(sprint 5), because changing it moves about 978 recorded message texts.
+by `export import`. The resolver answered an `Option` here; sprint 5 changed it (below).
+
+As landed by sprint 5: the resolver answers why. `Resolver = ColumnName -> Resolution`, with `Resolved`,
+`NoSuchColumn` and `Ambiguous`, and the module that owns it is `eval` (resolution is part of evaluating a name; the
+planner and the join scope read it from there). A bare name two scope entries declare, a bare rowid spelling over
+two or more entries, and a qualifier that two entries answer to and both declare the column, are `Ambiguous` and are
+refused with `ambiguous column name: X`, which is `sqlite3`'s own text, status 1 as before. A qualifier that two
+entries answer to is resolved by scanning every such entry, not the first: when exactly one declares the column the
+name resolves to it, and a declared column counts before a rowid alias, as in `sqlite3`. `GROUP BY`'s alias rule
+reads an ambiguous name as a column. `IN (SELECT ...)` in an `UPDATE` value or a `VALUES` row is refused before
+compiling (`eval` compiles only a tree that holds no `EInSubquery`; its `EInSubquery` arm stays an internal error,
+an invariant), where it used to reach that arm and exit 2.
 
 As landed by sprint 2b, ahead of the move: a column reference is
 `ColumnName { qualifier : Option String, column : String }`, never a dotted string that
@@ -421,14 +431,14 @@ writes keep the declared columns.
 | SQL | `sqlast` | the tree in `select`, `Stmt` in `sqlstmt`, `dumpExpr` (landed sprint 4) | catalog |
 | SQL | `sqlparse` | `sqlparse` and the grammar of `sqlstmt` (landed sprint 4: one grammar module) | `sqltoken`, `sqlast`, catalog |
 | SQL | `sqlrender` | the two inline renderers (landed sprint 4) | `sqlast` |
-| engine | `eval` | the evaluator and scalar functions in `select` | `sqlast`, format |
-| engine | `plan` | the planner in `select`, `indexlookup` | value, `sqlast`, `eval` |
-| engine | `select` | the join, grouping and set-operation executor | value, `plan`, `eval` |
-| engine | `mutate`, `sqlexec` | the same modules, as functions on `Db` | value, `select`, `image` |
+| engine | `eval` | the evaluator, scalar functions and name resolution in `select` (landed sprint 5) | `sqlast`, `catalog`, format |
+| engine | `plan` | the planner in `select` and `indexlookup`'s seek (landed sprint 5) | format, catalog, value, `sqlast`, `eval` |
+| engine | `select` | the join, grouping and set-operation executor (landed sprint 5) | value, `plan`, `eval`, `rowtype` |
+| engine | `mutate`, `sqlexec` | the same modules, as functions on `Db`; both read `eval`, not `select`, for evaluation | value, `eval`, `select`, `image` |
 | typed API | `rowtype`, `sqlbuild`, `writer` | `rowtype`; the builders in `select` (`sqlbuild` landed sprint 4); `writer` lowering to catalog tables | `sqlast`, catalog |
 | shell | `dbfile` | `openDb`, every `write*`, every path-taking function | value, engine |
 
-Deleted: `aggregate`, `query`, the placeholder `render`, `schemadef`, `indexlookup`.
+Deleted: `aggregate`, `query`, the placeholder `render`, `schemadef`, `indexlookup` (all five gone as of sprint 5).
 The directory stays flat, as `pds/lib` is; the layer is a column in this table and a
 check in the boundary test.
 
@@ -461,7 +471,7 @@ whole-image write strategy. No sprint in this design adds a SQL feature.
 | 2b | `sqlite-sql-fidelity` (landed 2026-11-17) | A comparison applies the column's affinity, `rowid` names a row of any table, and every identifier the DDL accepts the DML accepts. | the parked classes X1 (a silent wrong answer), X2, the quoted names of an `INSERT` column list |
 | 3 | `sqlite-errors-have-a-class` (landed 2026-11-17) | A caller never reads a message to decide. | E7 |
 | 4 | `sqlite-front-end-without-holes` (landed 2026-11-18) | The parser and renderer are wired by arguments. | E6, the tree's move |
-| 5 | `sqlite-engine-split` | `select` is one executor, not six modules. | A4, A5 |
+| 5 | `sqlite-engine-split` (landed 2026-11-18) | `select` is one executor, not six modules. | A4, A5 |
 | 6 | `sqlite-one-writer` | One image builder over table records, indexes included. | A3; mutations on indexed databases |
 
 Sprint 2b sits before sprint 3 because X1 is a silent wrong answer, which the severity rule
@@ -539,7 +549,7 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   read-only file or 1 for a path it cannot open (the file externs answer a message, not an errno); (K2) SQL the parser does
   not read exits 1 where `sqlite3` runs it, including a `CREATE TABLE` the writer cannot write, the double-quoted-string
   fallback, and a statement `sqlite3` refuses with a code other than 1 at parse (`LIMIT 'x'`); (K3) `Unsupported` (69) has no
-  `sqlite3` counterpart; (K4) an ambiguous name exits 1 with the text `unknown column` (the resolver answers an `Option`);
+  `sqlite3` counterpart; (K4, as rewritten by sprint 5) an ambiguous name exits 1 with `ambiguous column name: X`, `sqlite3`'s own text; what stays kept is that a `GROUP BY` key is compiled before the select list, so `SELECT t.k AS k FROM t JOIN t ON 1 GROUP BY k` is refused by both but the CLI names `k` where `sqlite3` names `t.k`;
   (K5) an inaccessible path reads as missing, so `transact` says `table not found` where the truth is `IoError` (telling
   ENOENT from EACCES needs a stdlib primitive); (K6) an unreadable table is `Unsupported` where `sqlite3` says 11 for a
   corrupt schema (telling a corrupt schema from a valid one this library cannot read would read the message); (K7) a
@@ -570,4 +580,16 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   in a non-first item (a later IN-list item, a later function argument, a `CASE` arm after the first `WHEN`,
   `coalesce(count(*), w)`) now gets the no-clock message instead of `expected ')'` (48 statements). The ambiguous-name
   text (K4) is sprint 5's.
+- Sprint 5's moved answers (text unless stated): (M4) an ambiguous name says `ambiguous column name: X` where it said
+  `compilePred: unknown column: X` (about 1,700 corpus statements, status 1 both); a qualifier answered by two entries
+  now resolves through whichever declares the column (68 statements the CLI refused now answer as `sqlite3` does); one
+  statement (`SELECT count(*) AS k FROM t JOIN u ON t.k = u.k GROUP BY k`) changes its refusal from the aggregate-nesting
+  text to the ambiguity text; (M5) `IN (SELECT ...)` in an `UPDATE` value or `VALUES` row exits 69 with the existing
+  UPDATE/DELETE text or a new INSERT text, where it exited 2 (60 statements); (M6) the output of `render_demo`
+  changes because the placeholder renderer it printed is deleted.
+- Owed to the PR that merges `sqlite-redesign` into `main`: `make docs-links` is red until the two-line edit of
+  `test/DOC-LINK-EXCEPTIONS.txt` (delete the stale `sqlite/lib/plan.mdk` exception, add one for the deleted
+  `aggregate.mdk`) and the four citations of `aggregate.mdk` in `compiler/EMITTER-GAPS.md` and
+  `archive/design/WASM-FLOAT-TYPING-DESIGN.md` are reworded; and `test/lint_baseline.toml` rows for the deleted or
+  split modules are stale until a PR can run `--write`.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.
