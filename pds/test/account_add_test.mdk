@@ -100,7 +100,7 @@ alice = mustAccount "did:web:alice.example" "alice.test"
 freshObserved : AddObservation
 freshObserved = AddObservation {
   layout = Ok LayoutFresh,
-  topNames = [],
+  topNames = Ok [],
   hosted = Ok [],
   stagingBlocked = None,
   key = True,
@@ -205,7 +205,13 @@ test "an unreadable layout, a legacy directory and a refused listing are refused
       (Err (LegacyLayout ["head", "blocks"]))
       (planOf { freshObserved |
         layout = Ok LayoutLegacy,
-        topNames = ["head", "blocks"],
+        topNames = Ok ["head", "blocks"],
+      }),
+    expectEqual
+      (Err (UnreadableLayout "unreadable data directory listing: no access"))
+      (planOf { freshObserved |
+        layout = Ok LayoutLegacy,
+        topNames = Err "no access",
       }),
     expectEqual
       (Err (ListingRefused "no handle"))
@@ -435,11 +441,12 @@ test "--init admits an account as account add does: an unserved did:web DID is r
 test "a start refuses a listing whose handles changed under its lock, not only its DIDs" = expectAll
   [
     expectEqual (Ok ()) (requireSameAccounts [alice] [alice]),
-    expectTrue
-      (isErr
-        (requireSameAccounts
-          [alice]
-          [mustAccount "did:web:alice.example" "renamed.test"])),
+    expectEqual
+      (Err
+        "refusing to start: data/accounts/ changed while this start was taking the data directory's lock; start again")
+      (requireSameAccounts
+        [alice]
+        [mustAccount "did:web:alice.example" "renamed.test"]),
   ]
 
 -- # The success lines

@@ -53,7 +53,6 @@ import lib.accesslog.{
   AccessEvent(..),
   AccountStatsEvent(..),
   StatsEvent(..),
-  StatsReport(..),
   accessLogLine,
   responseStatusCode,
   statsReport,
@@ -929,6 +928,9 @@ persistBlobHalf dir before after = do
   rows <- blobRowsOwed before after (storeBlobCids after)
   blobFileWrite dir rows
 
+-- | The head commit of `repo`, as the text an event's anchor and a recovery
+-- plan's heads carry.
+export
 headText : Repo -> String
 headText repo = cidToString (repoCommitCid (repoLatestCommit repo))
 

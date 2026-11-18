@@ -256,9 +256,7 @@ walkPages limit hosting = go None
       [] => []
       page =>
         let dids = map accountDid page
-        match last dids
-          None => dids
-          Some lastDid => dids ++ go (Some lastDid)
+        dids ++ go (last dids)
 
 prop "walking every page with any limit visits each hosted DID exactly once, ascending" (walk : (Int, List (Int, Int))) =
   let (limit, ops) = walk

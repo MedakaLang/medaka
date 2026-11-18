@@ -718,7 +718,8 @@ refusedAs : Account ->
   <Clock, Exec, FileRead, FileWrite, Env "MEDAKA_ROOT"> Result String (LayoutRefusal, Bool)
 refusedAs who scratch = do
   before <- treeDigest scratch
-  outcome <- Ok (upgradeOutcome False scratch who)
+  let forceLock = False
+  outcome <- Ok (upgradeOutcome forceLock scratch who)
   after <- treeDigest scratch
   match outcome
     Err refusal => Ok (refusal, before == after)

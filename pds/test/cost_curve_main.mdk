@@ -56,12 +56,10 @@ import test.fixture_support.{
   testNonce,
 }
 import test.response_support.{firstLineText}
+import scratch_support.{fixtureKeyHex}
 import lib.jwt.{mintAccessToken}
 
 -- ── the corpus account, matching `synth_repo_main.mdk`'s fixed identity ─────
-
-secretHex : String
-secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
 
 corpusDid : String
 corpusDid = "did:plc:synthrepocorpus000000000"
@@ -84,7 +82,7 @@ corpusSecret =
   resultOrPanic
     "cost_curve: bad signing key"
     (secretKeyFromBytes
-      (resultOrPanic "cost_curve: malformed hex" (decode secretHex)))
+      (resultOrPanic "cost_curve: malformed hex" (decode fixtureKeyHex)))
 
 -- ── loading the corpus exactly as `pds/serve.mdk` does ──────────────────────
 

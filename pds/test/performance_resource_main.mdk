@@ -70,6 +70,7 @@ import test.fixture_support.{
   testNonce,
 }
 import test.response_support.{firstLineText}
+import scratch_support.{fixtureKeyHex}
 import lib.jwt.{mintAccessToken}
 
 mustBytes : Result String Bytes -> Bytes
@@ -129,10 +130,6 @@ runMst n =
 -- A fixed synthetic signing identity, mirroring `synth_repo_main.mdk`'s own
 -- corpus key: these routes never read back through a client that cares which
 -- key signed the corpus, so one key serves every size.
-perfSecretHex : String
-perfSecretHex =
-  "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
-
 perfSecret : SecretKey
 perfSecret =
   resultOrPanic
@@ -140,7 +137,7 @@ perfSecret =
     (secretKeyFromBytes
       (resultOrPanic
         "performance_resource: malformed hex"
-        (decode perfSecretHex)))
+        (decode fixtureKeyHex)))
 
 perfDid : String
 perfDid = "did:plc:perfrouteidentity0000000"

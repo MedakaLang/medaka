@@ -255,6 +255,7 @@ import shell.server.{
   bindAddress,
   defaultStatsInterval,
   listenAddress,
+  headText,
   makeServing,
   runServer,
   servingStopping,
@@ -1050,9 +1051,6 @@ beatEach lock step xs =
       step x)
     xs
 
-headOf : Repo -> String
-headOf repo = cidToString (repoCommitCid (repoLatestCommit repo))
-
 {- | One account's `Store`, read back from its directory: the repository, its
    blobs, the preferences and the open sessions, minus whatever expired while
    nothing was running (a restart is not a logout, and pruning here keeps a
@@ -1161,7 +1159,7 @@ startHosted lock dir token keyed nowSeconds = do
   -- events got is decided against the log as recovery will leave it.
   -- This is the deciding half and writes nothing; `eventLogApplyRecovery` and
   -- `completeAccountsGenesis` below perform what it decided.
-  recovery <- eventLogPlanRecovery dir (map (row => headOf (snd row)) repos)
+  recovery <- eventLogPlanRecovery dir (map (row => headText (snd row)) repos)
   next <- eventLogNextAfterPlan dir recovery
   genesis <- planAccountsGenesis
     dir

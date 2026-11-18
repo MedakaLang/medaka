@@ -132,6 +132,7 @@ import test.response_support.{
   bodyText,
   listedRepoDids,
   outcome,
+  optionalStringField,
   stringField,
   textOrHex,
 }
@@ -1165,37 +1166,40 @@ listReposOver hosting query =
         "Host: \{hostText}",
       ]))
 
--- | The DIDs a listing names and its cursor, `""` when it has none.
-listing : Bytes -> (List String, String)
-listing response = (listedRepoDids response, stringField "cursor" response)
+-- | The DIDs a listing names and its cursor, `None` when it has none.
+listing : Bytes -> (List String, Option String)
+listing response =
+  (listedRepoDids response, optionalStringField "cursor" response)
 
 test "listRepos with limit 1 pages A with a cursor, then B with none" =
   let first = listReposOver (world ()) "?limit=1"
   let second = listReposOver (world ()) "?limit=1&cursor=\{alice.did}"
   expectAll [
-    expectEqual ([alice.did], alice.did) (listing first),
-    expectEqual ([bob.did], "") (listing second),
+    expectEqual ([alice.did], Some alice.did) (listing first),
+    expectEqual ([bob.did], None) (listing second),
     expectEqual "200 OK" (outcome first),
   ]
 
 test "listRepos with a limit equal to the count carries no cursor" = expectAll [
   expectEqual
-    ([alice.did, bob.did], "")
+    ([alice.did, bob.did], None)
     (listing (listReposOver (world ()) "?limit=2")),
-  expectEqual ([alice.did, bob.did], "") (listing (listReposOver (world ()) "")),
+  expectEqual
+    ([alice.did, bob.did], None)
+    (listing (listReposOver (world ()) "")),
 ]
 
 test "listRepos cursors between, past and unrelated to the hosted DIDs" = expectAll
   [
     expectEqual
-      ([bob.did], "")
+      ([bob.did], None)
       (listing (listReposOver (world ()) "?cursor=did:plc:isolationam")),
     expectEqual
-      ([], "")
+      ([], None)
       (listing (listReposOver (world ()) "?cursor=\{bob.did}")),
-    expectEqual ([], "") (listing (listReposOver (world ()) "?cursor=zzz")),
+    expectEqual ([], None) (listing (listReposOver (world ()) "?cursor=zzz")),
     expectEqual
-      ([alice.did, bob.did], "")
+      ([alice.did, bob.did], None)
       (listing (listReposOver (world ()) "?cursor=!!not-a-did")),
   ]
 
@@ -1217,12 +1221,14 @@ test "listRepos refuses a limit of 0 and of 1001 and takes 1 and 1000" = expectA
 test "an account without a repository yields no row, so a page can be short and still carry a cursor" =
   let hosting = worldWithAmy ()
   expectAll [
-    expectEqual ([alice.did, bob.did], "") (listing (listReposOver hosting "")),
     expectEqual
-      ([alice.did], amy.did)
+      ([alice.did, bob.did], None)
+      (listing (listReposOver hosting "")),
+    expectEqual
+      ([alice.did], Some amy.did)
       (listing (listReposOver hosting "?limit=2")),
     expectEqual
-      ([bob.did], "")
+      ([bob.did], None)
       (listing (listReposOver hosting "?limit=2&cursor=\{amy.did}")),
   ]
 

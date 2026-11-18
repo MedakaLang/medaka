@@ -27,7 +27,7 @@
    (`commitAccount`), so a crash leaves either no account or a whole one
    (`createAccount`, both halves). -}
 
-import list.{sort}
+import list.{sort, sortOn}
 import string.{contains, stripSuffix, toLower, trim}
 import bytes.{Bytes}
 import hex.{decode}
@@ -67,6 +67,40 @@ freshNames = [".lock", "layout.tmp"]
 export
 stagingName : String
 stagingName = ".staging"
+
+-- Where an account is built, relative to the data directory: `accounts/`, the
+-- staging directory beside the hosted accounts, and one account's directory
+-- in it.
+stagingRel : String
+stagingRel = "accounts/\{stagingName}"
+
+stagedAccountRel : Account -> String
+stagedAccountRel account = "\{stagingRel}/\{accountDid account}"
+
+-- | `accounts/` under `dir`: one directory per hosted account, and the
+-- staging directory beside them.
+export
+accountsDirIn : DataDir d -> String @d
+accountsDirIn dir = childOf dir "accounts"
+
+-- | `accounts/.staging/` under `dir`, where an account is built before it is
+-- published.
+export
+stagingDirIn : DataDir d -> String @d
+stagingDirIn dir = childOf dir stagingRel
+
+-- | Where `account` is built before it is published onto
+-- `accounts/<did>`.
+export
+stagedAccountDirIn : DataDir d -> Account -> String @d
+stagedAccountDirIn dir account = childOf dir (stagedAccountRel account)
+
+-- | `stagedAccountDirIn` as a data directory, for writing the account's files
+-- into.
+export
+stagedAccountDataDir : DataDir d -> Account -> DataDir d
+stagedAccountDataDir (DataDir root) account =
+  DataDir "\{root}\{stagedAccountRel account}/"
 
 {- | The layout `dir` holds. A `layout` file must say exactly `2\n`: any
    other content is an `Err`, since a version this server does not know is
@@ -275,8 +309,8 @@ readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
    hosts nobody. -}
 export
 hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
-hostedAccounts (dir@(DataDir root)) =
-  let accounts = "\{root}accounts"
+hostedAccounts dir =
+  let accounts = accountsDirIn dir
   if not (fileExists accounts) then
     Ok []
   else match listDir accounts
@@ -285,8 +319,7 @@ hostedAccounts (dir@(DataDir root)) =
       hosted <- traverse
         (name => hostedAccount dir name)
         (sort (filter (/= stagingName) names))
-      () <- refuseCaseCollision accounts hosted
-      () <- refuseHandleCollision accounts hosted
+      () <- refuseCollision accounts hosted
       Ok hosted
 
 -- One directory under `accounts/`, admitted.
@@ -325,52 +358,46 @@ export
 handleKey : Account -> String
 handleKey account = toLower (accountHandle account)
 
-{- | The account in `hosted` whose DID equals `account`'s ignoring case and
-   differs from it exactly: the pair `hostedAccounts` refuses, found for one
-   account that is not on disk yet. -}
+-- | Two accounts that cannot both be hosted.
+public export data AccountCollision =
+  | CaseCollision Account Account
+  | SharedHandle Account Account
+
+{- | The first two of `accounts` that cannot be hosted together: two DIDs
+   equal ignoring case (a DID is checked before a handle), else two handles
+   equal ignoring case. Two hosted accounts answering to one handle would
+   each announce it, and a login by handle could name either.
+
+   The one definition of both collisions: `hostedAccounts` applies it to the
+   listing, and `account add` to the listing plus the account to add, so an
+   add accepts exactly what the next start accepts. -}
 export
-didCaseCollision : Account -> List Account -> Option Account
-didCaseCollision account hosted =
-  find
-    (other =>
-      accountDid other /= accountDid account && didKey other == didKey account)
-    hosted
+accountCollision : List Account -> Option AccountCollision
+accountCollision accounts = match sharedKey didKey accounts
+  Some (a, b) => Some (CaseCollision a b)
+  None => map ((a, b) => SharedHandle a b) (sharedKey handleKey accounts)
 
-{- | The account in `hosted` that answers to `account`'s handle, compared
-   ignoring case: the pair `hostedAccounts` refuses, found for one account
-   that is not on disk yet. -}
-export
-handleCollision : Account -> List Account -> Option Account
-handleCollision account hosted =
-  find (other => handleKey other == handleKey account) hosted
+-- The first two accounts with equal `key`s, found by sorting on it.
+sharedKey : (Account -> String) -> List Account -> Option (Account, Account)
+sharedKey key accounts = adjacentShare key (sortOn key accounts)
 
-refuseCaseCollision : String -> List Account -> Result String Unit
-refuseCaseCollision accounts hosted =
-  let lowered = sort (map didKey hosted)
-  match adjacentEqual lowered
-    None => Ok ()
-    Some name =>
-      Err
-        "\{accounts} holds two account directories whose DIDs differ only by case (\{name}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+adjacentShare : (Account -> String) -> List Account -> Option (Account, Account)
+adjacentShare key (a :: b :: rest) =
+  if key a == key b then Some (a, b) else adjacentShare key (b :: rest)
+adjacentShare _ _ = None
 
--- Two hosted accounts answering to one handle (compared ignoring case, as a
--- handle is a domain name) would each announce it, and a login by handle
--- could name either. `lib.hosting`'s `hostingAdmit` refuses the same pair,
--- but a start reaches it only after writing, and this listing is read
--- before the lock.
-refuseHandleCollision : String -> List Account -> Result String Unit
-refuseHandleCollision accounts hosted =
-  let lowered = sort (map handleKey hosted)
-  match adjacentEqual lowered
-    None => Ok ()
-    Some handle =>
-      Err
-        "\{accounts} holds two account directories that answer to the handle \{handle} (handles compare ignoring case); a handle names one account, so neither can be hosted"
-
-adjacentEqual : List String -> Option String
-adjacentEqual (a :: b :: rest) =
-  if a == b then Some a else adjacentEqual (b :: rest)
-adjacentEqual _ = None
+-- The collision `hostedAccounts` refuses, before the lock: `lib.hosting`'s
+-- `hostingAdmit` refuses the same pair, but a start reaches it only after
+-- writing.
+refuseCollision : String -> List Account -> Result String Unit
+refuseCollision accounts hosted = match accountCollision hosted
+  Some (CaseCollision a _) =>
+    Err
+      "\{accounts} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+  Some (SharedHandle a _) =>
+    Err
+      "\{accounts} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
+  None => Ok ()
 
 genesisPath : DataDir d -> String @d
 genesisPath (DataDir root) = "\{root}genesis"
@@ -437,14 +464,14 @@ stageAccount : DataDir d ->
   List (Cid, Bytes) ->
   CredentialRecord ->
   <FileRead d, FileWrite d> Result String Unit
-stageAccount (DataDir root) account head blocks credential = do
-  let did = accountDid account
-  let accounts = "\{root}accounts"
-  let staging = "\{root}accounts/\{stagingName}"
+stageAccount (dir@(DataDir root)) account head blocks credential = do
+  let accounts = accountsDirIn dir
+  let staging = stagingDirIn dir
+  let staged = stagedAccountDirIn dir account
   () <- ensureDirIn root accounts
   () <- ensureDirIn accounts staging
-  () <- ensureDirIn staging "\{root}accounts/\{stagingName}/\{did}"
-  let stagedDir = DataDir "\{root}accounts/\{stagingName}/\{did}/"
+  () <- ensureDirIn staging staged
+  let stagedDir = stagedAccountDataDir dir account
   () <- writeHandle stagedDir account
   () <- writeGenesisProgress stagedDir genesisUnplanned
   () <- persistSave stagedDir head blocks
@@ -455,11 +482,12 @@ stageAccount (DataDir root) account head blocks credential = do
 -- flushed.
 export
 commitAccount : DataDir d -> Account -> <FileWrite d> Result String Unit
-commitAccount (DataDir root) account = do
-  let did = accountDid account
-  let accounts = "\{root}accounts"
-  let staging = "\{root}accounts/\{stagingName}"
-  () <- rename "\{root}accounts/\{stagingName}/\{did}" "\{root}accounts/\{did}"
+commitAccount (dir@(DataDir root)) account = do
+  let accounts = accountsDirIn dir
+  let staging = stagingDirIn dir
+  () <- rename
+    (stagedAccountDirIn dir account)
+    "\{root}accounts/\{accountDid account}"
   () <- fsync accounts
   fsync staging
 

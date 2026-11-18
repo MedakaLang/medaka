@@ -18,7 +18,7 @@ import hex.{decode}
 import list.{sort}
 import string.{endsWith}
 import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
-import lib.hosting.{accountDid}
+import lib.hosting.{Account, accountDid}
 import lib.pbkdf2.{Kdf}
 import lib.repo.{
   Repo,
@@ -29,6 +29,11 @@ import lib.repo.{
 }
 import lib.sign.{Sign}
 import lib.tid.{tidParse}
+import shell.account_add.{
+  AccountAddRefusal(..),
+  AddObservation(..),
+  planAccountAdd,
+}
 import shell.datadir.{DataDir(..), dataDirAt}
 import shell.layout.{
   Layout(..),
@@ -48,7 +53,7 @@ import test.{
   expectErrContains,
 }
 import test.vector_runner.{expectInScratch, inScratch}
-import scratch_support.{mustAccount}
+import scratch_support.{fixtureKeyHex, mustAccount}
 
 -- # Scratch directories
 
@@ -222,6 +227,56 @@ test "two accounts whose handles are equal ignoring case are refused, whichever 
           ++ accountFiles didB "A.LAYOUT.TEST" "unplanned\n")),
   ]
 
+-- What `account add` says of adding `account` beside `hosted`, if it refuses.
+addRefusal : Account -> List Account -> Option AccountAddRefusal
+addRefusal account hosted = match planAccountAdd account AddObservation {
+  layout = Ok LayoutAccounts,
+  topNames = Ok [],
+  hosted = Ok hosted,
+  stagingBlocked = None,
+  key = True,
+  password = True,
+  hostedPassword = None,
+}
+  Err refusal => Some refusal
+  Ok _ => None
+
+-- Whether the next start refuses the directory holding `first` and `second`,
+-- and what an add of `second` beside `first` answers: the two must agree.
+startAndAdd : (String, String) ->
+  (String, String) ->
+  <Exec, FileRead, FileWrite> (Bool, Option AccountAddRefusal)
+startAndAdd (firstDid, firstHandle) (secondDid, secondHandle) =
+  let listed =
+    hostedOf
+      (accountFiles firstDid firstHandle "complete\n"
+        ++ accountFiles secondDid secondHandle "unplanned\n")
+  (
+    isErr listed,
+    addRefusal (mustAccount secondDid secondHandle) [
+      mustAccount firstDid firstHandle,
+    ],
+  )
+
+test "the next start and an add agree on a colliding pair, and on one that does not collide" = expectAll
+  [
+    expectEqual
+      (
+        True,
+        Some
+          (DidCaseCollision "did:web:layout.example" "did:web:Layout.example"),
+      )
+      (startAndAdd
+        ("did:web:Layout.example", "a.layout.test")
+        ("did:web:layout.example", "b.layout.test")),
+    expectEqual
+      (True, Some (HandleCollision "A.LAYOUT.TEST" didA))
+      (startAndAdd (didA, "a.layout.test") (didB, "A.LAYOUT.TEST")),
+    expectEqual
+      (False, None)
+      (startAndAdd (didA, "a.layout.test") (didB, "b.layout.test")),
+  ]
+
 -- # Paths
 
 test "each account's directory and secrets are one component named by its DID" =
@@ -240,16 +295,13 @@ test "each account's directory and secrets are one component named by its DID" =
 
 -- # Creating an account
 
-secretHex : String
-secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
-
 fixtureRepo : String -> <Sign "commit"> Repo
 fixtureRepo did =
   resultOrPanic
     "layout_test: fixture repository"
     (repoInitFromKeyBytes
       did
-      (resultOrPanic "layout_test: hex" (decode secretHex))
+      (resultOrPanic "layout_test: hex" (decode fixtureKeyHex))
       (resultOrPanic "layout_test: tid" (tidParse "3lba2s5ykxs2a")))
 
 fixtureCredential : Unit -> <Kdf> CredentialRecord
