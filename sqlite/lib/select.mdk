@@ -34,7 +34,7 @@ import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
 import lib.rowtype.{RowType, rtDecode}
-import list.{reverse, take, drop, sortBy, nub, get, zip}
+import list.{reverse, take, drop, sortBy, nub, get, zip, findMap}
 import string.{
   join,
   split,
@@ -1305,6 +1305,10 @@ exprCollation lookup e = pairCollation (operandType lookup e) None
 collationsOf : Resolver -> List SqlExpr -> Result String (List Collation)
 collationsOf lookup es = traverse (exprCollation lookup) es
 
+-- The refusal of a name the resolver does not know.
+unknownColumnText : ColumnName -> String
+unknownColumnText name = "compilePred: unknown column: \{columnText name}"
+
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
 --   on an unknown column name.
@@ -1318,7 +1322,7 @@ compilePred lookup e = do
 -- `Tri`; only `compilePred` collapses it.
 compileTri : Resolver -> SqlExpr -> Result String (List Cell -> Tri)
 compileTri lookup (ECol name) = match lookup name
-  None => Err "compilePred: unknown column: \{columnText name}"
+  None => Err (unknownColumnText name)
   Some r => Ok (cells => cellTri (nthCell cells r.slot))
 compileTri _ (ELit lit) = Ok (_ => litTri lit)
 compileTri _ (EAgg fn _) =
@@ -1335,8 +1339,7 @@ compileTri lookup (EConcat l r) = do
 -- collapsed via `cellTri`), so it gets a dedicated arm rather than routing
 -- through `compileOperand` + `cellTri`.
 compileTri lookup (ELike x pat) = do
-  gx <- compileOperand lookup x
-  gp <- compileOperand lookup pat
+  (gx, gp) <- compileOperandPair lookup x pat
   Ok (cells => likeTri (gx cells) (gp cells))
 -- `IN` is literally `x = v1 OR x = v2 OR ..`, so its NULL behavior falls out of
 -- the SAME `cmpCellsTri OpEq` + tri-OR rules used everywhere else — no separate
@@ -1399,8 +1402,7 @@ compileCmp : Resolver ->
   SqlExpr ->
   Result String (List Cell -> Tri)
 compileCmp lookup op l r = do
-  gl <- compileOperand lookup l
-  gr <- compileOperand lookup r
+  (gl, gr) <- compileOperandPair lookup l r
   cmp <- comparisonOf lookup l r
   Ok (cells => cmpCellsTri op cmp (gl cells) (gr cells))
 
@@ -1411,16 +1413,14 @@ compileCmp lookup op l r = do
 export
 compileOperand : Resolver -> SqlExpr -> Result String (List Cell -> Cell)
 compileOperand lookup (ECol name) = match lookup name
-  None => Err "compilePred: unknown column: \{columnText name}"
+  None => Err (unknownColumnText name)
   Some r => Ok (cells => nthCell cells r.slot)
 compileOperand _lookup (ELit lit) = Ok (_ => litToCell lit)
 compileOperand lookup (EArith op l r) = do
-  gl <- compileOperand lookup l
-  gr <- compileOperand lookup r
+  (gl, gr) <- compileOperandPair lookup l r
   Ok (cells => evalArith op (gl cells) (gr cells))
 compileOperand lookup (EConcat l r) = do
-  gl <- compileOperand lookup l
-  gr <- compileOperand lookup r
+  (gl, gr) <- compileOperandPair lookup l r
   Ok (cells => evalConcat (gl cells) (gr cells))
 compileOperand lookup (ECase whens els) = do
   wtri <- compileCaseWhens lookup whens
@@ -1437,12 +1437,84 @@ compileOperand lookup (EFn name args) = do
 compileOperand _ (EAgg fn _) =
   Err
     "\{aggFnSql fn}(...): aggregate functions cannot be nested or used per-row — they are only valid in the SELECT list, HAVING, or ORDER BY of a grouped query"
--- `ELike`/`EIn` (and the boolean-combinator nodes `EBin`/`EAnd`/`EOr`/`ENot`/
--- `EIsNull`/`ENotNull`) are not usable as VALUE operands — a pre-existing
--- limitation this task does not extend (real SQLite treats a boolean as an
--- Int 0/1/NULL value; this engine does not, for ANY of these nodes).
-compileOperand _lookup (EBin _ _ _ | EAnd _ _ | EOr _ _ | ENot _ | EIsNull _ | ENotNull _ | ELike _ _ | EIn _ _ | EInSubquery _ _) =
-  Err "compilePred: operand must be a column or literal"
+-- Every other node is a predicate (`EBin`/`EAnd`/`EOr`/`ENot`/`EIsNull`/
+-- `ENotNull`/`ELike`/`EIn`/`EInSet`/`EInSubquery`), and a predicate is not a
+-- VALUE operand here: real SQLite treats a boolean as an Int 0/1/NULL value,
+-- this engine does not, for ANY of them.  The final arm is a catch-all so a
+-- node added later is a refusal, never a runtime match failure.
+compileOperand lookup e = refusePredicateValue lookup [] e
+
+-- A predicate used as a value is refused, unless it, or an operand beside it,
+-- names a column the resolver does not know: that is the statement's own
+-- error, and the one `sqlite3` reports.
+refusePredicateValue : Resolver -> List SqlExpr -> SqlExpr -> Result String a
+refusePredicateValue lookup beside e =
+  match findMap (unresolvedIn lookup) (e :: beside)
+    Some name => Err (unknownColumnText name)
+    None => Err "compilePred: operand must be a column or literal"
+
+-- The first column of `e` (a subquery's own columns excluded) that the resolver
+-- does not know.
+unresolvedIn : Resolver -> SqlExpr -> Option ColumnName
+unresolvedIn lookup (ECol name) = match lookup name
+  None => Some name
+  Some _ => None
+unresolvedIn lookup e = findMap (unresolvedIn lookup) (subExprs e)
+
+subExprs : SqlExpr -> List SqlExpr
+subExprs (ECol _) = []
+subExprs (ELit _) = []
+subExprs (EAgg _ operand) = optionToList operand
+subExprs (EBin _ l r) = [l, r]
+subExprs (EArith _ l r) = [l, r]
+subExprs (EConcat l r) = [l, r]
+subExprs (EAnd l r) = [l, r]
+subExprs (EOr l r) = [l, r]
+subExprs (ENot e) = [e]
+subExprs (EIsNull e) = [e]
+subExprs (ENotNull e) = [e]
+subExprs (ELike x p) = [x, p]
+subExprs (EIn x vs) = x :: vs
+subExprs (EInSet _ x vs) = x :: vs
+subExprs (EInSubquery x _) = [x]
+subExprs (ECase whens els) = aggsCasePairs whens ++ optionToList els
+subExprs (ECoalesce es) = es
+subExprs (EFn _ args) = args
+
+isPredicateNode : SqlExpr -> Bool
+isPredicateNode (EBin _ _ _) = True
+isPredicateNode (EAnd _ _) = True
+isPredicateNode (EOr _ _) = True
+isPredicateNode (ENot _) = True
+isPredicateNode (EIsNull _) = True
+isPredicateNode (ENotNull _) = True
+isPredicateNode (ELike _ _) = True
+isPredicateNode (EIn _ _) = True
+isPredicateNode (EInSet _ _ _) = True
+isPredicateNode (EInSubquery _ _) = True
+isPredicateNode _ = False
+
+-- Both operands of a binary node, each compiled with the other beside it, so a
+-- predicate on one side that is refused still reports an unknown column on the
+-- other (`(b = 1) = nosuch`).
+compileOperandPair : Resolver ->
+  SqlExpr ->
+  SqlExpr ->
+  Result String (List Cell -> Cell, List Cell -> Cell)
+compileOperandPair lookup l r = do
+  gl <- compileBeside lookup r l
+  gr <- compileBeside lookup l r
+  Ok (gl, gr)
+
+compileBeside : Resolver ->
+  SqlExpr ->
+  SqlExpr ->
+  Result String (List Cell -> Cell)
+compileBeside lookup sibling e =
+  if isPredicateNode e then
+    refusePredicateValue lookup [sibling] e
+  else
+    compileOperand lookup e
 
 -- | Compile any `SqlExpr` value operand to a per-row `List Cell -> Cell`
 --   accessor (an alias of `compileOperand` for the UPDATE SET call site).
@@ -2991,9 +3063,9 @@ runGrouped lookup gb h ob cols kept = do
   -- 3. Rewrite the post-group expressions against the synthetic row.
   let slookup =
     synthLookup (map (operandType lookup) gb ++ map (_ => None) aggs)
-  hR <- rewriteOptPostGroup gb aggs h
-  colsR <- rewriteAllPostGroup gb aggs cols
-  obR <- rewriteAllPostGroup gb aggs obExprs
+  hR <- rewriteOptPostGroup lookup gb aggs h
+  colsR <- rewriteAllPostGroup lookup gb aggs cols
+  obR <- rewriteAllPostGroup lookup gb aggs obExprs
   -- 4. HAVING → project → ORDER BY, all over the synthetic row.
   hpred <- compileWhere slookup hR
   let survivors = filter hpred synths
@@ -3266,112 +3338,126 @@ indexOfStringGo _ [] _ = None
 indexOfStringGo name (x :: rest) i =
   if name == x then Some i else indexOfStringGo name rest (i + 1)
 
-rewriteAllPostGroup : List SqlExpr ->
+rewriteAllPostGroup : Resolver ->
+  List SqlExpr ->
   List SqlExpr ->
   List SqlExpr ->
   Result String (List SqlExpr)
-rewriteAllPostGroup gb aggs xs0 = go xs0
+rewriteAllPostGroup lookup gb aggs xs0 = go xs0
   where
     go [] = Ok []
     go (e :: rest) = do
-      e2 <- rewritePostGroup gb aggs e
+      e2 <- rewritePostGroup lookup gb aggs e
       rest2 <- go rest
       Ok (e2 :: rest2)
 
-rewriteOptPostGroup : List SqlExpr ->
+rewriteOptPostGroup : Resolver ->
+  List SqlExpr ->
   List SqlExpr ->
   Option SqlExpr ->
   Result String (Option SqlExpr)
-rewriteOptPostGroup _ _ None = Ok None
-rewriteOptPostGroup gb aggs (Some e) = map Some (rewritePostGroup gb aggs e)
+rewriteOptPostGroup _ _ _ None = Ok None
+rewriteOptPostGroup lookup gb aggs (Some e) =
+  map Some (rewritePostGroup lookup gb aggs e)
 
-rewriteCaseWhens : List SqlExpr ->
+rewriteCaseWhens : Resolver ->
+  List SqlExpr ->
   List SqlExpr ->
   List (SqlExpr, SqlExpr) ->
   Result String (List (SqlExpr, SqlExpr))
-rewriteCaseWhens gb aggs xs0 = go xs0
+rewriteCaseWhens lookup gb aggs xs0 = go xs0
   where
     go [] = Ok []
     go ((c, r) :: rest) = do
-      c2 <- rewritePostGroup gb aggs c
-      r2 <- rewritePostGroup gb aggs r
+      c2 <- rewritePostGroup lookup gb aggs c
+      r2 <- rewritePostGroup lookup gb aggs r
       rest2 <- go rest
       Ok ((c2, r2) :: rest2)
 
 -- A whole sub-expression that IS a GROUP BY key resolves to that key's slot —
 -- checked FIRST, so `GROUP BY (a + b)` makes `SELECT a + b` legal.  Otherwise we
 -- recurse structurally.
-rewritePostGroup : List SqlExpr ->
+rewritePostGroup : Resolver ->
+  List SqlExpr ->
   List SqlExpr ->
   SqlExpr ->
   Result String SqlExpr
-rewritePostGroup gb aggs e = match indexOfExpr e gb
+rewritePostGroup lookup gb aggs e = match indexOfExpr e gb
   Some i => Ok (ECol (bareColumn (intToString i)))
-  None => rewriteInner gb aggs e
+  None => rewriteInner lookup gb aggs e
 
-rewriteInner : List SqlExpr -> List SqlExpr -> SqlExpr -> Result String SqlExpr
-rewriteInner gb aggs (EAgg fn operand) =
+rewriteInner : Resolver ->
+  List SqlExpr ->
+  List SqlExpr ->
+  SqlExpr ->
+  Result String SqlExpr
+rewriteInner _ gb aggs (EAgg fn operand) =
   match indexOfExpr (EAgg fn operand) aggs
     Some j => Ok (ECol (bareColumn (intToString (length gb + j))))
     None => Err "internal: aggregate was not collected before the rewrite"
-rewriteInner _ _ (ELit lit) = Ok (ELit lit)
+rewriteInner _ _ _ (ELit lit) = Ok (ELit lit)
 -- THE rule: in an aggregate query a bare column must be a GROUP BY key or sit
 -- inside an aggregate.  sqlite is lenient here (it silently picks an arbitrary
 -- row from the group); we reject, because "silently returns garbage" is worse.
-rewriteInner _ _ (ECol name) =
-  Err
-    "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function"
-rewriteInner gb aggs (EBin op l r) = do
-  l2 <- rewritePostGroup gb aggs l
-  r2 <- rewritePostGroup gb aggs r
+rewriteInner lookup _ _ (ECol name) = match lookup name
+  None => Err (unknownColumnText name)
+  Some _ =>
+    Err
+      "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function"
+rewriteInner lookup gb aggs (EBin op l r) = do
+  l2 <- rewritePostGroup lookup gb aggs l
+  r2 <- rewritePostGroup lookup gb aggs r
   Ok (EBin op l2 r2)
-rewriteInner gb aggs (EArith op l r) = do
-  l2 <- rewritePostGroup gb aggs l
-  r2 <- rewritePostGroup gb aggs r
+rewriteInner lookup gb aggs (EArith op l r) = do
+  l2 <- rewritePostGroup lookup gb aggs l
+  r2 <- rewritePostGroup lookup gb aggs r
   Ok (EArith op l2 r2)
-rewriteInner gb aggs (EConcat l r) = do
-  l2 <- rewritePostGroup gb aggs l
-  r2 <- rewritePostGroup gb aggs r
+rewriteInner lookup gb aggs (EConcat l r) = do
+  l2 <- rewritePostGroup lookup gb aggs l
+  r2 <- rewritePostGroup lookup gb aggs r
   Ok (EConcat l2 r2)
-rewriteInner gb aggs (ELike x p) = do
-  x2 <- rewritePostGroup gb aggs x
-  p2 <- rewritePostGroup gb aggs p
+rewriteInner lookup gb aggs (ELike x p) = do
+  x2 <- rewritePostGroup lookup gb aggs x
+  p2 <- rewritePostGroup lookup gb aggs p
   Ok (ELike x2 p2)
-rewriteInner gb aggs (EIn x vs) = do
-  x2 <- rewritePostGroup gb aggs x
-  vs2 <- rewriteAllPostGroup gb aggs vs
+rewriteInner lookup gb aggs (EIn x vs) = do
+  x2 <- rewritePostGroup lookup gb aggs x
+  vs2 <- rewriteAllPostGroup lookup gb aggs vs
   Ok (EIn x2 vs2)
-rewriteInner gb aggs (EInSet ty x vs) = do
-  x2 <- rewritePostGroup gb aggs x
-  vs2 <- rewriteAllPostGroup gb aggs vs
+rewriteInner lookup gb aggs (EInSet ty x vs) = do
+  x2 <- rewritePostGroup lookup gb aggs x
+  vs2 <- rewriteAllPostGroup lookup gb aggs vs
   Ok (EInSet ty x2 vs2)
 -- Only the outer LHS is rewritten against the synthetic group row; the subquery
 -- is a separate query and is left intact.  (`materializeSelect` runs before the
 -- grouped path, so this arm never fires in practice — kept for totality.)
-rewriteInner gb aggs (EInSubquery x q) = do
-  x2 <- rewritePostGroup gb aggs x
+rewriteInner lookup gb aggs (EInSubquery x q) = do
+  x2 <- rewritePostGroup lookup gb aggs x
   Ok (EInSubquery x2 q)
-rewriteInner gb aggs (ECase whens els) = do
-  whens2 <- rewriteCaseWhens gb aggs whens
-  els2 <- rewriteOptPostGroup gb aggs els
+rewriteInner lookup gb aggs (ECase whens els) = do
+  whens2 <- rewriteCaseWhens lookup gb aggs whens
+  els2 <- rewriteOptPostGroup lookup gb aggs els
   Ok (ECase whens2 els2)
-rewriteInner gb aggs (ECoalesce es) = do
-  es2 <- rewriteAllPostGroup gb aggs es
+rewriteInner lookup gb aggs (ECoalesce es) = do
+  es2 <- rewriteAllPostGroup lookup gb aggs es
   Ok (ECoalesce es2)
-rewriteInner gb aggs (EFn name args) = do
-  args2 <- rewriteAllPostGroup gb aggs args
+rewriteInner lookup gb aggs (EFn name args) = do
+  args2 <- rewriteAllPostGroup lookup gb aggs args
   Ok (EFn name args2)
-rewriteInner gb aggs (EAnd l r) = do
-  l2 <- rewritePostGroup gb aggs l
-  r2 <- rewritePostGroup gb aggs r
+rewriteInner lookup gb aggs (EAnd l r) = do
+  l2 <- rewritePostGroup lookup gb aggs l
+  r2 <- rewritePostGroup lookup gb aggs r
   Ok (EAnd l2 r2)
-rewriteInner gb aggs (EOr l r) = do
-  l2 <- rewritePostGroup gb aggs l
-  r2 <- rewritePostGroup gb aggs r
+rewriteInner lookup gb aggs (EOr l r) = do
+  l2 <- rewritePostGroup lookup gb aggs l
+  r2 <- rewritePostGroup lookup gb aggs r
   Ok (EOr l2 r2)
-rewriteInner gb aggs (ENot e) = map ENot (rewritePostGroup gb aggs e)
-rewriteInner gb aggs (EIsNull e) = map EIsNull (rewritePostGroup gb aggs e)
-rewriteInner gb aggs (ENotNull e) = map ENotNull (rewritePostGroup gb aggs e)
+rewriteInner lookup gb aggs (ENot e) =
+  map ENot (rewritePostGroup lookup gb aggs e)
+rewriteInner lookup gb aggs (EIsNull e) =
+  map EIsNull (rewritePostGroup lookup gb aggs e)
+rewriteInner lookup gb aggs (ENotNull e) =
+  map ENotNull (rewritePostGroup lookup gb aggs e)
 
 indexOfExpr : SqlExpr -> List SqlExpr -> Option Int
 indexOfExpr e es = indexOfExprGo e es 0

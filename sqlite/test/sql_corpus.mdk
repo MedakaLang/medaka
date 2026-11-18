@@ -1397,6 +1397,7 @@ refusalCases =
     ++ corruptSeedStatements
     ++ blockedSeedStatements
     ++ declinedByDesign
+    ++ declinedViewAndSchema
     ++ declinedGrammar
 
 -- `sqlite3` answers 1 for each of these.
@@ -1441,6 +1442,13 @@ noSuchColumn =
       "SELECT a FROM t GROUP BY nosuch",
       "SELECT a FROM t GROUP BY a HAVING nosuch > 0",
       "SELECT count(nosuch) FROM t",
+      "SELECT nosuch, count(*) FROM t GROUP BY a",
+      "SELECT a, count(*) FROM t GROUP BY a ORDER BY nosuch",
+      "SELECT count(*), nosuch FROM t",
+      "SELECT nosuch FROM t GROUP BY a",
+      "SELECT nosuch = 1 FROM t",
+      "SELECT a FROM t WHERE (b = 1) = nosuch",
+      "SELECT a FROM t WHERE a = b = nosuch",
       "SELECT a FROM t WHERE a IN (SELECT nosuch FROM u)",
       "SELECT * FROM t JOIN u ON nosuch = u.a",
       "UPDATE t SET nosuch = 1",
@@ -1780,6 +1788,19 @@ declinedByDesign = refuse "notnull" [
   "SELECT b > 1 FROM t",
   "SELECT a IS NULL FROM t",
   "SELECT (SELECT max(c) FROM u) FROM t",
+  "SELECT a FROM t WHERE (a IN (SELECT a FROM u)) = 1",
+  "SELECT a FROM t WHERE a IN (SELECT a FROM u) = 1",
+]
+
+-- A view, or a schema table, named in a `FROM`: `sqlite3` reads both.
+declinedViewAndSchema : List Case
+declinedViewAndSchema = refuse "oneview" [
+  "SELECT * FROM v",
+  "SELECT a FROM v",
+  "SELECT * FROM t JOIN v ON t.a = v.a",
+  "SELECT name FROM sqlite_master",
+  "SELECT * FROM sqlite_schema",
+  "SELECT * FROM sqlite_temp_master",
 ]
 
 -- Grammar `sqlite3` reads and the library's parser declines.
