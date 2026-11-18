@@ -464,8 +464,8 @@ data Ending = AtCount | UntilSilent deriving (Eq)
    that is what turns "the next `count` events" into "all the events there
    are".
    The DID is the event body's `did`, or its `repo` for a `#commit`. -}
-runEvents : Int -> String -> Int -> Ending -> <IO, Net> Unit
-runEvents port cursor count ending =
+runEvents : Int -> String -> Int -> Ending -> Bool -> <IO, Net> Unit
+runEvents port cursor count ending detailed =
   let conn = mustConnect port
   let () = armRead conn readBudget
   let rest = mustUpgrade conn cursor
@@ -474,7 +474,7 @@ runEvents port cursor count ending =
   let () = match readEvents conn rest count []
     Err message => report "SUBEVENTS" False message
     Ok (events, after) =>
-      let () = each eventLine events
+      let () = each (eventLine detailed) events
       let () = armRead conn silenceBudget
       match if ending == UntilSilent then silentFor conn after else Ok True
         Err message => report "SUBEVENTS" False message
@@ -486,13 +486,26 @@ runEvents port cursor count ending =
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
-eventLine : (DagCbor, DagCbor) -> <IO> Unit
-eventLine (header, body) =
+-- | With `detailed`, an `#account` line also states the hosting status the
+-- event carries: ` active=<bool>`, then ` status=<text>` when it names one.
+eventLine : Bool -> (DagCbor, DagCbor) -> <IO> Unit
+eventLine detailed (header, body) =
   let did = match textField body "did"
     "" => textField body "repo"
     named => named
-  println
-    "event \{intToString (intField body "seq")} \{eventKind header} \{did}"
+  let kind = eventKind header
+  let stated = if detailed && kind == "#account" then accountState body else ""
+  println "event \{intToString (intField body "seq")} \{kind} \{did}\{stated}"
+
+accountState : DagCbor -> String
+accountState body =
+  let active = match mapField body "active"
+    Some (DcBool True) => " active=true"
+    Some (DcBool False) => " active=false"
+    _ => " active=absent"
+  match textField body "status"
+    "" => active
+    named => "\{active} status=\{named}"
 
 -- | The events a repository's creation emits, in the order the lexicon states
 -- them.
@@ -1233,15 +1246,19 @@ runSoak port durationMs =
 
 usage : String
 usage =
-  "usage: serve_subscribe <genesis|events|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
+  "usage: serve_subscribe <genesis|events|events-detail|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
 
 main : <IO, Env, Net, Clock> Unit
 main = match args ()
   ["genesis", port] => runGenesis (mustPort port)
   ["events", port, cursor, count] =>
-    runEvents (mustPort port) cursor (mustCount count) AtCount
+    runEvents (mustPort port) cursor (mustCount count) AtCount False
   ["events", port, cursor, count, "quiet"] =>
-    runEvents (mustPort port) cursor (mustCount count) UntilSilent
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent False
+  ["events-detail", port, cursor, count] =>
+    runEvents (mustPort port) cursor (mustCount count) AtCount True
+  ["events-detail", port, cursor, count, "quiet"] =>
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent True
   ["soak", port, durationMs] => runSoak (mustPort port) (mustCount durationMs)
   ["live", port, token, did, collection, rkeyPrefix] =>
     runLive (mustPort port) token did collection rkeyPrefix

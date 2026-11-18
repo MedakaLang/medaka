@@ -392,7 +392,7 @@ requireDataLock lock = match holdDataLock lock
 
 heldMessage : (dir : String @FileRead*) -> Int -> <Clock, FileRead dir> String
 heldMessage dir n =
-  "data directory \{dir} is already locked by another process (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowMillis ())}): a running server, or another account add or upgrade-layout. Two processes over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the server, or wait for the other run to finish; pass --force-lock only if no live process holds the lock."
+  "data directory \{dir} is already locked by another process (\{generationPath dir n}, last heartbeat \{beatAge (ownerText dir n) (nowMillis ())}): a running server or another operator verb. Two processes over one data directory delete each other's staged writes, so this run refuses before reading or writing anything beneath it. Stop the server, or wait for the other run to finish; pass --force-lock only if no live process holds the lock."
 
 cannotCreateMessage : String -> String -> String
 cannotCreateMessage dir message =

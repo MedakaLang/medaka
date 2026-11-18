@@ -338,6 +338,23 @@ asleep or otherwise unavailable:
   the service is healthy and acknowledged, by
   [Adding an account](PDS-DEPLOY.md#adding-an-account), in a maintenance
   window.
+- **To take one account out of service during an incident, deactivate it;
+  do not delete it.** `pdsd account deactivate --did <did>`, run with the
+  service stopped ([Deactivating or deleting an
+  account](PDS-DEPLOY.md#deactivating-or-deleting-an-account)), leaves every
+  other account serving, keeps the account's directory and key as they were,
+  and `activate` undoes it. The service is down for the stop and the start, so
+  weigh that against the account's exposure. `delete` removes the content and
+  the signing key and cannot be undone except from a backup.
+- **A start that refuses naming a `status` file** (`serve:
+  data/accounts/<did>/status: status: …`) found a file no verb and no start
+  wrote: it was edited by hand or came from another tree. The refusal is made
+  before anything is written, and it stops every hosted account. Remove that
+  file: an absent `status` means an active account that owes no event. If the
+  account should be deactivated, run `account deactivate` again after that
+  start, which emits the event. A tombstone's file
+  (`data/accounts/.deleted/<did>/status`) is not removed: write `deleted
+  complete` and a newline into it.
 
 ## 6a. Assume breach: the box is compromised
 
