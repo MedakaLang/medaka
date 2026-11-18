@@ -215,7 +215,7 @@ import lib.sqlast.{
   ArithOp(..),
   dumpLiteral,
 }
-import string.{toUpper, toInt, toFloat, fromChars, contains}
+import string.{toUpper, toLower, toInt, toFloat, fromChars, contains}
 import bytes.{toArray}
 import hex.{decode}
 import lib.wideint as W
@@ -312,7 +312,26 @@ import i64
 -- Ok "upper(name)"
 export
 parseSqlExpr : String -> Result DbError SqlExpr
-parseSqlExpr s = mapErr SqlError (runParser topLevel s)
+parseSqlExpr s = runWhole topLevel s
+
+-- Run a whole-input parser, reporting its failure as a `SqlError`.
+runWhole : Parser a -> String -> Result DbError a
+runWhole p s = mapErr SqlError (runParser p s)
+
+-- Skip leading space, read the body, tolerate `;`, then demand end of input.
+wholeStatement : Parser a -> Parser a
+wholeStatement body = defer
+  _ <- spaces
+  x <- body
+  _ <- optional (symbol ";")
+  _ <- endOfStatement
+  deferPure x
+
+-- A token that stands for a constant: match `tok`, answer `c`.
+tokenAs : Parser a -> b -> Parser b
+tokenAs tok c = defer
+  _ <- tok
+  deferPure c
 
 -- The whole-input parser: skip leading space, parse an expression, demand EOF.
 topLevel : Parser SqlExpr
@@ -567,9 +586,7 @@ orExpr = defer
   chainl1 andExpr orOp
 
 orOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-orOp = defer
-  _ <- keyword "OR"
-  deferPure EOr
+orOp = tokenAs (keyword "OR") EOr
 
 -- AND — binds tighter than OR, left-associative.
 andExpr : Parser SqlExpr
@@ -578,9 +595,7 @@ andExpr = defer
   chainl1 notExpr andOp
 
 andOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-andOp = defer
-  _ <- keyword "AND"
-  deferPure EAnd
+andOp = tokenAs (keyword "AND") EAnd
 
 -- NOT — binds tighter than AND but LOOSER than a comparison, so `NOT a = 1`
 -- parses as `NOT (a = 1)`.  Right-recursive (`NOT NOT x` is legal).
@@ -752,9 +767,7 @@ cmpOp = choice [
 ]
 
 cmpTok : String -> CmpOp -> Parser CmpOp
-cmpTok s op = defer
-  _ <- symbol s
-  deferPure op
+cmpTok s op = tokenAs (symbol s) op
 
 -- Additive — left-associative.
 addExpr : Parser SqlExpr
@@ -782,14 +795,10 @@ concatExpr = defer
   chainl1 atom concatOp
 
 concatOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
-concatOp = defer
-  _ <- symbol "||"
-  deferPure EConcat
+concatOp = tokenAs (symbol "||") EConcat
 
 arithTok : String -> ArithOp -> Parser (SqlExpr -> SqlExpr -> SqlExpr)
-arithTok s op = defer
-  _ <- symbol s
-  deferPure (EArith op)
+arithTok s op = tokenAs (symbol s) (EArith op)
 
 -- An atom: a parenthesized expression, a literal, a unary minus, a CASE
 -- expression, an aggregate call, a scalar function call, or a column.
@@ -903,9 +912,7 @@ caseExpr = defer
 caseArms : Parser (List (SqlExpr, SqlExpr))
 caseArms = defer
   _ <- keyword "WHEN"
-  a <- whenBody
-  rest <- caseArmsRest
-  deferPure (a :: rest)
+  caseArmsRestStep (Some ())
 
 caseArmsRest : Parser (List (SqlExpr, SqlExpr))
 caseArmsRest = defer
@@ -1236,16 +1243,10 @@ hasAggOpt (Some e) = hasAgg e
 -- Ok "SELECT count(*) FROM t"
 export
 parseSelect : String -> Result DbError Select
-parseSelect s = mapErr SqlError (runParser statement s)
+parseSelect s = runWhole statement s
 
--- Skip leading space, read the SELECT, tolerate `;`, then demand end of input.
 statement : Parser Select
-statement = defer
-  _ <- spaces
-  sel <- selectStmt
-  _ <- optional (symbol ";")
-  _ <- endOfStatement
-  deferPure sel
+statement = wholeStatement selectStmt
 
 -- | Parse a compound (set-operation) query.  A bare single SELECT parses to a
 --   `Compound` with no arms; each `UNION [ALL]` / `INTERSECT` / `EXCEPT`
@@ -1261,8 +1262,11 @@ statement = defer
 -- > map renderCompound (parseQuery "SELECT a FROM t UNION SELECT b FROM u")
 -- Ok "SELECT a FROM t UNION SELECT b FROM u"
 --
--- > map (q => contains " UNION ALL " (renderCompound q)) (parseQuery "SELECT a FROM t union all SELECT b FROM u")
--- Ok True
+-- `UNION ALL` renders as one operator (shown lower-cased here; `roundtrip_test`
+-- pins the exact text):
+--
+-- > map (q => toLower (renderCompound q)) (parseQuery "SELECT a FROM t union all SELECT b FROM u")
+-- Ok "select a from t union all select b from u"
 --
 -- > map renderCompound (parseQuery "SELECT a FROM t INTERSECT SELECT b FROM u")
 -- Ok "SELECT a FROM t INTERSECT SELECT b FROM u"
@@ -1287,15 +1291,10 @@ statement = defer
 -- Ok "SELECT DISTINCT a FROM t WHERE (a > 1) UNION SELECT b FROM u"
 export
 parseQuery : String -> Result DbError Compound
-parseQuery s = mapErr SqlError (runParser queryStatement s)
+parseQuery s = runWhole queryStatement s
 
 queryStatement : Parser Compound
-queryStatement = defer
-  _ <- spaces
-  q <- compoundP
-  _ <- optional (symbol ";")
-  _ <- endOfStatement
-  deferPure q
+queryStatement = wholeStatement compoundP
 
 -- | Parse ANY supported statement.  A trailing `;` is tolerated; anything left
 --   over is an error, never a silently dropped clause.
@@ -1338,15 +1337,10 @@ queryStatement = defer
 -- Ok True
 export
 parseStmt : String -> Result DbError Stmt
-parseStmt s = mapErr SqlError (runParser statementAny s)
+parseStmt s = runWhole statementAny s
 
 statementAny : Parser Stmt
-statementAny = defer
-  _ <- spaces
-  st <- stmtBody
-  _ <- optional (symbol ";")
-  _ <- endOfStatement
-  deferPure st
+statementAny = wholeStatement stmtBody
 
 -- Demand end of input; if something is left, name it.  `orElse` keeps the
 -- farther failure, and `unsupportedTail` fails after consuming the offending
@@ -1373,8 +1367,8 @@ unsupportedTail = defer
 selectStmt : Parser Select
 selectStmt = defer
   core <- selectCore
-  (ob, lm, off) <- orderLimitOffset
-  deferPure (selectWithTail core ob lm off)
+  t <- orderLimitOffset
+  deferPure (selectWithTail core t.tailOrder t.tailLimit t.tailOffset)
 
 -- `SELECT [DISTINCT] selList FROM tableRef join* [WHERE] [GROUP BY] [HAVING]` —
 -- one arm of a compound.  It leaves out ORDER BY / LIMIT / OFFSET: in a
@@ -1393,15 +1387,22 @@ selectCore = defer
   h <- afterKeyword "HAVING" sqlExpr
   deferPure (assemble tbl tblAlias js (isSome dist) cols w gb h)
 
+-- The `ORDER BY` / `LIMIT` / `OFFSET` clauses that close a query.
+data Tail = Tail {
+  tailOrder : List (SqlExpr, Bool),
+  tailLimit : Option Int,
+  tailOffset : Option Int,
+}
+
 -- The compound-level trailing clauses (also a single SELECT's own tail):
 -- `[ORDER BY …] [LIMIT n] [OFFSET n]`, each optional, in this order.
-orderLimitOffset : Parser (List (SqlExpr, Bool), Option Int, Option Int)
+orderLimitOffset : Parser Tail
 orderLimitOffset = defer
   _ <- deferPure ()
   ob <- orderByClause
   lm <- afterKeyword "LIMIT" intLit
   off <- afterKeyword "OFFSET" intLit
-  deferPure (ob, lm, off)
+  deferPure (Tail ob lm off)
 
 -- ---------------------------------------------------------------------------
 -- Compound queries: `selectCore ( (UNION [ALL] | INTERSECT | EXCEPT) selectCore )*`
@@ -1413,8 +1414,8 @@ compoundP = defer
   _ <- deferPure ()
   first <- selectCore
   arms <- setOpArms
-  (ob, lm, off) <- orderLimitOffset
-  deferPure (Compound first arms ob lm off)
+  t <- orderLimitOffset
+  deferPure (Compound first arms t.tailOrder t.tailLimit t.tailOffset)
 
 -- A committed loop of `setOp selectCore` arms — "speculative head, then
 -- mandatory tail", like every other clause loop in this module: once a set
@@ -1449,14 +1450,10 @@ unionOp (Some _) = OpUnionAll
 unionOp None = OpUnion
 
 intersectHead : Parser SetOp
-intersectHead = defer
-  _ <- keyword "INTERSECT"
-  deferPure OpIntersect
+intersectHead = tokenAs (keyword "INTERSECT") OpIntersect
 
 exceptHead : Parser SetOp
-exceptHead = defer
-  _ <- keyword "EXCEPT"
-  deferPure OpExcept
+exceptHead = tokenAs (keyword "EXCEPT") OpExcept
 
 -- `SELECT *` (⇒ the empty projection list) or a comma-separated list of projection
 -- items, each an expression with an optional output alias (`expr [AS] name`).
@@ -1685,14 +1682,10 @@ sortDir : Parser Bool
 sortDir = orElse ascKw descKw
 
 ascKw : Parser Bool
-ascKw = defer
-  _ <- keyword "ASC"
-  deferPure True
+ascKw = tokenAs (keyword "ASC") True
 
 descKw : Parser Bool
-descKw = defer
-  _ <- keyword "DESC"
-  deferPure False
+descKw = tokenAs (keyword "DESC") False
 
 ascOf : Option Bool -> Bool
 ascOf None = True
