@@ -28,7 +28,8 @@ import test_process.{
   underRoot,
   withScratchDir,
 }
-import testkit.boundary.{Report(..)}
+import testkit.boundary.{Report(..), nodesTagged}
+import testkit.compiler_view.{Sexp(..), moduleDecls}
 
 -- # Scratch trees
 
@@ -209,10 +210,79 @@ checked fixture libs targetText useText grade =
     Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
     Ok (code, out, err) => grade code (out ++ err))
 
+{- | The findings of the module `decls` parses, for the secret `types`: a type
+   with no `data` in the parse (a parse that shows nothing is not a module
+   without impls), a `deriving` on one, and an `impl`, of any interface,
+   whose head names one or is a bare type variable. An `impl` or `data`
+   the reader cannot read is a finding too. -}
+implFindings : List String -> List Sexp -> List String
+implFindings types decls =
+  flatMap (undeclared decls) types
+    ++ flatMap (derivedFinding types) (nodesTagged "DData" decls)
+    ++ flatMap (implFinding types) (nodesTagged "DImpl" decls)
+
+undeclared : List Sexp -> String -> List String
+undeclared decls t =
+  if any (isDataOf t) (nodesTagged "DData" decls) then
+    []
+  else
+    ["no `data \{t}` in the parse"]
+
+isDataOf : String -> List Sexp -> Bool
+isDataOf t (_ :: (Str name) :: _) = name == t
+isDataOf _ _ = False
+
+derivedFinding : List String -> List Sexp -> List String
+derivedFinding types (_ :: (Str name) :: rest) =
+  if not (elem name types) then
+    []
+  else match rest
+    [_, _, Node []] => []
+    _ => ["`\{name}` derives an interface, or its `data` is unreadable"]
+derivedFinding _ _ = []
+
+implFinding : List String -> List Sexp -> List String
+implFinding types (_ :: (Str iface) :: (Node heads) :: _) =
+  filterMap (headFinding iface types) heads
+implFinding _ _ = ["an `impl` the reader cannot read"]
+
+-- | `impl iface` over `head`, as a finding when it names one of `types` or is a bare type variable.
+headFinding : String -> List String -> Sexp -> Option String
+headFinding iface types head = match (isVarHead head, named types head)
+  (True, _) => Some "`impl \{iface}` of a type variable"
+  (_, n :: _) => Some "`impl \{iface}` of `\{n}`"
+  _ => None
+
+isVarHead : Sexp -> Bool
+isVarHead (Node ((Atom "TyVar") :: _)) = True
+isVarHead _ = False
+
+-- | The names in `types` that the type `head` mentions, at any depth.
+named : List String -> Sexp -> List String
+named types head =
+  filter (n => elem n types) (filterMap tyConName (nodesTagged "TyCon" [head]))
+
+tyConName : List Sexp -> Option String
+tyConName ((Str n) :: _) = Some n
+tyConName _ = None
+
+{- | The real `lib/<target>.mdk`, as the compiler parses it, has no `impl` or
+   `deriving` for any of the fixture's types, whatever the interface. A parse
+   that cannot be made fails the fixture. -}
+implFree : MustRefuse ->
+  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+implFree fixture =
+  match moduleDecls (underRoot "xcrypto/lib/\{fixture.target}.mdk")
+    Err e => Fail "could not run the compiler's parse: \{e}" "a parse" "none"
+    Ok (Err e) =>
+      Fail "could not parse lib/\{fixture.target}: \{e}" "a parse" "none"
+    Ok (Ok decls) => expectEqual [] (implFindings fixture.types decls)
+
 {- | The scratch project is sound (the honest use checks clean), every
    misuse of every type is refused with the missing impl of each of
    `interfaces` named, and the same misuses check clean once the types are
-   given the impls, so the fixture can go red. -}
+   given the impls, so the fixture can go red. The real module also has no
+   `impl` or `deriving` of any interface for the types. -}
 export
 mustRefuse : List String ->
   MustRefuse ->
@@ -224,6 +294,7 @@ mustRefuse interfaces fixture = match (
   (Err e, _) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
   (_, Err e) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
   (Ok libs, Ok (_, real)) => expectAll [
+    implFree fixture,
     checked fixture libs real fixture.honest (code _ => expectEqual 0 code),
     checked fixture libs real fixture.misuse (code err => expectAll [
       expectEqual 1 code,

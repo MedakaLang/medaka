@@ -299,12 +299,6 @@ x25519Lines = do
     ("out pub \{encode (publicKeyBytes (publicKey key))}"
       :: flatMap identity rows)
 
-{- | The probe ran `publicKey`, then `scalarMult` and `zeroCheck` over each
-   class of `u`, under a tainted key: `pub` and each product have `taint`
-   lines for their first and last byte, each verdict one. Both levels are
-   clean, the collector did not run, the declassified outputs equal the
-   library's, and the verdict is 0 for the three high-order classes and 1 for
-   the low-order `u` of 0 and 1. -}
 -- | The verdict bit of each class: 0 for the three high-order ones, 1 for the low-order `u` of 0 and 1.
 verdictLines : List String
 verdictLines = [
@@ -319,6 +313,12 @@ verdictLines = [
 tainted : Int
 tainted = 2 + 3 * length peerClasses
 
+{- | The probe ran `publicKey`, then `scalarMult` and `zeroCheck` over each
+   class of `u`, under a tainted key: `pub` and each product have `taint`
+   lines for their first and last byte, each verdict one. Both levels are
+   clean, the collector did not run, the declassified outputs equal the
+   library's, and the verdict is 0 for the three high-order classes and 1 for
+   the low-order `u` of 0 and 1. -}
 test "X25519: publicKey, scalarMult and zeroCheck over a tainted key are clean at O0 and O2" = withToolchain
   (tc =>
     let audit = runAudit tc (x25519Probe ())

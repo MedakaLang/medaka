@@ -304,6 +304,41 @@ test "cswap keeps the pair under mask 0 and exchanges it under all ones" =
   let ey = encoding y.residue
   expectEqual [(ex, ey), (ey, ex)] [swapped 0 x y, swapped (U64.bitNot 0) x y]
 
+{- | Masks other than 0 and all ones, each with whether its low bit is set.
+   `0x1ffffff` is the one that mixed limbs when `cswap` blended by the whole
+   mask: it takes the low 25 bits of one operand and the rest of the other. -}
+oddMasks : List (U64, Bool)
+oddMasks = [
+  (U64.truncate 0x1ffffff, True),
+  (U64.truncate 2, False),
+  (U64.truncate 3, True),
+  (U64.shiftLeft (U64.truncate 1) 63, False),
+  (U64.bitNot (U64.truncate 1), False),
+]
+
+{- | `cswap mask f g` exchanges the pair exactly when `odd`, and each element
+   it returns still cancels itself: `w + (0 - w)` encodes as zero. -}
+exchangedBy : Fe -> Fe -> (U64, Bool) -> (String, Expectation)
+exchangedBy f g (mask, odd) =
+  let (a, b) = cswap mask f g
+  let want = if odd then (toBytes g, toBytes f) else (toBytes f, toBytes g)
+  let cancels = map (w => toBytes (add (sub zero w) w)) [a, b]
+  (
+    "mask \{debug mask}",
+    expectAll [
+      expectEqual want (toBytes a, toBytes b),
+      expectEqual [toBytes zero, toBytes zero] cancels,
+    ],
+  )
+
+{- | `f` is `2^255 - 1` times a product with `mulSmall`'s largest factor, an
+   element whose limbs 0 and 1 both reach bit 25, so that blending it with
+   `2^255 - 1` by `0x1ffffff` gives a limb 1 of `2^26 - 1`, past what `sub`
+   admits. -}
+test "cswap reads any other mask by its low bit and never mixes the operands" =
+  let f = mul full.fe (mulSmall full.fe 131071)
+  expectEach (map (exchangedBy f full.fe) oddMasks)
+
 -- # An `Fe` cannot be compared, shown, interpolated or hashed
 
 -- | Uses of an `Fe` that the type must refuse: `==`, `debug`, interpolation, `hash`, `+` and `<`.

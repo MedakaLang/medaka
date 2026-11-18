@@ -536,23 +536,26 @@ xorLimbs f t = Fe {
   l9 = U64.bitXor f.l9 t.l9,
 }
 
-{- | `(f, g)` when `mask` is 0 and `(g, f)` when it is all ones (`0 - 1`);
-   no other mask is admitted. -}
+{- | `(f, g)` when `mask` is 0 and `(g, f)` when it is all ones (`0 - 1`), the
+   masks the caller is meant to pass. Any other mask is read by its low bit
+   alone, as `0 - bitAnd mask 1`, so no mask can mix the limbs of the two
+   operands. -}
 @noinline
 export
 cswap : U64 -> Fe -> Fe -> (Fe, Fe)
 cswap mask f g =
+  let sel = 0 - U64.bitAnd mask 1
   let t = xorLimbs f g
   let m = Fe {
-    l0 = U64.bitAnd mask t.l0,
-    l1 = U64.bitAnd mask t.l1,
-    l2 = U64.bitAnd mask t.l2,
-    l3 = U64.bitAnd mask t.l3,
-    l4 = U64.bitAnd mask t.l4,
-    l5 = U64.bitAnd mask t.l5,
-    l6 = U64.bitAnd mask t.l6,
-    l7 = U64.bitAnd mask t.l7,
-    l8 = U64.bitAnd mask t.l8,
-    l9 = U64.bitAnd mask t.l9,
+    l0 = U64.bitAnd sel t.l0,
+    l1 = U64.bitAnd sel t.l1,
+    l2 = U64.bitAnd sel t.l2,
+    l3 = U64.bitAnd sel t.l3,
+    l4 = U64.bitAnd sel t.l4,
+    l5 = U64.bitAnd sel t.l5,
+    l6 = U64.bitAnd sel t.l6,
+    l7 = U64.bitAnd sel t.l7,
+    l8 = U64.bitAnd sel t.l8,
+    l9 = U64.bitAnd sel t.l9,
   }
   (xorLimbs f m, xorLimbs g m)
