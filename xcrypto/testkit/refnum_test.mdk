@@ -8,11 +8,14 @@ import bytes as B
 import test.{expectAll, expectEqual}
 import testkit.refnum.{
   Whole,
-  equal,
+  decodeLE255,
   fromBytesLE,
-  ofInt,
   inverse,
+  inverseP25519,
   minus,
+  modP25519,
+  ofInt,
+  p25519,
   plus,
   pow2,
   power,
@@ -48,29 +51,31 @@ pairs = flatMap (x => map (y => (x, y)) smalls) smalls
 bytesFrom : List Int -> Bytes
 bytesFrom bs = B.fromArrayAssumeByteDomain (arrayFromList bs)
 
--- | `2^255 - 19` and `2^130 - 5` as numbers.
-p255 : Whole
-p255 = minus (pow2 255) (ofInt 19)
-
+-- | `2^130 - 5`, Poly1305's prime.
 p130 : Whole
 p130 = minus (pow2 130) (ofInt 5)
 
--- | The number with the 32 public bytes `(seed + 7 * i) % 256`.
-patternNumber : Int -> Whole
-patternNumber seed =
-  fromBytesLE (bytesFrom (map (i => (seed + 7 * i) % 256) [0..=31]))
+-- | The 32 public bytes `(seed + 7 * i) % 256`.
+patternList : Int -> List Int
+patternList seed = map (i => (seed + 7 * i) % 256) [0..=31]
 
-test "plus, times and timesSmall agree with Int below 2^30" = expectAll [
-  expectEqual
-    (map (xy => ofInt (fst xy + snd xy)) pairs)
-    (map (xy => plus (ofInt (fst xy)) (ofInt (snd xy))) pairs),
-  expectEqual
-    (map (xy => ofInt (fst xy * snd xy)) pairs)
-    (map (xy => times (ofInt (fst xy)) (ofInt (snd xy))) pairs),
-  expectEqual
-    (map (xy => ofInt (fst xy * snd xy)) pairs)
-    (map (xy => timesSmall (fst xy) (ofInt (snd xy))) pairs),
-]
+-- | The number with the bytes of `patternList seed`.
+patternNumber : Int -> Whole
+patternNumber seed = fromBytesLE (bytesFrom (patternList seed))
+
+test "plus, times and timesSmall agree with Int below 2^30" =
+  let products = map (xy => ofInt (fst xy * snd xy)) pairs
+  expectAll [
+    expectEqual
+      (map (xy => ofInt (fst xy + snd xy)) pairs)
+      (map (xy => plus (ofInt (fst xy)) (ofInt (snd xy))) pairs),
+    expectEqual
+      products
+      (map (xy => times (ofInt (fst xy)) (ofInt (snd xy))) pairs),
+    expectEqual
+      products
+      (map (xy => timesSmall (fst xy) (ofInt (snd xy))) pairs),
+  ]
 
 test "minus and pow2 agree with Int; minus stops at zero" = expectAll [
   expectEqual
@@ -83,7 +88,7 @@ test "minus and pow2 agree with Int; minus stops at zero" = expectAll [
 smallModuli : List (Int, Int)
 smallModuli = [(7, 1), (10, 3), (13, 1), (20, 5), (25, 39), (30, 35)]
 
-test "reduceMersenne agrees with Int's remainder below 2^30 times 2^30" =
+test "reduceMersenne agrees with Int's remainder of a product below 2^30 times 2^20" =
   let want kc =
     map (x => ofInt (x * 1048573 % (shiftLeft 1 (fst kc) - snd kc))) smalls
   let got kc =
@@ -93,16 +98,16 @@ test "reduceMersenne agrees with Int's remainder below 2^30 times 2^30" =
   expectAll (map (kc => expectEqual (want kc) (got kc)) smallModuli)
 
 test "2^255 - 19 and 2^130 - 5 reduce to zero, and 2^k to c" = expectAll [
-  expectEqual (ofInt 0) (reduceMersenne 255 19 p255),
+  expectEqual (ofInt 0) (reduceMersenne 255 19 p25519),
   expectEqual (ofInt 0) (reduceMersenne 130 5 p130),
-  expectEqual (ofInt 0) (reduceMersenne 255 19 (times p255 (ofInt 12345))),
+  expectEqual (ofInt 0) (reduceMersenne 255 19 (times p25519 (ofInt 12345))),
   expectEqual (ofInt 0) (reduceMersenne 130 5 (times p130 p130)),
   expectEqual (ofInt 19) (reduceMersenne 255 19 (pow2 255)),
   expectEqual (ofInt 5) (reduceMersenne 130 5 (pow2 130)),
-  expectEqual (ofInt 1) (reduceMersenne 255 19 (plus p255 (ofInt 1))),
+  expectEqual (ofInt 1) (reduceMersenne 255 19 (plus p25519 (ofInt 1))),
   expectEqual
-    (minus p255 (ofInt 1))
-    (reduceMersenne 255 19 (minus p255 (ofInt 1))),
+    (minus p25519 (ofInt 1))
+    (reduceMersenne 255 19 (minus p25519 (ofInt 1))),
   expectEqual
     (ofInt 63)
     (reduceMersenne 130 5 (times (plus p130 (ofInt 7)) (plus p130 (ofInt 9)))),
@@ -110,12 +115,12 @@ test "2^255 - 19 and 2^130 - 5 reduce to zero, and 2^k to c" = expectAll [
 ]
 
 test "x^(p-1) is 1 for a few public x under both primes" =
-  let fermat k c p x = equal (ofInt 1) (powerNum k c x (minus p (ofInt 1)))
+  let fermat k c p x = ofInt 1 == powerNum k c x (minus p (ofInt 1))
   expectAll [
     expectEqual
       [True, True, True, True]
       (map
-        (x => fermat 255 19 p255 x)
+        (x => fermat 255 19 p25519 x)
         [ofInt 2, ofInt 9, ofInt 121665, patternNumber 3]),
     expectEqual
       [True, True, True, True]
@@ -127,12 +132,11 @@ test "x^(p-1) is 1 for a few public x under both primes" =
 test "power agrees with repeated Int multiplication, by an Int and by a number" =
   let naive m x e = fold (a _ => a * x % m) 1 [1..=e]
   let exps = [0, 1, 2, 3, 7, 10, 11, 20, 33, 512, 513, 1023, 1024, 1500]
+  let wantMod8191 = map (e => ofInt (naive 8191 123456789 e)) exps
   expectAll [
+    expectEqual wantMod8191 (map (e => power 13 1 (ofInt 123456789) e) exps),
     expectEqual
-      (map (e => ofInt (naive 8191 123456789 e)) exps)
-      (map (e => power 13 1 (ofInt 123456789) e) exps),
-    expectEqual
-      (map (e => ofInt (naive 8191 123456789 e)) exps)
+      wantMod8191
       (map (e => powerNum 13 1 (ofInt 123456789) (ofInt e)) exps),
     expectEqual
       (map (e => ofInt (naive 1048573 1048572 e)) exps)
@@ -154,6 +158,28 @@ test "x * inverse x is 1 under both primes, and inverse 0 is 0" = expectAll [
   expectEqual (ofInt 0) (inverse 130 5 (ofInt 0)),
 ]
 
+{- | Curve25519's names are the general ones at `k = 255`, `c = 19`, and
+   `decodeLE255` drops bit 255 without reducing: the bytes of `2^255 + 7`
+   and of `7` decode alike, and those of `p + 3` stay `p + 3`. -}
+test "p25519, modP25519, inverseP25519 and decodeLE255 are the field of 2^255 - 19" =
+  let xs = [ofInt 2, ofInt 121665, patternNumber 11]
+  let withBit255 = toBytesLE 32 (plus (pow2 255) (ofInt 7))
+  expectAll [
+    expectEqual p25519 (minus (pow2 255) (ofInt 19)),
+    expectEqual (map (reduceMersenne 255 19) xs) (map modP25519 xs),
+    expectEqual (map (inverse 255 19) xs) (map inverseP25519 xs),
+    expectEqual
+      (ofInt 1)
+      (modP25519 (times (patternNumber 5) (inverseP25519 (patternNumber 5)))),
+    expectEqual (ofInt 7) (decodeLE255 withBit255),
+    expectEqual
+      (plus p25519 (ofInt 3))
+      (decodeLE255 (toBytesLE 32 (plus p25519 (ofInt 3)))),
+    expectEqual
+      (minus (pow2 255) (ofInt 1))
+      (decodeLE255 (bytesFrom (map (_ => 255) [0..=31]))),
+  ]
+
 test "fromBytesLE is little-endian and toBytesLE inverts it, with zero bytes kept" =
   let roundTrip bs = toBytesLE (length bs) (fromBytesLE (bytesFrom bs))
   let samples = [
@@ -163,7 +189,7 @@ test "fromBytesLE is little-endian and toBytesLE inverts it, with zero bytes kep
     [5, 0, 0],
     [0, 7, 0, 0, 9, 0],
     [255, 255, 255, 255],
-    map (i => (3 + 7 * i) % 256) [0..=31],
+    patternList 3,
   ]
   expectAll [
     expectEqual (map bytesFrom samples) (map roundTrip samples),

@@ -62,7 +62,7 @@ import bytes as B
 import lib.chacha20.{Key, Nonce, block, encrypt, keyFromBytes, nonceFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.refusal.{Refusal}
-import lib.words.{storeLE}
+import lib.words.{isZero, storeLE}
 import u32 as U32
 import u8 as U8
 
@@ -124,11 +124,6 @@ seal (AeadKey key) (AeadNonce nonce) aad plaintext = do
   ct <- encrypt key nonce 1 plaintext
   tag <- tagOver key nonce aad ct
   Ok (B.concat [ct, tag])
-
--- The bit that is 1 exactly when `acc` is 0: `acc - 1` wraps to 2^32 - 1 for
--- zero, and for 1 to 255 stays below 256, so bit 8 of it is 1 only for zero.
-isZero : U32 -> U32
-isZero acc = U32.bitAnd (U32.shiftRight (acc - 1) 8) 1
 
 -- Every bit that differs between the two 16-byte tags, as one byte value.
 differences : Bytes -> Bytes -> U32

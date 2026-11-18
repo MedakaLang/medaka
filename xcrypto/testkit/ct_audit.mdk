@@ -240,8 +240,7 @@ summaryContexts line = do
 export
 decodeSymbol : String -> Option (String, String)
 decodeSymbol symbol = do
-  outer <- symbolHex symbol
-  name <- fromResult (decodeString outer)
+  name <- symbolName symbol
   decodeName name
 
 -- | The module id and binding of a name `m<hex of the module id>__<binding>`.
@@ -262,16 +261,13 @@ decodeName name = do
 export
 symbolModule : String -> Option String
 symbolModule symbol = do
-  hex <- symbolHex symbol
-  name <- fromResult (decodeString hex)
+  name <- symbolName symbol
   nameModule name
 
 nameModule : String -> Option String
-nameModule name = match decodeName name
-  Some (moduleId, _) => Some moduleId
-  None => match workerSource name
-    Some source => nameModule source
-    None => liftedModule name
+nameModule name = match workerSource name
+  Some source => nameModule source
+  None => orElse (map fst (decodeName name)) (liftedModule name)
 
 -- | The name a dictionary worker `$specialize$<len>:<name><key>` was made
 -- from: the `<len>` characters after the colon.
@@ -291,6 +287,12 @@ symbolHex : String -> Option String
 symbolHex symbol = match stripPrefix "mdk.user." symbol
   Some h => Some h
   None => stripPrefix "mdk.worker.raw." symbol
+
+-- | The name a `mdk.user.<hex>` or `mdk.worker.raw.<hex>` symbol carries.
+symbolName : String -> Option String
+symbolName symbol = do
+  hex <- symbolHex symbol
+  fromResult (decodeString hex)
 
 {- | `module.binding` for a decodable symbol, `specialised module.binding`
    for a dictionary worker of a decodable function, the lifted name, such
@@ -316,8 +318,7 @@ workerLabel symbol = do
 
 liftedName : String -> Option String
 liftedName symbol = do
-  hex <- symbolHex symbol
-  name <- fromResult (decodeString hex)
+  name <- symbolName symbol
   if contains "$" name then Some name else None
 
 {- | `lambda<module>.N` for `mdk.gen.lambda.<tag>..N`, whose tag is the
@@ -639,9 +640,7 @@ stackText e =
 -- | The module id that owns the function `frame` names, if any: the module
 -- its name gives (`symbolModule`), else the IR's tag.
 frameOwner : M.Map String String -> String -> Option String
-frameOwner owners frame = match symbolModule frame
-  Some moduleId => Some moduleId
-  None => M.get frame owners
+frameOwner owners frame = orElse (symbolModule frame) (M.get frame owners)
 
 -- | The slot and call helpers the emitter writes under `program`, the only
 -- shapes the `O0` walk passes over.

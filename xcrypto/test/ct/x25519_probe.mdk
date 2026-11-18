@@ -20,8 +20,8 @@
 import bytes.{Bytes}
 import bytes as B
 import hex.{encode}
-import lib.refusal.{Refusal}
 import lib.x25519.{
+  PrivateKey,
   privateKeyFromBytes,
   publicKey,
   publicKeyBytes,
@@ -70,11 +70,6 @@ taintedBytes bytes = B.map (b => U8.truncate (ctTaint (U8.toInt b))) bytes
 declassifyByte : U8 -> <FFI "c"> U8
 declassifyByte b = U8.truncate (ctDeclassify (U8.toInt b))
 
--- | The value of an `Ok`; an `Err` here would be the probe's own bug.
-unwrap : Result Refusal a -> a
-unwrap (Ok v) = v
-unwrap (Err e) = panic "x25519_probe: \{e}"
-
 -- | The taint of the first and last byte of `encoded`, then its hex.
 report : String -> Bytes -> <IO, FFI "c"> Unit
 report label encoded =
@@ -89,10 +84,12 @@ reportBit label bit =
   println "out \{label} \{ctDeclassify bit}"
 
 -- | `scalarMult` of the key and the class `c`, then `zeroCheck` of the result.
-runClass : Bytes -> Int -> <IO, FFI "c"> Unit
-runClass secret c =
-  let key = unwrap (privateKeyFromBytes (taintedBytes secret))
-  let shared = scalarMult key (unwrap (publicKeyFromBytes (peerOf c)))
+runClass : PrivateKey -> Int -> <IO, FFI "c"> Unit
+runClass key c =
+  let shared =
+    scalarMult
+      key
+      (resultOrPanic "x25519_probe" (publicKeyFromBytes (peerOf c)))
   report "mult.\{intToString c}" shared
   reportBit "zero.\{intToString c}" (zeroCheck shared)
 
@@ -100,7 +97,8 @@ main : <IO, FFI "c*"> Unit
 main =
   let gc0 = ctGcCount 0
   let secret = B.fromArrayAssumeByteDomain (arrayMakeWith 32 (i => pattern 1 i))
-  let key = unwrap (privateKeyFromBytes (taintedBytes secret))
+  let key =
+    resultOrPanic "x25519_probe" (privateKeyFromBytes (taintedBytes secret))
   report "pub" (publicKeyBytes (publicKey key))
-  each (runClass secret) classes
+  each (runClass key) classes
   println "gc \{ctGcCount 0 - gc0}"

@@ -21,10 +21,13 @@
    back in as `c` times themselves. `power` and `inverse` take the same
    `k` and `c`, and `inverse` is Fermat's: `x^(p-2)`, with `inverse 0 = 0`.
    `minus` stops at zero, so a modular difference is `minus (plus a p) b`
-   with `p = minus (pow2 k) (ofInt c)`. -}
+   with `p = minus (pow2 k) (ofInt c)`. Curve25519's field, `p25519`, has
+   names of its own, since the field and X25519 tests both reduce, invert
+   and decode numbers in it. -}
 import bytes.{Bytes}
 import bytes as B
 import list.{dropWhile, dropWhileEnd, mapAccumL, replicate, reverse, splitAt}
+import u8 as U8
 
 -- | A non-negative whole number; build one with the functions below.
 export data Whole = Whole (List Int) deriving (Eq, Debug)
@@ -118,7 +121,7 @@ digitBitsOf d =
 
 -- | The bits of `n`, most significant first, with no leading zero.
 bitsOf : List Int -> List Int
-bitsOf ds = dropWhile (== 0) (flatMap digitBitsOf (reverse ds))
+bitsOf ds = reverse ds |> flatMap digitBitsOf |> dropWhile (== 0)
 
 digitsOfInt : Int -> List Int
 digitsOfInt n =
@@ -137,7 +140,7 @@ fromBytesLE bs =
     (fold
       (acc b => plusDigits (timesSmallDigits 256 acc) (digitsOfInt b))
       []
-      (reverse (toList (B.toArray bs))))
+      (B.toArray bs |> toList |> reverse))
 
 -- | The low `width` bytes of `n`, little-endian: zero-padded when `n` is
 -- shorter, cut when it is longer.
@@ -214,7 +217,32 @@ export
 inverse : Int -> Int -> Whole -> Whole
 inverse k c x = powerNum k c x (minus (pow2 k) (ofInt (c + 2)))
 
--- | Whether the two numbers are the same value.
+-- # Curve25519's field
+
+-- | `c` in `p25519 = 2^255 - c`.
+offset25519 : Int
+offset25519 = 19
+
+-- | `p = 2^255 - 19`.
 export
-equal : Whole -> Whole -> Bool
-equal x y = x == y
+p25519 : Whole
+p25519 = minus (pow2 255) (ofInt offset25519)
+
+-- | `x` modulo `p25519`.
+export
+modP25519 : Whole -> Whole
+modP25519 = reduceMersenne 255 offset25519
+
+-- | `x^(p-2)` modulo `p25519`: the inverse of a non-zero `x`, zero for zero.
+export
+inverseP25519 : Whole -> Whole
+inverseP25519 = inverse 255 offset25519
+
+{- | The number the first 32 bytes of `bs` encode, bit 255 ignored (RFC 7748
+   § 5): the low 31 bytes, plus the low 7 bits of byte 31 times 2^248. It is
+   not reduced: a value in `[p, 2^255)` is itself. -}
+export
+decodeLE255 : Bytes -> Whole
+decodeLE255 bs =
+  let top = ofInt (bitAnd (U8.toInt bs[31]) 127)
+  plus (fromBytesLE (B.take 31 bs)) (times top (pow2 248))

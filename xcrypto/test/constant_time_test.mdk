@@ -36,7 +36,7 @@
    `if` in the `where`-bound loop of ChaCha20's `twentyRounds` and in that
    of HKDF's `blocks`, each red at `O0` under the real probe.
 
-   Runs natively: the controls spawn `medaka`, clang and valgrind, and the
+   Runs natively: the controls spawn the compiler, clang and valgrind, and the
    interpreter binds no subprocess extern. -}
 import bytes as B
 import hex.{encode}
@@ -46,17 +46,8 @@ import lib.hkdf.{Prk, expand, extract, prkFromBytes}
 import lib.poly1305.{mac, oneTimeKeyFromBytes}
 import lib.refusal.{Refusal}
 import lib.words.{loadLE, storeLE}
-import string.{lines, replace, replaceOnce, startsWith, unlines}
-import test.{
-  Expectation(..),
-  expectAll,
-  expectEqual,
-  expectFindings,
-  expectLineContainsAll,
-  expectNoFindings,
-  expectNotEqual,
-  expectTextContainsAll,
-}
+import string.{lines, replace, startsWith, unlines}
+import test.{Expectation(..), expectAll, expectEqual, expectTextContainsAll}
 import testkit.ct_audit.{
   Audit(..),
   Level(..),
@@ -65,6 +56,15 @@ import testkit.ct_audit.{
   withToolchain,
 }
 import test_process.{underRoot}
+import testkit.ct_rows.{
+  Auditor,
+  clean,
+  findingsOf,
+  mutantAudit,
+  primitiveRow,
+  redAudit,
+  stdoutLines,
+}
 import testkit.scratch.{manifest, withTree}
 import u32 as U32
 
@@ -106,9 +106,6 @@ probeWith entries call extra =
 -- | A probe importing `entries` that binds the `U32` output `r` to `call`.
 probe : String -> String -> String
 probe entries call = probeWith entries call ""
-
--- | How `control` hands its grader the audit of the scratch probe at a level.
-type Auditor = Level -> <Exec, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String Audit
 
 {- | Runs `grade` with the audit of `probeText` at a level, in a scratch
    project holding the modules `libFiles` and auditing `lib.subject`, under
@@ -168,22 +165,6 @@ control : Subject ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 control s probeText grade =
   controlOver [("lib/subject.mdk", subjectText s)] probeText grade
-
-findingsOf : Result String Audit -> Result String (List String)
-findingsOf audit = map (a => (a : Audit).findings) audit
-
--- | The audit ran and found nothing.
-clean : String -> Result String Audit -> Expectation
-clean what audit = expectNoFindings what (findingsOf audit)
-
--- | The audit ran and one of its findings holds every needle.
-redAudit : String -> List String -> Result String Audit -> Expectation
-redAudit what needles audit = match findingsOf audit
-  Err e => Fail "\{what}: the audit could not run: \{e}" "findings" "an Err"
-  Ok found => expectAll [
-    expectFindings what (Ok found),
-    expectLineContainsAll needles (unlines found),
-  ]
 
 -- | The audit's findings that do not come from the arm whose findings start
 -- with `arm`.
@@ -644,43 +625,12 @@ test "C19: a secret if in the loop of an audited impl method the probe applies d
 
 -- # The primitive rows
 
-stdoutLines : String -> Result String Audit -> Result String (List String)
-stdoutLines prefix audit =
-  map (a => filter (startsWith prefix) (lines a.stdout)) audit
-
 {- | The `n` bytes of the public pattern `pat seed` that a primitive's probe
    computes: the probes are programs of their own and share no code with a
    test, so each pattern is written again in this file. -}
 patternBytes : (Int -> Int -> Int) -> Int -> Int -> B.Bytes
 patternBytes pat seed n =
   B.fromArrayAssumeByteDomain (arrayMakeWith n (pat seed))
-
-{- | The audit of `probe` at `O0` and `O2`: both are clean, the declassified
-   `out` lines of both equal `wantOut` (the library's own output over the
-   same public inputs, which must not be empty, so a probe whose inputs
-   drifted does not match), and both printed `wantTaint` `taint` lines (the
-   harness fails the audit when one is zero). -}
-primitiveRow : String ->
-  Probe ->
-  Result Refusal (List String) ->
-  Result Refusal Int ->
-  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-primitiveRow name target wantOut wantTaint =
-  let want = mapErr display wantOut
-  let taint = mapErr display wantTaint
-  withToolchain (tc =>
-    let audit = runAudit tc target
-    let o0 = audit O0
-    let o2 = audit O2
-    expectAll [
-      clean "\{name} at O0" o0,
-      clean "\{name} at O2" o2,
-      expectNotEqual (Ok []) want,
-      expectEqual want (stdoutLines "out " o0),
-      expectEqual want (stdoutLines "out " o2),
-      expectEqual taint (map length (stdoutLines "taint " o0)),
-      expectEqual taint (map length (stdoutLines "taint " o2)),
-    ])
 
 -- # HKDF-SHA-256
 
@@ -1014,41 +964,6 @@ test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted ke
 
 -- # The real modules' lifted loops
 
--- | The file at `path` under `xcrypto/`, paired with `path`.
-realFile : String ->
-  <FileRead, Env "MEDAKA_ROOT"> Result String (String, String)
-realFile path =
-  map (text => (path, text)) (readFile (underRoot "xcrypto/\{path}"))
-
--- | `text` with each `(old, new)` replaced in turn, or an `Err` when an `old`
--- does not occur exactly once.
-applyEdits : List (String, String) -> String -> Result String String
-applyEdits [] text = Ok text
-applyEdits ((old, new) :: rest) text = do
-  edited <- replaceOnce old new text
-  applyEdits rest edited
-
-{- | Runs `grade` with the `O0` audit of `probe`, over a scratch copy of the
-   files `probe.main` needs (`kept`, unchanged, and `path`, with `edits`
-   applied), so the real `lib/` is never changed. A file that cannot be
-   read, or an edit that does not apply once, fails. -}
-mutantAudit : Probe ->
-  List String ->
-  String ->
-  List (String, String) ->
-  (Result String Audit -> Expectation) ->
-  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-mutantAudit real kept path edits grade =
-  let tree = do
-    copies <- traverse realFile ("medaka.toml" :: real.main :: kept)
-    (_, text) <- realFile path
-    edited <- applyEdits edits text
-    Ok ((path, edited) :: copies)
-  match tree
-    Err e => Fail "the mutant could not be made: \{e}" "a mutant tree" "an Err"
-    Ok files => withToolchain (tc => withTree files (dir =>
-      grade (runAudit tc { real | root = dir } O0)))
-
 {- | A secret `if` whose arms are the same state, in the `where`-bound loop
    of `twentyRounds`: the vectors would still pass, and the branch reports
    in the lifted `go$lib.chacha20$0$lb`, which the kept IR files under
@@ -1057,6 +972,7 @@ test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
   mutantAudit
     (chachaProbe ())
     ["lib/words.mdk", "lib/refusal.mdk"]
+    Ok
     "lib/chacha20.mdk"
     [
       (
@@ -1069,9 +985,11 @@ test "ChaCha20 mutant: a secret if in twentyRounds' loop is red at O0" =
         go (n - 1) (if U32.toInt t.c0.b > 100 then t else t)""",
       ),
     ]
-    (redAudit "the ChaCha20 mutant at O0" [
-      "O0:", "in audited go$lib.chacha20$"
-    ])
+    (audit =>
+      redAudit
+        "the ChaCha20 mutant at O0"
+        ["O0:", "in audited go$lib.chacha20$"]
+        (audit O0))
 
 -- | The same for the `where`-bound loop of HKDF's `blocks`, branching on the
 -- first byte of each block.
@@ -1079,6 +997,7 @@ test "HKDF mutant: a secret if in blocks' loop is red at O0" =
   mutantAudit
     (hkdfProbe ())
     ["lib/refusal.mdk"]
+    Ok
     "lib/hkdf.mdk"
     [
       (
@@ -1091,4 +1010,8 @@ import u8 as U8""",
         "        t :: go (i + 1) (if U8.toInt t[0] > 100 then t else t)",
       ),
     ]
-    (redAudit "the HKDF mutant at O0" ["O0:", "in audited go$lib.hkdf$"])
+    (audit =>
+      redAudit
+        "the HKDF mutant at O0"
+        ["O0:", "in audited go$lib.hkdf$"]
+        (audit O0))

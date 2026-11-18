@@ -32,16 +32,17 @@ import lib.field25519.{
   toBytes,
   zero,
 }
-import test.{Expectation, expectAll, expectEach, expectEqual}
+import test.{Expectation, expectAll, expectEach, expectEqual, expectFalse}
 import testkit.refnum.{
   Whole,
-  fromBytesLE,
-  inverse,
+  decodeLE255,
+  inverseP25519,
   minus,
+  modP25519,
   ofInt,
+  p25519,
   plus,
   pow2,
-  reduceMersenne,
   times,
   timesSmall,
   toBytesLE,
@@ -51,29 +52,12 @@ import testkit.scratch.{
 }
 import testkit.wycheproof.{strided}
 import u64 as U64
-import u8 as U8
 
 -- # The reference
-
--- | `p = 2^255 - 19`.
-prime : Whole
-prime = minus (pow2 255) (ofInt 19)
-
--- | `n` modulo `p`.
-modP : Whole -> Whole
-modP = reduceMersenne 255 19
 
 -- | The canonical encoding of `n`, which must be below `p`.
 encoding : Whole -> Bytes
 encoding n = toBytesLE 32 n
-
-{- | The number the first 32 bytes of `b` encode, bit 255 ignored (RFC 7748
-   § 5): the low 31 bytes, plus the low 7 bits of byte 31 times 2^248. -}
-encodedValue : Bytes -> Whole
-encodedValue b =
-  plus
-    (fromBytesLE (B.take 31 b))
-    (times (ofInt (bitAnd (U8.toInt b[31]) 127)) (pow2 248))
 
 -- | An element, its value modulo `p` by the reference, and how it was built.
 data Known = Known { label : String, fe : Fe, residue : Whole }
@@ -83,7 +67,7 @@ decoded : String -> Bytes -> Known
 decoded label b = Known {
   label = label,
   fe = fromBytes b,
-  residue = modP (encodedValue b),
+  residue = modP25519 (decodeLE255 b),
 }
 
 -- | The element whose encoding is the low 32 bytes of `n`.
@@ -94,7 +78,7 @@ knownAdd : Known -> Known -> Known
 knownAdd x y = Known {
   label = "(\{x.label} + \{y.label})",
   fe = add x.fe y.fe,
-  residue = modP (plus x.residue y.residue),
+  residue = modP25519 (plus x.residue y.residue),
 }
 
 -- | `x - y`; `x + p - y` is not negative, since `y`'s value is below `p`.
@@ -102,35 +86,35 @@ knownSub : Known -> Known -> Known
 knownSub x y = Known {
   label = "(\{x.label} - \{y.label})",
   fe = sub x.fe y.fe,
-  residue = modP (minus (plus x.residue prime) y.residue),
+  residue = modP25519 (minus (plus x.residue p25519) y.residue),
 }
 
 knownMul : Known -> Known -> Known
 knownMul x y = Known {
   label = "(\{x.label} * \{y.label})",
   fe = mul x.fe y.fe,
-  residue = modP (times x.residue y.residue),
+  residue = modP25519 (times x.residue y.residue),
 }
 
 knownSquare : Known -> Known
 knownSquare x = Known {
   label = "(\{x.label})^2",
   fe = square x.fe,
-  residue = modP (times x.residue x.residue),
+  residue = modP25519 (times x.residue x.residue),
 }
 
 knownSmall : Int -> Known -> Known
 knownSmall n x = Known {
   label = "(\{x.label} * \{intToString n})",
   fe = mulSmall x.fe n,
-  residue = modP (timesSmall n x.residue),
+  residue = modP25519 (timesSmall n x.residue),
 }
 
 knownInvert : Known -> Known
 knownInvert x = Known {
   label = "(\{x.label})^-1",
   fe = invert x.fe,
-  residue = inverse 255 19 x.residue,
+  residue = inverseP25519 x.residue,
 }
 
 -- | `toBytes` of each element is the reference's encoding of its value.
@@ -167,35 +151,60 @@ withTop seed top = B.concat [
   B.fromArrayAssumeByteDomain (arrayFromList [top]),
 ]
 
+-- | The top byte of the encoding of pattern `n`, which picks its class.
+patternTop : Int -> Int
+patternTop 1 = 0x2c
+patternTop 2 = 0x7e
+patternTop 3 = 0x01
+patternTop 4 = 0xc5
+patternTop 5 = 0xff
+patternTop _ = 0x00
+
+-- | The encoding of pattern `n`: 31 bytes of the pattern for seed `n`, then its top byte.
+patternBytes : Int -> Bytes
+patternBytes n = withTop n (patternTop n)
+
+-- | The element `fromBytes` reads from pattern `n`.
+pattern : Int -> Known
+pattern n = decoded "pattern\{intToString n}" (patternBytes n)
+
 -- | Values below `p`: zero, one, `p - 1`, and patterns.
 belowP : List Known
 belowP = [
   ofWhole "0" (ofInt 0),
   ofWhole "1" (ofInt 1),
-  ofWhole "p-1" (minus prime (ofInt 1)),
-  decoded "pattern1" (withTop 1 0x2c),
-  decoded "pattern2" (withTop 2 0x7e),
-  decoded "pattern3" (withTop 3 0x01),
+  ofWhole "p-1" (minus p25519 (ofInt 1)),
+  pattern 1,
+  pattern 2,
+  pattern 3,
 ]
 
 -- | Every value in `[p, 2^255)`: `p + k` for `k` from 0 to 18.
 pastP : List Known
-pastP = map (k => ofWhole "p+\{intToString k}" (plus prime (ofInt k))) [0..=18]
+pastP = map (k => ofWhole "p+\{intToString k}" (plus p25519 (ofInt k))) [0..=18]
 
 -- | Encodings with bit 255 set, which `fromBytes` ignores.
 bit255 : List Known
 bit255 = [
   ofWhole "2^255" (pow2 255),
   ofWhole "2^255+1" (plus (pow2 255) (ofInt 1)),
-  ofWhole "2^255+p" (plus (pow2 255) prime),
+  ofWhole "2^255+p" (plus (pow2 255) p25519),
   ofWhole "2^256-1" (minus (pow2 256) (ofInt 1)),
-  decoded "pattern4" (withTop 4 0xc5),
-  decoded "pattern5" (withTop 5 0xff),
+  pattern 4,
+  pattern 5,
 ]
+
+-- | A list of elements is not empty, so a check over it is not vacuous.
+nonEmpty : String -> List Known -> (String, Expectation)
+nonEmpty label ks = (label, expectFalse (isEmpty ks))
 
 test "toBytes of fromBytes is the value modulo p for every encoding class" = expectAll
   [
-    expectEqual [6, 19, 6] [length belowP, length pastP, length bit255],
+    expectEach [
+      nonEmpty "below p" belowP,
+      nonEmpty "past p" pastP,
+      nonEmpty "bit 255 set" bit255,
+    ],
     agree (belowP ++ pastP ++ bit255),
   ]
 
@@ -204,9 +213,9 @@ test "toBytes of fromBytes is the value modulo p for every encoding class" = exp
 test "toBytes of fromBytes is the identity below p" =
   let inputs = [
     toBytesLE 32 (ofInt 0),
-    toBytesLE 32 (minus prime (ofInt 1)),
-    withTop 1 0x2c,
-    withTop 2 0x7e,
+    toBytesLE 32 (minus p25519 (ofInt 1)),
+    patternBytes 1,
+    patternBytes 2,
   ]
   expectEqual inputs (map (b => toBytes (fromBytes b)) inputs)
 
@@ -220,17 +229,17 @@ test "zero and one encode as 0 and 1" =
 -- | One element of each encoding class but the identity ones.
 patterns : List Known
 patterns = [
-  decoded "pattern1" (withTop 1 0x2c),
-  decoded "pattern2" (withTop 2 0x7e),
-  decoded "pattern6" (withTop 6 0x00),
-  ofWhole "p+7" (plus prime (ofInt 7)),
-  decoded "pattern4" (withTop 4 0xc5),
-  decoded "pattern5" (withTop 5 0xff),
+  pattern 1,
+  pattern 2,
+  pattern 6,
+  ofWhole "p+7" (plus p25519 (ofInt 7)),
+  pattern 4,
+  pattern 5,
 ]
 
 test "every operation equals the reference over public patterns" =
   let results = pairwise patterns ++ unary patterns
-  expectAll [expectEqual 144 (length results), agree results]
+  expectAll [expectFalse (isEmpty results), agree results]
 
 -- | `2^255 - 1`: every limb at its full width.
 full : Known
@@ -253,14 +262,14 @@ extremes =
     knownSquare doubled,
     knownSub (ofWhole "0" (ofInt 0)) full,
     knownSub doubled full,
-    ofWhole "p" prime,
+    ofWhole "p" p25519,
     knownSmall 131071 full,
     knownSmall 131071 doubled,
   ]
 
 test "every operation equals the reference over the extreme elements" =
   let results = extremes ++ pairwise extremes ++ unary extremes
-  expectAll [expectEqual 370 (length results), agree results]
+  expectAll [expectFalse (isEmpty results), agree results]
 
 {- | `full + full` is `2^256 - 2`, which reduces to 36, from limbs whose
    value is `2^255 + 17`: `toBytes` drops the carry out of bit 255. -}
@@ -271,7 +280,7 @@ test "toBytes reduces a value past 2^255" =
 nonZero : List Known
 nonZero =
   patterns
-    ++ [full, ofWhole "1" (ofInt 1), ofWhole "p-1" (minus prime (ofInt 1))]
+    ++ [full, ofWhole "1" (ofInt 1), ofWhole "p-1" (minus p25519 (ofInt 1))]
 
 test "invert x * x is one for every non-zero x" =
   expectEach
@@ -283,9 +292,9 @@ test "invert x * x is one for every non-zero x" =
 test "invert of zero is zero, for each encoding of zero" =
   let zeros = [
     ofWhole "0" (ofInt 0),
-    ofWhole "p" prime,
+    ofWhole "p" p25519,
     ofWhole "2^255" (pow2 255),
-    ofWhole "2^255+p" (plus (pow2 255) prime),
+    ofWhole "2^255+p" (plus (pow2 255) p25519),
   ]
   expectEqual
     (map (_ => encoding (ofInt 0)) zeros)
@@ -298,7 +307,7 @@ swapped mask x y =
   (toBytes a, toBytes b)
 
 test "cswap keeps the pair under mask 0 and exchanges it under all ones" =
-  let x = decoded "pattern1" (withTop 1 0x2c)
+  let x = pattern 1
   let y = knownAdd full full
   let ex = encoding x.residue
   let ey = encoding y.residue
