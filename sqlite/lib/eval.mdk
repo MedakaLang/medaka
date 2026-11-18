@@ -82,9 +82,20 @@ boolTri : Bool -> Tri
 boolTri True = TTrue
 boolTri False = TFalse
 
--- How a column reference resolves: its slot in the row and, when the operand is
--- a declared column, its affinity and collation.
-export type Resolver = ColumnName -> Option C.ColumnRef
+-- Why a name does or does not resolve: it names one column (its slot in the row
+-- and, when the operand is a declared column, its affinity and collation), no
+-- column, or more than one.
+public export data Resolution = Resolved C.ColumnRef | NoSuchColumn | Ambiguous
+
+-- How a column reference resolves.
+export type Resolver = ColumnName -> Resolution
+
+-- A resolution read from the catalog's answer for one table: a name it does not
+-- know is `NoSuchColumn`, never `Ambiguous`.
+export
+resolutionOf : Option C.ColumnRef -> Resolution
+resolutionOf (Some r) = Resolved r
+resolutionOf None = NoSuchColumn
 
 -- What a comparison applies to its operands before it orders them: the
 -- affinity both are converted to (`None`: no conversion) and the collation of
@@ -112,9 +123,10 @@ inSetComparison lt ty cmp = match (map typeAffinityOf lt, map typeAffinityOf ty)
 -- none.
 export
 operandType : Resolver -> SqlExpr -> Option C.ColumnType
-operandType lookup (ECol name) = do
-  r <- lookup name
-  r.columnType
+operandType lookup (ECol name) = match lookup name
+  Resolved r => r.columnType
+  NoSuchColumn => None
+  Ambiguous => None
 operandType _ _ = None
 
 export
@@ -166,6 +178,12 @@ export
 unknownColumnText : ColumnName -> String
 unknownColumnText name = "compilePred: unknown column: \{columnText name}"
 
+-- The refusal of a name that two or more columns in scope answer to, spelled as
+-- `sqlite3` spells it.
+export
+ambiguousColumnText : ColumnName -> String
+ambiguousColumnText name = "ambiguous column name: \{columnText name}"
+
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
 --   on an unknown column name.
@@ -179,8 +197,9 @@ compilePred lookup e = do
 -- `Tri`; only `compilePred` collapses it.
 compileTri : Resolver -> SqlExpr -> Result DbError (List Cell -> Tri)
 compileTri lookup (ECol name) = match lookup name
-  None => Err (SqlError (unknownColumnText name))
-  Some r => Ok (cells => cellTri (nthCell cells r.slot))
+  NoSuchColumn => Err (SqlError (unknownColumnText name))
+  Ambiguous => Err (SqlError (ambiguousColumnText name))
+  Resolved r => Ok (cells => cellTri (nthCell cells r.slot))
 compileTri _ (ELit lit) = Ok (_ => litTri lit)
 compileTri _ (EAgg fn _) =
   Err
@@ -272,8 +291,9 @@ compileCmp lookup op l r = do
 export
 compileOperand : Resolver -> SqlExpr -> Result DbError (List Cell -> Cell)
 compileOperand lookup (ECol name) = match lookup name
-  None => Err (SqlError (unknownColumnText name))
-  Some r => Ok (cells => nthCell cells r.slot)
+  NoSuchColumn => Err (SqlError (unknownColumnText name))
+  Ambiguous => Err (SqlError (ambiguousColumnText name))
+  Resolved r => Ok (cells => nthCell cells r.slot)
 compileOperand _lookup (ELit lit) = Ok (_ => litToCell lit)
 compileOperand lookup (EArith op l r) = do
   (gl, gr) <- compileOperandPair lookup l r
@@ -304,20 +324,21 @@ compileOperand _ (EAgg fn _) =
 compileOperand lookup e = refusePredicateValue lookup [] e
 
 -- A predicate used as a value is refused, unless it, or an operand beside it,
--- names a column the resolver does not know: that is the statement's own
+-- names a column the resolver does not resolve: that is the statement's own
 -- error, and the one `sqlite3` reports.
 refusePredicateValue : Resolver -> List SqlExpr -> SqlExpr -> Result DbError a
 refusePredicateValue lookup beside e =
   match findMap (unresolvedIn lookup) (e :: beside)
-    Some name => Err (SqlError (unknownColumnText name))
+    Some err => Err err
     None => Err (Unsupported "compilePred: operand must be a column or literal")
 
--- The first column of `e` (a subquery's own columns excluded) that the resolver
--- does not know.
-unresolvedIn : Resolver -> SqlExpr -> Option ColumnName
+-- The refusal of the first column of `e` (a subquery's own columns excluded)
+-- that the resolver does not resolve.
+unresolvedIn : Resolver -> SqlExpr -> Option DbError
 unresolvedIn lookup (ECol name) = match lookup name
-  None => Some name
-  Some _ => None
+  NoSuchColumn => Some (SqlError (unknownColumnText name))
+  Ambiguous => Some (SqlError (ambiguousColumnText name))
+  Resolved _ => None
 unresolvedIn lookup e = findMap (unresolvedIn lookup) (subExprs e)
 
 -- The expressions a node is built from, in order: the one walk of the tree
@@ -1003,7 +1024,7 @@ compileProjections lookup es = traverse (compileValue lookup) es
 
 -- | The resolver of one table's own columns for UPDATE and DELETE: a column
 --   name, bare or qualified by the table (`t.c`).  A reference qualified by
---   anything else stays unresolved.
+--   anything else is `NoSuchColumn`; one table never answers `Ambiguous`.
 export
 tableResolver : C.Table -> Resolver
 tableResolver table = planLookup table.name table
@@ -1011,13 +1032,16 @@ tableResolver table = planLookup table.name table
 -- The resolver of the planned single-table path over the table `tbl` as the
 -- statement names it: a column name, bare or qualified by that table (names
 -- compare without regard to ASCII case).  A reference qualified by anything else
--- stays unresolved.
+-- is `NoSuchColumn`.
 export
 planLookup : String -> C.Table -> Resolver
 planLookup _ table (ColumnName { qualifier = None, column = col }) =
-  C.columnRef table col
+  resolutionOf (C.columnRef table col)
 planLookup tbl table (ColumnName { qualifier = (Some q), column = col }) =
-  if toLower q == toLower tbl then C.columnRef table col else None
+  if toLower q == toLower tbl then
+    resolutionOf (C.columnRef table col)
+  else
+    NoSuchColumn
 
 export
 compileWhere : Resolver -> Option SqlExpr -> Result DbError (List Cell -> Bool)
@@ -1043,29 +1067,37 @@ mkJoinLookup infos (ColumnName { qualifier = (Some tbl), column = col }) =
 mkJoinLookup infos (ColumnName { qualifier = None, column = col }) =
   lookupBare infos col
 
-lookupQualified : List ScopedTable -> String -> String -> Option C.ColumnRef
-lookupQualified xs0 tbl col = go xs0
-  where
-    go [] = None
-    go ((ScopedTable { scopedName = name, scopedTable = table, scopedOffset = off }) :: rest) =
-      if toLower name == toLower tbl then
-        map (shiftRef off) (C.columnRef table col)
-      else
-        go rest
+-- A qualified name is looked up among the entries that answer to the qualifier
+-- (names compare without regard to ASCII case), as a bare name is among all of
+-- them.  An entry answering to the qualifier that lacks the column does not hide
+-- a later one that has it.
+lookupQualified : List ScopedTable -> String -> String -> Resolution
+lookupQualified infos tbl col = lookupAmong (filter (answersTo tbl) infos) col
 
--- A bare name is a column DECLARED by exactly one table in scope; two tables
--- declaring it make it ambiguous.  Only when no table declares it can it be a
--- rowid name, and then only of the one table in scope: with several tables a
--- bare rowid name is ambiguous even when every table has one.
-lookupBare : List ScopedTable -> String -> Option C.ColumnRef
-lookupBare infos col = match filter (declaresColumn col) infos
-  [ScopedTable { scopedTable = table, scopedOffset = off }] =>
-    map (shiftRef off) (C.columnRef table col)
-  [] => match infos
-    [ScopedTable { scopedTable = table, scopedOffset = off }] =>
-      map (shiftRef off) (C.columnRef table col)
-    _ => None
-  _ => None
+answersTo : String -> ScopedTable -> Bool
+answersTo tbl (ScopedTable { scopedName = name }) = toLower name == toLower tbl
+
+-- A bare name is looked up among every entry in scope.
+lookupBare : List ScopedTable -> String -> Resolution
+lookupBare = lookupAmong
+
+-- A name is a column DECLARED by exactly one candidate entry; two declaring it
+-- make it ambiguous.  Only when none declares it can it be a rowid name, and
+-- then it is the rowid of the one candidate: with several, a rowid name is
+-- ambiguous, every entry having one.
+lookupAmong : List ScopedTable -> String -> Resolution
+lookupAmong candidates col = match filter (declaresColumn col) candidates
+  [entry] => resolveIn entry col
+  [] => match candidates
+    [entry] => resolveIn entry col
+    _ :: _ :: _ => if C.isRowidName col then Ambiguous else NoSuchColumn
+    [] => NoSuchColumn
+  _ => Ambiguous
+
+-- The column `col` of one entry, seen from the combined row.
+resolveIn : ScopedTable -> String -> Resolution
+resolveIn (ScopedTable { scopedTable = table, scopedOffset = off }) col =
+  resolutionOf (map (shiftRef off) (C.columnRef table col))
 
 declaresColumn : String -> ScopedTable -> Bool
 declaresColumn col (ScopedTable { scopedTable = table }) =

@@ -53,7 +53,7 @@ import lib.sqlast.{
   Expr,
   mkE,
 }
-import lib.eval.{Resolver, compileValue}
+import lib.eval.{Resolution(..), Resolver, compileValue}
 import lib.select.{runCompound, query, queryDistinct}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
@@ -283,4 +283,4 @@ notConstantText e =
 -- The resolver that knows no columns: it is what makes `compileValue` reject a
 -- column reference inside a VALUES list.
 noColumns : Resolver
-noColumns _ = None
+noColumns _ = NoSuchColumn

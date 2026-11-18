@@ -25,8 +25,10 @@ import lib.sqlite.{
 }
 import lib.catalog as C
 import lib.eval.{
+  Resolution(..),
   Resolver,
   ScopedTable(..),
+  ambiguousColumnText,
   cellIsNull,
   cellNumF,
   collationsOf,
@@ -41,6 +43,7 @@ import lib.eval.{
   optionToList,
   pairCollation,
   planLookup,
+  resolutionOf,
   subExprs,
   typeAffinityOf,
   unknownColumnText,
@@ -272,10 +275,10 @@ applyCompoundOrder names types ob rows = do
 
 outLookup : List String -> List (Option C.ColumnType) -> Resolver
 outLookup names types =
-  name => do
+  name => resolutionOf (do
     c <- unqualified name
     i <- indexOfString c names
-    Some C.ColumnRef { slot = i, columnType = optionOr None (get i types) }
+    Some C.ColumnRef { slot = i, columnType = optionOr None (get i types) })
 
 -- ---------------------------------------------------------------------------
 -- Result-column references
@@ -389,12 +392,14 @@ clauseName RefOrderBy = "ORDER"
 clauseName RefGroupBy = "GROUP"
 
 -- `ORDER BY` prefers an output alias to a source column of the same name;
--- `GROUP BY` prefers the source column.
+-- `GROUP BY` prefers the source column, an ambiguous one included (it is then
+-- refused as ambiguous, as `sqlite3` refuses it).
 aliasTarget : RefClause -> Resolver -> ColumnName -> SqlExpr -> SqlExpr
 aliasTarget RefOrderBy _ _ e = e
 aliasTarget RefGroupBy lookup name e = match lookup name
-  Some _ => ECol name
-  None => e
+  Resolved _ => ECol name
+  Ambiguous => ECol name
+  NoSuchColumn => e
 
 -- Only a reference without a qualifier can name an output alias: `t.x` is the
 -- column `x` of `t`, even beside an alias spelled `"t.x"`.
@@ -1101,10 +1106,10 @@ isFloatCell _ = False
 -- names".
 synthLookup : List (Option C.ColumnType) -> Resolver
 synthLookup types =
-  name => do
+  name => resolutionOf (do
     slotName <- unqualified name
     i <- indexOfString slotName (slotNames 0 (length types))
-    Some C.ColumnRef { slot = i, columnType = typeAtSlot types i }
+    Some C.ColumnRef { slot = i, columnType = typeAtSlot types i })
 
 -- A group key keeps the declared type of the column it was, so `HAVING a = 1`
 -- on `GROUP BY a` converts and collates as the column does; an aggregate cell
@@ -1180,8 +1185,9 @@ rewriteInner _ (ELit lit) = Ok (ELit lit)
 -- inside an aggregate.  sqlite is lenient here (it silently picks an arbitrary
 -- row from the group); we reject, because "silently returns garbage" is worse.
 rewriteInner pg (ECol name) = match pg.pgLookup name
-  None => Err (SqlError (unknownColumnText name))
-  Some _ =>
+  NoSuchColumn => Err (SqlError (unknownColumnText name))
+  Ambiguous => Err (SqlError (ambiguousColumnText name))
+  Resolved _ =>
     Err
       (Unsupported
         "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function")
