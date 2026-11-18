@@ -462,8 +462,11 @@ SHA-256), as `pds/test/VECTOR-PROVENANCE.txt` does. None is an inline literal.
 Both Wycheproof and x509-limbo were reachable on 2026-11-16. Wycheproof is
 pinned once, at one commit, for every phase, and its suites carry the RFCs'
 known-answer vectors, so no vector is ever typed in by hand. The x509-limbo
-corpus is one 41.8 MB file; how it is carried (vendored, compressed, or
-filtered) is decided in phase 3. The RFC 8448
+corpus is one 41.8 MB file and is not vendored; how it is carried (vendored,
+compressed, or filtered) is decided with path validation, the part of phase 3
+that grades against it. The DER half of phase 3 is graded against the 238
+`publicKeyDer` keys of the vendored Wycheproof suites and against certificates
+the tests build from parts (`x509/README.md`). The RFC 8448
 traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
 until then they check the secrets, which depend only on the hash.
 
@@ -504,7 +507,7 @@ sites is a manual probe and never a gate.
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
 | 2 | variable-time set: natural numbers, SHA-384 and SHA-512, RSA verify (PKCS #1 v1.5 and PSS), and ECDSA verify over P-256 with SHA-256 and P-384 with SHA-384 are built | 0 |
-| 3 | the `x509` project: DER, parsing, name matching, path validation, trust stores | 2 |
+| 3 | the `x509` project. Built: strict DER, algorithm identifiers and public keys, the certificate envelope (`x509/README.md`). Not built: name matching, path validation, trust stores, PEM | 2 |
 | 4 | the `tls` project and its engine: records, handshake codec, key schedule, state machine | 1 |
 | 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |
 | 6 | an HTTPS GET and an interoperation survey | 5 |
@@ -514,6 +517,8 @@ A project is created with its first module, and its boundary test with it, so
 no project ever holds a gate that scans nothing.
 
 Phases 1, 2 and the DER half of 3 are independent and can run in parallel. The
+DER half of 3 is built, in `x509/lib`; name matching, path validation, trust
+stores and PEM are not. The
 decision-bearing parts are the constant-time contract, path validation and the
 state machine. The vector-driven primitives are mechanical once their contract
 is written.
