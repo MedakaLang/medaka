@@ -3077,28 +3077,39 @@ keptStatement seed statement sqlite cli label = [
 
 -- One reason per label, the kept divergences of section 10.
 keptReasons : List (String, String)
-keptReasons = [
-  ("K1", "an IoError exits 10 where sqlite3 exits 8 or 1"),
-  (
-    "K2",
-    "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (1) and checks the argument count of some functions and not all",
-  ),
-  ("K3", "a statement declined by design (69) where sqlite3 refuses it with 1"),
-  ("K4", "an ambiguous name exits 1 with the text unknown column"),
-  ("K5", "a write to an inaccessible path exits 1"),
-  (
-    "K6",
-    "a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "K7",
-    "a by-design blocker answers before the statement is read, where sqlite3 says 1, 11, 19 or 20",
-  ),
-  (
-    "K8",
-    "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (11), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
-  ),
-]
+keptReasons =
+  let code = intToString
+  [
+    (
+      "K1",
+      "an IoError exits \{code ioErrorCode} where sqlite3 exits 8 or \{code sqlErrorCode}",
+    ),
+    (
+      "K2",
+      "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (\{code sqlErrorCode}) and checks the argument count of some functions and not all",
+    ),
+    (
+      "K3",
+      "a statement declined by design (\{code unsupportedCode}) where sqlite3 refuses it with \{code sqlErrorCode}",
+    ),
+    (
+      "K4",
+      "an ambiguous name exits \{code sqlErrorCode} with the text unknown column",
+    ),
+    ("K5", "a write to an inaccessible path exits \{code sqlErrorCode}"),
+    (
+      "K6",
+      "a table the catalog cannot read is declined (\{code unsupportedCode}) where sqlite3 says \{code corruptCode}",
+    ),
+    (
+      "K7",
+      "a by-design blocker answers before the statement is read, where sqlite3 says \{code sqlErrorCode}, \{code corruptCode}, \{code constraintCode} or \{code mismatchCode}",
+    ),
+    (
+      "K8",
+      "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (\{code corruptCode}), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
+    ),
+  ]
 
 -- The statements on which the CLI and `sqlite3` differ and the design keeps it.
 keptDivergences : List Kept
