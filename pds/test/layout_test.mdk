@@ -568,3 +568,21 @@ test "createAccount finishes over what a crashed attempt left under .staging" = 
       ("accounts/.staging/\{didA}/genesis", "complete\n"),
     ]
     createdIn dir))
+
+test "createAccount builds anew over what an import left under .staging, so no entry the created state lacks is published" = expectInScratch
+  (dir => expectEqual (Ok (
+    ["blocks", "credential", "genesis", "handle", "head"],
+    [],
+    [didA],
+    "unplanned\n",
+  )) (do
+    () <- plant dir [
+      ("accounts/.staging/\{didA}/", ""),
+      ("accounts/.staging/\{didA}/genesis", "complete\n"),
+      ("accounts/.staging/\{didA}/status", "active unplanned\n"),
+      ("accounts/.staging/\{didA}/preferences", "[]"),
+      ("accounts/.staging/\{didA}/blobs/0a/", ""),
+      ("accounts/.staging/\{didA}/blobs/0a/0155", "stale"),
+      ("accounts/.staging/\{didA}/sessions", "[]"),
+    ]
+    createdIn dir))

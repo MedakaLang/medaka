@@ -62,6 +62,7 @@ import shell.datadir.{
   EntryKind(..),
   ensureDirIn,
   entryKindIn,
+  removeEntryIn,
   replaceDurablyIn,
 }
 import shell.blobfile.{blobFileWrite}
@@ -319,18 +320,30 @@ bundleChainIn exports did =
   ]
 
 {- | Create `exports/.staging/<did>/` and every directory below it that a
-   bundle holds, each barriered into its parent. A directory already there is
-   reused, so the build an interrupted run left is continued. `exports/`
-   itself must exist: it is made by the operator, at a mode no primitive here
-   can give a directory. -}
+   bundle holds, each barriered into its parent. A staged bundle an
+   interrupted run left is removed first, so the bundle holds only what this
+   run writes, never a file the account no longer has. `exports/` itself must
+   exist: it is made by the operator, at a mode no primitive here can give a
+   directory. -}
 export
 stageBundleDirs : DataDir e ->
   String ->
   <FileRead e, FileWrite e> Result String Unit
-stageBundleDirs exports did =
+stageBundleDirs (exports@(DataDir root)) did = do
+  () <- ensureDirIn root (bundleStagingIn exports)
+  () <- removeLeftover (bundleStagingDir exports) did
   forEach
     ((DataDir parent, name) => ensureDirIn parent "\{parent}\{name}")
     (bundleChainIn exports did)
+
+-- `name` of `dir` removed with everything under it, when `dir` lists it: what
+-- an interrupted build left, which a build starts again from nothing.
+removeLeftover : DataDir d ->
+  String ->
+  <FileRead d, FileWrite d> Result String Unit
+removeLeftover dir name = match entryKindIn dir name
+  Ok EntryAbsent => Ok ()
+  _ => removeEntryIn dir name
 
 {- | The first directory of a staged bundle of `did` that is there and is not a
    directory, or cannot be examined (a link that leaves `exports/`). Nothing
@@ -1002,8 +1015,8 @@ createdState head blocks credential = AccountState {
    Everything is written under `accounts/.staging/<did>/` first, each file
    barriered, and the directory is then published by one `rename` onto
    `accounts/<did>`. A crash before the rename leaves no hosted account
-   (`hostedAccounts` skips `.staging`) and a later `--init` or
-   `account add` reuses the staged directory, overwriting each file; a crash
+   (`hostedAccounts` skips `.staging`), and a later `--init` or
+   `account add` removes the staged directory and builds it again; a crash
    after it leaves the whole account. `accounts/<did>` must not exist yet. -}
 export
 createAccount : DataDir d ->
@@ -1020,7 +1033,9 @@ createAccount dir account head blocks credential = do
    written under `accounts/.staging/<did>/`, each file barriered, and nothing
    published. The blobs, the preferences and the `status` file are written
    only when `state` has them, so a created account's directory holds what it
-   always has. Every account creation goes through here. -}
+   always has. A staged directory an interrupted run left, by this verb or
+   another, is removed first: the directory published is `state` and nothing
+   else. Every account creation goes through here. -}
 export
 stageAccount : DataDir d ->
   Account ->
@@ -1032,6 +1047,7 @@ stageAccount (dir@(DataDir root)) account state = do
   let staged = stagedAccountDirIn dir account
   () <- ensureDirIn root accounts
   () <- ensureDirIn accounts staging
+  () <- removeLeftover (DataDir "\{root}\{stagingRel}/") (accountDid account)
   () <- ensureDirIn staging staged
   let stagedDir = stagedAccountDataDir dir account
   () <- writeHandle stagedDir account

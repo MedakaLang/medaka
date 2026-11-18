@@ -73,7 +73,7 @@ import lib.status_progress.{
   statusValue,
   statusWord,
 }
-import shell.datadir.{DataDir(..), ensureDirIn}
+import shell.datadir.{DataDir(..), ensureDirIn, removeEntryIn}
 import shell.dirlock.{
   LockFault(..),
   LockOutcome,
@@ -529,29 +529,8 @@ applyStep _ _ RemoveSecrets = Err "only a delete removes an account's secrets"
 removeContent : DataDir d -> <FileRead d, FileWrite d> Result String Unit
 removeContent (grave@(DataDir root)) = do
   names <- mapErr (message => "unreadable \{root}: \{message}") (listDir root)
-  () <- forEach (removeEntry grave) (sort (filter (/= statusName) names))
+  () <- forEach (removeEntryIn grave) (sort (filter (/= statusName) names))
   fsync root
-
-{- | Remove the entry `name` of `parent`. It is unlinked first, which removes
-   a file and a symbolic link alike and never opens a link's target; only an
-   entry `removeFile` refuses is listed, emptied the same way, removed, and
-   its parent flushed. An entry that is neither is refused, naming it. -}
-removeEntry : DataDir d ->
-  String ->
-  <FileRead d, FileWrite d> Result String Unit
-removeEntry (DataDir root) name =
-  let path = "\{root}\{name}"
-  match removeFile path
-    Ok () => Ok ()
-    Err unlinked => match listDir path
-      Err listed =>
-        Err
-          "\{path} can be neither removed (\{unlinked}) nor listed as a directory (\{listed})"
-      Ok children => do
-        let inner = DataDir "\{path}/"
-        () <- forEach (removeEntry inner) (sort children)
-        () <- removeDir path
-        fsync root
 
 {- | Remove `did`'s key and password under `keys`, then their directory, and
    flush `keys` (T-5). A file already gone is a step already done, and one

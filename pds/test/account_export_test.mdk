@@ -1137,3 +1137,57 @@ test "BK1 to BK4: an interruption after each durable step, then a re-run, reache
 -- `0` through `n`.
 rangeTo : Int -> List Int
 rangeTo n = [0..=n]
+
+-- The account under `root` without its `status`, its blobs and its
+-- preferences, as an account that never had them.
+withoutOptional : String -> <Exec> Result String Unit
+withoutOptional root = run "rm" [
+  "-rf",
+  "\{homeIn root}/status",
+  "\{homeIn root}/blobs",
+  "\{homeIn root}/preferences",
+]
+
+-- The tree under `exports/` once an export of the account was stopped before
+-- its publish, the account then lost its optional entries and the verb ran
+-- again; the bundle's account directory's names.
+rerunOverChanged : String ->
+  <Clock, Exec, FileRead, FileWrite> Result String (List String, List String)
+rerunOverChanged root = do
+  let observed =
+    observeAccountExport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      didExported
+  source <- match observed.source
+    Some (Ok given) => Ok given
+    _ => Err "the account was not loaded"
+  () <- mapErr
+    debug
+    (applyAccountExport
+      (keysOf root)
+      (exportsAt root)
+      source
+      (filter (/= PublishBundle) allSteps))
+  () <- withoutOptional root
+  _ <- mapErr debug (exportIn root)
+  rows <- treeRows "\{root}/exports"
+  names <- listDir "\{root}/exports/\{didExported}/data/accounts/\{didExported}"
+  Ok (rows, sort names)
+
+test "BK2 over a changed source: a re-run publishes the account as it is then, never a status, blob or preferences an interrupted run staged" = expectInScratch
+  (scratch => match (do
+    () <- hostedIn "\{scratch}/base"
+    () <- copyOf "\{scratch}/base" "\{scratch}/rerun"
+    () <- copyOf "\{scratch}/base" "\{scratch}/reference"
+    () <- withoutOptional "\{scratch}/reference"
+    _ <- mapErr debug (exportIn "\{scratch}/reference")
+    reference <- treeRows "\{scratch}/reference/exports"
+    seen <- rerunOverChanged "\{scratch}/rerun"
+    Ok (reference, seen))
+    Err message => fail message
+    Ok (reference, (rows, names)) => expectAll [
+      expectEqual ["blocks", "credential", "genesis", "handle", "head"] names,
+      expectEqual reference rows,
+    ])
