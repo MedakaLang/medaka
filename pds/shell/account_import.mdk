@@ -76,7 +76,6 @@ import shell.account_load.{
   LoadedAccount(..),
   accountEntriesRefusal,
   loadAccountState,
-  loadFaultDetail,
 }
 import shell.blobfile.{BlobRow(..), blobFileBytes, blobFileNonRegular}
 import shell.datadir.{
@@ -177,7 +176,7 @@ public export data ImportRefusal =
   | ImportStagingNotDirectory String
   | ImportExportsMissing String
   | ImportExportsWide Int
-  | ImportBundleRefused String
+  | ImportBundleRefused BundleDefect
   | ImportDidCaseCollision String String
   | ImportHandleCollision String String
   | ImportRepoRefused String
@@ -200,12 +199,31 @@ public export data ImportOutcome =
   deriving (Eq, Debug)
 
 {- | Why a bundle cannot be hosted: its repository does not load under its
-   key, its credential is missing or refused, or anything else about it (its
-   shape, its key, its listing, its blobs, its preferences, its progress). -}
+   key, its credential is missing or refused, or it has a defect of its own
+   (`BundleDefect`). -}
 public export data BundleFault =
-  | BundleUnfit String
+  | BundleUnfit BundleDefect
   | BundleRepository String
   | BundleCredential String
+  deriving (Eq, Debug)
+
+{- | What is wrong with a bundle other than its repository and its credential,
+   one constructor per place it is graded, in the order `loadBundle` grades
+   them. A DID names the bundle under `exports/`; a path names the entry; a
+   message is the grading's own. -}
+public export data BundleDefect =
+  | BundleUnexamined String String
+  | BundleMissing String
+  | BundleNotDirectory String
+  | BundleShape String
+  | BundleEntries String
+  | BundleBlobNotRegular String
+  | BundleKeyFile String
+  | BundleKey String
+  | BundleAccount String
+  | BundleBlobs String
+  | BundlePreferences String
+  | BundleProgress String
   deriving (Eq, Debug)
 
 -- | What is at the account's key path in the destination's secrets, against
@@ -290,7 +308,7 @@ planAccountImport did o = do
 
 -- The refusal a bundle's fault is.
 bundleRefusal : BundleFault -> ImportRefusal
-bundleRefusal (BundleUnfit message) = ImportBundleRefused message
+bundleRefusal (BundleUnfit defect) = ImportBundleRefused defect
 bundleRefusal (BundleRepository message) = ImportRepoRefused message
 bundleRefusal (BundleCredential message) = ImportCredentialRefused message
 
@@ -399,24 +417,24 @@ loadBundle exports did = do
   let home = accountDirOf (bundleDataDir bundle) did
   let secrets = accountSecretsOf (bundleSecretsDir bundle) did
   () <- match entryKindIn exports did
-    Err message =>
-      Err (BundleUnfit "exports/\{did} cannot be examined: \{message}")
-    Ok EntryAbsent => Err (BundleUnfit "there is no bundle at exports/\{did}/")
+    Err message => Err (BundleUnfit (BundleUnexamined did message))
+    Ok EntryAbsent => Err (BundleUnfit (BundleMissing did))
     Ok EntryDirectory => Ok ()
-    Ok _ => Err (BundleUnfit "exports/\{did} is not a directory")
+    Ok _ => Err (BundleUnfit (BundleNotDirectory did))
   () <- match bundleShapeRefusal exports did
-    Some message => Err (BundleUnfit message)
+    Some message => Err (BundleUnfit (BundleShape message))
     None => Ok ()
-  () <- mapErr BundleUnfit (accountEntriesRefusal home)
+  () <- mapErr (BundleUnfit << BundleEntries) (accountEntriesRefusal home)
   () <- match blobFileNonRegular home
-    path :: _ =>
-      Err
-        (BundleUnfit
-          "\{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to would be dropped; remove it, or put the blob's file there")
+    path :: _ => Err (BundleUnfit (BundleBlobNotRegular path))
     [] => Ok ()
-  () <- mapErr BundleUnfit (requireRegularIn secrets keyFileName)
-  key <- mapErr BundleUnfit (readSigningKeyAt (bundleKeyOf exports did))
-  account <- mapErr BundleUnfit (bundleAccount bundle did)
+  () <- mapErr
+    (BundleUnfit << BundleKeyFile)
+    (requireRegularIn secrets keyFileName)
+  key <- mapErr
+    (BundleUnfit << BundleKey)
+    (readSigningKeyAt (bundleKeyOf exports did))
+  account <- mapErr (BundleUnfit << BundleAccount) (bundleAccount bundle did)
   state <- mapErr bundleLoadFault (loadAccountState home did key bundleProgress)
   Ok LoadedAccount { account = account, state = state }
 
@@ -424,7 +442,10 @@ loadBundle exports did = do
 bundleLoadFault : LoadFault -> BundleFault
 bundleLoadFault (LoadRepository message) = BundleRepository message
 bundleLoadFault (LoadCredential message) = BundleCredential message
-bundleLoadFault fault = BundleUnfit (loadFaultDetail fault)
+bundleLoadFault (LoadBlobs message) = BundleUnfit (BundleBlobs message)
+bundleLoadFault (LoadPreferences message) =
+  BundleUnfit (BundlePreferences message)
+bundleLoadFault (LoadProgress message) = BundleUnfit (BundleProgress message)
 
 -- The `genesis` and `status` an imported account holds: the bundle's own
 -- `status` text decides them (`importedProgress`), and the bundle's `genesis`
@@ -600,6 +621,25 @@ export
 accountImportRefusalMessage : ImportRefusal -> String
 accountImportRefusalMessage refusal = refusalText BeforeLock refusal
 
+-- The defect as the text the refusal names it by.
+bundleDefectMessage : BundleDefect -> String
+bundleDefectMessage (BundleUnexamined did message) =
+  "exports/\{did} cannot be examined: \{message}"
+bundleDefectMessage (BundleMissing did) =
+  "there is no bundle at exports/\{did}/"
+bundleDefectMessage (BundleNotDirectory did) =
+  "exports/\{did} is not a directory"
+bundleDefectMessage (BundleBlobNotRegular path) =
+  "\{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to would be dropped; remove it, or put the blob's file there"
+bundleDefectMessage (BundleShape message) = message
+bundleDefectMessage (BundleEntries message) = message
+bundleDefectMessage (BundleKeyFile message) = message
+bundleDefectMessage (BundleKey message) = message
+bundleDefectMessage (BundleAccount message) = message
+bundleDefectMessage (BundleBlobs message) = message
+bundleDefectMessage (BundlePreferences message) = message
+bundleDefectMessage (BundleProgress message) = message
+
 -- The refusal's text when it was made at `at`.
 refusalText : RefusedAt -> ImportRefusal -> String
 refusalText _ (ImportUsage message) = message
@@ -637,8 +677,8 @@ refusalText at (ImportExportsMissing message) =
   "\{exportsAbsentMessage message}. The bundle is read from exports/<did>/, and exports/ is made once as the account that runs the verbs, \{exportsInstallCommand}. \{writtenSentence at}"
 refusalText at (ImportExportsWide mode) =
   "\{exportsOverMessage mode}. \{writtenSentence at}"
-refusalText at (ImportBundleRefused message) =
-  "the bundle cannot be hosted: \{message}. \{writtenSentence at}"
+refusalText at (ImportBundleRefused defect) =
+  "the bundle cannot be hosted: \{bundleDefectMessage defect}. \{writtenSentence at}"
 refusalText at (ImportDidCaseCollision did other) =
   "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be imported. \{writtenSentence at}"
 refusalText at (ImportHandleCollision handle other) =
