@@ -1014,22 +1014,30 @@ test "a name that is no table is a SqlError naming it" =
       summary
       (tableNamed (catalogOf [tableEntry "users" 2 (userSql "users")]) "nope"))
 
-test "a view is not a table" =
+test "a view is not a table, and is a refusal of the library (Unsupported)" =
   expectEqual
-    (Err (SqlError "table not found: v"))
+    (Err (Unsupported "table not found: V"))
+    (map summary (tableNamed (catalogOf [viewEntry "v"]) "V"))
+
+test "the schema tables are Unsupported in any case; a typo stays a SqlError" =
+  let cat = catalogOf [tableEntry "users" 2 (userSql "users")]
+  expectEqual
+    [
+      Err (Unsupported "table not found: Sqlite_Master"),
+      Err (Unsupported "table not found: sqlite_schema"),
+      Err (Unsupported "table not found: sqlite_temp_master"),
+      Err (Unsupported "table not found: SQLITE_TEMP_SCHEMA"),
+      Err (SqlError "table not found: sqlite_masters"),
+    ]
     (map
-      summary
-      (tableNamed
-        (catalogOf [
-          SchemaEntry {
-            etype = "view",
-            ename = "v",
-            tblName = "v",
-            rootPage = 0,
-            sql = "CREATE VIEW v AS SELECT 1",
-          },
-        ])
-        "v"))
+      (n => map summary (tableNamed cat n))
+      [
+        "Sqlite_Master",
+        "sqlite_schema",
+        "sqlite_temp_master",
+        "SQLITE_TEMP_SCHEMA",
+        "sqlite_masters",
+      ])
 
 viewEntry : String -> SchemaEntry
 viewEntry n = SchemaEntry {

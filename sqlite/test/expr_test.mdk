@@ -5,7 +5,7 @@
 -- cross-checked against the real sqlite3 CLI by `sqlite/test/sql_oracle.sh`.
 -- Run with: `medaka test sqlite/test/expr_test.mdk` from the sqlite project root.
 
-import test.{expectEqual, expectAll}
+import test.{expectEqual, expectAll, expectErrContains}
 import test.dbfix.{q}
 import lib.recordfmt.{Cell(..)}
 
@@ -167,3 +167,56 @@ test "ifnull substitutes for a NULL" =
   expectEqual
     (q "SELECT ifnull(age, -1) FROM users ORDER BY id")
     (Ok [[CInt 30], [CInt (-1)], [CInt 25], [CInt 30], [CInt (-1)]])
+
+-- ── a predicate used as a value; an unknown name beats the refusal ─────────
+-- `sqlite3` runs the first group and refuses the second as "no such column".
+test "a predicate used as a value is refused, whichever predicate it is" =
+  expectAll
+    (map
+      (s => expectErrContains "operand must be a column or literal" (q s))
+      [
+        "SELECT age = 1 FROM users",
+        "SELECT name FROM users WHERE (age = 1) = 1",
+        "SELECT name FROM users WHERE (age IN (25, 30)) = 1",
+        "SELECT name FROM users WHERE (age IN (SELECT age FROM users)) = 1",
+        "SELECT name FROM users WHERE age IN (SELECT age FROM users) = 1",
+        "SELECT age IN (SELECT age FROM users) FROM users",
+        "SELECT (age IN (SELECT age FROM users)) + 1 FROM users",
+        "SELECT name FROM users ORDER BY age IN (SELECT age FROM users)",
+        "SELECT name FROM users WHERE (name LIKE 'A%') = 1",
+        "SELECT name FROM users WHERE (age IS NULL) + 1 = 1",
+        "SELECT name FROM users WHERE (NOT age = 1) = 1",
+      ])
+
+test "a predicate that names an unknown column, or sits beside one, is the unknown column" =
+  expectAll
+    (map
+      (s => expectErrContains "unknown column: nosuch" (q s))
+      [
+        "SELECT nosuch = 1 FROM users",
+        "SELECT name FROM users WHERE (age = 1) = nosuch",
+        "SELECT name FROM users WHERE nosuch = age = 1",
+        "SELECT name FROM users WHERE (age = 1) + nosuch = 1",
+        "SELECT name FROM users WHERE (age IN (SELECT age FROM users)) = nosuch",
+        "SELECT name FROM users WHERE (nosuch LIKE 'A%') = 1",
+      ])
+
+-- ── GROUP BY: a name no table has, against a column the grouping omits ──────
+test "a bare column outside GROUP BY is refused, an unknown name is the unknown column" = expectAll
+  [
+    expectErrContains
+      "column 'name' must appear in the GROUP BY clause"
+      (q "SELECT name, count(*) FROM users GROUP BY age"),
+    expectErrContains
+      "unknown column: nosuch"
+      (q "SELECT nosuch, count(*) FROM users GROUP BY age"),
+    expectErrContains
+      "unknown column: nosuch"
+      (q "SELECT age, count(*) FROM users GROUP BY age ORDER BY nosuch"),
+    expectErrContains
+      "unknown column: nosuch"
+      (q "SELECT age, count(*) FROM users GROUP BY age HAVING nosuch > 0"),
+    expectErrContains
+      "unknown column: nosuch"
+      (q "SELECT count(*), nosuch + 1 FROM users"),
+  ]

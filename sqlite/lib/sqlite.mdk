@@ -20,7 +20,7 @@
 -- `usableOf` derives from the parsed file header.
 
 import byteparser.{runByteParser}
-import bytes.{Bytes, isEmpty}
+import bytes.{Bytes, isEmpty, length as bytesLength}
 import lib.dberror.{DbError(..)}
 import lib.dbwriter.{emptyImage}
 import lib.header.{
@@ -37,6 +37,8 @@ import lib.btree.{
   rowRowid,
   rowCells,
   decodeLeafPage,
+  isTableInteriorPage,
+  isRowidRangeFailure,
   scanTablePage,
   seekTablePage,
   scanIndexPage,
@@ -105,11 +107,13 @@ emptyDb =
 -- | Parse a whole-file byte image into a `Db`.  PURE — no IO.
 --
 -- The empty `Bytes` is `emptyDb` (`sqlite3` opens a 0-byte file as an empty
--- database).  A `sqlite_master` page that does not decode fails here, as
--- `"sqlite_master: ..."`.  A header or page 1 that does not read is
--- `NotADatabase` when the bytes are not a database's header by `sqlite3`'s
--- test (`isDatabaseHeader`), else `Corrupt`: the class comes from the bytes,
--- never from the parser's message, which says the same for both.
+-- database).  Bytes that are not a database's header by `sqlite3`'s test
+-- (`isDatabaseHeader`) are `NotADatabase` whether or not the header parses; a
+-- header that passes it and a page 1 that does not read is `Corrupt`, or
+-- `Unsupported` when page 1 is the interior page of a schema spanning several
+-- pages.  The class comes from the bytes, never from the parser's message,
+-- which says the same for both.  A `sqlite_master` page that does not decode
+-- fails here, as `"sqlite_master: ..."`.
 export
 fromBytes : Bytes -> Result DbError Db
 fromBytes bytes =
@@ -118,7 +122,9 @@ fromBytes bytes =
   else match runByteParser parseHeader bytes
     Err e => Err (unreadable bytes "header: \{e}")
     Ok h =>
-      if headerReadVersion h == 2 then
+      if not (isDatabaseHeader bytes) then
+        Err (NotADatabase "header: not a SQLite database header")
+      else if headerReadVersion h == 2 then
         Err
           (Unsupported "WAL-mode databases are not supported (read version 2)")
       else if headerEncoding h /= 0 && headerEncoding h /= 1 then
@@ -134,6 +140,13 @@ fromBytes bytes =
 unreadable : Bytes -> String -> DbError
 unreadable bytes msg =
   if isDatabaseHeader bytes then Corrupt msg else NotADatabase msg
+
+-- The class of a read the format modules refused: `Corrupt`, except a rowid
+-- outside `Int`'s range, which `sqlite3` reads and this library declines, as
+-- its writer declines the same rowid.
+readFailure : String -> DbError
+readFailure msg =
+  if isRowidRangeFailure msg then Unsupported msg else Corrupt msg
 
 -- The absolute byte offset of the start of page N (1-indexed).
 pageBaseOf : Db -> Int -> Int
@@ -170,8 +183,23 @@ schemaRows h bytes =
     (headerPageSize h - headerReserved h)
     0
     100)
-    Err e => Err (unreadable bytes "sqlite_master: \{e}")
+    Err e =>
+      if schemaIsInterior h bytes then
+        Err (Unsupported "sqlite_master: \{e}")
+      else
+        Err (unreadable bytes "sqlite_master: \{e}")
     Ok rows => Ok rows
+
+-- Whether page 1 of a file with a database header is a table-interior page: a
+-- schema that spans more than one page, which `sqlite3` reads and this library
+-- decodes only as one leaf.
+schemaIsInterior : DbHeader -> Bytes -> Bool
+schemaIsInterior h bytes =
+  isDatabaseHeader bytes
+    && isTableInteriorPage
+      bytes
+      100
+      ((bytesLength bytes + headerPageSize h - 1) / headerPageSize h)
 
 -- | The stored name bytes of every schema entry whose type, name, table name
 --   or CREATE text is not UTF-8.  `SchemaEntry` holds those as strings, which
@@ -239,7 +267,7 @@ scanTableRows db name = do
   let ps = headerPageSize (dbHeader db)
   let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
-  mapErr Corrupt (scanTablePage bytes ps (usableOf db) n hdrOff)
+  mapErr readFailure (scanTablePage bytes ps (usableOf db) n hdrOff)
 
 -- | Seek a single row of a table B-tree by rowid, descending the tree along
 --   the one root-to-leaf path that can contain it instead of visiting every
@@ -253,7 +281,7 @@ seekTableRow db name target = do
   let ps = headerPageSize (dbHeader db)
   let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
-  mapErr Corrupt (seekTablePage bytes ps (usableOf db) n hdrOff target)
+  mapErr readFailure (seekTablePage bytes ps (usableOf db) n hdrOff target)
 
 -- | Find an index by name in the schema (`etype == "index"`).  Case-sensitive
 --   — unlike `findTable`, an index name is never referenced from ordinary SQL,
@@ -279,7 +307,7 @@ scanIndexRows db name = do
   let ps = headerPageSize (dbHeader db)
   let n = schemaRootPage entry
   let hdrOff = hdrOffsetOf db n
-  mapErr Corrupt (scanIndexPage bytes ps (usableOf db) n hdrOff)
+  mapErr readFailure (scanIndexPage bytes ps (usableOf db) n hdrOff)
 
 -- | Like `scanTableRows` but also returns the table the catalog read, so the
 --   caller can turn each row into its cells with `tableRowCells`.
@@ -291,7 +319,7 @@ scanTableRowsIpk db name = do
   let ps = headerPageSize (dbHeader db)
   let n = C.tableRootPage table
   let hdrOff = hdrOffsetOf db n
-  rows <- mapErr Corrupt (scanTablePage bytes ps (usableOf db) n hdrOff)
+  rows <- mapErr readFailure (scanTablePage bytes ps (usableOf db) n hdrOff)
   Ok (table, rows)
 
 -- | All column names of a table, in declaration order.

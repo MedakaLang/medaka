@@ -15,6 +15,7 @@ import bytes as B
 import lib.dberror.{DbError(..), resultCode}
 import lib.dbwriter.{buildDatabase, buildDatabaseMultiExplicit, emptyImage}
 import lib.header.{DbHeader}
+import list.{zip}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{tCells}
 import lib.sqlite.{
@@ -201,4 +202,108 @@ test "fromBytes refuses WAL and UTF-16 as unsupported: sqlite3 reads both" = exp
         69,
       ))
       (refusedAs (patched 59 2 (dbBytes emptyDb))),
+  ]
+
+-- The one-table image with several bytes replaced, as (offset, value) pairs.
+builtPatchedAll : List (Int, Int) -> Option Bytes
+builtPatchedAll ps = match builtImage
+  Ok img => patchedAll ps img
+  Err _ => None
+
+patchedAll : List (Int, Int) -> Bytes -> Option Bytes
+patchedAll [] b = Some b
+patchedAll ((offset, v) :: rest) b = do
+  b2 <- patched offset v b
+  patchedAll rest b2
+
+-- The code of the class of an image `fromBytes` or the scan of `t` refuses, and
+-- the number of rows when neither does.
+scanCode : Option Bytes -> Result Int Int
+scanCode img = mapErr snd (scanRefusedAs img)
+
+-- A header `sqlite3` calls "not a database" (26) is `NotADatabase` whether or
+-- not its 100 bytes parse.  A write version of 3 and a read version of 0 are
+-- no refusal, and the page-count field, which `sqlite3` checks against the file
+-- (11 for 9 and 9999 here), is not read, so the image answers.  Measured with
+-- `sqlite3` 3.46.1 on a real two-page file with the same bytes patched.
+test "fromBytes refuses a header sqlite3 calls not-a-database, whether or not it parses" = expectAll
+  [
+    expectEqual (Err 26) (scanCode (builtPatchedAll [(16, 3), (17, 232)])),
+    expectEqual (Err 26) (scanCode (builtPatchedAll [(16, 1), (17, 0)])),
+    expectEqual (Err 26) (scanCode (builtPatchedAll [(16, 255), (17, 255)])),
+    expectEqual (Err 26) (scanCode (builtPatchedAll [(16, 0), (17, 3)])),
+    expectEqual (Err 26) (scanCode (builtPatched 19 3)),
+    expectEqual (Err 26) (scanCode (builtPatched 21 65)),
+    expectEqual (Err 26) (scanCode (builtPatched 23 33)),
+    expectEqual (Err 26) (scanCode (builtPatched 0 88)),
+    expectEqual (Ok 3) (scanCode (builtPatched 18 3)),
+    expectEqual (Ok 3) (scanCode (builtPatched 19 0)),
+    expectEqual (Ok 3) (scanCode (builtPatchedAll [(28, 0), (31, 9)])),
+    expectEqual
+      (Ok 3)
+      (scanCode (builtPatchedAll [(28, 0), (29, 0), (30, 39), (31, 15)])),
+  ]
+
+-- A schema that spans several pages has an interior page 1, which `sqlite3`
+-- reads (a real file with 400 tables, 0) and this library does not decode: the
+-- page-type byte 5 with a right-most child that is a page of the file says so.
+-- The same type byte over a leaf page, as `sqlite3` reads it (11), is damage.
+test "fromBytes: an interior page 1 is unsupported, the interior type byte over a leaf is corrupt" = expectAll
+  [
+    expectEqual
+      (Err (
+        Unsupported
+          "sqlite_master: decodeLeafPage: page type 5 is not a table-leaf page (0x0D)",
+        69,
+      ))
+      (refusedAs
+        (builtPatchedAll [(100, 5), (108, 0), (109, 0), (110, 0), (111, 2)])),
+    expectEqual
+      (Err (
+        Corrupt
+          "sqlite_master: decodeLeafPage: page type 5 is not a table-leaf page (0x0D)",
+        11,
+      ))
+      (refusedAs (builtPatched 100 5)),
+    expectEqual
+      (Err (
+        Corrupt
+          "sqlite_master: decodeLeafPage: page type 5 is not a table-leaf page (0x0D)",
+        11,
+      ))
+      (refusedAs
+        (builtPatchedAll [(100, 5), (108, 0), (109, 0), (110, 0), (111, 9)])),
+    expectEqual
+      (Err (
+        Corrupt
+          "sqlite_master: decodeLeafPage: page type 2 is not a table-leaf page (0x0D)",
+        11,
+      ))
+      (refusedAs
+        (builtPatchedAll [(100, 2), (108, 0), (109, 0), (110, 0), (111, 2)])),
+  ]
+
+-- The image with the rowid of its first row replaced by a 9-byte varint holding
+-- 2^62, which `sqlite3` reads as a rowid and the library's `Int` cannot hold: the
+-- row's cell is rewritten in the free space of page 2 and its pointer moved.
+bigRowidImage : Option Bytes
+bigRowidImage = do
+  img <- fromResult builtImage
+  let a = toArray img
+  let cell = 4096 + a[4096 + 8] * 256 + a[4096 + 9]
+  let n = a[cell]
+  let payload = map (i => a[cell + 2 + i]) [0..=n - 1]
+  patchedAll
+    (zip
+        [6144..=6153 + n - 1]
+        ([n, 160, 128, 128, 128, 128, 128, 128, 128, 0] ++ payload)
+      ++ [(4104, 8), (4105, 0)])
+    img
+
+-- A rowid outside +-2^62 is a read the library declines (69) where `sqlite3`
+-- answers; a varint cut short, or a payload length that is no `Int`, is damage.
+test "scanTableRows: a rowid outside Int is unsupported, a truncated varint is corrupt" = expectAll
+  [
+    expectEqual (Err 69) (scanCode bigRowidImage),
+    expectEqual (Err 11) (scanCode (map (B.take 6146) bigRowidImage)),
   ]
