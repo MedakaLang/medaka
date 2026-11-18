@@ -1,9 +1,11 @@
 # tls/
 
 The codec of a future TLS 1.3 client written in Medaka: it reads and writes
-the wire structures a client exchanges before record protection, and refuses
-every other input with a typed, offset-carrying error that names the alert
-RFC 8446 § 6 prescribes. It is a separate project, outside the stdlib. The
+the wire structures a client exchanges before record protection. It judges
+the syntax of what it reads and the rules one message alone carries, and an
+input it refuses gets a typed, offset-carrying error that names the alert
+RFC 8446 § 6 prescribes; what it does not judge is in "What is not claimed".
+It is a separate project, outside the stdlib. The
 design, and the reasons for each decision, are in
 [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md); the sibling projects
 are [xcrypto/](../xcrypto/README.md) (the primitives) and
@@ -27,9 +29,10 @@ anything in `tls/` (see "What is not claimed").
 None of the tests below is enrolled in a CI gate: `tls/` has no row in
 `test/gates.toml` and no preflight mapping, so nothing runs them unless you do.
 Each test file prints its own count with `medaka test <file>`, and this README
-states none that command gives; the counts it does write are the census of
+states none that command gives. The counts it does write are the census of
 the vendored RFC 8448 text ("The vendored RFCs"), which `testkit/rfc8448.mdk`
-types once and `rfc8448_test.mdk` compares with the loader.
+types once and `rfc8448_test.mdk` compares with the loader, and the counts of
+rows a control turned red, which belong to that control's run.
 
 ## Claims
 
@@ -45,8 +48,9 @@ Status says how the control was last observed. "Re-run on this tree" means it
 was applied to the tree this README describes and the failure text quoted is
 that run's. "Seen red when added" means it was applied when its test was
 written, against an earlier version of the test, and has not been run on this
-tree: for those rows the control is a past observation, its text is the text
-of that day, and the row claims only that the test passes now.
+tree: for those rows the control is a past observation, its text and any
+count in it (rows red, tests failed) are of that day, and the row claims only
+that the test passes now.
 
 The prefix of a label is what it is a control of:
 
@@ -64,13 +68,14 @@ The prefix of a label is what it is a control of:
 - `V-M<n>`: the test kit, graded by `vector_provenance_test.mdk` (`V-M1`),
   `rfc8448_test.mdk` (`V-M2`, `V-M3`), `rfc8446_test.mdk` (`V-M4`, `V-M5`) and
   `build_test.mdk` (`V-M6`);
-- `B-M<n>`: the boundary test (`test/boundary_test.mdk`).
+- `B-M<n>`: the boundary test (`tls/test/boundary_test.mdk`).
 
 A number after a prefix is only a name in this ledger. A label with a letter
 after the number (`W-M1a`, `R-M10b`) is one of several changes made for the
 same control. Where a row names a time, a ratio or seconds, it was measured
 once on a shared box and no test holds the figure; the scaling tests hold the
-bound of 10 times between two sizes and nothing else.
+bound of 10 times between two sizes 4 times apart and nothing else; none
+holds a growth class.
 
 ### `lib/alert.mdk`
 
@@ -89,17 +94,17 @@ bound of 10 times between two sizes and nothing else.
 
 | # | Claim | Test: file and title words | Control: label, named input, seen red | Status |
 |---|---|---|---|---|
-| C4 | `uint8`, `uint16`, `uint24` and `uint32` read big-endian. | `tls/test/wire_test.mdk`: "uint8, uint16, uint24 and uint32 read big-endian" | W-M8: `uint24` little-endian, on `01 02 03`. `expected Ok (66051, 3, 0) but got Ok (197121, 3, 0)`. | held; seen red when added |
+| C4 | `uint8`, `uint16`, `uint24` and `uint32` read big-endian (held in part: the control changes `uint24` only). | `tls/test/wire_test.mdk`: "uint8, uint16, uint24 and uint32 read big-endian" | W-M8: `uint24` little-endian, on `01 02 03`. `expected Ok (66051, 3, 0) but got Ok (197121, 3, 0)`. | held in part; seen red when added |
 | C5 | A vector's length prefix is as wide as the ceiling needs (held in part: the width fixed at 2). | `tls/test/wire_test.mdk`: "prefixWidth is the bytes that hold the ceiling"; "a vector <0..32> takes a one-byte length" | W-M1a: `prefixWidth bounds = 2`, on Bounds 0..32 with `20` + 32. `expected Ok (...) but got Err (LengthOutOfRange 0 "v" 8193 0 32)`. | held in part; seen red when added |
 | C6 | A vector whose length is above its ceiling is `LengthOutOfRange`. | `tls/test/wire_test.mdk`: "a vector <0..32> takes a one-byte length from 0 to 32 and refuses one past the ceiling" | W-M2: the ceiling not checked, Bounds 0..32 on `21` + 33. `21 + 33: expected Err (LengthOutOfRange 0 "v" 33 0 32) but got Ok (Seen (Bytes "01080f...e1") 34 0)`. | held; re-run on this tree |
 | C7 | A vector whose length is below its floor is `LengthOutOfRange`. | `tls/test/wire_test.mdk`: "a vector <2..2^16-2> takes a two-byte length and refuses one below the floor" | W-M3: the floor not checked, Bounds 2..2^16-2 on `00 00`. `00 00: expected Err (LengthOutOfRange 0 "v" 0 2 65534) but got Ok (Bytes "", 2, 0)`. | held; seen red when added |
 | C8 | A vector whose length is not a multiple of its element size is `PartialElement`. | `tls/test/wire_test.mdk`: "a vector of uint16 elements takes whole elements" | W-M4: the element size not checked, on `00 03 13 01 13`. `expected Err (PartialElement 0 "cipher_suites" 3 2) but got Ok ([275], 5, 0)`. | held; seen red when added |
 | C9 | A vector's length is checked against its enclosing window, and every offset is into the original input. | `tls/test/wire_test.mdk`: "a vector inside a vector inside a vector is truncated at its parent's window" | W-M5: checked against the input, on `0c 06 07` + 10. `expected Err (Truncated 2 "inner" 8 6) but got Ok (3, Bytes "01020304050607", 10, -2)`. W-M9: offsets relative to the window, same input: `got Err (Truncated 0 "inner" 8 6)`. | held; seen red when added |
 | C10 | `finish` refuses a byte left in the window, at that byte. | `tls/test/wire_test.mdk`: "finish takes an empty window and refuses one with a byte left" | W-M7: `finish` a no-op, on `05 00` after a `uint8`. `member 2 of 2: 05 00 after a uint8: expected Err (TrailingBytes 1 "s") but got Ok ()`. | held; re-run on this tree |
-| C11 | A number writer refuses a value its field cannot hold and never wraps it; a vector writer refuses a length past its ceiling. | `tls/test/wire_test.mdk`: "the number writers refuse a value their field cannot hold"; "vectorBytes refuses a length one past a two-byte ceiling" | W-M11: `uint8Bytes 256` writing `00`: `expected Err (Unencodable 0 "n" 256 "a uint8 holds 0 to 255") but got Ok (Bytes "00")`. W-M6: the prefix the length modulo 2^16, Bounds 0..2^16-1 with 65536 bytes: `expected Err (Unencodable 0 "v" 65536 ...) but got Ok (65538, ...)`. | held; seen red when added |
-| C12 | What `vectorBytes` and the number writers write, the readers read back, for each prefix width. | `tls/test/wire_test.mdk`: "reading what vectorBytes wrote gives the contents back"; "reading what the number and uint16 vector writers wrote gives the value back" | W-M1a (above) turns these red too: 13 of 22 tests failed in the file as it was then. | held; seen red when added |
-| C13 | Reading a 2^15-element `uint16` vector, and 2^15 `uint16` reads one at a time from one window, is linear. | `tls/test/wire_test.mdk`: "scaling: a 2^15-element uint16 vector is read in linear time"; "scaling: 2^15 uint16s read one at a time from a window are read in linear time" | W-M10a: `number` returns a copy of the rest, 34.0x against 3.9x on the one-at-a-time row. W-M10b: the elements read each from a copy of the rest, 14.4x against 4.0x on the uint16 vector row. | held; seen red when added |
-| C14 | `readEach` and `readItems` read one item per step until the window is used up; a step that consumes no byte is refused as `UnusableField` at the window's start, naming `readItems`. | `tls/test/wire_test.mdk`: "readEach reads one item per step until the window is used up" | W-M12: the progress check replaced by `if False`, on `readEach (fixed "e" 0)` over `01 02 03`: the test does not return. `timeout 30` exits 124 with no output (under a 6 GB address-space limit). No FAIL line exists to show. | held; re-run on this tree |
+| C11 | A number writer refuses a value its field cannot hold and never wraps it; a vector writer refuses a length past its ceiling (held in part: the number control is `uint8Bytes` only; `uint16Bytes`, `uint24Bytes` and `uint32Bytes` have none). | `tls/test/wire_test.mdk`: "the number writers refuse a value their field cannot hold"; "vectorBytes refuses a length one past a two-byte ceiling" | W-M11: `uint8Bytes 256` writing `00`: `expected Err (Unencodable 0 "n" 256 "a uint8 holds 0 to 255") but got Ok (Bytes "00")`. W-M6: the prefix the length modulo 2^16, Bounds 0..2^16-1 with 65536 bytes: `expected Err (Unencodable 0 "v" 65536 ...) but got Ok (65538, ...)`. | held in part; seen red when added |
+| C12 | What `vectorBytes` and the number writers write, the readers read back (held in part: the control fixes the prefix width at 2, and no control is named for the other widths). | `tls/test/wire_test.mdk`: "reading what vectorBytes wrote gives the contents back"; "reading what the number and uint16 vector writers wrote gives the value back" | W-M1a (above) turned these two tests red too when added; their failure text was not kept. | held in part; seen red when added |
+| C13 | Reading a 2^15-element `uint16` vector, and 2^15 `uint16` reads one at a time from one window, takes under 10 times as long as at a quarter of the size. | `tls/test/wire_test.mdk`: "scaling: a 2^15-element uint16 vector is read in linear time"; "scaling: 2^15 uint16s read one at a time from a window are read in linear time" | W-M10a: `number` returns a copy of the rest, 34.0x against 3.9x on the one-at-a-time row. W-M10b: the elements read each from a copy of the rest, 14.4x against 4.0x on the uint16 vector row. | held; seen red when added |
+| C14 | A step of `readEach` or `readItems` that consumes no byte is refused, so the loop ends (held in part: the refusal's offset, its `UnusableField` class and its field name `readItems`, and the one-item-per-step reading, have no control). | `tls/test/wire_test.mdk`: "readEach reads one item per step until the window is used up" | W-M12: the progress check replaced by `if False`, on `readEach (fixed "e" 0)` over `01 02 03`: the test does not return. `timeout 30` exits 124 with no output (under a 6 GB address-space limit). No FAIL line exists to show: the control shows only that without the check the test does not end. | held in part; re-run on this tree |
 
 ### The vendored RFCs and their ledger
 
@@ -144,7 +149,7 @@ bound of 10 times between two sizes and nothing else.
 | C26 | No record is whole before its last byte, and none is judged before its five header bytes are there. | `tls/test/record_test.mdk`: "no record is whole until its header and its fragment are all there"; "a record cut at every offset is not whole until its last byte" | R-M8: a partial body reported as an error. `the header, no fragment: expected Ok None but got Err (Truncated 0 "fragment" 2 0)`; a partial header: `empty: expected Ok None but got Err (Truncated 0 "header" 5 0)`. | held; seen red when added |
 | C27 | An unassigned content type is `UnknownContentType` as soon as the header shows it. | `tls/test/record_test.mdk`: "an unassigned content type is refused as soon as the five header bytes show it" | R-M4: every type accepted, on `18 03 03 00 01 00` (24). `expected Err (UnknownContentType 0 "content_type" 24) but got Ok (Some (Record { contentType = ApplicationData ...`. | held; seen red when added |
 | C28 | The fragment limit is 2^14 for handshake, alert and change_cipher_spec and 2^14 + 256 for application_data, refused from the header alone. | `tls/test/record_test.mdk`: "the plaintext limit is 2^14"; "the ciphertext limit is 2^14 + 256"; "records at the limits are read whole" | R-M1a: 2^14 for type 23, on `17 03 03 41 00` + 16640: `got Err (RecordTooLong 3 "length" 16640 16384)`. R-M1b: 2^14 + 256 for type 22, on `16 03 03 40 01` + 16385. R-M2: overflow seen only with the body, on `17 03 03 41 01` alone: `expected Err (RecordTooLong ...) but got Ok None`. | held; seen red when added |
-| C29 | A zero-length handshake or alert record is `EmptyRecord`, and `recordBytes` writes none; other types read empty. | `tls/test/record_test.mdk`: "a zero-length handshake or alert record is refused"; "recordBytes refuses a version outside 0 to 65535 and an empty handshake or alert fragment" | R-M5: a zero-length handshake accepted, on `16 03 03 00 00`. `expected Err (EmptyRecord 3 "length" 22) but got Ok (Some (Seen (Record { contentType = Handshake, ... fragment = Bytes "" }) 5 0))`; the writer: `an empty handshake fragment: expected Err (Unencodable 3 "length" 0 "") but got Ok (Bytes "1603030000")`. | held; re-run on this tree |
+| C29 | A zero-length handshake or alert record is `EmptyRecord`, and `recordBytes` writes none; other types read empty (held in part: the control accepts a zero-length handshake only; the alert case and the reading of other types have none). | `tls/test/record_test.mdk`: "a zero-length handshake or alert record is refused"; "recordBytes refuses a version outside 0 to 65535 and an empty handshake or alert fragment" | R-M5: a zero-length handshake accepted, on `16 03 03 00 00`. `expected Err (EmptyRecord 3 "length" 22) but got Ok (Some (Seen (Record { contentType = Handshake, ... fragment = Bytes "" }) 5 0))`; the writer: `an empty handshake fragment: expected Err (Unencodable 3 "length" 0 "") but got Ok (Bytes "1603030000")`. | held in part; re-run on this tree |
 | C30 | `legacy_record_version` is read and kept, never judged; `recordBytes` writes the version it is given. | `tls/test/record_test.mdk`: "legacy_record_version is read and kept, never judged"; "the plaintext records are written back byte for byte by recordBytes" | R-M3: version 0x0301 judged, on `16 03 01 00 01 01`: `got Err (ForbiddenValue 1 "legacy_record_version" 769 "x")`. R-M11: the writer fixing 0x0303: `expected Ok (Bytes "1603010001aa") but got Ok (Bytes "1603030001aa")`. | held; seen red when added |
 | C31 | The 14 plaintext RFC 8448 records are written back byte for byte, each with its own version. | `tls/test/record_test.mdk`: "the plaintext records are written back byte for byte by recordBytes" | R-M11 (above), on the first 0x0301 record of the vendored data. | held; seen red when added |
 | C32 | `fragments` cuts at 2^14 and gives no piece for no input. | `tls/test/record_test.mdk`: "fragments cuts a payload into pieces of at most 2^14 bytes" | R-M10a: pieces of 2^14 + 1: `2^14 + 1 bytes: expected [16384, 1] but got [16385]`. R-M10b: an extra empty piece at 2^14, from a single-row copy: `2^14 bytes: expected [16384] but got [16384, 0]`. | held; seen red when added |
@@ -155,26 +160,26 @@ bound of 10 times between two sizes and nothing else.
 
 | # | Claim | Test: file and title words | Control: label, named input, seen red | Status |
 |---|---|---|---|---|
-| C35 | A header whose type is not one of the ten of Appendix B.3 (`message_hash(254)`, a reserved or unassigned code) is `UnexpectedHandshakeType` when its four bytes are there, also when they arrive in fragments or follow a popped message. | `tls/test/handshake_test.mdk`: "a header whose type is not one of the ten, or whose length is over its bound"; "a header split over three fragments is judged when its fourth byte arrives"; "a header that follows a popped message is judged when it comes to the front" | H-M4: `message_hash` accepted from the wire. `fe 00 00 20 (message_hash, never on the wire): expected Err (UnexpectedHandshakeType 0 "msg_type" 254) but got Ok False`; `fe 00 00 20 split 1 + 1 + 2: refused with the last fragment: expected Err ... but got Ok False`. H-M4c (reserved 3 accepted): `03 00 00 00`. | held; re-run on this tree |
+| C35 | A header whose type is not one of the ten of Appendix B.3 (`message_hash(254)`, a reserved or unassigned code) is `UnexpectedHandshakeType` when its four bytes are there, also when they arrive in fragments or follow a popped message (held in part: the controls are `message_hash(254)`, the split header and reserved 3; a header after a popped message and an unassigned code have none). | `tls/test/handshake_test.mdk`: "a header whose type is not one of the ten, or whose length is over its bound"; "a header split over three fragments is judged when its fourth byte arrives"; "a header that follows a popped message is judged when it comes to the front" | H-M4: `message_hash` accepted from the wire. `fe 00 00 20 (message_hash, never on the wire): expected Err (UnexpectedHandshakeType 0 "msg_type" 254) but got Ok False`; `fe 00 00 20 split 1 + 1 + 2: refused with the last fragment: expected Err ... but got Ok False`. H-M4c (reserved 3 accepted): `03 00 00 00`. | held in part; re-run on this tree |
 | C36 | A message over its bound is `MessageTooLarge` once its header is whole: 2^16 bytes of body, 2^18 for a Certificate. | `tls/test/handshake_test.mdk`: "the bound of each type is 2^16, and 2^18 for Certificate"; "a Certificate of 2^18 bytes and an EncryptedExtensions of 2^16 are read whole" | H-M2: judged after the body, on `01 ff ff ff`: `expected Err (MessageTooLarge 1 "length" 16777215 65536) but got Ok False`. H-M3a: 2^16 for every type, on `0b 04 00 00` + 2^18. H-M3b: 2^18 for every type, on `08 01 00 01`. H-M9: a 16-bit length, on `0b 04 00 00` + 2^18. | held; seen red when added |
 | C37 | A message is reassembled to the same type, body and encoding however its bytes were split; the encoding is the header and the body. | `tls/test/handshake_test.mdk`: "a message is whole when its last byte arrives, however the bytes were split"; "each payload fed one byte at a time gives the same messages"; "through a joiner, each frame's encoding is its message block's bytes" | H-M1: only messages whole in one fragment: `the header, then the body: expected Ok ([(20, Bytes "0102", ...)], True) but got Ok ([], False)`. H-M7: the encoding the body only: `client_hello: expected Ok ([(1, Bytes "070809", Bytes "01000003070809")], True) but got Ok ([(1, Bytes "070809", Bytes "070809")], True)`. | held; seen red when added |
 | C38 | `isAligned` is true only when no byte is buffered. | `tls/test/handshake_test.mdk`: "isAligned is true only when no byte is buffered" | H-M8: true with 1 to 3 header bytes buffered: `one header byte: expected Ok False but got Ok True`. | held; seen red when added |
-| C39 | Reassembly is linear: a 2^18-byte message in one-byte fragments, and 2^16 four-byte messages in one fragment popped to the end. | `tls/test/handshake_test.mdk`: "scaling: a message of 2^18 bytes in one-byte fragments is joined in linear time"; "scaling: 2^16 messages of four bytes in one fragment are popped to the end in linear time" | H-M5: the whole buffer copied per push, 21.8x against 3.4x. H-M6: the remainder copied per pop, 17.0x against 4.2x. | held; seen red when added |
+| C39 | Reassembly takes under 10 times as long at 4 times the size: a 2^18-byte message in one-byte fragments, and 2^16 four-byte messages in one fragment popped to the end. | `tls/test/handshake_test.mdk`: "scaling: a message of 2^18 bytes in one-byte fragments is joined in linear time"; "scaling: 2^16 messages of four bytes in one fragment are popped to the end in linear time" | H-M5: the whole buffer copied per push, 21.8x against 3.4x. H-M6: the remainder copied per pop, 17.0x against 4.2x. | held; seen red when added |
 
 ### `lib/extensions.mdk` and its code points
 
 | # | Claim | Test: file and title words | Control: label, named input, seen red | Status |
 |---|---|---|---|---|
 | C40 | A second extension of one type in a block is `Duplicate` at the second. | `tls/test/extensions_test.mdk`: "two extensions of one type are refused at the second" | E-M1: the duplicate check removed, on two extensions of type 43. `43 and 43 (same data): expected Err (Duplicate 8 "extension_type" 43) but got Ok (Seen [Extension { extensionType = 43, ...`. | held; re-run on this tree |
-| C41 | The duplicate check is logarithmic per extension: a block of 2^14 distinct extensions reads in linear time. | `tls/test/extensions_test.mdk`: "scaling: a block of 2^14 distinct extensions is read in linear time" | E-M2: a `List` searched per extension: 24.8x against 6.0x at 2^12 to 2^14 (`expected 1.1385 < 0.5565`). | held; seen red when added |
+| C41 | A block of 2^14 distinct extensions takes under 10 times as long to read as one of 2^12; the duplicate check is a `Set` lookup. | `tls/test/extensions_test.mdk`: "scaling: a block of 2^14 distinct extensions is read in linear time" | E-M2: a `List` searched per extension: 24.8x against 6.0x at 2^12 to 2^14 (`expected 1.1385 < 0.5565`). | held; seen red when added |
 | C42 | An extension's data is read inside its block, never into the bytes after it. | `tls/test/extensions_test.mdk`: "an extension's data is read inside the block, never into the bytes after it" | E-M3: checked against the input, on type 43 declaring 5 data bytes with the block ending after the length: `expected Err (Truncated 4 "extension_data" 7 2) but got Ok ([Extension {43, 01080f161d}], 6, 5)`. | held; seen red when added |
 | C43 | The block writer refuses a repeated type. | `tls/test/extensions_test.mdk`: "the block writer refuses a repeated type, a block outside its bounds and a field it cannot hold" | E-M8: the writer emitting duplicates, on 43 and 43: `expected Err (8, "extension_type", 43) but got Ok (Bytes "000b002b00020304002b000105")`. | held; seen red when added |
-| C44 | `versionsOffered` reads the ClientHello form `02 03 04` and `versionSelected` the ServerHello form `03 04`, each refusing the other's form. | `tls/test/extensions_test.mdk`: "versionsOffered refuses the selected form 03 04"; "versionSelected refuses the offered form 02 03 04"; "versionsOffered reads the ClientHello form"; "versionSelected reads the ServerHello form 03 04" | E-M4: the forms swapped, four named inputs, each red alone: `versionsOffered on 02 03 04: expected Ok [772] but got Err (TrailingBytes 2 "selected_version")`; `versionSelected 03 04: expected Ok 772 but got Err (PartialElement 0 "versions" 3 2)`. On the vendored ServerHellos: all 6 red (messages_test). | held; seen red when added |
+| C44 | `versionsOffered` reads the ClientHello form `02 03 04` and `versionSelected` the ServerHello form `03 04`, each refusing the other's form. | `tls/test/extensions_test.mdk`: "versionsOffered refuses the selected form 03 04"; "versionSelected refuses the offered form 02 03 04"; "versionsOffered reads the ClientHello form"; "versionSelected reads the ServerHello form 03 04" | E-M4: the forms swapped, four named inputs, each red alone: `versionsOffered on 02 03 04: expected Ok [772] but got Err (TrailingBytes 2 "selected_version")`; `versionSelected 03 04: expected Ok 772 but got Err (PartialElement 0 "versions" 3 2)`. On the vendored ServerHellos and the HelloRetryRequest: red (messages_test). | held; seen red when added |
 | C45 | A ClientHello key_share refuses a repeated group and an empty key; the HelloRetryRequest form is the group alone. | `tls/test/extensions_test.mdk`: "a ClientHello key_share is read with its entries in order, and refused with a repeated group, an empty key or a cut entry"; "a ServerHello key_share is one entry that fills the body, and a HelloRetryRequest key_share is the group alone" | E-M7, two entries of group 0x001d: `expected Err (Duplicate 7 "group" 29) but got Ok [KeyShareEntry {29, 01}, ...]`. E-M6, `00 1d 00 00`: `expected Err (LengthOutOfRange 4 "key_exchange" 0 1 65535) but got Ok [...]`. E-M5, the HelloRetryRequest read in the ServerHello form, on `00 17`: `expected Ok 23 but got Err (Truncated 2 "key_exchange" 2 0)`. | held; seen red when added |
 | C46 | A cookie is at least one byte. | `tls/test/extensions_test.mdk`: "a cookie is read at its floor of one byte and refused when empty" | E-M10: an empty cookie accepted, on `00 00`: `expected Err (LengthOutOfRange 0 "cookie" 0 1 65535) but got Ok (Bytes "")`. | held; seen red when added |
 | C47 | A server_name entry of a type other than `host_name(0)` and a second host name are refused. | `tls/test/extensions_test.mdk`: "a ServerNameList of one host name is read, and an entry of another type, a second host name and an empty one are refused" | E-M11: a type-1 entry accepted: `expected Err (2, "name_type", 1) but got Ok [Bytes "61"]`; a second host name accepted: `expected Err (Duplicate 6 "name_type" 0) but got Ok [Bytes "61", Bytes "62"]`. | held; seen red when added |
-| C48 | `signatureSchemes` keeps every code point, the four DSA code points of the RFC 8448 ClientHellos included, and refuses a length above 2^16 - 2. | `tls/test/extensions_test.mdk`: "a signature_algorithms body is read at its floor, in order, with every code point kept" | E-M12: unassigned code points refused, on the four DSA code points: `expected Ok [1026, 1282, 1538, 514] but got Err (ForbiddenValue 0 "scheme" 0 "unassigned")`; on the 6 vendored ClientHellos: all red (messages_test). E-U1: the ceiling 65535, on `00 00`: `expected Err (LengthOutOfRange 0 "supported_signature_algorithms" 0 2 65534) but got Err (LengthOutOfRange ... 0 2 65535)`. | held; seen red when added |
-| C49 | Each of the seven extension types the library names is a whole token of Appendix B, by its name and its code. | `tls/test/codepoints_test.mdk`: "extensions: each extension type is a whole token of Appendix B" | E-M9: `keyShareExtension = 40`. `key_share: expected Some "key_share(40)" but got None`. On the vendored data: the 6 ClientHello key shares, the 5 ServerHello key shares and the HelloRetryRequest red in messages_test (`vendored: each ClientHello's key_share entry is the latest public key ...`). | held; re-run on this tree |
+| C48 | `signatureSchemes` keeps every code point, the four DSA code points of the RFC 8448 ClientHellos included, and names the ceiling 2^16 - 2 in the error of a zero length (held in part: no control holds that a length above 2^16 - 2 is refused; see E-U1). | `tls/test/extensions_test.mdk`: "a signature_algorithms body is read at its floor, in order, with every code point kept" | E-M12: unassigned code points refused, on the four DSA code points: `expected Ok [1026, 1282, 1538, 514] but got Err (ForbiddenValue 0 "scheme" 0 "unassigned")`; on the vendored ClientHellos: red (messages_test). E-U1: the ceiling 65535, on `00 00`: `expected Err (LengthOutOfRange 0 "supported_signature_algorithms" 0 2 65534) but got Err (LengthOutOfRange ... 0 2 65535)`. | held in part; seen red when added |
+| C49 | Each of the seven extension types the library names is a whole token of Appendix B, by its name and its code. | `tls/test/codepoints_test.mdk`: "extensions: each extension type is a whole token of Appendix B" | E-M9: `keyShareExtension = 40`. `key_share: expected Some "key_share(40)" but got None`. On the vendored data: the ClientHello key shares, the ServerHello key shares and the HelloRetryRequest red in messages_test (`vendored: each ClientHello's key_share entry is the latest public key ...`). | held; re-run on this tree |
 
 ### `lib/messages.mdk`
 
@@ -184,19 +189,19 @@ bound of 10 times between two sizes and nothing else.
 | C51 | The writers keep the two arms disjoint: a ServerHello with the HelloRetryRequest random and a HelloRetryRequest with another random are refused. | `tls/test/messages_test.mdk`: "the writers keep the ServerHello and HelloRetryRequest arms disjoint" | M-M9a: `a HelloRetryRequest with another random: expected Err (6, "random", 32) but got Ok (Bytes "02000034...")`; M-M9b the converse. | held; seen red when added |
 | C52 | A ServerHello's `legacy_compression_method` other than 0 is `ForbiddenValue`. | `tls/test/messages_test.mdk`: "a ServerHello with the compression method 01 is refused beside the same ServerHello with 00" | M-M2: accepted, on the section 3 ServerHello with `01`: `expected Err (41, "legacy_compression_method", 1) but got Ok (ServerHelloMessage ...)`. | held; seen red when added |
 | C53 | Bounds of Appendix B.3 with erratum 8423: a ClientHello's extension block is at least 7 bytes; a CertificateRequest's at least 2 (erratum 5682 not applied); a session id is at most 32 bytes. | `tls/test/messages_test.mdk`: "a ClientHello's extension block holds 7 bytes at least"; "a CertificateRequest's extension block is 2 bytes at least"; "a ClientHello's session id is 32 bytes at most" | M-M6: floor 8, on a 7-byte block: `expected Ok [...] but got Err (LengthOutOfRange 45 "extensions" 7 8 65535)`. M-M11: floor 0, on an empty block: `expected Err (LengthOutOfRange 5 "extensions" 0 2 65535) but got Ok (CertificateRequestMessage ...)`. M-M5: ceiling 255, on a 33-byte id: `expected Err (LengthOutOfRange 38 "legacy_session_id" 33 0 32) but got Ok (ClientHelloMessage ...)`. | held; seen red when added |
-| C54 | A Finished is exactly the hash length the caller gives. | `tls/test/messages_test.mdk`: "Finished is exactly the hash length"; "a Finished is read at hash length 32, refused at 48" | M-M3: length not checked. `hash 48 on 36 bytes: expected Err (Truncated 4 "verify_data" 48 32) but got Ok (FinishedMessage ...)`; with a 31-byte and a 33-byte body, and the 10 vendored Finished, red. | held; seen red when added |
+| C54 | A Finished is exactly the hash length the caller gives. | `tls/test/messages_test.mdk`: "Finished is exactly the hash length"; "a Finished is read at hash length 32, refused at 48" | M-M3: length not checked. `hash 48 on 36 bytes: expected Err (Truncated 4 "verify_data" 48 32) but got Ok (FinishedMessage ...)`; with a 31-byte and a 33-byte body, and the vendored Finished messages, red. | held; seen red when added |
 | C55 | A KeyUpdate is 0 or 1; any other byte is `ForbiddenValue`. | `tls/test/messages_test.mdk`: "KeyUpdate is one byte, 0 or 1" | M-M4: 2 accepted, on `02`. `member 2 of 2: 02: expected Err (ForbiddenValue 4 "request_update" 2 "") but got Ok (KeyUpdateMessage UpdateRequested)`. | held; re-run on this tree |
-| C56 | No byte follows the last field of any message body, for each of the 40 vendored messages. | `tls/test/messages_test.mdk`: "each message with one byte appended inside its body" | M-M8: trailing bytes ignored (every `finish` a no-op). 40 of 40 vendored rows red. | held; seen red when added |
+| C56 | No byte follows the last field of any message body, for each of the 40 vendored messages. | `tls/test/messages_test.mdk`: "each message with one byte appended inside its body" | M-M8: trailing bytes ignored (every `finish` a no-op). Every vendored row red. | held; seen red when added |
 | C57 | A `cert_data` and a NewSessionTicket `ticket` are at least one byte. | `tls/test/messages_test.mdk`: "a Certificate entry's cert_data is 1 byte at least"; "a NewSessionTicket's ticket is 1 byte at least" | M-M7: an empty `cert_data` accepted: `expected Err (LengthOutOfRange 8 "cert_data" 0 1 16777215) but got Ok (CertificateMessage ...)`. M-M12: an empty ticket accepted: `expected Err (LengthOutOfRange 13 "ticket" 0 1 65535) but got Ok (NewSessionTicketMessage ...)`. | held; seen red when added |
-| C58 | All 40 vendored messages are read to the arm their header names and written back to the bytes of their frame (held in part: the field order of CertificateVerify only). | `tls/test/messages_test.mdk`: "the messages are read, each to the arm its header names"; "every message is rewritten by messageBytes to the bytes of its frame" | M-M10: CertificateVerify's signature written before its scheme. 5 of 40 red (messages 5, 21, 29, 32, 38). | held in part; seen red when added |
-| C59 | Each vendored ClientHello and ServerHello key share equals the RFC's public key block, and the HelloRetryRequest names group 0x0017. | `tls/test/messages_test.mdk`: "each ClientHello's key_share entry is the latest public key of the client before it"; "each ServerHello's key_share entry is the latest public key of the server before it"; "the HelloRetryRequest asks for group 0x0017" | E-M9 (above): the three tests red on this tree. E-M5: `the HelloRetryRequest: expected Ok 23 but got Err (Truncated 2 "key_exchange" 2 0)`. | held; re-run on this tree |
-| C60 | Every ServerHello and the HelloRetryRequest select 0x0304 through `versionSelected`. | `tls/test/messages_test.mdk`: "every ServerHello and the HelloRetryRequest select TLS 1.3" | E-M4 on the vendored data: all 6 red (`expected Ok 772 but got Err (PartialElement 0 "versions" 3 2)`). | held; seen red when added |
-| C61 | `messageOf` refuses a frame whose type byte is not its `msgType`'s code, or whose length is not the bytes after the header, as `UnusableField`. | `tls/test/messages_test.mdk`: "a frame whose header disagrees with its type or its length is refused" | M-M15: the type check removed. 50 of 51 pass, `a ClientHello header (01 00 00 20) on a frame of type Finished: expected Err (UnusableField 0 "msg_type" ...) but got Ok (FinishedMessage ...)`. M-M16: the length check removed: `a length of 5 over 32 bytes (14 00 00 05)` got Ok. | held; seen red when added |
-| C62 | `frameBytes`, and so `messageBytes`, refuses a body over its type's bound, and a message of exactly the bound is written and read back through a `Joiner`. | `tls/test/messages_test.mdk`: "a message of exactly its type's maxMessage is written and read back through a joiner, one byte over is refused by the writer" | M-M17: the bound removed from `frameBytes` (`len > maxMessage t` becomes `len > maxMessage t + 99999999`). 49 of 51 pass; `EncryptedExtensions of 65537 body bytes` and `32742 suites written` got Ok. | held; seen red when added |
-| C63 | A Certificate of 2^14 entries is read in linear time. | `tls/test/messages_test.mdk`: "scaling: a Certificate of 2^14 and one of 2^16 entries are read in linear time" | M-M13: the entries read by copying the rest of the list: 34.7x against 4.95x. | held; seen red when added |
-| C64 | Both cipher suites are rows of the B.4 table, and the two `request_update` values are Appendix B tokens. | `tls/test/codepoints_test.mdk`: "messages: each cipher suite is a row of the B.4 table"; "messages: each request_update value is a whole token of Appendix B" | C-M1: `tlsChacha20Poly1305Sha256 = 0x1304`: `TLS_CHACHA20_POLY1305_SHA256: expected True but got False`. C-M2: `update_requested` written as 02: `update_requested: expected True but got False`. | held; seen red when added |
+| C58 | All 40 vendored messages are read to the arm their header names and written back to the bytes of their frame (held in part: the field order of CertificateVerify only). | `tls/test/messages_test.mdk`: "the messages are read, each to the arm its header names"; "every message is rewritten by messageBytes to the bytes of its frame" | M-M10: CertificateVerify's signature written before its scheme. red on the vendored CertificateVerify rows only. | held in part; seen red when added |
+| C59 | The HelloRetryRequest names group 0x0017; each vendored ClientHello and ServerHello key share is found and compared with the RFC's public key block (held in part: E-M5 holds the group; E-M9 makes the extension not be found, and no control changes a compared byte). | `tls/test/messages_test.mdk`: "each ClientHello's key_share entry is the latest public key of the client before it"; "each ServerHello's key_share entry is the latest public key of the server before it"; "the HelloRetryRequest asks for group 0x0017" | E-M9 (above): the three tests red on this tree. E-M5: `the HelloRetryRequest: expected Ok 23 but got Err (Truncated 2 "key_exchange" 2 0)`. | held in part; re-run on this tree |
+| C60 | Every ServerHello and the HelloRetryRequest select 0x0304 through `versionSelected`. | `tls/test/messages_test.mdk`: "every ServerHello and the HelloRetryRequest select TLS 1.3" | E-M4 on the vendored data: red on each (`expected Ok 772 but got Err (PartialElement 0 "versions" 3 2)`). | held; seen red when added |
+| C61 | `messageOf` refuses a frame whose type byte is not its `msgType`'s code, or whose length is not the bytes after the header, as `UnusableField`. | `tls/test/messages_test.mdk`: "a frame whose header disagrees with its type or its length is refused" | M-M15: the type check removed. `a ClientHello header (01 00 00 20) on a frame of type Finished: expected Err (UnusableField 0 "msg_type" ...) but got Ok (FinishedMessage ...)`. M-M16: the length check removed: `a length of 5 over 32 bytes (14 00 00 05)` got Ok. | held; seen red when added |
+| C62 | `frameBytes`, and so `messageBytes`, refuses a body over its type's bound, and a message of exactly the bound is written and read back through a `Joiner`. | `tls/test/messages_test.mdk`: "a message of exactly its type's maxMessage is written and read back through a joiner, one byte over is refused by the writer" | M-M17: the bound removed from `frameBytes` (`len > maxMessage t` becomes `len > maxMessage t + 99999999`). `EncryptedExtensions of 65537 body bytes` and `32742 suites written` got Ok. | held; seen red when added |
+| C63 | A Certificate of 2^16 entries takes under 10 times as long to read as one of 2^14. | `tls/test/messages_test.mdk`: "scaling: a Certificate of 2^14 and one of 2^16 entries are read in linear time" | M-M13: the entries read by copying the rest of the list: 34.7x against 4.95x. | held; seen red when added |
+| C64 | Both cipher suites are rows of the B.4 table, and the two `request_update` values are Appendix B tokens (held in part: C-M1 changes `tlsChacha20Poly1305Sha256` only; the other suite has no control). | `tls/test/codepoints_test.mdk`: "messages: each cipher suite is a row of the B.4 table"; "messages: each request_update value is a whole token of Appendix B" | C-M1: `tlsChacha20Poly1305Sha256 = 0x1304`: `TLS_CHACHA20_POLY1305_SHA256: expected True but got False`. C-M2: `update_requested` written as 02: `update_requested: expected True but got False`. | held in part; seen red when added |
 
-### `test/boundary_test.mdk`
+### `tls/test/boundary_test.mdk`
 
 | # | Claim | Test: file and title words | Control: label, named input, seen red | Status |
 |---|---|---|---|---|
@@ -332,9 +337,10 @@ encoding it was asked to write, where the refused value would start.
 | `RecordTooLong` | `record_overflow` | a record over its type's limit (§ 5.1, § 5.2) |
 | `Unencodable`, `UnusableField` | `internal_error` | the codec's own caller gave a value a field cannot hold, bounds that cannot be used, or a `Frame` whose header disagrees with its type or length |
 
-The mapping follows RFC 8446 § 6 and the places its text names. The tests pin
-the mapping for `Duplicate` only (see "What is not claimed"). An unknown record
-content type is `unexpected_message` (§ 5).
+The mapping follows RFC 8446 § 6 and the places its text names. The test of
+`alertOf` asserts the alert of every class; only `Duplicate` has a control seen
+red (see "What is not claimed"). An unknown record content type is
+`unexpected_message` (§ 5).
 
 ### `tls/lib/wire.mdk`
 
@@ -364,9 +370,11 @@ window's start, naming `readItems`, so the loop always ends. `encodeAll` and
 `encodeEach` are the writing counterparts.
 
 The writers (`uint8Bytes` to `uint32Bytes`, `vectorBytes`, `uint16VectorBytes`)
-are total: a value its field cannot hold, a length outside its bounds, an
-element outside 0 to 65535 is `Unencodable`, never truncated or wrapped. A
-vector's encoding is built as a list of pieces joined once.
+never truncate or wrap: a value its field cannot hold, a length outside its
+bounds, an element outside 0 to 65535 is `Unencodable`. Bounds a writer cannot
+use (a floor below zero or above the ceiling, a ceiling over 2^32 - 1) give
+`UnusableField`, not `Unencodable`. A vector's encoding is built as a list of
+pieces joined once.
 
 ### `tls/lib/record.mdk`
 
@@ -414,15 +422,18 @@ refuses a body over `maxMessage` of its type.
 `maxMessage` is 2^16 bytes of body, and 2^18 for a Certificate. These bounds
 are this codec's policy and are not in the RFC: a legal EncryptedExtensions,
 NewSessionTicket or ClientHello can be longer, and the codec refuses it, in the
-reader and in the writer alike. They match the constants of Go 1.23.0's `crypto/tls` (`maxHandshake`
-65536 and `maxHandshakeCertificateMsg` 262144) and the 64 KiB of rustls
-0.23.12, read in copies of their sources fetched for this work (not in the tree); nothing here claims how either library
-behaves. What an OpenSSL 3.5.7 `s_server` does was observed once, on loopback: a ClientHello header announcing 131396 body bytes
-(the largest the RFC's vector bounds allow) was waited on, and one announcing
-131397 was refused at once with `illegal_parameter`
-("`excessive message size`"). So OpenSSL reads every legal ClientHello, which
-this codec does not: a ClientHello of about 32,752 cipher suites or more is
-legal and is refused here. No test holds the observation; the probe logs are not in the tree.
+reader and in the writer alike. Two other libraries have constants of the same
+size, in copies of their sources outside the tree: Go at go1.23.0 has
+`maxHandshake = 65536` and `maxHandshakeCertificateMsg = 262144`
+(`census/precedent/go_common.go`, lines 67 and 68), and rustls at 0.23.12 has
+`MAX_HANDSHAKE_SIZE = 0xffff` (`census/precedent/rustls_deframer.rs`, line
+721), both under `/var/tmp/medaka-sprints/tls-phase4-codec/`. Nothing here
+claims how either library behaves beyond those constants. An observation of
+OpenSSL 3.5.7's `s_server` on loopback is described in "What is not claimed".
+A ClientHello of 32,745 cipher suites or more is legal and is refused here: its
+smallest form (an empty session id, one compression method, the 7-byte floor of
+the extension block) has a body of 48 + 2 * s bytes, which is over 2^16 from
+s = 32,745.
 
 ### `tls/lib/extensions.mdk`
 
@@ -498,26 +509,27 @@ Editor's texts, whole and unmodified, with the ledger `tls/test/VECTORS.toml`
 (source `https://www.rfc-editor.org/rfc/`, licence "IETF Trust Legal Provisions
 (BCP 78)", and a row per file with its SHA-256 and byte count). Each file's
 copyright notice names BCP 78 and the IETF Trust's Legal Provisions
-(`grep -n "BCP 78" tls/test/vectors/*.txt`). The two files were downloaded from
-rfc-editor.org twice, once when vendored and once again later, both times with
-the SHA-256 the ledger holds; no test re-downloads them, and
+(`grep -n "BCP 78" tls/test/vectors/*.txt`). No test downloads them;
 `vector_provenance_test.mdk` compares the vendored files with the ledger.
 
 RFC 8448 is the oracle of the loader and of the tests of `record`, `handshake`
 and `messages`. The census of its text (527 labelled hex blocks, 41 records
 of which 14 are plaintext and 27 protected, 24 handshake payloads holding 40
 messages of which 39 are whole message blocks) is typed once in
-`testkit/rfc8448.mdk`, and the tests compare the loader's data with it. The
-census was made by an independent Python reader of the same text, which is not
-in the tree.
+`testkit/rfc8448.mdk`, and the tests compare the loader's data with it. A
+Python reader of the same text, outside the tree, also makes the census:
+`/var/tmp/medaka-sprints/tls-phase4-codec/census/rfc8448_census.py`, with its
+output in `rfc8448.out.txt` beside it.
 
 Errata. RFC 8446 erratum 8423 (verified) is applied: a ClientHello's extension
 block is `<7..2^16-1>`. Errata 5682 (a CertificateRequest's extension floor of
 0) and 5874 (zero-length application data) are held for document update and
 are not applied. RFC 8448's errata 5645 (X25519 private keys are clamped) and
 5720 (its ClientHellos offer DSA code points that RFC 8446 forbids) are held;
-the codec reads and keeps those code points. The errata lists were read from
-rfc-editor.org when the work was planned (not in the tree) and no test re-fetches them.
+the codec reads and keeps those code points. The errata lists the codec's
+choices rest on are in `errata.py` and its outputs `errata8446.out.txt` and
+`errata8448.out.txt`, outside the tree under
+`/var/tmp/medaka-sprints/tls-phase4-codec/census/`; no test fetches them.
 
 ## The project boundary
 
@@ -539,8 +551,7 @@ signatures are not in this project's codec at all.
 ## What is not claimed
 
 - **Constant time, or any timing property.** No claim of constant time is made
-  for anything in `tls/`. The codec reads what is sent in the clear, and every
-  function is variable time. The scaling rows hold a ratio between two sizes of one input,
+  for anything in `tls/`. The scaling rows hold a ratio between two sizes of one input,
   which is a bound on growth on one box, not a bound on any time.
 - **Security, validation, or audit by anyone else.** The codec judges syntax and
   the rules a message alone carries. No one outside the project has audited it.
@@ -574,24 +585,26 @@ signatures are not in this project's codec at all.
   structure here.
 - **The codec's size bounds of 2^16 and 2^18.** They are policy, not the RFC's
   (see `lib/handshake.mdk` above). A legal message over them, a ClientHello of
-  about 32,752 cipher suites or more included, is refused by the reader and by
-  the writer. The comparison with OpenSSL's bound is one observation (above),
-  held by no test.
-- **The OpenSSL comparison is a one-time observation, not a test.** OpenSSL 3.5.7 captures on loopback
-  (a plain handshake, a resumption with a ticket, a HelloRetryRequest, a
-  server that asks for a client certificate, KeyUpdate: 69 handshake messages
-  and 32 plaintext records) were read and rewritten byte for byte by this
-  codec, 40,000 mutations of real messages and records were compared with an
-  independent decoder written for the comparison, and a ClientHello written by
-  `messageBytes` was answered by `openssl s_server` with a ServerHello that this
-  codec reads. It was made once, by hand, and no test in the tree repeats it; the
-  probe files are not in the tree. Where the
-  codec and OpenSSL differ, each is defensible by the RFC: an alert record of
-  one or three bytes (here `decode_error`, OpenSSL's `unexpected_message`), a
-  message over its size bound (here `decode_error`, OpenSSL's
-  `illegal_parameter`), a zero-length handshake record before the ClientHello
-  (refused here, ignored by OpenSSL), and a repeated key-share group (refused
-  here; OpenSSL's server accepts it, the RFC's MAY).
+  32,745 cipher suites or more included (see `lib/handshake.mdk` above), is
+  refused by the reader and by the writer. The comparison with OpenSSL's bound
+  is one observation (below), held by no test.
+- **The OpenSSL comparison is a one-time observation, not a test.** The review
+  that read this codec observed OpenSSL 3.5.7 once, on loopback; no test in the
+  tree repeats it, and its files are outside the tree. In the review's scratch
+  directory `/var/tmp/medaka-scratch/claude-0/-root-medaka--claude-worktrees-shimmying-herding-shamir/5abf6824-ac87-4fbb-acdc-1c6f71ec05cb/scratchpad/ossl/`:
+  `run.sh` makes the captures (a plain handshake, a resumption with a ticket, a
+  HelloRetryRequest, a server that asks for a client certificate, KeyUpdate),
+  `s_ch131396.log` and `s_ch131397.log` are the `s_server` logs of a ClientHello
+  header announcing 131396 body bytes (the largest the RFC's vector bounds
+  allow: the server read on until the peer closed) and one announcing 131397
+  (refused at once with `illegal_parameter`, "excessive message size"), and
+  `../interop.sh` sends a ClientHello written by `messageBytes` to `s_server`.
+  The planner made two more captures, `census/openssl/probe.sh` with
+  `plain.msg` and `hrr.msg`, under `/var/tmp/medaka-sprints/tls-phase4-codec/`.
+  What this codec read from them is recorded in that directory's
+  `reports/REVIEW.md`, not here. Where this codec refuses an input, nothing
+  here states what OpenSSL or any other implementation does with it, and no
+  claim of agreement with one is made.
 - **E-U1, an equivalent-looking mutant that is not.** The ceiling of
   signature_algorithms is 2^16 - 2. Raised to 2^16 - 1, the one length it
   newly lets past the bounds check is 65535, which is odd, and the element-size
@@ -602,6 +615,31 @@ signatures are not in this project's codec at all.
   `PartialElement`. The tests pin the payload and the class, so the change is
   caught by the ledger row on `signatureSchemes` and by nothing that checks
   only the verdict or the alert.
+- **The parts of a row marked "held in part" that no control holds.** The test
+  passes on each; only what the row's control covers is held:
+  - C4: that `uint8`, `uint16` and `uint32` read big-endian (the control is
+    `uint24`);
+  - C11: that `uint16Bytes`, `uint24Bytes` and `uint32Bytes` refuse a value
+    their field cannot hold (the control is `uint8Bytes 256`);
+  - C12: that what is written reads back at each prefix width (the control
+    fixes the width at 2);
+  - C14: that a step consuming no byte is refused at the window's start, as
+    `UnusableField` naming `readItems`, and that each step reads one item. The
+    control shows only that without the check the test does not end;
+  - C29: that a zero-length alert record is `EmptyRecord`, and that other types
+    read empty (the control accepts a zero-length handshake);
+  - C35: that a bad header after a popped message is judged when it comes to the
+    front, and that an unassigned type is refused (the controls are
+    `message_hash(254)`, the split header and reserved 3);
+  - C48: that a signature_algorithms length above 2^16 - 2 is refused. E-U1
+    changes only the ceiling the error names, so the refusal itself has no
+    control; the claim made is the ceiling named;
+  - C59: that each vendored key share's bytes are compared with the RFC's
+    public key block. E-M9 makes the extension not be found; only the
+    HelloRetryRequest's group (E-M5) is a control of a value;
+  - C64: that the other cipher suite is a row of the B.4 table (the control
+    changes `tlsChacha20Poly1305Sha256`);
+  - C5, C21, C23 and C58: as their rows say.
 - **Rows no change turns red, or no change was run on.** Each of these passes,
   and no change made to a copy of the code is named that turns it red, so none
   is held:
@@ -616,7 +654,8 @@ signatures are not in this project's codec at all.
     ceiling both need one byte, so the row reads the same; it is red on other
     rows (Bounds 0..256 reading 2, `00 01` + 1, `ff ff ff` + 1), which no
     control names;
-  - that a 2^20-byte opaque vector is read in linear time (`wire_test.mdk`
+  - that a 2^20-byte opaque vector reads in under 10 times the time of one a
+    quarter its size (`wire_test.mdk`
     "scaling: a 2^20-byte opaque vector"): the row is one read, so no per-read
     copy can show there; and the same for W-M10 on that row;
   - that a vector whose three-byte prefix is 2^24 - 1 on a four-byte input is
