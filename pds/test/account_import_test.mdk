@@ -77,6 +77,7 @@ import serve.{
   admitAccountImport,
   hostedPasswordVerifies,
   newAccountFor,
+  skippedBlobLine,
 }
 import shell.account_add.{AccountAddRefusal(..), AddOutcome, runAccountAdd}
 import shell.account_export.{runAccountExport}
@@ -1133,6 +1134,20 @@ refusals scratch = [
       _ => False,
   ),
   (
+    "bundle-blob-bytes-fifo",
+    True,
+    didImported,
+    root => blobLeafFifo root "! -name '*.mime'",
+    isBlobEntryRefused,
+  ),
+  (
+    "bundle-blob-sidecar-fifo",
+    True,
+    didImported,
+    root => blobLeafFifo root "-name '*.mime'",
+    isBlobEntryRefused,
+  ),
+  (
     "blob-too-large",
     False,
     didImported,
@@ -1180,6 +1195,28 @@ refusals scratch = [
 isBundleRefused : ImportRefusal -> Bool
 isBundleRefused (ImportBundleRefused _) = True
 isBundleRefused _ = False
+
+-- The bundle refused naming an entry under its `blobs/` that is not a
+-- regular file.
+isBlobEntryRefused : ImportRefusal -> Bool
+isBlobEntryRefused (ImportBundleRefused message) =
+  contains "/blobs/" message && contains "is not a regular file" message
+isBlobEntryRefused _ = False
+
+-- What the start says of such an entry in a hosted account, which it skips
+-- rather than refuses: one line on stderr naming it.
+test "a start warns once per blob entry that is not a regular file, naming it" =
+  expectEqual
+    "serve: data/accounts/D/blobs/0a/0155 is not a regular file (a fifo, a socket or a device), so the blob it belongs to is not served; remove it, or put the blob's file there"
+    (skippedBlobLine "data/accounts/D/blobs/0a/0155")
+
+-- The first file under the bundle's `blobs/` that `find` selects with
+-- `predicate`, made a fifo in its place.
+blobLeafFifo : String -> String -> <Exec> Result String Unit
+blobLeafFifo root predicate = run "sh" [
+  "-c",
+  "f=$(find \{bundleHomeAt root}/blobs -type f \{predicate} ! -path '*/.staging/*' | sort | head -1) && rm -f \"$f\" && mkfifo \"$f\"",
+]
 
 -- The refusal row `name` makes, over a copy of the destination: the run is
 -- refused as the row says, and the tree, the lock included, is as it was.

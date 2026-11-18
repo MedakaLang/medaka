@@ -91,6 +91,7 @@ import shell.account_load.{
   loadCredential,
   loadRepo,
 }
+import shell.blobfile.{blobFileNonRegular}
 import shell.datadir.{
   DataDir(..),
   EntryKind(..),
@@ -442,7 +443,9 @@ blobBytesOf dir account =
 {- | The bundle of `did` under `exports`, admitted as the next start would
    admit the account: its shape first, then the kind of every entry the
    loaders open (so a fifo or a link out of the grant is refused by name and
-   never opened), the key, the listing, and the loaders under the key. -}
+   never opened), a blob entry that is not a regular file (which the loader
+   would drop without a word), the key, the listing, and the loaders under the
+   key. -}
 export
 loadBundle : DataDir e -> String -> <FileRead e> Result BundleFault ImportSource
 loadBundle exports did = do
@@ -459,6 +462,12 @@ loadBundle exports did = do
     Some message => Err (BundleUnfit message)
     None => Ok ()
   () <- mapErr BundleUnfit (accountEntriesRefusal home)
+  () <- match blobFileNonRegular home
+    path :: _ =>
+      Err
+        (BundleUnfit
+          "\{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to would be dropped; remove it, or put the blob's file there")
+    [] => Ok ()
   () <- mapErr BundleUnfit (requireRegularIn secrets "key.hex")
   key <- mapErr BundleUnfit (readSigningKeyAt (bundleKeyOf exports did))
   account <- mapErr BundleUnfit (bundleAccount bundle did)

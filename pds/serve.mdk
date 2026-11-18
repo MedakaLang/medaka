@@ -179,7 +179,7 @@ import lib.store.{
 }
 import lib.tid.{Tid, tidEncode}
 import net.{Listener, listenPort}
-import shell.blobfile.{blobFileSweepStaging}
+import shell.blobfile.{blobFileNonRegular, blobFileSweepStaging}
 import shell.crawl.{RelayTarget, makeRelayTarget, requestCrawl}
 import shell.datadir.{DataDir(..), dataDir, replaceDurablyIn}
 import shell.dirlock.{
@@ -1306,7 +1306,7 @@ hostAll hosting stores =
    after the banner, so that a log still begins by saying which build produced
    everything under it. -}
 configure : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String)
+  <Clock, FileRead "data/*", FileRead "secrets/accounts/*", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Rand, Sign "commit"> Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", StartupReport)
 configure parsed = do
   mode <- startMode parsed
   hostname <- required "--hostname" parsed
@@ -1408,13 +1408,21 @@ configure parsed = do
     relay,
     statsInterval,
     lock,
-    [
-      "serve: config accounts=\{intToString (hostingSize hosting)} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
-      "serve: data directory lock: \{lockOutcomeText lockOutcome}",
-      "serve: event log recovery: \{recoveryOutcome started.recovery}",
-      sessionSecretLine dir started.secretSource,
-      blobUsageLine hosting,
-    ],
+    StartupReport {
+      notes = [
+        "serve: config accounts=\{intToString (hostingSize hosting)} hostname=\{hostname} data=\{dataRoot dir} bind=\{listenAddress} trusted-proxy=\{yesNo (flag "--trusted-proxy" parsed)} appview=\{yesNo (isSome egress)} relay=\{yesNo (isSome relay)}",
+        "serve: data directory lock: \{lockOutcomeText lockOutcome}",
+        "serve: event log recovery: \{recoveryOutcome started.recovery}",
+        sessionSecretLine dir started.secretSource,
+        blobUsageLine hosting,
+      ],
+      warnings =
+        map
+          skippedBlobLine
+          (flatMap
+            (account => blobFileNonRegular (accountDataDir dir account))
+            accounts),
+    },
   )
 
 {- | How the data lock was taken, in the line `serve`, `upgrade-layout` and
@@ -1491,14 +1499,28 @@ versionString _ =
 banner : Unit -> <Stdout> Unit
 banner _ = putStrLn "serve: \{versionString ()}"
 
+-- | The start's report under the banner: the notes on stdout, and a warning
+-- on stderr for each thing the server holds and does not serve.
+data StartupReport = StartupReport {
+  notes : List String,
+  warnings : List String,
+}
+
 -- The configuration summary and the event-log recovery outcome, under the
--- banner and above the readiness line. `configure` rendered them; this only
--- writes them.
-startupLines : List String -> <Stdout> Unit
-startupLines [] = ()
-startupLines (line :: rest) =
-  let () = putStrLn line
-  startupLines rest
+-- banner and above the readiness line, then the warnings. `configure`
+-- rendered them; this only writes them.
+startupLines : StartupReport -> <Stderr, Stdout> Unit
+startupLines report =
+  let () = each putStrLn report.notes
+  each ePutStrLn report.warnings
+
+{- | The warning for an entry under an account's `blobs/` that is neither a
+   regular file nor a directory: the reader skips it without opening it, so
+   the blob it stands for is not served. -}
+export
+skippedBlobLine : String -> String
+skippedBlobLine path =
+  "serve: \{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to is not served; remove it, or put the blob's file there"
 
 -- The readiness line is flushed explicitly: stdout is block-buffered when it is
 -- a pipe or a file, and a supervisor that waits for this line before connecting
@@ -1633,13 +1655,13 @@ reportBeat (LockBeatFailed message) =
 reportBeat (LockLost message) =
   ePutStrLn "serve: data directory lock lost: \{message}"
 
-start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
+start : Result String (Server <Mint {"access", "refresh"}, Sign "commit">, Hosting, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", StartupReport) ->
   Serve "127.0.0.1" "data/*" <Mint {"access", "refresh"}, Sign "commit"> Unit
 start (Err message) = liftIO (u => abort "serve: \{message}")
-start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)) =
+start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, report)) =
   defer
     _ <- liftIO (u => banner ())
-    _ <- liftIO (u => startupLines lines)
+    _ <- liftIO (u => startupLines report)
     _ <- spawn (lockBeatLoop lock (servingStopping serving))
     listener <- liftIO (u => bindAddress port)
     bound server store dir serving relay statsInterval listener
