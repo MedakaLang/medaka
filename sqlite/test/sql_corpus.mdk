@@ -1257,14 +1257,17 @@ starJoinStatements = [
 
 -- # Refusal
 
+-- A script line that prints, with the output switched off around it: the
+-- shells that build the seeds also show their stdout, which a line that prints
+-- would add to.
+quietly : String -> String
+quietly line = join "\n" [".output /dev/null", line, ".output stdout"]
+
 -- A seed script whose damage needs `PRAGMA writable_schema`: `sqlite_master`
--- refuses that write unless `.dbconfig defensive off` came first, and the dot
--- command prints a line the output switch keeps out of the script's output.
+-- refuses that write unless `.dbconfig defensive off` came first.
 damagedSeed : String -> String -> String
 damagedSeed build damage = join "\n" [
-  ".output /dev/null",
-  ".dbconfig defensive off",
-  ".output stdout",
+  quietly ".dbconfig defensive off",
   build,
   "PRAGMA writable_schema=ON;",
   damage,
@@ -1312,7 +1315,8 @@ refusalSeeds = [
   ),
   (
     "walmode",
-    "PRAGMA journal_mode=WAL; CREATE TABLE t(a INT); INSERT INTO t VALUES (1);",
+    quietly "PRAGMA journal_mode=WAL;"
+      ++ "\nCREATE TABLE t(a INT); INSERT INTO t VALUES (1);",
   ),
   (
     "utf16",
