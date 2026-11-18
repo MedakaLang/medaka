@@ -357,9 +357,19 @@ schedule, and the record cipher. Signature verification handles only the
 server's public key, the signature and the transcript hash, so it can use
 plain variable-time arithmetic.
 
-Field arithmetic follows `pds/lib/field.mdk`: limbs stored as `Int`, computed
-as `U64` with `U64.mulWide` and explicit carries, because `Int` arithmetic
-checks for overflow and that check is a branch on its operands.
+Field arithmetic modulo 2^255 - 19 is `xcrypto/lib/field25519.mdk`: ten limbs of
+alternately 26 and 25 bits, held in `U64`, so that every limb product is one
+`U64` multiplication; the bounds table in its module doc argues that no sum or
+product wraps (the widest row is below 2^62). No secret passes through `Int`
+arithmetic, because `Int` arithmetic checks for overflow and that check is a
+branch on its operands. It is not the layout of `pds/lib/field.mdk`, five
+limbs of 52 bits (the last of 48) whose products come from `U64.mulWide` as register pairs and
+are added with an explicit carry: the same shape for this prime, five limbs of
+51 bits, needs that 128-bit accumulation, and the stdlib's `U64.addCarry` and
+`subBorrow` build their carry as a `Bool` with `||` and failed the audit in a
+scratch probe, so the carry would be hand-written and branch-free, more code to
+review. The ten-limb schedule is the one `xcrypto/lib/poly1305.mdk` already
+has, with five limbs of 26 bits in `U64`, which was reviewed.
 
 ### 5.3 Certificate validation
 
@@ -389,12 +399,17 @@ steps, and no branch, early exit or array index chosen by a secret. It is
 verified by a memcheck taint run, `xcrypto/testkit/ct_audit.mdk`, not by the
 PDS's IR audit: the probe is built natively at `-O2`, where every memcheck
 error is a finding, and at `-O0`, where each error's stack is read from the
-innermost frame outward, frames the compiler files under `program` (lifted
-local functions, initialisers, call helpers) other than the probe's `main`
-are passed over, and the error is a finding unless the first frame not passed
-over is the probe's `main` or a function of the probe's own module (an
-unknown frame, or a stack of passed-over frames alone, is a finding), because
-`-O2` turns a short branch into a `cmov` that memcheck does not report. A third check reads the kept IR of the `-O0` build for a
+innermost frame outward, only the slot and call helpers the compiler files
+under `program` are passed over, a lifted local function and a dictionary
+worker are owned by the module their name gives, and the error is a finding
+unless the first frame not passed over is the probe's `main` or a function of
+the probe's own module (any other frame, including a lambda or an initialiser
+filed under `program`, an unknown frame, or a stack of passed-over frames
+alone, is a finding), because `-O2` turns a short branch into a `cmov` that
+memcheck does not report. That rule is checked against a generated matrix of
+function kinds, call positions and inline depths
+(`xcrypto/test/ct_matrix_test.mdk`), not against cases chosen after each
+finding. A third check reads the kept IR of the `-O0` build for a
 division whose divisor is not a literal, in the direct-call closure of the
 audited modules. The run also gives a finding when the taint does not reach a
 probe's outputs. `xcrypto/README.md` states what each check holds, the toolchain it was
