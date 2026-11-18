@@ -473,8 +473,9 @@ removeEntry (DataDir root) name =
         fsync root
 
 {- | Remove `did`'s key and password under `keys`, then their directory, and
-   flush `keys` (T-5). A file already gone is a step already done; any other
-   name left in the directory is refused, naming it, and never removed. -}
+   flush `keys` (T-5). A file already gone is a step already done, and one
+   that cannot be removed is refused naming its path; any other name left in
+   the directory is refused, naming it, and never removed. -}
 removeSecrets : DataDir a ->
   String ->
   <FileRead a, FileWrite a> Result String Unit
@@ -496,7 +497,11 @@ removeSecrets (DataDir root) did = do
 
 removeIfPresent : (path : String) ->
   <FileRead path, FileWrite path> Result String Unit
-removeIfPresent path = if fileExists path then removeFile path else Ok ()
+removeIfPresent path =
+  if fileExists path then
+    mapErr (message => "cannot remove \{path}: \{message}") (removeFile path)
+  else
+    Ok ()
 
 -- # The verb
 

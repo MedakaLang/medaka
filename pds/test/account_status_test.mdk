@@ -65,7 +65,15 @@ import shell.layout.{
   tombstoneDid,
   tombstonesIn,
 }
-import test.{Expectation, expectAll, expectEach, expectEqual, expectTrue, fail}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectTextContainsAll,
+  expectTrue,
+  fail,
+}
 import test.vector_runner.{expectInScratch}
 import scratch_support.{fixtureKeyHex, mustAccount, run, treeRows}
 
@@ -1182,6 +1190,23 @@ test "T6, T8: a removal stopped inside the content or inside the secrets is fini
     secrets <- stoppedIn inSecrets
     secretsRead <- readBack inSecrets
     Ok ((content, contentRead), (secrets, secretsRead))))
+
+test "T-5: a key file the removal cannot unlink, here a directory in its place, refuses the step naming the file" = expectInScratch
+  (scratch =>
+    let key = "\{secretsOf scratch didB}/key.hex"
+    match (do
+      () <- threeHosted scratch
+      () <- removeFile key
+      () <- mkdirAll "\{key}/held"
+      Ok (verbIn scratch Delete didB))
+      Err message => fail message
+      Ok (Ok outcome) => fail "the run was not refused: \{debug outcome}"
+      Ok (Err refusal) =>
+        expectTextContainsAll
+          [
+            "removing the account's key and password failed: cannot remove \{key}: ",
+          ]
+          (accountStatusRefusalMessage refusal))
 
 test "DV2: a status write stopped before its rename is redone by a re-run, and the leftover is never read" = expectInScratch
   (scratch => expectEqual (Ok (

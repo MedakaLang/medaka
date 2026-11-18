@@ -911,8 +911,9 @@ transition's value (fs: `<a>status.tmp`, fsync, rename, fsync `<a>`).
    read of `<a>handle` through it is refused first, as a panic, by every verb and the start
    alike. A `<t>` made into a link by hand after T-2 is emptied by a resumed T-4 as found.
 5. **T-5:** `removeFile <sec>key.hex`, then `<sec>password`; a file already absent counts as
-   done. Then `removeDir <sec>` and `fsync secrets/accounts/`. A leftover name refuses, naming
-   it. This is LAST: the key signs nothing once the content is gone.
+   done, and one `removeFile` refuses stops the step naming its path. Then `removeDir <sec>`
+   and `fsync secrets/accounts/`. A leftover name refuses, naming it. This is LAST: the key
+   signs nothing once the content is gone.
 
 A partial T-4 leaves a subset of `<t>`'s entries. No reader opens any of them; only `status`
 and, until T-3, `genesis` are read.
