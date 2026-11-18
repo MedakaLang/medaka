@@ -111,11 +111,18 @@ queryTimeoutSeconds : Int
 queryTimeoutSeconds = 120
 
 -- The exit statuses the CLI answers with, written out here and not read from
--- `lib.dberror`, so a change of that table turns the rows red.  1, 11 and 26 are
--- `sqlite3`'s own for the same refusals; 10 and 69 have no `sqlite3` counterpart:
--- a host failure and a statement the library declines where `sqlite3` runs it.
+-- `lib.dberror`, so a change of that table turns the rows red.  1, 11, 19, 20 and
+-- 26 are `sqlite3`'s own for the same refusals; 10 and 69 have no `sqlite3`
+-- counterpart: a host failure and a statement the library declines where
+-- `sqlite3` runs it.
 sqlErrorCode : Int
 sqlErrorCode = 1
+
+constraintCode : Int
+constraintCode = 19
+
+mismatchCode : Int
+mismatchCode = 20
 
 corruptCode : Int
 corruptCode = 11
@@ -919,59 +926,62 @@ cliSelectExpectation cli mdb sdb = do
   Ok (expectAll diffs)
 
 -- ── section 5: REJECTIONS (clean error, no write) ────────────────────────
--- Each statement with the exit status of its class:
--- 19 a constraint, 20 a datatype mismatch, 69 a refusal by design, 1 the rest.
+-- Each statement with the exit status of its class: a constraint, a datatype
+-- mismatch, a refusal by design, or a wrong statement.
 dmlRejectSeedSql : String
 dmlRejectSeedSql =
   "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n INTEGER); INSERT INTO t VALUES (1,'a',10),(2,'b',20);"
 
 dmlRejects : List (String, Int)
 dmlRejects = [
-  ("INSERT INTO t VALUES (1, 'dup', 1)", 19),
-  ("INSERT INTO t (id, name) VALUES (2, 'dup')", 19),
-  ("INSERT INTO t (n) VALUES (5)", 19),
-  ("INSERT INTO t VALUES (3, NULL, 1)", 19),
-  ("INSERT INTO t (id, name) VALUES ('abc', 'x')", 20),
-  ("UPDATE t SET name = NULL WHERE id = 1", 19),
-  ("UPDATE t SET id = 9 WHERE id = 1", 69),
-  ("INSERT INTO t VALUES (3, 'c')", 1),
-  ("INSERT INTO t VALUES (3, 'c', 1, 2)", 1),
-  ("INSERT INTO t (id, name) VALUES (3)", 1),
-  ("INSERT INTO t (nosuch) VALUES (1)", 1),
-  ("INSERT INTO t (id, id) VALUES (3, 4)", 69),
-  ("INSERT INTO nosuch VALUES (1)", 1),
-  ("UPDATE t SET nosuch = 1", 1),
-  ("UPDATE nosuch SET n = 1", 1),
-  ("DELETE FROM nosuch", 1),
-  ("DELETE FROM t WHERE nosuch = 1", 1),
-  ("INSERT INTO t VALUES (3, name, 1)", 1),
-  ("CREATE TABLE t (a INTEGER)", 1),
-  ("CREATE TABLE T (a INTEGER)", 1),
-  ("DROP TABLE t", 1),
-  ("ALTER TABLE t ADD COLUMN x INTEGER", 1),
-  ("CREATE INDEX i ON t(name)", 1),
-  ("CREATE TABLE u (a INTEGER) WITHOUT ROWID", 1),
-  ("CREATE TABLE u (k TEXT PRIMARY KEY)", 1),
-  ("CREATE TABLE u (a INTEGER DEFAULT 1)", 1),
-  ("CREATE TABLE u (a INTEGER, UNIQUE(a))", 1),
-  ("CREATE TABLE u (a INTEGER CHECK (a > 0))", 1),
-  ("CREATE TABLE u (a TEXT COLLATE NOCASE)", 1),
-  ("CREATE TABLE u (a INTEGER PRIMARY KEY AUTOINCREMENT)", 1),
-  ("CREATE TABLE u (a INTEGER, b INTEGER, PRIMARY KEY (a, b))", 1),
-  ("CREATE TABLE u (a INTEGER, FOREIGN KEY (a) REFERENCES t(id))", 1),
-  ("CREATE TABLE u (a INTEGER, a TEXT)", 1),
-  ("CREATE TABLE u (a INTEGER) STRICT", 1),
-  ("CREATE TEMP TABLE u (a INTEGER)", 1),
-  ("CREATE TABLE temp.u (a INTEGER)", 1),
-  ("CREATE TABLE u AS SELECT * FROM t", 1),
-  ("INSERT INTO t SELECT * FROM t", 1),
-  ("INSERT OR REPLACE INTO t VALUES (1, 'x', 1)", 1),
-  ("UPDATE t SET n = 1 LIMIT 1", 1),
-  ("DELETE FROM t ORDER BY id", 1),
-  ("TRUNCATE t", 1),
-  ("SELEC * FROM t", 1),
-  ("UPDATE t SET n = 0 WHERE id IN (SELECT id FROM t)", 69),
-  ("DELETE FROM t WHERE id NOT IN (SELECT id FROM t)", 69),
+  ("INSERT INTO t VALUES (1, 'dup', 1)", constraintCode),
+  ("INSERT INTO t (id, name) VALUES (2, 'dup')", constraintCode),
+  ("INSERT INTO t (n) VALUES (5)", constraintCode),
+  ("INSERT INTO t VALUES (3, NULL, 1)", constraintCode),
+  ("INSERT INTO t (id, name) VALUES ('abc', 'x')", mismatchCode),
+  ("UPDATE t SET name = NULL WHERE id = 1", constraintCode),
+  ("UPDATE t SET id = 9 WHERE id = 1", unsupportedCode),
+  ("INSERT INTO t VALUES (3, 'c')", sqlErrorCode),
+  ("INSERT INTO t VALUES (3, 'c', 1, 2)", sqlErrorCode),
+  ("INSERT INTO t (id, name) VALUES (3)", sqlErrorCode),
+  ("INSERT INTO t (nosuch) VALUES (1)", sqlErrorCode),
+  ("INSERT INTO t (id, id) VALUES (3, 4)", unsupportedCode),
+  ("INSERT INTO nosuch VALUES (1)", sqlErrorCode),
+  ("UPDATE t SET nosuch = 1", sqlErrorCode),
+  ("UPDATE nosuch SET n = 1", sqlErrorCode),
+  ("DELETE FROM nosuch", sqlErrorCode),
+  ("DELETE FROM t WHERE nosuch = 1", sqlErrorCode),
+  ("INSERT INTO t VALUES (3, name, 1)", sqlErrorCode),
+  ("CREATE TABLE t (a INTEGER)", sqlErrorCode),
+  ("CREATE TABLE T (a INTEGER)", sqlErrorCode),
+  ("DROP TABLE t", sqlErrorCode),
+  ("ALTER TABLE t ADD COLUMN x INTEGER", sqlErrorCode),
+  ("CREATE INDEX i ON t(name)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER) WITHOUT ROWID", sqlErrorCode),
+  ("CREATE TABLE u (k TEXT PRIMARY KEY)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER DEFAULT 1)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER, UNIQUE(a))", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER CHECK (a > 0))", sqlErrorCode),
+  ("CREATE TABLE u (a TEXT COLLATE NOCASE)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER PRIMARY KEY AUTOINCREMENT)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER, b INTEGER, PRIMARY KEY (a, b))", sqlErrorCode),
+  (
+    "CREATE TABLE u (a INTEGER, FOREIGN KEY (a) REFERENCES t(id))",
+    sqlErrorCode,
+  ),
+  ("CREATE TABLE u (a INTEGER, a TEXT)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER) STRICT", sqlErrorCode),
+  ("CREATE TEMP TABLE u (a INTEGER)", sqlErrorCode),
+  ("CREATE TABLE temp.u (a INTEGER)", sqlErrorCode),
+  ("CREATE TABLE u AS SELECT * FROM t", sqlErrorCode),
+  ("INSERT INTO t SELECT * FROM t", sqlErrorCode),
+  ("INSERT OR REPLACE INTO t VALUES (1, 'x', 1)", sqlErrorCode),
+  ("UPDATE t SET n = 1 LIMIT 1", sqlErrorCode),
+  ("DELETE FROM t ORDER BY id", sqlErrorCode),
+  ("TRUNCATE t", sqlErrorCode),
+  ("SELEC * FROM t", sqlErrorCode),
+  ("UPDATE t SET n = 0 WHERE id IN (SELECT id FROM t)", unsupportedCode),
+  ("DELETE FROM t WHERE id NOT IN (SELECT id FROM t)", unsupportedCode),
 ]
 
 checkReject : String ->
@@ -1315,13 +1325,11 @@ refuseNonTable cli db seed kind entry = do
             (_ =>
               "error: cannot mutate: database has a \{kind} named \{entry} (would be silently dropped)")
             nonTableWrites))
-        (join "\n" (flatMap ((_, _, err) => outLines err) said)),
+        (join "\n" (flatMap (r => outLines (saidErr r)) said)),
       expectEqual
         (map (_ => unsupportedCode) nonTableWrites)
-        (map ((code, _, _) => code) said),
-      expectEqual
-        (map (_ => "") nonTableWrites)
-        (map ((_, out, _) => out) said),
+        (map saidCode said),
+      expectEqual (map (_ => "") nonTableWrites) (map saidOut said),
       expectSatisfies unchangedProperty (u => u) (before == after),
       expectEqual "ok" (trim ic),
     ])
@@ -1473,6 +1481,12 @@ saidText (_, out, err) = out ++ err
 
 saidCode : (Int, String, String) -> Int
 saidCode (code, _, _) = code
+
+saidOut : (Int, String, String) -> String
+saidOut (_, out, _) = out
+
+saidErr : (Int, String, String) -> String
+saidErr (_, _, err) = err
 
 addColumnResult : Unit -> <Exec, FileRead, IO> Result String (List String)
 addColumnResult () = do
@@ -1972,42 +1986,78 @@ seedFactsFacts () = do
       "-c", seedFactsScript, "sh", dir, seedBlob
     ])
 
--- The fields of one seed's line; a missing field reads as `?`.
-factAt : Int -> List String -> String
-factAt i fs = optionOr "?" (get i fs)
+-- What `sqlite3` answered for one seed; a field it could not answer (`?`, or a
+-- short line) is `None`.
+data SeedFacts = SeedFacts {
+  factSeed : String,
+  factIndexes : Option String,
+  factCollations : Option String,
+  factDefaults : Option String,
+  factEntries : Option String,
+  factJournal : Option String,
+  factEncoding : Option String,
+  factIntegrity : Option String,
+}
 
-holdsCount : String -> Bool
-holdsCount n = n /= "0" && n /= "?"
+-- The tab-separated line of `seedFactsScript`, read once.
+parseSeedFacts : List String -> SeedFacts
+parseSeedFacts fs = SeedFacts {
+  factSeed = optionOr "" (get 0 fs),
+  factIndexes = answered (get 1 fs),
+  factCollations = answered (get 2 fs),
+  factDefaults = answered (get 3 fs),
+  factEntries = answered (get 4 fs),
+  factJournal = answered (get 5 fs),
+  factEncoding = answered (get 6 fs),
+  factIntegrity = answered (get 7 fs),
+}
+
+answered : Option String -> Option String
+answered (Some "?") = None
+answered a = a
+
+holdsCount : Option String -> Bool
+holdsCount None = False
+holdsCount (Some n) = n /= "0"
 
 -- A write-ahead log or a text encoding other than UTF-8: the library cannot
 -- open the seed.
-seedUnopenable : List String -> Bool
-seedUnopenable fs =
-  factAt 5 fs == "wal" || not (any (== factAt 6 fs) ["UTF-8", "?"])
+seedUnopenable : SeedFacts -> Bool
+seedUnopenable f =
+  f.factJournal == Some "wal"
+    || (match f.factEncoding
+      None => False
+      Some enc => enc /= "UTF-8")
 
-seedWriteBlocked : List String -> Bool
-seedWriteBlocked fs =
-  any holdsCount (map (i => factAt i fs) [1, 2, 3, 4]) || seedUnopenable fs
+seedWriteBlocked : SeedFacts -> Bool
+seedWriteBlocked f =
+  any holdsCount [
+      f.factIndexes,
+      f.factCollations,
+      f.factDefaults,
+      f.factEntries,
+    ]
+    || seedUnopenable f
 
 -- Each seed: listed in `writeBlockedSeeds` exactly when `sqlite3` shows it holds
 -- one of the things the library refuses to write over; listed in
 -- `unopenableSeeds` exactly when it is a log or not UTF-8; listed in
 -- `corruptSeeds` exactly when `integrity_check` does not answer `ok`.
-seedFactRow : List String -> List (String, Expectation)
-seedFactRow fs =
-  let n = factAt 0 fs
+seedFactRow : SeedFacts -> List (String, Expectation)
+seedFactRow f =
+  let n = f.factSeed
   [
     (
       "seed \{n}: writeBlockedSeeds",
-      expectEqual (seedWriteBlocked fs) (any (== n) writeBlockedSeeds),
+      expectEqual (seedWriteBlocked f) (any (== n) writeBlockedSeeds),
     ),
     (
       "seed \{n}: unopenableSeeds",
-      expectEqual (seedUnopenable fs) (any (== n) unopenableSeeds),
+      expectEqual (seedUnopenable f) (any (== n) unopenableSeeds),
     ),
     (
       "seed \{n}: corruptSeeds",
-      expectEqual (factAt 7 fs /= "ok") (any (== n) corruptSeeds),
+      expectEqual (f.factIntegrity /= Some "ok") (any (== n) corruptSeeds),
     ),
   ]
 
@@ -2020,8 +2070,8 @@ gradeSeedFacts : Result String String -> Expectation
 gradeSeedFacts (Err e) =
   Fail e "the seed facts ran" "the seed facts did not run"
 gradeSeedFacts (Ok out) =
-  let rows = map (split "\t") (outLines out)
-  let names = map (factAt 0) rows
+  let rows = map (l => parseSeedFacts (split "\t" l)) (outLines out)
+  let names = map (f => f.factSeed) rows
   expectAll [
     expectEqual (length corpusSeeds) (length rows),
     seedListRow names writeBlockedSeeds,
@@ -2675,6 +2725,12 @@ scriptTest script needles = match mainBin ()
   Err e => Fail e "the CLI built" "the CLI did not build"
   Ok cli => gradeScript needles (scriptFacts cli script)
 
+-- Runs the CLI with `args`, then prints `<tag>=<its exit status>` and what it
+-- said on both streams.
+captureExit : String -> String -> String
+captureExit tag args =
+  "set +e; out=$(\"$d/cli\" \{args} 2>&1); echo \"\{tag}=$?\"; echo \"$out\""
+
 -- S0: a database the writer can read but not write is refused (a rename needs
 -- only the directory, so the commit opens the file itself)
 permScript : String
@@ -2711,7 +2767,7 @@ test "commit: a symbolic link is refused when the directory chain cannot be reso
 -- S1: a link whose target is the staging name must not cost the database
 selfStageScript : String
 selfStageScript =
-  "sqlite3 \"$d/c.db.medaka-staged\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; ln -s c.db.medaka-staged \"$d/c.db\"; set +e; out=$(\"$d/cli\" \"$d/c.db\" 'INSERT INTO t VALUES (2)' 2>&1); echo \"exit=$?\"; echo \"$out\"; if [ -f \"$d/c.db.medaka-staged\" ]; then echo database-kept; else echo DATABASE-GONE; fi; sqlite3 \"$d/c.db.medaka-staged\" 'SELECT count(*) FROM t'"
+  "sqlite3 \"$d/c.db.medaka-staged\" 'CREATE TABLE t(a); INSERT INTO t VALUES (1);'; ln -s c.db.medaka-staged \"$d/c.db\"; \{captureExit "exit" "\"$d/c.db\" 'INSERT INTO t VALUES (2)'"}; if [ -f \"$d/c.db.medaka-staged\" ]; then echo database-kept; else echo DATABASE-GONE; fi; sqlite3 \"$d/c.db.medaka-staged\" 'SELECT count(*) FROM t'"
 
 test "commit: a link to the staging name is refused without deleting the database" = scriptTest
   selfStageScript
@@ -2720,8 +2776,7 @@ test "commit: a link to the staging name is refused without deleting the databas
 -- S1: a device node is not a database
 deviceScript : String
 deviceScript =
-  rootGuard
-    ++ "mknod \"$d/dev.db\" c 1 3; set +e; out=$(\"$d/cli\" \"$d/dev.db\" 'CREATE TABLE t(a)' 2>&1); echo \"exit=$?\"; echo \"$out\"; if [ -c \"$d/dev.db\" ]; then echo node-kept; else echo NODE-REPLACED; fi"
+  "\{rootGuard}mknod \"$d/dev.db\" c 1 3; \{captureExit "exit" "\"$d/dev.db\" 'CREATE TABLE t(a)'"}; if [ -c \"$d/dev.db\" ]; then echo node-kept; else echo NODE-REPLACED; fi"
 
 -- (Refused either by the commit, "not a regular file", or earlier by the read of a
 -- node the file system will not open, as on a mount that forbids device nodes: the node is kept.)
@@ -2896,11 +2951,18 @@ test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is
 -- The corpus's `corruptindex` seed: `sqlite3` builds `t` with index `ib`, then
 -- points `ib` at another table's index, whose entry for 'y' names rowid 7, a
 -- row `t` does not have.  `sqlite3` refuses the seek through it as malformed
--- (11); the CLI refuses it too, with the corruption's text, where it once
--- scanned instead and answered `2`.
+-- (11); the CLI refuses it too, with the corruption's text, and never answers
+-- from a scan.
 corruptSeekScript : String
-corruptSeekScript =
-  "cat > \"$d/seed.sql\" <<'SEED'\n\{optionOr "" (seedScript "corruptindex")}\nSEED\nsqlite3 \"$d/s.db\" < \"$d/seed.sql\" > /dev/null; cp \"$d/s.db\" \"$d/c.db\"; q=\"SELECT a FROM t WHERE b = 'y'\"; s=0; sqlite3 \"$d/s.db\" \"$q\" > /dev/null 2>&1 || s=$?; echo \"sqlite3-exit=$s\"; set +e; out=$(\"$d/cli\" \"$d/c.db\" \"$q\" 2>&1); echo \"cli-exit=$?\"; echo \"$out\""
+corruptSeekScript = join "\n" [
+  "cat > \"$d/seed.sql\" <<'SEED'",
+  optionOr "" (seedScript "corruptindex"),
+  "SEED",
+  "sqlite3 \"$d/s.db\" < \"$d/seed.sql\" > /dev/null; cp \"$d/s.db\" \"$d/c.db\"",
+  "q=\"SELECT a FROM t WHERE b = 'y'\"",
+  "s=0; sqlite3 \"$d/s.db\" \"$q\" > /dev/null 2>&1 || s=$?; echo \"sqlite3-exit=$s\"",
+  captureExit "cli-exit" "\"$d/c.db\" \"$q\"",
+]
 
 test "a seek through a corrupt index is refused, as sqlite3 refuses it, and never answered from a scan" = scriptTest
   corruptSeekScript
@@ -2991,7 +3053,7 @@ test "no arguments exits 1 with the usage line on stderr, and a missing table ex
   usageScript
   [
     "sqlite3 missing table: \{intToString sqlErrorCode}\n",
-    "no arguments: cli=1 stdout=0 stderr-usage=1\n",
+    "no arguments: cli=\{intToString sqlErrorCode} stdout=0 stderr-usage=1\n",
     "missing table: cli=\{intToString sqlErrorCode} stdout=0 stderr-line=1\n",
   ]
 
@@ -3067,28 +3129,39 @@ keptStatement seed statement sqlite cli label = [
 
 -- One reason per label, the kept divergences of section 10.
 keptReasons : List (String, String)
-keptReasons = [
-  ("K1", "an IoError exits 10 where sqlite3 exits 8 or 1"),
-  (
-    "K2",
-    "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (1) and checks the argument count of some functions and not all",
-  ),
-  ("K3", "a statement declined by design (69) where sqlite3 refuses it with 1"),
-  ("K4", "an ambiguous name exits 1 with the text unknown column"),
-  ("K5", "a write to an inaccessible path exits 1"),
-  (
-    "K6",
-    "a table the catalog cannot read is declined (69) where sqlite3 says 11",
-  ),
-  (
-    "K7",
-    "a by-design blocker answers before the statement is read, where sqlite3 says 1, 11, 19 or 20",
-  ),
-  (
-    "K8",
-    "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (11), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
-  ),
-]
+keptReasons =
+  let code = intToString
+  [
+    (
+      "K1",
+      "an IoError exits \{code ioErrorCode} where sqlite3 exits 8 or \{code sqlErrorCode}",
+    ),
+    (
+      "K2",
+      "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (\{code sqlErrorCode}) and checks the argument count of some functions and not all",
+    ),
+    (
+      "K3",
+      "a statement declined by design (\{code unsupportedCode}) where sqlite3 refuses it with \{code sqlErrorCode}",
+    ),
+    (
+      "K4",
+      "an ambiguous name exits \{code sqlErrorCode} with the text unknown column",
+    ),
+    ("K5", "a write to an inaccessible path exits \{code sqlErrorCode}"),
+    (
+      "K6",
+      "a table the catalog cannot read is declined (\{code unsupportedCode}) where sqlite3 says \{code corruptCode}",
+    ),
+    (
+      "K7",
+      "a by-design blocker answers before the statement is read, where sqlite3 says \{code sqlErrorCode}, \{code corruptCode}, \{code constraintCode} or \{code mismatchCode}",
+    ),
+    (
+      "K8",
+      "a corrupt index is noticed only by a seek: a statement sqlite3 answers from the index alone is refused (\{code corruptCode}), a read that does not seek answers, and the planner seeks on the first equality conjunct only",
+    ),
+  ]
 
 -- The statements on which the CLI and `sqlite3` differ and the design keeps it.
 keptDivergences : List Kept

@@ -288,9 +288,10 @@ seekTableRow db name target = do
 --   so there is no user-facing case-fold to honour here.
 export
 findIndex : Db -> String -> Result DbError C.SchemaEntry
-findIndex db name = match find (isIndexNamed name) (C.entries (dbCatalog db))
-  Some e => Ok e
-  None => Err (SqlError "index not found: \{name}")
+findIndex db name =
+  toResult
+    (SqlError "index not found: \{name}")
+    (find (isIndexNamed name) (C.entries (dbCatalog db)))
 
 isIndexNamed : String -> C.SchemaEntry -> Bool
 isIndexNamed name e = e.etype == "index" && e.ename == name

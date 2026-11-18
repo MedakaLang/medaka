@@ -98,7 +98,7 @@ import bytebuilder.{
 }
 import bytes.{Bytes, fromArray, fromU8Array}
 import list.{reverse, get, sortBy}
-import lib.dberror.{DbError(..), mapMessage}
+import lib.dberror.{DbError(..), prefixed}
 import lib.header.{magicBytes}
 import lib.varint.{sqVarintBytes}
 import lib.overflow.{
@@ -573,7 +573,7 @@ rowidFor None autoRowid _ = Ok autoRowid
 rowidFor (Some p) _ cells = match get p cells
   None => Err (SqlError "IPK column index out of range for row")
   Some (CInt v) => Ok v
-  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
+  Some (CInt64 x) => Err (W.rowidRangeError x)
   Some CNull =>
     Err (Mismatch "INTEGER PRIMARY KEY column must be a non-NULL integer")
   Some _ => Err (Mismatch "INTEGER PRIMARY KEY column must be an integer")
@@ -747,9 +747,7 @@ buildTablePages : Int ->
   List (List (Int, Array Int, Array Int)) ->
   Result DbError (List (Array Int))
 buildTablePages _basePage [single] = do
-  leaf <- mapErr
-    (mapMessage (e => "data page: \{e}"))
-    (buildLeafPage 0 (map prowCell single))
+  leaf <- mapErr (prefixed "data page") (buildLeafPage 0 (map prowCell single))
   Ok [leaf]
 buildTablePages basePage batches = do
   let nLeaves = length batches
@@ -758,7 +756,7 @@ buildTablePages basePage batches = do
   let entries = interiorEntries batches (basePage + 1) []
   let rightmost = basePage + nLeaves
   interior <- mapErr
-    (mapMessage (e => "interior page: \{e}"))
+    (prefixed "interior page")
     (buildInteriorPage entries rightmost)
   Ok (interior :: leafPages)
 
@@ -857,7 +855,7 @@ assembleImageWithIndexes plans indexPlans = do
   tablePages <- buildAllTablePages plans 2 []
   indexPages <- buildAllIndexPages indexPlans []
   page1 <- mapErr
-    (mapMessage (e => "sqlite_master overflow: \{e}"))
+    (prefixed "sqlite_master overflow")
     (buildLeafPage fileHeaderSize (map prowCell masterRows))
   let fileHdr = buildFileHeader (endPage - 1)
   let _ = blit fileHdr 0 page1 0 fileHeaderSize
@@ -985,7 +983,7 @@ buildLeafPages : List (List (Int, Array Int, Array Int)) ->
 buildLeafPages [] _ acc = Ok (reverse acc)
 buildLeafPages (b :: rest) pageNum acc = do
   page <- mapErr
-    (mapMessage (e => "data page \{intToString pageNum}: \{e}"))
+    (prefixed "data page \{intToString pageNum}")
     (buildLeafPage 0 (map prowCell b))
   buildLeafPages rest (pageNum + 1) (page :: acc)
 
@@ -1108,9 +1106,7 @@ buildAllIndexPages : List (String, String, String, List (Array Int)) ->
   Result DbError (List (Array Int))
 buildAllIndexPages [] acc = Ok (reverse acc)
 buildAllIndexPages ((_, _, _, cells) :: rest) acc = do
-  page <- mapErr
-    (mapMessage (e => "index page: \{e}"))
-    (buildIndexLeafPage cells)
+  page <- mapErr (prefixed "index page") (buildIndexLeafPage cells)
   buildAllIndexPages rest (page :: acc)
 
 -- The five sqlite_master columns of an index row: type='index', the index name,

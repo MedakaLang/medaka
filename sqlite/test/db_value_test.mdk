@@ -1,6 +1,6 @@
 -- | In-language test for the database VALUE: `Db` is built from `Bytes`, the
 --   empty `Bytes` and `emptyDb` are the same database, every builder answers
---   `Result String Bytes`, and an image that does not read is refused with the
+--   `Result DbError Bytes`, and an image that does not read is refused with the
 --   class whose code `sqlite3` exits with on the same bytes.
 --
 -- `emptyDb`'s bytes are checked against the real `sqlite3` by the
@@ -128,13 +128,13 @@ test "a builder image of one table round-trips through fromBytes and the catalog
 
 -- An image `fromBytes` refuses, as the class and its code; `Ok` for one it reads.
 refusedAs : Option Bytes -> Result (DbError, Int) Unit
-refusedAs None = Err (Internal "the image did not patch", 0)
+refusedAs None = Err unpatched
 refusedAs (Some img) = mapErr withCode (refusal img)
 
 -- The rows of table `t` in an image `fromBytes` reads, as the class and its
 -- code of the scan's refusal.
 scanRefusedAs : Option Bytes -> Result (DbError, Int) Int
-scanRefusedAs None = Err (Internal "the image did not patch", 0)
+scanRefusedAs None = Err unpatched
 scanRefusedAs (Some img) = mapErr withCode (do
   d <- fromBytes img
   rows <- scanTableRows d "t"
@@ -142,6 +142,11 @@ scanRefusedAs (Some img) = mapErr withCode (do
 
 withCode : DbError -> (DbError, Int)
 withCode e = (e, resultCode e)
+
+-- What a row reads when the fixture's image did not patch: an internal fault,
+-- never a class a row expects.
+unpatched : (DbError, Int)
+unpatched = withCode (Internal "the image did not patch")
 
 -- The first `n` bytes of the one-table image.
 prefixOf : Int -> Option Bytes
@@ -211,10 +216,7 @@ builtPatchedAll ps = match builtImage
   Err _ => None
 
 patchedAll : List (Int, Int) -> Bytes -> Option Bytes
-patchedAll [] b = Some b
-patchedAll ((offset, v) :: rest) b = do
-  b2 <- patched offset v b
-  patchedAll rest b2
+patchedAll ps b0 = foldThen (b (offset, v) => patched offset v b) b0 ps
 
 -- The code of the class of an image `fromBytes` or the scan of `t` refuses, and
 -- the number of rows when neither does.
@@ -223,9 +225,8 @@ scanCode img = mapErr snd (scanRefusedAs img)
 
 -- A header `sqlite3` calls "not a database" (26) is `NotADatabase` whether or
 -- not its 100 bytes parse.  A write version of 3 and a read version of 0 are
--- no refusal, and the page-count field, which `sqlite3` checks against the file
--- (11 for 9 and 9999 here), is not read, so the image answers.  Measured with
--- `sqlite3` 3.46.1 on a real two-page file with the same bytes patched.
+-- no refusal, and the page-count field, which `sqlite3` checks against the file,
+-- is not read, so the image answers.
 test "fromBytes refuses a header sqlite3 calls not-a-database, whether or not it parses" = expectAll
   [
     expectEqual (Err 26) (scanCode (builtPatchedAll [(16, 3), (17, 232)])),

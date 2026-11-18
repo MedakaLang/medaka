@@ -16,6 +16,7 @@ import test.{
   expectFalse,
   expectTrue,
 }
+import test.dbfix.{expectErrClass}
 import test.ddl_shapes.{
   bareRefusedColumnNames,
   bareRefusedTableNames,
@@ -58,7 +59,7 @@ import lib.catalog.{
   tables,
   unreadableTables,
 }
-import lib.dberror.{DbError(..), resultCode}
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..), Collation(..)}
 import list.{get, head, nub, replicate}
 import string.{contains}
@@ -1001,12 +1002,6 @@ test "tableNamed folds case and keeps the stored name, page and text" =
       summary
       (tableNamed (catalogOf [tableEntry "Users" 2 (userSql "Users")]) "uSERS"))
 
--- A lookup the catalog refuses, as its class's code and whether the message
--- holds `needle`: the code tells the classes apart, the text is for a person.
-refusal : String -> Result DbError Table -> (Int, Bool)
-refusal needle (Err e) = (resultCode e, contains needle (display e))
-refusal _ (Ok _) = (0, False)
-
 test "a name that is no table is a SqlError naming it" =
   expectEqual
     (Err (SqlError "table not found: nope"))
@@ -1086,10 +1081,11 @@ test "tables lists the readable tables; unreadableTables lists the rest" =
     )
 
 test "a virtual generated column makes the table unreadable: Unsupported" =
-  expectEqual
-    (69, True)
-    (refusal
-      "virtual generated column"
+  expectErrClass
+    Unsupported
+    "virtual generated column"
+    (map
+      summary
       (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 11)]) "g"))
 
 test "a stored generated column is readable" =
@@ -1100,10 +1096,11 @@ test "a stored generated column is readable" =
       (tableNamed (catalogOf [tableEntry "g" 2 (ddlOf extraShapes 10)]) "g"))
 
 test "text that is not a table makes that entry unreadable: Unsupported" =
-  expectEqual
-    (69, True)
-    (refusal
-      "table x cannot be read"
+  expectErrClass
+    Unsupported
+    "table x cannot be read"
+    (map
+      summary
       (tableNamed (catalogOf [tableEntry "x" 2 "not sql at all"]) "x"))
 
 test "entries returns the rows it was built from" =

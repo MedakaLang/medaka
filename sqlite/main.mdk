@@ -38,10 +38,8 @@
 --
 -- A bad statement, an unsupported construct, or a constraint violation prints one
 -- `error: <message>` line on stderr and exits with the SQLite result code of its
--- class (`lib.dberror.resultCode`: 1 a wrong statement, 19 a constraint, 20 a
--- datatype mismatch, 11 a corrupt file, 26 not a database, 10 a host failure,
--- 69 a statement the library declines by design, 2 an internal fault) — never a
--- panic, never a partial write.  The dump forms print `Error: <message>` and an
+-- class (the table is `lib.dberror.resultCode`) — never a panic, never a partial
+-- write.  The dump forms print `Error: <message>` and an
 -- unopenable file `Error opening <path>: <message>`, likewise on stderr with the
 -- class's code; the usage line goes to stderr and exits 1.  Success exits 0 and
 -- stdout carries rows only.
