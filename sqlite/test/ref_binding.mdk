@@ -1,0 +1,9 @@
+-- | Fixture for the boundary row on top-level `Ref` bindings in
+-- `inlang_test_oracle_test.mdk`: `medaka check` prints `cell : Ref Int`, the
+-- shape the row's detector must flag in a `sqlite/lib` module.
+
+cell : Ref Int
+cell = Ref 0
+
+main : <IO> Unit
+main = println (intToString !cell)
