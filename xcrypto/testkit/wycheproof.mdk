@@ -12,16 +12,24 @@
    The last section holds what the vector tests share when they grade a
    vendored suite, whatever the algorithm: where it lives, the counts they
    assert, the 96-bit-nonce rule for a valid case, the `SuiteRow` they
-   grade by, the `Entry` they classify, the RSA group's key and hash name as
-   the suite writes them, and the public byte patterns they feed the
-   constructors. It imports no verifier; the RSA grading that needs one is
-   `testkit.rsa_grading`. -}
+   grade by, the `Entry` they classify, the RSA and EC groups' keys and hash
+   name as the suite writes them, the labelled rows with a non-empty guard,
+   the small DER builder the signature tests share, and the public byte
+   patterns they feed the constructors. It imports no verifier; the RSA
+   grading that needs one is `testkit.rsa_grading`. -}
 import bytes.{Bytes}
 import bytes as B
 import fs.{walkFiles}
 import hex.{decode}
 import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
-import test.{Expectation, expectAll, expectEqual, expectNoFindings}
+import test.{
+  Expectation,
+  expectAll,
+  expectEach,
+  expectEqual,
+  expectNoFindings,
+  expectNotEqual,
+}
 import path.{basename}
 import string.{startsWith}
 import test_process.{underRoot}
@@ -210,12 +218,25 @@ rsaKeyParts g = do
   exponent <- hexField "publicExponent" key
   Ok (modulus, exponent)
 
--- | The hash name of an RSA group (`SHA-256`, `SHA-384`, `SHA-512`).
+{- | The curve name and the uncompressed SEC 1 point (`04 || X || Y`) of an EC
+   group, from its nested `publicKey` object: its `curve` string and the bytes
+   of its `uncompressed` hex string, not `wx` and `wy`, whose hex carries a
+   leading `00` or is short. `Err` when the key, either field or the hex is
+   missing or malformed. -}
+export
+ecKeyParts : Group -> Result String (String, Bytes)
+ecKeyParts g = do
+  key <- required Some "an EC group" "publicKey" g.params
+  curve <- required asString "an EC group's publicKey" "curve" key
+  point <- hexField "uncompressed" key
+  Ok (curve, point)
+
+-- | The hash name of a group (`SHA-256`, `SHA-384`, `SHA-512`).
 export
 groupSha : Group -> Result String String
-groupSha g = required asString "an RSA group" "sha" g.params
+groupSha g = required asString "a group" "sha" g.params
 
--- | A vendored RSA suite file, its counts by verdict, and its count of each of a list of flag names.
+-- | A vendored suite file, its counts by verdict, and its count of each of a list of flag names.
 public export data SuiteRow = SuiteRow {
   file : String,
   counts : Counts,
@@ -344,3 +365,47 @@ strided seed stride n =
 export
 pattern : Int -> Int -> Bytes
 pattern seed n = strided seed 7 n
+
+-- | Labelled rows with a non-empty guard: an empty list of rows is a failure.
+export
+expectRows : List (String, Expectation) -> Expectation
+expectRows rs = expectAll [expectNotEqual 0 (length rs), expectEach rs]
+
+-- # A small DER builder
+
+-- | The bytes of `n`, big-endian and minimal.
+export
+bytesOf : Int -> List Int
+bytesOf n = if n < 256 then [n] else bytesOf (n / 256) ++ [n % 256]
+
+-- | The DER length field of `n`.
+export
+lenField : Int -> List Int
+lenField n =
+  if n < 128 then
+    [n]
+  else
+    let bs = bytesOf n
+    128 + length bs :: bs
+
+-- | A tag, the minimal length of `content`, and `content`.
+export
+tlv : Int -> List Int -> List Int
+tlv tag content = (tag :: lenField (length content)) ++ content
+
+export
+integerOf : List Int -> List Int
+integerOf = tlv 2
+
+export
+seqOf : List Int -> List Int
+seqOf = tlv 0x30
+
+-- | `SEQUENCE { INTEGER r, INTEGER s }` of the given contents.
+export
+sigOf : List Int -> List Int -> List Int
+sigOf r s = seqOf (integerOf r ++ integerOf s)
+
+export
+asBytes : List Int -> Bytes
+asBytes xs = B.fromArrayAssumeByteDomain (arrayFromList xs)

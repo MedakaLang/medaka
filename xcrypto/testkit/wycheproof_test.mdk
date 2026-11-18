@@ -9,7 +9,7 @@
 import bytes.{toArray}
 import fs.{walkFiles}
 import json.{Json(..), jArray, jObject, stringify}
-import list.{group, sort, take}
+import list.{group, replicate, sort, take}
 import string.{endsWith}
 import test.{
   expectAll,
@@ -18,6 +18,8 @@ import test.{
   expectFindings,
   expectNoFindings,
   expectNotEqual,
+  expectationTag,
+  pass,
 }
 import testkit.wycheproof.{
   Case(..),
@@ -26,23 +28,29 @@ import testkit.wycheproof.{
   Suite(..),
   Verdict(..),
   aeadSuite,
+  asBytes,
   caseAt,
   countFlag,
   countOf,
   countsOf,
+  ecKeyParts,
   entriesOf,
+  expectRows,
   flaggedCount,
   gradeRows,
   gradeWith96BitNonce,
   groupSha,
   hexField,
   inClass,
+  lenField,
   loadCases,
   loadSuite,
   nonceBits,
   parseSuite,
   pattern,
   rsaKeyParts,
+  seqOf,
+  sigOf,
   strided,
   sumCounts,
   suiteCases,
@@ -421,6 +429,74 @@ test "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err
         (withKey [("modulus", JString "zz"), ("publicExponent", JString "03")])
         (traverse rsaKeyParts)),
     expectErrContains "no key \"sha\"" (andThen bare (traverse groupSha)),
+  ]
+
+-- # The EC group reader
+
+-- | An EC group on `curve` with a `publicKey` holding `keyFields`.
+ecGroupJson : String -> List (String, Json) -> Json
+ecGroupJson curve keyFields = jObject [
+  ("type", JString "EcdsaVerify"),
+  ("publicKey", jObject (("curve", JString curve) :: keyFields)),
+  ("tests", jArray []),
+]
+
+test "ecKeyParts reads the curve and the uncompressed point, not wx and wy" =
+  let groups = rsaGroups [
+    ecGroupJson "secp256r1" [
+      ("uncompressed", JString "04aabb"),
+      ("wx", JString "00ff"),
+      ("wy", JString "00ee"),
+    ],
+  ]
+  expectEqual
+    (Ok [("secp256r1", [4, 170, 187])])
+    (andThen
+      groups
+      (traverse (g =>
+        map (cp => (fst cp, toList (toArray (snd cp)))) (ecKeyParts g))))
+
+test "ecKeyParts: a missing key, curve or point and a malformed hex are an Err naming them" =
+  let withKey fields = rsaGroups [ecGroupJson "secp256r1" fields]
+  let bare = rsaGroups [jObject [("tests", jArray [])]]
+  let noCurve = rsaGroups [
+    jObject [
+      ("publicKey", jObject [("uncompressed", JString "04")]),
+      ("tests", jArray []),
+    ],
+  ]
+  expectAll [
+    expectErrContains
+      "no key \"publicKey\""
+      (andThen bare (traverse ecKeyParts)),
+    expectErrContains
+      "no key \"curve\""
+      (andThen noCurve (traverse ecKeyParts)),
+    expectErrContains
+      "no key \"uncompressed\""
+      (andThen (withKey [("wx", JString "00ff")]) (traverse ecKeyParts)),
+    expectErrContains
+      "invalid hex digit"
+      (andThen (withKey [("uncompressed", JString "zz")]) (traverse ecKeyParts)),
+  ]
+
+test "expectRows passes rows that pass, and fails on a failing row or on none" =
+  expectEqual
+    ["Pass", "Fail", "Fail"]
+    (map expectationTag [
+      expectRows [("one", pass), ("two", pass)],
+      expectRows [("one", pass), ("two", expectEqual 1 2)],
+      expectRows [],
+    ])
+
+test "the DER builder: minimal length fields, a SEQUENCE of two INTEGERs, bytes" = expectAll
+  [
+    expectEqual [0x30, 6, 2, 1, 5, 2, 1, 7] (sigOf [5] [7]),
+    expectEqual [127] (lenField 127),
+    expectEqual [0x81, 128] (lenField 128),
+    expectEqual [0x82, 1, 0] (lenField 256),
+    expectEqual [0x30, 0x81, 128] (take 3 (seqOf (replicate 128 0))),
+    expectEqual [|0x30, 6|] (toArray (asBytes [0x30, 6])),
   ]
 
 test "sumCounts adds each verdict's count over the suites" = expectAll [

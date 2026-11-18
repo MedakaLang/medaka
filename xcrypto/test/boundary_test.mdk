@@ -1852,8 +1852,9 @@ expectedLib = [
 -- there that is not listed makes the arm red.
 expectedVartime : List String
 expectedVartime = [
-  "vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk",
-  "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"
+  "vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa.mdk",
+  "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk",
+  "vartime/sha512.mdk"
 ]
 
 -- | The `.mdk` files under the directory `dir` of `xcrypto`, relative to

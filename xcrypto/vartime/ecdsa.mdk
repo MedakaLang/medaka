@@ -1,0 +1,133 @@
+{- | ECDSA signature verification (FIPS 186-5 § 6.4.2) on a public key: P-256
+   with SHA-256 and P-384 with SHA-384, the two curve-matched schemes RFC 8446
+   § 4.2.3 defines (ecdsa_secp256r1_sha256 and ecdsa_secp384r1_sha384).
+
+   `verifyEcdsa key msg sig` is `True` exactly when `sig`, a DER
+   `ECDSA-Sig-Value`, is a valid signature of the message `msg` under `key`.
+   The key is an `ec.Point`: the point is the SEC 1 public key, and
+   `pointFromSec1` is the whole of its validation (cofactor 1). The function
+   takes the message, never a digest, so a caller cannot pair a digest with
+   the wrong hash; `curveHash` is the one hash a curve is verified with, and
+   no other hash can be asked for.
+
+   # The steps, in this order
+
+   FIPS 186-5 § 6.4.2 with its step numbers:
+
+   1. the signature is read by `ecdsa_der.signatureFromDer`, else `False`;
+   2. step 1: `1 <= r < n` and `1 <= s < n`, else `False`;
+   3. steps 2 and 3: `e` is the integer of the curve hash's digest of the
+      message (OS2IP, big-endian);
+   4. step 4: `w = s^(n-2) mod n`, Fermat's inverse of `s` (`n` is prime);
+   5. step 5: `u1 = e w mod n` and `u2 = r w mod n`;
+   6. step 6: `R = u1 G + u2 Q`, by `ec.mulAdd`; infinity gives `False`;
+   7. step 7: `True` exactly when `x(R) mod n = r`.
+
+   # The order of the checks
+
+   The range checks come before any arithmetic, so a signature whose `r` or
+   `s` is a 512 KiB INTEGER costs the DER read and one comparison, and nothing
+   else: no digest, no `modPow`, no point multiplication. They also come
+   before the equation because the equation cannot see them: `mulAdd` reduces
+   its scalars modulo `n`, so a signature `(r + n, s)` or `(r, s + n)` would
+   give the `R` of `(r, s)`. The comparison in step 7 reduces `x(R)` modulo
+   `n` and not `r`, because the signer's `r` is `x mod n` and `x` lies in
+   `[0, p)`, which can reach past `n`.
+
+   # No truncation
+
+   FIPS 186-5 § 6.4.1 takes the leftmost `min(bitlen(n), bitlen(hash))` bits
+   of the digest. Here the digest is exactly `coordinateLength` bytes (SHA-256
+   is 32 and SHA-384 is 48) and `n` has exactly `8 coordinateLength` bits
+   (256 and 384), so the truncation is the identity and `e` is the whole
+   digest. A pairing of a hash with a curve of another size would need the
+   truncation, and none is expressible here.
+
+   # High `s`
+
+   A signature `(r, s)` and its twin `(r, n - s)` both verify: FIPS 186-5 has
+   no low-`s` rule, and the Wycheproof case "signature malleability" is
+   `valid`. A caller that needs one encoding per message adds that rule
+   itself.
+
+   # Checks no input holds
+
+   Dropping any of these leaves every vendored case and constructed row
+   unchanged:
+
+   - `r < n` not checked, `r` used as read. `x(R) mod n` is below `n`, so an
+     `r >= n` never equals it and the comparison refuses it anyway.
+   - one of `r >= 1`, `s >= 1` and the refusal of infinity, alone. `s = 0`
+     gives `w = 0` (`modPow` of zero), `u1 = u2 = 0` and `R` infinity, which
+     the infinity refusal gives `False`; `r = 0` would need `x(R) = 0 mod n`,
+     which no vendored case reaches. Infinity read as `x = 0` compares `0`
+     with an `r >= 1`. Only the three dropped together are observable: a
+     signature with `r = s = 0` then verifies, as an infinity read as `x = 0`
+     does (tcId 168 of both suites).
+
+   # Variable time
+
+   This module is in `vartime/`: its keys, messages and signatures are
+   public, and nothing here is audited for constant time. -}
+import bytes.{Bytes}
+import bytes as B
+import vartime.digest.{HashAlg(..), digest}
+import vartime.ec.{
+  Curve(..),
+  Point,
+  coordinateLength,
+  generator,
+  mulAdd,
+  order,
+  pointCurve,
+  pointToSec1,
+}
+import vartime.ecdsa_der.{signatureFromDer}
+import vartime.nat.{Nat, divMod, fromBytesBE, modPow, mul, ofInt, sub, zero}
+
+-- | The hash a curve is verified with: SHA-256 for P-256, SHA-384 for P-384.
+export
+curveHash : Curve -> HashAlg
+curveHash P256 = Sha256
+curveHash P384 = Sha384
+
+-- | Whether `x` is in `[1, n - 1]`.
+inRange : Nat -> Nat -> Bool
+inRange n x = x > zero && x < n
+
+-- | `x mod n`.
+modOrder : Nat -> Nat -> Option Nat
+modOrder n x = map snd (divMod x n)
+
+-- | The affine `x` of the point, as a number.
+xOf : Point -> Nat
+xOf pt =
+  fromBytesBE
+    (B.sliceClamped 1 (1 + coordinateLength (pointCurve pt)) (pointToSec1 pt))
+
+{- | Steps 2 to 7 for `r` and `s` already in `[1, n - 1]`: `x(R) mod n = r`
+   for `R = u1 G + u2 Q`; `False` when `R` is infinity. -}
+equationHolds : Point -> Bytes -> Nat -> Nat -> Bool
+equationHolds key msg r s =
+  let c = pointCurve key
+  let n = order c
+  let e = fromBytesBE (digest (curveHash c) msg)
+  let candidate = do
+    two <- ofInt 2
+    exponent <- sub n two
+    w <- modPow s exponent n
+    u1 <- modOrder n (mul e w)
+    u2 <- modOrder n (mul r w)
+    rPoint <- mulAdd u1 (generator c) u2 key
+    modOrder n (xOf rPoint)
+  candidate == Some r
+
+{- | Whether `sig`, a DER `ECDSA-Sig-Value`, is a valid signature of `msg`
+   under `key` with the curve's hash. -}
+export
+verifyEcdsa : Point -> Bytes -> Bytes -> Bool
+verifyEcdsa key msg sig = match signatureFromDer sig
+  Err _ => False
+  Ok (r, s) =>
+    let n = order (pointCurve key)
+    inRange n r && inRange n s && equationHolds key msg r s

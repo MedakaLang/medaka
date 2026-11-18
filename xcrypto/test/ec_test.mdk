@@ -33,6 +33,7 @@ import test.{
   expectOkThen,
 }
 import testkit.refnum as R
+import testkit.wycheproof.{expectRows}
 import time.{elapsedSince, monotonic}
 import vartime.ec as E
 import vartime.ec.{Curve(..), Point}
@@ -242,10 +243,6 @@ eachCurveWithQ : (Fixture -> Point -> Expectation) -> Expectation
 eachCurveWithQ check = eachCurve (fx =>
   expectOkThen (check fx) (E.pointFromSec1 fx.curve (zeroY0 fx)))
 
--- | Labelled rows with a non-empty guard.
-rows : List (String, Expectation) -> Expectation
-rows rs = expectAll [expectNotEqual 0 (length rs), expectEach rs]
-
 -- | `a - b` for `a >= b`.
 less : N.Nat -> N.Nat -> N.Nat
 less a b = optionOr N.zero (N.sub a b)
@@ -256,7 +253,7 @@ test "the constants: p by its formula, b from G a square, G and -G accepted, (n 
   (fx =>
     let g = E.generator fx.curve
     let nMinus1 = less fx.n N.one
-    rows [
+    expectRows [
       (
         "-G is (gx, p - gy) with p by its formula",
         agrees fx.len (refNeg fx.p fx.g) (Some (E.negate g)),
@@ -309,7 +306,7 @@ test "pointFromSec1: every class of the domain table, each refusal pinned" = eac
     let other = E.pointToSec1 (E.generator (otherCurve fx.curve))
     let accepted bs = expectEqual (Ok bs) (map E.pointToSec1 (decode bs))
     let ones = B.fromArrayAssumeByteDomain (arrayMake (2 * fx.len) 255)
-    rows [
+    expectRows [
       ("empty", expectEqual (lengthRefusal 0) (decode (B.concat []))),
       (
         "00, the infinity encoding",
@@ -404,7 +401,7 @@ test "add: generic, P = Q, P = -Q, G + -G, G + G, 2G + G equal the reference; mi
     let twoG = match encode fx.len ref2G
       Some bs => E.pointFromSec1 fx.curve bs
       None => Err (NotOnCurve fx.name)
-    rows [
+    expectRows [
       (
         "generic: G + (0, y0)",
         agrees fx.len (refAdd fx.p fx.g refQ) (E.add g q),
@@ -470,7 +467,7 @@ shortPairs = [
 -- | `mulAdd a P b Q` equals the reference's `a P + b Q` over `shortPairs`.
 shortRows : Fixture -> RefPoint -> Point -> RefPoint -> Point -> Expectation
 shortRows fx refP pt refQ qt =
-  rows
+  expectRows
     (map
       ((a, b) => (
         "(\{a}, \{b})",
@@ -512,7 +509,7 @@ test "mulAdd: (0, 0), (1, 0), (0, 1), (n, 0), (n - 1, 0), (n + 1, 0), mixed curv
   (fx q =>
     let g = E.generator fx.curve
     let other = E.generator (otherCurve fx.curve)
-    rows [
+    expectRows [
       ("(0, 0)", expectEqual None (E.mulAdd N.zero q N.zero g)),
       ("(1, 0) is P", expectEqual (Some q) (E.mulAdd N.one q N.zero g)),
       ("(0, 1) is Q", expectEqual (Some g) (E.mulAdd N.zero q N.one g)),
@@ -549,7 +546,7 @@ test "mulAdd by identity over full-size scalars: Q = P, Q = -P, aP = -bQ, scalar
       match R.divMod (wholeOfBE (bytesOfNat big)) (wholeOfBE (bytesOfNat fx.n))
         Some (_, r) => natOf fx.len r
         None => N.zero
-    rows [
+    expectRows [
       ("the 1000-bit scalar is 1000 bits", expectEqual 1000 (N.bitLength big)),
       (
         "Q = P: aG + bG = (a + b) G",
@@ -600,7 +597,7 @@ test "negate twice is the point; pointToSec1 round-trips; pointCurve names the c
   (fx q =>
     let g = E.generator fx.curve
     let points = [g, E.negate g, q, E.negate q]
-    rows [
+    expectRows [
       (
         "negate (negate q) = q",
         expectEqual points (map (pt => E.negate (E.negate pt)) points),

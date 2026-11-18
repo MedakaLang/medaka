@@ -2,7 +2,7 @@
    of the two vendored Wycheproof ECDSA suites.
 
    The first half builds each encoding from public patterns with a small
-   test-local DER builder (`tlv`, `integerOf`, `seqOf`) and pins the value or
+   DER builder of `testkit.wycheproof` (`tlv`, `integerOf`, `seqOf`) and pins the value or
    the `Refusal` the reader gives, one row for each rule of its module doc:
    every class of its domain table, the length fields of 2^31 - 1 up to 2^64
    - 1 and of 127 length bytes (refused before they become an `Int`), and a
@@ -24,7 +24,6 @@ import list.{replicate}
 import test.{
   Expectation,
   expectAll,
-  expectEach,
   expectEqual,
   expectLessThan,
   expectNotEqual,
@@ -35,10 +34,15 @@ import testkit.wycheproof.{
   Group,
   SuiteRow(..),
   Verdict(..),
+  asBytes,
   caseAt,
+  expectRows,
   gradeSuite,
   hexField,
+  lenField,
   loadCases,
+  seqOf,
+  sigOf,
   strided,
 }
 import time.{elapsedSince, monotonic}
@@ -46,37 +50,7 @@ import vartime.ecdsa_der.{signatureFromDer}
 import vartime.nat as N
 import vartime.nat.{Nat}
 
--- # A small DER builder
-
--- | The bytes of `n`, big-endian and minimal.
-bytesOf : Int -> List Int
-bytesOf n = if n < 256 then [n] else bytesOf (n / 256) ++ [n % 256]
-
--- | The DER length field of `n`.
-lenField : Int -> List Int
-lenField n =
-  if n < 128 then
-    [n]
-  else
-    let bs = bytesOf n
-    128 + length bs :: bs
-
--- | A tag, the minimal length of `content`, and `content`.
-tlv : Int -> List Int -> List Int
-tlv tag content = (tag :: lenField (length content)) ++ content
-
-integerOf : List Int -> List Int
-integerOf = tlv 2
-
-seqOf : List Int -> List Int
-seqOf = tlv 0x30
-
--- | `SEQUENCE { INTEGER r, INTEGER s }` of the given contents.
-sigOf : List Int -> List Int -> List Int
-sigOf r s = seqOf (integerOf r ++ integerOf s)
-
-asBytes : List Int -> Bytes
-asBytes xs = B.fromArrayAssumeByteDomain (arrayFromList xs)
+-- # Helpers
 
 -- | The reader on a list of bytes.
 der : List Int -> Result Refusal (Nat, Nat)
@@ -133,16 +107,12 @@ tooManyLengthBytes : String -> Int -> Int -> Refusal
 tooManyLengthBytes what bound count =
   OutOfRange "the number of length bytes of \{what}" 1 bound count
 
--- | Labelled rows with a non-empty guard.
-rows : List (String, Expectation) -> Expectation
-rows rs = expectAll [expectNotEqual 0 (length rs), expectEach rs]
-
 -- # Accepted encodings
 
 test "a valid encoding is read: one-byte r and s, a needed leading 00, zeros, and long forms" =
   let wide = 0 :: patternList 0x91 7 32
   let long = 0 :: patternList 0x85 3 130
-  rows [
+  expectRows [
     ("r = 5, s = 7", expectEqual (Ok (natOf 5, natOf 7)) (der (sigOf [5] [7]))),
     (
       "r = 0x81 needs a leading 00",
@@ -175,7 +145,7 @@ test "a valid encoding is read: one-byte r and s, a needed leading 00, zeros, an
 
 -- # Refused encodings, each with its Refusal
 
-test "the tag and the end of the input: empty, not 30, a bare tag, a tag other than 02" = rows
+test "the tag and the end of the input: empty, not 30, a bare tag, a tag other than 02" = expectRows
   [
     ("empty input", expectEqual (Err (TooShort tagSeq 1 0)) (der [])),
     (
@@ -217,7 +187,7 @@ test "the tag and the end of the input: empty, not 30, a bare tag, a tag other t
     ),
   ]
 
-test "the SEQUENCE length is the bytes that follow: more, fewer, and bytes after the SEQUENCE" = rows
+test "the SEQUENCE length is the bytes that follow: more, fewer, and bytes after the SEQUENCE" = expectRows
   [
     (
       "declares 7, holds 6",
@@ -235,7 +205,7 @@ test "the SEQUENCE length is the bytes that follow: more, fewer, and bytes after
     ),
   ]
 
-test "bytes after the second INTEGER inside the SEQUENCE: one byte, and a third element" = rows
+test "bytes after the second INTEGER inside the SEQUENCE: one byte, and a third element" = expectRows
   [
     (
       "one byte",
@@ -251,7 +221,7 @@ test "bytes after the second INTEGER inside the SEQUENCE: one byte, and a third 
     ),
   ]
 
-test "a length field in the BER forms is refused: indefinite, a leading zero byte, below 128, cut short" = rows
+test "a length field in the BER forms is refused: indefinite, a leading zero byte, below 128, cut short" = expectRows
   [
     (
       "indefinite 80 on the SEQUENCE",
@@ -351,11 +321,11 @@ hostileRows (label, field, count) = [
 ]
 
 test "a length field longer than the input could hold is refused before it becomes an Int" =
-  rows (flatMap hostileRows hostileLengths)
+  expectRows (flatMap hostileRows hostileLengths)
 
 test "the bound follows the input: two length bytes read in 304 bytes, three refused" =
   let filler = replicate 300 5
-  rows [
+  expectRows [
     (
       "82 ff ff: read, and it disagrees with the input",
       expectEqual
@@ -370,7 +340,7 @@ test "the bound follows the input: two length bytes read in 304 bytes, three ref
     ),
   ]
 
-test "an INTEGER holds a content: not empty, not negative, no redundant leading 00, inside the input" = rows
+test "an INTEGER holds a content: not empty, not negative, no redundant leading 00, inside the input" = expectRows
   [
     (
       "empty r",
@@ -630,7 +600,7 @@ test "a 1 MiB signature: an INTEGER of 1 MiB is read, and a length of 2^31 - 1 o
     strided 3 7 1048576,
   ]
   let inner = B.concat [asBytes (0x30 :: lenField (B.length body)), body]
-  rows [
+  expectRows [
     (
       "r of 1 MiB",
       expectEqual
