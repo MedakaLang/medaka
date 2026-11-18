@@ -1,5 +1,5 @@
--- | In-language test for the single-table access planner (`lib.select`'s
---   `Plan`/`planFor`/`runPipelineWithPlan`, S-plan).
+-- | In-language test for the single-table access planner (`lib.plan`'s
+--   `Plan`/`planFor` and `lib.select`'s `runPipelineWithPlan`, S-plan).
 --
 -- The property under test is EQUIVALENCE WITH A FULL SCAN, as an ORDERED row
 -- list: for every query, the plan `planFor` chooses must return exactly what a
@@ -35,7 +35,8 @@ import lib.sqlast.{
 import lib.sqlbuild.{
   eAnd, eCol, eColInt, eColText, eEq, eLitI, eLitT, selectFrom, withWhere
 }
-import lib.select.{Plan(..), planCandidateRows, planFor, runPipelineWithPlan}
+import lib.plan.{Plan(..), planCandidateRows, planFor}
+import lib.select.{runPipelineWithPlan}
 
 -- ---------------------------------------------------------------------------
 -- Fixtures
