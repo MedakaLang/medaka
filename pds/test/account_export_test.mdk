@@ -422,6 +422,28 @@ test "the success output says how the data lock was taken before the account lin
         (ExportOutcome bareSteps (LockReclaimed 3))),
   ]
 
+test "the key and listing refusals say that nothing was written, once, whatever their message ends in" = expectAll
+  [
+    expectEqual
+      "signing key x is mode 0644. Nothing was written"
+      (accountExportRefusalMessage
+        (ExportKeyRefused "signing key x is mode 0644")),
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing was written"
+      (accountExportRefusalMessage
+        (ExportListingRefused "data/accounts/D/status: unreadable.")),
+    expectEqual
+      "data/accounts/D/status: unreadable. Nothing but the lock was written"
+      (accountExportRefusalMessage
+        (ExportRefusedUnderLock
+          (ExportListingRefused "data/accounts/D/status: unreadable"))),
+    expectSatisfies
+      "a link out of the grant ends with the remedy and the sentence"
+      (contains "or remove the link. Nothing was written")
+      (accountExportRefusalMessage
+        (ExportEntryOutside "data/accounts/D" "outside the grant")),
+  ]
+
 test "each account-export refusal renders to the text the operator reads" =
   expectEach
     (map

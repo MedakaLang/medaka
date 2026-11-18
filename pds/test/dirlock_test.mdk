@@ -12,12 +12,14 @@ import string.{startsWith}
 import shell.dirlock.{
   LockFault(..),
   LockOutcome(..),
+  RefusedAt(..),
   acquireBeating,
   applyBeating,
   lockFaultDetail,
   lockFaultMessage,
+  writtenAfter,
 }
-import test.{expectEqual}
+import test.{expectAll, expectEqual}
 import test.vector_runner.{expectInScratch}
 import scratch_support.{dataOf}
 
@@ -104,3 +106,16 @@ test "a fault renders as the verb prints it, and its detail without the wording"
       lockFaultMessage (n => "step \{intToString n}") ChangedUnderLock,
       lockFaultDetail (StepFailed 3 "disk full"),
     ]
+
+test "writtenAfter ends a refusal's message with what was left written, and adds no second full stop" = expectAll
+  [
+    expectEqual
+      "x cannot be read. Nothing was written"
+      (writtenAfter BeforeLock "x cannot be read"),
+    expectEqual
+      "x cannot be read. Nothing was written"
+      (writtenAfter BeforeLock "x cannot be read."),
+    expectEqual
+      "x cannot be read. Nothing but the lock was written"
+      (writtenAfter UnderLock "x cannot be read"),
+  ]

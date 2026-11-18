@@ -71,6 +71,7 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  writtenAfter,
   writtenClause,
   writtenSentence,
 }
@@ -537,9 +538,9 @@ refusalText _ (ExportDataDir message) = message
 refusalText _ (ExportLayoutUnreadable message) = message
 refusalText at (ExportLegacyLayout names) =
   "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText _ (ExportListingRefused message) = message
-refusalText _ (ExportEntryOutside path message) =
-  listingRefusalMessage (EntryOutsideGrant path message)
+refusalText at (ExportListingRefused message) = writtenAfter at message
+refusalText at (ExportEntryOutside path message) =
+  writtenAfter at (listingRefusalMessage (EntryOutsideGrant path message))
 refusalText at (ExportNotHosted did) =
   "\{did} is not hosted by this data directory (data/accounts/\{did}/ does not exist), so there is nothing to export; \{writtenClause at}"
 refusalText at (ExportDeleted did name) =
@@ -561,7 +562,7 @@ refusalText at (ExportStagingNotDirectory path) =
   "\{path} is not a directory (or cannot be examined), and the bundle is built there before it is published; move it aside and run again. \{writtenSentence at}"
 refusalText at (ExportKeyMissing did) =
   "no signing key at secrets/accounts/\{did}/key.hex, and a bundle without its key cannot be hosted; \{writtenClause at}"
-refusalText _ (ExportKeyRefused message) = message
+refusalText at (ExportKeyRefused message) = writtenAfter at message
 refusalText at (ExportPasswordPresent did) =
   "secrets/accounts/\{did}/password is still present beside the credential the account holds, which the next start refuses, so the account is not exported; delete it. \{writtenSentence at}"
 refusalText at (AccountRefused message) =
