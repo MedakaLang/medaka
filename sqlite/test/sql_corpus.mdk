@@ -1404,7 +1404,7 @@ writeBlockedSeeds =
     ++ [
       "aff", "cmp", "cmpidx", "coll", "collidx", "compexpr", "compin",
       "bigindex", "idxtext", "mixed", "oneindex", "onetrigger", "oneview",
-      "shortdefault", "twokey"
+      "shortdefault", "twokey", "engine", "engineidx"
     ]
     ++ corruptReadableSeeds
     ++ unopenableSeeds
@@ -1418,6 +1418,7 @@ partlyBlockedSeeds : List (String, List String)
 partlyBlockedSeeds = [
   ("aff", ["u"]),
   ("compexpr", ["a", "b", "p", "r"]),
+  ("engine", ["e", "f"]),
   ("rid42", ["t"]),
 ]
 
