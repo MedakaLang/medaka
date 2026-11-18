@@ -493,8 +493,9 @@ whose classes equal the figures of an independent strict reader. The upstream
 suites for other pairings of curve and hash, and the P1363 forms, are not
 vendored.
 
-The pure layers run under the interpreter and native. A live handshake against
-real sites is a manual probe and never a gate.
+The pure layers are tested natively; the vector suites read files, which the
+interpreter refuses, so they are native only. A live handshake against real
+sites is a manual probe and never a gate.
 
 ## 8. Phases
 

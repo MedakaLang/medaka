@@ -4,9 +4,12 @@
    its time on a small one, on one machine. A stall that hits one run (the
    box is shared) would fail it for no fault of the code, so `bestOf` takes
    the minimum of several runs: a stall adds time and never removes it. The
-   computation is a thunk whose result the caller reads afterwards, so the
-   work is finished between the two clock readings and a test can assert
-   that it computed the answer it was timed for. It imports only the stdlib. -}
+   computation is a thunk whose result the caller reads afterwards, so a test
+   can assert that it computed the answer it was timed for. The compiler does
+   not promise to keep a pure `let` in source order relative to a clock read:
+   the figures rely on the result being used after the second reading, which
+   was measured on the scaling rows and is not a guarantee. It imports only
+   the stdlib. -}
 import time.{elapsedSince, monotonic}
 
 -- | `run ()` and the seconds it took, the result computed before the second reading.
