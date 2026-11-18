@@ -312,6 +312,56 @@ test "compound: UNION ALL keeps every row and sorts under NOCASE" =
     (Ok ["A", "a", "a", "b", "B", "C"])
     (compoundTexts "SELECT a FROM t UNION ALL SELECT c FROM u ORDER BY 1")
 
+-- An expression arm names no collation and hands the choice to the next arm; a
+-- column arm decides even when it declares none.
+test "compound: an expression first arm takes the collation of the next column arm" =
+  expectEqual
+    [
+      Ok ["a", "b", "c"],
+      Ok ["c", "b", "a"],
+      Ok ["b"],
+      Ok ["a"],
+      Ok ["A", "a", "a", "b", "B", "C"],
+    ]
+    [
+      foldedTexts "SELECT p || '' FROM t UNION SELECT c FROM u ORDER BY 1",
+      foldedTexts
+        "SELECT upper(p) FROM t UNION SELECT c FROM u ORDER BY 1 DESC",
+      foldedTexts "SELECT p || '' FROM t EXCEPT SELECT c FROM u ORDER BY 1",
+      foldedTexts "SELECT p || '' FROM t INTERSECT SELECT c FROM u ORDER BY 1",
+      compoundTexts "SELECT p || '' FROM t UNION ALL SELECT c FROM u ORDER BY 1",
+    ]
+
+test "compound: a column arm without a collation stops the search, and arms that are all expressions compare by bytes" =
+  expectEqual
+    (Ok [
+      ["A", "B", "a", "b"],
+      ["A", "B", "C", "a", "b"],
+      ["A", "B", "C", "a", "b"],
+    ])
+    (traverse compoundTexts [
+      "SELECT p || '' FROM t UNION SELECT p FROM t ORDER BY 1",
+      "SELECT p || '' FROM t UNION SELECT c || '' FROM u ORDER BY 1",
+      "SELECT p || '' FROM t UNION SELECT p FROM t UNION SELECT c FROM u ORDER BY 1",
+    ])
+
+-- `IN` over a deduping compound whose dedup type differs from the type `IN`
+-- compares by is refused; `sqlite3` answers it with a member of each class of
+-- equal rows that depends on the plan.
+test "compound: IN over arms that differ in collation is refused" =
+  expectErrContains
+    "differ in collation or affinity"
+    (compoundTexts
+      "SELECT a FROM t WHERE 'a' IN (SELECT a FROM t UNION SELECT p FROM t)")
+
+test "compound: IN over arms of one collation, or over UNION ALL, is answered" =
+  expectEqual
+    (Ok [["b", "A", "a", "B"], ["b", "A", "a", "B"]])
+    (traverse compoundTexts [
+      "SELECT a FROM t WHERE 'a' IN (SELECT a FROM t UNION SELECT c FROM u)",
+      "SELECT a FROM t WHERE 'a' IN (SELECT a FROM t UNION ALL SELECT p FROM t)",
+    ])
+
 -- A table with a column spelled `t.x`, so a qualified `t.x` and the output name
 -- `"t.x"` are two different references.
 dottedDb : Result String Db
