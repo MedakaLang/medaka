@@ -188,6 +188,12 @@ ambiguousColumnText name = "ambiguous column name: \{columnText name}"
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
 --   on an unknown column name.
+--
+--   Precondition, shared by `compilePred`, `compileOperand` and `compileValue`:
+--   the tree holds no `EInSubquery`.  Only `lib.select` runs queries, so it
+--   materializes each `IN (SELECT …)` into an `EInSet` first; any other caller
+--   checks `containsInSubquery` and declines the statement.  The `EInSubquery`
+--   arm of `compileTri` is an invariant guard and answers `Internal`.
 export
 compilePred : Resolver -> SqlExpr -> Result DbError (List Cell -> Bool)
 compilePred lookup e = do
@@ -236,9 +242,10 @@ compileTri lookup (EInSet ty x vs) = do
   cmp <- comparisonOfTypes lt ty
   Ok (cells =>
     inTri (inSetComparison lt ty cmp) (gx cells) (map (g => g cells) gvs))
--- An `EInSubquery` is lowered to `EIn` by `materializeSelect` BEFORE any predicate
--- is compiled, so reaching here means materialization was skipped — a bug, not a
--- user error.  (Kept total; never fires on the real pipeline.)
+-- An `EInSubquery` is lowered by `materializeSelect` BEFORE any predicate is
+-- compiled, and every caller outside `lib.select` refuses a tree that holds one
+-- (`containsInSubquery`), so reaching here is a broken invariant, not a user
+-- error.
 compileTri _ (EInSubquery _ _) =
   Err
     (Internal
@@ -997,9 +1004,10 @@ casePairs [] = []
 casePairs ((c, r) :: rest) = c :: r :: casePairs rest
 
 -- | Does this expression tree contain an `EInSubquery` anywhere?  Only the SELECT
---   pipeline materializes subqueries (`materializeSelect`), so `lib.mutate` uses
---   this to reject `IN (SELECT …)` in an UPDATE/DELETE WHERE with a clean message
---   rather than reaching `compileTri`'s internal-error arm.
+--   pipeline materializes subqueries (`materializeSelect`), so `lib.mutate` and
+--   `lib.sqlexec` use this to decline `IN (SELECT …)` in an UPDATE or DELETE
+--   expression and in an INSERT's VALUES row with a clean message, rather than
+--   reaching `compileTri`'s internal-error arm.
 export
 containsInSubquery : SqlExpr -> Bool
 containsInSubquery (EInSubquery _ _) = True

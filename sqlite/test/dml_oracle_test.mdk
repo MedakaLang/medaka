@@ -88,11 +88,9 @@ import test.sql_corpus.{
   corpus,
   declinedGrammar,
   declinedStatements,
-  engineInternal,
   frontClockWords,
   frontCore,
   frontGrammar,
-  frontInternal,
   frontLaterItemTexts,
   frontLaterItemsDeclined,
   frontQuotedNames,
@@ -3132,15 +3130,6 @@ inSample : Case -> Bool
 inSample k =
   not (any (== k.statement) keptRefusals)
     && not (any (== k.statement) clockStatements)
-    && not (any (== k) frontInternal)
-    && not (any (== k) engineNotAsSqlite3)
-
--- The statements of the engine class on which the library and `sqlite3` differ
--- in a way the design has not decided to keep: a statement that ends with the
--- internal-error status.  The census grades each as it stands; these rows do
--- not.
-engineNotAsSqlite3 : List Case
-engineNotAsSqlite3 = engineInternal
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3391,8 +3380,7 @@ test "corpus: comparisons, affinity, storage-class order, collation, seeks and w
 -- difference is one the design keeps (a clock word, a literal the grammar
 -- declines, a subquery or a chained comparison the engine declines).  Every
 -- statement runs but the quoted names, which are most of the class: every third
--- of them runs, and the census runs all.  The statements that exit with the
--- internal-error status are not graded here (`frontInternal`).
+-- of them runs, and the census runs all.
 test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
   gradeCorpusRun (frontRowCases |> filter inSample |> corpusDiffCases)
 
