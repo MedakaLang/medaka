@@ -128,7 +128,8 @@ import lib.sqltoken.{
   quoteName,
 }
 import lib.dberror.{DbError(..)}
-import lib.select.{
+export import lib.sqlast.{dumpExpr}
+import lib.sqlast.{
   SqlExpr(..),
   Compound,
   bareColumn,
@@ -140,6 +141,10 @@ import lib.select.{
   Literal(..),
   CmpOp(..),
   ArithOp(..),
+  cmpSql,
+  arithSql,
+  literalSql,
+  dumpLiteral,
 }
 import string.{
   toUpper,
@@ -147,11 +152,10 @@ import string.{
   toInt,
   toFloat,
   fromChars,
-  replaceAll,
   join,
 }
-import bytes.{fromArrayAssumeByteDomain, toArray}
-import hex.{decode, encodeUpper}
+import bytes.{toArray}
+import hex.{decode}
 import lib.wideint as W
 import i64
 
@@ -229,6 +233,31 @@ subqueryParser = defer
 -- Ok "EIsNull (ECol email)"
 -- > map dumpExpr (parseSqlExpr "email NOTNULL")
 -- Ok "ENotNull (ECol email)"
+--
+-- AND binds tighter than OR, so the OR is the ROOT:
+--
+-- > map dumpExpr (parseSqlExpr "a = 1 OR b = 2 AND c = 3")
+-- Ok "EOr (EBin OpEq (ECol a) (ELit (LInt 1))) (EAnd (EBin OpEq (ECol b) (ELit (LInt 2))) (EBin OpEq (ECol c) (ELit (LInt 3))))"
+--
+-- `||` binds TIGHTER than `*` (see the module header's precedence note): the
+-- `*` is the ROOT, not `||`.
+--
+-- > map dumpExpr (parseSqlExpr "2 || 3 * 4")
+-- Ok "EArith AMul (EConcat (ELit (LInt 2)) (ELit (LInt 3))) (ELit (LInt 4))"
+--
+-- `LIKE`/`IN`/`BETWEEN` sit at the SAME (comparison) tier as `=` — `AND`
+-- still binds tighter than the whole chain, so it stays the ROOT here too:
+--
+-- > map dumpExpr (parseSqlExpr "a LIKE 'x%' AND b IN (1, 2)")
+-- Ok "EAnd (ELike (ECol a) (ELit (LText 'x%'))) (EIn (ECol b) [ELit (LInt 1), ELit (LInt 2)])"
+--
+-- `NOT LIKE` / `NOT IN` / `NOT BETWEEN` are `ENot` wrapping the plain node —
+-- no separate negated constructors exist:
+--
+-- > map dumpExpr (parseSqlExpr "a NOT LIKE 'x%'")
+-- Ok "ENot (ELike (ECol a) (ELit (LText 'x%')))"
+-- > map dumpExpr (parseSqlExpr "a NOT BETWEEN 1 AND 10")
+-- Ok "ENot (EAnd (EBin OpGe (ECol a) (ELit (LInt 1))) (EBin OpLe (ECol a) (ELit (LInt 10))))"
 --
 -- Trailing garbage is rejected rather than silently ignored:
 --
@@ -1092,11 +1121,11 @@ hasAggOpt (Some e) = hasAgg e
 export
 renderSqlExpr : SqlExpr -> String
 renderSqlExpr (ECol name) = renderColumnRef name
-renderSqlExpr (ELit l) = renderLiteral l
+renderSqlExpr (ELit l) = literalSql l
 renderSqlExpr (EBin op l r) =
-  "(\{renderSqlExpr l} \{cmpText op} \{renderSqlExpr r})"
+  "(\{renderSqlExpr l} \{cmpSql op} \{renderSqlExpr r})"
 renderSqlExpr (EArith op l r) =
-  "(\{renderSqlExpr l} \{arithText op} \{renderSqlExpr r})"
+  "(\{renderSqlExpr l} \{arithSql op} \{renderSqlExpr r})"
 renderSqlExpr (EConcat l r) = "(\{renderSqlExpr l} || \{renderSqlExpr r})"
 renderSqlExpr (EAnd l r) = "(\{renderSqlExpr l} AND \{renderSqlExpr r})"
 renderSqlExpr (EOr l r) = "(\{renderSqlExpr l} OR \{renderSqlExpr r})"
@@ -1134,144 +1163,3 @@ renderCaseWhensText ((c, r) :: rest) =
 renderCaseElseText : Option SqlExpr -> String
 renderCaseElseText None = ""
 renderCaseElseText (Some e) = "ELSE \{renderSqlExpr e} "
-
--- | Render a single literal, inlined (NOT as a `?` placeholder).
---
--- > renderLiteral (LText "it's")
--- "'it''s'"
--- > renderLiteral LNull
--- "NULL"
-export
-renderLiteral : Literal -> String
-renderLiteral (LInt n) = "\{n}"
-renderLiteral (LInt64 x) = display x
-renderLiteral (LFloat f) = "\{f}"
-renderLiteral (LText s) = "'\{replaceAll "'" "''" s}'"
-renderLiteral (LBlob b) = "X'\{encodeUpper (fromArrayAssumeByteDomain b)}'"
-renderLiteral LNull = "NULL"
-
-cmpText : CmpOp -> String
-cmpText OpEq = "="
-cmpText OpNe = "<>"
-cmpText OpLt = "<"
-cmpText OpLe = "<="
-cmpText OpGt = ">"
-cmpText OpGe = ">="
-
--- ---------------------------------------------------------------------------
--- dumpExpr : an unambiguous CONSTRUCTOR-level dump (the tree-shape oracle)
---
--- Why this exists instead of `deriving (Debug)`: the DERIVED `Debug` does not
--- parenthesize nested constructor arguments, so `EBin OpEq (ECol "a") (ELit
--- (LInt 1))` prints as `EBin OpEq ECol "a" ELit LInt 1` — which is ambiguous
--- (several distinct trees share that rendering) and therefore useless as a
--- precedence proof.  See `sqlite/findings/sql-parser-expr.md` (F2).
---
--- `dumpExpr` parenthesizes every nested node, and quotes strings with SQL single
--- quotes, so the output stays free of `"` and reads cleanly inside a doctest.
--- ---------------------------------------------------------------------------
-
--- | An unambiguous, fully-parenthesized constructor dump of a `SqlExpr`.  This
---   is the tree-shape oracle used by the precedence doctests and by
---   `sqlite/sqlparse_probe.mdk`.
---
--- > map dumpExpr (parseSqlExpr "age > 18")
--- Ok "EBin OpGt (ECol age) (ELit (LInt 18))"
---
--- AND binds tighter than OR, so the OR is the ROOT:
---
--- > map dumpExpr (parseSqlExpr "a = 1 OR b = 2 AND c = 3")
--- Ok "EOr (EBin OpEq (ECol a) (ELit (LInt 1))) (EAnd (EBin OpEq (ECol b) (ELit (LInt 2))) (EBin OpEq (ECol c) (ELit (LInt 3))))"
---
--- `||` binds TIGHTER than `*` (see the module header's precedence note): the
--- `*` is the ROOT, not `||`.
---
--- > map dumpExpr (parseSqlExpr "2 || 3 * 4")
--- Ok "EArith AMul (EConcat (ELit (LInt 2)) (ELit (LInt 3))) (ELit (LInt 4))"
---
--- `LIKE`/`IN`/`BETWEEN` sit at the SAME (comparison) tier as `=` — `AND`
--- still binds tighter than the whole chain, so it stays the ROOT here too:
---
--- > map dumpExpr (parseSqlExpr "a LIKE 'x%' AND b IN (1, 2)")
--- Ok "EAnd (ELike (ECol a) (ELit (LText 'x%'))) (EIn (ECol b) [ELit (LInt 1), ELit (LInt 2)])"
---
--- `NOT LIKE` / `NOT IN` / `NOT BETWEEN` are `ENot` wrapping the plain node —
--- no separate negated constructors exist:
---
--- > map dumpExpr (parseSqlExpr "a NOT LIKE 'x%'")
--- Ok "ENot (ELike (ECol a) (ELit (LText 'x%')))"
--- > map dumpExpr (parseSqlExpr "a NOT BETWEEN 1 AND 10")
--- Ok "ENot (EAnd (EBin OpGe (ECol a) (ELit (LInt 1))) (EBin OpLe (ECol a) (ELit (LInt 10))))"
-export
-dumpExpr : SqlExpr -> String
-dumpExpr (ECol name) = "ECol \{columnText name}"
-dumpExpr (ELit l) = "ELit (\{dumpLiteral l})"
-dumpExpr (EBin op l r) = "EBin \{dumpCmp op} (\{dumpExpr l}) (\{dumpExpr r})"
-dumpExpr (EArith op l r) =
-  "EArith \{dumpArith op} (\{dumpExpr l}) (\{dumpExpr r})"
-dumpExpr (EConcat l r) = "EConcat (\{dumpExpr l}) (\{dumpExpr r})"
-dumpExpr (EAnd l r) = "EAnd (\{dumpExpr l}) (\{dumpExpr r})"
-dumpExpr (EOr l r) = "EOr (\{dumpExpr l}) (\{dumpExpr r})"
-dumpExpr (ENot e) = "ENot (\{dumpExpr e})"
-dumpExpr (EIsNull e) = "EIsNull (\{dumpExpr e})"
-dumpExpr (ENotNull e) = "ENotNull (\{dumpExpr e})"
-dumpExpr (EAgg fn None) = "EAgg \{debug fn} None"
-dumpExpr (EAgg fn (Some e)) = "EAgg \{debug fn} (Some (\{dumpExpr e}))"
-dumpExpr (ELike x pat) = "ELike (\{dumpExpr x}) (\{dumpExpr pat})"
-dumpExpr (EIn x vs) = "EIn (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
-dumpExpr (EInSubquery x q) = "EInSubquery (\{dumpExpr x}) (\{debug q})"
-dumpExpr (ECase whens els) =
-  "ECase [\{dumpCaseWhens whens}] \{dumpCaseElse els}"
-dumpExpr (ECoalesce es) = "ECoalesce [\{join ", " (map dumpExpr es)}]"
-dumpExpr (EFn name args) = "EFn \{name} [\{join ", " (map dumpExpr args)}]"
-
-dumpCaseWhens : List (SqlExpr, SqlExpr) -> String
-dumpCaseWhens [] = ""
-dumpCaseWhens [(c, r)] = "((\{dumpExpr c}), (\{dumpExpr r}))"
-dumpCaseWhens ((c, r) :: rest) =
-  "((\{dumpExpr c}), (\{dumpExpr r})), \{dumpCaseWhens rest}"
-
-dumpCaseElse : Option SqlExpr -> String
-dumpCaseElse None = "None"
-dumpCaseElse (Some e) = "(Some (\{dumpExpr e}))"
-
--- | An unambiguous constructor dump of a `Literal`.
---
--- > map dumpLiteral (runParser literal "-7")
--- Ok "LInt -7"
--- > map dumpLiteral (runParser literal "3.5")
--- Ok "LFloat 3.5"
--- > map dumpLiteral (runParser literal "'it''s'")
--- Ok "LText 'it''s'"
--- > map dumpLiteral (runParser literal "X'4142'")
--- Ok "LBlob X'4142'"
-export
-dumpLiteral : Literal -> String
-dumpLiteral (LInt n) = "LInt \{n}"
-dumpLiteral (LInt64 x) = "LInt64 \{x}"
-dumpLiteral (LFloat f) = "LFloat \{f}"
-dumpLiteral (LText s) = "LText \{renderLiteral (LText s)}"
-dumpLiteral (LBlob b) = "LBlob \{renderLiteral (LBlob b)}"
-dumpLiteral LNull = "LNull"
-
-dumpCmp : CmpOp -> String
-dumpCmp OpEq = "OpEq"
-dumpCmp OpNe = "OpNe"
-dumpCmp OpLt = "OpLt"
-dumpCmp OpLe = "OpLe"
-dumpCmp OpGt = "OpGt"
-dumpCmp OpGe = "OpGe"
-
-dumpArith : ArithOp -> String
-dumpArith AAdd = "AAdd"
-dumpArith ASub = "ASub"
-dumpArith AMul = "AMul"
-dumpArith ADiv = "ADiv"
-dumpArith AMod = "AMod"
-
-arithText : ArithOp -> String
-arithText AAdd = "+"
-arithText ASub = "-"
-arithText AMul = "*"
-arithText ADiv = "/"
-arithText AMod = "%"

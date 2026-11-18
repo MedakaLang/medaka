@@ -50,7 +50,7 @@
 import lib.sqlite.{Db}
 import lib.dberror.{DbError}
 import lib.rowtype.{RowType}
-import lib.select.{
+import lib.sqlast.{
   SqlExpr(..),
   bareColumn,
   columnText,
@@ -60,6 +60,8 @@ import lib.select.{
   Expr,
   mkE,
   unExpr,
+}
+import lib.select.{
   selectFrom,
   withWhere,
   withColumns,

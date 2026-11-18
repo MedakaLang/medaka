@@ -135,8 +135,9 @@ libSuites = [
   ("recordfmt", 29),
   ("rowtype", 2),
   ("select", 26),
+  ("sqlast", 7),
   ("sqlexec", 7),
-  ("sqlparse", 57),
+  ("sqlparse", 50),
   ("sqlstmt", 42),
   ("sqltoken", 53),
   ("varint", 11),
@@ -219,10 +220,13 @@ test "sqlite/lib/rowtype.mdk executed >= 2 assertions" =
 test "sqlite/lib/select.mdk executed >= 26 assertions" =
   libFloorExpectation "select"
 
+test "sqlite/lib/sqlast.mdk executed >= 7 assertions" =
+  libFloorExpectation "sqlast"
+
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 57 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 50 assertions" =
   libFloorExpectation "sqlparse"
 
 test "sqlite/lib/sqlstmt.mdk executed >= 41 assertions" =
