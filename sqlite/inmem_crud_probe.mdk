@@ -48,7 +48,7 @@ ipk = Some 0
 buildDb : String -> String -> Int -> List (List Cell) -> Result String Db
 buildDb name createSql colCount rows = do
   img <- buildDatabase name createSql colCount ipk rows
-  fromBytes img
+  mapErr display (fromBytes img)
 
 -- Scan a table of a database value and print its rows.
 printTable : String -> Result String Db -> <Stdout> Unit

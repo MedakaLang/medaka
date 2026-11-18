@@ -2379,13 +2379,13 @@ outName (_, None) = ""
 
 starColumnNames : Db -> String -> List Join -> Result String (List String)
 starColumnNames db tbl js = do
-  base <- columnNames db tbl
+  base <- mapErr display (columnNames db tbl)
   joinCols <- joinColumnNames db js
   Ok (base ++ joinCols)
 
 joinColumnNames : Db -> List Join -> Result String (List String)
 joinColumnNames db js = do
-  cols <- traverse (j => columnNames db (joinTable j)) js
+  cols <- traverse (j => mapErr display (columnNames db (joinTable j))) js
   Ok (flatMap identity cols)
 
 selLimit : Select -> Option Int
@@ -2648,7 +2648,7 @@ tablesFrom : Db ->
   Result String (List ScopedTable)
 tablesFrom _ [] _ = Ok []
 tablesFrom db ((real, eff) :: rest) off = do
-  table <- findTable db real
+  table <- mapErr display (findTable db real)
   more <- tablesFrom db rest (off + viewWidth table)
   Ok
     (ScopedTable { scopedName = eff, scopedTable = table, scopedOffset = off }
@@ -2809,7 +2809,7 @@ isRowidColumn table name = match C.resolveColumn table name
 export
 planCandidateRows : Db -> Plan -> Select -> Result String (List (List Cell))
 planCandidateRows db plan (Select { from = tbl }) = do
-  table <- findTable db tbl
+  table <- mapErr display (findTable db tbl)
   planRowCells db plan tbl table
 
 planRowCells : Db ->
@@ -2819,25 +2819,28 @@ planRowCells : Db ->
   Result String (List (List Cell))
 planRowCells db plan tbl table = do
   rows <- planRows db plan tbl
-  queryRowsCells table rows
+  mapErr display (queryRowsCells table rows)
 
--- A seek the database cannot serve — no index, an index shape this library
--- does not model, a corrupt one — falls back to the full scan.  Narrowing is
--- an optimization, never a precondition.
+-- A seek no index serves (none, or one whose form this library does not model)
+-- falls back to the full scan: narrowing is an optimization, never a
+-- precondition.  A seek that fails is the index contradicting the table, and
+-- a scan would answer what the index does not hold, so the failure stands.
 planRows : Db -> Plan -> String -> Result String (List Row)
 planRows db x0 tbl = go x0
   where
     go PlanScan = do
-      (_, rows) <- scanTableRowsIpk db tbl
+      (_, rows) <- mapErr display (scanTableRowsIpk db tbl)
       Ok rows
     go (PlanSeekRowid rid) = do
-      found <- seekTableRow db tbl rid
+      found <- mapErr display (seekTableRow db tbl rid)
       match found
         None => Ok []
         Some row => Ok [row]
-    go (PlanSeekIndex col target) = match seekByIndex db tbl col target
-      Ok rows => Ok rows
-      Err _ => go PlanScan
+    go (PlanSeekIndex col target) = do
+      seeked <- mapErr display (seekByIndex db tbl col target)
+      match seeked
+        Some rows => Ok rows
+        None => go PlanScan
 
 -- | The single-table pipeline under an explicit plan.  Same stages, same order,
 --   same errors as the joined path (`findTable` → row production →
@@ -2851,7 +2854,7 @@ runPipelineWithPlan db plan sel0 = do
 runPlanned : Db -> Plan -> Select -> Result String (List (List Cell))
 runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, orderBy = ob, columns = cols }) =
   do
-    table <- findTable db tbl
+    table <- mapErr display (findTable db tbl)
     let lookup = planLookup tbl table
     rawRows <- planRowCells db plan tbl table
     pred <- compileWhere lookup w
@@ -3585,8 +3588,8 @@ gatherJoinInfos : Db ->
   Result String (List JoinSource)
 gatherJoinInfos _ [] _ acc = Ok (reverse acc)
 gatherJoinInfos db ((real, eff) :: rest) off acc = do
-  (table, rows) <- scanTableRowsIpk db real
-  cellsRows <- queryRowsCells table rows
+  (table, rows) <- mapErr display (scanTableRowsIpk db real)
+  cellsRows <- mapErr display (queryRowsCells table rows)
   let width = viewWidth table
   gatherJoinInfos
     db

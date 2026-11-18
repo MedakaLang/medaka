@@ -65,7 +65,7 @@ buildDb : TableSchema ->
   Result String Db
 buildDb sch rows indexes = do
   bytes <- buildTableWithIndexes sch rows indexes
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 -- ---------------------------------------------------------------------------
 -- Fixture A — people(id, name, age, city)
@@ -164,7 +164,7 @@ lowerDb = do
       ],
     ),
   ]
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 -- ---------------------------------------------------------------------------
 -- Query construction
@@ -400,7 +400,7 @@ candidateCount dbr sel = do
 tableRowCount : Result String Db -> String -> Result String Int
 tableRowCount dbr table = do
   db <- dbr
-  rows <- scanTableRows db table
+  rows <- mapErr display (scanTableRows db table)
   Ok (length rows)
 
 test "narrowing fixture: people holds six rows" =

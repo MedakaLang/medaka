@@ -34,7 +34,7 @@ rows = [
 fixture : Result String Db
 fixture = do
   bytes <- buildDatabaseMulti [("b", createSql, Some 0, rows)]
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 q : String -> Result String (List (List Cell))
 q sql = do

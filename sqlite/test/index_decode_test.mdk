@@ -56,7 +56,7 @@ fixture = do
       ),
       ("idx_age", "people", "CREATE INDEX idx_age ON people(age)", ageEntries),
     ]
-  fromBytes bytes
+  mapErr display (fromBytes bytes)
 
 -- Hand-sorted BINARY text order; ties (both "bob") broken by rowid ascending.
 expectedName : List (List Cell, Int)
@@ -82,7 +82,7 @@ expectedAge = [
 decodeIndex : String -> Result String (List (List Cell, Int))
 decodeIndex name = do
   db <- fixture
-  scanIndexRows db name
+  mapErr display (scanIndexRows db name)
 
 test "index decode: TEXT-keyed idx_name round-trips in SQLite record order" =
   expectEqual (decodeIndex "idx_name") (Ok expectedName)

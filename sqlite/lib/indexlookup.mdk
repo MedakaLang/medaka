@@ -16,20 +16,22 @@
 --
 -- Two contract points a caller (the query planner) must know:
 --
---   * NO INDEX IS A HARD ERROR, not an empty result.  `Ok []` means "the index
---     exists and nothing matches"; `Err` means "seek unavailable here".  A
---     planner that must fall back to a full scan can only tell those apart if
---     they are different answers.
+--   * No index is `Ok None`, not an empty result and not an error.  `Ok (Some
+--     [])` means "the index exists and nothing matches"; `Ok None` means "no
+--     index serves this column", the one answer on which a planner scans
+--     instead.  An `Err` is the index contradicting the table (`Corrupt`): it
+--     propagates, because a scan would answer what the index does not hold.
 --   * A NULL target matches NOTHING.  `col = NULL` is never true in SQL, so
---     `seekByIndex … CNull` is `Ok []` even though the index does store NULL
---     keys and `compareValues Binary CNull CNull` is `Eq`.  The guard is here,
---     explicitly, rather than left to the comparison — which resolves the
---     other way.
+--     `seekByIndex … CNull` is `Ok (Some [])` even though the index does store
+--     NULL keys and `compareValues Binary CNull CNull` is `Eq`.  The guard is
+--     here, explicitly, rather than left to the comparison — which resolves
+--     the other way.
 --
 -- v1 secondary indexes are single-column (`lib.catalog.indexServing` only
 -- answers one), so an index entry carries exactly one key cell.
 
 import lib.btree.{Row}
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..), Collation(..), compareValues}
 import lib.catalog.{Index, indexName, indexServing}
 import lib.sqlite.{Db, dbCatalog, scanIndexRows, seekTableRow}
@@ -39,12 +41,23 @@ import list.{reverse}
 --   secondary index on that column.  Rows come back in index-key order (which,
 --   for a single equality target, is rowid order among the duplicates).
 --
---   `Err` if no index serves the column — the caller decides whether to fall
---   back to a scan; `Ok []` if the index has no entry equal to `target`.
+--   `Ok None` if no index serves the column, and the caller scans instead (an
+--   index the catalog could not read, a form v1 does not model, serves none);
+--   `Ok (Some [])` if the index has no entry equal to `target`; `Err` if the
+--   index contradicts the table.
 export
-seekByIndex : Db -> String -> String -> Cell -> Result String (List Row)
-seekByIndex db table column target = do
-  ix <- servingIndex db table column
+seekByIndex : Db ->
+  String ->
+  String ->
+  Cell ->
+  Result DbError (Option (List Row))
+seekByIndex db table column target =
+  match indexServing (dbCatalog db) table column
+    None => Ok None
+    Some ix => map Some (seekThrough db table ix target)
+
+seekThrough : Db -> String -> Index -> Cell -> Result DbError (List Row)
+seekThrough db table ix target =
   if isNullTarget target then
     Ok []
   else do
@@ -57,21 +70,12 @@ isNullTarget : Cell -> Bool
 isNullTarget CNull = True
 isNullTarget _ = False
 
--- The index covering `table`.`column`, if any.  Both names fold ASCII case, as
--- `lib.sqlite.findTable` folds a table name.  An index the catalog could not
--- read (a form v1 does not model, e.g. multi-column or partial) does not serve:
--- better a scan than a seek down an index we misunderstand.
-servingIndex : Db -> String -> String -> Result String Index
-servingIndex db table column = match indexServing (dbCatalog db) table column
-  Some ix => Ok ix
-  None => Err "no index on \{table}.\{column}"
-
 -- Keep the rowid of every index entry whose key equals the target, in index
 -- order.  The WHOLE entry list is filtered, so duplicate keys all survive.
 matchingRowids : Cell ->
   List (List Cell, Int) ->
   List Int ->
-  Result String (List Int)
+  Result DbError (List Int)
 matchingRowids _ [] acc = Ok (reverse acc)
 matchingRowids target ((keyCells, rid) :: rest) acc = do
   key <- soleKey keyCells
@@ -80,11 +84,14 @@ matchingRowids target ((keyCells, rid) :: rest) acc = do
   else
     matchingRowids target rest acc
 
-soleKey : List Cell -> Result String Cell
+-- The catalog serves a seek only through a single-column index, so an entry
+-- with another number of keys contradicts the index's own schema.
+soleKey : List Cell -> Result DbError Cell
 soleKey [k] = Ok k
 soleKey ks =
   Err
-    "index entry carries \{intToString (length ks)} key columns; v1 indexes are single-column"
+    (Corrupt
+      "index entry carries \{intToString (length ks)} key columns; v1 indexes are single-column")
 
 keyMatches : Cell -> Cell -> Bool
 keyMatches key target = match compareValues Binary key target
@@ -93,7 +100,7 @@ keyMatches key target = match compareValues Binary key target
 
 -- Fetch one table row per matched rowid.  A rowid the index names but the
 -- table has no row for is corruption, not an empty result — say so.
-fetchRows : Db -> String -> List Int -> List Row -> Result String (List Row)
+fetchRows : Db -> String -> List Int -> List Row -> Result DbError (List Row)
 fetchRows db table xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
@@ -103,4 +110,5 @@ fetchRows db table xs0 acc0 = go xs0 acc0
         Some row => go rest (row :: acc)
         None =>
           Err
-            "index points at rowid \{intToString rid}, which table '\{table}' has no row for"
+            (Corrupt
+              "index points at rowid \{intToString rid}, which table '\{table}' has no row for")

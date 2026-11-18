@@ -2801,6 +2801,22 @@ test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is
     clockTermScript
     (map (q => "refused-unchanged: \{q}\n") clockTermStatements)
 
+-- The corpus's `corruptindex` seed: `sqlite3` builds `t` with index `ib`, then
+-- points `ib` at another table's index, whose entry for 'y' names rowid 7, a
+-- row `t` does not have.  `sqlite3` refuses the seek through it as malformed
+-- (11); the CLI refuses it too, with the corruption's text, where it once
+-- scanned instead and answered `2`.
+corruptSeekScript : String
+corruptSeekScript =
+  "cat > \"$d/seed.sql\" <<'SEED'\n\{optionOr "" (seedScript "corruptindex")}\nSEED\nsqlite3 \"$d/s.db\" < \"$d/seed.sql\" > /dev/null; cp \"$d/s.db\" \"$d/c.db\"; q=\"SELECT a FROM t WHERE b = 'y'\"; s=0; sqlite3 \"$d/s.db\" \"$q\" > /dev/null 2>&1 || s=$?; echo \"sqlite3-exit=$s\"; out=$(\"$d/cli\" \"$d/c.db\" \"$q\" 2>&1) || true; echo \"$out\""
+
+test "a seek through a corrupt index is refused, as sqlite3 refuses it, and never answered from a scan" = scriptTest
+  corruptSeekScript
+  [
+    "sqlite3-exit=11",
+    "error: index points at rowid 7, which table 't' has no row for",
+  ]
+
 -- A statement whose answer is the clock: `sqlite3` reads a bare `CURRENT_DATE`,
 -- `CURRENT_TIME` or `CURRENT_TIMESTAMP` as the time of the run, and this library
 -- has no date and time values, so the two cannot agree and the statement is not
