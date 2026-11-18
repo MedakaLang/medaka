@@ -1367,7 +1367,11 @@ refusalSeeds = [
 --   integrity_check` does not answer `ok` on any of them.
 export
 corruptSeeds : List String
-corruptSeeds = ["corruptindex", "corrupttable", "corruptschema", "corruptroot"]
+corruptSeeds = corruptReadableSeeds ++ ["corruptschema", "corruptroot"]
+
+-- The damaged seeds whose schema `sqlite3` still reads.
+corruptReadableSeeds : List String
+corruptReadableSeeds = ["corruptindex", "corrupttable"]
 
 -- | The seeds whose WRITES the library refuses by design and `sqlite3` runs:
 --   a seed holding an index (the automatic index of a `UNIQUE` or a non-alias
@@ -1383,10 +1387,11 @@ writeBlockedSeeds =
   map fst addDefaults
     ++ [
       "aff", "cmp", "cmpidx", "coll", "collidx", "compexpr", "compin",
-      "bigindex", "corruptindex", "corrupttable", "idxtext", "mixed",
-      "oneindex", "onetrigger", "oneview", "shortdefault", "twokey", "utf16",
-      "walmode"
+      "bigindex", "idxtext", "mixed", "oneindex", "onetrigger", "oneview",
+      "shortdefault", "twokey"
     ]
+    ++ corruptReadableSeeds
+    ++ unopenableSeeds
     ++ map shapeSeedName [10, 14, 15, 16, 37, 42]
 
 -- | The write-blocked seeds that hold a table the library writes: the tables
@@ -1859,41 +1864,45 @@ aliaslessUpdates = refuse "aliasless" [
 -- it cannot open: `sqlite3` runs each of them.
 blockedSeedStatements : List Case
 blockedSeedStatements =
-  refuse "oneindex" (blockedWrites "t" "VALUES (3, 'z')" "a = 5" "a = 1")
-    ++ refuse
-      "coll"
-      (blockedWrites "t" "VALUES (9, 'z', 'z')" "r = 'q'" "id = 7")
+  refuse "oneindex" (blockedWrites "VALUES (3, 'z')" "a = 5" "a = 1")
+    ++ refuse "coll" (blockedWrites "VALUES (9, 'z', 'z')" "r = 'q'" "id = 7")
     ++ refuse
       "shortdefault"
-      (blockedWrites "t" "VALUES (8, 'y', 1)" "b = 'z'" "id = 7")
-    ++ refuse "oneview" (blockedWrites "t" "VALUES (2)" "a = 5" "a = 1")
-    ++ refuse "onetrigger" (blockedWrites "t" "VALUES (2)" "a = 5" "a = 1")
+      (blockedWrites "VALUES (8, 'y', 1)" "b = 'z'" "id = 7")
+    ++ flatMap (s => refuse s viewOrTriggerWrites) ["oneview", "onetrigger"]
     ++ map
       (seed => mkCase Refusal seed "CREATE TABLE fresh(q)")
       ["oneindex", "oneview", "onetrigger"]
-    ++ refuse "walmode" (everyForm "t" "VALUES (2)" "a = 5" "a = 1")
-    ++ refuse "utf16" (everyForm "t" "VALUES (2)" "a = 5" "a = 1")
+    ++ flatMap (s => refuse s unopenableForms) unopenableSeeds
 
--- The forms of a write against a table: an insert, an update with and without
--- a `WHERE`, a delete with and without one.
-blockedWrites : String -> String -> String -> String -> List String
-blockedWrites t row set cond = [
-  "INSERT INTO \{t} \{row}",
-  "UPDATE \{t} SET \{set}",
-  "UPDATE \{t} SET \{set} WHERE \{cond}",
-  "DELETE FROM \{t}",
-  "DELETE FROM \{t} WHERE \{cond}",
+-- The writes on a seed holding one view or trigger over `t`, and every form on
+-- a seed the library cannot open.
+viewOrTriggerWrites : List String
+viewOrTriggerWrites = blockedWrites "VALUES (2)" "a = 5" "a = 1"
+
+unopenableForms : List String
+unopenableForms = everyForm "VALUES (2)" "a = 5" "a = 1"
+
+-- The forms of a write against `t`: an insert, an update with and without a
+-- `WHERE`, a delete with and without one.
+blockedWrites : String -> String -> String -> List String
+blockedWrites row set cond = [
+  "INSERT INTO t \{row}",
+  "UPDATE t SET \{set}",
+  "UPDATE t SET \{set} WHERE \{cond}",
+  "DELETE FROM t",
+  "DELETE FROM t WHERE \{cond}",
 ]
 
-everyForm : String -> String -> String -> String -> List String
-everyForm t row set cond =
+everyForm : String -> String -> String -> List String
+everyForm row set cond =
   [
-      "SELECT * FROM \{t}",
-      "SELECT count(*) FROM \{t}",
-      "SELECT a FROM \{t} WHERE \{cond}",
-      "SELECT 1 FROM \{t}",
+      "SELECT * FROM t",
+      "SELECT count(*) FROM t",
+      "SELECT a FROM t WHERE \{cond}",
+      "SELECT 1 FROM t",
     ]
-    ++ blockedWrites t row set cond
+    ++ blockedWrites row set cond
     ++ ["CREATE TABLE fresh(q)"]
 
 -- Statements the library declines on a database it can write, and `sqlite3`
