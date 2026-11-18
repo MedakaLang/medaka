@@ -48,7 +48,7 @@ import array as A
 import bytes.{fromArrayAssumeByteDomain}
 import fs.{mkdirAll, walkDir}
 import hex.{encode, encodeString}
-import list.{get, indexed, last, sort}
+import list.{drop, get, indexed, last, sort}
 import path.{joinPath}
 import regex as R
 import string.{
@@ -1641,6 +1641,103 @@ test "status: an account deactivated before its first start, a write staged befo
     require
       (labelsOf victimOut == quartetOf 1 1)
       "NX2: an empty accounts/.deleted/ changed the start: \{debug (labelsOf victimOut)}")
+
+-- One status verb through the driver's `verb-deactivate`, `verb-activate` or
+-- `verb-delete` route, which must succeed.
+verbStatus : String -> String -> String -> Int -> <Exec> Result String Unit
+verbStatus bin dir verb n = do
+  out <- runRouteWith bin "verb-\{verb}" dir (intToString n)
+  requireLast
+    "VERB-STATUS: OK \{crashDid n}"
+    out
+    "account \{verb} of account \{intToString n} did not finish"
+
+{- | `verb` run over `dir` through the driver, then a start, must reach the
+   log and files the start over `ref` reaches, where `ref` is the same
+   directory with the status file the verb owes written by `compose`; its
+   last events must be `tail`, and a second start must add nothing. -}
+verbThenStart : String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  (String -> <Exec, FileRead, FileWrite> Result String Unit) ->
+  List String ->
+  <Exec, FileRead, FileWrite> Result String Unit
+verbThenStart bin ref dir verb n compose tail = do
+  () <- compose ref
+  refOut <- started bin ref
+  () <- verbStatus bin dir verb n
+  out <- started bin dir
+  () <- require
+    (logOf out == logOf refOut)
+    "\{verb}: the start after the verb did not reach the log its status file reaches: \{debug (labelsOf out)}, expected \{debug (labelsOf refOut)}"
+  let labels = labelsOf out
+  () <- require
+    (drop (length labels - length tail) labels == tail)
+    "\{verb}: the start after the verb did not end with \{debug tail}: \{debug labels}"
+  again <- started bin dir
+  require
+    (logOf again == logOf out)
+    "\{verb}: a second start after the verb changed the log: \{debug (labelsOf again)}"
+
+test "verbs: each verb, then the next start, reaches the log its status file reaches, once (DV4, AV4, T4, T5)" = withDriver
+  (bin scratch => do
+    let ref = joinPath scratch "verbs-ref"
+    let dir = joinPath scratch "verbs"
+    () <- hosted bin ref [1, 2, 3]
+    () <- hosted bin dir [1, 2, 3]
+    () <- verbThenStart
+      bin
+      ref
+      dir
+      "deactivate"
+      2
+      (r => writeFile (accountStatus r 2) "deactivated unplanned\n")
+      [statusEvent 13 "deactivated" 2]
+    () <- verbThenStart
+      bin
+      ref
+      dir
+      "activate"
+      2
+      (r => writeFile (accountStatus r 2) "active unplanned\n")
+      ["14 #account \{crashDid 2}", "15 #sync \{crashDid 2}"]
+    verbThenStart
+      bin
+      ref
+      dir
+      "delete"
+      3
+      (r => do
+        () <- entomb r 3
+        writeFile (joinPath (tombstoneDir r 3) "status") "deleted unplanned\n")
+      [statusEvent 16 "deleted" 3])
+
+{- | A delete or a deactivation of B while A, earlier in DID order, holds an
+   open genesis plan is not refused (rows ST9, ST11): the plan is A's, and
+   B's status or tombstone owes the same event against any `n`. The start
+   after it resolves A's plan first, then announces B. -}
+test "verbs: a delete or a deactivation while another account holds an open genesis plan is not refused, and the start resolves that plan first (ST9, ST11)" = withDriver
+  (bin scratch =>
+    eachOk
+      ((verb, status) => do
+        let dir = joinPath scratch "open-\{verb}"
+        () <- hosted bin dir [2]
+        () <- added bin dir 1
+        () <- startedOnce bin dir
+        () <- crashState dir 1 5 5 None "planned 2 6\n"
+        () <- verbStatus bin dir verb 2
+        out <- started bin dir
+        () <- require
+          (labelsOf out
+            == quartetOf 2 1 ++ quartetOf 1 5 ++ [statusEvent 9 status 2])
+          "\{verb}: A's open plan was not resolved before B's announcement: \{debug (labelsOf out)}"
+        again <- started bin dir
+        require
+          (logOf again == logOf out)
+          "\{verb}: a second start changed the log: \{debug (labelsOf again)}")
+      [("delete", "deleted"), ("deactivate", "deactivated")])
 
 test "status: every damaged status or tombstone is refused before any write, naming what it found (SF-D1 to SF-D6)" = withDriver
   (bin scratch => do
