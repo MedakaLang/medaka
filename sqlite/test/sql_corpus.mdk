@@ -2758,7 +2758,7 @@ engineNames : List Case
 engineNames =
   scopeCases (sc => sc.scopeNames)
     ++ engineAmbiguousNames
-    ++ engineLaterEntryNames
+    ++ engineFirstEntryNames
 
 -- | The statements `sqlite3` refuses as ambiguous.
 export
@@ -2768,8 +2768,8 @@ engineAmbiguousNames = scopeCases (sc => sc.scopeAmbiguous)
 -- | The statements whose qualifier names two entries, of which the first does
 --   not declare the column: `sqlite3` answers from the second.
 export
-engineLaterEntryNames : List Case
-engineLaterEntryNames = scopeCases (sc => sc.scopeLaterEntry)
+engineFirstEntryNames : List Case
+engineFirstEntryNames = scopeCases (sc => sc.scopeLaterEntry)
 
 -- ## One table, written and read
 
