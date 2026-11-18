@@ -14,9 +14,11 @@
    `buildCommit`, neither of which the interpreter binds. -}
 
 import fs.{mkdirAll}
-import hex.{decode}
+import bytes as B
+import hex.{decode, encode}
 import list.{sort}
 import string.{endsWith}
+import lib.cid.{cidForRaw, cidToBytes}
 import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
 import lib.hosting.{Account, accountDid}
 import lib.pbkdf2.{Kdf}
@@ -35,7 +37,13 @@ import shell.account_add.{
   planAccountAdd,
 }
 import shell.account_load.{loadCredential}
-import shell.blobfile.{blobFileNonRegular}
+import shell.blobfile.{
+  blobFileBytes,
+  blobFileNonRegular,
+  blobFileRead,
+  blobFileWrite,
+}
+import shell.blockfile.{shardName}
 import shell.datadir.{DataDir(..), dataDirAt, requireRegularIn}
 import shell.persist.{persistLoad, persistLoadPreferences}
 import shell.layout.{
@@ -362,6 +370,47 @@ test "a fifo where a blob's bytes or sidecar is, and no other entry, is named by
       (name => run "mkfifo" ["\{dir}/blobs/\{name}"])
       ["0a/0156.mime", "0a/0155", ".staging/0159", "zz/0160"]
     Ok (blobFileNonRegular (dataDirAt dir))))
+
+test "blobFileBytes is the length of the bytes blobFileRead returns, and a blob with no sidecar counts for nothing" = expectInScratch
+  (dir => expectEqual (Ok (Ok 9, Ok 9)) (do
+    small <- decode "0102030405"
+    other <- decode "06070809"
+    bare <- decode "0a0b0c0d0e0f"
+    let kept = [
+      (cidForRaw small, "image/png", small),
+      (cidForRaw other, "image/jpeg", other),
+    ]
+    () <- blobFileWrite
+      (dataDirAt dir)
+      (kept ++ [(cidForRaw bare, "image/png", bare)])
+    let bareCid = cidForRaw bare
+    () <- removeFile
+      "\{dir}/blobs/\{shardName bareCid}/\{encode (cidToBytes bareCid)}.mime"
+    Ok (
+      blobFileBytes (dataDirAt dir),
+      map
+        (sum << map ((_, _, bytes) => B.length bytes))
+        (blobFileRead (dataDirAt dir)),
+    )))
+
+test "blobFileBytes counts a bytes file with its sidecar and nothing else, and no blobs directory is zero" = expectInScratch
+  (dir => expectEqual (Ok (Ok 0, Ok 5)) (do
+    let before = blobFileBytes (dataDirAt dir)
+    () <- plant dir [
+      ("blobs/0a/", ""),
+      ("blobs/0a/0157", "12345"),
+      ("blobs/0a/0157.mime", "image/png"),
+      ("blobs/0a/0158", "orphan bytes"),
+      ("blobs/0a/0159.mime", "image/png"),
+      ("blobs/0a/0160/", ""),
+      ("blobs/0a/0160.mime", "image/png"),
+      ("blobs/.staging/", ""),
+      ("blobs/.staging/0161", "staged"),
+      ("blobs/zz/", ""),
+      ("blobs/zz/0162", "stray"),
+      ("blobs/zz/0162.mime", "image/png"),
+    ]
+    Ok (before, blobFileBytes (dataDirAt dir))))
 
 test "a fifo as a tombstone is refused as not a directory" = expectInScratch
   (dir => expectErrContains "it is not a directory" (do

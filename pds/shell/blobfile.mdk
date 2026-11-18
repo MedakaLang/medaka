@@ -112,6 +112,7 @@ import string.{endsWith, stripSuffix}
 import fs.{isDir}
 import io.{writeFilePrivate}
 import list.{sort}
+import set as Set
 import lib.cid.{Cid, cidFromBytes, cidToBytes}
 import lib.resource_limits.{checkBlobBytes}
 -- The shard layout is `shell.blockfile`'s, so the two predicates that decide
@@ -435,3 +436,56 @@ blobFileCount (DataDir root) =
   else match listDir dir
     Err message => Err "blobfile: \{dir}: unreadable blob directory: \{message}"
     Ok shards => countShards dir shards
+
+-- The size of one bytes file among a shard's FILE leaves, 0 for a sidecar and
+-- for a bytes file whose sidecar is not among `named`, the shard's leaves:
+-- the leaves `blobFileCount` counts and `blobFileRead` serves.
+leafBytes : (shardPath : String @FileRead*) ->
+  Set.Set String ->
+  String ->
+  <FileRead shardPath> Result String Int
+leafBytes shardPath named leaf =
+  if endsWith mimeSuffix leaf || not (Set.has "\{leaf}\{mimeSuffix}" named) then
+    Ok 0
+  else match statFile "\{shardPath}/\{leaf}"
+    Ok (size, _, _, _) => Ok size
+    Err message =>
+      Err "blobfile: \{shardPath}/\{leaf}: cannot be examined: \{message}"
+
+sizeShards : (dir : String @FileRead*) ->
+  List String ->
+  <FileRead dir> Result String Int
+sizeShards _ [] = Ok 0
+sizeShards dir (shard :: rest) =
+  let path = "\{dir}/\{shard}"
+  if shard == stagingName || not (isShardName shard) then
+    sizeShards dir rest
+  else match isDir path
+    Ok False => sizeShards dir rest
+    _ => match listDir path
+      Err message =>
+        Err "blobfile: \{path}: unreadable shard directory: \{message}"
+      Ok leaves =>
+        let files = fileLeaves path leaves
+        let named = Set.fromList files
+        do
+          here <- traverse (leafBytes path named) files
+          later <- sizeShards dir rest
+          Ok (sum here + later)
+
+{- | The bytes the persisted blobs beneath `blobs/` hold, summed from the sizes
+   of their files without opening one: the figure `blobFileRead` would return
+   the lengths of, for what a caller needs to know when it needs no byte. It
+   counts the same blobs as `blobFileCount`: a bytes file whose sidecar is
+   missing counts for nothing, and an entry no write path here could have
+   produced is skipped. A data directory that has never held a blob holds
+   zero. -}
+export
+blobFileBytes : DataDir d -> <FileRead d> Result String Int
+blobFileBytes (DataDir root) =
+  let dir = "\{root}blobs"
+  if not (fileExists dir) then
+    Ok 0
+  else match listDir dir
+    Err message => Err "blobfile: \{dir}: unreadable blob directory: \{message}"
+    Ok shards => sizeShards dir shards

@@ -79,10 +79,8 @@ import lib.status_progress.{
 }
 import lib.store.{
   Store,
-  storeBlobBytes,
   storeBlobEntries,
   storeBlobMimeType,
-  storeEmpty,
   storeFromRepo,
 }
 import shell.account_load.{
@@ -91,7 +89,7 @@ import shell.account_load.{
   loadCredential,
   loadRepo,
 }
-import shell.blobfile.{blobFileNonRegular}
+import shell.blobfile.{blobFileBytes, blobFileNonRegular}
 import shell.datadir.{
   DataDir(..),
   EntryKind(..),
@@ -435,10 +433,10 @@ exportsMode (DataDir root) = match statFile root
   Ok (_, True, _, _) => fileMode root
   Ok _ => Err "\{root} is not a directory"
 
--- The blob bytes a hosted account holds, as a start loads them.
+-- The blob bytes a hosted account holds, summed from file sizes: the cap
+-- check needs the total of every hosted account and no byte of any of them.
 blobBytesOf : DataDir d -> Account -> <FileRead d> Result String Int
-blobBytesOf dir account =
-  map storeBlobBytes (loadBlobs storeEmpty (accountDataDir dir account))
+blobBytesOf dir account = blobFileBytes (accountDataDir dir account)
 
 {- | The bundle of `did` under `exports`, admitted as the next start would
    admit the account: its shape first, then the kind of every entry the
