@@ -73,6 +73,7 @@ import lib.store.{
 import lib.tid.{Tid, tidEncode}
 import serve.{
   accountImportLine,
+  accountImportLines,
   accountImportSpec,
   admitAccountImport,
   hostedPasswordVerifies,
@@ -518,6 +519,37 @@ test "the success line names the account, what the next start announces and no #
           allSteps
           LockAcquired)),
   ]
+
+test "the success output says how the data lock was taken before the account line, as every other verb does" =
+  expectAll
+    (map
+      ((lock, text) =>
+        expectEqual
+          [
+            "account import: data directory lock: \{text}",
+            accountImportLine
+              (ImportOutcome
+                didImported
+                "import.test"
+                StatusActive
+                allSteps
+                lock),
+          ]
+          (accountImportLines
+            (ImportOutcome
+              didImported
+              "import.test"
+              StatusActive
+              allSteps
+              lock)))
+      [
+        (LockAcquired, "acquired"),
+        (LockForced, "taken with --force-lock"),
+        (
+          LockReclaimed 3,
+          "reclaimed after 3s with no heartbeat from the previous holder",
+        ),
+      ])
 
 test "each account-import refusal renders to the text the operator reads" =
   expectEach
