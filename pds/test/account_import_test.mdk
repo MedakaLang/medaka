@@ -1235,11 +1235,11 @@ data Interrupted = Interrupted {
   rows : List String,
 } deriving (Eq, Debug)
 
--- What the steps `k` of an import into a fresh directory leave, then what the
--- row's next actions answer: whether every hosted account's key reads (a
--- start reads each one, and refuses on any that does not), what is hosted,
--- whether the key and the staged account are there, and the import run again
--- with the tree it reaches.
+-- What the first `k` steps of the plan for an import into a fresh directory
+-- leave, then what the row's next actions answer: whether every hosted
+-- account's key reads (a start reads each one, and refuses on any that does
+-- not), what is hosted, whether the key and the staged account are there,
+-- and the import run again with the tree it reaches.
 interruptedAt : String ->
   Int ->
   <Clock, Exec, FileRead, FileWrite> Result String Interrupted
@@ -1255,6 +1255,7 @@ interruptedAt scratch k = do
   source <- match observed.bundle
     Ok given => Ok given
     Err fault => Err (debug fault)
+  steps <- mapErr debug (planAccountImport didImported observed)
   () <- mapErr
     debug
     (applyAccountImport
@@ -1262,7 +1263,7 @@ interruptedAt scratch k = do
       (keysOf root)
       (exportsAt root)
       source
-      (take k freshSteps))
+      (take k steps))
   let hosted = hostedAccounts (dataOf root)
   let keysRead = match hosted
     Ok accounts =>
