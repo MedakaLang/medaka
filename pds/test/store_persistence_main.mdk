@@ -500,6 +500,18 @@ runPrefsLoad dir = match persistLoadPreferences (dataDirAt dir)
       let () = println "PREFS LOAD: FAIL mismatch"
       exit 1
 
+{- | The preferences and the sessions of `dir`, each loaded as a start loads
+   them. A refusal is printed, not panicked on, so a gate can read what it
+   names. -}
+runEntryLoad : String -> <IO, FileRead> Unit
+runEntryLoad dir =
+  let () = println (match persistLoadPreferences (dataDirAt dir)
+    Err message => "PREFS: REFUSED \{message}"
+    Ok prefs => "PREFS: OK \{intToString (length prefs)}")
+  println (match persistLoadSessions (dataDirAt dir)
+    Err message => "SESSIONS: REFUSED \{message}"
+    Ok rows => "SESSIONS: OK \{intToString (length rows)}")
+
 -- ── the session half ─────────────────────────────────────────
 
 {- | Two open sessions of two families and one refresh token the second family
@@ -1782,7 +1794,7 @@ main = match args ()
 
 usage : String
 usage =
-  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|verb-deactivate|verb-activate|verb-delete|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
+  "usage: store_persistence_main <save|crash-save-old|load|reject|blob-save|blob-load|blob-survey|blob-reject|blob-oversize|prefs-save|prefs-load|sessions-save|sessions-load|entry-load|credential-save|event-recover-owed|event-recover-orphan|event-recover-unanchored|transition|blob-churn-seed|blob-churn-add|block-churn-seed|block-churn-add|blob-retype-seed|blob-retype-add|sweep-staging|stray-entries|genesis-init|genesis-resume|genesis-guard|multi-start|layout-survey> <dir>, or store_persistence_main <account-add|verb-add|verb-deactivate|verb-activate|verb-delete|stage-head|stage-root|stage-none|layout-init|layout-write> <dir> <account index>"
 
 runMode : String -> String -> <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
 runMode "save" dir = runSave dir
@@ -1798,6 +1810,7 @@ runMode "prefs-save" dir = runPrefsSave dir
 runMode "prefs-load" dir = runPrefsLoad dir
 runMode "sessions-save" dir = runSessionsSave dir
 runMode "sessions-load" dir = runSessionsLoad dir
+runMode "entry-load" dir = runEntryLoad dir
 runMode "sessions-legacy" dir = runSessionsLegacy dir
 runMode "sessions-base" dir = runSessionsBase dir
 runMode "credential-save" dir = runCredentialSave dir
