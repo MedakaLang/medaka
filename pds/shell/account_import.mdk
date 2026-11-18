@@ -511,7 +511,8 @@ blobRows store =
 keyHere : DataDir a -> DataDir e -> String -> <FileRead a, FileRead e> KeyHere
 keyHere keys exports did = match entryKindIn keys did
   Err message =>
-    KeyHereUnreadable "\{rootOf keys} cannot be examined: \{message}"
+    KeyHereUnreadable
+      "\{accountSecretsEntryOf keys did} cannot be examined: \{message}"
   Ok EntryAbsent => NoKeyHere
   Ok EntryDirectory =>
     let secrets = accountSecretsOf keys did
