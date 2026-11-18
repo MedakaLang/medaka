@@ -167,7 +167,7 @@ libExempt = [
   ("sqlite", "0 assertions"),
   (
     "sqlstmt",
-    "re-exports the parser and renderer entry points; its run helpers have no doctest",
+    "re-exports only: the parser, renderer and run-helper entry points",
   ),
 ]
 

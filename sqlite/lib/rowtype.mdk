@@ -246,7 +246,7 @@ tRaw = mkRowType
 -- | The DYNAMIC row type: hand back the row's cells undecoded, whatever its
 --   width.  This is the decoder you want when the column list is not known at
 --   compile time — e.g. running a SQL string typed by the *user* rather than by
---   the program (`lib.sqlstmt.queryString`), where there is no static tuple to
+--   the program (`lib.sqlexec.queryString`), where there is no static tuple to
 --   decode into.  Dispatch on the `Cell` constructors afterwards.
 --
 --   ⚠️ TOP-LEVEL ONLY.  Its `width` is 0 (it consumes "whatever it is given"),
