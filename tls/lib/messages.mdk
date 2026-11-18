@@ -35,12 +35,21 @@
 
    # Reading and writing
 
-   `messageOf` reads from a frame's `encoding`, so an offset of an error is
-   an offset into the encoding and the header is bytes 0 to 3. A frame is
-   what `lib.handshake` gives: its `encoding` is the header and the body.
-   A reader copies the fields it returns and nothing else, so a Certificate
-   of 2^14 entries is read in time linear in its bytes. `messageBytes`
-   refuses every value `messageOf` would refuse, and an offset of its
+   `messageOf` reads from a frame's `encoding` alone, never from its `body`,
+   so an offset of an error is an offset into the encoding and the header is
+   bytes 0 to 3. A frame is what `lib.handshake` gives, but `Frame` is
+   public, so the header is checked against the frame: an encoding whose
+   type byte is not the code of `msgType`, or whose `uint24` length is not
+   the bytes after the header, is refused as `UnusableField`, whose alert is
+   `InternalError`: the fault is the caller's frame. A reader copies the fields it returns and
+   nothing else, so a Certificate of 2^14 entries is read in time linear in
+   its bytes.
+
+   `messageBytes` refuses the values `messageOf` would refuse, with two
+   exceptions: it does not know the hash length, so a Finished of another
+   length than the cipher suite's is written and then refused by `messageOf`;
+   and it refuses a message whose body is over `maxMessage` of its type
+   (`lib.handshake`, a policy bound and not the RFC's). An offset of its
    refusal is where the value would start in the framed message. -}
 import bytes.{Bytes}
 import bytes as B
@@ -48,7 +57,9 @@ import crypto.sha256.{sha256}
 import list.{reverse}
 import lib.codec_error.{CodecError(..)}
 import lib.extensions.{Extension, extensionBlock, extensionBlockBytes}
-import lib.handshake.{Frame(..), HandshakeType(..), frameBytes}
+import lib.handshake.{
+  Frame(..), HandshakeType(..), frameBytes, handshakeTypeCode
+}
 import lib.wire.{
   Bounds(..),
   Reader,
@@ -58,10 +69,12 @@ import lib.wire.{
   offsetOf,
   opaqueVector,
   prefixWidth,
+  remaining,
   uint16,
   uint16Bytes,
   uint16Vector,
   uint16VectorBytes,
+  uint24,
   uint32,
   uint32Bytes,
   uint8,
@@ -237,11 +250,31 @@ ticketExtensionBounds = bounded 0 65534
 
 -- # Reading
 
--- | The window of a frame's body, after the four header bytes of its encoding.
+{- | The window of a frame's body, after the four header bytes of its
+   encoding, when the header is the one the frame's type and length give. -}
 bodyReader : Frame -> Result CodecError Reader
 bodyReader frame = do
-  (_, body) <- fixed "handshake_header" headerSize (readerOf frame.encoding)
-  Ok body
+  (_, afterHeader) <- fixed
+    "handshake_header"
+    headerSize
+    (readerOf frame.encoding)
+  (code, afterType) <- uint8 "msg_type" (readerOf frame.encoding)
+  (len, body) <- uint24 "length" afterType
+  let want = handshakeTypeCode frame.msgType
+  if code /= want then
+    Err
+      (UnusableField
+        0
+        "msg_type"
+        "the encoding's type byte is \{code}, the frame's type has code \{want}")
+  else if len /= remaining body then
+    Err
+      (UnusableField
+        1
+        "length"
+        "the encoding's length is \{len}, the bytes after its header are \{remaining body}")
+  else
+    Ok afterHeader
 
 -- | A ClientHello body.
 clientHello : Reader -> Result CodecError ClientHello

@@ -43,7 +43,8 @@
    - `EmptyRecord` (`DecodeError`): a zero-length handshake or alert
      record; the content type.
    - `BadChangeCipherSpec` (`UnexpectedMessage`): a change_cipher_spec
-     payload other than the single byte `01`; the payload's length.
+     payload other than the single byte `01`; the payload's length and its
+     first byte (`None` for an empty payload).
    - `UnexpectedHandshakeType` (`UnexpectedMessage`): a handshake type
      that is unassigned or never sent on the wire; the type.
    - `MessageTooLarge` (`DecodeError`): a handshake message over its size
@@ -52,7 +53,9 @@
      cannot hold; the value and what the field holds.
    - `UnusableField` (`InternalError`): a reader or writer given a field
      description it cannot use (a negative size, bounds outside
-     `0 <= floor <= ceiling <= 2^32 - 1`); what is wrong with it. -}
+     `0 <= floor <= ceiling <= 2^32 - 1`) or a `Frame` whose header
+     disagrees with its type or its length; what is wrong with it. -}
+import u8 as U8
 import lib.alert.{AlertDescription(..)}
 
 -- | Why the codec refused; the first payload is the offset, the second the field.
@@ -66,7 +69,7 @@ public export data CodecError =
   | UnknownContentType Int String Int
   | RecordTooLong Int String Int Int
   | EmptyRecord Int String Int
-  | BadChangeCipherSpec Int String Int
+  | BadChangeCipherSpec Int String Int (Option Int)
   | UnexpectedHandshakeType Int String Int
   | MessageTooLarge Int String Int Int
   | Unencodable Int String Int String
@@ -85,7 +88,7 @@ errorOffset (Duplicate at _ _) = at
 errorOffset (UnknownContentType at _ _) = at
 errorOffset (RecordTooLong at _ _ _) = at
 errorOffset (EmptyRecord at _ _) = at
-errorOffset (BadChangeCipherSpec at _ _) = at
+errorOffset (BadChangeCipherSpec at _ _ _) = at
 errorOffset (UnexpectedHandshakeType at _ _) = at
 errorOffset (MessageTooLarge at _ _ _) = at
 errorOffset (Unencodable at _ _ _) = at
@@ -103,15 +106,24 @@ alertOf (Duplicate _ _ _) = IllegalParameter
 alertOf (UnknownContentType _ _ _) = UnexpectedMessage
 alertOf (RecordTooLong _ _ _ _) = RecordOverflow
 alertOf (EmptyRecord _ _ _) = DecodeError
-alertOf (BadChangeCipherSpec _ _ _) = UnexpectedMessage
+alertOf (BadChangeCipherSpec _ _ _ _) = UnexpectedMessage
 alertOf (UnexpectedHandshakeType _ _ _) = UnexpectedMessage
 alertOf (MessageTooLarge _ _ _ _) = DecodeError
 alertOf (Unencodable _ _ _ _) = InternalError
 alertOf (UnusableField _ _ _) = InternalError
 
+-- | `n` bytes, or `1 byte`.
+byteCount : Int -> String
+byteCount 1 = "1 byte"
+byteCount n = "\{n} bytes"
+
+-- | The two hex digits of a byte.
+hexByte : Int -> String
+hexByte b = U8.toHex (U8.truncate b)
+
 export impl Display CodecError where
   display (Truncated at field due left) =
-    "byte \{at}: the input ends inside \{field}: \{due} bytes due, \{left} left"
+    "byte \{at}: the input ends inside \{field}: \{byteCount due} due, \{left} left"
   display (LengthOutOfRange at field len floor ceiling) =
     "byte \{at}: \{field} has length \{len}, outside <\{floor}..\{ceiling}>"
   display (PartialElement at field len size) =
@@ -127,8 +139,12 @@ export impl Display CodecError where
     "byte \{at}: \{field} \{len} is over the record limit \{limit}"
   display (EmptyRecord at field ct) =
     "byte \{at}: \{field} is 0 in a record of content type \{ct}, which may not be empty"
-  display (BadChangeCipherSpec at field len) =
-    "byte \{at}: \{field} of \{len} bytes is not the single byte 01"
+  display (BadChangeCipherSpec at field _ None) =
+    "byte \{at}: \{field} is empty, not the single byte 01"
+  display (BadChangeCipherSpec at field 1 (Some b)) =
+    "byte \{at}: \{field} is the byte \{hexByte b}, not the single byte 01"
+  display (BadChangeCipherSpec at field len (Some b)) =
+    "byte \{at}: \{field} of \{byteCount len}, the first \{hexByte b}, is not the single byte 01"
   display (UnexpectedHandshakeType at field code) =
     "byte \{at}: \{field} \{code} is not a handshake type sent on the wire"
   display (MessageTooLarge at field len bound) =

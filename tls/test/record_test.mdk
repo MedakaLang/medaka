@@ -392,7 +392,7 @@ test "domain: a change_cipher_spec record is read at its type, and its payload i
     (
       "and its payload 02 is refused",
       expectEqual
-        (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1))
+        (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1 (Some 2)))
         (readChangeCipherSpec (asBytes [2])),
     ),
   ]
@@ -911,25 +911,25 @@ test "domain: a change_cipher_spec payload is exactly 01" = expectRows [
   (
     "02",
     expectEqual
-      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1))
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1 (Some 2)))
       (readChangeCipherSpec (asBytes [2])),
   ),
   (
     "00",
     expectEqual
-      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1))
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 1 (Some 0)))
       (readChangeCipherSpec (asBytes [0])),
   ),
   (
     "01 01",
     expectEqual
-      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 2))
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 2 (Some 1)))
       (readChangeCipherSpec (asBytes [1, 1])),
   ),
   (
     "empty",
     expectEqual
-      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 0))
+      (Err (BadChangeCipherSpec 0 "change_cipher_spec" 0 None))
       (readChangeCipherSpec (asBytes [])),
   ),
   (

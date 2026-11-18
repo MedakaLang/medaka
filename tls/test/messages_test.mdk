@@ -1114,6 +1114,87 @@ test "domain: a message_hash frame, which a joiner never gives, is refused" =
     (Err (UnexpectedHandshakeType 0 "msg_type" 254))
     (messageOf hashLength (frameWith MessageHashType (pat 32)))
 
+-- | A frame of `t` whose encoding is `enc` and whose body is empty, as a
+-- caller building a `Frame` by hand might write it.
+handFrame : HandshakeType -> Bytes -> Frame
+handFrame t enc = Frame { msgType = t, body = none, encoding = enc }
+
+test "domain: a frame whose header disagrees with its type or its length is refused, each beside the consistent frame a joiner gives" = expectRows
+  [
+    (
+      "Finished, header and length agree (a frame from popFrame)",
+      expectEqual
+        (Ok (FinishedMessage (pat 32)))
+        (readMsg (handshakeOf 20 (pat 32))),
+    ),
+    (
+      "the same bytes in a hand-built frame with an empty body are read: the body is not read",
+      expectEqual
+        (Ok (FinishedMessage (pat 32)))
+        (messageOf
+          hashLength
+          (handFrame FinishedType (handshakeOf 20 (pat 32)))),
+    ),
+    (
+      "a ClientHello header (01 00 00 20) on a frame of type Finished",
+      expectEqual
+        (Err
+          (UnusableField
+            0
+            "msg_type"
+            "the encoding's type byte is 1, the frame's type has code 20"))
+        (messageOf
+          hashLength
+          (handFrame FinishedType (B.concat [asBytes [1, 0, 0, 0x20], pat 32]))),
+    ),
+    (
+      "a length of 5 over 32 bytes (14 00 00 05)",
+      expectEqual
+        (Err
+          (UnusableField
+            1
+            "length"
+            "the encoding's length is 5, the bytes after its header are 32"))
+        (messageOf
+          hashLength
+          (handFrame FinishedType (B.concat [asBytes [0x14, 0, 0, 5], pat 32]))),
+    ),
+    (
+      "a length one too big (33 over 32 bytes)",
+      expectEqual
+        (Err
+          (UnusableField
+            1
+            "length"
+            "the encoding's length is 33, the bytes after its header are 32"))
+        (messageOf
+          hashLength
+          (handFrame
+            FinishedType
+            (B.concat [asBytes [0x14, 0, 0, 33], pat 32]))),
+    ),
+    (
+      "a length one too small (31 over 32 bytes)",
+      expectEqual
+        (Err
+          (UnusableField
+            1
+            "length"
+            "the encoding's length is 31, the bytes after its header are 32"))
+        (messageOf
+          hashLength
+          (handFrame
+            FinishedType
+            (B.concat [asBytes [0x14, 0, 0, 31], pat 32]))),
+    ),
+    (
+      "an encoding of three bytes is still refused as a short header",
+      expectEqual
+        (Err (Truncated 0 "handshake_header" 4 3))
+        (messageOf hashLength (handFrame FinishedType (asBytes [0x14, 0, 0]))),
+    ),
+  ]
+
 -- # Constructed rows: the writers
 
 test "domain: the writers refuse a 31-byte or 33-byte random and a 33-byte session id, each at the offset where it would start" = expectRows
@@ -1510,12 +1591,6 @@ manySuites n =
       (vectorOf 1 (asBytes [0]))
       sevenByteBlock)
 
--- | The frame of a message's encoding, as a joiner would give it were its
--- bound no obstacle.
-frameOfEncoding : HandshakeType -> Bytes -> Frame
-frameOfEncoding t enc =
-  Frame { msgType = t, body = B.drop 4 enc, encoding = enc }
-
 -- | A ClientHello message whose cipher_suites declares `n` bytes and has none.
 overSuites : Int -> Bytes
 overSuites n =
@@ -1534,7 +1609,7 @@ suiteCount = map (m => match m
   ClientHelloMessage (ClientHello { cipherSuites = cs }) => length cs
   _ => -1)
 
-test "large: a ClientHello of 32767 cipher suites is read, 32768 is refused over the ceiling, and 32767 is written and read back" = expectRows
+test "large: a ClientHello of 32767 cipher suites is read, 32768 is refused over the ceiling, and 32741 (a body of 2^16) is written and read back" = expectRows
   [
     (
       "32767 suites",
@@ -1549,14 +1624,20 @@ test "large: a ClientHello of 32767 cipher suites is read, 32768 is refused over
         (readMsg (overSuites 65535)),
     ),
     (
-      "32767 suites written, and read back",
-      expectEqual (Ok (32767, True)) (do
-        enc <- messageBytes (ClientHelloMessage (helloOfSuites 32767))
-        back <- messageOf hashLength (frameOfEncoding ClientHelloType enc)
+      "32741 suites (a body of exactly 2^16 bytes) written, and read back through a joiner",
+      expectEqual (Ok (32741, True)) (do
+        enc <- messageBytes (ClientHelloMessage (helloOfSuites 32741))
+        back <- readMsg enc
         Ok (match back
           ClientHelloMessage (ClientHello { cipherSuites = cs }) =>
             (length cs, all (== 0x1301) cs)
           _ => (-1, False))),
+    ),
+    (
+      "32742 suites written: over the message bound by 2 bytes",
+      expectEqual
+        (Err (1, "length", 65538))
+        (unencodable (messageBytes (ClientHelloMessage (helloOfSuites 32742)))),
     ),
     (
       "32768 suites written",
@@ -1589,6 +1670,71 @@ test "large: a Certificate of 2^14 entries is read, written and read back" = exp
       m <- messageOf hashLength (certificateOf 16384)
       b <- messageBytes m
       Ok (digest b)),
+  ]
+
+-- | An EncryptedExtensions whose one extension holds `n` bytes of data.
+eeOfData : Int -> HandshakeMessage
+eeOfData n = EncryptedExtensionsMessage [
+  Extension { extensionType = 0xfe00, extensionData = pat n },
+]
+
+-- | A NewSessionTicket whose ticket is `n` bytes and that has no extension.
+ticketOf : Int -> HandshakeMessage
+ticketOf n = NewSessionTicketMessage NewSessionTicket {
+  lifetime = 1,
+  ageAdd = 2,
+  nonce = none,
+  ticket = pat n,
+  extensions = [],
+}
+
+-- | A Certificate of one entry whose cert_data is `n` bytes.
+certificateOfData : Int -> HandshakeMessage
+certificateOfData n = CertificateMessage Certificate {
+  requestContext = none,
+  entries = [CertificateEntry { certData = pat n, extensions = [] }],
+}
+
+test "large: a message of exactly its type's maxMessage is written and read back through a joiner, one byte over is refused by the writer" = expectRows
+  [
+    (
+      "EncryptedExtensions of 65536 body bytes (block 65534, extension data 65530)",
+      expectEqual (Ok (eeOfData 65530)) (roundTrip (eeOfData 65530)),
+    ),
+    (
+      "EncryptedExtensions of 65537 body bytes (block 65535, the largest the RFC allows)",
+      expectEqual
+        (Err (1, "length", 65537))
+        (unencodable (messageBytes (eeOfData 65531))),
+    ),
+    (
+      "NewSessionTicket of 65536 body bytes (ticket 65523)",
+      expectEqual (Ok (ticketOf 65523)) (roundTrip (ticketOf 65523)),
+    ),
+    (
+      "NewSessionTicket of 65537 body bytes (ticket 65524)",
+      expectEqual
+        (Err (1, "length", 65537))
+        (unencodable (messageBytes (ticketOf 65524))),
+    ),
+    (
+      "NewSessionTicket with the largest ticket the RFC allows (65535)",
+      expectEqual
+        (Err (1, "length", 65548))
+        (unencodable (messageBytes (ticketOf 65535))),
+    ),
+    (
+      "Certificate of 262144 body bytes (cert_data 262135)",
+      expectEqual
+        (Ok (certificateOfData 262135))
+        (roundTrip (certificateOfData 262135)),
+    ),
+    (
+      "Certificate of 262145 body bytes (cert_data 262136)",
+      expectEqual
+        (Err (1, "length", 262145))
+        (unencodable (messageBytes (certificateOfData 262136))),
+    ),
   ]
 
 test "scaling: a Certificate of 2^14 and one of 2^16 entries are read in linear time: 4 times the entries cost under 10 times" =
@@ -1882,13 +2028,22 @@ test "vendored: each message with one byte appended inside its body, the header 
         ))
         (indexed pairs)))
 
+-- | The first `k` bytes of the encoding of `f`, the header's length field
+-- made to say how many body bytes remain (a header cut short stays cut).
+headerKept : Frame -> Int -> Bytes
+headerKept f k =
+  if k < 4 then
+    B.take k f.encoding
+  else
+    handshakeOf (byteOf 0 f.encoding) (B.drop 4 (B.take k f.encoding))
+
 -- | Whether the frame `f` cut to `k` bytes of its encoding is read.
 cutIsRead : Frame -> Int -> Bool
 cutIsRead f k =
   let cut = Frame {
     msgType = f.msgType,
     body = f.body,
-    encoding = B.take k f.encoding,
+    encoding = headerKept f k,
   }
   match messageOf hashLength cut
     Ok _ => True

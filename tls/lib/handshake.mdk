@@ -11,7 +11,12 @@
    refused as unexpected_message. A message longer than `maxMessage` is
    refused as soon as its header is whole, before any of its body is
    buffered: 2^16 bytes of body, 2^18 for a Certificate. These bounds are
-   this codec's policy, not the RFC's.
+   this codec's policy, not the RFC's: a legal EncryptedExtensions,
+   NewSessionTicket or ClientHello can be longer. Measured, not claimed for
+   other peers: an OpenSSL 3.5.7 server reads a ClientHello of 131396 bytes
+   (the largest the RFC's vector bounds allow) and refuses 131397.
+   `frameBytes` refuses a body over the same bound, so a message a writer
+   gives is a message the `Joiner` reads.
 
    # Reassembly
 
@@ -299,13 +304,21 @@ isAligned j = j.buffered == 0
 -- # Writing
 
 {- | A message: the type's byte, the body's length as a `uint24`, and the
-   body. A body over 2^24 - 1 bytes is refused. -}
+   body. A body over 2^24 - 1 bytes is refused, and so is one over
+   `maxMessage` of the type, which the `Joiner` would refuse. -}
 export
 frameBytes : HandshakeType -> Bytes -> Result CodecError Bytes
 frameBytes t body =
   let len = B.length body
   if len > maxLength then
     Err (Unencodable 1 "length" len "a uint24 holds 0 to \{maxLength}")
+  else if len > maxMessage t then
+    Err
+      (Unencodable
+        1
+        "length"
+        len
+        "a body of at most \{maxMessage t} bytes for this message type")
   else do
     typeByte <- uint8Bytes "msg_type" (handshakeTypeCode t)
     lengthBytes <- uint24Bytes "length" len

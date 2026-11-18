@@ -652,7 +652,7 @@ test "domain: what frameBytes writes for each wire type, a joiner reads back wit
 messageOf' : HandshakeType -> Bytes
 messageOf' t = B.concat [asBytes [handshakeTypeCode t, 0, 1, 0x2c], pat 300]
 
-test "large: frameBytes refuses a body of 2^24 bytes and writes one of 2^24 - 1" = expectRows
+test "large: frameBytes refuses a body of 2^24 bytes by the uint24, and one of 2^24 - 1 by the type's bound" = expectRows
   [
     (
       "2^24 bytes",
@@ -661,10 +661,47 @@ test "large: frameBytes refuses a body of 2^24 bytes and writes one of 2^24 - 1"
         (refusal (frameBytes CertificateType (pat 16777216))),
     ),
     (
-      "2^24 - 1 bytes",
+      "2^24 - 1 bytes fits the uint24 and is over maxMessage",
       expectEqual
-        (Ok (16777215 + 4))
-        (map B.length (refusal (frameBytes CertificateType (pat 16777215)))),
+        (Err (1, "length", 16777215))
+        (refusal (frameBytes CertificateType (pat 16777215))),
+    ),
+  ]
+
+test "large: frameBytes writes a body of exactly maxMessage, which a joiner reads back, and refuses one byte over" = expectRows
+  [
+    (
+      "ClientHello of 2^16 bytes, read back by a joiner",
+      expectEqual
+        (Ok 65540)
+        (map B.length (refusal (frameBytes ClientHelloType (pat 65536)))),
+    ),
+    (
+      "ClientHello of 2^16 + 1 bytes",
+      expectEqual
+        (Err (1, "length", 65537))
+        (refusal (frameBytes ClientHelloType (pat 65537))),
+    ),
+    (
+      "Certificate of 2^18 bytes",
+      expectEqual
+        (Ok 262148)
+        (map B.length (refusal (frameBytes CertificateType (pat 262144)))),
+    ),
+    (
+      "Certificate of 2^18 + 1 bytes",
+      expectEqual
+        (Err (1, "length", 262145))
+        (refusal (frameBytes CertificateType (pat 262145))),
+    ),
+    (
+      "the 2^16 bytes of a ClientHello are one message to a joiner",
+      expectEqual (Ok (
+        [(1, pat 65536, B.concat [asBytes [1, 1, 0, 0], pat 65536])],
+        True,
+      )) (do
+        bytes <- frameBytes ClientHelloType (pat 65536)
+        shapesOf [bytes]),
     ),
   ]
 

@@ -35,6 +35,7 @@
    would refuse and what a field cannot hold, and never truncate or wrap. -}
 import bytes.{Bytes}
 import bytes as B
+import u8 as U8
 import lib.alert.{
   Alert(..),
   AlertDescription(..),
@@ -257,7 +258,12 @@ readChangeCipherSpec payload =
   if payload == changeCipherSpecPayload then
     Ok ()
   else
-    Err (BadChangeCipherSpec 0 "change_cipher_spec" (B.length payload))
+    Err
+      (BadChangeCipherSpec
+        0
+        "change_cipher_spec"
+        (B.length payload)
+        (map U8.toInt (B.get 0 payload)))
 
 -- | The one byte `01` of a change_cipher_spec record (RFC 8446 § 5).
 export

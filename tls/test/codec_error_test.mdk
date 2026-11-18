@@ -57,9 +57,9 @@ classes = [
     "byte 11: length is 0 in a record of content type 22, which may not be empty",
   ),
   (
-    BadChangeCipherSpec 12 "change_cipher_spec" 2,
+    BadChangeCipherSpec 12 "change_cipher_spec" 2 (Some 1),
     UnexpectedMessage,
-    "byte 12: change_cipher_spec of 2 bytes is not the single byte 01",
+    "byte 12: change_cipher_spec of 2 bytes, the first 01, is not the single byte 01",
   ),
   (
     UnexpectedHandshakeType 13 "msg_type" 254,
@@ -95,3 +95,37 @@ test "domain: errorOffset is each class's first payload" = expectAll [
   expectNotEqual [] classes,
   expectEqual [3..=16] (map ((e, _, _) => errorOffset e) classes),
 ]
+
+test "domain: a bad change_cipher_spec names the byte it holds, and a count of one is `1 byte`" = expectRows
+  [
+    (
+      "the payload 02",
+      expectEqual
+        "byte 0: change_cipher_spec is the byte 02, not the single byte 01"
+        (display (BadChangeCipherSpec 0 "change_cipher_spec" 1 (Some 2))),
+    ),
+    (
+      "the payload ff",
+      expectEqual
+        "byte 0: change_cipher_spec is the byte ff, not the single byte 01"
+        (display (BadChangeCipherSpec 0 "change_cipher_spec" 1 (Some 255))),
+    ),
+    (
+      "the payload 01 01",
+      expectEqual
+        "byte 0: change_cipher_spec of 2 bytes, the first 01, is not the single byte 01"
+        (display (BadChangeCipherSpec 0 "change_cipher_spec" 2 (Some 1))),
+    ),
+    (
+      "the empty payload",
+      expectEqual
+        "byte 0: change_cipher_spec is empty, not the single byte 01"
+        (display (BadChangeCipherSpec 0 "change_cipher_spec" 0 None)),
+    ),
+    (
+      "a truncation that needs one byte",
+      expectEqual
+        "byte 3: the input ends inside random: 1 byte due, 0 left"
+        (display (Truncated 3 "random" 1 0)),
+    ),
+  ]
