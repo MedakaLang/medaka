@@ -338,9 +338,11 @@ eventStatusOf Active = EventActive
 eventStatusOf Deactivated = EventDeactivated
 
 {- | The `status` text the lexicon spells for an event status, or `None` for an
-   active account, which states no `status`. This is the one place the wire
-   words are spelled: the `#account` body, a listing row and a session output
-   all take theirs from here. -}
+   active account, which states no `status`. This is the one place the
+   lexicon's words are spelled: the `#account` body, a listing row and a
+   session output all take theirs from here. The `status` file's own words
+   are `lib.status_progress.statusWord`'s, and a status reaches an event
+   status by constructor (`pds/shell/genesis.mdk`), never through text. -}
 export
 accountEventStatusText : AccountEventStatus -> Option String
 accountEventStatusText EventActive = None

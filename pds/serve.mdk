@@ -165,6 +165,7 @@ import lib.hosting.{
 import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey}
+import lib.status_progress.{statusWord}
 import lib.cid.{Cid, cidToString}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
@@ -235,6 +236,7 @@ import shell.account_status.{
   statusPlaceVerb,
   statusPlanProgress,
   statusVerbName,
+  verbStatus,
 }
 import shell.layout.{
   Layout(..),
@@ -1869,7 +1871,7 @@ runAccountStatusVerb place parsed = match parsed.positionals
 export
 accountStatusLines : StatusVerb -> String -> StatusOutcome -> List String
 accountStatusLines verb did (StatusUnchanged progress) = [
-  "account \{statusVerbName verb}: \{did} is already \{statusWord verb}; nothing was written, and \{nextStartText progress}",
+  "account \{statusVerbName verb}: \{did} is already \{statusWord (verbStatus verb)}; nothing was written, and \{nextStartText progress}",
 ]
 accountStatusLines verb did (StatusApplied plan lock) = [
   "account \{statusVerbName verb}: data directory lock: \{lockOutcomeText lock}",
@@ -1877,16 +1879,10 @@ accountStatusLines verb did (StatusApplied plan lock) = [
 ]
 
 -- The state each verb leaves an account in, as its success line names it.
-statusWord : StatusVerb -> String
-statusWord Deactivate = "deactivated"
-statusWord Activate = "active"
-statusWord Delete = "deleted"
-
 statusDone : StatusVerb -> String -> String
-statusDone Deactivate _ = "is deactivated"
-statusDone Activate _ = "is active"
 statusDone Delete did =
   "is deleted: its content, key and password are removed, and data/accounts/.deleted/\{did}/ is its tombstone"
+statusDone verb _ = "is \{statusWord (verbStatus verb)}"
 
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.

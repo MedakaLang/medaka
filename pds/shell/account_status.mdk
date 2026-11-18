@@ -151,6 +151,13 @@ placeDir (DeactivateIn dir) = dir
 placeDir (ActivateIn dir) = dir
 placeDir (DeleteIn dir _) = dir
 
+-- | The status a verb leaves an account in.
+export
+verbStatus : StatusVerb -> StatusValue
+verbStatus Deactivate = StatusDeactivated
+verbStatus Activate = StatusActive
+verbStatus Delete = StatusDeleted
+
 -- | One durable step of a verb, in the order they run.
 public export data StatusStep =
   | WriteStatus StatusProgress
@@ -274,8 +281,8 @@ hostedPlan verb did hosted tombstones o = do
   genesis <- mapErr StatusRefused (observed did "genesis" o.genesis)
   () <- if statusIsOpen current then Err (OpenPlan did "status") else Ok ()
   match verb
-    Deactivate => Ok (transition StatusDeactivated current)
-    Activate => Ok (transition StatusActive current)
+    Deactivate => Ok (transition (verbStatus verb) current)
+    Activate => Ok (transition (verbStatus verb) current)
     Delete => do
       () <- if o.linked then Err (LinkedAccount did) else Ok ()
       () <- if genesisIsOpen genesis then

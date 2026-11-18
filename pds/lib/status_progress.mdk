@@ -47,7 +47,11 @@ public export data StatusValue =
   | StatusDeleted
   deriving (Eq, Debug)
 
--- The word the file spells for each status.
+{- | The word the `status` file spells for each status, and the word an
+   operator verb's success line names it by. The words of the `#account`
+   event are the lexicon's (`lib.sync_event`), which a status maps to by
+   constructor, never by this text. -}
+export
 statusWord : StatusValue -> String
 statusWord StatusActive = "active"
 statusWord StatusDeactivated = "deactivated"
