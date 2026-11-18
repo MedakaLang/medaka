@@ -294,7 +294,7 @@ import i64
 -- Ok "(name = 'it''s')"
 --
 -- `BETWEEN` round-trips through its AND-of-comparisons DESUGARING (there is
--- no `EBetween` node — see `lib.select`'s `SqlExpr` doc comment), so the
+-- no `EBetween` node — see `lib.sqlast`'s `SqlExpr` doc comment), so the
 -- printed form is not literally `BETWEEN` but re-parses to the SAME tree:
 --
 -- > map renderSqlExpr (parseSqlExpr "age BETWEEN 1 AND 10")
@@ -362,7 +362,6 @@ topLevel = defer
 --
 -- > runParser column "foo(name)"
 -- Err "unsupported function 'foo' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported at 4"
-export
 column : Parser SqlExpr
 column = defer
   parts <- qualifiedName PosTerm PosQualifier PosName
@@ -433,7 +432,6 @@ notCall name (Some _) =
 --
 -- > map dumpLiteral (runParser literal "X'4142'")
 -- Ok "LBlob X'4142'"
-export
 literal : Parser Literal
 literal =
   label
@@ -555,11 +553,10 @@ blobFrom s = match decode s
 -- ---------------------------------------------------------------------------
 
 -- | A SQL expression (does NOT demand end-of-input — use `parseSqlExpr` for
---   that).  Exported so stage 2 can drop it into a WHERE / ON / projection slot.
+--   that).  The statement grammar drops it into every WHERE / ON / projection slot.
 --
 -- > map dumpExpr (runParser sqlExpr "a = 1 AND b = 2")
 -- Ok "EAnd (EBin OpEq (ECol a) (ELit (LInt 1))) (EBin OpEq (ECol b) (ELit (LInt 2)))"
-export
 sqlExpr : Parser SqlExpr
 sqlExpr = defer
   _ <- deferPure ()
@@ -703,7 +700,7 @@ cmpSuffixTail l (Some (HIn neg)) = defer
   node <- orElse (inSubqueryTail l) (inValuesTail l)
   cmpSuffixes (negateIf neg node)
 -- `BETWEEN lo AND hi` desugars HERE to `lo <= x AND x <= hi` (exactly SQLite's
--- own definition — see the `SqlExpr` doc comment in `lib.select`), so no
+-- own definition — see the `SqlExpr` doc comment in `lib.sqlast`), so no
 -- `EBetween` node exists and the rest of the pipeline (render/eval/rewrite)
 -- needs no new cases for it.
 cmpSuffixTail l (Some (HBetween neg)) = defer
@@ -899,7 +896,6 @@ negAtom = defer
 --
 -- > map dumpExpr (runParser caseExpr "CASE a WHEN 1 THEN 'one' WHEN 2 THEN 'two' END")
 -- Ok "ECase [((EBin OpEq (ECol a) (ELit (LInt 1))), (ELit (LText 'one'))), ((EBin OpEq (ECol a) (ELit (LInt 2))), (ELit (LText 'two')))] None"
-export
 caseExpr : Parser SqlExpr
 caseExpr = defer
   _ <- keyword "CASE"
@@ -934,7 +930,7 @@ simpleWhen subj (v, r) = (EBin OpEq subj v, r)
 
 -- | A scalar string-function call: `LENGTH`/`UPPER`/`LOWER`/`SUBSTR`/`TRIM`/
 --   `LTRIM`/`RTRIM`/`REPLACE`, plus `COALESCE`/`IFNULL` (which build `select`'s
---   `ECoalesce` node directly rather than `EFn` — see `lib.select`).  Arity is
+--   `ECoalesce` node directly rather than `EFn` — see `lib.sqlast`).  Arity is
 --   validated HERE, at parse time, so a wrong-arity call is a clean parse
 --   error rather than reaching the evaluator.
 --
@@ -953,7 +949,6 @@ simpleWhen subj (v, r) = (EBin OpEq subj v, r)
 -- An unknown name is NOT consumed here — it falls through to `column` in
 -- `atom`'s `choice`, which reports the "unsupported function" error (see
 -- `notCall`) with the FULL list of what IS supported.
-export
 fnCall : Parser SqlExpr
 fnCall = defer
   name <- fnHead
@@ -1039,7 +1034,6 @@ fnFromArgs name _ = failWith "internal: unknown scalar function '\{name}'"
 --
 -- > runParser aggCall "sum(*)"
 -- Err "expected an expression at 4"
-export
 aggCall : Parser SqlExpr
 aggCall = defer
   fn <- aggHead
@@ -1070,7 +1064,6 @@ aggFnOf w = match lookupAggFn (toUpper w)
 -- Some FnCount
 -- > lookupAggFn "TOTAL"
 -- None
-export
 lookupAggFn : String -> Option AggFn
 lookupAggFn "COUNT" = Some FnCount
 lookupAggFn "SUM" = Some FnSum
@@ -1098,7 +1091,6 @@ starOperand = defer
 -- Ok True
 -- > map hasAgg (parseSqlExpr "a > 2")
 -- Ok False
-export
 hasAgg : SqlExpr -> Bool
 hasAgg (ECol _) = False
 hasAgg (ELit _) = False
