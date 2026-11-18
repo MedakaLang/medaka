@@ -111,11 +111,18 @@ queryTimeoutSeconds : Int
 queryTimeoutSeconds = 120
 
 -- The exit statuses the CLI answers with, written out here and not read from
--- `lib.dberror`, so a change of that table turns the rows red.  1, 11 and 26 are
--- `sqlite3`'s own for the same refusals; 10 and 69 have no `sqlite3` counterpart:
--- a host failure and a statement the library declines where `sqlite3` runs it.
+-- `lib.dberror`, so a change of that table turns the rows red.  1, 11, 19, 20 and
+-- 26 are `sqlite3`'s own for the same refusals; 10 and 69 have no `sqlite3`
+-- counterpart: a host failure and a statement the library declines where
+-- `sqlite3` runs it.
 sqlErrorCode : Int
 sqlErrorCode = 1
+
+constraintCode : Int
+constraintCode = 19
+
+mismatchCode : Int
+mismatchCode = 20
 
 corruptCode : Int
 corruptCode = 11
@@ -919,59 +926,62 @@ cliSelectExpectation cli mdb sdb = do
   Ok (expectAll diffs)
 
 -- ── section 5: REJECTIONS (clean error, no write) ────────────────────────
--- Each statement with the exit status of its class:
--- 19 a constraint, 20 a datatype mismatch, 69 a refusal by design, 1 the rest.
+-- Each statement with the exit status of its class: a constraint, a datatype
+-- mismatch, a refusal by design, or a wrong statement.
 dmlRejectSeedSql : String
 dmlRejectSeedSql =
   "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT NOT NULL, n INTEGER); INSERT INTO t VALUES (1,'a',10),(2,'b',20);"
 
 dmlRejects : List (String, Int)
 dmlRejects = [
-  ("INSERT INTO t VALUES (1, 'dup', 1)", 19),
-  ("INSERT INTO t (id, name) VALUES (2, 'dup')", 19),
-  ("INSERT INTO t (n) VALUES (5)", 19),
-  ("INSERT INTO t VALUES (3, NULL, 1)", 19),
-  ("INSERT INTO t (id, name) VALUES ('abc', 'x')", 20),
-  ("UPDATE t SET name = NULL WHERE id = 1", 19),
-  ("UPDATE t SET id = 9 WHERE id = 1", 69),
-  ("INSERT INTO t VALUES (3, 'c')", 1),
-  ("INSERT INTO t VALUES (3, 'c', 1, 2)", 1),
-  ("INSERT INTO t (id, name) VALUES (3)", 1),
-  ("INSERT INTO t (nosuch) VALUES (1)", 1),
-  ("INSERT INTO t (id, id) VALUES (3, 4)", 69),
-  ("INSERT INTO nosuch VALUES (1)", 1),
-  ("UPDATE t SET nosuch = 1", 1),
-  ("UPDATE nosuch SET n = 1", 1),
-  ("DELETE FROM nosuch", 1),
-  ("DELETE FROM t WHERE nosuch = 1", 1),
-  ("INSERT INTO t VALUES (3, name, 1)", 1),
-  ("CREATE TABLE t (a INTEGER)", 1),
-  ("CREATE TABLE T (a INTEGER)", 1),
-  ("DROP TABLE t", 1),
-  ("ALTER TABLE t ADD COLUMN x INTEGER", 1),
-  ("CREATE INDEX i ON t(name)", 1),
-  ("CREATE TABLE u (a INTEGER) WITHOUT ROWID", 1),
-  ("CREATE TABLE u (k TEXT PRIMARY KEY)", 1),
-  ("CREATE TABLE u (a INTEGER DEFAULT 1)", 1),
-  ("CREATE TABLE u (a INTEGER, UNIQUE(a))", 1),
-  ("CREATE TABLE u (a INTEGER CHECK (a > 0))", 1),
-  ("CREATE TABLE u (a TEXT COLLATE NOCASE)", 1),
-  ("CREATE TABLE u (a INTEGER PRIMARY KEY AUTOINCREMENT)", 1),
-  ("CREATE TABLE u (a INTEGER, b INTEGER, PRIMARY KEY (a, b))", 1),
-  ("CREATE TABLE u (a INTEGER, FOREIGN KEY (a) REFERENCES t(id))", 1),
-  ("CREATE TABLE u (a INTEGER, a TEXT)", 1),
-  ("CREATE TABLE u (a INTEGER) STRICT", 1),
-  ("CREATE TEMP TABLE u (a INTEGER)", 1),
-  ("CREATE TABLE temp.u (a INTEGER)", 1),
-  ("CREATE TABLE u AS SELECT * FROM t", 1),
-  ("INSERT INTO t SELECT * FROM t", 1),
-  ("INSERT OR REPLACE INTO t VALUES (1, 'x', 1)", 1),
-  ("UPDATE t SET n = 1 LIMIT 1", 1),
-  ("DELETE FROM t ORDER BY id", 1),
-  ("TRUNCATE t", 1),
-  ("SELEC * FROM t", 1),
-  ("UPDATE t SET n = 0 WHERE id IN (SELECT id FROM t)", 69),
-  ("DELETE FROM t WHERE id NOT IN (SELECT id FROM t)", 69),
+  ("INSERT INTO t VALUES (1, 'dup', 1)", constraintCode),
+  ("INSERT INTO t (id, name) VALUES (2, 'dup')", constraintCode),
+  ("INSERT INTO t (n) VALUES (5)", constraintCode),
+  ("INSERT INTO t VALUES (3, NULL, 1)", constraintCode),
+  ("INSERT INTO t (id, name) VALUES ('abc', 'x')", mismatchCode),
+  ("UPDATE t SET name = NULL WHERE id = 1", constraintCode),
+  ("UPDATE t SET id = 9 WHERE id = 1", unsupportedCode),
+  ("INSERT INTO t VALUES (3, 'c')", sqlErrorCode),
+  ("INSERT INTO t VALUES (3, 'c', 1, 2)", sqlErrorCode),
+  ("INSERT INTO t (id, name) VALUES (3)", sqlErrorCode),
+  ("INSERT INTO t (nosuch) VALUES (1)", sqlErrorCode),
+  ("INSERT INTO t (id, id) VALUES (3, 4)", unsupportedCode),
+  ("INSERT INTO nosuch VALUES (1)", sqlErrorCode),
+  ("UPDATE t SET nosuch = 1", sqlErrorCode),
+  ("UPDATE nosuch SET n = 1", sqlErrorCode),
+  ("DELETE FROM nosuch", sqlErrorCode),
+  ("DELETE FROM t WHERE nosuch = 1", sqlErrorCode),
+  ("INSERT INTO t VALUES (3, name, 1)", sqlErrorCode),
+  ("CREATE TABLE t (a INTEGER)", sqlErrorCode),
+  ("CREATE TABLE T (a INTEGER)", sqlErrorCode),
+  ("DROP TABLE t", sqlErrorCode),
+  ("ALTER TABLE t ADD COLUMN x INTEGER", sqlErrorCode),
+  ("CREATE INDEX i ON t(name)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER) WITHOUT ROWID", sqlErrorCode),
+  ("CREATE TABLE u (k TEXT PRIMARY KEY)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER DEFAULT 1)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER, UNIQUE(a))", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER CHECK (a > 0))", sqlErrorCode),
+  ("CREATE TABLE u (a TEXT COLLATE NOCASE)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER PRIMARY KEY AUTOINCREMENT)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER, b INTEGER, PRIMARY KEY (a, b))", sqlErrorCode),
+  (
+    "CREATE TABLE u (a INTEGER, FOREIGN KEY (a) REFERENCES t(id))",
+    sqlErrorCode,
+  ),
+  ("CREATE TABLE u (a INTEGER, a TEXT)", sqlErrorCode),
+  ("CREATE TABLE u (a INTEGER) STRICT", sqlErrorCode),
+  ("CREATE TEMP TABLE u (a INTEGER)", sqlErrorCode),
+  ("CREATE TABLE temp.u (a INTEGER)", sqlErrorCode),
+  ("CREATE TABLE u AS SELECT * FROM t", sqlErrorCode),
+  ("INSERT INTO t SELECT * FROM t", sqlErrorCode),
+  ("INSERT OR REPLACE INTO t VALUES (1, 'x', 1)", sqlErrorCode),
+  ("UPDATE t SET n = 1 LIMIT 1", sqlErrorCode),
+  ("DELETE FROM t ORDER BY id", sqlErrorCode),
+  ("TRUNCATE t", sqlErrorCode),
+  ("SELEC * FROM t", sqlErrorCode),
+  ("UPDATE t SET n = 0 WHERE id IN (SELECT id FROM t)", unsupportedCode),
+  ("DELETE FROM t WHERE id NOT IN (SELECT id FROM t)", unsupportedCode),
 ]
 
 checkReject : String ->
@@ -2991,7 +3001,7 @@ test "no arguments exits 1 with the usage line on stderr, and a missing table ex
   usageScript
   [
     "sqlite3 missing table: \{intToString sqlErrorCode}\n",
-    "no arguments: cli=1 stdout=0 stderr-usage=1\n",
+    "no arguments: cli=\{intToString sqlErrorCode} stdout=0 stderr-usage=1\n",
     "missing table: cli=\{intToString sqlErrorCode} stdout=0 stderr-line=1\n",
   ]
 
