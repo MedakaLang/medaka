@@ -123,7 +123,7 @@ main = match args ()
         db
         "-- order by age asc, name desc --"
         (withOrderBy "name" False (withOrderBy "age" True (selectFrom "users")))
-      -- WHERE-arithmetic predicates (bonus: same compileOperand path as UPDATE SET).
+      -- WHERE-arithmetic predicates (bonus: same `lib.eval.compileOperand` path as UPDATE SET).
       runQ
         db
         "-- age + 5 > 30 --"

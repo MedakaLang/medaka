@@ -182,7 +182,7 @@ export
 eFalse : Expr Bool
 eFalse = MkExpr (ELit (LInt 0))
 
--- String scalar functions (SQLite semantics — `lib.select`'s `compileFnCall`
+-- String scalar functions (SQLite semantics — `lib.eval`'s `compileFnCall`
 -- holds the exact per-function NULL/coercion rules, verified against `sqlite3`).
 export
 eLength : Expr String -> Expr Int
@@ -213,7 +213,7 @@ export
 eSubstr2 : Expr String -> Expr Int -> Expr String
 eSubstr2 s start = MkExpr (EFn "SUBSTR" [unExpr s, unExpr start])
 
--- | `substr(s, start, len)` — the `substr` section of `lib.select` has the exact
+-- | `substr(s, start, len)` — the `substr` section of `lib.eval` has the exact
 --   (verified-against-`sqlite3`) rules for zero/negative `start`/`len`.
 export
 eSubstr3 : Expr String -> Expr Int -> Expr Int -> Expr String

@@ -145,7 +145,7 @@ dottedCol s = ECol (columnNamed s)
 --   parsed as a 2-argument `ECoalesce` — SQLite defines it that way).  `EFn`
 --   is a scalar string-function call (`LENGTH`/`UPPER`/`LOWER`/`SUBSTR`/`TRIM`/
 --   `LTRIM`/`RTRIM`/`REPLACE`); the name is validated at parse time, so
---   `lib.select.compileFnCall`'s arity fallback is defensive dead code, not a live path.
+--   `lib.eval.compileFnCall`'s arity fallback is defensive dead code, not a live path.
 public export data SqlExpr =
   | ECol ColumnName
   | ELit Literal

@@ -1,4 +1,4 @@
--- | In-language tests for the SQL EXPRESSION evaluator (lib.select /
+-- | In-language tests for the SQL EXPRESSION evaluator (lib.eval /
 --   lib.sqlexec), driven through the shared in-memory fixture (`test.dbfix`).
 --
 -- Every expected value here was harvested from the freshly-built binary and is

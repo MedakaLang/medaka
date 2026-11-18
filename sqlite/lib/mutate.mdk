@@ -100,7 +100,7 @@ import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
 import lib.sqlast.{Expr, SqlExpr, unExpr}
-import lib.select.{
+import lib.eval.{
   Resolver,
   tableResolver,
   compilePred,

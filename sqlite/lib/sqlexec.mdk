@@ -53,7 +53,8 @@ import lib.sqlast.{
   Expr,
   mkE,
 }
-import lib.select.{Resolver, compileValue, runCompound, query, queryDistinct}
+import lib.eval.{Resolver, compileValue}
+import lib.select.{runCompound, query, queryDistinct}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
 
