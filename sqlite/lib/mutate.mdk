@@ -89,10 +89,12 @@ import lib.catalog.{
   tableAlias,
   tableName,
   tableNamed,
+  tableOrViewNamed,
   tables,
   unreadableTables,
 }
 import lib.btree.{rowRowid}
+import lib.dberror.{DbError(..), mapMessage}
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.recordfmt.{Cell(..)}
 import lib.wideint as W
@@ -120,19 +122,20 @@ import hex.{encodeUpper}
 -- schema entry whose name or CREATE text is not UTF-8 is refused before
 -- anything else: the rewrite writes entries back from `SchemaEntry` strings,
 -- which would rename it.
-schemaForRewrite : Db -> Result String (List Table)
+schemaForRewrite : Db -> Result DbError (List Table)
 schemaForRewrite db = do
-  notUtf8 <- mapErr display (schemaNotUtf8 db)
+  notUtf8 <- schemaNotUtf8 db
   _ <- refuseNotUtf8Schema notUtf8
   let cat = dbCatalog db
   _ <- refuseIfUnsupported cat
   Ok (tables cat)
 
-refuseNotUtf8Schema : List (Array Int) -> Result String Unit
+refuseNotUtf8Schema : List (Array Int) -> Result DbError Unit
 refuseNotUtf8Schema [] = Ok ()
 refuseNotUtf8Schema (name :: _) =
   Err
-    "\{schemaNotUtf8Refusal} the entry named x'\{encodeUpper (fromArrayAssumeByteDomain name)}' has a name or CREATE text that is not UTF-8, and rewriting the file would change it"
+    (Unsupported
+      "\{schemaNotUtf8Refusal} the entry named x'\{encodeUpper (fromArrayAssumeByteDomain name)}' has a name or CREATE text that is not UTF-8, and rewriting the file would change it")
 
 -- The opening of the refusal above, which the CLI answers with a non-zero
 -- exit where every other statement error exits 0.
@@ -147,25 +150,28 @@ isSchemaNotUtf8Refusal e = startsWith schemaNotUtf8Refusal e
 -- Refuse a database the rewrite would damage: an index or any other entry that
 -- is not a table is not carried through it, and a table the catalog could not
 -- read cannot be written back.
-refuseIfUnsupported : Catalog -> Result String Unit
+refuseIfUnsupported : Catalog -> Result DbError Unit
 refuseIfUnsupported cat =
   if hasIndexes cat then
-    Err "cannot mutate: database has indexes (would be silently dropped)"
+    Err
+      (Unsupported
+        "cannot mutate: database has indexes (would be silently dropped)")
   else do
     _ <- refuseNonTables (entries cat)
     refuseUnreadable (unreadableTables cat)
 
-refuseNonTables : List SchemaEntry -> Result String Unit
+refuseNonTables : List SchemaEntry -> Result DbError Unit
 refuseNonTables es = match find (e => e.etype /= "table") es
   None => Ok ()
   Some e =>
     Err
-      "cannot mutate: database has a \{e.etype} named \{e.ename} (would be silently dropped)"
+      (Unsupported
+        "cannot mutate: database has a \{e.etype} named \{e.ename} (would be silently dropped)")
 
-refuseUnreadable : List String -> Result String Unit
+refuseUnreadable : List String -> Result DbError Unit
 refuseUnreadable whys = match head whys
   None => Ok ()
-  Some why => Err "cannot mutate: \{why}"
+  Some why => Err (Unsupported "cannot mutate: \{why}")
 
 -- ---------------------------------------------------------------------------
 -- Spec helpers
@@ -175,11 +181,11 @@ refuseUnreadable whys = match head whys
 collectTableSpecs : Db ->
   List Table ->
   List (String, String, Option Int, List (Int, List Cell)) ->
-  Result String (List (String, String, Option Int, List (Int, List Cell)))
+  Result DbError (List (String, String, Option Int, List (Int, List Cell)))
 collectTableSpecs _ [] acc = Ok (reverse acc)
 collectTableSpecs db (t :: rest) acc = do
-  (_, rows) <- mapErr display (scanTableRowsIpk db (tableName t))
-  cells <- mapErr display (tableRowsCells t rows)
+  (_, rows) <- scanTableRowsIpk db (tableName t)
+  cells <- tableRowsCells t rows
   let explicitRows = zip (map rowRowid rows) cells
   collectTableSpecs
     db
@@ -203,9 +209,9 @@ replaceSpec [] _ _ = []
 replaceSpec ((n, s, p, rs) :: rest) tbl new =
   if n == tbl then new :: rest else (n, s, p, rs) :: replaceSpec rest tbl new
 
-requireSome : String -> Option a -> Result String a
+requireSome : String -> Option a -> Result DbError a
 requireSome _ (Some x) = Ok x
-requireSome msg None = Err msg
+requireSome msg None = Err (Internal msg)
 
 -- ---------------------------------------------------------------------------
 -- The shared read-transform-rewrite engine
@@ -224,11 +230,11 @@ export
 rewriteTable : String ->
   Db ->
   String ->
-  (Table -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
-  Result String (Db, Int)
+  (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
+  Result DbError (Db, Int)
 rewriteTable verb db table f = do
   (img, cnt) <- rewriteImage verb db table f
-  next <- mapErr display (fromBytes img)
+  next <- fromBytes img
   Ok (next, cnt)
 
 -- Build the new database image.  Pure-ish: only `buildDatabaseMultiExplicit`
@@ -236,8 +242,8 @@ rewriteTable verb db table f = do
 rewriteImage : String ->
   Db ->
   String ->
-  (Table -> List (Int, List Cell) -> Result String (List (Int, List Cell), Int)) ->
-  Result String (Bytes, Int)
+  (Table -> List (Int, List Cell) -> Result DbError (List (Int, List Cell), Int)) ->
+  Result DbError (Bytes, Int)
 rewriteImage verb db table f = do
   tbls <- schemaForRewrite db
   specs <- collectTableSpecs db tbls []
@@ -253,10 +259,10 @@ rewriteImage verb db table f = do
 
 -- The catalog's table of that name (ASCII case folded), its error prefixed
 -- with the statement's verb.
-targetOf : String -> Db -> String -> Result String Table
+targetOf : String -> Db -> String -> Result DbError Table
 targetOf verb db table = match tableNamed (dbCatalog db) table
   Ok t => Ok t
-  Err e => Err "\{verb}: \{display e}"
+  Err e => Err (mapMessage (m => "\{verb}: \{m}") e)
 
 -- ---------------------------------------------------------------------------
 -- The target table (the constraint oracle)
@@ -264,10 +270,10 @@ targetOf verb db table = match tableNamed (dbCatalog db) table
 
 -- A table with a `writeBlocker` carries a constraint this library does not
 -- enforce, so a write to it is refused, naming the reason.
-writableTable : Table -> Result String Table
+writableTable : Table -> Result DbError Table
 writableTable t = match t.writeBlocker
   None => Ok t
-  Some why => Err "cannot write to table \{tableName t}: \{why}"
+  Some why => Err (Unsupported "cannot write to table \{tableName t}: \{why}")
 
 -- ---------------------------------------------------------------------------
 -- Per-cell constraint enforcement
@@ -277,32 +283,34 @@ isNullCell : Cell -> Bool
 isNullCell c = c == CNull
 
 -- Coerce a value toward column `idx`'s affinity, then enforce its NOT NULL.
-coerceAt : Table -> Int -> Cell -> Result String Cell
+coerceAt : Table -> Int -> Cell -> Result DbError Cell
 coerceAt t idx c = match get idx t.columns
   None =>
     Err
-      "internal: column index \{intToString idx} out of range for \{tableName t}"
+      (Internal
+        "internal: column index \{intToString idx} out of range for \{tableName t}")
   Some col => coerceCell (tableName t) col c
 
-coerceCell : String -> Column -> Cell -> Result String Cell
+coerceCell : String -> Column -> Cell -> Result DbError Cell
 coerceCell tbl col c = nullCheck tbl col (applyAffinity col.affinity c)
 
-nullCheck : String -> Column -> Cell -> Result String Cell
+nullCheck : String -> Column -> Cell -> Result DbError Cell
 nullCheck tbl col v =
   if col.notNull && isNullCell v then
-    Err "NOT NULL constraint failed: \{tbl}.\{columnName col}"
+    Err
+      (ConstraintFailed "NOT NULL constraint failed: \{tbl}.\{columnName col}")
   else
     Ok v
 
 -- Coerce a whole row, cell by cell, left to right.
-coerceRow : Table -> List Cell -> Result String (List Cell)
+coerceRow : Table -> List Cell -> Result DbError (List Cell)
 coerceRow t cells = coerceRowGo t cells 0 []
 
 coerceRowGo : Table ->
   List Cell ->
   Int ->
   List Cell ->
-  Result String (List Cell)
+  Result DbError (List Cell)
 coerceRowGo _ [] _ acc = Ok (reverse acc)
 coerceRowGo t (c :: rest) i acc = do
   v <- coerceAt t i c
@@ -315,18 +323,18 @@ coerceRowGo t (c :: rest) i acc = do
 -- | Delete all rows of `table` where `where_` evaluates to true.  Returns the
 --   new `Db` and the count of rows deleted.
 export
-delete : Db -> String -> Expr Bool -> Result String (Db, Int)
+delete : Db -> String -> Expr Bool -> Result DbError (Db, Int)
 delete db table where_ =
   rewriteTable "delete" db table (t rows => deleteRows t rows (unExpr where_))
 
 deleteRows : Table ->
   List (Int, List Cell) ->
   SqlExpr ->
-  Result String (List (Int, List Cell), Int)
+  Result DbError (List (Int, List Cell), Int)
 deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
   _ <- writableTable t
-  pred <- mapErr display (compilePred (tableResolver t) whereExpr)
+  pred <- compilePred (tableResolver t) whereExpr
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -334,11 +342,12 @@ deleteRows t rows whereExpr = do
 -- reach `compileTri`'s internal-error arm.  Reject it up front with a clean
 -- message instead (the SQL parses — the expression grammar is shared — but this
 -- engine does not execute it outside a SELECT).
-refuseSubquery : SqlExpr -> Result String Unit
+refuseSubquery : SqlExpr -> Result DbError Unit
 refuseSubquery whereExpr =
   if containsInSubquery whereExpr then
     Err
-      "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)"
+      (Unsupported
+        "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)")
   else
     Ok ()
 
@@ -389,7 +398,7 @@ assign col e = Assign col (unExpr e)
 --   integer 5, exactly as sqlite3 does, and `SET n = NULL` on a NOT NULL column
 --   is an `Err` rather than a quietly-corrupted row.
 export
-update : Db -> String -> List Assign -> Expr Bool -> Result String (Db, Int)
+update : Db -> String -> List Assign -> Expr Bool -> Result DbError (Db, Int)
 update db table assigns where_ = rewriteTable "update" db table (t rows =>
   updateRows t rows assigns (unExpr where_))
 
@@ -397,7 +406,7 @@ updateRows : Table ->
   List (Int, List Cell) ->
   List Assign ->
   SqlExpr ->
-  Result String (List (Int, List Cell), Int)
+  Result DbError (List (Int, List Cell), Int)
 updateRows t rows assigns whereExpr = do
   _ <- refuseSubquery whereExpr
   _ <- writableTable t
@@ -406,15 +415,15 @@ updateRows t rows assigns whereExpr = do
   let lookup = tableResolver t
   _ <- refuseAliasAssign t assigns
   idxedAssign <- resolveAssigns target lookup assigns []
-  pred <- mapErr display (compilePred lookup whereExpr)
+  pred <- compilePred lookup whereExpr
   applyUpdate t pred idxedAssign rows
 
 -- Refuse if any Assign targets the rowid-alias column: it is the rowid, and
 -- moving a rowid is a delete+insert, not an update.
-refuseAliasAssign : Table -> List Assign -> Result String Unit
+refuseAliasAssign : Table -> List Assign -> Result DbError Unit
 refuseAliasAssign t assigns = refuseAliasAssignAt (tableAlias t) t assigns
 
-refuseAliasAssignAt : Option Int -> Table -> List Assign -> Result String Unit
+refuseAliasAssignAt : Option Int -> Table -> List Assign -> Result DbError Unit
 refuseAliasAssignAt None _ _ = Ok ()
 refuseAliasAssignAt _ _ [] = Ok ()
 refuseAliasAssignAt (Some idx) t ((Assign col _) :: rest) =
@@ -422,7 +431,7 @@ refuseAliasAssignAt (Some idx) t ((Assign col _) :: rest) =
     None => refuseAliasAssignAt (Some idx) t rest
     Some colIdx =>
       if colIdx == idx then
-        Err "cannot UPDATE the INTEGER PRIMARY KEY column"
+        Err (Unsupported "cannot UPDATE the INTEGER PRIMARY KEY column")
       else
         refuseAliasAssignAt (Some idx) t rest
 
@@ -433,15 +442,15 @@ resolveAssigns : (String -> Option Int) ->
   Resolver ->
   List Assign ->
   List (Int, List Cell -> Cell) ->
-  Result String (List (Int, List Cell -> Cell))
+  Result DbError (List (Int, List Cell -> Cell))
 resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
   where
     go [] acc = Ok (reverse acc)
     go ((Assign col rhs) :: rest) acc = match target col
-      None => Err "update: unknown column: \{col}"
-      Some idx => match mapErr display (compileValue lookup rhs)
-        Err e => Err e
-        Ok g => go rest ((idx, g) :: acc)
+      None => Err (SqlError "update: unknown column: \{col}")
+      Some idx => do
+        g <- compileValue lookup rhs
+        go rest ((idx, g) :: acc)
 
 -- Apply the resolved assignments to all rows matching the predicate.
 -- Returns the (possibly-modified) row list and the count of rows changed.
@@ -451,7 +460,7 @@ applyUpdate : Table ->
   (List Cell -> Bool) ->
   List (Int, List Cell -> Cell) ->
   List (Int, List Cell) ->
-  Result String (List (Int, List Cell), Int)
+  Result DbError (List (Int, List Cell), Int)
 applyUpdate t pred assigns rows = applyUpdateGo t pred assigns rows [] 0
 
 applyUpdateGo : Table ->
@@ -460,7 +469,7 @@ applyUpdateGo : Table ->
   List (Int, List Cell) ->
   List (Int, List Cell) ->
   Int ->
-  Result String (List (Int, List Cell), Int)
+  Result DbError (List (Int, List Cell), Int)
 applyUpdateGo t pred assigns xs0 acc0 n0 = go xs0 acc0 n0
   where
     go [] acc n = Ok (reverse acc, n)
@@ -481,7 +490,7 @@ evalAssignsAt : Table ->
   List (Int, List Cell -> Cell) ->
   List Cell ->
   List (Int, Cell) ->
-  Result String (List (Int, Cell))
+  Result DbError (List (Int, Cell))
 evalAssignsAt t xs0 cells acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
@@ -535,7 +544,7 @@ insert : Db ->
   String ->
   Option (List String) ->
   List (List Cell) ->
-  Result String (Db, Int)
+  Result DbError (Db, Int)
 insert db table cols rows =
   rewriteTable "insert" db table (t existing => insertRows t existing cols rows)
 
@@ -543,7 +552,7 @@ insertRows : Table ->
   List (Int, List Cell) ->
   Option (List String) ->
   List (List Cell) ->
-  Result String (List (Int, List Cell), Int)
+  Result DbError (List (Int, List Cell), Int)
 insertRows t existing cols rows = do
   _ <- writableTable t
   positional <- mapRows t cols rows []
@@ -576,7 +585,7 @@ mapRows : Table ->
   Option (List String) ->
   List (List Cell) ->
   List (List Cell) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 mapRows t cols xs0 acc0 = go xs0 acc0
   where
     go [] acc = Ok (reverse acc)
@@ -584,41 +593,46 @@ mapRows t cols xs0 acc0 = go xs0 acc0
       row <- mapRow t cols r
       go rest (row :: acc)
 
-mapRow : Table -> Option (List String) -> List Cell -> Result String (List Cell)
+mapRow : Table ->
+  Option (List String) ->
+  List Cell ->
+  Result DbError (List Cell)
 mapRow t None vals = positionalRow t vals (length t.columns) (length vals)
 mapRow t (Some names) vals = namedRow t names vals (length names) (length vals)
 
-positionalRow : Table -> List Cell -> Int -> Int -> Result String (List Cell)
+positionalRow : Table -> List Cell -> Int -> Int -> Result DbError (List Cell)
 positionalRow t vals want got =
   if want == got then
     Ok vals
   else
     Err
-      "table \{tableName t} has \{intToString want} columns but \{intToString got} values were supplied"
+      (SqlError
+        "table \{tableName t} has \{intToString want} columns but \{intToString got} values were supplied")
 
 namedRow : Table ->
   List String ->
   List Cell ->
   Int ->
   Int ->
-  Result String (List Cell)
+  Result DbError (List Cell)
 namedRow t names vals want got =
   if want /= got then
     Err
-      "\{intToString want} columns named but \{intToString got} values supplied"
+      (SqlError
+        "\{intToString want} columns named but \{intToString got} values supplied")
   else do
     idxs <- resolveColNames t names []
     Ok (scatter (length t.columns) idxs vals)
 
-resolveColNames : Table -> List String -> List Int -> Result String (List Int)
+resolveColNames : Table -> List String -> List Int -> Result DbError (List Int)
 resolveColNames _ [] acc = Ok (reverse acc)
 resolveColNames t (n :: rest) acc = match columnIndex t n
-  None => Err "table \{tableName t} has no column named '\{n}'"
+  None => Err (SqlError "table \{tableName t} has no column named '\{n}'")
   Some i =>
     -- Bound: `acc` holds distinct column indexes of one table, so at most its column count.
     -- lint-disable-next-line rule-list-as-set
     if elem i acc then
-      Err "column '\{n}' named more than once"
+      Err (Unsupported "column '\{n}' named more than once")
     else
       resolveColNames t rest (i :: acc)
 
@@ -645,7 +659,7 @@ assignRowids : Table ->
   S.Set Int ->
   List (List Cell) ->
   List (Int, List Cell) ->
-  Result String (List (Int, List Cell))
+  Result DbError (List (Int, List Cell))
 assignRowids t alias next0 taken0 xs0 acc0 = go next0 taken0 xs0 acc0
   where
     go _ _ [] acc = Ok (reverse acc)
@@ -662,36 +676,41 @@ rowWithRowid : Table ->
   Option (Int, String) ->
   Int ->
   List Cell ->
-  Result String (Int, List Cell)
+  Result DbError (Int, List Cell)
 rowWithRowid _ None next cells = Ok (next, cells)
 rowWithRowid t (Some (i, name)) next cells = match get i cells
-  None => Err "internal: IPK column \{intToString i} missing from row"
+  None =>
+    Err (Internal "internal: IPK column \{intToString i} missing from row")
   Some CNull => Ok (next, applyCellAssigns [(i, CInt next)] cells)
   Some (CInt v) => Ok (v, cells)
-  Some (CInt64 x) => Err (W.rowidRangeMessage x)
+  Some (CInt64 x) => Err (Unsupported (W.rowidRangeMessage x))
   Some _ =>
     Err
-      "datatype mismatch: the INTEGER PRIMARY KEY column '\{name}' of \{tableName t} must be an integer or NULL"
+      (Mismatch
+        "datatype mismatch: the INTEGER PRIMARY KEY column '\{name}' of \{tableName t} must be an integer or NULL")
 
 -- The table's rowid-alias column, found once: its position and its name, so a
 -- later use of the name cannot miss.
-aliasColumn : Table -> Result String (Option (Int, String))
+aliasColumn : Table -> Result DbError (Option (Int, String))
 aliasColumn t = match tableAlias t
   None => Ok None
   Some i => match get i t.columns
     Some col => Ok (Some (i, columnName col))
     None =>
       Err
-        "internal: rowid-alias column \{intToString i} out of range for \{tableName t}"
+        (Internal
+          "internal: rowid-alias column \{intToString i} out of range for \{tableName t}")
 
 refuseDuplicate : Table ->
   Option (Int, String) ->
   Int ->
   S.Set Int ->
-  Result String Unit
+  Result DbError Unit
 refuseDuplicate t alias rid taken =
   if S.has rid taken then
-    Err "UNIQUE constraint failed: \{tableName t}.\{dupKeyName alias}"
+    Err
+      (ConstraintFailed
+        "UNIQUE constraint failed: \{tableName t}.\{dupKeyName alias}")
   else
     Ok ()
 
@@ -719,22 +738,25 @@ dupKeyName (Some (_, name)) = name
 --   (rendered as a column key on the alias), comments and white space.  A table
 --   with any other constraint has a write blocker and is refused.
 export
-createTable : Db -> Table -> Result String Db
+createTable : Db -> Table -> Result DbError Db
 createTable db t = match writableTable t
-  Err why => Err "cannot create table \{tableName t}: \{why}"
+  Err why =>
+    Err (mapMessage (m => "cannot create table \{tableName t}: \{m}") why)
   Ok _ => do
     tbls <- schemaForRewrite db
     _ <- refuseExisting t (dbCatalog db)
     specs <- collectTableSpecs db tbls []
     img <- buildDatabaseMultiExplicit (specs ++ [newSpec t])
-    mapErr display (fromBytes img)
+    fromBytes img
 
 newSpec : Table -> (String, String, Option Int, List (Int, List Cell))
 newSpec t = (tableName t, renderCreate t, tableAlias t, [])
 
 -- The catalog folds names as SQLite does; a table it cannot read has already
 -- been refused by `schemaForRewrite`.
-refuseExisting : Table -> Catalog -> Result String Unit
-refuseExisting t cat = match tableNamed cat (tableName t)
-  Ok _ => Err "table \{tableName t} already exists"
-  Err _ => Ok ()
+refuseExisting : Table -> Catalog -> Result DbError Unit
+refuseExisting t cat =
+  if tableOrViewNamed cat (tableName t) then
+    Err (SqlError "table \{tableName t} already exists")
+  else
+    Ok ()

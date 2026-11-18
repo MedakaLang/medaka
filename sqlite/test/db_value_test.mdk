@@ -68,7 +68,7 @@ tableRows = [
   [CInt 3, CText "cy"],
 ]
 
-builtImage : Result String Bytes
+builtImage : Result DbError Bytes
 builtImage = buildDatabase "t" createSql 2 (Some 0) tableRows
 
 -- The image with the byte at `offset` replaced by `v`, or `None`.
@@ -114,15 +114,15 @@ test "a builder image of one table round-trips through fromBytes and the catalog
       [CInt 2, CText "bob"],
       [CInt 3, CText "cy"],
     ]) (do
-      img <- builtImage
+      img <- mapErr display builtImage
       d <- mapErr display (fromBytes img)
       queryString d "SELECT id, name FROM t ORDER BY id" tCells),
     expectEqual (Ok 1) (do
       img <- builtImage
-      mapErr display (entriesOfImage img)),
+      entriesOfImage img),
     expectEqual builtImage (do
       img <- builtImage
-      d <- mapErr display (fromBytes img)
+      d <- fromBytes img
       Ok (dbBytes d)),
   ]
 

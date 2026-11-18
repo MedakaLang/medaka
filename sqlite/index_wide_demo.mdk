@@ -43,7 +43,9 @@ main : <Stdout, FileRead, FileWrite> Unit
 main = match args ()
   [out] =>
     let res = do
-      img <- buildTableWithIndexes wideSchema wideRows [("tx", "x")]
+      img <- mapErr
+        display
+        (buildTableWithIndexes wideSchema wideRows [("tx", "x")])
       commit out img
     match res
       Err e => println "Error: \{e}"

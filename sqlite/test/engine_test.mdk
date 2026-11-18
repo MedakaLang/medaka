@@ -29,22 +29,22 @@ usersRows : List (List Cell)
 usersRows = [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]
 
 -- A database holding `users`, built in memory.
-usersDb : Result String Db
+usersDb : Result DbError Db
 usersDb = do
   img <- buildDatabaseMulti [("users", usersSql, Some 0, usersRows)]
-  mapErr display (fromBytes img)
+  fromBytes img
 
 -- A database the engine must refuse to rewrite, by the way the refusal arises.
-indexedDb : Result String Db
+indexedDb : Result DbError Db
 indexedDb = do
   img <- buildDatabaseMultiWithIndexes
     [("users", usersSql, Some 0, usersRows)]
     [("idx_name", "users", "name", [(CText "ada", 1), (CText "bob", 2)])]
-  mapErr display (fromBytes img)
+  fromBytes img
 
 -- A table whose stored text the catalog reads but the library does not enforce
 -- (a DEFAULT), and one it cannot read at all (WITHOUT ROWID).
-blockedDb : Result String Db
+blockedDb : Result DbError Db
 blockedDb = do
   img <- buildDatabaseMulti [
     (
@@ -54,14 +54,14 @@ blockedDb = do
       [[CInt 1, CText "p"]],
     ),
   ]
-  mapErr display (fromBytes img)
+  fromBytes img
 
-unreadableDb : Result String Db
+unreadableDb : Result DbError Db
 unreadableDb = do
   img <- buildDatabaseMulti [
     ("w", "CREATE TABLE w(a INTEGER PRIMARY KEY, b) WITHOUT ROWID", Some 0, []),
   ]
-  mapErr display (fromBytes img)
+  fromBytes img
 
 -- The rows of a table of `db`, read back through the catalog and the engine.
 rowsOf : String -> Db -> Result String (List (List Cell))
@@ -69,19 +69,19 @@ rowsOf table db = queryString db "SELECT * FROM \{table} ORDER BY 1" tCells
 
 -- The verb's changed-row count and the rows of `table` afterwards.
 afterVerb : String ->
-  Result String (Db, Int) ->
+  Result DbError (Db, Int) ->
   Result String (Int, List (List Cell))
 afterVerb table result = do
-  (next, n) <- result
+  (next, n) <- mapErr display result
   rows <- rowsOf table next
   Ok (n, rows)
 
 whenUsers : (Db -> Result String a) -> Result String a
-whenUsers f = flatMap f usersDb
+whenUsers f = flatMap f (mapErr display usersDb)
 
 -- A refusal's text, with the `Db` dropped (it has no `Debug`).
-refusal : Result String (Db, Int) -> Result String Unit
-refusal r = map (_ => ()) r
+refusal : Result DbError (Db, Int) -> Result String Unit
+refusal r = mapErr display (map (_ => ()) r)
 
 -- ── The verbs on a value ────────────────────────────────────────────────────
 
@@ -136,30 +136,30 @@ test "createTable on emptyDb gives a database holding one empty table" =
       (db => rowsOf "t" db)
       (do
         t <- readCreateTable "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
-        createTable emptyDb t))
+        mapErr display (createTable emptyDb t)))
 
 test "createTable of a name the Db holds is an Err" =
   expectErrContains
     "already exists"
     (whenUsers (db => do
       t <- readCreateTable "CREATE TABLE Users(a)"
-      map (_ => 0) (createTable db t)))
+      map (_ => 0) (mapErr display (createTable db t))))
 
 test "createTable refuses a table with a write blocker" = expectErrContains
   "DEFAULT"
   (do
     t <- readCreateTable
       "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
-    map (_ => 0) (createTable emptyDb t))
+    map (_ => 0) (mapErr display (createTable emptyDb t)))
 
 -- ── Refusals: every verb, every kind of refused database ────────────────────
 
 -- Whether each verb refused the database, named by the verb.
 allVerbsRefuse : String ->
-  Result String Db ->
+  Result DbError Db ->
   Result String (List (String, Bool))
 allVerbsRefuse table made = do
-  db <- made
+  db <- mapErr display made
   t <- readCreateTable "CREATE TABLE fresh(a)"
   Ok [
     ("insert", isErr (refusal (insert db table None [[CInt 9, CText "x"]]))),
@@ -241,7 +241,7 @@ test "run reports the changed-row count" =
 test "run refuses what the verb refuses" =
   expectErrContains
     "cannot mutate"
-    (indexedDb
+    (mapErr display indexedDb
       |> flatMap (db => runOut "INSERT INTO users VALUES (9, 'x')" db)
       |> map (_ => ()))
 
@@ -250,7 +250,7 @@ test "run refuses what the verb refuses" =
 -- The index `ib` names rowid 9 for 'y', which the table has no row for (its 'y'
 -- is rowid 2).  `sqlite3` 3.46.1 exits 11 (malformed) on `SELECT a FROM t WHERE
 -- b = 'y'` over the same entry; a planner that scanned instead would answer 2.
-corruptIndexDb : Result String Db
+corruptIndexDb : Result DbError Db
 corruptIndexDb = do
   img <- buildDatabaseMultiWithIndexes
     [
@@ -269,7 +269,7 @@ corruptIndexDb = do
         [(CText "x", 1), (CText "y", 9), (CText "z", 3)],
       ),
     ]
-  mapErr display (fromBytes img)
+  fromBytes img
 
 -- How many rows the seek for `column = target` found: `None` when no index serves.
 seekCount : String -> Cell -> Db -> Result DbError (Option Int)
@@ -290,7 +290,7 @@ test "a seek through an index naming a missing rowid is Corrupt and the query re
       (Err "index points at rowid 9, which table 't' has no row for")
       (flatMap
         (db => queryString db "SELECT a FROM t WHERE b = 'y'" tCells)
-        corruptIndexDb),
+        (mapErr display corruptIndexDb)),
   ]
 
 -- The planner no longer flattens the seek's refusal: the engine answers it
@@ -308,7 +308,7 @@ test "the engine answers the corrupt index seek with Corrupt" =
 
 -- `t.a` and `u.c` order by NOCASE, `t.p` by bytes.  Each expected answer is the
 -- `sqlite3` 3.46.1 answer to the same statement on the same rows.
-compoundDb : Result String Db
+compoundDb : Result DbError Db
 compoundDb = do
   img <- buildDatabaseMulti [
     (
@@ -324,12 +324,12 @@ compoundDb = do
       [[CText "C"], [CText "a"]],
     ),
   ]
-  mapErr display (fromBytes img)
+  fromBytes img
 
 -- The one text column of each row; a statement here selects one text column.
 compoundTexts : String -> Result String (List String)
 compoundTexts sql = do
-  db <- compoundDb
+  db <- mapErr display compoundDb
   rows <- queryString db sql tCells
   Ok (flatMap textsOfRow rows)
 
@@ -426,7 +426,7 @@ test "compound: IN over arms of one collation, or over UNION ALL, is answered" =
 
 -- A table with a column spelled `t.x`, so a qualified `t.x` and the output name
 -- `"t.x"` are two different references.
-dottedDb : Result String Db
+dottedDb : Result DbError Db
 dottedDb = do
   img <- buildDatabaseMulti [
     (
@@ -436,11 +436,11 @@ dottedDb = do
       map (r => map CInt r) [[1, 30, 200], [2, 20, 100], [3, 10, 300]],
     ),
   ]
-  mapErr display (fromBytes img)
+  fromBytes img
 
 dottedInts : String -> Result String (List Int)
 dottedInts sql = do
-  db <- dottedDb
+  db <- mapErr display dottedDb
   rows <- queryString db sql tCells
   Ok (flatMap intsOfRow rows)
 

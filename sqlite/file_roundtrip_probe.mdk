@@ -62,7 +62,8 @@ runMutations path =
   println "-- DELETE users WHERE age > 100, READ back --"
   match (transact
     path
-    (db => delete db "users" (eGt (eColInt "age") (eLitI 100))))
+    (db =>
+      mapErr display (delete db "users" (eGt (eColInt "age") (eLitI 100)))))
     Err e => println "delete error: \{e}"
     Ok n =>
       println "deleted \{n} rows"
@@ -70,7 +71,13 @@ runMutations path =
   -- UPDATE age := 99 WHERE id = 3 (Carol).
   println "-- UPDATE users SET age=99 WHERE id=3, READ back --"
   match (transact path (db =>
-    update db "users" [assign "age" (eLitI 99)] (eEq (eColInt "id") (eLitI 3))))
+    mapErr
+      display
+      (update
+        db
+        "users"
+        [assign "age" (eLitI 99)]
+        (eEq (eColInt "id") (eLitI 3)))))
     Err e => println "update error: \{e}"
     Ok n =>
       println "updated \{n} rows"

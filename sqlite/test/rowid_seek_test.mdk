@@ -12,6 +12,7 @@
 
 import test.{Expectation, expectEqual, expectAll, fail, pass}
 import string.{repeat}
+import lib.dberror.{DbError}
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.header.{headerPageSize}
 import lib.sqlite.{
@@ -57,10 +58,10 @@ mkRow i = [CInt i, CText padding]
 rows : List (List Cell)
 rows = map mkRow [1..=n]
 
-fixture : Result String Db
+fixture : Result DbError Db
 fixture = do
   bytes <- buildDatabaseMulti [(tableName, createSql, Some 0, rows)]
-  mapErr display (fromBytes bytes)
+  fromBytes bytes
 
 -- The B-tree header offset for a page: page 1 is displaced by the 100-byte
 -- file header, every other page's header starts at its page base
@@ -74,7 +75,7 @@ hdrOffsetFor db pageNum =
 
 rootPageType : Result String Int
 rootPageType = do
-  db <- fixture
+  db <- mapErr display fixture
   table <- mapErr display (findTable db tableName)
   pageType (dbBytes db) (hdrOffsetFor db (tableRootPage table))
 
@@ -91,10 +92,10 @@ checkRowid db row = match seekTableRow db tableName (rowRowid row)
     fail "rowid \{intToString (rowRowid row)}: seek found no row (expected one)"
   Err e => fail "rowid \{intToString (rowRowid row)}: seek errored: \{e}"
 
-allRowsMatch : Result String Expectation
+allRowsMatch : Result DbError Expectation
 allRowsMatch = do
   db <- fixture
-  scanned <- mapErr display (scanTableRows db tableName)
+  scanned <- scanTableRows db tableName
   Ok (expectAll (map (checkRowid db) scanned))
 
 test "rowid seek: agrees with full scan for every rowid present in the fixture" =
@@ -102,30 +103,30 @@ test "rowid seek: agrees with full scan for every rowid present in the fixture" 
 
 -- `allRowsMatch` passes vacuously if `scanTableRows` regresses to `Ok []` —
 -- `expectAll [] = pass` and nothing above asserts a nonzero row count.
-scannedRowCount : Result String Int
+scannedRowCount : Result DbError Int
 scannedRowCount = do
   db <- fixture
-  scanned <- mapErr display (scanTableRows db tableName)
+  scanned <- scanTableRows db tableName
   Ok (length scanned)
 
 test "rowid seek fixture: t holds thirty rows" =
   expectEqual (Ok n) scannedRowCount
 
-expectNoneRow : Result String (Option Row) -> Expectation
+expectNoneRow : Result DbError (Option Row) -> Expectation
 expectNoneRow (Ok None) = pass
 expectNoneRow (Ok (Some r)) =
   fail "expected no row but got rowid \{intToString (rowRowid r)}"
 expectNoneRow (Err e) = fail "unexpected error: \{e}"
 
-belowRange : Result String (Option Row)
+belowRange : Result DbError (Option Row)
 belowRange = do
   db <- fixture
-  mapErr display (seekTableRow db tableName 0)
+  seekTableRow db tableName 0
 
-aboveRange : Result String (Option Row)
+aboveRange : Result DbError (Option Row)
 aboveRange = do
   db <- fixture
-  mapErr display (seekTableRow db tableName (n + 1))
+  seekTableRow db tableName (n + 1)
 
 test "rowid seek: below the first present rowid returns Ok None" =
   expectNoneRow belowRange

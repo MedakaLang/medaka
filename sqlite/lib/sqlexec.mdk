@@ -111,13 +111,15 @@ run db (SSelect sel) = do
   Ok (db, OutRows rows)
 run db (SInsert tbl cols rows) = do
   cellRows <- foldValues rows []
-  (next, n) <- insert db tbl cols cellRows
+  (next, n) <- mapErr display (insert db tbl cols cellRows)
   Ok (next, OutChanged n)
 run db (SUpdate tbl assigns where_) = do
-  (next, n) <- update db tbl (map toAssign assigns) (predOf where_)
+  (next, n) <- mapErr
+    display
+    (update db tbl (map toAssign assigns) (predOf where_))
   Ok (next, OutChanged n)
 run db (SDelete tbl where_) = do
-  (next, n) <- delete db tbl (predOf where_)
+  (next, n) <- mapErr display (delete db tbl (predOf where_))
   Ok (next, OutChanged n)
 run db (SCreate SkipIfExists t) =
   if skipsExisting db t then Ok (db, OutOk) else createThen db t
@@ -138,7 +140,7 @@ allNamesUtf8 db = match schemaNotUtf8 db
 
 createThen : Db -> Table -> Result String (Db, ExecOut)
 createThen db t = do
-  next <- createTable db t
+  next <- mapErr display (createTable db t)
   Ok (next, OutOk)
 
 toAssign : (String, SqlExpr) -> Assign
