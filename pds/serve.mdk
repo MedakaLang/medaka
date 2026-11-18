@@ -272,6 +272,7 @@ import shell.persist.{
   persistLoad,
   persistLoadPreferences,
   persistLoadSessions,
+  persistSessionsPresent,
   sessionsPath,
   persistSweepStagedBlocks,
 }
@@ -1131,7 +1132,8 @@ accountStore : DataDir d -> Repo -> Int -> <FileRead d> Result String Store
 accountStore dir repo nowSeconds = do
   withBlobs <- loadBlobs (storeFromRepo repo) dir
   prefs <- persistLoadPreferences dir
-  () <- if fileExists (sessionsPath dir) then
+  hasSessions <- persistSessionsPresent dir
+  () <- if hasSessions then
     requirePrivateMode "sessions file" (sessionsPath dir)
   else
     Ok ()

@@ -156,6 +156,13 @@ persistLoad datadir = do
 preferencesPath : DataDir d -> String @d
 preferencesPath (DataDir root) = "\{root}preferences"
 
+{- | Whether the account's directory holds a sessions file, for a caller that
+   admits the file's mode before reading it. An entry that is listed but cannot
+   be examined is refused, naming it, as `persistLoadSessions` refuses it. -}
+export
+persistSessionsPresent : DataDir d -> <FileRead d> Result String Bool
+persistSessionsPresent datadir = entryPresent datadir "sessions"
+
 {- | Persist the account's whole `app.bsky` preference set,
    staged then `rename`d exactly like the head file: a process that dies
    mid-write leaves the previous preference set readable, never a torn one. -}
