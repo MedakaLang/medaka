@@ -23,7 +23,7 @@
    check` and `medaka manifest` over the tree; see the last section. -}
 
 import io.{readLines}
-import list.{drop, head, lookup, nub, zip, zipWith}
+import list.{drop, head, lookup, nub, takeWhile, zip, zipWith}
 import string.{
   contains,
   lines,
@@ -857,7 +857,8 @@ test "the sqlite CLI's manifest grants no IO" = match manifestOf "manifest/main"
    - B1: a module of the SQL layer imports only the `sqlite/lib` modules of
      its row in `importTable` (and `parsec` only where the row lists it).
    - B2: no `sqlite/lib` module has an `export import`.
-   - B3: no `sqlite/lib` binding has a `Ref` type. -}
+   - B3: no `sqlite/lib` binding has a `Ref` type, and no top-level value
+     holds a `Ref` (in a `data` type's constructor too) or is an `Array`. -}
 
 -- Each module of the SQL layer with the `sqlite/lib` modules (and `parsec`)
 -- it may import. The standard library is not counted.
@@ -1036,34 +1037,133 @@ test "the export-import detector flags an export import and nothing else" = expe
       ]),
   ]
 
--- Whether a printed signature `name : type` has the `Ref` type constructor
--- in its type (`ColumnRef` is not one).
-hasRefType : String -> Bool
-hasRefType sig = match split " : " sig
+-- The punctuation of types and constructors.
+typePunctuation : List String
+typePunctuation = ["->", ",", ")", "(", "{", "}", ":", "=", "|"]
+
+-- The words of a type or of a declaration's text, with each of the strings
+-- given blanked out.
+wordsWithout : List String -> String -> List String
+wordsWithout seps t = words (spaceOut seps t)
+
+spaceOut : List String -> String -> String
+spaceOut [] t = t
+spaceOut (p :: ps) t = spaceOut ps (replaceAll p " " t)
+
+-- The name and the words of each `data` declaration of a source: its line and
+-- the indented lines after it (or the closing `}` of a record), comments
+-- dropped.
+dataDecls : List String -> List (String, List String)
+dataDecls [] = []
+dataDecls (l :: rest) = match dataName l
+  None => dataDecls rest
+  Some n =>
+    let body = takeWhile (x => startsWith " " x || startsWith "}" x) rest
+    (n, flatMap (x => wordsWithout typePunctuation (uncommented x)) (l :: body))
+      :: dataDecls (drop (length body) rest)
+
+dataName : String -> Option String
+dataName l = match dropWhileWord ["public", "export"] (words l)
+  "data" :: n :: _ => Some n
+  _ => None
+
+dropWhileWord : List String -> List String -> List String
+dropWhileWord skip (w :: ws)
+  | elem w skip = dropWhileWord skip ws
+dropWhileWord _ ws = ws
+
+uncommented : String -> String
+uncommented l = match split "--" l
+  before :: _ => before
+  [] => l
+
+-- The names of the types that hold a `Ref`: `Ref` and every `data` type whose
+-- constructors name one of them, through any depth of `data`.
+refTypes : List (String, List String) -> List String -> List String
+refTypes decls known =
+  let found =
+    nub
+      (known ++ map fst (filter ((_, ws) => any (w => elem w known) ws) decls))
+  if length found == length known then known else refTypes decls found
+
+-- Whether a type's words open with an `Array`, past the types that cannot
+-- carry one in a way that matters (`List`, `Option`, `Result` and the
+-- scalars).  A value of a `data` type that holds an `Array` is not found: a
+-- `Cell` holds one for a blob, and nearly every tree type holds a `Cell`.
+isArrayValue : List String -> Bool
+isArrayValue ("Array" :: _) = True
+isArrayValue (w :: ws)
+  | elem w arrayCarriers = isArrayValue ws
+isArrayValue _ = False
+
+arrayCarriers : List String
+arrayCarriers =
+  ["List", "Option", "Result", "String", "Int", "Float", "Bool", "Unit", "Char"]
+
+-- Whether a printed signature `name : type` of a top-level binding holds
+-- mutable state: a `Ref` anywhere in its type (`ColumnRef` is not one), or, in
+-- a type that is not a function's, a value of a type in `refs` or an `Array`.
+-- A function that builds a fresh `Array` answers each call alone, and an
+-- `Array` is mutable though no effect marks it: `arraySetUnsafe` writes in place.
+holdsMutable : List String -> String -> Bool
+holdsMutable refs sig = match split " : " sig
   _ :: ty :: _ =>
-    elem
-      "Ref"
-      (words
-        (replaceAll
-          "("
-          " "
-          (replaceAll ")" " " (replaceAll "," " " (replaceAll "->" " " ty)))))
+    let ws = wordsWithout typePunctuation ty
+    elem "Ref" ws
+      || not (contains "->" ty)
+        && (any (w => elem w refs) ws || isArrayValue ws)
   _ => False
 
-test "no sqlite/lib binding has a Ref type" = whenSpawned (signaturesOfKind
-  "lib") (rows => expectAll [
-  expectEqual [] (filter (r => hasRefType (snd r)) rows),
-  expectTrue (length rows >= 250),
-])
+-- The types of `sqlite/lib` that hold a `Ref`.
+libRefTypes : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List String)
+libRefTypes () = do
+  names <- stemsIn "sqlite/lib"
+  srcs <- traverse libSource names
+  Ok (refTypes (flatMap dataDecls srcs) ["Ref"])
 
-test "the Ref detector flags the printed signature of a top-level Ref" = whenSpawned
-  (printedSignatures "fixture/ref_binding")
-  (sigs => expectAll [
-    expectEqual ["cell : Ref Int"] (filter hasRefType sigs),
-    expectEqual
-      []
-      (filter hasRefType ["x : ColumnRef -> Int", "y : Array Int"]),
-    expectEqual
-      ["h : (Ref (Parser Compound), Int)"]
-      (filter hasRefType ["h : (Ref (Parser Compound), Int)"]),
-  ])
+test "no sqlite/lib binding has a Ref type and no top-level value holds a Ref or an Array" =
+  whenSpawned
+    (do
+      rows <- signaturesOfKind "lib"
+      refs <- libRefTypes ()
+      Ok (rows, refs))
+    ((rows, refs) => expectAll [
+      expectEqual [] (filter (r => holdsMutable refs (snd r)) rows),
+      expectTrue (length rows >= 250),
+      expectTrue (elem "Ref" refs),
+    ])
+
+test "the mutable-state detector flags a top-level Ref, a value of a type that holds one and a top-level Array" =
+  whenSpawned
+    (do
+      sigs <- printedSignatures "fixture/ref_binding"
+      src <- readLines (underRoot "sqlite/test/ref_binding.mdk")
+      Ok (sigs, refTypes (dataDecls src) ["Ref"]))
+    ((sigs, refs) => expectAll [
+      expectEqual
+        ["cell : Ref Int", "hole : Hole", "arr : Array Int"]
+        (filter (holdsMutable refs) sigs),
+      expectEqual ["Ref", "Hole"] refs,
+      expectEqual
+        []
+        (filter (holdsMutable refs) [
+          "x : ColumnRef -> Int",
+          "mk : Int -> Array Int",
+          "mkHole : Int -> Hole",
+          "n : Int",
+          "tBlob : RowType (Array Int)",
+        ]),
+      expectEqual
+        [
+          "h : (Ref (Parser Compound), Int)", "ys : List (Array Int)",
+          "p : (Array Int, Int)"
+        ]
+        (filter (holdsMutable refs) [
+          "h : (Ref (Parser Compound), Int)", "ys : List (Array Int)",
+          "p : (Array Int, Int)"
+        ]),
+      expectEqual
+        ["f : Int -> Ref Int"]
+        (filter (holdsMutable refs) ["f : Int -> Ref Int"]),
+    ])
