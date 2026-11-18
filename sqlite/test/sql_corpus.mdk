@@ -6,7 +6,7 @@
    under test: the corpus is the oracle's side, so it imports `string`, `list`
    and the shape list only.
 
-   Six classes:
+   Seven classes:
 
      * `Cmp`: comparisons (affinity, storage-class order, collation, index and
        rowid seeks, the `WHERE` of a write).
@@ -21,6 +21,11 @@
        `sqlite3` script can build: `sqlite3` refuses them with its result code
        (1, 19, 20 or 11), or the library declines them by design where `sqlite3`
        answers.  A refusal here is graded by status, never by message.
+     * `Front`: what the SQL front end reads and writes back: `IN (SELECT ...)`
+       in every expression position, the clock words in every item position,
+       every literal form, the operators across the precedence levels, aliases,
+       every spelling of a name, and the writes and index reads that grade the
+       refusals by design.
 
    A statement never projects a BLOB column: the CLI prints a blob as `<blob>`
    where `sqlite3` prints its bytes, a divergence this corpus does not grade. -}
@@ -36,6 +41,7 @@ public export data CorpusClass =
   | Kw
   | ResultRef
   | Refusal
+  | Front
   deriving (Eq, Debug)
 
 public export data Case = Case {
@@ -64,6 +70,7 @@ corpus Name = nameCases
 corpus Kw = kwCases
 corpus ResultRef = refCases
 corpus Refusal = refusalCases
+corpus Front = frontCases
 
 -- | Every seed the corpus declares: its name and the `sqlite3` script that
 --   builds it.
@@ -119,6 +126,7 @@ seedTable =
     ++ ridJoinSeeds
     ++ flatMap shapeSeedEntry ridShapeNumbers
     ++ refusalSeeds
+    ++ frontSeeds
 
 -- Three tables that all declare `k`.
 starJoinSeed : String
@@ -1371,7 +1379,8 @@ corruptSeeds = corruptReadableSeeds ++ ["corruptschema", "corruptroot"]
 
 -- The damaged seeds whose schema `sqlite3` still reads.
 corruptReadableSeeds : List String
-corruptReadableSeeds = ["corruptindex", "corrupttable"]
+corruptReadableSeeds =
+  ["corruptindex", "corrupttable", "corruptidxroot", "corruptidxpage"]
 
 -- | The seeds whose WRITES the library refuses by design and `sqlite3` runs:
 --   a seed holding an index (the automatic index of a `UNIQUE` or a non-alias
@@ -1945,7 +1954,11 @@ declinedByDesign = refuse "notnull" [
 export
 declinedStatements : List Case
 declinedStatements =
-  declinedByDesign ++ declinedViewAndSchema ++ bigIndexReads ++ aliaslessUpdates
+  declinedByDesign
+    ++ declinedViewAndSchema
+    ++ bigIndexReads
+    ++ aliaslessUpdates
+    ++ frontDeclined
 
 -- A view, or a schema table, named in a `FROM`: `sqlite3` reads both.
 declinedViewAndSchema : List Case
@@ -1977,3 +1990,492 @@ declinedGrammar = refuse "notnull" [
   "SELECT a FROM t WHERE a COLLATE NOCASE = 'X'",
   "SELECT +a FROM t",
 ]
+
+-- # Front
+--
+-- The statements the SQL front end reads and writes back, wherever they run:
+-- `IN (SELECT ...)` in every place an expression stands, the clock words in every
+-- item position of a list, every literal form, every operator across the
+-- precedence levels, aliases, every quoted spelling of a name in each name
+-- position the renderer quotes, and the writes and index reads that grade the
+-- by-design refusals of the corpus above.
+
+-- Tables `t` and `u` to read, `w` and `ins` to write; `ins` has no key, so a
+-- value of any storage class stays as written.
+frontSeed : String
+frontSeed =
+  "CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT, b INT, c REAL); INSERT INTO t VALUES (1,'x',10,1.5),(2,'y',20,2.5),(3,'z',30,NULL),(4,NULL,40,4.5); CREATE TABLE u(id INTEGER PRIMARY KEY, a TEXT, x INT); INSERT INTO u VALUES (1,'x',100),(2,'y',200),(3,'q',300); CREATE TABLE w(k INTEGER PRIMARY KEY, v TEXT); INSERT INTO w VALUES (1,'p'),(2,'q'); CREATE TABLE ins(p, q);"
+
+-- One column with no type, so each literal is stored as its own storage class.
+frontLitSeed : String
+frontLitSeed =
+  "CREATE TABLE l(k INTEGER PRIMARY KEY, v); INSERT INTO l VALUES (1,5),(2,'x'),(3,NULL),(4,2.5),(5,'x''y');"
+
+-- An index the schema names and a read cannot follow: its root page is past the
+-- end of the file, and a table page where an index page should be.
+frontSeeds : List (String, String)
+frontSeeds = [
+  ("front", frontSeed),
+  ("frontlit", frontLitSeed),
+  (
+    "corruptidxroot",
+    damagedSeed
+      corruptIndexBuild
+      "UPDATE sqlite_master SET rootpage=999 WHERE name='ib';",
+  ),
+  ("corruptidxpage", damagedSeed corruptIndexBuild (repoint "ib" "t")),
+]
+
+-- The cases of one seed.
+front : String -> List String -> List Case
+front seed = map (mkCase Front seed)
+
+frontCases : List Case
+frontCases =
+  frontSubqueries
+    ++ frontClockWords
+    ++ frontLiterals
+    ++ frontOperators
+    ++ frontAliases
+    ++ frontQuotedNames
+    ++ frontUnblockedWrites
+    ++ frontCorruptIndexReads
+
+-- ## `IN (SELECT ...)`
+
+-- The two forms of the query a list is read from: one `SELECT`, and a compound.
+subqueryBodies : List String
+subqueryBodies = ["SELECT a FROM u", "SELECT a FROM u UNION SELECT v FROM w"]
+
+-- A subquery in a read: `WHERE`, `HAVING`, `ON`, a `CASE`, and a compound or a
+-- sort around it.  The library answers each as `sqlite3` does.
+subqueryReads : String -> List String
+subqueryReads s = [
+  "SELECT id FROM t WHERE a IN (\{s})",
+  "SELECT id FROM t WHERE a NOT IN (\{s})",
+  "SELECT id FROM t WHERE b > 10 AND a IN (\{s})",
+  "SELECT id FROM t WHERE a IN (\{s}) OR b = 10",
+  "SELECT id FROM t WHERE NOT a IN (\{s})",
+  "SELECT count(*) FROM t WHERE a IN (\{s})",
+  "SELECT a, count(*) FROM t GROUP BY a HAVING a IN (\{s})",
+  "SELECT a, count(*) FROM t GROUP BY a HAVING count(*) > 0 AND a NOT IN (\{s})",
+  "SELECT t.id, u.id FROM t JOIN u ON t.a IN (\{s})",
+  "SELECT t.id, u.id FROM t JOIN u ON t.a = u.a AND u.a IN (\{s})",
+  "SELECT t.id, u.id FROM t LEFT JOIN u ON u.a IN (\{s}) AND t.id = u.id",
+  "SELECT CASE WHEN a IN (\{s}) THEN 1 ELSE 0 END FROM t",
+  "SELECT id FROM t WHERE CASE WHEN a IN (\{s}) THEN 1 ELSE 0 END = 1",
+  "SELECT id FROM t WHERE a IN (\{s}) ORDER BY id DESC",
+  "SELECT id FROM t WHERE a IN (\{s}) ORDER BY id LIMIT 1",
+]
+
+-- A subquery the library declines wherever `sqlite3` runs it: in a result
+-- column, a `CASE` subject or a sort key, in the value of an `UPDATE`, in the
+-- `WHERE` of a write, and in a `VALUES` row.
+subqueryDeclined : String -> List String
+subqueryDeclined s = [
+  "SELECT a IN (\{s}) FROM t",
+  "SELECT coalesce(a IN (\{s}), 0) FROM t",
+  "SELECT CASE (a IN (\{s})) WHEN 1 THEN 'in' ELSE 'out' END FROM t",
+  "SELECT id FROM t ORDER BY a IN (\{s})",
+  "UPDATE t SET b = (a IN (\{s}))",
+  "UPDATE t SET b = 1 WHERE a IN (\{s})",
+  "DELETE FROM t WHERE a IN (\{s})",
+  "DELETE FROM t WHERE b > 0 AND a NOT IN (\{s})",
+  "INSERT INTO ins VALUES (1, 'r' IN (\{s}))",
+  "INSERT INTO ins VALUES (1 IN (\{s}), 2)",
+  "INSERT INTO ins VALUES (0, 1), ('x' IN (\{s}), 2)",
+]
+
+-- A subquery under a `CASE` in the value of an `UPDATE` or a `VALUES` row: the
+-- statement exits with the internal-error status where `sqlite3` runs it.
+subqueryInternal : String -> List String
+subqueryInternal s = [
+  "UPDATE t SET b = CASE WHEN a IN (\{s}) THEN 1 ELSE 0 END",
+  "INSERT INTO ins(q) VALUES (CASE WHEN 'x' IN (\{s}) THEN 1 ELSE 0 END)",
+]
+
+nestedSubqueries : List String
+nestedSubqueries = [
+  "SELECT id FROM t WHERE a IN (SELECT a FROM u WHERE a IN (SELECT v FROM w))",
+  "SELECT id FROM t WHERE a IN (SELECT a FROM u WHERE x IN (SELECT x FROM u UNION SELECT b FROM t))",
+  "SELECT id FROM t WHERE a IN (SELECT a FROM u UNION SELECT a FROM t WHERE a IN (SELECT v FROM w))",
+]
+
+-- | The statements the library declines by design, with `Unsupported`'s status
+--   and the file as it was: a subquery in a place the engine does not evaluate,
+--   and a comparison chained on a comparison.
+export
+frontDeclined : List Case
+frontDeclined =
+  front "front" (flatMap subqueryDeclined subqueryBodies ++ chainedComparisons)
+
+-- | The statements that exit with the internal-error status where `sqlite3` runs
+--   them.
+export
+frontInternal : List Case
+frontInternal = front "front" (flatMap subqueryInternal subqueryBodies)
+
+frontSubqueries : List Case
+frontSubqueries =
+  front "front" (flatMap subqueryReads subqueryBodies ++ nestedSubqueries)
+    ++ frontDeclined
+    ++ frontInternal
+
+-- ## The clock words
+
+clockWords : List String
+clockWords = ["current_date", "CURRENT_TIME", "Current_Timestamp"]
+
+-- A clock word in each item position of a list and a function's arguments, the
+-- arms of a `CASE`, a `VALUES` row, and a `GROUP BY` or `ORDER BY` list.  Each
+-- statement's answer on `sqlite3` is the same whatever the time of the run,
+-- except the three that store a word as a value.
+clockStatements : String -> List String
+clockStatements w = [
+  "SELECT id FROM t WHERE a IN (\{w}, 'x')",
+  "SELECT id FROM t WHERE a IN ('x', \{w})",
+  "SELECT id FROM t WHERE a IN ('x', 'y', \{w})",
+  "SELECT id FROM t WHERE a NOT IN (\{w})",
+  "SELECT id FROM t WHERE a NOT IN ('x', \{w})",
+  "SELECT id FROM t WHERE a NOT IN ('x', 'y', \{w})",
+  "SELECT id FROM t WHERE coalesce(\{w}, a) = 'x'",
+  "SELECT id FROM t WHERE coalesce(a, \{w}) = 'x'",
+  "SELECT id FROM t WHERE coalesce(a, 'k', \{w}) = 'x'",
+  "SELECT id FROM t WHERE ifnull(\{w}, a) = 'x'",
+  "SELECT id FROM t WHERE ifnull(a, \{w}) = 'x'",
+  "SELECT id FROM t WHERE substr(a, 1, \{w}) = 'x'",
+  "SELECT id FROM t WHERE replace(a, 'x', \{w}) = 'x'",
+  "SELECT id FROM t WHERE replace(\{w}, 'x', a) = 'x'",
+  "SELECT id FROM t WHERE length(\{w}) > 5",
+  "SELECT id FROM t WHERE upper(\{w}) > 'A'",
+  "SELECT id FROM t WHERE trim(\{w}) > 'A'",
+  "SELECT id FROM t WHERE CASE WHEN b = 10 THEN \{w} ELSE 'r' END = 'x'",
+  "SELECT id FROM t WHERE CASE WHEN b = 10 THEN 'q' ELSE \{w} END = 'x'",
+  "SELECT id FROM t WHERE CASE WHEN b = 10 THEN 'q' WHEN b = 20 THEN \{w} END = 'x'",
+  "SELECT id FROM t WHERE CASE WHEN b = \{w} THEN 'q' ELSE 'r' END = 'x'",
+  "SELECT id FROM t WHERE CASE \{w} WHEN 'x' THEN 'q' ELSE 'r' END = 'x'",
+  "SELECT id FROM t WHERE CASE a WHEN \{w} THEN 'q' ELSE 'r' END = 'x'",
+  "SELECT id FROM t WHERE CASE a WHEN 'x' THEN 'q' WHEN \{w} THEN 'r' END = 'x'",
+  "SELECT id FROM t WHERE a = \{w}",
+  "SELECT id FROM t WHERE \{w} IS NULL",
+  "SELECT id FROM t WHERE b BETWEEN 1 AND \{w}",
+  "SELECT id FROM t ORDER BY \{w}",
+  "SELECT id FROM t ORDER BY id, \{w}",
+  "SELECT id FROM t ORDER BY id, b, \{w} DESC",
+  "SELECT count(*) FROM t GROUP BY \{w}",
+  "SELECT count(*) FROM t GROUP BY b, \{w}",
+  "SELECT count(*) FROM t GROUP BY b HAVING coalesce(count(*), \{w}) = 1",
+  "INSERT INTO ins VALUES (\{w}, 1)",
+  "INSERT INTO ins VALUES (1, \{w})",
+  "INSERT INTO ins VALUES (1, 2), (3, \{w})",
+  "INSERT INTO ins VALUES (length(\{w}), 1)",
+  "INSERT INTO ins VALUES (1, coalesce('k', \{w}))",
+  "INSERT INTO ins VALUES (1, 'x'), (2, ifnull('k', \{w}))",
+  "UPDATE w SET v = \{w} WHERE k = 1",
+  "UPDATE w SET v = coalesce('k', \{w}) WHERE k = 1",
+  "DELETE FROM w WHERE v IN ('p', \{w})",
+]
+
+-- | The statements with a clock word, which `sqlite3` reads as the time of the
+--   run and the library refuses.
+export
+frontClockWords : List Case
+frontClockWords = front "front" (flatMap clockStatements clockWords)
+
+-- ## Literals
+
+-- Every form a literal is written in: the integers around the 64-bit bounds, the
+-- signed and the hexadecimal, the floats with an exponent or without a digit on
+-- one side of the point, the strings with quotes inside, the blobs and the
+-- keyword values.
+literalForms : List String
+literalForms = [
+  "0",
+  "7",
+  "-7",
+  "00012",
+  "2147483647",
+  "2147483648",
+  "-2147483649",
+  "9223372036854775807",
+  "-9223372036854775808",
+  "1.5",
+  "-1.5",
+  "0.0",
+  "-0.0",
+  "1.0",
+  "1e3",
+  "1E3",
+  "1e+3",
+  "1.5e-3",
+  "2.5E10",
+  "1e400",
+  "-1e400",
+  "1e-400",
+  "'x'",
+  "''",
+  "'it''s'",
+  "'a\"b'",
+  "''''",
+  "''''''",
+  "'a''b''c'",
+  "'%'",
+  "'é'",
+  "'1'",
+  "' 7'",
+  "'x' || 'y'",
+  "X'41'",
+  "x'41'",
+  "X''",
+  "X'4142FF'",
+  "X'0g'",
+  "X'1'",
+  "NULL",
+  "null",
+  "TRUE",
+  "false",
+]
+
+literalStatements : String -> List String
+literalStatements l = [
+  "INSERT INTO l VALUES (10, \{l})",
+  "SELECT k FROM l WHERE v = \{l}",
+  "SELECT k FROM l WHERE v IN (\{l}, 5)",
+  "SELECT k FROM l WHERE v < \{l} OR v >= \{l}",
+  "UPDATE l SET v = \{l} WHERE k = 1",
+]
+
+-- Literals `sqlite3` reads and the grammar declines: an integer past int64 is a
+-- float there and a parse failure here, and neither the hexadecimal integer nor
+-- a float with no digit on one side of the point is read.
+declinedLiteralForms : List String
+declinedLiteralForms = [
+  "9223372036854775808",
+  "-9223372036854775809",
+  "18446744073709551616",
+  "0x10",
+  "0XfF",
+  "-0x10",
+  ".5",
+  "5.",
+]
+
+-- | The statements with a literal the grammar declines, which `sqlite3` runs.
+export
+frontGrammar : List Case
+frontGrammar = front "frontlit" (flatMap literalStatements declinedLiteralForms)
+
+frontLiterals : List Case
+frontLiterals =
+  front "frontlit" (flatMap literalStatements literalForms) ++ frontGrammar
+
+-- ## Operators
+
+comparisonOperators : List String
+comparisonOperators = ["=", "<", "<>"]
+
+pairOperators : List String
+pairOperators = ["OR", "AND", "+", "-", "*", "/", "%"] ++ comparisonOperators
+
+-- Every ordered pair of operators, one on each side of the middle operand, so
+-- each pair is read in both nestings.
+operatorPairs : List String
+operatorPairs =
+  cross pairOperators pairOperators
+    |> filter ((o1, o2) => not (isComparison o1 && isComparison o2))
+    |> map ((o1, o2) => "b \{o1} id \{o2} 2")
+
+isComparison : String -> Bool
+isComparison o = any (== o) comparisonOperators
+
+-- A comparison on a comparison, or under `IS NULL`: the parser reads it and the
+-- engine declines it.
+chainedComparisons : List String
+chainedComparisons =
+  map
+    (p => "SELECT id FROM t WHERE \{p}")
+    (map
+        ((o1, o2) => "b \{o1} id \{o2} 2")
+        (cross comparisonOperators comparisonOperators)
+      ++ [
+        "a = 'x' = 1",
+        "b > 10 = 1",
+        "b > 10 = (id > 1)",
+        "b = 10 IS NULL",
+      ])
+
+-- Predicates that mix the levels: `NOT`, `BETWEEN`, `LIKE`, `IN`, the postfix
+-- forms, unary minus, the concatenation and a `CASE` as an operand.
+mixedPredicates : List String
+mixedPredicates = [
+  "NOT b > 15",
+  "NOT NOT id = 1",
+  "NOT b > 15 AND id < 4",
+  "NOT (b > 15 AND id < 4)",
+  "b > 15 OR b < 15 AND id = 2",
+  "(b > 15 OR b < 15) AND id = 2",
+  "id = 1 OR id = 2 AND b = 20 OR id = 3",
+  "id = 1 AND NOT b = 20 OR id = 3",
+  "id BETWEEN 2 AND 3",
+  "id NOT BETWEEN 2 AND 3",
+  "id BETWEEN 1 AND 2 OR id = 4",
+  "id BETWEEN 1 AND 3 AND b > 10",
+  "b BETWEEN id + 5 AND id * 10",
+  "id BETWEEN 1 + 1 AND 4 - 1",
+  "NOT id BETWEEN 2 AND 3",
+  "id BETWEEN 1 AND 2 AND id BETWEEN 2 AND 3",
+  "a LIKE 'x%'",
+  "a NOT LIKE 'x%'",
+  "a LIKE 'x%' OR a LIKE 'y'",
+  "NOT a LIKE 'x%'",
+  "a LIKE 'x' || '%'",
+  "a || 'z' LIKE 'xz'",
+  "a LIKE '_' AND b = 10",
+  "c ISNULL",
+  "c NOTNULL",
+  "c IS NULL",
+  "c IS NOT NULL",
+  "c ISNULL OR b NOTNULL",
+  "c NOTNULL AND a NOTNULL",
+  "NOT c ISNULL",
+  "a IS NULL",
+  "a IS NOT NULL AND c IS NULL",
+  "b + id IS NULL OR id = 2",
+  "NOT b IS NULL",
+  "id IN (1, 2)",
+  "id NOT IN (1, 2)",
+  "id IN (1, 2) AND b IN (10, 20, 99)",
+  "NOT id IN (1)",
+  "id IN (id + 1, 2 * 2)",
+  "id + 1 IN (2, 3)",
+  "id IN (1) OR id NOT IN (2, 3)",
+  "- b + 1 > 0",
+  "-b = -10",
+  "b - -1 = 11",
+  "-(b + 1) < 0",
+  "b * -1 < 0",
+  "b + id * 2 = 12",
+  "(b + id) * 2 = 22",
+  "b - id - 1 = 8",
+  "b - (id - 1) = 10",
+  "b / id / 2 = 5",
+  "b / (id + 1) > 3",
+  "b % 7 + id = 4",
+  "b || id = '101'",
+  "b || id || b = '10110'",
+  "a = 'x' OR a = 'y' AND id = 2",
+  "CASE WHEN b > 15 THEN 1 ELSE 0 END = 1",
+  "CASE b WHEN 10 THEN 1 WHEN 20 THEN 2 END = 2",
+  "CASE WHEN b > 15 AND id < 4 THEN 1 END IS NOT NULL",
+  "CASE WHEN a LIKE 'x%' OR b > 25 THEN 1 ELSE 0 END = 1",
+]
+
+frontOperators : List Case
+frontOperators =
+  front
+    "front"
+    (map
+      (p => "SELECT id FROM t WHERE \{p}")
+      (operatorPairs ++ mixedPredicates))
+
+-- ## Aliases
+
+frontAliases : List Case
+frontAliases = front "front" [
+  "SELECT id AS i FROM t",
+  "SELECT id i FROM t ORDER BY i DESC",
+  "SELECT b + 1 AS n, a AS name FROM t ORDER BY n",
+  "SELECT count(*) AS n FROM t",
+  "SELECT count(*) n, max(b) m FROM t",
+  "SELECT a AS a FROM t",
+  "SELECT b AS id FROM t ORDER BY id",
+  "SELECT a AS z, count(*) AS n FROM t GROUP BY z ORDER BY n DESC, z",
+  "SELECT x.id FROM t AS x",
+  "SELECT x.id FROM t x WHERE x.b > 10",
+  "SELECT t.id FROM t AS x",
+  "SELECT x.id, y.id FROM t AS x JOIN u AS y ON x.id = y.id",
+  "SELECT x.id, y.id FROM t x LEFT JOIN u y ON x.a = y.a",
+  "SELECT x.id, y.x FROM t AS x JOIN u y ON y.id = x.id WHERE y.x > 100",
+  "SELECT x.a AS p, y.a AS q FROM t x JOIN u y ON x.id = y.id ORDER BY p DESC",
+  "SELECT 1 AS one FROM t",
+  "SELECT 'x' AS lit, id FROM t",
+  "SELECT id, b AS \"b b\" FROM t",
+  "SELECT x.id FROM t AS \"x y\" JOIN u AS x ON 1 = 1 WHERE x.id = 1",
+]
+
+-- ## Quoted names
+
+-- Each spelling of each odd name in the positions the renderer quotes a name: a
+-- table and its alias, a qualifier, a column, an alias, and the target of a write.
+-- The `Name` class reads every spelling in the common positions; these are the
+-- ones it leaves.
+quotedTableStatements : String -> List String
+quotedTableStatements q = [
+  "SELECT \{q}.v FROM u2 JOIN \{q} ON \{q}.k = u2.k",
+  "SELECT u2.k FROM u2 LEFT JOIN \{q} AS z ON z.k = u2.k",
+  "SELECT z.v FROM u2 JOIN \{q} z ON z.k = u2.k",
+  "SELECT k, max(v) FROM \{q} GROUP BY k HAVING max(v) > 'a'",
+  "SELECT v FROM \{q} WHERE k IN (SELECT k FROM u2)",
+  "INSERT INTO \{q}(k, v) VALUES (3, 'z'), (4, 'w')",
+  "UPDATE \{q} SET k = k + 10, v = 'q' WHERE k = 1",
+  "DELETE FROM \{q} WHERE k = 1 OR k = 2",
+]
+
+quotedColumnStatements : String -> List String
+quotedColumnStatements q = [
+  "SELECT max(\{q}), min(\{q}) FROM c",
+  "SELECT \{q} AS z FROM c ORDER BY z",
+  "SELECT \{q} FROM c ORDER BY \{q} DESC",
+  "SELECT c.\{q} AS z FROM c ORDER BY z",
+  "SELECT coalesce(\{q}, 0) FROM c",
+  "SELECT CASE WHEN \{q} = 1 THEN 'a' ELSE 'b' END FROM c",
+  "SELECT count(*) FROM c GROUP BY \{q} HAVING \{q} > 0",
+  "SELECT x.\{q} FROM c x WHERE x.\{q} BETWEEN 1 AND 2",
+  "SELECT 1 FROM u2 JOIN c ON c.\{q} = u2.k",
+  "UPDATE c SET \{q} = \{q} + 1 WHERE \{q} IN (1, 2)",
+]
+
+frontQuotedNames : List Case
+frontQuotedNames =
+  front
+    "names"
+    (flatMap quotedTableStatements (flatMap spellings oddNames)
+      ++ flatMap quotedColumnStatements (flatMap spellings oddNames))
+
+-- ## Writes the library does and reads it follows
+
+-- A write, an `UPDATE` and an `INSERT` with a column list among them, to the
+-- table of a seed that the library writes, next to one it refuses: `sqlite3` and
+-- the library both run each.
+frontUnblockedWrites : List Case
+frontUnblockedWrites =
+  front "aff" [
+      "UPDATE t SET c = 5",
+      "UPDATE t SET a = 'q', d = 2 WHERE c = 1",
+      "INSERT INTO t(a, c) VALUES ('2', 2)",
+      "INSERT INTO t(d, a) VALUES (3, '3'), (4, '4')",
+    ]
+    ++ front "rid42" [
+      "UPDATE u SET k = 5 WHERE k = 3",
+      "UPDATE u SET k = k + 1",
+      "INSERT INTO u(k) VALUES (9)",
+    ]
+    ++ front "compexpr" [
+      "UPDATE e SET z = 2",
+      "UPDATE e SET z = z + 1 WHERE z = 1",
+      "INSERT INTO e(z) VALUES (2)",
+    ]
+
+-- A read the index serves, on a file whose index `sqlite3` cannot read: it
+-- answers 11, and a read that fell back to the table would answer.
+frontCorruptIndexReads : List Case
+frontCorruptIndexReads =
+  flatMap
+    (seed => front seed [
+      "SELECT a FROM t WHERE b = 'y'",
+      "SELECT a FROM t WHERE b = 'x'",
+      "SELECT a FROM t WHERE b = 'nosuch'",
+      "SELECT count(*) FROM t WHERE b = 'y'",
+      "SELECT a FROM t WHERE b = 'y' AND a = 2",
+    ])
+    ["corruptidxroot", "corruptidxpage"]

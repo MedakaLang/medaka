@@ -88,6 +88,9 @@ import test.sql_corpus.{
   corpus,
   declinedGrammar,
   declinedStatements,
+  frontClockWords,
+  frontGrammar,
+  frontInternal,
   kwPositions,
   kwPositionCases,
   corpusSeeds,
@@ -1894,6 +1897,7 @@ corpusClasses = [
   ("Kw", Kw),
   ("ResultRef", ResultRef),
   ("Refusal", Refusal),
+  ("Front", Front),
 ]
 
 -- How many neighbours of a sorted list are equal.
@@ -3072,6 +3076,7 @@ inSample : Case -> Bool
 inSample k =
   not (any (== k.statement) keptRefusals)
     && not (any (== k.statement) clockStatements)
+    && not (any (== k) frontInternal)
 
 caseWords : Case -> List String
 caseWords k = [k.seed, k.statement]
@@ -3170,6 +3175,8 @@ keptDivergences =
     ++ keptStatement "notnull" coalesceArityStatement 1 0 "K2"
     ++ keptStatement "notnull" pastInt64Statement 20 sqlErrorCode "K2"
     ++ keptCases "K2" 0 sqlErrorCode declinedGrammar
+    ++ keptCases "K2" 0 sqlErrorCode frontGrammar
+    ++ keptCases "K2" 0 sqlErrorCode frontClockWords
     ++ keptCases "K6" corruptCode unsupportedCode corruptSchemaStatements
     ++ keptCases "K7" corruptCode unsupportedCode corruptIndexWrites
     ++ keptCases "K7" corruptCode unsupportedCode corruptTableWrites
@@ -3309,6 +3316,14 @@ test "corpus: each keyword bare as a result column, an INSERT column, a table an
 
 test "corpus: comparisons, affinity, storage-class order, collation, seeks and write WHEREs answer as sqlite3" =
   corpusDiffRow Cmp 6
+
+-- Every statement of the front-end class runs, none is sampled: `sqlite3` and the
+-- CLI agree, both refuse alike, or the difference is one the design keeps (a
+-- clock word, a literal the grammar declines, a subquery or a chained comparison
+-- the engine declines).  The statements that exit with the internal-error status
+-- are not graded here (`frontInternal`).
+test "corpus: IN subqueries, clock words, literals, operators, aliases, names and index reads of the front end answer as sqlite3 or are refused as the design keeps" =
+  corpusDiffRow Front 1
 
 test "corpus: result-column references in ORDER BY and GROUP BY answer as sqlite3" =
   corpusDiffRow ResultRef 1
