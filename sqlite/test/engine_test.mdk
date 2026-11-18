@@ -23,9 +23,10 @@ import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..), Collation(..)}
 import lib.rowtype.{tCells}
 import lib.select.{SetOp(..), applySetOp, eColInt, eLitI, eLitT, eEq}
-import lib.sqlexec.{ExecOut, outChanged, outRows, run}
+import lib.sqlexec.{ExecOut, constCell, outChanged, outRows, run}
+import lib.sqlparse.{parseSqlExpr}
 import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
-import lib.sqlstmt.{parseStmt, queryString}
+import lib.sqlstmt.{parseQuery, parseSelect, parseStmt, queryString}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
@@ -602,3 +603,50 @@ test "SELECT * with GROUP BY is refused, naming the star" =
     "SELECT * cannot be used with GROUP BY"
     (whenUsers (db =>
       map (_ => ()) (queryString db "SELECT * FROM users GROUP BY id" tCells)))
+
+-- ── The statement layer answers the class too ───────────────────────────────
+
+-- Every refusal at parse is a `SqlError`, the grammar's own and the CREATE
+-- TABLE this library reads and declines to write (`sqlite3` runs it).
+test "a statement the parser refuses is a SqlError" = expectAll [
+  expectEqual
+    (Err (SqlError "expected keyword 'VALUES' at 14"))
+    (map (_ => ()) (parseStmt "INSERT INTO t SELECT a FROM u")),
+  expectEqual
+    (Err (SqlError "unsupported SQL: 'bogus' at 33"))
+    (map (_ => ()) (parseSelect "SELECT * FROM t WHERE a = 1 bogus")),
+  expectEqual
+    (Err (SqlError "unsupported SQL: 'UNION' at 31"))
+    (map (_ => ()) (parseSelect "SELECT DISTINCT a FROM t UNION SELECT 1")),
+  expectEqual (Err 1) (mapErr resultCode (map (_ => ()) (parseQuery "SELECT"))),
+  expectEqual (Err 1) (mapErr resultCode (map (_ => ()) (parseSqlExpr "a ="))),
+  expectEqual
+    (Err (SqlError "COLLATE on column 'a' at 37"))
+    (map (_ => ()) (parseStmt "CREATE TABLE q(a TEXT COLLATE NOCASE)")),
+]
+
+valuesOf : String -> Result DbError Cell
+valuesOf text = flatMap constCell (parseSqlExpr text)
+
+-- Only a column (or an operator `VALUES` cannot fold) is "not a constant
+-- expression"; a refusal of another class keeps its class and its text.
+test "a VALUES expression that is not constant is a SqlError, another refusal keeps its class" = expectAll
+  [
+    expectEqual (Ok (CInt 6)) (valuesOf "2 * 3"),
+    expectEqual
+      (Err
+        (SqlError
+          "VALUES: 'a' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"))
+      (valuesOf "a"),
+    expectEqual
+      (Err (Unsupported "compilePred: operand must be a column or literal"))
+      (valuesOf "1 = 1"),
+  ]
+
+-- `queryString` cannot dedup decoded rows: a valid statement it declines.
+test "queryString declines SELECT DISTINCT as Unsupported" =
+  expectErrClass
+    Unsupported
+    "queryStringDistinct"
+    (whenUsers (db =>
+      map (_ => ()) (queryString db "SELECT DISTINCT name FROM users" tCells)))

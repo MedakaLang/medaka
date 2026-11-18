@@ -1021,7 +1021,7 @@ public export data Stmt =
 --
 -- Every unsupported statement kind is named, not shrugged at:
 --
--- > mapErr resultCode (parseStmt "DROP TABLE users")
+-- > mapErr resultCode (map renderStmt (parseStmt "DROP TABLE users"))
 -- Err 1
 --
 -- > map renderStmt (parseStmt "INSERT INTO t SELECT a FROM u")
