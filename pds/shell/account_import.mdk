@@ -51,20 +51,14 @@
    grant is refused by name rather than panicking a `fileExists`. -}
 
 import bytes as B
-import bytes.{Bytes}
-import io.{isPrivateMode}
-import json.{Json}
 import lib.addressing.{
   UnservedDidWeb,
   unservedDidWeb,
   unservedDidWebMessage,
 }
-import lib.blockstore.{blockStoreEntries}
-import lib.cid.{Cid, cidToString}
-import lib.credential.{CredentialRecord}
+import lib.cid.{cidToString}
 import lib.genesis_progress.{GenesisProgress, progressRefusalMessage}
 import lib.hosting.{Account, accountDid, accountHandle}
-import lib.repo.{repoCommitCid, repoLatestCommit, repoStore}
 import lib.resource_limits.{
   maxAccountBlobBytes,
   maxBlobBytes,
@@ -77,19 +71,13 @@ import lib.status_progress.{
   statusComplete,
   statusValue,
 }
-import lib.store.{
-  Store,
-  storeBlobEntries,
-  storeBlobMimeType,
-  storeFromRepo,
-}
 import shell.account_load.{
+  LoadFault(..),
+  LoadedAccount(..),
   accountEntriesRefusal,
-  loadBlobs,
-  loadCredential,
-  loadRepo,
+  loadAccountState,
 }
-import shell.blobfile.{blobFileBytes, blobFileNonRegular}
+import shell.blobfile.{BlobRow(..), blobFileBytes, blobFileNonRegular}
 import shell.datadir.{
   DataDir(..),
   EntryKind(..),
@@ -105,6 +93,7 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  requireSamePlan,
   writtenAfter,
   writtenClause,
   writtenSentence,
@@ -112,7 +101,8 @@ import shell.dirlock.{
 import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   AccountCollision(..),
-  AccountState(..),
+  ExportsState(..),
+  KeyFile(..),
   Layout(..),
   ListingRefusal(..),
   Tombstone,
@@ -128,25 +118,31 @@ import shell.layout.{
   bundleSecretsDir,
   bundleShapeRefusal,
   commitAccount,
+  exportsAbsentMessage,
+  exportsInstallCommand,
+  exportsOverMessage,
+  exportsStateIn,
   hostedAccounts,
-  layoutNames,
+  keyFileIn,
+  keyFileName,
+  legacyLayoutVerbMessage,
   listingRefusalMessage,
-  octalMode,
+  observeDirectory,
+  passwordBeside,
   readHexBytes,
   readIfPresent,
-  readLayout,
   readSigningKeyAt,
   readTombstoneStatus,
+  requireNamedLayout,
   sameDidIn,
   stageAccount,
   stagedAccountBlocker,
+  stagingBlockedMessage,
   statusName,
   tombstoneDid,
-  tombstonesIn,
   writeAccountKeyOf,
   writeLayout,
 }
-import shell.persist.{persistLoadPreferences}
 import string.{join}
 
 -- | One durable step of an import, in the order they run.
@@ -173,15 +169,14 @@ public export data ImportRefusal =
   | ImportDataDir String
   | ImportLayoutUnreadable String
   | ImportLegacyLayout (List String)
-  | ImportListingRefused String
-  | ImportEntryOutside String String
+  | ImportListing ListingRefusal
   | ImportAlreadyHosted String
   | ImportTombstoned String String Bool
   | ImportStagedEntry
   | ImportStagingNotDirectory String
   | ImportExportsMissing String
   | ImportExportsWide Int
-  | ImportBundleRefused String
+  | ImportBundleRefused BundleDefect
   | ImportDidCaseCollision String String
   | ImportHandleCollision String String
   | ImportRepoRefused String
@@ -203,29 +198,32 @@ public export data ImportOutcome =
   ImportOutcome String String StatusValue (List ImportStep) LockOutcome
   deriving (Eq, Debug)
 
-{- | What a bundle holds, as the start's loaders admitted it: the account its
-   listing admitted, the repository's head and every block its directory
-   holds, the blobs with their declared types, the credential, the
-   preferences, and the `genesis` and `status` progress the import writes in
-   place of the bundle's (`importedProgress`). -}
-public export data ImportSource = ImportSource {
-  account : Account,
-  head : Cid,
-  blocks : List (Cid, Bytes),
-  blobs : List (Cid, String, Bytes),
-  credential : CredentialRecord,
-  preferences : List Json,
-  genesis : GenesisProgress,
-  status : StatusProgress,
-}
-
 {- | Why a bundle cannot be hosted: its repository does not load under its
-   key, its credential is missing or refused, or anything else about it (its
-   shape, its key, its listing, its blobs, its preferences, its progress). -}
+   key, its credential is missing or refused, or it has a defect of its own
+   (`BundleDefect`). -}
 public export data BundleFault =
-  | BundleUnfit String
+  | BundleUnfit BundleDefect
   | BundleRepository String
   | BundleCredential String
+  deriving (Eq, Debug)
+
+{- | What is wrong with a bundle other than its repository and its credential,
+   one constructor per place it is graded, in the order `loadBundle` grades
+   them. A DID names the bundle under `exports/`; a path names the entry; a
+   message is the grading's own. -}
+public export data BundleDefect =
+  | BundleUnexamined String String
+  | BundleMissing String
+  | BundleNotDirectory String
+  | BundleShape String
+  | BundleEntries String
+  | BundleBlobNotRegular String
+  | BundleKeyFile String
+  | BundleKey String
+  | BundleAccount String
+  | BundleBlobs String
+  | BundlePreferences String
+  | BundleProgress String
   deriving (Eq, Debug)
 
 -- | What is at the account's key path in the destination's secrets, against
@@ -254,9 +252,9 @@ public export data ImportObservation = ImportObservation {
   tombstones : Result ListingRefusal (List (String, Bool)),
   staged : Bool,
   staging : Option String,
-  exports : Result String Int,
-  bundle : Result BundleFault ImportSource,
-  serverBlobs : Result String Int,
+  exports : ExportsState,
+  bundle : Result BundleFault LoadedAccount,
+  serverBlobs : Result ListingRefusal Int,
   key : KeyHere,
   password : Bool,
 }
@@ -273,17 +271,13 @@ planAccountImport : String ->
   ImportObservation ->
   Result ImportRefusal (List ImportStep)
 planAccountImport did o = do
-  layout <- mapErr ImportLayoutUnreadable o.layout
-  () <- if layout == LayoutLegacy then do
-    names <- mapErr
-      (message =>
-        ImportLayoutUnreadable "unreadable data directory listing: \{message}")
-      o.topNames
-    Err (ImportLegacyLayout names)
-  else
-    Ok ()
-  hosted <- mapErr importListingRefusal o.hosted
-  tombstones <- mapErr importListingRefusal o.tombstones
+  layout <- requireNamedLayout
+    ImportLayoutUnreadable
+    ImportLegacyLayout
+    o.layout
+    o.topNames
+  hosted <- mapErr ImportListing o.hosted
+  tombstones <- mapErr ImportListing o.tombstones
   () <- if any (account => accountDid account == did) hosted then
     Err (ImportAlreadyHosted did)
   else
@@ -296,12 +290,12 @@ planAccountImport did o = do
     Some path => Err (ImportStagingNotDirectory path)
     None => Ok ()
   () <- match o.exports
-    Err message => Err (ImportExportsMissing message)
-    Ok mode =>
-      if isPrivateMode mode then Ok () else Err (ImportExportsWide mode)
+    ExportsReady => Ok ()
+    ExportsAbsent message => Err (ImportExportsMissing message)
+    ExportsOver mode => Err (ImportExportsWide mode)
   source <- mapErr bundleRefusal o.bundle
   () <- refuseCollision source.account hosted
-  () <- refuseBlobs source.blobs o.serverBlobs
+  () <- refuseBlobs source.state.blobs o.serverBlobs
   () <- match o.key
     KeyHereUnreadable message => Err (ImportKeyUnreadable message)
     OtherKeyHere => Err (ImportKeyDiffers did)
@@ -312,15 +306,9 @@ planAccountImport did o = do
       ++ (if o.key == SameKeyHere then [] else [WriteImportKey])
       ++ [StageImportedAccount, CommitImportedAccount])
 
--- The refusal a listing's refusal is.
-importListingRefusal : ListingRefusal -> ImportRefusal
-importListingRefusal (EntryOutsideGrant path message) =
-  ImportEntryOutside path message
-importListingRefusal (ListingFault message) = ImportListingRefused message
-
 -- The refusal a bundle's fault is.
 bundleRefusal : BundleFault -> ImportRefusal
-bundleRefusal (BundleUnfit message) = ImportBundleRefused message
+bundleRefusal (BundleUnfit defect) = ImportBundleRefused defect
 bundleRefusal (BundleRepository message) = ImportRepoRefused message
 bundleRefusal (BundleCredential message) = ImportCredentialRefused message
 
@@ -344,33 +332,24 @@ refuseCollision account hosted = match accountCollision (account :: hosted)
 -- The blob caps an upload is held to, which a start does not enforce: one
 -- blob, the account's, and the server's once the account is added (NR14,
 -- NR15). A blob over the per-blob cap could not be written at all.
-refuseBlobs : List (Cid, String, Bytes) ->
-  Result String Int ->
+refuseBlobs : List BlobRow ->
+  Result ListingRefusal Int ->
   Result ImportRefusal Unit
 refuseBlobs blobs serverBlobs = do
-  () <- match find ((_, _, bytes) => B.length bytes > maxBlobBytes) blobs
-    Some (cid, _, bytes) =>
-      Err (ImportBlobTooLarge (cidToString cid) (B.length bytes))
+  () <- match find (blob => B.length blob.bytes > maxBlobBytes) blobs
+    Some blob =>
+      Err (ImportBlobTooLarge (cidToString blob.cid) (B.length blob.bytes))
     None => Ok ()
-  let accountBytes = sum (map ((_, _, bytes) => B.length bytes) blobs)
+  let accountBytes = sum (map (blob => B.length blob.bytes) blobs)
   () <- if accountBytes > maxAccountBlobBytes then
     Err (ImportAccountBlobsOverCap accountBytes)
   else
     Ok ()
-  server <- mapErr ImportListingRefused serverBlobs
+  server <- mapErr ImportListing serverBlobs
   if server + accountBytes > maxServerBlobBytes then
     Err (ImportServerBlobsOverCap server (server + accountBytes))
   else
     Ok ()
-
-{- | The plan made under the lock must be the one made before it: the
-   listing could change while a stale lock was being waited out. -}
-export
-requireSamePlan : List ImportStep ->
-  List ImportStep ->
-  Result ImportRefusal Unit
-requireSamePlan before under =
-  if under == before then Ok () else Err (ImportLock ChangedUnderLock)
 
 {- | Refuse a `did:web` DID whose document no request can reach, as `account
    add` does. Pure, so it is made before anything is read. -}
@@ -391,48 +370,32 @@ observeAccountImport : DataDir d ->
   String ->
   <FileRead d, FileRead a, FileRead e> ImportObservation
 observeAccountImport dir keys exports did =
-  let layout = readLayout dir
-  let hosted = match layout
-    Ok LayoutAccounts => hostedAccounts dir
-    _ => Ok []
-  let tombstones = match hosted
-    Ok accounts =>
-      map
-        (map (grave => (tombstoneDid grave, announced grave)))
-        (tombstonesIn dir accounts)
-    Err _ => Ok []
+  let (view, graves) = observeDirectory dir
   ImportObservation {
-    layout = layout,
-    topNames = match layout
-      Ok LayoutLegacy => layoutNames dir
-      _ => Ok [],
-    hosted = hosted,
-    tombstones = tombstones,
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones =
+      map
+        (_ => map (grave => (tombstoneDid grave, announced grave)) graves)
+        view.tombstones,
     staged = match eventLogStaged dir
       Ok None => False
       _ => True,
     staging = stagedAccountBlocker dir did,
-    exports = exportsMode exports,
+    exports = exportsStateIn exports,
     bundle = loadBundle exports did,
-    serverBlobs = match hosted
-      Ok accounts => map sum (traverse (blobBytesOf dir) accounts)
-      Err message => Err (listingRefusalMessage message),
+    serverBlobs = do
+      accounts <- view.hosted
+      mapErr ListingFault (map sum (traverse (blobBytesOf dir) accounts)),
     key = keyHere keys exports did,
-    password = passwordHere keys did,
+    password = passwordBeside keys did,
   }
 
 -- Whether a tombstone's deletion was announced: the remedy for one that was
 -- is to remove it by hand, and for one that was not, a start first.
 announced : Tombstone d -> <FileRead d> Bool
 announced grave = readTombstoneStatus grave == Ok (statusComplete StatusDeleted)
-
--- The mode of `exports/`, a directory this process can examine. The grant
--- has no authority over the directory that holds `exports/`, so its absence
--- and an entry that cannot be examined are one answer.
-exportsMode : DataDir e -> <FileRead e> Result String Int
-exportsMode (DataDir root) = do
-  (_, isDirectory, _, _) <- statFile root
-  if isDirectory then fileMode root else Err "\{root} is not a directory"
 
 -- The blob bytes a hosted account holds, summed from file sizes: the cap
 -- check needs the total of every hosted account and no byte of any of them.
@@ -446,48 +409,55 @@ blobBytesOf dir account = blobFileBytes (accountDataDir dir account)
    would drop without a word), the key, the listing, and the loaders under the
    key. -}
 export
-loadBundle : DataDir e -> String -> <FileRead e> Result BundleFault ImportSource
+loadBundle : DataDir e ->
+  String ->
+  <FileRead e> Result BundleFault LoadedAccount
 loadBundle exports did = do
   let bundle = bundleDirOf exports did
   let home = accountDirOf (bundleDataDir bundle) did
   let secrets = accountSecretsOf (bundleSecretsDir bundle) did
   () <- match entryKindIn exports did
-    Err message =>
-      Err (BundleUnfit "exports/\{did} cannot be examined: \{message}")
-    Ok EntryAbsent => Err (BundleUnfit "there is no bundle at exports/\{did}/")
+    Err message => Err (BundleUnfit (BundleUnexamined did message))
+    Ok EntryAbsent => Err (BundleUnfit (BundleMissing did))
     Ok EntryDirectory => Ok ()
-    Ok _ => Err (BundleUnfit "exports/\{did} is not a directory")
+    Ok _ => Err (BundleUnfit (BundleNotDirectory did))
   () <- match bundleShapeRefusal exports did
-    Some message => Err (BundleUnfit message)
+    Some message => Err (BundleUnfit (BundleShape message))
     None => Ok ()
-  () <- mapErr BundleUnfit (accountEntriesRefusal home)
+  () <- mapErr (BundleUnfit << BundleEntries) (accountEntriesRefusal home)
   () <- match blobFileNonRegular home
-    path :: _ =>
-      Err
-        (BundleUnfit
-          "\{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to would be dropped; remove it, or put the blob's file there")
+    path :: _ => Err (BundleUnfit (BundleBlobNotRegular path))
     [] => Ok ()
-  () <- mapErr BundleUnfit (requireRegularIn secrets "key.hex")
-  key <- mapErr BundleUnfit (readSigningKeyAt (bundleKeyOf exports did))
-  account <- mapErr BundleUnfit (bundleAccount bundle did)
-  repo <- mapErr BundleRepository (loadRepo home did key)
-  store <- mapErr BundleUnfit (loadBlobs (storeFromRepo repo) home)
-  credential <- mapErr BundleCredential (loadCredential home)
-  preferences <- mapErr BundleUnfit (persistLoadPreferences home)
-  statusText <- mapErr BundleUnfit (readIfPresent home statusName)
+  () <- mapErr
+    (BundleUnfit << BundleKeyFile)
+    (requireRegularIn secrets keyFileName)
+  key <- mapErr
+    (BundleUnfit << BundleKey)
+    (readSigningKeyAt (bundleKeyOf exports did))
+  account <- mapErr (BundleUnfit << BundleAccount) (bundleAccount bundle did)
+  state <- mapErr bundleLoadFault (loadAccountState home did key bundleProgress)
+  Ok LoadedAccount { account = account, state = state }
+
+-- The refusal of the loader that refused the bundle's state.
+bundleLoadFault : LoadFault -> BundleFault
+bundleLoadFault (LoadRepository message) = BundleRepository message
+bundleLoadFault (LoadCredential message) = BundleCredential message
+bundleLoadFault (LoadBlobs message) = BundleUnfit (BundleBlobs message)
+bundleLoadFault (LoadPreferences message) =
+  BundleUnfit (BundlePreferences message)
+bundleLoadFault (LoadProgress message) = BundleUnfit (BundleProgress message)
+
+-- The `genesis` and `status` an imported account holds: the bundle's own
+-- `status` text decides them (`importedProgress`), and the bundle's `genesis`
+-- is not read.
+bundleProgress : DataDir e ->
+  <FileRead e> Result String (GenesisProgress, Option StatusProgress)
+bundleProgress home = do
+  statusText <- readIfPresent home statusName
   (genesis, status) <- mapErr
-    (refusal => BundleUnfit (progressRefusalMessage refusal))
+    progressRefusalMessage
     (importedProgress statusText)
-  Ok ImportSource {
-    account = account,
-    head = repoCommitCid (repoLatestCommit repo),
-    blocks = blockStoreEntries (repoStore repo),
-    blobs = blobRows store,
-    credential = credential,
-    preferences = preferences,
-    genesis = genesis,
-    status = status,
-  }
+  Ok (genesis, Some status)
 
 -- The one account the bundle's `data/` hosts, admitted by `hostedAccounts`
 -- (the handle through `makeAccount`, `genesis` and `status` decoded); its
@@ -503,14 +473,6 @@ bundleAccount bundle did = match hostedAccounts (bundleDataDir bundle)
   Ok accounts =>
     Err
       "the bundle's data/accounts/ hosts \{join ", " (map accountDid accounts)}, not exactly \{did}"
-
--- The blobs a store holds, each with the type it declared.
-blobRows : Store -> List (Cid, String, Bytes)
-blobRows store =
-  filterMap
-    ((cid, bytes) =>
-      map (mimeType => (cid, mimeType, bytes)) (storeBlobMimeType cid store))
-    (storeBlobEntries store)
 
 -- What is at `did`'s key path under `keys`, against the bundle's key. Each
 -- directory on the way is graded from its parent's listing; a `secrets/
@@ -531,15 +493,10 @@ keyHereListed keys exports did = match listedEntryKindIn keys did
   Err message =>
     KeyHereUnreadable
       "\{accountSecretsEntryOf keys did} cannot be examined: \{message}"
-  Ok EntryDirectory =>
-    let secrets = accountSecretsOf keys did
-    match entryKindIn secrets "key.hex"
-      Err message =>
-        KeyHereUnreadable
-          "\{accountKeyOf keys did} cannot be examined: \{message}"
-      Ok EntryAbsent => NoKeyHere
-      Ok EntryFile => sameKey keys exports did
-      Ok _ => KeyHereUnreadable "\{accountKeyOf keys did} is not a regular file"
+  Ok EntryDirectory => match keyFileIn keys did
+    KeyFileRefused message => KeyHereUnreadable message
+    KeyFileAbsent => NoKeyHere
+    KeyFileRegular => sameKey keys exports did
   Ok _ =>
     KeyHereUnreadable "\{accountSecretsEntryOf keys did} is not a directory"
 
@@ -558,17 +515,6 @@ bundleKeyOf : DataDir e -> String -> String @e
 bundleKeyOf exports did =
   accountKeyOf (bundleSecretsDir (bundleDirOf exports did)) did
 
--- Whether a password file sits where the account's would be, or an entry
--- there cannot be examined: the start refuses a password beside a
--- credential, and reads it with `fileExists`, which panics on a link out of
--- the grant.
-passwordHere : DataDir a -> String -> <FileRead a> Bool
-passwordHere keys did = match entryKindIn keys did
-  Ok EntryDirectory =>
-    entryKindIn (accountSecretsOf keys did) "password" /= Ok EntryAbsent
-  Ok EntryAbsent => False
-  _ => True
-
 -- The path of `dir` itself, for a message.
 rootOf : DataDir d -> String @d
 rootOf (DataDir root) = root
@@ -583,7 +529,7 @@ export
 applyAccountImport : DataDir d ->
   DataDir a ->
   DataDir e ->
-  ImportSource ->
+  LoadedAccount ->
   List ImportStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a, FileRead e> Result ImportRefusal Unit
 applyAccountImport dir keys exports source steps =
@@ -597,7 +543,7 @@ applyAccountImport dir keys exports source steps =
 applyStep : DataDir d ->
   DataDir a ->
   DataDir e ->
-  ImportSource ->
+  LoadedAccount ->
   ImportStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a, FileRead e> Result String Unit
 applyStep dir keys exports source step =
@@ -608,21 +554,8 @@ applyStep dir keys exports source step =
       () <- ensureDirIn (rootOf keys) (accountSecretsEntryOf keys did)
       bytes <- readHexBytes "signing key" (bundleKeyOf exports did)
       writeAccountKeyOf keys did bytes
-    StageImportedAccount => stageAccount dir source.account (stateOf source)
+    StageImportedAccount => stageAccount dir source.account source.state
     CommitImportedAccount => commitAccount dir source.account
-
--- What the stager writes for `source`: everything the loaders admitted, and
--- the progress `importedProgress` decided.
-stateOf : ImportSource -> AccountState
-stateOf source = AccountState {
-  head = source.head,
-  blocks = source.blocks,
-  blobs = source.blobs,
-  credential = source.credential,
-  preferences = source.preferences,
-  genesis = source.genesis,
-  status = Some source.status,
-}
 
 -- # The verb
 
@@ -648,7 +581,7 @@ runAccountImport force dir keys exports did = do
   (lock, outcome) <- mapErr ImportLock (acquireBeating force dir)
   let observed = observeAccountImport dir keys exports did
   under <- mapErr ImportRefusedUnderLock (planAccountImport did observed)
-  () <- requireSamePlan before under
+  () <- mapErr ImportLock (requireSamePlan before under)
   source <- mapErr
     (fault => ImportRefusedUnderLock (bundleRefusal fault))
     observed.bundle
@@ -659,9 +592,16 @@ runAccountImport force dir keys exports did = do
     (ImportOutcome
       (accountDid source.account)
       (accountHandle source.account)
-      (statusValue source.status)
+      (announcedValue source)
       under
       outcome)
+
+-- The status the next start announces for the imported account: the one
+-- `importedProgress` decided. A state with no `status` file is active.
+announcedValue : LoadedAccount -> StatusValue
+announcedValue source = match source.state.status
+  Some progress => statusValue progress
+  None => StatusActive
 
 -- # Rendering
 
@@ -681,6 +621,25 @@ export
 accountImportRefusalMessage : ImportRefusal -> String
 accountImportRefusalMessage refusal = refusalText BeforeLock refusal
 
+-- The defect as the text the refusal names it by.
+bundleDefectMessage : BundleDefect -> String
+bundleDefectMessage (BundleUnexamined did message) =
+  "exports/\{did} cannot be examined: \{message}"
+bundleDefectMessage (BundleMissing did) =
+  "there is no bundle at exports/\{did}/"
+bundleDefectMessage (BundleNotDirectory did) =
+  "exports/\{did} is not a directory"
+bundleDefectMessage (BundleBlobNotRegular path) =
+  "\{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to would be dropped; remove it, or put the blob's file there"
+bundleDefectMessage (BundleShape message) = message
+bundleDefectMessage (BundleEntries message) = message
+bundleDefectMessage (BundleKeyFile message) = message
+bundleDefectMessage (BundleKey message) = message
+bundleDefectMessage (BundleAccount message) = message
+bundleDefectMessage (BundleBlobs message) = message
+bundleDefectMessage (BundlePreferences message) = message
+bundleDefectMessage (BundleProgress message) = message
+
 -- The refusal's text when it was made at `at`.
 refusalText : RefusedAt -> ImportRefusal -> String
 refusalText _ (ImportUsage message) = message
@@ -692,10 +651,9 @@ refusalText at (ImportDidWebUnserved did reason) =
 refusalText _ (ImportDataDir message) = message
 refusalText _ (ImportLayoutUnreadable message) = message
 refusalText at (ImportLegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText at (ImportListingRefused message) = writtenAfter at message
-refusalText at (ImportEntryOutside path message) =
-  writtenAfter at (listingRefusalMessage (EntryOutsideGrant path message))
+  "\{legacyLayoutVerbMessage "" names}; \{writtenClause at}"
+refusalText at (ImportListing refusal) =
+  writtenAfter at (listingRefusalMessage refusal)
 refusalText at (ImportAlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists), and an import never replaces a hosted account. To restore it from this bundle, delete it, start the server once and stop it, remove its tombstone, then import; \{writtenClause at}"
 refusalText at (ImportTombstoned did name announcedHere) =
@@ -714,13 +672,13 @@ refusalText at (ImportTombstoned did name announcedHere) =
 refusalText at ImportStagedEntry =
   "data/events/.staged holds an event-log entry the last start did not finish promoting, and recovery decides it by the heads hosted when it runs, which an import would change. Start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at (ImportStagingNotDirectory path) =
-  "\{path} is not a directory (or cannot be examined), and the account is built there before it is published; move it aside and run again. \{writtenSentence at}"
+  "\{stagingBlockedMessage "account" path}. \{writtenSentence at}"
 refusalText at (ImportExportsMissing message) =
-  "exports/ is not a directory this run can examine (\{message}). The bundle is read from exports/<did>/, and exports/ is made once as the account that runs the verbs, `install -d -m 0700 -o pds -g pds /opt/pds/exports`. \{writtenSentence at}"
+  "\{exportsAbsentMessage message}. The bundle is read from exports/<did>/, and exports/ is made once as the account that runs the verbs, \{exportsInstallCommand}. \{writtenSentence at}"
 refusalText at (ImportExportsWide mode) =
-  "exports/ is mode \{octalMode mode}, readable by accounts other than its owner, and a bundle holds a signing key; restrict it (chmod 0700 exports) and run again. \{writtenSentence at}"
-refusalText at (ImportBundleRefused message) =
-  "the bundle cannot be hosted: \{message}. \{writtenSentence at}"
+  "\{exportsOverMessage mode}. \{writtenSentence at}"
+refusalText at (ImportBundleRefused defect) =
+  "the bundle cannot be hosted: \{bundleDefectMessage defect}. \{writtenSentence at}"
 refusalText at (ImportDidCaseCollision did other) =
   "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be imported. \{writtenSentence at}"
 refusalText at (ImportHandleCollision handle other) =

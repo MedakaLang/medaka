@@ -23,7 +23,7 @@ import shell.account_load.{
   loadCredential,
   loadRepo,
 }
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.blockfile.{shardName}
 import shell.datadir.{dataDirAt}
 import test.{expectAll, expectEqual, expectErrContains, expectSatisfies}
@@ -71,7 +71,9 @@ storeBlob : String -> String -> <Exec, FileRead, FileWrite> Result String String
 storeBlob dir text = do
   bytes <- decode text
   let cid = cidForRaw bytes
-  () <- blobFileWrite (dataDirAt dir) [(cid, "image/png", bytes)]
+  () <- blobFileWrite (dataDirAt dir) [
+    BlobRow { cid = cid, mimeType = "image/png", bytes = bytes },
+  ]
   Ok "\{dir}/blobs/\{shardName cid}/\{encode (cidToBytes cid)}"
 
 test "loadBlobs serves every blob with its declared type, drops one whose type is malformed, and refuses bytes that do not hash to their name" = expectInScratch

@@ -66,22 +66,23 @@ import shell.account_export.{
   ExportObservation(..),
   ExportOutcome(..),
   ExportRefusal(..),
-  ExportSource(..),
   ExportStep(..),
-  ExportsState(..),
   KeyState(..),
   accountExportRefusalMessage,
   applyAccountExport,
   observeAccountExport,
   planAccountExport,
-  requireSamePlan,
   runAccountExport,
 }
-import shell.account_load.{loadBlobs, loadCredential, loadRepo}
-import shell.blobfile.{blobFileWrite}
+import shell.account_load.{
+  LoadedAccount(..), loadBlobs, loadCredential, loadRepo
+}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.datadir.{DataDir, EntryKind(..), dataDirAt}
-import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), requireSamePlan}
 import shell.layout.{
+  AccountState(..),
+  ExportsState(..),
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
@@ -146,29 +147,40 @@ fixtureCredential = resultOrPanic "account_export_test: fixture credential" (do
   credentialFromParts salt 1 digest)
 
 -- A source with nothing optional: no `status`, no blobs, no preferences.
-bareSource : ExportSource
-bareSource = ExportSource {
+bareSource : LoadedAccount
+bareSource = LoadedAccount {
   account = exporter,
-  head = cidForRaw (encodeUtf8 "head"),
-  blocks = [],
-  blobs = [],
-  credential = fixtureCredential,
-  preferences = [],
-  genesis = genesisComplete,
-  status = None,
+  state = AccountState {
+    head = cidForRaw (encodeUtf8 "head"),
+    blocks = [],
+    blobs = [],
+    credential = fixtureCredential,
+    preferences = [],
+    genesis = genesisComplete,
+    status = None,
+  },
 }
 
 -- A source with everything optional.
-fullSource : ExportSource
+fullSource : LoadedAccount
 fullSource = { bareSource |
-  blobs = [(cidForRaw (encodeUtf8 "blob"), "image/png", encodeUtf8 "blob")],
-  preferences = [JString "p"],
-  status = Some (statusComplete StatusActive),
+  state = { bareSource.state |
+    blobs = [
+      BlobRow {
+        cid = cidForRaw (encodeUtf8 "blob"),
+        mimeType = "image/png",
+        bytes = encodeUtf8 "blob",
+      },
+    ],
+    preferences = [JString "p"],
+    status = Some (statusComplete StatusActive),
+  },
 }
 
 -- A source with blobs only.
-blobSource : ExportSource
-blobSource = { bareSource | blobs = fullSource.blobs }
+blobSource : LoadedAccount
+blobSource =
+  { bareSource | state = { bareSource.state | blobs = fullSource.state.blobs } }
 
 -- Layout 2 hosting the account, `exports/` ready, no bundle, a usable key.
 readyObserved : ExportObservation
@@ -257,10 +269,10 @@ test "an unreadable layout, a legacy directory and a refused listing are refused
         topNames = Ok ["head"],
       }),
     expectEqual
-      (Err (ExportListingRefused "listing"))
+      (Err (ExportListing (ListingFault "listing")))
       (planOf { readyObserved | hosted = Err (ListingFault "listing") }),
     expectEqual
-      (Err (ExportEntryOutside "data/accounts/zz" "outside"))
+      (Err (ExportListing (EntryOutsideGrant "data/accounts/zz" "outside")))
       (planOf { readyObserved |
         tombstones = Err (EntryOutsideGrant "data/accounts/zz" "outside"),
       }),
@@ -381,10 +393,12 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
 
 test "A14: a plan made under the lock that is not the plan made before it is refused" = expectAll
   [
-    expectEqual (Ok ()) (requireSamePlan bareSteps bareSteps),
+    expectEqual
+      (Ok ())
+      (mapErr ExportLock (requireSamePlan bareSteps bareSteps)),
     expectEqual
       (Err (ExportLock ChangedUnderLock))
-      (requireSamePlan bareSteps (take 3 bareSteps)),
+      (mapErr ExportLock (requireSamePlan bareSteps (take 3 bareSteps))),
   ]
 
 test "the success line names the account and the bundle, says the bundle holds the key, and carries no secret" = expectAll
@@ -431,17 +445,18 @@ test "the key and listing refusals say that nothing was written, once, whatever 
     expectEqual
       "data/accounts/D/status: unreadable. Nothing was written"
       (accountExportRefusalMessage
-        (ExportListingRefused "data/accounts/D/status: unreadable.")),
+        (ExportListing (ListingFault "data/accounts/D/status: unreadable."))),
     expectEqual
       "data/accounts/D/status: unreadable. Nothing but the lock was written"
       (accountExportRefusalMessage
         (ExportRefusedUnderLock
-          (ExportListingRefused "data/accounts/D/status: unreadable"))),
+          (ExportListing (ListingFault "data/accounts/D/status: unreadable")))),
     expectSatisfies
       "a link out of the grant ends with the remedy and the sentence"
       (contains "or remove the link. Nothing was written")
       (accountExportRefusalMessage
-        (ExportEntryOutside "data/accounts/D" "outside the grant")),
+        (ExportListing
+          (EntryOutsideGrant "data/accounts/D" "outside the grant"))),
   ]
 
 test "each account-export refusal renders to the text the operator reads" =
@@ -569,7 +584,13 @@ hostedIn scratch = do
   let written = repoMutationState second
   blocks <- repoExportBlocks written
   () <- persistSave home (repoCommitCid (repoLatestCommit written)) blocks
-  () <- blobFileWrite home [(cidForRaw blobBytes, "image/png", blobBytes)]
+  () <- blobFileWrite home [
+    BlobRow {
+      cid = cidForRaw blobBytes,
+      mimeType = "image/png",
+      bytes = blobBytes,
+    },
+  ]
   () <- persistPreferences home [
     jObject [("$type", JString "app.bsky.actor.defs#adultContentPref")],
   ]
@@ -1094,7 +1115,7 @@ isPasswordPresent (ExportPasswordPresent _) = True
 isPasswordPresent _ = False
 
 isListingRefused : ExportRefusal -> Bool
-isListingRefused (ExportListingRefused _) = True
+isListingRefused (ExportListing (ListingFault _)) = True
 isListingRefused _ = False
 
 isAccountRefused : ExportRefusal -> Bool

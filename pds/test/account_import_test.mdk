@@ -34,7 +34,7 @@ import string.{contains, lines, trim}
 import time.{now}
 import args.{parseArgs}
 import lib.addressing.{UnservedDidWeb(..)}
-import lib.cid.{Cid, cidForRaw, cidToBytes, cidToString}
+import lib.cid.{cidForRaw, cidToBytes, cidToString}
 import lib.credential.{CredentialRecord, credentialFromParts}
 import lib.dagcbor.{DagCbor(..)}
 import lib.genesis_progress.{
@@ -83,34 +83,37 @@ import serve.{
 import shell.account_add.{AccountAddRefusal(..), AddOutcome, runAccountAdd}
 import shell.account_export.{runAccountExport}
 import shell.account_import.{
+  BundleDefect(..),
   BundleFault(..),
   ImportObservation(..),
   ImportOutcome(..),
   ImportRefusal(..),
-  ImportSource(..),
   ImportStep(..),
   KeyHere(..),
   accountImportRefusalMessage,
   applyAccountImport,
   observeAccountImport,
   planAccountImport,
-  requireSamePlan,
   requireServedImport,
   runAccountImport,
 }
-import shell.account_load.{loadBlobs, loadCredential, loadRepo}
+import shell.account_load.{
+  LoadedAccount(..), loadBlobs, loadCredential, loadRepo
+}
 import shell.account_status.{
   AccountStatusRefusal(..),
   activateIn,
   deactivateIn,
   runAccountStatus,
 }
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.blockfile.{shardName}
 import shell.datadir.{DataDir, dataDirAt}
-import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), requireSamePlan}
 import shell.keygen.{keygenRefusePath}
 import shell.layout.{
+  AccountState(..),
+  ExportsState(..),
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
@@ -175,21 +178,23 @@ fixtureCredential = resultOrPanic "account_import_test: fixture credential" (do
   credentialFromParts salt 1 digest)
 
 -- A bundle with nothing optional: no blobs, no preferences, active.
-bareSource : ImportSource
-bareSource = ImportSource {
+bareSource : LoadedAccount
+bareSource = LoadedAccount {
   account = importer,
-  head = cidForRaw (encodeUtf8 "imported head"),
-  blocks = [],
-  blobs = [],
-  credential = fixtureCredential,
-  preferences = [],
-  genesis = genesisComplete,
-  status = statusUnplanned StatusActive,
+  state = AccountState {
+    head = cidForRaw (encodeUtf8 "imported head"),
+    blocks = [],
+    blobs = [],
+    credential = fixtureCredential,
+    preferences = [],
+    genesis = genesisComplete,
+    status = Some (statusUnplanned StatusActive),
+  },
 }
 
 -- `bareSource` holding `blobs`.
-withBlobs : List (Cid, String, Bytes) -> ImportSource
-withBlobs blobs = { bareSource | blobs = blobs }
+withBlobs : List BlobRow -> LoadedAccount
+withBlobs blobs = { bareSource | state = { bareSource.state | blobs = blobs } }
 
 -- Layout 2 hosting `resident`, no tombstone, nothing staged, `exports/` at
 -- 0700, a bundle that loads, no blob on the server, no key and no password
@@ -202,7 +207,7 @@ readyObserved = ImportObservation {
   tombstones = Ok [],
   staged = False,
   staging = None,
-  exports = Ok 448,
+  exports = ExportsReady,
   bundle = Ok bareSource,
   serverBlobs = Ok 0,
   key = NoKeyHere,
@@ -216,13 +221,13 @@ allSteps : List ImportStep
 allSteps = [WriteImportKey, StageImportedAccount, CommitImportedAccount]
 
 -- One blob of `size` bytes, all zero.
-blobOf : Int -> (Cid, String, Bytes)
+blobOf : Int -> BlobRow
 blobOf size =
   let bytes =
     resultOrPanic
       "account_import_test: blob bytes"
       (toResult "not bytes" (B.fromArray (A.make size 0)))
-  (cidForRaw bytes, "image/png", bytes)
+  BlobRow { cid = cidForRaw bytes, mimeType = "image/png", bytes = bytes }
 
 test "RS-W1 to RS-W3: the key is placed before the account is staged, and the commit is last" =
   expectEqual (Ok allSteps) (planOf readyObserved)
@@ -259,10 +264,10 @@ test "NR1, NR3: an unreadable layout, a legacy directory and a refused listing a
         topNames = Ok ["head"],
       }),
     expectEqual
-      (Err (ImportListingRefused "listing"))
+      (Err (ImportListing (ListingFault "listing")))
       (planOf { readyObserved | hosted = Err (ListingFault "listing") }),
     expectEqual
-      (Err (ImportEntryOutside "data/accounts/zz" "outside"))
+      (Err (ImportListing (EntryOutsideGrant "data/accounts/zz" "outside")))
       (planOf { readyObserved |
         tombstones = Err (EntryOutsideGrant "data/accounts/zz" "outside"),
       }),
@@ -296,22 +301,24 @@ test "a staged path that is not a directory is refused naming it" =
     (Err (ImportStagingNotDirectory "data/accounts/.staging"))
     (planOf { readyObserved | staging = Some "data/accounts/.staging" })
 
-test "exports/ absent or wider than 0700 is refused, and 0700 and narrower are not" = expectAll
+test "exports/ absent or wider than 0700 is refused, and a ready one is not" = expectAll
   [
     expectEqual
       (Err (ImportExportsMissing "gone"))
-      (planOf { readyObserved | exports = Err "gone" }),
+      (planOf { readyObserved | exports = ExportsAbsent "gone" }),
     expectEqual
       (Err (ImportExportsWide 493))
-      (planOf { readyObserved | exports = Ok 493 }),
-    expectEqual (Ok allSteps) (planOf { readyObserved | exports = Ok 320 }),
+      (planOf { readyObserved | exports = ExportsOver 493 }),
+    expectEqual (Ok allSteps) (planOf readyObserved),
   ]
 
 test "NR10, NR12, NR22, NR23: a bundle its loaders refuse is refused by what refused it" = expectAll
   [
     expectEqual
-      (Err (ImportBundleRefused "extra"))
-      (planOf { readyObserved | bundle = Err (BundleUnfit "extra") }),
+      (Err (ImportBundleRefused (BundleShape "extra")))
+      (planOf { readyObserved |
+        bundle = Err (BundleUnfit (BundleShape "extra")),
+      }),
     expectEqual
       (Err (ImportRepoRefused "does not verify"))
       (planOf { readyObserved |
@@ -337,10 +344,10 @@ test "NR5: a hosted DID equal ignoring case, and a hosted handle equal ignoring 
   ]
 
 test "NR14: a blob over the per-blob cap is refused, and one at the cap is not" =
-  let (cid, _, _) = blobOf (maxBlobBytes + 1)
+  let blob = blobOf (maxBlobBytes + 1)
   expectAll [
     expectEqual
-      (Err (ImportBlobTooLarge (cidToString cid) (maxBlobBytes + 1)))
+      (Err (ImportBlobTooLarge (cidToString blob.cid) (maxBlobBytes + 1)))
       (planOf { readyObserved |
         bundle = Ok (withBlobs [blobOf (maxBlobBytes + 1)]),
       }),
@@ -398,25 +405,25 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
       (planOf { readyObserved |
         hosted = Ok [importer],
         staged = True,
-        exports = Err "gone",
+        exports = ExportsAbsent "gone",
       }),
     expectEqual
       (Err ImportStagedEntry)
       (planOf { readyObserved |
         staged = True,
-        exports = Err "gone",
+        exports = ExportsAbsent "gone",
         key = OtherKeyHere,
       }),
     expectEqual
       (Err (ImportExportsMissing "gone"))
       (planOf { readyObserved |
-        exports = Err "gone",
-        bundle = Err (BundleUnfit "x"),
+        exports = ExportsAbsent "gone",
+        bundle = Err (BundleUnfit (BundleShape "x")),
       }),
     expectEqual
-      (Err (ImportBundleRefused "x"))
+      (Err (ImportBundleRefused (BundleShape "x")))
       (planOf { readyObserved |
-        bundle = Err (BundleUnfit "x"),
+        bundle = Err (BundleUnfit (BundleShape "x")),
         key = OtherKeyHere,
         password = True,
       }),
@@ -427,10 +434,10 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
 
 test "a plan made under the lock that is not the plan made before it is refused" = expectAll
   [
-    expectEqual (Ok ()) (requireSamePlan allSteps allSteps),
+    expectEqual (Ok ()) (mapErr ImportLock (requireSamePlan allSteps allSteps)),
     expectEqual
       (Err (ImportLock ChangedUnderLock))
-      (requireSamePlan allSteps (take 2 allSteps)),
+      (mapErr ImportLock (requireSamePlan allSteps (take 2 allSteps))),
   ]
 
 -- `graded` applied to what `account import` with `argv` admits.
@@ -525,17 +532,18 @@ test "the listing and key refusals say that nothing was written, once, whatever 
     expectEqual
       "data/accounts/D/status: unreadable. Nothing was written"
       (accountImportRefusalMessage
-        (ImportListingRefused "data/accounts/D/status: unreadable.")),
+        (ImportListing (ListingFault "data/accounts/D/status: unreadable."))),
     expectEqual
       "data/accounts/D/status: unreadable. Nothing but the lock was written"
       (accountImportRefusalMessage
         (ImportRefusedUnderLock
-          (ImportListingRefused "data/accounts/D/status: unreadable"))),
+          (ImportListing (ListingFault "data/accounts/D/status: unreadable")))),
     expectSatisfies
       "a link out of the grant ends with the remedy and the sentence"
       (contains "or remove the link. Nothing was written")
       (accountImportRefusalMessage
-        (ImportEntryOutside "data/accounts/D" "outside the grant")),
+        (ImportListing
+          (EntryOutsideGrant "data/accounts/D" "outside the grant"))),
   ]
 
 test "a secrets/accounts/ that cannot be listed is named as the directory, not as the account's entry under it" = expectInScratch
@@ -621,7 +629,11 @@ test "each account-import refusal renders to the text the operator reads" =
         ("staged", ImportStagedEntry, "Start the server once and stop it"),
         ("exports absent", ImportExportsMissing "gone", "install -d -m 0700"),
         ("exports wide", ImportExportsWide 493, "mode 0755"),
-        ("bundle", ImportBundleRefused "extra", "cannot be hosted: extra"),
+        (
+          "bundle",
+          ImportBundleRefused (BundleShape "extra"),
+          "cannot be hosted: extra",
+        ),
         ("repository", ImportRepoRefused "boom", "signing key"),
         ("credential", ImportCredentialRefused "boom", "credential"),
         ("blob", ImportBlobTooLarge "bafy" 9, "5242880"),
@@ -716,7 +728,13 @@ sourceAt root = do
   let written = repoMutationState second
   blocks <- repoExportBlocks written
   () <- persistSave home (repoCommitCid (repoLatestCommit written)) blocks
-  () <- blobFileWrite home [(cidForRaw sourceBlob, "image/jpeg", sourceBlob)]
+  () <- blobFileWrite home [
+    BlobRow {
+      cid = cidForRaw sourceBlob,
+      mimeType = "image/jpeg",
+      bytes = sourceBlob,
+    },
+  ]
   () <- persistPreferences home [
     jObject [("$type", JString "app.bsky.actor.defs#savedFeedsPref")],
   ]
@@ -981,12 +999,12 @@ fifoAt dir name = do
 -- refuses to write one.
 oversizeBlobIn : String -> <Exec, FileWrite> Result String Unit
 oversizeBlobIn root = do
-  let (cid, mimeType, bytes) = blobOf (maxBlobBytes + 1)
-  let shard = "\{bundleHomeAt root}/blobs/\{shardName cid}"
-  let name = encode (cidToBytes cid)
+  let blob = blobOf (maxBlobBytes + 1)
+  let shard = "\{bundleHomeAt root}/blobs/\{shardName blob.cid}"
+  let name = encode (cidToBytes blob.cid)
   () <- mkdirAll shard
-  () <- writeFileBytes "\{shard}/\{name}" (B.toArray bytes)
-  writeFilePrivate "\{shard}/\{name}.mime" mimeType
+  () <- writeFileBytes "\{shard}/\{name}" (B.toArray blob.bytes)
+  writeFilePrivate "\{shard}/\{name}.mime" blob.mimeType
 
 -- An account directory `twin` beside `resident`'s, a copy of it answering to
 -- `handle`.
@@ -1111,14 +1129,14 @@ refusals scratch = [
     False,
     didImported,
     root => run "rm" ["-rf", bundleRoot root],
-    isBundleRefused,
+    (== ImportBundleRefused (BundleMissing didImported)),
   ),
   (
     "bundle-extra-name",
     False,
     didImported,
     root => writeFilePrivate "\{bundleRoot root}/notes" "",
-    isBundleRefused,
+    isBundleShape,
   ),
   (
     "bundle-names-another-did",
@@ -1128,7 +1146,7 @@ refusals scratch = [
       bundleHomeAt root,
       "\{bundleRoot root}/data/accounts/did:web:another.example",
     ],
-    isBundleRefused,
+    isBundleShape,
   ),
   (
     "bundle-data-dangling-link",
@@ -1137,42 +1155,42 @@ refusals scratch = [
     root => do
       () <- run "rm" ["-rf", "\{bundleRoot root}/data"]
       run "ln" ["-s", "../nowhere", "\{bundleRoot root}/data"],
-    isBundleRefused,
+    isBundleShape,
   ),
   (
     "bundle-key-wide",
     False,
     didImported,
     root => run "chmod" ["644", "\{bundleSecretsAt root}/key.hex"],
-    isBundleRefused,
+    isBundleKey,
   ),
   (
     "bundle-key-fifo",
     True,
     didImported,
     root => fifoAt (bundleSecretsAt root) "key.hex",
-    isBundleRefused,
+    isBundleKeyFile,
   ),
   (
     "bundle-handle-fifo",
     True,
     didImported,
     root => fifoAt (bundleHomeAt root) "handle",
-    isBundleRefused,
+    isBundleEntries,
   ),
   (
     "bundle-status-deleted",
     False,
     didImported,
     root => writeFilePrivate "\{bundleHomeAt root}/status" "deleted complete\n",
-    isBundleRefused,
+    isBundleAccount,
   ),
   (
     "bundle-genesis-undecodable",
     False,
     didImported,
     root => writeFilePrivate "\{bundleHomeAt root}/genesis" "halfway\n",
-    isBundleRefused,
+    isBundleAccount,
   ),
   (
     "bundle-truncated-block",
@@ -1264,15 +1282,31 @@ refusals scratch = [
   ),
 ]
 
-isBundleRefused : ImportRefusal -> Bool
-isBundleRefused (ImportBundleRefused _) = True
-isBundleRefused _ = False
+isBundleShape : ImportRefusal -> Bool
+isBundleShape (ImportBundleRefused (BundleShape _)) = True
+isBundleShape _ = False
+
+isBundleKey : ImportRefusal -> Bool
+isBundleKey (ImportBundleRefused (BundleKey _)) = True
+isBundleKey _ = False
+
+isBundleKeyFile : ImportRefusal -> Bool
+isBundleKeyFile (ImportBundleRefused (BundleKeyFile _)) = True
+isBundleKeyFile _ = False
+
+isBundleEntries : ImportRefusal -> Bool
+isBundleEntries (ImportBundleRefused (BundleEntries _)) = True
+isBundleEntries _ = False
+
+isBundleAccount : ImportRefusal -> Bool
+isBundleAccount (ImportBundleRefused (BundleAccount _)) = True
+isBundleAccount _ = False
 
 -- The bundle refused naming an entry under its `blobs/` that is not a
 -- regular file.
 isBlobEntryRefused : ImportRefusal -> Bool
-isBlobEntryRefused (ImportBundleRefused message) =
-  contains "/blobs/" message && contains "is not a regular file" message
+isBlobEntryRefused (ImportBundleRefused (BundleBlobNotRegular path)) =
+  contains "/blobs/" path
 isBlobEntryRefused _ = False
 
 -- What the start says of such an entry in a hosted account, which it skips

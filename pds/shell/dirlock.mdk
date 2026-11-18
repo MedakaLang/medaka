@@ -449,6 +449,14 @@ applyBeating lock apply steps =
       mapErr (StepFailed step) (apply step))
     steps
 
+{- | The plan made under the lock must be the one made before it: the listing
+   could change while a stale lock was being waited out, and what a verb built
+   before the lock was built for the plan it then had. -}
+export
+requireSamePlan : Eq plan => plan -> plan -> Result (LockFault step) Unit
+requireSamePlan before under =
+  if under == before then Ok () else Err ChangedUnderLock
+
 {- | The fault's own message, without a verb's wording around it, for a caller
    that has no step names. -}
 export

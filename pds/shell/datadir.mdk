@@ -83,6 +83,44 @@ listedEntryKindIn (DataDir root) name = do
   else
     EntryOther)
 
+{- | Why an entry cannot be read, as a refusal ends: it is a fifo, a socket or
+   a device, and opening one for reading blocks or fails. The one place the
+   sentence is worded. -}
+export
+notRegularReason : String
+notRegularReason =
+  "not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
+
+-- | Why an entry that is listed cannot be opened for reading.
+-- Not an `Option String`: the two faults are worded by their callers, and a
+-- caller matches on which one it was.
+-- lint-disable-next-line rule-clone-type
+public export data EntryFault =
+  | EntryUnexamined String
+  | EntryNotRegular
+  deriving (Eq, Debug)
+
+-- | The fault as the sentence a refusal quotes: the runtime's own message for
+-- an entry that cannot be examined, `notRegularReason` for a fifo, a socket or
+-- a device.
+export
+entryFaultReason : EntryFault -> String
+entryFaultReason (EntryUnexamined message) = message
+entryFaultReason EntryNotRegular = notRegularReason
+
+{- | Whether the entry `name` of `dir` is there to be read: `False` when it is
+   absent, `True` when it is a regular file or a directory (a read of a
+   directory fails by itself, naming it), and a fault when it is listed but
+   cannot be examined or is a fifo, a socket or a device. The caller words the
+   refusal; presence comes from the listing, as `entryKindIn` decides it. -}
+export
+readableEntryIn : DataDir d -> String -> <FileRead d> Result EntryFault Bool
+readableEntryIn dir name = match entryKindIn dir name
+  Err message => Err (EntryUnexamined message)
+  Ok EntryAbsent => Ok False
+  Ok EntryOther => Err EntryNotRegular
+  Ok _ => Ok True
+
 {- | Refuse the entry `name` of `dir` unless it is absent or a regular file. A
    read opens the entry, and opening a fifo for reading blocks until a writer
    appears, so a file a loader is about to read is graded first. An entry that
@@ -95,9 +133,7 @@ requireRegularIn (dir@(DataDir root)) name = match entryKindIn dir name
   Ok EntryDirectory =>
     Err
       "\{root}\{name} is a directory, and a regular file is read there; move it aside"
-  Ok EntryOther =>
-    Err
-      "\{root}\{name} is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it"
+  Ok EntryOther => Err "\{root}\{name} is \{notRegularReason}"
   Ok _ => Ok ()
 
 {- | Remove the entry `name` of `dir` and everything under it. It is unlinked

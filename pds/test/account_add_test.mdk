@@ -51,13 +51,18 @@ import shell.account_add.{
   addSteps,
   applyAccountAdd,
   planAccountAdd,
-  requireSamePlan,
   requireServedDid,
   runAccountAdd,
 }
-import shell.dirlock.{LockFault(..), LockOutcome(..), RefusedAt(..)}
+import shell.dirlock.{
+  LockFault(..),
+  LockOutcome(..),
+  RefusedAt(..),
+  requireSamePlan,
+}
 import shell.layout.{
   Layout(..),
+  legacyLayoutVerbMessage,
   accountDataDir,
   ListingRefusal(..),
   hostedAccounts,
@@ -231,10 +236,10 @@ test "an unreadable layout, a legacy directory and a refused listing are refused
         topNames = Err "no access",
       }),
     expectEqual
-      (Err (ListingRefused "no handle"))
+      (Err (AddListing (ListingFault "no handle")))
       (planOf { hostingAlice | hosted = Err (ListingFault "no handle") }),
     expectEqual
-      (Err (AddEntryOutside "data/accounts/x" "gone"))
+      (Err (AddListing (EntryOutsideGrant "data/accounts/x" "gone")))
       (planOf { hostingAlice |
         tombstones = Err (EntryOutsideGrant "data/accounts/x" "gone"),
       }),
@@ -269,7 +274,7 @@ test "T9, NX7: a deleted DID is refused naming its tombstone, in any case, and a
       (Ok (AddCreate createSteps))
       (planOf { hostingAlice | tombstones = Ok ["did:web:gone.example"] }),
     expectEqual
-      (Err (ListingRefused "not a tombstone"))
+      (Err (AddListing (ListingFault "not a tombstone")))
       (planOf { hostingAlice |
         tombstones = Err (ListingFault "not a tombstone"),
       }),
@@ -311,13 +316,15 @@ test "A1/A14: a plan made under the lock that is not the plan made before it is 
   [
     expectEqual
       (Err (AddLock ChangedUnderLock))
-      (requireSamePlan
-        (AddCreate (WriteLayout :: createSteps))
-        (AddCreate createSteps)),
+      (mapErr
+        AddLock
+        (requireSamePlan
+          (AddCreate (WriteLayout :: createSteps))
+          (AddCreate createSteps))),
     expectEqual
       (Err (AddLock ChangedUnderLock))
-      (requireSamePlan (AddCreate createSteps) AddFinish),
-    expectEqual (Ok ()) (requireSamePlan AddFinish AddFinish),
+      (mapErr AddLock (requireSamePlan (AddCreate createSteps) AddFinish)),
+    expectEqual (Ok ()) (mapErr AddLock (requireSamePlan AddFinish AddFinish)),
   ]
 
 -- # The flags
@@ -348,11 +355,12 @@ isUnreadableLayout (UnreadableLayout _) = True
 isUnreadableLayout _ = False
 
 isListingRefused : AccountAddRefusal -> Bool
-isListingRefused (ListingRefused _) = True
+isListingRefused (AddListing (ListingFault _)) = True
 isListingRefused _ = False
 
 isEntryOutside : AccountAddRefusal -> Bool
-isEntryOutside (AddEntryOutside path _) = endsWith "/accounts/zz-link" path
+isEntryOutside (AddListing (EntryOutsideGrant path _)) =
+  endsWith "/accounts/zz-link" path
 isEntryOutside _ = False
 
 isHostedCredentialRefused : AccountAddRefusal -> Bool
@@ -589,20 +597,21 @@ test "each account-add refusal renders to the text the operator reads" = expectE
     (
       "LegacyLayout",
       expectEqual
-        "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+        "\{legacyLayoutVerbMessage "" ["head", "blocks"]}; nothing was written"
         (accountAddRefusalMessage (LegacyLayout ["head", "blocks"])),
     ),
     (
-      "ListingRefused",
+      "AddListing, a fault",
       expectEqual
         "no handle"
-        (accountAddRefusalMessage (ListingRefused "no handle")),
+        (accountAddRefusalMessage (AddListing (ListingFault "no handle"))),
     ),
     (
-      "AddEntryOutside",
+      "AddListing, an entry outside the grant",
       expectEqual
         (listingRefusalMessage (EntryOutsideGrant "data/accounts/x" "gone"))
-        (accountAddRefusalMessage (AddEntryOutside "data/accounts/x" "gone")),
+        (accountAddRefusalMessage
+          (AddListing (EntryOutsideGrant "data/accounts/x" "gone"))),
     ),
     (
       "AlreadyHosted",

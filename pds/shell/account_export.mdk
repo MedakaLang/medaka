@@ -45,22 +45,14 @@
    key and never lies under `data/`. Nothing here writes `events/`, and
    nothing under `data/` but the lock generation. -}
 
-import bytes.{Bytes}
-import io.{isPrivateMode}
-import json.{Json}
-import lib.blockstore.{blockStoreEntries}
-import lib.cid.{Cid}
-import lib.credential.{CredentialRecord}
 import lib.genesis_progress.{GenesisProgress}
 import lib.hosting.{Account, accountDid}
-import lib.repo.{repoCommitCid, repoLatestCommit, repoStore}
 import lib.status_progress.{StatusProgress}
-import lib.store.{Store, storeBlobEntries, storeBlobMimeType, storeFromRepo}
 import shell.account_load.{
+  LoadedAccount(..),
   accountEntriesRefusal,
-  loadBlobs,
-  loadCredential,
-  loadRepo,
+  loadAccountState,
+  loadFaultDetail,
 }
 import shell.blobfile.{blobFileWrite}
 import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn}
@@ -71,50 +63,53 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  requireSamePlan,
   writtenAfter,
   writtenClause,
   writtenSentence,
 }
 import shell.layout.{
+  ExportsState(..),
+  KeyFile(..),
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
   accountDirOf,
   accountKeyOf,
   accountKeyIn,
-  accountSecretsOf,
   accountEntryLinked,
   bundleDataDir,
   bundleEntryOf,
   bundleSecretsDir,
   bundleStagingIn,
-  hostedAccounts,
-  layoutNames,
+  exportsAbsentMessage,
+  exportsInstallCommand,
+  exportsOverMessage,
+  exportsStateIn,
+  keyFileIn,
+  legacyLayoutVerbMessage,
   listingRefusalMessage,
-  octalMode,
+  observeDirectory,
+  passwordBeside,
   readGenesisProgress,
   readHexBytes,
   readHostedStatus,
   readIfPresent,
-  readLayout,
   readSigningKeyAt,
+  requireNamedLayout,
   sameDidIn,
   stageBundleDirs,
   stagedBundleBlocker,
   stagedBundleDirOf,
   stagedBundleEntryOf,
+  stagingBlockedMessage,
   statusName,
-  tombstoneDid,
-  tombstonesIn,
   writeAccountKeyOf,
   writeGenesisProgress,
   writeHandle,
   writeStatusProgress,
 }
-import shell.persist.{
-  persistCredential, persistLoadPreferences, persistPreferences, persistSave
-}
-import string.{join}
+import shell.persist.{persistCredential, persistPreferences, persistSave}
 
 -- | One durable step of an export, in the order they run.
 public export data ExportStep =
@@ -141,8 +136,7 @@ public export data ExportRefusal =
   | ExportDataDir String
   | ExportLayoutUnreadable String
   | ExportLegacyLayout (List String)
-  | ExportListingRefused String
-  | ExportEntryOutside String String
+  | ExportListing ListingRefusal
   | ExportNotHosted String
   | ExportDeleted String String
   | ExportLinkedAccount String
@@ -165,13 +159,6 @@ public export data ExportOutcome =
   ExportOutcome (List ExportStep) LockOutcome
   deriving (Eq, Debug)
 
--- | The state of `exports/`, which the operator makes.
-public export data ExportsState =
-  | ExportsReady
-  | ExportsAbsent String
-  | ExportsOver Int
-  deriving (Eq, Debug)
-
 -- | What the account's key file is: not there, one the start would refuse, or
 -- one it would read.
 public export data KeyState =
@@ -179,22 +166,6 @@ public export data KeyState =
   | KeyUnusable String
   | KeyUsable
   deriving (Eq, Debug)
-
-{- | What the loaders admitted of one hosted account, which the bundle is
-   written from: the repository's head and every block its directory holds,
-   the blobs with their declared types, the credential, the preferences, and the
-   `genesis` and `status` progress as this server read them. `status` is
-   `None` when the account has no `status` file. -}
-public export data ExportSource = ExportSource {
-  account : Account,
-  head : Cid,
-  blocks : List (Cid, Bytes),
-  blobs : List (Cid, String, Bytes),
-  credential : CredentialRecord,
-  preferences : List Json,
-  genesis : GenesisProgress,
-  status : Option StatusProgress,
-}
 
 {- | What the data directory, the secrets and `exports/` hold for one DID, as
    far as the plan reads them. `topNames` is read only for a legacy
@@ -216,7 +187,7 @@ public export data ExportObservation = ExportObservation {
   staging : Option String,
   key : KeyState,
   password : Bool,
-  source : Option (Result String ExportSource),
+  source : Option (Result String LoadedAccount),
 }
 
 -- # The plan
@@ -230,17 +201,13 @@ planAccountExport : String ->
   ExportObservation ->
   Result ExportRefusal (List ExportStep)
 planAccountExport did o = do
-  layout <- mapErr ExportLayoutUnreadable o.layout
-  () <- if layout == LayoutLegacy then do
-    names <- mapErr
-      (message =>
-        ExportLayoutUnreadable "unreadable data directory listing: \{message}")
-      o.topNames
-    Err (ExportLegacyLayout names)
-  else
-    Ok ()
-  hosted <- mapErr exportListingRefusal o.hosted
-  tombstones <- mapErr exportListingRefusal o.tombstones
+  _ <- requireNamedLayout
+    ExportLayoutUnreadable
+    ExportLegacyLayout
+    o.layout
+    o.topNames
+  hosted <- mapErr ExportListing o.hosted
+  tombstones <- mapErr ExportListing o.tombstones
   () <- if any (account => accountDid account == did) hosted then
     Ok ()
   else match sameDidIn did tombstones
@@ -269,32 +236,17 @@ planAccountExport did o = do
     None => Err (AccountRefused "the account was not loaded")
   Ok (stepsFor source)
 
--- The refusal a listing's refusal is.
-exportListingRefusal : ListingRefusal -> ExportRefusal
-exportListingRefusal (EntryOutsideGrant path message) =
-  ExportEntryOutside path message
-exportListingRefusal (ListingFault message) = ExportListingRefused message
-
 -- What the bundle needs written for `source`: the status, the blobs and the
 -- preferences only when the source has some.
-stepsFor : ExportSource -> List ExportStep
+stepsFor : LoadedAccount -> List ExportStep
 stepsFor source =
   [MakeStagedDirs, WriteHandle, WriteGenesis]
-    ++ (if isSome source.status then [WriteStatus] else [])
+    ++ (if isSome source.state.status then [WriteStatus] else [])
     ++ [WriteRepository]
-    ++ (if isEmpty source.blobs then [] else [WriteBlobs])
+    ++ (if isEmpty source.state.blobs then [] else [WriteBlobs])
     ++ [WriteCredential]
-    ++ (if isEmpty source.preferences then [] else [WritePreferences])
+    ++ (if isEmpty source.state.preferences then [] else [WritePreferences])
     ++ [WriteKey, PublishBundle]
-
-{- | The plan made under the lock must be the one made before it: the listing
-   could change while a stale lock was being waited out. -}
-export
-requireSamePlan : List ExportStep ->
-  List ExportStep ->
-  Result ExportRefusal Unit
-requireSamePlan before under =
-  if under == before then Ok () else Err (ExportLock ChangedUnderLock)
 
 -- # Observing
 
@@ -309,27 +261,19 @@ observeAccountExport : DataDir d ->
   String ->
   <FileRead d, FileRead a, FileRead e> ExportObservation
 observeAccountExport dir keys exports did =
-  let layout = readLayout dir
-  let hosted = match layout
-    Ok LayoutAccounts => hostedAccounts dir
-    _ => Ok []
-  let listed = match hosted
-    Ok accounts => tombstonesIn dir accounts
-    Err _ => Ok []
-  let target = match hosted
+  let (view, _) = observeDirectory dir
+  let target = match view.hosted
     Ok accounts => find (account => accountDid account == did) accounts
     Err _ => None
   ExportObservation {
-    layout = layout,
-    topNames = match layout
-      Ok LayoutLegacy => layoutNames dir
-      _ => Ok [],
-    hosted = hosted,
-    tombstones = map (map tombstoneDid) listed,
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones = view.tombstones,
     linked = match target
       Some account => accountEntryLinked dir (accountDid account)
       None => False,
-    exports = exportsState exports,
+    exports = exportsStateIn exports,
     bundle = match target
       Some account => entryKindIn exports (accountDid account)
       None => Ok EntryAbsent,
@@ -341,21 +285,10 @@ observeAccountExport dir keys exports did =
       Some account => keyState keys (accountDid account)
       None => KeyAbsent,
     password = match target
-      Some account => passwordPresent keys (accountDid account)
+      Some account => passwordBeside keys (accountDid account)
       None => False,
     source = map (account => loadSource dir keys account) target,
   }
-
--- `exports/`: a directory this process can examine, at a mode no wider than
--- 0700. The grant has no authority over the directory that holds `exports/`,
--- so its absence and an entry that cannot be examined are one answer.
-exportsState : DataDir e -> <FileRead e> ExportsState
-exportsState (DataDir root) = match statFile root
-  Err message => ExportsAbsent message
-  Ok (_, True, _, _) => match fileMode root
-    Err message => ExportsAbsent message
-    Ok mode => if isPrivateMode mode then ExportsReady else ExportsOver mode
-  Ok _ => ExportsAbsent "\{root} is not a directory"
 
 -- What `did`'s key file is, graded as the start grades it: present in its
 -- directory's listing, a regular file, at a mode no wider than 0600, hex, and
@@ -364,65 +297,40 @@ keyState : DataDir a -> String -> <FileRead a> KeyState
 keyState keys did = match entryKindIn keys did
   Err message => KeyUnusable "\{did}'s secrets cannot be examined: \{message}"
   Ok EntryAbsent => KeyAbsent
-  Ok EntryDirectory =>
-    let secrets = accountSecretsOf keys did
-    match entryKindIn secrets "key.hex"
-      Err message =>
-        KeyUnusable "\{accountKeyOf keys did} cannot be examined: \{message}"
-      Ok EntryAbsent => KeyAbsent
-      Ok EntryFile => match readSigningKeyAt (accountKeyOf keys did)
-        Err message => KeyUnusable message
-        Ok _ => KeyUsable
-      Ok _ => KeyUnusable "\{accountKeyOf keys did} is not a regular file"
+  Ok EntryDirectory => match keyFileIn keys did
+    KeyFileRefused message => KeyUnusable message
+    KeyFileAbsent => KeyAbsent
+    KeyFileRegular => match readSigningKeyAt (accountKeyOf keys did)
+      Err message => KeyUnusable message
+      Ok _ => KeyUsable
   Ok _ => KeyUnusable "secrets/accounts/\{did} is not a directory"
 
--- Whether a password file sits beside the key, or an entry where it would be
--- cannot be examined: the start reads it with `fileExists`, which panics on a
--- link out of the grant, so neither is an account to export.
-passwordPresent : DataDir a -> String -> <FileRead a> Bool
-passwordPresent keys did =
-  match entryKindIn (accountSecretsOf keys did) "password"
-    Ok EntryAbsent => False
-    _ => True
-
--- The account as the start admits it: the shape of its directory graded, its
--- repository verified under its key, its blobs, its credential and its
--- preferences, then the progress files read as they stand.
+-- The account as the start admits it: the shape of its directory graded, then
+-- its state loaded under its key, with the progress files read as they stand.
 loadSource : DataDir d ->
   DataDir a ->
   Account ->
-  <FileRead d, FileRead a> Result String ExportSource
+  <FileRead d, FileRead a> Result String LoadedAccount
 loadSource dir keys account = do
   let home = accountDataDir dir account
   () <- accountEntriesRefusal home
   key <- readSigningKeyAt (accountKeyIn keys account)
-  repo <- loadRepo home (accountDid account) key
-  store <- loadBlobs (storeFromRepo repo) home
-  credential <- loadCredential home
-  preferences <- persistLoadPreferences home
+  state <- mapErr
+    loadFaultDetail
+    (loadAccountState home (accountDid account) key hostedProgress)
+  Ok LoadedAccount { account = account, state = state }
+
+-- The `genesis` and `status` an account directory holds, as they stand; an
+-- account with no `status` file has none.
+hostedProgress : DataDir d ->
+  <FileRead d> Result String (GenesisProgress, Option StatusProgress)
+hostedProgress home = do
   genesis <- readGenesisProgress home
   present <- readIfPresent home statusName
   status <- match present
     Some _ => map Some (readHostedStatus home)
     None => Ok None
-  Ok ExportSource {
-    account = account,
-    head = repoCommitCid (repoLatestCommit repo),
-    blocks = blockStoreEntries (repoStore repo),
-    blobs = blobRows store,
-    credential = credential,
-    preferences = preferences,
-    genesis = genesis,
-    status = status,
-  }
-
--- The blobs a store holds, each with the type it declared.
-blobRows : Store -> List (Cid, String, Bytes)
-blobRows store =
-  filterMap
-    ((cid, bytes) =>
-      map (mimeType => (cid, mimeType, bytes)) (storeBlobMimeType cid store))
-    (storeBlobEntries store)
+  Ok (genesis, status)
 
 -- # Applying
 
@@ -433,7 +341,7 @@ blobRows store =
 export
 applyAccountExport : DataDir a ->
   DataDir e ->
-  ExportSource ->
+  LoadedAccount ->
   List ExportStep ->
   <FileRead a, FileRead e, FileWrite e> Result ExportRefusal Unit
 applyAccountExport keys exports source steps =
@@ -446,7 +354,7 @@ applyAccountExport keys exports source steps =
 
 applyStep : DataDir a ->
   DataDir e ->
-  ExportSource ->
+  LoadedAccount ->
   ExportStep ->
   <FileRead a, FileRead e, FileWrite e> Result String Unit
 applyStep keys exports source step =
@@ -456,14 +364,14 @@ applyStep keys exports source step =
   match step
     MakeStagedDirs => stageBundleDirs exports did
     WriteHandle => writeHandle home source.account
-    WriteGenesis => writeGenesisProgress home source.genesis
-    WriteStatus => match source.status
+    WriteGenesis => writeGenesisProgress home source.state.genesis
+    WriteStatus => match source.state.status
       Some progress => writeStatusProgress home progress
       None => Ok ()
-    WriteRepository => persistSave home source.head source.blocks
-    WriteBlobs => blobFileWrite home source.blobs
-    WriteCredential => persistCredential home source.credential
-    WritePreferences => persistPreferences home source.preferences
+    WriteRepository => persistSave home source.state.head source.state.blocks
+    WriteBlobs => blobFileWrite home source.state.blobs
+    WriteCredential => persistCredential home source.state.credential
+    WritePreferences => persistPreferences home source.state.preferences
     WriteKey => do
       bytes <- readHexBytes "signing key" (accountKeyIn keys source.account)
       writeAccountKeyOf (bundleSecretsDir staged) did bytes
@@ -499,7 +407,7 @@ runAccountExport force dir keys exports did = do
   (lock, outcome) <- mapErr ExportLock (acquireBeating force dir)
   let observed = observeAccountExport dir keys exports did
   under <- mapErr ExportRefusedUnderLock (planAccountExport did observed)
-  () <- requireSamePlan before under
+  () <- mapErr ExportLock (requireSamePlan before under)
   source <- match observed.source
     Some (Ok given) => Ok given
     _ => Err (AccountRefused "the account was not loaded")
@@ -537,10 +445,9 @@ refusalText _ (ExportUsage message) = message
 refusalText _ (ExportDataDir message) = message
 refusalText _ (ExportLayoutUnreadable message) = message
 refusalText at (ExportLegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText at (ExportListingRefused message) = writtenAfter at message
-refusalText at (ExportEntryOutside path message) =
-  writtenAfter at (listingRefusalMessage (EntryOutsideGrant path message))
+  "\{legacyLayoutVerbMessage "" names}; \{writtenClause at}"
+refusalText at (ExportListing refusal) =
+  writtenAfter at (listingRefusalMessage refusal)
 refusalText at (ExportNotHosted did) =
   "\{did} is not hosted by this data directory (data/accounts/\{did}/ does not exist), so there is nothing to export; \{writtenClause at}"
 refusalText at (ExportDeleted did name) =
@@ -551,15 +458,15 @@ refusalText at (ExportDeleted did name) =
 refusalText at (ExportLinkedAccount did) =
   "data/accounts/\{did} is a symbolic link, not a directory, so an export would read through it; put the real directory there in place of the link. \{writtenSentence at}"
 refusalText at (ExportsMissing message) =
-  "exports/ is not a directory this run can examine (\{message}). Make it once as the account that runs the verbs, `install -d -m 0700 -o pds -g pds /opt/pds/exports`: no program here can give a directory its mode, and a bundle holds a signing key. \{writtenSentence at}"
+  "\{exportsAbsentMessage message}. Make it once as the account that runs the verbs, \{exportsInstallCommand}: no program here can give a directory its mode, and a bundle holds a signing key. \{writtenSentence at}"
 refusalText at (ExportsWide mode) =
-  "exports/ is mode \{octalMode mode}, readable by accounts other than its owner, and a bundle holds a signing key; restrict it (chmod 0700 exports) and run again. \{writtenSentence at}"
+  "\{exportsOverMessage mode}. \{writtenSentence at}"
 refusalText at (BundleRefused message) =
   "exports/ holds an entry this run cannot examine where the bundle goes: \{message}; move it aside, or put the real directory there, and run again. \{writtenSentence at}"
 refusalText at (BundleExists did) =
   "exports/\{did} already exists, and an export never overwrites a bundle; move it off this machine or remove it, then run again. \{writtenSentence at}"
 refusalText at (ExportStagingNotDirectory path) =
-  "\{path} is not a directory (or cannot be examined), and the bundle is built there before it is published; move it aside and run again. \{writtenSentence at}"
+  "\{stagingBlockedMessage "bundle" path}. \{writtenSentence at}"
 refusalText at (ExportKeyMissing did) =
   "no signing key at secrets/accounts/\{did}/key.hex, and a bundle without its key cannot be hosted; \{writtenClause at}"
 refusalText at (ExportKeyRefused message) = writtenAfter at message

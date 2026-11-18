@@ -28,7 +28,6 @@ import bytes.{Bytes, encodeUtf8}
 import hex.{decode}
 import json.{Json(..), jObject, stringify}
 import string.{toInt}
-import lib.cid.{Cid}
 import lib.handlers.{serverLinksEmpty}
 import lib.repo.{Repo, repoFromBlocks}
 import lib.server_core.{RequestContext(..)}
@@ -41,7 +40,7 @@ import lib.store.{
   storeSessionOpen,
 }
 import lib.sync_event.{syncCommitEventFor}
-import shell.blobfile.{blobFileRead}
+import shell.blobfile.{BlobRow(..), blobFileRead}
 import shell.datadir.{dataDirAt}
 import shell.persist.{persistLoad}
 import lib.hosting.{Account, makeAccount}
@@ -95,10 +94,10 @@ loadRepo dir =
     Ok repo => repo
     Err message => panic "cost_curve: corpus repository rejected: \{message}"
 
-admitBlobs : List (Cid, String, Bytes) -> Store -> Store
+admitBlobs : List BlobRow -> Store -> Store
 admitBlobs [] store = store
-admitBlobs ((cid, mimeType, bytes) :: rest) store =
-  match storePutBlob cid mimeType bytes store
+admitBlobs (row :: rest) store =
+  match storePutBlob row.cid row.mimeType row.bytes store
     Ok next => admitBlobs rest next
     Err message => panic "cost_curve: corpus blob rejected: \{message}"
 

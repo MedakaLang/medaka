@@ -3,27 +3,109 @@
 
    A start (`pds/serve.mdk`) and the verbs that move an account between a
    data directory and a bundle (`shell.account_export`, `shell.account_import`)
-   call these same functions over the account's directory (`loadRepo`,
-   `loadBlobs`, `loadCredential`, and `accountEntriesRefusal` to grade the
-   entries first), so a bundle is never written from, and never hosts, an
+   call these same functions over the account's directory
+   (`accountEntriesRefusal` to grade the entries first, then
+   `loadAccountState`, which runs `loadRepo`, `loadBlobs` and
+   `loadCredential`), so a bundle is never written from, and never hosts, an
    account the next start would refuse. Each is the READ half only: it
    writes nothing, and what it returns is checked against the disk's bytes
    (a repository's signature under `key`, a blob's bytes against its CID, a
    credential's shape), never trusted. -}
 
-import bytes.{Bytes}
 import hex.{decode}
 import lib.blob.{validMimeShape}
-import lib.cid.{Cid, cidToString}
+import lib.blockstore.{blockStoreEntries}
+import lib.cid.{cidToString}
 import lib.credential.{CredentialRecord, credentialFromParts}
-import lib.repo.{Repo, repoFromBlocks}
+import lib.genesis_progress.{GenesisProgress}
+import lib.hosting.{Account}
+import lib.repo.{
+  Repo,
+  repoCommitCid,
+  repoFromBlocks,
+  repoLatestCommit,
+  repoStore,
+}
 import lib.sign.{SecretKey}
-import lib.store.{Store, storePutBlob}
-import shell.blobfile.{blobFileRead}
+import lib.status_progress.{StatusProgress}
+import lib.store.{
+  Store,
+  storeBlobEntries,
+  storeBlobMimeType,
+  storeFromRepo,
+  storePutBlob,
+}
+import shell.blobfile.{BlobRow(..), blobFileRead}
 import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn, requireRegularIn}
-import shell.layout.{requirePrivateMode}
-import shell.persist.{credentialPath, persistLoad}
+import shell.layout.{AccountState(..), requirePrivateMode}
+import shell.persist.{credentialPath, persistLoad, persistLoadPreferences}
 import string.{lines, toInt, trim}
+
+{- | What the loaders admitted of one account: the account, and the state its
+   directory holds, which is what a bundle is written from and what an import
+   publishes. -}
+public export data LoadedAccount = LoadedAccount {
+  account : Account,
+  state : AccountState,
+}
+
+{- | Which loader refused an account's state, with its own message. A verb that
+   words these differently from one another matches the constructor; one that
+   does not takes `loadFaultDetail`. -}
+public export data LoadFault =
+  | LoadRepository String
+  | LoadBlobs String
+  | LoadCredential String
+  | LoadPreferences String
+  | LoadProgress String
+  deriving (Eq, Debug)
+
+-- | The loader's own message, whichever loader refused.
+export
+loadFaultDetail : LoadFault -> String
+loadFaultDetail (LoadRepository message) = message
+loadFaultDetail (LoadBlobs message) = message
+loadFaultDetail (LoadCredential message) = message
+loadFaultDetail (LoadPreferences message) = message
+loadFaultDetail (LoadProgress message) = message
+
+{- | The state of the account directory `home`, admitted as a start admits
+   it: the repository verified under `key`, its blobs, its credential and its
+   preferences, then `progress` over the directory for the `genesis` and
+   `status` the state holds. `progress` is the caller's, since a bundle's
+   progress is decided by what an import announces and a hosted account's is
+   read as it stands. -}
+export
+loadAccountState : DataDir d ->
+  String ->
+  SecretKey ->
+  (DataDir d -> <FileRead d> Result String (GenesisProgress, Option StatusProgress)) ->
+  <FileRead d> Result LoadFault AccountState
+loadAccountState home did key progress = do
+  repo <- mapErr LoadRepository (loadRepo home did key)
+  store <- mapErr LoadBlobs (loadBlobs (storeFromRepo repo) home)
+  credential <- mapErr LoadCredential (loadCredential home)
+  preferences <- mapErr LoadPreferences (persistLoadPreferences home)
+  (genesis, status) <- mapErr LoadProgress (progress home)
+  Ok AccountState {
+    head = repoCommitCid (repoLatestCommit repo),
+    blocks = blockStoreEntries (repoStore repo),
+    blobs = blobRows store,
+    credential = credential,
+    preferences = preferences,
+    genesis = genesis,
+    status = status,
+  }
+
+-- The blobs a store holds, each with the type it declared.
+blobRows : Store -> List BlobRow
+blobRows store =
+  filterMap
+    ((cid, bytes) =>
+      map
+        (mimeType => BlobRow { cid = cid, mimeType = mimeType, bytes = bytes })
+        (storeBlobMimeType cid store))
+    (storeBlobEntries store)
 
 {- | The credential `dir` holds: three lines (iterations, salt, derived key),
    in a file no account but its owner can read. -}
@@ -70,13 +152,14 @@ loadBlobs store dir = do
    late to answer with. `admitBlob` applies the same shape check to the upload
    path, so a value that reaches here and fails it came from a tampered file
    and belongs to no blob this server can serve. -}
-admitBlobRows : List (Cid, String, Bytes) -> Store -> Result String Store
+admitBlobRows : List BlobRow -> Store -> Result String Store
 admitBlobRows [] store = Ok store
-admitBlobRows ((cid, mimeType, bytes) :: rest) store =
-  if not (validMimeShape mimeType) then
+admitBlobRows (row :: rest) store =
+  if not (validMimeShape row.mimeType) then
     admitBlobRows rest store
-  else match storePutBlob cid mimeType bytes store
-    Err message => Err "persisted blob \{cidToString cid} rejected: \{message}"
+  else match storePutBlob row.cid row.mimeType row.bytes store
+    Err message =>
+      Err "persisted blob \{cidToString row.cid} rejected: \{message}"
     Ok next => admitBlobRows rest next
 
 {- | The repository `dir` holds, rehydrated for `did` and verified under
