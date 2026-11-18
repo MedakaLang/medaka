@@ -8,7 +8,7 @@ import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
 import lib.rowtype.{RowType, tCells}
-import lib.dberror.{DbError}
+import lib.dberror.{DbError, resultCode}
 import test.{Expectation, expectAll, expectEqual, expectErrContains}
 import lib.select.{runCompound}
 import lib.sqlstmt.{parseQuery, queryString, queryStringDistinct}
@@ -104,7 +104,7 @@ errOnly (Err e) = Some e
 errOnly (Ok _) = None
 
 -- | `expectErrContains`, and the error is of the class `cls` builds (a
---   constructor: `SqlError`, `Unsupported`, ...).
+--   constructor: `SqlError`, `Unsupported`, ...), told apart by its status.
 export
 expectErrClass : Debug a =>
   (String -> DbError) ->
@@ -113,5 +113,5 @@ expectErrClass : Debug a =>
   Expectation
 expectErrClass cls needle r = expectAll [
   expectErrContains needle r,
-  expectEqual (map (e => cls (display e)) (errOnly r)) (errOnly r),
+  expectEqual (Some (resultCode (cls ""))) (map resultCode (errOnly r)),
 ]

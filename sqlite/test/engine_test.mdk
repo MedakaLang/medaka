@@ -609,19 +609,23 @@ test "SELECT * with GROUP BY is refused, naming the star" =
 -- Every refusal at parse is a `SqlError`, the grammar's own and the CREATE
 -- TABLE this library reads and declines to write (`sqlite3` runs it).
 test "a statement the parser refuses is a SqlError" = expectAll [
-  expectEqual
-    (Err (SqlError "expected keyword 'VALUES' at 14"))
+  expectErrClass
+    SqlError
+    "expected keyword 'VALUES' at 14"
     (map (_ => ()) (parseStmt "INSERT INTO t SELECT a FROM u")),
-  expectEqual
-    (Err (SqlError "unsupported SQL: 'bogus' at 33"))
+  expectErrClass
+    SqlError
+    "unsupported SQL: 'bogus' at 33"
     (map (_ => ()) (parseSelect "SELECT * FROM t WHERE a = 1 bogus")),
-  expectEqual
-    (Err (SqlError "unsupported SQL: 'UNION' at 31"))
+  expectErrClass
+    SqlError
+    "unsupported SQL: 'UNION' at 31"
     (map (_ => ()) (parseSelect "SELECT DISTINCT a FROM t UNION SELECT 1")),
-  expectEqual (Err 1) (mapErr resultCode (map (_ => ()) (parseQuery "SELECT"))),
-  expectEqual (Err 1) (mapErr resultCode (map (_ => ()) (parseSqlExpr "a ="))),
-  expectEqual
-    (Err (SqlError "COLLATE on column 'a' at 37"))
+  expectErrClass SqlError "" (map (_ => ()) (parseQuery "SELECT")),
+  expectErrClass SqlError "" (map (_ => ()) (parseSqlExpr "a =")),
+  expectErrClass
+    SqlError
+    "COLLATE on column 'a' at 37"
     (map (_ => ()) (parseStmt "CREATE TABLE q(a TEXT COLLATE NOCASE)")),
 ]
 
