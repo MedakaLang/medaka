@@ -2922,7 +2922,9 @@ keptRefusals =
 -- A bare `CURRENT_DATE`, `CURRENT_TIME` or `CURRENT_TIMESTAMP` in any term
 -- position is the clock to `sqlite3` and a refusal here, whether or not the table
 -- has a column spelled so.  The row below runs each on a table that has one and
--- grades the refusal, and that the file is left byte for byte as it was.
+-- grades the refusal, and that the file is left byte for byte as it was.  The
+-- later items of an `IN` list, of a function's arguments and of a `CASE` are
+-- terms too: the refusal is the one the first item gets, not a parse error.
 clockTermStatements : List String
 clockTermStatements = [
   "DELETE FROM t WHERE current_date IS NULL",
@@ -2941,6 +2943,18 @@ clockTermStatements = [
   "SELECT CASE WHEN x = 1 THEN 2 ELSE current_date END FROM t",
   "SELECT current_time FROM t",
   "INSERT INTO t(x) VALUES (current_timestamp)",
+  "SELECT x FROM t WHERE x IN (1, current_date)",
+  "SELECT x FROM t WHERE x NOT IN (1, 2, current_time)",
+  "SELECT x FROM t WHERE coalesce(x, current_timestamp) = 1",
+  "SELECT x FROM t WHERE ifnull(x, current_date) = 1",
+  "SELECT x FROM t WHERE substr(x, 1, current_date) = 1",
+  "SELECT x FROM t WHERE replace(x, x, current_time) = 1",
+  "SELECT x FROM t WHERE CASE WHEN x = 1 THEN 2 WHEN x = 2 THEN current_date END = 1",
+  "SELECT x FROM t WHERE CASE x WHEN 1 THEN 2 WHEN current_date THEN 3 END = 1",
+  "SELECT count(*) FROM t GROUP BY x HAVING coalesce(count(*), current_date) = 1",
+  "DELETE FROM t WHERE x IN (1, current_date)",
+  "UPDATE t SET x = coalesce(1, current_date)",
+  "INSERT INTO t(x) VALUES (coalesce(1, current_timestamp))",
 ]
 
 -- The statements as shell words, each in single quotes.

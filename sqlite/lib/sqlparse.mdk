@@ -175,7 +175,6 @@ import parsec.lib.parser.{
   attempt,
   label,
   digit,
-  sepBy1,
   orElse,
 }
 import lib.sqltoken.{
@@ -721,7 +720,7 @@ inSubqueryTail l = defer
 -- `IN ( v1, .., vn )` — the existing value-list form.
 inValuesTail : SqlExpr -> Parser SqlExpr
 inValuesTail l = defer
-  vs <- sepBy1 sqlExpr (symbol ",")
+  vs <- commaSep1 sqlExpr
   _ <- symbol ")"
   deferPure (EIn l vs)
 
@@ -785,18 +784,12 @@ concatExpr = defer
 concatOp : Parser (SqlExpr -> SqlExpr -> SqlExpr)
 concatOp = defer
   _ <- symbol "||"
-  -- WORKAROUND(B1w): eta-expanded, NOT bare `EConcat`. The partially-applied-
-  -- constructor miscompile was fixed in the LLVM backend (main `ced6342d`) but
-  -- NOT in the WasmGC one — point-free here makes `--target wasm` fail to emit.
-  -- Revert only when B1 is fixed in BOTH backends.
-  deferPure (l r => EConcat l r)
+  deferPure EConcat
 
 arithTok : String -> ArithOp -> Parser (SqlExpr -> SqlExpr -> SqlExpr)
 arithTok s op = defer
   _ <- symbol s
-  -- WORKAROUND(B1w): eta-expanded, NOT bare `EArith op`. See above — native is
-  -- fixed, WasmGC is not. Revert only when B1 is fixed in BOTH backends.
-  deferPure (l r => EArith op l r)
+  deferPure (EArith op)
 
 -- An atom: a parenthesized expression, a literal, a unary minus, a CASE
 -- expression, an aggregate call, a scalar function call, or a column.
@@ -899,14 +892,36 @@ caseExpr : Parser SqlExpr
 caseExpr = defer
   _ <- keyword "CASE"
   subj <- caseSubject
-  whens <- many1 whenThen
+  whens <- caseArms
   els <- afterKeyword "ELSE" sqlExpr
   _ <- keyword "END"
   buildCase subj whens els
 
-whenThen : Parser (SqlExpr, SqlExpr)
-whenThen = defer
+-- `WHEN c THEN r` arms, COMMITTED: once a `WHEN` is read the arm is mandatory, so
+-- a failure inside it (a clock word in a later arm's value) is not swallowed by a
+-- `many` and re-surfaced as "expected keyword 'END'".
+caseArms : Parser (List (SqlExpr, SqlExpr))
+caseArms = defer
   _ <- keyword "WHEN"
+  a <- whenBody
+  rest <- caseArmsRest
+  deferPure (a :: rest)
+
+caseArmsRest : Parser (List (SqlExpr, SqlExpr))
+caseArmsRest = defer
+  k <- optional (keyword "WHEN")
+  caseArmsRestStep k
+
+caseArmsRestStep : Option Unit -> Parser (List (SqlExpr, SqlExpr))
+caseArmsRestStep None = deferPure []
+caseArmsRestStep (Some _) = defer
+  a <- whenBody
+  rest <- caseArmsRest
+  deferPure (a :: rest)
+
+whenBody : Parser (SqlExpr, SqlExpr)
+whenBody = defer
+  _ <- deferPure ()
   c <- sqlExpr
   _ <- keyword "THEN"
   r <- sqlExpr
@@ -951,7 +966,7 @@ simpleWhen subj (v, r) = (EBin OpEq subj v, r)
 fnCall : Parser SqlExpr
 fnCall = defer
   name <- fnHead
-  args <- sepBy1 sqlExpr (symbol ",")
+  args <- commaSep1 sqlExpr
   _ <- symbol ")"
   fnFromArgs name args
 
