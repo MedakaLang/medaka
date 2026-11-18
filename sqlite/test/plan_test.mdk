@@ -1,5 +1,5 @@
 -- | In-language test for the single-table access planner (`lib.plan`'s
---   `Plan`/`planFor` and `lib.select`'s `runPipelineWithPlan`, S-plan).
+--   `Plan`/`planFor` and `lib.select`'s `runPipelineWithPlan`).
 --
 -- The property under test is EQUIVALENCE WITH A FULL SCAN, as an ORDERED row
 -- list: for every query, the plan `planFor` chooses must return exactly what a

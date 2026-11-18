@@ -163,7 +163,7 @@ libExempt = [
   ("dbwriter", "0 assertions"),
   ("mutate", "0 assertions"),
   ("plan", "0 assertions"),
-  ("select", "0 assertions: the 26 render doctests left with `render`"),
+  ("select", "0 assertions"),
   ("sqlbuild", "0 assertions"),
   ("sqlite", "0 assertions"),
 ]

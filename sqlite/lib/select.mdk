@@ -28,7 +28,7 @@ import lib.eval.{
   Resolution(..),
   Resolver,
   ScopedTable(..),
-  ambiguousColumnText,
+  resolvedColumn,
   cellIsNull,
   cellNumF,
   collationsOf,
@@ -46,12 +46,9 @@ import lib.eval.{
   resolutionOf,
   subExprs,
   typeAffinityOf,
-  unknownColumnText,
 }
 import lib.sqlast.{
   Literal(..),
-  CmpOp(..),
-  ArithOp(..),
   AggFn(..),
   SetOp(..),
   JoinKind(..),
@@ -68,10 +65,10 @@ import lib.sqlast.{
   aggFnSql,
   zipAliases,
 }
-import lib.plan.{Plan(..), planFor, planRowCells}
+import lib.plan.{Plan, planFor, planRowCells}
 import lib.dberror.{DbError(..)}
 import lib.rowtype.{RowType, rtDecode}
-import list.{reverse, take, drop, sortBy, nub, get, zip}
+import list.{reverse, take, drop, sortBy, nub, get, zip, elemIndex}
 import string.{fromUtf8, toLower}
 
 -- ---------------------------------------------------------------------------
@@ -267,17 +264,19 @@ applyCompoundOrder : List String ->
   Result DbError (List (List Cell))
 applyCompoundOrder _ _ [] rows = Ok rows
 applyCompoundOrder names types ob rows = do
-  let lookup = outLookup names types
+  let lookup = slotLookup names types
   let results = map (n => (ECol (bareColumn n), Some n)) names
   keys <- resolveTerms RefOrderBy lookup results (map fst ob)
   sortKeys <- compileSortKeys lookup (zipKeys keys (map snd ob))
   Ok (map (r => (r, r)) rows |> sortPairs sortKeys |> map fst)
 
-outLookup : List String -> List (Option C.ColumnType) -> Resolver
-outLookup names types =
+-- Resolve `name` against a row whose slots are called `names` and whose cells
+-- have `types`: an unqualified name is the slot at its position in `names`.
+slotLookup : List String -> List (Option C.ColumnType) -> Resolver
+slotLookup names types =
   name => resolutionOf (do
     c <- unqualified name
-    i <- indexOfString c names
+    i <- elemIndex c names
     Some C.ColumnRef { slot = i, columnType = optionOr None (get i types) })
 
 -- ---------------------------------------------------------------------------
@@ -907,8 +906,8 @@ groupedStage lookup gb h ob cols = do
   let aggs = collectAggs (cols ++ optionToList h ++ obExprs)
   aggEvals <- compileAggs lookup aggs
   -- 3. Rewrite the post-group expressions against the synthetic row.
-  let slookup =
-    synthLookup (map (operandType lookup) gb ++ map (_ => None) aggs)
+  let slotTypes = map (operandType lookup) gb ++ map (_ => None) aggs
+  let slookup = slotLookup (slotNames 0 (length slotTypes)) slotTypes
   let pg = PostGroup { pgLookup = lookup, pgKeys = gb, pgAggs = aggs }
   hR <- rewriteOptPostGroup pg h
   colsR <- rewriteAllPostGroup pg cols
@@ -1101,34 +1100,13 @@ isFloatCell _ = False
 -- ones SQL forbids, and they are rejected here instead).
 -- ---------------------------------------------------------------------------
 
--- Resolve `name` against the synthetic row: the rewrite emits an unqualified
--- `ECol` named "0", "1", … so the lookup is just "is this one of my `n` slot
--- names".
-synthLookup : List (Option C.ColumnType) -> Resolver
-synthLookup types =
-  name => resolutionOf (do
-    slotName <- unqualified name
-    i <- indexOfString slotName (slotNames 0 (length types))
-    Some C.ColumnRef { slot = i, columnType = typeAtSlot types i })
-
--- A group key keeps the declared type of the column it was, so `HAVING a = 1`
--- on `GROUP BY a` converts and collates as the column does; an aggregate cell
--- has none.
-typeAtSlot : List (Option C.ColumnType) -> Int -> Option C.ColumnType
-typeAtSlot types i = match drop i types
-  t :: _ => t
-  [] => None
-
+-- The slots of the synthetic row are named "0", "1", … : the rewrite emits an
+-- unqualified `ECol` with one of them, and `slotLookup` over these names
+-- resolves it.  A group key keeps the declared type of the column it was, so
+-- `HAVING a = 1` on `GROUP BY a` converts and collates as the column does; an
+-- aggregate cell has none.
 slotNames : Int -> Int -> List String
 slotNames i n = if i >= n then [] else intToString i :: slotNames (i + 1) n
-
-indexOfString : String -> List String -> Option Int
-indexOfString name names = indexOfStringGo name names 0
-
-indexOfStringGo : String -> List String -> Int -> Option Int
-indexOfStringGo _ [] _ = None
-indexOfStringGo name (x :: rest) i =
-  if name == x then Some i else indexOfStringGo name rest (i + 1)
 
 -- What the post-group rewrite resolves names against: the resolver of the raw
 -- rows, the GROUP BY key expressions, and the aggregates collected from the
@@ -1184,13 +1162,11 @@ rewriteInner _ (ELit lit) = Ok (ELit lit)
 -- THE rule: in an aggregate query a bare column must be a GROUP BY key or sit
 -- inside an aggregate.  sqlite is lenient here (it silently picks an arbitrary
 -- row from the group); we reject, because "silently returns garbage" is worse.
-rewriteInner pg (ECol name) = match pg.pgLookup name
-  NoSuchColumn => Err (SqlError (unknownColumnText name))
-  Ambiguous => Err (SqlError (ambiguousColumnText name))
-  Resolved _ =>
-    Err
-      (Unsupported
-        "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function")
+rewriteInner pg (ECol name) = do
+  _ <- resolvedColumn name (pg.pgLookup name)
+  Err
+    (Unsupported
+      "column '\{columnText name}' must appear in the GROUP BY clause or be used in an aggregate function")
 rewriteInner pg (EBin op l r) = do
   l2 <- rewritePostGroup pg l
   r2 <- rewritePostGroup pg r

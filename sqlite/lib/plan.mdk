@@ -28,9 +28,7 @@ import list.{reverse}
 -- ---------------------------------------------------------------------------
 -- Access plans
 --
--- A plan says only HOW the candidate rows reach the WHERE filter, never WHICH
--- rows survive it: the filter runs unchanged over whatever the plan produced.
--- So a plan may only ever be a SUBSET of the scan's rows that still contains
+-- A plan may only ever be a SUBSET of the scan's rows that still contains
 -- every row the filter would keep — under-planning (falling back to `PlanScan`)
 -- is always safe, and no plan can turn a right answer into a wrong one.
 --
@@ -78,9 +76,6 @@ conjunctsOf (EAnd a b) acc = match conjunctsOf b acc
 conjunctsOf (EOr _ _) _ = None
 conjunctsOf e acc = Some (e :: acc)
 
--- The FIRST conjunct of `column = literal` shape decides the plan, even when
--- that conjunct turns out to be unseekable — a later conjunct is not searched
--- for a better one.
 firstSeekableConjunct : C.Table -> List SqlExpr -> Plan
 firstSeekableConjunct _ [] = PlanScan
 firstSeekableConjunct table (e :: rest) = match eqColLit e

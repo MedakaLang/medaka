@@ -1,4 +1,4 @@
--- | In-language tests for two SQLite-semantics behaviours added to lib.eval:
+-- | In-language tests for two SQLite-semantics behaviours of lib.eval:
 --   (1) arithmetic COERCES a TEXT/BLOB operand to a number, and
 --   (2) the implicit `rowid` column (aliases `_rowid_` / `oid`) is addressable.
 --

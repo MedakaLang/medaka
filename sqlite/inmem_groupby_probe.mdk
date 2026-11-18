@@ -28,9 +28,8 @@ import lib.sqlbuild.{
   innerJoin, selectFrom, withColumns, withGroupCols, withHavingPred, withLimit,
   withOrderBy, withOrderByExpr
 }
-import lib.select.{query}
-import lib.rowtype.{RowType, tInt, tText, tFloat, tOption, t2, t3, t4}
-import demo_support.{printRows}
+import lib.rowtype.{tInt, tText, tFloat, tOption, t2, t3, t4}
+import demo_support.{runQ}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
@@ -65,15 +64,6 @@ showOptI (Some n) = intToString n
 showOptF : Option Float -> String
 showOptF None = ""
 showOptF (Some f) = floatToString f
-
-runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
--- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
--- lint-disable-next-line rule-duplicate-body
-runQ db label sel rt shw =
-  println label
-  match query db sel rt
-    Err e => println "query error: \{e}"
-    Ok rows => printRows shw rows
 
 joined : Select
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).

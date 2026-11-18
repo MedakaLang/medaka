@@ -2058,9 +2058,16 @@ frontCore =
 
 -- ## `IN (SELECT ...)`
 
--- The two forms of the query a list is read from: one `SELECT`, and a compound.
+-- The two forms of the query a list is read from: one `SELECT` of the column
+-- `col` of `u`, and a compound of it with the column `other` of `w`.
+subqueryBodiesOf : String -> String -> List String
+subqueryBodiesOf col other = [
+  "SELECT \{col} FROM u",
+  "SELECT \{col} FROM u UNION SELECT \{other} FROM w",
+]
+
 subqueryBodies : List String
-subqueryBodies = ["SELECT a FROM u", "SELECT a FROM u UNION SELECT v FROM w"]
+subqueryBodies = subqueryBodiesOf "a" "v"
 
 -- A subquery in a read: `WHERE`, `HAVING`, `ON`, a `CASE`, and a compound or a
 -- sort around it.  The library answers each as `sqlite3` does.
@@ -2594,6 +2601,10 @@ engineSeeds = [
 engine : String -> List String -> List Case
 engine seed = map (mkCase Engine seed)
 
+-- The statements of the engine class that run on the seed every class shares.
+engineCase : List String -> List Case
+engineCase = engine "engine"
+
 engineCases : List Case
 engineCases =
   engineNames
@@ -2616,14 +2627,14 @@ engineCases =
 -- entries; a qualifier that names two entries (a self-join without an alias, an
 -- alias equal to another table's name) and one that names two of which one
 -- declares the column.  `scopeAmbiguous` holds the names `sqlite3` refuses as
--- ambiguous, and `scopeFirstEntry` those `sqlite3` answers from the second of
+-- ambiguous, and `scopeLaterEntry` those `sqlite3` answers from the second of
 -- two entries named alike: the resolver looks a qualifier up among every entry
 -- that answers to it.
 data EngineScope = EngineScope {
   scopeFrom : String -> String,
   scopeNames : List String,
   scopeAmbiguous : List String,
-  scopeFirstEntry : List String,
+  scopeLaterEntry : List String,
 }
 
 engineScopes : List EngineScope
@@ -2651,7 +2662,7 @@ engineScopes = [
       "u._rowid_",
     ],
     scopeAmbiguous = [],
-    scopeFirstEntry = [],
+    scopeLaterEntry = [],
   },
   EngineScope {
     scopeFrom = on => "t JOIN u ON t.k = u.k JOIN w ON \{on}",
@@ -2672,37 +2683,37 @@ engineScopes = [
       "nosuch",
     ],
     scopeAmbiguous = [],
-    scopeFirstEntry = [],
+    scopeLaterEntry = [],
   },
   EngineScope {
     scopeFrom = on => "t JOIN t ON \{on}",
     scopeNames = ["k", "a", "rowid", "nosuch", "t.nosuch"],
     scopeAmbiguous = ["t.k", "t.a", "t.rowid"],
-    scopeFirstEntry = [],
+    scopeLaterEntry = [],
   },
   EngineScope {
     scopeFrom = on => "t JOIN u AS T ON \{on}",
     scopeNames = ["k", "t.b", "u.k", "b", "c", "rowid", "nosuch"],
     scopeAmbiguous = ["t.k", "T.k", "T.K", "t.a", "t.rowid"],
-    scopeFirstEntry = ["t.c"],
+    scopeLaterEntry = ["t.c"],
   },
   EngineScope {
     scopeFrom = on => "t JOIN v AS t ON \{on}",
     scopeNames = ["k", "q", "t.k", "t.a", "a", "rowid", "nosuch"],
     scopeAmbiguous = ["t.rowid"],
-    scopeFirstEntry = ["t.q", "t.r"],
+    scopeLaterEntry = ["t.q", "t.r"],
   },
   EngineScope {
     scopeFrom = on => "t AS x JOIN u AS x ON \{on}",
     scopeNames = ["a", "x.b", "k", "b", "c", "nosuch"],
     scopeAmbiguous = ["x.a", "x.k", "x.rowid"],
-    scopeFirstEntry = ["x.c"],
+    scopeLaterEntry = ["x.c"],
   },
   EngineScope {
     scopeFrom = on => "t LEFT JOIN u ON \{on}",
     scopeNames = ["k", "t.k", "u.k", "rowid", "a", "c", "nosuch"],
     scopeAmbiguous = [],
-    scopeFirstEntry = [],
+    scopeLaterEntry = [],
   },
 ]
 
@@ -2737,8 +2748,7 @@ enginePositions = [
 -- The statements of each scope's names chosen by `pick`.
 scopeCases : (EngineScope -> List String) -> List Case
 scopeCases pick =
-  engine
-    "engine"
+  engineCase
     (flatMap
       (sc =>
         flatMap (p => map (n => p sc.scopeFrom n) (pick sc)) enginePositions)
@@ -2748,7 +2758,7 @@ engineNames : List Case
 engineNames =
   scopeCases (sc => sc.scopeNames)
     ++ engineAmbiguousNames
-    ++ engineFirstEntryNames
+    ++ engineLaterEntryNames
 
 -- | The statements `sqlite3` refuses as ambiguous.
 export
@@ -2758,8 +2768,8 @@ engineAmbiguousNames = scopeCases (sc => sc.scopeAmbiguous)
 -- | The statements whose qualifier names two entries, of which the first does
 --   not declare the column: `sqlite3` answers from the second.
 export
-engineFirstEntryNames : List Case
-engineFirstEntryNames = scopeCases (sc => sc.scopeFirstEntry)
+engineLaterEntryNames : List Case
+engineLaterEntryNames = scopeCases (sc => sc.scopeLaterEntry)
 
 -- ## One table, written and read
 
@@ -2783,8 +2793,7 @@ engineOneTableNames = [
 
 engineOneTable : List Case
 engineOneTable =
-  engine
-    "engine"
+  engineCase
     (flatMap
       (n => [
         "UPDATE t SET b = \{n}",
@@ -2803,7 +2812,7 @@ engineOneTable =
 -- `GROUP BY` reads a name as a column before an alias, `ORDER BY` as an alias
 -- before a column.
 engineAliasesRest : List Case
-engineAliasesRest = engine "engine" [
+engineAliasesRest = engineCase [
   "SELECT t.k AS k FROM t JOIN u ON t.k = u.k GROUP BY k HAVING k = 1",
   "SELECT t.k AS k FROM t JOIN u ON t.k = u.k ORDER BY k",
   "SELECT t.k AS k FROM t JOIN u ON t.k = u.k ORDER BY k DESC",
@@ -2827,7 +2836,7 @@ engineAliases =
 --   them as ambiguous.
 export
 engineAliasAmbiguous : List Case
-engineAliasAmbiguous = engine "engine" [
+engineAliasAmbiguous = engineCase [
   "SELECT t.k AS k FROM t JOIN u ON t.k = u.k GROUP BY k",
   "SELECT u.k AS k FROM t JOIN u ON t.k = u.k GROUP BY k",
   "SELECT t.a AS a, count(*) FROM t JOIN u ON t.k = u.k GROUP BY a",
@@ -2845,7 +2854,7 @@ engineAliasAmbiguous = engine "engine" [
 --   term, and an `IN` over a compound whose arms differ in affinity.
 export
 engineGroupedDeclined : List Case
-engineGroupedDeclined = engine "engine" [
+engineGroupedDeclined = engineCase [
   "SELECT t.b AS c FROM t JOIN u ON t.k = u.k GROUP BY c",
   "SELECT t.b AS d FROM t JOIN u ON t.k = u.k JOIN w ON u.k = w.k GROUP BY d",
   "SELECT t.k AS k FROM t GROUP BY k",
@@ -2907,10 +2916,16 @@ engineIdNames =
 
 -- ## `IN (SELECT ...)` in a write
 
--- The two forms of the query a list is read from: one `SELECT`, and a compound.
 engineSubqueryBodies : List String
-engineSubqueryBodies =
-  ["SELECT k FROM u", "SELECT k FROM u UNION SELECT k FROM w"]
+engineSubqueryBodies = subqueryBodiesOf "k" "k"
+
+-- The statements `templates` make of each expression `shapes` gives over each
+-- subquery body.
+overSubqueryBodies : (String -> List String) ->
+  (String -> List String) ->
+  List Case
+overSubqueryBodies shapes templates =
+  engineCase (flatMap (s => flatMap templates (shapes s)) engineSubqueryBodies)
 
 -- A value or a condition holding a subquery `s` under the shapes an expression
 -- takes: bare, parenthesized, in each arm of a `CASE`, nested `CASE`s, a
@@ -2952,35 +2967,19 @@ subqueryOtherShapes c s =
 -- The statements over `shapes` of a subquery: an `UPDATE`'s value, in each form
 -- of its `SET` and `WHERE`; a `VALUES` row, in each place of a row.
 updateValueCases : (String -> String -> List String) -> List Case
-updateValueCases shapes =
-  engine
-    "engine"
-    (flatMap
-      (s =>
-        flatMap
-          (e => [
-            "UPDATE t SET b = \{e}",
-            "UPDATE t SET b = \{e} WHERE k = 1",
-            "UPDATE t SET a = 1, b = \{e}",
-          ])
-          (shapes "k" s))
-      engineSubqueryBodies)
+updateValueCases shapes = overSubqueryBodies (shapes "k") (e => [
+  "UPDATE t SET b = \{e}",
+  "UPDATE t SET b = \{e} WHERE k = 1",
+  "UPDATE t SET a = 1, b = \{e}",
+])
 
 insertValueCases : (String -> String -> List String) -> List Case
-insertValueCases shapes =
-  engine
-    "engine"
-    (flatMap
-      (s =>
-        flatMap
-          (e => [
-            "INSERT INTO ins VALUES (\{e}, 2)",
-            "INSERT INTO ins VALUES (2, \{e})",
-            "INSERT INTO ins(q) VALUES (\{e})",
-            "INSERT INTO ins VALUES (0, 1), (\{e}, 2)",
-          ])
-          (shapes "1" s))
-      engineSubqueryBodies)
+insertValueCases shapes = overSubqueryBodies (shapes "1") (e => [
+  "INSERT INTO ins VALUES (\{e}, 2)",
+  "INSERT INTO ins VALUES (2, \{e})",
+  "INSERT INTO ins(q) VALUES (\{e})",
+  "INSERT INTO ins VALUES (0, 1), (\{e}, 2)",
+])
 
 -- | The statements with a subquery in a value or a condition of a write that the
 --   library declines by design where `sqlite3` runs them, and the grouped
@@ -3006,7 +3005,7 @@ engineInsertValues =
 -- A write's value with an error of its own before the subquery: `sqlite3` and the
 -- library both refuse it, as the error the value holds and not as a subquery.
 engineValueErrors : List Case
-engineValueErrors = engine "engine" [
+engineValueErrors = engineCase [
   "UPDATE t SET b = nosuch + (1 IN (SELECT k FROM u))",
   "UPDATE t SET b = (1 IN (SELECT k FROM u)) + nosuch",
   "UPDATE t SET b = sum(a) + (k IN (SELECT k FROM u))",
@@ -3017,19 +3016,14 @@ engineValueErrors = engine "engine" [
 
 engineWriteWheres : List Case
 engineWriteWheres =
-  engine
-    "engine"
-    (flatMap
-      (s =>
-        flatMap
-          (e => [
-            "UPDATE t SET b = 0 WHERE \{e}",
-            "UPDATE t SET b = 0 WHERE (\{e}) = 1",
-            "DELETE FROM t WHERE \{e}",
-            "DELETE FROM t WHERE (\{e}) = 1",
-          ])
-          (subqueryWhenShapes "k" s ++ subqueryOtherShapes "k" s))
-      engineSubqueryBodies)
+  overSubqueryBodies
+    (s => subqueryWhenShapes "k" s ++ subqueryOtherShapes "k" s)
+    (e => [
+      "UPDATE t SET b = 0 WHERE \{e}",
+      "UPDATE t SET b = 0 WHERE (\{e}) = 1",
+      "DELETE FROM t WHERE \{e}",
+      "DELETE FROM t WHERE (\{e}) = 1",
+    ])
 
 -- ## Reads the planner narrows
 
@@ -3124,6 +3118,14 @@ engineSeeks =
 
 -- ## The evaluator and the executor
 
+-- A `SELECT` of the id and each expression `ms`; of the ids where each condition
+-- `ws` holds.
+selectIdWith : List String -> List String
+selectIdWith = map (m => "SELECT id, \{m} FROM e")
+
+selectIdWhere : List String -> List String
+selectIdWhere = map (w => "SELECT id FROM e WHERE \{w}")
+
 -- A scalar function or operator over each kind of operand, and the truth tables
 -- of `AND`, `OR` and `NOT` over every value of a condition.
 engineEvalStatements : List String
@@ -3149,65 +3151,57 @@ engineEvalStatements =
     ++ map
       (p => "SELECT id FROM e WHERE s NOT LIKE \{p}")
       ["'h%'", "'%LO'", "'x'"]
-    ++ map
-      (m => "SELECT id, \{m} FROM e")
-      [
-        "n % 3",
-        "n % -3",
-        "-n % 3",
-        "n % 0",
-        "-7 % 3",
-        "7 % -3",
-        "-7 % -3",
-        "n % n",
-        "(n - 8) % 4",
-      ]
-    ++ map
-      (m => "SELECT id, \{m} FROM e")
-      [
-        "x + 1",
-        "x * 2",
-        "' 5' + 1",
-        "'  5  ' + 0",
-        "s + 0",
-        "' 12abc' + 0",
-        "' -3.5' + 1",
-        "' 1e2' + 0",
-        "x - 1",
-        "x / 2",
-        "-x",
-        "s || x",
-        "x + 1.5",
-        "' ' + 1",
-        "'' + 1",
-        "'5 ' + 1",
-      ]
-    ++ map
-      (m => "SELECT id, \{m} FROM e")
-      [
-        "coalesce(n, 5, 6)",
-        "coalesce(NULL, n, 9)",
-        "coalesce(s, x, 'z')",
-        "ifnull(n, 4)",
-        "coalesce(NULL, NULL, 3)",
-        "coalesce(r, n, 1)",
-        "coalesce(n, s)",
-        "coalesce(NULL, 1, 2, 3)",
-      ]
-    ++ map
-      (w => "SELECT id FROM e WHERE \{w}")
-      [
-        "n IN (1, NULL)",
-        "n NOT IN (1, NULL)",
-        "NOT (n IN (1, NULL))",
-        "n NOT IN (5, NULL)",
-        "n IN (NULL, 5)",
-        "n NOT IN (NULL, 5)",
-        "n IN (5, 7)",
-        "n NOT IN (5, 7)",
-        "NULL IN (1, 2)",
-        "NULL NOT IN (1, 2)",
-      ]
+    ++ selectIdWith [
+      "n % 3",
+      "n % -3",
+      "-n % 3",
+      "n % 0",
+      "-7 % 3",
+      "7 % -3",
+      "-7 % -3",
+      "n % n",
+      "(n - 8) % 4",
+    ]
+    ++ selectIdWith [
+      "x + 1",
+      "x * 2",
+      "' 5' + 1",
+      "'  5  ' + 0",
+      "s + 0",
+      "' 12abc' + 0",
+      "' -3.5' + 1",
+      "' 1e2' + 0",
+      "x - 1",
+      "x / 2",
+      "-x",
+      "s || x",
+      "x + 1.5",
+      "' ' + 1",
+      "'' + 1",
+      "'5 ' + 1",
+    ]
+    ++ selectIdWith [
+      "coalesce(n, 5, 6)",
+      "coalesce(NULL, n, 9)",
+      "coalesce(s, x, 'z')",
+      "ifnull(n, 4)",
+      "coalesce(NULL, NULL, 3)",
+      "coalesce(r, n, 1)",
+      "coalesce(n, s)",
+      "coalesce(NULL, 1, 2, 3)",
+    ]
+    ++ selectIdWhere [
+      "n IN (1, NULL)",
+      "n NOT IN (1, NULL)",
+      "NOT (n IN (1, NULL))",
+      "n NOT IN (5, NULL)",
+      "n IN (NULL, 5)",
+      "n NOT IN (NULL, 5)",
+      "n IN (5, 7)",
+      "n NOT IN (5, 7)",
+      "NULL IN (1, 2)",
+      "NULL NOT IN (1, 2)",
+    ]
     ++ flatMap
       ((a, b) => [
         "SELECT id FROM e WHERE \{a} OR \{b}",
@@ -3283,7 +3277,7 @@ engineLimits = [
 ]
 
 engineEval : List Case
-engineEval = engine "engine" engineEvalStatements
+engineEval = engineCase engineEvalStatements
 
 engineExecutor : List Case
-engineExecutor = engine "engine" engineExecutorStatements
+engineExecutor = engineCase engineExecutorStatements

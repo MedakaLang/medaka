@@ -662,16 +662,14 @@ updateSubqueryRefusal value =
   expectErrClass
     Unsupported
     "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)"
-    (whenUsers (db =>
-      map (_ => ()) (runOut "UPDATE users SET name = \{value}" db)))
+    (refusedBy "UPDATE users SET name = \{value}")
 
 insertSubqueryRefusal : String -> Expectation
 insertSubqueryRefusal value =
   expectErrClass
     Unsupported
     "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"
-    (whenUsers (db =>
-      map (_ => ()) (runOut "INSERT INTO users VALUES (\{value}, 'x')" db)))
+    (refusedBy "INSERT INTO users VALUES (\{value}, 'x')")
 
 subqueryValues : List String
 subqueryValues = [
@@ -694,30 +692,18 @@ test "an UPDATE or INSERT answers its earlier refusals before the subquery" = ex
     expectErrClass
       SqlError
       "update: unknown column: nosuch"
-      (whenUsers (db =>
-        map
-          (_ => ())
-          (runOut
-            "UPDATE users SET nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
-            db))),
+      (refusedBy
+        "UPDATE users SET nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"),
     expectErrClass
       SqlError
       "VALUES: 'nosuch' is not a constant expression"
-      (whenUsers (db =>
-        map
-          (_ => ())
-          (runOut
-            "INSERT INTO users VALUES (nosuch, CASE WHEN 1 IN (\{subquerySql}) THEN 1 END)"
-            db))),
+      (refusedBy
+        "INSERT INTO users VALUES (nosuch, CASE WHEN 1 IN (\{subquerySql}) THEN 1 END)"),
     expectErrClass
       SqlError
       "update: unknown column: nosuch"
-      (whenUsers (db =>
-        map
-          (_ => ())
-          (runOut
-            "UPDATE users SET name = 'q', nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
-            db))),
+      (refusedBy
+        "UPDATE users SET name = 'q', nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"),
   ]
 
 -- The value is compiled before its subquery is declined, so an error the walk
