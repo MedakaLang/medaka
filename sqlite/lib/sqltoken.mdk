@@ -7,7 +7,7 @@
 --
 -- AST-free by design: this module imports only `parsec`, `string` and `list`,
 -- never `lib.select`, so it can sit BELOW `lib.select` in the import graph.
--- `lib.sqlparse` (the expression parser, which does depend on `lib.select`)
+-- `lib.sqlparse` (the SQL parser, which builds `lib.sqlast` trees)
 -- and `lib.catalog` (the `CREATE TABLE` reader) both build on these
 -- primitives without needing each other's AST.
 import parsec.lib.parser.{

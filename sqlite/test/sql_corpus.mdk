@@ -2135,7 +2135,7 @@ clockWords = ["current_date", "CURRENT_TIME", "Current_Timestamp"]
 -- A clock word in each item position of a list and a function's arguments, the
 -- arms of a `CASE`, a `VALUES` row, and a `GROUP BY` or `ORDER BY` list.  Each
 -- statement's answer on `sqlite3` is the same whatever the time of the run,
--- except the three that store a word as a value.
+-- except the ones that store the bare word as a value (`VALUES`, `UPDATE`).
 clockStatements : String -> List String
 clockStatements w = [
   "SELECT id FROM t WHERE a IN (\{w}, 'x')",

@@ -512,10 +512,19 @@ exportedBindings (a :: b :: rest) =
     more
 exportedBindings _ = []
 
--- A row graded on what its spawns gave; a spawn that did not run fails it.
+-- A row graded on what a step gave; a step that failed fails it, saying what the
+-- row wanted and what it got.
+whenOk : String ->
+  String ->
+  Result String a ->
+  (a -> Expectation) ->
+  Expectation
+whenOk wanted got (Err e) _ = Fail e wanted got
+whenOk _ _ (Ok x) grade = grade x
+
+-- A row graded on what its spawns gave.
 whenSpawned : Result String a -> (a -> Expectation) -> Expectation
-whenSpawned (Err e) _ = Fail e "every module checked" "a spawn failed"
-whenSpawned (Ok x) grade = grade x
+whenSpawned r grade = whenOk "every module checked" "a spawn failed" r grade
 
 -- One export of a value module, with the signature `medaka check` printed for
 -- it: empty when it printed none.
@@ -953,58 +962,69 @@ exportImports src = filter (startsWith "export import ") src
 libSource : String -> <FileRead, IO> Result String (List String)
 libSource m = readLines (underRoot "sqlite/lib/\{m}.mdk")
 
--- A module's source lines, or what went wrong reading them.
-whenRead : Result String (List String) ->
-  (List String -> Expectation) ->
-  Expectation
-whenRead (Err e) _ = Fail e "a readable module" "a read failed"
-whenRead (Ok src) grade = grade src
+-- The imports `importTable` allows the module (none for a module it omits).
+allowedFor : String -> List String
+allowedFor m = optionOr [] (lookup m importTable)
 
--- The disallowed imports of every module of `importTable`, with how many
--- imports were examined.
-tableOffenders : Unit ->
-  <FileRead, IO> Result String (List (String, List String), Int)
-tableOffenders () = do
-  rows <- traverse
+-- No row names an offender.
+noOffenders : List (String, List String) -> Expectation
+noOffenders rows =
+  expectEqual [] (filter ((_, found) => not (isEmpty found)) rows)
+
+-- One module of `importTable`: the imports it makes that its row disallows, and
+-- how many imports were examined.
+data Offenders = Offenders {
+  offModule : String,
+  offBad : List String,
+  offExamined : Int,
+}
+
+tableOffenders : Unit -> <FileRead, IO> Result String (List Offenders)
+tableOffenders () =
+  traverse
     ((m, allowed) =>
       map
-        (src =>
-          (m, disallowedImports allowed src, length (importedModules src)))
+        (src => Offenders {
+          offModule = m,
+          offBad = disallowedImports allowed src,
+          offExamined = length (importedModules src),
+        })
         (libSource m))
     importTable
-  Ok (map ((m, bad, _) => (m, bad)) rows, sum (map ((_, _, n) => n) rows))
 
 test "each module of the SQL layer imports only what its row of the import table allows" =
   match tableOffenders ()
     Err e => Fail e "readable modules" "a read failed"
-    Ok (rows, examined) => expectAll [
-      expectEqual [] (filter ((_, bad) => not (isEmpty bad)) rows),
-      expectEqual (length importTable) (length rows),
-      expectTrue (examined >= 40),
+    Ok rows => expectAll [
+      noOffenders (map (r => (r.offModule, r.offBad)) rows),
+      expectEqual (map fst importTable) (map (r => r.offModule) rows),
+      expectTrue (sum (map (r => r.offExamined) rows) >= 40),
     ]
 
 test "the import detector flags an import outside the table" = expectAll [
   expectEqual
     ["select"]
-    (disallowedImports (optionOr [] (lookup "sqlparse" importTable)) [
+    (disallowedImports (allowedFor "sqlparse") [
       "import lib.select.{query}", "import lib.sqlast.{Stmt(..)}"
     ]),
   expectEqual
     ["sqlbuild"]
-    (disallowedImports (optionOr [] (lookup "sqlast" importTable)) [
+    (disallowedImports (allowedFor "sqlast") [
       "export import lib.sqlbuild.{eEq}", "import lib.catalog as C"
     ]),
   expectEqual
     ["parsec"]
-    (disallowedImports (optionOr [] (lookup "sqlrender" importTable)) [
+    (disallowedImports (allowedFor "sqlrender") [
       "import parsec.lib.parser.{Parser}", "import string.{join}"
     ]),
 ]
 
-test "the import detector flags a real module read against another module's row" = whenRead
+test "the import detector flags a real module read against another module's row" = whenOk
+  "a readable module"
+  "a read failed"
   (libSource "sqlparse")
   (src =>
-    let bad = disallowedImports (optionOr [] (lookup "sqlast" importTable)) src
+    let bad = disallowedImports (allowedFor "sqlast") src
     expectAll [
       expectTrue (elem "sqlrender" bad),
       expectTrue (elem "parsec" bad),
@@ -1021,7 +1041,7 @@ libExportImports () = do
 test "no sqlite/lib module has an export import" = match libExportImports ()
   Err e => Fail e "readable modules" "a read failed"
   Ok rows => expectAll [
-    expectEqual [] (filter ((_, found) => not (isEmpty found)) rows),
+    noOffenders rows,
     expectTrue (length rows >= 20),
   ]
 

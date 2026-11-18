@@ -33,6 +33,9 @@ import lib.sqlast.{
   cmpSql,
   arithSql,
   literalSql,
+  joinKindSql,
+  dirSql,
+  zipAliases,
 }
 import lib.sqltoken.{quoteName}
 import lib.catalog.{CreateGuard(..), renderCreate, renderCreateIfNotExists}
@@ -134,15 +137,10 @@ selectFromNamed tbl col =
 -- short/empty (missing tail ⇒ no alias).
 renderCols : List SqlExpr -> List (Option String) -> String
 renderCols [] _ = "*"
-renderCols cols cas = join ", " (map renderColItem (zipCols cols cas))
+renderCols cols cas = join ", " (map renderColItem (zipAliases cols cas))
 
 renderColItem : (SqlExpr, Option String) -> String
 renderColItem (e, a) = "\{renderSqlExpr e}\{renderAliasText a}"
-
-zipCols : List SqlExpr -> List (Option String) -> List (SqlExpr, Option String)
-zipCols [] _ = []
-zipCols (e :: es) [] = (e, None) :: zipCols es []
-zipCols (e :: es) (a :: arest) = (e, a) :: zipCols es arest
 
 -- An alias as a canonical ` AS <name>` suffix (round-trips: the parser accepts
 -- the optional `AS`, this always emits it).
@@ -171,7 +169,7 @@ renderAliasText (Some a) = " AS \{quoteName a}"
 export
 selectColumnNames : Select -> List String
 selectColumnNames (Select { columns = cols, columnAliases = cas }) =
-  map colName (zipCols cols cas)
+  map colName (zipAliases cols cas)
 
 colName : (SqlExpr, Option String) -> String
 colName (_, Some a) = a
@@ -189,19 +187,12 @@ renderJoinList js = join "" (map renderJoin js)
 
 renderJoin : Join -> String
 renderJoin (Join { table = tbl, kind = k, alias = a, on = e }) =
-  " \{joinKindText k} \{quoteName tbl}\{renderAliasText a}\{renderJoinOnText k e}"
+  " \{joinKindSql k} \{quoteName tbl}\{renderAliasText a}\{renderJoinOnText k e}"
 
 -- A CROSS join renders with no `ON`; every other kind renders `ON <expr>`.
 renderJoinOnText : JoinKind -> SqlExpr -> String
 renderJoinOnText JCross _ = ""
 renderJoinOnText _ e = " ON \{renderSqlExpr e}"
-
-joinKindText : JoinKind -> String
-joinKindText JInner = "INNER JOIN"
-joinKindText JLeft = "LEFT JOIN"
-joinKindText JRight = "RIGHT JOIN"
-joinKindText JFull = "FULL JOIN"
-joinKindText JCross = "CROSS JOIN"
 
 renderOpt : String -> Option SqlExpr -> String
 renderOpt _ None = ""
@@ -216,11 +207,7 @@ renderOrder [] = ""
 renderOrder ob = " ORDER BY \{join ", " (map renderOrderKey ob)}"
 
 renderOrderKey : (SqlExpr, Bool) -> String
-renderOrderKey (e, asc) = "\{renderSqlExpr e} \{dirText asc}"
-
-dirText : Bool -> String
-dirText True = "ASC"
-dirText False = "DESC"
+renderOrderKey (e, asc) = "\{renderSqlExpr e} \{dirSql asc}"
 
 renderInt : String -> Option Int -> String
 renderInt _ None = ""

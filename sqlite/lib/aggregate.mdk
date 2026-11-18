@@ -15,8 +15,8 @@
 -- (`eCountStar = mkE (ECol "count(*)")`), a string-keyed pun that `aggName`
 -- matched later.
 --
--- `lib.select` now owns ONE `Select` and ONE executor running the real SQL
--- evaluation order (FROM → JOIN → WHERE → GROUP BY → HAVING → project → DISTINCT
+-- `lib.sqlast` now defines ONE `Select` and `lib.select` ONE executor running the
+-- real SQL evaluation order (FROM → JOIN → WHERE → GROUP BY → HAVING → project → DISTINCT
 -- → ORDER BY → LIMIT/OFFSET), with a real `EAgg` node in `SqlExpr`.
 --
 -- THIS MODULE IS NOW A COMPATIBILITY SHIM.  Every name it used to export still
@@ -27,7 +27,7 @@
 -- unified engine.  The fake-column pun is confined to `substAggNames` below,
 -- which translates it into real `EAgg` nodes on the way in.
 --
--- NEW CODE SHOULD NOT USE THIS MODULE.  Build a `Select` in `lib.select`:
+-- New code should not use this module.  Build a `Select` with `lib.sqlbuild`:
 -- `withGroupCols` / `withHavingPred` / `withOrderByExpr` plus the real aggregate
 -- constructors `aCountStar` / `aCount` / `aSum` / `aAvg` / `aMin` / `aMax`.  That
 -- gets you joins, ORDER BY and LIMIT on an aggregate query, which this surface
@@ -157,7 +157,7 @@ withHaving e q = { q | having = Some (unExpr e) }
 -- the aggregate's canonical SQL text ("count(*)", "sum(salary)"), and
 -- `substAggNames` below turns that name back into a real `EAgg` when lowering to
 -- a `Select`.  They are kept working for backward compatibility; new code should
--- use `lib.select`'s `aCountStar`/`aCount`/`aSum`/`aAvg`/`aMin`/`aMax`, which are
+-- use `lib.sqlbuild`'s `aCountStar`/`aCount`/`aSum`/`aAvg`/`aMin`/`aMax`, which are
 -- real aggregates and therefore also work in the SELECT list and in ORDER BY.
 -- ---------------------------------------------------------------------------
 
