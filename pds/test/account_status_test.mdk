@@ -60,6 +60,7 @@ import shell.account_status.{
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
   Layout(..),
+  legacyLayoutVerbMessage,
   accountDataDir,
   ListingRefusal(..),
   hostedAccounts,
@@ -341,16 +342,16 @@ test "an unreadable layout, a legacy directory, a refused listing and an unreada
         topNames = Ok ["head"],
       }),
     expectEqual
-      (Err (StatusListingRefused "no handle"))
+      (Err (StatusListing (ListingFault "no handle")))
       (deactivating { hostingBoth |
         hosted = Err (ListingFault "no handle"),
         tombstones = Err (ListingFault "not a DID"),
       }),
     expectEqual
-      (Err (StatusListingRefused "not a DID"))
+      (Err (StatusListing (ListingFault "not a DID")))
       (deleting { hostingBoth | tombstones = Err (ListingFault "not a DID") }),
     expectEqual
-      (Err (StatusEntryOutside "data/accounts/x" "gone"))
+      (Err (StatusListing (EntryOutsideGrant "data/accounts/x" "gone")))
       (deleting { hostingBoth |
         hosted = Err (EntryOutsideGrant "data/accounts/x" "gone"),
       }),
@@ -473,23 +474,23 @@ test "each account-status refusal renders to the text the operator reads" = expe
     (
       "StatusLayoutLegacy",
       expectEqual
-        "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+        "\{legacyLayoutVerbMessage ", and it hosts no account this verb can name" ["head", "blocks"]}; nothing was written"
         (accountStatusRefusalMessage (StatusLayoutLegacy ["head", "blocks"])),
     ),
     (
-      "StatusListingRefused",
+      "StatusListing, a fault",
       expectEqual
         "status: \"x\\r\\n\" is torn. The next start would refuse this directory too; nothing was written"
         (accountStatusRefusalMessage
-          (StatusListingRefused "status: \"x\r\n\" is torn")),
+          (StatusListing (ListingFault "status: \"x\r\n\" is torn"))),
     ),
     (
-      "StatusEntryOutside",
+      "StatusListing, an entry outside the grant",
       expectEqual
         (listingRefusalMessage (EntryOutsideGrant "data/accounts/x" "gone")
           ++ ". The next start would refuse this directory too; nothing was written")
         (accountStatusRefusalMessage
-          (StatusEntryOutside "data/accounts/x" "gone")),
+          (StatusListing (EntryOutsideGrant "data/accounts/x" "gone"))),
     ),
     (
       "NotHosted",
@@ -947,7 +948,7 @@ refusedWith expected verb did setup = expectInScratch (scratch => match (do
 -- Whether a run was refused for its listing, the trees untouched; the text is
 -- the listing's own.
 isListingRefused : Result String (Result AccountStatusRefusal a) -> Bool
-isListingRefused (Ok (Err (StatusListingRefused _))) = True
+isListingRefused (Ok (Err (StatusListing (ListingFault _)))) = True
 isListingRefused _ = False
 
 test "an unknown DID is refused by every verb with both trees untouched" =
@@ -1060,7 +1061,8 @@ test "a directory the next start would refuse is refused by every verb with both
 -- `accounts/.deleted/` cannot be examined: the entry named is the one under
 -- `suffix`.
 isEntryOutside : String -> Result AccountStatusRefusal a -> Bool
-isEntryOutside suffix (Err (StatusEntryOutside path _)) = endsWith suffix path
+isEntryOutside suffix (Err (StatusListing (EntryOutsideGrant path _))) =
+  endsWith suffix path
 isEntryOutside _ _ = False
 
 -- `verb` over `did` in a scratch directory `setup` has built, with whether
