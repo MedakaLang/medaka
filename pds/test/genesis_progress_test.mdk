@@ -179,8 +179,19 @@ test "a layout-1 log's next sequence is its genesis step" = expectEach [
 
 test "a next sequence below the log's first is refused, not read as the first" = expectEach
   [
-    ("n = 0", expectErr (genesisFromLegacyLog 0)),
-    ("n = -1", expectErr (genesisFromLegacyLog (-1))),
+    (
+      "n = 0",
+      expectEqual
+        (Err "genesis: the log's next sequence 0 precedes its first sequence 1")
+        (genesisFromLegacyLog 0),
+    ),
+    (
+      "n = -1",
+      expectEqual
+        (Err
+          "genesis: the log's next sequence -1 precedes its first sequence 1")
+        (genesisFromLegacyLog (-1)),
+    ),
   ]
 
 -- # The `genesis` file

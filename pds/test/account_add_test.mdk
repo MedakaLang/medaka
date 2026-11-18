@@ -441,11 +441,12 @@ test "--init admits an account as account add does: an unserved did:web DID is r
 test "a start refuses a listing whose handles changed under its lock, not only its DIDs" = expectAll
   [
     expectEqual (Ok ()) (requireSameAccounts [alice] [alice]),
-    expectTrue
-      (isErr
-        (requireSameAccounts
-          [alice]
-          [mustAccount "did:web:alice.example" "renamed.test"])),
+    expectEqual
+      (Err
+        "refusing to start: data/accounts/ changed while this start was taking the data directory's lock; start again")
+      (requireSameAccounts
+        [alice]
+        [mustAccount "did:web:alice.example" "renamed.test"]),
   ]
 
 -- # The success lines
