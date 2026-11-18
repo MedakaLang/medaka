@@ -4,8 +4,9 @@
 -- it, the typed builders assemble it and the engine runs it; none of them
 -- imports another for it.  Also here: the SQL text of the operator keywords
 -- (one producer each, so the placeholder renderer and the inline renderer
--- cannot drift), a literal's SQL text, and `dumpExpr`, an unambiguous dump of a
--- tree for examples and probes.
+-- cannot drift), a literal's SQL text, `zipAliases` (a column list paired with
+-- its aliases), and `dumpExpr`, an unambiguous dump of a tree for examples and
+-- probes.
 --
 -- Imports `lib.catalog` (a column type in `EInSet`, a table in `SCreate`) and the
 -- standard library, nothing else under `sqlite/`.
@@ -485,6 +486,9 @@ literalSql LNull = "NULL"
 --
 -- > dumpExpr (EInSet None (ECol (bareColumn "a")) [ELit (LInt 1), ELit LNull])
 -- "EInSet None (ECol a) [ELit (LInt 1), ELit (LNull)]"
+--
+-- > dumpExpr (EInSet (Some (C.ColumnType { typeAffinity = C.AffInt, typeCollation = Err "x" })) (ECol (bareColumn "a")) [ELit (LInt 1)])
+-- "EInSet (Some (ColumnType { typeAffinity = AffInt, typeCollation = Err \"x\" })) (ECol a) [ELit (LInt 1)]"
 export
 dumpExpr : SqlExpr -> String
 dumpExpr (ECol name) = "ECol \{columnText name}"
@@ -502,12 +506,16 @@ dumpExpr (EAgg fn (Some e)) = "EAgg \{debug fn} (Some (\{dumpExpr e}))"
 dumpExpr (ELike x pat) = "ELike (\{dumpExpr x}) (\{dumpExpr pat})"
 dumpExpr (EIn x vs) = "EIn (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
 dumpExpr (EInSet ty x vs) =
-  "EInSet \{debug ty} (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
+  "EInSet \{dumpColumnType ty} (\{dumpExpr x}) [\{join ", " (map dumpExpr vs)}]"
 dumpExpr (EInSubquery x q) = "EInSubquery (\{dumpExpr x}) (\{debug q})"
 dumpExpr (ECase whens els) =
   "ECase [\{dumpCaseWhens whens}] \{dumpCaseElse els}"
 dumpExpr (ECoalesce es) = "ECoalesce [\{join ", " (map dumpExpr es)}]"
 dumpExpr (EFn name args) = "EFn \{name} [\{join ", " (map dumpExpr args)}]"
+
+dumpColumnType : Option C.ColumnType -> String
+dumpColumnType None = "None"
+dumpColumnType (Some ty) = "(Some (\{debug ty}))"
 
 dumpCaseWhens : List (SqlExpr, SqlExpr) -> String
 dumpCaseWhens whens = join ", " (map dumpWhen whens)
