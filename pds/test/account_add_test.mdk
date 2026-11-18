@@ -56,7 +56,7 @@ import shell.account_add.{
   runAccountAdd,
 }
 import shell.datadir.{DataDir, dataDirAt}
-import shell.dirlock.{LockOutcome(..), RefusedAt(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), RefusedAt(..)}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -300,12 +300,12 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
 test "A1/A14: a plan made under the lock that is not the plan made before it is refused" = expectAll
   [
     expectEqual
-      (Err AddChangedWhileLocking)
+      (Err (AddLock ChangedUnderLock))
       (requireSamePlan
         (AddCreate (WriteLayout :: createSteps))
         (AddCreate createSteps)),
     expectEqual
-      (Err AddChangedWhileLocking)
+      (Err (AddLock ChangedUnderLock))
       (requireSamePlan (AddCreate createSteps) AddFinish),
     expectEqual (Ok ()) (requireSamePlan AddFinish AddFinish),
   ]
@@ -358,7 +358,7 @@ isPasswordRefused (PasswordRefused _) = True
 isPasswordRefused _ = False
 
 isLockRefused : AccountAddRefusal -> Bool
-isLockRefused (AddLockRefused _) = True
+isLockRefused (AddLock (LockNotTaken _)) = True
 isLockRefused _ = False
 
 -- Passes when `result` is a refusal of the kind `kind` names.
@@ -675,8 +675,10 @@ test "each account-add refusal renders to the text the operator reads" = expectE
         (accountAddRefusalMessage (CredentialFailed "no entropy")),
     ),
     (
-      "AddLockRefused",
-      expectEqual "locked" (accountAddRefusalMessage (AddLockRefused "locked")),
+      "AddLock, the lock refused",
+      expectEqual
+        "locked"
+        (accountAddRefusalMessage (AddLock (LockNotTaken "locked"))),
     ),
     (
       "AddRefusedUnderLock",
@@ -693,41 +695,46 @@ test "each account-add refusal renders to the text the operator reads" = expectE
         (accountAddRefusalMessage (AddRefusedUnderLock (AlreadyHosted didNew))),
     ),
     (
-      "AddChangedWhileLocking",
+      "AddLock, changed under the lock",
       expectEqual
         "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-        (accountAddRefusalMessage AddChangedWhileLocking),
+        (accountAddRefusalMessage (AddLock ChangedUnderLock)),
     ),
     (
-      "AddLockLost",
+      "AddLock, lost before a step",
       expectEqual
         "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
         (accountAddRefusalMessage
-          (AddLockLost "data/.lock/gen.1 now holds the directory")),
+          (AddLock
+            (LockLostBeforeStep "data/.lock/gen.1 now holds the directory"))),
     ),
     (
-      "WriteFailed, writing the layout",
+      "AddLock, a step failed: writing the layout",
       expectEqual
         "writing data/layout failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed WriteLayout "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed WriteLayout "disk full"))),
     ),
     (
-      "WriteFailed, staging the account",
+      "AddLock, a step failed: staging the account",
       expectEqual
         "building the account under data/accounts/.staging/ failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed StageAccount "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed StageAccount "disk full"))),
     ),
     (
-      "WriteFailed, publishing the account",
+      "AddLock, a step failed: publishing the account",
       expectEqual
         "publishing the account under data/accounts/ failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed CommitAccount "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed CommitAccount "disk full"))),
     ),
     (
-      "WriteFailed, removing the password",
+      "AddLock, a step failed: removing the password",
       expectEqual
         "removing the password file failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed RemovePassword "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed RemovePassword "disk full"))),
     ),
   ]
 
@@ -1352,7 +1359,7 @@ test "A14: a colliding account planted while a stale lock is waited out is refus
 
 test "A1: a layout written while a stale lock is waited out changes the plan, and the run is refused under the lock" = expectInScratch
   (scratch => expectEqual (Ok (
-    Err AddChangedWhileLocking,
+    Err (AddLock ChangedUnderLock),
     ["gen.1"],
     False,
   )) (do

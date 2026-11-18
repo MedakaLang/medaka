@@ -67,10 +67,12 @@ import lib.status_progress.{
 }
 import shell.datadir.{DataDir(..), ensureDirIn}
 import shell.dirlock.{
+  LockFault(..),
   LockOutcome,
   RefusedAt(..),
-  acquireDataLock,
-  requireDataLock,
+  acquireBeating,
+  applyBeating,
+  lockFaultMessage,
   writtenClause,
   writtenSentence,
 }
@@ -159,11 +161,12 @@ public export data StatusStep =
   | RemoveSecrets
   deriving (Eq, Debug)
 
-{- | Why a verb cannot run. Each refusal before `StatusLockRefused` is made
-   with nothing written, the lock included; the ones after it leave the lock
-   generation the run took, and `StatusWriteFailed` and `StatusLockLost` the
-   steps before them. `StatusRefusedUnderLock` is a refusal of the plan made
-   under the lock, which says that the lock was written. -}
+{- | Why a verb cannot run. Each refusal before `StatusLock` is made with
+   nothing written, the lock included; `StatusLock` carries a refusal of the
+   lock, and the ones after it leave the lock generation the run took, and
+   `StepFailed` and `LockLostBeforeStep` the steps before them.
+   `StatusRefusedUnderLock` is a refusal of the plan made under the lock,
+   which says that the lock was written. -}
 public export data AccountStatusRefusal =
   | StatusUsage String
   | StatusDataDir String
@@ -178,11 +181,8 @@ public export data AccountStatusRefusal =
   | LastAccount String
   | TombstoneCollision String String
   | LinkedAccount String
-  | StatusLockRefused String
   | StatusRefusedUnderLock AccountStatusRefusal
-  | StatusChangedWhileLocking
-  | StatusLockLost String
-  | StatusWriteFailed StatusStep String
+  | StatusLock (LockFault StatusStep)
   deriving (Eq, Debug)
 
 {- | What a verb has to do: nothing, because the account is already in the
@@ -455,7 +455,10 @@ applyAccountStatus : StatusPlace d a ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountStatusRefusal Unit
 applyAccountStatus place did steps =
   forEach
-    (step => mapErr (StatusWriteFailed step) (applyStep place did step))
+    (step =>
+      mapErr
+        (message => StatusLock (StepFailed step message))
+        (applyStep place did step))
     steps
 
 -- Only a `delete` plans `RemoveSecrets`, and only its place has a secrets
@@ -566,18 +569,15 @@ runAccountStatus force place did = do
     StatusAlready progress => Ok (StatusUnchanged progress)
     StatusSteps _ _ => do
       (lock, outcome) <- mapErr
-        StatusLockRefused
-        (acquireDataLock force (placeDir place))
-      () <- mapErr StatusLockLost (requireDataLock lock)
+        StatusLock
+        (acquireBeating force (placeDir place))
       under <- mapErr
         StatusRefusedUnderLock
         (planAccountStatus verb did (observeAccountStatus place did))
-      () <- if under == before then Ok () else Err StatusChangedWhileLocking
-      () <- forEach
-        (step => do
-          () <- mapErr StatusLockLost (requireDataLock lock)
-          mapErr (StatusWriteFailed step) (applyStep place did step))
-        (statusSteps under)
+      () <- if under == before then Ok () else Err (StatusLock ChangedUnderLock)
+      _ <- mapErr
+        StatusLock
+        (applyBeating lock (applyStep place did) (statusSteps under))
       Ok (StatusApplied under outcome)
 
 -- # Rendering
@@ -651,11 +651,5 @@ refusalText at (TombstoneCollision did other) =
   "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; \{writtenClause at}"
 refusalText at (LinkedAccount did) =
   "data/accounts/\{did} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{did} in place of the link, then run again; \{writtenClause at}"
-refusalText _ (StatusLockRefused message) = message
 refusalText _ (StatusRefusedUnderLock refusal) = refusalText UnderLock refusal
-refusalText _ StatusChangedWhileLocking =
-  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-refusalText _ (StatusLockLost message) =
-  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
-refusalText _ (StatusWriteFailed step message) =
-  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
+refusalText _ (StatusLock fault) = lockFaultMessage stepName fault

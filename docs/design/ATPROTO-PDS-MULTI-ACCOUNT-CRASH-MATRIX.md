@@ -414,7 +414,7 @@ through the same `createAccount`.
 - `serve` hosts the listing taken BEFORE its lock, so `requireSameAccounts` compares (DID,
   handle) pairs: a handle edited between the two listings would otherwise be hosted stale. The
   verb gates differently: it plans again under the lock, with the collision checks inside the
-  plan, and refuses `AddChangedWhileLocking` when that plan differs from the one made before.
+  plan, and refuses `AddLock ChangedUnderLock` when that plan differs from the one made before.
 
 ### 9.1 The verb's order
 
@@ -465,15 +465,15 @@ through the same `createAccount`.
    password (`readPassword`: mode, unreadable, empty) → `PasswordRefused`; build the genesis
    repository and derive the credential → `GenesisFailed` / `CredentialFailed`.
 
-**The lock:** `acquireDataLock force data/` → `AddLockRefused`. Taking it writes `.lock/` if
+**The lock:** `acquireDataLock force data/` → `AddLock (LockNotTaken _)`. Taking it writes `.lock/` if
 absent and `gen.<n+1>/owner`, and discards older generations.
 
 **Under the lock:**
 7. `requireDataLock`, then observe and plan again (steps 4 and 5). A refusal → that
-   constructor. A plan different from the one made before the lock → `AddChangedWhileLocking`.
+   constructor. A plan different from the one made before the lock → `AddLock ChangedUnderLock`.
    Nothing else is written.
-8. Apply, with `requireDataLock` before each step (→ `AddLockLost`); an I/O failure →
-   `WriteFailed step message`:
+8. Apply, with `requireDataLock` before each step (→ `AddLock (LockLostBeforeStep _)`); an I/O failure →
+   `AddLock (StepFailed step message)`:
    - **WriteLayout**: `writeLayout` (`layout.tmp`, fs into `data/`).
    - **StageAccount** (`stageAccount`): `ensureDirIn` for `accounts/`, `accounts/.staging/` and
      `<st>`, each a mkdir plus an fsync of the parent; then into `<st>`: `handle` (fs), `genesis`
@@ -509,10 +509,10 @@ absent and `gen.<n+1>/owner`, and discards older generations.
 
 | Row | State | Outcome | Why it converges |
 |---|---|---|---|
-| A11 | add against a running server, no `--force-lock` | `AddLockRefused`; data, secrets and `.lock` generations unchanged (probe P3: refused in 408 ms, generations still `gen.3`) | the contender sees the beat move and refuses without claiming |
+| A11 | add against a running server, no `--force-lock` | `AddLock (LockNotTaken _)`; data, secrets and `.lock` generations unchanged (probe P3: refused in 408 ms, generations still `gen.3`) | the contender sees the beat move and refuses without claiming |
 | A12 | add with `--force-lock` against a running server | the add claims `gen.<n+1>` and discards the server's generation; the server's next beat reads the generations first, reports `LockLost`, and `lockBeatLoop` exits 1 (probe P3: about 311 ms after the forced claim) | the server aborts between whole writes, and the add writes paths the server does not (below) |
 | A13 | add after the server died (stale lock), no `--force-lock` | waits up to 3 s, then "reclaimed after 3s with no heartbeat" | E10 |
-| A14 | two adds at once, or any change to `data/` while a stale lock is waited out | the second refuses at the lock while the first beats; a run that reclaims re-observes: D listed → `AlreadyHosted` (or Finish at A6); a colliding handle → `HandleCollision`; any other change to the plan → `AddChangedWhileLocking` | the plan made under the lock; probe I shows a listing change inside the window is seen |
+| A14 | two adds at once, or any change to `data/` while a stale lock is waited out | the second refuses at the lock while the first beats; a run that reclaims re-observes: D listed → `AlreadyHosted` (or Finish at A6); a colliding handle → `HandleCollision`; any other change to the plan → `AddLock ChangedUnderLock` | the plan made under the lock; probe I shows a listing change inside the window is seen |
 
 **`--force-lock` against a live server loses no durable state.** A request's persist and its
 event append are one synchronous unit reached through a single `liftIO`, and the beat is
@@ -556,10 +556,10 @@ A1–A6), and one between A6 and A8 refuses on (True, True) until the password i
 | `PasswordMissing` | no `<pw>` | ✓ | ✓ | none / lock gen |
 | `PasswordRefused` | `readPassword` Err | ✓ | ✓ (Finish) | none / lock gen |
 | `GenesisFailed` / `CredentialFailed` | the genesis repository / the credential derivation | ✓ | — | none |
-| `AddLockRefused` | `acquireDataLock` Err | at the lock | — | none |
-| `AddChangedWhileLocking` | the plan under the lock ≠ the plan before it | — | ✓ | lock gen |
-| `AddLockLost` | `requireDataLock` Err before a step | — | ✓ | the prefix: A1–A7 |
-| `WriteFailed` | an apply step's I/O error | — | ✓ | the prefix: A1–A7 |
+| `AddLock (LockNotTaken _)` | `acquireDataLock` Err | at the lock | — | none |
+| `AddLock ChangedUnderLock` | the plan under the lock ≠ the plan before it | — | ✓ | lock gen |
+| `AddLock (LockLostBeforeStep _)` | `requireDataLock` Err before a step | — | ✓ | the prefix: A1–A7 |
+| `AddLock (StepFailed _ _)` | an apply step's I/O error | — | ✓ | the prefix: A1–A7 |
 
 An unknown `account` sub-verb and an unparsable flag are refused by `main` and `args` before
 the verb runs. The key is not re-read under the lock: `secrets/` is not covered by the data

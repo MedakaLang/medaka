@@ -187,8 +187,10 @@ import shell.dirlock.{
   LockOutcome(..),
   RefusedAt(..),
   acquireDataLock,
+  applyBeating,
   holdDataLock,
   lockBeatInterval,
+  lockFaultDetail,
   requireDataLock,
   writtenClause,
 }
@@ -1110,12 +1112,7 @@ beatEach : DataLock d ->
   (a -> <Clock, FileRead d, FileWrite d | e> Result String b) ->
   List a ->
   <Clock, FileRead d, FileWrite d | e> Result String (List b)
-beatEach lock step xs =
-  traverse
-    (x => do
-      () <- requireDataLock lock
-      step x)
-    xs
+beatEach lock step xs = mapErr lockFaultDetail (applyBeating lock step xs)
 
 {- | One account's `Store`, read back from its directory: the repository, its
    blobs, the preferences and the open sessions, minus whatever expired while

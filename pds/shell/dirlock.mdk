@@ -404,6 +404,66 @@ requireDataLock lock = match holdDataLock lock
   LockBeatFailed message => Err message
   LockLost message => Err message
 
+{- | Why a run that took the data lock stopped, for a verb whose steps are
+   `step`: the lock was refused, the plan made under it differs from the one
+   made before it, the lock was lost before a step, or a step failed. A verb
+   wraps one in its own refusal sum; `lockFaultMessage` renders it. -}
+public export data LockFault step =
+  | LockNotTaken String
+  | ChangedUnderLock
+  | LockLostBeforeStep String
+  | StepFailed step String
+  deriving (Eq, Debug)
+
+{- | `acquireDataLock`, then one beat to prove the lock is held before the
+   caller plans again under it. -}
+export
+acquireBeating : Bool ->
+  DataDir d ->
+  <Clock, FileRead d, FileWrite d> Result (LockFault step) (DataLock d, LockOutcome)
+acquireBeating force dir = do
+  (lock, outcome) <- mapErr LockNotTaken (acquireDataLock force dir)
+  () <- mapErr LockLostBeforeStep (requireDataLock lock)
+  Ok (lock, outcome)
+
+{- | `apply` over each of `steps` in turn, with a beat in front of every one so
+   a lock lost to another process stops the run before the next write. The
+   results are the steps' own, in order. -}
+export
+applyBeating : DataLock d ->
+  (step -> <e> Result String b) ->
+  List step ->
+  <Clock, FileRead d, FileWrite d | e> Result (LockFault step) (List b)
+applyBeating lock apply steps =
+  traverse
+    (step => do
+      () <- mapErr LockLostBeforeStep (requireDataLock lock)
+      mapErr (StepFailed step) (apply step))
+    steps
+
+{- | The fault's own message, without a verb's wording around it, for a caller
+   that has no step names. -}
+export
+lockFaultDetail : LockFault step -> String
+lockFaultDetail (LockNotTaken message) = message
+lockFaultDetail ChangedUnderLock = changedUnderLockText
+lockFaultDetail (LockLostBeforeStep message) = message
+lockFaultDetail (StepFailed _ message) = message
+
+{- | The fault as a verb prints it; `stepName` names the step that failed. -}
+export
+lockFaultMessage : (step -> String) -> LockFault step -> String
+lockFaultMessage _ (LockNotTaken message) = message
+lockFaultMessage _ ChangedUnderLock = changedUnderLockText
+lockFaultMessage _ (LockLostBeforeStep message) =
+  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
+lockFaultMessage stepName (StepFailed step message) =
+  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
+
+changedUnderLockText : String
+changedUnderLockText =
+  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+
 -- ── refusals ────────────────────────────────────────────────────────────────
 -- Every one of these names the path it is about and what to do about it. A
 -- lock refusal an operator cannot act on is an outage with a errno attached.

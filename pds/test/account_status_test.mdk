@@ -59,7 +59,7 @@ import shell.account_status.{
   statusSteps,
 }
 import shell.datadir.{DataDir, dataDirAt}
-import shell.dirlock.{LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -510,10 +510,10 @@ test "each account-status refusal renders to the text the operator reads" = expe
         (accountStatusRefusalMessage (LinkedAccount didB)),
     ),
     (
-      "StatusLockRefused",
+      "StatusLock, the lock refused",
       expectEqual
         "locked"
-        (accountStatusRefusalMessage (StatusLockRefused "locked")),
+        (accountStatusRefusalMessage (StatusLock (LockNotTaken "locked"))),
     ),
     (
       "StatusRefusedUnderLock, an open plan",
@@ -536,30 +536,32 @@ test "each account-status refusal renders to the text the operator reads" = expe
         (accountStatusRefusalMessage (StatusRefusedUnderLock (NotHosted didB))),
     ),
     (
-      "StatusChangedWhileLocking",
+      "StatusLock, changed under the lock",
       expectEqual
         "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-        (accountStatusRefusalMessage StatusChangedWhileLocking),
+        (accountStatusRefusalMessage (StatusLock ChangedUnderLock)),
     ),
     (
-      "StatusLockLost",
+      "StatusLock, lost before a step",
       expectEqual
         "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
         (accountStatusRefusalMessage
-          (StatusLockLost "data/.lock/gen.1 now holds the directory")),
+          (StatusLock
+            (LockLostBeforeStep "data/.lock/gen.1 now holds the directory"))),
     ),
     (
-      "StatusWriteFailed, the commit",
+      "StatusLock, a step failed: the commit",
       expectEqual
         "moving the account under data/accounts/.deleted/ failed: disk full. Run again to finish: every step is resumable"
         (accountStatusRefusalMessage
-          (StatusWriteFailed CommitDelete "disk full")),
+          (StatusLock (StepFailed CommitDelete "disk full"))),
     ),
     (
-      "StatusWriteFailed, the secrets",
+      "StatusLock, a step failed: the secrets",
       expectEqual
         "removing the account's key and password failed: busy. Run again to finish: every step is resumable"
-        (accountStatusRefusalMessage (StatusWriteFailed RemoveSecrets "busy")),
+        (accountStatusRefusalMessage
+          (StatusLock (StepFailed RemoveSecrets "busy"))),
     ),
   ]
 
@@ -1321,6 +1323,6 @@ test "a delete against a holder that is beating is refused without taking a gene
     () <- writeFile "\{scratch}/stop" ""
     () <- run "sleep" ["0.5"]
     let held = match outcome
-      Err (StatusLockRefused _) => True
+      Err (StatusLock (LockNotTaken _)) => True
       _ => False
     Ok (held, before == after, generations)))
