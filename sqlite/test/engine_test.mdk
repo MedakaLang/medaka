@@ -11,8 +11,13 @@ import list.{take, sort}
 import string.{toLower}
 import test.dbfix.{engineErrOn}
 import lib.catalog.{readCreateTable, tableNamed}
-import lib.dberror.{DbError(..)}
-import lib.dbwriter.{buildDatabaseMulti, buildDatabaseMultiWithIndexes}
+import lib.dberror.{DbError(..), resultCode}
+import lib.dbwriter.{
+  buildDatabase,
+  buildDatabaseMulti,
+  buildDatabaseMultiWithIndexes,
+}
+import lib.writer.{ColType(..), Column(..), TableSchema(..), buildTable}
 import lib.indexlookup.{seekByIndex}
 import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..), Collation(..)}
@@ -27,6 +32,18 @@ usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
 
 usersRows : List (List Cell)
 usersRows = [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]
+
+pairSql : String
+pairSql = "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+
+pairSchema : TableSchema
+pairSchema = TableSchema {
+  schemaTableName = "t",
+  columns = [
+    Column { colName = "id", colType = TInteger, isPrimaryKey = True },
+    Column { colName = "name", colType = TText, isPrimaryKey = False },
+  ],
+}
 
 -- A database holding `users`, built in memory.
 usersDb : Result DbError Db
@@ -83,6 +100,27 @@ whenUsers f = flatMap f (mapErr display usersDb)
 refusal : Result DbError (Db, Int) -> Result String Unit
 refusal r = mapErr display (map (_ => ()) r)
 
+-- The class and text a write refused with, on `usersDb`; `None` when it ran.
+writeErr : (Db -> Result DbError (Db, Int)) -> Option DbError
+writeErr f = errOf (flatMap f usersDb)
+
+errOf : Result DbError (Db, Int) -> Option DbError
+errOf (Err e) = Some e
+errOf (Ok _) = None
+
+-- A table whose column refuses NULL.
+notNullDb : Result DbError Db
+notNullDb = do
+  img <- buildDatabaseMulti [
+    (
+      "nn",
+      "CREATE TABLE nn(id INTEGER PRIMARY KEY, v TEXT NOT NULL)",
+      Some 0,
+      [],
+    ),
+  ]
+  fromBytes img
+
 -- ── The verbs on a value ────────────────────────────────────────────────────
 
 test "insert answers a new Db with the row, and the input Db is unchanged" =
@@ -122,6 +160,62 @@ test "a verb on a table the Db lacks is an Err naming it" =
   expectErrContains
     "table not found: nope"
     (whenUsers (db => refusal (insert db "nope" None [[CInt 1]])))
+
+-- Each class is the one `sqlite3`'s code names: 19 for a constraint, 20 for a
+-- value of the wrong storage class in the rowid alias, none for a database the
+-- library declines to rewrite, 1 for a table that is not there.
+test "a duplicate rowid is a ConstraintFailed" =
+  expectEqual
+    (Some (ConstraintFailed "UNIQUE constraint failed: users.id"))
+    (writeErr (db => insert db "users" None [[CInt 1, CText "dup"]]))
+
+test "a NOT NULL violation is a ConstraintFailed" =
+  expectEqual
+    (Some (ConstraintFailed "NOT NULL constraint failed: nn.v"))
+    (errOf (flatMap (db => insert db "nn" None [[CInt 1, CNull]]) notNullDb))
+
+test "text in the rowid alias is a Mismatch" =
+  expectEqual
+    (Some
+      (Mismatch
+        "datatype mismatch: the INTEGER PRIMARY KEY column 'id' of users must be an integer or NULL"))
+    (writeErr (db => insert db "users" None [[CText "x", CText "y"]]))
+
+test "a database with an index is Unsupported by a write" =
+  expectEqual
+    (Some
+      (Unsupported
+        "cannot mutate: database has indexes (would be silently dropped)"))
+    (errOf
+      (flatMap (db => insert db "users" None [[CInt 9, CText "x"]]) indexedDb))
+
+test "an absent table is a SqlError" =
+  expectEqual
+    (Some (SqlError "insert: table not found: nope"))
+    (writeErr (db => insert db "nope" None [[CInt 1]]))
+
+-- The typed builders answer the class too: a row of the wrong width is a wrong
+-- statement (1), a rowid alias that is not an integer is a datatype mismatch
+-- (20), and a rowid `sqlite3` stores but this writer cannot is declined (69).
+test "the builders name the class of a refusal" =
+  expectEqual
+    [Err 1, Err 20, Err 69]
+    [
+      mapErr resultCode (buildTable pairSchema [[CInt 1]]),
+      mapErr
+        resultCode
+        (buildDatabase "t" pairSql 2 (Some 0) [[CText "x", CNull]]),
+      mapErr
+        resultCode
+        (buildDatabase "t" pairSql 2 (Some 0) [
+          [CInt64 4611686018427387904, CNull],
+        ]),
+    ]
+
+test "the builders' refusals carry their text" =
+  expectEqual
+    (Err (SqlError "row has 1 cells, expected 2"))
+    (buildTable pairSchema [[CInt 1]])
 
 test "delete on a table the Db lacks is an Err naming it" =
   expectErrContains
