@@ -9,6 +9,7 @@
 import test.{expectAll, expectEqual, expectErrContains}
 import list.{take, sort}
 import string.{toLower}
+import test.dbfix.{engineErrOn}
 import lib.catalog.{readCreateTable, tableNamed}
 import lib.dberror.{DbError(..)}
 import lib.dbwriter.{buildDatabaseMulti, buildDatabaseMultiWithIndexes}
@@ -291,6 +292,17 @@ test "a seek through an index naming a missing rowid is Corrupt and the query re
         (db => queryString db "SELECT a FROM t WHERE b = 'y'" tCells)
         corruptIndexDb),
   ]
+
+-- The planner no longer flattens the seek's refusal: the engine answers it
+-- with its class.
+test "the engine answers the corrupt index seek with Corrupt" =
+  expectEqual
+    (Ok
+      (Some
+        (Corrupt "index points at rowid 9, which table 't' has no row for")))
+    (map
+      (db => engineErrOn db tCells "SELECT a FROM t WHERE b = 'y'")
+      corruptIndexDb)
 
 -- ── A compound compares under its first arm's collations ────────────────────
 

@@ -354,15 +354,17 @@ forcedBlobSelect =
 forcedBlobSeekRows : Result String (List (List Cell))
 forcedBlobSeekRows = do
   db <- mixedDb
-  runPipelineWithPlan
-    db
-    (PlanSeekIndex "b" (CBlob (arrayFromList [2, 3])))
-    forcedBlobSelect
+  mapErr
+    display
+    (runPipelineWithPlan
+      db
+      (PlanSeekIndex "b" (CBlob (arrayFromList [2, 3])))
+      forcedBlobSelect)
 
 forcedBlobScanRows : Result String (List (List Cell))
 forcedBlobScanRows = do
   db <- mixedDb
-  runPipelineWithPlan db PlanScan forcedBlobSelect
+  mapErr display (runPipelineWithPlan db PlanScan forcedBlobSelect)
 
 test "plan: a forced BLOB index seek agrees with the forced scan" = expectAll [
   expectEqual
@@ -394,7 +396,7 @@ test "planFor: a top-level OR stays a scan" =
 candidateCount : Result String Db -> Select -> Result String Int
 candidateCount dbr sel = do
   db <- dbr
-  rows <- planCandidateRows db (planFor db sel) sel
+  rows <- mapErr display (planCandidateRows db (planFor db sel) sel)
   Ok (length rows)
 
 tableRowCount : Result String Db -> String -> Result String Int
@@ -434,7 +436,7 @@ test "narrowing: a rowid seek on a lower-case alias presents one candidate row" 
   (do
     db <- lowerDb
     let sel = withWhere (eEq (eColInt "id") (eLitI 2)) (selectFrom "t")
-    planCandidateRows db (planFor db sel) sel)
+    mapErr display (planCandidateRows db (planFor db sel) sel))
 
 test "narrowing: a plain scan presents every row" =
   expectEqual (Ok 6) (candidateCount peopleDb (selectFrom "people"))
@@ -532,8 +534,8 @@ seekVersusScan : Result String Db ->
 seekVersusScan dbr col lit = do
   db <- dbr
   let sel = seekSelect col lit
-  planned <- runPipelineWithPlan db (planFor db sel) sel
-  scanned <- runPipelineWithPlan db PlanScan sel
+  planned <- mapErr display (runPipelineWithPlan db (planFor db sel) sel)
+  scanned <- mapErr display (runPipelineWithPlan db PlanScan sel)
   Ok (planned, scanned)
 
 seekCasesOf : String -> List (String, Literal)
@@ -576,7 +578,7 @@ hiddenRows : String -> Literal -> Result String (List (List Cell))
 hiddenRows col lit = do
   db <- hiddenDb
   let sel = seekSelect col lit
-  runPipelineWithPlan db (planFor db sel) sel
+  mapErr display (runPipelineWithPlan db (planFor db sel) sel)
 
 test "plan: the seek property exercises real seeks, not only scans" =
   expectEqual

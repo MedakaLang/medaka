@@ -1,6 +1,7 @@
 -- | A PURE (no-IO) demo to confirm `medaka run` == `medaka build`+run
 --   byte-identically for the render path of lib.select.
 
+import lib.dberror.{DbError}
 import lib.select.{
   Literal,
   selectFrom,
@@ -15,7 +16,7 @@ import lib.select.{
   eLitI,
 }
 
-renderShowLocal : Result String (String, List Literal) -> String
+renderShowLocal : Result DbError (String, List Literal) -> String
 renderShowLocal (Err e) = "ERR \{e}"
 renderShowLocal (Ok (sql, _)) = sql
 

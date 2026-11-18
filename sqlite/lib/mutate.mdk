@@ -326,7 +326,7 @@ deleteRows : Table ->
 deleteRows t rows whereExpr = do
   _ <- refuseSubquery whereExpr
   _ <- writableTable t
-  pred <- compilePred (tableResolver t) whereExpr
+  pred <- mapErr display (compilePred (tableResolver t) whereExpr)
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
@@ -406,7 +406,7 @@ updateRows t rows assigns whereExpr = do
   let lookup = tableResolver t
   _ <- refuseAliasAssign t assigns
   idxedAssign <- resolveAssigns target lookup assigns []
-  pred <- compilePred lookup whereExpr
+  pred <- mapErr display (compilePred lookup whereExpr)
   applyUpdate t pred idxedAssign rows
 
 -- Refuse if any Assign targets the rowid-alias column: it is the rowid, and
@@ -439,7 +439,7 @@ resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
     go [] acc = Ok (reverse acc)
     go ((Assign col rhs) :: rest) acc = match target col
       None => Err "update: unknown column: \{col}"
-      Some idx => match compileValue lookup rhs
+      Some idx => match mapErr display (compileValue lookup rhs)
         Err e => Err e
         Ok g => go rest ((idx, g) :: acc)
 

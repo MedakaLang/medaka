@@ -48,6 +48,7 @@
 --     COUNT = 0.  SUM stays integral until a float value appears.
 
 import lib.sqlite.{Db}
+import lib.dberror.{DbError}
 import lib.rowtype.{RowType}
 import lib.select.{
   SqlExpr(..),
@@ -249,5 +250,5 @@ findAggByName (a :: rest) name =
 --   in behaviour to the old standalone executor — it is now the unified
 --   `lib.select.query` running the lowered `Select`.
 export
-queryAgg : Db -> AggQuery -> RowType a -> Result String (List a)
+queryAgg : Db -> AggQuery -> RowType a -> Result DbError (List a)
 queryAgg db q rt = query db (toSelect q) rt

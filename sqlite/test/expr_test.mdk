@@ -6,8 +6,11 @@
 -- Run with: `medaka test sqlite/test/expr_test.mdk` from the sqlite project root.
 
 import test.{expectEqual, expectAll, expectErrContains}
-import test.dbfix.{q}
+import test.dbfix.{q, qErr, qErrAs}
+import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
+import lib.rowtype.{tInt}
+import lib.select.{selectFrom, render}
 
 -- ── LIKE / NOT LIKE ────────────────────────────────────────────────────────
 test "LIKE suffix '%e'" =
@@ -220,3 +223,59 @@ test "a bare column outside GROUP BY is refused, an unknown name is the unknown 
       "unknown column: nosuch"
       (q "SELECT count(*), nosuch + 1 FROM users"),
   ]
+
+-- ── the class of what the engine refuses (`lib.select` answers a `DbError`) ──
+-- The class is the table's: `sqlite3` refuses a wrong statement (SqlError), runs
+-- one this library declines (Unsupported), and a decoder refusal is a Mismatch.
+test "an unknown name, a bad arity or an out-of-range term is a SqlError" = expectAll
+  [
+    expectEqual
+      (Some (SqlError "compilePred: unknown column: nosuch"))
+      (qErr "SELECT nosuch FROM users"),
+    expectEqual
+      (Some (SqlError "compilePred: unknown column: nosuch"))
+      (qErr "SELECT name FROM users WHERE nosuch = 1"),
+    expectEqual
+      (Some (SqlError "table not found: nosuch"))
+      (qErr "SELECT * FROM nosuch"),
+    expectEqual
+      (Some
+        (SqlError
+          "SELECTs to the left and right of UNION do not have the same number of result columns"))
+      (qErr "SELECT id FROM users UNION SELECT id, name FROM users"),
+    expectEqual
+      (Some (SqlError "ORDER BY term out of range - should be between 1 and 1"))
+      (qErr "SELECT id FROM users ORDER BY 2"),
+    expectEqual
+      (Some (SqlError "sub-select returns 2 columns - expected 1"))
+      (qErr "SELECT id FROM users WHERE id IN (SELECT oid, uid FROM orders)"),
+  ]
+
+test "a statement the library declines but sqlite3 runs is Unsupported" = expectAll
+  [
+    expectEqual
+      (Some (Unsupported "compilePred: operand must be a column or literal"))
+      (qErr "SELECT age = 1 FROM users"),
+    expectEqual
+      (Some
+        (Unsupported
+          "SELECT * cannot be used with GROUP BY or an aggregate: list the columns"))
+      (qErr "SELECT * FROM users GROUP BY age"),
+    expectEqual
+      (Some
+        (Unsupported
+          "column 'name' must appear in the GROUP BY clause or be used in an aggregate function"))
+      (qErr "SELECT name, count(*) FROM users GROUP BY age"),
+  ]
+
+test "a refused decode is a Mismatch, a clean run has no class" = expectAll [
+  expectEqual
+    (Some (Mismatch "tInt: expected integer column, got CText \"Alice\""))
+    (qErrAs tInt "SELECT name FROM users"),
+  expectEqual None (qErr "SELECT name FROM users"),
+]
+
+test "render refuses a name it cannot write with a SqlError" =
+  expectEqual
+    (Err (SqlError "render: invalid table name: bad name"))
+    (render (selectFrom "bad name"))
