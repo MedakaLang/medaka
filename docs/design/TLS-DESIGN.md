@@ -357,6 +357,18 @@ schedule, and the record cipher. Signature verification handles only the
 server's public key, the signature and the transcript hash, so it can use
 plain variable-time arithmetic.
 
+The variable-time set is `xcrypto/vartime/`: `nat.mdk` (natural numbers),
+`sha512.mdk` (SHA-384 and SHA-512), `digest.mdk` (the hash a signature names)
+and `rsa.mdk` (RSA verification, PKCS #1 v1.5 and PSS). The directory is the
+contract (§ 3). It reaches `lib/` only through `lib/refusal.mdk`, which a
+real-tree test holds by reading the files `medaka check --json` lists for each
+module, so no export of `vartime/` can name a secret type of `lib/`. The other
+half of "only ever given public data" is not held: a `Bytes` that came from
+`lib/` (an HKDF output, the X25519 shared secret) can still be passed to
+`sha512` or to a verify function, because `Bytes` is one type. Nothing in
+`vartime/` is audited for constant time. ECDSA verification, which this row
+also lists, is not built; it needs `nat`, SHA-384 and a DER signature reader.
+
 Field arithmetic modulo 2^255 - 19 is `xcrypto/lib/field25519.mdk`: ten limbs of
 alternately 26 and 25 bits, held in `U64`, so that every limb product is one
 `U64` multiplication; the bounds table in its module doc argues that no sum or
@@ -448,6 +460,17 @@ filtered) is decided in phase 3. The RFC 8448
 traces use AES-128-GCM, so a full byte-for-byte replay waits for that suite;
 until then they check the secrets, which depend only on the hash.
 
+SHA-384 and SHA-512 are graded by Wycheproof's `hmac_sha384_test.json` and
+`hmac_sha512_test.json`, vendored from the same commit with a ledger row each
+and graded through an HMAC (RFC 2104) written in the test over the module,
+because the stdlib's HMAC is SHA-256 only and no known-answer vector is typed.
+The longest message in those suites is 255 bytes, so they reach the one-, two-
+and three-block tails of each hash, and no case has a key longer than the
+128-byte block. The RSA suites (the nine PKCS #1 v1.5 and the six PSS files)
+then grade both hashes end to end over the Wycheproof cases, with messages of
+at most 32 bytes. Their `acceptable` cases, the `DigestInfo` without NULL
+parameters, are refused.
+
 The pure layers run under the interpreter and native. A live handshake against
 real sites is a manual probe and never a gate.
 
@@ -457,7 +480,7 @@ real sites is a manual probe and never a gate.
 |---|---|---|
 | 0 | the `xcrypto` project: the boundary checker, the pinned Wycheproof vectors and their loader, a README with the claims ledger | |
 | 1 | constant-time set: HKDF, ChaCha20, Poly1305, the AEAD, X25519, with the audit harness | 0 |
-| 2 | variable-time set: natural numbers, RSA verify, ECDSA verify, SHA-384 and SHA-512 | 0 |
+| 2 | variable-time set: natural numbers, RSA verify (PKCS #1 v1.5 and PSS), SHA-384 and SHA-512 are built; ECDSA verify, P-256 and P-384, remains | 0 |
 | 3 | the `x509` project: DER, parsing, name matching, path validation, trust stores | 2 |
 | 4 | the `tls` project and its engine: records, handshake codec, key schedule, state machine | 1 |
 | 5 | drivers, `connect`, OpenSSL interoperation, manifests | 3, 4 |

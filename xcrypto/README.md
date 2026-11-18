@@ -5,7 +5,12 @@ client written in Medaka. It is a separate project, outside the stdlib, so
 nothing here reads as a recommendation to depend on it. The design, and the
 reasons for each decision, are in [docs/design/TLS-DESIGN.md](../docs/design/TLS-DESIGN.md).
 
-## Status: HKDF-SHA-256, ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD and X25519
+## Status: the constant-time set, and RSA signature verification on variable-time arithmetic
+
+Two directories hold code. `xcrypto/lib/` holds the constant-time set: HKDF-SHA-256,
+ChaCha20, Poly1305, the ChaCha20-Poly1305 AEAD and X25519. `xcrypto/vartime/`
+holds the modules that may only ever be given public data: natural numbers,
+SHA-384 and SHA-512, and RSA signature verification (see "Variable time").
 
 `xcrypto/lib/` holds eight modules: `hkdf.mdk`, HKDF-SHA-256 (RFC 5869) over the
 stdlib's HMAC; `chacha20.mdk`, ChaCha20 (RFC 8439 § 2.3 and § 2.4);
@@ -16,16 +21,21 @@ ciphers; `field25519.mdk`, arithmetic modulo 2^255 - 19; `x25519.mdk`, X25519
 (RFC 7748 § 5) over that field and the key-agreement step TLS 1.3 calls; and
 `refusal.mdk`, the `Refusal` type that the entry points of `hkdf`, `chacha20`,
 `poly1305`, `chacha20_poly1305` and `x25519` return and the length check they
-share. `xcrypto/vartime/` does not exist. Beside them is phase 0 (design § 8):
-the boundary checker that judges `lib/`, the vendored Wycheproof vectors with
-their loader, and the constant-time audit harness (design § 6) with its
+share. `xcrypto/vartime/` holds four modules: `nat.mdk`, natural numbers of
+any size; `sha512.mdk`, SHA-512 and SHA-384; `digest.mdk`, the selector of the
+hash a signature names; and `rsa.mdk`, RSA public keys and PKCS #1 v1.5 and
+PSS verification. `vartime/` reaches `lib/` only through `lib/refusal.mdk`.
+Beside them is phase 0 (design § 8):
+the boundary checker that judges `lib/` and `vartime/`, the vendored Wycheproof
+vectors with their loader, and the constant-time audit harness (design § 6) with its
 controls, among them a generated matrix that checks the harness's `-O0`
 attribution rule. The audit has been run over `lib/hkdf.mdk`, `lib/chacha20.mdk`,
 `lib/poly1305.mdk`, `lib/words.mdk`, `lib/chacha20_poly1305.mdk`,
 `lib/field25519.mdk` and `lib/x25519.mdk`, and over no other primitive.
 `lib/refusal.mdk` is not an audited module: it is in the closure of the five
 that import it, so each of their probes runs it, and every value it handles is
-a public length, size or counter.
+a public length, size or counter. No module of `vartime/` is audited, and the
+audit makes no claim about any of them.
 
 Each test file below prints its own count of tests with `medaka test <file>`.
 This README states no totals that command gives.
@@ -39,18 +49,22 @@ This README states no totals that command gives.
 | `xcrypto/lib/x25519.mdk` | X25519: `privateKeyFromBytes`, `publicKeyFromBytes`, `publicKeyBytes`, `publicKey`, `scalarMult`, `zeroCheck`, `sharedSecret` and the opaque `PrivateKey` and `PublicKey` (see "X25519") |
 | `xcrypto/lib/field25519.mdk` | arithmetic modulo 2^255 - 19 on ten limbs: `fromBytes`, `toBytes`, `add`, `sub`, `mul`, `square`, `mulSmall`, `invert`, `cswap` and the opaque `Fe`; the bounds table is in its module doc, section "Bounds" (see "Field arithmetic modulo 2^255 - 19") |
 | `xcrypto/lib/words.mdk` | little-endian `U32` words to and from bytes with every byte masked: `loadLE`, `storeLE` (see "ChaCha20"); and `isZero`, the bit that is 1 exactly when a `U32` accumulator is 0, which `tagCheck` and `zeroCheck` end in (see "ChaCha20-Poly1305", "X25519") |
-| `xcrypto/lib/refusal.mdk` | `Refusal` (`WrongLength`, `TooShort`, `OutOfRange`, `CounterExhausted`, `ZeroSharedSecret`), its `Display`, and `exactLength`, the one length check of the key, nonce and one-time-key constructors |
+| `xcrypto/lib/refusal.mdk` | `Refusal` (`WrongLength`, `TooShort`, `OutOfRange`, `NotOdd`, `CounterExhausted`, `ZeroSharedSecret`), its `Display`, and `exactLength`, the one length check of the key, nonce and one-time-key constructors. The one `lib/` file `vartime/` loads |
+| `xcrypto/vartime/nat.mdk` | natural numbers of any size on public data: the opaque `Nat`, `zero`, `one`, `ofInt`, `fromBytesBE`, `toBytesBE`, `bitLength`, `isOdd`, `add`, `sub`, `mul`, `divMod`, `modPow` and `impl Ord Nat`; the bounds table is in its module doc, section "Bounds" (see "Natural numbers") |
+| `xcrypto/vartime/sha512.mdk` | `sha512` and `sha384` (FIPS 180-4 § 6.4 and § 6.5) (see "SHA-384 and SHA-512") |
+| `xcrypto/vartime/digest.mdk` | `HashAlg` (`Sha256`, `Sha384`, `Sha512`), `digest` and `digestLength`: the hash a signature names; SHA-256 is the stdlib's `crypto.sha256` |
+| `xcrypto/vartime/rsa.mdk` | RSA public keys and verification: the opaque `RsaPublicKey`, `publicKeyFromParts`, `modulusBits`, `verifyPkcs1v15` and `verifyPss` (see "RSA verification") |
 | `xcrypto/testkit/boundary.mdk` | the boundary checker: decides whether a project's pure directories are pure, and `xcryptoBoundary`, the instance for this project |
 | `xcrypto/testkit/compiler_view.mdk` | what the checker and the audit read: runs `medaka check`, `medaka check --json` and `medaka snapshot` on a module, reads their output, and reads a parse's `DUse` node (`Use`, `useModule`, `strOf`) |
 | `xcrypto/testkit/provenance.mdk` | the ledger check: decides whether vendored vector files are the files their ledger rows name |
-| `xcrypto/testkit/wycheproof.mdk` | the loader: reads a Wycheproof suite into typed cases; and what the vector tests share: grading, counting by verdict (`valid`, `acceptable`, `invalid`) and flag, classing a hex field by length, naming a case by its `tcId` (`caseAt`), and the public byte patterns |
-| `xcrypto/testkit/refnum.mdk` | the one test-only whole-number reference: little-endian digit lists in base 1024, which shares no width with any limb of `lib/`; `Whole`, `ofInt`, `fromBytesLE`, `toBytesLE`, `plus`, `minus`, `times`, `timesSmall`, `pow2`, `reduceMersenne` (modulo `2^k - c`), `power`, `powerNum` and `inverse`, and for `2^255 - 19` the names `p25519`, `modP25519`, `inverseP25519` and `decodeLE255` (32 bytes with bit 255 masked, not reduced); equality is the derived `Eq` of `Whole`. The Poly1305, field and X25519 tests compare against it |
-| `xcrypto/testkit/scratch.mdk` | test support: builds scratch trees, grades a `Report`, writes a project manifest, and holds `mustRefuse`, the fixture of a secret type. It shows the type has none of the interfaces a list names (`forbiddenInterfaces`: `Eq`, `Debug`, `Display`, `Hashable`; `arithmeticInterfaces`: `Num`, `Ord`), the list being a parameter, and that no module under `lib/` has an `impl` of any interface or a `deriving` for the type or for an alias of it (`implFreeIn`, read from the compiler's parse of every `.mdk` there); imported by the tests only |
+| `xcrypto/testkit/wycheproof.mdk` | the loader: reads a Wycheproof suite into typed cases; and what the vector tests share: grading, counting by verdict (`valid`, `acceptable`, `invalid`) and flag, classing a hex field by length, naming a case by its `tcId` (`caseAt`), and the public byte patterns. It also holds what the two RSA vector tests share: the RSA group reader (`rsaKeyParts`, `groupSha`), the Wycheproof hash name to `HashAlg` (`hashOf`), a group's key (`keyOf`), the grading of one RSA case under a verify function (`gradeRsaCase`), the suite row and its grading (`SuiteRow`, `gradeSuite`, `rowsCases`) and the first valid case with a message (`Sample`, `sampleOf`). It imports `vartime.digest`, `vartime.rsa` and `test`, so every module that imports `testkit.wycheproof` loads them |
+| `xcrypto/testkit/refnum.mdk` | the one test-only whole-number reference: little-endian digit lists in base 1024, which shares no width with any limb of `lib/` or `vartime/`; `Whole`, `ofInt`, `fromBytesLE`, `toBytesLE`, `plus`, `minus`, `times`, `timesSmall`, `divMod` (general quotient and remainder, shift and subtract), `pow2`, `reduceMersenne` (modulo `2^k - c`), `power`, `powerNum` and `inverse`, and for `2^255 - 19` the names `p25519`, `modP25519`, `inverseP25519` and `decodeLE255` (32 bytes with bit 255 masked, not reduced); equality is the derived `Eq` of `Whole`. The Poly1305, field and X25519 tests and `nat_test.mdk` compare against it |
+| `xcrypto/testkit/scratch.mdk` | test support: builds scratch trees, grades a `Report`, writes a project manifest, and holds `mustRefuse`, the fixture of a secret type. It shows the type has none of the interfaces a list names (`forbiddenInterfaces`: `Eq`, `Debug`, `Display`, `Hashable`; `arithmeticInterfaces`: `Num`, `Ord`), the list being a parameter, and that no module under any pure directory (`lib/` and `vartime/`) has an `impl` of any interface or a `deriving` for the type or for an alias of it (`implFreeIn`, which takes the list of directories and reads the compiler's parse of every `.mdk` there); imported by the tests only |
 | `xcrypto/testkit/ct_rows.mdk` | test support for the audit rows: reads an `Audit` (`findingsOf`, `clean`, `redAudit`, `stdoutLines`), grades the row of one audited primitive (`primitiveRow`, `primitiveRowWith`) and a mutant of a real module in a scratch copy (`mutantAudit`); imported by `constant_time_test.mdk` and `constant_time_x25519_test.mdk` |
 | `xcrypto/testkit/ct_audit.mdk` | the constant-time audit: builds a probe program against the taint shim, runs it under memcheck, reads its kept IR, and reports which findings the probe's secrets raise |
 | `xcrypto/testkit/ct_shim.c` | the taint shim the audit links into the probe's runtime object: five C functions a probe declares as externs (see "Constant time") |
-| `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `refnum_test.mdk`, `scratch_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors; `refnum_test.mdk` checks each operation against `Int` arithmetic below 2^30 and against identities above it; `scratch_test.mdk` holds the no-impl check of `scratch.mdk` over synthetic libs; `ct_audit_test.mdk` holds the harness's arms one by one, over synthetic memcheck logs, IR and stacks |
-| `xcrypto/test/boundary_test.mdk`, `xcrypto/test/vector_provenance_test.mdk` | the tests that apply the checkers to scratch trees and to the real tree |
+| `xcrypto/testkit/boundary_test.mdk`, `compiler_view_test.mdk`, `provenance_test.mdk`, `wycheproof_test.mdk`, `refnum_test.mdk`, `scratch_test.mdk`, `ct_audit_test.mdk` | each module's tests, over synthetic input and over the real vectors; `refnum_test.mdk` checks each operation, `divMod` included, against `Int` arithmetic below 2^30 and against identities above it; `wycheproof_test.mdk` also holds the RSA reader and the lifted RSA grading helpers; `scratch_test.mdk` holds the no-impl check of `scratch.mdk` over synthetic libs, in one pure directory and in a second; `ct_audit_test.mdk` holds the harness's arms one by one, over synthetic memcheck logs, IR and stacks |
+| `xcrypto/test/boundary_test.mdk`, `xcrypto/test/vector_provenance_test.mdk` | the tests that apply the checkers to scratch trees and to the real tree; `boundary_test.mdk` also holds the real-tree test of what each `vartime/` module loads of `lib/` and its control (see "Variable time") |
 | `xcrypto/test/refusal_test.mdk` | `exactLength` over every length, and the one place the text of each `Refusal` is pinned |
 | `xcrypto/test/constant_time_test.mdk` | the audit's controls: scratch subjects C1 to C19, each built and run under memcheck, each seen to raise (or not raise) the finding it exists for; the `HKDF`, `Words`, `ChaCha20`, `Poly1305` and `AEAD` rows, the audit over the five audited `lib/` modules; and two mutants of the real modules, `ChaCha20 mutant` and `HKDF mutant` |
 | `xcrypto/test/constant_time_x25519_test.mdk` | the audit over the two modules of the X25519 family, in a file of its own so the ladder's cost stays out of the one above: the `Field25519` and `X25519` rows, and two mutants of each real module (see "Field arithmetic modulo 2^255 - 19" and "X25519") |
@@ -68,13 +82,44 @@ This README states no totals that command gives.
 | `xcrypto/test/aead_vectors_test.mdk` | grades every case of `chacha20_poly1305_test.json` through the loader: the valid ones `seal` to `ct ++ tag` and `open` back to `msg`, the `InvalidNonceSize` ones are refused by `aeadNonceFromBytes`, the rest by `open`; holds the hostile-input tests and the must-refuse fixture for `AeadKey` and `AeadNonce` |
 | `xcrypto/test/field25519_test.mdk` | grades `lib/field25519.mdk` against `testkit.refnum`: every operation over public patterns and over the extreme elements the bounds table admits, `toBytes . fromBytes` for every encoding class, `invert`, `cswap` under masks 0 and all ones and under masks that mix limbs when read whole; holds the must-refuse fixture for `Fe` |
 | `xcrypto/test/x25519_vectors_test.mdk` | grades every case of `x25519_test.json` through the loader under the verdict mapping of "X25519", an independent X25519 over `testkit.refnum` on a stride of the cases and on constructed keys, the hostile-input tests, `zeroCheck` over each single non-zero byte, and the must-refuse fixture for `PrivateKey` and `PublicKey` |
+| `xcrypto/test/nat_test.mdk` | grades `vartime/nat.mdk` against `testkit.refnum` over public patterns of 0 to 8192 bits and all-ones values, every operation over every pair; holds the constructed divisions that reach algorithm D's add-back and double correction, `modPow` at 2048 bits, and the domain table of every export (see "Natural numbers") |
+| `xcrypto/test/sha512_vectors_test.mdk` | grades `vartime/sha512.mdk` through a test-local HMAC against every case of `hmac_sha384_test.json` and `hmac_sha512_test.json`, and holds that `vartime/digest.mdk` selects the hash it names (see "SHA-384 and SHA-512") |
+| `xcrypto/test/rsa_pkcs1_vectors_test.mdk` | grades `verifyPkcs1v15` against the nine `rsa_signature_*` suites, and holds the domain table of `publicKeyFromParts` and `verifyPkcs1v15` (see "RSA verification") |
+| `xcrypto/test/rsa_pss_vectors_test.mdk` | grades `verifyPss` against the six `rsa_pss_*` suites, asserts every group's `sLen` and `mgfSha`, and holds the PSS domain rows (see "RSA verification") |
 | `xcrypto/test/VECTORS.toml` | the ledger of the vendored vectors |
-| `xcrypto/test/vectors/wycheproof/` | the vendored Wycheproof suites (`ls` lists them) and their `LICENSE` |
+| `xcrypto/test/vectors/wycheproof/` | the vendored Wycheproof suites and their `LICENSE`; the table under "The vendored suites" names what reads each |
 
 The Wycheproof vectors are at upstream commit
 `65ca494727a52944c204441c860b039e6786b99b` of `C2SP/wycheproof`, directory
 `testvectors_v1`, under Apache 2.0. The licence is vendored beside them, as
 `xcrypto/test/vectors/wycheproof/LICENSE`.
+
+### The vendored suites
+
+Each file's case count is its `numberOfTests`, which
+`xcrypto/testkit/wycheproof_test.mdk` holds equal to the cases the loader
+reads:
+
+```sh
+grep -H '"numberOfTests"' xcrypto/test/vectors/wycheproof/*.json
+```
+
+The ledger, `xcrypto/test/VECTORS.toml`, has a row for each file and for the
+`LICENSE`. The table gives, for each family of files, what reads it and the sum of
+its files' `numberOfTests` lines; no total over the families is stated.
+
+| Files | Cases | Read by |
+|---|---|---|
+| `hkdf_sha256_test.json` | 86 | `hkdf_vectors_test.mdk` |
+| `chacha20_poly1305_test.json` | 325 | `chacha20_vectors_test.mdk`, `poly1305_vectors_test.mdk`, `aead_vectors_test.mdk` |
+| `x25519_test.json` | 518 | `x25519_vectors_test.mdk` |
+| `hmac_sha384_test.json`, `hmac_sha512_test.json` | 174 each | `sha512_vectors_test.mdk` |
+| the nine `rsa_signature_{2048,3072,4096}_sha{256,384,512}_test.json` | 2330 | `rsa_pkcs1_vectors_test.mdk` |
+| the six `rsa_pss_*_test.json` | 785 | `rsa_pss_vectors_test.mdk` |
+| `ecdsa_secp256r1_sha256_test.json`, `ecdsa_secp384r1_sha384_test.json` | 484 and 504 | no test; the loader tests and the ledger read them |
+
+The ECDSA suites are vendored for the phase that verifies ECDSA, which is not
+built.
 
 ## Running the tests
 
@@ -104,7 +149,7 @@ of `xcrypto/testkit/ct_audit_test.mdk` runs `valgrind --version` and
 `clang --version` before it names a tool that does not exist, so it fails
 without those two as well. No other test of that file spawns anything.
 
-Four files are slow. `xcrypto/test/constant_time_test.mdk` builds its
+Some files are slow. `xcrypto/test/constant_time_test.mdk` builds its
 toolchain once per test, so a single control runs alone with `--filter`, for
 example `MEDAKA_ROOT="$PWD" ./medaka test --filter C8 xcrypto/test/constant_time_test.mdk`
 or `--filter HKDF:`, `--filter Words`, `--filter ChaCha20:`, `--filter Poly1305`,
@@ -115,17 +160,29 @@ and `--filter "X25519 mutant"`; `xcrypto/test/ct_matrix_test.mdk` with
 `xcrypto/test/x25519_vectors_test.mdk` is slow because of its reference, and
 `--filter "every case of x25519_test.json"` runs the 518 cases of the library
 without it, `--filter "the reference reproduces"` the stride of 144 of the reference, and
-`--filter must-refuse` the fixture. The wall times below were each measured
-once, one file after another, on a 12-core box (shared with other work: its
-load average was 2.7 to 5 over the run, so not a quiet-box figure), including
-`medaka test`'s own compile of the file:
+`--filter must-refuse` the fixture. `xcrypto/test/nat_test.mdk` spends most of
+its time in the reference's `modPow`, and `--filter "modPow at 2048"` runs those
+five tests alone. `xcrypto/test/rsa_pkcs1_vectors_test.mdk` runs one suite with
+`--filter rsa_signature_2048_sha256` and the key and signature rows with
+`--filter publicKeyFromParts` and `--filter verifyPkcs1v15`;
+`xcrypto/test/rsa_pss_vectors_test.mdk` one suite with `--filter rsa_pss_4096_sha512`.
+`xcrypto/test/boundary_test.mdk` runs the two real-tree tests, the arm and the
+closure test, with `--filter "real tree"`. The wall times below were each
+measured once, one file after another, on a 12-core box (shared with other
+work: its load average was 6.1 at the start of the run and 2.8 at its end, so
+not a quiet-box figure), including `medaka test`'s own compile of the file:
 
 | File | Wall time |
 |---|---|
-| `xcrypto/test/constant_time_test.mdk`, the whole file | 265 s |
-| `xcrypto/test/constant_time_x25519_test.mdk`, the whole file | 76 s |
+| `xcrypto/test/constant_time_test.mdk`, the whole file | 254 s |
+| `xcrypto/test/constant_time_x25519_test.mdk`, the whole file | 71 s |
 | `xcrypto/test/ct_matrix_test.mdk`, the whole file | 34 s |
-| `xcrypto/test/x25519_vectors_test.mdk`, the whole file | 67 s |
+| `xcrypto/test/x25519_vectors_test.mdk`, the whole file | 26 s |
+| `xcrypto/test/nat_test.mdk`, the whole file | 33 s |
+| `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the whole file | 28 s |
+| `xcrypto/test/rsa_pss_vectors_test.mdk`, the whole file | 12 s |
+| `xcrypto/test/boundary_test.mdk`, the whole file | 46 s |
+| `xcrypto/test/sha512_vectors_test.mdk`, the whole file | 2 s |
 
 Another box or another load moves those figures. The harness is the cost of
 one more primitive, because each adds a row that builds and runs two probe
@@ -139,7 +196,9 @@ directory is pure when no module under it performs or names a host effect.
 `xcryptoBoundary` makes `lib/` and `vartime/` pure and allows them no host label
 at all. It lets `lib/` load files from `lib/`, and `vartime/` from `lib/` and
 `vartime/`. It fences `lib/` off from `vartime/` and from `testkit/`, and
-`vartime/` off from `testkit/`.
+`vartime/` off from `testkit/`. The checker lets `vartime/` load any `lib/`
+module. The narrower rule that it loads only `lib/refusal.mdk` is not the
+checker's; a real-tree test holds it (see "Variable time").
 
 The checker reads the compiler's own view of each pure module, and has no lexer
 for source of its own:
@@ -231,7 +290,7 @@ address chosen by a secret. The rules are those of
   and `Ord`, so `+` and `<` on them fail too), a scratch project holding the
   real modules refuses each misuse and accepts it once the type is given the
   impl. And for every interface at all, the compiler's parse of each `.mdk`
-  under `lib/` has no `impl` whose head names the type, whether written
+  under `lib/` and `vartime/` has no `impl` whose head names the type, whether written
   qualified, nested in a tuple or a `List`, as a bare type variable or through
   a `type` alias of it (an alias of an alias, and an alias declared in another
   module included), and no `deriving` on its `data`. That check is the
@@ -600,7 +659,7 @@ branch on a public `Int` as `bytes[i]` has; no test holds that panic.
 
 `field25519_test.mdk` reaches the module only through its exports, since a
 `*_test.mdk` sibling under `lib/` would turn the real-tree row below red (the
-arm counts every `.mdk` under `lib/` and the checker skips siblings). It
+arm counts every `.mdk` under `lib/` and `vartime/` and the checker skips siblings). It
 computes each element's value modulo `p` beside it with `testkit.refnum`,
 which shares no limb width, carry chain or fold with the library, and grades
 an element by `toBytes` against the reference's canonical encoding:
@@ -747,7 +806,7 @@ ZeroSharedSecret` for `u` of 0, 1, `p`, `p + 1`, `2^255` and `2^255 + 1`, and
 the reference's value for each of the six other constructed `u`. The
 must-refuse fixture holds that `==`, `debug`, interpolation, `hash`, `+` and
 `<` of a `PrivateKey` and of a `PublicKey` fail `medaka check`, and that no
-module of `lib/` has an `impl` or a `deriving` for either, or for an alias of
+module of `lib/` or `vartime/` has an `impl` or a `deriving` for either, or for an alias of
 either.
 
 The constant-time claim is the `X25519` row of
@@ -774,10 +833,14 @@ Every refusal of a `lib/` entry point is a `Refusal` of `lib/refusal.mdk`, not a
 `String`: `WrongLength what wanted got` (`keyFromBytes`, `nonceFromBytes`,
 `oneTimeKeyFromBytes`, the two AEAD constructors and the two X25519 key
 constructors, through `exactLength`), `TooShort what least got`
-(`prkFromBytes`), `OutOfRange what lo hi got` (`expand`),
+(`prkFromBytes`), `OutOfRange what lo hi got` (`expand`, and the bit length of
+an RSA modulus or exponent, and an exponent below 3, in
+`vartime/rsa.mdk`'s `publicKeyFromParts`), `NotOdd what` (an even RSA modulus
+or exponent, from `publicKeyFromParts`),
 `CounterExhausted counter blocks` (`encrypt`, `seal`) and `ZeroSharedSecret`
 (`sharedSecret`, for an all-zero result; it carries no value, and the
-refused secret is not returned with it). A caller branches on the constructor.
+refused secret is not returned with it). The verification functions of
+`vartime/rsa.mdk` return `Bool`, not a `Refusal`. A caller branches on the constructor.
 `display` gives the text, and `xcrypto/test/refusal_test.mdk` pins that text
 once, for each constructor. The vector tests and the hostile-input tests
 compare constructors with `expectEqual`, not text. Every length, size and
@@ -1043,7 +1106,7 @@ level for the blend; "Running the tests" gives the wall time.
   routes every such use through a `@noinline` entry of the audited module,
   which the walk does judge (the matrix's `ImplEntry` cells). No type of
   `lib/field25519.mdk` or `lib/x25519.mdk` has an `impl`, and the must-refuse
-  fixtures of `Fe`, `PrivateKey` and `PublicKey` hold that no module of `lib/`
+  fixtures of `Fe`, `PrivateKey` and `PublicKey` hold that no module of `lib/` or `vartime/`
   has an `impl` of any interface, or a `deriving`, for the type or an alias of
   it. A field type with `impl Num` is the case to watch.
 - **A lambda made in a lifted loop, by owner.** The kept IR files a lambda
@@ -1095,6 +1158,243 @@ level for the blend; "Running the tests" gives the wall time.
   `xcrypto/test/constant_time_x25519_test.mdk`, so a scalar multiplication's
   cost is not added to that file's; the matrix adds a file of four builds.
 
+## Variable time
+
+`xcrypto/vartime/` holds the modules that verify signatures: natural numbers,
+SHA-384 and SHA-512, the hash selector and RSA. Signature verification handles
+the server's public key, the signature and the message, all of which are on the
+wire (design § 5.2), so these modules branch on values and loop to the length of
+their operands. The contract for the directory is design § 3: modules in
+`vartime/` may only ever be given public data. Each claim below has a row of the
+ledger, with its test and a control that was seen red.
+
+### The directory contract
+
+`vartime/` is pure in the checker's sense, like `lib/`: no module of it performs
+or names a host effect, and the real-tree arm of `xcrypto/test/boundary_test.mdk`
+lists the modules of both directories, asserts it scanned each, and finds nothing.
+
+`vartime/` reaches `lib/` only through `lib/refusal.mdk`. The checker does not
+hold this (`xcryptoBoundary` lets `vartime/` load any `lib/` module), so a
+real-tree test holds it. For each module of `vartime/` it reads the files
+`medaka check --json` lists as loaded, which is the closure of the module's
+imports, and names every file under `lib/` but `lib/refusal.mdk`. A `lib/`
+module reached through another `vartime/` module, or through a module in
+neither directory, is named as well. The test also asserts it read one view per
+listed module, so an empty directory cannot pass. Its control is a scratch
+project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak`
+imports `lib.other`, and `vartime/via` reaches `lib/other.mdk` only through
+`vartime.leak`: exactly the last two are named. A consequence is that no export
+of `vartime/` can name a type defined in `lib/` but `Refusal`, so no secret type
+of `lib/` (`Prk`, `Key`, `PrivateKey` and the rest) can appear in one.
+
+The no-impl check of the must-refuse fixtures reads both pure directories. The
+compiler accepts an `impl` of a `lib/` type written in a `vartime/` module (an
+orphan impl), so the fixtures' `implFreeIn` and `mustRefuse` read every
+directory of `xcryptoBoundary`'s `pureDirs`, and an `impl Debug PrivateKey` in a
+`vartime/` module is a finding of `x25519_vectors_test.mdk`'s `must-refuse`.
+
+What is not held:
+
+- **Public data only, as a type.** A `Bytes` that came from `lib/` (an `expand`
+  output, the X25519 shared secret) can be passed to `sha512`, `digest`,
+  `fromBytesBE`, `verifyPkcs1v15` or `verifyPss`: `Bytes` is one type, so the
+  half of the contract that says what the caller hands over is not
+  representable. Only the other half is held, that `vartime/` cannot name a
+  `lib/` secret type.
+- **Any timing property of `vartime/`.** No module of it is audited: no probe,
+  no row of `constant_time_test.mdk`, `constant_time_x25519_test.mdk` or
+  `ct_matrix_test.mdk`, none of which this work edits.
+
+### Natural numbers
+
+`vartime/nat.mdk` holds non-negative integers of any size. A `Nat` is an
+`Array Int` of limbs in base 2^24, least significant first, every limb below
+2^24 and the top limb not zero, so zero is the empty array and the derived `Eq`
+is value equality. A limb is three bytes, so reading bytes is a regrouping, and
+2^24 is not the 2^10 of `testkit.refnum`. `impl Ord Nat` compares the lengths,
+then the limbs from the top, which is right only because every export returns a
+normalised number.
+
+The exports are `zero`, `one`, `ofInt`, `fromBytesBE` (OS2IP, RFC 8017 § 4.2),
+`toBytesBE` (I2OSP, § 4.1), `bitLength`, `isOdd`, `add`, `sub`, `mul`, `divMod`
+and `modPow`, each total:
+
+| Export | Parameter values the test names | Result |
+|---|---|---|
+| `ofInt` | negative, 0, `2^62 - 1` | `None`, zero, the value |
+| `fromBytesBE` | empty, all zero bytes, leading zeros then a value, 1025 bytes | zero, zero, the value, the value |
+| `toBytesBE` | width -1, 0 for zero and for one, exactly the length, one byte short, longer | `None`, `Some` empty and `None`, the bytes, `None`, left-padded with zeros |
+| `sub` | `a < b`, `a = b`, `a > b` | `None`, zero, the difference |
+| `divMod` | divisor zero, one, `a < b`, `a = b`, one limb, many limbs with top limb 1 and with top limb the maximum | `None`, `(a, 0)`, `(0, a)`, `(1, 0)`, and the reference's quotient and remainder |
+| `modPow` | `m = 0`, `m = 1`, even `m`, `e = 0`, base `>= m`, base 0 | `None`, zero, the reference's value, `1 mod m`, the reference's value, zero |
+
+`toBytesBE` has no cap on the width it is given: it allocates that many bytes.
+RSA passes the key's byte length, at most 1024.
+
+**The bound.** `Int` is 63 bits and its `+`, `-` and `*` panic on overflow. The
+"Bounds" table of the module doc derives, row by row, that the widest value any
+operation forms is below 2^49, and that no row depends on an operand's length,
+because a carry is passed from column to column and never summed over a row.
+The longest result is a product, so for operands of up to 2^56 limbs no `Int`
+operation overflows; RSA's largest modulus, 8192 bits, is 342 limbs. This is an
+argument written in a comment (see "What is not claimed").
+
+**Division** is Knuth's algorithm D (TAOCP vol. 2, § 4.3.1): a one-limb divisor
+by short division; otherwise both operands are scaled so that the divisor's top
+limb is at least 2^23, each quotient limb is estimated from the top limbs (D3,
+with a correction), the product is subtracted (D4) and, when the estimate was
+one too large, the divisor is added back (D6). The add-back's probability is
+near 2 / 2^24, so random operands do not reach it, and the pattern operands of
+the pair tests do not either (a control below shows it). The test builds the pair
+that takes it: for `n >= 3` limbs, with `B = 2^24`, `v = 2^23 B^(n-1) + (B - 1)`
+and `u = B^n`. D3 estimates 2 and no correction applies, but `2v > u`, so the
+quotient is 1 and only D6 makes it so. The test runs `n` of 3, 4, 86 and 171,
+each shifted left by 0, 5 and 35 bits. A second pair, `u = (2^23 - 1) B^3` and
+`v = 2^23 B^2 + (B - 1) B`, takes D3's correction twice: the estimate is
+`B - 2` and the quotient `B - 4`. `modPow` is left-to-right square and multiply,
+each product reduced by `divMod`'s remainder; an even modulus takes the same
+path.
+
+**Cost**, measured natively by the module doc: one `modPow` of a full-size odd
+modulus and base takes about 5 ms at 2048 bits with `e = 65537` and about 20 ms
+at 4096 bits; with an exponent of the modulus's size it takes about 1 s and about
+7 s. A verification with `e = 65537` costs the first pair of figures; the key
+bound admits an exponent of up to 33 bits, which is not measured.
+
+**The oracle.** `testkit/refnum.mdk` gained general division, `divMod`: shift and
+subtract, each quotient digit found bit by bit, estimating nothing, so it has no
+correction step to get wrong. Its `times` sums a product's columns before one
+carry pass and its remainder is an array updated in place, which keeps a
+2048-bit modular power within seconds; those two rewrites changed the oracle that
+the Poly1305, field and X25519 tests also use, and their rows are unchanged.
+`nat_test.mdk` builds every operand twice, as a `Nat` from the bytes and as a
+`Whole` from the bytes reversed, and compares results through `toBytesBE`. The
+operands are public patterns of 0 to 8192 bits at the limb edges, all-ones
+values of whole limbs (each limb `B - 1`) and powers of two, and each operation
+is checked over every pair.
+
+### SHA-384 and SHA-512
+
+`vartime/sha512.mdk` is FIPS 180-4 § 6.4 and § 6.5 over `U64`, which wraps as
+the standard requires; `sha384` is the same compression from SHA-384's own
+initial hash value, cut to six words. The 80 round constants and the two initial
+values are spec constants written once, with the section they come from, in the
+source. A message must be under 2^59 bytes, because its bit count is an `Int`.
+`vartime/digest.mdk` is `HashAlg` (`Sha256`, `Sha384`, `Sha512`), `digest` and
+`digestLength`; SHA-256 is the stdlib's `crypto.sha256`.
+
+They are graded by Wycheproof's `hmac_sha384_test.json` and
+`hmac_sha512_test.json`, vendored from the pinned commit by download and never
+typed, with a ledger row each. `sha512_vectors_test.mdk` computes HMAC (RFC
+2104) with a five-line function of its own over each hash. A `valid` case holds
+when the case's `tag` is a prefix of the MAC and its length is the group's
+`tagSize` in bits (the suites truncate), and an `invalid` case holds when it is
+not. The counts are asserted per suite: 174 cases, 66 `valid`, 0 `acceptable`,
+108 `invalid`, flags `Pseudorandom` 66 and `ModifiedTag` 108. The longest
+message of any case is 255 bytes, so the longest input either hash sees is 383
+bytes (the 128-byte key block and the message), which is three blocks.
+
+A key longer than the 128-byte block is held by no case (the longest key is 65
+bytes), so the hash-down branch of the test's own HMAC is not exercised; it is
+test code, not the module. SHA-384's initial value is held only by the
+`hmac_sha384` cases.
+
+### RSA verification
+
+`vartime/rsa.mdk` takes a modulus and an exponent, as unsigned big-endian bytes
+with leading zero bytes allowed, and gives `Result Refusal RsaPublicKey`. The
+key is opaque; it holds `n`, `e` and `k`, the byte length of `n`. DER keys are
+not read: the key is built from the two byte strings the suites give.
+`publicKeyFromParts` refuses a modulus of fewer than 2048 or more than 8192
+bits (`OutOfRange "an RSA modulus in bits" 2048 8192 bits`), an even modulus
+(`NotOdd "an RSA modulus"`), an exponent of more than 33 bits, one below 3
+(`OutOfRange "an RSA public exponent" 3 8589934591 value`) and an even one
+(`NotOdd "an RSA public exponent"`), in that order. The bounds are ring's
+(`RSA_PKCS1_2048_8192_*`), and they bound the work a hostile key can cause: the
+largest `modPow` is an 8192-bit modulus with a 33-bit exponent. The suites'
+`e = 3` keys are accepted. `NotOdd` is the one constructor `lib/refusal.mdk`
+gained; its text is pinned in `refusal_test.mdk`.
+
+`verifyPkcs1v15 alg key msg sig` and `verifyPss alg key msg sig` take the
+message, never a digest, and return `Bool`: every refusal is `False`, with no
+reason. The hash is named by the caller; no `AlgorithmIdentifier` is read.
+
+**PKCS #1 v1.5** is RFC 8017 § 8.2.2 as encode-and-compare. The signature must be
+exactly `k` bytes, else `False`; `s < n`, else `False`; `m = s^e mod n`;
+`EM = I2OSP(m, k)`; the answer is whether `EM` equals `00 01 ff...ff 00 T`, where
+`T` is the `DigestInfo` of RFC 8017 § 9.2 note 1 with NULL parameters (one fixed
+prefix per hash, with its citation) followed by the message's digest. Nothing in
+`EM` is parsed, so a padding with BER lengths, a `DigestInfo` without its NULL
+parameters, trailing bytes and garbage cannot match. The wycheproof verdict maps
+as `valid` to `True`, `acceptable` to `False` and `invalid` to `False`. The 9
+`acceptable` cases, one per suite, are flagged `MissingNull`: the `DigestInfo`
+without NULL parameters. They are refused, and counted.
+
+**PSS** is RFC 8017 § 8.1.2 over § 9.1.2 with `emBits = modBits - 1` and MGF1 of
+§ B.2.1 counting from 0. The salt length is the hash length and MGF1 runs over
+the same hash as the signature, as RFC 8446 § 4.2.3 requires of
+`rsa_pss_rsae_*` and `rsa_pss_pss_*`. Nothing selects another salt length or
+another MGF1 hash. The test asserts that every group of the six suites names
+exactly these parameters (`sLen` equal to the hash length, `mgfSha` equal to
+`sha`), so a re-pinned suite with another group is a failure, not a skipped
+group.
+
+Cases by suite (each file's cases are asserted by verdict, and the test asserts
+the counts of eight flags for the PKCS #1 suites and four for the PSS suites):
+
+| PKCS #1 v1.5 suite | Cases | `valid` | `acceptable` | `invalid` |
+|---|---|---|---|---|
+| `rsa_signature_2048_sha256` | 259 | 9 | 1 | 249 |
+| `rsa_signature_2048_sha384` | 258 | 7 | 1 | 250 |
+| `rsa_signature_2048_sha512` | 259 | 8 | 1 | 250 |
+| `rsa_signature_3072_sha256` | 259 | 8 | 1 | 250 |
+| `rsa_signature_3072_sha384` | 259 | 7 | 1 | 251 |
+| `rsa_signature_3072_sha512` | 260 | 8 | 1 | 251 |
+| `rsa_signature_4096_sha256` | 258 | 7 | 1 | 250 |
+| `rsa_signature_4096_sha384` | 259 | 7 | 1 | 251 |
+| `rsa_signature_4096_sha512` | 259 | 7 | 1 | 251 |
+| the nine together | 2330 | 68 | 9 | 2253 |
+
+| PSS suite | Cases | `valid` | `invalid` |
+|---|---|---|---|
+| `rsa_pss_2048_sha256_mgf1_32` | 108 | 63 | 45 |
+| `rsa_pss_2048_sha384_mgf1_48` | 141 | 95 | 46 |
+| `rsa_pss_3072_sha256_mgf1_32` | 108 | 63 | 45 |
+| `rsa_pss_4096_sha256_mgf1_32` | 108 | 63 | 45 |
+| `rsa_pss_4096_sha384_mgf1_48` | 141 | 95 | 46 |
+| `rsa_pss_4096_sha512_mgf1_64` | 179 | 132 | 47 |
+| the six together | 785 | 511 | 274 |
+
+Both tables are the numbers the two vector tests assert; a test fails when a
+suite's counts differ, so a suite that loads empty cannot pass. No signature is
+made anywhere in these tests, so a message of 300 bytes is only ever refused,
+and the domain rows build their signatures from a vendored valid case: every
+length around `k` (`k - 1`, `k`, and `k + 1` with a leading zero, value
+preserved), the values `n`, `n + 1`, `n - 1`, 0, 1 and all ones, a valid
+signature plus `n` where it still fits in `k` bytes, and the same signature
+under each `HashAlg` (accepted only for the hash it was made with).
+
+**What the vectors do not reach.** The signature lengths of the PKCS #1 suites
+are `k`, 0 and 6 bytes: no suite holds a signature of length `k + 1`, `k - 1` or
+`k ± 2`. The case "the signature is 2 bytes too long" is `k` bytes long, with two
+zero bytes at its end. The only held check of the length rule is therefore the
+constructed `k + 1` row (R-M1 below). The PKCS #1 encoding has no separate "at
+least 8 bytes of padding" test: `PS` is `k - |T| - 3` bytes, at least 170 for
+every key the constructor accepts (`k = 256` and SHA-512), so the minimum is
+implied by the key bound and is not a check that a mutation can remove. The
+`ShortPadding` case is refused because its first bytes differ from `00 01`.
+
+**The interpreter.** The vector tests run natively only. One spot check was made
+outside the tests: `medaka run` of a one-file program with one 2048-bit key and
+the valid case `tcId 2` of `rsa_signature_2048_sha256_test.json` (hex read from
+the suite by a script), three verifies (the case, the same signature under
+another hash, the signature against another message), printed `True`, `False`,
+`False`, and the native build printed the same lines. `medaka run` took 9.96 s
+including its front end (stdlib prelude, `vartime.*`, parse and check); the
+native run took 0.005 s. The interpreter figure was not split between the front
+end and the three verifies. The program is not in the repository.
+
 ## Claims ledger
 
 One row per claim that holds now. The test file is where it is checked. The
@@ -1102,7 +1402,7 @@ control is a change, made to a copy of the code or to the data, that turns the
 test red; each was run red and reverted when the test was written. A claim
 with no row below is not made. `K<n>` is the title prefix of a test in
 `xcrypto/test/boundary_test.mdk`; the other tests of that file are the two pins,
-a pin-reader test, a walk test and the real-tree test. `C<n>` is the title
+a pin-reader test, a walk test, the real-tree arm, the closure test and its control. `C<n>` is the title
 prefix of a test in `xcrypto/test/constant_time_test.mdk`, C1 to C19; the other
 tests of that file are the `HKDF` test and its tails test, the `Words`,
 `ChaCha20`, `Poly1305` and `AEAD` tests, and the two mutants of the real
@@ -1134,20 +1434,22 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 | The scratch directory a module's parse is rendered into is removed once the parse is read, and when the snapshot rendered nothing (a compiler that does not exist, which exits 127). K64. | `xcrypto/test/boundary_test.mdk` | the directory kept: K64 goes red. |
 | A directory the boundary names whose canonical path is empty or relative is a finding, because such a prefix would admit or fence nothing, or everything. One test of the sibling, over `importFindings` and `fenceFindings`. | `xcrypto/testkit/boundary_test.mdk` | the finding dropped: that test goes red. An empty prefix matching every file: that test goes red. |
 | `xcryptoBoundary` fences `lib/` from `vartime/` and `testkit/`, and `vartime/` from `testkit/`. | `xcrypto/test/boundary_test.mdk` | `fences` emptied: K21, K34, K36 and K51 go red. |
-| `xcryptoBoundary` lets `vartime/` load `lib/`. K39, K51, K52. | `xcrypto/test/boundary_test.mdk` | `lib` dropped from `vartime`'s `imports` row: K39, K51 and K52 go red. |
+| `xcryptoBoundary` lets `vartime/` load `lib/`. K39, K51, K52. The narrower rule, `lib/refusal.mdk` only, is the closure row below. | `xcrypto/test/boundary_test.mdk` | `lib` dropped from `vartime`'s `imports` row: K39, K51 and K52 go red. |
 | `xcryptoBoundary` leaves `Arbitrary` off its vetted list, because its `arbitrary` is `Unit -> <Rand> a`. K37. | `xcrypto/test/boundary_test.mdk` | `"Arbitrary"` added to `pureIfaces`: K37 and pin 1 go red. |
 | Pin 1: only `stdlib/core.mdk` declares an interface, its interfaces are exactly `pureIfaces` plus `Arbitrary`, and only `Arbitrary`'s declaration names a host label, which is `Rand`. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | `"Generic"` dropped from `pureIfaces`: pin 1 goes red. A stdlib module added that declares an interface: pin 1 goes red. `display : a -> <Stdout> String` in a copy of `core.mdk`: pin 1 goes red. |
 | Pin 2: no stdlib `data`, `newtype` or `type` declaration writes a host label in a row, and exactly five of them write a row at all. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | a stdlib module added that holds `type Probe = Unit -> <Clock> Int`: pin 2 goes red. `@deprecated "x"` over `export type Hidden = Unit -> <Clock> Float` added to a copy of a stdlib module: pin 2 goes red. |
 | The pins' own readers see an interface and a type declaration under an attribute, and under two stacked attributes. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. The reader stripping one level only: "pin readers" goes red. |
 | `checkBoundary` is an `Err` when the project has no `medaka.toml` under the root, so a wrong root cannot read as absent pure directories. K40. | `xcrypto/test/boundary_test.mdk` | the manifest test replaced by a test that the project directory exists: K40 goes red. |
-| `xcrypto/lib` holds exactly the `.mdk` modules the real-tree arm names (today `lib/chacha20.mdk`, `lib/chacha20_poly1305.mdk`, `lib/field25519.mdk`, `lib/hkdf.mdk`, `lib/poly1305.mdk`, `lib/refusal.mdk`, `lib/words.mdk` and `lib/x25519.mdk`), the checker scans that many and finds nothing in them, and `xcrypto/vartime` does not exist. A slice that adds a module to `lib/` adds its name to the arm's list. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. |
+| `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (today in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. A slice that adds a module to either directory adds its name to the arm's list. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A new `vartime/` module the list does not name (B-M3): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/impl_probe.mdk", ...]`, and the closure test below goes red too (`expected Ok 4 but got Ok 5`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk` or `vartime/rsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding. |
+| Every `vartime/` module loads no file under `lib/` but `lib/refusal.mdk`, read from the files `medaka check --json` lists for the module, and the test read one view per listed module. The test's control is a scratch project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak` imports `lib.other` and `vartime/via` reaches `lib/other.mdk` only through `vartime.leak`: exactly the last two are named. | `xcrypto/test/boundary_test.mdk`, the tests "real tree: every vartime module loads no lib file but lib/refusal.mdk" and "closure control: a lib file other than refusal is named, directly and through another vartime module" | `import lib.x25519.{publicKey}` added to `vartime/digest.mdk` (B-M1): the real-tree test goes red (`vartime/digest.mdk` loads `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`), and the arm above stays green, since the checker allows `vartime/` to load `lib/`. The same import in `vartime/nat.mdk` and in `vartime/rsa.mdk`: the same test goes red. |
+| The no-impl check reads every pure directory: an `impl` of any interface for a secret type of `lib/`, or for an alias of one, written in a `vartime/` module is a finding, though the compiler accepts it (`medaka check` of such a module exits 0). `implFreeIn` takes the list of directories, `mustRefuse` passes `lib/` and `vartime/` derived from `xcryptoBoundary`'s `pureDirs`, and a directory that does not exist is a finding. | `xcrypto/testkit/scratch_test.mdk`, the tests "implFreeIn: an impl of the type in a second pure directory", "implFreeIn: an impl for an alias of the type in a second pure directory", "implFreeIn: a second pure directory without an impl of the type is clean", "implFreeIn: a second pure directory that does not exist" and "mustRefuseIn: an impl in a second pure directory refuses a lib that is otherwise sound"; and `xcrypto/test/x25519_vectors_test.mdk`, "must-refuse" | `libParses` reading only the directory that ends `/lib`: four tests of `scratch_test.mdk` go red (16 of 20 pass): the impl and the alias impl in a second directory, the directory that does not exist, and "mustRefuseIn: an impl in a second pure directory ...". A new `vartime/` module holding `impl Debug PrivateKey` (B-M2): "must-refuse" of `x25519_vectors_test.mdk` goes red, `member 1 of 4: expected [] but got ["vartime/impl_probe: \`impl Debug\` of \`PrivateKey\`"]`. |
 | `lib/hkdf.mdk` agrees with the Wycheproof HKDF suite: all 86 cases are graded, 83 `valid` ones equal their `okm` and the 3 `invalid` ones, each flagged `SizeTooLarge` with `size` 8161, are refused with `OutOfRange "hkdf output length" 0 8160 8161`, so a refusal for another reason is a finding. The counts 86, 83, 3 and 3 are asserted, so a suite that loads empty cannot pass. Native only (see "Running the tests"). | `xcrypto/test/hkdf_vectors_test.mdk`, the test "every case of hkdf_sha256_test.json" | Expand's block counter starting at 0 (M-H1): that test goes red. `maxLength` raised to 8161 (M-H2): that test and "expand refuses" go red. The size refusal built as `TooShort "hkdf output length" 0 size`: that test and "expand refuses" go red. |
 | `expand` refuses a size below 0 or above 8160 with `OutOfRange "hkdf output length" 0 8160 size`, and gives 0 and 8160 bytes for 0 and 8160. `prkFromBytes` refuses fewer than 32 bytes with `TooShort "hkdf prk" 32 n` and accepts 32 and 100. | `xcrypto/test/hkdf_vectors_test.mdk`, the tests "expand refuses a size outside 0 to 8160 and keeps both ends" and "prkFromBytes refuses fewer than 32 bytes and accepts 32 and 100" | `maxLength = 8161`: the first goes red. `hashWidth = 0`: the second goes red. The `OutOfRange` built as `TooShort`: the first goes red. |
-| `Prk` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/hkdf.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same four uses check clean once the copy is given the four impls, so the fixture can go red. The fixture is `mustRefuse` of `xcrypto/testkit/scratch.mdk`, the one construction the vector tests share, and it also holds that the compiler's parse of every module under `lib/` shows no `impl` of any interface, and no `deriving`, for `Prk` or an alias of it. | `xcrypto/test/hkdf_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup Prk` added to the real `lib/hkdf.mdk` (an interface none of the interface lists names): that test goes red, `member 1 of 4: expected [] but got ["hkdf: `impl Semigroup` of `Prk`"]`. (`deriving Eq` does not compile, since `HmacSha256Key` has no `Eq`, so no control by `deriving` is made.) |
+| `Prk` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/hkdf.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same four uses check clean once the copy is given the four impls, so the fixture can go red. The fixture is `mustRefuse` of `xcrypto/testkit/scratch.mdk`, the one construction the vector tests share, and it also holds that the compiler's parse of every module under `lib/` and `vartime/` shows no `impl` of any interface, and no `deriving`, for `Prk` or an alias of it. | `xcrypto/test/hkdf_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup Prk` added to the real `lib/hkdf.mdk` (an interface none of the interface lists names): that test goes red, `member 1 of 4: expected [] but got ["hkdf: `impl Semigroup` of `Prk`"]`. (`deriving Eq` does not compile, since `HmacSha256Key` has no `Eq`, so no control by `deriving` is made.) |
 | `lib/chacha20.mdk` agrees with the Wycheproof ChaCha20-Poly1305 suite: all 325 cases load, and for every one of the 256 valid cases (each with a 96-bit nonce) `encrypt key nonce 1 msg` equals `ct`. The 69 invalid cases are counted, not graded. The counts 325, 256 and 69 are asserted, so a suite that loads empty cannot pass. Native only. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "every valid case of chacha20_poly1305_test.json" | one double round dropped (M-C1, `go 9`): that test goes red. One rotation amount of the quarter round changed, 16 to 12 (M-C2): that test goes red. The byte order of `storeLE` reversed, or of `loadLE`, in `lib/words.mdk`: that test goes red. |
 | The 256 valid cases cross the test by `msg` length (0: 2, 1 to 63: 111, exactly 64: 29, over 64: 114) and by flag (`Pseudorandom` 120, `Ktv` 1, `EdgeCaseCiphertext` 24), so no class is graded over zero cases. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "the valid cases cross by message length class and by flag" | the cases counted over every case, not the valid ones: that test goes red (31, 151, 29, 114 for 2, 111, 29, 114). |
 | `keyFromBytes` accepts exactly 32 bytes and `nonceFromBytes` exactly 12 (31, 33, 0 and 11, 13, 8 are `WrongLength "chacha20 key" 32 n` and `WrongLength "chacha20 nonce" 12 n`). `encrypt` accepts a message that ends at block 4294967295 and gives `CounterExhausted` for one that needs a block past it. `encrypt` of zeros is the keystream of consecutive blocks, cut to the message length. | `xcrypto/test/chacha20_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12 are the only ones accepted", "encrypt refuses a message that runs past block 4294967295" and "encrypt of zeros is the keystream of consecutive blocks, cut to the message" | `keyLength` 31: the key test goes red (and the rest of the file with it). `exactLength` comparing with `wanted + 1`: the key test, the vectors test and "encrypt refuses" go red. The counter bound raised by one: "encrypt refuses" goes red. The block counter's step dropped (`block key nonce counter` for every block): "encrypt of zeros" and the vectors test go red. |
-| `Key` and `Nonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` has an `impl` of any interface, or a `deriving`, for `Key` or `Nonce` or an alias of either. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup Key` added to the real `lib/chacha20.mdk`: that test goes red, `member 1 of 4: expected [] but got ["chacha20: `impl Semigroup` of `Key`"]`. |
+| `Key` and `Nonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for `Key` or `Nonce` or an alias of either. | `xcrypto/test/chacha20_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup Key` added to the real `lib/chacha20.mdk`: that test goes red, `member 1 of 4: expected [] but got ["chacha20: `impl Semigroup` of `Key`"]`. |
 | Constant time, HKDF: `extract` and `expand` over a tainted salt (16, 64 and 65 bytes), tainted input keying material and a tainted PRK, for outputs of 20, 32, 42 and 96 bytes, and over the rows that hash a message tail of 56 to 63 bytes (an `ikm` of 56 and 63, an `info` of 55 and 62 for block 1 and of 23 and 30 for blocks 2 and after, a salt and a PRK of 120 and 127), have no finding at `-O0` or `-O2`, every `taint` line is non-zero, and the declassified outputs equal the library's. This answers design § 8 measurement 1 for `crypto.hmac` and `crypto.sha256`, for those inputs. The outer hash is not in the class (a tail of 32). The `HKDF` test. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: extract and expand ..." | a secret `if` on the first IKM byte in `extract`: red at `-O0` (three findings in `lib.hkdf.extract`), green at `-O2` (clang makes the branch a `cmov`). A `panic` guard on a secret bit of that byte: red at `-O0` and at `-O2` (three findings each). The probe's `info` of 55 bytes written as 54: that test goes red (the `info55` `out` line differs from the library's, so a drifted probe does not match). |
 | The HKDF probe's rows reach SHA-256's two-block padding class by the lengths above: the tail, mod 64, of each message the rows hash under a key's pad block (the `ikm`; `info` and the counter byte; `T(i-1)`, `info` and the counter byte; the long salt or PRK itself) is 56 to 63. This is arithmetic on the lengths, not an observation of SHA-256's `padLength`. | `xcrypto/test/constant_time_test.mdk`, the test "HKDF: the ten added rows hash a tail of 56 to 63 bytes" | `infoLow` of 55 written as 54: that test goes red (`[55]` for `[]`). |
 | Constant time, words: `loadLE` and `storeLE` over 16 tainted bytes, loaded as four words, increased and stored in three shapes, have no finding at `-O0` or `-O2`, every one of the six `taint` lines is non-zero, and the declassified outputs equal the library's. The `Words` test. | `xcrypto/test/constant_time_test.mdk`, the test "Words: loadLE and storeLE ..." | a secret `if` on the fourth byte of a word in `loadLE`: red at `-O0` (four findings in `lib.words.loadLE`) and at `-O2` (four findings), so clang did not turn that branch into a `cmov`. A `panic` guard on that byte (`== 1`, a value the probe's bytes do not hold): red at `-O0` and at `-O2`, four findings each. The probe's input pattern changed (19 to 20): that test goes red. |
@@ -1159,32 +1461,32 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 | Twelve constructed keys and blocks, each with a chosen target tag and no typed byte, give `mac` equal to the reference and to the target. Eight reach the final carry into limb 1 (`b1 = low a1 + high b0`) and four put the final subtraction on limbs other than the suite's. Whether a given triple reaches the carry is not asserted: the mutation is the evidence. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "constructed inputs reach freeze's b0 carry and the final subtraction on other limbs" | the `b0` carry dropped (`b1 = low a1`): that test goes red on member 1 alone, the 256 vectors stay green. The reduction never subtracting (M-P2): that test goes red on member 9 as well as the subtraction test. |
 | The carry chain that adds the pad to the accumulator (`carryWords`) carries between words: dropping it makes `mac` wrong for the suite. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "every valid case of chacha20_poly1305_test.json" | the carry out of each word replaced by 0: that test goes red. |
 | `oneTimeKeyFromBytes` accepts exactly 32 bytes (31, 33 and 0 are `WrongLength "poly1305 one-time key" 32 n`), the tag has 16 bytes, and the tag of the empty message is the key's last 16 bytes (the pad, since the accumulator stays zero). | `xcrypto/test/poly1305_vectors_test.mdk`, the tests "a one-time key of 32 bytes is the only one accepted and the tag has 16" and "the tag of the empty message is the second half of the key" | M-P1 reds the empty-message test (`7e80...` for `7980...`). |
-| `OneTimeKey` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` has an `impl` of any interface, or a `deriving`, for `OneTimeKey` or an alias of it. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup OneTimeKey` added to the real `lib/poly1305.mdk`: that test goes red, `member 1 of 4: expected [] but got ["poly1305: `impl Semigroup` of `OneTimeKey`"]`. |
+| `OneTimeKey` has no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for `OneTimeKey` or an alias of it. | `xcrypto/test/poly1305_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup OneTimeKey` added to the real `lib/poly1305.mdk`: that test goes red, `member 1 of 4: expected [] but got ["poly1305: `impl Semigroup` of `OneTimeKey`"]`. |
 | Constant time, Poly1305: `mac` over a tainted one-time key and tainted messages of 0, 1, 15, 16, 17 and 64 bytes has no finding at `-O0` or `-O2`, the 12 `taint` lines are non-zero, and the declassified tags equal the library's. The `Poly1305` test. | `xcrypto/test/constant_time_test.mdk`, the test "Poly1305: mac ..." | a secret `if` on the first limb of a message block in `step` (`if U64.toIntTruncating m.l0 > 100`): red at `-O0` (findings in `lib.poly1305.step`). A `panic` guard on that limb (`== 44390821`): red at `-O0` (4 findings in `lib.poly1305.step`) and at `-O2` (4 findings). |
 | `lib/chacha20_poly1305.mdk` agrees with the Wycheproof ChaCha20-Poly1305 suite: all 325 cases load and are graded. The 256 valid cases `seal` to `ct ++ tag` and `open` it back to `msg`; the 9 `InvalidNonceSize` cases are refused by `aeadNonceFromBytes`; the other 60 invalid cases, all `ModifiedTag`, are refused by `open`. The counts 256, 9, 60 and 325, and the flag counts of the section above, are asserted, so a suite that loads empty cannot pass. Native only. | `xcrypto/test/aead_vectors_test.mdk`, the tests "every case of chacha20_poly1305_test.json" and "the cases cross by result and by flag" | M-A1, the length block of § 2.8 omitted: the first goes red (`tcId 1: seal differs from ct ++ tag`). M-A2, the padding after `aad` omitted: the first goes red. M-A3, `tagCheck` over the first 15 tag bytes only: the first goes red (`tcId 159: an invalid case opened to plaintext`), and the byte-change test too. M-A4, `open` returning the plaintext without the tag check: the first goes red (`tcId 146: an invalid case opened to plaintext`), with the byte-change test and the short-input test. |
 | `aeadKeyFromBytes` accepts exactly 32 bytes and `aeadNonceFromBytes` exactly 12 (every other length from 0 to 200 is refused with the inner constructor's `WrongLength`: `"chacha20 key"` and `"chacha20 nonce"`). A sealed input of 0 to 16 bytes under a wrong tag gives `None` from `open` and 0 from `tagCheck`. Opening is `None` after any one byte of the 87-byte sealed input, the `aad`, the key or the nonce is changed, or the last byte is removed, and `seal` then `open` is the identity over twelve length classes. | `xcrypto/test/aead_vectors_test.mdk`, the tests "a key of 32 bytes and a nonce of 12 are the only ones accepted", "a sealed input of 0 to 16 bytes under a wrong tag is refused, and tagCheck gives 0", "open returns None when any byte of the sealed input, the aad, the key or the nonce changes" and "seal then open gives the plaintext back for every length class" | M-A3 (`tagCheck` over the first 15 tag bytes only) reds the byte-change test (byte 86, the last tag byte, opens). M-A4 reds the short-input test (`Some (Bytes "")` for `None`). |
-| `AeadKey` and `AeadNonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20_poly1305.mdk`, `lib/chacha20.mdk`, `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` has an `impl` of any interface, or a `deriving`, for `AeadKey` or `AeadNonce` or an alias of either. | `xcrypto/test/aead_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup AeadKey` added to the real `lib/chacha20_poly1305.mdk`: that test goes red, `member 1 of 4: expected [] but got ["chacha20_poly1305: `impl Semigroup` of `AeadKey`"]`. |
+| `AeadKey` and `AeadNonce` have no `Eq`, `Debug`, `Display` or `Hashable`: `==`, `debug`, interpolation and `hash` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/chacha20_poly1305.mdk`, `lib/chacha20.mdk`, `lib/poly1305.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for `AeadKey` or `AeadNonce` or an alias of either. | `xcrypto/test/aead_vectors_test.mdk`, the test "must-refuse" | `impl Semigroup AeadKey` added to the real `lib/chacha20_poly1305.mdk`: that test goes red, `member 1 of 4: expected [] but got ["chacha20_poly1305: `impl Semigroup` of `AeadKey`"]`. |
 | Constant time, AEAD: `seal` over a tainted key and a tainted plaintext, and `tagCheck` over a tainted key, for plaintexts of 0, 1, 63, 64, 65 and 130 bytes and `aad` of 0, 1, 16 and 17 bytes, have no finding at `-O0` or `-O2`; the 96 `taint` lines are non-zero; and the 72 declassified `out` lines equal the library's, the verdict bits being 1 for the sealed input and 0 for the one with its last byte changed. The `AEAD` test. | `xcrypto/test/constant_time_test.mdk`, the test "AEAD: seal over a tainted key and plaintext and tagCheck over a tainted key ..." | a secret `if` in the tag check (`if U32.toInt acc > 255 then 0 else ...` in the reduction of the tag difference to a bit): red at `-O0` (2 findings in `lib.chacha20_poly1305.tagCheck`), none at `-O2`. A `panic` guard on that value (`== 77`): red at `-O0` (2 findings) and at `-O2` (2 findings). An early-exit compare (a top-level recursive function that returns at the first differing byte): red at `-O0` (2 `Conditional jump` findings in `lib.chacha20_poly1305.compareFrom`, and 48 liveness findings, the verdict bits having lost their taint) and at `-O2` (50 findings). The same early-exit compare in a `let`-bound local function `go` that returns the differing byte, so that the verdict keeps its taint: red at `-O0` by the walk alone, 2 `O0:` findings in `lib.chacha20_poly1305.differences` and no liveness finding (the first frame is a lambda of the audited module). The `-O0` case of a lifted `$lb` loop is held by C12 and the two mutants of the real modules, not by this row. |
-| `testkit.refnum`, the one test-only whole-number reference, agrees with `Int` arithmetic below 2^30 (`plus`, `times`, `timesSmall`, `minus`, `pow2`, and `reduceMersenne` of a product of two numbers below 2^30), reduces `2^255 - 19` and `2^130 - 5` to zero and `2^k` to `c`, gives `x^(p - 1) = 1` for a few public `x` under both primes, agrees with repeated `Int` multiplication for `power` and `powerNum`, gives `x * inverse x = 1` and `inverse 0 = 0`, and reads and writes little-endian bytes with the zero bytes kept; `p25519`, `modP25519`, `inverseP25519` and `decodeLE255` (bit 255 masked, no reduction) are the field of `2^255 - 19`. | `xcrypto/testkit/refnum_test.mdk` | the carry of `plusDigits` dropped: 7 of 9 tests go red. The fold constant of `reduceDigits` written `c + 1`: 6 of 9 go red. `decodeLE255` masking with 255 for 127: the `p25519` test goes red. `fromBytesLE` not reversing the bytes: the byte-order test goes red. |
+| `testkit.refnum`, the one test-only whole-number reference, agrees with `Int` arithmetic below 2^30 (`plus`, `times`, `timesSmall`, `minus`, `pow2`, and `reduceMersenne` of a product of two numbers below 2^30), reduces `2^255 - 19` and `2^130 - 5` to zero and `2^k` to `c`, gives `x^(p - 1) = 1` for a few public `x` under both primes, agrees with repeated `Int` multiplication for `power` and `powerNum`, gives `x * inverse x = 1` and `inverse 0 = 0`, and reads and writes little-endian bytes with the zero bytes kept; `p25519`, `modP25519`, `inverseP25519` and `decodeLE255` (bit 255 masked, no reduction) are the field of `2^255 - 19`. | `xcrypto/testkit/refnum_test.mdk` | the carry of `plusDigits` dropped: 8 of 11 tests go red. The fold constant of `reduceDigits` written `c + 1`: 6 of 11 go red. `decodeLE255` masking with 255 for 127: the `p25519` test goes red. `fromBytesLE` not reversing the bytes: the byte-order test and the `p25519` test go red. |
 | `lib/field25519.mdk` equals `testkit.refnum` modulo `p`: `toBytes` of each element is the reference's canonical encoding over every encoding class (values below `p`, the values `p + k` of `[p, 2^255)` for `k` from 0 to 18, and encodings with bit 255 set), over `add`, `sub` and `mul` of every ordered pair and `square`, `mulSmall` (by 0, 1, 121665 and 131071) and `invert` of each, for six public patterns and for ten extreme elements reached by chains of exports, `toBytes` is the identity below `p`, and `toBytes (add f f)` for `f = 2^255 - 1` is the encoding of 36. The lists are the test's own and each is asserted not empty; no count of them is asserted. | `xcrypto/test/field25519_test.mdk`, the tests "toBytes of fromBytes is the value modulo p for every encoding class", "toBytes of fromBytes is the identity below p", "zero and one encode as 0 and 1", "every operation equals the reference over public patterns", "every operation equals the reference over the extreme elements" and "toBytes reduces a value past 2^255" | F-M1 (the carry of limb 4 into limb 5 dropped in the multiply's chain): 7 of 11 tests go red (both grids, the past-2^255 test, both `invert` tests and both `cswap` tests). F-M2 (the fold constant 19 written 18 in one product row of `mul`): 4 of 11 (both grids and both `invert` tests). F-M3 (`toBytes` never subtracts `p`): 8 of 11, the encoding-class test among them. F-M4 (`sub` adds `p`'s limbs, not `2p`'s): two of 11 go red, the extremes test and the `cswap` mask test, which builds `0 - w`; the public-pattern grid stays green, since no public pattern reaches the underflow. F-M5 (the last squaring count 5 written 4): 3 of 11 (both grids and `invert x * x`). |
 | `invert x * x` is one for each of the six patterns, `2^255 - 1`, 1 and `p - 1`; `invert` of each of four encodings of zero (0, `p`, `2^255`, `2^255 + p`) is zero; and `cswap` under mask 0 keeps a pair of elements and under all ones exchanges it. | `xcrypto/test/field25519_test.mdk`, the tests "invert x * x is one for every non-zero x", "invert of zero is zero, for each encoding of zero" and "cswap keeps the pair under mask 0 and exchanges it under all ones" | F-M5: the `invert x * x` test goes red. F-M1: all three go red. |
 | `cswap` reads its mask by its low bit and never mixes the operands: under the masks `0x1ffffff`, 2, 3, `2^63` and `2^64 - 2`, over four operand pairs (one whose limbs 0 and 1 reach bit 25, zero with `2^255 - 1`, and two pairs of public patterns), the pair is exchanged exactly when the low bit is set and each element returned cancels itself (`w + (0 - w)` encodes zero). | `xcrypto/test/field25519_test.mdk`, the test "cswap reads any other mask by its low bit and never mixes the operands" | the low-bit reading reverted (`sel = mask`): red at mask `0x1ffffff` on the first pair. One limb, 4 and then 7, blended by the whole mask (`l7 = U64.bitAnd mask t.l7`): red each (the sprint's re-run of the same edit over each of the ten limbs found each red). The `Field25519` row keeps its probe's masks 0 and all ones through the same two operations, and is clean. |
-| `Fe` has no `Eq`, `Debug`, `Display`, `Hashable`, `Num` or `Ord`: `==`, `debug`, interpolation, `hash`, `+` and `<` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/field25519.mdk` and `lib/words.mdk` and that checks clean for an honest use (`mul` of two decoded elements). The same uses check clean once the copy is given the impls. No module under `lib/` has an `impl` of any interface, or a `deriving`, for `Fe` or an alias of it, so `impl Semigroup Fe`, an impl of an interface a `lib/` module declares, and an impl written in `lib/x25519.mdk` are refused as well as the six interfaces named. | `xcrypto/test/field25519_test.mdk`, the test "must-refuse" | `impl Display Fe` added to the real `lib/field25519.mdk`: that test goes red, `["field25519: `impl Display` of `Fe`"]`. `impl Semigroup Fe`: the same, naming `Semigroup`. `type FeAlias = Fe` with `impl Semigroup FeAlias`: red, naming `FeAlias`. An interface `Combine` declared in `lib/x25519.mdk` and `impl Combine F.Fe` there: red, `["x25519: `impl Combine` of `Fe`"]`; the `PrivateKey` fixture stays green under it, since it reads the impls of its own types. |
+| `Fe` has no `Eq`, `Debug`, `Display`, `Hashable`, `Num` or `Ord`: `==`, `debug`, interpolation, `hash`, `+` and `<` of one fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/field25519.mdk` and `lib/words.mdk` and that checks clean for an honest use (`mul` of two decoded elements). The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for `Fe` or an alias of it, so `impl Semigroup Fe`, an impl of an interface a `lib/` module declares, and an impl written in `lib/x25519.mdk` are refused as well as the six interfaces named. | `xcrypto/test/field25519_test.mdk`, the test "must-refuse" | `impl Display Fe` added to the real `lib/field25519.mdk`: that test goes red, `["field25519: `impl Display` of `Fe`"]`. `impl Semigroup Fe`: the same, naming `Semigroup`. `type FeAlias = Fe` with `impl Semigroup FeAlias`: red, naming `FeAlias`. An interface `Combine` declared in `lib/x25519.mdk` and `impl Combine F.Fe` there: red, `["x25519: `impl Combine` of `Fe`"]`; the `PrivateKey` fixture stays green under it, since it reads the impls of its own types. |
 | Constant time, field arithmetic: `fromBytes` and `toBytes` over tainted encodings (below `p`, `p + 5`, bit 255 set), `add`, `sub` and `mul` over them with an `add` result as an operand of `sub` and of `mul`, `square`, `mulSmall` by 121665, `invert` of zero and of a non-zero element, and `cswap` under a tainted mask of 0 and of all ones, have no finding at `-O0` or `-O2`; the 32 `taint` lines are non-zero; the 16 `out` lines equal the library's; `gc 0`. The `Field25519` test. | `xcrypto/test/constant_time_x25519_test.mdk`, the test "Field25519: every export over tainted elements is clean at O0 and O2" | a secret `if` on the top bit of product row 9 in `mul` (`l9 = if U64.shiftRight h9 63 == 1 then h9 + 1 else h9`): red at `-O0`, asserted by the test "Field25519 mutant: a secret if on a carry in mul is red at O0"; it was red at `-O2` too when the test was written (clang kept the branch there), which the test does not assert. A reachable `panic` guard on product row 0 in `mul` (`h0 == 0x1234567`, which `mul x one` reaches for the `x` that encodes it): red at `-O0` and at `-O2`, asserted by "Field25519 mutant: a reachable panic guard on a secret row in mul is red at O0 and O2". Each mutant test passes only when the audit is red; with each mutation made a no-op (the replacement written as the original) both go red (`nothing was reported`). |
 | `lib/x25519.mdk` agrees with the Wycheproof `x25519_test.json` under the verdict mapping of "X25519": all 518 cases are graded, each `valid` case and each `acceptable` case without the flag `ZeroSharedSecret` is `Ok shared` from `sharedSecret` (264 and 223), each of the 31 with it is `Err ZeroSharedSecret` and has 32 zero bytes as `shared`, none is `invalid`, and `scalarMult` equals `shared` for all 518. The counts `[264, 223, 31, 0]`, 518, `Counts { total = 518, valid = 264, acceptable = 254, invalid = 0 }` and the eleven flag counts are asserted, so a suite that loads empty cannot pass. Native only. | `xcrypto/test/x25519_vectors_test.mdk`, the tests "every case of x25519_test.json is graded: valid Ok, acceptable Ok or refused as a zero secret, none invalid" and "the cases cross by verdict and by flag" | M-X2 (the clamp does not set bit 254) and M-X3 (it does not clear bits 0 to 2): the grading goes red at `tcId` 102, the one case clamping changes. M-X4 (`fromBytes` keeps bit 255 of `u`): red from `tcId` 66. M-X6 (`a24` written 121666) and M-X9 (the ladder starts at bit 253): red from `tcId` 1. M-X8 (`sharedSecret` returns `Ok` for a zero result): red at `tcId` 32 (`a zero result was not refused`). |
 | `zeroCheck` is 1 for 32 zero bytes and 0 for each input with one non-zero byte, at each of 32 positions and each of four values (1, 2, 128, 255), and for 32 bytes of 255 (128 inputs, a list of positions and values the test builds and asserts is not empty). | `xcrypto/test/x25519_vectors_test.mdk`, the test "zeroCheck is 1 for 32 zero bytes and 0 when any one byte is non-zero" | M-X7 (`zeroCheck` reads 31 bytes): that test goes red. |
 | `lib.words.isZero`, which `tagCheck` and `zeroCheck` end in, is 1 for an accumulator of 0 and 0 for 1 to 255, the range of an OR of bytes; it is not claimed for 256 or more, and no test of `words` holds it on its own: its two users' tests do. | `xcrypto/test/x25519_vectors_test.mdk`, the test "zeroCheck is 1 for 32 zero bytes and 0 when any one byte is non-zero"; `xcrypto/test/aead_vectors_test.mdk`, the tests "every case of chacha20_poly1305_test.json is graded: ..." and "seal then open gives the plaintext back for every length class" | the `- 1` of `isZero` dropped (`shiftRight acc 8`): the `zeroCheck` test goes red (`member 1 of 4: expected 1 but got 0`), and 2 of 7 tests of `aead_vectors_test` (the two named: a good tag reads as invalid, `open` gives `None` for the plaintext of length 0). |
 | `sharedSecret` is `Err ZeroSharedSecret` for a `u` of 0, 1, `p`, `p + 1`, `2^255` and `2^255 + 1`, and the reference's value for each of six other constructed `u`; a private key and a public key of any length from 0 to 100 but 32 are refused, with `WrongLength "x25519 private key" 32 n` or `WrongLength "x25519 public key" 32 n`; and two sides of an exchange of public patterns compute the same non-zero shared secret over four pairs of seeds. | `xcrypto/test/x25519_vectors_test.mdk`, the tests "sharedSecret refuses a u of 0 or 1 in any encoding, and no other constructed u", "a private key and a public key of 32 bytes are the only ones accepted" and "two sides of an exchange of public patterns compute the same non-zero shared secret" | M-X8: the first goes red (`expected Ok (Err ZeroSharedSecret) but got Ok (Ok ...)`). |
 | A second X25519, written in the test over `testkit.refnum` (RFC 7748 § 5 as whole numbers modulo `2^255 - 19`, a branch on the bit, the clamp as `Int` arithmetic on public bytes), reproduces `shared` for 144 of the 518 cases (every `tcId` that is a multiple of 5 and every case of the classes `Ktv`, `EdgeCasePrivateKey`, `NonCanonicalPublic`, `EdgeCaseShared`, `SmallPublicKey` and `Normal`: 144 cases at this pin by a count outside the test, which asserts the selection is not empty), and agrees with `scalarMult` on five constructed private keys (three with bit 255 set, bit 254 clear and bits 0 to 2 set) against six constructed `u`, with `publicKey` on the base point, and with `scalarMult` of the key clamped by hand and of the key with bit 255 flipped. The suite has no private key with bit 255 set, so these tests are where that bit is held. | `xcrypto/test/x25519_vectors_test.mdk`, the tests "the reference reproduces the shared of every fifth case and of every case of a small class", "scalarMult equals the reference over unclamped keys and every class of u", "publicKey equals the reference's product with the base point" and "scalarMult takes a key as its clamped value, whatever bits 0 to 2, 254 and 255 hold" | the clamp leaving bit 255 set together with the ladder starting at bit 255 (M-X1 with `topBit = 255`): the three constructed-key tests go red, 8 of 11 pass. Either alone, and M-X5 (the swap after the loop omitted), leave all 11 green: they are equivalent mutants (see "What is not claimed"). |
-| `PrivateKey` and `PublicKey` have no `Eq`, `Debug`, `Display`, `Hashable`, `Num` or `Ord`: `==`, `debug`, interpolation, `hash`, `+` and `<` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/x25519.mdk`, `lib/field25519.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` has an `impl` of any interface, or a `deriving`, for either type or an alias of either. | `xcrypto/test/x25519_vectors_test.mdk`, the test "must-refuse" | `impl Display PrivateKey` added to the real `lib/x25519.mdk`: that test goes red, `["x25519: `impl Display` of `PrivateKey`"]`. `impl Semigroup PublicKey`: the same, naming `PublicKey`. |
+| `PrivateKey` and `PublicKey` have no `Eq`, `Debug`, `Display`, `Hashable`, `Num` or `Ord`: `==`, `debug`, interpolation, `hash`, `+` and `<` of either fail `medaka check` with the missing impl named, in a scratch project that holds copies of `lib/x25519.mdk`, `lib/field25519.mdk`, `lib/words.mdk` and `lib/refusal.mdk` and that checks clean for an honest use. The same uses check clean once the copy is given the impls. No module under `lib/` or `vartime/` has an `impl` of any interface, or a `deriving`, for either type or an alias of either. | `xcrypto/test/x25519_vectors_test.mdk`, the test "must-refuse" | `impl Display PrivateKey` added to the real `lib/x25519.mdk`: that test goes red, `["x25519: `impl Display` of `PrivateKey`"]`. `impl Semigroup PublicKey`: the same, naming `PublicKey`. |
 | Constant time, X25519: `publicKey`, `scalarMult` and `zeroCheck` over a tainted private key and five classes of public `u` (below `p`, bit 255 set, all ones, 0, 1) have no finding at `-O0` or `-O2`; the 17 `taint` lines are non-zero; the 11 `out` lines equal the library's; the verdict bit is 0 for the first three classes and 1 for 0 and 1; `gc 0`. The probe never calls `sharedSecret`. The `X25519` test. | `xcrypto/test/constant_time_x25519_test.mdk`, the test "X25519: publicKey, scalarMult and zeroCheck over a tainted key are clean at O0 and O2" | the swap as an `if` on the scalar bit in the ladder's `step`, run over a probe reduced to `publicKey` and one `scalarMult`: red at `-O0`, asserted; it was red at `-O2` too when the test was written, which the test does not assert. The swap as a read of a two-element array at the bit: red at `-O0` and at `-O2`, asserted. The tests are "X25519 mutant: ..."; each passes only when the audit is red, and with each mutation made a no-op (the replacement written as the original) both go red (`nothing was reported`). |
 | The attribution matrix: a generated project of one audited module per cell of function kind, call position and inline depth, and one probe, is graded at `-O0` (each cell `in audited`, `outside` or excused, as `expectedO0` says of its kind and position) and at `-O2` (seen or unseen, as `expectedO2` records for its kind); every cell has a module of its own; no cell the oracle (an error with any frame whose name gives the cell's module) convicts is excused at `-O0`; no finding comes from another arm; and the only kind `expectedO0` excuses is `ImplProbe`, the impl method the probe applies, in its non-tail and tail positions. | `xcrypto/test/ct_matrix_test.mdk`, the tests "every cell of the matrix has a module of its own", "only the impl method the probe applies is excused at O0" and "the matrix: each cell at O0 as expected, O2 as recorded, and no cell the oracle convicts excused" | M1, M1b and M1c, of the table above: red on the cells they excuse. M2a, M2b and M2c: each red in the test the table names. |
 | The noise converse: the matrix with a mask blend in place of the secret `if` has no finding at `-O0` or `-O2`. | `xcrypto/test/ct_matrix_test.mdk`, the test "the noise matrix: every cell's mask blend is clean at O0 and O2" | the blend written as the secret `if`: that test goes red. |
 | `levelFinding` at `-O0` passes over only the slot and call helpers the kept IR files under `program` (`mdk.slot.`, `mdk.slotclosure.`, `mdk.slotcall.`, `mdk.vectorcall.`, `mdk.nativebridge.`): a lambda made in a lifted loop (`lambda<program>.N`), a module initialiser and a name that merely looks lifted each stop the walk and are findings, none of them naming an audited module, and a dictionary worker of an audited function is a finding that names it (`specialised lib.subject.helperN`). | `xcrypto/testkit/ct_audit_test.mdk`, the test "levelFinding O0: a function filed under program that is not a call helper stops the walk" | the walk passing over every `program` frame but `mdk_program_main` (M1): that test alone goes red (36 of 37 pass). A worker not owned as the function it was specialised from (M1b): that test and the worker `symbolModule` test go red. |
 | `symbolModule` owns a dictionary worker `$specialize$<len>:<name>...` as the function `<name>` it was specialised from: a function of a decodable module, a lifted loop, a worker of a worker and a function of core; a worker with no readable width has no owner. | `xcrypto/testkit/ct_audit_test.mdk`, the test "symbolModule: a dictionary worker is owned as the function it was specialised from" | the worker clause removed from `nameModule` (M1b): that test and the call-helper test go red (35 of 37 pass). |
 | A group's keys other than `tests` are in `Group.params`, a case's in `Case.fields`. | `xcrypto/testkit/wycheproof_test.mdk`, the test "a synthetic suite parses to its cases, verdicts and fields" | `params` built without the key `type`: that test goes red. |
-| Every vendored file is the file its ledger row names: same SHA-256 and byte count, no file without a row, no row without a file. The ledger pins the upstream commit and each row's upstream path. 21 files: 20 suites and the `LICENSE`. | `xcrypto/test/vector_provenance_test.mdk`, `xcrypto/testkit/provenance_test.mdk` | one byte of `hkdf_sha256_test.json` changed, a file `extra_test.json` added, `x25519_test.json` removed: each reds "every vendored file is its ledger row". The ledger's `commit` changed: "the ledger pins the upstream commit and each row's upstream path" goes red. |
-| The loader reads all 20 suites into typed cases, and the cases of each suite number its `numberOfTests`. Today those counts sum to 5032; no test asserts the sum. | `xcrypto/testkit/wycheproof_test.mdk` | `x25519_test.json` removed: "20 suites load" goes red. Its `numberOfTests` raised by one: "every suite holds numberOfTests cases" goes red. |
+| Every vendored file is the file its ledger row names: same SHA-256 and byte count, no file without a row, no row without a file. The ledger pins the upstream commit and each row's upstream path. `ls xcrypto/test/vectors/wycheproof` lists the files: the suites and the `LICENSE`, 23 of them today, and the test holds the count equal to the ledger's rows. | `xcrypto/test/vector_provenance_test.mdk`, `xcrypto/testkit/provenance_test.mdk` | one byte of `hkdf_sha256_test.json` changed, a file `extra_test.json` added, `x25519_test.json` removed: each reds "every vendored file is its ledger row". The ledger's `commit` changed: "the ledger pins the upstream commit and each row's upstream path" goes red. |
+| The loader reads every vendored suite (22 today) into typed cases, and the cases of each suite number its `numberOfTests`. No test asserts a sum over the suites. | `xcrypto/testkit/wycheproof_test.mdk` | `x25519_test.json` removed: "real tree: 22 suites load" goes red. Its `numberOfTests` raised by one: "every suite holds numberOfTests cases" goes red. |
 | The `tcId`s of a suite are unique. | `xcrypto/testkit/wycheproof_test.mdk` | a `tcId` of `x25519_test.json` repeated: "tcIds are unique within every suite" goes red. |
 | A `result` that is not `valid`, `invalid` or `acceptable` is an `Err` naming the suite and the `tcId`. | `xcrypto/testkit/wycheproof_test.mdk` | `verdictOf` made to answer `Acceptable` for an unknown `result`: the two unknown-result controls go red. |
 | Constant time, clean subject: a straight-line `U32` function that rotates (`mix`) has no finding at `-O0` or `-O2`, and its declassified output equals the same function computed in the test process. The division arm does not flag the divisor of `U32.rotateLeft`, which the kept IR computes as a register from the literal 32. C1. | `xcrypto/test/constant_time_test.mdk` | the division arm's constant chase removed, so that only a literal operand is constant: C1 goes red. |
@@ -1217,10 +1519,23 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 | `symbolLabel` names a frame by its function: `module.binding` for a decodable symbol, `specialised module.binding` for a dictionary worker, the lifted name, `lambda<module>.N` for a lambda (`lambda<program>.2` for one the kept IR files under `program`) and `impl Type.method` for an impl method, so a finding does not print a hex symbol. | `xcrypto/testkit/ct_audit_test.mdk`, the test "symbolLabel: a decodable symbol, a worker, a lifted function, a lambda and an impl method name their function" | the worker's label written without `specialised`: that test goes red. The lambda tag not decoded, or the impl type's `zZ` prefix not stripped: that test goes red. |
 | `useModule` reads a `DUse` node as its shape (`UseName`, `UseGroup`, `UseWild`, `UseAlias`), its path segments and the items after the path, and is `None` for any other shape or a path with a non-string; `strOf` reads a string node and no other. The boundary checker and the audit both read imports through it. | `xcrypto/testkit/compiler_view_test.mdk`, the tests "strOf: ..." and "useModule: ...", and the `entryFindings` tests of `ct_audit_test.mdk` and the `spellingFindings` and `rootFindings` tests of `xcrypto/testkit/boundary_test.mdk` | the shape always read as `UseName`: one test of `compiler_view_test`, four `entryFindings` tests of `ct_audit_test` and several `spellingFindings` and `rootFindings` tests of the sibling `boundary_test` go red. |
 | `withToolchain` fails, and does not skip, when `valgrind`, `clang` or `valgrind/memcheck.h` is missing, and the failure names the tool. | `xcrypto/testkit/ct_audit_test.mdk`, the test "withToolchain: a missing valgrind, clang or memcheck.h fails naming it" | a missing tool answering `Pass`: that test goes red. |
-| The no-impl check of the must-refuse fixtures, `implFreeIn`, convicts an `impl` of any interface whose head names the secret type: written directly, of an interface the lib declares, through a `type` alias or an alias of an alias, in another module of the lib, through an alias declared in one module and used in another, nested in a tuple or a `List`, and as a bare type variable; and a `deriving` on the type. It is clean for a lib with an alias impl of an unrelated type. It fails, and does not pass, for a type with no `data` in any module, a module that does not parse, a lib with no module and a lib directory that does not exist. `mustRefuseIn` refuses a lib that is sound but for one alias impl. | `xcrypto/testkit/scratch_test.mdk`, the tests named `implFreeIn: ...` and `mustRefuseIn: ...`, over synthetic libs in scratch trees | the `impl` scan dropped from `implFindings`: 9 of 15 go red (6 pass). The alias resolution dropped (`secret = types`): the three alias tests and `mustRefuseIn` go red (11 pass). The `deriving` check made empty: "a deriving on the type" goes red (14 pass). `implFreeIn` removed from `mustRefuseIn`: "mustRefuseIn: a lib that is sound but for an alias impl is refused" goes red (14 pass). |
+| The no-impl check of the must-refuse fixtures, `implFreeIn`, convicts an `impl` of any interface whose head names the secret type: written directly, of an interface the lib declares, through a `type` alias or an alias of an alias, in another module of the lib, through an alias declared in one module and used in another, nested in a tuple or a `List`, and as a bare type variable; and a `deriving` on the type. It is clean for a lib with an alias impl of an unrelated type. It fails, and does not pass, for a type with no `data` in any module, a module that does not parse, a lib with no module and a lib directory that does not exist. `mustRefuseIn` refuses a lib that is sound but for one alias impl. | `xcrypto/testkit/scratch_test.mdk`, the tests named `implFreeIn: ...` and `mustRefuseIn: ...`, over synthetic libs in scratch trees | the `impl` scan dropped from `implFindings`: 12 of 20 go red (8 pass). The alias resolution dropped (`secret = types`): the three alias tests, the alias test in a second directory and `mustRefuseIn: a lib that is sound but for an alias impl is refused` go red (15 pass). The `deriving` check made empty: "a deriving on the type" goes red (19 pass). `implFreeIn` removed from `mustRefuseIn`: "mustRefuseIn: a lib that is sound but for an alias impl is refused" and "mustRefuseIn: an impl in a second pure directory ..." go red (18 pass). |
 | Every primitive row of the constant-time files (`primitiveRow` and `primitiveRowWith` of `xcrypto/testkit/ct_rows.mdk`) asserts, besides its two clean audits, that the probe's `out` lines equal the library's and are not empty, that it printed the expected number of `taint` lines, and that the collector did not run at either level (`gc 0`). | `xcrypto/test/constant_time_test.mdk` and `xcrypto/test/constant_time_x25519_test.mdk`, each row | the `gc` check at `-O2` expecting `gc 1`: the `Words` row goes red (`member 9 of 10: expected Ok ["gc 1"] but got Ok ["gc 0"]`); only the `Words` row was run with it. |
-| `exactLength what wanted bytes` is `Ok bytes` for exactly `wanted` bytes and `Err (WrongLength what wanted got)` for every other length; each `Refusal`, `ZeroSharedSecret` included, displays its own values (the one place the text is pinned); refusals with different values are different. | `xcrypto/test/refusal_test.mdk`, the four tests | `exactLength` comparing with `wanted + 1`: two of four go red. `display` of `WrongLength` saying "got" for "not": the display test goes red. The text of `ZeroSharedSecret` changed (`the shared secret is zero`): the display test goes red (3 of 4 pass). |
-| The loader's grading and counting helpers, shared by the vector tests: the valid-case arm grades a valid case in a 96-bit-nonce group, finds a valid case with another nonce and skips the rest; `countsOf`, `countOf`, `countFlag` and `validCases` count by verdict (`Counts` holds `total`, `valid`, `acceptable` and `invalid`) and flag; `entriesOf`, `inClass` and `flaggedCount` class the valid cases by the length of a hex field; `gradeRows` and `loadCases` return every row once; `caseAt` names a case `tcId <n>`, as the findings of every vector test print it; `pattern`, `strided` and `zeros` are the public byte patterns. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "gradeWith96BitNonce: ...", "caseAt names a case by its tcId", "countsOf, countOf, countFlag and validCases ...", "entriesOf, inClass and flaggedCount ...", and the tests of `gradeRows`, `loadCases` and "pattern, strided and zeros ..." | the nonce arm `bits == 64`: three tests go red (the chacha20 and poly1305 vector tests, and "gradeWith96BitNonce"). `validCases` selecting `Invalid`: "countsOf ...", "entriesOf ..." and two chacha20 vector tests go red. `countOf` with `/=`: "countsOf ..." and the aead cross test go red. `inClass` with `< hi`: "entriesOf ..." goes red. `gradeRows` returning `Ok []`: "gradeRows" and "gradeWith96BitNonce" go red. `pattern` with stride 5: "pattern, strided and zeros" goes red, and no vector test does (a vector test reads a public pattern whose bytes do not matter). `Counts.acceptable` made 0: "countsOf, countOf, countFlag and validCases ..." goes red (18 of 19 pass). `caseAt` writing `case <n>`: "caseAt names a case by its tcId" and "gradeWith96BitNonce ..." go red (17 of 19 pass). |
+| `exactLength what wanted bytes` is `Ok bytes` for exactly `wanted` bytes and `Err (WrongLength what wanted got)` for every other length; each `Refusal`, `ZeroSharedSecret` and `NotOdd` included, displays its own values (the one place the text is pinned); refusals with different values are different. | `xcrypto/test/refusal_test.mdk`, the four tests | `exactLength` comparing with `wanted + 1`: two of four go red. `display` of `WrongLength` saying "got" for "not": the display test goes red. The text of `ZeroSharedSecret` changed (`the shared secret is zero`): the display test goes red (3 of 4 pass). The text of `NotOdd` changed (`is even` for `is not odd`): the display test goes red (3 of 4 pass). |
+| The loader's grading and counting helpers, shared by the vector tests: the valid-case arm grades a valid case in a 96-bit-nonce group, finds a valid case with another nonce and skips the rest; `countsOf`, `countOf`, `countFlag` and `validCases` count by verdict (`Counts` holds `total`, `valid`, `acceptable` and `invalid`) and flag; `entriesOf`, `inClass` and `flaggedCount` class the valid cases by the length of a hex field; `gradeRows` and `loadCases` return every row once; `caseAt` names a case `tcId <n>`, as the findings of every vector test print it; `pattern`, `strided` and `zeros` are the public byte patterns. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "gradeWith96BitNonce: ...", "caseAt names a case by its tcId", "countsOf, countOf, countFlag and validCases ...", "entriesOf, inClass and flaggedCount ...", and the tests of `gradeRows`, `loadCases` and "pattern, strided and zeros ..." | the nonce arm `bits == 64`: three tests go red (the chacha20 and poly1305 vector tests, and "gradeWith96BitNonce"). `validCases` selecting `Invalid`: "countsOf ...", "entriesOf ..." and two chacha20 vector tests go red. `countOf` with `/=`: "countsOf ..." and the aead cross test go red. `inClass` with `< hi`: "entriesOf ..." goes red. `gradeRows` returning `Ok []`: "gradeRows" and "gradeWith96BitNonce" go red. `pattern` with stride 5: "pattern, strided and zeros" goes red, and no vector test does (a vector test reads a public pattern whose bytes do not matter). `Counts.acceptable` made 0: "countsOf, countOf, countFlag and validCases ..." goes red (24 of 25 pass). `caseAt` writing `case <n>`: "caseAt names a case by its tcId", "gradeWith96BitNonce ..." and "gradeRsaCase ..." go red (22 of 25 pass). |
+| The RSA helpers the two RSA vector tests share: `rsaKeyParts` reads a group's modulus and exponent from its nested `publicKey` (an `Err` naming a missing key, a missing field or a malformed hex), `groupSha` its hash name, `hashOf` maps `SHA-256`, `SHA-384` and `SHA-512` to `HashAlg` and any other name to an `Err`, `keyOf` is a group's `RsaPublicKey` or an `Err` naming the constructor's refusal, `gradeRsaCase` finds a valid case that is refused and an acceptable or invalid case that is accepted, and `sampleOf` reads the first valid case with a message. | `xcrypto/testkit/wycheproof_test.mdk`, the tests "rsaKeyParts and groupSha read the nested publicKey and the sha of a group", "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err naming them; groupSha without a sha is an Err", "hashOf maps the three Wycheproof hash names, and anything else is an Err", "keyOf: a group's key, an Err naming the refusal for a key the constructor refuses", "gradeRsaCase: ..." and "sampleOf: ..." | `hashOf "SHA-384"` written `Ok Sha256`: the `hashOf` test goes red. `rsaKeyParts` returning `(exponent, modulus)`: the reader test goes red (`expected Ok [([0, 192, 255, 238], [3])] but got Ok [([3], [0, 192, 255, 238])]`) and all nine PKCS #1 suite tests go red (`an RSA modulus in bits 17 is outside 2048 to 8192`). The valid arm of `gradeRsaCase` returning `[]`: the `gradeRsaCase` test goes red. |
+| `vartime/sha512.mdk` agrees with Wycheproof's HMAC-SHA-384 and HMAC-SHA-512 suites: all 174 cases of each load and are graded through the test's own HMAC (RFC 2104) over `sha384` or `sha512`; a `valid` tag, of the size the group states, is a prefix of the MAC, and an `invalid` one is not. The counts of each suite (174, 66 `valid`, 0 `acceptable`, 108 `invalid`; flags `Pseudorandom` 66 and `ModifiedTag` 108) are asserted, so a suite that loads empty or loses a group cannot pass. The messages reach hash inputs of one, two and three blocks (the longest message is 255 bytes). Native only. | `xcrypto/test/sha512_vectors_test.mdk`, the tests "every case of hmac_sha384_test.json: valid tags are MAC prefixes, invalid ones are not" and "every case of hmac_sha512_test.json: valid tags are MAC prefixes, invalid ones are not" | S-M1, the last round constant (`K[79]`) written with its low bit flipped: both tests go red (1 of 3 pass). S-M2, `Σ1`'s rotation 41 written 40: both go red (1 of 3 pass). S-M3, the length field written as 8 bytes with the padding count to match, so that a tail of 112 to 119 bytes fits one block: both go red, and the failing cases are exactly `tcId 24` and `tcId 105` of each suite, the only two with a message of 112 bytes. S-M4, SHA-384 started from SHA-512's initial value: only the `hmac_sha384` test goes red (2 of 3 pass). S-M5, the bit length counted in bytes: both go red. |
+| `vartime/digest.mdk` selects the hash it names (`Sha256` the stdlib's `sha256`, `Sha384` and `Sha512` the module's) and `digestLength` is the length of that digest, on a message of two blocks of every hash. | `xcrypto/test/sha512_vectors_test.mdk`, the test "digest selects sha256, sha384 and sha512, and digestLength is the digest's length" | `digest Sha384 msg` written `sha512 msg`: that test goes red (0 of 1 pass with `--filter`). |
+| `vartime/nat.mdk` equals `testkit.refnum` on every operand and every pair: `fromBytesBE`, `toBytesBE`, `bitLength` and `isOdd` over each operand; `add`, `sub`, `compare` and `==` over every pair; `mul` over every pair and over operands of all-`B - 1` limbs; `divMod` over every pair, reconstructing (`q * b + r = a`, `r < b`), and over a product plus a smaller remainder, which recovers both. The operands are public patterns of 0 to 8192 bits at the limb edges, all-ones values of whole limbs and powers of two; the lists are the test's own and each is asserted not empty. | `xcrypto/test/nat_test.mdk`, the tests "fromBytesBE, toBytesBE, bitLength and isOdd agree with the reference on every operand", "add, sub, compare and == agree with the reference over every pair", "mul agrees with the reference over every pair, all-ones limbs included", "mul of numbers whose limbs are all B - 1", "divMod agrees with the reference over every pair and reconstructs" and "divMod of a product plus a smaller remainder recovers both" | N-M1, the last carry of a product row written 0, input two operands whose limbs are all `B - 1`: "mul of numbers whose limbs are all B - 1" goes red (`ones 24 with ones 24: expected Some (Whole [1, 0, 992, 1023, 255]) but got Some (Whole [1])`), and the pair test of `mul` goes red too (`pattern 8 with pattern 23`). |
+| The two steps of algorithm D that random and pattern operands do not reach: the add-back (D6), for `u = B^n` over `v = 2^23 B^(n-1) + (B - 1)` with `n` of 3, 4, 86 and 171, each shifted by 0, 5 and 35 bits, whose quotient is 1 and remainder `u - v`; and D3's correction applied twice, for `u = (2^23 - 1) B^3` over `v = 2^23 B^2 + (B - 1) B`, whose quotient is `B - 4`. Each is also compared with the reference. | `xcrypto/test/nat_test.mdk`, the tests "the add-back (D6): u = B^n over v = 2^23 B^(n-1) + B - 1 is 1, remainder u - v" and "two corrections (D3): (2^23 - 1) B^3 over 2^23 B^2 + (B - 1) B" | N-M2, the add-back removed (the subtraction still runs and the digit stays `qhat`), input the first pair, `n = 3` shifted 0: the first test goes red (`expected Some (Nat [|1|], Nat [|1, 16777215, 8388607|]) but got Some (Nat [|2|], Nat [|2, 16777214, 16777215|])`); Under N-M2 "divMod agrees with the reference over every pair and reconstructs" stays green, so no pattern pair reaches D6. N-M3, D3's correction removed (`qhat` taken as the estimate), input the second pair: the second test goes red (`expected ... Nat [|16777212|] ... but got ... Nat [|16777213|]`). The contract's other form of N-M3, the estimate corrected at most once, is an equivalent mutant: see "What is not claimed". |
+| `modPow` equals the reference at 2048 bits, for a 2040-bit base and an odd 2048-bit modulus, for the exponents 0, 1, 3, 65537 and a 2048-bit one (one test each, so each is reported). | `xcrypto/test/nat_test.mdk`, the five tests "modPow at 2048 bits agrees with the reference: ..." | N-M4, the loop starting one bit below the exponent's top bit, inputs the exponents 3 and 65537: "... e = 3" goes red (and "... e = 65537", "... e = 1" and "... a 2048-bit e"; "... e = 0" stays green, since the loop is empty). |
+| Every export is total on its domain table (the table under "Natural numbers"), with one labelled row per class: `ofInt`, `fromBytesBE`, `toBytesBE`, `sub`, `divMod` and `modPow`. | `xcrypto/test/nat_test.mdk`, the tests "ofInt: negative, 0 and 2^62 - 1", "fromBytesBE: empty, all zero bytes, leading zeros then a value, 1025 bytes", "toBytesBE: width -1, 0 for zero and for one, exact, one short, longer", "sub: a < b and a = b", "sub: a > b equals the difference read from bytes, by == and by compare", "divMod: zero, one, a < b, a = b, one limb, many limbs with top limb 1 and max" and "modPow: m = 0, m = 1, even m, e = 0, base >= m, base 0" | N-M5, `toBytesBE` emitting only the bytes the value needs, input a 23-bit value at width 8: the `toBytesBE` test goes red (`longer, left-padded: expected Some (Bytes "0000000000491623") but got Some (Bytes "491623")`). N-M6, `sub` not normalised, inputs `a = 2^2064 + d` and `b = 2^2064` with `d` of 30 bits read by `fromBytesBE`: both `sub` tests go red (`a = b: expected Some (Nat [||]) but got Some (Nat [|0, 0, ...|])`). |
+| `testkit.refnum`'s `divMod` is the quotient and remainder: it agrees with `Int` below 2^30 and refuses a zero divisor, and above 2^30 `q * b + r = a` with `r < b` and `(x * y + z) / y` is `(x, z)` for `z < y`. | `xcrypto/testkit/refnum_test.mdk`, the tests "divMod agrees with Int's quotient and remainder below 2^30, and refuses zero" and "divMod above 2^30: q * b + r = a with r < b, and (x * y + z) / y = (x, z)" | `divDigits` never subtracting the divisor times 2^0 (the multiples run from 2^1): both tests go red (9 of 11 pass). |
+| `publicKeyFromParts` refuses a modulus of 0, 2047 or 8193 bits and an even one with the constructor's refusal, accepts 2048 and 8192 bits and leading zero bytes, and refuses an exponent that is empty, 1, 2, even (4, 2^32), of more than 33 bits (2^33, a 1000-byte one) and accepts 3, 65537, `2^33 - 1` and an exponent with leading zero bytes. | `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the tests "publicKeyFromParts: a modulus outside 2048 to 8192 bits, or even, is refused" and "publicKeyFromParts: an exponent that is even, below 3 or at least 2^33 is refused" | R-M7, the floor written 2047, input a constructed 2047-bit odd modulus: the first test goes red (`2047 bits: expected Err (OutOfRange "an RSA modulus in bits" 2048 8192 2047) but got Ok 2047`). |
+| `verifyPkcs1v15` agrees with the nine Wycheproof PKCS #1 v1.5 suites under D6's mapping, as the first table under "RSA verification" counts them: every `valid` case, the `e = 3` groups' included, verifies, and the nine `acceptable` (`MissingNull`) and every `invalid` case do not. The counts by verdict and by flag are asserted per suite and over the nine, so a suite that loads empty or loses a group cannot pass. The five `e = 3` groups (found by their exponent bytes, one valid case each) are asserted by count in their own test. | `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the nine tests "rsa_signature_<bits>_sha<bits>_test.json: valid verify, acceptable and invalid do not", "the nine suites together: 2330 cases, 68 valid, 9 acceptable, 2253 invalid" and "the e = 3 groups' valid cases verify" | R-M3, the comparison replaced by "starts `00 01 ff`, ends with the digest": every suite goes red (`BerEncodedPadding`, `InvalidAsnInPadding` and `MissingNull` cases, among them `tcId 8` of each suite). R-M4, the padding bytes unchecked: all nine suites go red (`tcId 240` and `241`, "invalid PKCS#1 signature padding: 0001ff...ee00"). R-M5, the DigestInfo without NULL also accepted: all nine go red, `tcId 8` (`an acceptable signature (["MissingNull"]) is accepted`). R-M6, the exponent fixed at 65537: "the e = 3 groups' valid cases verify" goes red, and the `2048_sha256`, `2048_sha512`, `3072_sha256` and `3072_sha512` suites with it (`tcId 258` to `260`, `a valid signature is refused`). |
+| The length rule and the range rule of `verifyPkcs1v15`: a signature of length 0, `k - 1`, `k` and `k + 1` (a leading zero, value preserved) verifies only at `k`; the values `n`, `n + 1`, `n - 1`, 0, 1 and all ones are refused; a valid signature plus `n`, where it still fits in `k` bytes, is refused (the test asserts that at least one valid signature of the suites fits); each `HashAlg` accepts only the signature made with it. The PKCS #1 suites hold no signature of length `k + 1`, `k - 1` or `k ± 2`, so this row is the only holder of their length rule. | `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the tests "verifyPkcs1v15: a signature of length 0, k - 1, k, k + 1 (a leading zero or a trailing one)", "verifyPkcs1v15: signatures of value n, n + 1, n - 1, 0, 1 and all ones are refused", "verifyPkcs1v15: a valid signature plus n, where it still fits in k bytes, is refused" and "verifyPkcs1v15: the same signature under every HashAlg is accepted only for the hash it was made with" | R-M1, the length check replaced by `False`, input the valid signature with a leading zero byte (`k + 1` bytes): the length test goes red (`expected Ok [False, False, True, False, False] but got Ok [False, False, True, True, False]`, member 1 of 2), and every suite test stays green, so no suite holds it. R-M2, `s < n` not checked: the "plus n" test goes red (`expected Ok [] but got Ok [True, True, ...]`), and one of the two "the signature is not reduced" cases of each of four suites goes red (`2048_sha256` `tcId 244`, `3072_sha384` `tcId 245`, `4096_sha256` `tcId 245`, `4096_sha512` `tcId 245`), the other five suites staying green. The encoding built with `Sha256` whatever `alg` names: the `HashAlg` test goes red, and so do the six SHA-384 and SHA-512 suites and "the e = 3 groups' valid cases verify" (10 of 18 pass). |
+| `verifyPss` agrees with the six Wycheproof PSS suites, as the second table under "RSA verification" counts them: every `valid` case verifies and every `invalid` case does not; the counts by verdict and flag are asserted per suite and over the six, and every group has `sLen` equal to the hash length and `mgfSha` equal to `sha`. | `xcrypto/test/rsa_pss_vectors_test.mdk`, the six tests "rsa_pss_<bits>_sha<bits>_mgf1_<n>_test.json: valid verify, invalid do not", "the six suites together: 785 cases, 511 valid, 0 acceptable, 274 invalid" and "every PSS group has sLen equal to the hash length and mgfSha equal to sha" | P-M1, the top `8 emLen - emBits` bits of `maskedDB` not checked, input "bit 7 of masked_db not cleared": red in only two of the six suites (`3072_sha256` `tcId 94`, `4096_sha512` `tcId 164`); in the other four the case is still refused, by a later step (see "What is not claimed"). P-M2, the salt length recovered from `DB` in place of fixed, input the `s_len changed to ...` cases: red in all six suites, 39 cases accepted. P-M3, `PS` not required zero: all six suites go red (30 cases: `first byte of ps modified`, `all bytes of ps changed to 0xff`, ...). P-M4, the `0xbc` trailer not checked, input "last byte in em modified": all six suites go red. P-M5, MGF1's counter starting at 1: all six suites go red, every valid case. A group's `sLen` written 20 in a vendored file: the group-parameter test goes red. |
+| The length rule, the range rule and the hash selection of `verifyPss`: a signature of length `k - 1`, `k + 1` (a leading zero) and a `k`-byte value of `n` or more is refused, and each `HashAlg` accepts only the signature made with it. The six suites also hold signatures of other lengths. | `xcrypto/test/rsa_pss_vectors_test.mdk`, the tests "verifyPss: a signature of length k - 1, k, k + 1 (a leading zero) and a k-byte value of n or more" and "verifyPss: the same signature under every HashAlg is accepted only for the hash it was made with" | The length check replaced by `False`: the length test goes red, and so do all six suites (3 of 10 pass). `s < n` not checked: only the length-and-range test goes red (9 of 10 pass), so no suite holds the range rule. `emsaPssVerify` given `Sha256` whatever `alg` names: the hash test goes red, and so do `2048_sha384`, `4096_sha384` and `4096_sha512` (6 of 10 pass). |
 
 ## What is not claimed
 
@@ -1283,9 +1598,10 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   thing it branches on, which is read from the source, not tested.
 - **That `lib/` is held to more than the checker's rules, the refusal tests and the `HKDF`,
   `Words`, `ChaCha20`, `Poly1305`, `AEAD`, `Field25519` and `X25519` rows.**
-  `vartime/` does not exist. The facts the tests hold about `lib/` are the
-  real-tree row, the rows of `lib/refusal.mdk`, and the rows of those seven
-  modules above.
+  The facts the tests hold about `lib/` are the real-tree row, the rows of
+  `lib/refusal.mdk`, and the rows of those seven modules above. The facts
+  about `vartime/` are the real-tree row, the closure row and the rows of its
+  four modules in the ledger.
 - **`u64` as an audited module.** No row audits it: the harness cannot list it,
   because `u64.decimal` is a division root with a non-literal divisor. The
   `U64` operations `lib/poly1305.mdk`, `lib/field25519.mdk` and
@@ -1317,7 +1633,8 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   of 1944 triples of two elements and a mask, which found no wrong result, was
   run in the sprint's re-read and is not committed.
 - **That no type of `lib/` has an `impl` outside the shapes `implFreeIn`
-  reads.** It reads the compiler's parse of each module under `lib/` for an
+  reads.** It reads the compiler's parse of each module under `lib/` and
+  `vartime/` for an
   `impl` whose head names a secret type (qualified or not, nested in a tuple
   or `List`, as a bare type variable, or through an alias), and for a
   `deriving`. An `impl` nested in a `where` or `let`, and a secret type
@@ -1325,7 +1642,7 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   `data` in the parse, which the check refuses as a type that is absent). It
   matches a qualified name by its last segment, so a non-secret type of
   another module with the same bare name as a secret type would be a false
-  finding (none exists). Modules outside `lib/` are not read.
+  finding (none exists). Modules outside those two directories are not read.
 - **That `mulSmall` panics outside `[0, 2^17)`.** No test holds it: a native
   test has no vehicle that catches a panic. The one caller passes 121665.
 - **That `U64.addCarry` and `subBorrow` fail the audit, or that `U64.mulWide`
@@ -1372,8 +1689,9 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
   that does not name its module (see "What the harness does not prove").
 - **The vectors under the interpreter.** The vector tests run natively only
   (`medaka test`'s eval engine refuses a file whose tests read a file or an
-  environment variable), so the interpreter's HKDF, ChaCha20, Poly1305, AEAD and
-  X25519 are not graded against the vectors by a test. One spot check was made outside
+  environment variable), so the interpreter's HKDF, ChaCha20, Poly1305, AEAD,
+  X25519, SHA-384, SHA-512 and RSA are not graded against the vectors by a test.
+  The RSA spot check is under "RSA verification", and is not a test. One spot check was made outside
   the tests: `medaka run` and the native binary printed the same bytes for
   `mac`, `seal` and `open` over public patterns of several length classes (2198
   bytes each over nine classes when the implementer ran it, and 1527 bytes each
@@ -1466,5 +1784,86 @@ modules. The `Field25519` and `X25519` tests and their four mutants are in
 - **A module whose source holds a line shaped like a snapshot section header.**
   The compiler's snapshot cannot render it, so the checker reports a finding for
   a module that may be clean. That is a false finding, and it fails closed.
+- **Any timing property of `vartime/`, or audit of it.** No module of
+  `vartime/` has a probe, a row of the constant-time files or a control of the
+  attribution matrix, and `vartime/nat.mdk` branches on its operands' values by
+  design. The contract is that these modules are given public data only, and
+  the two halves of that contract are held unequally: that `vartime/` cannot
+  name a `lib/` secret type is held (the closure row); that a caller passes it
+  no secret is not, because a `Bytes` from `lib/` (an HKDF output, the X25519
+  shared secret) is accepted by `sha512`, `digest`, `fromBytesBE`,
+  `verifyPkcs1v15` and `verifyPss`. A test that held it would need `Bytes` to
+  carry a secrecy mark, which it does not.
+- **That the natural numbers' bounds table holds row by row.** The table in the
+  module doc of `vartime/nat.mdk` is an argument written in a comment, and so is
+  its statement that no `Int` operation overflows for operands of up to 2^56
+  limbs. The tests hold results against `testkit.refnum` for operands of up to
+  8192 bits (and `modPow` at 2048 bits); they do not hold that any intermediate
+  stays below 2^49, and the largest operand any test builds is far below 2^56
+  limbs. A test that held it would run the schedule with a checked integer and
+  compare each intermediate with its row.
+- **That `modPow` is held at 3072 or 4096 bits except through RSA.**
+  `nat_test.mdk` compares `modPow` with the reference at 2048 bits only; the
+  reference's cost is the reason. The larger moduli are held by the PKCS #1 and
+  PSS vectors, which agree with Wycheproof and not with the reference.
+- **N-M3 in the contract's wording.** The algorithm-D form of the control, the
+  quotient estimate corrected at most once, is an equivalent mutant: replacing
+  the recursive call by `qhat - 1` leaves every test green, since the three-limb
+  test never leaves an estimate more than one above the quotient, and one
+  correction plus the add-back always reaches the quotient. It is held in the
+  form "no correction" (the second constructed pair). An observable control in
+  the contract's wording would need a Montgomery `modPow` whose constant could be
+  written off by one.
+- **That `toBytesBE` caps the width it is given.** It allocates the width, with
+  no cap, so a caller that passes a huge width asks for it. RSA passes the key's
+  byte length, at most 1024. This is a reading of the source; no test holds it.
+- **That SHA-384 and SHA-512 are held beyond what an HMAC case reaches.** They
+  are graded only through HMAC, so the inputs they see are at most 383 bytes
+  (the key block and the longest message), and a key longer than the 128-byte
+  block, which the test's own HMAC would hash down, is held by no case. No test
+  hashes a message of 2^59 bytes or more, whose bit count overflows the `Int`
+  that holds it. No known-answer vector of FIPS 180-4 is typed, since
+  design § 7 forbids a typed vector.
+- **That the RSA claim reaches beyond the suites' keys and the constructed rows.**
+  The suites hold moduli of 2048, 3072 and 4096 bits and exponents 3 and 65537.
+  A modulus of 8192 bits and an exponent of up to 33 bits are accepted by the
+  constructor, with a row for each, and no test verifies under them, so the cost
+  bound the key bounds are meant to give is argued and not measured. No
+  signature is made anywhere, so a message of 300 bytes is only ever refused
+  (and the suites hold messages of at most 32 bytes).
+- **P-M6, PSS with `emLen` taken as `k`.** Unheld by design. The two differ
+  only when `modBits mod 8 = 1`; every suite's modulus is 2048, 3072 or 4096
+  bits, and no test can sign one. A key whose modulus is `8n + 1` bits is
+  therefore verified by code that no input has reached.
+- **That PSS's top-bit rule is held in every suite.** P-M1, the top
+  `8 emLen - emBits` bits of `maskedDB` not checked, is red in two of the six
+  suites (`rsa_pss_3072_sha256` and `rsa_pss_4096_sha512`); in the other four
+  the case "bit 7 of masked_db not cleared" is still refused, by a later step.
+  A constructed input needs a signature over a crafted encoded message, which
+  needs the private exponent. The first guess, not measured, is that setting the
+  bit pushes the integer past the modulus when the modulus's top byte is small.
+- **The two branches of `verifyPss` no input reaches.** `emLen < 2 hLen + 2` is
+  a defence, since `emLen` is at least 256 for every key the constructor
+  accepts; and a residue wider than `emLen`, which `toBytesBE` refuses, can
+  occur only when `modBits mod 8 = 1`, as for P-M6. Each is `False`, and no
+  vector or constructed input reaches either.
+- **That the PKCS #1 length rule is held by the vectors.** The nine suites hold
+  no signature of length `k + 1`, `k - 1` or `k ± 2`, so only the constructed
+  `k + 1` row holds it (R-M1). There is no "at least 8 bytes of padding" check to
+  hold: encode-and-compare builds the padding at `k - |T| - 3` bytes, at least
+  170 for every key the constructor accepts.
+- **Signing, OAEP, PKCS #1 v1.5 encryption, other PSS parameters, key policy.**
+  Nothing here signs or encrypts. PSS with a salt length other than the hash
+  length, or MGF1 over another hash, is not verified, and a certificate that
+  names such parameters is refused by the caller that reads it. A key's DER
+  (`SubjectPublicKeyInfo`, `RSAPublicKey`) is not read, SHA-1 and MD5 are not
+  refused here, and key usage and the hash a certificate allows are `x509`'s.
+- **ECDSA.** P-256 and P-384 verification is not built. The two suites for them
+  are vendored and read by no test, and `vartime/nat.mdk` and the hash selector
+  are what it would use.
+- **The security of anything in `vartime/`.** The RSA verifier agrees with the
+  vendored suites and with the constructed rows, which shows agreement with
+  those cases, not that the implementation is safe. Nothing in `vartime/` has
+  been audited by anyone else.
 - **That this runs in CI.** No gate or workflow names `xcrypto`. See "Running
   the tests".
