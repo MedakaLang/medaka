@@ -137,8 +137,8 @@ libSuites = [
   ("select", 26),
   ("sqlast", 7),
   ("sqlexec", 7),
-  ("sqlparse", 50),
-  ("sqlstmt", 42),
+  ("sqlparse", 88),
+  ("sqlrender", 5),
   ("sqltoken", 53),
   ("varint", 11),
   ("wideint", 24),
@@ -165,6 +165,10 @@ libExempt = [
   ("mutate", "0 assertions"),
   ("query", "0 assertions"),
   ("sqlite", "0 assertions"),
+  (
+    "sqlstmt",
+    "re-exports the parser and renderer entry points; its run helpers have no doctest",
+  ),
 ]
 
 libExemptNames : List String
@@ -226,11 +230,11 @@ test "sqlite/lib/sqlast.mdk executed >= 7 assertions" =
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 50 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 88 assertions" =
   libFloorExpectation "sqlparse"
 
-test "sqlite/lib/sqlstmt.mdk executed >= 41 assertions" =
-  libFloorExpectation "sqlstmt"
+test "sqlite/lib/sqlrender.mdk executed >= 5 assertions" =
+  libFloorExpectation "sqlrender"
 
 test "sqlite/lib/sqltoken.mdk executed >= 49 assertions" =
   libFloorExpectation "sqltoken"

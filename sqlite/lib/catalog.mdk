@@ -1697,7 +1697,7 @@ liftResult (Ok x) = deferPure x
 liftResult (Err e) = failWith e
 
 -- | The `CREATE TABLE` parser WITHOUT the end-of-input demand — the statement
---   dispatcher in `lib.sqlstmt` drops this into a `choice`.  It reads up to a
+--   dispatcher in `lib.sqlparse` drops this into a `choice`.  It reads up to a
 --   `;` or the end of the text.  The table's `createSql` is its canonical
 --   rendering and its `rootPage` is 0.  The guard is what the text said:
 --   `SkipIfExists` for the guarded form, otherwise `FailIfExists`.
@@ -2227,7 +2227,7 @@ renderCreate t = renderTable createPrefix t.name t.columns t.rowidAlias
 
 -- | `renderCreate` with the existence guard after `TABLE`: the text of a
 --   guarded create statement.  (No doctest here:
---   `renderStmt`'s doctest in `lib.sqlstmt` and the guard rows of
+--   `parseStmt`'s render example in `lib.sqlparse` and the guard rows of
 --   `sqlite/test/dml_oracle_test.mdk` read this text.)
 export
 renderCreateIfNotExists : Table -> String

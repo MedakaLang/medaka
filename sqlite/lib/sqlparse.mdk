@@ -190,12 +190,13 @@ import lib.sqltoken.{
   nameAtLabelled,
   qualifiedName,
   stringQualified,
-  quoteName,
   commaSep1,
 }
 import lib.catalog.{createTableP}
-import lib.dberror.{DbError(..)}
+import lib.dberror.{DbError(..), resultCode}
 export import lib.sqlast.{dumpExpr}
+export import lib.sqlrender.{renderSqlExpr}
+import lib.sqlrender.{renderSelect, renderCompound, renderStmt}
 import lib.sqlast.{
   SqlExpr(..),
   Select(..),
@@ -211,41 +212,16 @@ import lib.sqlast.{
   ColumnName(..),
   columnText,
   AggFn(..),
-  aggFnSql,
   Literal(..),
   CmpOp(..),
   ArithOp(..),
-  cmpSql,
-  arithSql,
-  literalSql,
   dumpLiteral,
 }
-import string.{
-  toUpper,
-  toLower,
-  toInt,
-  toFloat,
-  fromChars,
-  join,
-}
+import string.{toUpper, toInt, toFloat, fromChars, contains}
 import bytes.{toArray}
 import hex.{decode}
 import lib.wideint as W
 import i64
-
--- ---------------------------------------------------------------------------
--- The inline-render back-edge into lib.sqlstmt, tied at run time
--- ---------------------------------------------------------------------------
-
-subqueryRenderHole : Ref (Compound -> String)
-subqueryRenderHole = Ref (_ => "<IN-subquery renderer not installed>")
-
--- | Install the compound-query INLINE renderer used by `renderSqlExpr` for an
---   `EInSubquery` node.  Called (via a strict `let`) at each lib.sqlstmt render
---   entry, so a subquery is always rendered by lib.sqlstmt's `renderCompound`.
-export
-setSubqueryRenderer : (Compound -> String) -> Unit
-setSubqueryRenderer f = subqueryRenderHole := f
 
 -- ---------------------------------------------------------------------------
 -- Entry point
@@ -261,12 +237,12 @@ setSubqueryRenderer f = subqueryRenderHole := f
 -- > map dumpExpr (parseSqlExpr "age > 18")
 -- Ok "EBin OpGt (ECol age) (ELit (LInt 18))"
 --
--- Qualified columns, string literals and `IS NOT NULL` all work:
+-- Qualified columns, string literals and the not-null test all work:
 --
 -- > map dumpExpr (parseSqlExpr "users.name = 'bob'")
 -- Ok "EBin OpEq (ECol users.name) (ELit (LText 'bob'))"
 --
--- > map dumpExpr (parseSqlExpr "email IS NOT NULL")
+-- > map dumpExpr (parseSqlExpr "email is not null")
 -- Ok "ENotNull (ECol email)"
 --
 -- `ISNULL` and `NOTNULL` are the same tests written postfix:
@@ -305,6 +281,37 @@ setSubqueryRenderer f = subqueryRenderHole := f
 --
 -- > parseSqlExpr "a = 1 bogus"
 -- Err (SqlError "expected end of input at 6")
+--
+-- `renderSqlExpr` (`lib.sqlrender`) prints the tree back with every binary
+-- node parenthesized, and the text re-parses to the same tree:
+--
+-- > map renderSqlExpr (parseSqlExpr "a = 1 OR b = 2 AND c = 3")
+-- Ok "((a = 1) OR ((b = 2) AND (c = 3)))"
+--
+-- Text literals are re-escaped on the way out:
+--
+-- > map renderSqlExpr (parseSqlExpr "name = 'it''s'")
+-- Ok "(name = 'it''s')"
+--
+-- `BETWEEN` round-trips through its AND-of-comparisons DESUGARING (there is
+-- no `EBetween` node — see `lib.select`'s `SqlExpr` doc comment), so the
+-- printed form is not literally `BETWEEN` but re-parses to the SAME tree:
+--
+-- > map renderSqlExpr (parseSqlExpr "age BETWEEN 1 AND 10")
+-- Ok "((age >= 1) AND (age <= 10))"
+--
+-- `||`, `LIKE`, `IN`, `CASE`, and a scalar function call:
+--
+-- > map renderSqlExpr (parseSqlExpr "a || b")
+-- Ok "(a || b)"
+-- > map renderSqlExpr (parseSqlExpr "name LIKE 'a%'")
+-- Ok "(name LIKE 'a%')"
+-- > map renderSqlExpr (parseSqlExpr "age IN (1, 2, 3)")
+-- Ok "(age IN (1, 2, 3))"
+-- > map renderSqlExpr (parseSqlExpr "CASE WHEN a > 1 THEN 'x' ELSE 'y' END")
+-- Ok "(CASE WHEN (a > 1) THEN 'x' ELSE 'y' END)"
+-- > map renderSqlExpr (parseSqlExpr "upper(name)")
+-- Ok "upper(name)"
 export
 parseSqlExpr : String -> Result DbError SqlExpr
 parseSqlExpr s = mapErr SqlError (runParser topLevel s)
@@ -584,7 +591,7 @@ andOp = defer
 -- parses as `NOT (a = 1)`.  Right-recursive (`NOT NOT x` is legal).
 --
 -- The `label` is load-bearing for ERROR QUALITY, not just decoration.  Both
--- branches fail AT THE SAME POSITION when the input is not an expression at all
+-- branches fail at the same position when the input is not an expression at all
 -- (`*`, `)`, …): `notPrefix` because `NOT` doesn't match, `cmpExpr` because no
 -- atom does.  `orElse` breaks that tie to the LEFT, so `notPrefix`'s RAW parsec
 -- message ("unexpected character") would win over the carefully-labelled
@@ -877,8 +884,8 @@ negAtom = defer
 --   THEN r2 ..] [ELSE re] END`.  SIMPLE: `CASE x WHEN v1 THEN r1 ..  END` —
 --   desugared HERE, at parse time, to the searched form's `WHEN x = v1 THEN
 --   r1 ..` (so the evaluator/render/rewrite only ever see `ECase`'s searched
---   shape).  A NULL/UNKNOWN `WHEN` condition is treated as not-taken (`CASE
---   WHEN NULL THEN 'a' ELSE 'b' END` is `'b'`, verified against `sqlite3`).
+--   shape).  A NULL/UNKNOWN `WHEN` condition is treated as not-taken (a `CASE`
+--   whose one condition is NULL takes its `ELSE`, verified against `sqlite3`).
 --
 -- > map dumpExpr (runParser caseExpr "CASE WHEN a > 1 THEN 'x' ELSE 'y' END")
 -- Ok "ECase [((EBin OpGt (ECol a) (ELit (LInt 1))), (ELit (LText 'x')))] (Some (ELit (LText 'y')))"
@@ -1127,6 +1134,100 @@ hasAggOpt (Some e) = hasAgg e
 -- | Parse a whole `SELECT` statement into a `Select`.  A trailing `;` is
 --   tolerated; anything else left over is an error (never a silently dropped
 --   clause).
+--
+-- > map renderSelect (parseSelect "SELECT * FROM users")
+-- Ok "SELECT * FROM users"
+--
+-- Every clause at once (distinct, projection, join, where, group by, having,
+-- order by, limit, offset):
+--
+-- > map renderSelect (parseSelect "SELECT DISTINCT users.name, count(*) FROM users left outer join orders ON users.id = orders.uid WHERE amount > 10 GROUP BY users.name HAVING count(*) > 2 ORDER BY count(*) DESC, users.name LIMIT 5 OFFSET 1")
+-- Ok "SELECT DISTINCT users.name, count(*) FROM users LEFT JOIN orders ON (users.id = orders.uid) WHERE (amount > 10) GROUP BY users.name HAVING (count(*) > 2) ORDER BY count(*) DESC, users.name ASC LIMIT 5 OFFSET 1"
+--
+-- Keywords are case-insensitive and a trailing `;` is fine:
+--
+-- > map renderSelect (parseSelect "select a from t where a is null;")
+-- Ok "SELECT a FROM t WHERE (a IS NULL)"
+--
+-- Column aliases (`AS` optional — a bare word after the expression is the alias);
+-- the alias round-trips, canonicalized with `AS`:
+--
+-- > map renderSelect (parseSelect "SELECT a AS x, b y, count(*) AS n FROM t")
+-- Ok "SELECT a AS x, b AS y, count(*) AS n FROM t"
+--
+-- Table alias in FROM (`AS` optional) with the alias resolving the qualified ref:
+--
+-- > map renderSelect (parseSelect "SELECT u.name FROM users AS u WHERE u.age > 20")
+-- Ok "SELECT u.name FROM users AS u WHERE (u.age > 20)"
+--
+-- An aliased JOIN, alias-qualified on both sides of the ON:
+--
+-- > map renderSelect (parseSelect "SELECT o.amount FROM users u JOIN orders o ON u.id = o.uid")
+-- Ok "SELECT o.amount FROM users AS u INNER JOIN orders AS o ON (u.id = o.uid)"
+--
+-- Column and table aliases together round-trip idempotently (canonical form
+-- re-parses to itself):
+--
+-- > map renderSelect (parseSelect "SELECT u.name AS who, count(*) AS c FROM users AS u GROUP BY u.name")
+-- Ok "SELECT u.name AS who, count(*) AS c FROM users AS u GROUP BY u.name"
+--
+-- A construct we cannot represent is an `Err`, not a dropped clause:
+--
+-- > parseSelect "SELECT a FROM t UNION SELECT b FROM u"
+-- Err (SqlError "unsupported SQL: 'UNION' at 22")
+--
+-- The full JOIN family round-trips to SQLite's canonical spelling — `RIGHT` /
+-- `FULL` `[OUTER]` collapse to `RIGHT` / `FULL`, and `CROSS JOIN` renders with no
+-- `ON`:
+--
+-- > map renderSelect (parseSelect "SELECT a FROM t RIGHT JOIN u ON t.x = u.y")
+-- Ok "SELECT a FROM t RIGHT JOIN u ON (t.x = u.y)"
+--
+-- > map renderSelect (parseSelect "SELECT a FROM t full outer join u ON t.x = u.y")
+-- Ok "SELECT a FROM t FULL JOIN u ON (t.x = u.y)"
+--
+-- > map renderSelect (parseSelect "SELECT a FROM t CROSS JOIN u")
+-- Ok "SELECT a FROM t CROSS JOIN u"
+--
+-- A non-reserved clause keyword after a table is NOT swallowed as its alias — an
+-- unsupported join modifier stays a loud rejection (a `NATURAL` join, `UNION`,
+-- etc.):
+--
+-- > parseSelect "SELECT a FROM t NATURAL JOIN u ON t.x = u.y"
+-- Err (SqlError "unsupported SQL: 'NATURAL' at 24")
+--
+-- `JOIN … USING (...)` is named explicitly rather than surfacing a bare "expected
+-- keyword 'ON'":
+--
+-- > parseSelect "SELECT a FROM t JOIN u USING (x)"
+-- Err (SqlError "JOIN ... USING (...) is not supported — use an explicit ON predicate at 29")
+--
+-- An aggregate in WHERE is rejected at parse time (SQL forbids it):
+--
+-- > parseSelect "SELECT a FROM t WHERE count(*) > 2"
+-- Err (SqlError "aggregate functions are not allowed in WHERE — use HAVING at 34")
+--
+-- A non-correlated `IN (SELECT …)` subquery parses and round-trips; the whole
+-- predicate is parenthesized, and `NOT IN` renders as `NOT (… IN (…))`:
+--
+-- > map renderSelect (parseSelect "SELECT name FROM users WHERE id IN (SELECT uid FROM orders)")
+-- Ok "SELECT name FROM users WHERE (id IN (SELECT uid FROM orders))"
+--
+-- > map renderSelect (parseSelect "SELECT name FROM users WHERE id NOT IN (SELECT uid FROM orders WHERE amount > 100)")
+-- Ok "SELECT name FROM users WHERE (NOT (id IN (SELECT uid FROM orders WHERE (amount > 100))))"
+--
+-- The subquery may itself be a compound (`UNION` / `INTERSECT` / `EXCEPT`):
+--
+-- > map renderSelect (parseSelect "SELECT n FROM t WHERE a IN (SELECT x FROM u UNION SELECT y FROM v) ORDER BY n")
+-- Ok "SELECT n FROM t WHERE (a IN (SELECT x FROM u UNION SELECT y FROM v)) ORDER BY n ASC"
+--
+-- Every expression renders fully parenthesized (`renderSelect`, `lib.sqlrender`):
+--
+-- > map renderSelect (parseSelect "SELECT a+b, name FROM t WHERE a=1 ORDER BY a DESC LIMIT 2")
+-- Ok "SELECT (a + b), name FROM t WHERE (a = 1) ORDER BY a DESC LIMIT 2"
+--
+-- > map renderSelect (parseSelect "SELECT count(*) FROM t")
+-- Ok "SELECT count(*) FROM t"
 export
 parseSelect : String -> Result DbError Select
 parseSelect s = mapErr SqlError (runParser statement s)
@@ -1145,6 +1246,39 @@ statement = defer
 --   appends a left-associative arm; a trailing ORDER BY / LIMIT / OFFSET binds
 --   to the whole compound.  A trailing `;` is tolerated; anything left over is
 --   an error.
+--
+-- A single SELECT (no set op) round-trips exactly like `parseSelect`:
+--
+-- > map renderCompound (parseQuery "SELECT * FROM users")
+-- Ok "SELECT * FROM users"
+--
+-- > map renderCompound (parseQuery "SELECT a FROM t UNION SELECT b FROM u")
+-- Ok "SELECT a FROM t UNION SELECT b FROM u"
+--
+-- > map (q => contains " UNION ALL " (renderCompound q)) (parseQuery "SELECT a FROM t union all SELECT b FROM u")
+-- Ok True
+--
+-- > map renderCompound (parseQuery "SELECT a FROM t INTERSECT SELECT b FROM u")
+-- Ok "SELECT a FROM t INTERSECT SELECT b FROM u"
+--
+-- > map renderCompound (parseQuery "SELECT a FROM t EXCEPT SELECT b FROM u")
+-- Ok "SELECT a FROM t EXCEPT SELECT b FROM u"
+--
+-- A trailing ORDER BY / LIMIT binds to the WHOLE compound and renders once, at
+-- the end (canonicalized with an explicit ASC, as `renderSelect` does):
+--
+-- > map renderCompound (parseQuery "SELECT a FROM t UNION SELECT b FROM u ORDER BY a LIMIT 5")
+-- Ok "SELECT a FROM t UNION SELECT b FROM u ORDER BY a ASC LIMIT 5"
+--
+-- Multi-arm chains associate left, all set operators at the same precedence:
+--
+-- > map renderCompound (parseQuery "SELECT a FROM t UNION SELECT b FROM u EXCEPT SELECT c FROM v ORDER BY a")
+-- Ok "SELECT a FROM t UNION SELECT b FROM u EXCEPT SELECT c FROM v ORDER BY a ASC"
+--
+-- Per-arm WHERE / GROUP BY / HAVING stay on their arm; DISTINCT round-trips:
+--
+-- > map renderCompound (parseQuery "SELECT DISTINCT a FROM t WHERE a > 1 UNION SELECT b FROM u")
+-- Ok "SELECT DISTINCT a FROM t WHERE (a > 1) UNION SELECT b FROM u"
 export
 parseQuery : String -> Result DbError Compound
 parseQuery s = mapErr SqlError (runParser queryStatement s)
@@ -1157,8 +1291,45 @@ queryStatement = defer
   _ <- endOfStatement
   deferPure q
 
--- | Parse any supported statement.  A trailing `;` is tolerated; anything left
+-- | Parse ANY supported statement.  A trailing `;` is tolerated; anything left
 --   over is an error, never a silently dropped clause.
+--
+-- > map renderStmt (parseStmt "SELECT name FROM users WHERE age > 20")
+-- Ok "SELECT name FROM users WHERE (age > 20)"
+--
+-- > map renderStmt (parseStmt "insert into users values (1, 'ada', 30)")
+-- Ok "INSERT INTO users VALUES (1, 'ada', 30)"
+--
+-- > map renderStmt (parseStmt "INSERT INTO users (id, name) VALUES (1,'ada'), (2,'bob')")
+-- Ok "INSERT INTO users (id, name) VALUES (1, 'ada'), (2, 'bob')"
+--
+-- > map renderStmt (parseStmt "UPDATE users SET age = age + 1, city = 'pdx' WHERE id = 2;")
+-- Ok "UPDATE users SET age = (age + 1), city = 'pdx' WHERE (id = 2)"
+--
+-- > map renderStmt (parseStmt "DELETE FROM users")
+-- Ok "DELETE FROM users"
+--
+-- > map renderStmt (parseStmt "create table t(id integer, n text)")
+-- Ok "CREATE TABLE t(id INTEGER, n TEXT)"
+--
+-- Every unsupported statement kind is named, not shrugged at:
+--
+-- > mapErr resultCode (map renderStmt (parseStmt "DROP TABLE users"))
+-- Err 1
+--
+-- > map renderStmt (parseStmt "INSERT INTO t SELECT a FROM u")
+-- Err (SqlError "expected keyword 'VALUES' at 14")
+--
+-- > map renderStmt (parseStmt "DELETE FROM t LIMIT 1")
+-- Err (SqlError "unsupported SQL: 'LIMIT' at 20")
+--
+-- Rendered back by `renderStmt` (`lib.sqlrender`):
+--
+-- > map renderStmt (parseStmt "delete from t where a is null")
+-- Ok "DELETE FROM t WHERE (a IS NULL)"
+--
+-- > map (s => contains "NOT EXISTS" (renderStmt s)) (parseStmt "create table if not exists main.t(a integer)")
+-- Ok True
 export
 parseStmt : String -> Result DbError Stmt
 parseStmt s = mapErr SqlError (runParser statementAny s)
@@ -1640,90 +1811,3 @@ deleteBranch = defer
   tbl <- tableName
   w <- afterKeyword "WHERE" (predicate "WHERE")
   deferPure (SDelete tbl w)
-
--- ---------------------------------------------------------------------------
--- renderSqlExpr : the inverse projection (literals INLINED)
---
--- `lib.select`'s `render` turns every literal into a `?` placeholder plus a bind
--- (that is the injection-safe path for talking to a real database).  For the
--- round-trip property we need the OTHER projection: one that inlines literals so
--- the text can be parsed back.  Fully parenthesized, so the printed form pins
--- the tree shape exactly — which is also what makes it a good precedence oracle.
--- ---------------------------------------------------------------------------
-
--- | Render a `SqlExpr` back to SQL text with literals INLINED and every binary
---   node parenthesized.  `parseSqlExpr . renderSqlExpr` is the identity on
---   `SqlExpr` (see `sqlite/sqlparse_probe.mdk`).
---
--- > map renderSqlExpr (parseSqlExpr "a = 1 OR b = 2 AND c = 3")
--- Ok "((a = 1) OR ((b = 2) AND (c = 3)))"
---
--- Text literals are re-escaped on the way out:
---
--- > map renderSqlExpr (parseSqlExpr "name = 'it''s'")
--- Ok "(name = 'it''s')"
---
--- `BETWEEN` round-trips through its AND-of-comparisons DESUGARING (there is
--- no `EBetween` node — see `lib.select`'s `SqlExpr` doc comment), so the
--- printed form is not literally `BETWEEN` but re-parses to the SAME tree:
---
--- > map renderSqlExpr (parseSqlExpr "age BETWEEN 1 AND 10")
--- Ok "((age >= 1) AND (age <= 10))"
---
--- `||`, `LIKE`, `IN`, `CASE`, and a scalar function call:
---
--- > map renderSqlExpr (parseSqlExpr "a || b")
--- Ok "(a || b)"
--- > map renderSqlExpr (parseSqlExpr "name LIKE 'a%'")
--- Ok "(name LIKE 'a%')"
--- > map renderSqlExpr (parseSqlExpr "age IN (1, 2, 3)")
--- Ok "(age IN (1, 2, 3))"
--- > map renderSqlExpr (parseSqlExpr "CASE WHEN a > 1 THEN 'x' ELSE 'y' END")
--- Ok "(CASE WHEN (a > 1) THEN 'x' ELSE 'y' END)"
--- > map renderSqlExpr (parseSqlExpr "upper(name)")
--- Ok "upper(name)"
-export
-renderSqlExpr : SqlExpr -> String
-renderSqlExpr (ECol name) = renderColumnRef name
-renderSqlExpr (ELit l) = literalSql l
-renderSqlExpr (EBin op l r) =
-  "(\{renderSqlExpr l} \{cmpSql op} \{renderSqlExpr r})"
-renderSqlExpr (EArith op l r) =
-  "(\{renderSqlExpr l} \{arithSql op} \{renderSqlExpr r})"
-renderSqlExpr (EConcat l r) = "(\{renderSqlExpr l} || \{renderSqlExpr r})"
-renderSqlExpr (EAnd l r) = "(\{renderSqlExpr l} AND \{renderSqlExpr r})"
-renderSqlExpr (EOr l r) = "(\{renderSqlExpr l} OR \{renderSqlExpr r})"
-renderSqlExpr (ENot e) = "(NOT \{renderSqlExpr e})"
-renderSqlExpr (EIsNull e) = "(\{renderSqlExpr e} IS NULL)"
-renderSqlExpr (ENotNull e) = "(\{renderSqlExpr e} IS NOT NULL)"
-renderSqlExpr (EAgg fn None) = "\{aggFnSql fn}(*)"
-renderSqlExpr (EAgg fn (Some e)) = "\{aggFnSql fn}(\{renderSqlExpr e})"
-renderSqlExpr (ELike x pat) = "(\{renderSqlExpr x} LIKE \{renderSqlExpr pat})"
-renderSqlExpr (EIn x vs) =
-  "(\{renderSqlExpr x} IN (\{join ", " (map renderSqlExpr vs)}))"
--- The subquery renders through the installed compound-query renderer (the render
--- back-edge into lib.sqlstmt — see the subquery-hole note at the top of the file).
-renderSqlExpr (EInSubquery x q) =
-  "(\{renderSqlExpr x} IN (\{subqueryRenderHole.value q}))"
-renderSqlExpr (ECase whens els) =
-  "(CASE \{renderCaseWhensText whens}\{renderCaseElseText els}END)"
-renderSqlExpr (ECoalesce es) = "coalesce(\{join ", " (map renderSqlExpr es)})"
--- `EFn` stores the name upper-case; render it lower-case, matching `aggFnSql`.
-renderSqlExpr (EFn name args) =
-  "\{toLower name}(\{join ", " (map renderSqlExpr args)})"
-
--- A column reference as a statement spells it: each part quoted when it has to
--- be, so `"a.b"` stays one name and a keyword stays a name.
-renderColumnRef : ColumnName -> String
-renderColumnRef (ColumnName { qualifier = None, column = c }) = quoteName c
-renderColumnRef (ColumnName { qualifier = (Some t), column = c }) =
-  "\{quoteName t}.\{quoteName c}"
-
-renderCaseWhensText : List (SqlExpr, SqlExpr) -> String
-renderCaseWhensText [] = ""
-renderCaseWhensText ((c, r) :: rest) =
-  "WHEN \{renderSqlExpr c} THEN \{renderSqlExpr r} \{renderCaseWhensText rest}"
-
-renderCaseElseText : Option SqlExpr -> String
-renderCaseElseText None = ""
-renderCaseElseText (Some e) = "ELSE \{renderSqlExpr e} "

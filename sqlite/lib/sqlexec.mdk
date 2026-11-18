@@ -39,7 +39,7 @@ import lib.dberror.{DbError(..)}
 import lib.catalog.{CreateGuard(..), Table, tableName, tableOrViewNamed}
 import lib.rowtype.{tCells}
 import lib.recordfmt.{Cell}
-import lib.sqlparse.{renderSqlExpr}
+import lib.sqlrender.{renderSqlExpr}
 import lib.sqlstmt.{runSelect}
 import lib.sqlast.{
   Stmt(..),
