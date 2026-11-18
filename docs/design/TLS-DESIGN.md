@@ -487,10 +487,11 @@ arithmetic is checked against an affine reference written in the test over
 `testkit.refnum`, for single operations and short scalars, by group identities
 for full-size scalars, and at full size through the suites' `valid` signatures;
 the curve constants are derived in the test, never typed. The strict DER reader
-is held to the figure of an independent strict reader over the same suites
-(typed as a census of the vendored data, with every refused signature
-`invalid`). The upstream suites for other pairings of curve and hash, and the
-P1363 forms, are not vendored.
+is held to a count per class of its refusals over the same suites (typed as a
+census of the vendored data, with every refused signature `invalid`), four of
+whose classes equal the figures of an independent strict reader. The upstream
+suites for other pairings of curve and hash, and the P1363 forms, are not
+vendored.
 
 The pure layers run under the interpreter and native. A live handshake against
 real sites is a manual probe and never a gate.
