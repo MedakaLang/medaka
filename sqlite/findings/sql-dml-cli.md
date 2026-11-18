@@ -2,7 +2,7 @@
 
 **Status:** CLOSED RECORD. Dated sqlite-dogfood write-up; kept for provenance, not current guidance.
 
-Task: `INSERT` / `UPDATE` / `DELETE` / `CREATE TABLE` parsing (`lib.sqlstmt`,
+Task: `INSERT` / `UPDATE` / `DELETE` / `CREATE TABLE` parsing (the statement parser, now `lib.sqlparse`;
 `lib.schemadef`), wiring them to the existing write engine (`lib.mutate`,
 `lib.writer`), and turning `sqlite/main.mdk` into a real `sqlite3`-compatible CLI
 (`lib.sqlexec`).  Gate: `sqlite/test/dml_oracle.sh`.

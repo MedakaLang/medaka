@@ -12,7 +12,7 @@
 
 import lib.mutate.{delete}
 import lib.dbfile.{transact}
-import lib.select.{eColInt, eLitI, eEq, eNe, eLt, eLe, eGt, eGe}
+import lib.sqlbuild.{eColInt, eEq, eGe, eGt, eLe, eLitI, eLt, eNe}
 import string.{toInt}
 
 runDelete : String ->

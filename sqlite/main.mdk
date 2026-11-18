@@ -7,7 +7,7 @@
 --     sqlite_cli <db> "<SQL>"            -- run ONE statement
 --
 -- The third form is the real one: it parses and executes ANY statement
--- `lib.sqlstmt` supports —
+-- `lib.sqlparse` supports —
 --
 --     SELECT … | INSERT INTO … VALUES … | UPDATE … SET … | DELETE FROM …
 --     | CREATE TABLE …
@@ -68,8 +68,9 @@ import lib.sqlite.{
 import lib.catalog.{SchemaEntry, Table}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
+import lib.sqlast.{Stmt(..)}
+import lib.sqlparse.{parseStmt}
 import lib.sqlexec.{ExecOut(..), outRows, run}
-import lib.sqlstmt.{Stmt(..), parseStmt}
 import lib.dbfile.{load, transact}
 import lib.dberror.{DbError, resultCode}
 import bytes as B

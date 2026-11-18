@@ -22,7 +22,7 @@ by hand first (see the corpus comments).
 ## F1. THE parse cycle — and why the "obvious" fix was unavailable
 
 `expr IN (SELECT …)` means the **expression** grammar (`sqlite/lib/sqlparse.mdk`) must parse a
-**SELECT** — but the SELECT grammar lives in `sqlite/lib/sqlstmt.mdk`, which already
+**SELECT** — but the SELECT grammar lived in `sqlstmt` (since merged into `sqlite/lib/sqlparse.mdk`), which already
 `import`s `sqlExpr` FROM `sqlparse`. That is a genuine module-level mutual recursion, and
 the loader forbids an import cycle. There is no way around injecting the sqlstmt-side
 parser into sqlparse at **run time** — either as a threaded parameter or through a hole.
@@ -56,7 +56,7 @@ subqueryParser = do
 ```
 
 `map (_ => hole.value) (pure ())` is a parser that, when run, applies its function and so
-reads the hole **then** — not at construction. `do { p <- that; p }` joins it. `lib.sqlstmt`
+reads the hole **then** — not at construction. `do { p <- that; p }` joins it. the statement module (`sqlstmt`)
 installs the hole as the first step of each parse entry (`statement`, `queryStatement`,
 `statementAny`):
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Differential oracle for the SQL STATEMENT parser (lib.sqlstmt) + the unified
+# Differential oracle for the SQL STATEMENT parser (lib.sqlparse) + the unified
 # query engine, driven from SQL TEXT.
 #
 # This is the strongest differential this library has: for every SQL string in

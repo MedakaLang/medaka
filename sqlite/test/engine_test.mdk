@@ -22,11 +22,12 @@ import lib.indexlookup.{seekByIndex}
 import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..), Collation(..)}
 import lib.rowtype.{tCells}
-import lib.select.{SetOp(..), applySetOp, eColInt, eLitI, eLitT, eEq}
-import lib.sqlexec.{ExecOut, constCell, outChanged, outRows, run}
-import lib.sqlparse.{parseSqlExpr}
+import lib.sqlast.{SetOp(..)}
+import lib.sqlbuild.{eColInt, eEq, eLitI, eLitT}
+import lib.sqlparse.{parseQuery, parseSelect, parseSqlExpr, parseStmt}
+import lib.sqlexec.{ExecOut, constCell, outChanged, outRows, queryString, run}
+import lib.select.{applySetOp}
 import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
-import lib.sqlstmt.{parseQuery, parseSelect, parseStmt, queryString}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"

@@ -16,18 +16,11 @@
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
-import lib.select.{
-  Select,
-  selectFrom,
-  innerJoin,
-  withWhere,
-  withOrderBy,
-  query,
-  eEq,
-  eGt,
-  eColInt,
-  eLitI,
+import lib.sqlast.{Select}
+import lib.sqlbuild.{
+  eColInt, eEq, eGt, eLitI, innerJoin, selectFrom, withOrderBy, withWhere
 }
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, t2, t3, tCustom}
 
 usersSql : String

@@ -194,8 +194,6 @@ import lib.sqltoken.{
 }
 import lib.catalog.{createTableP}
 import lib.dberror.{DbError(..), resultCode}
-export import lib.sqlast.{dumpExpr}
-export import lib.sqlrender.{renderSqlExpr}
 import lib.sqlrender.{renderSelect, renderCompound, renderStmt}
 import lib.sqlast.{
   SqlExpr(..),

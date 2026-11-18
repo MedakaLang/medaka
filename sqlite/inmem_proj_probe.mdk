@@ -15,20 +15,11 @@
 import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
-import lib.select.{
-  Select,
-  selectFrom,
-  withOrderBy,
-  withColumns,
-  query,
-  queryDistinct,
-  eAdd,
-  eMul,
-  eColInt,
-  eColText,
-  eLitI,
-  unExpr,
+import lib.sqlast.{Select, unExpr}
+import lib.sqlbuild.{
+  eAdd, eColInt, eColText, eLitI, eMul, selectFrom, withColumns, withOrderBy
 }
+import lib.select.{query, queryDistinct}
 import lib.rowtype.{RowType, tInt, tText, t2}
 import demo_support.{printLines}
 

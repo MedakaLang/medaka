@@ -15,17 +15,9 @@
 
 import lib.mutate.{update, Assign, assign}
 import lib.dbfile.{transact}
-import lib.select.{
-  Expr,
-  eColInt,
-  eColFloat,
-  eLitI,
-  eLitF,
-  eGe,
-  eAdd,
-  eMul,
-  eDiv,
-  eMod,
+import lib.sqlast.{Expr}
+import lib.sqlbuild.{
+  eAdd, eColFloat, eColInt, eDiv, eGe, eLitF, eLitI, eMod, eMul
 }
 
 allRows : Expr Bool

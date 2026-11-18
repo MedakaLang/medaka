@@ -6,7 +6,7 @@
 -- this file is that coverage now that it has landed.
 --
 -- Every expected value here was harvested from the freshly-built binary and is
--- cross-checked against `lib.sqlstmt`'s own doctests (which cover the same
+-- cross-checked against `lib.sqlparse`'s own doctests (which cover the same
 -- shapes against a smaller ad hoc fixture) and `sqlite/alias_demo.mdk`.
 -- Run with: `medaka test sqlite/test/alias_test.mdk` from the sqlite project root.
 
@@ -14,7 +14,8 @@ import test.{expectEqual}
 import test.dbfix.{q}
 import lib.dberror.{DbError(..)}
 import lib.recordfmt.{Cell(..)}
-import lib.sqlstmt.{parseSelect, renderSelect}
+import lib.sqlparse.{parseSelect}
+import lib.sqlrender.{renderSelect}
 
 -- ── Column output alias (`AS` and the bare form) ────────────────────────────
 test "SELECT … AS alias renames the output column" =

@@ -16,19 +16,12 @@
 
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.select.{
-  Select,
-  selectFrom,
-  innerJoin,
-  leftJoin,
-  withWhere,
-  withOrderBy,
-  query,
-  eEq,
-  eGt,
-  eColInt,
-  eLitI,
+import lib.sqlast.{Select}
+import lib.sqlbuild.{
+  eColInt, eEq, eGt, eLitI, innerJoin, leftJoin, selectFrom, withOrderBy,
+  withWhere
 }
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, tOption, t2, t3, tCustom}
 
 -- ---------------------------------------------------------------------------

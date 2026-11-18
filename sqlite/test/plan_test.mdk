@@ -28,31 +28,14 @@ import lib.writer.{
 import lib.dbwriter.{buildDatabaseMultiExplicit}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.recordfmt.{Cell(..)}
-import lib.select.{
-  Select,
-  SqlExpr(..),
-  bareColumn,
-  qualifiedColumn,
-  CmpOp(..),
-  Literal(..),
-  Plan(..),
-  selectFrom,
-  withWhere,
-  mkE,
-  unExpr,
-  columnText,
-  dottedCol,
-  eCol,
-  planFor,
-  planCandidateRows,
-  runPipelineWithPlan,
-  eColInt,
-  eColText,
-  eLitI,
-  eLitT,
-  eEq,
-  eAnd,
+import lib.sqlast.{
+  CmpOp(..), Literal(..), Select, SqlExpr(..), bareColumn, columnText,
+  dottedCol, mkE, qualifiedColumn, unExpr
 }
+import lib.sqlbuild.{
+  eAnd, eCol, eColInt, eColText, eEq, eLitI, eLitT, selectFrom, withWhere
+}
+import lib.select.{Plan(..), planCandidateRows, planFor, runPipelineWithPlan}
 
 -- ---------------------------------------------------------------------------
 -- Fixtures

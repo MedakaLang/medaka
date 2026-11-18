@@ -12,22 +12,12 @@
 
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.select.{
-  Select,
-  selectFrom,
-  withOrderBy,
-  withColumns,
-  innerJoin,
-  query,
-  queryDistinct,
-  eEq,
-  eAdd,
-  eMul,
-  eColInt,
-  eColText,
-  eLitI,
-  unExpr,
+import lib.sqlast.{Select, unExpr}
+import lib.sqlbuild.{
+  eAdd, eColInt, eColText, eEq, eLitI, eMul, innerJoin, selectFrom, withColumns,
+  withOrderBy
 }
+import lib.select.{query, queryDistinct}
 import lib.rowtype.{RowType, tInt, tText, t2}
 import demo_support.{printLines}
 

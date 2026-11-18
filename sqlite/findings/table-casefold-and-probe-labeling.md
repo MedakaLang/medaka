@@ -61,7 +61,7 @@ in its own comments; this is a case of "the fixture claim rotted, the code moved
   — everything under "REJECTIONS" is a clean `error: ...`, everything above it returns rows.
 - **Gate consumers enumerated** (word-bounded grep for `inmem_sqlparse_probe`, per the
   AGENTS.md shared-corpus trap): `test/wasm/diff_sqlite.sh` (its `CORPUS` array) and one doc
-  comment in `sqlite/lib/sqlstmt.mdk` (`queryString`'s docstring references the probe by
+  comment in `sqlite/lib/sqlexec.mdk` (`queryString`'s docstring references the probe by
   name; no behavioral coupling). `diff_sqlite.sh` does NOT diff against a captured golden —
   it's a live tandem oracle that builds+runs the SAME probe source under both the native and
   WasmGC backends and diffs their stdout against *each other*, fresh every run — so there was

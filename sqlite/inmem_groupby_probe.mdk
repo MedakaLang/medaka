@@ -22,30 +22,13 @@
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.sqlite.{Db, fromBytes}
 import lib.recordfmt.{Cell(..)}
-import lib.select.{
-  Select,
-  selectFrom,
-  innerJoin,
-  withColumns,
-  withGroupCols,
-  withHavingPred,
-  withOrderBy,
-  withOrderByExpr,
-  withLimit,
-  eEq,
-  eGt,
-  eMul,
-  eColInt,
-  eColText,
-  eLitI,
-  aCountStar,
-  aSum,
-  aAvg,
-  aMin,
-  aMax,
-  unExpr,
-  query,
+import lib.sqlast.{Select, unExpr}
+import lib.sqlbuild.{
+  aAvg, aCountStar, aMax, aMin, aSum, eColInt, eColText, eEq, eGt, eLitI, eMul,
+  innerJoin, selectFrom, withColumns, withGroupCols, withHavingPred, withLimit,
+  withOrderBy, withOrderByExpr
 }
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, tFloat, tOption, t2, t3, t4}
 import demo_support.{printRows}
 

@@ -21,7 +21,7 @@ import lib.dberror.{DbError}
 import lib.dbwriter.{buildDatabase}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.mutate.{delete, update, assign}
-import lib.select.{eColInt, eLitI, eEq}
+import lib.sqlbuild.{eColInt, eEq, eLitI}
 import lib.recordfmt.{Cell(..)}
 import demo_support.{printRows}
 

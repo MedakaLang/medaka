@@ -6,9 +6,9 @@
 -- then `offset`/`limit`, then decode survivors via a `RowType a`.
 --
 -- Three public surfaces:
---   * Untyped core (`Literal`/`CmpOp`/`SqlExpr`/`Select`) — ships execution.
---   * Phantom `Expr a` smart-constructor layer, defined in `lib.sqlbuild` and
---     re-exported here for callers outside `lib`.
+--   * Untyped core (`Literal`/`CmpOp`/`SqlExpr`/`Select`, from `lib.sqlast`) — ships execution.
+--   * Phantom `Expr a` smart-constructor layer, in `lib.sqlbuild`; this module's
+--     doctests import the builders they use.
 --   * `render : Select -> Result DbError (String, List Literal)` — an
 --     injection-safe SQL-string projection for the oracle/display (every literal
 --     becomes a `?` placeholder with its value pushed to the ordered bind list).
@@ -27,7 +27,7 @@ import lib.sqlite.{
   seekTableRow,
 }
 import lib.catalog as C
-export import lib.sqlast.{
+import lib.sqlast.{
   Literal(..),
   CmpOp(..),
   ArithOp(..),
@@ -40,19 +40,23 @@ export import lib.sqlast.{
   Select(..),
   Compound(..),
   Expr(..),
-  mkE,
   unExpr,
   bareColumn,
   qualifiedColumn,
   columnText,
   unqualified,
-  columnNamed,
-  dottedCol,
   selectFromAs,
   setOpSql,
   aggFnSql,
 }
 import lib.sqlast.{cmpSql, arithSql}
+import lib.sqlbuild.{
+  eColInt, eColText, eCol, eLitI, eLitT, eEq, eLt, eGt, eAdd, eMul, eConcat,
+  eLike, eIn, eBetween, eCoalesce, eUpper, eAnd, eOr, eIsNull, eNotNull,
+  aCountStar, aSum, selectFrom, innerJoin, withWhere, withLimit, withOffset,
+  withOrderBy, withOrderByExpr, withGroupCols, withHavingPred, withDistinct,
+  withColumns, withColumnsAliased
+}
 import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
 import lib.indexlookup.{seekByIndex}
@@ -68,82 +72,6 @@ import string.{
   toFloat,
   toUpper,
   toLower,
-}
-
-export import lib.sqlbuild.{
-  eColInt,
-  eColText,
-  eColFloat,
-  eCol,
-  eLitI,
-  eLitT,
-  eLitF,
-  eEq,
-  eNe,
-  eLt,
-  eLe,
-  eGt,
-  eGe,
-  eAdd,
-  eSub,
-  eMul,
-  eDiv,
-  eMod,
-  eConcat,
-  eLike,
-  eNotLike,
-  eIn,
-  eNotIn,
-  eBetween,
-  eNotBetween,
-  eCoalesce,
-  eIfNull,
-  eCase,
-  eTrue,
-  eFalse,
-  eLength,
-  eUpper,
-  eLower,
-  eTrimSql,
-  eLtrim,
-  eRtrim,
-  eSubstr2,
-  eSubstr3,
-  eReplaceSql,
-  eAnd,
-  eOr,
-  eNot,
-  eIsNull,
-  eNotNull,
-  aCountStar,
-  aCount,
-  aSum,
-  aAvg,
-  aMin,
-  aMax,
-  selectFrom,
-  withFromAlias,
-  innerJoin,
-  innerJoinAs,
-  leftJoin,
-  leftJoinAs,
-  rightJoin,
-  rightJoinAs,
-  fullJoin,
-  fullJoinAs,
-  crossJoin,
-  crossJoinAs,
-  withWhere,
-  withLimit,
-  withOffset,
-  withOrderBy,
-  withOrderByExpr,
-  withGroupCols,
-  withGroupExprs,
-  withHavingPred,
-  withDistinct,
-  withColumns,
-  withColumnsAliased,
 }
 
 -- ---------------------------------------------------------------------------

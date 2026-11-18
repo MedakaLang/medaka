@@ -85,7 +85,7 @@ mine at the same path — used a private subdir after that.)
 
 ## What was verified (all green, on the freshly cold-bootstrapped binary)
 
-- `medaka test sqlite/lib/sqlstmt.mdk` → 38/38 (incl. new RIGHT/FULL/CROSS
+- `medaka test` on the statement parser (then `sqlstmt`, now in `sqlite/lib/sqlparse.mdk`) → 38/38 (incl. new RIGHT/FULL/CROSS
   round-trip doctests); `sqlite/lib/select.mdk` → 26/26.
 - `sql_oracle.sh` → **192 queries / 0 diffs** vs `sqlite3`, 35 rejections clean,
   round-trip 82/82, shape 12/12. The +16 new JOIN-family queries cover: CROSS

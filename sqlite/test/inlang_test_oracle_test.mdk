@@ -65,7 +65,7 @@ suites : List (String, Int)
 suites = [
   ("expr_test", 26),
   ("query_test", 13),
-  ("roundtrip_test", 7),
+  ("roundtrip_test", 8),
   ("arith_rowid_test", 9),
   ("alias_test", 9),
   ("index_decode_test", 4),
@@ -166,10 +166,6 @@ libExempt = [
   ("query", "0 assertions"),
   ("sqlbuild", "0 assertions"),
   ("sqlite", "0 assertions"),
-  (
-    "sqlstmt",
-    "re-exports only: the parser, renderer and run-helper entry points",
-  ),
 ]
 
 libExemptNames : List String
@@ -353,7 +349,7 @@ test "sqlite/test/expr_test.mdk executed >= 26 assertions" =
 test "sqlite/test/query_test.mdk executed >= 13 assertions" =
   floorExpectation "query_test"
 
-test "sqlite/test/roundtrip_test.mdk executed >= 7 assertions" =
+test "sqlite/test/roundtrip_test.mdk executed >= 8 assertions" =
   floorExpectation "roundtrip_test"
 
 test "sqlite/test/arith_rowid_test.mdk executed >= 9 assertions" =
