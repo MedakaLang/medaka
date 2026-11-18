@@ -782,14 +782,17 @@ hostInTurn bin dir indices = do
   Ok (optionOr "" (last outs))
 
 -- What a start's output says about the disk: every log entry, the next
--- sequence, and every account's `genesis` file.
+-- sequence, every account's `genesis` and `status` files, and every
+-- tombstone's `status` file.
 logOf : String -> List String
 logOf out =
   filter
     (l =>
       startsWith "ENTRY " l
         || startsWith "NEXT " l
-        || startsWith "GENESIS-FILE " l)
+        || startsWith "GENESIS-FILE " l
+        || startsWith "STATUS-FILE " l
+        || startsWith "TOMBSTONE-FILE " l)
     (lines out)
 
 -- Each entry as `seq kind did`, the kind and DID read out of its frame.
@@ -844,6 +847,16 @@ crashState : String ->
   String ->
   <FileRead, FileWrite> Result String Unit
 crashState dir n keep pointer staged genesis = do
+  () <- crashLog dir keep pointer staged
+  writeFile (accountGenesis dir n) genesis
+
+-- The log half of `crashState`.
+crashLog : String ->
+  Int ->
+  Int ->
+  Option Int ->
+  <FileRead, FileWrite> Result String Unit
+crashLog dir keep pointer staged = do
   let entries = joinPath dir "events/entries"
   () <- match staged
     None => Ok ()
@@ -856,11 +869,10 @@ crashState dir n keep pointer staged genesis = do
     (name => removeOrErr (joinPath entries name))
     (filter (name => entrySeq name > keep) names)
   let last = joinPath dir "events/.last"
-  () <- if pointer == 0 then
+  if pointer == 0 then
     if fileExists last then removeOrErr last else Ok ()
   else
     writeFile last (intToString pointer)
-  writeFile (accountGenesis dir n) genesis
 
 -- Every path under `dir` and every file's bytes, for a byte-identical check.
 treeImage : String -> <FileRead> Result String (List String)
@@ -1128,7 +1140,7 @@ refusedUnchanged bin dir row needles = do
 damagedRefused : String ->
   String ->
   String ->
-  (String, String -> <FileRead, FileWrite> Result String Unit, List (String -> String)) ->
+  (String, String -> <Exec, FileRead, FileWrite> Result String Unit, List (String -> String)) ->
   <Exec, FileRead, FileWrite> Result String Unit
 damagedRefused bin scratch ref (row, damage, needles) = do
   let dir = joinPath scratch "damage-\{row}"
@@ -1247,6 +1259,447 @@ test "multi: recovery owes an entry anchored to any hosted account's head and no
     require
       (elem "RECOVERY discarded" (lines out) && bAfter == bBefore)
       "R9: A's unpersisted commit was not discarded, or B's directory moved: \{debug out}")
+
+-- # Hosting status and tombstones
+
+{- | Sequences (5) to (7) of the crash matrix, section 10, on the start's
+   side: the `status` file an operator verb leaves in a hosted account's
+   directory, and the tombstone a delete leaves under `accounts/.deleted/`,
+   announced by the next start (rows ST, T4-T9, SF). The verbs themselves
+   are not run here: each post-verb tree is composed by writing the file a
+   verb writes, or by moving an account's directory where a delete moves it,
+   and each crash state by truncating the log as `windBack` does. -}
+
+accountStatus : String -> Int -> String
+accountStatus dir n = joinPath (accountDir dir n) "status"
+
+tombstoneDir : String -> Int -> String
+tombstoneDir dir n = joinPath dir "accounts/.deleted/\{crashDid n}"
+
+-- A delete's commit (row T-2): account `n`'s directory moved, whole, to its
+-- tombstone.
+entomb : String -> Int -> <Exec, FileWrite> Result String Unit
+entomb dir n = do
+  () <- mkdirAll (joinPath dir "accounts/.deleted")
+  map
+    (_ => ())
+    (graded
+      "mv \{accountDir dir n}"
+      (spawn runSeconds [] "mv" [accountDir dir n, tombstoneDir dir n]))
+
+-- The label a start's output gives the `#account` stating `status` for
+-- account `n` at `seq`.
+statusEvent : Int -> String -> Int -> String
+statusEvent seq status n = "\{intToString seq} #account:\{status} \{crashDid n}"
+
+-- A copy of `dir`, kept as the finished state crash rows are built from.
+snapshot : String -> String -> String -> <Exec> Result String String
+snapshot scratch dir name = do
+  let kept = joinPath scratch name
+  () <- copyTree dir kept
+  Ok kept
+
+{- | Step `k` of an announcement of `word` (`last` steps) planned at sequence
+   `s`, crashed after each of its writes (rows ST1-ST7, ST6p), as
+   `crashRowsAt` does for a genesis step. Each row's `genesis` field holds
+   the `status` file's bytes. -}
+announcementRowsAt : String -> Int -> Int -> Int -> List CrashRow
+announcementRowsAt word last k s =
+  let planned =
+    step seq => "\{word} planned \{intToString step} \{intToString seq}\n"
+  let row =
+    name keep pointer staged progress => CrashRow {
+      row = name,
+      keep = keep,
+      pointer = pointer,
+      staged = staged,
+      genesis = progress,
+    }
+  let before = if k == 1 then "\{word} unplanned\n" else planned (k - 1) (s - 1)
+  let resurrectedUnderNextPlan =
+    if k < last then
+      [row "ST6p-next-plan" s s (Some s) (planned (k + 1) (s + 1))]
+    else
+      []
+  [
+      row "ST1" (s - 1) (s - 1) None before,
+      row "ST2" (s - 1) (s - 1) None (planned k s),
+      row "ST3" (s - 1) (s - 1) (Some s) (planned k s),
+      row "ST4" s (s - 1) (Some s) (planned k s),
+      row "ST5" s s (Some s) (planned k s),
+      row (if k < last then "ST6" else "ST7") s s None (planned k s),
+      row "ST6p" s s (Some s) (planned k s),
+    ]
+    ++ resurrectedUnderNextPlan
+
+{- | A start over one announcement crash row, built over a copy of `done`
+   (the directory a finished start left), must reach `doneOut`'s log and
+   files byte for byte, and a second start must add nothing. -}
+announcementResumed : String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  CrashRow ->
+  <Exec, FileRead, FileWrite> Result String Unit
+announcementResumed bin scratch done doneOut word k crash = do
+  let dir = joinPath scratch "status-\{word}-\{crash.row}-step\{intToString k}"
+  () <- copyTree done dir
+  () <- crashLog dir crash.keep crash.pointer crash.staged
+  () <- writeFile (accountStatus dir 1) crash.genesis
+  out <- started bin dir
+  () <- require
+    (logOf out == logOf doneOut)
+    "\{word} \{crash.row} at step \{intToString k}: the next start did not reach the uninterrupted log: \{debug (logOf out)}"
+  again <- started bin dir
+  require
+    (logOf again == logOf out)
+    "\{word} \{crash.row} at step \{intToString k}: a second start changed the log: \{debug (logOf again)}"
+
+test "status: an announcement crashed after each write of each step reaches the uninterrupted log, once (ST1-ST8, ST6p)" = withDriver
+  (bin scratch => do
+    let ref = joinPath scratch "status-ref"
+    _ <- hostInTurn bin ref [1]
+    () <- writeFile (accountStatus ref 1) "deactivated unplanned\n"
+    deactivated <- started bin ref
+    () <- require
+      (labelsOf deactivated == quartetOf 1 1 ++ [statusEvent 5 "deactivated" 1])
+      "a deactivation was not announced once, after the quartet: \{debug (labelsOf deactivated)}"
+    () <- requireLine
+      "STATUS-FILE \{crashDid 1} \"deactivated complete\\n\""
+      deactivated
+      "the announced deactivation was not recorded complete"
+    deactivatedDone <- snapshot scratch ref "status-deactivated-done"
+    () <- writeFile (accountStatus ref 1) "active unplanned\n"
+    activated <- started bin ref
+    () <- require
+      (labelsOf activated
+        == quartetOf 1 1
+          ++ [
+            statusEvent 5 "deactivated" 1,
+            "6 #account \{crashDid 1}",
+            "7 #sync \{crashDid 1}",
+          ])
+      "an activation was not announced by #account then #sync: \{debug (labelsOf activated)}"
+    activatedDone <- snapshot scratch ref "status-activated-done"
+    () <- eachOk
+      (announcementResumed
+        bin
+        scratch
+        deactivatedDone
+        deactivated
+        "deactivated"
+        1)
+      (announcementRowsAt "deactivated" 1 1 5)
+    () <- eachOk
+      (k =>
+        eachOk
+          (announcementResumed bin scratch activatedDone activated "active" k)
+          (announcementRowsAt "active" 2 k (5 + k)))
+      [1, 2]
+    announcementResumed
+      bin
+      scratch
+      activatedDone
+      activated
+      "active"
+      2
+      CrashRow {
+        row = "ST8",
+        keep = 7,
+        pointer = 7,
+        staged = None,
+        genesis = "active complete\n",
+      })
+
+{- | One ordering row: `reference` is built by announcing in the order the
+   row must reach, `crashed` by composing the crash state; the next start
+   over `crashed` must reach `reference`'s log and files. -}
+orderedLike : String ->
+  String ->
+  String ->
+  (String -> <Exec, FileRead, FileWrite> Result String Unit) ->
+  (String -> <Exec, FileRead, FileWrite> Result String Unit) ->
+  <Exec, FileRead, FileWrite> Result String Unit
+orderedLike bin scratch row reference crashed = do
+  let ref = joinPath scratch "order-\{row}-ref"
+  () <- reference ref
+  refOut <- started bin ref
+  let dir = joinPath scratch "order-\{row}"
+  () <- crashed dir
+  out <- started bin dir
+  require
+    (logOf out == logOf refOut)
+    "\{row}: the start did not resolve the open plan first: \{debug (labelsOf out)}, expected \{debug (labelsOf refOut)}"
+
+-- `hostInTurn`, its output dropped.
+hosted : String -> String -> List Int -> <Exec> Result String Unit
+hosted bin dir indices = map (_ => ()) (hostInTurn bin dir indices)
+
+-- Account `n` added while stopped, its quartet owed.
+added : String -> String -> Int -> <Exec> Result String Unit
+added bin dir n =
+  map (_ => ()) (runRouteWith bin "account-add" dir (intToString n))
+
+-- A start that must succeed, its output dropped.
+startedOnce : String -> String -> <Exec> Result String Unit
+startedOnce bin dir = map (_ => ()) (started bin dir)
+
+test "status: the one open plan is resolved first across kinds, both ways round in DID order (ST9, ST10, ST11, ST13)" = withDriver
+  (bin scratch => do
+    () <- orderedLike
+      bin
+      scratch
+      "ST9-B-open"
+      (ref => do
+        () <- hosted bin ref [1]
+        () <- added bin ref 2
+        () <- startedOnce bin ref
+        writeFile (accountStatus ref 1) "deactivated unplanned\n")
+      (dir => do
+        () <- hosted bin dir [1]
+        () <- added bin dir 2
+        () <- startedOnce bin dir
+        () <- crashState dir 2 5 5 None "planned 2 6\n"
+        writeFile (accountStatus dir 1) "deactivated unplanned\n")
+    () <- orderedLike
+      bin
+      scratch
+      "ST9-A-open"
+      (ref => do
+        () <- hosted bin ref [2]
+        () <- added bin ref 1
+        () <- startedOnce bin ref
+        writeFile (accountStatus ref 2) "deactivated unplanned\n")
+      (dir => do
+        () <- hosted bin dir [2]
+        () <- added bin dir 1
+        () <- startedOnce bin dir
+        () <- crashState dir 1 5 5 None "planned 2 6\n"
+        writeFile (accountStatus dir 2) "deactivated unplanned\n")
+    () <- orderedLike
+      bin
+      scratch
+      "ST10-B-open"
+      (ref => do
+        () <- hosted bin ref [2]
+        () <- writeFile (accountStatus ref 2) "deactivated unplanned\n"
+        () <- startedOnce bin ref
+        added bin ref 1)
+      (dir => do
+        () <- hosted bin dir [2]
+        () <- writeFile (accountStatus dir 2) "deactivated planned 1 5\n"
+        added bin dir 1)
+    () <- orderedLike
+      bin
+      scratch
+      "ST10-A-open"
+      (ref => do
+        () <- hosted bin ref [1]
+        () <- writeFile (accountStatus ref 1) "deactivated unplanned\n"
+        () <- startedOnce bin ref
+        added bin ref 2)
+      (dir => do
+        () <- hosted bin dir [1]
+        () <- writeFile (accountStatus dir 1) "deactivated planned 1 5\n"
+        added bin dir 2)
+    () <- orderedLike
+      bin
+      scratch
+      "ST13-B-open"
+      (ref => do
+        () <- hosted bin ref [1, 2]
+        () <- writeFile (accountStatus ref 2) "deactivated unplanned\n"
+        () <- startedOnce bin ref
+        writeFile (accountStatus ref 1) "deactivated unplanned\n")
+      (dir => do
+        () <- hosted bin dir [1, 2]
+        () <- writeFile (accountStatus dir 2) "deactivated planned 1 9\n"
+        writeFile (accountStatus dir 1) "deactivated unplanned\n")
+    () <- orderedLike
+      bin
+      scratch
+      "ST13-A-open"
+      (ref => do
+        () <- hosted bin ref [1, 2]
+        () <- writeFile (accountStatus ref 1) "deactivated unplanned\n"
+        () <- startedOnce bin ref
+        writeFile (accountStatus ref 2) "deactivated unplanned\n")
+      (dir => do
+        () <- hosted bin dir [1, 2]
+        () <- writeFile (accountStatus dir 1) "deactivated planned 1 9\n"
+        writeFile (accountStatus dir 2) "deactivated unplanned\n")
+    orderedLike
+      bin
+      scratch
+      "ST11"
+      (ref => do
+        () <- hosted bin ref [1, 2]
+        () <- entomb ref 2
+        () <- writeFile
+          (joinPath (tombstoneDir ref 2) "status")
+          "deleted unplanned\n"
+        () <- startedOnce bin ref
+        writeFile (accountStatus ref 1) "deactivated unplanned\n")
+      (dir => do
+        () <- hosted bin dir [1, 2]
+        () <- entomb dir 2
+        () <- writeFile
+          (joinPath (tombstoneDir dir 2) "status")
+          "deleted planned 1 9\n"
+        writeFile (accountStatus dir 1) "deactivated unplanned\n"))
+
+test "status: an account deactivated before its first start, a write staged before a deactivation, and every tombstone (ST12, ST14, T4-T9, NX2)" = withDriver
+  (bin scratch => do
+    let st12 = joinPath scratch "st12"
+    () <- added bin st12 1
+    () <- writeFile (accountStatus st12 1) "deactivated unplanned\n"
+    st12Out <- started bin st12
+    () <- require
+      (labelsOf st12Out == quartetOf 1 1 ++ [statusEvent 5 "deactivated" 1])
+      "ST12: the quartet did not come before the deactivation: \{debug (labelsOf st12Out)}"
+    let st14 = joinPath scratch "st14"
+    () <- hosted bin st14 [1]
+    _ <- runRouteWith bin "stage-head" st14 "1"
+    () <- writeFile (accountStatus st14 1) "deactivated unplanned\n"
+    st14Out <- started bin st14
+    () <- require
+      (elem "RECOVERY promoted" (lines st14Out)
+        && entryCount st14Out == 6
+        && last (labelsOf st14Out) == Some (statusEvent 6 "deactivated" 1))
+      "ST14: the staged write was not promoted before the deactivation: \{debug (labelsOf st14Out)}"
+    let t4 = joinPath scratch "t4"
+    () <- hosted bin t4 [1, 2]
+    () <- entomb t4 2
+    t4Out <- started bin t4
+    () <- require
+      (labelsOf t4Out
+        == quartetOf 1 1 ++ quartetOf 2 5 ++ [statusEvent 9 "deleted" 2])
+      "T4: a tombstone of an announced account did not announce deleted once: \{debug (labelsOf t4Out)}"
+    () <- requireLine
+      "TOMBSTONE-FILE \{crashDid 2} \"deleted complete\\n\""
+      t4Out
+      "T4: the announced deletion was not recorded in the tombstone"
+    t4Again <- started bin t4
+    () <- require
+      (logOf t4Again == logOf t4Out)
+      "T4: a second start changed the log: \{debug (labelsOf t4Again)}"
+    let carried = joinPath scratch "t4-carried"
+    () <- hosted bin carried [1, 2]
+    () <- writeFile (accountStatus carried 2) "deactivated unplanned\n"
+    () <- startedOnce bin carried
+    () <- entomb carried 2
+    carriedOut <- started bin carried
+    () <- require
+      (labelsOf carriedOut
+        == quartetOf 1 1
+          ++ quartetOf 2 5
+          ++ [statusEvent 9 "deactivated" 2, statusEvent 10 "deleted" 2])
+      "T4: a tombstone carrying a hosted status did not announce deleted: \{debug (labelsOf carriedOut)}"
+    let never = joinPath scratch "t4-never"
+    () <- hosted bin never [1]
+    () <- added bin never 2
+    () <- entomb never 2
+    neverOut <- started bin never
+    () <- require
+      (labelsOf neverOut == quartetOf 1 1)
+      "T4: a tombstone of an account never announced announced something: \{debug (labelsOf neverOut)}"
+    () <- requireLine
+      "TOMBSTONE-FILE \{crashDid 2} absent"
+      neverOut
+      "T4: a tombstone that owed nothing was written"
+    let emptied = joinPath scratch "t9"
+    () <- hosted bin emptied [1, 2]
+    () <- mkdirAll (joinPath emptied "accounts/.deleted")
+    () <- mkdirAll (tombstoneDir emptied 2)
+    () <- writeFile
+      (joinPath (tombstoneDir emptied 2) "status")
+      "deleted complete\n"
+    () <- removeTree (accountDir emptied 2)
+    emptiedOut <- started bin emptied
+    () <- require
+      (labelsOf emptiedOut == quartetOf 1 1 ++ quartetOf 2 5)
+      "T9: a tombstone holding only its announced status was not left alone: \{debug (labelsOf emptiedOut)}"
+    let victim = joinPath scratch "nx2"
+    () <- hosted bin victim [1]
+    () <- mkdirAll (joinPath victim "accounts/.deleted")
+    victimOut <- started bin victim
+    require
+      (labelsOf victimOut == quartetOf 1 1)
+      "NX2: an empty accounts/.deleted/ changed the start: \{debug (labelsOf victimOut)}")
+
+test "status: every damaged status or tombstone is refused before any write, naming what it found (SF-D1 to SF-D6)" = withDriver
+  (bin scratch => do
+    let two = joinPath scratch "status-damage-two"
+    () <- hosted bin two [1, 2]
+    let pending = joinPath scratch "status-damage-pending"
+    () <- hosted bin pending [2]
+    () <- added bin pending 1
+    () <- damagedRefused bin scratch pending (
+      "SF-D1-last",
+      dir => writeFile (accountStatus dir 2) "deactivated planned 01 5\n",
+      [dir => accountStatus dir 2, _ => "\"deactivated planned 01 5\\n\""],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D1-crlf",
+      dir => writeFile (accountStatus dir 2) "deactivated complete\r\n",
+      [dir => accountStatus dir 2, _ => "\"deactivated complete\\r\\n\""],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D1-range",
+      dir => writeFile (accountStatus dir 2) "deactivated planned 2 9\n",
+      [dir => accountStatus dir 2, _ => "\"deactivated planned 2 9\\n\""],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D2",
+      dir => writeFile (accountStatus dir 2) "deleted complete\n",
+      [dir => accountStatus dir 2, _ => "only a tombstone"],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D3",
+      dir => do
+        () <- writeFile (accountGenesis dir 1) "planned 2 9\n"
+        writeFile (accountStatus dir 2) "deactivated planned 1 9\n",
+      [dir => accountGenesis dir 1, dir => accountStatus dir 2],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D3-tombstone",
+      dir => do
+        () <- entomb dir 2
+        () <- writeFile
+          (joinPath (tombstoneDir dir 2) "status")
+          "deleted planned 1 9\n"
+        writeFile (accountStatus dir 1) "deactivated planned 1 9\n",
+      [
+        dir => accountStatus dir 1,
+        dir => joinPath (tombstoneDir dir 2) "status",
+      ],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D4",
+      dir => writeFile (accountStatus dir 2) "deactivated planned 1 5\n",
+      [_ => "planned at sequence 5, but the event log's next sequence is 9"],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D5",
+      dir => do
+        () <- entomb dir 2
+        removeOrErr (joinPath (tombstoneDir dir 2) "genesis"),
+      [dir => tombstoneDir dir 2, _ => "no genesis file to derive one from"],
+    )
+    () <- damagedRefused bin scratch two (
+      "SF-D6-name",
+      dir => mkdirAll (joinPath dir "accounts/.deleted/not-a-did"),
+      [_ => "not-a-did", _ => "is not a tombstone"],
+    )
+    damagedRefused bin scratch two (
+      "SF-D6-both",
+      dir => do
+        () <- mkdirAll (joinPath dir "accounts/.deleted")
+        copyTree (accountDir dir 2) (tombstoneDir dir 2),
+      [_ => crashDid 2, _ => "one DID cannot be both hosted and deleted"],
+    ))
 
 -- # Account directories
 

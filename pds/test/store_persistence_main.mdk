@@ -56,7 +56,7 @@ import bytes.{Bytes, encodeUtf8, fromU8Array}
 import fs.{mkdirAll, mkdirAllDurably}
 import hex.{decode, encode}
 import json.{Json(..), jObject}
-import list.{lookup}
+import list.{lookup, sort}
 import string.{repeat, stripPrefix, toInt}
 import lib.blob.{admitBlob, blobCid}
 import lib.blockstore.{blockStoreFromBlocks}
@@ -134,7 +134,7 @@ import shell.persist.{
   persistSweepStagedBlocks,
 }
 import shell.genesis.{
-  GenesisRow,
+  GenesisPlan,
   completeAccountsGenesis,
   planAccountsGenesis,
 }
@@ -144,9 +144,9 @@ import shell.layout.{
   accountDataDir,
   accountPlace,
   createAccount,
+  deletedName,
   flatPlace,
   hostedAccounts,
-  placeHome,
   readLayout,
   writeGenesisProgress,
   writeLayout,
@@ -1314,7 +1314,7 @@ genesisStart dir nowSeconds = do
   let account = dataDirAt (genesisAccountPath dir)
   (head, blocks) <- persistLoad account
   repo <- repoFromBlocks accountDid mustSecret head blocks
-  planned <- planStart dir [(accountPlace (dataDirAt dir) fixtureAccount, repo)]
+  planned <- planStart dir [(fixtureAccount, repo)]
   applyStart dir planned nowSeconds
 
 runGenesisResume : String -> <IO, FileRead, FileWrite> Unit
@@ -1370,11 +1370,11 @@ runGenesisInit dir =
    (`docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §1): plan
    recovery against every head, then every account's genesis against the
    log's next sequence as recovery will leave it. Nothing is written. What
-   it returns is recovery, that next sequence, and what every account's
-   quartet is owed. -}
+   it returns is recovery, and every event the start owes against that next
+   sequence. -}
 planStart : String ->
-  List (AccountPlace *, Repo) ->
-  <FileRead> Result String (EventLogRecovery, Int, List (GenesisRow *))
+  List (Account, Repo) ->
+  <FileRead> Result String (EventLogRecovery, GenesisPlan *)
 planStart dir accounts = do
   let log = dataDirAt dir
   recovery <- eventLogPlanRecovery
@@ -1382,17 +1382,20 @@ planStart dir accounts = do
     (map (row => headText (snd row)) accounts)
   next <- eventLogNextAfterPlan log recovery
   plan <- planAccountsGenesis log next accounts
-  Ok (recovery, next, plan)
+  Ok (recovery, plan)
 
--- The performing half: recovery, then genesis.
+-- The performing half: recovery, then every owed event.
 applyStart : String ->
-  (EventLogRecovery, Int, List (GenesisRow *)) ->
+  (EventLogRecovery, GenesisPlan *) ->
   Int ->
   <FileRead, FileWrite> Result String Unit
-applyStart dir (recovery, next, plan) nowSeconds = do
-  let log = dataDirAt dir
-  () <- eventLogApplyRecovery log recovery eventLogRetentionSeconds nowSeconds
-  completeAccountsGenesis log next plan nowSeconds
+applyStart dir (recovery, plan) nowSeconds = do
+  () <- eventLogApplyRecovery
+    (dataDirAt dir)
+    recovery
+    eventLogRetentionSeconds
+    nowSeconds
+  completeAccountsGenesis plan nowSeconds
 
 -- ── many accounts over one log (crash matrix sequence 1, section 2) ────────
 
@@ -1472,15 +1475,12 @@ runVerbAdd dir index = match toInt index
       Err message => println "VERB-ADD: ERR \{message}"
       Ok _ => println "VERB-ADD: OK \{crashDid n}"
 
--- One hosted account's directory and repository, loaded as a start loads it.
-loadAccount : String ->
-  Account ->
-  <FileRead> Result String (AccountPlace *, Repo)
+-- One hosted account and its repository, loaded as a start loads it.
+loadAccount : String -> Account -> <FileRead> Result String (Account, Repo)
 loadAccount dir hosted = do
-  let place = accountPlace (dataDirAt dir) hosted
-  (head, blocks) <- persistLoad (placeHome place)
+  (head, blocks) <- persistLoad (accountDataDir (dataDirAt dir) hosted)
   repo <- repoFromBlocks (H.accountDid hosted) mustSecret head blocks
-  Ok (place, repo)
+  Ok (hosted, repo)
 
 {- | A start over every hosted account, in the order the crash matrix fixes
    (§1): load every account, plan recovery against every head, plan every
@@ -1498,7 +1498,7 @@ runMultiStart dir =
     planStart dir accounts
   match planned
     Err message => println "MULTI-START: REFUSED \{message}"
-    Ok (plan@(recovery, _, _)) => match applyStart dir plan eventFixtureTime
+    Ok (plan@(recovery, _)) => match applyStart dir plan eventFixtureTime
       Err message => println "MULTI-START: ERR \{message}"
       Ok () =>
         let () = println "RECOVERY \{recoveryOutcome recovery}"
@@ -1516,7 +1516,9 @@ frameKinds = [
 ]
 
 -- An entry's kind and the DID it is about, read out of its frame bytes, or
--- `? ?` for a frame that is none of the four (a stand-in payload).
+-- `? ?` for a frame that is none of the four (a stand-in payload). An
+-- `#account` that states a status carries it in the kind:
+-- `#account:deactivated`.
 frameLabel : String -> String
 frameLabel frameHex = match decode frameHex
   Err _ => "? ?"
@@ -1533,7 +1535,9 @@ labelAs bytes (kind, field) =
         None
       else match dagCborDecode (B.drop (B.length header) bytes)
         Ok (DcMap fields) => match lookup field fields
-          Some (DcString did) => Some "\{kind} \{did}"
+          Some (DcString did) => match lookup "status" fields
+            Some (DcString status) => Some "\{kind}:\{status} \{did}"
+            _ => Some "\{kind} \{did}"
           _ => None
         _ => None
 
@@ -1542,8 +1546,9 @@ printEntry entry =
   println
     "ENTRY \{intToString entry.seq} \{frameLabel entry.frameHex} \{anchorLabel entry.anchorCommitCid} \{entry.frameHex}"
 
-{- | The log and every hosted account's `genesis` file, one line each: what
-   the gate compares between a start that crashed and one that did not. -}
+{- | The log, every hosted account's `genesis` and `status` files, and every
+   tombstone's `status` file, one line each: what the gate compares between
+   a start that crashed and one that did not. -}
 multiSurvey : String -> <IO, FileRead> Unit
 multiSurvey dir = match eventLogRead (dataDirAt dir) 0
   Err message => panic "store_persistence: log unreadable: \{message}"
@@ -1555,13 +1560,33 @@ multiSurvey dir = match eventLogRead (dataDirAt dir) 0
     match hostedAccounts (dataDirAt dir)
       Err message => println "GENESIS-FILE unreadable \{message}"
       Ok hosted =>
-        each
-          (account =>
-            let did = H.accountDid account
-            match readFile "\{accountPath dir did}/genesis"
-              Err _ => println "GENESIS-FILE \{did} missing"
-              Ok text => println "GENESIS-FILE \{did} \{debug text}")
-          hosted
+        let () =
+          each
+            (account =>
+              let did = H.accountDid account
+              let () = match readFile "\{accountPath dir did}/genesis"
+                Err _ => println "GENESIS-FILE \{did} missing"
+                Ok text => println "GENESIS-FILE \{did} \{debug text}"
+              let path = "\{accountPath dir did}/status"
+              println "STATUS-FILE \{did} \{fileWord path}")
+            hosted
+        match listDir "\{accountsRoot dir}/\{deletedName}"
+          Err _ => ()
+          Ok names =>
+            each
+              (did =>
+                let path = "\{accountsRoot dir}/\{deletedName}/\{did}/status"
+                println "TOMBSTONE-FILE \{did} \{fileWord path}")
+              (sort names)
+
+-- A progress file's content as one word: its bytes, or `absent`.
+fileWord : String -> <FileRead> String
+fileWord path =
+  if fileExists path then match readFile path
+    Err message => "unreadable \{message}"
+    Ok text => debug text
+  else
+    "absent"
 
 {- | Stage the entry a commit by account `index` would stage, at the log's
    next sequence: anchored to the head on disk (`head`: the commit

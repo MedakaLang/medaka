@@ -4,9 +4,12 @@
    Layout 2 is the only one this server reads. `data/layout` holds exactly
    `2\n`, and the accounts the server hosts are the directories under
    `data/accounts/`, each named by its account's DID and holding that
-   account's `handle`, its `genesis` progress, and the six entries one
-   account's state is: head, blocks/, blobs/, credential, preferences and
-   sessions. The event log, the lock and the session secret stay at the top
+   account's `handle`, its `genesis` progress, its `status` progress when its
+   hosting status was ever changed, and the six entries one account's state
+   is: head, blocks/, blobs/, credential, preferences and sessions. A
+   deleted account's directory is moved under `data/accounts/.deleted/`,
+   where it is a tombstone: no longer hosted, and keeping only the `status`
+   progress of the event that announces its deletion. The event log, the lock and the session secret stay at the top
    of `data/`, because the server has one of each. Each account's signing key
    is `secrets/accounts/<did>/key.hex`, and a password to bootstrap its
    credential from is `secrets/accounts/<did>/password`.
@@ -40,8 +43,15 @@ import lib.genesis_progress.{
   genesisEncode,
   genesisUnplanned,
 }
+import lib.atsyntax.{validateDid}
 import lib.hosting.{Account, accountDid, accountHandle, makeAccount}
 import lib.sign.{SecretKey, secretKeyFromBytes}
+import lib.status_progress.{
+  StatusProgress,
+  hostedStatusDecode,
+  statusEncode,
+  tombstoneStatus,
+}
 import shell.datadir.{DataDir(..), ensureDirIn, replaceDurablyIn}
 import shell.persist.{persistCredential, persistSave}
 
@@ -67,6 +77,12 @@ freshNames = [".lock", "layout.tmp"]
 export
 stagingName : String
 stagingName = ".staging"
+
+-- | The name under `accounts/` that holds the tombstones of deleted accounts,
+-- and that no listing of the hosted accounts includes.
+export
+deletedName : String
+deletedName = ".deleted"
 
 -- Where an account is built, relative to the data directory: `accounts/`, the
 -- staging directory beside the hosted accounts, and one account's directory
@@ -298,12 +314,13 @@ readAccountKey : DataDir a -> Account -> <FileRead a> Result String SecretKey
 readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
 
 {- | The accounts `dir` hosts, ascending by DID: every directory under
-   `accounts/` except `.staging`, each admitted from its name (the DID) and
-   its `handle` file through `makeAccount`.
+   `accounts/` except `.staging` and `.deleted`, each admitted from its name
+   (the DID) and its `handle` file through `makeAccount`.
 
    Refused: a name that is not a DID; a directory with no `handle`, or one
    that is not exactly one line; a `genesis` file missing or undecodable
-   (the refusal `readGenesisProgress` gives); two DIDs that differ only
+   (the refusal `readGenesisProgress` gives); a `status` file undecodable
+   or naming `deleted` (`readHostedStatus`); two DIDs that differ only
    by case, which would be one directory on a case-insensitive filesystem;
    and two handles equal ignoring case. A directory with no `accounts/`
    hosts nobody. -}
@@ -318,7 +335,8 @@ hostedAccounts dir =
     Ok names => do
       hosted <- traverse
         (name => hostedAccount dir name)
-        (sort (filter (/= stagingName) names))
+        (sort
+          (filter (name => name /= stagingName && name /= deletedName) names))
       () <- refuseCollision accounts hosted
       Ok hosted
 
@@ -339,6 +357,7 @@ hostedAccount (DataDir root) name =
       (message => "\{path} is not an account directory: \{message}")
       (makeAccount name handle)
     _ <- readGenesisProgress (DataDir path)
+    _ <- readHostedStatus (DataDir path)
     Ok account
 
 -- The content of a one-line file, its single LF removed.
@@ -433,6 +452,114 @@ writeGenesisProgress (DataDir root) progress =
     "\{root}genesis.tmp"
     "\{root}genesis"
     (genesisEncode progress)
+
+-- The content of the file at `path`, or `None` when there is none.
+readIfPresent : (path : String) -> <FileRead path> Result String (Option String)
+readIfPresent path =
+  if fileExists path then
+    mapErr
+      (message => "\{path}: unreadable: \{message}")
+      (map Some (readFile path))
+  else
+    Ok None
+
+statusPath : DataDir d -> String @d
+statusPath (DataDir root) = "\{root}status"
+
+{- | The progress recorded in a hosted account directory's `status` file:
+   `lib.status_progress`'s `hostedStatusDecode` over its bytes, so a missing
+   file is active and announced, and an undecodable one or one naming
+   `deleted` is refused naming the bytes found. -}
+export
+readHostedStatus : DataDir d -> <FileRead d> Result String StatusProgress
+readHostedStatus account = do
+  let path = statusPath account
+  text <- readIfPresent path
+  mapErr (message => "\{path}: \{message}") (hostedStatusDecode text)
+
+{- | Replace a directory's `status` file (a hosted account's, or a
+   tombstone's), so that a crash leaves the old value or the new one and
+   never a torn line. -}
+export
+writeStatusProgress : DataDir d ->
+  StatusProgress ->
+  <FileWrite d> Result String Unit
+writeStatusProgress (DataDir root) progress =
+  replaceDurablyIn
+    root
+    "\{root}status.tmp"
+    "\{root}status"
+    (statusEncode progress)
+
+{- | A deleted account's directory under `accounts/.deleted/`, named by the
+   DID it was hosted as. The name is admitted as a DID where the tombstone
+   is listed (`tombstonesIn`), so the DID an announcement names is always
+   one. -}
+export data Tombstone (d : Authority FileWrite*) = Tombstone {
+  tombDid : String,
+  tombHome : DataDir d,
+}
+
+-- | The DID a tombstone's account was hosted as.
+export
+tombstoneDid : Tombstone d -> String
+tombstoneDid tombstone = tombstone.tombDid
+
+-- | The tombstone's directory, which holds its `status` file.
+export
+tombstoneHome : Tombstone d -> DataDir d
+tombstoneHome tombstone = tombstone.tombHome
+
+{- | The tombstones under `dir`'s `accounts/.deleted/`, ascending by DID, each
+   with its progress readable (`readTombstoneStatus`). None when there is no
+   such directory.
+
+   Refused (rows SF-D5 and SF-D6): a name that is not a DID; a DID that is
+   also in `hosted`, the accounts this start hosts, since one DID cannot be
+   both hosted and deleted; and a tombstone whose progress cannot be read
+   or derived. -}
+export
+tombstonesIn : DataDir d ->
+  List Account ->
+  <FileRead d> Result String (List (Tombstone d))
+tombstonesIn (dir@(DataDir root)) hosted = do
+  let deleted = "\{root}accounts/\{deletedName}"
+  if not (fileExists deleted) then
+    Ok []
+  else match listDir deleted
+    Err message => Err "unreadable \{deleted}: \{message}"
+    Ok names => traverse (name => tombstoneNamed dir hosted name) (sort names)
+
+tombstoneNamed : DataDir d ->
+  List Account ->
+  String ->
+  <FileRead d> Result String (Tombstone d)
+tombstoneNamed (DataDir root) hosted name = do
+  let path = "\{root}accounts/\{deletedName}/\{name}/"
+  () <- mapErr
+    (message => "\{path} is not a tombstone: \{message}")
+    (validateDid name)
+  () <- if any (account => accountDid account == name) hosted then
+    Err
+      "\{path} is the tombstone of \{name}, which \{root}accounts/\{name}/ also hosts; one DID cannot be both hosted and deleted, so move one of the two out"
+  else
+    Ok ()
+  let tombstone = Tombstone { tombDid = name, tombHome = DataDir path }
+  _ <- readTombstoneStatus tombstone
+  Ok tombstone
+
+{- | A tombstone's progress: its own `deleted` value, or, while it has none,
+   the one `lib.status_progress`'s `tombstoneStatus` derives from its
+   `genesis` file. No other file in a tombstone is read. -}
+export
+readTombstoneStatus : Tombstone d -> <FileRead d> Result String StatusProgress
+readTombstoneStatus tombstone = do
+  let home = tombstoneHome tombstone
+  status <- readIfPresent (statusPath home)
+  genesis <- readIfPresent (genesisPath home)
+  mapErr
+    (message => "\{statusPath home}: \{message}")
+    (tombstoneStatus status genesis)
 
 {- | Create `account`'s directory under `dir`, holding its handle, an
    unplanned `genesis`, the repository whose head is `head` and whose blocks
