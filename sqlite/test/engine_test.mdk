@@ -18,7 +18,7 @@ import lib.dbwriter.{
   buildDatabaseMultiWithIndexes,
 }
 import lib.writer.{ColType(..), Column(..), TableSchema(..), buildTable}
-import lib.indexlookup.{seekByIndex}
+import lib.plan.{seekByIndex}
 import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..), Collation(..)}
 import lib.rowtype.{tCells}

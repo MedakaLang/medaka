@@ -1,5 +1,5 @@
 -- | In-language test for the secondary-index equality seek
---   (`lib.indexlookup.seekByIndex`, S-index-seek).
+--   (`lib.plan.seekByIndex`, S-index-seek).
 --
 -- The property under test is AGREEMENT WITH A FULL SCAN, as a SET: for every
 -- key shape a v1 index can hold — INTEGER, TEXT, REAL, BLOB, a NULL key, and
@@ -27,7 +27,7 @@ import lib.writer.{
 import lib.dberror.{DbError}
 import lib.sqlite.{Db, fromBytes, scanTableRows}
 import lib.btree.{Row, rowRowid, rowCells}
-import lib.indexlookup.{seekByIndex}
+import lib.plan.{seekByIndex}
 import lib.recordfmt.{Collation(..), compareValues}
 import lib.recordfmt.{Cell(..)}
 import list.{sort, get}

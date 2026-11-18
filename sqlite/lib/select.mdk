@@ -22,7 +22,6 @@ import lib.sqlite.{
   queryRowsCells,
   columnNames,
   findTable,
-  seekTableRow,
 }
 import lib.catalog as C
 import lib.eval.{
@@ -36,9 +35,7 @@ import lib.eval.{
   compilePred,
   compileValue,
   compileWhere,
-  convertOperand,
   exprCollation,
-  litToCell,
   mkJoinLookup,
   operandType,
   optionToList,
@@ -75,8 +72,7 @@ import lib.sqlast.{
   zipAliases,
 }
 import lib.sqltoken.{isPlainName}
-import lib.btree.{Row}
-import lib.indexlookup.{seekByIndex}
+import lib.plan.{Plan(..), planFor, planRowCells}
 import lib.dberror.{DbError(..)}
 import lib.rowtype.{RowType, rtDecode}
 import list.{reverse, take, drop, sortBy, nub, get, zip}
@@ -1014,162 +1010,6 @@ isSingleTableSelect : Select -> Bool
 isSingleTableSelect (Select { fromAlias = fa, joins = js }) = match (fa, js)
   (None, []) => True
   _ => False
-
--- ---------------------------------------------------------------------------
--- Access plans
---
--- A plan says only HOW the candidate rows reach the WHERE filter, never WHICH
--- rows survive it: the filter runs unchanged over whatever the plan produced.
--- So a plan may only ever be a SUBSET of the scan's rows that still contains
--- every row the filter would keep — under-planning (falling back to `PlanScan`)
--- is always safe, and no plan can turn a right answer into a wrong one.
---
--- That subset property holds because the filter and the seek order by the same
--- `compareValues`, and because a seek's target takes the affinity the filter
--- gives the other operand (`planForEquality`); an index on a column that does
--- not order by bytes serves no seek (`C.indexServing`).
--- ---------------------------------------------------------------------------
-
--- | How a single-table query's candidate rows are produced.  `PlanSeekRowid`
---   descends the table B-tree to one rowid; `PlanSeekIndex col target` is an
---   ATTEMPT to seek `col`'s secondary index (`lib.indexlookup.seekByIndex`),
---   falling back to a scan if no index serves `col`.
-public export data Plan =
-  | PlanScan
-  | PlanSeekRowid Int
-  | PlanSeekIndex String Cell
-  deriving (Eq, Debug)
-
--- | The access plan for a single-table query: the first top-level `AND`
---   conjunct of the WHERE clause that has `column = literal` shape decides
---   the plan, even when that conjunct turns out to be unseekable — a later
---   conjunct is not searched for a better one — else `PlanScan`.
---
---   The table is read only for its catalog entry; a table this database
---   does not have (or cannot read) plans a scan, so the `Err` still comes from
---   row production rather than from here.
-export
-planFor : Db -> Select -> Plan
-planFor db (Select { from = tbl, where_ = w }) = match w
-  None => PlanScan
-  Some e => match findTable db tbl
-    Err _ => PlanScan
-    Ok table => match conjunctsOf e []
-      None => PlanScan
-      Some cs => firstSeekableConjunct table cs
-
--- The top-level `AND` spine, flattened left-to-right.  `None` when an `OR`
--- appears anywhere on it: a disjunction is satisfiable by rows outside any one
--- branch's key range, so nothing beneath it is a sound access path.
-conjunctsOf : SqlExpr -> List SqlExpr -> Option (List SqlExpr)
-conjunctsOf (EAnd a b) acc = match conjunctsOf b acc
-  None => None
-  Some rest => conjunctsOf a rest
-conjunctsOf (EOr _ _) _ = None
-conjunctsOf e acc = Some (e :: acc)
-
--- The FIRST conjunct of `column = literal` shape decides the plan, even when
--- that conjunct turns out to be unseekable — a later conjunct is not searched
--- for a better one.
-firstSeekableConjunct : C.Table -> List SqlExpr -> Plan
-firstSeekableConjunct _ [] = PlanScan
-firstSeekableConjunct table (e :: rest) = match eqColLit e
-  None => firstSeekableConjunct table rest
-  Some (col, lit) => planForEquality table col lit
-
--- The `column = literal` shape, in either operand order.
-eqColLit : SqlExpr -> Option (ColumnName, Literal)
-eqColLit (EBin OpEq (ECol c) (ELit l)) = Some (c, l)
-eqColLit (EBin OpEq (ELit l) (ECol c)) = Some (c, l)
-eqColLit _ = None
-
-planForEquality : C.Table -> ColumnName -> Literal -> Plan
-planForEquality _ (ColumnName { qualifier = (Some _) }) _ = PlanScan
-planForEquality table (ColumnName { qualifier = None, column = col }) lit =
-  if not (seekableTarget lit) then
-    PlanScan
-  else match C.columnRef table col
-    None => PlanScan
-    Some ref =>
-      if ref.slot >= C.rowidSlot table then
-        PlanScan
-      else
-        planForTarget table col (seekTarget ref lit)
-
--- The target a seek looks for: the literal after the affinity the filter would
--- apply to it, as `column = literal`.
-seekTarget : C.ColumnRef -> Literal -> Cell
-seekTarget ref lit =
-  convertOperand
-    (C.comparisonAffinity (map typeAffinityOf ref.columnType) None)
-    (litToCell lit)
-
-planForTarget : C.Table -> String -> Cell -> Plan
-planForTarget table col target =
-  if isRowidColumn table col then match target
-    -- A rowid seek takes an `Int`: a target that is not one after the column's
-    -- affinity (a fractional REAL, a non-numeric text) leaves the scan to say no
-    -- row matches.
-    CInt n => PlanSeekRowid n
-    _ => PlanScan
-  else
-    PlanSeekIndex col target
-
--- | Which literal targets a plan may seek on.
---
---   Blobs are not planned: no check yet compares a planned blob equality with a
---   full scan, so the scan stays the only blob path.  Under-planning is always
---   safe (see the rule above).
-seekableTarget : Literal -> Bool
-seekableTarget (LBlob _) = False
-seekableTarget _ = True
-
--- Is this column name the table's rowid?  Both the planner and the filter
--- resolve a name through `C.resolveColumn`, so they agree on which column it
--- denotes; a real user column named rowid shadows the alias there.
-isRowidColumn : C.Table -> String -> Bool
-isRowidColumn table name = match C.resolveColumn table name
-  Some i => Some i == C.tableAlias table
-  None => False
-
--- | The candidate rows a plan produces for a single-table query — what the
---   WHERE filter sees, before it runs: each row's declared cells, then its
---   rowid.  Exposed so a test can count them.
-export
-planCandidateRows : Db -> Plan -> Select -> Result DbError (List (List Cell))
-planCandidateRows db plan (Select { from = tbl }) = do
-  table <- findTable db tbl
-  planRowCells db plan tbl table
-
-planRowCells : Db ->
-  Plan ->
-  String ->
-  C.Table ->
-  Result DbError (List (List Cell))
-planRowCells db plan tbl table = do
-  rows <- planRows db plan tbl
-  queryRowsCells table rows
-
--- A seek no index serves (none, or one whose form this library does not model)
--- falls back to the full scan: narrowing is an optimization, never a
--- precondition.  A seek that fails is the index contradicting the table, and
--- a scan would answer what the index does not hold, so the failure stands.
-planRows : Db -> Plan -> String -> Result DbError (List Row)
-planRows db x0 tbl = go x0
-  where
-    go PlanScan = do
-      (_, rows) <- scanTableRowsIpk db tbl
-      Ok rows
-    go (PlanSeekRowid rid) = do
-      found <- seekTableRow db tbl rid
-      match found
-        None => Ok []
-        Some row => Ok [row]
-    go (PlanSeekIndex col target) = do
-      seeked <- seekByIndex db tbl col target
-      match seeked
-        Some rows => Ok rows
-        None => go PlanScan
 
 -- | The single-table pipeline under an explicit plan.  Same stages, same order,
 --   same errors as the joined path (`findTable` → row production →
