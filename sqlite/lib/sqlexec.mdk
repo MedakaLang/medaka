@@ -1,5 +1,5 @@
 -- | sqlite.lib.sqlexec — the statement EXECUTOR:
--- `Db -> Stmt -> Result String (Db, ExecOut)`.
+-- `Db -> Stmt -> Result DbError (Db, ExecOut)`.
 --
 -- Stage 3 of the SQL front end, and the last one.  `lib.sqlstmt` turns SQL text
 -- into a `Stmt`; this module runs a `Stmt` on a database value, in memory, by
@@ -35,6 +35,7 @@
 -- lets `sqlite/main.mdk`'s output be diffed byte-for-byte against `sqlite3`.
 
 import lib.sqlite.{Db, dbCatalog, schemaNotUtf8}
+import lib.dberror.{DbError(..)}
 import lib.catalog.{CreateGuard(..), Table, tableName, tableOrViewNamed}
 import lib.rowtype.{tCells}
 import lib.recordfmt.{Cell}
@@ -105,21 +106,19 @@ outChanged OutOk = 0
 --   `sqlite/test/dml_oracle_test.mdk`, and in memory by
 --   `sqlite/test/engine_test.mdk`.)
 export
-run : Db -> Stmt -> Result String (Db, ExecOut)
+run : Db -> Stmt -> Result DbError (Db, ExecOut)
 run db (SSelect sel) = do
   rows <- runSelect db sel tCells
   Ok (db, OutRows rows)
 run db (SInsert tbl cols rows) = do
   cellRows <- foldValues rows []
-  (next, n) <- mapErr display (insert db tbl cols cellRows)
+  (next, n) <- insert db tbl cols cellRows
   Ok (next, OutChanged n)
 run db (SUpdate tbl assigns where_) = do
-  (next, n) <- mapErr
-    display
-    (update db tbl (map toAssign assigns) (predOf where_))
+  (next, n) <- update db tbl (map toAssign assigns) (predOf where_)
   Ok (next, OutChanged n)
 run db (SDelete tbl where_) = do
-  (next, n) <- mapErr display (delete db tbl (predOf where_))
+  (next, n) <- delete db tbl (predOf where_)
   Ok (next, OutChanged n)
 run db (SCreate SkipIfExists t) =
   if skipsExisting db t then Ok (db, OutOk) else createThen db t
@@ -138,9 +137,9 @@ allNamesUtf8 db = match schemaNotUtf8 db
   Ok [] => True
   _ => False
 
-createThen : Db -> Table -> Result String (Db, ExecOut)
+createThen : Db -> Table -> Result DbError (Db, ExecOut)
 createThen db t = do
-  next <- mapErr display (createTable db t)
+  next <- createTable db t
   Ok (next, OutOk)
 
 toAssign : (String, SqlExpr) -> Assign
@@ -158,13 +157,13 @@ predOf (Some e) = mkE e
 
 foldValues : List (List SqlExpr) ->
   List (List Cell) ->
-  Result String (List (List Cell))
+  Result DbError (List (List Cell))
 foldValues [] acc = Ok (reverse acc)
 foldValues (row :: rest) acc = do
   cells <- foldRow row []
   foldValues rest (cells :: acc)
 
-foldRow : List SqlExpr -> List Cell -> Result String (List Cell)
+foldRow : List SqlExpr -> List Cell -> Result DbError (List Cell)
 foldRow [] acc = Ok (reverse acc)
 foldRow (e :: rest) acc = do
   c <- constCell e
@@ -181,16 +180,23 @@ foldRow (e :: rest) acc = do
 -- Ok (CInt 6)
 --
 -- > constCell (ECol (bareColumn "x"))
--- Err "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
+-- Err (SqlError "VALUES: 'x' is not a constant expression — a column reference cannot appear in an INSERT's VALUES")
 export
-constCell : SqlExpr -> Result String Cell
-constCell e = constApply e (mapErr display (compileValue noColumns e))
+constCell : SqlExpr -> Result DbError Cell
+constCell e = constApply e (compileValue noColumns e)
 
-constApply : SqlExpr -> Result String (List Cell -> Cell) -> Result String Cell
-constApply e (Err _) =
-  Err
+constApply : SqlExpr ->
+  Result DbError (List Cell -> Cell) ->
+  Result DbError Cell
+constApply e r = map (g => g []) (mapErr (notConstant e) r)
+
+-- Only a statement error is a column reference or an operator `VALUES` cannot
+-- fold; any other class is a different failure and passes through.
+notConstant : SqlExpr -> DbError -> DbError
+notConstant e (SqlError _) =
+  SqlError
     "VALUES: '\{renderSqlExpr e}' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
-constApply _ (Ok g) = Ok (g [])
+notConstant _ other = other
 
 -- The resolver that knows no columns: it is what makes `compileValue` reject a
 -- column reference inside a VALUES list.

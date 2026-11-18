@@ -69,6 +69,7 @@ import lib.sqlexec.{ExecOut(..), outRows, run}
 import lib.sqlstmt.{Stmt(..), parseStmt}
 import lib.dbfile.{load, transact}
 import lib.mutate.{isSchemaNotUtf8Refusal}
+import lib.dberror.{DbError}
 import bytes as B
 import list.{intersperse}
 import string.{toUpper, words}
@@ -139,20 +140,20 @@ runSql path sql = match parseStmt sql
     Err e => failed e
     Ok out => printCellRows (outRows out)
 
-runStmt : String -> Stmt -> <FileRead, FileWrite> Result String ExecOut
+runStmt : String -> Stmt -> <FileRead, FileWrite> Result DbError ExecOut
 runStmt path (SSelect sel) = do
   db <- load path
   (_, out) <- run db (SSelect sel)
   Ok out
 runStmt path st = transact path (db => run db st)
 
-failed : String -> <Stdout> Unit
+failed : DbError -> <Stdout> Unit
 failed e =
   println "error: \{e}"
   -- A schema that is not UTF-8 is not a mistake in the statement: no
   -- statement can write this file without renaming the entry, so the
   -- refusal also fails the process.
-  if isSchemaNotUtf8Refusal e then exit 1
+  if isSchemaNotUtf8Refusal (display e) then exit 1
 
 printCellRows : List (List Cell) -> <Stdout> Unit
 printCellRows [] = ()

@@ -165,6 +165,7 @@ import lib.select.{
   queryDistinct,
 }
 import lib.sqlite.{Db}
+import lib.dberror.{DbError(..), resultCode}
 import lib.rowtype.{RowType}
 import string.{toInt, fromChars, contains, join}
 
@@ -215,7 +216,7 @@ import string.{toInt, fromChars, contains, join}
 -- A construct we cannot represent is an `Err`, not a dropped clause:
 --
 -- > parseSelect "SELECT a FROM t UNION SELECT b FROM u"
--- Err "unsupported SQL: 'UNION' at 22"
+-- Err (SqlError "unsupported SQL: 'UNION' at 22")
 --
 -- The full JOIN family round-trips to SQLite's canonical spelling — `RIGHT` /
 -- `FULL` `[OUTER]` collapse to `RIGHT` / `FULL`, and `CROSS JOIN` renders with no
@@ -235,18 +236,18 @@ import string.{toInt, fromChars, contains, join}
 -- etc.):
 --
 -- > parseSelect "SELECT a FROM t NATURAL JOIN u ON t.x = u.y"
--- Err "unsupported SQL: 'NATURAL' at 24"
+-- Err (SqlError "unsupported SQL: 'NATURAL' at 24")
 --
 -- `JOIN … USING (...)` is named explicitly rather than surfacing a bare "expected
 -- keyword 'ON'":
 --
 -- > parseSelect "SELECT a FROM t JOIN u USING (x)"
--- Err "JOIN ... USING (...) is not supported — use an explicit ON predicate at 29"
+-- Err (SqlError "JOIN ... USING (...) is not supported — use an explicit ON predicate at 29")
 --
 -- An aggregate in WHERE is rejected at parse time (SQL forbids it):
 --
 -- > parseSelect "SELECT a FROM t WHERE count(*) > 2"
--- Err "aggregate functions are not allowed in WHERE — use HAVING at 34"
+-- Err (SqlError "aggregate functions are not allowed in WHERE — use HAVING at 34")
 --
 -- A non-correlated `IN (SELECT …)` subquery parses and round-trips; the whole
 -- predicate is parenthesized, and `NOT IN` renders as `NOT (… IN (…))`:
@@ -262,8 +263,8 @@ import string.{toInt, fromChars, contains, join}
 -- > map renderSelect (parseSelect "SELECT n FROM t WHERE a IN (SELECT x FROM u UNION SELECT y FROM v) ORDER BY n")
 -- Ok "SELECT n FROM t WHERE (a IN (SELECT x FROM u UNION SELECT y FROM v)) ORDER BY n ASC"
 export
-parseSelect : String -> Result String Select
-parseSelect s = runParser statement s
+parseSelect : String -> Result DbError Select
+parseSelect s = mapErr SqlError (runParser statement s)
 
 -- Skip leading space, read the SELECT, tolerate `;`, then demand end of input.
 -- `setSubqueryParser` ties the sqlparse ⇄ sqlstmt knot: it installs THIS module's
@@ -385,8 +386,8 @@ applyTail sel ob lm off =
 -- > map renderCompound (parseQuery "SELECT DISTINCT a FROM t WHERE a > 1 UNION SELECT b FROM u")
 -- Ok "SELECT DISTINCT a FROM t WHERE (a > 1) UNION SELECT b FROM u"
 export
-parseQuery : String -> Result String Compound
-parseQuery s = runParser queryStatement s
+parseQuery : String -> Result DbError Compound
+parseQuery s = mapErr SqlError (runParser queryStatement s)
 
 queryStatement : Parser Compound
 queryStatement = defer
@@ -911,7 +912,7 @@ renderInt kw (Some n) = "\{kw}\{n}"
 --   `sqlite/test/sql_oracle.sh` and on both backends by
 --   `sqlite/inmem_sqlparse_probe.mdk`.)
 export
-queryString : Db -> String -> RowType a -> Result String (List a)
+queryString : Db -> String -> RowType a -> Result DbError (List a)
 queryString db sql rt = do
   q <- parseQuery sql
   runCompoundNonDistinct db q rt
@@ -919,18 +920,19 @@ queryString db sql rt = do
 -- Single-arm ⇒ the historical single-SELECT path (DISTINCT rejected here, since
 -- plain `query` cannot dedup DECODED rows without `Eq a`).  Multi-arm ⇒ the
 -- compound executor, whose set-op dedup is on CELLS and needs no `Eq a`.
-runCompoundNonDistinct : Db -> Compound -> RowType a -> Result String (List a)
+runCompoundNonDistinct : Db -> Compound -> RowType a -> Result DbError (List a)
 runCompoundNonDistinct db (Compound first rest ob lm off) rt = match rest
   [] => runNonDistinct db (applyTail first ob lm off) rt
-  _ => mapErr display (runCompound db (Compound first rest ob lm off) rt)
+  _ => runCompound db (Compound first rest ob lm off) rt
 
-runNonDistinct : Db -> Select -> RowType a -> Result String (List a)
+runNonDistinct : Db -> Select -> RowType a -> Result DbError (List a)
 runNonDistinct db sel rt =
   if sel.distinct then
     Err
-      "SELECT DISTINCT needs queryStringDistinct (dedup runs on the DECODED rows, which requires Eq a)"
+      (Unsupported
+        "SELECT DISTINCT needs queryStringDistinct (dedup runs on the DECODED rows, which requires Eq a)")
   else
-    mapErr display (query db sel rt)
+    query db sel rt
 
 -- | Parse `sql` and run it, HONOURING `SELECT DISTINCT`: the decoded rows are
 --   deduped (stably, so an ORDER BY survives) only when the statement actually
@@ -944,7 +946,7 @@ queryStringDistinct : Eq a =>
   Db ->
   String ->
   RowType a ->
-  Result String (List a)
+  Result DbError (List a)
 queryStringDistinct db sql rt = do
   q <- parseQuery sql
   runCompoundQ db q rt
@@ -952,10 +954,10 @@ queryStringDistinct db sql rt = do
 -- Single-arm ⇒ the historical single-SELECT path (`runSelect` honours DISTINCT
 -- by deduping the DECODED rows).  Multi-arm ⇒ the compound executor (arm-level
 -- DISTINCT and set-op dedup both run in cell-land).
-runCompoundQ : Eq a => Db -> Compound -> RowType a -> Result String (List a)
+runCompoundQ : Eq a => Db -> Compound -> RowType a -> Result DbError (List a)
 runCompoundQ db (Compound first rest ob lm off) rt = match rest
   [] => runSelect db (applyTail first ob lm off) rt
-  _ => mapErr display (runCompound db (Compound first rest ob lm off) rt)
+  _ => runCompound db (Compound first rest ob lm off) rt
 
 -- | Run an already-parsed `Select`, honouring its `DISTINCT` flag (dedup on the
 --   DECODED rows, hence the `Eq a`).  This is what `lib.sqlexec` dispatches a
@@ -964,11 +966,9 @@ runCompoundQ db (Compound first rest ob lm off) rt = match rest
 --   (No doctest: it needs a live `Db`.  Gated end-to-end by
 --   `sqlite/test/sql_oracle.sh` and `sqlite/test/dml_oracle_test.mdk`.)
 export
-runSelect : Eq a => Db -> Select -> RowType a -> Result String (List a)
-runSelect db sel rt = mapErr display (if sel.distinct then
-  queryDistinct db sel rt
-else
-  query db sel rt)
+runSelect : Eq a => Db -> Select -> RowType a -> Result DbError (List a)
+runSelect db sel rt =
+  if sel.distinct then queryDistinct db sel rt else query db sel rt
 
 -- ---------------------------------------------------------------------------
 -- The whole-statement ADT
@@ -1021,17 +1021,17 @@ public export data Stmt =
 --
 -- Every unsupported statement kind is named, not shrugged at:
 --
--- > map renderStmt (parseStmt "DROP TABLE users")
--- Err "expected SELECT, INSERT, UPDATE, DELETE or CREATE TABLE at 0"
+-- > mapErr resultCode (parseStmt "DROP TABLE users")
+-- Err 1
 --
 -- > map renderStmt (parseStmt "INSERT INTO t SELECT a FROM u")
--- Err "expected keyword 'VALUES' at 14"
+-- Err (SqlError "expected keyword 'VALUES' at 14")
 --
 -- > map renderStmt (parseStmt "DELETE FROM t LIMIT 1")
--- Err "unsupported SQL: 'LIMIT' at 20"
+-- Err (SqlError "unsupported SQL: 'LIMIT' at 20")
 export
-parseStmt : String -> Result String Stmt
-parseStmt s = runParser statementAny s
+parseStmt : String -> Result DbError Stmt
+parseStmt s = mapErr SqlError (runParser statementAny s)
 
 statementAny : Parser Stmt
 statementAny = defer
