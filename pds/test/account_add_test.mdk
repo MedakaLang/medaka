@@ -92,6 +92,17 @@ didNew = "did:web:new.example"
 newAccount : Account
 newAccount = mustAccount didNew "new.test"
 
+-- One did:plc DID in three spellings: the tombstone's, and two that differ
+-- from it only by case.
+plcLower : String
+plcLower = "did:plc:aaaabbbbccccddddeeeeffff"
+
+plcUpper : String
+plcUpper = "did:plc:AAAABBBBCCCCDDDDEEEEFFFF"
+
+plcMixed : String
+plcMixed = "did:plc:AaaabbbbccccddddeeeeffFF"
+
 -- An account already hosted.
 alice : Account
 alice = mustAccount "did:web:alice.example" "alice.test"
@@ -584,6 +595,12 @@ test "each account-add refusal renders to the text the operator reads" = expectE
       expectEqual
         "\{didNew} was deleted from this server, and data/accounts/.deleted/\{didNew}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
         (accountAddRefusalMessage (AddTombstoned didNew didNew)),
+    ),
+    (
+      "AddTombstoned, a tombstone differing only by case",
+      expectEqual
+        "\{plcMixed} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{plcLower}/; on a case-insensitive filesystem the two would be one directory, so it is not added. To host it, remove that tombstone by hand first. Nothing was written"
+        (accountAddRefusalMessage (AddTombstoned plcMixed plcLower)),
     ),
     (
       "HostedPasswordDiffers",
@@ -1112,6 +1129,28 @@ test "--init over the tombstone of the DID it would create is refused naming wha
         (Err
           "--init refuses \{didNew}: this start would create \{scratch}/data/accounts/\{didNew}/, but its tombstone exists at \{scratch}/data/accounts/.deleted/\{didNew}/; remove the tombstone by hand to host the DID again"))
       (initOver scratch newAccount (root => graveOnly root didNew)))
+
+test "--init and account add refuse a DID whose tombstone differs from it only by case, by one test, naming the tombstone" = expectEach
+  [
+    (
+      "--init",
+      expectInScratch (scratch =>
+        expectEqual
+          (Ok
+            (Err
+              "--init refuses \{plcUpper}: this start would create \{scratch}/data/accounts/\{plcUpper}/, but \{scratch}/data/accounts/.deleted/\{plcLower}/ is the tombstone of a DID that differs from it only by case, and on a case-insensitive filesystem the two would be one directory; remove the tombstone by hand to host the DID"))
+          (initOver scratch (mustAccount plcUpper "u.test") (root =>
+            graveOnly root plcLower))),
+    ),
+    (
+      "account add",
+      refusedWith (AddTombstoned plcMixed plcLower) (mustAccount
+        plcMixed
+        "v.test") (scratch => do
+        () <- provision scratch (mustAccount plcMixed "v.test")
+        graveOnly scratch plcLower),
+    ),
+  ]
 
 test "A6: a password file written since the add is refused, not removed, with both trees untouched" = refusedWith
   (HostedPasswordDiffers didNew)

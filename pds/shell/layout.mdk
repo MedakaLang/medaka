@@ -383,7 +383,20 @@ lineOf path text = match stripSuffix "\n" text
 -- Two hosted DIDs that lowercase to one name would be one directory on a
 -- case-insensitive filesystem, so neither can be told which files are its.
 didKey : Account -> String
-didKey account = toLower (accountDid account)
+didKey account = didCaseKey (accountDid account)
+
+-- | The name two DIDs share when a case-insensitive filesystem would make
+-- their directories one: the DID lowercased.
+export
+didCaseKey : String -> String
+didCaseKey did = toLower did
+
+{- | The first of `dids` equal to `did` ignoring case, `did` itself
+   included. The one test of a DID against the tombstones: `account add` and
+   `serve --init` each refuse the DID it finds. -}
+export
+sameDidIn : String -> List String -> Option String
+sameDidIn did dids = find (other => didCaseKey other == didCaseKey did) dids
 
 -- | A handle is a domain name, so two handles are one when they are equal
 -- ignoring case.

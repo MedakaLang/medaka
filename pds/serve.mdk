@@ -241,6 +241,7 @@ import shell.layout.{
   readHexBytes,
   readLayout,
   requirePrivateMode,
+  sameDidIn,
   secretsAccountsDir,
   tombstoneDid,
   tombstonesIn,
@@ -1042,18 +1043,21 @@ admitLayout mode (dir@(DataDir root)) = do
         (_, StartHosted) => Ok hosted
 
 {- | Refuse `--init` of `account` over `dir` when `tombstones`, the DIDs of
-   the tombstones under `accounts/.deleted/`, holds its DID: the account it
-   would create was deleted, and only a hand that removes the tombstone hosts
-   the DID again. -}
+   the tombstones under `accounts/.deleted/`, holds its DID ignoring case, by
+   the test `account add` refuses with (`sameDidIn`): the account it would
+   create was deleted, or would share a directory with one that was on a
+   case-insensitive filesystem, and only a hand that removes the tombstone
+   hosts the DID. -}
 export
 refuseInitTombstone : DataDir d -> Account -> List String -> Result String Unit
 refuseInitTombstone (DataDir root) account tombstones =
   let did = accountDid account
-  if elem did tombstones then
-    Err
+  match sameDidIn did tombstones
+    None => Ok ()
+    Some name => Err (if name == did then
       "--init refuses \{did}: this start would create \{root}accounts/\{did}/, but its tombstone exists at \{root}accounts/\{deletedName}/\{did}/; remove the tombstone by hand to host the DID again"
-  else
-    Ok ()
+    else
+      "--init refuses \{did}: this start would create \{root}accounts/\{did}/, but \{root}accounts/\{deletedName}/\{name}/ is the tombstone of a DID that differs from it only by case, and on a case-insensitive filesystem the two would be one directory; remove the tombstone by hand to host the DID")
 
 -- The accounts this start hosts once it has run: the listing, or the one
 -- `--init` creates.

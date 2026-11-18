@@ -68,6 +68,7 @@ import shell.layout.{
   handleKey,
   hostedAccounts,
   layoutNames,
+  sameDidIn,
   tombstoneDid,
   tombstonesIn,
   readLayout,
@@ -77,7 +78,7 @@ import shell.layout.{
   writeLayout,
 }
 import list.{head}
-import string.{join, toLower}
+import string.{join}
 
 -- | One durable step of an add, in the order they run.
 public export data AddStep =
@@ -262,7 +263,7 @@ refuseCollision account hosted = match accountCollision (account :: hosted)
 refuseTombstone : Account -> List String -> Result AccountAddRefusal Unit
 refuseTombstone account tombstones =
   let did = accountDid account
-  match find (name => toLower name == toLower did) tombstones
+  match sameDidIn did tombstones
     Some name => Err (AddTombstoned did name)
     None => Ok ()
 
@@ -466,7 +467,10 @@ accountAddRefusalMessage (ListingRefused message) = message
 accountAddRefusalMessage (AlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
 accountAddRefusalMessage (AddTombstoned did name) =
-  "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
+  if name == did then
+    "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
+  else
+    "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{name}/; on a case-insensitive filesystem the two would be one directory, so it is not added. To host it, remove that tombstone by hand first. Nothing was written"
 accountAddRefusalMessage (HostedPasswordDiffers did) =
   "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
 accountAddRefusalMessage (HostedHandleDiffers did given stored) =
