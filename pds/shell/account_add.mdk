@@ -151,7 +151,7 @@ data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
    is present: whether that file verifies against the stored credential. -}
 public export data AddObservation = AddObservation {
   layout : Result String Layout,
-  topNames : List String,
+  topNames : Result String (List String),
   hosted : Result String (List Account),
   stagingBlocked : Option String,
   key : Bool,
@@ -184,7 +184,14 @@ export
 planAccountAdd : Account -> AddObservation -> Result AccountAddRefusal AddPlan
 planAccountAdd account o = do
   layout <- mapErr UnreadableLayout o.layout
-  () <- if layout == LayoutLegacy then Err (LegacyLayout o.topNames) else Ok ()
+  () <- if layout == LayoutLegacy then do
+    names <- mapErr
+      (message =>
+        UnreadableLayout "unreadable data directory listing: \{message}")
+      o.topNames
+    Err (LegacyLayout names)
+  else
+    Ok ()
   hosted <- mapErr ListingRefused o.hosted
   match find (other => accountDid other == accountDid account) hosted
     Some stored => hostedPlan account stored o
@@ -292,10 +299,8 @@ observeAccountAdd place verify =
   AddObservation {
     layout = layout,
     topNames = match layout
-      Ok LayoutLegacy => match layoutNames dir
-        Ok names => names
-        Err _ => []
-      _ => [],
+      Ok LayoutLegacy => layoutNames dir
+      _ => Ok [],
     hosted = hosted,
     stagingBlocked = head blocked,
     key = fileExists (accountKeyIn keys account),
@@ -327,19 +332,15 @@ applyAccountAdd : DataDir d ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountAddRefusal Unit
 applyAccountAdd dir keys account new steps =
   let place = AddPlace { dir = dir, keys = keys, account = account }
-  forEach
-    (step => mapErr (WriteFailed step) (applyStep place (Some new) step))
-    steps
+  forEach (step => mapErr (WriteFailed step) (applyStep place new step)) steps
 
--- `built` is `None` only for a finishing run, whose one step stages nothing.
 applyStep : AddPlace d a ->
-  Option NewAccount ->
+  NewAccount ->
   AddStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
 applyStep place _ WriteLayout = writeLayout place.dir
-applyStep place (Some new) StageAccount =
+applyStep place new StageAccount =
   stageAccount place.dir place.account new.head new.blocks new.credential
-applyStep _ None StageAccount = Err "no account was built to stage"
 applyStep place _ CommitAccount = commitAccount place.dir place.account
 applyStep place _ RemovePassword = removePassword place
 
@@ -376,17 +377,31 @@ runAccountAdd force dir keys account build verify = do
   let place = AddPlace { dir = dir, keys = keys, account = account }
   () <- requireServedDid account
   before <- planAccountAdd account (observeAccountAdd place verify)
-  built <- match before
-    AddCreate _ => map Some (build ())
-    AddFinish => Ok None
-  (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force dir)
+  match before
+    AddCreate _ => do
+      new <- build ()
+      appliedUnderLock force place verify before (applyStep place new)
+    AddFinish =>
+      appliedUnderLock force place verify before (_ => removePassword place)
+
+-- Take the data lock, plan again under it, and apply `before`'s steps with
+-- `apply`, a beat in front of each so a lock lost to another process stops the
+-- run. A plan that differs from `before` refuses first.
+appliedUnderLock : Bool ->
+  AddPlace d a ->
+  (DataDir d -> <e> Result AccountAddRefusal Bool) ->
+  AddPlan ->
+  (AddStep -> <FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result String Unit) ->
+  <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result AccountAddRefusal AddOutcome
+appliedUnderLock force place verify before apply = do
+  (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force place.dir)
   () <- mapErr AddLockLost (requireDataLock lock)
-  under <- planAccountAdd account (observeAccountAdd place verify)
+  under <- planAccountAdd place.account (observeAccountAdd place verify)
   () <- requireSamePlan before under
   () <- forEach
     (step => do
       () <- mapErr AddLockLost (requireDataLock lock)
-      mapErr (WriteFailed step) (applyStep place built step))
+      mapErr (WriteFailed step) (apply step))
     (addSteps under)
   Ok (AddOutcome under outcome)
 

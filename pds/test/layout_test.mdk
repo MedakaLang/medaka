@@ -231,7 +231,7 @@ test "two accounts whose handles are equal ignoring case are refused, whichever 
 addRefusal : Account -> List Account -> Option AccountAddRefusal
 addRefusal account hosted = match planAccountAdd account AddObservation {
   layout = Ok LayoutAccounts,
-  topNames = [],
+  topNames = Ok [],
   hosted = Ok hosted,
   stagingBlocked = None,
   key = True,
