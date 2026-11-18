@@ -1,0 +1,74 @@
+{- | The one error type of the x509 parse layer.
+
+   Every reader of `x509/lib` refuses its input with a `ParseError`, and each
+   constructor is one class of refusal, so a caller or a test branches on the
+   constructor and never on the text. Every constructor carries first the
+   byte offset, into the input the caller passed, where the rule broke; the
+   other payloads are `Int`s and `String`s (a tag byte, a rule, the dotted
+   text of an OID), so this module depends on no reader.
+
+   The classes:
+
+   - `Truncated`: the input, or the enclosing element's content, ends inside
+     a tag, a length or a content; the `String` names which.
+   - `ForbiddenLength`: a length DER forbids (the indefinite form, a long form
+     with a leading zero byte, a long form below 128, more than four length
+     bytes); the `String` names the rule.
+   - `HighTagNumber`: a tag in the high-tag-number form.
+   - `UnexpectedTag`: a tag other than the one due; the `String` names the
+     tag or tags due, in hex, and the `Int` is the identifier byte found.
+   - `TrailingBytes`: bytes after the last element of a window.
+   - `BadContent`: a primitive's content that breaks its type's encoding
+     rule; the two `String`s name the type and the rule.
+   - `Unsupported`: something well-formed that the reader does not take (a
+     negative INTEGER where a non-negative one is due, an INTEGER too long
+     for an `Int`, a version, an algorithm, a curve, a parameter encoding).
+   - `Duplicate`: a second occurrence of what may occur once (an extension
+     OID).
+   - `Mismatch`: two encodings that must be equal and differ (the two
+     signature algorithms of a certificate). -}
+import bytes as B
+import hex as H
+
+-- | Why a reader of `x509/lib` refused its input; the first payload is the offset.
+public export data ParseError =
+  | Truncated Int String
+  | ForbiddenLength Int String
+  | HighTagNumber Int
+  | UnexpectedTag Int String Int
+  | TrailingBytes Int
+  | BadContent Int String String
+  | Unsupported Int String
+  | Duplicate Int String
+  | Mismatch Int String
+  deriving (Eq, Debug)
+
+-- | The byte offset, into the caller's input, where the rule broke.
+export
+errorOffset : ParseError -> Int
+errorOffset (Truncated at _) = at
+errorOffset (ForbiddenLength at _) = at
+errorOffset (HighTagNumber at) = at
+errorOffset (UnexpectedTag at _ _) = at
+errorOffset (TrailingBytes at) = at
+errorOffset (BadContent at _ _) = at
+errorOffset (Unsupported at _) = at
+errorOffset (Duplicate at _) = at
+errorOffset (Mismatch at _) = at
+
+-- | A byte as two lowercase hex digits; an `Int` outside a byte in decimal.
+byteHex : Int -> String
+byteHex b = optionOrElse (_ => intToString b) (map H.encode (B.fromArray [|b|]))
+
+impl Display ParseError where
+  display (Truncated at what) = "byte \{at}: the input ends inside \{what}"
+  display (ForbiddenLength at rule) =
+    "byte \{at}: a length DER forbids: \{rule}"
+  display (HighTagNumber at) = "byte \{at}: a tag in the high-tag-number form"
+  display (UnexpectedTag at due found) =
+    "byte \{at}: the tag is \{byteHex found}, not \{due}"
+  display (TrailingBytes at) = "byte \{at}: bytes after the last element"
+  display (BadContent at what rule) = "byte \{at}: not a DER \{what}: \{rule}"
+  display (Unsupported at what) = "byte \{at}: not supported: \{what}"
+  display (Duplicate at what) = "byte \{at}: a second \{what}"
+  display (Mismatch at what) = "byte \{at}: \{what} differ"

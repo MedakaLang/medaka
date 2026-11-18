@@ -1,0 +1,737 @@
+{- | Strict DER (ITU-T X.690 § 8, § 10, § 11) of the ASN.1 types RFC 5280
+   uses, read by index from one input.
+
+   # Windows and offsets
+
+   `derOf` copies the input to one `Array Int`, once. A `Der` is that array
+   and a window `[start, end)` of it; every reader indexes the array inside
+   its window and returns windows of the same array, so no read copies the
+   input and every offset a `ParseError` carries is an offset into the bytes
+   the caller passed to `derOf`. `windowBytes` is the one way out, a copy of
+   one window (a signed TBS, a name, a key, a value).
+
+   `element` reads the next element of a window: its tag and length, and
+   then an `Element` whose `content` is the window of its content octets and
+   whose `encoding` is the window of the whole TLV, with the rest of the
+   window after it. No reader descends into an element's content unless the
+   caller passes that window to another reader, and no export recurses on
+   the input's nesting, so a nesting of any depth costs no stack. `expect`
+   is `element` when the next tag is the one due, `optional` reads an
+   element only when the next tag is the one given, and `finish` refuses a
+   window with anything left in it. The content readers (`boolean`,
+   `integer`, `unsigned`, `smallInteger`, `null`, `oid`, `bitString`,
+   `octets`, `utcTime`, `generalizedTime`) are each given a content window.
+
+   # The rules, each with its section
+
+   - Identifier octets (§ 8.1.2): the class is the top two bits and the
+     constructed flag bit 6; a tag number of 31 is the high-tag-number form
+     (§ 8.1.2.4), which RFC 5280 never needs and which is refused
+     (`HighTagNumber`). A tag compares class, constructed bit and number, so a
+     constructed OCTET STRING (`24`) is not the primitive one due (§ 10.2:
+     DER encodes a string primitively).
+   - Length octets (§ 8.1.3, § 10.1): the definite form only (the indefinite
+     form `80` of § 8.1.3.6 is refused), in the fewest octets: a long form
+     with a leading zero byte, or with a value below 128, is refused. At most
+     four length bytes are read (a certificate is under 4 GiB); more is
+     refused as `ForbiddenLength`. A length, or a content, that runs past the
+     window is `Truncated`.
+   - BOOLEAN (§ 8.2, § 11.1): one byte, `00` FALSE or `ff` TRUE.
+   - INTEGER (§ 8.3): at least one byte, and no redundant leading byte: not
+     `00` before a byte below `80`, not `ff` before one of `80` or more.
+   - NULL (§ 8.8): empty.
+   - OBJECT IDENTIFIER (§ 8.19): at least one subidentifier, each in base
+     128 with bit 8 set on every byte but its last, with no leading `80`
+     byte (§ 8.19.2), and the content ends at the end of a subidentifier.
+   - BIT STRING (§ 8.6, § 11.2): an initial byte of unused bits from 0 to 7,
+     0 when there are no other bytes, and the unused bits of the last byte
+     zero.
+   - UTCTime (§ 11.8, RFC 5280 § 4.1.2.5.1): exactly `YYMMDDHHMMSSZ`, YY of 50
+     or more is 19YY and below 50 is 20YY. GeneralizedTime (§ 11.7, RFC 5280
+     § 4.1.2.5.2): exactly `YYYYMMDDHHMMSSZ`, no fraction. Either is read for
+     any year. Each field is checked against the Gregorian calendar: month 1
+     to 12, a day the month has (February has 29 days in a year divisible by
+     4, except a century year not divisible by 400), hour below 24, minute and
+     second below 60.
+
+   A content that breaks its type's rule is `BadContent`, naming the type and
+   the rule. A well-formed content that a reader does not take is
+   `Unsupported`: a negative INTEGER given to `unsigned`, an INTEGER of more
+   than seven bytes given to `smallInteger`, a BIT STRING with unused bits
+   given to `octets`.
+
+   # The length bound
+
+   An `Int` holds 63 bits and `*` panics on overflow, so a length field is
+   bounded before any byte of it is accumulated: a long form names its count
+   of length bytes, and a count above four is refused and a count above the
+   bytes left in the window is `Truncated`, both before the value is
+   computed. Four bytes are at most 2^32 - 1. A length field of 2^63 - 1,
+   2^64 - 1 or 127 bytes is a `ParseError`, never a panic. The value is then
+   compared with the bytes left, so a content never reaches past the window.
+
+   # Values returned
+
+   `unsigned` returns the magnitude with no leading zero byte, so zero is
+   the empty `Bytes`. `oidText` renders each arc in decimal when its
+   encoding has at most eight bytes (a value below 2^56); a longer arc is
+   rendered as `0x` and its value in lowercase hex, which is linear in the
+   arc's length. The first subidentifier holds the first two arcs (40 times
+   the first, plus the second): a long one is `2.` and the hex of its value
+   less 80. -}
+import array as A
+import bytes.{Bytes}
+import bytes as B
+import hex as H
+import list.{dropWhile, reverse}
+import string.{fromChars, join, toDigit}
+import time.{DateTime(..)}
+import lib.parse_error.{ParseError(..)}
+
+-- # Windows
+
+-- | One input's bytes and a window `[start, end)` of them.
+export data Der = Der (Array Int) Int Int
+
+-- | The whole of `input`: the one copy of it.
+export
+derOf : Bytes -> Der
+derOf input =
+  let raw = B.toArray input
+  Der raw 0 (arrayLength raw)
+
+-- | The window's start, an offset into the input.
+export
+windowOffset : Der -> Int
+windowOffset (Der _ start _) = start
+
+-- | A copy of the window's bytes.
+export
+windowBytes : Der -> Bytes
+windowBytes (Der raw start end) =
+  B.fromArrayAssumeByteDomain (A.sliceClamped start end raw)
+
+-- | Whether the window holds no byte.
+export
+isEmpty : Der -> Bool
+isEmpty (Der _ start end) = start >= end
+
+-- # Tags
+
+public export data TagClass =
+  | Universal
+  | Application
+  | ContextSpecific
+  | Private
+  deriving (Eq, Debug)
+
+-- | A tag of the low-tag-number form: its class, constructed bit and number.
+public export data Tag = Tag {
+  tagClass : TagClass,
+  constructed : Bool,
+  number : Int,
+} deriving (Eq, Debug)
+
+universal : Bool -> Int -> Tag
+universal c n = Tag { tagClass = Universal, constructed = c, number = n }
+
+-- | SEQUENCE and SEQUENCE OF, universal 16, constructed (X.690 § 8.9, § 8.10).
+export
+sequenceTag : Tag
+sequenceTag = universal True 16
+
+-- | SET and SET OF, universal 17, constructed (X.690 § 8.11, § 8.12).
+export
+setTag : Tag
+setTag = universal True 17
+
+-- | BOOLEAN, universal 1 (X.690 § 8.2).
+export
+booleanTag : Tag
+booleanTag = universal False 1
+
+-- | INTEGER, universal 2 (X.690 § 8.3).
+export
+integerTag : Tag
+integerTag = universal False 2
+
+-- | BIT STRING, universal 3, primitive (X.690 § 8.6, § 10.2).
+export
+bitStringTag : Tag
+bitStringTag = universal False 3
+
+-- | OCTET STRING, universal 4, primitive (X.690 § 8.7, § 10.2).
+export
+octetStringTag : Tag
+octetStringTag = universal False 4
+
+-- | NULL, universal 5 (X.690 § 8.8).
+export
+nullTag : Tag
+nullTag = universal False 5
+
+-- | OBJECT IDENTIFIER, universal 6 (X.690 § 8.19).
+export
+oidTag : Tag
+oidTag = universal False 6
+
+-- | UTCTime, universal 23, primitive (X.690 § 11.8).
+export
+utcTimeTag : Tag
+utcTimeTag = universal False 23
+
+-- | GeneralizedTime, universal 24, primitive (X.690 § 11.7).
+export
+generalizedTimeTag : Tag
+generalizedTimeTag = universal False 24
+
+-- | A context-specific tag: constructed or not, and its number.
+export
+contextTag : Bool -> Int -> Tag
+contextTag c n = Tag { tagClass = ContextSpecific, constructed = c, number = n }
+
+classOf : Int -> TagClass
+classOf 0 = Universal
+classOf 1 = Application
+classOf 2 = ContextSpecific
+classOf _ = Private
+
+classBits : TagClass -> Int
+classBits Universal = 0
+classBits Application = 0x40
+classBits ContextSpecific = 0x80
+classBits Private = 0xc0
+
+-- | The identifier byte of a low-tag-number tag (X.690 § 8.1.2.2).
+tagByte : Tag -> Int
+tagByte t =
+  classBits t.tagClass + (if t.constructed then 0x20 else 0) + t.number
+
+-- | The tag number that marks the high-tag-number form (X.690 § 8.1.2.4).
+highTagNumber : Int
+highTagNumber = 31
+
+{- | The tag at `i`, inside a window ending at `end`, else the refusal: the
+   window ends where the tag is due, or the tag is in the high-tag-number
+   form. -}
+readTag : Array Int -> Int -> Int -> Result ParseError Tag
+readTag raw i end =
+  if i >= end then
+    Err (Truncated i "a tag")
+  else
+    let b = raw[i]
+    if bitAnd b 0x1f == highTagNumber then
+      Err (HighTagNumber i)
+    else
+      Ok Tag {
+        tagClass = classOf (shiftRight b 6),
+        constructed = bitAnd b 0x20 /= 0,
+        number = bitAnd b 0x1f,
+      }
+
+-- # Lengths
+
+-- | The length byte of the indefinite form, and the first of a long form.
+longForm : Int
+longForm = 0x80
+
+-- | The most length bytes a long form may have: four bytes hold every
+-- length under 4 GiB, and their value never overflows an `Int`.
+maxLengthBytes : Int
+maxLengthBytes = 4
+
+-- | The big-endian value of the `count` bytes from `i`.
+lengthValue : Array Int -> Int -> Int -> Int -> Int
+lengthValue raw i count acc =
+  if count == 0 then
+    acc
+  else
+    lengthValue raw (i + 1) (count - 1) (acc * 256 + raw[i])
+
+{- | The length field at `i`, inside a window ending at `end`, as `(length,
+   index after the field)`, else the refusal. The count of a long form's
+   length bytes is checked against `maxLengthBytes` and against the bytes
+   left before any of them is accumulated. -}
+readLength : Array Int -> Int -> Int -> Result ParseError (Int, Int)
+readLength raw i end =
+  if i >= end then
+    Err (Truncated i "a length")
+  else
+    let first = raw[i]
+    let count = first - longForm
+    if first < longForm then
+      Ok (first, i + 1)
+    else if first == longForm then
+      Err (ForbiddenLength i "the indefinite form")
+    else if count > maxLengthBytes then
+      Err (ForbiddenLength i "more than four length bytes")
+    else if count > end - i - 1 then
+      Err (Truncated i "a length")
+    else if raw[i + 1] == 0 then
+      Err (ForbiddenLength i "a long form with a leading zero byte")
+    else
+      let value = lengthValue raw (i + 1) count 0
+      if value < longForm then
+        Err (ForbiddenLength i "a long form below 128")
+      else
+        Ok (value, i + 1 + count)
+
+-- # Elements
+
+-- | An element: its tag, its content's window, and its whole TLV's window.
+public export data Element = Element {
+  tag : Tag,
+  content : Der,
+  encoding : Der,
+}
+
+-- | The next element of the window and the rest of the window after it.
+export
+element : Der -> Result ParseError (Element, Der)
+element (Der raw start end) = do
+  t <- readTag raw start end
+  (len, from) <- readLength raw (start + 1) end
+  if len > end - from then
+    Err (Truncated from "the content")
+  else
+    let to = from + len
+    Ok (
+      Element {
+        tag = t,
+        content = Der raw from to,
+        encoding = Der raw start to,
+      },
+      Der raw to end,
+    )
+
+-- | The tag `t` in hex, as a refusal names the tag due.
+tagHex : Tag -> String
+tagHex t =
+  optionOrElse
+    (_ => intToString (tagByte t))
+    (map H.encode (B.fromArray [|tagByte t|]))
+
+-- | The next element when its tag is `wanted`; another tag is refused.
+export
+expect : Tag -> Der -> Result ParseError (Element, Der)
+expect wanted (Der raw start end) = do
+  found <- readTag raw start end
+  if found /= wanted then
+    Err (UnexpectedTag start (tagHex wanted) (tagByte found))
+  else
+    element (Der raw start end)
+
+{- | The next element when its tag is `wanted`; `None` and the window
+   unchanged when the window is empty or its next tag is another. The tag is
+   read, so a tag in the high-tag-number form is refused, and an element
+   whose tag is `wanted` is refused when it is malformed. -}
+export
+optional : Tag -> Der -> Result ParseError (Option Element, Der)
+optional wanted (Der raw start end) =
+  if start >= end then
+    Ok (None, Der raw start end)
+  else do
+    found <- readTag raw start end
+    if found /= wanted then
+      Ok (None, Der raw start end)
+    else do
+      (e, rest) <- element (Der raw start end)
+      Ok (Some e, rest)
+
+-- | `Ok` when the window is empty, else the bytes after its last element.
+export
+finish : Der -> Result ParseError Unit
+finish (Der _ start end) =
+  if start >= end then Ok () else Err (TrailingBytes start)
+
+-- # Booleans, integers and null
+
+-- | A BOOLEAN's content: one byte, `00` or `ff` (X.690 § 8.2, § 11.1).
+export
+boolean : Der -> Result ParseError Bool
+boolean (Der raw start end) =
+  if end - start /= 1 then
+    Err (BadContent start "BOOLEAN" "not one byte")
+  else if raw[start] == 0 then
+    Ok False
+  else if raw[start] == 0xff then
+    Ok True
+  else
+    Err (BadContent start "BOOLEAN" "neither 00 nor ff")
+
+-- | Whether a leading byte `b0` before `b1` is redundant (X.690 § 8.3.2).
+redundantSign : Int -> Int -> Bool
+redundantSign b0 b1 = b0 == 0 && b1 < 0x80 || b0 == 0xff && b1 >= 0x80
+
+-- | `Ok` when the window is an INTEGER's content (X.690 § 8.3).
+checkInteger : Der -> Result ParseError Unit
+checkInteger (Der raw start end) =
+  if end <= start then
+    Err (BadContent start "INTEGER" "empty")
+  else if end - start > 1 && redundantSign raw[start] raw[start + 1] then
+    Err (BadContent start "INTEGER" "a redundant leading byte")
+  else
+    Ok ()
+
+-- | An INTEGER's content, two's complement, as encoded.
+export
+integer : Der -> Result ParseError Bytes
+integer d = do
+  checkInteger d
+  Ok (windowBytes d)
+
+{- | A non-negative INTEGER as its big-endian magnitude with no leading zero
+   byte; zero is the empty `Bytes`. A negative one is `Unsupported`. -}
+export
+unsigned : Der -> Result ParseError Bytes
+unsigned (Der raw start end) = do
+  checkInteger (Der raw start end)
+  if raw[start] >= 0x80 then
+    Err (Unsupported start "a negative INTEGER")
+  else if raw[start] == 0 then
+    Ok (windowBytes (Der raw (start + 1) end))
+  else
+    Ok (windowBytes (Der raw start end))
+
+-- | The most content bytes `smallInteger` reads: seven bytes are under 2^56.
+maxSmallBytes : Int
+maxSmallBytes = 7
+
+-- | The bytes `[from, end)` accumulated big-endian onto `top`.
+signedValue : Array Int -> Int -> Int -> Int -> Int
+signedValue raw from end top = go from top
+  where
+    go i acc = if i >= end then acc else go (i + 1) (acc * 256 + raw[i])
+
+-- | An INTEGER of at most seven content bytes, as an `Int`.
+export
+smallInteger : Der -> Result ParseError Int
+smallInteger (Der raw start end) = do
+  checkInteger (Der raw start end)
+  if end - start > maxSmallBytes then
+    Err (Unsupported start "an INTEGER of more than 7 bytes")
+  else
+    let top = if raw[start] >= 0x80 then raw[start] - 256 else raw[start]
+    Ok (signedValue raw (start + 1) end top)
+
+-- | A NULL's content: empty (X.690 § 8.8).
+export
+null : Der -> Result ParseError Unit
+null (Der _ start end) =
+  if start >= end then Ok () else Err (BadContent start "NULL" "not empty")
+
+-- # OBJECT IDENTIFIER
+
+-- | An OBJECT IDENTIFIER: its content bytes, minimal (X.690 § 8.19).
+export data Oid = Oid Bytes deriving (Eq, Ord, Debug)
+
+{- | The first fault of the subidentifiers of `[start, end)`, with its
+   offset: a leading `80` byte, or the content ending inside a
+   subidentifier. `go`'s `from` is where the current subidentifier began. -}
+arcFault : Array Int -> Int -> Int -> Option (Int, String)
+arcFault raw start end = go start start
+  where
+    go i from =
+      if i >= end then
+        if from == i then None else Some (from, "ends inside a subidentifier")
+      else if i == from && raw[i] == 0x80 then
+        Some (i, "a subidentifier with a leading 80 byte")
+      else if raw[i] >= 0x80 then
+        go (i + 1) from
+      else
+        go (i + 1) (i + 1)
+
+-- | An OBJECT IDENTIFIER's content (X.690 § 8.19).
+export
+oid : Der -> Result ParseError Oid
+oid (Der raw start end) =
+  if start >= end then
+    Err (BadContent start "OBJECT IDENTIFIER" "empty")
+  else match arcFault raw start end
+    Some (at, rule) => Err (BadContent at "OBJECT IDENTIFIER" rule)
+    None => Ok (Oid (windowBytes (Der raw start end)))
+
+-- | The base-128 digits of `n`, at least zero, least significant first.
+digits128 : Int -> List Int
+digits128 n = if n < 128 then [n] else n % 128 :: digits128 (n / 128)
+
+-- | `carry` added to the number whose base-128 digits, least significant
+-- first, are `ds`.
+plusDigits : Int -> List Int -> List Int
+plusDigits carry [] = if carry == 0 then [] else digits128 carry
+plusDigits carry (d :: ds) =
+  let s = d + carry
+  s % 128 :: plusDigits (s / 128) ds
+
+-- | A subidentifier's bytes from its digits, least significant first.
+subidentifier : List Int -> List Int
+subidentifier [] = [0]
+subidentifier (low :: high) = reverse (low :: map (+ 0x80) high)
+
+{- | The OBJECT IDENTIFIER of a list of arcs (X.690 § 8.19.4): `None` for fewer than
+   two arcs, a first arc other than 0, 1 or 2, a second arc of 40 or more
+   under a first arc of 0 or 1, and a negative arc. -}
+export
+oidOf : List Int -> Option Oid
+oidOf (first :: second :: rest) =
+  if first < 0
+    || first > 2
+    || second < 0
+    || first < 2 && second >= 40
+    || any (< 0) rest then
+    None
+  else
+    let head = subidentifier (plusDigits (first * 40) (digits128 second))
+    let tail = flatMap (n => subidentifier (digits128 n)) rest
+    Some (Oid (B.fromArrayAssumeByteDomain (arrayFromList (head ++ tail))))
+oidOf _ = None
+
+-- | The most bytes of a subidentifier rendered in decimal: eight bytes are
+-- under 2^56.
+maxDecimalBytes : Int
+maxDecimalBytes = 8
+
+-- | The value of the subidentifier `[from, end)`, at most eight bytes.
+arcValue : Array Int -> Int -> Int -> Int
+arcValue raw from end = go from 0
+  where
+    go i acc =
+      if i >= end then acc else go (i + 1) (acc * 128 + bitAnd raw[i] 0x7f)
+
+-- | `n` subtracted from the number whose hex digits, least significant
+-- first, are `ds`, which is at least `n`.
+minusNibbles : Int -> List Int -> List Int
+minusNibbles 0 ds = ds
+minusNibbles _ [] = []
+minusNibbles n (d :: ds) =
+  let low = d - n % 16
+  if low < 0 then
+    low + 16 :: minusNibbles (n / 16 + 1) ds
+  else
+    low :: minusNibbles (n / 16) ds
+
+-- | Hex digits, least significant first, as `0x` and the digits without
+-- leading zeros.
+hexText : List Int -> String
+hexText ds =
+  let shown = match dropWhile (== 0) (reverse ds)
+    [] => [0]
+    digits => digits
+  "0x" ++ fromChars (filterMap toDigit shown)
+
+{- | The hex digits, least significant first, of the subidentifier
+   `[from, end)`. Its `7 * (end - from)` bits are read most significant
+   first behind `pad` zero bits, which make the count a multiple of 4; `go`'s
+   `acc` holds the `bits` read and not yet emitted. -}
+arcNibbles : Array Int -> Int -> Int -> List Int
+arcNibbles raw from end = go from 0 pad []
+  where
+    pad = (4 - 7 * (end - from) % 4) % 4
+    go i acc bits out =
+      if bits >= 4 then
+        let shift = bits - 4
+        let top = shiftRight acc shift
+        go i (acc - shiftLeft top shift) shift (top :: out)
+      else if i >= end then
+        out
+      else
+        go (i + 1) (acc * 128 + bitAnd raw[i] 0x7f) (bits + 7) out
+
+-- | The text of the subidentifier `[from, end)` that is not the first.
+arcText : Array Int -> Int -> Int -> String
+arcText raw from end =
+  if end - from <= maxDecimalBytes then
+    intToString (arcValue raw from end)
+  else
+    hexText (arcNibbles raw from end)
+
+-- | The text of the first subidentifier `[from, end)`: the first two arcs.
+firstArcsText : Array Int -> Int -> Int -> String
+firstArcsText raw from end =
+  if end - from <= maxDecimalBytes then
+    let v = arcValue raw from end
+    if v < 40 then "0.\{v}" else if v < 80 then "1.\{v - 40}" else "2.\{v - 80}"
+  else
+    "2." ++ hexText (minusNibbles 80 (arcNibbles raw from end))
+
+{- | The OID in dotted decimal. An arc whose subidentifier takes more than
+   eight bytes is `0x` and its value in hex, so the text is linear in the
+   OID's length. `go` collects the arcs' texts in reverse; its `from` is
+   where the current subidentifier began. -}
+export
+oidText : Oid -> String
+oidText (Oid bytes) = join "." (reverse (go 0 0 []))
+  where
+    raw = B.toArray bytes
+    end = arrayLength raw
+    go i from out =
+      if i >= end then
+        out
+      else if raw[i] >= 0x80 then
+        go (i + 1) from out
+      else
+        let text =
+          if from == 0 then
+            firstArcsText raw from (i + 1)
+          else
+            arcText raw from (i + 1)
+        go (i + 1) (i + 1) (text :: out)
+
+-- # BIT STRING
+
+-- | A BIT STRING: its count of unused bits in the last byte, and its bytes.
+public export data BitString = BitString {
+  unusedBits : Int,
+  bits : Bytes,
+} deriving (Eq, Debug)
+
+{- | A BIT STRING's content (X.690 § 8.6, § 11.2): an initial byte of 0 to 7
+   unused bits, 0 when no byte follows, and those bits zero. -}
+export
+bitString : Der -> Result ParseError BitString
+bitString (Der raw start end) =
+  if start >= end then
+    Err (BadContent start "BIT STRING" "empty")
+  else
+    let unused = raw[start]
+    if unused > 7 then
+      Err (BadContent start "BIT STRING" "more than 7 unused bits")
+    else if end - start == 1 && unused /= 0 then
+      Err (BadContent start "BIT STRING" "unused bits and no byte")
+    else if bitAnd raw[end - 1] (shiftLeft 1 unused - 1) /= 0 then
+      Err (BadContent (end - 1) "BIT STRING" "an unused bit set")
+    else
+      Ok BitString {
+        unusedBits = unused,
+        bits = windowBytes (Der raw (start + 1) end),
+      }
+
+-- | A BIT STRING's bytes when it has no unused bits; one with some is `Unsupported`.
+export
+octets : Der -> Result ParseError Bytes
+octets d = do
+  b <- bitString d
+  if b.unusedBits /= 0 then
+    Err (Unsupported (windowOffset d) "a BIT STRING with unused bits")
+  else
+    Ok b.bits
+
+-- # Times
+
+-- | Whether `year` has a February 29 in the Gregorian calendar.
+isLeapYear : Int -> Bool
+isLeapYear year = year % 4 == 0 && (year % 100 /= 0 || year % 400 == 0)
+
+-- | The days of `month` in `year`.
+daysIn : Int -> Int -> Int
+daysIn year 2 = if isLeapYear year then 29 else 28
+daysIn _ 4 = 30
+daysIn _ 6 = 30
+daysIn _ 9 = 30
+daysIn _ 11 = 30
+daysIn _ _ = 31
+
+-- | The first index of `[from, end)` whose byte is not an ASCII digit.
+firstNonDigit : Array Int -> Int -> Int -> Option Int
+firstNonDigit raw from end = go from
+  where
+    go i =
+      if i >= end then
+        None
+      else if raw[i] < 0x30 || raw[i] > 0x39 then
+        Some i
+      else
+        go (i + 1)
+
+-- | The two digits at `i`.
+twoDigits : Array Int -> Int -> Int
+twoDigits raw i = (raw[i] - 0x30) * 10 + raw[i + 1] - 0x30
+
+-- | The ASCII `Z` a time ends with.
+zulu : Int
+zulu = 0x5a
+
+{- | `Ok` when the window `[start, end)` is `digits` digits and a `Z`, the
+   form `rule` names, else the refusal for the type `what`. -}
+timeForm : String ->
+  String ->
+  Int ->
+  Array Int ->
+  Int ->
+  Int ->
+  Result ParseError Unit
+timeForm what rule digits raw start end =
+  if end - start /= digits + 1 then
+    Err (BadContent start what "not \{rule}")
+  else match firstNonDigit raw start (end - 1)
+    Some at => Err (BadContent at what "a byte that is not a digit")
+    None =>
+      if raw[end - 1] /= zulu then
+        Err (BadContent (end - 1) what "not ending in Z")
+      else
+        Ok ()
+
+{- | The `DateTime` of `year` and the fields MMDDHHMMSS at `at`, each checked
+   against the calendar, else the refusal for the type `what`. -}
+calendar : String -> Int -> Array Int -> Int -> Result ParseError DateTime
+calendar what year raw at =
+  let month = twoDigits raw at
+  let day = twoDigits raw (at + 2)
+  let hour = twoDigits raw (at + 4)
+  let minute = twoDigits raw (at + 6)
+  let second = twoDigits raw (at + 8)
+  if month < 1 || month > 12 then
+    Err (BadContent at what "a month outside 1 to 12")
+  else if day < 1 || day > daysIn year month then
+    Err (BadContent (at + 2) what "a day the month does not have")
+  else if hour > 23 then
+    Err (BadContent (at + 4) what "an hour outside 0 to 23")
+  else if minute > 59 then
+    Err (BadContent (at + 6) what "a minute outside 0 to 59")
+  else if second > 59 then
+    Err (BadContent (at + 8) what "a second outside 0 to 59")
+  else
+    Ok DateTime {
+      year = year,
+      month = month,
+      day = day,
+      hour = hour,
+      minute = minute,
+      second = second,
+    }
+
+-- | The first year a two-digit UTCTime year names in the 1900s (RFC 5280 § 4.1.2.5.1).
+utcCenturyPivot : Int
+utcCenturyPivot = 50
+
+-- | A UTCTime's content, `YYMMDDHHMMSSZ` (X.690 § 11.8; RFC 5280 § 4.1.2.5.1).
+export
+utcTime : Der -> Result ParseError DateTime
+utcTime (Der raw start end) = do
+  timeForm "UTCTime" "YYMMDDHHMMSSZ" 12 raw start end
+  let yy = twoDigits raw start
+  let year = if yy >= utcCenturyPivot then 1900 + yy else 2000 + yy
+  calendar "UTCTime" year raw (start + 2)
+
+-- | A GeneralizedTime's content, `YYYYMMDDHHMMSSZ` (X.690 § 11.7; RFC 5280 § 4.1.2.5.2).
+export
+generalizedTime : Der -> Result ParseError DateTime
+generalizedTime (Der raw start end) = do
+  timeForm "GeneralizedTime" "YYYYMMDDHHMMSSZ" 14 raw start end
+  let year = twoDigits raw start * 100 + twoDigits raw (start + 2)
+  calendar "GeneralizedTime" year raw (start + 4)
+
+-- | A time element, UTCTime or GeneralizedTime by its tag; another tag is refused.
+export
+time : Element -> Result ParseError DateTime
+time e =
+  if e.tag == utcTimeTag then
+    utcTime e.content
+  else if e.tag == generalizedTimeTag then
+    generalizedTime e.content
+  else
+    Err
+      (UnexpectedTag
+        (windowOffset e.encoding)
+        "\{tagHex utcTimeTag} or \{tagHex generalizedTimeTag}"
+        (tagByte e.tag))

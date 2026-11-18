@@ -1,0 +1,44 @@
+{- | `lib.parse_error`: the text of every `ParseError` constructor, and the
+   offset each one carries. A constructor added to the type without a row
+   here leaves its text unpinned, so `rows` names every constructor once. -}
+import lib.parse_error.{ParseError(..), errorOffset}
+import test.{expectAll, expectEqual, expectNotEqual}
+
+-- | One value of each constructor, each at its own offset, with its text.
+rows : List (ParseError, String)
+rows = [
+  (Truncated 1 "a length", "byte 1: the input ends inside a length"),
+  (
+    ForbiddenLength 2 "the indefinite form",
+    "byte 2: a length DER forbids: the indefinite form",
+  ),
+  (HighTagNumber 3, "byte 3: a tag in the high-tag-number form"),
+  (UnexpectedTag 4 "30" 0x02, "byte 4: the tag is 02, not 30"),
+  (TrailingBytes 5, "byte 5: bytes after the last element"),
+  (
+    BadContent 6 "BOOLEAN" "neither 00 nor ff",
+    "byte 6: not a DER BOOLEAN: neither 00 nor ff",
+  ),
+  (
+    Unsupported 7 "a negative INTEGER",
+    "byte 7: not supported: a negative INTEGER",
+  ),
+  (Duplicate 8 "extension 2.5.29.19", "byte 8: a second extension 2.5.29.19"),
+  (
+    Mismatch 9 "the two signature algorithms",
+    "byte 9: the two signature algorithms differ",
+  ),
+]
+
+test "every constructor's text is pinned" = expectAll [
+  expectNotEqual 0 (length rows),
+  expectEqual (map snd rows) (map (r => display (fst r)) rows),
+]
+
+test "errorOffset is each constructor's first payload" =
+  expectEqual [1, 2, 3, 4, 5, 6, 7, 8, 9] (map (r => errorOffset (fst r)) rows)
+
+test "a tag byte outside a byte's range is shown in decimal" =
+  expectEqual
+    "byte 0: the tag is 300, not 30"
+    (display (UnexpectedTag 0 "30" 300))
