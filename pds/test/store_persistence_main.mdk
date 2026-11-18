@@ -151,7 +151,7 @@ import shell.layout.{
   writeGenesisProgress,
   writeLayout,
 }
-import shell.server.{persistTransition}
+import shell.server.{headText, persistTransition}
 import serve.{hostedPasswordVerifies, newAccountFor, recoveryOutcome}
 import shell.account_add as AccountAdd
 import shell.account_add.{accountAddRefusalMessage}
@@ -172,6 +172,11 @@ fixtureAccount =
   resultOrPanic
     "store_persistence: fixture account not admitted"
     (makeAccount accountDid genesisHandle)
+
+-- The fixture account's place under `dir`, which holds its state and its event
+-- log together, as the single-account drivers persist it.
+fixturePlace : String -> AccountPlace *
+fixturePlace dir = flatPlace (dataDirAt dir) fixtureAccount
 
 mustHex : String -> Bytes
 mustHex text = resultOrPanic "store_persistence: malformed hex" (decode text)
@@ -736,11 +741,7 @@ runTransition : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runTransition dir =
   let before = fixtureStore (olderRepo ())
   let after = putBlobs blobFixtures (storeWithRepo (fixtureRepo ()) before)
-  match (persistTransition
-    (flatPlace (dataDirAt dir) fixtureAccount)
-    eventFixtureTime
-    before
-    after)
+  match persistTransition (fixturePlace dir) eventFixtureTime before after
     Err message => panic "store_persistence: transition failed: \{message}"
     Ok () => println "TRANSITION: PASS"
 
@@ -782,11 +783,7 @@ churnSeed dir index0 limit store0 = go index0 store0
         Ok store
       else
         let next = putBlobs [churnRow index] store
-        match (persistTransition
-          (flatPlace (dataDirAt dir) fixtureAccount)
-          eventFixtureTime
-          store
-          next)
+        match persistTransition (fixturePlace dir) eventFixtureTime store next
           Err message => Err message
           Ok () => go (index + 1) next
 
@@ -818,11 +815,7 @@ runBlobChurnAdd dir =
     putBlobs (churnRows 1 (churnCount - 1)) (fixtureStore (olderRepo ()))
   let row = churnRow churnCount
   let after = putBlobs [row] before
-  match (persistTransition
-    (flatPlace (dataDirAt dir) fixtureAccount)
-    eventFixtureTime
-    before
-    after)
+  match persistTransition (fixturePlace dir) eventFixtureTime before after
     Err message => panic "store_persistence: churn add failed: \{message}"
     Ok () => reportChurnAdd row
 
@@ -884,11 +877,7 @@ runBlockChurnAdd dir =
   let next = blockChurnWrite (blockChurnCount + 1) prior
   let before = fixtureStore prior
   let after = storeWithRepo next before
-  match (persistTransition
-    (flatPlace (dataDirAt dir) fixtureAccount)
-    eventFixtureTime
-    before
-    after)
+  match persistTransition (fixturePlace dir) eventFixtureTime before after
     Err message => panic "store_persistence: block churn add failed: \{message}"
     Ok () =>
       let () =
@@ -917,11 +906,7 @@ runBlobRetypeSeed : String -> <FileRead, FileWrite, IO, Sign "commit"> Unit
 runBlobRetypeSeed dir =
   let before = fixtureStore (olderRepo ())
   let after = putBlobs [retypeRow retypeFirstType] before
-  match (persistTransition
-    (flatPlace (dataDirAt dir) fixtureAccount)
-    eventFixtureTime
-    before
-    after)
+  match persistTransition (fixturePlace dir) eventFixtureTime before after
     Err message => panic "store_persistence: retype seed failed: \{message}"
     Ok () =>
       let () =
@@ -940,11 +925,7 @@ runBlobRetypeAdd dir =
   let before =
     putBlobs [retypeRow retypeFirstType] (fixtureStore (olderRepo ()))
   let after = putBlobs [retypeRow retypeSecondType] before
-  match (persistTransition
-    (flatPlace (dataDirAt dir) fixtureAccount)
-    eventFixtureTime
-    before
-    after)
+  match persistTransition (fixturePlace dir) eventFixtureTime before after
     Err message => panic "store_persistence: retype add failed: \{message}"
     Ok () =>
       let () = println "BLOB-RETYPE-ADD mime \{retypeSecondType}"
@@ -1400,7 +1381,9 @@ planStart : String ->
   <FileRead> Result String (EventLogRecovery, Int, List (GenesisRow *))
 planStart dir accounts = do
   let log = dataDirAt dir
-  recovery <- eventLogPlanRecovery log (map (row => headOf (snd row)) accounts)
+  recovery <- eventLogPlanRecovery
+    log
+    (map (row => headText (snd row)) accounts)
   next <- eventLogNextAfterPlan log recovery
   plan <- planAccountsGenesis log next accounts
   Ok (recovery, next, plan)
@@ -1443,10 +1426,10 @@ accountPath dir did = "\{accountsRoot dir}/\{did}"
    use, with an unplanned `genesis` and a fixture credential. The routes
    compose crash-matrix states, not operator input, so nothing is checked
    against the other accounts first: the verb's checks are `verb-add`'s. -}
-runAccountAdd : String ->
+runCreateAccount : String ->
   String ->
   <FileRead, FileWrite, IO, Kdf, Sign "commit"> Unit
-runAccountAdd dir index = match toInt index
+runCreateAccount dir index = match toInt index
   None => panic "store_persistence: account-add takes an index: \{index}"
   Some n =>
     let repo = crashRepo (crashDid n)
@@ -1502,9 +1485,6 @@ loadAccount dir hosted = do
   (head, blocks) <- persistLoad (placeHome place)
   repo <- repoFromBlocks (H.accountDid hosted) mustSecret head blocks
   Ok (place, repo)
-
-headOf : Repo -> String
-headOf repo = cidToString (repoCommitCid (repoLatestCommit repo))
 
 {- | A start over every hosted account, in the order the crash matrix fixes
    (§1): load every account, plan recovery against every head, plan every
@@ -1617,7 +1597,7 @@ stageAnchor dir kind index = match toInt index
   Some n => do
     (_, repo) <- loadAccount dir (crashAccount n)
     match kind
-      "head" => Ok (Some (headOf repo))
+      "head" => Ok (Some (headText repo))
       "root" => Ok (Some (cidToString (repoRootCid repo)))
       _ => Err "stage takes head, root or none: \{kind}"
 
@@ -1783,7 +1763,7 @@ runModeWith : String ->
   String ->
   String ->
   <Clock, FileRead, FileWrite, IO, Kdf, Rand, Sign "commit"> Unit
-runModeWith "account-add" dir index = runAccountAdd dir index
+runModeWith "account-add" dir index = runCreateAccount dir index
 runModeWith "verb-add" dir index = runVerbAdd dir index
 runModeWith "layout-init" dir index = runLayoutInit dir index
 runModeWith "layout-write" dir index = runLayoutWrite dir index
