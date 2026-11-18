@@ -13,8 +13,7 @@
    # Variable time
 
    This module is in `vartime/`: its only callers hold public data (RSA
-   signature verification, and ECDSA signature verification in the next
-   sprint). Every word is a `U64`, so `+` wraps modulo 2^64 as the standard
+   signature verification). Every word is a `U64`, so `+` wraps modulo 2^64 as the standard
    requires; shift and rotate amounts are literals. Nothing here is audited
    for constant time. -}
 import array.{make, setInPlace}

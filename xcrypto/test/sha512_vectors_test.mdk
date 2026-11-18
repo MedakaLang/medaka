@@ -130,24 +130,25 @@ timeOnce msg =
   let len = B.length (sha512 msg)
   (elapsedSince t0, len)
 
--- | The fastest of three runs on `n` public-pattern bytes, with the digest
--- length.
+-- | The fastest of five runs on `n` public-pattern bytes, with the digest
+-- length. The minimum drops a stall that hits one run.
 bestTime : Int -> <Clock> (Float, Int)
 bestTime n =
   let msg = pattern 3 n
   let (a, la) = timeOnce msg
   let (b, _) = timeOnce msg
   let (c, _) = timeOnce msg
-  (min a (min b c), la)
+  let (d, _) = timeOnce msg
+  let (e, _) = timeOnce msg
+  (min a (min b (min c (min d e))), la)
 
--- | A linear hash takes about 16 times as long on 1 MiB as on 64 KiB; one that
--- copies the rest of the message per word takes more than 100 times (measured
--- 115). The bound sits between, and compares two runs on one machine, so it
--- holds under a slow or busy one.
-test "sha512 takes linear time: 1 MiB costs under 40 times 64 KiB" =
-  let (small, lenSmall) = bestTime 65536
+-- | A linear hash takes about 4 times as long on 1 MiB as on 256 KiB; one that
+-- copies the rest of the message per word takes more than 14 times. The bound
+-- sits between, and compares two runs on one machine.
+test "sha512 takes linear time: 1 MiB costs under 10 times 256 KiB" =
+  let (small, lenSmall) = bestTime 262144
   let (large, lenLarge) = bestTime 1048576
   expectAll [
     expectEqual (64, 64) (lenSmall, lenLarge),
-    expectLessThan (40.0 * small) large,
+    expectLessThan (10.0 * small) large,
   ]
