@@ -183,10 +183,9 @@ writeRows : (dir : String @FileWrite*) ->
   List (Cid, String, Bytes) ->
   <FileRead dir, FileWrite dir> Result String Unit
 writeRows _ [] = Ok ()
-writeRows dir ((cid, mimeType, bytes) :: rest) =
-  match writeOne dir cid mimeType bytes
-    Err message => Err message
-    Ok () => writeRows dir rest
+writeRows dir ((cid, mimeType, bytes) :: rest) = do
+  () <- writeOne dir cid mimeType bytes
+  writeRows dir rest
 
 {- | Write every blob durably beneath the data directory's `blobs/`. Writing a
    blob that is already present is idempotent for its bytes — a blob's name
@@ -226,10 +225,9 @@ sidecarOk path leaf = match stripSuffix mimeSuffix leaf
 -- fifo for reading blocks until a writer appears, and a sidecar that is not a
 -- file is as good as one that is missing.
 readSidecar : (path : String) -> <FileRead path> Result String String
-readSidecar path = match statFile path
-  Ok (_, _, True, _) => readFile path
-  Ok _ => Err "\{path} is not a regular file"
-  Err message => Err message
+readSidecar path = do
+  (_, _, isFile, _) <- statFile path
+  if isFile then readFile path else Err "\{path} is not a regular file"
 
 readLeaves : (shardPath : String @FileRead*) ->
   List String ->
@@ -238,12 +236,12 @@ readLeaves : (shardPath : String @FileRead*) ->
 readLeaves _ [] acc = Ok acc
 readLeaves shardPath (leaf :: rest) acc =
   let path = "\{shardPath}/\{leaf}"
-  if endsWith mimeSuffix leaf then match sidecarOk path leaf
-    Err message => Err message
-    Ok () => readLeaves shardPath rest acc
-  else match cidForName path leaf
-    Err message => Err message
-    Ok cid => match readSidecar "\{path}\{mimeSuffix}"
+  if endsWith mimeSuffix leaf then do
+    () <- sidecarOk path leaf
+    readLeaves shardPath rest acc
+  else do
+    cid <- cidForName path leaf
+    match readSidecar "\{path}\{mimeSuffix}"
       -- The bytes are here and the type they were stored under is not, so
       -- there is nothing to serve this blob AS. It is skipped as residue; see
       -- the module's "Residue" note for why that is not a failed read.
@@ -277,9 +275,9 @@ readShards dir (shard :: rest) acc =
     _ => match listDir path
       Err message =>
         Err "blobfile: \{path}: unreadable shard directory: \{message}"
-      Ok leaves => match readLeaves path (fileLeaves path leaves) acc
-        Err message => Err message
-        Ok next => readShards dir rest next
+      Ok leaves => do
+        next <- readLeaves path (fileLeaves path leaves) acc
+        readShards dir rest next
 
 {- | Read every persisted blob beneath `blobs/`, in unspecified order. A
    data directory that has never held a blob reads as no blobs, not as a

@@ -430,10 +430,9 @@ announced grave = readTombstoneStatus grave == Ok (statusComplete StatusDeleted)
 -- has no authority over the directory that holds `exports/`, so its absence
 -- and an entry that cannot be examined are one answer.
 exportsMode : DataDir e -> <FileRead e> Result String Int
-exportsMode (DataDir root) = match statFile root
-  Err message => Err message
-  Ok (_, True, _, _) => fileMode root
-  Ok _ => Err "\{root} is not a directory"
+exportsMode (DataDir root) = do
+  (_, isDirectory, _, _) <- statFile root
+  if isDirectory then fileMode root else Err "\{root} is not a directory"
 
 -- The blob bytes a hosted account holds, summed from file sizes: the cap
 -- check needs the total of every hosted account and no byte of any of them.

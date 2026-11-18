@@ -32,9 +32,9 @@ loadCredential : DataDir d -> <FileRead d> Result String CredentialRecord
 loadCredential dir = do
   () <- requireRegularIn dir "credential"
   () <- requirePrivateMode "credential" (credentialPath dir)
-  text <- match readFile (credentialPath dir)
-    Err message => Err "unreadable credential \{credentialPath dir}: \{message}"
-    Ok given => Ok given
+  text <- mapErr
+    (message => "unreadable credential \{credentialPath dir}: \{message}")
+    (readFile (credentialPath dir))
   match lines (trim text)
     [iterationsText, saltText, digestText] => do
       iterations <- match toInt iterationsText

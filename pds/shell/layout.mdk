@@ -638,12 +638,12 @@ listingRefusalMessage (ListingFault message) = message
    `accounts/` hosts nobody. -}
 export
 hostedAccounts : DataDir d -> <FileRead d> Result ListingRefusal (List Account)
-hostedAccounts dir =
+hostedAccounts dir = do
   let accountsDir = accountsDirIn dir
-  match accountsEntryKind dir
-    Err refusal => Err refusal
-    Ok EntryAbsent => Ok []
-    Ok _ => match listDir accountsDir
+  kind <- accountsEntryKind dir
+  match kind
+    EntryAbsent => Ok []
+    _ => match listDir accountsDir
       Err message => Err (ListingFault "unreadable \{accountsDir}: \{message}")
       Ok names => do
         hosted <- names
@@ -908,10 +908,10 @@ tombstonesIn : DataDir d ->
   <FileRead d> Result ListingRefusal (List (Tombstone d))
 tombstonesIn dir hosted = do
   let deleted = tombstonesDirIn dir
-  match deletedEntryKind dir
-    Err refusal => Err refusal
-    Ok EntryAbsent => Ok []
-    Ok _ => match listDir deleted
+  kind <- deletedEntryKind dir
+  match kind
+    EntryAbsent => Ok []
+    _ => match listDir deleted
       Err message => Err (ListingFault "unreadable \{deleted}: \{message}")
       Ok names =>
         let dids = Set.fromList (map accountDid hosted)
@@ -931,10 +931,11 @@ accountsEntryKind (dir@(DataDir root)) =
 -- What `accounts/.deleted` is: absent when `accounts/` is, since an add into
 -- a fresh directory lists the tombstones before it has created either.
 deletedEntryKind : DataDir d -> <FileRead d> Result ListingRefusal EntryKind
-deletedEntryKind dir = match accountsEntryKind dir
-  Err refusal => Err refusal
-  Ok EntryAbsent => Ok EntryAbsent
-  Ok _ =>
+deletedEntryKind dir = do
+  kind <- accountsEntryKind dir
+  if kind == EntryAbsent then
+    Ok kind
+  else
     mapErr
       (EntryOutsideGrant (tombstonesDirIn dir))
       (entryKindIn (accountsDataDir dir) deletedName)

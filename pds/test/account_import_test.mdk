@@ -1365,9 +1365,7 @@ interruptedAt scratch k = do
       (keysOf root)
       (exportsAt root)
       didImported
-  source <- match observed.bundle
-    Ok given => Ok given
-    Err fault => Err (debug fault)
+  source <- mapErr debug observed.bundle
   steps <- mapErr debug (planAccountImport didImported observed)
   () <- mapErr
     debug
@@ -1444,9 +1442,7 @@ stagedImportAt scratch root = do
       (keysOf root)
       (exportsAt root)
       didImported
-  source <- match observed.bundle
-    Ok given => Ok given
-    Err fault => Err (debug fault)
+  source <- mapErr debug observed.bundle
   mapErr
     debug
     (applyAccountImport
@@ -1535,9 +1531,7 @@ test "RS5, the key-first window: keygen refuses the key, add answers PasswordMis
         (keysOf root)
         (exportsAt root)
         didImported
-    source <- match observed.bundle
-      Ok given => Ok given
-      Err fault => Err (debug fault)
+    source <- mapErr debug observed.bundle
     () <- mapErr
       debug
       (applyAccountImport

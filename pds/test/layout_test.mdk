@@ -316,10 +316,6 @@ fifoCase dir fifo files = do
   () <- run "mkfifo" ["\{root}/accounts/\{didA}/\{fifo}"]
   Ok root
 
--- A result with its value dropped, for a case graded by its refusal alone.
-refusalOf : Result String a -> Result String Unit
-refusalOf result = map (_ => ()) result
-
 aHandle : (String, String)
 aHandle = ("handle", "a.layout.test\n")
 
@@ -332,7 +328,7 @@ test "a fifo at handle, genesis or status refuses the listing rather than blocki
       (map
         ((fifo, files) => expectErrContains "would block or fail; remove it" (do
           root <- fifoCase dir fifo files
-          refusalOf
+          discard
             (mapErr listingRefusalMessage (hostedAccounts (dataDirAt root)))))
         [
           ("handle", [aGenesis]),
@@ -344,13 +340,13 @@ test "a fifo at head, credential or preferences is refused by the loader that wo
   (dir => expectAll [
     expectErrContains "not a regular file" (do
       root <- fifoCase dir "head" []
-      refusalOf (persistLoad (accountDirOf (dataDirAt root) didA))),
+      discard (persistLoad (accountDirOf (dataDirAt root) didA))),
     expectErrContains "not a regular file" (do
       root <- fifoCase dir "credential" []
-      refusalOf (loadCredential (accountDirOf (dataDirAt root) didA))),
+      discard (loadCredential (accountDirOf (dataDirAt root) didA))),
     expectErrContains "not a regular file" (do
       root <- fifoCase dir "preferences" []
-      refusalOf (persistLoadPreferences (accountDirOf (dataDirAt root) didA))),
+      discard (persistLoadPreferences (accountDirOf (dataDirAt root) didA))),
   ])
 
 test "a fifo where a blob's bytes or sidecar is, and no other entry, is named by blobFileNonRegular" = expectInScratch
@@ -420,7 +416,7 @@ test "a fifo as a tombstone is refused as not a directory" = expectInScratch
         ++ [("accounts/.deleted/", "")])
     () <- run "mkfifo" ["\{dir}/accounts/.deleted/\{didB}"]
     hosted <- mapErr listingRefusalMessage (hostedAccounts (dataDirAt dir))
-    refusalOf
+    discard
       (mapErr listingRefusalMessage (tombstonesIn (dataDirAt dir) hosted))))
 
 test "requireRegularIn accepts an absent name and a file, and refuses a directory, a fifo and a link to nothing" = expectInScratch
