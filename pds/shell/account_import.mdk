@@ -94,6 +94,7 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  requireSamePlan,
   writtenAfter,
   writtenClause,
   writtenSentence,
@@ -125,21 +126,21 @@ import shell.layout.{
   hostedAccounts,
   keyFileIn,
   keyFileName,
-  layoutNames,
+  legacyLayoutVerbMessage,
   listingRefusalMessage,
+  observeDirectory,
   passwordBeside,
   readHexBytes,
   readIfPresent,
-  readLayout,
   readSigningKeyAt,
   readTombstoneStatus,
+  requireNamedLayout,
   sameDidIn,
   stageAccount,
   stagedAccountBlocker,
   stagingBlockedMessage,
   statusName,
   tombstoneDid,
-  tombstonesIn,
   writeAccountKeyOf,
   writeLayout,
 }
@@ -169,8 +170,7 @@ public export data ImportRefusal =
   | ImportDataDir String
   | ImportLayoutUnreadable String
   | ImportLegacyLayout (List String)
-  | ImportListingRefused String
-  | ImportEntryOutside String String
+  | ImportListing ListingRefusal
   | ImportAlreadyHosted String
   | ImportTombstoned String String Bool
   | ImportStagedEntry
@@ -236,7 +236,7 @@ public export data ImportObservation = ImportObservation {
   staging : Option String,
   exports : ExportsState,
   bundle : Result BundleFault LoadedAccount,
-  serverBlobs : Result String Int,
+  serverBlobs : Result ListingRefusal Int,
   key : KeyHere,
   password : Bool,
 }
@@ -253,17 +253,13 @@ planAccountImport : String ->
   ImportObservation ->
   Result ImportRefusal (List ImportStep)
 planAccountImport did o = do
-  layout <- mapErr ImportLayoutUnreadable o.layout
-  () <- if layout == LayoutLegacy then do
-    names <- mapErr
-      (message =>
-        ImportLayoutUnreadable "unreadable data directory listing: \{message}")
-      o.topNames
-    Err (ImportLegacyLayout names)
-  else
-    Ok ()
-  hosted <- mapErr importListingRefusal o.hosted
-  tombstones <- mapErr importListingRefusal o.tombstones
+  layout <- requireNamedLayout
+    ImportLayoutUnreadable
+    ImportLegacyLayout
+    o.layout
+    o.topNames
+  hosted <- mapErr ImportListing o.hosted
+  tombstones <- mapErr ImportListing o.tombstones
   () <- if any (account => accountDid account == did) hosted then
     Err (ImportAlreadyHosted did)
   else
@@ -292,12 +288,6 @@ planAccountImport did o = do
       ++ (if o.key == SameKeyHere then [] else [WriteImportKey])
       ++ [StageImportedAccount, CommitImportedAccount])
 
--- The refusal a listing's refusal is.
-importListingRefusal : ListingRefusal -> ImportRefusal
-importListingRefusal (EntryOutsideGrant path message) =
-  ImportEntryOutside path message
-importListingRefusal (ListingFault message) = ImportListingRefused message
-
 -- The refusal a bundle's fault is.
 bundleRefusal : BundleFault -> ImportRefusal
 bundleRefusal (BundleUnfit message) = ImportBundleRefused message
@@ -324,7 +314,9 @@ refuseCollision account hosted = match accountCollision (account :: hosted)
 -- The blob caps an upload is held to, which a start does not enforce: one
 -- blob, the account's, and the server's once the account is added (NR14,
 -- NR15). A blob over the per-blob cap could not be written at all.
-refuseBlobs : List BlobRow -> Result String Int -> Result ImportRefusal Unit
+refuseBlobs : List BlobRow ->
+  Result ListingRefusal Int ->
+  Result ImportRefusal Unit
 refuseBlobs blobs serverBlobs = do
   () <- match find (blob => B.length blob.bytes > maxBlobBytes) blobs
     Some blob =>
@@ -335,20 +327,11 @@ refuseBlobs blobs serverBlobs = do
     Err (ImportAccountBlobsOverCap accountBytes)
   else
     Ok ()
-  server <- mapErr ImportListingRefused serverBlobs
+  server <- mapErr ImportListing serverBlobs
   if server + accountBytes > maxServerBlobBytes then
     Err (ImportServerBlobsOverCap server (server + accountBytes))
   else
     Ok ()
-
-{- | The plan made under the lock must be the one made before it: the
-   listing could change while a stale lock was being waited out. -}
-export
-requireSamePlan : List ImportStep ->
-  List ImportStep ->
-  Result ImportRefusal Unit
-requireSamePlan before under =
-  if under == before then Ok () else Err (ImportLock ChangedUnderLock)
 
 {- | Refuse a `did:web` DID whose document no request can reach, as `account
    add` does. Pure, so it is made before anything is read. -}
@@ -369,32 +352,24 @@ observeAccountImport : DataDir d ->
   String ->
   <FileRead d, FileRead a, FileRead e> ImportObservation
 observeAccountImport dir keys exports did =
-  let layout = readLayout dir
-  let hosted = match layout
-    Ok LayoutAccounts => hostedAccounts dir
-    _ => Ok []
-  let tombstones = match hosted
-    Ok accounts =>
-      map
-        (map (grave => (tombstoneDid grave, announced grave)))
-        (tombstonesIn dir accounts)
-    Err _ => Ok []
+  let (view, graves) = observeDirectory dir
   ImportObservation {
-    layout = layout,
-    topNames = match layout
-      Ok LayoutLegacy => layoutNames dir
-      _ => Ok [],
-    hosted = hosted,
-    tombstones = tombstones,
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones =
+      map
+        (_ => map (grave => (tombstoneDid grave, announced grave)) graves)
+        view.tombstones,
     staged = match eventLogStaged dir
       Ok None => False
       _ => True,
     staging = stagedAccountBlocker dir did,
     exports = exportsStateIn exports,
     bundle = loadBundle exports did,
-    serverBlobs = match hosted
-      Ok accounts => map sum (traverse (blobBytesOf dir) accounts)
-      Err message => Err (listingRefusalMessage message),
+    serverBlobs = do
+      accounts <- view.hosted
+      mapErr ListingFault (map sum (traverse (blobBytesOf dir) accounts)),
     key = keyHere keys exports did,
     password = passwordBeside keys did,
   }
@@ -585,7 +560,7 @@ runAccountImport force dir keys exports did = do
   (lock, outcome) <- mapErr ImportLock (acquireBeating force dir)
   let observed = observeAccountImport dir keys exports did
   under <- mapErr ImportRefusedUnderLock (planAccountImport did observed)
-  () <- requireSamePlan before under
+  () <- mapErr ImportLock (requireSamePlan before under)
   source <- mapErr
     (fault => ImportRefusedUnderLock (bundleRefusal fault))
     observed.bundle
@@ -636,10 +611,9 @@ refusalText at (ImportDidWebUnserved did reason) =
 refusalText _ (ImportDataDir message) = message
 refusalText _ (ImportLayoutUnreadable message) = message
 refusalText at (ImportLegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText at (ImportListingRefused message) = writtenAfter at message
-refusalText at (ImportEntryOutside path message) =
-  writtenAfter at (listingRefusalMessage (EntryOutsideGrant path message))
+  "\{legacyLayoutVerbMessage "" names}; \{writtenClause at}"
+refusalText at (ImportListing refusal) =
+  writtenAfter at (listingRefusalMessage refusal)
 refusalText at (ImportAlreadyHosted did) =
   "\{did} is already hosted (data/accounts/\{did}/ exists), and an import never replaces a hosted account. To restore it from this bundle, delete it, start the server once and stop it, remove its tombstone, then import; \{writtenClause at}"
 refusalText at (ImportTombstoned did name announcedHere) =

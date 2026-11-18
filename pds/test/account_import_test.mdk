@@ -93,7 +93,6 @@ import shell.account_import.{
   applyAccountImport,
   observeAccountImport,
   planAccountImport,
-  requireSamePlan,
   requireServedImport,
   runAccountImport,
 }
@@ -109,7 +108,7 @@ import shell.account_status.{
 import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.blockfile.{shardName}
 import shell.datadir.{DataDir, dataDirAt}
-import shell.dirlock.{LockFault(..), LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), requireSamePlan}
 import shell.keygen.{keygenRefusePath}
 import shell.layout.{
   AccountState(..),
@@ -264,10 +263,10 @@ test "NR1, NR3: an unreadable layout, a legacy directory and a refused listing a
         topNames = Ok ["head"],
       }),
     expectEqual
-      (Err (ImportListingRefused "listing"))
+      (Err (ImportListing (ListingFault "listing")))
       (planOf { readyObserved | hosted = Err (ListingFault "listing") }),
     expectEqual
-      (Err (ImportEntryOutside "data/accounts/zz" "outside"))
+      (Err (ImportListing (EntryOutsideGrant "data/accounts/zz" "outside")))
       (planOf { readyObserved |
         tombstones = Err (EntryOutsideGrant "data/accounts/zz" "outside"),
       }),
@@ -432,10 +431,10 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
 
 test "a plan made under the lock that is not the plan made before it is refused" = expectAll
   [
-    expectEqual (Ok ()) (requireSamePlan allSteps allSteps),
+    expectEqual (Ok ()) (mapErr ImportLock (requireSamePlan allSteps allSteps)),
     expectEqual
       (Err (ImportLock ChangedUnderLock))
-      (requireSamePlan allSteps (take 2 allSteps)),
+      (mapErr ImportLock (requireSamePlan allSteps (take 2 allSteps))),
   ]
 
 -- `graded` applied to what `account import` with `argv` admits.
@@ -530,17 +529,18 @@ test "the listing and key refusals say that nothing was written, once, whatever 
     expectEqual
       "data/accounts/D/status: unreadable. Nothing was written"
       (accountImportRefusalMessage
-        (ImportListingRefused "data/accounts/D/status: unreadable.")),
+        (ImportListing (ListingFault "data/accounts/D/status: unreadable."))),
     expectEqual
       "data/accounts/D/status: unreadable. Nothing but the lock was written"
       (accountImportRefusalMessage
         (ImportRefusedUnderLock
-          (ImportListingRefused "data/accounts/D/status: unreadable"))),
+          (ImportListing (ListingFault "data/accounts/D/status: unreadable")))),
     expectSatisfies
       "a link out of the grant ends with the remedy and the sentence"
       (contains "or remove the link. Nothing was written")
       (accountImportRefusalMessage
-        (ImportEntryOutside "data/accounts/D" "outside the grant")),
+        (ImportListing
+          (EntryOutsideGrant "data/accounts/D" "outside the grant"))),
   ]
 
 test "a secrets/accounts/ that cannot be listed is named as the directory, not as the account's entry under it" = expectInScratch
