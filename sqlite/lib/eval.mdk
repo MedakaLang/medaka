@@ -14,8 +14,8 @@ import lib.wideint as W
 import i64
 import lib.catalog as C
 import lib.sqlast.{
-  Literal(..), CmpOp(..), ArithOp(..), AggFn(..), ColumnName(..), SqlExpr(..),
-  aggFnSql, columnText
+  Literal(..), CmpOp(..), ArithOp(..), ColumnName(..), SqlExpr(..), aggFnSql,
+  columnText
 }
 import lib.dberror.{DbError(..)}
 import list.{findMap}
@@ -175,25 +175,45 @@ collationsOf : Resolver -> List SqlExpr -> Result DbError (List Collation)
 collationsOf lookup es = traverse (exprCollation lookup) es
 
 -- The refusal of a name the resolver does not know.
-export
 unknownColumnText : ColumnName -> String
 unknownColumnText name = "compilePred: unknown column: \{columnText name}"
 
 -- The refusal of a name that two or more columns in scope answer to, spelled as
 -- `sqlite3` spells it.
-export
 ambiguousColumnText : ColumnName -> String
 ambiguousColumnText name = "ambiguous column name: \{columnText name}"
 
+-- | The column a name resolved to, or the refusal of a name that resolved to
+--   none or to more than one: the one place a `Resolution` becomes an error.
+export
+resolvedColumn : ColumnName -> Resolution -> Result DbError C.ColumnRef
+resolvedColumn name NoSuchColumn = Err (SqlError (unknownColumnText name))
+resolvedColumn name Ambiguous = Err (SqlError (ambiguousColumnText name))
+resolvedColumn _ (Resolved r) = Ok r
+
+-- | The error `compileTri` answers for an `IN (SELECT …)` nothing materialized:
+--   a value of its own, so a caller names it and no other `Internal`.
+export
+unmaterializedSubquery : DbError
+unmaterializedSubquery =
+  Internal
+    "internal: IN-subquery reached compileTri unmaterialized (materializeSelect must run first)"
+
+-- | `decline` where `e` is `unmaterializedSubquery`, and `e` itself otherwise.
+export
+declineUnmaterialized : DbError -> DbError -> DbError
+declineUnmaterialized decline e =
+  if e == unmaterializedSubquery then decline else e
+
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
---   on an unknown column name.
+--   on a name no column answers to, and on one more than one does.
 --
 --   Precondition, shared by `compilePred`, `compileOperand` and `compileValue`:
 --   the tree holds no `EInSubquery`.  Only `lib.select` runs queries, so it
 --   materializes each `IN (SELECT …)` into an `EInSet` first; any other caller
---   checks `containsInSubquery` and declines the statement.  The `EInSubquery`
---   arm of `compileTri` is an invariant guard and answers `Internal`.
+--   declines the statement on the `unmaterializedSubquery` the compile answers
+--   at one, after every error that comes before it in the walk.
 --
 -- LIKE is case-insensitive and `_` matches one character; a NULL operand is unknown, and a row
 -- is kept only when the predicate is true (`'Alice' LIKE 'a%'`, `'_LICE'`, `'b%'`,
@@ -238,10 +258,9 @@ compilePred lookup e = do
 -- The three-valued evaluator.  Everything above the WHERE boundary stays in
 -- `Tri`; only `compilePred` collapses it.
 compileTri : Resolver -> SqlExpr -> Result DbError (List Cell -> Tri)
-compileTri lookup (ECol name) = match lookup name
-  NoSuchColumn => Err (SqlError (unknownColumnText name))
-  Ambiguous => Err (SqlError (ambiguousColumnText name))
-  Resolved r => Ok (cells => cellTri (nthCell cells r.slot))
+compileTri lookup (ECol name) = do
+  r <- resolvedColumn name (lookup name)
+  Ok (cells => cellTri (nthCell cells r.slot))
 compileTri _ (ELit lit) = Ok (_ => litTri lit)
 compileTri _ (EAgg fn _) =
   Err
@@ -278,13 +297,13 @@ compileTri lookup (EInSet ty x vs) = do
   Ok (cells =>
     inTri (inSetComparison lt ty cmp) (gx cells) (map (g => g cells) gvs))
 -- An `EInSubquery` is lowered by `materializeSelect` BEFORE any predicate is
--- compiled, and every caller outside `lib.select` refuses a tree that holds one
--- (`containsInSubquery`), so reaching here is a broken invariant, not a user
--- error.
-compileTri _ (EInSubquery _ _) =
-  Err
-    (Internal
-      "internal: IN-subquery reached compileTri unmaterialized (materializeSelect must run first)")
+-- compiled.  A caller outside `lib.select` compiles the tree as it stands, so
+-- the compile reaches this arm only after every earlier part of the value
+-- compiled; the caller turns `unmaterializedSubquery` into its own decline
+-- (`declineUnmaterialized`).
+compileTri lookup (EInSubquery x _) = do
+  _ <- compileOperand lookup x
+  Err unmaterializedSubquery
 compileTri lookup (ECase whens els) = do
   g <- compileOperand lookup (ECase whens els)
   Ok (cells => cellTri (g cells))
@@ -333,10 +352,9 @@ compileCmp lookup op l r = do
 -- Exported so `lib.mutate` can evaluate UPDATE SET right-hand sides.
 export
 compileOperand : Resolver -> SqlExpr -> Result DbError (List Cell -> Cell)
-compileOperand lookup (ECol name) = match lookup name
-  NoSuchColumn => Err (SqlError (unknownColumnText name))
-  Ambiguous => Err (SqlError (ambiguousColumnText name))
-  Resolved r => Ok (cells => nthCell cells r.slot)
+compileOperand lookup (ECol name) = do
+  r <- resolvedColumn name (lookup name)
+  Ok (cells => nthCell cells r.slot)
 compileOperand _lookup (ELit lit) = Ok (_ => litToCell lit)
 compileOperand lookup (EArith op l r) = do
   (gl, gr) <- compileOperandPair lookup l r
@@ -368,20 +386,25 @@ compileOperand lookup e = refusePredicateValue lookup [] e
 
 -- A predicate used as a value is refused, unless it, or an operand beside it,
 -- names a column the resolver does not resolve: that is the statement's own
--- error, and the one `sqlite3` reports.
+-- error, and the one `sqlite3` reports.  Otherwise it is an `IN (SELECT …)` no
+-- one materialized when one of them holds it, and a predicate used as a value
+-- when none does.
 refusePredicateValue : Resolver -> List SqlExpr -> SqlExpr -> Result DbError a
 refusePredicateValue lookup beside e =
   match findMap (unresolvedIn lookup) (e :: beside)
     Some err => Err err
-    None => Err (Unsupported "compilePred: operand must be a column or literal")
+    None =>
+      if any containsInSubquery (e :: beside) then
+        Err unmaterializedSubquery
+      else
+        Err (Unsupported "compilePred: operand must be a column or literal")
 
 -- The refusal of the first column of `e` (a subquery's own columns excluded)
 -- that the resolver does not resolve.
 unresolvedIn : Resolver -> SqlExpr -> Option DbError
-unresolvedIn lookup (ECol name) = match lookup name
-  NoSuchColumn => Some (SqlError (unknownColumnText name))
-  Ambiguous => Some (SqlError (ambiguousColumnText name))
-  Resolved _ => None
+unresolvedIn lookup (ECol name) = match resolvedColumn name (lookup name)
+  Err e => Some e
+  Ok _ => None
 unresolvedIn lookup e = findMap (unresolvedIn lookup) (subExprs e)
 
 -- The expressions a node is built from, in order: the one walk of the tree
@@ -428,8 +451,8 @@ isPredicateNode (ECoalesce _) = False
 isPredicateNode (EFn _ _) = False
 
 -- Both operands of a binary node, each compiled with the other beside it, so a
--- predicate on one side that is refused still reports an unknown column on the
--- other (`(b = 1) = nosuch`).
+-- predicate on one side that is refused still reports a name the resolver
+-- refuses on the other (`(b = 1) = nosuch`).
 compileOperandPair : Resolver ->
   SqlExpr ->
   SqlExpr ->
@@ -1132,13 +1155,11 @@ tableResolver table = planLookup table.name table
 -- is `NoSuchColumn`.
 export
 planLookup : String -> C.Table -> Resolver
-planLookup _ table (ColumnName { qualifier = None, column = col }) =
-  resolutionOf (C.columnRef table col)
-planLookup tbl table (ColumnName { qualifier = (Some q), column = col }) =
-  if toLower q == toLower tbl then
-    resolutionOf (C.columnRef table col)
-  else
-    NoSuchColumn
+planLookup tbl table (ColumnName { qualifier = qual, column = col }) =
+  let own = resolutionOf (C.columnRef table col)
+  match qual
+    None => own
+    Some q => if toLower q == toLower tbl then own else NoSuchColumn
 
 export
 compileWhere : Resolver -> Option SqlExpr -> Result DbError (List Cell -> Bool)
@@ -1156,13 +1177,13 @@ public export data ScopedTable = ScopedTable {
 
 -- Build the combined column resolver over the ordered table infos.  A qualified
 -- `table.column` resolves within that table (offset + its column index); a bare
--- `column` resolves by `lookupBare`.
+-- `column` resolves among every entry in scope.
 export
 mkJoinLookup : List ScopedTable -> Resolver
 mkJoinLookup infos (ColumnName { qualifier = (Some tbl), column = col }) =
   lookupQualified infos tbl col
 mkJoinLookup infos (ColumnName { qualifier = None, column = col }) =
-  lookupBare infos col
+  lookupAmong infos col
 
 -- A qualified name is looked up among the entries that answer to the qualifier
 -- (names compare without regard to ASCII case), as a bare name is among all of
@@ -1174,22 +1195,21 @@ lookupQualified infos tbl col = lookupAmong (filter (answersTo tbl) infos) col
 answersTo : String -> ScopedTable -> Bool
 answersTo tbl (ScopedTable { scopedName = name }) = toLower name == toLower tbl
 
--- A bare name is looked up among every entry in scope.
-lookupBare : List ScopedTable -> String -> Resolution
-lookupBare = lookupAmong
-
 -- A name is a column DECLARED by exactly one candidate entry; two declaring it
--- make it ambiguous.  Only when none declares it can it be a rowid name, and
--- then it is the rowid of the one candidate: with several, a rowid name is
--- ambiguous, every entry having one.
+-- make it ambiguous.  Only when none declares it can it be a rowid name.
 lookupAmong : List ScopedTable -> String -> Resolution
 lookupAmong candidates col = match filter (declaresColumn col) candidates
   [entry] => resolveIn entry col
-  [] => match candidates
-    [entry] => resolveIn entry col
-    _ :: _ :: _ => if C.isRowidName col then Ambiguous else NoSuchColumn
-    [] => NoSuchColumn
+  [] => lookupRowid candidates col
   _ => Ambiguous
+
+-- A name no candidate declares is the rowid of the one candidate; with several,
+-- a rowid name is ambiguous, every entry having one.
+lookupRowid : List ScopedTable -> String -> Resolution
+lookupRowid [entry] col = resolveIn entry col
+lookupRowid (_ :: _ :: _) col =
+  if C.isRowidName col then Ambiguous else NoSuchColumn
+lookupRowid [] _ = NoSuchColumn
 
 -- The column `col` of one entry, seen from the combined row.
 resolveIn : ScopedTable -> String -> Resolution

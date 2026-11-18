@@ -22,6 +22,6 @@
 
 - **Category:** tooling
 - **Severity:** annoyance
-- **Repro:** deleting `sqlite/lib/aggregate.mdk` leaves citations in `compiler/EMITTER-GAPS.md` and `archive/design/WASM-FLOAT-TYPING-DESIGN.md`, outside the sprint's surface; a new module named `plan` makes an exception row in `test/DOC-LINK-EXCEPTIONS.txt` stale.
+- **Repro:** deleting the module `aggregate` leaves citations in `compiler/EMITTER-GAPS.md` and `archive/design/WASM-FLOAT-TYPING-DESIGN.md`, outside the sprint's surface; a new module named `plan` makes an exception row in `test/DOC-LINK-EXCEPTIONS.txt` stale.
 - **Expected:** a sprint confined to `sqlite/` can move modules.
 - **Actual:** the check reads the whole tree; the sprint ran with the failure named in its contract (§6) and the two-line edit is owed to the PR that merges the branch into `main`.

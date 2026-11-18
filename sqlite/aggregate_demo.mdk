@@ -9,16 +9,14 @@
 
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
-import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.sqlast.{Select, SqlExpr, dottedCol, unExpr}
+import lib.sqlast.{unExpr}
 import lib.sqlbuild.{
   aAvg, aCount, aCountStar, aMax, aMin, aSum, eCol, eColText, eEq, eGt, eLitI,
-  eLitT, selectFrom, withColumns, withGroupCols, withHavingPred, withWhere
+  eLitT, withHavingPred, withWhere
 }
-import lib.select.{query}
-import lib.rowtype.{RowType, tInt, tText, tFloat, tOption, t2, t3}
-import demo_support.{printRows}
+import lib.rowtype.{tInt, tText, tFloat, tOption, t2, t3}
+import demo_support.{grouped, runQ}
 
 -- Render helpers (NULL → empty, matching sqlite3's default -list output).
 showOptI : Option Int -> String
@@ -28,26 +26,6 @@ showOptI (Some n) = intToString n
 showOptF : Option Float -> String
 showOptF None = ""
 showOptF (Some f) = floatToString f
-
--- `emp` grouped by `keys`; the projection is the keys first, then `aggs`, the
--- flat layout the row types below decode.  No keys is one whole-table group.
-grouped : List String -> List SqlExpr -> Select
--- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
--- lint-disable-next-line rule-duplicate-body
-grouped keys aggs =
-  withColumns
-    (map dottedCol keys ++ aggs)
-    (withGroupCols keys (selectFrom "emp"))
-
--- ── generic per-query runner ────────────────────────────────────────────────
-runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
--- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
--- lint-disable-next-line rule-duplicate-body
-runQ db label sel rt shw =
-  println label
-  match query db sel rt
-    Err e => println "query error: \{e}"
-    Ok rows => printRows shw rows
 
 main : <Stdout, FileRead> Unit
 main = match args ()

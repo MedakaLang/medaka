@@ -302,6 +302,10 @@ runOut sql db = do
   st <- parseStmt sql
   run db st
 
+-- A statement run on `usersDb`, the `Db` dropped.
+refusedBy : String -> Result DbError Unit
+refusedBy sql = whenUsers (db => map (_ => ()) (runOut sql db))
+
 test "run SELECT answers the same Db and the rows" =
   expectEqual
     (Ok (True, [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]))
@@ -658,16 +662,14 @@ updateSubqueryRefusal value =
   expectErrClass
     Unsupported
     "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)"
-    (whenUsers (db =>
-      map (_ => ()) (runOut "UPDATE users SET name = \{value}" db)))
+    (refusedBy "UPDATE users SET name = \{value}")
 
 insertSubqueryRefusal : String -> Expectation
 insertSubqueryRefusal value =
   expectErrClass
     Unsupported
     "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"
-    (whenUsers (db =>
-      map (_ => ()) (runOut "INSERT INTO users VALUES (\{value}, 'x')" db)))
+    (refusedBy "INSERT INTO users VALUES (\{value}, 'x')")
 
 subqueryValues : List String
 subqueryValues = [
@@ -690,30 +692,53 @@ test "an UPDATE or INSERT answers its earlier refusals before the subquery" = ex
     expectErrClass
       SqlError
       "update: unknown column: nosuch"
-      (whenUsers (db =>
-        map
-          (_ => ())
-          (runOut
-            "UPDATE users SET nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
-            db))),
+      (refusedBy
+        "UPDATE users SET nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"),
     expectErrClass
       SqlError
       "VALUES: 'nosuch' is not a constant expression"
-      (whenUsers (db =>
-        map
-          (_ => ())
-          (runOut
-            "INSERT INTO users VALUES (nosuch, CASE WHEN 1 IN (\{subquerySql}) THEN 1 END)"
-            db))),
+      (refusedBy
+        "INSERT INTO users VALUES (nosuch, CASE WHEN 1 IN (\{subquerySql}) THEN 1 END)"),
     expectErrClass
       SqlError
       "update: unknown column: nosuch"
-      (whenUsers (db =>
-        map
-          (_ => ())
-          (runOut
-            "UPDATE users SET name = 'q', nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
-            db))),
+      (refusedBy
+        "UPDATE users SET name = 'q', nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"),
+  ]
+
+-- The value is compiled before its subquery is declined, so an error the walk
+-- meets first (an unknown column, a misused aggregate) is the answer, as in
+-- `sqlite3`; a subquery met first is declined.
+test "an UPDATE or INSERT value answers its own error before the subquery after it" = expectAll
+  [
+    expectErrClass
+      SqlError
+      "compilePred: unknown column: nosuch"
+      (refusedBy "UPDATE users SET name = nosuch + (1 IN (\{subquerySql}))"),
+    expectErrClass
+      SqlError
+      "compilePred: unknown column: nosuch"
+      (refusedBy "UPDATE users SET name = (1 IN (\{subquerySql})) + nosuch"),
+    expectErrClass
+      SqlError
+      "compilePred: unknown column: nosuch"
+      (refusedBy
+        "UPDATE users SET name = CASE WHEN nosuch IN (\{subquerySql}) THEN 1 END"),
+    expectErrClass
+      SqlError
+      "is not a constant expression"
+      (refusedBy
+        "INSERT INTO users VALUES (9, sum(1) + (1 IN (\{subquerySql})))"),
+    expectErrClass
+      SqlError
+      "is not a constant expression"
+      (refusedBy
+        "INSERT INTO users VALUES ((1 IN (\{subquerySql})) + nosuch, 'x')"),
+    expectErrClass
+      Unsupported
+      "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"
+      (refusedBy
+        "INSERT INTO users VALUES (9, (1 IN (\{subquerySql})) + sum(1))"),
   ]
 
 -- `queryString` cannot dedup decoded rows: a valid statement it declines.

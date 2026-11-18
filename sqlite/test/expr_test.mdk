@@ -1,8 +1,12 @@
 -- | In-language tests for the SQL EXPRESSION evaluator (lib.eval /
 --   lib.sqlexec), driven through the shared in-memory fixture (`test.dbfix`).
 --
--- Every expected value here was harvested from the freshly-built binary and is
--- cross-checked against the real sqlite3 CLI by `sqlite/test/sql_oracle.sh`.
+-- The value rows, `LIKE` through `ifnull`, hold the answers of the built binary,
+-- and each of their statements gives the same answer in `sqlite3` on the same
+-- fixture.  The rows between them and the builder rows expect this library's own
+-- text and class, written by hand: an ambiguity reads as `sqlite3` reads it, an
+-- unknown name does not (`no such column` there).  The builder rows compare what
+-- a builder builds with what the parser reads from the SQL.
 -- Run with: `medaka test sqlite/test/expr_test.mdk` from the sqlite project root.
 
 import test.{Expectation, expectEqual, expectAll}
@@ -262,6 +266,9 @@ test "a qualifier two entries answer to is ambiguous only for a column both have
     expectEqual
       (Err (SqlError "ambiguous column name: users.name"))
       (q "SELECT users.name FROM users JOIN users ON 1"),
+    expectEqual
+      (Err (SqlError "ambiguous column name: Users.id"))
+      (q "SELECT Users.id FROM users JOIN users AS Users ON 1"),
     expectEqual
       (q
         "SELECT users.name FROM orders AS users JOIN users ON users.oid = 10 ORDER BY users.name")

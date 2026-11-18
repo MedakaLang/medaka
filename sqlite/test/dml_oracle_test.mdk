@@ -3202,10 +3202,6 @@ keptReasons =
       "K3",
       "a statement declined by design (\{code unsupportedCode}) where sqlite3 refuses it with \{code sqlErrorCode}",
     ),
-    (
-      "K4",
-      "a name no column answers to exits \{code sqlErrorCode} with the text unknown column where sqlite3 says no such column",
-    ),
     ("K5", "a write to an inaccessible path exits \{code sqlErrorCode}"),
     (
       "K6",

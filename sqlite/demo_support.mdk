@@ -8,6 +8,11 @@
 -- each carrying its own copy.
 
 import lib.recordfmt.{Cell, cellToString}
+import lib.rowtype.{RowType}
+import lib.select.{query}
+import lib.sqlast.{Select, SqlExpr, dottedCol}
+import lib.sqlbuild.{selectFrom, withColumns, withGroupCols}
+import lib.sqlite.{Db}
 import string.{toInt, join}
 
 -- | Render a raw row the way `sqlite3`'s default `-list` mode does: the columns
@@ -89,3 +94,23 @@ printPairs (p :: rest) =
 export
 parseN : String -> Int
 parseN s = optionOr 0 (toInt s)
+
+-- | Run one `Select` over `db` through `query` and print `label`, then one line
+--   per decoded row (`shw`) or the query's error.
+export
+runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
+runQ db label sel rt shw =
+  println label
+  match query db sel rt
+    Err e => println "query error: \{e}"
+    Ok rows => printRows shw rows
+
+-- | The `emp` table grouped by `keys`; the projection is the keys first, then
+--   `aggs`, the flat layout the aggregate demos' row types decode.  No keys is
+--   one whole-table group.
+export
+grouped : List String -> List SqlExpr -> Select
+grouped keys aggs =
+  withColumns
+    (map dottedCol keys ++ aggs)
+    (withGroupCols keys (selectFrom "emp"))
