@@ -1,7 +1,7 @@
 {- | `lib.parse_error`: the text of every `ParseError` constructor, and the
    offset each one carries. A constructor added to the type without a row
    here leaves its text unpinned, so `rows` names every constructor once. -}
-import lib.parse_error.{ParseError(..), errorOffset}
+import lib.parse_error.{ParseError(..), byteHex, errorOffset}
 import test.{expectAll, expectEqual, expectNotEqual}
 
 -- | One value of each constructor, each at its own offset, with its text.
@@ -38,7 +38,9 @@ test "every constructor's text is pinned" = expectAll [
 test "errorOffset is each constructor's first payload" =
   expectEqual [1, 2, 3, 4, 5, 6, 7, 8, 9] (map (r => errorOffset (fst r)) rows)
 
-test "a tag byte outside a byte's range is shown in decimal" =
-  expectEqual
-    "byte 0: the tag is 300, not 30"
-    (display (UnexpectedTag 0 "30" 300))
+test "byteHex is two lowercase hex digits of a byte" = expectAll [
+  expectEqual "00" (byteHex 0),
+  expectEqual "0a" (byteHex 10),
+  expectEqual "7f" (byteHex 127),
+  expectEqual "ff" (byteHex 255),
+]

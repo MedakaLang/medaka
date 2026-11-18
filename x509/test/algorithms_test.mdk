@@ -149,9 +149,26 @@ refused _ (Err _) = pass
 digest : Bytes -> (Int, Int)
 digest b = (B.length b, hash b)
 
--- | `Unsupported` at 0 with `text`.
-unsupported : String -> Result ParseError a
-unsupported text = Err (Unsupported 0 text)
+-- | `Unsupported` at `at` with `text`.
+unsupported : Int -> String -> Result ParseError a
+unsupported at text = Err (Unsupported at text)
+
+{- | The offset of the identifier in the SPKI built from `alg` and `key`: the
+   length of the SPKI's SEQUENCE header. -}
+algorithmAt : Bytes -> Bytes -> Int
+algorithmAt alg key =
+  B.length (subjectPublicKeyInfo alg key)
+    - B.length alg
+    - B.length (bitStringOf key)
+
+-- | The offset of the identifier of an RSA SPKI with `params` and the key `n`, `e`.
+rsaAt : Option Bytes -> Bytes -> Bytes -> Int
+rsaAt params n e =
+  algorithmAt (identifier rsaEncryptionArcs params) (rsaPublicKey n e)
+
+-- | The offset of the identifier of an EC SPKI with `params` and `point`.
+ecAt : Option Bytes -> Bytes -> Int
+ecAt params point = algorithmAt (identifier idEcPublicKeyArcs params) point
 
 -- # RSA keys
 
@@ -185,18 +202,20 @@ rsaRows n e =
     ),
     (
       "A-M1: parameters absent",
-      expectEqual (unsupported rsaNeedsNull) (readKey (rsaSpki None n e)),
+      expectEqual
+        (unsupported (rsaAt None n e) rsaNeedsNull)
+        (readKey (rsaSpki None n e)),
     ),
     (
       "A-M2: parameters 05 01 00",
       expectEqual
-        (unsupported rsaNeedsNull)
+        (unsupported (rsaAt (Some (asBytes [5, 1, 0])) n e) rsaNeedsNull)
         (readKey (rsaSpki (Some (asBytes [5, 1, 0])) n e)),
     ),
     (
       "parameters 02 01 00",
       expectEqual
-        (unsupported rsaNeedsNull)
+        (unsupported (rsaAt (Some (asBytes [2, 1, 0])) n e) rsaNeedsNull)
         (readKey (rsaSpki (Some (asBytes [2, 1, 0])) n e)),
     ),
     (
@@ -270,6 +289,15 @@ ecRows : Bytes -> Bytes -> List (String, Expectation)
 ecRows p256 p384 =
   let compressed = B.concat [asBytes [2], pattern 9 32]
   let sequenceParams = Some (asBytes [0x30, 3, 2, 1, 1])
+  let dsaIdentifier =
+    identifier
+      [1, 2, 840, 10040, 4, 1]
+      (Some
+        (sequenceOf [
+          unsignedInteger (pattern 1 20),
+          unsignedInteger (pattern 2 20),
+          unsignedInteger (pattern 3 20),
+        ]))
   [
     (
       "the base P-256 key",
@@ -282,37 +310,45 @@ ecRows p256 p384 =
     (
       "parameters absent",
       expectEqual
-        (unsupported "the absent parameters of 1.2.840.10045.2.1")
+        (unsupported
+          (ecAt None p256)
+          "the absent parameters of 1.2.840.10045.2.1")
         (readKey (ecSpkiWith None p256)),
     ),
     (
       "parameters 05 00 (implicitCurve)",
       expectEqual
-        (unsupported ecNeedsCurve)
+        (unsupported (ecAt (Some nullOf) p256) ecNeedsCurve)
         (readKey (ecSpkiWith (Some nullOf) p256)),
     ),
     (
       "A-M7: parameters 30 03 02 01 01 (specifiedCurve)",
       expectEqual
-        (unsupported ecNeedsCurve)
+        (unsupported (ecAt sequenceParams p256) ecNeedsCurve)
         (readKey (ecSpkiWith sequenceParams p256)),
     ),
     (
       "A-M6: P-521, 1.3.132.0.35",
       expectEqual
-        (unsupported "the curve 1.3.132.0.35")
+        (unsupported
+          (ecAt (Some (oid [1, 3, 132, 0, 35])) p256)
+          "the curve 1.3.132.0.35")
         (readKey (ecSpki [1, 3, 132, 0, 35] p256)),
     ),
     (
       "secp256k1, 1.3.132.0.10",
       expectEqual
-        (unsupported "the curve 1.3.132.0.10")
+        (unsupported
+          (ecAt (Some (oid [1, 3, 132, 0, 10])) p256)
+          "the curve 1.3.132.0.10")
         (readKey (ecSpki [1, 3, 132, 0, 10] p256)),
     ),
     (
       "P-192, 1.2.840.10045.3.1.1",
       expectEqual
-        (unsupported "the curve 1.2.840.10045.3.1.1")
+        (unsupported
+          (ecAt (Some (oid [1, 2, 840, 10045, 3, 1, 1])) p256)
+          "the curve 1.2.840.10045.3.1.1")
         (readKey (ecSpki [1, 2, 840, 10045, 3, 1, 1] p256)),
     ),
     (
@@ -336,7 +372,9 @@ ecRows p256 p384 =
     (
       "an Ed25519 key, 1.3.101.112",
       expectEqual
-        (unsupported "the public key algorithm 1.3.101.112")
+        (unsupported
+          (algorithmAt (identifier [1, 3, 101, 112] None) (pattern 3 32))
+          "the public key algorithm 1.3.101.112")
         (readKey
           (subjectPublicKeyInfo
             (identifier [1, 3, 101, 112] None)
@@ -345,18 +383,11 @@ ecRows p256 p384 =
     (
       "a DSA key, 1.2.840.10040.4.1",
       expectEqual
-        (unsupported "the public key algorithm 1.2.840.10040.4.1")
+        (unsupported
+          (algorithmAt dsaIdentifier (integerOf (pattern 4 20)))
+          "the public key algorithm 1.2.840.10040.4.1")
         (readKey
-          (subjectPublicKeyInfo
-            (identifier
-              [1, 2, 840, 10040, 4, 1]
-              (Some
-                (sequenceOf [
-                  unsignedInteger (pattern 1 20),
-                  unsignedInteger (pattern 2 20),
-                  unsignedInteger (pattern 3 20),
-                ])))
-            (integerOf (pattern 4 20)))),
+          (subjectPublicKeyInfo dsaIdentifier (integerOf (pattern 4 20)))),
     ),
   ]
 
@@ -510,7 +541,7 @@ ecdsaRows (arcs, scheme, dotted) = [
   (
     "A-M8: \{dotted} with 05 00",
     expectEqual
-      (unsupported "the parameters of the ECDSA identifier \{dotted}")
+      (unsupported 0 "the parameters of the ECDSA identifier \{dotted}")
       (readScheme (identifier arcs (Some nullOf))),
   ),
 ]
@@ -529,7 +560,7 @@ pkcs1Rows (arcs, scheme, dotted) = [
   (
     "\{dotted} with 05 01 00",
     expectEqual
-      (unsupported "the parameters, other than NULL or none, of \{dotted}")
+      (unsupported 0 "the parameters, other than NULL or none, of \{dotted}")
       (readScheme (identifier arcs (Some (asBytes [5, 1, 0])))),
   ),
 ]
@@ -540,13 +571,13 @@ refusedRows (name, arcs, dotted) = [
   (
     name,
     expectEqual
-      (unsupported "the signature algorithm \{dotted}")
+      (unsupported 0 "the signature algorithm \{dotted}")
       (readScheme (identifier arcs None)),
   ),
   (
     "\{name} with NULL parameters",
     expectEqual
-      (unsupported "the signature algorithm \{dotted}")
+      (unsupported 0 "the signature algorithm \{dotted}")
       (readScheme (identifier arcs (Some nullOf))),
   ),
 ]
@@ -556,6 +587,64 @@ test "domain: each signature identifier is read with its parameter rule, and eve
     (flatMap ecdsaRows ecdsaSchemes
       ++ flatMap pkcs1Rows pkcs1Schemes
       ++ flatMap refusedRows refusedSchemes)
+
+-- | The identifier that is the second element of the SEQUENCE `input`, so not at offset 0.
+readSecond : Bytes -> Result ParseError AlgorithmIdentifier
+readSecond input = do
+  (outer, _) <- element (derOf input)
+  (_, rest) <- element outer.content
+  (e, _) <- element rest
+  algorithmIdentifier e
+
+-- | The scheme of the identifier `alg` read as the second element of a SEQUENCE.
+schemeAfterNull : Bytes -> Result ParseError SignatureAlgorithm
+schemeAfterNull alg = do
+  a <- readSecond (sequenceOf [nullOf, alg])
+  signatureAlgorithmOf a
+
+-- | The offset of `alg` in `sequenceOf [nullOf, alg]`.
+offsetAfterNull : Bytes -> Int
+offsetAfterNull alg = B.length (sequenceOf [nullOf, alg]) - B.length alg
+
+-- | A row: the identifier of `arcs` and `params`, read after a NULL, is refused with `text` at its offset.
+afterNullRow : String ->
+  List Int ->
+  Option Bytes ->
+  String ->
+  (String, Expectation)
+afterNullRow name arcs params text =
+  let alg = identifier arcs params
+  (
+    name,
+    expectEqual (unsupported (offsetAfterNull alg) text) (schemeAfterNull alg),
+  )
+
+test "domain: a refused signature identifier is refused at its own offset in the input" =
+  let ecdsa = [1, 2, 840, 10045, 4, 3, 2]
+  let alg = identifier ecdsa None
+  expectRows [
+    afterNullRow
+      "an unknown algorithm"
+      [1, 3, 101, 112]
+      None
+      "the signature algorithm 1.3.101.112",
+    afterNullRow
+      "an ECDSA identifier with NULL"
+      ecdsa
+      (Some nullOf)
+      "the parameters of the ECDSA identifier 1.2.840.10045.4.3.2",
+    afterNullRow
+      "a PKCS #1 identifier with 05 01 00"
+      [1, 2, 840, 113549, 1, 1, 11]
+      (Some (asBytes [5, 1, 0]))
+      "the parameters, other than NULL or none, of 1.2.840.113549.1.1.11",
+    (
+      "an identifier keeps the offset it was read at",
+      expectEqual
+        (Ok (offsetAfterNull alg))
+        (map (a => a.offset) (readSecond (sequenceOf [nullOf, alg]))),
+    ),
+  ]
 
 -- # The vendored keys
 
@@ -631,21 +720,16 @@ ecFindings g = do
   (curve, arcs, xcCurve) <- curveOf name
   Ok (ecVerdict spki curve xcCurve arcs point)
 
--- | The findings of every group, each prefixed with its place in the list; an
--- `Err` when the numbering does not reach every group.
+-- | The findings of every group, each prefixed with its place in the list.
 findingsOver : (Group -> Result String (List String)) ->
   List Group ->
   Result String (List String)
 findingsOver f groups =
-  let numbered = zip [1..=length groups] groups
-  if length numbered /= length groups then
-    Err "the numbering skipped a group"
-  else
-    map
-      flat
-      (traverse
-        (indexed => map (map ("group \{fst indexed}: " ++ _)) (f (snd indexed)))
-        numbered)
+  map
+    flat
+    (traverse
+      (indexed => map (map ("group \{fst indexed}: " ++ _)) (f (snd indexed)))
+      (zip [1..=length groups] groups))
 
 -- | Whether a group's EC key is on the curve named `name`.
 onCurve : String -> Group -> Bool

@@ -14,8 +14,9 @@
    then an `Element` whose `content` is the window of its content octets and
    whose `encoding` is the window of the whole TLV, with the rest of the
    window after it. No reader descends into an element's content unless the
-   caller passes that window to another reader, and no export recurses on
-   the input's nesting, so a nesting of any depth costs no stack. `expect`
+   caller passes that window to another reader, and the one export that
+   recurses on the input's nesting, `wellFormed`, stops at a fixed depth, so
+   a nesting of any depth costs no stack. `expect`
    is `element` when the next tag is the one due, `optional` reads an
    element only when the next tag is the one given, and `finish` refuses a
    window with anything left in it. The content readers (`boolean`,
@@ -73,20 +74,42 @@
    # Values returned
 
    `unsigned` returns the magnitude with no leading zero byte, so zero is
-   the empty `Bytes`. `oidText` renders each arc in decimal when its
-   encoding has at most eight bytes (a value below 2^56); a longer arc is
-   rendered as `0x` and its value in lowercase hex, which is linear in the
-   arc's length. The first subidentifier holds the first two arcs (40 times
-   the first, plus the second): a long one is `2.` and the hex of its value
-   less 80. -}
+   the empty `Bytes`. `oidText` renders each arc in decimal when its value
+   fits an `Int` (below 2^62); a larger arc is rendered as `0x` and its value
+   in lowercase hex, which is linear in the arc's length. The first
+   subidentifier holds the first two arcs (40 times the first, plus the
+   second): when the second arc, its value less 80, does not fit an `Int`, it
+   is `2.` and the hex of that value.
+
+   # A value of any type
+
+   `wellFormed` checks one element of any type that a reader has taken apart
+   with `element`, such as an attribute's value in a Name, against the DER
+   rules above without knowing its type:
+
+   - A universal tag number 0, the end-of-contents octets of BER, is refused.
+   - A primitive universal element is read by its type's content reader
+     (`boolean`, `integer`, `null`, `oid`, `bitString`, `utcTime`,
+     `generalizedTime`); the character string types are taken primitive with
+     their characters unchecked, and a type with no reader here is taken as
+     encoded.
+   - A constructed universal element is a SEQUENCE or a SET; any other, such
+     as a constructed string, is refused (§ 10.2).
+   - A constructed element of any class has its content read as elements to
+     the end of the content, each checked in the same way; an element that
+     overruns the content, or a stray byte that starts none, is refused.
+   - A primitive element of another class is taken as encoded.
+
+   The check descends at most 16 levels and refuses a deeper value as
+   `Unsupported`, so its stack is bounded whatever the nesting, and it reads
+   each byte once. -}
 import array as A
 import bytes.{Bytes}
 import bytes as B
-import hex as H
 import list.{dropWhile, reverse}
 import string.{fromChars, join, toDigit}
 import time.{DateTime(..)}
-import lib.parse_error.{ParseError(..)}
+import lib.parse_error.{ParseError(..), byteHex}
 
 -- # Windows
 
@@ -306,10 +329,7 @@ element (Der raw start end) = do
 
 -- | The tag `t` in hex, as a refusal names the tag due.
 tagHex : Tag -> String
-tagHex t =
-  optionOrElse
-    (_ => intToString (tagByte t))
-    (map H.encode (B.fromArray [|tagByte t|]))
+tagHex t = byteHex (tagByte t)
 
 -- | The next element when its tag is `wanted`; another tag is refused.
 export
@@ -486,17 +506,46 @@ oidOf (first :: second :: rest) =
     Some (Oid (B.fromArrayAssumeByteDomain (arrayFromList (head ++ tail))))
 oidOf _ = None
 
--- | The most bytes of a subidentifier rendered in decimal: eight bytes are
--- under 2^56.
-maxDecimalBytes : Int
-maxDecimalBytes = 8
+-- | The most bytes of a subidentifier whose value is always below 2^62: the
+-- eight bytes hold 56 bits.
+maxSmallArcBytes : Int
+maxSmallArcBytes = 8
 
--- | The value of the subidentifier `[from, end)`, at most eight bytes.
+-- | The first byte's seven bits, at which a nine-byte subidentifier reaches
+-- 2^62, past the largest `Int`.
+arcOverflowTop : Int
+arcOverflowTop = 64
+
+-- | The value of the subidentifier `[from, end)`, at most nine bytes.
 arcValue : Array Int -> Int -> Int -> Int
 arcValue raw from end = go from 0
   where
     go i acc =
       if i >= end then acc else go (i + 1) (acc * 128 + bitAnd raw[i] 0x7f)
+
+{- | The value of the subidentifier `[from, end)` less `less`, when that fits
+   an `Int`. A subidentifier has no leading `80` byte, so one of at most
+   eight bytes is below 2^56, one of nine is below 2^62 when its first byte's
+   seven bits are below 64, and a longer one is at least 2^63. A nine-byte
+   one that reaches 2^62 fits after the subtraction when its low 56 bits are
+   below `less`; the result is computed from `intMaxBound` so that no sum
+   leaves an `Int`. -}
+arcLess : Array Int -> Int -> Int -> Int -> Option Int
+arcLess raw from end less =
+  let bytes = end - from
+  if bytes <= maxSmallArcBytes then
+    Some (arcValue raw from end - less)
+  else if bytes == maxSmallArcBytes + 1 then
+    let top = bitAnd raw[from] 0x7f
+    let low = arcValue raw (from + 1) end
+    if top < arcOverflowTop then
+      Some (arcValue raw from end - less)
+    else if top == arcOverflowTop && low < less then
+      Some (intMaxBound - (less - 1 - low))
+    else
+      None
+  else
+    None
 
 -- | `n` subtracted from the number whose hex digits, least significant
 -- first, are `ds`, which is at least `n`.
@@ -539,25 +588,23 @@ arcNibbles raw from end = go from 0 pad []
 
 -- | The text of the subidentifier `[from, end)` that is not the first.
 arcText : Array Int -> Int -> Int -> String
-arcText raw from end =
-  if end - from <= maxDecimalBytes then
-    intToString (arcValue raw from end)
-  else
-    hexText (arcNibbles raw from end)
+arcText raw from end = match arcLess raw from end 0
+  Some n => intToString n
+  None => hexText (arcNibbles raw from end)
 
 -- | The text of the first subidentifier `[from, end)`: the first two arcs.
 firstArcsText : Array Int -> Int -> Int -> String
-firstArcsText raw from end =
-  if end - from <= maxDecimalBytes then
-    let v = arcValue raw from end
+firstArcsText raw from end = match arcLess raw from end 0
+  Some v =>
     if v < 40 then "0.\{v}" else if v < 80 then "1.\{v - 40}" else "2.\{v - 80}"
-  else
-    "2." ++ hexText (minusNibbles 80 (arcNibbles raw from end))
+  None => match arcLess raw from end 80
+    Some second => "2.\{second}"
+    None => "2." ++ hexText (minusNibbles 80 (arcNibbles raw from end))
 
-{- | The OID in dotted decimal. An arc whose subidentifier takes more than
-   eight bytes is `0x` and its value in hex, so the text is linear in the
-   OID's length. `go` collects the arcs' texts in reverse; its `from` is
-   where the current subidentifier began. -}
+{- | The OID in dotted decimal. An arc that does not fit an `Int` is `0x` and
+   its value in hex, so the text is linear in the OID's length. `go` collects
+   the arcs' texts in reverse; its `from` is where the current subidentifier
+   began. -}
 export
 oidText : Oid -> String
 oidText (Oid bytes) = join "." (reverse (go 0 0 []))
@@ -735,3 +782,70 @@ time e =
         (windowOffset e.encoding)
         "\{tagHex utcTimeTag} or \{tagHex generalizedTimeTag}"
         (tagByte e.tag))
+
+-- # A value of any type
+
+-- | The deepest nesting of elements `wellFormed` reads, the element it is
+-- given being level 1.
+maxValueDepth : Int
+maxValueDepth = 16
+
+-- | The universal tag number of end-of-contents (X.690 § 8.1.5).
+endOfContents : Int
+endOfContents = 0
+
+-- | `Ok` when the content `d` of a primitive universal element of type
+-- `number` obeys its type's rule; a type without a reader here is taken as encoded.
+universalContent : Int -> Der -> Result ParseError Unit
+universalContent 1 d = map (_ => ()) (boolean d)
+universalContent 2 d = checkInteger d
+universalContent 3 d = map (_ => ()) (bitString d)
+universalContent 5 d = null d
+universalContent 6 d = map (_ => ()) (oid d)
+universalContent 23 d = map (_ => ()) (utcTime d)
+universalContent 24 d = map (_ => ()) (generalizedTime d)
+universalContent _ _ = Ok ()
+
+-- | The refusal of the element at `at`, whose class is `what`.
+badElement : Int -> String -> ParseError
+badElement at what = BadContent at "element" what
+
+{- | `Ok` when `e`, at nesting `level`, and everything inside it obey DER.
+   A level past `maxValueDepth` is `Unsupported`. -}
+elementWellFormed : Int -> Element -> Result ParseError Unit
+elementWellFormed level e =
+  let at = windowOffset e.encoding
+  let universal = e.tag.tagClass == Universal
+  if level > maxValueDepth then
+    Err (Unsupported at "an element nested deeper than \{maxValueDepth} levels")
+  else if universal && e.tag.number == endOfContents then
+    Err (badElement at "the end-of-contents tag, which DER does not use")
+  else if e.tag.constructed then
+    if universal && e.tag /= sequenceTag && e.tag /= setTag then
+      Err
+        (badElement
+          at
+          "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)")
+    else
+      contentWellFormed (level + 1) e.content
+  else if universal then
+    universalContent e.tag.number e.content
+  else
+    Ok ()
+
+{- | `Ok` when every element from the start of `d` to its end, each at
+   `level`, obeys DER. -}
+contentWellFormed : Int -> Der -> Result ParseError Unit
+contentWellFormed level d =
+  if isEmpty d then
+    Ok ()
+  else match element d
+    Err err => Err err
+    Ok (child, rest) => match elementWellFormed level child
+      Err err => Err err
+      Ok _ => contentWellFormed level rest
+
+-- | `Ok` when the element `e` of any type obeys the DER rules of its type, and of every element inside it.
+export
+wellFormed : Element -> Result ParseError Unit
+wellFormed e = elementWellFormed 1 e

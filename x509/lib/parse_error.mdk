@@ -19,10 +19,12 @@
      tag or tags due, in hex, and the `Int` is the identifier byte found.
    - `TrailingBytes`: bytes after the last element of a window.
    - `BadContent`: a primitive's content that breaks its type's encoding
-     rule; the two `String`s name the type and the rule.
+     rule, or an element whose identifier DER forbids (end-of-contents, a
+     constructed string); the two `String`s name the type and the rule.
    - `Unsupported`: something well-formed that the reader does not take (a
      negative INTEGER where a non-negative one is due, an INTEGER too long
-     for an `Int`, a version, an algorithm, a curve, a parameter encoding).
+     for an `Int`, a value nested too deep, a version, an algorithm, a curve,
+     a parameter encoding).
    - `Duplicate`: a second occurrence of what may occur once (an extension
      OID).
    - `Mismatch`: two encodings that must be equal and differ (the two
@@ -56,9 +58,10 @@ errorOffset (Unsupported at _) = at
 errorOffset (Duplicate at _) = at
 errorOffset (Mismatch at _) = at
 
--- | A byte as two lowercase hex digits; an `Int` outside a byte in decimal.
+-- | A byte, 0 to 255, as two lowercase hex digits.
+export
 byteHex : Int -> String
-byteHex b = optionOrElse (_ => intToString b) (map H.encode (B.fromArray [|b|]))
+byteHex b = H.encode (B.fromArrayAssumeByteDomain [|b|])
 
 impl Display ParseError where
   display (Truncated at what) = "byte \{at}: the input ends inside \{what}"

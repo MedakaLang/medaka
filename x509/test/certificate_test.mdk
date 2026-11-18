@@ -32,6 +32,7 @@ import lib.algorithms.{
   AlgorithmIdentifier(..),
   SubjectPublicKeyInfo,
   publicKeyOf,
+  signatureAlgorithmOf as schemeOf,
   spkiFromDer,
 }
 import lib.certificate.{
@@ -254,6 +255,14 @@ refusedWith err input = expectEqual (Err err) (reads input)
 readOk : Bytes -> Expectation
 readOk input = expectEqual (Ok ()) (reads input)
 
+{- | The refusal of `signatureAlgorithmOf` over the outer algorithm of the
+   certificate `input`, with no scheme in the result. -}
+schemeRefusal : Bytes -> Result ParseError Unit
+schemeRefusal input = do
+  c <- certificateFromDer input
+  _ <- schemeOf (signatureAlgorithmOf c)
+  Ok ()
+
 -- # The parts of a read certificate
 
 serialOf : Certificate -> Bytes
@@ -287,12 +296,13 @@ tbsOfCert (Certificate { tbs = t }) = t
 fieldOf : (Certificate -> a) -> Bytes -> Result ParseError a
 fieldOf f input = map f (certificateFromDer input)
 
--- | The expected AlgorithmIdentifier of `arcs` with no parameters, as the builder wrote it.
-expectedIdentifier : List Int -> AlgorithmIdentifier
-expectedIdentifier arcs = AlgorithmIdentifier {
+-- | The expected AlgorithmIdentifier of `arcs` with no parameters, as the builder wrote it, read at `offset`.
+expectedIdentifier : List Int -> Int -> AlgorithmIdentifier
+expectedIdentifier arcs offset = AlgorithmIdentifier {
   algorithm = oidV arcs,
   parameters = None,
   encoding = identifier arcs,
+  offset = offset,
 }
 
 -- | The attribute of `arcs` whose value has tag `tag` and content `text`.
@@ -344,6 +354,7 @@ baseRows : Bytes -> List (String, Expectation)
 baseRows spki =
   let p = baseParts spki
   let input = certOf p
+  let outerAt = outerAlgorithmAt input signatureAlgorithm signatureValue
   [
     (
       "tbs is the whole TBSCertificate TLV the builder made",
@@ -355,9 +366,14 @@ baseRows spki =
     ),
     (
       "signatureAlgorithm is the identifier, its OID, no parameters and its encoding",
-      expectEqual
-        (Ok (expectedIdentifier ecdsaSha256Arcs))
-        (fieldOf signatureAlgorithmOf input),
+      expectAll [
+        expectEqual
+          (Ok (expectedIdentifier ecdsaSha256Arcs outerAt))
+          (fieldOf signatureAlgorithmOf input),
+        expectEqual
+          (Ok outerAt)
+          (fieldOf (c => (signatureAlgorithmOf c).offset) input),
+      ],
     ),
     (
       "issuer is its encoding and its two RDNs",
@@ -663,6 +679,19 @@ algorithmRows spki =
       readOk (certWith { p | signature = ed25519 } ed25519 signatureValue),
     ),
     (
+      "signatureAlgorithmOf refuses that algorithm at the outer identifier's offset in the certificate",
+      expectEqual
+        (Err
+          (Unsupported
+            (outerAlgorithmAt
+              (certWith { p | signature = ed25519 } ed25519 signatureValue)
+              ed25519
+              signatureValue)
+            "the signature algorithm 1.3.101.112"))
+        (schemeRefusal
+          (certWith { p | signature = ed25519 } ed25519 signatureValue)),
+    ),
+    (
       "a byte after the parameters inside the inner identifier",
       refusedWith
         (TrailingBytes
@@ -816,6 +845,40 @@ trailingRows spki =
 within : TbsParts -> Bytes -> Int -> Int
 within p needle plus = at needle (certOf p) + plus
 
+-- | The refusal text of a constructed universal element other than a SEQUENCE or SET.
+constructedUniversalRule : String
+constructedUniversalRule =
+  "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)"
+
+-- | An attribute of the common name whose value is the element `value`.
+valueAttribute : Bytes -> Bytes
+valueAttribute value = attributeOf (oidEl commonNameArcs) value
+
+-- | The issuer of `p` made of the one attribute whose value is `value`.
+valueName : Bytes -> Bytes
+valueName value = nameOf [rdnOf [valueAttribute value]]
+
+-- | The contents of the values of an issuer's attributes.
+valuesOf : Certificate -> List Bytes
+valuesOf (Certificate { issuer = Name { rdns = rdns } }) =
+  flatMap (map valueOfAttribute) rdns
+
+-- | The content of an attribute's value.
+valueOfAttribute : Attribute -> Bytes
+valueOfAttribute (Attribute { value = v }) = v
+
+-- | `Pass` when the certificate of `p` whose issuer's one value is `value` is read.
+readValue : TbsParts -> Bytes -> Expectation
+readValue p value = readOk (certOf { p | issuer = valueName value })
+
+{- | `Pass` when the certificate of `p` whose issuer's one value is `value` is
+   refused with `err` of the offset at which `value` starts in it. -}
+refusedValue : TbsParts -> Bytes -> (Int -> ParseError) -> Expectation
+refusedValue p value err =
+  let name = valueName value
+  let q = { p | issuer = name }
+  refusedWith (err (within q name (B.length name - B.length value))) (certOf q)
+
 nameRows : Bytes -> List (String, Expectation)
 nameRows spki =
   let p = baseParts spki
@@ -839,7 +902,7 @@ nameRows spki =
         extra,
       ])
   let threePartsName = nameOf [rdnOf [threeParts]]
-  let sequenceValue = attributeOf (oidEl commonNameArcs) (sequenceOf [])
+  let emptySequence = sequenceOf []
   [
     (
       "an empty issuer and an empty subject are read",
@@ -902,10 +965,10 @@ nameRows spki =
         (certOf { p | issuer = sequenceOf [nullOf] }),
     ),
     (
-      "a value of any tag is read: a SEQUENCE holds no content",
+      "a value that is an empty SEQUENCE is read, with its tag and no content",
       expectEqual
         (Ok Name {
-          encoding = nameOf [rdnOf [sequenceValue]],
+          encoding = nameOf [rdnOf [valueAttribute emptySequence]],
           rdns = [
             [
               Attribute {
@@ -919,7 +982,86 @@ nameRows spki =
         })
         (fieldOf
           issuerOfCert
-          (certOf { p | issuer = nameOf [rdnOf [sequenceValue]] })),
+          (certOf { p |
+            issuer = nameOf [rdnOf [valueAttribute emptySequence]],
+          })),
+    ),
+    (
+      "a value that is a SET of a SEQUENCE of an INTEGER is read, its content kept as encoded",
+      expectEqual
+        (Ok [asBytes [0x30, 3, 2, 1, 5]])
+        (map
+          valuesOf
+          (certificateFromDer
+            (certOf { p |
+              issuer = nameOf [
+                rdnOf [valueAttribute (tlv 0x31 (asBytes [0x30, 3, 2, 1, 5]))],
+              ],
+            }))),
+    ),
+    (
+      "a value that is a context-specific constructed element of a UTF8String is read",
+      readValue p (tlv 0xa1 (tlv 0x0c (ascii "x"))),
+    ),
+    (
+      "a value that is a PrintableString with a byte outside its alphabet is read: strings are not validated",
+      readValue p (tlv 0x13 (ascii "a@b")),
+    ),
+    (
+      "a value that is a primitive of another class is read as encoded",
+      readValue p (tlv 0x81 (asBytes [0xff, 0xff])),
+    ),
+    (
+      "a value of 16 nested SEQUENCEs is read",
+      readValue p (nestedSequences 16),
+    ),
+    (
+      "a value that is a constructed UTF8String of characters, 2c 0f",
+      refusedValue p (tlv 0x2c (ascii "x509-limbo-root")) (start =>
+        BadContent start "element" constructedUniversalRule),
+    ),
+    (
+      "a value that is a constructed UTF8String of a valid UTF8String, 2c 05 0c 03",
+      refusedValue p (tlv 0x2c (tlv 0x0c (ascii "abc"))) (start =>
+        BadContent start "element" constructedUniversalRule),
+    ),
+    (
+      "a value that is a context-specific [12] whose content is not elements, ac 04",
+      refusedValue p (tlv 0xac (ascii "x509")) (start =>
+        Truncated (start + 4) "the content"),
+    ),
+    (
+      "a value that is a BOOLEAN 01",
+      refusedValue p (booleanByte 1) (start =>
+        BadContent (start + 2) "BOOLEAN" "neither 00 nor ff"),
+    ),
+    (
+      "a value that is an INTEGER with a redundant leading byte, 02 02 00 01",
+      refusedValue p (integerOf (asBytes [0, 1])) (start =>
+        BadContent (start + 2) "INTEGER" "a redundant leading byte"),
+    ),
+    (
+      "a value that is an OBJECT IDENTIFIER with a leading 80 byte, 06 03 2a 80 01",
+      refusedValue p (tlv 0x06 (asBytes [0x2a, 0x80, 1])) (start =>
+        BadContent
+          (start + 3)
+          "OBJECT IDENTIFIER"
+          "a subidentifier with a leading 80 byte"),
+    ),
+    (
+      "a value that is the end-of-contents tag, 00 00",
+      refusedValue p (asBytes [0, 0]) (start =>
+        BadContent
+          start
+          "element"
+          "the end-of-contents tag, which DER does not use"),
+    ),
+    (
+      "a value of 17 nested SEQUENCES is refused at the 17th",
+      refusedValue p (nestedSequences 17) (start =>
+        Unsupported
+          (start + B.length (nestedSequences 17) - B.length (nestedSequences 1))
+          "an element nested deeper than 16 levels"),
     ),
   ]
 
@@ -1038,12 +1180,20 @@ publicKeyRefusal input = do
   _ <- publicKeyOf spki
   Ok ()
 
+-- | The refusal of `publicKeyOf` over the key of the certificate `input`, with no key in the result.
+keyRefusal : Bytes -> Result ParseError Unit
+keyRefusal input = do
+  c <- certificateFromDer input
+  _ <- publicKeyOf (keyOf c)
+  Ok ()
+
 keyRows : Bytes -> List (String, Expectation)
 keyRows _ =
-  let ed25519 =
-    subjectPublicKeyInfo
-      (algorithmIdentifierOf (oidEl [1, 3, 101, 112]) None)
-      (pattern 3 32)
+  let edAlgorithm = algorithmIdentifierOf (oidEl [1, 3, 101, 112]) None
+  let edKey = pattern 3 32
+  let ed25519 = subjectPublicKeyInfo edAlgorithm edKey
+  let edAt =
+    B.length ed25519 - B.length edAlgorithm - B.length (bitStringOf edKey)
   let p = baseParts ed25519
   let read = certificateFromDer (certOf p)
   [
@@ -1052,9 +1202,18 @@ keyRows _ =
       expectAll [
         expectEqual (spkiFromDer ed25519) (map keyOf read),
         expectEqual
-          (Err (Unsupported 0 "the public key algorithm 1.3.101.112"))
+          (Err (Unsupported edAt "the public key algorithm 1.3.101.112"))
           (publicKeyRefusal ed25519),
       ],
+    ),
+    (
+      "publicKeyOf refuses an unknown key algorithm at the identifier's offset in the certificate",
+      expectEqual
+        (Err
+          (Unsupported
+            (partAt p 6 + edAt)
+            "the public key algorithm 1.3.101.112"))
+        (keyRefusal (certOf p)),
     ),
     (
       "a key that is not a SEQUENCE",
@@ -1153,7 +1312,7 @@ test "domain: the signatureValue is a BIT STRING with no unused bits, and nothin
 test "domain: nothing follows the TBS's last field or the Validity's second time" =
   expectRows (trailingRows patternKey)
 
-test "domain: a Name is read as encoded: empty, multi-valued out of order, any value tag; an empty RDN or a valueless attribute is refused" =
+test "domain: a Name is read as encoded: empty, multi-valued out of order, a value of any DER type; an empty RDN, a valueless attribute or a value that is not DER is refused" =
   expectRows (nameRows patternKey)
 
 test "domain: validity is two times of either encoding, in any order" =
@@ -1262,6 +1421,16 @@ test "large: a 10^5-deep nesting where the TBS is due is refused as a missing ve
       - B.length signatureValue
       - B.length (nestedSequences (depth - 1))
   refusedWith (Unsupported tbsContent absentVersion) input
+
+test "large: a 10^5-deep Name value is refused at its 17th level, with no stack growth" =
+  let depth = 100000
+  let p = baseParts patternKey
+  refusedValue p (nestedSequences depth) (start =>
+    Unsupported
+      (start
+        + B.length (nestedSequences depth)
+        - B.length (nestedSequences (depth - 16)))
+      "an element nested deeper than 16 levels")
 
 -- # Scaling
 

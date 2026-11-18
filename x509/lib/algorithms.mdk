@@ -26,10 +26,11 @@
    # Offsets
 
    `algorithmIdentifier`, `subjectPublicKeyInfo` and `spkiFromDer` refuse with
-   offsets into the input they read. The records keep their parts as `Bytes`,
-   so `publicKeyOf` and `signatureAlgorithmOf` refuse with an offset into the
-   bytes the refused part lives in: 0 for a refused algorithm, curve or
-   parameters, and an offset into `publicKey` for a refused `RSAPublicKey`. -}
+   offsets into the input they read. An `AlgorithmIdentifier` keeps the offset
+   of its encoding in that input, and `publicKeyOf` and `signatureAlgorithmOf`
+   refuse an algorithm, a curve or parameters at it. A refused `RSAPublicKey`
+   is at an offset into `publicKey`, which the record keeps as `Bytes`. Two
+   identifiers are equal when their parts are, wherever they were read. -}
 import bytes.{Bytes}
 import bytes as B
 import lib.der.{
@@ -47,6 +48,7 @@ import lib.der.{
   sequenceTag,
   unsigned,
   windowBytes,
+  windowOffset,
 }
 import lib.der as D
 import list.{lookup}
@@ -54,12 +56,22 @@ import lib.parse_error.{ParseError(..)}
 
 -- # Identifiers and keys
 
--- | An AlgorithmIdentifier: its OID, its parameters' whole encoding when present, and its own encoding.
+{- | An AlgorithmIdentifier: its OID, its parameters' whole encoding when
+   present, its own encoding, and the offset of that encoding in the input it
+   was read from. -}
 public export data AlgorithmIdentifier = AlgorithmIdentifier {
   algorithm : Oid,
   parameters : Option Bytes,
   encoding : Bytes,
-} deriving (Eq, Debug)
+  offset : Int,
+} deriving (Debug)
+
+-- The offset says where an identifier was read, not what it is, so a derived
+-- `Eq` would call one identifier read at two places two values.
+-- lint-disable-next-line rule-hand-rolled-derivable
+impl Eq AlgorithmIdentifier where
+  eq (AlgorithmIdentifier { algorithm = a, parameters = p, encoding = e }) (AlgorithmIdentifier { algorithm = a2, parameters = p2, encoding = e2 }) =
+    a == a2 && p == p2 && e == e2
 
 -- | A SubjectPublicKeyInfo: the key's algorithm, the BIT STRING's bytes, and its own encoding.
 public export data SubjectPublicKeyInfo = SubjectPublicKeyInfo {
@@ -177,6 +189,7 @@ algorithmIdentifier e = do
     algorithm = alg,
     parameters = params,
     encoding = windowBytes e.encoding,
+    offset = windowOffset e.encoding,
   }
 
 {- | The SubjectPublicKeyInfo an element holds: a SEQUENCE of an
@@ -207,15 +220,15 @@ spkiFromDer input = do
 
 -- # Keys
 
--- | The refusal of an algorithm, curve or parameter encoding, naming the OID.
-unsupported : String -> Oid -> ParseError
-unsupported what o = Unsupported 0 "\{what} \{oidText o}"
+-- | The refusal at `at` of an algorithm, curve or parameter encoding, naming the OID.
+unsupported : Int -> String -> Oid -> ParseError
+unsupported at what o = Unsupported at "\{what} \{oidText o}"
 
 -- | The RSAPublicKey in `key`: one SEQUENCE of two non-negative INTEGERs.
 rsaPublicKey : AlgorithmIdentifier -> Bytes -> Result ParseError PublicKey
-rsaPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params }) key =
+rsaPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params, offset = at }) key =
   if params /= Some nullEncoding then
-    Err (unsupported "the parameters, other than NULL, of" o)
+    Err (unsupported at "the parameters, other than NULL, of" o)
   else do
     (seq, rest) <- expect sequenceTag (derOf key)
     finish rest
@@ -227,20 +240,22 @@ rsaPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params }) key =
     Ok RsaKey { modulus = modulus, exponent = exponent }
 
 -- | The curve a parameters element names: exactly one OID, a known curve.
-namedCurve : Oid -> Bytes -> Result ParseError NamedCurve
-namedCurve algOid params = match expect oidTag (derOf params)
-  Err _ => Err (unsupported "the parameters, not a named curve, of" algOid)
+namedCurve : Int -> Oid -> Bytes -> Result ParseError NamedCurve
+namedCurve at algOid params = match expect oidTag (derOf params)
+  Err _ => Err (unsupported at "the parameters, not a named curve, of" algOid)
   Ok (e, _) => do
     curveOid <- D.oid e.content
-    toResult (unsupported "the curve" curveOid) (lookup (Some curveOid) curves)
+    toResult
+      (unsupported at "the curve" curveOid)
+      (lookup (Some curveOid) curves)
 
 -- | The EC key in `key` under `alg`: a known curve and the bytes as the point.
 ecPublicKey : AlgorithmIdentifier -> Bytes -> Result ParseError PublicKey
-ecPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params }) key =
+ecPublicKey (AlgorithmIdentifier { algorithm = o, parameters = params, offset = at }) key =
   match params
-    None => Err (unsupported "the absent parameters of" o)
+    None => Err (unsupported at "the absent parameters of" o)
     Some p => do
-      c <- namedCurve o p
+      c <- namedCurve at o p
       Ok EcKey { curve = c, point = key }
 
 {- | The key a SubjectPublicKeyInfo holds, when its algorithm is RSA or
@@ -250,13 +265,13 @@ export
 publicKeyOf : SubjectPublicKeyInfo -> Result ParseError PublicKey
 publicKeyOf (SubjectPublicKeyInfo { algorithm = alg, publicKey = key }) =
   match alg
-    AlgorithmIdentifier { algorithm = o } =>
+    AlgorithmIdentifier { algorithm = o, offset = at } =>
       if isOid rsaEncryption o then
         rsaPublicKey alg key
       else if isOid idEcPublicKey o then
         ecPublicKey alg key
       else
-        Err (unsupported "the public key algorithm" o)
+        Err (unsupported at "the public key algorithm" o)
 
 -- # Signature algorithms
 
@@ -273,16 +288,16 @@ isEcdsa _ = False
 export
 signatureAlgorithmOf : AlgorithmIdentifier ->
   Result ParseError SignatureAlgorithm
-signatureAlgorithmOf (AlgorithmIdentifier { algorithm = o, parameters = params }) =
+signatureAlgorithmOf (AlgorithmIdentifier { algorithm = o, parameters = params, offset = at }) =
   match lookup (Some o) schemes
-    None => Err (unsupported "the signature algorithm" o)
+    None => Err (unsupported at "the signature algorithm" o)
     Some scheme =>
       if isEcdsa scheme then
         if params == None then
           Ok scheme
         else
-          Err (unsupported "the parameters of the ECDSA identifier" o)
+          Err (unsupported at "the parameters of the ECDSA identifier" o)
       else if params == None || params == Some nullEncoding then
         Ok scheme
       else
-        Err (unsupported "the parameters, other than NULL or none, of" o)
+        Err (unsupported at "the parameters, other than NULL or none, of" o)

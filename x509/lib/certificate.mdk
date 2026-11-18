@@ -13,7 +13,11 @@
       outer `signatureAlgorithm` (§ 4.1.1.2): a difference is `Mismatch`.
    4. `issuer` and `subject`, a Name (§ 4.1.2.4): a SEQUENCE of RDNs, each a
       non-empty SET of attributes, each a SEQUENCE of a type OID and a value of
-      any tag. An empty Name is read. The order inside a SET is not checked.
+      any type, which is read as DER (`lib.der.wellFormed`: a constructed
+      string or an end-of-contents tag is refused, the content of a SEQUENCE,
+      a SET or a constructed tag of another class is read to its end, and a
+      character string's bytes are not checked). An empty Name is read. The
+      order inside a SET is not checked.
    5. `validity`, a SEQUENCE of exactly two times, each UTCTime or
       GeneralizedTime (§ 4.1.2.5). The order of the two is not checked.
    6. `subjectPublicKeyInfo`, read through `lib.algorithms`: a key of an
@@ -125,13 +129,14 @@ public export data Certificate = Certificate {
 -- # Names
 
 {- | The attribute at the start of `d` and the rest: a SEQUENCE of an OID and
-   one value of any tag, and nothing after them. -}
+   one value of any type that `D.wellFormed` accepts, and nothing after them. -}
 attribute : Der -> Result ParseError (Attribute, Der)
 attribute d = do
   (seq, rest) <- expect sequenceTag d
   (typeElement, afterType) <- expect oidTag seq.content
   attributeType <- D.oid typeElement.content
   (valueElement, afterValue) <- element afterType
+  D.wellFormed valueElement
   finish afterValue
   Ok (
     Attribute {
