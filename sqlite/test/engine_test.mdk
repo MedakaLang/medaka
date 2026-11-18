@@ -9,7 +9,7 @@
 import test.{expectAll, expectEqual}
 import list.{take, sort}
 import string.{toLower}
-import test.dbfix.{engineErrOn, expectErrClass}
+import test.dbfix.{engineErrOn, errOnly, expectErrClass}
 import lib.catalog.{Table, readCreateTable, tableNamed}
 import lib.dberror.{DbError(..), resultCode}
 import lib.dbwriter.{
@@ -107,11 +107,7 @@ tableOf ddl = mapErr SqlError (readCreateTable ddl)
 
 -- The class and text a write refused with, on `usersDb`; `None` when it ran.
 writeErr : (Db -> Result DbError (Db, Int)) -> Option DbError
-writeErr f = errOf (flatMap f usersDb)
-
-errOf : Result DbError (Db, Int) -> Option DbError
-errOf (Err e) = Some e
-errOf (Ok _) = None
+writeErr f = errOnly (whenUsers f)
 
 -- A table whose column refuses NULL.
 notNullDb : Result DbError Db
@@ -178,7 +174,7 @@ test "a duplicate rowid is a ConstraintFailed" =
 test "a NOT NULL violation is a ConstraintFailed" =
   expectEqual
     (Some (ConstraintFailed "NOT NULL constraint failed: nn.v"))
-    (errOf (flatMap (db => insert db "nn" None [[CInt 1, CNull]]) notNullDb))
+    (errOnly (flatMap (db => insert db "nn" None [[CInt 1, CNull]]) notNullDb))
 
 test "text in the rowid alias is a Mismatch" =
   expectEqual
@@ -192,7 +188,7 @@ test "a database with an index is Unsupported by a write" =
     (Some
       (Unsupported
         "cannot mutate: database has indexes (would be silently dropped)"))
-    (errOf
+    (errOnly
       (flatMap (db => insert db "users" None [[CInt 9, CText "x"]]) indexedDb))
 
 test "an absent table is a SqlError" =

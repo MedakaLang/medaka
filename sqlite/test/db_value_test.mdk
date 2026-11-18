@@ -128,13 +128,13 @@ test "a builder image of one table round-trips through fromBytes and the catalog
 
 -- An image `fromBytes` refuses, as the class and its code; `Ok` for one it reads.
 refusedAs : Option Bytes -> Result (DbError, Int) Unit
-refusedAs None = Err (Internal "the image did not patch", 0)
+refusedAs None = Err unpatched
 refusedAs (Some img) = mapErr withCode (refusal img)
 
 -- The rows of table `t` in an image `fromBytes` reads, as the class and its
 -- code of the scan's refusal.
 scanRefusedAs : Option Bytes -> Result (DbError, Int) Int
-scanRefusedAs None = Err (Internal "the image did not patch", 0)
+scanRefusedAs None = Err unpatched
 scanRefusedAs (Some img) = mapErr withCode (do
   d <- fromBytes img
   rows <- scanTableRows d "t"
@@ -142,6 +142,11 @@ scanRefusedAs (Some img) = mapErr withCode (do
 
 withCode : DbError -> (DbError, Int)
 withCode e = (e, resultCode e)
+
+-- What a row reads when the fixture's image did not patch: an internal fault,
+-- never a class a row expects.
+unpatched : (DbError, Int)
+unpatched = withCode (Internal "the image did not patch")
 
 -- The first `n` bytes of the one-table image.
 prefixOf : Int -> Option Bytes
