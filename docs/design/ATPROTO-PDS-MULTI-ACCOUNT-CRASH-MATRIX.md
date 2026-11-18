@@ -1364,11 +1364,14 @@ the names under `<b>`, the bundle key (`readHexBytes`, `readSigningKeyAt`), the 
 the bundle loaders under the bundle key, the blob caps. Refusals, first wins: `ImportUsage`,
 `ImportAccountInvalid`, `ImportHostnameInvalid`, `ImportDidHostnameCase`, `ImportDidWebUnserved`;
 `UnreadableLayout`/`LegacyLayout`/`ListingRefused`; `ImportAlreadyHosted`; `ImportTombstoned`
-(with its remedy); `ImportDidCaseCollision`/`ImportHandleCollision`; `ImportStagedEntry`;
-`StagingNotDirectory`; `ExportsMissing`/`ExportsWide`; `ImportBundleRefused` (names, key, listing,
-links); `ImportRepoRefused`; `ImportCredentialRefused`; `ImportBlobTooLarge`;
+(with its remedy); `ImportStagedEntry`; `StagingNotDirectory`; `ExportsMissing`/`ExportsWide`;
+`ImportBundleRefused` (names, key, listing, links); `ImportRepoRefused`; `ImportCredentialRefused`;
+`ImportDidCaseCollision`/`ImportHandleCollision`; `ImportBlobTooLarge`;
 `ImportAccountBlobsOverCap`/`ImportServerBlobsOverCap`; `ImportKeyDiffers` (names the path and
 says the key there is not the bundle's: move it aside if it is not wanted); `ImportPasswordPresent`.
+The two collisions come after the bundle is admitted because the handle they test comes from the
+bundle; a hosted DID that differs only by case therefore reports a missing bundle first when
+there is none (`planAccountImport` and the header of `pds/shell/account_import.mdk` keep this order).
 Then the lock, observe and plan again, and apply:
 
 1. **RS-W0** (fresh only): `writeLayout` (fs).
