@@ -85,6 +85,7 @@ import lib.catalog.{
   columnName,
   entries,
   hasIndexes,
+  isRowidName,
   renderCreate,
   tableAlias,
   tableName,
@@ -436,10 +437,20 @@ resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
   where
     go [] acc = Ok (reverse acc)
     go ((Assign col rhs) :: rest) acc = match target col
-      None => Err (SqlError "update: unknown column: \{col}")
+      None => Err (unknownSetTarget col)
       Some idx => do
         g <- compileValue lookup rhs
         go rest ((idx, g) :: acc)
+
+-- A SET target no column answers to.  A spelling of the rowid on a table with no
+-- alias for it is a statement `sqlite3` runs and this library declines, like an
+-- update of the alias itself.
+unknownSetTarget : String -> DbError
+unknownSetTarget col =
+  if isRowidName col then
+    Unsupported "update: unknown column: \{col}"
+  else
+    SqlError "update: unknown column: \{col}"
 
 -- Apply the resolved assignments to all rows matching the predicate.
 -- Returns the (possibly-modified) row list and the count of rows changed.
