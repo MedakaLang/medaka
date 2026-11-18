@@ -15,11 +15,10 @@
    No verb writes `events/`, and no verb emits anything: each writes the
    progress of the event it owes into a `status` file
    (`lib.status_progress`), and the next start announces it. `deactivate`
-   and `activate` make one durable write, the account's `status`; over an
-   announcement that was never made they cancel it, recording the status
-   asked for as announced, so the next start says nothing (DV4c, AV4c). An
-   account already in the state asked for is reported, and nothing is written,
-   the lock included.
+   and `activate` make one durable write, the account's `status`, and refuse
+   over an announcement that was never made (`Unannounced`, as over an open
+   plan: the next start must announce it first). An account already in the
+   state asked for is reported, and nothing is written, the lock included.
 
    `delete` runs in this order, and the order is the crash story:
 
@@ -72,6 +71,7 @@ import lib.status_progress.{
   statusIsOpen,
   statusUnplanned,
   statusValue,
+  statusWord,
 }
 import shell.datadir.{DataDir(..), ensureDirIn}
 import shell.dirlock.{
@@ -196,6 +196,7 @@ public export data AccountStatusRefusal =
   | Deleted String
   | StatusRefused String
   | OpenPlan String ProgressFile
+  | Unannounced String StatusValue
   | StagedEntry
   | LastAccount String
   | TombstoneCollision String String
@@ -302,8 +303,8 @@ hostedPlan verb did hosted tombstones o = do
   genesis <- mapErr StatusRefused (observed did GenesisFile o.genesis)
   () <- if statusIsOpen current then Err (OpenPlan did StatusFile) else Ok ()
   match verb
-    Deactivate => Ok (transition (verbStatus verb) current)
-    Activate => Ok (transition (verbStatus verb) current)
+    Deactivate => transition did (verbStatus verb) current
+    Activate => transition did (verbStatus verb) current
     Delete => do
       () <- if o.linked then Err (LinkedAccount did) else Ok ()
       () <- if genesisIsOpen genesis then
@@ -338,17 +339,25 @@ observed did file None =
 {- | The transition table for `deactivate` (`target` deactivated) and
    `activate` (`target` active), over a progress with no open plan. Already
    in `target`, announced or not: nothing to write. Announced in the other
-   status: `target` owed. Owed in the other status and never announced: the
-   announcement is cancelled, since the log's last word for the account is
-   already `target` (DV4c, AV4c). -}
-transition : StatusValue -> StatusProgress -> StatusPlan
-transition target current =
+   status: `target` owed. Owed in the other status and never announced:
+   refused. Cancelling the owed announcement would record the log's last word
+   for the account as `target`, and a start that has not announced it cannot
+   know that: an account imported from another log is owed its status and the
+   log has said nothing about it. -}
+transition : String ->
+  StatusValue ->
+  StatusProgress ->
+  Result AccountStatusRefusal StatusPlan
+transition did target current =
   if statusValue current == target then
-    StatusAlready current
+    Ok (StatusAlready current)
   else if current == statusComplete (statusValue current) then
-    StatusSteps [WriteStatus (statusUnplanned target)] (statusUnplanned target)
+    Ok
+      (StatusSteps
+        [WriteStatus (statusUnplanned target)]
+        (statusUnplanned target))
   else
-    StatusSteps [WriteStatus (statusComplete target)] (statusComplete target)
+    Err (Unannounced did (statusValue current))
 
 -- `delete`'s refusals over a directory: a staged entry recovery has not
 -- applied, and a tombstone that is the DID's in another case.
@@ -647,7 +656,7 @@ nextStartText progress =
     "the next start emits nothing for it"
   else match statusValue progress
     StatusActive =>
-      "the next start emits #account active=true, then a #sync of its head"
+      "the next start emits #account active=true, then an #identity and a #sync of its head"
     StatusDeactivated =>
       "the next start emits #account active=false status=deactivated"
     StatusDeleted => "the next start emits #account active=false status=deleted"
@@ -678,6 +687,8 @@ refusalText at (StatusRefused message) =
   "\{lineBreaksShown message}. \{writtenSentence at}"
 refusalText at (OpenPlan did file) =
   "\{did}'s \{progressFileName file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; \{writtenClause at}"
+refusalText at (Unannounced did status) =
+  "\{did}'s status file holds \{statusWord status}, which no start has announced yet, and changing it now would make the account's hosting status disagree with what the event log has said of it. The next start announces \{statusWord status}; start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at StagedEntry =
   "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at (LastAccount did) =

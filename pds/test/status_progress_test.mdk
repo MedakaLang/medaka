@@ -134,7 +134,7 @@ test "SF: an absent file is active and announced" = expectEach [
 ]
 
 test "SF: each status has its own number of steps" = expectEach [
-  ("active", expectEqual 2 (statusSteps StatusActive)),
+  ("active", expectEqual 3 (statusSteps StatusActive)),
   ("deactivated", expectEqual 1 (statusSteps StatusDeactivated)),
   ("deleted", expectEqual 1 (statusSteps StatusDeleted)),
 ]
@@ -144,14 +144,14 @@ test "SF: a plan out of range is not a value, and the refusal names which part" 
     (
       "step 0",
       expectEqual
-        (Err (StepOutOfRange StatusFile "the active announcement" 0 2))
+        (Err (StepOutOfRange StatusFile "the active announcement" 0 3))
         (statusPlanned StatusActive 0 1),
     ),
     (
-      "step 3 of active",
+      "step 4 of active",
       expectEqual
-        (Err (StepOutOfRange StatusFile "the active announcement" 3 2))
-        (statusPlanned StatusActive 3 1),
+        (Err (StepOutOfRange StatusFile "the active announcement" 4 3))
+        (statusPlanned StatusActive 4 1),
     ),
     (
       "step 2 of deactivated",
@@ -203,10 +203,10 @@ damagedSpellings = [
       "deactivated planned 2 9\n",
   ),
   (
-    "active planned 3 9\n",
+    "active planned 4 9\n",
     PlannedRefused
-      (StepOutOfRange StatusFile "the active announcement" 3 2)
-      "active planned 3 9\n",
+      (StepOutOfRange StatusFile "the active announcement" 4 3)
+      "active planned 4 9\n",
   ),
   (
     "deactivated planned 1 0\n",
@@ -367,12 +367,28 @@ test "ST2: a plan the log stands at owes its own step" = expectEach [
       (Ok (GenesisOwesFrom 2))
       (statusOwed (plannedStatus StatusActive 2 9) 9),
   ),
+  (
+    "active step 3 at S",
+    expectEqual
+      (Ok (GenesisOwesFrom 3))
+      (statusOwed (plannedStatus StatusActive 3 9) 9),
+  ),
 ]
 
-test "ST6: a plan the log moved one past owes the next step" =
-  expectEqual
-    (Ok (GenesisOwesFrom 2))
-    (statusOwed (plannedStatus StatusActive 1 9) 10)
+test "ST6: a plan the log moved one past owes the next step" = expectEach [
+  (
+    "active step 1",
+    expectEqual
+      (Ok (GenesisOwesFrom 2))
+      (statusOwed (plannedStatus StatusActive 1 9) 10),
+  ),
+  (
+    "active step 2",
+    expectEqual
+      (Ok (GenesisOwesFrom 3))
+      (statusOwed (plannedStatus StatusActive 2 9) 10),
+  ),
+]
 
 test "ST7: past the last step only the close is owed" = expectEach [
   (
@@ -388,10 +404,10 @@ test "ST7: past the last step only the close is owed" = expectEach [
       (statusOwed (plannedStatus StatusDeleted 1 9) 10),
   ),
   (
-    "active step 2",
+    "active step 3",
     expectEqual
       (Ok GenesisOwesClose)
-      (statusOwed (plannedStatus StatusActive 2 9) 10),
+      (statusOwed (plannedStatus StatusActive 3 9) 10),
   ),
 ]
 
@@ -413,10 +429,10 @@ test "SF-D4: a plan the log moved two past, or fell behind, is refused" = expect
         (statusOwed (plannedStatus StatusDeleted 1 9) 14),
     ),
     (
-      "S + 2 at step 2",
+      "S + 2 at step 3",
       expectEqual
-        (Err (PlanMismatch StatusFile "the active announcement" 2 9 11))
-        (statusOwed (plannedStatus StatusActive 2 9) 11),
+        (Err (PlanMismatch StatusFile "the active announcement" 3 9 11))
+        (statusOwed (plannedStatus StatusActive 3 9) 11),
     ),
     (
       "S - 1",
@@ -578,6 +594,20 @@ test "ST13: an open one-step announcement goes before another account's one-step
         ]),
     ),
   ]
+
+{- | The three-step activation is the case the one-step rows cannot show: were
+   A's one-step event to take `S`, B's plan at step 2 would read `S + 1` as
+   "step 2 emitted" and the `#identity` would never be sent. -}
+test "ST13: an activation open at step 2 goes before another account's one-step announcement" =
+  expectEqual
+    (Ok [
+      OwedStatus "B" StatusActive (GenesisOwesFrom 2),
+      OwedStatus "A" StatusDeactivated (GenesisOwesFrom 1),
+    ])
+    (planOwed 9 noQuartets [
+      ("A", statusUnplanned StatusDeactivated),
+      ("B", plannedStatus StatusActive 2 9),
+    ])
 
 test "ST12: an account added and deactivated before any start owes its quartet before its status" =
   expectEqual

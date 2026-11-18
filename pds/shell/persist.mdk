@@ -48,7 +48,7 @@ import lib.credential.{
 }
 import lib.store.{SessionRow(..)}
 import shell.blockfile.{blockFileRead, blockFileSweepStaging, blockFileWrite}
-import shell.datadir.{DataDir(..), replaceDurablyIn}
+import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn, replaceDurablyIn}
 
 {- | Remove every block file staged beneath `blocks/.staging` and never
    promoted or cleaned up — see `blockFileSweepStaging`'s doc comment for what
@@ -92,6 +92,20 @@ persistCredential (datadir@(DataDir root)) record =
 
 headPath : DataDir d -> String @d
 headPath (DataDir root) = "\{root}head"
+
+{- | Whether the account's directory holds an entry called `name`. Presence
+   comes from the directory's own listing: `fileExists` panics on an entry
+   that is a symbolic link leaving the data directory's authority, and answers
+   `False` for one that points at nothing, which a load would then read as an
+   absent file. An entry that is listed but cannot be examined is refused,
+   naming it. -}
+entryPresent : DataDir d -> String -> <FileRead d> Result String Bool
+entryPresent (datadir@(DataDir root)) name = match entryKindIn datadir name
+  Err message =>
+    Err
+      "persist: \{root}\{name} is listed but cannot be examined (a symbolic link that leaves the data directory or points at nothing, or an entry that cannot be read): \{message}"
+  Ok EntryAbsent => Ok False
+  Ok _ => Ok True
 
 {- | Whether the account's directory already holds a persisted head pointer.
 
@@ -142,6 +156,13 @@ persistLoad datadir = do
 preferencesPath : DataDir d -> String @d
 preferencesPath (DataDir root) = "\{root}preferences"
 
+{- | Whether the account's directory holds a sessions file, for a caller that
+   admits the file's mode before reading it. An entry that is listed but cannot
+   be examined is refused, naming it, as `persistLoadSessions` refuses it. -}
+export
+persistSessionsPresent : DataDir d -> <FileRead d> Result String Bool
+persistSessionsPresent datadir = entryPresent datadir "sessions"
+
 {- | Persist the account's whole `app.bsky` preference set,
    staged then `rename`d exactly like the head file: a process that dies
    mid-write leaves the previous preference set readable, never a torn one. -}
@@ -159,8 +180,9 @@ persistPreferences (datadir@(DataDir root)) prefs =
    putPreferences. -}
 export
 persistLoadPreferences : DataDir d -> <FileRead d> Result String (List Json)
-persistLoadPreferences datadir =
-  if not (fileExists (preferencesPath datadir)) then
+persistLoadPreferences datadir = do
+  present <- entryPresent datadir "preferences"
+  if not present then
     Ok []
   else do
     text <- mapErr
@@ -291,8 +313,9 @@ persistSessions (datadir@(DataDir root)) rows =
    prunes against the instant it is starting at. -}
 export
 persistLoadSessions : DataDir d -> <FileRead d> Result String (List SessionRow)
-persistLoadSessions datadir =
-  if not (fileExists (sessionsPath datadir)) then
+persistLoadSessions datadir = do
+  present <- entryPresent datadir "sessions"
+  if not present then
     Ok []
   else do
     text <- mapErr

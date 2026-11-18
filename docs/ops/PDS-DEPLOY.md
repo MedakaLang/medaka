@@ -1401,7 +1401,7 @@ killed and run again.
 | Verb | What it does | What the next start emits |
 |---|---|---|
 | `pdsd account deactivate --did <did>` | Keeps the account's directory and key, and stops serving its content: reads of its repository answer `RepoDeactivated`, its writes are refused, `getRepoStatus` and `listRepos` say `active: false, status: "deactivated"`, and a login answers with `active: false`. | `#account` with `active=false status=deactivated`, after any account's genesis events that are still owed. |
-| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then a `#sync` of the account's head. |
+| `pdsd account activate --did <did>` | Undoes a deactivation. | `#account` with `active=true`, then an `#identity` naming the account's DID and handle, then a `#sync` of the account's head. |
 | `pdsd account delete --did <did>` | Takes the account out of the hosted set, removes its repository, blobs, sessions, credential and handle, and removes its signing key and password file. Leaves a tombstone. **Not reversible** (see "Backup and restore"). | `#account` with `active=false status=deleted`, once. |
 
 `--force-lock` is the same flag, with the same meaning, as for `account add`
@@ -1431,7 +1431,7 @@ stopping the server.
    ```
 
    `activate` prints `… is active; the next start emits #account active=true,
-   then a #sync of its head`. `delete` prints:
+   then an #identity and a #sync of its head`. `delete` prints:
 
    ```text
    account delete: did:web:<hostname> is deleted: its content, key and password are removed, and data/accounts/.deleted/did:web:<hostname>/ is its tombstone; the next start emits #account active=false status=deleted
@@ -1439,10 +1439,12 @@ stopping the server.
 
    Running a verb over an account already in the state it asks for exits 0,
    says `is already deactivated` (or `active`, or `deleted`) and writes
-   nothing, not even the lock. An `activate` run before any start has announced
-   an earlier `deactivate` cancels it: the account is active again and the next
-   start emits nothing for it. `deactivate` over an unannounced `activate` is
-   the mirror.
+   nothing, not even the lock. `activate` over a `deactivate`, or `deactivate`
+   over an `activate`, that no start has announced yet is refused with nothing
+   written: the account's `status` file holds the status the next start is to
+   announce, and it says so (`… status file holds deactivated, which no start has
+   announced yet …`). Start the server once and stop it, then run the verb
+   again.
 
    🚨 **Run it as the service account, never as root.** This is the mechanism
    "Adding an account" step 7 measured: a file the verb creates as root under
@@ -1486,8 +1488,8 @@ grep -a -oE 'deactivated|deleted' "$f" | sort | uniq -c
   log: the one `#account` event. (curl stops at its time limit with exit 28, as
   in "Adding an account".)
 - After `activate`, `getRepoStatus` answers `{"did":"<did>","active":true,"rev":"<rev>"}`,
-  and the log holds an `#account` and a `#sync` event for the DID after the
-  deactivation.
+  and the log holds an `#account`, an `#identity` and a `#sync` event for the
+  DID after the deactivation.
 - After a `delete`, `getRepoStatus` and `getRepo` for the DID answer `400`
   `RepoNotFound`, as for a DID never hosted; `/.well-known/did.json` and
   `/.well-known/atproto-did` at the account's host answer `404`; its login

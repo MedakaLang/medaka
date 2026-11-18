@@ -432,8 +432,11 @@ completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds =
 
 {- | Emit step `step` of an announcement at the log's next sequence number:
    the `#account` stating the status, then, for an activation only, the
-   `#sync` of the repository's head. Neither anchors: no repository mutation
-   is announced. -}
+   `#identity` naming the account's DID and handle and the `#sync` of the
+   repository's head. A relay is told who the account is before it is told
+   where the repository stands, because an account hosted here again may
+   never have been identified by this log. None anchors: no repository
+   mutation is announced. -}
 announcementStep : Int ->
   DataDir d ->
   Announced d ->
@@ -445,7 +448,16 @@ announcementStep 1 log announced status nowSeconds = emitUnanchored
   nowSeconds
   (seq time =>
     syncAccountFrame seq time (announcedDid announced) (eventStatus status))
-announcementStep 2 log (HostedAnnounced place repo) StatusActive nowSeconds =
+announcementStep 2 log (HostedAnnounced place _) StatusActive nowSeconds = emitUnanchored
+  log
+  nowSeconds
+  (seq time =>
+    syncIdentityFrame
+      seq
+      time
+      (accountDid (placeAccount place))
+      (accountHandle (placeAccount place)))
+announcementStep 3 log (HostedAnnounced place repo) StatusActive nowSeconds =
   emitUnanchored
     log
     nowSeconds
