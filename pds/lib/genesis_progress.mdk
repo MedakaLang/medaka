@@ -29,6 +29,75 @@
 import string.{contains, split, stripSuffix, toInt}
 import lib.event_log_record.{eventLogFirstSeq, eventLogNextSeq}
 
+{- | The progress file a refusal is about: an account's `genesis` or its
+   `status`. -}
+public export data ProgressFile = GenesisFile | StatusFile deriving (Eq, Debug)
+
+-- | The file's name, which prefixes a refusal's text.
+export
+progressFileName : ProgressFile -> String
+progressFileName GenesisFile = "genesis"
+progressFileName StatusFile = "status"
+
+{- | Why a progress value cannot be built, decoded or resolved, for `genesis`
+   and `status` files alike.
+
+   A value names the damage and what it was found in, and
+   `progressRefusalMessage` is the one place its text is written, so a caller
+   matches the constructor and a message is made only to be shown.
+   `StepOutOfRange` and `PlanMismatch` carry the event the step belongs to
+   (`the quartet`, `the active announcement`), as the text names it. -}
+public export data ProgressRefusal =
+  | StepOutOfRange ProgressFile String Int Int
+  | SequenceBeforeLog ProgressFile Int
+  | NotOneLine ProgressFile String
+  | NotCanonical ProgressFile String
+  | NotAProgressValue ProgressFile String
+  | PlannedRefused ProgressRefusal String
+  | UnknownStatusWord String String
+  | DeletedWhileHosted String
+  | TombstoneWithoutGenesis
+  | TombstoneGenesisOpen String
+  | PlanMismatch ProgressFile String Int Int Int
+  | GenesisPlansOpen Int
+  | PlansOpenAcrossFiles Int
+  | LegacyLogBeforeFirst Int
+  deriving (Eq, Debug)
+
+{- | The refusal as an operator reads it, without the path of the file it was
+   found in. `PlannedRefused` is a planned value out of range, with the bytes
+   that spelled it. -}
+export
+progressRefusalMessage : ProgressRefusal -> String
+progressRefusalMessage (StepOutOfRange file event k lastOfEvent) =
+  "\{progressFileName file}: step \{intToString k} is not a step of \{event} (1 to \{intToString lastOfEvent})"
+progressRefusalMessage (SequenceBeforeLog file s) =
+  "\{progressFileName file}: sequence \{intToString s} precedes the log's first sequence"
+progressRefusalMessage (NotOneLine file text) =
+  "\{progressFileName file}: not one newline-terminated line: \{debug text}"
+progressRefusalMessage (NotCanonical file text) =
+  "\{progressFileName file}: step or sequence is not canonical decimal: \{debug text}"
+progressRefusalMessage (NotAProgressValue file text) =
+  "\{progressFileName file}: not a \{progressFileName file} progress value: \{debug text}"
+progressRefusalMessage (PlannedRefused inner text) =
+  "\{progressRefusalMessage inner}: \{debug text}"
+progressRefusalMessage (UnknownStatusWord word text) =
+  "status: \{debug word} is not active, deactivated or deleted: \{debug text}"
+progressRefusalMessage (DeletedWhileHosted text) =
+  "status: \{debug text} names `deleted` in a hosted account's directory; only a tombstone under accounts/.deleted/ holds that"
+progressRefusalMessage TombstoneWithoutGenesis =
+  "status: the tombstone has no `deleted` status and no genesis file to derive one from"
+progressRefusalMessage (TombstoneGenesisOpen text) =
+  "status: the tombstone has no `deleted` status and its genesis plan is still open (\{debug text}), so whether its account was announced is unknown"
+progressRefusalMessage (PlanMismatch file event k s next) =
+  "\{progressFileName file}: step \{intToString k} of \{event} was planned at sequence \{intToString s}, but the event log's next sequence is \{intToString next}. Only \{intToString s} (not emitted) or \{intToString (eventLogNextSeq s)} (emitted) can follow a crash; anything else means the log or this file was replaced, so whether the step was emitted is unknown."
+progressRefusalMessage (GenesisPlansOpen n) =
+  "genesis: \{intToString n} accounts hold an open genesis plan; at most one can"
+progressRefusalMessage (PlansOpenAcrossFiles n) =
+  "\{intToString n} plans are open across the genesis and status files; at most one can"
+progressRefusalMessage (LegacyLogBeforeFirst next) =
+  "genesis: the log's next sequence \{intToString next} precedes its first sequence \{intToString eventLogFirstSeq}"
+
 {- | One account's genesis progress: nothing emitted yet, step `k` planned at
    sequence `S`, or all four emitted.
 
@@ -65,14 +134,18 @@ lastStep = 4
 {- | Step `k` (1 to 4) planned at sequence `s` (at least `eventLogFirstSeq`),
    or an error naming the value out of range. -}
 export
-genesisPlanned : Int -> Int -> Result String GenesisProgress
+genesisPlanned : Int -> Int -> Result ProgressRefusal GenesisProgress
 genesisPlanned k s =
   if k < firstStep || k > lastStep then
-    Err "genesis: step \{intToString k} is not a step of the quartet (1 to 4)"
+    Err (StepOutOfRange GenesisFile quartet k lastStep)
   else if s < eventLogFirstSeq then
-    Err "genesis: sequence \{intToString s} precedes the log's first sequence"
+    Err (SequenceBeforeLog GenesisFile s)
   else
     Ok (GenesisPlanned k s)
+
+-- The event a genesis step belongs to, as a refusal names it.
+quartet : String
+quartet = "the quartet"
 
 -- | Whether step `k` is planned and not yet known to be emitted.
 export
@@ -96,12 +169,12 @@ genesisEncode GenesisComplete = "complete\n"
    `-0`. Every valid encoding's only LF is its last byte, so a truncated file
    is refused here rather than read as a shorter value. -}
 export
-genesisDecode : String -> Result String GenesisProgress
+genesisDecode : String -> Result ProgressRefusal GenesisProgress
 genesisDecode text = match stripSuffix "\n" text
-  None => Err "genesis: not one newline-terminated line: \{debug text}"
+  None => Err (NotOneLine GenesisFile text)
   Some body =>
     if contains "\n" body || contains "\r" body then
-      Err "genesis: not one newline-terminated line: \{debug text}"
+      Err (NotOneLine GenesisFile text)
     else match split " " body
       ["unplanned"] => Ok GenesisUnplanned
       ["complete"] => Ok GenesisComplete
@@ -110,10 +183,8 @@ genesisDecode text = match stripSuffix "\n" text
         canonicalInt seqText,
       )
         (Some k, Some s) => genesisPlanned k s
-        _ =>
-          Err
-            "genesis: step or sequence is not canonical decimal: \{debug text}"
-      _ => Err "genesis: not a genesis progress value: \{debug text}"
+        _ => Err (NotCanonical GenesisFile text)
+      _ => Err (NotAProgressValue GenesisFile text)
 
 {- | The integer `text` spells in canonical decimal, the one spelling
    `intToString` gives back, or `None`. -}
@@ -140,14 +211,13 @@ public export data GenesisOwed =
    log lost events the plan saw, and past `S + 1` nothing on disk says
    whether step `k` was emitted. -}
 export
-genesisOwed : GenesisProgress -> Int -> Result String GenesisOwed
+genesisOwed : GenesisProgress -> Int -> Result ProgressRefusal GenesisOwed
 genesisOwed GenesisUnplanned _ = Ok (GenesisOwesFrom firstStep)
 genesisOwed GenesisComplete _ = Ok GenesisOwesNothing
-genesisOwed (GenesisPlanned k s) next = match owedFromPlan lastStep k s next
-  Some owed => Ok owed
-  None =>
-    Err
-      "genesis: step \{intToString k} was planned at sequence \{intToString s}, but the event log's next sequence is \{intToString next}. Only \{intToString s} (not emitted) or \{intToString (eventLogNextSeq s)} (emitted) can follow a crash; anything else means the log or this file was replaced, so whether the step was emitted is unknown."
+genesisOwed (GenesisPlanned k s) next =
+  toResult
+    (PlanMismatch GenesisFile quartet k s next)
+    (owedFromPlan lastStep k s next)
 
 {- | What an open plan for step `k` at sequence `s`, of an event of `last`
    steps, owes once the log's next sequence is `next`: step `k` when `next`
@@ -170,12 +240,11 @@ owedFromPlan last k s next =
    append at the other's planned sequence. -}
 export
 genesisResumeOrder : List (a, GenesisProgress) ->
-  Result String (List (a, GenesisProgress))
+  Result ProgressRefusal (List (a, GenesisProgress))
 genesisResumeOrder accounts =
   let open = filter (row => genesisIsOpen (snd row)) accounts
   if length open > 1 then
-    Err
-      "genesis: \{intToString (length open)} accounts hold an open genesis plan; at most one can"
+    Err (GenesisPlansOpen (length open))
   else
     Ok (open ++ filter (row => not (genesisIsOpen (snd row))) accounts)
 
@@ -189,7 +258,7 @@ genesisResumeOrder accounts =
 export
 genesisPlan : Int ->
   List (a, GenesisProgress) ->
-  Result String (List (a, GenesisOwed))
+  Result ProgressRefusal (List (a, GenesisOwed))
 genesisPlan next accounts = do
   ordered <- genesisResumeOrder accounts
   traverse
@@ -203,12 +272,11 @@ genesisPlan next accounts = do
    that low, so it is a damaged pointer, and reading it as the first
    sequence would plan a whole quartet over a log that already holds one. -}
 export
-genesisFromLegacyLog : Int -> Result String GenesisProgress
+genesisFromLegacyLog : Int -> Result ProgressRefusal GenesisProgress
 genesisFromLegacyLog next =
   if next > lastStep then
     Ok GenesisComplete
   else if next < eventLogFirstSeq then
-    Err
-      "genesis: the log's next sequence \{intToString next} precedes its first sequence \{intToString eventLogFirstSeq}"
+    Err (LegacyLogBeforeFirst next)
   else
     genesisPlanned next next

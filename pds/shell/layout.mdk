@@ -44,6 +44,7 @@ import lib.genesis_progress.{
   genesisDecode,
   genesisEncode,
   genesisUnplanned,
+  progressRefusalMessage,
 }
 import lib.atsyntax.{validateDid}
 import lib.hosting.{Account, accountDid, accountHandle, makeAccount}
@@ -530,7 +531,7 @@ readGenesisProgress account =
   else match readFile path
     Err message => Err "genesis: \{path}: unreadable: \{message}"
     Ok text => match genesisDecode text
-      Err message => Err "\{path}: \{message}"
+      Err refusal => Err "\{path}: \{progressRefusalMessage refusal}"
       Ok progress => Ok progress
 
 -- | Replace an account directory's `genesis` file, so that a crash leaves
@@ -576,7 +577,9 @@ readHostedStatus : DataDir d -> <FileRead d> Result String StatusProgress
 readHostedStatus account = do
   let path = statusPath account
   text <- readIfPresent path
-  mapErr (message => "\{path}: \{message}") (hostedStatusDecode text)
+  mapErr
+    (refusal => "\{path}: \{progressRefusalMessage refusal}")
+    (hostedStatusDecode text)
 
 {- | Replace a directory's `status` file (a hosted account's, or a
    tombstone's), so that a crash leaves the old value or the new one and
@@ -662,7 +665,7 @@ readTombstoneStatus tombstone = do
   status <- readIfPresent (statusPath home)
   genesis <- readIfPresent (genesisPath home)
   mapErr
-    (message => "\{statusPath home}: \{message}")
+    (refusal => "\{statusPath home}: \{progressRefusalMessage refusal}")
     (tombstoneStatus status genesis)
 
 {- | Create `account`'s directory under `dir`, holding its handle, an

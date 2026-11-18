@@ -38,6 +38,7 @@ import lib.genesis_progress.{
   GenesisProgress,
   genesisComplete,
   genesisPlanned,
+  progressRefusalMessage,
 }
 import lib.hosting.{Account, accountDid}
 import lib.repo.{repoFromBlocks}
@@ -245,7 +246,7 @@ test "D-e: the genesis step the plan writes is the log's next sequence, complete
   let plannedAt =
     n => match genesisPlanned n n
       Ok progress => progress
-      Err message => panic message
+      Err refusal => panic (progressRefusalMessage refusal)
   expectAll [
     expectEqual [WriteGenesis (plannedAt 1)] (genesisFor 1),
     expectEqual [WriteGenesis (plannedAt 2)] (genesisFor 2),

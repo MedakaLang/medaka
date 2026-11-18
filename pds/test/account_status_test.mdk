@@ -24,6 +24,7 @@ import fs.{mkdirAll}
 import io.{writeFilePrivate}
 import list.{sort, take, zip}
 import lib.genesis_progress.{
+  ProgressFile(..),
   genesisComplete,
   genesisUnplanned,
 }
@@ -39,7 +40,6 @@ import serve.{accountStatusLines, accountStatusSpec, lockOutcomeText}
 import args.{parseArgs}
 import shell.account_status.{
   AccountStatusRefusal(..),
-  PlanFile(..),
   StatusObservation(..),
   StatusOutcome(..),
   StatusPlace,

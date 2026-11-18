@@ -4,20 +4,28 @@
    it still run on the interpreter. -}
 
 import string as S
-import lib.genesis_progress.{GenesisProgress, genesisPlanned}
+import lib.genesis_progress.{
+  GenesisProgress,
+  genesisPlanned,
+  progressRefusalMessage,
+}
 import lib.status_progress.{StatusProgress, StatusValue, statusPlanned}
 
 -- | A planned genesis value a case needs; one out of range panics.
 export
 genesisAt : Int -> Int -> GenesisProgress
 genesisAt k s =
-  resultOrPanic "progress_support: planned genesis" (genesisPlanned k s)
+  resultOrPanic
+    "progress_support: planned genesis"
+    (mapErr progressRefusalMessage (genesisPlanned k s))
 
 -- | A planned status value a case needs; one out of range panics.
 export
 plannedStatus : StatusValue -> Int -> Int -> StatusProgress
 plannedStatus status k s =
-  resultOrPanic "progress_support: planned status" (statusPlanned status k s)
+  resultOrPanic
+    "progress_support: planned status"
+    (mapErr progressRefusalMessage (statusPlanned status k s))
 
 -- | Every proper prefix of `text`, the empty one included.
 export

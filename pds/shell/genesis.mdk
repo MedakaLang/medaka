@@ -42,6 +42,7 @@ import lib.genesis_progress.{
   genesisPlanned,
   genesisUnplanned,
   lastStep,
+  progressRefusalMessage,
 }
 import lib.repo.{
   Repo,
@@ -287,7 +288,8 @@ planOver log next quartets hosted accounts = do
   let announcements = sortOn (row => announcedDid (fst row)) (hosted ++ deleted)
   served <- traverse servedStatus hosted
   owed <- mapErr
-    (message => "\{openPlans quartets announcements}: \{message}")
+    (refusal =>
+      "\{openPlans quartets announcements}: \{progressRefusalMessage refusal}")
     (planOwed next quartets announcements)
   Ok GenesisPlan { log = log, next = next, owed = owed, served = served }
 
@@ -393,7 +395,7 @@ emitStepsFrom first place repo nowSeconds = go first
         writeGenesisProgress (placeHome place) genesisComplete
       else do
         seq <- eventLogNextSequence (placeLog place)
-        progress <- genesisPlanned step seq
+        progress <- mapErr progressRefusalMessage (genesisPlanned step seq)
         () <- writeGenesisProgress (placeHome place) progress
         () <- genesisStep
           step
@@ -423,7 +425,9 @@ completeAnnouncement log announced status (GenesisOwesFrom first) nowSeconds = g
         writeStatusProgress (announcedHome announced) (statusComplete status)
       else do
         seq <- eventLogNextSequence log
-        progress <- statusPlanned status step seq
+        progress <- mapErr
+          progressRefusalMessage
+          (statusPlanned status step seq)
         () <- writeStatusProgress (announcedHome announced) progress
         () <- announcementStep step log announced status nowSeconds
         go (step + 1)
