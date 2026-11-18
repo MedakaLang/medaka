@@ -2039,6 +2039,8 @@ frontCore : List Case
 frontCore =
   frontSubqueries
     ++ frontClockWords
+    ++ frontLaterItems
+    ++ frontLaterItemsDeclined
     ++ frontLiterals
     ++ frontOperators
     ++ frontAliases
@@ -2185,6 +2187,73 @@ clockStatements w = [
 export
 frontClockWords : List Case
 frontClockWords = front "front" (flatMap clockStatements clockWords)
+
+-- ## A later item that fails
+
+-- A list item, a function argument or a `CASE` arm after the first that fails on
+-- its own.  The refusal carries that item's own text, the one the same failure
+-- gets as the first item, and not the enclosing list's `expected ')'` or
+-- `expected keyword 'END'`: the front-end refactor's contract licenses the
+-- difference from the unrefactored parser as M3 (D11).  The status is
+-- `sqlite3`'s on every statement it refuses, and the text is pinned.
+laterItemRefusals : List (String, String)
+laterItemRefusals = [
+  ("SELECT a FROM t WHERE a IN (1, )", "expected an expression at 31"),
+  (
+    "SELECT CASE WHEN 1 THEN 2 WHEN 3 END FROM t",
+    "expected keyword 'THEN' at 33",
+  ),
+  (
+    "SELECT id FROM t WHERE coalesce(a, 1 +) = 1",
+    "expected an expression at 38",
+  ),
+  (
+    "SELECT id FROM t WHERE CASE WHEN b = 1 THEN 2 WHEN b = 2 3 END = 1",
+    "expected keyword 'THEN' at 57",
+  ),
+  (
+    "SELECT id FROM t WHERE a IN (1, nosuchfn(a))",
+    unsupportedFunction "nosuchfn" 41,
+  ),
+  (
+    "SELECT id FROM t WHERE coalesce(a, nosuchfn(a)) = 1",
+    unsupportedFunction "nosuchfn" 44,
+  ),
+]
+
+-- The same failure in a statement `sqlite3` runs: an integer past int64 is a
+-- float there and a parse failure here, and `nullif` is a function there.
+laterItemDeclined : List (String, String)
+laterItemDeclined = [
+  (
+    "SELECT substr(a, -9223372036854775809) FROM t",
+    "expected an expression at 18",
+  ),
+  (
+    "SELECT id FROM t WHERE a IN (1, nullif(a, 1))",
+    unsupportedFunction "nullif" 39,
+  ),
+]
+
+unsupportedFunction : String -> Int -> String
+unsupportedFunction f at =
+  "unsupported function '\{f}' — only count/sum/avg/min/max/length/upper/lower/substr/trim/ltrim/rtrim/replace/coalesce/ifnull are supported at \{intToString at}"
+
+-- | Each statement of the class that fails in a later item, with the text of the
+--   refusal.
+export
+frontLaterItemTexts : List (String, String)
+frontLaterItemTexts = laterItemRefusals ++ laterItemDeclined
+
+-- | The statements that fail in a later item and that `sqlite3` refuses too.
+export
+frontLaterItems : List Case
+frontLaterItems = front "front" (map fst laterItemRefusals)
+
+-- | The statements that fail in a later item and that `sqlite3` runs.
+export
+frontLaterItemsDeclined : List Case
+frontLaterItemsDeclined = front "front" (map fst laterItemDeclined)
 
 -- ## Literals
 

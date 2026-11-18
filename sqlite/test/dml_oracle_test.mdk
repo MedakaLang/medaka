@@ -92,6 +92,8 @@ import test.sql_corpus.{
   frontCore,
   frontGrammar,
   frontInternal,
+  frontLaterItemTexts,
+  frontLaterItemsDeclined,
   frontQuotedNames,
   frontRenderDivergences,
   kwPositions,
@@ -2970,6 +2972,28 @@ test "clock: a bare CURRENT_DATE, CURRENT_TIME or CURRENT_TIMESTAMP in a term is
     clockTermScript
     (map (q => "refused-unchanged: \{q}\n") clockTermStatements)
 
+-- A list item, a function argument or a `CASE` arm after the first that fails on
+-- its own is refused with that item's text and status 1, and the file is left as
+-- it was.
+laterItemWords : String
+laterItemWords = join " " (map ((q, _) => "'" ++ q ++ "'") frontLaterItemTexts)
+
+laterItemScript : String
+laterItemScript = join "\n" [
+  "cat > \"$d/seed.sql\" <<'SEED'",
+  optionOr "" (seedScript "front"),
+  "SEED",
+  "sqlite3 \"$d/seed.db\" < \"$d/seed.sql\" > /dev/null",
+  "for stmt in \{laterItemWords}; do cp \"$d/seed.db\" \"$d/run.db\"; before=$(cksum < \"$d/run.db\"); set +e; out=$(\"$d/cli\" \"$d/run.db\" \"$stmt\" 2>&1); rc=$?; set -e; after=$(cksum < \"$d/run.db\"); if [ \"$before\" = \"$after\" ]; then u=unchanged; else u=CHANGED; fi; echo \"$rc $u $out :: $stmt\"; done",
+]
+
+test "later items: a failing list item, function argument or CASE arm reports its own refusal, status 1, and leaves the file as it was" =
+  scriptTest
+    laterItemScript
+    (map
+      ((q, text) => "1 unchanged error: \{text} :: \{q}\n")
+      frontLaterItemTexts)
+
 -- The corpus's `corruptindex` seed: `sqlite3` builds `t` with index `ib`, then
 -- points `ib` at another table's index, whose entry for 'y' names rowid 7, a
 -- row `t` does not have.  `sqlite3` refuses the seek through it as malformed
@@ -3195,6 +3219,7 @@ keptDivergences =
     ++ keptCases "K2" 0 sqlErrorCode declinedGrammar
     ++ keptCases "K2" 0 sqlErrorCode frontGrammar
     ++ keptCases "K2" 0 sqlErrorCode frontClockWords
+    ++ keptCases "K2" 0 sqlErrorCode frontLaterItemsDeclined
     ++ keptCases "K6" corruptCode unsupportedCode corruptSchemaStatements
     ++ keptCases "K7" corruptCode unsupportedCode corruptIndexWrites
     ++ keptCases "K7" corruptCode unsupportedCode corruptTableWrites
