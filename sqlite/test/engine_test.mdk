@@ -428,3 +428,10 @@ test "applySetOp: the collation list decides which rows are equal" =
       setTexts OpExcept [Binary] l r,
       setTexts OpIntersect [NoCase] l r,
     ]
+
+-- A `SELECT *` over groups would print the group keys alone: it is refused.
+test "SELECT * with GROUP BY is refused, naming the star" =
+  expectErrContains
+    "SELECT * cannot be used with GROUP BY"
+    (whenUsers (db =>
+      map (_ => ()) (queryString db "SELECT * FROM users GROUP BY id" tCells)))

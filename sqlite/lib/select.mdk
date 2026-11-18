@@ -2975,6 +2975,7 @@ runGrouped : Resolver ->
   List (List Cell) ->
   Result String (List (List Cell))
 runGrouped lookup gb h ob cols kept = do
+  _ <- refuseStarGroup cols
   -- 1. GROUP BY: evaluate the key expressions per raw row, bucket, sort by key.
   keyEvals <- compileProjections lookup gb
   keyColls <- collationsOf lookup gb
@@ -2996,6 +2997,14 @@ runGrouped lookup gb h ob cols kept = do
   projEvals <- compileProjections slookup colsR
   sortKeys <- compileSortKeys slookup (zipKeys obR (map snd ob))
   Ok (pairRows colsR projEvals survivors |> sortPairs sortKeys |> map fst)
+
+-- `SELECT *` over groups would show a row per group made of the group keys
+-- only; `sqlite3` shows an arbitrary member row of each group, which this
+-- library does not model, so the combination is refused.
+refuseStarGroup : List SqlExpr -> Result String Unit
+refuseStarGroup [] =
+  Err "SELECT * cannot be used with GROUP BY or an aggregate: list the columns"
+refuseStarGroup _ = Ok ()
 
 -- Bucket rows by their group key.  NO group-by keys ⇒ exactly ONE group over the
 -- whole (possibly empty) input, which is what makes `SELECT count(*) FROM t`
