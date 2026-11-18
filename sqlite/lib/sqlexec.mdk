@@ -190,13 +190,18 @@ constApply : SqlExpr ->
   Result DbError Cell
 constApply e r = map (g => g []) (mapErr (notConstant e) r)
 
--- Only a statement error is a column reference or an operator `VALUES` cannot
--- fold; any other class is a different failure and passes through.
+-- A column reference or an operator `VALUES` cannot fold, whichever class the
+-- compiler gave it (an unknown column is a statement error, a predicate used as
+-- a value is a refusal), reads as one message and keeps its class; any other
+-- class is a different failure and passes through.
 notConstant : SqlExpr -> DbError -> DbError
-notConstant e (SqlError _) =
-  SqlError
-    "VALUES: '\{renderSqlExpr e}' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
+notConstant e (SqlError _) = SqlError (notConstantText e)
+notConstant e (Unsupported _) = Unsupported (notConstantText e)
 notConstant _ other = other
+
+notConstantText : SqlExpr -> String
+notConstantText e =
+  "VALUES: '\{renderSqlExpr e}' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"
 
 -- The resolver that knows no columns: it is what makes `compileValue` reject a
 -- column reference inside a VALUES list.
