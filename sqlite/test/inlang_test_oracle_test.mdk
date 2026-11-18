@@ -68,7 +68,7 @@ suites = [
   ("roundtrip_test", 7),
   ("arith_rowid_test", 9),
   ("alias_test", 9),
-  ("index_decode_test", 2),
+  ("index_decode_test", 4),
   ("rowid_seek_test", 5),
   ("index_seek_test", 15),
   ("plan_test", 29),
@@ -353,7 +353,7 @@ test "sqlite/test/arith_rowid_test.mdk executed >= 9 assertions" =
 test "sqlite/test/alias_test.mdk executed >= 9 assertions" =
   floorExpectation "alias_test"
 
-test "sqlite/test/index_decode_test.mdk executed >= 2 assertions" =
+test "sqlite/test/index_decode_test.mdk executed >= 4 assertions" =
   floorExpectation "index_decode_test"
 
 test "sqlite/test/rowid_seek_test.mdk executed >= 5 assertions" =

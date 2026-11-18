@@ -2941,13 +2941,13 @@ runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, o
   do
     table <- findTable db tbl
     let lookup = planLookup tbl table
-    rawRows <- planRowCells db plan tbl table
     pred <- compileWhere lookup w
-    let kept = filter pred rawRows
-    if isAggregate gb h ob cols then
-      runGrouped lookup gb h ob cols kept
+    stage <- if isAggregate gb h ob cols then
+      groupedStage lookup gb h ob cols
     else
-      runFlat (tableMask table) lookup ob cols kept
+      flatStage (tableMask table) lookup ob cols
+    rawRows <- planRowCells db plan tbl table
+    Ok (stage (filter pred rawRows))
 
 runPipelineJoined : Db -> Select -> Result DbError (List (List Cell))
 runPipelineJoined db sel0 = do
@@ -3031,10 +3031,21 @@ runFlat : List Bool ->
   List SqlExpr ->
   List (List Cell) ->
   Result DbError (List (List Cell))
-runFlat mask lookup ob cols kept = do
+runFlat mask lookup ob cols kept =
+  map (stage => stage kept) (flatStage mask lookup ob cols)
+
+-- The projections and sort keys compiled, as a function of the kept rows: every
+-- error the statement itself can raise is raised before any row exists.
+flatStage : List Bool ->
+  Resolver ->
+  List (SqlExpr, Bool) ->
+  List SqlExpr ->
+  Result DbError (List (List Cell) -> List (List Cell))
+flatStage mask lookup ob cols = do
   projEvals <- compileProjections lookup cols
   sortKeys <- compileSortKeys lookup ob
-  Ok (flatPairs mask cols projEvals kept |> sortPairs sortKeys |> map fst)
+  Ok (kept =>
+    flatPairs mask cols projEvals kept |> sortPairs sortKeys |> map fst)
 
 -- ---------------------------------------------------------------------------
 -- The grouped path
@@ -3062,17 +3073,26 @@ runGrouped : Resolver ->
   List SqlExpr ->
   List (List Cell) ->
   Result DbError (List (List Cell))
-runGrouped lookup gb h ob cols kept = do
+runGrouped lookup gb h ob cols kept =
+  map (stage => stage kept) (groupedStage lookup gb h ob cols)
+
+-- The grouped pipeline compiled, as a function of the kept rows: every error
+-- the statement itself can raise is raised before any row exists.
+groupedStage : Resolver ->
+  List SqlExpr ->
+  Option SqlExpr ->
+  List (SqlExpr, Bool) ->
+  List SqlExpr ->
+  Result DbError (List (List Cell) -> List (List Cell))
+groupedStage lookup gb h ob cols = do
   _ <- refuseStarGroup cols
   -- 1. GROUP BY: evaluate the key expressions per raw row, bucket, sort by key.
   keyEvals <- compileProjections lookup gb
   keyColls <- collationsOf lookup gb
-  let groups = groupRows gb keyColls keyEvals kept
   -- 2. Reduce every distinct aggregate mentioned anywhere to one cell per group.
   let obExprs = map fst ob
   let aggs = collectAggs (cols ++ optionToList h ++ obExprs)
   aggEvals <- compileAggs lookup aggs
-  let synths = map ((k, rows) => k ++ map (f => f rows) aggEvals) groups
   -- 3. Rewrite the post-group expressions against the synthetic row.
   let slookup =
     synthLookup (map (operandType lookup) gb ++ map (_ => None) aggs)
@@ -3081,10 +3101,13 @@ runGrouped lookup gb h ob cols kept = do
   obR <- rewriteAllPostGroup lookup gb aggs obExprs
   -- 4. HAVING → project → ORDER BY, all over the synthetic row.
   hpred <- compileWhere slookup hR
-  let survivors = filter hpred synths
   projEvals <- compileProjections slookup colsR
   sortKeys <- compileSortKeys slookup (zipKeys obR (map snd ob))
-  Ok (pairRows colsR projEvals survivors |> sortPairs sortKeys |> map fst)
+  Ok (kept =>
+    let groups = groupRows gb keyColls keyEvals kept
+    let synths = map ((k, rows) => k ++ map (f => f rows) aggEvals) groups
+    let survivors = filter hpred synths
+    pairRows colsR projEvals survivors |> sortPairs sortKeys |> map fst)
 
 -- `SELECT *` over groups would show a row per group made of the group keys
 -- only; `sqlite3` shows an arbitrary member row of each group, which this

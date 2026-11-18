@@ -42,9 +42,11 @@ import list.{reverse}
 --   for a single equality target, is rowid order among the duplicates).
 --
 --   `Ok None` if no index serves the column, and the caller scans instead (an
---   index the catalog could not read, a form v1 does not model, serves none);
---   `Ok (Some [])` if the index has no entry equal to `target`; `Err` if the
---   index contradicts the table.
+--   index the catalog could not read, a form v1 does not model, serves none;
+--   neither does an index whose entries carry more key columns than its
+--   `CREATE INDEX` names, nor one holding a rowid outside `Int`, which the
+--   scan then reports); `Ok (Some [])` if the index has no entry equal to
+--   `target`; `Err` if the index contradicts the table.
 export
 seekByIndex : Db ->
   String ->
@@ -54,16 +56,37 @@ seekByIndex : Db ->
 seekByIndex db table column target =
   match indexServing (dbCatalog db) table column
     None => Ok None
-    Some ix => map Some (seekThrough db table ix target)
+    Some ix => seekThrough db table ix target
 
-seekThrough : Db -> String -> Index -> Cell -> Result DbError (List Row)
+seekThrough : Db ->
+  String ->
+  Index ->
+  Cell ->
+  Result DbError (Option (List Row))
 seekThrough db table ix target =
   if isNullTarget target then
-    Ok []
+    Ok (Some [])
   else do
-    indexed <- scanIndexRows db (indexName ix)
-    rowids <- matchingRowids target indexed []
-    fetchRows db table rowids []
+    served <- servedEntries db ix
+    match served
+      None => Ok None
+      Some indexed => do
+        rowids <- matchingRowids target indexed []
+        rows <- fetchRows db table rowids []
+        Ok (Some rows)
+
+-- The entries of the index, or `None` where the seek must leave the question
+-- to a scan: an entry with more key columns than the single one the catalog
+-- reads is a valid file `sqlite3` answers by the first column, and an entry
+-- whose rowid is outside `Int` is one the scan refuses with its own message.
+servedEntries : Db -> Index -> Result DbError (Option (List (List Cell, Int)))
+servedEntries db ix = match scanIndexRows db (indexName ix)
+  Ok indexed => Ok (if any (entry => length (fst entry) > 1) indexed then
+    None
+  else
+    Some indexed)
+  Err (Unsupported _) => Ok None
+  Err e => Err e
 
 -- `x = NULL` is never true in SQL, whatever the index holds.
 isNullTarget : Cell -> Bool
@@ -85,7 +108,7 @@ matchingRowids target ((keyCells, rid) :: rest) acc = do
     matchingRowids target rest acc
 
 -- The catalog serves a seek only through a single-column index, so an entry
--- with another number of keys contradicts the index's own schema.
+-- with no key column contradicts the index's own schema.
 soleKey : List Cell -> Result DbError Cell
 soleKey [k] = Ok k
 soleKey ks =

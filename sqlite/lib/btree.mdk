@@ -132,7 +132,8 @@ export
 pageType : Bytes -> Int -> Result String Int
 pageType bytes hdrOffset = byteAt bytes hdrOffset
 
--- | Whether a read failure is a rowid (of a leaf or an interior cell) whose
+-- | Whether a read failure is a rowid (of a leaf or an interior cell, or the
+--   trailing rowid of an index entry) whose
 --   varint holds a value outside `Int`'s range: a file `sqlite3` reads and
 --   this library declines, unlike a varint that is truncated.
 export
@@ -355,6 +356,8 @@ requireBytes bytes need what =
 splitIndexRecord : List Cell -> Result String (List Cell, Int)
 splitIndexRecord cells = match (init cells, last cells)
   (Some ks, Some (CInt rid)) => Ok (ks, rid)
+  (Some _, Some (CInt64 _)) =>
+    Err "index record: rowid varint: \{outOfRangeMessage}"
   (Some _, Some other) =>
     Err "index record: trailing rowid cell is not an integer (\{display other})"
   _ => Err "index record: empty record has no rowid column"
