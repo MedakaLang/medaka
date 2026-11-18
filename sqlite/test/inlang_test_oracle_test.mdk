@@ -889,7 +889,6 @@ importTable = [
       "recordfmt",
       "rowtype",
       "sqlast",
-      "sqlbuild",
       "sqlite",
       "sqltoken",
       "wideint",

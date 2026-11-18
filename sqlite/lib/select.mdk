@@ -40,7 +40,6 @@ import lib.sqlast.{
   Select(..),
   Compound(..),
   Expr(..),
-  unExpr,
   bareColumn,
   qualifiedColumn,
   columnText,
@@ -48,14 +47,9 @@ import lib.sqlast.{
   selectFromAs,
   setOpSql,
   aggFnSql,
-}
-import lib.sqlast.{cmpSql, arithSql}
-import lib.sqlbuild.{
-  eColInt, eColText, eCol, eLitI, eLitT, eEq, eLt, eGt, eAdd, eMul, eConcat,
-  eLike, eIn, eBetween, eCoalesce, eUpper, eAnd, eOr, eIsNull, eNotNull,
-  aCountStar, aSum, selectFrom, innerJoin, withWhere, withLimit, withOffset,
-  withOrderBy, withOrderByExpr, withGroupCols, withHavingPred, withDistinct,
-  withColumns, withColumnsAliased
+  cmpSql,
+  arithSql,
+  dottedCol,
 }
 import lib.sqltoken.{isPlainName}
 import lib.btree.{Row}
@@ -3118,13 +3112,13 @@ decodeCells rt (cells :: rest) acc = do
 
 -- | A simple WHERE with one comparison: the literal becomes `?` + one bind.
 --
--- > renderShow (render (withWhere (eGt (eColInt "age") (eLitI 18)) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EBin OpGt (dottedCol "age") (ELit (LInt 18))) }))
 -- "SELECT * FROM users WHERE (age > ?) ## [LInt 18]"
 --
 -- Arithmetic in a WHERE comparison renders parenthesized, inner op first; each
 -- literal is a `?` bind, ordered left-to-right (the `+` operand before the `>`).
 --
--- > renderShow (render (withWhere (eGt (eAdd (eColInt "age") (eLitI 5)) (eLitI 30)) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EBin OpGt (EArith AAdd (dottedCol "age") (ELit (LInt 5))) (ELit (LInt 30))) }))
 -- "SELECT * FROM users WHERE ((age + ?) > ?) ## [LInt 5, LInt 30]"
 --
 -- Nested AND with a NOT NULL test, plus LIMIT/OFFSET — binds are ordered
@@ -3140,56 +3134,56 @@ decodeCells rt (cells :: rest) acc = do
 --
 -- A bare select (no where/limit/offset) has empty binds.
 --
--- > renderShow (render (selectFrom "notes"))
+-- > renderShow (render (selectFromAs "notes" None))
 -- "SELECT * FROM notes ## []"
 --
 -- A table alias renders as ` AS <name>`, and a per-column output alias too; the
 -- literal is still a `?` bind, never inlined.
 --
--- > renderShow (render (withWhere (eGt (eCol "u.age") (eLitI 20)) (withColumnsAliased [(unExpr (eColText "name"), Some "who")] (selectFromAs "users" (Some "u")))))
+-- > renderShow (render ({ selectFromAs "users" (Some "u") | where_ = Some (EBin OpGt (dottedCol "u.age") (ELit (LInt 20))), columns = [dottedCol "name"], columnAliases = [Some "who"] }))
 -- "SELECT name AS who FROM users AS u WHERE (u.age > ?) ## [LInt 20]"
 --
 -- An invalid alias is rejected exactly like any other identifier.
 --
--- > renderShow (render (withColumnsAliased [(unExpr (eColText "name"), Some "bad name")] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [dottedCol "name"], columnAliases = [Some "bad name"] }))
 -- "ERR render: invalid alias: bad name"
 --
 -- An invalid identifier is rejected (never inlined).
 --
--- > renderShow (render (selectFrom "bad name"))
+-- > renderShow (render (selectFromAs "bad name" None))
 -- "ERR render: invalid table name: bad name"
 --
 -- ORDER BY ASC: clause appears after WHERE, before LIMIT/OFFSET.
 --
--- > renderShow (render (withOrderBy "age" True (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | orderBy = [(dottedCol "age", True)] }))
 -- "SELECT * FROM users ORDER BY age ASC ## []"
 --
 -- ORDER BY DESC combined with WHERE: ORDER BY follows WHERE.
 --
--- > renderShow (render (withOrderBy "age" False (withWhere (eGt (eColInt "age") (eLitI 0)) (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EBin OpGt (dottedCol "age") (ELit (LInt 0))), orderBy = [(dottedCol "age", False)] }))
 -- "SELECT * FROM users WHERE (age > ?) ORDER BY age DESC ## [LInt 0]"
 --
 -- ORDER BY before LIMIT (proves clause ordering: WHERE ORDER LIMIT OFFSET).
 --
--- > renderShow (render (withOrderBy "age" True (withLimit 5 (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | limit = Some 5, orderBy = [(dottedCol "age", True)] }))
 -- "SELECT * FROM users ORDER BY age ASC LIMIT ? ## [LInt 5]"
 --
 -- Multi-column ORDER BY: each `withOrderBy` call appends a key, so chaining
 -- `withOrderBy "age" True` then `withOrderBy "name" False` renders "age ASC,
 -- name DESC" — primary key first, comma-separated.
 --
--- > renderShow (render (withOrderBy "name" False (withOrderBy "age" True (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | orderBy = [(dottedCol "age", True), (dottedCol "name", False)] }))
 -- "SELECT * FROM users ORDER BY age ASC, name DESC ## []"
 --
 -- A 2-table INNER JOIN renders the join clause (with a qualified-column ON)
 -- before WHERE; ON binds precede WHERE binds.
 --
--- > renderShow (render (withWhere (eGt (eColInt "orders.amount") (eLitI 100)) (innerJoin "orders" (eEq (eColInt "users.id") (eColInt "orders.uid")) (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | joins = [Join { table = "orders", kind = JInner, alias = None, on = EBin OpEq (dottedCol "users.id") (dottedCol "orders.uid") }], where_ = Some (EBin OpGt (dottedCol "orders.amount") (ELit (LInt 100))) }))
 -- "SELECT * FROM users INNER JOIN orders ON (users.id = orders.uid) WHERE (orders.amount > ?) ## [LInt 100]"
 --
 -- A 3-table chained INNER JOIN renders both join clauses in order, then ORDER BY.
 --
--- > renderShow (render (withOrderBy "tc.cid" True (innerJoin "tc" (eEq (eColInt "tb.bid") (eColInt "tc.bref")) (innerJoin "tb" (eEq (eColInt "ta.aid") (eColInt "tb.aref")) (selectFrom "ta")))))
+-- > renderShow (render ({ selectFromAs "ta" None | joins = [Join { table = "tb", kind = JInner, alias = None, on = EBin OpEq (dottedCol "ta.aid") (dottedCol "tb.aref") }, Join { table = "tc", kind = JInner, alias = None, on = EBin OpEq (dottedCol "tb.bid") (dottedCol "tc.bref") }], orderBy = [(dottedCol "tc.cid", True)] }))
 -- "SELECT * FROM ta INNER JOIN tb ON (ta.aid = tb.aref) INNER JOIN tc ON (tb.bid = tc.bref) ORDER BY tc.cid ASC ## []"
 --
 -- `withDistinct` inserts `DISTINCT` right after `SELECT`; the rest of the
@@ -3197,20 +3191,20 @@ decodeCells rt (cells :: rest) acc = do
 -- ONLY affects the emitted SQL text (for the oracle/display) — execution of
 -- DISTINCT semantics goes through `queryDistinct`, not `render`/`query`.
 --
--- > renderShow (render (withOrderBy "age" True (withDistinct (selectFrom "users"))))
+-- > renderShow (render ({ selectFromAs "users" None | distinct = True, orderBy = [(dottedCol "age", True)] }))
 -- "SELECT DISTINCT * FROM users ORDER BY age ASC ## []"
 --
 -- A non-empty `withColumns` list renders `SELECT <e1>, <e2>, …` (comma-joined,
 -- each via the expr renderer) instead of `SELECT *`; column binds precede WHERE
 -- binds. Empty (`SELECT *`) is unchanged (all doctests above).
 --
--- > renderShow (render (withColumns [unExpr (eAdd (eColInt "a") (eColInt "b")), unExpr (eColText "name")] (selectFrom "t")))
+-- > renderShow (render ({ selectFromAs "t" None | columns = [EArith AAdd (dottedCol "a") (dottedCol "b"), dottedCol "name"], columnAliases = [None, None] }))
 -- "SELECT (a + b), name FROM t ## []"
 --
 -- An aggregate renders as its canonical SQL text: `count(*)` for the operand-less
 -- `EAgg FnCount None`, `sum(<expr>)` for the rest. GROUP BY follows WHERE.
 --
--- > renderShow (render (withColumns [unExpr (eColText "dept"), unExpr aCountStar] (withGroupCols ["dept"] (selectFrom "emp"))))
+-- > renderShow (render ({ selectFromAs "emp" None | groupBy = [dottedCol "dept"], columns = [dottedCol "dept", EAgg FnCount None], columnAliases = [None, None] }))
 -- "SELECT dept, count(*) FROM emp GROUP BY dept ## []"
 --
 -- Full clause order: SELECT … FROM … WHERE … GROUP BY … HAVING … ORDER BY … LIMIT.
@@ -3222,35 +3216,35 @@ decodeCells rt (cells :: rest) acc = do
 -- ORDER BY on a COMPUTED column — the retired v1 limitation. Sort keys are
 -- expressions, so they render (and carry binds) exactly like any other.
 --
--- > renderShow (render (withOrderByExpr (unExpr (eMul (eColInt "price") (eColInt "qty"))) False (selectFrom "orders")))
+-- > renderShow (render ({ selectFromAs "orders" None | orderBy = [(EArith AMul (dottedCol "price") (dottedCol "qty"), False)] }))
 -- "SELECT * FROM orders ORDER BY (price * qty) DESC ## []"
 --
 -- An aggregate over an EXPRESSION (`sum(price * qty)`) — the legacy `Agg` could
 -- only aggregate a bare column name.
 --
--- > renderShow (render (withColumns [unExpr (aSum (eMul (eColInt "price") (eColInt "qty")))] (selectFrom "orders")))
+-- > renderShow (render ({ selectFromAs "orders" None | columns = [EAgg FnSum (Some (EArith AMul (dottedCol "price") (dottedCol "qty")))], columnAliases = [None] }))
 -- "SELECT sum((price * qty)) FROM orders ## []"
 --
 -- `||` concatenation, `LIKE`, `IN`, `BETWEEN` (which renders as the AND-of-
 -- comparisons it desugars to — see the `SqlExpr` doc comment), `COALESCE`, and
 -- a scalar string function all render with their own `?`-bind literals.
 --
--- > renderShow (render (withColumns [unExpr (eConcat (eColText "first") (eLitT " "))] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [EConcat (dottedCol "first") (ELit (LText " "))], columnAliases = [None] }))
 -- "SELECT (first || ?) FROM users ## [LText  ]"
 --
--- > renderShow (render (withWhere (eLike (eColText "name") (eLitT "a%")) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (ELike (dottedCol "name") (ELit (LText "a%"))) }))
 -- "SELECT * FROM users WHERE (name LIKE ?) ## [LText a%]"
 --
--- > renderShow (render (withWhere (eIn (eColInt "age") [eLitI 20, eLitI 30]) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EIn (dottedCol "age") [ELit (LInt 20), ELit (LInt 30)]) }))
 -- "SELECT * FROM users WHERE (age IN (?, ?)) ## [LInt 20, LInt 30]"
 --
--- > renderShow (render (withWhere (eBetween (eColInt "age") (eLitI 20) (eLitI 30)) (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | where_ = Some (EAnd (EBin OpGe (dottedCol "age") (ELit (LInt 20))) (EBin OpLe (dottedCol "age") (ELit (LInt 30)))) }))
 -- "SELECT * FROM users WHERE ((age >= ?) AND (age <= ?)) ## [LInt 20, LInt 30]"
 --
--- > renderShow (render (withColumns [unExpr (eCoalesce [eColText "nick", eColText "name"])] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [ECoalesce [dottedCol "nick", dottedCol "name"]], columnAliases = [None] }))
 -- "SELECT coalesce(nick, name) FROM users ## []"
 --
--- > renderShow (render (withColumns [unExpr (eUpper (eColText "name"))] (selectFrom "users")))
+-- > renderShow (render ({ selectFromAs "users" None | columns = [EFn "UPPER" [dottedCol "name"]], columnAliases = [None] }))
 -- "SELECT upper(name) FROM users ## []"
 export
 renderShow : Result DbError (String, List Literal) -> String
@@ -3258,41 +3252,39 @@ renderShow (Err e) = "ERR \{e}"
 renderShow (Ok (sql, binds)) = "\{sql} ## \{showBinds binds}"
 
 andLimitSel : Select
-andLimitSel =
-  withOffset
-    5
-    (withLimit
-      10
-      (withWhere
-        (eAnd (eGt (eColInt "age") (eLitI 18)) (eNotNull (eColInt "email")))
-        (selectFrom "users")))
+andLimitSel = { selectFromAs "users" None |
+  where_ =
+    Some
+      (EAnd
+        (EBin OpGt (dottedCol "age") (ELit (LInt 18)))
+        (ENotNull (dottedCol "email"))),
+  limit = Some 10,
+  offset = Some 5,
+}
 
 -- `SELECT dept, count(*) FROM emp WHERE active = 1 GROUP BY dept
 --  HAVING count(*) > 2 ORDER BY count(*) DESC LIMIT 5` — every clause at once.
 topDepts : Select
-topDepts =
-  withLimit
-    5
-    (withOrderByExpr
-      (unExpr aCountStar)
-      False
-      (withHavingPred
-        (eGt aCountStar (eLitI 2))
-        (withColumns
-          [unExpr (eColText "dept"), unExpr aCountStar]
-          (withGroupCols
-            ["dept"]
-            (withWhere
-              (eEq (eColInt "active") (eLitI 1))
-              (selectFrom "emp"))))))
+topDepts = { selectFromAs "emp" None |
+  columns = [dottedCol "dept", EAgg FnCount None],
+  columnAliases = [None, None],
+  where_ = Some (EBin OpEq (dottedCol "active") (ELit (LInt 1))),
+  groupBy = [dottedCol "dept"],
+  having = Some (EBin OpGt (EAgg FnCount None) (ELit (LInt 2))),
+  orderBy = [(EAgg FnCount None, False)],
+  limit = Some 5,
+}
 
 orNullSel : Select
-orNullSel =
-  withWhere
-    (eAnd
-      (eOr (eEq (eColText "a") (eLitT "hi")) (eLt (eColInt "b") (eLitI 3)))
-      (eIsNull (eColInt "c")))
-    (selectFrom "t")
+orNullSel = { selectFromAs "t" None |
+  where_ =
+    Some
+      (EAnd
+        (EOr
+          (EBin OpEq (dottedCol "a") (ELit (LText "hi")))
+          (EBin OpLt (dottedCol "b") (ELit (LInt 3))))
+        (EIsNull (dottedCol "c"))),
+}
 
 -- Render a bind list as `[LInt 18, LInt 10]` (Debug-independent).
 showBinds : List Literal -> String
