@@ -1,7 +1,7 @@
 {- | The vendored Wycheproof vectors against their ledger, `VECTORS.toml`.
 
    The real-tree arms hash every vendored file, expect the ledger to hold
-   `vendoredFiles` rows, and expect the ledger to pin the upstream commit and
+   one row per file on disk, and expect the ledger to pin the upstream commit and
    name each file's upstream path. Three controls then show that the check
    can fail: each works over a scratch copy of the smallest real vector file
    with a ledger row taken from the real ledger, and raises exactly one
@@ -10,13 +10,15 @@
    Runs natively: it hashes every vendored file through the pure-Medaka
    SHA-256. -}
 import array.{setInPlace}
-import fs.{copyFile, mkdirAll}
+import fs.{copyFile, mkdirAll, walkFiles}
 import path.{basename}
+import string.{endsWith}
 import test.{Expectation(..), expectAll, expectEqual}
 import test_process.{underRoot, withScratchDir}
 import testkit.boundary.{Report}
 import testkit.provenance.{Row(..), checkLedger, rowsFrom}
 import testkit.scratch.{clean, ledgerRow, ledgerText, oneFinding}
+import testkit.wycheproof.{vendoredSuites}
 import toml.{Toml, getString, parse}
 
 ledgerPath : Unit -> <Env "MEDAKA_ROOT"> String
@@ -25,14 +27,25 @@ ledgerPath () = underRoot "xcrypto/test/VECTORS.toml"
 vectorsDir : Unit -> <Env "MEDAKA_ROOT"> String
 vectorsDir () = underRoot "xcrypto/test/vectors"
 
--- | How many files the ledger pins.
-vendoredFiles : Int
-vendoredFiles = 23
+-- | How many files are vendored: the files under `vectors/` on disk, which the ledger must pin one row each.
+vendoredFiles : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Int
+vendoredFiles () = map length (walkFiles (vectorsDir ()))
 
 -- # The real tree
 
 test "real tree: every vendored file is its ledger row, no findings" =
-  clean vendoredFiles (checkLedger (ledgerPath ()) (vectorsDir ()))
+  match vendoredFiles ()
+    Err e => Fail "could not walk the vendored files: \{e}" "a count" "an Err"
+    Ok n => clean n (checkLedger (ledgerPath ()) (vectorsDir ()))
+
+-- | The ledger names a `.json` row for every suite the loader's directory holds.
+test "real tree: the ledger has a .json row for each vendored suite" =
+  match ledgerRows ()
+    Err e => Fail "could not read the ledger: \{e}" "rows" "an Err"
+    Ok (_, rows) =>
+      expectEqual
+        (map (count (endsWith ".json")) (vendoredSuites ""))
+        (Ok (count (r => endsWith ".json" r.path) rows))
 
 -- | The ledger's own claims: the pinned upstream commit, and for each row the
 -- path it has in the source repository.
@@ -43,7 +56,7 @@ test "real tree: the ledger pins the upstream commit and each row's upstream pat
       expectEqual
         (Some "65ca494727a52944c204441c860b039e6786b99b")
         (getString "source.commit" doc),
-      expectEqual vendoredFiles (length rows),
+      expectEqual (vendoredFiles ()) (Ok (length rows)),
       expectEqual
         (map (r => upstreamOf r.path) rows)
         (map (r => r.upstream) rows),

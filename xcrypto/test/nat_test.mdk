@@ -202,9 +202,7 @@ test "divMod agrees with the reference over every pair and reconstructs" = eachP
   ((x, y) => match divMod x.n y.n
     None => expectEqual None (R.divMod x.w y.w)
     Some (q, r) => expectAll [
-      expectEqual
-        (map ((rq, rr) => (Some rq, Some rr)) (R.divMod x.w y.w))
-        (Some (asWhole q, asWhole r)),
+      divModAgrees x.n y.n,
       expectEqual x.n (add (mul q y.n) r),
       expectLessThan y.n r,
     ])
@@ -234,11 +232,14 @@ test "divMod of a product plus a smaller remainder recovers both" =
 -- | The big-endian bytes of the limbs `ls`, most significant first.
 limbBytes : List Int -> Bytes
 limbBytes ls =
-  B.fromArrayAssumeByteDomain
-    (arrayFromList
-      (flatMap
-        (l => [shiftRight l 16, bitAnd (shiftRight l 8) 255, bitAnd l 255])
-        ls))
+  ls
+    |> flatMap (l => [
+      shiftRight l 16,
+      bitAnd (shiftRight l 8) 255,
+      bitAnd l 255,
+    ])
+    |> arrayFromList
+    |> B.fromArrayAssumeByteDomain
 
 limbBase : Int
 limbBase = 16777216
@@ -264,11 +265,7 @@ test "the add-back (D6): u = B^n over v = 2^23 B^(n-1) + B - 1 is 1, remainder u
             "n = \{n}, shifted \{k}",
             expectAll [
               expectEqual (map (d => (one, d)) (sub u v)) (divMod u v),
-              expectEqual
-                (map
-                  ((rq, rr) => (Some rq, Some rr))
-                  (R.divMod (wholeOfNat u) (wholeOfNat v)))
-                (map ((q, r) => (asWhole q, asWhole r)) (divMod u v)),
+              divModAgrees u v,
             ],
           ))
         cases),
@@ -281,6 +278,22 @@ wholeOfNat n = match asWhole n
   Some w => w
   None => R.ofInt 0
 
+-- | `divMod u v` is the reference's quotient and remainder, or both refuse.
+divModAgrees : Nat -> Nat -> Expectation
+divModAgrees u v =
+  expectEqual
+    (map
+      ((rq, rr) => (Some rq, Some rr))
+      (R.divMod (wholeOfNat u) (wholeOfNat v)))
+    (map ((q, r) => (asWhole q, asWhole r)) (divMod u v))
+
+-- | `modPow b e m` is the reference's `b^e mod m`, or both refuse.
+modPowAgreesOn : Known -> Known -> Known -> Expectation
+modPowAgreesOn b e m =
+  expectEqual
+    (map Some (refModPow b.w e.bytes m.w))
+    (map asWhole (modPow b.n e.n m.n))
+
 {- | The two-correction pair of the module doc: `v = 2^23 B^2 + (B - 1) B`,
    `u = (2^23 - 1) B^3`. D3 estimates `B - 2` and the three-limb test lowers
    it twice; the quotient is `B - 4`, the remainder `(5B - 4) B`. -}
@@ -291,11 +304,7 @@ test "two corrections (D3): (2^23 - 1) B^3 over 2^23 B^2 + (B - 1) B" =
     expectEqual
       (Some (ofInt (limbBase - 4), ofInt ((5 * limbBase - 4) * limbBase)))
       (map ((q, r) => (Some q, Some r)) (divMod u v)),
-    expectEqual
-      (map
-        ((rq, rr) => (Some rq, Some rr))
-        (R.divMod (wholeOfNat u) (wholeOfNat v)))
-      (map ((q, r) => (asWhole q, asWhole r)) (divMod u v)),
+    divModAgrees u v,
   ]
 
 -- # modPow at 2048 bits
@@ -319,11 +328,7 @@ withLowBit bit bs =
 {- | `modPow base2040 e modulus2048` equals the reference for the exponent
    with big-endian bytes `e`; one test per exponent, so each is reported. -}
 modPowAgrees : Bytes -> Expectation
-modPowAgrees e =
-  let ex = known "e" e
-  expectEqual
-    (map Some (refModPow base2040.w ex.bytes modulus2048.w))
-    (map asWhole (modPow base2040.n ex.n modulus2048.n))
+modPowAgrees e = modPowAgreesOn base2040 (known "e" e) modulus2048
 
 test "modPow at 2048 bits agrees with the reference: e = 0" =
   modPowAgrees (B.concat [])
@@ -410,12 +415,7 @@ test "sub: a > b equals the difference read from bytes, by == and by compare" =
 test "divMod: zero, one, a < b, a = b, one limb, many limbs with top limb 1 and max" =
   let a = fromBytesBE (patternBits 21 4096)
   let b = fromBytesBE (patternBits 22 2047)
-  let byRef d =
-    expectEqual
-      (map
-        ((rq, rr) => (Some rq, Some rr))
-        (R.divMod (wholeOfNat a) (wholeOfNat d)))
-      (map ((q, r) => (asWhole q, asWhole r)) (divMod a d))
+  let byRef d = divModAgrees a d
   expectEach [
     ("divisor zero", expectEqual None (divMod a zero)),
     ("divisor one", expectEqual (Some (a, zero)) (divMod a one)),
@@ -432,10 +432,7 @@ test "modPow: m = 0, m = 1, even m, e = 0, base >= m, base 0" =
   let base = base2040
   let above = known "above" (patternBits 92 3000)
   let e = known "e" (patternBits 17 64)
-  let byRef b mm =
-    expectEqual
-      (map Some (refModPow b.w e.bytes mm.w))
-      (map asWhole (modPow b.n e.n mm.n))
+  let byRef b mm = modPowAgreesOn b e mm
   expectEach [
     ("m = 0", expectEqual None (modPow base.n e.n zero)),
     ("the odd m is odd", expectTrue (isOdd m.n)),

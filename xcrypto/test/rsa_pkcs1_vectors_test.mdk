@@ -22,38 +22,35 @@ import bytes.{Bytes}
 import bytes as B
 import lib.refusal.{Refusal(..)}
 import test.{
-  expectAll,
-  expectEach,
-  expectEqual,
-  expectNoFindings,
-  expectNotEqual,
+  expectAll, expectEach, expectEqual, expectNoFindings, expectNotEqual
+}
+import testkit.rsa_grading.{
+  expectHashMatrix,
+  expectLengthRows,
+  expectMessageRows,
+  expectValueRows,
+  gradeRsaCase,
+  hashOf,
+  keyOf,
 }
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
   Group(..),
-  Sample(..),
   SuiteRow(..),
   Verdict(..),
   countsOf,
-  entriesOf,
   gradeRows,
-  gradeRsaCase,
   gradeSuite,
   groupSha,
-  hashOf,
   hexField,
-  inClass,
-  keyOf,
-  loadCases,
-  pattern,
   rowsCases,
-  sampleOf,
   rsaKeyParts,
+  sumCounts,
+  vendoredSuites,
   zeros,
 }
-import vartime.digest.{HashAlg(..)}
-import vartime.nat.{Nat, add, fromBytesBE, one, sub, toBytesBE}
+import vartime.nat.{add, fromBytesBE, toBytesBE}
 import vartime.rsa.{
   RsaPublicKey,
   modulusBits,
@@ -160,12 +157,15 @@ allRows : Unit ->
   <FileRead, Env "MEDAKA_ROOT"> Result String (List (Group, Case))
 allRows () = rowsCases suiteRows
 
--- | The suites together hold 2330 cases: 68 valid, 9 acceptable, 2253 invalid.
-test "the nine suites together: 2330 cases, 68 valid, 9 acceptable, 2253 invalid" = expectAll
+-- | The suites together hold the sum of the rows' counts, and every vendored
+-- `rsa_signature_` suite has a row.
+test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" = expectAll
   [
-    expectEqual 9 (length suiteRows),
     expectEqual
-      (Ok Counts { total = 2330, valid = 68, acceptable = 9, invalid = 2253 })
+      (Ok (length suiteRows))
+      (map length (vendoredSuites "rsa_signature_")),
+    expectEqual
+      (Ok (sumCounts (map (r => r.counts) suiteRows)))
       (map countsOf (allRows ())),
   ]
 
@@ -314,47 +314,15 @@ test "publicKeyFromParts: an exponent that is even, below 3 or at least 2^33 is 
 
 -- # The domain table: verifyPkcs1v15
 
-sample2048 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
-sample2048 () = sampleOf "rsa_signature_2048_sha256_test.json"
+-- | The suite the signature and message rows derive from.
+sampleFile : String
+sampleFile = "rsa_signature_2048_sha256_test.json"
 
--- | The answers of `verifyPkcs1v15` over `sigs` for the sample's hash, key and message.
-answers : Sample -> List Bytes -> List Bool
-answers s sigs = map (sg => verifyPkcs1v15 s.alg s.key s.msg sg) sigs
-
--- | The sample's `k`: its signature's length.
 test "verifyPkcs1v15: a signature of length 0, k - 1, k, k + 1 (a leading zero or a trailing one)" =
-  let lengths s = answers s [
-    empty,
-    B.drop 1 s.sig,
-    s.sig,
-    B.concat [zeros 1, s.sig],
-    B.concat [s.sig, zeros 1],
-  ]
-  expectAll [
-    expectEqual
-      (Ok [False, False, True, False, False])
-      (map lengths (sample2048 ())),
-    expectEqual (Ok 256) (map (s => B.length s.sig) (sample2048 ())),
-  ]
-
--- | `x` as `k` bytes, or empty when it does not fit.
-asK : Sample -> Nat -> Bytes
-asK s x = optionOr empty (toBytesBE (B.length s.sig) x)
+  expectLengthRows verifyPkcs1v15 sampleFile
 
 test "verifyPkcs1v15: signatures of value n, n + 1, n - 1, 0, 1 and all ones are refused" =
-  let values s =
-    let n = fromBytesBE s.modulus
-    answers s [
-      asK s n,
-      asK s (add n one),
-      asK s (optionOr n (sub n one)),
-      zeros (B.length s.sig),
-      B.concat [zeros (B.length s.sig - 1), B.fromArrayAssumeByteDomain [|1|]],
-      B.fromArrayAssumeByteDomain (arrayMake (B.length s.sig) 255),
-    ]
-  expectEqual
-    (Ok [False, False, False, False, False, False])
-    (map values (sample2048 ()))
+  expectValueRows verifyPkcs1v15 sampleFile
 
 -- | The answer for the signature plus the modulus of a valid case, when that
 -- sum still fits in `k` bytes: the same value modulo `n`, not reduced.
@@ -384,42 +352,11 @@ test "verifyPkcs1v15: a valid signature plus n, where it still fits in k bytes, 
   ]
 
 test "verifyPkcs1v15: the same signature under every HashAlg is accepted only for the hash it was made with" =
-  let matrix file =
-    map
-      (s =>
-        map (a => verifyPkcs1v15 a s.key s.msg s.sig) [Sha256, Sha384, Sha512])
-      (sampleOf file)
-  expectEach [
-    (
-      "sha256",
-      expectEqual
-        (Ok [True, False, False])
-        (matrix "rsa_signature_2048_sha256_test.json"),
-    ),
-    (
-      "sha384",
-      expectEqual
-        (Ok [False, True, False])
-        (matrix "rsa_signature_3072_sha384_test.json"),
-    ),
-    (
-      "sha512",
-      expectEqual
-        (Ok [False, False, True])
-        (matrix "rsa_signature_4096_sha512_test.json"),
-    ),
-  ]
+  expectHashMatrix
+    verifyPkcs1v15
+    "rsa_signature_2048_sha256_test.json"
+    "rsa_signature_3072_sha384_test.json"
+    "rsa_signature_4096_sha512_test.json"
 
 test "verifyPkcs1v15: a message of 0 or of 300 bytes does not verify under another message's signature, and the suites hold an empty valid message" =
-  let others s =
-    map (m => verifyPkcs1v15 s.alg s.key m s.sig) [empty, pattern 9 300, s.msg]
-  let emptyMessages =
-    map
-      (inClass 0 0)
-      (andThen
-        (loadCases "rsa_signature_2048_sha256_test.json")
-        (entriesOf "msg"))
-  expectAll [
-    expectEqual (Ok [False, False, True]) (map others (sample2048 ())),
-    expectNotEqual (Ok 0) emptyMessages,
-  ]
+  expectMessageRows verifyPkcs1v15 sampleFile

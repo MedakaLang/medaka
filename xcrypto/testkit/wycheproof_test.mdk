@@ -1,4 +1,4 @@
-{- | The Wycheproof loader over the 22 vendored suites, and over synthetic ones.
+{- | The Wycheproof loader over the vendored suites, and over synthetic ones.
 
    The real-tree arm loads every suite under `xcrypto/test/vectors/wycheproof`
    and checks, per suite, that the cases found equal `numberOfTests` and that
@@ -7,9 +7,7 @@
    string is an `Err`. The last section holds the helpers the vector tests
    share, each over a synthetic suite. -}
 import bytes.{toArray}
-import bytes as B
 import fs.{walkFiles}
-import hex.{encode}
 import json.{Json(..), jArray, jObject, stringify}
 import list.{group, sort, take}
 import string.{endsWith}
@@ -19,10 +17,8 @@ import test.{
   expectErrContains,
   expectFindings,
   expectNoFindings,
+  expectNotEqual,
 }
-import test_process.{underRoot}
-import vartime.digest.{HashAlg(..)}
-import vartime.rsa.{modulusBits}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
@@ -37,23 +33,22 @@ import testkit.wycheproof.{
   entriesOf,
   flaggedCount,
   gradeRows,
-  gradeRsaCase,
   gradeWith96BitNonce,
   groupSha,
-  hashOf,
   hexField,
   inClass,
-  keyOf,
   loadCases,
   loadSuite,
   nonceBits,
   parseSuite,
   pattern,
   rsaKeyParts,
-  sampleOf,
   strided,
+  sumCounts,
   suiteCases,
+  suiteDir,
   suitePath,
+  vendoredSuites,
   validCases,
   zeros,
 }
@@ -218,9 +213,6 @@ test "hexField: valid hex is Ok, odd length and non-hex are Err" = expectAll [
 
 -- # The vendored suites
 
-suiteDir : Unit -> <Env "MEDAKA_ROOT"> String
-suiteDir () = underRoot "xcrypto/test/vectors/wycheproof"
-
 suitePaths : String -> <FileRead> Result String (List String)
 suitePaths dir = map (filter (endsWith ".json")) (walkFiles dir)
 
@@ -235,8 +227,14 @@ findingsOver : (Suite -> List String) -> List (String, Suite) -> List String
 findingsOver check suites =
   flatMap (pair => map (f => "\{fst pair}: \{f}") (check (snd pair))) suites
 
-test "real tree: 22 suites load" =
-  expectEqual (Ok 22) (map length (loadAll (suiteDir ())))
+-- | How many `.json` suites the vendored directory holds.
+vendoredJson : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Int
+vendoredJson () = map (count (endsWith ".json")) (vendoredSuites "")
+
+test "real tree: a suite loads for every .json file" = expectAll [
+  expectEqual (vendoredJson ()) (map length (loadAll (suiteDir ()))),
+  expectNotEqual (Ok 0) (vendoredJson ()),
+]
 
 test "real tree: every suite holds numberOfTests cases" =
   expectNoFindings
@@ -390,7 +388,7 @@ rsaGroups gs = map (s => s.groups) (parseSuite (suiteOfGroups 0 gs))
 keyBytes : Group -> Result String (List Int, List Int)
 keyBytes g =
   map
-    (kp => (toList (toArray (fst kp)), toList (toArray (snd kp))))
+    (kp => (fst kp |> toArray |> toList, snd kp |> toArray |> toList))
     (rsaKeyParts g)
 
 test "rsaKeyParts and groupSha read the nested publicKey and the sha of a group" =
@@ -425,102 +423,20 @@ test "rsaKeyParts: a missing key, a missing field and a malformed hex are an Err
     expectErrContains "no key \"sha\"" (andThen bare (traverse groupSha)),
   ]
 
--- # The RSA grading shared by the PKCS #1 and PSS tests
-
-test "hashOf maps the three Wycheproof hash names, and anything else is an Err" = expectAll
-  [
-    expectEqual
-      (Ok [Sha256, Sha384, Sha512])
-      (traverse hashOf ["SHA-256", "SHA-384", "SHA-512"]),
-    expectErrContains "unknown hash \"SHA-1\"" (hashOf "SHA-1"),
-  ]
-
--- | The hex of a 2048-bit odd modulus pattern with a leading `00` byte.
-modulusHex : String
-modulusHex =
-  encode
-    (B.concat [
-      B.fromArrayAssumeByteDomain [|0|],
-      B.fromArrayAssumeByteDomain
-        (arrayMakeWith 256 (i =>
-          if i == 0 then 128 else if i == 255 then 1 else 7 * i % 256)),
-    ])
-
--- | A group with the hash `sha`, a key and three cases (valid, invalid, acceptable) with `msg` and `sig` hex fields.
-rsaCasesGroup : String -> String -> String -> Json
-rsaCasesGroup sha modulus exponent = jObject [
-  ("sha", JString sha),
-  (
-    "publicKey",
-    jObject [
-      ("modulus", JString modulus),
-      ("publicExponent", JString exponent),
-    ],
-  ),
-  (
-    "tests",
-    jArray
-      (map
-        (n => jObject [
-          ("tcId", JInt n),
-          ("comment", JString "a comment"),
-          ("flags", jArray [JString "Flag"]),
-          ("result", JString ["valid", "invalid", "acceptable"][n - 1]),
-          ("msg", JString "00ff"),
-          ("sig", JString "0102"),
-        ])
-        [1, 2, 3]),
-  ),
+test "sumCounts adds each verdict's count over the suites" = expectAll [
+  expectEqual
+    Counts { total = 7, valid = 4, acceptable = 1, invalid = 2 }
+    (sumCounts [
+      Counts { total = 5, valid = 3, acceptable = 1, invalid = 1 },
+      Counts { total = 2, valid = 1, acceptable = 0, invalid = 1 },
+    ]),
+  expectEqual
+    Counts { total = 0, valid = 0, acceptable = 0, invalid = 0 }
+    (sumCounts []),
 ]
 
-rsaCaseRows : String -> String -> String -> Result String (List (Group, Case))
-rsaCaseRows sha modulus exponent =
-  map
-    suiteCases
-    (parseSuite (suiteOfGroups 3 [rsaCasesGroup sha modulus exponent]))
-
-test "keyOf: a group's key, an Err naming the refusal for a key the constructor refuses" = expectAll
+test "vendoredSuites: the vendored files whose name starts with a prefix" = expectAll
   [
-    expectEqual
-      (Ok [2048])
-      (andThen (rsaCaseRows "SHA-256" modulusHex "03") (rs =>
-        traverse (r => map modulusBits (keyOf (fst r))) (take 1 rs))),
-    expectErrContains
-      "an RSA modulus in bits"
-      (andThen (rsaCaseRows "SHA-256" "00c0ffee" "03") (rs =>
-        keyOf (fst rs[0]))),
-  ]
-
-test "gradeRsaCase: a valid case must verify, an invalid or acceptable one must not, and a group with an unknown hash is an Err" = expectAll
-  [
-    expectEqual
-      (Ok ["tcId 1: a valid signature is refused"])
-      (andThen
-        (rsaCaseRows "SHA-384" modulusHex "03")
-        (gradeRows (gradeRsaCase (a k m s => False)))),
-    expectEqual
-      (Ok [
-        "tcId 2: an invalid signature (\"a comment\") is accepted",
-        "tcId 3: an acceptable signature ([\"Flag\"]) is accepted",
-      ])
-      (andThen
-        (rsaCaseRows "SHA-512" modulusHex "03")
-        (gradeRows (gradeRsaCase (a k m s => True)))),
-    expectErrContains
-      "unknown hash"
-      (andThen
-        (rsaCaseRows "SHA-1" modulusHex "03")
-        (gradeRows (gradeRsaCase (a k m s => True)))),
-  ]
-
-test "sampleOf: the first valid case with a message of a vendored suite, with its key, message and signature; an Err for a missing suite" = expectAll
-  [
-    expectEqual
-      (Ok (Sha256, 257, 256, True))
-      (map
-        (s => (s.alg, B.length s.modulus, B.length s.sig, B.length s.msg > 0))
-        (sampleOf "rsa_pss_2048_sha256_mgf1_32_test.json")),
-    expectErrContains
-      "no_such_suite.json"
-      (map (s => s.msg) (sampleOf "no_such_suite.json")),
+    expectEqual (Ok ["x25519_test.json"]) (vendoredSuites "x25519"),
+    expectEqual (Ok []) (vendoredSuites "no_such_suite"),
   ]

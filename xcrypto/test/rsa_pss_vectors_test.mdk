@@ -13,34 +13,45 @@
    group that differs is a failure, not a skipped group.
 
    The domain table runs `verifyPss` over signatures derived from a vendored
-   valid case: lengths `k - 1`, `k + 1` (a leading zero, value preserved) and
-   a `k`-byte value at least `n`. No signature is ever made here. The file
-   reads the suites from disk and runs natively. -}
-import bytes.{Bytes}
+   valid case, through the rows `testkit.rsa_grading` shares with the PKCS #1
+   test: every length around `k`, the values `n`, `n + 1`, `n - 1`, 0, 1 and
+   all ones, the valid signature plus `n`, every `HashAlg` against every key,
+   and messages of 0 and 300 bytes. No signature is ever made here, so a
+   300-byte message is only ever refused; the suites hold an empty valid
+   message but none over 32 bytes. The file reads the suites from disk and
+   runs natively. -}
 import bytes as B
 import json.{asInt, asString, get}
-import test.{expectAll, expectEach, expectEqual, expectNoFindings}
+import test.{expectAll, expectEqual, expectNoFindings}
+import testkit.rsa_grading.{
+  answers,
+  asK,
+  expectHashMatrix,
+  expectLengthRows,
+  expectMessageRows,
+  expectValueRows,
+  gradeRsaCase,
+  hashOf,
+  sampleOf,
+  Sample(..),
+}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
   Group(..),
   Suite(..),
-  Sample(..),
   SuiteRow(..),
-  Verdict(..),
   countsOf,
-  gradeRsaCase,
   gradeSuite,
   groupSha,
-  hashOf,
   loadSuite,
   rowsCases,
-  sampleOf,
+  sumCounts,
   suitePath,
-  zeros,
+  vendoredSuites,
 }
-import vartime.digest.{HashAlg(..), digestLength}
-import vartime.nat.{add, fromBytesBE, toBytesBE}
+import vartime.digest.{digestLength}
+import vartime.nat.{add, fromBytesBE}
 import vartime.rsa.{verifyPss}
 
 -- # Grading the suites
@@ -104,12 +115,15 @@ test "rsa_pss_4096_sha384_mgf1_48_test.json: valid verify, invalid do not" =
 test "rsa_pss_4096_sha512_mgf1_64_test.json: valid verify, invalid do not" =
   gradeSuite flagNames gradeCase suiteRows[5]
 
--- | The six suites together hold 785 cases: 511 valid, 0 acceptable, 274 invalid.
-test "the six suites together: 785 cases, 511 valid, 0 acceptable, 274 invalid" = expectAll
+-- | The suites together hold the sum of the rows' counts, and every vendored
+-- `rsa_pss_` suite has a row.
+test "the suites together: the sum of the suite rows by verdict, and a row for every vendored suite" = expectAll
   [
-    expectEqual 6 (length suiteRows),
     expectEqual
-      (Ok Counts { total = 785, valid = 511, acceptable = 0, invalid = 274 })
+      (Ok (length suiteRows))
+      (map length (vendoredSuites "rsa_pss_")),
+    expectEqual
+      (Ok (sumCounts (map (r => r.counts) suiteRows)))
       (map countsOf (rowsCases suiteRows)),
   ]
 
@@ -151,59 +165,33 @@ test "every PSS group has sLen equal to the hash length and mgfSha equal to sha"
       "PSS parameters"
       (andThen (suiteGroups ()) (gs =>
         map (flatMap identity) (traverse parameterFindings gs))),
-    expectEqual (Ok 6) (map length (suiteGroups ())),
+    expectEqual (Ok (length suiteRows)) (map length (suiteGroups ())),
   ]
 
 -- # The domain table: verifyPss
 
-sample2048 : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
-sample2048 () = sampleOf "rsa_pss_2048_sha256_mgf1_32_test.json"
+-- | The suite the signature and message rows derive from.
+sampleFile : String
+sampleFile = "rsa_pss_2048_sha256_mgf1_32_test.json"
 
--- | The answers of `verifyPss` over `sigs` for the sample's hash, key and message.
-answers : Sample -> List Bytes -> List Bool
-answers s sigs = map (sg => verifyPss s.alg s.key s.msg sg) sigs
+test "verifyPss: a signature of length 0, k - 1, k, k + 1 (a leading zero or a trailing one)" =
+  expectLengthRows verifyPss sampleFile
 
-test "verifyPss: a signature of length k - 1, k, k + 1 (a leading zero) and a k-byte value of n or more" =
-  let withValues s =
-    let n = fromBytesBE s.modulus
-    let asK x = optionOr empty (toBytesBE (B.length s.sig) x)
-    answers s [
-      B.drop 1 s.sig,
-      s.sig,
-      B.concat [zeros 1, s.sig],
-      asK n,
-      asK (add (fromBytesBE s.sig) n),
-      B.fromArrayAssumeByteDomain (arrayMake (B.length s.sig) 255),
-    ]
-  expectAll [
-    expectEqual
-      (Ok [False, True, False, False, False, False])
-      (map withValues (sample2048 ())),
-    expectEqual (Ok 256) (map (s => B.length s.sig) (sample2048 ())),
-  ]
+test "verifyPss: signatures of value n, n + 1, n - 1, 0, 1 and all ones are refused" =
+  expectValueRows verifyPss sampleFile
+
+test "verifyPss: a k-byte signature that is the valid one plus n is refused" =
+  let unreduced s = asK s (add (fromBytesBE s.sig) (fromBytesBE s.modulus))
+  expectEqual
+    (Ok [False])
+    (map (s => answers verifyPss s [unreduced s]) (sampleOf sampleFile))
+
+test "verifyPss: a message of 0 or of 300 bytes does not verify under another message's signature, and the suites hold an empty valid message" =
+  expectMessageRows verifyPss sampleFile
 
 test "verifyPss: the same signature under every HashAlg is accepted only for the hash it was made with" =
-  let matrix file =
-    map
-      (s => map (a => verifyPss a s.key s.msg s.sig) [Sha256, Sha384, Sha512])
-      (sampleOf file)
-  expectEach [
-    (
-      "sha256",
-      expectEqual
-        (Ok [True, False, False])
-        (matrix "rsa_pss_2048_sha256_mgf1_32_test.json"),
-    ),
-    (
-      "sha384",
-      expectEqual
-        (Ok [False, True, False])
-        (matrix "rsa_pss_4096_sha384_mgf1_48_test.json"),
-    ),
-    (
-      "sha512",
-      expectEqual
-        (Ok [False, False, True])
-        (matrix "rsa_pss_4096_sha512_mgf1_64_test.json"),
-    ),
-  ]
+  expectHashMatrix
+    verifyPss
+    "rsa_pss_2048_sha256_mgf1_32_test.json"
+    "rsa_pss_4096_sha384_mgf1_48_test.json"
+    "rsa_pss_4096_sha512_mgf1_64_test.json"

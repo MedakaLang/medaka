@@ -220,10 +220,10 @@ test "divMod agrees with Int's quotient and remainder below 2^30, and refuses ze
 -- | A number of `n` public bytes `(seed + 11 * i) % 256`, little-endian.
 wide : Int -> Int -> Whole
 wide seed n =
-  fromBytesLE (bytesFrom (map (i => (seed + 11 * i) % 256) [0..=n - 1]))
+  map (i => (seed + 11 * i) % 256) [0..=n - 1] |> bytesFrom |> fromBytesLE
 
-{- | Dividends and divisors from one digit to 2048 bits, with all-ones and
-   power-of-two shapes. -}
+{- | Dividends and divisors from one digit to 300 bytes (2400 bits), with
+   all-ones and power-of-two shapes. -}
 dividends : List Whole
 dividends = [
   wide 1 300,

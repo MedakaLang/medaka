@@ -17,25 +17,17 @@
 import bytes.{Bytes}
 import bytes as B
 import json.{asInt, get}
-import test.{
-  Expectation,
-  expectAll,
-  expectEqual,
-  expectLessThan,
-  expectNoFindings,
-}
+import test.{Expectation, expectAll, expectEqual, expectLessThan}
 import time.{elapsedSince, monotonic}
 import testkit.wycheproof.{
   Case(..),
   Counts(..),
   Group(..),
+  SuiteRow(..),
   Verdict(..),
   caseAt,
-  countFlag,
-  countsOf,
-  gradeRows,
+  gradeSuite,
   hexField,
-  loadCases,
   pattern,
 }
 import crypto.sha256.{sha256}
@@ -87,27 +79,28 @@ gradeCase hash (g, c) = do
         []
     Acceptable => ["\{caseAt c}: this suite has no acceptable cases"])
 
--- | The counts every HMAC suite of this commit has.
-suiteCounts : Counts
-suiteCounts = Counts { total = 174, valid = 66, acceptable = 0, invalid = 108 }
+-- | The row of an HMAC suite file: both vendored suites hold 174 cases, 66
+-- `valid` (flag `Pseudorandom`) and 108 `invalid` (flag `ModifiedTag`).
+hmacRow : String -> SuiteRow
+hmacRow file =
+  let counts = Counts { total = 174, valid = 66, acceptable = 0, invalid = 108 }
+  SuiteRow {
+    file = file,
+    counts = counts,
+    flagCounts = [counts.valid, counts.invalid],
+  }
 
-gradeSuite : String ->
+gradeHmac : String ->
   (Bytes -> Bytes) ->
   <FileRead, Env "MEDAKA_ROOT"> Expectation
-gradeSuite name hash =
-  let rows = loadCases name
-  expectAll [
-    expectEqual (Ok suiteCounts) (map countsOf rows),
-    expectEqual (Ok 66) (map (countFlag "Pseudorandom") rows),
-    expectEqual (Ok 108) (map (countFlag "ModifiedTag") rows),
-    expectNoFindings name (andThen rows (gradeRows (gradeCase hash))),
-  ]
+gradeHmac file hash =
+  gradeSuite ["Pseudorandom", "ModifiedTag"] (gradeCase hash) (hmacRow file)
 
 test "every case of hmac_sha384_test.json: valid tags are MAC prefixes, invalid ones are not" =
-  gradeSuite "hmac_sha384_test.json" sha384
+  gradeHmac "hmac_sha384_test.json" sha384
 
 test "every case of hmac_sha512_test.json: valid tags are MAC prefixes, invalid ones are not" =
-  gradeSuite "hmac_sha512_test.json" sha512
+  gradeHmac "hmac_sha512_test.json" sha512
 
 -- # The selector
 

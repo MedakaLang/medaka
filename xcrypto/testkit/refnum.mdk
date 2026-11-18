@@ -86,7 +86,7 @@ timesDigits xs ys =
       (acc i => acc + xa[i] * ya[k - i])
       0
       [max 0 (k - ly + 1)..=min k (lx - 1)]
-  trimmed (carried 0 (toList (A.makeWith (lx + ly - 1) column)))
+  A.makeWith (lx + ly - 1) column |> toList |> carried 0 |> trimmed
 
 -- | `xs - ys` digit by digit, with `borrow` (0 or 1) taken from the next
 -- digit; `None` when `ys` is the larger.

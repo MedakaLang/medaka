@@ -9,18 +9,22 @@
    `valid`, `invalid` and `acceptable`, a missing or mistyped key, and a
    document that is not JSON are an `Err` naming the suite, never a default.
 
-   The last section holds what the vector tests of `lib` share when they
-   grade a vendored suite: where it lives, the counts they assert, the
-   96-bit-nonce rule for a valid case, the `Entry` they classify, and the
-   public byte patterns they feed the constructors. -}
+   The last section holds what the vector tests share when they grade a
+   vendored suite, whatever the algorithm: where it lives, the counts they
+   assert, the 96-bit-nonce rule for a valid case, the `SuiteRow` they
+   grade by, the `Entry` they classify, the RSA group's key and hash name as
+   the suite writes them, and the public byte patterns they feed the
+   constructors. It imports no verifier; the RSA grading that needs one is
+   `testkit.rsa_grading`. -}
 import bytes.{Bytes}
 import bytes as B
+import fs.{walkFiles}
 import hex.{decode}
 import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
 import test.{Expectation, expectAll, expectEqual, expectNoFindings}
+import path.{basename}
+import string.{startsWith}
 import test_process.{underRoot}
-import vartime.digest.{HashAlg(..)}
-import vartime.rsa.{RsaPublicKey, publicKeyFromParts}
 
 -- | What a suite expects of the implementation under test.
 public export data Verdict = Valid | Invalid | Acceptable deriving (Eq, Debug)
@@ -145,10 +149,24 @@ export
 aeadSuite : String
 aeadSuite = "chacha20_poly1305_test.json"
 
+-- | The directory of the vendored suite files.
+export
+suiteDir : Unit -> <Env "MEDAKA_ROOT"> String
+suiteDir () = underRoot "xcrypto/test/vectors/wycheproof"
+
 -- | The path of the vendored suite file `name`.
 export
 suitePath : String -> <Env "MEDAKA_ROOT"> String
-suitePath name = underRoot "xcrypto/test/vectors/wycheproof/\{name}"
+suitePath name = "\{suiteDir ()}/\{name}"
+
+-- | The names of the vendored files whose name starts with `prefix`.
+export
+vendoredSuites : String ->
+  <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
+vendoredSuites prefix =
+  map
+    (paths => filter (startsWith prefix) (map basename paths))
+    (walkFiles (suiteDir ()))
 
 -- | Every case of the vendored suite file `name`, with its group.
 export
@@ -197,49 +215,6 @@ export
 groupSha : Group -> Result String String
 groupSha g = required asString "an RSA group" "sha" g.params
 
--- | The `HashAlg` a Wycheproof hash name (`SHA-256`, `SHA-384`, `SHA-512`) stands for.
-export
-hashOf : String -> Result String HashAlg
-hashOf "SHA-256" = Ok Sha256
-hashOf "SHA-384" = Ok Sha384
-hashOf "SHA-512" = Ok Sha512
-hashOf other = Err "unknown hash \"\{other}\""
-
--- | The key of an RSA group, or an `Err` naming the refusal.
-export
-keyOf : Group -> Result String RsaPublicKey
-keyOf g = do
-  parts <- rsaKeyParts g
-  mapErr display (publicKeyFromParts (fst parts) (snd parts))
-
-{- | The findings of one RSA case under `verify` (a hash, a key, a message and
-   a signature): a valid signature must verify, an acceptable or invalid one
-   must not. -}
-export
-gradeRsaCase : (HashAlg -> RsaPublicKey -> Bytes -> Bytes -> Bool) ->
-  (Group, Case) ->
-  Result String (List String)
-gradeRsaCase verify (g, c) = do
-  name <- groupSha g
-  alg <- hashOf name
-  key <- keyOf g
-  msg <- hexField "msg" c.fields
-  sig <- hexField "sig" c.fields
-  let accepted = verify alg key msg sig
-  Ok (match c.verdict
-    Valid =>
-      if accepted then [] else ["\{caseAt c}: a valid signature is refused"]
-    Acceptable =>
-      if accepted then
-        ["\{caseAt c}: an acceptable signature (\{debug c.flags}) is accepted"]
-      else
-        []
-    Invalid =>
-      if accepted then
-        ["\{caseAt c}: an invalid signature (\{debug c.comment}) is accepted"]
-      else
-        [])
-
 -- | A vendored RSA suite file, its counts by verdict, and its count of each of a list of flag names.
 public export data SuiteRow = SuiteRow {
   file : String,
@@ -270,38 +245,6 @@ gradeSuite flagNames grade row =
       (map (rs => map (f => countFlag f rs) flagNames) rows),
     expectNoFindings row.file (andThen rows (gradeRows grade)),
   ]
-
--- | One valid RSA case of a vendored suite with the key it verifies under, the key's modulus bytes, the message and the signature.
-public export data Sample = Sample {
-  alg : HashAlg,
-  key : RsaPublicKey,
-  modulus : Bytes,
-  msg : Bytes,
-  sig : Bytes,
-}
-
--- | The first valid case of the suite `file` with a non-empty message, read through the loader.
-export
-sampleOf : String -> <FileRead, Env "MEDAKA_ROOT"> Result String Sample
-sampleOf file = do
-  rows <- loadCases file
-  let hasMessage r = map B.length (hexField "msg" (snd r).fields) /= Ok 0
-  row <- toResult
-    "\{file}: no valid case with a message"
-    (find (r => (snd r).verdict == Valid && hasMessage r) rows)
-  name <- groupSha (fst row)
-  alg <- hashOf name
-  key <- keyOf (fst row)
-  parts <- rsaKeyParts (fst row)
-  msg <- hexField "msg" (snd row).fields
-  sig <- hexField "sig" (snd row).fields
-  Ok Sample {
-    alg = alg,
-    key = key,
-    modulus = fst parts,
-    msg = msg,
-    sig = sig,
-  }
 
 -- | The name a finding gives `c`: `tcId` and its number.
 export
@@ -337,6 +280,16 @@ public export data Counts = Counts {
   acceptable : Int,
   invalid : Int,
 } deriving (Eq, Debug)
+
+-- | The counts of the cases of every suite whose counts are `cs` together.
+export
+sumCounts : List Counts -> Counts
+sumCounts cs = Counts {
+  total = sum (map (c => c.total) cs),
+  valid = sum (map (c => c.valid) cs),
+  acceptable = sum (map (c => c.acceptable) cs),
+  invalid = sum (map (c => c.invalid) cs),
+}
 
 export
 countsOf : List (Group, Case) -> Counts
