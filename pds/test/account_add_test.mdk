@@ -30,10 +30,12 @@ import lib.pbkdf2.{Kdf}
 import lib.repo.{repoFromBlocks}
 import lib.sign.{Sign}
 import serve.{
+  StartMode(..),
   accountAddLines,
   accountAddSpec,
   admitAccountAdd,
   admitInitAccount,
+  admitLayout,
   hostedPasswordVerifies,
   lockOutcomeText,
   newAccountFor,
@@ -53,8 +55,7 @@ import shell.account_add.{
   requireServedDid,
   runAccountAdd,
 }
-import shell.datadir.{DataDir, dataDirAt}
-import shell.dirlock.{LockOutcome(..)}
+import shell.dirlock.{LockFault(..), LockOutcome(..), RefusedAt(..)}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -69,16 +70,18 @@ import test.{
   expectEach,
   expectEqual,
   expectSatisfies,
-  expectTrue,
   fail,
 }
 import test.vector_runner.{expectInScratch}
 import scratch_support.{
+  dataOf,
+  keysOf,
   fixtureKeyHex,
   mustAccount,
   run,
   treeRows,
   treeRowsSansLock,
+  unchangedAround,
 }
 
 -- # Fixture accounts
@@ -90,6 +93,17 @@ didNew = "did:web:new.example"
 newAccount : Account
 newAccount = mustAccount didNew "new.test"
 
+-- One did:plc DID in three spellings: the tombstone's, and two that differ
+-- from it only by case.
+plcLower : String
+plcLower = "did:plc:aaaabbbbccccddddeeeeffff"
+
+plcUpper : String
+plcUpper = "did:plc:AAAABBBBCCCCDDDDEEEEFFFF"
+
+plcMixed : String
+plcMixed = "did:plc:AaaabbbbccccddddeeeeffFF"
+
 -- An account already hosted.
 alice : Account
 alice = mustAccount "did:web:alice.example" "alice.test"
@@ -100,8 +114,9 @@ alice = mustAccount "did:web:alice.example" "alice.test"
 freshObserved : AddObservation
 freshObserved = AddObservation {
   layout = Ok LayoutFresh,
-  topNames = [],
+  topNames = Ok [],
   hosted = Ok [],
+  tombstones = Ok [],
   stagingBlocked = None,
   key = True,
   password = True,
@@ -205,7 +220,13 @@ test "an unreadable layout, a legacy directory and a refused listing are refused
       (Err (LegacyLayout ["head", "blocks"]))
       (planOf { freshObserved |
         layout = Ok LayoutLegacy,
-        topNames = ["head", "blocks"],
+        topNames = Ok ["head", "blocks"],
+      }),
+    expectEqual
+      (Err (UnreadableLayout "unreadable data directory listing: no access"))
+      (planOf { freshObserved |
+        layout = Ok LayoutLegacy,
+        topNames = Err "no access",
       }),
     expectEqual
       (Err (ListingRefused "no handle"))
@@ -227,6 +248,22 @@ test "NB20: a handle equal to a hosted one ignoring case is refused, naming the 
     expectEqual
       (Err (HandleCollision "alice.test" "did:web:alice.example"))
       (planAccountAdd (mustAccount didNew "alice.test") hostingAlice),
+  ]
+
+test "T9, NX7: a deleted DID is refused naming its tombstone, in any case, and another DID's tombstone refuses nothing" = expectAll
+  [
+    expectEqual
+      (Err (AddTombstoned didNew didNew))
+      (planOf { hostingAlice | tombstones = Ok [didNew] }),
+    expectEqual
+      (Err (AddTombstoned didNew "did:web:NEW.example"))
+      (planOf { hostingAlice | tombstones = Ok ["did:web:NEW.example"] }),
+    expectEqual
+      (Ok (AddCreate createSteps))
+      (planOf { hostingAlice | tombstones = Ok ["did:web:gone.example"] }),
+    expectEqual
+      (Err (ListingRefused "not a tombstone"))
+      (planOf { hostingAlice | tombstones = Err "not a tombstone" }),
   ]
 
 test "a staged path that is not a directory, a missing key and a missing password are refused (NB8, NB23)" = expectAll
@@ -264,12 +301,12 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
 test "A1/A14: a plan made under the lock that is not the plan made before it is refused" = expectAll
   [
     expectEqual
-      (Err AddChangedWhileLocking)
+      (Err (AddLock ChangedUnderLock))
       (requireSamePlan
         (AddCreate (WriteLayout :: createSteps))
         (AddCreate createSteps)),
     expectEqual
-      (Err AddChangedWhileLocking)
+      (Err (AddLock ChangedUnderLock))
       (requireSamePlan (AddCreate createSteps) AddFinish),
     expectEqual (Ok ()) (requireSamePlan AddFinish AddFinish),
   ]
@@ -322,7 +359,7 @@ isPasswordRefused (PasswordRefused _) = True
 isPasswordRefused _ = False
 
 isLockRefused : AccountAddRefusal -> Bool
-isLockRefused (AddLockRefused _) = True
+isLockRefused (AddLock (LockNotTaken _)) = True
 isLockRefused _ = False
 
 -- Passes when `result` is a refusal of the kind `kind` names.
@@ -435,11 +472,12 @@ test "--init admits an account as account add does: an unserved did:web DID is r
 test "a start refuses a listing whose handles changed under its lock, not only its DIDs" = expectAll
   [
     expectEqual (Ok ()) (requireSameAccounts [alice] [alice]),
-    expectTrue
-      (isErr
-        (requireSameAccounts
-          [alice]
-          [mustAccount "did:web:alice.example" "renamed.test"])),
+    expectEqual
+      (Err
+        "refusing to start: data/accounts/ changed while this start was taking the data directory's lock; start again")
+      (requireSameAccounts
+        [alice]
+        [mustAccount "did:web:alice.example" "renamed.test"]),
   ]
 
 -- # The success lines
@@ -554,6 +592,18 @@ test "each account-add refusal renders to the text the operator reads" = expectE
         (accountAddRefusalMessage (AlreadyHosted didNew)),
     ),
     (
+      "AddTombstoned",
+      expectEqual
+        "\{didNew} was deleted from this server, and data/accounts/.deleted/\{didNew}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
+        (accountAddRefusalMessage (AddTombstoned didNew didNew)),
+    ),
+    (
+      "AddTombstoned, a tombstone differing only by case",
+      expectEqual
+        "\{plcMixed} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{plcLower}/; on a case-insensitive filesystem the two would be one directory, so it is not added. To host it, remove that tombstone by hand first. Nothing was written"
+        (accountAddRefusalMessage (AddTombstoned plcMixed plcLower)),
+    ),
+    (
       "HostedPasswordDiffers",
       expectEqual
         "\{didNew} is already hosted and secrets/accounts/\{didNew}/password does not verify against data/accounts/\{didNew}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
@@ -626,45 +676,66 @@ test "each account-add refusal renders to the text the operator reads" = expectE
         (accountAddRefusalMessage (CredentialFailed "no entropy")),
     ),
     (
-      "AddLockRefused",
-      expectEqual "locked" (accountAddRefusalMessage (AddLockRefused "locked")),
+      "AddLock, the lock refused",
+      expectEqual
+        "locked"
+        (accountAddRefusalMessage (AddLock (LockNotTaken "locked"))),
     ),
     (
-      "AddChangedWhileLocking",
+      "AddRefusedUnderLock",
+      expectEqual
+        "the handle new.test is already the handle of did:web:planted.example (handles compare ignoring case), and a handle names one account. Nothing but the lock was written"
+        (accountAddRefusalMessage
+          (AddRefusedUnderLock
+            (HandleCollision "new.test" "did:web:planted.example"))),
+    ),
+    (
+      "AddRefusedUnderLock, a clause",
+      expectEqual
+        "\{didNew} is already hosted (data/accounts/\{didNew}/ exists) and secrets/accounts/\{didNew}/password is not there to finish an interrupted add; there is nothing to add, and nothing but the lock was written"
+        (accountAddRefusalMessage (AddRefusedUnderLock (AlreadyHosted didNew))),
+    ),
+    (
+      "AddLock, changed under the lock",
       expectEqual
         "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-        (accountAddRefusalMessage AddChangedWhileLocking),
+        (accountAddRefusalMessage (AddLock ChangedUnderLock)),
     ),
     (
-      "AddLockLost",
+      "AddLock, lost before a step",
       expectEqual
         "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable"
         (accountAddRefusalMessage
-          (AddLockLost "data/.lock/gen.1 now holds the directory")),
+          (AddLock
+            (LockLostBeforeStep "data/.lock/gen.1 now holds the directory"))),
     ),
     (
-      "WriteFailed, writing the layout",
+      "AddLock, a step failed: writing the layout",
       expectEqual
         "writing data/layout failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed WriteLayout "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed WriteLayout "disk full"))),
     ),
     (
-      "WriteFailed, staging the account",
+      "AddLock, a step failed: staging the account",
       expectEqual
         "building the account under data/accounts/.staging/ failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed StageAccount "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed StageAccount "disk full"))),
     ),
     (
-      "WriteFailed, publishing the account",
+      "AddLock, a step failed: publishing the account",
       expectEqual
         "publishing the account under data/accounts/ failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed CommitAccount "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed CommitAccount "disk full"))),
     ),
     (
-      "WriteFailed, removing the password",
+      "AddLock, a step failed: removing the password",
       expectEqual
         "removing the password file failed: disk full. Run again to finish: every step is resumable"
-        (accountAddRefusalMessage (WriteFailed RemovePassword "disk full")),
+        (accountAddRefusalMessage
+          (AddLock (StepFailed RemovePassword "disk full"))),
     ),
   ]
 
@@ -672,12 +743,6 @@ test "each account-add refusal renders to the text the operator reads" = expectE
 
 fixturePassword : String
 fixturePassword = "correct horse battery staple\n"
-
-dataOf : String -> DataDir *
-dataOf scratch = dataDirAt "\{scratch}/data"
-
-keysOf : String -> DataDir *
-keysOf scratch = dataDirAt "\{scratch}/secrets/accounts"
 
 passwordPath : String -> Account -> String
 passwordPath scratch account =
@@ -989,14 +1054,10 @@ refusedBy : (AccountAddRefusal -> Expectation) ->
   <Clock, Exec, FileRead, FileWrite, Kdf, Rand, Sign "commit"> Expectation
 refusedBy graded account setup = expectInScratch (scratch => match (do
   () <- setup scratch
-  before <- treeRows scratch
-  let outcome = addIn scratch account
-  after <- treeRows scratch
-  Ok (outcome, before == after))
+  unchangedAround scratch (_ => addIn scratch account))
   Err message => fail message
-  Ok (Err refusal, unchanged) =>
-    expectAll [graded refusal, expectTrue unchanged]
-  Ok (Ok result, _) => fail "the run was not refused: \{debug result}")
+  Ok (Err refusal) => graded refusal
+  Ok (Ok result) => fail "the run was not refused: \{debug result}")
 
 refusedWith : AccountAddRefusal ->
   Account ->
@@ -1043,6 +1104,68 @@ test "A8: a second add of a finished account says already hosted, with both tree
   (AlreadyHosted didNew)
   newAccount
   (scratch => added scratch newAccount)
+
+test "T9: a DID whose tombstone is left from a delete is refused naming it, with both trees untouched" = refusedWith
+  (AddTombstoned didNew didNew)
+  newAccount
+  (scratch => do
+    () <- added scratch alice
+    () <- provision scratch newAccount
+    let tombstone = "\{scratch}/data/accounts/.deleted/\{didNew}"
+    () <- mkdirAll tombstone
+    writeFile "\{tombstone}/status" "deleted complete\n")
+
+-- Layout 2 hosting nobody under `scratch`, holding only the tombstone named
+-- `name`, as a delete leaves it.
+graveOnly : String -> String -> <FileWrite> Result String Unit
+graveOnly scratch name = do
+  let tombstone = "\{scratch}/data/accounts/.deleted/\{name}"
+  () <- mkdirAll tombstone
+  () <- writeFile "\{scratch}/data/layout" "2\n"
+  writeFile "\{tombstone}/status" "deleted complete\n"
+
+-- The DIDs a start with `--init` of `account` admits over `scratch` once
+-- `setup` has made it.
+initOver : String ->
+  Account ->
+  (String -> <FileRead, FileWrite> Result String Unit) ->
+  <FileRead, FileWrite> Result String (Result String (List String))
+initOver scratch account setup = do
+  () <- setup scratch
+  Ok
+    (map
+      (map accountDid)
+      (admitLayout BeforeLock (StartInit account) (dataOf scratch)))
+
+test "--init over the tombstone of the DID it would create is refused naming what is true: the account it would create and the tombstone" = expectInScratch
+  (scratch =>
+    expectEqual
+      (Ok
+        (Err
+          "--init refuses \{didNew}: this start would create \{scratch}/data/accounts/\{didNew}/, but its tombstone exists at \{scratch}/data/accounts/.deleted/\{didNew}/; remove the tombstone by hand to host the DID again"))
+      (initOver scratch newAccount (root => graveOnly root didNew)))
+
+test "--init and account add refuse a DID whose tombstone differs from it only by case, by one test, naming the tombstone" = expectEach
+  [
+    (
+      "--init",
+      expectInScratch (scratch =>
+        expectEqual
+          (Ok
+            (Err
+              "--init refuses \{plcUpper}: this start would create \{scratch}/data/accounts/\{plcUpper}/, but \{scratch}/data/accounts/.deleted/\{plcLower}/ is the tombstone of a DID that differs from it only by case, and on a case-insensitive filesystem the two would be one directory; remove the tombstone by hand to host the DID"))
+          (initOver scratch (mustAccount plcUpper "u.test") (root =>
+            graveOnly root plcLower))),
+    ),
+    (
+      "account add",
+      refusedWith (AddTombstoned plcMixed plcLower) (mustAccount
+        plcMixed
+        "v.test") (scratch => do
+        () <- provision scratch (mustAccount plcMixed "v.test")
+        graveOnly scratch plcLower),
+    ),
+  ]
 
 test "A6: a password file written since the add is refused, not removed, with both trees untouched" = refusedWith
   (HostedPasswordDiffers didNew)
@@ -1203,7 +1326,9 @@ test "A11: an add against a holder that is beating is refused without taking a g
    account has no directory. -}
 test "A14: a colliding account planted while a stale lock is waited out is refused under the lock, and nothing is added" = expectInScratch
   (scratch => expectEqual (Ok (
-    Err (HandleCollision "new.test" "did:web:planted.example"),
+    Err
+      (AddRefusedUnderLock
+        (HandleCollision "new.test" "did:web:planted.example")),
     ["gen.1"],
     False,
     True,
@@ -1225,7 +1350,7 @@ test "A14: a colliding account planted while a stale lock is waited out is refus
 
 test "A1: a layout written while a stale lock is waited out changes the plan, and the run is refused under the lock" = expectInScratch
   (scratch => expectEqual (Ok (
-    Err AddChangedWhileLocking,
+    Err (AddLock ChangedUnderLock),
     ["gen.1"],
     False,
   )) (do

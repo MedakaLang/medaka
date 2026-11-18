@@ -10,7 +10,11 @@
    can break, because its representation is private: no two accounts share a
    DID (compared exactly, since a DID's method-specific identifier is
    case-sensitive), and no two share a handle (compared case-insensitively,
-   since a handle is a domain name). -}
+   since a handle is a domain name).
+
+   `Hosting` also answers the status of every account it holds: an account
+   `hostingAdmit` admitted is `Active` until `hostingWithStatus` says
+   otherwise. -}
 
 import list.{take}
 import map as M
@@ -58,15 +62,23 @@ identifiesAccount account identifier =
   toLower identifier == toLower (accountHandle account)
     || identifier == accountDid account
 
+{- | Whether a hosted account answers for itself. A deleted account is not
+   hosted at all, so it has no constructor here. -}
+public export data AccountStatus = Active | Deactivated deriving (Eq, Debug)
+
 {- | The accounts a server hosts, each with its `Store`, the server's session
    secret, and the blob bytes held across every account. `byDid` holds the
    state; `byHandle` maps a lowercased handle to its DID so a lookup by handle
    is a map lookup, not a scan. `blobBytes` is a running sum of
    `storeBlobBytes` over `byDid`, kept by `hostingAdmit` and
-   `hostingWithStore` so reading it is O(1) however many accounts there are. -}
+   `hostingWithStore` so reading it is O(1) however many accounts there are.
+   `inactive` holds the DID of every account that is not `Active`, so an
+   account no entry names is `Active` and no admission path can forget to
+   state a status. -}
 export data Hosting = Hosting {
   byDid : M.Map String (Account, Store),
   byHandle : M.Map String String,
+  inactive : M.Map String AccountStatus,
   secret : Option SessionKey,
   blobBytes : Int,
 }
@@ -77,6 +89,7 @@ hostingEmpty : Hosting
 hostingEmpty = Hosting {
   byDid = M.Tip,
   byHandle = M.Tip,
+  inactive = M.Tip,
   secret = None,
   blobBytes = 0,
 }
@@ -116,8 +129,8 @@ hostingRefusalMessage (DidAlreadyHosted did) =
 hostingRefusalMessage (HandleAlreadyHosted handle) =
   "hosting: handle already hosted: \{handle}"
 
-{- | Host `account` with `store`. Refused when its DID is already hosted
-   (exact comparison) or its handle is (case-insensitive comparison). -}
+{- | Host `account` with `store`, `Active`. Refused when its DID is already
+   hosted (exact comparison) or its handle is (case-insensitive comparison). -}
 export
 hostingAdmit : Account -> Store -> Hosting -> Result HostingRefusal Hosting
 hostingAdmit account store hosting =
@@ -167,6 +180,25 @@ hostingWithStore account store hosting =
       blobBytes = hosting.blobBytes - storeBlobBytes old + storeBlobBytes store,
     }
     None => hosting
+
+-- | The status of a hosted account. An account that is not hosted has none to
+-- report and reads `Active`: whether it exists is what `hostingByDid` answers.
+export
+hostingStatus : Account -> Hosting -> AccountStatus
+hostingStatus account hosting =
+  optionOr Active (M.get (accountDid account) hosting.inactive)
+
+{- | Give an account that is already hosted a status. An account that is not
+   hosted is not admitted by this: the result is unchanged. -}
+export
+hostingWithStatus : Account -> AccountStatus -> Hosting -> Hosting
+hostingWithStatus account status hosting =
+  let did = accountDid account
+  if M.has did hosting.byDid then match status
+    Active => { hosting | inactive = M.delete did hosting.inactive }
+    Deactivated => { hosting | inactive = M.set did status hosting.inactive }
+  else
+    hosting
 
 -- | Every hosted account, ascending by DID.
 export

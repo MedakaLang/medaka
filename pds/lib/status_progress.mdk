@@ -1,0 +1,289 @@
+{- | A hosted account's pending status event, or a tombstone's, as a value
+   and as the `status` file's bytes, and the order a start emits every owed
+   event in.
+
+   The operator changes an account's hosting status with the server stopped,
+   and the next start announces it: `#account active=false
+   status=deactivated`; `#account active=true` followed by a `#sync` of the
+   head; or, from a deleted account's tombstone, `#account active=false
+   status=deleted`. Each announcement is written down before it is emitted,
+   the way a genesis quartet is (`lib.genesis_progress`), in a `status` file:
+   `data/accounts/<did>/status` for a hosted account and
+   `data/accounts/.deleted/<did>/status` for a tombstone. This module is
+   every decision over that value. The files are `pds/shell/layout.mdk`'s and
+   the emission is `pds/shell/genesis.mdk`'s.
+
+   The rule is genesis's (rows SF and ST of section 10 of
+   `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`): the file says
+   `<status> planned <k> <S>` before step `k` takes sequence `S`, and
+   `<status> complete` after the last step. At most one plan is open across
+   every `genesis` and `status` file, and a start resolves it before anything
+   else takes a step (`planOwed`). A status event is one or two steps, so
+   this is the only guard it has: if another account's one-step event took
+   `S`, the open plan would read `S + 1` as "emitted" and lose its event
+   with no refusal.
+
+   Pure: nothing here reads a file. -}
+
+import string.{contains, split, stripSuffix}
+import lib.event_log_record.{eventLogFirstSeq, eventLogNextSeq}
+import lib.genesis_progress.{
+  GenesisOwed(..),
+  GenesisProgress,
+  canonicalInt,
+  genesisComplete,
+  genesisDecode,
+  genesisIsOpen,
+  genesisPlan,
+  genesisUnplanned,
+  owedFromPlan,
+}
+
+{- | The hosting status a `status` file names. A hosted account is `active`
+   or `deactivated`; only a tombstone holds `deleted`. -}
+public export data StatusValue =
+  | StatusActive
+  | StatusDeactivated
+  | StatusDeleted
+  deriving (Eq, Debug)
+
+{- | The word the `status` file spells for each status, and the word an
+   operator verb's success line names it by. The words of the `#account`
+   event are the lexicon's (`lib.sync_event`), which a status maps to by
+   constructor, never by this text. -}
+export
+statusWord : StatusValue -> String
+statusWord StatusActive = "active"
+statusWord StatusDeactivated = "deactivated"
+statusWord StatusDeleted = "deleted"
+
+statusOfWord : String -> Option StatusValue
+statusOfWord "active" = Some StatusActive
+statusOfWord "deactivated" = Some StatusDeactivated
+statusOfWord "deleted" = Some StatusDeleted
+statusOfWord _ = None
+
+{- | How many events announce a status: `deactivated` and `deleted` are one
+   `#account` each; `active` is the `#account` and then a `#sync` of the
+   head, because a relay that saw the account go inactive is told where its
+   repository stands now. -}
+export
+statusSteps : StatusValue -> Int
+statusSteps StatusActive = 2
+statusSteps StatusDeactivated = 1
+statusSteps StatusDeleted = 1
+
+{- | One status's announcement: owed and not yet planned, step `k` planned at
+   sequence `S`, or announced.
+
+   The constructors are private, as `GenesisProgress`'s are: a planned value
+   is made only by `statusPlanned`, which range-checks it, so every value has
+   an encoding `statusDecode` reads back. -}
+export data StatusProgress =
+  | StatusUnplanned StatusValue
+  | StatusPlanned StatusValue Int Int
+  | StatusComplete StatusValue
+  deriving (Eq, Debug)
+
+-- | `status` is owed and no step of it has been planned.
+export
+statusUnplanned : StatusValue -> StatusProgress
+statusUnplanned = StatusUnplanned
+
+-- | `status` was announced.
+export
+statusComplete : StatusValue -> StatusProgress
+statusComplete = StatusComplete
+
+{- | What a hosted directory without a `status` file holds: active, and
+   announced by its quartet. The file is absent for every account no operator
+   verb has changed, so a start reads the absence as this value and never
+   writes a file to repair it. -}
+export
+statusAbsent : StatusProgress
+statusAbsent = StatusComplete StatusActive
+
+{- | Step `k` of `status`'s announcement planned at sequence `s`, or an error
+   naming the value out of range. -}
+export
+statusPlanned : StatusValue -> Int -> Int -> Result String StatusProgress
+statusPlanned status k s =
+  if k < 1 || k > statusSteps status then
+    Err
+      "status: step \{intToString k} is not a step of the \{statusWord status} announcement (1 to \{intToString (statusSteps status)})"
+  else if s < eventLogFirstSeq then
+    Err "status: sequence \{intToString s} precedes the log's first sequence"
+  else
+    Ok (StatusPlanned status k s)
+
+-- | The status a progress value is about.
+export
+statusValue : StatusProgress -> StatusValue
+statusValue (StatusUnplanned status) = status
+statusValue (StatusPlanned status _ _) = status
+statusValue (StatusComplete status) = status
+
+-- | Whether a step is planned and not yet known to be emitted.
+export
+statusIsOpen : StatusProgress -> Bool
+statusIsOpen (StatusPlanned _ _ _) = True
+statusIsOpen _ = False
+
+{- | The `status` file's bytes: one line ending in one LF, `<status>
+   unplanned`, `<status> planned <k> <S>` or `<status> complete`, with the
+   integers in canonical decimal. -}
+export
+statusEncode : StatusProgress -> String
+statusEncode (StatusUnplanned status) = "\{statusWord status} unplanned\n"
+statusEncode (StatusPlanned status k s) =
+  "\{statusWord status} planned \{intToString k} \{intToString s}\n"
+statusEncode (StatusComplete status) = "\{statusWord status} complete\n"
+
+{- | The progress a `status` file's bytes spell, or an error naming them.
+
+   One spelling per value, as for `genesis`: exactly one trailing LF and no
+   other CR or LF, a single space between fields, and integers that read
+   back through `intToString` unchanged. -}
+export
+statusDecode : String -> Result String StatusProgress
+statusDecode text = match stripSuffix "\n" text
+  None => Err "status: not one newline-terminated line: \{debug text}"
+  Some body =>
+    if contains "\n" body || contains "\r" body then
+      Err "status: not one newline-terminated line: \{debug text}"
+    else match split " " body
+      [word, "unplanned"] => map StatusUnplanned (statusNamed word text)
+      [word, "complete"] => map StatusComplete (statusNamed word text)
+      [word, "planned", stepText, seqText] => do
+        status <- statusNamed word text
+        match (canonicalInt stepText, canonicalInt seqText)
+          (Some k, Some s) =>
+            mapErr
+              (message => "\{message}: \{debug text}")
+              (statusPlanned status k s)
+          _ =>
+            Err
+              "status: step or sequence is not canonical decimal: \{debug text}"
+      _ => Err "status: not a status progress value: \{debug text}"
+
+statusNamed : String -> String -> Result String StatusValue
+statusNamed word text = match statusOfWord word
+  Some status => Ok status
+  None =>
+    Err
+      "status: \{debug word} is not active, deactivated or deleted: \{debug text}"
+
+{- | A hosted account's progress, from its `status` file's bytes, or from
+   their absence (`statusAbsent`). `deleted` is refused: only a tombstone
+   holds it, so a hosted directory that says it was edited by hand (row
+   SF-D2). -}
+export
+hostedStatusDecode : Option String -> Result String StatusProgress
+hostedStatusDecode None = Ok statusAbsent
+hostedStatusDecode (Some text) = do
+  progress <- statusDecode text
+  if statusValue progress == StatusDeleted then
+    Err
+      "status: \{debug text} names `deleted` in a hosted account's directory; only a tombstone under accounts/.deleted/ holds that"
+  else
+    Ok progress
+
+{- | A tombstone's progress, from its `status` file's bytes and its `genesis`
+   file's bytes, either absent.
+
+   A `deleted` value is the tombstone's own. Anything else (no file, or the
+   hosted value the commit rename carried) is derived from `genesis` (row
+   T4): an account whose quartet was announced owes `deleted`; one never
+   announced owes nothing, because a DID nobody was told about has nothing
+   to retract. Refused: undecodable bytes in either file, no `genesis` to
+   derive from (row SF-D5), and a `genesis` plan still open, which the delete
+   that made the tombstone refuses to rename over. -}
+export
+tombstoneStatus : Option String -> Option String -> Result String StatusProgress
+tombstoneStatus statusText genesisText = do
+  own <- match statusText
+    None => Ok None
+    Some text => map Some (statusDecode text)
+  match own
+    Some progress if statusValue progress == StatusDeleted => Ok progress
+    _ => match genesisText
+      None =>
+        Err
+          "status: the tombstone has no `deleted` status and no genesis file to derive one from"
+      Some text => do
+        genesis <- genesisDecode text
+        if genesis == genesisComplete then
+          Ok (StatusUnplanned StatusDeleted)
+        else if genesis == genesisUnplanned then
+          Ok (StatusComplete StatusDeleted)
+        else
+          Err
+            "status: the tombstone has no `deleted` status and its genesis plan is still open (\{debug text}), so whether its account was announced is unknown"
+
+{- | What `progress` owes, given the log's next sequence number as it will be
+   once startup recovery has run: `lib.genesis_progress`'s rule, over the
+   status's own steps.
+
+   An open plan `planned k S` owes step `k` at `S` and the step after it at
+   `S + 1`, where after the last step only the write of `complete` is owed.
+   Any other number refuses (row SF-D4): below `S` the log lost events the
+   plan saw, and past `S + 1` nothing on disk says whether step `k` was
+   emitted. -}
+export
+statusOwed : StatusProgress -> Int -> Result String GenesisOwed
+statusOwed (StatusUnplanned _) _ = Ok (GenesisOwesFrom 1)
+statusOwed (StatusComplete _) _ = Ok GenesisOwesNothing
+statusOwed (StatusPlanned status k s) next =
+  match owedFromPlan (statusSteps status) k s next
+    Some owed => Ok owed
+    None =>
+      Err
+        "status: step \{intToString k} of the \{statusWord status} announcement was planned at sequence \{intToString s}, but the event log's next sequence is \{intToString next}. Only \{intToString s} (not emitted) or \{intToString (eventLogNextSeq s)} (emitted) can follow a crash; anything else means the log or this file was replaced, so whether the step was emitted is unknown."
+
+{- | One event a start owes: what is left of an account's genesis quartet, or
+   what is left of a status announcement (a hosted account's, or a
+   tombstone's `deleted`). -}
+public export data OwedEvent a b =
+  | OwedQuartet a GenesisOwed
+  | OwedStatus b StatusValue GenesisOwed
+  deriving (Eq, Debug)
+
+{- | Every event a start owes, in the order it must emit them, decided before
+   anything is written.
+
+   The order: the one open plan, of either kind; then every quartet, in the
+   order given; then every status announcement, in the order given (ascending
+   DID in the caller, hosted accounts and tombstones together). Quartets go
+   before announcements so the last thing a relay hears for an account added
+   and deactivated before any start is the status on disk (row ST12).
+
+   `next` is the log's next sequence once recovery has run. Only the open
+   plan is compared against it: an unplanned or complete value owes the same
+   whatever the log holds. Two open plans, of any kinds, are refused
+   (row SF-D3), because whichever ran first would append at the other's
+   planned sequence. -}
+export
+planOwed : Int ->
+  List (a, GenesisProgress) ->
+  List (b, StatusProgress) ->
+  Result String (List (OwedEvent a b))
+planOwed next quartets statuses = do
+  let openStatuses = filter (row => statusIsOpen (snd row)) statuses
+  let open =
+    length openStatuses + count (row => genesisIsOpen (snd row)) quartets
+  if open > 1 then
+    Err
+      "\{intToString open} plans are open across the genesis and status files; at most one can"
+  else do
+    owedQuartets <- genesisPlan next quartets
+    first <- traverse (announcementOwed next) openStatuses
+    rest <- traverse
+      (announcementOwed next)
+      (filter (row => not (statusIsOpen (snd row))) statuses)
+    Ok (first ++ map ((a, owed) => OwedQuartet a owed) owedQuartets ++ rest)
+
+announcementOwed : Int -> (b, StatusProgress) -> Result String (OwedEvent a b)
+announcementOwed next (b, progress) =
+  map
+    (owed => OwedStatus b (statusValue progress) owed)
+    (statusOwed progress next)

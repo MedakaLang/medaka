@@ -1,5 +1,6 @@
-{- | Fixtures and helpers the layout, layout-upgrade and account-add tests
-   share: a fixture account, the signing key their scratch accounts use, a
+{- | Fixtures and helpers the layout, layout-upgrade, account-add,
+   account-status and dirlock tests share: a fixture account, the signing key
+   their scratch accounts use, the scratch data and secrets directories, a
    spawn that must exit 0, and a byte-for-byte digest of a directory tree. -}
 
 import bytes as B
@@ -9,6 +10,7 @@ import hex.{encode}
 import list.{sort}
 import string.{contains, endsWith, stripPrefix, unwords}
 import lib.hosting.{Account, makeAccount}
+import shell.datadir.{DataDir, dataDirAt}
 import test_process.{boundedVerb}
 
 -- | The account `did` with `handle`; a fixture that does not admit panics.
@@ -16,6 +18,16 @@ export
 mustAccount : String -> String -> Account
 mustAccount did handle =
   resultOrPanic "scratch_support: fixture account" (makeAccount did handle)
+
+-- | The data directory under the scratch directory `scratch`.
+export
+dataOf : String -> DataDir *
+dataOf scratch = dataDirAt "\{scratch}/data"
+
+-- | The directory every account's secrets live under in `scratch`.
+export
+keysOf : String -> DataDir *
+keysOf scratch = dataDirAt "\{scratch}/secrets/accounts"
 
 -- | A test-only signing key; every scratch account signs with it.
 export
@@ -44,6 +56,16 @@ export
 treeRowsSansLock : String -> <FileRead> Result String (List String)
 treeRowsSansLock root =
   rowsUnder root (rel => not (endsWith "/.lock" rel || contains "/.lock/" rel))
+
+{- | `action`'s answer, with every path under `scratch` compared around it: an
+   `Err` when anything moved, the lock included. -}
+export
+unchangedAround : String -> (Unit -> <e> a) -> <FileRead | e> Result String a
+unchangedAround scratch action = do
+  before <- treeRows scratch
+  let answer = action ()
+  after <- treeRows scratch
+  if before == after then Ok answer else Err "the tree under \{scratch} changed"
 
 rowsUnder : String -> (String -> Bool) -> <FileRead> Result String (List String)
 rowsUnder root keep = do

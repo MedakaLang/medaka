@@ -117,13 +117,14 @@ suites =
       ("lexicon_write_test", (21, NativeCapability)),
       -- these two spawn the compiler, and the interpreter binds no subprocess extern
       ("authority_pins_test", (14, NativeCapability)),
-      ("sandbox_agreement_test", (9, NativeCapability)),
+      ("sandbox_agreement_test", (13, NativeCapability)),
       ("hosting_test", (13, Eval)),
       ("addressing_test", (17, Eval)),
       -- builds two repositories through `buildCommit`, which the interpreter binds no extern for
       ("account_isolation_test", (18, NativeCapability)),
       ("service_signer_test", (6, NativeSpeed)),
       ("genesis_progress_test", (22, Eval)),
+      ("status_progress_test", (25, Eval)),
       -- spawns mktemp and rm for its scratch directories and builds a
       -- repository through `buildCommit`
       ("layout_test", (12, NativeCapability)),
@@ -132,9 +133,13 @@ suites =
       ("layout_upgrade_test", (37, NativeCapability)),
       -- spawns mktemp, rm, chmod and a background sh for its scratch
       -- directories, and signs a genesis commit through `buildCommit`
-      ("account_add_test", (49, NativeCapability)),
+      ("account_add_test", (51, NativeCapability)),
+      -- spawns mktemp, rm, ln and a background sh for its scratch directories
+      ("account_status_test", (38, NativeCapability)),
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
+      -- spawns mktemp and rm for its scratch directories
+      ("dirlock_test", (5, NativeCapability)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
 
@@ -343,6 +348,7 @@ libExempt = [
   ("server_core", "0 assertions"),
   ("sha1", "0 assertions"),
   ("sign", "0 assertions"),
+  ("status_progress", "0 assertions"),
   ("store", "0 assertions"),
   ("sync_event", "0 assertions"),
   ("tid", "0 assertions"),
@@ -359,6 +365,7 @@ libExempt = [
   ("layout", "0 assertions"),
   ("layout_upgrade", "0 assertions"),
   ("account_add", "0 assertions"),
+  ("account_status", "0 assertions"),
   ("persist", "0 assertions"),
   ("rows", "0 assertions"),
   ("server", "0 assertions"),
@@ -627,17 +634,26 @@ test "pds/test/service_signer_test.mdk executed >= 6 assertions" =
 test "pds/test/genesis_progress_test.mdk executed >= 22 assertions" =
   floorExpectation "genesis_progress_test"
 
+test "pds/test/status_progress_test.mdk executed >= 25 assertions" =
+  floorExpectation "status_progress_test"
+
 test "pds/test/layout_test.mdk executed >= 12 assertions" =
   floorExpectation "layout_test"
 
 test "pds/test/layout_upgrade_test.mdk executed >= 37 assertions" =
   floorExpectation "layout_upgrade_test"
 
-test "pds/test/account_add_test.mdk executed >= 49 assertions" =
+test "pds/test/account_add_test.mdk executed >= 51 assertions" =
   floorExpectation "account_add_test"
+
+test "pds/test/account_status_test.mdk executed >= 38 assertions" =
+  floorExpectation "account_status_test"
 
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =
   floorExpectation "genesis_test"
+
+test "pds/test/dirlock_test.mdk executed >= 5 assertions" =
+  floorExpectation "dirlock_test"
 
 test "pds/test/field_test.mdk executed >= 30 assertions" =
   floorExpectation "field_test"
@@ -711,7 +727,7 @@ test "pds/test/lexicon_write_test.mdk executed >= 21 assertions" =
 test "pds/test/authority_pins_test.mdk executed >= 14 assertions" =
   floorExpectation "authority_pins_test"
 
-test "pds/test/sandbox_agreement_test.mdk executed >= 9 assertions" =
+test "pds/test/sandbox_agreement_test.mdk executed >= 13 assertions" =
   floorExpectation "sandbox_agreement_test"
 
 -- # Non-vacuity

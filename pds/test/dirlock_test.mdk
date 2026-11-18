@@ -1,0 +1,106 @@
+{- | `shell.dirlock`: what a verb's run under the data lock stops on. The
+   lock-and-beat tail the account verbs share, `applyBeating`, applies each
+   step behind a beat, so a lock another process superseded stops the run
+   before the next write, and a failed step names itself.
+
+   Native: the scratch directories are made and removed by spawning mktemp
+   and rm, which the interpreter does not bind. -}
+
+import fs.{mkdirAll}
+import list.{sort}
+import string.{startsWith}
+import shell.dirlock.{
+  LockFault(..),
+  LockOutcome(..),
+  acquireBeating,
+  applyBeating,
+  lockFaultDetail,
+  lockFaultMessage,
+}
+import test.{expectEqual}
+import test.vector_runner.{expectInScratch}
+import scratch_support.{dataOf}
+
+-- Apply step `n` by writing a marker file named for it; step `failing` fails
+-- instead.
+markStep : String -> Int -> Int -> <FileWrite> Result String Unit
+markStep scratch failing n =
+  if n == failing then
+    Err "disk full"
+  else
+    writeFile "\{scratch}/data/step-\{intToString n}" ""
+
+-- The markers written, by name.
+markersOf : String -> <FileRead> Result String (List String)
+markersOf scratch = do
+  names <- listDir "\{scratch}/data"
+  Ok (sort (filter (startsWith "step-") names))
+
+-- Whether the run stopped on a lock lost before a step.
+lostBeforeStep : Result (LockFault step) a -> Bool
+lostBeforeStep (Err (LockLostBeforeStep _)) = True
+lostBeforeStep _ = False
+
+test "every step is applied behind a beat, in order, while the lock is held" = expectInScratch
+  (scratch => expectEqual (Ok (
+    LockAcquired,
+    Ok [(), (), ()],
+    ["step-1", "step-2", "step-3"],
+  )) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, outcome) <- mapErr
+      lockFaultDetail
+      (acquireBeating False (dataOf scratch))
+    let applied = applyBeating lock (markStep scratch 0) [1, 2, 3]
+    markers <- markersOf scratch
+    Ok (outcome, applied, markers)))
+
+test "a lock another process superseded stops the run before the first write" = expectInScratch
+  (scratch => expectEqual (Ok (True, [])) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    () <- mkdirAll "\{scratch}/data/.lock/gen.5"
+    let applied = applyBeating lock (markStep scratch 0) [1, 2]
+    markers <- markersOf scratch
+    Ok (lostBeforeStep applied, markers)))
+
+test "a lock lost between two steps stops the run before the second" = expectInScratch
+  (scratch => expectEqual (Ok (True, ["step-1"])) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    let supersedeAfterFirst =
+      step => do
+        () <- markStep scratch 0 step
+        mkdirAll "\{scratch}/data/.lock/gen.5"
+    let applied = applyBeating lock supersedeAfterFirst [1, 2]
+    markers <- markersOf scratch
+    Ok (lostBeforeStep applied, markers)))
+
+test "a step that fails names itself and stops the run after it" = expectInScratch
+  (scratch => expectEqual (Ok (Err (StepFailed 2 "disk full"), ["step-1"])) (do
+    () <- mkdirAll "\{scratch}/data"
+    (lock, _) <- mapErr lockFaultDetail (acquireBeating False (dataOf scratch))
+    let applied = applyBeating lock (markStep scratch 2) [1, 2, 3]
+    markers <- markersOf scratch
+    Ok (applied, markers)))
+
+test "a fault renders as the verb prints it, and its detail without the wording" =
+  expectEqual
+    [
+      "data/.lock/gen.1 now holds the directory; stopped before the next write. Run again once the other process is gone: every step is resumable",
+      "step 3 failed: disk full. Run again to finish: every step is resumable",
+      "locked",
+      "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again",
+      "disk full",
+    ]
+    [
+      lockFaultMessage
+        (n => "step \{intToString n}")
+        (LockLostBeforeStep "data/.lock/gen.1 now holds the directory"),
+      lockFaultMessage
+        (n => "step \{intToString n}")
+        (StepFailed 3 "disk full"),
+      lockFaultMessage (n => "step \{intToString n}") (LockNotTaken "locked"),
+      lockFaultMessage (n => "step \{intToString n}") ChangedUnderLock,
+      lockFaultDetail (StepFailed 3 "disk full"),
+    ]

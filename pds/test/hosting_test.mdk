@@ -10,6 +10,7 @@
 import test.{expectAll, expectEqual, expectTrue}
 import lib.hosting.{
   Account,
+  AccountStatus(..),
   Hosting,
   accountDid,
   accountHandle,
@@ -24,8 +25,10 @@ import lib.hosting.{
   hostingEmpty,
   hostingRefusalMessage,
   hostingServerSecret,
+  hostingStatus,
   hostingSize,
   hostingWithServerSecret,
+  hostingWithStatus,
   hostingWithStore,
 }
 import json.{Json(..), jObject}
@@ -256,9 +259,7 @@ walkPages limit hosting = go None
       [] => []
       page =>
         let dids = map accountDid page
-        match last dids
-          None => dids
-          Some lastDid => dids ++ go (Some lastDid)
+        dids ++ go (last dids)
 
 prop "walking every page with any limit visits each hosted DID exactly once, ascending" (walk : (Int, List (Int, Int))) =
   let (limit, ops) = walk
@@ -341,3 +342,53 @@ test "the running blob total moves by exactly the difference a replacement makes
     expectEqual (storeBlobBytes (blobStore 3)) (hostingBlobBytes shrunk),
     expectEqual 0 (hostingBlobBytes hostingEmpty),
   ]
+
+-- # Each account's status
+
+test "an admitted account is Active, and so is one that is not hosted" = expectAll
+  [
+    expectEqual Active (hostingStatus alice (hostingOne alice plainStore)),
+    expectEqual Active (hostingStatus bob (hostingOne alice plainStore)),
+    expectEqual Active (hostingStatus alice hostingEmpty),
+  ]
+
+test "a status is set per account and changes no other account" =
+  let down = hostingWithStatus bob Deactivated both
+  expectAll [
+    expectEqual Active (hostingStatus alice down),
+    expectEqual Deactivated (hostingStatus bob down),
+    expectEqual Active (hostingStatus bob (hostingWithStatus bob Active down)),
+  ]
+
+test "a status leaves the lookups, the order, the size and the blob total as they were" =
+  let down = hostingWithStatus bob Deactivated both
+  expectAll [
+    expectEqual
+      (map accountDid (hostingAccounts both))
+      (map accountDid (hostingAccounts down)),
+    expectEqual (hostingSize both) (hostingSize down),
+    expectEqual (hostingBlobBytes both) (hostingBlobBytes down),
+    expectEqual
+      "did:plc:bobaccount"
+      (didOf (hostingByDid "did:plc:bobaccount" down)),
+    expectEqual
+      "did:plc:bobaccount"
+      (didOf (hostingByHandle "BOB.example" down)),
+    expectEqual
+      "did:plc:bobaccount"
+      (didOf (hostingByIdentifier "bob.example" down)),
+  ]
+
+test "a status given to an account that is not hosted admits nothing and is not remembered" =
+  let down = hostingWithStatus bob Deactivated (hostingOne alice plainStore)
+  let later = admitted (hostingAdmit bob plainStore down)
+  expectAll [
+    expectEqual 1 (hostingSize down),
+    expectEqual Active (hostingStatus bob later),
+  ]
+
+test "replacing an account's store keeps its status" =
+  let down = hostingWithStatus alice Deactivated (hostingOne alice plainStore)
+  expectEqual
+    Deactivated
+    (hostingStatus alice (hostingWithStore alice markedStore down))

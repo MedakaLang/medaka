@@ -338,6 +338,35 @@ asleep or otherwise unavailable:
   the service is healthy and acknowledged, by
   [Adding an account](PDS-DEPLOY.md#adding-an-account), in a maintenance
   window.
+- **To take one account out of service during an incident, deactivate it;
+  do not delete it.** `pdsd account deactivate --did <did>`, run with the
+  service stopped ([Deactivating or deleting an
+  account](PDS-DEPLOY.md#deactivating-or-deleting-an-account)), leaves every
+  other account serving, keeps the account's directory and key as they were,
+  and `activate` undoes it. The service is down for the stop and the start, so
+  weigh that against the account's exposure. `delete` removes the content and
+  the signing key and cannot be undone except from a backup.
+- **A start that refuses naming a `status` file** (`serve:
+  data/accounts/<did>/status: status: …`) found a file no verb and no start
+  wrote: it was edited by hand or came from another tree. The refusal is made
+  before anything is written, and it stops every hosted account. What to put
+  in its place depends on what the account should be, because an absent
+  `status` means an active account that owes no event:
+  - Should be **deactivated**: remove the file, start, and run `account
+    deactivate` again, which emits the event.
+  - Should be **active**: write `active unplanned` and a newline into it; do
+    not remove it. If the file was an `active planned …` left by an
+    activation, relays were told `deactivated` and are owed the activation;
+    with the file removed the start emits nothing, the account is served as
+    active while relays still believe it deactivated, and `account activate`
+    answers `already active; nothing was written`. With `active unplanned`
+    the next start emits `#account` active and a `#sync` of its head once,
+    and the one after emits nothing.
+  - A tombstone's file (`data/accounts/.deleted/<did>/status`) is not
+    removed: write `deleted unplanned` and a newline into it. Not `deleted
+    complete`: that records the `deleted` event as announced, so if the
+    tombstone still owed it no relay is ever told. With `deleted unplanned`
+    the next start emits it once, at worst repeating one a relay already has.
 
 ## 6a. Assume breach: the box is compromised
 

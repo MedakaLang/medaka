@@ -21,7 +21,13 @@
    - `ServerWide`: nobody.
 
    A refusal for an address that names nobody carries the bytes the seam's
-   callers pin in `pds/test/addressing_test.mdk`. -}
+   callers pin in `pds/test/addressing_test.mdk`.
+
+   An account that is hosted but not active is decided here too, once, from
+   the route's own declaration (`InactiveAnswer`): a route that answers for
+   it gets the account, and every other route is refused before any handler
+   runs. `inactiveRefusal` is that decision, and it is the only place one is
+   taken. -}
 
 import http.{QueryParam, Response}
 import json.{Json(..), get}
@@ -37,12 +43,14 @@ import string.{
 import lib.atsyntax.{validateAtIdentifier, validateDid}
 import lib.hosting.{
   Account,
+  AccountStatus(..),
   Hosting,
   accountDid,
   hostingByDid,
   hostingByHandle,
   hostingByIdentifier,
   hostingServerSecret,
+  hostingStatus,
 }
 import lib.request_fields.{
   invalidAtIdentifier,
@@ -54,12 +62,15 @@ import lib.request_fields.{
 import lib.store.{Store}
 import lib.xrpc.{
   Addressing(..),
+  InactiveAnswer(..),
   WellKnown(..),
   XrpcCall(..),
+  accountDeactivatedResponse,
   authenticationRequiredResponse,
   invalidRequestResponse,
   noSessionSecretResponse,
   notServedHereResponse,
+  repoDeactivatedResponse,
 }
 
 {- | What the seam does next with a routed call: hand an account handler the
@@ -77,21 +88,68 @@ public export data Addressed =
    it carried exactly one. `pdsHost` is this server's own hostname. -}
 export
 address : Addressing ->
+  InactiveAnswer ->
   Option String ->
   Option String ->
   String ->
   Hosting ->
   XrpcCall ->
   Addressed
-address BySubject subject _ _ hosting call = addressSubject subject hosting call
-address ByRepoParam _ _ _ hosting call =
+address addressing inactive subject host pdsHost hosting call =
+  match addressNamed addressing subject host pdsHost hosting call
+    ToAccount account store =>
+      let status = hostingStatus account hosting
+      match inactiveRefusal addressing inactive status account
+        Some response => Unaddressed response
+        None => ToAccount account store
+    other => other
+
+addressNamed : Addressing ->
+  Option String ->
+  Option String ->
+  String ->
+  Hosting ->
+  XrpcCall ->
+  Addressed
+addressNamed BySubject subject _ _ hosting call =
+  addressSubject subject hosting call
+addressNamed ByRepoParam _ _ _ hosting call =
   fromResult (addressRepoParam hosting call)
-address ByDidParam _ _ _ hosting call =
+addressNamed ByDidParam _ _ _ hosting call =
   fromResult (addressDidParam hosting call)
-address ByLogin _ _ _ hosting call = fromResult (addressLogin hosting call)
-address ByHost _ host pdsHost hosting call =
+addressNamed ByLogin _ _ _ hosting call = fromResult (addressLogin hosting call)
+addressNamed ByHost _ host pdsHost hosting call =
   addressHost host pdsHost hosting call
-address ServerWide _ _ _ _ _ = ToServer
+addressNamed ServerWide _ _ _ _ _ = ToServer
+
+{- | The refusal a route owes a request that names `account`, or `None` when
+   the route answers for it.
+
+   An `Active` account is never refused, and a route declared to answer for an
+   inactive account (`AnswersWhenInactive`) is not refused for one. Every
+   other route is, and what it is refused with depends on how the route names
+   its account: a gated route, where the credential is the caller's own, is
+   `AccountDeactivated` (401); a public read of someone's repository is
+   `RepoDeactivated` (400). A route that names no account (`ServerWide`) or is
+   addressed by `Host` is not refused: nothing it answers is hosting. -}
+export
+inactiveRefusal : Addressing ->
+  InactiveAnswer ->
+  AccountStatus ->
+  Account ->
+  Option Response
+inactiveRefusal _ _ Active _ = None
+inactiveRefusal _ AnswersWhenInactive Deactivated _ = None
+inactiveRefusal BySubject RefusesWhenInactive Deactivated _ =
+  Some accountDeactivatedResponse
+inactiveRefusal ByLogin RefusesWhenInactive Deactivated _ =
+  Some accountDeactivatedResponse
+inactiveRefusal ByRepoParam RefusesWhenInactive Deactivated account =
+  Some (repoDeactivatedResponse (accountDid account))
+inactiveRefusal ByDidParam RefusesWhenInactive Deactivated account =
+  Some (repoDeactivatedResponse (accountDid account))
+inactiveRefusal ByHost RefusesWhenInactive Deactivated _ = None
+inactiveRefusal ServerWide RefusesWhenInactive Deactivated _ = None
 
 fromResult : Result Response (Account, Store) -> Addressed
 fromResult (Ok (account, store)) = ToAccount account store

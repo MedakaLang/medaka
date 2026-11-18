@@ -54,22 +54,36 @@ import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.hosting.{Account, accountDid, accountHandle}
 import shell.datadir.{DataDir(..)}
-import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
+import shell.dirlock.{
+  LockFault(..),
+  LockOutcome,
+  RefusedAt(..),
+  acquireBeating,
+  applyBeating,
+  lockFaultMessage,
+  writtenClause,
+  writtenSentence,
+}
 import shell.layout.{
+  AccountCollision(..),
   Layout(..),
+  accountCollision,
   accountDataDir,
   accountKeyIn,
   accountPasswordIn,
   accountSecretsIn,
+  accountsDirIn,
   commitAccount,
-  didCaseCollision,
-  handleCollision,
   handleKey,
   hostedAccounts,
   layoutNames,
+  sameDidIn,
+  tombstoneDid,
+  tombstonesIn,
   readLayout,
   stageAccount,
-  stagingName,
+  stagedAccountDirIn,
+  stagingDirIn,
   writeLayout,
 }
 import list.{head}
@@ -83,9 +97,12 @@ public export data AddStep =
   | RemovePassword
   deriving (Eq, Debug)
 
--- | Why an account cannot be added. Each refusal before `AddLockRefused` is
--- made with nothing written; the ones after it leave the lock generation the
--- run took, and `WriteFailed` and `AddLockLost` the steps before them.
+-- | Why an account cannot be added. Each refusal before `AddLock` is made with
+-- nothing written; `AddLock` carries a refusal of the lock, and the ones
+-- after it leave the lock generation the run took, and `StepFailed` and
+-- `LockLostBeforeStep` the steps before them. `AddRefusedUnderLock` is a
+-- refusal of the plan made under the lock, which says that the lock was
+-- written.
 public export data AccountAddRefusal =
   | AddUsage String
   | AddAccountInvalid String
@@ -97,6 +114,7 @@ public export data AccountAddRefusal =
   | LegacyLayout (List String)
   | ListingRefused String
   | AlreadyHosted String
+  | AddTombstoned String String
   | HostedPasswordDiffers String
   | HostedHandleDiffers String String String
   | HostedCredentialRefused String
@@ -109,10 +127,8 @@ public export data AccountAddRefusal =
   | PasswordRefused String
   | GenesisFailed String
   | CredentialFailed String
-  | AddLockRefused String
-  | AddChangedWhileLocking
-  | AddLockLost String
-  | WriteFailed AddStep String
+  | AddRefusedUnderLock AccountAddRefusal
+  | AddLock (LockFault AddStep)
   deriving (Eq, Debug)
 
 {- | What an add has to do: create the account with these steps, or finish
@@ -143,14 +159,16 @@ data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
 
 {- | What the data directory and the account's secrets hold, as far as the
    plan reads them. `topNames` is read only for a legacy directory, and
-   `hosted` only for a layout-2 one. `stagingBlocked` names a path the staged
+   `hosted` and `tombstones` (the DIDs under `accounts/.deleted/`) only for
+   a layout-2 one. `stagingBlocked` names a path the staged
    build needs as a directory and finds as something else. `hostedPassword`
    is checked only when the account is already hosted and its password file
    is present: whether that file verifies against the stored credential. -}
 public export data AddObservation = AddObservation {
   layout : Result String Layout,
-  topNames : List String,
+  topNames : Result String (List String),
   hosted : Result String (List Account),
+  tombstones : Result String (List String),
   stagingBlocked : Option String,
   key : Bool,
   password : Bool,
@@ -182,11 +200,20 @@ export
 planAccountAdd : Account -> AddObservation -> Result AccountAddRefusal AddPlan
 planAccountAdd account o = do
   layout <- mapErr UnreadableLayout o.layout
-  () <- if layout == LayoutLegacy then Err (LegacyLayout o.topNames) else Ok ()
+  () <- if layout == LayoutLegacy then do
+    names <- mapErr
+      (message =>
+        UnreadableLayout "unreadable data directory listing: \{message}")
+      o.topNames
+    Err (LegacyLayout names)
+  else
+    Ok ()
   hosted <- mapErr ListingRefused o.hosted
+  tombstones <- mapErr ListingRefused o.tombstones
   match find (other => accountDid other == accountDid account) hosted
     Some stored => hostedPlan account stored o
     None => do
+      () <- refuseTombstone account tombstones
       () <- refuseCollision account hosted
       () <- match o.stagingBlocked
         Some path => Err (StagingNotDirectory path)
@@ -224,14 +251,35 @@ hostedPlan account stored o = match o.hostedPassword
   None => Err (AlreadyHosted (accountDid account))
 
 -- The two collisions `hostedAccounts` refuses at the next start, checked for
--- the listing plus this account (NB6, NB20).
+-- the listing plus this account by the same function (NB6, NB20).
 refuseCollision : Account -> List Account -> Result AccountAddRefusal Unit
-refuseCollision account hosted = match didCaseCollision account hosted
-  Some other => Err (DidCaseCollision (accountDid account) (accountDid other))
-  None => match handleCollision account hosted
-    Some other =>
-      Err (HandleCollision (accountHandle account) (accountDid other))
+refuseCollision account hosted = match accountCollision (account :: hosted)
+  Some (CaseCollision a b) =>
+    Err
+      (DidCaseCollision
+        (accountDid account)
+        (accountDid (partnerOf account a b)))
+  Some (SharedHandle a b) =>
+    Err
+      (HandleCollision
+        (accountHandle account)
+        (accountDid (partnerOf account a b)))
+  None => Ok ()
+
+-- A deleted account's DID is never hosted again by an add: its tombstone
+-- stays until the operator removes it by hand, and one equal to the DID
+-- ignoring case would be the same directory on a case-insensitive
+-- filesystem.
+refuseTombstone : Account -> List String -> Result AccountAddRefusal Unit
+refuseTombstone account tombstones =
+  let did = accountDid account
+  match sameDidIn did tombstones
+    Some name => Err (AddTombstoned did name)
     None => Ok ()
+
+-- The one of a colliding pair that is not `account`.
+partnerOf : Account -> Account -> Account -> Account
+partnerOf account a b = if accountDid a == accountDid account then b else a
 
 {- | The plan made under the lock must be the one made before it. What was
    built before the lock was built for that plan, and a directory that
@@ -240,7 +288,7 @@ refuseCollision account hosted = match didCaseCollision account hosted
 export
 requireSamePlan : AddPlan -> AddPlan -> Result AccountAddRefusal Unit
 requireSamePlan before under =
-  if under == before then Ok () else Err AddChangedWhileLocking
+  if under == before then Ok () else Err (AddLock ChangedUnderLock)
 
 {- | Refuse a `did:web` DID whose document no request can reach
    (`unservedDidWeb`). Pure, so it is made before the key, the password and
@@ -268,23 +316,25 @@ observeAccountAdd place verify =
   let hosted = match layout
     Ok LayoutAccounts => hostedAccounts dir
     _ => Ok []
+  let tombstones = match hosted
+    Ok accounts => map (map tombstoneDid) (tombstonesIn dir accounts)
+    Err _ => Ok []
   let password = fileExists (accountPasswordIn keys account)
   let listed = match hosted
     Ok accounts => elem (accountDid account) (map accountDid accounts)
     Err _ => False
-  let blocked = filterMap (nonDirectoryUnder dir) [
-    "accounts",
-    "accounts/\{stagingName}",
-    "accounts/\{stagingName}/\{accountDid account}",
+  let blocked = filterMap nonDirectory [
+    accountsDirIn dir,
+    stagingDirIn dir,
+    stagedAccountDirIn dir account,
   ]
   AddObservation {
     layout = layout,
     topNames = match layout
-      Ok LayoutLegacy => match layoutNames dir
-        Ok names => names
-        Err _ => []
-      _ => [],
+      Ok LayoutLegacy => layoutNames dir
+      _ => Ok [],
     hosted = hosted,
+    tombstones = tombstones,
     stagingBlocked = head blocked,
     key = fileExists (accountKeyIn keys account),
     password = password,
@@ -295,10 +345,9 @@ observeAccountAdd place verify =
         None,
   }
 
--- `rel` under `dir`, when it exists and is not a directory.
-nonDirectoryUnder : DataDir d -> String -> <FileRead d> Option String
-nonDirectoryUnder (DataDir root) rel =
-  let path = "\{root}\{rel}"
+-- `path`, when it exists and is not a directory.
+nonDirectory : (path : String) -> <FileRead path> Option String
+nonDirectory path =
   if fileExists path && isDir path /= Ok True then Some path else None
 
 -- # Applying
@@ -317,18 +366,19 @@ applyAccountAdd : DataDir d ->
 applyAccountAdd dir keys account new steps =
   let place = AddPlace { dir = dir, keys = keys, account = account }
   forEach
-    (step => mapErr (WriteFailed step) (applyStep place (Some new) step))
+    (step =>
+      mapErr
+        (message => AddLock (StepFailed step message))
+        (applyStep place new step))
     steps
 
--- `built` is `None` only for a finishing run, whose one step stages nothing.
 applyStep : AddPlace d a ->
-  Option NewAccount ->
+  NewAccount ->
   AddStep ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
 applyStep place _ WriteLayout = writeLayout place.dir
-applyStep place (Some new) StageAccount =
+applyStep place new StageAccount =
   stageAccount place.dir place.account new.head new.blocks new.credential
-applyStep _ None StageAccount = Err "no account was built to stage"
 applyStep place _ CommitAccount = commitAccount place.dir place.account
 applyStep place _ RemovePassword = removePassword place
 
@@ -365,18 +415,29 @@ runAccountAdd force dir keys account build verify = do
   let place = AddPlace { dir = dir, keys = keys, account = account }
   () <- requireServedDid account
   before <- planAccountAdd account (observeAccountAdd place verify)
-  built <- match before
-    AddCreate _ => map Some (build ())
-    AddFinish => Ok None
-  (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force dir)
-  () <- mapErr AddLockLost (requireDataLock lock)
-  under <- planAccountAdd account (observeAccountAdd place verify)
+  match before
+    AddCreate _ => do
+      new <- build ()
+      appliedUnderLock force place verify before (applyStep place new)
+    AddFinish =>
+      appliedUnderLock force place verify before (_ => removePassword place)
+
+-- Take the data lock, plan again under it, and apply `before`'s steps with
+-- `apply`, a beat in front of each so a lock lost to another process stops the
+-- run. A plan that differs from `before` refuses first.
+appliedUnderLock : Bool ->
+  AddPlace d a ->
+  (DataDir d -> <e> Result AccountAddRefusal Bool) ->
+  AddPlan ->
+  (AddStep -> <FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result String Unit) ->
+  <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result AccountAddRefusal AddOutcome
+appliedUnderLock force place verify before apply = do
+  (lock, outcome) <- mapErr AddLock (acquireBeating force place.dir)
+  under <- mapErr
+    AddRefusedUnderLock
+    (planAccountAdd place.account (observeAccountAdd place verify))
   () <- requireSamePlan before under
-  () <- forEach
-    (step => do
-      () <- mapErr AddLockLost (requireDataLock lock)
-      mapErr (WriteFailed step) (applyStep place built step))
-    (addSteps under)
+  _ <- mapErr AddLock (applyBeating lock apply (addSteps under))
   Ok (AddOutcome under outcome)
 
 -- # Rendering
@@ -404,45 +465,49 @@ stepName RemovePassword = "removing the password file"
    only the lock was. -}
 export
 accountAddRefusalMessage : AccountAddRefusal -> String
-accountAddRefusalMessage (AddUsage message) = message
-accountAddRefusalMessage (AddAccountInvalid message) = message
-accountAddRefusalMessage (AddHostnameInvalid message) = "--hostname: \{message}"
-accountAddRefusalMessage (AddDidHostnameCase message) = message
-accountAddRefusalMessage (DidWebUnserved did reason) =
-  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
-accountAddRefusalMessage (AddDataDir message) = message
-accountAddRefusalMessage (UnreadableLayout message) = message
-accountAddRefusalMessage (LegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
-accountAddRefusalMessage (ListingRefused message) = message
-accountAddRefusalMessage (AlreadyHosted did) =
-  "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
-accountAddRefusalMessage (HostedPasswordDiffers did) =
-  "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
-accountAddRefusalMessage (HostedHandleDiffers did given stored) =
-  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. Nothing was written"
-accountAddRefusalMessage (HostedCredentialRefused message) =
-  "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. Nothing was written"
-accountAddRefusalMessage (DidCaseCollision did other) =
-  "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written"
-accountAddRefusalMessage (HandleCollision handle other) =
-  "the handle \{handle} is already the handle of \{other} (handles compare ignoring case), and a handle names one account. Nothing was written"
-accountAddRefusalMessage (StagingNotDirectory path) =
-  "\{path} is not a directory, and the account is built there before it is published; move it aside and run again. Nothing was written"
-accountAddRefusalMessage (KeyMissing did) =
-  "no signing key at secrets/accounts/\{did}/key.hex: write it first with `pdsd keygen --key --did \{did} --handle <handle>`, giving this run's --handle. Nothing was written"
-accountAddRefusalMessage (KeyRefused message) = message
-accountAddRefusalMessage (PasswordMissing did) =
-  "no password file at secrets/accounts/\{did}/password: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written"
-accountAddRefusalMessage (PasswordRefused message) = message
-accountAddRefusalMessage (GenesisFailed message) =
+accountAddRefusalMessage refusal = refusalText BeforeLock refusal
+
+-- The refusal's text when it was made at `at`.
+refusalText : RefusedAt -> AccountAddRefusal -> String
+refusalText _ (AddUsage message) = message
+refusalText _ (AddAccountInvalid message) = message
+refusalText _ (AddHostnameInvalid message) = "--hostname: \{message}"
+refusalText _ (AddDidHostnameCase message) = message
+refusalText at (DidWebUnserved did reason) =
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; \{writtenClause at}"
+refusalText _ (AddDataDir message) = message
+refusalText _ (UnreadableLayout message) = message
+refusalText at (LegacyLayout names) =
+  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
+refusalText _ (ListingRefused message) = message
+refusalText at (AlreadyHosted did) =
+  "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and \{writtenClause at}"
+refusalText at (AddTombstoned did name) =
+  if name == did then
+    "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. \{writtenSentence at}"
+  else
+    "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{name}/; on a case-insensitive filesystem the two would be one directory, so it is not added. To host it, remove that tombstone by hand first. \{writtenSentence at}"
+refusalText at (HostedPasswordDiffers did) =
+  "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. \{writtenSentence at}"
+refusalText at (HostedHandleDiffers did given stored) =
+  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. \{writtenSentence at}"
+refusalText at (HostedCredentialRefused message) =
+  "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. \{writtenSentence at}"
+refusalText at (DidCaseCollision did other) =
+  "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. \{writtenSentence at}"
+refusalText at (HandleCollision handle other) =
+  "the handle \{handle} is already the handle of \{other} (handles compare ignoring case), and a handle names one account. \{writtenSentence at}"
+refusalText at (StagingNotDirectory path) =
+  "\{path} is not a directory, and the account is built there before it is published; move it aside and run again. \{writtenSentence at}"
+refusalText at (KeyMissing did) =
+  "no signing key at secrets/accounts/\{did}/key.hex: write it first with `pdsd keygen --key --did \{did} --handle <handle>`, giving this run's --handle. \{writtenSentence at}"
+refusalText _ (KeyRefused message) = message
+refusalText at (PasswordMissing did) =
+  "no password file at secrets/accounts/\{did}/password: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. \{writtenSentence at}"
+refusalText _ (PasswordRefused message) = message
+refusalText _ (GenesisFailed message) =
   "the account's genesis commit could not be built: \{message}"
-accountAddRefusalMessage (CredentialFailed message) =
+refusalText _ (CredentialFailed message) =
   "the account's credential could not be derived: \{message}"
-accountAddRefusalMessage (AddLockRefused message) = message
-accountAddRefusalMessage AddChangedWhileLocking =
-  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-accountAddRefusalMessage (AddLockLost message) =
-  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
-accountAddRefusalMessage (WriteFailed step message) =
-  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
+refusalText _ (AddRefusedUnderLock refusal) = refusalText UnderLock refusal
+refusalText _ (AddLock fault) = lockFaultMessage stepName fault

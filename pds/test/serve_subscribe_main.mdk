@@ -326,6 +326,20 @@ silenceBudget = seconds 3
 armRead : Connection * -> Duration -> <Net> Unit
 armRead conn budget = ignoreResult (setTimeout conn budget)
 
+-- A read that ran out its budget, as `recv` words it on each platform.
+isReadTimeout : String -> Bool
+isReadTimeout message =
+  message == "Resource temporarily unavailable"
+    || message == "Operation timed out"
+
+-- Whether nothing further arrives before the armed read times out. A read
+-- that fails any other way says nothing about silence, so it is an `Err`.
+silentFor : Connection * -> Bytes -> <Net> Result String Bool
+silentFor conn buffered = match nextEvent conn buffered
+  Err message => if isReadTimeout message then Ok True else Err message
+  Ok None => Ok False
+  Ok (Some _) => Ok False
+
 -- # Writing, so a subscriber has something to receive
 
 -- The one HTTP request this driver makes: a record write, which is what
@@ -427,14 +441,13 @@ runGenesis port =
       Err message => report "SUBGENESIS" False message
       Ok detail =>
         let () = armRead conn silenceBudget
-        let quiet = match nextEvent conn after
-          Err _ => True
-          Ok None => False
-          Ok (Some _) => False
-        report
-          "SUBGENESIS"
-          quiet
-          "\{detail}; and nothing else on the stream: \{boolToString quiet}"
+        match silentFor conn after
+          Err message => report "SUBGENESIS" False message
+          Ok quiet =>
+            report
+              "SUBGENESIS"
+              quiet
+              "\{detail}; and nothing else on the stream: \{boolToString quiet}"
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
@@ -451,8 +464,8 @@ data Ending = AtCount | UntilSilent deriving (Eq)
    that is what turns "the next `count` events" into "all the events there
    are".
    The DID is the event body's `did`, or its `repo` for a `#commit`. -}
-runEvents : Int -> String -> Int -> Ending -> <IO, Net> Unit
-runEvents port cursor count ending =
+runEvents : Int -> String -> Int -> Ending -> Bool -> <IO, Net> Unit
+runEvents port cursor count ending detailed =
   let conn = mustConnect port
   let () = armRead conn readBudget
   let rest = mustUpgrade conn cursor
@@ -461,29 +474,38 @@ runEvents port cursor count ending =
   let () = match readEvents conn rest count []
     Err message => report "SUBEVENTS" False message
     Ok (events, after) =>
-      let () = each eventLine events
+      let () = each (eventLine detailed) events
       let () = armRead conn silenceBudget
-      let silent =
-        if ending == UntilSilent then match nextEvent conn after
-          Err _ => True
-          Ok None => False
-          Ok (Some _) => False
-        else
-          True
-      report
-        "SUBEVENTS"
-        silent
-        "\{intToString (length events)} events, and nothing further: \{boolToString silent}"
+      match if ending == UntilSilent then silentFor conn after else Ok True
+        Err message => report "SUBEVENTS" False message
+        Ok silent =>
+          report
+            "SUBEVENTS"
+            silent
+            "\{intToString (length events)} events, and nothing further: \{boolToString silent}"
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
-eventLine : (DagCbor, DagCbor) -> <IO> Unit
-eventLine (header, body) =
+-- | With `detailed`, an `#account` line also states the hosting status the
+-- event carries: ` active=<bool>`, then ` status=<text>` when it names one.
+eventLine : Bool -> (DagCbor, DagCbor) -> <IO> Unit
+eventLine detailed (header, body) =
   let did = match textField body "did"
     "" => textField body "repo"
     named => named
-  println
-    "event \{intToString (intField body "seq")} \{eventKind header} \{did}"
+  let kind = eventKind header
+  let stated = if detailed && kind == "#account" then accountState body else ""
+  println "event \{intToString (intField body "seq")} \{kind} \{did}\{stated}"
+
+accountState : DagCbor -> String
+accountState body =
+  let active = match mapField body "active"
+    Some (DcBool True) => " active=true"
+    Some (DcBool False) => " active=false"
+    _ => " active=absent"
+  match textField body "status"
+    "" => active
+    named => "\{active} status=\{named}"
 
 -- | The events a repository's creation emits, in the order the lexicon states
 -- them.
@@ -717,15 +739,13 @@ runExactCursor port cursor token did collection rkey =
   let conn = mustConnect port
   let () = armRead conn silenceBudget
   let rest = mustUpgrade conn cursor
-  let quiet = match nextEvent conn rest
-    Err _ => True
-    Ok None => False
-    Ok (Some _) => False
+  let silence = silentFor conn rest
   let () = armRead conn readBudget
   let () = writeRecord port token did collection rkey
-  let () = match commitSeq conn rest
-    Err message => report "SUBEXACT" False message
-    Ok (seq, _) =>
+  let () = match (silence, commitSeq conn rest)
+    (Err message, _) => report "SUBEXACT" False message
+    (_, Err message) => report "SUBEXACT" False message
+    (Ok quiet, Ok (seq, _)) =>
       let wanted = match toInt cursor
         Some n => n + 1
         None => 0 - 1
@@ -1182,8 +1202,7 @@ soakLoop conn buf0 t0 budget events0 commits0 = go buf0 events0 commits0
         Ok (events, commits)
       else match nextEvent conn buffered
         Err message =>
-          if message == "Resource temporarily unavailable"
-            || message == "Operation timed out" then
+          if isReadTimeout message then
             go buffered events commits
           else
             Err message
@@ -1227,15 +1246,19 @@ runSoak port durationMs =
 
 usage : String
 usage =
-  "usage: serve_subscribe <genesis|events|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
+  "usage: serve_subscribe <genesis|events|events-detail|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
 
 main : <IO, Env, Net, Clock> Unit
 main = match args ()
   ["genesis", port] => runGenesis (mustPort port)
   ["events", port, cursor, count] =>
-    runEvents (mustPort port) cursor (mustCount count) AtCount
+    runEvents (mustPort port) cursor (mustCount count) AtCount False
   ["events", port, cursor, count, "quiet"] =>
-    runEvents (mustPort port) cursor (mustCount count) UntilSilent
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent False
+  ["events-detail", port, cursor, count] =>
+    runEvents (mustPort port) cursor (mustCount count) AtCount True
+  ["events-detail", port, cursor, count, "quiet"] =>
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent True
   ["soak", port, durationMs] => runSoak (mustPort port) (mustCount durationMs)
   ["live", port, token, did, collection, rkeyPrefix] =>
     runLive (mustPort port) token did collection rkeyPrefix

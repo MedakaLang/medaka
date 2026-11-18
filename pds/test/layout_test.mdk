@@ -5,9 +5,9 @@
    (nothing but the lock, or the residue of a `layout` write), legacy (a
    layout-1 entry, an empty `accounts/` an upgrade left, a mount's
    `lost+found`), and layout 2, whose file must say exactly `2\n`. Every
-   `hostedAccounts` refusal has its own directory, and `createAccount` is
-   checked to publish a whole account whatever a crashed earlier attempt left
-   under `.staging`.
+   `hostedAccounts` refusal has its own directory, as has every
+   `tombstonesIn` refusal, and `createAccount` is checked to publish a whole
+   account whatever a crashed earlier attempt left under `.staging`.
 
    Native: the scratch directories are made and removed by spawning mktemp
    and rm, and creating an account builds a repository through
@@ -18,7 +18,7 @@ import hex.{decode}
 import list.{sort}
 import string.{endsWith}
 import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
-import lib.hosting.{accountDid}
+import lib.hosting.{Account, accountDid}
 import lib.pbkdf2.{Kdf}
 import lib.repo.{
   Repo,
@@ -29,6 +29,11 @@ import lib.repo.{
 }
 import lib.sign.{Sign}
 import lib.tid.{tidParse}
+import shell.account_add.{
+  AccountAddRefusal(..),
+  AddObservation(..),
+  planAccountAdd,
+}
 import shell.datadir.{DataDir(..), dataDirAt}
 import shell.layout.{
   Layout(..),
@@ -39,6 +44,8 @@ import shell.layout.{
   createAccount,
   hostedAccounts,
   readLayout,
+  tombstoneDid,
+  tombstonesIn,
   writeLayout,
 }
 import test.{
@@ -48,7 +55,7 @@ import test.{
   expectErrContains,
 }
 import test.vector_runner.{expectInScratch, inScratch}
-import scratch_support.{mustAccount}
+import scratch_support.{fixtureKeyHex, mustAccount}
 
 -- # Scratch directories
 
@@ -86,6 +93,18 @@ hostedOf : List (String, String) ->
 hostedOf entries =
   readPlanted
     (dir => map (map accountDid) (hostedAccounts (dataDirAt dir)))
+    entries
+
+-- The tombstones a scratch directory holding `entries` has, as DIDs, beside
+-- the accounts it hosts.
+tombstonesOf : List (String, String) ->
+  <Exec, FileRead, FileWrite> Result String (List String)
+tombstonesOf entries =
+  readPlanted
+    (dir => do
+      hosted <- hostedAccounts (dataDirAt dir)
+      tombstones <- tombstonesIn (dataDirAt dir) hosted
+      Ok (map tombstoneDid tombstones))
     entries
 
 -- # Fixture accounts
@@ -159,6 +178,71 @@ test "the hosted accounts are the account directories, ascending by DID, with .s
           ++ [("accounts/.staging/did:plc:staged/", "")])),
   ]
 
+test "the hosted accounts skip .deleted, empty or holding tombstones" = expectAll
+  [
+    expectEqual
+      (Ok [didA])
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/.deleted/", "")])),
+    expectEqual
+      (Ok [didA])
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [
+            ("accounts/.deleted/\{didB}/", ""),
+            ("accounts/.deleted/\{didB}/status", "deleted complete\n"),
+          ])),
+  ]
+
+test "an undecodable status file, or one naming deleted, is refused (SF-D1, SF-D2)" = expectAll
+  [
+    expectEqual
+      (Ok [didA])
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/\{didA}/status", "deactivated unplanned\n")])),
+    expectErrContains
+      "\"deactivated planned 1 01\\n\""
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/\{didA}/status", "deactivated planned 1 01\n")])),
+    expectErrContains
+      "only a tombstone"
+      (hostedOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [("accounts/\{didA}/status", "deleted unplanned\n")])),
+  ]
+
+test "the tombstones are the directories under .deleted, ascending by DID, each admitted" = expectAll
+  [
+    expectEqual
+      (Ok [])
+      (tombstonesOf (accountFiles didA "a.layout.test" "complete\n")),
+    expectEqual
+      (Ok [didA, didB])
+      (tombstonesOf [
+        ("accounts/.deleted/\{didB}/", ""),
+        ("accounts/.deleted/\{didB}/status", "deleted complete\n"),
+        ("accounts/.deleted/\{didA}/", ""),
+        ("accounts/.deleted/\{didA}/genesis", "complete\n"),
+      ]),
+    expectErrContains
+      "is not a tombstone"
+      (tombstonesOf [("accounts/.deleted/not-a-did/", "")]),
+    expectErrContains
+      "one DID cannot be both hosted and deleted"
+      (tombstonesOf
+        (accountFiles didA "a.layout.test" "complete\n"
+          ++ [
+            ("accounts/.deleted/\{didA}/", ""),
+            ("accounts/.deleted/\{didA}/status", "deleted complete\n"),
+          ])),
+    expectErrContains
+      "no genesis file to derive one from"
+      (tombstonesOf [("accounts/.deleted/\{didB}/", "")]),
+  ]
+
 test "a directory whose name is not a DID is refused" =
   expectErrContains
     "is not an account directory"
@@ -222,6 +306,57 @@ test "two accounts whose handles are equal ignoring case are refused, whichever 
           ++ accountFiles didB "A.LAYOUT.TEST" "unplanned\n")),
   ]
 
+-- What `account add` says of adding `account` beside `hosted`, if it refuses.
+addRefusal : Account -> List Account -> Option AccountAddRefusal
+addRefusal account hosted = match planAccountAdd account AddObservation {
+  layout = Ok LayoutAccounts,
+  topNames = Ok [],
+  hosted = Ok hosted,
+  tombstones = Ok [],
+  stagingBlocked = None,
+  key = True,
+  password = True,
+  hostedPassword = None,
+}
+  Err refusal => Some refusal
+  Ok _ => None
+
+-- Whether the next start refuses the directory holding `first` and `second`,
+-- and what an add of `second` beside `first` answers: the two must agree.
+startAndAdd : (String, String) ->
+  (String, String) ->
+  <Exec, FileRead, FileWrite> (Bool, Option AccountAddRefusal)
+startAndAdd (firstDid, firstHandle) (secondDid, secondHandle) =
+  let listed =
+    hostedOf
+      (accountFiles firstDid firstHandle "complete\n"
+        ++ accountFiles secondDid secondHandle "unplanned\n")
+  (
+    isErr listed,
+    addRefusal (mustAccount secondDid secondHandle) [
+      mustAccount firstDid firstHandle,
+    ],
+  )
+
+test "the next start and an add agree on a colliding pair, and on one that does not collide" = expectAll
+  [
+    expectEqual
+      (
+        True,
+        Some
+          (DidCaseCollision "did:web:layout.example" "did:web:Layout.example"),
+      )
+      (startAndAdd
+        ("did:web:Layout.example", "a.layout.test")
+        ("did:web:layout.example", "b.layout.test")),
+    expectEqual
+      (True, Some (HandleCollision "A.LAYOUT.TEST" didA))
+      (startAndAdd (didA, "a.layout.test") (didB, "A.LAYOUT.TEST")),
+    expectEqual
+      (False, None)
+      (startAndAdd (didA, "a.layout.test") (didB, "b.layout.test")),
+  ]
+
 -- # Paths
 
 test "each account's directory and secrets are one component named by its DID" =
@@ -240,16 +375,13 @@ test "each account's directory and secrets are one component named by its DID" =
 
 -- # Creating an account
 
-secretHex : String
-secretHex = "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"
-
 fixtureRepo : String -> <Sign "commit"> Repo
 fixtureRepo did =
   resultOrPanic
     "layout_test: fixture repository"
     (repoInitFromKeyBytes
       did
-      (resultOrPanic "layout_test: hex" (decode secretHex))
+      (resultOrPanic "layout_test: hex" (decode fixtureKeyHex))
       (resultOrPanic "layout_test: tid" (tidParse "3lba2s5ykxs2a")))
 
 fixtureCredential : Unit -> <Kdf> CredentialRecord

@@ -1,25 +1,25 @@
-{- | `shell.genesis`: performing a start's genesis plan.
+{- | `shell.genesis`: performing a start's plan.
 
-   Every row of a plan sends its events to its own place's log, and only the
-   log the plan is performed against has its next sequence checked, so a row
-   placed under another data directory is refused before anything is read
-   or written. The data directories here do not exist, which is what shows
-   nothing was.
+   A plan carries the event log it was made against and that log's next
+   sequence, and every place in it is built from that log, so a plan cannot
+   send an event to a log whose sequence nobody checked. What is left to
+   refuse is a log that moved after the plan was made: it is refused before
+   anything is read past the pointer or written. The data directory here
+   does not exist, which is what shows nothing was.
 
-   Native: the row's repository is built through `buildCommit`, which the
-   interpreter binds no extern for. -}
+   Native: the account's repository is built through `buildCommit`, which
+   the interpreter binds no extern for. -}
 
 import hex.{decode}
-import lib.genesis_progress.{GenesisOwed(..)}
 import lib.hosting.{makeAccount}
 import lib.repo.{repoInitFromKeyBytes}
 import lib.tid.{tidParse}
 import shell.datadir.{dataDirAt}
-import shell.genesis.{GenesisRow(..), completeAccountsGenesis}
-import shell.layout.{accountPlace}
+import shell.genesis.{completeAccountsGenesis, planInitGenesis}
 import test.{expectErrContains}
+import scratch_support.{fixtureKeyHex}
 
-test "a plan whose row is placed under another data directory's log is refused before anything is read" =
+test "a plan is performed only against the next sequence it was made against" =
   let account =
     resultOrPanic
       "genesis_test: account"
@@ -29,18 +29,12 @@ test "a plan whose row is placed under another data directory's log is refused b
       "genesis_test: repository"
       (repoInitFromKeyBytes
         "did:web:genesis.example"
-        (resultOrPanic
-          "genesis_test: hex"
-          (decode
-            "c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721"))
+        (resultOrPanic "genesis_test: hex" (decode fixtureKeyHex))
         (resultOrPanic "genesis_test: tid" (tidParse "3lba2s5ykxs2a")))
-  let planned = [
-    GenesisRow {
-      place = accountPlace (dataDirAt "/nonexistent/genesis-other") account,
-      repo = repo,
-      owed = GenesisOwesNothing,
-    },
-  ]
+  let plan =
+    resultOrPanic
+      "genesis_test: plan"
+      (planInitGenesis (dataDirAt "/nonexistent/genesis-log") 7 (account, repo))
   expectErrContains
-    "was planned into the event log under /nonexistent/genesis-other/"
-    (completeAccountsGenesis (dataDirAt "/nonexistent/genesis-log") 1 planned 0)
+    "genesis was planned against next sequence 7, but the log's next sequence is 1"
+    (completeAccountsGenesis plan 0)

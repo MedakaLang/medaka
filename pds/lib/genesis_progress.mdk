@@ -115,6 +115,9 @@ genesisDecode text = match stripSuffix "\n" text
             "genesis: step or sequence is not canonical decimal: \{debug text}"
       _ => Err "genesis: not a genesis progress value: \{debug text}"
 
+{- | The integer `text` spells in canonical decimal, the one spelling
+   `intToString` gives back, or `None`. -}
+export
 canonicalInt : String -> Option Int
 canonicalInt text = do
   n <- toInt text
@@ -140,14 +143,26 @@ export
 genesisOwed : GenesisProgress -> Int -> Result String GenesisOwed
 genesisOwed GenesisUnplanned _ = Ok (GenesisOwesFrom firstStep)
 genesisOwed GenesisComplete _ = Ok GenesisOwesNothing
-genesisOwed (GenesisPlanned k s) next =
-  if next == s then
-    Ok (GenesisOwesFrom k)
-  else if next == eventLogNextSeq s then
-    if k == lastStep then Ok GenesisOwesClose else Ok (GenesisOwesFrom (k + 1))
-  else
+genesisOwed (GenesisPlanned k s) next = match owedFromPlan lastStep k s next
+  Some owed => Ok owed
+  None =>
     Err
       "genesis: step \{intToString k} was planned at sequence \{intToString s}, but the event log's next sequence is \{intToString next}. Only \{intToString s} (not emitted) or \{intToString (eventLogNextSeq s)} (emitted) can follow a crash; anything else means the log or this file was replaced, so whether the step was emitted is unknown."
+
+{- | What an open plan for step `k` at sequence `s`, of an event of `last`
+   steps, owes once the log's next sequence is `next`: step `k` when `next`
+   is `s`, the step after it (or only the close, after the last step) when
+   it is `s + 1`, and `None` for any other number. The one rule every
+   progress file is resolved by, genesis and status alike. -}
+export
+owedFromPlan : Int -> Int -> Int -> Int -> Option GenesisOwed
+owedFromPlan last k s next =
+  if next == s then
+    Some (GenesisOwesFrom k)
+  else if next == eventLogNextSeq s then
+    if k == last then Some GenesisOwesClose else Some (GenesisOwesFrom (k + 1))
+  else
+    None
 
 {- | The accounts in the order a start resolves them: the one open plan first,
    then every other account in the order given (ascending DID in the

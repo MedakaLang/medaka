@@ -543,6 +543,37 @@ runGetAt port host path =
       println (textOrHex body)
   ignoreResult (close conn)
 
+{- | One GET carrying `token` as its bearer, answered as a `status=<n>` line and
+   then the body as text. A route that answers for an account in a state of its
+   own (`getSession` for a deactivated one) is graded on the fields of that
+   answer, which the shell reads from these two lines. -}
+runGetAuth : Int -> String -> String -> <IO, Net> Unit
+runGetAuth port token path =
+  let conn = mustConnect port
+  let () = mustSend conn (getRequestWith token path)
+  let () = match readResponse conn empty
+    Err message => panic "serve_client: GET \{path} failed: \{message}"
+    Ok (status, body, _) =>
+      let () = println "status=\{intToString status}"
+      println (textOrHex body)
+  ignoreResult (close conn)
+
+{- | One POST of a file's bytes as the JSON body, with `token` as its bearer (an
+   empty token sends none), answered as a `status=<n>` line and then the body
+   as text. A refusal's error name and a login's `active` and `status` fields
+   are what a case grades, and `post-json` reports only a substring match. -}
+runPostBody : Int -> String -> String -> String -> <IO, Net> Unit
+runPostBody port token path file =
+  let conn = mustConnect port
+  let () =
+    mustSend conn (postRequest token path (textOrHex (mustReadFile file)))
+  let () = match readResponse conn empty
+    Err message => panic "serve_client: POST \{path} failed: \{message}"
+    Ok (status, body, _) =>
+      let () = println "status=\{intToString status}"
+      println (textOrHex body)
+  ignoreResult (close conn)
+
 runPipeline : Int -> <IO, Net> Unit
 runPipeline port =
   let conn = mustConnect port
@@ -2279,13 +2310,16 @@ runKdfFloodOwnerLockout port attackerXff identifier wrongPassword attempts owner
 
 usage : String
 usage =
-  "usage: serve_client_main <query|health|get|pipeline|keepalive|chunked|endpoints|deep-record|malformed|overcap|idle|unframed-flood|body-stall-flood|slow-upload|resume|unauthorized|login|login-refused|refresh|refresh-grace-replay|logout|get-session|write|proxy-read|proxy-read-cors|proxy-fanout|proxy-overload|put-preferences-cors|preflight|cors-get|proxy-write|service-auth|service-auth-own|upload-blob-file|get-blob-file|post-json|rl-conn|rl-req|rl-write|rl-session|rl-update-handle|update-handle|rl-repo|rl-proxy|rl-malformed|kdf-yield|kdf-flood|kdf-flood-xff|login-race> ..."
+  "usage: serve_client_main <query|health|get|get-auth|post-body|pipeline|keepalive|chunked|endpoints|deep-record|malformed|overcap|idle|unframed-flood|body-stall-flood|slow-upload|resume|unauthorized|login|login-refused|refresh|refresh-grace-replay|logout|get-session|write|proxy-read|proxy-read-cors|proxy-fanout|proxy-overload|put-preferences-cors|preflight|cors-get|proxy-write|service-auth|service-auth-own|upload-blob-file|get-blob-file|post-json|rl-conn|rl-req|rl-write|rl-session|rl-update-handle|update-handle|rl-repo|rl-proxy|rl-malformed|kdf-yield|kdf-flood|kdf-flood-xff|login-race> ..."
 
 main : <Clock, Env, IO, Kdf, Net> Unit
 main = match args ()
   ["query", port, did] => runQuery (mustPort port) did
   ["health", port] => runHealth (mustPort port)
   ["get", port, host, path] => runGetAt (mustPort port) host path
+  ["get-auth", port, token, path] => runGetAuth (mustPort port) token path
+  ["post-body", port, token, path, file] =>
+    runPostBody (mustPort port) token path file
   ["pipeline", port] => runPipeline (mustPort port)
   ["keepalive", port] => runKeepalive (mustPort port)
   ["chunked", port, token, did, collection, rkey, text] =>
