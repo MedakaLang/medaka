@@ -3,8 +3,9 @@
    Every reader of `x509/lib` refuses its input with a `ParseError`, and each
    constructor is one class of refusal, so a caller or a test branches on the
    constructor and never on the text. Every constructor carries first the
-   byte offset, into the input the caller passed, where the rule broke; the
-   other payloads are `Int`s and `String`s (a tag byte, a rule, the dotted
+   byte offset where the rule broke, into the bytes the reader was given; one
+   refusal is numbered in other bytes (an `RSAPublicKey`, in the key's own
+   bytes: see `lib/algorithms.mdk`). The other payloads are `Int`s and `String`s (a tag byte, a rule, the dotted
    text of an OID), so this module depends on no reader.
 
    The classes:
@@ -19,8 +20,10 @@
      tag or tags due, in hex, and the `Int` is the identifier byte found.
    - `TrailingBytes`: bytes after the last element of a window.
    - `BadContent`: a primitive's content that breaks its type's encoding
-     rule, or an element whose identifier DER forbids (end-of-contents, a
-     constructed string); the two `String`s name the type and the rule.
+     rule (the first `String` names the type, the second the rule), or an
+     element whose identifier `wellFormed` refuses (the type is "element"):
+     end-of-contents, a constructed universal type other than SEQUENCE and
+     SET, a primitive universal type that DER always constructs.
    - `Unsupported`: something well-formed that the reader does not take (a
      negative INTEGER where a non-negative one is due, an INTEGER too long
      for an `Int`, a value nested too deep, a version, an algorithm, a curve,

@@ -9,11 +9,15 @@ whose verifiers will consume what this one reads is [xcrypto/](../xcrypto/README
 ## Status: the DER half
 
 `x509/lib/` reads, from bytes, a certificate (RFC 5280 § 4.1) and a
-SubjectPublicKeyInfo, and refuses every other input with a typed
-`ParseError` that carries the byte offset where the rule broke. It reads
-syntax and decides nothing about a certificate's meaning: no name is matched,
-no chain is built, no signature is verified, no trust store exists, and
-nothing reads PEM. Those are the later parts of the design's phase 3.
+SubjectPublicKeyInfo, and refuses an input that breaks a rule named below with
+a typed `ParseError` that carries the byte offset where the rule broke. The
+tests pin each class of refusal at its offset over inputs built from parts;
+that every input which breaks DER is refused is not claimed (no fuzz or
+totality test exists), and `wellFormed` is stricter than DER in one named
+case. It reads syntax and decides nothing about a
+certificate's meaning: no name is matched, no chain is built, no signature is
+verified, no trust store exists, and nothing reads PEM. Those are the later
+parts of the design's phase 3.
 
 Nothing here is a security claim. The reader is variable time, and every byte
 it reads is public data. No claim of constant time is made for anything in
@@ -35,24 +39,26 @@ cat xcrypto/test/vectors/wycheproof/rsa_*.json xcrypto/test/vectors/wycheproof/e
 |---|---|
 | `x509/medaka.toml` | the package `x509`, with a dependency on `../xcrypto` for the tests |
 | `x509/lib/parse_error.mdk` | `ParseError`, the one error type of the reader, its `Display` and `errorOffset` |
-| `x509/lib/der.mdk` | strict DER: windows over one input, tags, lengths, the content of BOOLEAN, INTEGER, BIT STRING, NULL, OBJECT IDENTIFIER, UTCTime and GeneralizedTime, and `wellFormed`, which checks a value of any type |
+| `x509/lib/der.mdk` | strict DER: windows over one input, tags, lengths, the content of BOOLEAN, INTEGER, BIT STRING, NULL, OBJECT IDENTIFIER, UTCTime and GeneralizedTime, and `wellFormed`, which checks a value of any type against the rules this module has (a limit is named under `wellFormed`) |
 | `x509/lib/algorithms.mdk` | AlgorithmIdentifier and SubjectPublicKeyInfo, and the meaning of the algorithms this client knows: RSA and EC public keys, six signature schemes |
 | `x509/lib/certificate.mdk` | the certificate envelope: the TBSCertificate bytes, the fields in order, the extensions as identified raw values |
 | `x509/testkit/build.mdk` | the tests' DER and OID builder: writes the bytes a reader is graded against, from parts a test chose |
 | `x509/testkit/build_test.mdk` | one row group per builder function |
 | `x509/testkit/shared.mdk` | what the test files share: `mebibyte`, `digest`, `dt`, `firstGroup`, `firstPublicKey` over the vendored suites, and `expectLinear`, the one scaling check |
-| `x509/testkit/shared_test.mdk` | the shared helpers, each against a case it must get right and one it must get wrong |
+| `x509/testkit/shared_test.mdk` | the shared helpers, each against the value it must give; `expectLinear` also against a quadratic reader and a wrong answer, which it must fail |
 | `x509/test/parse_error_test.mdk` | the text and offset of every `ParseError` constructor |
 | `x509/test/der_test.mdk` | `lib/der.mdk` over constructed encodings: every row of its domain table, `wellFormed`'s accepted and refused values, its depth bound, and the scaling and nesting rows |
 | `x509/test/algorithms_test.mdk` | `lib/algorithms.mdk` over the vendored Wycheproof keys (238, counted above) and over structures built from their parts |
 | `x509/test/certificate_test.mdk` | `lib/certificate.mdk` over certificates the builder makes from parts, including the values of Name attributes |
 | `x509/test/boundary_test.mdk` | the `x509` instance of the boundary checker of `xcrypto.testkit.boundary`: what `x509/lib` loads and names |
 
-`x509/lib/` imports only the stdlib and `x509/lib/` itself. The tests import
-`xcrypto`: its test kit (`xcrypto.testkit.wycheproof`, `.timing`, `.boundary`,
-`.scratch`) and, in `algorithms_test.mdk`, `xcrypto.vartime.rsa` and
-`xcrypto.vartime.ec`, to show that each key `lib/algorithms.mdk` reads is one
-`xcrypto` accepts. No `lib/` module imports `xcrypto`.
+`x509/lib/` imports only the stdlib and `x509/lib/` itself. The tests and the
+test kit import `xcrypto`: its test kit (`xcrypto.testkit.wycheproof` in the
+test files and `testkit/`, `.timing` in `testkit/shared.mdk`, `.boundary` and
+`.scratch` in `boundary_test.mdk`) and, in `algorithms_test.mdk`,
+`xcrypto.vartime.rsa`, `xcrypto.vartime.ec` and `xcrypto.lib.refusal`, to show
+that each key `lib/algorithms.mdk` reads is one `xcrypto` accepts. No `lib/`
+module imports `xcrypto`.
 
 ## Running the tests
 
@@ -64,8 +70,8 @@ MEDAKA_ROOT="$PWD" ./medaka test x509/test/der_test.mdk
 
 The same form runs each test file in the table above. A test that reads a
 vendored file or times a run is native only: `medaka test` binds no `readFile`
-under the interpreter, and the interpreter has no tail calls, so it stopped at
-a call depth of 25000 on a 1 MiB input (measured once).
+under the interpreter, and the interpreter has no tail calls: it was seen to
+stop at a call depth of 25000 on a 1 MiB input, and no test holds that.
 Run under both engines, a whole file is refused by the interpreter arm (0 of
 its tests run, and each counts as an error), because its `test` declarations
 reach `readFile` and `getEnv`. The rows that need neither are the ones whose
@@ -101,17 +107,17 @@ slower, and another box or another load moves every figure.
 
 | File | Wall time |
 |---|---|
-| `x509/test/boundary_test.mdk`, the whole file | 4 s |
-| `x509/test/der_test.mdk`, the whole file | 4 s |
+| `x509/test/boundary_test.mdk`, the whole file | 5 s |
+| `x509/test/der_test.mdk`, the whole file | 5 s |
 | `x509/test/parse_error_test.mdk`, the whole file | 1 s |
-| `x509/test/algorithms_test.mdk`, the whole file | 4 s |
-| `x509/test/certificate_test.mdk`, the whole file | 7 s |
-| `x509/testkit/build_test.mdk`, the whole file | 2 s |
-| `x509/testkit/shared_test.mdk`, the whole file | 2 s |
+| `x509/test/algorithms_test.mdk`, the whole file | 3 s |
+| `x509/test/certificate_test.mdk`, the whole file | 8 s |
+| `x509/testkit/build_test.mdk`, the whole file | 1 s |
+| `x509/testkit/shared_test.mdk`, the whole file | 3 s |
 
-About 4 s or less each: `--filter "domain:"`, `"vendored:"`, `"large:"` and
+About 5 s or less each: `--filter "domain:"`, `"vendored:"`, `"large:"` and
 `"scaling:"` on each of the four test files that have such rows, and, on
-`boundary_test.mdk`, `"real tree"` (4 s), `"module list"` and `"scratch:"`
+`boundary_test.mdk`, `"real tree"` (4 to 5 s), `"module list"` and `"scratch:"`
 (2 s each). No file is near two minutes.
 
 ## The modules
@@ -120,8 +126,12 @@ About 4 s or less each: `--filter "domain:"`, `"vendored:"`, `"large:"` and
 
 `ParseError` has nine constructors, one per class of refusal, so a caller or a
 test branches on the constructor and never on the text. The first payload of
-each is the byte offset, into the input the caller passed, where the rule
-broke; `errorOffset` returns it. The classes are `Truncated` (the input, or
+each is the byte offset where the rule broke, into the bytes the reader was
+given; `errorOffset` returns it. One refusal is numbered in other bytes: a
+refused `RSAPublicKey` (any refusal in reading the key's bytes: a tag, a
+negative INTEGER, a third INTEGER, bytes after the SEQUENCE) is at an offset
+into the key's own bytes, which `SubjectPublicKeyInfo` keeps as `Bytes` (see
+`lib/algorithms.mdk`, below). The classes are `Truncated` (the input, or
 the enclosing element, ends inside a tag, a length or a content),
 `ForbiddenLength` (a length DER forbids), `HighTagNumber`, `UnexpectedTag`
 (the tag due, in hex, and the identifier byte found), `TrailingBytes`,
@@ -202,6 +212,9 @@ is level 1, it descends at most 16 levels, and a deeper element is
   A context-specific `[0]` is not that, and is read.
 - A constructed universal element is read only when it is a SEQUENCE or a SET;
   any other, a constructed string among them, is `BadContent` (X.690 § 10.2).
+  This is stricter than DER, which allows a constructed EXTERNAL (tag number
+  8), EMBEDDED PDV (11) and CHARACTER STRING (29): `wellFormed` refuses a
+  constructed element of those three numbers, and no test holds that.
 - A primitive universal element of a type that is always constructed, SEQUENCE,
   SET and the types of tag numbers 8, 11 and 29, is `BadContent`.
 - Any other primitive universal element is read by its type's content reader
@@ -215,9 +228,10 @@ is level 1, it descends at most 16 levels, and a deeper element is
   a stray byte that starts none, is refused.
 - A primitive element of another class is accepted as encoded.
 
-So a value tagged UTCTime or GeneralizedTime must hold a time: `17 01 41` is
-refused, and so is `18 04 32303233`. Python's `cryptography` reads both as
-strings; no certificate that a CA issued does this.
+So a value tagged UTCTime or GeneralizedTime must hold a time. A UTCTime of
+month 13 is refused, and a test holds it. `17 01 41` and `18 04 32303233` (the
+identifier bytes, in hex) are refused by the same readers' length rules, and no
+test holds those two encodings.
 
 ### `x509/lib/algorithms.mdk`
 
@@ -348,37 +362,37 @@ them.
 
 ## Claims ledger
 
-One row per claim that holds now. The test file is where it is checked (the
+One row per claim a test holds. The test file is where it is checked (the
 quoted words are the start of a test's title, and `--filter` takes them). The
-control is a change made to a copy of the code, which turns the test red; a
-control is listed only if the test was seen red under it, on the named input.
-A claim with no row below is not made, and the claims that no change turns red
-are in "What is not claimed". The prefix of a label is what it is a control of:
+control is a change made to a copy of the code, which turns the test red, on
+the named input. A claim with no row below is not made, and the claims that no
+change turns red, and the parts of a claim that no named control holds, are in
+"What is not claimed". The prefix of a label is what it is a control of:
 
 - `X-M<n>`, `W<n>`, `O<n>` and `T1`: `lib/der.mdk`, graded by `der_test.mdk`
   (and, for `W<n>`, by `certificate_test.mdk`): `W<n>` are `wellFormed`'s,
   `O<n>` the OID text and the first subidentifier's;
   `PE-M<n>`: `lib/parse_error.mdk`; `U<n>`: the offsets of `lib/algorithms.mdk`;
 - `A-M<n>`: `lib/algorithms.mdk`, graded by `algorithms_test.mdk`, except
-  `A-M13`, which changes the test's own list of suites, and `A-M14`, which
-  changes the builder's OID encoder; `B<n>`, with
+  `A-M13`, `A-M16` and `A-M17`, which change the test's own suites or filters,
+  and `A-M14`, which changes the builder's OID encoder; `B<n>`, with
   no `M`, also changes `lib/algorithms.mdk` (a different set of changes from
   `A-M<n>`, not the boundary);
 - `C-M<n>` and `E<n>`: `lib/certificate.mdk`, graded by `certificate_test.mdk`;
-  `C-U1` is the one named change that no test turns red (see "What is not
-  claimed");
 - `K<n>`: `testkit/build.mdk`, graded by `build_test.mdk`;
 - `S<n>`: `testkit/shared.mdk`, graded by `shared_test.mdk`;
 - `B-M<n>`: the boundary test (`x509/test/boundary_test.mdk`).
 
-A number after a prefix is only a name in this ledger. The controls of
-`lib/der.mdk` (`X-M`, `W`, `O`, `T1`), `PE-M4`, `U1` to `U3`, `S1` to `S7`, `K33`,
-`A-M3`, `A-M5`, `A-M10`, `A-M12`, `A-M13`, `A-M14` and `B19` were run on the tree this
-README describes. The other controls (the `C-M`, `E` and `K1` to `K32` ones, the
-other `A-M` and `B` ones, `PE-M1` to `PE-M2` and `B-M`) were seen red when their
-rows were written and have not been run on this tree. Where a row names a time
-(a ratio or seconds), it was measured once on a shared box and no test holds
-the figure; the test holds the bound of 10 times.
+A number after a prefix is only a name in this ledger. These controls were run
+against the current `x509/` and seen red: those of `lib/der.mdk` (`X-M`, `W`,
+`O`, `T1`), `PE-M4`, `U1` to `U3`, `S1` to `S8`, `K33`, `A-M3`, `A-M5`,
+`A-M10`, `A-M12`, `A-M13`, `A-M14`, `A-M15`, `A-M16`, `A-M17` and `B19`. Every
+other control (the `C-M`, `E` and `K1` to `K32` ones, the other `A-M` and `B`
+ones, `PE-M1` to `PE-M2` and `B-M`) was seen red when added, against an earlier
+version of its test, and has not been run on the current tree: for those rows
+the control is a past observation, and the row claims only that the test passes
+now. Where a row names a time (a ratio or seconds), it was measured once on a
+shared box and no test holds the figure; the test holds the bound of 10 times.
 
 | Claim | Test file | Control that reds |
 |---|---|---|
@@ -411,25 +425,25 @@ the figure; the test holds the bound of 10 times.
 | The calendar: the century rule of the leap year, and the days of each month. | `der_test.mdk` "domain: generalizedTime reads" and "domain: utcTime reads YYMMDDHHMMSSZ" | X-M14: every year divisible by 4 a leap year (`19000229000000Z` goes red) and April given 31 days (`0431` goes red). |
 | A time ends in `Z`; a lowercase `z` is refused. | `der_test.mdk` "domain: utcTime reads YYMMDDHHMMSSZ" | X-M29 (the check removed): `250101000000z` goes red. |
 | A time has exactly the digits of its form; a second of 60 is refused. | `der_test.mdk` "domain: utcTime reads YYMMDDHHMMSSZ" | X-M30 (the length check removed): the test aborts with `E-INDEX-OOB`. X-M31 (seconds to 60): the second-60 row goes red. |
-| `time` reads UTCTime (tag 17) and GeneralizedTime (tag 18) by the element's tag, and refuses another tag. | `der_test.mdk` "domain: time reads either type" | X-M18 (any other tag read as GeneralizedTime): the constructed UTCTime `37` goes red (`UnexpectedTag` expected, `BadContent` got). T1 (UTCTime recognised by its tag number alone): the same row goes red (`got Ok (DateTime ..)`). |
+| `time` reads UTCTime (tag number 23, identifier byte `17`) and GeneralizedTime (tag number 24, byte `18`) by the element's tag, and refuses another tag. | `der_test.mdk` "domain: time reads either type" | X-M18 (any other tag read as GeneralizedTime): the constructed UTCTime `37` goes red (`UnexpectedTag` expected, `BadContent` got). T1 (UTCTime recognised by its tag number alone): the same row goes red (`got Ok (DateTime ..)`). |
 | `windowOffset` is the window's start in the input. | `der_test.mdk` "domain: an element's encoding and content are windows" | X-M20 (`windowOffset` returns 0): the row goes red (`expected (Bytes "020105", 2) but got (Bytes "020105", 0)`). |
 | Reading a SEQUENCE of 2^k INTEGERs element by element is linear: four times the elements cost under ten times. | `der_test.mdk` "scaling: a SEQUENCE of 2^k INTEGERs read element by element" | X-M15 (the rest of the window copied for each element read): the row goes red (`expected 64.6 < 39.2`, 3.9 s against 64.6 s, a ratio of 16.5; one run of the mutant). |
-| The OID constants of `lib/algorithms.mdk` and the builder's encoder equal the OIDs inside the vendored keys. | `algorithms_test.mdk` "vendored: every SPKI of the RSA, P-256 and P-384 groups" | B19 (the last arc of `rsaEncryption` changed): the base row, the vendored RSA findings and the scaling row go red (`Unsupported .. "the public key algorithm 1.2.840.113549.1.1.1"`). A-M5 (the two curve OIDs swapped) goes red on the base P-256 row and on the vendored EC findings. A-M14 (the builder encodes the first subidentifier as `first * 41 + second`): every vendored group has the finding `the builder's bytes differ`. |
+| The OID constants of `lib/algorithms.mdk` and the builder's encoder equal the OIDs inside the vendored keys. | `algorithms_test.mdk` "vendored: every SPKI of the RSA, P-256 and P-384 groups" | B19 (the last arc of `rsaEncryption` changed): the base row, the vendored RSA findings and the scaling row go red (`Unsupported .. "the public key algorithm 1.2.840.113549.1.1.1"`). A-M5 (the two curve OIDs swapped) goes red on the base P-256 row and on the vendored EC findings. A-M15 (the last arc of `idEcPublicKey` changed, `1.2.840.10045.2.2`): the vendored test goes red, and so does the EC test of the first vendored keys (`the base P-256 key: expected Ok (EcKey ..) but got Err (Unsupported 2 "the public key algorithm 1.2.840.10045.2.1")`). A-M14 (the builder encodes the first subidentifier as `first * 41 + second`): every vendored group has the finding `the builder's bytes differ`. |
 | Every vendored SPKI is read, and each parsed key equals its group's own fields: for RSA the modulus and exponent with the one leading `00` byte removed, for EC the curve and the uncompressed point. | `algorithms_test.mdk` "vendored: every SPKI of the RSA, P-256 and P-384 groups" | A-M3 (the sign byte kept): every RSA group has a finding `a field differs`. A-M5 (curve OIDs swapped): the P-256 groups have the same finding. A-M10 (the unused-bits byte kept in the point): the EC groups go red. |
-| The RSA, P-256 and P-384 groups are counted from the vendored data, and each count is non-zero, so the findings are not read over an empty list. | `algorithms_test.mdk` "vendored: every SPKI of the RSA, P-256 and P-384 groups" | A-M13 (the RSA suites named by a prefix that matches no file): the test goes red (`expected values to differ but both were 0`). A-M3 prints one finding per RSA group, each prefixed with its place in the list. |
+| The RSA, P-256 and P-384 groups are counted from the vendored data, and each count is non-zero, so the findings are not read over an empty list. | `algorithms_test.mdk` "vendored: every SPKI of the RSA, P-256 and P-384 groups" | A-M13 (the RSA suites named by a prefix that matches no file), A-M16 (the P-256 filter changed to a curve name that matches no key) and A-M17 (the same for P-384): each goes red on its own count (`expected values to differ but both were 0`, member 2 of 7 for A-M16 and member 3 of 7 for A-M17). A-M3 prints one finding per RSA group, each prefixed with its place in the list. |
 | `xcrypto` accepts each parsed key: `publicKeyFromParts` for RSA, `pointFromSec1` for EC. | `algorithms_test.mdk` "vendored: every SPKI of the RSA, P-256 and P-384 groups" | A-M10 (EC): each group has a finding `xcrypto refuses it`. A-M12 (the modulus and exponent swapped, RSA): each RSA group has a finding `xcrypto refuses it: an RSA modulus in bits 17 is outside 2048 to 8192` (or `bits 2`). |
 | RSA parameters are exactly `05 00`: absent parameters and `05 01 00` are refused. | `algorithms_test.mdk` "domain: an RSA key is read as unsigned bytes" and "vendored: the domain rows of an RSA SPKI" | A-M1 (absent parameters accepted): the parameters-absent row goes red. A-M2 (the parameters checked by tag only): `05 01 00` goes red. |
-| The `RSAPublicKey` is one SEQUENCE of two INTEGERs and nothing after it, both non-negative; a negative modulus or exponent is refused. | `algorithms_test.mdk` "domain: an RSA key is read as unsigned bytes" | A-M4 (a negative modulus read as its magnitude): `02 .. 80 ..` goes red. B1 (a third INTEGER accepted), B2 (trailing bytes after the SEQUENCE accepted) and B3 (a negative exponent accepted) go red on their rows. |
+| The `RSAPublicKey` is a SEQUENCE of exactly two INTEGERs with nothing after the SEQUENCE: a third INTEGER and trailing bytes are refused, and so is a negative modulus or exponent. | `algorithms_test.mdk` "domain: an RSA key is read as unsigned bytes" | A-M4 (a negative modulus read as its magnitude): `02 .. 80 ..` goes red. B1 (a third INTEGER accepted), B2 (trailing bytes after the SEQUENCE accepted) and B3 (a negative exponent accepted) go red on their rows. |
 | A modulus of zero is read; `xcrypto` refuses it. | `algorithms_test.mdk` "domain: an RSA key is read as unsigned bytes" | B13 (a zero modulus refused): the row goes red. |
-| An EC key's parameters are exactly one OID, `secp256r1` or `secp384r1`: other curves, a SEQUENCE, NULL and absent parameters are refused. | `algorithms_test.mdk` "domain: an EC key is read as its curve and point" | A-M6 (an unknown curve read as P-256): the P-521 row `1.3.132.0.35` goes red. A-M7 (any parameters that parse read as a curve): `30 03 02 01 01` goes red, by its pinned text. B4 (absent parameters accepted) goes red. |
+| An EC key's parameters are exactly one OID, `secp256r1` or `secp384r1`: another curve, a SEQUENCE and absent parameters are refused. | `algorithms_test.mdk` "domain: an EC key is read as its curve and point" | A-M6 (an unknown curve read as P-256): the P-521 row `1.3.132.0.35` goes red. A-M7 (any parameters that parse read as a curve): `30 03 02 01 01` goes red, by its pinned text. B4 (absent parameters accepted) goes red. |
 | An EC key's point is the BIT STRING's bytes, passed through: an empty point is read, and `xcrypto` refuses it. | `algorithms_test.mdk` "domain: an EC key is read as its curve and point" | B12 (an empty point refused): the row goes red. A-M10: the point would start `00 04`. |
-| Ed25519 and DSA public keys are refused with the OID named. | `algorithms_test.mdk` "domain: an EC key is read as its curve and point" | B5 (any other algorithm routed to the RSA reader): the Ed25519 row goes red, by its pinned text. |
+| An Ed25519 public key is refused with the OID named. | `algorithms_test.mdk` "domain: an EC key is read as its curve and point" | B5 (any other algorithm routed to the RSA reader): the Ed25519 row goes red, by its pinned text. |
 | An SPKI is one SEQUENCE of an identifier and a BIT STRING with no unused bits, and nothing after it. | `algorithms_test.mdk` "domain: an SPKI is one SEQUENCE" | B9 (unused bits accepted): the one-unused-bit row goes red. B8 (an element after the BIT STRING accepted): that row goes red. A-M11 (`spkiFromDer` ignoring trailing bytes): one trailing byte goes red. |
 | An AlgorithmIdentifier is a SEQUENCE of an OID and at most one more element, with nothing after; its `parameters` and `encoding` are the encodings of the parameters element and of the SEQUENCE. | `algorithms_test.mdk` "domain: an AlgorithmIdentifier is a SEQUENCE" | B7 (the trailing check dropped): three elements goes red. B14 (the SEQUENCE tag unchecked): an OCTET STRING there goes red. B21 (`encoding` the content window) and B20 (the SPKI's `encoding` the content window) go red. |
-| Six signature schemes are read: ECDSA with SHA-256, SHA-384 and SHA-512 and no parameters, PKCS #1 v1.5 with the same hashes and NULL or no parameters. | `algorithms_test.mdk` "domain: each signature identifier is read" | A-M8 (ECDSA with `05 00` accepted): that row goes red. A-M9 (PKCS #1 refused without parameters): `1.2.840.113549.1.1.11` with none goes red. B17 (PKCS #1 with `05 01 00` accepted) goes red. B18 (SHA-256 mapped to SHA-384) goes red. |
-| SHA-1, MD5, RSASSA-PSS and Ed25519 signature identifiers are refused with the OID named. | `algorithms_test.mdk` "domain: each signature identifier is read" | B6 (an unknown OID mapped to a scheme): `sha1WithRSAEncryption` goes red. |
+| The parameter rules of the six signature schemes: ECDSA takes no parameters and refuses `05 00`; PKCS #1 v1.5 takes NULL or none and refuses `05 01 00`. SHA-256 with PKCS #1 is read as SHA-256, not SHA-384. | `algorithms_test.mdk` "domain: each signature identifier is read" | A-M8 (ECDSA with `05 00` accepted): that row goes red. A-M9 (PKCS #1 refused without parameters): `1.2.840.113549.1.1.11` with none goes red. B17 (PKCS #1 with `05 01 00` accepted) goes red. B18 (SHA-256 mapped to SHA-384) goes red; it is the one mapping of an OID to its scheme that has a control. |
+| A `sha1WithRSAEncryption` signature identifier is refused with the OID named. | `algorithms_test.mdk` "domain: each signature identifier is read" | B6 (an unknown OID mapped to a scheme): `sha1WithRSAEncryption` goes red. |
 | Each function of the builder writes the bytes X.690 and RFC 5280 give. | `build_test.mdk`, one test per function | K1 to K32, one change per function (for example K1: `lengthField 128` gives `80`, not `81 80`; K5: the sign guard `>` for `>=`, so `0x80` loses its zero byte; K10: an OID without continuation bits, `1.2.840` gives `2a 06 48`; K18: `booleanOf True` writes `01`; K32: `nestedSequences` one level short). Each goes red on its named row. K33 (`oidChecked` accepts arcs that no OID has): the `no arcs` row goes red (`expected Err "no OBJECT IDENTIFIER has the arcs []" but got Ok (Bytes "")`). |
-| `wellFormed` refuses end-of-contents: a universal tag number 0, and not a context-specific `[0]`. | `der_test.mdk` "domain: wellFormed refuses what BER allows" and "domain: wellFormed takes a value of every type DER allows" | W3 (the check removed): `00 00` goes red (`expected Err (BadContent 0 "element" "the end-of-contents tag, which DER does not use") but got Ok ()`). The `80 00` row passes in the other test and is held by no control. |
+| `wellFormed` refuses end-of-contents: a universal tag number 0, and not a context-specific `[0]`. | `der_test.mdk` "domain: wellFormed refuses what BER allows" and "domain: wellFormed takes the values listed here" | W3 (the check removed): `00 00` goes red (`expected Err (BadContent 0 "element" "the end-of-contents tag, which DER does not use") but got Ok ()`). W17 (the class test removed, so a tag number 0 of any class is end-of-contents): the second test goes red (`a context-specific constructed [0] of one UTF8String: expected Ok () but got Err (BadContent 0 "element" "the end-of-contents tag, which DER does not use")`); a test reports its first failing row, and the `80 00` row follows that one. |
 | `wellFormed` refuses a constructed universal type other than SEQUENCE and SET: a constructed UTF8String of characters (`2c 0f`). | `der_test.mdk` "domain: wellFormed refuses what BER allows" | W4 (the check removed): `2c 0f` goes red (`got Err (Truncated 4 "the content")`, the pinned class is `BadContent`). |
 | `wellFormed` refuses a primitive universal type that DER encodes only constructed: SEQUENCE (`10 00`), SET (`11 00`), CHARACTER STRING (`1d 01 61`), EXTERNAL (`08 00`) and EMBEDDED PDV (`0b 00`). | `der_test.mdk` "domain: wellFormed refuses what BER allows" | W13 (the check removed): `10 00` goes red (`expected Err (BadContent 0 "element" "a primitive universal type that is always constructed (X.690 § 8.9.1, § 8.12.1)") but got Ok ()`). W14 (each of the five type numbers removed from the list, alone): that type's own row goes red, five runs. |
 | `wellFormed` reads a primitive universal element by its type's content reader: BOOLEAN, INTEGER, BIT STRING, NULL, OBJECT IDENTIFIER and UTCTime are refused when malformed, each at its content. | `der_test.mdk` "domain: wellFormed refuses what BER allows" | W6 (BOOLEAN), W7 (INTEGER `02 02 00 01`), W8 (BIT STRING of one unused bit and no byte), W9 (NULL holding a byte), W10 (OBJECT IDENTIFIER `06 03 2a 80 01`), W11 (UTCTime of month 13): each removed alone, that row goes red (`got Ok ()`). |
@@ -437,12 +451,12 @@ the figure; the test holds the bound of 10 times.
 | A child element is read inside its parent's content window, and never past it: `04 02 01` and `30 03 04 02 01 05` are `Truncated`. | `der_test.mdk` "domain: element refuses a content that runs one byte past the window it is read from" and "domain: wellFormed refuses what BER allows" | W12 (the content length checked against one byte more than the window): `04 02 01`, `30 03 04 02 01 05` and a child that ends one byte past its parent go red (`got Ok ..`). |
 | `wellFormed` reads 16 levels and refuses the 17th as `Unsupported` at its own offset, for 17 nested SEQUENCEs and for a 10^5-deep value alike. | `der_test.mdk` "domain: wellFormed reads 16 nested levels" and "large: wellFormed refuses a 10^5-deep value" | W16 (the bound 15): the 16-level row goes red (`expected Ok () but got Err (Unsupported 30 "an element nested deeper than 15 levels")`). W2 (the bound removed): the 17-level row and the 10^5-deep row go red (`expected Err (Unsupported 32 "an element nested deeper than 16 levels") but got Ok ()`). The unbounded reader returns `Ok ()` for the 10^5-deep value, so that row is red by the missing refusal, not by a crash. |
 | `wellFormed` is linear: a SEQUENCE of 4 times the INTEGERs costs under 10 times. | `der_test.mdk` "scaling: wellFormed over a SEQUENCE of 2^k INTEGERs" | W15 (the rest of the window copied for each child): the row goes red (`expected 85.88 < 75.98`, a ratio of 11.3 over one run of the mutant, whose small size alone took 7.6 s). |
-| A Name attribute's value is read by `wellFormed`: a constructed UTF8String (`2c 0f`), a BOOLEAN `01`, an INTEGER `02 02 00 01`, an OBJECT IDENTIFIER `06 03 2a 80 01`, `00 00`, a context-specific `[12]` whose content is not elements (`ac 04`), a primitive SEQUENCE, SET or CHARACTER STRING (`10 00`, `11 00`, `1d 01 61`), and a value 17 SEQUENCEs deep are each refused at the value's offset, with the pinned class. | `certificate_test.mdk` "domain: a Name is read as encoded" and "vendored: the domain rows over the first vendored" | W1 (the call of `wellFormed` removed): the `2c 0f` row goes red (`expected Err (BadContent 40 "element" "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)") but got Ok ()`). W2, W3, W4, W5, W6, W7, W10, W13 and W14 each go red on their own row at this level (W14 for `11 00` and `1d 01 61`). |
-| A Name attribute's value of 16 nested SEQUENCEs is read, a 10^5-deep one is refused at its 17th level. | `certificate_test.mdk` "domain: a Name is read as encoded" and "large: a 10^5-deep Name value" | W16: the 16-level row goes red (`expected Ok () but got Err (Unsupported 70 ..)`). W2: the 17-level row and the 10^5-deep row go red. |
+| A Name attribute's value is read by `wellFormed`: a constructed UTF8String (`2c 0f`), a BOOLEAN `01`, an INTEGER `02 02 00 01`, an OBJECT IDENTIFIER `06 03 2a 80 01`, `00 00`, a context-specific `[12]` whose content is not elements (`ac 04`), and a primitive SEQUENCE, SET or CHARACTER STRING (`10 00`, `11 00`, `1d 01 61`) are each refused as `BadContent` at the value's offset. | `certificate_test.mdk` "domain: a Name is read as encoded" and "vendored: the domain rows over the first vendored" | W1 (the call of `wellFormed` removed): the `2c 0f` row goes red (`expected Err (BadContent 40 "element" "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)") but got Ok ()`). W2, W3, W4, W5, W6, W7, W10, W13 and W14 each go red on their own row at this level (W14 for `11 00` and `1d 01 61`). |
+| A Name attribute's value of 16 nested SEQUENCEs is read; one of 17, and one 10^5 deep, is refused as `Unsupported` at its 17th SEQUENCE, not at the value's offset. | `certificate_test.mdk` "domain: a Name is read as encoded" and "large: a 10^5-deep Name value" | W16: the 16-level row goes red (`expected Ok () but got Err (Unsupported 70 ..)`). W2: the 17-level row and the 10^5-deep row go red. |
 | `publicKeyOf` and `signatureAlgorithmOf` refuse an algorithm, a curve or a parameter encoding at the offset of the identifier in the input it was read from: in an SPKI, after a NULL, and inside a certificate. | `algorithms_test.mdk` "domain: a refused signature identifier is refused at its own offset" and the RSA and EC rows of "domain: an RSA key" and "domain: an EC key", `certificate_test.mdk` "domain: a key of an unknown algorithm is read" and the `signatureAlgorithmOf` row of "domain: the outer signature algorithm" | U1 (every `Unsupported` at offset 0): the offset rows of `algorithms_test.mdk` go red (`expected Err (Unsupported 4 "the parameters, other than NULL, of 1.2.840.113549.1.1.1") but got Err (Unsupported 0 ..)`), and those of `certificate_test.mdk` (`expected Err (Unsupported 248 "the signature algorithm 1.3.101.112") but got Err (Unsupported 0 ..)`). |
 | Two AlgorithmIdentifiers with the same parts are equal wherever they were read: an SPKI read alone and read inside a certificate. | `certificate_test.mdk` "domain: the base certificate parses to every part" | U2 (`Eq` also compares the offset): the row `publicKeyInfo is the SPKI read by lib.algorithms` goes red (the SPKI read alone has `offset = 2`). |
 | A curve OID that is not a valid OBJECT IDENTIFIER is refused as `BadContent` at the byte of the input where it breaks (here `06 02 2a 86`, ending inside a subidentifier), an offset derived from the builder's layout. | `algorithms_test.mdk` "domain: an EC key is read as its curve and point" | U3 (the offset inside the parameters' copy returned): the row goes red (`expected Err (BadContent 16 "OBJECT IDENTIFIER" "ends inside a subidentifier") but got Err (BadContent 3 ..)`). |
-| `digest` is the length and a hash of its bytes. | `shared_test.mdk` "domain: digest is the length and a hash" | S1 (the hash replaced by 0): the row goes red (`the hash is of the bytes: expected 0 but got 180884623740`). |
+| `digest` is the length and a hash of its bytes. | `shared_test.mdk` "domain: digest is the length and a hash" | S1 (the hash replaced by 0): the row goes red (`the hash is of the bytes: expected 0 but got 180884623740`). S8 (the length replaced by 0): the row goes red (`the length: expected 3 but got 0`). |
 | `dt` is the date and time of its six fields in order. | `shared_test.mdk` "domain: dt is the date and time of its six fields" | S4 (month and day swapped): the test goes red. |
 | `mebibyte` is 2^20. | `shared_test.mdk` "domain: mebibyte is 2^20" | S5 (2^20 + 1): the test goes red (`expected 1048576 but got 1048577`). |
 | `firstPublicKey` is the key of the first group of its suite, not of another. | `shared_test.mdk` "vendored: firstPublicKey is the key of the suite's first group" | S3 (`firstGroup` returns the second group): the test goes red (`expected (294, ..) but got (292, ..)`). |
@@ -455,7 +469,7 @@ the figure; the test holds the bound of 10 times.
 | An absent `[3]` field is the empty list of extensions. | `certificate_test.mdk` "domain: extensions are distinct" | C-M16 (an absent field refused): `extensions absent` goes red. |
 | An empty Extensions SEQUENCE is refused; nothing follows the SEQUENCE inside `[3]`. | `certificate_test.mdk` "domain: extensions are distinct" | C-M6 (an empty SEQUENCE accepted): that row goes red. C-M18 (the trailing check dropped): `[3]` holding a SEQUENCE and a second element goes red. |
 | Two extensions of one OID are `Duplicate`, with the dotted OID in the text. | `certificate_test.mdk` "domain: extensions are distinct" | C-M3 (the check removed): the two-extensions row goes red (`expected Err (Duplicate 224 "extension 2.5.29.19") but got Ok ()`). |
-| The duplicate check is linear: four times the extensions (6250 to 25000, distinct OIDs) cost under ten times. | `certificate_test.mdk` "scaling: 4 times the extensions with distinct OIDs" | C-M8 (a `List` searched per extension): the row goes red, 1.92 s against 56.2 s, a ratio of 29.3 (the mutated row takes about eight minutes to fail); unmutated, ratios of 3.6 to 4.9. 40 runs of the unmutated row had no failure. |
+| The duplicate check is linear: four times the extensions (6250 to 25000, distinct OIDs) cost under ten times. | `certificate_test.mdk` "scaling: 4 times the extensions with distinct OIDs" | C-M8 (a `List` searched per extension): the row goes red, 1.92 s against 56.2 s, a ratio of 29.3, one run of a mutant that takes about eight minutes to fail. |
 | `critical` absent is FALSE; `01 01 00` is read as FALSE; `01 01 01` is refused. | `certificate_test.mdk` "domain: extensions are distinct" | C-M14 (absent read as TRUE): the absent row goes red. C-M4 (an encoded FALSE refused): `01 01 00` goes red. E10 (any non-zero byte TRUE): `01 01 01` goes red. |
 | An extension is exactly an OID, an optional BOOLEAN and an OCTET STRING: a fourth element and a value of another tag are refused. | `certificate_test.mdk` "domain: extensions are distinct" | E5 (the trailing check dropped): the fourth element goes red. C-M15 (any element accepted as the value): the non-OCTET-STRING value goes red. |
 | The outer signature algorithm is byte for byte the TBS's: a differing OID byte, and `05 00` in one and not the other, are `Mismatch` at the outer one. | `certificate_test.mdk` "domain: the outer signature algorithm is byte for byte" | C-M5 (the equality removed): all three rows go red. E11 (compared by OID only): the `05 00` row goes red. |
@@ -465,8 +479,8 @@ the figure; the test holds the bound of 10 times.
 | An RDN is a non-empty SET, and an attribute is exactly a type and a value. | `certificate_test.mdk` "domain: a Name is read as encoded" | E7 (an empty RDN accepted): `31 00` goes red. E8 (the attribute's trailing check dropped): an attribute of three elements goes red. |
 | The serial is kept as encoded (zero is `00`), and a non-minimal one is refused. | `certificate_test.mdk` "domain: the serial is read as encoded" | C-M17 (read as its magnitude): `serial zero` goes red. E6 (no INTEGER check): the non-minimal serial goes red. |
 | `extensionNamed` finds an extension by its OID, and gives `None` when it is absent. | `certificate_test.mdk` "domain: extensionNamed finds an extension by OID" | E9 (always `None`): the first-extension row goes red. |
-| `x509/lib` holds exactly the modules the boundary test lists, all scanned, and the `x509` instance finds nothing. | `boundary_test.mdk` "real tree" | B-M1: a module added to `lib/` that the list does not name, and a listed module removed from the list, each go red. |
-| A `lib/` module that imports `xcrypto.vartime.nat`, and one that names a host effect, are each found by the `x509` instance, and nothing else is found. | `boundary_test.mdk` "scratch:" and "module list" | B-M2: in a scratch tree, the first module gets two findings (`imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib]`, and `loads .../xcrypto/vartime/nat.mdk, which is neither in the stdlib nor under one of [lib]`) and the second one (`names Stdout in say : Display a => a -> <Stdout> Unit`); the two modules made clean give 0 findings where 3 are expected, and the row goes red. "module list" holds both directions of B-M1 in a scratch tree. |
+| `x509/lib` holds exactly the modules the boundary test lists, all scanned, and the `x509` instance finds nothing. | `boundary_test.mdk` "real tree" | B-M1: a module added to `lib/` that the list does not name, and a listed module missing from the tree, each go red. |
+| A `lib/` module that imports `xcrypto.vartime.nat`, and one that names a host effect, are each found by the `x509` instance. | `boundary_test.mdk` "scratch:" and "module list" | B-M2: in a scratch tree, the first module gets two findings (`imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib]`, and `loads .../xcrypto/vartime/nat.mdk, which is neither in the stdlib nor under one of [lib]`) and the second one (`names Stdout in say : Display a => a -> <Stdout> Unit`); the two modules made clean give 0 findings where 3 are expected, and the row goes red. "module list" holds both directions of B-M1 in a scratch tree. |
 
 ## What is not claimed
 
@@ -498,8 +512,8 @@ the figure; the test holds the bound of 10 times.
   P-521, secp256k1, SHA-1 and MD5. They are `Unsupported`, with the OID named,
   and `certificateFromDer` itself does not refuse them.
 - **SET OF order.** The elements of an RDN are read in the order they are
-  encoded, and DER's sorted order is not checked. No change to the reader
-  removes a check for it (C-U1), and `certificate_test.mdk` reads a
+  encoded, and DER's sorted order is not checked. The reader has no check
+  for it, so no change removes one, and `certificate_test.mdk` reads a
   multi-valued RDN out of order and gives it as encoded.
 - **The `critical` FALSE relaxation.** An extension that encodes `critical` as
   FALSE is read as FALSE, although DER omits a default value. The row is
@@ -547,10 +561,13 @@ the figure; the test holds the bound of 10 times.
     certificate module removes it;
   - a Validity's two times of either encoding and in any order, an empty Name,
     a multi-valued RDN out of DER order, an empty signatureValue read as empty,
-    a signatureValue of another tag, a serial that is zero, negative, 21 bytes
-    or 1 MiB, an unknown key algorithm in the SubjectPublicKeyInfo: each is
-    read as encoded and the module judges nothing, so there is no check to
-    remove;
+    a serial that is zero, negative, 21 bytes or 1 MiB, an unknown key
+    algorithm in the SubjectPublicKeyInfo: each is read as encoded, so there is
+    no check on it to remove. The module does refuse two neighbours of these,
+    and no control is named for either: a Validity element that is not a time
+    (`UnexpectedTag`, from `time`) and a signatureValue that is not a BIT STRING
+    (`UnexpectedTag`). A non-minimal serial is refused too, and its row has a
+    control;
   - what `wellFormed` accepts, none of it held because no stricter variant
     exists to compare with: a character string with a byte outside its
     alphabet (a PrintableString holding `@`, an IA5String holding `ff`, a
@@ -572,6 +589,30 @@ the figure; the test holds the bound of 10 times.
   - `firstGroup` of a suite that does not exist being an error, `shared_test.mdk`
     "vendored: firstGroup of a suite that does not exist is an error": the
     error is `loadSuite`'s, and no change to `shared.mdk` removes it.
+- **Parts of a ledger claim that no named control holds.** The rows pass; no
+  change to a copy of the code is named that turns each red, and a row's
+  claim above is cut to what its controls hold. A control for each is one
+  change to the module, the test to name the row it turns red:
+  - an `RSAPublicKey` that is a single INTEGER, or that is not a SEQUENCE
+    (`algorithms_test.mdk` "domain: an RSA key"; a change that reads the
+    key's bytes without `expect sequenceTag`, or without the second INTEGER);
+  - an EC key whose parameters are NULL (implicitCurve; the same test, the
+    row `parameters 05 00 (implicitCurve)`);
+  - a DSA public key refused with the OID named (the row `a DSA key,
+    1.2.840.10040.4.1`; Ed25519 has the control B5);
+  - each signature identifier's OID read as its scheme: the five mappings
+    other than SHA-256 with PKCS #1 (ECDSA with SHA-256, SHA-384 and SHA-512;
+    PKCS #1 with SHA-384 and SHA-512), each by one OID mapped to another
+    scheme;
+  - SHA-1 with ECDSA, MD5 with RSA, RSASSA-PSS and Ed25519 as signature
+    identifiers refused with the OID named (the rows of the refused table;
+    `sha1WithRSAEncryption` has the control B6), each by one OID added to the
+    table of schemes;
+  - the `x509` boundary instance finding nothing beyond the three expected
+    findings of the scratch tree: a change that adds a spurious finding is not
+    named;
+  - a constructed EXTERNAL, EMBEDDED PDV or CHARACTER STRING (tag numbers 8,
+    11, 29), which DER allows and `wellFormed` refuses (see `wellFormed`).
 - **The domain tables beyond the ledger.** The test files hold more rows than
   the ledger names; a row the ledger does not name passes, and is not claimed
   separately.
@@ -581,13 +622,14 @@ the figure; the test holds the bound of 10 times.
   `vendored:`, `large:` and `scaling:` rows and `boundary_test.mdk` run
   natively only (see "Running the tests"), so nothing here states how the
   interpreter reads a 1 MiB input.
-- **Python's `cryptography` as the reference for a Name value.** It reads a
-  value tagged UTCTime or GeneralizedTime as a string, so it accepts `17 01 41`
-  and `18 04 32303233`, which `wellFormed` refuses. That comparison was made
-  once, outside the tree, and no test holds it.
+- **Python's `cryptography` as the reference for a Name value.** Observed once
+  outside the tree, and held by no test: it reads a value tagged UTCTime or
+  GeneralizedTime as a string, so it accepts `17 01 41` and `18 04 32303233`,
+  which `wellFormed` refuses. Whether a certificate that a CA issued holds
+  such a value is not known here.
 - **The stdlib's `Debug` of `Bytes`.** It is quadratic, and `expectEqual`
   renders both operands even when they are equal, so a 1 MiB `Bytes` compared
-  with `expectEqual` did not finish in 200 s (measured once). The tests of 1 MiB
+  with `expectEqual` did not finish in 200 s (one run, held by no test). The tests of 1 MiB
   values compare `digest`, a length and a hash, which is weaker than comparing
   the bytes.
 - **Wall times, ratios and seconds.** Every figure of that kind in this README

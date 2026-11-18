@@ -931,7 +931,7 @@ constructedUniversal at =
       "element"
       "a constructed universal type other than SEQUENCE and SET (X.690 § 10.2)")
 
-test "domain: wellFormed takes a value of every type DER allows, strings unchecked" = expectRows
+test "domain: wellFormed takes the values listed here, strings unchecked" = expectRows
   [
     (
       "UTF8String abc",
