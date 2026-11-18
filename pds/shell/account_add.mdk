@@ -54,7 +54,14 @@ import lib.cid.{Cid}
 import lib.credential.{CredentialRecord}
 import lib.hosting.{Account, accountDid, accountHandle}
 import shell.datadir.{DataDir(..)}
-import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
+import shell.dirlock.{
+  LockOutcome,
+  RefusedAt(..),
+  acquireDataLock,
+  requireDataLock,
+  writtenClause,
+  writtenSentence,
+}
 import shell.layout.{
   AccountCollision(..),
   Layout(..),
@@ -91,6 +98,8 @@ public export data AddStep =
 -- | Why an account cannot be added. Each refusal before `AddLockRefused` is
 -- made with nothing written; the ones after it leave the lock generation the
 -- run took, and `WriteFailed` and `AddLockLost` the steps before them.
+-- `AddRefusedUnderLock` is a refusal of the plan made under the lock, which
+-- says that the lock was written.
 public export data AccountAddRefusal =
   | AddUsage String
   | AddAccountInvalid String
@@ -116,6 +125,7 @@ public export data AccountAddRefusal =
   | GenesisFailed String
   | CredentialFailed String
   | AddLockRefused String
+  | AddRefusedUnderLock AccountAddRefusal
   | AddChangedWhileLocking
   | AddLockLost String
   | WriteFailed AddStep String
@@ -419,7 +429,9 @@ appliedUnderLock : Bool ->
 appliedUnderLock force place verify before apply = do
   (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force place.dir)
   () <- mapErr AddLockLost (requireDataLock lock)
-  under <- planAccountAdd place.account (observeAccountAdd place verify)
+  under <- mapErr
+    AddRefusedUnderLock
+    (planAccountAdd place.account (observeAccountAdd place verify))
   () <- requireSamePlan before under
   () <- forEach
     (step => do
@@ -453,50 +465,55 @@ stepName RemovePassword = "removing the password file"
    only the lock was. -}
 export
 accountAddRefusalMessage : AccountAddRefusal -> String
-accountAddRefusalMessage (AddUsage message) = message
-accountAddRefusalMessage (AddAccountInvalid message) = message
-accountAddRefusalMessage (AddHostnameInvalid message) = "--hostname: \{message}"
-accountAddRefusalMessage (AddDidHostnameCase message) = message
-accountAddRefusalMessage (DidWebUnserved did reason) =
-  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
-accountAddRefusalMessage (AddDataDir message) = message
-accountAddRefusalMessage (UnreadableLayout message) = message
-accountAddRefusalMessage (LegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
-accountAddRefusalMessage (ListingRefused message) = message
-accountAddRefusalMessage (AlreadyHosted did) =
-  "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
-accountAddRefusalMessage (AddTombstoned did name) =
+accountAddRefusalMessage refusal = refusalText BeforeLock refusal
+
+-- The refusal's text when it was made at `at`.
+refusalText : RefusedAt -> AccountAddRefusal -> String
+refusalText _ (AddUsage message) = message
+refusalText _ (AddAccountInvalid message) = message
+refusalText _ (AddHostnameInvalid message) = "--hostname: \{message}"
+refusalText _ (AddDidHostnameCase message) = message
+refusalText at (DidWebUnserved did reason) =
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; \{writtenClause at}"
+refusalText _ (AddDataDir message) = message
+refusalText _ (UnreadableLayout message) = message
+refusalText at (LegacyLayout names) =
+  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
+refusalText _ (ListingRefused message) = message
+refusalText at (AlreadyHosted did) =
+  "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and \{writtenClause at}"
+refusalText at (AddTombstoned did name) =
   if name == did then
-    "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. Nothing was written"
+    "\{did} was deleted from this server, and data/accounts/.deleted/\{name}/ is its tombstone; a deleted account is not added again by accident. To host the DID again, remove that tombstone by hand first. \{writtenSentence at}"
   else
-    "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{name}/; on a case-insensitive filesystem the two would be one directory, so it is not added. To host it, remove that tombstone by hand first. Nothing was written"
-accountAddRefusalMessage (HostedPasswordDiffers did) =
-  "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
-accountAddRefusalMessage (HostedHandleDiffers did given stored) =
-  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. Nothing was written"
-accountAddRefusalMessage (HostedCredentialRefused message) =
-  "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. Nothing was written"
-accountAddRefusalMessage (DidCaseCollision did other) =
-  "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written"
-accountAddRefusalMessage (HandleCollision handle other) =
-  "the handle \{handle} is already the handle of \{other} (handles compare ignoring case), and a handle names one account. Nothing was written"
-accountAddRefusalMessage (StagingNotDirectory path) =
-  "\{path} is not a directory, and the account is built there before it is published; move it aside and run again. Nothing was written"
-accountAddRefusalMessage (KeyMissing did) =
-  "no signing key at secrets/accounts/\{did}/key.hex: write it first with `pdsd keygen --key --did \{did} --handle <handle>`, giving this run's --handle. Nothing was written"
-accountAddRefusalMessage (KeyRefused message) = message
-accountAddRefusalMessage (PasswordMissing did) =
-  "no password file at secrets/accounts/\{did}/password: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written"
-accountAddRefusalMessage (PasswordRefused message) = message
-accountAddRefusalMessage (GenesisFailed message) =
+    "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{name}/; on a case-insensitive filesystem the two would be one directory, so it is not added. To host it, remove that tombstone by hand first. \{writtenSentence at}"
+refusalText at (HostedPasswordDiffers did) =
+  "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. \{writtenSentence at}"
+refusalText at (HostedHandleDiffers did given stored) =
+  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. \{writtenSentence at}"
+refusalText at (HostedCredentialRefused message) =
+  "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. \{writtenSentence at}"
+refusalText at (DidCaseCollision did other) =
+  "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. \{writtenSentence at}"
+refusalText at (HandleCollision handle other) =
+  "the handle \{handle} is already the handle of \{other} (handles compare ignoring case), and a handle names one account. \{writtenSentence at}"
+refusalText at (StagingNotDirectory path) =
+  "\{path} is not a directory, and the account is built there before it is published; move it aside and run again. \{writtenSentence at}"
+refusalText at (KeyMissing did) =
+  "no signing key at secrets/accounts/\{did}/key.hex: write it first with `pdsd keygen --key --did \{did} --handle <handle>`, giving this run's --handle. \{writtenSentence at}"
+refusalText _ (KeyRefused message) = message
+refusalText at (PasswordMissing did) =
+  "no password file at secrets/accounts/\{did}/password: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. \{writtenSentence at}"
+refusalText _ (PasswordRefused message) = message
+refusalText _ (GenesisFailed message) =
   "the account's genesis commit could not be built: \{message}"
-accountAddRefusalMessage (CredentialFailed message) =
+refusalText _ (CredentialFailed message) =
   "the account's credential could not be derived: \{message}"
-accountAddRefusalMessage (AddLockRefused message) = message
-accountAddRefusalMessage AddChangedWhileLocking =
+refusalText _ (AddLockRefused message) = message
+refusalText _ (AddRefusedUnderLock refusal) = refusalText UnderLock refusal
+refusalText _ AddChangedWhileLocking =
   "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-accountAddRefusalMessage (AddLockLost message) =
+refusalText _ (AddLockLost message) =
   "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
-accountAddRefusalMessage (WriteFailed step message) =
+refusalText _ (WriteFailed step message) =
   "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"

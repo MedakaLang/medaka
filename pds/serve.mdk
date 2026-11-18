@@ -185,10 +185,12 @@ import shell.dirlock.{
   DataLock,
   LockBeat(..),
   LockOutcome(..),
+  RefusedAt(..),
   acquireDataLock,
   holdDataLock,
   lockBeatInterval,
   requireDataLock,
+  writtenClause,
 }
 import shell.egress.{Egress, makeEgress}
 import shell.service_signer.{ServiceSigners, makeServiceSigners}
@@ -1011,18 +1013,20 @@ startMode parsed = match (
    would create (`refuseInitTombstone`); and a tombstone under
    `accounts/.deleted/` that is not one, or that names a hosted account
    (`tombstonesIn`). Run once before the lock, so a refusal takes no lock
-   generation, and again under it. -}
+   generation, and again under it; `at` says which, for the refusal that
+   says what it wrote. -}
 export
-admitLayout : StartMode ->
+admitLayout : RefusedAt ->
+  StartMode ->
   DataDir d ->
   <FileRead d> Result String (List Account)
-admitLayout mode (dir@(DataDir root)) = do
+admitLayout at mode (dir@(DataDir root)) = do
   layout <- readLayout dir
   match (layout, mode)
     (LayoutLegacy, _) => do
       names <- layoutNames dir
       Err
-        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; nothing was written"
+        "refusing to start: \{root} has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
     (LayoutFresh, StartInit _) => Ok []
     (LayoutFresh, StartHosted) =>
       Err
@@ -1338,7 +1342,7 @@ configure parsed = do
   -- Which accounts this start hosts, decided before the lock so that a
   -- refused directory is left byte-identical, without even a lock
   -- generation.
-  hosted <- admitLayout mode dir
+  hosted <- admitLayout BeforeLock mode dir
   let accounts = startAccounts mode hosted
   () <- forEach
     (account =>
@@ -1387,7 +1391,7 @@ configure parsed = do
   () <- requireDataLock lock
   -- The layout again, under the lock: what was refused or planned above was
   -- read before another process could be excluded.
-  hostedUnder <- admitLayout mode dir
+  hostedUnder <- admitLayout UnderLock mode dir
   () <- requireSameAccounts hosted hostedUnder
   let nowSeconds = floatToInt (now ())
   started <- match (mode, keyed, password)

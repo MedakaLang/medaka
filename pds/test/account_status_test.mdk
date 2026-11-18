@@ -504,6 +504,26 @@ test "each account-status refusal renders to the text the operator reads" = expe
         (accountStatusRefusalMessage (StatusLockRefused "locked")),
     ),
     (
+      "StatusRefusedUnderLock, an open plan",
+      expectEqual
+        "\{didB}'s status file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing but the lock was written"
+        (accountStatusRefusalMessage
+          (StatusRefusedUnderLock (OpenPlan didB "status"))),
+    ),
+    (
+      "StatusRefusedUnderLock, the last account",
+      expectEqual
+        "\{didB} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing but the lock was written"
+        (accountStatusRefusalMessage
+          (StatusRefusedUnderLock (LastAccount didB))),
+    ),
+    (
+      "StatusRefusedUnderLock, a sentence of its own",
+      expectEqual
+        "\{didB} is not hosted here: data/accounts/\{didB}/ does not exist and no tombstone names it. Nothing but the lock was written"
+        (accountStatusRefusalMessage (StatusRefusedUnderLock (NotHosted didB))),
+    ),
+    (
       "StatusChangedWhileLocking",
       expectEqual
         "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
@@ -1230,6 +1250,28 @@ test "LinkedAccount: a delete over an account entry that is a relative or an abs
   ]
 
 -- # The lock
+
+{- | An open plan written into `bob`'s `status` one second into the
+   three-second wait for a stale lock is seen by the plan made under the
+   lock: the run is refused after taking the lock (generation 1 holds it),
+   says so, and writes nothing else. -}
+test "DV1: an open plan written while a stale lock is waited out is refused under the lock, saying the lock was written" = expectInScratch
+  (scratch => expectEqual (Ok (
+    Err (StatusRefusedUnderLock (OpenPlan didB "status")),
+    ["gen.1"],
+    "active planned 2 9\n",
+  )) (do
+    () <- threeHosted scratch
+    () <- mkdirAll "\{scratch}/data/.lock/gen.0"
+    () <- writeFile "\{scratch}/data/.lock/gen.0/owner" "0\n"
+    () <- run "sh" [
+      "-c",
+      "( sleep 1; printf 'active planned 2 9\\n' > \{homeOf scratch didB}/status ) >/dev/null 2>&1 &",
+    ]
+    let outcome = verbIn scratch Deactivate didB
+    generations <- listDir "\{scratch}/data/.lock"
+    status <- readFile "\{homeOf scratch didB}/status"
+    Ok (outcome, generations, status)))
 
 test "a delete against a holder that is beating is refused without taking a generation, and nothing else moves" = expectInScratch
   (scratch => expectEqual (Ok (True, True, ["gen.0"])) (do

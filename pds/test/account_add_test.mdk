@@ -56,7 +56,7 @@ import shell.account_add.{
   runAccountAdd,
 }
 import shell.datadir.{DataDir, dataDirAt}
-import shell.dirlock.{LockOutcome(..)}
+import shell.dirlock.{LockOutcome(..), RefusedAt(..)}
 import shell.layout.{
   Layout(..),
   accountDataDir,
@@ -679,6 +679,20 @@ test "each account-add refusal renders to the text the operator reads" = expectE
       expectEqual "locked" (accountAddRefusalMessage (AddLockRefused "locked")),
     ),
     (
+      "AddRefusedUnderLock",
+      expectEqual
+        "the handle new.test is already the handle of did:web:planted.example (handles compare ignoring case), and a handle names one account. Nothing but the lock was written"
+        (accountAddRefusalMessage
+          (AddRefusedUnderLock
+            (HandleCollision "new.test" "did:web:planted.example"))),
+    ),
+    (
+      "AddRefusedUnderLock, a clause",
+      expectEqual
+        "\{didNew} is already hosted (data/accounts/\{didNew}/ exists) and secrets/accounts/\{didNew}/password is not there to finish an interrupted add; there is nothing to add, and nothing but the lock was written"
+        (accountAddRefusalMessage (AddRefusedUnderLock (AlreadyHosted didNew))),
+    ),
+    (
       "AddChangedWhileLocking",
       expectEqual
         "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
@@ -1120,7 +1134,10 @@ initOver : String ->
   <FileRead, FileWrite> Result String (Result String (List String))
 initOver scratch account setup = do
   () <- setup scratch
-  Ok (map (map accountDid) (admitLayout (StartInit account) (dataOf scratch)))
+  Ok
+    (map
+      (map accountDid)
+      (admitLayout BeforeLock (StartInit account) (dataOf scratch)))
 
 test "--init over the tombstone of the DID it would create is refused naming what is true: the account it would create and the tombstone" = expectInScratch
   (scratch =>
@@ -1311,7 +1328,9 @@ test "A11: an add against a holder that is beating is refused without taking a g
    account has no directory. -}
 test "A14: a colliding account planted while a stale lock is waited out is refused under the lock, and nothing is added" = expectInScratch
   (scratch => expectEqual (Ok (
-    Err (HandleCollision "new.test" "did:web:planted.example"),
+    Err
+      (AddRefusedUnderLock
+        (HandleCollision "new.test" "did:web:planted.example")),
     ["gen.1"],
     False,
     True,

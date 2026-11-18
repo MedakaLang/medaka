@@ -66,7 +66,14 @@ import lib.status_progress.{
   statusValue,
 }
 import shell.datadir.{DataDir(..), ensureDirIn}
-import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
+import shell.dirlock.{
+  LockOutcome,
+  RefusedAt(..),
+  acquireDataLock,
+  requireDataLock,
+  writtenClause,
+  writtenSentence,
+}
 import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   Layout(..),
@@ -105,7 +112,8 @@ public export data StatusStep =
 {- | Why a verb cannot run. Each refusal before `StatusLockRefused` is made
    with nothing written, the lock included; the ones after it leave the lock
    generation the run took, and `StatusWriteFailed` and `StatusLockLost` the
-   steps before them. -}
+   steps before them. `StatusRefusedUnderLock` is a refusal of the plan made
+   under the lock, which says that the lock was written. -}
 public export data AccountStatusRefusal =
   | StatusUsage String
   | StatusDataDir String
@@ -121,6 +129,7 @@ public export data AccountStatusRefusal =
   | TombstoneCollision String String
   | LinkedAccount String
   | StatusLockRefused String
+  | StatusRefusedUnderLock AccountStatusRefusal
   | StatusChangedWhileLocking
   | StatusLockLost String
   | StatusWriteFailed StatusStep String
@@ -515,10 +524,9 @@ runAccountStatus force verb dir keys did = do
     StatusSteps _ _ => do
       (lock, outcome) <- mapErr StatusLockRefused (acquireDataLock force dir)
       () <- mapErr StatusLockLost (requireDataLock lock)
-      under <- planAccountStatus
-        verb
-        did
-        (observeAccountStatus verb dir keys did)
+      under <- mapErr
+        StatusRefusedUnderLock
+        (planAccountStatus verb did (observeAccountStatus verb dir keys did))
       () <- if under == before then Ok () else Err StatusChangedWhileLocking
       () <- forEach
         (step => do
@@ -571,34 +579,38 @@ nextStartText progress =
    only the lock was. -}
 export
 accountStatusRefusalMessage : AccountStatusRefusal -> String
-accountStatusRefusalMessage (StatusUsage message) = message
-accountStatusRefusalMessage (StatusDataDir message) = message
-accountStatusRefusalMessage (StatusLayoutUnreadable message) =
-  lineBreaksShown message
-accountStatusRefusalMessage (StatusLayoutLegacy names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
-accountStatusRefusalMessage (StatusListingRefused message) =
-  "\{lineBreaksShown message}. The next start would refuse this directory too; nothing was written"
-accountStatusRefusalMessage (NotHosted did) =
-  "\{did} is not hosted here: data/accounts/\{did}/ does not exist and no tombstone names it. Nothing was written"
-accountStatusRefusalMessage (Deleted did) =
-  "\{did} was deleted: data/accounts/.deleted/\{did}/ is its tombstone, and a deleted account has no hosting status to change. Nothing was written"
-accountStatusRefusalMessage (StatusRefused message) =
-  "\{lineBreaksShown message}. Nothing was written"
-accountStatusRefusalMessage (OpenPlan did file) =
-  "\{did}'s \{file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written"
-accountStatusRefusalMessage StagedEntry =
-  "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; nothing was written"
-accountStatusRefusalMessage (LastAccount did) =
-  "\{did} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing was written"
-accountStatusRefusalMessage (TombstoneCollision did other) =
-  "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; nothing was written"
-accountStatusRefusalMessage (LinkedAccount did) =
-  "data/accounts/\{did} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{did} in place of the link, then run again; nothing was written"
-accountStatusRefusalMessage (StatusLockRefused message) = message
-accountStatusRefusalMessage StatusChangedWhileLocking =
+accountStatusRefusalMessage refusal = refusalText BeforeLock refusal
+
+-- The refusal's text when it was made at `at`.
+refusalText : RefusedAt -> AccountStatusRefusal -> String
+refusalText _ (StatusUsage message) = message
+refusalText _ (StatusDataDir message) = message
+refusalText _ (StatusLayoutUnreadable message) = lineBreaksShown message
+refusalText at (StatusLayoutLegacy names) =
+  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
+refusalText at (StatusListingRefused message) =
+  "\{lineBreaksShown message}. The next start would refuse this directory too; \{writtenClause at}"
+refusalText at (NotHosted did) =
+  "\{did} is not hosted here: data/accounts/\{did}/ does not exist and no tombstone names it. \{writtenSentence at}"
+refusalText at (Deleted did) =
+  "\{did} was deleted: data/accounts/.deleted/\{did}/ is its tombstone, and a deleted account has no hosting status to change. \{writtenSentence at}"
+refusalText at (StatusRefused message) =
+  "\{lineBreaksShown message}. \{writtenSentence at}"
+refusalText at (OpenPlan did file) =
+  "\{did}'s \{file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; \{writtenClause at}"
+refusalText at StagedEntry =
+  "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; \{writtenClause at}"
+refusalText at (LastAccount did) =
+  "\{did} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); \{writtenClause at}"
+refusalText at (TombstoneCollision did other) =
+  "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; \{writtenClause at}"
+refusalText at (LinkedAccount did) =
+  "data/accounts/\{did} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{did} in place of the link, then run again; \{writtenClause at}"
+refusalText _ (StatusLockRefused message) = message
+refusalText _ (StatusRefusedUnderLock refusal) = refusalText UnderLock refusal
+refusalText _ StatusChangedWhileLocking =
   "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-accountStatusRefusalMessage (StatusLockLost message) =
+refusalText _ (StatusLockLost message) =
   "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
-accountStatusRefusalMessage (StatusWriteFailed step message) =
+refusalText _ (StatusWriteFailed step message) =
   "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
