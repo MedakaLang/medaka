@@ -32,10 +32,9 @@
    nothing is hand-transcribed. Every answer — which keys exist, how they are
    spelled and what the CAR looks like — comes from the builder under test.
 
-   `IDENTITY-NO-HANDLE` and `ACCOUNT-INACTIVE` are deliberately not graded:
-   neither shape is reachable from this server (`--handle` is required
-   configuration, and there is no route that can deactivate an account), so
-   there is no builder arm to grade them against. -}
+   `IDENTITY-NO-HANDLE` is deliberately not graded: that shape is not
+   reachable from this server (`--handle` is required configuration), so there
+   is no builder arm to grade it against. -}
 
 import bytes as B
 import bytes.{Bytes, sliceClamped}
@@ -48,6 +47,7 @@ import lib.cid.{Cid, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborDecode, dagCborEncode}
 import lib.repo.{Repo, repoInitFromKeyBytes}
 import lib.sync_event.{
+  AccountEventStatus(..),
   SyncCommitEvent(..),
   syncAccountBody,
   syncAccountFrame,
@@ -197,15 +197,27 @@ gradeIdentity rows =
 
 gradeAccount : List (String, String) -> <IO> Bool
 gradeAccount rows =
-  let bodyHex = rowValue rows "ACCOUNT-ACTIVE"
-  let did = textOf (mustCbor bodyHex) "did"
-  let shape = gradeBody "ACCOUNT-ACTIVE" bodyHex (syncAccountBody did)
-  let framed =
+  let activeHex = rowValue rows "ACCOUNT-ACTIVE"
+  let did = textOf (mustCbor activeHex) "did"
+  let active =
+    gradeBody "ACCOUNT-ACTIVE" activeHex (syncAccountBody did EventActive)
+  let activeFramed =
     gradeFrame
       "ACCOUNT-ACTIVE"
       accountHeaderHex
-      (syncAccountFrame sampleSeq sampleTime did)
-  shape && framed
+      (syncAccountFrame sampleSeq sampleTime did EventActive)
+  let inactiveHex = rowValue rows "ACCOUNT-INACTIVE"
+  let inactive =
+    gradeBody
+      "ACCOUNT-INACTIVE"
+      inactiveHex
+      (syncAccountBody did EventTakendown)
+  let inactiveFramed =
+    gradeFrame
+      "ACCOUNT-INACTIVE"
+      accountHeaderHex
+      (syncAccountFrame sampleSeq sampleTime did EventTakendown)
+  active && activeFramed && inactive && inactiveFramed
 
 {- | The `#sync` row, and the two rows that state its CAR's shape directly.
 

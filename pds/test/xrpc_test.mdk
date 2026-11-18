@@ -146,7 +146,7 @@ failureValueMatches status code message failed = expectAll [
 
 failureMatches : Int -> String -> String -> Request -> Expectation
 failureMatches status code message request = match routeRequest registry request
-  RouteCall _ _ _ =>
+  RouteCall _ _ _ _ =>
     fail "expected a route failure but the request routed to a call"
   RouteFailure failed => failureValueMatches status code message failed
 
@@ -243,7 +243,7 @@ test "GET query routing preserves repeated decoded values and order" =
       "GET"
       "/xrpc/com.atproto.server.describeServer?detail=one&detail=&flag"
   match routeRequest registry request
-    RouteCall _ _ (QueryCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue]) => expectEach
+    RouteCall _ _ _ (QueryCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue]) => expectEach
       [
         (
           "the call names the queried method",
@@ -294,7 +294,7 @@ test "routing matches authority case-insensitively and returns registered spelli
   match (routeRequest
     registry
     (noBodyRequest "GET" "/xrpc/Com.AtProto.server.describeServer"))
-    RouteCall _ _ (QueryCall "com.atproto.server.describeServer" []) => pass
+    RouteCall _ _ _ (QueryCall "com.atproto.server.describeServer" []) => pass
     _ => fail "expected a RouteCall to a QueryCall with no query params"
 
 test "empty XRPC method path is rejected without producing a call" =
@@ -358,14 +358,14 @@ test "query admits zero-length framing and Content-Type" =
       "/xrpc/com.atproto.server.describeServer"
       "Content-Type: application/json\r\n"
       empty))
-    RouteCall _ _ (QueryCall "com.atproto.server.describeServer" []) => pass
+    RouteCall _ _ _ (QueryCall "com.atproto.server.describeServer" []) => pass
     _ => fail "expected a RouteCall to a QueryCall with no query params"
 
 test "no-input procedure produces a typed call" =
   match (routeRequest
     registry
     (noBodyRequest "POST" "/xrpc/com.example.nobody.ping"))
-    RouteCall _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
+    RouteCall _ _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
     _ => fail "expected a RouteCall to a ProcedureNoInputCall"
 
 -- The shape nearly every HTTP client gives a bodiless POST, and so the one
@@ -374,7 +374,7 @@ test "no-input procedure admits a zero-length Content-Length" =
   match (routeRequest
     registry
     (bodyRequest "POST" "/xrpc/com.example.nobody.ping" "" empty))
-    RouteCall _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
+    RouteCall _ _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
     _ => fail "expected a RouteCall to a ProcedureNoInputCall"
 
 test "no-input procedure admits a Content-Type over a zero-length body" =
@@ -385,7 +385,7 @@ test "no-input procedure admits a Content-Type over a zero-length body" =
       "/xrpc/com.example.nobody.ping"
       "Content-Type: application/json\r\n"
       empty))
-    RouteCall _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
+    RouteCall _ _ _ (ProcedureNoInputCall "com.example.nobody.ping" []) => pass
     _ => fail "expected a RouteCall to a ProcedureNoInputCall"
 
 test "no-input procedure rejects a body that carries bytes" =
@@ -412,7 +412,7 @@ test "JSON procedure produces a typed parsed call" =
       "Content-Type: application/json; charset=utf-8\r\n"
       (encodeUtf8 "{\"ok\":true}")
   match routeRequest registry request
-    RouteCall _ _ (ProcedureJsonCall nsid [] value) => expectEach [
+    RouteCall _ _ _ (ProcedureJsonCall nsid [] value) => expectEach [
       (
         "the call names the posted method",
         expectEqual "com.atproto.repo.applyWrites" nsid,
@@ -432,7 +432,7 @@ test "text procedure produces a typed UTF-8 call" =
       "Content-Type: text/plain; charset=utf-8\r\n"
       (encodeUtf8 "héllo")
   match routeRequest registry request
-    RouteCall _ _ (ProcedureTextCall nsid [] media text) => expectEach [
+    RouteCall _ _ _ (ProcedureTextCall nsid [] media text) => expectEach [
       (
         "the call names the posted method",
         expectEqual "com.example.text.echo" nsid,
@@ -470,7 +470,7 @@ test "wildcard raw procedure preserves text JSON and opaque media with exact byt
     routeRequest registry jsonRequest,
     routeRequest registry opaqueRequest,
   )
-    (RouteCall _ _ (ProcedureRawCall textNsid [] textMedia textBytes), RouteCall _ _ (ProcedureRawCall jsonNsid [] jsonMedia jsonBytes), RouteCall _ _ (ProcedureRawCall opaqueNsid [] opaqueMedia opaqueBytes)) => expectEach
+    (RouteCall _ _ _ (ProcedureRawCall textNsid [] textMedia textBytes), RouteCall _ _ _ (ProcedureRawCall jsonNsid [] jsonMedia jsonBytes), RouteCall _ _ _ (ProcedureRawCall opaqueNsid [] opaqueMedia opaqueBytes)) => expectEach
       [
         (
           "the text request names the blob method",
@@ -531,7 +531,7 @@ test "procedure query parameters preserve repeated names empty values and order"
       "Content-Type: application/json\r\n"
       (encodeUtf8 "{}")
   match routeRequest registry request
-    RouteCall _ _ (ProcedureJsonCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue] _) => expectEach
+    RouteCall _ _ _ (ProcedureJsonCall nsid [QueryParam firstName firstValue, QueryParam secondName secondValue, QueryParam flag flagValue] _) => expectEach
       [
         (
           "the call names the posted method",

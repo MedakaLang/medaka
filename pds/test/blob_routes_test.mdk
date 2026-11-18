@@ -853,6 +853,7 @@ nearBudget elsewhere context outcome account view store call =
     ServerView {
       sessionSecret = view.sessionSecret,
       serverBlobBytes = view.serverBlobBytes + elsewhere,
+      accountStatus = view.accountStatus,
     }
     store
     call

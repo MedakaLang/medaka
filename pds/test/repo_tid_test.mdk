@@ -42,7 +42,7 @@ import lib.repo.{
   repoTree,
   repoUpdate,
 }
-import lib.hosting.{Account}
+import lib.hosting.{Account, AccountStatus(..)}
 import lib.server_core.{AuthOutcome(..), ServerView(..)}
 import lib.store.{Store, storeRepo}
 import lib.xrpc.{XrpcCall(..)}
@@ -254,7 +254,11 @@ writeAt seconds nsid body store =
       (contextAt seconds 1)
       Unauthenticated
       revisionAccount
-      ServerView { sessionSecret = None, serverBlobBytes = 0 }
+      ServerView {
+        sessionSecret = None,
+        serverBlobBytes = 0,
+        accountStatus = Active,
+      }
       store
       (ProcedureJsonCall nsid [] body)
   next

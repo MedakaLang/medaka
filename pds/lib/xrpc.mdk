@@ -98,8 +98,22 @@ public export data Addressing =
   | ServerWide
   deriving (Eq, Debug)
 
+{- | Whether a route answers for an account that is hosted but not active.
+
+   It is a declaration of the endpoint, beside its `AuthPolicy` and its
+   `Addressing`, because neither of those can tell a session read from a
+   record write (both `BySubject`) or a repository's status from its content
+   (both `ByDidParam`). A route registered without saying so is
+   `RefusesWhenInactive`, so a future route cannot serve an inactive account
+   by omission. -}
+public export data InactiveAnswer =
+  | AnswersWhenInactive
+  | RefusesWhenInactive
+  deriving (Eq, Debug)
+
 -- Constructors stay private so every entry has passed shared NSID admission.
-export data Endpoint = Endpoint String EndpointKind AuthPolicy Addressing
+export data Endpoint =
+  Endpoint String EndpointKind AuthPolicy Addressing InactiveAnswer
 
 -- The registry is intentionally list-backed and capped at 128 entries. This
 -- bounds duplicate admission and lookup even though both preserve order.
@@ -137,7 +151,7 @@ export data XrpcFailure = XrpcFailure Int String String Response
    because the seam that must enforce them (`lib.server_core`'s `handle`) does
    not otherwise hold the endpoint the router matched. -}
 public export data RouteResult =
-  | RouteCall AuthPolicy Addressing XrpcCall
+  | RouteCall AuthPolicy Addressing InactiveAnswer XrpcCall
   | RouteFailure XrpcFailure
 
 maxRegistryEntries : Int
@@ -155,8 +169,10 @@ makeEndpoint nsid kind auth addressing = match validateNsid nsid
   Ok () => match (auth, addressing)
     (PublicRoute, BySubject) =>
       Err "xrpc: a public endpoint cannot be addressed by subject: \{nsid}"
-    (PublicRoute, _) => Ok (Endpoint nsid kind auth addressing)
-    (_, BySubject) => Ok (Endpoint nsid kind auth addressing)
+    (PublicRoute, _) =>
+      Ok (Endpoint nsid kind auth addressing RefusesWhenInactive)
+    (_, BySubject) =>
+      Ok (Endpoint nsid kind auth addressing RefusesWhenInactive)
     (_, _) =>
       Err
         "xrpc: a gated endpoint must be addressed by its credential's subject: \{nsid}"
@@ -194,21 +210,34 @@ subscriptionEndpoint : String ->
 subscriptionEndpoint nsid auth addressing =
   makeEndpoint nsid SubscriptionEndpoint auth addressing
 
+{- | `endpoint`, declared to answer for an account that is hosted but not
+   active. -}
+export
+answersWhenInactive : Endpoint -> Endpoint
+answersWhenInactive (Endpoint nsid kind auth addressing _) =
+  Endpoint nsid kind auth addressing AnswersWhenInactive
+
 -- | The admitted NSID this endpoint is keyed by.
 export
 endpointNsid : Endpoint -> String
-endpointNsid (Endpoint nsid _ _ _) = nsid
+endpointNsid (Endpoint nsid _ _ _ _) = nsid
 
 -- | The auth policy this endpoint was registered under.
 export
 endpointAuth : Endpoint -> AuthPolicy
-endpointAuth (Endpoint _ _ auth _) = auth
+endpointAuth (Endpoint _ _ auth _ _) = auth
 
 -- | The addressing class this endpoint was registered under: how a request
 -- to it names the hosted account it is for.
 export
 endpointAddressing : Endpoint -> Addressing
-endpointAddressing (Endpoint _ _ _ addressing) = addressing
+endpointAddressing (Endpoint _ _ _ addressing _) = addressing
+
+-- | Whether this endpoint answers for an account that is hosted but not
+-- active, as it was declared.
+export
+endpointInactiveAnswer : Endpoint -> InactiveAnswer
+endpointInactiveAnswer (Endpoint _ _ _ _ inactive) = inactive
 
 {- | The body policy this endpoint accepts, or `None` when it accepts no
    request body at all.
@@ -220,9 +249,9 @@ endpointAddressing (Endpoint _ _ _ addressing) = addressing
    ceiling for a route that has no body position to put one on. -}
 export
 endpointInput : Endpoint -> Option InputPolicy
-endpointInput (Endpoint _ QueryEndpoint _ _) = None
-endpointInput (Endpoint _ (ProcedureEndpoint policy) _ _) = Some policy
-endpointInput (Endpoint _ SubscriptionEndpoint _ _) = None
+endpointInput (Endpoint _ QueryEndpoint _ _ _) = None
+endpointInput (Endpoint _ (ProcedureEndpoint policy) _ _ _) = Some policy
+endpointInput (Endpoint _ SubscriptionEndpoint _ _ _) = None
 
 nameMember : String -> List String -> Bool
 nameMember _ [] = False
@@ -231,7 +260,7 @@ nameMember wanted (name :: rest) =
 
 validateEntries : List Endpoint -> List String -> Int -> Result String Unit
 validateEntries [] _ _ = Ok ()
-validateEntries ((Endpoint nsid _ _ _) :: rest) seen count =
+validateEntries ((Endpoint nsid _ _ _ _) :: rest) seen count =
   if count >= maxRegistryEntries then
     Err "xrpc: registry exceeds 128-entry resource limit"
   else if nameMember nsid seen then
@@ -331,6 +360,24 @@ invalidRequestResponse = errorResponse 400 "Bad Request" "InvalidRequest"
 export
 repoNotFoundResponse : String -> Response
 repoNotFoundResponse = errorResponse 400 "Bad Request" "RepoNotFound"
+
+-- | 401 `AccountDeactivated`: the credential names an account that is hosted
+-- here and not active.
+export
+accountDeactivatedResponse : Response
+accountDeactivatedResponse =
+  errorResponse 401 "Unauthorized" "AccountDeactivated" "Account is deactivated"
+
+-- | 400 `RepoDeactivated`: the repository the request names is hosted here and
+-- not active.
+export
+repoDeactivatedResponse : String -> Response
+repoDeactivatedResponse did =
+  errorResponse
+    400
+    "Bad Request"
+    "RepoDeactivated"
+    "The repository '\{did}' is deactivated"
 
 -- | 404 `NotFound`: the request addresses nothing this server answers for.
 export
@@ -597,15 +644,16 @@ decodeProcedure : String ->
   InputPolicy ->
   AuthPolicy ->
   Addressing ->
+  InactiveAnswer ->
   List QueryParam ->
   Request ->
   RouteResult
-decodeProcedure nsid NoInput auth addressing params request =
+decodeProcedure nsid NoInput auth addressing inactive params request =
   if requestBodyLength request > 0 || declaresBody (requestHeaders request) then
     invalidRequest "This procedure does not accept request body framing"
   else
-    RouteCall auth addressing (ProcedureNoInputCall nsid params)
-decodeProcedure nsid RawInput auth addressing params request =
+    RouteCall auth addressing inactive (ProcedureNoInputCall nsid params)
+decodeProcedure nsid RawInput auth addressing inactive params request =
   let size = requestBodyLength request
   match inputSizeFailure RawInput size
     Some failed => RouteFailure failed
@@ -617,8 +665,9 @@ decodeProcedure nsid RawInput auth addressing params request =
         RouteCall
           auth
           addressing
+          inactive
           (ProcedureRawCall nsid params media (requestBody request))
-decodeProcedure nsid policy auth addressing params request =
+decodeProcedure nsid policy auth addressing inactive params request =
   let size = requestBodyLength request
   match inputSizeFailure policy size
     Some failed => RouteFailure failed
@@ -637,31 +686,36 @@ decodeProcedure nsid policy auth addressing params request =
               if hasProtoKey value then
                 invalidRequest "Invalid key: __proto__"
               else
-                RouteCall auth addressing (ProcedureJsonCall nsid params value)
+                RouteCall
+                  auth
+                  addressing
+                  inactive
+                  (ProcedureJsonCall nsid params value)
             (TextInput, TextBody decodedMedia text) =>
               RouteCall
                 auth
                 addressing
+                inactive
                 (ProcedureTextCall nsid params decodedMedia text)
             _ =>
               unsupportedMedia
                 "Request body media type does not match endpoint input"
 
 routeEndpoint : Endpoint -> Request -> List QueryParam -> RouteResult
-routeEndpoint (Endpoint nsid QueryEndpoint auth addressing) request params =
+routeEndpoint (Endpoint nsid QueryEndpoint auth addressing inactive) request params =
   if requestMethod request /= "GET" then
     methodNotAllowed "XRPC query endpoints require GET"
   else if requestBodyLength request > 0
     || declaresBody (requestHeaders request) then
     invalidRequest "XRPC query endpoints do not accept request body framing"
   else
-    RouteCall auth addressing (QueryCall nsid params)
-routeEndpoint (Endpoint nsid (ProcedureEndpoint policy) auth addressing) request params =
+    RouteCall auth addressing inactive (QueryCall nsid params)
+routeEndpoint (Endpoint nsid (ProcedureEndpoint policy) auth addressing inactive) request params =
   if requestMethod request /= "POST" then
     methodNotAllowed "XRPC procedure endpoints require POST"
   else
-    decodeProcedure nsid policy auth addressing params request
-routeEndpoint (Endpoint nsid SubscriptionEndpoint _ _) request _ =
+    decodeProcedure nsid policy auth addressing inactive params request
+routeEndpoint (Endpoint nsid SubscriptionEndpoint _ _ _) request _ =
   if requestMethod request /= "GET" then
     methodNotAllowed "XRPC subscription endpoints require GET"
   else
@@ -678,7 +732,7 @@ routeWellKnown wellKnown request =
     || declaresBody (requestHeaders request) then
     invalidRequest "atproto well-known paths do not accept request body framing"
   else
-    RouteCall PublicRoute ByHost (WellKnownCall wellKnown)
+    RouteCall PublicRoute ByHost AnswersWhenInactive (WellKnownCall wellKnown)
 
 {- | The health probe is a plain GET with no request body and no query
    parameters, graded exactly as a well-known is. -}
@@ -690,7 +744,7 @@ routeHealth request =
     || declaresBody (requestHeaders request) then
     invalidRequest "the health probe does not accept request body framing"
   else
-    RouteCall PublicRoute ServerWide HealthCall
+    RouteCall PublicRoute ServerWide AnswersWhenInactive HealthCall
 
 {- | The subscription route this request targets, if it targets a registered
    one at all: its admitted NSID, its query parameters, and the auth policy
@@ -722,7 +776,7 @@ subscriptionRoute (Registry endpoints) request =
       XrpcPath nsid => match validateNsid nsid
         Err _ => None
         Ok () => match findEndpoint nsid endpoints
-          Some (Endpoint found SubscriptionEndpoint auth _) =>
+          Some (Endpoint found SubscriptionEndpoint auth _ _) =>
             Some (found, params, auth)
           _ => None
       _ => None

@@ -24,10 +24,17 @@
    naming BOB in every field a route could read otherwise. -}
 
 import bytes as B
-import bytes.{Bytes, encodeUtf8, fromU8Array}
+import bytes.{Bytes, decodeUtf8, encodeUtf8, fromU8Array}
 import hex as Hex
-import http.{Request, parseRequest}
-import json.{Json(..), jArray, jObject, stringify}
+import http.{
+  Request,
+  Response,
+  parseRequest,
+  responseBody,
+  responseReason,
+  responseStatus,
+}
+import json.{Json(..), get, jArray, jObject, parse, stringify}
 import list.{lookup}
 import string.{concat, contains, join}
 import u8 as U8
@@ -36,7 +43,10 @@ import test.{
   expectAtLeast,
   expectEach,
   expectEqual,
+  expectFalse,
+  expectNone,
   expectSatisfies,
+  expectSome,
   expectTrue,
 }
 import lib.credential.{
@@ -52,8 +62,10 @@ import lib.credential.{
   passwordFromText,
 }
 import lib.handlers.{pdsRegistry, pdsServer, serverLinksEmpty}
+import lib.addressing.{inactiveRefusal}
 import lib.hosting.{
   Account,
+  AccountStatus(..),
   Hosting,
   accountDid,
   accountHandle,
@@ -63,7 +75,9 @@ import lib.hosting.{
   hostingEmpty,
   hostingRefusalMessage,
   hostingServerSecret,
+  hostingStatus,
   hostingWithServerSecret,
+  hostingWithStatus,
   hostingWithStore,
 }
 import lib.jwt.{
@@ -112,12 +126,18 @@ import lib.store.{
 }
 import lib.tid.{tidParse}
 import lib.xrpc.{
+  Addressing(..),
   AuthPolicy(..),
   Endpoint,
+  InactiveAnswer(..),
   InputPolicy(..),
+  answersWhenInactive,
+  endpointAddressing,
   endpointAuth,
+  endpointInactiveAnswer,
   endpointInput,
   endpointNsid,
+  queryEndpoint,
   registryEndpoints,
 }
 import test.fixture_support.{
@@ -399,7 +419,13 @@ run hosting bytes = handleBytes server context hosting bytes
 -- | The answer to one request over the two-account `Hosting`.
 answerTo : Bytes ->
   <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Bytes
-answerTo bytes = snd (run (world ()) bytes)
+answerTo bytes = answerOver (world ()) bytes
+
+-- | The answer to one request over `hosting`.
+answerOver : Hosting ->
+  Bytes ->
+  <Mint {"access", "refresh"}, Sign "commit"> Bytes
+answerOver hosting bytes = snd (run hosting bytes)
 
 parsed : Bytes -> Request
 parsed bytes =
@@ -559,10 +585,9 @@ addressedToBob None = False
 
 -- | `(route, naming)` for every request ALICE sent that moved BOB, or that
 -- the seam addressed to him.
-i1Violations : Unit ->
-  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> List String
-i1Violations () =
-  let before = world ()
+i1Violations : Hosting ->
+  <Mint {"access", "refresh"}, Sign "commit"> List String
+i1Violations before =
   flatMap
     (endpoint =>
       filterMap
@@ -613,7 +638,7 @@ test "I1: the registry has gated routes, so the matrix is not empty" =
   expectAtLeast 10 (length gatedNsids)
 
 test "I1: no request carrying ALICE's credential moves BOB or the server secret" =
-  expectEqual [] (i1Violations ())
+  expectEqual [] (i1Violations (world ()))
 
 -- Whether the request naming ALICE moved ALICE.
 movedAlice : Endpoint ->
@@ -1294,23 +1319,26 @@ driveCounting steps check = match loginCheckVerdict check
 attempt : String ->
   String ->
   <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (Int, Bytes)
-attempt identifier password =
+attempt identifier password = attemptOver (loginWorld ()) identifier password
+
+-- | `attempt` against `hosting`.
+attemptOver : Hosting ->
+  String ->
+  String ->
+  <Kdf, Mint {"access", "refresh"}, Sign "commit"> (Int, Bytes)
+attemptOver hosting identifier password =
   let bytes =
     postWire
       "/xrpc/com.atproto.server.createSession"
       ["Host: \{hostText}"]
       "application/json"
       (encodeUtf8 (loginJson identifier password))
-  match classifyLogin server loginSalt (loginWorld ()) (parsed bytes)
-    None => (0, snd (run (loginWorld ()) bytes))
+  match classifyLogin server loginSalt hosting (parsed bytes)
+    None => (0, snd (run hosting bytes))
     Some check =>
       let (count, verdict) = driveCounting 0 check
       let (_, response) =
-        handleBytes
-          server
-          { context | login = Some verdict }
-          (loginWorld ())
-          bytes
+        handleBytes server { context | login = Some verdict } hosting bytes
       (count, response)
 
 wrongPassword : String
@@ -1506,3 +1534,620 @@ test "a login with no session secret answers the handler's 500 whether or not it
         ],
       ))
       [alice.did, alice.handleName, "nobody.example"])
+
+-- # A deactivated account
+--
+-- Every cell below runs over `world` with BOB deactivated and ALICE active,
+-- and is written from the served-behaviour table of
+-- `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md` §10.1, one test per
+-- row. A refusal is graded by its status and its error name, never by its
+-- message.
+
+-- | `world` with BOB deactivated.
+downWorld : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+downWorld () = hostingWithStatus (accountOf bob) Deactivated (world ())
+
+-- | `loginWorld` with BOB deactivated.
+downLoginWorld : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+downLoginWorld () =
+  hostingWithStatus (accountOf bob) Deactivated (loginWorld ())
+
+allEndpoints : List Endpoint
+allEndpoints =
+  registryEndpoints
+    (resultOrPanic "account_isolation_test: registry" pdsRegistry)
+
+endpointOf : String -> Endpoint
+endpointOf nsid =
+  match filter (endpoint => endpointNsid endpoint == nsid) allEndpoints
+    [endpoint] => endpoint
+    _ => panic "account_isolation_test: no single route \{nsid}"
+
+-- | A response's status and its error name, as text.
+responseOutcome : Response -> String
+responseOutcome response =
+  let text = optionOr "" (decodeUtf8 (responseBody response))
+  let code = match parse text
+    Ok json => match get "error" json
+      Some (JString name) => name
+      _ => "-"
+    Err _ => "-"
+  "\{responseStatus response} \{responseReason response} \{code}"
+
+-- | The JSON member `name` of a response body.
+memberOf : String -> Bytes -> Option Json
+memberOf name bytes = match parse (bodyText bytes)
+  Ok json => get name json
+  Err _ => None
+
+-- | The request `caller` sends to `nsid` naming `target`, over `hosting`.
+requestOver : Hosting ->
+  Who ->
+  Who ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> Bytes
+requestOver hosting caller target nsid =
+  answerOver hosting (requestNaming caller target BodyOnly (endpointOf nsid))
+
+-- | The status and error name of that request.
+outcomeOver : Hosting ->
+  Who ->
+  Who ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> String
+outcomeOver hosting caller target nsid =
+  outcome (requestOver hosting caller target nsid)
+
+accountDeactivated : String
+accountDeactivated = "401 Unauthorized AccountDeactivated"
+
+repoDeactivated : String
+repoDeactivated = "400 Bad Request RepoDeactivated"
+
+okOutcome : String
+okOutcome = "200 OK"
+
+-- | What a response states about hosting: `active`, then `status`.
+hostingFields : Bytes -> (Option Json, Option Json)
+hostingFields bytes = (memberOf "active" bytes, memberOf "status" bytes)
+
+inactiveFields : (Option Json, Option Json)
+inactiveFields = (Some (JBool False), Some (JString "deactivated"))
+
+writeNsids : List String
+writeNsids = [
+  "com.atproto.repo.createRecord",
+  "com.atproto.repo.putRecord",
+  "com.atproto.repo.deleteRecord",
+  "com.atproto.repo.applyWrites",
+]
+
+test "SB1: a write by a deactivated account is refused AccountDeactivated, runs no handler and persists nothing" =
+  let down = downWorld ()
+  expectEach
+    (map
+      (nsid =>
+        let handled =
+          handleAnnouncing
+            server
+            context
+            down
+            (parsed (requestNaming bob bob BodyOnly (endpointOf nsid)))
+        (
+          nsid,
+          expectAll [
+            expectEqual accountDeactivated (responseOutcome handled.reply),
+            expectEqual None (map accountDid handled.addressed),
+            expectEqual
+              (accountPrint bob down)
+              (accountPrint bob handled.hosting),
+            expectFalse handled.announce,
+          ],
+        ))
+      writeNsids)
+
+test "SB1 control: the same writes by the active account are not refused" =
+  let down = downWorld ()
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectEqual
+          [True]
+          (map
+            (endpoint =>
+              let (after, _) =
+                run down (requestNaming alice alice BodyOnly endpoint)
+              accountPrint alice down /= accountPrint alice after)
+            (filter (endpoint => endpointNsid endpoint == nsid) allEndpoints)),
+      ))
+      ["com.atproto.repo.createRecord", "com.atproto.repo.putRecord"])
+
+uploadOver : Hosting ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> (Hosting, Bytes)
+uploadOver hosting token =
+  run
+    hosting
+    (postWire
+      "/xrpc/com.atproto.repo.uploadBlob"
+      (["Host: \{hostText}"] ++ authLine token)
+      "video/mp4"
+      (encodeUtf8 "mp4"))
+
+test "SB2: uploadBlob by a deactivated account is refused AccountDeactivated, by session token or service token" =
+  let down = downWorld ()
+  let bySession = uploadOver down (accessTokenOf bob)
+  let byService = uploadOver down (serviceTokenBy bob.did bob)
+  expectAll [
+    expectEqual accountDeactivated (outcome (snd bySession)),
+    expectEqual accountDeactivated (outcome (snd byService)),
+    expectEqual (blobBytesOf bob down) (blobBytesOf bob (fst bySession)),
+    expectEqual (blobBytesOf bob down) (blobBytesOf bob (fst byService)),
+  ]
+
+test "SB3: updateHandle by a deactivated account is refused AccountDeactivated" =
+  expectEqual
+    accountDeactivated
+    (outcomeOver (downWorld ()) bob bob "com.atproto.identity.updateHandle")
+
+test "SB4: getPreferences and putPreferences by a deactivated account are refused AccountDeactivated" =
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectEqual accountDeactivated (outcomeOver (downWorld ()) bob bob nsid),
+      ))
+      ["app.bsky.actor.getPreferences", "app.bsky.actor.putPreferences"])
+
+-- | What `classifyServiceAuth` decided, as text.
+mintOutcome : ServiceAuthDecision -> String
+mintOutcome NotServiceAuth = "<not a service-auth request>"
+mintOutcome (ServiceAuthRefused response) = responseOutcome response
+mintOutcome (ServiceAuthMinted account _) = "minted \{accountDid account}"
+
+test "SB5: getServiceAuth for a deactivated account is refused AccountDeactivated in proxyCaller, and still minted for an active one" =
+  let down = downWorld ()
+  let decide =
+    token =>
+      mintOutcome
+        (classifyServiceAuth
+          server
+          context
+          None
+          down
+          (parsed (serviceAuthWire (serverDid host) token)))
+  expectEach [
+    (
+      "BOB deactivated",
+      expectEqual accountDeactivated (decide (accessTokenOf bob)),
+    ),
+    (
+      "control: ALICE active",
+      expectEqual "minted \{alice.did}" (decide (accessTokenOf alice)),
+    ),
+  ]
+
+test "SB6: a proxied call for a deactivated account is refused AccountDeactivated in proxyCaller, and still forwarded for an active one" =
+  let down = downWorld ()
+  let decide =
+    token =>
+      let wire =
+        getWire
+          "/xrpc/app.bsky.feed.getTimeline"
+          (["Host: \{hostText}", "atproto-proxy: \{appviewHeader}"]
+            ++ authLine token)
+      let decision =
+        classifyProxy server context appviewTable down (parsed wire)
+      match decision
+        ProxyAdmitted admission => "admitted \{accountDid admission.account}"
+        ProxyRefused response => responseOutcome response
+        _ => "<not proxied>"
+  expectEach [
+    (
+      "BOB deactivated",
+      expectEqual accountDeactivated (decide (accessTokenOf bob)),
+    ),
+    (
+      "control: ALICE active",
+      expectEqual "admitted \{alice.did}" (decide (accessTokenOf alice)),
+    ),
+  ]
+
+test "SB7: createSession for a deactivated account answers 200 with active false and its status, from the unchanged derivation" =
+  let down = downLoginWorld ()
+  let (rightCount, right) = attemptOver down bob.did bob.password
+  let (wrongCount, wrong) = attemptOver down bob.did wrongPassword
+  let (unknownCount, unknown) =
+    attemptOver down "did:plc:nobodyishostedhere" wrongPassword
+  let (_, aliceLogin) = attemptOver down alice.did alice.password
+  expectAll [
+    expectEqual okOutcome (outcome right),
+    expectEqual
+      (bob.did, bob.handleName)
+      (stringField "did" right, stringField "handle" right),
+    expectEqual inactiveFields (hostingFields right),
+    expectEqual (Some (JBool True), None) (hostingFields aliceLogin),
+    expectEqual wrongCount rightCount,
+    expectEqual wrongCount unknownCount,
+    expectEqual (textOrHex unknown) (textOrHex wrong),
+  ]
+
+test "SB8: refreshSession for a deactivated account answers 200 with active false and its status" =
+  let response =
+    requestOver (downWorld ()) bob bob "com.atproto.server.refreshSession"
+  expectAll [
+    expectEqual okOutcome (outcome response),
+    expectEqual bob.did (stringField "did" response),
+    expectEqual inactiveFields (hostingFields response),
+  ]
+
+test "SB9: getSession for a deactivated account answers 200 with its DID, handle, active false and status" =
+  let response =
+    requestOver (downWorld ()) bob bob "com.atproto.server.getSession"
+  expectAll [
+    expectEqual okOutcome (outcome response),
+    expectEqual
+      (bob.did, bob.handleName)
+      (stringField "did" response, stringField "handle" response),
+    expectEqual inactiveFields (hostingFields response),
+  ]
+
+test "SB10: deleteSession is let through for a deactivated account and closes its session" =
+  let down = downWorld ()
+  let (after, response) =
+    run
+      down
+      (requestNaming
+        bob
+        bob
+        BodyOnly
+        (endpointOf "com.atproto.server.deleteSession"))
+  expectAll [
+    expectEqual okOutcome (outcome response),
+    expectEqual
+      "401 Unauthorized InvalidToken"
+      (outcome
+        (answerOver
+          after
+          (getSessionWire
+            (namingHeaders BodyOnly bob ++ authLine (accessTokenOf bob))))),
+  ]
+
+syncDidNsids : List String
+syncDidNsids = [
+  "com.atproto.sync.getRepo",
+  "com.atproto.sync.getLatestCommit",
+  "com.atproto.sync.getBlob",
+  "com.atproto.sync.listBlobs",
+  "com.atproto.sync.getRecord",
+  "com.atproto.sync.getBlocks",
+]
+
+test "SB11: the sync reads of a deactivated account's repository are refused RepoDeactivated" =
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectEqual repoDeactivated (outcomeOver (downWorld ()) alice bob nsid),
+      ))
+      syncDidNsids)
+
+test "SB11 control: the same sync reads of the active account are not refused for its status" =
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectSatisfies
+          "not RepoDeactivated"
+          (text => not (contains "RepoDeactivated" text))
+          (outcomeOver (downWorld ()) alice alice nsid),
+      ))
+      syncDidNsids)
+
+test "SB12: repo.getRecord, listRecords and describeRepo of a deactivated account are refused RepoDeactivated, by DID or by handle" =
+  let down = downWorld ()
+  expectEach
+    (flatMap
+      (nsid =>
+        map
+          (named => (
+            "\{nsid} by \{named}",
+            expectEqual
+              repoDeactivated
+              (outcome
+                (answerOver
+                  down
+                  (getWire "/xrpc/\{nsid}?repo=\{named}" [
+                    "Host: \{hostText}",
+                  ]))),
+          ))
+          [bob.did, bob.handleName])
+      [
+        "com.atproto.repo.getRecord",
+        "com.atproto.repo.listRecords",
+        "com.atproto.repo.describeRepo",
+      ])
+
+test "SB13: getRepoStatus of a deactivated account answers 200 with active false and its status, and no rev" =
+  let down = downWorld ()
+  let bobStatus = requestOver down alice bob "com.atproto.sync.getRepoStatus"
+  let aliceStatus =
+    requestOver down alice alice "com.atproto.sync.getRepoStatus"
+  expectAll [
+    expectEqual okOutcome (outcome bobStatus),
+    expectEqual bob.did (stringField "did" bobStatus),
+    expectEqual inactiveFields (hostingFields bobStatus),
+    expectNone (memberOf "rev" bobStatus),
+    expectEqual (Some (JBool True), None) (hostingFields aliceStatus),
+    expectSome (memberOf "rev" aliceStatus),
+  ]
+
+-- | The `listRepos` row for `did`, as a JSON object.
+rowFor : String -> Bytes -> Option Json
+rowFor did bytes = match memberOf "repos" bytes
+  Some (JArray rows) =>
+    find (row => get "did" row == Some (JString did)) (toList rows)
+  _ => None
+
+test "SB14: listRepos keeps a deactivated account's row, with head and rev and active false and its status" =
+  let response =
+    answerOver
+      (downWorld ())
+      (getWire "/xrpc/com.atproto.sync.listRepos" ["Host: \{hostText}"])
+  let rowMember =
+    (did, name) => do
+      row <- rowFor did response
+      get name row
+  expectAll [
+    expectEqual inactiveFields (
+      rowMember (bob.did, "active"),
+      rowMember (bob.did, "status"),
+    ),
+    expectSome (rowMember (bob.did, "head")),
+    expectSome (rowMember (bob.did, "rev")),
+    expectEqual
+      (Some (JBool True), None)
+      (rowMember (alice.did, "active"), rowMember (alice.did, "status")),
+  ]
+
+test "SB15: resolveHandle resolves a deactivated account's handle: identity is not hosting" =
+  let response =
+    answerOver
+      (downWorld ())
+      (getWire
+        "/xrpc/com.atproto.identity.resolveHandle?handle=\{bob.handleName}"
+        ["Host: \{hostText}"])
+  expectAll [
+    expectEqual okOutcome (outcome response),
+    expectEqual bob.did (stringField "did" response),
+  ]
+
+test "SB16: did.json of a deactivated did:web account is served unchanged" =
+  let active = webHosting True
+  let down = hostingWithStatus (accountOf webOwner) Deactivated active
+  expectAll [
+    expectSatisfies
+      "200 carrying the account's own id"
+      (text =>
+        contains "200 OK" text
+          && contains "\"id\":\"did:web:other.example\"" text)
+      (webAnswer down "other.example"),
+    expectEqual
+      (webAnswer active "other.example")
+      (webAnswer down "other.example"),
+  ]
+
+test "SB17: atproto-did of a deactivated account is served unchanged" =
+  let atHandle =
+    hosting =>
+      textOrHex
+        (answerOver
+          hosting
+          (getWire "/.well-known/atproto-did" ["Host: \{bob.handleName}"]))
+  expectAll [
+    expectSatisfies "200" (contains "200 OK") (atHandle (downWorld ())),
+    expectEqual (atHandle (world ())) (atHandle (downWorld ())),
+  ]
+
+test "SB18: describeServer and _health are the same with an account deactivated" =
+  let answerOverDown =
+    target =>
+      textOrHex
+        (answerOver (downWorld ()) (getWire target ["Host: \{hostText}"]))
+  let answerOverUp =
+    target =>
+      textOrHex (answerOver (world ()) (getWire target ["Host: \{hostText}"]))
+  expectEach
+    (map
+      (target =>
+        (target, expectEqual (answerOverUp target) (answerOverDown target)))
+      ["/xrpc/com.atproto.server.describeServer", "/xrpc/_health"])
+
+test "SB19: subscribeRepos is a server-wide route that answers for an inactive account, so the seam never hides it" =
+  let subscribe = endpointOf "com.atproto.sync.subscribeRepos"
+  expectEqual
+    (ServerWide, AnswersWhenInactive)
+    (endpointAddressing subscribe, endpointInactiveAnswer subscribe)
+
+test "SB20: another account's credential on a public route to a deactivated account is refused as without one" =
+  expectEach
+    (map
+      (nsid => (
+        nsid,
+        expectEqual
+          (outcomeOver (downWorld ()) bob bob nsid)
+          (outcomeOver (downWorld ()) alice bob nsid),
+      ))
+      ["com.atproto.sync.getRepo", "com.atproto.sync.getRepoStatus"])
+
+-- ## The seam over the whole registry
+
+-- | The routes registered as answering for an account that is not active,
+-- in registry order.
+answeringNsids : List String
+answeringNsids =
+  map
+    endpointNsid
+    (filter
+      (endpoint => endpointInactiveAnswer endpoint == AnswersWhenInactive)
+      allEndpoints)
+
+test "the routes that answer for an inactive account are exactly the ones the table lists" =
+  expectEqual
+    [
+      "com.atproto.server.createSession",
+      "com.atproto.server.refreshSession",
+      "com.atproto.server.deleteSession",
+      "com.atproto.server.getSession",
+      "com.atproto.server.describeServer",
+      "com.atproto.sync.listRepos",
+      "com.atproto.sync.getRepoStatus",
+      "com.atproto.identity.resolveHandle",
+      "com.atproto.sync.subscribeRepos",
+    ]
+    answeringNsids
+
+test "every route registered without the attribute is refused for a deactivated account, whatever it is" =
+  let refusing =
+    filter
+      (endpoint =>
+        endpointInactiveAnswer endpoint == RefusesWhenInactive
+          && endpointAddressing endpoint /= ServerWide)
+      allEndpoints
+  expectAll [
+    expectAtLeast 15 (length refusing),
+    expectEach
+      (map
+        (endpoint => (
+          endpointNsid endpoint,
+          expectSatisfies
+            "AccountDeactivated or RepoDeactivated"
+            (text => text == accountDeactivated || text == repoDeactivated)
+            (outcome
+              (answerOver
+                (downWorld ())
+                (requestNaming bob bob BodyOnly endpoint))),
+        ))
+        refusing),
+  ]
+
+test "a route declared without the attribute is refused for a deactivated account, and one declared with it is not" =
+  let declared =
+    resultOrPanic
+      "account_isolation_test: endpoint"
+      (queryEndpoint "com.example.new.read" PublicRoute ByDidParam)
+  let refusal =
+    endpoint =>
+      isSome
+        (inactiveRefusal
+          (endpointAddressing endpoint)
+          (endpointInactiveAnswer endpoint)
+          Deactivated
+          (accountOf bob))
+  expectEqual
+    (True, False)
+    (refusal declared, refusal (answersWhenInactive declared))
+
+-- ## The isolation law with BOB deactivated
+
+test "I1 with BOB deactivated: no request carrying ALICE's credential moves BOB or the server secret" =
+  expectEqual [] (i1Violations (downWorld ()))
+
+-- | The DID and handle `getSession` answers `caller`, over BOB deactivated.
+sessionOver : Who ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> (String, String)
+sessionOver caller =
+  let response =
+    requestOver (downWorld ()) caller bob "com.atproto.server.getSession"
+  (stringField "did" response, stringField "handle" response)
+
+test "I2 with BOB deactivated: getSession answers the credential's own account" = expectEach
+  [
+    (
+      "ALICE's token answers ALICE",
+      expectEqual (alice.did, alice.handleName) (sessionOver alice),
+    ),
+    (
+      "BOB's token answers BOB",
+      expectEqual (bob.did, bob.handleName) (sessionOver bob),
+    ),
+  ]
+
+test "I3 with BOB deactivated: a token opens its own account's session and nothing else's" = expectEach
+  [
+    (
+      "ALICE's token opens ALICE's session",
+      expectEqual
+        "200 OK \{alice.did}"
+        (sessionAnswer (downWorld ()) (accessTokenOf alice)),
+    ),
+    (
+      "BOB's token opens BOB's session, and reads it as deactivated",
+      expectEqual
+        "200 OK \{bob.did}"
+        (sessionAnswer (downWorld ()) (accessTokenOf bob)),
+    ),
+    (
+      "a token naming BOB whose session is open nowhere",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (sessionAnswer (downWorld ()) (accessTokenFor bob.did "bob-nowhere")),
+    ),
+    (
+      "ALICE's refresh token is not an access token",
+      expectEqual
+        "401 Unauthorized InvalidToken "
+        (sessionAnswer (downWorld ()) (refreshTokenOf alice)),
+    ),
+  ]
+
+test "I4 with BOB deactivated: a server-wide route returns the Hosting it was given" =
+  expectAll
+    (map
+      ((label, bytes) =>
+        let before = downWorld ()
+        let (after, _) = run before bytes
+        expectEach [
+          (
+            "\{label}: ALICE unchanged",
+            expectEqual (accountPrint alice before) (accountPrint alice after),
+          ),
+          (
+            "\{label}: BOB unchanged",
+            expectEqual (accountPrint bob before) (accountPrint bob after),
+          ),
+          (
+            "\{label}: the same accounts are hosted",
+            expectEqual (hostedDids before) (hostedDids after),
+          ),
+          ("\{label}: the secret is intact", expectTrue (secretIntact after)),
+          (
+            "\{label}: BOB is still deactivated",
+            expectEqual Deactivated (hostingStatus (accountOf bob) after),
+          ),
+        ])
+      (serverWideRequests ()))
+
+test "I5 with BOB deactivated: an unknown identifier and a wrong password are answered with the same bytes at the same cost" =
+  let down = downLoginWorld ()
+  let reference = attemptOver down alice.did wrongPassword
+  expectEach
+    (map
+      ((label, (identifier, password)) =>
+        let (count, bytes) = attemptOver down identifier password
+        (
+          label,
+          expectEqual
+            (fst reference, textOrHex (snd reference))
+            (count, textOrHex bytes),
+        ))
+      [
+        ("unknown handle", ("NoBody.Test", wrongPassword)),
+        ("unknown DID", ("did:plc:nobodyishostedhere", wrongPassword)),
+        ("wrong password at BOB by DID", (bob.did, wrongPassword)),
+        ("wrong password at BOB by handle", (bob.handleName, wrongPassword)),
+        ("ALICE's password at BOB's handle", (bob.handleName, alice.password)),
+      ])
