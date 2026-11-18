@@ -164,6 +164,18 @@ accountDataDir : DataDir d -> Account -> DataDir d
 accountDataDir (DataDir root) account =
   DataDir "\{root}accounts/\{accountDid account}/"
 
+{- | Whether the entry `accounts/<did>` under `dir` is a symbolic link rather
+   than a directory: its canonical path is not the canonical path of
+   `accounts/` followed by its name. A link that leaves the authority `d` is
+   not answered: resolving it is refused, as every other read through it is.
+   The runtime offers no lstat call, and this is the one answer it gives
+   about the entry itself rather than about what it points to. -}
+export
+accountEntryLinked : DataDir d -> String -> <FileRead d> Bool
+accountEntryLinked (dir@(DataDir root)) did =
+  let entry = "\{root}accounts/\{did}"
+  canonicalizePath entry /= "\{canonicalizePath (accountsDirIn dir)}/\{did}"
+
 {- | Where one account's state is kept: the data directory whose event log
    its events go to, the account's own directory under that directory's
    `accounts/`, and the `Account` both are for.

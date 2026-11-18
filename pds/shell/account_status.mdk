@@ -38,12 +38,19 @@
    unrecoverable: the account's own open plan (a half-emitted event whose
    record would be renamed away), a staged event-log entry (recovery must
    run before an account's directory is removed, R4), the only hosted
-   account (a directory hosting nobody refuses to start, NX6), and a
-   tombstone whose DID equals the account's ignoring case.
+   account (a directory hosting nobody refuses to start, NX6), a tombstone
+   whose DID equals the account's ignoring case, and an account entry
+   `accounts/<did>` that is a symbolic link rather than a directory. The
+   commit renames the entry, so a link would be moved as a link: a relative
+   one would then resolve elsewhere, and the removal would empty its target.
 
-   The removal never follows a symbolic link: each entry is unlinked first,
-   and only an entry `removeFile` refuses is listed as a directory, so a link
-   is removed as a name and its target is never opened. -}
+   The removal touches the account's own tree and nothing else. The entry the
+   commit moves is checked to be a directory and no link
+   (`accountEntryLinked`, which compares canonical paths); inside it, each
+   entry is unlinked first, and only an entry `removeFile` refuses is listed
+   as a directory, so a link is removed as a name and its target is never
+   opened. What is not checked: a tombstone made into a link by hand after
+   the commit, which a resumed removal empties as it finds it. -}
 
 import list.{sort}
 import string.{join, replaceAll, toLower}
@@ -64,6 +71,7 @@ import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   Layout(..),
   accountDataDir,
+  accountEntryLinked,
   deletedName,
   hostedAccounts,
   layoutNames,
@@ -111,6 +119,7 @@ public export data AccountStatusRefusal =
   | StagedEntry
   | LastAccount String
   | TombstoneCollision String String
+  | LinkedAccount String
   | StatusLockRefused String
   | StatusChangedWhileLocking
   | StatusLockLost String
@@ -136,7 +145,8 @@ public export data StatusOutcome =
    `topNames` is read only for a legacy directory. `status` and `genesis` are
    the account's own, read only when it is hosted; `tombstone` is read only
    when `accounts/.deleted/<did>/` is listed, and the secrets it names only
-   for `delete`. `staged` says whether
+   for `delete`. `linked` says whether a hosted DID's `accounts/<did>` is a
+   symbolic link, and is `False` for a DID not hosted. `staged` says whether
    `events/.staged` holds an entry, or one that cannot be read. -}
 public export data StatusObservation = StatusObservation {
   layout : Result String Layout,
@@ -146,6 +156,7 @@ public export data StatusObservation = StatusObservation {
   status : Option (Result String StatusProgress),
   genesis : Option (Result String GenesisProgress),
   tombstone : Option TombstoneObservation,
+  linked : Bool,
   staged : Bool,
 }
 
@@ -207,6 +218,7 @@ hostedPlan verb did hosted tombstones o = do
     Deactivate => Ok (transition StatusDeactivated current)
     Activate => Ok (transition StatusActive current)
     Delete => do
+      () <- if o.linked then Err (LinkedAccount did) else Ok ()
       () <- if genesisIsOpen genesis then
         Err (OpenPlan did "genesis")
       else
@@ -340,6 +352,7 @@ observeAccountStatus verb dir keys did =
           secrets = verb == Delete && fileExists (secretsPathOf keys did),
         })
         own,
+    linked = isSome target && accountEntryLinked dir did,
     staged = match eventLogStaged dir
       Ok None => False
       _ => True,
@@ -580,6 +593,8 @@ accountStatusRefusalMessage (LastAccount did) =
   "\{did} is the only account this directory hosts, and a data directory hosting no account cannot be started. Add another account first (pdsd account add); nothing was written"
 accountStatusRefusalMessage (TombstoneCollision did other) =
   "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; nothing was written"
+accountStatusRefusalMessage (LinkedAccount did) =
+  "data/accounts/\{did} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{did} in place of the link, then run again; nothing was written"
 accountStatusRefusalMessage (StatusLockRefused message) = message
 accountStatusRefusalMessage StatusChangedWhileLocking =
   "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"

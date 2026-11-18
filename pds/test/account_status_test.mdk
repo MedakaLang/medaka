@@ -13,8 +13,9 @@
    then the directory read back the way the next start reads it; every
    refusal the disk can produce, with both trees byte-identical, the lock
    included; an interruption after each durable step followed by the row's
-   next action; a symbolic link planted in an account a delete removes; and
-   a run against a holder that is beating.
+   next action; a symbolic link planted in an account a delete removes, and
+   one in place of the account's directory, which a delete refuses; and a
+   run against a holder that is beating.
 
    Native: the scratch directories are made and removed by spawning mktemp
    and rm, and links by ln, which the interpreter does not bind. -}
@@ -110,6 +111,7 @@ hostingBoth = StatusObservation {
   status = Some (Ok statusAbsent),
   genesis = Some (Ok genesisComplete),
   tombstone = None,
+  linked = False,
   staged = False,
 }
 
@@ -280,6 +282,16 @@ test "NX7 TombstoneCollision: a tombstone equal to the DID ignoring case refuses
     expectEqual
       (deletes (statusUnplanned StatusDeleted))
       (deleting { hostingBoth | tombstones = Ok [didC] }),
+  ]
+
+test "LinkedAccount: a delete of an account whose entry is a symbolic link is refused before the commit, and a deactivation of it is not" = expectAll
+  [
+    expectEqual
+      (Err (LinkedAccount didB))
+      (deleting { hostingBoth | linked = True }),
+    expectEqual
+      (writes deactivated)
+      (deactivating { hostingBoth | linked = True }),
   ]
 
 test "ST9/ST11: a delete is not refused over another account's open plan, which the plan does not read" =
@@ -478,6 +490,12 @@ test "each account-status refusal renders to the text the operator reads" = expe
         "\{didB} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/did:web:BOB.status.test/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; nothing was written"
         (accountStatusRefusalMessage
           (TombstoneCollision didB "did:web:BOB.status.test")),
+    ),
+    (
+      "LinkedAccount",
+      expectEqual
+        "data/accounts/\{didB} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{didB} in place of the link, then run again; nothing was written"
+        (accountStatusRefusalMessage (LinkedAccount didB)),
     ),
     (
       "StatusLockRefused",
@@ -1178,6 +1196,38 @@ test "a symbolic link planted in the account is removed as a name, and neither i
     kept <- listDir "\{outside}/dir"
     file <- readFile "\{outside}/file"
     Ok (left, kept, file)))
+
+-- The three accounts, with `bob`'s directory kept at `data/store/<bob>` and
+-- `data/accounts/<bob>` a symbolic link to it spelled `target` (relative to
+-- `data/accounts/`, or absolute).
+linkedBob : (String -> String) ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String Unit
+linkedBob target scratch = do
+  () <- threeHosted scratch
+  () <- mkdirAll "\{scratch}/data/store"
+  () <- rename (homeOf scratch didB) "\{scratch}/data/store/\{didB}"
+  run "ln" ["-s", target scratch, homeOf scratch didB]
+
+test "LinkedAccount: a delete over an account entry that is a relative or an absolute symbolic link is refused with both trees, and the link's target, untouched" = expectEach
+  [
+    (
+      "relative",
+      refusedWith
+        (LinkedAccount didB)
+        Delete
+        didB
+        (linkedBob (_ => "../store/\{didB}")),
+    ),
+    (
+      "absolute",
+      refusedWith
+        (LinkedAccount didB)
+        Delete
+        didB
+        (linkedBob (scratch => "\{scratch}/data/store/\{didB}")),
+    ),
+  ]
 
 -- # The lock
 
