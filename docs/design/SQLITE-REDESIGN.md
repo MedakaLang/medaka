@@ -536,6 +536,21 @@ that value. Sprints 3 to 6 are independent of one another after 2.
   `sqlite3` answers from the index alone is refused (11). One class is decided from text: the
   rowid-range failure reaches `sqlite` from `btree` as a `String` and is matched against a constant `varint` exports;
   it goes when `btree` returns `DbError`.
+- Exit status, from the sprint-3 reviews (K8 and the widened K7): a seek through a corrupt index is refused with `Corrupt`
+  (11), so a statement `sqlite3` answers from the index alone (a covering read) is refused here, and the statement is
+  validated before any plan produces rows only for an un-aliased single-table `SELECT` (an aliased or joined read, an
+  `IN` subquery and every write still meet the corruption first); an index the library does not serve (an entry with
+  extra key columns, a rowid beyond `Int`, a `COLLATE` column) is never read, so corruption in it goes unseen and the
+  statement answers from the table; the first equality conjunct decides the plan, so clause order changes which
+  corruption is met. A by-design blocker and the statement-level refusals (a bare column outside `GROUP BY`, a predicate
+  used as a value, `SELECT *` with `GROUP BY`, a column named twice, a rowid out of range, a `VALUES` predicate) answer
+  69 before the statement's own names, tables and value counts are checked, where `sqlite3` exits 1, 19, 20 or 11; a
+  spelling of the rowid in an `UPDATE` target or an `INSERT` column list is `Unsupported`. A header the up-front check
+  calls not-a-database moved about a hundred answers to 26 with the text `header: not a SQLite database header`, as
+  `sqlite3`; NOT NULL is checked before the alias's storage class within one row (19 where `sqlite3` says 20); damaged
+  schema bytes (a name that is not UTF-8, an entry type with a stray byte, an encoding field of 2, 3 or 0xff) are 69 or 1
+  where `sqlite3` says 11; a missing file is `IoError` (10) for a read and the dump form where `sqlite3` says 1 and 0,
+  and an empty database for a write.
 - B1w keeps two eta-expansions in the expression parser until the wasm emitter emits a
   partially applied constructor.
 - Language findings from this survey are in `sqlite/findings/redesign-survey.md`.
