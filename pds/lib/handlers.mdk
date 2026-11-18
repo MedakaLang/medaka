@@ -201,6 +201,7 @@ import lib.resource_limits.{maxBlobBytes}
 import lib.sign.{PublicKey}
 import lib.hosting.{
   Account,
+  AccountStatus(..),
   Hosting,
   accountDid,
   accountHandle,
@@ -208,6 +209,7 @@ import lib.hosting.{
   hostingAccountsAfter,
   hostingByDid,
   hostingByHandle,
+  hostingStatus,
   identifiesAccount,
 }
 import lib.server_core.{
@@ -249,6 +251,7 @@ import lib.store.{
   storeWithPreferences,
   storeWithRepo,
 }
+import lib.sync_event.{accountEventStatusText, eventStatusOf}
 import lib.tid.{Tid, tidClockId, tidMicros, tidNext, tidToString}
 import lib.xrpc.{
   Addressing(..),
@@ -258,6 +261,7 @@ import lib.xrpc.{
   Registry,
   WellKnown(..),
   XrpcCall(..),
+  answersWhenInactive,
   authenticationRequiredResponse,
   healthPath,
   internalErrorResponse,
@@ -1700,18 +1704,29 @@ applyListBlobs store params = do
 
 -- ── com.atproto.sync.listRepos ──────────────────────────────────────────────
 
+{- | The `active` and `status` fields every route that reports an account's
+   hosting status shares: `active` always, and `status` when the account is not
+   active, spelled as the lexicon spells it. -}
+statusFields : AccountStatus -> List (String, Json)
+statusFields status =
+  let active = ("active", JBool (status == Active))
+  match accountEventStatusText (eventStatusOf status)
+    None => [active]
+    Some text => [active, ("status", JString text)]
+
 {- | One row of a `listRepos` page: the account's DID, its head commit and
-   revision, and `active`. `active` is always `true` and `status` always
-   absent: this server has no deactivation or takedown state to report. -}
-repoListingRow : Account -> Repo -> Json
-repoListingRow account repo =
+   revision, and its hosting status. An inactive account keeps its row, with
+   `head` and `rev` as they were, because the lexicon requires them. -}
+repoListingRow : Account -> AccountStatus -> Repo -> Json
+repoListingRow account status repo =
   let commit = repoLatestCommit repo
-  jObject [
-    ("did", JString (accountDid account)),
-    ("head", JString (cidToString (repoCommitCid commit))),
-    ("rev", JString (tidToString (repoCommitTid commit))),
-    ("active", JBool True),
-  ]
+  jObject
+    ([
+        ("did", JString (accountDid account)),
+        ("head", JString (cidToString (repoCommitCid commit))),
+        ("rev", JString (tidToString (repoCommitTid commit))),
+      ]
+      ++ statusFields status)
 
 {- | One page of the hosted accounts in ascending DID order, one row per
    account that has a repository and none for one that has not. The cursor is
@@ -1744,25 +1759,28 @@ listingRows hosting account = match hostingByDid (accountDid account) hosting
   None => []
   Some (_, store) => match storeRepo store
     None => []
-    Some repo => [repoListingRow account repo]
+    Some repo => [repoListingRow account (hostingStatus account hosting) repo]
 
 -- ── com.atproto.sync.getRepoStatus ──────────────────────────────────────────
 
 {- | The per-account analogue of a relay's per-repo hosting status: `did` must
    name the hosted account and a repository must be configured, or this
-   refuses `RepoNotFound` exactly as `getRepo`/`getLatestCommit` do — there is
-   no partial state (deactivated, taken down) this server can be in, so
-   `active` is always `true` and `status` is always absent. -}
-applyGetRepoStatus : Account -> Store -> Result Response Json
-applyGetRepoStatus account store = do
+   refuses `RepoNotFound` exactly as `getRepo`/`getLatestCommit` do. An active
+   account reports its current `rev`; one that is not reports `active` false
+   and its `status`, and no `rev`, which the lexicon defines only for an
+   active repository. -}
+applyGetRepoStatus : Account -> AccountStatus -> Store -> Result Response Json
+applyGetRepoStatus account status store = do
   repo <- requireConfiguredRepo store
   let commit = repoLatestCommit repo
+  let revision = match status
+    Active => [("rev", JString (tidToString (repoCommitTid commit)))]
+    Deactivated => []
   Ok
-    (jObject [
-      ("did", JString (accountDid account)),
-      ("active", JBool True),
-      ("rev", JString (tidToString (repoCommitTid commit))),
-    ])
+    (jObject
+      ([("did", JString (accountDid account))]
+        ++ statusFields status
+        ++ revision))
 
 -- ── com.atproto.sync.getRecord ──────────────────────────────────────────────
 
@@ -2262,14 +2280,16 @@ mintSessionTokens host account secret context =
   )
 
 -- The lexicon output shape createSession and `refreshSession` share.
-sessionOutput : Account -> String -> String -> Json
-sessionOutput account access refresh = jObject [
-  ("did", JString (accountDid account)),
-  ("handle", JString (accountHandle account)),
-  ("accessJwt", JString access),
-  ("refreshJwt", JString refresh),
-  ("active", JBool True),
-]
+sessionOutput : Account -> AccountStatus -> String -> String -> Json
+sessionOutput account status access refresh =
+  jObject
+    ([
+        ("did", JString (accountDid account)),
+        ("handle", JString (accountHandle account)),
+        ("accessJwt", JString access),
+        ("refreshJwt", JString refresh),
+      ]
+      ++ statusFields status)
 
 -- Sessions whose refresh token has expired are dropped whenever the session
 -- list is written, so a server nobody logs out of does not accumulate records
@@ -2322,12 +2342,13 @@ checkLogin account identifier verdict credential =
    handler reads only the verdict `context.login` carries. -}
 applyCreateSession : PdsHost ->
   Account ->
+  AccountStatus ->
   Option SessionKey ->
   RequestContext ->
   Store ->
   Json ->
   <Mint {"access", "refresh"}> Result Response (Store, Json)
-applyCreateSession host account serverSecret context store body = do
+applyCreateSession host account status serverSecret context store body = do
   () <- requireObject body
   identifier <- requiredString "identifier" body
   _ <- requiredString "password" body
@@ -2345,7 +2366,7 @@ applyCreateSession host account serverSecret context store body = do
       (sessionFingerprint refresh)
       (familyEnd context)
       (storeSessionsPrune context.nowSeconds (rehashed upgrade store)),
-    sessionOutput account access refresh,
+    sessionOutput account status access refresh,
   )
 
 {- | The store this login leaves the account credential in: the record the
@@ -2371,13 +2392,14 @@ rehashed (Some upgraded) store = storeWithCredential upgraded store
    store so the revocation is kept. -}
 applyRefreshSession : PdsHost ->
   Account ->
+  AccountStatus ->
   Option SessionKey ->
   RequestContext ->
   Bytes ->
   Store ->
   <Mint {"access", "refresh"}> (Store, Response)
-applyRefreshSession _ _ None _ _ store = (store, noSessionSecretResponse)
-applyRefreshSession host account (Some secret) context presented store =
+applyRefreshSession _ _ _ None _ _ store = (store, noSessionSecretResponse)
+applyRefreshSession host account status (Some secret) context presented store =
   let (access, refresh) = mintSessionTokens host account secret context
   let rotation =
     storeSessionRotate
@@ -2390,7 +2412,7 @@ applyRefreshSession host account (Some secret) context presented store =
       (storeSessionsPrune context.nowSeconds store)
   match rotation
     Rotated next =>
-      (next, jsonOkResponse (sessionOutput account access refresh))
+      (next, jsonOkResponse (sessionOutput account status access refresh))
     Revoked next => (next, invalidToken "Token could not be verified")
     NotRotated => (store, invalidToken "Token could not be verified")
 
@@ -2413,12 +2435,14 @@ applyDeleteSession context presented store =
 
 -- | `com.atproto.server.getSession`: who the caller is authenticated as. The
 -- seam resolved that already; this reports it.
-applyGetSession : Account -> Json
-applyGetSession account = jObject [
-  ("did", JString (accountDid account)),
-  ("handle", JString (accountHandle account)),
-  ("active", JBool True),
-]
+applyGetSession : Account -> AccountStatus -> Json
+applyGetSession account status =
+  jObject
+    ([
+        ("did", JString (accountDid account)),
+        ("handle", JString (accountHandle account)),
+      ]
+      ++ statusFields status)
 
 finishSession : Store -> Result Response (Store, Json) -> (Store, Response)
 finishSession store (Err response) = (store, response)
@@ -2444,27 +2468,29 @@ finishSession _ (Ok (next, output)) = (next, jsonOkResponse output)
    exists. -}
 sessionHandled : PdsHost ->
   Account ->
+  AccountStatus ->
   Option SessionKey ->
   RequestContext ->
   AuthOutcome ->
   Store ->
   XrpcCall ->
   <Mint {"access", "refresh"}> Option (Store, Response)
-sessionHandled host account secret context _ store (ProcedureJsonCall nsid _ body)
+sessionHandled host account status secret context _ store (ProcedureJsonCall nsid _ body)
   | nsid == createSessionNsid =
     Some
       (finishSession
         store
-        (applyCreateSession host account secret context store body))
+        (applyCreateSession host account status secret context store body))
   | otherwise = None
-sessionHandled host account secret context outcome store (ProcedureNoInputCall nsid _)
+sessionHandled host account status secret context outcome store (ProcedureNoInputCall nsid _)
   | nsid == refreshSessionNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
     ServiceAuthenticated _ =>
       Some (store, authenticationRequired "Authentication Required")
     Authenticated _ presented =>
-      Some (applyRefreshSession host account secret context presented store)
+      Some
+        (applyRefreshSession host account status secret context presented store)
   | nsid == deleteSessionNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
@@ -2473,13 +2499,14 @@ sessionHandled host account secret context outcome store (ProcedureNoInputCall n
     Authenticated _ presented =>
       Some (finishSession store (applyDeleteSession context presented store))
   | otherwise = None
-sessionHandled _ account _ _ outcome store (QueryCall nsid _)
+sessionHandled _ account status _ _ outcome store (QueryCall nsid _)
   | nsid == getSessionNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
     ServiceAuthenticated _ =>
       Some (store, authenticationRequired "Authentication Required")
-    Authenticated _ _ => Some (store, jsonOkResponse (applyGetSession account))
+    Authenticated _ _ =>
+      Some (store, jsonOkResponse (applyGetSession account status))
   | nsid == getServiceAuthNsid = match outcome
     Unauthenticated =>
       Some (store, authenticationRequired "Authentication Required")
@@ -2487,7 +2514,7 @@ sessionHandled _ account _ _ outcome store (QueryCall nsid _)
       Some (store, authenticationRequired "Authentication Required")
     Authenticated _ _ => Some (store, serviceAuthUnavailableResponse)
   | otherwise = None
-sessionHandled _ _ _ _ _ _ _ = None
+sessionHandled _ _ _ _ _ _ _ _ = None
 
 {- | The success envelope `com.atproto.server.getServiceAuth` answers with,
    once the shell has signed the claim set the seam produced.
@@ -2521,9 +2548,13 @@ serviceAuthTokenResponse token =
 sessionEndpoints : Result String (List Endpoint)
 sessionEndpoints = do
   create <- procedureEndpoint createSessionNsid JsonInput PublicRoute ByLogin
+    |> map answersWhenInactive
   refresh <- procedureEndpoint refreshSessionNsid NoInput RefreshRoute BySubject
+    |> map answersWhenInactive
   remove <- procedureEndpoint deleteSessionNsid NoInput RefreshRoute BySubject
+    |> map answersWhenInactive
   get <- queryEndpoint getSessionNsid AuthenticatedRoute BySubject
+    |> map answersWhenInactive
   serviceAuth <- queryEndpoint getServiceAuthNsid AuthenticatedRoute BySubject
   Ok [create, refresh, remove, get, serviceAuth]
 
@@ -2555,10 +2586,15 @@ finishRead (Ok value) = jsonOkResponse value
 {- | The read/sync/identity queries, the two well-knowns, and the
    health probe, or `None` for a call this half does not own. It returns a
    bare `Response` because no route here can transition the `Store`. -}
-readHandled : PdsHost -> Account -> Store -> XrpcCall -> Option Response
-readHandled host account store (WellKnownCall wellKnown) =
+readHandled : PdsHost ->
+  Account ->
+  AccountStatus ->
+  Store ->
+  XrpcCall ->
+  Option Response
+readHandled host account _ store (WellKnownCall wellKnown) =
   Some (wellKnownResponse host account store wellKnown)
-readHandled host account store (QueryCall nsid params)
+readHandled host account status store (QueryCall nsid params)
   | nsid == getRecordNsid =
     Some (finishRead (applyGetRecord account store params))
   | nsid == listRecordsNsid =
@@ -2570,13 +2606,13 @@ readHandled host account store (QueryCall nsid params)
   | nsid == getBlobNsid = Some (collapseResponse (applyGetBlob store params))
   | nsid == listBlobsNsid = Some (finishRead (applyListBlobs store params))
   | nsid == getRepoStatusNsid =
-    Some (finishRead (applyGetRepoStatus account store))
+    Some (finishRead (applyGetRepoStatus account status store))
   | nsid == syncGetRecordNsid =
     Some (collapseResponse (applySyncGetRecord store params))
   | nsid == syncGetBlocksNsid =
     Some (collapseResponse (applySyncGetBlocks store params))
   | otherwise = None
-readHandled _ _ _ _ = None
+readHandled _ _ _ _ _ = None
 
 {- | The routes that name no account: the server's own DID document, the
    health probe, `describeServer`, `listRepos` and `resolveHandle`. They read
@@ -2707,6 +2743,7 @@ pdsHandler host context outcome account view store call =
       match (sessionHandled
         host
         account
+        view.accountStatus
         view.sessionSecret
         context
         outcome
@@ -2717,7 +2754,7 @@ pdsHandler host context outcome account view store call =
           Some result => result
           None => match identityHandled account outcome store call
             Some result => result
-            None => match readHandled host account store call
+            None => match readHandled host account view.accountStatus store call
               Some response => (store, response)
               None => (store, unhandledRoute call)
 
@@ -2776,19 +2813,24 @@ readEndpoints = do
   listRecords <- queryEndpoint listRecordsNsid PublicRoute ByRepoParam
   describeRepo <- queryEndpoint describeRepoNsid PublicRoute ByRepoParam
   describeServer <- queryEndpoint describeServerNsid PublicRoute ServerWide
+    |> map answersWhenInactive
   getRepo <- queryEndpoint getRepoNsid PublicRoute ByDidParam
   getLatestCommit <- queryEndpoint getLatestCommitNsid PublicRoute ByDidParam
   getBlob <- queryEndpoint getBlobNsid PublicRoute ByDidParam
   listBlobs <- queryEndpoint listBlobsNsid PublicRoute ByDidParam
   listRepos <- queryEndpoint listReposNsid PublicRoute ServerWide
+    |> map answersWhenInactive
   getRepoStatus <- queryEndpoint getRepoStatusNsid PublicRoute ByDidParam
+    |> map answersWhenInactive
   syncGetRecord <- queryEndpoint syncGetRecordNsid PublicRoute ByDidParam
   syncGetBlocks <- queryEndpoint syncGetBlocksNsid PublicRoute ByDidParam
   resolveHandle <- queryEndpoint resolveHandleNsid PublicRoute ServerWide
+    |> map answersWhenInactive
   subscribeRepos <- subscriptionEndpoint
-    subscribeReposNsid
-    PublicRoute
-    ServerWide
+      subscribeReposNsid
+      PublicRoute
+      ServerWide
+    |> map answersWhenInactive
   Ok [
     getRecord,
     listRecords,

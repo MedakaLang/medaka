@@ -13,17 +13,20 @@ import lib.addressing.{Addressed(..), address}
 import lib.handlers.{pdsRegistry}
 import lib.hosting.{
   Account,
+  AccountStatus(..),
   Hosting,
   accountDid,
   hostingAdmit,
   hostingEmpty,
   hostingRefusalMessage,
   hostingWithServerSecret,
+  hostingWithStatus,
 }
 import lib.store.{storeEmpty}
 import test.fixture_support.{fixtureAccountOf, isGated, testKey}
 import lib.xrpc.{
   Addressing(..),
+  InactiveAnswer(..),
   AuthPolicy(..),
   InputPolicy(..),
   WellKnown(..),
@@ -88,7 +91,8 @@ jsonOf members =
 
 at : Addressing -> Option String -> Option String -> XrpcCall -> String
 at addressing subject host call =
-  describe (address addressing subject host pdsHost both call)
+  describe
+    (address addressing RefusesWhenInactive subject host pdsHost both call)
 
 -- ── the registry ────────────────────────────────────────────────────────────
 
@@ -444,6 +448,7 @@ test "ByLogin with no session secret refuses with the handler's 500, naming a ho
           (describe
             (address
               ByLogin
+              RefusesWhenInactive
               None
               None
               pdsHost
@@ -530,7 +535,14 @@ test "ByHost did.json: a did:web DID with an upper-case host is never answered" 
   expectEqual
     "refused 404 NotFound"
     (describe
-      (address ByHost None (Some "Upper.example") pdsHost upper didJson))
+      (address
+        ByHost
+        RefusesWhenInactive
+        None
+        (Some "Upper.example")
+        pdsHost
+        upper
+        didJson))
 
 test "ByHost reads the host without its port, trailing dot or case" = expectEach
   [
@@ -615,3 +627,106 @@ test "ServerWide names no account, whatever else the request carries" = expectEa
           (queryOf [QueryParam "repo" "bob.example"])),
     ),
   ]
+
+-- ── an account that is hosted but not active ────────────────────────────────
+
+-- `at`, over the two accounts with BOB deactivated, for a route that
+-- declares `inactive`.
+atDown : Addressing ->
+  InactiveAnswer ->
+  Option String ->
+  Option String ->
+  XrpcCall ->
+  String
+atDown addressing inactive subject host call =
+  describe
+    (address
+      addressing
+      inactive
+      subject
+      host
+      pdsHost
+      (hostingWithStatus bob Deactivated both)
+      call)
+
+bobDid : String
+bobDid = "did:plc:bobaccount"
+
+test "a deactivated account is refused by the way its route names it, unless the route answers for it" =
+  let repoCall = queryOf [QueryParam "repo" "bob.example"]
+  let didCall = QueryCall "com.atproto.sync.getRepo" [QueryParam "did" bobDid]
+  expectEach [
+    (
+      "BySubject refuses AccountDeactivated",
+      expectEqual
+        "refused 401 AccountDeactivated"
+        (atDown BySubject RefusesWhenInactive (Some bobDid) None (jsonOf [])),
+    ),
+    (
+      "BySubject that answers is handed the account",
+      expectEqual
+        "account \{bobDid}"
+        (atDown BySubject AnswersWhenInactive (Some bobDid) None (jsonOf [])),
+    ),
+    (
+      "ByLogin refuses AccountDeactivated",
+      expectEqual
+        "refused 401 AccountDeactivated"
+        (atDown ByLogin RefusesWhenInactive None None (loginOf "bob.example")),
+    ),
+    (
+      "ByLogin that answers is handed the account",
+      expectEqual
+        "account \{bobDid}"
+        (atDown ByLogin AnswersWhenInactive None None (loginOf "bob.example")),
+    ),
+    (
+      "ByRepoParam refuses RepoDeactivated, by handle",
+      expectEqual
+        "refused 400 RepoDeactivated"
+        (atDown ByRepoParam RefusesWhenInactive None None repoCall),
+    ),
+    (
+      "ByRepoParam that answers is handed the account",
+      expectEqual
+        "account \{bobDid}"
+        (atDown ByRepoParam AnswersWhenInactive None None repoCall),
+    ),
+    (
+      "ByDidParam refuses RepoDeactivated",
+      expectEqual
+        "refused 400 RepoDeactivated"
+        (atDown ByDidParam RefusesWhenInactive None None didCall),
+    ),
+    (
+      "ByDidParam that answers is handed the account",
+      expectEqual
+        "account \{bobDid}"
+        (atDown ByDidParam AnswersWhenInactive None None didCall),
+    ),
+    (
+      "ServerWide is never refused",
+      expectEqual
+        "server"
+        (atDown ServerWide RefusesWhenInactive None None (queryOf [])),
+    ),
+  ]
+
+test "the active account is handed over whether or not its route answers for an inactive one" =
+  expectEach
+    (map
+      (inactive => (
+        debug inactive,
+        expectEqual
+          "account did:web:alice.example"
+          (describe
+            (address
+              BySubject
+              inactive
+              (Some "did:web:alice.example")
+              None
+              pdsHost
+              (hostingWithStatus bob Deactivated both)
+              (jsonOf []))),
+      ))
+      [AnswersWhenInactive, RefusesWhenInactive])

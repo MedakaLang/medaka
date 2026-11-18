@@ -45,7 +45,12 @@ import lib.repo.{
   repoCommitTid,
   repoLatestCommit,
 }
-import lib.sync_event.{syncAccountFrame, syncIdentityFrame, syncSyncFrame}
+import lib.sync_event.{
+  AccountEventStatus(..),
+  syncAccountFrame,
+  syncIdentityFrame,
+  syncSyncFrame,
+}
 import shell.datadir.{DataDir(..)}
 import shell.eventlog.{
   eventLogDir,
@@ -124,8 +129,10 @@ genesisStep 1 dir did handle nowSeconds _ = emitUnanchored
   dir
   nowSeconds
   (seq time => syncIdentityFrame seq time did handle)
-genesisStep 2 dir did _ nowSeconds _ =
-  emitUnanchored dir nowSeconds (seq time => syncAccountFrame seq time did)
+genesisStep 2 dir did _ nowSeconds _ = emitUnanchored
+  dir
+  nowSeconds
+  (seq time => syncAccountFrame seq time did EventActive)
 genesisStep 3 dir did _ nowSeconds repo = do
   () <- stageCommitEvent dir did nowSeconds None repo
   eventLogPromote dir eventLogRetentionSeconds nowSeconds

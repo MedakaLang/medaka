@@ -47,15 +47,17 @@ import lib.websocket.{handshakeAccept}
 import u8 as U8
 import string.{join, splitAt, toInt, toLower, trimAscii}
 import lib.atsyntax.{validateHandle}
-import lib.addressing.{Addressed(..), address}
+import lib.addressing.{Addressed(..), address, inactiveRefusal}
 import lib.hosting.{
   Account,
+  AccountStatus(..),
   Hosting,
   accountDid,
   hostingByDid,
   hostingByIdentifier,
   hostingBlobBytes,
   hostingServerSecret,
+  hostingStatus,
   hostingWithStore,
 }
 import lib.jwt.{
@@ -108,7 +110,9 @@ import lib.store.{
   storeRepo,
 }
 import lib.xrpc.{
+  Addressing(..),
   AuthPolicy(..),
+  InactiveAnswer(..),
   Registry,
   RouteResult(..),
   XrpcCall(..),
@@ -174,18 +178,21 @@ public export data AuthOutcome =
 {- | What a handler is told about the server it runs in, beyond its account:
    `sessionSecret` is the secret session tokens are minted with, and
    `serverBlobBytes` the blob bytes held across every hosted account, which an
-   upload is graded against (`lib.resource_limits`' `maxServerBlobBytes`).
-   `handleRouted` builds it from the `Hosting` it was given; the shell fills
-   neither field. -}
+   upload is graded against (`lib.resource_limits`' `maxServerBlobBytes`), and
+   `accountStatus` the status of the account the handler was handed, for the
+   routes that report it. `handleRouted` builds it from the `Hosting` it was
+   given; the shell fills none of the fields. -}
 public export data ServerView = ServerView {
   sessionSecret : Option SessionKey,
   serverBlobBytes : Int,
+  accountStatus : AccountStatus,
 }
 
-serverViewOf : Hosting -> ServerView
-serverViewOf hosting = ServerView {
+serverViewOf : Account -> Hosting -> ServerView
+serverViewOf account hosting = ServerView {
   sessionSecret = hostingServerSecret hosting,
   serverBlobBytes = hostingBlobBytes hosting,
+  accountStatus = hostingStatus account hosting,
 }
 
 {- | An endpoint-agnostic pure handler with an explicit successor Store,
@@ -678,7 +685,7 @@ handleRouted : Server e ->
 handleRouted (Server host registry accountHandler serverHandler) context hosting request =
   match routeRequest registry request
     RouteFailure failed => (hosting, xrpcFailureResponse failed, None)
-    RouteCall auth addressing call =>
+    RouteCall auth addressing inactive call =>
       let credential =
         resolveCredential host auth (callNsid call) context hosting request
       match admission auth credential
@@ -687,6 +694,7 @@ handleRouted (Server host registry accountHandler serverHandler) context hosting
           let addressed =
             address
               addressing
+              inactive
               subject
               (hostHeader request)
               (hostName host)
@@ -701,7 +709,7 @@ handleRouted (Server host registry accountHandler serverHandler) context hosting
                   context
                   (outcomeFor account outcome)
                   account
-                  (serverViewOf hosting)
+                  (serverViewOf account hosting)
                   store
                   call
               (hostingWithStore account next hosting, response, Some account)
@@ -1097,18 +1105,29 @@ namedService raw = do
    401 every other gated route owes one. `AuthenticatedRoute` is the policy and
    no nsid-keyed lookup is involved: a forwardable method is by construction one
    this server's `Registry` does not hold, and the forward is made for whichever
-   hosted account the caller's credential names. -}
+   hosted account the caller's credential names.
+
+   This is the second place a request is addressed to an account, beside
+   `address`, and it takes the same decision there (`inactiveRefusal`): the
+   caller says whether the route it serves is declared to answer for an
+   account that is not active, and a forwardable method, which has no
+   declaration, is `RefusesWhenInactive`. -}
 proxyCaller : PdsHost ->
   RequestContext ->
+  InactiveAnswer ->
   Hosting ->
   Request ->
   Result Response Account
-proxyCaller host context hosting request =
+proxyCaller host context inactive hosting request =
   let credential =
     resolveCredential host AuthenticatedRoute None context hosting request
   match credential
     GoodCredential did _ => match hostingByDid did hosting
-      Some (account, _) => Ok account
+      Some (account, _) =>
+        let status = hostingStatus account hosting
+        match inactiveRefusal BySubject inactive status account
+          Some response => Err response
+          None => Ok account
       None => Err (refusalFor InvalidCredential)
     refused => Err (refusalFor refused)
 
@@ -1137,13 +1156,13 @@ admitForwardable : PdsHost ->
   ProxyDecision
 admitForwardable _ _ None _ _ _ None = NotProxied
 admitForwardable host context (Some configured) hosting request nsid None =
-  match proxyCaller host context hosting request
+  match proxyCaller host context RefusesWhenInactive hosting request
     Err response => ProxyRefused response
     Ok account =>
       let fallback = appviewRouteDid (defaultAppviewRoute configured)
       admitForward account context request nsid fallback fallback
 admitForwardable host context table hosting request nsid (Some raw) =
-  match proxyCaller host context hosting request
+  match proxyCaller host context RefusesWhenInactive hosting request
     Err response => ProxyRefused response
     Ok account => admitProxyAudience account context table request nsid raw
 
@@ -1538,10 +1557,10 @@ classifyServiceAuth (Server host registry _ _) context table hosting request =
       if not (sameNsidIdentity named getServiceAuthNsid) then
         NotServiceAuth
       else match routeRequest registry request
-        RouteCall _ _ (QueryCall nsid params) =>
+        RouteCall _ _ inactive (QueryCall nsid params) =>
           if nsid /= getServiceAuthNsid then
             NotServiceAuth
-          else match proxyCaller host context hosting request
+          else match proxyCaller host context inactive hosting request
             Err response => ServiceAuthRefused response
             Ok account =>
               match serviceAuthClaims host account registry context table params
@@ -1586,7 +1605,7 @@ classifyLogin (Server _ registry _ _) salt hosting request = do
   if not (sameNsidIdentity named createSessionNsid) then
     None
   else match routeRequest registry request
-    RouteCall _ _ (ProcedureJsonCall nsid _ body) =>
+    RouteCall _ _ _ (ProcedureJsonCall nsid _ body) =>
       if nsid /= createSessionNsid then
         None
       else match (get "identifier" body, get "password" body)
