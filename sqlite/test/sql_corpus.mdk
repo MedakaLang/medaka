@@ -2602,6 +2602,7 @@ engineCases =
     ++ engineIdNames
     ++ engineUpdateValues
     ++ engineInsertValues
+    ++ engineValueErrors
     ++ engineWriteWheres
     ++ engineSeeks
     ++ engineEval
@@ -3001,6 +3002,18 @@ engineUpdateValues =
 engineInsertValues : List Case
 engineInsertValues =
   insertValueCases subqueryWhenShapes ++ insertValueCases subqueryOtherShapes
+
+-- A write's value with an error of its own before the subquery: `sqlite3` and the
+-- library both refuse it, as the error the value holds and not as a subquery.
+engineValueErrors : List Case
+engineValueErrors = engine "engine" [
+  "UPDATE t SET b = nosuch + (1 IN (SELECT k FROM u))",
+  "UPDATE t SET b = (1 IN (SELECT k FROM u)) + nosuch",
+  "UPDATE t SET b = sum(a) + (k IN (SELECT k FROM u))",
+  "UPDATE t SET b = coalesce(zz.k, k IN (SELECT k FROM u))",
+  "INSERT INTO ins VALUES (sum(1) + (1 IN (SELECT k FROM u)), 2)",
+  "INSERT INTO ins VALUES ((1 IN (SELECT k FROM u)) + nosuch, 2)",
+]
 
 engineWriteWheres : List Case
 engineWriteWheres =

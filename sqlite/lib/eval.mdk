@@ -185,6 +185,20 @@ export
 ambiguousColumnText : ColumnName -> String
 ambiguousColumnText name = "ambiguous column name: \{columnText name}"
 
+-- | The error `compileTri` answers for an `IN (SELECT …)` nothing materialized:
+--   a value of its own, so a caller names it and no other `Internal`.
+export
+unmaterializedSubquery : DbError
+unmaterializedSubquery =
+  Internal
+    "internal: IN-subquery reached compileTri unmaterialized (materializeSelect must run first)"
+
+-- | `decline` where `e` is `unmaterializedSubquery`, and `e` itself otherwise.
+export
+declineUnmaterialized : DbError -> DbError -> DbError
+declineUnmaterialized decline e =
+  if e == unmaterializedSubquery then decline else e
+
 -- | Compile expr against a column-name→index resolver into a row predicate.
 --   The row is kept iff the predicate evaluates to `TTrue` — SQL's rule.  `Err`
 --   on an unknown column name.
@@ -192,8 +206,8 @@ ambiguousColumnText name = "ambiguous column name: \{columnText name}"
 --   Precondition, shared by `compilePred`, `compileOperand` and `compileValue`:
 --   the tree holds no `EInSubquery`.  Only `lib.select` runs queries, so it
 --   materializes each `IN (SELECT …)` into an `EInSet` first; any other caller
---   checks `containsInSubquery` and declines the statement.  The `EInSubquery`
---   arm of `compileTri` is an invariant guard and answers `Internal`.
+--   declines the statement on the `unmaterializedSubquery` the compile answers
+--   at one, after every error that comes before it in the walk.
 --
 -- LIKE is case-insensitive and `_` matches one character; a NULL operand is unknown, and a row
 -- is kept only when the predicate is true (`'Alice' LIKE 'a%'`, `'_LICE'`, `'b%'`,
@@ -278,13 +292,13 @@ compileTri lookup (EInSet ty x vs) = do
   Ok (cells =>
     inTri (inSetComparison lt ty cmp) (gx cells) (map (g => g cells) gvs))
 -- An `EInSubquery` is lowered by `materializeSelect` BEFORE any predicate is
--- compiled, and every caller outside `lib.select` refuses a tree that holds one
--- (`containsInSubquery`), so reaching here is a broken invariant, not a user
--- error.
-compileTri _ (EInSubquery _ _) =
-  Err
-    (Internal
-      "internal: IN-subquery reached compileTri unmaterialized (materializeSelect must run first)")
+-- compiled.  A caller outside `lib.select` compiles the tree as it stands, so
+-- the compile reaches this arm only after every earlier part of the value
+-- compiled; the caller turns `unmaterializedSubquery` into its own decline
+-- (`declineUnmaterialized`).
+compileTri lookup (EInSubquery x _) = do
+  _ <- compileOperand lookup x
+  Err unmaterializedSubquery
 compileTri lookup (ECase whens els) = do
   g <- compileOperand lookup (ECase whens els)
   Ok (cells => cellTri (g cells))
@@ -368,12 +382,18 @@ compileOperand lookup e = refusePredicateValue lookup [] e
 
 -- A predicate used as a value is refused, unless it, or an operand beside it,
 -- names a column the resolver does not resolve: that is the statement's own
--- error, and the one `sqlite3` reports.
+-- error, and the one `sqlite3` reports.  Otherwise it is an `IN (SELECT …)` no
+-- one materialized when one of them holds it, and a predicate used as a value
+-- when none does.
 refusePredicateValue : Resolver -> List SqlExpr -> SqlExpr -> Result DbError a
 refusePredicateValue lookup beside e =
   match findMap (unresolvedIn lookup) (e :: beside)
     Some err => Err err
-    None => Err (Unsupported "compilePred: operand must be a column or literal")
+    None =>
+      if any containsInSubquery (e :: beside) then
+        Err unmaterializedSubquery
+      else
+        Err (Unsupported "compilePred: operand must be a column or literal")
 
 -- The refusal of the first column of `e` (a subquery's own columns excluded)
 -- that the resolver does not resolve.

@@ -76,7 +76,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
-  ("engine_test", 44),
+  ("engine_test", 45),
 ]
 
 rosterNames : List String
@@ -379,7 +379,7 @@ test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 44 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 45 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity

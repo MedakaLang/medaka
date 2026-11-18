@@ -53,7 +53,7 @@ import lib.sqlast.{
   Expr,
   mkE,
 }
-import lib.eval.{Resolution(..), Resolver, compileValue, containsInSubquery}
+import lib.eval.{Resolution(..), Resolver, compileValue, declineUnmaterialized}
 import lib.select.{runCompound, query, queryDistinct}
 import lib.mutate.{Assign, insert, update, delete, createTable}
 import list.{reverse}
@@ -249,8 +249,8 @@ foldRow (e :: rest) acc = do
 -- | Fold one `VALUES` expression to a constant `Cell`.  Literals and constant
 --   arithmetic fold; a column reference, an aggregate, or an operator the value
 --   compiler does not handle is a clean `Err` that NAMES the expression.  An
---   `IN (SELECT …)` anywhere in it is declined as `Unsupported` first: only a
---   SELECT materializes one, and the value compiler requires a tree without one.
+--   `IN (SELECT …)` is declined as `Unsupported` once the compile reaches it: only
+--   a SELECT materializes one, so an error before it in the value comes first.
 --
 -- > constCell (ELit (LInt 7))
 -- Ok (CInt 7)
@@ -263,12 +263,11 @@ foldRow (e :: rest) acc = do
 export
 constCell : SqlExpr -> Result DbError Cell
 constCell e =
-  if containsInSubquery e then
-    Err
+  mapErr
+    (declineUnmaterialized
       (Unsupported
-        "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)")
-  else
-    constApply e (compileValue noColumns e)
+        "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"))
+    (constApply e (compileValue noColumns e))
 
 constApply : SqlExpr ->
   Result DbError (List Cell -> Cell) ->

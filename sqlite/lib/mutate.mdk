@@ -106,6 +106,7 @@ import lib.eval.{
   compilePred,
   compileValue,
   containsInSubquery,
+  declineUnmaterialized,
 }
 import list.{reverse, get, head, sortBy, zip}
 import set as S
@@ -321,18 +322,20 @@ deleteRows t rows whereExpr = do
   Ok (partitionRows pred rows)
 
 -- Only the SELECT pipeline materializes an `IN (SELECT …)` subquery; UPDATE/DELETE
--- compile their WHERE and each SET value straight to a per-row accessor, so a
--- subquery there would reach `compileTri`'s internal-error arm.  Reject it up
--- front with a clean message instead (the SQL parses — the expression grammar is
--- shared — but this engine does not execute it outside a SELECT).
+-- compile their WHERE and each SET value straight to a per-row accessor.  The
+-- SQL parses — the expression grammar is shared — but this engine does not
+-- execute the subquery outside a SELECT, and says so with `subqueryDeclined`.
+-- The WHERE is checked before it compiles; a SET value is compiled first and
+-- declined only when nothing in it before the subquery was an error (see
+-- `resolveAssigns`).
+subqueryDeclined : DbError
+subqueryDeclined =
+  Unsupported
+    "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)"
+
 refuseSubquery : SqlExpr -> Result DbError Unit
 refuseSubquery whereExpr =
-  if containsInSubquery whereExpr then
-    Err
-      (Unsupported
-        "IN (SELECT …) subqueries are not supported in UPDATE/DELETE (only in SELECT)")
-  else
-    Ok ()
+  if containsInSubquery whereExpr then Err subqueryDeclined else Ok ()
 
 partitionRows : (List Cell -> Bool) ->
   List (Int, List Cell) ->
@@ -432,8 +435,9 @@ resolveAssigns target lookup assigns0 acc0 = go assigns0 acc0
     go ((Assign col rhs) :: rest) acc = match target col
       None => Err (unknownSetTarget col)
       Some idx => do
-        _ <- refuseSubquery rhs
-        g <- compileValue lookup rhs
+        g <- mapErr
+          (declineUnmaterialized subqueryDeclined)
+          (compileValue lookup rhs)
         go rest ((idx, g) :: acc)
 
 -- A SET target no column answers to.  A spelling of the rowid on a table with no

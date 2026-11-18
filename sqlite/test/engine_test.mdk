@@ -302,6 +302,10 @@ runOut sql db = do
   st <- parseStmt sql
   run db st
 
+-- A statement run on `usersDb`, the `Db` dropped.
+refusedBy : String -> Result DbError Unit
+refusedBy sql = whenUsers (db => map (_ => ()) (runOut sql db))
+
 test "run SELECT answers the same Db and the rows" =
   expectEqual
     (Ok (True, [[CInt 1, CText "ada"], [CInt 2, CText "bob"]]))
@@ -714,6 +718,41 @@ test "an UPDATE or INSERT answers its earlier refusals before the subquery" = ex
           (runOut
             "UPDATE users SET name = 'q', nosuch = CASE WHEN 1 IN (\{subquerySql}) THEN 1 END"
             db))),
+  ]
+
+-- The value is compiled before its subquery is declined, so an error the walk
+-- meets first (an unknown column, a misused aggregate) is the answer, as in
+-- `sqlite3`; a subquery met first is declined.
+test "an UPDATE or INSERT value answers its own error before the subquery after it" = expectAll
+  [
+    expectErrClass
+      SqlError
+      "compilePred: unknown column: nosuch"
+      (refusedBy "UPDATE users SET name = nosuch + (1 IN (\{subquerySql}))"),
+    expectErrClass
+      SqlError
+      "compilePred: unknown column: nosuch"
+      (refusedBy "UPDATE users SET name = (1 IN (\{subquerySql})) + nosuch"),
+    expectErrClass
+      SqlError
+      "compilePred: unknown column: nosuch"
+      (refusedBy
+        "UPDATE users SET name = CASE WHEN nosuch IN (\{subquerySql}) THEN 1 END"),
+    expectErrClass
+      SqlError
+      "is not a constant expression"
+      (refusedBy
+        "INSERT INTO users VALUES (9, sum(1) + (1 IN (\{subquerySql})))"),
+    expectErrClass
+      SqlError
+      "is not a constant expression"
+      (refusedBy
+        "INSERT INTO users VALUES ((1 IN (\{subquerySql})) + nosuch, 'x')"),
+    expectErrClass
+      Unsupported
+      "IN (SELECT …) subqueries are not supported in INSERT (only in SELECT)"
+      (refusedBy
+        "INSERT INTO users VALUES (9, (1 IN (\{subquerySql})) + sum(1))"),
   ]
 
 -- `queryString` cannot dedup decoded rows: a valid statement it declines.
