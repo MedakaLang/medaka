@@ -204,7 +204,8 @@ import lib.hosting.{
   Hosting,
   accountDid,
   accountHandle,
-  hostingAccounts,
+  dropCursorKey,
+  hostingAccountsAfter,
   hostingByDid,
   hostingByHandle,
   identifiesAccount,
@@ -1428,17 +1429,6 @@ requireLimit params = do
         else
           Ok limit
 
-{- | Drop the entry the cursor itself names. A range resumed at the cursor is
-   inclusive, so the page before it ends on the entry the next page opens on
-   whenever the repository still holds that key. A cursor naming a deleted or
-   never-stored rkey drops nothing: a cursor is a position in the order rather
-   than a key, and the range already began past it. -}
-dropCursorEntry : Option String -> List (String, a) -> List (String, a)
-dropCursorEntry None entries = entries
-dropCursorEntry _ [] = []
-dropCursorEntry (Some cursor) (entries@((rkey, _) :: rest)) =
-  if rkey == cursor then rest else entries
-
 lastRkey : String -> List (String, a) -> String
 lastRkey fallback [] = fallback
 lastRkey _ [(rkey, _)] = rkey
@@ -1481,7 +1471,7 @@ applyListRecords account store params = do
     limit = Some (limit + 2),
   }
   rkeys <- pageRkeys (repoEntriesRange query repo)
-  let remaining = dropCursorEntry cursor rkeys
+  let remaining = dropCursorKey cursor rkeys
   let probe = take (limit + 1) remaining
   let keys = take limit probe
   page <- pageRecords repo keys
@@ -1653,7 +1643,7 @@ requireStandardLimit params = do
         else
           Ok limit
 
-{- | Drop the CID the cursor itself names — `dropCursorEntry`'s twin for a
+{- | Drop the CID the cursor itself names — `dropCursorKey`'s twin for a
    listing of bare CID texts. The blob index resumes INCLUSIVELY at the cursor
    while this route's cursor is exclusive, so the CID the previous page ended
    on is the one this page opens on. A cursor naming a blob the account does
@@ -1710,17 +1700,9 @@ applyListBlobs store params = do
 
 -- ── com.atproto.sync.listRepos ──────────────────────────────────────────────
 
-{- | This server lists one row per hosted account that has a repository, in DID
-   order: each account's own, and none for an account with no repository.
-   `active` is always `true` and `status` always absent — this server has no
-   deactivation/takedown state to report, unlike a multi-tenant relay's own
-   implementation of this same route.
-
-   `cursor` is never emitted in the response: a real relay's cursor paginates
-   PAST the last row returned, and this response carries every row there is, so
-   there is never a next page to point at. A caller-supplied `cursor` is refused
-   outright (`applyListRepos`'s `rejectUnimplementedParam`), not silently
-   accepted and ignored. -}
+{- | One row of a `listRepos` page: the account's DID, its head commit and
+   revision, and `active`. `active` is always `true` and `status` always
+   absent: this server has no deactivation or takedown state to report. -}
 repoListingRow : Account -> Repo -> Json
 repoListingRow account repo =
   let commit = repoLatestCommit repo
@@ -1731,17 +1713,33 @@ repoListingRow account repo =
     ("active", JBool True),
   ]
 
+{- | One page of the hosted accounts in ascending DID order, one row per
+   account that has a repository and none for one that has not. The cursor is
+   exclusive and names the last account the page covered, and is emitted only
+   when a further account exists. An account without a repository yields no
+   row, so a page can hold fewer rows than `limit` and still carry a cursor.
+   The cursor is the last account rather than the last row, so a page of
+   accounts without repositories still advances the walk. A cursor that names
+   no hosted DID is a position in the order. ONE account past the page settles
+   whether a further page exists. -}
 applyListRepos : Hosting -> List QueryParam -> Result Response Json
 applyListRepos hosting params = do
-  _ <- requireStandardLimit params
-  () <- rejectUnimplementedParam "cursor" params
-  Ok
-    (jObject [
-      (
-        "repos",
-        jArray (flatMap (listingRows hosting) (hostingAccounts hosting)),
-      ),
-    ])
+  limit <- requireStandardLimit params
+  cursor <- optionalParam "cursor" params
+  let probe = hostingAccountsAfter cursor (limit + 1) hosting
+  let page = take limit probe
+  let rows = jArray (flatMap (listingRows hosting) page)
+  match last page
+    Some lastAccount =>
+      if length probe > length page then
+        Ok
+          (jObject [
+            ("repos", rows),
+            ("cursor", JString (accountDid lastAccount)),
+          ])
+      else
+        Ok (jObject [("repos", rows)])
+    None => Ok (jObject [("repos", rows)])
 
 -- One account's listing row, or none while it has no repository.
 listingRows : Hosting -> Account -> List Json

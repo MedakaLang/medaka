@@ -18,7 +18,7 @@ import hex.{decode}
 import list.{sort}
 import string.{endsWith}
 import lib.credential.{CredentialRecord, makeCredential, passwordFromText}
-import lib.hosting.{Account, accountDid, makeAccount}
+import lib.hosting.{accountDid}
 import lib.pbkdf2.{Kdf}
 import lib.repo.{
   Repo,
@@ -48,6 +48,7 @@ import test.{
   expectErrContains,
 }
 import test.vector_runner.{expectInScratch, inScratch}
+import scratch_support.{mustAccount}
 
 -- # Scratch directories
 
@@ -103,10 +104,6 @@ accountFiles did handle progress = [
   ("accounts/\{did}/handle", "\{handle}\n"),
   ("accounts/\{did}/genesis", progress),
 ]
-
-mustAccount : String -> String -> Account
-mustAccount did handle =
-  resultOrPanic "layout_test: fixture account" (makeAccount did handle)
 
 -- # Layout
 

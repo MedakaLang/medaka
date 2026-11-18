@@ -128,7 +128,13 @@ import test.fixture_support.{
   testKey,
 }
 import test.request_support.{loginJson}
-import test.response_support.{bodyText, outcome, stringField, textOrHex}
+import test.response_support.{
+  bodyText,
+  listedRepoDids,
+  outcome,
+  stringField,
+  textOrHex,
+}
 
 -- # Fixtures
 
@@ -1121,6 +1127,103 @@ test "I4: every server-wide route answers 200 from the whole Hosting" = expectEa
           "id"
           (answerTo (getWire "/.well-known/did.json" ["Host: \{hostText}"]))),
     ),
+  ]
+
+-- # listRepos pages
+
+-- | A hosted account with no repository, whose DID sorts between ALICE's and
+-- BOB's.
+amy : Who
+amy = Who {
+  did = "did:plc:isolationamy",
+  handleName = "amy.test",
+  password = "",
+  keyHex = "",
+  tag = "amy",
+  saltSeed = 0,
+}
+
+-- | The two-account `Hosting` with the repository-less `amy` between them.
+worldWithAmy : Unit ->
+  <Kdf, Mint {"access", "refresh"}, Sign {"commit", "service-auth"}> Hosting
+worldWithAmy () =
+  resultOrPanic
+    "account_isolation_test: admit amy"
+    (mapErr
+      hostingRefusalMessage
+      (hostingAdmit (accountOf amy) storeEmpty (world ())))
+
+-- | The answer to `listRepos` with `query` over `hosting`.
+listReposOver : Hosting ->
+  String ->
+  <Mint {"access", "refresh"}, Sign "commit"> Bytes
+listReposOver hosting query =
+  snd
+    (run
+      hosting
+      (getWire "/xrpc/com.atproto.sync.listRepos\{query}" [
+        "Host: \{hostText}",
+      ]))
+
+-- | The DIDs a listing names and its cursor, `""` when it has none.
+listing : Bytes -> (List String, String)
+listing response = (listedRepoDids response, stringField "cursor" response)
+
+test "listRepos with limit 1 pages A with a cursor, then B with none" =
+  let first = listReposOver (world ()) "?limit=1"
+  let second = listReposOver (world ()) "?limit=1&cursor=\{alice.did}"
+  expectAll [
+    expectEqual ([alice.did], alice.did) (listing first),
+    expectEqual ([bob.did], "") (listing second),
+    expectEqual "200 OK" (outcome first),
+  ]
+
+test "listRepos with a limit equal to the count carries no cursor" = expectAll [
+  expectEqual
+    ([alice.did, bob.did], "")
+    (listing (listReposOver (world ()) "?limit=2")),
+  expectEqual ([alice.did, bob.did], "") (listing (listReposOver (world ()) "")),
+]
+
+test "listRepos cursors between, past and unrelated to the hosted DIDs" = expectAll
+  [
+    expectEqual
+      ([bob.did], "")
+      (listing (listReposOver (world ()) "?cursor=did:plc:isolationam")),
+    expectEqual
+      ([], "")
+      (listing (listReposOver (world ()) "?cursor=\{bob.did}")),
+    expectEqual ([], "") (listing (listReposOver (world ()) "?cursor=zzz")),
+    expectEqual
+      ([alice.did, bob.did], "")
+      (listing (listReposOver (world ()) "?cursor=!!not-a-did")),
+  ]
+
+test "listRepos refuses a limit of 0 and of 1001 and takes 1 and 1000" = expectAll
+  [
+    expectEqual
+      "400 Bad Request InvalidRequest"
+      (outcome (listReposOver (world ()) "?limit=0")),
+    expectEqual
+      "400 Bad Request InvalidRequest"
+      (outcome (listReposOver (world ()) "?limit=1001")),
+    expectEqual
+      "400 Bad Request InvalidRequest"
+      (outcome (listReposOver (world ()) "?limit=many")),
+    expectEqual "200 OK" (outcome (listReposOver (world ()) "?limit=1")),
+    expectEqual "200 OK" (outcome (listReposOver (world ()) "?limit=1000")),
+  ]
+
+test "an account without a repository yields no row, so a page can be short and still carry a cursor" =
+  let hosting = worldWithAmy ()
+  expectAll [
+    expectEqual ([alice.did, bob.did], "") (listing (listReposOver hosting "")),
+    expectEqual
+      ([alice.did], amy.did)
+      (listing (listReposOver hosting "?limit=2")),
+    expectEqual
+      ([bob.did], "")
+      (listing (listReposOver hosting "?limit=2&cursor=\{amy.did}")),
   ]
 
 -- # I5: login

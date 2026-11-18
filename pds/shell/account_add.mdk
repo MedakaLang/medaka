@@ -1,0 +1,448 @@
+{- | Adding one account to a data directory with the server stopped: the
+   operator's `pdsd account add --did D --handle H --hostname X`.
+
+   `observeAccountAdd` reads what the plan needs and writes nothing;
+   `planAccountAdd` decides, purely, what is left to do or why the account
+   cannot be added; `runAccountAdd` is the verb: observe and plan with
+   nothing written, build the account, take the data lock, observe and plan
+   again under it, then apply. The rows A0-A14, NB1-NB23 and AS1-AS5 cited
+   below are those of `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md`,
+   section "Sequence (4): `account add`".
+
+   The order of the writes is the crash story, and it is fixed:
+
+   1. `layout`, only on a fresh directory, so a crash after it leaves layout
+      2 hosting nobody, which the next run continues (A2, A3);
+   2. the account built under `accounts/.staging/<did>/` (A4);
+   3. the commit: one `rename` onto `accounts/<did>`, so a crash leaves no
+      account or a whole one (A5, A6);
+   4. the password file removed LAST, once the credential derived from it is
+      durable under `accounts/<did>/`. Removed any earlier, a crash would
+      lose the only copy of the password with nothing hosted (A7, A8).
+
+   A run over a directory where step 3 happened and step 4 did not finishes
+   the add, but only when the password file still verifies against the
+   stored credential: a password that does not is one the operator wrote
+   since, and is never deleted silently (A6).
+
+   Every refusal the next start would make for the added account is made
+   here, before the lock and again under it (the no-brick table), except the
+   two that table says cannot be: `--hostname` is checked against the value
+   given here, since `data/` does not record the server's (NB7), and files an
+   add run as root writes cannot be told from the service account's (NB19).
+   The plan made under the lock must be the plan made before it: the listing
+   could change while a stale lock was being waited out (A14).
+
+   One refusal goes beyond the next start's: a `did:web` DID whose document
+   this server can never serve is refused before anything is read. A start
+   hosts such an account and serves no document for it; the verb that
+   creates one refuses rather than name a route that cannot work.
+
+   The account's key and password are read, the credential is derived and
+   the genesis repository is built by the caller (`pds/serve.mdk`), which
+   passes them in as `build`; `verify` grades a password file left beside a
+   hosted account's credential. The directory the secrets live under is a
+   parameter, so a test can run the whole verb over a scratch directory.
+   Nothing here reads or writes `events/`: the added account's `genesis` is
+   `genesisUnplanned`, which every log state owes the same quartet
+   (AS1-AS5). -}
+
+import bytes.{Bytes}
+import fs.{isDir}
+import lib.addressing.{UnservedDidWeb(..), unservedDidWeb}
+import lib.cid.{Cid}
+import lib.credential.{CredentialRecord}
+import lib.hosting.{Account, accountDid, accountHandle}
+import shell.datadir.{DataDir(..)}
+import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
+import shell.layout.{
+  Layout(..),
+  accountDataDir,
+  accountKeyIn,
+  accountPasswordIn,
+  accountSecretsIn,
+  commitAccount,
+  didCaseCollision,
+  handleCollision,
+  handleKey,
+  hostedAccounts,
+  layoutNames,
+  readLayout,
+  stageAccount,
+  stagingName,
+  writeLayout,
+}
+import list.{head}
+import string.{join}
+
+-- | One durable step of an add, in the order they run.
+public export data AddStep =
+  | WriteLayout
+  | StageAccount
+  | CommitAccount
+  | RemovePassword
+  deriving (Eq, Debug)
+
+-- | Why an account cannot be added. Each refusal before `AddLockRefused` is
+-- made with nothing written; the ones after it leave the lock generation the
+-- run took, and `WriteFailed` and `AddLockLost` the steps before them.
+public export data AccountAddRefusal =
+  | AddUsage String
+  | AddAccountInvalid String
+  | AddHostnameInvalid String
+  | AddDidHostnameCase String
+  | DidWebUnserved String UnservedDidWeb
+  | AddDataDir String
+  | UnreadableLayout String
+  | LegacyLayout (List String)
+  | ListingRefused String
+  | AlreadyHosted String
+  | HostedPasswordDiffers String
+  | HostedHandleDiffers String String String
+  | HostedCredentialRefused String
+  | DidCaseCollision String String
+  | HandleCollision String String
+  | StagingNotDirectory String
+  | KeyMissing String
+  | KeyRefused String
+  | PasswordMissing String
+  | PasswordRefused String
+  | GenesisFailed String
+  | CredentialFailed String
+  | AddLockRefused String
+  | AddChangedWhileLocking
+  | AddLockLost String
+  | WriteFailed AddStep String
+  deriving (Eq, Debug)
+
+{- | What an add has to do: create the account with these steps, or finish
+   one an interrupted run committed by removing its password file. -}
+-- Not an `Either`: the two plans are named for the verb's report, and a
+-- finish carries nothing a create would need.
+-- lint-disable-next-line rule-clone-type
+public export data AddPlan =
+  | AddCreate (List AddStep)
+  | AddFinish
+  deriving (Eq, Debug)
+
+-- | The steps a plan applies.
+export
+addSteps : AddPlan -> List AddStep
+addSteps (AddCreate steps) = steps
+addSteps AddFinish = [RemovePassword]
+
+-- Where one add happens: the data directory, the directory the account's
+-- secrets live under, and the account. The two directories have the same type
+-- constructor, so a function taking them as separate arguments accepts them
+-- swapped.
+data AddPlace (d : Authority FileWrite*) (a : Authority FileWrite*) = AddPlace {
+  dir : DataDir d,
+  keys : DataDir a,
+  account : Account,
+}
+
+{- | What the data directory and the account's secrets hold, as far as the
+   plan reads them. `topNames` is read only for a legacy directory, and
+   `hosted` only for a layout-2 one. `stagingBlocked` names a path the staged
+   build needs as a directory and finds as something else. `hostedPassword`
+   is checked only when the account is already hosted and its password file
+   is present: whether that file verifies against the stored credential. -}
+public export data AddObservation = AddObservation {
+  layout : Result String Layout,
+  topNames : List String,
+  hosted : Result String (List Account),
+  stagingBlocked : Option String,
+  key : Bool,
+  password : Bool,
+  hostedPassword : Option (Result AccountAddRefusal Bool),
+}
+
+-- | What `account add` built for the account before taking the lock: the
+-- genesis repository's head and blocks, and the credential derived from the
+-- password file.
+public export data NewAccount = NewAccount {
+  head : Cid,
+  blocks : List (Cid, Bytes),
+  credential : CredentialRecord,
+}
+
+-- | What a finished run did: the plan it applied, and how it took the data
+-- lock.
+public export data AddOutcome =
+  AddOutcome AddPlan LockOutcome
+  deriving (Eq, Debug)
+
+-- # The plan
+
+{- | What `o` needs for `account`, or why it cannot be added.
+
+   Pure. The refusals are checked in a fixed order and the first one wins, so
+   a directory with two problems is told about the same one on every run. -}
+export
+planAccountAdd : Account -> AddObservation -> Result AccountAddRefusal AddPlan
+planAccountAdd account o = do
+  layout <- mapErr UnreadableLayout o.layout
+  () <- if layout == LayoutLegacy then Err (LegacyLayout o.topNames) else Ok ()
+  hosted <- mapErr ListingRefused o.hosted
+  match find (other => accountDid other == accountDid account) hosted
+    Some stored => hostedPlan account stored o
+    None => do
+      () <- refuseCollision account hosted
+      () <- match o.stagingBlocked
+        Some path => Err (StagingNotDirectory path)
+        None => Ok ()
+      () <- if o.key then Ok () else Err (KeyMissing (accountDid account))
+      () <- if o.password then
+        Ok ()
+      else
+        Err (PasswordMissing (accountDid account))
+      Ok
+        (AddCreate
+          ((if layout == LayoutFresh then [WriteLayout] else [])
+            ++ [StageAccount, CommitAccount, RemovePassword]))
+
+-- An account already listed as `stored`: finish it when its password file
+-- verifies against its credential and `--handle` is the stored handle (A6),
+-- and refuse otherwise (A8). A finish writes no handle, so one given in
+-- another spelling than the stored one would be reported and never applied.
+hostedPlan : Account ->
+  Account ->
+  AddObservation ->
+  Result AccountAddRefusal AddPlan
+hostedPlan account stored o = match o.hostedPassword
+  Some (Ok True) =>
+    if handleKey account == handleKey stored then
+      Ok AddFinish
+    else
+      Err
+        (HostedHandleDiffers
+          (accountDid account)
+          (accountHandle account)
+          (accountHandle stored))
+  Some (Ok False) => Err (HostedPasswordDiffers (accountDid account))
+  Some (Err refusal) => Err refusal
+  None => Err (AlreadyHosted (accountDid account))
+
+-- The two collisions `hostedAccounts` refuses at the next start, checked for
+-- the listing plus this account (NB6, NB20).
+refuseCollision : Account -> List Account -> Result AccountAddRefusal Unit
+refuseCollision account hosted = match didCaseCollision account hosted
+  Some other => Err (DidCaseCollision (accountDid account) (accountDid other))
+  None => match handleCollision account hosted
+    Some other =>
+      Err (HandleCollision (accountHandle account) (accountDid other))
+    None => Ok ()
+
+{- | The plan made under the lock must be the one made before it. What was
+   built before the lock was built for that plan, and a directory that
+   changed while a stale lock was waited out (A14) belongs to a run that has
+   not looked at it. -}
+export
+requireSamePlan : AddPlan -> AddPlan -> Result AccountAddRefusal Unit
+requireSamePlan before under =
+  if under == before then Ok () else Err AddChangedWhileLocking
+
+{- | Refuse a `did:web` DID whose document no request can reach
+   (`unservedDidWeb`). Pure, so it is made before the key, the password and
+   the data directory are read. -}
+export
+requireServedDid : Account -> Result AccountAddRefusal Unit
+requireServedDid account = match unservedDidWeb (accountDid account)
+  Some reason => Err (DidWebUnserved (accountDid account) reason)
+  None => Ok ()
+
+-- # Observing
+
+{- | Read what the plan needs for `account` over `dir`, with its secrets
+   under `keys`. Writes nothing. `verify` is called only for an account
+   already hosted whose password file is present. -}
+export
+observeAccountAdd : AddPlace d a ->
+  (DataDir d -> <e> Result AccountAddRefusal Bool) ->
+  <FileRead d, FileRead a | e> AddObservation
+observeAccountAdd place verify =
+  let dir = place.dir
+  let keys = place.keys
+  let account = place.account
+  let layout = readLayout dir
+  let hosted = match layout
+    Ok LayoutAccounts => hostedAccounts dir
+    _ => Ok []
+  let password = fileExists (accountPasswordIn keys account)
+  let listed = match hosted
+    Ok accounts => elem (accountDid account) (map accountDid accounts)
+    Err _ => False
+  let blocked = filterMap (nonDirectoryUnder dir) [
+    "accounts",
+    "accounts/\{stagingName}",
+    "accounts/\{stagingName}/\{accountDid account}",
+  ]
+  AddObservation {
+    layout = layout,
+    topNames = match layout
+      Ok LayoutLegacy => match layoutNames dir
+        Ok names => names
+        Err _ => []
+      _ => [],
+    hosted = hosted,
+    stagingBlocked = head blocked,
+    key = fileExists (accountKeyIn keys account),
+    password = password,
+    hostedPassword =
+      if listed && password then
+        Some (verify (accountDataDir dir account))
+      else
+        None,
+  }
+
+-- `rel` under `dir`, when it exists and is not a directory.
+nonDirectoryUnder : DataDir d -> String -> <FileRead d> Option String
+nonDirectoryUnder (DataDir root) rel =
+  let path = "\{root}\{rel}"
+  if fileExists path && isDir path /= Ok True then Some path else None
+
+-- # Applying
+
+{- | Perform `steps` for `account`, in order, stopping at the first that
+   fails. `steps` is a prefix of a plan in a test that interrupts the add, and
+   a whole plan otherwise; no step reads the directory to decide whether to
+   run. -}
+export
+applyAccountAdd : DataDir d ->
+  DataDir a ->
+  Account ->
+  NewAccount ->
+  List AddStep ->
+  <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountAddRefusal Unit
+applyAccountAdd dir keys account new steps =
+  let place = AddPlace { dir = dir, keys = keys, account = account }
+  forEach
+    (step => mapErr (WriteFailed step) (applyStep place (Some new) step))
+    steps
+
+-- `built` is `None` only for a finishing run, whose one step stages nothing.
+applyStep : AddPlace d a ->
+  Option NewAccount ->
+  AddStep ->
+  <FileRead d, FileWrite d, FileRead a, FileWrite a> Result String Unit
+applyStep place _ WriteLayout = writeLayout place.dir
+applyStep place (Some new) StageAccount =
+  stageAccount place.dir place.account new.head new.blocks new.credential
+applyStep _ None StageAccount = Err "no account was built to stage"
+applyStep place _ CommitAccount = commitAccount place.dir place.account
+applyStep place _ RemovePassword = removePassword place
+
+-- The password file is removed and its directory flushed, so a power cut
+-- cannot bring it back beside the credential (A7). A file already gone is
+-- a step already done.
+removePassword : AddPlace d a -> <FileRead a, FileWrite a> Result String Unit
+removePassword place = do
+  let path = accountPasswordIn place.keys place.account
+  () <- if fileExists path then removeFile path else Ok ()
+  match accountSecretsIn place.keys place.account
+    DataDir home => fsync home
+
+-- # The verb
+
+{- | Add `account` to `dir`, the operator's way: plan with nothing written
+   (so a refused run leaves the data and secrets trees and the lock
+   byte-identical), build the account with `build` when the plan creates one,
+   take the data lock, plan again under it, and apply, with a beat in front of
+   every step so a lock lost to another process stops the run.
+
+   `force` is `--force-lock`. A plan made under the lock that differs from
+   the one made before it refuses with nothing written but the lock
+   generation. -}
+export
+runAccountAdd : Bool ->
+  DataDir d ->
+  DataDir a ->
+  Account ->
+  (Unit -> <e> Result AccountAddRefusal NewAccount) ->
+  (DataDir d -> <e> Result AccountAddRefusal Bool) ->
+  <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result AccountAddRefusal AddOutcome
+runAccountAdd force dir keys account build verify = do
+  let place = AddPlace { dir = dir, keys = keys, account = account }
+  () <- requireServedDid account
+  before <- planAccountAdd account (observeAccountAdd place verify)
+  built <- match before
+    AddCreate _ => map Some (build ())
+    AddFinish => Ok None
+  (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force dir)
+  () <- mapErr AddLockLost (requireDataLock lock)
+  under <- planAccountAdd account (observeAccountAdd place verify)
+  () <- requireSamePlan before under
+  () <- forEach
+    (step => do
+      () <- mapErr AddLockLost (requireDataLock lock)
+      mapErr (WriteFailed step) (applyStep place built step))
+    (addSteps under)
+  Ok (AddOutcome under outcome)
+
+-- # Rendering
+
+-- Why the DID's document is never served, in the refusal.
+unservedReason : UnservedDidWeb -> String
+unservedReason DidWebEncoded =
+  "its host carries a percent-encoded character, such as a %3A port, and a request's host never does"
+unservedReason DidWebPath =
+  "it names a path after its host, and no did.json is served below /.well-known/"
+unservedReason DidWebTrailingDot =
+  "its host ends in a dot, which the server drops from a request's host before it looks the account up"
+unservedReason DidWebUpperCase =
+  "its host has an upper-case letter, and the relay lower-cases a did:web host, so the identity it resolves is not this one"
+
+-- The step's name in a refusal.
+stepName : AddStep -> String
+stepName WriteLayout = "writing data/layout"
+stepName StageAccount = "building the account under data/accounts/.staging/"
+stepName CommitAccount = "publishing the account under data/accounts/"
+stepName RemovePassword = "removing the password file"
+
+{- | The refusal as the verb prints it after `account add: `. A refusal made
+   before the lock says that nothing was written; one made under it, that
+   only the lock was. -}
+export
+accountAddRefusalMessage : AccountAddRefusal -> String
+accountAddRefusalMessage (AddUsage message) = message
+accountAddRefusalMessage (AddAccountInvalid message) = message
+accountAddRefusalMessage (AddHostnameInvalid message) = "--hostname: \{message}"
+accountAddRefusalMessage (AddDidHostnameCase message) = message
+accountAddRefusalMessage (DidWebUnserved did reason) =
+  "\{did} is a did:web identity this server can never serve: \{unservedReason reason}. This server answers /.well-known/did.json only for did:web:<host> with the host in lower case, no port, no path and no trailing dot. Use a DID on such a host, or a did:plc; nothing was written"
+accountAddRefusalMessage (AddDataDir message) = message
+accountAddRefusalMessage (UnreadableLayout message) = message
+accountAddRefusalMessage (LegacyLayout names) =
+  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); nothing was written"
+accountAddRefusalMessage (ListingRefused message) = message
+accountAddRefusalMessage (AlreadyHosted did) =
+  "\{did} is already hosted (data/accounts/\{did}/ exists) and secrets/accounts/\{did}/password is not there to finish an interrupted add; there is nothing to add, and nothing was written"
+accountAddRefusalMessage (HostedPasswordDiffers did) =
+  "\{did} is already hosted and secrets/accounts/\{did}/password does not verify against data/accounts/\{did}/credential, so it is not the password an interrupted add left behind. Delete it; to change the password instead, remove the credential as well and start the server once with the new password in place. Nothing was written"
+accountAddRefusalMessage (HostedHandleDiffers did given stored) =
+  "\{did} is already hosted with the handle \{stored}, not \{given}, and secrets/accounts/\{did}/password is left from an add of it that did not finish. Run again with --handle \{stored} to finish it; this verb does not change a hosted account's handle. Nothing was written"
+accountAddRefusalMessage (HostedCredentialRefused message) =
+  "the credential of the account already hosted under this DID cannot be read to check the password file beside it: \{message}. Nothing was written"
+accountAddRefusalMessage (DidCaseCollision did other) =
+  "\{did} differs only by case from \{other}, which is already hosted; on a case-insensitive filesystem the two would be one directory, so it cannot be added. Nothing was written"
+accountAddRefusalMessage (HandleCollision handle other) =
+  "the handle \{handle} is already the handle of \{other} (handles compare ignoring case), and a handle names one account. Nothing was written"
+accountAddRefusalMessage (StagingNotDirectory path) =
+  "\{path} is not a directory, and the account is built there before it is published; move it aside and run again. Nothing was written"
+accountAddRefusalMessage (KeyMissing did) =
+  "no signing key at secrets/accounts/\{did}/key.hex: write it first with `pdsd keygen --key --did \{did} --handle <handle>`, giving this run's --handle. Nothing was written"
+accountAddRefusalMessage (KeyRefused message) = message
+accountAddRefusalMessage (PasswordMissing did) =
+  "no password file at secrets/accounts/\{did}/password: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written"
+accountAddRefusalMessage (PasswordRefused message) = message
+accountAddRefusalMessage (GenesisFailed message) =
+  "the account's genesis commit could not be built: \{message}"
+accountAddRefusalMessage (CredentialFailed message) =
+  "the account's credential could not be derived: \{message}"
+accountAddRefusalMessage (AddLockRefused message) = message
+accountAddRefusalMessage AddChangedWhileLocking =
+  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
+accountAddRefusalMessage (AddLockLost message) =
+  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
+accountAddRefusalMessage (WriteFailed step message) =
+  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"

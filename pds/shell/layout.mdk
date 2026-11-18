@@ -21,11 +21,11 @@
    atproto admission (`lib.hosting`'s `makeAccount`). A DID admits no `/`,
    so an account's directory is always one component under `accounts/`.
 
-   `--init` creates an account the way a later account-creating command
-   (milestone MA3 of `docs/design/ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`) will:
-   built under `accounts/.staging/<did>/` and published by one directory
-   `rename`, so a crash leaves either no account or a whole one
-   (`createAccount`). -}
+   `serve --init` and `pdsd account add` (`shell.account_add`) create an
+   account the same way: built under `accounts/.staging/<did>/`
+   (`stageAccount`) and published by one directory `rename`
+   (`commitAccount`), so a crash leaves either no account or a whole one
+   (`createAccount`, both halves). -}
 
 import list.{sort}
 import string.{contains, stripSuffix, toLower, trim}
@@ -112,6 +112,57 @@ accountDataDir : DataDir d -> Account -> DataDir d
 accountDataDir (DataDir root) account =
   DataDir "\{root}accounts/\{accountDid account}/"
 
+{- | Where one account's state is kept: the data directory whose event log
+   its events go to, the account's own directory under that directory's
+   `accounts/`, and the `Account` both are for.
+
+   The log and the home are the same type, so a function taking them as two
+   arguments accepts them swapped and writes events into an account
+   directory. A place is built from one account and one data directory
+   (`accountPlace`), so the home it holds is always that account's and the
+   DID its events name is always the one that directory is named by. -}
+export data AccountPlace (d : Authority FileWrite*) = AccountPlace {
+  logDir : DataDir d,
+  homeDir : DataDir d,
+  placed : Account,
+}
+
+-- | The place of `account` under `dir`: `dir`'s event log, and the directory
+-- `accountDataDir` names.
+export
+accountPlace : DataDir d -> Account -> AccountPlace d
+accountPlace dir account = AccountPlace {
+  logDir = dir,
+  homeDir = accountDataDir dir account,
+  placed = account,
+}
+
+{- | A place whose account state and event log share one directory, for a
+   test driver that persists into a scratch directory with no `accounts/`
+   under it. A server never builds one. -}
+export
+flatPlace : DataDir d -> Account -> AccountPlace d
+flatPlace dir account = AccountPlace {
+  logDir = dir,
+  homeDir = dir,
+  placed = account,
+}
+
+-- | The data directory whose event log `place`'s events go to.
+export
+placeLog : AccountPlace d -> DataDir d
+placeLog place = place.logDir
+
+-- | The directory that holds `place`'s account state.
+export
+placeHome : AccountPlace d -> DataDir d
+placeHome place = place.homeDir
+
+-- | The account `place` is for.
+export
+placeAccount : AccountPlace d -> Account
+placeAccount place = place.placed
+
 -- | The directory every account's secrets live under.
 export
 secretsAccountsDir : DataDir "secrets/accounts/*"
@@ -146,7 +197,14 @@ accountKeyIn keys account = childOf (accountSecretsIn keys account) "key.hex"
 -- `secrets/accounts/<did>/password`.
 export
 accountPasswordPath : Account -> String @"secrets/accounts/*"
-accountPasswordPath account = childOf (accountSecretsDir account) "password"
+accountPasswordPath account = accountPasswordIn secretsAccountsDir account
+
+-- | `account`'s password file under `keys`, the directory every account's
+-- secrets live under.
+export
+accountPasswordIn : DataDir a -> Account -> String @a
+accountPasswordIn keys account =
+  childOf (accountSecretsIn keys account) "password"
 
 childOf : DataDir d -> String -> String @d
 childOf (DataDir root) name = "\{root}\{name}"
@@ -258,9 +316,37 @@ lineOf path text = match stripSuffix "\n" text
 
 -- Two hosted DIDs that lowercase to one name would be one directory on a
 -- case-insensitive filesystem, so neither can be told which files are its.
+didKey : Account -> String
+didKey account = toLower (accountDid account)
+
+-- | A handle is a domain name, so two handles are one when they are equal
+-- ignoring case.
+export
+handleKey : Account -> String
+handleKey account = toLower (accountHandle account)
+
+{- | The account in `hosted` whose DID equals `account`'s ignoring case and
+   differs from it exactly: the pair `hostedAccounts` refuses, found for one
+   account that is not on disk yet. -}
+export
+didCaseCollision : Account -> List Account -> Option Account
+didCaseCollision account hosted =
+  find
+    (other =>
+      accountDid other /= accountDid account && didKey other == didKey account)
+    hosted
+
+{- | The account in `hosted` that answers to `account`'s handle, compared
+   ignoring case: the pair `hostedAccounts` refuses, found for one account
+   that is not on disk yet. -}
+export
+handleCollision : Account -> List Account -> Option Account
+handleCollision account hosted =
+  find (other => handleKey other == handleKey account) hosted
+
 refuseCaseCollision : String -> List Account -> Result String Unit
 refuseCaseCollision accounts hosted =
-  let lowered = sort (map (account => toLower (accountDid account)) hosted)
+  let lowered = sort (map didKey hosted)
   match adjacentEqual lowered
     None => Ok ()
     Some name =>
@@ -274,7 +360,7 @@ refuseCaseCollision accounts hosted =
 -- before the lock.
 refuseHandleCollision : String -> List Account -> Result String Unit
 refuseHandleCollision accounts hosted =
-  let lowered = sort (map (account => toLower (accountHandle account)) hosted)
+  let lowered = sort (map handleKey hosted)
   match adjacentEqual lowered
     None => Ok ()
     Some handle =>
@@ -328,9 +414,9 @@ writeGenesisProgress (DataDir root) progress =
    Everything is written under `accounts/.staging/<did>/` first, each file
    barriered, and the directory is then published by one `rename` onto
    `accounts/<did>`. A crash before the rename leaves no hosted account
-   (`hostedAccounts` skips `.staging`) and a later `--init` reuses the
-   staged directory, overwriting each file; a crash after it leaves the
-   whole account. `accounts/<did>` must not exist yet. -}
+   (`hostedAccounts` skips `.staging`) and a later `--init` or
+   `account add` reuses the staged directory, overwriting each file; a crash
+   after it leaves the whole account. `accounts/<did>` must not exist yet. -}
 export
 createAccount : DataDir d ->
   Account ->
@@ -338,20 +424,42 @@ createAccount : DataDir d ->
   List (Cid, Bytes) ->
   CredentialRecord ->
   <FileRead d, FileWrite d> Result String Unit
-createAccount (DataDir root) account head blocks credential = do
+createAccount dir account head blocks credential = do
+  () <- stageAccount dir account head blocks credential
+  commitAccount dir account
+
+-- | The first half of `createAccount`: everything written under
+-- `accounts/.staging/<did>/`, each file barriered, and nothing published.
+export
+stageAccount : DataDir d ->
+  Account ->
+  Cid ->
+  List (Cid, Bytes) ->
+  CredentialRecord ->
+  <FileRead d, FileWrite d> Result String Unit
+stageAccount (DataDir root) account head blocks credential = do
   let did = accountDid account
   let accounts = "\{root}accounts"
   let staging = "\{root}accounts/\{stagingName}"
-  let staged = "\{root}accounts/\{stagingName}/\{did}"
   () <- ensureDirIn root accounts
   () <- ensureDirIn accounts staging
-  () <- ensureDirIn staging staged
+  () <- ensureDirIn staging "\{root}accounts/\{stagingName}/\{did}"
   let stagedDir = DataDir "\{root}accounts/\{stagingName}/\{did}/"
   () <- writeHandle stagedDir account
   () <- writeGenesisProgress stagedDir genesisUnplanned
   () <- persistSave stagedDir head blocks
-  () <- persistCredential stagedDir credential
-  () <- rename staged "\{root}accounts/\{did}"
+  persistCredential stagedDir credential
+
+-- | The second half of `createAccount`: the staged directory published onto
+-- `accounts/<did>` by one `rename`, then both directories it touched
+-- flushed.
+export
+commitAccount : DataDir d -> Account -> <FileWrite d> Result String Unit
+commitAccount (DataDir root) account = do
+  let did = accountDid account
+  let accounts = "\{root}accounts"
+  let staging = "\{root}accounts/\{stagingName}"
+  () <- rename "\{root}accounts/\{stagingName}/\{did}" "\{root}accounts/\{did}"
   () <- fsync accounts
   fsync staging
 

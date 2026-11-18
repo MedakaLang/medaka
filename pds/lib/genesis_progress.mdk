@@ -184,14 +184,16 @@ genesisPlan next accounts = do
 {- | The progress a layout-1 log stands for, given its next sequence number:
    that log held one account, so its next sequence WAS the genesis step.
    Steps 1 to 4 are planned at their own number; past 4 the quartet is
-   complete. A number below `eventLogFirstSeq` reads as the first, so that
-   the answer is always a value `genesisDecode` admits. -}
+   complete. A number below `eventLogFirstSeq` is refused: no log counts
+   that low, so it is a damaged pointer, and reading it as the first
+   sequence would plan a whole quartet over a log that already holds one. -}
 export
-genesisFromLegacyLog : Int -> GenesisProgress
+genesisFromLegacyLog : Int -> Result String GenesisProgress
 genesisFromLegacyLog next =
   if next > lastStep then
-    GenesisComplete
+    Ok GenesisComplete
   else if next < eventLogFirstSeq then
-    GenesisPlanned firstStep eventLogFirstSeq
+    Err
+      "genesis: the log's next sequence \{intToString next} precedes its first sequence \{intToString eventLogFirstSeq}"
   else
-    GenesisPlanned next next
+    genesisPlanned next next
