@@ -327,26 +327,42 @@ oddMasks = [
 
 {- | `cswap mask f g` exchanges the pair exactly when `odd`, and each element
    it returns still cancels itself: `w + (0 - w)` encodes as zero. -}
-exchangedBy : Fe -> Fe -> (U64, Bool) -> (String, Expectation)
+exchangedBy : Fe -> Fe -> (U64, Bool) -> Expectation
 exchangedBy f g (mask, odd) =
   let (a, b) = cswap mask f g
   let want = if odd then (toBytes g, toBytes f) else (toBytes f, toBytes g)
   let cancels = map (w => toBytes (add (sub zero w) w)) [a, b]
-  (
-    "mask \{debug mask}",
-    expectAll [
-      expectEqual want (toBytes a, toBytes b),
-      expectEqual [toBytes zero, toBytes zero] cancels,
-    ],
-  )
+  expectAll [
+    expectEqual want (toBytes a, toBytes b),
+    expectEqual [toBytes zero, toBytes zero] cancels,
+  ]
 
-{- | `f` is `2^255 - 1` times a product with `mulSmall`'s largest factor, an
-   element whose limbs 0 and 1 both reach bit 25, so that blending it with
-   `2^255 - 1` by `0x1ffffff` gives a limb 1 of `2^26 - 1`, past what `sub`
-   admits. -}
+{- | Operand pairs that tell every limb apart. The first is `2^255 - 1` times a
+   product with `mulSmall`'s largest factor, an element whose limbs 0 and 1
+   both reach bit 25, so that blending it with `2^255 - 1` by `0x1ffffff`
+   gives a limb 1 of `2^26 - 1`, past what `sub` admits. The second is zero and
+   `2^255 - 1`, whose difference is full in every limb, so a limb blended by a
+   mask short of all ones loses bits. The last two are public patterns whose
+   limbs all differ, so a limb taken from the wrong operand or the wrong
+   position shows. -}
+swapOperands : List (String, Fe, Fe)
+swapOperands = [
+  ("wide limbs 0 and 1", mul full.fe (mulSmall full.fe 131071), full.fe),
+  ("zero and full", zero, full.fe),
+  ("patterns 1 and 2", (pattern 1).fe, (pattern 2).fe),
+  ("patterns 6 and 3", (pattern 6).fe, (pattern 3).fe),
+]
+
+-- | One row for each of `oddMasks`, over the operands `(label, f, g)`.
+maskRows : (String, Fe, Fe) -> List (String, Expectation)
+maskRows (label, f, g) = map (maskRow label f g) oddMasks
+
+maskRow : String -> Fe -> Fe -> (U64, Bool) -> (String, Expectation)
+maskRow label f g (mask, odd) =
+  ("\{label} under mask \{debug mask}", exchangedBy f g (mask, odd))
+
 test "cswap reads any other mask by its low bit and never mixes the operands" =
-  let f = mul full.fe (mulSmall full.fe 131071)
-  expectEach (map (exchangedBy f full.fe) oddMasks)
+  expectEach (flatMap maskRows swapOperands)
 
 -- # An `Fe` cannot be compared, shown, interpolated or hashed
 

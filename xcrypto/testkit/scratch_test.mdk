@@ -1,0 +1,267 @@
+{- | The no-impl check of `testkit.scratch`, over synthetic lib trees.
+
+   `implFreeIn` parses every module of a lib with the compiler, so each case
+   builds a lib of a few modules in a scratch directory and grades what the
+   check says of it: an `impl`, `deriving` or alias impl of the secret type
+   `T` is a failure that names it, and a parse that shows nothing is a failure
+   too. `mustRefuseIn` is graded on a lib that is sound but for one alias
+   impl, which only the no-impl check can refuse. The file runs natively. -}
+import test.{
+  Expectation(..),
+  expectAll,
+  expectTextContainsAll,
+}
+import testkit.scratch.{
+  MustRefuse(..), implFreeIn, manifest, mustRefuseIn, withTree
+}
+
+-- # Synthetic libs
+
+-- | The secret type of every lib here.
+secretType : String
+secretType = "T"
+
+-- | The module that defines `T`.
+tModule : String
+tModule = "export data T = T Int\n"
+
+-- | `grade` of the directory of the lib made from `files`.
+overLibDir : List (String, String) ->
+  (String -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+overLibDir files grade = withTree (manifest "synthetic"
+  :: map (f => ("lib/\{fst f}.mdk", snd f)) files) (dir =>
+  grade "\{dir}/lib")
+
+-- | `implFreeIn` over a lib of the modules `files`, as `(name, text)`.
+overLib : List (String, String) ->
+  (Expectation -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+overLib files grade =
+  overLibDir files (libDir => grade (implFreeIn libDir [secretType]))
+
+-- | The check failed, and what it printed holds every needle.
+convicts : List String -> Expectation -> Expectation
+convicts needles (Fail msg want got) =
+  expectTextContainsAll needles "\{msg} \{want} \{got}"
+convicts _ (Pass _ _) = Fail "the lib was not convicted" "a failure" "a pass"
+
+-- # Convicted
+
+test "implFreeIn: a direct impl of the type" =
+  overLib
+    [
+      (
+        "t",
+        tModule ++ """
+impl Semigroup T where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["t: `impl Semigroup` of `T`"])
+
+test "implFreeIn: an impl of an interface the lib declares" =
+  overLib
+    [
+      (
+        "t",
+        tModule
+          ++ """
+interface Combine a where
+  combine : a -> a -> a
+
+impl Combine T where
+  combine x _ = x
+""",
+      ),
+    ]
+    (convicts ["t: `impl Combine` of `T`"])
+
+test "implFreeIn: an impl for a type alias of the type" =
+  overLib
+    [
+      (
+        "t",
+        tModule
+          ++ """
+type TAlias = T
+
+impl Semigroup TAlias where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["t: `impl Semigroup` of `TAlias`"])
+
+test "implFreeIn: an impl for an alias of an alias of the type" =
+  overLib
+    [
+      (
+        "t",
+        tModule
+          ++ """
+type Outer = Inner
+
+type Inner = (T, Int)
+
+impl Semigroup Outer where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["t: `impl Semigroup` of `Outer`"])
+
+test "implFreeIn: an impl in another module of the lib" =
+  overLib
+    [
+      ("t", tModule),
+      (
+        "u",
+        """import lib.t as M
+
+impl Semigroup M.T where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["u: `impl Semigroup` of `T`"])
+
+test "implFreeIn: an alias declared in one module, its impl in another" =
+  overLib
+    [
+      ("t", tModule),
+      ("u", "import lib.t as M\n\nexport type UAlias = M.T\n"),
+      (
+        "v",
+        """import lib.u as U
+
+impl Semigroup U.UAlias where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["v: `impl Semigroup` of `UAlias`"])
+
+test "implFreeIn: the type nested in a tuple or a list" = expectAll [
+  overLib
+    [
+      (
+        "t",
+        tModule ++ """
+impl Semigroup (T, Int) where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["`impl Semigroup` of `T`"]),
+  overLib
+    [
+      (
+        "t",
+        tModule ++ """
+impl Semigroup (List T) where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["`impl Semigroup` of `T`"]),
+]
+
+test "implFreeIn: an impl of a bare type variable" =
+  overLib
+    [
+      (
+        "t",
+        tModule ++ """
+impl Semigroup a where
+  append x _ = x
+""",
+      ),
+    ]
+    (convicts ["`impl Semigroup` of a type variable"])
+
+test "implFreeIn: a deriving on the type" =
+  overLib
+    [("t", "export data T = T Int deriving (Eq)\n")]
+    (convicts ["t: `T` derives an interface"])
+
+-- # Clean
+
+test "implFreeIn: a lib with no impl of the type, or of an alias of another" =
+  overLib
+    [
+      (
+        "t",
+        tModule
+          ++ """
+data Other = Other Int
+
+type OtherAlias = Other
+
+impl Semigroup OtherAlias where
+  append x _ = x
+
+describe : T -> Int
+describe (T n) = n
+""",
+      ),
+      ("u", "import lib.t as M\n\nfirst : M.T -> M.T\nfirst x = x\n"),
+    ]
+    (e => e)
+
+-- # A parse that shows nothing is a failure
+
+test "implFreeIn: a type with no data in any module" =
+  overLib
+    [("t", "export data Other = Other Int\n")]
+    (convicts ["no `data T` in the parse"])
+
+test "implFreeIn: a module that does not parse" =
+  overLib
+    [("t", tModule), ("u", "impl impl ( where\n")]
+    (convicts ["could not parse the lib", "lib/u.mdk"])
+
+test "implFreeIn: a lib with no module" =
+  withTree
+    [manifest "synthetic", ("lib/README.txt", "no module here\n")]
+    (dir =>
+      convicts
+        ["the lib holds no module"]
+        (implFreeIn "\{dir}/lib" [secretType]))
+
+test "implFreeIn: a lib directory that does not exist" =
+  withTree
+    [manifest "synthetic"]
+    (dir => convicts ["could not walk"] (implFreeIn "\{dir}/lib" [secretType]))
+
+-- # The fixture refuses a lib that has an impl
+
+test "mustRefuseIn: a lib that is sound but for an alias impl is refused" =
+  let sound = MustRefuse {
+    target = "t",
+    deps = [],
+    types = [secretType],
+    misuse = "import lib.t.{T}\n\nsame : T -> T -> Bool\nsame x y = x == y\n",
+    honest = "import lib.t.{T}\n\nkeep : T -> T\nkeep x = x\n",
+  }
+  expectAll [
+    overLibDir [("t", tModule)] (libDir => mustRefuseIn libDir ["Eq"] sound),
+    overLibDir
+      [
+        (
+          "t",
+          tModule
+            ++ """
+type TAlias = T
+
+impl Semigroup TAlias where
+  append x _ = x
+""",
+        ),
+      ]
+      (libDir =>
+        convicts
+          ["t: `impl Semigroup` of `TAlias`"]
+          (mustRefuseIn libDir ["Eq"] sound)),
+  ]

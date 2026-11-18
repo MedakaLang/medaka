@@ -63,6 +63,7 @@ import testkit.wycheproof.{
   Case(..),
   Counts(..),
   Verdict(..),
+  caseAt,
   countFlag,
   countsOf,
   gradeRows,
@@ -87,9 +88,6 @@ data Graded = Graded {
   outcome : Outcome,
   problems : List String,
 }
-
-caseAt : Case -> String
-caseAt c = "tcId \{intToString c.tcId}"
 
 -- | The three hex fields of a case: the private key, the peer's `u` and the
 -- shared secret.

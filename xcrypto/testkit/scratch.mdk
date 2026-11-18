@@ -9,9 +9,10 @@
    `flagged` and `clean` grade a `Result String
    Report` by what it holds; `ledgerText` renders a provenance ledger. -}
 
-import fs.{mkdirAll}
-import path.{dirname, isAbsolute}
-import string.{join, trim, unlines}
+import fs.{fixtureFiles, mkdirAll}
+import list.{nub, reverse, sort}
+import path.{dirname, isAbsolute, stem}
+import string.{endsWith, join, split, trim, unlines}
 import test.{
   Expectation(..),
   expectAll,
@@ -183,10 +184,10 @@ withImpls : List String -> List String -> String -> String
 withImpls interfaces types source =
   source ++ join "" (flatMap (t => map (i => implFor i t) interfaces) types)
 
--- | The text of `xcrypto/lib/<name>.mdk`, paired with `name`.
-libText : String -> <FileRead, Env "MEDAKA_ROOT"> Result String (String, String)
-libText name =
-  map (text => (name, text)) (readFile (underRoot "xcrypto/lib/\{name}.mdk"))
+-- | The text of `<libDir>/<name>.mdk`, paired with `name`.
+libText : String -> String -> <FileRead> Result String (String, String)
+libText libDir name =
+  map (text => (name, text)) (readFile "\{libDir}/\{name}.mdk")
 
 libFile : (String, String) -> (String, String)
 libFile (name, text) = ("lib/\{name}.mdk", text)
@@ -210,16 +211,32 @@ checked fixture libs targetText useText grade =
     Err e => Fail "could not run medaka check: \{e}" "a check" "no spawn"
     Ok (code, out, err) => grade code (out ++ err))
 
-{- | The findings of the module `decls` parses, for the secret `types`: a type
-   with no `data` in the parse (a parse that shows nothing is not a module
-   without impls), a `deriving` on one, and an `impl`, of any interface,
-   whose head names one or is a bare type variable. An `impl` or `data`
-   the reader cannot read is a finding too. -}
-implFindings : List String -> List Sexp -> List String
-implFindings types decls =
-  flatMap (undeclared decls) types
-    ++ flatMap (derivedFinding types) (nodesTagged "DData" decls)
-    ++ flatMap (implFinding types) (nodesTagged "DImpl" decls)
+-- # No impl on a secret type
+
+{- | The findings in `mods`, the name and parse of each module of a lib, for
+   the secret `types`: no module at all; a type with no `data` in any parse (a
+   parse that shows nothing is not a lib without impls); and in any module a
+   `deriving` on one, and an `impl`, of any interface, whose head names a type,
+   or a `type` alias that resolves to one, or is a bare type variable. An
+   `impl`, `data` or `type` the reader cannot read is a finding too. -}
+implFindings : List String -> List (String, List Sexp) -> List String
+implFindings types mods =
+  let decls = flatMap snd mods
+  let secret = withAliases types (nodesTagged "DTypeAlias" decls)
+  (if isEmpty mods then ["the lib holds no module"] else [])
+    ++ flatMap (undeclared decls) types
+    ++ flatMap (moduleFindings types secret) mods
+
+moduleFindings : List String ->
+  List String ->
+  (String, List Sexp) ->
+  List String
+moduleFindings types secret (file, decls) =
+  map
+    (finding => "\{file}: \{finding}")
+    (flatMap (derivedFinding types) (nodesTagged "DData" decls)
+      ++ flatMap (implFinding secret) (nodesTagged "DImpl" decls)
+      ++ flatMap aliasFinding (nodesTagged "DTypeAlias" decls))
 
 undeclared : List Sexp -> String -> List String
 undeclared decls t =
@@ -242,13 +259,13 @@ derivedFinding types (_ :: (Str name) :: rest) =
 derivedFinding _ _ = []
 
 implFinding : List String -> List Sexp -> List String
-implFinding types (_ :: (Str iface) :: (Node heads) :: _) =
-  filterMap (headFinding iface types) heads
+implFinding secret (_ :: (Str iface) :: (Node heads) :: _) =
+  filterMap (headFinding iface secret) heads
 implFinding _ _ = ["an `impl` the reader cannot read"]
 
--- | `impl iface` over `head`, as a finding when it names one of `types` or is a bare type variable.
+-- | `impl iface` over `head`, as a finding when it names one of `secret` or is a bare type variable.
 headFinding : String -> List String -> Sexp -> Option String
-headFinding iface types head = match (isVarHead head, named types head)
+headFinding iface secret head = match (isVarHead head, named secret head)
   (True, _) => Some "`impl \{iface}` of a type variable"
   (_, n :: _) => Some "`impl \{iface}` of `\{n}`"
   _ => None
@@ -257,44 +274,105 @@ isVarHead : Sexp -> Bool
 isVarHead (Node ((Atom "TyVar") :: _)) = True
 isVarHead _ = False
 
--- | The names in `types` that the type `head` mentions, at any depth.
+{- | The names in `secret` that the type `head` mentions, at any depth. A
+   qualified name `M.T` is `T`: an alias or type is known by its bare name,
+   whichever module the lib reads it through. -}
 named : List String -> Sexp -> List String
-named types head =
-  filter (n => elem n types) (filterMap tyConName (nodesTagged "TyCon" [head]))
+named secret head =
+  filter (n => elem n secret) (filterMap tyConName (nodesTagged "TyCon" [head]))
 
 tyConName : List Sexp -> Option String
-tyConName ((Str n) :: _) = Some n
+tyConName ((Str n) :: _) = Some (bareName n)
 tyConName _ = None
 
-{- | The real `lib/<target>.mdk`, as the compiler parses it, has no `impl` or
-   `deriving` for any of the fixture's types, whatever the interface. A parse
-   that cannot be made fails the fixture. -}
-implFree : MustRefuse ->
-  <Exec, IO, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-implFree fixture =
-  match moduleDecls (underRoot "xcrypto/lib/\{fixture.target}.mdk")
-    Err e => Fail "could not run the compiler's parse: \{e}" "a parse" "none"
-    Ok (Err e) =>
-      Fail "could not parse lib/\{fixture.target}: \{e}" "a parse" "none"
-    Ok (Ok decls) => expectEqual [] (implFindings fixture.types decls)
+bareName : String -> String
+bareName n = match reverse (split "." n)
+  last :: _ => last
+  [] => n
+
+-- | The `(name, body)` of the items of a `DTypeAlias` node.
+aliasOf : List Sexp -> Option (String, Sexp)
+aliasOf (_ :: (Str name) :: _ :: body :: _) = Some (name, body)
+aliasOf _ = None
+
+aliasFinding : List Sexp -> List String
+aliasFinding items = match aliasOf items
+  Some _ => []
+  None => ["a `type` alias the reader cannot read"]
+
+{- | `names`, and every alias of `aliases` that names one of them, directly or
+   through other aliases. Each round adds an alias, so one round per alias
+   reaches a fixed point. -}
+withAliases : List String -> List (List Sexp) -> List String
+withAliases names aliases =
+  growBy (length aliases) (filterMap aliasOf aliases) names
+
+growBy : Int -> List (String, Sexp) -> List String -> List String
+growBy 0 _ names = names
+growBy rounds aliases names =
+  let added = nub (filterMap (aliasNaming names) aliases)
+  if isEmpty added then names else growBy (rounds - 1) aliases (added ++ names)
+
+aliasNaming : List String -> (String, Sexp) -> Option String
+aliasNaming names (name, body) =
+  if not (elem name names) && not (isEmpty (named names body)) then
+    Some name
+  else
+    None
+
+-- | The name and parse of `file`, a module of the lib.
+parsedModule : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (String, List Sexp)
+parsedModule file = match moduleDecls file
+  Err e => Err "could not run the compiler's parse of \{file}: \{e}"
+  Ok (Err e) => Err "could not parse \{file}: \{e}"
+  Ok (Ok decls) => Ok (stem file, decls)
+
+-- | The compiler's parse of every module under `libDir`, by name.
+libParses : String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
+libParses libDir = do
+  paths <- mapErr (e => "could not walk \{libDir}: \{e}") (fixtureFiles libDir)
+  traverse parsedModule (sort (filter (endsWith ".mdk") paths))
+
+{- | No module under `libDir`, as the compiler parses it, has an `impl` or
+   `deriving` for any of `types`, whatever the interface, nor an `impl` for an
+   alias of one, in the module that defines it or any other. A parse that
+   cannot be made fails the fixture. -}
+implFreeIn : String ->
+  List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+implFreeIn libDir types = match libParses libDir
+  Err e => Fail "could not parse the lib: \{e}" "a parse of every module" "none"
+  Ok mods => expectEqual [] (implFindings types mods)
 
 {- | The scratch project is sound (the honest use checks clean), every
    misuse of every type is refused with the missing impl of each of
    `interfaces` named, and the same misuses check clean once the types are
-   given the impls, so the fixture can go red. The real module also has no
-   `impl` or `deriving` of any interface for the types. -}
+   given the impls, so the fixture can go red. No module of the real lib has
+   an `impl` or `deriving` of any interface for the types, or for an alias of
+   one. -}
 export
 mustRefuse : List String ->
   MustRefuse ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-mustRefuse interfaces fixture = match (
-  traverse libText fixture.deps,
-  libText fixture.target,
+mustRefuse interfaces fixture =
+  mustRefuseIn (underRoot "xcrypto/lib") interfaces fixture
+
+{- | `mustRefuse` over the lib at `libDir`, whose modules `fixture` names by
+   their file name. -}
+mustRefuseIn : String ->
+  List String ->
+  MustRefuse ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+mustRefuseIn libDir interfaces fixture = match (
+  traverse (libText libDir) fixture.deps,
+  libText libDir fixture.target,
 )
   (Err e, _) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
   (_, Err e) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
   (Ok libs, Ok (_, real)) => expectAll [
-    implFree fixture,
+    implFreeIn libDir fixture.types,
     checked fixture libs real fixture.honest (code _ => expectEqual 0 code),
     checked fixture libs real fixture.misuse (code err => expectAll [
       expectEqual 1 code,

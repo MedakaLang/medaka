@@ -225,7 +225,7 @@ modP = reduceMersenne 130 5
 
 -- | The clamped `r` of a 16-byte half key.
 clampedNumber : Bytes -> Whole
-clampedNumber half = fromBytesLE (fromByteList (clampedR (byteList half)))
+clampedNumber half = half |> byteList |> clampedR |> fromByteList |> fromBytesLE
 
 {- | An independent Poly1305 (RFC 8439 § 2.5) over `testkit.refnum`, which
    shares no limb width, carry chain or mask with `lib.poly1305`: the clamp

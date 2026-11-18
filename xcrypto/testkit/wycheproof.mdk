@@ -174,10 +174,13 @@ gradeWith96BitNonce grade (g, c) = match c.verdict
     if bits == 96 then
       grade c
     else
-      Ok [
-        "tcId \{intToString c.tcId}: a valid case with a \{intToString bits}-bit nonce",
-      ]
+      Ok ["\{caseAt c}: a valid case with a \{intToString bits}-bit nonce"]
   _ => Ok []
+
+-- | The name a finding gives `c`: `tcId` and its number.
+export
+caseAt : Case -> String
+caseAt c = "tcId \{intToString c.tcId}"
 
 -- | The findings of `grade` over every row, or the first `Err`.
 export

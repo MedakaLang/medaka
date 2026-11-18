@@ -41,6 +41,7 @@ import testkit.wycheproof.{
   Group(..),
   Verdict(..),
   aeadSuite,
+  caseAt,
   countFlag,
   countOf,
   hexField,
@@ -54,9 +55,6 @@ data Outcome = SealedAndOpened | NonceRefused | OpenRefused deriving (Eq, Debug)
 
 -- | The outcome of one case, with the problems it raised.
 data Graded = Graded { outcome : Outcome, problems : List String }
-
-caseAt : Case -> String
-caseAt c = "tcId \{intToString c.tcId}"
 
 -- | A case with a nonce of another size: the constructor must refuse it.
 gradeOddNonce : Case -> Int -> Result String Graded

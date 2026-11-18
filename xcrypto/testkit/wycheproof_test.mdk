@@ -26,6 +26,7 @@ import testkit.wycheproof.{
   Suite(..),
   Verdict(..),
   aeadSuite,
+  caseAt,
   countFlag,
   countOf,
   countsOf,
@@ -299,6 +300,11 @@ test "gradeWith96BitNonce: grades a valid case in a 96-bit group, finds a valid 
       "tcId 3: a valid case with a 64-bit nonce",
     ])
     (andThen nonceRows (gradeRows (gradeWith96BitNonce grade)))
+
+test "caseAt names a case by its tcId" =
+  expectEqual
+    (Ok ["tcId 1", "tcId 5", "tcId 3"])
+    (map (rs => map caseAt (validCases rs)) nonceRows)
 
 test "gradeRows: the findings of every row in order, the first Err otherwise" = expectAll
   [

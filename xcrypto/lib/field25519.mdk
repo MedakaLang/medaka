@@ -3,9 +3,9 @@
    An `Fe` is an element of the field: `fromBytes` reads one from 32
    little-endian bytes, `toBytes` writes its canonical encoding, and `add`,
    `sub`, `mul`, `square`, `mulSmall` and `invert` compute in the field.
-   `cswap` exchanges two elements or not, by a mask. `Fe` has no `impl`, so
-   `==`, `debug`, string interpolation and arithmetic operators do not type
-   check on one; nothing here returns a `Bool`, an `Int` or a limb.
+   `cswap` exchanges two elements or not, by the low bit of a mask. `Fe` has
+   no `impl`, so `==`, `debug`, string interpolation and arithmetic operators
+   do not type check on one; nothing here returns a `Bool`, an `Int` or a limb.
 
    `fromBytes` reads the first 32 bytes, ignores bit 255 and accepts a value
    in `[p, 2^255)` as itself (RFC 7748 § 5); `toBytes` reduces it. `invert`
@@ -121,7 +121,8 @@
    literal, so each operation runs the same instructions for every element;
    no `U64.addCarry` or `subBorrow`, whose carry is a `Bool`. `toBytes`
    reduces by the arithmetic `q` above, not by a comparison, and `cswap`
-   blends by its mask. Bytes enter and leave through `lib.words`, which
+   blends by the low bit of its mask: a mask of 0 keeps the pair and any odd
+   mask exchanges it. Bytes enter and leave through `lib.words`, which
    masks them. The only branches are on public values: the byte index when
    a word is read, `mulSmall`'s public `n`, and the count of squarings in
    `invert`'s chain. Nothing indexes, sizes or divides by a secret. Each
