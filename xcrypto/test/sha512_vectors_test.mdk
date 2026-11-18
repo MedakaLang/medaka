@@ -1,0 +1,121 @@
+{- | `vartime.sha512` against every case of the vendored Wycheproof
+   `hmac_sha384_test.json` and `hmac_sha512_test.json`.
+
+   Each case is graded through a test-local HMAC (RFC 2104) over `sha384` or
+   `sha512`. A `valid` case holds when the case's `tag` is a prefix of the
+   MAC (the suites truncate tags, so a tag is compared as a prefix, and its
+   length must be the group's `tagSize` in bits); an `invalid` case holds
+   when it is not. The counts are asserted per suite by verdict and by flag,
+   so a suite that loads empty or loses a group cannot pass. The messages
+   reach the one- and two-block tails of both hashes, and the SHA-384 cases
+   are the only check of its own initial value.
+
+   No case has a key longer than the 128-byte block, so the hash-down branch
+   of the local HMAC is not exercised. The last test holds that
+   `vartime.digest` selects the hash it names. The file reads the suites from
+   disk and runs natively. -}
+import bytes.{Bytes}
+import bytes as B
+import json.{asInt, get}
+import test.{Expectation, expectAll, expectEqual, expectNoFindings}
+import testkit.wycheproof.{
+  Case(..),
+  Counts(..),
+  Group(..),
+  Verdict(..),
+  caseAt,
+  countFlag,
+  countsOf,
+  gradeRows,
+  hexField,
+  loadCases,
+  pattern,
+}
+import crypto.sha256.{sha256}
+import vartime.digest.{HashAlg(..), digest, digestLength}
+import vartime.sha512.{sha384, sha512}
+
+-- | The block size both hashes share, in bytes (FIPS 180-4 § 1).
+blockSize : Int
+blockSize = 128
+
+-- | RFC 2104: `H((K0 xor opad) || H((K0 xor ipad) || msg))`, `K0` the key
+-- hashed down when longer than the block, then zero-padded to the block.
+hmac : (Bytes -> Bytes) -> Bytes -> Bytes -> Bytes
+hmac hash key msg =
+  let k0 = if B.length key > blockSize then hash key else key
+  let raw = B.toArray k0
+  let keyByte i = if i < B.length k0 then raw[i] else 0
+  let masked c =
+    B.fromArrayAssumeByteDomain
+      (arrayMakeWith blockSize (i => bitXor c (keyByte i)))
+  hash (B.concat [masked 0x5c, hash (B.concat [masked 0x36, msg])])
+
+tagBitsOf : Group -> Result String Int
+tagBitsOf g =
+  toResult
+    "group has no integer \"tagSize\""
+    (andThen (get "tagSize" g.params) asInt)
+
+-- | The findings of one case: a `valid` tag is a prefix of the MAC of its
+-- stated size, an `invalid` one is not.
+gradeCase : (Bytes -> Bytes) -> (Group, Case) -> Result String (List String)
+gradeCase hash (g, c) = do
+  key <- hexField "key" c.fields
+  msg <- hexField "msg" c.fields
+  tag <- hexField "tag" c.fields
+  bits <- tagBitsOf g
+  let isPrefix = B.startsWith tag (hmac hash key msg)
+  let sized = B.length tag * 8 == bits
+  Ok (match c.verdict
+    Valid =>
+      if sized && isPrefix then
+        []
+      else
+        ["\{caseAt c}: a valid tag is not a prefix of the MAC"]
+    Invalid =>
+      if isPrefix then
+        ["\{caseAt c}: an invalid tag is a prefix of the MAC"]
+      else
+        []
+    Acceptable => ["\{caseAt c}: this suite has no acceptable cases"])
+
+-- | The counts every HMAC suite of this commit has.
+suiteCounts : Counts
+suiteCounts = Counts { total = 174, valid = 66, acceptable = 0, invalid = 108 }
+
+gradeSuite : String ->
+  (Bytes -> Bytes) ->
+  <FileRead, Env "MEDAKA_ROOT"> Expectation
+gradeSuite name hash =
+  let rows = loadCases name
+  expectAll [
+    expectEqual (Ok suiteCounts) (map countsOf rows),
+    expectEqual (Ok 66) (map (countFlag "Pseudorandom") rows),
+    expectEqual (Ok 108) (map (countFlag "ModifiedTag") rows),
+    expectNoFindings name (andThen rows (gradeRows (gradeCase hash))),
+  ]
+
+test "every case of hmac_sha384_test.json: valid tags are MAC prefixes, invalid ones are not" =
+  gradeSuite "hmac_sha384_test.json" sha384
+
+test "every case of hmac_sha512_test.json: valid tags are MAC prefixes, invalid ones are not" =
+  gradeSuite "hmac_sha512_test.json" sha512
+
+-- # The selector
+
+algorithms : List HashAlg
+algorithms = [Sha256, Sha384, Sha512]
+
+-- | Each selector entry is the function it names, and a digest is as long as
+-- `digestLength` says, on a message spanning two blocks of every hash.
+test "digest selects sha256, sha384 and sha512, and digestLength is the digest's length" =
+  let msg = pattern 3 200
+  expectAll [
+    expectEqual
+      [sha256 msg, sha384 msg, sha512 msg]
+      (map (a => digest a msg) algorithms),
+    expectEqual
+      (map digestLength algorithms)
+      (map (a => B.length (digest a msg)) algorithms),
+  ]

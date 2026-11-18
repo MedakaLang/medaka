@@ -1,4 +1,4 @@
-{- | The Wycheproof loader over the 20 vendored suites, and over synthetic ones.
+{- | The Wycheproof loader over the 22 vendored suites, and over synthetic ones.
 
    The real-tree arm loads every suite under `xcrypto/test/vectors/wycheproof`
    and checks, per suite, that the cases found equal `numberOfTests` and that
@@ -225,8 +225,8 @@ findingsOver : (Suite -> List String) -> List (String, Suite) -> List String
 findingsOver check suites =
   flatMap (pair => map (f => "\{fst pair}: \{f}") (check (snd pair))) suites
 
-test "real tree: 20 suites load" =
-  expectEqual (Ok 20) (map length (loadAll (suiteDir ())))
+test "real tree: 22 suites load" =
+  expectEqual (Ok 22) (map length (loadAll (suiteDir ())))
 
 test "real tree: every suite holds numberOfTests cases" =
   expectNoFindings

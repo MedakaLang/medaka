@@ -27,7 +27,7 @@ vectorsDir () = underRoot "xcrypto/test/vectors"
 
 -- | How many files the ledger pins.
 vendoredFiles : Int
-vendoredFiles = 21
+vendoredFiles = 23
 
 -- # The real tree
 

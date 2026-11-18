@@ -5,13 +5,14 @@
    cannot import each other. `withTree` builds a tree of files in a scratch
    directory, and `withTreeIn` in one inside a given directory; `manifest`
    and `manifestAt` write the `medaka.toml` of such a tree; `mustRefuse`
-   grades the must-refuse fixture of a secret type in `lib/`; `oneFinding`,
+   grades the must-refuse fixture of a secret type in `lib/`, and that no
+   pure directory has an `impl` of it; `oneFinding`,
    `flagged` and `clean` grade a `Result String
    Report` by what it holds; `ledgerText` renders a provenance ledger. -}
 
 import fs.{fixtureFiles, mkdirAll}
 import list.{nub, reverse, sort}
-import path.{dirname, isAbsolute, stem}
+import path.{basename, dirname, isAbsolute, stem}
 import string.{endsWith, join, split, trim, unlines}
 import test.{
   Expectation(..),
@@ -29,7 +30,7 @@ import test_process.{
   underRoot,
   withScratchDir,
 }
-import testkit.boundary.{Report(..), nodesTagged}
+import testkit.boundary.{Report(..), nodesTagged, xcryptoBoundary}
 import testkit.compiler_view.{Sexp(..), moduleDecls}
 
 -- # Scratch trees
@@ -320,59 +321,73 @@ aliasNaming names (name, body) =
   else
     None
 
--- | The name and parse of `file`, a module of the lib.
+{- | The name and parse of `file`, a module of a pure directory. The name
+   holds the directory's own name, so a finding says which directory the
+   module is in. -}
 parsedModule : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (String, List Sexp)
 parsedModule file = match moduleDecls file
   Err e => Err "could not run the compiler's parse of \{file}: \{e}"
   Ok (Err e) => Err "could not parse \{file}: \{e}"
-  Ok (Ok decls) => Ok (stem file, decls)
+  Ok (Ok decls) => Ok ("\{basename (dirname file)}/\{stem file}", decls)
 
--- | The compiler's parse of every module under `libDir`, by name.
-libParses : String ->
+-- | The compiler's parse of every module under `dir`, by name.
+dirParses : String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
-libParses libDir = do
-  paths <- mapErr (e => "could not walk \{libDir}: \{e}") (fixtureFiles libDir)
+dirParses dir = do
+  paths <- mapErr (e => "could not walk \{dir}: \{e}") (fixtureFiles dir)
   traverse parsedModule (sort (filter (endsWith ".mdk") paths))
 
-{- | No module under `libDir`, as the compiler parses it, has an `impl` or
-   `deriving` for any of `types`, whatever the interface, nor an `impl` for an
-   alias of one, in the module that defines it or any other. A parse that
+-- | The compiler's parse of every module under each of `dirs`.
+libParses : List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (List (String, List Sexp))
+libParses dirs = map (flatMap identity) (traverse dirParses dirs)
+
+{- | The pure directories of the real project, as paths: the ones an `impl`
+   of a secret type must not appear in. -}
+pureDirPaths : Unit -> <Env "MEDAKA_ROOT"> List String
+pureDirPaths () = map (d => underRoot "xcrypto/\{d}") xcryptoBoundary.pureDirs
+
+{- | No module under any of `dirs`, as the compiler parses it, has an `impl`
+   or `deriving` for any of `types`, whatever the interface, nor an `impl` for
+   an alias of one, in the module that defines it or any other. A parse that
    cannot be made fails the fixture. -}
-implFreeIn : String ->
+implFreeIn : List String ->
   List String ->
   <Exec, FileRead, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-implFreeIn libDir types = match libParses libDir
+implFreeIn dirs types = match libParses dirs
   Err e => Fail "could not parse the lib: \{e}" "a parse of every module" "none"
   Ok mods => expectEqual [] (implFindings types mods)
 
 {- | The scratch project is sound (the honest use checks clean), every
    misuse of every type is refused with the missing impl of each of
    `interfaces` named, and the same misuses check clean once the types are
-   given the impls, so the fixture can go red. No module of the real lib has
-   an `impl` or `deriving` of any interface for the types, or for an alias of
-   one. -}
+   given the impls, so the fixture can go red. No module of any pure
+   directory of the real project, `lib/` and `vartime/`, has an `impl` or
+   `deriving` of any interface for the types, or for an alias of one. -}
 export
 mustRefuse : List String ->
   MustRefuse ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 mustRefuse interfaces fixture =
-  mustRefuseIn (underRoot "xcrypto/lib") interfaces fixture
+  mustRefuseIn (underRoot "xcrypto/lib") (pureDirPaths ()) interfaces fixture
 
 {- | `mustRefuse` over the lib at `libDir`, whose modules `fixture` names by
-   their file name. -}
+   their file name, with the no-impl check over every directory of
+   `pureDirs`. -}
 mustRefuseIn : String ->
+  List String ->
   List String ->
   MustRefuse ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
-mustRefuseIn libDir interfaces fixture = match (
+mustRefuseIn libDir pureDirs interfaces fixture = match (
   traverse (libText libDir) fixture.deps,
   libText libDir fixture.target,
 )
   (Err e, _) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
   (_, Err e) => Fail "could not read lib: \{e}" "the lib texts" "an Err"
   (Ok libs, Ok (_, real)) => expectAll [
-    implFreeIn libDir fixture.types,
+    implFreeIn pureDirs fixture.types,
     checked fixture libs real fixture.honest (code _ => expectEqual 0 code),
     checked fixture libs real fixture.misuse (code err => expectAll [
       expectEqual 1 code,

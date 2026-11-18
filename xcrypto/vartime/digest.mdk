@@ -1,0 +1,26 @@
+{- | The hash a signature names: SHA-256, SHA-384 or SHA-512.
+
+   `digest alg msg` is the digest of `msg` under `alg`, `digestLength alg` its
+   length in bytes (32, 48 or 64). SHA-256 is the stdlib's `crypto.sha256`;
+   the other two are `vartime.sha512`. This selector is public data only, as
+   the modules it names are. -}
+import bytes.{Bytes}
+import crypto.sha256.{sha256}
+import vartime.sha512.{sha384, sha512}
+
+{- | The hash algorithms a signature scheme here can name. -}
+public export data HashAlg = Sha256 | Sha384 | Sha512 deriving (Eq, Debug)
+
+{- | The digest of `msg` under `alg`. -}
+export
+digest : HashAlg -> Bytes -> Bytes
+digest Sha256 msg = sha256 msg
+digest Sha384 msg = sha384 msg
+digest Sha512 msg = sha512 msg
+
+{- | The length of a digest under `alg`, in bytes. -}
+export
+digestLength : HashAlg -> Int
+digestLength Sha256 = 32
+digestLength Sha384 = 48
+digestLength Sha512 = 64

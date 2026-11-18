@@ -128,3 +128,15 @@ path = "wycheproof/rsa_pss_4096_sha512_mgf1_64_test.json"
 upstream = "testvectors_v1/rsa_pss_4096_sha512_mgf1_64_test.json"
 sha256 = "c93ceaa56a190c9fd4707441c5c6a75839f108202d88aec891697f9623042547"
 bytes = 232338
+
+[[file]]
+path = "wycheproof/hmac_sha384_test.json"
+upstream = "testvectors_v1/hmac_sha384_test.json"
+sha256 = "28b9776e979dd755d852ca471043ea6cedce8b15f7a28abdf6ea9efd982b43c0"
+bytes = 78567
+
+[[file]]
+path = "wycheproof/hmac_sha512_test.json"
+upstream = "testvectors_v1/hmac_sha512_test.json"
+sha256 = "b6c90477bdb4a6fc8ee3d1f7b2c0b69a8dfffab34718abaa6cabd71cc2ba1207"
+bytes = 88023

@@ -4,8 +4,10 @@
    builds a lib of a few modules in a scratch directory and grades what the
    check says of it: an `impl`, `deriving` or alias impl of the secret type
    `T` is a failure that names it, and a parse that shows nothing is a failure
-   too. `mustRefuseIn` is graded on a lib that is sound but for one alias
-   impl, which only the no-impl check can refuse. The file runs natively. -}
+   too. The check reads every directory it is given, so an impl in `vartime/`
+   convicts a type declared in `lib/`. `mustRefuseIn` is graded on a lib that
+   is sound but for one alias impl, which only the no-impl check can refuse.
+   The file runs natively. -}
 import test.{
   Expectation(..),
   expectAll,
@@ -38,7 +40,7 @@ overLib : List (String, String) ->
   (Expectation -> Expectation) ->
   <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
 overLib files grade =
-  overLibDir files (libDir => grade (implFreeIn libDir [secretType]))
+  overLibDir files (libDir => grade (implFreeIn [libDir] [secretType]))
 
 -- | The check failed, and what it printed holds every needle.
 convicts : List String -> Expectation -> Expectation
@@ -186,6 +188,69 @@ test "implFreeIn: a deriving on the type" =
     [("t", "export data T = T Int deriving (Eq)\n")]
     (convicts ["t: `T` derives an interface"])
 
+-- # A second pure directory
+
+-- | `grade` of the lib and vartime directories of the project made from `files`.
+overPureDirs : List (String, String) ->
+  (List String -> <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+overPureDirs files grade = withTree (manifest "synthetic"
+  :: files) (dir => grade ["\{dir}/lib", "\{dir}/vartime"])
+
+-- | The secret type in `lib/`, and `body` as a module of `vartime/`.
+typeInLibWithVartime : String -> List (String, String)
+typeInLibWithVartime body = [
+  ("lib/t.mdk", tModule),
+  ("vartime/u.mdk", "import lib.t as M\n\n\{body}"),
+]
+
+test "implFreeIn: an impl of the type in a second pure directory" = overPureDirs
+  (typeInLibWithVartime "impl Semigroup M.T where\n  append x _ = x\n")
+  (dirs =>
+    convicts
+      ["vartime/u: `impl Semigroup` of `T`"]
+      (implFreeIn dirs [secretType]))
+
+test "implFreeIn: an impl for an alias of the type in a second pure directory" =
+  overPureDirs
+    [
+      ("lib/t.mdk", tModule),
+      (
+        "vartime/u.mdk",
+        "import lib.t as M\n\ntype UAlias = M.T\n\nimpl Semigroup UAlias where\n  append x _ = x\n",
+      ),
+    ]
+    (dirs =>
+      convicts
+        ["vartime/u: `impl Semigroup` of `UAlias`"]
+        (implFreeIn dirs [secretType]))
+
+test "implFreeIn: a second pure directory without an impl of the type is clean" = overPureDirs
+  (typeInLibWithVartime "first : M.T -> M.T\nfirst x = x\n")
+  (dirs => implFreeIn dirs [secretType])
+
+test "implFreeIn: a second pure directory that does not exist" =
+  overPureDirs
+    [("lib/t.mdk", tModule)]
+    (dirs =>
+      convicts ["could not walk", "vartime"] (implFreeIn dirs [secretType]))
+
+test "mustRefuseIn: an impl in a second pure directory refuses a lib that is otherwise sound" =
+  let sound = MustRefuse {
+    target = "t",
+    deps = [],
+    types = [secretType],
+    misuse = "import lib.t.{T}\n\nsame : T -> T -> Bool\nsame x y = x == y\n",
+    honest = "import lib.t.{T}\n\nkeep : T -> T\nkeep x = x\n",
+  }
+  overPureDirs (typeInLibWithVartime
+    "impl Semigroup M.T where\n  append x _ = x\n") (dirs => match dirs
+    libDir :: _ =>
+      convicts
+        ["vartime/u: `impl Semigroup` of `T`"]
+        (mustRefuseIn libDir dirs ["Eq"] sound)
+    [] => Fail "no directories" "two" "none")
+
 -- # Clean
 
 test "implFreeIn: a lib with no impl of the type, or of an alias of another" =
@@ -228,12 +293,13 @@ test "implFreeIn: a lib with no module" =
     (dir =>
       convicts
         ["the lib holds no module"]
-        (implFreeIn "\{dir}/lib" [secretType]))
+        (implFreeIn ["\{dir}/lib"] [secretType]))
 
 test "implFreeIn: a lib directory that does not exist" =
   withTree
     [manifest "synthetic"]
-    (dir => convicts ["could not walk"] (implFreeIn "\{dir}/lib" [secretType]))
+    (dir =>
+      convicts ["could not walk"] (implFreeIn ["\{dir}/lib"] [secretType]))
 
 -- # The fixture refuses a lib that has an impl
 
@@ -246,7 +312,9 @@ test "mustRefuseIn: a lib that is sound but for an alias impl is refused" =
     honest = "import lib.t.{T}\n\nkeep : T -> T\nkeep x = x\n",
   }
   expectAll [
-    overLibDir [("t", tModule)] (libDir => mustRefuseIn libDir ["Eq"] sound),
+    overLibDir
+      [("t", tModule)]
+      (libDir => mustRefuseIn libDir [libDir] ["Eq"] sound),
     overLibDir
       [
         (
@@ -263,5 +331,5 @@ impl Semigroup TAlias where
       (libDir =>
         convicts
           ["t: `impl Semigroup` of `TAlias`"]
-          (mustRefuseIn libDir ["Eq"] sound)),
+          (mustRefuseIn libDir [libDir] ["Eq"] sound)),
   ]
