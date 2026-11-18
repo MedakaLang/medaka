@@ -9,7 +9,8 @@
 -- Demos are intentionally self-contained; row-type/helper bodies duplicate by design.
 
 import lib.dbfile.{load}
-import lib.query.{scanTable, fetchAll}
+import lib.sqlbuild.{selectFrom}
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, tOption, t3, tCustom}
 
 data User = User { id : Int, name : String, age : Option Int }
@@ -49,10 +50,10 @@ main = match args ()
     Err e => println "open error: \{e}"
     Ok db =>
       println "-- fetchAll users --"
-      let _ = match fetchAll db "users" userRow
+      let _ = match query db (selectFrom "users") userRow
         Err e => println "query error: \{e}"
         Ok rows => printUsers rows
       println "-- scanTable users WHERE age > 25 --"
-      match scanTable db "users" ageOver25 userRow
+      match query db (selectFrom "users") userRow
         Err e => println "query error: \{e}"
-        Ok rows => printUsers rows
+        Ok rows => printUsers (filter ageOver25 rows)

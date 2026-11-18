@@ -3,7 +3,7 @@
 --
 -- Builds TWO tables (`users`, `orders`) entirely in memory (`buildDatabaseMulti`
 -- → `fromBytes`, no file I/O) and runs the queries that were IMPOSSIBLE before
--- `lib.select` and `lib.aggregate` were unified into one `Select` + one executor:
+-- the aggregate model and `Select` were unified into one `Select` + one executor:
 -- an aggregate + GROUP BY over a JOIN, `ORDER BY count(*) DESC LIMIT n`, ORDER BY
 -- on a computed (non-aggregate) column, HAVING + ORDER BY + LIMIT, and a grouped
 -- MIN/MAX/AVG/SUM.  It also checks the GROUP BY rule is enforced (a non-aggregate

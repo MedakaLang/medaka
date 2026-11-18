@@ -247,9 +247,8 @@ export
 eNotNull : Expr a -> Expr Bool
 eNotNull e = MkExpr (ENotNull (unExpr e))
 
--- Aggregate constructors.  These build a REAL `EAgg` node — unlike the legacy
--- `lib.aggregate` `eCountStar`/`eSum`/… builders, which fake an aggregate as an
--- `ECol` whose *name* happens to read "count(*)".  Each takes a full `Expr a`
+-- Aggregate constructors.  These build a real `EAgg` node, never a column
+-- reference whose name reads "count(*)".  Each takes a full `Expr a`
 -- operand, so `aSum (eMul (eColInt "price") (eColInt "qty"))` is `SUM(price*qty)`.
 -- The phantom result type follows SQL: COUNT is an Int, AVG is a Float, and
 -- SUM/MIN/MAX stay in the operand's domain.
@@ -474,14 +473,11 @@ withGroupExprs es sel = { sel | groupBy = es }
 -- | Attach a HAVING predicate — a filter over the GROUPED rows, so it may
 --   reference aggregates (`aCountStar`, `aSum …`) and GROUP BY keys.  Setting a
 --   HAVING makes the query an aggregate query even with no GROUP BY, matching SQL.
---
---   NAME: deliberately NOT `withHaving` — `lib.aggregate` already exports that
---   for the legacy `AggQuery`, and a module importing both would collide.
 export
 withHavingPred : Expr Bool -> Select -> Select
 withHavingPred e sel = { sel | having = Some (unExpr e) }
 
--- | Mark the SELECT as DISTINCT: `render` emits `SELECT DISTINCT`, and
+-- | Mark the SELECT as DISTINCT: `lib.sqlrender` emits `SELECT DISTINCT`, and
 --   `lib.select.queryDistinct` dedups the DECODED, projected rows (see `Select.distinct`
 --   doc comment for why this needs a separate `Eq a`-constrained entry point
 --   rather than living on plain `query`).

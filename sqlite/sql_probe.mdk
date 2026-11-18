@@ -22,12 +22,9 @@
 --      order, DISTINCT, the `SELECT *` = empty-columns encoding, join kinds,
 --      ASC-by-default) asserted against their EXACT rendered form.
 --
--- NOTE on the two renderers.  `lib.select.render` projects a `Select` to
--- PARAMETERIZED SQL (`?` placeholders + an ordered bind list) — the injection-safe
--- thing to hand a database.  Its output is deliberately NOT re-parseable (a `?` is
--- not a literal).  `lib.sqlrender.renderSelect` is the other projection: literals
--- INLINED, so `parseSelect ∘ renderSelect == id`.  That is the round trip, and it
--- mirrors `lib.sqlrender.renderSqlExpr` at the expression level.
+-- NOTE on the renderer.  `lib.sqlrender.renderSelect` inlines every literal, so
+-- `parseSelect ∘ renderSelect == id`.  That is the round trip, and it mirrors
+-- `lib.sqlrender.renderSqlExpr` at the expression level.
 --
 -- Run:  ./medaka run sqlite/sql_probe.mdk    (or build it — test/sql_oracle.sh does)
 

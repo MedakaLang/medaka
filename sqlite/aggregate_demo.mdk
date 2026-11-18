@@ -1,8 +1,8 @@
 -- | Aggregates + GROUP BY + HAVING differential demo.
 --
--- Reads a real sqlite3-created DB and runs several `queryAgg db (AggQuery{...}) rt`
--- calls through the aggregate model in lib.aggregate.  Prints one line per output
--- group, prefixed by a per-query label, for diffing against `sqlite3` in
+-- Reads a real sqlite3-created DB and runs several aggregate `Select`s built with
+-- `lib.sqlbuild` through `lib.select.query`.  Prints one line per output group,
+-- prefixed by a per-query label, for diffing against `sqlite3` in
 -- sqlite/test/oracle_test.mdk.
 --
 -- Usage: medaka build sqlite/aggregate_demo.mdk -o /tmp/adem && /tmp/adem <db>
@@ -11,17 +11,12 @@
 
 import lib.sqlite.{Db}
 import lib.dbfile.{load}
-import lib.sqlbuild.{eColText, eEq, eGt, eLitI, eLitT}
-import lib.aggregate.{
-  Agg(..),
-  AggQuery,
-  aggFrom,
-  withAggWhere,
-  withGroupBy,
-  withHaving,
-  eCountStar,
-  queryAgg,
+import lib.sqlast.{Select, SqlExpr, dottedCol, unExpr}
+import lib.sqlbuild.{
+  aAvg, aCount, aCountStar, aMax, aMin, aSum, eCol, eColText, eEq, eGt, eLitI,
+  eLitT, selectFrom, withColumns, withGroupCols, withHavingPred, withWhere
 }
+import lib.select.{query}
 import lib.rowtype.{RowType, tInt, tText, tFloat, tOption, t2, t3}
 import demo_support.{printRows}
 
@@ -34,13 +29,23 @@ showOptF : Option Float -> String
 showOptF None = ""
 showOptF (Some f) = floatToString f
 
--- ── generic per-query runner ────────────────────────────────────────────────
-runQ : Db -> String -> AggQuery -> RowType a -> (a -> String) -> <Stdout> Unit
+-- `emp` grouped by `keys`; the projection is the keys first, then `aggs`, the
+-- flat layout the row types below decode.  No keys is one whole-table group.
+grouped : List String -> List SqlExpr -> Select
 -- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
 -- lint-disable-next-line rule-duplicate-body
-runQ db label q rt shw =
+grouped keys aggs =
+  withColumns
+    (map dottedCol keys ++ aggs)
+    (withGroupCols keys (selectFrom "emp"))
+
+-- ── generic per-query runner ────────────────────────────────────────────────
+runQ : Db -> String -> Select -> RowType a -> (a -> String) -> <Stdout> Unit
+-- Intentional cross-file duplicate: parallel demo/probe script wiring the same fixture shape (not shared production logic to consolidate).
+-- lint-disable-next-line rule-duplicate-body
+runQ db label sel rt shw =
   println label
-  match queryAgg db q rt
+  match query db sel rt
     Err e => println "query error: \{e}"
     Ok rows => printRows shw rows
 
@@ -54,13 +59,13 @@ main = match args ()
       runQ
         db
         "-- whole: count* count(sal) sum avg min max --"
-        (aggFrom "emp" [
-          AggCountStar,
-          AggCount "salary",
-          AggSum "salary",
-          AggAvg "salary",
-          AggMin "salary",
-          AggMax "salary",
+        (grouped [] [
+          unExpr aCountStar,
+          unExpr (aCount (eCol "salary")),
+          unExpr (aSum (eCol "salary")),
+          unExpr (aAvg (eCol "salary")),
+          unExpr (aMin (eCol "salary")),
+          unExpr (aMax (eCol "salary")),
         ])
         (t2 (t3 tInt tInt tInt) (t3 tFloat tInt tInt))
         (((cs, cn, sm), (av, mn, mx)) =>
@@ -69,72 +74,68 @@ main = match args ()
       runQ
         db
         "-- group dept: count* sum(sal) --"
-        (withGroupBy ["dept"] (aggFrom "emp" [AggCountStar, AggSum "salary"]))
+        (grouped ["dept"] [unExpr aCountStar, unExpr (aSum (eCol "salary"))])
         (t3 tText tInt (tOption tInt))
         ((d, c, s) => "\{d}|\{c}|\{showOptI s}")
       -- C. group by dept: avg(salary) [float, NULL for all-null group]
       runQ
         db
         "-- group dept: avg(sal) --"
-        (withGroupBy ["dept"] (aggFrom "emp" [AggAvg "salary"]))
+        (grouped ["dept"] [unExpr (aAvg (eCol "salary"))])
         (t2 tText (tOption tFloat))
         ((d, a) => "\{d}|\{showOptF a}")
       -- D. HAVING count(*) > 1
       runQ
         db
         "-- group dept having count* > 1 --"
-        (withHaving
-          (eGt eCountStar (eLitI 1))
-          (withGroupBy ["dept"] (aggFrom "emp" [AggCountStar])))
+        (withHavingPred
+          (eGt aCountStar (eLitI 1))
+          (grouped ["dept"] [unExpr aCountStar]))
         (t2 tText tInt)
         ((d, c) => "\{d}|\{c}")
       -- E. multi-column GROUP BY dept, salary
       runQ
         db
         "-- group dept,salary: count* --"
-        (withGroupBy ["dept", "salary"] (aggFrom "emp" [AggCountStar]))
+        (grouped ["dept", "salary"] [unExpr aCountStar])
         (t3 tText (tOption tInt) tInt)
         ((d, s, c) => "\{d}|\{showOptI s}|\{c}")
       -- F. sum over a REAL column
       runQ
         db
         "-- group dept: sum(bonus) [real] --"
-        (withGroupBy ["dept"] (aggFrom "emp" [AggSum "bonus"]))
+        (grouped ["dept"] [unExpr (aSum (eCol "bonus"))])
         (t2 tText (tOption tFloat))
         ((d, s) => "\{d}|\{showOptF s}")
       -- G. min/max with NULLs
       runQ
         db
         "-- group dept: min(sal) max(sal) --"
-        (withGroupBy
+        (grouped
           ["dept"]
-          (aggFrom "emp" [AggMin "salary", AggMax "salary"]))
+          [unExpr (aMin (eCol "salary")), unExpr (aMax (eCol "salary"))])
         (t3 tText (tOption tInt) (tOption tInt))
         ((d, mn, mx) => "\{d}|\{showOptI mn}|\{showOptI mx}")
       -- H. WHERE + group: pre-aggregation filter (only sales rows)
       runQ
         db
         "-- where dept=sales, group dept: count* sum --"
-        (withGroupBy
-          ["dept"]
-          (withAggWhere
-            (eEq (eColText "dept") (eLitT "sales"))
-            (aggFrom "emp" [AggCountStar, AggSum "salary"])))
+        (withWhere
+          (eEq (eColText "dept") (eLitT "sales"))
+          (grouped ["dept"] [unExpr aCountStar, unExpr (aSum (eCol "salary"))]))
         (t3 tText tInt (tOption tInt))
         ((d, c, s) => "\{d}|\{c}|\{showOptI s}")
       -- I. whole-table over an EMPTY filtered set: count=0, sum=NULL, one row
       runQ
         db
         "-- where none, whole: count* sum(sal) --"
-        (withAggWhere
+        (withWhere
           (eEq (eColText "dept") (eLitT "zzz"))
-          (aggFrom "emp" [AggCountStar, AggSum "salary"]))
+          (grouped [] [unExpr aCountStar, unExpr (aSum (eCol "salary"))]))
         (t2 tInt (tOption tInt))
         ((c, s) => "\{c}|\{showOptI s}")
       -- J. group over an EMPTY filtered set: ZERO output rows
-      runQ db "-- where none, group dept: count* (no rows) --" (withGroupBy
-        ["dept"]
-        (withAggWhere
-          (eEq (eColText "dept") (eLitT "zzz"))
-          (aggFrom "emp" [AggCountStar]))) (t2 tText tInt) ((d, c) =>
+      runQ db "-- where none, group dept: count* (no rows) --" (withWhere
+        (eEq (eColText "dept") (eLitT "zzz"))
+        (grouped ["dept"] [unExpr aCountStar])) (t2 tText tInt) ((d, c) =>
         "\{d}|\{c}")
