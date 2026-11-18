@@ -1325,13 +1325,11 @@ refuseNonTable cli db seed kind entry = do
             (_ =>
               "error: cannot mutate: database has a \{kind} named \{entry} (would be silently dropped)")
             nonTableWrites))
-        (join "\n" (flatMap ((_, _, err) => outLines err) said)),
+        (join "\n" (flatMap (r => outLines (saidErr r)) said)),
       expectEqual
         (map (_ => unsupportedCode) nonTableWrites)
-        (map ((code, _, _) => code) said),
-      expectEqual
-        (map (_ => "") nonTableWrites)
-        (map ((_, out, _) => out) said),
+        (map saidCode said),
+      expectEqual (map (_ => "") nonTableWrites) (map saidOut said),
       expectSatisfies unchangedProperty (u => u) (before == after),
       expectEqual "ok" (trim ic),
     ])
@@ -1483,6 +1481,12 @@ saidText (_, out, err) = out ++ err
 
 saidCode : (Int, String, String) -> Int
 saidCode (code, _, _) = code
+
+saidOut : (Int, String, String) -> String
+saidOut (_, out, _) = out
+
+saidErr : (Int, String, String) -> String
+saidErr (_, _, err) = err
 
 addColumnResult : Unit -> <Exec, FileRead, IO> Result String (List String)
 addColumnResult () = do
