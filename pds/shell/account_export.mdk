@@ -63,6 +63,7 @@ import shell.dirlock.{
   acquireBeating,
   applyBeating,
   lockFaultMessage,
+  requireSamePlan,
   writtenAfter,
   writtenClause,
   writtenSentence,
@@ -85,17 +86,17 @@ import shell.layout.{
   exportsInstallCommand,
   exportsOverMessage,
   exportsStateIn,
-  hostedAccounts,
   keyFileIn,
-  layoutNames,
+  legacyLayoutVerbMessage,
   listingRefusalMessage,
+  observeDirectory,
   passwordBeside,
   readGenesisProgress,
   readHexBytes,
   readHostedStatus,
   readIfPresent,
-  readLayout,
   readSigningKeyAt,
+  requireNamedLayout,
   sameDidIn,
   stageBundleDirs,
   stagedBundleBlocker,
@@ -103,15 +104,12 @@ import shell.layout.{
   stagedBundleEntryOf,
   stagingBlockedMessage,
   statusName,
-  tombstoneDid,
-  tombstonesIn,
   writeAccountKeyOf,
   writeGenesisProgress,
   writeHandle,
   writeStatusProgress,
 }
 import shell.persist.{persistCredential, persistPreferences, persistSave}
-import string.{join}
 
 -- | One durable step of an export, in the order they run.
 public export data ExportStep =
@@ -138,8 +136,7 @@ public export data ExportRefusal =
   | ExportDataDir String
   | ExportLayoutUnreadable String
   | ExportLegacyLayout (List String)
-  | ExportListingRefused String
-  | ExportEntryOutside String String
+  | ExportListing ListingRefusal
   | ExportNotHosted String
   | ExportDeleted String String
   | ExportLinkedAccount String
@@ -204,17 +201,13 @@ planAccountExport : String ->
   ExportObservation ->
   Result ExportRefusal (List ExportStep)
 planAccountExport did o = do
-  layout <- mapErr ExportLayoutUnreadable o.layout
-  () <- if layout == LayoutLegacy then do
-    names <- mapErr
-      (message =>
-        ExportLayoutUnreadable "unreadable data directory listing: \{message}")
-      o.topNames
-    Err (ExportLegacyLayout names)
-  else
-    Ok ()
-  hosted <- mapErr exportListingRefusal o.hosted
-  tombstones <- mapErr exportListingRefusal o.tombstones
+  _ <- requireNamedLayout
+    ExportLayoutUnreadable
+    ExportLegacyLayout
+    o.layout
+    o.topNames
+  hosted <- mapErr ExportListing o.hosted
+  tombstones <- mapErr ExportListing o.tombstones
   () <- if any (account => accountDid account == did) hosted then
     Ok ()
   else match sameDidIn did tombstones
@@ -243,12 +236,6 @@ planAccountExport did o = do
     None => Err (AccountRefused "the account was not loaded")
   Ok (stepsFor source)
 
--- The refusal a listing's refusal is.
-exportListingRefusal : ListingRefusal -> ExportRefusal
-exportListingRefusal (EntryOutsideGrant path message) =
-  ExportEntryOutside path message
-exportListingRefusal (ListingFault message) = ExportListingRefused message
-
 -- What the bundle needs written for `source`: the status, the blobs and the
 -- preferences only when the source has some.
 stepsFor : LoadedAccount -> List ExportStep
@@ -260,15 +247,6 @@ stepsFor source =
     ++ [WriteCredential]
     ++ (if isEmpty source.state.preferences then [] else [WritePreferences])
     ++ [WriteKey, PublishBundle]
-
-{- | The plan made under the lock must be the one made before it: the listing
-   could change while a stale lock was being waited out. -}
-export
-requireSamePlan : List ExportStep ->
-  List ExportStep ->
-  Result ExportRefusal Unit
-requireSamePlan before under =
-  if under == before then Ok () else Err (ExportLock ChangedUnderLock)
 
 -- # Observing
 
@@ -283,23 +261,15 @@ observeAccountExport : DataDir d ->
   String ->
   <FileRead d, FileRead a, FileRead e> ExportObservation
 observeAccountExport dir keys exports did =
-  let layout = readLayout dir
-  let hosted = match layout
-    Ok LayoutAccounts => hostedAccounts dir
-    _ => Ok []
-  let listed = match hosted
-    Ok accounts => tombstonesIn dir accounts
-    Err _ => Ok []
-  let target = match hosted
+  let (view, _) = observeDirectory dir
+  let target = match view.hosted
     Ok accounts => find (account => accountDid account == did) accounts
     Err _ => None
   ExportObservation {
-    layout = layout,
-    topNames = match layout
-      Ok LayoutLegacy => layoutNames dir
-      _ => Ok [],
-    hosted = hosted,
-    tombstones = map (map tombstoneDid) listed,
+    layout = view.layout,
+    topNames = view.topNames,
+    hosted = view.hosted,
+    tombstones = view.tombstones,
     linked = match target
       Some account => accountEntryLinked dir (accountDid account)
       None => False,
@@ -437,7 +407,7 @@ runAccountExport force dir keys exports did = do
   (lock, outcome) <- mapErr ExportLock (acquireBeating force dir)
   let observed = observeAccountExport dir keys exports did
   under <- mapErr ExportRefusedUnderLock (planAccountExport did observed)
-  () <- requireSamePlan before under
+  () <- mapErr ExportLock (requireSamePlan before under)
   source <- match observed.source
     Some (Ok given) => Ok given
     _ => Err (AccountRefused "the account was not loaded")
@@ -475,10 +445,9 @@ refusalText _ (ExportUsage message) = message
 refusalText _ (ExportDataDir message) = message
 refusalText _ (ExportLayoutUnreadable message) = message
 refusalText at (ExportLegacyLayout names) =
-  "data/ has no layout file and is not fresh (it holds \{join ", " names}), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\"); \{writtenClause at}"
-refusalText at (ExportListingRefused message) = writtenAfter at message
-refusalText at (ExportEntryOutside path message) =
-  writtenAfter at (listingRefusalMessage (EntryOutsideGrant path message))
+  "\{legacyLayoutVerbMessage "" names}; \{writtenClause at}"
+refusalText at (ExportListing refusal) =
+  writtenAfter at (listingRefusalMessage refusal)
 refusalText at (ExportNotHosted did) =
   "\{did} is not hosted by this data directory (data/accounts/\{did}/ does not exist), so there is nothing to export; \{writtenClause at}"
 refusalText at (ExportDeleted did name) =
