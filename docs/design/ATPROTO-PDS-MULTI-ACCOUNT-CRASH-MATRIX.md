@@ -354,8 +354,8 @@ New guard G-D8 (amended): an owed entry with `staged.seq < n−1` refuses; `stag
 
 - **The account-directory work (`--init`, `hostedAccounts`):**
   - plan genesis and the lost-pointer checks before the first write (D-i);
-  - `hostedAccounts` skips exactly `.staging` and refuses a missing or undecodable `genesis`
-    (G-D6, G-D7);
+  - `hostedAccounts` skips exactly `.staging` and `.deleted` and refuses a missing or
+    undecodable `genesis` (G-D6, G-D7);
   - `--init` accepts `LayoutAccounts` with zero accounts (I2/I3; a deviation from D-a's
     "fresh only");
   - the session secret goes through fs (E7);
@@ -859,8 +859,17 @@ The plan is pure, and its refusals are checked in a fixed order:
 3. `StatusRefused` (SF-D1/SF-D2);
 4. `OpenPlan` (D's own open `status` plan; for `delete`, also D's open `genesis` plan);
 5. for `delete` only: `StagedEntry` (recovery must run before a directory is removed, R4),
-   `LastAccount`, and `TombstoneCollision` (`<t>`
-   exists for a hosted D, or a tombstone equals D ignoring case).
+   `LastAccount`, and `TombstoneCollision` (a tombstone that equals D ignoring case but is
+   not D's own spelling).
+
+A hosted D whose own `<t>` also exists is not step 5's refusal. The observation lists the
+tombstones and checks them against the hosted accounts (SF-D6), so step 1's `ListingRefused`
+raises it first, for all three verbs (rendered as the start's own refusal, "one DID cannot be
+both hosted and deleted … The next start would refuse this directory too"). Probed on a
+built `pdsd` over a hand-composed tree: a hosted `did:web:b.x.test` beside
+`.deleted/did:web:b.x.test/` refuses `deactivate` and `delete` this way, and beside
+`.deleted/did:web:B.x.test/` refuses `delete` as `TombstoneCollision` while `deactivate`,
+which writes no tombstone, succeeds.
 
 The lock, re-observation and `ChangedWhileLocking` are as in §9.1 steps 7–8.
 
@@ -992,7 +1001,7 @@ derivation) are included.
 | NX4 | two open plans (SF-D3, G-D1) | pre-applied: a verb never writes an open plan, and refuses over its own (`OpenPlan`), so the count cannot rise | the same; T-3 writes `unplanned` or `complete` |
 | NX5 | an open plan's `n` (G-D2, G-D3, G-D4, SF-D4) | directory-level, unchanged: the verbs do not touch `events/` | the same |
 | NX6 | D-f: a layout-2 directory hosting nobody (`pds/serve.mdk:996-998`) | n/a: a deactivated account is hosted | **pre-applied**: `LastAccount` (mutation 10). `--init` over a directory whose only residue is tombstones is admitted as zero hosted (I2), and `startInit` (`pds/serve.mdk:1198-1237`) must plan the tombstones' owed events too |
-| NX7 | NB6, NB20: case and handle collisions | unchanged: the handle is not touched | removes D's handle; its handle becomes free. A tombstone equal to a new DID ignoring case is refused by `add` and `delete` (`TombstoneCollision`) |
+| NX7 | NB6, NB20: case and handle collisions | unchanged: the handle is not touched | removes D's handle; its handle becomes free. A tombstone equal to a new DID ignoring case is refused by `add` (`AddTombstoned`, in any spelling) and, when it differs from D only by case, by `delete` (`TombstoneCollision`) |
 | NX8 | NB7: `requireDidHostnameCase` (`pds/serve.mdk:1282-1287`) | unchanged | not evaluated for a tombstone |
 | NX9 | NB8: the key read | unchanged: a deactivated account's key is still read | by construction: tombstones are not listed, so no key is read (`pds/serve.mdk:1288-1291`) |
 | NX10 | NB9, NB20: `hostAll` `DidAlreadyHosted` | unchanged | unreachable |
