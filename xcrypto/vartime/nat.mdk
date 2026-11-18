@@ -1,0 +1,413 @@
+{- | Non-negative integers of any size, on public data.
+
+   A `Nat` is built by `ofInt`, `fromBytesBE` (OS2IP, RFC 8017 § 4.2), `zero`
+   and `one`, and read by `toBytesBE` (I2OSP, § 4.1), `bitLength` and
+   `isOdd`. `add`, `sub`, `mul`, `divMod` and `modPow` compute; `Ord`
+   compares, and `==` is value equality. Every export is total: `ofInt` of
+   a negative `Int`, `sub` with a larger second operand, `divMod` and
+   `modPow` by zero, and `toBytesBE` to a negative width or one too short for
+   the value give `None`. `modPow b e m` is `b^e mod m` for any `b`, reduced
+   first, with `b^0 = 1 mod m`, so `modPow b e 1` is zero.
+
+   # Representation
+
+   A `Nat` is an `Array Int` of limbs in base `B = 2^24`, least significant
+   first, every limb in `[0, B)`, and normalised: the top limb is not zero,
+   so zero is the empty array and the derived `Eq` is value equality. Every
+   export returns a normalised `Nat` (`normalised` ends `add`, `sub`, `mul`
+   and division); `Ord` compares lengths first, which is right only because
+   of that. A limb array is filled in place while an operation builds it and
+   never changed after it is wrapped. 24 bits is three bytes, so a limb is
+   three bytes of OS2IP, and 2^24 is not the 2^10 of `testkit.refnum`.
+
+   # Bounds
+
+   `Int` is 63 bits, `[-2^62, 2^62)`, and its `+`, `-` and `*` panic on
+   overflow. Limbs are split with `bitAnd` and `shiftRight` of non-negative
+   values, which are exact; nothing here shifts left a value that could lose
+   a bit (`shiftLeft` discards them silently), so a product by `B` or `2^s`
+   is `*`, which panics instead of wrapping. Each row is a strict bound
+   derived from the rows above it; `n` is the divisor's length in limbs.
+
+   | value | bound | from |
+   |---|---|---|
+   | a limb, a carry of `mul` or division | `< B = 2^24` | every write is `bitAnd` with `B - 1`; a carry is `t >> 24` of a `t < 2^48` |
+   | `add`: `a_i + b_i + c` | `< 2^25` | carry `c <= 1` |
+   | `sub`: `a_i - b_i - borrow` | in `(-B, B)` | borrow `<= 1` |
+   | `mul`: `out_(i+j) + a_i b_j + c` | `<= (B-1) + (B-1)^2 + (B-1) = B^2 - 1 < 2^48` | `out`, `c < B`: the row's carry goes in on the next column |
+   | short division: `r B + a_i` | `< d B <= 2^48` | remainder `r < d < B` |
+   | scaling by `2^s`, `0 <= s <= 23`: `x 2^s + c` | `< 2^47 + 2^23 < 2^48` | `x`, `c < B` |
+   | D3: `u_(j+n) B + u_(j+n-1)` | `< B^2 = 2^48` | limbs |
+   | D3: `qhat` before correction | `<= B + 1` | `u_(j+n) <= v_(n-1)` and `v_(n-1) >= B/2`, below |
+   | D3: `qhat v_(n-2)` | `< (B + 2) B < 2^49` | |
+   | D3: `rhat B + u_(j+n-2)` | `< B^2` | tested only while `rhat < B` |
+   | D4: `qhat v_i + c` | `<= (B-1)^2 + (B-1) < 2^48` | `qhat <= B - 1` after D3 |
+   | D4: `u_(i+j) - (qhat v_i + c) mod B - borrow`, and `u_(j+n) - c - borrow` | in `[-B, B)` | a low limb and `c` are below `B` |
+   | D6: `u_(i+j) + v_i + c` | `< 2^25` | |
+   | unscaling: `u_(i+1) 2^(24-s)` | `< 2^48` | |
+
+   The widest value anywhere is below 2^49, 13 bits under `Int`'s 2^62, and
+   no row depends on an operand's length: a carry is passed on column by
+   column, never summed over a whole row. A length `k` enters `Int` only as
+   an index (at most `k + 1`), a bit count (`24 k`) or a byte count (`3 k`)
+   of an operand or a result. The longest result is a product, as long as
+   its two operands together, so for operands of up to 2^56 limbs every
+   value has at most 2^57 limbs, its bit count is below 24 · 2^57 < 2^62,
+   and no `Int` operation overflows: about 1.7 · 10^18 bits. RSA's largest
+   modulus, 8192 bits, is 342 limbs.
+
+   # Division (Knuth, TAOCP vol. 2, § 4.3.1, algorithm D)
+
+   `divMod a b` with a one-limb `b` is short division. With `n >= 2` limbs,
+   both operands are first scaled by `2^s` so that the divisor's top limb
+   `v_(n-1)` is at least `B/2` (D1); the dividend gains a limb. Each
+   quotient limb `q_j`, from the top, is the quotient of the window
+   `u_(j..j+n)` by `v`, which is below `B v`. D3 estimates it from the top
+   two limbs of the window and the top one of `v`: `qhat = floor((u_(j+n) B
+   + u_(j+n-1)) / v_(n-1))`, and by Theorem B, with `v_(n-1) >= B/2`,
+   `q_j <= qhat <= q_j + 2`. The correction decrements `qhat` while it is
+   `B` or more, or while `qhat v_(n-2) > rhat B + u_(j+n-2)` (the estimate
+   from three limbs over two), adding `v_(n-1)` to the remainder `rhat` and
+   testing again only while `rhat < B`. After it `qhat` is `q_j` or
+   `q_j + 1`: the test leaves `floor(top three limbs / top two limbs of v)`,
+   which is at most one above `q_j` (§ 4.3.1, exercises 19 and 20). D4
+   subtracts `qhat v` from the window.
+
+   The rare path is D6, the add-back: when `qhat` was `q_j + 1` the window
+   went below zero, so `v` is added back once (the final carry cancels the
+   borrow) and the digit is `qhat - 1`. Its probability is near `2 / B`
+   (exercise 21), 2^-23 here, so random operands do not reach it. This pair does,
+   for any `n >= 3`: `v = 2^23 B^(n-1) + (B - 1)` (top limb `B/2`, zeros,
+   low limb `B - 1`) and `u = B^n`. D3 estimates `B / (B/2) = 2` with
+   `rhat = 0` and `v_(n-2) = 0`, so no correction applies, but `2v = B^n +
+   2(B - 1) > u`: the quotient is 1 and only D6 makes it so. A pair that
+   needs two corrections is `v = 2^23 B^2 + (B - 1) B` and `u = (2^23 - 1)
+   B^3`: D3 estimates `B - 2` and the three-limb test lowers it twice to
+   the quotient `B - 4`.
+
+   `modPow` is left-to-right square and multiply over the bits of `e`, each
+   product reduced by `divMod`'s remainder; even moduli take the same path.
+
+   # Cost
+
+   A product of two `k`-limb numbers is `k^2` limb steps and its remainder
+   about as many, so `modPow` is `O(k^2)` per bit of the exponent. Measured
+   natively, one `modPow` with a full-size odd modulus and base: 2048 bits
+   with `e = 65537` about 5 ms and with a 2048-bit `e` about 1 s; 4096 bits
+   with `e = 65537` about 20 ms and with a 4096-bit `e` about 7 s.
+
+   # Variable time
+
+   This module is in `vartime/`: its callers hold public values (RSA
+   verification). Every loop and branch depends on the operands' lengths and
+   values. Nothing here is audited for constant time. -}
+import array as A
+import bytes.{Bytes}
+import bytes as B
+
+-- | A non-negative integer of any size.
+export data Nat = Nat (Array Int) deriving (Eq, Debug)
+
+limbBits : Int
+limbBits = 24
+
+-- | `B = 2^24`.
+limbBase : Int
+limbBase = 16777216
+
+limbMask : Int
+limbMask = 16777215
+
+-- | The limb at `i`, zero past the top.
+limbAt : Array Int -> Int -> Int
+limbAt a i = if i < length a then a[i] else 0
+
+-- | The number `a` holds, with its high zero limbs dropped.
+normalised : Array Int -> Nat
+normalised a = Nat (A.take (topLength a (length a)) a)
+
+-- | The length of `a`'s first `k` limbs without their high zero limbs.
+topLength : Array Int -> Int -> Int
+topLength a k = if k > 0 && a[k - 1] == 0 then topLength a (k - 1) else k
+
+-- | The number of bits of `x >= 0`.
+intBits : Int -> Int
+intBits x = if x == 0 then 0 else 1 + intBits (shiftRight x 1)
+
+-- | `0`.
+export
+zero : Nat
+zero = Nat [||]
+
+-- | `1`.
+export
+one : Nat
+one = Nat [|1|]
+
+limbsOfInt : Int -> List Int
+limbsOfInt n =
+  if n == 0 then [] else bitAnd n limbMask :: limbsOfInt (shiftRight n limbBits)
+
+-- | `n`, or `None` for a negative `n`.
+export
+ofInt : Int -> Option Nat
+ofInt n = if n < 0 then None else Some (Nat (arrayFromList (limbsOfInt n)))
+
+{- | The number whose big-endian bytes are `bs` (OS2IP, RFC 8017 § 4.2);
+   leading zero bytes are allowed, and the empty bytes are zero. -}
+export
+fromBytesBE : Bytes -> Nat
+fromBytesBE bs =
+  let bytes = B.toArray bs
+  let len = length bytes
+  let low k = if k < len then bytes[len - 1 - k] else 0
+  normalised
+    (A.makeWith ((len + 2) / 3) (i =>
+      low (3 * i) + 256 * low (3 * i + 1) + 65536 * low (3 * i + 2)))
+
+-- | Byte `k` of `a`, counted from the least significant; zero past the top.
+byteOf : Array Int -> Int -> Int
+byteOf a k = bitAnd (shiftRight (limbAt a (k / 3)) (8 * (k % 3))) 255
+
+{- | `n` as exactly `width` big-endian bytes, zero-padded on the left
+   (I2OSP, RFC 8017 § 4.1); `None` for a negative width or when `n` needs
+   more bytes. -}
+export
+toBytesBE : Int -> Nat -> Option Bytes
+toBytesBE width (Nat a) =
+  if width < 0 || (bitLengthOf a + 7) / 8 > width then
+    None
+  else
+    Some
+      (B.fromArrayAssumeByteDomain
+        (A.makeWith width (j => byteOf a (width - 1 - j))))
+
+bitLengthOf : Array Int -> Int
+bitLengthOf a =
+  let k = length a
+  if k == 0 then 0 else limbBits * (k - 1) + intBits a[k - 1]
+
+-- | The number of bits of `n` up to its top set bit; 0 for zero.
+export
+bitLength : Nat -> Int
+bitLength (Nat a) = bitLengthOf a
+
+-- | Whether `n` is odd.
+export
+isOdd : Nat -> Bool
+isOdd (Nat a) = not (isEmpty a) && bitAnd a[0] 1 == 1
+
+-- | Bit `i` of `a`, for `0 <= i < bitLengthOf a`.
+testBit : Array Int -> Int -> Bool
+testBit a i = bitAnd (shiftRight a[i / limbBits] (i % limbBits)) 1 == 1
+
+-- | Numeric order of two normalised limb arrays: the longer is larger.
+compareLimbs : Array Int -> Array Int -> Ordering
+compareLimbs a b = byLength (compare (length a) (length b))
+  where
+    byLength Eq = go (length a - 1)
+    byLength longer = longer
+    go i =
+      if i < 0 then
+        Eq
+      else if a[i] /= b[i] then
+        compare a[i] b[i]
+      else
+        go (i - 1)
+
+-- | Numeric order.
+-- A derived `Ord` would compare the limb arrays from index 0, the least
+-- significant limb, which is not numeric order.
+-- lint-disable-next-line rule-hand-rolled-derivable
+export impl Ord Nat where
+  compare (Nat a) (Nat b) = compareLimbs a b
+
+-- | `a + b`.
+export
+add : Nat -> Nat -> Nat
+add (Nat a) (Nat b) = go 0 0
+  where
+    width = max (length a) (length b)
+    out = A.make (width + 1) 0
+    go i carry =
+      if i == width then
+        A.setInPlace width carry out
+        normalised out
+      else
+        let t = limbAt a i + limbAt b i + carry
+        A.setInPlace i (bitAnd t limbMask) out
+        go (i + 1) (shiftRight t limbBits)
+
+-- | `a - b` limb by limb for `a >= b`: `a`'s length, high zero limbs kept.
+subLimbs : Array Int -> Array Int -> Array Int
+subLimbs a b = go 0 0
+  where
+    out = A.make (length a) 0
+    go i borrow =
+      if i == length a then
+        out
+      else
+        let t = a[i] - limbAt b i - borrow
+        if t < 0 then
+          A.setInPlace i (t + limbBase) out
+          go (i + 1) 1
+        else
+          A.setInPlace i t out
+          go (i + 1) 0
+
+-- | `a - b`, or `None` when `b` is larger.
+export
+sub : Nat -> Nat -> Option Nat
+sub (Nat a) (Nat b) = match compareLimbs a b
+  Lt => None
+  _ => Some (normalised (subLimbs a b))
+
+-- | `a * b`, schoolbook, one row per limb of `a`.
+export
+mul : Nat -> Nat -> Nat
+mul (Nat a) (Nat b) = rows 0
+  where
+    la = length a
+    lb = length b
+    out = A.make (la + lb) 0
+    column i j carry =
+      if j == lb then
+        A.setInPlace (i + j) carry out
+      else
+        let t = out[i + j] + a[i] * b[j] + carry
+        A.setInPlace (i + j) (bitAnd t limbMask) out
+        column i (j + 1) (shiftRight t limbBits)
+    rows i =
+      if i == la then
+        normalised out
+      else
+        column i 0 0
+        rows (i + 1)
+
+-- | `(a / d, a % d)` for a one-limb `d > 0`.
+shortDivision : Array Int -> Int -> (Nat, Nat)
+shortDivision a d = go (length a - 1) 0
+  where
+    q = A.make (length a) 0
+    go i r =
+      if i < 0 then
+        (normalised q, normalised [|r|])
+      else
+        let t = r * limbBase + a[i]
+        A.setInPlace i (t / d) q
+        go (i - 1) (t % d)
+
+-- | The first `width` limbs of `x * 2^s`, `0 <= s <= 23`.
+scaled : Int -> Array Int -> Int -> Array Int
+scaled s x width = go 0 0
+  where
+    factor = shiftLeft 1 s
+    out = A.make width 0
+    go i carry =
+      if i == width then
+        out
+      else
+        let t = limbAt x i * factor + carry
+        A.setInPlace i (bitAnd t limbMask) out
+        go (i + 1) (shiftRight t limbBits)
+
+-- | The first `n` limbs of `u`, shifted right by `s` bits.
+unscaled : Int -> Array Int -> Int -> Nat
+unscaled s u n =
+  let up = shiftLeft 1 (limbBits - s)
+  normalised
+    (A.makeWith n (i =>
+      shiftRight u[i] s + bitAnd (limbAt u (i + 1) * up) limbMask))
+
+{- | Algorithm D for `a >= b` and `b` of `n >= 2` limbs; the module doc
+   has the steps, the bounds and the rare path. -}
+longDivision : Array Int -> Array Int -> (Nat, Nat)
+longDivision a b = digits (length a - n)
+  where
+    n = length b
+    s = limbBits - intBits b[n - 1]
+    v = scaled s b n
+    u = scaled s a (length a + 1)
+    q = A.make (length a - n + 1) 0
+    vTop = v[n - 1]
+    vNext = v[n - 2]
+    -- D3: lower the estimate while it is too large for the top limbs.
+    corrected j qhat rhat =
+      if qhat >= limbBase || qhat * vNext > rhat * limbBase + u[j + n - 2] then
+        if rhat + vTop < limbBase then
+          corrected j (qhat - 1) (rhat + vTop)
+        else
+          qhat - 1
+      else
+        qhat
+    -- D4: subtract `qhat v` from the window at `j`; True when it went below zero.
+    subtracted j qhat i carry borrow =
+      if i == n then
+        let t = u[j + n] - carry - borrow
+        A.setInPlace (j + n) t u
+        t < 0
+      else
+        let p = qhat * v[i] + carry
+        let t = u[i + j] - bitAnd p limbMask - borrow
+        A.setInPlace (i + j) (if t < 0 then t + limbBase else t) u
+        subtracted
+          j
+          qhat
+          (i + 1)
+          (shiftRight p limbBits)
+          (if t < 0 then 1 else 0)
+    -- D6: add `v` back to the window at `j`; the last carry cancels the borrow.
+    addedBack j i carry =
+      if i == n then
+        A.setInPlace (j + n) (u[j + n] + carry) u
+      else
+        let t = u[i + j] + v[i] + carry
+        A.setInPlace (i + j) (bitAnd t limbMask) u
+        addedBack j (i + 1) (shiftRight t limbBits)
+    digits j =
+      if j < 0 then
+        (normalised q, unscaled s u n)
+      else
+        let top = u[j + n] * limbBase + u[j + n - 1]
+        let qhat = corrected j (top / vTop) (top % vTop)
+        if subtracted j qhat 0 0 0 then
+          addedBack j 0 0
+          A.setInPlace j (qhat - 1) q
+        else
+          A.setInPlace j qhat q
+        digits (j - 1)
+
+-- | `(a / b, a % b)` for a normalised `b > 0`.
+divModLimbs : Array Int -> Array Int -> (Nat, Nat)
+divModLimbs a b =
+  if compareLimbs a b == Lt then
+    (zero, Nat a)
+  else if length b == 1 then
+    shortDivision a b[0]
+  else
+    longDivision a b
+
+-- | `(a / b, a % b)`, or `None` when `b` is zero.
+export
+divMod : Nat -> Nat -> Option (Nat, Nat)
+divMod (Nat a) (Nat b) = if isEmpty b then None else Some (divModLimbs a b)
+
+{- | `base^e mod m`, or `None` when `m` is zero; `base` is reduced first,
+   and `e = 0` gives `1 mod m`. -}
+export
+modPow : Nat -> Nat -> Nat -> Option Nat
+modPow base (Nat e) (Nat m) =
+  if isEmpty m then None else Some (powerMod base e m)
+
+-- | `base^e mod m` for a normalised `m > 0`, from the top bit of `e`.
+powerMod : Nat -> Array Int -> Array Int -> Nat
+powerMod base e m = power (bitLengthOf e - 1) (reduced one)
+  where
+    reduced (Nat x) = snd (divModLimbs x m)
+    x = reduced base
+    power i acc =
+      if i < 0 then
+        acc
+      else
+        let squared = reduced (mul acc acc)
+        power (i - 1) (if testBit e i then reduced (mul squared x) else squared)

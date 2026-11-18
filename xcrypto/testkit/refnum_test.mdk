@@ -1,14 +1,17 @@
 {- | `testkit.refnum` against `Int` arithmetic where `Int` can hold the answer
    (operands below 2^30, so a product is below 2^60) and against identities
    where it cannot: `2^255 - 19` and `2^130 - 5` reduce to zero, `x^(p-1)` is
-   1 for a few public `x` under both primes, and `x * inverse x` is 1. Every
-   operand is a public pattern, never a vector value. -}
+   1 for a few public `x` under both primes, and `x * inverse x` is 1.
+   `divMod` meets `Int`'s `/` and `%` below 2^30 and, above, `times` and
+   `plus`: `q * b + r = a` with `r < b`, and `(x * y + z) / y` is `(x, z)`
+   for `z < y`. Every operand is a public pattern, never a vector value. -}
 import bytes.{Bytes}
 import bytes as B
-import test.{expectAll, expectEqual}
+import test.{expectAll, expectEach, expectEqual, expectNotEqual, fail}
 import testkit.refnum.{
   Whole,
   decodeLE255,
+  divMod,
   fromBytesLE,
   inverse,
   inverseP25519,
@@ -201,4 +204,65 @@ test "fromBytesLE is little-endian and toBytesLE inverts it, with zero bytes kep
       (bytesFrom [1, 2])
       (toBytesLE 2 (fromBytesLE (bytesFrom [1, 2, 3]))),
     expectEqual (bytesFrom []) (toBytesLE 0 (ofInt 513)),
+  ]
+
+test "divMod agrees with Int's quotient and remainder below 2^30, and refuses zero" =
+  expectEqual
+    (map
+      (xy =>
+        if snd xy == 0 then
+          None
+        else
+          Some (ofInt (fst xy / snd xy), ofInt (fst xy % snd xy)))
+      pairs)
+    (map (xy => divMod (ofInt (fst xy)) (ofInt (snd xy))) pairs)
+
+-- | A number of `n` public bytes `(seed + 11 * i) % 256`, little-endian.
+wide : Int -> Int -> Whole
+wide seed n =
+  fromBytesLE (bytesFrom (map (i => (seed + 11 * i) % 256) [0..=n - 1]))
+
+{- | Dividends and divisors from one digit to 2048 bits, with all-ones and
+   power-of-two shapes. -}
+dividends : List Whole
+dividends = [
+  wide 1 300,
+  wide 2 64,
+  wide 3 32,
+  wide 4 2,
+  pow2 2048,
+  minus (pow2 2048) (ofInt 1),
+]
+
+divisors : List Whole
+divisors = [
+  ofInt 1,
+  ofInt 1023,
+  ofInt 1024,
+  ofInt 1025,
+  wide 5 3,
+  wide 6 31,
+  wide 7 200,
+  pow2 1000,
+  minus (pow2 1000) (ofInt 1),
+]
+
+test "divMod above 2^30: q * b + r = a with r < b, and (x * y + z) / y = (x, z)" =
+  let cases = flatMap (a => map (b => (a, b)) divisors) dividends
+  let reconstructs ab =
+    let (a, b) = ab
+    match divMod a b
+      None => fail "divMod refused a divisor that is not zero"
+      Some (q, r) => expectAll [
+        expectEqual a (plus (times q b) r),
+        expectNotEqual (ofInt 0) (minus b r),
+      ]
+  let recovers ab =
+    let (x, y) = ab
+    let z = minus y (ofInt 1)
+    expectEqual (Some (x, z)) (divMod (plus (times x y) z) y)
+  expectAll [
+    expectNotEqual 0 (length cases),
+    expectEach (map (ab => ("reconstructs", reconstructs ab)) cases),
+    expectEach (map (ab => ("recovers", recovers ab)) cases),
   ]

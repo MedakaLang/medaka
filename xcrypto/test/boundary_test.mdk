@@ -1851,7 +1851,8 @@ expectedLib = [
 -- | The modules `xcrypto/vartime` holds, relative to `xcrypto/`; a module
 -- there that is not listed makes the arm red.
 expectedVartime : List String
-expectedVartime = ["vartime/digest.mdk", "vartime/sha512.mdk"]
+expectedVartime =
+  ["vartime/digest.mdk", "vartime/nat.mdk", "vartime/sha512.mdk"]
 
 -- | The `.mdk` files under the directory `dir` of `xcrypto`, relative to
 -- `xcrypto/`, sorted.

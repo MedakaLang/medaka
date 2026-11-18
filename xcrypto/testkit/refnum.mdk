@@ -5,10 +5,11 @@
    is value equality. The base is 2^10, which is none of the limb widths of
    `lib` (2^26 and 2^25 for Poly1305 and the field, 2^32 for the hashes,
    2^8 for bytes), so a carry chain, a mask or a limb schedule copied from
-   `lib` cannot hide in here. Every digit product is below 2^20, and the
-   carry added to one is below the base, so no step comes near the 63 bits
-   of `Int`. The one other place a number meets `Int` is `timesSmall`, whose
-   factor must stay below 2^40.
+   `lib` cannot hide in here. Every digit product is below 2^20; a product
+   of numbers of at most `n` digits sums them by column before one carry
+   pass, so a column is below `n * 2^20` and its carry below that over 1024,
+   far from the 63 bits of `Int` for any `n` below 2^40. The one other place
+   a number meets `Int` is `timesSmall`, whose factor must stay below 2^40.
 
    This module imports the stdlib and nothing of `lib`, so a test that
    computes its expected value here is checking `lib` against a second
@@ -23,7 +24,16 @@
    `minus` stops at zero, so a modular difference is `minus (plus a p) b`
    with `p = minus (pow2 k) (ofInt c)`. Curve25519's field, `p25519`, has
    names of its own, since the field and X25519 tests both reduce, invert
-   and decode numbers in it. -}
+   and decode numbers in it.
+
+   Any other modulus goes through `divMod`, the general quotient and
+   remainder: shift and subtract, one digit of the dividend at a time from
+   the top, each quotient digit found bit by bit, high bit first, by
+   subtracting the divisor times 2^9, ..., 2^0 wherever it fits. It
+   estimates nothing, so it has no correction step to get wrong. Its
+   running remainder is an array updated in place, and a product's columns
+   are an array, which keeps a 2048-bit modular power within seconds. -}
+import array as A
 import bytes.{Bytes}
 import bytes as B
 import list.{dropWhile, dropWhileEnd, mapAccumL, replicate, reverse, splitAt}
@@ -61,10 +71,22 @@ plusDigits xs ys = trimmed (carried 0 (addDigits xs ys))
 timesSmallDigits : Int -> List Int -> List Int
 timesSmallDigits k xs = trimmed (carried 0 (map (k * _) xs))
 
+{- | `xs * ys`: column `k` is the sum of `x_i * y_j` over `i + j = k`, and
+   one carry pass makes the columns digits. -}
 timesDigits : List Int -> List Int -> List Int
 timesDigits [] _ = []
-timesDigits (x :: xs) ys =
-  plusDigits (timesSmallDigits x ys) (0 :: timesDigits xs ys)
+timesDigits _ [] = []
+timesDigits xs ys =
+  let xa = arrayFromList xs
+  let ya = arrayFromList ys
+  let lx = length xa
+  let ly = length ya
+  let column k =
+    fold
+      (acc i => acc + xa[i] * ya[k - i])
+      0
+      [max 0 (k - ly + 1)..=min k (lx - 1)]
+  trimmed (carried 0 (toList (A.makeWith (lx + ly - 1) column)))
 
 -- | `xs - ys` digit by digit, with `borrow` (0 or 1) taken from the next
 -- digit; `None` when `ys` is the larger.
@@ -182,6 +204,73 @@ times (Whole xs) (Whole ys) = Whole (timesDigits xs ys)
 export
 timesSmall : Int -> Whole -> Whole
 timesSmall k (Whole xs) = Whole (timesSmallDigits k xs)
+
+-- | `ds` as an array of `width` digits, zero above its own.
+padded : Int -> List Int -> Array Int
+padded width ds = arrayFromList (ds ++ replicate (width - length ds) 0)
+
+-- | `r * 1024 + d` in place; the top digit of `r` is zero before.
+shiftIn : Array Int -> Int -> Unit
+shiftIn r d = go (length r - 1)
+  where
+    go i =
+      if i == 0 then
+        A.setInPlace 0 d r
+      else
+        A.setInPlace i r[i - 1] r
+        go (i - 1)
+
+-- | Whether `r >= m`, two arrays of one length, compared from the top.
+atLeast : Array Int -> Array Int -> Bool
+atLeast r m = go (length r - 1)
+  where
+    go i =
+      if i < 0 then True else if r[i] /= m[i] then r[i] > m[i] else go (i - 1)
+
+-- | `r - m` in place, for `r >= m` of one length.
+subtractFrom : Array Int -> Array Int -> Unit
+subtractFrom r m = go 0 0
+  where
+    go i borrow =
+      if i < length r then
+        let t = r[i] - m[i] - borrow
+        A.setInPlace i (if t < 0 then t + digitBase else t) r
+        go (i + 1) (if t < 0 then 1 else 0)
+
+{- | `(xs / ys, xs mod ys)` for `ys` not zero. The remainder `r` has one
+   digit more than `ys` and is below `ys` between digits, so `r * 1024 + d`
+   fits in it, is below `1024 * ys`, and the ten subtractions leave a
+   quotient digit below 1024 and a remainder below `ys`. -}
+divDigits : List Int -> List Int -> (List Int, List Int)
+divDigits xs ys =
+  let width = length ys + 1
+  let r = A.make width 0
+  let multiples =
+    map
+      (k => (shiftLeft 1 k, padded width (timesSmallDigits (shiftLeft 1 k) ys)))
+      (reverse [0..=digitBits - 1])
+  let takeOut digit bm =
+    let (bit, m) = bm
+    if atLeast r m then
+      subtractFrom r m
+      digit + bit
+    else
+      digit
+  let quotientDigit d =
+    shiftIn r d
+    fold takeOut 0 multiples
+  let qs = fold (acc d => quotientDigit d :: acc) [] (reverse xs)
+  (trimmed qs, trimmed (toList r))
+
+-- | `(x / y, x mod y)`, or `None` when `y` is zero.
+export
+divMod : Whole -> Whole -> Option (Whole, Whole)
+divMod (Whole xs) (Whole ys) =
+  if isEmpty ys then
+    None
+  else
+    let (qs, r) = divDigits xs ys
+    Some (Whole qs, Whole r)
 
 -- | `2^k`.
 export
