@@ -2706,10 +2706,16 @@ test "cost: the hundredth upload writes its own blob and sidecar, and no other b
       "BLOB-CHURN-SEED: PASS"
       seed
       "the churn seed route did not pass"
+    seeded <- match map words (tagged "BLOB-CHURN-SEED count " seed)
+      (s :: _) :: _ => match toInt s
+        Some n => Ok n
+        None =>
+          Err "the seed route reported a blob count that is not a number: \{s}"
+      _ => Err "the seed route did not report its blob count"
     before <- areaStamps "blobs" dir
     () <- require
-      (length before == 198)
-      "the seed left \{intToString (length before)} blob files, not the 198 that 99 blobs and their sidecars are"
+      (length before == 2 * seeded)
+      "the seed left \{intToString (length before)} blob files, not the \{intToString (2 * seeded)} that \{intToString seeded} blobs and their sidecars are"
     add <- runRoute bin "blob-churn-add" dir
     () <- requireLast
       "BLOB-CHURN-ADD: PASS"
@@ -2717,8 +2723,8 @@ test "cost: the hundredth upload writes its own blob and sidecar, and no other b
       "the churn add route did not pass"
     after <- areaStamps "blobs" dir
     () <- require
-      (length after == 200)
-      "the account holds \{intToString (length after)} blob files after the hundredth upload, not 200"
+      (length after == 2 * seeded + 2)
+      "the account holds \{intToString (length after)} blob files after one more upload, not \{intToString (2 * seeded + 2)}"
     let written = filter (l => not (elem l before)) after
     let writtenBytes =
       sum

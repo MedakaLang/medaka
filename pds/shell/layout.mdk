@@ -33,7 +33,7 @@
 
 import list.{sort, sortOn}
 import set as Set
-import string.{contains, stripSuffix, toLower, trim}
+import string.{toLower, trim}
 import bytes.{Bytes}
 import hex.{decode}
 import io.{isPrivateMode}
@@ -44,6 +44,8 @@ import lib.genesis_progress.{
   genesisDecode,
   genesisEncode,
   genesisUnplanned,
+  oneLine,
+  progressRefusalMessage,
 }
 import lib.atsyntax.{validateDid}
 import lib.hosting.{Account, accountDid, accountHandle, makeAccount}
@@ -404,17 +406,17 @@ readAccountKey keys account = readSigningKeyAt (accountKeyIn keys account)
 export
 hostedAccounts : DataDir d -> <FileRead d> Result String (List Account)
 hostedAccounts dir =
-  let accounts = accountsDirIn dir
-  if not (fileExists accounts) then
+  let accountsDir = accountsDirIn dir
+  if not (fileExists accountsDir) then
     Ok []
-  else match listDir accounts
-    Err message => Err "unreadable \{accounts}: \{message}"
+  else match listDir accountsDir
+    Err message => Err "unreadable \{accountsDir}: \{message}"
     Ok names => do
-      hosted <- traverse
-        (name => hostedAccount dir name)
-        (sort
-          (filter (name => name /= stagingName && name /= deletedName) names))
-      () <- refuseCollision accounts hosted
+      hosted <- names
+        |> filter (name => name /= stagingName && name /= deletedName)
+        |> sort
+        |> traverse (name => hostedAccount dir name)
+      () <- refuseCollision accountsDir hosted
       Ok hosted
 
 -- One directory under `accounts/`, admitted.
@@ -440,9 +442,10 @@ hostedAccount (dir@(DataDir root)) name =
 
 -- The content of a one-line file, its single LF removed.
 lineOf : String -> String -> Result String String
-lineOf path text = match stripSuffix "\n" text
-  Some line if not (contains "\n" line || contains "\r" line) => Ok line
-  _ => Err "\{path} holds \{debug text}, not one line ending in a newline"
+lineOf path text =
+  toResult
+    "\{path} holds \{debug text}, not one line ending in a newline"
+    (oneLine text)
 
 -- Two hosted DIDs that lowercase to one name would be one directory on a
 -- case-insensitive filesystem, so neither can be told which files are its.
@@ -500,19 +503,19 @@ adjacentShare _ _ = None
 -- `hostingAdmit` refuses the same pair, but a start reaches it only after
 -- writing.
 refuseCollision : String -> List Account -> Result String Unit
-refuseCollision accounts hosted = match accountCollision hosted
+refuseCollision accountsDir hosted = match accountCollision hosted
   Some (CaseCollision a _) =>
     Err
-      "\{accounts} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
+      "\{accountsDir} holds two account directories whose DIDs differ only by case (\{didKey a}); on a case-insensitive filesystem they are one directory, so neither can be hosted"
   Some (SharedHandle a _) =>
     Err
-      "\{accounts} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
+      "\{accountsDir} holds two account directories that answer to the handle \{handleKey a} (handles compare ignoring case); a handle names one account, so neither can be hosted"
   None => Ok ()
 
 -- | The `genesis` file of the account or tombstone directory `home`.
 export
 genesisPath : DataDir d -> String @d
-genesisPath home = childOf home "genesis"
+genesisPath home = childOf home genesisName
 
 {- | The progress recorded in an account directory's `genesis` file.
 
@@ -530,7 +533,7 @@ readGenesisProgress account =
   else match readFile path
     Err message => Err "genesis: \{path}: unreadable: \{message}"
     Ok text => match genesisDecode text
-      Err message => Err "\{path}: \{message}"
+      Err refusal => Err "\{path}: \{progressRefusalMessage refusal}"
       Ok progress => Ok progress
 
 -- | Replace an account directory's `genesis` file, so that a crash leaves
@@ -539,14 +542,24 @@ export
 writeGenesisProgress : DataDir d ->
   GenesisProgress ->
   <FileWrite d> Result String Unit
-writeGenesisProgress (DataDir root) progress =
-  replaceDurablyIn
-    root
-    "\{root}genesis.tmp"
-    "\{root}genesis"
-    (genesisEncode progress)
+writeGenesisProgress home progress =
+  replaceNamedIn home genesisName (genesisEncode progress)
 
--- The content of the file at `path`, or `None` when there is none.
+-- The name of the `genesis` file in an account or tombstone directory.
+genesisName : String
+genesisName = "genesis"
+
+-- Replace the file `name` of a directory by `content`, so that a crash leaves
+-- the old content or the new one and never a torn file.
+replaceNamedIn : DataDir d ->
+  String ->
+  String ->
+  <FileWrite d> Result String Unit
+replaceNamedIn (DataDir root) name content =
+  replaceDurablyIn root "\{root}\{name}.tmp" "\{root}\{name}" content
+
+-- | The content of the file at `path`, or `None` when there is none.
+export
 readIfPresent : (path : String) -> <FileRead path> Result String (Option String)
 readIfPresent path =
   if fileExists path then
@@ -575,7 +588,9 @@ readHostedStatus : DataDir d -> <FileRead d> Result String StatusProgress
 readHostedStatus account = do
   let path = statusPath account
   text <- readIfPresent path
-  mapErr (message => "\{path}: \{message}") (hostedStatusDecode text)
+  mapErr
+    (refusal => "\{path}: \{progressRefusalMessage refusal}")
+    (hostedStatusDecode text)
 
 {- | Replace a directory's `status` file (a hosted account's, or a
    tombstone's), so that a crash leaves the old value or the new one and
@@ -584,12 +599,8 @@ export
 writeStatusProgress : DataDir d ->
   StatusProgress ->
   <FileWrite d> Result String Unit
-writeStatusProgress (DataDir root) progress =
-  replaceDurablyIn
-    root
-    "\{root}\{statusName}.tmp"
-    "\{root}\{statusName}"
-    (statusEncode progress)
+writeStatusProgress home progress =
+  replaceNamedIn home statusName (statusEncode progress)
 
 {- | A deleted account's directory under `accounts/.deleted/`, named by the
    DID it was hosted as. The name is admitted as a DID where the tombstone
@@ -661,7 +672,7 @@ readTombstoneStatus tombstone = do
   status <- readIfPresent (statusPath home)
   genesis <- readIfPresent (genesisPath home)
   mapErr
-    (message => "\{statusPath home}: \{message}")
+    (refusal => "\{statusPath home}: \{progressRefusalMessage refusal}")
     (tombstoneStatus status genesis)
 
 {- | Create `account`'s directory under `dir`, holding its handle, an

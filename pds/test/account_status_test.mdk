@@ -24,6 +24,7 @@ import fs.{mkdirAll}
 import io.{writeFilePrivate}
 import list.{sort, take, zip}
 import lib.genesis_progress.{
+  ProgressFile(..),
   genesisComplete,
   genesisUnplanned,
 }
@@ -180,10 +181,10 @@ test "DV0, AV0: an account already in the state asked for, announced or not, has
 test "DV/AV OpenPlan: a status plan of the account's own refuses both verbs, and an open genesis plan refuses neither" = expectAll
   [
     expectEqual
-      (Err (OpenPlan didB "status"))
+      (Err (OpenPlan didB StatusFile))
       (deactivating (bobAt (plannedStatus StatusActive 2 7))),
     expectEqual
-      (Err (OpenPlan didB "status"))
+      (Err (OpenPlan didB StatusFile))
       (activating (bobAt (plannedStatus StatusDeactivated 1 5))),
     expectEqual
       (writes deactivated)
@@ -249,10 +250,10 @@ test "the commit rename comes first and the key and password last, in every dele
 test "T0 OpenPlan: a delete is refused over the account's own open plan of either kind" = expectAll
   [
     expectEqual
-      (Err (OpenPlan didB "status"))
+      (Err (OpenPlan didB StatusFile))
       (deleting (bobAt (plannedStatus StatusActive 1 9))),
     expectEqual
-      (Err (OpenPlan didB "genesis"))
+      (Err (OpenPlan didB GenesisFile))
       (deleting { hostingBoth |
         genesis = Some (Ok (genesisAt 4 8)),
       }),
@@ -418,7 +419,7 @@ test "T4-T9: a delete over its own tombstone resumes what is left, and over a fi
 test "a resumed delete is refused over its tombstone's open plan and a staged entry" = expectAll
   [
     expectEqual
-      (Err (OpenPlan didC "status"))
+      (Err (OpenPlan didC StatusFile))
       (planAccountStatus Delete didC { graveOf fullGrave |
         tombstone = Some TombstoneObservation {
           progress = Ok (plannedStatus StatusDeleted 1 9),
@@ -496,7 +497,7 @@ test "each account-status refusal renders to the text the operator reads" = expe
       "OpenPlan",
       expectEqual
         "\{didB}'s genesis file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing was written"
-        (accountStatusRefusalMessage (OpenPlan didB "genesis")),
+        (accountStatusRefusalMessage (OpenPlan didB GenesisFile)),
     ),
     (
       "StagedEntry",
@@ -540,7 +541,7 @@ test "each account-status refusal renders to the text the operator reads" = expe
       expectEqual
         "\{didB}'s status file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; nothing but the lock was written"
         (accountStatusRefusalMessage
-          (StatusRefusedUnderLock (OpenPlan didB "status"))),
+          (StatusRefusedUnderLock (OpenPlan didB StatusFile))),
     ),
     (
       "StatusRefusedUnderLock, the last account",
@@ -959,14 +960,14 @@ test "DV/AV OpenPlan: each verb is refused over the account's own open status pl
     (map
       (verb => (
         debug verb,
-        refusedWith (OpenPlan didB "status") verb didB (scratch => do
+        refusedWith (OpenPlan didB StatusFile) verb didB (scratch => do
           () <- threeHosted scratch
           writeFile "\{homeOf scratch didB}/status" "active planned 2 9\n"),
       ))
       [Deactivate, Activate, Delete])
 
 test "T0 OpenPlan: a delete over the account's own open genesis plan is refused with both trees untouched" = refusedWith
-  (OpenPlan didB "genesis")
+  (OpenPlan didB GenesisFile)
   Delete
   didB
   (scratch => do
@@ -1355,7 +1356,7 @@ test "LinkedTombstone: a delete resumed over a tombstone that is a relative or a
    says so, and writes nothing else. -}
 test "DV1: an open plan written while a stale lock is waited out is refused under the lock, saying the lock was written" = expectInScratch
   (scratch => expectEqual (Ok (
-    Err (StatusRefusedUnderLock (OpenPlan didB "status")),
+    Err (StatusRefusedUnderLock (OpenPlan didB StatusFile)),
     ["gen.1"],
     "active planned 2 9\n",
   )) (do

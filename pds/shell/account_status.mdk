@@ -17,8 +17,9 @@
    (`lib.status_progress`), and the next start announces it. `deactivate`
    and `activate` make one durable write, the account's `status`; over an
    announcement that was never made they cancel it, recording the status
-   asked for as announced, so the next start says nothing (DV4c, AV4c). An account already in the state
-   asked for is reported, and nothing is written, the lock included.
+   asked for as announced, so the next start says nothing (DV4c, AV4c). An
+   account already in the state asked for is reported, and nothing is written,
+   the lock included.
 
    `delete` runs in this order, and the order is the crash story:
 
@@ -55,7 +56,13 @@
 
 import list.{sort}
 import string.{join, replaceAll}
-import lib.genesis_progress.{GenesisProgress, genesisIsOpen, genesisUnplanned}
+import lib.genesis_progress.{
+  GenesisProgress,
+  ProgressFile(..),
+  genesisIsOpen,
+  genesisUnplanned,
+  progressFileName,
+}
 import lib.hosting.{Account, accountDid}
 import lib.status_progress.{
   StatusProgress,
@@ -92,6 +99,7 @@ import shell.layout.{
   layoutNames,
   readGenesisProgress,
   readHostedStatus,
+  readIfPresent,
   readLayout,
   readTombstoneStatus,
   sameDidIn,
@@ -185,7 +193,7 @@ public export data AccountStatusRefusal =
   | NotHosted String
   | Deleted String
   | StatusRefused String
-  | OpenPlan String String
+  | OpenPlan String ProgressFile
   | StagedEntry
   | LastAccount String
   | TombstoneCollision String String
@@ -282,16 +290,16 @@ hostedPlan : StatusVerb ->
   StatusObservation ->
   Result AccountStatusRefusal StatusPlan
 hostedPlan verb did hosted tombstones o = do
-  current <- mapErr StatusRefused (observed did "status" o.status)
-  genesis <- mapErr StatusRefused (observed did "genesis" o.genesis)
-  () <- if statusIsOpen current then Err (OpenPlan did "status") else Ok ()
+  current <- mapErr StatusRefused (observed did StatusFile o.status)
+  genesis <- mapErr StatusRefused (observed did GenesisFile o.genesis)
+  () <- if statusIsOpen current then Err (OpenPlan did StatusFile) else Ok ()
   match verb
     Deactivate => Ok (transition (verbStatus verb) current)
     Activate => Ok (transition (verbStatus verb) current)
     Delete => do
       () <- if o.linked then Err (LinkedAccount did) else Ok ()
       () <- if genesisIsOpen genesis then
-        Err (OpenPlan did "genesis")
+        Err (OpenPlan did GenesisFile)
       else
         Ok ()
       () <- deleteRefusals did tombstones o.staged
@@ -314,9 +322,10 @@ hostedPlan verb did hosted tombstones o = do
 
 -- A read the observation makes for every hosted account; its absence for a
 -- hosted one is a fault in the caller, refused rather than guessed.
-observed : String -> String -> Option (Result String a) -> Result String a
+observed : String -> ProgressFile -> Option (Result String a) -> Result String a
 observed _ _ (Some result) = result
-observed did file None = Err "the \{file} of \{did} was not read"
+observed did file None =
+  Err "the \{progressFileName file} of \{did} was not read"
 
 {- | The transition table for `deactivate` (`target` deactivated) and
    `activate` (`target` active), over a progress with no open plan. Already
@@ -355,7 +364,7 @@ resumePlan : String ->
 resumePlan did tombstones staged seen = do
   () <- if seen.linked then Err (LinkedTombstone did) else Ok ()
   progress <- mapErr StatusRefused seen.progress
-  () <- if statusIsOpen progress then Err (OpenPlan did "status") else Ok ()
+  () <- if statusIsOpen progress then Err (OpenPlan did StatusFile) else Ok ()
   () <- deleteRefusals did tombstones staged
   let steps =
     (if seen.written then [] else [WriteTombstone progress])
@@ -431,17 +440,16 @@ observeAccountStatus place did =
   }
 
 -- Whether a tombstone's own `status` file names `deleted`, rather than the
--- hosted value the commit rename carried or nothing.
+-- hosted value the commit rename carried or nothing. A file that cannot be
+-- read or decoded answers `False` and is not reported here: `progress`, read
+-- from the same file by `readTombstoneStatus`, carries that failure, and
+-- `resumePlan` refuses on it before it consults this answer.
 ownDeletedStatus : DataDir d -> <FileRead d> Bool
-ownDeletedStatus grave =
-  let path = statusPath grave
-  if fileExists path then match readFile path
-    Ok text => match statusDecode text
-      Ok progress => statusValue progress == StatusDeleted
-      Err _ => False
+ownDeletedStatus grave = match readIfPresent (statusPath grave)
+  Ok (Some text) => match statusDecode text
+    Ok progress => statusValue progress == StatusDeleted
     Err _ => False
-  else
-    False
+  _ => False
 
 -- Whether a tombstone holds anything but its `status` file. A listing that
 -- fails says it does, so the removal step runs and reports the failure.
@@ -659,7 +667,7 @@ refusalText at (Deleted did) =
 refusalText at (StatusRefused message) =
   "\{lineBreaksShown message}. \{writtenSentence at}"
 refusalText at (OpenPlan did file) =
-  "\{did}'s \{file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; \{writtenClause at}"
+  "\{did}'s \{progressFileName file} file holds a planned event the last start did not finish announcing, and changing it now would lose or repeat that event. Start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at StagedEntry =
   "data/events/.staged holds an event-log entry the last start did not finish promoting, and an account's directory may only be removed once recovery has run over it. Start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at (LastAccount did) =
