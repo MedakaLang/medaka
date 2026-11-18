@@ -455,6 +455,12 @@ runGenesis port =
 -- further arrives either.
 data Ending = AtCount | UntilSilent deriving (Eq)
 
+-- | What an `events` line says beyond `event <seq> <kind> <did>`: nothing
+-- (`Plain`), an `#account` event's hosting status (`Detail`), or that and the
+-- revision a `#commit` or `#sync` event carries, with the `since` a `#commit`
+-- names (`Revisions`).
+data LineStyle = Plain | Detail | Revisions deriving (Eq)
+
 {- | The next `count` events of a subscription, one line each as
    `event <seq> <kind> <did>`, whichever account they belong to.
 
@@ -464,8 +470,8 @@ data Ending = AtCount | UntilSilent deriving (Eq)
    that is what turns "the next `count` events" into "all the events there
    are".
    The DID is the event body's `did`, or its `repo` for a `#commit`. -}
-runEvents : Int -> String -> Int -> Ending -> Bool -> <IO, Net> Unit
-runEvents port cursor count ending detailed =
+runEvents : Int -> String -> Int -> Ending -> LineStyle -> <IO, Net> Unit
+runEvents port cursor count ending style =
   let conn = mustConnect port
   let () = armRead conn readBudget
   let rest = mustUpgrade conn cursor
@@ -474,7 +480,7 @@ runEvents port cursor count ending detailed =
   let () = match readEvents conn rest count []
     Err message => report "SUBEVENTS" False message
     Ok (events, after) =>
-      let () = each (eventLine detailed) events
+      let () = each (eventLine style) events
       let () = armRead conn silenceBudget
       match if ending == UntilSilent then silentFor conn after else Ok True
         Err message => report "SUBEVENTS" False message
@@ -486,16 +492,30 @@ runEvents port cursor count ending detailed =
   let () = sayGoodbye conn
   ignoreResult (close conn)
 
--- | With `detailed`, an `#account` line also states the hosting status the
+-- | With `Detail`, an `#account` line also states the hosting status the
 -- event carries: ` active=<bool>`, then ` status=<text>` when it names one.
-eventLine : Bool -> (DagCbor, DagCbor) -> <IO> Unit
-eventLine detailed (header, body) =
+-- With `Revisions` it does that and a `#commit` or `#sync` line also states
+-- ` rev=<tid>`, and a `#commit` line ` since=<tid>` or ` since=null`.
+eventLine : LineStyle -> (DagCbor, DagCbor) -> <IO> Unit
+eventLine style (header, body) =
   let did = match textField body "did"
     "" => textField body "repo"
     named => named
   let kind = eventKind header
-  let stated = if detailed && kind == "#account" then accountState body else ""
-  println "event \{intToString (intField body "seq")} \{kind} \{did}\{stated}"
+  let stated =
+    if style /= Plain && kind == "#account" then accountState body else ""
+  let revised = if style == Revisions then revisionState kind body else ""
+  println
+    "event \{intToString (intField body "seq")} \{kind} \{did}\{stated}\{revised}"
+
+revisionState : String -> DagCbor -> String
+revisionState "#sync" body = " rev=\{textField body "rev"}"
+revisionState "#commit" body =
+  let since = match textField body "since"
+    "" => "null"
+    named => named
+  " rev=\{textField body "rev"} since=\{since}"
+revisionState _ _ = ""
 
 accountState : DagCbor -> String
 accountState body =
@@ -1246,19 +1266,23 @@ runSoak port durationMs =
 
 usage : String
 usage =
-  "usage: serve_subscribe <genesis|events|events-detail|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
+  "usage: serve_subscribe <genesis|events|events-detail|events-revs|live|soak|future-cursor|refused-cursor|outdated-cursor|exact-cursor|ceiling|hold|update-handle|fragment|stray-continuation|overlapped-message|oversize-message|close-echo|close-malformed> ..."
 
 main : <IO, Env, Net, Clock> Unit
 main = match args ()
   ["genesis", port] => runGenesis (mustPort port)
   ["events", port, cursor, count] =>
-    runEvents (mustPort port) cursor (mustCount count) AtCount False
+    runEvents (mustPort port) cursor (mustCount count) AtCount Plain
   ["events", port, cursor, count, "quiet"] =>
-    runEvents (mustPort port) cursor (mustCount count) UntilSilent False
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent Plain
   ["events-detail", port, cursor, count] =>
-    runEvents (mustPort port) cursor (mustCount count) AtCount True
+    runEvents (mustPort port) cursor (mustCount count) AtCount Detail
   ["events-detail", port, cursor, count, "quiet"] =>
-    runEvents (mustPort port) cursor (mustCount count) UntilSilent True
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent Detail
+  ["events-revs", port, cursor, count] =>
+    runEvents (mustPort port) cursor (mustCount count) AtCount Revisions
+  ["events-revs", port, cursor, count, "quiet"] =>
+    runEvents (mustPort port) cursor (mustCount count) UntilSilent Revisions
   ["soak", port, durationMs] => runSoak (mustPort port) (mustCount durationMs)
   ["live", port, token, did, collection, rkeyPrefix] =>
     runLive (mustPort port) token did collection rkeyPrefix
