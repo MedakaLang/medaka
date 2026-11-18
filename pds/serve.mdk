@@ -165,6 +165,7 @@ import lib.hosting.{
 import lib.resource_limits.{maxServerBlobBytes}
 import lib.server_core.{Server, hostName, makeHost, serverHost}
 import lib.sign.{SecretKey}
+import lib.status_progress.{statusWord}
 import lib.cid.{Cid, cidToString}
 import lib.event_log_record.{eventLogRetentionSeconds}
 import lib.store.{
@@ -187,8 +188,10 @@ import shell.dirlock.{
   LockOutcome(..),
   RefusedAt(..),
   acquireDataLock,
+  applyBeating,
   holdDataLock,
   lockBeatInterval,
+  lockFaultDetail,
   requireDataLock,
   writtenClause,
 }
@@ -233,6 +236,7 @@ import shell.account_status.{
   statusPlaceVerb,
   statusPlanProgress,
   statusVerbName,
+  verbStatus,
 }
 import shell.layout.{
   Layout(..),
@@ -1110,12 +1114,7 @@ beatEach : DataLock d ->
   (a -> <Clock, FileRead d, FileWrite d | e> Result String b) ->
   List a ->
   <Clock, FileRead d, FileWrite d | e> Result String (List b)
-beatEach lock step xs =
-  traverse
-    (x => do
-      () <- requireDataLock lock
-      step x)
-    xs
+beatEach lock step xs = mapErr lockFaultDetail (applyBeating lock step xs)
 
 {- | One account's `Store`, read back from its directory: the repository, its
    blobs, the preferences and the open sessions, minus whatever expired while
@@ -1298,22 +1297,14 @@ startInit lock dir token (account, key) password nowSeconds = do
     statuses = plannedStatuses genesis,
   }
 
--- Every started account admitted into one `Hosting`, then given the status
--- its `status` file names.
-hostAll : Hosting ->
-  List (Account, Store) ->
-  List (Account, AccountStatus) ->
-  Result String Hosting
-hostAll hosting [] statuses = Ok (withStatuses hosting statuses)
-hostAll hosting ((account, store) :: rest) statuses =
-  match hostingAdmit account store hosting
-    Err refusal => Err (hostingRefusalMessage refusal)
-    Ok next => hostAll next rest statuses
-
-withStatuses : Hosting -> List (Account, AccountStatus) -> Hosting
-withStatuses hosting [] = hosting
-withStatuses hosting ((account, status) :: rest) =
-  withStatuses (hostingWithStatus account status hosting) rest
+-- Every started account admitted into one `Hosting`.
+hostAll : Hosting -> List (Account, Store) -> Result String Hosting
+hostAll hosting stores =
+  foldThen
+    (admitted (account, store) =>
+      mapErr hostingRefusalMessage (hostingAdmit account store admitted))
+    hosting
+    stores
 
 {- | Everything the server needs, or the first reason it may not run: the
    configured server, its initial store, the data directory, the port, where
@@ -1409,10 +1400,16 @@ configure parsed = do
   -- One more before the scheduler starts, so that the gap `start`'s beat loop
   -- inherits is the loop's own interval rather than everything above it.
   () <- requireDataLock lock
-  hosting <- hostAll
+  admitted <- hostAll
     (hostingWithServerSecret started.sessionSecret hostingEmpty)
     started.stores
-    started.statuses
+  -- Each account takes the status its `status` file names once every one is
+  -- admitted.
+  let hosting =
+    fold
+      (h (account, status) => hostingWithStatus account status h)
+      admitted
+      started.statuses
   Ok (
     server,
     hosting,
@@ -1872,7 +1869,7 @@ runAccountStatusVerb place parsed = match parsed.positionals
 export
 accountStatusLines : StatusVerb -> String -> StatusOutcome -> List String
 accountStatusLines verb did (StatusUnchanged progress) = [
-  "account \{statusVerbName verb}: \{did} is already \{statusWord verb}; nothing was written, and \{nextStartText progress}",
+  "account \{statusVerbName verb}: \{did} is already \{statusWord (verbStatus verb)}; nothing was written, and \{nextStartText progress}",
 ]
 accountStatusLines verb did (StatusApplied plan lock) = [
   "account \{statusVerbName verb}: data directory lock: \{lockOutcomeText lock}",
@@ -1880,16 +1877,10 @@ accountStatusLines verb did (StatusApplied plan lock) = [
 ]
 
 -- The state each verb leaves an account in, as its success line names it.
-statusWord : StatusVerb -> String
-statusWord Deactivate = "deactivated"
-statusWord Activate = "active"
-statusWord Delete = "deleted"
-
 statusDone : StatusVerb -> String -> String
-statusDone Deactivate _ = "is deactivated"
-statusDone Activate _ = "is active"
 statusDone Delete did =
   "is deleted: its content, key and password are removed, and data/accounts/.deleted/\{did}/ is its tombstone"
+statusDone verb _ = "is \{statusWord (verbStatus verb)}"
 
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.

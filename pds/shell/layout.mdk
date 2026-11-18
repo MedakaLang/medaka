@@ -206,6 +206,15 @@ accountEntryLinked dir did =
   canonicalizePath (accountEntryOf dir did)
     /= "\{canonicalizePath (accountsDirIn dir)}/\{did}"
 
+{- | `accountEntryLinked` for the tombstone `accounts/.deleted/<did>`: a link
+   put there by hand after the commit rename would be emptied, with what it
+   points to, by a resumed removal. -}
+export
+tombstoneEntryLinked : DataDir d -> String -> <FileRead d> Bool
+tombstoneEntryLinked dir did =
+  canonicalizePath (tombstoneEntryOf dir did)
+    /= "\{canonicalizePath (tombstonesDirIn dir)}/\{did}"
+
 {- | Where one account's state is kept: the data directory whose event log
    its events go to, the account's own directory under that directory's
    `accounts/`, and the `Account` both are for.

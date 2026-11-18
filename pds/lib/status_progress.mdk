@@ -47,7 +47,11 @@ public export data StatusValue =
   | StatusDeleted
   deriving (Eq, Debug)
 
--- The word the file spells for each status.
+{- | The word the `status` file spells for each status, and the word an
+   operator verb's success line names it by. The words of the `#account`
+   event are the lexicon's (`lib.sync_event`), which a status maps to by
+   constructor, never by this text. -}
+export
 statusWord : StatusValue -> String
 statusWord StatusActive = "active"
 statusWord StatusDeactivated = "deactivated"
@@ -92,8 +96,9 @@ statusComplete : StatusValue -> StatusProgress
 statusComplete = StatusComplete
 
 {- | What a hosted directory without a `status` file holds: active, and
-   announced. No writer of the file existed before the operator verbs, and
-   every account until then was active and announced by its quartet. -}
+   announced by its quartet. The file is absent for every account no operator
+   verb has changed, so a start reads the absence as this value and never
+   writes a file to repair it. -}
 export
 statusAbsent : StatusProgress
 statusAbsent = StatusComplete StatusActive

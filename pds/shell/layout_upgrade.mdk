@@ -46,7 +46,9 @@ import lib.repo.{repoFromBlocks}
 import lib.sign.{SecretKey}
 import shell.blockfile.{blockFileRead}
 import shell.datadir.{DataDir(..), ensureDirIn}
-import shell.dirlock.{LockOutcome, acquireDataLock, requireDataLock}
+import shell.dirlock.{
+  LockOutcome, acquireDataLock, applyBeating, lockFaultDetail
+}
 import shell.eventlog.{
   eventLogHasEntryFrom, eventLogNextSequence, eventLogStaged
 }
@@ -499,12 +501,11 @@ runLayoutUpgrade force dir secrets oldKey keys account = do
       match under
         UpgradeDone => Ok AlreadyUpgraded
         UpgradeSteps steps => do
-          () <- mapErr
-            UpgradeWriteFailed
-            (forEach
-              (step => do
-                () <- requireDataLock lock
-                applyStep dir secrets oldKey keys account step)
+          _ <- mapErr
+            (fault => UpgradeWriteFailed (lockFaultDetail fault))
+            (applyBeating
+              lock
+              (applyStep dir secrets oldKey keys account)
               steps)
           Ok (Upgraded (length steps) outcome)
 

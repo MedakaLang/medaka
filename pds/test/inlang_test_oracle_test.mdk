@@ -138,6 +138,8 @@ suites =
       ("account_status_test", (38, NativeCapability)),
       -- builds its row's repository through `buildCommit`
       ("genesis_test", (1, NativeCapability)),
+      -- spawns mktemp and rm for its scratch directories
+      ("dirlock_test", (5, NativeCapability)),
     ]
     ++ map ((name, floor) => (name, (floor, NativeSpeed))) interpreterSuites
 
@@ -649,6 +651,9 @@ test "pds/test/account_status_test.mdk executed >= 38 assertions" =
 
 test "pds/test/genesis_test.mdk executed >= 1 assertions" =
   floorExpectation "genesis_test"
+
+test "pds/test/dirlock_test.mdk executed >= 5 assertions" =
+  floorExpectation "dirlock_test"
 
 test "pds/test/field_test.mdk executed >= 30 assertions" =
   floorExpectation "field_test"

@@ -55,10 +55,12 @@ import lib.credential.{CredentialRecord}
 import lib.hosting.{Account, accountDid, accountHandle}
 import shell.datadir.{DataDir(..)}
 import shell.dirlock.{
+  LockFault(..),
   LockOutcome,
   RefusedAt(..),
-  acquireDataLock,
-  requireDataLock,
+  acquireBeating,
+  applyBeating,
+  lockFaultMessage,
   writtenClause,
   writtenSentence,
 }
@@ -95,11 +97,12 @@ public export data AddStep =
   | RemovePassword
   deriving (Eq, Debug)
 
--- | Why an account cannot be added. Each refusal before `AddLockRefused` is
--- made with nothing written; the ones after it leave the lock generation the
--- run took, and `WriteFailed` and `AddLockLost` the steps before them.
--- `AddRefusedUnderLock` is a refusal of the plan made under the lock, which
--- says that the lock was written.
+-- | Why an account cannot be added. Each refusal before `AddLock` is made with
+-- nothing written; `AddLock` carries a refusal of the lock, and the ones
+-- after it leave the lock generation the run took, and `StepFailed` and
+-- `LockLostBeforeStep` the steps before them. `AddRefusedUnderLock` is a
+-- refusal of the plan made under the lock, which says that the lock was
+-- written.
 public export data AccountAddRefusal =
   | AddUsage String
   | AddAccountInvalid String
@@ -124,11 +127,8 @@ public export data AccountAddRefusal =
   | PasswordRefused String
   | GenesisFailed String
   | CredentialFailed String
-  | AddLockRefused String
   | AddRefusedUnderLock AccountAddRefusal
-  | AddChangedWhileLocking
-  | AddLockLost String
-  | WriteFailed AddStep String
+  | AddLock (LockFault AddStep)
   deriving (Eq, Debug)
 
 {- | What an add has to do: create the account with these steps, or finish
@@ -288,7 +288,7 @@ partnerOf account a b = if accountDid a == accountDid account then b else a
 export
 requireSamePlan : AddPlan -> AddPlan -> Result AccountAddRefusal Unit
 requireSamePlan before under =
-  if under == before then Ok () else Err AddChangedWhileLocking
+  if under == before then Ok () else Err (AddLock ChangedUnderLock)
 
 {- | Refuse a `did:web` DID whose document no request can reach
    (`unservedDidWeb`). Pure, so it is made before the key, the password and
@@ -365,7 +365,12 @@ applyAccountAdd : DataDir d ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountAddRefusal Unit
 applyAccountAdd dir keys account new steps =
   let place = AddPlace { dir = dir, keys = keys, account = account }
-  forEach (step => mapErr (WriteFailed step) (applyStep place new step)) steps
+  forEach
+    (step =>
+      mapErr
+        (message => AddLock (StepFailed step message))
+        (applyStep place new step))
+    steps
 
 applyStep : AddPlace d a ->
   NewAccount ->
@@ -427,17 +432,12 @@ appliedUnderLock : Bool ->
   (AddStep -> <FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result String Unit) ->
   <Clock, FileRead d, FileWrite d, FileRead a, FileWrite a | e> Result AccountAddRefusal AddOutcome
 appliedUnderLock force place verify before apply = do
-  (lock, outcome) <- mapErr AddLockRefused (acquireDataLock force place.dir)
-  () <- mapErr AddLockLost (requireDataLock lock)
+  (lock, outcome) <- mapErr AddLock (acquireBeating force place.dir)
   under <- mapErr
     AddRefusedUnderLock
     (planAccountAdd place.account (observeAccountAdd place verify))
   () <- requireSamePlan before under
-  () <- forEach
-    (step => do
-      () <- mapErr AddLockLost (requireDataLock lock)
-      mapErr (WriteFailed step) (apply step))
-    (addSteps under)
+  _ <- mapErr AddLock (applyBeating lock apply (addSteps under))
   Ok (AddOutcome under outcome)
 
 -- # Rendering
@@ -509,11 +509,5 @@ refusalText _ (GenesisFailed message) =
   "the account's genesis commit could not be built: \{message}"
 refusalText _ (CredentialFailed message) =
   "the account's credential could not be derived: \{message}"
-refusalText _ (AddLockRefused message) = message
 refusalText _ (AddRefusedUnderLock refusal) = refusalText UnderLock refusal
-refusalText _ AddChangedWhileLocking =
-  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-refusalText _ (AddLockLost message) =
-  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
-refusalText _ (WriteFailed step message) =
-  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
+refusalText _ (AddLock fault) = lockFaultMessage stepName fault

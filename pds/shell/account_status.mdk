@@ -49,8 +49,9 @@
    (`accountEntryLinked`, which compares canonical paths); inside it, each
    entry is unlinked first, and only an entry `removeFile` refuses is listed
    as a directory, so a link is removed as a name and its target is never
-   opened. What is not checked: a tombstone made into a link by hand after
-   the commit, which a resumed removal empties as it finds it. -}
+   opened. A resumed delete checks the same of the tombstone it finishes: one
+   made into a link by hand after the commit is refused, since the removal
+   would empty what the link points to. -}
 
 import list.{sort}
 import string.{join, replaceAll}
@@ -67,10 +68,12 @@ import lib.status_progress.{
 }
 import shell.datadir.{DataDir(..), ensureDirIn}
 import shell.dirlock.{
+  LockFault(..),
   LockOutcome,
   RefusedAt(..),
-  acquireDataLock,
-  requireDataLock,
+  acquireBeating,
+  applyBeating,
+  lockFaultMessage,
   writtenClause,
   writtenSentence,
 }
@@ -97,6 +100,7 @@ import shell.layout.{
   tombstoneDid,
   tombstoneDirOf,
   tombstoneEntryOf,
+  tombstoneEntryLinked,
   tombstoneHome,
   tombstonesDirIn,
   tombstonesIn,
@@ -149,6 +153,13 @@ placeDir (DeactivateIn dir) = dir
 placeDir (ActivateIn dir) = dir
 placeDir (DeleteIn dir _) = dir
 
+-- | The status a verb leaves an account in.
+export
+verbStatus : StatusVerb -> StatusValue
+verbStatus Deactivate = StatusDeactivated
+verbStatus Activate = StatusActive
+verbStatus Delete = StatusDeleted
+
 -- | One durable step of a verb, in the order they run.
 public export data StatusStep =
   | WriteStatus StatusProgress
@@ -159,11 +170,12 @@ public export data StatusStep =
   | RemoveSecrets
   deriving (Eq, Debug)
 
-{- | Why a verb cannot run. Each refusal before `StatusLockRefused` is made
-   with nothing written, the lock included; the ones after it leave the lock
-   generation the run took, and `StatusWriteFailed` and `StatusLockLost` the
-   steps before them. `StatusRefusedUnderLock` is a refusal of the plan made
-   under the lock, which says that the lock was written. -}
+{- | Why a verb cannot run. Each refusal before `StatusLock` is made with
+   nothing written, the lock included; `StatusLock` carries a refusal of the
+   lock, and the ones after it leave the lock generation the run took, and
+   `StepFailed` and `LockLostBeforeStep` the steps before them.
+   `StatusRefusedUnderLock` is a refusal of the plan made under the lock,
+   which says that the lock was written. -}
 public export data AccountStatusRefusal =
   | StatusUsage String
   | StatusDataDir String
@@ -178,11 +190,9 @@ public export data AccountStatusRefusal =
   | LastAccount String
   | TombstoneCollision String String
   | LinkedAccount String
-  | StatusLockRefused String
+  | LinkedTombstone String
   | StatusRefusedUnderLock AccountStatusRefusal
-  | StatusChangedWhileLocking
-  | StatusLockLost String
-  | StatusWriteFailed StatusStep String
+  | StatusLock (LockFault StatusStep)
   deriving (Eq, Debug)
 
 {- | What a verb has to do: nothing, because the account is already in the
@@ -222,13 +232,15 @@ public export data StatusObservation = StatusObservation {
 {- | What a delete that stopped partway left in the DID's tombstone: its
    progress, whether the tombstone's own `status` file names `deleted` (T-3
    done, or advanced by a start since), whether anything but `status` is
-   left in it (T-4 not finished), and whether the account's secrets
-   directory is still there (T-5 not finished). -}
+   left in it (T-4 not finished), whether the account's secrets directory is
+   still there (T-5 not finished), and whether the tombstone's entry is a
+   symbolic link rather than a directory. -}
 public export data TombstoneObservation = TombstoneObservation {
   progress : Result String StatusProgress,
   written : Bool,
   content : Bool,
   secrets : Bool,
+  linked : Bool,
 }
 
 -- # The plan
@@ -274,8 +286,8 @@ hostedPlan verb did hosted tombstones o = do
   genesis <- mapErr StatusRefused (observed did "genesis" o.genesis)
   () <- if statusIsOpen current then Err (OpenPlan did "status") else Ok ()
   match verb
-    Deactivate => Ok (transition StatusDeactivated current)
-    Activate => Ok (transition StatusActive current)
+    Deactivate => Ok (transition (verbStatus verb) current)
+    Activate => Ok (transition (verbStatus verb) current)
     Delete => do
       () <- if o.linked then Err (LinkedAccount did) else Ok ()
       () <- if genesisIsOpen genesis then
@@ -341,6 +353,7 @@ resumePlan : String ->
   TombstoneObservation ->
   Result AccountStatusRefusal StatusPlan
 resumePlan did tombstones staged seen = do
+  () <- if seen.linked then Err (LinkedTombstone did) else Ok ()
   progress <- mapErr StatusRefused seen.progress
   () <- if statusIsOpen progress then Err (OpenPlan did "status") else Ok ()
   () <- deleteRefusals did tombstones staged
@@ -408,6 +421,7 @@ observeAccountStatus place did =
           secrets = match place
             DeleteIn _ keys => fileExists (accountSecretsEntryOf keys did)
             _ => False,
+          linked = tombstoneEntryLinked dir did,
         })
         own,
     linked = isSome target && accountEntryLinked dir did,
@@ -455,7 +469,10 @@ applyAccountStatus : StatusPlace d a ->
   <FileRead d, FileWrite d, FileRead a, FileWrite a> Result AccountStatusRefusal Unit
 applyAccountStatus place did steps =
   forEach
-    (step => mapErr (StatusWriteFailed step) (applyStep place did step))
+    (step =>
+      mapErr
+        (message => StatusLock (StepFailed step message))
+        (applyStep place did step))
     steps
 
 -- Only a `delete` plans `RemoveSecrets`, and only its place has a secrets
@@ -513,8 +530,9 @@ removeEntry (DataDir root) name =
 
 {- | Remove `did`'s key and password under `keys`, then their directory, and
    flush `keys` (T-5). A file already gone is a step already done, and one
-   that cannot be removed is refused naming its path; any other name left in
-   the directory is refused, naming it, and never removed. -}
+   that cannot be removed is refused naming its path, as is a directory that
+   cannot be listed or removed; any other name left in the directory is
+   refused, naming it, and never removed. -}
 removeSecrets : DataDir a ->
   String ->
   <FileRead a, FileWrite a> Result String Unit
@@ -525,13 +543,15 @@ removeSecrets (keys@(DataDir root)) did = do
   else do
     () <- removeIfPresent (accountKeyOf keys did)
     () <- removeIfPresent (accountPasswordOf keys did)
-    left <- listDir home
+    left <- mapErr (message => "cannot list \{home}: \{message}") (listDir home)
     () <- match sort left
       [] => Ok ()
       names =>
         Err
           "\{home}/ still holds \{join ", " names}, which a delete does not remove; move it aside and run again"
-    () <- removeDir home
+    () <- mapErr
+      (message => "cannot remove \{home}: \{message}")
+      (removeDir home)
     fsync root
 
 removeIfPresent : (path : String) ->
@@ -566,18 +586,15 @@ runAccountStatus force place did = do
     StatusAlready progress => Ok (StatusUnchanged progress)
     StatusSteps _ _ => do
       (lock, outcome) <- mapErr
-        StatusLockRefused
-        (acquireDataLock force (placeDir place))
-      () <- mapErr StatusLockLost (requireDataLock lock)
+        StatusLock
+        (acquireBeating force (placeDir place))
       under <- mapErr
         StatusRefusedUnderLock
         (planAccountStatus verb did (observeAccountStatus place did))
-      () <- if under == before then Ok () else Err StatusChangedWhileLocking
-      () <- forEach
-        (step => do
-          () <- mapErr StatusLockLost (requireDataLock lock)
-          mapErr (StatusWriteFailed step) (applyStep place did step))
-        (statusSteps under)
+      () <- if under == before then Ok () else Err (StatusLock ChangedUnderLock)
+      _ <- mapErr
+        StatusLock
+        (applyBeating lock (applyStep place did) (statusSteps under))
       Ok (StatusApplied under outcome)
 
 -- # Rendering
@@ -651,11 +668,7 @@ refusalText at (TombstoneCollision did other) =
   "\{did} differs only by case from the deleted account whose tombstone is data/accounts/.deleted/\{other}/; on a case-insensitive filesystem the two tombstones would be one directory. Move that tombstone aside first; \{writtenClause at}"
 refusalText at (LinkedAccount did) =
   "data/accounts/\{did} is a symbolic link, not the account's directory: a delete moves that entry under data/accounts/.deleted/ and then empties it, so it would move the link and remove what it points to. Put the account's directory itself at data/accounts/\{did} in place of the link, then run again; \{writtenClause at}"
-refusalText _ (StatusLockRefused message) = message
+refusalText at (LinkedTombstone did) =
+  "data/accounts/.deleted/\{did} is a symbolic link, not the account's tombstone directory: finishing the delete would remove the content of what it points to. Put the tombstone's own directory at data/accounts/.deleted/\{did} in place of the link, then run again; \{writtenClause at}"
 refusalText _ (StatusRefusedUnderLock refusal) = refusalText UnderLock refusal
-refusalText _ StatusChangedWhileLocking =
-  "data/ changed while this run was taking the data directory's lock (an account was added, removed or changed by another process); nothing but the lock was written. Run again"
-refusalText _ (StatusLockLost message) =
-  "\{message}; stopped before the next write. Run again once the other process is gone: every step is resumable"
-refusalText _ (StatusWriteFailed step message) =
-  "\{stepName step} failed: \{message}. Run again to finish: every step is resumable"
+refusalText _ (StatusLock fault) = lockFaultMessage stepName fault

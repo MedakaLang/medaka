@@ -1441,7 +1441,7 @@ test "I5 control: the right password is answered with its own account, and a ref
       "an unknown identifier is not answered 200",
       expectSatisfies
         "not 200"
-        (text => not (contains "200 OK" text))
+        (text => not (contains okOutcome text))
         (responseOf "unknown handle"),
     ),
   ]
@@ -1488,7 +1488,7 @@ test "did.json at a did:web account's own host: its document with a repository, 
       expectSatisfies
         "200 carrying the account's own id"
         (text =>
-          contains "200 OK" text
+          contains okOutcome text
             && contains "\"id\":\"did:web:other.example\"" text)
         (webAnswer (webHosting True) "other.example"),
     ),
@@ -1616,14 +1616,6 @@ hostingFields bytes = (memberOf "active" bytes, memberOf "status" bytes)
 inactiveFields : (Option Json, Option Json)
 inactiveFields = (Some (JBool False), Some (JString "deactivated"))
 
-writeNsids : List String
-writeNsids = [
-  "com.atproto.repo.createRecord",
-  "com.atproto.repo.putRecord",
-  "com.atproto.repo.deleteRecord",
-  "com.atproto.repo.applyWrites",
-]
-
 test "SB1: a write by a deactivated account is refused AccountDeactivated, runs no handler and persists nothing" =
   let down = downWorld ()
   expectEach
@@ -1646,7 +1638,7 @@ test "SB1: a write by a deactivated account is refused AccountDeactivated, runs 
             expectFalse handled.announce,
           ],
         ))
-      writeNsids)
+      recordWriteRoutes)
 
 test "SB1 control: the same writes by the active account are not refused" =
   let down = downWorld ()
@@ -1932,7 +1924,7 @@ test "SB16: did.json of a deactivated did:web account is served unchanged" =
     expectSatisfies
       "200 carrying the account's own id"
       (text =>
-        contains "200 OK" text
+        contains okOutcome text
           && contains "\"id\":\"did:web:other.example\"" text)
       (webAnswer down "other.example"),
     expectEqual
@@ -1948,7 +1940,7 @@ test "SB17: atproto-did of a deactivated account is served unchanged" =
           hosting
           (getWire "/.well-known/atproto-did" ["Host: \{bob.handleName}"]))
   expectAll [
-    expectSatisfies "200" (contains "200 OK") (atHandle (downWorld ())),
+    expectSatisfies "200" (contains okOutcome) (atHandle (downWorld ())),
     expectEqual (atHandle (world ())) (atHandle (downWorld ())),
   ]
 

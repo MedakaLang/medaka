@@ -320,13 +320,12 @@ syncIdentityFrame seq time did handle =
 
    This is a wider set than `lib.hosting`'s `AccountStatus`, which is what a
    hosted account can be: a deleted account is no longer hosted, yet its last
-   event states `deleted`. `takendown` and `suspended` are moderation states
-   this server never reaches; they are here because the lexicon lists them and
-   the reference's own corpus row grades the shape. -}
+   event states `deleted`. `takendown` is a moderation state this server
+   never reaches; it is here because the reference's own corpus row grades
+   its shape (`pds/test/activation_event_vectors_main.mdk`). -}
 public export data AccountEventStatus =
   | EventActive
   | EventTakendown
-  | EventSuspended
   | EventDeactivated
   | EventDeleted
   deriving (Eq, Debug)
@@ -338,14 +337,15 @@ eventStatusOf Active = EventActive
 eventStatusOf Deactivated = EventDeactivated
 
 {- | The `status` text the lexicon spells for an event status, or `None` for an
-   active account, which states no `status`. This is the one place the wire
-   words are spelled: the `#account` body, a listing row and a session output
-   all take theirs from here. -}
+   active account, which states no `status`. This is the one place the
+   lexicon's words are spelled: the `#account` body, a listing row and a
+   session output all take theirs from here. The `status` file's own words
+   are `lib.status_progress.statusWord`'s, and a status reaches an event
+   status by constructor (`pds/shell/genesis.mdk`), never through text. -}
 export
 accountEventStatusText : AccountEventStatus -> Option String
 accountEventStatusText EventActive = None
 accountEventStatusText EventTakendown = Some "takendown"
-accountEventStatusText EventSuspended = Some "suspended"
 accountEventStatusText EventDeactivated = Some "deactivated"
 accountEventStatusText EventDeleted = Some "deleted"
 
