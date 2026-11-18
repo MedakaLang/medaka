@@ -68,7 +68,6 @@ import shell.account_export.{
   ExportRefusal(..),
   ExportSource(..),
   ExportStep(..),
-  ExportsState(..),
   KeyState(..),
   accountExportRefusalMessage,
   applyAccountExport,
@@ -82,6 +81,7 @@ import shell.blobfile.{blobFileWrite}
 import shell.datadir.{DataDir, EntryKind(..), dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.layout.{
+  ExportsState(..),
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
