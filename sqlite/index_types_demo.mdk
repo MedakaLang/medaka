@@ -57,7 +57,7 @@ main = match args ()
 run : String -> <Stdout, FileRead, FileWrite> Unit
 run out =
   let res = do
-    img <- mapErr display (buildTableWithIndexes mixedSchema mixedRows indexes)
+    img <- buildTableWithIndexes mixedSchema mixedRows indexes
     commit out img
   match res
     Err e => println "Error: \{e}"

@@ -37,9 +37,9 @@ fixture = do
   bytes <- buildDatabaseMulti [("b", createSql, Some 0, rows)]
   fromBytes bytes
 
-q : String -> Result String (List (List Cell))
+q : String -> Result DbError (List (List Cell))
 q sql = do
-  d <- mapErr display fixture
+  d <- fixture
   queryString d sql tCells
 
 test "BLOB equality matches content, not length" = expectAll [

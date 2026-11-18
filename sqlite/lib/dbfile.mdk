@@ -6,7 +6,7 @@
 --
 --   * `load` reads the file and parses it with `fromBytes`.
 --   * `commit` replaces the file with a new image, atomically.
---   * `transact` is `load`, then a PURE step `Db -> Result String (Db, a)`, then
+--   * `transact` is `load`, then a PURE step `Db -> Result DbError (Db, a)`, then
 --     `commit`.  The step's own type carries no row, so a step cannot perform
 --     anything: the file is touched only here, and only once.
 --
@@ -61,15 +61,18 @@
 import bytes.{Bytes, fromArray, toArray}
 import string.{endsWith, startsWith}
 import lib.sqlite.{Db, fromBytes, emptyDb, dbBytes}
+import lib.dberror.{DbError(..)}
 
 -- | Read and parse the database at `path`.  A missing or unreadable file is
---   `Err "readFileBytes: <host message>"`; nothing is created.
+--   `Err (IoError "readFileBytes: <host message>")`; nothing is created.
 export
-load : (path : String) -> <FileRead path> Result String Db
+load : (path : String) -> <FileRead path> Result DbError Db
 load path = do
-  raw <- mapErr (e => "readFileBytes: \{e}") (readFileBytes path)
-  bytes <- toResult "readFileBytes: an element outside 0..255" (fromArray raw)
-  mapErr display (fromBytes bytes)
+  raw <- mapErr (e => IoError "readFileBytes: \{e}") (readFileBytes path)
+  bytes <- toResult
+    (Internal "readFileBytes: an element outside 0..255")
+    (fromArray raw)
+  fromBytes bytes
 
 -- | Replace the file at `path` with `img`: staged, flushed, then renamed over
 --   the path.  The checks run BEFORE anything is staged, so a refusal touches
@@ -81,7 +84,7 @@ load path = do
 export
 commit : (path : String @FileWrite*) ->
   Bytes ->
-  <FileRead path, FileWrite path> Result String Unit
+  <FileRead path, FileWrite path> Result DbError Unit
 commit path img = do
   _ <- refuseUnusableName path
   _ <- checkTarget path
@@ -92,19 +95,20 @@ commit path img = do
   swapIn path
 
 -- Prefix a host error with what failed, so it names the file.
-named : String -> Result String a -> Result String a
-named path r = mapErr (e => "cannot commit \{path}: \{e}") r
+named : String -> Result String a -> Result DbError a
+named path r = mapErr (e => IoError "cannot commit \{path}: \{e}") r
 
 -- A path that ends in a slash names a directory, never a database; one that
 -- ends in the staging suffix would be discarded as a leftover by the next write
 -- to its sibling.
-refuseUnusableName : String -> Result String Unit
+refuseUnusableName : String -> Result DbError Unit
 refuseUnusableName path =
   if endsWith "/" path then
-    Err "cannot commit: \{path} is not a file name"
+    Err (Unsupported "cannot commit: \{path} is not a file name")
   else if endsWith ".medaka-staged" path then
     Err
-      "cannot commit: \{path} ends in the reserved staging suffix .medaka-staged"
+      (Unsupported
+        "cannot commit: \{path} ends in the reserved staging suffix .medaka-staged")
   else
     Ok ()
 
@@ -112,34 +116,37 @@ refuseUnusableName path =
 -- empty (so the link test below sees a file).  Opening for append writes
 -- nothing and changes neither bytes nor mtime.
 checkTarget : (path : String @FileWrite*) ->
-  <FileRead path, FileWrite path> Result String Unit
+  <FileRead path, FileWrite path> Result DbError Unit
 checkTarget path = do
   _ <- if fileExists path then requireRegular path else Ok ()
   named path (appendFile path "")
 
 requireRegular : (path : String @FileWrite*) ->
-  <FileRead path> Result String Unit
+  <FileRead path> Result DbError Unit
 requireRegular path = match statFile path
-  Err e => Err "cannot commit \{path}: \{e}"
+  Err e => Err (IoError "cannot commit \{path}: \{e}")
   Ok (_, _, isRegular, _) =>
     if isRegular then
       Ok ()
     else
-      Err "cannot commit: \{path} is not a regular file"
+      Err (IoError "cannot commit: \{path} is not a regular file")
 
 -- `canonicalizePath` answers its input unchanged when it cannot resolve a path,
 -- so a result that is not absolute is no evidence: refuse.  A path that is a
 -- link to its own staged name would have its target deleted as a leftover, so
 -- that is refused here too, before anything is removed.
-checkNotLink : (path : String @FileWrite*) -> <FileRead path> Result String Unit
+checkNotLink : (path : String @FileWrite*) ->
+  <FileRead path> Result DbError Unit
 checkNotLink path =
   let staged = "\{path}.medaka-staged"
   let resolved = canonicalizePath path
   if not (startsWith "/" resolved) then
-    Err "cannot commit: \{path} cannot be resolved to an absolute path"
+    Err
+      (IoError "cannot commit: \{path} cannot be resolved to an absolute path")
   else if fileExists staged && canonicalizePath staged == resolved then
     Err
-      "cannot commit: \{path} and its staging name \{staged} are the same file"
+      (Unsupported
+        "cannot commit: \{path} and its staging name \{staged} are the same file")
   else
     Ok ()
 
@@ -147,7 +154,7 @@ checkNotLink path =
 -- that name is unlinked, never followed).  A failed removal is not an error:
 -- the write that follows reports a staging name it cannot use.
 dropLeftover : (path : String @FileWrite*) ->
-  <FileWrite path> Result String Unit
+  <FileWrite path> Result DbError Unit
 dropLeftover path = removeStagedThen path (Ok ())
 
 -- Write the image to the staged file at the target's mode and flush it; a
@@ -155,10 +162,10 @@ dropLeftover path = removeStagedThen path (Ok ())
 stageImage : (path : String @FileWrite*) ->
   Int ->
   Array Int ->
-  <FileRead path, FileWrite path> Result String Unit
+  <FileRead path, FileWrite path> Result DbError Unit
 stageImage path mode img = match fillStaged path mode img
   Ok _ => Ok ()
-  Err e => removeStagedThen path (Err "cannot commit \{path}: \{e}")
+  Err e => removeStagedThen path (Err (IoError "cannot commit \{path}: \{e}"))
 
 fillStaged : (path : String @FileWrite*) ->
   Int ->
@@ -176,7 +183,7 @@ fillStaged path mode img =
 -- (a link would put it beside the link's target).  Both resolutions must be
 -- absolute, or the comparison proves nothing.
 swapIn : (path : String @FileWrite*) ->
-  <FileRead path, FileWrite path> Result String Unit
+  <FileRead path, FileWrite path> Result DbError Unit
 swapIn path =
   let staged = "\{path}.medaka-staged"
   let resolvedPath = canonicalizePath path
@@ -184,19 +191,23 @@ swapIn path =
   if not (startsWith "/" resolvedPath && startsWith "/" resolvedStaged) then
     removeStagedThen
       path
-      (Err "cannot commit: \{path} cannot be resolved to an absolute path")
+      (Err
+        (IoError
+          "cannot commit: \{path} cannot be resolved to an absolute path"))
   else if resolvedStaged /= "\{resolvedPath}.medaka-staged" then
-    removeStagedThen path (Err "cannot commit: \{path} is a symbolic link")
+    removeStagedThen
+      path
+      (Err (Unsupported "cannot commit: \{path} is a symbolic link"))
   else match rename staged path
     Ok _ => Ok ()
-    Err e => removeStagedThen path (Err "cannot commit \{path}: \{e}")
+    Err e => removeStagedThen path (Err (IoError "cannot commit \{path}: \{e}"))
 
 -- Remove the staged file, then answer `r` (a failed removal does not hide `r`).
 -- The one-arm match is the sequencing: `removeFile`'s result is dropped on
 -- purpose, and no stdlib combinator runs an effect and keeps another value.
 removeStagedThen : (path : String @FileWrite*) ->
-  Result String Unit ->
-  <FileWrite path> Result String Unit
+  Result DbError Unit ->
+  <FileWrite path> Result DbError Unit
 removeStagedThen path r =
   let staged = "\{path}.medaka-staged"
   match removeFile staged
@@ -214,8 +225,8 @@ removeStagedThen path r =
 --   * Otherwise the new image is committed once.
 export
 transact : (path : String @FileWrite*) ->
-  (Db -> Result String (Db, a)) ->
-  <FileRead path, FileWrite path> Result String a
+  (Db -> Result DbError (Db, a)) ->
+  <FileRead path, FileWrite path> Result DbError a
 transact path step = do
   _ <- refuseUnusableName path
   db <- loadOrEmpty path
@@ -223,12 +234,12 @@ transact path step = do
   _ <- commitChanged path db next
   Ok out
 
-loadOrEmpty : (path : String @FileWrite*) -> <FileRead path> Result String Db
+loadOrEmpty : (path : String @FileWrite*) -> <FileRead path> Result DbError Db
 loadOrEmpty path = if fileExists path then load path else Ok emptyDb
 
 commitChanged : (path : String @FileWrite*) ->
   Db ->
   Db ->
-  <FileRead path, FileWrite path> Result String Unit
+  <FileRead path, FileWrite path> Result DbError Unit
 commitChanged path before after =
   if dbBytes after == dbBytes before then Ok () else commit path (dbBytes after)

@@ -127,6 +127,7 @@ import lib.sqltoken.{
   stringQualified,
   quoteName,
 }
+import lib.dberror.{DbError(..)}
 import lib.select.{
   SqlExpr(..),
   Compound,
@@ -232,10 +233,10 @@ subqueryParser = defer
 -- Trailing garbage is rejected rather than silently ignored:
 --
 -- > parseSqlExpr "a = 1 bogus"
--- Err "expected end of input at 6"
+-- Err (SqlError "expected end of input at 6")
 export
-parseSqlExpr : String -> Result String SqlExpr
-parseSqlExpr s = runParser topLevel s
+parseSqlExpr : String -> Result DbError SqlExpr
+parseSqlExpr s = mapErr SqlError (runParser topLevel s)
 
 -- The whole-input parser: skip leading space, parse an expression, demand EOF.
 topLevel : Parser SqlExpr

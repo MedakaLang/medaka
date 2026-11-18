@@ -12,7 +12,7 @@
 
 import test.{Expectation, expectEqual, expectAll, fail, pass}
 import string.{repeat}
-import lib.dberror.{DbError}
+import lib.dberror.{DbError(..)}
 import lib.dbwriter.{buildDatabaseMulti}
 import lib.header.{headerPageSize}
 import lib.sqlite.{
@@ -73,11 +73,11 @@ hdrOffsetFor db pageNum =
   let base = (pageNum - 1) * ps
   if pageNum == 1 then base + 100 else base
 
-rootPageType : Result String Int
+rootPageType : Result DbError Int
 rootPageType = do
-  db <- mapErr display fixture
-  table <- mapErr display (findTable db tableName)
-  pageType (dbBytes db) (hdrOffsetFor db (tableRootPage table))
+  db <- fixture
+  table <- findTable db tableName
+  mapErr Corrupt (pageType (dbBytes db) (hdrOffsetFor db (tableRootPage table)))
 
 test "rowid seek fixture: root page is a real table-interior page (0x05)" =
   expectEqual (Ok pageTableInterior) rootPageType

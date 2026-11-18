@@ -49,9 +49,7 @@ run : Int -> String -> <Stdout, FileRead, FileWrite> Unit
 run n out =
   let rows = numsRows 1 n []
   let res = do
-    img <- mapErr
-      display
-      (buildTableWithIndexes numsSchema rows [("idx_v", "v")])
+    img <- buildTableWithIndexes numsSchema rows [("idx_v", "v")]
     commit out img
   match res
     Err e => println "Error: \{e}"

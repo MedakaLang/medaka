@@ -30,7 +30,7 @@ runDelete path table col op val =
     "gt" => eGt (eColInt col) (eLitI val)
     "ge" => eGe (eColInt col) (eLitI val)
     _ => eEq (eColInt col) (eLitI val)
-  match transact path (db => mapErr display (delete db table expr))
+  match transact path (db => delete db table expr)
     Err e => println "Error: \{e}"
     Ok n => println "deleted \{n} rows"
 

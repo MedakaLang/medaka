@@ -12,12 +12,13 @@
 
 import lib.dbfile.{transact}
 import lib.sqlite.{Db}
+import lib.dberror.{DbError}
 
 -- ERROR: the step prints.
-step : Db -> <Stdout> Result String (Db, Unit)
+step : Db -> <Stdout> Result DbError (Db, Unit)
 step db =
   println "stepping"
   Ok (db, ())
 
-main : <FileRead "notes.db*", FileWrite "notes.db*"> Result String Unit
+main : <FileRead "notes.db*", FileWrite "notes.db*"> Result DbError Unit
 main = transact "notes.db" step

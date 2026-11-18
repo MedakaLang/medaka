@@ -114,8 +114,8 @@ test "a builder image of one table round-trips through fromBytes and the catalog
       [CInt 2, CText "bob"],
       [CInt 3, CText "cy"],
     ]) (do
-      img <- mapErr display builtImage
-      d <- mapErr display (fromBytes img)
+      img <- builtImage
+      d <- fromBytes img
       queryString d "SELECT id, name FROM t ORDER BY id" tCells),
     expectEqual (Ok 1) (do
       img <- builtImage

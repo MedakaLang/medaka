@@ -6,11 +6,11 @@
 --
 -- Run: `medaka test test/engine_test.mdk` from the sqlite root.
 
-import test.{expectAll, expectEqual, expectErrContains}
+import test.{expectAll, expectEqual}
 import list.{take, sort}
 import string.{toLower}
-import test.dbfix.{engineErrOn}
-import lib.catalog.{readCreateTable, tableNamed}
+import test.dbfix.{engineErrOn, expectErrClass}
+import lib.catalog.{Table, readCreateTable, tableNamed}
 import lib.dberror.{DbError(..), resultCode}
 import lib.dbwriter.{
   buildDatabase,
@@ -23,9 +23,10 @@ import lib.mutate.{insert, update, delete, createTable, assign}
 import lib.recordfmt.{Cell(..), Collation(..)}
 import lib.rowtype.{tCells}
 import lib.select.{SetOp(..), applySetOp, eColInt, eLitI, eLitT, eEq}
-import lib.sqlexec.{ExecOut, outChanged, outRows, run}
+import lib.sqlexec.{ExecOut, constCell, outChanged, outRows, run}
+import lib.sqlparse.{parseSqlExpr}
 import lib.sqlite.{Db, dbBytes, dbCatalog, emptyDb, fromBytes}
-import lib.sqlstmt.{parseStmt, queryString}
+import lib.sqlstmt.{parseQuery, parseSelect, parseStmt, queryString}
 
 usersSql : String
 usersSql = "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)"
@@ -81,24 +82,28 @@ unreadableDb = do
   fromBytes img
 
 -- The rows of a table of `db`, read back through the catalog and the engine.
-rowsOf : String -> Db -> Result String (List (List Cell))
+rowsOf : String -> Db -> Result DbError (List (List Cell))
 rowsOf table db = queryString db "SELECT * FROM \{table} ORDER BY 1" tCells
 
 -- The verb's changed-row count and the rows of `table` afterwards.
 afterVerb : String ->
   Result DbError (Db, Int) ->
-  Result String (Int, List (List Cell))
+  Result DbError (Int, List (List Cell))
 afterVerb table result = do
-  (next, n) <- mapErr display result
+  (next, n) <- result
   rows <- rowsOf table next
   Ok (n, rows)
 
-whenUsers : (Db -> Result String a) -> Result String a
-whenUsers f = flatMap f (mapErr display usersDb)
+whenUsers : (Db -> Result DbError a) -> Result DbError a
+whenUsers f = flatMap f usersDb
 
--- A refusal's text, with the `Db` dropped (it has no `Debug`).
-refusal : Result DbError (Db, Int) -> Result String Unit
-refusal r = mapErr display (map (_ => ()) r)
+-- A refusal with the `Db` dropped (it has no `Debug`).
+refusal : Result DbError (Db, Int) -> Result DbError Unit
+refusal r = map (_ => ()) r
+
+-- A table read from its CREATE text, as the fixtures of a verb want it.
+tableOf : String -> Result DbError Table
+tableOf ddl = mapErr SqlError (readCreateTable ddl)
 
 -- The class and text a write refused with, on `usersDb`; `None` when it ran.
 writeErr : (Db -> Result DbError (Db, Int)) -> Option DbError
@@ -157,7 +162,8 @@ test "delete removes the matching rows" =
       afterVerb "users" (delete db "users" (eEq (eColInt "id") (eLitI 1)))))
 
 test "a verb on a table the Db lacks is an Err naming it" =
-  expectErrContains
+  expectErrClass
+    SqlError
     "table not found: nope"
     (whenUsers (db => refusal (insert db "nope" None [[CInt 1]])))
 
@@ -218,7 +224,8 @@ test "the builders' refusals carry their text" =
     (buildTable pairSchema [[CInt 1]])
 
 test "delete on a table the Db lacks is an Err naming it" =
-  expectErrContains
+  expectErrClass
+    SqlError
     "table not found"
     (whenUsers (db =>
       refusal (delete db "ghost" (eEq (eColInt "id") (eLitI 1)))))
@@ -229,32 +236,33 @@ test "createTable on emptyDb gives a database holding one empty table" =
     (map
       (db => rowsOf "t" db)
       (do
-        t <- readCreateTable "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
-        mapErr display (createTable emptyDb t)))
+        t <- tableOf "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
+        createTable emptyDb t))
 
 test "createTable of a name the Db holds is an Err" =
-  expectErrContains
+  expectErrClass
+    SqlError
     "already exists"
     (whenUsers (db => do
-      t <- readCreateTable "CREATE TABLE Users(a)"
-      map (_ => 0) (mapErr display (createTable db t))))
+      t <- tableOf "CREATE TABLE Users(a)"
+      map (_ => 0) (createTable db t)))
 
-test "createTable refuses a table with a write blocker" = expectErrContains
+test "createTable refuses a table with a write blocker" = expectErrClass
+  Unsupported
   "DEFAULT"
   (do
-    t <- readCreateTable
-      "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
-    map (_ => 0) (mapErr display (createTable emptyDb t)))
+    t <- tableOf "CREATE TABLE t(a INTEGER PRIMARY KEY, b TEXT DEFAULT 'x')"
+    map (_ => 0) (createTable emptyDb t))
 
 -- ── Refusals: every verb, every kind of refused database ────────────────────
 
 -- Whether each verb refused the database, named by the verb.
 allVerbsRefuse : String ->
   Result DbError Db ->
-  Result String (List (String, Bool))
+  Result DbError (List (String, Bool))
 allVerbsRefuse table made = do
-  db <- mapErr display made
-  t <- readCreateTable "CREATE TABLE fresh(a)"
+  db <- made
+  t <- tableOf "CREATE TABLE fresh(a)"
   Ok [
     ("insert", isErr (refusal (insert db table None [[CInt 9, CText "x"]]))),
     (
@@ -292,7 +300,7 @@ test "a database holding an unreadable table is refused by every verb" =
 
 -- ── run: a parsed statement on a value ──────────────────────────────────────
 
-runOut : String -> Db -> Result String (Db, ExecOut)
+runOut : String -> Db -> Result DbError (Db, ExecOut)
 runOut sql db = do
   st <- parseStmt sql
   run db st
@@ -322,7 +330,7 @@ test "run CREATE TABLE on emptyDb yields a Db the catalog reads" = expectEqual
     (next, _) <- runOut
       "CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)"
       emptyDb
-    mapErr display (map (_ => True) (tableNamed (dbCatalog next) "T")))
+    map (_ => True) (tableNamed (dbCatalog next) "T"))
 
 test "run reports the changed-row count" =
   expectEqual
@@ -333,9 +341,10 @@ test "run reports the changed-row count" =
       Ok [outChanged a, outChanged b]))
 
 test "run refuses what the verb refuses" =
-  expectErrContains
+  expectErrClass
+    Unsupported
     "cannot mutate"
-    (mapErr display indexedDb
+    (indexedDb
       |> flatMap (db => runOut "INSERT INTO users VALUES (9, 'x')" db)
       |> map (_ => ()))
 
@@ -381,10 +390,10 @@ test "a seek through an index naming a missing rowid is Corrupt and the query re
       (map (seekCount "b" (CText "x")) corruptIndexDb),
     expectEqual (Ok (Ok None)) (map (seekCount "a" (CInt 1)) corruptIndexDb),
     expectEqual
-      (Err "index points at rowid 9, which table 't' has no row for")
+      (Err (Corrupt "index points at rowid 9, which table 't' has no row for"))
       (flatMap
         (db => queryString db "SELECT a FROM t WHERE b = 'y'" tCells)
-        (mapErr display corruptIndexDb)),
+        corruptIndexDb),
   ]
 
 -- The planner no longer flattens the seek's refusal: the engine answers it
@@ -421,9 +430,9 @@ compoundDb = do
   fromBytes img
 
 -- The one text column of each row; a statement here selects one text column.
-compoundTexts : String -> Result String (List String)
+compoundTexts : String -> Result DbError (List String)
 compoundTexts sql = do
-  db <- mapErr display compoundDb
+  db <- compoundDb
   rows <- queryString db sql tCells
   Ok (flatMap textsOfRow rows)
 
@@ -433,7 +442,7 @@ textsOfRow _ = ["?"]
 
 -- Which of a set of values equal under NOCASE a result shows is the engine's
 -- choice, so those rows compare the answer folded to lower case.
-foldedTexts : String -> Result String (List String)
+foldedTexts : String -> Result DbError (List String)
 foldedTexts sql = map (map toLower) (compoundTexts sql)
 
 test "compound: UNION dedups and ORDER BY sorts under the first arm's NOCASE" =
@@ -505,7 +514,8 @@ test "compound: a column arm without a collation stops the search, and arms that
 -- compares by is refused; `sqlite3` answers it with a member of each class of
 -- equal rows that depends on the plan.
 test "compound: IN over arms that differ in collation is refused" =
-  expectErrContains
+  expectErrClass
+    Unsupported
     "differ in collation or affinity"
     (compoundTexts
       "SELECT a FROM t WHERE 'a' IN (SELECT a FROM t UNION SELECT p FROM t)")
@@ -532,9 +542,9 @@ dottedDb = do
   ]
   fromBytes img
 
-dottedInts : String -> Result String (List Int)
+dottedInts : String -> Result DbError (List Int)
 dottedInts sql = do
-  db <- mapErr display dottedDb
+  db <- dottedDb
   rows <- queryString db sql tCells
   Ok (flatMap intsOfRow rows)
 
@@ -543,7 +553,8 @@ intsOfRow [CInt n] = [n]
 intsOfRow _ = [-1]
 
 test "compound: a qualified ORDER BY term never names an output column spelled like it" =
-  expectErrContains
+  expectErrClass
+    SqlError
     "t.x"
     (map
       (_ => ())
@@ -587,7 +598,55 @@ test "applySetOp: the collation list decides which rows are equal" =
 
 -- A `SELECT *` over groups would print the group keys alone: it is refused.
 test "SELECT * with GROUP BY is refused, naming the star" =
-  expectErrContains
+  expectErrClass
+    Unsupported
     "SELECT * cannot be used with GROUP BY"
     (whenUsers (db =>
       map (_ => ()) (queryString db "SELECT * FROM users GROUP BY id" tCells)))
+
+-- ── The statement layer answers the class too ───────────────────────────────
+
+-- Every refusal at parse is a `SqlError`, the grammar's own and the CREATE
+-- TABLE this library reads and declines to write (`sqlite3` runs it).
+test "a statement the parser refuses is a SqlError" = expectAll [
+  expectEqual
+    (Err (SqlError "expected keyword 'VALUES' at 14"))
+    (map (_ => ()) (parseStmt "INSERT INTO t SELECT a FROM u")),
+  expectEqual
+    (Err (SqlError "unsupported SQL: 'bogus' at 33"))
+    (map (_ => ()) (parseSelect "SELECT * FROM t WHERE a = 1 bogus")),
+  expectEqual
+    (Err (SqlError "unsupported SQL: 'UNION' at 31"))
+    (map (_ => ()) (parseSelect "SELECT DISTINCT a FROM t UNION SELECT 1")),
+  expectEqual (Err 1) (mapErr resultCode (map (_ => ()) (parseQuery "SELECT"))),
+  expectEqual (Err 1) (mapErr resultCode (map (_ => ()) (parseSqlExpr "a ="))),
+  expectEqual
+    (Err (SqlError "COLLATE on column 'a' at 37"))
+    (map (_ => ()) (parseStmt "CREATE TABLE q(a TEXT COLLATE NOCASE)")),
+]
+
+valuesOf : String -> Result DbError Cell
+valuesOf text = flatMap constCell (parseSqlExpr text)
+
+-- Only a column (or an operator `VALUES` cannot fold) is "not a constant
+-- expression"; a refusal of another class keeps its class and its text.
+test "a VALUES expression that is not constant is a SqlError, another refusal keeps its class" = expectAll
+  [
+    expectEqual (Ok (CInt 6)) (valuesOf "2 * 3"),
+    expectEqual
+      (Err
+        (SqlError
+          "VALUES: 'a' is not a constant expression — a column reference cannot appear in an INSERT's VALUES"))
+      (valuesOf "a"),
+    expectEqual
+      (Err (Unsupported "compilePred: operand must be a column or literal"))
+      (valuesOf "1 = 1"),
+  ]
+
+-- `queryString` cannot dedup decoded rows: a valid statement it declines.
+test "queryString declines SELECT DISTINCT as Unsupported" =
+  expectErrClass
+    Unsupported
+    "queryStringDistinct"
+    (whenUsers (db =>
+      map (_ => ()) (queryString db "SELECT DISTINCT name FROM users" tCells)))
