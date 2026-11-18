@@ -37,7 +37,11 @@ import lib.addressing.{UnservedDidWeb(..)}
 import lib.cid.{Cid, cidForRaw, cidToBytes, cidToString}
 import lib.credential.{CredentialRecord, credentialFromParts}
 import lib.dagcbor.{DagCbor(..)}
-import lib.genesis_progress.{GenesisProgress, genesisComplete}
+import lib.genesis_progress.{
+  GenesisProgress,
+  genesisComplete,
+  genesisUnplanned,
+}
 import lib.hosting.{Account, accountDid}
 import lib.pbkdf2.{Kdf}
 import lib.repo.{
@@ -1317,6 +1321,82 @@ test "RS1 to RS8: an interruption after each durable step leaves every hosted ac
               after,
           ))
           (zip [0..=4] seen)))
+
+-- An import into a fresh `root` stopped inside the stager (RS6): every step
+-- but the commit applied.
+stagedImportAt : String ->
+  String ->
+  <Clock, Exec, FileRead, FileWrite> Result String Unit
+stagedImportAt scratch root = do
+  () <- freshFrom scratch root
+  let observed =
+    observeAccountImport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      didImported
+  source <- match observed.bundle
+    Ok given => Ok given
+    Err fault => Err (debug fault)
+  mapErr
+    debug
+    (applyAccountImport
+      (dataOf root)
+      (keysOf root)
+      (exportsAt root)
+      source
+      (filter (/= CommitImportedAccount) freshSteps))
+
+-- The bundle under `root` without its preferences and its blobs.
+bundleWithoutOptional : String -> <Exec> Result String Unit
+bundleWithoutOptional root = run "rm" [
+  "-rf",
+  "\{bundleHomeAt root}/preferences",
+  "\{bundleHomeAt root}/blobs",
+]
+
+test "RS6 over a changed bundle: a re-run hosts the bundle as it is then, never preferences or blobs an interrupted run staged" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let reference = "\{scratch}/reference"
+    () <- freshFrom scratch reference
+    () <- bundleWithoutOptional reference
+    _ <- mapErr debug (importOf reference didImported)
+    expected <- treeRowsSansLock reference
+    let root = "\{scratch}/rerun"
+    () <- stagedImportAt scratch root
+    () <- bundleWithoutOptional root
+    rerun <- mapErr debug (importOf root didImported)
+    rows <- treeRowsSansLock root
+    names <- listDir (homeAt root)
+    Ok (expected, stepsOf rerun, rows, sort names))
+    Err message => fail message
+    Ok (expected, steps, rows, names) => expectAll [
+      expectEqual [StageImportedAccount, CommitImportedAccount] steps,
+      expectEqual
+        ["blocks", "credential", "genesis", "handle", "head", "status"]
+        names,
+      expectEqual expected rows,
+    ])
+
+test "RS6, then add: an account added over an interrupted import is a created account, with no status or preferences the import staged" = expectInScratch
+  (scratch => match (do
+    () <- baseAt "\{scratch}/base"
+    let root = "\{scratch}/added"
+    () <- stagedImportAt scratch root
+    () <- writeFilePrivate "\{secretsAt root}/password" "written by hand\n"
+    _ <- mapErr debug (addOver root)
+    names <- listDir (homeAt root)
+    genesis <- readGenesisProgress (accountDataDir (dataOf root) importer)
+    Ok (sort names, genesis))
+    Err message => fail message
+    Ok facts =>
+      expectEqual
+        (
+          ["blocks", "credential", "genesis", "handle", "head"],
+          genesisUnplanned,
+        )
+        facts)
 
 -- `account add` of the imported DID over `root`, with its secrets as they are.
 addOver : String ->
