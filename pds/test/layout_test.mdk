@@ -47,6 +47,8 @@ import shell.blockfile.{shardName}
 import shell.datadir.{DataDir(..), dataDirAt, requireRegularIn}
 import shell.persist.{persistLoad, persistLoadPreferences}
 import shell.layout.{
+  ExportsState(..),
+  KeyFile(..),
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
@@ -56,8 +58,11 @@ import shell.layout.{
   accountSecretsDir,
   bundleShapeRefusal,
   createAccount,
+  exportsStateIn,
   hostedAccounts,
+  keyFileIn,
   listingRefusalMessage,
+  passwordBeside,
   readIfPresent,
   readLayout,
   stageBundleDirs,
@@ -735,4 +740,44 @@ test "readIfPresent answers a file's text, None for a name the listing lacks, an
     expectErrContains "\{dir}/dangling: unreadable" (do
       () <- run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
       discard (readIfPresent (dataDirAt dir) "dangling")),
+  ])
+
+test "exportsStateIn is ready at 0700 and narrower, over at a wider mode, and absent for a name that is not a directory" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [ExportsReady, ExportsReady, ExportsOver 493]) (do
+      () <- forEach
+        (name => mkdirAll "\{dir}/\{name}")
+        ["own", "narrow", "wide"]
+      () <- run "chmod" ["0700", "\{dir}/own"]
+      () <- run "chmod" ["0500", "\{dir}/narrow"]
+      () <- run "chmod" ["0755", "\{dir}/wide"]
+      Ok
+        (map
+          (name => exportsStateIn (dataDirAt "\{dir}/\{name}"))
+          ["own", "narrow", "wide"])),
+    expectEqual (Ok [True, True]) (do
+      () <- writeFile "\{dir}/file" "x"
+      Ok
+        (map
+          (name => match exportsStateIn (dataDirAt "\{dir}/\{name}")
+            ExportsAbsent _ => True
+            _ => False)
+          ["file", "nowhere"])),
+  ])
+
+test "keyFileIn and passwordBeside grade the secrets directory from its listing: absent, regular, and an entry that is neither" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok (KeyFileAbsent, False)) (do
+      () <- mkdirAll "\{dir}/\{didA}"
+      Ok (keyFileIn (dataDirAt dir) didA, passwordBeside (dataDirAt dir) didA)),
+    expectEqual (Ok (KeyFileRegular, True)) (do
+      () <- writeFile "\{dir}/\{didA}/key.hex" "00\n"
+      () <- writeFile "\{dir}/\{didA}/password" "pw\n"
+      Ok (keyFileIn (dataDirAt dir) didA, passwordBeside (dataDirAt dir) didA)),
+    expectEqual (Ok (
+      KeyFileRefused "\{dir}/\{didB}/key.hex is not a regular file",
+      False,
+    )) (do
+      () <- mkdirAll "\{dir}/\{didB}/key.hex"
+      Ok (keyFileIn (dataDirAt dir) didB, passwordBeside (dataDirAt dir) didB)),
   ])

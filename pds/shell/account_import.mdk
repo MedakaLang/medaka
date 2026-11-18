@@ -52,7 +52,6 @@
 
 import bytes as B
 import bytes.{Bytes}
-import io.{isPrivateMode}
 import json.{Json}
 import lib.addressing.{
   UnservedDidWeb,
@@ -113,6 +112,8 @@ import shell.eventlog.{eventLogStaged}
 import shell.layout.{
   AccountCollision(..),
   AccountState(..),
+  ExportsState(..),
+  KeyFile(..),
   Layout(..),
   ListingRefusal(..),
   Tombstone,
@@ -128,10 +129,16 @@ import shell.layout.{
   bundleSecretsDir,
   bundleShapeRefusal,
   commitAccount,
+  exportsAbsentMessage,
+  exportsInstallCommand,
+  exportsOverMessage,
+  exportsStateIn,
   hostedAccounts,
+  keyFileIn,
+  keyFileName,
   layoutNames,
   listingRefusalMessage,
-  octalMode,
+  passwordBeside,
   readHexBytes,
   readIfPresent,
   readLayout,
@@ -140,6 +147,7 @@ import shell.layout.{
   sameDidIn,
   stageAccount,
   stagedAccountBlocker,
+  stagingBlockedMessage,
   statusName,
   tombstoneDid,
   tombstonesIn,
@@ -254,7 +262,7 @@ public export data ImportObservation = ImportObservation {
   tombstones : Result ListingRefusal (List (String, Bool)),
   staged : Bool,
   staging : Option String,
-  exports : Result String Int,
+  exports : ExportsState,
   bundle : Result BundleFault ImportSource,
   serverBlobs : Result String Int,
   key : KeyHere,
@@ -296,9 +304,9 @@ planAccountImport did o = do
     Some path => Err (ImportStagingNotDirectory path)
     None => Ok ()
   () <- match o.exports
-    Err message => Err (ImportExportsMissing message)
-    Ok mode =>
-      if isPrivateMode mode then Ok () else Err (ImportExportsWide mode)
+    ExportsReady => Ok ()
+    ExportsAbsent message => Err (ImportExportsMissing message)
+    ExportsOver mode => Err (ImportExportsWide mode)
   source <- mapErr bundleRefusal o.bundle
   () <- refuseCollision source.account hosted
   () <- refuseBlobs source.blobs o.serverBlobs
@@ -412,27 +420,19 @@ observeAccountImport dir keys exports did =
       Ok None => False
       _ => True,
     staging = stagedAccountBlocker dir did,
-    exports = exportsMode exports,
+    exports = exportsStateIn exports,
     bundle = loadBundle exports did,
     serverBlobs = match hosted
       Ok accounts => map sum (traverse (blobBytesOf dir) accounts)
       Err message => Err (listingRefusalMessage message),
     key = keyHere keys exports did,
-    password = passwordHere keys did,
+    password = passwordBeside keys did,
   }
 
 -- Whether a tombstone's deletion was announced: the remedy for one that was
 -- is to remove it by hand, and for one that was not, a start first.
 announced : Tombstone d -> <FileRead d> Bool
 announced grave = readTombstoneStatus grave == Ok (statusComplete StatusDeleted)
-
--- The mode of `exports/`, a directory this process can examine. The grant
--- has no authority over the directory that holds `exports/`, so its absence
--- and an entry that cannot be examined are one answer.
-exportsMode : DataDir e -> <FileRead e> Result String Int
-exportsMode (DataDir root) = do
-  (_, isDirectory, _, _) <- statFile root
-  if isDirectory then fileMode root else Err "\{root} is not a directory"
 
 -- The blob bytes a hosted account holds, summed from file sizes: the cap
 -- check needs the total of every hosted account and no byte of any of them.
@@ -467,7 +467,7 @@ loadBundle exports did = do
         (BundleUnfit
           "\{path} is not a regular file (a fifo, a socket or a device), so the blob it belongs to would be dropped; remove it, or put the blob's file there")
     [] => Ok ()
-  () <- mapErr BundleUnfit (requireRegularIn secrets "key.hex")
+  () <- mapErr BundleUnfit (requireRegularIn secrets keyFileName)
   key <- mapErr BundleUnfit (readSigningKeyAt (bundleKeyOf exports did))
   account <- mapErr BundleUnfit (bundleAccount bundle did)
   repo <- mapErr BundleRepository (loadRepo home did key)
@@ -531,15 +531,10 @@ keyHereListed keys exports did = match listedEntryKindIn keys did
   Err message =>
     KeyHereUnreadable
       "\{accountSecretsEntryOf keys did} cannot be examined: \{message}"
-  Ok EntryDirectory =>
-    let secrets = accountSecretsOf keys did
-    match entryKindIn secrets "key.hex"
-      Err message =>
-        KeyHereUnreadable
-          "\{accountKeyOf keys did} cannot be examined: \{message}"
-      Ok EntryAbsent => NoKeyHere
-      Ok EntryFile => sameKey keys exports did
-      Ok _ => KeyHereUnreadable "\{accountKeyOf keys did} is not a regular file"
+  Ok EntryDirectory => match keyFileIn keys did
+    KeyFileRefused message => KeyHereUnreadable message
+    KeyFileAbsent => NoKeyHere
+    KeyFileRegular => sameKey keys exports did
   Ok _ =>
     KeyHereUnreadable "\{accountSecretsEntryOf keys did} is not a directory"
 
@@ -557,17 +552,6 @@ sameKey keys exports did =
 bundleKeyOf : DataDir e -> String -> String @e
 bundleKeyOf exports did =
   accountKeyOf (bundleSecretsDir (bundleDirOf exports did)) did
-
--- Whether a password file sits where the account's would be, or an entry
--- there cannot be examined: the start refuses a password beside a
--- credential, and reads it with `fileExists`, which panics on a link out of
--- the grant.
-passwordHere : DataDir a -> String -> <FileRead a> Bool
-passwordHere keys did = match entryKindIn keys did
-  Ok EntryDirectory =>
-    entryKindIn (accountSecretsOf keys did) "password" /= Ok EntryAbsent
-  Ok EntryAbsent => False
-  _ => True
 
 -- The path of `dir` itself, for a message.
 rootOf : DataDir d -> String @d
@@ -714,11 +698,11 @@ refusalText at (ImportTombstoned did name announcedHere) =
 refusalText at ImportStagedEntry =
   "data/events/.staged holds an event-log entry the last start did not finish promoting, and recovery decides it by the heads hosted when it runs, which an import would change. Start the server once and stop it, then run again; \{writtenClause at}"
 refusalText at (ImportStagingNotDirectory path) =
-  "\{path} is not a directory (or cannot be examined), and the account is built there before it is published; move it aside and run again. \{writtenSentence at}"
+  "\{stagingBlockedMessage "account" path}. \{writtenSentence at}"
 refusalText at (ImportExportsMissing message) =
-  "exports/ is not a directory this run can examine (\{message}). The bundle is read from exports/<did>/, and exports/ is made once as the account that runs the verbs, `install -d -m 0700 -o pds -g pds /opt/pds/exports`. \{writtenSentence at}"
+  "\{exportsAbsentMessage message}. The bundle is read from exports/<did>/, and exports/ is made once as the account that runs the verbs, \{exportsInstallCommand}. \{writtenSentence at}"
 refusalText at (ImportExportsWide mode) =
-  "exports/ is mode \{octalMode mode}, readable by accounts other than its owner, and a bundle holds a signing key; restrict it (chmod 0700 exports) and run again. \{writtenSentence at}"
+  "\{exportsOverMessage mode}. \{writtenSentence at}"
 refusalText at (ImportBundleRefused message) =
   "the bundle cannot be hosted: \{message}. \{writtenSentence at}"
 refusalText at (ImportDidCaseCollision did other) =

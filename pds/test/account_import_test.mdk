@@ -111,6 +111,7 @@ import shell.datadir.{DataDir, dataDirAt}
 import shell.dirlock.{LockFault(..), LockOutcome(..)}
 import shell.keygen.{keygenRefusePath}
 import shell.layout.{
+  ExportsState(..),
   Layout(..),
   ListingRefusal(..),
   accountDataDir,
@@ -202,7 +203,7 @@ readyObserved = ImportObservation {
   tombstones = Ok [],
   staged = False,
   staging = None,
-  exports = Ok 448,
+  exports = ExportsReady,
   bundle = Ok bareSource,
   serverBlobs = Ok 0,
   key = NoKeyHere,
@@ -296,15 +297,15 @@ test "a staged path that is not a directory is refused naming it" =
     (Err (ImportStagingNotDirectory "data/accounts/.staging"))
     (planOf { readyObserved | staging = Some "data/accounts/.staging" })
 
-test "exports/ absent or wider than 0700 is refused, and 0700 and narrower are not" = expectAll
+test "exports/ absent or wider than 0700 is refused, and a ready one is not" = expectAll
   [
     expectEqual
       (Err (ImportExportsMissing "gone"))
-      (planOf { readyObserved | exports = Err "gone" }),
+      (planOf { readyObserved | exports = ExportsAbsent "gone" }),
     expectEqual
       (Err (ImportExportsWide 493))
-      (planOf { readyObserved | exports = Ok 493 }),
-    expectEqual (Ok allSteps) (planOf { readyObserved | exports = Ok 320 }),
+      (planOf { readyObserved | exports = ExportsOver 493 }),
+    expectEqual (Ok allSteps) (planOf readyObserved),
   ]
 
 test "NR10, NR12, NR22, NR23: a bundle its loaders refuse is refused by what refused it" = expectAll
@@ -398,19 +399,19 @@ test "the first refusal in a fixed order wins, so a directory with two problems 
       (planOf { readyObserved |
         hosted = Ok [importer],
         staged = True,
-        exports = Err "gone",
+        exports = ExportsAbsent "gone",
       }),
     expectEqual
       (Err ImportStagedEntry)
       (planOf { readyObserved |
         staged = True,
-        exports = Err "gone",
+        exports = ExportsAbsent "gone",
         key = OtherKeyHere,
       }),
     expectEqual
       (Err (ImportExportsMissing "gone"))
       (planOf { readyObserved |
-        exports = Err "gone",
+        exports = ExportsAbsent "gone",
         bundle = Err (BundleUnfit "x"),
       }),
     expectEqual
