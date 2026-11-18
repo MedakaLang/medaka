@@ -1227,6 +1227,25 @@ test "T-5: a key file the removal cannot unlink, here a directory in its place, 
           ]
           (accountStatusRefusalMessage refusal))
 
+test "T-5: a secrets directory the removal cannot list, here a file in its place, refuses the step naming the directory" = expectInScratch
+  (scratch =>
+    let home = secretsOf scratch didB
+    match (do
+      () <- threeHosted scratch
+      () <- removeFile "\{home}/key.hex"
+      () <- removeFile "\{home}/password"
+      () <- removeDir home
+      () <- writeFile home "not a directory\n"
+      Ok (verbIn scratch Delete didB))
+      Err message => fail message
+      Ok (Ok outcome) => fail "the run was not refused: \{debug outcome}"
+      Ok (Err refusal) =>
+        expectTextContainsAll
+          [
+            "removing the account's key and password failed: cannot list \{home}: ",
+          ]
+          (accountStatusRefusalMessage refusal))
+
 test "DV2: a status write stopped before its rename is redone by a re-run, and the leftover is never read" = expectInScratch
   (scratch => expectEqual (Ok (
     threeWith statusAbsent,

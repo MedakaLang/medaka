@@ -530,8 +530,9 @@ removeEntry (DataDir root) name =
 
 {- | Remove `did`'s key and password under `keys`, then their directory, and
    flush `keys` (T-5). A file already gone is a step already done, and one
-   that cannot be removed is refused naming its path; any other name left in
-   the directory is refused, naming it, and never removed. -}
+   that cannot be removed is refused naming its path, as is a directory that
+   cannot be listed or removed; any other name left in the directory is
+   refused, naming it, and never removed. -}
 removeSecrets : DataDir a ->
   String ->
   <FileRead a, FileWrite a> Result String Unit
@@ -542,13 +543,15 @@ removeSecrets (keys@(DataDir root)) did = do
   else do
     () <- removeIfPresent (accountKeyOf keys did)
     () <- removeIfPresent (accountPasswordOf keys did)
-    left <- listDir home
+    left <- mapErr (message => "cannot list \{home}: \{message}") (listDir home)
     () <- match sort left
       [] => Ok ()
       names =>
         Err
           "\{home}/ still holds \{join ", " names}, which a delete does not remove; move it aside and run again"
-    () <- removeDir home
+    () <- mapErr
+      (message => "cannot remove \{home}: \{message}")
+      (removeDir home)
     fsync root
 
 removeIfPresent : (path : String) ->
