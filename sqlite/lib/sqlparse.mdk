@@ -912,7 +912,7 @@ caseExpr = defer
 caseArms : Parser (List (SqlExpr, SqlExpr))
 caseArms = defer
   _ <- keyword "WHEN"
-  caseArmsRestStep (Some ())
+  caseArmBody
 
 caseArmsRest : Parser (List (SqlExpr, SqlExpr))
 caseArmsRest = defer
@@ -921,7 +921,13 @@ caseArmsRest = defer
 
 caseArmsRestStep : Option Unit -> Parser (List (SqlExpr, SqlExpr))
 caseArmsRestStep None = deferPure []
-caseArmsRestStep (Some _) = defer
+caseArmsRestStep (Some _) = caseArmBody
+
+-- One arm after its `WHEN`, then the arms that follow.  The leading `deferPure`
+-- keeps the value out of the initialisation cycle through `sqlExpr`.
+caseArmBody : Parser (List (SqlExpr, SqlExpr))
+caseArmBody = defer
+  _ <- deferPure ()
   a <- whenBody
   rest <- caseArmsRest
   deferPure (a :: rest)

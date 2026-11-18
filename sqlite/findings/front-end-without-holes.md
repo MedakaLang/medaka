@@ -26,3 +26,13 @@
 - **Repro:** `medaka test lib/sqlexec.mdk` natively reported `unbound variable AMul` for seven doctests; the floor gate runs them on the eval engine, where the name resolved leniently.
 - **Expected:** both engines agree on an unbound name.
 - **Actual:** the import (`ArithOp(..)`) now travels with the tree in `sqlast`; the count is 7 of 7 on both engines.
+
+## F4 — the mutable-state boundary row sees an `Array` only as a token of a printed top-level type
+
+- **Category:** tooling
+- **Severity:** annoyance
+- **Repro:** a `sqlite/lib` top-level value of type `Map k (Array v)`, of a `data` type with an `Array` field, or `ts : (Hole, Int -> Int)` (any type containing `->` is skipped).
+- **Expected:** the row names every top-level value that holds mutable state.
+- **Actual:** the row flags a top-level value whose printed type contains `Array` as a token reached through `List`, `Option`, `Result`, `String` and the scalars, and so `p : (Array Int, Int)` and `t : (Int, Array Int)` are flagged; an `Array` hidden inside a `data` type (a `Cell` holds one for a blob) is not, because resolving it through `data` flagged 78 real bindings. A `Ref` is resolved through `data` and `newtype` declarations to any depth, and flagged anywhere in a type.
+- **Workaround:** none needed today; the row reads `data` and `newtype` declarations as source text, one declaration per line plus its indented lines.
+

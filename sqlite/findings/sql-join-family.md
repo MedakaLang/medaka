@@ -47,7 +47,8 @@ rejects corpus, `sql_oracle.sh` REJECTS array), the third is off-limits.
 - **Positive: extending a `deriving (Eq, Debug)` ADT and threading it through `match`
   was frictionless.** Adding `JRight`/`JFull`/`JCross` to `JoinKind` and letting the
   exhaustiveness checker point me at every `match joinKind` / `joinKindText` /
-  `joinKindSql` arm that needed a new case is exactly the dogfood story you want —
+  `joinKindSql` arm (the two have since become the one `joinKindSql` in `sqlast`)
+  that needed a new case is exactly the dogfood story you want —
   the type system did the "did I miss a site?" bookkeeping. No silent fall-through.
 
 - **`medaka check <single-library-file>` dumps the whole inferred interface to
