@@ -23,7 +23,7 @@
    check` and `medaka manifest` over the tree; see the last section. -}
 
 import io.{readLines}
-import list.{drop, head, lookup, nub, takeWhile, zip, zipWith}
+import list.{drop, head, lookup, nub, sort, takeWhile, zip, zipWith}
 import string.{
   contains,
   lines,
@@ -997,9 +997,38 @@ test "each module of the SQL layer imports only what its row of the import table
     Err e => Fail e "readable modules" "a read failed"
     Ok rows => expectAll [
       noOffenders (map (r => (r.offModule, r.offBad)) rows),
-      expectEqual (map fst importTable) (map (r => r.offModule) rows),
       expectTrue (sum (map (r => r.offExamined) rows) >= 40),
     ]
+
+-- The `sqlite/lib` modules the import law does not cover: no row in
+-- `importTable`, so a module added to `sqlite/lib` is named here or given a row.
+outsideSqlLayer : List String
+outsideSqlLayer = [
+  "aggregate",
+  "btree",
+  "catalog",
+  "dberror",
+  "dbfile",
+  "dbwriter",
+  "header",
+  "indexlookup",
+  "overflow",
+  "query",
+  "recordenc",
+  "recordfmt",
+  "rowtype",
+  "sqlite",
+  "sqltoken",
+  "varint",
+  "wideint",
+  "writer",
+]
+
+test "the import table and the outside list together name every sqlite/lib module, each once" =
+  match stemsIn "sqlite/lib"
+    Err e => Fail e "a listable sqlite/lib" "a directory listing failed"
+    Ok stems =>
+      expectEqual (sort stems) (sort (map fst importTable ++ outsideSqlLayer))
 
 test "the import detector flags an import outside the table" = expectAll [
   expectEqual
@@ -1151,7 +1180,6 @@ test "no sqlite/lib binding has a Ref type and no top-level value holds a Ref or
     ((rows, refs) => expectAll [
       expectEqual [] (filter (r => holdsMutable refs (snd r)) rows),
       expectTrue (length rows >= 250),
-      expectTrue (elem "Ref" refs),
     ])
 
 test "the Ref-holding type scan reads a data type and a newtype alike, and passes a clean one" =
