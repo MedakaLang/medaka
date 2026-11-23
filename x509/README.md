@@ -543,8 +543,8 @@ shared box and no test holds the figure; the test holds the bound of 10 times.
   5280 § 4.1.2.8 says a CA must not generate them and that an application
   should be able to parse them.
 - **`x509/lib` importing `xcrypto`.** No `lib/` module does
-  (`grep -n '^import xcrypto' x509/lib/*.mdk` prints nothing), and the boundary
-  checker is not extended to imports of a dependency.
+  (`grep -n '^import xcrypto' x509/lib/*.mdk` prints nothing); the boundary
+  checker allows `xcrypto/lib` and `xcrypto/vartime` there.
 - **A real-world certificate corpus.** No certificate that a CA issued is in
   the tree. The tests use the vendored Wycheproof SPKIs (238) and certificates
   the builder makes from parts. x509-limbo is not vendored, and how it is

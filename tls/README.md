@@ -594,8 +594,9 @@ row.
   message are read and written; what a ticket or an early-data indication means
   is not decoded.
 - **Certificate contents.** `cert_data` is opaque bytes; `x509` reads it later.
-  No `tls/lib` module imports `x509` or `xcrypto`, and the boundary checker is
-  not extended to imports of a dependency.
+  No `tls/lib` module imports `x509` or `xcrypto` yet; the boundary checker
+  allows `xcrypto/lib` and `x509/lib` there, and keeps `xcrypto/vartime`
+  reachable only through `x509/lib`.
 - **Hostnames.** A server_name's host name is kept as bytes and not validated.
 - **Held errata.** 5682 and 5874 of RFC 8446 are not applied, and the one
   verified erratum, 8423, is. RFC 8448's 5645 and 5720 do not change a
