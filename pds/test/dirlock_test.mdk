@@ -8,7 +8,7 @@
 
 import fs.{mkdirAll}
 import list.{sort}
-import string.{startsWith}
+import string.{contains, startsWith}
 import shell.dirlock.{
   LockFault(..),
   LockOutcome(..),
@@ -21,7 +21,7 @@ import shell.dirlock.{
 }
 import test.{expectAll, expectEqual}
 import test.vector_runner.{expectInScratch}
-import scratch_support.{dataOf}
+import scratch_support.{dataOf, run}
 
 -- Apply step `n` by writing a marker file named for it; step `failing` fails
 -- instead.
@@ -119,3 +119,40 @@ test "writtenAfter ends a refusal's message with what was left written, and adds
       "x cannot be read. Nothing but the lock was written"
       (writtenAfter UnderLock "x cannot be read"),
   ]
+
+-- Whether the lock was refused as `LockNotTaken`, with a message that
+-- contains `fragment`.
+refusedNamingFor : String -> Result (LockFault step) a -> Bool
+refusedNamingFor fragment (Err (LockNotTaken message)) =
+  contains fragment message
+refusedNamingFor _ _ = False
+
+test "something that is not a directory at .lock is refused as foreign, however it got there, and --force-lock removes it" = expectInScratch
+  (scratch => expectEqual (Ok (True, True, Ok LockAcquired)) (do
+    () <- mkdirAll "\{scratch}/data"
+    () <- writeFile "\{scratch}/data/.lock" "x"
+    let asFile =
+      refusedNamingFor
+        "is not a directory"
+        (acquireBeating False (dataOf scratch))
+    () <- removeFile "\{scratch}/data/.lock"
+    () <- run "ln" ["-s", "nowhere", "\{scratch}/data/.lock"]
+    let asLink =
+      refusedNamingFor
+        "is not a directory"
+        (acquireBeating False (dataOf scratch))
+    let forced = map snd (acquireBeating True (dataOf scratch))
+    Ok (asFile, asLink, mapErr lockFaultDetail forced)))
+
+test "a data directory that is not there is refused as one the lock directory cannot be made in, not as a foreign lock" = expectInScratch
+  (scratch =>
+    expectEqual
+      (True, False)
+      (
+        refusedNamingFor
+          "cannot create the lock directory"
+          (acquireBeating False (dataOf "\{scratch}/missing")),
+        refusedNamingFor
+          "is not a directory"
+          (acquireBeating False (dataOf "\{scratch}/missing")),
+      ))

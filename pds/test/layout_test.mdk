@@ -62,6 +62,8 @@ import shell.layout.{
   exportsStateIn,
   hostedAccounts,
   keyFileIn,
+  legacyLayoutMessage,
+  legacyLayoutVerbMessage,
   listingRefusalMessage,
   passwordBeside,
   readHexBytes,
@@ -797,3 +799,21 @@ test "keyFileIn and passwordBeside grade the secrets directory from its listing:
       () <- mkdirAll "\{dir}/\{didB}/key.hex"
       Ok (keyFileIn (dataDirAt dir) didB, passwordBeside (dataDirAt dir) didB)),
   ])
+
+-- The refusal an operator reads over a layout-1 directory is pinned whole, so
+-- a rewording is a decision made here and not by whatever helper both sides of
+-- a composed comparison call.
+test "the legacy-layout refusal reads as the operator sees it, with the command that finishes the upgrade" = expectAll
+  [
+    expectEqual
+      "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish"
+      (legacyLayoutMessage "data/" "" ["head", "blocks"]),
+    expectEqual
+      "data/ has no layout file and is not fresh (it holds head, blocks), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+      (legacyLayoutVerbMessage "" ["head", "blocks"]),
+    expectEqual
+      "data/ has no layout file and is not fresh (it holds head), so it is a layout-1 data directory or an upgrade to account directories that did not finish, and it hosts no account this verb can name. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+      (legacyLayoutVerbMessage ", and it hosts no account this verb can name" [
+        "head",
+      ]),
+  ]

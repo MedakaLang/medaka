@@ -46,9 +46,9 @@
 
    Two limits an operator should know, both real:
 
-   - `EEXIST` is recognized by matching the host's error STRING, because the
-     file primitives return no typed errno. `stdlib/fs`'s `mkdirAll` already
-     turns on the same distinction.
+   - The file primitives return the host's error text and no errno, so a
+     `makeDir` that fails is told "the name is taken" from every other fault by
+     listing the directory, never by matching the text.
    - The window is a bet that a live server writes a twenty-byte file at least
      once every `lockStaleAfterMillis`. A holder stalled longer than that can
      have its lock reclaimed under it, and will find out at its next beat.
@@ -56,7 +56,7 @@
      rather than waiting the window out. -}
 
 import io.{writeFilePrivate}
-import string.{contains, stripPrefix, stripSuffix, toInt, trim}
+import string.{stripPrefix, stripSuffix, toInt, trim}
 import time.{Duration, millis, now, sleep}
 import shell.datadir.{DataDir(..)}
 
@@ -143,7 +143,11 @@ claimAttempts = 4
 -- the data directory's root path, with its trailing separator.
 export
 dataLockPath : (dir : String @FileWrite*) -> String @dir
-dataLockPath dir = "\{dir}.lock"
+dataLockPath dir = "\{dir}\{lockDirName}"
+
+-- The lock directory's name in the data directory's listing.
+lockDirName : String
+lockDirName = ".lock"
 
 generationPrefix : String
 generationPrefix = "gen."
@@ -193,6 +197,14 @@ generationNumbers (name :: rest) = match stripPrefix generationPrefix name
     None => generationNumbers rest
     Some n =>
       if n < 0 then generationNumbers rest else n :: generationNumbers rest
+
+-- Whether generation `n` is in the lock directory's listing, which is how a
+-- failed `makeDir` of it is told "another process made it first" from every
+-- other fault (see `nameTaken`).
+generationTaken : (dir : String @FileRead*) -> Int -> <FileRead dir> Bool
+generationTaken dir n = match generations dir
+  Err _ => False
+  Ok numbers => elem n numbers
 
 -- The holder's generation, or `None` for a lock directory nobody has claimed.
 highest : List Int -> Option Int
@@ -255,7 +267,7 @@ prepareLockDir : Bool ->
 prepareLockDir force dir = match makeDir (dataLockPath dir)
   Ok () => Ok ()
   Err message =>
-    if not (contains "exists" message) then
+    if not (nameTaken dir lockDirName) then
       Err (cannotCreateMessage dir message)
     else if directoryAt (dataLockPath dir) then
       Ok ()
@@ -266,6 +278,15 @@ prepareLockDir force dir = match makeDir (dataLockPath dir)
       Ok () => match makeDir (dataLockPath dir)
         Err second => Err (cannotCreateMessage dir second)
         Ok () => Ok ()
+
+-- Whether `name` is in the listing of `dir`. A failed `makeDir` returns the
+-- host's error text and no errno, so "the name is taken" is read from the
+-- directory instead of from the text: it is true of a link, a file and a
+-- directory alike, and of a link that points at nothing.
+nameTaken : (dir : String @FileRead*) -> String -> <FileRead dir> Bool
+nameTaken dir name = match listDir dir
+  Err _ => False
+  Ok names => elem name names
 
 directoryAt : (path : String) -> <FileRead path> Bool
 directoryAt path = match statFile path
@@ -342,7 +363,7 @@ claim : (dir : String @FileWrite*) ->
   <Clock, FileRead dir, FileWrite dir> Result String (DataLock dir, LockOutcome)
 claim dir n outcome attempts = match makeDir (generationPath dir n)
   Err message =>
-    if contains "exists" message then
+    if generationTaken dir n then
       contend False dir (attempts - 1)
     else
       Err (cannotClaimMessage dir n message)

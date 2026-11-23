@@ -304,7 +304,6 @@ import shell.server.{
   servingStopping,
 }
 import string.{
-  contains,
   drop,
   indexOf,
   join,
@@ -938,15 +937,12 @@ runKeygenChosen parsed chosen = match (chosen, flag "--token-secret" parsed)
     keygenSigningKeyAndTokenSecret account
 
 -- The root is spelled with its trailing separator (`shell.datadir`), so a
--- plain file there fails the stat itself with "Not a directory" rather than
--- answering `Ok False`; both are the same refusal.
+-- plain file there fails the stat itself, with the runtime's message and not
+-- `Ok False`; a missing directory fails the same way. The runtime returns no
+-- errno, so the message is quoted whole.
 requireDir : DataDir d -> <FileRead d> Result String Unit
 requireDir (DataDir root) = match isDir root
-  Err message =>
-    if contains "Not a directory" message then
-      Err "data directory \{root} is not a directory"
-    else
-      Err "data directory \{root}: \{message}"
+  Err message => Err "data directory \{root}: \{message}"
   Ok False => Err "data directory \{root} is not a directory"
   Ok True => Ok ()
 
