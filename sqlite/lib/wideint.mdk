@@ -298,6 +298,48 @@ digitsEnd cs i0 n = go i0
       else
         i
 
+-- | A hexadecimal literal (`0x`, then digits, either case) as `sqlite3` reads it:
+--   64 bits, two's complement, so `0xFFFFFFFFFFFFFFFF` is -1.  `None` when more
+--   than 16 digits follow the leading zeros, which `sqlite3` refuses.
+--
+-- > parseHex "0x10" |> map display
+-- Some "16"
+-- > parseHex "0X1a" |> map display
+-- Some "26"
+-- > parseHex "0x7FFFFFFFFFFFFFFF" |> map display
+-- Some "9223372036854775807"
+-- > parseHex "0x8000000000000000" |> map display
+-- Some "-9223372036854775808"
+-- > parseHex "0xFFFFFFFFFFFFFFFF" |> map display
+-- Some "-1"
+-- > parseHex "0x00000000000000001" |> map display
+-- Some "1"
+-- > parseHex "0x10000000000000000" |> map display
+-- None
+export
+parseHex : String -> Option I64
+parseHex s =
+  let cs = toChars s
+  let n = arrayLength cs
+  let first = zerosEnd cs 2 n
+  if n - first > 16 then None else Some (hexFold cs first n 0)
+
+zerosEnd : Array Char -> Int -> Int -> Int
+zerosEnd cs i0 n = go i0
+  where
+    go i = if i < n && cs[i] == '0' then go (i + 1) else i
+
+hexFold : Array Char -> Int -> Int -> I64 -> I64
+hexFold cs i0 n acc0 = go i0 acc0
+  where
+    go i acc =
+      if i >= n then
+        acc
+      else
+        let k = charCode cs[i]
+        let d = if k >= 97 then k - 87 else if k >= 65 then k - 55 else k - 48
+        go (i + 1) (acc * 16 + widen d)
+
 -- | The value's 8 bytes, most significant first, as an 8-byte INTEGER body.
 --
 -- > bytesBE (-2)

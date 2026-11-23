@@ -77,7 +77,7 @@ suites = [
   ("blob_compare_test", 3),
   ("catalog_test", 178),
   ("db_value_test", 6),
-  ("engine_test", 45),
+  ("engine_test", 46),
   ("sql_gen_test", 7),
 ]
 
@@ -140,11 +140,11 @@ libSuites = [
   ("rowtype", 2),
   ("sqlast", 9),
   ("sqlexec", 7),
-  ("sqlparse", 89),
+  ("sqlparse", 109),
   ("sqlrender", 5),
-  ("sqltoken", 53),
+  ("sqltoken", 76),
   ("varint", 11),
-  ("wideint", 39),
+  ("wideint", 46),
   ("writer", 4),
 ]
 
@@ -229,19 +229,19 @@ test "sqlite/lib/sqlast.mdk executed >= 9 assertions" =
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 89 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 109 assertions" =
   libFloorExpectation "sqlparse"
 
 test "sqlite/lib/sqlrender.mdk executed >= 5 assertions" =
   libFloorExpectation "sqlrender"
 
-test "sqlite/lib/sqltoken.mdk executed >= 49 assertions" =
+test "sqlite/lib/sqltoken.mdk executed >= 76 assertions" =
   libFloorExpectation "sqltoken"
 
 test "sqlite/lib/varint.mdk executed >= 11 assertions" =
   libFloorExpectation "varint"
 
-test "sqlite/lib/wideint.mdk executed >= 39 assertions" =
+test "sqlite/lib/wideint.mdk executed >= 46 assertions" =
   libFloorExpectation "wideint"
 
 test "sqlite/lib/writer.mdk executed >= 4 assertions" =
@@ -381,7 +381,7 @@ test "sqlite/test/catalog_test.mdk executed >= 178 assertions" =
 test "sqlite/test/db_value_test.mdk executed >= 6 assertions" =
   floorExpectation "db_value_test"
 
-test "sqlite/test/engine_test.mdk executed >= 45 assertions" =
+test "sqlite/test/engine_test.mdk executed >= 46 assertions" =
   floorExpectation "engine_test"
 
 -- # Non-vacuity

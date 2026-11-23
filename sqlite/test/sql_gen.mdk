@@ -370,35 +370,32 @@ commentRepros : List Repro
 commentRepros = [
   repro
     "3"
-    "SILENT-WRITE"
+    "AGREE"
     (writeCase "comment" "mixed" "DELETE FROM t WHERE a > 5 --3"),
-  repro
-    "3"
-    "SILENT-WRITE"
-    (writeCase "comment" "mixed" "UPDATE t SET a = 1 --x"),
+  repro "3" "AGREE" (writeCase "comment" "mixed" "UPDATE t SET a = 1 --x"),
   repro
     "16"
-    "SILENT"
-    (anyOrder "comment" "mixed" "SELECT 5 --1 FROM t WHERE x=1"),
-  repro "16" "LOUD" (anyOrder "comment" "mixed" "SELECT x FROM t --c"),
+    "AGREE"
+    (anyOrder "comment" "mixed" "SELECT 5 --1\nFROM t WHERE x=1"),
+  repro "16" "AGREE" (anyOrder "comment" "mixed" "SELECT x FROM t --c"),
   repro
     "16"
-    "LOUD"
+    "AGREE"
     (anyOrder "comment" "mixed" "SELECT x /* hi */ FROM t WHERE x=1"),
   repro
     "16"
-    "LOUD"
+    "AGREE"
     (writeCase
       "comment"
       "mixed"
       "INSERT INTO t VALUES (9, /* c */ 'q', 1, 'b', 1.0, NULL)"),
   repro
     "16"
-    "LOUD"
+    "AGREE"
     (anyOrder "comment" "mixed" "SELECT x FROM t WHERE x = 1 /* unterminated"),
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "comment" "mixed" "SELECT x FROM t WHERE --1 = 1"),
   repro
     "16"
@@ -418,57 +415,57 @@ commentRepros = [
 -- vertical tab or a no-break space between tokens is an unrecognized token.
 wsRepros : List Repro
 wsRepros = [
-  repro "ws" "CLI-ACCEPTS" (anyOrder "ws" "narrow" "SELECT\u{0b}x FROM t"),
+  repro "ws" "BOTH-REFUSE" (anyOrder "ws" "narrow" "SELECT\u{0b}x FROM t"),
   repro "ws" "BOTH-REFUSE" (anyOrder "ws" "narrow" "SELECT x FROM t"),
   repro "ws" "AGREE" (anyOrder "ws" "narrow" "SELECT\u{0c}x FROM t"),
 ]
 
 hexRepros : List Repro
 hexRepros = [
-  repro "15" "SILENT" (anyOrder "hex" "mixed" "SELECT 0x10 FROM t WHERE x=1"),
+  repro "15" "AGREE" (anyOrder "hex" "mixed" "SELECT 0x10 FROM t WHERE x=1"),
   repro
     "15"
-    "SILENT"
+    "AGREE"
     (anyOrder "hex" "mixed" "SELECT 0xFFFFFFFFFFFFFFFF FROM t WHERE x=1"),
-  repro "15" "SILENT" (anyOrder "hex" "mixed" "SELECT -0x10 FROM t WHERE x=1"),
-  repro "15" "SILENT" (anyOrder "hex" "mixed" "SELECT 0X1a FROM t WHERE x=1"),
+  repro "15" "AGREE" (anyOrder "hex" "mixed" "SELECT -0x10 FROM t WHERE x=1"),
+  repro "15" "AGREE" (anyOrder "hex" "mixed" "SELECT 0X1a FROM t WHERE x=1"),
   repro
     "15"
-    "SILENT"
+    "AGREE"
     (anyOrder "hex" "mixed" "SELECT 0x8000000000000000 FROM t WHERE x=1"),
   repro
     "15"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "hex" "mixed" "SELECT 0x1FFFFFFFFFFFFFFFF FROM t WHERE x=1"),
-  repro "15" "LOUD" (anyOrder "hex" "mixed" "SELECT x FROM t WHERE x = 0x2"),
+  repro "15" "AGREE" (anyOrder "hex" "mixed" "SELECT x FROM t WHERE x = 0x2"),
   repro
     "15"
-    "LOUD"
+    "AGREE"
     (writeCase
       "hex"
       "mixed"
       "INSERT INTO t VALUES (0x10, 'h', 1, 'b', 1.0, NULL)"),
   repro
     "15"
-    "LOUD"
+    "AGREE"
     (inOrder "hex" "mixed" "SELECT x FROM t ORDER BY x LIMIT 0x2"),
   repro
     "15"
-    "LOUD"
+    "AGREE"
     (writeCase "hex" "narrow" "UPDATE t SET x = 0x20 WHERE x = 0x1"),
   repro
     "15"
-    "LOUD"
+    "AGREE"
     (anyOrder "hex" "narrow" "SELECT x FROM t WHERE x IN (0x1)"),
-  repro "15" "LOUD" (anyOrder "hex" "narrow" "SELECT x FROM t ORDER BY 0x1"),
-  repro "15" "LOUD" (anyOrder "hex" "narrow" "SELECT 0x10 AS h FROM t"),
+  repro "15" "AGREE" (anyOrder "hex" "narrow" "SELECT x FROM t ORDER BY 0x1"),
+  repro "15" "AGREE" (anyOrder "hex" "narrow" "SELECT 0x10 AS h FROM t"),
   repro
     "15"
-    "LOUD"
+    "AGREE"
     (anyOrder "hex" "narrow" "SELECT 0x7FFFFFFFFFFFFFFF + 1 FROM t WHERE x=1"),
   repro
     "15"
-    "LOUD"
+    "AGREE"
     (inOrder "hex" "narrow" "SELECT x FROM t ORDER BY x LIMIT 1 OFFSET 0x1"),
 ]
 
@@ -476,20 +473,20 @@ numtokenRepros : List Repro
 numtokenRepros = [
   repro
     "F7"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "numtoken" "mixed" "SELECT 0x FROM t WHERE x=1"),
-  repro "F7" "CLI-ACCEPTS" (anyOrder "numtoken" "narrow" "SELECT 0x10x FROM t"),
+  repro "F7" "BOTH-REFUSE" (anyOrder "numtoken" "narrow" "SELECT 0x10x FROM t"),
   repro
     "F7"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "numtoken" "mixed" "SELECT 1e FROM t WHERE x=1"),
   repro
     "F7"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "numtoken" "mixed" "SELECT 1a FROM t WHERE x=1"),
   repro
     "F7"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "numtoken" "mixed" "SELECT 1.5e3x FROM t WHERE x=1"),
 ]
 
@@ -497,11 +494,11 @@ limitRepros : List Repro
 limitRepros = [
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (inOrder "limit" "mixed" "SELECT x FROM t ORDER BY x OFFSET 1"),
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "limit" "mixed" "SELECT x FROM t WHERE x > 0 OFFSET 1"),
   repro
     "S2"
@@ -517,19 +514,16 @@ dupsetRepros : List Repro
 dupsetRepros = [
   repro
     "4"
-    "SILENT-WRITE"
+    "AGREE"
     (writeCase "dupset" "mixed" "UPDATE t SET b='first', b='second'"),
   repro
     "4"
-    "SILENT-WRITE"
+    "AGREE"
     (writeCase "dupset" "mixed" "UPDATE t SET a = a + 1, a = a + 10"),
+  repro "4" "AGREE" (writeCase "dupset" "narrow" "UPDATE t SET x = 5, X = 6"),
   repro
     "4"
-    "SILENT-WRITE"
-    (writeCase "dupset" "narrow" "UPDATE t SET x = 5, X = 6"),
-  repro
-    "4"
-    "SILENT-WRITE"
+    "AGREE"
     (writeCase "dupset" "narrow" "UPDATE t SET x = 5, \"x\" = 6"),
 ]
 
@@ -1007,7 +1001,7 @@ tokenStatements = [
   (
     False,
     False,
-    ["SELECT", "5", "-", "-1", "FROM", "a", "WHERE", "k", "=", "1"],
+    ["SELECT", "k", "-", "-1", "FROM", "a", "WHERE", "k", "=", "1"],
   ),
   (True, False, ["DELETE", "FROM", "a", "WHERE", "k", ">", "15"]),
   (
@@ -1091,19 +1085,26 @@ hexLits = [
   "0x00000000000000001",
 ]
 
+-- The hexadecimal literals a `LIMIT` or `OFFSET` takes: the library declines a
+-- bound that is negative or past 63 bits, which `sqlite3` reads as no limit.
+hexBounds : List String
+hexBounds =
+  ["0x10", "0X1a", "0xFF", "0x0", "0x1FFFFFFFFFFFFFFFF", "0x00000000000000001"]
+
 hexGen : Int -> GenCase
 hexGen s0 =
   let ds = draws s0
   let h = at ds 0 hexLits
   let h2 = at ds 1 hexLits
+  let hb = at ds 0 hexBounds
   match below ds 2 10
     0 => anyOrder "hex" "aff" "SELECT \{h} FROM a WHERE k = 1"
     1 => anyOrder "hex" "aff" "SELECT \{h} + 1 FROM a WHERE k = 1"
     2 => byK "hex" "aff" "SELECT k FROM a WHERE k = \{h}"
     3 => byK "hex" "aff" "SELECT k FROM a WHERE k IN (\{h}, 3)"
     4 => byK "hex" "aff" "SELECT k FROM a WHERE i BETWEEN \{h} AND \{h2}"
-    5 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT \{h}"
-    6 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT 3 OFFSET \{h}"
+    5 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT \{hb}"
+    6 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT 3 OFFSET \{hb}"
     7 => writeCase "hex" "aff" "INSERT INTO a(k, i) VALUES (100, \{h})"
     8 => writeCase "hex" "aff" "UPDATE a SET i = \{h} WHERE k = 2"
     _ => anyOrder "hex" "aff" "SELECT \{h} AS h FROM a WHERE k = 1"

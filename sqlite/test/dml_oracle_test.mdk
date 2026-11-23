@@ -3293,17 +3293,6 @@ pin fam v n label =
 -- The non-agreeing verdicts of `pinnedRepros`, by family.
 fuzzPins : List Pin
 fuzzPins = [
-  pin "comment" SilentWrite 2 "OPEN-S-tokens",
-  pin "comment" Silent 1 "OPEN-S-tokens",
-  pin "comment" Loud 4 "OPEN-S-tokens",
-  pin "comment" CliAccepts 1 "OPEN-S-tokens",
-  pin "ws" CliAccepts 1 "OPEN-S-tokens",
-  pin "hex" Silent 5 "OPEN-S-tokens",
-  pin "hex" CliAccepts 1 "OPEN-S-tokens",
-  pin "hex" Loud 9 "OPEN-S-tokens",
-  pin "numtoken" CliAccepts 5 "OPEN-S-tokens",
-  pin "limit" CliAccepts 2 "OPEN-S-tokens",
-  pin "dupset" SilentWrite 4 "OPEN-S-tokens",
   pin "join-on" Silent 4 "OPEN-S-on-scope",
   pin "join-on" CliAccepts 4 "OPEN-S-on-scope",
   pin
@@ -3319,20 +3308,8 @@ fuzzPins = [
 -- it owns.
 fixedSeedPins : List Pin
 fixedSeedPins = [
-  pin "comment" Loud 99 "OPEN-S-tokens",
-  pin "comment" CliAccepts 1 "OPEN-S-tokens",
-  pin "comment" Silent 2 "OPEN-S-tokens",
-  pin "dupset" SilentWrite 81 "OPEN-S-tokens",
-  pin "hex" Loud 90 "OPEN-S-tokens",
-  pin "hex" CliAccepts 1 "OPEN-S-tokens",
-  pin "hex" Silent 10 "OPEN-S-tokens",
   pin "join-on" CliAccepts 32 "OPEN-S-on-scope",
   pin "join-on" Silent 4 "OPEN-S-on-scope",
-  pin "limit" CliAccepts 29 "OPEN-S-tokens",
-  pin "numtoken" Loud 22 "OPEN-S-tokens",
-  pin "numtoken" CliAccepts 20 "OPEN-S-tokens",
-  pin "numtoken" Silent 3 "OPEN-S-tokens",
-  pin "ws" CliAccepts 19 "OPEN-S-tokens",
 ]
 
 -- A label names its owner: a K-label of `keptReasons`, the slice that fixes it,
