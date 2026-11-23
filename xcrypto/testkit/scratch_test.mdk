@@ -7,14 +7,25 @@
    too. The check reads every directory it is given, so an impl in `vartime/`
    convicts a type declared in `lib/`. `mustRefuseIn` is graded on a lib that
    is sound but for one alias impl, which only the no-impl check can refuse.
-   The file runs natively. -}
+   The module-list helpers (`pureModules`, `holdsModules`, `scratchFiles`) are
+   graded over a scratch project holding modules, a non-module file and a
+   second directory. The file runs natively. -}
 import test.{
   Expectation(..),
   expectAll,
+  expectEqual,
   expectTextContainsAll,
+  expectationTag,
 }
 import testkit.scratch.{
-  MustRefuse(..), implFreeIn, manifest, mustRefuseIn, withTree
+  MustRefuse(..),
+  holdsModules,
+  implFreeIn,
+  manifest,
+  mustRefuseIn,
+  pureModules,
+  scratchFiles,
+  withTree,
 }
 
 -- # Synthetic libs
@@ -332,4 +343,41 @@ impl Semigroup TAlias where
         convicts
           ["t: `impl Semigroup` of `TAlias`"]
           (mustRefuseIn libDir [libDir] ["Eq"] sound)),
+  ]
+
+-- # Module lists
+
+-- | The files of the project `p` the list rows below are graded over.
+listedTree : List (String, String)
+listedTree =
+  scratchFiles "p" ["lib/b.mdk", "lib/a.mdk", "lib/sub/c.mdk", "other/z.mdk"]
+    ++ [("p/lib/notes.txt", "not a module\n")]
+
+test "pureModules: the sorted .mdk files of one directory, relative to the project" = withTree
+  listedTree
+  (dir => expectAll [
+    expectEqual
+      (Ok ["lib/a.mdk", "lib/b.mdk", "lib/sub/c.mdk"])
+      (pureModules "\{dir}/p" "lib"),
+    expectEqual (Ok ["other/z.mdk"]) (pureModules "\{dir}/p" "other"),
+  ])
+
+test "holdsModules: the list equal passes; a module missing from it, and a listed module that is absent, fail" = withTree
+  listedTree
+  (dir =>
+    expectEqual
+      ["Pass", "Fail", "Fail"]
+      (map
+        (expected => expectationTag (holdsModules expected "\{dir}/p" "other"))
+        [["other/z.mdk"], [], ["other/z.mdk", "other/y.mdk"]]))
+
+test "scratchFiles: one placeholder file under the project name for each path, in order" = expectAll
+  [
+    expectEqual
+      [
+        ("p/lib/a.mdk", "-- a scratch module\n"),
+        ("p/lib/b.mdk", "-- a scratch module\n"),
+      ]
+      (scratchFiles "p" ["lib/a.mdk", "lib/b.mdk"]),
+    expectEqual [] (scratchFiles "p" []),
   ]

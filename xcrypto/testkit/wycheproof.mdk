@@ -23,15 +23,15 @@ import fs.{walkFiles}
 import hex.{decode}
 import json.{Json(..), asArray, asInt, asObject, asString, get, parse}
 import test.{
-  Expectation,
+  Expectation(..),
   expectAll,
-  expectEach,
   expectEqual,
   expectNoFindings,
   expectNotEqual,
+  pass,
 }
 import path.{basename}
-import string.{startsWith}
+import string.{join, startsWith}
 import test_process.{underRoot}
 
 -- | What a suite expects of the implementation under test.
@@ -436,10 +436,23 @@ patternBits seed stride bits =
       else
         (seed + stride * i) % 256))
 
--- | Labelled rows with a non-empty guard: an empty list of rows is a failure.
+{- | Labelled rows with a non-empty guard: an empty list of rows is a failure.
+   A failure names every failing row, each as its label and its own message,
+   so one run shows all that are wrong. -}
 export
 expectRows : List (String, Expectation) -> Expectation
-expectRows rs = expectAll [expectNotEqual 0 (length rs), expectEach rs]
+expectRows [] = Fail "expected at least one row but got none" "a row" "none"
+expectRows rs = match filterMap rowFailure rs
+  [] => pass
+  failed =>
+    Fail
+      "\{intToString (length failed)} of \{intToString (length rs)} rows failed:\n\{join "\n" failed}"
+      "every row passes"
+      "\{intToString (length failed)} failing"
+
+rowFailure : (String, Expectation) -> Option String
+rowFailure (label, Fail msg _ _) = Some "\{label}: \{msg}"
+rowFailure (_, Pass _ _) = None
 
 -- # A small DER builder
 

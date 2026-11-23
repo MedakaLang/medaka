@@ -8,11 +8,13 @@
    grades the must-refuse fixture of a secret type in `lib/`, and that no
    pure directory has an `impl` of it; `oneFinding`,
    `flagged` and `clean` grade a `Result String
-   Report` by what it holds; `ledgerText` renders a provenance ledger. -}
+   Report` by what it holds; `ledgerText` renders a provenance ledger;
+   `pureModules`, `holdsModules` and `scratchFiles` list a project's pure
+   directory and grade it against a named list. -}
 
-import fs.{fixtureFiles, mkdirAll}
+import fs.{fixtureFiles, mkdirAll, walkFiles}
 import list.{nub, reverse, sort}
-import path.{basename, dirname, isAbsolute, stem}
+import path.{basename, dirname, isAbsolute, stem, stripPrefix}
 import string.{endsWith, join, split, trim, unlines}
 import test.{
   Expectation(..),
@@ -108,6 +110,34 @@ version = "0.1.0"
 export
 manifest : String -> (String, String)
 manifest name = manifestAt "medaka.toml" name
+
+-- # Module lists
+
+{- | The `.mdk` files under the directory `dir` of the project at
+   `projectDir`, relative to `projectDir`, sorted. -}
+export
+pureModules : String -> String -> <FileRead> Result String (List String)
+pureModules projectDir dir =
+  let relativeModules paths =
+    paths
+      |> filter (endsWith ".mdk")
+      |> map (p => optionOr p (stripPrefix projectDir p))
+      |> sort
+  map relativeModules (walkFiles "\{projectDir}/\{dir}")
+
+{- | The directory `dir` of the project at `projectDir` holds exactly the
+   modules `expected`, relative to `projectDir`: a module there that is not
+   listed fails it, as does a listed module that is missing. -}
+export
+holdsModules : List String -> String -> String -> <FileRead> Expectation
+holdsModules expected projectDir dir =
+  expectEqual (Ok expected) (pureModules projectDir dir)
+
+-- | A scratch file at `<project>/<path>` for each of `paths`.
+export
+scratchFiles : String -> List String -> List (String, String)
+scratchFiles project paths =
+  map (p => ("\{project}/\{p}", "-- a scratch module\n")) paths
 
 -- # Must-refuse fixtures
 
