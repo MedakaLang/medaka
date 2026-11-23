@@ -68,6 +68,7 @@ valueLiterals = [
   "' 3 '",
   "'NULL'",
   "CAST(x'ff41' AS TEXT)",
+  "CAST(x'610062' AS TEXT)",
   "x''",
   "x'00ff41'",
   "x'616263'",
@@ -84,7 +85,9 @@ joinSeed : String
 joinSeed =
   "CREATE TABLE t(k,a); CREATE TABLE u(k,a); CREATE TABLE v(k,a); INSERT INTO t VALUES(1,1),(2,2); INSERT INTO u VALUES(1,1),(2,2); INSERT INTO v VALUES(1,9),(2,9);"
 
--- | Each seed's name with the `sqlite3` script that builds it.
+-- | Each seed's name with the `sqlite3` script that builds it.  `unseeded`
+--   builds no database: the grader's own rows run it to prove that a case whose
+--   seed did not copy is never graded as an agreement.
 export
 genSeeds : List (String, String)
 genSeeds = [
@@ -97,6 +100,11 @@ genSeeds = [
     "values",
     "CREATE TABLE v(k INTEGER PRIMARY KEY, x); INSERT INTO v(x) VALUES (\{join "),(" valueLiterals});",
   ),
+  (
+    "nultext",
+    "CREATE TABLE t(x, c); INSERT INTO t VALUES(1, CAST(x'610062' AS TEXT));",
+  ),
+  ("unseeded", "SELECT 1;"),
   ("nantext", "CREATE TABLE t(x, y TEXT); INSERT INTO t VALUES(1e308*10, 0);"),
   (
     "nanreal",
