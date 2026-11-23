@@ -537,22 +537,32 @@ boolLit =
 -- Err "unrecognized token: \"1__0\" at 4"
 numLit : Parser Literal
 numLit = lexeme (defer
-  (negative, tok) <- signedNumber
-  numberLiteral negative tok)
+  r <- attempt (defer
+    (negative, tok) <- signedNumber
+    numberLiteral negative tok)
+  refusedOr r)
 
-numberLiteral : Bool -> Result String String -> Parser Literal
-numberLiteral _ (Err t) = unrecognizedToken t
+-- The literal a numeric token stands for, or the text of its refusal.  A
+-- malformed literal fails here, inside the `attempt` of its caller, which
+-- reports it where the literal starts; a refusal is an answer, raised after it,
+-- so that it is reported where the token ends and no sibling arm outranks it.
+numberLiteral : Bool -> Result String String -> Parser (Result String Literal)
+numberLiteral _ (Err t) = deferPure (Err (unrecognizedToken t))
 numberLiteral negative (Ok t) =
   let digits = replaceAll "_" "" t
   if isHexNumber digits then
-    hexLiteral negative digits
+    deferPure (hexLiteral negative digits)
   else if contains "." digits || contains "e" digits || contains "E" digits then
-    floatFrom "\{signText negative}\{floatDigits digits}"
+    deferMap Ok (floatFrom "\{signText negative}\{floatDigits digits}")
   else
-    intFrom "\{signText negative}\{digits}"
+    deferMap Ok (intFrom "\{signText negative}\{digits}")
 
-unrecognizedToken : String -> Parser a
-unrecognizedToken t = failWith "unrecognized token: \"\{t}\""
+refusedOr : Result String a -> Parser a
+refusedOr (Ok v) = deferPure v
+refusedOr (Err message) = failWith message
+
+unrecognizedToken : String -> String
+unrecognizedToken t = "unrecognized token: \"\{t}\""
 
 signText : Bool -> String
 signText True = "-"
@@ -567,18 +577,17 @@ floatDigits s =
 
 -- `sqlite3` refuses a hexadecimal literal of more than 16 digits, and `-` before
 -- the smallest 64-bit integer (which has no positive twin to negate).
-hexLiteral : Bool -> String -> Parser Literal
+hexLiteral : Bool -> String -> Result String Literal
 hexLiteral negative digits = match W.parseHex digits
-  None => hexTooBig negative digits
+  None => Err (hexTooBig negative digits)
   Some v =>
     if negative && smallestInt v then
-      hexTooBig negative digits
+      Err (hexTooBig negative digits)
     else
-      deferPure (wideLiteral (if negative then 0 - v else v))
+      Ok (wideLiteral (if negative then 0 - v else v))
 
-hexTooBig : Bool -> String -> Parser a
-hexTooBig negative digits =
-  failWith "hex literal too big: \{signText negative}\{digits}"
+hexTooBig : Bool -> String -> String
+hexTooBig negative digits = "hex literal too big: \{signText negative}\{digits}"
 
 wideLiteral : I64 -> Literal
 wideLiteral v = match W.narrow v
@@ -947,7 +956,7 @@ negAtom = defer
   negated smallest
 
 negated : Option String -> Parser SqlExpr
-negated (Some digits) = hexTooBig True digits
+negated (Some digits) = failWith (hexTooBig True digits)
 negated None = defer
   e <- atom
   deferPure (EArith ASub (ELit (LInt 0)) e)
@@ -1827,29 +1836,31 @@ intLit =
   label
     "expected a non-negative integer"
     (lexeme (defer
-      tok <- numberToken
-      limitFrom tok))
+      r <- attempt (defer
+        tok <- numberToken
+        limitFrom tok)
+      refusedOr r))
 
-limitFrom : Result String String -> Parser Int
-limitFrom (Err t) = unrecognizedToken t
+limitFrom : Result String String -> Parser (Result String Int)
+limitFrom (Err t) = deferPure (Err (unrecognizedToken t))
 limitFrom (Ok t) =
   let digits = replaceAll "_" "" t
   if isHexNumber digits then
     hexLimit digits
   else if all isDigit (toChars digits) then
-    intOf digits
+    deferMap Ok (intOf digits)
   else
-    notALimit
+    notALimit ()
 
-hexLimit : String -> Parser Int
+hexLimit : String -> Parser (Result String Int)
 hexLimit digits = match W.parseHex digits
-  None => hexTooBig False digits
+  None => deferPure (Err (hexTooBig False digits))
   Some v => match W.narrow v
-    Some n => if n < 0 then notALimit else deferPure n
-    None => notALimit
+    Some n => if n < 0 then notALimit () else deferPure (Ok n)
+    None => notALimit ()
 
-notALimit : Parser Int
-notALimit = failWith "expected a non-negative integer"
+notALimit : Unit -> Parser a
+notALimit _ = failWith "expected a non-negative integer"
 
 intOf : String -> Parser Int
 intOf s = match toInt s
