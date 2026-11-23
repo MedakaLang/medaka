@@ -3851,6 +3851,32 @@ long long mdk_list_dir(long long path, long long grant) {
   return mdk_ok(acc);
 }
 
+/* Create exclusively with private permissions. EEXIST is a retryable collision. */
+long long mdk_create_private_entry(long long path, long long directory, long long grant) {
+  const char *p = (const char *)path + 24;
+  long long length = ((const long long *)path)[1];
+  if (length < 0 || memchr(p, 0, (size_t)length))
+    return mdk_err(mdk_str_cstr(strerror(EINVAL)));
+  MDK_CONFINE(path, grant, 1, 1);
+  if (directory == 3) {
+    if (mkdir(p, 0700) == 0) return mdk_ok(3);
+  } else {
+    int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    int fd = open(p, flags, 0600);
+    if (fd >= 0) {
+      if (close(fd) == 0) return mdk_ok(3);
+      int failure = errno;
+      (void)unlink(p);
+      return mdk_err(mdk_str_cstr(strerror(failure)));
+    }
+  }
+  if (errno == EEXIST) return mdk_ok(1);
+  return mdk_err(mdk_str_cstr(strerror(errno)));
+}
+
 /* makeDir : String -> Result String Unit — mkdir 0755. */
 long long mdk_make_dir(long long path, long long grant) {
   MDK_CONFINE(path, grant, 1, 1);

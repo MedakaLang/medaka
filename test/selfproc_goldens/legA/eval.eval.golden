@@ -169,6 +169,7 @@ granted1 : Bool -> Confine -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 granted3 : (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedCopy : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStream1 : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStream3 : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
@@ -346,6 +347,7 @@ pCharToUpper : Value a -> <a> Value a
 pCopyFile : Value a -> Value a -> <FileRead, FileWrite | a> Value a
 pCos : Value a -> <a> Value a
 pCosh : Value a -> <a> Value a
+pCreatePrivateEntry : Value a -> Value a -> <FileWrite | a> Value a
 pDebugCharLit : Value a -> <a> Value a
 pDebugStringLit : Value a -> <a> Value a
 pDiscard : Value a -> <a> Value a

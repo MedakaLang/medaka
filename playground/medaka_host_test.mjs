@@ -91,6 +91,24 @@ main =
   trap: 'main =\n  let _ = putStr "out-partial"\n  let _ = ePutStr "err-partial"\n'
     + '  let z = length [1] - 1\n  println (10 / z)\n',
   hello: 'main = putStrLn "hello"\n',
+  temporary: String.raw`import temp as T
+
+exercise () = do
+  file <- T.createFileIn "."
+  filePermissions <- fileMode file
+  () <- writeFile file "sample"
+  content <- readFile file
+  () <- removeFile file
+  directory <- T.createDirIn "."
+  dirPermissions <- fileMode directory
+  scoped <- T.withFileIn directory (path => do
+    () <- writeFile path "scoped"
+    readFile path)
+  () <- removeDir directory
+  Ok (filePermissions, dirPermissions, content, scoped)
+
+main = println (exercise ())
+`,
   vfs: String.raw`okErr : Result String a -> String
 okErr r = match r
   Ok _ => "Ok"
@@ -676,6 +694,48 @@ console.log(JSON.stringify({ jspi: jspiAvailable(), initial: initial.kind, secon
   eq('writeFileMode over an existing file sets its mode', v.stat('f.txt').mode, 0o600);
   eq('writeFileMode writes the contents', v.stat('f.txt').size, 1);
   check('(m) MemoryVfs: stored modes (default 0o644), rename, readdir, stat, append, unlink, mkdir, rmdir, fsync, fileMode', bad.length === 0, bad.join('; '));
+}
+
+// Private creation checks the whole entry at once and leaves existing bytes alone.
+{
+  const v = new MemoryVfs([['parent/existing', new Uint8Array([17, 34])]]);
+  const host = createHost('wasmgc/node', { vfs: v });
+  const env = host.imports.env;
+  const bytes = (s) => new TextEncoder().encode(s);
+  const create = (path, directory, grants = ['parent/*']) => {
+    env.mdk_grant_reset();
+    for (const grant of grants) {
+      for (const b of bytes(grant)) env.mdk_grant_push(b);
+      env.mdk_grant_push(-1);
+    }
+    env.mdk_path_reset();
+    for (const b of bytes(path)) env.mdk_path_push(b);
+    return env.mdk_create_private_entry(directory ? 1 : 0);
+  };
+  const checks = [
+    create('parent/new-file', false) === 1,
+    v.stat('parent/new-file').mode === 0o600,
+    create('parent/new-file', false) === 2,
+    create('parent/existing', false) === 2,
+    [...v.readFile('parent/existing')].join(',') === '17,34',
+    create('parent/new-dir', true) === 1,
+    v.stat('parent/new-dir').mode === 0o700,
+    create('parent/new-dir', false) === 2,
+    create('missing/item', false, ['*']) === 0,
+    create('parent/outside', false, ['parent/elsewhere']) === 0,
+    create('parent/bad\0name', false) === 0,
+  ];
+  check('host: exclusive private entries preserve contents and check grants',
+    checks.every(Boolean), JSON.stringify(checks));
+}
+
+// Exercise the public temporary-entry API through the browser worker.
+{
+  const messages = await runInWorker(build('temporary', 'wasmgc/browser-worker'));
+  check('worker: temporary files and directories have private modes and clean up',
+    last(messages).type === 'done'
+      && streamText(messages, 'stdout') === 'Ok (384, 448, sample, scoped)\n',
+    JSON.stringify(messages));
 }
 
 // (n) rename takes two grants on one channel (-2 ends the first) and confines the source

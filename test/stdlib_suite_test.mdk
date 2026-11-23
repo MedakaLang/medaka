@@ -10,11 +10,6 @@
    assertions, and `make medaka`, `make check-self` and
    `test/typecheck_compiler_source.sh` run none of them either: that is
    [W-MODULE-BLIND] in `AGENTS.md`, and it applies to every module below.
-   Importing is not running — `pds/` imports `stdlib/hex.mdk` and exercises
-   it as ordinary code while `hex.mdk`'s own out-of-domain masking pin went
-   unrun, and `stdlib/bytes.mdk` stays outside the COMPILER's import closure
-   by design, since that is what keeps it free of a seed re-mint, even
-   though plenty of other code imports it.
 
    Two other vehicles reach part of `stdlib/`, and neither is a substitute
    for a roster closed over the directory: `test/diff_compiler_test_native.sh`
@@ -125,7 +120,7 @@ engineLabel EvalAndNative = "eval+native"
    what typechecks the generated file, and it is the only arm that can say
    so.
 
-   `NativeCapability` (six rows): the eval arm refuses the module outright
+   For a `NativeCapability` module the eval arm refuses host operations
    with `E-PANIC: unbound identifier` on `listDir`, `readFile` or
    `runCommand` — host primitives `medaka test`'s interpreter capability
    policy does not bind — so this is a capability question, not a timing
@@ -236,6 +231,8 @@ suites = [
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
   -- doctests and props importing it never runs. Neither of the two vehicles
   -- named in the header reaches this module either.
+  ("temp", (7, NativeCapability)),
+  ("temp_test", (7, NativeCapability)),
   ("test", (72, NativeCapability)),
   ("test_process", (31, NativeCapability)),
   ("time", (36, EvalAndNative)),
@@ -589,6 +586,11 @@ test "stdlib/set_test.mdk executed >= 3 assertions" =
 
 test "stdlib/string_test.mdk executed >= 21 assertions" =
   floorExpectation "string_test"
+
+test "stdlib/temp.mdk executed >= 7 assertions" = floorExpectation "temp"
+
+test "stdlib/temp_test.mdk executed >= 7 assertions" =
+  floorExpectation "temp_test"
 
 test "stdlib/test.mdk executed >= 72 assertions" = floorExpectation "test"
 

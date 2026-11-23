@@ -122,7 +122,7 @@ def main():
             transformed, opens = re.subn(r'\bopen\(', 'content_open(', original)
             transformed, fopens = re.subn(r'\bfopen\(', 'content_fopen(', transformed)
             transformed, tmpfiles = re.subn(r'\btmpfile\(', 'content_tmpfile(', transformed)
-            if (opens, fopens, tmpfiles) != (6, 9, 1):
+            if (opens, fopens, tmpfiles) != (7, 9, 1):
                 raise RuntimeError('unmapped content-open sites')
             transformed = replace_once(transformed,
                 'long long mdk_read_exactly(long long n_tagged) {',

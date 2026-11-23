@@ -70,6 +70,7 @@ nativeCallSpecs =
       nativeSpec "randomChar" [PassWord] TagInt,
       nativeSpec "setSeed" [PassWord] ReturnUnit,
       nativeSpec "randomState" [PassWord] ReturnWord,
+      nativeSpec "osEntropyBytes" [PassWord] ReturnWord,
       nativeSpec "restoreRandomState" [PassWord] ReturnUnit,
       nativeSpec "readLine" [PassWord] ReturnWord,
       nativeSpec "readLineOpt" [PassWord] ReturnWord,
@@ -113,6 +114,10 @@ nativeCallSpecs =
         ReturnWord,
       nativeSpec "removeFile" [PassWord, StringList] ReturnWord,
       nativeSpec "makeDir" [PassWord, StringList] ReturnWord,
+      nativeSpec
+        "createPrivateEntryRaw"
+        [PassWord, PassWord, StringList]
+        ReturnWord,
       nativeSpec "removeDir" [PassWord, StringList] ReturnWord,
       nativeSpec "listDir" [PassWord, StringList] ReturnWord,
       nativeSpec "charToStr" [PassWord] ReturnWord,

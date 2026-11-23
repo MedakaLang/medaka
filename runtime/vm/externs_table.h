@@ -359,6 +359,16 @@ static int call_cosh(const mdk_vm_word *args, mdk_vm_word *result, const struct 
   return mdk_vm_native_box(mdk_cosh(arg_0), result);
 }
 
+extern long long mdk_create_private_entry(long long, long long, long long);
+static int call_createPrivateEntryRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_word(args[1], "Bool")) return 0;
+  if (!mdk_vm_native_list(args[2], 1)) return 0;
+  *result = mdk_create_private_entry(args[0], args[1], args[2]);
+  return 1;
+}
+
 extern long long mdk_debug_char_lit(long long);
 static int call_debugCharLit(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -682,6 +692,14 @@ static int call_monotonicSec(const mdk_vm_word *args, mdk_vm_word *result, const
   (void)source;
   if (!mdk_vm_native_word(args[0], "Unit")) return 0;
   *result = mdk_monotonic_sec(args[0]);
+  return 1;
+}
+
+extern long long mdk_os_entropy_bytes(long long);
+static int call_osEntropyBytes(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Int")) return 0;
+  *result = mdk_os_entropy_bytes(args[0]);
   return 1;
 }
 
@@ -1213,6 +1231,7 @@ static const mdk_vm_extern externs[] = {
   {"copyFileRaw", 4, call_copyFileRaw, 0},
   {"cos", 1, call_cos, 0},
   {"cosh", 1, call_cosh, 0},
+  {"createPrivateEntryRaw", 3, call_createPrivateEntryRaw, 0},
   {"debugCharLit", 1, call_debugCharLit, 0},
   {"debugStringLit", 1, call_debugStringLit, 0},
   {"ePutStr", 1, call_ePutStr, 0},
@@ -1252,6 +1271,7 @@ static const mdk_vm_extern externs[] = {
   {"log2", 1, call_log2, 0},
   {"makeDir", 2, call_makeDir, 0},
   {"monotonicSec", 1, call_monotonicSec, 0},
+  {"osEntropyBytes", 1, call_osEntropyBytes, 0},
   {"panic", 1, call_panic, 0},
   {"panicAt", 2, call_panicAt, 1},
   {"pow", 2, call_pow, 0},

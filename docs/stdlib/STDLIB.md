@@ -1128,6 +1128,12 @@ recursion, EEXIST-tolerant), `walkDir` (recursive, full paths, depth-first),
 `isDir`/`isFile`/`fileSize`. Gated by 6 `test/llvm_fixtures/s13_*` build fixtures
 (effectful → no doctests).
 
+### Temporary entries
+
+`temp.createFileIn` and `temp.createDirIn` create private entries in an
+existing parent directory. `temp.withFileIn` removes its file after the
+callback returns. [Temporary file and directory reference](temp.md)
+
 ## Module 18 — `time` ✅ implemented (P1, 2026-07-01)
 
 `stdlib/time.mdk` — durations + a UTC civil calendar. `import time`. Unlike `fs`,

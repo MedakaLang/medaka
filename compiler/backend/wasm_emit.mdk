@@ -6399,6 +6399,14 @@ emitLeafExternRef prog env d name0 args0 = go name0 args0
         ++ [rtCallW prog "mdk_stat_file_io" 2]
     go "statFile" _ =
       gapLP prog "wasm: statFile takes exactly one argument and its grant"
+    go "createPrivateEntryRaw" [p, directory, g] =
+      emitRefExpr prog env d p
+        ++ ["ref.cast (ref $str)"]
+        ++ emitRefExpr prog env d directory
+        ++ emitRefExpr prog env d g
+        ++ [rtCallW prog "mdk_create_private_entry_io" 3]
+    go "createPrivateEntryRaw" _ =
+      gapLP prog "wasm: createPrivateEntryRaw takes two arguments and its grant"
     go "makeDir" [p, g] =
       emitRefExpr prog env d p
         ++ ["ref.cast (ref $str)"]

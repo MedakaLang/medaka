@@ -1279,6 +1279,7 @@ hostHelperRoots = [
   ("mdk_list_dir", "ioListDirLines"),
   ("mdk_stat_file", "ioStatFileLines"),
   ("mdk_make_dir", "ioMakeDirLines"),
+  ("mdk_create_private_entry", "ioCreatePrivateEntryLines"),
   ("mdk_remove_file", "ioRemoveFileLines"),
   ("mdk_remove_dir", "ioRemoveDirLines"),
   ("mdk_fsync", "ioFsyncLines"),
@@ -1877,6 +1878,7 @@ helperOrder = [
   "ioListDirLines",
   "ioStatFileLines",
   "ioMakeDirLines",
+  "ioCreatePrivateEntryLines",
   "ioRemoveFileLines",
   "ioRemoveDirLines",
   "ioFsyncLines",
@@ -2164,6 +2166,10 @@ helperManifestWith _ _ _ "ioStatFileLines" =
   helperFunctions
     [("mdk_stat_file_io", 2)]
     (grantedPathCalls ["mdk_stat_file", "mdk_box_int", "mdk_stat_field"])
+helperManifestWith _ _ _ "ioCreatePrivateEntryLines" =
+  helperFunctions
+    [("mdk_create_private_entry_io", 3)]
+    (grantedPathCalls ["mdk_create_private_entry"])
 helperManifestWith _ _ _ "ioMakeDirLines" =
   helperFunctions [("mdk_make_dir_io", 2)] (grantedPathCalls ["mdk_make_dir"])
 helperManifestWith _ _ _ "ioRemoveFileLines" =
@@ -2406,6 +2412,8 @@ helperNamedUses _ "ioStatFileLines" = [
   (WasmType "float", 1),
   (WasmType "str", 1),
 ]
+helperNamedUses _ "ioCreatePrivateEntryLines" =
+  [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
 helperNamedUses _ "ioMakeDirLines" =
   [(WasmType "C_Err", 1), (WasmType "C_Ok", 1), (WasmType "str", 1)]
 helperNamedUses _ "ioRemoveFileLines" =
@@ -2547,6 +2555,8 @@ helperDependencies _ "ioListDirLines" = [
   "ioPushGrantLines", "ioPushPathLines", "ioResultLines",
   "utf8LossyRuntimeLines"
 ]
+helperDependencies _ "ioCreatePrivateEntryLines" =
+  ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioMakeDirLines" =
   ["ioPushGrantLines", "ioPushPathLines", "ioResultLines"]
 helperDependencies _ "ioReadAllLines" = ["ioResultLines"]
@@ -2625,6 +2635,7 @@ helperHostKeys "ioFileModeLines" = ["mdk_file_mode", "mdk_stat_field"]
 helperHostKeys "ioFsyncLines" = ["mdk_fsync"]
 helperHostKeys "ioGetEnvLines" = ["mdk_get_env"]
 helperHostKeys "ioListDirLines" = ["mdk_list_dir"]
+helperHostKeys "ioCreatePrivateEntryLines" = ["mdk_create_private_entry"]
 helperHostKeys "ioMakeDirLines" = ["mdk_make_dir"]
 helperHostKeys "ioPushGrantLines" = ["mdk_grant_push", "mdk_grant_reset"]
 helperHostKeys "ioPushGrantMoreLines" = ["mdk_grant_push"]
@@ -2674,6 +2685,7 @@ helperTypes "ioFileModeLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioFsyncLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioGetEnvLines" = ["C_Some", "str"]
 helperTypes "ioListDirLines" = ["C_Cons", "C_Err", "C_Ok", "str", "u8arr"]
+helperTypes "ioCreatePrivateEntryLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioMakeDirLines" = ["C_Err", "C_Ok", "str"]
 helperTypes "ioPushGrantLines" = ["C_Cons", "str", "u8arr"]
 helperTypes "ioPushGrantMoreLines" = ["C_Cons", "str", "u8arr"]
@@ -2850,6 +2862,7 @@ hostImportAbiOf "mdk_grant_push" = Some (["i32"], None)
 hostImportAbiOf "mdk_canonicalize_path" = Some ([], Some "i32")
 hostImportAbiOf "mdk_write_file" = Some ([], Some "i32")
 hostImportAbiOf "mdk_append_file" = Some ([], Some "i32")
+hostImportAbiOf "mdk_create_private_entry" = Some (["i32"], Some "i32")
 hostImportAbiOf "mdk_make_dir" = Some ([], Some "i32")
 hostImportAbiOf "mdk_remove_file" = Some ([], Some "i32")
 hostImportAbiOf "mdk_remove_dir" = Some ([], Some "i32")

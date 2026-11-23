@@ -55,7 +55,7 @@ def grade(rows, pins, patches, out, root):
         require(name in patches, 'transformation pins')
         require(digest(out / name) == item['sha256'] and digest(out / (name + '.patch')) == item['patch_sha256'], 'transformation bytes')
         if name == 'stdio_lease_runtime.c':
-            require((item['open_replacements'], item['fopen_replacements'], item['tmpfile_replacements']) == (6, 9, 1),
+            require((item['open_replacements'], item['fopen_replacements'], item['tmpfile_replacements']) == (7, 9, 1),
                     'content descriptor inventory')
     require(len(by_name['experimental_transformation']['files']) == len(patches), 'transformation count')
     for r in cases:

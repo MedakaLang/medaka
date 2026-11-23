@@ -182,6 +182,11 @@ extern canonicalizePath : (path : String) -> <FileRead path> String
 -- of the names is unspecified; sort them, or walk with fs.walkFiles, for a stable one.
 extern listDir : (path : String) -> <FileRead path> Result String (List String)
 
+-- | Creates a private directory or file exclusively. Returns false if the path exists.
+extern createPrivateEntryRaw : (path : String) ->
+  Bool ->
+  <FileWrite path> Result String Bool
+
 -- | Creates a directory.
 extern makeDir : (path : String) -> <FileWrite path> Result String Unit
 

@@ -643,6 +643,13 @@ test "internal-extern 27-28: run trusts a stdlib-owned entry, not a same-named u
 streamGuardChecks : String -> <Exec, IO, FileRead, FileWrite> Expectation
 streamGuardChecks tmp = expectEach [
   (
+    "exclusive private creation",
+    runStdoutRejected
+      "createPrivateEntryRaw"
+      "main = createPrivateEntryRaw \"x\" False\n"
+      tmp,
+  ),
+  (
     "open read",
     runStdoutRejected "fileOpenReadRaw" "main = fileOpenReadRaw \"x\"\n" tmp,
   ),

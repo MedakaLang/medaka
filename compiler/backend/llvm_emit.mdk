@@ -2605,6 +2605,14 @@ emitFileExtern e env "readExactly" args = match emitArgs e env args
     emit e (rtLine e r "i64" "mdk_read_exactly" (i64Ops [n]))
     (r, LTCon)
   _ => panic "llvm: readExactly takes one (Int) argument"
+emitFileExtern e env "createPrivateEntryRaw" args = match emitArgs e env args
+  [p, directory, g] =>
+    let r = freshReg e
+    emit
+      e
+      (rtLine e r "i64" "mdk_create_private_entry" (i64Ops [p, directory, g]))
+    (r, LTCon)
+  _ => panic "llvm: createPrivateEntryRaw takes two arguments and its grant"
 emitFileExtern e env "makeDir" args = match emitArgs e env args
   [p, g] =>
     let r = freshReg e

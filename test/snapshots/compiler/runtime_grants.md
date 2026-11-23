@@ -1,5 +1,5 @@
 # META
-source_lines=45
+source_lines=46
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -30,6 +30,7 @@ runtimePathCount "fileExists" = 1
 runtimePathCount "fileMode" = 1
 runtimePathCount "canonicalizePath" = 1
 runtimePathCount "listDir" = 1
+runtimePathCount "createPrivateEntryRaw" = 1
 runtimePathCount "makeDir" = 1
 runtimePathCount "removeFile" = 1
 runtimePathCount "fsync" = 1
@@ -74,6 +75,7 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "fileMode"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "canonicalizePath"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "listDir"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "createPrivateEntryRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "makeDir"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "removeFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fsync"))) (ELit (LInt 1)))
@@ -109,6 +111,7 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "fileMode"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "canonicalizePath"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "listDir"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "createPrivateEntryRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "makeDir"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "removeFile"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fsync"))) (ELit (LInt 1)))

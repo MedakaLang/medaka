@@ -74,6 +74,22 @@ const vfs = {
   },
   readdir: (p) => fs.readdirSync(p),
   rename: (a, b) => fs.renameSync(a, b),
+  createPrivateEntry: (p, directory) => {
+    if (directory) {
+      try { fs.mkdirSync(p, 0o700); }
+      catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+      return true;
+    }
+    let fd;
+    try { fd = fs.openSync(p, 'wx', 0o600); }
+    catch (e) { if (e.code === 'EEXIST') return false; throw e; }
+    try { fs.closeSync(fd); }
+    catch (e) {
+      try { fs.unlinkSync(p); } catch (_) { /* Preserve the close failure. */ }
+      throw e;
+    }
+    return true;
+  },
   mkdir: (p) => fs.mkdirSync(p, 0o755),
   unlink: (p) => fs.unlinkSync(p),   // a link is removed itself, not its target
   rmdir: (p) => fs.rmdirSync(p),

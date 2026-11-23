@@ -1254,6 +1254,14 @@ Operations on `String` and `Char`.
 - [`nextChar`](string.md#nextchar)
 - [`sliceBetween`](string.md#slicebetween)
 
+## [`temp`](temp.md)
+
+Private temporary files and directories in a caller-selected directory.
+
+- [`createFileIn`](temp.md#createfilein)
+- [`createDirIn`](temp.md#createdirin)
+- [`withFileIn`](temp.md#withfilein)
+
 ## [`test`](test.md)
 
 Assertions for unit tests.

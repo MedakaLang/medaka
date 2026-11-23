@@ -5312,6 +5312,18 @@ pAppendFileExceptStdout (VString path) (VString s) =
 pAppendFileExceptStdout _ _ =
   panic "appendFileExceptStdout: expected String String"
 
+pCreatePrivateEntry : Value e -> Value e -> <FileWrite | e> Value e
+pCreatePrivateEntry (VString path) (VBool directory) =
+  match createPrivateEntryRaw path directory
+    Ok created => VCon "Ok" [VBool created]
+    Err reason => VCon "Err" [VString reason]
+pCreatePrivateEntry _ _ = panic "createPrivateEntryRaw: expected String Bool"
+
+grantedEntry2 : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
+grantedEntry2 f = VPrim
+  (path => VPrim (kind => VPrim (grant => confined True Entry grant path (_ =>
+    f path kind))))
+
 pMakeDir : Value e -> <FileWrite | e> Value e
 pMakeDir (VString path) = unitResultToValue (makeDir path)
 pMakeDir _ = panic "makeDir: not a String"
@@ -5514,6 +5526,7 @@ ioHostExterns _ = [
   ("appendFile", granted2 pAppendFile),
   ("appendFileExceptStdout", granted2 pAppendFileExceptStdout),
   ("makeDir", granted1 True Entry pMakeDir),
+  ("createPrivateEntryRaw", grantedEntry2 pCreatePrivateEntry),
   ("removeFile", granted1 True Entry pRemoveFile),
   ("removeDir", granted1 True Entry pRemoveDir),
   ("rename", grantedPair pRename),

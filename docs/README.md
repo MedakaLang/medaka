@@ -206,6 +206,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`set.md`](stdlib/set.md) | set | — |
 | [`stdio_async.md`](stdlib/stdio_async.md) | stdio_async | — |
 | [`string.md`](stdlib/string.md) | string | — |
+| [`temp.md`](stdlib/temp.md) | temp | — |
 | [`test.md`](stdlib/test.md) | test | — |
 | [`test_process.md`](stdlib/test_process.md) | test_process | — |
 | [`time.md`](stdlib/time.md) | time | — |

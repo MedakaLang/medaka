@@ -59,6 +59,7 @@ not bound, so the call is rejected or aborts.
 | `fileMode` | refused | real | refused | real | real | refused |
 | `canonicalizePath` | refused | real | refused | real | real | refused |
 | `listDir` | refused | real | refused | real | real | real |
+| `createPrivateEntryRaw` | refused | real | refused | real | real | real |
 | `makeDir` | refused | real | refused | real | real | real |
 | `removeFile` | refused | real | refused | real | real | real |
 | `rename` | refused | real | refused | real | real | real |
@@ -123,7 +124,7 @@ not bound, so the call is rejected or aborts.
 | `setSeed` | canned | real | real | real | real | real |
 | `randomState` | canned | real | real | real | real | real |
 | `restoreRandomState` | canned | real | real | real | real | real |
-| `osEntropyBytes` | refused | real | refused | real | real | refused |
+| `osEntropyBytes` | refused | real | refused | real | real | real |
 | `hashStringHex` | real | real | real | real | refused | real |
 | `hashFile` | refused | real | refused | real | refused | refused |
 | `byteBlockWriteStdout` | canned | real | canned | real | real | real |

@@ -332,6 +332,17 @@ runtimeAbiRows = [
     },
   ),
   (
+    "createPrivateEntryRaw",
+    CallableShape {
+      writtenValueArity = 2,
+      loweredCoreArity = 3,
+      parameterHeads = ["String", "Bool"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> Bool -> <FileWrite path> Result String Bool",
+    },
+  ),
+  (
     "makeDir",
     CallableShape {
       writtenValueArity = 1,

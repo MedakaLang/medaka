@@ -26,6 +26,7 @@ runtimePathCount "fileExists" = 1
 runtimePathCount "fileMode" = 1
 runtimePathCount "canonicalizePath" = 1
 runtimePathCount "listDir" = 1
+runtimePathCount "createPrivateEntryRaw" = 1
 runtimePathCount "makeDir" = 1
 runtimePathCount "removeFile" = 1
 runtimePathCount "fsync" = 1

@@ -294,6 +294,7 @@ runtimeDecls = [
   fn "i64" "mdk_read_all" ["i64"],
   fn "i64" "mdk_read_exactly" ["i64"],
   fn "i64" "mdk_make_dir" ["i64", "i64"],
+  fn "i64" "mdk_create_private_entry" ["i64", "i64", "i64"],
   fn "i64" "mdk_remove_file" ["i64", "i64"],
   fn "i64" "mdk_rename" ["i64", "i64", "i64", "i64"],
   fn "i64" "mdk_remove_dir" ["i64", "i64"],

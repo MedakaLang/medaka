@@ -339,6 +339,7 @@ wasmHelperKeyRows = [
   ),
   ("rename", fileOpKeys "mdk_rename"),
   ("makeDir", fileOpKeys "mdk_make_dir"),
+  ("createPrivateEntryRaw", fileOpKeys "mdk_create_private_entry"),
   ("removeFile", fileOpKeys "mdk_remove_file"),
   ("removeDir", fileOpKeys "mdk_remove_dir"),
   ("fsync", fileOpKeys "mdk_fsync"),
@@ -452,6 +453,7 @@ wasmUseRows = [
   ("writeFileBytes", [UseStr, UseList, UseArray, UseFileBytes]),
   ("rename", [UseStr, UseList]),
   ("makeDir", [UseStr, UseList]),
+  ("createPrivateEntryRaw", [UseStr, UseList]),
   ("removeFile", [UseStr, UseList]),
   ("removeDir", [UseStr, UseList]),
   ("fsync", [UseStr, UseList]),
@@ -766,6 +768,11 @@ catalogRows = [
   ExternRow
     "listDir"
     (CSymbol LlvmFile "mdk_list_dir")
+    (Inline WasmLeaf)
+    Interpreted,
+  ExternRow
+    "createPrivateEntryRaw"
+    (CSymbol LlvmFile "mdk_create_private_entry")
     (Inline WasmLeaf)
     Interpreted,
   ExternRow
