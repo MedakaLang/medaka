@@ -1,0 +1,613 @@
+{- | The cases the differential fuzzer runs: statements, the seed database each
+   runs on, and the family each belongs to.
+
+   Pure data and text.  This module imports no `lib.*` and no `test.*` module:
+   a generator that knew the library's grammar would share its blind spots, so
+   every statement is text and the tokenizer is under test too.
+
+   `sqlite/test/sql_fuzz.mdk` runs a case on a fresh copy of its seed through
+   the subject probe and through `sqlite3` and grades the pair. -}
+
+import string.{join}
+
+-- | One statement to grade.  `isWrite` asks the grader to compare the two files
+--   the statement leaves behind; `ordered` asks it to compare the answers in
+--   order, which is sound only where the `ORDER BY` ends in a unique key, and
+--   otherwise as a multiset.
+public export data GenCase = GenCase {
+  family : String,
+  seedName : String,
+  statement : String,
+  isWrite : Bool,
+  ordered : Bool,
+} deriving (Eq, Debug)
+
+-- | A hand-written repro: its case, the item of the defect list it shows (an
+--   item number, `S2` for an accept `sqlite3` refuses, or the fact it was
+--   measured as) and the verdict the grader gives it at the current head.  A
+--   fix that moves a repro edits `reproVerdict` and the pin table together.
+public export data Repro = Repro {
+  reproItem : String,
+  reproVerdict : String,
+  reproCase : GenCase,
+} deriving (Eq, Debug)
+
+-- | The SQL value of every storage class the grader's literal table holds, in
+--   the order the `values` seed stores them (rowid 1 first).
+export
+valueLiterals : List String
+valueLiterals = [
+  "NULL",
+  "0",
+  "1",
+  "-1",
+  "4611686018427387903",
+  "4611686018427387904",
+  "-4611686018427387905",
+  "9223372036854775807",
+  "-9223372036854775808",
+  "1.0",
+  "-0.0",
+  "0.5",
+  "-1.5",
+  "5e-324",
+  "1e308",
+  "1e999",
+  "-1e999",
+  "0.1+0.2",
+  "1e16",
+  "123456789012345678.0",
+  "2.5e-7",
+  "''",
+  "'it''s'",
+  "'a'||char(10)||'b'",
+  "'a'||char(9)||'b'",
+  "'a'||char(13)||'b'",
+  "'héllo'",
+  "'1'",
+  "' 3 '",
+  "'NULL'",
+  "CAST(x'ff41' AS TEXT)",
+  "x''",
+  "x'00ff41'",
+  "x'616263'",
+]
+
+-- Six columns, one of each affinity the repros read, and four rows whose TEXT
+-- and BLOB values read as true, false or neither.
+mixedSeed : String
+mixedSeed =
+  "CREATE TABLE t(x INTEGER, c TEXT, a INTEGER, b TEXT, y REAL, bl BLOB); INSERT INTO t VALUES(1,'a',1,'b',1.5,x'616263'),(2,'2a',6,'b',2.0,NULL),(3,'0.0',7,'b',0.0,x'00'),(4,'1',8,'b',NULL,NULL);"
+
+-- Three tables of two rows for joins whose `ON` names a later table.
+joinSeed : String
+joinSeed =
+  "CREATE TABLE t(k,a); CREATE TABLE u(k,a); CREATE TABLE v(k,a); INSERT INTO t VALUES(1,1),(2,2); INSERT INTO u VALUES(1,1),(2,2); INSERT INTO v VALUES(1,9),(2,9);"
+
+-- | Each seed's name with the `sqlite3` script that builds it.
+export
+genSeeds : List (String, String)
+genSeeds = [
+  ("mixed", mixedSeed),
+  (
+    "narrow",
+    "CREATE TABLE t(x INTEGER, c TEXT); INSERT INTO t VALUES(1,'a'),(2,'b');",
+  ),
+  (
+    "values",
+    "CREATE TABLE v(k INTEGER PRIMARY KEY, x); INSERT INTO v(x) VALUES (\{join "),(" valueLiterals});",
+  ),
+  ("nantext", "CREATE TABLE t(x, y TEXT); INSERT INTO t VALUES(1e308*10, 0);"),
+  (
+    "nanreal",
+    "CREATE TABLE t(x REAL, y REAL); INSERT INTO t VALUES(1e308*10, 0);",
+  ),
+  ("nanplain", "CREATE TABLE t(x, y); INSERT INTO t VALUES(1e308*10, 0);"),
+  ("sumtext", "CREATE TABLE s(v); INSERT INTO s VALUES('1.5'),('2'),('x');"),
+  ("sumhalf", "CREATE TABLE s(v TEXT); INSERT INTO s VALUES('0.5'),('0.2');"),
+  ("sumzero", "CREATE TABLE s(v TEXT); INSERT INTO s VALUES('0.0');"),
+  ("sumreal", "CREATE TABLE s(v REAL); INSERT INTO s VALUES(0.0);"),
+  ("sumblob", "CREATE TABLE s(v); INSERT INTO s VALUES(x'31');"),
+  ("summixed", "CREATE TABLE s(v); INSERT INTO s VALUES(1),(2.5);"),
+  (
+    "sumover",
+    "CREATE TABLE s(g, v INTEGER); INSERT INTO s VALUES(1,9223372036854775807),(1,1);",
+  ),
+  (
+    "jointext",
+    "CREATE TABLE t(k,a); CREATE TABLE u(k,a); INSERT INTO t VALUES(1,'x'),(2,'1'); INSERT INTO u VALUES(1,1);",
+  ),
+  ("join", joinSeed),
+]
+
+-- | A read of `family` on `seed` whose answer is compared as a multiset.
+export
+anyOrder : String -> String -> String -> GenCase
+anyOrder fam seed stmt = GenCase {
+  family = fam,
+  seedName = seed,
+  statement = stmt,
+  isWrite = False,
+  ordered = False,
+}
+
+-- | A read whose `ORDER BY` ends in a unique key, compared in order.
+export
+inOrder : String -> String -> String -> GenCase
+inOrder fam seed stmt = GenCase {
+  family = fam,
+  seedName = seed,
+  statement = stmt,
+  isWrite = False,
+  ordered = True,
+}
+
+-- | A write, graded by the files it leaves as well as by what it prints.
+export
+writeCase : String -> String -> String -> GenCase
+writeCase fam seed stmt = GenCase {
+  family = fam,
+  seedName = seed,
+  statement = stmt,
+  isWrite = True,
+  ordered = False,
+}
+
+repro : String -> String -> GenCase -> Repro
+repro item verdict c = Repro {
+  reproItem = item,
+  reproVerdict = verdict,
+  reproCase = c,
+}
+
+-- | The repros of the defect list, each measured against `sqlite3` 3.46.1, with
+--   a control beside a family where the two engines agree.
+export
+pinnedRepros : List Repro
+pinnedRepros =
+  truthRepros
+    ++ substrRepros
+    ++ arithRepros
+    ++ nanRepros
+    ++ aggRepros
+    ++ likeRepros
+    ++ arityRepros
+    ++ commentRepros
+    ++ wsRepros
+    ++ hexRepros
+    ++ numtokenRepros
+    ++ limitRepros
+    ++ dupsetRepros
+    ++ joinOnRepros
+    ++ groupRepros
+
+-- | The cases of `pinnedRepros`, in order.
+export
+pinnedCases : List GenCase
+pinnedCases = map (r => r.reproCase) pinnedRepros
+
+truthRepros : List Repro
+truthRepros = [
+  repro "2" "SILENT-WRITE" (writeCase "truth" "mixed" "DELETE FROM t WHERE c"),
+  repro
+    "2"
+    "SILENT-WRITE"
+    (writeCase "truth" "mixed" "UPDATE t SET b='z' WHERE c"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE c ORDER BY x"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE NOT c ORDER BY x"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder
+      "truth"
+      "mixed"
+      "SELECT x, CASE WHEN c THEN 1 ELSE 0 END FROM t ORDER BY x"),
+  repro "10" "SILENT" (anyOrder "truth" "mixed" "SELECT x FROM t WHERE 'p'"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE bl ORDER BY x"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE c AND 1 ORDER BY x"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE c OR 0 ORDER BY x"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE '0x1' ORDER BY x"),
+  repro
+    "10"
+    "SILENT"
+    (inOrder "truth" "jointext" "SELECT t.k FROM t JOIN u ON t.a ORDER BY t.k"),
+  repro
+    "10"
+    "AGREE"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE y ORDER BY x"),
+  repro
+    "10"
+    "AGREE"
+    (inOrder "truth" "mixed" "SELECT x FROM t WHERE ' 3' ORDER BY x"),
+]
+
+substrRepros : List Repro
+substrRepros = [
+  repro
+    "11"
+    "SILENT"
+    (anyOrder "substr" "mixed" "SELECT substr('hello','2') FROM t WHERE x=1"),
+  repro
+    "11"
+    "SILENT"
+    (anyOrder
+      "substr"
+      "mixed"
+      "SELECT substr('hello', '2', '2') FROM t WHERE x=1"),
+  repro
+    "11"
+    "SILENT"
+    (anyOrder "substr" "mixed" "SELECT substr('hello', 'x') FROM t WHERE x=1"),
+  repro
+    "11"
+    "AGREE"
+    (anyOrder "substr" "mixed" "SELECT substr('hello',2.7) FROM t WHERE x=1"),
+]
+
+arithRepros : List Repro
+arithRepros = [
+  repro
+    "12"
+    "SILENT"
+    (anyOrder "arith" "mixed" "SELECT 5.5 % 2 FROM t WHERE x=1"),
+  repro
+    "12"
+    "SILENT"
+    (inOrder "arith" "mixed" "SELECT y % 2 FROM t ORDER BY x"),
+  repro
+    "12"
+    "SILENT"
+    (anyOrder "arith" "mixed" "SELECT 5 % 2.5 FROM t WHERE x=1"),
+  repro
+    "12"
+    "SILENT"
+    (anyOrder "arith" "mixed" "SELECT -7.5 % 2 FROM t WHERE x=1"),
+  repro
+    "12"
+    "SILENT"
+    (anyOrder "arith" "mixed" "SELECT 5 % '2.5' FROM t WHERE x=1"),
+  repro "12" "AGREE" (anyOrder "arith" "mixed" "SELECT 5 % 0 FROM t WHERE x=1"),
+  repro
+    "12"
+    "AGREE"
+    (anyOrder "arith" "mixed" "SELECT '7' % 2 FROM t WHERE x=1"),
+]
+
+nanRepros : List Repro
+nanRepros = [
+  repro "6" "SILENT-WRITE" (writeCase "nan" "nantext" "UPDATE t SET y = x * 0"),
+  repro
+    "6"
+    "SILENT-WRITE"
+    (writeCase "nan" "nantext" "INSERT INTO t VALUES (1, 1e308*10 - 1e308*10)"),
+  repro
+    "18"
+    "SILENT"
+    (anyOrder "nan" "mixed" "SELECT 1e308*10 - 1e308*10 FROM t WHERE x=1"),
+  repro "18" "SILENT" (anyOrder "nan" "nantext" "SELECT x * 0 FROM t"),
+  repro "6" "AGREE" (writeCase "nan" "nanreal" "UPDATE t SET y = x * 0"),
+  repro "6" "AGREE" (writeCase "nan" "nanplain" "UPDATE t SET y = x * 0"),
+]
+
+aggRepros : List Repro
+aggRepros = [
+  repro "13" "SILENT" (anyOrder "agg" "sumtext" "SELECT sum(v), avg(v) FROM s"),
+  repro "13" "SILENT" (anyOrder "agg" "sumhalf" "SELECT sum(v), avg(v) FROM s"),
+  repro "13" "SILENT" (anyOrder "agg" "sumzero" "SELECT sum(v) FROM s"),
+  repro "13" "SILENT" (anyOrder "agg" "sumblob" "SELECT sum(v), avg(v) FROM s"),
+  repro "13" "CRASH" (anyOrder "agg" "sumover" "SELECT sum(v) FROM s"),
+  repro
+    "13"
+    "CRASH"
+    (anyOrder "agg" "sumover" "SELECT g, sum(v) FROM s GROUP BY g"),
+  repro "13" "AGREE" (anyOrder "agg" "sumover" "SELECT avg(v) FROM s"),
+  repro "13" "AGREE" (anyOrder "agg" "sumreal" "SELECT sum(v) FROM s"),
+  repro "13" "AGREE" (anyOrder "agg" "summixed" "SELECT sum(v) FROM s"),
+]
+
+likeRepros : List Repro
+likeRepros = [
+  repro
+    "14"
+    "SILENT"
+    (anyOrder "like" "mixed" "SELECT x FROM t WHERE bl LIKE '%a%'"),
+  repro
+    "14"
+    "SILENT"
+    (anyOrder "like" "mixed" "SELECT x FROM t WHERE 'abc' LIKE bl"),
+]
+
+arityRepros : List Repro
+arityRepros = [
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder "arity" "mixed" "SELECT coalesce(a) FROM t"),
+  repro
+    "S2"
+    "BOTH-REFUSE"
+    (anyOrder "arity" "mixed" "SELECT coalesce() FROM t"),
+  repro "S2" "BOTH-REFUSE" (anyOrder "arity" "mixed" "SELECT ifnull(a) FROM t"),
+  repro
+    "S2"
+    "BOTH-REFUSE"
+    (anyOrder "arity" "mixed" "SELECT ifnull(a,1,2) FROM t"),
+]
+
+commentRepros : List Repro
+commentRepros = [
+  repro
+    "3"
+    "SILENT-WRITE"
+    (writeCase "comment" "mixed" "DELETE FROM t WHERE a > 5 --3"),
+  repro
+    "3"
+    "SILENT-WRITE"
+    (writeCase "comment" "mixed" "UPDATE t SET a = 1 --x"),
+  repro
+    "16"
+    "SILENT"
+    (anyOrder "comment" "mixed" "SELECT 5 --1 FROM t WHERE x=1"),
+  repro "16" "LOUD" (anyOrder "comment" "mixed" "SELECT x FROM t --c"),
+  repro
+    "16"
+    "LOUD"
+    (anyOrder "comment" "mixed" "SELECT x /* hi */ FROM t WHERE x=1"),
+  repro
+    "16"
+    "LOUD"
+    (writeCase
+      "comment"
+      "mixed"
+      "INSERT INTO t VALUES (9, /* c */ 'q', 1, 'b', 1.0, NULL)"),
+  repro
+    "16"
+    "LOUD"
+    (anyOrder "comment" "mixed" "SELECT x FROM t WHERE x = 1 /* unterminated"),
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder "comment" "mixed" "SELECT x FROM t WHERE --1 = 1"),
+  repro
+    "16"
+    "AGREE"
+    (anyOrder "comment" "mixed" "SELECT '--' FROM t WHERE x=1"),
+  repro
+    "16"
+    "AGREE"
+    (anyOrder "comment" "mixed" "SELECT 5 - -1 FROM t WHERE x=1"),
+  repro
+    "16"
+    "AGREE"
+    (anyOrder "comment" "narrow" "SELECT x FROM t WHERE x = 1-- c\n"),
+]
+
+-- SQLite's white space is space, tab, newline, form feed and carriage return; a
+-- vertical tab or a no-break space between tokens is an unrecognized token.
+wsRepros : List Repro
+wsRepros = [
+  repro "ws" "CLI-ACCEPTS" (anyOrder "ws" "narrow" "SELECT\u{0b}x FROM t"),
+  repro "ws" "BOTH-REFUSE" (anyOrder "ws" "narrow" "SELECT x FROM t"),
+  repro "ws" "AGREE" (anyOrder "ws" "narrow" "SELECT\u{0c}x FROM t"),
+]
+
+hexRepros : List Repro
+hexRepros = [
+  repro "15" "SILENT" (anyOrder "hex" "mixed" "SELECT 0x10 FROM t WHERE x=1"),
+  repro
+    "15"
+    "SILENT"
+    (anyOrder "hex" "mixed" "SELECT 0xFFFFFFFFFFFFFFFF FROM t WHERE x=1"),
+  repro "15" "SILENT" (anyOrder "hex" "mixed" "SELECT -0x10 FROM t WHERE x=1"),
+  repro "15" "SILENT" (anyOrder "hex" "mixed" "SELECT 0X1a FROM t WHERE x=1"),
+  repro
+    "15"
+    "SILENT"
+    (anyOrder "hex" "mixed" "SELECT 0x8000000000000000 FROM t WHERE x=1"),
+  repro
+    "15"
+    "CLI-ACCEPTS"
+    (anyOrder "hex" "mixed" "SELECT 0x1FFFFFFFFFFFFFFFF FROM t WHERE x=1"),
+  repro "15" "LOUD" (anyOrder "hex" "mixed" "SELECT x FROM t WHERE x = 0x2"),
+  repro
+    "15"
+    "LOUD"
+    (writeCase
+      "hex"
+      "mixed"
+      "INSERT INTO t VALUES (0x10, 'h', 1, 'b', 1.0, NULL)"),
+  repro
+    "15"
+    "LOUD"
+    (inOrder "hex" "mixed" "SELECT x FROM t ORDER BY x LIMIT 0x2"),
+  repro
+    "15"
+    "LOUD"
+    (writeCase "hex" "narrow" "UPDATE t SET x = 0x20 WHERE x = 0x1"),
+  repro
+    "15"
+    "LOUD"
+    (anyOrder "hex" "narrow" "SELECT x FROM t WHERE x IN (0x1)"),
+  repro "15" "LOUD" (anyOrder "hex" "narrow" "SELECT x FROM t ORDER BY 0x1"),
+  repro "15" "LOUD" (anyOrder "hex" "narrow" "SELECT 0x10 AS h FROM t"),
+  repro
+    "15"
+    "LOUD"
+    (anyOrder "hex" "narrow" "SELECT 0x7FFFFFFFFFFFFFFF + 1 FROM t WHERE x=1"),
+  repro
+    "15"
+    "LOUD"
+    (inOrder "hex" "narrow" "SELECT x FROM t ORDER BY x LIMIT 1 OFFSET 0x1"),
+]
+
+numtokenRepros : List Repro
+numtokenRepros = [
+  repro
+    "F7"
+    "CLI-ACCEPTS"
+    (anyOrder "numtoken" "mixed" "SELECT 0x FROM t WHERE x=1"),
+  repro "F7" "CLI-ACCEPTS" (anyOrder "numtoken" "narrow" "SELECT 0x10x FROM t"),
+  repro
+    "F7"
+    "CLI-ACCEPTS"
+    (anyOrder "numtoken" "mixed" "SELECT 1e FROM t WHERE x=1"),
+  repro
+    "F7"
+    "CLI-ACCEPTS"
+    (anyOrder "numtoken" "mixed" "SELECT 1a FROM t WHERE x=1"),
+  repro
+    "F7"
+    "CLI-ACCEPTS"
+    (anyOrder "numtoken" "mixed" "SELECT 1.5e3x FROM t WHERE x=1"),
+]
+
+limitRepros : List Repro
+limitRepros = [
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (inOrder "limit" "mixed" "SELECT x FROM t ORDER BY x OFFSET 1"),
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder "limit" "mixed" "SELECT x FROM t WHERE x > 0 OFFSET 1"),
+  repro
+    "S2"
+    "BOTH-REFUSE"
+    (anyOrder "limit" "mixed" "SELECT x FROM t OFFSET 1"),
+  repro
+    "S2"
+    "AGREE"
+    (inOrder "limit" "mixed" "SELECT x FROM t ORDER BY x LIMIT 2 OFFSET 1"),
+]
+
+dupsetRepros : List Repro
+dupsetRepros = [
+  repro
+    "4"
+    "SILENT-WRITE"
+    (writeCase "dupset" "mixed" "UPDATE t SET b='first', b='second'"),
+  repro
+    "4"
+    "SILENT-WRITE"
+    (writeCase "dupset" "mixed" "UPDATE t SET a = a + 1, a = a + 10"),
+  repro
+    "4"
+    "SILENT-WRITE"
+    (writeCase "dupset" "narrow" "UPDATE t SET x = 5, X = 6"),
+  repro
+    "4"
+    "SILENT-WRITE"
+    (writeCase "dupset" "narrow" "UPDATE t SET x = 5, \"x\" = 6"),
+]
+
+joinOnRepros : List Repro
+joinOnRepros = [
+  repro
+    "17"
+    "SILENT"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k, u.k FROM t JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
+  repro
+    "17"
+    "SILENT"
+    (inOrder
+      "join-on"
+      "join"
+      "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k = u.k LEFT JOIN v ON v.k = t.k ORDER BY 1,2"),
+  repro
+    "17"
+    "SILENT"
+    (inOrder
+      "join-on"
+      "join"
+      "SELECT t.k, u.k, v.k FROM t JOIN u ON v.k = u.k JOIN v ON 1 ORDER BY 1,2,3"),
+  repro
+    "17"
+    "SILENT"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT count(*) FROM t JOIN u ON coalesce(v.a, 0) = 9 JOIN v ON v.k = t.k"),
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k FROM t LEFT JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k FROM t RIGHT JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k FROM t FULL JOIN u ON v.a = 9 JOIN v ON v.k = t.k"),
+  repro
+    "S2"
+    "CLI-ACCEPTS"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k, u.k FROM t LEFT JOIN u ON u.k = t.k AND v.a = 9 JOIN v ON 1 ORDER BY 1"),
+  repro
+    "17"
+    "AGREE"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k FROM t CROSS JOIN u JOIN v ON v.k = t.k ORDER BY 1"),
+  repro
+    "17"
+    "BOTH-REFUSE"
+    (anyOrder
+      "join-on"
+      "join"
+      "SELECT t.k, u.k FROM t JOIN u ON k = 1 JOIN v ON 1"),
+]
+
+-- A grouped query naming a column in another spelling than its GROUP BY, and a
+-- star over two tables of one alias: refused or accepted here where `sqlite3`
+-- does the other, and left to a later slice.
+groupRepros : List Repro
+groupRepros = [
+  repro
+    "K9"
+    "LOUD-UNSUPPORTED"
+    (anyOrder "group" "mixed" "SELECT t.x FROM t GROUP BY x"),
+  repro
+    "K9"
+    "LOUD-UNSUPPORTED"
+    (anyOrder "group" "mixed" "SELECT x FROM t GROUP BY t.x"),
+  repro
+    "K9"
+    "CLI-ACCEPTS"
+    (anyOrder "group" "mixed" "SELECT * FROM t AS z JOIN t AS z ON 1"),
+]

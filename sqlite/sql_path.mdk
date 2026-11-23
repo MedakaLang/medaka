@@ -1,0 +1,19 @@
+-- | sqlite/sql_path.mdk — how the CLI runs one parsed statement.
+--
+-- Shared by `sqlite/main.mdk` and `sqlite/fuzz_probe.mdk`, so the statement
+-- path the fuzzer grades is the one the CLI runs.
+
+import lib.sqlast.{Stmt(..)}
+import lib.sqlexec.{ExecOut, run}
+import lib.dbfile.{load, transact}
+import lib.dberror.{DbError}
+
+-- | A SELECT only reads the file; every other statement is one `transact`, so a
+--   refused statement writes nothing.
+export
+runStmt : String -> Stmt -> <FileRead, FileWrite> Result DbError ExecOut
+runStmt path (SSelect sel) = do
+  db <- load path
+  (_, out) <- run db (SSelect sel)
+  Ok out
+runStmt path st = transact path (db => run db st)

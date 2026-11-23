@@ -68,11 +68,11 @@ import lib.sqlite.{
 import lib.catalog.{SchemaEntry, Table}
 import lib.btree.{Row}
 import lib.recordfmt.{Cell(..), cellToString}
-import lib.sqlast.{Stmt(..)}
 import lib.sqlparse.{parseStmt}
-import lib.sqlexec.{ExecOut(..), outRows, run}
-import lib.dbfile.{load, transact}
+import lib.sqlexec.{outRows}
+import lib.dbfile.{load}
 import lib.dberror.{DbError, resultCode}
+import sql_path.{runStmt}
 import bytes as B
 import io.{eprintln}
 import list.{intersperse}
@@ -134,22 +134,13 @@ notATableName [] = False
 notATableName [w] = elem (toUpper w) statementKeywords
 notATableName _ = True
 
--- Run one statement and print its rows (nothing, for a non-SELECT).  A SELECT
--- only reads the file; every other statement is one `transact`, so a refused
--- statement writes nothing.
+-- Run one statement and print its rows (nothing, for a non-SELECT).
 runSql : String -> String -> <Stdout, Stderr, FileRead, FileWrite> Unit
 runSql path sql = match parseStmt sql
   Err e => failed e
   Ok st => match runStmt path st
     Err e => failed e
     Ok out => printCellRows (outRows out)
-
-runStmt : String -> Stmt -> <FileRead, FileWrite> Result DbError ExecOut
-runStmt path (SSelect sel) = do
-  db <- load path
-  (_, out) <- run db (SSelect sel)
-  Ok out
-runStmt path st = transact path (db => run db st)
 
 failed : DbError -> <Stderr> Unit
 failed e = fail "error: \{e}" e

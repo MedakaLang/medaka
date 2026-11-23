@@ -1,0 +1,400 @@
+{- | The differential fuzzer's runner and grader.
+
+   Each case runs twice, on two fresh copies of its seed database: once
+   through the subject probe (`sqlite/fuzz_probe.mdk`) and once through
+   `sqlite3`, one process each.  `sqlite3` renders both answers: its own in
+   insert mode (quote mode's exact literals, with a newline in a text written
+   as `char(10)`, so a row is one line), and the probe's literals by running
+   `SELECT <line>` in insert mode too.  The two renderings are compared byte for
+   byte by the shell, in order where the case says the order is defined and as
+   sorted multisets otherwise.  A write is graded by `sqlite3`'s dump of both
+   files (every table's rows with their rowids, and `sqlite_master`'s type, name,
+   table name and text) and by `integrity_check` on the probe's file.  No Medaka
+   code reads a value of either answer: the shell hands back facts (exit
+   statuses, which streams spoke, which comparisons held) and `verdictFor`
+   turns them into a verdict.
+
+   This module imports no `lib.*` module, so the grader cannot read the
+   library's output with the library's own reader. -}
+
+import list.{indexed, lookup, sort}
+import map as M
+import string.{join, split, startsWith, toInt}
+import test.{Expectation(..), expectEqualLines}
+import test.oracle_support.{finishScratch, outLines, rowScratch, spawnOut}
+import test.sql_gen.{GenCase(..), genSeeds}
+
+-- | What grading one case concludes.  `Agree` and `BothRefuseSame` (both refuse
+--   with one status) are agreement; every other verdict is pinned by count.
+public export data Verdict =
+  | Agree
+  | BothRefuseSame
+  | BothRefuseCode
+  | Loud
+  | LoudUnsupported
+  | CliAccepts
+  | Silent
+  | SilentWrite
+  | Corrupt
+  | Crash
+  | BadStream
+  | RealUlp
+  deriving (Eq, Ord, Debug)
+
+-- | The verdict's name in the family table and the pin table.
+export
+verdictName : Verdict -> String
+verdictName Agree = "AGREE"
+verdictName BothRefuseSame = "BOTH-REFUSE"
+verdictName BothRefuseCode = "BOTH-REFUSE-CODE"
+verdictName Loud = "LOUD"
+verdictName LoudUnsupported = "LOUD-UNSUPPORTED"
+verdictName CliAccepts = "CLI-ACCEPTS"
+verdictName Silent = "SILENT"
+verdictName SilentWrite = "SILENT-WRITE"
+verdictName Corrupt = "CORRUPT"
+verdictName Crash = "CRASH"
+verdictName BadStream = "BAD-STREAM"
+verdictName RealUlp = "REAL-ULP"
+
+-- | Whether the verdict is agreement, which the pin table does not list.
+export
+agrees : Verdict -> Bool
+agrees v = v == Agree || v == BothRefuseSame
+
+-- | How two renderings compared: byte for byte, only once every REAL is cut to
+--   the 15 significant digits `sqlite3` prints in list mode, not at all, or not
+--   asked (one side refused, or the case is a read).
+public export data Compared =
+  | Same
+  | WithinUlp
+  | Differs
+  | NotCompared
+  deriving (Eq, Debug)
+
+-- | What the shell saw of one case.
+public export data Facts = Facts {
+  sqliteExit : Int,
+  probeExit : Int,
+  timedOut : Bool,
+  panicked : Bool,
+  saidError : Bool,
+  printedRows : Bool,
+  printedErr : Bool,
+  fileChanged : Bool,
+  fileIntact : Bool,
+  answers : Compared,
+  files : Compared,
+}
+
+-- The status the CLI exits with for a statement the library declines by design
+-- (`lib.dberror`'s `Unsupported`), written out because this module may not
+-- import the library.
+unsupportedStatus : Int
+unsupportedStatus = 69
+
+{- | The verdict for one case, in this order: a crash (a timeout, a panic, or a
+   failure with no `error:` line), a broken stream (a refusal that printed rows,
+   an answer that spoke on stderr), a corrupt file, a refusal that wrote, then
+   the pair of statuses, then the files and the answers.  A read that changed
+   its file wrote where `sqlite3` did not. -}
+export
+verdictFor : Bool -> Facts -> Verdict
+verdictFor isWriteCase f
+  | f.timedOut || f.panicked || f.probeExit /= 0 && not f.saidError = Crash
+  | f.probeExit /= 0 && f.printedRows || f.probeExit == 0 && f.printedErr =
+    BadStream
+  | f.fileChanged && not f.fileIntact = Corrupt
+  | f.probeExit /= 0 && f.fileChanged = SilentWrite
+  | f.sqliteExit /= 0 && f.probeExit /= 0 =
+    if f.sqliteExit == f.probeExit then BothRefuseSame else BothRefuseCode
+  | f.probeExit == unsupportedStatus = LoudUnsupported
+  | f.probeExit /= 0 = Loud
+  | f.sqliteExit /= 0 = CliAccepts
+  | f.files == Differs || not isWriteCase && f.fileChanged = SilentWrite
+  | f.answers == Differs = Silent
+  | f.answers == WithinUlp = RealUlp
+  | otherwise = Agree
+
+-- | One graded case: the case, its verdict, the two exit statuses and the first
+--   bytes each engine printed (printable ASCII only).
+public export data Graded = Graded {
+  gradedCase : GenCase,
+  gradedVerdict : Verdict,
+  gradedSqlite : Int,
+  gradedProbe : Int,
+  gradedEvidence : String,
+}
+
+-- | A graded case as one line: verdict, family, seed, statement, then the two
+--   statuses and what each engine printed.
+export
+gradedLine : Graded -> String
+gradedLine g =
+  let c = g.gradedCase
+  "\{verdictName g.gradedVerdict}\t\{c.family}\t\{c.seedName}\t\{c.statement}\t[sqlite3 \{intToString g.gradedSqlite}, probe \{intToString g.gradedProbe}: \{g.gradedEvidence}]"
+
+-- | How many cases of a family drew a verdict.
+public export data FamilyRow = FamilyRow {
+  rowFamily : String,
+  rowVerdict : Verdict,
+  rowCount : Int,
+} deriving (Eq, Debug)
+
+-- | The family table: one row per family and verdict that occurs, sorted.
+export
+familyTable : List Graded -> List FamilyRow
+familyTable graded =
+  M.countBy (g => (g.gradedCase.family, g.gradedVerdict)) graded
+    |> M.entries
+    |> map ((key, n) => familyRow key n)
+
+familyRow : (String, Verdict) -> Int -> FamilyRow
+familyRow (fam, v) n =
+  FamilyRow { rowFamily = fam, rowVerdict = v, rowCount = n }
+
+-- | A non-agreeing verdict a family is allowed at the fixed case list, with its
+--   count and the label that owns it: a design section 10 K-label, `OPEN-<slice>`
+--   for the slice that fixes it, `OPEN-deferred: <what it waits for>` or
+--   `OPEN-unowned: <issue draft>`.
+public export data Pin = Pin {
+  pinFamily : String,
+  pinVerdict : Verdict,
+  pinCount : Int,
+  pinLabel : String,
+}
+
+pinKey : Pin -> String
+pinKey p =
+  "\{p.pinFamily}\t\{verdictName p.pinVerdict}\t\{intToString p.pinCount}"
+
+rowKey : FamilyRow -> String
+rowKey r =
+  "\{r.rowFamily}\t\{verdictName r.rowVerdict}\t\{intToString r.rowCount}"
+
+{- | Passes when the family table's non-agreeing rows are the pins, family,
+   verdict and count, exactly: a new member of a pinned family, a new
+   non-agreeing family, and a fix whose pin was not removed all fail it. -}
+export
+expectPins : List Pin -> List FamilyRow -> Expectation
+expectPins pins rows =
+  expectEqualLines
+    (join "\n" (sort (map pinKey pins)))
+    (join
+      "\n"
+      (sort (map rowKey (filter (r => not (agrees r.rowVerdict)) rows))))
+
+-- # Running cases
+
+-- The probe's ceiling for one statement; `perl`'s alarm ends it with status 142.
+probeTimeoutSeconds : Int
+probeTimeoutSeconds = 20
+
+timeoutStatus : Int
+timeoutStatus = 142
+
+runTimeoutSeconds : Int
+runTimeoutSeconds = 1500
+
+-- For a database, one `SELECT` per table printing its name and then its rows
+-- with their rowids, in rowid order.
+dumpQuery : String
+dumpQuery =
+  "SELECT 'SELECT ''table ' || replace(name, '''', '''''') || ''';' || char(10) || 'SELECT _rowid_, * FROM \"' || replace(name, '\"', '\"\"') || '\" ORDER BY _rowid_;' FROM sqlite_master WHERE type = 'table' ORDER BY name;"
+
+-- For the view `r` over an answer's rows, the `SELECT` that prints each row as
+-- the hex of its cells, every cell quoted exactly but a REAL, which is cut to
+-- `sqlite3`'s 15-digit list-mode text and tagged so it cannot pass for text.
+coarseQuery : String
+coarseQuery =
+  "SELECT 'SELECT hex(' || group_concat('CASE typeof(' || name || ') WHEN ''real'' THEN ''R:'' || printf(''%!.15g'', ' || name || ') ELSE quote(' || name || ') END', ' || '','' || ') || ') FROM r;' FROM pragma_table_info('r');"
+
+-- `$1` the probe, `$2` the scratch directory, `$3` the probe's ceiling, `$4`
+-- the dump query, `$5` the coarse query, `$6` the seed count, then `name script`
+-- per seed and `index seed write ordered statement` per case.  One `CASE` line
+-- of facts per case, then `ran <n>`.  A line that is not a case's says why the
+-- run cannot be graded.
+caseScript : String
+caseScript = join "\n" [
+  "probe=$1; d=$2; secs=$3; dumpq=$4; coarseq=$5; n=$6; shift 6",
+  "export LC_ALL=C",
+  "[ -x \"$probe\" ] || { echo \"UNGRADABLE no executable probe at $probe\"; exit 0; }",
+  "mkdir -p \"$d\"",
+  "i=0",
+  "while [ $i -lt \"$n\" ]; do",
+  "  printf '%s\\n' \"$2\" | sqlite3 \"$d/base.$1.db\" > /dev/null 2> \"$d/seed.err\" || { echo \"UNGRADABLE seed $1 failed: $(head -c 200 \"$d/seed.err\" | tr '\\n' ' ')\"; exit 0; }",
+  "  [ -f \"$d/base.$1.db\" ] || : > \"$d/base.$1.db\"",
+  "  i=$((i+1)); shift 2",
+  "done",
+  "render() {",
+  "  : > \"$2\"; [ -s \"$1\" ] || return 0",
+  "  sed -e 's/^/SELECT /' -e 's/$/;/' \"$1\" > \"$d/r.sql\"",
+  "  if sqlite3 -bail -cmd '.mode insert' :memory: < \"$d/r.sql\" > \"$2\" 2> \"$d/r.err\" && [ ! -s \"$d/r.err\" ]; then :; else echo '?render-failed' >> \"$2\"; fi",
+  "}",
+  "coarse() {",
+  "  : > \"$2\"; [ -s \"$1\" ] || return 0",
+  "  if grep -v '^INSERT INTO \"table\" VALUES(.*);$' \"$1\" > /dev/null; then echo \"?coarse-failed $3\" > \"$2\"; return 0; fi",
+  "  { printf 'CREATE TEMP VIEW r AS VALUES '; sed -e 's/^INSERT INTO \"table\" VALUES//' -e 's/;$//' \"$1\" | paste -s -d , -; echo ';'; } > \"$d/c.sql\"",
+  "  { cat \"$d/c.sql\"; printf '%s\\n' \"$coarseq\"; } | sqlite3 -bail :memory: > \"$d/c.gen\" 2> \"$d/c.err\"",
+  "  if [ -s \"$d/c.err\" ]; then echo \"?coarse-failed $3\" > \"$2\"; return 0; fi",
+  "  if cat \"$d/c.sql\" \"$d/c.gen\" | sqlite3 -bail :memory: > \"$2\" 2> \"$d/c.err\" && [ ! -s \"$d/c.err\" ]; then :; else echo \"?coarse-failed $3\" >> \"$2\"; fi",
+  "}",
+  "dump() {",
+  "  if sqlite3 \"$1\" \"$dumpq\" > \"$d/g.sql\" 2> \"$d/g.err\" && [ ! -s \"$d/g.err\" ] && { echo '.mode insert'; cat \"$d/g.sql\"; echo 'SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name;'; } | sqlite3 -bail \"$1\" > \"$2\" 2> \"$d/g.err\" && [ ! -s \"$d/g.err\" ]; then :; else echo \"?dump-failed $3\" >> \"$2\"; fi",
+  "}",
+  "shown() { cat \"$@\" | head -c 100 | tr '\\n\\t' '  ' | tr -c '[:print:]' '?'; }",
+  "ran=0",
+  "while [ $# -ge 5 ]; do",
+  "  idx=$1; seed=$2; w=$3; o=$4; stmt=$5; shift 5; ran=$((ran+1)); b=\"$d/base.$seed.db\"",
+  "  [ -f \"$b\" ] || { echo \"UNGRADABLE case $idx names no seed $seed\"; exit 0; }",
+  "  rm -f \"$d\"/s.db* \"$d\"/m.db*; cp \"$b\" \"$d/s.db\"; cp \"$b\" \"$d/m.db\"",
+  "  sqlite3 -cmd '.mode insert' \"$d/s.db\" \"$stmt\" > \"$d/s.out\" 2> \"$d/s.err\"; sr=$?",
+  "  perl -e 'alarm shift; exec @ARGV' \"$secs\" \"$probe\" \"$d/m.db\" \"$stmt\" > \"$d/m.out\" 2> \"$d/m.err\"; mr=$?",
+  "  tmo=0; [ $mr -eq \{intToString timeoutStatus} ] && tmo=1",
+  "  pan=0; grep -q -e 'runtime error' -e 'E-PANIC' \"$d/m.err\" && pan=1",
+  "  eln=0; grep -q '^error: ' \"$d/m.err\" && eln=1",
+  "  mo=0; [ -s \"$d/m.out\" ] && mo=1",
+  "  me=0; [ -s \"$d/m.err\" ] && me=1",
+  "  ch=0; cmp -s \"$b\" \"$d/m.db\" || ch=1",
+  "  ig=1; if [ $ch = 1 ] && [ \"$(sqlite3 \"$d/m.db\" 'PRAGMA integrity_check' 2>&1)\" != ok ]; then ig=0; fi",
+  "  an=none; wd=none",
+  "  if [ $sr -eq 0 ] && [ $mr -eq 0 ]; then",
+  "    render \"$d/m.out\" \"$d/m.ins\"",
+  "    if [ \"$o\" = 1 ]; then cp \"$d/s.out\" \"$d/s.cmp\"; cp \"$d/m.ins\" \"$d/m.cmp\"; else sort \"$d/s.out\" > \"$d/s.cmp\"; sort \"$d/m.ins\" > \"$d/m.cmp\"; fi",
+  "    if cmp -s \"$d/s.cmp\" \"$d/m.cmp\"; then an=same; else",
+  "      coarse \"$d/s.out\" \"$d/s.crs\" sqlite3; coarse \"$d/m.ins\" \"$d/m.crs\" probe",
+  "      if [ \"$o\" != 1 ]; then sort \"$d/s.crs\" > \"$d/s.srt\"; sort \"$d/m.crs\" > \"$d/m.srt\"; mv \"$d/s.srt\" \"$d/s.crs\"; mv \"$d/m.srt\" \"$d/m.crs\"; fi",
+  "      if cmp -s \"$d/s.crs\" \"$d/m.crs\"; then an=ulp; else an=differs; fi",
+  "    fi",
+  "    if [ \"$w\" = 1 ]; then dump \"$d/s.db\" \"$d/s.dump\" sqlite3; dump \"$d/m.db\" \"$d/m.dump\" probe; if cmp -s \"$d/s.dump\" \"$d/m.dump\"; then wd=same; else wd=differs; fi; fi",
+  "  fi",
+  "  printf 'CASE\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s\\t%s | %s\\n' \"$idx\" $sr $mr $tmo $pan $eln $mo $me $ch $ig $an $wd \"$(shown \"$d/s.out\" \"$d/s.err\")\" \"$(shown \"$d/m.out\" \"$d/m.err\")\"",
+  "done",
+  "echo \"ran $ran\"",
+]
+
+-- The oracle must not let `LIKE` match a BLOB: the `like` family is graded
+-- against that rule, and an oracle built without it would pass the library's
+-- answers for the wrong reason.
+likeRuleOption : String
+likeRuleOption = "LIKE_DOESNT_MATCH_BLOBS"
+
+oracleCheck : Unit -> <Exec, IO> Result String Unit
+oracleCheck () = do
+  options <- spawnOut 60 "sqlite3" [":memory:", "PRAGMA compile_options"]
+  if any (== likeRuleOption) (outLines options) then
+    Ok ()
+  else
+    Err
+      "the oracle sqlite3 was not built with \{likeRuleOption}, so its LIKE matches a BLOB and the like family cannot be graded"
+
+flag : Bool -> String
+flag b = if b then "1" else "0"
+
+caseWords : (Int, GenCase) -> List String
+caseWords (i, c) = [
+  intToString i,
+  c.seedName,
+  flag c.isWrite,
+  flag c.ordered,
+  c.statement,
+]
+
+seedWords : List GenCase -> List String
+seedWords cases =
+  genSeeds
+    |> filter ((n, _) => any (c => c.seedName == n) cases)
+    |> flatMap ((n, script) => [n, script])
+
+{- | Runs every case through `probe` and through `sqlite3` and grades each, in
+   the order given.  An `Err` is a run that could not be graded at all (no
+   probe, a seed `sqlite3` refused, an oracle without the `LIKE` rule), never
+   a case's verdict. -}
+export
+runCases : String -> List GenCase -> <Exec, IO> Result String (List Graded)
+runCases probe cases = do
+  _ <- oracleCheck ()
+  dir <- rowScratch "sql-fuzz"
+  let seeds = seedWords cases
+  out <- finishScratch
+    [dir]
+    (spawnOut
+      runTimeoutSeconds
+      "sh"
+      ([
+          "-c",
+          caseScript,
+          "sh",
+          probe,
+          dir,
+          intToString probeTimeoutSeconds,
+          dumpQuery,
+          coarseQuery,
+          intToString (length seeds / 2),
+        ]
+        ++ seeds
+        ++ flatMap caseWords (indexed cases)))
+  gradeRun cases (outLines out)
+
+-- The facts of every case, by index, or why the run cannot be graded.
+gradeRun : List GenCase -> List String -> Result String (List Graded)
+gradeRun cases said = match filter (startsWith "UNGRADABLE") said
+  bad :: _ => Err bad
+  [] =>
+    let facts = filterMap factLine said
+    if any (== "ran \{intToString (length cases)}") said then
+      traverse (gradeCase facts) (indexed cases)
+    else
+      Err
+        "the run did not reach its end: \{intToString (length facts)} of \{intToString (length cases)} cases graded"
+
+gradeCase : List (Int, (Facts, String)) ->
+  (Int, GenCase) ->
+  Result String Graded
+gradeCase facts (i, c) = match lookup i facts
+  None => Err "case \{intToString i} printed no facts: \{c.statement}"
+  Some (f, shownText) => Ok Graded {
+    gradedCase = c,
+    gradedVerdict = verdictFor c.isWrite f,
+    gradedSqlite = f.sqliteExit,
+    gradedProbe = f.probeExit,
+    gradedEvidence = shownText,
+  }
+
+-- One `CASE` line: index, the two statuses, the eight flags, the two
+-- comparisons, then what each engine printed.
+factLine : String -> Option (Int, (Facts, String))
+factLine line = match split "\t" line
+  ["CASE", i, sr, mr, tmo, pan, eln, mo, me, ch, ig, an, wd, shownText] => do
+    idx <- toInt i
+    s <- toInt sr
+    m <- toInt mr
+    a <- comparedOf an
+    w <- comparedOf wd
+    Some (
+      idx,
+      (
+        Facts {
+          sqliteExit = s,
+          probeExit = m,
+          timedOut = tmo == "1",
+          panicked = pan == "1",
+          saidError = eln == "1",
+          printedRows = mo == "1",
+          printedErr = me == "1",
+          fileChanged = ch == "1",
+          fileIntact = ig == "1",
+          answers = a,
+          files = w,
+        },
+        shownText,
+      ),
+    )
+  _ => None
+
+comparedOf : String -> Option Compared
+comparedOf "same" = Some Same
+comparedOf "ulp" = Some WithinUlp
+comparedOf "differs" = Some Differs
+comparedOf "none" = Some NotCompared
+comparedOf _ = None
