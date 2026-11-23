@@ -1,0 +1,930 @@
+#!/bin/sh
+# shell-because: external-harness — the subject is the built pdsd binary run as a child process over scratch copies of pds/fixtures/layout1/, and the servers it starts are killed by pid; no native test vehicle spawns a binary and holds it
+# `pdsd upgrade-layout` through the built binary: the law is that every refusal
+# the next start would make for the account is made first, with nothing
+# written, and that a run that exits 0 leaves a directory the next start serves.
+#
+#   1. one row per (entry, shape) cell of the crash matrix's first table in
+#      section 12.5: a refused row exits 1 with the stated first stderr line and
+#      leaves the tree byte-identical, and its `--plan` refuses in the same
+#      words and writes nothing; an exit-0 row's next `pdsd` start LISTENS;
+#   2. the second table's changed-input re-runs (interrupt, CHANGE the input,
+#      run again): the key restored, the sessions restored, a different
+#      handle, the residue directory removed, the key link replaced;
+#   3. the hand-composed vintages (sessions in each format, the session secret
+#      in each place, a staged event-log entry, operator shapes), each upgraded
+#      and served, compared with what the layout-1 reading of the same files
+#      says: the secret's source line, the block and blob counts the start
+#      reports, the moved files byte for byte;
+#   4. `--plan` itself: the matrix's printed sample for the fixture, the
+#      finished and the resumed forms, and its usage refusals.
+#
+# Every directory is a copy of the fixture in this script's own mktemp
+# directory, every server binds 127.0.0.1 with `--port 0` and no relay, and
+# every process the script starts is killed by pid in the exit trap, so it is
+# safe beside other gates.
+#
+# Knobs: PDSD=<binary> grades that binary and skips the build (a prebuilt head
+# or a build of an older commit); UPGRADE_HOSTFLAG="" runs the verb without
+# --hostname, for a binary that predates the flag; LAYOUT1_PDSD=<layout-1
+# binary> also starts the OLD server over each vintage's layout-1 copy and
+# compares its secret line and counts with the new server's.
+set -u
+
+ROOT=${MEDAKA_ROOT:?set MEDAKA_ROOT to the repo root}
+MEDAKA=${MEDAKA:-"$ROOT/medaka"}
+FIXTURE="$ROOT/pds/fixtures/layout1"
+MATRIX="$ROOT/docs/design/ATPROTO-PDS-MULTI-ACCOUNT-CRASH-MATRIX.md"
+DID='did:plc:rehearsallayoutone0001'
+HANDLE='rehearsal.test'
+HOST='pds.rehearsal.test'
+REV='3n2jg4jnze222'
+if [ -z "${UPGRADE_HOSTFLAG+x}" ]; then HOSTFLAG="--hostname $HOST"; else HOSTFLAG=$UPGRADE_HOSTFLAG; fi
+VDID=$DID
+VHANDLE=$HANDLE
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/pds-upgrade-e2e.XXXXXX")
+OUT="$WORK/o"
+PIDS="$WORK/pids"
+QUEUE="$WORK/queue"
+mkdir -p "$OUT" "$WORK/t" "$WORK/ext" "$WORK/l1"
+: > "$PIDS"
+: > "$QUEUE"
+
+cleanup() {
+  while read -r pid; do
+    kill "$pid" 2>/dev/null || true
+  done < "$PIDS"
+  rm -rf "$WORK"
+}
+trap cleanup EXIT HUP INT TERM
+
+START_TIME=$(date +%s)
+
+die() {
+  echo "FAIL: $1" >&2
+  exit 1
+}
+
+[ -d "$FIXTURE" ] || die "missing fixture $FIXTURE"
+
+# ── portability: dash, Linux and macOS ──────────────────────────────────────
+if command -v timeout >/dev/null 2>&1; then
+  run_t() { timeout "$@"; }
+else
+  run_t() { perl -e 'alarm shift; exec @ARGV or die qq(exec: $!)' "$@"; }
+fi
+if stat -c %a / >/dev/null 2>&1; then
+  stat_list() { find . -exec stat -c '%n %a %F' {} +; }
+else
+  stat_list() { find . -exec stat -f '%N %Lp %HT' {} +; }
+fi
+file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+if command -v sha256sum >/dev/null 2>&1; then SHA='sha256sum'; else SHA='shasum -a 256'; fi
+
+# A digest of a tree: every path with its type and mode, every regular file's
+# content, every link's target. `.lock` is NOT excluded: a refusal made before
+# the lock must not have created it.
+tree_digest() {
+  ( cd "$1" || exit 1
+    {
+      stat_list | LC_ALL=C sort
+      echo '--'
+      find . -type f -exec $SHA {} + | LC_ALL=C sort
+      echo '--'
+      find . -type l -exec sh -c 'for p; do printf "%s -> %s\n" "$p" "$(readlink "$p")"; done' sh {} + | LC_ALL=C sort
+    } | $SHA | cut -c1-16 )
+}
+
+# ── the binary under test ───────────────────────────────────────────────────
+if [ -z "${PDSD:-}" ]; then
+  [ -x "$MEDAKA" ] || die "build medaka first (missing $MEDAKA)"
+  # Stamped as a deployed pdsd is, as serve_e2e builds it.
+  MEDAKA_ROOT="$ROOT" MEDAKA_STRICT=1 "$MEDAKA" build "$ROOT/pds/serve.mdk" \
+    -o "$WORK/pdsd" --stamp-build > "$WORK/build.log" 2>&1 || {
+    cat "$WORK/build.log" >&2
+    die 'native serve.mdk build failed'
+  }
+  PDSD="$WORK/pdsd"
+fi
+[ -x "$PDSD" ] || die "PDSD is not executable: $PDSD"
+
+# ── the row bookkeeping ─────────────────────────────────────────────────────
+CASES=0
+FAILED=0
+FAILED_ROWS=''
+SEC=''
+SEC_CASES=0
+ROW=''
+ROWBAD=0
+TN=0
+T=''
+SEC_LINES=''
+
+section() {
+  section_end
+  SEC=$1
+  SEC_CASES=0
+}
+section_end() {
+  [ -n "$SEC" ] && SEC_LINES="$SEC_LINES$SEC: $SEC_CASES rows
+"
+  return 0
+}
+row_start() {
+  ROW=$1
+  ROWBAD=0
+}
+row_fail() {
+  ROWBAD=1
+  printf 'FAIL %s: %s\n' "$ROW" "$1" >&2
+}
+row_end() {
+  CASES=$((CASES + 1))
+  SEC_CASES=$((SEC_CASES + 1))
+  if [ "$ROWBAD" -ne 0 ]; then
+    FAILED=$((FAILED + 1))
+    FAILED_ROWS="$FAILED_ROWS  $ROW
+"
+  fi
+}
+
+first_line() { head -n 1 "$1" 2>/dev/null; }
+cut200() { cut -c1-200; }
+
+# A copy of the layout-1 fixture, modes as the layout-1 server leaves them.
+new_tree() {
+  TN=$((TN + 1))
+  T="$WORK/t/$TN"
+  mkdir -p "$T"
+  cp -R "$FIXTURE/." "$T"
+  chmod -R go-rwx "$T"
+  chmod -R u+rwX "$T"
+}
+
+# verb DIR OUTBASE [extra args]: `pdsd upgrade-layout` in DIR, bounded by 20 s.
+# VRC is the exit code, with the macOS shim's 142 read as timeout's 124.
+verb() {
+  vd=$1
+  vo=$2
+  shift 2
+  ( cd "$vd" && run_t 20 "$PDSD" upgrade-layout --did "$VDID" --handle "$VHANDLE" $HOSTFLAG "$@" ) \
+    < /dev/null > "$vo.out" 2> "$vo.err"
+  VRC=$?
+  [ "$VRC" = 142 ] && VRC=124
+  return 0
+}
+
+KEYHEX=$(tr -d '\n' < "$FIXTURE/secrets/key.hex")
+TOKENHEX=$(tr -d '\n' < "$FIXTURE/secrets/token.hex")
+
+# No output of the verb or of --plan carries the key or the token secret.
+no_secret_in() {
+  for nf in "$@"; do
+    grep -F -q -- "$KEYHEX" "$nf" 2>/dev/null && row_fail "$nf prints the signing key"
+    grep -F -q -- "$TOKENHEX" "$nf" 2>/dev/null && row_fail "$nf prints the session-token secret"
+  done
+  return 0
+}
+
+# ── servers: started in batches, killed by pid ──────────────────────────────
+QN=0
+DRAIN=0
+STARTS=0
+
+# queue_before DIR reads, before the upgrade, the counts of blocks and blobs
+# the layout-1 reading of DIR finds; queue_after DIR [SECRET_LINE_FRAGMENT
+# [OLDOUT]] queues the next start, which must LISTEN and report those counts.
+queue_before() {
+  QB_BLOCKS=$(find "$1/data/" -type f -path '*/blocks/*' 2>/dev/null | wc -l | tr -d ' ')
+  QB_BLOBS=$(find "$1/data/" -type f -path '*/blobs/*' ! -name '*.mime' 2>/dev/null | wc -l | tr -d ' ')
+}
+queue_after() {
+  printf '%s|%s|%s|%s|%s|%s\n' "$ROW" "$1" "${2:-}" "${3:-}" "$QB_BLOCKS" "$QB_BLOBS" >> "$QUEUE"
+  QN=$((QN + 1))
+  if [ "$QN" -ge 12 ]; then drain_starts; fi
+}
+
+# A child that has exited and not been waited for is a zombie, which
+# `kill -0` still reaches.
+alive() {
+  as=$(ps -p "$1" -o stat= 2>/dev/null) || return 1
+  case "$as" in '' | Z*) return 1 ;; esac
+  return 0
+}
+
+reap() {
+  kill "$1" 2>/dev/null
+  r=0
+  while [ "$r" -lt 50 ] && alive "$1"; do
+    r=$((r + 1))
+    sleep 0.1
+  done
+  kill -9 "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+  return 0
+}
+
+drain_starts() {
+  [ -s "$QUEUE" ] || return 0
+  keep_row=$ROW
+  keep_bad=$ROWBAD
+  DRAIN=$((DRAIN + 1))
+  runq="$WORK/run.$DRAIN"
+  : > "$runq"
+  i=0
+  while IFS='|' read -r qrow qd qsec qold qblocks qblobs; do
+    i=$((i + 1))
+    so="$OUT/start.$DRAIN.$i"
+    ( cd "$qd" && exec "$PDSD" --hostname "$HOST" --port 0 ) < /dev/null > "$so.out" 2> "$so.err" &
+    pid=$!
+    echo "$pid" >> "$PIDS"
+    printf '%s|%s|%s|%s|%s|%s|%s|%s\n' "$qrow" "$qd" "$qsec" "$qold" "$qblocks" "$qblobs" "$so" "$pid" >> "$runq"
+  done < "$QUEUE"
+  : > "$QUEUE"
+  QN=0
+  # The start waits out the previous holder's lock (about 3 s): wait for the
+  # listening line and the stats line that follows it, at most 60 s.
+  w=0
+  while [ "$w" -lt 300 ]; do
+    pending=0
+    while IFS='|' read -r qrow qd qsec qold qblocks qblobs so pid; do
+      if alive "$pid" && ! { grep -q 'serve: listening on' "$so.out" 2>/dev/null && grep -q 'serve: stats account' "$so.out" 2>/dev/null; }; then
+        pending=$((pending + 1))
+      fi
+    done < "$runq"
+    [ "$pending" -eq 0 ] && break
+    w=$((w + 1))
+    sleep 0.2
+  done
+  while IFS='|' read -r qrow qd qsec qold qblocks qblobs so pid; do
+    reap "$pid"
+    STARTS=$((STARTS + 1))
+    ROW="$qrow (start)"
+    ROWBAD=0
+    grep -q 'serve: listening on' "$so.out" 2>/dev/null || row_fail "the next start does not listen: $(first_line "$so.err" | cut200) / $(tail -n 1 "$so.out" | cut200)"
+    grep -F -q 'relay=no' "$so.out" 2>/dev/null || row_fail "the start does not say relay=no"
+    grep -F -q 'accounts=1' "$so.out" 2>/dev/null || row_fail "the start does not host one account"
+    if [ -n "$qsec" ]; then
+      grep -F -q -- "serve: session-token secret: $qsec" "$so.out" 2>/dev/null || row_fail "secret line is not [$qsec]: $(grep 'session-token secret' "$so.out" | cut200)"
+    fi
+    grep -F -q "rev=$REV blocks=$qblocks blobs=$qblobs" "$so.out" 2>/dev/null || row_fail "stats differ from the layout-1 reading (rev=$REV blocks=$qblocks blobs=$qblobs): $(grep 'stats account' "$so.out" | cut200)"
+    if [ -n "$qold" ]; then
+      if [ "$(grep 'session-token secret' "$qold")" != "$(grep 'session-token secret' "$so.out")" ]; then
+        row_fail "the layout-1 server's secret line differs: $(grep 'session-token secret' "$qold") / $(grep 'session-token secret' "$so.out")"
+      fi
+      if [ "$(grep 'serve: stats' "$qold" | sed 's/.*rev=/rev=/')" != "$(grep 'stats account' "$so.out" | sed 's/.*rev=/rev=/')" ]; then
+        row_fail "the layout-1 server's repository counts differ"
+      fi
+    fi
+    row_end_quiet
+  done < "$runq"
+  ROW=$keep_row
+  ROWBAD=$keep_bad
+  return 0
+}
+
+# A start's own assertions are not a new row of the table: they close the row
+# that queued them, so a failure is charged to its name.
+row_end_quiet() {
+  if [ "$ROWBAD" -ne 0 ]; then
+    FAILED=$((FAILED + 1))
+    FAILED_ROWS="$FAILED_ROWS  $ROW
+"
+  fi
+}
+
+# layout1_serves DIR: when LAYOUT1_PDSD names the layout-1 server, start it
+# over a copy of DIR, which is still layout 1, and keep its output in OLDOUT.
+OLDOUT=''
+layout1_serves() {
+  OLDOUT=''
+  [ -n "${LAYOUT1_PDSD:-}" ] || return 0
+  # A half-upgraded directory is one the layout-1 server refuses by design.
+  [ -e "$1/data/head" ] && [ -e "$1/secrets/key.hex" ] || return 0
+  lc="$WORK/l1/$TN"
+  rm -rf "$lc"
+  cp -R "$1" "$lc"
+  lo="$OUT/old.$TN"
+  ( cd "$lc" && exec "$LAYOUT1_PDSD" --did "$DID" --handle "$HANDLE" --hostname "$HOST" --port 0 ) < /dev/null > "$lo.out" 2> "$lo.err" &
+  lpid=$!
+  echo "$lpid" >> "$PIDS"
+  lw=0
+  while [ "$lw" -lt 150 ] && alive "$lpid" && ! { grep -q 'serve: listening on' "$lo.out" 2>/dev/null && grep -q 'serve: stats' "$lo.out" 2>/dev/null; }; do
+    lw=$((lw + 1))
+    sleep 0.1
+  done
+  reap "$lpid"
+  grep -q 'serve: listening on' "$lo.out" 2>/dev/null || row_fail "the layout-1 server does not serve this directory: $(first_line "$lo.err" | cut200)"
+  OLDOUT="$lo.out"
+  return 0
+}
+
+# ── the two kinds of verdict ────────────────────────────────────────────────
+# check_refused DIR FRAGMENT: exit 1, FRAGMENT in the first stderr line, the
+# tree byte-identical; `--plan` refuses in the run's words and writes nothing.
+check_refused() {
+  cd0=$(tree_digest "$1")
+  cb="$OUT/r$TN"
+  verb "$1" "$cb"
+  [ "$VRC" = 1 ] || row_fail "exit $VRC, want 1: $(first_line "$cb.err" | cut200)"
+  first_line "$cb.err" | grep -F -q -- "$2" || row_fail "first stderr line lacks [$2]: $(first_line "$cb.err" | cut200)"
+  [ "$(tree_digest "$1")" = "$cd0" ] || row_fail "a refused run changed the tree"
+  verb "$1" "$cb.plan" --plan
+  [ "$VRC" = 1 ] || row_fail "--plan exit $VRC, want 1: $(first_line "$cb.plan.err" | cut200)"
+  cw=$(first_line "$cb.err" | sed 's/^upgrade-layout: //')
+  cg=$(first_line "$cb.plan.err" | sed 's/^upgrade-layout --plan: //')
+  [ "$cw" = "$cg" ] || row_fail "--plan words differ from the run's: [$cg]"
+  [ "$(tree_digest "$1")" = "$cd0" ] || row_fail "--plan changed the tree"
+  no_secret_in "$cb.out" "$cb.err" "$cb.plan.out" "$cb.plan.err"
+  return 0
+}
+
+# check_upgraded DIR [SECRET_FRAGMENT]: `--plan` writes nothing and exits 0,
+# the run exits 0 in as many steps as the plan listed, the tree changed, and
+# the next start (queued) listens.
+check_upgraded() {
+  cd0=$(tree_digest "$1")
+  cb="$OUT/u$TN"
+  queue_before "$1"
+  layout1_serves "$1"
+  verb "$1" "$cb.plan" --plan
+  [ "$VRC" = 0 ] || row_fail "--plan exit $VRC, want 0: $(first_line "$cb.plan.err" | cut200)"
+  [ "$(tree_digest "$1")" = "$cd0" ] || row_fail "--plan changed the tree"
+  cplanned=$(sed -n 's/.*takes \([0-9][0-9]*\) step.*/\1/p' "$cb.plan.out" | head -n 1)
+  verb "$1" "$cb"
+  [ "$VRC" = 0 ] || row_fail "exit $VRC, want 0: $(first_line "$cb.err" | cut200)"
+  cran=$(sed -n 's/.* in \([0-9][0-9]*\) step.*/\1/p' "$cb.out" | head -n 1)
+  [ -n "$cplanned" ] && [ "$cplanned" = "$cran" ] || row_fail "--plan said [$cplanned] steps, the run did [$cran]"
+  [ "$(tree_digest "$1")" != "$cd0" ] || row_fail "exit 0 and the tree is unchanged"
+  no_secret_in "$cb.out" "$cb.err" "$cb.plan.out" "$cb.plan.err"
+  queue_after "$1" "${2:-}" "$OLDOUT"
+  return 0
+}
+
+# ── planting a shape ────────────────────────────────────────────────────────
+# plant TREE ENTRY SHAPE: 1 when the shape does not apply to the entry.
+plant() {
+  pr=$1
+  pe=$2
+  ps=$3
+  pb=$(basename "$pe")
+  pp=$(dirname "$pr/$pe")
+  px="$WORK/ext/$TN.$pb"
+  case "$ps" in
+    rel-link) mv "$pr/$pe" "$pp/$pb.real"; ln -s "$pb.real" "$pr/$pe" ;;
+    abs-link) mv "$pr/$pe" "$pp/$pb.real"; ln -s "$pp/$pb.real" "$pr/$pe" ;;
+    link-out) mv "$pr/$pe" "$px"; ln -s "$px" "$pr/$pe" ;;
+    dangling) rm -rf "$pr/$pe"; ln -s "$pp/nowhere.$pb" "$pr/$pe" ;;
+    fifo) rm -rf "$pr/$pe"; mkfifo -m 600 "$pr/$pe" ;;
+    fifo644) rm -rf "$pr/$pe"; mkfifo -m 644 "$pr/$pe" ;;
+    wrongkind)
+      if [ -d "$pr/$pe" ]; then
+        rm -rf "$pr/$pe"
+        printf 'x\n' > "$pr/$pe"
+        chmod 600 "$pr/$pe"
+      else
+        rm -f "$pr/$pe"
+        mkdir -m 700 "$pr/$pe"
+      fi ;;
+    hardlink)
+      [ -d "$pr/$pe" ] && return 1
+      ln "$pr/$pe" "$px" ;;
+    *) die "unknown shape $ps" ;;
+  esac
+  return 0
+}
+
+# t1 ENTRY SHAPE RC FRAGMENT [file|dir]: one cell of the first table. The
+# optional fifth argument creates the entry first (the ones a layout-1
+# directory does not hold).
+t1() {
+  row_start "T1 $1 $2"
+  new_tree
+  case "${5:-}" in
+    file) printf 'torn' > "$T/$1"; chmod 600 "$T/$1" ;;
+    dir) mkdir -m 700 "$T/$1" ;;
+  esac
+  if plant "$T" "$1" "$2"; then
+    if [ "$3" = 0 ]; then check_upgraded "$T"; else check_refused "$T" "$4"; fi
+    row_end
+  fi
+}
+
+# ════════════════════════════════════════════════════════════════════════════
+section 'table 1, the six entries'
+for e in head credential sessions preferences; do
+  for s in rel-link abs-link link-out dangling fifo wrongkind hardlink; do
+    case "$s" in
+      rel-link | abs-link) t1 "data/$e" "$s" 1 "data/$e is a symbolic link" ;;
+      link-out | dangling) t1 "data/$e" "$s" 1 "data/$e is listed but cannot be examined" ;;
+      fifo) t1 "data/$e" "$s" 1 "data/$e is not a regular file" ;;
+      wrongkind) t1 "data/$e" "$s" 1 "data/$e is a directory, and a regular file is read there" ;;
+      hardlink) t1 "data/$e" "$s" 0 '' ;;
+    esac
+  done
+done
+for e in blocks blobs; do
+  for s in rel-link abs-link link-out dangling fifo wrongkind hardlink; do
+    case "$s" in
+      rel-link | abs-link) t1 "data/$e" "$s" 1 "data/$e is a symbolic link" ;;
+      link-out | dangling) t1 "data/$e" "$s" 1 "data/$e is listed but cannot be examined" ;;
+      fifo | wrongkind) t1 "data/$e" "$s" 1 "data/$e is not a directory" ;;
+      hardlink) t1 "data/$e" "$s" 0 '' ;;
+    esac
+  done
+done
+drain_starts
+
+section 'table 1, the key'
+t1 secrets/key.hex rel-link 1 'secrets/key.hex is a symbolic link'
+t1 secrets/key.hex abs-link 1 'secrets/key.hex is a symbolic link'
+t1 secrets/key.hex link-out 1 'secrets/key.hex is a symbolic link'
+t1 secrets/key.hex dangling 1 'secrets/key.hex cannot be examined'
+t1 secrets/key.hex fifo 1 'secrets/key.hex is not a regular file'
+t1 secrets/key.hex fifo644 1 'secrets/key.hex is not a regular file'
+t1 secrets/key.hex wrongkind 1 'secrets/key.hex is not a regular file'
+t1 secrets/key.hex hardlink 0 ''
+row_start 'T1 secrets/key.hex mode 0644'
+new_tree
+chmod 644 "$T/secrets/key.hex"
+check_refused "$T" 'signing key secrets/key.hex is mode 0644'
+row_end
+row_start 'T1 secrets/key.hex absent'
+new_tree
+rm "$T/secrets/key.hex"
+check_refused "$T" 'no signing key at secrets/key.hex'
+row_end
+drain_starts
+
+section 'table 1, residue, accounts and the directories'
+for f in head.tmp credential.tmp preferences.tmp sessions.tmp; do
+  t1 "data/$f" wrongkind 1 "data/$f is a directory where an interrupted replace leaves a staged file" file
+  t1 "data/$f" hardlink 0 '' file
+done
+for s in abs-link link-out dangling fifo; do
+  t1 data/head.tmp "$s" 0 '' file
+done
+t1 data/accounts rel-link 0 '' dir
+t1 data/accounts abs-link 0 '' dir
+t1 data/accounts link-out 1 'data/accounts cannot be examined' dir
+t1 data/accounts dangling 1 'data/accounts cannot be examined' dir
+t1 data/accounts fifo 1 'data/accounts is not a directory' dir
+t1 data/accounts wrongkind 1 'data/accounts is not a directory' dir
+t1 secrets/accounts abs-link 0 '' dir
+t1 secrets/accounts link-out 0 '' dir
+t1 secrets/accounts dangling 1 'secrets/accounts/ cannot be examined' dir
+t1 secrets/accounts fifo 1 'secrets/accounts/ cannot be examined' dir
+t1 secrets/accounts wrongkind 1 'secrets/accounts/ cannot be examined' dir
+drain_starts
+
+# data/, secrets/ and events/ as a mount or an operator's link.
+row_start 'T1 secrets dangling'
+new_tree
+rm -rf "$T/secrets"
+ln -s "$T/nowhere" "$T/secrets"
+check_refused "$T" 'outside the granted authority'
+row_end
+for s in file fifo; do
+  row_start "T1 secrets $s"
+  new_tree
+  rm -rf "$T/secrets"
+  if [ "$s" = fifo ]; then mkfifo -m 600 "$T/secrets"; else printf x > "$T/secrets"; fi
+  check_refused "$T" 'secrets is not a directory'
+  row_end
+done
+row_start 'T1 secrets rel-link-in'
+new_tree
+mv "$T/secrets" "$T/secrets.real"
+ln -s secrets.real "$T/secrets"
+check_upgraded "$T"
+row_end
+row_start 'T1 secrets link-out'
+new_tree
+mv "$T/secrets" "$WORK/ext/secrets.$TN"
+ln -s "$WORK/ext/secrets.$TN" "$T/secrets"
+check_upgraded "$T"
+row_end
+row_start 'T1 data rel-link-in'
+new_tree
+mv "$T/data" "$T/data.real"
+ln -s data.real "$T/data"
+check_upgraded "$T"
+row_end
+row_start 'T1 data link-out'
+new_tree
+mv "$T/data" "$WORK/ext/data.$TN"
+ln -s "$WORK/ext/data.$TN" "$T/data"
+check_upgraded "$T"
+row_end
+row_start 'T1 data dangling'
+new_tree
+rm -rf "$T/data"
+ln -s "$T/nowhere" "$T/data"
+check_refused "$T" 'data/ is outside the granted authority'
+row_end
+drain_starts
+
+section 'table 1, password, the event log and the tombstones'
+for s in file link-out dangling fifo wrongkind; do
+  row_start "T1 secrets/password $s"
+  new_tree
+  case "$s" in
+    file) printf pw > "$T/secrets/password" ;;
+    link-out) printf pw > "$WORK/ext/pw.$TN"; ln -s "$WORK/ext/pw.$TN" "$T/secrets/password" ;;
+    dangling) ln -s "$T/nowhere" "$T/secrets/password" ;;
+    fifo) mkfifo -m 600 "$T/secrets/password" ;;
+    wrongkind) mkdir -m 700 "$T/secrets/password" ;;
+  esac
+  check_refused "$T" 'secrets/password is still present beside the credential'
+  row_end
+done
+row_start 'T1 secrets/accounts/<did>/password'
+new_tree
+mkdir -p -m 700 "$T/secrets/accounts/$DID"
+printf 'pw\n' > "$T/secrets/accounts/$DID/password"
+chmod 600 "$T/secrets/accounts/$DID/password"
+check_refused "$T" "secrets/accounts/$DID/password is present beside the credential"
+row_end
+for s in link-out dangling fifo wrongkind; do
+  case "$s" in
+    link-out | dangling) f='data/events/.last is listed but cannot be examined' ;;
+    fifo) f='data/events/.last is not a regular file' ;;
+    wrongkind) f='data/events/.last is a directory' ;;
+  esac
+  row_start "T1 data/events/.last $s"
+  new_tree
+  plant "$T" data/events/.last "$s"
+  check_refused "$T" "$f"
+  row_end
+done
+row_start 'T1 data/events/.last absent'
+new_tree
+rm "$T/data/events/.last"
+check_refused "$T" 'events/.last does not count'
+row_end
+row_start 'T1 data/events/.last garbage'
+new_tree
+printf zz > "$T/data/events/.last"
+check_refused "$T" 'last-entry pointer is not a sequence number'
+row_end
+row_start 'T1 data/events link-out'
+new_tree
+plant "$T" data/events link-out
+check_refused "$T" 'data/events is listed but cannot be examined'
+row_end
+row_start 'T1 data/events rel-link-in'
+new_tree
+plant "$T" data/events rel-link
+check_upgraded "$T"
+row_end
+row_start 'T1 data/accounts/.deleted directory'
+new_tree
+mkdir -m 700 "$T/data/accounts" "$T/data/accounts/.deleted"
+check_refused "$T" 'data/accounts/.deleted holds tombstones'
+row_end
+row_start 'T1 data/accounts/.deleted file'
+new_tree
+mkdir -m 700 "$T/data/accounts"
+printf x > "$T/data/accounts/.deleted"
+check_refused "$T" 'data/accounts/.deleted holds tombstones'
+row_end
+row_start 'T1 secrets/accounts/.deleted'
+new_tree
+mkdir -m 700 "$T/secrets/accounts" "$T/secrets/accounts/.deleted"
+check_refused "$T" 'already hold .deleted'
+row_end
+row_start 'T1 data/accounts/.staging'
+new_tree
+mkdir -m 700 "$T/data/accounts" "$T/data/accounts/.staging"
+check_upgraded "$T"
+row_end
+row_start 'T1 foreign DID in accounts'
+new_tree
+mkdir -m 700 "$T/data/accounts" "$T/data/accounts/did:plc:someoneelse"
+check_refused "$T" 'already hold did:plc:someoneelse'
+row_end
+drain_starts
+
+section 'admission: what the next start would refuse'
+row_start 'UG15 credential mode 0644'
+new_tree
+chmod 644 "$T/data/credential"
+check_refused "$T" "credential data/credential is mode 0644"
+row_end
+row_start 'UG16 sessions mode 0644'
+new_tree
+chmod 644 "$T/data/sessions"
+check_refused "$T" 'sessions file data/sessions is mode 0644'
+row_end
+row_start 'UG16 preferences not JSON'
+new_tree
+printf 'not json' > "$T/data/preferences"
+check_refused "$T" "refuse the account's preferences"
+row_end
+row_start 'UG16 blob that is not its CID'
+new_tree
+for f in "$T"/data/blobs/*/*; do
+  case "$f" in *.mime) ;; *) printf x >> "$f" ;; esac
+done
+check_refused "$T" "refuse the account's blobs"
+row_end
+row_start 'UG8 token.hex mode 0644'
+new_tree
+chmod 644 "$T/secrets/token.hex"
+check_refused "$T" 'session-token secret secrets/token.hex is mode 0644'
+row_end
+row_start 'UG8 token.hex constant'
+new_tree
+printf '%064d\n' 0 > "$T/secrets/token.hex"
+check_refused "$T" 'is a constant or near-constant'
+row_end
+row_start 'UG17 session-secret mode 0644, no token.hex'
+new_tree
+mv "$T/secrets/token.hex" "$T/data/session-secret"
+chmod 644 "$T/data/session-secret"
+check_refused "$T" 'session-token secret data/session-secret is mode 0644'
+row_end
+row_start 'UG14 password beside the credential, per account'
+new_tree
+mkdir -p -m 700 "$T/secrets/accounts/$DID"
+printf 'pw\n' > "$T/secrets/accounts/$DID/password"
+chmod 600 "$T/secrets/accounts/$DID/password"
+check_refused "$T" 'is present beside the credential, or cannot be examined'
+row_end
+row_start 'UG5 did:web in the wrong case'
+new_tree
+VDID='did:web:PDS.rehearsal.test'
+check_refused "$T" 'name the same did:web host in different case'
+VDID=$DID
+row_end
+row_start 'PL6 no --hostname'
+new_tree
+SAVEFLAG=$HOSTFLAG
+HOSTFLAG=''
+check_refused "$T" 'missing required flag --hostname'
+HOSTFLAG=$SAVEFLAG
+row_end
+# The ordering row: the last entry (`credential`) is the bad one while the
+# key, `head` and the other five entries still have moves pending.
+row_start 'ORDER bad last entry, moves pending in the first'
+new_tree
+rm -rf "$T/data/credential"
+mkdir -m 700 "$T/data/credential"
+check_refused "$T" 'data/credential is a directory, and a regular file is read there'
+row_end
+row_start 'ORDER bad last residue, moves pending in the first'
+new_tree
+mkdir -m 700 "$T/data/sessions.tmp"
+check_refused "$T" 'data/sessions.tmp is a directory'
+row_end
+
+# ── the second table: interrupt, CHANGE the input, run again ────────────────
+# interrupt_after K DIR: the state the verb leaves after plan step K, by the
+# renames it makes (one rename a step).
+interrupt_after() {
+  ik=$1
+  id=$2
+  ia="$id/data/accounts/$DID"
+  [ "$ik" -ge 1 ] && { mkdir -m 700 "$id/secrets/accounts" "$id/secrets/accounts/$DID"; mv "$id/secrets/key.hex" "$id/secrets/accounts/$DID/key.hex"; }
+  [ "$ik" -ge 2 ] && mkdir -m 700 "$id/data/accounts" "$ia"
+  n=2
+  for e in head blocks blobs preferences sessions credential; do
+    n=$((n + 1))
+    [ "$ik" -ge "$n" ] && mv "$id/data/$e" "$ia/$e"
+  done
+  [ "$ik" -ge 9 ] && printf '%s\n' "$HANDLE" > "$ia/handle"
+  return 0
+}
+
+section 'table 2, changed-input re-runs'
+KEYBAK="$WORK/key.bak"
+cp "$FIXTURE/secrets/key.hex" "$KEYBAK"
+for k in 1 3; do
+  row_start "U$k key restored from the backup, then one copy removed"
+  new_tree
+  interrupt_after "$k" "$T"
+  cp "$KEYBAK" "$T/secrets/key.hex"
+  chmod 600 "$T/secrets/key.hex"
+  check_refused "$T" 'the signing key is at secrets/key.hex and in the account'
+  rm "$T/secrets/key.hex"
+  check_upgraded "$T"
+  row_end
+done
+row_start 'U5 sessions restored from the backup (plan step 7), then removed'
+new_tree
+interrupt_after 7 "$T"
+cp "$FIXTURE/data/sessions" "$T/data/sessions"
+chmod 600 "$T/data/sessions"
+check_refused "$T" 'sessions exist both at the top of the data directory and in the account'
+rm "$T/data/sessions"
+check_upgraded "$T"
+row_end
+row_start 'U10 a different --handle on the re-run'
+new_tree
+interrupt_after 9 "$T"
+VHANDLE='someoneelse.test'
+cb="$OUT/u10"
+verb "$T" "$cb.plan" --plan
+grep -F -q 'an upgrade of it did not finish; finishing it takes 3 steps' "$cb.plan.out" || row_fail "--plan header: $(first_line "$cb.plan.out" | cut200)"
+check_upgraded "$T"
+[ "$(cat "$T/data/accounts/$DID/handle")" = 'someoneelse.test' ] || row_fail "handle is not the new one: $(cat "$T/data/accounts/$DID/handle")"
+VHANDLE=$HANDLE
+row_end
+row_start 'X2 residue directory removed after the refusal'
+new_tree
+mkdir -m 700 "$T/data/head.tmp"
+check_refused "$T" 'data/head.tmp is a directory where an interrupted replace'
+rmdir "$T/data/head.tmp"
+check_upgraded "$T"
+row_end
+row_start 'X3 key link replaced by the file after the refusal'
+new_tree
+mv "$T/secrets/key.hex" "$T/secrets/key.real"
+ln -s key.real "$T/secrets/key.hex"
+check_refused "$T" 'secrets/key.hex is a symbolic link'
+rm "$T/secrets/key.hex"
+mv "$T/secrets/key.real" "$T/secrets/key.hex"
+check_upgraded "$T"
+row_end
+row_start 'P7 relative link replaced by the entry itself after the refusal'
+new_tree
+mv "$T/data/credential" "$T/data/credential.real"
+ln -s credential.real "$T/data/credential"
+check_refused "$T" 'data/credential is a symbolic link'
+rm "$T/data/credential"
+mv "$T/data/credential.real" "$T/data/credential"
+check_upgraded "$T"
+row_end
+drain_starts
+
+# ── the hand-composed vintages ──────────────────────────────────────────────
+section 'vintages'
+EXP=$(sed 's/^[^ ]* [^ ]* \([^ ]*\) .*/\1/' "$FIXTURE/data/sessions")
+fp() { printf 'vn3 %s' "$1" | $SHA | cut -c1-64; }
+F1=$(fp 1); F2=$(fp 2); F3=$(fp 3); F4=$(fp 4); F5=$(fp 5); F6=$(fp 6); F7=$(fp 7)
+vn3() {
+  row_start "VN3 sessions: $1"
+  new_tree
+  printf '%s' "$2" > "$T/data/sessions"
+  chmod 600 "$T/data/sessions"
+  cp "$T/data/sessions" "$WORK/vn3.$TN"
+  check_upgraded "$T" 'secrets/token.hex'
+  cmp -s "$WORK/vn3.$TN" "$T/data/accounts/$DID/sessions" || row_fail 'the sessions file is not carried byte for byte'
+  row_end
+}
+vn3 'three fields, before families' "$F1 $F2 $EXP"
+vn3 'three fields, two rows' "$F1 $F2 $EXP
+$F3 $F4 $EXP"
+vn3 'four fields, and a consumed row' "$F1 $F2 $EXP $F2
+consumed $F3 $F3 1700000000 $EXP"
+vn3 'consumed with the session that replayed it' "$F1 $F2 $EXP $F2
+consumed $F3 $F3 1700000000 $EXP $F1"
+vn3 'superseded' "$F1 $F2 $EXP $F2
+superseded $F3 $F3 $EXP"
+vn3 'every format at once' "$F1 $F2 $EXP
+$F3 $F4 $EXP $F4
+consumed $F5 $F5 1700000000 $EXP $F3
+superseded $F6 $F6 $EXP
+consumed $F7 $F7 1700000000 $EXP"
+
+row_start 'VN4 data/session-secret at 0600, no token.hex'
+new_tree
+mv "$T/secrets/token.hex" "$T/data/session-secret"
+cp "$T/data/session-secret" "$WORK/vn4.$TN"
+check_upgraded "$T" 'data/session-secret'
+cmp -s "$WORK/vn4.$TN" "$T/data/session-secret" || row_fail 'data/session-secret changed by the upgrade'
+[ ! -e "$T/secrets/token.hex" ] || row_fail 'a token.hex appeared'
+row_end
+
+row_start 'VN5 both: token.hex wins, and neither moves'
+new_tree
+printf 'vn5 other secret' | $SHA | cut -c1-64 > "$T/data/session-secret"
+chmod 600 "$T/data/session-secret"
+cp "$T/data/session-secret" "$WORK/vn5s.$TN"
+cp "$T/secrets/token.hex" "$WORK/vn5t.$TN"
+check_upgraded "$T" 'secrets/token.hex'
+cmp -s "$WORK/vn5s.$TN" "$T/data/session-secret" || row_fail 'data/session-secret changed by the upgrade'
+cmp -s "$WORK/vn5t.$TN" "$T/secrets/token.hex" || row_fail 'secrets/token.hex changed by the upgrade'
+row_end
+
+row_start 'VN8 a staged event-log entry: refused, then the remedy'
+new_tree
+cp "$T/data/events/entries/0000000000000005-01794931341" "$T/data/events/.staged"
+chmod 600 "$T/data/events/.staged"
+check_refused "$T" 'events/.staged holds an entry that recovery has not settled'
+if [ -n "${LAYOUT1_PDSD:-}" ]; then
+  # The remedy: the layout-1 server started once and stopped settles it.
+  ( cd "$T" && exec "$LAYOUT1_PDSD" --did "$DID" --handle "$HANDLE" --hostname "$HOST" --port 0 ) < /dev/null > "$OUT/vn8.out" 2> "$OUT/vn8.err" &
+  rpid=$!
+  echo "$rpid" >> "$PIDS"
+  rw=0
+  while [ "$rw" -lt 150 ] && alive "$rpid" && ! grep -q 'serve: listening on' "$OUT/vn8.out" 2>/dev/null; do rw=$((rw + 1)); sleep 0.1; done
+  reap "$rpid"
+  [ ! -e "$T/data/events/.staged" ] || row_fail 'the layout-1 server did not settle the staged entry'
+else
+  # Recovery settles an entry that is already promoted by removing the copy.
+  rm "$T/data/events/.staged"
+fi
+check_upgraded "$T"
+row_end
+
+row_start 'VN13 data/ a link to a real directory, lost+found in data/ and secrets/'
+new_tree
+mkdir "$T/data/lost+found" "$T/secrets/lost+found"
+mv "$T/data" "$T/mount"
+ln -s mount "$T/data"
+check_upgraded "$T"
+[ -h "$T/data" ] || row_fail 'the data link was replaced'
+[ -f "$T/mount/accounts/$DID/head" ] || row_fail 'the account is not under the link target'
+[ -d "$T/mount/lost+found" ] && [ -d "$T/secrets/lost+found" ] || row_fail 'lost+found moved'
+row_end
+
+row_start 'VN13 a symlinked key: refused, then the file put there'
+new_tree
+mv "$T/secrets/key.hex" "$WORK/ext/key.$TN"
+ln -s "$WORK/ext/key.$TN" "$T/secrets/key.hex"
+check_refused "$T" 'secrets/key.hex is a symbolic link'
+rm "$T/secrets/key.hex"
+cp "$WORK/ext/key.$TN" "$T/secrets/key.hex"
+chmod 600 "$T/secrets/key.hex"
+check_upgraded "$T"
+row_end
+
+row_start 'VN1 the fixture, untouched'
+new_tree
+check_upgraded "$T" 'secrets/token.hex'
+for e in head credential sessions preferences; do
+  cmp -s "$FIXTURE/data/$e" "$T/data/accounts/$DID/$e" || row_fail "$e is not carried byte for byte"
+done
+cmp -s "$FIXTURE/secrets/key.hex" "$T/secrets/accounts/$DID/key.hex" || row_fail 'the key is not carried byte for byte'
+[ "$(file_mode "$T/secrets/accounts/$DID/key.hex")" = 600 ] || row_fail 'the key is not mode 0600'
+row_end
+drain_starts
+
+# ── --plan ──────────────────────────────────────────────────────────────────
+section '--plan'
+SAMPLE="$WORK/plan.sample"
+awk '/^The exact output for the fixture/ { f = 1 } f && /^```text/ { g = 1; next } g && /^```/ { exit } g { print }' "$MATRIX" > "$SAMPLE"
+[ -s "$SAMPLE" ] || die "no plan sample found in $MATRIX"
+
+row_start 'PL the printed sample for the fixture'
+new_tree
+pd0=$(tree_digest "$T")
+verb "$T" "$OUT/plan.fix" --plan
+[ "$VRC" = 0 ] || row_fail "exit $VRC"
+cmp -s "$SAMPLE" "$OUT/plan.fix.out" || { row_fail 'output differs from the matrix sample'; diff "$SAMPLE" "$OUT/plan.fix.out" | head -n 10 >&2; }
+[ ! -s "$OUT/plan.fix.err" ] || row_fail 'stderr is not empty'
+[ "$(tree_digest "$T")" = "$pd0" ] || row_fail 'the plan changed the tree'
+[ ! -e "$T/data/.lock" ] || row_fail 'the plan took the lock'
+no_secret_in "$OUT/plan.fix.out"
+row_end
+
+row_start 'PL a finished directory'
+new_tree
+verb "$T" "$OUT/plan.a"
+[ "$VRC" = 0 ] || row_fail "the upgrade exits $VRC"
+pd0=$(tree_digest "$T")
+verb "$T" "$OUT/plan.done" --plan
+[ "$VRC" = 0 ] || row_fail "exit $VRC"
+[ "$(cat "$OUT/plan.done.out")" = 'upgrade-layout --plan: data/ is already layout 2; nothing to do' ] || row_fail "text: $(first_line "$OUT/plan.done.out")"
+[ "$(tree_digest "$T")" = "$pd0" ] || row_fail 'the plan changed the tree'
+row_end
+
+row_start 'PL a resumed directory lists only what is left, from 1'
+new_tree
+interrupt_after 3 "$T"
+pd0=$(tree_digest "$T")
+verb "$T" "$OUT/plan.res" --plan
+[ "$VRC" = 0 ] || row_fail "exit $VRC"
+[ "$(first_line "$OUT/plan.res.out")" = 'upgrade-layout --plan: data/ is layout 1 and an upgrade of it did not finish; finishing it takes 8 steps:' ] || row_fail "header: $(first_line "$OUT/plan.res.out" | cut200)"
+sed -n 2p "$OUT/plan.res.out" | grep -F -q "upgrade-layout --plan: 1. move data/blocks into data/accounts/$DID/" || row_fail "first step: $(sed -n 2p "$OUT/plan.res.out" | cut200)"
+[ "$(tree_digest "$T")" = "$pd0" ] || row_fail 'the plan changed the tree'
+row_end
+
+row_start 'PL1 --plan with --force-lock is a usage error'
+new_tree
+pd0=$(tree_digest "$T")
+verb "$T" "$OUT/plan.fl" --plan --force-lock
+[ "$VRC" = 1 ] || row_fail "exit $VRC"
+first_line "$OUT/plan.fl.err" | grep -F -q -- "--force-lock takes the data directory's lock" || row_fail "text: $(first_line "$OUT/plan.fl.err" | cut200)"
+[ "$(tree_digest "$T")" = "$pd0" ] || row_fail 'the tree changed'
+row_end
+
+row_start 'PL5 unknown top-level entries are named, not refused'
+new_tree
+mkdir "$T/data/lost+found" "$T/secrets/lost+found"
+verb "$T" "$OUT/plan.lf" --plan
+[ "$VRC" = 0 ] || row_fail "exit $VRC"
+grep -F -q 'left in place: data/events, data/lost+found, secrets/lost+found, secrets/token.hex' "$OUT/plan.lf.out" || row_fail "left in place: $(grep 'left in place' "$OUT/plan.lf.out" | cut200)"
+row_end
+section_end
+
+ELAPSED=$(($(date +%s) - START_TIME))
+printf '%s' "$SEC_LINES"
+echo "upgrade_layout_e2e: $CASES rows over $TN directory copies, $STARTS starts checked, $FAILED failed, ${ELAPSED}s"
+if [ "$FAILED" -ne 0 ]; then
+  printf 'failed rows:\n%s' "$FAILED_ROWS" >&2
+  exit 1
+fi
+echo 'PASS'
