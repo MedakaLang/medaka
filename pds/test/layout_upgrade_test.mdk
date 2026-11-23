@@ -1110,7 +1110,7 @@ test "the order: a refusal of the entry moved last, with the first ones already 
       () <- interruptedCopy scratch 4
       run "chmod" ["644", "\{scratch}/data/credential"])
 
-test "rule f: interrupted, then given a residue directory, a re-run refuses untouched; with it removed, the re-run finishes to a directory serve loads" = expectInScratch
+test "a changed input: interrupted, then given a residue directory, a re-run refuses untouched; with it removed, the re-run finishes to a directory serve loads" = expectInScratch
   (scratch => expectEqual (Ok (
     Err (ResidueDirectory "\{scratch}/data/head.tmp"),
     True,
