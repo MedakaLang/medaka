@@ -639,7 +639,14 @@ test "manifestFindings: plain entries that land where they should, and an absent
       (manifestFindings
         reservedForTest
         (manifestText
-          "[package]\nname = \"tls\"\n\n[dependencies]\nxcrypto = \"../xcrypto\"\n\nx509 = \"../x509\"\n"
+          """[package]
+name = "tls"
+
+[dependencies]
+xcrypto = "../xcrypto"
+
+x509 = "../x509"
+"""
           ["xcrypto", "x509"]
           [
             resolvedAs "xcrypto" "../xcrypto" "/r/xcrypto" (Some "xcrypto"),
@@ -676,7 +683,11 @@ test "manifestFindings: an undeclared deps-row name, a reserved name, a misdirec
       (manifestFindings
         reservedForTest
         (manifestText
-          "[dependencies]\nlib = \"../lib\"\nxcrypto = \"../xcrypto2\"\nx509 = \"../x509\"\n"
+          """[dependencies]
+lib = "../lib"
+xcrypto = "../xcrypto2"
+x509 = "../x509"
+"""
           ["xcrypto", "x509"]
           [
             resolvedAs "lib" "../lib" "/r/lib" (Some "lib"),
@@ -700,7 +711,13 @@ test "manifestFindings: a trailing comment, a quoted key, a repeated name, a sec
     (manifestFindings
       reservedForTest
       (manifestText
-        "[dependencies]\nxcrypto = \"../xcrypto\" # note\n\"x509\" = \"../x509\"\nxcrypto = \"../xcrypto\"\n[dependencies]\nn = 1\n"
+        """[dependencies]
+xcrypto = "../xcrypto" # note
+"x509" = "../x509"
+xcrypto = "../xcrypto"
+[dependencies]
+n = 1
+"""
         ["xcrypto", "x509"]
         [resolvedAs "xcrypto" "../xcrypto" "/r/xcrypto" (Some "xcrypto")]))
 

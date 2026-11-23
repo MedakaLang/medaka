@@ -16,32 +16,23 @@
    dependency's test kit, and one that prints, each get their findings,
    named, and nothing else is found.
 
-   Runs natively: the checker spawns `medaka`, and the interpreter binds no
+   Runs natively: the checker spawns the compiler, and the interpreter binds no
    subprocess extern. -}
-import list.{drop}
-import path.{basename}
-import string.{unlines}
-import test.{
-  Expectation(..),
-  expectAll,
-  expectEqual,
-  expectLineContainsAll,
-  expectNoFindings,
-  expectNotEqual,
-  expectationTag,
-}
-import test_process.{medakaRoot, underRoot}
-import xcrypto.testkit.boundary.{
-  Boundary(..), checkBoundary, checkTree, tlsBoundary
-}
+import test.{expectAll, expectEqual, expectNoFindings, expectNotEqual}
+import test_process.{underRoot}
+import xcrypto.testkit.boundary.{checkBoundary, tlsBoundary}
 import xcrypto.testkit.scratch.{
-  clean,
   findingsOf,
   holdsModules,
+  importsHkdf,
+  importsNat,
+  importsTimer,
+  moduleListControl,
+  prints,
   scannedOf,
-  scratchFiles,
-  withTree,
-  withTreeIn,
+  scratchClean,
+  scratchFinds,
+  scratchManifest,
 }
 
 -- | The modules `tls/lib` holds, relative to `tls/`: the claim of what the
@@ -67,52 +58,13 @@ test "real tree: tls/lib holds exactly the named modules, all scanned, no findin
     expectEqual (Ok (length expectedLib)) (scannedOf r),
   ]
 
-test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" = expectAll
-  [
-    withTree (scratchFiles "tls" ("lib/extra.mdk" :: expectedLib)) (dir =>
-      expectEqual
-        "Fail"
-        (expectationTag (holdsModules expectedLib "\{dir}/tls" "lib"))),
-    withTree (scratchFiles "tls" (drop 1 expectedLib)) (dir =>
-      expectEqual
-        "Fail"
-        (expectationTag (holdsModules expectedLib "\{dir}/tls" "lib"))),
-    withTree (scratchFiles "tls" expectedLib) (dir =>
-      expectEqual
-        "Pass"
-        (expectationTag (holdsModules expectedLib "\{dir}/tls" "lib"))),
-  ]
+test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" =
+  moduleListControl "tls" expectedLib
 
--- | The `tls` instance for the scratch project `tls` inside the scratch
--- directory `dir`, which is one directory below the root.
-scratchInstance : String -> Boundary
-scratchInstance dir = { tlsBoundary | project = "\{basename dir}/tls" }
-
--- | The manifest of a project named `tls` one directory below the repo root,
--- so that its dependencies are the real `xcrypto/` and `x509/`.
-scratchManifest : (String, String)
-scratchManifest = (
-  "tls/medaka.toml",
-  """[package]
-name = "tls"
-version = "0.1.0"
-
-[dependencies]
-xcrypto = "../../xcrypto"
-x509 = "../../x509"
-""",
-)
-
--- | A `lib/` module that imports a module of `xcrypto/lib`.
-importsHkdf : String
-importsHkdf =
-  """import bytes.{Bytes}
-import xcrypto.lib.hkdf.{Prk, extract}
-
-export
-prkOf : Bytes -> Bytes -> Prk
-prkOf salt ikm = extract salt ikm
-"""
+-- | The manifest of a project named `tls`, whose dependencies are the real
+-- `xcrypto/` and `x509/`.
+manifest : (String, String)
+manifest = scratchManifest tlsBoundary ["xcrypto", "x509"]
 
 -- | A `lib/` module that imports a module of `x509/lib`.
 importsAlgorithms : String
@@ -126,109 +78,6 @@ spkiOf : Bytes -> Result ParseError SubjectPublicKeyInfo
 spkiOf input = spkiFromDer input
 """
 
--- | A `lib/` module that spells a module of `xcrypto/vartime`.
-importsNat : String
-importsNat =
-  """import bytes.{Bytes}
-import xcrypto.vartime.nat.{bitLength, fromBytesBE}
-
-export
-bitsOf : Bytes -> Int
-bitsOf b = bitLength (fromBytesBE b)
-"""
-
--- | A `lib/` module that imports a module of `xcrypto/testkit`.
-importsTimer : String
-importsTimer =
-  """import xcrypto.testkit.timing.{timed}
-
-export
-keep : Int -> Int
-keep x = x
-"""
-
--- | A `lib/` module whose one binding prints, under an inferred row.
-prints : String
-prints = """say s = println s
-"""
-
-{- | Under the real `tlsBoundary`, a `lib/` module that imports
-   `xcrypto.lib.hkdf` and one that imports `x509.lib.algorithms` are clean:
-   `tls/lib` may load both dependencies' `lib/`. -}
-test "scratch: lib modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean" =
-  let root = canonicalizePath (medakaRoot ())
-  withTreeIn
-    root
-    [
-      scratchManifest,
-      ("tls/lib/uses_hkdf.mdk", importsHkdf),
-      ("tls/lib/uses_algorithms.mdk", importsAlgorithms),
-    ]
-    (dir => clean 2 (checkTree root (scratchInstance dir)))
-
-{- | Under the real `tlsBoundary`, a `lib/` module that spells
-   `xcrypto.vartime.nat` gets the spelling finding, and one that calls
-   `println` the host-label finding of its inferred row; nothing else is
-   found. `xcrypto/vartime` is in the reach of `tls/lib` through `x509/lib`,
-   so the loaded file is not itself a finding. -}
-test "scratch: a lib module spelling xcrypto.vartime, and one that prints, are each found, and nothing else" =
-  let root = canonicalizePath (medakaRoot ())
-  withTreeIn
-    root
-    [
-      scratchManifest,
-      ("tls/lib/uses_nat.mdk", importsNat),
-      ("tls/lib/prints.mdk", prints),
-    ]
-    (dir =>
-      let r = checkTree root (scratchInstance dir)
-      match findingsOf r
-        Err e => Fail "the check could not run: \{e}" "findings" "an Err"
-        Ok found => expectAll [
-          expectEqual 2 (length found),
-          expectLineContainsAll
-            [
-              "uses_nat.mdk: imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            ["prints.mdk", "names Stdout in say"]
-            (unlines found),
-          expectEqual (Ok 2) (scannedOf r),
-        ])
-
-{- | Under the real `tlsBoundary`, a `lib/` module that imports a module of
-   `xcrypto/testkit` gets the spelling finding, a loaded-file finding and a
-   closure finding. -}
-test "scratch: a lib module importing a dependency's test kit is found, and nothing else" =
-  let root = canonicalizePath (medakaRoot ())
-  withTreeIn
-    root
-    [scratchManifest, ("tls/lib/uses_timer.mdk", importsTimer)]
-    (dir =>
-      let r = checkTree root (scratchInstance dir)
-      match findingsOf r
-        Err e => Fail "the check could not run: \{e}" "findings" "an Err"
-        Ok found => expectAll [
-          expectEqual 3 (length found),
-          expectLineContainsAll
-            [
-              "uses_timer.mdk: imports xcrypto.testkit.timing, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_timer.mdk: loads \{root}/xcrypto/testkit/timing.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_timer.mdk: captured import not ruled out: \{root}/xcrypto/testkit/timing.mdk",
-            ]
-            (unlines found),
-          expectEqual (Ok 1) (scannedOf r),
-        ])
-
 -- | A `lib/` module that imports a module of `x509/testkit`.
 importsBuild : String
 importsBuild =
@@ -240,39 +89,64 @@ keep : Bytes -> Bytes
 keep b = integerOf b
 """
 
+{- | Under the real `tlsBoundary`, a `lib/` module that imports
+   `xcrypto.lib.hkdf` and one that imports `x509.lib.algorithms` are clean:
+   `tls/lib` may load both dependencies' `lib/`. -}
+test "scratch: lib modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean" =
+  scratchClean
+    tlsBoundary
+    [
+      manifest,
+      ("tls/lib/uses_hkdf.mdk", importsHkdf),
+      ("tls/lib/uses_algorithms.mdk", importsAlgorithms),
+    ]
+    2
+
+{- | Under the real `tlsBoundary`, a `lib/` module that spells
+   `xcrypto.vartime.nat` gets the spelling finding, and one that calls
+   `println` the host-label finding of its inferred row; nothing else is
+   found. `xcrypto/vartime` is in the reach of `tls/lib` through `x509/lib`,
+   so the loaded file is not itself a finding. -}
+test "scratch: a lib module spelling xcrypto.vartime, and one that prints, are each found, and nothing else" =
+  scratchFinds
+    tlsBoundary
+    [
+      manifest,
+      ("tls/lib/uses_nat.mdk", importsNat),
+      ("tls/lib/prints.mdk", prints),
+    ]
+    2
+    (_ => [
+      "tls/lib/uses_nat.mdk: imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+      "tls/lib/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+    ])
+
+{- | Under the real `tlsBoundary`, a `lib/` module that imports a module of
+   `xcrypto/testkit` gets the spelling finding, a loaded-file finding and a
+   closure finding. -}
+test "scratch: a lib module importing a dependency's test kit is found, and nothing else" =
+  scratchFinds
+    tlsBoundary
+    [manifest, ("tls/lib/uses_timer.mdk", importsTimer)]
+    1
+    (root => [
+      "tls/lib/uses_timer.mdk: imports xcrypto.testkit.timing, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+      "tls/lib/uses_timer.mdk: loads \{root}/xcrypto/testkit/timing.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
+      "tls/lib/uses_timer.mdk: captured import not ruled out: \{root}/xcrypto/testkit/timing.mdk is under the dependency xcrypto, whose instance views no module there",
+    ])
+
 {- | Under the real `tlsBoundary`, a `lib/` module that imports a module of
    `x509/testkit` gets the spelling finding, and a loaded-file and a closure
-   finding for the test kits it loads. -}
+   finding for each test kit it loads. -}
 test "scratch: a lib module importing x509's test kit is found" =
-  let root = canonicalizePath (medakaRoot ())
-  withTreeIn
-    root
-    [scratchManifest, ("tls/lib/uses_build.mdk", importsBuild)]
-    (dir =>
-      let r = checkTree root (scratchInstance dir)
-      match findingsOf r
-        Err e => Fail "the check could not run: \{e}" "findings" "an Err"
-        Ok found => expectAll [
-          expectEqual 5 (length found),
-          expectLineContainsAll
-            [
-              "uses_build.mdk: imports x509.testkit.build, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_build.mdk: loads \{root}/x509/testkit/build.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_build.mdk: loads \{root}/xcrypto/testkit/wycheproof.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_build.mdk: captured import not ruled out: \{root}/x509/testkit/build.mdk is under the dependency x509",
-            ]
-            (unlines found),
-          expectEqual (Ok 1) (scannedOf r),
-        ])
+  scratchFinds
+    tlsBoundary
+    [manifest, ("tls/lib/uses_build.mdk", importsBuild)]
+    1
+    (root => [
+      "tls/lib/uses_build.mdk: imports x509.testkit.build, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+      "tls/lib/uses_build.mdk: loads \{root}/xcrypto/testkit/wycheproof.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
+      "tls/lib/uses_build.mdk: loads \{root}/x509/testkit/build.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, x509/lib, xcrypto/vartime]",
+      "tls/lib/uses_build.mdk: captured import not ruled out: \{root}/xcrypto/testkit/wycheproof.mdk is under the dependency xcrypto, whose instance views no module there",
+      "tls/lib/uses_build.mdk: captured import not ruled out: \{root}/x509/testkit/build.mdk is under the dependency x509, whose instance views no module there",
+    ])

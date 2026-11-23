@@ -31,7 +31,7 @@
    Runs natively: the checker spawns `medaka`, and the interpreter binds no
    subprocess extern. -}
 import list.{nub, sort}
-import string.{contains, join, startsWith}
+import string.{contains, join, startsWith, unlines}
 import test.{Expectation(..), expectEqual}
 import test_process.{boundedVerb, medakaBin, medakaRoot}
 import testkit.boundary.{
@@ -44,53 +44,49 @@ import testkit.boundary.{
   xcryptoBoundary,
 }
 import testkit.compiler_view.{loadedFiles}
-import testkit.scratch.{withTree}
+import testkit.scratch.{manifestWith, withTree}
 import testkit.wycheproof.{expectRows}
 
 -- # The trees
 
--- | A project's manifest, its `[dependencies]` section holding `deps`, one
--- line each, as written.
-manifestFor : String -> List String -> String
-manifestFor name deps =
-  let header = "[package]\nname = \"\{name}\"\nversion = \"0.1.0\"\n"
-  let section = join "" (map (l => "\{l}\n") deps)
-  if isEmpty deps then header else "\{header}\n[dependencies]\n\{section}"
+-- | A module of one binding, `name x = body` of type `Int -> Int`, opening
+-- with the lines `imports`, which are set off by a blank line.
+intModule : List String -> String -> String -> String
+intModule imports name body =
+  let opening = if isEmpty imports then "" else unlines (imports ++ [""])
+  """\{opening}export
+\{name} : Int -> Int
+\{name} x = \{body}
+"""
 
 -- | The `tls` manifest declaring both its dependencies at their own paths.
 tlsDeps : List String
 tlsDeps = ["xcrypto = \"../xcrypto\"", "x509 = \"../x509\""]
 
 aModule : String
-aModule = "import lib.r.{r}\n\nexport\na : Int -> Int\na x = r x + 1\n"
+aModule = intModule ["import lib.r.{r}"] "a" "r x + 1"
 
 rModule : String
-rModule = "export\nr : Int -> Int\nr x = x * 2\n"
+rModule = intModule [] "r" "x * 2"
 
 -- | The three projects every cell starts from.
 baseTree : List (String, String)
 baseTree = [
-  ("xcrypto/medaka.toml", manifestFor "xcrypto" []),
+  ("xcrypto/medaka.toml", manifestWith "xcrypto" []),
   ("xcrypto/lib/a.mdk", aModule),
   ("xcrypto/lib/r.mdk", rModule),
-  (
-    "xcrypto/vartime/v.mdk",
-    "import lib.r.{r}\n\nexport\nv : Int -> Int\nv x = r x + 3\n",
-  ),
-  ("xcrypto/testkit/t.mdk", "export\nt : Int -> Int\nt x = x\n"),
-  ("x509/medaka.toml", manifestFor "x509" ["xcrypto = \"../xcrypto\""]),
-  (
-    "x509/lib/s.mdk",
-    "import xcrypto.vartime.v.{v}\n\nexport\ns : Int -> Int\ns x = v x\n",
-  ),
-  ("tls/medaka.toml", manifestFor "tls" tlsDeps),
+  ("xcrypto/vartime/v.mdk", intModule ["import lib.r.{r}"] "v" "r x + 3"),
+  ("xcrypto/testkit/t.mdk", intModule [] "t" "x"),
+  ("x509/medaka.toml", manifestWith "x509" ["xcrypto = \"../xcrypto\""]),
+  ("x509/lib/s.mdk", intModule ["import xcrypto.vartime.v.{v}"] "s" "v x"),
+  ("tls/medaka.toml", manifestWith "tls" tlsDeps),
 ]
 
 -- | A copy of `xcrypto`'s `lib` at the root directory `dir`, whose manifest
 -- names the package `name`.
 libCopy : String -> String -> List (String, String)
 libCopy dir name = [
-  ("\{dir}/medaka.toml", manifestFor name []),
+  ("\{dir}/medaka.toml", manifestWith name []),
   ("\{dir}/lib/a.mdk", aModule),
   ("\{dir}/lib/r.mdk", rModule),
 ]
@@ -133,18 +129,13 @@ data Cells = Cells {
   verdict : List String,
 }
 
--- | A group of `tls` cells over every form, with the real registry.
-tlsCells : String ->
-  List (String, String) ->
-  List String ->
-  Reference ->
-  List String ->
-  Cells
-tlsCells label files target reference verdict = Cells {
+-- | A group of `tls` cells over every form, with the real registry and the base tree.
+tlsCells : String -> List String -> Reference -> List String -> Cells
+tlsCells label target reference verdict = Cells {
   label = label,
   consumer = tlsBoundary,
   registry = registered,
-  files = files,
+  files = [],
   links = [],
   target = target,
   reference = reference,
@@ -158,7 +149,9 @@ manifestCells : String -> List (String, String) -> List String -> Cells
 manifestCells label files verdict =
   withForms
     [GroupForm]
-    (tlsCells label files ["xcrypto", "lib", "a"] (Calls "a") verdict)
+    (withFiles
+      files
+      (tlsCells label ["xcrypto", "lib", "a"] (Calls "a") verdict))
 
 -- | `c` with `x509` as the consumer.
 asX509 : Cells -> Cells
@@ -166,6 +159,10 @@ asX509 c = { c | consumer = x509Boundary }
 
 withForms : List Form -> Cells -> Cells
 withForms forms c = { c | forms = forms }
+
+-- | `c` with `files` added to the base tree.
+withFiles : List (String, String) -> Cells -> Cells
+withFiles files c = { c | files = files }
 
 withLinks : List (String, String) -> Cells -> Cells
 withLinks links c = { c | links = links }
@@ -182,9 +179,22 @@ qualified _ name = name
 
 moduleText : Form -> List String -> Reference -> String
 moduleText form target (Calls f) =
-  "\{importLine form (join "." target) f}\n\nexport\nu : Int\nu = \{qualified form f} 1\n"
+  """\{importLine form (join "." target) f}
+
+export
+u : Int
+u = \{qualified form f} 1
+"""
 moduleText form target (Implements i method) =
-  "\{importLine form (join "." target) i}\n\nimpl \{qualified form i} Int where\n  \{method} x = x\n\nexport\nu : Int\nu = 1\n"
+  """\{importLine form (join "." target) i}
+
+impl \{qualified form i} Int where
+  \{method} x = x
+
+export
+u : Int
+u = 1
+"""
 
 modulePath : Cells -> Form -> String
 modulePath c form = "\{c.consumer.project}/lib/u_\{formName form}.mdk"
@@ -199,7 +209,10 @@ formFiles c form = [
   (modulePath c form, moduleText form c.target c.reference),
   (
     entryPath c form,
-    "import lib.u_\{formName form}.{u}\n\nmain = println (intToString u)\n",
+    """import lib.u_\{formName form}.{u}
+
+main = println (intToString u)
+""",
   ),
 ]
 
@@ -326,29 +339,21 @@ runGroups groups = expectRows (map (c => (c.label, runCells c)) groups)
 
 test "matrix: the allowed dependency directories, and vartime through x509" = runGroups
   [
-    tlsCells
-      "tls -> xcrypto/lib"
-      []
-      ["xcrypto", "lib", "a"]
-      (Calls "a")
-      accepted,
+    tlsCells "tls -> xcrypto/lib" ["xcrypto", "lib", "a"] (Calls "a") accepted,
     tlsCells
       "tls -> x509/lib, which loads xcrypto/vartime"
-      []
       ["x509", "lib", "s"]
       (Calls "s")
       accepted,
     asX509
       (tlsCells
         "x509 -> xcrypto/lib"
-        []
         ["xcrypto", "lib", "a"]
         (Calls "a")
         accepted),
     asX509
       (tlsCells
         "x509 -> xcrypto/vartime"
-        []
         ["xcrypto", "vartime", "v"]
         (Calls "v")
         accepted),
@@ -357,60 +362,60 @@ test "matrix: the allowed dependency directories, and vartime through x509" = ru
 test "matrix: spellings outside the deps row" = runGroups [
   tlsCells
     "tls -> xcrypto/vartime"
-    []
     ["xcrypto", "vartime", "v"]
     (Calls "v")
     ["C1"],
   tlsCells
     "tls -> xcrypto/testkit"
-    []
     ["xcrypto", "testkit", "t"]
     (Calls "t")
     ["C1", "C3", "C4"],
   asX509
     (tlsCells
       "x509 -> xcrypto/testkit"
-      []
       ["xcrypto", "testkit", "t"]
       (Calls "t")
       ["C1", "C3", "C4"]),
-  tlsCells
-    "tls declaring only x509 -> xcrypto/lib"
-    [("tls/medaka.toml", manifestFor "tls" ["x509 = \"../x509\""])]
-    ["xcrypto", "lib", "a"]
-    (Calls "a")
-    ["C2", "C5", "R6"],
+  withFiles
+    [("tls/medaka.toml", manifestWith "tls" ["x509 = \"../x509\""])]
+    (tlsCells
+      "tls declaring only x509 -> xcrypto/lib"
+      ["xcrypto", "lib", "a"]
+      (Calls "a")
+      ["C2", "C5", "R6"]),
 ]
 
 -- | A module of one binding, `n`, with no imports.
 nModule : String
-nModule = "export\nn : Int -> Int\nn x = x\n"
+nModule = intModule [] "n" "x"
 
 test "matrix: an own file at a dependency's path, and symbolic links" = runGroups
   [
-    tlsCells
-      "tls -> xcrypto.lib.n, missing, with tls/lib/xcrypto/lib/n.mdk"
+    withFiles
       [("tls/lib/xcrypto/lib/n.mdk", nModule)]
-      ["xcrypto", "lib", "n"]
-      (Calls "n")
-      ["C2"],
-    tlsCells
-      "tls -> xcrypto.lib.n, missing, with tls/xcrypto/lib/n.mdk"
+      (tlsCells
+        "tls -> xcrypto.lib.n, missing, with tls/lib/xcrypto/lib/n.mdk"
+        ["xcrypto", "lib", "n"]
+        (Calls "n")
+        ["C2"]),
+    withFiles
       [("tls/xcrypto/lib/n.mdk", nModule)]
-      ["xcrypto", "lib", "n"]
-      (Calls "n")
-      ["C2", "C3"],
-    tlsCells
-      "tls -> xcrypto.lib.a, present, with tls/lib/xcrypto/lib/a.mdk"
-      [("tls/lib/xcrypto/lib/a.mdk", "export\na : Int -> Int\na x = x\n")]
-      ["xcrypto", "lib", "a"]
-      (Calls "a")
-      accepted,
+      (tlsCells
+        "tls -> xcrypto.lib.n, missing, with tls/xcrypto/lib/n.mdk"
+        ["xcrypto", "lib", "n"]
+        (Calls "n")
+        ["C2", "C3"]),
+    withFiles
+      [("tls/lib/xcrypto/lib/a.mdk", intModule [] "a" "x")]
+      (tlsCells
+        "tls -> xcrypto.lib.a, present, with tls/lib/xcrypto/lib/a.mdk"
+        ["xcrypto", "lib", "a"]
+        (Calls "a")
+        accepted),
     withLinks
       [("tls/lib/link.mdk", "../../xcrypto/lib/r.mdk")]
       (tlsCells
         "tls -> lib.link, a link to xcrypto/lib/r.mdk"
-        []
         ["lib", "link"]
         (Calls "r")
         ["C2"]),
@@ -418,7 +423,6 @@ test "matrix: an own file at a dependency's path, and symbolic links" = runGroup
       [("tls/lib/tk.mdk", "../../xcrypto/testkit/t.mdk")]
       (tlsCells
         "tls -> lib.tk, a link to xcrypto/testkit/t.mdk"
-        []
         ["lib", "tk"]
         (Calls "t")
         ["C2", "C3", "C4"]),
@@ -443,45 +447,52 @@ cycleCells =
 
 test "matrix: a captured import, a failing dependency, and a cycle" = runGroups
   [
-    tlsCells
-      "tls/lib/list.mdk captures xcrypto/lib/a's import of list"
+    withFiles
       [
         (
           "xcrypto/lib/a.mdk",
-          "import list.{sort}\nimport lib.r.{r}\n\nexport\na : Int -> Int\na x = r x + length (sort [x])\n",
+          intModule
+            ["import list.{sort}", "import lib.r.{r}"]
+            "a"
+            "r x + length (sort [x])",
         ),
         (
           "tls/lib/list.mdk",
-          "export\nsort : List Int -> List Int\nsort xs = xs\n",
+          """export
+sort : List Int -> List Int
+sort xs = xs
+""",
         ),
       ]
-      ["xcrypto", "lib", "a"]
-      (Calls "a")
-      ["C4", "shadow"],
-    tlsCells
-      "tls -> xcrypto/lib/b, which imports the test kit"
-      [
-        (
-          "xcrypto/lib/b.mdk",
-          "import testkit.t.{t}\n\nexport\nb : Int -> Int\nb x = t x\n",
-        ),
-      ]
-      ["xcrypto", "lib", "b"]
-      (Calls "b")
-      ["C3", "C4", "C6"],
+      (tlsCells
+        "tls/lib/list.mdk captures xcrypto/lib/a's import of list"
+        ["xcrypto", "lib", "a"]
+        (Calls "a")
+        ["C4", "shadow"]),
+    withFiles
+      [("xcrypto/lib/b.mdk", intModule ["import testkit.t.{t}"] "b" "t x")]
+      (tlsCells
+        "tls -> xcrypto/lib/b, which imports the test kit"
+        ["xcrypto", "lib", "b"]
+        (Calls "b")
+        ["C3", "C4", "C6"]),
     cycleCells,
   ]
 
 pickInterface : (String, String)
 pickInterface = (
   "xcrypto/lib/i.mdk",
-  "export interface Pick a where\n  pick : a -> Int\n",
+  """export interface Pick a where
+  pick : a -> Int
+""",
 )
 
 peekInterface : (String, String)
 peekInterface = (
   "xcrypto/testkit/k.mdk",
-  "export interface Peek a where\n  peek : a -> Int\n",
+  """export interface Peek a where
+  peek : a -> Int
+""",
 )
 
 -- | The forms an impl can name an interface by: not the alias form.
@@ -492,26 +503,28 @@ test "matrix: impls of a dependency's interface and of its test kit's" = runGrou
   [
     withForms
       implForms
-      (tlsCells
-        "tls impl of xcrypto/lib's Pick"
+      (withFiles
         [pickInterface]
-        ["xcrypto", "lib", "i"]
-        (Implements "Pick" "pick")
-        accepted),
+        (tlsCells
+          "tls impl of xcrypto/lib's Pick"
+          ["xcrypto", "lib", "i"]
+          (Implements "Pick" "pick")
+          accepted)),
     withForms
       implForms
-      (tlsCells
-        "tls impl of xcrypto/testkit's Peek"
+      (withFiles
         [peekInterface]
-        ["xcrypto", "testkit", "k"]
-        (Implements "Peek" "peek")
-        ["C1", "C3", "C4", "C7"]),
+        (tlsCells
+          "tls impl of xcrypto/testkit's Peek"
+          ["xcrypto", "testkit", "k"]
+          (Implements "Peek" "peek")
+          ["C1", "C3", "C4", "C7"])),
   ]
 
 -- | `tls`'s manifest with `xcrypto` declared by `line`, `x509` as usual.
 tlsWith : String -> (String, String)
 tlsWith line =
-  ("tls/medaka.toml", manifestFor "tls" [line, "x509 = \"../x509\""])
+  ("tls/medaka.toml", manifestWith "tls" [line, "x509 = \"../x509\""])
 
 -- | `tls` loading `x509.lib.s` while it and `x509` declare different
 -- `xcrypto`s, the copy's `vartime/v` differing.
@@ -519,16 +532,17 @@ disagreeCells : Cells
 disagreeCells =
   let files =
     tlsWith "xcrypto = \"../xcrypto2\""
-      :: ("xcrypto2/vartime/v.mdk", "export\nv : Int -> Int\nv x = x - 100\n")
+      :: ("xcrypto2/vartime/v.mdk", intModule [] "v" "x - 100")
       :: libCopy "xcrypto2" "xcrypto"
-  let cells =
-    tlsCells
-      "tls says xcrypto is ../xcrypto2 and x509 says ../xcrypto"
+  withForms
+    [GroupForm]
+    (withFiles
       files
-      ["x509", "lib", "s"]
-      (Calls "s")
-      ["C3", "C4", "C5"]
-  { cells | forms = [GroupForm] }
+      (tlsCells
+        "tls says xcrypto is ../xcrypto2 and x509 says ../xcrypto"
+        ["x509", "lib", "s"]
+        (Calls "s")
+        ["C3", "C4", "C5"]))
 
 test "matrix: manifest paths and package names" = runGroups [
   withLinks
@@ -563,7 +577,7 @@ test "matrix: manifest lines the loader and toml read differently" = runGroups [
     [
       (
         "tls/medaka.toml",
-        manifestFor "tls" [
+        manifestWith "tls" [
           "xcrypto = \"../nowhere\"", "xcrypto = \"../xcrypto\"",
           "x509 = \"../x509\""
         ],
@@ -585,9 +599,9 @@ reservedCells name =
     [
       (
         "tls/medaka.toml",
-        manifestFor "tls" (tlsDeps ++ ["\{name} = \"../\{name}\""]),
+        manifestWith "tls" (tlsDeps ++ ["\{name} = \"../\{name}\""]),
       ),
-      ("\{name}/medaka.toml", manifestFor name []),
+      ("\{name}/medaka.toml", manifestWith name []),
     ]
     ["C5"]
 
@@ -601,7 +615,7 @@ test "matrix: dependencies named like a stdlib module or directory, or a spellin
 -- changes no import the cells write.
 x509LibManifest : (String, String)
 x509LibManifest =
-  ("x509/lib/medaka.toml", manifestFor "x509" ["xcrypto = \"../../xcrypto\""])
+  ("x509/lib/medaka.toml", manifestWith "x509" ["xcrypto = \"../../xcrypto\""])
 
 test "matrix: a medaka.toml below a project's root" = runGroups [
   manifestCells
@@ -609,7 +623,7 @@ test "matrix: a medaka.toml below a project's root" = runGroups [
     [
       (
         "tls/lib/medaka.toml",
-        manifestFor "tls" [
+        manifestWith "tls" [
           "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""
         ],
       ),
@@ -620,25 +634,25 @@ test "matrix: a medaka.toml below a project's root" = runGroups [
     [
       (
         "tls/lib/medaka.toml",
-        manifestFor "tls" [
+        manifestWith "tls" [
           "xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\"",
           "lib = \"../../xcrypto/vartime\""
         ],
       ),
-      ("xcrypto/vartime/r.mdk", "export\nr : Int -> Int\nr x = x * 99\n"),
+      ("xcrypto/vartime/r.mdk", intModule [] "r" "x * 99"),
     ]
     ["C4", "C8"],
   manifestCells
     "a manifest in tls/lib/sub, below the pure directory"
-    [("tls/lib/sub/medaka.toml", manifestFor "tls" [])]
+    [("tls/lib/sub/medaka.toml", manifestWith "tls" [])]
     ["C8"],
   manifestCells
     "a manifest in tls/test, outside every pure directory"
-    [("tls/test/medaka.toml", manifestFor "tls" [])]
+    [("tls/test/medaka.toml", manifestWith "tls" [])]
     ["C8"],
   manifestCells
     "a manifest in tls/testkit, outside every pure directory"
-    [("tls/testkit/medaka.toml", manifestFor "tls" [])]
+    [("tls/testkit/medaka.toml", manifestWith "tls" [])]
     ["C8"],
   manifestCells
     "a manifest in x509/lib, a dependency's pure directory"
@@ -651,7 +665,7 @@ test "matrix: a medaka.toml below a project's root" = runGroups [
       ["C8"]),
   manifestCells
     "a manifest at the project root only, beside tls/lib/old-medaka.toml"
-    [("tls/lib/old-medaka.toml", manifestFor "tls" [])]
+    [("tls/lib/old-medaka.toml", manifestWith "tls" [])]
     accepted,
 ]
 

@@ -12,13 +12,13 @@ import json.{Json(..), jArray, jObject, stringify}
 import list.{group, replicate, sort, take}
 import string.{endsWith}
 import test.{
-  Expectation(..),
   expectAll,
   expectEqual,
   expectErrContains,
   expectFindings,
   expectNoFindings,
   expectNotEqual,
+  expectationMessage,
   expectationTag,
   fail,
   pass,
@@ -487,11 +487,6 @@ test "ecKeyParts: a missing key, curve or point and a malformed hex are an Err n
       (andThen (withKey [("uncompressed", JString "zz")]) (traverse ecKeyParts)),
   ]
 
--- | The message of a failure, and no text for a pass.
-failureText : Expectation -> String
-failureText (Fail msg _ _) = msg
-failureText (Pass _ _) = ""
-
 test "expectRows passes rows that pass, and fails on a failing row or on none" =
   expectEqual
     ["Pass", "Fail", "Fail"]
@@ -504,7 +499,7 @@ test "expectRows passes rows that pass, and fails on a failing row or on none" =
 test "expectRows: three bad rows of five report all three labels and their messages, and no passing row's" =
   expectEqual
     "3 of 5 rows failed:\nb: not b\nd: expected 1 but got 2\ne: not e"
-    (failureText
+    (expectationMessage
       (expectRows [
         ("a", pass),
         ("b", fail "not b"),
@@ -516,7 +511,7 @@ test "expectRows: three bad rows of five report all three labels and their messa
 test "expectRows: an empty table fails and says why" =
   expectEqual
     "expected at least one row but got none"
-    (failureText (expectRows []))
+    (expectationMessage (expectRows []))
 
 test "the DER builder: minimal length fields, a SEQUENCE of two INTEGERs, bytes" = expectAll
   [

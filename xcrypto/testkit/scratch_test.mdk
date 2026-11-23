@@ -7,24 +7,41 @@
    too. The check reads every directory it is given, so an impl in `vartime/`
    convicts a type declared in `lib/`. `mustRefuseIn` is graded on a lib that
    is sound but for one alias impl, which only the no-impl check can refuse.
-   The module-list helpers (`pureModules`, `holdsModules`, `scratchFiles`) are
+   The module-list helpers (`modulesUnder`, `holdsModules`, `scratchFiles`) are
    graded over a scratch project holding modules, a non-module file and a
-   second directory. The file runs natively. -}
+   second directory. The manifest builders, the module-list control and the
+   checks that run an instance over a scratch `x509` or `tls` project are
+   graded on the registered instances over the real dependencies. The file
+   runs natively. -}
 import test.{
   Expectation(..),
   expectAll,
   expectEqual,
+  expectFalse,
   expectTextContainsAll,
   expectationTag,
 }
+import string.{contains}
+import testkit.boundary.{Boundary(..), tlsBoundary, x509Boundary}
 import testkit.scratch.{
   MustRefuse(..),
   holdsModules,
   implFreeIn,
+  importsHkdf,
+  importsNat,
+  importsTimer,
   manifest,
+  manifestAt,
+  manifestWith,
+  modulesUnder,
+  moduleListControl,
   mustRefuseIn,
-  pureModules,
+  prints,
+  scratchClean,
   scratchFiles,
+  scratchFinds,
+  scratchInstance,
+  scratchManifest,
   withTree,
 }
 
@@ -353,13 +370,13 @@ listedTree =
   scratchFiles "p" ["lib/b.mdk", "lib/a.mdk", "lib/sub/c.mdk", "other/z.mdk"]
     ++ [("p/lib/notes.txt", "not a module\n")]
 
-test "pureModules: the sorted .mdk files of one directory, relative to the project" = withTree
+test "modulesUnder: the sorted .mdk files of one directory, relative to the project" = withTree
   listedTree
   (dir => expectAll [
     expectEqual
       (Ok ["lib/a.mdk", "lib/b.mdk", "lib/sub/c.mdk"])
-      (pureModules "\{dir}/p" "lib"),
-    expectEqual (Ok ["other/z.mdk"]) (pureModules "\{dir}/p" "other"),
+      (modulesUnder "\{dir}/p" "lib"),
+    expectEqual (Ok ["other/z.mdk"]) (modulesUnder "\{dir}/p" "other"),
   ])
 
 test "holdsModules: the list equal passes; a module missing from it, and a listed module that is absent, fail" = withTree
@@ -380,4 +397,108 @@ test "scratchFiles: one placeholder file under the project name for each path, i
       ]
       (scratchFiles "p" ["lib/a.mdk", "lib/b.mdk"]),
     expectEqual [] (scratchFiles "p" []),
+  ]
+
+-- # Manifests
+
+test "manifestWith: the package header alone for no dependency, else a [dependencies] section of the lines as written" = expectAll
+  [
+    expectEqual
+      """[package]
+name = "p"
+version = "0.1.0"
+"""
+      (manifestWith "p" []),
+    expectEqual
+      """[package]
+name = "p"
+version = "0.1.0"
+
+[dependencies]
+a = "../a"
+b = "../b"
+"""
+      (manifestWith "p" ["a = \"../a\"", "b = \"../b\""]),
+    expectEqual
+      ("m/medaka.toml", manifestWith "q" [])
+      (manifestAt "m/medaka.toml" "q"),
+  ]
+
+test "scratchInstance and scratchManifest: the project one directory below the root, the dependencies at the real projects" = expectAll
+  [
+    expectEqual
+      ".boundary-scratch.Ab/x509"
+      (scratchInstance x509Boundary "/r/.boundary-scratch.Ab").project,
+    expectEqual
+      tlsBoundary.deps
+      (scratchInstance tlsBoundary "/r/.boundary-scratch.Ab").deps,
+    expectEqual
+      (
+        "tls/medaka.toml",
+        """[package]
+name = "tls"
+version = "0.1.0"
+
+[dependencies]
+xcrypto = "../../xcrypto"
+x509 = "../../x509"
+""",
+      )
+      (scratchManifest tlsBoundary ["xcrypto", "x509"]),
+    expectEqual
+      ("x509/medaka.toml", manifestWith "x509" ["xcrypto = \"../../xcrypto\""])
+      (scratchManifest x509Boundary ["xcrypto"]),
+  ]
+
+-- # Scratch projects of the boundary tests
+
+test "moduleListControl: an added module and a removed one fail the list, the exact list passes it" =
+  moduleListControl "p" ["lib/a.mdk", "lib/b.mdk"]
+
+-- | The scratch `x509` project holding the `lib/` modules `modules`, as `(file, text)`.
+x509Project : List (String, String) -> List (String, String)
+x509Project modules =
+  scratchManifest x509Boundary ["xcrypto"]
+    :: map (m => ("x509/lib/\{fst m}.mdk", snd m)) modules
+
+test "scratchClean: lib modules the instance allows are clean, one that prints is not" = expectAll
+  [
+    scratchClean
+      x509Boundary
+      (x509Project [("nat", importsNat), ("hkdf", importsHkdf)])
+      2,
+    expectEqual
+      "Fail"
+      (expectationTag
+        (scratchClean x509Boundary (x509Project [("prints", prints)]) 1)),
+    expectEqual
+      "Fail"
+      (expectationTag
+        (scratchClean x509Boundary (x509Project [("nat", importsNat)]) 2)),
+  ]
+
+test "scratchFinds: exactly the findings stated, each with the scratch directory off its path, over the scanned count" = expectAll
+  [
+    scratchFinds x509Boundary (x509Project [("prints", prints)]) 1 (_ => [
+      "x509/lib/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+    ]),
+    expectEqual
+      "Fail"
+      (expectationTag
+        (scratchFinds x509Boundary (x509Project [("prints", prints)]) 1 (_ =>
+          []))),
+    expectEqual
+      "Fail"
+      (expectationTag
+        (scratchFinds x509Boundary (x509Project [("prints", prints)]) 2 (_ => [
+          "x509/lib/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+        ]))),
+  ]
+
+test "the lib fixtures: each imports the directory its name says, and prints binds no import" = expectAll
+  [
+    expectTextContainsAll ["import xcrypto.vartime.nat"] importsNat,
+    expectTextContainsAll ["import xcrypto.lib.hkdf"] importsHkdf,
+    expectTextContainsAll ["import xcrypto.testkit.timing"] importsTimer,
+    expectFalse (contains "import" prints),
   ]

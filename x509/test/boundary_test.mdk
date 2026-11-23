@@ -15,32 +15,23 @@
    one that imports a module of `xcrypto/testkit`, and one that prints, each
    get their findings, named, and nothing else is found.
 
-   Runs natively: the checker spawns `medaka`, and the interpreter binds no
+   Runs natively: the checker spawns the compiler, and the interpreter binds no
    subprocess extern. -}
-import list.{drop}
-import path.{basename}
-import string.{unlines}
-import test.{
-  Expectation(..),
-  expectAll,
-  expectEqual,
-  expectLineContainsAll,
-  expectNoFindings,
-  expectNotEqual,
-  expectationTag,
-}
-import test_process.{medakaRoot, underRoot}
-import xcrypto.testkit.boundary.{
-  Boundary(..), checkBoundary, checkTree, x509Boundary
-}
+import test.{expectAll, expectEqual, expectNoFindings, expectNotEqual}
+import test_process.{underRoot}
+import xcrypto.testkit.boundary.{checkBoundary, x509Boundary}
 import xcrypto.testkit.scratch.{
-  clean,
   findingsOf,
   holdsModules,
+  importsHkdf,
+  importsNat,
+  importsTimer,
+  moduleListControl,
+  prints,
   scannedOf,
-  scratchFiles,
-  withTree,
-  withTreeIn,
+  scratchClean,
+  scratchFinds,
+  scratchManifest,
 }
 
 -- | The modules `x509/lib` holds, relative to `x509/`: the claim of what the
@@ -63,128 +54,43 @@ test "real tree: x509/lib holds exactly the named modules, all scanned, no findi
     expectEqual (Ok (length expectedLib)) (scannedOf r),
   ]
 
-test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" = expectAll
-  [
-    withTree (scratchFiles "x509" ("lib/extra.mdk" :: expectedLib)) (dir =>
-      expectEqual
-        "Fail"
-        (expectationTag (holdsModules expectedLib "\{dir}/x509" "lib"))),
-    withTree (scratchFiles "x509" (drop 1 expectedLib)) (dir =>
-      expectEqual
-        "Fail"
-        (expectationTag (holdsModules expectedLib "\{dir}/x509" "lib"))),
-    withTree (scratchFiles "x509" expectedLib) (dir =>
-      expectEqual
-        "Pass"
-        (expectationTag (holdsModules expectedLib "\{dir}/x509" "lib"))),
-  ]
+test "module list: an unlisted module added to lib, and a listed one removed, each red the assertion" =
+  moduleListControl "x509" expectedLib
 
--- | The `x509` instance for the scratch project `x509` inside the scratch
--- directory `dir`, which is one directory below the root.
-scratchInstance : String -> Boundary
-scratchInstance dir = { x509Boundary | project = "\{basename dir}/x509" }
-
--- | The manifest of a project named `x509` one directory below the repo
--- root, so that its dependency is the real `xcrypto/`.
-scratchManifest : (String, String)
-scratchManifest = (
-  "x509/medaka.toml",
-  """[package]
-name = "x509"
-version = "0.1.0"
-
-[dependencies]
-xcrypto = "../../xcrypto"
-""",
-)
-
--- | A `lib/` module that imports a module of `xcrypto/vartime`.
-importsNat : String
-importsNat =
-  """import bytes.{Bytes}
-import xcrypto.vartime.nat.{bitLength, fromBytesBE}
-
-export
-bitsOf : Bytes -> Int
-bitsOf b = bitLength (fromBytesBE b)
-"""
-
--- | A `lib/` module that imports a module of `xcrypto/lib`.
-importsHkdf : String
-importsHkdf =
-  """import bytes.{Bytes}
-import xcrypto.lib.hkdf.{Prk, extract}
-
-export
-prkOf : Bytes -> Bytes -> Prk
-prkOf salt ikm = extract salt ikm
-"""
-
--- | A `lib/` module that imports a module of `xcrypto/testkit`.
-importsTimer : String
-importsTimer =
-  """import xcrypto.testkit.timing.{timed}
-
-export
-keep : Int -> Int
-keep x = x
-"""
-
--- | A `lib/` module whose one binding prints, under an inferred row.
-prints : String
-prints = """say s = println s
-"""
+-- | The manifest of a project named `x509`, whose dependency is the real
+-- `xcrypto/`.
+manifest : (String, String)
+manifest = scratchManifest x509Boundary ["xcrypto"]
 
 {- | Under the real `x509Boundary`, a `lib/` module that imports
    `xcrypto.vartime.nat` and one that imports `xcrypto.lib.hkdf` are clean:
    `x509/lib` may load both directories of its dependency. -}
 test "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean" =
-  let root = canonicalizePath (medakaRoot ())
-  withTreeIn
-    root
+  scratchClean
+    x509Boundary
     [
-      scratchManifest,
+      manifest,
       ("x509/lib/uses_nat.mdk", importsNat),
       ("x509/lib/uses_hkdf.mdk", importsHkdf),
     ]
-    (dir => clean 2 (checkTree root (scratchInstance dir)))
+    2
 
 {- | Under the real `x509Boundary`, a `lib/` module that imports a module of
    `xcrypto/testkit` gets the spelling finding, a loaded-file finding and a
    closure finding, and one that calls `println` the host-label finding of its
    inferred row; nothing else is found. -}
 test "scratch: a lib module importing xcrypto's test kit, and one that prints, are each found, and nothing else" =
-  let root = canonicalizePath (medakaRoot ())
-  withTreeIn
-    root
+  scratchFinds
+    x509Boundary
     [
-      scratchManifest,
+      manifest,
       ("x509/lib/uses_timer.mdk", importsTimer),
       ("x509/lib/prints.mdk", prints),
     ]
-    (dir =>
-      let r = checkTree root (scratchInstance dir)
-      match findingsOf r
-        Err e => Fail "the check could not run: \{e}" "findings" "an Err"
-        Ok found => expectAll [
-          expectEqual 4 (length found),
-          expectLineContainsAll
-            [
-              "uses_timer.mdk: imports xcrypto.testkit.timing, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, xcrypto.vartime]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_timer.mdk: loads \{root}/xcrypto/testkit/timing.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, xcrypto/vartime]",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            [
-              "uses_timer.mdk: captured import not ruled out: \{root}/xcrypto/testkit/timing.mdk",
-            ]
-            (unlines found),
-          expectLineContainsAll
-            ["prints.mdk", "names Stdout in say"]
-            (unlines found),
-          expectEqual (Ok 2) (scannedOf r),
-        ])
+    2
+    (root => [
+      "x509/lib/uses_timer.mdk: imports xcrypto.testkit.timing, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, xcrypto.vartime]",
+      "x509/lib/uses_timer.mdk: loads \{root}/xcrypto/testkit/timing.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, xcrypto/vartime]",
+      "x509/lib/uses_timer.mdk: captured import not ruled out: \{root}/xcrypto/testkit/timing.mdk is under the dependency xcrypto, whose instance views no module there",
+      "x509/lib/prints.mdk: names Stdout in say : Display a => a -> <Stdout> Unit",
+    ])

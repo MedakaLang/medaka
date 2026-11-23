@@ -9,13 +9,19 @@
    pure directory has an `impl` of it; `oneFinding`,
    `flagged` and `clean` grade a `Result String
    Report` by what it holds; `ledgerText` renders a provenance ledger;
-   `pureModules`, `holdsModules` and `scratchFiles` list a project's pure
-   directory and grade it against a named list. -}
+   `modulesUnder`, `holdsModules` and `scratchFiles` list a project's
+   directory and grade it against a named list. `scratchInstance`,
+   `scratchManifest`, `scratchClean` and `scratchFinds` run a registered
+   instance over a scratch project one directory below the repo root, whose
+   manifest reaches the real dependencies; `moduleListControl` shows the
+   module-list assertion able to fire over such a project, and `importsNat`,
+   `importsHkdf`, `importsTimer` and `prints` are the `lib/` modules those
+   projects are built from. -}
 
 import fs.{fixtureFiles, mkdirAll, walkFiles}
-import list.{nub, reverse, sort}
+import list.{drop, nub, reverse, sort}
 import path.{basename, dirname, isAbsolute, stem, stripPrefix}
-import string.{endsWith, join, split, trim, unlines}
+import string.{endsWith, join, replaceAll, split, trim, unlines}
 import test.{
   Expectation(..),
   expectAll,
@@ -24,15 +30,23 @@ import test.{
   expectLineContainsAll,
   expectNoFindings,
   expectTextContainsAll,
+  expectationTag,
 }
 import test_process.{
   boundedVerb,
   expectSpawnOk,
   medakaBin,
+  medakaRoot,
   underRoot,
   withScratchDir,
 }
-import testkit.boundary.{Report(..), nodesTagged, xcryptoBoundary}
+import testkit.boundary.{
+  Boundary(..),
+  Report(..),
+  checkTree,
+  nodesTagged,
+  xcryptoBoundary,
+}
 import testkit.compiler_view.{Sexp(..), moduleDecls}
 
 -- # Scratch trees
@@ -95,16 +109,22 @@ withTreeIn parent files grade =
 
 -- # Manifests
 
+{- | The text of a `medaka.toml` naming the package `name`, with a
+   `[dependencies]` section holding `deps`, one line each, as written; none
+   when `deps` is empty. -}
+export
+manifestWith : String -> List String -> String
+manifestWith name deps =
+  let header = """[package]
+name = "\{name}"
+version = "0.1.0"
+"""
+  if isEmpty deps then header else "\{header}\n[dependencies]\n\{unlines deps}"
+
 -- | A `medaka.toml` at `path` that names the package `name`.
 export
 manifestAt : String -> String -> (String, String)
-manifestAt path name = (
-  path,
-  """[package]
-name = "\{name}"
-version = "0.1.0"
-""",
-)
+manifestAt path name = (path, manifestWith name [])
 
 -- | The `medaka.toml` at the root of a scratch project named `name`.
 export
@@ -116,8 +136,8 @@ manifest name = manifestAt "medaka.toml" name
 {- | The `.mdk` files under the directory `dir` of the project at
    `projectDir`, relative to `projectDir`, sorted. -}
 export
-pureModules : String -> String -> <FileRead> Result String (List String)
-pureModules projectDir dir =
+modulesUnder : String -> String -> <FileRead> Result String (List String)
+modulesUnder projectDir dir =
   let relativeModules paths =
     paths
       |> filter (endsWith ".mdk")
@@ -131,13 +151,136 @@ pureModules projectDir dir =
 export
 holdsModules : List String -> String -> String -> <FileRead> Expectation
 holdsModules expected projectDir dir =
-  expectEqual (Ok expected) (pureModules projectDir dir)
+  expectEqual (Ok expected) (modulesUnder projectDir dir)
 
 -- | A scratch file at `<project>/<path>` for each of `paths`.
 export
 scratchFiles : String -> List String -> List (String, String)
 scratchFiles project paths =
   map (p => ("\{project}/\{p}", "-- a scratch module\n")) paths
+
+{- | The control of the module-list assertion over a scratch project named
+   `project` whose `lib/` should hold `expected`: a module added to the
+   directory, and a listed module taken away, each make `holdsModules` fail,
+   and the tree that holds exactly the list passes it. -}
+export
+moduleListControl : String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+moduleListControl project expected = expectAll [
+  listVerdict "Fail" project expected ("lib/extra.mdk" :: expected),
+  listVerdict "Fail" project expected (drop 1 expected),
+  listVerdict "Pass" project expected expected,
+]
+
+-- | The tag `holdsModules expected` gives the project `project` holding the `present` modules.
+listVerdict : String ->
+  String ->
+  List String ->
+  List String ->
+  <Exec, IO, FileRead, FileWrite> Expectation
+listVerdict tag project expected present = withTree (scratchFiles
+  project
+  present) (dir =>
+  expectEqual
+    tag
+    (expectationTag (holdsModules expected "\{dir}/\{project}" "lib")))
+
+-- # Scratch projects of the boundary tests
+
+{- | `b` for the scratch project of the same name inside the scratch
+   directory `dir`, which is one directory below the repo root. -}
+export
+scratchInstance : Boundary -> String -> Boundary
+scratchInstance b dir = { b | project = "\{basename dir}/\{b.project}" }
+
+{- | The manifest of the scratch project `b`, one directory below the repo
+   root, declaring each of `deps` at the real project of that name. -}
+export
+scratchManifest : Boundary -> List String -> (String, String)
+scratchManifest b deps = (
+  "\{b.project}/medaka.toml",
+  manifestWith b.project (map (d => "\{d} = \"../../\{d}\"") deps),
+)
+
+{- | `grade root dir report` over the registered instance `b` run over the
+   scratch project made from `files` inside the repo root, `root`, which holds
+   the scratch directory `dir`. -}
+checkScratch : Boundary ->
+  List (String, String) ->
+  (String -> String -> Result String Report -> Expectation) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+checkScratch b files grade =
+  let root = canonicalizePath (medakaRoot ())
+  withTreeIn root files (dir =>
+    grade root dir (checkTree root (scratchInstance b dir)))
+
+-- | The instance `b` finds nothing in the scratch project `files`, and scans `n` modules.
+export
+scratchClean : Boundary ->
+  List (String, String) ->
+  Int ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+scratchClean b files n = checkScratch b files (_ _ r => clean n r)
+
+{- | The instance `b` finds exactly `expected root` in the scratch project
+   `files`, in order, each finding with the scratch directory taken off its
+   path, over `n` scanned modules. -}
+export
+scratchFinds : Boundary ->
+  List (String, String) ->
+  Int ->
+  (String -> List String) ->
+  <Exec, IO, FileRead, FileWrite, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+scratchFinds b files n expected = checkScratch b files (root dir r =>
+  withFindings
+    "findings"
+    (found => expectAll [
+      expectEqual (expected root) (map (replaceAll "\{dir}/" "") found),
+      expectEqual (Ok n) (scannedOf r),
+    ])
+    r)
+
+-- | A `lib/` module that imports a module of `xcrypto/vartime`.
+export
+importsNat : String
+importsNat =
+  """import bytes.{Bytes}
+import xcrypto.vartime.nat.{bitLength, fromBytesBE}
+
+export
+bitsOf : Bytes -> Int
+bitsOf b = bitLength (fromBytesBE b)
+"""
+
+-- | A `lib/` module that imports a module of `xcrypto/lib`.
+export
+importsHkdf : String
+importsHkdf =
+  """import bytes.{Bytes}
+import xcrypto.lib.hkdf.{Prk, extract}
+
+export
+prkOf : Bytes -> Bytes -> Prk
+prkOf salt ikm = extract salt ikm
+"""
+
+-- | A `lib/` module that imports a module of `xcrypto/testkit`.
+export
+importsTimer : String
+importsTimer =
+  """import xcrypto.testkit.timing.{timed}
+
+export
+keep : Int -> Int
+keep x = x
+"""
+
+-- | A `lib/` module whose one binding prints, under an inferred row.
+export
+prints : String
+prints = """say s = println s
+"""
 
 -- # Must-refuse fixtures
 
