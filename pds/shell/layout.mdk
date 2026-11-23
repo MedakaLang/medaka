@@ -150,23 +150,30 @@ stagedAccountDataDir (DataDir root) account =
 {- | The layout `dir` holds. A `layout` file must say exactly `2\n`: any
    other content is an `Err`, since a version this server does not know is
    not one it can read. With no `layout` file, the directory is fresh when
-   it holds nothing but `freshNames`, and legacy otherwise. -}
+   it holds nothing but `freshNames`, and legacy otherwise. Presence comes
+   from the directory's listing, so a `layout` that is a link out of the
+   grant, or a fifo, is refused by name rather than followed. -}
 export
 readLayout : DataDir d -> <FileRead d> Result String Layout
-readLayout (DataDir root) =
+readLayout (dir@(DataDir root)) =
   let path = "\{root}layout"
-  if fileExists path then match readFile path
-    Err message => Err "unreadable \{path}: \{message}"
-    Ok text =>
-      if text == layoutText then
-        Ok LayoutAccounts
-      else
-        Err
-          "\{path} holds \{debug text}, not layout 2 (one line, `2`); this server reads layout 2 only"
-  else match listDir root
+  match listDir root
     Err message => Err "unreadable data directory \{root}: \{message}"
     Ok names =>
-      if all (name => elem name freshNames) names then
+      if elem "layout" names then match listedEntryKindIn dir "layout"
+        Err message => Err "\{path} cannot be examined: \{message}"
+        Ok EntryFile => match readFile path
+          Err message => Err "unreadable \{path}: \{message}"
+          Ok text =>
+            if text == layoutText then
+              Ok LayoutAccounts
+            else
+              Err
+                "\{path} holds \{debug text}, not layout 2 (one line, `2`); this server reads layout 2 only"
+        Ok _ =>
+          Err
+            "\{path} is not a regular file, and the layout is read there; move it aside"
+      else if all (name => elem name freshNames) names then
         Ok LayoutFresh
       else
         Ok LayoutLegacy
@@ -581,12 +588,22 @@ public export data KeyFile =
    not opened, so a fifo is refused and never read. -}
 export
 keyFileIn : DataDir a -> String -> <FileRead a> KeyFile
-keyFileIn keys did = match entryKindIn (accountSecretsOf keys did) keyFileName
-  Err message =>
-    KeyFileRefused "\{accountKeyOf keys did} cannot be examined: \{message}"
-  Ok EntryAbsent => KeyFileAbsent
-  Ok EntryFile => KeyFileRegular
-  Ok _ => KeyFileRefused "\{accountKeyOf keys did} is not a regular file"
+keyFileIn keys did =
+  keyFileOf
+    (accountKeyOf keys did)
+    (entryKindIn (accountSecretsOf keys did) keyFileName)
+
+{- | The grade `keyFileIn` gives the key file at `path`, from what its
+   directory's listing and a stat of it said it is: for a key file that is
+   not under an account's secrets directory, such as the layout-1
+   `secrets/key.hex`. -}
+export
+keyFileOf : String -> Result String EntryKind -> KeyFile
+keyFileOf path (Err message) =
+  KeyFileRefused "\{path} cannot be examined: \{message}"
+keyFileOf _ (Ok EntryAbsent) = KeyFileAbsent
+keyFileOf _ (Ok EntryFile) = KeyFileRegular
+keyFileOf path (Ok _) = KeyFileRefused "\{path} is not a regular file"
 
 {- | Write `bytes` as the signing key of the account hosted as `did` under
    `keys`: its hex on one line, as `keygen` writes it, staged at mode 0600,
@@ -1140,7 +1157,7 @@ legacyLayoutMessage root note names =
 export
 legacyLayoutVerbMessage : String -> List String -> String
 legacyLayoutVerbMessage note names =
-  "\{legacyLayoutMessage "data/" note names}. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
+  "\{legacyLayoutMessage "data/" note names}. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\")"
 
 {- | What a new account directory holds when it is published: the repository
    whose head is `head` and whose blocks are `blocks`, the blobs with their

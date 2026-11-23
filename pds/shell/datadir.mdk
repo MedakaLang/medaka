@@ -74,14 +74,34 @@ entryKindIn (dir@(DataDir root)) name = do
    listing does not hold is an `Err` from the runtime, not `EntryAbsent`. -}
 export
 listedEntryKindIn : DataDir d -> String -> <FileRead d> Result String EntryKind
-listedEntryKindIn (DataDir root) name = do
-  (_, isDirectory, isRegular, _) <- statFile "\{root}\{name}"
+listedEntryKindIn (DataDir root) name = entryKindAt "\{root}\{name}"
+
+{- | What the entry at `path` is, for a caller that has seen it in its
+   directory's listing but holds no authority over that directory as a
+   `DataDir`, such as a file of its own under `secrets/`. As for
+   `listedEntryKindIn`, an entry the listing lacks is an `Err`, not
+   `EntryAbsent`. -}
+export
+entryKindAt : (path : String) -> <FileRead path> Result String EntryKind
+entryKindAt path = do
+  (_, isDirectory, isRegular, _) <- statFile path
   Ok (if isDirectory then
     EntryDirectory
   else if isRegular then
     EntryFile
   else
     EntryOther)
+
+{- | Whether the entry `name` of `dir` is a symbolic link rather than the
+   entry itself: its canonical path is not the canonical path of `dir`
+   followed by its name. The runtime offers no lstat call, and this is the
+   one answer it gives about the entry rather than about what it points to.
+   A link that leaves the authority `d` is not answered, so the caller grades
+   the entry with `entryKindIn` first, which refuses one. -}
+export
+entryLinkedIn : DataDir d -> String -> <FileRead d> Bool
+entryLinkedIn (DataDir root) name =
+  canonicalizePath "\{root}\{name}" /= "\{canonicalizePath root}/\{name}"
 
 {- | Why an entry cannot be read, as a refusal ends: it is a fifo, a socket or
    a device, and opening one for reading blocks or fails. The one place the
