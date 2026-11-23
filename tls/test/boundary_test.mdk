@@ -65,6 +65,7 @@ expectedLib = [
 -- | The `.mdk` files under `lib` of the project at `projectDir`, relative to
 -- it, sorted.
 libModules : String -> <FileRead> Result String (List String)
+-- lint-disable-next-line rule-duplicate-body -- x509/test/boundary_test.mdk holds the same body, and a test file cannot be imported
 libModules projectDir =
   let relativeModules paths =
     paths
@@ -150,7 +151,15 @@ test "scratch: a lib module importing xcrypto.lib.hkdf, and one that prints, are
       match findingsOf r
         Err e => Fail "the check could not run: \{e}" "findings" "an Err"
         Ok found => expectAll [
-          expectEqual 4 (length found),
+          expectEqual 8 (length found),
+          expectLineContainsAll
+            [
+              "tls/medaka.toml: dependency manifest: xcrypto = \"../../xcrypto\"",
+            ]
+            (unlines found),
+          expectLineContainsAll
+            ["tls/medaka.toml: dependency manifest: x509 = \"../../x509\""]
+            (unlines found),
           expectLineContainsAll
             [
               "uses_hkdf.mdk: imports xcrypto.lib.hkdf, which is neither a stdlib module nor spelled from one of [lib]",

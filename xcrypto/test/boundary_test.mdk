@@ -91,6 +91,7 @@ scratch = Boundary {
   pureIfaces = ["Eq"],
   imports = xcryptoBoundary.imports,
   fences = [("lib", "vartime")],
+  deps = [],
 }
 
 -- | `scratch` with `lib` as the one pure directory, and a shell directory

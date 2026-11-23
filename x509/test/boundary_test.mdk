@@ -57,6 +57,7 @@ expectedLib = [
 -- | The `.mdk` files under `lib` of the project at `projectDir`, relative to
 -- it, sorted.
 libModules : String -> <FileRead> Result String (List String)
+-- lint-disable-next-line rule-duplicate-body -- tls/test/boundary_test.mdk holds the same body, and a test file cannot be imported
 libModules projectDir =
   let relativeModules paths =
     paths
@@ -141,7 +142,12 @@ test "scratch: a lib module importing xcrypto, and one that prints, are each fou
       match findingsOf r
         Err e => Fail "the check could not run: \{e}" "findings" "an Err"
         Ok found => expectAll [
-          expectEqual 3 (length found),
+          expectEqual 5 (length found),
+          expectLineContainsAll
+            [
+              "x509/medaka.toml: dependency manifest: xcrypto = \"../../xcrypto\"",
+            ]
+            (unlines found),
           expectLineContainsAll
             [
               "uses_nat.mdk: imports xcrypto.vartime.nat, which is neither a stdlib module nor spelled from one of [lib]",

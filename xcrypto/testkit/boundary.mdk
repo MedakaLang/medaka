@@ -35,8 +35,7 @@
      (`spellingFindings`), its file under the project root exists and is
      among the files the checker's loader opened for the module
      (`rootFindings`: a set, not a file per import), and no project file has a
-     stdlib module's path (`shadowFindings`). A dependent project's own files
-     and dependency names are not seen.
+     stdlib module's path (`shadowFindings`).
    - R6: a module that fails `medaka check` is a finding, never a skip.
    - R7 (`bindingFindings`): every top-level binding's checked type, read
      from `medaka check`, names only allowed labels. This is the only rule
@@ -46,12 +45,63 @@
    Not seen: the type of an impl method, which `check` does not print, so
    only the vetted-interface rule covers it; and an effect no row names,
    such as the runtime's `exit`. An alias or interface the stdlib declares
-   is trusted. -}
+   is trusted.
+
+   # The dependency rule
+
+   A pure directory `d` of the project `P` may load a dependency's pure
+   directory when its `deps` row names the pair. `root` is the canonical
+   tree root, `L(M)` the canonical files `medaka check --json M` lists, and
+   `reach(P, d)` the directories `d` may load: `P/a` for each directory its
+   `imports` allow, itself included, `root/n/e` for each pair `(n, e)` of its
+   deps row, and, recursively, `reach(root/n, e)` under the instance
+   `registered` names for `n`. For every pure module `M` of `P` in `d`, R0
+   to R3 and R5 to R7 hold, and:
+
+   - (S) Every import `M` writes is a stdlib module path, or `a.x…` with
+     `a` an allowed directory, or `n.e.x…` with `(n, e)` in the deps row. Its
+     target file exists, its canonical path is under the canonical spelled
+     directory, and it is in `L(M)`.
+   - (i) Every file of `L(M)` is under the stdlib or a directory of
+     `reach(P, d)`, and under no directory `d`'s fences name.
+   - (ii) For every file `D` of `L(M)` under a dependency's root, the
+     dependency's instance viewed `D`, and every file it loaded for `D` is in
+     `L(M)`.
+   - (iii) Every deps-row name is declared in `P`'s manifest. In `P`'s
+     manifest and that of every project reached through a deps row, every
+     dependency `n` resolves canonically to `root/n`, `root/n/medaka.toml`
+     names the package `n`, `n` is not a stdlib module's first segment, a
+     directory a registered instance names, `shell` or `test`, no name is
+     repeated, and every line of the section is exactly `name = "path"`.
+   - (iv) Every deps-row dependency has a registered instance, each paired
+     directory is pure there, and that instance's check runs over `root/n`
+     in the same call, once per project; its findings are `P`'s, prefixed
+     `dependency <n>: `.
+   - (v) The vetted interfaces are `pureIfaces`, those `P`'s pure
+     directories declare, and those the pure directories of each deps-row
+     dependency declare.
+
+   Every finding of a class carries its phrase, and no other class's:
+
+   | Class | Function | Phrase |
+   |---|---|---|
+   | C1 spelling (S) | `spellingFindings` | `nor spelled from one of` |
+   | C2 target (S) | `targetFindings` | `import target` |
+   | C3 reach (i) | `importFindings` | `nor under one of`, or `fenced off by` |
+   | C4 closure (ii) | `closureFindings` | `captured import` |
+   | C5 manifest (iii) | `manifestFindings` | `dependency manifest` |
+   | C6 instance (iv) | `instanceFindings` | the finding starts `dependency <n>: ` |
+   | C7 interface (v) | `implFindings` | `not a vetted interface` |
+
+   An own spelling's absent or unread target stays R5's `rootFindings`; C2
+   adds that its canonical path is under the spelled directory, so a
+   symbolic link is judged by what it points at. -}
 
 import fs.{fixtureFiles}
-import list.{init, nub, reverse, takeWhile}
+import list.{drop, head, init, lookup, nub, reverse, take, takeWhile}
 import path.{isAbsolute, segments, stripPrefix}
 import string.{
+  contains,
   endsWith,
   fromChars,
   isAlphaNum,
@@ -59,6 +109,7 @@ import string.{
   join,
   lines,
   startsWith,
+  stripPrefix as afterText,
   stripSuffix,
   toChars,
   trim,
@@ -67,6 +118,7 @@ import test_process.{medakaBin, medakaRoot, underRoot}
 import testkit.compiler_view.{
   Ran(..), Sexp(..), Use(..), View(..), diagnostic, strOf, useModule, viewModule
 }
+import toml.{Toml(..), TomlValue(..), parse as parseToml}
 
 -- # The boundary
 
@@ -78,7 +130,9 @@ import testkit.compiler_view.{
    a `shellDirs` row for that directory. An `imports` row `(dir, dirs)`
    lists the directories a pure `dir`'s modules may load files from besides
    the stdlib and `dir` itself. A fence `(dir, fenced)` forbids the modules
-   of `dir` from loading any file under the directory `fenced`. -}
+   of `dir` from loading any file under the directory `fenced`. A `deps` row
+   `(dir, pairs)` lists the `(dependency, directory)` pairs a pure `dir`'s
+   modules may import as `dependency.directory.module`. -}
 public export data Boundary = Boundary {
   project : String,
   pureDirs : List String,
@@ -87,6 +141,7 @@ public export data Boundary = Boundary {
   pureIfaces : List String,
   imports : List (String, List String),
   fences : List (String, String),
+  deps : List (String, List (String, String)),
 }
 
 -- | How many modules a check read, and what it found wrong with them.
@@ -99,13 +154,7 @@ public export data Report = Report {
    `vartime`, and neither reaching into the test kit.
 
    `pureIfaces` is every `stdlib/core.mdk` interface whose methods declare no
-   host label, read at the line each `interface` keyword is on: Eq 68,
-   Semigroup 128, Monoid 141, Ord 155, Debug 339, Display 555, Hashable 722,
-   Num 846, Bounded 1008, Mappable 1057, Applicative 1089, Thenable 1147,
-   DeferredMappable 1189, DeferredApplicative 1196, DeferredThenable 1204,
-   Alternative 1326, Bimappable 1375, Foldable 1432, Filterable 1459,
-   FromEntries 1471, Index 1478, IndexMut 1485, Slice 1554, Traversable 1693,
-   Generic 2280. Arbitrary (2195) is left out: its `arbitrary` is
+   host label. Arbitrary is left out: its `arbitrary` is
    `Unit -> <Rand> a`. -}
 export
 xcryptoBoundary : Boundary
@@ -143,7 +192,38 @@ xcryptoBoundary = Boundary {
   ],
   imports = [("lib", ["lib"]), ("vartime", ["lib", "vartime"])],
   fences = [("lib", "vartime"), ("lib", "testkit"), ("vartime", "testkit")],
+  deps = [],
 }
+
+{- | The `x509` instance: `lib` pure, fenced off from the test kit, loading
+   `xcrypto`'s `lib` and `vartime`. -}
+export
+x509Boundary : Boundary
+x509Boundary = { xcryptoBoundary |
+  project = "x509",
+  pureDirs = ["lib"],
+  imports = [("lib", ["lib"])],
+  fences = [("lib", "testkit")],
+  deps = [("lib", [("xcrypto", "lib"), ("xcrypto", "vartime")])],
+}
+
+{- | The `tls` instance: `lib` pure, fenced off from the test kit, loading
+   `xcrypto/lib` and `x509/lib`. It reaches `xcrypto/vartime` only through
+   `x509/lib`, and may not spell it. -}
+export
+tlsBoundary : Boundary
+tlsBoundary = { xcryptoBoundary |
+  project = "tls",
+  pureDirs = ["lib"],
+  imports = [("lib", ["lib"])],
+  fences = [("lib", "testkit")],
+  deps = [("lib", [("xcrypto", "lib"), ("x509", "lib")])],
+}
+
+-- | The instances a deps row may name, one per project.
+export
+registered : List Boundary
+registered = [xcryptoBoundary, x509Boundary, tlsBoundary]
 
 -- # Rows in checked types
 
@@ -403,32 +483,44 @@ importedModule items = do
 
 {- | One finding per import in `decls`, the parse of the pure module at
    `path`, of a module that is neither one of `stdlib`, the stdlib's module
-   paths, nor spelled `dir.module` with `dir` one of `allowed`. A spelling
+   paths, nor spelled `dir.module` with `dir` one of `allowed`, nor
+   `dependency.dir.module` with `(dependency, dir)` one of `row`. A spelling
    without a directory resolves against the directory of whichever module
    is the entry, so it can load a different file for each consumer. -}
 export
 spellingFindings : List String ->
   List String ->
+  List (String, String) ->
   String ->
   List Sexp ->
   List String
-spellingFindings stdlib allowed path decls =
-  flatMap (spellingFinding stdlib allowed path) (nodesTagged "DUse" decls)
+spellingFindings stdlib allowed row path decls =
+  flatMap (spellingFinding stdlib allowed row path) (nodesTagged "DUse" decls)
 
 spellingFinding : List String ->
   List String ->
+  List (String, String) ->
   String ->
   List Sexp ->
   List String
-spellingFinding stdlib allowed path items = match importedModule items
+spellingFinding stdlib allowed row path items = match importedModule items
   None => ["\{path}: an import whose module the reader cannot name"]
   Some segs =>
-    if elem (join "/" segs) stdlib || spelledFrom allowed segs then
+    if elem (join "/" segs) stdlib
+      || spelledFrom allowed segs
+      || spelledFromRow row segs then
       []
     else
+      let named = allowed ++ map (p => "\{fst p}.\{snd p}") row
       [
-        "\{path}: imports \{join "." segs}, which is neither a stdlib module nor spelled from one of [\{join ", " allowed}]",
+        "\{path}: imports \{join "." segs}, which is neither a stdlib module nor spelled from one of [\{join ", " named}]",
       ]
+
+-- | Whether `segs` is a module path of a dependency, a directory of it and a
+-- module in that directory, the pair one of `row`.
+spelledFromRow : List (String, String) -> List String -> Bool
+spelledFromRow row (n :: e :: _ :: _) = elem (n, e) row
+spelledFromRow _ _ = False
 
 {- | One finding per import in `decls`, the parse of the pure module at
    `path`, spelled from an allowed directory whose project-root file is not
@@ -485,6 +577,80 @@ atProjectRoot projectDir projectFiles path files segs =
         [
           "\{path}: imports \{join "." segs}, but the loader did not read \{f.resolved} for it, which an importer elsewhere in the project reads",
         ]
+
+{- | A directory an import may be spelled from: the segments that spell it
+   (`["lib"]`, or `["xcrypto", "lib"]` for a dependency's), its canonical
+   path, and its `.mdk` files relative to it. -}
+public export data Spelled = Spelled {
+  spelling : List String,
+  spelledDir : String,
+  targets : List ProjectFile,
+}
+
+{- | One finding per import in `decls`, the parse of the pure module at
+   `path`, whose target under a spelled directory is wrong. `files` is
+   `L(path)`, canonical.
+
+   For a spelling from one of `deps`, the target must exist, be under the
+   directory once canonical, and be in `files`. For one of `own`, only the
+   second is checked here: R5's `rootFindings` checks the other two. -}
+export
+targetFindings : List Spelled ->
+  List Spelled ->
+  String ->
+  List String ->
+  List Sexp ->
+  List String
+targetFindings own deps path files decls =
+  flatMap
+    (items => match importedModule items
+      None => []
+      Some segs =>
+        flatMap (ownTarget path segs) (filter (spells segs) own)
+          ++ flatMap (depTarget path files segs) (filter (spells segs) deps))
+    (nodesTagged "DUse" decls)
+
+-- | Whether `segs` names a module under `s`: its prefix, then more segments.
+spells : List String -> Spelled -> Bool
+spells segs s =
+  length segs > length s.spelling && take (length s.spelling) segs == s.spelling
+
+-- | The path of `segs`'s module relative to `s`'s directory.
+targetPath : Spelled -> List String -> String
+targetPath s segs = "\{join "/" (drop (length s.spelling) segs)}.mdk"
+
+targetOf : Spelled -> List String -> Option ProjectFile
+targetOf s segs =
+  let rel = targetPath s segs
+  find (f => f.relative == rel) s.targets
+
+ownTarget : String -> List String -> Spelled -> List String
+ownTarget path segs s = match targetOf s segs
+  None => []
+  Some f => outsideTarget path segs s f
+
+outsideTarget : String -> List String -> Spelled -> ProjectFile -> List String
+outsideTarget path segs s f =
+  if isUnder s.spelledDir f.resolved then
+    []
+  else
+    [
+      "\{path}: imports \{join "." segs}, whose import target \{f.resolved} is not under \{s.spelledDir}",
+    ]
+
+depTarget : String -> List String -> List String -> Spelled -> List String
+depTarget path files segs s = match targetOf s segs
+  None => [
+    "\{path}: imports \{join "." segs}, whose import target \{s.spelledDir}/\{targetPath s segs} does not exist, so the loader reads another file for it",
+  ]
+  Some f =>
+    outsideTarget path segs s f
+      ++ (if elem f.resolved files then
+        []
+      else
+        [
+          "\{path}: imports \{join "." segs}, whose import target \{f.resolved} is not among the files the loader opened for it",
+        ])
 
 {- | One finding per file of `files`, the `.mdk` files of the project at
    `projectDir` relative to it, whose path ends with the path of one of
@@ -585,27 +751,333 @@ ownFileFindings path canonical files =
   else
     ["\{path}: the loaded files do not list the module itself, \{canonical}"]
 
+-- # Dependencies
+
+{- | A project a check reached through a deps row: its name, its canonical
+   root, and each module its own instance viewed, as its canonical path and
+   the canonical files the loader opened for it. -}
+public export data DepRoot = DepRoot {
+  depName : String,
+  depDir : String,
+  depLoads : List (String, List String),
+}
+
+{- | One finding per file of `files`, the canonical files the loader opened
+   for the module at `path`, that is under one of `deps` and either was not
+   viewed by that project's instance or loaded there a file `files` lacks.
+   Either way one of the dependency's imports read a different file here:
+   the loader resolved it against the module that was the entry. -}
+export
+closureFindings : List DepRoot -> String -> List String -> List String
+closureFindings deps path files =
+  flatMap
+    (f => match find (d => isUnder d.depDir f) deps
+      None => []
+      Some d => capturedBy d path files f)
+    files
+
+capturedBy : DepRoot -> String -> List String -> String -> List String
+capturedBy d path files f = match lookup f d.depLoads
+  None => [
+    "\{path}: captured import not ruled out: \{f} is under the dependency \{d.depName}, whose instance views no module there",
+  ]
+  Some own =>
+    map
+      (g =>
+        "\{path}: captured import: \{f} loads \{g} when \{d.depName} views it, which \{path} did not load")
+      (filter (g => not (elem g files)) own)
+
+{- | A `[dependencies]` entry read with stdlib `toml`, resolved: its name,
+   its path as written, that path's canonical directory resolved against the
+   project, the canonical `<root>/<name>`, and the package name
+   `<root>/<name>/medaka.toml` gives. -}
+public export data Resolved = Resolved {
+  entry : String,
+  written : String,
+  lands : String,
+  wanted : String,
+  packageName : Option String,
+}
+
+-- | A manifest's text: absent, unreadable, or read.
+public export data Source = Absent | Unreadable String | Text String
+
+{- | A project's manifest: its path, its text, the dependency names it must
+   declare, and each string entry resolved. -}
+public export data Manifest = Manifest {
+  manifestFile : String,
+  source : Source,
+  rows : List String,
+  entries : List Resolved,
+}
+
+{- | One finding per way `m` breaks rule (iii), with `reserved` the names no
+   dependency may have.
+
+   The loader reads `[dependencies]` with its own line scanner and the
+   checker with stdlib `toml`, and the two disagree on comments, quoted
+   keys, repeated names and headers, so every line of the section must be
+   exactly `name = "path"`. -}
+export
+manifestFindings : List String -> Manifest -> List String
+manifestFindings reserved m = match m.source
+  Absent => map (undeclared m.manifestFile) m.rows
+  Unreadable e =>
+    ["\{m.manifestFile}: dependency manifest: could not be read: \{e}"]
+  Text text => match parseToml text
+    Err e => ["\{m.manifestFile}: dependency manifest: does not parse: \{e}"]
+    Ok (Toml kvs) =>
+      let entries = filterMap depEntry kvs
+      let names = map fst entries
+      lineFindings m.manifestFile text
+        ++ flatMap (entryFindings reserved m) entries
+        ++ map
+          (n =>
+            "\{m.manifestFile}: dependency manifest: \{n} is declared more than once")
+          (nub (filter (n => count (== n) names > 1) names))
+        ++ map
+          (undeclared m.manifestFile)
+          (filter (n => not (elem n names)) m.rows)
+
+undeclared : String -> String -> String
+undeclared file n =
+  "\{file}: dependency manifest: declares no dependency \{n}, which a deps row names"
+
+-- | A `toml` key of the `[dependencies]` section, as its name and value.
+depEntry : (String, TomlValue) -> Option (String, TomlValue)
+depEntry (key, value) = map (n => (n, value)) (afterText "dependencies." key)
+
+entryFindings : List String -> Manifest -> (String, TomlValue) -> List String
+entryFindings reserved m (n, value) =
+  let named =
+    if elem n reserved then
+      [
+        "\{m.manifestFile}: dependency manifest: \{n} is reserved: a stdlib module's first segment, a directory a registered instance names, shell or test",
+      ]
+    else
+      []
+  match value
+    TString p =>
+      named
+        ++ resolvedFindings
+          m.manifestFile
+          n
+          p
+          (find (r => r.entry == n && r.written == p) m.entries)
+    _ =>
+      named
+        ++ ["\{m.manifestFile}: dependency manifest: \{n} is not a path string"]
+
+resolvedFindings : String -> String -> String -> Option Resolved -> List String
+resolvedFindings file n p None =
+  ["\{file}: dependency manifest: \{n} = \{debug p} was not resolved"]
+resolvedFindings file n p (Some r) =
+  (if r.lands == r.wanted then
+      []
+    else
+      [
+        "\{file}: dependency manifest: \{n} = \{debug p} is \{r.lands}, not \{r.wanted}",
+      ])
+    ++ (if r.packageName == Some n then
+      []
+    else
+      [
+        "\{file}: dependency manifest: \{n}: \{r.wanted}/medaka.toml names the package \{optionOr "(none)" r.packageName}, not \{n}",
+      ])
+
+{- | One finding per `[dependencies]` header that is not exactly that line,
+   one if there is more than one, and one per other non-blank line of the
+   section that is not exactly `name = "path"`. -}
+lineFindings : String -> String -> List String
+lineFindings file text =
+  let ls = lines text
+  let headers = filter isDepsHeader ls
+  (if length headers > 1 then
+      [
+        "\{file}: dependency manifest: the [dependencies] header appears more than once",
+      ]
+    else
+      [])
+    ++ map
+      (h =>
+        "\{file}: dependency manifest: the header \{debug h} is not exactly [dependencies]")
+      (filter (/= "[dependencies]") headers)
+    ++ map
+      (l =>
+        "\{file}: dependency manifest: the line \{debug l} is not exactly name = \"path\"")
+      (filter (l => not (isPlainEntry l)) (sectionLines False ls))
+
+isDepsHeader : String -> Bool
+isDepsHeader line =
+  let t = trim line
+  startsWith "[" t && contains "dependencies" t
+
+-- | The non-blank lines under a dependencies header, up to the next header.
+sectionLines : Bool -> List String -> List String
+sectionLines _ [] = []
+sectionLines inside (l :: rest) =
+  let t = trim l
+  if startsWith "[" t then
+    sectionLines (isDepsHeader l) rest
+  else if inside && t /= "" then
+    l :: sectionLines inside rest
+  else
+    sectionLines inside rest
+
+isKeyChar : Char -> Bool
+isKeyChar c = isAlphaNum c || c == '_' || c == '-'
+
+-- | Whether `line` is exactly `name = "path"`, the path holding no quote or
+-- backslash.
+isPlainEntry : String -> Bool
+isPlainEntry line =
+  let key = fromChars (takeWhile isKeyChar (charsOf line))
+  match afterText "\{key} = \"" line |> flatMap (stripSuffix "\"")
+    Some p => key /= "" && all (c => c /= '"' && c /= '\\') (charsOf p)
+    None => False
+
+{- | The findings of rule (iv) for `b`, given `checked`, the report of each
+   of its deps-row dependencies whose check ran: one per dependency with no
+   instance in `registry`, one reached again while its own check runs (a
+   cycle), one whose check scanned no module, one per paired directory that
+   is not pure in its instance, and every finding of each report, each
+   prefixed `dependency <n>: `. -}
+export
+instanceFindings : List Boundary ->
+  Boundary ->
+  List (String, Report) ->
+  List String
+instanceFindings registry b checked =
+  flatMap (instanceFinding registry checked) (rowNames b)
+    ++ flatMap (pairFinding registry) (rowPairs b)
+    ++ flatMap
+      (c => map (f => "dependency \{fst c}: \{f}") (snd c).findings)
+      checked
+
+instanceFinding : List Boundary ->
+  List (String, Report) ->
+  String ->
+  List String
+instanceFinding registry checked n = match (
+  instanceOf registry n,
+  lookup n checked,
+)
+  (None, _) => [
+    "dependency \{n}: dependency instance: no registered instance names the project \{n}",
+  ]
+  (Some _, None) => [
+    "dependency \{n}: dependency instance: \{n} is reached again while its own check runs, a cycle",
+  ]
+  (Some _, Some r) =>
+    if r.scanned == 0 then
+      ["dependency \{n}: dependency instance: its check scanned no module"]
+    else
+      []
+
+pairFinding : List Boundary -> (String, String) -> List String
+pairFinding registry (n, e) = match instanceOf registry n
+  Some inst =>
+    if elem e inst.pureDirs then
+      []
+    else
+      [
+        "dependency \{n}: dependency instance: \{e} is not a pure directory of its instance",
+      ]
+  None => []
+
+-- | The instance `registry` names for the project `n`.
+instanceOf : List Boundary -> String -> Option Boundary
+instanceOf registry n = find (i => i.project == n) registry
+
+-- | Every `(dependency, directory)` pair of `b`'s deps rows, once each.
+rowPairs : Boundary -> List (String, String)
+rowPairs b = nub (flatMap snd b.deps)
+
+-- | Every dependency `b`'s deps rows name, once each.
+rowNames : Boundary -> List String
+rowNames b = nub (map fst (rowPairs b))
+
+-- | The pairs the deps row of `b`'s directory `d` names.
+rowOf : Boundary -> String -> List (String, String)
+rowOf b d = flatMap (r => if fst r == d then snd r else []) b.deps
+
+-- | `d` and the directories `b`'s `imports` row lets it load.
+allowedOf : Boundary -> String -> List String
+allowedOf b d = d :: flatMap (r => if fst r == d then snd r else []) b.imports
+
+{- | Every `(project, directory)` the pure directory `d` of `b` reaches
+   through its deps row: each pair, and what that directory reaches under
+   its project's instance in `registry`. -}
+depReach : List Boundary -> Boundary -> String -> List (String, String)
+depReach registry b d = reachFrom registry (rowOf b d)
+
+{- | `pairs` and everything they reach, once each. Each round adds at least
+   one pair until none is added, and every pair is named in `registry` or
+   in the first `pairs`, so the rounds end. -}
+reachFrom : List Boundary -> List (String, String) -> List (String, String)
+reachFrom registry pairs =
+  let next = nub (pairs ++ flatMap (pairReach registry) pairs)
+  if length next == length pairs then pairs else reachFrom registry next
+
+-- | What the directory `e` of the project `n` loads besides itself.
+pairReach : List Boundary -> (String, String) -> List (String, String)
+pairReach registry (n, e) = match instanceOf registry n
+  None => []
+  Some inst => map (a => (n, a)) (allowedOf inst e) ++ rowOf inst e
+
+{- | Every project `b` reaches through deps rows, directly or through
+   another's instance in `registry`, once each, `b` itself left out. The
+   rounds end as `reachFrom`'s do. -}
+closureOf : List Boundary -> Boundary -> List String
+closureOf registry b = filter (/= b.project) (closureFrom registry (rowNames b))
+
+closureFrom : List Boundary -> List String -> List String
+closureFrom registry names =
+  let next =
+    nub
+      (names
+        ++ flatMap
+          (n => optionOr [] (map rowNames (instanceOf registry n)))
+          names)
+  if length next == length names then names else closureFrom registry next
+
+{- | The names no dependency may have: the first segment of each of
+   `modules`, the stdlib's module paths, every directory an instance of
+   `registry` names, `shell` and `test`. -}
+reservedNames : List String -> List Boundary -> List String
+reservedNames modules registry =
+  nub
+    (filterMap (m => head (segments m)) modules
+      ++ flatMap namedDirs registry
+      ++ ["shell", "test"])
+
 -- # Walking a tree
 
 {- | A directory of the project and what its modules may do. `allowed` names
-   the directories its modules may load files from, itself included, and is
-   read only when `isPure`. -}
+   the directories of the project its modules may load files from, itself
+   included; `row` is its deps row, and `reach` every dependency directory
+   it reaches. The last three are read only when `isPure`. -}
 data Zone = Zone {
   dir : String,
   labels : List String,
   isPure : Bool,
   allowed : List String,
+  row : List (String, String),
+  reach : List (String, String),
 }
 
-zonesOf : Boundary -> List Zone
-zonesOf b = map (pureZone b) b.pureDirs ++ map shellZone b.shellDirs
+zonesOf : List Boundary -> Boundary -> List Zone
+zonesOf registry b =
+  map (pureZone registry b) b.pureDirs ++ map shellZone b.shellDirs
 
-pureZone : Boundary -> String -> Zone
-pureZone b d = Zone {
+pureZone : List Boundary -> Boundary -> String -> Zone
+pureZone registry b d = Zone {
   dir = d,
   labels = b.pureLabels,
   isPure = True,
-  allowed = d :: flatMap (r => if fst r == d then snd r else []) b.imports,
+  allowed = allowedOf b d,
+  row = rowOf b d,
+  reach = depReach registry b d,
 }
 
 shellZone : (String, List String) -> Zone
@@ -614,6 +1086,8 @@ shellZone (d, labels) = Zone {
   labels = labels,
   isPure = False,
   allowed = [],
+  row = [],
+  reach = [],
 }
 
 -- | The directories the fences forbid to `dir`.
@@ -661,7 +1135,9 @@ addReports a b = Report {
 
 {- | What every module rule reads besides the module: the boundary, the
    canonical stdlib, its module paths, the project's directory and files and
-   the named directories, and the interfaces an impl may be for. -}
+   the named directories, the interfaces an impl may be for, every
+   dependency directory a pure zone reaches, each deps-row directory as
+   spelled, and every project the deps rows reach. -}
 data Context = Context {
   boundary : Boundary,
   stdlib : String,
@@ -670,10 +1146,43 @@ data Context = Context {
   projectFiles : List ProjectFile,
   dirs : List Dir,
   vetted : List String,
+  depDirs : List Dir,
+  spelled : List Spelled,
+  depRoots : List DepRoot,
 }
 
 dirsNamed : Context -> List String -> List Dir
 dirsNamed ctx names = filter (d => elem d.name names) ctx.dirs
+
+-- | How a dependency directory is named in a finding: `project/dir`.
+pairName : (String, String) -> String
+pairName (n, e) = "\{n}/\{e}"
+
+-- | The directories `z` may spell its own imports from.
+ownSpelled : Context -> Zone -> List Spelled
+ownSpelled ctx z =
+  map
+    (d => Spelled {
+      spelling = [d.name],
+      spelledDir = d.canonical,
+      targets = filesUnder d.name ctx.projectFiles,
+    })
+    (dirsNamed ctx (nub z.allowed))
+
+-- | The files of `files` under the directory `name`, relative to it.
+filesUnder : String -> List ProjectFile -> List ProjectFile
+filesUnder name files =
+  filterMap
+    (f =>
+      map
+        (r => ProjectFile { relative = r, resolved = f.resolved })
+        (stripPrefix name f.relative))
+    files
+
+-- | The dependency directories `z`'s deps row lets it spell.
+depSpelled : Context -> Zone -> List Spelled
+depSpelled ctx z =
+  filter (s => any (p => s.spelling == [fst p, snd p]) z.row) ctx.spelled
 
 -- | `medaka check`'s findings: the bindings, or that the module did not typecheck.
 checkFindings : List String -> View -> List String
@@ -698,34 +1207,49 @@ scanModule ctx z v =
         ++ (if z.isPure then
           implFindings ctx.vetted v.modulePath decls
             ++ testFindings v.modulePath decls
-            ++ spellingFindings ctx.modules (nub z.allowed) v.modulePath decls
+            ++ spellingFindings
+              ctx.modules
+              (nub z.allowed)
+              z.row
+              v.modulePath
+              decls
         else
           [])
   let rooted = match (v.decls, v.files)
     (Ok decls, Ok files) =>
       if z.isPure then
         rootFindings
-          (nub z.allowed)
-          ctx.projectDir
-          ctx.projectFiles
-          v.modulePath
-          files
-          decls
+            (nub z.allowed)
+            ctx.projectDir
+            ctx.projectFiles
+            v.modulePath
+            files
+            decls
+          ++ targetFindings
+            (ownSpelled ctx z)
+            (depSpelled ctx z)
+            v.modulePath
+            files
+            decls
       else
         []
     _ => []
+  let reached = map pairName z.reach
   let loaded = match v.files
     Err e => [unavailable v.modulePath "loaded files" e]
     Ok files =>
       if z.isPure then
         importFindings
-          Reach {
-            stdlib = ctx.stdlib,
-            allowed = dirsNamed ctx z.allowed,
-            fenced = fenced,
-          }
-          v.modulePath
-          files
+            Reach {
+              stdlib = ctx.stdlib,
+              allowed =
+                dirsNamed ctx z.allowed
+                  ++ filter (d => elem d.name reached) ctx.depDirs,
+              fenced = fenced,
+            }
+            v.modulePath
+            files
+          ++ closureFindings ctx.depRoots v.modulePath files
       else
         fenceFindings fenced v.modulePath files
   Report {
@@ -738,6 +1262,12 @@ ownFileOf : View -> <FileRead> List String
 ownFileOf v = match v.files
   Err _ => []
   Ok files => ownFileFindings v.modulePath (canonicalizePath v.modulePath) files
+
+-- | A module's canonical path and its loaded files, when they could be read.
+loadOf : View -> <FileRead> List (String, List String)
+loadOf v = match v.files
+  Err _ => []
+  Ok files => [(canonicalizePath v.modulePath, files)]
 
 -- | A zone and what the compiler shows of each of its modules.
 data Viewed = Viewed { zone : Zone, views : List View }
@@ -767,13 +1297,216 @@ pureInterfaces viewed =
         [])
     viewed
 
+-- | What one call's project checks share.
+data Call = Call {
+  bin : String,
+  root : String,
+  registry : List Boundary,
+  callStdlib : String,
+  callModules : List String,
+  reserved : List String,
+}
+
+{- | One project's check: its report, each module it viewed with its
+   loaded files, and the interfaces its pure directories declare. -}
+data Checked = Checked {
+  report : Report,
+  moduleLoads : List (String, List String),
+  interfaces : List String,
+}
+
+projectFile : String -> String -> <FileRead> ProjectFile
+projectFile base f = ProjectFile {
+  relative = optionOr f (stripPrefix base f),
+  resolved = canonicalizePath f,
+}
+
+-- | The deps-row directory `(n, e)` under `root`, as spelled.
+spelledOf : String -> (String, String) -> <FileRead> Result String Spelled
+spelledOf root (n, e) = do
+  let dir = "\{root}/\{n}/\{e}"
+  paths <- modulesIn dir
+  Ok Spelled {
+    spelling = [n, e],
+    spelledDir = canonicalizePath dir,
+    targets = map (projectFile dir) paths,
+  }
+
+depDirOf : String -> (String, String) -> <FileRead> Dir
+depDirOf root p = Dir {
+  name = pairName p,
+  canonical = canonicalizePath "\{root}/\{pairName p}",
+}
+
+depRootOf : String -> List (String, Checked) -> String -> <FileRead> DepRoot
+depRootOf root done n = DepRoot {
+  depName = n,
+  depDir = canonicalizePath "\{root}/\{n}",
+  depLoads = optionOr [] (map (c => c.moduleLoads) (lookup n done)),
+}
+
+-- | The package name the manifest at `file` gives, when it can be read.
+packageOf : String -> <FileRead> Option String
+packageOf file =
+  if not (fileExists file) then
+    None
+  else match readFile file
+    Err _ => None
+    Ok text => match parseToml text
+      Err _ => None
+      Ok (Toml kvs) => match lookup "package.name" kvs
+        Some (TString n) => Some n
+        _ => None
+
+-- | Each string entry of the `[dependencies]` of `text`, the manifest of
+-- `project`, resolved under `root`.
+resolvedIn : String -> String -> String -> <FileRead> List Resolved
+resolvedIn root project text = match parseToml text
+  Err _ => []
+  Ok (Toml kvs) =>
+    flatMap
+      (kv => match depEntry kv
+        Some (n, TString p) =>
+          let target = if isAbsolute p then p else "\{root}/\{project}/\{p}"
+          [
+            Resolved {
+              entry = n,
+              written = p,
+              lands = canonicalizePath target,
+              wanted = canonicalizePath "\{root}/\{n}",
+              packageName = packageOf "\{root}/\{n}/medaka.toml",
+            },
+          ]
+        _ => [])
+      kvs
+
+{- | The manifest of `project` under `root`, which must declare `rows`: the
+   checked project's deps-row names for its own, none for a project it
+   reaches, whose own check requires its names. -}
+manifestOf : String -> String -> List String -> <FileRead> Manifest
+manifestOf root project rows =
+  let file = "\{root}/\{project}/medaka.toml"
+  let source =
+    if not (fileExists file) then
+      Absent
+    else match readFile file
+      Err e => Unreadable e
+      Ok text => Text text
+  Manifest {
+    manifestFile = file,
+    source = source,
+    rows = rows,
+    entries = match source
+      Text text => resolvedIn root project text
+      _ => [],
+  }
+
+{- | `b`'s check, after its dependencies': the zones viewed, the module
+   rules, the shadow and own-file rules, rule (iii) over its manifest and
+   those of every project it reaches, and rule (iv) over the reports of its
+   deps-row dependencies in `done`. -}
+scanProject : Call ->
+  List (String, Checked) ->
+  Boundary ->
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Checked
+scanProject call done b = do
+  let root = call.root
+  let zones = zonesOf call.registry b
+  viewed <- traverse (viewZone call.bin root b) zones
+  let projectDir = "\{root}/\{b.project}"
+  paths <- modulesIn projectDir
+  let projectFiles = map (projectFile projectDir) paths
+  let shadowed =
+    shadowFindings
+      call.callModules
+      projectDir
+      (map (f => f.relative) projectFiles)
+  spelled <- traverse (spelledOf root) (nub (flatMap (z => z.row) zones))
+  let closure = closureOf call.registry b
+  let ctx = Context {
+    boundary = b,
+    stdlib = call.callStdlib,
+    modules = call.callModules,
+    projectDir = projectDir,
+    projectFiles = projectFiles,
+    dirs =
+      map
+        (n => Dir {
+          name = n,
+          canonical = canonicalizePath "\{root}/\{b.project}/\{n}",
+        })
+        (namedDirs b),
+    vetted =
+      b.pureIfaces
+        ++ pureInterfaces viewed
+        ++ flatMap
+          (n => optionOr [] (map (c => c.interfaces) (lookup n done)))
+          (rowNames b),
+    depDirs = map (depDirOf root) (nub (flatMap (z => z.reach) zones)),
+    spelled = spelled,
+    depRoots = map (depRootOf root done) closure,
+  }
+  let manifests =
+    manifestOf root b.project (rowNames b)
+      :: map (n => manifestOf root n []) closure
+  let checked =
+    filterMap (n => map (c => (n, c.report)) (lookup n done)) (rowNames b)
+  let views = flatMap (zv => zv.views) viewed
+  let project = Report {
+    scanned = 0,
+    findings =
+      flatMap ownFileOf views
+        ++ shadowed
+        ++ flatMap (manifestFindings call.reserved) manifests
+        ++ instanceFindings call.registry b checked,
+  }
+  Ok Checked {
+    report =
+      mergeReports
+        (flatMap (zv => map (scanModule ctx zv.zone) zv.views) viewed
+          ++ [project]),
+    moduleLoads = flatMap loadOf views,
+    interfaces = pureInterfaces viewed,
+  }
+
+{- | `done` with `b` checked, and before it every project its deps rows
+   reach that is not in `done` or on `stack`, the projects whose checks are
+   running. -}
+checkProject : Call ->
+  List String ->
+  List (String, Checked) ->
+  Boundary ->
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String (List (String, Checked))
+checkProject call stack done b = do
+  withDeps <- checkDeps call (b.project :: stack) done (rowNames b)
+  checked <- scanProject call withDeps b
+  Ok (withDeps ++ [(b.project, checked)])
+
+checkDeps : Call ->
+  List String ->
+  List (String, Checked) ->
+  List String ->
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String (List (String, Checked))
+checkDeps call stack done names = go done names
+  where
+    go acc [] = Ok acc
+    go acc (n :: rest) =
+      if isSome (lookup n acc) || elem n stack then
+        go acc rest
+      else match instanceOf call.registry n
+        None => go acc rest
+        Some inst => do
+          more <- checkProject call stack acc inst
+          go more rest
+
 {- | Checks the project `b` names, under `root`, against the stdlib under
-   `MEDAKA_ROOT`.
+   `MEDAKA_ROOT`, with `registered` as the registry.
 
    A directory that is absent holds nothing: it adds no module and no finding.
    An interface declared in any pure directory is vetted for impls in the
    pure ones, because its method rows are written, and so read, there.
-   `Err` when a directory cannot be walked or the compiler cannot be run. -}
+   `scanned` counts `b`'s own modules. `Err` when a directory cannot be
+   walked or the compiler cannot be run. -}
 export
 checkTree : String ->
   Boundary ->
@@ -786,42 +1519,31 @@ checkTreeWith : String ->
   String ->
   Boundary ->
   <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Report
-checkTreeWith bin given b = do
-  let root = canonicalizePath given
-  viewed <- traverse (viewZone bin root b) (zonesOf b)
+checkTreeWith bin given b = checkTreeIn bin given registered b
+
+{- | `checkTreeWith`, with `registry` naming the instance of each
+   dependency. Each project's check runs once per call. -}
+export
+checkTreeIn : String ->
+  String ->
+  List Boundary ->
+  Boundary ->
+  <Exec, FileRead, Env "MEDAKA_ROOT"> Result String Report
+checkTreeIn bin given registry b = do
   let stdlib = canonicalizePath (underRoot "stdlib")
   modules <- stdlibModules stdlib
-  let projectDir = "\{root}/\{b.project}"
-  paths <- modulesIn projectDir
-  let projectFiles =
-    map
-      (f => ProjectFile {
-        relative = optionOr f (stripPrefix projectDir f),
-        resolved = canonicalizePath f,
-      })
-      paths
-  let shadowed =
-    shadowFindings modules projectDir (map (f => f.relative) projectFiles)
-  let ctx = Context {
-    boundary = b,
-    stdlib = stdlib,
-    modules = modules,
-    projectDir = projectDir,
-    projectFiles = projectFiles,
-    dirs =
-      map
-        (n => Dir {
-          name = n,
-          canonical = canonicalizePath "\{root}/\{b.project}/\{n}",
-        })
-        (namedDirs b),
-    vetted = b.pureIfaces ++ pureInterfaces viewed,
+  let call = Call {
+    bin = bin,
+    root = canonicalizePath given,
+    registry = registry,
+    callStdlib = stdlib,
+    callModules = modules,
+    reserved = reservedNames modules registry,
   }
-  let ownFile = flatMap (zv => flatMap ownFileOf zv.views) viewed
-  Ok
-    (mergeReports
-      (flatMap (zv => map (scanModule ctx zv.zone) zv.views) viewed
-        ++ [Report { scanned = 0, findings = ownFile ++ shadowed }]))
+  done <- checkProject call [] [] b
+  match lookup b.project done
+    Some c => Ok c.report
+    None => Err "the check of \{b.project} left no report"
 
 {- | `checkTree` over the repo root, `MEDAKA_ROOT` or the working directory.
 

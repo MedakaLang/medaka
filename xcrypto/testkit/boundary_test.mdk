@@ -6,21 +6,36 @@
    over scratch trees. -}
 import test.{Expectation(..), expectAll, expectEqual}
 import testkit.boundary.{
+  Boundary(..),
+  DepRoot(..),
   Dir(..),
+  Manifest(..),
   ProjectFile(..),
   Reach(..),
+  Report(..),
+  Resolved(..),
+  Source(..),
+  Spelled(..),
   bindingFindings,
+  closureFindings,
   declFindings,
   fenceFindings,
   implFindings,
   importFindings,
+  instanceFindings,
   interfaceNames,
+  manifestFindings,
   ownFileFindings,
+  registered,
   rootFindings,
   rowLabels,
   shadowFindings,
   spellingFindings,
+  targetFindings,
   testFindings,
+  tlsBoundary,
+  x509Boundary,
+  xcryptoBoundary,
 }
 import testkit.compiler_view.{Sexp, readSexps}
 
@@ -224,7 +239,38 @@ spelled : String -> List String -> Expectation
 spelled text want = withDecls text (decls =>
   expectEqual
     want
-    (spellingFindings ["list", "crypto/sha256"] ["lib"] "m.mdk" decls))
+    (spellingFindings ["list", "crypto/sha256"] ["lib"] [] "m.mdk" decls))
+
+-- | `spellingFindings` over the parse `text`, with `lib` allowed and the
+-- deps row `xcrypto.lib`, `x509.lib`.
+spelledWithRow : String -> List String -> Expectation
+spelledWithRow text want = withDecls text (decls =>
+  expectEqual
+    want
+    (spellingFindings
+      ["list"]
+      ["lib"]
+      [("xcrypto", "lib"), ("x509", "lib")]
+      "m.mdk"
+      decls))
+
+test "spellingFindings: a module of a directory the deps row names" =
+  spelledWithRow
+    """(DUse false (UseGroup ("xcrypto" "lib" "a") ((mem "a" false))))
+(DUse false (UseWild ("x509" "lib" "s")))
+(DUse false (UseAlias ("xcrypto" "lib" "sub" "b") "B"))
+(DUse false (UseName ("x509" "lib" "s" "s")))"""
+    []
+
+test "spellingFindings: a dependency directory the row does not name, a bare dependency directory, and an undeclared dependency" = spelledWithRow
+  """(DUse false (UseGroup ("xcrypto" "vartime" "v") ((mem "v" false))))
+(DUse false (UseGroup ("xcrypto" "lib") ((mem "a" false))))
+(DUse false (UseWild ("other" "lib" "o")))"""
+  [
+    "m.mdk: imports xcrypto.vartime.v, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+    "m.mdk: imports xcrypto.lib, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+    "m.mdk: imports other.lib.o, which is neither a stdlib module nor spelled from one of [lib, xcrypto.lib, x509.lib]",
+  ]
 
 test "spellingFindings: a stdlib module, and a module spelled from an allowed directory" =
   spelled
@@ -404,4 +450,296 @@ test "ownFileFindings: a list without the module is a finding, empty or not" = e
     expectEqual
       ["m.mdk: the loaded files do not list the module itself, /p/x/lib/m.mdk"]
       (ownFileFindings "m.mdk" "/p/x/lib/m.mdk" ["/p/x/lib/other_m.mdk"]),
+  ]
+
+-- # The dependency rule
+
+test "registered: one instance per project, with the fences and deps rows the rule names" = expectAll
+  [
+    expectEqual ["xcrypto", "x509", "tls"] (map (b => b.project) registered),
+    expectEqual [] xcryptoBoundary.deps,
+    expectEqual
+      [("lib", [("xcrypto", "lib"), ("xcrypto", "vartime")])]
+      x509Boundary.deps,
+    expectEqual
+      [("lib", [("xcrypto", "lib"), ("x509", "lib")])]
+      tlsBoundary.deps,
+    expectEqual [("lib", "testkit")] x509Boundary.fences,
+    expectEqual [("lib", "testkit")] tlsBoundary.fences,
+    expectEqual xcryptoBoundary.pureIfaces tlsBoundary.pureIfaces,
+    expectEqual xcryptoBoundary.pureIfaces x509Boundary.pureIfaces,
+  ]
+
+-- | `importFindings` with `tls/lib`'s reach: its own directory and the two
+-- `xcrypto` directories it reaches.
+depReach : Reach
+depReach = Reach {
+  stdlib = "/r/stdlib",
+  allowed = [
+    Dir { name = "lib", canonical = "/r/tls/lib" },
+    Dir { name = "xcrypto/lib", canonical = "/r/xcrypto/lib" },
+    Dir { name = "xcrypto/vartime", canonical = "/r/xcrypto/vartime" },
+  ],
+  fenced = [Dir { name = "testkit", canonical = "/r/tls/testkit" }],
+}
+
+test "importFindings: a file under a dependency directory the reach holds" =
+  expectEqual
+    []
+    (importFindings depReach "m.mdk" [
+      "/r/tls/lib/u.mdk", "/r/xcrypto/vartime/v.mdk", "/r/xcrypto/lib/r.mdk"
+    ])
+
+test "importFindings: a dependency's test kit, outside the reach" =
+  expectEqual
+    [
+      "m.mdk: loads /r/xcrypto/testkit/t.mdk, which is neither in the stdlib nor under one of [lib, xcrypto/lib, xcrypto/vartime]",
+    ]
+    (importFindings depReach "m.mdk" ["/r/xcrypto/testkit/t.mdk"])
+
+-- | `targetFindings` over the parse `text` and the loaded `files`, with `lib`
+-- of `/r/tls` spelled as its own directory and `xcrypto.lib` as a deps-row
+-- directory. `lib/link.mdk` is a symbolic link to `xcrypto/lib/r.mdk`, and
+-- `xcrypto/lib/out.mdk` one to a file outside it.
+targeted : String -> List String -> List String -> Expectation
+targeted text files want = withDecls text (decls =>
+  expectEqual
+    want
+    (targetFindings
+      [
+        Spelled {
+          spelling = ["lib"],
+          spelledDir = "/r/tls/lib",
+          targets = [
+            ProjectFile { relative = "x.mdk", resolved = "/r/tls/lib/x.mdk" },
+            ProjectFile {
+              relative = "link.mdk",
+              resolved = "/r/xcrypto/lib/r.mdk",
+            },
+          ],
+        },
+      ]
+      [
+        Spelled {
+          spelling = ["xcrypto", "lib"],
+          spelledDir = "/r/xcrypto/lib",
+          targets = [
+            ProjectFile {
+              relative = "a.mdk",
+              resolved = "/r/xcrypto/lib/a.mdk",
+            },
+            ProjectFile {
+              relative = "out.mdk",
+              resolved = "/r/elsewhere/out.mdk",
+            },
+          ],
+        },
+      ]
+      "m.mdk"
+      files
+      decls))
+
+test "targetFindings: own and dependency targets that exist, lie under their directory and were loaded, and an own target R5 judges" =
+  targeted
+    """(DUse false (UseGroup ("lib" "x") ((mem "h" false))))
+(DUse false (UseName ("xcrypto" "lib" "a" "a")))
+(DUse false (UseAlias ("xcrypto" "lib" "a") "A"))
+(DUse false (UseGroup ("lib" "y") ((mem "h" false))))
+(DUse false (UseGroup ("list") ((mem "sort" false))))"""
+    ["/r/tls/lib/x.mdk", "/r/xcrypto/lib/a.mdk"]
+    []
+
+test "targetFindings: a link out of the spelled directory, a missing dependency target, and one the loader did not read" =
+  targeted
+    """(DUse false (UseGroup ("lib" "link") ((mem "r" false))))
+(DUse false (UseGroup ("xcrypto" "lib" "n") ((mem "n" false))))
+(DUse false (UseWild ("xcrypto" "lib" "a")))
+(DUse false (UseWild ("xcrypto" "lib" "out")))"""
+    [
+      "/r/xcrypto/lib/r.mdk", "/r/tls/lib/xcrypto/lib/n.mdk",
+      "/r/elsewhere/out.mdk"
+    ]
+    [
+      "m.mdk: imports lib.link, whose import target /r/xcrypto/lib/r.mdk is not under /r/tls/lib",
+      "m.mdk: imports xcrypto.lib.n, whose import target /r/xcrypto/lib/n.mdk does not exist, so the loader reads another file for it",
+      "m.mdk: imports xcrypto.lib.a, whose import target /r/xcrypto/lib/a.mdk is not among the files the loader opened for it",
+      "m.mdk: imports xcrypto.lib.out, whose import target /r/elsewhere/out.mdk is not under /r/xcrypto/lib",
+    ]
+
+-- | `xcrypto` as a check reached it: `lib/a` loads the stdlib's `list` and
+-- `lib/r`.
+xcryptoRoot : DepRoot
+xcryptoRoot = DepRoot {
+  depName = "xcrypto",
+  depDir = "/r/xcrypto",
+  depLoads = [
+    (
+      "/r/xcrypto/lib/a.mdk",
+      ["/r/stdlib/list.mdk", "/r/xcrypto/lib/r.mdk", "/r/xcrypto/lib/a.mdk"],
+    ),
+    ("/r/xcrypto/lib/r.mdk", ["/r/xcrypto/lib/r.mdk"]),
+  ],
+}
+
+test "closureFindings: every file a dependency module loads alone is loaded here" =
+  expectEqual
+    []
+    (closureFindings
+      [xcryptoRoot]
+      "m.mdk"
+      [
+        "/r/tls/lib/u.mdk", "/r/stdlib/list.mdk", "/r/xcrypto/lib/r.mdk",
+        "/r/xcrypto/lib/a.mdk", "/r/xcrypto2/lib/a.mdk"
+      ])
+
+test "closureFindings: a captured stdlib import, and a dependency file its instance never viewed" =
+  expectEqual
+    [
+      "m.mdk: captured import: /r/xcrypto/lib/a.mdk loads /r/stdlib/list.mdk when xcrypto views it, which m.mdk did not load",
+      "m.mdk: captured import not ruled out: /r/xcrypto/testkit/t.mdk is under the dependency xcrypto, whose instance views no module there",
+    ]
+    (closureFindings
+      [xcryptoRoot]
+      "m.mdk"
+      [
+        "/r/tls/lib/list.mdk", "/r/xcrypto/lib/r.mdk", "/r/xcrypto/lib/a.mdk",
+        "/r/xcrypto/testkit/t.mdk"
+      ])
+
+-- | The names `manifestFindings` is given as reserved.
+reservedForTest : List String
+reservedForTest =
+  ["list", "crypto", "lib", "vartime", "testkit", "shell", "test"]
+
+-- | An entry of `name` written as `path`, landing at `lands` where `/r/<name>`
+-- is wanted, whose manifest names `package`.
+resolvedAs : String -> String -> String -> Option String -> Resolved
+resolvedAs name path lands package = Resolved {
+  entry = name,
+  written = path,
+  lands = lands,
+  wanted = "/r/\{name}",
+  packageName = package,
+}
+
+-- | The manifest `t.toml` holding `text`, its project's deps rows naming `rows`.
+manifestText : String -> List String -> List Resolved -> Manifest
+manifestText text rows entries = Manifest {
+  manifestFile = "t.toml",
+  source = Text text,
+  rows = rows,
+  entries = entries,
+}
+
+test "manifestFindings: plain entries that land where they should, and an absent manifest no deps row needs" = expectAll
+  [
+    expectEqual
+      []
+      (manifestFindings
+        reservedForTest
+        (manifestText
+          "[package]\nname = \"tls\"\n\n[dependencies]\nxcrypto = \"../xcrypto\"\n\nx509 = \"../x509\"\n"
+          ["xcrypto", "x509"]
+          [
+            resolvedAs "xcrypto" "../xcrypto" "/r/xcrypto" (Some "xcrypto"),
+            resolvedAs "x509" "../x509" "/r/x509" (Some "x509"),
+          ])),
+    expectEqual
+      []
+      (manifestFindings reservedForTest Manifest {
+        manifestFile = "t.toml",
+        source = Absent,
+        rows = [],
+        entries = [],
+      }),
+  ]
+
+test "manifestFindings: an undeclared deps-row name, a reserved name, a misdirected path and a misnamed package" = expectAll
+  [
+    expectEqual
+      [
+        "t.toml: dependency manifest: declares no dependency xcrypto, which a deps row names",
+      ]
+      (manifestFindings reservedForTest Manifest {
+        manifestFile = "t.toml",
+        source = Absent,
+        rows = ["xcrypto"],
+        entries = [],
+      }),
+    expectEqual
+      [
+        "t.toml: dependency manifest: lib is reserved: a stdlib module's first segment, a directory a registered instance names, shell or test",
+        "t.toml: dependency manifest: xcrypto = \"../xcrypto2\" is /r/xcrypto2, not /r/xcrypto",
+        "t.toml: dependency manifest: x509: /r/x509/medaka.toml names the package other, not x509",
+      ]
+      (manifestFindings
+        reservedForTest
+        (manifestText
+          "[dependencies]\nlib = \"../lib\"\nxcrypto = \"../xcrypto2\"\nx509 = \"../x509\"\n"
+          ["xcrypto", "x509"]
+          [
+            resolvedAs "lib" "../lib" "/r/lib" (Some "lib"),
+            resolvedAs "xcrypto" "../xcrypto2" "/r/xcrypto2" (Some "xcrypto"),
+            resolvedAs "x509" "../x509" "/r/x509" (Some "other"),
+          ])),
+  ]
+
+test "manifestFindings: a trailing comment, a quoted key, a repeated name, a second header and a value that is not a path" =
+  expectEqual
+    [
+      "t.toml: dependency manifest: the [dependencies] header appears more than once",
+      "t.toml: dependency manifest: the line \"xcrypto = \\\"../xcrypto\\\" # note\" is not exactly name = \"path\"",
+      "t.toml: dependency manifest: the line \"\\\"x509\\\" = \\\"../x509\\\"\" is not exactly name = \"path\"",
+      "t.toml: dependency manifest: the line \"n = 1\" is not exactly name = \"path\"",
+      "t.toml: dependency manifest: \"x509\" = \"../x509\" was not resolved",
+      "t.toml: dependency manifest: n is not a path string",
+      "t.toml: dependency manifest: xcrypto is declared more than once",
+      "t.toml: dependency manifest: declares no dependency x509, which a deps row names",
+    ]
+    (manifestFindings
+      reservedForTest
+      (manifestText
+        "[dependencies]\nxcrypto = \"../xcrypto\" # note\n\"x509\" = \"../x509\"\nxcrypto = \"../xcrypto\"\n[dependencies]\nn = 1\n"
+        ["xcrypto", "x509"]
+        [resolvedAs "xcrypto" "../xcrypto" "/r/xcrypto" (Some "xcrypto")]))
+
+test "instanceFindings: registered dependencies whose checks ran clean" =
+  expectEqual
+    []
+    (instanceFindings registered tlsBoundary [
+      ("xcrypto", Report { scanned = 3, findings = [] }),
+      ("x509", Report { scanned = 1, findings = [] }),
+    ])
+
+test "instanceFindings: an unregistered dependency, a cycle, a directory not pure there, and a dependency's findings" = expectAll
+  [
+    expectEqual
+      [
+        "dependency other: dependency instance: no registered instance names the project other",
+        "dependency x509: dependency instance: x509 is reached again while its own check runs, a cycle",
+        "dependency xcrypto: dependency instance: testkit is not a pure directory of its instance",
+        "dependency xcrypto: /r/xcrypto/lib/b.mdk: loads x",
+      ]
+      (instanceFindings
+        registered
+        { tlsBoundary |
+          deps = [
+            (
+              "lib",
+              [("xcrypto", "testkit"), ("other", "lib"), ("x509", "lib")],
+            ),
+          ],
+        }
+        [
+          (
+            "xcrypto",
+            Report { scanned = 3, findings = ["/r/xcrypto/lib/b.mdk: loads x"] },
+          ),
+        ]),
+    expectEqual
+      ["dependency x509: dependency instance: its check scanned no module"]
+      (instanceFindings registered tlsBoundary [
+        ("xcrypto", Report { scanned = 3, findings = [] }),
+        ("x509", Report { scanned = 0, findings = [] }),
+      ]),
   ]
