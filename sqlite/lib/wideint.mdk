@@ -208,6 +208,96 @@ parseDigits cs i0 n negative acc0 = go i0 acc0
             None => None
             Some acc2 => go (i + 1) acc2
 
+-- | The integer part of a REAL, toward zero, held to the 64-bit range: past
+--   either end it is the nearest end, as sqlite3 reads a REAL as an integer.
+--
+-- > saturatingTrunc 2.9 |> display
+-- "2"
+-- > saturatingTrunc (-2.9) |> display
+-- "-2"
+-- > saturatingTrunc 1.0e30 |> display
+-- "9223372036854775807"
+-- > saturatingTrunc (-1.0e30) |> display
+-- "-9223372036854775808"
+export
+saturatingTrunc : Float -> I64
+saturatingTrunc r
+  | r /= r = 0
+  | r >= twoTo63 = maxBound
+  | otherwise = truncFloat r
+
+-- | The low 32 bits of the value as a signed 32-bit integer, which is what
+--   sqlite3's int argument reader hands a function that takes an int.
+--
+-- > lowInt32 5
+-- 5
+-- > lowInt32 4294967297
+-- 1
+-- > lowInt32 9223372036854775807
+-- -1
+-- > lowInt32 2147483648
+-- -2147483648
+-- > lowInt32 (-2147483649)
+-- 2147483647
+export
+lowInt32 : I64 -> Int
+lowInt32 x =
+  let u = small (I64.bitAnd x 4294967295)
+  if u >= 2147483648 then u - 4294967296 else u
+
+-- | The integer sqlite3's text-to-integer reader takes from the start of a text: optional white
+--   space, an optional sign and the decimal digits that follow; whatever comes
+--   after them is ignored, a text with no digits is 0, and a value past 64 bits
+--   is the nearest end.  A decimal point or an exponent stops the number
+--   (`'2.7'` is 2, `'1e3'` is 1).
+--
+-- > leadingInt " 12abc" |> display
+-- "12"
+-- > leadingInt "-7.9" |> display
+-- "-7"
+-- > leadingInt "1e3" |> display
+-- "1"
+-- > leadingInt "x" |> display
+-- "0"
+-- > leadingInt "99999999999999999999" |> display
+-- "9223372036854775807"
+-- > leadingInt "-99999999999999999999" |> display
+-- "-9223372036854775808"
+export
+leadingInt : String -> I64
+leadingInt s =
+  let cs = toChars s
+  let n = arrayLength cs
+  let i0 = spaceEnd cs 0 n
+  let negative = i0 < n && cs[i0] == '-'
+  let signed = i0 < n && (cs[i0] == '-' || cs[i0] == '+')
+  let i1 = if signed then i0 + 1 else i0
+  let i2 = digitsEnd cs i1 n
+  if i2 == i1 then
+    0
+  else match parse ((if negative then "-" else "") ++ stringSlice i1 i2 s)
+    Some v => v
+    None => if negative then minBound else maxBound
+
+spaceEnd : Array Char -> Int -> Int -> Int
+spaceEnd cs i0 n = go i0
+  where
+    go i =
+      if i < n
+        && (cs[i] == ' ' || charCode cs[i] >= 9 && charCode cs[i] <= 13) then
+        go (i + 1)
+      else
+        i
+
+digitsEnd : Array Char -> Int -> Int -> Int
+digitsEnd cs i0 n = go i0
+  where
+    go i =
+      if i < n && charCode cs[i] >= 48 && charCode cs[i] <= 57 then
+        go (i + 1)
+      else
+        i
+
 -- | The value's 8 bytes, most significant first, as an 8-byte INTEGER body.
 --
 -- > bytesBE (-2)

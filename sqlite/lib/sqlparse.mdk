@@ -973,6 +973,11 @@ simpleWhen subj (v, r) = (EBin OpEq subj v, r)
 -- > runParser fnCall "upper(a, b)"
 -- Err "UPPER(...) expects exactly 1 argument at 11"
 --
+-- `coalesce` takes two arguments or more, as in sqlite3:
+--
+-- > runParser fnCall "coalesce(a)"
+-- Err "wrong number of arguments to function coalesce() at 11"
+--
 -- An unknown name is NOT consumed here — it falls through to `column` in
 -- `atom`'s `choice`, which reports the "unsupported function" error (see
 -- `notCall`) with the FULL list of what IS supported.
@@ -1032,6 +1037,8 @@ fnFromArgs "REPLACE" _ = failWith "REPLACE(...) expects exactly 3 arguments"
 fnFromArgs "SUBSTR" [a, b] = deferPure (EFn "SUBSTR" [a, b])
 fnFromArgs "SUBSTR" [a, b, c] = deferPure (EFn "SUBSTR" [a, b, c])
 fnFromArgs "SUBSTR" _ = failWith "SUBSTR(...) expects 2 or 3 arguments"
+fnFromArgs "COALESCE" [_] =
+  failWith "wrong number of arguments to function coalesce()"
 fnFromArgs "COALESCE" args = deferPure (ECoalesce args)
 fnFromArgs "IFNULL" [a, b] = deferPure (ECoalesce [a, b])
 fnFromArgs "IFNULL" _ = failWith "IFNULL(...) expects exactly 2 arguments"

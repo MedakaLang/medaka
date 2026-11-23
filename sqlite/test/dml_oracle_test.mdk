@@ -76,7 +76,6 @@ import test.ddl_shapes.{
 import test.sql_corpus.{
   Case(..),
   CorpusClass(..),
-  coalesceArityStatement,
   compoundInRefusals,
   corruptIndexConjunct,
   corruptIndexCovering,
@@ -3226,7 +3225,7 @@ keptReasons =
     ),
     (
       "K2",
-      "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (\{code sqlErrorCode}) and checks the argument count of some functions and not all",
+      "the parser's grammar is not sqlite3's: it declines SQL sqlite3 runs (\{code sqlErrorCode})",
     ),
     (
       "K3",
@@ -3251,7 +3250,6 @@ keptReasons =
 keptDivergences : List Kept
 keptDivergences =
   keptStatement "starjoin" starGroupByStatement 1 unsupportedCode "K3"
-    ++ keptStatement "notnull" coalesceArityStatement 1 0 "K2"
     ++ keptStatement "notnull" pastInt64Statement 20 sqlErrorCode "K2"
     ++ keptCases "K2" 0 sqlErrorCode declinedGrammar
     ++ keptCases "K2" 0 sqlErrorCode frontGrammar
@@ -3295,16 +3293,6 @@ pin fam v n label =
 -- The non-agreeing verdicts of `pinnedRepros`, by family.
 fuzzPins : List Pin
 fuzzPins = [
-  pin "truth" SilentWrite 2 "OPEN-S-coerce",
-  pin "truth" Silent 9 "OPEN-S-coerce",
-  pin "substr" Silent 3 "OPEN-S-coerce",
-  pin "arith" Silent 5 "OPEN-S-coerce",
-  pin "nan" SilentWrite 2 "OPEN-S-coerce",
-  pin "nan" Silent 2 "OPEN-S-coerce",
-  pin "agg" Silent 4 "OPEN-S-coerce",
-  pin "agg" Crash 2 "OPEN-S-coerce",
-  pin "like" Silent 2 "OPEN-S-coerce",
-  pin "arity" CliAccepts 1 "OPEN-S-coerce",
   pin "comment" SilentWrite 2 "OPEN-S-tokens",
   pin "comment" Silent 1 "OPEN-S-tokens",
   pin "comment" Loud 4 "OPEN-S-tokens",
@@ -3328,14 +3316,9 @@ fuzzPins = [
 
 -- The non-agreeing verdicts of the fixed seed's cases, by family, as the library
 -- at the sprint base draws them.  A fix slice deletes the pins of the families
--- it owns; `blobfn` is owned by no slice (`substr` of a BLOB returns TEXT).
+-- it owns.
 fixedSeedPins : List Pin
 fixedSeedPins = [
-  pin "agg" Silent 22 "OPEN-S-coerce",
-  pin "agg" Crash 8 "OPEN-S-coerce",
-  pin "arith" Silent 36 "OPEN-S-coerce",
-  pin "arity" CliAccepts 4 "OPEN-S-coerce",
-  pin "blobfn" Silent 55 "OPEN-unowned: issues/substr-blob-returns-text.md",
   pin "comment" Loud 99 "OPEN-S-tokens",
   pin "comment" CliAccepts 1 "OPEN-S-tokens",
   pin "comment" Silent 2 "OPEN-S-tokens",
@@ -3345,16 +3328,10 @@ fixedSeedPins = [
   pin "hex" Silent 10 "OPEN-S-tokens",
   pin "join-on" CliAccepts 32 "OPEN-S-on-scope",
   pin "join-on" Silent 4 "OPEN-S-on-scope",
-  pin "like" Silent 28 "OPEN-S-coerce",
   pin "limit" CliAccepts 29 "OPEN-S-tokens",
-  pin "nan" Silent 65 "OPEN-S-coerce",
-  pin "nan" SilentWrite 7 "OPEN-S-coerce",
   pin "numtoken" Loud 22 "OPEN-S-tokens",
   pin "numtoken" CliAccepts 20 "OPEN-S-tokens",
   pin "numtoken" Silent 3 "OPEN-S-tokens",
-  pin "substr" Silent 33 "OPEN-S-coerce",
-  pin "truth" Silent 80 "OPEN-S-coerce",
-  pin "truth" SilentWrite 18 "OPEN-S-coerce",
   pin "ws" CliAccepts 19 "OPEN-S-tokens",
 ]
 

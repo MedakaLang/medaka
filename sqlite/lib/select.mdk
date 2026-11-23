@@ -13,7 +13,7 @@
 --   * `runCompound`, `runCompoundCells`, `applySetOp`: the set-operation executor.
 --   * `runPipelineWithPlan`: the pipeline over a caller-chosen `Plan`.
 
-import lib.recordfmt.{Cell(..), Collation(..), intCell, cellI64, compareValues}
+import lib.recordfmt.{Cell(..), Collation(..), intCell, compareValues}
 import lib.wideint as W
 import i64
 import lib.sqlite.{
@@ -31,6 +31,7 @@ import lib.eval.{
   resolvedColumn,
   cellIsNull,
   cellNumF,
+  coerceNumericCell,
   collationsOf,
   compileOperand,
   compileProjections,
@@ -43,8 +44,10 @@ import lib.eval.{
   optionToList,
   pairCollation,
   planLookup,
+  realCell,
   resolutionOf,
   subExprs,
+  summandInt,
   typeAffinityOf,
 }
 import lib.sqlast.{
@@ -759,7 +762,7 @@ runPlanned db plan (Select { from = tbl, where_ = w, groupBy = gb, having = h, o
     else
       flatStage (tableMask table) lookup ob cols
     rawRows <- planRowCells db plan tbl table
-    Ok (stage (filter pred rawRows))
+    stage (filter pred rawRows)
 
 runPipelineJoined : Db -> Select -> Result DbError (List (List Cell))
 runPipelineJoined db sel0 = do
@@ -843,21 +846,24 @@ runFlat : List Bool ->
   List SqlExpr ->
   List (List Cell) ->
   Result DbError (List (List Cell))
-runFlat mask lookup ob cols kept =
-  map (stage => stage kept) (flatStage mask lookup ob cols)
+runFlat mask lookup ob cols kept = do
+  stage <- flatStage mask lookup ob cols
+  stage kept
 
 -- The projections and sort keys compiled, as a function of the kept rows: every
--- error the statement itself can raise is raised before any row exists.
+-- error the statement itself can raise is raised before any row exists, and a
+-- stage run on the rows answers an error only where a value can (`sum`'s
+-- overflow).
 flatStage : List Bool ->
   Resolver ->
   List (SqlExpr, Bool) ->
   List SqlExpr ->
-  Result DbError (List (List Cell) -> List (List Cell))
+  Result DbError (List (List Cell) -> Result DbError (List (List Cell)))
 flatStage mask lookup ob cols = do
   projEvals <- compileProjections lookup cols
   sortKeys <- compileSortKeys lookup ob
   Ok (kept =>
-    flatPairs mask cols projEvals kept |> sortPairs sortKeys |> map fst)
+    Ok (flatPairs mask cols projEvals kept |> sortPairs sortKeys |> map fst))
 
 -- ---------------------------------------------------------------------------
 -- The grouped path
@@ -885,17 +891,19 @@ runGrouped : Resolver ->
   List SqlExpr ->
   List (List Cell) ->
   Result DbError (List (List Cell))
-runGrouped lookup gb h ob cols kept =
-  map (stage => stage kept) (groupedStage lookup gb h ob cols)
+runGrouped lookup gb h ob cols kept = do
+  stage <- groupedStage lookup gb h ob cols
+  stage kept
 
 -- The grouped pipeline compiled, as a function of the kept rows: every error
--- the statement itself can raise is raised before any row exists.
+-- the statement itself can raise is raised before any row exists, and a stage
+-- run on the rows answers an error only where a value can (`sum`'s overflow).
 groupedStage : Resolver ->
   List SqlExpr ->
   Option SqlExpr ->
   List (SqlExpr, Bool) ->
   List SqlExpr ->
-  Result DbError (List (List Cell) -> List (List Cell))
+  Result DbError (List (List Cell) -> Result DbError (List (List Cell)))
 groupedStage lookup gb h ob cols = do
   _ <- refuseStarGroup cols
   -- 1. GROUP BY: evaluate the key expressions per raw row, bucket, sort by key.
@@ -916,11 +924,13 @@ groupedStage lookup gb h ob cols = do
   hpred <- compileWhere slookup hR
   projEvals <- compileProjections slookup colsR
   sortKeys <- compileSortKeys slookup (zipKeys obR (map snd ob))
-  Ok (kept =>
+  Ok (kept => do
     let groups = groupRows gb keyColls keyEvals kept
-    let synths = map ((k, rows) => k ++ map (f => f rows) aggEvals) groups
+    synths <- traverse
+      ((k, rows) => map (k ++ _) (traverse (f => f rows) aggEvals))
+      groups
     let survivors = filter hpred synths
-    pairRows colsR projEvals survivors |> sortPairs sortKeys |> map fst)
+    Ok (pairRows colsR projEvals survivors |> sortPairs sortKeys |> map fst))
 
 -- `SELECT *` over groups would show a row per group made of the group keys
 -- only; `sqlite3` shows an arbitrary member row of each group, which this
@@ -1005,7 +1015,7 @@ containsAgg es = match concatAggs es
 -- Compile each aggregate to a `group rows -> Cell` reducer.
 compileAggs : Resolver ->
   List SqlExpr ->
-  Result DbError (List (List (List Cell) -> Cell))
+  Result DbError (List (List (List Cell) -> Result DbError Cell))
 compileAggs _ [] = Ok []
 compileAggs lookup (a :: rest) = do
   f <- compileAgg lookup a
@@ -1014,8 +1024,10 @@ compileAggs lookup (a :: rest) = do
 
 -- COUNT(*) counts ROWS (NULLs included).  Every other aggregate — including
 -- COUNT(e) — evaluates its operand per row and SKIPS NULLs, matching sqlite3.
-compileAgg : Resolver -> SqlExpr -> Result DbError (List (List Cell) -> Cell)
-compileAgg _ (EAgg FnCount None) = Ok (rows => CInt (length rows))
+compileAgg : Resolver ->
+  SqlExpr ->
+  Result DbError (List (List Cell) -> Result DbError Cell)
+compileAgg _ (EAgg FnCount None) = Ok (rows => Ok (CInt (length rows)))
 compileAgg lookup (EAgg fn (Some operand)) = do
   g <- compileOperand lookup operand
   coll <- exprCollation lookup operand
@@ -1030,34 +1042,119 @@ compileAgg _ _ =
 
 -- Reduce a group's non-NULL operand cells to one cell.  Empty (or all-NULL)
 -- group: COUNT = 0, everything else = NULL — sqlite3's rule.
-aggReducer : AggFn -> Collation -> Result DbError (List Cell -> Cell)
-aggReducer FnCount _ = Ok (cs => CInt (length cs))
+aggReducer : AggFn ->
+  Collation ->
+  Result DbError (List Cell -> Result DbError Cell)
+aggReducer FnCount _ = Ok (cs => Ok (CInt (length cs)))
 aggReducer FnSum _ = Ok sumCells
-aggReducer FnAvg _ = Ok avgCells
-aggReducer FnMin coll = Ok (minCells coll)
-aggReducer FnMax coll = Ok (maxCells coll)
+aggReducer FnAvg _ = Ok (cs => Ok (avgCells cs))
+aggReducer FnMin coll = Ok (cs => Ok (minCells coll cs))
+aggReducer FnMax coll = Ok (cs => Ok (maxCells coll cs))
 
 nonNull : List Cell -> List Cell
 nonNull cells = filter (c => not (cellIsNull c)) cells
 
--- SUM: NULL over an empty set; integer while every value is an integer, float as
--- soon as one is a float.
-sumCells : List Cell -> Cell
-sumCells [] = CNull
-sumCells cells =
-  if any isFloatCell cells then CFloat (sumFloat cells) else sumInt cells
+-- SUM and AVG follow sqlite3's accumulator.  Each term is an integer or a REAL
+-- (`summandInt`).  While every term is an integer the sum is exact in 64 bits and
+-- is an INTEGER.  The first REAL term, or an integer sum past 64 bits, makes the
+-- result a REAL: the compensated sum (Kahan-Babuska-Neumaier) starts from the
+-- exact sum so far and takes every later term as a REAL, and a NaN result is
+-- NULL.  A sum that overflowed and then met no REAL term is `integer overflow`
+-- (a later REAL term clears it).
+data SumAcc = SumAcc {
+  accCount : Int,
+  accInt : I64,
+  accReal : Bool,
+  accOverflow : Bool,
+  accSum : Float,
+  accErr : Float,
+}
 
-sumFloat : List Cell -> Float
-sumFloat cells = fold (acc c => acc + cellNumF c) 0.0 cells
+accStart : SumAcc
+accStart = SumAcc {
+  accCount = 0,
+  accInt = 0,
+  accReal = False,
+  accOverflow = False,
+  accSum = 0.0,
+  accErr = 0.0,
+}
 
--- In `Int` while every partial sum fits, then again from the start in 64 bits.
--- A sum past 64 bits is sqlite3's `integer overflow` error, never a wrapped
--- value; this reducer has no error channel, so it stops the program.
-sumInt : List Cell -> Cell
-sumInt cells = match sumIntFast cells 0
-  Some n => CInt n
-  None => sumWide cells 0
+accAdd : SumAcc -> Cell -> SumAcc
+accAdd acc c =
+  let counted = { acc | accCount = acc.accCount + 1 }
+  match summandInt c
+    Some v =>
+      if acc.accReal then
+        accStepInt counted v
+      else match W.checkedAdd acc.accInt v
+        Some t => { counted | accInt = t }
+        None =>
+          let stepped = accStepInt (accInitReal counted) v
+          { stepped | accOverflow = True }
+    None =>
+      let started = if acc.accReal then counted else accInitReal counted
+      let stepped = accStepReal started (cellNumF (coerceNumericCell c))
+      { stepped | accOverflow = False }
 
+-- The compensated sum starts from the exact integer sum.  One past what a REAL
+-- holds exactly is split into a multiple of 16384 and a remainder, and the
+-- remainder starts as the error term.
+accInitReal : SumAcc -> SumAcc
+accInitReal acc =
+  let low = if isBigInt acc.accInt then acc.accInt % 16384 else 0
+  { acc |
+    accReal = True,
+    accSum = W.toFloat (acc.accInt - low),
+    accErr = W.toFloat low,
+  }
+
+-- Past 2^52 an integer is no longer exact as a REAL.
+isBigInt : I64 -> Bool
+isBigInt v = v <= 0 - 4503599627370496 || v >= 4503599627370496
+
+-- An integer enters the compensated sum whole when it is exact as a REAL, and as
+-- a multiple of 16384 and then its remainder when it is not.
+accStepInt : SumAcc -> I64 -> SumAcc
+accStepInt acc v =
+  if isBigInt v then
+    let low = v % 16384
+    accStepReal (accStepReal acc (W.toFloat (v - low))) (W.toFloat low)
+  else
+    accStepReal acc (W.toFloat v)
+
+accStepReal : SumAcc -> Float -> SumAcc
+accStepReal acc r =
+  let s = acc.accSum
+  let t = s + r
+  let e = if absFloat s > absFloat r then s - t + r else r - t + s
+  { acc | accSum = t, accErr = acc.accErr + e }
+
+absFloat : Float -> Float
+absFloat x = if x < 0.0 then 0.0 - x else x
+
+-- The compensated sum, left uncompensated when the error term is not finite.
+accTotal : SumAcc -> Float
+accTotal acc =
+  if acc.accErr - acc.accErr /= 0.0 then acc.accSum else acc.accSum + acc.accErr
+
+accOf : List Cell -> SumAcc
+accOf cells = fold accAdd accStart cells
+
+-- SUM: NULL over an empty set.
+sumCells : List Cell -> Result DbError Cell
+sumCells [] = Ok CNull
+sumCells cells = match sumIntFast cells 0
+  Some n => Ok (CInt n)
+  None => sumResult (accOf cells)
+
+sumResult : SumAcc -> Result DbError Cell
+sumResult acc
+  | acc.accOverflow = Err (SqlError "integer overflow")
+  | acc.accReal = Ok (realCell (accTotal acc))
+  | otherwise = Ok (intCell acc.accInt)
+
+-- In `Int` while every partial sum fits.
 sumIntFast : List Cell -> Int -> Option Int
 sumIntFast [] acc = Some acc
 sumIntFast ((CInt n) :: rest) acc = match checkedAdd acc n
@@ -1065,16 +1162,18 @@ sumIntFast ((CInt n) :: rest) acc = match checkedAdd acc n
   None => None
 sumIntFast (_ :: _) _ = None
 
-sumWide : List Cell -> I64 -> Cell
-sumWide [] acc = intCell acc
-sumWide (c :: rest) acc = match W.checkedAdd acc (optionOr 0 (cellI64 c))
-  Some a => sumWide rest a
-  None => panic "sum: integer overflow"
-
--- AVG is always a Float (= sum / count over the non-NULLs); NULL over an empty set.
+-- AVG is always a REAL (= sum / count over the non-NULLs): the exact integer
+-- sum while every term is an integer; NULL over an empty set.
 avgCells : List Cell -> Cell
 avgCells [] = CNull
-avgCells cells = CFloat (sumFloat cells / intToFloat (length cells))
+avgCells cells = realCell (avgSum cells / intToFloat (length cells))
+
+avgSum : List Cell -> Float
+avgSum cells = match sumIntFast cells 0
+  Some n => intToFloat n
+  None =>
+    let acc = accOf cells
+    if acc.accReal then accTotal acc else W.toFloat acc.accInt
 
 minCells : Collation -> List Cell -> Cell
 minCells _ [] = CNull
@@ -1085,10 +1184,6 @@ maxCells : Collation -> List Cell -> Cell
 maxCells _ [] = CNull
 maxCells coll (c :: rest) =
   fold (acc x => if compareValues coll x acc == Gt then x else acc) c rest
-
-isFloatCell : Cell -> Bool
-isFloatCell (CFloat _) = True
-isFloatCell _ = False
 
 -- ---------------------------------------------------------------------------
 -- Post-group rewrite: expressions over the raw row → expressions over the
