@@ -1045,27 +1045,31 @@ rowPairs b = nub (flatMap snd b.deps)
 rowNames : Boundary -> List String
 rowNames b = nub (map fst (rowPairs b))
 
+-- | The rows of `rows` whose key is `d`, in order.
+keyed : String -> List (String, a) -> List (String, a)
+keyed d rows = filter (r => fst r == d) rows
+
 -- | The pairs the deps row of `b`'s directory `d` names.
 rowOf : Boundary -> String -> List (String, String)
-rowOf b d = flatMap (r => if fst r == d then snd r else []) b.deps
+rowOf b d = flatMap snd (keyed d b.deps)
 
 -- | `d` and the directories `b`'s `imports` row lets it load.
 allowedOf : Boundary -> String -> List String
-allowedOf b d = d :: flatMap (r => if fst r == d then snd r else []) b.imports
+allowedOf b d = d :: flatMap snd (keyed d b.imports)
+
+{- | `xs` and everything `step` gives for any of them, once each. Each round
+   adds at least one value until none is added, and every value is named in
+   the registry `step` reads or in the first `xs`, so the rounds end. -}
+saturate : Eq a => (a -> List a) -> List a -> List a
+saturate step xs =
+  let next = nub (xs ++ flatMap step xs)
+  if length next == length xs then xs else saturate step next
 
 {- | Every `(project, directory)` the pure directory `d` of `b` reaches
    through its deps row: each pair, and what that directory reaches under
    its project's instance in `registry`. -}
 depReach : List Boundary -> Boundary -> String -> List (String, String)
-depReach registry b d = reachFrom registry (rowOf b d)
-
-{- | `pairs` and everything they reach, once each. Each round adds at least
-   one pair until none is added, and every pair is named in `registry` or
-   in the first `pairs`, so the rounds end. -}
-reachFrom : List Boundary -> List (String, String) -> List (String, String)
-reachFrom registry pairs =
-  let next = nub (pairs ++ flatMap (pairReach registry) pairs)
-  if length next == length pairs then pairs else reachFrom registry next
+depReach registry b d = saturate (pairReach registry) (rowOf b d)
 
 -- | What the directory `e` of the project `n` loads besides itself.
 pairReach : List Boundary -> (String, String) -> List (String, String)
@@ -1074,20 +1078,14 @@ pairReach registry (n, e) = match instanceOf registry n
   Some inst => map (a => (n, a)) (allowedOf inst e) ++ rowOf inst e
 
 {- | Every project `b` reaches through deps rows, directly or through
-   another's instance in `registry`, once each, `b` itself left out. The
-   rounds end as `reachFrom`'s do. -}
+   another's instance in `registry`, once each, `b` itself left out. -}
 closureOf : List Boundary -> Boundary -> List String
-closureOf registry b = filter (/= b.project) (closureFrom registry (rowNames b))
-
-closureFrom : List Boundary -> List String -> List String
-closureFrom registry names =
-  let next =
-    nub
-      (names
-        ++ flatMap
-          (n => optionOr [] (map rowNames (instanceOf registry n)))
-          names)
-  if length next == length names then names else closureFrom registry next
+closureOf registry b =
+  filter
+    (/= b.project)
+    (saturate
+      (n => instanceOf registry n |> map rowNames |> optionOr [])
+      (rowNames b))
 
 {- | The names no dependency may have: the first segment of each of
    `modules`, the stdlib's module paths, every directory an instance of
@@ -1140,7 +1138,7 @@ shellZone (d, labels) = Zone {
 
 -- | The directories the fences forbid to `dir`.
 fencedFrom : Boundary -> String -> List String
-fencedFrom b dir = flatMap (f => if fst f == dir then [snd f] else []) b.fences
+fencedFrom b dir = map snd (keyed dir b.fences)
 
 -- | Every directory the boundary names.
 namedDirs : Boundary -> List String
@@ -1192,8 +1190,9 @@ addReports a b = Report {
 {- | What every module rule reads besides the module: the boundary, the
    canonical stdlib, its module paths, the project's directory and files and
    the named directories, the interfaces an impl may be for, every
-   dependency directory a pure zone reaches, each deps-row directory as
-   spelled, and every project the deps rows reach. -}
+   dependency directory a pure zone reaches and each deps-row directory as
+   spelled, both keyed by their `(dependency, directory)` pair, and every
+   project the deps rows reach. -}
 data Context = Context {
   boundary : Boundary,
   stdlib : String,
@@ -1202,8 +1201,8 @@ data Context = Context {
   projectFiles : List ProjectFile,
   dirs : List Dir,
   vetted : List String,
-  depDirs : List Dir,
-  spelled : List Spelled,
+  depDirs : List ((String, String), Dir),
+  spelled : List ((String, String), Spelled),
   depRoots : List DepRoot,
 }
 
@@ -1217,13 +1216,12 @@ pairName (n, e) = "\{n}/\{e}"
 -- | The directories `z` may spell its own imports from.
 ownSpelled : Context -> Zone -> List Spelled
 ownSpelled ctx z =
-  map
-    (d => Spelled {
+  dirsNamed ctx (nub z.allowed)
+    |> map (d => Spelled {
       spelling = [d.name],
       spelledDir = d.canonical,
       targets = filesUnder d.name ctx.projectFiles,
     })
-    (dirsNamed ctx (nub z.allowed))
 
 -- | The files of `files` under the directory `name`, relative to it.
 filesUnder : String -> List ProjectFile -> List ProjectFile
@@ -1235,10 +1233,9 @@ filesUnder name files =
         (stripPrefix name f.relative))
     files
 
--- | The dependency directories `z`'s deps row lets it spell.
-depSpelled : Context -> Zone -> List Spelled
-depSpelled ctx z =
-  filter (s => any (p => s.spelling == [fst p, snd p]) z.row) ctx.spelled
+-- | The values of `rows` whose pair is one of `pairs`, in order.
+pairedIn : List (String, String) -> List ((String, String), a) -> List a
+pairedIn pairs rows = map snd (filter (r => elem (fst r) pairs) rows)
 
 -- | `medaka check`'s findings: the bindings, or that the module did not typecheck.
 checkFindings : List String -> View -> List String
@@ -1283,14 +1280,13 @@ scanModule ctx z v =
             decls
           ++ targetFindings
             (ownSpelled ctx z)
-            (depSpelled ctx z)
+            (pairedIn z.row ctx.spelled)
             v.modulePath
             files
             decls
       else
         []
     _ => []
-  let reached = map pairName z.reach
   let loaded = match v.files
     Err e => [unavailable v.modulePath "loaded files" e]
     Ok files =>
@@ -1298,9 +1294,7 @@ scanModule ctx z v =
         importFindings
             Reach {
               stdlib = ctx.stdlib,
-              allowed =
-                dirsNamed ctx z.allowed
-                  ++ filter (d => elem d.name reached) ctx.depDirs,
+              allowed = dirsNamed ctx z.allowed ++ pairedIn z.reach ctx.depDirs,
               fenced = fenced,
             }
             v.modulePath
@@ -1398,21 +1392,20 @@ depRootOf : String -> List (String, Checked) -> String -> <FileRead> DepRoot
 depRootOf root done n = DepRoot {
   depName = n,
   depDir = canonicalizePath "\{root}/\{n}",
-  depLoads = optionOr [] (map (c => c.moduleLoads) (lookup n done)),
+  depLoads = lookup n done |> map (c => c.moduleLoads) |> optionOr [],
 }
 
 -- | The package name the manifest at `file` gives, when it can be read.
 packageOf : String -> <FileRead> Option String
 packageOf file =
-  if not (fileExists file) then
-    None
-  else match readFile file
-    Err _ => None
-    Ok text => match parseToml text
-      Err _ => None
-      Ok (Toml kvs) => match lookup "package.name" kvs
-        Some (TString n) => Some n
-        _ => None
+  fromResult (readFile file)
+    |> flatMap (text => fromResult (parseToml text))
+    |> flatMap tomlPackage
+
+tomlPackage : Toml -> Option String
+tomlPackage (Toml kvs) = match lookup "package.name" kvs
+  Some (TString n) => Some n
+  _ => None
 
 -- | Each string entry of the `[dependencies]` of `text`, the manifest of
 -- `project`, resolved under `root`.
@@ -1499,10 +1492,11 @@ scanProject call done b = do
       b.pureIfaces
         ++ pureInterfaces viewed
         ++ flatMap
-          (n => optionOr [] (map (c => c.interfaces) (lookup n done)))
+          (n => lookup n done |> map (c => c.interfaces) |> optionOr [])
           (rowNames b),
-    depDirs = map (depDirOf root) (nub (flatMap (z => z.reach) zones)),
-    spelled = spelled,
+    depDirs =
+      map (p => (p, depDirOf root p)) (nub (flatMap (z => z.reach) zones)),
+    spelled = zip pairs spelled,
     depRoots = map (depRootOf root done) closure,
   }
   let manifests =
@@ -1519,7 +1513,7 @@ scanProject call done b = do
         ++ flatMap (manifestFindings call.reserved) manifests
         ++ nestedManifestFindings projectDir walked
         ++ instanceFindings call.registry b checked
-        ++ emptyRowFindings (zip pairs spelled),
+        ++ emptyRowFindings ctx.spelled,
   }
   Ok Checked {
     report =
