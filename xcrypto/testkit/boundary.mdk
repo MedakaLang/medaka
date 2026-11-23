@@ -84,9 +84,11 @@
    - (v) The vetted interfaces are `pureIfaces`, those `P`'s pure
      directories declare, and those the pure directories of each deps-row
      dependency declare.
-   - (vi) No path under `P` but `P/medaka.toml` is named `medaka.toml`. The
-     loader walks up from an entry's directory, by its path as written, to
-     the nearest path of that name, a link included, and reads that manifest's
+   - (vi) No path under `P` but `P/medaka.toml` has the last segment
+     `medaka.toml` in any letter case, the Kelvin sign for the `k` included.
+     The loader walks up from an entry's directory, by its path as written, to
+     the nearest path of that name, a link included, and on a case-insensitive
+     filesystem the name matches in any case. It reads that manifest's
      dependencies and project root, so any other would govern every entry
      below it, the checker's own view of a module and a consumer's entry in
      `test/` alike, unread by (iii). A module loaded through a dependency
@@ -130,8 +132,10 @@ import string.{
   lines,
   startsWith,
   stripPrefix as afterText,
+  replaceAll,
   stripSuffix,
   toChars,
+  toLower,
   trim,
 }
 import test_process.{medakaBin, medakaRoot, underRoot}
@@ -1020,9 +1024,18 @@ emptyRow ((n, e), s) =
       "dependency \{n}: dependency instance: the deps-row directory \{e} holds no module",
     ]
 
+{- | `path` with the letters a case-insensitive filesystem treats as equal
+   made equal: ASCII letters in lowercase and the Kelvin sign (U+212A, which
+   prints like `K`), which such a filesystem folds to `k`. -}
+foldedPath : String -> String
+foldedPath path = toLower (replaceAll "K" "k" path)
+
 {- | One finding per path of `paths`, every path under the project at
-   `projectDir`, directories included, that is named `medaka.toml` and is
-   not `projectDir/medaka.toml`. -}
+   `projectDir`, directories included, whose last segment is `medaka.toml` in
+   any letter case and which is not `projectDir/medaka.toml`. The loader
+   opens the manifest with a file-exists test, which on a case-insensitive
+   filesystem finds `Medaka.toml`, and with a Kelvin sign for the `k`,
+   `medaka.toml`. -}
 export
 nestedManifestFindings : String -> List String -> List String
 nestedManifestFindings projectDir paths =
@@ -1030,7 +1043,9 @@ nestedManifestFindings projectDir paths =
     (p =>
       "\{p}: nested manifest: the loader reads it in place of \{projectDir}/medaka.toml for every entry below it")
     (filter
-      (p => endsWith "/medaka.toml" p && p /= "\{projectDir}/medaka.toml")
+      (p =>
+        endsWith "/medaka.toml" (foldedPath p)
+          && p /= "\{projectDir}/medaka.toml")
       paths)
 
 -- | The instance `registry` names for the project `n`.

@@ -500,8 +500,8 @@ test "importFindings: a dependency's test kit, outside the reach" =
 
 -- | `targetFindings` over the parse `text` and the loaded `files`, with `lib`
 -- of `/r/tls` spelled as its own directory and `xcrypto.lib` as a deps-row
--- directory. `lib/link.mdk` is a symbolic link to `xcrypto/lib/r.mdk`, and
--- `xcrypto/lib/out.mdk` one to a file outside it.
+-- directory. `lib/link.mdk` is a symbolic link to `/r/xcrypto/lib/r.mdk`, and
+-- `/r/xcrypto/lib/out.mdk` one to a file outside it.
 targeted : String -> List String -> List String -> Expectation
 targeted text files want = withDecls text (decls =>
   expectEqual
@@ -773,3 +773,52 @@ test "nestedManifestFindings: the root manifest and a near-miss name are clean, 
       "/r/tls/lib/medaka.toml", "/r/tls/lib/old-medaka.toml", "/r/tls/test",
       "/r/tls/test/deep", "/r/tls/test/deep/medaka.toml"
     ])
+
+nestedAt : String -> String
+nestedAt p =
+  "\{p}: nested manifest: the loader reads it in place of /r/tls/medaka.toml for every entry below it"
+
+test "nestedManifestFindings: a manifest name in any letter case below the root is a finding, the root manifest and a lookalike name are not" = expectAll
+  [
+    expectEqual
+      (map nestedAt [
+        "/r/tls/lib/Medaka.toml", "/r/tls/lib/MEDAKA.TOML",
+        "/r/tls/test/medaka.TOML", "/r/tls/test/deep/MeDaKa.ToMl"
+      ])
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/lib/Medaka.toml", "/r/tls/lib/MEDAKA.TOML",
+        "/r/tls/test/medaka.TOML", "/r/tls/test/deep/MeDaKa.ToMl"
+      ]),
+    expectEqual
+      []
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/medaka.toml", "/r/tls/lib/medaka.toml.bak",
+        "/r/tls/lib/medaka.toml~", "/r/tls/lib/notmedaka.toml",
+        "/r/tls/lib/Medaka.toml.bak", "/r/tls/lib/NOTMEDAKA.TOML",
+        "/r/tls/lib/medaka_toml"
+      ]),
+    expectEqual
+      [nestedAt "/r/tls/lib/Medaka.toml"]
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/medaka.toml", "/r/tls/lib/Medaka.toml"
+      ]),
+    expectEqual
+      (map nestedAt ["/r/tls/Medaka.toml", "/r/tls/MEDAKA.TOML"])
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/medaka.toml", "/r/tls/Medaka.toml", "/r/tls/MEDAKA.TOML"
+      ]),
+    expectEqual
+      [nestedAt "/r/tls/lib/medaKa.toml"]
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/lib/medaKa.toml", "/r/tls/lib/medaKa.toml.bak"
+      ]),
+    expectEqual
+      (map nestedAt [
+        "/r/tls/lib/medaka.toml", "/r/tls/.hidden/medaka.toml",
+        "/r/tls/.hidden/Medaka.toml"
+      ])
+      (nestedManifestFindings "/r/tls" [
+        "/r/tls/lib/medaka.toml", "/r/tls/.hidden/medaka.toml",
+        "/r/tls/.hidden/Medaka.toml"
+      ]),
+  ]

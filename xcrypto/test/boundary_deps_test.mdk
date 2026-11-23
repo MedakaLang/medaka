@@ -32,7 +32,7 @@
    subprocess extern. -}
 import list.{nub, sort}
 import string.{contains, join, startsWith, unlines}
-import test.{Expectation(..), expectEqual}
+import test.{Expectation(..), expectEqual, expectErrContains}
 import test_process.{boundedVerb, medakaBin, medakaRoot}
 import testkit.boundary.{
   Boundary(..),
@@ -668,6 +668,108 @@ test "matrix: a medaka.toml below a project's root" = runGroups [
     [("tls/lib/old-medaka.toml", manifestWith "tls" [])]
     accepted,
 ]
+
+-- | The root manifest's text. A copy below the root, whose relative paths no
+-- longer reach the dependencies, is refused whatever it says.
+nestedText : String
+nestedText = manifestWith "tls" tlsDeps
+
+-- | The `tls` manifest as a file in `tls/lib` would declare the same
+-- dependencies, paths relative to `tls/lib`.
+nestedLibText : String
+nestedLibText =
+  manifestWith "tls" ["xcrypto = \"../../xcrypto\"", "x509 = \"../../x509\""]
+
+-- | A `tls` cell whose tree also holds `files` and the symbolic links
+-- `links`, each of which is, or is spelled like, a nested manifest.
+nestedCells : String ->
+  List (String, String) ->
+  List (String, String) ->
+  List String ->
+  Cells
+nestedCells label files links verdict =
+  withLinks links (manifestCells label files verdict)
+
+test "matrix: a nested manifest in another letter case, in a hidden directory, or as a link or directory" = runGroups
+  [
+    nestedCells
+      "tls/lib/Medaka.toml, a capital first letter"
+      [("tls/lib/Medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/test/MEDAKA.TOML, every letter a capital"
+      [("tls/test/MEDAKA.TOML", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/lib/medaka.TOML, a capital extension"
+      [("tls/lib/medaka.TOML", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/Medaka.toml beside the root manifest"
+      [("tls/Medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/lib/medaKa.toml with the Kelvin sign for the k, which a case-insensitive filesystem folds to k"
+      [("tls/lib/medaKa.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/.hidden/medaka.toml, in a dot-directory"
+      [("tls/.hidden/medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/.hidden/Medaka.toml, capitalised in a dot-directory"
+      [("tls/.hidden/Medaka.toml", nestedText)]
+      []
+      ["C8"],
+    nestedCells
+      "tls/lib/medaka.toml, a link to a file declaring both dependencies where they are"
+      [("tls/lib.toml", nestedLibText)]
+      [("tls/lib/medaka.toml", "../lib.toml")]
+      ["C8"],
+    nestedCells
+      "tls/lib/medaka.toml, a link to the directory tls/test, which the loader cannot read as a manifest"
+      [("tls/test/keep.txt", "")]
+      [("tls/lib/medaka.toml", "../test")]
+      ["C8", "R6", "other"],
+    nestedCells
+      "tls/lib/medaka.toml, a directory, which the loader cannot read as a manifest"
+      [("tls/lib/medaka.toml/keep.txt", "")]
+      []
+      ["C8", "R6", "other"],
+    nestedCells
+      "tls/lib/medaka.toml.bak, a lookalike beside the root manifest"
+      [("tls/lib/medaka.toml.bak", nestedText)]
+      []
+      accepted,
+    nestedCells
+      "tls/lib/medaka.toml~, a lookalike beside the root manifest"
+      [("tls/lib/medaka.toml~", nestedText)]
+      []
+      accepted,
+    nestedCells
+      "tls/lib/notmedaka.toml, a lookalike beside the root manifest"
+      [("tls/lib/notmedaka.toml", nestedText)]
+      []
+      accepted,
+  ]
+
+test "matrix: a dangling link named medaka.toml leaves the check unable to run" = withTree
+  (baseTree
+    ++ formFiles
+      (tlsCells "dangling" ["xcrypto", "lib", "a"] (Calls "a") [])
+      GroupForm)
+  (dir => match linkIn dir ("tls/lib/medaka.toml", "nowhere.toml")
+    Err e => Fail e "a link" "an Err"
+    Ok _ =>
+      expectErrContains
+        "could not walk"
+        (checkTreeIn (medakaBin ()) dir registered tlsBoundary))
 
 -- | `tlsBoundary` with `xcrypto/extra` in its deps row.
 extraTls : Boundary
