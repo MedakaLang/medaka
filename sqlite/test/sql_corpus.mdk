@@ -1577,7 +1577,7 @@ orderByRange = refuse "notnull" [
   "SELECT a FROM t UNION SELECT a FROM u ORDER BY 2",
 ]
 
--- The parser checks the argument count of some functions and not this one.
+-- `coalesce` takes at least two arguments.
 export
 coalesceArityStatement : String
 coalesceArityStatement = "SELECT coalesce(a) FROM t"

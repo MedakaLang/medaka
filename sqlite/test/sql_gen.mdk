@@ -208,46 +208,43 @@ pinnedCases = map (r => r.reproCase) pinnedRepros
 
 truthRepros : List Repro
 truthRepros = [
-  repro "2" "SILENT-WRITE" (writeCase "truth" "mixed" "DELETE FROM t WHERE c"),
-  repro
-    "2"
-    "SILENT-WRITE"
-    (writeCase "truth" "mixed" "UPDATE t SET b='z' WHERE c"),
+  repro "2" "AGREE" (writeCase "truth" "mixed" "DELETE FROM t WHERE c"),
+  repro "2" "AGREE" (writeCase "truth" "mixed" "UPDATE t SET b='z' WHERE c"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "mixed" "SELECT x FROM t WHERE c ORDER BY x"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "mixed" "SELECT x FROM t WHERE NOT c ORDER BY x"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder
       "truth"
       "mixed"
       "SELECT x, CASE WHEN c THEN 1 ELSE 0 END FROM t ORDER BY x"),
-  repro "10" "SILENT" (anyOrder "truth" "mixed" "SELECT x FROM t WHERE 'p'"),
+  repro "10" "AGREE" (anyOrder "truth" "mixed" "SELECT x FROM t WHERE 'p'"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "mixed" "SELECT x FROM t WHERE bl ORDER BY x"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "mixed" "SELECT x FROM t WHERE c AND 1 ORDER BY x"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "mixed" "SELECT x FROM t WHERE c OR 0 ORDER BY x"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "mixed" "SELECT x FROM t WHERE '0x1' ORDER BY x"),
   repro
     "10"
-    "SILENT"
+    "AGREE"
     (inOrder "truth" "jointext" "SELECT t.k FROM t JOIN u ON t.a ORDER BY t.k"),
   repro
     "10"
@@ -263,18 +260,18 @@ substrRepros : List Repro
 substrRepros = [
   repro
     "11"
-    "SILENT"
+    "AGREE"
     (anyOrder "substr" "mixed" "SELECT substr('hello','2') FROM t WHERE x=1"),
   repro
     "11"
-    "SILENT"
+    "AGREE"
     (anyOrder
       "substr"
       "mixed"
       "SELECT substr('hello', '2', '2') FROM t WHERE x=1"),
   repro
     "11"
-    "SILENT"
+    "AGREE"
     (anyOrder "substr" "mixed" "SELECT substr('hello', 'x') FROM t WHERE x=1"),
   repro
     "11"
@@ -286,23 +283,20 @@ arithRepros : List Repro
 arithRepros = [
   repro
     "12"
-    "SILENT"
+    "AGREE"
     (anyOrder "arith" "mixed" "SELECT 5.5 % 2 FROM t WHERE x=1"),
+  repro "12" "AGREE" (inOrder "arith" "mixed" "SELECT y % 2 FROM t ORDER BY x"),
   repro
     "12"
-    "SILENT"
-    (inOrder "arith" "mixed" "SELECT y % 2 FROM t ORDER BY x"),
-  repro
-    "12"
-    "SILENT"
+    "AGREE"
     (anyOrder "arith" "mixed" "SELECT 5 % 2.5 FROM t WHERE x=1"),
   repro
     "12"
-    "SILENT"
+    "AGREE"
     (anyOrder "arith" "mixed" "SELECT -7.5 % 2 FROM t WHERE x=1"),
   repro
     "12"
-    "SILENT"
+    "AGREE"
     (anyOrder "arith" "mixed" "SELECT 5 % '2.5' FROM t WHERE x=1"),
   repro "12" "AGREE" (anyOrder "arith" "mixed" "SELECT 5 % 0 FROM t WHERE x=1"),
   repro
@@ -313,30 +307,30 @@ arithRepros = [
 
 nanRepros : List Repro
 nanRepros = [
-  repro "6" "SILENT-WRITE" (writeCase "nan" "nantext" "UPDATE t SET y = x * 0"),
+  repro "6" "AGREE" (writeCase "nan" "nantext" "UPDATE t SET y = x * 0"),
   repro
     "6"
-    "SILENT-WRITE"
+    "AGREE"
     (writeCase "nan" "nantext" "INSERT INTO t VALUES (1, 1e308*10 - 1e308*10)"),
   repro
     "18"
-    "SILENT"
+    "AGREE"
     (anyOrder "nan" "mixed" "SELECT 1e308*10 - 1e308*10 FROM t WHERE x=1"),
-  repro "18" "SILENT" (anyOrder "nan" "nantext" "SELECT x * 0 FROM t"),
+  repro "18" "AGREE" (anyOrder "nan" "nantext" "SELECT x * 0 FROM t"),
   repro "6" "AGREE" (writeCase "nan" "nanreal" "UPDATE t SET y = x * 0"),
   repro "6" "AGREE" (writeCase "nan" "nanplain" "UPDATE t SET y = x * 0"),
 ]
 
 aggRepros : List Repro
 aggRepros = [
-  repro "13" "SILENT" (anyOrder "agg" "sumtext" "SELECT sum(v), avg(v) FROM s"),
-  repro "13" "SILENT" (anyOrder "agg" "sumhalf" "SELECT sum(v), avg(v) FROM s"),
-  repro "13" "SILENT" (anyOrder "agg" "sumzero" "SELECT sum(v) FROM s"),
-  repro "13" "SILENT" (anyOrder "agg" "sumblob" "SELECT sum(v), avg(v) FROM s"),
-  repro "13" "CRASH" (anyOrder "agg" "sumover" "SELECT sum(v) FROM s"),
+  repro "13" "AGREE" (anyOrder "agg" "sumtext" "SELECT sum(v), avg(v) FROM s"),
+  repro "13" "AGREE" (anyOrder "agg" "sumhalf" "SELECT sum(v), avg(v) FROM s"),
+  repro "13" "AGREE" (anyOrder "agg" "sumzero" "SELECT sum(v) FROM s"),
+  repro "13" "AGREE" (anyOrder "agg" "sumblob" "SELECT sum(v), avg(v) FROM s"),
+  repro "13" "BOTH-REFUSE" (anyOrder "agg" "sumover" "SELECT sum(v) FROM s"),
   repro
     "13"
-    "CRASH"
+    "BOTH-REFUSE"
     (anyOrder "agg" "sumover" "SELECT g, sum(v) FROM s GROUP BY g"),
   repro "13" "AGREE" (anyOrder "agg" "sumover" "SELECT avg(v) FROM s"),
   repro "13" "AGREE" (anyOrder "agg" "sumreal" "SELECT sum(v) FROM s"),
@@ -347,11 +341,11 @@ likeRepros : List Repro
 likeRepros = [
   repro
     "14"
-    "SILENT"
+    "AGREE"
     (anyOrder "like" "mixed" "SELECT x FROM t WHERE bl LIKE '%a%'"),
   repro
     "14"
-    "SILENT"
+    "AGREE"
     (anyOrder "like" "mixed" "SELECT x FROM t WHERE 'abc' LIKE bl"),
 ]
 
@@ -359,7 +353,7 @@ arityRepros : List Repro
 arityRepros = [
   repro
     "S2"
-    "CLI-ACCEPTS"
+    "BOTH-REFUSE"
     (anyOrder "arity" "mixed" "SELECT coalesce(a) FROM t"),
   repro
     "S2"

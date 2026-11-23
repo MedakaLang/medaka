@@ -140,11 +140,11 @@ libSuites = [
   ("rowtype", 2),
   ("sqlast", 9),
   ("sqlexec", 7),
-  ("sqlparse", 88),
+  ("sqlparse", 89),
   ("sqlrender", 5),
   ("sqltoken", 53),
   ("varint", 11),
-  ("wideint", 24),
+  ("wideint", 39),
   ("writer", 4),
 ]
 
@@ -229,7 +229,7 @@ test "sqlite/lib/sqlast.mdk executed >= 9 assertions" =
 test "sqlite/lib/sqlexec.mdk executed >= 7 assertions" =
   libFloorExpectation "sqlexec"
 
-test "sqlite/lib/sqlparse.mdk executed >= 88 assertions" =
+test "sqlite/lib/sqlparse.mdk executed >= 89 assertions" =
   libFloorExpectation "sqlparse"
 
 test "sqlite/lib/sqlrender.mdk executed >= 5 assertions" =
@@ -241,7 +241,7 @@ test "sqlite/lib/sqltoken.mdk executed >= 49 assertions" =
 test "sqlite/lib/varint.mdk executed >= 11 assertions" =
   libFloorExpectation "varint"
 
-test "sqlite/lib/wideint.mdk executed >= 24 assertions" =
+test "sqlite/lib/wideint.mdk executed >= 39 assertions" =
   libFloorExpectation "wideint"
 
 test "sqlite/lib/writer.mdk executed >= 4 assertions" =
