@@ -84,12 +84,17 @@
    - (v) The vetted interfaces are `pureIfaces`, those `P`'s pure
      directories declare, and those the pure directories of each deps-row
      dependency declare.
-   - (vi) No path under `P` but `P/medaka.toml` has the last segment
-     `medaka.toml` in any letter case, the Kelvin sign for the `k` included.
-     The loader walks up from an entry's directory, by its path as written, to
-     the nearest path of that name, a link included, and on a case-insensitive
-     filesystem the name matches in any case. It reads that manifest's
-     dependencies and project root, so any other would govern every entry
+   - (vi) By name: no path under `P` but `P/medaka.toml` has the last segment
+     `medaka.toml` in any ASCII letter case, the Kelvin sign for the `k`
+     included, on every filesystem. By resolution: no directory `D` under
+     `P` has a `D/medaka.toml` the file-exists test finds, the test the
+     loader's manifest probe makes on that ASCII path. The name form is a
+     list of spellings. The resolution form is not: a filesystem decides
+     what it reads as `medaka.toml`, and an ext4 casefold mount also does so
+     for names with an ignored code point, such as a zero-width space. The
+     loader walks up from an entry's directory, by its path as written, to
+     the nearest path of that name, a link included. It reads that
+     manifest's dependencies and project root, so any other would govern every entry
      below it, the checker's own view of a module and a consumer's entry in
      `test/` alike, unread by (iii). A module loaded through a dependency
      reads only that dependency's root manifest, and the dependency's own
@@ -113,7 +118,7 @@
    | C5 manifest (iii) | `manifestFindings` | `dependency manifest` |
    | C6 instance (iv) | `instanceFindings`, `emptyRowFindings` | the finding starts `dependency <n>: ` |
    | C7 interface (v) | `implFindings` | `not a vetted interface` |
-   | C8 nested manifest (vi) | `nestedManifestFindings` | `nested manifest` |
+   | C8 nested manifest (vi) | `nestedManifestFindings`, `resolvedManifestFindings` | `nested manifest` |
 
    An own spelling's absent or unread target stays R5's `rootFindings`; C2
    adds that its canonical path is under the spelled directory, so a
@@ -121,7 +126,7 @@
 
 import fs.{fixtureFiles, walkDir}
 import list.{drop, head, init, lookup, nub, reverse, take, takeWhile, zip}
-import path.{isAbsolute, segments, stripPrefix}
+import path.{dirname, isAbsolute, segments, stripPrefix}
 import string.{
   contains,
   endsWith,
@@ -1030,23 +1035,57 @@ emptyRow ((n, e), s) =
 foldedPath : String -> String
 foldedPath path = toLower (replaceAll "K" "k" path)
 
+-- | Whether `p`, a path under `projectDir`, is a nested manifest by its name.
+isNestedName : String -> String -> Bool
+isNestedName projectDir p =
+  endsWith "/medaka.toml" (foldedPath p) && p /= "\{projectDir}/medaka.toml"
+
 {- | One finding per path of `paths`, every path under the project at
    `projectDir`, directories included, whose last segment is `medaka.toml` in
    any letter case and which is not `projectDir/medaka.toml`. The loader
    opens the manifest with a file-exists test, which on a case-insensitive
    filesystem finds `Medaka.toml`, and with a Kelvin sign for the `k`,
-   `medaka.toml`. -}
+   `medaka.toml`. This form reads the name only; `resolvedManifestFindings`
+   asks the filesystem. -}
 export
 nestedManifestFindings : String -> List String -> List String
 nestedManifestFindings projectDir paths =
   map
     (p =>
       "\{p}: nested manifest: the loader reads it in place of \{projectDir}/medaka.toml for every entry below it")
+    (filter (isNestedName projectDir) paths)
+
+{- | Each of `dirs` with whether the file-exists test, the loader's own
+   manifest probe, finds `<dir>/medaka.toml`. The test is `access(2)` on that
+   ASCII path, so it follows a link and finds a directory as the loader does,
+   and is false where there is no such entry, where `dir` is a file and
+   where the process may not search `dir`. -}
+export
+manifestProbes : List String -> <FileRead> List (String, Bool)
+manifestProbes dirs = map (d => (d, fileExists "\{d}/medaka.toml")) dirs
+
+{- | One finding per directory `d` of `probes`, other than `projectDir`,
+   whose probe found `d/medaka.toml` and which no path of `paths` already
+   names as a nested manifest in `d`. A filesystem decides which other
+   spellings it resolves to `medaka.toml`, by case, by normalisation or by
+   ignoring code points, so no list of spellings is complete, and a
+   directory is refused when the filesystem finds the manifest in it. -}
+export
+resolvedManifestFindings : String ->
+  List String ->
+  List (String, Bool) ->
+  List String
+resolvedManifestFindings projectDir paths probes =
+  map
+    (d =>
+      "\{d}/medaka.toml: nested manifest: the filesystem resolves it, so the loader reads it in place of \{projectDir}/medaka.toml for every entry below it")
     (filter
-      (p =>
-        endsWith "/medaka.toml" (foldedPath p)
-          && p /= "\{projectDir}/medaka.toml")
-      paths)
+      (d => d /= projectDir && not (any (named projectDir d) paths))
+      (map fst (filter snd probes)))
+
+-- | Whether `p` is a nested manifest by name directly in the directory `d`.
+named : String -> String -> String -> Bool
+named projectDir d p = dirname p == d && isNestedName projectDir p
 
 -- | The instance `registry` names for the project `n`.
 instanceOf : List Boundary -> String -> Option Boundary
@@ -1481,6 +1520,7 @@ scanProject call done b = do
   let projectDir = "\{root}/\{b.project}"
   paths <- modulesIn projectDir
   walked <- pathsIn projectDir
+  let probed = manifestProbes walked
   let projectFiles = map (projectFile projectDir) paths
   let shadowed =
     shadowFindings
@@ -1527,6 +1567,7 @@ scanProject call done b = do
         ++ shadowed
         ++ flatMap (manifestFindings call.reserved) manifests
         ++ nestedManifestFindings projectDir walked
+        ++ resolvedManifestFindings projectDir walked probed
         ++ instanceFindings call.registry b checked
         ++ emptyRowFindings ctx.spelled,
   }

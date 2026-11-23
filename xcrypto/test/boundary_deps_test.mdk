@@ -38,6 +38,7 @@ import testkit.boundary.{
   Boundary(..),
   Report(..),
   checkTreeIn,
+  manifestProbes,
   registered,
   tlsBoundary,
   x509Boundary,
@@ -797,3 +798,28 @@ test "matrix: a deps-row directory that holds no module" = runGroups [
     ("xcrypto/extra/x_test.mdk", ""),
   ],
 ]
+
+test "manifestProbes: a directory holding a medaka.toml, a link to one and a directory named medaka.toml are found, a directory without one, a file and an absent path are not" =
+  withTree
+    [
+      ("a/medaka.toml", manifestWith "a" []),
+      ("b/other.txt", ""),
+      ("c/medaka.toml/keep.txt", ""),
+      ("file.txt", ""),
+    ]
+    (dir => match linkIn dir ("l", "a")
+      Err e => Fail e "a link" "an Err"
+      Ok _ =>
+        expectEqual
+          [
+            ("\{dir}/a", True),
+            ("\{dir}/b", False),
+            ("\{dir}/c", True),
+            ("\{dir}/l", True),
+            ("\{dir}/file.txt", False),
+            ("\{dir}/absent", False),
+          ]
+          (manifestProbes
+            (map
+              (n => "\{dir}/\{n}")
+              ["a", "b", "c", "l", "file.txt", "absent"])))

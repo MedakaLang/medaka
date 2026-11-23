@@ -26,6 +26,7 @@ import testkit.boundary.{
   interfaceNames,
   manifestFindings,
   nestedManifestFindings,
+  resolvedManifestFindings,
   ownFileFindings,
   registered,
   rootFindings,
@@ -821,4 +822,61 @@ test "nestedManifestFindings: a manifest name in any letter case below the root 
         "/r/tls/lib/medaka.toml", "/r/tls/.hidden/medaka.toml",
         "/r/tls/.hidden/Medaka.toml"
       ]),
+  ]
+
+resolvedAt : String -> String
+resolvedAt d =
+  "\{d}/medaka.toml: nested manifest: the filesystem resolves it, so the loader reads it in place of /r/tls/medaka.toml for every entry below it"
+
+test "resolvedManifestFindings: a directory whose probe finds a manifest is a finding, the project root and a directory the probe does not find are not" = expectAll
+  [
+    expectEqual
+      (map resolvedAt ["/r/tls/lib", "/r/tls/test/deep"])
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/u.mdk", "/r/tls/test", "/r/tls/test/deep"]
+        [
+          ("/r/tls/lib", True),
+          ("/r/tls/lib/u.mdk", False),
+          ("/r/tls/test", False),
+          ("/r/tls/test/deep", True),
+        ]),
+    expectEqual
+      []
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/u.mdk"]
+        [("/r/tls/lib", False), ("/r/tls/lib/u.mdk", False)]),
+    expectEqual
+      []
+      (resolvedManifestFindings "/r/tls" ["/r/tls/lib"] [("/r/tls", True)]),
+    expectEqual [] (resolvedManifestFindings "/r/tls" [] []),
+  ]
+
+test "resolvedManifestFindings: a directory the name form already refuses is not refused twice, one the name form does not see is" = expectAll
+  [
+    expectEqual
+      []
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/Medaka.toml"]
+        [("/r/tls/lib", True)]),
+    expectEqual
+      []
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/medaka.toml"]
+        [("/r/tls/lib", True)]),
+    expectEqual
+      [resolvedAt "/r/tls/lib"]
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/meda​ka.toml"]
+        [("/r/tls/lib", True)]),
+    expectEqual
+      [resolvedAt "/r/tls/lib"]
+      (resolvedManifestFindings
+        "/r/tls"
+        ["/r/tls/lib", "/r/tls/lib/old/Medaka.toml"]
+        [("/r/tls/lib", True)]),
   ]
