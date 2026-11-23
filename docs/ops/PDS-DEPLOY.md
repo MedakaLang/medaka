@@ -1259,14 +1259,71 @@ steps; start the server without --did and --handle`), and no secret.
 **What has and has not been run.** The verb is graded by `pds/test/layout_upgrade_test.mdk`
 over a copy of `pds/fixtures/layout1/`, a layout-1 directory written by the
 layout-1 binary with test-only secrets: straight through, and interrupted after
-every step and re-run, both reaching the same tree. It has **not** been run against
-a live box's data directory; the first live run is the operator's, and a rehearsal
-on a copy of the live directory (which needs the live signing key, so it is the
-operator's to make) is the step to take before it.
+every step and re-run, both reaching the same tree. `pds/test/upgrade_layout_e2e.sh`
+runs the built binary over the same fixtures, killed at every step. The
+rehearsal script `pds/tools/rehearse_upgrade.sh` (step 5 below) has been run
+over the fixture and over a store of 1,000 records written by the layout-1
+binary. Nothing has been run against a live box's data directory; the first run
+on it is the operator's, after the rehearsal on a copy.
 
-**Procedure**, from `/opt/pds`, as root unless a line says `runuser`:
+**Stop conditions.** Stop, and leave the service stopped, on: any refusal of
+`--plan`; a non-zero exit from the rehearsal script or from the verb; a
+`rehearse: FAIL` line; a recorded value in step 10 that differs. A refusal is
+read in "What the refusal messages mean" below. A verb that exited non-zero
+after its first write is resumable: fix what it names and run it again (a
+re-run converges). If the live `--plan` refuses, nothing was written: repoint
+`current` at the old release (step 6) and start the service as it was.
 
-1. **Stop the service, and take a backup.** The backup is the rollback.
+**Procedure**, from `/opt/pds`, as root unless a line says `runuser`. The old
+release stays installed throughout: the remedy for a staged event-log entry
+and the rollback both need the old binary.
+
+1. **Stage the new release; repoint nothing.** Build from a clean checkout,
+   with `--stamp-build`, into its own directory ("Versioned releases and
+   rollback"):
+
+   ```sh
+   STAMP=$(git rev-parse --short=9 HEAD)
+   mkdir -p /opt/pds/releases/$STAMP
+   ./medaka build pds/serve.mdk -o /opt/pds/releases/$STAMP/pdsd --stamp-build
+   /opt/pds/releases/$STAMP/pdsd --version   # must not say -dirty
+   readlink /opt/pds/current                 # still the OLD release
+   ```
+
+   A `-dirty` stamp means the checkout was not clean: the rehearsal script
+   refuses it, and so should you.
+
+2. **Record the values the upgrade must not change**, with the service still
+   running. After step 10 compares them.
+
+   ```sh
+   readlink /opt/pds/current; /opt/pds/current/pdsd --version
+   curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getLatestCommit?did=<did>'   # head rev
+   curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.repo.describeRepo?repo=<did>'     # handle
+   cat /opt/pds/data/events/.last                                                     # last event sequence
+   journalctl -u pds -b --no-pager | grep 'serve: session-token secret' | tail -n 1
+   journalctl -u pds -b --no-pager | grep 'serve: stats' | tail -n 1
+   ```
+
+   The journal lines are the secret's source
+   (`serve: session-token secret: secrets/token.hex` or
+   `data/session-secret`) and `serve: stats … rev=… blocks=… blobs=…`. For the
+   number of records, page `com.atproto.repo.listRecords` (`limit=100`, until
+   no cursor) for each collection `describeRepo` lists, as the rehearsal does.
+
+3. **Pause the timers for the window**, and restore both in step 11.
+   `pds-backup.timer` (daily, 04:00) stops and restarts the service, and
+   `pds-healthping.timer` pings an external service that alerts when pings
+   stop; a start in the middle of the upgrade is refused by design, so this is
+   noise rather than damage, but it would also leave a confusing archive.
+
+   ```sh
+   systemctl stop pds-backup.timer pds-healthping.timer
+   ```
+
+   Silence or extend the external dead-man's switch for the window yourself.
+
+4. **Stop the service, and take a backup.** The backup is the rollback.
 
    ```sh
    systemctl stop pds
@@ -1274,9 +1331,49 @@ operator's to make) is the step to take before it.
    ```
 
    `-p` keeps the `0600` modes. Check the archive lists `secrets/key.hex` and
-   `data/head` before going on.
+   `data/head` before going on. Then check the key has one name:
+   `stat -c %h /opt/pds/secrets/key.hex` must print `1`. The verb moves the
+   key by rename, so a hard link to it made elsewhere (a `cp -l`, a snapshot
+   tool) would survive as a second readable copy, and the verb cannot see a
+   link count; remove such a link before going on.
 
-2. **Delete `secrets/password` if it is still there**, and
+5. **Rehearse on a copy.** The rehearsal runs the old binary, the plan, the
+   upgrade, the new binary, the same reads through both, one write and a
+   restart, and a rollback drill, over a copy of the directory. It needs the
+   account's password, in a file only you can read, for the one write. Make the
+   copy from the archive, in a `0700` directory outside `/opt/pds`, from the
+   checkout the new binary was built from:
+
+   ```sh
+   RH=$(mktemp -d /var/tmp/pds-copy.XXXXXX)
+   tar -xpf /backup/pds-pre-accounts-<stamp>.tar -C "$RH"
+   sh pds/tools/rehearse_upgrade.sh --copy "$RH" \
+     --old /opt/pds/releases/<old-stamp>/pdsd --new /opt/pds/releases/$STAMP/pdsd \
+     --hostname <hostname> --did <did> --handle <handle> --password-file <file, mode 0600>
+   rm -rf "$RH"
+   ```
+
+   It prints each step as `rehearse: step N: …`, and the last line must be
+   `rehearse: PASS`. The `data directory lock: reclaimed after 3s with no
+   heartbeat from the previous holder` lines in it are expected: a stopped
+   server leaves its lock and the next start waits 3 seconds and takes it. The
+   script refuses a copy under `/opt/pds`, a link, a `-dirty` binary, and
+   anything but an ephemeral port on `127.0.0.1` (relay off, checked from the
+   server's own config line before the first request); it never prints the key,
+   the password or a token, kills every server it started, and removes its work
+   directory (`0700`, under `/var/tmp`). Nothing about the copy ever listens on
+   a public interface. Remove the password file afterwards. Its last steps show
+   the remedy before you need it: the old binary over the upgraded directory
+   refuses and says why, and restoring the untouched copy makes it serve again.
+
+6. **Install the new release, now that the verb has passed on a copy.**
+   This is the first change to anything live. Keep the old release directory.
+
+   ```sh
+   ln -sfn /opt/pds/releases/$STAMP /opt/pds/current
+   ```
+
+7. **Delete `secrets/password` if it is still there**, and
    `secrets/accounts/<did>/password` too. The verb refuses a directory that
    still has the password beside the credential at either path (the same rule
    `serve` has), and a directory with no `credential` at all, because a
@@ -1287,7 +1384,7 @@ operator's to make) is the step to take before it.
    test -f data/credential && rm -f secrets/password secrets/accounts/<did>/password
    ```
 
-3. **Plan, then run the verb as the service account.** `--plan` is the first
+8. **Plan, then run the verb as the service account.** `--plan` is the first
    command: it makes every refusal the run makes before its lock and prints
    the steps instead of taking them, so nothing is written, not even the lock
    (the tree is byte-identical afterwards), and it prints no secret. It exits 0
@@ -1330,23 +1427,31 @@ operator's to make) is the step to take before it.
    `--handle` is **not** checked against anything: the verb writes whatever it
    is given into `data/accounts/<did>/handle`, and the server answers to that
    handle from the next start, logins included. Copy it from the handle the
-   live server answers to (`describeRepo`'s `handle`), not from memory.
-   `--hostname` is required, and is the `--hostname` the new unit (step 4)
-   passes, exactly as the unit spells it: a `did:web` DID whose host is that
-   hostname in different case is refused, as the start refuses it.
+   live server answers to (`describeRepo`'s `handle`, recorded in step 2), not
+   from memory. `--hostname` is required, and is the `--hostname` the new unit
+   (step 9) passes, exactly as the unit spells it: a `did:web` DID whose host
+   is that hostname in different case is refused, as the start refuses it.
+   Run it with `umask 077`: the verb creates the four directories of the new
+   layout (`data/accounts/`, `data/accounts/<did>/`, `secrets/accounts/`,
+   `secrets/accounts/<did>/`) with the process's umask, and under a looser one
+   they are made `0755`.
 
    ```sh
-   cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd upgrade-layout \
-     --did <did> --handle <handle> --hostname <hostname>
+   cd /opt/pds && runuser -u pds -- sh -c 'umask 077 && exec /opt/pds/current/pdsd upgrade-layout --did "$1" --handle "$2" --hostname "$3"' sh <did> <handle> <hostname>
    ```
 
-   It ends with `upgrade-layout: upgraded data/ to layout 2 in <n> steps; start
-   the server without --did and --handle`. Run it again and it answers
-   `upgrade-layout: data/ is already layout 2; nothing to do` and writes
-   nothing. `--force-lock` takes the lock without waiting for a heartbeat that
-   stopped; use it only for a lock a dead server left behind.
+   After a stopped server it prints `upgrade-layout: data directory lock:
+   reclaimed after 3s with no heartbeat from the previous holder`: expected,
+   not an error. It ends with `upgrade-layout: upgraded data/ to layout 2 in
+   <n> steps; start the server without --did and --handle`. Run it again and it
+   answers `upgrade-layout: data/ is already layout 2; nothing to do` and
+   writes nothing. `--force-lock` takes the lock without waiting for a
+   heartbeat that stopped; use it only for a lock a dead server left behind.
+   A symbolic link among the account's entries, or at the key, is refused by
+   name (a file or directory must be there): remove the link and copy the real
+   thing to its path (`cp -pR`, keeping `0600` on a file), then run again.
 
-4. **Install the new unit**, `pds/pds.service`, replacing its placeholders as
+9. **Install the new unit**, `pds/pds.service`, replacing its placeholders as
    step 6 of "Procedure" says. It passes `--hostname`, `--port` and
    `--trusted-proxy` and **no** `--did` or `--handle`: a start that is given
    either without `--init` is refused. Then:
@@ -1355,33 +1460,51 @@ operator's to make) is the step to take before it.
    systemctl daemon-reload && systemctl start pds
    ```
 
-5. **Verify**, once `serve: listening on` is in the journal (see "Versioned
-   releases and rollback" for how long to wait):
+   The first start prints the same `reclaimed after 3s` lock line.
 
-   ```sh
-   curl -sS -H 'Host: <handle>' http://127.0.0.1:8080/.well-known/atproto-did   # prints <did>
-   journalctl -u pds -n 40 --no-pager | grep -E 'serve: (config|event log|stats)'
-   ```
+10. **Verify, and compare with step 2**, once `serve: listening on` is in the
+    journal (see "Versioned releases and rollback" for how long to wait):
 
-   The config line reads `serve: config accounts=1 hostname=… data=… bind=…`.
-   The stats lines are one server line, `serve: stats active=… unframed=…
-   subscriptions=… accounts=1`, then one per account,
-   `serve: stats account did=<did> rev=… blocks=… blobs=…`; the `rev=` is the
-   one the account had before the upgrade (compare it with the head
-   `com.atproto.sync.getLatestCommit` answered then). Expect `serve: event log
-   recovery: settled` and **no** new `#identity`, `#account`, `#commit` or
-   `#sync` events: the event log's last sequence is the same as before (the
-   rehearsal over the test-only fixture showed exactly that: five entries
-   before and after, the next write sequence 6). A saved session still
-   refreshes, because the credential and the sessions moved with the account
-   and the session-token secret stayed where it was.
+    ```sh
+    curl -sS -H 'Host: <handle>' http://127.0.0.1:8080/.well-known/atproto-did   # prints <did>
+    journalctl -u pds -n 40 --no-pager | grep -E 'serve: (config|event log|stats|session-token)'
+    readlink /opt/pds/current; /opt/pds/current/pdsd --version                   # the new stamp
+    curl -sS 'http://127.0.0.1:8080/xrpc/com.atproto.sync.getLatestCommit?did=<did>'
+    cat /opt/pds/data/events/.last
+    ```
 
-**Rollback.** The backup is the only rollback; the verb has no inverse. Stop
-the service, move the upgraded `data/` and `secrets/` aside, restore the
-archive over `/opt/pds`, and reinstall the previous binary and unit (the
-layout-1 unit passes `--did` and `--handle`), as "Versioned releases and
-rollback" describes. Writes made after the upgrade are in the moved-aside
-directories, not the restored ones.
+    The config line reads `serve: config accounts=1 hostname=… data=… bind=…`.
+    The stats lines are one server line, `serve: stats active=…
+    unframed=… subscriptions=… accounts=1`, then one per account,
+    `serve: stats account did=<did> rev=… blocks=… blobs=…`. Compare each
+    value you recorded: the head rev, `blocks` and `blobs` are equal; the
+    handle is equal; the `serve: session-token secret:` line is the same line;
+    the last event sequence is the same; the number of records is equal; the
+    version stamp and `readlink` name the new release. Expect `serve: event log
+    recovery: settled` and **no** new `#identity`, `#account`, `#commit` or
+    `#sync` events (the rehearsal over the test-only fixture showed exactly
+    that: five entries before and after, the next write sequence 6). A saved
+    session still refreshes, because the credential and the sessions moved with
+    the account and the session-token secret stayed where it was.
+
+11. **Restore the timers**, and the external dead-man's switch:
+
+    ```sh
+    systemctl start pds-backup.timer pds-healthping.timer
+    ```
+
+    Keep the old release directory, and the backup, until the new server has
+    served for a while: both are the rollback.
+
+**Rollback.** The backup is the only rollback for the data; the verb has no
+inverse. Stop the service, move the upgraded `data/` and `secrets/` aside,
+restore the archive over `/opt/pds`, repoint `current` at the old release
+(`ln -sfn /opt/pds/releases/<old-stamp> /opt/pds/current`) and reinstall the
+previous unit (the layout-1 unit passes `--did` and `--handle`), as "Versioned
+releases and rollback" describes. Writes made after the upgrade are in the
+moved-aside directories, not the restored ones. The old binary refuses the
+upgraded directory (`serve: unreadable signing key secrets/key.hex`); step 5's
+drill shows it.
 
 **What the refusal messages mean.** Every refusal below happens before the
 lock is taken or before anything is written, and leaves the directory byte for
@@ -1399,13 +1522,13 @@ byte as it was.
 | ``upgrade-layout: step `…` failed: …. Run again to finish: every step is resumable`` | A step failed after the first write (a full disk, a read-only mount, a directory where a staged file was). The message names the step and its path. | Fix what it names, then run the verb again: a re-run plans only what is left. |
 | `upgrade-layout: … stopped before the next write. Run again once the other process is gone: …` | Another process took over the lock between two steps. | Find that process and stop it, then run the verb again. |
 | `upgrade-layout --plan: --force-lock takes the data directory's lock, which --plan neither takes nor reads: …` | `--plan` and `--force-lock` were given together. | Drop `--force-lock`. |
-| `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the layout-1 server once and stop it, so its recovery settles the entry, then run the verb. |
+| `upgrade-layout:` a staged event-log entry, or a lost event-log pointer | The last write did not finish. | Start the OLD release's binary once over the directory (`/opt/pds/releases/<old-stamp>/pdsd --did <did> --handle <handle> --hostname <hostname>`, which stays installed for this) and stop it, so its recovery settles the entry, then run the verb. |
 | `upgrade-layout: secrets/password is still present beside the credential` | See step 2. | Delete `secrets/password`. |
 | `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
 | `upgrade-layout:` an entry both at the top of `data/` and in the account's directory, or a key at both paths or neither | Two copies of one thing: someone moved a file by hand. | Decide which is the live one, move the other away, run the verb again. |
 | `upgrade-layout:` a `--did` that is not the one an earlier interrupted run used | The first run named another account. | Re-run with the DID the first run was given. |
-| `upgrade-layout: data/<entry> is a symbolic link, …` | One of the six entries is a link. The verb moves entries by rename, which would move the link and not what it points to. | Put the entry itself in place of the link (`cp -a` its target over it, keeping mode `0600` for a file), then run the verb again. |
-| `upgrade-layout: the signing key cannot be read as the next start reads it: …` | `secrets/key.hex` is a link, a fifo or a directory, or cannot be examined. | Put the key file itself at `secrets/key.hex`, mode `0600`. |
+| `upgrade-layout: data/<entry> is a symbolic link, …` | One of the six entries is a link. The verb moves entries by rename, which would move the link and not what it points to. | Remove the link and copy the entry itself to its path (`cp -pR <target> <path>`, keeping mode `0600` for a file), then run the verb again. `cp` onto the link itself would copy the target onto itself. |
+| `upgrade-layout: the signing key cannot be read as the next start reads it: …` | `secrets/key.hex` is a link, a fifo or a directory, or cannot be examined. | Remove the link and copy the key file itself to `secrets/key.hex` (`cp -p`), mode `0600`. |
 | `upgrade-layout: data/<name>.tmp is a directory where an interrupted replace leaves a staged file, …` | A directory where the residue of an interrupted write belongs. | Move it aside, then run the verb again. |
 | `upgrade-layout: the next start would refuse the account's credential` (or blobs, preferences, sessions, or the session-token secret) `: …` | The new binary would refuse the start; the layout-1 binary refuses the same. | Fix what the message names (usually a mode: `chmod 0600`), then run the verb again. |
 | `upgrade-layout: secrets/accounts/<did>/password is present beside the credential, …` | A password left at the account's own path. | Delete it. |
