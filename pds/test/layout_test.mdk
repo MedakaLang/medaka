@@ -64,6 +64,7 @@ import shell.layout.{
   keyFileIn,
   listingRefusalMessage,
   passwordBeside,
+  readHexBytes,
   readIfPresent,
   readLayout,
   stageBundleDirs,
@@ -744,6 +745,17 @@ test "readIfPresent answers a file's text, None for a name the listing lacks, an
     expectErrContains "\{dir}/dangling: unreadable" (do
       () <- run "ln" ["-s", "../nowhere", "\{dir}/dangling"]
       discard (readIfPresent (dataDirAt dir) "dangling")),
+  ])
+
+test "readHexBytes refuses a fifo at the owner-only mode before opening it, and reads the regular file beside it" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Err
+      "session-token secret \{dir}/fifo is not a regular file (a fifo, a socket or a device), and reading it would block or fail; remove it") (do
+      () <- run "mkfifo" ["-m", "600", "\{dir}/fifo"]
+      discard (readHexBytes "session-token secret" "\{dir}/fifo")),
+    expectEqual (Ok "00ff") (do
+      () <- writeFileMode "\{dir}/file" 384 "00ff\n"
+      map encode (readHexBytes "session-token secret" "\{dir}/file")),
   ])
 
 test "exportsStateIn is ready at 0700 and narrower, over at a wider mode, and absent for a name that is not a directory" = expectInScratch
