@@ -1,0 +1,1146 @@
+# GitLab CI for Medaka: a port of .github/workflows/ci.yml, which stays the reference.
+#
+# ROLE. GitHub is the primary home. This is the interim host while the GitHub org is flagged,
+# so everything here must be mergeable back:
+#   - GitLab `main` stays a descendant of GitHub's `main`: no force-pushes, no rewritten history.
+#   - The CI lives only in .gitlab-ci.yml and .gitlab/ci/; nothing else in the tree knows about it.
+#   - Issue numbers in commit messages and MR descriptions are GitHub's. Write them as
+#     MedakaLang/medaka#N, so GitLab does not auto-link a bare #N to its own numbering.
+#
+# LANDING A CHANGE needs no API token: push a branch with push options, e.g.
+#   git push -o merge_request.create -o merge_request.target=main \
+#            -o merge_request.merge_when_pipeline_succeeds -o merge_request.remove_source_branch <branch>
+#
+# PROJECT SETTINGS this file assumes (Settings > Merge requests; not expressible in code):
+#   merged results pipelines + merge trains enabled, and "Pipelines must succeed". `detect`
+#   narrows a merge-request pipeline to the gates the diff touches; the merge-train pipeline then
+#   runs the full compiler suite on the merged tree, which is what makes that narrowing safe.
+#   Without trains, the MR pipeline is the only check before merge.
+#   The nightly jobs need a pipeline SCHEDULE (CI/CD > Schedules; GitHub's cron was `17 7 * * *`).
+#   Pipeline variables are restricted on this project, so NIGHTLY=1 cannot be set from a push
+#   or a web run until "Minimum role to use pipeline variables" is loosened.
+#
+# SHAPE: image -> detect -> seed-health -> build (binary, once) -> oracles (multicall, once) ->
+# every other job takes those as artifacts, exactly like the GitHub `build:` / `oracles:` jobs.
+# More in .gitlab/ci/: macos.yml, nightly.yml, release.yml. NOT ported: the nightly jobs that read
+# the GitHub issue tracker or Actions history (must-fail-census, ci-shard-cost-drift,
+# gate-cost-autoadvance).
+#
+# Stage order is load-bearing: a job with `needs: []` would start before `build-image`
+# finishes on a pipeline that rebuilds the image. Root jobs here have no `needs:` and so
+# wait for the `image` stage; everything else chains through `needs:` from those.
+#
+# The `gates` matrix and the PATTERNS_gates_N variables were copied from the gates job in
+# .github/workflows/ci.yml (which `medaka gate ci` generates from test/gates.toml). They are not
+# regenerated automatically: when a gate's `shard` changes there, re-sync them here by hand.
+#
+# GitLab traps this file works around: a `parallel:matrix` job name carries EVERY matrix value, and
+# a name over 255 characters makes pipeline creation fail without an error (so patterns live in
+# per-shard variables, not in the matrix); and a push-option or web-run CI variable is rejected
+# the same silent way on a project that restricts pipeline variables.
+
+stages: [image, bootstrap, build, test]
+
+include:
+  - local: .gitlab/ci/macos.yml
+  - local: .gitlab/ci/nightly.yml
+  - local: .gitlab/ci/release.yml
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # A branch with an open MR already gets the MR pipeline; don't run both.
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
+
+variables:
+  # Bump when .gitlab/ci/Dockerfile changes; build-image pushes this tag.
+  IMAGE_TAG: v2
+  GIT_DEPTH: "20"
+  LC_ALL: C.UTF-8
+  RUNNER_TEMP: /tmp/runner
+  CC: /usr/lib/llvm-21/bin/clang
+  MEDAKA_LLVM_BINDIR: /usr/lib/llvm-21/bin
+
+default:
+  image: $CI_REGISTRY_IMAGE/ci:$IMAGE_TAG
+  interruptible: true
+
+# Per-commit jobs: not run by a nightly (schedule / NIGHTLY) pipeline, which has its own.
+.ci:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $NIGHTLY == "1"
+      when: never
+    - when: on_success
+
+# The heavy jobs run automatically on the default branch and on merge requests (including
+# merge-train entries); any other branch pipeline gets them as a manual click, so a scratch
+# branch does not spend ~8 shards of compute minutes.
+.heavy:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $NIGHTLY == "1"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    - when: manual
+      allow_failure: true
+
+.medium:
+  tags: [saas-linux-medium-amd64]
+
+# Put the ./medaka that `build` made in place and prove it came from THIS checkout.
+# Mirrors .github/actions/setup-medaka `binary: artifact`: producer and consumer are the
+# same SHA in the same pipeline, so the stamp is equal by construction, and this asserts
+# it rather than assuming it.
+# Exit 0 early when detect says this job has nothing to do. Unset variables (detect failed or
+# did not run, e.g. a nightly pipeline) mean RUN: the check only ever narrows on positive evidence.
+.detect-gate:
+  before_script:
+    - |
+      if [ "${DOCS_ONLY:-false}" = "true" ]; then
+        echo "detect: docs-only change, so this job would run nothing. Skipping (reports success)."
+        exit 0
+      fi
+      if [ -n "${RUN_IF_ANY:-}" ]; then
+        run=0
+        for k in $RUN_IF_ANY; do
+          eval "v=\"\${$k:-true}\""
+          if [ "$v" = "true" ]; then run=1; fi
+        done
+        if [ "$run" = 0 ]; then
+          echo "detect: none of [$RUN_IF_ANY] changed in this diff. Skipping (reports success)."
+          exit 0
+        fi
+      fi
+
+.binary-core:
+  before_script:
+    - export PATH="$MEDAKA_LLVM_BINDIR:$PATH"
+    - mkdir -p "$RUNNER_TEMP"
+    - chmod +x ./medaka ./medaka_emitter
+    - |
+      set -eu
+      sed -n '/^hash_stream() {/,/^}/p; /^toolchain_fingerprint() {/,/^}/p; /^toolchain_matches() {/,/^}/p' \
+        test/build_native_medaka.sh > "$RUNNER_TEMP/toolchain-provenance.sh"
+      . "$RUNNER_TEMP/toolchain-provenance.sh"
+      HASH_KIND=sha256sum
+      PCG_BIN="$MEDAKA_LLVM_BINDIR"
+      PCG_NEED_LLD=1
+      FP_TOOLCHAIN="$(toolchain_fingerprint)"
+      for stamp in .medaka/emitter-toolchain.srcstamp .medaka/cli-toolchain.srcstamp; do
+        toolchain_matches "$stamp" || { echo "ERROR: $stamp is missing or differs from the installed toolchain."; exit 1; }
+      done
+      printf 'main = println 1928\n' > "$RUNNER_TEMP/artifact_probe.mdk"
+      MEDAKA_STRICT=1 ./medaka run "$RUNNER_TEMP/artifact_probe.mdk"
+      stamped="$(cat .medaka_emitter.srcstamp)"
+      fp_entry="$(sed -n 's/^FP_ENTRY="\(.*\)"$/\1/p' test/build_native_medaka.sh)"
+      fp_roots="$(sed -n 's/^FP_ROOTS="\(.*\)"$/\1/p' test/build_native_medaka.sh)"
+      if [ -z "$fp_entry" ] || [ -z "$fp_roots" ]; then
+        echo "ERROR: could not read FP_ENTRY/FP_ROOTS from test/build_native_medaka.sh."; exit 1
+      fi
+      if grep -q '^[[:space:]]*\[dependencies\]' compiler/medaka.toml 2>/dev/null; then
+        closure="$(find compiler -name '*.mdk' -not -name '*_test.mdk' -print)"
+      else
+        closure="$(awk -v entry="$fp_entry" -v roots="$fp_roots" -f test/emitter_source_set.awk /dev/null)" || {
+          echo "ERROR: test/emitter_source_set.awk could not walk $fp_entry."; exit 1; }
+      fi
+      live="$( { printf '%s\n' "$closure"; \
+                 find stdlib -name '*.mdk' -not -name '*_test.mdk' -print; \
+                 find runtime \( -name '*.c' -o -name '*.h' \) -print; } \
+               | LC_ALL=C sort -u \
+               | while IFS= read -r f; do printf '%s\n' "$f"; cat "$f"; done \
+               | sha256sum | cut -d' ' -f1 )"
+      if [ "$stamped" != "$live" ]; then
+        echo "ERROR: .medaka_emitter.srcstamp ($stamped) does not describe this checkout ($live)."; exit 1
+      fi
+      echo "artifact provenance OK: emitter stamp matches this checkout ($stamped)"
+      set +u
+    # core.mdki/.mdke/.mdkd are gitignored and derived, so re-derive rather than ship.
+    - ./medaka interface write stdlib/core.mdk
+    - ./medaka interface verify stdlib/core.mdk
+
+.binary:
+  before_script:
+    - !reference [.detect-gate, before_script]
+    - !reference [.binary-core, before_script]
+
+# ── toolchain image ───────────────────────────────────────────────────────────
+build-image:
+  stage: image
+  image: docker:27
+  services: [docker:27-dind]
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs"
+  interruptible: false
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" || $NIGHTLY == "1"
+      when: never
+    # Compared to main, not to the previous commit: a brand-new branch otherwise always counts
+    # as changed and rebuilds the image. An MR that edits the Dockerfile builds (and bumps)
+    # IMAGE_TAG before it merges, so main never needs to rebuild it.
+    - changes:
+        paths: [.gitlab/ci/Dockerfile]
+        compare_to: refs/heads/main
+    - when: manual
+      allow_failure: true
+  before_script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+  script:
+    - docker build -t "$CI_REGISTRY_IMAGE/ci:$IMAGE_TAG" -f .gitlab/ci/Dockerfile .gitlab/ci
+    - docker push "$CI_REGISTRY_IMAGE/ci:$IMAGE_TAG"
+
+# ── checks that need no compiler ──────────────────────────────────────────────
+soundness:
+  stage: test
+  extends: .ci
+  timeout: 15 minutes
+  script:
+    - sh test/check_doc_links.sh
+    - sh test/check_agent_doc_symbols.sh
+    - sh test/check_spec_clause_labels.sh
+    - sh test/check_no_banned_oracle_cmd.sh
+    - sh test/check_recursive_shell_interpreter.sh
+    - sh test/check_mutation_transaction.sh
+    - sh test/check_keyword_sync.sh
+    - sh test/gen_docs_index.sh
+    - git diff --exit-code -- docs/README.md
+
+gate-cost:
+  stage: test
+  extends: .ci
+  timeout: 10 minutes
+  script:
+    - sh test/diff_compiler_gate_cost.sh
+
+# ── detect: what does this diff touch? (port of ci.yml's `detect`) ─────────────
+# The three scripts below are ci.yml's own, extracted verbatim; only the GitHub inputs differ
+# (the event, the base/head shas, and where `$GITHUB_OUTPUT` points). A merge request is a
+# `pull_request`, a merge-train entry is a `merge_group`, anything else is a full run.
+# Downstream jobs read the result and exit 0 when it says they have nothing to do. A missing or
+# failed detect widens to the full suite, never narrows: allow_failure + unset variables.
+detect:
+  stage: bootstrap
+  extends: .ci
+  allow_failure: true
+  timeout: 10 minutes
+  variables:
+    GIT_DEPTH: "50"
+  script:
+    - |
+      set -eu
+      mkdir -p ci-detect "$RUNNER_TEMP"
+      PR_BASE=""; PR_HEAD=""; MG_BASE=""; MG_HEAD=""; MG_REF=""; GH_SHA="$CI_COMMIT_SHA"
+      if [ "${CI_MERGE_REQUEST_EVENT_TYPE:-}" = "merge_train" ]; then
+        EVENT=merge_group; MG_HEAD="$CI_COMMIT_SHA"; MG_BASE="$(git rev-parse "$CI_COMMIT_SHA^1")"
+      elif [ -n "${CI_MERGE_REQUEST_IID:-}" ]; then
+        EVENT=pull_request; PR_BASE="$CI_MERGE_REQUEST_DIFF_BASE_SHA"; PR_HEAD="$CI_COMMIT_SHA"
+      else
+        EVENT=push
+      fi
+      echo "detect: event=$EVENT base=$PR_BASE$MG_BASE head=$PR_HEAD$MG_HEAD"
+      export EVENT PR_BASE PR_HEAD MG_BASE MG_HEAD MG_REF GH_SHA
+      : > ci-detect/classify.out; : > ci-detect/gateset.out; : > ci-detect/reach.out
+      GITHUB_OUTPUT="$PWD/ci-detect/classify.out" bash -eo pipefail -s <<'DETECT_CLASSIFY'
+      set -u
+      event="$EVENT"
+      # Consumed by `gateset` below; created unconditionally so that step never
+      # has to distinguish "no non-docs files" from "the classifier bailed early".
+      : > "$RUNNER_TEMP/changed.txt"
+      : > "$RUNNER_TEMP/nondocs.txt"
+
+      # #1931/#1932. EVERY conservative early exit below must publish ALL FIVE outputs,
+      # not just docs_only. An output a consuming step's `if:` reads and `detect`
+      # never wrote comes back as the EMPTY STRING, which is falsy — so omitting one
+      # here would silently SKIP the heavy steps on push, on merge_group, and on
+      # every diff this step could not resolve. That is the one direction this
+      # classifier is never allowed to fail in.
+      # #2179 made this reachable TWICE on one run (the merge_group arm below
+      # publishes up front and then keeps going), and a repeated key in
+      # $GITHUB_OUTPUT is last-wins — harmless here only because the values are
+      # identical. Guarded anyway: "published once" is the property, not "the
+      # duplicate happens to agree".
+      published=false
+      full_run() {
+        [ "$published" = "false" ] || return 0
+        published=true
+        {
+          echo "docs_only=false"
+          echo "compiler_touched=true"
+          echo "wasm_corpora=true"
+          echo "inlang_corpora=true"
+          echo "soundness_corpora=true"
+        } >> "$GITHUB_OUTPUT"
+      }
+
+      # #2179. `merge_group` keeps EVERY output above at its full-run value —
+      # docs_only=false and all four escape lists true, exactly as before — but
+      # still needs `changed.txt`, because the `reach` step below derives the
+      # library-project scoping from it. So this arm publishes the full-run
+      # outputs and then FALLS THROUGH to the diff resolution instead of
+      # exiting; the per-file classifier at the bottom is skipped (its `case`
+      # arms only feed outputs already pinned to their full-run values), and
+      # the final `>> "$GITHUB_OUTPUT"` block is skipped with it. Every other
+      # non-`pull_request` event keeps the unconditional early exit.
+      if [ "$event" = "merge_group" ]; then
+        full_run
+        echo "merge_group — the compiler suite runs FULL; resolving the diff only to scope LIBRARY-PROJECT gates (#2179)."
+        # `pull_request.{base,head}.sha` are long-standing documented fields;
+        # the `merge_group` payload's are NOT enumerated in GitHub's webhook
+        # docs, so this must not DEPEND on their names. Same fallback ladder,
+        # and the same measurement, as the gate-budget override step at the
+        # bottom of this file: `github.sha` IS the queue's auto-merge commit,
+        # and the queue branch is `gh-readonly-queue/<base>/pr-<N>-<base-sha>`,
+        # so the base is recoverable from the ref when the field is not.
+        head="$MG_HEAD"
+        [ -n "$head" ] || head="$GH_SHA"
+        base="$MG_BASE"
+        if [ -z "$base" ]; then
+          cand="${MG_REF##*-}"
+          case "$cand" in
+            [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) base="$cand" ;;
+            *) base="" ;;
+          esac
+        fi
+      elif [ "$event" != "pull_request" ]; then
+        full_run
+        echo "not a pull_request event ($event) — running the full suite."
+        exit 0
+      else
+        base="$PR_BASE"
+        head="$PR_HEAD"
+      fi
+
+      # Leaving `changed.txt` EMPTY is the fail-open signal every consumer
+      # already reads (`gateset` full()s on it, and so does `reach`), so an
+      # unresolvable merge_group base/head widens rather than narrows.
+      if [ -z "$base" ] || [ -z "$head" ]; then
+        echo "could not resolve base/head for '$event' — leaving changed.txt empty (every consumer widens to the full suite)."
+        exit 0
+      fi
+
+      git cat-file -e "$base" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base" 2>/dev/null || true
+      git cat-file -e "$head" 2>/dev/null || git fetch --no-tags --depth=1 origin "$head" 2>/dev/null || true
+
+      if ! git cat-file -e "$base" 2>/dev/null || ! git cat-file -e "$head" 2>/dev/null; then
+        full_run
+        echo "could not resolve base/head commits locally — running the full suite (conservative default)."
+        exit 0
+      fi
+
+      changed="$(git diff --name-only "$base" "$head" || true)"
+      if [ -z "$changed" ]; then
+        full_run
+        echo "no changed files resolved — running the full suite (conservative default)."
+        exit 0
+      fi
+
+      echo "changed files:"
+      printf '%s\n' "$changed"
+
+      # See the job header for why this is an ALLOWLIST, not a **.md denylist.
+      printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
+
+      # #2179. STOP HERE on merge_group. `changed.txt` is the only thing that
+      # arm wants; the classifier below exists solely to compute docs_only and
+      # the four escape lists, all of which `full_run` has already pinned to
+      # their full-run values for this event. Running it would let a docs-only
+      # queue entry publish docs_only=true and SKIP the heavy jobs — a
+      # behaviour change nobody asked for, and the opposite of what the queue
+      # is for.
+      if [ "$event" = "merge_group" ]; then
+        echo "merge_group — $(printf '%s\n' "$changed" | grep -c .) changed file(s) recorded for project scoping; every classifier output stays at its full-run value."
+        exit 0
+      fi
+
+      docs_only=true
+      # #1931 — see the job `outputs:` block for what each of these means and why
+      # the build-closure predicate stays narrow while the escape lists stay
+      # per-job. All three start false and are raised by the second `case` below.
+      compiler_touched=false
+      wasm_corpora=false
+      inlang_corpora=false
+      soundness_corpora=false
+
+      # ONE classifier, TWO consumers: `docs_only` answers "is EVERY changed file
+      # prose?"; `gateset` below asks "is THIS file prose?" of the same allowlist,
+      # so every "not prose" arm also names the file rather than keeping a second
+      # list that could drift from this one.
+      nondoc() { docs_only=false; printf '%s\n' "$1" >> "$RUNNER_TEMP/nondocs.txt"; }
+
+      while IFS= read -r f; do
+        if [ -z "$f" ]; then
+          continue
+        fi
+        # PROSE-ALLOWLIST:BEGIN — the ONLY copy of this classifier that runs in
+        # CI. `compiler/tools/gate_cmd.mdk`'s `isProsePath` is a second,
+        # hand-written copy of the SAME allowlist (it is what `medaka gate
+        # explain` answers layer 1b with, and preflight-side callers read).
+        # `test/diff_compiler_prose_classifier.sh` (#2200) extracts the block
+        # between these two markers, RUNS it over a probe corpus, and diffs the
+        # verdicts against `medaka gate explain --prose` — so the two copies can
+        # no longer drift silently. Keep the arms, the order, and the markers
+        # whole-line; edit either copy and that gate reds until both agree.
+        case "$f" in
+          # test/ is NEVER docs — this arm must stay first. See the job header.
+          test/*) nondoc "$f" ;;
+
+          # Syntax references, guide chapters and advanced-topic chapters are
+          # executable docs, not prose.
+          docs/spec/SYNTAX.md) nondoc "$f" ;;
+          compiler/DIAGNOSTIC-CODES-DESIGN.md) nondoc "$f" ;;
+          docs/guide/*.md) nondoc "$f" ;;
+          docs/advanced/*.md) nondoc "$f" ;;
+
+          docs/*) : ;;
+          LICENSE|LICENSE.*) : ;;
+
+          # Every other .md is prose. Scoped to the extension on purpose — see
+          # the job header for why a bare directory glob would be wrong.
+          *.md) : ;;
+
+          *) nondoc "$f" ;;
+        esac
+        # PROSE-ALLOWLIST:END
+
+        # #1931. A SECOND, INDEPENDENT question about the SAME file, in the same
+        # single pass. It is its own `case` on purpose: `case` fires only its first
+        # matching arm, and the prose allowlist above already claims `test/*` with
+        # its must-stay-first arm — so folding these arms into that block would make
+        # test/build_native_medaka.sh (build closure) and test/wasm/* (wasm corpus)
+        # unreachable. These arms are not `elif`s of the allowlist; both run for
+        # every changed file.
+        case "$f" in
+          # ── the build closure of `./medaka`, and NOTHING else (see `outputs:`).
+          # test/build_native_medaka.sh is the literal body of the `medaka` make
+          # target; bootstrap_from_seed.sh and refresh_seed.sh are the cold-start
+          # and re-mint halves of the same build.
+          compiler/*|stdlib/*|runtime/*) compiler_touched=true ;;
+          Makefile|test/build_native_medaka.sh|test/bootstrap_from_seed.sh|test/refresh_seed.sh)
+            compiler_touched=true ;;
+          # The workflow and the shared setup action decide HOW every job builds and
+          # provisions `./medaka`. A change to either must never be able to narrow
+          # itself out of the jobs it is changing.
+          .github/workflows/*|.github/actions/*|.gitlab-ci.yml|.gitlab/*) compiler_touched=true ;;
+        esac
+
+        # ── `wasm`'s own escape list. Derived by reading every gate the job
+        # invokes for paths outside compiler//stdlib/:
+        #   diff_sqlite.sh        -> sqlite/*_probe.mdk (which import sqlite/lib/*)
+        #   diff_gzip.sh          -> gzip/inflate_demo.mdk (imports gzip/lib/*)
+        #   diff_playground_input -> playground/{build_playground_wasm.sh,
+        #                            dev_compile_node.mjs,dist/playground.wasm},
+        #                            test/engine_fixtures/*, test/engine_value_pins/*
+        #   diff_wasm_typed.sh    -> test/llvm_fixtures/env_args_empty.mdk
+        #   the wasm gates + their oracle builder -> test/wasm/* (fixtures, run.js,
+        #                            build_wasm_oracle.sh, the gate scripts)
+        #   build_wasm_cmd.sh     -> test/build_cmd_test.mdk, test/build_wasm_cmd.sh
+        case "$f" in
+          sqlite/*|gzip/*|playground/*) wasm_corpora=true ;;
+          test/wasm/*|test/build_wasm_cmd.sh|test/build_cmd_test.mdk) wasm_corpora=true ;;
+          test/engine_fixtures/*|test/engine_value_pins/*|test/llvm_fixtures/*)
+            wasm_corpora=true ;;
+        esac
+
+        # ── `inlang`'s own escape list: `make test`'s first line is
+        # test/diff_compiler_ported.sh, which runs the test/ported/ corpus and reads
+        # test/CAPABILITY-EXCEPTIONS.txt. Its remaining lines are `medaka test` over
+        # compiler/ and stdlib/ files, already covered by compiler_touched, except
+        # that compiler/tools/lint_test.mdk also reads test/lint_internal_fixtures/.
+        # The guide page and its programs, and the two native tests the Makefile's
+        # test: target names for them, are not under compiler_touched, so they are
+        # listed here too.
+        case "$f" in
+          test/ported/*|test/diff_compiler_ported.sh|test/CAPABILITY-EXCEPTIONS.txt|test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/run_opcount_test.mdk)
+            inlang_corpora=true ;;
+        esac
+
+        # ── `compiler-soundness`'s own escape list. Derived by reading all five
+        # gates that job runs for paths outside compiler//stdlib//runtime/:
+        #   diff_compiler_must_fail.sh    -> test/must_fail_fixtures/*/ (the whole
+        #                                    corpus: claim.txt + the .mdk it runs)
+        #                                    and test/MUST-FAIL-NOT-PINNABLE.txt
+        #   typecheck_compiler_source.sh  -> test/registry_keying_ratchet.sh, which
+        #                                    it invokes (NOT a standalone gate — see
+        #                                    that script's header for why it rides
+        #                                    inside this one)
+        #   check_fingerprint_parity.sh   -> test/emitter_source_set.awk, the static
+        #                                    closure walker its arm 2 runs (arm 2's
+        #                                    other two inputs — build_native_medaka.sh
+        #                                    and compiler/entries/module_closure_probe.mdk,
+        #                                    which it builds — are already
+        #                                    compiler_touched; arm 1 diffs
+        #                                    build_native_medaka.sh against
+        #                                    compiler/driver/medaka_cli.mdk)
+        #   selfcompile_fixpoint.sh       -> nothing outside the closure (seed,
+        #                                    runtime, stdlib, compiler)
+        #   the oracle build              -> test/build_oracles.sh
+        # Plus each gate SCRIPT itself: editing a gate must run that gate.
+        case "$f" in
+          test/must_fail_fixtures/*|test/MUST-FAIL-NOT-PINNABLE.txt) soundness_corpora=true ;;
+          test/diff_compiler_must_fail.sh|test/check_fingerprint_parity.sh) soundness_corpora=true ;;
+          test/emitter_source_set.awk) soundness_corpora=true ;;
+          test/typecheck_compiler_source.sh|test/registry_keying_ratchet.sh) soundness_corpora=true ;;
+          test/arch_ratchet.sh|test/arch_goldens/*) soundness_corpora=true ;;
+          test/selfcompile_fixpoint.sh|test/build_oracles.sh) soundness_corpora=true ;;
+        esac
+      done < "$RUNNER_TEMP/changed.txt"
+
+      {
+        echo "docs_only=$docs_only"
+        echo "compiler_touched=$compiler_touched"
+        echo "wasm_corpora=$wasm_corpora"
+        echo "inlang_corpora=$inlang_corpora"
+        echo "soundness_corpora=$soundness_corpora"
+      } >> "$GITHUB_OUTPUT"
+      echo "classified: docs_only=$docs_only compiler_touched=$compiler_touched wasm_corpora=$wasm_corpora inlang_corpora=$inlang_corpora soundness_corpora=$soundness_corpora"
+      DETECT_CLASSIFY
+      GITHUB_OUTPUT="$PWD/ci-detect/gateset.out" bash -eo pipefail -s <<'DETECT_GATESET'
+      set -u
+      full() {
+        echo "narrow=false" >> "$GITHUB_OUTPUT"
+        echo "gates=" >> "$GITHUB_OUTPUT"
+        echo "oracle_key=full" >> "$GITHUB_OUTPUT"
+        echo "▶ FULL SUITE: $1"
+        exit 0
+      }
+
+      event="$EVENT"
+      [ "$event" = "pull_request" ] || full "event is '$event', not pull_request — no per-GATE narrowing here (merge_group scopes LIBRARY-PROJECT gates only, in the \`reach\` step below; push/schedule narrow nothing at all)."
+      [ "$(sed -n 's/^docs_only=//p' ci-detect/classify.out | tail -1)" != "true" ] || full "docs-only change — every heavy step is skipped anyway."
+      [ -s "$RUNNER_TEMP/changed.txt" ] || full "no changed files resolved (conservative default)."
+
+      if ! PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$RUNNER_TEMP/changed.txt" \
+             sh test/preflight.sh > "$RUNNER_TEMP/pf.txt" 2>&1; then
+        cat "$RUNNER_TEMP/pf.txt"
+        full "test/preflight.sh FAILED to derive a gate set (see above) — refusing to narrow on a broken derivation."
+      fi
+      cat "$RUNNER_TEMP/pf.txt"
+      echo
+
+      if grep -q '^  FULL ' "$RUNNER_TEMP/pf.txt"; then
+        full "preflight reports whole-suite blast radius:$(awk '$1=="FULL"{printf " %s", $2}' "$RUNNER_TEMP/pf.txt")"
+      fi
+
+      # Every UNMAPPED path must be prose, per the SAME allowlist the docs-only
+      # classifier uses. nondocs.txt is that allowlist's verdict, file by file.
+      leftover=""
+      for u in $(awk '$1=="UNMAPPED"{print $2}' "$RUNNER_TEMP/pf.txt"); do
+        if grep -qxF "$u" "$RUNNER_TEMP/nondocs.txt"; then
+          leftover="$leftover $u"
+        fi
+      done
+      [ -z "$leftover" ] || full "preflight has no opinion about these NON-PROSE paths:$leftover"
+
+      gates="$(awk '$1=="GATE"{printf "%s ", $2}' "$RUNNER_TEMP/pf.txt")"
+      gates="${gates% }"
+      [ -n "$gates" ] || full "preflight derived ZERO gates from a non-docs diff — that must never be read as 'nothing to test'."
+
+      # Keys the per-shard oracle cache (see the `gates` job). A narrowed run builds a
+      # SUBSET of a shard's oracles, so its test/bin must never be restored by a full
+      # run under the same key — that would skip the build step and leave the missing
+      # oracles simply ABSENT. Different content, different key.
+      key="$(printf '%s' "$gates" | sha1sum | cut -c1-12)"
+
+      echo "narrow=true" >> "$GITHUB_OUTPUT"
+      echo "gates=$gates" >> "$GITHUB_OUTPUT"
+      echo "oracle_key=pr-$key" >> "$GITHUB_OUTPUT"
+      echo "▶ NARROWED pull_request run: $(printf '%s\n' $gates | grep -c .) gate(s)."
+      echo "  The merge_group run of this same PR still executes the FULL COMPILER suite on the MERGED tree (its library-project gates are scoped by \`reach\` below)."
+      DETECT_GATESET
+      GITHUB_OUTPUT="$PWD/ci-detect/reach.out" bash -eo pipefail -s <<'DETECT_REACH'
+      set -u
+      full() {
+        echo "project_reach=full" >> "$GITHUB_OUTPUT"
+        echo "▶ FULL PROJECT REACH — every gate in every shard runs: $1"
+        exit 0
+      }
+
+      [ "$EVENT" = "merge_group" ] || full "event is '$EVENT'; project scoping is a merge_group-only narrowing (pull_request narrows by GATE, in the step above)."
+      [ -s "$RUNNER_TEMP/changed.txt" ] || full "detect resolved no changed files (conservative default)."
+
+      # "What is a project in this monorepo?" — a directory with a
+      # `medaka.toml`, outside `compiler/` and outside `test/` (those
+      # manifests are loader FIXTURES). Byte-for-byte the manifest-scan
+      # rule test/preflight.sh and test/diff_compiler_project_enrolment.sh's
+      # PREFLIGHT leg both use.
+      # ⚠️ NOT the same derivation `medaka gate reach --json` uses: that
+      # binary's project universe is the registry's `project` field
+      # (`projectUniverse`, compiler/tools/gate_cmd.mdk), not a manifest
+      # scan — two sources, reconciled only by the enrolment gate's REACH
+      # leg comparing them, never merged into one. This is also a FOURTH
+      # copy of the manifest-scan half, and the enrolment gate does not
+      # (yet) know about it — it re-derives the registry/preflight/floor-gate
+      # legs, not this one. It is written to be textually identical to
+      # preflight's so a reviewer can diff the two by eye; if it ever needs to
+      # differ, teach the enrolment gate about it first.
+      projects="$(git ls-files '*medaka.toml' 2>/dev/null \
+        | grep -v '^test/' | grep -v '^compiler/' \
+        | sed 's|/medaka\.toml$||' | sort -u | tr '\n' ' ')"
+      [ -n "$projects" ] || full "no manifest-bearing project resolved — that is a broken derivation, not an empty tree."
+      echo "manifest-bearing projects: $projects"
+
+      # Rule 1, fail-open half. See the banner above.
+      outside=""
+      while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        hit=false
+        for p in $projects; do
+          case "$f" in "$p"/*) hit=true; break ;; esac
+        done
+        [ "$hit" = "true" ] || outside="$outside $f"
+      done < "$RUNNER_TEMP/changed.txt"
+      [ -z "$outside" ] || full "this entry touches paths outside every library project:$outside"
+
+      if ! PREFLIGHT_DRY=1 PREFLIGHT_CHANGED_FILE="$RUNNER_TEMP/changed.txt" \
+             sh test/preflight.sh > "$RUNNER_TEMP/reach.txt" 2>&1; then
+        cat "$RUNNER_TEMP/reach.txt"
+        full "test/preflight.sh FAILED to derive a gate set (see above) — refusing to narrow on a broken derivation."
+      fi
+      cat "$RUNNER_TEMP/reach.txt"
+      echo
+
+      if grep -q '^  FULL ' "$RUNNER_TEMP/reach.txt"; then
+        full "preflight reports whole-suite blast radius:$(awk '$1=="FULL"{printf " %s", $2}' "$RUNNER_TEMP/reach.txt")"
+      fi
+      if grep -q '^  UNMAPPED ' "$RUNNER_TEMP/reach.txt"; then
+        full "preflight has no opinion about:$(awk '$1=="UNMAPPED"{printf " %s", $2}' "$RUNNER_TEMP/reach.txt")"
+      fi
+
+      # gate path -> owning project, straight out of the registry. `run =` is
+      # the repo-relative gate path, which is exactly the form preflight's
+      # `GATE` lines and the shard planner below both speak. Same parse as the
+      # planner's; both read test/gates.toml rather than keeping a list.
+      awk '
+        /^\[\[gate\]\]/     { if (r != "" && p != "") print r, p; r=""; p="" }
+        /^run *= *"/        { r = $0; sub(/^run *= *"/, "", r); sub(/".*$/, "", r) }
+        /^project *= *"/    { p = $0; sub(/^project *= *"/, "", p); sub(/".*$/, "", p) }
+        END                 { if (r != "" && p != "") print r, p }
+      ' test/gates.toml > "$RUNNER_TEMP/gate_projects.txt"
+
+      reach=""
+      for g in $(awk '$1=="GATE"{print $2}' "$RUNNER_TEMP/reach.txt"); do
+        p="$(awk -v g="$g" '$1==g{print $2; exit}' "$RUNNER_TEMP/gate_projects.txt")"
+        [ -n "$p" ] || full "gate '$g' has no resolvable \`project\` in test/gates.toml — refusing to narrow on an incomplete registry."
+        [ "$p" != "compiler" ] || continue
+        case " $reach " in *" $p "*) ;; *) reach="$reach $p" ;; esac
+      done
+      reach="${reach# }"
+      [ -n "$reach" ] || full "every path is inside a library project, yet preflight derived ZERO library-project gates — that must never be read as 'nothing to test'."
+
+      echo "project_reach=$reach" >> "$GITHUB_OUTPUT"
+      echo "▶ merge_group PROJECT REACH: $reach"
+      echo "  The full compiler gate suite (registry \`project = \"compiler\"\`) runs regardless, as do soundness, compiler-soundness, wasm and seed-health."
+      DETECT_REACH
+      # Flags go to a dotenv (small, simple); the gate list can be long, so it is a file.
+      : > ci-detect/detect.env
+      echo "DETECT_EVENT=$EVENT" >> ci-detect/detect.env
+      for f in classify gateset reach; do
+        while IFS='=' read -r k v; do
+          case "$k" in
+            '') ;;
+            gates) printf '%s\n' "$v" > ci-detect/gates.txt ;;
+            oracle_key) ;;
+            *) echo "$(printf '%s' "$k" | tr 'a-z' 'A-Z')=$v" >> ci-detect/detect.env ;;
+          esac
+        done < "ci-detect/$f.out"
+      done
+      echo "--- detect result"; cat ci-detect/detect.env; echo "gates: $(wc -w < ci-detect/gates.txt 2>/dev/null || echo 0)"
+  artifacts:
+    expire_in: 1 day
+    paths: [ci-detect/]
+    reports:
+      dotenv: ci-detect/detect.env
+
+# ── the seed must still build a working emitter (drift only warns) ────────────
+seed-health:
+  stage: bootstrap
+  extends: .medium
+  needs: [{job: detect, optional: true}]
+  before_script:
+    - !reference [.detect-gate, before_script]
+  timeout: 25 minutes
+  script:
+    - |
+      set -eu
+      sh test/bootstrap_from_seed.sh > /tmp/seed.log 2>&1 || { cat /tmp/seed.log; exit 1; }
+      cat /tmp/seed.log
+      if ! grep -q 'BOOTSTRAP-FROM-SEED PASS' /tmp/seed.log; then
+        echo "ERROR: the seed can no longer build a working emitter. Re-mint: sh test/refresh_seed.sh"
+        exit 1
+      fi
+      if grep -q 'C3a WARN' /tmp/seed.log; then
+        echo "WARNING: seed has DRIFTED from current emission (still works). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
+      fi
+      bundle="$CI_PROJECT_DIR/medaka-seed"
+      mkdir -p "$bundle"
+      cp medaka_emitter "$bundle/medaka_emitter"
+      printf '%s\n' "$CI_COMMIT_SHA" > "$bundle/revision"
+      sha256sum medaka_emitter compiler/seed/emitter.ll.gz > "$bundle/inputs.sha256"
+  artifacts:
+    expire_in: 1 day
+    paths: [medaka-seed/]
+
+# ── the binary, built ONCE per pipeline ───────────────────────────────────────
+build:
+  stage: build
+  extends: .medium
+  needs: [seed-health, {job: detect, optional: true}]
+  before_script:
+    - !reference [.detect-gate, before_script]
+  timeout: 40 minutes
+  script:
+    - |
+      set -eu
+      bundle="$CI_PROJECT_DIR/medaka-seed"
+      test "$(cat "$bundle/revision")" = "$CI_COMMIT_SHA"
+      install -m 755 "$bundle/medaka_emitter" ./medaka_emitter
+      sha256sum -c "$bundle/inputs.sha256"
+      # No stamps travel with this bootstrap emitter: make must rebuild the current
+      # emitter and CLI from this starting point.
+      test ! -e .medaka_emitter.srcstamp
+      test ! -e .medaka/emitter-toolchain.srcstamp
+    - make medaka
+    - ls -l medaka medaka_emitter
+  artifacts:
+    expire_in: 1 day
+    paths:
+      - medaka
+      - medaka_emitter
+      - .medaka_emitter.srcstamp
+      - .medaka.srcstamp
+      - .medaka/emitter-toolchain.srcstamp
+      - .medaka/cli-toolchain.srcstamp
+      - .medaka/cli-runtime.srcstamp
+
+# Every ENTRIES oracle except a few is ONE multicall binary, built once (#3965).
+oracles:
+  stage: test
+  extends: [.medium, .binary, .ci]
+  needs: [build, {job: detect, optional: true}]
+  timeout: 25 minutes
+  script:
+    - ORACLE_OPT=-O2 FORCE=1 sh test/build_oracles.sh --build-multicall
+  artifacts:
+    expire_in: 1 day
+    paths: [test/bin/oracle_multicall]
+
+# Fast signal on every branch: the artifact is real and runs.
+smoke:
+  stage: test
+  extends: [.medium, .binary, .ci]
+  needs: [build, {job: detect, optional: true}]
+  timeout: 15 minutes
+  script:
+    - printf 'main = println (1 + 2)\n' > "$RUNNER_TEMP/build_probe.mdk"
+    - MEDAKA_STRICT=1 ./medaka build "$RUNNER_TEMP/build_probe.mdk" -o "$RUNNER_TEMP/build_probe"
+    - test "$("$RUNNER_TEMP/build_probe")" = 3
+
+# ── the gate shards ───────────────────────────────────────────────────────────
+# A shard builds the few single oracles its gates read, links the multicall one, runs
+# its patterns, then asserts the tree did not drift. Shard patterns come from the
+# registry; WASM_ARM shards make the wasm toolchain mandatory.
+# Patterns live in per-shard variables, NOT in the matrix: GitLab names a matrix job after
+# every matrix value, and a name over 255 characters makes pipeline creation fail silently.
+gates:
+  stage: test
+  extends: [.medium, .binary, .heavy]
+  needs: [build, oracles, {job: detect, optional: true}]
+  before_script:
+    - !reference [.detect-gate, before_script]
+    - |
+      mkdir -p "$RUNNER_TEMP"
+      eval "PATTERNS=\"\${PATTERNS_${SHARD}}\""
+      DOCS_ONLY="${DOCS_ONLY:-false}"; NARROW="${NARROW:-false}"; PROJECT_REACH="${PROJECT_REACH:-}"
+      DERIVED="$(cat ci-detect/gates.txt 2>/dev/null || true)"; EVENT="${DETECT_EVENT:-push}"
+      export DOCS_ONLY NARROW PROJECT_REACH DERIVED EVENT PATTERNS SHARD
+      plan_out="$RUNNER_TEMP/plan.out"; : > "$plan_out"
+      GITHUB_OUTPUT="$plan_out" GITHUB_STEP_SUMMARY="$RUNNER_TEMP/step-summary.md" bash -eo pipefail -s <<'PLAN_STEP'
+      set -u
+
+      # Expand THIS shard's patterns into repo-relative gate paths, resolving against
+      # BOTH `test/` and the repo root — the SAME rule run_gates.sh, build_oracles.sh
+      # --for, test/preflight.sh's resolver and diff_compiler_ci_shard_coverage.sh
+      # use. All of them must agree, or CI would certify coverage of a gate that
+      # silently never ran.
+      #
+      # (UNQUOTED substitution of matrix.pattern is deliberate, exactly as in the run
+      # step below: quoting it collapses the pattern list into ONE argument and
+      # silently degrades the shard to a single bad glob.)
+      #
+      # ── the second arm: `kind = "native"` (#2591) ────────────────────────
+      #
+      # Such an entry runs a `*_test.mdk` module, so no `.sh` glob can find it
+      # and it resolves by registry NAME instead. This arm is why the migration
+      # is safe to make at all: the `::error::` guard below fires only when the
+      # WHOLE shard resolves to nothing, so a shard that quietly resolved to
+      # one gate FEWER would have gone green having never run it, and
+      # diff_compiler_ci_shard_coverage.sh would have certified it reachable
+      # (it reads `shard` from the registry, not this expansion). Proven by
+      # `effect_set_domain`, the first migrated row.
+      awk -F'"' '
+        /^\[\[/ { if (k == "native" && n != "" && r != "") print n, r; n=""; k=""; r="" }
+        /^name = "/       { n = $2 }
+        /^kind = "/       { k = $2 }
+        /^run = "/        { r = $2 }
+        END               { if (k == "native" && n != "" && r != "") print n, r }
+      ' test/gates.toml > "$RUNNER_TEMP/native_gates.txt"
+
+      shard=""
+      for pat in $PATTERNS; do
+        for g in test/$pat.sh $pat.sh; do
+          [ -f "$g" ] || continue
+          case " $shard " in *" $g "*) ;; *) shard="$shard $g" ;; esac
+        done
+        while read -r nname nrun; do
+          [ -n "$nname" ] || continue
+          case "$nname" in
+            $pat)
+              [ -f "$nrun" ] || continue
+              case " $shard " in *" $nrun "*) ;; *) shard="$shard $nrun" ;; esac ;;
+          esac
+        done < "$RUNNER_TEMP/native_gates.txt"
+      done
+      if [ -z "$shard" ]; then
+        echo "::error::shard '$SHARD' pattern matched NO gates at all. A gate was renamed or deleted; this shard would have reported green having run nothing."
+        exit 1
+      fi
+
+      if [ "$DOCS_ONLY" = "true" ]; then
+        run=""
+        why="docs-only change — nothing in this shard applies"
+      elif [ "$NARROW" = "true" ]; then
+        # Intersect this shard's gates with the set `detect` derived from the diff.
+        run=""
+        for g in $shard; do
+          case " $DERIVED " in *" $g "*) run="$run $g" ;; esac
+        done
+        why="pull_request — narrowed to the gates this diff touches (merge_group runs every COMPILER gate, and this shard's library-project gates only if the diff reaches them)"
+      else
+        run="$shard"
+        why="FULL suite (event: $EVENT)"
+
+        # ── #2179: the ONLY narrowing a merge_group run ever does. ──────────
+        # It drops LIBRARY-PROJECT gates only. A gate is dropped iff all three
+        # hold: the event is merge_group; `reach` derived a real project list
+        # rather than `full`; and the gate's registry `project` resolves to a
+        # name that is neither `compiler` nor in that list. Every other case —
+        # including a gate whose project the registry cannot resolve — keeps
+        # the gate. Failing open here is not a courtesy: a dropped gate is a
+        # gate that reported green having never run, on the MERGED tree, which
+        # is the one place this suite exists to be trusted.
+        if [ "$EVENT" = "merge_group" ] && [ "$PROJECT_REACH" != "full" ] && [ -n "$PROJECT_REACH" ]; then
+          # Same parse as `detect`'s `reach` step: `run =` is the repo-relative
+          # gate path, which is the form `$shard` holds. Read from the registry
+          # rather than inferred from the path, so a project gate that ever
+          # moves out from under `<project>/test/` still resolves.
+          awk '
+            /^\[\[gate\]\]/     { if (r != "" && p != "") print r, p; r=""; p="" }
+            /^run *= *"/        { r = $0; sub(/^run *= *"/, "", r); sub(/".*$/, "", r) }
+            /^project *= *"/    { p = $0; sub(/^project *= *"/, "", p); sub(/".*$/, "", p) }
+            END                 { if (r != "" && p != "") print r, p }
+          ' test/gates.toml > "$RUNNER_TEMP/gate_projects.txt"
+
+          kept=""
+          for g in $run; do
+            gp="$(awk -v g="$g" '$1==g{print $2; exit}' "$RUNNER_TEMP/gate_projects.txt")"
+            if [ -z "$gp" ] || [ "$gp" = "compiler" ]; then
+              kept="$kept $g"
+              continue
+            fi
+            case " $PROJECT_REACH " in *" $gp "*) kept="$kept $g" ;; esac
+          done
+          run="$kept"
+          why="merge_group — every COMPILER gate runs; library-project gates scoped to reachable projects ($PROJECT_REACH)"
+        fi
+      fi
+
+      skipped=""
+      for g in $shard; do
+        case " $run " in *" $g "*) ;; *) skipped="$skipped $g" ;; esac
+      done
+
+      echo "── shard '$SHARD': $why"
+      echo "── WILL RUN ($(printf '%s\n' $run | grep -c .) of $(printf '%s\n' $shard | grep -c .) gates in this shard):"
+      for g in $run; do echo "     $g"; done
+      echo "── WILL NOT RUN ($(printf '%s\n' $skipped | grep -c .) gates):"
+      for g in $skipped; do echo "     $g"; done
+
+      # run_gates.sh / build_oracles.sh --for take PATTERNS; a concrete gate path minus
+      # its `.sh`, minus a leading `test/`, IS one ('diff_compiler_fmt',
+      # 'native_fixtures/run', 'sqlite/test/sql_oracle'). Same names the shards use.
+      # A native gate has no such path rule — those resolve by registry NAME on both
+      # sides — so its pattern comes back out of the registry it went in through.
+      pats=""
+      for g in $run; do
+        case "$g" in
+          *.mdk) p="$(awk -v r="$g" '$2 == r { print $1; exit }' "$RUNNER_TEMP/native_gates.txt")" ;;
+          *)     p="${g%.sh}"; p="${p#test/}" ;;
+        esac
+        [ -n "$p" ] || { echo "::error::gate '$g' resolved into this shard but has no pattern form — the registry and this expansion disagree."; exit 1; }
+        pats="$pats $p"
+      done
+      pats="${pats# }"
+
+      if [ -z "$pats" ]; then
+        echo "has_work=false" >> "$GITHUB_OUTPUT"
+        echo
+
+        # ⚠️ TWO different empties, and they are NOT interchangeable (#2179).
+        # On `pull_request` the honest thing to say is "the merge queue will
+        # run these"; on `merge_group` that sentence is a LIE — the queue IS
+        # the run, and this shard's gates were scoped out of it because the
+        # entry cannot reach their projects. Nothing downstream runs them.
+        # Saying so is the whole reason this block exists.
+        if [ "$EVENT" = "merge_group" ]; then
+          headline="$SHARD — every gate here belongs to a project this entry cannot reach"
+          detail="$SHARD reported SUCCESS WITHOUT RUNNING. Every gate in this shard is owned by a library project outside this entry's reach (${PROJECT_REACH}), so it was scoped out by #2179 and NOTHING downstream runs it. 'green' here does NOT mean these gates ran."
+        else
+          headline="$SHARD — no gates for this diff (runs FULL in merge_group)"
+          detail="$SHARD matched no gate for this diff and reported SUCCESS WITHOUT RUNNING. Real coverage for these gates runs in the merge queue (merge_group), not on this PR. 'green' here does NOT mean these gates ran."
+        fi
+
+        echo "▶ $headline. Reporting SUCCESS — the check still reports, which is what keeps the PR mergeable."
+
+        # Make the no-op VISIBLE where humans/agents actually look, not just in a
+        # log nobody opens for a green check: a "gates_N — pass" check is, by
+        # text alone, indistinguishable from a shard that ran every gate and
+        # passed, and that ambiguity has misled a reviewer before (#450, #570).
+        # Conclusion and context stay untouched (changing either touches the
+        # merge queue's required-status-check contract); what moves is the
+        # WORDING at the annotation title and job summary. Incident: dossier `ci.md`.
+        echo "::warning title=${headline}::${detail}"
+        {
+          echo "### $headline"
+          echo
+          if [ "$EVENT" = "merge_group" ]; then
+            echo "Every gate in this shard is owned by a library project that this queue"
+            echo "entry's diff cannot reach (reach: \`${PROJECT_REACH}\`), so the shard reported"
+            echo "SUCCESS having run nothing — by design, see \`ci.yml\`'s header and the"
+            echo "\`reach\` step in \`detect\`. Unlike the \`pull_request\` case, there is no later"
+            echo "run that covers these gates: the queue IS the run. Treat this check's green"
+            echo "as \"out of reach\", not \"ran and passed\". The full COMPILER suite ran"
+            echo "unconditionally on this same entry, in the other shards."
+          else
+            echo "This shard's pattern matched no gate touched by this diff, so it reported"
+            echo "SUCCESS having run nothing (by design — see \`ci.yml\` around the \`plan\`"
+            echo "step). Real coverage for this shard's gates runs when this PR enters the"
+            echo "merge queue (\`merge_group\` event), where every compiler gate runs"
+            echo "unconditionally. Treat this check's green as \"did not block\", not \"ran and"
+            echo "passed\"."
+          fi
+        } >> "$GITHUB_STEP_SUMMARY"
+      else
+        echo "has_work=true" >> "$GITHUB_OUTPUT"
+        echo "pats=$pats" >> "$GITHUB_OUTPUT"
+      fi
+      PLAN_STEP
+      [ ! -f "$RUNNER_TEMP/step-summary.md" ] || cat "$RUNNER_TEMP/step-summary.md"
+      if [ "$(sed -n 's/^has_work=//p' "$plan_out" | tail -1)" != "true" ]; then
+        echo "plan: nothing for $SHARD to run on this diff. Reporting success."
+        exit 0
+      fi
+      PATTERNS="$(sed -n 's/^pats=//p' "$plan_out" | tail -1)"
+      echo "$SHARD will run: $PATTERNS"
+    - !reference [.binary-core, before_script]
+  timeout: 40 minutes
+  variables:
+# BEGIN GENERATED PATTERNS
+    PATTERNS_gates_1: "pds/test/dagcbor_cid_vectors pds/test/did_key_all_engines pds/test/mst_vectors pds/test/read_routes_all_engines pds/test/repo_vectors pds/test/scalar_vectors diff_compiler_vm_split diff_compiler_engines_part3 diff_compiler_rejection_parity diff_compiler_wasm_single_traversal wasm_host_profile_agreement wasm_host_probes diff_async diff_compiler_cli_reject_floor"
+    PATTERNS_gates_2: "diff_compiler_ci_shard_coverage gzip/test/deflate_oracle gzip/test/inflate_oracle pds/test/atsyntax_vectors pds/test/constant_time_signing pds/test/signing_corpus diff_compiler_build diff_compiler_fixture_corpus_coverage diff_compiler_iface_order diff_compiler_internal_extern diff_compiler_ir_scaling diff_compiler_variant_update diff_compiler_lint_rule_fixtures diff_compiler_lint_baseline diff_compiler_bytes_census diff_compiler_prelude_shadow_census diff_compiler_project_enrolment process_authority diff_compiler_stack_overflow diff_native_cli pr_helper_test selfcompile_emit selfcompile_lex"
+    PATTERNS_gates_3: "lsp_harness pds/test/car_vectors pds/test/ecdsa_vectors pds/test/lexjson_vectors pds/test/protocol_all_engines pds/test/rfc6979_vectors pds/test/vector_provenance bootstrap_eval bootstrap_lex bootstrap_typecheck check_syntax_examples diff_compiler_check_cli_modules stdlib_import_profiles diff_compiler_check_policy diff_compiler_ci_guard_failsafe diff_compiler_codemod diff_compiler_core_ir_typed_modules diff_compiler_dict_semantics_ir diff_compiler_argtag_matrix diff_compiler_doc_stdlib_reference diff_compiler_effect_polarity diff_compiler_eval_json diff_compiler_fmt_roundtrip diff_compiler_llvm_modules wasm_edge_corpus diff_compiler_preflight_base diff_compiler_references_scaling diff_compiler_run_entry_subdir diff_compiler_snapshot_wasm_input diff_compiler_tmc_parity diff_compiler_gate_registry diff_compiler_partition_stability diff_compiler_mcp_collector diff_compiler_package_identity diff_compiler_gc_stress"
+    PATTERNS_gates_4: "parsec/test/check pds/test/inlang_test_oracle pds/test/secp256k1_point_vectors sqlite/test/inlang_test_oracle sqlite/test/overflow_oracle sqlite/test/sql_oracle diff_compiler_check_json diff_compiler_fmt_write_safety diff_compiler_index_oob diff_compiler_let_refute diff_compiler_lint_cache_soundness diff_compiler_comment_shout_diff diff_compiler_llvm_ffi diff_compiler_llvm diff_compiler_perf_stage_census diff_compiler_references_tool process_runtime diff_compiler_run_check_agreement effect_builtin_param_domain manifest_emit diff_compiler_cli_help_conformance pds/test/deploy_config_lint dist_install_smoke diff_compiler_catch_all_census"
+    PATTERNS_gates_5: "pds/test/encodings_vectors pds/test/pbkdf2 sqlite/test/oracle diff_compiler_dict_semantics diff_compiler_eval_scaling diff_compiler_perf_scaling diff_compiler_ported stdio_async_runtime diff_compiler_snapshot_frontend diff_compiler_stage_ir_scaling diff_compiler_test_native run_command_sigchld effect_set_domain"
+    PATTERNS_gates_6: "diff_compiler_prose_classifier build_cmd bootstrap_resolve cross_project_deps diff_compiler_call_arity target_fixtures diff_compiler_check_wrapper_callers diff_compiler_dict_semantics_permute diff_compiler_dispatch_shape diff_compiler_doc diff_compiler_stdlib_conventions diff_compiler_error_quality_baseline diff_compiler_eval diff_compiler_flat_vs_onemodule diff_compiler_import_order diff_compiler_index diff_compiler_ir_size diff_compiler_lint_cache diff_compiler_lint_multi diff_compiler_llvm_typed diff_compiler_mcp diff_compiler_reach_fail_open diff_compiler_runtime_c_abi diff_compiler_run_stdout_flush diff_compiler_slice_oob diff_compiler_source_bytes effect_param_domain effect_product_domain selfcompile_build_fixpoint diff_compiler_closure_alloc diff_compiler_emitted_code_floor emit_identity_selftest pds/test/lib_boundary arch_boundaries diff_interface_onoff"
+    PATTERNS_gates_7: "pds/test/constant_time_public_key pds/test/hmac_vectors pds/test/opaque_field_scalar pds/test/secp256k1_public_key pds/test/sha256_vectors pds/test/store_persistence pds/test/trust_boundary_guards sqlite/test/dml_oracle sqlite/test/index_write_oracle sqlite/test/writer_oracle build_construct_coverage check_build_oracles_for_consistency diff_compiler_capability_matrix diff_compiler_check diff_compiler_fmt diff_compiler_llvm_typed_ir diff_compiler_lsp diff_compiler_parse_error_loc diff_compiler_rt_obj diff_compiler_shadow_semantics diff_compiler_snapshot_bless diff_compiler_test_typecheck diff_native_stack diff_compiler_tier_drift diff_compiler_check_ir_floor pds/test/serve_e2e diff_compiler_mcp_prototypes"
+    PATTERNS_gates_8: "pds/test/constant_time_parity pds/test/constant_time_reductions pds/test/field_vectors pds/test/signing_parity diff_compiler_engines_part1 diff_compiler_engines_part2 diff_compiler_llvm_symbol_collision diff_compiler_os_entropy wasm_jsffi wasm_edge_loader diff_compiler_prelude_obj diff_compiler_selfproc diff_net native_fixtures/run diff_compiler_guide_render stage_counts"
+# END GENERATED PATTERNS
+  script:
+    - free -m
+    - |
+      mkdir -p test/bin
+      chmod +x test/bin/oracle_multicall
+      sh test/build_oracles.sh --link-multicall
+      # Gates run as the unprivileged `ci` user, like GitHub's runner (process_authority
+      # needs a non-root caller). The job itself, and the drift check below, stay root.
+      # Gate scratch (MEDAKA_SCRATCH default) must be writable by ci, not left root-owned.
+      mkdir -p /var/tmp/medaka-scratch
+      chown -R ci:ci "$CI_PROJECT_DIR" "$RUNNER_TEMP" /var/tmp/medaka-scratch
+    - |
+      set -f
+      runuser -u ci -- env HOME=/home/ci ORACLE_MULTICALL_PROVIDED=1 FORCE=1 sh test/build_oracles.sh --for $PATTERNS
+    - |
+      set -f
+      if [ -n "${WASM_ARM:-}" ]; then
+        export MEDAKA_REQUIRE_WASM=1
+        echo "$SHARD shard: MEDAKA_REQUIRE_WASM=1 — the wasm arm is mandatory here"
+      fi
+      export GATE_TIMING_JSON="$RUNNER_TEMP/gate-timings-$SHARD.json"
+      export GATE_TIMING_SHARD="$SHARD"
+      log="$RUNNER_TEMP/gate-run-$SHARD.log"
+      rc=0
+      runuser -u ci -- env HOME=/home/ci ORACLE_MULTICALL_PROVIDED=1 sh test/run_gates.sh $PATTERNS > "$log" 2>&1 || rc=$?
+      cat "$log"
+      if [ "$rc" -ne 0 ]; then
+        echo "=== $SHARD failing gates ==="
+        grep -E '^(FAILED|PHANTOM-SKIPPED):' "$log" || true
+      fi
+      exit "$rc"
+    - |
+      if ! git diff --exit-code; then
+        echo "ERROR: a gate in the '$SHARD' shard modified tracked files."
+        exit 1
+      fi
+      untracked="$(git status --porcelain --untracked-files=normal | grep -v -e '^!!' -e '^?? ci-detect/$' || true)"
+      if [ -n "$untracked" ]; then
+        echo "ERROR: a gate in the '$SHARD' shard left untracked files behind:"
+        echo "$untracked"
+        exit 1
+      fi
+  after_script:
+    - mkdir -p ci-out && cp /tmp/runner/gate-timings-*.json /tmp/runner/gate-run-*.log ci-out/ 2>/dev/null || true
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths: [ci-out/]
+  parallel:
+    matrix:
+# BEGIN GENERATED SHARDS (from .github/workflows/ci.yml; see header)
+      - SHARD: [gates_1]
+        WASM_ARM: ["1"]
+      - SHARD: [gates_2]
+      - SHARD: [gates_3]
+        WASM_ARM: ["1"]
+      - SHARD: [gates_4]
+      - SHARD: [gates_5]
+      - SHARD: [gates_6]
+      - SHARD: [gates_7]
+      - SHARD: [gates_8]
+        WASM_ARM: ["1"]
+# END GENERATED SHARDS
+
+# In-language suite (doctests, props, `test` blocks), three shards.
+inlang-shard:
+  stage: test
+  extends: [.medium, .binary, .heavy]
+  needs: [build, {job: detect, optional: true}]
+  timeout: 30 minutes
+  variables:
+    RUN_IF_ANY: "COMPILER_TOUCHED INLANG_CORPORA"
+  script:
+    - SKIP_CLI_LINK_IF_FRESH=1 INLANG_SHARD="$SHARD" make test
+  parallel:
+    matrix:
+      - SHARD: ["1/3", "2/3", "3/3"]
+
+wasm:
+  stage: test
+  extends: [.medium, .binary, .heavy]
+  needs: [build, oracles, {job: detect, optional: true}]
+  timeout: 40 minutes
+  variables:
+    RUN_IF_ANY: "COMPILER_TOUCHED WASM_CORPORA"
+  script:
+    - mkdir -p test/bin && chmod +x test/bin/oracle_multicall
+    - sh test/build_oracles.sh --link-multicall
+    - |
+      set -u
+      export MEDAKA_EMITTER="$PWD/medaka_emitter"
+      export MEDAKA_WASM_EMITTER="$PWD/test/bin/wasm_emit_modules_main"
+      rc=0
+      bash test/wasm/diff_wasm.sh          || rc=1
+      bash test/wasm/diff_wasm_typed.sh    || rc=1
+      bash test/wasm/diff_playground_input.sh || rc=1
+      bash test/wasm/diff_visitor_cost_bytes.sh || rc=1
+      bash test/wasm/diff_wasm_modules.sh  || rc=1
+      bash test/wasm/diff_wasm_emitted_size.sh || rc=1
+      bash test/wasm/diff_wasm_ffi_wall.sh || rc=1
+      bash test/wasm/diff_sqlite.sh        || rc=1
+      bash test/wasm/diff_gzip.sh          || rc=1
+      bash test/build_wasm_cmd.sh          || rc=1
+      exit $rc
+
+# ── soundness that needs the binary ───────────────────────────────────────────
+compiler-soundness:
+  stage: test
+  extends: [.medium, .binary, .heavy]
+  needs: [build, oracles, {job: detect, optional: true}]
+  timeout: 45 minutes
+  variables:
+    GIT_DEPTH: "0"
+    RUN_IF_ANY: "COMPILER_TOUCHED SOUNDNESS_CORPORA"
+  script:
+    - mkdir -p test/bin && chmod +x test/bin/oracle_multicall
+    - sh test/build_oracles.sh --link-multicall
+    - env MEDAKA_MCP_REQUIRE_AUTHORITY=1 sh test/diff_compiler_mcp_collector.sh
+    - sh test/check_fingerprint_parity.sh
+    - sh test/diff_compiler_must_fail.sh
+    - |
+      set +e
+      bash test/typecheck_compiler_source.sh > /tmp/tc.log 2>&1 &
+      typecheck_pid=$!
+      bash test/selfcompile_fixpoint.sh > /tmp/fp.log 2>&1 &
+      fixpoint_pid=$!
+      wait "$typecheck_pid"
+      typecheck_rc=$?
+      echo "== Compiler source typecheck"; cat /tmp/tc.log
+      wait "$fixpoint_pid"
+      echo "== Self-compile fixpoint"; cat /tmp/fp.log
+      failed=0
+      if [ "$typecheck_rc" -ne 0 ] || ! grep -q 'PASS: compiler source is type-clean' /tmp/tc.log; then
+        echo "ERROR: the compiler source is ILL-TYPED (or the gate skipped). The build does not gate on this — that is why the gate exists."
+        failed=1
+      fi
+      if grep -q 'skipping spike' /tmp/fp.log; then
+        echo "ERROR: the fixpoint gate SKIPPED on a runner with a full toolchain. A skip is not a pass."
+        failed=1
+      fi
+      if ! grep -q 'C3b PASS' /tmp/fp.log; then
+        echo "ERROR: NO FIXPOINT: the compiled compiler does not reproduce its own output (C3b). This is a miscompile in the emitter."
+        failed=1
+      fi
+      if grep -q 'C3a FAIL' /tmp/fp.log; then
+        echo "WARNING: seed has DRIFTED from current emission (it still works, and the compiler still reaches a fixpoint). Re-mint at the next checkpoint: sh test/refresh_seed.sh"
+      fi
+      exit "$failed"
+
+# ── registry / CI-generation consistency ──────────────────────────────────────
+ci-gen-drift:
+  stage: test
+  extends: [.binary, .ci]
+  needs: [build, {job: detect, optional: true}]
+  timeout: 10 minutes
+  script:
+    - sh test/diff_compiler_ci_gen_drift.sh
+
+gate-balance:
+  stage: test
+  extends: [.binary, .ci]
+  needs: [build, {job: detect, optional: true}]
+  timeout: 10 minutes
+  script:
+    - sh test/diff_compiler_gate_balance.sh
+
+gate-budget:
+  stage: test
+  extends: [.binary, .ci]
+  needs: [build, {job: detect, optional: true}]
+  timeout: 10 minutes
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    # The override channel is the authored commit message(s). A branch pipeline checks out
+    # the real commit, so the gate reads HEAD itself; a merge-request pipeline gets the
+    # whole authored range.
+    - |
+      set -u
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        msg="$(git log --pretty=%B "$CI_MERGE_REQUEST_DIFF_BASE_SHA..HEAD" 2>/dev/null || true)"
+        echo "--- authored message(s) for $CI_MERGE_REQUEST_DIFF_BASE_SHA..HEAD:"
+        printf '%s\n' "$msg"
+        export GATE_BUDGET_COMMIT_MSG="$msg"
+      else
+        echo "--- branch pipeline: gate reads HEAD"
+      fi
+      sh test/diff_compiler_gate_budget.sh

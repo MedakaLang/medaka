@@ -1,0 +1,71 @@
+# Release (port of .github/workflows/release.yml): build + smoke-test a relocatable dist
+# tarball on Linux and macOS; on a `v*` tag, publish both as a GitLab release.
+#
+# Merge requests that touch the dist script run the two build jobs, so a change is exercised before
+# a tag; only `release-publish` is tag-only, and it is the one part not yet exercised without a tag.
+
+.release-rules:
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - .gitlab/ci/release.yml
+        - scripts/make_dist.sh
+        - test/dist_install_smoke_test.mdk
+
+release-linux:
+  stage: test
+  extends: [.medium, .binary, .release-rules]
+  needs: [build]
+  timeout: 25 minutes
+  script:
+    - make dist
+    - DIST_TARBALL="$PWD/$(ls dist/*.tar.gz)" ./medaka test --native test/dist_install_smoke_test.mdk
+  artifacts:
+    name: dist-linux-x86_64
+    expire_in: 7 days
+    paths: ["dist/*.tar.gz"]
+
+release-macos:
+  stage: test
+  extends: [.macos, .release-rules]
+  timeout: 25 minutes
+  script:
+    - brew install bdw-gc
+    - make medaka
+    - make dist
+    - DIST_TARBALL="$PWD/$(ls dist/*.tar.gz)" ./medaka test --native test/dist_install_smoke_test.mdk
+  artifacts:
+    name: dist-macos-arm64
+    expire_in: 7 days
+    paths: ["dist/*.tar.gz"]
+
+# Tag-only. Uploads each tarball (+ SHA256SUMS) to the project's generic package registry and
+# attaches them to a GitLab release for the tag. NOT YET EXERCISED: it needs a real `v*` tag.
+release-publish:
+  stage: test
+  image: registry.gitlab.com/gitlab-org/release-cli:latest
+  needs:
+    - job: release-linux
+      artifacts: true
+    - job: release-macos
+      artifacts: true
+  timeout: 10 minutes
+  interruptible: false
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v/
+  before_script: []
+  script:
+    - apk add --no-cache curl
+    - |
+      set -eu
+      (cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+      base="$CI_API_V4_URL/projects/$CI_PROJECT_ID/packages/generic/medaka/$CI_COMMIT_TAG"
+      links=""
+      for f in dist/*.tar.gz dist/SHA256SUMS; do
+        n="$(basename "$f")"
+        curl --fail --silent --show-error --header "JOB-TOKEN: $CI_JOB_TOKEN" --upload-file "$f" "$base/$n"
+        links="$links --assets-link {\"name\":\"$n\",\"url\":\"$base/$n\"}"
+      done
+      # shellcheck disable=SC2086
+      release-cli create --name "Medaka $CI_COMMIT_TAG" --tag-name "$CI_COMMIT_TAG" --description "Medaka $CI_COMMIT_TAG" $links

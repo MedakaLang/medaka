@@ -1,0 +1,109 @@
+# macOS smoke (port of .github/actions/macos-smoke + .github/workflows/macos.yml).
+#
+# Cold-bootstraps the compiler from the checked-in seed on a macOS runner and runs a small
+# smoke over it: check/run/build on inline programs, then the relocatable-dist smoke. A smoke,
+# not the gate suite: it answers "does the toolchain build and produce working programs on
+# macOS", which the all-Linux jobs cannot. Shared by the nightly pipeline and by merge
+# requests that touch the runtime, build driver, bootstrap or release scripts, as on GitHub.
+#
+# Runner: GitLab-hosted macOS (Apple silicon). Needs a plan that includes hosted macOS runners.
+# The Linux LLVM paths in the global `variables:` must not leak onto macOS: the build scripts
+# treat an empty value as unset and fall back to the Xcode CLT clang.
+
+.macos:
+  tags: [saas-macos-medium-m1]
+  image: macos-15-xcode-16
+  interruptible: true
+  variables:
+    CC: clang
+    MEDAKA_LLVM_BINDIR: ""
+  before_script: []
+
+.macos-smoke:
+  extends: .macos
+  stage: test
+  timeout: 30 minutes
+  script:
+    - brew install bdw-gc
+    - clang --version
+    - uname -a
+    - make medaka
+    - |
+      set -eu
+      export MEDAKA_STRICT=1
+      d="$RUNNER_TEMP/macos-smoke"
+      mkdir -p "$d"
+      printf 'main = println "hello, macOS"\n' > "$d/hello.mdk"
+      printf 'hello, macOS\n' > "$d/hello.expected"
+      cat > "$d/shapes.mdk" <<'EOF'
+      import map as M
+      import string.{toUpper}
+      data Shape = Circle Int | Rect Int Int
+      area : Shape -> Int
+      area s = match s
+        Circle r => 3 * r * r
+        Rect w h => w * h
+      main =
+        let shapes = [Circle 2, Rect 3 4, Circle 1]
+        let total = sum (map area shapes)
+        let big = [1..=10000]
+        let counts = M.fromList [("a", 1), ("b", 2)]
+        println "areas=\{total}"
+        println "sum=\{sum big} len=\{length big}"
+        println "map=\{M.get "a" counts} \{M.get "z" counts} size=\{M.size counts}"
+        println (toUpper "done")
+      EOF
+      cat > "$d/shapes.expected" <<'EOF'
+      areas=27
+      sum=50005000 len=10000
+      map=Some 1 None size=2
+      DONE
+      EOF
+      cat > "$d/alloc.mdk" <<'EOF'
+      main =
+        let xs = [1..=3000000]
+        let ys = map (x => x * 2) xs
+        println "alloc sum=\{sum ys} len=\{length ys}"
+      EOF
+      printf 'alloc sum=9000003000000 len=3000000\n' > "$d/alloc.expected"
+      for p in hello shapes alloc; do
+        echo "== medaka check $p.mdk"
+        ./medaka check "$d/$p.mdk"
+      done
+      native() {
+        ./medaka build "$d/$1.mdk" -o "$d/$1" > "$d/$1.build.log" 2>&1 || { cat "$d/$1.build.log"; return 1; }
+        "$d/$1" > "$d/$1.native"
+        diff -u "$d/$1.expected" "$d/$1.native"
+      }
+      for p in hello shapes; do
+        echo "== medaka run $p.mdk"
+        ./medaka run "$d/$p.mdk" > "$d/$p.run"
+        diff -u "$d/$p.expected" "$d/$p.run"
+        echo "== medaka build $p.mdk"
+        native "$p"
+      done
+      echo "== medaka build alloc.mdk"
+      native alloc
+      echo "macOS smoke: OK"
+    # Wide native calls preserve live values at both optimization levels.
+    - MEDAKA_TEST_CLANG_OPT=-O0 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
+    - MEDAKA_TEST_CLANG_OPT=-O2 ./medaka test --native --filter 'native tailcc wide' compiler/backend/llvm_emit_tail_call_test.mdk
+    # Bytecode VM calls, validation and GC at both optimization levels.
+    - ./medaka test --native compiler/backend/bc_vm_test.mdk
+    # Relocatable dist smoke.
+    - ./medaka test --native test/dist_install_smoke_test.mdk
+
+# Merge requests touching what macOS can break.
+macos-smoke:
+  extends: .macos-smoke
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - runtime/**/*
+        - compiler/driver/build_cmd.mdk
+        - test/build_native_medaka.sh
+        - test/bootstrap_from_seed.sh
+        - scripts/make_dist.sh
+        - test/dist_install_smoke_test.mdk
+        - .gitlab/ci/release.yml
+        - .gitlab/ci/macos.yml
