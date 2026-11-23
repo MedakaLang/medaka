@@ -116,6 +116,7 @@ import test.sql_fuzz.{
   familyTable,
   gradedLine,
   runCases,
+  runCasesWithin,
   verdictFor,
   verdictName,
 }
@@ -123,7 +124,10 @@ import test.sql_gen.{
   GenCase,
   Repro(..),
   anyOrder,
+  fixedCount,
+  fixedSeed,
   genSeeds,
+  generate,
   inOrder,
   pinnedCases,
   pinnedRepros,
@@ -3322,6 +3326,38 @@ fuzzPins = [
   pin "group" CliAccepts 1 "OPEN-deferred: S-group-slot, cut from this sprint",
 ]
 
+-- The non-agreeing verdicts of the fixed seed's cases, by family, as the library
+-- at the sprint base draws them.  A fix slice deletes the pins of the families
+-- it owns; `blobfn` is owned by no slice (`substr` of a BLOB returns TEXT).
+fixedSeedPins : List Pin
+fixedSeedPins = [
+  pin "agg" Silent 22 "OPEN-S-coerce",
+  pin "agg" Crash 8 "OPEN-S-coerce",
+  pin "arith" Silent 36 "OPEN-S-coerce",
+  pin "arity" CliAccepts 4 "OPEN-S-coerce",
+  pin "blobfn" Silent 55 "OPEN-unowned: issues/substr-blob-returns-text.md",
+  pin "comment" Loud 99 "OPEN-S-tokens",
+  pin "comment" CliAccepts 1 "OPEN-S-tokens",
+  pin "comment" Silent 2 "OPEN-S-tokens",
+  pin "dupset" SilentWrite 81 "OPEN-S-tokens",
+  pin "hex" Loud 90 "OPEN-S-tokens",
+  pin "hex" CliAccepts 1 "OPEN-S-tokens",
+  pin "hex" Silent 10 "OPEN-S-tokens",
+  pin "join-on" CliAccepts 32 "OPEN-S-on-scope",
+  pin "join-on" Silent 4 "OPEN-S-on-scope",
+  pin "like" Silent 28 "OPEN-S-coerce",
+  pin "limit" CliAccepts 29 "OPEN-S-tokens",
+  pin "nan" Silent 65 "OPEN-S-coerce",
+  pin "nan" SilentWrite 7 "OPEN-S-coerce",
+  pin "numtoken" Loud 22 "OPEN-S-tokens",
+  pin "numtoken" CliAccepts 20 "OPEN-S-tokens",
+  pin "numtoken" Silent 3 "OPEN-S-tokens",
+  pin "substr" Silent 33 "OPEN-S-coerce",
+  pin "truth" Silent 80 "OPEN-S-coerce",
+  pin "truth" SilentWrite 18 "OPEN-S-coerce",
+  pin "ws" CliAccepts 19 "OPEN-S-tokens",
+]
+
 -- A label names its owner: a K-label of `keptReasons`, the slice that fixes it,
 -- or, after the colon, what it waits for or the issue draft that records it.
 validPinLabel : String -> Bool
@@ -3341,13 +3377,17 @@ pinCell p = "\{p.pinFamily}\t\{verdictName p.pinVerdict}"
 
 test "fuzz pins: each pins a verdict that is not agreement, under a label with an owner, once per family and verdict" = expectAll
   [
-    expectEqual [] (map pinCell (filter (p => agrees p.pinVerdict) fuzzPins)),
+    expectEqual [] (map pinCell (filter (p => agrees p.pinVerdict) allPins)),
     expectEqual
       []
-      (map pinCell (filter (p => not (validPinLabel p.pinLabel)) fuzzPins)),
-    expectEqual [] (map pinCell (filter (p => p.pinCount < 1) fuzzPins)),
+      (map pinCell (filter (p => not (validPinLabel p.pinLabel)) allPins)),
+    expectEqual [] (map pinCell (filter (p => p.pinCount < 1) allPins)),
     expectEqual 0 (adjacentEqual (sort (map pinCell fuzzPins))),
+    expectEqual 0 (adjacentEqual (sort (map pinCell fixedSeedPins))),
   ]
+
+allPins : List Pin
+allPins = fuzzPins ++ fixedSeedPins
 
 pinnedRunCell : Ref (Option (Result String (List Graded)))
 pinnedRunCell = Ref None
@@ -3379,6 +3419,27 @@ reproLine : String -> Graded -> String
 reproLine verdict g = match split "\t" (gradedLine g)
   _ :: rest => join "\t" (verdict :: take 3 rest)
   [] => verdict
+
+fixedRunCell : Ref (Option (Result String (List Graded)))
+fixedRunCell = Ref None
+
+-- The fixed seed's cases graded once per process.
+fixedRun : Unit -> <Exec, IO> Result String (List Graded)
+fixedRun () = match !fixedRunCell
+  Some v => v
+  None =>
+    let v = gradeFixed ()
+    fixedRunCell := Some v
+    v
+
+gradeFixed : Unit -> <Exec, IO> Result String (List Graded)
+gradeFixed () = do
+  probe <- fuzzProbeBin ()
+  runCases probe (generate fixedSeed fixedCount)
+
+test "fuzz: the fixed seed's family table is its pin table" = whenGraded
+  (fixedRun ())
+  (graded => expectPins fixedSeedPins (familyTable graded))
 
 test "fuzz: every repro draws the verdict recorded for it" = whenGraded
   (pinnedRun ())
@@ -3485,6 +3546,11 @@ valueTable = [
     "CAST(X'FF41' AS TEXT)",
     "INSERT INTO \"table\" VALUES('M-^?A');",
   ),
+  (
+    "CAST(x'610062' AS TEXT)",
+    "CAST(X'610062' AS TEXT)",
+    "INSERT INTO \"table\" VALUES('a');",
+  ),
   ("x''", "X''", "INSERT INTO \"table\" VALUES(X'');"),
   ("x'00ff41'", "X'00FF41'", "INSERT INTO \"table\" VALUES(X'00ff41');"),
   ("x'616263'", "X'616263'", "INSERT INTO \"table\" VALUES(X'616263');"),
@@ -3545,7 +3611,7 @@ graderCases = [
   ("null", Agree, "SELECT y FROM t WHERE x = 4"),
   ("empty", Agree, "SELECT x FROM t WHERE x > 99"),
   ("refused", BothRefuseSame, "SELECT nosuch FROM t"),
-  ("ulp", Agree, "SELECT 0.1 + 0.2 FROM t WHERE x = 1"),
+  ("digits", Agree, "SELECT 0.1 + 0.2 FROM t WHERE x = 1"),
 ]
 
 -- The case `name` of `graderCases`, an unordered read on the `mixed` seed.
@@ -3562,22 +3628,38 @@ orderedGraderCase = inOrder "grader" "mixed" "SELECT x FROM t ORDER BY x"
 graderWrite : GenCase
 graderWrite = writeCase "grader" "mixed" "UPDATE t SET b = 'q' WHERE x = 1"
 
+-- A TEXT holding a NUL byte: `sqlite3`'s own printers stop at it.
+nulCase : GenCase
+nulCase = anyOrder "grader" "nultext" "SELECT c FROM t"
+
+-- A write that leaves a TEXT holding a NUL byte in the file.
+nulWrite : GenCase
+nulWrite = writeCase "grader" "nultext" "UPDATE t SET x = 2"
+
 graderVerdicts : String ->
   List GenCase ->
   <Exec, IO> Result String (List Verdict)
 graderVerdicts probe cases =
   map (map (g => g.gradedVerdict)) (runCases probe cases)
 
+-- The verdicts a run with the probe's ceiling set to `secs` gives.
+graderVerdictsWithin : Int ->
+  String ->
+  List GenCase ->
+  <Exec, IO> Result String (List Verdict)
+graderVerdictsWithin secs probe cases =
+  map (map (g => g.gradedVerdict)) (runCasesWithin secs probe cases)
+
 test "fuzz grader: the real probe agrees on every case the fake engines break" =
   match fuzzProbeBin ()
     Err e => Fail e "the probe built" "the probe did not build"
     Ok probe =>
       expectEqual
-        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree]))
+        (Ok (map ((_, v, _) => v) graderCases ++ [Agree, Agree, Agree, Agree]))
         (graderVerdicts
           probe
           (flatMap ((n, _, _) => graderCase n) graderCases
-            ++ [orderedGraderCase, graderWrite]))
+            ++ [orderedGraderCase, graderWrite, nulCase, nulWrite]))
 
 -- `$1` the scratch directory, `$2` the fake's path, `$3` its text.
 fakeWriteScript : String
@@ -3590,7 +3672,14 @@ fakeVerdicts : String ->
   String ->
   List GenCase ->
   <Exec, IO> Result String (List Verdict)
-fakeVerdicts name body cases = do
+fakeVerdicts = fakeVerdictsWith graderVerdicts
+
+fakeVerdictsWith : (String -> List GenCase -> <Exec, IO> Result String (List Verdict)) ->
+  String ->
+  String ->
+  List GenCase ->
+  <Exec, IO> Result String (List Verdict)
+fakeVerdictsWith grade name body cases = do
   real <- fuzzProbeBin ()
   dir <- rowScratch "fuzz-fake-\{name}"
   let fake = "\{dir}/probe"
@@ -3601,7 +3690,7 @@ fakeVerdicts name body cases = do
       _ <- spawnOut queryTimeoutSeconds "sh" [
         "-c", fakeWriteScript, "sh", dir, fake, text
       ]
-      graderVerdicts fake cases)
+      grade fake cases)
 
 -- The real probe's answer through `sed` program `prog`, with its exit status.
 -- The program sits in single quotes, each of its own quotes written `'\''`.
@@ -3623,7 +3712,7 @@ test "fuzz grader: a probe that drops a row is SILENT" =
 test "fuzz grader: a probe that prints 1 for 1.0 is SILENT" =
   fakeRow "real" (editedAnswer "s/^1\\.0$/1/") (graderCase "real") [Silent]
 
-test "fuzz grader: a probe that prints the text '1' as the integer 1 is SILENT, not REAL-ULP" =
+test "fuzz grader: a probe that prints the text '1' as the integer 1 is SILENT, not REAL-15-DIGITS" =
   fakeRow "text" (editedAnswer "s/^'1'$/1/") (graderCase "text") [Silent]
 
 test "fuzz grader: a probe that prints NULL as the empty text is SILENT" =
@@ -3635,6 +3724,73 @@ test "fuzz grader: a probe that reverses an ordered answer is SILENT, and the sa
     (editedAnswer "1!G;h;$!d")
     [orderedGraderCase, anyOrder "grader" "mixed" "SELECT x FROM t ORDER BY x"]
     [Silent, Agree]
+
+test "fuzz grader: a probe that cuts a TEXT short after its NUL byte is SILENT" =
+  fakeRow "nul-text" (editedAnswer "s/610062/610063/") [nulCase] [Silent]
+
+-- Writes, through `sqlite3`, to the file the probe was given.
+writesTheFile : String
+writesTheFile = "sqlite3 \"$1\" \"UPDATE t SET b = 'z'\""
+
+-- The page type byte of the first page after the schema's, which a one-table
+-- file keeps its rows in; a byte there fails `integrity_check`.  Bytes of the
+-- page header's free space after the cells would change nothing.
+zeroesTheDataPage : String
+zeroesTheDataPage =
+  "printf '\\000' | dd of=\"$1\" bs=1 seek=4096 conv=notrunc 2>/dev/null"
+
+test "fuzz grader: a probe that cuts a TEXT short after its NUL byte in the file it wrote is SILENT-WRITE" =
+  fakeRow
+    "nul-text-written"
+    "\"$real\" \"$@\"; rc=$?; sqlite3 \"$1\" \"UPDATE t SET c = CAST(x'610063' AS TEXT)\"; exit $rc"
+    [nulWrite]
+    [SilentWrite]
+
+test "fuzz grader: a probe that zeroes a byte of a data page after its write is CORRUPT" =
+  fakeRow
+    "corrupt"
+    "\"$real\" \"$@\"; rc=$?; \{zeroesTheDataPage}; exit $rc"
+    [graderWrite]
+    [Corrupt]
+
+test "fuzz grader: a probe whose read changes its file is SILENT-WRITE" = fakeRow
+  "read-writes"
+  "\"$real\" \"$@\"; rc=$?; \{writesTheFile}; exit $rc"
+  (graderCase "rows")
+  [SilentWrite]
+
+test "fuzz grader: a probe whose refusal changed its file is SILENT-WRITE" = fakeRow
+  "refusal-writes"
+  "\{writesTheFile}; exec \"$real\" \"$@\""
+  (graderCase "refused")
+  [SilentWrite]
+
+test "fuzz grader: a probe whose refusal also prints rows is BAD-STREAM" = fakeRow
+  "refusal-rows"
+  "echo 1; \"$real\" \"$@\"; exit $?"
+  (graderCase "refused")
+  [BadStream]
+
+test "fuzz grader: a probe that refuses with another status than sqlite3's is BOTH-REFUSE-CODE" = fakeRow
+  "refusal-code"
+  "echo 'error: injected' >&2; exit 2"
+  (graderCase "refused")
+  [BothRefuseCode]
+
+test "fuzz grader: a probe still running past the ceiling is CRASH" =
+  expectEqual
+    (Ok [Crash])
+    (fakeVerdictsWith
+      (graderVerdictsWithin 1)
+      "timeout"
+      "exec sleep 5"
+      (graderCase "rows"))
+
+test "fuzz grader: a case whose seed built no database is CRASH, with the real probe too" = expectEqual
+  (Ok [Crash])
+  (do
+    probe <- fuzzProbeBin ()
+    graderVerdicts probe [anyOrder "grader" "unseeded" "SELECT 1"])
 
 test "fuzz grader: a probe that prints an error: line and exits 0 is BAD-STREAM" = fakeRow
   "error-exit-zero"
@@ -3655,11 +3811,11 @@ test "fuzz grader: a probe that deletes a row of the file it wrote is SILENT-WRI
     [graderWrite]
     [SilentWrite]
 
-test "fuzz grader: a probe whose REAL is off in the 17th digit is REAL-ULP, never AGREE" = fakeRow
-  "ulp"
+test "fuzz grader: a probe whose REAL is off in the 17th digit is REAL-15-DIGITS, never AGREE" = fakeRow
+  "digits"
   (editedAnswer "s/^0\\.30000000000000004$/0.3/")
-  (graderCase "ulp")
-  [RealUlp]
+  (graderCase "digits")
+  [RealAt15Digits]
 
 -- Facts of a case where both engines answered alike and nothing else happened.
 quietFacts : Facts
@@ -3673,6 +3829,7 @@ quietFacts = Facts {
   printedErr = False,
   fileChanged = False,
   fileIntact = True,
+  seedCopied = True,
   answers = Same,
   files = NotCompared,
 }
@@ -3702,6 +3859,7 @@ test "fuzz grader: each verdict follows from the facts the shell reports" = expe
       { refusedFacts 1 1 | panicked = True } |> verdictFor False,
     ),
     (Crash, { refusedFacts 1 1 | saidError = False } |> verdictFor False),
+    (Crash, { quietFacts | seedCopied = False } |> verdictFor False),
     (BadStream, { refusedFacts 0 1 | printedRows = True } |> verdictFor False),
     (BadStream, { quietFacts | printedErr = True } |> verdictFor False),
     (
@@ -3724,7 +3882,10 @@ test "fuzz grader: each verdict follows from the facts the shell reports" = expe
       { quietFacts | fileChanged = True, files = Same } |> verdictFor True,
     ),
     (Silent, { quietFacts | answers = Differs } |> verdictFor False),
-    (RealUlp, { quietFacts | answers = WithinUlp } |> verdictFor False),
+    (
+      RealAt15Digits,
+      { quietFacts | answers = EqualAt15Digits } |> verdictFor False,
+    ),
     (Agree, verdictFor False quietFacts),
   ]
 

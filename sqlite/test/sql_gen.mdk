@@ -8,7 +8,8 @@
    `sqlite/test/sql_fuzz.mdk` runs a case on a fresh copy of its seed through
    the subject probe and through `sqlite3` and grades the pair. -}
 
-import string.{join}
+import list.{drop, head, range, replicate, take, zipWith}
+import string.{join, toUpper}
 
 -- | One statement to grade.  `isWrite` asks the grader to compare the two files
 --   the statement leaves behind; `ordered` asks it to compare the answers in
@@ -68,6 +69,7 @@ valueLiterals = [
   "' 3 '",
   "'NULL'",
   "CAST(x'ff41' AS TEXT)",
+  "CAST(x'610062' AS TEXT)",
   "x''",
   "x'00ff41'",
   "x'616263'",
@@ -84,41 +86,59 @@ joinSeed : String
 joinSeed =
   "CREATE TABLE t(k,a); CREATE TABLE u(k,a); CREATE TABLE v(k,a); INSERT INTO t VALUES(1,1),(2,2); INSERT INTO u VALUES(1,1),(2,2); INSERT INTO v VALUES(1,9),(2,9);"
 
--- | Each seed's name with the `sqlite3` script that builds it.
+-- | Each seed's name with the `sqlite3` script that builds it.  `unseeded`
+--   builds no database: the grader's own rows run it to prove that a case whose
+--   seed did not copy is never graded as an agreement.
 export
 genSeeds : List (String, String)
-genSeeds = [
-  ("mixed", mixedSeed),
-  (
-    "narrow",
-    "CREATE TABLE t(x INTEGER, c TEXT); INSERT INTO t VALUES(1,'a'),(2,'b');",
-  ),
-  (
-    "values",
-    "CREATE TABLE v(k INTEGER PRIMARY KEY, x); INSERT INTO v(x) VALUES (\{join "),(" valueLiterals});",
-  ),
-  ("nantext", "CREATE TABLE t(x, y TEXT); INSERT INTO t VALUES(1e308*10, 0);"),
-  (
-    "nanreal",
-    "CREATE TABLE t(x REAL, y REAL); INSERT INTO t VALUES(1e308*10, 0);",
-  ),
-  ("nanplain", "CREATE TABLE t(x, y); INSERT INTO t VALUES(1e308*10, 0);"),
-  ("sumtext", "CREATE TABLE s(v); INSERT INTO s VALUES('1.5'),('2'),('x');"),
-  ("sumhalf", "CREATE TABLE s(v TEXT); INSERT INTO s VALUES('0.5'),('0.2');"),
-  ("sumzero", "CREATE TABLE s(v TEXT); INSERT INTO s VALUES('0.0');"),
-  ("sumreal", "CREATE TABLE s(v REAL); INSERT INTO s VALUES(0.0);"),
-  ("sumblob", "CREATE TABLE s(v); INSERT INTO s VALUES(x'31');"),
-  ("summixed", "CREATE TABLE s(v); INSERT INTO s VALUES(1),(2.5);"),
-  (
-    "sumover",
-    "CREATE TABLE s(g, v INTEGER); INSERT INTO s VALUES(1,9223372036854775807),(1,1);",
-  ),
-  (
-    "jointext",
-    "CREATE TABLE t(k,a); CREATE TABLE u(k,a); INSERT INTO t VALUES(1,'x'),(2,'1'); INSERT INTO u VALUES(1,1);",
-  ),
-  ("join", joinSeed),
-]
+genSeeds =
+  [
+      ("mixed", mixedSeed),
+      (
+        "narrow",
+        "CREATE TABLE t(x INTEGER, c TEXT); INSERT INTO t VALUES(1,'a'),(2,'b');",
+      ),
+      (
+        "values",
+        "CREATE TABLE v(k INTEGER PRIMARY KEY, x); INSERT INTO v(x) VALUES (\{join "),(" valueLiterals});",
+      ),
+      (
+        "nultext",
+        "CREATE TABLE t(x, c); INSERT INTO t VALUES(1, CAST(x'610062' AS TEXT));",
+      ),
+      ("unseeded", "SELECT 1;"),
+      (
+        "nantext",
+        "CREATE TABLE t(x, y TEXT); INSERT INTO t VALUES(1e308*10, 0);",
+      ),
+      (
+        "nanreal",
+        "CREATE TABLE t(x REAL, y REAL); INSERT INTO t VALUES(1e308*10, 0);",
+      ),
+      ("nanplain", "CREATE TABLE t(x, y); INSERT INTO t VALUES(1e308*10, 0);"),
+      (
+        "sumtext",
+        "CREATE TABLE s(v); INSERT INTO s VALUES('1.5'),('2'),('x');",
+      ),
+      (
+        "sumhalf",
+        "CREATE TABLE s(v TEXT); INSERT INTO s VALUES('0.5'),('0.2');",
+      ),
+      ("sumzero", "CREATE TABLE s(v TEXT); INSERT INTO s VALUES('0.0');"),
+      ("sumreal", "CREATE TABLE s(v REAL); INSERT INTO s VALUES(0.0);"),
+      ("sumblob", "CREATE TABLE s(v); INSERT INTO s VALUES(x'31');"),
+      ("summixed", "CREATE TABLE s(v); INSERT INTO s VALUES(1),(2.5);"),
+      (
+        "sumover",
+        "CREATE TABLE s(g, v INTEGER); INSERT INTO s VALUES(1,9223372036854775807),(1,1);",
+      ),
+      (
+        "jointext",
+        "CREATE TABLE t(k,a); CREATE TABLE u(k,a); INSERT INTO t VALUES(1,'x'),(2,'1'); INSERT INTO u VALUES(1,1);",
+      ),
+      ("join", joinSeed),
+    ]
+    ++ generatorSeedScripts
 
 -- | A read of `family` on `seed` whose answer is compared as a multiset.
 export
@@ -611,3 +631,685 @@ groupRepros = [
     "CLI-ACCEPTS"
     (anyOrder "group" "mixed" "SELECT * FROM t AS z JOIN t AS z ON 1"),
 ]
+
+-- # The generator
+--
+-- A small linear congruential generator over `Int`, so a (seed, count) pair
+-- draws the same cases on every engine.  A case draws its choices from a list of
+-- successive states: choice site `k` of a family reads draw `k`.
+
+modulus : Int
+modulus = 2147483647
+
+step : Int -> Int
+step s = s * 16807 % modulus
+
+-- The first state of case `i` under `seed`: never zero, which the generator
+-- would never leave.
+caseState : Int -> Int -> Int
+caseState seed i =
+  step (step (step ((abs seed * 7919 + i * 104729) % (modulus - 1) + 1)))
+
+-- Twenty-four successive states from `s`.
+draws : Int -> List Int
+draws s = go 24 s
+  where
+    go 0 _ = []
+    go n x =
+      let y = step x
+      y :: go (n - 1) y
+
+nth : a -> Int -> List a -> a
+nth dflt k xs = optionOr dflt (head (drop k xs))
+
+-- The element of `xs` that draw `k` of `ds` selects.
+at : List Int -> Int -> List String -> String
+at ds k xs = nth "" (nth 1 k ds / 64 % length xs) xs
+
+-- A number below `n` that draw `k` selects.
+below : List Int -> Int -> Int -> Int
+below ds k n = nth 1 k ds / 64 % n
+
+-- | The seed and the case count of the fixed-seed row of the gate.
+export
+fixedSeed : Int
+fixedSeed = 20261123
+
+export
+fixedCount : Int
+fixedCount = 2000
+
+-- | The seeds the generator draws its statements on.
+export
+generatorSeeds : List String
+generatorSeeds = [
+  "aff", "aff1024", "aff8192", "affview", "nocase", "join4", "sumint", "wholes"
+]
+
+-- The seeds a read of the typed table `a` runs on: the plain table, the table
+-- at two other page sizes with an overflow row, a header field and a free list,
+-- and the table beside a view, whose writes the library declines by design.
+readSeeds : List String
+readSeeds = ["aff", "aff1024", "aff8192", "affview"]
+
+-- The seeds a write to the typed table `a` runs on.
+writeSeeds : List String
+writeSeeds = ["aff", "aff1024", "aff8192"]
+
+-- One column per affinity of the typed table: integer, real, numeric, text, blob
+-- and none.
+typedCols : List String
+typedCols = ["i", "r", "n", "t", "b", "u"]
+
+-- The value classes of `a`'s rows: row `k` holds the `k`th of them in every
+-- typed column, so one statement over a column grades every class at once.
+classLits : List String
+classLits = [
+  "NULL",
+  "0",
+  "1",
+  "-1",
+  "7",
+  "9223372036854775807",
+  "1.0",
+  "0.5",
+  "2.5",
+  "'1'",
+  "' 3'",
+  "'0x1'",
+  "'1e2'",
+  "''",
+  "'abc'",
+  "'0.0'",
+  "x'31'",
+  "x'00'",
+  "1e999",
+  "-9223372036854775808",
+]
+
+-- Literals for an argument or an operand, one of each class that reads as a
+-- number, a text or a blob.
+argLits : List String
+argLits = [
+  "NULL",
+  "0",
+  "1",
+  "2",
+  "-2",
+  "3.0",
+  "2.7",
+  "'2'",
+  "'x'",
+  "' 3'",
+  "'1e0'",
+  "''",
+  "x'32'",
+  "9223372036854775807",
+]
+
+typedRows : String
+typedRows =
+  join
+    ","
+    (zipWith
+      (k lit =>
+        "(\{intToString k}, \{intToString (k % 3 + 1)}, \{join ", " (replicate 6 lit)})")
+      (range 1 (length classLits + 1))
+      classLits)
+
+typedTable : String
+typedTable =
+  "CREATE TABLE a(k INTEGER PRIMARY KEY, g INTEGER, i INTEGER, r REAL, n NUMERIC, t TEXT, b BLOB, u); INSERT INTO a VALUES \{typedRows};"
+
+-- Pages beyond the leaf: a row of 3000 characters and of 2500 bytes (an
+-- overflow chain at the 1024-byte page size) and a dropped table (a free list).
+overflowRow : String
+overflowRow =
+  "INSERT INTO a VALUES (21, 3, 1, 1.0, 1, replace(hex(zeroblob(1500)), '0', 'ab'), zeroblob(2500), 'tail');"
+
+freeList : String
+freeList =
+  "CREATE TABLE junk(x); INSERT INTO junk VALUES (zeroblob(2000)), (zeroblob(2000)), (zeroblob(2000)); DROP TABLE junk;"
+
+generatorSeedScripts : List (String, String)
+generatorSeedScripts = [
+  ("aff", typedTable),
+  (
+    "aff1024",
+    "PRAGMA page_size = 1024; \{typedTable} \{overflowRow} PRAGMA user_version = 42; \{freeList}",
+  ),
+  (
+    "affview",
+    "\{typedTable} CREATE VIEW av AS SELECT k, i FROM a WHERE k < 5;",
+  ),
+  (
+    "aff8192",
+    "PRAGMA page_size = 8192; \{typedTable} PRAGMA user_version = 7; \{freeList}",
+  ),
+  (
+    "nocase",
+    "CREATE TABLE c(k INTEGER PRIMARY KEY, s TEXT COLLATE NOCASE, w TEXT); INSERT INTO c VALUES (1,'abc','abc'),(2,'ABC','ABC'),(3,'Abd','x'),(4,'b','B'),(5,NULL,NULL),(6,'a b',' ');",
+  ),
+  (
+    "join4",
+    "CREATE TABLE t(k,a); CREATE TABLE u(k,a); CREATE TABLE v(k,a); CREATE TABLE w(k,a); INSERT INTO t VALUES (1,1),(2,2); INSERT INTO u VALUES (1,1),(3,3); INSERT INTO v VALUES (1,9),(2,9); INSERT INTO w VALUES (2,5),(4,4);",
+  ),
+  (
+    "sumint",
+    "CREATE TABLE s(g, v INTEGER); INSERT INTO s VALUES (1,9223372036854775807),(1,1),(2,5),(2,-3);",
+  ),
+  (
+    "wholes",
+    "CREATE TABLE w(k INTEGER PRIMARY KEY, x REAL, y NUMERIC); INSERT INTO w VALUES (1,1.0,2),(2,3.0,4.0),(3,-0.0,'5'),(4,1e15,7.5);",
+  ),
+]
+
+-- A read on seed `seed` whose answer is in order, `ORDER BY` ending in `k`.
+byK : String -> String -> String -> GenCase
+byK fam seed body = inOrder fam seed "\{body} ORDER BY k"
+
+-- | The `ORDER BY` tails, each ending in a unique key, under which the generator
+-- compares answers in order and puts a `LIMIT` or an `OFFSET`.
+export
+uniqueOrders : List String
+uniqueOrders = [
+  "ORDER BY k",
+  "ORDER BY k DESC",
+  "ORDER BY g",
+  "ORDER BY x.k, y.k",
+  "ORDER BY s, k",
+]
+
+truthGen : Int -> GenCase
+truthGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let d = at ds 2 typedCols
+  let lit = at ds 3 classLits
+  let aggFn = at ds 5 ["max", "min", "sum", "count"]
+  let wseed = at ds 6 writeSeeds
+  match below ds 4 12
+    0 => byK "truth" seed "SELECT k FROM a WHERE \{c}"
+    1 => byK "truth" seed "SELECT k FROM a WHERE NOT \{c}"
+    2 => byK "truth" seed "SELECT k FROM a WHERE \{c} AND \{d}"
+    3 => byK "truth" seed "SELECT k FROM a WHERE \{c} OR \{d}"
+    4 => byK "truth" seed "SELECT k FROM a WHERE \{c} AND 1"
+    5 => byK "truth" seed "SELECT k FROM a WHERE \{c} OR 0"
+    6 =>
+      byK "truth" seed "SELECT k, CASE WHEN \{c} THEN 'y' ELSE 'n' END FROM a"
+    7 =>
+      inOrder
+        "truth"
+        seed
+        "SELECT x.k, y.k FROM a AS x JOIN a AS y ON x.\{c} AND y.k = 1 ORDER BY x.k, y.k"
+    8 =>
+      inOrder
+        "truth"
+        seed
+        "SELECT g, count(*) FROM a GROUP BY g HAVING \{aggFn}(\{c}) ORDER BY g"
+    9 => byK "truth" seed "SELECT k FROM a WHERE \{lit} AND k < 8"
+    10 => writeCase "truth" wseed "DELETE FROM a WHERE \{c}"
+    _ => writeCase "truth" wseed "UPDATE a SET u = 'w' WHERE \{c}"
+
+-- The rows of `a` that hold a blob in every column: a scalar function of a
+-- blob is the `blobfn` family's.
+noBlobs : String
+noBlobs = "WHERE k NOT IN (17, 18)"
+
+substrGen : Int -> GenCase
+substrGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let a1 = at ds 2 argLits
+  let a2 = at ds 3 argLits
+  let fn = at ds 4 ["length", "upper", "lower", "trim", "ltrim", "rtrim"]
+  match below ds 5 8
+    0 => byK "substr" seed "SELECT k, substr(\{c}, \{a1}) FROM a \{noBlobs}"
+    1 =>
+      byK "substr" seed "SELECT k, substr(\{c}, \{a1}, \{a2}) FROM a \{noBlobs}"
+    2 =>
+      anyOrder "substr" seed "SELECT substr('hello', \{a1}) FROM a WHERE k = 1"
+    3 =>
+      anyOrder
+        "substr"
+        seed
+        "SELECT substr('hello', \{a1}, \{a2}) FROM a WHERE k = 1"
+    4 => byK "substr" seed "SELECT k, \{fn}(\{c}) FROM a \{noBlobs}"
+    5 => byK "substr" seed "SELECT k, replace(\{c}, 'a', 'b') FROM a \{noBlobs}"
+    6 => byK "substr" seed "SELECT k, coalesce(\{c}, \{a1}) FROM a \{noBlobs}"
+    _ => byK "substr" seed "SELECT k, ifnull(\{c}, \{a1}) FROM a \{noBlobs}"
+
+blobfnGen : Int -> GenCase
+blobfnGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let a1 = at ds 2 ["1", "2", "0", "-1"]
+  let fn = at ds 3 ["length", "upper", "lower", "trim", "ltrim", "rtrim"]
+  let call = match below ds 4 4
+    0 => "substr(\{c}, \{a1})"
+    1 => "substr(\{c}, \{a1}, 1)"
+    2 => "replace(\{c}, '1', '2')"
+    _ => "\{fn}(\{c})"
+  byK "blobfn" seed "SELECT k, \{call} FROM a WHERE k IN (17, 18)"
+
+arithGen : Int -> GenCase
+arithGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let d = at ds 2 typedCols
+  let op = at ds 3 ["+", "-", "*", "/", "%"]
+  let lit = at ds 4 argLits
+  match below ds 5 5
+    0 => byK "arith" seed "SELECT k, \{c} \{op} \{d} FROM a"
+    1 => byK "arith" seed "SELECT k, \{c} \{op} \{lit} FROM a"
+    2 => byK "arith" seed "SELECT k, \{lit} \{op} \{c} FROM a"
+    3 => byK "arith" seed "SELECT k, \{c} \{op} 9223372036854775807 FROM a"
+    _ => byK "arith" seed "SELECT k, -\{c} FROM a"
+
+nanGen : Int -> GenCase
+nanGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let dst = at ds 2 typedCols
+  let src = at ds 3 ["r", "i", "n"]
+  let wseed = at ds 5 writeSeeds
+  match below ds 4 6
+    0 => byK "nan" seed "SELECT k, \{c} - \{c} FROM a"
+    1 => byK "nan" seed "SELECT k, \{c} * 0 FROM a"
+    2 => anyOrder "nan" seed "SELECT 1e999 - 1e999 FROM a WHERE k = 1"
+    3 => writeCase "nan" wseed "UPDATE a SET \{dst} = \{src} * 0"
+    4 =>
+      writeCase
+        "nan"
+        wseed
+        "INSERT INTO a(k, \{dst}) VALUES (100, 1e308 * 10 - 1e308 * 10)"
+    _ => byK "nan" seed "SELECT k FROM a WHERE (\{c} - \{c}) IS NULL"
+
+aggGen : Int -> GenCase
+aggGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let fn = at ds 2 ["sum", "avg", "count", "min", "max"]
+  let fn2 = at ds 3 ["sum", "avg", "count", "min", "max"]
+  match below ds 4 8
+    0 => anyOrder "agg" seed "SELECT \{fn}(\{c}) FROM a"
+    1 => inOrder "agg" seed "SELECT g, \{fn}(\{c}) FROM a GROUP BY g ORDER BY g"
+    2 =>
+      anyOrder "agg" seed "SELECT \{fn}(\{c}), \{fn2}(\{c}) FROM a WHERE k < 10"
+    3 => anyOrder "agg" "sumint" "SELECT \{fn}(v), \{fn2}(v + 0) FROM s"
+    4 =>
+      inOrder "agg" "sumint" "SELECT g, \{fn}(v) FROM s GROUP BY g ORDER BY g"
+    5 => anyOrder "agg" "wholes" "SELECT \{fn}(x), \{fn2}(y) FROM w"
+    6 => anyOrder "agg" seed "SELECT count(*), sum(\{c}) FROM a WHERE \{c}"
+    _ => anyOrder "agg" seed "SELECT sum(\{c}) + 1, avg(\{c}) * 2 FROM a"
+
+likeGen : Int -> GenCase
+likeGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let d = at ds 2 typedCols
+  let pat = at ds 3 [
+    "'%'", "'%a%'", "'1%'", "'_'", "'a_c'", "'%1'", "'0%'", "'x%'", "''"
+  ]
+  let text = at ds 4 ["'abc'", "'1'", "'a'", "'ab'", "''", "'1e2'"]
+  match below ds 5 6
+    0 => byK "like" seed "SELECT k FROM a WHERE \{c} LIKE \{pat}"
+    1 => byK "like" seed "SELECT k FROM a WHERE \{text} LIKE \{c}"
+    2 => byK "like" seed "SELECT k FROM a WHERE \{c} NOT LIKE \{pat}"
+    3 => byK "like" seed "SELECT k FROM a WHERE \{c} LIKE \{d}"
+    4 => byK "like" "nocase" "SELECT k FROM c WHERE s LIKE \{pat}"
+    _ => byK "like" "nocase" "SELECT k FROM c WHERE w LIKE \{pat}"
+
+arityGen : Int -> GenCase
+arityGen s0 =
+  let ds = draws s0
+  let fn = at ds 0 [
+    "coalesce",
+    "coalesce",
+    "ifnull",
+    "length",
+    "upper",
+    "lower",
+    "replace",
+    "substr",
+  ]
+  let pool = ["i", "t", "u", "k", "1", "'x'", "NULL"]
+  let args =
+    take (below ds 1 5) [at ds 2 pool, at ds 3 pool, at ds 4 pool, at ds 5 pool]
+  anyOrder "arity" "aff" "SELECT \{fn}(\{join ", " args}) FROM a WHERE k = 1"
+
+-- Statements as tokens, each with whether it writes and whether its answer is
+-- in a defined order, for the comment and white-space families.
+export
+tokenStatements : List (Bool, Bool, List String)
+tokenStatements = [
+  (
+    False,
+    True,
+    ["SELECT", "k", "FROM", "a", "WHERE", "k", ">", "3", "ORDER", "BY", "k"],
+  ),
+  (
+    False,
+    True,
+    ["SELECT", "k", ",", "i", "+", "1", "FROM", "a", "ORDER", "BY", "k"],
+  ),
+  (
+    False,
+    False,
+    ["SELECT", "count(*)", "FROM", "a", "WHERE", "g", "=", "2"],
+  ),
+  (
+    False,
+    True,
+    ["SELECT", "k", "FROM", "a", "WHERE", "t", "=", "'--'", "ORDER", "BY", "k"],
+  ),
+  (
+    False,
+    False,
+    ["SELECT", "5", "-", "-1", "FROM", "a", "WHERE", "k", "=", "1"],
+  ),
+  (True, False, ["DELETE", "FROM", "a", "WHERE", "k", ">", "15"]),
+  (
+    True,
+    False,
+    ["UPDATE", "a", "SET", "i", "=", "5", "WHERE", "k", "=", "2"],
+  ),
+  (
+    True,
+    False,
+    [
+      "INSERT", "INTO", "a", "(", "k", ",", "t", ")", "VALUES", "(", "100", ",",
+      "'q'", ")"
+    ],
+  ),
+]
+
+-- The case that a (write, ordered, tokens) row stands for, with the statement
+-- `text` made from its tokens.
+fromTokens : String -> String -> (Bool, Bool, List String) -> GenCase
+fromTokens fam text (isW, ord, _) = GenCase {
+  family = fam,
+  seedName = "aff",
+  statement = text,
+  isWrite = isW,
+  ordered = ord,
+}
+
+commentGen : Int -> GenCase
+commentGen s0 =
+  let ds = draws s0
+  let row = nth (False, False, []) (below ds 0 8) tokenStatements
+  let (_, _, toks) = row
+  let gap = 1 + below ds 1 (length toks - 1)
+  let trivia = at ds 2 [
+    " -- c\n",
+    " --c\n",
+    "/**/",
+    " /* c */ ",
+    " /* a -- b */ ",
+    "--x\n",
+    "/* a */",
+    " --",
+    "-- c\n",
+  ]
+  let ending = at ds 3 [" -- end", " --", " /* open", " /*", "--x", " /* c */"]
+  let plain = join " " toks
+  let inside = join " " (take gap toks) ++ trivia ++ join " " (drop gap toks)
+  fromTokens
+    "comment"
+    (match below ds 4 4
+      0 => plain ++ ending
+      _ => inside)
+    row
+
+wsGen : Int -> GenCase
+wsGen s0 =
+  let ds = draws s0
+  let row = nth (False, False, []) (below ds 0 8) tokenStatements
+  let (_, _, toks) = row
+  let sep = at ds 1 ["\t", "\n", "\r", "\u{0c}", "\u{0b}", " ", "  "]
+  let gap = 1 + below ds 2 (length toks - 1)
+  fromTokens
+    "ws"
+    (match below ds 3 2
+      0 => join sep toks
+      _ => join " " (take gap toks) ++ sep ++ join " " (drop gap toks))
+    row
+
+hexLits : List String
+hexLits = [
+  "0x10",
+  "0X1a",
+  "0xFF",
+  "0x0",
+  "0x7FFFFFFFFFFFFFFF",
+  "0x8000000000000000",
+  "0xFFFFFFFFFFFFFFFF",
+  "0x1FFFFFFFFFFFFFFFF",
+  "-0x10",
+  "0x00000000000000001",
+]
+
+hexGen : Int -> GenCase
+hexGen s0 =
+  let ds = draws s0
+  let h = at ds 0 hexLits
+  let h2 = at ds 1 hexLits
+  match below ds 2 10
+    0 => anyOrder "hex" "aff" "SELECT \{h} FROM a WHERE k = 1"
+    1 => anyOrder "hex" "aff" "SELECT \{h} + 1 FROM a WHERE k = 1"
+    2 => byK "hex" "aff" "SELECT k FROM a WHERE k = \{h}"
+    3 => byK "hex" "aff" "SELECT k FROM a WHERE k IN (\{h}, 3)"
+    4 => byK "hex" "aff" "SELECT k FROM a WHERE i BETWEEN \{h} AND \{h2}"
+    5 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT \{h}"
+    6 => inOrder "hex" "aff" "SELECT k FROM a ORDER BY k LIMIT 3 OFFSET \{h}"
+    7 => writeCase "hex" "aff" "INSERT INTO a(k, i) VALUES (100, \{h})"
+    8 => writeCase "hex" "aff" "UPDATE a SET i = \{h} WHERE k = 2"
+    _ => anyOrder "hex" "aff" "SELECT \{h} AS h FROM a WHERE k = 1"
+
+numTokens : List String
+numTokens = [
+  "1a",
+  "1e",
+  "0x",
+  "0x10x",
+  "1.5e3x",
+  "1e5e",
+  "1_0",
+  "1_0_1",
+  "1__0",
+  "1_",
+  "1.",
+  "1.e",
+  "1e+",
+  ".5x",
+  "5.5.5",
+  "123abc",
+  "0b1",
+  "1e5",
+  "1.e3",
+  ".5",
+  "1E-2",
+]
+
+numtokenGen : Int -> GenCase
+numtokenGen s0 =
+  let ds = draws s0
+  let tok = at ds 0 numTokens
+  match below ds 1 3
+    0 => anyOrder "numtoken" "aff" "SELECT \{tok} FROM a WHERE k = 1"
+    1 => byK "numtoken" "aff" "SELECT k FROM a WHERE k = \{tok}"
+    _ => anyOrder "numtoken" "aff" "SELECT \{tok} AS x FROM a WHERE k = 1"
+
+limitGen : Int -> GenCase
+limitGen s0 =
+  let ds = draws s0
+  let n = at ds 0 ["0", "1", "2", "5", "100"]
+  let m = at ds 1 ["0", "1", "2", "3", "100"]
+  let wh = at ds 2 ["", "WHERE g = 2 ", "WHERE k > 4 "]
+  match below ds 3 4
+    0 => inOrder "limit" "aff" "SELECT k FROM a \{wh}ORDER BY k LIMIT \{n}"
+    1 =>
+      inOrder
+        "limit"
+        "aff"
+        "SELECT k FROM a \{wh}ORDER BY k LIMIT \{n} OFFSET \{m}"
+    2 =>
+      inOrder
+        "limit"
+        "aff"
+        "SELECT k FROM a \{wh}ORDER BY k DESC LIMIT \{n} OFFSET \{m}"
+    _ => inOrder "limit" "aff" "SELECT k FROM a \{wh}ORDER BY k OFFSET \{m}"
+
+dupsetGen : Int -> GenCase
+dupsetGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 writeSeeds
+  let c = at ds 1 ["i", "r", "n", "t", "u"]
+  let other = at ds 2 ["i", "r", "n", "t", "u"]
+  let spelled =
+    at ds 3 [c, toUpper c, "\"\{c}\"", "[\{c}]", "`\{c}`", c, toUpper c]
+  let target = at ds 4 [spelled, spelled, other]
+  let e1 = at ds 5 ["1", "i + 1", "i + 10", "'z'", "NULL", "k * 2"]
+  let e2 = at ds 6 ["2", "i + 1", "i + 10", "'y'", "NULL", "k * 3"]
+  let wh = at ds 7 ["", " WHERE k <= 5", " WHERE g = 1"]
+  writeCase "dupset" seed "UPDATE a SET \{c} = \{e1}, \{target} = \{e2}\{wh}"
+
+-- One ` <kind> <table> ON <predicate>` of join `j`, where the predicate may name
+-- any table of the chain, a later one included.
+joinClause : List Int -> List String -> List String -> Int -> String -> String
+joinClause ds tables kinds j tbl =
+  let kind = at ds (1 + j) kinds
+  let p = at ds (5 + j) tables
+  let q = at ds (9 + j) tables
+  let pred = at ds (13 + j) [
+    "\{p}.k = \{q}.k",
+    "\{p}.a = \{q}.a",
+    "\{p}.a = 9",
+    "\{p}.k IS NULL OR \{p}.k = \{q}.k",
+    "1",
+    "\{p}.a = \{q}.k",
+  ]
+  " \{kind} \{tbl} ON \{pred}"
+
+joinGen : Int -> GenCase
+joinGen s0 =
+  let ds = draws s0
+  let tables = take (2 + below ds 0 3) ["t", "u", "v", "w"]
+  let kinds = [
+    "JOIN", "INNER JOIN", "LEFT JOIN", "LEFT OUTER JOIN", "RIGHT JOIN",
+    "FULL JOIN"
+  ]
+  let joins =
+    zipWith
+      (joinClause ds tables kinds)
+      (range 0 (length tables - 1))
+      (drop 1 tables)
+  let cols = join ", " (map (t => "\{t}.k") tables)
+  let from = "FROM \{nth "t" 0 tables}\{join "" joins}"
+  match below ds 17 4
+    0 => anyOrder "join-on" "join4" "SELECT count(*) \{from}"
+    _ => anyOrder "join-on" "join4" "SELECT \{cols} \{from}"
+
+cmpGen : Int -> GenCase
+cmpGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  let d = at ds 2 typedCols
+  let op = at ds 3 ["<", "<=", "=", "<>", ">=", ">"]
+  let lit = at ds 4 classLits
+  let lit2 = at ds 5 classLits
+  let word = at ds 6 ["'abc'", "'ABC'", "'b'", "'a b'", "'Abd'", "''"]
+  match below ds 7 8
+    0 => byK "cmp" seed "SELECT k FROM a WHERE \{c} \{op} \{d}"
+    1 => byK "cmp" seed "SELECT k FROM a WHERE \{c} \{op} \{lit}"
+    2 => byK "cmp" seed "SELECT k FROM a WHERE \{lit} \{op} \{c}"
+    3 => byK "cmp" seed "SELECT k FROM a WHERE \{c} BETWEEN \{lit} AND \{lit2}"
+    4 => byK "cmp" seed "SELECT k FROM a WHERE \{c} IN (\{lit}, \{lit2})"
+    5 => byK "cmp" "nocase" "SELECT k FROM c WHERE s \{op} \{word}"
+    6 => inOrder "cmp" "nocase" "SELECT k FROM c ORDER BY s, k"
+    _ => byK "cmp" "nocase" "SELECT k FROM c WHERE w \{op} s"
+
+namesGen : Int -> GenCase
+namesGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 readSeeds
+  let c = at ds 1 typedCols
+  match below ds 2 7
+    0 => byK "names" seed "SELECT \"K\", [I], `R` FROM \"A\" WHERE K > 17"
+    1 => byK "names" seed "SELECT z.k FROM a AS z WHERE z.\{c} IS NULL"
+    2 => byK "names" seed "SELECT A.k FROM a WHERE A.\{c} IS NOT NULL"
+    3 => anyOrder "names" seed "SELECT nosuch FROM a"
+    4 => anyOrder "names" seed "SELECT k FROM a AS x JOIN a AS y ON 1"
+    5 => anyOrder "names" seed "SELECT * FROM a WHERE k = 1"
+    _ => byK "names" seed "SELECT k AS \{c} FROM a WHERE \{c} IS NULL"
+
+writesGen : Int -> GenCase
+writesGen s0 =
+  let ds = draws s0
+  let seed = at ds 0 writeSeeds
+  let c = at ds 1 typedCols
+  let lit = at ds 2 classLits
+  let lit2 = at ds 3 classLits
+  let n = at ds 4 ["1", "2", "5", "19", "21"]
+  match below ds 5 7
+    0 => writeCase "writes" seed "INSERT INTO a(k, \{c}) VALUES (100, \{lit})"
+    1 =>
+      writeCase
+        "writes"
+        seed
+        "INSERT INTO a VALUES (100, 1, \{lit}, \{lit}, \{lit}, \{lit}, \{lit}, \{lit})"
+    2 => writeCase "writes" seed "UPDATE a SET \{c} = \{lit} WHERE k = \{n}"
+    3 => writeCase "writes" seed "UPDATE a SET \{c} = \{c} + 1"
+    4 => writeCase "writes" seed "DELETE FROM a WHERE k = \{n}"
+    5 => writeCase "writes" seed "DELETE FROM a WHERE \{c} IS NULL"
+    _ =>
+      writeCase
+        "writes"
+        seed
+        "INSERT INTO a(k, \{c}) VALUES (100, \{lit}), (101, \{lit2})"
+
+-- | The families `generate` draws from, in the order it cycles through them.
+export
+families : List String
+families = map fst familyGens
+
+familyGens : List (String, Int -> GenCase)
+familyGens = [
+  ("truth", truthGen),
+  ("substr", substrGen),
+  ("blobfn", blobfnGen),
+  ("arith", arithGen),
+  ("nan", nanGen),
+  ("agg", aggGen),
+  ("like", likeGen),
+  ("arity", arityGen),
+  ("comment", commentGen),
+  ("ws", wsGen),
+  ("hex", hexGen),
+  ("numtoken", numtokenGen),
+  ("limit", limitGen),
+  ("dupset", dupsetGen),
+  ("join-on", joinGen),
+  ("cmp", cmpGen),
+  ("names", namesGen),
+  ("writes", writesGen),
+]
+
+-- | `count` cases drawn under `seed`: case `i` is the next family's, cycling
+--   through `families`, with choices from the state `seed` and `i` give.
+export
+generate : Int -> Int -> List GenCase
+generate seed count = map (caseAt seed) (range 0 count)
+
+caseAt : Int -> Int -> GenCase
+caseAt seed i = match nth ("", truthGen) (i % length familyGens) familyGens
+  (_, gen) => gen (caseState seed i)

@@ -31,6 +31,7 @@ import string.{
   split,
   startsWith,
   stripPrefix,
+  stripSuffix,
   trim,
   words,
 }
@@ -77,6 +78,7 @@ suites = [
   ("catalog_test", 178),
   ("db_value_test", 6),
   ("engine_test", 45),
+  ("sql_gen_test", 7),
 ]
 
 rosterNames : List String
@@ -961,7 +963,8 @@ importPath : String -> Option String
 importPath line = do
   body <- stripPrefix "import " (optionOr line (stripPrefix "export " line))
   w <- head (words body)
-  Some (optionOr w (head (split ".{" w)))
+  let m = optionOr w (head (split ".{" w))
+  Some (optionOr m (stripSuffix ".*" m))
 
 -- The modules a source imports, once each.
 importedModules : List String -> List String
@@ -1102,55 +1105,98 @@ test "the export-import detector flags an export import and nothing else" = expe
 
 {- # The fuzzer cannot see the library
 
-   The differential fuzzer's generator (`sqlite/test/sql_gen.mdk`) imports no
-   `sqlite/lib` module and no module of `sqlite/test`, and its grader
-   (`sqlite/test/sql_fuzz.mdk`) no `sqlite/lib` module: a generator that knew
-   the library's grammar would share its blind spots, and a grader that read
-   the library's output with the library's reader would forgive its errors. -}
+   The differential fuzzer's generator (`sqlite/test/sql_gen.mdk`) imports only
+   standard-library modules, and its grader (`sqlite/test/sql_fuzz.mdk`) only
+   those and the two test modules it is built from: a generator that knew the
+   library's grammar would share its blind spots, and a grader that read the
+   library's output with the library's reader would forgive its errors.  The
+   check is an allow-list, so a path that reaches the library through another
+   module (`sql_path`, `main`, `fuzz_probe`) is flagged as well. -}
 
--- The `sqlite/test` module a source line imports, if it imports one (the
--- standard library's `test` module is no such module).
-testImport : String -> Option String
-testImport line = do
-  path <- importPath line
-  stripPrefix "test." path
+-- The standard-library modules: the `.mdk` files of `stdlib/` and of each of its
+-- directories, the latter under their directory's name.
+stdlibModules : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List String)
+stdlibModules () = do
+  top <- stemsIn "stdlib"
+  entries <- listDir (underRoot "stdlib")
+  nested <- traverse
+    (d => map (map (m => "\{d}.\{m}")) (stemsIn "stdlib/\{d}"))
+    (filter (n => not (contains "." n)) entries)
+  Ok (top ++ flatMap identity nested)
 
-testImports : List String -> List String
-testImports src = nub (filterMap testImport src)
+-- The dotted module path each import line of a source names, once each.
+importPaths : List String -> List String
+importPaths src = nub (filterMap importPath src)
+
+-- The imports of `src` that name neither a standard-library module nor one of
+-- `extra`.
+strayImports : List String -> List String -> List String -> List String
+strayImports stdlib extra src =
+  filter (p => not (elem p stdlib || elem p extra)) (importPaths src)
 
 testSource : String -> <FileRead, IO> Result String (List String)
 testSource m = readLines (underRoot "sqlite/test/\{m}.mdk")
 
-test "the fuzzer's generator imports no sqlite/lib or sqlite/test module, and its grader no sqlite/lib module" =
-  whenOk
-    "readable fuzzer modules"
-    "a read failed"
-    (do
-      gen <- testSource "sql_gen"
-      grader <- testSource "sql_fuzz"
-      Ok (gen, grader))
-    ((gen, grader) => expectAll [
-      expectEqual [] (importedModules gen ++ testImports gen),
-      expectEqual [] (importedModules grader),
-      expectEqual ["oracle_support", "sql_gen"] (sort (testImports grader)),
-    ])
+-- The lines of each fuzzer module and the standard-library module list.
+fuzzerSources : Unit ->
+  <FileRead, Env "MEDAKA_ROOT", IO> Result String (List String, List (List String))
+fuzzerSources () = do
+  std <- stdlibModules ()
+  gen <- testSource "sql_gen"
+  grader <- testSource "sql_fuzz"
+  support <- testSource "oracle_support"
+  Ok (std, [gen, grader, support])
 
-test "the fuzzer boundary detector flags a library import and a test-module import, and not the standard test module" = expectAll
+test "the fuzzer's generator imports only standard-library modules, its grader only those and test.oracle_support and test.sql_gen, and the grader's helper only standard-library modules" = whenOk
+  "readable fuzzer modules"
+  "a read failed"
+  (fuzzerSources ())
+  ((std, sources) => match sources
+    [gen, grader, support] => expectAll [
+      expectTrue
+        (elem "string" std && elem "test" std && elem "crypto.hmac" std),
+      expectEqual [] (strayImports std [] gen),
+      expectEqual
+        []
+        (strayImports std ["test.oracle_support", "test.sql_gen"] grader),
+      expectEqual [] (strayImports std [] support),
+      expectTrue (length (importPaths grader) >= 5),
+    ]
+    _ => Fail "three sources" "another count" "")
+
+test "the fuzzer boundary detector flags a library import, a path through the CLI's modules and a test module, and not the standard library" = expectAll
   [
     expectEqual
-      ["eval"]
-      (importedModules [
-        "import lib.eval.{cellTruthy}",
-        "import test.{expectEqual}",
-        "import string.{join}",
-      ]),
+      [
+        "lib.eval",
+        "sql_path",
+        "main",
+        "fuzz_probe",
+        "test.oracle_support",
+      ]
+      (strayImports
+        ["string", "test", "list"]
+        []
+        [
+          "import lib.eval.{cellTruthy}",
+          "import sql_path.{runStmt}",
+          "import main",
+          "export import fuzz_probe.*",
+          "import test.oracle_support.{spawnOut}",
+          "import test.{expectEqual}",
+          "import string.{join}",
+          "import list as L",
+        ]),
     expectEqual
-      ["oracle_support"]
-      (testImports [
-        "import test.oracle_support.{spawnOut}",
-        "import test.{expectEqual}",
-        "import lib.eval.{cellTruthy}",
-      ]),
+      []
+      (strayImports
+        ["string"]
+        ["test.oracle_support"]
+        [
+          "import test.oracle_support.{spawnOut}",
+          "import string.{join}",
+        ]),
   ]
 
 -- The punctuation of types and constructors.
