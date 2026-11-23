@@ -81,26 +81,64 @@ signatures can see. So each package carries a boundary test. It has the aims
 of `pds/test/lib_boundary_test.mdk` and reads the rows from the checker, not
 from the source: `medaka check` prints the checked type of every top-level
 binding of a module, exported or private, signed or inferred, with aliases
-expanded.
+expanded. The checker reads each pure module through the compiler's own views
+of it (that type listing, the parse, and the files the loader opened for the
+module), and applies these rules to every module of a pure directory, a test
+sibling (`*_test.mdk`) excepted. They are numbered as in the module doc of
+`xcrypto/testkit/boundary.mdk`, which has no R4.
 
-1. No binding of a pure module has a checked type that names a host label,
-   `IO` or `FFI`. A row variable is allowed, since a function generic in its
-   row performs only what its caller hands it.
-2. No `data` or `type` declaration of a pure module writes such a label. A
-   row inside a data field does not show in the type of a function that
-   returns the data, so this one is a scan of the source.
-3. No pure module implements an interface outside a vetted list. An impl
-   method is not a top-level binding, so `medaka check` does not print its
-   type, and its row is written in the interface's module, not the impl's. A
-   pure module could otherwise implement an imported interface whose method
-   performs a host effect and show nothing to either scan. Making impl
-   methods visible to `medaka check` would remove the list; that is a
-   compiler change and is drafted as a follow-up.
-4. No pure module imports a `shell/` module.
-5. No `shell/` binding names a label outside the set § 4 lists for it.
+- R0. A module whose parse or loaded files the compiler cannot show is a
+  finding, and so is a loaded-files list that does not name the module itself.
+- R1. No row written anywhere in the parse (a signature, a data or newtype
+  field, an alias, an extern, an interface method, an impl head, an annotation
+  inside a body) names a label its directory does not allow. A row inside a
+  data field does not show in the type of a function that returns the data, so
+  this one reads the parse.
+- R2. An impl is of a vetted interface, or of one a pure directory declares. An
+  impl method is not a top-level binding, so `medaka check` does not print its
+  type, and its row is written in the interface's module, not the impl's. A
+  pure module could otherwise implement an imported interface whose method
+  performs a host effect and show nothing to any other rule. Making impl
+  methods visible to `medaka check` would remove the list; that is a compiler
+  change and is drafted as a follow-up.
+- R3. No `test` or `prop` declaration outside a test sibling. `medaka check`
+  prints nothing for either, and `medaka test` runs their bodies with host
+  authority.
+- R5. Every file the loader opened for the module, with `..` and links
+  resolved, is in the stdlib, in the module's own directory or one its
+  `imports` row names, and in no directory its fences name (for `xcrypto`,
+  `lib/` is fenced off from `vartime/` and from `testkit/`). Every import names a stdlib module
+  or is spelled from the project root under an allowed directory, its file
+  there exists and is among the loaded files, and no project file has the path
+  of a stdlib module.
+- R6. A module that fails `medaka check` is a finding.
+- R7. No top-level binding, private ones and inferred ones included, has a
+  checked type that names a label its directory does not allow: for a pure
+  directory a host label, `IO` or `FFI`. A row variable is allowed, since a
+  function generic in its row performs only what its caller hands it. A
+  project may list a shell directory with the labels it allows; none of the
+  three has one.
+
+A project that depends on another adds the dependency rule. A pure directory
+`d` may load a dependency's pure directory only when its deps row names the
+pair, and for every pure module `M` in `d`: every import of `M` is a stdlib
+module, a spelling from an allowed directory, or `n.e.x...` for a pair `(n, e)`
+of the row, whose file exists, lies under the spelled directory and is among the
+files the loader opened for `M`; every file the loader opened is in the stdlib
+or in a directory `d` may load, directly or through the dependency's own deps
+row, and in no fenced directory; every file of a dependency the loader opened is
+one the dependency's own check viewed, with the files it loaded for it; each
+dependency is declared once in the manifest, at its own path, under its own
+package name, and is not named like a stdlib module; each dependency has a
+registered instance of the checker, which runs over it in the same call, and its
+findings are the consumer's; and an interface a dependency's pure directory
+declares is vetted. Last, no `medaka.toml` but the project's own, in any letter
+case, exists below the project root, because the loader reads the nearest one
+to an entry and a nested manifest would rebind a dependency's imports for every
+entry below it.
 
 The checker is one module in the `xcrypto` test kit, used by all three
-packages.
+packages, and a refusal names the rule that produced it.
 
 Purity buys more than auditability. The handshake is a function of its inputs,
 so a recorded handshake replays byte for byte in a test, on any engine, with no
@@ -267,6 +305,12 @@ Modules in `lib/` fall under § 6. Modules in `vartime/` may only ever be given
 public data. Both are pure. The boundary test refuses an import of the second
 from the first. A third directory, `testkit/`, holds what the tests of all
 three packages share: the boundary checker and the Wycheproof loader.
+
+A pure directory loads a dependency's directory only when its deps row names the
+pair. `x509/lib` may load `xcrypto/lib` and `xcrypto/vartime`. `tls/lib` may load
+`xcrypto/lib` and `x509/lib`, and reaches `xcrypto/vartime` only through
+`x509/lib`: it may not spell an import of it. No `testkit/` directory of a
+dependency is in any row.
 
 An HTTPS client is the first consumer and is a separate, later project. The
 request codec exists as `pds/lib/httpclient.mdk` and imports only stdlib

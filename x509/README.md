@@ -352,13 +352,33 @@ It is judged for `x509/lib` by the same code as for `xcrypto/lib`.
 
 ## The project boundary
 
-`x509/lib/` imports only the stdlib and `x509/lib/`. A `lib/` module that
-imports `xcrypto` gets two findings from the checker (a spelling finding, and
-a finding for the loaded file); the checker is not extended to imports of a
-dependency, so a `lib/` import of `xcrypto` is not available until it is. The
-tests and the test kit are the only importers of `xcrypto`. Keys leave `x509` as bytes
-(`RsaKey`, `EcKey`), and `algorithms_test.mdk` shows that `xcrypto` accepts
-them.
+`x509/lib/` may load the stdlib, `x509/lib/`, `xcrypto/lib/` and
+`xcrypto/vartime/`, and may spell an import of the last two as
+`xcrypto.lib.<module>` and `xcrypto.vartime.<module>`. It may not load
+`xcrypto/testkit/` or any `x509/testkit/` file. No `lib/` module imports
+`xcrypto` yet: the four modules import only the stdlib and `x509/lib/`, so
+the keys leave `x509` as bytes (`RsaKey`, `EcKey`) and `algorithms_test.mdk`
+shows that `xcrypto` accepts them.
+
+`x509/test/boundary_test.mdk` runs `x509Boundary`, the registered instance of
+the boundary checker of `xcrypto/testkit/boundary.mdk`, through
+`checkBoundary`. `lib` is a pure directory, fenced off from `testkit`, and its
+deps row names `(xcrypto, lib)` and `(xcrypto, vartime)`. Because a deps row
+names `xcrypto`, the check also runs `xcryptoBoundary` over `xcrypto/`, its
+findings are reported as `x509`'s with the prefix `dependency xcrypto: `, and
+`x509/medaka.toml` must declare `xcrypto = "../xcrypto"`. No `medaka.toml` may
+sit below `x509/`, in any letter case. The rules, the refusal classes C1 to C8
+and what is not claimed are in `xcrypto/README.md`, "What the checker is".
+
+The real-tree test, "real tree: x509/lib holds exactly the named modules, all
+scanned, no findings", holds that `x509/lib` holds exactly the modules its
+`expectedLib` lists, that the checker scans that many and finds nothing. The
+scratch tests build a project named `x509` inside `MEDAKA_ROOT`: "scratch: lib
+modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean" and
+"scratch: a lib module importing xcrypto's test kit, and one that prints, are
+each found, and nothing else". Because no real `lib/` module imports a
+dependency, only the scratch tests and the matrix of
+`xcrypto/test/boundary_deps_test.mdk` exercise the deps row.
 
 ## Claims ledger
 

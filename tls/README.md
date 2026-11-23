@@ -533,20 +533,37 @@ choices rest on are in `errata.py` and its outputs `errata8446.out.txt` and
 
 ## The project boundary
 
-`tls/lib/` imports only the stdlib and `tls/lib/`. `tls/test/boundary_test.mdk`
-defines `tlsBoundary`, the instance of `xcryptoBoundary` for this project:
-`lib` is a pure directory that may load only the stdlib and itself, and is
-fenced off from `testkit`. The real-tree test holds that `tls/lib` holds
-exactly the modules its `expectedLib` lists, that the checker scans that many
-and finds nothing. What the checker judges (the closed import world, the host
-labels a pure module may name, the interfaces it may implement, no `test` or
-`prop` in it) is described in `xcrypto/README.md`, "What the checker is".
+`tls/lib/` may load the stdlib, `tls/lib/`, `xcrypto/lib/` and `x509/lib/`, and
+may spell an import of the last two as `xcrypto.lib.<module>` and
+`x509.lib.<module>`. It reaches `xcrypto/vartime/` only through `x509/lib/`: a
+`tls/lib/` module that spells `xcrypto.vartime.<module>` is a finding, though
+loading a `vartime` file that `x509/lib/` loads is not. It may not load a
+dependency's `testkit/` or any `tls/testkit/` file. No `lib/` module imports
+`xcrypto` or `x509` yet: the seven modules import only the stdlib and
+`tls/lib/`. Keys, hashes and signatures are not in this project's codec at all.
 
-A `lib/` module that imports `xcrypto.lib.hkdf` gets three findings (a
-spelling finding and one for each of the two `xcrypto/lib` files it loads); the checker is not
-extended to imports of a dependency, so a `lib/` import of `xcrypto` or `x509`
-is not available until it is. No `lib/` module has one. Keys, hashes and
-signatures are not in this project's codec at all.
+`tls/test/boundary_test.mdk` runs `tlsBoundary`, the registered instance of the
+boundary checker of `xcrypto/testkit/boundary.mdk`, through `checkBoundary`.
+`lib` is a pure directory, fenced off from `testkit`, and its deps row names
+`(xcrypto, lib)` and `(x509, lib)`. Because a deps row names them, the check
+also runs `x509Boundary` and `xcryptoBoundary` over their trees, their findings
+are reported as `tls`'s with the prefix `dependency x509: ` or
+`dependency xcrypto: `, and `tls/medaka.toml` must declare both. No
+`medaka.toml` may sit below `tls/`, in any letter case. The rules, the refusal
+classes C1 to C8 and what is not claimed are in `xcrypto/README.md`, "What the
+checker is".
+
+The real-tree test, "real tree: tls/lib holds exactly the named modules, all
+scanned, no findings", holds that `tls/lib` holds exactly the modules its
+`expectedLib` lists, that the checker scans that many and finds nothing. The
+scratch tests build a project named `tls` inside `MEDAKA_ROOT`: "scratch: lib
+modules importing xcrypto.lib.hkdf and x509.lib.algorithms are clean", "scratch:
+a lib module spelling xcrypto.vartime, and one that prints, are each found, and
+nothing else", "scratch: a lib module importing a dependency's test kit is
+found, and nothing else" and "scratch: a lib module importing x509's test kit is
+found". Because no real `lib/` module imports a dependency, only the scratch
+tests and the matrix of `xcrypto/test/boundary_deps_test.mdk` exercise the deps
+row.
 
 ## What is not claimed
 

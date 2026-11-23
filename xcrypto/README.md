@@ -217,7 +217,7 @@ file; the `--filter` times above are of the same kind:
 | `xcrypto/test/nat_test.mdk`, the whole file | 106 s |
 | `xcrypto/test/rsa_pkcs1_vectors_test.mdk`, the whole file | 33 s |
 | `xcrypto/test/rsa_pss_vectors_test.mdk`, the whole file | 14 s |
-| `xcrypto/test/boundary_test.mdk`, the whole file | 74 s |
+| `xcrypto/test/boundary_test.mdk`, the whole file | 113 s |
 | `xcrypto/test/sha512_vectors_test.mdk`, the whole file | 4 s |
 | `xcrypto/test/ec_test.mdk`, the whole file | 48 s |
 | `xcrypto/test/ecdsa_der_test.mdk`, the whole file | 3 s |
@@ -231,13 +231,23 @@ out of `constant_time_test.mdk`.
 ## What the checker is
 
 `boundary.mdk` decides whether a project's pure directories are pure. A
-directory is pure when no module under it performs or names a host effect.
-`xcryptoBoundary` makes `lib/` and `vartime/` pure and allows them no host label
-at all. It lets `lib/` load files from `lib/`, and `vartime/` from `lib/` and
-`vartime/`. It fences `lib/` off from `vartime/` and from `testkit/`, and
-`vartime/` off from `testkit/`. The checker lets `vartime/` load any `lib/`
-module. The narrower rule that it loads only `lib/refusal.mdk` is not the
-checker's; a real-tree test holds it (see "Variable time").
+directory is pure when no module under it performs or names a host effect. A
+project is described by a `Boundary` value, and `registered` lists the three
+instances, one per project:
+
+- `xcryptoBoundary` makes `lib/` and `vartime/` pure and allows them no host
+  label at all. It lets `lib/` load files from `lib/`, and `vartime/` from
+  `lib/` and `vartime/`. It fences `lib/` off from `vartime/` and from
+  `testkit/`, and `vartime/` off from `testkit/`. It has no dependency. The
+  checker lets `vartime/` load any `lib/` module. The narrower rule that it
+  loads only `lib/refusal.mdk` is not the checker's; a real-tree test holds it
+  (see "Variable time").
+- `x509Boundary` makes `x509/lib/` pure, fenced off from `x509/testkit/`. It may
+  load `x509/lib/`, `xcrypto/lib/` and `xcrypto/vartime/`.
+- `tlsBoundary` makes `tls/lib/` pure, fenced off from `tls/testkit/`. It may
+  load `tls/lib/`, `xcrypto/lib/` and `x509/lib/`. It reaches `xcrypto/vartime/`
+  only through `x509/lib/`, and a `tls/lib/` module that spells
+  `xcrypto.vartime...` is a finding.
 
 The checker reads the compiler's own view of each pure module, and has no lexer
 for source of its own:
@@ -279,6 +289,140 @@ The rules are numbered as in the module doc of `boundary.mdk`, which has no R4:
   is the one rule that sees an inferred row.
 
 A `*_test.mdk` sibling under a pure directory is not read.
+
+### The dependency rule
+
+A pure directory `d` of a project `P` may load a dependency's pure directory
+when its `deps` row names the pair `(dependency, directory)`. For every pure
+module `M` of `P` in `d`, R0 to R3 and R5 to R7 hold, and so does (S), with
+`L(M)` the canonical files `medaka check --json M` lists:
+
+- **(S)** Every import `M` writes is a stdlib module path, or `a.x...` with `a`
+  an allowed directory, or `n.e.x...` with `(n, e)` in the deps row. The target
+  file exists, its canonical path is under the spelled directory, and it is in
+  `L(M)`.
+- **(i)** Every file of `L(M)` is under the stdlib or a directory `d` may load,
+  and under no directory `d`'s fences name. The directories `d` may load are its
+  own `imports` directories, each `(n, e)` of its deps row, and, recursively,
+  what the dependency's instance lets `e` load.
+- **(ii)** For every file `D` of `L(M)` under a dependency's root, the
+  dependency's own instance viewed `D`, and every file it loaded for `D` is in
+  `L(M)`.
+- **(iii)** Every deps-row name is declared in `P`'s manifest. In `P`'s manifest
+  and in that of every project reached through a deps row, every dependency `n`
+  resolves canonically to `root/n`, `root/n/medaka.toml` names the package `n`,
+  `n` is not a stdlib module's first segment, a directory a registered instance
+  names, `shell` or `test`, no name is repeated, and every line of the section
+  is exactly `name = "path"`.
+- **(iv)** Every deps-row dependency has a registered instance, each paired
+  directory is pure there and holds a module, and that instance's check runs
+  over `root/n` in the same call, once per project. Its findings are `P`'s, each
+  prefixed `dependency <n>: `.
+- **(v)** The vetted interfaces are `pureIfaces`, those `P`'s pure directories
+  declare, and those the pure directories of each deps-row dependency declare.
+- **(vi)** No path under `P` but `P/medaka.toml` has the last segment
+  `medaka.toml` in any letter case.
+
+The refusal classes carry fixed phrases, and a finding carries its class's
+phrase and no other class's. A class id names the rule that produced the
+finding; it is not the `C<n>` title of a test in `constant_time_test.mdk`.
+
+| Class | Rule | Function | Phrase |
+|---|---|---|---|
+| C1 | (S) spelling | `spellingFindings` | `nor spelled from one of` |
+| C2 | (S) target | `targetFindings` | `import target` |
+| C3 | (i) reach | `importFindings`, `fenceFindings` | `nor under one of`, or `fenced off by` |
+| C4 | (ii) closure | `closureFindings` | `captured import` |
+| C5 | (iii) manifest | `manifestFindings` | `dependency manifest` |
+| C6 | (iv) instance | `instanceFindings`, `emptyRowFindings` | the finding starts `dependency <n>: ` |
+| C7 | (v) interface | `implFindings` | `not a vetted interface` |
+| C8 | (vi) nested manifest | `nestedManifestFindings` | `nested manifest` |
+
+The module doc of `boundary.mdk` states the rule in full.
+
+### The nested manifest rule
+
+The loader walks up from an entry's directory, by its path as written, to the
+nearest path named `medaka.toml`, a link included, and reads that file's
+dependencies and project root. So a `medaka.toml` below `P`, in a pure directory
+or beside `test/`, governs every entry below it, the checker's own view of a
+module and a consumer's entry alike, and nothing else reads it. Rule (vi)
+walks every path under `P`, directories and links included, and refuses each
+whose last segment is `medaka.toml` once ASCII letters are lower-cased and the
+Kelvin sign (U+212A) is read as `k`, except `P/medaka.toml` itself. A dependency's
+own check holds (vi) over its tree, under (iv). A module loaded through a
+dependency reads only that dependency's root manifest.
+
+The loader opens the manifest with `access(2)`, so a directory named
+`medaka.toml` is found, and then fails with `Is a directory`: the rule refuses
+it. On a case-insensitive filesystem `Medaka.toml` is the same name, which is
+why the compare folds case; the lower-case compare applies on every filesystem,
+so the finding does not depend on the one the tree sits on. A name that only
+contains the manifest's name (`medaka.toml.bak`, `medaka.toml~`,
+`notmedaka.toml`) is not the manifest name and is accepted. A dangling link
+named `medaka.toml` is not a manifest to the loader, but the checker's walk
+fails on it and the check ends in an `Err` (`could not walk`), never clean.
+
+Measured once, on an ext4 directory with the casefold attribute (`chattr +F`),
+which stands in for the macOS default: a tree holding `Medaka.toml` in `tls/lib/`
+and `MEDAKA.TOML` in `tls/test/`, each declaring `lib = "../../xcrypto/vartime"`, was accepted by
+an exact-case compare while `medaka check --json` listed different files for
+the module alone and for an entry beside it, and is refused by the fold. That
+filesystem also reads a name spelled with U+212A for the `k` as `medaka.toml`: a
+lower-case compare alone accepted such a tree, with the same difference in the
+loaded files, and the fold refuses it. The script, tree builder and driver are
+`/var/tmp/medaka-sprints/tls-boundary-deps/reports/fix3/casefold_repro.sh`,
+`nt.py` and `drv.mdk`, outside the tree; `kelvin_fold_probe.sh` there shows the
+filesystem's fold.
+
+### The matrix
+
+`xcrypto/test/boundary_deps_test.mdk` builds a scratch tree of three small
+projects (`xcrypto`, `x509`, `tls`, each with a manifest) and, for each cell,
+adds the files of one target and a consumer module in each spelling form: a
+group import, a wild import, an alias import used as `M.f`, and a member import.
+The registered instances check the tree. Each group's verdict is written in the
+test file beside the group, from the rule: the exact set of classes the cell's
+findings carry (read from each finding's phrase), or `accepted`. Every
+accepted cell is also compared with the compiler's own view: the files
+`medaka check --json` lists for an entry at the consumer's root that imports the
+cell's module, the entry left out, must equal the files it lists for the module
+alone.
+
+### Running the boundary tests
+
+Each file runs alone, from the repository root, natively:
+
+```sh
+MEDAKA_ROOT="$PWD" MEDAKA_STRICT=1 ./medaka test xcrypto/test/boundary_deps_test.mdk
+```
+
+Wall times, each measured once, one file after another, under `nice`, on a
+shared 12-core box, including `medaka test`'s own compile:
+
+| File | Tests | Wall time |
+|---|---|---|
+| `xcrypto/testkit/boundary_test.mdk` | 56 | 3 s |
+| `xcrypto/testkit/scratch_test.mdk` | 29 | 56 s |
+| `xcrypto/testkit/wycheproof_test.mdk` | 31 | 2 s |
+| `xcrypto/test/boundary_deps_test.mdk` | 12 | 75 s |
+| `xcrypto/test/boundary_test.mdk` | 80 | 113 s |
+| `x509/test/boundary_test.mdk` | 4 | 31 s |
+| `tls/test/boundary_test.mdk` | 6 | 65 s |
+
+`tls/test/boundary_test.mdk` and `x509/test/boundary_test.mdk` run the registered
+instances over the real trees, so each also runs `xcrypto`'s check. The matrix
+and the three project tests spawn `medaka check` and `medaka snapshot`, so they
+need the built `./medaka`.
+
+### The labels
+
+`K<n>` is the title prefix of a test in `xcrypto/test/boundary_test.mdk`, and
+`B-M<n>` names a change to a copy of the code or data that a row there cites.
+The tests of `xcrypto/testkit/boundary_test.mdk`, `xcrypto/testkit/scratch_test.mdk`,
+`xcrypto/test/boundary_deps_test.mdk`, `x509/test/boundary_test.mdk` and
+`tls/test/boundary_test.mdk` are cited by their titles. `C1` to `C8` are the
+refusal classes above.
 
 ## Constant time
 
@@ -1741,7 +1885,9 @@ SHA-384 and SHA-512 module (`vartime/sha512.mdk`); B-M, the boundary checker
 AEAD and X25519 of `lib/`. P-M6, E-U1, V-U1 and V-U2 name changes (to the PSS
 verification, to the doubling of `vartime/ec.mdk` and to the checks of
 `vartime/ecdsa.mdk`) that no test turns red, and appear only under "What is not
-claimed". A number after a prefix is
+claimed". `C1` to `C8`, in the rows of the dependency rule, are its refusal classes (see
+"What the checker is"), not the `C<n>` titles of `constant_time_test.mdk`; those rows
+cite their tests by title. A number after a prefix is
 only a name in this ledger.
 `medaka test` prints each file's count.
 
@@ -1775,6 +1921,19 @@ only a name in this ledger.
 | Pin 2: no stdlib `data`, `newtype` or `type` declaration writes a host label in a row, and exactly five of them write a row at all. The declarations are read under an attribute too. | `xcrypto/test/boundary_test.mdk` | a stdlib module added that holds `type Probe = Unit -> <Clock> Int`: pin 2 goes red. `@deprecated "x"` over `export type Hidden = Unit -> <Clock> Float` added to a copy of a stdlib module: pin 2 goes red. |
 | The pins' own readers see an interface and a type declaration under an attribute, and under two stacked attributes. | `xcrypto/test/boundary_test.mdk`, the test "pin readers" | the reader that strips attributes returning the attribute node: "pin readers" goes red. The reader stripping one level only: "pin readers" goes red. |
 | `checkBoundary` is an `Err` when the project has no `medaka.toml` under the root, so a wrong root cannot read as absent pure directories. K40. | `xcrypto/test/boundary_test.mdk` | the manifest test replaced by a test that the project directory exists: K40 goes red. |
+| C1, the spelling: a pure module of a project with a deps row writes only a stdlib path, `dir.x...` for an allowed `dir`, or `n.e.x...` for a pair of its deps row. A directory the row does not name, a bare dependency directory and an undeclared dependency are findings. | `xcrypto/testkit/boundary_test.mdk`, the four titles that begin "spellingFindings: a module of a directory the deps row names", "spellingFindings: a dependency directory the row does not name", "spellingFindings: a stdlib module" and "spellingFindings: a bare sibling"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: spellings outside the deps row" | `spellingFindings` returning `[]`: 2 of the 8 matrix tests the file then held went red. Seen red when added; not re-run on the final tree. |
+| C2, the target: a spelling's target file exists, its canonical path is under the spelled directory, and the loader opened it, so a symbolic link out of the directory is judged by what it points at. | `xcrypto/testkit/boundary_test.mdk`, the two titles that begin "targetFindings:"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: an own file at a dependency's path, and symbolic links" and "matrix: manifest paths and package names" | `targetFindings` returning `[]`: 4 of the 8 matrix tests went red. Seen red when added; not re-run on the final tree. |
+| C3, the reach: every file `check --json` lists for a pure module of a project with a deps row is in the stdlib, in a directory it may load, or in a directory a dependency's deps row lets it reach, and in no fenced directory. A dependency's test kit is outside the reach. | `xcrypto/testkit/boundary_test.mdk`, "importFindings: a file under a dependency directory the reach holds" and "importFindings: a dependency's test kit, outside the reach"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: spellings outside the deps row" | `importFindings` returning `[]`: 5 of the 8 matrix tests went red. Seen red when added; not re-run on the final tree. |
+| C4, the closure: every file a dependency's own instance loaded for a dependency file of `L(M)` is in `L(M)`, so a consumer file that takes the place of a dependency's stdlib import, or a dependency file its instance never viewed, is a finding. | `xcrypto/testkit/boundary_test.mdk`, "closureFindings: every file a dependency module loads alone is loaded here" and "closureFindings: a captured stdlib import, and a dependency file its instance never viewed"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: a captured import, a failing dependency, and a cycle" | the call of `closureFindings` in `scanModule` replaced by `[]`: 6 of the 12 matrix tests go red, among them "matrix: a captured import, a failing dependency, and a cycle". Re-run on the final tree. |
+| C5, the manifests: a project's manifest and those of the projects reached through a deps row declare each dependency once, as `name = "path"`, at `root/<name>`, whose manifest names the package `name`, and the name is not a stdlib module's first segment or a directory a registered instance names. | `xcrypto/testkit/boundary_test.mdk`, the three titles that begin "manifestFindings:"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: manifest paths and package names", "matrix: manifest lines the loader and toml read differently" and "matrix: dependencies named like a stdlib module or directory, or a spelling directory" | `manifestFindings` returning `[]`: 4 of the 8 matrix tests went red. Seen red when added; not re-run on the final tree. |
+| C6, the instances: a deps-row dependency without a registered instance, a cycle in the registry, a paired directory that is not pure there and one that holds no module are findings, each prefixed `dependency <n>: `; a dependency's findings are the consumer's. | `xcrypto/testkit/boundary_test.mdk`, "instanceFindings: registered dependencies whose checks ran clean" and "instanceFindings: an unregistered dependency, a cycle, a directory not pure there, and a dependency's findings"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: a deps-row directory that holds no module" | `instanceFindings` returning `[]`: 1 of the 8 matrix tests went red (seen red when added). The empty-row check removed from `scanProject`: "matrix: a deps-row directory that holds no module" goes red, 2 of 2 rows (re-run on the final tree). |
+| C7, the interfaces: an impl of an interface a deps-row dependency's pure directory declares is vetted, and one of an interface in its test kit is a finding. | `xcrypto/testkit/boundary_test.mdk`, "implFindings: an impl of an interface that is not vetted", "implFindings: a vetted impl, with a context" and "implFindings: an impl whose interface is not a string is a finding"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: impls of a dependency's interface and of its test kit's" | `implFindings` returning `[]`: 1 of the 8 matrix tests went red. Seen red when added; not re-run on the final tree. |
+| C8, a `medaka.toml` below the project root: any path under the project but `medaka.toml` at its root whose last segment is `medaka.toml` in any ASCII letter case, or with U+212A for the `k`, is a finding, in a pure directory, beside `test/` or `testkit/`, in a dot-directory, as a link to a file or to a directory, and as a directory. `medaka.toml.bak`, `medaka.toml~` and `notmedaka.toml` are accepted. A dangling link named `medaka.toml` ends the check in an `Err`. | `xcrypto/testkit/boundary_test.mdk`, "nestedManifestFindings: the root manifest and a near-miss name are clean, a medaka.toml at any depth below the root is a finding" and "nestedManifestFindings: a manifest name in any letter case below the root is a finding, the root manifest and a lookalike name are not"; `xcrypto/test/boundary_deps_test.mdk`, "matrix: a medaka.toml below a project's root", "matrix: a nested manifest in another letter case, in a hidden directory, or as a link or directory" and "matrix: a dangling link named medaka.toml leaves the check unable to run" | `nestedManifestFindings` returning `[]`: 2 tests of the sibling and 2 matrix tests go red (7 of 8 and 10 of 13 rows; the three accepted lookalike rows stay green). A compare on the exact name: 1 test of the sibling and 6 of the 13 rows go red (the capitalised forms and the U+212A one). The fold without U+212A: 1 test of the sibling and the U+212A row go red. Both directory walks made to ignore an `Err`: the dangling-link test goes red. Re-run on the final tree. |
+| The registered instances hold the rows above: `xcryptoBoundary` has no dependency, `x509Boundary` loads `xcrypto/lib` and `xcrypto/vartime`, `tlsBoundary` loads `xcrypto/lib` and `x509/lib` and spells no `xcrypto.vartime`. | `xcrypto/testkit/boundary_test.mdk`, "registered: one instance per project, with the fences and deps rows the rule names"; `x509/test/boundary_test.mdk`, "scratch: lib modules importing xcrypto.vartime.nat and xcrypto.lib.hkdf are clean" and "scratch: a lib module importing xcrypto's test kit, and one that prints, are each found, and nothing else"; `tls/test/boundary_test.mdk`, the four titles that begin "scratch:" | `("xcrypto", "vartime")` dropped from `x509Boundary`'s deps row: the registered test and both `x509` scratch tests go red. `("xcrypto", "vartime")` added to `tlsBoundary`'s row: the registered test goes red. Re-run on the final tree. The `tls` scratch tests were seen red when added, against a changed copy of the instance (`("x509", "lib")` or `("xcrypto", "lib")` removed from the copy's row: 2 of 6 pass; `("xcrypto", "vartime")` added: 3 of 6 pass). |
+| `x509/lib` and `tls/lib` hold exactly the modules their tests list, the checker scans that many and finds nothing, the dependencies' own checks included. A module added to the list's directory, and a listed one removed, each turn the assertion red. | `x509/test/boundary_test.mdk`, "real tree: x509/lib holds exactly the named modules, all scanned, no findings" and "module list: an unlisted module added to lib, and a listed one removed, each red the assertion"; `tls/test/boundary_test.mdk`, the same two titles with `tls/lib` | the module-list control grades an added module and a removed one red, in both files. Seen red when added; not re-run on the final tree. No `lib/` module of either project imports a dependency, so these real-tree tests do not exercise a deps row; the matrix and the scratch tests do. |
+| `checkTree`, `checkTreeIn` and `checkBoundary` return the project's own findings and its dependencies' as one report. The matrix grades every verdict through `checkTreeIn`, so a check that ignores a finding or invents one is seen. | `xcrypto/test/boundary_deps_test.mdk`, every title that begins "matrix:" | `checkTreeIn` returning the report with its findings emptied: 2 of the 12 tests pass (the one that holds only accepted cells, and the dangling-link test). A finding added to every report: 1 of the 12 passes (the dangling-link test, whose `Err` does not reach the report). Re-run on the final tree. |
+| The shared scratch helpers (`manifestWith`, the module-list helpers `modulesUnder`, `holdsModules` and `scratchFiles`, `scratchInstance`, `scratchManifest`, `scratchClean`, `scratchFinds`, `moduleListControl`) do what the tests of `x509/` and `tls/` assume. | `xcrypto/testkit/scratch_test.mdk`, the tests whose titles begin "modulesUnder:", "holdsModules:", "scratchFiles:", "manifestWith:", "scratchInstance and scratchManifest:", "moduleListControl:", "scratchClean:" and "scratchFinds:" | the module-list helpers changed together (`.mdk` filter dropped, the expected list compared with itself, the project prefix dropped): 3 of the 23 tests the file then held went red, those of the three helpers. Seen red when added; not re-run on the final tree. |
+| `expectRows` fails on an empty table, passes passing rows, and names every failing row with its own message. | `xcrypto/testkit/wycheproof_test.mdk`, "expectRows passes rows that pass, and fails on a failing row or on none", "expectRows: three bad rows of five report all three labels and their messages, and no passing row's" and "expectRows: an empty table fails and says why" | `expectRows` reporting only the first failing row: 1 of the 31 tests goes red, the one of three bad rows. Seen red when added; not re-run on the final tree. |
 | `xcrypto/lib` and `xcrypto/vartime` hold exactly the `.mdk` modules the real-tree arm names (in `lib/`: `chacha20.mdk`, `chacha20_poly1305.mdk`, `field25519.mdk`, `hkdf.mdk`, `poly1305.mdk`, `refusal.mdk`, `words.mdk` and `x25519.mdk`; in `vartime/`: `digest.mdk`, `ec.mdk`, `ecdsa.mdk`, `ecdsa_der.mdk`, `nat.mdk`, `rsa.mdk` and `sha512.mdk`), the checker scans that many and finds nothing in them. An impl of an interface the checker vets (`impl Display Fe`) is not a finding of this arm, since rule R2 vets `Display`; the must-refuse fixtures below hold that. | `xcrypto/test/boundary_test.mdk`, the arm named "real tree: xcrypto/lib and xcrypto/vartime hold exactly the named modules, all scanned, no findings" | `lib/x25519.mdk` dropped from the arm's list: the arm goes red (it prints the two lists). A host row (`hostCall : Unit -> <IO> Unit`) added to `lib/hkdf.mdk`, to `lib/chacha20.mdk`, to `lib/poly1305.mdk`, to `lib/chacha20_poly1305.mdk` or to `lib/field25519.mdk`, or `shout : String -> <IO> Unit` added to `lib/x25519.mdk`: the arm goes red with findings that name the module and `IO`. A `vartime/` module the list does not name (B-M3, `vartime/ecdsa.mdk` dropped from the list): the arm goes red, `expected Ok ["vartime/digest.mdk", "vartime/ec.mdk", "vartime/ecdsa_der.mdk", "vartime/nat.mdk", "vartime/rsa.mdk", "vartime/sha512.mdk"] but got Ok [..., "vartime/ecdsa.mdk", ...]`, and the closure test below goes red too (`expected Ok 6 but got Ok 7`). A host row `stamp : Unit -> <Clock> Float` added to `vartime/digest.mdk`, `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` or `vartime/ecdsa.mdk` (B-M4): the arm goes red naming `Clock` and the binding (`vartime/ec.mdk: names Clock in stamp : Unit -> <Clock> Float`). |
 | Every `vartime/` module loads no file under `lib/` but `lib/refusal.mdk`, read from the files `medaka check --json` lists for the module, and the test read one view per listed module. The test's control is a scratch project in which `vartime/ok` loads `lib/refusal.mdk` alone, `vartime/leak` imports `lib.other` and `vartime/via` reaches `lib/other.mdk` only through `vartime.leak`: exactly the last two are named. | `xcrypto/test/boundary_test.mdk`, the tests "real tree: every vartime module loads no lib file but lib/refusal.mdk" and "closure control: a lib file other than refusal is named, directly and through another vartime module" | `import lib.x25519.{publicKey}` added to `vartime/digest.mdk` (B-M1): the real-tree test goes red (`vartime/digest.mdk` loads `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`), and the arm above stays green, since the checker allows `vartime/` to load `lib/`. The same import in `vartime/nat.mdk`, `vartime/rsa.mdk`, `vartime/ec.mdk`, `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`: the same test goes red (with the import in `vartime/ecdsa_der.mdk`, it names `vartime/ecdsa_der.mdk` and `vartime/ecdsa.mdk`, which imports it, each loading `lib/words.mdk`, `lib/field25519.mdk` and `lib/x25519.mdk`). |
 | The no-impl check reads every pure directory: an `impl` of any interface for a secret type of `lib/`, or for an alias of one, written in a `vartime/` module is a finding, though the compiler accepts it (`medaka check` of such a module exits 0). `implFreeIn` takes the list of directories, `mustRefuse` passes `lib/` and `vartime/` derived from `xcryptoBoundary`'s `pureDirs`, and a directory that does not exist is a finding. | `xcrypto/testkit/scratch_test.mdk`, the tests "implFreeIn: an impl of the type in a second pure directory", "implFreeIn: an impl for an alias of the type in a second pure directory", "implFreeIn: a second pure directory without an impl of the type is clean", "implFreeIn: a second pure directory that does not exist" and "mustRefuseIn: an impl in a second pure directory refuses a lib that is otherwise sound"; and `xcrypto/test/x25519_vectors_test.mdk`, "must-refuse" | `libParses` reading only the directory that ends `/lib`: four tests of `scratch_test.mdk` go red (16 of 20 pass): the impl and the alias impl in a second directory, the directory that does not exist, and "mustRefuseIn: an impl in a second pure directory ...". A new `vartime/` module holding `impl Debug PrivateKey` (B-M2): "must-refuse" of `x25519_vectors_test.mdk` goes red, `member 1 of 4: expected [] but got ["vartime/impl_probe: \`impl Debug\` of \`PrivateKey\`"]`. |
@@ -2079,18 +2238,23 @@ only a name in this ledger.
   process, `args`, which reads the argv, and `buildCommit`, `buildDate` and
   `buildFingerprint`, which read the running binary's stamp. The checker does
   not judge by name, so it does not see them.
-- **A dependent project's own file, or a dependency's name.** The loader
-  resolves a module's imports against a dependency named like the import's first
-  segment, then the module's owning root, then the entry's directory, the
-  project root and the stdlib. So a project that depends on `xcrypto` and has a
-  file named like a module a pure module imports loads that file in its place
-  when it is the entry. A dependency of that project named like an allowed
-  directory (`lib`) or like a stdlib directory (`crypto`) replaces such an import
-  too: in a probe, `medaka run` of a dependent whose manifest names
-  `lib = "../evil"` exited 7, and `check --json` of one that names
-  `crypto = "../evil"` listed the dependency's `sha256.mdk` in place of the
-  stdlib's. `xcrypto` walks only its own tree and cannot see either. The cause
-  is the loader, not the checker.
+- **A dependent project's own file, or a dependency's name, outside the
+  registered projects.** The loader resolves a module's imports against a
+  dependency named like the import's first segment, then the module's owning
+  root, then the entry's directory, the project root and the stdlib. So a
+  project that depends on `xcrypto` and has a file named like a module a pure
+  module imports loads that file in its place when it is the entry. A dependency
+  of that project named like an allowed directory (`lib`) or like a stdlib
+  directory (`crypto`) replaces such an import too: in a probe, `medaka run` of a
+  dependent whose manifest names `lib = "../evil"` exited 7, and `check --json`
+  of one that names `crypto = "../evil"` listed the dependency's `sha256.mdk` in
+  place of the stdlib's. For `x509` and `tls` the dependency rule judges this:
+  their manifests may not name such a dependency (C5), and a file of theirs with
+  a stdlib module's path is a finding (the shadow rule). A project that is not
+  in `registered` and depends on `xcrypto` is not seen. The cause is the loader:
+  a dependency's import resolves against the consumer's directories. Its draft
+  is `/var/tmp/medaka-sprints/tls-phase0/followups/loader-import-resolves-against-consumer.md`,
+  outside the tree and not filed.
 - **Two imports whose loader reads can swap.** `check --json` lists the files
   the loader opened for a module, not the file it read for each import, and the
   root rule asks whether the root file is among them. A module that imports
@@ -2107,6 +2271,74 @@ only a name in this ledger.
   `List` for `list`, may satisfy the loader's lookup of the module and capture
   `import list`. Not tested: this rests on reading the loader, the box
   is Linux, and required CI is Linux-only.
+  Rule (vi) is the exception: it folds case (see "The nested manifest
+  rule").
+- **The dependency rule's membership tests.** (S) asks that a spelling's target
+  is among the files `check --json` lists for the module, and that list is a
+  set: it does not say which file the loader read for which import. By the same
+  reading as the root rule above, two imports whose loader reads swap, with both
+  files in `L(M)`, pass (S). No test builds that case for a dependency's target.
+- **What (ii) covers.** (ii) is an inclusion: it asks that every file a
+  dependency's instance loaded for a dependency file of `L(M)` is in `L(M)`. It
+  does not ask that a dependency file of `L(M)` be a target `M` spells, or a file
+  such a target loads, and the shadow rule reads a project's own files only. So
+  (S), (ii) and the shadow rule do not by themselves explain every dependency
+  file of `L(M)`. That a dependency's import binds the same file for `M` as for
+  the dependency's own instance rests on (vi), which makes every entry in the
+  project read the dependencies of root manifests only, and on (iii), which
+  judges those manifests.
+- **A capture that only an entry elsewhere in the project sees.** The matrix's
+  differential compares one entry, at the consumer's root, with the module
+  alone, for every accepted cell. An entry in `test/`, `testkit/` or a pure
+  directory is not compared by any test; (vi) is the argument that every entry
+  reads the same manifest. Hand-built probe trees were compared at the root,
+  `test/`, `testkit/` and `lib/` by the script
+  `/var/tmp/medaka-sprints/tls-boundary-deps/reports/rr2/nt.py`, outside the
+  tree, which no test runs.
+- **A project with no root manifest.** `checkBoundary` is an `Err` without
+  `<project>/medaka.toml`, and for a dependency the missing manifest is a C5
+  finding. A direct `checkTree` or `checkTreeIn` call on a project with no deps
+  row and no manifest is unguarded: the loader then walks above the project, and
+  a `medaka.toml` there governs every entry. No test or check of this tree
+  makes that call.
+- **macOS, and filesystems that fold other characters.** Rule (vi) folds ASCII
+  case and U+212A. It was exercised on an ext4 casefold directory, not on macOS
+  or another case-insensitive filesystem, and the fold was not checked against
+  the other characters such a filesystem may treat as equal to a letter of
+  `medaka.toml`. Required CI is Linux-only. The shadow rule compares paths
+  case-sensitively, as the bullet above says.
+- **Nested dependency findings.** A dependency's findings are prefixed in the
+  consumer's report, and a dependency of a dependency is prefixed twice, so an
+  `xcrypto` finding appears twice in a `tls` report: as
+  `dependency xcrypto: ...` and as `dependency x509: dependency xcrypto: ...`.
+  Measured once, on the consumer-shaped tree `B73` of the corpus table
+  `/var/tmp/medaka-sprints/tls-boundary-deps/census/fix3-consumer.table`, outside
+  the tree; no test holds the count.
+- **The wording of a test-kit spelling's findings.** A module of a dependency's
+  `testkit/` that a pure module imports gets a C4 finding worded `captured
+  import not ruled out: ... is under the dependency xcrypto, whose instance views
+  no module there`. The cause is the fence and the reach (C1 and C3 are in the
+  same report), not a capture. The matrix grades the class set; the
+  `x509/test/boundary_test.mdk` test "scratch: a lib module importing xcrypto's
+  test kit, and one that prints, are each found, and nothing else" holds the
+  text.
+- **An alias import in an impl group.** `import m as M` followed by
+  `impl M.I T` is refused as an unvetted interface, because R2 compares the name
+  as written and the parse holds `M.I`. The refusal fails closed. The matrix's
+  impl groups leave the alias form out for that reason.
+- **A project fixture below `test/`.** Rule (vi) refuses a `medaka.toml` anywhere
+  under a checked project, so a test that keeps a small project, with its own
+  manifest, inside `tls/test/` or `x509/test/` is a finding; the fixture has to
+  live outside the checked tree. The loader reads that manifest for any entry
+  below it, so the refusal is by design. None of the three trees has such a file.
+- **A gate.** None of the boundary tests, nor the matrix, is enrolled in a CI
+  gate, so nothing runs them unless a person does.
+- **A dangling link named `medaka.toml` as a refusal.** The check ends in an
+  `Err` and reports no finding. The test holds that the `Err` names the walk;
+  it does not hold that any caller reads it as a refusal.
+- **Real trees that exercise the deps rows.** No `lib/` module of `x509` or
+  `tls` imports a dependency yet, so the real-tree tests find nothing to judge
+  under a deps row. The scratch tests and the matrix do.
 - **A snapshot that cannot be started.** `parseInto` removes its scratch
   directory in that case too, but no test reaches it. The runtime reports a
   program that is missing or fails as an exit code, and an `Err` only when a
