@@ -124,7 +124,10 @@ import test.sql_gen.{
   GenCase,
   Repro(..),
   anyOrder,
+  fixedCount,
+  fixedSeed,
   genSeeds,
+  generate,
   inOrder,
   pinnedCases,
   pinnedRepros,
@@ -3323,6 +3326,38 @@ fuzzPins = [
   pin "group" CliAccepts 1 "OPEN-deferred: S-group-slot, cut from this sprint",
 ]
 
+-- The non-agreeing verdicts of the fixed seed's cases, by family, as the library
+-- at the sprint base draws them.  A fix slice deletes the pins of the families
+-- it owns; `blobfn` is owned by no slice (`substr` of a BLOB returns TEXT).
+fixedSeedPins : List Pin
+fixedSeedPins = [
+  pin "agg" Silent 22 "OPEN-S-coerce",
+  pin "agg" Crash 8 "OPEN-S-coerce",
+  pin "arith" Silent 36 "OPEN-S-coerce",
+  pin "arity" CliAccepts 4 "OPEN-S-coerce",
+  pin "blobfn" Silent 55 "OPEN-unowned: issues/substr-blob-returns-text.md",
+  pin "comment" Loud 99 "OPEN-S-tokens",
+  pin "comment" CliAccepts 1 "OPEN-S-tokens",
+  pin "comment" Silent 2 "OPEN-S-tokens",
+  pin "dupset" SilentWrite 81 "OPEN-S-tokens",
+  pin "hex" Loud 90 "OPEN-S-tokens",
+  pin "hex" CliAccepts 1 "OPEN-S-tokens",
+  pin "hex" Silent 10 "OPEN-S-tokens",
+  pin "join-on" CliAccepts 32 "OPEN-S-on-scope",
+  pin "join-on" Silent 4 "OPEN-S-on-scope",
+  pin "like" Silent 28 "OPEN-S-coerce",
+  pin "limit" CliAccepts 29 "OPEN-S-tokens",
+  pin "nan" Silent 65 "OPEN-S-coerce",
+  pin "nan" SilentWrite 7 "OPEN-S-coerce",
+  pin "numtoken" Loud 22 "OPEN-S-tokens",
+  pin "numtoken" CliAccepts 20 "OPEN-S-tokens",
+  pin "numtoken" Silent 3 "OPEN-S-tokens",
+  pin "substr" Silent 33 "OPEN-S-coerce",
+  pin "truth" Silent 80 "OPEN-S-coerce",
+  pin "truth" SilentWrite 18 "OPEN-S-coerce",
+  pin "ws" CliAccepts 19 "OPEN-S-tokens",
+]
+
 -- A label names its owner: a K-label of `keptReasons`, the slice that fixes it,
 -- or, after the colon, what it waits for or the issue draft that records it.
 validPinLabel : String -> Bool
@@ -3342,13 +3377,17 @@ pinCell p = "\{p.pinFamily}\t\{verdictName p.pinVerdict}"
 
 test "fuzz pins: each pins a verdict that is not agreement, under a label with an owner, once per family and verdict" = expectAll
   [
-    expectEqual [] (map pinCell (filter (p => agrees p.pinVerdict) fuzzPins)),
+    expectEqual [] (map pinCell (filter (p => agrees p.pinVerdict) allPins)),
     expectEqual
       []
-      (map pinCell (filter (p => not (validPinLabel p.pinLabel)) fuzzPins)),
-    expectEqual [] (map pinCell (filter (p => p.pinCount < 1) fuzzPins)),
+      (map pinCell (filter (p => not (validPinLabel p.pinLabel)) allPins)),
+    expectEqual [] (map pinCell (filter (p => p.pinCount < 1) allPins)),
     expectEqual 0 (adjacentEqual (sort (map pinCell fuzzPins))),
+    expectEqual 0 (adjacentEqual (sort (map pinCell fixedSeedPins))),
   ]
+
+allPins : List Pin
+allPins = fuzzPins ++ fixedSeedPins
 
 pinnedRunCell : Ref (Option (Result String (List Graded)))
 pinnedRunCell = Ref None
@@ -3380,6 +3419,27 @@ reproLine : String -> Graded -> String
 reproLine verdict g = match split "\t" (gradedLine g)
   _ :: rest => join "\t" (verdict :: take 3 rest)
   [] => verdict
+
+fixedRunCell : Ref (Option (Result String (List Graded)))
+fixedRunCell = Ref None
+
+-- The fixed seed's cases graded once per process.
+fixedRun : Unit -> <Exec, IO> Result String (List Graded)
+fixedRun () = match !fixedRunCell
+  Some v => v
+  None =>
+    let v = gradeFixed ()
+    fixedRunCell := Some v
+    v
+
+gradeFixed : Unit -> <Exec, IO> Result String (List Graded)
+gradeFixed () = do
+  probe <- fuzzProbeBin ()
+  runCases probe (generate fixedSeed fixedCount)
+
+test "fuzz: the fixed seed's family table is its pin table" = whenGraded
+  (fixedRun ())
+  (graded => expectPins fixedSeedPins (familyTable graded))
 
 test "fuzz: every repro draws the verdict recorded for it" = whenGraded
   (pinnedRun ())

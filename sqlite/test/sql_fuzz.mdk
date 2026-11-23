@@ -184,6 +184,20 @@ rowKey : FamilyRow -> String
 rowKey r =
   "\{r.rowFamily}\t\{verdictName r.rowVerdict}\t\{intToString r.rowCount}"
 
+-- | A family-table row as one tab-separated line: family, verdict, count.
+export
+familyLine : FamilyRow -> String
+familyLine = rowKey
+
+-- | What a run prints: the family table, then every case that is not an
+--   agreement.
+export
+reportLines : List Graded -> List String
+reportLines graded =
+  map familyLine (familyTable graded)
+    ++ ["--"]
+    ++ map gradedLine (filter (g => not (agrees g.gradedVerdict)) graded)
+
 {- | Passes when the family table's non-agreeing rows are the pins, family,
    verdict and count, exactly: a new member of a pinned family, a new
    non-agreeing family, and a fix whose pin was not removed all fail it. -}
