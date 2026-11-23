@@ -17,7 +17,15 @@
 #      says: the secret's source line, the block and blob counts the start
 #      reports, the moved files byte for byte;
 #   4. `--plan` itself: the matrix's printed sample for the fixture, the
-#      finished and the resumed forms, and its usage refusals.
+#      finished and the resumed forms, and its usage refusals;
+#   5. a kill at every step: the state after each of the plan's eleven steps and
+#      inside the ones that make several things (U0 to U11), built by hand, the
+#      input changed (a different --handle, the key or a moved entry put back, a
+#      residue directory removed), the verb run again, the start checked, and
+#      one run more found to be a no-op;
+#   6. a real SIGKILL: the verb killed after each of a spread of delays, then
+#      the same changed re-run, start and no-op run. The states the kills reach
+#      depend on the box's load; the hand-built rows are what cover each step.
 #
 # Every directory is a copy of the fixture in this script's own mktemp
 # directory, every server binds 127.0.0.1 with `--port 0` and no relay, and
@@ -270,6 +278,7 @@ drain_starts() {
     fi
     grep -F -q "rev=$REV blocks=$qblocks blobs=$qblobs" "$so.out" 2>/dev/null || row_fail "stats differ from the layout-1 reading (rev=$REV blocks=$qblocks blobs=$qblobs): $(grep 'stats account' "$so.out" | cut200)"
     if [ -n "$qold" ]; then
+      L1_COMPARED=$((L1_COMPARED + 1))
       if [ "$(grep 'session-token secret' "$qold")" != "$(grep 'session-token secret' "$so.out")" ]; then
         row_fail "the layout-1 server's secret line differs: $(grep 'session-token secret' "$qold") / $(grep 'session-token secret' "$so.out")"
       fi
@@ -297,6 +306,8 @@ row_end_quiet() {
 # layout1_serves DIR: when LAYOUT1_PDSD names the layout-1 server, start it
 # over a copy of DIR, which is still layout 1, and keep its output in OLDOUT.
 OLDOUT=''
+L1_STARTED=0
+L1_COMPARED=0
 layout1_serves() {
   OLDOUT=''
   [ -n "${LAYOUT1_PDSD:-}" ] || return 0
@@ -317,6 +328,7 @@ layout1_serves() {
   reap "$lpid"
   grep -q 'serve: listening on' "$lo.out" 2>/dev/null || row_fail "the layout-1 server does not serve this directory: $(first_line "$lo.err" | cut200)"
   OLDOUT="$lo.out"
+  L1_STARTED=$((L1_STARTED + 1))
   return 0
 }
 
@@ -680,8 +692,22 @@ check_refused "$T" 'data/sessions.tmp is a directory'
 row_end
 
 # ── the second table: interrupt, CHANGE the input, run again ────────────────
+# The verb's own finished tree for the fixture: the handle, genesis and layout
+# files a hand-built state at or after plan step 9, 10 and 11 carries, with
+# the verb's modes.
+REF="$WORK/ref"
+mkdir -p "$REF"
+cp -R "$FIXTURE/." "$REF"
+chmod -R go-rwx "$REF"
+chmod -R u+rwX "$REF"
+verb "$REF" "$OUT/ref" || true
+[ "$VRC" = 0 ] || die "the reference upgrade exits $VRC: $(first_line "$OUT/ref.err")"
+REFHOME="$REF/data/accounts/$DID"
+
 # interrupt_after K DIR: the state the verb leaves after plan step K, by the
-# renames it makes (one rename a step).
+# renames and writes it makes (one each a step; the plan's numbering: 1 the
+# key, 2 the directories, 3 to 8 the six entries, 9 handle, 10 genesis, 11 the
+# layout file).
 interrupt_after() {
   ik=$1
   id=$2
@@ -693,7 +719,9 @@ interrupt_after() {
     n=$((n + 1))
     [ "$ik" -ge "$n" ] && mv "$id/data/$e" "$ia/$e"
   done
-  [ "$ik" -ge 9 ] && printf '%s\n' "$HANDLE" > "$ia/handle"
+  [ "$ik" -ge 9 ] && cp -p "$REFHOME/handle" "$ia/handle"
+  [ "$ik" -ge 10 ] && cp -p "$REFHOME/genesis" "$ia/genesis"
+  [ "$ik" -ge 11 ] && cp -p "$REF/data/layout" "$id/data/layout"
   return 0
 }
 
@@ -862,6 +890,262 @@ cmp -s "$FIXTURE/secrets/key.hex" "$T/secrets/accounts/$DID/key.hex" || row_fail
 row_end
 drain_starts
 
+# ── a kill at every step ────────────────────────────────────────────────────
+# A run that dies after plan step K leaves the state interrupt_after builds. Each
+# row builds it, CHANGES the input (a different --handle; the key or a moved entry
+# put back; a staged residue directory removed), and runs the verb again: it
+# refuses with nothing written, or finishes; the start after it listens and
+# carries the layout-1 counts; and one run more finds nothing to do.
+
+# converges DIR: the run after the finish is a no-op, and says so.
+converges() {
+  cv0=$(tree_digest "$1")
+  cvb="$OUT/cv$TN"
+  verb "$1" "$cvb"
+  [ "$VRC" = 0 ] || row_fail "the run after the finish exits $VRC: $(first_line "$cvb.err" | cut200)"
+  [ "$(first_line "$cvb.out")" = 'upgrade-layout: data/ is already layout 2; nothing to do' ] || row_fail "the run after the finish says: $(first_line "$cvb.out" | cut200)"
+  [ "$(tree_digest "$1")" = "$cv0" ] || row_fail "the run after the finish changed the tree"
+  verb "$1" "$cvb.plan" --plan
+  [ "$(first_line "$cvb.plan.out")" = 'upgrade-layout --plan: data/ is already layout 2; nothing to do' ] || row_fail "--plan after the finish says: $(first_line "$cvb.plan.out" | cut200)"
+  return 0
+}
+
+# kill_row LABEL K: the state after plan step K, a different --handle, the re-run.
+kill_row() {
+  row_start "KILL $1 then a different --handle"
+  new_tree
+  interrupt_after "$2" "$T"
+  VHANDLE='someoneelse.test'
+  check_upgraded "$T"
+  VHANDLE=$HANDLE
+  [ "$(cat "$T/data/accounts/$DID/handle" 2>/dev/null)" = 'someoneelse.test' ] || row_fail "handle is not the new one: $(cat "$T/data/accounts/$DID/handle" 2>/dev/null)"
+  converges "$T"
+  [ "$(cat "$T/data/accounts/$DID/handle")" = 'someoneelse.test' ] || row_fail 'the run after the finish rewrote the handle'
+  row_end
+}
+
+section 'a kill at every step'
+kill_row 'before the first write (U0)' 0
+kill_row 'after the key (U1)' 1
+kill_row 'after the directories (U2)' 2
+kill_row 'after head (U3)' 3
+kill_row 'after blocks (U4)' 4
+kill_row 'after blobs (U5)' 5
+kill_row 'after preferences (U6)' 6
+kill_row 'after sessions (U7)' 7
+kill_row 'after credential (U8)' 8
+kill_row 'after handle (U9)' 9
+kill_row 'after genesis (U10)' 10
+
+row_start 'KILL after the layout file (U11) then a different --handle: nothing to do'
+new_tree
+interrupt_after 11 "$T"
+queue_before "$T"
+VHANDLE='someoneelse.test'
+dk0=$(tree_digest "$T")
+verb "$T" "$OUT/k11"
+[ "$VRC" = 0 ] || row_fail "exit $VRC: $(first_line "$OUT/k11.err" | cut200)"
+VHANDLE=$HANDLE
+[ "$(first_line "$OUT/k11.out")" = 'upgrade-layout: data/ is already layout 2; nothing to do' ] || row_fail "says: $(first_line "$OUT/k11.out" | cut200)"
+[ "$(tree_digest "$T")" = "$dk0" ] || row_fail 'a finished directory was changed'
+[ "$(cat "$T/data/accounts/$DID/handle")" = "$HANDLE" ] || row_fail 'the handle was rewritten'
+queue_after "$T"
+row_end
+
+# The hand-built state after U11 is the verb's own finished tree (names and
+# content; not the modes of the directories the verb makes).
+tree_content() {
+  ( cd "$1" && find . -path ./data/.lock -prune -o -print | LC_ALL=C sort
+    find . -path ./data/.lock -prune -o -type f -exec $SHA {} + | LC_ALL=C sort ) | $SHA | cut -c1-16
+}
+row_start 'KILL the state built for U11 is the finished tree the verb makes'
+new_tree
+interrupt_after 11 "$T"
+[ "$(tree_content "$T")" = "$(tree_content "$REF")" ] || row_fail 'the hand-built U11 state differs from the verb'"'"'s finished tree'
+row_end
+
+# Sub-step states: the directories a step makes one at a time.
+sub_row() {
+  row_start "KILL $1 then a different --handle"
+  new_tree
+  case "$2" in
+    u1a) mkdir -m 700 "$T/secrets/accounts" ;;
+    u1b) mkdir -m 700 "$T/secrets/accounts" "$T/secrets/accounts/$DID" ;;
+    u2a) interrupt_after 1 "$T"; mkdir -m 700 "$T/data/accounts" ;;
+    u9a) interrupt_after 8 "$T"; printf 'torn' > "$T/data/accounts/$DID/handle.tmp" ;;
+    u10a) interrupt_after 9 "$T"; printf 'torn' > "$T/data/accounts/$DID/genesis.tmp" ;;
+    u11a) interrupt_after 10 "$T"; printf 'torn' > "$T/data/layout.tmp" ;;
+  esac
+  VHANDLE='someoneelse.test'
+  check_upgraded "$T"
+  VHANDLE=$HANDLE
+  [ "$(cat "$T/data/accounts/$DID/handle")" = 'someoneelse.test' ] || row_fail 'handle is not the new one'
+  converges "$T"
+  row_end
+}
+sub_row 'inside U1, secrets/accounts made' u1a
+sub_row 'inside U1, secrets/accounts/<did> made, key not moved' u1b
+sub_row 'inside U2, data/accounts made, the account directory not' u2a
+sub_row 'inside U9, a torn handle.tmp' u9a
+sub_row 'inside U10, a torn genesis.tmp' u10a
+sub_row 'inside U11, a torn layout.tmp' u11a
+
+# A moved entry put back at the top (a layout-1 server wrote there, or a copy
+# was restored): refused with nothing written until one copy is removed.
+k=2
+for back in head blocks blobs preferences sessions credential; do
+  k=$((k + 1))
+  row_start "KILL after $back (U$k), the entry restored at the top, then removed"
+  new_tree
+  interrupt_after "$k" "$T"
+  cp -R "$FIXTURE/data/$back" "$T/data/$back"
+  chmod -R go-rwx "$T/data/$back"
+  check_refused "$T" "$back exist both at the top of the data directory and in the account"
+  rm -rf "$T/data/$back"
+  check_upgraded "$T"
+  converges "$T"
+  row_end
+done
+
+# The key put back after the key has moved.
+for k in 2 4 5 6 7 8 9 10; do
+  row_start "KILL after step $k, the key restored from the backup, then removed"
+  new_tree
+  interrupt_after "$k" "$T"
+  cp "$KEYBAK" "$T/secrets/key.hex"
+  chmod 600 "$T/secrets/key.hex"
+  check_refused "$T" 'the signing key is at secrets/key.hex and in the account'
+  rm "$T/secrets/key.hex"
+  check_upgraded "$T"
+  converges "$T"
+  row_end
+done
+
+row_start 'KILL after blobs (U5), a residue directory at data/head.tmp, then removed'
+new_tree
+interrupt_after 5 "$T"
+mkdir -m 700 "$T/data/head.tmp"
+check_refused "$T" 'data/head.tmp is a directory where an interrupted replace'
+rmdir "$T/data/head.tmp"
+check_upgraded "$T"
+converges "$T"
+row_end
+drain_starts
+
+# ── a real SIGKILL, after a varying delay ───────────────────────────────────
+# RK_N copies of the fixture each get one verb killed with SIGKILL after its own
+# delay (RK_BASE to RK_BASE+RK_N*RK_STEP ms, spread over the run's own wall time), all at once; the
+# states they die in are whatever the timing gives, and are listed. Then each
+# copy's input is changed (odd rows: the key put back when it has moved and the
+# layout file is not yet written; the rest: a different --handle) and the verb
+# runs again, all at once; the starts follow. The lock a killed run leaves is
+# waited out by the re-run (3 s), which is why the copies run side by side.
+RK_N=${RK_N:-24}
+RK_BASE=${RK_BASE:-10}
+RK_STEP=${RK_STEP:-4}
+RK_START=$(date +%s)
+
+# kill_state DIR: what a killed run left, as one word.
+kill_state() {
+  ks=''
+  [ -e "$1/secrets/accounts/$DID/key.hex" ] && ks="${ks}k"
+  [ -d "$1/data/accounts/$DID" ] && ks="${ks}d"
+  km=0
+  for ke in head blocks blobs preferences sessions credential; do
+    [ -e "$1/data/accounts/$DID/$ke" ] && km=$((km + 1))
+  done
+  ks="$ks$km"
+  [ -e "$1/data/accounts/$DID/handle" ] && ks="${ks}h"
+  [ -e "$1/data/accounts/$DID/genesis" ] && ks="${ks}g"
+  [ -e "$1/data/layout" ] && ks="${ks}L"
+  echo "$ks"
+}
+
+# verb_bg DIR OUTBASE HANDLE: the verb in the background, its exit code in OUTBASE.rc.
+verb_bg() {
+  ( ( cd "$1" && run_t 40 "$PDSD" upgrade-layout --did "$VDID" --handle "$3" $HOSTFLAG ) < /dev/null > "$2.out" 2> "$2.err"
+    echo $? > "$2.rc" ) &
+  BGPID=$!
+  echo "$BGPID" >> "$PIDS"
+}
+
+section 'a real SIGKILL'
+RKD="$WORK/rkd"
+: > "$RKD"
+RK_PIDS=''
+rk=0
+while [ "$rk" -lt "$RK_N" ]; do
+  new_tree
+  echo "$T" >> "$RKD"
+  rk_ms=$((RK_BASE + rk * RK_STEP))
+  ( cd "$T" && exec "$PDSD" upgrade-layout --did "$DID" --handle "$HANDLE" $HOSTFLAG ) < /dev/null > "$OUT/rk$rk.out" 2> "$OUT/rk$rk.err" &
+  rk_pid=$!
+  echo "$rk_pid" >> "$PIDS"
+  ( sleep "$(printf '0.%03d' "$rk_ms")"; kill -9 "$rk_pid" 2> /dev/null ) &
+  RK_PIDS="$RK_PIDS $rk_pid $!"
+  rk=$((rk + 1))
+done
+for p in $RK_PIDS; do wait "$p" 2> /dev/null; done
+
+# The changed input, and the second run: built from each copy's own state.
+rk=0
+RK_PLAN="$WORK/rkplan"
+: > "$RK_PLAN"
+while read -r rd; do
+  st=$(kill_state "$rd")
+  mode=handle
+  if [ $((rk % 2)) = 1 ] && [ -e "$rd/secrets/accounts/$DID/key.hex" ] && [ ! -e "$rd/data/layout" ]; then
+    mode=key
+    cp "$KEYBAK" "$rd/secrets/key.hex"
+    chmod 600 "$rd/secrets/key.hex"
+  fi
+  printf '%s|%s|%s|%s|%s\n' "$rk" "$rd" "$st" "$mode" "$(tree_digest "$rd")" >> "$RK_PLAN"
+  rk=$((rk + 1))
+done < "$RKD"
+while IFS='|' read -r rk rd st mode dg; do
+  if [ "$mode" = key ]; then verb_bg "$rd" "$OUT/rk$rk.again" "$HANDLE"; else verb_bg "$rd" "$OUT/rk$rk.again" 'someoneelse.test'; fi
+  RK_PIDS="$RK_PIDS $BGPID"
+done < "$RK_PLAN"
+for p in $RK_PIDS; do wait "$p" 2> /dev/null; done
+
+# The key rows were refused; remove the copy and run those again.
+while IFS='|' read -r rk rd st mode dg; do
+  if [ "$mode" = key ]; then
+    row_start "REALKILL $rk (killed at $((RK_BASE + rk * RK_STEP)) ms, left $st) key restored"
+    [ "$(cat "$OUT/rk$rk.again.rc")" = 1 ] || row_fail "exit $(cat "$OUT/rk$rk.again.rc"), want 1: $(first_line "$OUT/rk$rk.again.err" | cut200)"
+    first_line "$OUT/rk$rk.again.err" | grep -F -q 'the signing key is at secrets/key.hex and in the account' || row_fail "first stderr line: $(first_line "$OUT/rk$rk.again.err" | cut200)"
+    [ "$(tree_digest "$rd")" = "$dg" ] || row_fail 'the refused run changed the tree'
+    rm -f "$rd/secrets/key.hex"
+    row_end
+    verb_bg "$rd" "$OUT/rk$rk.third" "$HANDLE"
+    RK_PIDS="$RK_PIDS $BGPID"
+  fi
+done < "$RK_PLAN"
+for p in $RK_PIDS; do wait "$p" 2> /dev/null; done
+
+RK_STATES=''
+while IFS='|' read -r rk rd st mode dg; do
+  row_start "REALKILL $rk (killed at $((RK_BASE + rk * RK_STEP)) ms, left $st) $mode"
+  RK_STATES="$RK_STATES $st"
+  if [ "$mode" = key ]; then ob="$OUT/rk$rk.third"; else ob="$OUT/rk$rk.again"; fi
+  [ "$(cat "$ob.rc")" = 0 ] || row_fail "exit $(cat "$ob.rc"), want 0: $(first_line "$ob.err" | cut200)"
+  if [ "$mode" = handle ] && [ ! -e "$rd/data/accounts/$DID/handle" ]; then row_fail 'no handle written'; fi
+  case "$st" in
+    *L) want_handle=$HANDLE ;;
+    *) if [ "$mode" = key ]; then want_handle=$HANDLE; else want_handle='someoneelse.test'; fi ;;
+  esac
+  [ "$(cat "$rd/data/accounts/$DID/handle" 2>/dev/null)" = "$want_handle" ] || row_fail "handle is [$(cat "$rd/data/accounts/$DID/handle" 2>/dev/null)], want [$want_handle]"
+  queue_before "$rd"
+  converges "$rd"
+  no_secret_in "$ob.out" "$ob.err"
+  queue_after "$rd"
+  row_end
+done < "$RK_PLAN"
+drain_starts
+RK_DISTINCT=$(printf '%s\n' $RK_STATES | LC_ALL=C sort -u | wc -l | tr -d ' ')
+RK_LIST=$(printf '%s\n' $RK_STATES | LC_ALL=C sort | uniq -c | tr -s ' ' | tr '\n' ';')
+echo "real kills: $RK_N runs killed after $RK_BASE to $((RK_BASE + (RK_N - 1) * RK_STEP)) ms, $(($(date +%s) - RK_START)) s for the loop; $RK_DISTINCT distinct states (state = k key moved, d account dirs, <n> entries moved, h handle, g genesis, L layout): $RK_LIST"
+
 # ── --plan ──────────────────────────────────────────────────────────────────
 section '--plan'
 SAMPLE="$WORK/plan.sample"
@@ -922,6 +1206,7 @@ section_end
 
 ELAPSED=$(($(date +%s) - START_TIME))
 printf '%s' "$SEC_LINES"
+[ -n "${LAYOUT1_PDSD:-}" ] && echo "layout-1 server: started over $L1_STARTED layout-1 copies, its secret line and counts compared with the new server's in $L1_COMPARED"
 echo "upgrade_layout_e2e: $CASES rows over $TN directory copies, $STARTS starts checked, $FAILED failed, ${ELAPSED}s"
 if [ "$FAILED" -ne 0 ]; then
   printf 'failed rows:\n%s' "$FAILED_ROWS" >&2

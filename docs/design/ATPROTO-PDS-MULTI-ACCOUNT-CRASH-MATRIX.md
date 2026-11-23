@@ -1679,32 +1679,80 @@ sessions row (the format from before families) is read by the head (P6 V3:
 
 From `git log 61784331a -- pds/shell/persist.mdk pds/shell/blobfile.mdk pds/shell/eventlog.mdk
 pds/shell/blockfile.mdk pds/lib/credential.mdk`, and `git log -S` on the admissions. The live
-box's own commit is not known here (the owner's fact sheet, C2.2). Cost was measured once on
-the loaded box: `61784331a` exported with `git archive`, cold `make medaka` 110 s, `pdsd` build
-23 s. That is **about 2.5 box-minutes per old binary**, plus about one minute for the script
-that writes data through it. A hand-composed tree costs seconds.
+box's own commit is not known here (the owner's fact sheet, C2.2). Cost was measured twice on
+the loaded box (load average 7 to 9): `61784331a` exported with `git archive`, cold `make
+medaka` 110 s and then 91 s, `pdsd` build 23 s and then 22 s; `c2070b940` 132 s and 21 s. That
+is **about 2 to 2.5 box-minutes per old binary**. Writing data through one over its XRPC takes
+seconds (the last column). A hand-composed tree costs seconds.
 
-| # | Vintage | How it arises | How to build it | Cost | Worth it |
-|---|---|---|---|---|---|
-| VN1 | `61784331a`, the last layout-1 commit | a box upgraded to the tip before MA2 | in the tree: `pds/fixtures/layout1/` | 0 | yes (have) |
-| VN2 | `c2070b940`, the first fixed-path layout-1 commit (2026-09-30) | a box that ran fixed paths from the start | old binary + the MA2 `01_build_layout1.sh` script | ~3.5 min | yes: the oldest binary that writes the live tree's current shape |
-| VN3 | sessions before families (`f23b48ad3`, before `53e688404`), and before `superseded` rows (`813b3a25e`) | every format change predates VN2. An older file survives only on a box carried over from the flag layout with no session written since | hand-composed: cut each row to three fields | seconds | yes (P6 V3 already: served) |
-| VN4 | `data/session-secret` and no `secrets/token.hex` | a box whose unit never passed `--token-secret` | hand-composed (P1 P2g) | seconds | yes |
-| VN5 | both `data/session-secret` and `secrets/token.hex` | the flag-layout procedure's `keygen` step | hand-composed | seconds | yes: `token.hex` wins, and the source must not change across the upgrade |
-| VN6 | a few thousand records | the live box | VN1's binary, or the head with `--init` plus a `createRecord` loop, then moved back by hand to layout 1 | ~5 min | yes: it times the verb's two repository verifications (before the lock and under it) against the 3 s lock window, and the admission's `loadBlobs` against `MemoryMax` |
-| VN7 | blobs, ~50 | the live box | as VN6, with `uploadBlob` | ~2 min | yes, combined with VN6 |
-| VN8 | a staged event-log entry | a crash between staging and promotion | hand-composed: copy the last entry to `events/.staged` (P6 V7, refused) | seconds | yes: it rehearses the remedy, which needs the OLD binary |
-| VN9 | the live box's own commit | the fact sheet: `pdsd --version` on the box, `readlink /opt/pds/current` | old binary at that commit | ~3.5 min | the most |
-| VN10 | a box carried over from the flag layout (a binary before `c2070b940`) | the fact sheet says so | old binary + the "Upgrading from the flag layout" steps | ~5 min | only if the fact sheet says so |
-| VN11 | `next ≤ 4` (the D-e `planned` path) | a log that never grew past the genesis events | hand-composed | seconds | low: graded purely by `layout_upgrade_test`, and the live log is far past 4 |
-| VN12 | entries written before event kinds (`650922dd6`) | — | — | — | no: `eventLogRetentionSeconds` is 259200 (3 days), so they were pruned long ago |
-| VN13 | operator shapes: `data/` a mount link, `lost+found`, a symlinked key | the fact sheet | hand-composed (P5, P8) | seconds | yes: P8 shows `data/` as a link serves after the upgrade; a symlinked key is CC3 |
+| # | Vintage | How it arises | How to build it | Cost | Worth it | Measured |
+|---|---|---|---|---|---|---|
+| VN1 | `61784331a`, the last layout-1 commit | a box upgraded to the tip before MA2 | in the tree: `pds/fixtures/layout1/` | 0 | yes (have) | built 113 s (91 + 22); 1000 records and 50 blobs written in 4 s over `applyWrites` and `uploadBlob`; the gate's `LAYOUT1_PDSD` arm starts it over 41 layout-1 copies |
+| VN2 | `c2070b940`, the first fixed-path layout-1 commit (2026-09-30) | a box that ran fixed paths from the start | old binary + the MA2 `01_build_layout1.sh` script | ~3.5 min | yes: the oldest binary that writes the live tree's current shape | built 153 s (132 + 21); 500 records and 20 blobs in 3 s; upgraded and served, every read identical (below) |
+| VN3 | sessions before families (`f23b48ad3`, before `53e688404`), and before `superseded` rows (`813b3a25e`) | every format change predates VN2. An older file survives only on a box carried over from the flag layout with no session written since | hand-composed: cut each row to three fields | seconds | yes (P6 V3 already: served) | 6 gate rows |
+| VN4 | `data/session-secret` and no `secrets/token.hex` | a box whose unit never passed `--token-secret` | hand-composed (P1 P2g) | seconds | yes | 1 gate row |
+| VN5 | both `data/session-secret` and `secrets/token.hex` | the flag-layout procedure's `keygen` step | hand-composed | seconds | yes: `token.hex` wins, and the source must not change across the upgrade | 1 gate row |
+| VN6 | a few thousand records | the live box | VN1's binary, or the head with `--init` plus a `createRecord` loop, then moved back by hand to layout 1 | ~5 min | yes: it times the verb's two repository verifications (before the lock and under it) against the 3 s lock window, and the admission's `loadBlobs` against `MemoryMax` | 1k, 4k, 10k and 30k records written in 3, 11, 32 and 466 s; the table below |
+| VN7 | blobs, ~50 | the live box | as VN6, with `uploadBlob` | ~2 min | yes, combined with VN6 | 50 blobs of 20 kB in 1 s; in the same table |
+| VN8 | a staged event-log entry | a crash between staging and promotion | hand-composed: copy the last entry to `events/.staged` (P6 V7, refused) | seconds | yes: it rehearses the remedy, which needs the OLD binary | 1 gate row (the remedy is the layout-1 server when `LAYOUT1_PDSD` is set) |
+| VN9 | the live box's own commit | the fact sheet: `pdsd --version` on the box, `readlink /opt/pds/current` | old binary at that commit | ~3.5 min | the most | not measured: the fact sheet does not name the commit |
+| VN10 | a box carried over from the flag layout (a binary before `c2070b940`) | the fact sheet says so | old binary + the "Upgrading from the flag layout" steps | ~5 min | only if the fact sheet says so | not measured |
+| VN11 | `next ≤ 4` (the D-e `planned` path) | a log that never grew past the genesis events | hand-composed | seconds | low: graded purely by `layout_upgrade_test`, and the live log is far past 4 | not measured |
+| VN12 | entries written before event kinds (`650922dd6`) | — | — | — | no: `eventLogRetentionSeconds` is 259200 (3 days), so they were pruned long ago | — |
+| VN13 | operator shapes: `data/` a mount link, `lost+found`, a symlinked key | the fact sheet | hand-composed (P5, P8) | seconds | yes: P8 shows `data/` as a link serves after the upgrade; a symlinked key is CC3 | 2 gate rows |
 
 Every admission the start makes (key, credential, sessions and token modes; credential and
 sessions content; blob CIDs) is also made by the layout-1 binary from `ff10224ba` and
 `2e108eb9f` (2026-09-09 and 09-13) on. So a vintage changes the answer only through a format
 that the head reads differently from the box's binary. The sessions file is the one such format
 on record, and the head reads all three of its formats (VN3).
+
+**Measured through the built binary (VN6, VN7).** Each store was written by the layout-1
+binary `61784331a` over its XRPC on 127.0.0.1 (one `createRecord`, then `applyWrites` batches
+of 100 creates, then 50 `uploadBlob` of 20 kB, one `putPreferences`; the server started with
+`--trusted-proxy` and each request given its own `X-Forwarded-For`, because the server's
+writes class allows 60 requests a minute per identity). The head `pdsd` (stamped build) then
+ran `upgrade-layout --plan`, the verb, and served the result. Times are seconds, the box was
+shared and loaded, each row ran twice (run 1 / run 2). "Lock wait" is the 3 s the verb waits
+for the layout-1 server's abandoned lock to go stale (every run printed `reclaimed after 3s`);
+"re-plan" is from the verb's lock being taken to its first write, which is the interval LT1
+says has no beat; "RSS" is the verb's own peak resident set (`ru_maxrss`).
+
+| Records | Blobs | Blocks | `--plan` wall | Verb wall | Lock wait | Re-plan under the lock | Under the lock in all | RSS (MB) | Load at start |
+|---|---|---|---|---|---|---|---|---|---|
+| 1,000 | 50 | 1,329 | 0.18 / 0.15 | 3.47 / 3.36 | 3.22 / 3.15 | 0.21 / 0.16 | 0.25 / 0.21 | 22.2 / 22.0 | 8.7 / 8.4 |
+| 4,000 | 50 | 5,367 | 0.52 / 0.46 | 4.07 / 3.96 | 3.57 / 3.48 | 0.48 / 0.45 | 0.50 / 0.48 | 40.6 / 40.6 | 8.0 / 7.5 |
+| 10,000 | 50 | 13,193 | 1.17 / 1.18 | 5.47 / 5.34 | 4.14 / 4.20 | 1.29 / 1.11 | 1.33 / 1.14 | 67.6 / 67.7 | 8.1 / 9.5 |
+| 30,000 | 50 | 40,755 | 4.08 / 4.10 | 10.98 / 11.33 | 7.19 / 7.47 | 3.72 / 3.83 | 3.78 / 3.86 | 141.2 / 138.0 | 4.2 / 3.9 |
+
+Verdict against the 3 s window (LT1): the re-plan grows by about 0.12 s per thousand records, so
+the window is overrun from about 25,000 records on this box and load; at 10,000 records it is
+1.1 to 1.3 s. The overrun costs the run, not the data. A `--force-lock` run started 2.5 s
+after the holder, over the 30,000-record store, so that its claim landed inside the holder's
+re-plan, took the lock before the holder's first beat, and the holder printed its lost-lock line (`this process held data/.lock/gen.0, and
+data/.lock/gen.1 now holds the directory … stopped before the next write. Run again once the
+other process is gone: every step is resumable`), exit 1, with nothing written; the forced run
+then upgraded the directory (exit 0, 11 steps). With no second process at 30,000 records the
+verb finished (exit 0) and printed no lost-lock line. Verdict against `MemoryMax=512M`: the
+verb's peak RSS is about 4 kB a record (22 MB at 1,000, 141 MB at 30,000), so 512 MB would be
+reached near 120,000 records by a straight line through those points. The start's own
+`VmHWM`, sampled just after `listening`, was 22.8, 32.3, 66.7 (51.0 in run 2) and 134.3 MB at the
+four sizes: the same order as the verb's. The unit's cap is enforced by systemd on the
+service; this box has no cgroup, so the numbers are observed, not enforced. A `--plan` is the
+same repository verification without the lock: its wall time is the re-plan figure plus the
+process start (0.15 against 0.16 at 1,000 records, 4.1 against 3.8 at 30,000).
+
+**Measured: the vintages through the verb (VN1, VN2).** Each directory was written by the
+named binary, `--plan` was run, then the verb, then the head `pdsd` started over it
+(`--hostname`, no `--did`), and the reads below were taken from the old binary before the
+upgrade and from the head one after:
+
+| Old binary | Data written through it | Upgrade exit | Head start | Compared with what the old binary served |
+|---|---|---|---|---|
+| `61784331a` (VN1) | 1,000 records, 50 blobs, a preference, a session | 0, 11 steps | LISTENS, `blocks=1329 blobs=50` | identical: the record listing (`uri cid` of every record, sorted), `getRecord`, every blob's bytes (sha256), `getLatestCommit`, `getPreferences`, `describeRepo`; the `session-token secret: secrets/token.hex` line; the old refresh token still refreshes (HTTP 200) |
+| `c2070b940` (VN2) | 500 records, 20 blobs, a preference, a session | 0, 11 steps | LISTENS, `blocks=667 blobs=20` | identical for the same reads; this binary prints no `session-token secret` line, so the proof that the secret did not change is the old refresh token refreshing (HTTP 200) |
+
+The same comparison at 4,000, 10,000 and 30,000 records (VN1) was identical on every run.
 
 ### 12.3 What `upgrade-layout --plan` promises
 
@@ -1759,7 +1807,7 @@ happens without a held lock.
 
 | # | What the upgrade lacks | Evidence |
 |---|---|---|
-| LT1 | a beat between taking the lock and the re-plan. The re-plan reads only, but it verifies the whole repository again, so on a big store it can outlast the 3 s window (VN6 measures it). The first step's beat catches the loss | `:505-506` |
+| LT1 | a beat between taking the lock and the re-plan. The re-plan reads only, but it verifies the whole repository again, so on a big store it can outlast the 3 s window. The first step's beat catches the loss. **Measured (§12.2): 1.1 to 1.3 s at 10,000 records, 3.7 to 3.9 s at 30,000; with a second `--force-lock` run the holder printed the lost-lock line, exit 1, nothing written** | `:505-506` |
 | LT2 | the uniform "changed under the lock" refusal. A plan made under the lock that differs is applied as it is. That is correct (nothing is built before the lock), but the verb is the only one whose wording differs | `:506-509` |
 | LT3 | a lost lock printed with its remedy: `lockFaultDetail` drops "stopped before the next write. Run again once the other process is gone: every step is resumable" | `:511` |
 | LT4 | **(addition)** a failed step is printed with neither the step nor the path, and with no remedy. A `data/head.tmp` directory fails the residue step after the key and all six entries have moved. The output is `upgrade-layout: Is a directory`, exit 1, on every re-run | P6 X2 |
@@ -1840,6 +1888,31 @@ mid-run failure (X2, X3). Each was then changed and run again through the binary
 The rows are built by hand for U1, U3, U7 and U10 (each step is one `rename`); the three refused
 rows cost nothing to interrupt. In the spike's base, X2 and X3 were the interruptions themselves:
 X2 failed after every move, and X3 refused after two directories were created.
+
+The same rule is now run at every step of the plan, by `pds/test/upgrade_layout_e2e.sh`. Each
+state after `U0` to `U11` is built by hand (the plan's numbering: 1 the key, 2 the directories,
+3 to 8 the six entries, 9 `handle`, 10 `genesis`, 11 the layout file; the hand-built `U11` state
+is the verb's own finished tree, name for name and byte for byte), and inside the steps that
+make several things (`secrets/accounts` made and the key not moved; `data/accounts` made and
+the account directory not; a torn `handle.tmp`, `genesis.tmp`, `layout.tmp`). The input is
+changed before the re-run: a different `--handle` at every step (the new one wins until the
+layout file is written, and is ignored after it); the key put back after each step from 2 on
+(`KeyAtBothPaths`, nothing written, then the copy removed); each moved entry put back at the
+top (`DoubledEntries`, then the copy removed); a directory at `data/head.tmp` after `U5`
+(refused, then removed). Every row asserts exit code, first stderr line, that a refusal leaves
+the tree byte-identical, that the next start listens with the layout-1 counts, and that a run
+more says "already layout 2" and writes nothing. Against the verb as it stood before its
+admission (`e3998a35f`) the only new row that fails for a reason other than `--plan` is the `data/head.tmp`
+one (CC5: `upgrade-layout: Is a directory` mid-run). A real `SIGKILL` loop kills the verb on
+the fixture after each of 24 delays from 10 to 102 ms, then runs it again with the same changes;
+the states it dies in depend on the box (one run: nothing moved, the key moved, and 2, 4, 5 and
+6 entries moved with the account directories made, and finished), which is why the hand-built
+rows are what cover each step. Run on the 4,000-record store (VN6) with 36 delays (12 over the
+run's wall time, 24 after the first write, 0 to 45 ms), every killed run converged: killed before
+any write (the 3 s lock wait), with the key moved, with the directories made, with 2, 4 and 6
+entries moved, with `handle` and `genesis` written, and with the layout file written; the key was
+restored before the re-run in the 9 runs where it had moved and the layout file was not yet
+written, and each refused as `KeyAtBothPaths`; every start listened with the tree's counts.
 
 **Findings.** Severity is on the `W-SEVERITY` scale.
 
