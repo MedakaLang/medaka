@@ -29,6 +29,7 @@ import lib.repo.{
 import lib.sign.{SecretKey}
 import lib.status_progress.{StatusProgress}
 import lib.store.{
+  SessionRow,
   Store,
   storeBlobEntries,
   storeBlobMimeType,
@@ -38,7 +39,14 @@ import lib.store.{
 import shell.blobfile.{BlobRow(..), blobFileRead}
 import shell.datadir.{DataDir(..), EntryKind(..), entryKindIn, requireRegularIn}
 import shell.layout.{AccountState(..), requirePrivateMode}
-import shell.persist.{credentialPath, persistLoad, persistLoadPreferences}
+import shell.persist.{
+  credentialPath,
+  persistLoadFrom,
+  persistLoadPreferences,
+  persistLoadSessions,
+  persistSessionsPresent,
+  sessionsPath,
+}
 import string.{lines, toInt, trim}
 
 {- | What the loaders admitted of one account: the account, and the state its
@@ -167,9 +175,33 @@ admitBlobRows (row :: rest) store =
    signature checked. -}
 export
 loadRepo : DataDir d -> String -> SecretKey -> <FileRead d> Result String Repo
-loadRepo dir did secret = do
-  (head, blocks) <- persistLoad dir
+loadRepo dir did secret = loadRepoFrom dir dir did secret
+
+{- | `loadRepo` with the head read from `headDir` and the blocks from
+   `blocksDir` (`persistLoadFrom`), for a directory part-way through being
+   moved. -}
+export
+loadRepoFrom : DataDir d ->
+  DataDir d ->
+  String ->
+  SecretKey ->
+  <FileRead d> Result String Repo
+loadRepoFrom headDir blocksDir did secret = do
+  (head, blocks) <- persistLoadFrom headDir blocksDir
   repoFromBlocks did secret head blocks
+
+{- | The open sessions `dir` holds, admitted as a start admits them: a
+   sessions file no account but its owner can read, every row readable. With
+   no sessions file there are none. -}
+export
+loadSessions : DataDir d -> <FileRead d> Result String (List SessionRow)
+loadSessions dir = do
+  present <- persistSessionsPresent dir
+  () <- if present then
+    requirePrivateMode "sessions file" (sessionsPath dir)
+  else
+    Ok ()
+  persistLoadSessions dir
 
 {- | Refuse an entry of the account directory `home` that a loader above reads
    and that is not the kind of entry it reads: a fifo, a socket or a directory
@@ -188,7 +220,8 @@ accountEntriesRefusal home = do
   ]
   forEach (requireDirectoryIn home) ["blocks", "blobs"]
 
--- `name` of `home` is absent or a directory, and can be examined.
+-- | `name` of `home` is absent or a directory, and can be examined.
+export
 requireDirectoryIn : DataDir d -> String -> <FileRead d> Result String Unit
 requireDirectoryIn (home@(DataDir root)) name = match entryKindIn home name
   Err message =>

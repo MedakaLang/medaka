@@ -1230,9 +1230,19 @@ the account-directory line.
 A box older than the fixed-path layout does "Upgrading from the flag layout"
 first, which leaves a layout-1 directory, and then this.
 
-**What the verb does.** It takes the data-directory lock (so it refuses while a
-server holds it), refuses before writing anything if the directory is in a
-state it cannot upgrade without a decision of yours (below), and then moves the
+**What the verb does.** Every refusal the next start would make for the
+account is made first, with nothing written: the verb has no inverse, so a
+directory it finished and the new binary then refused could be recovered only
+from the backup. Before it writes anything it checks the DID against
+`--hostname` as the start does, reads the session-token secret the start would
+read (`secrets/token.hex`, else `data/session-secret`), grades the signing key
+and the account's six entries (a symbolic link, a fifo, or a file where a
+directory belongs is refused by name), and loads the account with the start's
+own loaders: the repository under the DID and the key, the credential, the
+blobs, the preferences and the sessions. It takes the data-directory lock (so
+it refuses while a server holds it), refuses before writing anything if the
+directory is in a state it cannot upgrade without a decision of yours (below),
+and then moves the
 signing key to `secrets/accounts/<did>/key.hex` (a rename, never a copy, so no
 second readable copy of the key exists at any moment), moves the account's six
 entries (`head`, `blocks`, `blobs`, `credential`, `preferences`, `sessions`)
@@ -1266,14 +1276,15 @@ operator's to make) is the step to take before it.
    `-p` keeps the `0600` modes. Check the archive lists `secrets/key.hex` and
    `data/head` before going on.
 
-2. **Delete `secrets/password` if it is still there.** The verb refuses a
-   directory that still has the password beside the credential (the same rule
+2. **Delete `secrets/password` if it is still there**, and
+   `secrets/accounts/<did>/password` too. The verb refuses a directory that
+   still has the password beside the credential at either path (the same rule
    `serve` has), and a directory with no `credential` at all, because a
    directory that never finished its first bootstrap holds nothing an upgrade
    needs to keep.
 
    ```sh
-   test -f data/credential && rm -f secrets/password
+   test -f data/credential && rm -f secrets/password secrets/accounts/<did>/password
    ```
 
 3. **Run the verb as the service account.** `--did` and `--handle` are the
@@ -1284,10 +1295,13 @@ operator's to make) is the step to take before it.
    is given into `data/accounts/<did>/handle`, and the server answers to that
    handle from the next start, logins included. Copy it from the handle the
    live server answers to (`describeRepo`'s `handle`), not from memory.
+   `--hostname` is required, and is the `--hostname` the new unit (step 4)
+   passes, exactly as the unit spells it: a `did:web` DID whose host is that
+   hostname in different case is refused, as the start refuses it.
 
    ```sh
    cd /opt/pds && runuser -u pds -- /opt/pds/current/pdsd upgrade-layout \
-     --did <did> --handle <handle>
+     --did <did> --handle <handle> --hostname <hostname>
    ```
 
    It ends with `upgrade-layout: upgraded data/ to layout 2 in <n> steps; start
@@ -1350,6 +1364,13 @@ byte as it was.
 | `upgrade-layout: no … at the top of the data directory or in the account's directory` | No `head` or no `credential`: the directory was never bootstrapped. | Run the layout-1 server over it first, so the account has a repository and a credential, and delete `secrets/password`. |
 | `upgrade-layout:` an entry both at the top of `data/` and in the account's directory, or a key at both paths or neither | Two copies of one thing: someone moved a file by hand. | Decide which is the live one, move the other away, run the verb again. |
 | `upgrade-layout:` a `--did` that is not the one an earlier interrupted run used | The first run named another account. | Re-run with the DID the first run was given. |
+| `upgrade-layout: data/<entry> is a symbolic link, …` | One of the six entries is a link. The verb moves entries by rename, which would move the link and not what it points to. | Put the entry itself in place of the link (`cp -a` its target over it, keeping mode `0600` for a file), then run the verb again. |
+| `upgrade-layout: the signing key cannot be read as the next start reads it: …` | `secrets/key.hex` is a link, a fifo or a directory, or cannot be examined. | Put the key file itself at `secrets/key.hex`, mode `0600`. |
+| `upgrade-layout: data/<name>.tmp is a directory where an interrupted replace leaves a staged file, …` | A directory where the residue of an interrupted write belongs. | Move it aside, then run the verb again. |
+| `upgrade-layout: the next start would refuse the account's credential` (or blobs, preferences, sessions, or the session-token secret) `: …` | The new binary would refuse the start; the layout-1 binary refuses the same. | Fix what the message names (usually a mode: `chmod 0600`), then run the verb again. |
+| `upgrade-layout: secrets/accounts/<did>/password is present beside the credential, …` | A password left at the account's own path. | Delete it. |
+| `upgrade-layout: data/accounts/.deleted holds tombstones, …` | Not a directory a layout-1 server left. | Restore `data/` from the backup, or move the directory aside. |
+| `upgrade-layout: --did … and --hostname … name the same did:web host in different case; …` | The DID and the unit's hostname disagree only by case. | Match the case exactly. |
 
 A refused `serve` start under systemd restarts every `RestartSec` seconds and
 refuses each time without writing; `systemctl stop pds` ends it.
@@ -1593,7 +1614,7 @@ run, with the DIDs and paths of that run shortened to `<did>` and `<path>`.
 | `no password file at <path>: write the account's password there (mode 0600) and run again; the password is never taken from an argument value. Nothing was written` | Step 6 was not run. | Write it. |
 | `password file <path> is mode 0644, readable by accounts other than its owner; restrict it (chmod 0600 <path>) and run again` | The password file's mode is wider than `0600`. | `chmod 0600`. |
 | `<path>: the password file is empty` | The file has no password in it. | Write one. |
-| `data/ has no layout file and is not fresh (it holds …), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle>` over it first (…); nothing was written` | A directory from before account directories. | "Upgrading to account directories". |
+| `data/ has no layout file and is not fresh (it holds …), so it is a layout-1 data directory or an upgrade to account directories that did not finish. Run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it first (…); nothing was written` | A directory from before account directories. | "Upgrading to account directories". |
 | `missing required flag --hostname` | A flag is missing (`--did`, `--handle` and `--hostname` are all required). | Pass it. |
 
 The first start after a run that stopped between the account's commit and the

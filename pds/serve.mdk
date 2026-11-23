@@ -225,7 +225,7 @@ import shell.account_import.{
   accountImportRefusalMessage,
   runAccountImport,
 }
-import shell.account_load.{loadBlobs, loadCredential, loadRepo}
+import shell.account_load.{loadBlobs, loadCredential, loadRepo, loadSessions}
 import shell.account_add.{
   AccountAddRefusal(..),
   AddOutcome(..),
@@ -285,9 +285,6 @@ import shell.persist.{
   credentialPath,
   persistCredential,
   persistLoadPreferences,
-  persistLoadSessions,
-  persistSessionsPresent,
-  sessionsPath,
   persistSweepStagedBlocks,
 }
 import shell.genesis.{
@@ -401,8 +398,9 @@ keygenSpec = spec "keygen" [
 ]
 
 {- | `pds upgrade-layout`'s roster: the DID and handle that name the one
-   account a layout-1 data directory becomes, and whether to take the lock
-   without waiting. -}
+   account a layout-1 data directory becomes, the hostname the server is
+   started with, which the DID is checked against the way a start checks it,
+   and whether to take the lock without waiting. -}
 upgradeLayoutSpec : ArgSpec
 upgradeLayoutSpec = spec "upgrade-layout" [
   value
@@ -413,6 +411,10 @@ upgradeLayoutSpec = spec "upgrade-layout" [
     ["--handle"]
     "HANDLE"
     "that account's handle, written to data/accounts/<did>/handle",
+  value
+    ["--hostname"]
+    "HOST"
+    "the --hostname the server is started with after the upgrade, exactly as its unit gives it",
   forceLockSwitch,
 ]
 
@@ -1024,7 +1026,7 @@ admitLayout at mode (dir@(DataDir root)) = do
     (LayoutLegacy, _) => do
       names <- layoutNames dir
       Err
-        "refusing to start: \{legacyLayoutMessage root "" names}. Stop, run `pdsd upgrade-layout --did <did> --handle <handle>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
+        "refusing to start: \{legacyLayoutMessage root "" names}. Stop, run `pdsd upgrade-layout --did <did> --handle <handle> --hostname <hostname>` over it as docs/ops/PDS-DEPLOY.md § \"Upgrading to account directories\" says, and start again; \{writtenClause at}"
     (LayoutFresh, StartInit _) => Ok []
     (LayoutFresh, StartHosted) =>
       Err
@@ -1119,12 +1121,7 @@ accountStore : DataDir d -> Repo -> Int -> <FileRead d> Result String Store
 accountStore dir repo nowSeconds = do
   withBlobs <- loadBlobs (storeFromRepo repo) dir
   prefs <- persistLoadPreferences dir
-  hasSessions <- persistSessionsPresent dir
-  () <- if hasSessions then
-    requirePrivateMode "sessions file" (sessionsPath dir)
-  else
-    Ok ()
-  sessionRows <- persistLoadSessions dir
+  sessionRows <- loadSessions dir
   Ok
     (storeSessionsPrune
       nowSeconds
@@ -1667,16 +1664,22 @@ start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, report
     listener <- liftIO (u => bindAddress port)
     bound server store dir serving relay statsInterval listener
 
-{- | `pds upgrade-layout --did D --handle H` — turn a layout-1 data directory
-   into layout 2, with the server stopped (`shell.layout_upgrade`).
+{- | `pds upgrade-layout --did D --handle H --hostname X` — turn a layout-1
+   data directory into layout 2, with the server stopped
+   (`shell.layout_upgrade`).
 
-   It takes the data lock, so a running server refuses it, and it is safe to
-   run again after any interruption: it finishes what is left, and a finished
-   directory is reported as such. Until it finishes, `serve` refuses the
-   directory. It prints how it took the lock and the number of steps, and no
-   secret. -}
+   Every refusal the next start would make for the account is made first,
+   with nothing written: the DID against `--hostname`, the session-token
+   secret the start would read (`secrets/token.hex`, else
+   `data/session-secret`), and the account's key and entries as the start
+   loads them. The upgrade has no inverse, so a directory it finished that
+   the next start refused could be recovered only from the backup. It takes
+   the data lock, so a running server refuses it, and it is safe to run again
+   after any interruption: it finishes what is left, and a finished directory
+   is reported as such. Until it finishes, `serve` refuses the directory. It
+   prints how it took the lock and the number of steps, and no secret. -}
 upgradeLayout : List String ->
-  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", Stderr, Stdout> Unit
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex", Stderr, Stdout> Unit
 upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
   Err message => abort message
   Ok parsed => match runUpgradeLayout parsed
@@ -1690,15 +1693,27 @@ upgradeLayout rest = match parseArgs upgradeLayoutSpec rest
       putStrLn
         "upgrade-layout: upgraded data/ to layout 2 in \{intToString steps} steps; start the server without --did and --handle"
 
+-- The server's half of the verb's admission is made here, before the plan,
+-- because `pds/shell` cannot reach the start's own readers: `--hostname` by
+-- `requireDidHostnameCase`, and the session-token secret by
+-- `suppliedTokenSecret` and `suppliedSessionSecret`, which read without
+-- writing.
 runUpgradeLayout : Args ->
-  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result LayoutRefusal UpgradeResult
+  <Clock, FileRead "data/*", FileRead "secrets", FileRead "secrets/accounts/*", FileRead "secrets/key.hex", FileRead "secrets/token.hex", FileWrite "data/*", FileWrite "secrets", FileWrite "secrets/accounts/*", FileWrite "secrets/key.hex"> Result LayoutRefusal UpgradeResult
 runUpgradeLayout parsed = match parsed.positionals
   stray :: _ => Err (UpgradeUsage "unexpected argument \{stray}")
   [] => do
     did <- mapErr UpgradeUsage (required "--did" parsed)
     handle <- mapErr UpgradeUsage (required "--handle" parsed)
+    hostname <- mapErr UpgradeUsage (required "--hostname" parsed)
     account <- mapErr UpgradeAccountInvalid (makeAccount did handle)
+    host <- mapErr UpgradeHostnameInvalid (makeHost hostname)
+    () <- mapErr
+      UpgradeDidHostnameCase
+      (requireDidHostnameCase did (hostName host))
     () <- mapErr UpgradeDataDir (requireDir dataDir)
+    token <- mapErr UpgradeSessionSecret (suppliedTokenSecret ())
+    _ <- mapErr UpgradeSessionSecret (suppliedSessionSecret dataDir token)
     runLayoutUpgrade
       (flag "--force-lock" parsed)
       dataDir

@@ -249,7 +249,7 @@ the "head moves last" intuition, is wrong here.
 | Row | Crash after | `serve` (new) | Old binary | `upgrade-layout` re-run | Why correct |
 |---|---|---|---|---|---|
 | UP0 | refusal X1–X10 | — | — | — | nothing written; refusal before the lock |
-| UP1 | U1 (or during: the rename is atomic) | D-l refuse (no `layout`, not fresh) | refuses at the key read, no writes | U1 done (new key, no old key) → U2… | — |
+| UP1 | U1 (or during: the rename is atomic) | D-l refuse (no `layout`, not fresh) | refuses at the key read, no writes, until the operator restores `secrets/key.hex` from the backup: the layout-1 binary then serves (§12.5, P6 F1), and the verb's re-run refuses `KeyAtBothPaths` until one copy is removed | U1 done (new key, no old key) → U2… | — |
 | UP2 | U2 | D-l refuse | refuses (key) | continues | an empty `<a>` is not fresh: D-l |
 | UP3 | U3 (`head` moved) | D-l refuse | refuses (key, then head) | continues | — |
 | UP4–8 | each of U4–U8 | D-l refuse | refuses | the moved entry is observed in `<a>` → skipped | rename is atomic; exactly one location (X4 otherwise) |
