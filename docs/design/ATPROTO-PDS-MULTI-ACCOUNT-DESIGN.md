@@ -359,8 +359,9 @@ exports/                      made by the operator at 0700; only the account ver
   `credential`, `preferences` and `sessions`, plus the `*.tmp` residue of an
   interrupted replace. `session-secret`, `events/` and `.lock` stay at the top.
 - **Upgrade (MA-D8).** An operator-run verb with the server stopped and a backup
-  taken: `pdsd upgrade-layout --did D --handle H`. It takes the data lock, refuses
-  a staged event-log entry, moves `secrets/key.hex` first, `head` second, then the
+  taken: `pdsd upgrade-layout --did D --handle H --hostname X`, which `--plan`
+  first prints without taking the lock or writing anything. It takes the data
+  lock, refuses a staged event-log entry, moves `secrets/key.hex` first, `head` second, then the
   other five entries and the residue, writes `handle` and `genesis`, and writes
   `layout` last, so it is resumable after a crash at any step and a re-run reaches
   the tree an uninterrupted run reaches. `genesis` is `complete` when the log's

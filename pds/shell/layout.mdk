@@ -62,8 +62,10 @@ import shell.datadir.{
   EntryKind(..),
   ensureDirIn,
   entryFaultReason,
+  entryKindAt,
   entryKindIn,
   listedEntryKindIn,
+  notRegularReason,
   readableEntryIn,
   removeEntryIn,
   replaceDurablyIn,
@@ -692,11 +694,16 @@ requirePrivateMode label path = do
 
 -- | The hex bytes of the owner-only secret file at `path`. Neither the bytes
 -- nor any part of them reaches a refusal: the mode and read errors name the
--- path, and `hex.decode`'s own messages do not echo what they were given.
+-- path, and `hex.decode`'s own messages do not echo what they were given. A
+-- fifo, a socket or a device is refused before it is opened, since opening a
+-- fifo for reading blocks until a writer appears.
 export
 readHexBytes : String -> (path : String) -> <FileRead path> Result String Bytes
 readHexBytes label path = do
   () <- requirePrivateMode label path
+  () <- match entryKindAt path
+    Ok EntryOther => Err "\{label} \{path} is \{notRegularReason}"
+    _ => Ok ()
   text <- mapErr
     (message => "unreadable \{label} \{path}: \{message}")
     (readFile path)

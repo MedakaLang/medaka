@@ -13,6 +13,7 @@ import fs.{mkdirAll}
 import shell.datadir.{
   EntryKind(..),
   dataDirAt,
+  ensureDirIn,
   entryKindIn,
   listedEntryKindIn,
   removeEntryIn,
@@ -100,4 +101,20 @@ test "removeEntryIn removes a directory tree, unlinks a link and never opens its
     expectErrContains
       "can be neither removed"
       (removeEntryIn (dataDirAt dir) "absent"),
+  ])
+
+test "ensureDirIn makes the directory once, leaves one that is there alone, and refuses a path whose parent is a file" = expectInScratch
+  (dir => expectAll [
+    expectEqual (Ok [Ok EntryDirectory, Ok EntryDirectory]) (do
+      () <- ensureDirIn dir "\{dir}/made"
+      () <- ensureDirIn dir "\{dir}/made"
+      Ok (map (entryKindIn (dataDirAt dir)) ["made", "made"])),
+    expectEqual (Ok [Ok EntryFile, Ok EntryDirectory]) (do
+      () <- shapes dir
+      () <- ensureDirIn dir "\{dir}/file"
+      () <- ensureDirIn dir "\{dir}/sub"
+      Ok (map (entryKindIn (dataDirAt dir)) ["file", "sub"])),
+    expectSatisfies "a directory cannot be made under a file" isErr (do
+      () <- writeFile "\{dir}/plain" "x"
+      ensureDirIn "\{dir}/plain" "\{dir}/plain/inner"),
   ])
