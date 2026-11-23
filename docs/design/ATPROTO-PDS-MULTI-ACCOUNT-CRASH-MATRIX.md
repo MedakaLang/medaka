@@ -2,7 +2,7 @@
 
 **Status:** Landed with MA2.
 
-The row IDs below (G*, M*, R*, E*, UP*, X*, §9's A*, NB*, AS*, §10's SB*, SF*, DV*, AV*, T*, ST*, NX*, and §11's BK*, RS*, RA*, NR*) are cited by source comments and test labels. The decision letters (D-a to D-z) are defined in "Decisions" at the end.
+The row IDs below (G*, M*, R*, E*, UP*, X*, §9's A*, NB*, AS*, §10's SB*, SF*, DV*, AV*, T*, ST*, NX*, §11's BK*, RS*, RA*, NR*, and §12's UG*, VN*, PL*, LT*, CC*) are cited by source comments and test labels. The decision letters (D-a to D-z) are defined in "Decisions" at the end.
 
 Written 2026-11-17 against the layout-1 baseline, commit `61784331a` (the `pds-multi-account`
 tip before MA2). Companion to [`ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md`](ATPROTO-PDS-MULTI-ACCOUNT-DESIGN.md)
@@ -1581,6 +1581,316 @@ The test modules named here are the ones the rest of this milestone adds or exte
 6. Activation at two steps: the RA route's `#identity` is missing.
 7. The cancel transitions kept: D-z's on-disk case, then a start that announces nothing for an
    active imported account.
+
+## 12. Sequence (10): `upgrade-layout`, readiness for the live directory
+
+Written 2026-11-23 against `ddfb64d3d` (sprint `pds-f-the-live-directory-can-be-upgraded`,
+spike `S-upgrade-spike`). Every `file:line` below is at that commit. The verb is §4's; this
+section asks whether a directory the verb upgrades with exit 0 is one the next start serves,
+and what the owner's rehearsal needs. It consumes the upgrade lines of the MA2 review's "not
+covered" list (no mid-step interruption through the binary; a concurrent `serve` reasoned, not
+run) and the MA4 review's (`.deleted` read, not probed).
+
+**Verdict first.**
+- **The headline question has a YES.** A layout-1 directory that the layout-1 server SERVES is
+  upgraded with exit 0, and the next start then refuses it or panics (UG21, probe P7): any of
+  the six account entries a relative symbolic link inside `data/`. The verb moves the link one
+  directory deeper, so it dangles. `credential` and `blobs` panic the start; `head`,
+  `sessions`, `preferences` and `blocks` refuse it. The only way back is the backup. Two more
+  rows reach "verb exit 0, start refuses" from a directory the layout-1 server serves: a
+  password at `secrets/accounts/<did>/password` (UG14), and a `did:web` DID whose case differs
+  from the new unit's `--hostname` (UG5). Every other start refusal is either pre-applied by
+  the verb or made identically by the layout-1 server at `61784331a` (probe P3), so a box
+  that last served under that binary cannot be in that state. The mode admissions date from
+  `ff10224ba` and `2e108eb9f`; older vintages are §12.2's to build.
+- **No row lacks a converging rule.** Every finding below has one: refuse before the first
+  write, naming the entry and the remedy. Hard links (CC9) are the one shape the verb cannot
+  see. They do not affect convergence; they only mean that "no second readable copy of the key"
+  holds for the copies the verb makes, not for ones the operator made.
+- **The verb does not yet promise what the sprint asks.** The verb verifies the repository and
+  nothing else of what the start reads (`runUpgradeLayout`, `pds/serve.mdk:1693-1708`;
+  `checkRepository`, `pds/shell/layout_upgrade.mdk:309-323`). The law the sprint needs is
+  `account add`'s (`pds/serve.mdk:1713-1714`): every refusal the next start would make for the
+  account is made first, with nothing written. §12.6 lists what slice 1 must add.
+- **Class closure.** The entry-shapes probe found nine failure shapes in the verb's own entries
+  (CC1 to CC9). One is S1 and four are S2. The raw-probe sites are
+  listed as one set (§12.5) so that a fix covers them together.
+
+### 12.0 Probes
+
+All probes ran the base binary `pdsd 0.1.0 (ddfb64d3d, built 2026-11-23)`, and the
+layout-1 binary built from `61784331a` (the last layout-1 commit), over scratch copies of
+`pds/fixtures/layout1/`. Each copy was given modes the way `layout_upgrade_test` gives them
+(`chmod -R go-rwx`). The test key is the fixture's own. `start` means the base `pdsd
+--hostname pds.rehearsal.test --port 0` on 127.0.0.1 with no relay, killed once it prints
+`serve: listening on`. "Identical" is a digest of every path's type, mode, size and content,
+with `data/.lock` excluded, taken before and after. The scripts are not kept in the tree.
+
+| Probe | What it built and ran |
+|---|---|
+| P1 | the fixture, upgraded, then started; then 15 single damages (P2a to P2o) to a copy, each upgraded and started (UG rows) |
+| P3 | the same damages under the layout-1 binary (`--did --handle --hostname`) with no upgrade |
+| P5 | 13 entries × 8 shapes (relative/absolute link inside the grant, absolute/relative link out of it, a dangling link, a fifo, the wrong kind, a hard link): 104 cases, 99 applicable |
+| P6 | extra shapes, and the changed-input re-runs (interrupt, change the input, run again) |
+| P7 | six relative links inside `data/` under the layout-1 binary, then upgraded and started |
+| P8 | `data/` and `data/events` as links (a mount elsewhere) |
+| P9 | `data/accounts/.deleted` and `data/accounts/.staging/x` in a layout-1 directory |
+
+### 12.1 The no-brick table for the upgrade
+
+Each row is a refusal the start (`configure`, `admitLayout`, `hostedAccounts`, `startHosted`,
+`hostAll`) can raise over a directory the verb has just produced. "Pre-applied" means that the
+verb makes the same refusal before its first write. "By construction" means that the verb's
+own writes cannot produce the state. "Served-by-L1" means that the layout-1 binary refuses the
+same state at its own start (probe P3), so a box that last served cannot hold it. A
+served-by-L1 row is still owed a pre-application, because the copy the owner upgrades may have
+changed since the box last served it (a restored archive, a `chmod`, a hand edit).
+
+| # | Start refusal | Verb, at base | Evidence |
+|---|---|---|---|
+| UG1 | `--did`/`--handle` without `--init` (`pds/serve.mdk:998-1001`) | not about the directory | the unit's flags; procedure step 4 |
+| UG2 | `requireDir` (`pds/serve.mdk:941-949`, at `:1328`) | pre-applied: the same `requireDir` at `:1701` | — |
+| UG3 | `admitLayout`: legacy, fresh, zero accounts (`pds/serve.mdk:1017-1045`) | by construction: `layout` is written last (U12), and an account directory before it | P1: `serve: config accounts=1` |
+| UG4 | `hostedAccounts`: no `handle`, not one line, `makeAccount`, `genesis` or `status` undecodable, DID or handle collision (`pds/shell/layout.mdk:734-788`, `:859`) | `makeAccount` pre-applied (`pds/serve.mdk:1700`); the rest by construction (the verb writes `handle` and `genesis`; one account; no `status`) | P1 |
+| UG5 | `requireDidHostnameCase` (`pds/serve.mdk:532-541`, at `:1334-1339`) | **NOT closed**: the verb takes no `--hostname`. Served-by-L1 only while the new unit's `--hostname` is the old unit's (the layout-1 start has applied this check since `1bb5ad82c`) | the refusal is before the lock and before any write, and it names its remedy. It fires only for a `did:web` DID whose host is the server's hostname in different case. NB7 is the same row for `add` |
+| UG6 | `readAccountKey`: missing, mode, not hex, not a key (`pds/shell/layout.mdk:693-702`, at `pds/serve.mdk:1340-1343`) | pre-applied: the same `readSigningKeyAt` in `observeRepository` (`pds/shell/layout_upgrade.mdk:406-409`), and `rename` keeps the mode | P1 P2o: `signing key secrets/key.hex is mode 0644`, refused, rc=1 |
+| UG7 | `makeServiceSigners`, `configureEgress`, `configureRelay` (`pds/serve.mdk:1347-1350`) | not about the directory | flags only; one account means no duplicate DID |
+| UG8 | `secrets/token.hex` mode, constant value, length (`pds/serve.mdk:684-690`, `:735-749`) | **NOT closed**; served-by-L1 | P1 P2d/P2e exit 0, then the start refuses; P3 the layout-1 binary refuses the same |
+| UG9 | the lock, and `requireSameAccounts` (`pds/serve.mdk:1360`, `:1381-1382`) | not about the directory | a start-time race |
+| UG10 | `loadRepo` (`pds/shell/account_load.mdk:169-172`, at `pds/serve.mdk:1192-1198`) | pre-applied for content: `checkRepository` loads and verifies under (D, key). Its head read lacks `persistLoad`'s `requireRegularIn` (`pds/shell/persist.mdk:154`), so a fifo hangs the verb (CC4) | P5 `data/head` fifo: rc=124 |
+| UG11 | the sweeps `persistSweepStagedBlocks`, `blobFileSweepStaging`, `eventLogSweepStaging` (`pds/serve.mdk:1205-1210`) | not an admission. They panic when `blobs/` is a link that dangles once moved (CC1) | P7 `blobs`: `[E-PANIC] …/blobs/.staging is outside the granted authority` |
+| UG12 | recovery planning, G-D8, R7 (`pds/serve.mdk:1218-1219`) | pre-applied: X8 refuses a staged entry, so recovery is `settled` | P6 V7: refused, identical |
+| UG13 | `planAccountsGenesis`, D-d's `S`/`S+1` and no entry at `S` (`pds/shell/genesis.mdk:237`, at `pds/serve.mdk:1220`) | pre-applied: X9 refuses an entry numbered `n` or later, which is D-d's predicate at `S = n`; D-e writes `planned n n` or `complete` | §4 UP13 |
+| UG14 | `planCredential` (True, True): `secrets/accounts/<did>/password` beside the credential (`pds/serve.mdk:832-846`) | **NOT closed**: `refusePassword` (`pds/shell/layout_upgrade.mdk:229-231`) checks `secrets/password` only. Two paths that answer one question disagree | P1 P2a: exit 0, then `serve: refusing to start: data/accounts/<did>/credential already exists and secrets/accounts/<did>/password is still present` |
+| UG15 | `loadCredential`: kind, mode, three lines (`pds/shell/account_load.mdk:113-132`) | **NOT closed**; served-by-L1 for mode and content. A link is CC1 | P1 P2b/P2k exit 0, then refused; P3 refused the same |
+| UG16 | `accountStore`: `loadBlobs` (a blob's bytes against its CID), preferences JSON, sessions mode and rows (`pds/serve.mdk:1118-1131`) | **NOT closed**; served-by-L1 | P1 P2c/P2h/P2i/P2j exit 0, then refused; P3 refused the same |
+| UG17 | `data/session-secret` mode and value, when there is no `token.hex` (`pds/serve.mdk:721-731`) | **NOT closed**; served-by-L1. The file stays at the top of `data/` and is read there | P1 P2f refused after exit 0; P2g (mode 0600) `serve: session-token secret: data/session-secret` |
+| UG18 | `hostingAdmit` (`pds/lib/hosting.mdk:135-149`) | by construction | one account |
+| UG19 | the server blob budget (D-g) | not a refusal: a start over budget serves | D-g |
+| UG20 | any "unreadable" refusal after a run as root | cannot be pre-applied (NB19: the runtime exposes no owner) | procedure step 3 runs the verb as `pds` |
+| UG21 | any start read through a **relative link** among the six entries | **NOT closed, and the headline row**: the layout-1 server serves the link (P7 `old=LISTENING` for all six). The verb moves the link into `accounts/<did>/` with `rename` (`pds/shell/layout_upgrade.mdk:443-448`), where it dangles | P7: exit 0, then the start panics for `credential` and `blobs` and refuses for `head`, `sessions`, `preferences` and `blocks` |
+
+Unknown top-level entries do not refuse the start. P1 P2l had `data/foo`, `data/lost+found`
+and `secrets/foo`: the verb leaves all three at the top, exit 0, and the start serves. A three-field
+sessions row (the format from before families) is read by the head (P6 V3:
+`pds/shell/persist.mdk:262-266`; exit 0, start LISTENING).
+
+### 12.2 The directory vintages a rehearsal needs
+
+From `git log 61784331a -- pds/shell/persist.mdk pds/shell/blobfile.mdk pds/shell/eventlog.mdk
+pds/shell/blockfile.mdk pds/lib/credential.mdk`, and `git log -S` on the admissions. The live
+box's own commit is not known here (the owner's fact sheet, C2.2). Cost was measured once on
+the loaded box: `61784331a` exported with `git archive`, cold `make medaka` 110 s, `pdsd` build
+23 s. That is **about 2.5 box-minutes per old binary**, plus about one minute for the script
+that writes data through it. A hand-composed tree costs seconds.
+
+| # | Vintage | How it arises | How to build it | Cost | Worth it |
+|---|---|---|---|---|---|
+| VN1 | `61784331a`, the last layout-1 commit | a box upgraded to the tip before MA2 | in the tree: `pds/fixtures/layout1/` | 0 | yes (have) |
+| VN2 | `c2070b940`, the first fixed-path layout-1 commit (2026-09-30) | a box that ran fixed paths from the start | old binary + the MA2 `01_build_layout1.sh` script | ~3.5 min | yes: the oldest binary that writes the live tree's current shape |
+| VN3 | sessions before families (`f23b48ad3`, before `53e688404`), and before `superseded` rows (`813b3a25e`) | every format change predates VN2. An older file survives only on a box carried over from the flag layout with no session written since | hand-composed: cut each row to three fields | seconds | yes (P6 V3 already: served) |
+| VN4 | `data/session-secret` and no `secrets/token.hex` | a box whose unit never passed `--token-secret` | hand-composed (P1 P2g) | seconds | yes |
+| VN5 | both `data/session-secret` and `secrets/token.hex` | the flag-layout procedure's `keygen` step | hand-composed | seconds | yes: `token.hex` wins, and the source must not change across the upgrade |
+| VN6 | a few thousand records | the live box | VN1's binary, or the head with `--init` plus a `createRecord` loop, then moved back by hand to layout 1 | ~5 min | yes: it times the verb's two repository verifications (before the lock and under it) against the 3 s lock window, and the admission's `loadBlobs` against `MemoryMax` |
+| VN7 | blobs, ~50 | the live box | as VN6, with `uploadBlob` | ~2 min | yes, combined with VN6 |
+| VN8 | a staged event-log entry | a crash between staging and promotion | hand-composed: copy the last entry to `events/.staged` (P6 V7, refused) | seconds | yes: it rehearses the remedy, which needs the OLD binary |
+| VN9 | the live box's own commit | the fact sheet: `pdsd --version` on the box, `readlink /opt/pds/current` | old binary at that commit | ~3.5 min | the most |
+| VN10 | a box carried over from the flag layout (a binary before `c2070b940`) | the fact sheet says so | old binary + the "Upgrading from the flag layout" steps | ~5 min | only if the fact sheet says so |
+| VN11 | `next ≤ 4` (the D-e `planned` path) | a log that never grew past the genesis events | hand-composed | seconds | low: graded purely by `layout_upgrade_test`, and the live log is far past 4 |
+| VN12 | entries written before event kinds (`650922dd6`) | — | — | — | no: `eventLogRetentionSeconds` is 259200 (3 days), so they were pruned long ago |
+| VN13 | operator shapes: `data/` a mount link, `lost+found`, a symlinked key | the fact sheet | hand-composed (P5, P8) | seconds | yes: P8 shows `data/` as a link serves after the upgrade; a symlinked key is CC3 |
+
+Every admission the start makes (key, credential, sessions and token modes; credential and
+sessions content; blob CIDs) is also made by the layout-1 binary from `ff10224ba` and
+`2e108eb9f` (2026-09-09 and 09-13) on. So a vintage changes the answer only through a format
+that the head reads differently from the box's binary. The sessions file is the one such format
+on record, and the head reads all three of its formats (VN3).
+
+### 12.3 What `upgrade-layout --plan` promises
+
+Today `pdsd upgrade-layout --plan …` fails with `medaka upgrade-layout: unrecognized flag
+'--plan' (known: --did, --handle, --force-lock)`, exit 1. The program name in that prefix is
+`medaka`, not `pdsd`: the shared argument parser names it that way for every `pdsd` verb. The
+verb already plans before the lock (`planNow`, `pds/shell/layout_upgrade.mdk:501`), so
+`--plan` is that plan with the slice-1 admission added, printed and not applied.
+
+| # | Promise |
+|---|---|
+| PL1 | It takes no lock, reads no lock, and writes nothing. The tree is byte-identical, `.lock` included. `--plan` with `--force-lock` is a usage error |
+| PL2 | It takes the flags the run takes (`--did`, `--handle`, and the `--hostname` PL6 adds) and makes every refusal the run would make before its lock, including every pre-application §12.6 adds. A `--plan` that exits 0 means the run's own plan, made the same way, passes |
+| PL3 | Exit 0 with the steps, or with "already layout 2". Exit 1 with the refusal on stderr, or for a usage error |
+| PL4 | It prints no secret: paths, the DID, the handle, counts and `genesis` values only |
+| PL5 | It names, and does not refuse, every top-level entry of `data/` and `secrets/` that it leaves in place. The start ignores them (P1 P2l), and refusing `lost+found` on a mount root would leave no remedy |
+| PL6 | The run and `--plan` take a required `--hostname`, so that UG5 is pre-applied. `account add` and `account import` already take one |
+
+The exact output for the fixture (`pds/fixtures/layout1/`), one step per line:
+
+```text
+upgrade-layout --plan: data/ is layout 1; upgrading it takes 11 steps:
+upgrade-layout --plan:  1. move secrets/key.hex to secrets/accounts/did:plc:rehearsallayoutone0001/key.hex
+upgrade-layout --plan:  2. create data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  3. move data/head into data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  4. move data/blocks into data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  5. move data/blobs into data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  6. move data/preferences into data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  7. move data/sessions into data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  8. move data/credential into data/accounts/did:plc:rehearsallayoutone0001/
+upgrade-layout --plan:  9. write data/accounts/did:plc:rehearsallayoutone0001/handle: rehearsal.test
+upgrade-layout --plan: 10. write data/accounts/did:plc:rehearsallayoutone0001/genesis: complete
+upgrade-layout --plan: 11. write data/layout: 2
+upgrade-layout --plan: left in place: data/events, secrets/token.hex
+upgrade-layout --plan: the next start hosts did:plc:rehearsallayoutone0001 as rehearsal.test; nothing was written
+```
+
+A refusal is one line, `upgrade-layout --plan: <the run's refusal text>`, with exit 1. A
+finished directory gives `upgrade-layout --plan: data/ is already layout 2; nothing to do`,
+with exit 0. A resumed directory lists only the steps that are left, numbered from 1.
+
+### 12.4 The lock tail
+
+ROADMAP A3.2's reading is CONFIRMED, with one addition. `runLayoutUpgrade`
+(`pds/shell/layout_upgrade.mdk:493-516`) uses `acquireDataLock` (`:505`), re-plans under it
+(`:506`), and applies with `applyBeating` (`:510-515`). It does not use `acquireBeating`,
+`requireSamePlan` or `lockFaultMessage` (`pds/shell/dirlock.mdk:428-435`, `:455-458`,
+`:470-477`), which every other verb uses (`appliedUnderLock`,
+`pds/shell/account_add.mdk:408-421`; also `account_import`, `account_export` and
+`account_status`). `applyBeating` beats before every step, the first one included, so no write
+happens without a held lock.
+
+| # | What the upgrade lacks | Evidence |
+|---|---|---|
+| LT1 | a beat between taking the lock and the re-plan. The re-plan reads only, but it verifies the whole repository again, so on a big store it can outlast the 3 s window (VN6 measures it). The first step's beat catches the loss | `:505-506` |
+| LT2 | the uniform "changed under the lock" refusal. A plan made under the lock that differs is applied as it is. That is correct (nothing is built before the lock), but the verb is the only one whose wording differs | `:506-509` |
+| LT3 | a lost lock printed with its remedy: `lockFaultDetail` drops "stopped before the next write. Run again once the other process is gone: every step is resumable" | `:511` |
+| LT4 | **(addition)** a failed step is printed with neither the step nor the path, and with no remedy. A `data/head.tmp` directory fails the residue step after the key and all six entries have moved. The output is `upgrade-layout: Is a directory`, exit 1, on every re-run | P6 X2 |
+
+**Decision: ADOPT** `acquireBeating`, `requireSamePlan` and `lockFaultMessage` with a
+`stepName` for `UpgradeStep`. `LayoutRefusal`'s `UpgradeLockRefused` and `UpgradeWriteFailed`
+become one `UpgradeLock (LockFault UpgradeStep)`, the shape `AddLock` has. The reason is LT4:
+the owner reads this message live, in the middle of a one-way move, and the current text names
+nothing. Adopting costs a few lines in one file. Under `requireSamePlan`, a plan that went from
+"steps" to "done" while the lock was awaited is refused ("run again"), where today it answers
+"already layout 2". The re-run gives the same answer, so the louder form is the adopted one.
+
+The race the MA2 review reasoned through and did not run is argued here, not run. A head-binary
+`serve` over a layout-1 directory refuses at `admitLayout BeforeLock`
+(`pds/serve.mdk:1332`), before it takes the lock (`:1360`), so it cannot hold the lock during
+an upgrade. A `serve` that reads `layout` just after U12 then finds the verb's lock with a fresh
+heartbeat and refuses. The verb's generation is not released at exit, so every later start
+reclaims it after 3 s and prints `reclaimed after 3s with no heartbeat from the previous
+holder`; P6 shows this on every re-run. The rehearsal script must expect that line.
+
+### 12.5 Class closure: the verb's own entries
+
+From P5 to P9, through the built binary. The input was a fixture copy with one entry given one
+shape. A hard link to a directory is not applicable (5 of 104 cases). "Start" is the base start
+after an exit 0.
+
+| Entry | Shape | Exit | First stderr line | Tree | Start after exit 0 |
+|---|---|---|---|---|---|
+| `head`, `credential`, `sessions`, `preferences`, `blocks`, `blobs` | relative link inside `data/` | 0 | (none) | upgraded | panic (`credential`, `blobs`) or refusal (the rest), UG21 |
+| the same six | absolute link inside `data/` | 0 | (none) | upgraded | LISTENING; the account's entry is now a link to the top of `data/` |
+| `credential`, `sessions`, `preferences`, `blobs` | link out of `data/`, or dangling | 0 | (none) | upgraded | `[E-PANIC] …/credential is outside the granted authority` (`credential`, `blobs`), or a refusal |
+| `head`, `blocks` | link out, dangling, fifo (`blocks`), wrong kind | 1 | `the repository does not load under <did> and its signing key: …` | identical | — |
+| `head` | fifo | 124 (timeout 20 s) | (hang) | identical | — |
+| `credential`, `sessions`, `preferences`, `blobs` | fifo, wrong kind | 0 | (none) | upgraded | refusal naming the entry |
+| `secrets/key.hex` | any link that resolves | 1 | `upgrade-layout: secrets/key.hex is outside the granted authority ["secrets/key.hex"]` | **changed**: `secrets/accounts/` and `secrets/accounts/<did>/` created, then `rename` refused | the layout-1 binary still serves (P6 X3) |
+| `secrets/key.hex` | dangling link | 1 | `runtime error [E-PANIC]: secrets/key.hex is outside the granted authority` | identical | — |
+| `secrets/key.hex` | fifo at 0644 | 1 | `… signing key secrets/key.hex is mode 0644 …` | identical | — |
+| `secrets/key.hex` | fifo at 0600 | 124 | (hang) | identical | — |
+| `secrets/key.hex` | directory | 1 | `… unreadable signing key secrets/key.hex: Is a directory` | identical | — |
+| `data/head.tmp` | directory | 1 | `upgrade-layout: Is a directory` | **changed**: interrupted after the key and all six entries moved; the same failure on each re-run | refused by D-l until the directory is removed; then the re-run finishes and the start serves |
+| `data/head.tmp` | link (any), fifo, hard link | 0 | (none) | upgraded | LISTENING (the residue is unlinked) |
+| `data/accounts` | link out, dangling | 1 | `runtime error [E-PANIC]: data/accounts is outside the granted authority ["data/*"]` | identical | — |
+| `data/accounts` | link inside `data/` | 0 | (none) | upgraded | LISTENING; `accounts` is a link |
+| `data/accounts`, `secrets/accounts`, `secrets` | fifo, file | 1 | `unreadable data/accounts: Not a directory` / `Not a directory` | identical | — |
+| `secrets/accounts`, `secrets` | dangling | 1 | `runtime error [E-PANIC]: secrets/accounts/ is outside …` / `secrets is outside …` | identical | — |
+| `secrets/accounts`, `secrets`, `data` | link that resolves (P8 for `data`) | 0 | (none) | upgraded | LISTENING |
+| `secrets/password` | every shape | 1 | `secrets/password is still present beside the credential …` | identical | — |
+| `data/events/.last` | link out, dangling, fifo, directory | 1 | `eventlog: data/events/.last is listed but cannot be examined …` / `is not a regular file …` | identical | — |
+| `data/events` | link out of `data/` | 1 | `eventlog: data/events is listed but cannot be examined …; put the real file there …` (a directory is meant) | identical | the layout-1 binary panics on it too |
+| `data/accounts/.deleted` | an empty directory | 1 | `accounts/ and secrets/accounts/ already hold .deleted, not <did>: an earlier upgrade-layout run named another DID …` | identical | — |
+| any file entry | hard link | 0 | (none) | upgraded | LISTENING |
+
+The changed-input re-runs (rule f) are below. Each interruption is the state left after step
+`Uk`: built by hand for U1, U3, U5 and U10 (each step is one `rename`), or by the binary's own
+mid-run failure (X2, X3). Each was then changed and run again through the binary.
+
+| Interrupted after | Changed | Re-run | Then |
+|---|---|---|---|
+| U1 | `secrets/key.hex` restored from the backup | exit 1, `KeyAtBothPaths`, identical | the layout-1 binary SERVES this state (P6 F1), taking writes at the top while a key copy sits under `secrets/accounts/`. §4's UP1 ("old binary refuses at the key") holds only until the key is restored. Converges: the re-run refuses until one copy is removed |
+| U3 | the key restored, then the layout-1 binary started | the layout-1 binary refuses at `head`, identical | the copy removed, the re-run finishes, the start serves |
+| U5 | `data/sessions` restored from the backup | exit 1, `DoubledEntries`, identical | — |
+| U10 | a different `--handle` | exit 0, 3 steps; `handle` is the new one | by design (§4 UP10; the MA2 review's F4) |
+| U9 (X2) | nothing, then `head.tmp` removed | the same failure, then exit 0 | the start serves |
+| U0 (X3) | the key link replaced by the file | exit 0 | the start serves |
+
+**Findings.** Severity is on the `W-SEVERITY` scale.
+
+| # | Finding | Severity | Sites a fix must cover together |
+|---|---|---|---|
+| CC1 | a link among the six entries is moved as a link. A relative one dangles (UG21). An absolute one, or one inside `data/`, is carried silently, so the account's entry points outside its directory. Out-of-grant and dangling `credential`, `sessions`, `preferences` and `blobs` pass the verb and fail the start | **S1** | `MoveEntry` (`pds/shell/layout_upgrade.mdk:443-448`); the plan must grade each of the six entries for kind and for being a link, the way `accountEntryLinked` (`pds/shell/layout.mdk:233-236`) and `accountEntriesRefusal` (`pds/shell/account_load.mdk:184-189`) do for an account directory |
+| CC2 | `secrets/key.hex` as a link: observed and read through the link, then `rename` refuses after two directories were created. A refusal after a write, with no remedy in it | S2 | `observeLegacy :359`, `observeRepository :406-409`, `moveKey :462-474` |
+| CC3 | the head file read without `requireRegularIn`: a fifo hangs the verb, where the start refuses. `checkRepository` is a second copy of `persistLoad` | S2 | `checkRepository` (`pds/shell/layout_upgrade.mdk:309-323`) against `persistLoad` (`pds/shell/persist.mdk:152-162`); share it, or call `loadRepo` |
+| CC4 | a fifo `secrets/key.hex` at 0600 hangs the verb, and would hang the start too. At 0644 it is refused as a mode | S2 | `readHexBytes` (`pds/shell/layout.mdk:680-688`) has no kind check. It is shared with `readSessionSecret` (`pds/serve.mdk:746-749`), so the token secret and `data/session-secret` have the same hang. `keyFileIn` (`pds/shell/layout.mdk:583-589`) is the existing grader |
+| CC5 | a residue that is a directory fails mid-run after every move: `upgrade-layout: Is a directory`, on every re-run | S2 | `RemoveResidue` (`:449-451`); grade the four residue names in the plan, or remove them with `removeEntryIn` (`pds/shell/datadir.mdk:145-160`); LT4 |
+| CC6 | raw `fileExists` panics on a dangling or out-of-grant link at `secrets/key.hex`, `data/accounts`, `secrets/accounts` or `secrets`. This happens before any write, so it is safe, but it is a panic and not a refusal | S3 | `namesIn` (`:299-304`); `observeLegacy :359-360`; `ensureDirIn` (`pds/shell/datadir.mdk:168-177`, which also inspects `contains "exists"`); `readLayout` (`pds/shell/layout.mdk:158`), which the start shares |
+| CC7 | `accounts/.deleted` is read as a foreign DID, with a message about "an earlier upgrade-layout run". `hostedAccounts` skips `.staging` and `.deleted`; the verb skips `.staging` only | S3 | `observeLegacy :375` against `pds/shell/layout.mdk:744` |
+| CC8 | the four directories the verb creates are mode 0755: `data/accounts/`, `data/accounts/<did>/`, `secrets/accounts/` and `secrets/accounts/<did>/` (P1 `stat`). Procedure step 3 runs the verb without `umask 077`, which the `keygen` step uses | S3 | procedure step 3 (slice 3); `makeDir` takes no mode |
+| CC9 | a hard link to the key (or any entry) survives outside the tree: the runtime exposes no link count | S3, not closable by the verb | the procedure's "no second copy" sentence names it |
+
+### 12.6 Verdicts and amendments for the sprint's slices
+
+No row lacks a converging rule, so the sprint is not stopped. The slices of ROADMAP B3 should
+contain the following.
+
+**Slice 1, `S-upgrade-plan-and-lock`.** It grows, as B3 warned it would if the table found a
+real refusal. It is best split into 1a (the admission) and 1b (`--plan` and the lock tail).
+- **1a. The law, stated in the verb's header and in PDS-DEPLOY:** "every refusal the next start
+  would make for the account is made first, with nothing written" (UG rows). It is
+  pre-applied, per entry, wherever each entry is (at the top or in `accounts/<did>/`, as
+  `observeRepository` already chooses for `head` and `blocks`):
+  - the kind and link grading of the six entries and the four residue names (CC1, CC3, CC5);
+  - `loadRepo`, `loadBlobs`, `loadCredential` and `persistLoadPreferences` from
+    `pds/shell/account_load.mdk` and `pds/shell/persist.mdk`, in place of `checkRepository`
+    (UG10, UG15, UG16);
+  - the sessions mode and `persistLoadSessions` (UG16);
+  - `token.hex` or `data/session-secret`, through the start's own readers, called in
+    `runUpgradeLayout` (`pds/serve.mdk:1693-1708`), since `pds/shell` cannot import
+    `serve.mdk` (UG8, UG17);
+  - `passwordBeside` for `secrets/accounts/<did>/password` (UG14);
+  - `requireDidHostnameCase` against a new required `--hostname` (UG5, PL6);
+  - a link at `secrets/key.hex` refused, and the key graded with `keyFileIn` before it is read
+    (CC2, CC4);
+  - the raw probes of CC6 replaced by `entryKindIn` and `keyFileIn`, as one set;
+  - `.deleted` filtered as `hostedAccounts` filters it, and refused with its own message (CC7).
+- **1b.** `--plan` to PL1-PL6 and §12.3's text. The lock tail as §12.4 decides it. A literal
+  pin for the legacy-layout refusal text. The four `contains` inspections
+  (`pds/shell/dirlock.mdk:258,345`, `pds/shell/datadir.mdk:177`, `pds/serve.mdk:944`). The
+  style debt only in the files it touches.
+- **Mutation controls:** dropping the link grading turns P7's relative-link row into a start
+  panic after exit 0. Dropping the per-account password check turns UG14 into exit 0
+  followed by a refused start.
+
+**Slice 2, `S-upgrade-vintages-and-shapes`.** It builds VN2, VN4, VN5, VN6+VN7 and VN8, plus
+VN9 when the fact sheet names it; VN3 and VN13 are hand-composed rows. Each is upgraded, then
+served, then compared. VN6 records the verb's wall time, the time under the lock, and the
+admission's peak RSS against `MemoryMax=512M`. §12.5's two tables become test rows that run
+through the binary (`pds/test/serve_e2e.sh`, or a gate with a `shell-because:` header). Each
+row asserts exit code, first stderr line, and byte identity for a refusal. A SIGKILL at each
+step through the binary is still owed: MA2 did not do it, and neither did this spike.
+
+**Slice 3, `S-rehearsal-script-and-procedure`.** As B3 says, plus:
+- `umask 077` on the verb's step (CC8);
+- `--plan` as the first command, with `--hostname`;
+- the expected "reclaimed after 3s" lock line (§12.4);
+- a sentence that a symbolic link among the account's entries, or at the key, is refused and
+  how to replace it;
+- the hard-link caveat (CC9);
+- the old-binary remedy for X8 needing the OLD release kept installed until the upgrade is
+  done.
+
+The script compares the `serve: session-token secret:` line before and after (VN5).
 
 ## Tests this matrix demands
 
